@@ -1,0 +1,428 @@
+// SPDX-License-Identifier: Apache-2.0
+// Wayland seat input: keyboard + xkbcommon keymaps, pointer/scroll events, input-timestamps,
+// cursor-shape, and relative pointer + pointer constraints for mouse-look.
+
+#include "linux/wayland_helpers.hpp"
+
+#include <kagami/core/log.hpp>
+#include <kagami/platform/system.hpp>
+
+#include <cursor-shape-v1-client-protocol.h>
+#include <input-timestamps-unstable-v1-client-protocol.h>
+#include <pointer-constraints-unstable-v1-client-protocol.h>
+#include <relative-pointer-unstable-v1-client-protocol.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#include <wayland-client.h>
+#include <xkbcommon/xkbcommon.h>
+
+#include <cerrno>
+#include <cstdint>
+#include <system_error>
+
+namespace kagami::platform::detail {
+namespace {
+
+constexpr std::uint32_t kBtnLeft = 0x110;
+constexpr std::uint32_t kBtnRight = 0x111;
+constexpr std::uint32_t kBtnMiddle = 0x112;
+constexpr std::uint32_t kBtnSide = 0x113;
+constexpr std::uint32_t kBtnExtra = 0x114;
+
+MouseButton mouseButtonFromLinux(std::uint32_t button) noexcept {
+    switch (button) {
+    case kBtnLeft:
+        return MouseButton::Left;
+    case kBtnRight:
+        return MouseButton::Right;
+    case kBtnMiddle:
+        return MouseButton::Middle;
+    case kBtnSide:
+        return MouseButton::Back;
+    case kBtnExtra:
+        return MouseButton::Forward;
+    default:
+        return MouseButton::Other;
+    }
+}
+
+/// Continuous wl_pointer axis units per wheel notch (libinput's default).
+constexpr double kAxisUnitsPerNotch = 15.0;
+
+std::uint64_t timestampFromParts(std::uint32_t secHi, std::uint32_t secLo,
+                                 std::uint32_t nsec) noexcept {
+    const std::uint64_t seconds = (std::uint64_t{secHi} << 32U) | secLo;
+    return (seconds * 1'000'000'000ULL) + nsec;
+}
+
+} // namespace
+
+void WaylandWindow::onSeatCapabilities(std::uint32_t capabilities) {
+    const bool hasKeyboard = (capabilities & WL_SEAT_CAPABILITY_KEYBOARD) != 0;
+    if (hasKeyboard && keyboard_ == nullptr) {
+        attachKeyboard();
+    } else if (!hasKeyboard && keyboard_ != nullptr) {
+        destroyIf(keyboardTimestamps_, zwp_input_timestamps_v1_destroy);
+        releaseKeyboard();
+    }
+    const bool hasPointer = (capabilities & WL_SEAT_CAPABILITY_POINTER) != 0;
+    if (hasPointer && pointer_ == nullptr) {
+        attachPointer();
+    } else if (!hasPointer && pointer_ != nullptr) {
+        releasePointerLock();
+        destroyIf(cursorShapeDevice_, wp_cursor_shape_device_v1_destroy);
+        destroyIf(pointerTimestamps_, zwp_input_timestamps_v1_destroy);
+        releasePointer();
+    }
+}
+
+void WaylandWindow::attachKeyboard() {
+    static constexpr zwp_input_timestamps_v1_listener kKeyboardTimestampListener{
+        .timestamp =
+            [](void* data, zwp_input_timestamps_v1*, std::uint32_t hi, std::uint32_t lo,
+               std::uint32_t nsec) {
+                self(data)->pendingKeyboardTimestamp_ = timestampFromParts(hi, lo, nsec);
+            },
+    };
+    static constexpr wl_keyboard_listener kKeyboardListener{
+        .keymap = [](void* data, wl_keyboard*, std::uint32_t format, std::int32_t fd,
+                     std::uint32_t size) { self(data)->onKeymap(format, fd, size); },
+        .enter =
+            [](void* data, wl_keyboard*, std::uint32_t, wl_surface* surface, wl_array*) {
+                if (surface == self(data)->surface_) {
+                    self(data)->keyboardFocused_ = true;
+                    self(data)->push(FocusEvent{true});
+                }
+            },
+        .leave =
+            [](void* data, wl_keyboard*, std::uint32_t, wl_surface* surface) {
+                if (surface == self(data)->surface_) {
+                    self(data)->keyboardFocused_ = false;
+                    self(data)->push(FocusEvent{false});
+                }
+            },
+        .key =
+            [](void* data, wl_keyboard*, std::uint32_t, std::uint32_t, std::uint32_t key,
+               std::uint32_t state) {
+                self(data)->onKey(key, state != WL_KEYBOARD_KEY_STATE_RELEASED);
+            },
+        .modifiers =
+            [](void* data, wl_keyboard*, std::uint32_t, std::uint32_t depressed,
+               std::uint32_t latched, std::uint32_t locked, std::uint32_t group) {
+                if (self(data)->xkbState_ != nullptr) {
+                    xkb_state_update_mask(self(data)->xkbState_, depressed, latched, locked, 0, 0,
+                                          group);
+                }
+            },
+        .repeat_info = [](void*, wl_keyboard*, std::int32_t, std::int32_t) {},
+    };
+    keyboard_ = wl_seat_get_keyboard(seat_);
+    wl_keyboard_add_listener(keyboard_, &kKeyboardListener, this);
+    if (timestampsManager_ != nullptr) {
+        keyboardTimestamps_ =
+            zwp_input_timestamps_manager_v1_get_keyboard_timestamps(timestampsManager_, keyboard_);
+        zwp_input_timestamps_v1_add_listener(keyboardTimestamps_, &kKeyboardTimestampListener,
+                                             this);
+    }
+}
+
+void WaylandWindow::attachPointer() {
+    static constexpr zwp_input_timestamps_v1_listener kPointerTimestampListener{
+        .timestamp =
+            [](void* data, zwp_input_timestamps_v1*, std::uint32_t hi, std::uint32_t lo,
+               std::uint32_t nsec) {
+                self(data)->pendingPointerTimestamp_ = timestampFromParts(hi, lo, nsec);
+            },
+    };
+    // Built by assignment: wl_pointer_listener gains members with newer libwayland releases,
+    // and events beyond the bound version (7) are never sent.
+    static const wl_pointer_listener kPointerListener = [] {
+        wl_pointer_listener listener{};
+        listener.enter = [](void* data, wl_pointer*, std::uint32_t serial, wl_surface* surface,
+                            wl_fixed_t x, wl_fixed_t y) {
+            if (surface == self(data)->surface_) {
+                self(data)->onPointerEnter(serial, wl_fixed_to_double(x), wl_fixed_to_double(y));
+            }
+        };
+        // Pointer events reach every wl_pointer of this client, including while the pointer is
+        // over libdecor's decoration surfaces, so everything below is gated on our focus.
+        // input-timestamps precede motion, button, axis and axis_stop (not enter): each of those
+        // consumes the pending timestamp even when the event itself is dropped.
+        listener.leave = [](void* data, wl_pointer*, std::uint32_t, wl_surface* surface) {
+            if (surface == self(data)->surface_) {
+                self(data)->onPointerLeave();
+            }
+        };
+        listener.motion = [](void* data, wl_pointer*, std::uint32_t, wl_fixed_t x, wl_fixed_t y) {
+            self(data)->onPointerMotion(wl_fixed_to_double(x), wl_fixed_to_double(y));
+        };
+        listener.button = [](void* data, wl_pointer*, std::uint32_t, std::uint32_t,
+                             std::uint32_t button, std::uint32_t state) {
+            self(data)->onPointerButton(button, state == WL_POINTER_BUTTON_STATE_PRESSED);
+        };
+        listener.axis = [](void* data, wl_pointer*, std::uint32_t, std::uint32_t axis,
+                           wl_fixed_t value) {
+            self(data)->onPointerAxis(axis == WL_POINTER_AXIS_VERTICAL_SCROLL,
+                                      wl_fixed_to_double(value) / kAxisUnitsPerNotch);
+        };
+        listener.frame = [](void* data, wl_pointer*) { self(data)->onScrollFrame(); };
+        listener.axis_source = [](void*, wl_pointer*, std::uint32_t) {};
+        listener.axis_stop = [](void* data, wl_pointer*, std::uint32_t, std::uint32_t) {
+            self(data)->pendingPointerTimestamp_ = 0;
+        };
+        listener.axis_discrete = [](void* data, wl_pointer*, std::uint32_t axis,
+                                    std::int32_t discrete) {
+            WaylandWindow* window = self(data);
+            if (window->pointerFocused_) {
+                (axis == WL_POINTER_AXIS_VERTICAL_SCROLL ? window->scrollDiscreteY_
+                                                         : window->scrollDiscreteX_) += discrete;
+            }
+        };
+        return listener;
+    }();
+
+    pointer_ = wl_seat_get_pointer(seat_);
+    wl_pointer_add_listener(pointer_, &kPointerListener, this);
+    if (timestampsManager_ != nullptr) {
+        pointerTimestamps_ =
+            zwp_input_timestamps_manager_v1_get_pointer_timestamps(timestampsManager_, pointer_);
+        zwp_input_timestamps_v1_add_listener(pointerTimestamps_, &kPointerTimestampListener, this);
+    }
+    if (cursorShapeManager_ != nullptr) {
+        cursorShapeDevice_ = wp_cursor_shape_manager_v1_get_pointer(cursorShapeManager_, pointer_);
+    }
+}
+
+void WaylandWindow::onKeymap(std::uint32_t format, int fd, std::uint32_t size) {
+    if (format != WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1) {
+        close(fd);
+        return;
+    }
+    void* mapped = mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, 0);
+    close(fd);
+    if (mapped == MAP_FAILED) {
+        logWarn("cannot map the Wayland keymap: {}",
+                std::error_code(errno, std::generic_category()).message());
+        return;
+    }
+    xkb_keymap* keymap =
+        xkb_keymap_new_from_string(xkbContext_, static_cast<const char*>(mapped),
+                                   XKB_KEYMAP_FORMAT_TEXT_V1, XKB_KEYMAP_COMPILE_NO_FLAGS);
+    munmap(mapped, size);
+    if (keymap == nullptr) {
+        logWarn("cannot compile the Wayland keymap");
+        return;
+    }
+    if (xkbState_ != nullptr) {
+        xkb_state_unref(xkbState_);
+    }
+    if (keymap_ != nullptr) {
+        xkb_keymap_unref(keymap_);
+    }
+    keymap_ = keymap;
+    xkbState_ = xkb_state_new(keymap_);
+}
+
+void WaylandWindow::onKey(std::uint32_t key, bool pressed) {
+    const std::uint64_t timestamp = takeTimestamp(pendingKeyboardTimestamp_);
+    if (keyboardFocused_) {
+        emitKey(timestamp, key, pressed);
+    }
+}
+
+void WaylandWindow::emitKey(std::uint64_t timestamp, std::uint32_t key, bool pressed) {
+    pending_.push_back(WindowEvent{timestamp, KeyEvent{keyCodeFromEvdev(key), key, pressed}});
+    if (!pressed || xkbState_ == nullptr) {
+        return;
+    }
+    TextEvent text;
+    // xkb keycodes are evdev codes offset by 8.
+    const int length =
+        xkb_state_key_get_utf8(xkbState_, key + 8, text.utf8.data(), text.utf8.size());
+    const auto first = static_cast<unsigned char>(text.utf8[0]);
+    if (length > 0 && static_cast<std::size_t>(length) < text.utf8.size() && first >= 0x20 &&
+        first != 0x7F) {
+        pending_.push_back(WindowEvent{timestamp, text});
+    }
+}
+
+void WaylandWindow::injectKeyForTest(std::uint32_t evdevKey, bool pressed) {
+    emitKey(monotonicNanoseconds(), evdevKey, pressed);
+}
+
+void WaylandWindow::onPointerEnter(std::uint32_t serial, double x, double y) {
+    pointerFocused_ = true;
+    pointerSerial_ = serial;
+    updateCursor();
+    push(MouseMoveEvent{x * scale_, y * scale_});
+}
+
+void WaylandWindow::onPointerMotion(double x, double y) {
+    const std::uint64_t timestamp = takeTimestamp(pendingPointerTimestamp_);
+    if (pointerFocused_ && !pointerLocked_) {
+        pushAt(timestamp, MouseMoveEvent{x * scale_, y * scale_});
+    }
+}
+
+void WaylandWindow::onPointerButton(std::uint32_t button, bool pressed) {
+    const std::uint64_t timestamp = takeTimestamp(pendingPointerTimestamp_);
+    if (pointerFocused_) {
+        pushAt(timestamp, MouseButtonEvent{mouseButtonFromLinux(button), pressed});
+    }
+}
+
+void WaylandWindow::onPointerAxis(bool vertical, double notches) {
+    const std::uint64_t timestamp = takeTimestamp(pendingPointerTimestamp_);
+    if (!pointerFocused_) {
+        return;
+    }
+    if (scrollTimestamp_ == 0) {
+        scrollTimestamp_ = timestamp;
+    }
+    (vertical ? scrollContinuousY_ : scrollContinuousX_) += notches;
+}
+
+void WaylandWindow::onPointerLeave() {
+    pointerFocused_ = false;
+    pointerSerial_ = 0; // cursor requests need the serial of the current enter
+    scrollDiscreteX_ = scrollDiscreteY_ = scrollContinuousX_ = scrollContinuousY_ = 0.0;
+    scrollTimestamp_ = 0;
+}
+
+void WaylandWindow::onScrollFrame() {
+    const double dx = scrollDiscreteX_ != 0.0 ? scrollDiscreteX_ : scrollContinuousX_;
+    const double dy = scrollDiscreteY_ != 0.0 ? scrollDiscreteY_ : scrollContinuousY_;
+    if (dx != 0.0 || dy != 0.0) {
+        // Wayland: positive vertical axis values scroll down (toward the user).
+        pushAt(scrollTimestamp_ != 0 ? scrollTimestamp_ : monotonicNanoseconds(),
+               ScrollEvent{dx, -dy});
+    }
+    scrollDiscreteX_ = scrollDiscreteY_ = scrollContinuousX_ = scrollContinuousY_ = 0.0;
+    scrollTimestamp_ = 0;
+}
+
+void WaylandWindow::releaseKeyboard() {
+    if (keyboard_ == nullptr) {
+        return;
+    }
+    if (wl_keyboard_get_version(keyboard_) >= WL_KEYBOARD_RELEASE_SINCE_VERSION) {
+        wl_keyboard_release(keyboard_);
+    } else {
+        wl_keyboard_destroy(keyboard_);
+    }
+    keyboard_ = nullptr;
+    keyboardFocused_ = false;
+}
+
+void WaylandWindow::releasePointer() {
+    if (pointer_ == nullptr) {
+        return;
+    }
+    if (wl_pointer_get_version(pointer_) >= WL_POINTER_RELEASE_SINCE_VERSION) {
+        wl_pointer_release(pointer_);
+    } else {
+        wl_pointer_destroy(pointer_);
+    }
+    pointer_ = nullptr;
+    pointerFocused_ = false;
+    pointerSerial_ = 0;
+}
+
+void WaylandWindow::updateCursor() {
+    if (pointer_ == nullptr || pointerSerial_ == 0) {
+        return;
+    }
+    if (pointerLocked_) {
+        wl_pointer_set_cursor(pointer_, pointerSerial_, nullptr, 0, 0);
+    } else if (cursorShapeDevice_ != nullptr) {
+        wp_cursor_shape_device_v1_set_shape(cursorShapeDevice_, pointerSerial_,
+                                            WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT);
+    }
+}
+
+Result<void> WaylandWindow::setPointerLocked(bool locked) {
+    if (!locked) {
+        releasePointerLock();
+        return {};
+    }
+    if (lockedPointer_ != nullptr) {
+        return {};
+    }
+    if (pointer_ == nullptr || pointerConstraints_ == nullptr ||
+        relativePointerManager_ == nullptr) {
+        return makeError(ErrorCode::Unsupported,
+                         "pointer lock needs a pointer, pointer-constraints and relative-pointer");
+    }
+    static constexpr zwp_locked_pointer_v1_listener kLockListener{
+        .locked =
+            [](void* data, zwp_locked_pointer_v1*) {
+                WaylandWindow* window = self(data);
+                window->pointerLocked_ = true;
+                window->updateCursor();
+                window->push(PointerLockEvent{true});
+            },
+        .unlocked =
+            [](void* data, zwp_locked_pointer_v1*) {
+                WaylandWindow* window = self(data);
+                window->pointerLocked_ = false;
+                window->updateCursor();
+                window->push(PointerLockEvent{false});
+            },
+    };
+    static constexpr zwp_relative_pointer_v1_listener kRelativeListener{
+        .relative_motion =
+            [](void* data, zwp_relative_pointer_v1*, std::uint32_t, std::uint32_t, wl_fixed_t,
+               wl_fixed_t, wl_fixed_t dxUnaccel, wl_fixed_t dyUnaccel) {
+                WaylandWindow* window = self(data);
+                if (window->pointerLocked_) {
+                    window->push(MouseDeltaEvent{wl_fixed_to_double(dxUnaccel),
+                                                 wl_fixed_to_double(dyUnaccel)});
+                }
+            },
+    };
+    lockedPointer_ =
+        zwp_pointer_constraints_v1_lock_pointer(pointerConstraints_, surface_, pointer_, nullptr,
+                                                ZWP_POINTER_CONSTRAINTS_V1_LIFETIME_PERSISTENT);
+    zwp_locked_pointer_v1_add_listener(lockedPointer_, &kLockListener, this);
+    relativePointer_ =
+        zwp_relative_pointer_manager_v1_get_relative_pointer(relativePointerManager_, pointer_);
+    zwp_relative_pointer_v1_add_listener(relativePointer_, &kRelativeListener, this);
+    // lock_pointer is not double-buffered; committing here would latch a pending configure ack,
+    // viewport or buffer scale against a stale buffer. The renderer's next present commits.
+    wl_display_flush(display_);
+    return {};
+}
+
+void WaylandWindow::releasePointerLock() {
+    destroyIf(relativePointer_, zwp_relative_pointer_v1_destroy);
+    destroyIf(lockedPointer_, zwp_locked_pointer_v1_destroy);
+    if (pointerLocked_) {
+        pointerLocked_ = false;
+        push(PointerLockEvent{false});
+    }
+    updateCursor();
+}
+
+void WaylandWindow::destroyInput() noexcept {
+    destroyIf(relativePointer_, zwp_relative_pointer_v1_destroy);
+    destroyIf(lockedPointer_, zwp_locked_pointer_v1_destroy);
+    destroyIf(cursorShapeDevice_, wp_cursor_shape_device_v1_destroy);
+    destroyIf(keyboardTimestamps_, zwp_input_timestamps_v1_destroy);
+    destroyIf(pointerTimestamps_, zwp_input_timestamps_v1_destroy);
+    releaseKeyboard();
+    releasePointer();
+    if (xkbState_ != nullptr) {
+        xkb_state_unref(xkbState_);
+        xkbState_ = nullptr;
+    }
+    if (keymap_ != nullptr) {
+        xkb_keymap_unref(keymap_);
+        keymap_ = nullptr;
+    }
+    if (xkbContext_ != nullptr) {
+        xkb_context_unref(xkbContext_);
+        xkbContext_ = nullptr;
+    }
+}
+
+} // namespace kagami::platform::detail

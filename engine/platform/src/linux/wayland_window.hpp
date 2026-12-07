@@ -18,7 +18,6 @@ struct wl_surface;
 struct wl_seat;
 struct wl_keyboard;
 struct wl_pointer;
-struct wl_callback;
 struct xdg_wm_base;
 struct xdg_surface;
 struct xdg_toplevel;
@@ -46,6 +45,10 @@ struct libdecor_configuration;
 namespace kagami::platform::detail {
 
 struct LibdecorApi;
+
+struct LibdecorApiDeleter {
+    void operator()(LibdecorApi* api) const noexcept;
+};
 
 class WaylandWindow final : public Window {
 public:
@@ -86,9 +89,11 @@ private:
     WaylandWindow() = default;
 
     Result<void> connect(const WindowDesc& desc);
-    Result<void> createXdgToplevel();
+    void createXdgToplevel();
     Result<void> createLibdecorFrame();
     void onLibdecorConfigure(libdecor_frame* frame, libdecor_configuration* configuration);
+    void destroyDecorations() noexcept;
+    void destroyInput() noexcept;
     Result<void> dispatchPending();
     void bindGlobal(wl_registry* registry, std::uint32_t name, const char* interface,
                     std::uint32_t version);
@@ -118,7 +123,6 @@ private:
     wl_display* display_ = nullptr;
     wl_registry* registry_ = nullptr;
     wl_compositor* compositor_ = nullptr;
-    std::uint32_t compositorVersion_ = 0;
     xdg_wm_base* wmBase_ = nullptr;
     wl_seat* seat_ = nullptr;
     zxdg_decoration_manager_v1* decorationManager_ = nullptr;
@@ -136,7 +140,7 @@ private:
     wp_fractional_scale_v1* fractionalScale_ = nullptr;
     wp_viewport* viewport_ = nullptr;
 
-    std::unique_ptr<LibdecorApi> libdecorApi_;
+    std::unique_ptr<LibdecorApi, LibdecorApiDeleter> libdecorApi_;
     libdecor* libdecor_ = nullptr;
     libdecor_frame* libdecorFrame_ = nullptr;
 
@@ -167,7 +171,6 @@ private:
     std::uint32_t pendingWidth_ = 0;
     std::uint32_t pendingHeight_ = 0;
     double scale_ = 1.0;
-    std::int32_t bufferScale_ = 1;
     std::uint32_t configureCount_ = 0;
     bool configured_ = false;
     bool serverSideDecorations_ = false;

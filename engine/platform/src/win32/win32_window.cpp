@@ -169,12 +169,15 @@ private:
 
     static LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
         if (message == WM_NCCREATE) {
+            // Win32 passes CREATESTRUCTW* in lParam for WM_NCCREATE.
             const auto* create = reinterpret_cast<const CREATESTRUCTW*>(lParam);
             auto* created = static_cast<Win32Window*>(create->lpCreateParams);
             created->hwnd_ = hwnd;
             created->scale_ = dpiScale(GetDpiForWindow(hwnd));
+            // GWLP_USERDATA stores the window pointer as a pointer-sized integer.
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(created));
         }
+        // Recover the Win32Window* stored in GWLP_USERDATA during WM_NCCREATE.
         auto* window = reinterpret_cast<Win32Window*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
         if (window != nullptr) {
             if (const auto handled = window->handle(message, wParam, lParam)) {
@@ -203,6 +206,7 @@ private:
         case WM_DPICHANGED: {
             const double previousScale = scale_;
             scale_ = dpiScale(HIWORD(wParam));
+            // Win32 passes the suggested window RECT* in lParam for WM_DPICHANGED.
             const auto* suggested = reinterpret_cast<const RECT*>(lParam);
             SetWindowPos(hwnd_, nullptr, suggested->left, suggested->top,
                          suggested->right - suggested->left, suggested->bottom - suggested->top,
@@ -276,6 +280,7 @@ private:
             push(ScrollEvent{GET_WHEEL_DELTA_WPARAM(wParam) / double{WHEEL_DELTA}, 0.0});
             return 0;
         case WM_INPUT:
+            // Win32 passes HRAWINPUT in lParam for WM_INPUT.
             onRawInput(reinterpret_cast<HRAWINPUT>(lParam));
             return std::nullopt;
         default:
