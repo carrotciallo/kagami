@@ -128,8 +128,8 @@ TEST_CASE("a diamond across graphics and async compute runs in order; dead branc
     const auto pipeline = value(device->createComputePipeline(rhi::ComputePipelineDesc{
                                     .compute = {spirv, "computeMain"}, .debugName = "checksum"}),
                                 "pipeline");
-    constexpr std::uint32_t kCount = 4096;
-    constexpr std::uint32_t kSeed = 2;
+    static constexpr std::uint32_t kCount = 4096;
+    static constexpr std::uint32_t kSeed = 2;
     const auto output =
         hostBuffer(*device, std::uint64_t{kCount} * 2 * sizeof(std::uint32_t),
                    rhi::MemoryLocation::Readback, rhi::BufferUsage::TransferDst, "diamond_out");
@@ -164,7 +164,7 @@ TEST_CASE("a diamond across graphics and async compute runs in order; dead branc
         {
             auto pass = g.addPass(
                 "join", QueueType::Graphics, [left, right, out](rg::PassContext& context) {
-                    constexpr std::uint64_t kBytes = std::uint64_t{kCount} * 4;
+                    static constexpr std::uint64_t kBytes = std::uint64_t{kCount} * 4;
                     context.commands().copyBuffer(context.buffer(left), 0, context.buffer(out), 0,
                                                   kBytes);
                     context.commands().copyBuffer(context.buffer(right), 0, context.buffer(out),
@@ -203,7 +203,7 @@ TEST_CASE("a texture uploaded on the transfer queue is sampled on the graphics q
     MESSAGE("transfer queue: family " << transferQueue.family << " index " << transferQueue.index
                                       << "; graphics family " << graphicsQueue.family);
 
-    constexpr std::uint32_t kTexels = 4; // 2x2
+    static constexpr std::uint32_t kTexels = 4; // 2x2
     const std::array<std::uint8_t, std::size_t{kTexels} * 4> texels{
         10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160};
     const auto staging = hostBuffer(*device, texels.size(), rhi::MemoryLocation::Upload,
@@ -291,8 +291,8 @@ TEST_CASE("aliased transients share memory and keep results exact across frames"
     const auto pipeline = value(device->createComputePipeline(rhi::ComputePipelineDesc{
                                     .compute = {spirv, "computeMain"}, .debugName = "checksum"}),
                                 "pipeline");
-    constexpr std::uint32_t kCount = 1U << 20U; // 4 MiB per buffer
-    constexpr std::size_t kStages = 6;
+    static constexpr std::uint32_t kCount = 1U << 20U; // 4 MiB per buffer
+    static constexpr std::size_t kStages = 6;
     const auto output =
         hostBuffer(*device, std::uint64_t{kCount} * sizeof(std::uint32_t),
                    rhi::MemoryLocation::Readback, rhi::BufferUsage::TransferDst, "chain_out");
@@ -377,8 +377,8 @@ TEST_CASE("aliased textures and buffers render exact results, including over a w
                                                                .colorFormats = formats,
                                                                .debugName = "triangle"}),
               "pipeline");
-    constexpr std::uint32_t kSize = 64;
-    constexpr std::uint32_t kFill = 0x5A5A5A5AU;
+    static constexpr std::uint32_t kSize = 64;
+    static constexpr std::uint32_t kFill = 0x5A5A5A5AU;
     const auto pixels =
         hostBuffer(*device, std::uint64_t{kSize} * kSize * 4, rhi::MemoryLocation::Readback,
                    rhi::BufferUsage::TransferDst, "pixels");
@@ -493,8 +493,8 @@ TEST_CASE("async compute overlaps graphics according to pass timestamps") {
     const auto pipeline = value(device->createComputePipeline(rhi::ComputePipelineDesc{
                                     .compute = {spirv, "computeMain"}, .debugName = "busy_loop"}),
                                 "pipeline");
-    constexpr std::uint32_t kThreads = 4096;
-    constexpr std::uint32_t kIterations = 1U << 17U; // ~3 ms per queue on an RX 7900 XT
+    static constexpr std::uint32_t kThreads = 4096;
+    static constexpr std::uint32_t kIterations = 1U << 17U; // ~3 ms per queue on an RX 7900 XT
     const auto graphicsOut =
         hostBuffer(*device, std::uint64_t{kThreads} * 4, rhi::MemoryLocation::Readback,
                    rhi::BufferUsage::Storage, "busy_graphics");
@@ -518,7 +518,7 @@ TEST_CASE("async compute overlaps graphics according to pass timestamps") {
         return out;
     };
 
-    constexpr int kAttempts = 4;
+    static constexpr int kAttempts = 4;
     int overlapped = 0;
     std::optional<rhi::CalibratedTimestamp> calibration;
     if (device->optionalFeatures().calibratedTimestamps) {

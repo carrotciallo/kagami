@@ -250,7 +250,7 @@ public:
     /// Samples the device and host clocks together. Unsupported without
     /// OptionalFeatures::calibratedTimestamps. Device timestamps of all queues share the device
     /// time domain, so one calibration maps every queue.
-    Result<CalibratedTimestamp> calibrateTimestamps() const;
+    [[nodiscard]] Result<CalibratedTimestamp> calibrateTimestamps() const;
     /// Raw ticks written by CommandList::writeTimestamp() during the frame most recently
     /// recycled by beginFrame() (kFramesInFlight frames ago), indexed by query index. Pools are
     /// reset on the host (Charter §7.2).
