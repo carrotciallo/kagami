@@ -134,6 +134,13 @@ Each module under `engine/<module>/` MUST separate public headers from private i
    - **RTTI**: No `dynamic_cast` / `typeid` in engine code. RTTI stays enabled at build level because UBSan's `vptr` check requires it.
    - **Modules**: No C++20 named modules or `import std` until compiler, CMake, `clangd` and `clang-tidy` support is stable on all three toolchains; headers plus `#pragma once`.
    - **Allocation**: Hot paths (per-frame, per-entity, per-draw) allocate from `core` arenas/pools, not global `new` / `malloc`.
+6. **Code Shape** (complements §3.4 YAGNI):
+   - No interface, wrapper, factory or config knob until it has a second real caller; inline single-use indirection.
+   - Flat control flow: early returns; validate external input once at the module boundary (`std::expected`), then trust typed data. Broken invariants use `KAGAMI_ASSERT`, not defensive `if` branches.
+   - Model states as `std::variant` or `enum class` with exhaustive `std::visit` / `switch`; no `default:` in enum switches, so `-Wswitch` flags new enumerators.
+   - No `NOLINT`, `#pragma ... diagnostic ignored`, `reinterpret_cast` or C-style casts without an inline reason.
+   - File size: hand-written sources aim for ≤ 500 lines. An edit that pushes a file past 800 splits it along a natural boundary in the same change, or states why not. Existing oversized files (e.g. `engine/rhi/src/device.cpp`) are flagged, not split unprompted. Generated code and test data are exempt.
+   - Once a change works, do one cleanup pass over its diff: dead branches, unused parameters, single-use helpers.
 
 ---
 
