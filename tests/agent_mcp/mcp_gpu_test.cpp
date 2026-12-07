@@ -92,8 +92,11 @@ TEST_CASE("A6: rollback restores the hash; commit is captured and resets history
 TEST_CASE("A8: picks land within 1 mm, at the origin and 100 km away") {
     for (const Vec3d origin : {Vec3d{}, Vec3d{100'000.0, 0.0, 0.0}}) {
         McpRoom room(origin);
+        const runtime::EntityId roomId = room.entity("room");
+        const runtime::EntityId bottleId = room.entity("WaterBottle");
+        // Keep the room and WaterBottle (at -X, -Z, behind the room-wall camera frustum).
         for (const runtime::Entity& e : std::vector(room.world.state().entities)) {
-            if (e.name != "room") {
+            if (e.id != roomId && e.id != bottleId) {
                 room.call("entity_remove", std::format(R"({{"id":{}}})", e.id));
             }
         }
@@ -114,6 +117,7 @@ TEST_CASE("A8: picks land within 1 mm, at the origin and 100 km away") {
                 const double v = (j + 0.5) / 4.0;
                 const auto pick = room.call("view_pick", std::format(R"({{"u":{},"v":{}}})", u, v));
                 REQUIRE(yyjson_get_bool(pick.get("hit")));
+                CHECK(static_cast<runtime::EntityId>(pick.number("entity")) == roomId);
                 const auto px = static_cast<std::uint32_t>(u * kWidth);
                 const auto py = static_cast<std::uint32_t>(v * kHeight);
                 const Vec3 local{
@@ -131,6 +135,25 @@ TEST_CASE("A8: picks land within 1 mm, at the origin and 100 km away") {
             }
         }
         CHECK(probes == 20);
+
+        // Also verify picking the extra entity returns its exact EntityId at origin and 100 km.
+        const runtime::Entity* bottle = room.world.find(bottleId);
+        REQUIRE(bottle != nullptr);
+        REQUIRE(bottle->asset.has_value());
+        const runtime::Asset& bottleAsset = room.assets.at(bottle->asset.value_or(0));
+        const Vec3 localCenter = (bottleAsset.boundsMin + bottleAsset.boundsMax) * 0.5F;
+        const Vec3 scaled{localCenter.x * bottle->transform.scale.x,
+                          localCenter.y * bottle->transform.scale.y,
+                          localCenter.z * bottle->transform.scale.z};
+        const Vec3 rotated = rotate(bottle->transform.rotation, scaled);
+        const Vec3d target = bottle->transform.position + Vec3d{rotated.x, rotated.y, rotated.z};
+        room.call(
+            "view_set_camera",
+            std::format(R"({{"position":[{},{},{}],"look_at":[{},{},{}],"vertical_fov_deg":45}})",
+                        target.x, target.y, target.z + 0.8, target.x, target.y, target.z));
+        const auto entityPick = room.call("view_pick", R"({"u":0.5,"v":0.5})");
+        REQUIRE(yyjson_get_bool(entityPick.get("hit")));
+        CHECK(static_cast<runtime::EntityId>(entityPick.number("entity")) == bottleId);
     }
 }
 

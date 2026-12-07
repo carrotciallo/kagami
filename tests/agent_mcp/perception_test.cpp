@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <string>
 #include <vector>
@@ -66,6 +67,16 @@ TEST_CASE("luminance percentiles and the over-driven flag") {
     CHECK(normal.max == doctest::Approx(1e6).epsilon(1e-6));
     CHECK(normal.p99Relative == doctest::Approx(100.0 / (1.2 * 1024.0)).epsilon(1e-6));
     CHECK_FALSE(normal.overdriven);
+
+    // Non-finite radiance and extreme EV100 must still produce finite telemetry (no nth_element
+    // UB).
+    const std::vector<float> bad{std::numeric_limits<float>::quiet_NaN(),
+                                 std::numeric_limits<float>::infinity(), 10.0F, 10.0F};
+    const LuminanceStats sanitized = luminanceStats(grayPixels(bad), 200.0F);
+    CHECK(std::isfinite(sanitized.p50));
+    CHECK(std::isfinite(sanitized.p99));
+    CHECK(std::isfinite(sanitized.max));
+    CHECK(std::isfinite(sanitized.p99Relative));
 }
 
 TEST_CASE("false color bands follow exposure-relative luminance") {
@@ -135,6 +146,14 @@ TEST_CASE("JSON-RPC framing: initialize, tools/list, errors and notifications") 
         session,
         R"({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"no_such_tool"}})");
     CHECK(yyjson_get_bool(yyjson_obj_get(yyjson_obj_get(badTool.root, "result"), "isError")));
+
+    // Non-object root and object without method must return -32600 with id null.
+    const auto nonObj = exchange(session, "[1, 2, 3]");
+    CHECK(yyjson_get_int(yyjson_obj_get(yyjson_obj_get(nonObj.root, "error"), "code")) == -32600);
+    CHECK(yyjson_is_null(yyjson_obj_get(nonObj.root, "id")));
+    const auto noMethod = exchange(session, R"({"jsonrpc":"2.0"})");
+    CHECK(yyjson_get_int(yyjson_obj_get(yyjson_obj_get(noMethod.root, "error"), "code")) == -32600);
+    CHECK(yyjson_is_null(yyjson_obj_get(noMethod.root, "id")));
 }
 
 } // namespace kagami::agent_mcp

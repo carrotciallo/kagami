@@ -61,9 +61,13 @@ TEST_CASE("A3: long run with camera path, spinning object and MCP edits") {
     const runtime::EntityId spot = room.entity("spot");
     runtime::EntityId spawned = 0;
     for (int f = 0; f < frames; ++f) {
-        const double a = 0.01 * f;
-        room.call("view_set_camera",
-                  cameraJson({2.0 * std::sin(a), 1.6, 2.0 * std::cos(a)}, {0.0, 1.0, 0.0}));
+        // Move the camera every 10 frames so intermediate frames exercise temporal reprojection
+        // without resetting history.
+        if (f % 10 == 0) {
+            const double a = 0.01 * f;
+            room.call("view_set_camera",
+                      cameraJson({2.0 * std::sin(a), 1.6, 2.0 * std::cos(a)}, {0.0, 1.0, 0.0}));
+        }
         switch (f % 40) {
         case 5:
             room.call("txn_begin");
@@ -86,6 +90,8 @@ TEST_CASE("A3: long run with camera path, spinning object and MCP edits") {
             room.call("txn_begin");
             room.call("entity_remove", std::format(R"({{"id":{}}})", spawned));
             room.call("light_set", std::format(R"({{"id":{},"intensity":1,"unit":"cd"}})", spot));
+            // Render the uncommitted state before rolling back (ticks stay paused in txn).
+            room.frame();
             room.call("txn_rollback");
             REQUIRE(room.world.find(spawned) != nullptr);
             break;
@@ -99,7 +105,7 @@ TEST_CASE("A3: long run with camera path, spinning object and MCP edits") {
                                  : renderer::Readback::None,
                    {kWidth / 2, kHeight / 2});
     }
-    // Transactions open and close within one frame boundary, so no tick is lost.
+    // Every outer frame ticks once; the inner frame during case 26's open transaction stays paused.
     CHECK(room.world.tickIndex() == static_cast<std::uint64_t>(frames));
 }
 
@@ -116,12 +122,23 @@ TEST_CASE("A11: the room 100 km away matches the origin render and motion vector
                   cameraJson(origin + Vec3d{0.3, 1.6, 3.4}, origin + Vec3d{0.0, 1.0, 0.0}));
         Result result;
         result.display = displayBytes(converge(room, 64, renderer::Readback::Display));
-        room.call("view_set_camera",
-                  cameraJson(origin + Vec3d{0.35, 1.58, 3.3}, origin + Vec3d{0.05, 1.0, 0.0}));
-        const auto moved = value(room.session.renderView(renderer::Readback::Motion, {0, 0},
-                                                         renderer::Accumulation::Temporal, false),
-                                 "renderView");
-        result.motion = moved.motion;
+        // Exercise both camera motion and spinning-object motion over multiple steps.
+        room.world.setPaused(false);
+        for (int step = 0; step < 3; ++step) {
+            room.world.tick();
+            const double t = 0.02 * (step + 1);
+            room.call("view_set_camera",
+                      cameraJson(origin + Vec3d{0.3 + t, 1.6 - (0.3 * t), 3.4 - (2.0 * t)},
+                                 origin + Vec3d{t, 1.0, 0.0}));
+            const auto moved =
+                value(room.session.renderView(step == 2 ? renderer::Readback::Motion
+                                                        : renderer::Readback::None,
+                                              {0, 0}, renderer::Accumulation::Temporal, false),
+                      "renderView");
+            if (step == 2) {
+                result.motion = moved.motion;
+            }
+        }
         return result;
     };
     const Result near = render({});
@@ -130,11 +147,13 @@ TEST_CASE("A11: the room 100 km away matches the origin render and motion vector
     MESSAGE("A11 mean FLIP " << flip);
     CHECK(flip <= kFlipThreshold);
     REQUIRE(near.motion.size() == far.motion.size());
+    REQUIRE(near.motion.size() % 2 == 0);
     float maxDiff = 0.0F;
     float maxMotion = 0.0F;
-    for (std::size_t i = 0; i < near.motion.size(); ++i) {
-        maxDiff = std::max(maxDiff, std::abs(near.motion[i] - far.motion[i]));
-        maxMotion = std::max(maxMotion, std::abs(near.motion[i]));
+    for (std::size_t i = 0; i < near.motion.size(); i += 2) {
+        maxDiff = std::max(maxDiff, std::hypot(near.motion[i] - far.motion[i],
+                                               near.motion[i + 1] - far.motion[i + 1]));
+        maxMotion = std::max(maxMotion, std::hypot(near.motion[i], near.motion[i + 1]));
     }
     MESSAGE("A11 max motion " << maxMotion << " px, max difference " << maxDiff << " px");
     CHECK(maxMotion > 1.0F); // The camera really moved.
