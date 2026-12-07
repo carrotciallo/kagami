@@ -158,6 +158,13 @@ target_include_directories(kagami_rhi_unit_tests PRIVATE "${PROJECT_SOURCE_DIR}/
 kagami_configure_target(kagami_rhi_unit_tests)
 add_test(NAME rhi.unit COMMAND kagami_rhi_unit_tests)
 
+# --- runtime -------------------------------------------------------------------------------------
+
+add_executable(kagami_runtime_tests runtime/world_test.cpp runtime/assets_test.cpp)
+target_link_libraries(kagami_runtime_tests PRIVATE kagami::runtime doctest::doctest_with_main)
+kagami_configure_target(kagami_runtime_tests)
+add_test(NAME runtime.unit COMMAND kagami_runtime_tests)
+
 # --- render_graph -------------------------------------------------------------------------------
 
 add_executable(kagami_render_graph_unit_tests render_graph/render_graph_unit_test.cpp)
@@ -262,6 +269,25 @@ if(NOT CMAKE_CROSSCOMPILING)
     foreach(_pass IN ITEMS sync gpuav)
         add_test(NAME renderer.gpu.${_pass} COMMAND kagami_renderer_gpu_tests)
         set_tests_properties(renderer.gpu.${_pass} PROPERTIES
+            SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu
+            FAIL_REGULAR_EXPRESSION "${_kagami_validation_log_pattern}"
+            ENVIRONMENT "KAGAMI_TEST_VALIDATION=${_pass};${_kagami_gpu_test_env}")
+    endforeach()
+
+    # Runtime suite: the Mirror-0 room through world, assets and frame builder.
+    add_executable(kagami_runtime_gpu_tests rhi/rhi_gpu_main.cpp runtime/runtime_gpu_test.cpp)
+    target_link_libraries(kagami_runtime_gpu_tests PRIVATE kagami::runtime doctest::doctest)
+    target_compile_definitions(kagami_runtime_gpu_tests PRIVATE
+        KAGAMI_RHI_SPIRV_DIR="${CMAKE_CURRENT_BINARY_DIR}/spirv"
+        KAGAMI_SHADER_DIR="${KAGAMI_SHADER_DIR}"
+        KAGAMI_SAMPLE_MODEL_DIR="${KAGAMI_SAMPLE_MODEL_DIR}")
+    kagami_configure_target(kagami_runtime_gpu_tests)
+    target_include_directories(kagami_runtime_gpu_tests PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/support" "${CMAKE_CURRENT_SOURCE_DIR}/renderer")
+    add_dependencies(kagami_runtime_gpu_tests kagami_shaders)
+    foreach(_pass IN ITEMS sync gpuav)
+        add_test(NAME runtime.gpu.${_pass} COMMAND kagami_runtime_gpu_tests)
+        set_tests_properties(runtime.gpu.${_pass} PROPERTIES
             SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu
             FAIL_REGULAR_EXPRESSION "${_kagami_validation_log_pattern}"
             ENVIRONMENT "KAGAMI_TEST_VALIDATION=${_pass};${_kagami_gpu_test_env}")

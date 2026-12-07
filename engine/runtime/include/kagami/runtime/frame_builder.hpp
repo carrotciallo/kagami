@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+// Bridges the world's interpolated render state to a renderer::FrameDesc: one instance per
+// asset part, light records plus visible proxies for rect lights, last-rendered placements for
+// motion vectors, and history resets whenever the world revision changes (Charter §21.2).
+
+#include <kagami/core/error.hpp>
+#include <kagami/renderer/renderer.hpp>
+#include <kagami/runtime/assets.hpp>
+#include <kagami/runtime/world.hpp>
+
+#include <array>
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <utility>
+#include <vector>
+
+namespace kagami::runtime {
+
+class FrameBuilder {
+public:
+    /// Uploads the rect-light proxy panel.
+    [[nodiscard]] static Result<FrameBuilder> create(renderer::Renderer& renderer);
+
+    /// Builds the next frame. The returned spans stay valid until the next build() call.
+    [[nodiscard]] Result<renderer::FrameDesc> build(const World& world, const AssetLibrary& assets,
+                                                    renderer::Renderer& renderer);
+
+private:
+    explicit FrameBuilder(renderer::MeshId panel) noexcept : panel_(panel) {}
+    [[nodiscard]] Result<renderer::MaterialId> proxyMaterial(const Light& light,
+                                                             renderer::Renderer& renderer);
+    [[nodiscard]] Result<void> addLight(EntityId id, const Light& light,
+                                        const renderer::Placement& current,
+                                        const renderer::Placement& previous,
+                                        renderer::Renderer& renderer);
+    [[nodiscard]] renderer::Placement previousOf(EntityId id,
+                                                 const renderer::Placement& current) const;
+
+    renderer::MeshId panel_;
+    std::vector<renderer::InstanceDesc> instances_;
+    std::vector<renderer::LightDesc> lights_;
+    /// Last rendered placement per entity, sorted by id (motion vectors).
+    std::vector<std::pair<EntityId, renderer::Placement>> rendered_;
+    std::vector<std::pair<EntityId, renderer::Placement>> next_;
+    std::optional<renderer::CameraDesc> previousCamera_;
+    /// Rect-light proxy materials keyed by emitted Rec.709 radiance bit patterns.
+    std::map<std::array<std::uint32_t, 3>, renderer::MaterialId> proxyMaterials_;
+    std::optional<std::uint64_t> revision_;
+    std::uint32_t frameIndex_ = 0;
+};
+
+} // namespace kagami::runtime
