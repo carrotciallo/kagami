@@ -1,0 +1,183 @@
+// SPDX-License-Identifier: Apache-2.0
+// Long validation run with MCP edits (A3), large-world precision (A11) and FLIP goldens of the
+// room (A5d).
+#include "flip_compare.hpp"
+#include "mcp_fixtures.hpp"
+
+#include <kagami/agent_mcp/perception.hpp>
+#include <kagami/platform/system.hpp>
+
+#include <doctest/doctest.h>
+#include <stb_image.h>
+
+#include <cmath>
+#include <cstring>
+#include <format>
+#include <string>
+#include <vector>
+
+namespace kagami::test {
+namespace {
+
+constexpr std::uint32_t kWidth = 320;
+constexpr std::uint32_t kHeight = 180;
+/// Mean FLIP error tolerated against goldens and between the origin and 100 km renders.
+constexpr float kFlipThreshold = 0.02F;
+
+std::string cameraJson(const Vec3d& position, const Vec3d& target) {
+    return std::format(R"({{"position":[{},{},{}],"look_at":[{},{},{}]}})", position.x, position.y,
+                       position.z, target.x, target.y, target.z);
+}
+
+std::vector<std::uint8_t> displayBytes(const renderer::FrameReadback& frame) {
+    std::vector<std::uint8_t> bytes;
+    for (const std::uint32_t w : frame.display) {
+        for (unsigned shift = 0; shift < 32U; shift += 8U) {
+            bytes.push_back(static_cast<std::uint8_t>(w >> shift));
+        }
+    }
+    return bytes;
+}
+
+/// Converged (1/N) render of the current view.
+renderer::FrameReadback converge(McpRoom& room, std::uint32_t frames,
+                                 renderer::Readback readbacks) {
+    renderer::FrameReadback last;
+    for (std::uint32_t i = 0; i < frames; ++i) {
+        last = value(room.session.renderView(i + 1 == frames ? readbacks : renderer::Readback::None,
+                                             {0, 0}, renderer::Accumulation::Converge, i == 0),
+                     "renderView");
+    }
+    return last;
+}
+
+} // namespace
+
+TEST_CASE("A3: long run with camera path, spinning object and MCP edits") {
+    const bool gpuAssisted = validationFromEnvironment() == rhi::ValidationMode::GpuAssisted;
+    const int frames = gpuAssisted ? 120 : 1000;
+    McpRoom room;
+    room.call("view_capture", std::format(R"({{"width":{},"height":{}}})", kWidth, kHeight));
+    const runtime::EntityId spot = room.entity("spot");
+    runtime::EntityId spawned = 0;
+    for (int f = 0; f < frames; ++f) {
+        const double a = 0.01 * f;
+        room.call("view_set_camera",
+                  cameraJson({2.0 * std::sin(a), 1.6, 2.0 * std::cos(a)}, {0.0, 1.0, 0.0}));
+        switch (f % 40) {
+        case 5:
+            room.call("txn_begin");
+            spawned = static_cast<runtime::EntityId>(
+                room.call("entity_spawn", R"({"asset":"Avocado","position":[0,1,0],"scale":3})")
+                    .number("id"));
+            room.call("txn_commit");
+            break;
+        case 12:
+            room.call(
+                "entity_set_transform",
+                std::format(R"({{"id":{},"position":[0.5,1.2,-0.5],"rotation_deg":[0,{},0]}})",
+                            spawned, f % 360));
+            break;
+        case 19:
+            room.call("light_set", std::format(R"({{"id":{},"intensity":{},"unit":"lm"}})", spot,
+                                               2000 + ((f % 7) * 100)));
+            break;
+        case 26:
+            room.call("txn_begin");
+            room.call("entity_remove", std::format(R"({{"id":{}}})", spawned));
+            room.call("light_set", std::format(R"({{"id":{},"intensity":1,"unit":"cd"}})", spot));
+            room.call("txn_rollback");
+            REQUIRE(room.world.find(spawned) != nullptr);
+            break;
+        case 33:
+            room.call("entity_remove", std::format(R"({{"id":{}}})", spawned));
+            break;
+        default:
+            break;
+        }
+        room.frame(f % 100 == 99 ? renderer::Readback::Radiance | renderer::Readback::Pick
+                                 : renderer::Readback::None,
+                   {kWidth / 2, kHeight / 2});
+    }
+    // Transactions open and close within one frame boundary, so no tick is lost.
+    CHECK(room.world.tickIndex() == static_cast<std::uint64_t>(frames));
+}
+
+TEST_CASE("A11: the room 100 km away matches the origin render and motion vectors") {
+    struct Result {
+        std::vector<std::uint8_t> display;
+        std::vector<float> motion;
+    };
+    const auto render = [](const Vec3d& origin) {
+        McpRoom room(origin);
+        room.world.setPaused(true); // Only the camera moves.
+        room.call("view_capture", std::format(R"({{"width":{},"height":{}}})", kWidth, kHeight));
+        room.call("view_set_camera",
+                  cameraJson(origin + Vec3d{0.3, 1.6, 3.4}, origin + Vec3d{0.0, 1.0, 0.0}));
+        Result result;
+        result.display = displayBytes(converge(room, 64, renderer::Readback::Display));
+        room.call("view_set_camera",
+                  cameraJson(origin + Vec3d{0.35, 1.58, 3.3}, origin + Vec3d{0.05, 1.0, 0.0}));
+        const auto moved = value(room.session.renderView(renderer::Readback::Motion, {0, 0},
+                                                         renderer::Accumulation::Temporal, false),
+                                 "renderView");
+        result.motion = moved.motion;
+        return result;
+    };
+    const Result near = render({});
+    const Result far = render({100'000.0, 0.0, 0.0});
+    const float flip = meanFlip(near.display, far.display, kWidth, kHeight);
+    MESSAGE("A11 mean FLIP " << flip);
+    CHECK(flip <= kFlipThreshold);
+    REQUIRE(near.motion.size() == far.motion.size());
+    float maxDiff = 0.0F;
+    float maxMotion = 0.0F;
+    for (std::size_t i = 0; i < near.motion.size(); ++i) {
+        maxDiff = std::max(maxDiff, std::abs(near.motion[i] - far.motion[i]));
+        maxMotion = std::max(maxMotion, std::abs(near.motion[i]));
+    }
+    MESSAGE("A11 max motion " << maxMotion << " px, max difference " << maxDiff << " px");
+    CHECK(maxMotion > 1.0F); // The camera really moved.
+    CHECK(maxDiff <= 0.01F);
+}
+
+TEST_CASE("A5d: FLIP goldens of three room views") {
+    // KAGAMI_UPDATE_GOLDENS=1 rewrites tests/data/goldens after a deliberate rendering change.
+    const bool update = environmentValue("KAGAMI_UPDATE_GOLDENS") == "1";
+    const std::array<std::pair<Vec3d, Vec3d>, 3> views{{
+        {{0.0, 1.6, 3.6}, {0.0, 1.2, -4.0}},  // Down the room towards the window.
+        {{2.2, 1.4, 2.8}, {-1.5, 0.6, -1.5}}, // Across the plinths.
+        {{-2.0, 1.2, -2.5}, {1.6, 0.9, 1.0}}, // Back towards the spinning BoomBox.
+    }};
+    McpRoom room;
+    room.world.setPaused(true);
+    room.call("view_capture", std::format(R"({{"width":{},"height":{}}})", kWidth, kHeight));
+    for (std::size_t v = 0; v < views.size(); ++v) {
+        room.call("view_set_camera", cameraJson(views.at(v).first, views.at(v).second));
+        const auto rgba = displayBytes(converge(room, 256, renderer::Readback::Display));
+        const std::string path = std::format("{}/room_view{}.png", KAGAMI_GOLDEN_DIR, v);
+        if (update) {
+            const auto png = value(agent_mcp::encodePng(kWidth, kHeight, rgba), "encodePng");
+            unwrap(platform::writeFileAtomic(path, png), "writeFileAtomic");
+            continue;
+        }
+        const auto file = value(platform::readFile(path), "readFile golden");
+        std::vector<stbi_uc> bytes(file.size());
+        std::memcpy(bytes.data(), file.data(), file.size());
+        int w = 0;
+        int h = 0;
+        int channels = 0;
+        const std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> golden(
+            stbi_load_from_memory(bytes.data(), static_cast<int>(bytes.size()), &w, &h, &channels,
+                                  4),
+            &stbi_image_free);
+        REQUIRE(golden != nullptr);
+        REQUIRE(w == static_cast<int>(kWidth));
+        REQUIRE(h == static_cast<int>(kHeight));
+        const float flip = meanFlip(std::span(golden.get(), rgba.size()), rgba, kWidth, kHeight);
+        MESSAGE("golden view " << v << " mean FLIP " << flip);
+        CHECK(flip <= kFlipThreshold);
+    }
+}
+
+} // namespace kagami::test

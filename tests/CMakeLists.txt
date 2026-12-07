@@ -302,13 +302,20 @@ if(NOT CMAKE_CROSSCOMPILING)
     endforeach()
 
     # MCP suite: tools, transactions and perception against the rendered room.
-    add_executable(kagami_agent_mcp_gpu_tests rhi/rhi_gpu_main.cpp agent_mcp/mcp_gpu_test.cpp)
+    add_executable(kagami_agent_mcp_gpu_tests
+        rhi/rhi_gpu_main.cpp
+        agent_mcp/mcp_gpu_test.cpp
+        agent_mcp/mcp_long_gpu_test.cpp
+        support/flip_compare.cpp)
+    # clang-analyzer follows a malloc path inside the vendored FLIP.h; the wrapper is not linted.
+    set_source_files_properties(support/flip_compare.cpp PROPERTIES SKIP_LINTING ON)
     target_link_libraries(kagami_agent_mcp_gpu_tests PRIVATE
-        kagami::agent_mcp kagami_yyjson doctest::doctest)
+        kagami::agent_mcp kagami_yyjson kagami_stb kagami_flip doctest::doctest)
     target_compile_definitions(kagami_agent_mcp_gpu_tests PRIVATE
         KAGAMI_RHI_SPIRV_DIR="${CMAKE_CURRENT_BINARY_DIR}/spirv"
         KAGAMI_SHADER_DIR="${KAGAMI_SHADER_DIR}"
-        KAGAMI_SAMPLE_MODEL_DIR="${KAGAMI_SAMPLE_MODEL_DIR}")
+        KAGAMI_SAMPLE_MODEL_DIR="${KAGAMI_SAMPLE_MODEL_DIR}"
+        KAGAMI_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/goldens")
     kagami_configure_target(kagami_agent_mcp_gpu_tests)
     target_include_directories(kagami_agent_mcp_gpu_tests PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/support" "${CMAKE_CURRENT_SOURCE_DIR}/renderer")
