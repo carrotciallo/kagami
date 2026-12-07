@@ -115,6 +115,14 @@ struct DeviceLostReport {
 };
 
 /// Fault description used by injectDeviceLost() in place of driver fault info.
+/// A device timestamp and the host monotonic clock sampled together
+/// (VK_KHR_calibrated_timestamps).
+struct CalibratedTimestamp {
+    std::uint64_t deviceTicks = 0;
+    std::uint64_t hostNanoseconds = 0; ///< CLOCK_MONOTONIC on Linux, QPC on Windows.
+    std::uint64_t maxDeviationNanoseconds = 0;
+};
+
 struct InjectedFault {
     std::string description;
     std::vector<std::string> details;
@@ -239,6 +247,10 @@ public:
     [[nodiscard]] QueueInfo queueInfo(QueueType queue) const noexcept;
     /// Nanoseconds per timestamp tick.
     [[nodiscard]] double timestampPeriod() const noexcept;
+    /// Samples the device and host clocks together. Unsupported without
+    /// OptionalFeatures::calibratedTimestamps. Device timestamps of all queues share the device
+    /// time domain, so one calibration maps every queue.
+    Result<CalibratedTimestamp> calibrateTimestamps() const;
     /// Raw ticks written by CommandList::writeTimestamp() during the frame most recently
     /// recycled by beginFrame() (kFramesInFlight frames ago), indexed by query index. Pools are
     /// reset on the host (Charter §7.2).
@@ -259,12 +271,16 @@ public:
     // --- Resources ---
 
     Result<BufferHandle> createBuffer(const BufferDesc& desc);
+    /// A device-local buffer placed in a memory block; not charged to its own category.
+    Result<BufferHandle> createBuffer(const BufferDesc& desc, const MemoryPlacement& placement);
     void destroyBuffer(BufferHandle handle);
     [[nodiscard]] std::uint64_t bufferAddress(BufferHandle handle) const;
     /// Mapped bytes of an Upload or Readback buffer; empty for Device buffers.
     [[nodiscard]] std::span<std::byte> mappedBytes(BufferHandle handle) const;
 
     Result<TextureHandle> createTexture(const TextureDesc& desc);
+    /// A texture placed in a memory block; not charged to its own category.
+    Result<TextureHandle> createTexture(const TextureDesc& desc, const MemoryPlacement& placement);
     void destroyTexture(TextureHandle handle);
     /// Bindless slots; 0 when the texture lacks Sampled / Storage usage.
     [[nodiscard]] std::uint32_t sampledIndex(TextureHandle handle) const;
@@ -275,6 +291,13 @@ public:
     [[nodiscard]] std::uint32_t samplerIndex(SamplerHandle handle) const;
 
     [[nodiscard]] MemoryStats memoryStats() const;
+
+    /// Requirements of a resource placed with MemoryPlacement (no resource is created).
+    [[nodiscard]] Result<MemoryRequirements> memoryRequirements(const TextureDesc& desc) const;
+    [[nodiscard]] Result<MemoryRequirements> memoryRequirements(const BufferDesc& desc) const;
+    Result<MemoryBlockHandle> createMemoryBlock(const MemoryBlockDesc& desc);
+    /// Deferred like other resources; resources placed in the block must be destroyed first.
+    void destroyMemoryBlock(MemoryBlockHandle handle);
 
     // --- Pipelines ---
 

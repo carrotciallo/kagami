@@ -4,6 +4,7 @@
 
 #include <kagami/core/assert.hpp>
 #include <kagami/core/log.hpp>
+#include <kagami/core/profile.hpp>
 #include <kagami/shader_lib/bindless.hpp>
 
 #include <algorithm>
@@ -293,7 +294,7 @@ Device::Impl::Impl()
     : sampledSlots(gpu::kMaxSampledTextures), storageSlots(gpu::kMaxStorageTextures),
       samplerSlots(gpu::kMaxSamplers), accelerationSlots(gpu::kMaxAccelerationStructures),
       buffers(16384), textures(16384), samplers(gpu::kMaxSamplers), pipelines(4096),
-      accelerationStructures(4096), swapchains(16) {}
+      accelerationStructures(4096), swapchains(16), memoryBlocks(256) {}
 
 Device::Impl::~Impl() {
     destroy();
@@ -644,6 +645,12 @@ Result<void> Device::Impl::createDevice() {
         setDebugName(VK_OBJECT_TYPE_SEMAPHORE, state.timeline,
                      std::format("timeline.{}", toString(static_cast<QueueType>(q))));
     }
+    for (const detail::QueueAssignment& assignment : queueMapping) {
+        const auto used = std::span(sharingFamilies).first(sharingFamilyCount);
+        if (std::ranges::find(used, assignment.family) == used.end()) {
+            sharingFamilies[sharingFamilyCount++] = assignment.family;
+        }
+    }
 
     VmaAllocatorCreateInfo allocatorInfo{
         .flags = VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT,
@@ -815,13 +822,23 @@ void Device::Impl::destroyLiveObjects() {
         vkDestroyImageView(device, record.view, nullptr);
         if (record.allocation != VK_NULL_HANDLE) {
             vmaDestroyImage(allocator, record.image, record.allocation);
+        } else if (record.placed) {
+            vkDestroyImage(device, record.image, nullptr);
         }
     });
     samplers.forEach([this](SamplerHandle, SamplerRecord& record) {
         vkDestroySampler(device, record.sampler, nullptr);
     });
     buffers.forEach([this](BufferHandle, BufferRecord& record) {
-        vmaDestroyBuffer(allocator, record.buffer, record.allocation);
+        if (record.allocation != VK_NULL_HANDLE) {
+            vmaDestroyBuffer(allocator, record.buffer, record.allocation);
+        } else {
+            vkDestroyBuffer(device, record.buffer, nullptr);
+        }
+    });
+    // After every placed resource.
+    memoryBlocks.forEach([this](MemoryBlockHandle, MemoryBlockRecord& record) {
+        vmaFreeMemory(allocator, record.allocation);
     });
 }
 
@@ -920,10 +937,20 @@ void Device::Impl::collectRetired(bool all) {
 
 void Device::Impl::destroyRetired(RetiredObject& object) {
     vkDestroyImageView(device, object.view, nullptr);
-    if (object.image != VK_NULL_HANDLE && object.allocation != VK_NULL_HANDLE) {
-        vmaDestroyImage(allocator, object.image, object.allocation);
+    if (object.image != VK_NULL_HANDLE) {
+        if (object.allocation != VK_NULL_HANDLE) {
+            vmaDestroyImage(allocator, object.image, object.allocation);
+        } else {
+            vkDestroyImage(device, object.image, nullptr); // placed
+        }
     } else if (object.buffer != VK_NULL_HANDLE) {
-        vmaDestroyBuffer(allocator, object.buffer, object.allocation);
+        if (object.allocation != VK_NULL_HANDLE) {
+            vmaDestroyBuffer(allocator, object.buffer, object.allocation);
+        } else {
+            vkDestroyBuffer(device, object.buffer, nullptr); // placed
+        }
+    } else if (object.allocation != VK_NULL_HANDLE) {
+        vmaFreeMemory(allocator, object.allocation); // memory block
     }
     vkDestroySampler(device, object.sampler, nullptr);
     vkDestroyPipeline(device, object.pipeline, nullptr);
@@ -1005,6 +1032,45 @@ double Device::timestampPeriod() const noexcept {
     return static_cast<double>(impl_->properties.properties.limits.timestampPeriod);
 }
 
+Result<CalibratedTimestamp> Device::calibrateTimestamps() const {
+    const Impl& d = *impl_;
+    if (auto lost = d.lostError()) {
+        return std::unexpected(*lost);
+    }
+    if (!d.optional.calibratedTimestamps) {
+        return makeError(ErrorCode::Unsupported, "VK_KHR_calibrated_timestamps is unavailable");
+    }
+#ifdef _WIN32
+    constexpr VkTimeDomainKHR kHostDomain = VK_TIME_DOMAIN_QUERY_PERFORMANCE_COUNTER_KHR;
+#else
+    constexpr VkTimeDomainKHR kHostDomain = VK_TIME_DOMAIN_CLOCK_MONOTONIC_KHR;
+#endif
+    const std::array<VkCalibratedTimestampInfoKHR, 2> infos{{
+        {.sType = VK_STRUCTURE_TYPE_CALIBRATED_TIMESTAMP_INFO_KHR,
+         .timeDomain = VK_TIME_DOMAIN_DEVICE_KHR},
+        {.sType = VK_STRUCTURE_TYPE_CALIBRATED_TIMESTAMP_INFO_KHR, .timeDomain = kHostDomain},
+    }};
+    std::array<std::uint64_t, 2> values{};
+    std::uint64_t deviation = 0;
+    if (const VkResult result =
+            vkGetCalibratedTimestampsKHR(d.device, static_cast<std::uint32_t>(infos.size()),
+                                         infos.data(), values.data(), &deviation);
+        result != VK_SUCCESS) {
+        return std::unexpected(vk::makeVkError(result, "vkGetCalibratedTimestampsKHR"));
+    }
+    std::uint64_t host = values[1];
+#ifdef _WIN32
+    LARGE_INTEGER frequency{};
+    QueryPerformanceFrequency(&frequency);
+    const auto ticksPerSecond = static_cast<std::uint64_t>(frequency.QuadPart);
+    constexpr std::uint64_t kNanosecondsPerSecond = 1'000'000'000;
+    host = (host / ticksPerSecond) * kNanosecondsPerSecond +
+           (host % ticksPerSecond) * kNanosecondsPerSecond / ticksPerSecond;
+#endif
+    return CalibratedTimestamp{
+        .deviceTicks = values[0], .hostNanoseconds = host, .maxDeviationNanoseconds = deviation};
+}
+
 std::span<const std::uint64_t> Device::resolvedTimestamps(QueueType queue) const {
     return impl_->queues[static_cast<std::size_t>(queue)].resolvedTimestamps;
 }
@@ -1043,6 +1109,9 @@ Result<void> Device::Impl::resolveTimestamps(FrameQueueState& state, QueueState&
 }
 
 Result<void> Device::beginFrame() {
+    // A frame boundary on the profiler timeline (no-op without KAGAMI_ENABLE_TRACY).
+    KAGAMI_PROFILE_FRAME();
+    KAGAMI_PROFILE_ZONE("Device::beginFrame");
     Impl& d = *impl_;
     if (auto lost = d.lostError()) {
         return std::unexpected(*lost);
@@ -1146,6 +1215,7 @@ Result<CommandList> Device::beginCommandList(QueueType queue) {
 }
 
 Result<SyncPoint> Device::submit(const SubmitDesc& desc) {
+    KAGAMI_PROFILE_ZONE("Device::submit");
     Impl& d = *impl_;
     if (auto lost = d.lostError()) {
         return std::unexpected(*lost);

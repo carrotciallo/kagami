@@ -55,7 +55,7 @@ namespace vk {
 
 struct BufferRecord {
     VkBuffer buffer = VK_NULL_HANDLE;
-    VmaAllocation allocation = VK_NULL_HANDLE;
+    VmaAllocation allocation = VK_NULL_HANDLE; ///< Null for buffers placed in a memory block.
     std::uint64_t size = 0;
     std::uint64_t address = 0;
     std::byte* mapped = nullptr;
@@ -66,7 +66,8 @@ struct BufferRecord {
 struct TextureRecord {
     VkImage image = VK_NULL_HANDLE;
     VkImageView view = VK_NULL_HANDLE;
-    VmaAllocation allocation = VK_NULL_HANDLE; ///< Null for swapchain images.
+    VmaAllocation allocation = VK_NULL_HANDLE; ///< Null for swapchain and placed images.
+    bool placed = false;                       ///< Placed in a memory block (owns the image).
     Format format = Format::Undefined;
     std::uint32_t width = 0;
     std::uint32_t height = 0;
@@ -75,6 +76,13 @@ struct TextureRecord {
     std::uint32_t sampledSlot = 0;
     std::uint32_t storageSlot = 0;
     MemoryCategory category = MemoryCategory::Textures;
+    std::uint64_t charged = 0;
+};
+
+struct MemoryBlockRecord {
+    VmaAllocation allocation = VK_NULL_HANDLE;
+    std::uint64_t size = 0;
+    MemoryCategory category = MemoryCategory::TransientTargets;
     std::uint64_t charged = 0;
 };
 
@@ -218,6 +226,8 @@ struct RetiredObject {
     VkBuffer buffer = VK_NULL_HANDLE;
     VkImage image = VK_NULL_HANDLE;
     VkImageView view = VK_NULL_HANDLE;
+    /// With an image or buffer: its dedicated allocation (null when placed). Alone: a memory
+    /// block.
     VmaAllocation allocation = VK_NULL_HANDLE;
     VkSampler sampler = VK_NULL_HANDLE;
     VkPipeline pipeline = VK_NULL_HANDLE;
@@ -284,7 +294,11 @@ struct Device::Impl {
 
     // resources.cpp
     Result<BufferHandle> createBufferInternal(const BufferDesc& desc, VkBufferUsageFlags extraUsage,
-                                              std::uint64_t alignment);
+                                              std::uint64_t alignment, bool concurrent = false);
+    [[nodiscard]] Result<void> validateTexture(const TextureDesc& textureDesc) const;
+    /// Creates the view and bindless slots of an image already in `record`, then registers it;
+    /// destroys the image (and refunds its charge) on failure.
+    Result<TextureHandle> finishTexture(TextureRecord& record, const TextureDesc& textureDesc);
     void writeTextureDescriptors(const TextureRecord& record);
     [[nodiscard]] const BufferRecord& buffer(BufferHandle handle) const;
     [[nodiscard]] const TextureRecord& texture(TextureHandle handle) const;
@@ -372,6 +386,10 @@ struct Device::Impl {
     HandlePool<PipelineRecord, PipelineTag> pipelines;
     HandlePool<AccelerationStructureRecord, AccelerationStructureTag> accelerationStructures;
     HandlePool<SwapchainRecord, SwapchainTag> swapchains;
+    HandlePool<MemoryBlockRecord, MemoryBlockTag> memoryBlocks;
+    /// Distinct queue families used by the logical queues (for concurrent sharing).
+    std::array<std::uint32_t, kQueueTypeCount> sharingFamilies{};
+    std::uint32_t sharingFamilyCount = 0;
 
     BufferHandle breadcrumbBuffer;
     std::uint32_t* breadcrumbs = nullptr;

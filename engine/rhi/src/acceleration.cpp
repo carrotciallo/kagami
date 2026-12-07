@@ -80,7 +80,9 @@ createStructure(Device::Impl& d, AccelerationStructureRecord record,
                    .location = MemoryLocation::Device,
                    .category = MemoryCategory::AccelerationStructures,
                    .debugName = debugName},
-        VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR, kStorageAlignment);
+        // Concurrent: structures built on one queue and traced on another need no ownership
+        // transfer, only the graph's timeline waits (docs/render_graph.md).
+        VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR, kStorageAlignment, true);
     if (!storage) {
         return std::unexpected(storage.error());
     }

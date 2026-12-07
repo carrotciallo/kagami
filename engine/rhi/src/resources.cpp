@@ -54,19 +54,25 @@ MemoryStats Device::memoryStats() const {
 
 Result<BufferHandle> Device::Impl::createBufferInternal(const BufferDesc& bufferDesc,
                                                         VkBufferUsageFlags extraUsage,
-                                                        std::uint64_t alignment) {
+                                                        std::uint64_t alignment, bool concurrent) {
     if (auto lost = lostError()) {
         return std::unexpected(*lost);
     }
     if (bufferDesc.size == 0) {
         return makeError(ErrorCode::InvalidArgument, "buffer size must be positive");
     }
-    const VkBufferCreateInfo bufferInfo{
+    VkBufferCreateInfo bufferInfo{
         .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
         .size = bufferDesc.size,
         .usage = vk::toVk(bufferDesc.usage) | extraUsage,
         .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
     };
+    // Concurrent buffers are shared by every used queue family without ownership transfers.
+    if (concurrent && sharingFamilyCount > 1) {
+        bufferInfo.sharingMode = VK_SHARING_MODE_CONCURRENT;
+        bufferInfo.queueFamilyIndexCount = sharingFamilyCount;
+        bufferInfo.pQueueFamilyIndices = sharingFamilies.data();
+    }
     VmaAllocationCreateInfo allocationInfo{.usage = VMA_MEMORY_USAGE_AUTO};
     switch (bufferDesc.location) {
     case MemoryLocation::Device:
@@ -127,6 +133,68 @@ Result<BufferHandle> Device::createBuffer(const BufferDesc& desc) {
         alignment = std::max(alignment, impl_->scratchAlignment());
     }
     return impl_->createBufferInternal(desc, 0, alignment);
+}
+
+Result<BufferHandle> Device::createBuffer(const BufferDesc& desc,
+                                          const MemoryPlacement& placement) {
+    Impl& d = *impl_;
+    if (auto lost = d.lostError()) {
+        return std::unexpected(*lost);
+    }
+    if (desc.size == 0 || desc.location != MemoryLocation::Device) {
+        return makeError(ErrorCode::InvalidArgument, "placed buffers are device-local and sized");
+    }
+    const MemoryBlockRecord* block = d.memoryBlocks.get(placement.block);
+    KAGAMI_ASSERT(block != nullptr, "stale or invalid MemoryBlockHandle");
+    const VkBufferCreateInfo bufferInfo{
+        .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+        .size = desc.size,
+        .usage = vk::toVk(desc.usage),
+        .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+    };
+    const auto requirements = memoryRequirements(desc);
+    if (!requirements) {
+        return std::unexpected(requirements.error());
+    }
+    KAGAMI_ASSERT(placement.offset % requirements->alignment == 0 &&
+                      placement.offset + requirements->size <= block->size,
+                  "placement outside the memory block or misaligned");
+    BufferRecord record{.category = block->category};
+    if (const VkResult result = vmaCreateAliasingBuffer2(
+            d.allocator, block->allocation, placement.offset, &bufferInfo, &record.buffer);
+        result != VK_SUCCESS) {
+        return std::unexpected(d.fail(result, "vmaCreateAliasingBuffer2"));
+    }
+    record.size = desc.size;
+    const VkBufferDeviceAddressInfo addressInfo{
+        .sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO, .buffer = record.buffer};
+    record.address = vkGetBufferDeviceAddress(d.device, &addressInfo);
+    d.setDebugName(VK_OBJECT_TYPE_BUFFER, record.buffer, desc.debugName);
+    auto handle = d.buffers.emplace(record);
+    if (!handle) {
+        vkDestroyBuffer(d.device, record.buffer, nullptr);
+    }
+    return handle;
+}
+
+Result<MemoryRequirements> Device::memoryRequirements(const BufferDesc& desc) const {
+    const Impl& d = *impl_;
+    if (desc.size == 0) {
+        return makeError(ErrorCode::InvalidArgument, "buffer size must be positive");
+    }
+    const VkBufferCreateInfo bufferInfo{
+        .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+        .size = desc.size,
+        .usage = vk::toVk(desc.usage),
+        .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+    };
+    const VkDeviceBufferMemoryRequirements query{
+        .sType = VK_STRUCTURE_TYPE_DEVICE_BUFFER_MEMORY_REQUIREMENTS, .pCreateInfo = &bufferInfo};
+    VkMemoryRequirements2 result{.sType = VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2};
+    vkGetDeviceBufferMemoryRequirements(d.device, &query, &result);
+    return MemoryRequirements{.size = result.memoryRequirements.size,
+                              .alignment = result.memoryRequirements.alignment,
+                              .memoryTypeBits = result.memoryRequirements.memoryTypeBits};
 }
 
 void Device::destroyBuffer(BufferHandle handle) {
@@ -195,44 +263,112 @@ void Device::Impl::writeTextureDescriptors(const TextureRecord& record) {
     }
 }
 
-Result<TextureHandle> Device::createTexture(const TextureDesc& desc) {
-    Impl& d = *impl_;
-    if (auto lost = d.lostError()) {
-        return std::unexpected(*lost);
-    }
-    const auto mipLimit =
-        static_cast<std::uint32_t>(std::bit_width(std::max(desc.width, desc.height)));
-    if (desc.width == 0 || desc.height == 0 || desc.mipLevels == 0 || desc.mipLevels > mipLimit ||
-        desc.usage == TextureUsage::None || desc.format == Format::Undefined ||
-        desc.format == Format::Rgb32Float) {
-        return makeError(ErrorCode::InvalidArgument, "invalid texture descriptor");
-    }
-    const VkFormat format = vk::toVk(desc.format);
-    const VkImageUsageFlags usage = vk::toVk(desc.usage);
-    VkImageFormatProperties limits{};
-    if (vkGetPhysicalDeviceImageFormatProperties(d.physicalDevice, format, VK_IMAGE_TYPE_2D,
-                                                 VK_IMAGE_TILING_OPTIMAL, usage, 0,
-                                                 &limits) != VK_SUCCESS ||
-        desc.width > limits.maxExtent.width || desc.height > limits.maxExtent.height ||
-        desc.mipLevels > limits.maxMipLevels) {
-        return makeError(ErrorCode::Unsupported,
-                         std::format("format {} does not support the requested usage or size",
-                                     toString(desc.format)));
-    }
+namespace {
 
-    const VkImageCreateInfo imageInfo{
+VkImageCreateInfo makeImageInfo(const TextureDesc& desc) {
+    return VkImageCreateInfo{
         .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
         .imageType = VK_IMAGE_TYPE_2D,
-        .format = format,
+        .format = vk::toVk(desc.format),
         .extent = {desc.width, desc.height, 1},
         .mipLevels = desc.mipLevels,
         .arrayLayers = 1,
         .samples = VK_SAMPLE_COUNT_1_BIT,
         .tiling = VK_IMAGE_TILING_OPTIMAL,
-        .usage = usage,
+        .usage = vk::toVk(desc.usage),
         .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
         .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
     };
+}
+
+} // namespace
+
+Result<void> Device::Impl::validateTexture(const TextureDesc& textureDesc) const {
+    if (auto lost = lostError()) {
+        return std::unexpected(*lost);
+    }
+    const auto mipLimit =
+        static_cast<std::uint32_t>(std::bit_width(std::max(textureDesc.width, textureDesc.height)));
+    if (textureDesc.width == 0 || textureDesc.height == 0 || textureDesc.mipLevels == 0 ||
+        textureDesc.mipLevels > mipLimit || textureDesc.usage == TextureUsage::None ||
+        textureDesc.format == Format::Undefined || textureDesc.format == Format::Rgb32Float) {
+        return makeError(ErrorCode::InvalidArgument, "invalid texture descriptor");
+    }
+    VkImageFormatProperties limits{};
+    if (vkGetPhysicalDeviceImageFormatProperties(
+            physicalDevice, vk::toVk(textureDesc.format), VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_OPTIMAL,
+            vk::toVk(textureDesc.usage), 0, &limits) != VK_SUCCESS ||
+        textureDesc.width > limits.maxExtent.width ||
+        textureDesc.height > limits.maxExtent.height ||
+        textureDesc.mipLevels > limits.maxMipLevels) {
+        return makeError(ErrorCode::Unsupported,
+                         std::format("format {} does not support the requested usage or size",
+                                     toString(textureDesc.format)));
+    }
+    return {};
+}
+
+Result<TextureHandle> Device::Impl::finishTexture(TextureRecord& record,
+                                                  const TextureDesc& textureDesc) {
+    const VkImageViewCreateInfo viewInfo{
+        .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+        .image = record.image,
+        .viewType = VK_IMAGE_VIEW_TYPE_2D,
+        .format = vk::toVk(textureDesc.format),
+        .subresourceRange = {isDepthFormat(textureDesc.format)
+                                 ? VkImageAspectFlags{VK_IMAGE_ASPECT_DEPTH_BIT}
+                                 : VkImageAspectFlags{VK_IMAGE_ASPECT_COLOR_BIT},
+                             0, textureDesc.mipLevels, 0, 1},
+    };
+    const auto cleanup = [&] {
+        refund(record.category, record.charged);
+        vkDestroyImageView(device, record.view, nullptr);
+        if (record.allocation != VK_NULL_HANDLE) {
+            vmaDestroyImage(allocator, record.image, record.allocation);
+        } else {
+            vkDestroyImage(device, record.image, nullptr);
+        }
+        sampledSlots.release(record.sampledSlot);
+        storageSlots.release(record.storageSlot);
+    };
+    if (const VkResult result = vkCreateImageView(device, &viewInfo, nullptr, &record.view);
+        result != VK_SUCCESS) {
+        cleanup();
+        return std::unexpected(fail(result, "vkCreateImageView"));
+    }
+    if (hasAny(textureDesc.usage, TextureUsage::Sampled)) {
+        const auto slot = sampledSlots.allocate();
+        if (!slot) {
+            cleanup();
+            return makeError(ErrorCode::OutOfMemory, "no free sampled-texture slot");
+        }
+        record.sampledSlot = *slot;
+    }
+    if (hasAny(textureDesc.usage, TextureUsage::Storage)) {
+        const auto slot = storageSlots.allocate();
+        if (!slot) {
+            cleanup();
+            return makeError(ErrorCode::OutOfMemory, "no free storage-texture slot");
+        }
+        record.storageSlot = *slot;
+    }
+    writeTextureDescriptors(record);
+    setDebugName(VK_OBJECT_TYPE_IMAGE, record.image, textureDesc.debugName);
+    setDebugName(VK_OBJECT_TYPE_IMAGE_VIEW, record.view, textureDesc.debugName);
+
+    auto handle = textures.emplace(record);
+    if (!handle) {
+        cleanup();
+    }
+    return handle;
+}
+
+Result<TextureHandle> Device::createTexture(const TextureDesc& desc) {
+    Impl& d = *impl_;
+    if (auto valid = d.validateTexture(desc); !valid) {
+        return std::unexpected(valid.error());
+    }
+    const VkImageCreateInfo imageInfo = makeImageInfo(desc);
     const VmaAllocationCreateInfo allocationInfo{.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
     TextureRecord record{.format = desc.format,
                          .width = desc.width,
@@ -251,54 +387,110 @@ Result<TextureHandle> Device::createTexture(const TextureDesc& desc) {
         return std::unexpected(charged.error());
     }
     record.charged = info.size;
+    return d.finishTexture(record, desc);
+}
 
-    const VkImageViewCreateInfo viewInfo{
-        .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
-        .image = record.image,
-        .viewType = VK_IMAGE_VIEW_TYPE_2D,
-        .format = format,
-        .subresourceRange = {isDepthFormat(desc.format)
-                                 ? VkImageAspectFlags{VK_IMAGE_ASPECT_DEPTH_BIT}
-                                 : VkImageAspectFlags{VK_IMAGE_ASPECT_COLOR_BIT},
-                             0, desc.mipLevels, 0, 1},
-    };
-    const auto cleanup = [&] {
-        d.refund(record.category, record.charged);
-        vkDestroyImageView(d.device, record.view, nullptr);
-        vmaDestroyImage(d.allocator, record.image, record.allocation);
-        d.sampledSlots.release(record.sampledSlot);
-        d.storageSlots.release(record.storageSlot);
-    };
-    if (const VkResult result = vkCreateImageView(d.device, &viewInfo, nullptr, &record.view);
+Result<TextureHandle> Device::createTexture(const TextureDesc& desc,
+                                            const MemoryPlacement& placement) {
+    Impl& d = *impl_;
+    if (auto valid = d.validateTexture(desc); !valid) {
+        return std::unexpected(valid.error());
+    }
+    const MemoryBlockRecord* block = d.memoryBlocks.get(placement.block);
+    KAGAMI_ASSERT(block != nullptr, "stale or invalid MemoryBlockHandle");
+    const VkImageCreateInfo imageInfo = makeImageInfo(desc);
+    VkMemoryRequirements requirements{};
+    {
+        const VkDeviceImageMemoryRequirements query{
+            .sType = VK_STRUCTURE_TYPE_DEVICE_IMAGE_MEMORY_REQUIREMENTS, .pCreateInfo = &imageInfo};
+        VkMemoryRequirements2 result{.sType = VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2};
+        vkGetDeviceImageMemoryRequirements(d.device, &query, &result);
+        requirements = result.memoryRequirements;
+    }
+    KAGAMI_ASSERT(placement.offset % requirements.alignment == 0 &&
+                      placement.offset + requirements.size <= block->size,
+                  "placement outside the memory block or misaligned");
+    TextureRecord record{.placed = true,
+                         .format = desc.format,
+                         .width = desc.width,
+                         .height = desc.height,
+                         .mipLevels = desc.mipLevels,
+                         .usage = desc.usage,
+                         .category = block->category};
+    if (const VkResult result = vmaCreateAliasingImage2(
+            d.allocator, block->allocation, placement.offset, &imageInfo, &record.image);
         result != VK_SUCCESS) {
-        cleanup();
-        return std::unexpected(d.fail(result, "vkCreateImageView"));
+        return std::unexpected(d.fail(result, "vmaCreateAliasingImage2"));
     }
-    if (hasAny(desc.usage, TextureUsage::Sampled)) {
-        const auto slot = d.sampledSlots.allocate();
-        if (!slot) {
-            cleanup();
-            return makeError(ErrorCode::OutOfMemory, "no free sampled-texture slot");
-        }
-        record.sampledSlot = *slot;
-    }
-    if (hasAny(desc.usage, TextureUsage::Storage)) {
-        const auto slot = d.storageSlots.allocate();
-        if (!slot) {
-            cleanup();
-            return makeError(ErrorCode::OutOfMemory, "no free storage-texture slot");
-        }
-        record.storageSlot = *slot;
-    }
-    d.writeTextureDescriptors(record);
-    d.setDebugName(VK_OBJECT_TYPE_IMAGE, record.image, desc.debugName);
-    d.setDebugName(VK_OBJECT_TYPE_IMAGE_VIEW, record.view, desc.debugName);
+    return d.finishTexture(record, desc);
+}
 
-    auto handle = d.textures.emplace(record);
+Result<MemoryRequirements> Device::memoryRequirements(const TextureDesc& desc) const {
+    const Impl& d = *impl_;
+    if (auto valid = d.validateTexture(desc); !valid) {
+        return std::unexpected(valid.error());
+    }
+    const VkImageCreateInfo imageInfo = makeImageInfo(desc);
+    const VkDeviceImageMemoryRequirements query{
+        .sType = VK_STRUCTURE_TYPE_DEVICE_IMAGE_MEMORY_REQUIREMENTS, .pCreateInfo = &imageInfo};
+    VkMemoryRequirements2 result{.sType = VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2};
+    vkGetDeviceImageMemoryRequirements(d.device, &query, &result);
+    return MemoryRequirements{.size = result.memoryRequirements.size,
+                              .alignment = result.memoryRequirements.alignment,
+                              .memoryTypeBits = result.memoryRequirements.memoryTypeBits};
+}
+
+// --- Memory blocks ------------------------------------------------------------------------------
+
+Result<MemoryBlockHandle> Device::createMemoryBlock(const MemoryBlockDesc& desc) {
+    Impl& d = *impl_;
+    if (auto lost = d.lostError()) {
+        return std::unexpected(*lost);
+    }
+    if (desc.size == 0 || desc.memoryTypeBits == 0) {
+        return makeError(ErrorCode::InvalidArgument, "memory block needs a size and memory types");
+    }
+    const VkMemoryRequirements requirements{
+        .size = desc.size, .alignment = 1, .memoryTypeBits = desc.memoryTypeBits};
+    // Dedicated: the block starts at offset 0 of its own allocation, so every placement
+    // alignment the caller honours is also absolute.
+    const VmaAllocationCreateInfo allocationInfo{
+        .flags = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT,
+        .requiredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT};
+    MemoryBlockRecord record{.size = desc.size, .category = desc.category};
+    VmaAllocationInfo info{};
+    if (const VkResult result = vmaAllocateMemory(d.allocator, &requirements, &allocationInfo,
+                                                  &record.allocation, &info);
+        result != VK_SUCCESS) {
+        return std::unexpected(d.fail(result, "vmaAllocateMemory(block)"));
+    }
+    if (auto charged = d.charge(desc.category, info.size); !charged) {
+        vmaFreeMemory(d.allocator, record.allocation);
+        return std::unexpected(charged.error());
+    }
+    record.charged = info.size;
+    if (!desc.debugName.empty()) {
+        const std::string name(desc.debugName);
+        vmaSetAllocationName(d.allocator, record.allocation, name.c_str());
+    }
+    auto handle = d.memoryBlocks.emplace(record);
     if (!handle) {
-        cleanup();
+        d.refund(record.category, record.charged);
+        vmaFreeMemory(d.allocator, record.allocation);
     }
     return handle;
+}
+
+void Device::destroyMemoryBlock(MemoryBlockHandle handle) {
+    Impl& d = *impl_;
+    const MemoryBlockRecord* record = d.memoryBlocks.get(handle);
+    if (record == nullptr) {
+        return;
+    }
+    d.retire(RetiredObject{.allocation = record->allocation,
+                           .category = record->category,
+                           .charged = record->charged});
+    d.memoryBlocks.remove(handle);
 }
 
 void Device::destroyTexture(TextureHandle handle) {
@@ -307,7 +499,7 @@ void Device::destroyTexture(TextureHandle handle) {
     if (record == nullptr) {
         return;
     }
-    KAGAMI_ASSERT(record->allocation != VK_NULL_HANDLE,
+    KAGAMI_ASSERT(record->allocation != VK_NULL_HANDLE || record->placed,
                   "swapchain images are owned by their swapchain");
     d.retire(RetiredObject{
         .image = record->image,

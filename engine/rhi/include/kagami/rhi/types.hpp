@@ -58,6 +58,7 @@ struct SamplerTag;
 struct PipelineTag;
 struct AccelerationStructureTag;
 struct SwapchainTag;
+struct MemoryBlockTag;
 
 using BufferHandle = Handle<BufferTag>;
 using TextureHandle = Handle<TextureTag>;
@@ -65,6 +66,7 @@ using SamplerHandle = Handle<SamplerTag>;
 using PipelineHandle = Handle<PipelineTag>;
 using AccelerationStructureHandle = Handle<AccelerationStructureTag>;
 using SwapchainHandle = Handle<SwapchainTag>;
+using MemoryBlockHandle = Handle<MemoryBlockTag>;
 
 // --- Device-level enums -------------------------------------------------------------------------
 
@@ -137,6 +139,29 @@ struct BufferDesc {
     MemoryLocation location = MemoryLocation::Device;
     MemoryCategory category = MemoryCategory::Geometry;
     std::string_view debugName;
+};
+
+/// Size, alignment and compatible memory types of a resource placed in a memory block.
+struct MemoryRequirements {
+    std::uint64_t size = 0;
+    std::uint64_t alignment = 1;
+    std::uint32_t memoryTypeBits = 0; ///< Opaque: intersect, never interpret.
+};
+
+/// Device-local memory that placed resources share; used for transient aliasing (Charter §7.4).
+/// The block is charged to `category`; resources placed in it are not charged again.
+struct MemoryBlockDesc {
+    std::uint64_t size = 0;
+    std::uint32_t memoryTypeBits = 0; ///< Intersection of the placed resources' requirements.
+    MemoryCategory category = MemoryCategory::TransientTargets;
+    std::string_view debugName;
+};
+
+/// Places a resource at `offset` in `block`. Several resources may overlap; the caller (the
+/// render graph) orders their use and treats each new occupant as uninitialized.
+struct MemoryPlacement {
+    MemoryBlockHandle block;
+    std::uint64_t offset = 0;
 };
 
 inline constexpr std::uint64_t kWholeSize = ~std::uint64_t{0};
