@@ -13,7 +13,7 @@ Prerequisites: Roadmap Phases 0–3 complete.
 | ID | Assumption under test | Evidence produced |
 | :--- | :--- | :--- |
 | R1 | Render Graph barrier derivation is correct across the graphics and async-compute families, with the logical transfer queue mapped per Charter §7.2, at 2 frames in flight | Zero messages in Synchronization and GPU-Assisted Validation over long headless runs with scene mutations |
-| R2 | Mesh-shaded Visibility Buffer + compute material resolve + inline `RayQuery` lighting fits a real-time budget with headroom for Phase 7 | Per-pass GPU timestamps and memory totals on named hardware |
+| R2 | Mesh-shaded Visibility Buffer + compute material resolve + inline `RayQuery` lighting fits a real-time budget with headroom for Phase 7a/7b | Per-pass GPU timestamps and memory totals on named hardware |
 | R3 | Shared C++/Slang `scalar`-layout ABI via `shader_lib` holds for real GPU-written data (instances, indirect args, VisBuffer payload) | Reflection ABI tests + correct images |
 | R4 | Linear Rec.2020 working space, photometric units and ACES 2.0 output produce physically correct, neutral images in SDR and HDR10 | Analytic, furnace, neutrality and PQ checks |
 | R5 | MCP frame-boundary transactions, rollback and deterministic CPU state work end to end | State-hash equality after rollback and across tick-exact replays |
@@ -58,7 +58,7 @@ stdio transport only; no tool accepts filesystem paths. Tools, all applied at fr
 | `view.pick` | `(u, v) -> EntityID / MaterialID / WorldPos` with `WorldPos` in absolute `double` meters |
 
 ### 3.5 Out of scope
-Upscaling (any), frame generation, scRGB output, EDID peak negotiation, low-latency pacing, 2D/HD-2D, text/UI and any debug overlay, physics, animation, audio, scripting, ECS/schema generator, asset cooker, streaming, ReSTIR, radiance cache, specular GI/reflections, Hi-Z occlusion culling, cluster LOD, TLAS residency tiers, Windows runtime, multi-GPU-vendor performance claims.
+Upscaling (any), frame generation, scRGB output, platform display peak-luminance query, low-latency pacing, 2D/HD-2D, text/UI and any debug overlay, physics, animation, audio, scripting, ECS/schema generator, asset cooker, streaming, ReSTIR, radiance cache, specular GI/reflections, sky/translucent 3D/particles, Hi-Z occlusion culling, cluster LOD, TLAS residency tiers, Windows runtime, multi-GPU-vendor performance claims.
 
 ## 4. Acceptance Criteria
 
@@ -69,7 +69,7 @@ Measured on the development machine: AMD RX 7900 XT (hardware RT, 20 GB), Mesa R
 | A1 | Build hygiene | Every host-available preset builds with zero warnings; MSVC builds in hosted CI; `clang-tidy` clean; layering check green |
 | A2 | Sanitizers | CPU unit tests clean under ASan+UBSan; job system clean under TSan |
 | A3 | Validation | 1,000-frame headless Synchronization Validation run and a separate 120-frame GPU-Assisted Validation run, both with camera path, rotating object and MCP `spawn` / `remove` / `set_transform` / `light.set` / `rollback` edits at 2 frames in flight: **zero** messages in each |
-| A4 | Performance & memory | 1920×1080 native, ≥ 1.5 M triangles inside the frustum, ≥ 90 % screen coverage, all three light types + GI active: total GPU frame ≤ 8.0 ms (leaving Phase 7 headroom); total GPU allocation ≤ 2.0 GB with a per-category breakdown. Per-pass timestamps recorded. Labeled "RDNA 3 only" |
+| A4 | Performance & memory | 1920×1080 native, ≥ 1.5 M triangles inside the frustum, ≥ 90 % screen coverage, all three light types + GI active: total GPU frame ≤ 8.0 ms (leaving Phase 7a/7b headroom); total GPU allocation ≤ 2.0 GB with a per-category breakdown. Per-pass timestamps recorded. Labeled "RDNA 3 only" |
 | A5 | Image correctness | (a) Furnace: convex Lambertian sphere (`F0 = 0`) in a uniform `L = 1` environment, 256-frame `1/N` accumulation, pre-DRT linear Rec.2020: `|mean − 1.0| ≤ 0.01`. (b) Analytic: Lambertian plane (albedo ρ) under a sun of E lx yields `ρE/π` nits within 1 %; point-light inverse-square falloff within 1 %. (c) Neutrality: sRGB-white albedo under a D65 light through Rec.709→Rec.2020→AP0→ACES 2.0 SDR yields `max(|R−G|, |G−B|, |R−B|) ≤ 1` in 8-bit output. (d) FLIP goldens for 3 room views are locked only after (a)–(c) pass and serve as regression tests, not correctness evidence |
 | A6 | Transactions | `begin → spawn/move/light edits → rollback` restores a state hash equal to the pre-transaction hash; after `commit`, a capture with `accumulate_frames` reflects the edit and a capture of the very next frame shows no pre-commit history |
 | A7 | Determinism | Replaying the tick-stamped MCP command log produces identical per-tick state hashes across 3 runs |
@@ -101,17 +101,18 @@ Every Charter requirement not implemented by Mirror-0 is listed here. Shortcuts 
 | Shortcut | Charter rule temporarily bent | Removed in |
 | :--- | :--- | :--- |
 | glTF parsed at runtime instead of cooked binary | §19.3, §20 | Phase 5a |
-| Hand-written component structs and MCP JSON schemas | §19.2 | Phase 5a |
+| Hand-written component structs and `shader_lib` mirrors | §19.2 | Phase 5a |
+| Hand-written MCP tool definitions and JSON schemas | §19.2 | Phase 6 (JSON Schema generator lands in Phase 5a) |
 | Fixed component set instead of archetype ECS | §19.1 | Phase 5a |
 | MCP without capability scoping or per-transaction budgets (stdio only, no path arguments) | §21.3 | Phase 6 |
-| No two-phase Hi-Z occlusion culling, no cluster LOD | §9.1, §9.3 | Phase 7 |
+| No two-phase Hi-Z occlusion culling, no cluster LOD | §9.1, §9.3 | Phase 7b |
 | No reactive-mask consumers (mask buffer written but unused) | §9.1, §14.2 | Phase 8 |
-| Diffuse one-bounce GI only; no specular GI or RT reflections | §10.1, §10.2 | Phase 7 |
-| Plain light sampling, no ReSTIR / radiance cache | §10.2 | Phase 7 |
-| Temporal accumulation + simple spatial filter instead of the engine denoiser; no TAAU (native resolution only) | §10.4, §12 | Phase 7 |
-| Full TLAS rebuild every frame | §9.2 | Phase 7 |
-| No streaming or residency feedback | §20 | Phase 7 |
-| HDR10 only (no scRGB), fixed 1000 cd/m² preset, no EDID peak negotiation | §11.3 | Phase 7 |
+| Diffuse one-bounce GI only; no specular GI, RT reflections, sky, or translucent 3D/particles | §10.1, §10.2, §13 | Phase 7a |
+| Plain light sampling, no ReSTIR / radiance cache | §10.2 | Phase 7a |
+| Temporal accumulation + simple spatial filter instead of the engine denoiser; no TAAU (native resolution only) | §10.4, §12 | Phase 7a |
+| Full TLAS rebuild every frame | §9.2 | Phase 7b |
+| No streaming or residency feedback | §20 | Phase 7b |
+| HDR10 only (no scRGB), fixed 1000 cd/m² preset, no platform display peak-luminance query | §11.3 | Phase 7a |
 | No 2D/UI pass, so Stage 7/8 composition is trivial (no UI target) | §13 | Phase 8 |
 
 ## 7. Dependencies Requiring Approval
@@ -136,7 +137,7 @@ Every Charter requirement not implemented by Mirror-0 is listed here. Shortcuts 
 The review document must answer each with measured evidence:
 
 1. Did the Render Graph pass both validation passes without any hand-inserted barrier? If not, what design change is required?
-2. What do the VisBuffer resolve, shadow rays, GI rays and TLAS rebuild cost per pass, and which one dominates? What is the frame budget for Phase 7?
+2. What do the VisBuffer resolve, shadow rays, GI rays and TLAS rebuild cost per pass, and which one dominates? What is the frame budget for Phase 7b?
 3. Is TLAS rebuild-every-frame viable for Phase 5–6 scene sizes, or must residency/refit move earlier?
 4. Did any `shader_lib` layout need manual adjustments that the Phase 5a generator must handle?
 5. What is the measured MCP commit-to-visible latency in frames (target ≤ 2), and how many `accumulate_frames` does a usable capture need?

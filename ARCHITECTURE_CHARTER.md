@@ -197,7 +197,7 @@ flowchart TD
 - *Scope*: the ban targets **lighting and visibility approximations** that are offline-baked or raster-captured. It does **not** forbid (a) world-space radiance/irradiance caches that are populated and updated by ray tracing at runtime (e.g., hash-grid radiance caches, RT-updated probe volumes), nor (b) image-space post-processing that is not a lighting estimate (temporal accumulation, bloom, depth of field / tilt-shift, motion blur, exposure).
 
 ### 10.2 Lighting Techniques
-- **Direct**: ReSTIR DI over punctual, directional and emissive-mesh lights.
+- **Direct**: ReSTIR DI over punctual, directional, emissive-mesh, and sky/environment lights.
 - **Indirect**: RT diffuse/specular GI (ReSTIR GI or path-traced bounces) accelerated by a world-space radiance cache.
 - **No Double-Darkened Ambient Occlusion**: diffuse GI already accounts for hemispherical occlusion. Never multiply standalone RT-AO on top of diffuse GI; restrict short-range ray-traced occlusion strictly to specular occlusion (bent normals / cone aperture) and denoiser guiding.
 
@@ -206,7 +206,8 @@ flowchart TD
 - Material evaluation is Slang modules selected by material ID in the Visibility Buffer resolve—no per-material pipeline permutation explosion.
 
 ### 10.4 Denoising
-- The always-available baseline denoiser is engine-owned Slang (spatiotemporal, guided by VisBuffer normals/depth/motion and hit distances). Vendor denoisers (e.g., DLSS Ray Reconstruction) are optional adapters (§12). Third-party HLSL denoisers may be compiled through Slang only as approved vendored code, never forked into engine shaders.
+- **Upstream signal contract**: Stage 4 outputs demodulated opaque diffuse and specular signals alongside hit distances and standard guide buffers (diffuse albedo, specular albedo, normals, roughness, Reverse-Z depth, motion vectors, `HistoryResetMask`, `ReactiveMask`), followed by remodulation after opaque denoising. Demodulation divides diffuse by `max((1 − metallic) · baseColor, ε)` and specular by `max(preintegrated_BRDF_DFG, ε)` (reusing the exact same clamped factors on remodulation to avoid NaN/Inf on metals); emissive, sky/miss, and near-mirror (`roughness ≈ 0`) pixels bypass spatial blur. This contract feeds both the engine baseline denoiser and optional vendor adapters (e.g., DLSS Ray Reconstruction, §12) without upstream rework, while keeping an unbiased `1/N` convergence bypass for verification and MCP `accumulate_frames` captures (§21.2).
+- The always-available baseline denoiser is engine-owned Slang (split-signal spatiotemporal: firefly suppression, fast-history/antilag temporal accumulation using roughness-blended surface vs. virtual motion vectors with hit-distance/normal consistency fallback for specular, `HistoryResetMask` resets, and hit-distance/roughness-guided multi-scale spatial filtering). Third-party HLSL denoisers may be compiled through Slang only as approved vendored code, never forked into engine shaders.
 
 ---
 
@@ -220,7 +221,8 @@ flowchart TD
 - **ACES 2.0 vs. AgX in HDR**: Standard AgX is an SDR `[0, 1]` transform that clips HDR highlights unless extended with a custom open-domain parametric shoulder, whereas **ACES 2.0** provides calibrated PQ Output Transforms parameterized by peak luminance. **Mandate**: Use ACES 2.0 as the reference HDR/SDR DRT, offering AgX (and parameterized AgX-HDR) as selectable artistic looks. The ACES 2.0 Output Transform takes ACES2065-1 (AP0, ACES white ≈ D60) as input: the working-space `Rec.2020 (D65) -> AP0` conversion uses the Bradford-adapted matrix published with ACES, paired with the Output Transform's D65 display white. ACES 2.0 code is derived only from the ASWF `aces-core` repository under Apache-2.0 (relicensed 2025-09); older Academy-licensed snapshots and community ports of them are not used.
 
 ### 11.3 HDR Swapchain & Calibration
-- Vulkan HDR swapchains (`HDR10 ST.2084 PQ` and `scRGB`) with graceful SDR fallback, display peak-luminance negotiation (`VK_EXT_hdr_metadata`), and independent `PaperWhiteNits` scaling for 2D/UI (default `203 cd/m²` per ITU-R BT.2408).
+- Vulkan HDR swapchains (`HDR10 ST.2084 PQ` and `scRGB`) with graceful SDR fallback and independent `PaperWhiteNits` scaling for 2D/UI (default `203 cd/m²` per ITU-R BT.2408).
+- **Display peak-luminance query vs. outbound metadata**: `VK_EXT_hdr_metadata` is outbound only (signaling mastered content luminance to the display; Vulkan exposes no display-capability or EDID readback). Display peak luminance is queried in `platform` — via `wp-color-management-v1` preferred image descriptions on Linux/Wayland and `IDXGIOutput6::GetDesc1` on Windows — and fed into the DRT and `VK_EXT_hdr_metadata`.
 - On Linux, HDR presentation depends on the compositor implementing `wp-color-management-v1` and the driver WSI exposing HDR color spaces; absence of either falls back to SDR.
 
 ---
@@ -232,7 +234,7 @@ flowchart TD
 - Vendor adapters live in private translation units inside `engine/rhi/src/` (the only place Vulkan handles exist) behind narrow POD interfaces on `kagami::rhi`; `renderer` drives them through those interfaces.
 - Every vendor integration is an **optional, runtime capability-gated adapter**: availability differs per OS, driver, and SDK release on Vulkan (some features ship DX12-only or Windows-only), so the engine must build, run, and pass all tests with none of them present, and per-platform support must be verified against the SDK version actually pinned.
 - Verified status (2026-12, re-check on every SDK bump): XeSS SDK 3.0.2 ships Vulkan headers for **XeSS-SR only**; **XeSS-FG and XeLL are D3D12-only** and therefore out of scope for this Vulkan-only engine until Intel ships a Vulkan API. `VK_AMD_anti_lag` is exposed by AMD's Windows driver and, on Linux, by Mesa's `VK_LAYER_MESA_anti_lag` implicit layer; the engine codes against the extension only, never against a specific implementation.
-- Per-OS availability on Vulkan (re-verify at each pin): **Linux and Windows** — FSR (FidelityFX SDK), `VK_AMD_anti_lag`, `VK_NV_low_latency2`, DLSS-SR / Ray Reconstruction via the NVIDIA NGX SDK. **Windows only** — XeSS-SR (SDK 3.0.2 ships Windows DLLs only), DLSS-FG via Streamline. Linux availability of DLSS-FG is unverified.
+- Per-OS availability on Vulkan (re-verify at each pin): **Linux and Windows** — FSR-SR (FidelityFX SDK), `VK_AMD_anti_lag`, `VK_NV_low_latency2`, DLSS-SR / Ray Reconstruction via the NVIDIA NGX SDK. **Windows** — FSR-FG (FidelityFX Vulkan swapchain proxy; Linux/Wayland support unverified until tested), XeSS-SR (SDK 3.0.2 ships Windows DLLs only), DLSS-FG via Streamline (Linux availability unverified).
 
 ---
 
@@ -242,34 +244,42 @@ flowchart TD
 flowchart TD
     Sim["1. Frame Boundary: Fixed-Step Simulation & Transactional MCP Commit"]
     Upload["2a. GPU Scene Update: DMA Streaming of Instance / Geometry / Material Buffers"]
-    AS["2b. Async Compute: Skinning, Tier 2 Simulation, BLAS Refit & TLAS Build"]
-    Vis["3. Primary Visibility (Internal Res): Mesh-Shaded Culling -> Visibility Buffer + Reverse-Z Depth + Motion Vectors + Reactive Mask"]
-    RT["4. Unified Ray-Traced Lighting (Linear Rec.2020): Direct (ReSTIR) + Diffuse/Specular GI + Reflections"]
-    Denoise["5. Spatiotemporal Denoising & Super-Resolution (TAAU / DLSS / FSR / XeSS-SR -> Native Res Linear Rec.2020)"]
-    DRT["6. Display Rendering Transform (ACES 2.0 / AgX) -> HUDlessColor (Display-Referred Linear, Target: PQ / scRGB / SDR)"]
+    Deform["2b. Async Compute: GPU Skinning & Tier 2 Vertex Simulation"]
+    AS["2c. Async Compute: BLAS Refit & TLAS Build"]
+    Vis["3. Primary Visibility (Internal Res): Mesh-Shaded Culling -> Visibility Buffer (Opaque + Alpha-Cutout) + Reverse-Z Depth + Motion Vectors + HistoryResetMask"]
+    RT["4. Opaque RT Lighting (Linear Rec.2020): Direct (ReSTIR + Sky) + Diffuse/Specular GI + Reflections -> Demodulated Signals + Guide Buffers"]
+    Denoise["5a. Opaque Spatiotemporal Denoise & Remodulate + Forward Translucent & 3D Particles Composite -> Internal Linear Rec.2020 + ReactiveMask"]
+    Upscale["5b. Super-Resolution (TAAU / DLSS / FSR / XeSS-SR; DLSS-RR fuses 5a+5b -> Native Res Linear Rec.2020)"]
+    DRT["6. Linear Post-Processing (Auto-Exposure, Bloom, DoF, Motion Blur) + DRT (ACES 2.0 / AgX) -> HUDlessColor (Display-Referred Linear, Target: PQ / scRGB / SDR)"]
     UI["7. Decoupled Native-Res 2D & UI Pass -> UIColorAndAlpha (Quad Batcher + MSDF, Paper-White Scaled)"]
     FG["8. Linear-Light UI Composite + Output Encode, Frame Generation & Low-Latency Pacing (VK_NV_low_latency2 / VK_AMD_anti_lag) -> Swapchain Present"]
 
     Sim --> Upload
     Sim --> UI
+    Upload --> Deform
     Upload --> AS
     Upload --> Vis
+    Deform --> Vis
+    Deform --> AS
     AS --> RT
     Vis --> RT
     RT --> Denoise
     Vis --> Denoise
-    Denoise --> DRT
+    Denoise --> Upscale
+    Vis --> Upscale
+    Upscale --> DRT
     DRT --> FG
     UI --> FG
     Vis --> FG
 ```
 
 ### Pipeline Invariants
-1. **Resolution Split**: Stages `3` and `4` execute at dynamic/internal render resolution; Stage `5` upscales to native presentation resolution; Stages `6`, `7`, and `8` operate strictly at native presentation resolution.
+1. **Resolution Split**: Stages `3`, `4`, and `5a` execute at dynamic/internal render resolution; Stage `5b` upscales to native presentation resolution; Stages `6`, `7`, and `8` operate strictly at native presentation resolution.
 2. **`HUDless` vs. `UI` Separation**: Stage `6` outputs `HUDlessColor` without any 2D overlays. Stage `7` renders into an independent alpha-premultiplied `UIColorAndAlpha` target scaled by `PaperWhiteNits` so Stage `8` can interpolate frames without warping HUD/text elements.
 3. **Pure-2D Dead-Pass Culling**: When running pure-2D gameplay with no active 3D viewport, the Render Graph automatically culls Stages `2`–`6` and the frame-generation part of Stage `8`, routing Stage `7` through output encode, low-latency pacing, and swapchain presentation at native refresh rate.
 4. **Linear-Light Composition**: `HUDlessColor` is display-referred **linear** light; `PaperWhiteNits` scaling and premultiplied-alpha blending of `UIColorAndAlpha` happen in linear light, followed by exactly one output encoding (`PQ` / `scRGB` / `sRGB`) in Stage `8`. Blending UI directly onto PQ- or sRGB-encoded values is forbidden. Where a vendor FG contract requires `HUDless` input in the swapchain encoding, the adapter receives an encoded copy.
-5. **Async Overlap**: Stage `2b` depends only on Stage `2a` and feeds only Stage `4`, so its work overlaps Stage `3` on the async compute queue (§8.2).
+5. **Async Overlap**: Stage `2b` (skinning & Tier 2 vertex generation) completes before Stage `3` (`VisBuffer`) and feeds Stage `2c`; Stage `2c` (`BLAS` refit & `TLAS` build) feeds only Stage `4` and overlaps Stage `3` on the async compute queue (§8.2).
+6. **Translucent 3D, Particles & Mask Split**: Alpha-blended 3D surfaces and 3D particles render into a dedicated translucent buffer (depth-tested against Stage `3` Reverse-Z depth, lit via the RT radiance cache / inline `RayQuery`) and composite **after** opaque denoising & remodulation and **before** Stage `5b` super-resolution — never into Stage `4`'s demodulated opaque buffers. Mask semantics are strictly separated: **`HistoryResetMask`** (e.g., HD-2D flipbook frame swaps) resets both denoiser and upscaler temporal history; **`ReactiveMask`** (translucency/particle coverage) guides Stage `5b` temporal upscaling only and never resets opaque denoiser history. On DLSS Ray Reconstruction (where `5a` and `5b` are fused), translucents follow the RR transparency/reactive contract. Optional non-lighting linear post-processing (§10.1: auto-exposure, bloom, DoF/tilt-shift, motion blur) runs at native resolution in linear `Rec.2020` at the start of Stage `6`, strictly before DRT and Stage `7`/`8` UI.
 
 ---
 
@@ -289,7 +299,7 @@ flowchart TD
 - IME composition via `text-input-v3` (Wayland) and IMM/TSF (Windows), surfaced through `platform`.
 
 ### 14.4 UI
-- Game UI is a retained, data-driven layer over `render_2d`. Dear ImGui is permitted for developer debug overlays only and never ships in game UI.
+- Game UI is a retained, data-driven layer over `render_2d`. Dear ImGui is permitted for developer debug overlays only, never ships in game UI, and is stripped from shipping Release builds.
 
 ---
 
@@ -318,7 +328,7 @@ flowchart TD
 
 ## 17. Audio
 
-- **Output & mixing**: dedicated real-time audio thread (no allocation, no locks, no job-system waits) via `platform` backends (PipeWire/ALSA, WASAPI). HRTF spatialization and convolution reverb via **Steam Audio** DSP.
+- **Output & mixing**: dedicated real-time audio thread (no allocation, no locks, no job-system waits) via `platform` backends (PipeWire runtime-loaded via `dlopen` with ALSA fallback on Linux so graphics-only targets need not link PipeWire; WASAPI on Windows; plus a headless null/capture backend for CI). HRTF spatialization and convolution reverb via **Steam Audio** DSP (DSP only, built without FFTW, Intel IPP, or Steam Audio's built-in ray tracers).
 - **Ray-traced acoustics**: a low-budget Slang `RayQuery` pass against the TLAS computes per-source occlusion, transmission and early-reflection parameters using **acoustic material** properties stored next to visual materials (§10.3); results reach the audio thread through asynchronous readback (1–3 frames latency, smoothed). Opening doors or destroyed walls therefore change the sound field without a separate acoustic geometry pipeline.
 
 ---

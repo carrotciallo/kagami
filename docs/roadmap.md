@@ -1,6 +1,6 @@
 # Kagami Engine — Delivery Roadmap
 
-Status: draft for review · Last updated: 2026-12-07 · Revision 2 (incorporates external audit)
+Status: draft for review · Last updated: 2026-12-07 · Revision 3 (adds Phase 11 showcase game & Phase 5–11 audit fixes)
 
 This roadmap orders the work defined in [ARCHITECTURE_CHARTER.md](../ARCHITECTURE_CHARTER.md) into phases with measurable exit criteria. It is risk-driven: the earliest phases prove the assumptions the rest of the Charter depends on, and Phase 4 ([prototype.md](./prototype.md)) is an explicit go/no-go gate on the architecture itself.
 
@@ -17,26 +17,28 @@ This roadmap orders the work defined in [ARCHITECTURE_CHARTER.md](../ARCHITECTUR
 
 ## Phase Overview
 
-| Phase | Name | Primary risk retired |
-| :--- | :--- | :--- |
-| 0 | Repository & Toolchain Foundation | Build hygiene, layering enforcement, Slang pinning, scalar-layout ABI |
-| 1 | Core & Platform | Job system correctness, Wayland/Win32 platform layer |
-| 2 | RHI Bring-Up | Vulkan 1.4 + RT + mesh shading, queue fallbacks, 2 frames in flight, headless validation |
-| 3 | Render Graph | Automatic barrier derivation passing both validation passes; async compute |
-| 4 | **Prototype "Mirror-0"** (gate) | VisBuffer + inline-RayQuery lighting viability; HDR10 output; MCP transactional loop end to end |
-| 5a | Schema, ECS & Cooker | Single schema source, archetype ECS, offline cooker |
-| 5b | Tier 1 Physics & Deterministic Replay | Jolt determinism, snapshot/rollback, replay |
-| 6 | MCP Control Plane v1 & Scripting | Full agent workflow on the real data model; stateless Luau |
-| 7 | Lighting Quality, Culling & Residency | ReSTIR, specular GI/reflections, denoiser, TAAU, Hi-Z, cluster LOD, TLAS residency, streaming, full HDR |
-| 8 | 2D, HD-2D, Text & UI | HD-2D temporal/shadow guardrails, CJK text, UI composition, Box2D |
-| 9a | Animation & GPU Skinning | Skinned motion vectors and BLAS refit without ghosting |
-| 9b | Audio & RT Acoustics | Real-time audio thread, Steam Audio, acoustic rays |
-| 10 | Vendor Adapters & Windows Parity | Optional FSR/DLSS/XeSS-SR, FG, low-latency; Windows runtime |
-| 11 | Showcase Game | End-to-end proof of all engine features in a genuinely fun, exportable Windows & Linux game |
-| T2 | Tier 2 GPU Simulation (optional) | AVBD / MLS-MPM, benchmark-gated |
-| R | Research Tracks (continuous) | Charter §23 items, never blocking |
+| Phase | Name | Depends on | Primary risk retired |
+| :--- | :--- | :--- | :--- |
+| 0 | Repository & Toolchain Foundation | — | Build hygiene, layering enforcement, Slang pinning, scalar-layout ABI |
+| 1 | Core & Platform | 0 | Job system correctness, Wayland/Win32 platform layer |
+| 2 | RHI Bring-Up | 1 | Vulkan 1.4 + RT + mesh shading, queue fallbacks, 2 frames in flight, headless validation |
+| 3 | Render Graph | 2 | Automatic barrier derivation passing both validation passes; async compute |
+| 4 | **Prototype "Mirror-0"** (gate) | 3 | VisBuffer + inline-RayQuery lighting viability; HDR10 output; MCP transactional loop end to end |
+| 5a | Schema, ECS & Cooker | 4 | Single schema source, archetype ECS, offline cooker & asset manifest |
+| 5b | Tier 1 Physics & Deterministic Replay | 5a | Jolt determinism, structural rollback, `CharacterVirtual`, replay |
+| 6 | MCP Control Plane v1 & Scripting | 5a, 5b | Full agent workflow on the real data model; stateless Luau; action input & gamepads |
+| 7a | Lighting Quality, Denoising, TAAU & Full HDR | 4, 5a | ReSTIR, specular GI/reflections, sky, translucent/particles, denoiser, TAAU, linear post-processing, full HDR |
+| 7b | Culling, Cluster LOD, TLAS Residency & Streaming | 5a, 7a | Two-phase Hi-Z, cluster LOD, TLAS residency tiers, async streaming & 8 GB budget eviction |
+| 8 | 2D, HD-2D, Text & UI | 5a, 5b, 7a | HD-2D temporal/shadow guardrails, CJK/RTL text & IME, linear UI composition, Box2D |
+| 9a | Animation & GPU Skinning | 5a, 5b, 7a, 7b | Once-per-frame GPU skinning, motion vectors & BLAS refit without ghosting |
+| 9b | Audio & RT Acoustics | 5a, 5b, 7b | Real-time audio thread, Steam Audio DSP, acoustic rays |
+| 10a | Vendor Adapters & Windows Parity | 6, 7a, 7b, 8, 9a, 9b | Optional FSR/DLSS/XeSS-SR, FG, low-latency; physical Windows RT-GPU parity |
+| 10b | Shipping Export, Save/Settings & Compliance | 5a, 6, 7b, 8, 9a, 9b, 10a | Standalone Windows & Linux packaging, Release stripping, notices/credits, save/settings & pipeline warmup |
+| 11 | Showcase Game | 0–10b | End-to-end proof of all mandatory engine features in a genuinely fun, exportable Windows & Linux game |
+| T2 | Tier 2 GPU Simulation (optional) | 5b, 7b | AVBD / MLS-MPM, benchmark-gated |
+| R | Research Tracks (continuous) | — | Charter §23 items, never blocking |
 
-Phases 0–4 are sequential. 5a precedes 5b and 6. Later phases may overlap only where their inputs are complete; Phase 11 closes after all earlier numbered phases are complete.
+Phases follow the `Depends on` column above; independent phases may overlap only where every listed input is complete. Phase 11 closes after all earlier numbered phases (`0–10b`) are complete.
 
 ---
 
@@ -142,7 +144,7 @@ Phases 0–4 are sequential. 5a precedes 5b and 6. Later phases may overlap only
 
 Defined in [prototype.md](./prototype.md): a closed room rendered through the mesh-shaded Visibility Buffer, lit only by inline-RayQuery direct lighting and one-bounce diffuse GI, output through ACES 2.0 in SDR and HDR10, driven by a minimal fixed-step runtime and a stdio MCP server with frame-boundary transactions, HDR-aware capture and VisBuffer picking.
 
-**Exit**: all acceptance criteria in prototype.md, followed by a written go/no-go review (`docs/rfc/0001-mirror-0-review.md`) that confirms or amends the Charter and fixes the Phase 7 frame budget.
+**Exit**: all acceptance criteria in prototype.md, followed by a written go/no-go review (`docs/rfc/0001-mirror-0-review.md`) that confirms or amends the Charter and fixes the Phase 7b frame budget.
 
 ---
 
@@ -152,15 +154,16 @@ Defined in [prototype.md](./prototype.md): a closed room rendered through the me
 
 - Schema language + generator in `tools/` emitting C++ structs, reflection, binary serializer, JSON Schema, and `shader_lib` mirrors (Charter §19.2).
 - Archetype ECS with declared read/write system scheduling on the job system.
-- JSON source scenes with schema version + migration; cooked binary runtime format.
+- JSON source scenes with schema version + migration; cooked binary runtime format with a GUID-indexed asset manifest structured so Phase 10b can export self-contained shipping bundles without redesigning runtime asset lookup.
 - Offline cooker: glTF ingest, meshlets + cluster LOD (meshoptimizer), BLAS LODs, BC7/BC6H KTX2, GUID + content-hash cache, incremental re-cook, file watching, hot reload at frame boundaries.
 
 **Exit criteria**
-- Generated shader_lib mirrors pass the Phase 0 reflection ABI test; no hand-written duplicates of generated types remain.
+- Generated `shader_lib` mirrors pass the Phase 0 reflection ABI test; no hand-written duplicates of generated component or `shader_lib` types remain.
 - Cooker re-cooks only changed assets (cache-hit counters); prototype glTF runtime loading removed.
+- Schema migration test (v1 → v2 scene load) and frame-boundary asset hot-reload test pass with zero validation messages.
 - Snapshot → mutate → rollback restores a byte-identical ECS state hash; 3-run replay identical.
 
-**Dependencies to approve**: KTX/BCn encoder, content hash (xxHash or BLAKE3), JSON library if not approved in Phase 4.
+**Dependencies to approve**: KTX/BCn encoder, content hash (xxHash or BLAKE3). (`yyjson` 0.13.0 is already integrated in Phase 4.)
 
 ---
 
@@ -168,13 +171,14 @@ Defined in [prototype.md](./prototype.md): a closed room rendered through the me
 
 **Goal**: Gameplay-truth physics under the determinism contract.
 
-- Jolt (double precision, cross-platform-deterministic build) on the core job system.
+- Jolt (double precision, cross-platform-deterministic build) on the core job system, including `CharacterVirtual` controllers (Charter §15).
+- **ECS-driven structural rollback**: because Jolt's `PhysicsSystem::SaveState` / `RestoreState` captures only step-modified dynamic state (not body/constraint additions, removals, or property changes such as `SetFriction`), rollback reconciles body/constraint topology and config from the ECS snapshot using deterministic `BodyInterface::CreateBodyWithID`, then restores Jolt dynamic state and `CharacterVirtual` state separately.
 - Replay capture: input + tick-stamped command log + snapshot.
 - Large-world test scene (≥ 100 km extents) exercising origin rebasing.
 
 **Exit criteria**
-- 10-minute recorded session replays with identical per-tick state hashes across 3 runs (same binary, same machine).
-- Snapshot → mutate → rollback restores a byte-identical hash including Jolt state.
+- 10-minute recorded session replays with identical per-tick state hashes across 3 runs (same binary, same machine, per Charter §4).
+- Snapshot → mutate → rollback restores a byte-identical hash including Jolt dynamic state, `CharacterVirtual` state, and **structural mutations** (adding/removing bodies and modifying shape/friction parameters before rollback).
 - Physics at 100 km from origin behaves within tolerance of the same scene at the origin.
 
 **Dependencies to approve**: Jolt Physics.
@@ -185,39 +189,55 @@ Defined in [prototype.md](./prototype.md): a closed room rendered through the me
 
 **Goal**: The agent-native workflow on the real data model.
 
-- MCP tools generated from the schema; capability scoping, journaling with tick indices, per-transaction budgets, stdio/loopback-only transport (Charter §21.3).
-- Semantic layout primitives validated by Tier 1 physics queries.
+- MCP tools generated from the Phase 5a schema (removing Mirror-0's hand-written MCP tool schemas); capability scoping, journaling with tick indices, per-transaction budgets, stdio/loopback-only transport (Charter §21.3).
+- Semantic layout primitives validated by Tier 1 physics queries (Phase 5b).
 - Perception: false-color luminance AOV, nit percentiles, VisBuffer pick (absolute `double` positions), geometric queries, `accumulate_frames` captures.
 - Luau host: stateless per-tick handlers, state only in ECS components, PRNG wired to `core`, no wall clock/filesystem/network, instruction budget, errors contained in the host adapter.
-- Action-mapped input (Charter §18) and gamepad backends in `platform` (Linux evdev, Windows GameInput/XInput), recorded into the replay input stream.
+- Action-mapped input (Charter §18), deadzones/response curves, automatic keyboard/mouse ↔ gamepad glyph switching, and gamepad backends in `platform` (Linux `evdev` + `hidraw` for DualSense + `libudev` hot-plugging + `SDL_GameControllerDB` mapping table; Windows GameInput with XInput fallback), recorded into the replay input stream.
 
 **Exit criteria**
-- An LLM-driven session (recorded transcript) builds a multi-object scene from a text brief, detects an over-exposed light from p99 telemetry, fixes it, and rolls back a rejected edit — with zero manual intervention.
+- **Automated gate**: a scripted deterministic MCP session builds a multi-object scene via physics-validated semantic layout primitives, detects an over-exposed light from p99 telemetry, fixes it, and rolls back a rejected edit — zero manual intervention. A recorded LLM-driven session is captured as supporting evidence (same rule as Mirror-0 A9, not a CI gate).
 - Security tests: tools reject paths outside the project and `/tmp/kagami-*`, shell-like inputs, oversize transactions.
+- Action-input & gamepad tests: deadzone/curve mapping, glyph switching, hot-plug event handling, and gamepad replay-stream determinism (identical state hashes across 3 replays).
 - Rollback/replay gates (Planning Rule 6) pass with Luau-driven state; Luau scripts cannot reach filesystem/network/wall clock; budget overrun aborts only that script.
 
-**Dependencies to approve**: Luau.
+**Dependencies to approve**: Luau, `SDL_GameControllerDB` (Zlib).
 
 ---
 
-## Phase 7 — Lighting Quality, Culling & Residency
+## Phase 7a — Lighting Quality, Denoising, TAAU & Full HDR
 
-**Goal**: Production-grade lighting, visibility and memory behavior.
+**Goal**: Production-grade RT lighting, translucent/sky rendering, temporal upscaling, and full HDR output.
 
-- ReSTIR DI; ReSTIR GI (or path-traced bounces) with world-space radiance cache; specular GI and RT reflections; specular occlusion only (no AO multiply); MIS throughout.
-- Engine-owned spatiotemporal denoiser; engine-owned TAAU; dynamic resolution.
-- Two-phase Hi-Z occlusion culling; runtime GPU cluster-LOD selection; raster/BLAS LOD ray-origin offset verification (Charter §9.3).
-- TLAS residency tiers and BLAS LODs (Charter §9.2); async BLAS refit/TLAS build tuned with timestamps.
-- Streaming v1: `io_uring` (via liburing under its MIT option, or raw syscalls) / `IoRing`, VisBuffer-driven texture residency feedback, budgets and eviction.
-- HDR completion: scRGB, EDID peak-luminance negotiation, full ACES 2.0 HDR preset set, AgX looks.
+- ReSTIR DI (punctual, directional, emissive meshes, and sky/environment importance sampling); ReSTIR GI (or path-traced bounces) with world-space radiance cache; specular GI and RT reflections; specular occlusion only (no AO multiply); MIS throughout.
+- Sky / HDRI environment lighting; 3D alpha-cutout geometry (`Any-Hit` / VisBuffer); dedicated forward translucent & 3D particle pass in linear `Rec.2020` composited **after** opaque denoising/remodulation and **before** TAAU/super-resolution (Charter §13 Invariant 6, writing upscaler-only `ReactiveMask` coverage without resetting opaque denoiser history); optional non-lighting linear post-processing at the start of Stage 6 (auto-exposure, bloom, depth of field / tilt-shift, motion blur per Charter §10.1).
+- Engine-owned pure-Slang split-signal spatiotemporal denoiser (Charter §10.4): demodulated opaque Diffuse (`max((1 − metallic) · baseColor, ε)`) and Specular (`max(preintegrated_BRDF_DFG, ε)`) signals with hit distances, diffuse/specular albedo guide buffers, and firefly suppression; emissive, sky/miss, and `roughness ≈ 0` mirror bypass; temporal accumulation with plane-distance/normal/instance disocclusion for diffuse, roughness-blended surface vs. virtual motion vectors (with hit-distance/normal consistency fallback) for specular, fast-history + variance-clamping antilag, and `HistoryResetMask` resets; hit-distance and roughness-guided multi-scale À-Trous spatial filtering; history stabilization and remodulation with the same clamped factors; unbiased `1/N` convergence bypass preserved for furnace/analytic tests and MCP captures.
+- Engine-owned TAAU; dynamic resolution.
+- HDR completion: scRGB, platform display peak-luminance query (`wp-color-management-v1` preferred image description on Linux/Wayland, `IDXGIOutput6::GetDesc1` on Windows via `platform`; `VK_EXT_hdr_metadata` outbound only per Charter §11.3), full ACES 2.0 HDR preset set, AgX and AgX-HDR looks.
 
 **Exit criteria**
-- Frame budget (fixed in the Phase 4 review) met at 1440p output on the development GPU; total GPU memory within the 8 GB baseline budget for the reference scenes.
-- Full furnace tests (dielectric and conductor, with multiscatter compensation) and analytic lighting tests within tolerance; FLIP regression suite green.
-- Camera-rotation test shows no shadow/reflection popping from TLAS residency changes (automated FLIP over a rotation path).
-- scRGB output and EDID-driven peak negotiation verified on the development HDR display; KDE/GNOME Wayland HDR listed as unverified unless tested.
+- Full furnace tests (dielectric and conductor, with multiscatter compensation) and analytic lighting tests within tolerance; FLIP regression suite green (covering opaque, sky, alpha-cutout, and translucent/particle reference views, verifying translucents do not trigger opaque denoiser noise).
+- Denoiser gates (vs. unbiased `1/N` reference; quantitative FLIP and frame-count thresholds fixed in the Phase 7a LLD): (a) demodulation fidelity on high-frequency albedo/normal textures and metallic surfaces (zero NaN/Inf, no texture blurring); (b) dynamic-light antilag convergence within bounded frames after a light toggle/move; (c) specular reflection stability on smooth (`roughness ≈ 0`), rough, curved (sphere), and moving-reflected-object scenes under camera motion.
+- TAAU & dynamic resolution: automated FLIP comparison across multiple internal render scales against native reference within threshold.
+- scRGB output and Wayland `wp-color-management-v1` peak-luminance query verified on the development HDR display (Hyprland + RADV); KDE/GNOME Wayland HDR and Windows `IDXGIOutput6` listed as unverified until tested there.
 
-**Dependencies to approve**: liburing (MIT option) if used.
+---
+
+## Phase 7b — Culling, Cluster LOD, TLAS Residency & Streaming
+
+**Goal**: Scale geometry, acceleration structures, and GPU memory cleanly to the 8 GB baseline.
+
+- Two-phase Hi-Z occlusion culling; runtime GPU cluster-LOD selection; raster/BLAS LOD ray-origin offset verification (Charter §9.3).
+- TLAS residency tiers and BLAS LODs (Charter §9.2); async BLAS refit/TLAS build tuned with timestamps.
+- Streaming v1: `io_uring` (via `liburing` under its MIT option, or raw syscalls) / `IoRing`, VisBuffer-driven texture residency feedback, VMA per-category budgets and eviction.
+
+**Exit criteria**
+- Frame budget (fixed in the Phase 4 review, with named internal resolution, quality tier, and reference scenes) met at 1440p output on the development GPU; total GPU memory enforced within the **8 GB baseline budget** using VMA budget caps (not merely measured on 20 GB).
+- Hi-Z occlusion culling correctness: FLIP match between culled and unculled renders with non-zero culled cluster count, and no self-intersection artifacts under mismatched raster/BLAS LODs.
+- Camera-rotation test shows no shadow/reflection popping from TLAS residency changes (automated FLIP over a rotation path).
+- Streaming eviction under an artificially lowered VMA budget: completes without OOM and residency falls back within budget.
+
+**Dependencies to approve**: `liburing` (MIT option) if used.
 
 ---
 
@@ -225,65 +245,85 @@ Defined in [prototype.md](./prototype.md): a closed room rendered through the me
 
 **Goal**: First-class 2D and HD-2D.
 
-- `render_2d` Quad Batcher, bindless atlases, Stage 7/8 linear-light UI composition, pure-2D dead-pass culling.
-- HarfBuzz shaping + SheenBidi + `hb-draw` outlines into msdfgen core (no FreeType); font fallback; on-demand MSDF atlas; IME (`text-input-v3`, IMM/TSF).
-- HD-2D sprites in RT lighting: reactive/history-reset masks on flipbook changes, light-oriented shadow proxies, cooked tight hulls.
-- Box2D v3 with `b2World_GetSnapshot` / `RestoreFromSnapshot` rollback; retained UI layer; Dear ImGui debug overlay.
+- `render_2d` Quad Batcher, bindless atlases, Stage 7/8 linear-light UI composition (`PaperWhiteNits` scaling, premultiplied alpha before single output encode), pure-2D dead-pass culling.
+- HarfBuzz shaping + SheenBidi + `hb-draw` outlines into msdfgen core (no FreeType); **bundled asset font fallback chains** (avoiding system `fontconfig` for cross-platform shipping consistency and sanitizer hygiene); on-demand MSDF atlas; IME (`text-input-v3`, IMM/TSF).
+- HD-2D sprites in RT lighting: `HistoryResetMask` on flipbook changes (resetting both denoiser and upscaler history per Charter §13 Invariant 6), light-oriented shadow proxies, cooked tight hulls.
+- Box2D v3 (**pinned ≥ v3.2**, where `b2World_GetSnapshot` / `RestoreFromSnapshot` exist as experimental APIs; `userData` is zeroed on snapshot and remapped from ECS); retained UI layer; Dear ImGui debug overlay (dev builds only, stripped from Release builds per Charter §14.4).
 
 **Exit criteria**
 - Flipbook test: no temporal smearing through denoiser/TAAU (FLIP vs. reference).
 - Grazing-light test: no 1-px line shadows.
-- CJK + RTL text with IME composition renders correctly on the installed Wayland compositor; pure-2D mode presents at native refresh with 3D stages culled (graph dump).
-- Rollback/replay gates pass with Box2D state, including post-restore stacking stability.
+- Stage 7/8 linear-light UI composition test: premultiplied alpha + `PaperWhiteNits` scaling verified in SDR and HDR10 captures; retained UI layout/input tests pass; symbol/build check confirms Dear ImGui is absent from Release binaries.
+- CJK + RTL shaping and on-demand MSDF atlas render correctly (FLIP); `text-input-v3` preedit/commit verified automatically (headless `sway` + scripted `input-method-v2` when available, or protocol-level mock test + opt-in live Hyprland verification; Windows IMM/TSF verified in Phase 10a); pure-2D mode presents at native refresh with 3D stages culled (graph dump).
+- Rollback/replay gates pass with Box2D state, including structural body add/remove rollback and post-restore stacking stability.
 
-**Dependencies to approve**: HarfBuzz, SheenBidi, msdfgen, Box2D, Dear ImGui.
+**Dependencies to approve**: HarfBuzz, SheenBidi, msdfgen, Box2D (≥ v3.2), Dear ImGui.
 
 ---
 
 ## Phase 9a — Animation & GPU Skinning
 
-- Cooker: glTF skins and animation clips. ozz-animation pose evaluation; once-per-frame GPU skinning feeding VisBuffer, motion vectors and BLAS refit.
+- Cooker: glTF skins and animation clips. ozz-animation pose evaluation; once-per-frame GPU skinning on async compute feeding VisBuffer, motion vectors, and BLAS refit, with a periodic BLAS rebuild policy to prevent long-term refit BVH quality degradation.
 
 **Exit criteria**
 - Skinned characters show no motion-vector ghosting under TAAU/denoiser (FLIP test).
+- Animated BLAS refit test: RT shadows and reflections track the animated pose (not bind pose), and periodic BLAS rebuild is verified.
+- Render Graph dump asserts each skinned instance runs GPU skinning exactly once per frame.
 - Rollback/replay gates pass with animation poses.
 
 **Dependencies to approve**: ozz-animation.
 
 ## Phase 9b — Audio & RT Acoustics
 
-- Cooker: audio assets and acoustic material properties. Audio thread (PipeWire/ALSA, WASAPI), Steam Audio HRTF/reverb (built without FFTW), RT acoustic parameter pass with async readback.
+- Cooker: audio assets and acoustic material properties. Real-time audio thread via `platform` backends (PipeWire runtime-loaded via `dlopen` with ALSA fallback on Linux so graphics-only targets need not link PipeWire; WASAPI on Windows; plus a **headless null/capture backend for CI**); Steam Audio HRTF/reverb DSP only (**built without GPL FFTW, without proprietary Intel IPP, and with Steam Audio's built-in Embree / Radeon Rays / TrueAudioNext ray tracers disabled** — acoustic rays use Kagami's own TLAS per Charter §17); RT acoustic parameter pass with async readback.
 
 **Exit criteria**
-- Audio thread shows zero allocations/locks (instrumented test) and no underruns over a 30-minute soak.
-- Acoustic occlusion responds to a door open/close within 3 frames (automated parameter check).
+- Automated CI gate (headless null/capture backend): audio thread shows zero allocations/locks (instrumented test) and zero underruns in a short run; a separate **opt-in 30-minute soak test** (`-L soak`) verifies long-running stability on real audio output.
+- Acoustic occlusion responds to a door open/close within 3 frames (automated parameter check on headless GPU + capture backend).
 
 **Dependencies to approve**: Steam Audio (inspect its bundled third-party notices at the pinned tag), audio decoders (e.g., dr_wav, libopus).
 
 ---
 
-## Phase 10 — Vendor Adapters & Windows Parity
+## Phase 10a — Vendor Adapters & Windows Parity
 
-- Adapters inside `engine/rhi/src/` per Charter §12 per-OS availability: FSR, DLSS-SR/RR via NGX, `VK_NV_low_latency2`, `VK_AMD_anti_lag` on Linux and Windows; XeSS-SR and DLSS-FG (Streamline) on Windows only.
-- Windows runtime parity (WASAPI, HDR, gamepads) on a Windows test machine.
+- Adapters inside `engine/rhi/src/` per Charter §12 per-OS availability: FSR-SR, DLSS-SR/RR via NGX, `VK_NV_low_latency2`, `VK_AMD_anti_lag` on Linux and Windows; FSR-FG (Windows; Linux/Wayland FidelityFX swapchain proxy verified if supported, else listed unverified with exact reason), XeSS-SR (Vulkan, supports AMD/NVIDIA/Intel via DP4a/XMX) and DLSS-FG (Streamline) on Windows. (XeSS-FG and XeLL remain out of scope until Intel ships a Vulkan API; Linux XeSS-SR remains out of scope until Intel ships native Linux `.so` binaries.)
+- Windows runtime parity (Win32, WASAPI, HDR via `IDXGIOutput6`, GameInput/XInput, `IoRing`) on a physical Windows RT-GPU machine.
 
 **Exit criteria**
 - Full test suite passes with every vendor adapter absent.
-- Each adapter validated on its vendor's hardware or listed as unverified with the exact reason.
+- On the Linux development machine (RX 7900 XT / RADV): **FSR-SR** and **`VK_AMD_anti_lag`** (via `VK_LAYER_MESA_anti_lag`) are verified with zero validation messages; **FSR-FG** is verified on Linux/Wayland if the FidelityFX Vulkan proxy swapchain functions there, or listed as unverified with the exact reason. Local Proton runs may be used as opt-in smoke tests for Windows builds, standalone packages, and XeSS-SR (Vulkan DP4a), but do not replace physical Windows verification.
+- On the Windows RT-GPU test machine: full GPU validation suite (both Sync and GPU-AV passes, zero messages), WASAPI audio, HDR (`IDXGIOutput6` + swapchain), gamepad input, **FSR-SR/FG**, and **XeSS-SR** (Vulkan DP4a path on AMD, or XMX on Intel) pass; NVIDIA/Intel-exclusive adapters are validated on their respective hardware or listed as unverified with the exact reason.
 - Frame generation: automated FLIP on UI regions shows no UI warping.
 
 **Dependencies to approve**: each vendor SDK separately, including redistribution terms.
 
 ---
 
-## Phase 11 — Showcase Game
+## Phase 10b — Shipping Export, Save/Settings & Release Compliance
 
-**Goal**: Build a complete, playable game with Kagami Engine that demonstrates all delivered engine features, is genuinely fun to play, and exports as standalone finished builds runnable on both Windows and Linux. The specific game design is intentionally left open.
+**Goal**: Turn any game built on Kagami into self-contained, legally compliant Windows and Linux release packages.
+
+- Standalone export/packaging pipeline in `tools/`: packages a game target's reachable cooked asset bundle, precompiled `.spv` shaders, Luau scripts, bundled fonts, audio, and release binary into self-contained **Windows** and **Linux** distribution packages runnable outside the source tree and dev toolchain.
+- Shipping build stripping (roadmap release-package policy; Dear ImGui also per Charter §14.4): compile-time exclusion of the MCP server (unless explicitly enabled for test builds), Dear ImGui debug overlay, Tracy client, and Slang compiler/runtime libraries; explicit runtime dependency manifest (e.g., Windows GameInput redistributable if used).
+- Distribution compliance: automated generation of `THIRD_PARTY_NOTICES` and CC-BY-4.0 asset credits, cross-checked against `assets/LICENSES.md` and the packaged asset manifest.
+- Game-essential runtime plumbing: versioned save-game serialization & migration (reusing Phase 5a schema), persistent user settings (resolution, HDR toggle, `PaperWhiteNits`, audio volume, key/gamepad rebinding), and first-run `VkPipelineCache` warmup written to the user cache directory (never the install directory) and invalidated on driver version or `pipelineCacheUUID` change.
 
 **Exit criteria**
-- Exercises and demonstrates all delivered core engine features end to end.
-- Exports into standalone Windows and Linux release builds (containing only the release binary, cooked assets, and required runtime dependencies, runnable outside the source tree and dev toolchain) and runs end to end on both platforms.
-- Passes the engine's standard verification gates (zero-warning build, sanitizers, and zero messages in both Vulkan validation passes).
+- Exported Linux and Windows release packages launch and run a sample scene cleanly from an isolated directory with no repository checkout, no build tree, and no dev toolchain installed.
+- Binary symbol and manifest checks confirm no Dear ImGui, Tracy, or Slang compiler runtime ships in Release packages, and `THIRD_PARTY_NOTICES` + asset credits match every packaged dependency and `assets/LICENSES.md` entry.
+- Save/load round-trip (including schema version migration) and settings persistence pass automated tests.
+
+---
+
+## Phase 11 — Showcase Game
+
+**Goal**: Build a complete, playable game with Kagami Engine that demonstrates all delivered mandatory engine features (Phases 0–10b), is genuinely fun to play, and exports via Phase 10b as standalone finished builds runnable on both Windows and Linux. The specific game design is intentionally left open.
+
+**Exit criteria**
+- Feature coverage matrix maps every delivered mandatory engine feature (Phases 0–10b, excluding optional Phase T2 and Research Tracks; vendor SDK adapters capability-gated with engine baseline fallback) to a concrete playable moment in the game; pure-2D mode may be demonstrated via a dedicated menu, minigame, or mode.
+- Exported via Phase 10b into standalone Windows and Linux release packages and verified running end to end on both platforms outside the source tree and dev toolchain.
+- A recorded deterministic replay playthrough exercises the game end to end, passing zero-warning builds, sanitizers, both Vulkan validation passes (zero messages), the target real-time frame budget, and the **8 GB GPU memory baseline** (enforced via VMA budget).
 - Confirmed genuinely fun and playable through human playtesting (manual review gate).
 
 ---
@@ -307,9 +347,9 @@ Charter §23 items proceed only as isolated experiments with baseline fallbacks 
 
 | Risk | Impact | Mitigation |
 | :--- | :--- | :--- |
-| Only one GPU (RDNA 3, 20 GB) available | Baseline claims for RDNA 2 / Turing / Arc unverified; large VRAM hides 8 GB overruns | Memory gates measured against the 8 GB budget; acquire or rent RDNA 2, NVIDIA and Intel GPUs before Phase 7 budgets are frozen; label numbers "RDNA 3 only" until then |
-| No Windows test machine | Win32/WASAPI/MSVC runtime paths unverified | MSVC build in hosted CI from Phase 0; Windows runtime verification no later than Phase 10 |
-| HDR verified on one display/compositor (Hyprland + RADV) | Other compositors and Windows HDR may behave differently | Test other compositors when installed; Windows HDR in Phase 10 |
+| Only one GPU (RDNA 3, 20 GB) available | Baseline claims for RDNA 2 / Turing / Arc unverified; large VRAM hides 8 GB overruns | Enforce 8 GB memory gates via VMA budget caps; acquire or rent RDNA 2, NVIDIA and Intel GPUs before Phase 7b budgets are frozen; label numbers "RDNA 3 only" until then |
+| No Windows test machine | Win32/WASAPI/MSVC/Windows-HDR runtime paths unverified; blocks closing Phase 10a, 10b, and 11 | MSVC build in hosted CI from Phase 0; physical Windows RT-GPU machine required before Phase 10a/10b/11 exit gates |
+| HDR verified on one display/compositor (Hyprland + RADV) | Other compositors and Windows HDR may behave differently | Test other compositors when installed; Windows HDR (`IDXGIOutput6`) in Phase 10a |
 | RADV has no default transfer-only queue | Transfer-queue ownership paths less exercised | Logical-queue fallbacks; optional `RADV_PERFTEST=transfer_queue` runs; NVIDIA/Intel tests when hardware exists |
 | Solo developer + agents | Scope creep | Strict phase gates, YAGNI, split phases, Phase 4 go/no-go review |
 | GPU hangs on the only desktop GPU | Driver reset can kill the session | No live hang tests in automation (AGENTS.md §4.3) |
