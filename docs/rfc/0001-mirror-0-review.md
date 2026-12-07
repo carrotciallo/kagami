@@ -1,6 +1,6 @@
 # RFC 0001 — Mirror-0 Go/No-Go Review
 
-Status: awaiting go/no-go decision · Date: 2026-12-07 · Phase 4 ([prototype.md](../prototype.md))
+Status: Approved (Go) — 2026-12-08 (Phase 7b frame budget §4.2 and Charter amendments §4.8 ratified) · Date: 2026-12-07 · Phase 4 ([prototype.md](../prototype.md))
 
 This document answers the review questions of [prototype.md §8](../prototype.md#8-gono-go-review-questions)
 with measured evidence and lists every acceptance criterion with its verification state.

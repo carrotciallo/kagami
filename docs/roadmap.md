@@ -1,13 +1,13 @@
 # Kagami Engine — Delivery Roadmap
 
-Status: draft for review · Last updated: 2026-12-07 · Revision 3 (adds Phase 11 showcase game & Phase 5–11 audit fixes)
+Status: active · Last updated: 2026-12-08 · Revision 4 (Phase 4 Go approved; adds RT optics extensions & multimodal VLM self-verification gates)
 
 This roadmap orders the work defined in [ARCHITECTURE_CHARTER.md](../ARCHITECTURE_CHARTER.md) into phases with measurable exit criteria. It is risk-driven: the earliest phases prove the assumptions the rest of the Charter depends on, and Phase 4 ([prototype.md](./prototype.md)) is an explicit go/no-go gate on the architecture itself.
 
 ## Planning Rules
 
 1. **Exit criteria are gates.** A phase is done only when every exit criterion is met and verified per AGENTS.md §4 (real exit codes, zero validation messages in both validation passes, sanitizers clean). Unverifiable items are listed as such, never assumed.
-2. **Automated gates only.** Every exit criterion is checked by a test or script with a pass/fail result. Visual inspection and profiler captures are supporting evidence, never the gate itself (the only exceptions are the physical HDR display check, recorded with a photo/measurement note, and the Phase 11 human playtest gate).
+2. **Automated & multimodal self-verification gates.** Every exit criterion is checked by an automated test/script with a pass/fail result. Visual phases (7a, 8, 9a, 10a) additionally run a **multimodal model (VLM) self-verification gate** over high-sample SDR + false-color/diagnostic captures (catching artifacts such as fireflies, banding, light leaks, refraction/TIR defects, or text/UI glitches that FLIP alone may miss). No manual human visual gate is required during intermediate phases; consolidated human visual, physical HDR, and playtest sign-off happens once in Phase 11.
 3. **One vertical path before breadth.** No subsystem is built ahead of the phase that consumes it (AGENTS.md §3.4, YAGNI).
 4. **Dependencies are approved per phase.** Each phase lists the third-party libraries it intends to introduce; each still requires explicit approval and license verification at integration time.
 5. **Shortcuts are tracked debt.** Any deviation from the Charter allowed inside a phase is listed with the phase that removes it.
@@ -146,7 +146,7 @@ Defined in [prototype.md](./prototype.md): a closed room rendered through the me
 
 **Exit**: all acceptance criteria in prototype.md, followed by a written go/no-go review (`docs/rfc/0001-mirror-0-review.md`) that confirms or amends the Charter and fixes the Phase 7b frame budget.
 
-**Outcome (2026-12-07)**: Mirror-0 implemented, externally audited (all 13 confirmed findings and 2 speculative items fixed), and verified across `dev` (41/41), `gcc-dev` (41/41), `asan` (40/40, zero leaks after fixing `FLIP::image` double-init), and `tsan` (40/40) with zero warnings and zero Vulkan validation messages (Sync + GPU-AV). A1–A8 and A11 pass automatically; A9 manual stdio session is recorded; A10 automated PQ decode passes while physical HDR10 display presentation remains unverified. Review recorded in [docs/rfc/0001-mirror-0-review.md](./rfc/0001-mirror-0-review.md); awaiting owner go/no-go decision (including the proposed Phase 7b frame budget).
+**Outcome (2026-12-08 — Approved / Go)**: Mirror-0 implemented, externally audited (all 13 confirmed findings and 2 speculative items fixed), and verified across `dev` (41/41), `gcc-dev` (41/41), `asan` (40/40, zero leaks after fixing `FLIP::image` double-init), and `tsan` (40/40) with zero warnings and zero Vulkan validation messages (Sync + GPU-AV). A1–A8 and A11 pass automatically; A9 manual stdio session is recorded; A10 automated PQ decode passes while physical HDR10 display presentation is deferred to Phase 11 consolidated sign-off. Review recorded in [docs/rfc/0001-mirror-0-review.md](./rfc/0001-mirror-0-review.md) and **approved (Go)**: Charter amendments (§1 `geometryShader` capability-only, §21 underscore MCP tool names) applied, Phase 7b frame budget ratified (1440p output, 1080p internal TAAU 0.75×, High tier, ≤ 16.6 ms at 60 Hz on RX 7900 XT), and Phase 5a follow-ups queued (1k/10k TLAS instance benchmark, schema generator struct tail padding).
 
 ---
 
@@ -211,17 +211,20 @@ Defined in [prototype.md](./prototype.md): a closed room rendered through the me
 
 **Goal**: Production-grade RT lighting, translucent/sky rendering, temporal upscaling, and full HDR output.
 
-- ReSTIR DI (punctual, directional, emissive meshes, and sky/environment importance sampling); ReSTIR GI (or path-traced bounces) with world-space radiance cache; specular GI and RT reflections; specular occlusion only (no AO multiply); MIS throughout.
-- Sky / HDRI environment lighting; 3D alpha-cutout geometry (`Any-Hit` / VisBuffer); dedicated forward translucent & 3D particle pass in linear `Rec.2020` composited **after** opaque denoising/remodulation and **before** TAAU/super-resolution (Charter §13 Invariant 6, writing upscaler-only `ReactiveMask` coverage without resetting opaque denoiser history); optional non-lighting linear post-processing at the start of Stage 6 (auto-exposure, bloom, depth of field / tilt-shift, motion blur per Charter §10.1).
+- ReSTIR DI (punctual, directional, emissive meshes, sky/environment, **IES photometric profiles** & gobos); ReSTIR GI (or path-traced bounces) with world-space radiance cache; specular GI and RT reflections; specular occlusion only (no AO multiply); MIS throughout.
+- **Physical sky & participating media**: Rayleigh + Mie physical atmosphere and aerial perspective; quality-gated **Froxel volumetric fog / god rays** with ray-traced visibility.
+- **Extended surface & refractive optics**: glTF `KHR_materials_clearcoat`, `KHR_materials_sheen`, `KHR_materials_anisotropy`, `KHR_materials_iridescence`, thin-walled translucency (foliage/fabric backlighting); quality-gated **Subsurface Scattering (SSS)** and **ray-visible decals**; **RT refraction, Total Internal Reflection (TIR) & Beer-Lambert volume absorption** (`KHR_materials_transmission`, `KHR_materials_ior`, `KHR_materials_volume`, optional `KHR_materials_dispersion`) via bounded multi-bounce inline `RayQuery`.
+- 3D alpha-cutout geometry (`Any-Hit` / VisBuffer); dedicated forward translucent, refractive & 3D particle pass in linear `Rec.2020` composited **after** opaque denoising/remodulation and **before** TAAU/super-resolution (Charter §13 Invariant 6, writing upscaler-only `ReactiveMask` coverage without resetting opaque denoiser history); optional non-lighting linear post-processing at the start of Stage 6 (auto-exposure, bloom, physical lens glare/flare, vignette, depth of field / tilt-shift, motion blur per Charter §10.1).
 - Engine-owned pure-Slang split-signal spatiotemporal denoiser (Charter §10.4): demodulated opaque Diffuse (`max((1 − metallic) · baseColor, ε)`) and Specular (`max(preintegrated_BRDF_DFG, ε)`) signals with hit distances, diffuse/specular albedo guide buffers, and firefly suppression; emissive, sky/miss, and `roughness ≈ 0` mirror bypass; temporal accumulation with plane-distance/normal/instance disocclusion for diffuse, roughness-blended surface vs. virtual motion vectors (with hit-distance/normal consistency fallback) for specular, fast-history + variance-clamping antilag, and `HistoryResetMask` resets; hit-distance and roughness-guided multi-scale À-Trous spatial filtering; history stabilization and remodulation with the same clamped factors; unbiased `1/N` convergence bypass preserved for furnace/analytic tests and MCP captures.
 - Engine-owned TAAU; dynamic resolution.
 - HDR completion: scRGB, platform display peak-luminance query (`wp-color-management-v1` preferred image description on Linux/Wayland, `IDXGIOutput6::GetDesc1` on Windows via `platform`; `VK_EXT_hdr_metadata` outbound only per Charter §11.3), full ACES 2.0 HDR preset set, AgX and AgX-HDR looks.
 
 **Exit criteria**
-- Full furnace tests (dielectric and conductor, with multiscatter compensation) and analytic lighting tests within tolerance; FLIP regression suite green (covering opaque, sky, alpha-cutout, and translucent/particle reference views, verifying translucents do not trigger opaque denoiser noise).
+- Full furnace tests (dielectric, conductor, and transmissive/refractive with multiscatter compensation & TIR energy conservation) and analytic lighting tests within tolerance; FLIP regression suite green (covering opaque, sky/atmosphere, IES, alpha-cutout, glass/prism refraction+TIR+volume absorption, extended BRDFs, volumetric fog, and translucent/particle reference views, verifying translucents do not trigger opaque denoiser noise).
 - Denoiser gates (vs. unbiased `1/N` reference; quantitative FLIP and frame-count thresholds fixed in the Phase 7a LLD): (a) demodulation fidelity on high-frequency albedo/normal textures and metallic surfaces (zero NaN/Inf, no texture blurring); (b) dynamic-light antilag convergence within bounded frames after a light toggle/move; (c) specular reflection stability on smooth (`roughness ≈ 0`), rough, curved (sphere), and moving-reflected-object scenes under camera motion.
 - TAAU & dynamic resolution: automated FLIP comparison across multiple internal render scales against native reference within threshold.
-- scRGB output and Wayland `wp-color-management-v1` peak-luminance query verified on the development HDR display (Hyprland + RADV); KDE/GNOME Wayland HDR and Windows `IDXGIOutput6` listed as unverified until tested there.
+- scRGB output and Wayland `wp-color-management-v1` peak-luminance query verified via automated test/protocol checks (physical HDR visual sign-off consolidated in Phase 11); KDE/GNOME Wayland HDR and Windows `IDXGIOutput6` listed as unverified until tested there.
+- **VLM self-verification gate**: multimodal model inspects high-sample SDR + false-color captures of the Phase 7a optical test gallery (reflections, glass/TIR, extended materials, atmosphere/fog, HDR tone mapping) and confirms zero visible lighting/denoising/refraction defects.
 
 ---
 
@@ -258,6 +261,7 @@ Defined in [prototype.md](./prototype.md): a closed room rendered through the me
 - Stage 7/8 linear-light UI composition test: premultiplied alpha + `PaperWhiteNits` scaling verified in SDR and HDR10 captures; retained UI layout/input tests pass; symbol/build check confirms Dear ImGui is absent from Release binaries.
 - CJK + RTL shaping and on-demand MSDF atlas render correctly (FLIP); `text-input-v3` preedit/commit verified automatically (headless `sway` + scripted `input-method-v2` when available, or protocol-level mock test + opt-in live Hyprland verification; Windows IMM/TSF verified in Phase 10a); pure-2D mode presents at native refresh with 3D stages culled (graph dump).
 - Rollback/replay gates pass with Box2D state, including structural body add/remove rollback and post-restore stacking stability.
+- **VLM self-verification gate**: multimodal model inspects HD-2D sprite lighting/shadows, flipbook captures, linear-light UI composition, and CJK/RTL MSDF text captures for visual artifacts.
 
 **Dependencies to approve**: HarfBuzz, SheenBidi, msdfgen, Box2D (≥ v3.2), Dear ImGui.
 
@@ -272,6 +276,7 @@ Defined in [prototype.md](./prototype.md): a closed room rendered through the me
 - Animated BLAS refit test: RT shadows and reflections track the animated pose (not bind pose), and periodic BLAS rebuild is verified.
 - Render Graph dump asserts each skinned instance runs GPU skinning exactly once per frame.
 - Rollback/replay gates pass with animation poses.
+- **VLM self-verification gate**: multimodal model inspects skinned character captures (motion, shadows, reflections) for ghosting or pose-tracking artifacts.
 
 **Dependencies to approve**: ozz-animation.
 
@@ -297,6 +302,7 @@ Defined in [prototype.md](./prototype.md): a closed room rendered through the me
 - On the Linux development machine (RX 7900 XT / RADV): **FSR-SR** and **`VK_AMD_anti_lag`** (via `VK_LAYER_MESA_anti_lag`) are verified with zero validation messages; **FSR-FG** is verified on Linux/Wayland if the FidelityFX Vulkan proxy swapchain functions there, or listed as unverified with the exact reason. Local Proton runs may be used as opt-in smoke tests for Windows builds, standalone packages, and XeSS-SR (Vulkan DP4a), but do not replace physical Windows verification.
 - On the Windows RT-GPU test machine: full GPU validation suite (both Sync and GPU-AV passes, zero messages), WASAPI audio, HDR (`IDXGIOutput6` + swapchain), gamepad input, **FSR-SR/FG**, and **XeSS-SR** (Vulkan DP4a path on AMD, or XMX on Intel) pass; NVIDIA/Intel-exclusive adapters are validated on their respective hardware or listed as unverified with the exact reason.
 - Frame generation: automated FLIP on UI regions shows no UI warping.
+- **VLM self-verification gate**: multimodal model inspects upscaler/FG comparison captures for UI warping or disocclusion artifacts.
 
 **Dependencies to approve**: each vendor SDK separately, including redistribution terms.
 
@@ -326,7 +332,7 @@ Defined in [prototype.md](./prototype.md): a closed room rendered through the me
 - Feature coverage matrix maps every delivered mandatory engine feature (Phases 0–10b, excluding optional Phase T2 and Research Tracks; vendor SDK adapters capability-gated with engine baseline fallback) to a concrete playable moment in the game; pure-2D mode may be demonstrated via a dedicated menu, minigame, or mode.
 - Exported via Phase 10b into standalone Windows and Linux release packages and verified running end to end on both platforms outside the source tree and dev toolchain.
 - A recorded deterministic replay playthrough exercises the game end to end, passing zero-warning builds, sanitizers, both Vulkan validation passes (zero messages), the target real-time frame budget, and the **8 GB GPU memory baseline** (enforced via VMA budget).
-- Confirmed genuinely fun and playable through human playtesting (manual review gate).
+- Confirmed genuinely fun and playable through human playtesting, together with consolidated human visual and physical HDR display sign-off (manual review gate).
 
 ---
 

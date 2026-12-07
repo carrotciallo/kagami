@@ -7,7 +7,7 @@
 
 An experimental cross-platform 3D and HD-2D game engine written in **C++23** and **Slang**, architected from the ground up around hardware ray tracing as the sole lighting truth, end-to-end GPU-driven execution on **Vulkan 1.4**, native wide-gamut HDR, and an agent-native **MCP** control plane.
 
-> **Early Development**: Kagami is built incrementally against strict automated gates ([docs/roadmap.md](./docs/roadmap.md)). Subsystems up through the declarative multi-queue Render Graph (Phases 0–3) are implemented and tested; the first end-to-end rendering prototype (*Mirror-0*, Phase 4) is implemented and awaiting its go/no-go review ([docs/rfc/0001-mirror-0-review.md](./docs/rfc/0001-mirror-0-review.md)).
+> **Early Development**: Kagami is built incrementally against strict automated gates ([docs/roadmap.md](./docs/roadmap.md)). Subsystems up through the declarative multi-queue Render Graph (Phases 0–3) and the first end-to-end rendering prototype (*Mirror-0*, Phase 4 — [go/no-go approved](./docs/rfc/0001-mirror-0-review.md)) are complete; next up is Phase 5a (Schema, ECS & Cooker).
 
 ---
 
@@ -19,7 +19,7 @@ An experimental cross-platform 3D and HD-2D game engine written in **C++23** and
 | **1 — Core & Platform** | Arenas, generational handles, work-stealing job system, deterministic math/color/PRNG/clock; Win32 & Wayland | Done |
 | **2 — RHI** | Narrow Vulkan 1.4 backend (`RayQuery`, mesh shaders, bindless/BDA, BLAS/TLAS, VMA budgets, 2 frames in flight, swapchain, fault breadcrumbs) | Done |
 | **3 — Render Graph** | Declarative multi-queue pass graph, automatic `synchronization2` barriers & queue-family transfers, transient aliasing, Tracy CPU/GPU zones | Done |
-| **4 — Prototype "Mirror-0"** | Mesh-shaded Visibility Buffer, inline `RayQuery` direct + 1-bounce diffuse GI, ACES 2.0 SDR/HDR10, minimal runtime & stdio MCP server | Implemented; go/no-go review pending |
+| **4 — Prototype "Mirror-0"** | Mesh-shaded Visibility Buffer, inline `RayQuery` direct + 1-bounce diffuse GI, ACES 2.0 SDR/HDR10, minimal runtime & stdio MCP server | Done (Go approved) |
 | **5–10b — Runtime, Lighting, HD-2D, Audio, Export** | Schema/ECS/cooker, deterministic Jolt/Box2D physics, Luau scripting, ReSTIR/denoising/TAAU/streaming, HD-2D & CJK text, Steam Audio, Windows parity & standalone export | Planned |
 | **11 — Showcase Game** | Complete, genuinely fun game demonstrating all mandatory engine features, exportable as standalone Windows & Linux builds | Planned |
 
