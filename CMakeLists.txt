@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: Apache-2.0
+cmake_minimum_required(VERSION 3.30)
+
+project(kagami
+    VERSION 0.0.0
+    DESCRIPTION "Experimental ray-traced 3D and HD-2D engine"
+    LANGUAGES CXX)
+
+if(PROJECT_SOURCE_DIR STREQUAL PROJECT_BINARY_DIR)
+    message(FATAL_ERROR "In-source builds are not allowed; use a CMake preset (build/<preset>).")
+endif()
+
+option(KAGAMI_BUILD_TESTS "Build Kagami tests" ON)
+option(KAGAMI_ENABLE_CLANG_TIDY "Run clang-tidy on Kagami targets while compiling" OFF)
+set(KAGAMI_SANITIZER "" CACHE STRING
+    "Sanitizers for all targets: empty, 'address;undefined' or 'thread'")
+
+list(APPEND CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/cmake")
+include(KagamiCompilerOptions)
+include(KagamiDependencies)
+include(KagamiSlang)
+include(KagamiModules)
+
+add_subdirectory(engine)
+kagami_write_module_map("${PROJECT_BINARY_DIR}/kagami_module_map.cmake")
+
+if(KAGAMI_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+endif()

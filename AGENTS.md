@@ -56,6 +56,7 @@ kagami/
 ├── .clang-format             # Enforced C++23 formatting rules
 ├── .clang-tidy               # Static analysis & naming checks
 ├── .gitignore                # Build, cache, capture & secret exclusions
+├── .github/workflows/        # Hosted CI (build + CPU tests); GPU suites run on the self-hosted runner
 ├── cmake/                    # CMake modules, compiler flags, Slang compilation helpers
 ├── assets/                   # Small, source-format (uncooked) sample content only; cooked output goes to build/
 ├── engine/                   # Core engine modules strictly mirroring L0–L5

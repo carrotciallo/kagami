@@ -1,0 +1,82 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": { "major": 3, "minor": 30, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "base",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": {
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "KAGAMI_BUILD_TESTS": "ON"
+      }
+    },
+    {
+      "name": "linux-base",
+      "hidden": true,
+      "inherits": "base",
+      "condition": { "type": "notEquals", "lhs": "${hostSystemName}", "rhs": "Windows" }
+    },
+    {
+      "name": "linux-clang",
+      "hidden": true,
+      "inherits": "linux-base",
+      "cacheVariables": { "CMAKE_CXX_COMPILER": "clang++" }
+    },
+    {
+      "name": "dev",
+      "displayName": "Clang Debug + clang-tidy",
+      "inherits": "linux-clang",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "KAGAMI_ENABLE_CLANG_TIDY": "ON" }
+    },
+    {
+      "name": "asan",
+      "displayName": "Clang Debug + ASan/UBSan",
+      "inherits": "linux-clang",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "KAGAMI_SANITIZER": "address;undefined" }
+    },
+    {
+      "name": "tsan",
+      "displayName": "Clang RelWithDebInfo + TSan",
+      "inherits": "linux-clang",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "KAGAMI_SANITIZER": "thread" }
+    },
+    {
+      "name": "release",
+      "displayName": "Clang Release",
+      "inherits": "linux-clang",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
+    },
+    {
+      "name": "gcc-dev",
+      "displayName": "GCC Debug",
+      "inherits": "linux-base",
+      "cacheVariables": { "CMAKE_CXX_COMPILER": "g++", "CMAKE_BUILD_TYPE": "Debug" }
+    },
+    {
+      "name": "msvc-dev",
+      "displayName": "MSVC Debug (run from a VS developer environment)",
+      "inherits": "base",
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" },
+      "cacheVariables": { "CMAKE_CXX_COMPILER": "cl", "CMAKE_BUILD_TYPE": "Debug" }
+    }
+  ],
+  "buildPresets": [
+    { "name": "dev", "configurePreset": "dev", "jobs": 8 },
+    { "name": "asan", "configurePreset": "asan", "jobs": 8 },
+    { "name": "tsan", "configurePreset": "tsan", "jobs": 8 },
+    { "name": "release", "configurePreset": "release", "jobs": 8 },
+    { "name": "gcc-dev", "configurePreset": "gcc-dev", "jobs": 8 },
+    { "name": "msvc-dev", "configurePreset": "msvc-dev", "jobs": 8 }
+  ],
+  "testPresets": [
+    { "name": "test-base", "hidden": true, "output": { "outputOnFailure": true }, "execution": { "noTestsAction": "error" } },
+    { "name": "dev", "inherits": "test-base", "configurePreset": "dev" },
+    { "name": "asan", "inherits": "test-base", "configurePreset": "asan" },
+    { "name": "tsan", "inherits": "test-base", "configurePreset": "tsan" },
+    { "name": "release", "inherits": "test-base", "configurePreset": "release" },
+    { "name": "gcc-dev", "inherits": "test-base", "configurePreset": "gcc-dev" },
+    { "name": "msvc-dev", "inherits": "test-base", "configurePreset": "msvc-dev" }
+  ]
+}

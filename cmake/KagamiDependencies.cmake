@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: Apache-2.0
+# Pinned third-party dependencies (AGENTS.md §3.4, §4.4). Every download is hash-checked.
+
+include(FetchContent)
+
+# --- Slang (Apache-2.0 WITH LLVM-exception), exact release pin --------------------------------
+set(KAGAMI_SLANG_VERSION "2026.22.1")
+if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_HOST_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
+    set(_slang_asset "slang-${KAGAMI_SLANG_VERSION}-linux-x86_64-glibc-2.28.tar.gz")
+    set(_slang_sha256 "0c0e243ac15b7878237e6854313f45c791408227d5bc634f3ad1ac487edbfaf5")
+elseif(CMAKE_HOST_SYSTEM_NAME STREQUAL "Windows" AND CMAKE_HOST_SYSTEM_PROCESSOR MATCHES "AMD64|x86_64")
+    set(_slang_asset "slang-${KAGAMI_SLANG_VERSION}-windows-x86_64.zip")
+    set(_slang_sha256 "e72344f7b0323cec8b039c534caaf4680e7ba629489fc796ea4c7f7adb7deb68")
+else()
+    message(FATAL_ERROR "No pinned Slang release for ${CMAKE_HOST_SYSTEM_NAME}/${CMAKE_HOST_SYSTEM_PROCESSOR}.")
+endif()
+
+FetchContent_Declare(kagami_slang
+    URL "https://github.com/shader-slang/slang/releases/download/v${KAGAMI_SLANG_VERSION}/${_slang_asset}"
+    URL_HASH SHA256=${_slang_sha256}
+    DOWNLOAD_EXTRACT_TIMESTAMP ON)
+FetchContent_MakeAvailable(kagami_slang)
+
+find_package(slang CONFIG REQUIRED
+    PATHS "${kagami_slang_SOURCE_DIR}"
+    PATH_SUFFIXES lib64/cmake/slang lib/cmake/slang cmake
+    NO_DEFAULT_PATH)
+if(NOT slang_VERSION VERSION_EQUAL KAGAMI_SLANG_VERSION)
+    message(FATAL_ERROR "Slang ${slang_VERSION} found, ${KAGAMI_SLANG_VERSION} pinned.")
+endif()
+get_target_property(KAGAMI_SLANGC slang::slangc IMPORTED_LOCATION_RELEASE)
+if(NOT KAGAMI_SLANGC OR NOT EXISTS "${KAGAMI_SLANGC}")
+    message(FATAL_ERROR "Pinned slangc not found in ${kagami_slang_SOURCE_DIR}.")
+endif()
+
+# --- doctest (MIT), test-only -------------------------------------------------------------------
+if(KAGAMI_BUILD_TESTS)
+    set(DOCTEST_WITH_TESTS OFF CACHE BOOL "" FORCE)
+    set(DOCTEST_NO_INSTALL ON CACHE BOOL "" FORCE)
+    FetchContent_Declare(kagami_doctest
+        URL "https://github.com/doctest/doctest/archive/refs/tags/v2.5.3.tar.gz"
+        URL_HASH SHA256=174ebc4e769928959614789c5b4e9c3d0a0f81a62bb608756b127bfebfb21331
+        DOWNLOAD_EXTRACT_TIMESTAMP ON
+        SYSTEM)
+    FetchContent_MakeAvailable(kagami_doctest)
+endif()
