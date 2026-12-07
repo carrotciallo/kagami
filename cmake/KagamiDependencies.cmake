@@ -26,10 +26,12 @@ FetchContent_MakeAvailable(kagami_slang)
 find_file(_slang_config slangConfig.cmake
     PATHS "${kagami_slang_SOURCE_DIR}"
     PATH_SUFFIXES lib64/cmake/slang lib/cmake/slang cmake
-    NO_DEFAULT_PATH NO_CACHE REQUIRED)
+    NO_DEFAULT_PATH NO_CACHE NO_CMAKE_FIND_ROOT_PATH REQUIRED)
 cmake_path(GET _slang_config PARENT_PATH _slang_config_dir)
 set(slang_DIR "${_slang_config_dir}" CACHE PATH "Pinned Slang config directory" FORCE)
-find_package(slang CONFIG REQUIRED NO_DEFAULT_PATH PATHS "${_slang_config_dir}")
+# Slang is a host tool: a cross toolchain's sysroot must not re-root its lookup.
+find_package(slang CONFIG REQUIRED NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH
+             PATHS "${_slang_config_dir}")
 if(NOT slang_VERSION VERSION_EQUAL KAGAMI_SLANG_VERSION)
     message(FATAL_ERROR "Slang ${slang_VERSION} found, ${KAGAMI_SLANG_VERSION} pinned.")
 endif()

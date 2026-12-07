@@ -68,7 +68,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ninja-build pkg-config \
-            libwayland-dev wayland-protocols libxkbcommon-dev libdecor-0-dev ${{ matrix.packages }}
+            libwayland-dev wayland-protocols libxkbcommon-dev libdecor-0-dev weston ${{ matrix.packages }}
       - name: Install clang-tidy
         if: matrix.tidy
         run: pipx install "clang-tidy==${KAGAMI_CLANG_TIDY_VERSION}"

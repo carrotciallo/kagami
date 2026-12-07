@@ -1,5 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 
+# Script-driven tests launch target executables themselves; prepend the cross-compiling
+# emulator (Wine in the mingw-cross preset), as add_test does for target commands.
+set(_kagami_run "")
+if(CMAKE_CROSSCOMPILING AND CMAKE_CROSSCOMPILING_EMULATOR)
+    set(_kagami_run "${CMAKE_CROSSCOMPILING_EMULATOR};")
+endif()
+
 # --- Repository policy checks (CMake script mode, no compiler involved) ------------------------
 
 add_test(NAME repo.spdx
@@ -47,19 +54,23 @@ endforeach()
 
 kagami_add_slang_spirv(kagami_test_shaders SOURCES shader_lib/abi_probe.slang)
 
-add_executable(kagami_shader_lib_tests shader_lib/abi_reflection_test.cpp)
-target_link_libraries(kagami_shader_lib_tests PRIVATE
-    kagami::shader_lib slang::slang doctest::doctest_with_main)
-# The reflection session is configured from the same flags the shader build uses.
-list(JOIN KAGAMI_SLANG_FLAGS " " _kagami_slang_flags_string)
-target_compile_definitions(kagami_shader_lib_tests PRIVATE
-    KAGAMI_ABI_PROBE_SLANG_PATH="${CMAKE_CURRENT_SOURCE_DIR}/shader_lib/abi_probe.slang"
-    KAGAMI_SLANG_FLAGS="${_kagami_slang_flags_string}")
-kagami_configure_target(kagami_shader_lib_tests)
-add_dependencies(kagami_shader_lib_tests kagami_test_shaders)
-kagami_copy_slang_runtime(kagami_shader_lib_tests)
+# The reflection test links the host Slang library, which a cross build cannot load; the C++/Slang
+# ABI is cross-checked by the native Linux and MSVC builds instead.
+if(NOT CMAKE_CROSSCOMPILING)
+    add_executable(kagami_shader_lib_tests shader_lib/abi_reflection_test.cpp)
+    target_link_libraries(kagami_shader_lib_tests PRIVATE
+        kagami::shader_lib slang::slang doctest::doctest_with_main)
+    # The reflection session is configured from the same flags the shader build uses.
+    list(JOIN KAGAMI_SLANG_FLAGS " " _kagami_slang_flags_string)
+    target_compile_definitions(kagami_shader_lib_tests PRIVATE
+        KAGAMI_ABI_PROBE_SLANG_PATH="${CMAKE_CURRENT_SOURCE_DIR}/shader_lib/abi_probe.slang"
+        KAGAMI_SLANG_FLAGS="${_kagami_slang_flags_string}")
+    kagami_configure_target(kagami_shader_lib_tests)
+    add_dependencies(kagami_shader_lib_tests kagami_test_shaders)
+    kagami_copy_slang_runtime(kagami_shader_lib_tests)
 
-add_test(NAME shader_lib.abi COMMAND kagami_shader_lib_tests)
+    add_test(NAME shader_lib.abi COMMAND kagami_shader_lib_tests)
+endif()
 
 # --- core ----------------------------------------------------------------------------------------
 
@@ -77,10 +88,10 @@ target_link_libraries(kagami_core_probe PRIVATE kagami::core)
 kagami_configure_target(kagami_core_probe)
 
 add_test(NAME core.determinism
-    COMMAND "${CMAKE_COMMAND}" "-DRUN=$<TARGET_FILE:kagami_core_probe>;determinism" -DRUNS=3
+    COMMAND "${CMAKE_COMMAND}" "-DRUN=${_kagami_run}$<TARGET_FILE:kagami_core_probe>;determinism" -DRUNS=3
             -P "${PROJECT_SOURCE_DIR}/cmake/KagamiCompareRuns.cmake")
 add_test(NAME core.assert
-    COMMAND "${CMAKE_COMMAND}" "-DRUN=$<TARGET_FILE:kagami_core_probe>;assert"
+    COMMAND "${CMAKE_COMMAND}" "-DRUN=${_kagami_run}$<TARGET_FILE:kagami_core_probe>;assert"
             "-DEXPECT=KAGAMI_ASSERT failed: zero == 1.*probe-triggered assertion"
             -P "${PROJECT_SOURCE_DIR}/cmake/KagamiExpectFailure.cmake")
 
@@ -101,6 +112,38 @@ if(UNIX)
     target_include_directories(kagami_wayland_tests PRIVATE
         "${PROJECT_SOURCE_DIR}/engine/platform/src")
     kagami_configure_target(kagami_wayland_tests)
-    add_test(NAME platform.wayland COMMAND kagami_wayland_tests)
+    # Default: a private headless Weston, never the developer's session (skips without Weston).
+    add_test(NAME platform.wayland
+        COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/support/headless_wayland.sh"
+                $<TARGET_FILE:kagami_wayland_tests>)
     set_tests_properties(platform.wayland PROPERTIES SKIP_RETURN_CODE 77 LABELS display)
+    # Opt-in (`ctest -L live`): the running session, with real input devices required.
+    add_test(NAME platform.wayland.live COMMAND kagami_wayland_tests)
+    set_tests_properties(platform.wayland.live PROPERTIES
+        SKIP_RETURN_CODE 77 LABELS "display;live" ENVIRONMENT KAGAMI_TEST_REQUIRE_INPUT=1)
+    if(KAGAMI_SANITIZER)
+        # libdecor's GTK/Cairo plugins are uninstrumented; use its built-in fallback plugin.
+        set(_kagami_no_plugins "${CMAKE_CURRENT_BINARY_DIR}/libdecor-no-plugins")
+        file(MAKE_DIRECTORY "${_kagami_no_plugins}")
+        set_property(TEST platform.wayland APPEND PROPERTY ENVIRONMENT KAGAMI_LIBDECOR_FALLBACK=1)
+        set_property(TEST platform.wayland.live APPEND PROPERTY ENVIRONMENT
+                     "LIBDECOR_PLUGIN_DIR=${_kagami_no_plugins}")
+    endif()
+endif()
+
+if(WIN32)
+    # Creates a real Win32 window. Cross builds run it under Wine on a private headless Weston
+    # (Wine's Wayland driver); native Windows runs it directly.
+    add_executable(kagami_win32_window_tests platform/win32_window_test.cpp)
+    target_link_libraries(kagami_win32_window_tests PRIVATE
+        kagami::platform doctest::doctest_with_main)
+    kagami_configure_target(kagami_win32_window_tests)
+    if(CMAKE_CROSSCOMPILING)
+        add_test(NAME platform.win32
+            COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/support/headless_wayland.sh"
+                    ${CMAKE_CROSSCOMPILING_EMULATOR} $<TARGET_FILE:kagami_win32_window_tests>)
+    else()
+        add_test(NAME platform.win32 COMMAND kagami_win32_window_tests)
+    endif()
+    set_tests_properties(platform.win32 PROPERTIES SKIP_RETURN_CODE 77 LABELS display)
 endif()

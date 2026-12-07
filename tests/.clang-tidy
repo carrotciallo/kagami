@@ -1,0 +1,6 @@
+# Test-only overrides; engine code keeps the root configuration.
+# clang-analyzer-cplusplus.NewDeleteLeaks reports false positives inside doctest's String
+# (small-buffer union) whenever assertion macros follow early returns. Test executables run
+# under ASan/LSan in the asan preset, which detects real leaks at runtime.
+InheritParentConfig: true
+Checks: '-clang-analyzer-cplusplus.NewDeleteLeaks'

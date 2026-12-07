@@ -1,0 +1,57 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# Test launcher: runs "$@" against a private headless Weston instance so window tests never
+# touch the developer's desktop session. Exits 77 (ctest skip) when Weston is not installed.
+#
+# Environment:
+#   KAGAMI_LIBDECOR_FALLBACK=1  point libdecor at an empty plugin directory so it uses its
+#                               built-in fallback plugin instead of loading GTK/Cairo plugins
+#                               (used by sanitizer builds: those plugins are uninstrumented).
+set -eu
+
+if ! command -v weston >/dev/null 2>&1; then
+    echo "headless_wayland: weston not found; skipping" >&2
+    exit 77
+fi
+
+runtime=$(mktemp -d "${TMPDIR:-/tmp}/kagami-wayland-XXXXXX")
+weston_pid=""
+
+cleanup() {
+    if [ -n "$weston_pid" ]; then
+        kill "$weston_pid" 2>/dev/null || true
+        wait "$weston_pid" 2>/dev/null || true
+    fi
+    case "$runtime" in
+    */kagami-wayland-??????) rm -rf -- "$runtime" ;;
+    esac
+}
+trap cleanup EXIT INT TERM
+
+chmod 700 "$runtime"
+socket=kagami-test
+XDG_RUNTIME_DIR="$runtime" weston --backend=headless --renderer=pixman --socket="$socket" \
+    --idle-time=0 --log="$runtime/weston.log" &
+weston_pid=$!
+
+# Bounded wait for the compositor socket: 100 x 0.1 s.
+attempt=0
+while [ ! -S "$runtime/$socket" ]; do
+    attempt=$((attempt + 1))
+    if [ "$attempt" -gt 100 ] || ! kill -0 "$weston_pid" 2>/dev/null; then
+        echo "headless_wayland: weston did not come up; log follows" >&2
+        cat "$runtime/weston.log" >&2 2>/dev/null || true
+        exit 1
+    fi
+    sleep 0.1
+done
+
+if [ "${KAGAMI_LIBDECOR_FALLBACK:-0}" = 1 ]; then
+    mkdir "$runtime/libdecor-plugins"
+    LIBDECOR_PLUGIN_DIR="$runtime/libdecor-plugins"
+    export LIBDECOR_PLUGIN_DIR
+fi
+
+status=0
+env -u DISPLAY XDG_RUNTIME_DIR="$runtime" WAYLAND_DISPLAY="$socket" "$@" || status=$?
+exit "$status"

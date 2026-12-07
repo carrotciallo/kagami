@@ -39,6 +39,26 @@ std::string_view env(const char* name) {
     return value != nullptr ? std::string_view(value) : std::string_view();
 }
 
+/// Live-session runs (ctest label "live") set KAGAMI_TEST_REQUIRE_INPUT=1: a missing keyboard
+/// or pointer is then a failure instead of a headless skip.
+bool inputRequired() {
+    return env("KAGAMI_TEST_REQUIRE_INPUT") == "1";
+}
+
+/// True when the seat has the device. Otherwise a failure in live runs, a logged skip headless.
+bool seatProvides(bool present, const char* device) {
+    if (!present) {
+        const std::string what = std::string("seat has no ") + device;
+        if (inputRequired()) {
+            FAIL_CHECK(what);
+        } else {
+            const std::string skipped = "skipped (headless): " + what;
+            MESSAGE(skipped);
+        }
+    }
+    return present;
+}
+
 std::unique_ptr<WaylandWindow> makeWindow() {
     auto window = WaylandWindow::create(WindowDesc{.title = "kagami platform test",
                                                    .appId = "dev.kagami.platform-test",
@@ -171,7 +191,9 @@ TEST_CASE("Wayland window configures, maps and presents an shm frame") {
 
 TEST_CASE("Wayland keyboard: keymap and timestamped physical keys") {
     auto window = makeWindow();
-    REQUIRE_MESSAGE(window->hasKeyboard(), "seat has no keyboard");
+    if (!seatProvides(window->hasKeyboard(), "keyboard")) {
+        return;
+    }
     CHECK(window->hasKeymap());
 
     std::vector<WindowEvent> events;
@@ -204,7 +226,9 @@ TEST_CASE("Wayland keyboard: keymap and timestamped physical keys") {
 
 TEST_CASE("Wayland pointer lock requests the constraint and releases it") {
     auto window = makeWindow();
-    REQUIRE_MESSAGE(window->hasPointer(), "seat has no pointer");
+    if (!seatProvides(window->hasPointer(), "pointer")) {
+        return;
+    }
     const auto locked = window->setPointerLocked(true);
     if (!locked) {
         FAIL(locked.error().message);
@@ -222,23 +246,10 @@ TEST_CASE("Wayland pointer lock requests the constraint and releases it") {
     CHECK(wl_display_get_error(window->display()) == 0);
 }
 
-#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
-constexpr bool kSanitizedBuild = true;
-#elifdef __has_feature
-#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
-constexpr bool kSanitizedBuild = true;
-#else
-constexpr bool kSanitizedBuild = false;
-#endif
-#else
-constexpr bool kSanitizedBuild = false;
-#endif
-
-// libdecor loads its decoration plugin (GTK/Cairo/fontconfig on desktop hosts) from the system.
-// Those libraries are not sanitizer-instrumented: GLib's futex-based mutexes are invisible to
-// TSan and fontconfig keeps process-lifetime caches that LSan reports. Sanitizer policy forbids
-// suppressing non-GPU third-party frames, so this path is covered only by unsanitized presets.
-TEST_CASE("Wayland libdecor fallback configures a window" * doctest::skip(kSanitizedBuild)) {
+// Under sanitizers the test launcher points libdecor at an empty plugin directory
+// (KAGAMI_LIBDECOR_FALLBACK), so this exercises the engine's libdecor integration through
+// libdecor's built-in fallback plugin instead of the uninstrumented GTK/Cairo plugins.
+TEST_CASE("Wayland libdecor fallback configures a window") {
     // NOLINTNEXTLINE(concurrency-mt-unsafe): single-threaded test
     REQUIRE(setenv("KAGAMI_WAYLAND_FORCE_LIBDECOR", "1", 1) == 0);
     auto window = WaylandWindow::create(WindowDesc{.title = "kagami libdecor test",

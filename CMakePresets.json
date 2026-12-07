@@ -55,6 +55,16 @@
       "cacheVariables": { "CMAKE_C_COMPILER": "gcc", "CMAKE_CXX_COMPILER": "g++", "CMAKE_BUILD_TYPE": "Debug" }
     },
     {
+      "name": "mingw-cross",
+      "displayName": "MinGW-w64 cross build; tests run under Wine on a headless compositor",
+      "inherits": "linux-base",
+      "toolchainFile": "${sourceDir}/cmake/toolchains/mingw-w64.cmake",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_CROSSCOMPILING_EMULATOR": "env;WINEPREFIX=${sourceDir}/build/mingw-cross/wineprefix;WINEDEBUG=-all;wine"
+      }
+    },
+    {
       "name": "msvc-dev",
       "displayName": "MSVC Debug (run from a VS developer environment)",
       "inherits": "base",
@@ -68,15 +78,17 @@
     { "name": "tsan", "configurePreset": "tsan", "jobs": 8 },
     { "name": "release", "configurePreset": "release", "jobs": 8 },
     { "name": "gcc-dev", "configurePreset": "gcc-dev", "jobs": 8 },
+    { "name": "mingw-cross", "configurePreset": "mingw-cross", "jobs": 8 },
     { "name": "msvc-dev", "configurePreset": "msvc-dev", "jobs": 8 }
   ],
   "testPresets": [
-    { "name": "test-base", "hidden": true, "output": { "outputOnFailure": true }, "execution": { "noTestsAction": "error", "timeout": 300 } },
+    { "name": "test-base", "hidden": true, "output": { "outputOnFailure": true }, "execution": { "noTestsAction": "error", "timeout": 300 }, "filter": { "exclude": { "label": "live" } } },
     { "name": "dev", "inherits": "test-base", "configurePreset": "dev" },
     { "name": "asan", "inherits": "test-base", "configurePreset": "asan" },
     { "name": "tsan", "inherits": "test-base", "configurePreset": "tsan" },
     { "name": "release", "inherits": "test-base", "configurePreset": "release" },
     { "name": "gcc-dev", "inherits": "test-base", "configurePreset": "gcc-dev" },
+    { "name": "mingw-cross", "inherits": "test-base", "configurePreset": "mingw-cross" },
     { "name": "msvc-dev", "inherits": "test-base", "configurePreset": "msvc-dev" }
   ]
 }
