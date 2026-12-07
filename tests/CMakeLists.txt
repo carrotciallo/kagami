@@ -165,6 +165,14 @@ target_link_libraries(kagami_runtime_tests PRIVATE kagami::runtime doctest::doct
 kagami_configure_target(kagami_runtime_tests)
 add_test(NAME runtime.unit COMMAND kagami_runtime_tests)
 
+# --- agent_mcp -----------------------------------------------------------------------------------
+
+add_executable(kagami_agent_mcp_tests agent_mcp/perception_test.cpp)
+target_link_libraries(kagami_agent_mcp_tests PRIVATE
+    kagami::agent_mcp kagami_yyjson kagami_stb doctest::doctest_with_main)
+kagami_configure_target(kagami_agent_mcp_tests)
+add_test(NAME agent_mcp.unit COMMAND kagami_agent_mcp_tests)
+
 # --- render_graph -------------------------------------------------------------------------------
 
 add_executable(kagami_render_graph_unit_tests render_graph/render_graph_unit_test.cpp)
@@ -288,6 +296,26 @@ if(NOT CMAKE_CROSSCOMPILING)
     foreach(_pass IN ITEMS sync gpuav)
         add_test(NAME runtime.gpu.${_pass} COMMAND kagami_runtime_gpu_tests)
         set_tests_properties(runtime.gpu.${_pass} PROPERTIES
+            SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu
+            FAIL_REGULAR_EXPRESSION "${_kagami_validation_log_pattern}"
+            ENVIRONMENT "KAGAMI_TEST_VALIDATION=${_pass};${_kagami_gpu_test_env}")
+    endforeach()
+
+    # MCP suite: tools, transactions and perception against the rendered room.
+    add_executable(kagami_agent_mcp_gpu_tests rhi/rhi_gpu_main.cpp agent_mcp/mcp_gpu_test.cpp)
+    target_link_libraries(kagami_agent_mcp_gpu_tests PRIVATE
+        kagami::agent_mcp kagami_yyjson doctest::doctest)
+    target_compile_definitions(kagami_agent_mcp_gpu_tests PRIVATE
+        KAGAMI_RHI_SPIRV_DIR="${CMAKE_CURRENT_BINARY_DIR}/spirv"
+        KAGAMI_SHADER_DIR="${KAGAMI_SHADER_DIR}"
+        KAGAMI_SAMPLE_MODEL_DIR="${KAGAMI_SAMPLE_MODEL_DIR}")
+    kagami_configure_target(kagami_agent_mcp_gpu_tests)
+    target_include_directories(kagami_agent_mcp_gpu_tests PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/support" "${CMAKE_CURRENT_SOURCE_DIR}/renderer")
+    add_dependencies(kagami_agent_mcp_gpu_tests kagami_shaders)
+    foreach(_pass IN ITEMS sync gpuav)
+        add_test(NAME agent_mcp.gpu.${_pass} COMMAND kagami_agent_mcp_gpu_tests)
+        set_tests_properties(agent_mcp.gpu.${_pass} PROPERTIES
             SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu
             FAIL_REGULAR_EXPRESSION "${_kagami_validation_log_pattern}"
             ENVIRONMENT "KAGAMI_TEST_VALIDATION=${_pass};${_kagami_gpu_test_env}")

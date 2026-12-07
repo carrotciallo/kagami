@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: Apache-2.0
+// MCP tools against the rendered room: transactions (A6) and perception (A8).
+#include "mcp_fixtures.hpp"
+
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <cmath>
+#include <format>
+#include <limits>
+#include <string>
+
+namespace kagami::test {
+namespace {
+
+constexpr std::uint32_t kWidth = 320;
+constexpr std::uint32_t kHeight = 180;
+
+/// Looks straight up at the ceiling panel light from 1.7 m below it.
+std::string lookAtPanel(const Vec3d& origin) {
+    return std::format(R"({{"position":[{},{},{}],"look_at":[{},{},{}]}})", origin.x - 1.2,
+                       origin.y + 1.3, origin.z + 0.5, origin.x - 1.2, origin.y + 3.0,
+                       origin.z + 0.5001);
+}
+
+/// Exit point of a ray from inside the room's interior box ([-3,3] x [0,3] x [-4,4]).
+Vec3d roomExit(const Vec3d& o, const Vec3d& d) {
+    double t = std::numeric_limits<double>::infinity();
+    const std::array<std::array<double, 2>, 3> bounds{{{-3.0, 3.0}, {0.0, 3.0}, {-4.0, 4.0}}};
+    const std::array origin{o.x, o.y, o.z};
+    const std::array direction{d.x, d.y, d.z};
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        if (direction.at(axis) > 0.0) {
+            t = std::min(t, (bounds.at(axis)[1] - origin.at(axis)) / direction.at(axis));
+        } else if (direction.at(axis) < 0.0) {
+            t = std::min(t, (bounds.at(axis)[0] - origin.at(axis)) / direction.at(axis));
+        }
+    }
+    return {o.x + (t * d.x), o.y + (t * d.y), o.z + (t * d.z)};
+}
+
+} // namespace
+
+TEST_CASE("A6: rollback restores the hash; commit is captured and resets history") {
+    McpRoom room;
+    for (int i = 0; i < 10; ++i) {
+        room.frame();
+    }
+    const std::uint64_t before = room.world.stateHash();
+    const runtime::EntityId boombox = room.entity("BoomBox");
+    const runtime::EntityId panel = room.entity("panel");
+
+    room.call("txn.begin");
+    const auto spawned =
+        room.call("entity_spawn", R"({"asset":"Avocado","position":[0,1,0],"scale":2})");
+    room.call("entity_set_transform", std::format(R"({{"id":{},"position":[0,0.5,2]}})", boombox));
+    room.call("light_set", std::format(R"({{"id":{},"intensity":100,"unit":"nits"}})", panel));
+    room.call("entity_remove", std::format(R"({{"id":{}}})", room.entity("spot")));
+    room.reject("light_set", std::format(R"({{"id":{},"intensity":100,"unit":"lx"}})", panel));
+    CHECK(room.world.stateHash() != before);
+    CHECK(room.world.find(static_cast<runtime::EntityId>(spawned.number("id"))) != nullptr);
+    room.frame();                        // Edits are live while the transaction is open...
+    CHECK(room.world.tickIndex() == 10); // ...but ticks pause.
+    room.call("txn_rollback");
+    CHECK(room.world.stateHash() == before);
+
+    // Accumulate history looking at the 1500-nit panel, then switch it off in a transaction.
+    room.call("view_capture", std::format(R"({{"width":{},"height":{}}})", kWidth, kHeight));
+    room.call("view_set_camera", lookAtPanel({}));
+    for (int i = 0; i < 20; ++i) {
+        room.frame();
+    }
+    const auto lit = room.call("view_capture", R"({"accumulate_frames":8})");
+    CHECK(lit.get("luminance_nits") != nullptr);
+    const double litP99 = yyjson_get_num(yyjson_obj_get(lit.get("luminance_nits"), "p99"));
+    CHECK(litP99 > 1000.0);
+    for (int i = 0; i < 20; ++i) {
+        room.frame();
+    }
+    room.call("txn_begin");
+    room.call("light_set", std::format(R"({{"id":{},"intensity":0,"unit":"nits"}})", panel));
+    room.call("txn_commit");
+    // The very next frame carries no pre-commit history: the black proxy shows no trace of the
+    // 1500 nits accumulated over the previous frames.
+    const auto next = room.frame(renderer::Readback::Radiance);
+    CHECK(luminance(next, kWidth / 2, kHeight / 2) < 1.0);
+    const auto dark = room.call("view_capture", R"({"accumulate_frames":8})");
+    CHECK(yyjson_get_num(yyjson_obj_get(dark.get("luminance_nits"), "p99")) < 0.5 * litP99);
+    CHECK(room.world.journal().size() == 2); // set_camera and the committed light edit.
+}
+
+TEST_CASE("A8: picks land within 1 mm, at the origin and 100 km away") {
+    for (const Vec3d origin : {Vec3d{}, Vec3d{100'000.0, 0.0, 0.0}}) {
+        McpRoom room(origin);
+        for (const runtime::Entity& e : std::vector(room.world.state().entities)) {
+            if (e.name != "room") {
+                room.call("entity_remove", std::format(R"({{"id":{}}})", e.id));
+            }
+        }
+        const Vec3d eye{0.4, 1.5, 0.3};
+        room.call("view_capture", std::format(R"({{"width":{},"height":{}}})", kWidth, kHeight));
+        room.call(
+            "view_set_camera",
+            std::format(R"({{"position":[{},{},{}],"look_at":[{},{},{}],"vertical_fov_deg":100}})",
+                        origin.x + eye.x, origin.y + eye.y, origin.z + eye.z, origin.x + 3.0,
+                        origin.y + 0.5, origin.z + 4.0));
+        const runtime::Camera& camera = room.world.state().camera;
+        const double tanHalf = std::tan(0.5 * double{camera.verticalFov});
+        const double aspect = double{kWidth} / kHeight;
+        int probes = 0;
+        for (std::uint32_t j = 0; j < 4; ++j) {
+            for (std::uint32_t i = 0; i < 5; ++i) {
+                const double u = (i + 0.5) / 5.0;
+                const double v = (j + 0.5) / 4.0;
+                const auto pick = room.call("view_pick", std::format(R"({{"u":{},"v":{}}})", u, v));
+                REQUIRE(yyjson_get_bool(pick.get("hit")));
+                const auto px = static_cast<std::uint32_t>(u * kWidth);
+                const auto py = static_cast<std::uint32_t>(v * kHeight);
+                const Vec3 local{
+                    static_cast<float>((((2.0 * (px + 0.5)) / kWidth) - 1.0) * tanHalf * aspect),
+                    static_cast<float>((1.0 - ((2.0 * (py + 0.5)) / kHeight)) * tanHalf), -1.0F};
+                const Vec3 d = rotate(camera.rotation, local);
+                const Vec3d expected =
+                    origin + roomExit(camera.position - origin, Vec3d{d.x, d.y, d.z});
+                const Vec3d got = pick.vec3("world_position");
+                const double error =
+                    std::hypot(got.x - expected.x, got.y - expected.y, got.z - expected.z);
+                INFO("probe " << i << "," << j << " error " << error << " m");
+                CHECK(error < 1e-3);
+                ++probes;
+            }
+        }
+        CHECK(probes == 20);
+    }
+}
+
+TEST_CASE("A8: p99 telemetry flags an over-driven emissive but not the normal room") {
+    McpRoom room;
+    const auto normal =
+        room.call("view_capture", R"({"accumulate_frames":16,"width":320,"height":180})");
+    CHECK_FALSE(yyjson_get_bool(normal.get("overdriven")));
+    room.call("view_set_camera", lookAtPanel({}));
+    const auto panelView = room.call("view_capture", R"({"accumulate_frames":4})");
+    CHECK_FALSE(yyjson_get_bool(panelView.get("overdriven")));
+    room.call("light_set",
+              std::format(R"({{"id":{},"intensity":1e6,"unit":"nits"}})", room.entity("panel")));
+    const auto hot = room.call("view_capture", R"({"accumulate_frames":4})");
+    CHECK(yyjson_get_bool(hot.get("overdriven")));
+    CHECK(hot.number("p99_relative") > 32.0);
+}
+
+} // namespace kagami::test

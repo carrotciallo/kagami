@@ -1,0 +1,183 @@
+// SPDX-License-Identifier: Apache-2.0
+// View tools: capture with luminance telemetry, and picking.
+#include "tools.hpp"
+
+#include <kagami/agent_mcp/perception.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <format>
+#include <string>
+
+namespace kagami::agent_mcp {
+namespace {
+
+constexpr std::uint32_t kMaxAccumulation = 4096;
+
+[[nodiscard]] std::string hexColor(const std::array<std::uint8_t, 3>& rgb) {
+    return std::format("#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2]);
+}
+
+/// RGBA8 bytes of an SDR display readback (one R | G << 8 | B << 16 | A << 24 word per pixel).
+[[nodiscard]] std::vector<std::uint8_t> displayBytes(const std::vector<std::uint32_t>& words) {
+    std::vector<std::uint8_t> bytes;
+    bytes.reserve(words.size() * 4);
+    for (const std::uint32_t w : words) {
+        for (unsigned shift = 0; shift < 32U; shift += 8U) {
+            bytes.push_back(static_cast<std::uint8_t>(w >> shift));
+        }
+    }
+    return bytes;
+}
+
+[[nodiscard]] Result<ToolOutput::Image> png(const renderer::FrameReadback& frame,
+                                            std::span<const std::uint8_t> rgba) {
+    auto encoded = encodePng(frame.width, frame.height, rgba);
+    if (!encoded) {
+        return std::unexpected(encoded.error());
+    }
+    return ToolOutput::Image{.mimeType = "image/png", .base64 = base64(*encoded)};
+}
+
+} // namespace
+
+Result<renderer::FrameReadback> Session::renderView(renderer::Readback readbacks,
+                                                    std::array<std::uint32_t, 2> pickPixel,
+                                                    renderer::Accumulation accumulation,
+                                                    bool forceReset) {
+    if (auto begun = targets_.device->beginFrame(); !begun) {
+        return std::unexpected(begun.error());
+    }
+    auto desc = targets_.builder->build(*targets_.world, *targets_.assets, *targets_.renderer);
+    if (!desc) {
+        return std::unexpected(desc.error());
+    }
+    desc->accumulation = accumulation;
+    desc->resetHistory = desc->resetHistory || forceReset;
+    const renderer::FrameTarget target{.extent = extent_,
+                                       .encoding = rhi::DisplayEncoding::Sdr,
+                                       .readbacks = readbacks,
+                                       .pickPixel = pickPixel};
+    if (auto rendered = targets_.renderer->renderFrame(*desc, target); !rendered) {
+        return std::unexpected(rendered.error());
+    }
+    if (readbacks == renderer::Readback::None) {
+        return renderer::FrameReadback{};
+    }
+    return targets_.renderer->readback();
+}
+
+Result<void> Session::resize(const ToolCall& call) {
+    const auto width = json::number(call.args, "width");
+    const auto height = json::number(call.args, "height");
+    const auto valid = [](std::optional<double> v, double max) {
+        return !v || (*v >= 16.0 && *v <= max && std::floor(*v) == *v);
+    };
+    if (!valid(width, 3840.0) || !valid(height, 2160.0)) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "width/height must be integers in [16, 3840] x [16, 2160]");
+    }
+    extent_ =
+        platform::Extent{.width = width ? static_cast<std::uint32_t>(*width) : extent_.width,
+                         .height = height ? static_cast<std::uint32_t>(*height) : extent_.height};
+    return {};
+}
+
+ToolOutput Session::capture(const ToolCall& call) {
+    if (auto resized = resize(call); !resized) {
+        return toolError(resized.error().message);
+    }
+    const double requested = json::number(call.args, "accumulate_frames").value_or(1.0);
+    if (requested < 1.0 || requested > kMaxAccumulation || std::floor(requested) != requested) {
+        return toolError("accumulate_frames must be an integer in [1, 4096]");
+    }
+    const auto frames = static_cast<std::uint32_t>(requested);
+    // One frame continues the running temporal history; several average 1/N from scratch.
+    const renderer::Accumulation mode =
+        frames > 1 ? renderer::Accumulation::Converge : renderer::Accumulation::Temporal;
+    Result<renderer::FrameReadback> frame;
+    for (std::uint32_t i = 0; i < frames; ++i) {
+        const renderer::Readback readbacks =
+            i + 1 == frames ? renderer::Readback::Radiance | renderer::Readback::Display
+                            : renderer::Readback::None;
+        frame = renderView(readbacks, {0, 0}, mode, frames > 1 && i == 0);
+        if (!frame) {
+            return toolError(frame.error().message);
+        }
+    }
+
+    const float ev100 = targets_.world->state().camera.ev100;
+    const LuminanceStats stats = luminanceStats(frame->radiance, ev100);
+    auto sdr = png(*frame, displayBytes(frame->display));
+    auto falseColorPng = png(*frame, falseColor(frame->radiance, ev100));
+    if (!sdr || !falseColorPng) {
+        return toolError("PNG encoding failed");
+    }
+
+    const json::MutDoc doc = json::makeDoc();
+    yyjson_mut_doc* d = doc.get();
+    yyjson_mut_val* root = yyjson_mut_obj(d);
+    yyjson_mut_obj_add_uint(d, root, "width", frame->width);
+    yyjson_mut_obj_add_uint(d, root, "height", frame->height);
+    yyjson_mut_obj_add_uint(d, root, "frames", frames);
+    yyjson_mut_obj_add_uint(d, root, "tick", targets_.world->tickIndex());
+    yyjson_mut_obj_add_real(d, root, "ev100", ev100);
+    yyjson_mut_val* nits = yyjson_mut_obj(d);
+    yyjson_mut_obj_add_real(d, nits, "p50", stats.p50);
+    yyjson_mut_obj_add_real(d, nits, "p95", stats.p95);
+    yyjson_mut_obj_add_real(d, nits, "p99", stats.p99);
+    yyjson_mut_obj_add_real(d, nits, "max", stats.max);
+    yyjson_mut_obj_add_val(d, root, "luminance_nits", nits);
+    yyjson_mut_obj_add_real(d, root, "p99_relative", stats.p99Relative);
+    yyjson_mut_obj_add_bool(d, root, "overdriven", stats.overdriven);
+    yyjson_mut_val* legend = yyjson_mut_arr(d);
+    for (const FalseColorBand& band : falseColorBands()) {
+        yyjson_mut_val* item = yyjson_mut_arr_add_obj(d, legend);
+        const std::string color = hexColor(band.color);
+        yyjson_mut_obj_add_strncpy(d, item, "color", color.data(), color.size());
+        yyjson_mut_obj_add_strn(d, item, "label", band.label.data(), band.label.size());
+    }
+    yyjson_mut_obj_add_val(d, root, "false_color_legend", legend);
+    yyjson_mut_obj_add_str(d, root, "images",
+                           "[0] SDR display (ACES 2.0, 100 nits), [1] false color");
+    ToolOutput output = toolResult(d, root);
+    output.images = {std::move(*sdr), std::move(*falseColorPng)};
+    return output;
+}
+
+ToolOutput Session::pick(const ToolCall& call) {
+    const auto u = json::number(call.args, "u");
+    const auto v = json::number(call.args, "v");
+    if (!u || !v || *u < 0.0 || *u > 1.0 || *v < 0.0 || *v > 1.0) {
+        return toolError("view_pick needs u and v in [0, 1]");
+    }
+    const auto pixel = [](double t, std::uint32_t size) {
+        return std::min(static_cast<std::uint32_t>(t * size), size - 1);
+    };
+    const std::array pickPixel{pixel(*u, extent_.width), pixel(*v, extent_.height)};
+    const auto frame =
+        renderView(renderer::Readback::Pick, pickPixel, renderer::Accumulation::Temporal, false);
+    if (!frame) {
+        return toolError(frame.error().message);
+    }
+    const renderer::PickHit hit = frame->pick.value_or(renderer::PickHit{});
+    const json::MutDoc doc = json::makeDoc();
+    yyjson_mut_doc* d = doc.get();
+    yyjson_mut_val* root = yyjson_mut_obj(d);
+    yyjson_mut_obj_add_bool(d, root, "hit", hit.hit);
+    yyjson_mut_obj_add_val(
+        d, root, "pixel",
+        json::array(d, {static_cast<double>(pickPixel[0]), static_cast<double>(pickPixel[1])}));
+    if (hit.hit) {
+        yyjson_mut_obj_add_uint(d, root, "entity", hit.entity);
+        if (const runtime::Entity* entity = targets_.world->find(hit.entity)) {
+            yyjson_mut_obj_add_strncpy(d, root, "entity_name", entity->name.data(),
+                                       entity->name.size());
+        }
+        yyjson_mut_obj_add_uint(d, root, "material", hit.material);
+        yyjson_mut_obj_add_val(d, root, "world_position", json::vec3(d, hit.position));
+    }
+    return toolResult(d, root);
+}
+
+} // namespace kagami::agent_mcp
