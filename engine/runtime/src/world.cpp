@@ -156,9 +156,13 @@ void hashEntity(Hasher& h, const Entity& e) {
             return std::unexpected(valid.error());
         }
     }
-    if (c.spin && (std::abs(length(c.spin->axis) - 1.0F) > 1e-3F ||
-                   !std::isfinite(c.spin->radiansPerSecond))) {
-        return makeError(ErrorCode::InvalidArgument, "spin needs a unit axis and a finite rate");
+    if (c.spin) {
+        const float axisLength = length(c.spin->axis);
+        if (!std::isfinite(axisLength) || std::abs(axisLength - 1.0F) > 1e-3F ||
+            !std::isfinite(c.spin->radiansPerSecond)) {
+            return makeError(ErrorCode::InvalidArgument,
+                             "spin needs a unit axis and a finite rate");
+        }
     }
     const EntityId id = state.nextId++;
     state.entities.push_back(Entity{.id = id,
@@ -216,10 +220,13 @@ void hashEntity(Hasher& h, const Entity& e) {
     if (!placement) {
         return std::unexpected(placement.error());
     }
+    constexpr float kMinEv100 = -30.0F;
+    constexpr float kMaxEv100 = 30.0F;
     const float fov = c.camera.verticalFov;
-    if (!positive(fov) || fov >= kPi || !std::isfinite(c.camera.ev100)) {
+    if (!positive(fov) || fov >= kPi || !std::isfinite(c.camera.ev100) ||
+        c.camera.ev100 < kMinEv100 || c.camera.ev100 > kMaxEv100) {
         return makeError(ErrorCode::InvalidArgument,
-                         "camera needs 0 < fov < pi and a finite EV100");
+                         "camera needs 0 < fov < pi and EV100 in [-30, 30]");
     }
     state.camera = c.camera;
     state.camera.rotation = placement->rotation;
@@ -231,6 +238,8 @@ void hashEntity(Hasher& h, const Entity& e) {
 World::World(SceneState initial) : state_(std::move(initial)) {
     KAGAMI_ASSERT(std::ranges::is_sorted(state_.entities, {}, &Entity::id),
                   "World entities must be sorted by id");
+    KAGAMI_ASSERT(state_.entities.empty() || state_.entities.back().id < state_.nextId,
+                  "World nextId must exceed all entity ids");
 }
 
 const Entity* World::find(EntityId id) const {
@@ -273,6 +282,7 @@ Result<void> World::commit() {
     }
     pending_.clear();
     snapshot_.reset();
+    ++revision_;
     return {};
 }
 
@@ -299,6 +309,7 @@ std::uint32_t World::advance(std::uint64_t elapsedNanoseconds) {
 }
 
 void World::tick() {
+    KAGAMI_ASSERT(!snapshot_, "tick() called while a transaction is open");
     constexpr float kTickSeconds = 1.0F / static_cast<float>(kTicksPerSecond);
     for (Entity& entity : state_.entities) {
         entity.previous = entity.transform;

@@ -3,7 +3,6 @@
 #include <kagami/runtime/frame_builder.hpp>
 
 #include <algorithm>
-#include <bit>
 
 namespace kagami::runtime {
 namespace {
@@ -42,23 +41,27 @@ Result<FrameBuilder> FrameBuilder::create(renderer::Renderer& renderer) {
     return FrameBuilder(*mesh);
 }
 
-Result<renderer::MaterialId> FrameBuilder::proxyMaterial(const Light& light,
+Result<renderer::MaterialId> FrameBuilder::proxyMaterial(EntityId id, const Light& light,
                                                          renderer::Renderer& renderer) {
     const std::array<float, 3> emission = proxyEmission(light);
-    const std::array<std::uint32_t, 3> key{std::bit_cast<std::uint32_t>(emission[0]),
-                                           std::bit_cast<std::uint32_t>(emission[1]),
-                                           std::bit_cast<std::uint32_t>(emission[2])};
-    if (const auto it = proxyMaterials_.find(key); it != proxyMaterials_.end()) {
-        return it->second;
-    }
-    auto material = renderer.addMaterial(renderer::MaterialDesc{
+    const renderer::MaterialDesc desc{
         .baseColorFactor = {0.0F, 0.0F, 0.0F, 1.0F},
         .emissive = emission,
         .metallic = 0.0F,
         .specular = 0.0F,
-    });
+    };
+    if (const auto it = proxyMaterials_.find(id); it != proxyMaterials_.end()) {
+        if (it->second.emission != emission) {
+            if (auto updated = renderer.updateMaterial(it->second.id, desc); !updated) {
+                return std::unexpected(updated.error());
+            }
+            it->second.emission = emission;
+        }
+        return it->second.id;
+    }
+    auto material = renderer.addMaterial(desc);
     if (material) {
-        proxyMaterials_.emplace(key, *material);
+        proxyMaterials_.emplace(id, ProxyMaterial{.id = *material, .emission = emission});
     }
     return material;
 }
@@ -84,7 +87,7 @@ Result<void> FrameBuilder::addLight(EntityId id, const Light& light,
     if (light.type != renderer::LightType::Rect) {
         return {};
     }
-    auto material = proxyMaterial(light, renderer);
+    auto material = proxyMaterial(id, light, renderer);
     if (!material) {
         return std::unexpected(material.error());
     }
@@ -111,6 +114,10 @@ Result<renderer::FrameDesc> FrameBuilder::build(const World& world, const AssetL
         const Transform previous = previousOf(entity.id, current);
         next_.emplace_back(entity.id, current);
         if (entity.asset) {
+            if (*entity.asset >= assets.assets().size()) {
+                return makeError(ErrorCode::InvalidArgument,
+                                 "entity references an unknown asset index");
+            }
             for (const AssetPart& part : assets.at(*entity.asset).parts) {
                 instances_.push_back(renderer::InstanceDesc{.mesh = part.mesh,
                                                             .material = part.material,

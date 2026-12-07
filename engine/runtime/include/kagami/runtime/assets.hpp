@@ -5,6 +5,7 @@
 // tracked shortcut until the Phase 5a cooker, §6) and procedural meshes, uploaded to the
 // renderer and addressed by a dense asset index that entities reference.
 
+#include <kagami/core/assert.hpp>
 #include <kagami/core/error.hpp>
 #include <kagami/core/math.hpp>
 #include <kagami/renderer/renderer.hpp>
@@ -67,7 +68,10 @@ public:
                                                 const MeshBuffers& mesh,
                                                 const renderer::MaterialDesc& material);
 
-    [[nodiscard]] const Asset& at(std::uint32_t index) const { return assets_.at(index); }
+    [[nodiscard]] const Asset& at(std::uint32_t index) const {
+        KAGAMI_ASSERT(index < assets_.size(), "asset index out of range");
+        return assets_[index];
+    }
     [[nodiscard]] std::optional<std::uint32_t> find(std::string_view name) const;
     [[nodiscard]] std::span<const Asset> assets() const noexcept { return assets_; }
 

@@ -129,6 +129,12 @@ private:
         }
         const cgltf_accessor* tangents = attribute(primitive, cgltf_attribute_type_tangent);
         const cgltf_accessor* uvs = attribute(primitive, cgltf_attribute_type_texcoord);
+        if (normals->count < positions->count ||
+            (tangents != nullptr && tangents->count < positions->count) ||
+            (uvs != nullptr && uvs->count < positions->count)) {
+            return makeError(ErrorCode::InvalidArgument,
+                             "glTF attribute count smaller than POSITION: " + asset.name);
+        }
 
         MeshBuffers mesh;
         mesh.vertices.resize(positions->count);
@@ -255,6 +261,11 @@ private:
         }
         const auto* bytes =
             static_cast<const stbi_uc*>(cgltf_buffer_view_data(source->buffer_view));
+        if (bytes == nullptr || source->buffer_view->size == 0 ||
+            source->buffer_view->size > static_cast<cgltf_size>(std::numeric_limits<int>::max())) {
+            return makeError(ErrorCode::InvalidArgument,
+                             "glTF image buffer view is empty or oversized: " + name_);
+        }
         int width = 0;
         int height = 0;
         int channels = 0;

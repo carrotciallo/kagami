@@ -30,7 +30,7 @@ public:
 
 private:
     explicit FrameBuilder(renderer::MeshId panel) noexcept : panel_(panel) {}
-    [[nodiscard]] Result<renderer::MaterialId> proxyMaterial(const Light& light,
+    [[nodiscard]] Result<renderer::MaterialId> proxyMaterial(EntityId id, const Light& light,
                                                              renderer::Renderer& renderer);
     [[nodiscard]] Result<void> addLight(EntityId id, const Light& light,
                                         const renderer::Placement& current,
@@ -46,8 +46,12 @@ private:
     std::vector<std::pair<EntityId, renderer::Placement>> rendered_;
     std::vector<std::pair<EntityId, renderer::Placement>> next_;
     std::optional<renderer::CameraDesc> previousCamera_;
-    /// Rect-light proxy materials keyed by emitted Rec.709 radiance bit patterns.
-    std::map<std::array<std::uint32_t, 3>, renderer::MaterialId> proxyMaterials_;
+    struct ProxyMaterial {
+        renderer::MaterialId id;
+        std::array<float, 3> emission{};
+    };
+    /// One rect-light proxy material per light entity, updated in place when emission changes.
+    std::map<EntityId, ProxyMaterial> proxyMaterials_;
     std::optional<std::uint64_t> revision_;
     std::uint32_t frameIndex_ = 0;
 };
