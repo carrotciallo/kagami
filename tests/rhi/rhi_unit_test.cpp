@@ -11,6 +11,7 @@
 
 #include <array>
 #include <cstddef>
+#include <ostream> // doctest stringifies std::string_view through operator<<
 
 namespace rhi = kagami::rhi;
 using rhi::detail::QueueFamilyDesc;

@@ -167,8 +167,7 @@ int main(int argc, const char* const* argv) {
     if (args.size() > 1 && std::string_view(args[1]) == "--probe-only") {
         return test::probeDevice(true);
     }
-    // NOLINTNEXTLINE(concurrency-mt-unsafe): single-threaded test setup
-    if (std::getenv("WAYLAND_DISPLAY") == nullptr) {
+    if (test::environmentValue("WAYLAND_DISPLAY").empty()) {
         std::cout << "SKIPPED: WAYLAND_DISPLAY is not set\n";
         return test::kSkipExitCode;
     }

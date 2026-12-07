@@ -14,6 +14,7 @@
 
 #include <doctest/doctest.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -21,6 +22,7 @@
 #include <iostream>
 #include <iterator>
 #include <memory>
+#include <ostream> // doctest stringifies std::string_view through operator<<
 #include <string>
 #include <string_view>
 #include <vector>
@@ -29,9 +31,26 @@ namespace kagami::test {
 
 inline constexpr int kSkipExitCode = 77;
 
+/// Value of an environment variable, empty when unset. MSVC deprecates std::getenv (C4996).
+inline std::string environmentValue(const char* name) {
+#ifdef _WIN32
+    char* value = nullptr;
+    std::size_t size = 0;
+    if (_dupenv_s(&value, &size, name) != 0 || value == nullptr) {
+        return {};
+    }
+    std::string result(value);
+    std::free(value); // NOLINT(cppcoreguidelines-no-malloc): _dupenv_s allocates with malloc
+    return result;
+#else
+    const char* value = std::getenv(name); // NOLINT(concurrency-mt-unsafe): test setup
+    return value != nullptr ? std::string(value) : std::string();
+#endif
+}
+
 inline rhi::ValidationMode validationFromEnvironment() {
-    const char* value = std::getenv("KAGAMI_TEST_VALIDATION"); // NOLINT(concurrency-mt-unsafe)
-    const std::string_view mode = value != nullptr ? value : "core";
+    const std::string value = environmentValue("KAGAMI_TEST_VALIDATION");
+    const std::string_view mode = value.empty() ? std::string_view("core") : value;
     if (mode == "sync") {
         return rhi::ValidationMode::Synchronization;
     }
@@ -45,8 +64,7 @@ inline rhi::ValidationMode validationFromEnvironment() {
 }
 
 inline bool gpuRequired() {
-    const char* value = std::getenv("KAGAMI_REQUIRE_GPU"); // NOLINT(concurrency-mt-unsafe)
-    return value != nullptr && std::string_view(value) == "1";
+    return environmentValue("KAGAMI_REQUIRE_GPU") == "1";
 }
 
 /// Probes for a usable device before doctest runs. Returns kSkipExitCode, 1 or 0 (proceed).
