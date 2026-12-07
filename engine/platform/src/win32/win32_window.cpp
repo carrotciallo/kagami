@@ -20,6 +20,8 @@
 #include <windows.h>
 #include <windowsx.h>
 
+#include <algorithm>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -85,19 +87,20 @@ public:
         std::unique_ptr<Win32Window> window(new Win32Window());
         window->instance_ = instance;
         const DWORD style = WS_OVERLAPPEDWINDOW;
-        const UINT dpi = GetDpiForSystem();
-        RECT rect{0, 0, MulDiv(static_cast<int>(desc.width), static_cast<int>(dpi), 96),
-                  MulDiv(static_cast<int>(desc.height), static_cast<int>(dpi), 96)};
-        AdjustWindowRectExForDpi(&rect, style, FALSE, 0, dpi);
+        const UINT systemDpi = GetDpiForSystem();
+        const int dpi = systemDpi != 0 ? static_cast<int>(systemDpi) : 96;
+        const int width = static_cast<int>(std::clamp<std::uint32_t>(desc.width, 1, 32768));
+        const int height = static_cast<int>(std::clamp<std::uint32_t>(desc.height, 1, 32768));
+        RECT rect{0, 0, MulDiv(width, dpi, 96), MulDiv(height, dpi, 96)};
+        AdjustWindowRectExForDpi(&rect, style, FALSE, 0, static_cast<UINT>(dpi));
         const std::wstring title = widen(desc.title);
-        window->hwnd_ =
-            CreateWindowExW(0, kWindowClass, title.c_str(), style, CW_USEDEFAULT, CW_USEDEFAULT,
+        // hwnd_ and scale_ are initialised in WM_NCCREATE, before the synchronous creation
+        // messages (WM_SIZE, WM_DPICHANGED) reach handle().
+        if (CreateWindowExW(0, kWindowClass, title.c_str(), style, CW_USEDEFAULT, CW_USEDEFAULT,
                             rect.right - rect.left, rect.bottom - rect.top, nullptr, nullptr,
-                            instance, window.get());
-        if (window->hwnd_ == nullptr) {
+                            instance, window.get()) == nullptr) {
             return makeError(ErrorCode::Platform, "CreateWindowExW failed");
         }
-        window->scale_ = GetDpiForWindow(window->hwnd_) / kBaseDpi;
         ShowWindow(window->hwnd_, SW_SHOW);
         window->updateClientSize();
         return std::unique_ptr<Window>(std::move(window));
@@ -135,13 +138,14 @@ public:
     }
     [[nodiscard]] WindowBackend backend() const override { return WindowBackend::Win32; }
 
+    /// Matches the Wayland semantics: the request persists, while the lock is only active
+    /// (cursor hidden and clipped, PointerLockEvent{true}) while the window has focus.
     Result<void> setPointerLocked(bool locked) override {
-        if (locked == locked_) {
+        if (locked == lockRequested_) {
             return {};
         }
         if (!locked) {
             releaseLock();
-            push(PointerLockEvent{false});
             return {};
         }
         RAWINPUTDEVICE device{};
@@ -151,10 +155,10 @@ public:
         if (RegisterRawInputDevices(&device, 1, sizeof(device)) == FALSE) {
             return makeError(ErrorCode::Platform, "RegisterRawInputDevices failed");
         }
-        locked_ = true;
-        applyClip();
-        ShowCursor(FALSE);
-        push(PointerLockEvent{true});
+        lockRequested_ = true;
+        if (GetFocus() == hwnd_) {
+            activateLock();
+        }
         return {};
     }
 
@@ -166,8 +170,10 @@ private:
     static LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
         if (message == WM_NCCREATE) {
             const auto* create = reinterpret_cast<const CREATESTRUCTW*>(lParam);
-            SetWindowLongPtrW(hwnd, GWLP_USERDATA,
-                              reinterpret_cast<LONG_PTR>(create->lpCreateParams));
+            auto* created = static_cast<Win32Window*>(create->lpCreateParams);
+            created->hwnd_ = hwnd;
+            created->scale_ = dpiScale(GetDpiForWindow(hwnd));
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(created));
         }
         auto* window = reinterpret_cast<Win32Window*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
         if (window != nullptr) {
@@ -185,26 +191,41 @@ private:
             return 0;
         case WM_SIZE:
             updateClientSize();
-            return 0;
-        case WM_DPICHANGED: {
-            scale_ = HIWORD(wParam) / kBaseDpi;
-            const auto* suggested = reinterpret_cast<const RECT*>(lParam);
-            SetWindowPos(hwnd_, nullptr, suggested->left, suggested->top,
-                         suggested->right - suggested->left, suggested->bottom - suggested->top,
-                         SWP_NOZORDER | SWP_NOACTIVATE);
-            updateClientSize();
-            return 0;
-        }
-        case WM_SETFOCUS:
-            push(FocusEvent{true});
             if (locked_) {
                 applyClip();
             }
             return 0;
+        case WM_MOVE:
+            if (locked_) {
+                applyClip();
+            }
+            return 0;
+        case WM_DPICHANGED: {
+            const double previousScale = scale_;
+            scale_ = dpiScale(HIWORD(wParam));
+            const auto* suggested = reinterpret_cast<const RECT*>(lParam);
+            SetWindowPos(hwnd_, nullptr, suggested->left, suggested->top,
+                         suggested->right - suggested->left, suggested->bottom - suggested->top,
+                         SWP_NOZORDER | SWP_NOACTIVATE);
+            updateClientSize(scale_ != previousScale);
+            return 0;
+        }
+        case WM_SETFOCUS:
+            push(FocusEvent{true});
+            if (lockRequested_) {
+                activateLock();
+            }
+            return 0;
         case WM_KILLFOCUS:
             push(FocusEvent{false});
-            ClipCursor(nullptr);
+            deactivateLock();
             return 0;
+        case WM_SYSCOMMAND:
+            // A bare Alt or F10 would enter the modal menu loop and stall the frame loop.
+            if ((wParam & 0xFFF0U) == SC_KEYMENU) {
+                return 0;
+            }
+            return std::nullopt;
         case WM_KEYDOWN:
         case WM_SYSKEYDOWN:
         case WM_KEYUP:
@@ -268,7 +289,9 @@ private:
             return;
         }
         char32_t cp = unit;
-        if (unit >= 0xDC00 && unit <= 0xDFFF) {
+        if (unit < 0xDC00 || unit > 0xDFFF) {
+            highSurrogate_ = 0; // an unpaired high surrogate is dropped
+        } else {
             if (highSurrogate_ == 0) {
                 return;
             }
@@ -300,12 +323,16 @@ private:
         }
     }
 
-    void updateClientSize() {
+    static double dpiScale(UINT dpi) noexcept {
+        return dpi != 0 ? static_cast<double>(dpi) / kBaseDpi : 1.0;
+    }
+
+    void updateClientSize(bool scaleChanged = false) {
         RECT client{};
         GetClientRect(hwnd_, &client);
         const Extent extent{static_cast<std::uint32_t>(client.right - client.left),
                             static_cast<std::uint32_t>(client.bottom - client.top)};
-        if (extent != extent_) {
+        if (extent != extent_ || scaleChanged) {
             extent_ = extent;
             push(ResizeEvent{extent.width, extent.height, scale_});
         }
@@ -320,13 +347,32 @@ private:
         ClipCursor(&screen);
     }
 
-    void releaseLock() {
+    void activateLock() {
+        if (locked_) {
+            return;
+        }
+        locked_ = true;
+        applyClip();
+        ShowCursor(FALSE);
+        push(PointerLockEvent{true});
+    }
+
+    void deactivateLock() {
         if (!locked_) {
             return;
         }
         locked_ = false;
         ClipCursor(nullptr);
         ShowCursor(TRUE);
+        push(PointerLockEvent{false});
+    }
+
+    void releaseLock() {
+        if (!lockRequested_) {
+            return;
+        }
+        lockRequested_ = false;
+        deactivateLock();
         RAWINPUTDEVICE device{};
         device.usUsagePage = 0x01;
         device.usUsage = 0x02;
@@ -343,6 +389,7 @@ private:
     HWND hwnd_ = nullptr;
     Extent extent_{};
     double scale_ = 1.0;
+    bool lockRequested_ = false;
     bool locked_ = false;
     wchar_t highSurrogate_ = 0;
     std::vector<WindowEvent> pending_;

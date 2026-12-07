@@ -122,10 +122,16 @@ bool presentAndWait(WaylandWindow& window, wl_buffer* buffer) {
 
     std::vector<WindowEvent> events;
     const std::uint64_t deadline = kagami::platform::monotonicNanoseconds() + kTimeoutNs;
-    while (!done && kagami::platform::monotonicNanoseconds() < deadline) {
-        REQUIRE(window.pollEvents(events).has_value());
+    bool polled = true;
+    while (!done && polled && kagami::platform::monotonicNanoseconds() < deadline) {
+        polled = window.pollEvents(events).has_value();
         wl_display_roundtrip(window.display());
     }
+    if (!done) {
+        // The listener points at this stack frame: never leave the callback alive past it.
+        wl_callback_destroy(frame);
+    }
+    CHECK(polled);
     return done;
 }
 

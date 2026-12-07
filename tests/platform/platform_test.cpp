@@ -73,11 +73,16 @@ TEST_CASE("atomic file write round-trips") {
     REQUIRE(read.has_value());
     CHECK(read->size() == data.size());
     CHECK(std::equal(data.begin(), data.end(), read->begin()));
-    CHECK_FALSE(std::filesystem::exists(directory / "roundtrip.bin.tmp"));
+    // The uniquely named temporary is renamed away: only the target remains.
+    CHECK(std::distance(std::filesystem::directory_iterator(directory),
+                        std::filesystem::directory_iterator()) == 1);
 
     const auto missing = kagami::platform::readFile(directory / "missing.bin");
     REQUIRE_FALSE(missing.has_value());
     CHECK((missing.error().code == kagami::ErrorCode::NotFound));
+    const auto notAFile = kagami::platform::readFile(directory);
+    REQUIRE_FALSE(notAFile.has_value());
+    CHECK((notAFile.error().code == kagami::ErrorCode::InvalidArgument));
     std::filesystem::remove_all(directory);
 }
 

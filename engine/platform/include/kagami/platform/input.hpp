@@ -4,7 +4,7 @@
 // Raw, timestamped window and input events (Charter §18). `platform` reports physical keys and
 // device deltas; mapping to actions happens in `runtime`.
 //
-// Timestamps are nanoseconds on the monotonic clock of platform/time.hpp, so they can be
+// Timestamps are nanoseconds on the monotonic clock of platform/system.hpp, so they can be
 // assigned to fixed simulation ticks.
 
 #include <array>

@@ -246,6 +246,9 @@ Result<void> WaylandWindow::connect(const WindowDesc& desc) {
             return makeError(ErrorCode::Platform, "Wayland dispatch failed awaiting configure");
         }
     }
+    if (!configured_) {
+        return makeError(ErrorCode::Platform, "window was closed before its first configure");
+    }
     return {};
 }
 
@@ -266,7 +269,7 @@ Result<void> WaylandWindow::createXdgToplevel() {
                 self(data)->pendingWidth_ = static_cast<std::uint32_t>(std::max(width, 0));
                 self(data)->pendingHeight_ = static_cast<std::uint32_t>(std::max(height, 0));
             },
-        .close = [](void* data, xdg_toplevel*) { self(data)->push(CloseRequestedEvent{}); },
+        .close = [](void* data, xdg_toplevel*) { self(data)->onCloseRequested(); },
         .configure_bounds = [](void*, xdg_toplevel*, std::int32_t, std::int32_t) {},
         .wm_capabilities = [](void*, xdg_toplevel*, wl_array*) {},
     };
@@ -298,14 +301,16 @@ void WaylandWindow::onLibdecorConfigure(libdecor_frame* frame,
                                         libdecor_configuration* configuration) {
     int width = 0;
     int height = 0;
-    if (!libdecorApi_->configurationGetContentSize(configuration, frame, &width, &height)) {
+    if (!libdecorApi_->configurationGetContentSize(configuration, frame, &width, &height) ||
+        width <= 0 || height <= 0) {
         width = static_cast<int>(logicalWidth_);
         height = static_cast<int>(logicalHeight_);
     }
+    // The viewport destination is double-buffered: set it before frameCommit's surface commit.
+    applyLogicalSize(static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height));
     libdecor_state* state = libdecorApi_->stateNew(width, height);
     libdecorApi_->frameCommit(frame, state, configuration);
     libdecorApi_->stateFree(state);
-    applyLogicalSize(static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height));
     configured_ = true;
     ++configureCount_;
 }
@@ -327,7 +332,7 @@ Result<void> WaylandWindow::createLibdecorFrame() {
         libdecor_frame_interface iface{};
         iface.configure = [](libdecor_frame* frame, libdecor_configuration* configuration,
                              void* data) { self(data)->onLibdecorConfigure(frame, configuration); };
-        iface.close = [](libdecor_frame*, void* data) { self(data)->push(CloseRequestedEvent{}); };
+        iface.close = [](libdecor_frame*, void* data) { self(data)->onCloseRequested(); };
         iface.commit = [](libdecor_frame*, void* data) { wl_surface_commit(self(data)->surface_); };
         iface.dismiss_popup = [](libdecor_frame*, const char*, void*) {};
         return iface;
@@ -402,7 +407,7 @@ void WaylandWindow::onSeatCapabilities(std::uint32_t capabilities) {
         attachKeyboard();
     } else if (!hasKeyboard && keyboard_ != nullptr) {
         destroyIf(keyboardTimestamps_, zwp_input_timestamps_v1_destroy);
-        destroyIf(keyboard_, wl_keyboard_release);
+        releaseKeyboard();
     }
     const bool hasPointer = (capabilities & WL_SEAT_CAPABILITY_POINTER) != 0;
     if (hasPointer && pointer_ == nullptr) {
@@ -411,7 +416,7 @@ void WaylandWindow::onSeatCapabilities(std::uint32_t capabilities) {
         releasePointerLock();
         destroyIf(cursorShapeDevice_, wp_cursor_shape_device_v1_destroy);
         destroyIf(pointerTimestamps_, zwp_input_timestamps_v1_destroy);
-        destroyIf(pointer_, wl_pointer_release);
+        releasePointer();
     }
 }
 
@@ -429,12 +434,14 @@ void WaylandWindow::attachKeyboard() {
         .enter =
             [](void* data, wl_keyboard*, std::uint32_t, wl_surface* surface, wl_array*) {
                 if (surface == self(data)->surface_) {
+                    self(data)->keyboardFocused_ = true;
                     self(data)->push(FocusEvent{true});
                 }
             },
         .leave =
             [](void* data, wl_keyboard*, std::uint32_t, wl_surface* surface) {
                 if (surface == self(data)->surface_) {
+                    self(data)->keyboardFocused_ = false;
                     self(data)->push(FocusEvent{false});
                 }
             },
@@ -481,32 +488,39 @@ void WaylandWindow::attachPointer() {
                 self(data)->onPointerEnter(serial, wl_fixed_to_double(x), wl_fixed_to_double(y));
             }
         };
-        listener.leave = [](void*, wl_pointer*, std::uint32_t, wl_surface*) {};
+        // Pointer events reach every wl_pointer of this client, including while the pointer is
+        // over libdecor's decoration surfaces, so everything below is gated on our focus.
+        // input-timestamps precede motion, button, axis and axis_stop (not enter): each of those
+        // consumes the pending timestamp even when the event itself is dropped.
+        listener.leave = [](void* data, wl_pointer*, std::uint32_t, wl_surface* surface) {
+            if (surface == self(data)->surface_) {
+                self(data)->onPointerLeave();
+            }
+        };
         listener.motion = [](void* data, wl_pointer*, std::uint32_t, wl_fixed_t x, wl_fixed_t y) {
-            WaylandWindow* window = self(data);
-            window->push(MouseMoveEvent{wl_fixed_to_double(x) * window->scale_,
-                                        wl_fixed_to_double(y) * window->scale_});
+            self(data)->onPointerMotion(wl_fixed_to_double(x), wl_fixed_to_double(y));
         };
         listener.button = [](void* data, wl_pointer*, std::uint32_t, std::uint32_t,
                              std::uint32_t button, std::uint32_t state) {
-            self(data)->push(MouseButtonEvent{mouseButtonFromLinux(button),
-                                              state == WL_POINTER_BUTTON_STATE_PRESSED});
+            self(data)->onPointerButton(button, state == WL_POINTER_BUTTON_STATE_PRESSED);
         };
         listener.axis = [](void* data, wl_pointer*, std::uint32_t, std::uint32_t axis,
                            wl_fixed_t value) {
-            WaylandWindow* window = self(data);
-            const double notches = wl_fixed_to_double(value) / kAxisUnitsPerNotch;
-            (axis == WL_POINTER_AXIS_VERTICAL_SCROLL ? window->scrollContinuousY_
-                                                     : window->scrollContinuousX_) += notches;
+            self(data)->onPointerAxis(axis == WL_POINTER_AXIS_VERTICAL_SCROLL,
+                                      wl_fixed_to_double(value) / kAxisUnitsPerNotch);
         };
         listener.frame = [](void* data, wl_pointer*) { self(data)->onScrollFrame(); };
         listener.axis_source = [](void*, wl_pointer*, std::uint32_t) {};
-        listener.axis_stop = [](void*, wl_pointer*, std::uint32_t, std::uint32_t) {};
+        listener.axis_stop = [](void* data, wl_pointer*, std::uint32_t, std::uint32_t) {
+            self(data)->pendingPointerTimestamp_ = 0;
+        };
         listener.axis_discrete = [](void* data, wl_pointer*, std::uint32_t axis,
                                     std::int32_t discrete) {
             WaylandWindow* window = self(data);
-            (axis == WL_POINTER_AXIS_VERTICAL_SCROLL ? window->scrollDiscreteY_
-                                                     : window->scrollDiscreteX_) += discrete;
+            if (window->pointerFocused_) {
+                (axis == WL_POINTER_AXIS_VERTICAL_SCROLL ? window->scrollDiscreteY_
+                                                         : window->scrollDiscreteX_) += discrete;
+            }
         };
         return listener;
     }();
@@ -555,6 +569,12 @@ void WaylandWindow::onKeymap(std::uint32_t format, int fd, std::uint32_t size) {
 
 void WaylandWindow::onKey(std::uint32_t key, bool pressed) {
     const std::uint64_t timestamp = takeTimestamp(pendingKeyboardTimestamp_);
+    if (keyboardFocused_) {
+        emitKey(timestamp, key, pressed);
+    }
+}
+
+void WaylandWindow::emitKey(std::uint64_t timestamp, std::uint32_t key, bool pressed) {
     pending_.push_back(WindowEvent{timestamp, KeyEvent{keyCodeFromEvdev(key), key, pressed}});
     if (!pressed || xkbState_ == nullptr) {
         return;
@@ -571,13 +591,46 @@ void WaylandWindow::onKey(std::uint32_t key, bool pressed) {
 }
 
 void WaylandWindow::injectKeyForTest(std::uint32_t evdevKey, bool pressed) {
-    onKey(evdevKey, pressed);
+    emitKey(monotonicNanoseconds(), evdevKey, pressed);
 }
 
 void WaylandWindow::onPointerEnter(std::uint32_t serial, double x, double y) {
+    pointerFocused_ = true;
     pointerSerial_ = serial;
     updateCursor();
     push(MouseMoveEvent{x * scale_, y * scale_});
+}
+
+void WaylandWindow::onPointerMotion(double x, double y) {
+    const std::uint64_t timestamp = takeTimestamp(pendingPointerTimestamp_);
+    if (pointerFocused_ && !pointerLocked_) {
+        pushAt(timestamp, MouseMoveEvent{x * scale_, y * scale_});
+    }
+}
+
+void WaylandWindow::onPointerButton(std::uint32_t button, bool pressed) {
+    const std::uint64_t timestamp = takeTimestamp(pendingPointerTimestamp_);
+    if (pointerFocused_) {
+        pushAt(timestamp, MouseButtonEvent{mouseButtonFromLinux(button), pressed});
+    }
+}
+
+void WaylandWindow::onPointerAxis(bool vertical, double notches) {
+    const std::uint64_t timestamp = takeTimestamp(pendingPointerTimestamp_);
+    if (!pointerFocused_) {
+        return;
+    }
+    if (scrollTimestamp_ == 0) {
+        scrollTimestamp_ = timestamp;
+    }
+    (vertical ? scrollContinuousY_ : scrollContinuousX_) += notches;
+}
+
+void WaylandWindow::onPointerLeave() {
+    pointerFocused_ = false;
+    pointerSerial_ = 0; // cursor requests need the serial of the current enter
+    scrollDiscreteX_ = scrollDiscreteY_ = scrollContinuousX_ = scrollContinuousY_ = 0.0;
+    scrollTimestamp_ = 0;
 }
 
 void WaylandWindow::onScrollFrame() {
@@ -585,9 +638,43 @@ void WaylandWindow::onScrollFrame() {
     const double dy = scrollDiscreteY_ != 0.0 ? scrollDiscreteY_ : scrollContinuousY_;
     if (dx != 0.0 || dy != 0.0) {
         // Wayland: positive vertical axis values scroll down (toward the user).
-        push(ScrollEvent{dx, -dy});
+        pushAt(scrollTimestamp_ != 0 ? scrollTimestamp_ : monotonicNanoseconds(),
+               ScrollEvent{dx, -dy});
     }
     scrollDiscreteX_ = scrollDiscreteY_ = scrollContinuousX_ = scrollContinuousY_ = 0.0;
+    scrollTimestamp_ = 0;
+}
+
+void WaylandWindow::onCloseRequested() {
+    closed_ = true;
+    push(CloseRequestedEvent{});
+}
+
+void WaylandWindow::releaseKeyboard() {
+    if (keyboard_ == nullptr) {
+        return;
+    }
+    if (wl_keyboard_get_version(keyboard_) >= WL_KEYBOARD_RELEASE_SINCE_VERSION) {
+        wl_keyboard_release(keyboard_);
+    } else {
+        wl_keyboard_destroy(keyboard_);
+    }
+    keyboard_ = nullptr;
+    keyboardFocused_ = false;
+}
+
+void WaylandWindow::releasePointer() {
+    if (pointer_ == nullptr) {
+        return;
+    }
+    if (wl_pointer_get_version(pointer_) >= WL_POINTER_RELEASE_SINCE_VERSION) {
+        wl_pointer_release(pointer_);
+    } else {
+        wl_pointer_destroy(pointer_);
+    }
+    pointer_ = nullptr;
+    pointerFocused_ = false;
+    pointerSerial_ = 0;
 }
 
 void WaylandWindow::updateCursor() {
@@ -649,7 +736,9 @@ Result<void> WaylandWindow::setPointerLocked(bool locked) {
     relativePointer_ =
         zwp_relative_pointer_manager_v1_get_relative_pointer(relativePointerManager_, pointer_);
     zwp_relative_pointer_v1_add_listener(relativePointer_, &kRelativeListener, this);
-    wl_surface_commit(surface_);
+    // lock_pointer is not double-buffered; committing here would latch a pending configure ack,
+    // viewport or buffer scale against a stale buffer. The renderer's next present commits.
+    wl_display_flush(display_);
     return {};
 }
 
@@ -702,11 +791,10 @@ NativeWindowHandle WaylandWindow::nativeHandle() const {
 }
 
 void WaylandWindow::push(WindowEventPayload payload) {
-    const std::uint64_t timestamp = std::holds_alternative<MouseMoveEvent>(payload) ||
-                                            std::holds_alternative<MouseButtonEvent>(payload) ||
-                                            std::holds_alternative<ScrollEvent>(payload)
-                                        ? takeTimestamp(pendingPointerTimestamp_)
-                                        : monotonicNanoseconds();
+    pushAt(monotonicNanoseconds(), payload);
+}
+
+void WaylandWindow::pushAt(std::uint64_t timestamp, WindowEventPayload payload) {
     pending_.push_back(WindowEvent{timestamp, payload});
 }
 
@@ -719,7 +807,7 @@ std::uint64_t WaylandWindow::takeTimestamp(std::uint64_t& pendingTimestamp) noex
 
 Result<void> WaylandWindow::dispatchPending() {
     if (libdecor_ != nullptr) {
-        if (libdecorApi_->dispatch(libdecor_, 0) < 0) {
+        if (libdecorApi_->dispatch(libdecor_, 0) < 0 && errno != EINTR) {
             return makeError(ErrorCode::Platform, "libdecor dispatch failed");
         }
         return {};
@@ -729,7 +817,12 @@ Result<void> WaylandWindow::dispatchPending() {
             return makeError(ErrorCode::Platform, "Wayland dispatch failed");
         }
     }
-    wl_display_flush(display_);
+    if (wl_display_flush(display_) < 0 && errno != EAGAIN) {
+        wl_display_cancel_read(display_);
+        return makeError(ErrorCode::Platform,
+                         "Wayland flush failed: " +
+                             std::error_code(errno, std::generic_category()).message());
+    }
     pollfd descriptor{.fd = wl_display_get_fd(display_), .events = POLLIN, .revents = 0};
     if (poll(&descriptor, 1, 0) > 0) {
         if (wl_display_read_events(display_) < 0) {
@@ -765,8 +858,8 @@ WaylandWindow::~WaylandWindow() {
     destroyIf(cursorShapeDevice_, wp_cursor_shape_device_v1_destroy);
     destroyIf(keyboardTimestamps_, zwp_input_timestamps_v1_destroy);
     destroyIf(pointerTimestamps_, zwp_input_timestamps_v1_destroy);
-    destroyIf(keyboard_, wl_keyboard_release);
-    destroyIf(pointer_, wl_pointer_release);
+    releaseKeyboard();
+    releasePointer();
     if (xkbState_ != nullptr) {
         xkb_state_unref(xkbState_);
     }
@@ -795,7 +888,15 @@ WaylandWindow::~WaylandWindow() {
     destroyIf(pointerConstraints_, zwp_pointer_constraints_v1_destroy);
     destroyIf(timestampsManager_, zwp_input_timestamps_manager_v1_destroy);
     destroyIf(cursorShapeManager_, wp_cursor_shape_manager_v1_destroy);
-    destroyIf(seat_, wl_seat_release);
+    if (seat_ != nullptr) {
+        // wl_seat.release exists since version 5; older seats can only be destroyed client-side.
+        if (wl_seat_get_version(seat_) >= WL_SEAT_RELEASE_SINCE_VERSION) {
+            wl_seat_release(seat_);
+        } else {
+            wl_seat_destroy(seat_);
+        }
+        seat_ = nullptr;
+    }
     destroyIf(wmBase_, xdg_wm_base_destroy);
     destroyIf(compositor_, wl_compositor_destroy);
     destroyIf(registry_, wl_registry_destroy);

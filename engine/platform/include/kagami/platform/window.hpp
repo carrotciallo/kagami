@@ -22,7 +22,7 @@ enum class WindowBackend : std::uint8_t { Auto, Wayland, Win32 };
 
 struct WindowDesc {
     std::string_view title = "Kagami";
-    /// Application id (Wayland app_id; Win32 window class suffix).
+    /// Application id (Wayland app_id; unused on Win32).
     std::string_view appId = "dev.kagami.engine";
     /// Requested size in logical units; the compositor may choose another.
     std::uint32_t width = 1280;

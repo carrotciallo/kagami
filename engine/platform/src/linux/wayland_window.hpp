@@ -97,13 +97,22 @@ private:
     void attachPointer();
     void onKeymap(std::uint32_t format, int fd, std::uint32_t size);
     void onKey(std::uint32_t key, bool pressed);
+    void emitKey(std::uint64_t timestamp, std::uint32_t key, bool pressed);
     void onPointerEnter(std::uint32_t serial, double x, double y);
+    void onPointerLeave();
+    void onPointerMotion(double x, double y);
+    void onPointerButton(std::uint32_t button, bool pressed);
+    void onPointerAxis(bool vertical, double notches);
     void onScrollFrame();
+    void onCloseRequested();
+    void releaseKeyboard();
+    void releasePointer();
     void applyLogicalSize(std::uint32_t width, std::uint32_t height);
     void applyScale(double scale);
     void updateCursor();
     void releasePointerLock();
     void push(WindowEventPayload payload);
+    void pushAt(std::uint64_t timestamp, WindowEventPayload payload);
     [[nodiscard]] static std::uint64_t takeTimestamp(std::uint64_t& pending) noexcept;
 
     wl_display* display_ = nullptr;
@@ -146,6 +155,7 @@ private:
     std::vector<WindowEvent> pending_;
     std::uint64_t pendingKeyboardTimestamp_ = 0;
     std::uint64_t pendingPointerTimestamp_ = 0;
+    std::uint64_t scrollTimestamp_ = 0;
     std::uint32_t pointerSerial_ = 0;
     double scrollDiscreteX_ = 0.0;
     double scrollDiscreteY_ = 0.0;
@@ -162,6 +172,8 @@ private:
     bool configured_ = false;
     bool serverSideDecorations_ = false;
     bool pointerLocked_ = false;
+    bool pointerFocused_ = false;
+    bool keyboardFocused_ = false;
     bool closed_ = false;
     std::string title_;
     std::string appId_;
