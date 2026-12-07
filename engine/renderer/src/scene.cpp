@@ -102,6 +102,9 @@ constexpr std::array kRec2020Luminance{0.2627002120F, 0.6779980715F, 0.059301716
 
 template <typename T>
 void writeSection(std::span<std::byte> bytes, std::uint64_t offset, std::span<const T> data) {
+    if (data.empty()) {
+        return; // An empty span may carry a null pointer, which memcpy must not receive.
+    }
     std::memcpy(bytes.subspan(offset).data(), data.data(), data.size_bytes());
 }
 
