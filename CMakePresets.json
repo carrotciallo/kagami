@@ -71,7 +71,7 @@
     { "name": "msvc-dev", "configurePreset": "msvc-dev", "jobs": 8 }
   ],
   "testPresets": [
-    { "name": "test-base", "hidden": true, "output": { "outputOnFailure": true }, "execution": { "noTestsAction": "error" } },
+    { "name": "test-base", "hidden": true, "output": { "outputOnFailure": true }, "execution": { "noTestsAction": "error", "timeout": 300 } },
     { "name": "dev", "inherits": "test-base", "configurePreset": "dev" },
     { "name": "asan", "inherits": "test-base", "configurePreset": "asan" },
     { "name": "tsan", "inherits": "test-base", "configurePreset": "tsan" },

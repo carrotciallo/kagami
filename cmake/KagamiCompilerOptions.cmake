@@ -4,6 +4,8 @@
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+# C++ named modules are not used (AGENTS.md 4.5); skip P1689 scanning, which needs clang-scan-deps.
+set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 14)
     message(FATAL_ERROR "GCC >= 14 is required (found ${CMAKE_CXX_COMPILER_VERSION}).")

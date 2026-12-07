@@ -44,3 +44,18 @@ if(KAGAMI_BUILD_TESTS)
         SYSTEM)
     FetchContent_MakeAvailable(kagami_doctest)
 endif()
+
+# Copies the pinned Slang runtime DLLs next to a Windows executable. Without them the loader
+# raises a modal "DLL not found" error that blocks unattended test runs.
+function(kagami_copy_slang_runtime target)
+    if(NOT WIN32)
+        return()
+    endif()
+    file(GLOB _dlls "${kagami_slang_SOURCE_DIR}/bin/*.dll")
+    if(NOT _dlls)
+        message(FATAL_ERROR "No Slang runtime DLLs found in ${kagami_slang_SOURCE_DIR}/bin.")
+    endif()
+    add_custom_command(TARGET ${target} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${_dlls} "$<TARGET_FILE_DIR:${target}>"
+        VERBATIM)
+endfunction()

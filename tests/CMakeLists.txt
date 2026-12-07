@@ -42,5 +42,6 @@ target_compile_definitions(kagami_shader_lib_tests PRIVATE
     KAGAMI_ABI_PROBE_SLANG_PATH="${CMAKE_CURRENT_SOURCE_DIR}/shader_lib/abi_probe.slang")
 kagami_configure_target(kagami_shader_lib_tests)
 add_dependencies(kagami_shader_lib_tests kagami_test_shaders)
+kagami_copy_slang_runtime(kagami_shader_lib_tests)
 
 add_test(NAME shader_lib.abi COMMAND kagami_shader_lib_tests)
