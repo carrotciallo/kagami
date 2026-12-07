@@ -6,6 +6,7 @@
 #include <kagami/shader_lib/bindless.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <format>
 
 namespace kagami::rhi {
@@ -15,7 +16,7 @@ namespace kagami::rhi {
 Result<void> Device::Impl::charge(MemoryCategory category, std::uint64_t bytes) {
     const auto index = static_cast<std::size_t>(category);
     const std::uint64_t budget = desc.memoryBudgets[index];
-    if (memoryUsed[index] + bytes > budget) {
+    if (bytes > budget || memoryUsed[index] > budget - bytes) { // overflow-safe
         return makeError(ErrorCode::OutOfMemory,
                          std::format("memory budget '{}' exceeded: {} + {} > {} bytes",
                                      toString(category), memoryUsed[index], bytes, budget));
@@ -123,9 +124,7 @@ const BufferRecord& Device::Impl::buffer(BufferHandle handle) const {
 Result<BufferHandle> Device::createBuffer(const BufferDesc& desc) {
     std::uint64_t alignment = 16;
     if (hasAny(desc.usage, BufferUsage::AccelerationStructureScratch)) {
-        alignment = std::max<std::uint64_t>(
-            alignment,
-            impl_->accelerationProperties.minAccelerationStructureScratchOffsetAlignment);
+        alignment = std::max(alignment, impl_->scratchAlignment());
     }
     return impl_->createBufferInternal(desc, 0, alignment);
 }
@@ -201,8 +200,11 @@ Result<TextureHandle> Device::createTexture(const TextureDesc& desc) {
     if (auto lost = d.lostError()) {
         return std::unexpected(*lost);
     }
-    if (desc.width == 0 || desc.height == 0 || desc.mipLevels == 0 ||
-        desc.format == Format::Undefined || desc.format == Format::Rgb32Float) {
+    const auto mipLimit =
+        static_cast<std::uint32_t>(std::bit_width(std::max(desc.width, desc.height)));
+    if (desc.width == 0 || desc.height == 0 || desc.mipLevels == 0 || desc.mipLevels > mipLimit ||
+        desc.usage == TextureUsage::None || desc.format == Format::Undefined ||
+        desc.format == Format::Rgb32Float) {
         return makeError(ErrorCode::InvalidArgument, "invalid texture descriptor");
     }
     const VkFormat format = vk::toVk(desc.format);

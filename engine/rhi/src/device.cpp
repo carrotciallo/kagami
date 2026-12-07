@@ -41,6 +41,42 @@ bool hasExtension(std::span<const VkExtensionProperties> extensions, std::string
     });
 }
 
+// Values the layer settings point at; static storage outlives vkCreateInstance.
+constexpr VkBool32 kSettingEnabled = VK_TRUE;
+constexpr VkBool32 kSettingDisabled = VK_FALSE;
+// GPU-AV reports, as warnings, the limits it lowers and the features it force-enables for its
+// own instrumentation. They describe the layer, not application misuse, and cannot be avoided.
+constexpr const char* kGpuAvFilteredIds = "WARNING-Setting-Limit-Adjusted";
+
+std::vector<VkLayerSettingEXT> validationSettings(ValidationMode mode) {
+    std::vector<VkLayerSettingEXT> settings;
+    const auto setting = [&](const char* name, const VkBool32& value) {
+        settings.push_back(VkLayerSettingEXT{.pLayerName = kValidationLayer,
+                                             .pSettingName = name,
+                                             .type = VK_LAYER_SETTING_TYPE_BOOL32_EXT,
+                                             .valueCount = 1,
+                                             .pValues = &value});
+    };
+    if (mode == ValidationMode::GpuAssisted) {
+        // GPU-AV runs alone, as the layer recommends: Core Check is covered by the other modes.
+        setting("gpuav_enable", kSettingEnabled);
+        setting("validate_core", kSettingDisabled);
+        settings.push_back(
+            VkLayerSettingEXT{.pLayerName = kValidationLayer,
+                              .pSettingName = "message_id_filter",
+                              .type = VK_LAYER_SETTING_TYPE_STRING_EXT,
+                              .valueCount = 1,
+                              .pValues = static_cast<const void*>(&kGpuAvFilteredIds)});
+        return settings;
+    }
+    // Explicit, so a host vk_layer_settings.txt cannot switch Core Check off.
+    setting("validate_core", kSettingEnabled);
+    if (mode == ValidationMode::Synchronization) {
+        setting("validate_sync", kSettingEnabled);
+    }
+    return settings;
+}
+
 VKAPI_ATTR VkBool32 VKAPI_CALL validationCallback(VkDebugUtilsMessageSeverityFlagBitsEXT severity,
                                                   VkDebugUtilsMessageTypeFlagsEXT /*types*/,
                                                   const VkDebugUtilsMessengerCallbackDataEXT* data,
@@ -267,7 +303,8 @@ Result<void> Device::Impl::initialize(const DeviceDesc& deviceDesc) {
     desc = deviceDesc;
     pipelineCachePath = std::string(deviceDesc.pipelineCachePath);
     desc.pipelineCachePath = pipelineCachePath;
-    desc.applicationName = "";
+    applicationName = std::string(deviceDesc.applicationName);
+    desc.applicationName = applicationName;
     if (auto result = createInstance(); !result) {
         return result;
     }
@@ -331,11 +368,6 @@ Result<void> Device::Impl::createInstance() {
         }
     }
 
-    const VkBool32 enabled = VK_TRUE;
-    const VkBool32 disabled = VK_FALSE;
-    // GPU-AV reports, as warnings, the limits it lowers and the features it force-enables for its
-    // own instrumentation. They describe the layer, not application misuse, and cannot be avoided.
-    const char* const gpuAvFilteredIds = "WARNING-Setting-Limit-Adjusted";
     std::vector<VkLayerSettingEXT> settings;
     VkLayerSettingsCreateInfoEXT layerSettings{
         .sType = VK_STRUCTURE_TYPE_LAYER_SETTINGS_CREATE_INFO_EXT};
@@ -371,26 +403,7 @@ Result<void> Device::Impl::createInstance() {
         }
         extensions.push_back(VK_EXT_LAYER_SETTINGS_EXTENSION_NAME);
 
-        const auto setting = [&](const char* name, const VkBool32& value) {
-            settings.push_back(VkLayerSettingEXT{.pLayerName = kValidationLayer,
-                                                 .pSettingName = name,
-                                                 .type = VK_LAYER_SETTING_TYPE_BOOL32_EXT,
-                                                 .valueCount = 1,
-                                                 .pValues = &value});
-        };
-        if (desc.validation == ValidationMode::Synchronization) {
-            setting("validate_sync", enabled);
-        } else if (desc.validation == ValidationMode::GpuAssisted) {
-            // GPU-AV runs alone, as the layer recommends: Core Check is covered by the other modes.
-            setting("gpuav_enable", enabled);
-            setting("validate_core", disabled);
-            settings.push_back(
-                VkLayerSettingEXT{.pLayerName = kValidationLayer,
-                                  .pSettingName = "message_id_filter",
-                                  .type = VK_LAYER_SETTING_TYPE_STRING_EXT,
-                                  .valueCount = 1,
-                                  .pValues = static_cast<const void*>(&gpuAvFilteredIds)});
-        }
+        settings = validationSettings(desc.validation);
         validation = std::make_unique<ValidationSink>();
         messengerInfo.pUserData = validation.get();
         layerSettings.settingCount = static_cast<std::uint32_t>(settings.size());
@@ -402,7 +415,7 @@ Result<void> Device::Impl::createInstance() {
 
     const VkApplicationInfo appInfo{
         .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
-        .pApplicationName = "Kagami",
+        .pApplicationName = applicationName.c_str(),
         .applicationVersion = 0,
         .pEngineName = "Kagami",
         .engineVersion = 0,
@@ -1000,10 +1013,47 @@ std::uint64_t Device::frameIndex() const noexcept {
     return impl_->frameIndex;
 }
 
+Result<void> Device::Impl::resolveTimestamps(FrameQueueState& state, QueueState& queue) {
+    if (state.queries == VK_NULL_HANDLE) {
+        return {};
+    }
+    // The slot's submissions have completed, so every submitted query is available. Queries
+    // recorded into lists that were never submitted stay unavailable and resolve to 0; waiting
+    // on them would block forever.
+    queue.resolvedTimestamps.assign(state.queriesUsed, 0);
+    if (state.queriesUsed > 0) {
+        queue.queryScratch.assign(std::size_t{state.queriesUsed} * 2, 0);
+        const VkResult result =
+            vkGetQueryPoolResults(device, state.queries, 0, state.queriesUsed,
+                                  queue.queryScratch.size() * sizeof(std::uint64_t),
+                                  queue.queryScratch.data(), 2 * sizeof(std::uint64_t),
+                                  VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
+        if (result != VK_SUCCESS && result != VK_NOT_READY) {
+            return std::unexpected(fail(result, "vkGetQueryPoolResults"));
+        }
+        for (std::size_t i = 0; i < state.queriesUsed; ++i) {
+            if (queue.queryScratch[(2 * i) + 1] != 0) {
+                queue.resolvedTimestamps[i] = queue.queryScratch[2 * i];
+            }
+        }
+    }
+    vkResetQueryPool(device, state.queries, 0, kMaxTimestampsPerQueueFrame);
+    state.queriesUsed = 0;
+    return {};
+}
+
 Result<void> Device::beginFrame() {
     Impl& d = *impl_;
     if (auto lost = d.lostError()) {
         return std::unexpected(*lost);
+    }
+    // Lists of the outgoing frame that were never submitted are abandoned: their command
+    // buffers are reset with the pool when the slot is reused, and stale handles must not
+    // record or submit into the next frame.
+    for (FrameQueueState& state : d.currentFrame().queues) {
+        for (detail::CommandListState& list : state.lists) {
+            list.open = false;
+        }
     }
     ++d.frameIndex;
     FrameState& frame = d.currentFrame();
@@ -1026,24 +1076,13 @@ Result<void> Device::beginFrame() {
     }
     d.refreshCompleted();
     d.collectRetired(false);
+    d.reapPipelineJobs();
 
     for (std::size_t q = 0; q < kQueueTypeCount; ++q) {
         FrameQueueState& state = frame.queues[q];
         QueueState& queue = d.queues[q];
-        if (state.queries != VK_NULL_HANDLE) {
-            queue.resolvedTimestamps.assign(state.queriesUsed, 0);
-            if (state.queriesUsed > 0) {
-                const VkResult result =
-                    vkGetQueryPoolResults(d.device, state.queries, 0, state.queriesUsed,
-                                          queue.resolvedTimestamps.size() * sizeof(std::uint64_t),
-                                          queue.resolvedTimestamps.data(), sizeof(std::uint64_t),
-                                          VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT);
-                if (result != VK_SUCCESS) {
-                    return std::unexpected(d.fail(result, "vkGetQueryPoolResults"));
-                }
-            }
-            vkResetQueryPool(d.device, state.queries, 0, kMaxTimestampsPerQueueFrame);
-            state.queriesUsed = 0;
+        if (auto resolved = d.resolveTimestamps(state, queue); !resolved) {
+            return resolved;
         }
         if (const VkResult result = vkResetCommandPool(d.device, state.pool, 0);
             result != VK_SUCCESS) {
@@ -1096,9 +1135,14 @@ Result<CommandList> Device::beginCommandList(QueueType queue) {
         return std::unexpected(d.fail(result, "vkBeginCommandBuffer"));
     }
     detail::CommandListState& list = state.lists[index];
-    list = detail::CommandListState{
-        .device = &d, .queue = queue, .commandBuffer = commandBuffer, .open = true};
-    return CommandList(&list);
+    detail::CommandListScratch scratch = std::move(list.scratch); // keep its capacity
+    list = detail::CommandListState{.device = &d,
+                                    .queue = queue,
+                                    .commandBuffer = commandBuffer,
+                                    .frame = d.frameIndex,
+                                    .open = true};
+    list.scratch = std::move(scratch);
+    return CommandList(&list, d.frameIndex);
 }
 
 Result<SyncPoint> Device::submit(const SubmitDesc& desc) {
@@ -1110,11 +1154,13 @@ Result<SyncPoint> Device::submit(const SubmitDesc& desc) {
     const auto q = static_cast<std::size_t>(desc.queue);
     QueueState& queue = d.queues[q];
 
-    std::vector<VkCommandBufferSubmitInfo> commandBuffers;
-    commandBuffers.reserve(desc.commandLists.size());
+    std::vector<VkCommandBufferSubmitInfo>& commandBuffers = d.submitCommandBuffers;
+    commandBuffers.clear();
     for (const CommandList& list : desc.commandLists) {
         detail::CommandListState* state = list.state_;
-        KAGAMI_ASSERT(state != nullptr && state->open, "submitting a closed command list");
+        KAGAMI_ASSERT(state != nullptr && state->open && state->frame == list.frame_ &&
+                          state->frame == d.frameIndex,
+                      "submitting a submitted command list or one from an earlier frame");
         KAGAMI_ASSERT(state->queue == desc.queue, "command list recorded for another queue");
         KAGAMI_ASSERT(!state->inRendering && !state->inPass,
                       "command list submitted inside rendering or a pass");
@@ -1129,8 +1175,8 @@ Result<SyncPoint> Device::submit(const SubmitDesc& desc) {
         });
     }
 
-    std::vector<VkSemaphoreSubmitInfo> waits;
-    waits.reserve(desc.waits.size() + 1);
+    std::vector<VkSemaphoreSubmitInfo>& waits = d.submitWaits;
+    waits.clear();
     for (const SyncPoint& point : desc.waits) {
         waits.push_back(VkSemaphoreSubmitInfo{
             .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,

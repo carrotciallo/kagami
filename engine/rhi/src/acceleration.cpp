@@ -91,11 +91,12 @@ createStructure(Device::Impl& d, AccelerationStructureRecord record,
         .size = sizes.accelerationStructureSize,
         .type = buildInfo.type,
     };
-    const auto releaseStorage = [&] {
-        const BufferRecord& buffer = d.buffer(record.storage);
+    // Captures the handle, not the record: the record is moved into the pool below.
+    const auto releaseStorage = [&d, storageHandle = record.storage] {
+        const BufferRecord& buffer = d.buffer(storageHandle);
         d.refund(buffer.category, buffer.charged);
         vmaDestroyBuffer(d.allocator, buffer.buffer, buffer.allocation);
-        d.buffers.remove(record.storage);
+        d.buffers.remove(storageHandle);
     };
     if (const VkResult result =
             vkCreateAccelerationStructureKHR(d.device, &createInfo, nullptr, &record.structure);
@@ -142,6 +143,7 @@ createStructure(Device::Impl& d, AccelerationStructureRecord record,
     if (!handle) {
         d.accelerationSlots.release(slot);
         vkDestroyAccelerationStructureKHR(d.device, structure, nullptr);
+        releaseStorage();
     }
     return handle;
 }
@@ -218,6 +220,10 @@ std::uint64_t Device::accelerationStructureAddress(AccelerationStructureHandle h
     return record->address;
 }
 
+std::uint64_t Device::accelerationStructureScratchAlignment() const noexcept {
+    return impl_->scratchAlignment();
+}
+
 std::uint32_t Device::accelerationStructureIndex(AccelerationStructureHandle handle) const {
     const AccelerationStructureRecord* record = impl_->accelerationStructures.get(handle);
     KAGAMI_ASSERT(record != nullptr, "stale or invalid AccelerationStructureHandle");
@@ -229,8 +235,11 @@ std::uint32_t Device::accelerationStructureIndex(AccelerationStructureHandle han
 void CommandList::buildBlas(AccelerationStructureHandle blas,
                             std::span<const BlasTriangles> geometries, BuildMode mode,
                             BufferHandle scratch, std::uint64_t scratchOffset) {
-    KAGAMI_ASSERT(state_ != nullptr && state_->open, "recording into a closed command list");
+    KAGAMI_ASSERT(state_ != nullptr && state_->open && state_->frame == frame_,
+                  "recording into a submitted command list or one from an earlier frame");
     Device::Impl& d = *state_->device;
+    KAGAMI_ASSERT(scratchOffset % d.scratchAlignment() == 0,
+                  "scratch offset must honour accelerationStructureScratchAlignment()");
     const AccelerationStructureRecord* record = d.accelerationStructures.get(blas);
     KAGAMI_ASSERT(record != nullptr && !record->topLevel, "buildBlas() needs a live BLAS");
     KAGAMI_ASSERT(geometries.size() == record->geometries.size(),
@@ -239,8 +248,10 @@ void CommandList::buildBlas(AccelerationStructureHandle blas,
                       hasAny(record->flags, AccelerationStructureFlags::AllowUpdate),
                   "BLAS update requires AllowUpdate");
 
-    std::vector<VkAccelerationStructureGeometryKHR> vkGeometries;
-    std::vector<VkAccelerationStructureBuildRangeInfoKHR> ranges;
+    std::vector<VkAccelerationStructureGeometryKHR>& vkGeometries = state_->scratch.geometries;
+    std::vector<VkAccelerationStructureBuildRangeInfoKHR>& ranges = state_->scratch.buildRanges;
+    vkGeometries.clear();
+    ranges.clear();
     for (std::size_t i = 0; i < geometries.size(); ++i) {
         const BlasTriangles& triangles = geometries[i];
         BlasGeometryShape shape = record->geometries[i];
@@ -278,10 +289,14 @@ void CommandList::buildBlas(AccelerationStructureHandle blas,
 void CommandList::buildTlas(AccelerationStructureHandle tlas, BufferHandle instances,
                             std::uint64_t instancesOffset, std::uint32_t instanceCount,
                             BuildMode mode, BufferHandle scratch, std::uint64_t scratchOffset) {
-    KAGAMI_ASSERT(state_ != nullptr && state_->open, "recording into a closed command list");
+    KAGAMI_ASSERT(state_ != nullptr && state_->open && state_->frame == frame_,
+                  "recording into a submitted command list or one from an earlier frame");
     Device::Impl& d = *state_->device;
+    KAGAMI_ASSERT(scratchOffset % d.scratchAlignment() == 0,
+                  "scratch offset must honour accelerationStructureScratchAlignment()");
     const AccelerationStructureRecord* record = d.accelerationStructures.get(tlas);
     KAGAMI_ASSERT(record != nullptr && record->topLevel, "buildTlas() needs a live TLAS");
+    KAGAMI_ASSERT(instancesOffset % 16 == 0, "TLAS instance data must be 16-byte aligned");
     KAGAMI_ASSERT(instanceCount <= record->maxInstances, "TLAS instance count exceeds its maximum");
     KAGAMI_ASSERT(mode == BuildMode::Build ||
                       hasAny(record->flags, AccelerationStructureFlags::AllowUpdate),

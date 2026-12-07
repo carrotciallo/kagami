@@ -206,8 +206,11 @@ public:
 
 private:
     friend class Device;
-    explicit CommandList(detail::CommandListState* state) noexcept : state_(state) {}
+    CommandList(detail::CommandListState* state, std::uint64_t frame) noexcept
+        : state_(state), frame_(frame) {}
     detail::CommandListState* state_ = nullptr;
+    /// Frame the list was begun in: its state slot is reused by later frames.
+    std::uint64_t frame_ = 0;
 };
 
 struct SubmitDesc {
@@ -298,6 +301,9 @@ public:
     /// Slot in gAccelerationStructures.
     [[nodiscard]] std::uint32_t
     accelerationStructureIndex(AccelerationStructureHandle handle) const;
+    /// Alignment of `scratchOffset` in buildBlas()/buildTlas(); scratch buffers created with
+    /// BufferUsage::AccelerationStructureScratch already start at this alignment.
+    [[nodiscard]] std::uint64_t accelerationStructureScratchAlignment() const noexcept;
 
     // --- Presentation ---
 

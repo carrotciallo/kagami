@@ -104,6 +104,9 @@ Result<void> Device::Impl::loadPipelineCache() {
 
 Result<void> Device::savePipelineCache() {
     Impl& d = *impl_;
+    if (auto lost = d.lostError()) {
+        return std::unexpected(*lost);
+    }
     if (d.pipelineCachePath.empty()) {
         return makeError(ErrorCode::InvalidArgument, "no pipeline cache path configured");
     }
@@ -127,6 +130,9 @@ Result<void> Device::savePipelineCache() {
 }
 
 Result<VkPipeline> Device::Impl::buildComputePipeline(const ComputePipelineDesc& pipelineDesc) {
+    if (pipelineDesc.compute.spirv.empty()) {
+        return makeError(ErrorCode::InvalidArgument, "compute pipeline without SPIR-V");
+    }
     const ShaderModule module(device, pipelineDesc.compute.spirv);
     if (module.result() != VK_SUCCESS) {
         return std::unexpected(vk::makeVkError(module.result(), "vkCreateShaderModule"));
@@ -153,6 +159,10 @@ Result<VkPipeline> Device::Impl::buildComputePipeline(const ComputePipelineDesc&
 Result<VkPipeline> Device::Impl::buildMeshPipeline(const MeshPipelineDesc& pipelineDesc) {
     if (pipelineDesc.colorFormats.size() > kMaxColorAttachments) {
         return makeError(ErrorCode::InvalidArgument, "too many color attachments");
+    }
+    if (pipelineDesc.mesh.spirv.empty() || pipelineDesc.fragment.spirv.empty()) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "mesh pipeline without mesh or fragment SPIR-V");
     }
     const bool hasTask = !pipelineDesc.task.spirv.empty();
     std::optional<ShaderModule> task;
@@ -317,12 +327,18 @@ Result<PipelineHandle> launch(Device::Impl& d, std::unique_ptr<PipelineBuildJob>
     record.counter = std::make_unique<JobCounter>();
     const Job work{.function = runPipelineJob, .userData = record.job.get()};
     d.desc.jobs->submit(std::span<const Job>(&work, 1), *record.counter);
+    d.pendingPipelineJobs.push_back(*handle);
     return handle;
 }
 
 Result<PipelineHandle> storeReady(Device::Impl& d, Result<VkPipeline> pipeline,
                                   VkPipelineBindPoint bindPoint) {
     if (!pipeline) {
+        // Builds also run on job workers, so they only report errors; the device-lost
+        // transition happens here, on the owning thread.
+        if (pipeline.error().code == ErrorCode::DeviceLost) {
+            return std::unexpected(d.fail(VK_ERROR_DEVICE_LOST, pipeline.error().message));
+        }
         return std::unexpected(pipeline.error());
     }
     auto handle = d.pipelines.emplace();
@@ -374,6 +390,21 @@ Result<PipelineHandle> Device::createMeshPipelineAsync(const MeshPipelineDesc& d
     job->colorFormats.assign(desc.colorFormats.begin(), desc.colorFormats.end());
     job->meshDesc = desc;
     return launch(*impl_, std::move(job), VK_PIPELINE_BIND_POINT_GRAPHICS);
+}
+
+void Device::Impl::reapPipelineJobs() {
+    std::erase_if(pendingPipelineJobs, [&](PipelineHandle handle) {
+        PipelineRecord* record = pipelines.get(handle);
+        if (record == nullptr) {
+            return true; // Destroyed; destroyPipeline() waited for the job.
+        }
+        if (record->counter && !record->counter->isDone()) {
+            return false;
+        }
+        record->job.reset();
+        record->counter.reset();
+        return true;
+    });
 }
 
 PipelineStatus Device::pipelineStatus(PipelineHandle handle) const {

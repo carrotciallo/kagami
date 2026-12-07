@@ -137,6 +137,9 @@ struct SwapchainRecord {
     bool acquired = false;  ///< An image is acquired and not yet submitted.
     bool submitted = false; ///< The acquired image's submission is waiting for present().
     bool outOfDate = false;
+    /// Extent last passed by the client; the built extent may differ (clamped, or dictated by
+    /// the surface), so rebuilds compare against this, not info.extent.
+    platform::Extent requestedExtent;
     std::string debugName;
 };
 
@@ -148,15 +151,28 @@ inline constexpr std::size_t kMaxPassNameLength = 47;
 
 namespace detail {
 
+/// Per-list scratch arrays for barrier and build recording. They keep their capacity across
+/// frames (the list states live in a deque that is reused), so steady-state recording does not
+/// touch the global heap (AGENTS.md §4.5).
+struct CommandListScratch {
+    std::vector<VkMemoryBarrier2> memoryBarriers;
+    std::vector<VkBufferMemoryBarrier2> bufferBarriers;
+    std::vector<VkImageMemoryBarrier2> imageBarriers;
+    std::vector<VkAccelerationStructureGeometryKHR> geometries;
+    std::vector<VkAccelerationStructureBuildRangeInfoKHR> buildRanges;
+};
+
 struct CommandListState {
     Device::Impl* device = nullptr;
     QueueType queue = QueueType::Graphics;
     VkCommandBuffer commandBuffer = VK_NULL_HANDLE;
+    std::uint64_t frame = 0; ///< Frame index of the current recording.
     bool open = false;
     bool inRendering = false;
     bool inPass = false;
     std::uint32_t passIndex = 0;
     std::array<bool, 2> globalSetBound{}; ///< graphics, compute bind points
+    CommandListScratch scratch;
 };
 
 } // namespace detail
@@ -192,6 +208,7 @@ struct QueueState {
     std::uint64_t submitted = 0; ///< Last value signaled by a submission.
     std::uint64_t completed = 0; ///< Last value observed complete.
     std::vector<std::uint64_t> resolvedTimestamps;
+    std::vector<std::uint64_t> queryScratch; ///< (value, availability) pairs, reused per frame.
 };
 
 /// A Vulkan object (or bindless slot) whose destruction waits for in-flight GPU work.
@@ -280,7 +297,12 @@ struct Device::Impl {
     Result<void> loadPipelineCache();
 
     // swapchain.cpp
-    Result<void> buildSwapchain(SwapchainRecord& record, platform::Extent extent);
+    /// Returns false, building nothing, while the surface has a zero extent (minimized).
+    Result<bool> buildSwapchain(SwapchainRecord& record, platform::Extent extent);
+    /// Reads the recycled slot's timestamps into queue.resolvedTimestamps and resets its pool.
+    Result<void> resolveTimestamps(FrameQueueState& state, QueueState& queue);
+    /// Frees the build jobs of async pipelines whose job has finished.
+    void reapPipelineJobs();
     void releaseSwapchainImages(SwapchainRecord& record);
     Result<void> createSwapchainImages(SwapchainRecord& record, VkSurfaceFormatKHR format,
                                        VkExtent2D size, VkImageUsageFlags usage, bool storage);
@@ -303,10 +325,20 @@ struct Device::Impl {
     bool debugUtils = false;
     bool validationEnabled = false;
     std::unique_ptr<ValidationSink> validation;
+    /// Async pipelines whose build job (and its SPIR-V copies) is still owned by the record.
+    std::vector<PipelineHandle> pendingPipelineJobs;
+    std::string applicationName; ///< Owns the storage behind desc.applicationName.
+    /// Reused by submit() so per-frame submissions do not allocate.
+    std::vector<VkCommandBufferSubmitInfo> submitCommandBuffers;
+    std::vector<VkSemaphoreSubmitInfo> submitWaits;
 
     VkPhysicalDevice physicalDevice = VK_NULL_HANDLE;
     VkPhysicalDeviceProperties2 properties{};
     VkPhysicalDeviceAccelerationStructurePropertiesKHR accelerationProperties{};
+    [[nodiscard]] std::uint64_t scratchAlignment() const noexcept {
+        return std::max<std::uint64_t>(
+            1, accelerationProperties.minAccelerationStructureScratchOffsetAlignment);
+    }
     AdapterInfo adapter;
     OptionalFeatures optional;
     bool khrDeviceFault = false;

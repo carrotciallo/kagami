@@ -131,7 +131,9 @@ void appendKhrFaults(VkDevice device, DeviceLostReport& report) {
     }
     std::vector<VkDeviceFaultInfoKHR> faults(
         count, VkDeviceFaultInfoKHR{.sType = VK_STRUCTURE_TYPE_DEVICE_FAULT_INFO_KHR});
-    if (vkGetDeviceFaultReportsKHR(device, 0, &count, faults.data()) != VK_SUCCESS) {
+    // VK_INCOMPLETE still delivers `count` valid reports.
+    if (const VkResult result = vkGetDeviceFaultReportsKHR(device, 0, &count, faults.data());
+        result != VK_SUCCESS && result != VK_INCOMPLETE) {
         return;
     }
     report.faultInfoAvailable = true;

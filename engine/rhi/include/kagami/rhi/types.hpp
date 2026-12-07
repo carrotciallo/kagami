@@ -77,8 +77,10 @@ inline constexpr std::size_t kQueueTypeCount = 3;
 
 [[nodiscard]] std::string_view toString(QueueType queue) noexcept;
 
-/// Validation-layer configuration. Synchronization and GpuAssisted include Core; AGENTS.md §4.3
-/// requires both of those passes, run separately, for every GPU-facing change.
+/// Validation-layer configuration. Synchronization adds synchronization checks to Core Check;
+/// GpuAssisted runs GPU-AV alone, as the layer recommends (Core Check is covered by the other
+/// modes). AGENTS.md §4.3 requires the Synchronization and GpuAssisted passes, run separately,
+/// for every GPU-facing change.
 enum class ValidationMode : std::uint8_t { Off, Core, Synchronization, GpuAssisted };
 
 [[nodiscard]] std::string_view toString(ValidationMode mode) noexcept;
