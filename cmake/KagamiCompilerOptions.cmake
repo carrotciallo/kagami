@@ -27,7 +27,8 @@ if(KAGAMI_SANITIZER)
 endif()
 
 if(KAGAMI_ENABLE_CLANG_TIDY)
-    find_program(KAGAMI_CLANG_TIDY_EXE NAMES clang-tidy REQUIRED)
+    string(REGEX MATCH "^[0-9]+" _kagami_cxx_major "${CMAKE_CXX_COMPILER_VERSION}")
+    find_program(KAGAMI_CLANG_TIDY_EXE NAMES clang-tidy clang-tidy-${_kagami_cxx_major} REQUIRED)
 endif()
 
 # Applies Kagami's language, warning and analysis policy to a first-party target.
@@ -41,6 +42,9 @@ function(kagami_configure_target target)
     target_compile_features(${target} PUBLIC cxx_std_23)
     set_target_properties(${target} PROPERTIES CXX_EXTENSIONS OFF)
 
+    # FP contraction is disabled for every first-party target, not only simulation modules:
+    # header-inline math from core is compiled into its consumers, and the determinism
+    # contract (Charter §4) must not depend on which target instantiates it.
     if(MSVC)
         target_compile_options(${target} PRIVATE
             /W4 /WX /permissive- /utf-8 /Zc:__cplusplus /Zc:preprocessor /fp:precise)
@@ -49,23 +53,10 @@ function(kagami_configure_target target)
             -Wall -Wextra -Wpedantic -Werror
             -Wshadow -Wconversion -Wsign-conversion -Wold-style-cast
             -Wnon-virtual-dtor -Woverloaded-virtual -Wnull-dereference
-            -fno-fast-math)
+            -fno-fast-math -ffp-contract=off)
     endif()
 
     if(KAGAMI_ENABLE_CLANG_TIDY)
         set_target_properties(${target} PROPERTIES CXX_CLANG_TIDY "${KAGAMI_CLANG_TIDY_EXE}")
-    endif()
-endfunction()
-
-# Simulation code: no FP contraction, so results stay bit-exact within one binary/OS/ISA.
-function(kagami_target_deterministic_fp target)
-    get_target_property(_type ${target} TYPE)
-    if(_type STREQUAL "INTERFACE_LIBRARY")
-        return()
-    endif()
-    if(MSVC)
-        target_compile_options(${target} PRIVATE /fp:precise)
-    else()
-        target_compile_options(${target} PRIVATE -ffp-contract=off)
     endif()
 endfunction()

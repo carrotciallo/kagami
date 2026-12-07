@@ -56,6 +56,8 @@ Phases 0–4 are sequential. 5a precedes 5b and 6. Later phases may overlap only
 
 **Dependencies to approve**: Slang, test framework (e.g., doctest), Vulkan-Headers.
 
+**Outcome (2026-12-07)**: Slang v2026.22.1 and doctest v2.5.3 integrated with SHA-256 pins. Vulkan-Headers was approved but is integrated in Phase 2, its first consumer (YAGNI). Post-audit hardening: the layering check normalizes include paths, rejects `..` segments, misplaced public headers, prefixed vendor SDK paths and transitive includes (`DEPS` lists direct dependencies only); negative fixtures assert both a failing exit and the diagnostic; the ABI test derives its Slang session from the build's `KAGAMI_SLANG_FLAGS` and also covers struct tail padding, `uint64_t` device addresses, nested arrays and `float3x3`; FP contraction is disabled for every first-party target.
+
 ---
 
 ## Phase 1 — Core & Platform

@@ -13,22 +13,34 @@ add_test(NAME repo.layering
     COMMAND "${CMAKE_COMMAND}" -DKAGAMI_ROOT=${PROJECT_SOURCE_DIR}
             -DKAGAMI_MODULE_MAP=${_kagami_module_map} -P "${_kagami_layering_script}")
 
-# Fixture trees: one that must pass, and injected violations that must each be rejected with the
-# expected diagnostic (matching the message, not just a non-zero exit, so a broken checker
-# cannot pass these tests).
-set(_kagami_layering_fixtures "${CMAKE_CURRENT_SOURCE_DIR}/layering/fixtures")
-set(_expect_clean "Layering check passed")
+# Fixture trees: one that must pass, and injected violations that must each be rejected with a
+# non-zero exit *and* the expected diagnostic, so a checker that stops failing, or fails for an
+# unrelated reason, cannot pass these tests.
+add_test(NAME repo.layering.fixture.clean
+    COMMAND "${CMAKE_COMMAND}" -DKAGAMI_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/layering/fixtures/clean
+            -DKAGAMI_MODULE_MAP=${_kagami_module_map} -P "${_kagami_layering_script}")
+
 set(_expect_upward_include "engine/core/src/bad.cpp: 'core' may not include <kagami/rhi/")
 set(_expect_same_layer_include "engine/rhi/src/bad.cpp: 'rhi' may not include <kagami/physics/")
+set(_expect_transitive_include
+    "engine/render_graph/src/bad.cpp: 'render_graph' may not include <kagami/platform/")
+set(_expect_relative_include "engine/core/src/bad.cpp: include \"../../rhi/[^\"]*\" uses a '..'")
+set(_expect_backslash_include "engine/core/src/bad.cpp: 'core' may not include <kagami/rhi/device")
 set(_expect_vulkan_outside_rhi
     "engine/rhi/include/kagami/rhi/bad.hpp: <vulkan/vulkan.h> may only be included")
+set(_expect_vendor_prefixed "engine/renderer/src/bad.cpp: <volk/volk.h> may only be included")
+set(_expect_misplaced_header
+    "engine/rhi/include/device.hpp: public headers must live under engine/rhi/include/kagami/rhi/")
+set(_expect_private_reach "apps/viewer/main.cpp: <engine/rhi/src/[^>]*> reaches into engine")
 set(_expect_unknown_module "engine/utils: directory is not a declared module")
-foreach(_case IN ITEMS clean upward_include same_layer_include vulkan_outside_rhi unknown_module)
+foreach(_case IN ITEMS upward_include same_layer_include transitive_include relative_include
+                       backslash_include vulkan_outside_rhi vendor_prefixed misplaced_header
+                       private_reach unknown_module)
     add_test(NAME repo.layering.fixture.${_case}
-        COMMAND "${CMAKE_COMMAND}" -DKAGAMI_ROOT=${_kagami_layering_fixtures}/${_case}
-                -DKAGAMI_MODULE_MAP=${_kagami_module_map} -P "${_kagami_layering_script}")
-    string(REGEX REPLACE "([][.+*?()^$])" "\\\\\\1" _regex "${_expect_${_case}}")
-    set_tests_properties(repo.layering.fixture.${_case} PROPERTIES PASS_REGULAR_EXPRESSION "${_regex}")
+        COMMAND "${CMAKE_COMMAND}"
+                "-DRUN=${CMAKE_COMMAND};-DKAGAMI_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/layering/fixtures/${_case};-DKAGAMI_MODULE_MAP=${_kagami_module_map};-P;${_kagami_layering_script}"
+                "-DEXPECT=${_expect_${_case}}"
+                -P "${PROJECT_SOURCE_DIR}/cmake/KagamiExpectFailure.cmake")
 endforeach()
 
 # --- Slang build rule and C++/Slang ABI ---------------------------------------------------------
@@ -38,10 +50,14 @@ kagami_add_slang_spirv(kagami_test_shaders SOURCES shader_lib/abi_probe.slang)
 add_executable(kagami_shader_lib_tests shader_lib/abi_reflection_test.cpp)
 target_link_libraries(kagami_shader_lib_tests PRIVATE
     kagami::shader_lib slang::slang doctest::doctest_with_main)
+# The reflection session is configured from the same flags the shader build uses.
+list(JOIN KAGAMI_SLANG_FLAGS " " _kagami_slang_flags_string)
 target_compile_definitions(kagami_shader_lib_tests PRIVATE
-    KAGAMI_ABI_PROBE_SLANG_PATH="${CMAKE_CURRENT_SOURCE_DIR}/shader_lib/abi_probe.slang")
+    KAGAMI_ABI_PROBE_SLANG_PATH="${CMAKE_CURRENT_SOURCE_DIR}/shader_lib/abi_probe.slang"
+    KAGAMI_SLANG_FLAGS="${_kagami_slang_flags_string}")
 kagami_configure_target(kagami_shader_lib_tests)
 add_dependencies(kagami_shader_lib_tests kagami_test_shaders)
 kagami_copy_slang_runtime(kagami_shader_lib_tests)
 
 add_test(NAME shader_lib.abi COMMAND kagami_shader_lib_tests)
+

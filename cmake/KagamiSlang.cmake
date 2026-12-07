@@ -12,8 +12,11 @@ set(KAGAMI_SLANG_FLAGS
     -warnings-as-errors all)
 
 # kagami_add_slang_spirv(<target> SOURCES <file.slang>... [INCLUDE_DIRS <dir>...])
-# Creates <target>, which compiles each source into ${CMAKE_CURRENT_BINARY_DIR}/spirv/<name>.spv.
-# The output path of each source is available as the target property KAGAMI_SPIRV_<name>.
+# Creates <target>, which compiles each source into
+# ${CMAKE_CURRENT_BINARY_DIR}/spirv/<relative dir>/<name>.spv, where <name> drops only the final
+# .slang extension, so rt/cull.slang and vis/cull.slang (or pass.vert.slang and pass.frag.slang)
+# never collide. The output path is the target property KAGAMI_SPIRV_<id>, with <id> the
+# relative path without extension and '/' or '.' replaced by '_'.
 function(kagami_add_slang_spirv target)
     cmake_parse_arguments(PARSE_ARGV 1 arg "" "" "SOURCES;INCLUDE_DIRS")
     if(NOT arg_SOURCES)
@@ -27,13 +30,26 @@ function(kagami_add_slang_spirv target)
 
     set(_outputs)
     set(_properties)
+    set(_ids)
     foreach(_source IN LISTS arg_SOURCES)
         cmake_path(ABSOLUTE_PATH _source BASE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
                    OUTPUT_VARIABLE _source_abs)
-        cmake_path(GET _source_abs STEM _name)
+        cmake_path(RELATIVE_PATH _source_abs BASE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+                   OUTPUT_VARIABLE _relative)
+        if(_relative MATCHES "^\\.\\./")
+            message(FATAL_ERROR "kagami_add_slang_spirv: ${_source} is outside ${CMAKE_CURRENT_SOURCE_DIR}.")
+        endif()
+        cmake_path(REMOVE_EXTENSION _relative LAST_ONLY OUTPUT_VARIABLE _name)
+        string(REGEX REPLACE "[/.]" "_" _id "${_name}")
+        if(_id IN_LIST _ids)
+            message(FATAL_ERROR "kagami_add_slang_spirv: duplicate shader id '${_id}'.")
+        endif()
+        list(APPEND _ids "${_id}")
         set(_output "${CMAKE_CURRENT_BINARY_DIR}/spirv/${_name}.spv")
+        cmake_path(GET _output PARENT_PATH _output_dir)
         add_custom_command(
             OUTPUT "${_output}"
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${_output_dir}"
             COMMAND "${KAGAMI_SLANGC}" "${_source_abs}" ${KAGAMI_SLANG_FLAGS} ${_include_flags}
                     -depfile "${_output}.d" -o "${_output}"
             DEPENDS "${_source_abs}" "${KAGAMI_SLANGC}"
@@ -41,7 +57,7 @@ function(kagami_add_slang_spirv target)
             COMMENT "Slang -> SPIR-V: ${_name}"
             VERBATIM)
         list(APPEND _outputs "${_output}")
-        list(APPEND _properties KAGAMI_SPIRV_${_name} "${_output}")
+        list(APPEND _properties KAGAMI_SPIRV_${_id} "${_output}")
     endforeach()
 
     add_custom_target(${target} ALL DEPENDS ${_outputs})

@@ -8,11 +8,12 @@
 set(KAGAMI_ALLOWED_SAME_LAYER_EDGES "platform->core" "shader_lib->core")
 set_property(GLOBAL PROPERTY KAGAMI_MODULES "")
 
-# kagami_add_module(NAME <name> LAYER <0-5> [DEPS <module>...] [DETERMINISTIC_FP])
+# kagami_add_module(NAME <name> LAYER <0-5> [DEPS <module>...])
 # Creates kagami::<name>: a static library when engine/<name>/src contains .cpp files, otherwise
 # an interface library. Public headers live in engine/<name>/include/kagami/<name>/.
+# OS-specific sources live in src/linux/ or src/win32/ and are compiled only on that OS.
 function(kagami_add_module)
-    cmake_parse_arguments(PARSE_ARGV 0 arg "DETERMINISTIC_FP" "NAME;LAYER" "DEPS")
+    cmake_parse_arguments(PARSE_ARGV 0 arg "" "NAME;LAYER" "DEPS")
     if(NOT arg_NAME OR arg_LAYER STREQUAL "")
         message(FATAL_ERROR "kagami_add_module: NAME and LAYER are required.")
     endif()
@@ -39,6 +40,11 @@ function(kagami_add_module)
     set(_dir "${CMAKE_CURRENT_SOURCE_DIR}/${arg_NAME}")
     set(_target kagami_${arg_NAME})
     file(GLOB_RECURSE _sources CONFIGURE_DEPENDS "${_dir}/src/*.cpp")
+    if(WIN32)
+        list(FILTER _sources EXCLUDE REGEX "/src/linux/")
+    else()
+        list(FILTER _sources EXCLUDE REGEX "/src/win32/")
+    endif()
 
     if(_sources)
         add_library(${_target} STATIC ${_sources})
@@ -58,9 +64,6 @@ function(kagami_add_module)
     endforeach()
 
     kagami_configure_target(${_target})
-    if(arg_DETERMINISTIC_FP)
-        kagami_target_deterministic_fp(${_target})
-    endif()
 
     set_property(GLOBAL APPEND PROPERTY KAGAMI_MODULES ${arg_NAME})
     set_property(GLOBAL PROPERTY KAGAMI_MODULE_${arg_NAME}_LAYER ${arg_LAYER})

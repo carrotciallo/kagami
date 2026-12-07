@@ -21,17 +21,29 @@ FetchContent_Declare(kagami_slang
     DOWNLOAD_EXTRACT_TIMESTAMP ON)
 FetchContent_MakeAvailable(kagami_slang)
 
-find_package(slang CONFIG REQUIRED
+# Locate the config inside the pinned archive only. A cached or environment slang_DIR (e.g. a
+# Vulkan SDK with the same version) must not win, so slang_DIR is forced to the archive.
+find_file(_slang_config slangConfig.cmake
     PATHS "${kagami_slang_SOURCE_DIR}"
     PATH_SUFFIXES lib64/cmake/slang lib/cmake/slang cmake
-    NO_DEFAULT_PATH)
+    NO_DEFAULT_PATH NO_CACHE REQUIRED)
+cmake_path(GET _slang_config PARENT_PATH _slang_config_dir)
+set(slang_DIR "${_slang_config_dir}" CACHE PATH "Pinned Slang config directory" FORCE)
+find_package(slang CONFIG REQUIRED NO_DEFAULT_PATH PATHS "${_slang_config_dir}")
 if(NOT slang_VERSION VERSION_EQUAL KAGAMI_SLANG_VERSION)
     message(FATAL_ERROR "Slang ${slang_VERSION} found, ${KAGAMI_SLANG_VERSION} pinned.")
 endif()
 get_target_property(KAGAMI_SLANGC slang::slangc IMPORTED_LOCATION_RELEASE)
-if(NOT KAGAMI_SLANGC OR NOT EXISTS "${KAGAMI_SLANGC}")
-    message(FATAL_ERROR "Pinned slangc not found in ${kagami_slang_SOURCE_DIR}.")
-endif()
+get_target_property(_slang_library slang::slang IMPORTED_LOCATION_RELEASE)
+foreach(_artifact IN ITEMS KAGAMI_SLANGC _slang_library)
+    if(NOT ${_artifact} OR NOT EXISTS "${${_artifact}}")
+        message(FATAL_ERROR "Pinned Slang artifact ${_artifact} not found in ${kagami_slang_SOURCE_DIR}.")
+    endif()
+    cmake_path(IS_PREFIX kagami_slang_SOURCE_DIR "${${_artifact}}" NORMALIZE _inside)
+    if(NOT _inside)
+        message(FATAL_ERROR "${_artifact} (${${_artifact}}) is outside the pinned Slang archive.")
+    endif()
+endforeach()
 
 # --- doctest (MIT), test-only -------------------------------------------------------------------
 if(KAGAMI_BUILD_TESTS)

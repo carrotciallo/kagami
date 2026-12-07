@@ -11,7 +11,8 @@ if(NOT DEFINED KAGAMI_ROOT)
 endif()
 
 set(_dirs engine shaders tools apps tests cmake)
-set(_patterns "*.hpp" "*.h" "*.cpp" "*.inl" "*.ipp" "*.slang" "*.cmake" "CMakeLists.txt")
+set(_patterns "*.hpp" "*.h" "*.hh" "*.hxx" "*.cpp" "*.cc" "*.cxx" "*.c" "*.inl" "*.ipp" "*.slang" "*.cmake"
+              "CMakeLists.txt")
 
 set(_files "${KAGAMI_ROOT}/CMakeLists.txt")
 foreach(_dir IN LISTS _dirs)

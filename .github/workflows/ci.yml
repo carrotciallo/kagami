@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Hosted CI: build + CPU tests only. GPU suites run on the self-hosted runner (roadmap Phase 2).
+# Third-party actions are pinned to full commit SHAs; lint tools are pinned to the versions used
+# locally so formatting and tidy results cannot drift with the runner image.
 name: ci
 
 on:
@@ -15,7 +17,22 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  KAGAMI_CLANG_FORMAT_VERSION: "23.1.4"
+  KAGAMI_CLANG_TIDY_VERSION: "23.1.4"
+
 jobs:
+  format:
+    name: clang-format
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install clang-format
+        run: pipx install "clang-format==${KAGAMI_CLANG_FORMAT_VERSION}"
+      - name: Check formatting
+        run: git ls-files '*.hpp' '*.cpp' '*.h' '*.c' | xargs clang-format --dry-run --Werror
+
   linux:
     name: linux (${{ matrix.preset }})
     runs-on: ubuntu-24.04
@@ -27,15 +44,32 @@ jobs:
           - preset: gcc-dev
             cxx: g++-14
             packages: g++-14
+          - preset: release
+            cxx: g++-14
+            packages: g++-14
+          - preset: dev # Clang + clang-tidy
+            cxx: clang++-19
+            packages: clang-19
+            tidy: true
           - preset: asan
             cxx: clang++-19
             packages: clang-19
+          - preset: tsan
+            cxx: clang++-19
+            packages: clang-19
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install toolchain
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ninja-build ${{ matrix.packages }}
+      - name: Install clang-tidy
+        if: matrix.tidy
+        run: pipx install "clang-tidy==${KAGAMI_CLANG_TIDY_VERSION}"
+      - name: Allow ThreadSanitizer address layout
+        if: matrix.preset == 'tsan'
+        # Runner kernels use 32 bits of mmap randomization, which older TSan runtimes reject.
+        run: sudo sysctl vm.mmap_rnd_bits=28
       - name: Configure
         run: cmake --preset ${{ matrix.preset }} -DCMAKE_CXX_COMPILER=${{ matrix.cxx }}
       - name: Build
@@ -48,8 +82,8 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
         with:
           arch: x64
       - name: Configure
