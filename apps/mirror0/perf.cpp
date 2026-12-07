@@ -10,6 +10,7 @@ namespace kagami::mirror0 {
 namespace {
 
 constexpr std::uint32_t kWarmupFrames = 60;
+constexpr std::uint32_t kMinTriangles = 1'500'000;
 constexpr double kFrameBudgetMs = 8.0;
 constexpr double kMemoryBudgetBytes = 2.0 * 1024.0 * 1024.0 * 1024.0;
 constexpr double kMiB = 1024.0 * 1024.0;
@@ -23,7 +24,7 @@ constexpr double kMiB = 1024.0 * 1024.0;
 } // namespace
 
 Result<void> addPerfField(renderer::Renderer& renderer, runtime::AssetLibrary& assets,
-                          runtime::SceneState& scene) {
+                          runtime::SceneState& scene, const Vec3d& origin) {
     auto sphere = assets.addMesh(renderer, "perf_sphere", runtime::makeSphere(0.3F, 128, 256),
                                  renderer::MaterialDesc{.baseColorFactor = {0.7F, 0.7F, 0.7F, 1.0F},
                                                         .metallic = 0.0F,
@@ -35,7 +36,7 @@ Result<void> addPerfField(renderer::Renderer& renderer, runtime::AssetLibrary& a
     for (int row = 0; row < 4; ++row) {
         for (int column = 0; column < 6; ++column) {
             const runtime::Transform place{
-                .position = {-1.75 + (0.7 * column), 0.55 + (0.6 * row), 0.5}};
+                .position = origin + Vec3d{-1.75 + (0.7 * column), 0.55 + (0.6 * row), 0.5}};
             scene.entities.push_back(runtime::Entity{.id = scene.nextId++,
                                                      .name = "perf_sphere",
                                                      .transform = place,
@@ -84,7 +85,7 @@ Result<void> PerfRecorder::report(const renderer::GpuStats& last) const {
     }
     logInfo("A4 memory: {:.1f} MiB in categories, {:.1f} MiB device-local reported by the driver",
             total / kMiB, static_cast<double>(last.memory.deviceLocalUsage) / kMiB);
-    if (median > kFrameBudgetMs || total > kMemoryBudgetBytes ||
+    if (last.triangles < kMinTriangles || median > kFrameBudgetMs || total > kMemoryBudgetBytes ||
         static_cast<double>(last.memory.deviceLocalUsage) > kMemoryBudgetBytes) {
         return makeError(ErrorCode::Internal, "A4 budget exceeded");
     }

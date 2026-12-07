@@ -157,7 +157,7 @@ struct Viewer {
         return std::unexpected(scene.error());
     }
     if (options.perf) {
-        if (auto added = mirror0::addPerfField(**renderer, assets, *scene); !added) {
+        if (auto added = mirror0::addPerfField(**renderer, assets, *scene, origin); !added) {
             return std::unexpected(added.error());
         }
     }
@@ -256,6 +256,23 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
     return !transport.closed();
 }
 
+/// Renders one frame (windowed or offscreen); false when the window closed.
+[[nodiscard]] Result<bool> renderStep(Viewer& v, agent_mcp::Session& session,
+                                      mirror0::PerfRecorder& perf, const Options& options) {
+    if (v.window) {
+        return windowFrame(v);
+    }
+    if (auto rendered = session.renderView(renderer::Readback::None, {0, 0},
+                                           renderer::Accumulation::Temporal, false);
+        !rendered) {
+        return std::unexpected(rendered.error());
+    }
+    if (options.perf) {
+        perf.record(v.renderer->stats(), v.device->timestampPeriod());
+    }
+    return true;
+}
+
 [[nodiscard]] Result<void> run(const Options& options) {
     auto viewer = setUp(options);
     if (!viewer) {
@@ -279,31 +296,32 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
         session.setExtent(mirror0::kPerfExtent);
     }
     std::uint64_t last = platform::monotonicNanoseconds();
+    const bool idleOffscreenMcp = options.offscreen && options.mcp && options.frames == 0;
     for (std::uint64_t frame = 0; options.frames == 0 || frame < options.frames; ++frame) {
-        // Frame boundary: MCP edits land here, between two rendered frames.
+        if (idleOffscreenMcp) {
+            transport->wait();
+        }
+        // Frame boundary: MCP edits land here, between two rendered frames. Exclude MCP work
+        // (such as synchronous view_capture) from the simulation delta.
+        const std::uint64_t beforeMcp = platform::monotonicNanoseconds();
         const bool open = !transport || pumpMcp(*transport, session);
+        last += platform::monotonicNanoseconds() - beforeMcp;
         if (!open && options.frames == 0 && options.offscreen) {
             break;
+        }
+        if (idleOffscreenMcp) {
+            continue;
         }
         const std::uint64_t now = platform::monotonicNanoseconds();
         v.world.advance(now - last);
         last = now;
-        if (v.window) {
-            auto shown = windowFrame(v);
-            if (!shown) {
-                return std::unexpected(shown.error());
-            }
-            if (!*shown) {
-                break;
-            }
-            continue;
+        auto cont = renderStep(v, session, perf, options);
+        if (!cont) {
+            return std::unexpected(cont.error());
         }
-        auto rendered = session.renderView(renderer::Readback::None, {0, 0},
-                                           renderer::Accumulation::Temporal, false);
-        if (!rendered) {
-            return std::unexpected(rendered.error());
+        if (!*cont) {
+            break;
         }
-        perf.record(v.renderer->stats(), v.device->timestampPeriod());
     }
     if (auto idle = v.device->waitIdle(); !idle || !options.perf) {
         return idle;
