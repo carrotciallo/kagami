@@ -53,16 +53,17 @@ jobs:
             tidy: true
           - preset: asan
             cxx: clang++-19
-            packages: clang-19
+            packages: clang-19 libclang-rt-19-dev
           - preset: tsan
             cxx: clang++-19
-            packages: clang-19
+            packages: clang-19 libclang-rt-19-dev
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ninja-build ${{ matrix.packages }}
+          sudo apt-get install -y --no-install-recommends ninja-build pkg-config \
+            libwayland-dev wayland-protocols libxkbcommon-dev libdecor-0-dev ${{ matrix.packages }}
       - name: Install clang-tidy
         if: matrix.tidy
         run: pipx install "clang-tidy==${KAGAMI_CLANG_TIDY_VERSION}"

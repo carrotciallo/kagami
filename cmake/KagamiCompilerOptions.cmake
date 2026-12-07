@@ -47,12 +47,17 @@ function(kagami_configure_target target)
     # contract (Charter §4) must not depend on which target instantiates it.
     if(MSVC)
         target_compile_options(${target} PRIVATE
-            /W4 /WX /permissive- /utf-8 /Zc:__cplusplus /Zc:preprocessor /fp:precise)
+            /W4 /WX /permissive- /utf-8 /Zc:__cplusplus /Zc:preprocessor /fp:precise
+            # C4324 reports padding added by alignas(); cache-line alignment is intentional.
+            /wd4324)
     else()
         target_compile_options(${target} PRIVATE
             -Wall -Wextra -Wpedantic -Werror
             -Wshadow -Wconversion -Wsign-conversion -Wold-style-cast
-            -Wnon-virtual-dtor -Woverloaded-virtual -Wnull-dereference
+            -Wnon-virtual-dtor -Woverloaded-virtual
+            # GCC's -Wnull-dereference is optimizer-driven and fires inside libstdc++ headers at
+            # -O3 (GCC 14 <streambuf>); keep it on Clang, whose check is front-end based.
+            $<$<CXX_COMPILER_ID:Clang>:-Wnull-dereference>
             -fno-fast-math -ffp-contract=off)
     endif()
 
