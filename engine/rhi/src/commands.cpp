@@ -259,12 +259,13 @@ void CommandList::beginRendering(const RenderingDesc& desc) {
         .pDepthAttachment = desc.depth != nullptr ? &depth : nullptr,
     };
     vkCmdBeginRendering(s.commandBuffer, &info);
-    // Negative-height viewport: clip-space +Y points up (Charter §4, right-handed).
+    // Standard Vulkan viewport: NDC +Y points down. The projection matrix folds in the flip
+    // from the right-handed, +Y-up view space (Charter §4, makeInfiniteReverseZPerspective).
     const VkViewport viewport{
         .x = 0.0F,
-        .y = static_cast<float>(height),
+        .y = 0.0F,
         .width = static_cast<float>(width),
-        .height = -static_cast<float>(height),
+        .height = static_cast<float>(height),
         .minDepth = 0.0F,
         .maxDepth = 1.0F,
     };

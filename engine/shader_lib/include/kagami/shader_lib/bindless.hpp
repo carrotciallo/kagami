@@ -16,8 +16,13 @@ inline constexpr std::uint32_t kBindingSampledTextures = 0;
 inline constexpr std::uint32_t kBindingSamplers = 1;
 inline constexpr std::uint32_t kBindingStorageTextures = 2;
 inline constexpr std::uint32_t kBindingAccelerationStructures = 3;
+/// Storage images with integer formats (R32Uint, Rg32Uint, Rgba32Uint). They share the slot
+/// numbering of kBindingStorageTextures: a texture's storage slot indexes whichever array matches
+/// its format, so shaders declare the element type the format needs.
+inline constexpr std::uint32_t kBindingStorageTexturesUint = 4;
 
-/// Array capacities. Device selection refuses devices whose update-after-bind limits are lower.
+/// Array capacities (kMaxStorageTextures applies to both storage arrays). Device selection
+/// refuses devices whose update-after-bind limits are lower.
 inline constexpr std::uint32_t kMaxSampledTextures = 16384;
 inline constexpr std::uint32_t kMaxSamplers = 256;
 inline constexpr std::uint32_t kMaxStorageTextures = 4096;

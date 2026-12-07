@@ -105,6 +105,10 @@ struct LimitsChain {
 template <typename Chain, typename Fn>
 void forEachRequiredFeature(Chain& f, const Fn& fn) {
     fn("shaderInt64", f.core.features.shaderInt64);
+    // Only for the Geometry SPIR-V capability Slang declares when a fragment shader reads
+    // SV_PrimitiveID (the VisBuffer); no geometry stage exists (Charter §9.1).
+    fn("geometryShader", f.core.features.geometryShader);
+    fn("samplerAnisotropy", f.core.features.samplerAnisotropy);
     fn("shaderStorageImageReadWithoutFormat", f.core.features.shaderStorageImageReadWithoutFormat);
     fn("shaderStorageImageWriteWithoutFormat",
        f.core.features.shaderStorageImageWriteWithoutFormat);
@@ -157,8 +161,9 @@ profileChecks(const LimitsChain& limits, const FeatureChain& features,
     });
     const auto& l = limits.v12;
     const auto& core = props.limits;
-    const std::array<detail::CapabilityCheck, 7> limitChecks{{
+    const std::array<detail::CapabilityCheck, 8> limitChecks{{
         {"maxPushConstantsSize >= 128", core.maxPushConstantsSize >= gpu::kPushConstantSize},
+        {"maxSamplerAnisotropy >= 16", core.maxSamplerAnisotropy >= 16.0F},
         {"maxDescriptorSetUpdateAfterBindSampledImages",
          l.maxDescriptorSetUpdateAfterBindSampledImages >= gpu::kMaxSampledTextures &&
              l.maxPerStageDescriptorUpdateAfterBindSampledImages >= gpu::kMaxSampledTextures},
@@ -166,8 +171,8 @@ profileChecks(const LimitsChain& limits, const FeatureChain& features,
          l.maxDescriptorSetUpdateAfterBindSamplers >= gpu::kMaxSamplers &&
              l.maxPerStageDescriptorUpdateAfterBindSamplers >= gpu::kMaxSamplers},
         {"maxDescriptorSetUpdateAfterBindStorageImages",
-         l.maxDescriptorSetUpdateAfterBindStorageImages >= gpu::kMaxStorageTextures &&
-             l.maxPerStageDescriptorUpdateAfterBindStorageImages >= gpu::kMaxStorageTextures},
+         l.maxDescriptorSetUpdateAfterBindStorageImages >= 2 * gpu::kMaxStorageTextures &&
+             l.maxPerStageDescriptorUpdateAfterBindStorageImages >= 2 * gpu::kMaxStorageTextures},
         {"maxDescriptorSetUpdateAfterBindAccelerationStructures",
          limits.acceleration.maxDescriptorSetUpdateAfterBindAccelerationStructures >=
                  gpu::kMaxAccelerationStructures &&
@@ -175,7 +180,7 @@ profileChecks(const LimitsChain& limits, const FeatureChain& features,
                  gpu::kMaxAccelerationStructures},
         {"maxUpdateAfterBindDescriptorsInAllPools",
          l.maxUpdateAfterBindDescriptorsInAllPools >= gpu::kMaxSampledTextures + gpu::kMaxSamplers +
-                                                          gpu::kMaxStorageTextures +
+                                                          (2 * gpu::kMaxStorageTextures) +
                                                           gpu::kMaxAccelerationStructures},
         {"timestampComputeAndGraphics", core.timestampComputeAndGraphics != VK_FALSE},
     }};

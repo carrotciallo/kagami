@@ -229,7 +229,7 @@ struct SamplerDesc {
     AddressMode addressU = AddressMode::Repeat;
     AddressMode addressV = AddressMode::Repeat;
     AddressMode addressW = AddressMode::Repeat;
-    /// 1 disables anisotropic filtering.
+    /// 1 disables anisotropic filtering; at most 16.
     float maxAnisotropy = 1.0F;
 };
 
@@ -359,8 +359,8 @@ struct DepthAttachment {
 };
 
 /// Attachments must already be in ColorAttachment / DepthAttachment (DepthReadOnly for a
-/// read-only depth attachment) layout. The viewport covers
-/// the render area with a negative height, so clip-space +Y points up (right-handed, Charter §4).
+/// read-only depth attachment) layout. The viewport is the standard Vulkan one over the render
+/// area (NDC +Y down); projection matrices fold in the flip from +Y-up view space (Charter §4).
 struct RenderingDesc {
     std::span<const ColorAttachment> colors;
     const DepthAttachment* depth = nullptr;

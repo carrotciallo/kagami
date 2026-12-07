@@ -40,7 +40,7 @@ Result<void> Device::Impl::createBindlessSet() {
         VkDescriptorBindingFlags{VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT} |
         VkDescriptorBindingFlags{VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT} |
         VkDescriptorBindingFlags{VK_DESCRIPTOR_BINDING_UPDATE_UNUSED_WHILE_PENDING_BIT};
-    const std::array<VkDescriptorSetLayoutBinding, 4> bindings{{
+    const std::array<VkDescriptorSetLayoutBinding, 5> bindings{{
         {gpu::kBindingSampledTextures, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, gpu::kMaxSampledTextures,
          VK_SHADER_STAGE_ALL, nullptr},
         {gpu::kBindingSamplers, VK_DESCRIPTOR_TYPE_SAMPLER, gpu::kMaxSamplers, VK_SHADER_STAGE_ALL,
@@ -49,9 +49,11 @@ Result<void> Device::Impl::createBindlessSet() {
          VK_SHADER_STAGE_ALL, nullptr},
         {gpu::kBindingAccelerationStructures, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR,
          gpu::kMaxAccelerationStructures, VK_SHADER_STAGE_ALL, nullptr},
+        {gpu::kBindingStorageTexturesUint, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+         gpu::kMaxStorageTextures, VK_SHADER_STAGE_ALL, nullptr},
     }};
-    const std::array<VkDescriptorBindingFlags, 4> flags{kBindingFlags, kBindingFlags, kBindingFlags,
-                                                        kBindingFlags};
+    const std::array<VkDescriptorBindingFlags, 5> flags{kBindingFlags, kBindingFlags, kBindingFlags,
+                                                        kBindingFlags, kBindingFlags};
     const VkDescriptorSetLayoutBindingFlagsCreateInfo flagsInfo{
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO,
         .bindingCount = static_cast<std::uint32_t>(flags.size()),
@@ -73,7 +75,7 @@ Result<void> Device::Impl::createBindlessSet() {
     const std::array<VkDescriptorPoolSize, 4> sizes{{
         {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, gpu::kMaxSampledTextures},
         {VK_DESCRIPTOR_TYPE_SAMPLER, gpu::kMaxSamplers},
-        {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, gpu::kMaxStorageTextures},
+        {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 2 * gpu::kMaxStorageTextures},
         {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, gpu::kMaxAccelerationStructures},
     }};
     const VkDescriptorPoolCreateInfo poolInfo{

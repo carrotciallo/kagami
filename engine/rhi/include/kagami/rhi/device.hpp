@@ -282,7 +282,8 @@ public:
     /// A texture placed in a memory block; not charged to its own category.
     Result<TextureHandle> createTexture(const TextureDesc& desc, const MemoryPlacement& placement);
     void destroyTexture(TextureHandle handle);
-    /// Bindless slots; 0 when the texture lacks Sampled / Storage usage.
+    /// Bindless slots; 0 when the texture lacks Sampled / Storage usage. The storage slot indexes
+    /// gStorageTexturesUint for integer formats and gStorageTextures otherwise.
     [[nodiscard]] std::uint32_t sampledIndex(TextureHandle handle) const;
     [[nodiscard]] std::uint32_t storageIndex(TextureHandle handle) const;
 

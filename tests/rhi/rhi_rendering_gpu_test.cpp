@@ -92,7 +92,7 @@ TEST_CASE("mesh-shader triangle renders the expected pixels") {
     constexpr Rgba kRed{255, 0, 0, 255};
     constexpr Rgba kBlack{0, 0, 0, 255};
     CHECK(pixel(32, 32) == kRed);
-    // Near the bottom-left corner of the base: inside only if clip-space +Y points up.
+    // Near the bottom-left corner of the base: inside only if NDC +Y points down.
     CHECK(pixel(18, 46) == kRed);
     CHECK(pixel(18, 17) == kBlack);
     CHECK(pixel(32, 4) == kBlack);

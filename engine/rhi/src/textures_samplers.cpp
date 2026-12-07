@@ -65,15 +65,21 @@ void Device::Impl::writeTextureDescriptors(const TextureRecord& record) {
         ++count;
     }
     if (record.storageSlot != 0) {
+        // Integer formats need an integer element type in the shader, so they live in their own
+        // array (same slot numbering).
+        const bool integer = record.format == Format::R32Uint ||
+                             record.format == Format::Rg32Uint ||
+                             record.format == Format::Rgba32Uint;
         images[count] =
             VkDescriptorImageInfo{.imageView = record.view, .imageLayout = VK_IMAGE_LAYOUT_GENERAL};
-        writes[count] = VkWriteDescriptorSet{.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-                                             .dstSet = bindlessSet,
-                                             .dstBinding = gpu::kBindingStorageTextures,
-                                             .dstArrayElement = record.storageSlot,
-                                             .descriptorCount = 1,
-                                             .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
-                                             .pImageInfo = &images[count]};
+        writes[count] = VkWriteDescriptorSet{
+            .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+            .dstSet = bindlessSet,
+            .dstBinding = integer ? gpu::kBindingStorageTexturesUint : gpu::kBindingStorageTextures,
+            .dstArrayElement = record.storageSlot,
+            .descriptorCount = 1,
+            .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+            .pImageInfo = &images[count]};
         ++count;
     }
     if (count > 0) {
@@ -260,9 +266,10 @@ Result<SamplerHandle> Device::createSampler(const SamplerDesc& desc) {
     if (auto lost = d.lostError()) {
         return std::unexpected(*lost);
     }
-    if (desc.maxAnisotropy > 1.0F) {
-        return makeError(ErrorCode::Unsupported,
-                         "anisotropic filtering is not enabled on the device yet");
+    // 16 is the minimum maxSamplerAnisotropy of every Charter §1 desktop adapter.
+    constexpr float kMaxAnisotropy = 16.0F;
+    if (desc.maxAnisotropy < 1.0F || desc.maxAnisotropy > kMaxAnisotropy) {
+        return makeError(ErrorCode::InvalidArgument, "maxAnisotropy must be in [1, 16]");
     }
     const VkSamplerCreateInfo samplerInfo{
         .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
@@ -272,8 +279,8 @@ Result<SamplerHandle> Device::createSampler(const SamplerDesc& desc) {
         .addressModeU = vk::toVk(desc.addressU),
         .addressModeV = vk::toVk(desc.addressV),
         .addressModeW = vk::toVk(desc.addressW),
-        .anisotropyEnable = VK_FALSE,
-        .maxAnisotropy = 1.0F,
+        .anisotropyEnable = desc.maxAnisotropy > 1.0F ? VK_TRUE : VK_FALSE,
+        .maxAnisotropy = desc.maxAnisotropy,
         .maxLod = VK_LOD_CLAMP_NONE,
     };
     SamplerRecord record;

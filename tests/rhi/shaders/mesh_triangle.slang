@@ -13,10 +13,11 @@ struct VertexOut
 void meshMain(out indices uint3 triangles[1], out vertices VertexOut vertices[3])
 {
     SetMeshOutputCounts(3, 1);
-    // Clip space: +Y is up after the RHI's negative-height viewport flip.
-    vertices[0].position = float4(-0.5, -0.5, 0.5, 1.0);
-    vertices[1].position = float4(0.5, -0.5, 0.5, 1.0);
-    vertices[2].position = float4(0.0, 0.5, 0.5, 1.0);
+    // Vulkan clip space: NDC +Y points down (the RHI uses the standard viewport), so the apex
+    // at y = -0.5 is at the top of the image.
+    vertices[0].position = float4(-0.5, 0.5, 0.5, 1.0);
+    vertices[1].position = float4(0.5, 0.5, 0.5, 1.0);
+    vertices[2].position = float4(0.0, -0.5, 0.5, 1.0);
     vertices[0].color = float3(1.0, 0.0, 0.0);
     vertices[1].color = float3(1.0, 0.0, 0.0);
     vertices[2].color = float3(1.0, 0.0, 0.0);
