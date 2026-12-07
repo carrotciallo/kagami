@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <type_traits>
 
 namespace kagami::rg {
 
@@ -47,11 +48,17 @@ bool sameDesc(const rhi::BufferDesc& lhs, const rhi::BufferDesc& rhs) {
 
 void RenderGraph::Impl::releaseSlot(SlotCache& slot) const {
     for (const PhysicalEntry& entry : slot.entries) {
-        if (entry.kind == ResourceKind::Texture) {
-            device->destroyTexture(entry.texture);
-        } else {
-            device->destroyBuffer(entry.buffer);
-        }
+        std::visit(
+            [&](const auto& item) {
+                using T = std::decay_t<decltype(item)>;
+                if constexpr (std::is_same_v<T, PhysicalTexture>) {
+                    device->destroyTexture(item.handle);
+                } else {
+                    static_assert(std::is_same_v<T, PhysicalBuffer>);
+                    device->destroyBuffer(item.handle);
+                }
+            },
+            entry.payload);
     }
     slot.entries.clear();
     if (slot.block.isValid()) {
@@ -72,9 +79,19 @@ bool RenderGraph::Impl::cacheMatches(const SlotCache& slot) const {
         const Resource& r = resources[placement.resource];
         const PhysicalEntry& entry = slot.entries[i];
         const bool same =
-            entry.kind == r.kind && entry.offset == placement.offset &&
-            (r.kind == ResourceKind::Texture ? sameDesc(entry.textureDesc, r.textureDesc)
-                                             : sameDesc(entry.bufferDesc, r.bufferDesc));
+            entry.offset == placement.offset &&
+            std::visit(
+                [&](const auto& item) {
+                    using T = std::decay_t<decltype(item)>;
+                    if constexpr (std::is_same_v<T, PhysicalTexture>) {
+                        return r.kind == ResourceKind::Texture &&
+                               sameDesc(item.desc, r.textureDesc);
+                    } else {
+                        static_assert(std::is_same_v<T, PhysicalBuffer>);
+                        return r.kind == ResourceKind::Buffer && sameDesc(item.desc, r.bufferDesc);
+                    }
+                },
+                entry.payload);
         if (!same) {
             return false;
         }
@@ -93,8 +110,17 @@ Result<void> RenderGraph::Impl::preparePhysical(SlotCache& slot) {
     }
     for (std::size_t i = 0; i < plan.transients.size(); ++i) {
         Resource& r = resources[plan.transients[i].resource];
-        r.texture = slot.entries[i].texture;
-        r.buffer = slot.entries[i].buffer;
+        std::visit(
+            [&](const auto& item) {
+                using T = std::decay_t<decltype(item)>;
+                if constexpr (std::is_same_v<T, PhysicalTexture>) {
+                    r.texture = item.handle;
+                } else {
+                    static_assert(std::is_same_v<T, PhysicalBuffer>);
+                    r.buffer = item.handle;
+                }
+            },
+            slot.entries[i].payload);
     }
     return {};
 }
@@ -117,26 +143,28 @@ Result<void> RenderGraph::Impl::createPhysical(SlotCache& slot) {
     for (const TransientPlacement& placement : plan.transients) {
         const Resource& r = resources[placement.resource];
         const rhi::MemoryPlacement where{.block = slot.block, .offset = placement.offset};
-        PhysicalEntry entry{.kind = r.kind,
-                            .textureDesc = r.textureDesc,
-                            .bufferDesc = r.bufferDesc,
-                            .offset = placement.offset};
-        entry.textureDesc.debugName = {};
-        entry.bufferDesc.debugName = {};
         if (r.kind == ResourceKind::Texture) {
             auto texture = device->createTexture(r.textureDesc, where);
             if (!texture) {
                 return std::unexpected(texture.error());
             }
-            entry.texture = *texture;
+            rhi::TextureDesc desc = r.textureDesc;
+            desc.debugName = {};
+            slot.entries.push_back(
+                PhysicalEntry{.offset = placement.offset,
+                              .payload = PhysicalTexture{.desc = desc, .handle = *texture}});
         } else {
+            KAGAMI_ASSERT(r.kind == ResourceKind::Buffer, "transients are textures or buffers");
             auto buffer = device->createBuffer(r.bufferDesc, where);
             if (!buffer) {
                 return std::unexpected(buffer.error());
             }
-            entry.buffer = *buffer;
+            rhi::BufferDesc desc = r.bufferDesc;
+            desc.debugName = {};
+            slot.entries.push_back(
+                PhysicalEntry{.offset = placement.offset,
+                              .payload = PhysicalBuffer{.desc = desc, .handle = *buffer}});
         }
-        slot.entries.push_back(entry);
     }
     return {};
 }

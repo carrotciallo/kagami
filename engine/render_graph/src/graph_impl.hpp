@@ -8,6 +8,7 @@
 #include <optional>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace kagami::rg {
@@ -23,7 +24,6 @@ struct Resource {
     ResourceKind kind = ResourceKind::Texture;
     bool imported = false;
     bool exported = false;
-    std::string_view name;
     rhi::TextureDesc textureDesc;
     rhi::BufferDesc bufferDesc;
     // Physical objects: set at import, or by execute() for transients.
@@ -116,13 +116,19 @@ struct TimingRecord {
     std::uint32_t end = 0;
 };
 
+struct PhysicalTexture {
+    rhi::TextureDesc desc; ///< debugName cleared: names do not outlive a frame.
+    rhi::TextureHandle handle;
+};
+
+struct PhysicalBuffer {
+    rhi::BufferDesc desc; ///< debugName cleared: names do not outlive a frame.
+    rhi::BufferHandle handle;
+};
+
 struct PhysicalEntry {
-    ResourceKind kind = ResourceKind::Texture;
-    rhi::TextureDesc textureDesc; ///< debugName cleared: names do not outlive a frame.
-    rhi::BufferDesc bufferDesc;
     std::uint64_t offset = 0;
-    rhi::TextureHandle texture;
-    rhi::BufferHandle buffer;
+    std::variant<PhysicalTexture, PhysicalBuffer> payload;
 };
 
 struct SlotCache {
@@ -178,7 +184,7 @@ struct RenderGraph::Impl {
     void exportResource(std::uint32_t resource, ResourceKind kind, std::uint32_t version,
                         const ResourceState& state);
 
-    // compile() steps (compile.cpp).
+    // compile() steps (compile.cpp, synchronize.cpp).
     void cull();
     void computeLifetimes();
     [[nodiscard]] std::uint64_t firstFit(const Lifetime& lifetime);

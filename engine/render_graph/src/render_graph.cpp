@@ -5,8 +5,6 @@
 
 #include <kagami/core/assert.hpp>
 
-#include <utility>
-
 namespace kagami::rg {
 
 using rhi::PipelineStage;
@@ -163,9 +161,21 @@ bool isWrite(Access access) noexcept {
     case Access::AccelerationStructureScratch:
     case Access::AccelerationStructureWrite:
         return true;
-    default:
+    case Access::None:
+    case Access::SampledRead:
+    case Access::StorageRead:
+    case Access::DepthAttachmentRead:
+    case Access::TransferSrc:
+    case Access::IndirectRead:
+    case Access::AccelerationStructureBuildInput:
+    case Access::AccelerationStructureBuildRead:
+    case Access::AccelerationStructureRead:
+    case Access::Present:
+    case Access::HostRead:
         return false;
     }
+    KAGAMI_ASSERT(false, "unknown Access");
+    return false;
 }
 
 // --- RenderGraph declaration ---------------------------------------------------------------------
@@ -196,7 +206,7 @@ std::uint32_t RenderGraph::Impl::addResource(Resource resource) {
 }
 
 TextureId RenderGraph::createTexture(const rhi::TextureDesc& desc) {
-    Resource resource{.kind = ResourceKind::Texture, .name = desc.debugName, .textureDesc = desc};
+    Resource resource{.kind = ResourceKind::Texture, .textureDesc = desc};
     resource.textureDesc.category = rhi::MemoryCategory::TransientTargets;
     return TextureId{.index = impl_->addResource(resource)};
 }
@@ -204,7 +214,7 @@ TextureId RenderGraph::createTexture(const rhi::TextureDesc& desc) {
 BufferId RenderGraph::createBuffer(const rhi::BufferDesc& desc) {
     KAGAMI_ASSERT(desc.location == rhi::MemoryLocation::Device,
                   "transient buffers are device-local; import host-visible buffers");
-    Resource resource{.kind = ResourceKind::Buffer, .name = desc.debugName, .bufferDesc = desc};
+    Resource resource{.kind = ResourceKind::Buffer, .bufferDesc = desc};
     resource.bufferDesc.category = rhi::MemoryCategory::TransientTargets;
     return BufferId{.index = impl_->addResource(resource)};
 }
@@ -213,18 +223,16 @@ TextureId RenderGraph::importTexture(rhi::TextureHandle texture, const ImportDes
     KAGAMI_ASSERT(texture.isValid(), "importing an invalid texture");
     return TextureId{.index = impl_->addResource(Resource{.kind = ResourceKind::Texture,
                                                           .imported = true,
-                                                          .name = desc.name,
                                                           .texture = texture,
                                                           .initial = desc.state,
                                                           .wait = desc.wait})};
 }
 
 TextureId RenderGraph::importSwapchainImage(rhi::SwapchainHandle swapchain,
-                                            rhi::TextureHandle image, std::string_view name) {
+                                            rhi::TextureHandle image, std::string_view /*name*/) {
     KAGAMI_ASSERT(swapchain.isValid() && image.isValid(), "importing an invalid swapchain image");
     return TextureId{.index = impl_->addResource(Resource{.kind = ResourceKind::Texture,
                                                           .imported = true,
-                                                          .name = name,
                                                           .texture = image,
                                                           .swapchain = swapchain})};
 }
@@ -233,7 +241,6 @@ BufferId RenderGraph::importBuffer(rhi::BufferHandle buffer, const ImportDesc& d
     KAGAMI_ASSERT(buffer.isValid(), "importing an invalid buffer");
     return BufferId{.index = impl_->addResource(Resource{.kind = ResourceKind::Buffer,
                                                          .imported = true,
-                                                         .name = desc.name,
                                                          .buffer = buffer,
                                                          .initial = desc.state,
                                                          .wait = desc.wait})};
@@ -246,7 +253,6 @@ RenderGraph::importAccelerationStructure(rhi::AccelerationStructureHandle struct
     return AccelerationStructureId{
         .index = impl_->addResource(Resource{.kind = ResourceKind::AccelerationStructure,
                                              .imported = true,
-                                             .name = desc.name,
                                              .structure = structure,
                                              .initial = desc.state,
                                              .wait = desc.wait})};
