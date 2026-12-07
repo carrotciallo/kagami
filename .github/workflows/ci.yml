@@ -42,19 +42,24 @@ jobs:
       matrix:
         include:
           - preset: gcc-dev
+            cc: gcc-14
             cxx: g++-14
             packages: g++-14
           - preset: release
+            cc: gcc-14
             cxx: g++-14
             packages: g++-14
           - preset: dev # Clang + clang-tidy
+            cc: clang-19
             cxx: clang++-19
             packages: clang-19
             tidy: true
           - preset: asan
+            cc: clang-19
             cxx: clang++-19
             packages: clang-19 libclang-rt-19-dev
           - preset: tsan
+            cc: clang-19
             cxx: clang++-19
             packages: clang-19 libclang-rt-19-dev
     steps:
@@ -72,7 +77,7 @@ jobs:
         # Runner kernels use 32 bits of mmap randomization, which older TSan runtimes reject.
         run: sudo sysctl vm.mmap_rnd_bits=28
       - name: Configure
-        run: cmake --preset ${{ matrix.preset }} -DCMAKE_CXX_COMPILER=${{ matrix.cxx }}
+        run: cmake --preset ${{ matrix.preset }} -DCMAKE_C_COMPILER=${{ matrix.cc }} -DCMAKE_CXX_COMPILER=${{ matrix.cxx }}
       - name: Build
         run: cmake --build --preset ${{ matrix.preset }}
       - name: Test
