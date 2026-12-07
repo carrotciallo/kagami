@@ -33,12 +33,19 @@ uint3 primitiveIndices(MeshRecord mesh, uint primitive)
 }
 
 // Barycentrics (w0, w1, w2) where the line origin + t * direction meets the triangle's plane.
-float3 rayBarycentrics(float3 origin, float3 direction, float3 p0, float3 p1, float3 p2)
+// Returns `fallback` when the ray is parallel to the plane.
+float3 rayBarycentrics(float3 origin, float3 direction, float3 p0, float3 p1, float3 p2,
+                       float3 fallback = float3(1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0))
 {
     float3 e1 = p1 - p0;
     float3 e2 = p2 - p0;
     float3 pv = cross(direction, e2);
-    float inverseDet = 1.0 / dot(e1, pv);
+    float det = dot(e1, pv);
+    if (abs(det) <= 1e-12)
+    {
+        return fallback;
+    }
+    float inverseDet = 1.0 / det;
     float3 tv = origin - p0;
     float u = dot(tv, pv) * inverseDet;
     float v = dot(direction, cross(tv, e1)) * inverseDet;
@@ -120,8 +127,8 @@ Surface visBufferSurface(FrameConstants* frame, uint2 vis, uint2 pixel)
     float2 center = float2(pixel) + 0.5;
     float3 direction = cameraRay(frame, center);
     float3 w = rayBarycentrics(float3(0.0), direction, p0, p1, p2);
-    float3 wx = rayBarycentrics(float3(0.0), cameraRay(frame, center + float2(1.0, 0.0)), p0, p1, p2);
-    float3 wy = rayBarycentrics(float3(0.0), cameraRay(frame, center + float2(0.0, 1.0)), p0, p1, p2);
+    float3 wx = rayBarycentrics(float3(0.0), cameraRay(frame, center + float2(1.0, 0.0)), p0, p1, p2, w);
+    float3 wy = rayBarycentrics(float3(0.0), cameraRay(frame, center + float2(0.0, 1.0)), p0, p1, p2, w);
     Surface s = interpolateSurface(frame, vis.x, indices, w, direction);
     float2 uv0 = mesh.vertices[indices.x].uv;
     float2 uv1 = mesh.vertices[indices.y].uv;

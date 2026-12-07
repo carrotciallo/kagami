@@ -79,10 +79,20 @@ float3 directLighting(FrameConstants* frame, float3 p, float3 geometric, float3 
         {
             float3 toLight = light.position - p;
             float d2 = dot(toLight, toLight);
+            if (d2 <= 1e-12)
+            {
+                continue;
+            }
             distance = sqrt(d2);
             l = toLight / distance;
             float cosAxis = dot(-l, light.direction);
-            float falloff = light.cosOuter <= -1.0 ? 1.0 : smoothstep(light.cosOuter, light.cosInner, cosAxis);
+            float falloff = 1.0;
+            if (light.cosOuter > -1.0)
+            {
+                falloff = light.cosInner > light.cosOuter
+                              ? smoothstep(light.cosOuter, light.cosInner, cosAxis)
+                              : (cosAxis >= light.cosOuter ? 1.0 : 0.0);
+            }
             irradiance = light.color * (light.intensity * falloff / d2);
         }
         else
@@ -92,6 +102,10 @@ float3 directLighting(FrameConstants* frame, float3 p, float3 geometric, float3 
             float3 q = light.position + light.tangent * u.x + light.bitangent * u.y;
             float3 toLight = q - p;
             float d2 = dot(toLight, toLight);
+            if (d2 <= 1e-12)
+            {
+                continue;
+            }
             distance = sqrt(d2);
             l = toLight / distance;
             float cosLight = dot(-l, light.direction);

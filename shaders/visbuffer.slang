@@ -39,10 +39,14 @@ bool meshletVisible(FrameConstants* frame, InstanceRecord instance, Meshlet mesh
     if (meshlet.coneCutoff < 1.0)
     {
         float3 apex = transformPoint(m, meshlet.coneApex);
-        float3 axis = normalize(mul(instance.normalToWorld, meshlet.coneAxis));
-        if (dot(normalize(apex), axis) >= meshlet.coneCutoff)
+        float apexLen2 = dot(apex, apex);
+        if (apexLen2 > 0.0)
         {
-            return false;
+            float3 axis = normalize(mul(instance.normalToWorld, meshlet.coneAxis));
+            if (dot(apex / sqrt(apexLen2), axis) >= meshlet.coneCutoff)
+            {
+                return false;
+            }
         }
     }
     return true;
@@ -131,11 +135,20 @@ struct FragmentOut
 FragmentOut fragmentMain(VertexOut vertex, uint triangle : SV_PrimitiveID)
 {
     FrameConstants* frame = gParams.frame;
-    float2 prevNdc = vertex.prevClip.xy / vertex.prevClip.w;
-    float2 prevPixel = (prevNdc * 0.5 + 0.5) * float2(frame.extent);
     FragmentOut result;
     result.visibility = uint2(vertex.id.x, vertex.id.y | triangle);
-    result.motion = prevPixel - vertex.position.xy;
+    if (vertex.prevClip.w > 0.0)
+    {
+        float2 prevNdc = vertex.prevClip.xy / vertex.prevClip.w;
+        float2 prevPixel = (prevNdc * 0.5 + 0.5) * float2(frame.extent);
+        result.motion = prevPixel - vertex.position.xy;
+    }
+    else
+    {
+        // Point was behind the previous camera: push previous pixel out of bounds so temporal
+        // accumulation rejects history without dividing by a non-positive w.
+        result.motion = -vertex.position.xy - float2(1.0);
+    }
     // No reactive-mask producers yet (docs/prototype.md §6): the mask is written, never read.
     result.reactive = 0.0;
     return result;
