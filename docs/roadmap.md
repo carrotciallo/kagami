@@ -19,7 +19,7 @@ This roadmap orders the work defined in [ARCHITECTURE_CHARTER.md](../ARCHITECTUR
 | Phase | Name | Primary risk retired |
 | :--- | :--- | :--- |
 | 0 | Repository & Toolchain Foundation | Build hygiene, layering enforcement, Slang pinning, scalar-layout ABI |
-| 1 | Core & Platform | Job system correctness, Wayland/X11/Win32 platform layer |
+| 1 | Core & Platform | Job system correctness, Wayland/Win32 platform layer |
 | 2 | RHI Bring-Up | Vulkan 1.4 + RT + mesh shading, queue fallbacks, 2 frames in flight, headless validation |
 | 3 | Render Graph | Automatic barrier derivation passing both validation passes; async compute |
 | 4 | **Prototype "Mirror-0"** (gate) | VisBuffer + inline-RayQuery lighting viability; HDR10 output; MCP transactional loop end to end |
@@ -65,7 +65,7 @@ Phases 0–4 are sequential. 5a precedes 5b and 6. Later phases may overlap only
 **Goal**: The L0 services everything else stands on.
 
 - `core`: arenas/pools, generational `Handle<T>`, `kagami::Error` + `std::expected` conventions, `KAGAMI_ASSERT`, math (vectors, quaternions, double-precision world positions, camera-relative conversion), color matrices (Rec.709→Rec.2020, Bradford-adapted Rec.2020→AP0), photometric conversions (Charter §4), deterministic PRNG, fixed-step clock, logging, work-stealing job system.
-- `platform`: Wayland (xdg-shell, fractional scale, `libxkbcommon` keymaps, `relative-pointer-unstable-v1` + `pointer-constraints-unstable-v1` for mouse-look, `libdecor` loaded at runtime for compositors without server-side decorations), X11 fallback, Win32; timestamped keyboard/mouse/gamepad events; file I/O abstraction.
+- `platform`: Wayland (xdg-shell, fractional scale, `libxkbcommon` keymaps, `relative-pointer-unstable-v1` + `pointer-constraints-unstable-v1` for mouse-look, `libdecor` loaded at runtime for compositors without server-side decorations), Win32 (X11 is not supported, Charter §1); timestamped keyboard/mouse events; file I/O abstraction. Gamepad backends move to Phase 6, where action mapping first consumes them (tracked debt).
 
 **Exit criteria**
 - Unit tests pass under ASan+UBSan; job-system stress tests pass under TSan with zero reports.
@@ -74,6 +74,8 @@ Phases 0–4 are sequential. 5a precedes 5b and 6. Later phases may overlap only
 - Determinism test: PRNG, fixed-step clock and color/photometric conversions produce identical results across 3 runs.
 
 **Dependencies to approve**: wayland-protocols, libxkbcommon, libdecor (runtime-loaded system library).
+
+**Outcome (2026-12-07)**: `core` and `platform` landed; X11 dropped (Charter §1). Wayland verified on Hyprland 0.57.2 (scale 1, `wp_fractional_scale_v1` available, server-side decorations via `xdg-decoration`); Hyprland does not advertise `zwp_input_timestamps_v1`, so event times fall back to receive-time `CLOCK_MONOTONIC` and the nanosecond path is unverified at runtime. The libdecor fallback is exercised by forcing it (`KAGAMI_WAYLAND_FORCE_LIBDECOR=1`) in unsanitized presets only: its desktop plugin pulls in uninstrumented GTK/GLib/fontconfig, which produce LSan/TSan reports in third-party frames that the suppression policy does not allow masking. Other compositors and the Win32 runtime remain unverified; gamepad backends are tracked debt for Phase 6.
 
 ---
 
@@ -168,6 +170,7 @@ Defined in [prototype.md](./prototype.md): a closed room rendered through the me
 - Semantic layout primitives validated by Tier 1 physics queries.
 - Perception: false-color luminance AOV, nit percentiles, VisBuffer pick (absolute `double` positions), geometric queries, `accumulate_frames` captures.
 - Luau host: stateless per-tick handlers, state only in ECS components, PRNG wired to `core`, no wall clock/filesystem/network, instruction budget, errors contained in the host adapter.
+- Action-mapped input (Charter §18) and gamepad backends in `platform` (Linux evdev, Windows GameInput/XInput), recorded into the replay input stream.
 
 **Exit criteria**
 - An LLM-driven session (recorded transcript) builds a multi-object scene from a text brief, detects an over-exposed light from p99 telemetry, fixes it, and rolls back a rejected edit — with zero manual intervention.

@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+// OS windows (Charter §1: Win32 on Windows, Wayland on Linux; X11 is not supported).
+//
+// A Window never draws; the RHI creates a swapchain from nativeHandle(). Events are pulled with
+// pollEvents(), which never blocks.
+
+#include <kagami/core/error.hpp>
+#include <kagami/platform/input.hpp>
+
+#include <cstdint>
+#include <memory>
+#include <string_view>
+#include <vector>
+
+namespace kagami::platform {
+
+enum class WindowBackend : std::uint8_t { Auto, Wayland, Win32 };
+
+[[nodiscard]] std::string_view toString(WindowBackend backend) noexcept;
+
+struct WindowDesc {
+    std::string_view title = "Kagami";
+    /// Application id (Wayland app_id; Win32 window class suffix).
+    std::string_view appId = "dev.kagami.engine";
+    /// Requested size in logical units; the compositor may choose another.
+    std::uint32_t width = 1280;
+    std::uint32_t height = 720;
+    /// Auto selects the only backend of the host OS.
+    WindowBackend backend = WindowBackend::Auto;
+};
+
+/// Opaque handles for swapchain creation. Which fields are set depends on `backend`:
+/// Wayland: display = wl_display*, surface = wl_surface*.
+/// Win32:   display = HINSTANCE, surface = HWND.
+struct NativeWindowHandle {
+    WindowBackend backend = WindowBackend::Auto;
+    void* display = nullptr;
+    void* surface = nullptr;
+};
+
+struct Extent {
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+
+    friend constexpr bool operator==(const Extent&, const Extent&) = default;
+};
+
+class Window {
+public:
+    [[nodiscard]] static Result<std::unique_ptr<Window>> create(const WindowDesc& desc);
+
+    Window() = default;
+    Window(const Window&) = delete;
+    Window& operator=(const Window&) = delete;
+    Window(Window&&) = delete;
+    Window& operator=(Window&&) = delete;
+    virtual ~Window() = default;
+
+    /// Dispatches pending OS events and appends them to `out` in arrival order.
+    /// Fails only when the connection to the display server is lost.
+    virtual Result<void> pollEvents(std::vector<WindowEvent>& out) = 0;
+
+    /// Current framebuffer size in pixels (logical size times content scale).
+    [[nodiscard]] virtual Extent framebufferExtent() const = 0;
+    [[nodiscard]] virtual double contentScale() const = 0;
+    [[nodiscard]] virtual NativeWindowHandle nativeHandle() const = 0;
+    [[nodiscard]] virtual WindowBackend backend() const = 0;
+
+    /// Requests relative-mouse mode: the cursor is hidden and confined, and motion arrives as
+    /// MouseDeltaEvent. The compositor may grant or revoke the lock later (PointerLockEvent).
+    virtual Result<void> setPointerLocked(bool locked) = 0;
+    [[nodiscard]] virtual bool pointerLocked() const = 0;
+};
+
+} // namespace kagami::platform

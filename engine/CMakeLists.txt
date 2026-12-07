@@ -7,6 +7,10 @@
 # Layer 0
 kagami_add_module(NAME core LAYER 0)
 kagami_add_module(NAME platform LAYER 0 DEPS core)
+if(UNIX)
+    include(KagamiLinuxPlatform)
+    kagami_link_linux_platform(kagami_platform)
+endif()
 kagami_add_module(NAME shader_lib LAYER 0)
 
 # Layer 1

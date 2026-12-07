@@ -1,0 +1,71 @@
+# SPDX-License-Identifier: Apache-2.0
+# Linux system libraries for engine/platform (AGENTS.md §3.4: dynamically linked OS libraries).
+#
+# - wayland-client, xkbcommon: linked. X11 is not supported (Charter §1).
+# - libdecor: headers only; the library is loaded at runtime with dlopen() and used only on
+#   compositors without server-side decorations.
+# - Wayland protocol glue is generated with wayland-scanner from the installed wayland-protocols
+#   into a separate C library, so the strict C++ warning set never applies to generated code.
+
+enable_language(C)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(KAGAMI_WAYLAND_CLIENT REQUIRED IMPORTED_TARGET GLOBAL wayland-client>=1.22)
+pkg_check_modules(KAGAMI_XKBCOMMON REQUIRED IMPORTED_TARGET GLOBAL xkbcommon>=1.5)
+pkg_check_modules(KAGAMI_LIBDECOR REQUIRED libdecor-0>=0.2)
+pkg_check_modules(KAGAMI_WAYLAND_PROTOCOLS REQUIRED wayland-protocols>=1.32)
+pkg_get_variable(_kagami_wp_dir wayland-protocols pkgdatadir)
+pkg_get_variable(_kagami_wayland_scanner wayland-scanner wayland_scanner)
+if(NOT _kagami_wayland_scanner)
+    find_program(_kagami_wayland_scanner wayland-scanner REQUIRED)
+endif()
+
+# tablet-v2 moved from unstable/ to stable/ in wayland-protocols 1.43; cursor-shape needs it.
+if(EXISTS "${_kagami_wp_dir}/stable/tablet/tablet-v2.xml")
+    set(_kagami_tablet_xml "stable/tablet/tablet-v2.xml")
+else()
+    set(_kagami_tablet_xml "unstable/tablet/tablet-unstable-v2.xml")
+endif()
+
+set(_kagami_wayland_protocols
+    stable/xdg-shell/xdg-shell.xml
+    stable/viewporter/viewporter.xml
+    unstable/xdg-decoration/xdg-decoration-unstable-v1.xml
+    staging/fractional-scale/fractional-scale-v1.xml
+    unstable/relative-pointer/relative-pointer-unstable-v1.xml
+    unstable/pointer-constraints/pointer-constraints-unstable-v1.xml
+    unstable/input-timestamps/input-timestamps-unstable-v1.xml
+    staging/cursor-shape/cursor-shape-v1.xml
+    ${_kagami_tablet_xml})
+
+set(_kagami_protocol_dir "${PROJECT_BINARY_DIR}/wayland-protocols")
+set(_kagami_protocol_sources)
+foreach(_xml IN LISTS _kagami_wayland_protocols)
+    cmake_path(GET _xml STEM _name)
+    set(_xml_abs "${_kagami_wp_dir}/${_xml}")
+    set(_header "${_kagami_protocol_dir}/${_name}-client-protocol.h")
+    set(_code "${_kagami_protocol_dir}/${_name}-protocol.c")
+    add_custom_command(
+        OUTPUT "${_header}" "${_code}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${_kagami_protocol_dir}"
+        COMMAND "${_kagami_wayland_scanner}" client-header "${_xml_abs}" "${_header}"
+        COMMAND "${_kagami_wayland_scanner}" private-code "${_xml_abs}" "${_code}"
+        DEPENDS "${_xml_abs}"
+        COMMENT "wayland-scanner: ${_name}"
+        VERBATIM)
+    list(APPEND _kagami_protocol_sources "${_code}" "${_header}")
+endforeach()
+
+add_library(kagami_wayland_protocols STATIC ${_kagami_protocol_sources})
+target_include_directories(kagami_wayland_protocols SYSTEM PUBLIC "${_kagami_protocol_dir}")
+target_link_libraries(kagami_wayland_protocols PUBLIC PkgConfig::KAGAMI_WAYLAND_CLIENT)
+set_target_properties(kagami_wayland_protocols PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+# Links the Linux backends into the platform module.
+function(kagami_link_linux_platform target)
+    target_link_libraries(${target} PRIVATE
+        kagami_wayland_protocols
+        PkgConfig::KAGAMI_WAYLAND_CLIENT
+        PkgConfig::KAGAMI_XKBCOMMON
+        ${CMAKE_DL_LIBS})
+    target_include_directories(${target} SYSTEM PRIVATE ${KAGAMI_LIBDECOR_INCLUDE_DIRS})
+endfunction()

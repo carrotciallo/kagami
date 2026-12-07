@@ -1,0 +1,170 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+// Wayland window backend. Private to engine/platform; tests include it to inspect protocol
+// state (keymap, configure, decorations, pointer lock) that the public API does not expose.
+
+#include <kagami/platform/window.hpp>
+
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+struct wl_display;
+struct wl_registry;
+struct wl_compositor;
+struct wl_surface;
+struct wl_seat;
+struct wl_keyboard;
+struct wl_pointer;
+struct wl_callback;
+struct xdg_wm_base;
+struct xdg_surface;
+struct xdg_toplevel;
+struct zxdg_decoration_manager_v1;
+struct zxdg_toplevel_decoration_v1;
+struct wp_fractional_scale_manager_v1;
+struct wp_fractional_scale_v1;
+struct wp_viewporter;
+struct wp_viewport;
+struct zwp_relative_pointer_manager_v1;
+struct zwp_relative_pointer_v1;
+struct zwp_pointer_constraints_v1;
+struct zwp_locked_pointer_v1;
+struct zwp_input_timestamps_manager_v1;
+struct zwp_input_timestamps_v1;
+struct wp_cursor_shape_manager_v1;
+struct wp_cursor_shape_device_v1;
+struct xkb_context;
+struct xkb_keymap;
+struct xkb_state;
+struct libdecor;
+struct libdecor_frame;
+struct libdecor_configuration;
+
+namespace kagami::platform::detail {
+
+struct LibdecorApi;
+
+class WaylandWindow final : public Window {
+public:
+    [[nodiscard]] static Result<std::unique_ptr<WaylandWindow>> create(const WindowDesc& desc);
+    ~WaylandWindow() override;
+
+    WaylandWindow(const WaylandWindow&) = delete;
+    WaylandWindow& operator=(const WaylandWindow&) = delete;
+    WaylandWindow(WaylandWindow&&) = delete;
+    WaylandWindow& operator=(WaylandWindow&&) = delete;
+
+    Result<void> pollEvents(std::vector<WindowEvent>& out) override;
+    [[nodiscard]] Extent framebufferExtent() const override;
+    [[nodiscard]] double contentScale() const override { return scale_; }
+    [[nodiscard]] NativeWindowHandle nativeHandle() const override;
+    [[nodiscard]] WindowBackend backend() const override { return WindowBackend::Wayland; }
+    Result<void> setPointerLocked(bool locked) override;
+    [[nodiscard]] bool pointerLocked() const override { return pointerLocked_; }
+
+    // --- Test introspection ---------------------------------------------------------------
+    [[nodiscard]] wl_display* display() const noexcept { return display_; }
+    [[nodiscard]] wl_surface* surface() const noexcept { return surface_; }
+    [[nodiscard]] Extent logicalExtent() const noexcept { return {logicalWidth_, logicalHeight_}; }
+    [[nodiscard]] std::uint32_t configureCount() const noexcept { return configureCount_; }
+    [[nodiscard]] bool hasKeymap() const noexcept { return keymap_ != nullptr; }
+    [[nodiscard]] bool hasKeyboard() const noexcept { return keyboard_ != nullptr; }
+    [[nodiscard]] bool hasPointer() const noexcept { return pointer_ != nullptr; }
+    [[nodiscard]] bool serverSideDecorations() const noexcept { return serverSideDecorations_; }
+    [[nodiscard]] bool usesLibdecor() const noexcept { return libdecor_ != nullptr; }
+    [[nodiscard]] bool usesFractionalScale() const noexcept { return fractionalScale_ != nullptr; }
+    [[nodiscard]] bool hasInputTimestamps() const noexcept { return timestampsManager_ != nullptr; }
+    [[nodiscard]] bool pointerLockRequested() const noexcept { return lockedPointer_ != nullptr; }
+
+    /// Feeds a keyboard key through the same path as wl_keyboard.key (unit tests).
+    void injectKeyForTest(std::uint32_t evdevKey, bool pressed);
+
+private:
+    WaylandWindow() = default;
+
+    Result<void> connect(const WindowDesc& desc);
+    Result<void> createXdgToplevel();
+    Result<void> createLibdecorFrame();
+    void onLibdecorConfigure(libdecor_frame* frame, libdecor_configuration* configuration);
+    Result<void> dispatchPending();
+    void bindGlobal(wl_registry* registry, std::uint32_t name, const char* interface,
+                    std::uint32_t version);
+    void onSeatCapabilities(std::uint32_t capabilities);
+    void attachKeyboard();
+    void attachPointer();
+    void onKeymap(std::uint32_t format, int fd, std::uint32_t size);
+    void onKey(std::uint32_t key, bool pressed);
+    void onPointerEnter(std::uint32_t serial, double x, double y);
+    void onScrollFrame();
+    void applyLogicalSize(std::uint32_t width, std::uint32_t height);
+    void applyScale(double scale);
+    void updateCursor();
+    void releasePointerLock();
+    void push(WindowEventPayload payload);
+    [[nodiscard]] static std::uint64_t takeTimestamp(std::uint64_t& pending) noexcept;
+
+    wl_display* display_ = nullptr;
+    wl_registry* registry_ = nullptr;
+    wl_compositor* compositor_ = nullptr;
+    std::uint32_t compositorVersion_ = 0;
+    xdg_wm_base* wmBase_ = nullptr;
+    wl_seat* seat_ = nullptr;
+    zxdg_decoration_manager_v1* decorationManager_ = nullptr;
+    wp_fractional_scale_manager_v1* fractionalScaleManager_ = nullptr;
+    wp_viewporter* viewporter_ = nullptr;
+    zwp_relative_pointer_manager_v1* relativePointerManager_ = nullptr;
+    zwp_pointer_constraints_v1* pointerConstraints_ = nullptr;
+    zwp_input_timestamps_manager_v1* timestampsManager_ = nullptr;
+    wp_cursor_shape_manager_v1* cursorShapeManager_ = nullptr;
+
+    wl_surface* surface_ = nullptr;
+    xdg_surface* xdgSurface_ = nullptr;
+    xdg_toplevel* toplevel_ = nullptr;
+    zxdg_toplevel_decoration_v1* toplevelDecoration_ = nullptr;
+    wp_fractional_scale_v1* fractionalScale_ = nullptr;
+    wp_viewport* viewport_ = nullptr;
+
+    std::unique_ptr<LibdecorApi> libdecorApi_;
+    libdecor* libdecor_ = nullptr;
+    libdecor_frame* libdecorFrame_ = nullptr;
+
+    wl_keyboard* keyboard_ = nullptr;
+    wl_pointer* pointer_ = nullptr;
+    zwp_input_timestamps_v1* keyboardTimestamps_ = nullptr;
+    zwp_input_timestamps_v1* pointerTimestamps_ = nullptr;
+    wp_cursor_shape_device_v1* cursorShapeDevice_ = nullptr;
+    zwp_relative_pointer_v1* relativePointer_ = nullptr;
+    zwp_locked_pointer_v1* lockedPointer_ = nullptr;
+
+    xkb_context* xkbContext_ = nullptr;
+    xkb_keymap* keymap_ = nullptr;
+    xkb_state* xkbState_ = nullptr;
+
+    std::vector<WindowEvent> pending_;
+    std::uint64_t pendingKeyboardTimestamp_ = 0;
+    std::uint64_t pendingPointerTimestamp_ = 0;
+    std::uint32_t pointerSerial_ = 0;
+    double scrollDiscreteX_ = 0.0;
+    double scrollDiscreteY_ = 0.0;
+    double scrollContinuousX_ = 0.0;
+    double scrollContinuousY_ = 0.0;
+
+    std::uint32_t logicalWidth_ = 0;
+    std::uint32_t logicalHeight_ = 0;
+    std::uint32_t pendingWidth_ = 0;
+    std::uint32_t pendingHeight_ = 0;
+    double scale_ = 1.0;
+    std::int32_t bufferScale_ = 1;
+    std::uint32_t configureCount_ = 0;
+    bool configured_ = false;
+    bool serverSideDecorations_ = false;
+    bool pointerLocked_ = false;
+    bool closed_ = false;
+    std::string title_;
+    std::string appId_;
+};
+
+} // namespace kagami::platform::detail

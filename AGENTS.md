@@ -24,7 +24,7 @@ This file defines mandatory architectural, directory, build, verification, and G
        engine/audio          (Real-time audio thread, mixing, Steam Audio DSP)
     ↓
    L0: engine/core           (Arenas, generational handles, job system, math/color, deterministic PRNG/clock)
-       engine/platform       (Win32, Wayland/X11, HID/gamepad backends, filesystem)
+       engine/platform       (Win32, Wayland, HID/gamepad backends, filesystem)
        engine/shader_lib     (Header-only shared C++23 / Slang structs, scalar layout only, static_assert + reflection layout checks)
    ```
    - **Rule**: Upper layers may only depend on lower layers. Reverse or circular dependencies are build-breaking violations.

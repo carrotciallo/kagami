@@ -83,3 +83,24 @@ add_test(NAME core.assert
     COMMAND "${CMAKE_COMMAND}" "-DRUN=$<TARGET_FILE:kagami_core_probe>;assert"
             "-DEXPECT=KAGAMI_ASSERT failed: zero == 1.*probe-triggered assertion"
             -P "${PROJECT_SOURCE_DIR}/cmake/KagamiExpectFailure.cmake")
+
+# --- platform ------------------------------------------------------------------------------------
+
+# White-box tests include private backend headers from engine/platform/src.
+add_executable(kagami_platform_tests platform/platform_test.cpp)
+target_link_libraries(kagami_platform_tests PRIVATE kagami::platform doctest::doctest_with_main)
+target_include_directories(kagami_platform_tests PRIVATE "${PROJECT_SOURCE_DIR}/engine/platform/src")
+kagami_configure_target(kagami_platform_tests)
+add_test(NAME platform.unit COMMAND kagami_platform_tests)
+
+if(UNIX)
+    # Maps a real window on the running compositor; skipped (exit 77) without WAYLAND_DISPLAY.
+    add_executable(kagami_wayland_tests platform/wayland_window_test.cpp)
+    target_link_libraries(kagami_wayland_tests PRIVATE
+        kagami::platform doctest::doctest PkgConfig::KAGAMI_WAYLAND_CLIENT)
+    target_include_directories(kagami_wayland_tests PRIVATE
+        "${PROJECT_SOURCE_DIR}/engine/platform/src")
+    kagami_configure_target(kagami_wayland_tests)
+    add_test(NAME platform.wayland COMMAND kagami_wayland_tests)
+    set_tests_properties(platform.wayland PROPERTIES SKIP_RETURN_CODE 77 LABELS display)
+endif()
