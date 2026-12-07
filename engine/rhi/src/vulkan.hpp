@@ -13,8 +13,11 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
-#include <vulkan/vulkan_win32.h>
+// windows.h must precede vulkan_win32.h (HWND, HANDLE, ...); include sorting would swap them.
+// clang-format off
 #include <windows.h>
+#include <vulkan/vulkan_win32.h>
+// clang-format on
 #else
 struct wl_display;
 struct wl_surface;
