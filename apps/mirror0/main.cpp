@@ -2,11 +2,16 @@
 // Mirror-0 viewer (docs/prototype.md): the test room in a window (SDR or HDR10) or offscreen,
 // optionally driven by an MCP client over stdio.
 //
-//   kagami_mirror0 [--offscreen] [--frames N] [--mcp] [--hdr] [--origin-km X]
+//   kagami_mirror0 [--offscreen] [--frames N] [--mcp] [--hdr] [--perf] [--origin-km X]
 //                  [--validation off|core|sync|gpuav] [--models DIR] [--shaders DIR]
+//
+// --perf renders the A4 measurement scene offscreen at 1920x1080 and fails when the frame or
+// memory budget is exceeded.
 //
 // With --mcp, stdout carries only JSON-RPC; logs go to stderr. Without a frame limit the viewer
 // runs until the window closes or, offscreen, until stdin reaches end of file.
+
+#include "perf.hpp"
 
 #include <kagami/agent_mcp/session.hpp>
 #include <kagami/agent_mcp/stdio.hpp>
@@ -38,6 +43,7 @@ struct Options {
     bool offscreen = false;
     bool mcp = false;
     bool hdr = false;
+    bool perf = false;        ///< A4 measurement: implies --offscreen.
     std::uint64_t frames = 0; ///< 0: unlimited.
     double originKm = 0.0;
     rhi::ValidationMode validation = rhi::ValidationMode::Off;
@@ -85,6 +91,10 @@ template <typename T>
         } else if (arg == "--hdr") {
             options.hdr = true;
             consumed = false;
+        } else if (arg == "--perf") {
+            options.perf = true;
+            options.offscreen = true;
+            consumed = false;
         } else if (arg == "--frames") {
             const auto n = parseNumber<std::uint64_t>(next);
             valid = n.has_value();
@@ -113,12 +123,14 @@ template <typename T>
 }
 
 struct Viewer {
+    // Declared first so it is destroyed last: the swapchain the device releases on destruction
+    // still references the window's surface.
+    std::unique_ptr<platform::Window> window;
     std::unique_ptr<rhi::Device> device;
     std::unique_ptr<renderer::Renderer> renderer;
     runtime::AssetLibrary assets;
     runtime::World world;
     runtime::FrameBuilder builder;
-    std::unique_ptr<platform::Window> window;
     rhi::SwapchainHandle swapchain;
 };
 
@@ -141,6 +153,11 @@ struct Viewer {
                                           {.modelDirectory = options.models, .origin = origin});
     if (!scene) {
         return std::unexpected(scene.error());
+    }
+    if (options.perf) {
+        if (auto added = mirror0::addPerfField(**renderer, assets, *scene); !added) {
+            return std::unexpected(added.error());
+        }
     }
     auto builder = runtime::FrameBuilder::create(**renderer);
     if (!builder) {
@@ -251,6 +268,10 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
     if (options.mcp) {
         transport.emplace();
     }
+    mirror0::PerfRecorder perf;
+    if (options.perf) {
+        session.setExtent(mirror0::kPerfExtent);
+    }
     std::uint64_t last = platform::monotonicNanoseconds();
     for (std::uint64_t frame = 0; options.frames == 0 || frame < options.frames; ++frame) {
         // Frame boundary: MCP edits land here, between two rendered frames.
@@ -276,8 +297,12 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
         if (!rendered) {
             return std::unexpected(rendered.error());
         }
+        perf.record(v.renderer->stats(), v.device->timestampPeriod());
     }
-    return v.device->waitIdle();
+    if (auto idle = v.device->waitIdle(); !idle || !options.perf) {
+        return idle;
+    }
+    return perf.report(v.renderer->stats());
 }
 
 } // namespace

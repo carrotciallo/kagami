@@ -61,6 +61,8 @@ public:
                                                              bool forceReset);
 
     [[nodiscard]] platform::Extent extent() const noexcept { return extent_; }
+    /// Sets the offscreen view extent (captures may change it again).
+    void setExtent(platform::Extent extent) noexcept { extent_ = extent; }
 
 private:
     struct ToolCall;
