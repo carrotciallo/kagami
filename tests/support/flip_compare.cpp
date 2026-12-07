@@ -31,8 +31,9 @@ float meanFlip(std::span<const std::uint8_t> reference, std::span<const std::uin
                std::uint32_t width, std::uint32_t height) {
     const auto w = static_cast<int>(width);
     const auto h = static_cast<int>(height);
-    FLIP::image<FLIP::color3> ref(w, h);
-    FLIP::image<FLIP::color3> tst(w, h);
+    // Default-construct: setPixels() allocates via init() without freeing an existing buffer.
+    FLIP::image<FLIP::color3> ref;
+    FLIP::image<FLIP::color3> tst;
     fill(ref, reference, w, h);
     fill(tst, test, w, h);
     FLIP::Parameters parameters;
