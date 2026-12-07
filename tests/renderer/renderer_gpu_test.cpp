@@ -114,24 +114,27 @@ TEST_CASE("white furnace: a convex Lambertian sphere matches the environment") {
                                     .instances = instances,
                                     .environment = {kEnvironment, kEnvironment, kEnvironment},
                                     .accumulation = renderer::Accumulation::Converge};
+    // A5a: 256-frame 1/N accumulation, pre-DRT linear Rec.2020.
     const auto r = f.render(
-        frame, {.extent = kExtent, .readbacks = Readback::Radiance | Readback::Visibility}, 4);
+        frame, {.extent = kExtent, .readbacks = Readback::Radiance | Readback::Visibility}, 256);
     std::uint32_t covered = 0;
+    double sum = 0.0;
     float worst = 0.0F;
     for (std::uint32_t y = 0; y < kExtent.height; ++y) {
         for (std::uint32_t x = 0; x < kExtent.width; ++x) {
-            covered += instanceAt(r, x, y) == 0 ? 1U : 0U;
+            if (instanceAt(r, x, y) != 0) {
+                continue;
+            }
+            ++covered;
             for (const float c : radianceAt(r, x, y)) {
-                const float e = std::abs(c - kEnvironment) / kEnvironment;
-                if (e > 1.0e-3F) {
-                    MESSAGE("x=" << x << " y=" << y << " id=" << instanceAt(r, x, y) << " c=" << c);
-                }
-                worst = std::max(worst, e);
+                sum += c;
+                worst = std::max(worst, std::abs(c - kEnvironment) / kEnvironment);
             }
         }
     }
-    CHECK(covered > 500);
-    CHECK(worst < 1.0e-3F);
+    REQUIRE(covered > 500);
+    CHECK(std::abs((sum / (3.0 * covered)) - kEnvironment) <= 0.01); // The A5a criterion.
+    CHECK(worst < 1.0e-3F); // Stronger: every sphere pixel, since each sample is exact.
 }
 
 TEST_CASE("directional light on a Lambertian plane matches albedo * E / pi") {
@@ -160,6 +163,46 @@ TEST_CASE("directional light on a Lambertian plane matches albedo * E / pi") {
         CAPTURE(y);
         for (const float c : radianceAt(r, x, y)) {
             CHECK(c == doctest::Approx(expected).epsilon(1.0e-3));
+        }
+    }
+}
+
+TEST_CASE("point light on a Lambertian plane falls off with the inverse square") {
+    const RendererFixture f;
+    const renderer::MeshId quad = f.addMesh(makeQuad());
+    constexpr float kAlbedo = 0.5F;
+    constexpr float kIntensity = 100.0F; // cd
+    constexpr double kHeight = 1.0;      // Light above the +Z-facing plane, meters.
+    constexpr double kCamera = 3.0;
+    const renderer::MaterialId gray = f.addMaterial(
+        {.baseColorFactor = {kAlbedo, kAlbedo, kAlbedo, 1.0F}, .metallic = 0.0F, .specular = 0.0F});
+    const renderer::Placement place = placeAt({}, {20.0F, 20.0F, 1.0F});
+    const std::array instances{renderer::InstanceDesc{
+        .mesh = quad, .material = gray, .current = place, .previous = place}};
+    const std::array lights{renderer::LightDesc{.type = renderer::LightType::Spot,
+                                                .placement = placeAt({0.0, 0.0, kHeight}),
+                                                .intensity = kIntensity,
+                                                .outerConeAngle = kPi}};
+    const renderer::CameraDesc camera = cameraAt({0.0, 0.0, kCamera});
+    const renderer::FrameDesc frame{.camera = camera,
+                                    .previousCamera = camera,
+                                    .instances = instances,
+                                    .lights = lights,
+                                    .accumulation = renderer::Accumulation::Converge};
+    const auto r = f.render(frame, {.extent = kExtent, .readbacks = Readback::Radiance}, 2);
+    const double tanHalf = std::tan(0.5 * double{camera.verticalFov});
+    const double aspect = double{kExtent.width} / kExtent.height;
+    for (const auto& [x, y] : {std::pair{32U, 24U}, std::pair{44U, 30U}, std::pair{8U, 6U}}) {
+        // Plane point under the pixel center, then E = I cos(theta) / r^2 = I h / r^3.
+        const double px = (((2.0 * (x + 0.5)) / kExtent.width) - 1.0) * tanHalf * aspect * kCamera;
+        const double py = (1.0 - ((2.0 * (y + 0.5)) / kExtent.height)) * tanHalf * kCamera;
+        const double r2 = (px * px) + (py * py) + (kHeight * kHeight);
+        const double expected =
+            kAlbedo / std::numbers::pi * kIntensity * kHeight / (r2 * std::sqrt(r2));
+        CAPTURE(x);
+        CAPTURE(y);
+        for (const float c : radianceAt(r, x, y)) {
+            CHECK(c == doctest::Approx(expected).epsilon(0.01)); // A5b: within 1 %.
         }
     }
 }
