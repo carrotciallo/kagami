@@ -372,10 +372,13 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     declareAccumulation(frame);
     declareOutput(frame, target);
     const bool wantsReadback = target.readbacks != Readback::None;
+    ReadbackLayout pendingLayout{};
     if (wantsReadback) {
-        if (auto r = declareReadbacks(target, slot); !r) {
-            return r;
+        auto layout = declareReadbacks(target, slot);
+        if (!layout) {
+            return std::unexpected(layout.error());
         }
+        pendingLayout = *layout;
     }
     if (auto r = graph.execute(); !r) {
         return r;
@@ -400,6 +403,8 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
         readback.slot = slotIndex;
         readback.extent = frameExtent;
         readback.encoding = target.encoding;
+        readback.flags = target.readbacks;
+        readback.layout = pendingLayout;
         readback.origin = frame.camera.position;
         readback.done = graph.exportSyncPoint(ids.readback);
     }

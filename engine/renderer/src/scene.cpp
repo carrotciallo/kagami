@@ -149,9 +149,12 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     FrameSlot& slot = slots[slotIndex];
     const Vec3d origin = frame.camera.position;
 
-    std::vector<gpu::InstanceRecord> instances;
-    std::vector<gpu::TaskItem> tasks;
-    std::vector<rhi::AccelerationStructureInstance> tlasInstances;
+    auto& instances = scratchInstances;
+    auto& tasks = scratchTasks;
+    auto& tlasInstances = scratchTlasInstances;
+    instances.clear();
+    tasks.clear();
+    tlasInstances.clear();
     instances.reserve(frame.instances.size());
     tlasInstances.reserve(frame.instances.size());
     lastTriangles = 0;
@@ -179,15 +182,18 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
                                                   index, 0xFFU, rhi::kInstanceForceOpaque));
         lastTriangles += mesh->triangleCount;
     }
-    std::vector<gpu::MeshRecord> meshRecords;
+    auto& meshRecords = scratchMeshes;
+    meshRecords.clear();
     meshRecords.reserve(meshOrder.size());
     for (const MeshId id : meshOrder) {
         meshRecords.push_back(meshes.get(id)->record);
     }
-    std::vector<gpu::MaterialRecord> materialRecords(materialCount);
+    auto& materialRecords = scratchMaterials;
+    materialRecords.assign(materialCount, gpu::MaterialRecord{});
     materials.forEach(
         [&](MaterialId id, const gpu::MaterialRecord& m) { materialRecords[id.index()] = m; });
-    std::vector<gpu::LightRecord> lights;
+    auto& lights = scratchLights;
+    lights.clear();
     lights.reserve(frame.lights.size());
     for (const LightDesc& light : frame.lights) {
         lights.push_back(lightRecord(light, origin));

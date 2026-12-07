@@ -56,12 +56,15 @@ Result<ImageId> Renderer::addImage(const ImageData& image) {
     return impl_->addImage(image);
 }
 
-Result<MaterialId> Renderer::addMaterial(const MaterialDesc& m) {
-    const auto slot = [this](ImageId id) -> Result<std::uint32_t> {
+namespace {
+
+[[nodiscard]] Result<gpu::MaterialRecord> makeMaterialRecord(const Renderer::Impl& impl,
+                                                             const MaterialDesc& m) {
+    const auto slot = [&impl](ImageId id) -> Result<std::uint32_t> {
         if (!id.isValid()) {
             return 0U;
         }
-        const ImageResource* image = impl_->images.get(id);
+        const ImageResource* image = impl.images.get(id);
         if (image == nullptr) {
             return makeError(ErrorCode::InvalidArgument, "material names an unknown image");
         }
@@ -76,23 +79,45 @@ Result<MaterialId> Renderer::addMaterial(const MaterialDesc& m) {
             return std::unexpected(r->error());
         }
     }
-    auto id = impl_->materials.emplace(
-        gpu::MaterialRecord{.baseColorFactor = {m.baseColorFactor[0], m.baseColorFactor[1],
-                                                m.baseColorFactor[2], m.baseColorFactor[3]},
-                            .emissive = {m.emissive[0], m.emissive[1], m.emissive[2]},
-                            .metallic = m.metallic,
-                            .roughness = m.roughness,
-                            .normalScale = m.normalScale,
-                            .baseColorTexture = *baseColor,
-                            .normalTexture = *normal,
-                            .metalRoughTexture = *metalRough,
-                            .emissiveTexture = *emissive,
-                            .sampler = impl_->device->samplerIndex(impl_->sampler),
-                            .specular = m.specular});
+    return gpu::MaterialRecord{.baseColorFactor = {m.baseColorFactor[0], m.baseColorFactor[1],
+                                                   m.baseColorFactor[2], m.baseColorFactor[3]},
+                               .emissive = {m.emissive[0], m.emissive[1], m.emissive[2]},
+                               .metallic = m.metallic,
+                               .roughness = m.roughness,
+                               .normalScale = m.normalScale,
+                               .baseColorTexture = *baseColor,
+                               .normalTexture = *normal,
+                               .metalRoughTexture = *metalRough,
+                               .emissiveTexture = *emissive,
+                               .sampler = impl.device->samplerIndex(impl.sampler),
+                               .specular = m.specular};
+}
+
+} // namespace
+
+Result<MaterialId> Renderer::addMaterial(const MaterialDesc& m) {
+    auto record = makeMaterialRecord(*impl_, m);
+    if (!record) {
+        return std::unexpected(record.error());
+    }
+    auto id = impl_->materials.emplace(*record);
     if (id) {
         ++impl_->materialCount;
     }
     return id;
+}
+
+Result<void> Renderer::updateMaterial(MaterialId id, const MaterialDesc& m) {
+    gpu::MaterialRecord* existing = impl_->materials.get(id);
+    if (existing == nullptr) {
+        return makeError(ErrorCode::NotFound, "unknown material");
+    }
+    auto record = makeMaterialRecord(*impl_, m);
+    if (!record) {
+        return std::unexpected(record.error());
+    }
+    *existing = *record;
+    return {};
 }
 
 std::uint32_t Renderer::triangleCount(MeshId mesh) const {

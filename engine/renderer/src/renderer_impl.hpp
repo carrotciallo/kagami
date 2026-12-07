@@ -153,6 +153,14 @@ struct Renderer::Impl {
     std::vector<PendingImage> pendingImages;
     std::vector<MeshId> pendingBlas;
 
+    // Reusable per-frame staging buffers for writeScene() (no per-frame heap churn).
+    std::vector<gpu::InstanceRecord> scratchInstances;
+    std::vector<gpu::TaskItem> scratchTasks;
+    std::vector<rhi::AccelerationStructureInstance> scratchTlasInstances;
+    std::vector<gpu::MeshRecord> scratchMeshes;
+    std::vector<gpu::MaterialRecord> scratchMaterials;
+    std::vector<gpu::LightRecord> scratchLights;
+
     std::array<FrameSlot, rhi::kFramesInFlight> slots{};
     platform::Extent historyExtent;
     std::array<HistoryTexture, 2> history{};  ///< Rgba32Float ping-pong.
@@ -208,7 +216,8 @@ private:
     void declareLighting();
     void declareAccumulation(const FrameDesc& frame);
     void declareOutput(const FrameDesc& frame, const FrameTarget& target);
-    [[nodiscard]] Result<void> declareReadbacks(const FrameTarget& target, FrameSlot& slot);
+    [[nodiscard]] Result<ReadbackLayout> declareReadbacks(const FrameTarget& target,
+                                                          FrameSlot& slot);
 };
 
 /// Bindless storage slot of a graph texture.

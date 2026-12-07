@@ -201,6 +201,7 @@ public:
     [[nodiscard]] Result<MeshId> addMesh(const MeshData& mesh);
     [[nodiscard]] Result<ImageId> addImage(const ImageData& image);
     [[nodiscard]] Result<MaterialId> addMaterial(const MaterialDesc& material);
+    [[nodiscard]] Result<void> updateMaterial(MaterialId id, const MaterialDesc& material);
     /// Triangle count of a mesh (0 for unknown ids).
     [[nodiscard]] std::uint32_t triangleCount(MeshId mesh) const;
 
