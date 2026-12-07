@@ -99,12 +99,13 @@ std::optional<std::string> Session::handle(std::string_view message) {
         return Reply(nullptr).error(kParseError, "parse error");
     }
     const yyjson_val* root = yyjson_doc_get_root(parsed.get());
+    if (!yyjson_is_obj(root)) {
+        return Reply(nullptr).error(kInvalidRequest, "invalid request");
+    }
     yyjson_val* id = yyjson_obj_get(root, "id");
     const auto method = json::string(root, "method");
-    if (!yyjson_is_obj(root) || !method) {
-        // Responses to server requests are never expected; anything else is malformed.
-        return id != nullptr ? std::optional(Reply(id).error(kInvalidRequest, "invalid request"))
-                             : std::nullopt;
+    if (!method) {
+        return Reply(id).error(kInvalidRequest, "invalid request");
     }
     if (id == nullptr) {
         return std::nullopt; // Notifications (initialized, cancelled) need no reply.

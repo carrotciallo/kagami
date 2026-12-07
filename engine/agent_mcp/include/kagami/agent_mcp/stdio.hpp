@@ -14,20 +14,26 @@ namespace kagami::agent_mcp {
 
 class StdioTransport {
 public:
-    /// Starts the reader thread. The thread is detached: it may stay blocked in a read until
-    /// the process exits, and only touches state it co-owns.
+    /// Starts a joinable reader thread on stdin.
     StdioTransport();
+    ~StdioTransport();
+    StdioTransport(const StdioTransport&) = delete;
+    StdioTransport& operator=(const StdioTransport&) = delete;
+    StdioTransport(StdioTransport&&) = delete;
+    StdioTransport& operator=(StdioTransport&&) = delete;
 
     /// Lines received since the last call, in arrival order.
     [[nodiscard]] std::vector<std::string> poll();
+    /// Blocks until at least one line is queued or stdin closes.
+    void wait();
     /// stdin reached end of file and every line was polled.
     [[nodiscard]] bool closed();
     /// Writes one message line to stdout and flushes.
     static void send(std::string_view line);
 
 private:
-    struct Shared;
-    std::shared_ptr<Shared> shared_;
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
 };
 
 } // namespace kagami::agent_mcp

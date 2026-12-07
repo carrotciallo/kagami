@@ -284,14 +284,28 @@ ToolOutput Session::spawn(const ToolCall& call) const {
     if (!asset) {
         return toolError("unknown asset: " + std::string(*assetName));
     }
-    runtime::SpawnEntity command{
-        .name = std::string(json::string(call.args, "name").value_or(*assetName)),
-        .asset = asset,
-        .transform = {.position = toVec3d(*position)}};
+    std::string entityName(*assetName);
+    if (yyjson_obj_get(call.args, "name") != nullptr) {
+        const auto name = json::string(call.args, "name");
+        if (!name) {
+            return toolError("name must be a string");
+        }
+        entityName = std::string(*name);
+    }
+    runtime::SpawnEntity command{.name = std::move(entityName),
+                                 .asset = asset,
+                                 .transform = {.position = toVec3d(*position)}};
     if (auto error = readRotation(call.args, command.transform.rotation)) {
         return toolError(*error);
     }
-    const auto scale = static_cast<float>(json::number(call.args, "scale").value_or(1.0));
+    float scale = 1.0F;
+    if (yyjson_obj_get(call.args, "scale") != nullptr) {
+        const auto s = json::number(call.args, "scale");
+        if (!s) {
+            return toolError("scale must be a number");
+        }
+        scale = static_cast<float>(*s);
+    }
     command.transform.scale = Vec3{scale, scale, scale};
     return entityResult(targets_.world->apply(command));
 }
@@ -324,7 +338,11 @@ ToolOutput Session::setTransform(const ToolCall& call) const {
     if (auto error = readRotation(call.args, transform.rotation)) {
         return toolError(*error);
     }
-    if (const auto scale = json::number(call.args, "scale")) {
+    if (yyjson_obj_get(call.args, "scale") != nullptr) {
+        const auto scale = json::number(call.args, "scale");
+        if (!scale) {
+            return toolError("scale must be a number");
+        }
         const auto s = static_cast<float>(*scale);
         transform.scale = Vec3{s, s, s};
     }
@@ -388,10 +406,18 @@ ToolOutput Session::setCamera(const ToolCall& call) const {
     } else if (auto error = readRotation(call.args, camera.rotation)) {
         return toolError(*error);
     }
-    if (const auto fov = json::number(call.args, "vertical_fov_deg")) {
+    if (yyjson_obj_get(call.args, "vertical_fov_deg") != nullptr) {
+        const auto fov = json::number(call.args, "vertical_fov_deg");
+        if (!fov) {
+            return toolError("vertical_fov_deg must be a number");
+        }
         camera.verticalFov = static_cast<float>(*fov * kDegrees);
     }
-    if (const auto ev = json::number(call.args, "ev100")) {
+    if (yyjson_obj_get(call.args, "ev100") != nullptr) {
+        const auto ev = json::number(call.args, "ev100");
+        if (!ev) {
+            return toolError("ev100 must be a number");
+        }
         camera.ev100 = static_cast<float>(*ev);
     }
     const auto result = targets_.world->apply(runtime::SetCamera{.camera = camera});

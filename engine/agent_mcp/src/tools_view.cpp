@@ -68,8 +68,20 @@ Result<renderer::FrameReadback> Session::renderView(renderer::Readback readbacks
 }
 
 Result<void> Session::resize(const ToolCall& call) {
-    const auto width = json::number(call.args, "width");
-    const auto height = json::number(call.args, "height");
+    std::optional<double> width;
+    if (yyjson_obj_get(call.args, "width") != nullptr) {
+        width = json::number(call.args, "width");
+        if (!width) {
+            return makeError(ErrorCode::InvalidArgument, "width must be an integer in [16, 3840]");
+        }
+    }
+    std::optional<double> height;
+    if (yyjson_obj_get(call.args, "height") != nullptr) {
+        height = json::number(call.args, "height");
+        if (!height) {
+            return makeError(ErrorCode::InvalidArgument, "height must be an integer in [16, 2160]");
+        }
+    }
     const auto valid = [](std::optional<double> v, double max) {
         return !v || (*v >= 16.0 && *v <= max && std::floor(*v) == *v);
     };
@@ -87,7 +99,14 @@ ToolOutput Session::capture(const ToolCall& call) {
     if (auto resized = resize(call); !resized) {
         return toolError(resized.error().message);
     }
-    const double requested = json::number(call.args, "accumulate_frames").value_or(1.0);
+    double requested = 1.0;
+    if (yyjson_obj_get(call.args, "accumulate_frames") != nullptr) {
+        const auto acc = json::number(call.args, "accumulate_frames");
+        if (!acc) {
+            return toolError("accumulate_frames must be an integer in [1, 4096]");
+        }
+        requested = *acc;
+    }
     if (requested < 1.0 || requested > kMaxAccumulation || std::floor(requested) != requested) {
         return toolError("accumulate_frames must be an integer in [1, 4096]");
     }

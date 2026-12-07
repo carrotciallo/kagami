@@ -15,7 +15,8 @@ namespace {
 constexpr auto kLuminance = color::rgbToXyz(color::kRec2020).m[1];
 
 [[nodiscard]] double exposureOf(float ev100) {
-    return 1.0 / (1.2 * std::exp2(double{ev100}));
+    const double clamped = std::isfinite(ev100) ? std::clamp(double{ev100}, -30.0, 30.0) : 0.0;
+    return 1.0 / (1.2 * std::exp2(clamped));
 }
 
 [[nodiscard]] double luminanceAt(std::span<const float> radiance, std::size_t pixel) {
@@ -50,7 +51,8 @@ LuminanceStats luminanceStats(std::span<const float> radiance, float ev100) {
     KAGAMI_ASSERT(radiance.size() % 4 == 0 && !radiance.empty(), "RGBA radiance expected");
     std::vector<double> y(radiance.size() / 4);
     for (std::size_t i = 0; i < y.size(); ++i) {
-        y[i] = luminanceAt(radiance, i);
+        const double lum = luminanceAt(radiance, i);
+        y[i] = std::isfinite(lum) ? lum : 0.0;
     }
     const auto percentile = [&y](double p) {
         const auto rank = static_cast<std::size_t>(p * static_cast<double>(y.size() - 1));
