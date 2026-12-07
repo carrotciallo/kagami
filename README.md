@@ -1,0 +1,146 @@
+# Kagami Engine
+
+[![CI](https://github.com/carrotciallo/kagami/actions/workflows/ci.yml/badge.svg)](https://github.com/carrotciallo/kagami/actions/workflows/ci.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](./LICENSE)
+![C++23](https://img.shields.io/badge/C%2B%2B-23-00599C.svg)
+![Vulkan 1.4](https://img.shields.io/badge/Vulkan-1.4-AC162C.svg)
+
+An experimental cross-platform 3D and HD-2D game engine written in **C++23** and **Slang**, architected from the ground up around hardware ray tracing as the sole lighting truth, end-to-end GPU-driven execution on **Vulkan 1.4**, native wide-gamut HDR, and an agent-native **MCP** control plane.
+
+> **Early Development**: Kagami is built incrementally against strict automated gates ([docs/roadmap.md](./docs/roadmap.md)). Subsystems up through the declarative multi-queue Render Graph (Phases 0–3) are implemented and tested; the first end-to-end rendering prototype (*Mirror-0*, Phase 4) is next.
+
+---
+
+## Status
+
+| Phase | Scope | State |
+| :--- | :--- | :--- |
+| **0 — Foundation** | CMake presets, zero-warning toolchain, include-layering & SPDX gates, Slang scalar-ABI reflection tests | Done |
+| **1 — Core & Platform** | Arenas, generational handles, work-stealing job system, deterministic math/color/PRNG/clock; Win32 & Wayland | Done |
+| **2 — RHI** | Narrow Vulkan 1.4 backend (`RayQuery`, mesh shaders, bindless/BDA, BLAS/TLAS, VMA budgets, 2 frames in flight, swapchain, fault breadcrumbs) | Done |
+| **3 — Render Graph** | Declarative multi-queue pass graph, automatic `synchronization2` barriers & queue-family transfers, transient aliasing, Tracy CPU/GPU zones | Done |
+| **4 — Prototype "Mirror-0"** | Mesh-shaded Visibility Buffer, inline `RayQuery` direct + 1-bounce diffuse GI, ACES 2.0 SDR/HDR10, minimal runtime & stdio MCP server | Next |
+| **5–10 — Runtime, Lighting, HD-2D, Audio** | Schema/ECS/cooker, deterministic Jolt/Box2D physics, Luau scripting, ReSTIR/denoising/upscaling, HD-2D & CJK text, Steam Audio | Planned |
+
+**Hardware verification scope**: GPU suites pass with zero messages under both Khronos Synchronization Validation and GPU-Assisted Validation on an AMD RX 7900 XT (Linux, Mesa RADV 26.2, Vulkan 1.4). NVIDIA/Intel drivers, physical HDR10 presentation, and native Windows GPU runtime remain unverified until test hardware is available.
+
+---
+
+## Design Principles & Non-Goals
+
+- **Ray tracing is the sole lighting truth** — no cascaded shadow maps, baked lightmaps, SSAO, SSR, or raster-captured reflection probes.
+- **Single-source shaders** — Slang compiled offline to SPIR-V 1.6 with `-fvk-use-scalar-layout`; shared C++/Slang structs in `shader_lib` are cross-checked against Slang reflection in tests.
+- **Hard RHI encapsulation** — `<vulkan/vulkan.h>` and vendor SDK headers never leave `engine/rhi/src/`; upper layers see only strongly typed generational `Handle<T>` values and POD descriptors.
+- **Strict acyclic layering** — enforced by an automated include-graph check in CI (`repo.layering`).
+- **Native HDR & standardized coordinates** — linear `Rec.2020` working space, ACES 2.0 DRT, right-handed `+Y`-up / `-Z`-forward (`1.0 = 1 m`), Infinite Reverse-Z (`D32_SFLOAT`).
+- **Explicit non-goals**: no pre-RT legacy GPUs, no OpenGL, no legacy `VkRenderPass`/`VkDescriptorSet` churn, and no X11 support (Wayland-only on Linux for native HDR).
+
+---
+
+## Architecture
+
+Dependencies flow strictly top-to-bottom. Same-layer edges are forbidden except `platform -> core` and `shader_lib -> core`.
+
+```text
+L5  engine/agent_mcp      [planned]   MCP server, frame-boundary transactions, geometric perception
+ ↓
+L4  engine/runtime        [planned]   Archetype ECS, deterministic simulation, Luau, asset streaming
+ ↓
+L3  engine/renderer       [planned]   VisBuffer, RT lighting, denoise/upscale, ACES 2.0 HDR, HD-2D
+    engine/render_2d      [planned]   Quad batcher, bindless 2D atlases, MSDF text
+ ↓
+L2  engine/render_graph   [done]      Multi-queue pass graph, barrier derivation, transient aliasing
+ ↓
+L1  engine/rhi            [done]      Narrow Vulkan 1.4 backend (BDA/bindless, BLAS/TLAS, HDR swapchain)
+    engine/physics        [planned]   Tier 1 CPU physics (Jolt 3D, Box2D v3 2D)
+    engine/animation      [planned]   CPU pose evaluation (ozz-animation)
+    engine/audio          [planned]   Real-time audio thread, Steam Audio DSP
+ ↓
+L0  engine/core           [done]      Arenas, generational handles, job system, math/color, PRNG/clock
+    engine/platform       [done]      Win32, Wayland, input, filesystem
+    engine/shader_lib     [done]      Header-only C++23 / Slang scalar-layout ABI structs
+```
+
+---
+
+## Requirements
+
+| Component | Minimum | Notes |
+| :--- | :--- | :--- |
+| **Compiler** | GCC 14 · Clang 19 · MSVC 19.44 (VS 2022 17.14) | C++23 (`CMAKE_CXX_EXTENSIONS OFF`), `-Werror` / `/WX` |
+| **Build Tools** | CMake ≥ 3.30, Ninja | Out-of-source builds via `CMakePresets.json` |
+| **Vulkan Runtime** | Vulkan 1.4 driver + RT & mesh shader extensions | Hardware-RT GPU with ≥ 8 GB VRAM for GPU tests; loader & Khronos validation layers ≥ `1.4.357` |
+| **Linux Packages** | `pkg-config`, `libwayland-dev`, `wayland-protocols`, `libxkbcommon-dev`, `libdecor-0-dev`, `weston` | `weston` is used for private headless Wayland tests |
+
+Pinned dependencies fetched automatically by CMake with SHA-256 verification (no manual `slangc` install needed):
+- **Slang** `v2026.22.1`, **Vulkan-Headers** & **volk** `vulkan-sdk-1.4.363.0`, **VMA** `v3.5.0`, **doctest** `v2.5.3`, and optional **Tracy** `v0.15.0` (`profile` preset).
+
+---
+
+## Quickstart
+
+### Linux
+
+```bash
+# Configure, build (Clang Debug + clang-tidy), and run tests
+cmake --preset dev
+cmake --build --preset dev
+ctest --preset dev
+```
+
+Other Linux presets in [CMakePresets.json](./CMakePresets.json):
+
+| Preset | Purpose |
+| :--- | :--- |
+| `dev` | Clang Debug + `clang-tidy` |
+| `asan` | Clang Debug + ASan + UBSan |
+| `tsan` | Clang RelWithDebInfo + TSan |
+| `gcc-dev` | GCC Debug |
+| `release` | Clang Release |
+| `profile` | Clang RelWithDebInfo + Tracy |
+| `mingw-cross` | MinGW-w64 cross-compile from Linux |
+
+### Windows (VS Developer Prompt)
+
+```powershell
+cmake --preset msvc-dev
+cmake --build --preset msvc-dev
+ctest --preset msvc-dev
+```
+
+### GPU Validation, Live Display & Formatting
+
+- **GPU tests**: Without a capable Vulkan 1.4 RT GPU, GPU suites skip cleanly (`exit 77`). Set `KAGAMI_REQUIRE_GPU=1` to treat missing GPU support as a hard failure. Every GPU suite runs in two validation passes (`*.sync` and `*.gpuav`) with zero-message enforcement.
+- **Live Wayland tests**: Headless tests run inside an isolated Weston instance by default. Opt into the active desktop session with:
+  ```bash
+  ctest --test-dir build/dev -L live --output-on-failure
+  ```
+- **Formatting**: CI enforces `clang-format` `23.1.4`:
+  ```bash
+  git ls-files '*.hpp' '*.cpp' '*.h' '*.c' | xargs clang-format --dry-run --Werror
+  ```
+
+---
+
+## Repository Layout & Docs
+
+```text
+.
+├── engine/      # Implemented L0–L2 modules (core, platform, shader_lib, rhi, render_graph)
+├── tests/       # Unit, determinism, Slang ABI, layering, Wayland, and headless Vulkan validation suites
+├── cmake/       # Compiler flags, pinned FetchContent deps, Slang rules, layering/SPDX checks
+├── docs/        # Delivery roadmap, Mirror-0 prototype spec, and subsystem designs
+└── .github/     # Hosted CI workflows (Linux Clang/GCC + Windows MSVC + clang-format)
+```
+
+- [ARCHITECTURE_CHARTER.md](./ARCHITECTURE_CHARTER.md) — Authoritative architecture specification and conventions
+- [AGENTS.md](./AGENTS.md) — Engineering governance, code-shape rules, and verification requirements
+- [docs/roadmap.md](./docs/roadmap.md) — Phased delivery plan, exit criteria, and recorded outcomes
+- [docs/prototype.md](./docs/prototype.md) — Phase 4 *Mirror-0* vertical-slice architecture gate
+- [docs/render_graph.md](./docs/render_graph.md) — Declarative Render Graph design
+
+---
+
+## License
+
+Licensed under the [Apache License, Version 2.0](./LICENSE). Every source file carries an `SPDX-License-Identifier: Apache-2.0` header.
