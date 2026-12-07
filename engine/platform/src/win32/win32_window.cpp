@@ -13,6 +13,10 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+// Wide-character Win32 API throughout; also makes resource macros such as IDC_ARROW LPCWSTR.
+#ifndef UNICODE
+#define UNICODE
+#endif
 #include <windows.h>
 #include <windowsx.h>
 
