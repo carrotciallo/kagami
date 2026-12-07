@@ -39,12 +39,13 @@ rules.ninja
 *.gcda
 *.profraw
 *.profdata
-core
-core.*
-vgcore.*
-asan.*
-ubsan.*
-tsan.*
+# Core dumps & sanitizer logs: match numeric suffixes only, so engine/core/,
+# core.cpp and *.supp / *.cmake sanitizer configs stay tracked.
+core.[0-9]*
+vgcore.[0-9]*
+asan.[0-9]*
+ubsan.[0-9]*
+tsan.[0-9]*
 
 # Compiled shaders & Slang caches (source .slang files ARE tracked)
 *.spv
