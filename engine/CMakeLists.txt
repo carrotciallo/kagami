@@ -6,6 +6,10 @@
 
 # Layer 0
 kagami_add_module(NAME core LAYER 0)
+if(KAGAMI_ENABLE_TRACY)
+    target_link_libraries(kagami_core PUBLIC Tracy::TracyClient)
+    target_compile_definitions(kagami_core PUBLIC KAGAMI_ENABLE_TRACY=1)
+endif()
 kagami_add_module(NAME platform LAYER 0 DEPS core)
 if(UNIX)
     include(KagamiLinuxPlatform)

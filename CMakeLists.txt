@@ -12,6 +12,7 @@ endif()
 
 option(KAGAMI_BUILD_TESTS "Build Kagami tests" ON)
 option(KAGAMI_ENABLE_CLANG_TIDY "Run clang-tidy on Kagami targets while compiling" OFF)
+option(KAGAMI_ENABLE_TRACY "Build the Tracy profiler client into the engine (profile preset)" OFF)
 set(KAGAMI_SANITIZER "" CACHE STRING
     "Sanitizers for all targets: empty, 'address;undefined' or 'thread'")
 

@@ -49,6 +49,12 @@
       "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
     },
     {
+      "name": "profile",
+      "displayName": "Clang RelWithDebInfo + Tracy",
+      "inherits": "linux-clang",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "KAGAMI_ENABLE_TRACY": "ON" }
+    },
+    {
       "name": "gcc-dev",
       "displayName": "GCC Debug",
       "inherits": "linux-base",
@@ -77,6 +83,7 @@
     { "name": "asan", "configurePreset": "asan", "jobs": 8 },
     { "name": "tsan", "configurePreset": "tsan", "jobs": 8 },
     { "name": "release", "configurePreset": "release", "jobs": 8 },
+    { "name": "profile", "configurePreset": "profile", "jobs": 8 },
     { "name": "gcc-dev", "configurePreset": "gcc-dev", "jobs": 8 },
     { "name": "mingw-cross", "configurePreset": "mingw-cross", "jobs": 8 },
     { "name": "msvc-dev", "configurePreset": "msvc-dev", "jobs": 8 }
@@ -87,6 +94,7 @@
     { "name": "asan", "inherits": "test-base", "configurePreset": "asan" },
     { "name": "tsan", "inherits": "test-base", "configurePreset": "tsan" },
     { "name": "release", "inherits": "test-base", "configurePreset": "release" },
+    { "name": "profile", "inherits": "test-base", "configurePreset": "profile" },
     { "name": "gcc-dev", "inherits": "test-base", "configurePreset": "gcc-dev" },
     { "name": "mingw-cross", "inherits": "test-base", "configurePreset": "mingw-cross" },
     { "name": "msvc-dev", "inherits": "test-base", "configurePreset": "msvc-dev" }

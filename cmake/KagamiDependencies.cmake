@@ -47,6 +47,20 @@ foreach(_artifact IN ITEMS KAGAMI_SLANGC _slang_library)
     endif()
 endforeach()
 
+# --- Tracy (BSD-3-Clause), opt-in profiling client ----------------------------------------------
+# Release v0.15.0 (2026-11-05). Events are streamed to a connected profiler, or buffered until
+# one connects; KAGAMI_ENABLE_TRACY is off by default and only the `profile` preset enables it.
+if(KAGAMI_ENABLE_TRACY)
+    set(TRACY_ENABLE ON CACHE BOOL "" FORCE)
+    set(TRACY_STATIC ON CACHE BOOL "" FORCE)
+    FetchContent_Declare(kagami_tracy
+        URL "https://github.com/wolfpld/tracy/archive/refs/tags/v0.15.0.tar.gz"
+        URL_HASH SHA256=3d57da54aa67d7875da1e8fecd0bd5957675cef73c27dd52bffb6ab8d290a5e6
+        DOWNLOAD_EXTRACT_TIMESTAMP ON
+        SYSTEM)
+    FetchContent_MakeAvailable(kagami_tracy)
+endif()
+
 # --- doctest (MIT), test-only -------------------------------------------------------------------
 if(KAGAMI_BUILD_TESTS)
     set(DOCTEST_WITH_TESTS OFF CACHE BOOL "" FORCE)
