@@ -67,7 +67,8 @@ TEST_CASE("visbuffer writes instance ids and culls back faces") {
         CAPTURE(thirdFacesCamera);
         const RendererFixture f;
         const QuadScene scene(f, {}, thirdFacesCamera);
-        const auto r = f.render(scene.frame, kExtent, Readback::Visibility | Readback::Motion);
+        const auto r = f.render(
+            scene.frame, {.extent = kExtent, .readbacks = Readback::Visibility | Readback::Motion});
         // Projected centers: x = 32 +- 11.7 px for the side quads; the top quad spans y 7..21.
         CHECK(instanceAt(r, 20, 32) == 0);
         CHECK(instanceAt(r, 44, 32) == 1);
@@ -84,8 +85,9 @@ TEST_CASE("pick resolves entity and absolute position far from the origin") {
     const Vec3d origin{1.0e7, -2.5e6, 4.0e6};
     const RendererFixture f;
     const QuadScene scene(f, origin, true);
-    const auto r =
-        f.render(scene.frame, kExtent, Readback::Visibility | Readback::Pick, 1, {44, 32});
+    const auto r = f.render(scene.frame, {.extent = kExtent,
+                                          .readbacks = Readback::Visibility | Readback::Pick,
+                                          .pickPixel = {44, 32}});
     CHECK(instanceAt(r, 20, 32) == 0);
     REQUIRE(r.pick.has_value());
     const renderer::PickHit pick = r.pick.value_or(renderer::PickHit{});
@@ -106,13 +108,14 @@ TEST_CASE("white furnace: a convex Lambertian sphere matches the environment") {
     const std::array instances{renderer::InstanceDesc{
         .mesh = sphere, .material = white, .current = place, .previous = place}};
     const renderer::CameraDesc camera = cameraAt({0.0, 0.0, 4.0});
-    constexpr float kEnvironment = 2.0F;
+    constexpr float kEnvironment = 1.0F; // A5a: uniform L = 1.
     const renderer::FrameDesc frame{.camera = camera,
                                     .previousCamera = camera,
                                     .instances = instances,
                                     .environment = {kEnvironment, kEnvironment, kEnvironment},
                                     .accumulation = renderer::Accumulation::Converge};
-    const auto r = f.render(frame, kExtent, Readback::Radiance | Readback::Visibility, 4);
+    const auto r = f.render(
+        frame, {.extent = kExtent, .readbacks = Readback::Radiance | Readback::Visibility}, 4);
     std::uint32_t covered = 0;
     float worst = 0.0F;
     for (std::uint32_t y = 0; y < kExtent.height; ++y) {
@@ -150,9 +153,9 @@ TEST_CASE("directional light on a Lambertian plane matches albedo * E / pi") {
                                     .instances = instances,
                                     .lights = lights,
                                     .accumulation = renderer::Accumulation::Converge};
-    const auto r = f.render(frame, kExtent, Readback::Radiance, 2);
+    const auto r = f.render(frame, {.extent = kExtent, .readbacks = Readback::Radiance}, 2);
     const float expected = kAlbedo * kIlluminance / std::numbers::pi_v<float>;
-    for (const auto [x, y] : {std::pair{32U, 32U}, std::pair{5U, 5U}, std::pair{60U, 40U}}) {
+    for (const auto& [x, y] : {std::pair{32U, 32U}, std::pair{5U, 5U}, std::pair{60U, 40U}}) {
         CAPTURE(x);
         CAPTURE(y);
         for (const float c : radianceAt(r, x, y)) {

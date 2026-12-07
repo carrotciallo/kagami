@@ -80,18 +80,16 @@ struct RendererFixture {
         return value(renderer->addMaterial(material), "addMaterial");
     }
 
-    /// Renders `frames` frames (the last with `readbacks`) and returns its readback.
-    [[nodiscard]] renderer::FrameReadback
-    render(renderer::FrameDesc frame, platform::Extent extent, renderer::Readback readbacks,
-           std::uint32_t frames = 1, std::array<std::uint32_t, 2> pickPixel = {0, 0}) const {
+    /// Renders `frames` frames into `target` (readbacks only on the last) and returns them.
+    [[nodiscard]] renderer::FrameReadback render(renderer::FrameDesc frame,
+                                                 renderer::FrameTarget target,
+                                                 std::uint32_t frames = 1) const {
+        const renderer::Readback readbacks = target.readbacks;
         for (std::uint32_t i = 0; i < frames; ++i) {
             unwrap(device->beginFrame(), "beginFrame");
             frame.frameIndex = i;
             frame.resetHistory = i == 0;
-            const renderer::FrameTarget target{
-                .extent = extent,
-                .readbacks = i + 1 == frames ? readbacks : renderer::Readback::None,
-                .pickPixel = pickPixel};
+            target.readbacks = i + 1 == frames ? readbacks : renderer::Readback::None;
             unwrap(renderer->renderFrame(frame, target), "renderFrame");
         }
         return value(renderer->readback(), "readback");

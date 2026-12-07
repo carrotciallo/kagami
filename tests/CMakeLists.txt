@@ -250,7 +250,8 @@ if(NOT CMAKE_CROSSCOMPILING)
     # Renderer suite: headless offscreen frames through the full Mirror-0 pass chain.
     add_executable(kagami_renderer_gpu_tests
         rhi/rhi_gpu_main.cpp
-        renderer/renderer_gpu_test.cpp)
+        renderer/renderer_gpu_test.cpp
+        renderer/renderer_color_test.cpp)
     target_link_libraries(kagami_renderer_gpu_tests PRIVATE kagami::renderer doctest::doctest)
     target_compile_definitions(kagami_renderer_gpu_tests PRIVATE
         KAGAMI_RHI_SPIRV_DIR="${CMAKE_CURRENT_BINARY_DIR}/spirv"
