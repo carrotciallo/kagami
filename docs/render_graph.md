@@ -94,7 +94,11 @@ Offsets come from first-fit interval packing over the RHI-reported size and alig
 one memory block per frame slot (`kFramesInFlight` blocks), so frame N+1 never overwrites
 memory frame N may still use. A resource placed over a previous occupant starts in `Undefined`:
 the graph emits a global memory barrier from the occupants' last accesses to the first use and,
-for textures, chains the `Undefined` transition after those accesses.
+for textures, chains the `Undefined` transition after those accesses (stages and accesses, so a
+write-only predecessor such as a color attachment is covered). Buffers and textures are packed in
+separate regions and never alias each other: the texture region starts at the buffer end rounded
+up to `max(bufferImageGranularity, largest texture alignment)`, so linear and optimal resources
+never share a granularity page.
 
 The physical resources are cached: if the next frame produces the same layout (descriptor,
 offset, block size) for a slot, they are reused; otherwise the old ones are retired through the
@@ -113,11 +117,14 @@ graph publishes `PassTiming {name, queue, begin, end}` in device ticks. Device t
 queues share the device time domain; `rhi::Device::calibrateTimestamps()` maps them to the host
 monotonic clock when `VK_KHR_calibrated_timestamps` is available. Timings of frame N are
 published by the `execute()` of frame N + `kFramesInFlight`, which recycles the same slot.
+`execute()` runs at most once per device frame. Timestamps the device left unwritten (zero) are
+never published.
 
 Tracy (pinned release, BSD-3-Clause) is behind `KAGAMI_ENABLE_TRACY` (off by default):
 `core` exposes CPU zone macros, and the graph forwards resolved pass timings as Tracy GPU zones
 (one GPU context per timed queue, with the queue index as context id since the engine owns every
-GPU context in the process). A context starts at a calibrated device time when supported,
+GPU context in the process; context announcement and query ids are process-wide, so several
+graphs share the contexts). A context starts at a calibrated device time when supported,
 otherwise at its first published timestamp; there is no periodic recalibration, so clock drift
 over long captures is not corrected. The client is not built on demand: events are buffered until
 a profiler connects, which keeps GPU contexts announced before the connection valid. The

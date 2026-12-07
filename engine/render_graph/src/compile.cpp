@@ -155,10 +155,12 @@ void RenderGraph::Impl::computeLifetimes() {
 std::uint64_t RenderGraph::Impl::firstFit(const Lifetime& lifetime) {
     const std::uint64_t size = lifetime.requirements.size;
     const std::uint64_t alignment = std::max<std::uint64_t>(lifetime.requirements.alignment, 1);
-    // First fit among ranges of resources that overlap in time (or cannot alias).
+    // First fit among ranges of the same class (buffers or textures) that overlap in time (or
+    // cannot alias). The two classes are packed separately; see placeTransients().
     occupied.clear();
     for (const TransientPlacement& placed : plan.transients) {
-        if (conflicts(lifetime, lifetimes[placed.resource])) {
+        const Lifetime& other = lifetimes[placed.resource];
+        if (other.texture == lifetime.texture && conflicts(lifetime, other)) {
             occupied.emplace_back(placed.offset, placed.offset + placed.size);
         }
     }
@@ -188,14 +190,17 @@ Result<void> RenderGraph::Impl::placeTransients(const MemoryOracle& oracle) {
         }
         Lifetime& lifetime = lifetimes[r];
         lifetime.requirements = *requirements;
+        lifetime.texture = resource.kind == ResourceKind::Texture;
         memoryTypeBits &= requirements->memoryTypeBits;
         const std::uint64_t size = requirements->size;
         const std::uint64_t offset = firstFit(lifetime);
 
         for (const TransientPlacement& placed : plan.transients) {
-            const bool sharesMemory =
-                placed.offset < offset + size && offset < placed.offset + placed.size;
-            if (sharesMemory && !conflicts(lifetime, lifetimes[placed.resource])) {
+            const Lifetime& other = lifetimes[placed.resource];
+            const bool sharesMemory = other.texture == lifetime.texture &&
+                                      placed.offset < offset + size &&
+                                      offset < placed.offset + placed.size;
+            if (sharesMemory && !conflicts(lifetime, other)) {
                 aliasPredecessors.emplace_back(r, placed.resource);
             }
         }
@@ -205,8 +210,8 @@ Result<void> RenderGraph::Impl::placeTransients(const MemoryOracle& oracle) {
                                                      .firstUse = lifetime.first,
                                                      .lastUse = lifetime.last});
         plan.transientBytes += size;
-        plan.blockBytes = std::max(plan.blockBytes, offset + size);
     }
+    separateTextureRegion(oracle.bufferImageGranularity());
     if (!transientOrder.empty()) {
         if (memoryTypeBits == 0) {
             return makeError(ErrorCode::Unsupported, "transient resources share no memory type");
@@ -214,6 +219,30 @@ Result<void> RenderGraph::Impl::placeTransients(const MemoryOracle& oracle) {
         plan.memoryTypeBits = memoryTypeBits;
     }
     return {};
+}
+
+void RenderGraph::Impl::separateTextureRegion(std::uint64_t granularity) {
+    // Linear buffers and optimal-tiling textures must not share a bufferImageGranularity page,
+    // so textures go after the buffer region, starting on a page boundary. The start is also a
+    // multiple of every texture alignment (all powers of two), which keeps their offsets valid.
+    std::uint64_t bufferEnd = 0;
+    std::uint64_t textureAlignment = std::max<std::uint64_t>(granularity, 1);
+    for (const TransientPlacement& placed : plan.transients) {
+        const Lifetime& lifetime = lifetimes[placed.resource];
+        if (lifetime.texture) {
+            textureAlignment = std::max(textureAlignment, lifetime.requirements.alignment);
+        } else {
+            bufferEnd = std::max(bufferEnd, placed.offset + placed.size);
+        }
+    }
+    const std::uint64_t textureStart = alignUp(bufferEnd, textureAlignment);
+    plan.blockBytes = 0;
+    for (TransientPlacement& placed : plan.transients) {
+        if (lifetimes[placed.resource].texture) {
+            placed.offset += textureStart;
+        }
+        plan.blockBytes = std::max(plan.blockBytes, placed.offset + placed.size);
+    }
 }
 
 // --- Batches -------------------------------------------------------------------------------------
@@ -304,7 +333,6 @@ void RenderGraph::Impl::initTrack(std::uint32_t resource, QueueType queue, std::
         }
     }
     if (previous.stages != PipelineStage::None) {
-        track.aliasSrc = previous;
         preBarriers.push_back(PlannedBarrier{
             .kind = PlannedBarrier::Kind::Global,
             .resource = resource,
@@ -313,8 +341,10 @@ void RenderGraph::Impl::initTrack(std::uint32_t resource, QueueType queue, std::
             .srcQueue = queue,
             .dstQueue = queue});
         if (r.kind == ResourceKind::Texture) {
-            // The layout transition itself must also follow the previous occupants.
-            track.lastWrite = {previous.stages, rhi::Access::None};
+            // The layout transition writes the image memory too: it is ordered only by its own
+            // barrier's first scope, so that scope repeats the occupants' accesses (with their
+            // writes made available) rather than relying on the sibling global barrier.
+            track.lastWrite = previous;
         }
     }
 }
@@ -356,12 +386,14 @@ void RenderGraph::Impl::transition(std::uint32_t resource, QueueType queue, cons
 
     if (track.queue != queue) {
         if (r.kind == ResourceKind::AccelerationStructure) {
-            // Concurrent storage: the timeline wait is a full memory dependency.
+            // Concurrent storage: the timeline wait is a full memory dependency, and the old
+            // queue's stages must not leak into a barrier recorded on this queue.
             track = Track{.touched = true,
                           .allVisible = true,
                           .queue = queue,
                           .lastPass = track.lastPass,
                           .lastBatch = track.lastBatch};
+            barrier.src = {};
         } else {
             KAGAMI_ASSERT(track.lastPass != kInvalidIndex, "ownership release without a pass");
             releases.push_back(Deferred{.owner = track.lastPass, .barrier = barrier});
@@ -425,7 +457,9 @@ void RenderGraph::Impl::applyExport(std::uint32_t resource) {
         // initTrack may have queued alias barriers in preBarriers; imports never alias.
         KAGAMI_ASSERT(preBarriers.size() == before, "unexpected pre-pass barrier for an export");
         r.exportBatch = batch;
-        batchBuilds[batch].presents = batchBuilds[batch].presents || r.swapchain.isValid();
+        if (r.swapchain.isValid()) {
+            markPresenting(batch);
+        }
         return;
     }
     if (track.queue != queue) {
@@ -439,8 +473,16 @@ void RenderGraph::Impl::applyExport(std::uint32_t resource) {
     transition(resource, queue, mapping, false, &releases, track.lastPass);
     r.exportBatch = track.lastBatch;
     if (r.swapchain.isValid()) {
-        batchBuilds[track.lastBatch].presents = true;
+        markPresenting(track.lastBatch);
     }
+}
+
+void RenderGraph::Impl::markPresenting(std::uint32_t batch) {
+    // A submission carries one acquire wait and one present signal.
+    KAGAMI_ASSERT(!batchBuilds[batch].presents,
+                  "one swapchain per batch: present further swapchains from separate passes "
+                  "split by a dependency, or from separate graphs");
+    batchBuilds[batch].presents = true;
 }
 
 void RenderGraph::Impl::deriveSynchronization() {
@@ -479,6 +521,8 @@ void RenderGraph::Impl::deriveSynchronization() {
             static_cast<std::uint32_t>(preBarriers.size()) - passBuilds.back().firstBarrier;
     }
     for (std::uint32_t r = 0; r < resources.size(); ++r) {
+        KAGAMI_ASSERT(resources[r].exported || !resources[r].swapchain.isValid(),
+                      "swapchain images must be exported with Access::Present");
         if (resources[r].exported) {
             applyExport(r);
         }

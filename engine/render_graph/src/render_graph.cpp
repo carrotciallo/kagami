@@ -302,22 +302,30 @@ const Plan& RenderGraph::plan() const noexcept {
 }
 
 rhi::SyncPoint RenderGraph::exportSyncPoint(TextureId texture) const {
-    return impl_->exportSyncPoint(texture.index);
+    return impl_->exportSyncPoint(texture.index, ResourceKind::Texture);
 }
 
 rhi::SyncPoint RenderGraph::exportSyncPoint(BufferId buffer) const {
-    return impl_->exportSyncPoint(buffer.index);
+    return impl_->exportSyncPoint(buffer.index, ResourceKind::Buffer);
 }
 
 rhi::SyncPoint RenderGraph::exportSyncPoint(AccelerationStructureId structure) const {
-    return impl_->exportSyncPoint(structure.index);
+    return impl_->exportSyncPoint(structure.index, ResourceKind::AccelerationStructure);
 }
 
-rhi::SyncPoint RenderGraph::Impl::exportSyncPoint(std::uint32_t resource) const {
-    const Resource& r = resources.at(resource);
+const Resource& RenderGraph::Impl::resource(std::uint32_t index, ResourceKind kind) const {
+    KAGAMI_ASSERT(index < resources.size(), "invalid resource id");
+    const Resource& r = resources[index];
+    KAGAMI_ASSERT(r.kind == kind, "resource id of the wrong kind");
+    return r;
+}
+
+rhi::SyncPoint RenderGraph::Impl::exportSyncPoint(std::uint32_t index, ResourceKind kind) const {
+    const Resource& r = resource(index, kind);
     KAGAMI_ASSERT(r.exported && compiled, "no export sync point before execute()");
     if (r.exportBatch == kInvalidIndex) {
-        return rhi::SyncPoint{.queue = r.final.queue, .value = 0}; // untouched: already complete
+        // No submission touched it this frame: it is ready once its import wait is.
+        return r.wait.value_or(rhi::SyncPoint{.queue = r.final.queue, .value = 0});
     }
     KAGAMI_ASSERT(r.exportBatch < batchSignals.size(), "no export sync point before execute()");
     return batchSignals[r.exportBatch];
@@ -341,6 +349,8 @@ std::uint32_t RenderGraph::Impl::addUse(std::uint32_t pass, std::uint32_t resour
     KAGAMI_ASSERT(access != Access::None && access != Access::Present && access != Access::HostRead,
                   "None, Present and HostRead are import/export states");
     Pass& p = passes[pass];
+    KAGAMI_ASSERT(!r.swapchain.isValid() || p.queue == rhi::QueueType::Graphics,
+                  "swapchain images are used on the graphics queue only");
     for (std::uint32_t i = p.firstUse; i < p.firstUse + p.useCount; ++i) {
         KAGAMI_ASSERT(uses[i].resource != resource, "a resource is used once per pass");
     }
@@ -397,22 +407,16 @@ void PassBuilder::sideEffect() {
 // --- PassContext ---------------------------------------------------------------------------------
 
 rhi::TextureHandle PassContext::texture(TextureId id) const {
-    const Resource& r = graph_->impl_->resources.at(id.index);
-    KAGAMI_ASSERT(r.kind == ResourceKind::Texture, "resource id of the wrong kind");
-    return r.texture;
+    return graph_->impl_->resource(id.index, ResourceKind::Texture).texture;
 }
 
 rhi::BufferHandle PassContext::buffer(BufferId id) const {
-    const Resource& r = graph_->impl_->resources.at(id.index);
-    KAGAMI_ASSERT(r.kind == ResourceKind::Buffer, "resource id of the wrong kind");
-    return r.buffer;
+    return graph_->impl_->resource(id.index, ResourceKind::Buffer).buffer;
 }
 
 rhi::AccelerationStructureHandle
 PassContext::accelerationStructure(AccelerationStructureId id) const {
-    const Resource& r = graph_->impl_->resources.at(id.index);
-    KAGAMI_ASSERT(r.kind == ResourceKind::AccelerationStructure, "resource id of the wrong kind");
-    return r.structure;
+    return graph_->impl_->resource(id.index, ResourceKind::AccelerationStructure).structure;
 }
 
 } // namespace kagami::rg

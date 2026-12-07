@@ -34,6 +34,9 @@ public:
         return rhi::MemoryRequirements{
             .size = (desc.size + 255) / 256 * 256, .alignment = 256, .memoryTypeBits = 0x3};
     }
+    [[nodiscard]] std::uint64_t bufferImageGranularity() const override { return kGranularity; }
+
+    static constexpr std::uint64_t kGranularity = 1024;
 };
 
 const auto kNoop = [](rg::PassContext&) {};
@@ -369,6 +372,103 @@ TEST_CASE("exports: presentation, queue hand-over and external waits") {
     CHECK(compute.waits[static_cast<std::size_t>(QueueType::Graphics)] == 0);
     REQUIRE(compute.trailingCount == 1);
     CHECK((plan.trailing(compute)[0].srcQueue == QueueType::Graphics));
+}
+
+TEST_CASE("a concurrent acceleration structure changes queue with a wait and no foreign stages") {
+    rg::RenderGraph graph;
+    auto tlas = graph.importAccelerationStructure(rhi::AccelerationStructureHandle::fromParts(3, 1),
+                                                  rg::ImportDesc{.name = "tlas"});
+    {
+        auto p = graph.addPass("trace_fragment", QueueType::Graphics, kNoop);
+        p.read(tlas, rg::Access::AccelerationStructureRead, rg::ShaderStages::Fragment);
+        p.sideEffect();
+    }
+    {
+        auto p = graph.addPass("refit", QueueType::AsyncCompute, kNoop);
+        tlas = p.write(tlas, rg::Access::AccelerationStructureWrite);
+    }
+    graph.exportAccelerationStructure(tlas, {.access = rg::Access::AccelerationStructureRead,
+                                             .stages = rg::ShaderStages::Compute,
+                                             .queue = QueueType::AsyncCompute});
+    compile(graph);
+    const rg::Plan& plan = graph.plan();
+
+    REQUIRE(plan.batches.size() == 2);
+    CHECK(plan.batches[1].waits[static_cast<std::size_t>(QueueType::Graphics)] == 0);
+    // The timeline wait orders the hand-over; no barrier on the compute queue may name the
+    // graphics queue's fragment stage, and none is needed.
+    for (const rg::PlannedBarrier& barrier : plan.barriers) {
+        CHECK((barrier.src.stages & PipelineStage::FragmentShader) == PipelineStage::None);
+    }
+}
+
+TEST_CASE("a texture placed over a write-only predecessor orders its transition after the write") {
+    rg::RenderGraph graph;
+    auto scratch = graph.createTexture(colorTarget("scratch"));
+    auto target = graph.createTexture(colorTarget("target"));
+    auto out = importedReadback(graph);
+    {
+        auto p = graph.addPass("write_only", QueueType::Graphics, kNoop);
+        scratch = p.write(scratch, rg::Access::ColorAttachmentWrite);
+        p.sideEffect();
+    }
+    {
+        auto p = graph.addPass("draw", QueueType::Graphics, kNoop);
+        target = p.write(target, rg::Access::ColorAttachmentWrite);
+    }
+    {
+        auto p = graph.addPass("copy", QueueType::Graphics, kNoop);
+        p.read(target, rg::Access::TransferSrc);
+        out = p.write(out, rg::Access::TransferDst);
+    }
+    graph.exportBuffer(out, {.access = rg::Access::HostRead, .queue = QueueType::Graphics});
+    compile(graph);
+    const rg::Plan& plan = graph.plan();
+
+    REQUIRE(plan.transients.size() == 2);
+    CHECK(plan.transients[0].offset == plan.transients[1].offset);
+    const auto beforeDraw = barriersFor(plan.barriersBefore(plannedPass(plan, 1)), target.index);
+    const auto layout =
+        std::ranges::find(beforeDraw, rg::PlannedBarrier::Kind::Texture, &rg::PlannedBarrier::kind);
+    REQUIRE(layout != beforeDraw.end());
+    CHECK((layout->oldLayout == TextureLayout::Undefined));
+    CHECK((layout->src.stages & PipelineStage::ColorAttachmentOutput) ==
+          PipelineStage::ColorAttachmentOutput);
+    CHECK((layout->src.access & rhi::Access::ColorAttachmentWrite) ==
+          rhi::Access::ColorAttachmentWrite);
+}
+
+TEST_CASE("buffers and textures never share a bufferImageGranularity page") {
+    rg::RenderGraph graph;
+    auto buffer = graph.createBuffer(
+        rhi::BufferDesc{.size = 100, .usage = rhi::BufferUsage::Storage, .debugName = "small"});
+    auto texture = graph.createTexture(colorTarget("texture"));
+    auto out = importedReadback(graph);
+    {
+        auto p = graph.addPass("produce", QueueType::Graphics, kNoop);
+        buffer = p.write(buffer, rg::Access::StorageWrite, rg::ShaderStages::Compute);
+        texture = p.write(texture, rg::Access::ColorAttachmentWrite);
+    }
+    {
+        auto p = graph.addPass("consume", QueueType::Graphics, kNoop);
+        p.read(buffer, rg::Access::StorageRead, rg::ShaderStages::Compute);
+        p.read(texture, rg::Access::SampledRead, rg::ShaderStages::Compute);
+        out = p.write(out, rg::Access::StorageWrite, rg::ShaderStages::Compute);
+    }
+    graph.exportBuffer(out, {.access = rg::Access::HostRead, .queue = QueueType::Graphics});
+    compile(graph);
+    const rg::Plan& plan = graph.plan();
+
+    REQUIRE(plan.transients.size() == 2);
+    const auto placement = [&](std::uint32_t resource) {
+        return *std::ranges::find(plan.transients, resource, &rg::TransientPlacement::resource);
+    };
+    const rg::TransientPlacement b = placement(buffer.index);
+    const rg::TransientPlacement t = placement(texture.index);
+    CHECK(b.offset == 0);
+    CHECK(t.offset % kPage == 0);
+    CHECK(t.offset / FakeOracle::kGranularity > (b.offset + b.size - 1) / FakeOracle::kGranularity);
+    CHECK(plan.memoryTypeBits == 0x3);
 }
 
 TEST_CASE("pass callbacks are stored inline") {

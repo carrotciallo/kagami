@@ -65,7 +65,6 @@ struct Track {
     rhi::StageAccess visible;
     std::uint32_t lastPass = kInvalidIndex;  ///< Index into the temporary pass list.
     std::uint32_t lastBatch = kInvalidIndex; ///< Creation index of that pass's batch.
-    rhi::StageAccess aliasSrc;               ///< Accesses of previous occupants of its memory.
 };
 
 /// Batch bookkeeping during compile(), indexed by creation order.
@@ -105,6 +104,7 @@ struct Lifetime {
     std::uint32_t first = kInvalidIndex;
     std::uint32_t last = 0;
     std::uint8_t queues = 0; ///< Bit per QueueType.
+    bool texture = false;    ///< Optimal-tiling image (packed apart from linear buffers).
     rhi::MemoryRequirements requirements;
 };
 
@@ -171,8 +171,6 @@ struct RenderGraph::Impl {
     std::vector<rhi::TextureBarrier> textureScratch;
     std::vector<TimingRecord> published;
     std::vector<PassTiming> timings;
-    std::array<bool, rhi::kQueueTypeCount> profilerContexts{};
-    std::uint16_t profilerQuery = 0;
 
     std::uint32_t addUse(std::uint32_t pass, std::uint32_t resource, ResourceKind kind,
                          std::uint32_t version, Access access, ShaderStages stages, bool write);
@@ -184,6 +182,7 @@ struct RenderGraph::Impl {
     void cull();
     void computeLifetimes();
     [[nodiscard]] std::uint64_t firstFit(const Lifetime& lifetime);
+    void separateTextureRegion(std::uint64_t granularity);
     Result<void> placeTransients(const MemoryOracle& oracle);
     void deriveSynchronization();
     void applyUse(std::uint32_t resource, std::uint32_t livePass, rhi::QueueType queue,
@@ -197,6 +196,7 @@ struct RenderGraph::Impl {
     void requireWait(rhi::QueueType queue, std::uint32_t batch);
     std::uint32_t ensureOpenBatch(rhi::QueueType queue);
     void closeBatch(std::uint32_t batch);
+    void markPresenting(std::uint32_t batch);
     void finalizePlan();
 
     // execute() steps (execute.cpp).
@@ -210,7 +210,8 @@ struct RenderGraph::Impl {
     /// Tracy GPU zones for `timings` (no-op without KAGAMI_ENABLE_TRACY).
     void emitProfilerZones();
     void recordBarriers(rhi::CommandList& list, std::span<const PlannedBarrier> barriers);
-    [[nodiscard]] rhi::SyncPoint exportSyncPoint(std::uint32_t resource) const;
+    [[nodiscard]] rhi::SyncPoint exportSyncPoint(std::uint32_t index, ResourceKind kind) const;
+    [[nodiscard]] const Resource& resource(std::uint32_t index, ResourceKind kind) const;
 };
 
 /// Stages, accesses and layout of a graph access for a resource kind.

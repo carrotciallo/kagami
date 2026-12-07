@@ -366,6 +366,122 @@ TEST_CASE("aliased transients share memory and keep results exact across frames"
     test::requireCleanValidation(*device);
 }
 
+TEST_CASE("aliased textures and buffers render exact results, including over a write-only "
+          "predecessor") {
+    auto device = test::createDevice();
+    const auto spirv = test::loadSpirv("rhi/shaders/mesh_triangle");
+    const std::array formats{rhi::Format::Rgba8Unorm};
+    const auto pipeline =
+        value(device->createMeshPipeline(rhi::MeshPipelineDesc{.mesh = {spirv, "meshMain"},
+                                                               .fragment = {spirv, "fragmentMain"},
+                                                               .colorFormats = formats,
+                                                               .debugName = "triangle"}),
+              "pipeline");
+    constexpr std::uint32_t kSize = 64;
+    constexpr std::uint32_t kFill = 0x5A5A5A5AU;
+    const auto pixels =
+        hostBuffer(*device, std::uint64_t{kSize} * kSize * 4, rhi::MemoryLocation::Readback,
+                   rhi::BufferUsage::TransferDst, "pixels");
+    const auto words = hostBuffer(*device, 4096, rhi::MemoryLocation::Readback,
+                                  rhi::BufferUsage::TransferDst, "words");
+    const auto colorTarget = [](std::string_view name) {
+        return rhi::TextureDesc{.width = kSize,
+                                .height = kSize,
+                                .format = rhi::Format::Rgba8Unorm,
+                                .usage = rhi::TextureUsage::ColorAttachment |
+                                         rhi::TextureUsage::TransferSrc,
+                                .debugName = name};
+    };
+
+    rg::RenderGraph graph(device.get());
+    for (std::uint32_t frame = 0; frame < 3; ++frame) {
+        runFrame(*device, graph, [&](rg::RenderGraph& g) {
+            // `scratch` is written and never read; `target` takes over its memory.
+            auto scratch = g.createTexture(colorTarget("scratch"));
+            auto target = g.createTexture(colorTarget("target"));
+            auto staging = g.createBuffer(storageBuffer(1024, "staging"));
+            auto out = importBuffer(g, pixels, "pixels");
+            auto outWords = importBuffer(g, words, "words");
+            {
+                auto pass = g.addPass(
+                    "clear_scratch", QueueType::Graphics, [scratch](rg::PassContext& context) {
+                        const std::array colors{
+                            rhi::ColorAttachment{.texture = context.texture(scratch),
+                                                 .clearColor = {1.0F, 1.0F, 1.0F, 1.0F}}};
+                        context.commands().beginRendering(rhi::RenderingDesc{.colors = colors});
+                        context.commands().endRendering();
+                    });
+                scratch = pass.write(scratch, rg::Access::ColorAttachmentWrite);
+                pass.sideEffect();
+            }
+            {
+                auto pass = g.addPass(
+                    "triangle", QueueType::Graphics, [target, pipeline](rg::PassContext& context) {
+                        const std::array colors{
+                            rhi::ColorAttachment{.texture = context.texture(target),
+                                                 .clearColor = {0.0F, 0.0F, 0.0F, 1.0F}}};
+                        context.commands().beginRendering(rhi::RenderingDesc{.colors = colors});
+                        context.commands().bindPipeline(pipeline);
+                        context.commands().drawMeshTasks(1, 1, 1);
+                        context.commands().endRendering();
+                    });
+                target = pass.write(target, rg::Access::ColorAttachmentWrite);
+            }
+            {
+                auto pass = g.addPass("fill", QueueType::Graphics, [staging](rg::PassContext& c) {
+                    c.commands().fillBuffer(c.buffer(staging), 0, 4096, kFill);
+                });
+                staging = pass.write(staging, rg::Access::TransferDst);
+            }
+            {
+                auto pass = g.addPass(
+                    "readback", QueueType::Graphics,
+                    [target, staging, out, outWords](rg::PassContext& c) {
+                        c.commands().copyTextureToBuffer(c.texture(target), 0, c.buffer(out), 0);
+                        c.commands().copyBuffer(c.buffer(staging), 0, c.buffer(outWords), 0, 4096);
+                    });
+                pass.read(target, rg::Access::TransferSrc);
+                pass.read(staging, rg::Access::TransferSrc);
+                out = pass.write(out, rg::Access::TransferDst);
+                outWords = pass.write(outWords, rg::Access::TransferDst);
+            }
+            exportToHost(g, out);
+            exportToHost(g, outWords);
+            return out;
+        });
+
+        const rg::Plan& plan = graph.plan();
+        REQUIRE(plan.transients.size() == 3);
+        // Resources are numbered in declaration order: scratch, target, staging.
+        const auto placed = [&](std::uint32_t resource) {
+            const auto it =
+                std::ranges::find(plan.transients, resource, &rg::TransientPlacement::resource);
+            REQUIRE(it != plan.transients.end());
+            return *it;
+        };
+        const rg::TransientPlacement scratch = placed(0);
+        const rg::TransientPlacement target = placed(1);
+        const rg::TransientPlacement staging = placed(2);
+        CHECK(scratch.offset == target.offset);
+        // Buffers and textures never share a range; the texture region follows the buffers.
+        CHECK(staging.offset + staging.size <= target.offset);
+        CHECK(plan.blockBytes < plan.transientBytes);
+
+        const auto rgba = readback<std::uint8_t>(*device, pixels);
+        const auto pixel = [&](std::uint32_t x, std::uint32_t y) {
+            const std::size_t i = ((std::size_t{y} * kSize) + x) * 4;
+            return std::array{rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]};
+        };
+        using Rgba = std::array<std::uint8_t, 4>;
+        CHECK(pixel(32, 32) == Rgba{255, 0, 0, 255});
+        CHECK(pixel(2, 32) == Rgba{0, 0, 0, 255}); // not the scratch target's white
+        const auto values = readback<std::uint32_t>(*device, words);
+        CHECK(std::ranges::all_of(values, [](std::uint32_t v) { return v == kFill; }));
+    }
+    test::unwrap(device->waitIdle(), "waitIdle");
+    test::requireCleanValidation(*device);
+}
+
 TEST_CASE("async compute overlaps graphics according to pass timestamps") {
     auto device = test::createDevice();
     if (!device->queueInfo(QueueType::Graphics).timed ||
@@ -405,8 +521,12 @@ TEST_CASE("async compute overlaps graphics according to pass timestamps") {
     constexpr int kAttempts = 4;
     int overlapped = 0;
     std::optional<rhi::CalibratedTimestamp> calibration;
-    if (auto sample = device->calibrateTimestamps()) {
+    if (device->optionalFeatures().calibratedTimestamps) {
+        auto sample = device->calibrateTimestamps();
+        test::unwrap(sample, "calibrateTimestamps");
         calibration = *sample;
+    } else {
+        MESSAGE("calibrated timestamps unsupported: overlap measured on device ticks only");
     }
     for (int attempt = 0; attempt < kAttempts; ++attempt) {
         runFrame(*device, graph, [&](rg::RenderGraph& g) {
@@ -423,6 +543,11 @@ TEST_CASE("async compute overlaps graphics according to pass timestamps") {
         const auto compute = std::ranges::find(timings, "busy_compute", &rg::PassTiming::name);
         REQUIRE(graphics != timings.end());
         REQUIRE(compute != timings.end());
+        // Unavailable queries are never published, so both intervals are real.
+        REQUIRE(graphics->begin != 0);
+        REQUIRE(compute->begin != 0);
+        REQUIRE(graphics->end > graphics->begin);
+        REQUIRE(compute->end > compute->begin);
         const std::uint64_t start = std::max(graphics->begin, compute->begin);
         const std::uint64_t stop = std::min(graphics->end, compute->end);
         const double period = device->timestampPeriod();

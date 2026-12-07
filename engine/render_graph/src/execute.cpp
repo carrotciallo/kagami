@@ -26,6 +26,9 @@ public:
     requirements(const rhi::BufferDesc& desc) const override {
         return device_->memoryRequirements(desc);
     }
+    [[nodiscard]] std::uint64_t bufferImageGranularity() const override {
+        return device_->bufferImageGranularity();
+    }
 
 private:
     const rhi::Device* device_;
@@ -148,7 +151,9 @@ void RenderGraph::Impl::publishTimings(SlotCache& slot) {
     published.assign(slot.timings.begin(), slot.timings.end());
     for (const TimingRecord& record : published) {
         const std::span<const std::uint64_t> resolved = device->resolvedTimestamps(record.queue);
-        if (record.begin < resolved.size() && record.end < resolved.size()) {
+        // Unavailable queries (an abandoned or failed submission) resolve to 0.
+        if (record.begin < resolved.size() && record.end < resolved.size() &&
+            resolved[record.begin] != 0 && resolved[record.end] != 0) {
             timings.push_back(
                 PassTiming{.name = std::string_view(record.name.data(), record.nameLength),
                            .queue = record.queue,
@@ -249,6 +254,10 @@ Result<void> RenderGraph::execute() {
     KAGAMI_ASSERT(d.device != nullptr, "execute() needs a device");
     const rhi::Device& device = *d.device;
     SlotCache& slot = d.slots[device.frameIndex() % rhi::kFramesInFlight];
+    // A second execute() in the same frame would reuse transient memory still in use by the
+    // first one's submissions.
+    KAGAMI_ASSERT(slot.timingFrame != device.frameIndex(),
+                  "a render graph executes at most once per frame");
     d.publishTimings(slot);
     d.emitProfilerZones();
 

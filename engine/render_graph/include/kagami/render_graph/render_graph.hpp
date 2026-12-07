@@ -51,7 +51,7 @@ enum class Access : std::uint8_t {
     StorageWrite, ///< Storage read-modify-write in shaders (General).
     ColorAttachmentWrite,
     DepthAttachmentWrite,
-    DepthAttachmentRead, ///< Read-only depth test (DepthReadOnly).
+    DepthAttachmentRead, ///< Read-only depth test (DepthReadOnly; set DepthAttachment::readOnly).
     TransferSrc,
     TransferDst, ///< Copies and fills.
     IndirectRead,
@@ -174,6 +174,9 @@ public:
     requirements(const rhi::TextureDesc& desc) const = 0;
     [[nodiscard]] virtual Result<rhi::MemoryRequirements>
     requirements(const rhi::BufferDesc& desc) const = 0;
+    /// VkPhysicalDeviceLimits::bufferImageGranularity: buffers and optimal-tiling textures
+    /// placed in one block must not share a page of this size.
+    [[nodiscard]] virtual std::uint64_t bufferImageGranularity() const = 0;
 
 protected:
     MemoryOracle() = default;
