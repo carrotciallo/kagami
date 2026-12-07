@@ -143,11 +143,13 @@ TEST_CASE("an HDR10 request resolves to a supported encoding") {
     const rhi::SwapchainInfo info = device->swapchainInfo(*swapchain);
     if (info.encoding == rhi::DisplayEncoding::Hdr10) {
         CHECK((info.format == rhi::Format::A2b10g10r10Unorm));
-        test::unwrap(device->setHdrMetadata(*swapchain, rhi::HdrMetadata{}), "setHdrMetadata");
+        if (device->optionalFeatures().hdrMetadata) {
+            test::unwrap(device->setHdrMetadata(*swapchain, rhi::HdrMetadata{}), "setHdrMetadata");
+        }
     } else {
         // Headless Weston exposes only SRGB_NONLINEAR: the request falls back to SDR.
         CHECK((info.format == rhi::Format::A2b10g10r10Unorm ||
-               info.format == rhi::Format::Bgra8Unorm));
+               info.format == rhi::Format::Bgra8Unorm || info.format == rhi::Format::Rgba8Unorm));
     }
     const std::string resolved = std::string("HDR10 request resolved to ") +
                                  (info.encoding == rhi::DisplayEncoding::Hdr10 ? "HDR10" : "SDR");

@@ -167,14 +167,22 @@ kagami_add_slang_spirv(kagami_rhi_test_shaders SOURCES
 # so results do not depend on the host. The loader keeps driver and layer libraries mapped until
 # exit: LeakSanitizer cannot see roots held by an unloaded library's globals and would report
 # them as leaks, and unloaded frames cannot be symbolized. TSan reads the committed driver/loader
-# suppressions (tests/support/tsan_suppressions.txt).
+# suppressions (tests/support/tsan_suppressions.txt). Mesa's on-disk shader cache is disabled:
+# tests stay hermetic (no writes to the user's cache) and Mesa's cache worker threads, whose
+# internal pthread_barrier use TSan reports as a race, are never started.
 set(_kagami_gpu_test_env
     "VK_LOADER_LAYERS_DISABLE=~implicit~"
-    "VK_LOADER_DISABLE_DYNAMIC_LIBRARY_UNLOADING=1")
+    "VK_LOADER_DISABLE_DYNAMIC_LIBRARY_UNLOADING=1"
+    "MESA_SHADER_CACHE_DISABLE=true")
 if("thread" IN_LIST KAGAMI_SANITIZER)
     list(APPEND _kagami_gpu_test_env
          "TSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/support/tsan_suppressions.txt")
 endif()
+
+# Every validation message is also logged ("vulkan validation: ..."). Tests check the count
+# before tearing the device down; this pattern also fails a test for messages emitted during
+# vkDestroyDevice/vkDestroyInstance (for example leaked objects), after the last check.
+set(_kagami_validation_log_pattern "vulkan validation: ")
 
 # GPU suites need a Vulkan 1.4 device with the Charter capability profile; they exit 77 (skip)
 # without one unless KAGAMI_REQUIRE_GPU=1. Each runs once per validation pass (AGENTS.md §4.3).
@@ -190,6 +198,7 @@ if(NOT CMAKE_CROSSCOMPILING)
         add_test(NAME rhi.gpu.${_pass} COMMAND kagami_rhi_gpu_tests)
         set_tests_properties(rhi.gpu.${_pass} PROPERTIES
             SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu
+            FAIL_REGULAR_EXPRESSION "${_kagami_validation_log_pattern}"
             ENVIRONMENT "KAGAMI_TEST_VALIDATION=${_pass};${_kagami_gpu_test_env}")
     endforeach()
 
@@ -209,6 +218,7 @@ if(NOT CMAKE_CROSSCOMPILING)
                         "${CMAKE_CURRENT_SOURCE_DIR}/support/headless_wayland.sh")
             set_tests_properties(rhi.wayland.${_pass} PROPERTIES
                 SKIP_RETURN_CODE 77 LABELS "gpu;display" RESOURCE_LOCK gpu
+                FAIL_REGULAR_EXPRESSION "${_kagami_validation_log_pattern}"
                 ENVIRONMENT
                 "KAGAMI_TEST_VALIDATION=${_pass};${_kagami_gpu_test_env};KAGAMI_WESTON_RENDERER=gl")
             if(KAGAMI_SANITIZER)

@@ -517,6 +517,26 @@ TEST_CASE("buffer upload on the transfer queue is visible to the graphics queue"
     test::requireCleanValidation(*device);
 }
 
+TEST_CASE("abandoned command lists neither block frame recycling nor leak into later frames") {
+    auto device = test::createDevice();
+    test::unwrap(device->beginFrame(), "beginFrame");
+    auto abandoned = value(device->beginCommandList(rhi::QueueType::Graphics), "list");
+    abandoned.beginPass("abandoned");
+    const auto query = abandoned.writeTimestamp(PipelineStage::AllCommands);
+    abandoned.endPass();
+    // Never submitted. Recycling its frame slot must not wait for the unwritten query.
+    for (std::uint32_t i = 0; i < rhi::kFramesInFlight; ++i) {
+        test::unwrap(device->beginFrame(), "beginFrame");
+    }
+    if (query.has_value()) {
+        const auto ticks = device->resolvedTimestamps(rhi::QueueType::Graphics);
+        REQUIRE(ticks.size() > *query);
+        CHECK(ticks[*query] == 0); // unavailable, reported as 0
+    }
+    test::unwrap(device->waitIdle(), "waitIdle");
+    test::requireCleanValidation(*device);
+}
+
 TEST_CASE("device-lost fault injection produces a breadcrumb report") {
     auto device = test::createDevice();
     const auto spirv = test::loadSpirv("rhi/shaders/buffer_checksum");
@@ -572,6 +592,19 @@ TEST_CASE("device-lost fault injection produces a breadcrumb report") {
     CHECK((created.error().code == kagami::ErrorCode::DeviceLost));
 }
 
+namespace {
+
+void waitReady(const rhi::Device& device, rhi::PipelineHandle pipeline) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (device.pipelineStatus(pipeline) == rhi::PipelineStatus::Pending &&
+           std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    REQUIRE((device.pipelineStatus(pipeline) == rhi::PipelineStatus::Ready));
+}
+
+} // namespace
+
 TEST_CASE("async pipeline creation on the job system, persisted through the pipeline cache") {
     auto jobs = kagami::JobSystem::create(kagami::JobSystemDesc{.workerCount = 2});
     REQUIRE(jobs.has_value());
@@ -588,12 +621,7 @@ TEST_CASE("async pipeline creation on the job system, persisted through the pipe
             value(device->createComputePipelineAsync(rhi::ComputePipelineDesc{
                       .compute = {spirv, "computeMain"}, .debugName = "async_checksum"}),
                   "createComputePipelineAsync");
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-        while (device->pipelineStatus(pipeline) == rhi::PipelineStatus::Pending &&
-               std::chrono::steady_clock::now() < deadline) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        }
-        REQUIRE((device->pipelineStatus(pipeline) == rhi::PipelineStatus::Ready));
+        waitReady(*device, pipeline);
 
         constexpr std::uint32_t kCount = 64;
         std::array<std::uint32_t, kCount> data{};
@@ -632,7 +660,34 @@ TEST_CASE("async pipeline creation on the job system, persisted through the pipe
         test::requireCleanValidation(*device);
     }
     std::error_code error;
-    CHECK(std::filesystem::file_size(cachePath, error) > 0);
+    const std::uintmax_t cacheSize = std::filesystem::file_size(cachePath, error);
+    REQUIRE_FALSE(error);
+    CHECK(cacheSize > 0);
+    {
+        // A second device starts from the saved cache; async mesh pipelines build from it.
+        auto device = test::createDevice(
+            rhi::DeviceDesc{.jobs = jobs->get(), .pipelineCachePath = cacheString});
+        const auto compute = test::loadSpirv("rhi/shaders/buffer_checksum");
+        const auto mesh = test::loadSpirv("rhi/shaders/mesh_triangle");
+        const std::array formats{rhi::Format::Rgba8Unorm};
+        const auto computePipeline =
+            value(device->createComputePipelineAsync(rhi::ComputePipelineDesc{
+                      .compute = {compute, "computeMain"}, .debugName = "cached_checksum"}),
+                  "createComputePipelineAsync");
+        const auto meshPipeline = value(device->createMeshPipelineAsync(rhi::MeshPipelineDesc{
+                                            .mesh = {mesh, "meshMain"},
+                                            .fragment = {mesh, "fragmentMain"},
+                                            .colorFormats = formats,
+                                            .debugName = "cached_triangle"}),
+                                        "createMeshPipelineAsync");
+        waitReady(*device, computePipeline);
+        waitReady(*device, meshPipeline);
+        test::unwrap(device->beginFrame(), "beginFrame"); // reaps the finished build jobs
+        device->destroyPipeline(computePipeline);
+        device->destroyPipeline(meshPipeline);
+        test::unwrap(device->waitIdle(), "waitIdle");
+        test::requireCleanValidation(*device);
+    }
     std::filesystem::remove(cachePath, error);
 }
 
@@ -655,16 +710,28 @@ TEST_CASE("memory budgets refuse over-budget allocations and retirement refunds 
     REQUIRE_FALSE(tooBig.has_value());
     CHECK((tooBig.error().code == kagami::ErrorCode::OutOfMemory));
 
+    constexpr std::uint64_t kSize = std::uint64_t{256} << 10U;
     const auto buffer =
-        value(device->createBuffer(rhi::BufferDesc{.size = std::uint64_t{256} << 10U,
-                                                   .usage = rhi::BufferUsage::TransferSrc,
+        value(device->createBuffer(rhi::BufferDesc{.size = kSize,
+                                                   .usage = rhi::BufferUsage::TransferDst,
                                                    .location = rhi::MemoryLocation::Upload,
                                                    .category = rhi::MemoryCategory::Staging}),
               "buffer");
-    CHECK(stagingUsed() >= baseline + (std::uint64_t{256} << 10U));
+    CHECK(stagingUsed() >= baseline + kSize);
+
+    // Destroy the buffer while a submission that writes it may still be in flight: it must
+    // stay allocated (and charged) until a later beginFrame() observes that submission done.
+    test::unwrap(device->beginFrame(), "beginFrame");
+    auto list = value(device->beginCommandList(rhi::QueueType::Graphics), "list");
+    list.fillBuffer(buffer, 0, kSize, 0xA5A5A5A5U);
+    const auto submitted =
+        value(device->submit(rhi::SubmitDesc{.queue = rhi::QueueType::Graphics,
+                                             .commandLists = std::span(&list, 1)}),
+              "submit");
     device->destroyBuffer(buffer);
-    // Retirement waits for the frames that may still use the buffer.
-    for (std::uint32_t i = 0; i <= rhi::kFramesInFlight; ++i) {
+    CHECK(stagingUsed() >= baseline + kSize); // retired, not yet destroyed
+    test::unwrap(device->wait(submitted), "wait");
+    for (std::uint32_t i = 0; i < rhi::kFramesInFlight; ++i) {
         test::unwrap(device->beginFrame(), "beginFrame");
     }
     CHECK(stagingUsed() == baseline);
