@@ -11,6 +11,7 @@
 // With --mcp, stdout carries only JSON-RPC; logs go to stderr. Without a frame limit the viewer
 // runs until the window closes or, offscreen, until stdin reaches end of file.
 
+#include "fly_camera.hpp"
 #include "perf.hpp"
 
 #include <kagami/agent_mcp/session.hpp>
@@ -132,6 +133,7 @@ struct Viewer {
     runtime::World world;
     runtime::FrameBuilder builder;
     rhi::SwapchainHandle swapchain;
+    mirror0::FlyCamera fly;
 };
 
 [[nodiscard]] Result<void> attachWindow(Viewer& v, const Options& options);
@@ -191,6 +193,8 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
         return std::unexpected(swapchain.error());
     }
     v.swapchain = *swapchain;
+    logInfo("mirror0 controls: hold right mouse to look, W/A/S/D/Q/E move, Shift faster, "
+            "wheel adjusts EV100, R returns to the scene camera");
     if (v.device->swapchainInfo(v.swapchain).encoding == rhi::DisplayEncoding::Hdr10) {
         return v.device->setHdrMetadata(v.swapchain, rhi::HdrMetadata{});
     }
@@ -210,6 +214,7 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
         if (std::holds_alternative<platform::CloseRequestedEvent>(event.payload)) {
             return false;
         }
+        v.fly.handle(event);
     }
     if (auto begun = v.device->beginFrame(); !begun) {
         return std::unexpected(begun.error());
@@ -226,6 +231,7 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
     if (!frame) {
         return std::unexpected(frame.error());
     }
+    v.fly.apply(v.world.state().camera, *frame, platform::monotonicNanoseconds());
     const rhi::SwapchainInfo info = v.device->swapchainInfo(v.swapchain);
     const renderer::FrameTarget target{.swapchain = v.swapchain,
                                        .swapchainImage = (*acquired)->texture,
