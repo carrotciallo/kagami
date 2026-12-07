@@ -1,0 +1,95 @@
+# ==============================================================================
+# Kagami Engine — Git Ignore Rules
+# ==============================================================================
+
+# Out-of-source builds & CMake generated files
+/build/
+/build-*/
+/out/
+CMakeCache.txt
+CMakeFiles/
+CMakeScripts/
+cmake_install.cmake
+install_manifest.txt
+CTestTestfile.cmake
+compile_commands.json
+CMakeUserPresets.json
+.ninja_deps
+.ninja_log
+build.ninja
+rules.ninja
+
+# Compiled binaries, libraries, debug symbols & sanitizer/profiler outputs
+*.o
+*.obj
+*.lo
+*.a
+*.lib
+*.so
+*.so.*
+*.dll
+*.dylib
+*.exe
+*.pdb
+*.ilk
+*.exp
+*.dwo
+*.dwp
+*.gcno
+*.gcda
+*.profraw
+*.profdata
+core
+core.*
+vgcore.*
+asan.*
+ubsan.*
+tsan.*
+
+# Compiled shaders & Slang caches (source .slang files ARE tracked)
+*.spv
+*.spv.txt
+*.spv-dis
+.slang-cache/
+shader_cache/
+pipeline_cache/
+
+# GPU captures & graphics debugger dumps (RenderDoc, GFXReconstruct, RGP, Nsight)
+*.rdc
+*.gfxr
+*.rgp
+*.rmv
+*.rra
+*.ngfx-capture
+*.nsight-cuprof*
+*.qdrep
+*.nsys-rep
+vk_apidump*.txt
+vk_apidump*.html
+
+# LSP, compiler caches, IDEs & OS metadata
+.cache/
+.clangd/
+.ccls-cache/
+.vscode/
+.idea/
+.vs/
+*.sln
+*.vcxproj*
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# Accidental backup / scratch artifacts (strictly disallowed in tree)
+*.bak
+*.orig
+*_old.*
+*_v2.*
+
+# Local environment & credentials
+.env
+.env.*
+*.pem
+*.key
