@@ -356,3 +356,41 @@ if(NOT CMAKE_CROSSCOMPILING)
         endforeach()
     endif()
 endif()
+
+# --- apps ----------------------------------------------------------------------------------------
+
+# The Mirror-0 viewer end to end. Each test probes for a device first (exit 77 skips without one).
+if(UNIX)
+    foreach(_pass IN ITEMS sync gpuav)
+        # Window and swapchain on a private headless Weston, never the developer's desktop. The
+        # libdecor GTK plugin crashes without a seat there, so the built-in fallback is used.
+        add_test(NAME apps.mirror0.window.${_pass}
+            COMMAND sh -c "\"$1\" --probe-only && exec sh \"$2\" \"$3\" --frames 120 --validation $4" sh
+                    $<TARGET_FILE:kagami_rhi_wayland_tests>
+                    "${CMAKE_CURRENT_SOURCE_DIR}/support/headless_wayland.sh"
+                    $<TARGET_FILE:kagami_mirror0> ${_pass})
+        set_tests_properties(apps.mirror0.window.${_pass} PROPERTIES
+            SKIP_RETURN_CODE 77 LABELS "gpu;display" RESOURCE_LOCK gpu
+            FAIL_REGULAR_EXPRESSION "${_kagami_validation_log_pattern}"
+            ENVIRONMENT "${_kagami_gpu_test_env};KAGAMI_WESTON_RENDERER=gl;KAGAMI_LIBDECOR_FALLBACK=1")
+    endforeach()
+    # MCP over real stdio: every request answered, no tool error, no validation message.
+    add_test(NAME apps.mirror0.mcp
+        COMMAND sh -c "\"$1\" --probe-only && exec \"$2\" --offscreen --mcp --validation sync < \"$3\"" sh
+                $<TARGET_FILE:kagami_renderer_gpu_tests> $<TARGET_FILE:kagami_mirror0>
+                "${CMAKE_CURRENT_SOURCE_DIR}/data/mcp_smoke.jsonl")
+    set_tests_properties(apps.mirror0.mcp PROPERTIES
+        SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu
+        PASS_REGULAR_EXPRESSION "\"id\":5,\"result\":{\"content\""
+        FAIL_REGULAR_EXPRESSION "${_kagami_validation_log_pattern};\"isError\":true;\"error\":{"
+        ENVIRONMENT "${_kagami_gpu_test_env}")
+    # A4 budgets on the development GPU (RDNA 3); timings are meaningless under sanitizers.
+    if(NOT KAGAMI_SANITIZER)
+        add_test(NAME apps.mirror0.perf
+            COMMAND sh -c "\"$1\" --probe-only && exec \"$2\" --perf --frames 400" sh
+                    $<TARGET_FILE:kagami_renderer_gpu_tests> $<TARGET_FILE:kagami_mirror0>)
+        set_tests_properties(apps.mirror0.perf PROPERTIES
+            SKIP_RETURN_CODE 77 LABELS "gpu;perf" RESOURCE_LOCK gpu
+            ENVIRONMENT "${_kagami_gpu_test_env}")
+    endif()
+endif()

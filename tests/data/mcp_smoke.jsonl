@@ -1,0 +1,6 @@
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ctest","version":"0"}}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":2,"method":"tools/list"}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"scene_describe","arguments":{}}}
+{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"view_capture","arguments":{"accumulate_frames":4,"width":64,"height":64}}}
+{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"view_pick","arguments":{"u":0.5,"v":0.8}}}
