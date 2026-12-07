@@ -4,11 +4,13 @@
 // on the logical transfer queue, device-lost fault injection, async pipelines with a pipeline
 // cache, memory budgets and deferred retirement. Every case ends with zero validation messages.
 //
-// Barriers here are written by hand; that is test-only debt removed in Phase 3 (Charter §8.1).
+// All synchronization comes from the render graph (Charter §8.1); the tests that record raw
+// command lists (abandoned lists, deferred retirement) need no barriers.
 
 #include "gpu_test_support.hpp"
 
 #include <kagami/core/jobs.hpp>
+#include <kagami/render_graph/render_graph.hpp>
 #include <kagami/rhi/device.hpp>
 
 #define DOCTEST_CONFIG_IMPLEMENT
@@ -27,27 +29,12 @@
 #include <vector>
 
 namespace rhi = kagami::rhi;
+namespace rg = kagami::rg;
 namespace test = kagami::test;
-using rhi::Access;
 using rhi::PipelineStage;
+using rhi::QueueType;
 
 namespace {
-
-void barrier(rhi::CommandList& list, const rhi::GlobalBarrier& global) {
-    list.barrier(std::span(&global, 1), {}, {});
-}
-
-void barrier(rhi::CommandList& list, const rhi::BufferBarrier& buffer) {
-    list.barrier({}, std::span(&buffer, 1), {});
-}
-
-void barrier(rhi::CommandList& list, const rhi::TextureBarrier& texture) {
-    list.barrier({}, {}, std::span(&texture, 1));
-}
-
-constexpr rhi::GlobalBarrier kComputeToHost{
-    .src = {PipelineStage::ComputeShader, Access::ShaderStorageWrite},
-    .dst = {PipelineStage::Host, Access::HostRead}};
 
 template <typename T>
 T value(kagami::Result<T> result, std::string_view what) {
@@ -55,13 +42,25 @@ T value(kagami::Result<T> result, std::string_view what) {
     return *result;
 }
 
-void submitAndWait(rhi::Device& device, rhi::CommandList list,
-                   std::span<const rhi::SyncPoint> waits = {}) {
-    const auto point =
-        value(device.submit(rhi::SubmitDesc{
-                  .queue = list.queue(), .commandLists = std::span(&list, 1), .waits = waits}),
-              "submit");
-    test::unwrap(device.wait(point), "wait");
+/// Opens a frame, declares it through `declare` (which returns the buffer it exports for the
+/// host), executes the graph and waits until that buffer is readable.
+template <typename Declare>
+void runFrame(rhi::Device& device, rg::RenderGraph& graph, Declare&& declare) {
+    test::unwrap(device.beginFrame(), "beginFrame");
+    graph.reset();
+    const rg::BufferId readback = std::forward<Declare>(declare)(graph);
+    test::unwrap(graph.execute(), "execute");
+    if (readback.isValid()) {
+        test::unwrap(device.wait(graph.exportSyncPoint(readback)), "wait");
+    }
+}
+
+rg::BufferId importBuffer(rg::RenderGraph& graph, rhi::BufferHandle buffer, std::string_view name) {
+    return graph.importBuffer(buffer, rg::ImportDesc{.name = name});
+}
+
+void exportToHost(rg::RenderGraph& graph, rg::BufferId buffer, QueueType queue) {
+    graph.exportBuffer(buffer, rg::ResourceState{.access = rg::Access::HostRead, .queue = queue});
 }
 
 template <typename T>
@@ -117,15 +116,6 @@ TEST_CASE("mesh-shader triangle renders the expected pixels") {
                                                                .debugName = "triangle"}),
               "createMeshPipeline");
     constexpr std::uint32_t kSize = 64;
-    const auto target =
-        value(device->createTexture(rhi::TextureDesc{
-                  .width = kSize,
-                  .height = kSize,
-                  .format = rhi::Format::Rgba8Unorm,
-                  .usage = rhi::TextureUsage::ColorAttachment | rhi::TextureUsage::TransferSrc,
-                  .category = rhi::MemoryCategory::TransientTargets,
-                  .debugName = "triangle_target"}),
-              "createTexture");
     const auto pixels =
         value(device->createBuffer(rhi::BufferDesc{.size = std::uint64_t{kSize} * kSize * 4,
                                                    .usage = rhi::BufferUsage::TransferDst,
@@ -134,31 +124,41 @@ TEST_CASE("mesh-shader triangle renders the expected pixels") {
                                                    .debugName = "triangle_pixels"}),
               "createBuffer");
 
-    test::unwrap(device->beginFrame(), "beginFrame");
-    auto list = value(device->beginCommandList(rhi::QueueType::Graphics), "beginCommandList");
-    barrier(list, rhi::TextureBarrier{
-                      .texture = target,
-                      .dst = {PipelineStage::ColorAttachmentOutput, Access::ColorAttachmentWrite},
-                      .oldLayout = rhi::TextureLayout::Undefined,
-                      .newLayout = rhi::TextureLayout::ColorAttachment});
-    list.beginPass("triangle");
-    const std::array colors{
-        rhi::ColorAttachment{.texture = target, .clearColor = {0.0F, 0.0F, 0.0F, 1.0F}}};
-    list.beginRendering(rhi::RenderingDesc{.colors = colors});
-    list.bindPipeline(pipeline);
-    list.drawMeshTasks(1, 1, 1);
-    list.endRendering();
-    list.endPass();
-    barrier(list, rhi::TextureBarrier{
-                      .texture = target,
-                      .src = {PipelineStage::ColorAttachmentOutput, Access::ColorAttachmentWrite},
-                      .dst = {PipelineStage::Copy, Access::TransferRead},
-                      .oldLayout = rhi::TextureLayout::ColorAttachment,
-                      .newLayout = rhi::TextureLayout::TransferSrc});
-    list.copyTextureToBuffer(target, 0, pixels, 0);
-    barrier(list, rhi::GlobalBarrier{.src = {PipelineStage::Copy, Access::TransferWrite},
-                                     .dst = {PipelineStage::Host, Access::HostRead}});
-    submitAndWait(*device, list);
+    // The render target is a graph transient, placed in the graph's memory block.
+    rg::RenderGraph graph(device.get());
+    runFrame(*device, graph, [&](rg::RenderGraph& g) {
+        auto target = g.createTexture(rhi::TextureDesc{.width = kSize,
+                                                       .height = kSize,
+                                                       .format = rhi::Format::Rgba8Unorm,
+                                                       .usage = rhi::TextureUsage::ColorAttachment |
+                                                                rhi::TextureUsage::TransferSrc,
+                                                       .debugName = "triangle_target"});
+        auto out = importBuffer(g, pixels, "triangle_pixels");
+        {
+            auto pass = g.addPass(
+                "triangle", QueueType::Graphics, [target, pipeline](rg::PassContext& context) {
+                    const std::array colors{
+                        rhi::ColorAttachment{.texture = context.texture(target),
+                                             .clearColor = {0.0F, 0.0F, 0.0F, 1.0F}}};
+                    context.commands().beginRendering(rhi::RenderingDesc{.colors = colors});
+                    context.commands().bindPipeline(pipeline);
+                    context.commands().drawMeshTasks(1, 1, 1);
+                    context.commands().endRendering();
+                });
+            target = pass.write(target, rg::Access::ColorAttachmentWrite);
+        }
+        {
+            auto pass =
+                g.addPass("readback", QueueType::Graphics, [target, out](rg::PassContext& context) {
+                    context.commands().copyTextureToBuffer(context.texture(target), 0,
+                                                           context.buffer(out), 0);
+                });
+            pass.read(target, rg::Access::TransferSrc);
+            out = pass.write(out, rg::Access::TransferDst);
+        }
+        exportToHost(g, out, QueueType::Graphics);
+        return out;
+    });
 
     const auto rgba = readback<std::uint8_t>(*device, pixels);
     const auto pixel = [&](std::uint32_t x, std::uint32_t y) {
@@ -242,33 +242,61 @@ TEST_CASE("compute RayQuery hits a one-triangle BLAS/TLAS exactly where expected
                                 .debugName = "hits"}),
                             "hits");
 
-    test::unwrap(device->beginFrame(), "beginFrame");
-    auto list = value(device->beginCommandList(rhi::QueueType::Graphics), "beginCommandList");
-    list.beginPass("build_acceleration_structures");
-    list.buildBlas(blas, triangles, rhi::BuildMode::Build, blasScratch, 0);
-    barrier(list, rhi::GlobalBarrier{.src = {PipelineStage::AccelerationStructureBuild,
-                                             Access::AccelerationStructureWrite},
-                                     .dst = {PipelineStage::AccelerationStructureBuild,
-                                             Access::AccelerationStructureRead}});
-    list.buildTlas(tlas, instances, 0, 1, rhi::BuildMode::Build, tlasScratch, 0);
-    barrier(list, rhi::GlobalBarrier{
-                      .src = {PipelineStage::AccelerationStructureBuild,
-                              Access::AccelerationStructureWrite},
-                      .dst = {PipelineStage::ComputeShader, Access::AccelerationStructureRead}});
-    list.endPass();
-    const auto trace = [&](rhi::CommandList& traceList) {
-        traceList.beginPass("trace");
-        traceList.bindPipeline(pipeline);
-        traceList.pushConstants(
-            RayQueryParams{.output = device->bufferAddress(hits),
-                           .accelerationStructure = device->accelerationStructureIndex(tlas),
-                           .gridSize = kGrid});
-        traceList.dispatch(kGrid / 8, kGrid / 8, 1);
-        traceList.endPass();
-        barrier(traceList, kComputeToHost);
+    const RayQueryParams traceParams{.output = device->bufferAddress(hits),
+                                     .accelerationStructure =
+                                         device->accelerationStructureIndex(tlas),
+                                     .gridSize = kGrid};
+    // Builds (or refits) the TLAS, optionally the BLAS first, then traces the grid.
+    const auto declare = [&](rg::RenderGraph& g, bool buildBlas) {
+        auto tlasId = g.importAccelerationStructure(tlas, rg::ImportDesc{.name = "tlas"});
+        auto tlasScratchId = importBuffer(g, tlasScratch, "tlas_scratch");
+        const auto instancesId = importBuffer(g, instances, "instances");
+        auto out = importBuffer(g, hits, "hits");
+        const rhi::BuildMode tlasMode = buildBlas ? rhi::BuildMode::Build : rhi::BuildMode::Update;
+        auto blasId = g.importAccelerationStructure(blas, rg::ImportDesc{.name = "blas"});
+        if (buildBlas) {
+            const auto verticesId = importBuffer(g, vertices, "vertices");
+            auto blasScratchId = importBuffer(g, blasScratch, "blas_scratch");
+            const rhi::BlasTriangles* geometry = triangles.data();
+            auto pass =
+                g.addPass("build_blas", QueueType::Graphics,
+                          [blasId, blasScratchId, geometry](rg::PassContext& context) {
+                              context.commands().buildBlas(
+                                  context.accelerationStructure(blasId), std::span(geometry, 1),
+                                  rhi::BuildMode::Build, context.buffer(blasScratchId), 0);
+                          });
+            pass.read(verticesId, rg::Access::AccelerationStructureBuildInput);
+            blasScratchId = pass.write(blasScratchId, rg::Access::AccelerationStructureScratch);
+            blasId = pass.write(blasId, rg::Access::AccelerationStructureWrite);
+        }
+        {
+            auto pass = g.addPass(
+                buildBlas ? "build_tlas" : "refit_tlas", QueueType::Graphics,
+                [tlasId, instancesId, tlasScratchId, tlasMode](rg::PassContext& context) {
+                    context.commands().buildTlas(context.accelerationStructure(tlasId),
+                                                 context.buffer(instancesId), 0, 1, tlasMode,
+                                                 context.buffer(tlasScratchId), 0);
+                });
+            pass.read(blasId, rg::Access::AccelerationStructureBuildRead);
+            pass.read(instancesId, rg::Access::AccelerationStructureBuildInput);
+            tlasScratchId = pass.write(tlasScratchId, rg::Access::AccelerationStructureScratch);
+            tlasId = pass.write(tlasId, rg::Access::AccelerationStructureWrite);
+        }
+        {
+            auto pass = g.addPass("trace", QueueType::Graphics,
+                                  [pipeline, traceParams](rg::PassContext& context) {
+                                      context.commands().bindPipeline(pipeline);
+                                      context.commands().pushConstants(traceParams);
+                                      context.commands().dispatch(kGrid / 8, kGrid / 8, 1);
+                                  });
+            pass.read(tlasId, rg::Access::AccelerationStructureRead, rg::ShaderStages::Compute);
+            out = pass.write(out, rg::Access::StorageWrite, rg::ShaderStages::Compute);
+        }
+        exportToHost(g, out, QueueType::Graphics);
+        return out;
     };
-    trace(list);
-    submitAndWait(*device, list);
+    rg::RenderGraph graph(device.get());
+    runFrame(*device, graph, [&](rg::RenderGraph& g) { return declare(g, true); });
 
     // Compares every ray against a CPU point-in-triangle test for the instance moved by offsetX.
     const auto checkHits = [&](float offsetX) {
@@ -304,17 +332,7 @@ TEST_CASE("compute RayQuery hits a one-triangle BLAS/TLAS exactly where expected
     constexpr float kOffsetX = 0.4F;
     instance[0].transform.rows[0].w = kOffsetX;
     upload(*device, instances, std::span<const rhi::AccelerationStructureInstance>(instance));
-    test::unwrap(device->beginFrame(), "beginFrame");
-    auto refit = value(device->beginCommandList(rhi::QueueType::Graphics), "beginCommandList");
-    refit.beginPass("refit_tlas");
-    refit.buildTlas(tlas, instances, 0, 1, rhi::BuildMode::Update, tlasScratch, 0);
-    barrier(refit, rhi::GlobalBarrier{
-                       .src = {PipelineStage::AccelerationStructureBuild,
-                               Access::AccelerationStructureWrite},
-                       .dst = {PipelineStage::ComputeShader, Access::AccelerationStructureRead}});
-    refit.endPass();
-    trace(refit);
-    submitAndWait(*device, refit);
+    runFrame(*device, graph, [&](rg::RenderGraph& g) { return declare(g, false); });
     checkHits(kOffsetX);
 
     test::unwrap(device->waitIdle(), "waitIdle");
@@ -384,29 +402,42 @@ TEST_CASE("bindless textures are sampled through per-thread indices") {
                                                    .debugName = "samples"}),
               "output");
 
-    test::unwrap(device->beginFrame(), "beginFrame");
-    auto list = value(device->beginCommandList(rhi::QueueType::Graphics), "beginCommandList");
-    for (std::size_t t = 0; t < kTextures; ++t) {
-        barrier(list, rhi::TextureBarrier{.texture = textures[t],
-                                          .dst = {PipelineStage::Copy, Access::TransferWrite},
-                                          .oldLayout = rhi::TextureLayout::Undefined,
-                                          .newLayout = rhi::TextureLayout::TransferDst});
-        list.copyBufferToTexture(staging, t * kTexelsPerTexture * 4, textures[t]);
-        barrier(list, rhi::TextureBarrier{
-                          .texture = textures[t],
-                          .src = {PipelineStage::Copy, Access::TransferWrite},
-                          .dst = {PipelineStage::ComputeShader, Access::ShaderSampledRead},
-                          .oldLayout = rhi::TextureLayout::TransferDst,
-                          .newLayout = rhi::TextureLayout::ShaderReadOnly});
-    }
-    list.bindPipeline(pipeline);
-    list.pushConstants(BindlessSampleParams{.output = device->bufferAddress(output),
+    const BindlessSampleParams sampleParams{.output = device->bufferAddress(output),
                                             .textureIndices = device->bufferAddress(indexBuffer),
                                             .samplerIndex = device->samplerIndex(sampler),
-                                            .count = static_cast<std::uint32_t>(indices.size())});
-    list.dispatch(1, 1, 1);
-    barrier(list, kComputeToHost);
-    submitAndWait(*device, list);
+                                            .count = static_cast<std::uint32_t>(indices.size())};
+    rg::RenderGraph graph(device.get());
+    runFrame(*device, graph, [&](rg::RenderGraph& g) {
+        const auto stagingId = importBuffer(g, staging, "texel_staging");
+        std::array<rg::TextureId, kTextures> ids{};
+        for (std::size_t t = 0; t < kTextures; ++t) {
+            ids[t] = g.importTexture(textures[t], rg::ImportDesc{.name = "bindless_texture"});
+            const std::uint64_t offset = t * kTexelsPerTexture * 4;
+            const rg::TextureId id = ids[t];
+            auto pass = g.addPass("upload_texture", QueueType::Graphics,
+                                  [stagingId, id, offset](rg::PassContext& context) {
+                                      context.commands().copyBufferToTexture(
+                                          context.buffer(stagingId), offset, context.texture(id));
+                                  });
+            pass.read(stagingId, rg::Access::TransferSrc);
+            ids[t] = pass.write(ids[t], rg::Access::TransferDst);
+        }
+        const auto indicesId = importBuffer(g, indexBuffer, "texture_indices");
+        auto out = importBuffer(g, output, "samples");
+        auto pass = g.addPass("sample", QueueType::Graphics,
+                              [pipeline, sampleParams](rg::PassContext& context) {
+                                  context.commands().bindPipeline(pipeline);
+                                  context.commands().pushConstants(sampleParams);
+                                  context.commands().dispatch(1, 1, 1);
+                              });
+        for (const rg::TextureId id : ids) {
+            pass.read(id, rg::Access::SampledRead, rg::ShaderStages::Compute);
+        }
+        pass.read(indicesId, rg::Access::StorageRead, rg::ShaderStages::Compute);
+        out = pass.write(out, rg::Access::StorageWrite, rg::ShaderStages::Compute);
+        exportToHost(g, out, QueueType::Graphics);
+        return out;
+    });
 
     const auto samples = readback<float>(*device, output);
     for (std::size_t i = 0; i < indices.size(); ++i) {
@@ -458,38 +489,40 @@ TEST_CASE("buffer upload on the transfer queue is visible to the graphics queue"
                                                    .category = rhi::MemoryCategory::Staging,
                                                    .debugName = "checksum"}),
               "output");
-    const rhi::BufferBarrier handoff{
-        .buffer = gpuBuffer,
-        .src = {PipelineStage::Copy, Access::TransferWrite},
-        .dst = {PipelineStage::ComputeShader, Access::ShaderStorageRead},
-        .srcQueue = rhi::QueueType::Transfer,
-        .dstQueue = rhi::QueueType::Graphics};
-
-    test::unwrap(device->beginFrame(), "beginFrame");
-    auto transfer = value(device->beginCommandList(rhi::QueueType::Transfer), "transfer list");
-    transfer.beginPass("upload");
-    transfer.copyBuffer(staging, 0, gpuBuffer, 0, kCount * sizeof(std::uint32_t));
-    transfer.endPass();
-    barrier(transfer, handoff); // release
-    const auto uploaded =
-        value(device->submit(rhi::SubmitDesc{.queue = rhi::QueueType::Transfer,
-                                             .commandLists = std::span(&transfer, 1)}),
-              "submit transfer");
-
-    auto graphics = value(device->beginCommandList(rhi::QueueType::Graphics), "graphics list");
-    barrier(graphics, handoff); // acquire
-    graphics.beginPass("checksum");
-    const auto begin = graphics.writeTimestamp(PipelineStage::AllCommands);
-    graphics.bindPipeline(pipeline);
-    graphics.pushConstants(BufferChecksumParams{.input = device->bufferAddress(gpuBuffer),
-                                                .output = device->bufferAddress(output),
-                                                .count = kCount,
-                                                .padding = 0});
-    graphics.dispatch(kCount / 64, 1, 1);
-    const auto end = graphics.writeTimestamp(PipelineStage::AllCommands);
-    graphics.endPass();
-    barrier(graphics, kComputeToHost);
-    submitAndWait(*device, graphics, std::span(&uploaded, 1));
+    const BufferChecksumParams checksumParams{.input = device->bufferAddress(gpuBuffer),
+                                              .output = device->bufferAddress(output),
+                                              .count = kCount,
+                                              .padding = 0};
+    // The graph releases the buffer on the transfer queue, acquires it on the graphics queue
+    // and makes the graphics submission wait for the transfer submission.
+    rg::RenderGraph graph(device.get());
+    runFrame(*device, graph, [&](rg::RenderGraph& g) {
+        const auto stagingId = importBuffer(g, staging, "upload_staging");
+        auto uploaded = importBuffer(g, gpuBuffer, "uploaded");
+        auto out = importBuffer(g, output, "checksum");
+        {
+            auto pass = g.addPass("upload", QueueType::Transfer,
+                                  [stagingId, uploaded](rg::PassContext& context) {
+                                      context.commands().copyBuffer(context.buffer(stagingId), 0,
+                                                                    context.buffer(uploaded), 0,
+                                                                    kCount * sizeof(std::uint32_t));
+                                  });
+            pass.read(stagingId, rg::Access::TransferSrc);
+            uploaded = pass.write(uploaded, rg::Access::TransferDst);
+        }
+        {
+            auto pass = g.addPass("checksum", QueueType::Graphics,
+                                  [pipeline, checksumParams](rg::PassContext& context) {
+                                      context.commands().bindPipeline(pipeline);
+                                      context.commands().pushConstants(checksumParams);
+                                      context.commands().dispatch(kCount / 64, 1, 1);
+                                  });
+            pass.read(uploaded, rg::Access::StorageRead, rg::ShaderStages::Compute);
+            out = pass.write(out, rg::Access::StorageWrite, rg::ShaderStages::Compute);
+        }
+        exportToHost(g, out, QueueType::Graphics);
+        return out;
+    });
 
     const auto result = readback<std::uint32_t>(*device, output);
     std::uint32_t wrong = 0;
@@ -498,19 +531,18 @@ TEST_CASE("buffer upload on the transfer queue is visible to the graphics queue"
     }
     CHECK(wrong == 0);
 
-    // Timestamps resolve when the frame's slot is recycled kFramesInFlight frames later.
+    // Pass timings resolve when the frame's slot is recycled kFramesInFlight frames later; the
+    // graph publishes them on its next execute() in that frame.
     if (device->queueInfo(rhi::QueueType::Graphics).timed) {
-        REQUIRE(begin.has_value());
-        REQUIRE(end.has_value());
         for (std::uint32_t i = 0; i < rhi::kFramesInFlight; ++i) {
-            test::unwrap(device->beginFrame(), "beginFrame");
+            runFrame(*device, graph, [](rg::RenderGraph&) { return rg::BufferId{}; });
         }
-        const auto ticks = device->resolvedTimestamps(rhi::QueueType::Graphics);
-        REQUIRE(ticks.size() >= 2);
-        const std::uint64_t first = ticks[begin.value_or(0)];
-        const std::uint64_t last = ticks[end.value_or(0)];
-        CHECK(first != 0);
-        CHECK(last >= first);
+        const auto timings = graph.passTimings();
+        const auto checksum = std::ranges::find(timings, "checksum", &rg::PassTiming::name);
+        REQUIRE(checksum != timings.end());
+        CHECK((checksum->queue == QueueType::Graphics));
+        CHECK(checksum->begin != 0);
+        CHECK(checksum->end >= checksum->begin);
     }
 
     test::unwrap(device->waitIdle(), "waitIdle");
@@ -548,25 +580,32 @@ TEST_CASE("device-lost fault injection produces a breadcrumb report") {
                                                    .debugName = "lost_buffer"}),
               "buffer");
 
-    test::unwrap(device->beginFrame(), "beginFrame");
-    auto list = value(device->beginCommandList(rhi::QueueType::Graphics), "beginCommandList");
-    list.beginPass("clear");
-    list.fillBuffer(buffer, 0, 128, 1);
-    list.endPass();
-    barrier(list,
-            rhi::BufferBarrier{.buffer = buffer,
-                               .src = {PipelineStage::Clear, Access::TransferWrite},
-                               .dst = {PipelineStage::ComputeShader,
-                                       Access::ShaderStorageRead | Access::ShaderStorageWrite}});
-    list.beginPass("shade");
-    list.bindPipeline(pipeline);
-    list.pushConstants(BufferChecksumParams{.input = device->bufferAddress(buffer),
-                                            .output = device->bufferAddress(buffer) + 128,
-                                            .count = 32,
-                                            .padding = 0});
-    list.dispatch(1, 1, 1);
-    list.endPass();
-    submitAndWait(*device, list);
+    const BufferChecksumParams params{.input = device->bufferAddress(buffer),
+                                      .output = device->bufferAddress(buffer) + 128,
+                                      .count = 32,
+                                      .padding = 0};
+    {
+        rg::RenderGraph graph(device.get());
+        runFrame(*device, graph, [&](rg::RenderGraph& g) {
+            auto id = importBuffer(g, buffer, "lost_buffer");
+            {
+                auto pass = g.addPass("clear", QueueType::Graphics, [id](rg::PassContext& context) {
+                    context.commands().fillBuffer(context.buffer(id), 0, 128, 1);
+                });
+                id = pass.write(id, rg::Access::TransferDst);
+            }
+            auto pass = g.addPass("shade", QueueType::Graphics,
+                                  [pipeline, params](rg::PassContext& context) {
+                                      context.commands().bindPipeline(pipeline);
+                                      context.commands().pushConstants(params);
+                                      context.commands().dispatch(1, 1, 1);
+                                  });
+            id = pass.write(id, rg::Access::StorageWrite, rg::ShaderStages::Compute);
+            g.exportBuffer(id, rg::ResourceState{.access = rg::Access::StorageRead,
+                                                 .stages = rg::ShaderStages::Compute});
+            return id;
+        });
+    }
     test::requireCleanValidation(*device);
 
     device->injectDeviceLost(rhi::InjectedFault{.description = "mock page fault",
@@ -641,16 +680,27 @@ TEST_CASE("async pipeline creation on the job system, persisted through the pipe
                                                        .location = rhi::MemoryLocation::Readback,
                                                        .category = rhi::MemoryCategory::Staging}),
                   "output");
-        test::unwrap(device->beginFrame(), "beginFrame");
-        auto list = value(device->beginCommandList(rhi::QueueType::AsyncCompute), "list");
-        list.bindPipeline(pipeline);
-        list.pushConstants(BufferChecksumParams{.input = device->bufferAddress(input),
-                                                .output = device->bufferAddress(output),
-                                                .count = kCount,
-                                                .padding = 0});
-        list.dispatch(1, 1, 1);
-        barrier(list, kComputeToHost);
-        submitAndWait(*device, list);
+        const BufferChecksumParams params{.input = device->bufferAddress(input),
+                                          .output = device->bufferAddress(output),
+                                          .count = kCount,
+                                          .padding = 0};
+        {
+            rg::RenderGraph graph(device.get());
+            runFrame(*device, graph, [&](rg::RenderGraph& g) {
+                const auto inputId = importBuffer(g, input, "input");
+                auto out = importBuffer(g, output, "output");
+                auto pass = g.addPass("async_checksum", QueueType::AsyncCompute,
+                                      [pipeline, params](rg::PassContext& context) {
+                                          context.commands().bindPipeline(pipeline);
+                                          context.commands().pushConstants(params);
+                                          context.commands().dispatch(1, 1, 1);
+                                      });
+                pass.read(inputId, rg::Access::StorageRead, rg::ShaderStages::Compute);
+                out = pass.write(out, rg::Access::StorageWrite, rg::ShaderStages::Compute);
+                exportToHost(g, out, QueueType::AsyncCompute);
+                return out;
+            });
+        }
         const auto result = readback<std::uint32_t>(*device, output);
         CHECK(result[0] == 1U);
         CHECK(result[kCount - 1] == ((kCount - 1) * 3U) + 1U);

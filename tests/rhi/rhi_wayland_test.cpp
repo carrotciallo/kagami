@@ -11,6 +11,7 @@
 #include "gpu_test_support.hpp"
 
 #include <kagami/platform/window.hpp>
+#include <kagami/render_graph/render_graph.hpp>
 #include <kagami/rhi/device.hpp>
 
 #define DOCTEST_CONFIG_IMPLEMENT
@@ -30,9 +31,8 @@
 
 namespace rhi = kagami::rhi;
 namespace platform = kagami::platform;
+namespace rg = kagami::rg;
 namespace test = kagami::test;
-using rhi::Access;
-using rhi::PipelineStage;
 
 namespace {
 
@@ -49,8 +49,8 @@ std::unique_ptr<platform::Window> createWindow(std::uint32_t width, std::uint32_
 }
 
 /// Acquires, clears and presents one frame. Returns false for a zero-extent (skipped) frame.
-bool presentFrame(rhi::Device& device, platform::Window& window, rhi::SwapchainHandle swapchain,
-                  platform::Extent extent, float shade) {
+bool presentFrame(rhi::Device& device, rg::RenderGraph& graph, platform::Window& window,
+                  rhi::SwapchainHandle swapchain, platform::Extent extent, float shade) {
     std::vector<platform::WindowEvent> events;
     test::unwrap(window.pollEvents(events), "pollEvents");
     test::unwrap(device.beginFrame(), "beginFrame");
@@ -62,33 +62,19 @@ bool presentFrame(rhi::Device& device, platform::Window& window, rhi::SwapchainH
     const rhi::TextureHandle image = (*acquired)->texture;
     CHECK((device.swapchainInfo(swapchain).extent == extent));
 
-    auto list = device.beginCommandList(rhi::QueueType::Graphics);
-    test::unwrap(list, "beginCommandList");
-    const rhi::TextureBarrier toAttachment{
-        .texture = image,
-        .src = {PipelineStage::ColorAttachmentOutput, Access::None},
-        .dst = {PipelineStage::ColorAttachmentOutput, Access::ColorAttachmentWrite},
-        .oldLayout = rhi::TextureLayout::Undefined,
-        .newLayout = rhi::TextureLayout::ColorAttachment};
-    list->barrier({}, {}, std::span(&toAttachment, 1));
-    const std::array colors{
-        rhi::ColorAttachment{.texture = image, .clearColor = {shade, 0.2F, 1.0F - shade, 1.0F}}};
-    list->beginPass("clear");
-    list->beginRendering(rhi::RenderingDesc{.colors = colors});
-    list->endRendering();
-    list->endPass();
-    const rhi::TextureBarrier toPresent{
-        .texture = image,
-        .src = {PipelineStage::ColorAttachmentOutput, Access::ColorAttachmentWrite},
-        .dst = {PipelineStage::None, Access::None},
-        .oldLayout = rhi::TextureLayout::ColorAttachment,
-        .newLayout = rhi::TextureLayout::Present};
-    list->barrier({}, {}, std::span(&toPresent, 1));
-    const rhi::CommandList recorded = *list;
-    test::unwrap(device.submit(rhi::SubmitDesc{.queue = rhi::QueueType::Graphics,
-                                               .commandLists = std::span(&recorded, 1),
-                                               .swapchain = swapchain}),
-                 "submit");
+    graph.reset();
+    auto target = graph.importSwapchainImage(swapchain, image);
+    auto pass =
+        graph.addPass("clear", rhi::QueueType::Graphics, [target, shade](rg::PassContext& context) {
+            const std::array colors{
+                rhi::ColorAttachment{.texture = context.texture(target),
+                                     .clearColor = {shade, 0.2F, 1.0F - shade, 1.0F}}};
+            context.commands().beginRendering(rhi::RenderingDesc{.colors = colors});
+            context.commands().endRendering();
+        });
+    target = pass.write(target, rg::Access::ColorAttachmentWrite);
+    graph.exportTexture(target, rg::ResourceState{.access = rg::Access::Present});
+    test::unwrap(graph.execute(), "execute");
     test::unwrap(device.present(swapchain), "present");
     return true;
 }
@@ -97,6 +83,7 @@ bool presentFrame(rhi::Device& device, platform::Window& window, rhi::SwapchainH
 
 TEST_CASE("swapchain survives extent changes, minimize and window recreation") {
     auto device = test::createDevice(rhi::DeviceDesc{.presentation = true});
+    rg::RenderGraph graph(device.get());
     constexpr std::array<platform::Extent, 6> kExtents{{
         {.width = 640, .height = 480},
         {.width = 320, .height = 240},
@@ -120,7 +107,8 @@ TEST_CASE("swapchain survives extent changes, minimize and window recreation") {
         for (const platform::Extent extent : kExtents) {
             for (int frame = 0; frame < kFramesPerExtent; ++frame) {
                 const float shade = static_cast<float>(frame) / kFramesPerExtent;
-                presented += presentFrame(*device, *window, *swapchain, extent, shade) ? 1 : 0;
+                presented +=
+                    presentFrame(*device, graph, *window, *swapchain, extent, shade) ? 1 : 0;
             }
         }
         CHECK(presented == kFramesPerExtent * (static_cast<int>(kExtents.size()) - 1));
@@ -134,6 +122,7 @@ TEST_CASE("swapchain survives extent changes, minimize and window recreation") {
 
 TEST_CASE("an HDR10 request resolves to a supported encoding") {
     auto device = test::createDevice(rhi::DeviceDesc{.presentation = true});
+    rg::RenderGraph graph(device.get());
     auto window = createWindow(256, 256);
     auto swapchain = device->createSwapchain(
         rhi::SwapchainDesc{.window = window->nativeHandle(),
@@ -155,7 +144,8 @@ TEST_CASE("an HDR10 request resolves to a supported encoding") {
                                  (info.encoding == rhi::DisplayEncoding::Hdr10 ? "HDR10" : "SDR");
     MESSAGE(resolved);
     for (int frame = 0; frame < 3; ++frame) {
-        CHECK(presentFrame(*device, *window, *swapchain, {.width = 256, .height = 256}, 0.5F));
+        CHECK(
+            presentFrame(*device, graph, *window, *swapchain, {.width = 256, .height = 256}, 0.5F));
     }
     device->destroySwapchain(*swapchain);
     window.reset();

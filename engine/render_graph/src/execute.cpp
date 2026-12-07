@@ -1,0 +1,275 @@
+// SPDX-License-Identifier: Apache-2.0
+// Execution: physical transients, recording, submission and pass timing
+// (docs/render_graph.md).
+
+#include "graph_impl.hpp"
+
+#include <kagami/core/assert.hpp>
+#include <kagami/core/profile.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cstring>
+
+namespace kagami::rg {
+
+namespace {
+
+class DeviceOracle final : public MemoryOracle {
+public:
+    explicit DeviceOracle(const rhi::Device& device) : device_(&device) {}
+    [[nodiscard]] Result<rhi::MemoryRequirements>
+    requirements(const rhi::TextureDesc& desc) const override {
+        return device_->memoryRequirements(desc);
+    }
+    [[nodiscard]] Result<rhi::MemoryRequirements>
+    requirements(const rhi::BufferDesc& desc) const override {
+        return device_->memoryRequirements(desc);
+    }
+
+private:
+    const rhi::Device* device_;
+};
+
+bool sameDesc(const rhi::TextureDesc& lhs, const rhi::TextureDesc& rhs) {
+    return lhs.width == rhs.width && lhs.height == rhs.height && lhs.mipLevels == rhs.mipLevels &&
+           lhs.format == rhs.format && lhs.usage == rhs.usage;
+}
+
+bool sameDesc(const rhi::BufferDesc& lhs, const rhi::BufferDesc& rhs) {
+    return lhs.size == rhs.size && lhs.usage == rhs.usage;
+}
+
+} // namespace
+
+void RenderGraph::Impl::releaseSlot(SlotCache& slot) const {
+    for (const PhysicalEntry& entry : slot.entries) {
+        if (entry.kind == ResourceKind::Texture) {
+            device->destroyTexture(entry.texture);
+        } else {
+            device->destroyBuffer(entry.buffer);
+        }
+    }
+    slot.entries.clear();
+    if (slot.block.isValid()) {
+        device->destroyMemoryBlock(slot.block);
+    }
+    slot.block = {};
+    slot.size = 0;
+    slot.memoryTypeBits = 0;
+}
+
+bool RenderGraph::Impl::cacheMatches(const SlotCache& slot) const {
+    if (slot.size != plan.blockBytes || slot.memoryTypeBits != plan.memoryTypeBits ||
+        slot.entries.size() != plan.transients.size()) {
+        return false;
+    }
+    for (std::size_t i = 0; i < plan.transients.size(); ++i) {
+        const TransientPlacement& placement = plan.transients[i];
+        const Resource& r = resources[placement.resource];
+        const PhysicalEntry& entry = slot.entries[i];
+        const bool same =
+            entry.kind == r.kind && entry.offset == placement.offset &&
+            (r.kind == ResourceKind::Texture ? sameDesc(entry.textureDesc, r.textureDesc)
+                                             : sameDesc(entry.bufferDesc, r.bufferDesc));
+        if (!same) {
+            return false;
+        }
+    }
+    return true;
+}
+
+Result<void> RenderGraph::Impl::preparePhysical(SlotCache& slot) {
+    if (!cacheMatches(slot)) {
+        // Retired through the RHI's deferred destruction: frames in flight keep using them.
+        releaseSlot(slot);
+        if (auto created = createPhysical(slot); !created) {
+            releaseSlot(slot);
+            return created;
+        }
+    }
+    for (std::size_t i = 0; i < plan.transients.size(); ++i) {
+        Resource& r = resources[plan.transients[i].resource];
+        r.texture = slot.entries[i].texture;
+        r.buffer = slot.entries[i].buffer;
+    }
+    return {};
+}
+
+Result<void> RenderGraph::Impl::createPhysical(SlotCache& slot) {
+    if (plan.transients.empty()) {
+        return {};
+    }
+    auto block = device->createMemoryBlock(
+        rhi::MemoryBlockDesc{.size = plan.blockBytes,
+                             .memoryTypeBits = plan.memoryTypeBits,
+                             .category = rhi::MemoryCategory::TransientTargets,
+                             .debugName = "render_graph.transients"});
+    if (!block) {
+        return std::unexpected(block.error());
+    }
+    slot.block = *block;
+    slot.size = plan.blockBytes;
+    slot.memoryTypeBits = plan.memoryTypeBits;
+    for (const TransientPlacement& placement : plan.transients) {
+        const Resource& r = resources[placement.resource];
+        const rhi::MemoryPlacement where{.block = slot.block, .offset = placement.offset};
+        PhysicalEntry entry{.kind = r.kind,
+                            .textureDesc = r.textureDesc,
+                            .bufferDesc = r.bufferDesc,
+                            .offset = placement.offset};
+        entry.textureDesc.debugName = {};
+        entry.bufferDesc.debugName = {};
+        if (r.kind == ResourceKind::Texture) {
+            auto texture = device->createTexture(r.textureDesc, where);
+            if (!texture) {
+                return std::unexpected(texture.error());
+            }
+            entry.texture = *texture;
+        } else {
+            auto buffer = device->createBuffer(r.bufferDesc, where);
+            if (!buffer) {
+                return std::unexpected(buffer.error());
+            }
+            entry.buffer = *buffer;
+        }
+        slot.entries.push_back(entry);
+    }
+    return {};
+}
+
+void RenderGraph::Impl::publishTimings(SlotCache& slot) {
+    timings.clear();
+    published.clear();
+    // Records are only meaningful for the frame the RHI just resolved.
+    if (slot.timingFrame + rhi::kFramesInFlight != device->frameIndex()) {
+        return;
+    }
+    published.assign(slot.timings.begin(), slot.timings.end());
+    for (const TimingRecord& record : published) {
+        const std::span<const std::uint64_t> resolved = device->resolvedTimestamps(record.queue);
+        if (record.begin < resolved.size() && record.end < resolved.size()) {
+            timings.push_back(
+                PassTiming{.name = std::string_view(record.name.data(), record.nameLength),
+                           .queue = record.queue,
+                           .begin = resolved[record.begin],
+                           .end = resolved[record.end]});
+        }
+    }
+}
+
+void RenderGraph::Impl::recordBarriers(rhi::CommandList& list,
+                                       std::span<const PlannedBarrier> barriers) {
+    if (barriers.empty()) {
+        return;
+    }
+    globalScratch.clear();
+    bufferScratch.clear();
+    textureScratch.clear();
+    for (const PlannedBarrier& barrier : barriers) {
+        const Resource& r = resources[barrier.resource];
+        switch (barrier.kind) {
+        case PlannedBarrier::Kind::Global:
+            globalScratch.push_back(rhi::GlobalBarrier{.src = barrier.src, .dst = barrier.dst});
+            break;
+        case PlannedBarrier::Kind::Buffer:
+            bufferScratch.push_back(rhi::BufferBarrier{.buffer = r.buffer,
+                                                       .src = barrier.src,
+                                                       .dst = barrier.dst,
+                                                       .srcQueue = barrier.srcQueue,
+                                                       .dstQueue = barrier.dstQueue});
+            break;
+        case PlannedBarrier::Kind::Texture:
+            textureScratch.push_back(rhi::TextureBarrier{.texture = r.texture,
+                                                         .src = barrier.src,
+                                                         .dst = barrier.dst,
+                                                         .oldLayout = barrier.oldLayout,
+                                                         .newLayout = barrier.newLayout,
+                                                         .srcQueue = barrier.srcQueue,
+                                                         .dstQueue = barrier.dstQueue});
+            break;
+        }
+    }
+    list.barrier(globalScratch, bufferScratch, textureScratch);
+}
+
+Result<rhi::SyncPoint> RenderGraph::Impl::submitBatch(const RenderGraph& graph, SlotCache& slot,
+                                                      std::uint32_t index) {
+    const PlannedBatch& batch = plan.batches[index];
+    auto list = device->beginCommandList(batch.queue);
+    if (!list) {
+        return std::unexpected(list.error());
+    }
+    for (const PlannedPass& planned :
+         std::span(plan.passes).subspan(batch.firstPass, batch.passCount)) {
+        const Pass& pass = passes[planned.pass];
+        recordBarriers(*list, plan.barriersBefore(planned));
+        list->beginPass(pass.name);
+        const auto begin = list->writeTimestamp(rhi::PipelineStage::AllCommands);
+        PassContext context(graph, *device, *list);
+        pass.callback(context);
+        const auto end = list->writeTimestamp(rhi::PipelineStage::AllCommands);
+        list->endPass();
+        recordBarriers(*list, plan.releasesAfter(planned));
+        if (begin && end) {
+            TimingRecord record{.queue = batch.queue, .begin = *begin, .end = *end};
+            const std::size_t length = std::min(pass.name.size(), record.name.size());
+            std::memcpy(record.name.data(), pass.name.data(), length);
+            record.nameLength = static_cast<std::uint8_t>(length);
+            slot.timings.push_back(record);
+        }
+    }
+    recordBarriers(*list, plan.trailing(batch));
+
+    waitScratch.clear();
+    for (const std::uint32_t waited : batch.waits) {
+        if (waited != kInvalidIndex) {
+            waitScratch.push_back(batchSignals[waited]);
+        }
+    }
+    const auto external =
+        std::span(plan.externalWaits).subspan(batch.firstExternalWait, batch.externalWaitCount);
+    waitScratch.insert(waitScratch.end(), external.begin(), external.end());
+    rhi::SwapchainHandle swapchain;
+    if (batch.presents) {
+        for (const Resource& r : resources) {
+            if (r.swapchain.isValid() && r.exportBatch == index) {
+                swapchain = r.swapchain;
+            }
+        }
+    }
+    const std::array<rhi::CommandList, 1> lists{*list};
+    return device->submit(rhi::SubmitDesc{
+        .queue = batch.queue, .commandLists = lists, .waits = waitScratch, .swapchain = swapchain});
+}
+
+Result<void> RenderGraph::execute() {
+    KAGAMI_PROFILE_ZONE("RenderGraph::execute");
+    Impl& d = *impl_;
+    KAGAMI_ASSERT(d.device != nullptr, "execute() needs a device");
+    const rhi::Device& device = *d.device;
+    SlotCache& slot = d.slots[device.frameIndex() % rhi::kFramesInFlight];
+    d.publishTimings(slot);
+    d.emitProfilerZones();
+
+    const DeviceOracle oracle(device);
+    if (auto compiled = compile(oracle); !compiled) {
+        return std::unexpected(compiled.error());
+    }
+    if (auto prepared = d.preparePhysical(slot); !prepared) {
+        return std::unexpected(prepared.error());
+    }
+    slot.timings.clear();
+    slot.timingFrame = device.frameIndex();
+    d.batchSignals.clear();
+    for (std::uint32_t b = 0; b < d.plan.batches.size(); ++b) {
+        auto signal = d.submitBatch(*this, slot, b);
+        if (!signal) {
+            return std::unexpected(signal.error());
+        }
+        d.batchSignals.push_back(*signal);
+    }
+    return {};
+}
+
+} // namespace kagami::rg

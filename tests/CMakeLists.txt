@@ -157,6 +157,14 @@ target_include_directories(kagami_rhi_unit_tests PRIVATE "${PROJECT_SOURCE_DIR}/
 kagami_configure_target(kagami_rhi_unit_tests)
 add_test(NAME rhi.unit COMMAND kagami_rhi_unit_tests)
 
+# --- render_graph -------------------------------------------------------------------------------
+
+add_executable(kagami_render_graph_unit_tests render_graph/render_graph_unit_test.cpp)
+target_link_libraries(kagami_render_graph_unit_tests PRIVATE
+    kagami::render_graph doctest::doctest_with_main)
+kagami_configure_target(kagami_render_graph_unit_tests)
+add_test(NAME render_graph.unit COMMAND kagami_render_graph_unit_tests)
+
 kagami_add_slang_spirv(kagami_rhi_test_shaders SOURCES
     rhi/shaders/mesh_triangle.slang
     rhi/shaders/ray_query.slang
@@ -189,10 +197,11 @@ set(_kagami_validation_log_pattern "vulkan validation: ")
 # Cross builds do not run them: Wine's Vulkan path is not a validation target.
 if(NOT CMAKE_CROSSCOMPILING)
     add_executable(kagami_rhi_gpu_tests rhi/rhi_gpu_test.cpp)
-    target_link_libraries(kagami_rhi_gpu_tests PRIVATE kagami::rhi doctest::doctest)
+    target_link_libraries(kagami_rhi_gpu_tests PRIVATE kagami::render_graph doctest::doctest)
     target_compile_definitions(kagami_rhi_gpu_tests PRIVATE
         KAGAMI_RHI_SPIRV_DIR="${CMAKE_CURRENT_BINARY_DIR}/spirv")
     kagami_configure_target(kagami_rhi_gpu_tests)
+    target_include_directories(kagami_rhi_gpu_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
     add_dependencies(kagami_rhi_gpu_tests kagami_rhi_test_shaders)
     foreach(_pass IN ITEMS sync gpuav)
         add_test(NAME rhi.gpu.${_pass} COMMAND kagami_rhi_gpu_tests)
@@ -202,14 +211,45 @@ if(NOT CMAKE_CROSSCOMPILING)
             ENVIRONMENT "KAGAMI_TEST_VALIDATION=${_pass};${_kagami_gpu_test_env}")
     endforeach()
 
+    # Render-graph suite. The transfer_queue variants expose RADV's dedicated transfer family,
+    # so transfer-queue ownership transfers cross a third family (other drivers ignore it).
+    kagami_add_slang_spirv(kagami_render_graph_test_shaders SOURCES
+        render_graph/shaders/busy_loop.slang)
+    add_executable(kagami_render_graph_gpu_tests render_graph/render_graph_gpu_test.cpp)
+    target_link_libraries(kagami_render_graph_gpu_tests PRIVATE
+        kagami::render_graph doctest::doctest)
+    target_compile_definitions(kagami_render_graph_gpu_tests PRIVATE
+        KAGAMI_RHI_SPIRV_DIR="${CMAKE_CURRENT_BINARY_DIR}/spirv")
+    kagami_configure_target(kagami_render_graph_gpu_tests)
+    target_include_directories(kagami_render_graph_gpu_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
+    add_dependencies(kagami_render_graph_gpu_tests
+        kagami_rhi_test_shaders kagami_render_graph_test_shaders)
+    foreach(_pass IN ITEMS sync gpuav)
+        foreach(_variant IN ITEMS default transfer_queue)
+            set(_name render_graph.gpu.${_pass})
+            set(_env "KAGAMI_TEST_VALIDATION=${_pass};${_kagami_gpu_test_env}")
+            if(_variant STREQUAL "transfer_queue")
+                string(APPEND _name ".transfer_queue")
+                list(APPEND _env "RADV_PERFTEST=transfer_queue")
+            endif()
+            add_test(NAME ${_name} COMMAND kagami_render_graph_gpu_tests)
+            set_tests_properties(${_name} PROPERTIES
+                SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu
+                FAIL_REGULAR_EXPRESSION "${_kagami_validation_log_pattern}"
+                ENVIRONMENT "${_env}")
+        endforeach()
+    endforeach()
+
     if(UNIX)
         # Swapchain stress on a private headless Weston. Its GL renderer is required: RADV's
         # Wayland WSI waits for buffer release, which the pixman renderer never signals for dmabufs.
         add_executable(kagami_rhi_wayland_tests rhi/rhi_wayland_test.cpp)
-        target_link_libraries(kagami_rhi_wayland_tests PRIVATE kagami::rhi doctest::doctest)
+        target_link_libraries(kagami_rhi_wayland_tests PRIVATE
+            kagami::render_graph doctest::doctest)
         target_compile_definitions(kagami_rhi_wayland_tests PRIVATE
             KAGAMI_RHI_SPIRV_DIR="${CMAKE_CURRENT_BINARY_DIR}/spirv")
         kagami_configure_target(kagami_rhi_wayland_tests)
+        target_include_directories(kagami_rhi_wayland_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
         foreach(_pass IN ITEMS sync gpuav)
             # Probe for a device first; only then start the compositor.
             add_test(NAME rhi.wayland.${_pass}
