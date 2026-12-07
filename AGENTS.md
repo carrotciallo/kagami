@@ -50,7 +50,7 @@ kagami/
 ├── ARCHITECTURE_CHARTER.md   # Architectural constitution & technical guardrails
 ├── AGENTS.md                 # Engineering & agent workflow rules (this file)
 ├── LICENSE                   # Apache-2.0 license text
-├── README.md                 # Concise project overview & quickstart (when added)
+├── README.md                 # Concise project overview & quickstart (maintained per §3.5)
 ├── CMakeLists.txt            # Root CMake entry point
 ├── CMakePresets.json         # Standardized out-of-source build/test presets
 ├── .clang-format             # Enforced C++23 formatting rules
@@ -106,6 +106,13 @@ Each module under `engine/<module>/` MUST separate public headers from private i
    - Introducing any new third-party dependency requires explicit user approval and license verification (permissive licenses only: `MIT`, `Apache-2.0` (incl. `WITH LLVM-exception`), `BSD`, `Zlib`, `BSL-1.0`; content assets: `CC0-1.0` or `CC-BY-4.0` only; **no `GPL` / `AGPL` / `LGPL` code vendored or statically linked**).
    - Dynamically linked OS system libraries (e.g., `glibc`, `libwayland`, `libudev`, Win32) are exempt.
    - Proprietary vendor runtimes (e.g., DLSS/Streamline, XeSS) are allowed only as optional, runtime-loaded, capability-gated adapters whose redistribution terms were checked and approved; the engine must build and pass all tests without them.
+5. **`README.md` Maintenance**:
+   - Keep [README.md](./README.md) concise, factual, and strictly aligned with the current repository state; defer deep design rationale to `ARCHITECTURE_CHARTER.md` and `docs/`.
+   - Update `README.md` in the same change (or phase-closing commit) whenever any of the following changes:
+     - A roadmap phase closes or a new `engine/` module or top-level directory (`apps/`, `tools/`, `shaders/`, `assets/`) lands (`Status`, `Architecture`, `Repository Layout`).
+     - Toolchain minimums, `CMakePresets.json` presets, pinned dependency versions (`cmake/KagamiDependencies.cmake`), or build/test/format commands change (`Requirements`, `Quickstart`).
+     - Hardware or platform verification coverage changes (e.g., new GPU vendor, native Windows runtime, or physical HDR10 verification).
+   - Never list uncreated directories as present or claim unverified hardware/platforms as verified.
 
 ---
 

@@ -13,6 +13,7 @@ This roadmap orders the work defined in [ARCHITECTURE_CHARTER.md](../ARCHITECTUR
 5. **Shortcuts are tracked debt.** Any deviation from the Charter allowed inside a phase is listed with the phase that removes it.
 6. **Rollback & determinism are cumulative.** Every phase that adds simulation state (ECS, Jolt, Luau-visible state, Box2D, animation) re-runs the snapshot → mutate → rollback hash test and the 3-run replay test with that state included.
 7. **Hardware truth.** Performance numbers name the GPU, driver and resolution. The development machine is an AMD RX 7900 XT (RDNA 3, hardware ray tracing, 20 GB, Mesa RADV) on Linux/Hyprland with a 4K mini-LED HDR display (10-bit output; Wayland color management active; RADV exposes `HDR10_ST2084` and `EXTENDED_SRGB_LINEAR` surface color spaces). Memory gates are measured against the Charter's 8 GB baseline, not the 20 GB available. RDNA 2, NVIDIA Turing+ and Intel Arc numbers are **unverified** until test hardware is obtained.
+8. **README sync.** Closing any phase (or changing presets, pinned dependencies, or verified hardware scope) updates [README.md](../README.md) per AGENTS.md §3.5.
 
 ## Phase Overview
 
