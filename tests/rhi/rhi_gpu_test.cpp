@@ -790,6 +790,42 @@ TEST_CASE("memory budgets refuse over-budget allocations and retirement refunds 
     test::requireCleanValidation(*device);
 }
 
+TEST_CASE("memory blocks are charged to their category and refunded after retirement") {
+    auto budgets = rhi::kDefaultMemoryBudgets;
+    budgets[static_cast<std::size_t>(rhi::MemoryCategory::TransientTargets)] = std::uint64_t{1}
+                                                                               << 20U;
+    auto device = test::createDevice(rhi::DeviceDesc{.memoryBudgets = budgets});
+    const auto transientUsed = [&] {
+        return device->memoryStats()
+            .categories[static_cast<std::size_t>(rhi::MemoryCategory::TransientTargets)]
+            .used;
+    };
+    const std::uint64_t baseline = transientUsed();
+    const auto requirements = value(device->memoryRequirements(rhi::BufferDesc{
+                                        .size = 4096,
+                                        .usage = rhi::BufferUsage::Storage,
+                                        .category = rhi::MemoryCategory::TransientTargets}),
+                                    "memoryRequirements");
+
+    const auto tooBig = device->createMemoryBlock(rhi::MemoryBlockDesc{
+        .size = std::uint64_t{2} << 20U, .memoryTypeBits = requirements.memoryTypeBits});
+    REQUIRE_FALSE(tooBig.has_value());
+    CHECK((tooBig.error().code == kagami::ErrorCode::OutOfMemory));
+    CHECK(transientUsed() == baseline);
+
+    constexpr std::uint64_t kSize = std::uint64_t{256} << 10U;
+    const auto block = value(device->createMemoryBlock(rhi::MemoryBlockDesc{
+                                 .size = kSize, .memoryTypeBits = requirements.memoryTypeBits}),
+                             "createMemoryBlock");
+    CHECK(transientUsed() >= baseline + kSize);
+    device->destroyMemoryBlock(block);
+    for (std::uint32_t i = 0; i < rhi::kFramesInFlight; ++i) {
+        test::unwrap(device->beginFrame(), "beginFrame");
+    }
+    CHECK(transientUsed() == baseline);
+    test::requireCleanValidation(*device);
+}
+
 int main(int argc, const char* const* argv) {
     if (const int probe = test::probeDevice(false); probe != 0) {
         return probe;

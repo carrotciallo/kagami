@@ -295,6 +295,9 @@ public:
     /// Requirements of a resource placed with MemoryPlacement (no resource is created).
     [[nodiscard]] Result<MemoryRequirements> memoryRequirements(const TextureDesc& desc) const;
     [[nodiscard]] Result<MemoryRequirements> memoryRequirements(const BufferDesc& desc) const;
+    /// Buffers and optimal-tiling textures sharing a memory block must not share a page of this
+    /// size (VkPhysicalDeviceLimits::bufferImageGranularity).
+    [[nodiscard]] std::uint64_t bufferImageGranularity() const noexcept;
     Result<MemoryBlockHandle> createMemoryBlock(const MemoryBlockDesc& desc);
     /// Deferred like other resources; resources placed in the block must be destroyed first.
     void destroyMemoryBlock(MemoryBlockHandle handle);

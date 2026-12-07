@@ -353,9 +353,13 @@ struct DepthAttachment {
     LoadOp load = LoadOp::Clear;
     StoreOp store = StoreOp::Store;
     float clearDepth = 0.0F;
+    /// Depth test without writes: the texture is in DepthReadOnly layout, `load` must not be
+    /// Clear, and `store` is ignored (nothing is written back).
+    bool readOnly = false;
 };
 
-/// Attachments must already be in ColorAttachment / DepthAttachment layout. The viewport covers
+/// Attachments must already be in ColorAttachment / DepthAttachment (DepthReadOnly for a
+/// read-only depth attachment) layout. The viewport covers
 /// the render area with a negative height, so clip-space +Y points up (right-handed, Charter §4).
 struct RenderingDesc {
     std::span<const ColorAttachment> colors;

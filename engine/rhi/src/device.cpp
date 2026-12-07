@@ -36,6 +36,32 @@ constexpr auto kReportedTypes =
     VkDebugUtilsMessageTypeFlagsEXT{VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT} |
     VkDebugUtilsMessageTypeFlagsEXT{VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT};
 
+#ifdef _WIN32
+constexpr VkTimeDomainKHR kHostTimeDomain = VK_TIME_DOMAIN_QUERY_PERFORMANCE_COUNTER_KHR;
+#else
+constexpr VkTimeDomainKHR kHostTimeDomain = VK_TIME_DOMAIN_CLOCK_MONOTONIC_KHR;
+#endif
+
+/// Whether the device can sample its own clock together with the host clock.
+bool supportsCalibration(VkPhysicalDevice physicalDevice) {
+    if (vkGetPhysicalDeviceCalibrateableTimeDomainsKHR == nullptr) {
+        return false;
+    }
+    std::uint32_t count = 0;
+    if (vkGetPhysicalDeviceCalibrateableTimeDomainsKHR(physicalDevice, &count, nullptr) !=
+        VK_SUCCESS) {
+        return false;
+    }
+    std::vector<VkTimeDomainKHR> domains(count);
+    if (vkGetPhysicalDeviceCalibrateableTimeDomainsKHR(physicalDevice, &count, domains.data()) !=
+        VK_SUCCESS) {
+        return false;
+    }
+    domains.resize(count);
+    return std::ranges::contains(domains, VK_TIME_DOMAIN_DEVICE_KHR) &&
+           std::ranges::contains(domains, kHostTimeDomain);
+}
+
 bool hasExtension(std::span<const VkExtensionProperties> extensions, std::string_view name) {
     return std::ranges::any_of(extensions, [name](const VkExtensionProperties& extension) {
         return name == static_cast<const char*>(extension.extensionName);
@@ -507,7 +533,8 @@ Result<void> Device::Impl::selectAdapter() {
         optional.deviceFault = khrDeviceFault || extDeviceFault;
         optional.memoryBudget = hasExtension(extensions, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
         optional.calibratedTimestamps =
-            hasExtension(extensions, VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME);
+            hasExtension(extensions, VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME) &&
+            supportsCalibration(candidate);
         optional.bufferMarkers = hasExtension(extensions, VK_AMD_BUFFER_MARKER_EXTENSION_NAME);
         optional.hdrMetadata =
             desc.presentation && hasExtension(extensions, VK_EXT_HDR_METADATA_EXTENSION_NAME);
@@ -1028,6 +1055,10 @@ QueueInfo Device::queueInfo(QueueType queue) const noexcept {
     return impl_->queues[static_cast<std::size_t>(queue)].info;
 }
 
+std::uint64_t Device::bufferImageGranularity() const noexcept {
+    return impl_->properties.properties.limits.bufferImageGranularity;
+}
+
 double Device::timestampPeriod() const noexcept {
     return static_cast<double>(impl_->properties.properties.limits.timestampPeriod);
 }
@@ -1040,15 +1071,10 @@ Result<CalibratedTimestamp> Device::calibrateTimestamps() const {
     if (!d.optional.calibratedTimestamps) {
         return makeError(ErrorCode::Unsupported, "VK_KHR_calibrated_timestamps is unavailable");
     }
-#ifdef _WIN32
-    constexpr VkTimeDomainKHR kHostDomain = VK_TIME_DOMAIN_QUERY_PERFORMANCE_COUNTER_KHR;
-#else
-    constexpr VkTimeDomainKHR kHostDomain = VK_TIME_DOMAIN_CLOCK_MONOTONIC_KHR;
-#endif
     const std::array<VkCalibratedTimestampInfoKHR, 2> infos{{
         {.sType = VK_STRUCTURE_TYPE_CALIBRATED_TIMESTAMP_INFO_KHR,
          .timeDomain = VK_TIME_DOMAIN_DEVICE_KHR},
-        {.sType = VK_STRUCTURE_TYPE_CALIBRATED_TIMESTAMP_INFO_KHR, .timeDomain = kHostDomain},
+        {.sType = VK_STRUCTURE_TYPE_CALIBRATED_TIMESTAMP_INFO_KHR, .timeDomain = kHostTimeDomain},
     }};
     std::array<std::uint64_t, 2> values{};
     std::uint64_t deviation = 0;

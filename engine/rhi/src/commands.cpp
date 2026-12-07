@@ -244,9 +244,13 @@ void CommandList::beginRendering(const RenderingDesc& desc) {
         width = width == 0 ? texture.width : width;
         height = height == 0 ? texture.height : height;
         depth.imageView = texture.view;
-        depth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+        const bool readOnly = desc.depth->readOnly;
+        KAGAMI_ASSERT(!readOnly || desc.depth->load != LoadOp::Clear,
+                      "a read-only depth attachment cannot be cleared");
+        depth.imageLayout = readOnly ? VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL
+                                     : VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
         depth.loadOp = vk::toVk(desc.depth->load);
-        depth.storeOp = vk::toVk(desc.depth->store);
+        depth.storeOp = readOnly ? VK_ATTACHMENT_STORE_OP_NONE : vk::toVk(desc.depth->store);
         depth.clearValue.depthStencil.depth = desc.depth->clearDepth;
     }
     KAGAMI_ASSERT(width > 0 && height > 0, "rendering needs an attachment or an explicit size");

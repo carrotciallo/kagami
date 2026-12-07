@@ -296,6 +296,8 @@ struct Device::Impl {
     Result<BufferHandle> createBufferInternal(const BufferDesc& desc, VkBufferUsageFlags extraUsage,
                                               std::uint64_t alignment, bool concurrent = false);
     [[nodiscard]] Result<void> validateTexture(const TextureDesc& textureDesc) const;
+    /// Placement alignment of a buffer: 16 for device addresses, more for build scratch.
+    [[nodiscard]] std::uint64_t bufferAlignment(BufferUsage usage) const;
     /// Creates the view and bindless slots of an image already in `record`, then registers it;
     /// destroys the image (and refunds its charge) on failure.
     Result<TextureHandle> finishTexture(TextureRecord& record, const TextureDesc& textureDesc);

@@ -127,12 +127,17 @@ const BufferRecord& Device::Impl::buffer(BufferHandle handle) const {
     return *record;
 }
 
-Result<BufferHandle> Device::createBuffer(const BufferDesc& desc) {
+std::uint64_t Device::Impl::bufferAlignment(BufferUsage usage) const {
+    // Device addresses stay 16-byte aligned; build scratch needs the scratch offset alignment.
     std::uint64_t alignment = 16;
-    if (hasAny(desc.usage, BufferUsage::AccelerationStructureScratch)) {
-        alignment = std::max(alignment, impl_->scratchAlignment());
+    if (hasAny(usage, BufferUsage::AccelerationStructureScratch)) {
+        alignment = std::max(alignment, scratchAlignment());
     }
-    return impl_->createBufferInternal(desc, 0, alignment);
+    return alignment;
+}
+
+Result<BufferHandle> Device::createBuffer(const BufferDesc& desc) {
+    return impl_->createBufferInternal(desc, 0, impl_->bufferAlignment(desc.usage));
 }
 
 Result<BufferHandle> Device::createBuffer(const BufferDesc& desc,
@@ -179,6 +184,9 @@ Result<BufferHandle> Device::createBuffer(const BufferDesc& desc,
 
 Result<MemoryRequirements> Device::memoryRequirements(const BufferDesc& desc) const {
     const Impl& d = *impl_;
+    if (auto lost = d.lostError()) {
+        return std::unexpected(*lost);
+    }
     if (desc.size == 0) {
         return makeError(ErrorCode::InvalidArgument, "buffer size must be positive");
     }
@@ -193,7 +201,9 @@ Result<MemoryRequirements> Device::memoryRequirements(const BufferDesc& desc) co
     VkMemoryRequirements2 result{.sType = VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2};
     vkGetDeviceBufferMemoryRequirements(d.device, &query, &result);
     return MemoryRequirements{.size = result.memoryRequirements.size,
-                              .alignment = result.memoryRequirements.alignment,
+                              .alignment =
+                                  std::max<std::uint64_t>(result.memoryRequirements.alignment,
+                                                          d.bufferAlignment(desc.usage)),
                               .memoryTypeBits = result.memoryRequirements.memoryTypeBits};
 }
 
