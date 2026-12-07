@@ -100,6 +100,8 @@ Phases 0–4 are sequential. 5a precedes 5b and 6. Later phases may overlap only
 
 **Dependencies to approve**: Vulkan Memory Allocator, optionally volk.
 
+**Outcome (2026-12-07)**: `rhi` landed with Vulkan-Headers and volk at `vulkan-sdk-1.4.363.0` (Apache-2.0 OR MIT; MIT) and VMA `v3.5.0` (MIT), fetched with SHA-256 checks; volk loads every entry point, so one `Device` exists per process. Verified on an AMD RX 7900 XT (RADV, Mesa 26.2.6, Vulkan 1.4): mesh-shader triangle with +Y-up orientation, compute `RayQuery` against a one-triangle BLAS/TLAS before and after a TLAS refit (every ray compared with a CPU point-in-triangle test), bindless sampling of three textures, transfer-queue upload with a queue-family ownership transfer (RADV maps the logical transfer queue to the compute family), GPU timestamps, async pipeline creation with a persisted `VkPipelineCache`, memory budgets and deferred retirement, and device-lost fault injection with a breadcrumb report. All of them report zero validation messages in both passes (`rhi.gpu.sync`, `rhi.gpu.gpuav`), as does the Wayland swapchain stress test (`rhi.wayland.*`: three window lifetimes, client-driven extent changes, a zero-extent frame, HDR10 request) on a private headless Weston with its GL renderer. The GPU-AV pass runs with Core Check disabled, as the layer recommends (the Synchronization pass keeps it), and filters only `WARNING-Setting-Limit-Adjusted`, the layer's notice about limits and features it changes for its own instrumentation. Loader warnings about disabled implicit layers are logged, not counted. GPU suites keep driver libraries loaded until exit (`VK_LOADER_DISABLE_DYNAMIC_LIBRARY_UNLOADING=1`), because LeakSanitizer otherwise reports allocations rooted in unloaded driver globals; TSan suppresses one lock-order inversion inside the loader and validation layer (`tests/support/tsan_suppressions.txt`). **Unverified**: HDR10 output (headless Weston offers only `SRGB_NONLINEAR`, so only the SDR fallback ran), compositor-initiated resizes during presentation, real `VK_EXT_device_fault` data (only the injected path ran), NVIDIA/Intel drivers, and the Windows runtime (`mingw-cross` and MSVC only build the RHI; Wine is not a validation target). Hosted CI has no GPU, so the GPU suites skip there (exit 77). The self-hosted GPU runner is not registered yet: it needs a registration token and a persistent service on the development machine, and waits on the owner's approval. Until then, GPU suites run locally with `KAGAMI_REQUIRE_GPU=1`.
+
 ---
 
 ## Phase 3 — Render Graph
@@ -262,6 +264,9 @@ Defined in [prototype.md](./prototype.md): a closed room rendered through the me
 AVBD (rigid/cloth/soft) and MLS-MPM behind benchmarks; collider mirror + sparse SDF collisions; async readback summaries only. Not on the critical path: it becomes a default feature only after benchmarks on all three baseline vendors (Charter §15).
 
 **Exit criteria**: no synchronous readback (graph dump); Tier 1 state hashes unchanged with Tier 2 on/off.
+
+**References** (reviewed 2026-12-07, not adopted):
+- [NeDO — Neural Deformable Optimizer](https://github.com/zhojyu/nedo) (Apache-2.0; CUDA/Warp/PyTorch, so algorithms only, never code). Candidate inputs: its DAT (division-plane step truncation, adapted from NVIDIA Newton) as the penetration-free projection paired with AVBD cloth; its incremental-potential energy terms (stretch, bending, contact, friction, stitching) as a cross-check. The learned optimizer itself is a Research Track item only (Charter §23: mandatory non-neural fallback; training code unreleased).
 
 ## Research Tracks (Continuous)
 
