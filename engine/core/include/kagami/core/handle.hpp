@@ -65,8 +65,8 @@ public:
         }
         const std::uint32_t index = freeHead_;
         Slot& slot = slots_[index];
-        freeHead_ = slot.nextFree;
         slot.value.emplace(std::forward<Args>(args)...);
+        freeHead_ = slot.nextFree; // only after construction succeeded
         ++size_;
         return HandleType::fromParts(index, slot.generation);
     }

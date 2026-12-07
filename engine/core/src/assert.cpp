@@ -17,6 +17,11 @@ void assertFailed(const char* expression, const char* message,
                  message, location.file_name(), static_cast<unsigned>(location.line()),
                  location.function_name());
     std::fflush(stderr); // NOLINT(cert-err33-c): nothing useful to do on failure while aborting
+#ifdef _WIN32
+    // The CRT's default abort() shows a modal dialog and requests a WER report, which blocks
+    // unattended runs; the diagnostic above is the report.
+    _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+#endif
     std::abort();
 }
 

@@ -6,7 +6,10 @@
 // not depend on frame timing. Accumulation is exact integer arithmetic: a 60 Hz clock runs
 // exactly 60 ticks per 10^9 ns with no drift.
 
+#include <kagami/core/assert.hpp>
+
 #include <cstdint>
+#include <limits>
 
 namespace kagami {
 
@@ -18,14 +21,22 @@ public:
     /// counted in droppedTicks().
     explicit constexpr FixedStepClock(std::uint32_t ticksPerSecond,
                                       std::uint32_t maxTicksPerAdvance = 8) noexcept
-        : ticksPerSecond_(ticksPerSecond), maxTicksPerAdvance_(maxTicksPerAdvance) {}
+        : ticksPerSecond_(ticksPerSecond), maxTicksPerAdvance_(maxTicksPerAdvance) {
+        KAGAMI_ASSERT(ticksPerSecond > 0, "FixedStepClock needs a positive tick rate");
+    }
 
     /// Adds elapsed wall time and returns how many fixed ticks to simulate now.
     constexpr std::uint32_t advance(std::uint64_t elapsedNanoseconds) noexcept {
-        // Accumulator unit: ns * ticksPerSecond. One tick = 10^9 units.
-        accumulator_ += elapsedNanoseconds * ticksPerSecond_;
+        // Accumulator unit: ns * ticksPerSecond. One tick = 10^9 units. Whole seconds are split
+        // off first so the product cannot overflow: remainder * rate < 10^9 * 2^32 < 2^63.
+        constexpr std::uint64_t kMax = std::numeric_limits<std::uint64_t>::max();
+        const std::uint64_t wholeSeconds = elapsedNanoseconds / kNanosecondsPerSecond;
+        accumulator_ += (elapsedNanoseconds % kNanosecondsPerSecond) * ticksPerSecond_;
         std::uint64_t ticks = accumulator_ / kNanosecondsPerSecond;
         accumulator_ %= kNanosecondsPerSecond;
+        const std::uint64_t wholeTicks =
+            wholeSeconds > kMax / ticksPerSecond_ ? kMax : wholeSeconds * ticksPerSecond_;
+        ticks = wholeTicks > kMax - ticks ? kMax : ticks + wholeTicks;
         if (ticks > maxTicksPerAdvance_) {
             droppedTicks_ += ticks - maxTicksPerAdvance_;
             ticks = maxTicksPerAdvance_;

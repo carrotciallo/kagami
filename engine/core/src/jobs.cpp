@@ -172,6 +172,10 @@ Result<std::unique_ptr<JobSystem>> JobSystem::create(const JobSystemDesc& desc) 
         const unsigned hardware = std::thread::hardware_concurrency();
         workers = hardware > 1 ? hardware - 1 : 1;
     }
+    constexpr std::uint32_t kMaxWorkers = 1024;
+    if (workers > kMaxWorkers) {
+        return makeError(ErrorCode::InvalidArgument, "JobSystem workerCount out of range");
+    }
     if (desc.queueCapacity == 0 || desc.queueCapacity > (1U << 24U)) {
         return makeError(ErrorCode::InvalidArgument, "JobSystem queueCapacity out of range");
     }

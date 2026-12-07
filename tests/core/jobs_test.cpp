@@ -7,6 +7,7 @@
 #include <atomic>
 #include <cstdint>
 #include <memory>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -37,6 +38,12 @@ void fanOut(void* data) {
 }
 
 } // namespace
+
+TEST_CASE("JobSystem rejects out-of-range worker counts") {
+    const auto system = kagami::JobSystem::create(kagami::JobSystemDesc{.workerCount = UINT32_MAX});
+    REQUIRE_FALSE(system.has_value());
+    CHECK((system.error().code == kagami::ErrorCode::InvalidArgument));
+}
 
 TEST_CASE("JobSystem runs every submitted job") {
     auto system = makeSystem(4, 1024);
@@ -92,10 +99,16 @@ TEST_CASE("Stress: concurrent submitters, nested waits and repeated pool lifetim
         std::atomic<std::uint32_t> total{0};
         FanOut ctx{system.get(), &total};
         std::array<kagami::JobCounter, 4> counters;
-        for (auto& counter : counters) {
-            std::array<kagami::Job, 32> parents{};
-            parents.fill(kagami::Job{&fanOut, &ctx});
-            system->submit(parents, counter);
+        {
+            // Several external threads contend on the injection path at the same time.
+            std::array<std::jthread, 4> submitters;
+            for (std::size_t i = 0; i < submitters.size(); ++i) {
+                submitters[i] = std::jthread([&system, &ctx, &counter = counters[i]] {
+                    std::array<kagami::Job, 32> parents{};
+                    parents.fill(kagami::Job{&fanOut, &ctx});
+                    system->submit(parents, counter);
+                });
+            }
         }
         for (auto& counter : counters) {
             system->wait(counter);

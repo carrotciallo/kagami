@@ -40,7 +40,7 @@ public:
 
     /// Uninitialized storage for `count` objects of T, or nullptr when exhausted.
     template <typename T>
-        requires std::is_trivially_destructible_v<T>
+        requires(std::is_trivially_destructible_v<T> && alignof(T) <= kBlockAlignment)
     [[nodiscard]] T* allocateArray(std::size_t count) noexcept {
         if (count > static_cast<std::size_t>(-1) / sizeof(T)) {
             return nullptr;
@@ -50,7 +50,7 @@ public:
 
     /// Constructs a T in the arena, or returns nullptr when exhausted.
     template <typename T, typename... Args>
-        requires std::is_trivially_destructible_v<T>
+        requires(std::is_trivially_destructible_v<T> && alignof(T) <= kBlockAlignment)
     [[nodiscard]] T* create(Args&&... args) noexcept(std::is_nothrow_constructible_v<T, Args...>) {
         void* storage = allocate(sizeof(T), alignof(T));
         if (storage == nullptr) {
