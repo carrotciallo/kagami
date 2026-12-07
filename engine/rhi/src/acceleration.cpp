@@ -45,10 +45,6 @@ VkAccelerationStructureGeometryKHR instanceGeometry(VkDeviceAddress instances) {
     };
 }
 
-} // namespace
-
-namespace {
-
 Result<AccelerationStructureHandle>
 createStructure(Device::Impl& d, AccelerationStructureRecord record,
                 std::span<const VkAccelerationStructureGeometryKHR> geometries,
@@ -199,11 +195,9 @@ void Device::destroyAccelerationStructure(AccelerationStructureHandle handle) {
         return;
     }
     const BufferHandle storage = record->storage;
-    d.retire(RetiredObject{.structure = record->structure,
-                           .slotKinds = {record->topLevel
-                                             ? RetiredObject::SlotKind::AccelerationStructure
-                                             : RetiredObject::SlotKind::None},
-                           .slots = {record->slot}});
+    d.retire(RetiredObject{.payload = RetiredAccelerationStructure{
+                               .structure = record->structure,
+                               .slot = record->topLevel ? record->slot : 0U}});
     d.accelerationStructures.remove(handle);
     // Retired after the structure, so it outlives it.
     destroyBuffer(storage);
@@ -237,9 +231,8 @@ std::uint32_t Device::accelerationStructureIndex(AccelerationStructureHandle han
 void CommandList::buildBlas(AccelerationStructureHandle blas,
                             std::span<const BlasTriangles> geometries, BuildMode mode,
                             BufferHandle scratch, std::uint64_t scratchOffset) {
-    KAGAMI_ASSERT(state_ != nullptr && state_->open && state_->frame == frame_,
-                  "recording into a submitted command list or one from an earlier frame");
-    Device::Impl& d = *state_->device;
+    detail::CommandListState& s = detail::openCommandList(state_, frame_);
+    Device::Impl& d = *s.device;
     KAGAMI_ASSERT(scratchOffset % d.scratchAlignment() == 0,
                   "scratch offset must honour accelerationStructureScratchAlignment()");
     const AccelerationStructureRecord* record = d.accelerationStructures.get(blas);
@@ -250,8 +243,8 @@ void CommandList::buildBlas(AccelerationStructureHandle blas,
                       hasAny(record->flags, AccelerationStructureFlags::AllowUpdate),
                   "BLAS update requires AllowUpdate");
 
-    std::vector<VkAccelerationStructureGeometryKHR>& vkGeometries = state_->scratch.geometries;
-    std::vector<VkAccelerationStructureBuildRangeInfoKHR>& ranges = state_->scratch.buildRanges;
+    std::vector<VkAccelerationStructureGeometryKHR>& vkGeometries = s.scratch.geometries;
+    std::vector<VkAccelerationStructureBuildRangeInfoKHR>& ranges = s.scratch.buildRanges;
     vkGeometries.clear();
     ranges.clear();
     for (std::size_t i = 0; i < geometries.size(); ++i) {
@@ -285,15 +278,14 @@ void CommandList::buildBlas(AccelerationStructureHandle blas,
         .scratchData = {.deviceAddress = d.buffer(scratch).address + scratchOffset},
     };
     const VkAccelerationStructureBuildRangeInfoKHR* rangePointer = ranges.data();
-    vkCmdBuildAccelerationStructuresKHR(state_->commandBuffer, 1, &info, &rangePointer);
+    vkCmdBuildAccelerationStructuresKHR(s.commandBuffer, 1, &info, &rangePointer);
 }
 
 void CommandList::buildTlas(AccelerationStructureHandle tlas, BufferHandle instances,
                             std::uint64_t instancesOffset, std::uint32_t instanceCount,
                             BuildMode mode, BufferHandle scratch, std::uint64_t scratchOffset) {
-    KAGAMI_ASSERT(state_ != nullptr && state_->open && state_->frame == frame_,
-                  "recording into a submitted command list or one from an earlier frame");
-    Device::Impl& d = *state_->device;
+    const detail::CommandListState& s = detail::openCommandList(state_, frame_);
+    Device::Impl& d = *s.device;
     KAGAMI_ASSERT(scratchOffset % d.scratchAlignment() == 0,
                   "scratch offset must honour accelerationStructureScratchAlignment()");
     const AccelerationStructureRecord* record = d.accelerationStructures.get(tlas);
@@ -319,7 +311,7 @@ void CommandList::buildTlas(AccelerationStructureHandle tlas, BufferHandle insta
     };
     const VkAccelerationStructureBuildRangeInfoKHR range{.primitiveCount = instanceCount};
     const VkAccelerationStructureBuildRangeInfoKHR* rangePointer = &range;
-    vkCmdBuildAccelerationStructuresKHR(state_->commandBuffer, 1, &info, &rangePointer);
+    vkCmdBuildAccelerationStructuresKHR(s.commandBuffer, 1, &info, &rangePointer);
 }
 
 } // namespace kagami::rhi

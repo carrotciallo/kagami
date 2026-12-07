@@ -15,12 +15,12 @@ namespace {
 Result<VkSurfaceKHR> createSurface(VkInstance instance,
                                    const platform::NativeWindowHandle& window) {
     VkSurfaceKHR surface = VK_NULL_HANDLE;
-    VkResult result = VK_ERROR_INITIALIZATION_FAILED;
 #ifdef _WIN32
     if (window.backend != platform::WindowBackend::Win32) {
         return makeError(ErrorCode::Unsupported, "only Win32 windows can present on Windows");
     }
-    auto create = reinterpret_cast<PFN_vkCreateWin32SurfaceKHR>( // NOLINT
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): vkGetInstanceProcAddr function pointer
+    auto create = reinterpret_cast<PFN_vkCreateWin32SurfaceKHR>(
         vkGetInstanceProcAddr(instance, "vkCreateWin32SurfaceKHR"));
     const VkWin32SurfaceCreateInfoKHR info{
         .sType = VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR,
@@ -31,7 +31,8 @@ Result<VkSurfaceKHR> createSurface(VkInstance instance,
     if (window.backend != platform::WindowBackend::Wayland) {
         return makeError(ErrorCode::Unsupported, "only Wayland windows can present on Linux");
     }
-    auto create = reinterpret_cast<PFN_vkCreateWaylandSurfaceKHR>( // NOLINT
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): vkGetInstanceProcAddr function pointer
+    auto create = reinterpret_cast<PFN_vkCreateWaylandSurfaceKHR>(
         vkGetInstanceProcAddr(instance, "vkCreateWaylandSurfaceKHR"));
     const VkWaylandSurfaceCreateInfoKHR info{
         .sType = VK_STRUCTURE_TYPE_WAYLAND_SURFACE_CREATE_INFO_KHR,
@@ -42,8 +43,7 @@ Result<VkSurfaceKHR> createSurface(VkInstance instance,
     if (create == nullptr) {
         return makeError(ErrorCode::Unsupported, "surface creation entry point is missing");
     }
-    result = create(instance, &info, nullptr, &surface);
-    if (result != VK_SUCCESS) {
+    if (const VkResult result = create(instance, &info, nullptr, &surface); result != VK_SUCCESS) {
         return std::unexpected(vk::makeVkError(result, "vkCreate*SurfaceKHR"));
     }
     return surface;
@@ -265,8 +265,6 @@ Result<bool> Device::Impl::buildSwapchain(SwapchainRecord& record, platform::Ext
     releaseSwapchainImages(record);
     vkDestroySwapchainKHR(device, old, nullptr);
     record.swapchain = swapchain;
-    record.surfaceFormat = *format;
-    record.presentMode = presentMode;
     setDebugName(VK_OBJECT_TYPE_SWAPCHAIN_KHR, swapchain, record.debugName);
 
     if (auto created = createSwapchainImages(record, *format, size, usage, storage); !created) {
@@ -277,8 +275,7 @@ Result<bool> Device::Impl::buildSwapchain(SwapchainRecord& record, platform::Ext
     // image has one.
     const bool storageSlotted =
         storage && std::ranges::all_of(record.images, [&](TextureHandle image) {
-            const TextureRecord* texture = textures.get(image);
-            return texture != nullptr && texture->storageSlot != 0;
+            return texture(image).storageSlot != 0;
         });
 
     record.info = SwapchainInfo{.encoding = encoding,
@@ -340,6 +337,15 @@ Result<SwapchainHandle> Device::createSwapchain(const SwapchainDesc& desc) {
     return handle;
 }
 
+void Device::Impl::destroySwapchainRecord(SwapchainRecord& record) {
+    releaseSwapchainImages(record);
+    for (VkSemaphore semaphore : record.acquireReady) {
+        vkDestroySemaphore(device, semaphore, nullptr);
+    }
+    vkDestroySwapchainKHR(device, record.swapchain, nullptr);
+    vkDestroySurfaceKHR(instance, record.surface, nullptr);
+}
+
 void Device::destroySwapchain(SwapchainHandle handle) {
     Impl& d = *impl_;
     SwapchainRecord* record = d.swapchains.get(handle);
@@ -349,12 +355,7 @@ void Device::destroySwapchain(SwapchainHandle handle) {
     // Presentation engine use of the images is not tracked by the timelines, so wait for the
     // queues before releasing them. Swapchains are destroyed at window close, not per frame.
     vkDeviceWaitIdle(d.device);
-    d.releaseSwapchainImages(*record);
-    for (VkSemaphore semaphore : record->acquireReady) {
-        vkDestroySemaphore(d.device, semaphore, nullptr);
-    }
-    vkDestroySwapchainKHR(d.device, record->swapchain, nullptr);
-    vkDestroySurfaceKHR(d.instance, record->surface, nullptr);
+    d.destroySwapchainRecord(*record);
     d.swapchains.remove(handle);
 }
 

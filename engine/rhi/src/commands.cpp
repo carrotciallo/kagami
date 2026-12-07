@@ -12,12 +12,6 @@
 namespace kagami::rhi {
 namespace {
 
-detail::CommandListState& open(detail::CommandListState* state, std::uint64_t frame) {
-    KAGAMI_ASSERT(state != nullptr && state->open && state->frame == frame,
-                  "recording into a submitted command list or one from an earlier frame");
-    return *state;
-}
-
 struct OwnershipHalf {
     bool skip = false;    ///< Same family: the release half is dropped.
     bool release = false; ///< This list releases ownership.
@@ -78,13 +72,14 @@ Scopes scopesFor(const OwnershipHalf& half, StageAccess src, StageAccess dst) {
 } // namespace
 
 QueueType CommandList::queue() const noexcept {
-    return state_ != nullptr ? state_->queue : QueueType::Graphics;
+    KAGAMI_ASSERT(state_ != nullptr, "queue() on an empty CommandList");
+    return state_->queue;
 }
 
 void CommandList::barrier(std::span<const GlobalBarrier> global,
                           std::span<const BufferBarrier> buffers,
                           std::span<const TextureBarrier> textures) {
-    detail::CommandListState& s = open(state_, frame_);
+    detail::CommandListState& s = detail::openCommandList(state_, frame_);
     KAGAMI_ASSERT(!s.inRendering, "barriers are not allowed inside dynamic rendering");
     const Device::Impl& d = *s.device;
 
@@ -166,7 +161,7 @@ void CommandList::barrier(std::span<const GlobalBarrier> global,
 
 void CommandList::copyBuffer(BufferHandle src, std::uint64_t srcOffset, BufferHandle dst,
                              std::uint64_t dstOffset, std::uint64_t size) {
-    const detail::CommandListState& s = open(state_, frame_);
+    const detail::CommandListState& s = detail::openCommandList(state_, frame_);
     const VkBufferCopy region{.srcOffset = srcOffset, .dstOffset = dstOffset, .size = size};
     vkCmdCopyBuffer(s.commandBuffer, s.device->buffer(src).buffer, s.device->buffer(dst).buffer, 1,
                     &region);
@@ -190,7 +185,7 @@ VkBufferImageCopy textureRegion(const TextureRecord& texture, std::uint64_t buff
 
 void CommandList::copyBufferToTexture(BufferHandle src, std::uint64_t srcOffset, TextureHandle dst,
                                       std::uint32_t mip) {
-    const detail::CommandListState& s = open(state_, frame_);
+    const detail::CommandListState& s = detail::openCommandList(state_, frame_);
     const TextureRecord& texture = s.device->texture(dst);
     const VkBufferImageCopy region = textureRegion(texture, srcOffset, mip);
     vkCmdCopyBufferToImage(s.commandBuffer, s.device->buffer(src).buffer, texture.image,
@@ -199,7 +194,7 @@ void CommandList::copyBufferToTexture(BufferHandle src, std::uint64_t srcOffset,
 
 void CommandList::copyTextureToBuffer(TextureHandle src, std::uint32_t mip, BufferHandle dst,
                                       std::uint64_t dstOffset) {
-    const detail::CommandListState& s = open(state_, frame_);
+    const detail::CommandListState& s = detail::openCommandList(state_, frame_);
     const TextureRecord& texture = s.device->texture(src);
     const VkBufferImageCopy region = textureRegion(texture, dstOffset, mip);
     vkCmdCopyImageToBuffer(s.commandBuffer, texture.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
@@ -208,13 +203,13 @@ void CommandList::copyTextureToBuffer(TextureHandle src, std::uint32_t mip, Buff
 
 void CommandList::fillBuffer(BufferHandle buffer, std::uint64_t offset, std::uint64_t size,
                              std::uint32_t value) {
-    const detail::CommandListState& s = open(state_, frame_);
+    const detail::CommandListState& s = detail::openCommandList(state_, frame_);
     vkCmdFillBuffer(s.commandBuffer, s.device->buffer(buffer).buffer, offset,
                     size == kWholeSize ? VK_WHOLE_SIZE : size, value);
 }
 
 void CommandList::beginRendering(const RenderingDesc& desc) {
-    detail::CommandListState& s = open(state_, frame_);
+    detail::CommandListState& s = detail::openCommandList(state_, frame_);
     KAGAMI_ASSERT(!s.inRendering, "beginRendering() while already rendering");
     KAGAMI_ASSERT(desc.colors.size() <= kMaxColorAttachments, "too many color attachments");
     const Device::Impl& d = *s.device;
@@ -280,14 +275,14 @@ void CommandList::beginRendering(const RenderingDesc& desc) {
 }
 
 void CommandList::endRendering() {
-    detail::CommandListState& s = open(state_, frame_);
+    detail::CommandListState& s = detail::openCommandList(state_, frame_);
     KAGAMI_ASSERT(s.inRendering, "endRendering() without beginRendering()");
     vkCmdEndRendering(s.commandBuffer);
     s.inRendering = false;
 }
 
 void CommandList::bindPipeline(PipelineHandle pipeline) {
-    detail::CommandListState& s = open(state_, frame_);
+    detail::CommandListState& s = detail::openCommandList(state_, frame_);
     const Device::Impl& d = *s.device;
     const PipelineRecord* record = d.pipelines.get(pipeline);
     KAGAMI_ASSERT(record != nullptr, "stale or invalid PipelineHandle");
@@ -304,7 +299,7 @@ void CommandList::bindPipeline(PipelineHandle pipeline) {
 }
 
 void CommandList::pushConstants(std::span<const std::byte> data) {
-    const detail::CommandListState& s = open(state_, frame_);
+    const detail::CommandListState& s = detail::openCommandList(state_, frame_);
     KAGAMI_ASSERT(data.size() <= gpu::kPushConstantSize, "push constants exceed the block size");
     KAGAMI_ASSERT(data.size() % 4 == 0, "push-constant size must be a multiple of 4");
     vkCmdPushConstants(s.commandBuffer, s.device->pipelineLayout, VK_SHADER_STAGE_ALL, 0,
@@ -312,19 +307,19 @@ void CommandList::pushConstants(std::span<const std::byte> data) {
 }
 
 void CommandList::dispatch(std::uint32_t x, std::uint32_t y, std::uint32_t z) {
-    const detail::CommandListState& s = open(state_, frame_);
+    const detail::CommandListState& s = detail::openCommandList(state_, frame_);
     KAGAMI_ASSERT(!s.inRendering, "dispatch() inside dynamic rendering");
     vkCmdDispatch(s.commandBuffer, x, y, z);
 }
 
 void CommandList::drawMeshTasks(std::uint32_t x, std::uint32_t y, std::uint32_t z) {
-    const detail::CommandListState& s = open(state_, frame_);
+    const detail::CommandListState& s = detail::openCommandList(state_, frame_);
     KAGAMI_ASSERT(s.inRendering, "drawMeshTasks() outside dynamic rendering");
     vkCmdDrawMeshTasksEXT(s.commandBuffer, x, y, z);
 }
 
 void CommandList::beginPass(std::string_view name) {
-    detail::CommandListState& s = open(state_, frame_);
+    detail::CommandListState& s = detail::openCommandList(state_, frame_);
     KAGAMI_ASSERT(!s.inPass, "passes do not nest");
     KAGAMI_ASSERT(!s.inRendering, "beginPass() inside dynamic rendering");
     Device::Impl& d = *s.device;
@@ -350,7 +345,7 @@ void CommandList::beginPass(std::string_view name) {
 }
 
 void CommandList::endPass() {
-    detail::CommandListState& s = open(state_, frame_);
+    detail::CommandListState& s = detail::openCommandList(state_, frame_);
     KAGAMI_ASSERT(s.inPass, "endPass() without beginPass()");
     KAGAMI_ASSERT(!s.inRendering, "endPass() inside dynamic rendering");
     const Device::Impl& d = *s.device;
@@ -364,7 +359,7 @@ void CommandList::endPass() {
 }
 
 std::optional<std::uint32_t> CommandList::writeTimestamp(PipelineStage stage) {
-    const detail::CommandListState& s = open(state_, frame_);
+    const detail::CommandListState& s = detail::openCommandList(state_, frame_);
     Device::Impl& d = *s.device;
     FrameQueueState& queue = d.currentFrame().queues[static_cast<std::size_t>(s.queue)];
     if (queue.queries == VK_NULL_HANDLE || queue.queriesUsed >= kMaxTimestampsPerQueueFrame) {

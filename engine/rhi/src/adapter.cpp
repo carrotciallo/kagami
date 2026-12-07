@@ -1,0 +1,407 @@
+// SPDX-License-Identifier: Apache-2.0
+// Physical-device selection against the Charter §1 capability profile, logical device creation,
+// queue assignment and VMA allocator initialization.
+
+#include "device_impl.hpp"
+
+#include <kagami/shader_lib/bindless.hpp>
+
+#include <algorithm>
+#include <array>
+#include <format>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace kagami::rhi {
+namespace {
+
+constexpr std::array<const char*, 5> kRequiredDeviceExtensions{
+    VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME, VK_KHR_RAY_QUERY_EXTENSION_NAME,
+    VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME, VK_KHR_RAY_TRACING_MAINTENANCE_1_EXTENSION_NAME,
+    VK_EXT_MESH_SHADER_EXTENSION_NAME};
+
+/// Whether the device can sample its own clock together with the host clock.
+bool supportsCalibration(VkPhysicalDevice physicalDevice) {
+    if (vkGetPhysicalDeviceCalibrateableTimeDomainsKHR == nullptr) {
+        return false;
+    }
+    std::uint32_t count = 0;
+    if (vkGetPhysicalDeviceCalibrateableTimeDomainsKHR(physicalDevice, &count, nullptr) !=
+        VK_SUCCESS) {
+        return false;
+    }
+    std::vector<VkTimeDomainKHR> domains(count);
+    if (vkGetPhysicalDeviceCalibrateableTimeDomainsKHR(physicalDevice, &count, domains.data()) !=
+        VK_SUCCESS) {
+        return false;
+    }
+    domains.resize(count);
+    return std::ranges::contains(domains, VK_TIME_DOMAIN_DEVICE_KHR) &&
+           std::ranges::contains(domains, vk::kHostTimeDomain);
+}
+
+/// Every feature struct the device check reads or enables, linked into one pNext chain.
+struct FeatureChain {
+    VkPhysicalDeviceFeatures2 core{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+    VkPhysicalDeviceVulkan11Features v11{.sType =
+                                             VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES};
+    VkPhysicalDeviceVulkan12Features v12{.sType =
+                                             VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
+    VkPhysicalDeviceVulkan13Features v13{.sType =
+                                             VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
+    VkPhysicalDeviceAccelerationStructureFeaturesKHR acceleration{
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR};
+    VkPhysicalDeviceRayQueryFeaturesKHR rayQuery{
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR};
+    VkPhysicalDeviceRayTracingMaintenance1FeaturesKHR rtMaintenance1{
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_MAINTENANCE_1_FEATURES_KHR};
+    VkPhysicalDeviceMeshShaderFeaturesEXT mesh{
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_FEATURES_EXT};
+    VkPhysicalDeviceFaultFeaturesKHR faultKhr{
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_KHR};
+    VkPhysicalDeviceFaultFeaturesEXT faultExt{
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT};
+
+    FeatureChain() = default;
+    FeatureChain(const FeatureChain&) = delete;
+    FeatureChain& operator=(const FeatureChain&) = delete;
+    FeatureChain(FeatureChain&&) = delete;
+    FeatureChain& operator=(FeatureChain&&) = delete;
+    ~FeatureChain() = default;
+
+    /// Links the chain in place; fault structs only when their extension is present.
+    void link(bool khrFault, bool extFault) {
+        core.pNext = &v11;
+        v11.pNext = &v12;
+        v12.pNext = &v13;
+        v13.pNext = &acceleration;
+        acceleration.pNext = &rayQuery;
+        rayQuery.pNext = &rtMaintenance1;
+        rtMaintenance1.pNext = &mesh;
+        void** tail = &mesh.pNext;
+        if (khrFault) {
+            *tail = &faultKhr;
+            tail = &faultKhr.pNext;
+        }
+        if (extFault) {
+            *tail = &faultExt;
+            tail = &faultExt.pNext;
+        }
+        *tail = nullptr;
+    }
+};
+
+struct LimitsChain {
+    VkPhysicalDeviceProperties2 core{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+    // NOLINTNEXTLINE(bugprone-invalid-enum-default-initialization): filled by the driver.
+    VkPhysicalDeviceVulkan12Properties v12{
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES};
+    VkPhysicalDeviceAccelerationStructurePropertiesKHR acceleration{
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR};
+};
+
+/// Every required Vulkan feature the Charter §1 profile checks and enables (one source of truth).
+template <typename Chain, typename Fn>
+void forEachRequiredFeature(Chain& f, const Fn& fn) {
+    fn("shaderInt64", f.core.features.shaderInt64);
+    fn("shaderStorageImageReadWithoutFormat", f.core.features.shaderStorageImageReadWithoutFormat);
+    fn("shaderStorageImageWriteWithoutFormat", f.core.features.shaderStorageImageWriteWithoutFormat);
+    fn("bufferDeviceAddress", f.v12.bufferDeviceAddress);
+    fn("descriptorIndexing", f.v12.descriptorIndexing);
+    fn("runtimeDescriptorArray", f.v12.runtimeDescriptorArray);
+    fn("descriptorBindingPartiallyBound", f.v12.descriptorBindingPartiallyBound);
+    fn("descriptorBindingUpdateUnusedWhilePending",
+       f.v12.descriptorBindingUpdateUnusedWhilePending);
+    fn("descriptorBindingSampledImageUpdateAfterBind",
+       f.v12.descriptorBindingSampledImageUpdateAfterBind);
+    fn("descriptorBindingStorageImageUpdateAfterBind",
+       f.v12.descriptorBindingStorageImageUpdateAfterBind);
+    fn("shaderSampledImageArrayNonUniformIndexing",
+       f.v12.shaderSampledImageArrayNonUniformIndexing);
+    fn("shaderStorageImageArrayNonUniformIndexing",
+       f.v12.shaderStorageImageArrayNonUniformIndexing);
+    fn("scalarBlockLayout", f.v12.scalarBlockLayout);
+    fn("timelineSemaphore", f.v12.timelineSemaphore);
+    fn("hostQueryReset", f.v12.hostQueryReset);
+    fn("synchronization2", f.v13.synchronization2);
+    fn("dynamicRendering", f.v13.dynamicRendering);
+    fn("maintenance4", f.v13.maintenance4);
+    fn("accelerationStructure", f.acceleration.accelerationStructure);
+    fn("descriptorBindingAccelerationStructureUpdateAfterBind",
+       f.acceleration.descriptorBindingAccelerationStructureUpdateAfterBind);
+    fn("rayQuery", f.rayQuery.rayQuery);
+    fn("rayTracingMaintenance1", f.rtMaintenance1.rayTracingMaintenance1);
+    fn("meshShader", f.mesh.meshShader);
+    fn("taskShader", f.mesh.taskShader);
+}
+
+/// The Charter §1 capability profile, one entry per requirement.
+std::vector<detail::CapabilityCheck>
+profileChecks(const LimitsChain& limits, const FeatureChain& features,
+              std::span<const VkExtensionProperties> extensions, bool presentation) {
+    const VkPhysicalDeviceProperties& props = limits.core.properties;
+    std::vector<detail::CapabilityCheck> checks{
+        {"apiVersion >= 1.4.0", props.apiVersion >= VK_API_VERSION_1_4},
+    };
+    for (const char* name : kRequiredDeviceExtensions) {
+        checks.push_back({name, vk::hasExtension(extensions, name)});
+    }
+    if (presentation) {
+        checks.push_back({VK_KHR_SWAPCHAIN_EXTENSION_NAME,
+                          vk::hasExtension(extensions, VK_KHR_SWAPCHAIN_EXTENSION_NAME)});
+    }
+    forEachRequiredFeature(features, [&](const char* name, VkBool32 supported) {
+        checks.push_back({name, supported != VK_FALSE});
+    });
+    const auto& l = limits.v12;
+    const auto& core = props.limits;
+    const std::array<detail::CapabilityCheck, 7> limitChecks{{
+        {"maxPushConstantsSize >= 128", core.maxPushConstantsSize >= gpu::kPushConstantSize},
+        {"maxDescriptorSetUpdateAfterBindSampledImages",
+         l.maxDescriptorSetUpdateAfterBindSampledImages >= gpu::kMaxSampledTextures &&
+             l.maxPerStageDescriptorUpdateAfterBindSampledImages >= gpu::kMaxSampledTextures},
+        {"maxDescriptorSetUpdateAfterBindSamplers",
+         l.maxDescriptorSetUpdateAfterBindSamplers >= gpu::kMaxSamplers &&
+             l.maxPerStageDescriptorUpdateAfterBindSamplers >= gpu::kMaxSamplers},
+        {"maxDescriptorSetUpdateAfterBindStorageImages",
+         l.maxDescriptorSetUpdateAfterBindStorageImages >= gpu::kMaxStorageTextures &&
+             l.maxPerStageDescriptorUpdateAfterBindStorageImages >= gpu::kMaxStorageTextures},
+        {"maxDescriptorSetUpdateAfterBindAccelerationStructures",
+         limits.acceleration.maxDescriptorSetUpdateAfterBindAccelerationStructures >=
+                 gpu::kMaxAccelerationStructures &&
+             limits.acceleration.maxPerStageDescriptorUpdateAfterBindAccelerationStructures >=
+                 gpu::kMaxAccelerationStructures},
+        {"maxUpdateAfterBindDescriptorsInAllPools",
+         l.maxUpdateAfterBindDescriptorsInAllPools >= gpu::kMaxSampledTextures + gpu::kMaxSamplers +
+                                                          gpu::kMaxStorageTextures +
+                                                          gpu::kMaxAccelerationStructures},
+        {"timestampComputeAndGraphics", core.timestampComputeAndGraphics != VK_FALSE},
+    }};
+    checks.insert(checks.end(), limitChecks.begin(), limitChecks.end());
+    return checks;
+}
+
+/// Prefers discrete over integrated over anything else.
+int adapterScore(VkPhysicalDeviceType type) {
+    switch (type) {
+    case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU:
+        return 2;
+    case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+} // namespace
+
+Result<void> Device::Impl::selectAdapter() {
+    std::uint32_t count = 0;
+    vkEnumeratePhysicalDevices(instance, &count, nullptr);
+    if (count == 0) {
+        return makeError(ErrorCode::NotFound, "no Vulkan physical devices");
+    }
+    std::vector<VkPhysicalDevice> candidates(count);
+    vkEnumeratePhysicalDevices(instance, &count, candidates.data());
+
+    std::string refusals;
+    int bestScore = -1;
+    for (VkPhysicalDevice candidate : candidates) {
+        LimitsChain limits;
+        limits.core.pNext = &limits.v12;
+        limits.v12.pNext = &limits.acceleration;
+        vkGetPhysicalDeviceProperties2(candidate, &limits.core);
+        const VkPhysicalDeviceProperties& props = limits.core.properties;
+
+        std::uint32_t extensionCount = 0;
+        vkEnumerateDeviceExtensionProperties(candidate, nullptr, &extensionCount, nullptr);
+        std::vector<VkExtensionProperties> extensions(extensionCount);
+        vkEnumerateDeviceExtensionProperties(candidate, nullptr, &extensionCount,
+                                             extensions.data());
+        const bool khrFault = vk::hasExtension(extensions, VK_KHR_DEVICE_FAULT_EXTENSION_NAME);
+        const bool extFault = vk::hasExtension(extensions, VK_EXT_DEVICE_FAULT_EXTENSION_NAME);
+
+        FeatureChain features;
+        features.link(khrFault, extFault);
+        vkGetPhysicalDeviceFeatures2(candidate, &features.core);
+
+        const std::vector<detail::CapabilityCheck> checks =
+            profileChecks(limits, features, extensions, desc.presentation);
+
+        const std::string name = static_cast<const char*>(props.deviceName);
+        if (const std::string missing = detail::describeMissing(name, checks); !missing.empty()) {
+            refusals += refusals.empty() ? "" : "; ";
+            refusals += missing;
+            continue;
+        }
+        const int score = adapterScore(props.deviceType);
+        if (score <= bestScore) {
+            continue;
+        }
+        bestScore = score;
+        physicalDevice = candidate;
+        properties = limits.core;
+        properties.pNext = nullptr;
+        accelerationProperties = limits.acceleration;
+        accelerationProperties.pNext = nullptr;
+        khrDeviceFault = khrFault && features.faultKhr.deviceFault != VK_FALSE;
+        extDeviceFault = !khrDeviceFault && extFault && features.faultExt.deviceFault != VK_FALSE;
+        adapter = AdapterInfo{
+            .name = name,
+            .vendorId = props.vendorID,
+            .deviceId = props.deviceID,
+            .apiVersion = props.apiVersion,
+            .driverInfo = std::format("{} {}", static_cast<const char*>(limits.v12.driverName),
+                                      static_cast<const char*>(limits.v12.driverInfo))};
+        optional.deviceFault = khrDeviceFault || extDeviceFault;
+        optional.memoryBudget = vk::hasExtension(extensions, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+        optional.calibratedTimestamps =
+            vk::hasExtension(extensions, VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME) &&
+            supportsCalibration(candidate);
+        optional.bufferMarkers = vk::hasExtension(extensions, VK_AMD_BUFFER_MARKER_EXTENSION_NAME);
+        optional.hdrMetadata =
+            desc.presentation && vk::hasExtension(extensions, VK_EXT_HDR_METADATA_EXTENSION_NAME);
+    }
+    if (physicalDevice == VK_NULL_HANDLE) {
+        return makeError(ErrorCode::Unsupported,
+                         "no Vulkan device meets the Kagami capability profile (" + refusals + ")");
+    }
+    return {};
+}
+
+Result<void> Device::Impl::createDevice() {
+    std::uint32_t familyCount = 0;
+    vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice, &familyCount, nullptr);
+    std::vector<VkQueueFamilyProperties> familyProps(familyCount);
+    vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice, &familyCount, familyProps.data());
+    std::vector<detail::QueueFamilyDesc> families;
+    families.reserve(familyCount);
+    for (const VkQueueFamilyProperties& family : familyProps) {
+        families.push_back(detail::QueueFamilyDesc{
+            .graphics = (family.queueFlags & VK_QUEUE_GRAPHICS_BIT) != 0,
+            .compute = (family.queueFlags & VK_QUEUE_COMPUTE_BIT) != 0,
+            .transfer = (family.queueFlags & VK_QUEUE_TRANSFER_BIT) != 0,
+            .queueCount = family.queueCount,
+            .timestampValidBits = family.timestampValidBits,
+        });
+    }
+    auto mapping = detail::selectQueues(families);
+    if (!mapping) {
+        return std::unexpected(mapping.error());
+    }
+    queueMapping = *mapping;
+
+    static constexpr std::array<float, 16> kPriorities{1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F,
+                                                       1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F,
+                                                       1.0F, 1.0F, 1.0F, 1.0F};
+    std::vector<VkDeviceQueueCreateInfo> queueInfos;
+    for (std::uint32_t family = 0; family < familyCount; ++family) {
+        const std::uint32_t used = detail::queuesUsedInFamily(queueMapping, family);
+        if (used > 0) {
+            queueInfos.push_back(VkDeviceQueueCreateInfo{
+                .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
+                .queueFamilyIndex = family,
+                .queueCount = used,
+                .pQueuePriorities = kPriorities.data(),
+            });
+        }
+    }
+
+    std::vector<const char*> extensions(kRequiredDeviceExtensions.begin(),
+                                        kRequiredDeviceExtensions.end());
+    if (desc.presentation) {
+        extensions.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
+    }
+    if (optional.hdrMetadata) {
+        extensions.push_back(VK_EXT_HDR_METADATA_EXTENSION_NAME);
+    }
+    if (optional.memoryBudget) {
+        extensions.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+    }
+    if (khrDeviceFault) {
+        extensions.push_back(VK_KHR_DEVICE_FAULT_EXTENSION_NAME);
+    } else if (extDeviceFault) {
+        extensions.push_back(VK_EXT_DEVICE_FAULT_EXTENSION_NAME);
+    }
+    if (optional.calibratedTimestamps) {
+        extensions.push_back(VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME);
+    }
+    if (optional.bufferMarkers) {
+        extensions.push_back(VK_AMD_BUFFER_MARKER_EXTENSION_NAME);
+    }
+
+    // Enable exactly what the engine relies on, not everything the device offers.
+    FeatureChain enable;
+    enable.link(khrDeviceFault, extDeviceFault);
+    forEachRequiredFeature(enable, [](const char*, VkBool32& flag) { flag = VK_TRUE; });
+    enable.faultKhr.deviceFault = khrDeviceFault ? VK_TRUE : VK_FALSE;
+    enable.faultExt.deviceFault = extDeviceFault ? VK_TRUE : VK_FALSE;
+
+    const VkDeviceCreateInfo createInfo{
+        .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
+        .pNext = &enable.core,
+        .queueCreateInfoCount = static_cast<std::uint32_t>(queueInfos.size()),
+        .pQueueCreateInfos = queueInfos.data(),
+        .enabledExtensionCount = static_cast<std::uint32_t>(extensions.size()),
+        .ppEnabledExtensionNames = extensions.data(),
+    };
+    if (const VkResult result = vkCreateDevice(physicalDevice, &createInfo, nullptr, &device);
+        result != VK_SUCCESS) {
+        device = VK_NULL_HANDLE;
+        return std::unexpected(vk::makeVkError(result, "vkCreateDevice"));
+    }
+    volkLoadDevice(device);
+
+    for (std::size_t q = 0; q < kQueueTypeCount; ++q) {
+        QueueState& state = queues[q];
+        const detail::QueueAssignment& assignment = queueMapping[q];
+        vkGetDeviceQueue(device, assignment.family, assignment.index, &state.queue);
+        state.info = QueueInfo{.family = assignment.family,
+                               .index = assignment.index,
+                               .timed = families[assignment.family].timestampValidBits != 0};
+        VkSemaphoreTypeCreateInfo typeInfo{.sType = VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO,
+                                           .semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE,
+                                           .initialValue = 0};
+        const VkSemaphoreCreateInfo semaphoreInfo{.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
+                                                  .pNext = &typeInfo};
+        if (const VkResult result =
+                vkCreateSemaphore(device, &semaphoreInfo, nullptr, &state.timeline);
+            result != VK_SUCCESS) {
+            return std::unexpected(vk::makeVkError(result, "vkCreateSemaphore(timeline)"));
+        }
+        setDebugName(VK_OBJECT_TYPE_SEMAPHORE, state.timeline,
+                     std::format("timeline.{}", toString(static_cast<QueueType>(q))));
+    }
+    for (const detail::QueueAssignment& assignment : queueMapping) {
+        const auto used = std::span(sharingFamilies).first(sharingFamilyCount);
+        if (std::ranges::find(used, assignment.family) == used.end()) {
+            sharingFamilies[sharingFamilyCount++] = assignment.family;
+        }
+    }
+
+    VmaAllocatorCreateInfo allocatorInfo{
+        .flags = VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT,
+        .physicalDevice = physicalDevice,
+        .device = device,
+        .instance = instance,
+        .vulkanApiVersion = VK_API_VERSION_1_4,
+    };
+    if (optional.memoryBudget) {
+        allocatorInfo.flags |= VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT;
+    }
+    VmaVulkanFunctions functions{};
+    if (const VkResult result = vmaImportVulkanFunctionsFromVolk(&allocatorInfo, &functions);
+        result != VK_SUCCESS) {
+        return std::unexpected(vk::makeVkError(result, "vmaImportVulkanFunctionsFromVolk"));
+    }
+    allocatorInfo.pVulkanFunctions = &functions;
+    if (const VkResult result = vmaCreateAllocator(&allocatorInfo, &allocator);
+        result != VK_SUCCESS) {
+        allocator = VK_NULL_HANDLE;
+        return std::unexpected(vk::makeVkError(result, "vmaCreateAllocator"));
+    }
+    return {};
+}
+
+} // namespace kagami::rhi

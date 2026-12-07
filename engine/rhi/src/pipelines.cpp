@@ -4,12 +4,9 @@
 
 #include <kagami/core/assert.hpp>
 #include <kagami/core/log.hpp>
+#include <kagami/platform/system.hpp>
 
-#include <cstring>
-#include <filesystem>
 #include <format>
-#include <fstream>
-#include <iterator>
 #include <memory>
 #include <optional>
 #include <string>
@@ -44,37 +41,6 @@ private:
     VkResult result_ = VK_SUCCESS;
 };
 
-std::vector<std::byte> readFile(const std::string& path) {
-    std::ifstream file(path, std::ios::binary);
-    if (!file) {
-        return {};
-    }
-    std::vector<char> raw((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-    std::vector<std::byte> bytes(raw.size());
-    std::memcpy(bytes.data(), raw.data(), raw.size());
-    return bytes;
-}
-
-bool writeFile(const std::string& path, std::span<const std::byte> bytes) {
-    const std::filesystem::path target(path);
-    std::filesystem::path temporary = target;
-    temporary += ".tmp";
-    {
-        std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
-        file.write(reinterpret_cast<const char*>(bytes.data()), // NOLINT: byte view of the cache
-                   static_cast<std::streamsize>(bytes.size()));
-        if (!file) {
-            std::error_code ignored;
-            std::filesystem::remove(temporary, ignored);
-            return false;
-        }
-    }
-    // Replace atomically so a crash never leaves a truncated cache behind.
-    std::error_code error;
-    std::filesystem::rename(temporary, target, error);
-    return !error;
-}
-
 void runPipelineJob(void* data);
 
 constexpr auto kWriteAllComponents = VkColorComponentFlags{VK_COLOR_COMPONENT_R_BIT} |
@@ -87,7 +53,9 @@ constexpr auto kWriteAllComponents = VkColorComponentFlags{VK_COLOR_COMPONENT_R_
 Result<void> Device::Impl::loadPipelineCache() {
     std::vector<std::byte> initial;
     if (!pipelineCachePath.empty()) {
-        initial = readFile(pipelineCachePath);
+        if (auto bytes = platform::readFile(pipelineCachePath)) {
+            initial = std::move(*bytes);
+        }
     }
     // Vulkan validates the header (vendor, device, pipelineCacheUUID) and ignores stale data.
     const VkPipelineCacheCreateInfo info{
@@ -122,7 +90,7 @@ Result<void> Device::savePipelineCache() {
         return std::unexpected(d.fail(result, "vkGetPipelineCacheData"));
     }
     data.resize(size);
-    if (!writeFile(d.pipelineCachePath, data)) {
+    if (const auto written = platform::writeFileAtomic(d.pipelineCachePath, data); !written) {
         return makeError(ErrorCode::Io,
                          std::format("cannot write pipeline cache '{}'", d.pipelineCachePath));
     }
@@ -422,7 +390,8 @@ void Device::destroyPipeline(PipelineHandle handle) {
     if (record->counter && d.desc.jobs != nullptr) {
         d.desc.jobs->wait(*record->counter);
     }
-    d.retire(RetiredObject{.pipeline = record->pipeline.load(std::memory_order_acquire)});
+    d.retire(RetiredObject{
+        .payload = RetiredPipeline{.pipeline = record->pipeline.load(std::memory_order_acquire)}});
     d.pipelines.remove(handle);
 }
 

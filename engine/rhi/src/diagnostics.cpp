@@ -11,6 +11,13 @@
 namespace kagami::rhi {
 namespace {
 
+// Values the layer settings point at; static storage outlives vkCreateInstance.
+constexpr VkBool32 kSettingEnabled = VK_TRUE;
+constexpr VkBool32 kSettingDisabled = VK_FALSE;
+// GPU-AV reports, as warnings, the limits it lowers and the features it force-enables for its
+// own instrumentation. They describe the layer, not application misuse, and cannot be avoided.
+constexpr const char* kGpuAvFilteredIds = "WARNING-Setting-Limit-Adjusted";
+
 // Breadcrumb buffer layout: [frame slot][queue][pass][begin, end] as uint32 markers.
 constexpr std::size_t kSlotsPerPass = 2;
 constexpr std::size_t kMarkersPerQueue = std::size_t{kMaxPassesPerQueueFrame} * kSlotsPerPass;
@@ -49,6 +56,68 @@ std::string describeAddress(const VkDeviceFaultAddressInfoKHR& address) {
 
 } // namespace
 
+namespace vk {
+
+std::vector<VkLayerSettingEXT> validationSettings(ValidationMode mode) {
+    std::vector<VkLayerSettingEXT> settings;
+    const auto setting = [&](const char* name, const VkBool32& value) {
+        settings.push_back(VkLayerSettingEXT{.pLayerName = kValidationLayer,
+                                             .pSettingName = name,
+                                             .type = VK_LAYER_SETTING_TYPE_BOOL32_EXT,
+                                             .valueCount = 1,
+                                             .pValues = &value});
+    };
+    if (mode == ValidationMode::GpuAssisted) {
+        // GPU-AV runs alone, as the layer recommends: Core Check is covered by the other modes.
+        setting("gpuav_enable", kSettingEnabled);
+        setting("validate_core", kSettingDisabled);
+        settings.push_back(
+            VkLayerSettingEXT{.pLayerName = kValidationLayer,
+                              .pSettingName = "message_id_filter",
+                              .type = VK_LAYER_SETTING_TYPE_STRING_EXT,
+                              .valueCount = 1,
+                              .pValues = static_cast<const void*>(&kGpuAvFilteredIds)});
+        return settings;
+    }
+    // Explicit, so a host vk_layer_settings.txt cannot switch Core Check off.
+    setting("validate_core", kSettingEnabled);
+    if (mode == ValidationMode::Synchronization) {
+        setting("validate_sync", kSettingEnabled);
+    }
+    return settings;
+}
+
+VKAPI_ATTR VkBool32 VKAPI_CALL validationCallback(VkDebugUtilsMessageSeverityFlagBitsEXT severity,
+                                                  VkDebugUtilsMessageTypeFlagsEXT /*types*/,
+                                                  const VkDebugUtilsMessengerCallbackDataEXT* data,
+                                                  void* userData) {
+    auto* sink = static_cast<ValidationSink*>(userData);
+    const bool error = (severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) != 0;
+    ValidationMessage message{
+        .error = error,
+        .messageId = data->pMessageIdName != nullptr ? data->pMessageIdName : "",
+        .text = data->pMessage != nullptr ? data->pMessage : "",
+    };
+    // Loader warnings (implicit layers disabled by VK_LOADER_LAYERS_DISABLE, manifest notes)
+    // describe the host setup, not API misuse; they are logged but not counted. Loader errors
+    // still count.
+    if (!error && message.messageId == "Loader Message") {
+        logInfo("vulkan loader: {}", message.text);
+        return VK_FALSE;
+    }
+    if (error) {
+        logError("vulkan validation: {}", message.text);
+    } else {
+        logWarn("vulkan validation: {}", message.text);
+    }
+    const std::scoped_lock lock(sink->mutex);
+    ++sink->total;
+    sink->messages.push_back(std::move(message));
+    return VK_FALSE;
+}
+
+} // namespace vk
+
 Result<void> Device::Impl::createBreadcrumbs() {
     auto handle = createBufferInternal(BufferDesc{.size = kMarkerCount * sizeof(std::uint32_t),
                                                   .usage = BufferUsage::TransferDst,
@@ -60,15 +129,17 @@ Result<void> Device::Impl::createBreadcrumbs() {
         return std::unexpected(handle.error());
     }
     breadcrumbBuffer = *handle;
-    breadcrumbs = reinterpret_cast<std::uint32_t*>(buffer(breadcrumbBuffer).mapped); // NOLINT
-    std::memset(breadcrumbs, 0, kMarkerCount * sizeof(std::uint32_t));
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): persistently mapped uint32 markers
+    breadcrumbs = {reinterpret_cast<std::uint32_t*>(buffer(breadcrumbBuffer).mapped), kMarkerCount};
+    std::ranges::fill(breadcrumbs, std::uint32_t{0});
     return {};
 }
 
 void Device::Impl::resetBreadcrumbs(std::uint32_t frameSlot) const {
     // The slot's previous submissions have completed (beginFrame waited for them).
-    std::memset(breadcrumbs + (std::size_t{frameSlot} * kMarkersPerFrame), 0, // NOLINT
-                kMarkersPerFrame * sizeof(std::uint32_t));
+    std::ranges::fill(
+        breadcrumbs.subspan(std::size_t{frameSlot} * kMarkersPerFrame, kMarkersPerFrame),
+        std::uint32_t{0});
 }
 
 void Device::Impl::writeBreadcrumb(VkCommandBuffer commandBuffer, QueueType queue,
@@ -103,9 +174,8 @@ void Device::Impl::collectBreadcrumbs(DeviceLostReport& report) const {
         for (const std::size_t slot : order) {
             const FrameQueueState& state = frames[slot].queues[q];
             for (std::uint32_t pass = 0; pass < state.passesUsed; ++pass) {
-                const bool began =
-                    breadcrumbs[markerIndex(slot, queue, pass, false)] != 0;               // NOLINT
-                const bool ended = breadcrumbs[markerIndex(slot, queue, pass, true)] != 0; // NOLINT
+                const bool began = breadcrumbs[markerIndex(slot, queue, pass, false)] != 0;
+                const bool ended = breadcrumbs[markerIndex(slot, queue, pass, true)] != 0;
                 PassBreadcrumb crumb{.queue = queue,
                                      .frame = state.passNames[pass].frame,
                                      .name = state.passNames[pass].text.data()};

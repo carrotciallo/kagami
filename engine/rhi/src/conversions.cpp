@@ -2,7 +2,7 @@
 
 #include "device_impl.hpp"
 
-#include <utility>
+#include <kagami/core/assert.hpp>
 
 namespace kagami::rhi {
 
@@ -103,7 +103,8 @@ static_assert(formatTableMatchesEnum(), "kFormats must be indexed by Format");
 
 const FormatInfo& info(Format format) noexcept {
     const auto index = static_cast<std::size_t>(format);
-    return index < kFormats.size() ? kFormats[index] : kFormats[0];
+    KAGAMI_ASSERT(index < kFormats.size(), "invalid Format");
+    return kFormats[index];
 }
 
 } // namespace

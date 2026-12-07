@@ -2,22 +2,28 @@
 #pragma once
 
 // Private state of rhi::Device. Split across translation units by concern:
-//   device.cpp       instance, adapter selection, queues, frames, submission, retirement
-//   resources.cpp    buffers, textures, samplers, bindless slots, memory budgets
-//   pipelines.cpp    shader modules, compute/mesh pipelines, async creation, pipeline cache
-//   acceleration.cpp BLAS/TLAS objects
-//   swapchain.cpp    surfaces and swapchains
-//   commands.cpp     CommandList recording
-//   diagnostics.cpp  validation messages, breadcrumbs, device-lost reports
-//   conversions.cpp  enum translation and VkResult names
+//   device.cpp            instance, Device lifecycle, teardown, metadata accessors, debug names
+//   adapter.cpp           adapter capability checks, queue mapping, logical device, VMA
+//   frame_submission.cpp  frame pools/timestamps, beginFrame, command lists, submit, wait
+//   retirement.cpp        bindless set, SlotAllocator, deferred retirement
+//   buffers_memory.cpp    budgets, buffers, memory blocks
+//   textures_samplers.cpp textures, bindless image descriptors, samplers
+//   pipelines.cpp         shader modules, compute/mesh pipelines, async creation, pipeline cache
+//   acceleration.cpp      BLAS/TLAS objects and builds
+//   swapchain.cpp         surfaces and swapchains
+//   commands.cpp          CommandList recording
+//   diagnostics.cpp       validation layer config/callback, breadcrumbs, device-lost reports
+//   conversions.cpp       enum translation and VkResult names
 
 #include "queue_selection.hpp"
 #include "vulkan.hpp"
 
+#include <kagami/core/assert.hpp>
 #include <kagami/core/handle.hpp>
 #include <kagami/core/jobs.hpp>
 #include <kagami/rhi/device.hpp>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -25,7 +31,10 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <string>
+#include <string_view>
+#include <variant>
 #include <vector>
 
 namespace kagami::rhi {
@@ -33,6 +42,27 @@ namespace kagami::rhi {
 // --- Translation helpers (conversions.cpp) ------------------------------------------------------
 
 namespace vk {
+inline constexpr const char* kValidationLayer = "VK_LAYER_KHRONOS_validation";
+
+#ifdef _WIN32
+inline constexpr VkTimeDomainKHR kHostTimeDomain = VK_TIME_DOMAIN_QUERY_PERFORMANCE_COUNTER_KHR;
+#else
+inline constexpr VkTimeDomainKHR kHostTimeDomain = VK_TIME_DOMAIN_CLOCK_MONOTONIC_KHR;
+#endif
+
+[[nodiscard]] inline bool hasExtension(std::span<const VkExtensionProperties> extensions,
+                                       std::string_view name) {
+    return std::ranges::any_of(extensions, [name](const VkExtensionProperties& extension) {
+        return name == static_cast<const char*>(extension.extensionName);
+    });
+}
+
+[[nodiscard]] std::vector<VkLayerSettingEXT> validationSettings(ValidationMode mode);
+VKAPI_ATTR VkBool32 VKAPI_CALL validationCallback(VkDebugUtilsMessageSeverityFlagBitsEXT severity,
+                                                  VkDebugUtilsMessageTypeFlagsEXT types,
+                                                  const VkDebugUtilsMessengerCallbackDataEXT* data,
+                                                  void* userData);
+
 [[nodiscard]] VkFormat toVk(Format format) noexcept;
 [[nodiscard]] Format fromVk(VkFormat format) noexcept;
 [[nodiscard]] VkPipelineStageFlags2 toVk(PipelineStage stages) noexcept;
@@ -135,8 +165,6 @@ struct SwapchainRecord {
     SwapchainInfo info;
     VkSurfaceKHR surface = VK_NULL_HANDLE;
     VkSwapchainKHR swapchain = VK_NULL_HANDLE;
-    VkSurfaceFormatKHR surfaceFormat{};
-    VkPresentModeKHR presentMode = VK_PRESENT_MODE_FIFO_KHR;
     std::vector<TextureHandle> images;
     std::vector<VkSemaphore> presentReady; ///< Per image: signaled by the rendering submit.
     std::array<VkSemaphore, kFramesInFlight> acquireReady{};
@@ -183,6 +211,12 @@ struct CommandListState {
     CommandListScratch scratch;
 };
 
+inline CommandListState& openCommandList(CommandListState* state, std::uint64_t frame) {
+    KAGAMI_ASSERT(state != nullptr && state->open && state->frame == frame,
+                  "recording into a submitted command list or one from an earlier frame");
+    return *state;
+}
+
 } // namespace detail
 
 struct PassName {
@@ -219,21 +253,44 @@ struct QueueState {
     std::vector<std::uint64_t> queryScratch; ///< (value, availability) pairs, reused per frame.
 };
 
-/// A Vulkan object (or bindless slot) whose destruction waits for in-flight GPU work.
-struct RetiredObject {
-    enum class SlotKind : std::uint8_t { None, Sampled, Storage, Sampler, AccelerationStructure };
-    std::array<std::uint64_t, kQueueTypeCount> after{};
+struct RetiredBuffer {
     VkBuffer buffer = VK_NULL_HANDLE;
+    VmaAllocation allocation = VK_NULL_HANDLE; ///< Null when placed in a memory block.
+};
+
+struct RetiredTexture {
     VkImage image = VK_NULL_HANDLE;
     VkImageView view = VK_NULL_HANDLE;
-    /// With an image or buffer: its dedicated allocation (null when placed). Alone: a memory
-    /// block.
+    VmaAllocation allocation = VK_NULL_HANDLE; ///< Null when placed in a memory block.
+    std::uint32_t sampledSlot = 0;
+    std::uint32_t storageSlot = 0;
+};
+
+struct RetiredMemoryBlock {
     VmaAllocation allocation = VK_NULL_HANDLE;
+};
+
+struct RetiredSampler {
     VkSampler sampler = VK_NULL_HANDLE;
+    std::uint32_t slot = 0;
+};
+
+struct RetiredPipeline {
     VkPipeline pipeline = VK_NULL_HANDLE;
+};
+
+struct RetiredAccelerationStructure {
     VkAccelerationStructureKHR structure = VK_NULL_HANDLE;
-    std::array<SlotKind, 2> slotKinds{};
-    std::array<std::uint32_t, 2> slots{};
+    std::uint32_t slot = 0;
+};
+
+using RetiredPayload = std::variant<RetiredBuffer, RetiredTexture, RetiredMemoryBlock,
+                                    RetiredSampler, RetiredPipeline, RetiredAccelerationStructure>;
+
+/// A Vulkan object (or bindless slot) whose destruction waits for in-flight GPU work.
+struct RetiredObject {
+    std::array<std::uint64_t, kQueueTypeCount> after{};
+    RetiredPayload payload;
     MemoryCategory category = MemoryCategory::Geometry;
     std::uint64_t charged = 0;
 };
@@ -267,7 +324,7 @@ struct Device::Impl {
     Impl(Impl&&) = delete;
     Impl& operator=(Impl&&) = delete;
 
-    // device.cpp
+    // device.cpp, adapter.cpp, frame_submission.cpp, retirement.cpp
     Result<void> initialize(const DeviceDesc& desc);
     Result<void> createInstance();
     Result<void> selectAdapter();
@@ -283,16 +340,18 @@ struct Device::Impl {
     void refreshCompleted();
     [[nodiscard]] std::array<std::uint64_t, kQueueTypeCount> retireFence() const;
     void retire(RetiredObject object);
-    void collectRetired(bool all);
+    void collectRetired();
     void destroyRetired(RetiredObject& object);
+    /// Reads the recycled slot's timestamps into queue.resolvedTimestamps and resets its pool.
+    Result<void> resolveTimestamps(FrameQueueState& state, QueueState& queue);
     void setDebugName(VkObjectType type, std::uint64_t handle, std::string_view name) const;
     template <typename T>
     void setDebugName(VkObjectType type, T handle, std::string_view name) const {
-        // Non-dispatchable handles are 64-bit integers or pointers depending on the platform.
-        setDebugName(type, reinterpret_cast<std::uint64_t>(handle), name); // NOLINT
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): non-dispatchable Vk handle
+        setDebugName(type, reinterpret_cast<std::uint64_t>(handle), name);
     }
 
-    // resources.cpp
+    // buffers_memory.cpp, textures_samplers.cpp
     Result<BufferHandle> createBufferInternal(const BufferDesc& desc, VkBufferUsageFlags extraUsage,
                                               std::uint64_t alignment, bool concurrent = false);
     [[nodiscard]] Result<void> validateTexture(const TextureDesc& textureDesc) const;
@@ -311,14 +370,13 @@ struct Device::Impl {
     Result<VkPipeline> buildComputePipeline(const ComputePipelineDesc& desc);
     Result<VkPipeline> buildMeshPipeline(const MeshPipelineDesc& desc);
     Result<void> loadPipelineCache();
+    /// Frees the build jobs of async pipelines whose job has finished.
+    void reapPipelineJobs();
 
     // swapchain.cpp
     /// Returns false, building nothing, while the surface has a zero extent (minimized).
     Result<bool> buildSwapchain(SwapchainRecord& record, platform::Extent extent);
-    /// Reads the recycled slot's timestamps into queue.resolvedTimestamps and resets its pool.
-    Result<void> resolveTimestamps(FrameQueueState& state, QueueState& queue);
-    /// Frees the build jobs of async pipelines whose job has finished.
-    void reapPipelineJobs();
+    void destroySwapchainRecord(SwapchainRecord& record);
     void releaseSwapchainImages(SwapchainRecord& record);
     Result<void> createSwapchainImages(SwapchainRecord& record, VkSurfaceFormatKHR format,
                                        VkExtent2D size, VkImageUsageFlags usage, bool storage);
@@ -394,7 +452,7 @@ struct Device::Impl {
     std::uint32_t sharingFamilyCount = 0;
 
     BufferHandle breadcrumbBuffer;
-    std::uint32_t* breadcrumbs = nullptr;
+    std::span<std::uint32_t> breadcrumbs;
     std::unique_ptr<DeviceLostReport> lostReport;
 };
 
