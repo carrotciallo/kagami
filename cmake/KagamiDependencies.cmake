@@ -215,3 +215,22 @@ if(KAGAMI_BUILD_TESTS)
     add_library(kagami_flip INTERFACE)
     target_include_directories(kagami_flip SYSTEM INTERFACE "${kagami_flip_SOURCE_DIR}")
 endif()
+
+# Mirror-0 sample content (docs/prototype.md §2): Khronos glTF-Sample-Assets at commit e124e8d
+# (2026-11-20), all CC0-1.0. Each file is 8-11 MB, above the in-tree binary limit (AGENTS.md
+# §3.1), so it is fetched by hash into the build tree instead of committed under assets/.
+set(KAGAMI_SAMPLE_MODEL_DIR "${CMAKE_BINARY_DIR}/_deps/kagami_sample_models")
+set(_kagami_sample_commit e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea)
+foreach(_entry IN ITEMS
+        "BoomBox:f8b918445ebdd006768232205a62f5182d2208ca57f84c6ccc084943c0bc8f15"
+        "Lantern:a79458c4b02d695187a952f23a63b8bf278e7bc3d316a3c2a314f2d6974181f1"
+        "WaterBottle:b337e526fd6a162013c2984aeec163f5fbb4f717252724dfc3f3458bd51df94b"
+        "Avocado:ccc9c3ce56423720b09399c2351537207cd5a65f859f9e6e2f30922762f3abd4")
+    string(REPLACE ":" ";" _entry "${_entry}")
+    list(GET _entry 0 _model)
+    list(GET _entry 1 _sha256)
+    file(DOWNLOAD
+        "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/${_kagami_sample_commit}/Models/${_model}/glTF-Binary/${_model}.glb"
+        "${KAGAMI_SAMPLE_MODEL_DIR}/${_model}.glb"
+        EXPECTED_HASH SHA256=${_sha256})
+endforeach()
