@@ -61,3 +61,25 @@ kagami_copy_slang_runtime(kagami_shader_lib_tests)
 
 add_test(NAME shader_lib.abi COMMAND kagami_shader_lib_tests)
 
+# --- core ----------------------------------------------------------------------------------------
+
+add_executable(kagami_core_tests
+    core/arena_handle_test.cpp
+    core/jobs_test.cpp
+    core/math_color_test.cpp
+    core/random_clock_test.cpp)
+target_link_libraries(kagami_core_tests PRIVATE kagami::core doctest::doctest_with_main)
+kagami_configure_target(kagami_core_tests)
+add_test(NAME core.unit COMMAND kagami_core_tests)
+
+add_executable(kagami_core_probe core/core_probe.cpp)
+target_link_libraries(kagami_core_probe PRIVATE kagami::core)
+kagami_configure_target(kagami_core_probe)
+
+add_test(NAME core.determinism
+    COMMAND "${CMAKE_COMMAND}" "-DRUN=$<TARGET_FILE:kagami_core_probe>;determinism" -DRUNS=3
+            -P "${PROJECT_SOURCE_DIR}/cmake/KagamiCompareRuns.cmake")
+add_test(NAME core.assert
+    COMMAND "${CMAKE_COMMAND}" "-DRUN=$<TARGET_FILE:kagami_core_probe>;assert"
+            "-DEXPECT=KAGAMI_ASSERT failed: zero == 1.*probe-triggered assertion"
+            -P "${PROJECT_SOURCE_DIR}/cmake/KagamiExpectFailure.cmake")
