@@ -1,0 +1,373 @@
+// SPDX-License-Identifier: Apache-2.0
+
+#include "device_impl.hpp"
+
+#include <kagami/core/assert.hpp>
+#include <kagami/shader_lib/bindless.hpp>
+
+#include <algorithm>
+#include <cstring>
+#include <vector>
+
+namespace kagami::rhi {
+namespace {
+
+detail::CommandListState& open(detail::CommandListState* state) {
+    KAGAMI_ASSERT(state != nullptr && state->open, "recording into a closed command list");
+    return *state;
+}
+
+struct OwnershipHalf {
+    bool skip = false;    ///< Same family: the release half is dropped.
+    bool release = false; ///< This list releases ownership.
+    bool acquire = false; ///< This list acquires ownership.
+    std::uint32_t srcFamily = VK_QUEUE_FAMILY_IGNORED;
+    std::uint32_t dstFamily = VK_QUEUE_FAMILY_IGNORED;
+};
+
+/// Resolves the queue-ownership semantics documented on BufferBarrier / TextureBarrier.
+OwnershipHalf resolveOwnership(const Device::Impl& d, QueueType recording, QueueType srcQueue,
+                               QueueType dstQueue) {
+    OwnershipHalf half;
+    if (srcQueue == dstQueue) {
+        return half;
+    }
+    KAGAMI_ASSERT(recording == srcQueue || recording == dstQueue,
+                  "an ownership-transfer barrier must be recorded on its source or destination");
+    const std::uint32_t srcFamily = d.queues[static_cast<std::size_t>(srcQueue)].info.family;
+    const std::uint32_t dstFamily = d.queues[static_cast<std::size_t>(dstQueue)].info.family;
+    if (srcFamily == dstFamily) {
+        // Same family: the semaphore between the submissions orders memory; only the acquire
+        // side keeps a barrier (for layout transitions and the destination scope).
+        half.skip = recording == srcQueue;
+        half.acquire = recording == dstQueue;
+        return half;
+    }
+    half.release = recording == srcQueue;
+    half.acquire = recording == dstQueue;
+    half.srcFamily = srcFamily;
+    half.dstFamily = dstFamily;
+    return half;
+}
+
+struct Scopes {
+    VkPipelineStageFlags2 srcStages;
+    VkAccessFlags2 srcAccess;
+    VkPipelineStageFlags2 dstStages;
+    VkAccessFlags2 dstAccess;
+};
+
+Scopes scopesFor(const OwnershipHalf& half, StageAccess src, StageAccess dst) {
+    Scopes scopes{vk::toVk(src.stages), vk::toVk(src.access), vk::toVk(dst.stages),
+                  vk::toVk(dst.access)};
+    if (half.release) {
+        // Release: the destination scope is ignored by the implementation.
+        scopes.dstStages = VK_PIPELINE_STAGE_2_NONE;
+        scopes.dstAccess = VK_ACCESS_2_NONE;
+    } else if (half.acquire) {
+        // Acquire: the source scope is covered by the semaphore wait.
+        scopes.srcStages = half.srcFamily == VK_QUEUE_FAMILY_IGNORED
+                               ? VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT
+                               : VK_PIPELINE_STAGE_2_NONE;
+        scopes.srcAccess = VK_ACCESS_2_NONE;
+    }
+    return scopes;
+}
+
+} // namespace
+
+QueueType CommandList::queue() const noexcept {
+    return state_ != nullptr ? state_->queue : QueueType::Graphics;
+}
+
+void CommandList::barrier(std::span<const GlobalBarrier> global,
+                          std::span<const BufferBarrier> buffers,
+                          std::span<const TextureBarrier> textures) {
+    const detail::CommandListState& s = open(state_);
+    KAGAMI_ASSERT(!s.inRendering, "barriers are not allowed inside dynamic rendering");
+    const Device::Impl& d = *s.device;
+
+    std::vector<VkMemoryBarrier2> memoryBarriers;
+    memoryBarriers.reserve(global.size());
+    for (const GlobalBarrier& barrier : global) {
+        memoryBarriers.push_back(VkMemoryBarrier2{.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
+                                                  .srcStageMask = vk::toVk(barrier.src.stages),
+                                                  .srcAccessMask = vk::toVk(barrier.src.access),
+                                                  .dstStageMask = vk::toVk(barrier.dst.stages),
+                                                  .dstAccessMask = vk::toVk(barrier.dst.access)});
+    }
+
+    std::vector<VkBufferMemoryBarrier2> bufferBarriers;
+    bufferBarriers.reserve(buffers.size());
+    for (const BufferBarrier& barrier : buffers) {
+        const OwnershipHalf half = resolveOwnership(d, s.queue, barrier.srcQueue, barrier.dstQueue);
+        if (half.skip) {
+            continue;
+        }
+        const Scopes scopes = scopesFor(half, barrier.src, barrier.dst);
+        bufferBarriers.push_back(VkBufferMemoryBarrier2{
+            .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2,
+            .srcStageMask = scopes.srcStages,
+            .srcAccessMask = scopes.srcAccess,
+            .dstStageMask = scopes.dstStages,
+            .dstAccessMask = scopes.dstAccess,
+            .srcQueueFamilyIndex = half.srcFamily,
+            .dstQueueFamilyIndex = half.dstFamily,
+            .buffer = d.buffer(barrier.buffer).buffer,
+            .offset = barrier.offset,
+            .size = barrier.size == kWholeSize ? VK_WHOLE_SIZE : barrier.size,
+        });
+    }
+
+    std::vector<VkImageMemoryBarrier2> imageBarriers;
+    imageBarriers.reserve(textures.size());
+    for (const TextureBarrier& barrier : textures) {
+        const OwnershipHalf half = resolveOwnership(d, s.queue, barrier.srcQueue, barrier.dstQueue);
+        if (half.skip) {
+            continue;
+        }
+        const Scopes scopes = scopesFor(half, barrier.src, barrier.dst);
+        const TextureRecord& texture = d.texture(barrier.texture);
+        const std::uint32_t mipCount =
+            barrier.mipCount == kAllMips ? texture.mipLevels - barrier.baseMip : barrier.mipCount;
+        imageBarriers.push_back(VkImageMemoryBarrier2{
+            .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
+            .srcStageMask = scopes.srcStages,
+            .srcAccessMask = scopes.srcAccess,
+            .dstStageMask = scopes.dstStages,
+            .dstAccessMask = scopes.dstAccess,
+            .oldLayout = vk::toVk(barrier.oldLayout),
+            .newLayout = vk::toVk(barrier.newLayout),
+            .srcQueueFamilyIndex = half.srcFamily,
+            .dstQueueFamilyIndex = half.dstFamily,
+            .image = texture.image,
+            .subresourceRange = {isDepthFormat(texture.format)
+                                     ? VkImageAspectFlags{VK_IMAGE_ASPECT_DEPTH_BIT}
+                                     : VkImageAspectFlags{VK_IMAGE_ASPECT_COLOR_BIT},
+                                 barrier.baseMip, mipCount, 0, 1},
+        });
+    }
+
+    if (memoryBarriers.empty() && bufferBarriers.empty() && imageBarriers.empty()) {
+        return;
+    }
+    const VkDependencyInfo dependency{
+        .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+        .memoryBarrierCount = static_cast<std::uint32_t>(memoryBarriers.size()),
+        .pMemoryBarriers = memoryBarriers.data(),
+        .bufferMemoryBarrierCount = static_cast<std::uint32_t>(bufferBarriers.size()),
+        .pBufferMemoryBarriers = bufferBarriers.data(),
+        .imageMemoryBarrierCount = static_cast<std::uint32_t>(imageBarriers.size()),
+        .pImageMemoryBarriers = imageBarriers.data(),
+    };
+    vkCmdPipelineBarrier2(s.commandBuffer, &dependency);
+}
+
+void CommandList::copyBuffer(BufferHandle src, std::uint64_t srcOffset, BufferHandle dst,
+                             std::uint64_t dstOffset, std::uint64_t size) {
+    const detail::CommandListState& s = open(state_);
+    const VkBufferCopy region{.srcOffset = srcOffset, .dstOffset = dstOffset, .size = size};
+    vkCmdCopyBuffer(s.commandBuffer, s.device->buffer(src).buffer, s.device->buffer(dst).buffer, 1,
+                    &region);
+}
+
+namespace {
+
+VkBufferImageCopy textureRegion(const TextureRecord& texture, std::uint64_t bufferOffset,
+                                std::uint32_t mip) {
+    return VkBufferImageCopy{
+        .bufferOffset = bufferOffset,
+        .imageSubresource = {isDepthFormat(texture.format)
+                                 ? VkImageAspectFlags{VK_IMAGE_ASPECT_DEPTH_BIT}
+                                 : VkImageAspectFlags{VK_IMAGE_ASPECT_COLOR_BIT},
+                             mip, 0, 1},
+        .imageExtent = {std::max(texture.width >> mip, 1U), std::max(texture.height >> mip, 1U), 1},
+    };
+}
+
+} // namespace
+
+void CommandList::copyBufferToTexture(BufferHandle src, std::uint64_t srcOffset, TextureHandle dst,
+                                      std::uint32_t mip) {
+    const detail::CommandListState& s = open(state_);
+    const TextureRecord& texture = s.device->texture(dst);
+    const VkBufferImageCopy region = textureRegion(texture, srcOffset, mip);
+    vkCmdCopyBufferToImage(s.commandBuffer, s.device->buffer(src).buffer, texture.image,
+                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+}
+
+void CommandList::copyTextureToBuffer(TextureHandle src, std::uint32_t mip, BufferHandle dst,
+                                      std::uint64_t dstOffset) {
+    const detail::CommandListState& s = open(state_);
+    const TextureRecord& texture = s.device->texture(src);
+    const VkBufferImageCopy region = textureRegion(texture, dstOffset, mip);
+    vkCmdCopyImageToBuffer(s.commandBuffer, texture.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                           s.device->buffer(dst).buffer, 1, &region);
+}
+
+void CommandList::fillBuffer(BufferHandle buffer, std::uint64_t offset, std::uint64_t size,
+                             std::uint32_t value) {
+    const detail::CommandListState& s = open(state_);
+    vkCmdFillBuffer(s.commandBuffer, s.device->buffer(buffer).buffer, offset,
+                    size == kWholeSize ? VK_WHOLE_SIZE : size, value);
+}
+
+void CommandList::beginRendering(const RenderingDesc& desc) {
+    detail::CommandListState& s = open(state_);
+    KAGAMI_ASSERT(!s.inRendering, "beginRendering() while already rendering");
+    KAGAMI_ASSERT(desc.colors.size() <= kMaxColorAttachments, "too many color attachments");
+    const Device::Impl& d = *s.device;
+
+    std::uint32_t width = desc.width;
+    std::uint32_t height = desc.height;
+    std::array<VkRenderingAttachmentInfo, kMaxColorAttachments> colors{};
+    for (std::size_t i = 0; i < desc.colors.size(); ++i) {
+        const ColorAttachment& color = desc.colors[i];
+        const TextureRecord& texture = d.texture(color.texture);
+        width = width == 0 ? texture.width : width;
+        height = height == 0 ? texture.height : height;
+        VkClearValue clear{};
+        std::memcpy(&clear.color.float32[0], color.clearColor.data(), sizeof(float) * 4);
+        colors[i] = VkRenderingAttachmentInfo{
+            .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+            .imageView = texture.view,
+            .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+            .loadOp = vk::toVk(color.load),
+            .storeOp = vk::toVk(color.store),
+            .clearValue = clear,
+        };
+    }
+    VkRenderingAttachmentInfo depth{.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+    if (desc.depth != nullptr) {
+        const TextureRecord& texture = d.texture(desc.depth->texture);
+        width = width == 0 ? texture.width : width;
+        height = height == 0 ? texture.height : height;
+        depth.imageView = texture.view;
+        depth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+        depth.loadOp = vk::toVk(desc.depth->load);
+        depth.storeOp = vk::toVk(desc.depth->store);
+        depth.clearValue.depthStencil.depth = desc.depth->clearDepth;
+    }
+    KAGAMI_ASSERT(width > 0 && height > 0, "rendering needs an attachment or an explicit size");
+
+    const VkRenderingInfo info{
+        .sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
+        .renderArea = {{0, 0}, {width, height}},
+        .layerCount = 1,
+        .colorAttachmentCount = static_cast<std::uint32_t>(desc.colors.size()),
+        .pColorAttachments = colors.data(),
+        .pDepthAttachment = desc.depth != nullptr ? &depth : nullptr,
+    };
+    vkCmdBeginRendering(s.commandBuffer, &info);
+    // Negative-height viewport: clip-space +Y points up (Charter §4, right-handed).
+    const VkViewport viewport{
+        .x = 0.0F,
+        .y = static_cast<float>(height),
+        .width = static_cast<float>(width),
+        .height = -static_cast<float>(height),
+        .minDepth = 0.0F,
+        .maxDepth = 1.0F,
+    };
+    const VkRect2D scissor{{0, 0}, {width, height}};
+    vkCmdSetViewport(s.commandBuffer, 0, 1, &viewport);
+    vkCmdSetScissor(s.commandBuffer, 0, 1, &scissor);
+    s.inRendering = true;
+}
+
+void CommandList::endRendering() {
+    detail::CommandListState& s = open(state_);
+    KAGAMI_ASSERT(s.inRendering, "endRendering() without beginRendering()");
+    vkCmdEndRendering(s.commandBuffer);
+    s.inRendering = false;
+}
+
+void CommandList::bindPipeline(PipelineHandle pipeline) {
+    detail::CommandListState& s = open(state_);
+    const Device::Impl& d = *s.device;
+    const PipelineRecord* record = d.pipelines.get(pipeline);
+    KAGAMI_ASSERT(record != nullptr, "stale or invalid PipelineHandle");
+    KAGAMI_ASSERT(record->status.load(std::memory_order_acquire) == PipelineStatus::Ready,
+                  "binding a pipeline that is not Ready (check pipelineStatus() first)");
+    vkCmdBindPipeline(s.commandBuffer, record->bindPoint,
+                      record->pipeline.load(std::memory_order_acquire));
+    const std::size_t slot = record->bindPoint == VK_PIPELINE_BIND_POINT_GRAPHICS ? 0 : 1;
+    if (!s.globalSetBound[slot]) {
+        vkCmdBindDescriptorSets(s.commandBuffer, record->bindPoint, d.pipelineLayout,
+                                gpu::kBindlessSet, 1, &d.bindlessSet, 0, nullptr);
+        s.globalSetBound[slot] = true;
+    }
+}
+
+void CommandList::pushConstants(std::span<const std::byte> data) {
+    const detail::CommandListState& s = open(state_);
+    KAGAMI_ASSERT(data.size() <= gpu::kPushConstantSize, "push constants exceed the block size");
+    KAGAMI_ASSERT(data.size() % 4 == 0, "push-constant size must be a multiple of 4");
+    vkCmdPushConstants(s.commandBuffer, s.device->pipelineLayout, VK_SHADER_STAGE_ALL, 0,
+                       static_cast<std::uint32_t>(data.size()), data.data());
+}
+
+void CommandList::dispatch(std::uint32_t x, std::uint32_t y, std::uint32_t z) {
+    const detail::CommandListState& s = open(state_);
+    KAGAMI_ASSERT(!s.inRendering, "dispatch() inside dynamic rendering");
+    vkCmdDispatch(s.commandBuffer, x, y, z);
+}
+
+void CommandList::drawMeshTasks(std::uint32_t x, std::uint32_t y, std::uint32_t z) {
+    const detail::CommandListState& s = open(state_);
+    KAGAMI_ASSERT(s.inRendering, "drawMeshTasks() outside dynamic rendering");
+    vkCmdDrawMeshTasksEXT(s.commandBuffer, x, y, z);
+}
+
+void CommandList::beginPass(std::string_view name) {
+    detail::CommandListState& s = open(state_);
+    KAGAMI_ASSERT(!s.inPass, "passes do not nest");
+    KAGAMI_ASSERT(!s.inRendering, "beginPass() inside dynamic rendering");
+    Device::Impl& d = *s.device;
+    FrameQueueState& queue = d.currentFrame().queues[static_cast<std::size_t>(s.queue)];
+    s.inPass = true;
+    s.passIndex = queue.passesUsed;
+    if (queue.passesUsed < kMaxPassesPerQueueFrame) {
+        PassName& entry = queue.passNames[queue.passesUsed];
+        const std::size_t length = std::min(name.size(), kMaxPassNameLength);
+        std::memcpy(entry.text.data(), name.data(), length);
+        entry.text[length] = '\0';
+        entry.frame = d.frameIndex;
+        ++queue.passesUsed;
+        d.writeBreadcrumb(s.commandBuffer, s.queue, s.passIndex, false);
+    }
+    if (d.debugUtils) {
+        const VkDebugUtilsLabelEXT label{
+            .sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT,
+            .pLabelName =
+                queue.passNames[std::min(s.passIndex, kMaxPassesPerQueueFrame - 1)].text.data()};
+        vkCmdBeginDebugUtilsLabelEXT(s.commandBuffer, &label);
+    }
+}
+
+void CommandList::endPass() {
+    detail::CommandListState& s = open(state_);
+    KAGAMI_ASSERT(s.inPass, "endPass() without beginPass()");
+    KAGAMI_ASSERT(!s.inRendering, "endPass() inside dynamic rendering");
+    const Device::Impl& d = *s.device;
+    if (d.debugUtils) {
+        vkCmdEndDebugUtilsLabelEXT(s.commandBuffer);
+    }
+    if (s.passIndex < kMaxPassesPerQueueFrame) {
+        d.writeBreadcrumb(s.commandBuffer, s.queue, s.passIndex, true);
+    }
+    s.inPass = false;
+}
+
+std::optional<std::uint32_t> CommandList::writeTimestamp(PipelineStage stage) {
+    const detail::CommandListState& s = open(state_);
+    Device::Impl& d = *s.device;
+    FrameQueueState& queue = d.currentFrame().queues[static_cast<std::size_t>(s.queue)];
+    if (queue.queries == VK_NULL_HANDLE || queue.queriesUsed >= kMaxTimestampsPerQueueFrame) {
+        return std::nullopt;
+    }
+    const std::uint32_t index = queue.queriesUsed++;
+    vkCmdWriteTimestamp2(s.commandBuffer, vk::toVk(stage), queue.queries, index);
+    return index;
+}
+
+} // namespace kagami::rhi

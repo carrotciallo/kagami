@@ -1,0 +1,449 @@
+// SPDX-License-Identifier: Apache-2.0
+
+#include "device_impl.hpp"
+
+#include <kagami/core/assert.hpp>
+#include <kagami/core/log.hpp>
+
+#include <algorithm>
+#include <format>
+#include <vector>
+
+namespace kagami::rhi {
+namespace {
+
+Result<VkSurfaceKHR> createSurface(VkInstance instance,
+                                   const platform::NativeWindowHandle& window) {
+    VkSurfaceKHR surface = VK_NULL_HANDLE;
+    VkResult result = VK_ERROR_INITIALIZATION_FAILED;
+#ifdef _WIN32
+    if (window.backend != platform::WindowBackend::Win32) {
+        return makeError(ErrorCode::Unsupported, "only Win32 windows can present on Windows");
+    }
+    auto create = reinterpret_cast<PFN_vkCreateWin32SurfaceKHR>( // NOLINT
+        vkGetInstanceProcAddr(instance, "vkCreateWin32SurfaceKHR"));
+    const VkWin32SurfaceCreateInfoKHR info{
+        .sType = VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR,
+        .hinstance = static_cast<HINSTANCE>(window.display),
+        .hwnd = static_cast<HWND>(window.surface),
+    };
+#else
+    if (window.backend != platform::WindowBackend::Wayland) {
+        return makeError(ErrorCode::Unsupported, "only Wayland windows can present on Linux");
+    }
+    auto create = reinterpret_cast<PFN_vkCreateWaylandSurfaceKHR>( // NOLINT
+        vkGetInstanceProcAddr(instance, "vkCreateWaylandSurfaceKHR"));
+    const VkWaylandSurfaceCreateInfoKHR info{
+        .sType = VK_STRUCTURE_TYPE_WAYLAND_SURFACE_CREATE_INFO_KHR,
+        .display = static_cast<wl_display*>(window.display),
+        .surface = static_cast<wl_surface*>(window.surface),
+    };
+#endif
+    if (create == nullptr) {
+        return makeError(ErrorCode::Unsupported, "surface creation entry point is missing");
+    }
+    result = create(instance, &info, nullptr, &surface);
+    if (result != VK_SUCCESS) {
+        return std::unexpected(vk::makeVkError(result, "vkCreate*SurfaceKHR"));
+    }
+    return surface;
+}
+
+/// Encoded-output formats in order of preference. SDR prefers 10-bit UNORM to reduce banding;
+/// the renderer writes already-encoded values, so no *_SRGB format is used.
+std::optional<VkSurfaceFormatKHR> chooseFormat(std::span<const VkSurfaceFormatKHR> available,
+                                               DisplayEncoding encoding) {
+    const auto find = [&](VkFormat format,
+                          VkColorSpaceKHR space) -> std::optional<VkSurfaceFormatKHR> {
+        for (const VkSurfaceFormatKHR& candidate : available) {
+            if (candidate.format == format && candidate.colorSpace == space) {
+                return candidate;
+            }
+        }
+        return std::nullopt;
+    };
+    if (encoding == DisplayEncoding::Hdr10) {
+        for (const VkFormat format :
+             {VK_FORMAT_A2B10G10R10_UNORM_PACK32, VK_FORMAT_A2R10G10B10_UNORM_PACK32}) {
+            if (auto match = find(format, VK_COLOR_SPACE_HDR10_ST2084_EXT)) {
+                return match;
+            }
+        }
+        return std::nullopt;
+    }
+    for (const VkFormat format :
+         {VK_FORMAT_A2B10G10R10_UNORM_PACK32, VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM}) {
+        if (auto match = find(format, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR)) {
+            return match;
+        }
+    }
+    return std::nullopt;
+}
+
+VkPresentModeKHR choosePresentMode(std::span<const VkPresentModeKHR> modes, bool vsync) {
+    if (!vsync) {
+        for (const VkPresentModeKHR candidate :
+             {VK_PRESENT_MODE_MAILBOX_KHR, VK_PRESENT_MODE_IMMEDIATE_KHR}) {
+            if (std::ranges::find(modes, candidate) != modes.end()) {
+                return candidate;
+            }
+        }
+    }
+    return VK_PRESENT_MODE_FIFO_KHR;
+}
+
+VkExtent2D chooseExtent(const VkSurfaceCapabilitiesKHR& capabilities, platform::Extent extent) {
+    // Wayland reports currentExtent 0xFFFFFFFF: the client chooses within the limits.
+    if (capabilities.currentExtent.width != 0xFFFFFFFFU) {
+        return capabilities.currentExtent;
+    }
+    return VkExtent2D{std::clamp(extent.width, capabilities.minImageExtent.width,
+                                 capabilities.maxImageExtent.width),
+                      std::clamp(extent.height, capabilities.minImageExtent.height,
+                                 capabilities.maxImageExtent.height)};
+}
+
+} // namespace
+
+Result<void> Device::Impl::createSwapchainImages(SwapchainRecord& record, VkSurfaceFormatKHR format,
+                                                 VkExtent2D size, VkImageUsageFlags usage,
+                                                 bool storage) {
+    std::uint32_t count = 0;
+    vkGetSwapchainImagesKHR(device, record.swapchain, &count, nullptr);
+    std::vector<VkImage> images(count);
+    vkGetSwapchainImagesKHR(device, record.swapchain, &count, images.data());
+    TextureUsage textureUsage = TextureUsage::ColorAttachment | TextureUsage::TransferDst;
+    if ((usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0) {
+        textureUsage |= TextureUsage::TransferSrc;
+    }
+    for (VkImage image : images) {
+        TextureRecord texture{.image = image,
+                              .format = vk::fromVk(format.format),
+                              .width = size.width,
+                              .height = size.height,
+                              .usage = textureUsage,
+                              .category = MemoryCategory::TransientTargets};
+        const VkImageViewCreateInfo viewInfo{
+            .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+            .image = image,
+            .viewType = VK_IMAGE_VIEW_TYPE_2D,
+            .format = format.format,
+            .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
+        };
+        if (const VkResult result = vkCreateImageView(device, &viewInfo, nullptr, &texture.view);
+            result != VK_SUCCESS) {
+            return std::unexpected(fail(result, "vkCreateImageView(swapchain)"));
+        }
+        if (storage) {
+            if (const auto slot = storageSlots.allocate()) {
+                texture.storageSlot = *slot;
+                texture.usage |= TextureUsage::Storage;
+                writeTextureDescriptors(texture);
+            }
+        }
+        auto handle = textures.emplace(texture);
+        if (!handle) {
+            vkDestroyImageView(device, texture.view, nullptr);
+            return std::unexpected(handle.error());
+        }
+        record.images.push_back(*handle);
+
+        VkSemaphore semaphore = VK_NULL_HANDLE;
+        const VkSemaphoreCreateInfo semaphoreInfo{.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+        if (const VkResult result = vkCreateSemaphore(device, &semaphoreInfo, nullptr, &semaphore);
+            result != VK_SUCCESS) {
+            return std::unexpected(fail(result, "vkCreateSemaphore(present)"));
+        }
+        record.presentReady.push_back(semaphore);
+    }
+    return {};
+}
+
+void Device::Impl::releaseSwapchainImages(SwapchainRecord& record) {
+    for (const TextureHandle handle : record.images) {
+        if (const TextureRecord* texture = textures.get(handle)) {
+            vkDestroyImageView(device, texture->view, nullptr);
+            storageSlots.release(texture->storageSlot);
+            textures.remove(handle);
+        }
+    }
+    record.images.clear();
+    for (VkSemaphore semaphore : record.presentReady) {
+        vkDestroySemaphore(device, semaphore, nullptr);
+    }
+    record.presentReady.clear();
+}
+
+Result<void> Device::Impl::buildSwapchain(SwapchainRecord& record, platform::Extent extent) {
+    VkSurfaceCapabilitiesKHR capabilities{.currentTransform =
+                                              VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR};
+    if (const VkResult result = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(
+            physicalDevice, record.surface, &capabilities);
+        result != VK_SUCCESS) {
+        return std::unexpected(fail(result, "vkGetPhysicalDeviceSurfaceCapabilitiesKHR"));
+    }
+    std::uint32_t count = 0;
+    vkGetPhysicalDeviceSurfaceFormatsKHR(physicalDevice, record.surface, &count, nullptr);
+    std::vector<VkSurfaceFormatKHR> formats(count);
+    vkGetPhysicalDeviceSurfaceFormatsKHR(physicalDevice, record.surface, &count, formats.data());
+    vkGetPhysicalDeviceSurfacePresentModesKHR(physicalDevice, record.surface, &count, nullptr);
+    std::vector<VkPresentModeKHR> modes(count);
+    vkGetPhysicalDeviceSurfacePresentModesKHR(physicalDevice, record.surface, &count, modes.data());
+
+    DisplayEncoding encoding = record.desc.preferredEncoding;
+    std::optional<VkSurfaceFormatKHR> format;
+    if (encoding == DisplayEncoding::Hdr10 && optional.swapchainColorspace) {
+        format = chooseFormat(formats, DisplayEncoding::Hdr10);
+    }
+    if (!format) {
+        if (encoding == DisplayEncoding::Hdr10) {
+            logInfo("rhi: HDR10 output unavailable on this surface; falling back to SDR");
+        }
+        encoding = DisplayEncoding::Sdr;
+        format = chooseFormat(formats, DisplayEncoding::Sdr);
+    }
+    if (!format) {
+        return makeError(ErrorCode::Unsupported, "the surface offers no supported output format");
+    }
+
+    const VkPresentModeKHR presentMode = choosePresentMode(modes, record.desc.vsync);
+
+    const VkExtent2D size = chooseExtent(capabilities, extent);
+    std::uint32_t imageCount = std::max(record.desc.minImageCount, capabilities.minImageCount);
+    if (capabilities.maxImageCount != 0) {
+        imageCount = std::min(imageCount, capabilities.maxImageCount);
+    }
+
+    VkImageUsageFlags usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    VkFormatProperties formatProperties{};
+    vkGetPhysicalDeviceFormatProperties(physicalDevice, format->format, &formatProperties);
+    const bool storage =
+        (capabilities.supportedUsageFlags & VK_IMAGE_USAGE_STORAGE_BIT) != 0 &&
+        (formatProperties.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) != 0;
+    if (storage) {
+        usage |= VK_IMAGE_USAGE_STORAGE_BIT;
+    }
+    if ((capabilities.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0) {
+        usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT; // HDR-aware capture (Charter §21)
+    }
+
+    VkSwapchainKHR old = record.swapchain;
+    const VkSwapchainCreateInfoKHR info{
+        .sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR,
+        .surface = record.surface,
+        .minImageCount = imageCount,
+        .imageFormat = format->format,
+        .imageColorSpace = format->colorSpace,
+        .imageExtent = size,
+        .imageArrayLayers = 1,
+        .imageUsage = usage,
+        .imageSharingMode = VK_SHARING_MODE_EXCLUSIVE,
+        .preTransform = capabilities.currentTransform,
+        .compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR,
+        .presentMode = presentMode,
+        .clipped = VK_TRUE,
+        .oldSwapchain = old,
+    };
+    VkSwapchainKHR swapchain = VK_NULL_HANDLE;
+    if (const VkResult result = vkCreateSwapchainKHR(device, &info, nullptr, &swapchain);
+        result != VK_SUCCESS) {
+        return std::unexpected(fail(result, "vkCreateSwapchainKHR"));
+    }
+    releaseSwapchainImages(record);
+    vkDestroySwapchainKHR(device, old, nullptr);
+    record.swapchain = swapchain;
+    record.surfaceFormat = *format;
+    record.presentMode = presentMode;
+    setDebugName(VK_OBJECT_TYPE_SWAPCHAIN_KHR, swapchain, record.debugName);
+
+    if (auto created = createSwapchainImages(record, *format, size, usage, storage); !created) {
+        return created;
+    }
+    count = static_cast<std::uint32_t>(record.images.size());
+
+    record.info = SwapchainInfo{.encoding = encoding,
+                                .format = vk::fromVk(format->format),
+                                .extent = {size.width, size.height},
+                                .imageCount = count,
+                                .storageUsage = storage};
+    record.outOfDate = false;
+    record.acquired = false;
+    record.submitted = false;
+    return {};
+}
+
+Result<SwapchainHandle> Device::createSwapchain(const SwapchainDesc& desc) {
+    Impl& d = *impl_;
+    if (auto lost = d.lostError()) {
+        return std::unexpected(*lost);
+    }
+    if (!d.desc.presentation) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "the device was created without presentation support");
+    }
+    auto surface = createSurface(d.instance, desc.window);
+    if (!surface) {
+        return std::unexpected(surface.error());
+    }
+    VkBool32 supported = VK_FALSE;
+    vkGetPhysicalDeviceSurfaceSupportKHR(d.physicalDevice, d.queues[0].info.family, *surface,
+                                         &supported);
+    if (supported == VK_FALSE) {
+        vkDestroySurfaceKHR(d.instance, *surface, nullptr);
+        return makeError(ErrorCode::Unsupported,
+                         "the graphics queue cannot present to this surface");
+    }
+
+    auto handle = d.swapchains.emplace();
+    if (!handle) {
+        vkDestroySurfaceKHR(d.instance, *surface, nullptr);
+        return handle;
+    }
+    SwapchainRecord& record = *d.swapchains.get(*handle);
+    record.desc = desc;
+    record.debugName = std::string(desc.debugName);
+    record.desc.debugName = record.debugName;
+    record.surface = *surface;
+    const VkSemaphoreCreateInfo semaphoreInfo{.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+    for (VkSemaphore& semaphore : record.acquireReady) {
+        if (const VkResult result =
+                vkCreateSemaphore(d.device, &semaphoreInfo, nullptr, &semaphore);
+            result != VK_SUCCESS) {
+            destroySwapchain(*handle);
+            return std::unexpected(d.fail(result, "vkCreateSemaphore(acquire)"));
+        }
+    }
+    if (auto built = d.buildSwapchain(record, desc.extent); !built) {
+        destroySwapchain(*handle);
+        return std::unexpected(built.error());
+    }
+    return handle;
+}
+
+void Device::destroySwapchain(SwapchainHandle handle) {
+    Impl& d = *impl_;
+    SwapchainRecord* record = d.swapchains.get(handle);
+    if (record == nullptr) {
+        return;
+    }
+    // Presentation engine use of the images is not tracked by the timelines, so wait for the
+    // queues before releasing them. Swapchains are destroyed at window close, not per frame.
+    vkDeviceWaitIdle(d.device);
+    d.releaseSwapchainImages(*record);
+    for (VkSemaphore semaphore : record->acquireReady) {
+        vkDestroySemaphore(d.device, semaphore, nullptr);
+    }
+    vkDestroySwapchainKHR(d.device, record->swapchain, nullptr);
+    vkDestroySurfaceKHR(d.instance, record->surface, nullptr);
+    d.swapchains.remove(handle);
+}
+
+SwapchainInfo Device::swapchainInfo(SwapchainHandle handle) const {
+    const SwapchainRecord* record = impl_->swapchains.get(handle);
+    KAGAMI_ASSERT(record != nullptr, "stale or invalid SwapchainHandle");
+    return record->info;
+}
+
+Result<std::optional<AcquiredImage>> Device::acquireNextImage(SwapchainHandle handle,
+                                                              platform::Extent extent) {
+    Impl& d = *impl_;
+    if (auto lost = d.lostError()) {
+        return std::unexpected(*lost);
+    }
+    SwapchainRecord* record = d.swapchains.get(handle);
+    KAGAMI_ASSERT(record != nullptr, "stale or invalid SwapchainHandle");
+    KAGAMI_ASSERT(!record->acquired, "acquireNextImage() twice without submit() and present()");
+    if (extent.width == 0 || extent.height == 0) {
+        return std::optional<AcquiredImage>{};
+    }
+    // The acquire semaphore of this frame slot was last waited on kFramesInFlight frames ago,
+    // and beginFrame() has waited for that submission.
+    VkSemaphore semaphore = record->acquireReady[d.frameIndex % kFramesInFlight];
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        if (record->outOfDate || extent != record->info.extent) {
+            // Recreation is a resize hitch, not steady state; the old images may still be
+            // presented, so wait for the queues before retiring them.
+            if (const VkResult result = vkDeviceWaitIdle(d.device); result != VK_SUCCESS) {
+                return std::unexpected(d.fail(result, "vkDeviceWaitIdle(resize)"));
+            }
+            if (auto built = d.buildSwapchain(*record, extent); !built) {
+                return std::unexpected(built.error());
+            }
+        }
+        std::uint32_t index = 0;
+        const VkResult result = vkAcquireNextImageKHR(
+            d.device, record->swapchain, ~std::uint64_t{0}, semaphore, VK_NULL_HANDLE, &index);
+        if (result == VK_ERROR_OUT_OF_DATE_KHR) {
+            record->outOfDate = true;
+            continue;
+        }
+        if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR) {
+            return std::unexpected(d.fail(result, "vkAcquireNextImageKHR"));
+        }
+        // Suboptimal still delivered an image (and signals the semaphore): use it, rebuild next.
+        record->outOfDate = result == VK_SUBOPTIMAL_KHR;
+        record->acquired = true;
+        record->submitted = false;
+        record->acquiredIndex = index;
+        record->acquireSemaphore = semaphore;
+        return std::optional<AcquiredImage>{
+            AcquiredImage{.texture = record->images[index], .imageIndex = index}};
+    }
+    return std::optional<AcquiredImage>{};
+}
+
+Result<void> Device::present(SwapchainHandle handle) {
+    Impl& d = *impl_;
+    if (auto lost = d.lostError()) {
+        return std::unexpected(*lost);
+    }
+    SwapchainRecord* record = d.swapchains.get(handle);
+    KAGAMI_ASSERT(record != nullptr, "stale or invalid SwapchainHandle");
+    KAGAMI_ASSERT(record->acquired && record->submitted,
+                  "present() needs an acquired image whose submission named the swapchain");
+    const VkPresentInfoKHR info{
+        .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
+        .waitSemaphoreCount = 1,
+        .pWaitSemaphores = &record->presentReady[record->acquiredIndex],
+        .swapchainCount = 1,
+        .pSwapchains = &record->swapchain,
+        .pImageIndices = &record->acquiredIndex,
+    };
+    const VkResult result = vkQueuePresentKHR(d.queues[0].queue, &info);
+    record->acquired = false;
+    record->submitted = false;
+    if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR) {
+        record->outOfDate = true;
+        return {};
+    }
+    if (result != VK_SUCCESS) {
+        return std::unexpected(d.fail(result, "vkQueuePresentKHR"));
+    }
+    return {};
+}
+
+Result<void> Device::setHdrMetadata(SwapchainHandle handle, const HdrMetadata& metadata) {
+    Impl& d = *impl_;
+    const SwapchainRecord* record = d.swapchains.get(handle);
+    KAGAMI_ASSERT(record != nullptr, "stale or invalid SwapchainHandle");
+    if (!d.optional.hdrMetadata || record->info.encoding != DisplayEncoding::Hdr10) {
+        return makeError(ErrorCode::Unsupported,
+                         "HDR metadata needs VK_EXT_hdr_metadata and HDR10");
+    }
+    // Rec.2020 primaries and D65 white (Charter §11.1).
+    const VkHdrMetadataEXT info{
+        .sType = VK_STRUCTURE_TYPE_HDR_METADATA_EXT,
+        .displayPrimaryRed = {0.708F, 0.292F},
+        .displayPrimaryGreen = {0.170F, 0.797F},
+        .displayPrimaryBlue = {0.131F, 0.046F},
+        .whitePoint = {0.3127F, 0.3290F},
+        .maxLuminance = metadata.maxLuminance,
+        .minLuminance = metadata.minLuminance,
+        .maxContentLightLevel = metadata.maxContentLightLevel,
+        .maxFrameAverageLightLevel = metadata.maxFrameAverageLightLevel,
+    };
+    vkSetHdrMetadataEXT(d.device, 1, &record->swapchain, &info);
+    return {};
+}
+
+} // namespace kagami::rhi

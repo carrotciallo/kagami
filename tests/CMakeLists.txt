@@ -147,3 +147,74 @@ if(WIN32)
     endif()
     set_tests_properties(platform.win32 PROPERTIES SKIP_RETURN_CODE 77 LABELS display)
 endif()
+
+# --- rhi -----------------------------------------------------------------------------------------
+
+# White-box tests of the Vulkan-free queue selection in engine/rhi/src.
+add_executable(kagami_rhi_unit_tests rhi/rhi_unit_test.cpp)
+target_link_libraries(kagami_rhi_unit_tests PRIVATE kagami::rhi doctest::doctest_with_main)
+target_include_directories(kagami_rhi_unit_tests PRIVATE "${PROJECT_SOURCE_DIR}/engine/rhi/src")
+kagami_configure_target(kagami_rhi_unit_tests)
+add_test(NAME rhi.unit COMMAND kagami_rhi_unit_tests)
+
+kagami_add_slang_spirv(kagami_rhi_test_shaders SOURCES
+    rhi/shaders/mesh_triangle.slang
+    rhi/shaders/ray_query.slang
+    rhi/shaders/bindless_sample.slang
+    rhi/shaders/buffer_checksum.slang)
+
+# Environment shared by every GPU suite. Implicit layers (overlays, frame generators) are disabled
+# so results do not depend on the host. The loader keeps driver and layer libraries mapped until
+# exit: LeakSanitizer cannot see roots held by an unloaded library's globals and would report
+# them as leaks, and unloaded frames cannot be symbolized. TSan reads the committed driver/loader
+# suppressions (tests/support/tsan_suppressions.txt).
+set(_kagami_gpu_test_env
+    "VK_LOADER_LAYERS_DISABLE=~implicit~"
+    "VK_LOADER_DISABLE_DYNAMIC_LIBRARY_UNLOADING=1")
+if("thread" IN_LIST KAGAMI_SANITIZER)
+    list(APPEND _kagami_gpu_test_env
+         "TSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/support/tsan_suppressions.txt")
+endif()
+
+# GPU suites need a Vulkan 1.4 device with the Charter capability profile; they exit 77 (skip)
+# without one unless KAGAMI_REQUIRE_GPU=1. Each runs once per validation pass (AGENTS.md §4.3).
+# Cross builds do not run them: Wine's Vulkan path is not a validation target.
+if(NOT CMAKE_CROSSCOMPILING)
+    add_executable(kagami_rhi_gpu_tests rhi/rhi_gpu_test.cpp)
+    target_link_libraries(kagami_rhi_gpu_tests PRIVATE kagami::rhi doctest::doctest)
+    target_compile_definitions(kagami_rhi_gpu_tests PRIVATE
+        KAGAMI_RHI_SPIRV_DIR="${CMAKE_CURRENT_BINARY_DIR}/spirv")
+    kagami_configure_target(kagami_rhi_gpu_tests)
+    add_dependencies(kagami_rhi_gpu_tests kagami_rhi_test_shaders)
+    foreach(_pass IN ITEMS sync gpuav)
+        add_test(NAME rhi.gpu.${_pass} COMMAND kagami_rhi_gpu_tests)
+        set_tests_properties(rhi.gpu.${_pass} PROPERTIES
+            SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu
+            ENVIRONMENT "KAGAMI_TEST_VALIDATION=${_pass};${_kagami_gpu_test_env}")
+    endforeach()
+
+    if(UNIX)
+        # Swapchain stress on a private headless Weston. Its GL renderer is required: RADV's
+        # Wayland WSI waits for buffer release, which the pixman renderer never signals for dmabufs.
+        add_executable(kagami_rhi_wayland_tests rhi/rhi_wayland_test.cpp)
+        target_link_libraries(kagami_rhi_wayland_tests PRIVATE kagami::rhi doctest::doctest)
+        target_compile_definitions(kagami_rhi_wayland_tests PRIVATE
+            KAGAMI_RHI_SPIRV_DIR="${CMAKE_CURRENT_BINARY_DIR}/spirv")
+        kagami_configure_target(kagami_rhi_wayland_tests)
+        foreach(_pass IN ITEMS sync gpuav)
+            # Probe for a device first; only then start the compositor.
+            add_test(NAME rhi.wayland.${_pass}
+                COMMAND sh -c "\"$1\" --probe-only && exec sh \"$2\" \"$1\"" sh
+                        $<TARGET_FILE:kagami_rhi_wayland_tests>
+                        "${CMAKE_CURRENT_SOURCE_DIR}/support/headless_wayland.sh")
+            set_tests_properties(rhi.wayland.${_pass} PROPERTIES
+                SKIP_RETURN_CODE 77 LABELS "gpu;display" RESOURCE_LOCK gpu
+                ENVIRONMENT
+                "KAGAMI_TEST_VALIDATION=${_pass};${_kagami_gpu_test_env};KAGAMI_WESTON_RENDERER=gl")
+            if(KAGAMI_SANITIZER)
+                set_property(TEST rhi.wayland.${_pass} APPEND PROPERTY ENVIRONMENT
+                             KAGAMI_LIBDECOR_FALLBACK=1)
+            endif()
+        endforeach()
+    endif()
+endif()

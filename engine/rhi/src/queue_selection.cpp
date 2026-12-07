@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: Apache-2.0
+
+#include "queue_selection.hpp"
+
+#include <algorithm>
+#include <cstddef>
+#include <optional>
+
+namespace kagami::rhi::detail {
+namespace {
+
+template <typename Predicate>
+std::optional<std::uint32_t> findFamily(std::span<const QueueFamilyDesc> families,
+                                        Predicate predicate) {
+    for (std::size_t i = 0; i < families.size(); ++i) {
+        if (families[i].queueCount > 0 && predicate(families[i])) {
+            return static_cast<std::uint32_t>(i);
+        }
+    }
+    return std::nullopt;
+}
+
+} // namespace
+
+Result<QueueMapping> selectQueues(std::span<const QueueFamilyDesc> families) {
+    const auto graphics =
+        findFamily(families, [](const QueueFamilyDesc& f) { return f.graphics && f.compute; });
+    if (!graphics) {
+        return makeError(ErrorCode::Unsupported, "no queue family supports graphics and compute");
+    }
+    const auto dedicatedCompute =
+        findFamily(families, [](const QueueFamilyDesc& f) { return f.compute && !f.graphics; });
+    const auto transferOnly = findFamily(
+        families, [](const QueueFamilyDesc& f) { return f.transfer && !f.graphics && !f.compute; });
+
+    const std::uint32_t computeFamily = dedicatedCompute.value_or(*graphics);
+    std::uint32_t transferFamily = *graphics;
+    if (transferOnly) {
+        transferFamily = *transferOnly;
+    } else if (dedicatedCompute) {
+        transferFamily = *dedicatedCompute;
+    }
+
+    // Hand out queue indices family by family, in logical-queue order.
+    std::array<std::uint32_t, kQueueTypeCount> assigned{*graphics, computeFamily, transferFamily};
+    QueueMapping mapping{};
+    for (std::size_t q = 0; q < kQueueTypeCount; ++q) {
+        std::uint32_t taken = 0;
+        for (std::size_t prior = 0; prior < q; ++prior) {
+            if (assigned[prior] == assigned[q]) {
+                ++taken;
+            }
+        }
+        const std::uint32_t available = families[assigned[q]].queueCount;
+        mapping[q] =
+            QueueAssignment{.family = assigned[q], .index = std::min(taken, available - 1)};
+    }
+    return mapping;
+}
+
+std::uint32_t queuesUsedInFamily(const QueueMapping& mapping, std::uint32_t family) {
+    std::uint32_t count = 0;
+    for (const QueueAssignment& assignment : mapping) {
+        if (assignment.family == family) {
+            count = std::max(count, assignment.index + 1);
+        }
+    }
+    return count;
+}
+
+std::string describeMissing(std::string_view adapter, std::span<const CapabilityCheck> checks) {
+    std::string missing;
+    for (const CapabilityCheck& check : checks) {
+        if (!check.supported) {
+            missing += missing.empty() ? "" : ", ";
+            missing += check.name;
+        }
+    }
+    if (missing.empty()) {
+        return missing;
+    }
+    std::string report(adapter);
+    report += ": missing ";
+    report += missing;
+    return report;
+}
+
+} // namespace kagami::rhi::detail

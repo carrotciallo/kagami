@@ -15,6 +15,8 @@ kagami_add_module(NAME shader_lib LAYER 0)
 
 # Layer 1
 kagami_add_module(NAME rhi LAYER 1 DEPS core platform shader_lib)
+# Vulkan headers, volk and VMA stay private: only engine/rhi/src may see them (Charter §5).
+target_link_libraries(kagami_rhi PRIVATE kagami_volk kagami_vma)
 kagami_add_module(NAME physics LAYER 1 DEPS core)
 kagami_add_module(NAME animation LAYER 1 DEPS core)
 kagami_add_module(NAME audio LAYER 1 DEPS core platform)

@@ -4,10 +4,24 @@
 # Every shader is compiled with scalar layout and row-major matrices so that GPU data matches the
 # C++ mirrors in engine/shader_lib bit for bit. Warnings are errors.
 
+# Capabilities shaders may use beyond the base spirv_1_6 profile. Declaring them only widens what
+# Slang accepts without an "implicitly upgraded profile" warning; the emitted module still lists
+# only the capabilities a shader actually uses, and the validation layers reject any whose device
+# feature the RHI does not enable. The texture-related atoms are what Slang attaches to every
+# Texture2D method set, so they are needed even when a shader only calls SampleLevel().
+set(KAGAMI_SLANG_CAPABILITIES
+    spvRayQueryKHR spvMeshShadingEXT spvDerivativeControl spvImageQuery spvImageGatherExtended
+    spvSparseResidency spvMinLod spvFragmentFullyCoveredEXT SPV_GOOGLE_user_type)
+list(JOIN KAGAMI_SLANG_CAPABILITIES "+" _kagami_slang_capabilities)
+
+# -fvk-use-entrypoint-name keeps source entry-point names; otherwise a single-entry module is
+# renamed to "main" while multi-entry modules keep theirs.
 set(KAGAMI_SLANG_FLAGS
     -target spirv
     -profile spirv_1_6
+    -capability ${_kagami_slang_capabilities}
     -fvk-use-scalar-layout
+    -fvk-use-entrypoint-name
     -matrix-layout-row-major
     -warnings-as-errors all)
 

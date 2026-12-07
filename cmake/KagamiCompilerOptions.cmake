@@ -58,6 +58,11 @@ function(kagami_configure_target target)
             # GCC's -Wnull-dereference is optimizer-driven and fires inside libstdc++ headers at
             # -O3 (GCC 14 <streambuf>); keep it on Clang, whose check is front-end based.
             $<$<CXX_COMPILER_ID:Clang>:-Wnull-dereference>
+            # Descriptor structs (engine POD descs, Vulkan create-infos) are written with partial
+            # designated initializers; omitted fields take their defaults by design. Both
+            # compilers' -Wextra report every omission (GCC has no designated-only variant).
+            $<$<CXX_COMPILER_ID:Clang>:-Wno-missing-designated-field-initializers>
+            $<$<CXX_COMPILER_ID:GNU>:-Wno-missing-field-initializers>
             -fno-fast-math -ffp-contract=off)
     endif()
 

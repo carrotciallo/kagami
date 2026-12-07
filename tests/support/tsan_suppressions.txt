@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+# ThreadSanitizer suppressions for GPU suites. AGENTS.md §4.3: entries may match only GPU driver,
+# Vulkan loader or validation-layer frames, never engine frames.
+#
+# Lock-order inversion between a Vulkan loader mutex and a Khronos validation layer mutex (GPU-AV),
+# both taken inside those libraries on one thread (swapchain present vs. device destruction).
+deadlock:libVkLayer_khronos_validation.so

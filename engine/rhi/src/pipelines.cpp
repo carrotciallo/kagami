@@ -1,0 +1,398 @@
+// SPDX-License-Identifier: Apache-2.0
+
+#include "device_impl.hpp"
+
+#include <kagami/core/assert.hpp>
+#include <kagami/core/log.hpp>
+
+#include <cstring>
+#include <filesystem>
+#include <format>
+#include <fstream>
+#include <iterator>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace kagami::rhi {
+namespace {
+
+/// A shader module destroyed at scope exit; pipelines keep no reference to it.
+class ShaderModule {
+public:
+    ShaderModule(VkDevice device, std::span<const std::uint32_t> spirv) : device_(device) {
+        const VkShaderModuleCreateInfo info{
+            .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+            .codeSize = spirv.size_bytes(),
+            .pCode = spirv.data(),
+        };
+        result_ = vkCreateShaderModule(device, &info, nullptr, &module_);
+    }
+    ShaderModule(const ShaderModule&) = delete;
+    ShaderModule& operator=(const ShaderModule&) = delete;
+    ShaderModule(ShaderModule&&) = delete;
+    ShaderModule& operator=(ShaderModule&&) = delete;
+    ~ShaderModule() { vkDestroyShaderModule(device_, module_, nullptr); }
+
+    [[nodiscard]] VkResult result() const noexcept { return result_; }
+    [[nodiscard]] VkShaderModule get() const noexcept { return module_; }
+
+private:
+    VkDevice device_;
+    VkShaderModule module_ = VK_NULL_HANDLE;
+    VkResult result_ = VK_SUCCESS;
+};
+
+std::vector<std::byte> readFile(const std::string& path) {
+    std::ifstream file(path, std::ios::binary);
+    if (!file) {
+        return {};
+    }
+    std::vector<char> raw((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    std::vector<std::byte> bytes(raw.size());
+    std::memcpy(bytes.data(), raw.data(), raw.size());
+    return bytes;
+}
+
+bool writeFile(const std::string& path, std::span<const std::byte> bytes) {
+    const std::filesystem::path target(path);
+    std::filesystem::path temporary = target;
+    temporary += ".tmp";
+    {
+        std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
+        file.write(reinterpret_cast<const char*>(bytes.data()), // NOLINT: byte view of the cache
+                   static_cast<std::streamsize>(bytes.size()));
+        if (!file) {
+            std::error_code ignored;
+            std::filesystem::remove(temporary, ignored);
+            return false;
+        }
+    }
+    // Replace atomically so a crash never leaves a truncated cache behind.
+    std::error_code error;
+    std::filesystem::rename(temporary, target, error);
+    return !error;
+}
+
+void runPipelineJob(void* data);
+
+constexpr auto kWriteAllComponents = VkColorComponentFlags{VK_COLOR_COMPONENT_R_BIT} |
+                                     VkColorComponentFlags{VK_COLOR_COMPONENT_G_BIT} |
+                                     VkColorComponentFlags{VK_COLOR_COMPONENT_B_BIT} |
+                                     VkColorComponentFlags{VK_COLOR_COMPONENT_A_BIT};
+
+} // namespace
+
+Result<void> Device::Impl::loadPipelineCache() {
+    std::vector<std::byte> initial;
+    if (!pipelineCachePath.empty()) {
+        initial = readFile(pipelineCachePath);
+    }
+    // Vulkan validates the header (vendor, device, pipelineCacheUUID) and ignores stale data.
+    const VkPipelineCacheCreateInfo info{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO,
+        .initialDataSize = initial.size(),
+        .pInitialData = initial.empty() ? nullptr : initial.data(),
+    };
+    if (const VkResult result = vkCreatePipelineCache(device, &info, nullptr, &pipelineCache);
+        result != VK_SUCCESS) {
+        return std::unexpected(vk::makeVkError(result, "vkCreatePipelineCache"));
+    }
+    return {};
+}
+
+Result<void> Device::savePipelineCache() {
+    Impl& d = *impl_;
+    if (d.pipelineCachePath.empty()) {
+        return makeError(ErrorCode::InvalidArgument, "no pipeline cache path configured");
+    }
+    std::size_t size = 0;
+    if (const VkResult result = vkGetPipelineCacheData(d.device, d.pipelineCache, &size, nullptr);
+        result != VK_SUCCESS) {
+        return std::unexpected(d.fail(result, "vkGetPipelineCacheData"));
+    }
+    std::vector<std::byte> data(size);
+    if (const VkResult result =
+            vkGetPipelineCacheData(d.device, d.pipelineCache, &size, data.data());
+        result != VK_SUCCESS && result != VK_INCOMPLETE) {
+        return std::unexpected(d.fail(result, "vkGetPipelineCacheData"));
+    }
+    data.resize(size);
+    if (!writeFile(d.pipelineCachePath, data)) {
+        return makeError(ErrorCode::Io,
+                         std::format("cannot write pipeline cache '{}'", d.pipelineCachePath));
+    }
+    return {};
+}
+
+Result<VkPipeline> Device::Impl::buildComputePipeline(const ComputePipelineDesc& pipelineDesc) {
+    const ShaderModule module(device, pipelineDesc.compute.spirv);
+    if (module.result() != VK_SUCCESS) {
+        return std::unexpected(vk::makeVkError(module.result(), "vkCreateShaderModule"));
+    }
+    const std::string entry(pipelineDesc.compute.entryPoint);
+    const VkComputePipelineCreateInfo info{
+        .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+        .stage = {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+                  .stage = VK_SHADER_STAGE_COMPUTE_BIT,
+                  .module = module.get(),
+                  .pName = entry.c_str()},
+        .layout = pipelineLayout,
+    };
+    VkPipeline pipeline = VK_NULL_HANDLE;
+    if (const VkResult result =
+            vkCreateComputePipelines(device, pipelineCache, 1, &info, nullptr, &pipeline);
+        result != VK_SUCCESS) {
+        return std::unexpected(vk::makeVkError(result, "vkCreateComputePipelines"));
+    }
+    setDebugName(VK_OBJECT_TYPE_PIPELINE, pipeline, pipelineDesc.debugName);
+    return pipeline;
+}
+
+Result<VkPipeline> Device::Impl::buildMeshPipeline(const MeshPipelineDesc& pipelineDesc) {
+    if (pipelineDesc.colorFormats.size() > kMaxColorAttachments) {
+        return makeError(ErrorCode::InvalidArgument, "too many color attachments");
+    }
+    const bool hasTask = !pipelineDesc.task.spirv.empty();
+    std::optional<ShaderModule> task;
+    if (hasTask) {
+        task.emplace(device, pipelineDesc.task.spirv);
+    }
+    const ShaderModule mesh(device, pipelineDesc.mesh.spirv);
+    const ShaderModule fragment(device, pipelineDesc.fragment.spirv);
+    for (const ShaderModule* module : {hasTask ? &*task : &mesh, &mesh, &fragment}) {
+        if (module->result() != VK_SUCCESS) {
+            return std::unexpected(vk::makeVkError(module->result(), "vkCreateShaderModule"));
+        }
+    }
+    const std::string taskEntry(pipelineDesc.task.entryPoint);
+    const std::string meshEntry(pipelineDesc.mesh.entryPoint);
+    const std::string fragmentEntry(pipelineDesc.fragment.entryPoint);
+
+    std::vector<VkPipelineShaderStageCreateInfo> stages;
+    if (hasTask) {
+        stages.push_back({.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+                          .stage = VK_SHADER_STAGE_TASK_BIT_EXT,
+                          .module = task->get(),
+                          .pName = taskEntry.c_str()});
+    }
+    stages.push_back({.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+                      .stage = VK_SHADER_STAGE_MESH_BIT_EXT,
+                      .module = mesh.get(),
+                      .pName = meshEntry.c_str()});
+    stages.push_back({.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+                      .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
+                      .module = fragment.get(),
+                      .pName = fragmentEntry.c_str()});
+
+    std::array<VkFormat, kMaxColorAttachments> colorFormats{};
+    std::array<VkPipelineColorBlendAttachmentState, kMaxColorAttachments> blend{};
+    const auto colorCount = static_cast<std::uint32_t>(pipelineDesc.colorFormats.size());
+    for (std::uint32_t i = 0; i < colorCount; ++i) {
+        colorFormats[i] = vk::toVk(pipelineDesc.colorFormats[i]);
+        blend[i].colorWriteMask = kWriteAllComponents;
+    }
+    const VkPipelineRenderingCreateInfo rendering{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
+        .colorAttachmentCount = colorCount,
+        .pColorAttachmentFormats = colorFormats.data(),
+        .depthAttachmentFormat = vk::toVk(pipelineDesc.depthFormat),
+    };
+    const VkPipelineViewportStateCreateInfo viewport{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
+        .viewportCount = 1,
+        .scissorCount = 1,
+    };
+    const VkPipelineRasterizationStateCreateInfo rasterization{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
+        .polygonMode = VK_POLYGON_MODE_FILL,
+        .cullMode = vk::toVk(pipelineDesc.cullMode),
+        .frontFace = pipelineDesc.frontFaceCounterClockwise ? VK_FRONT_FACE_COUNTER_CLOCKWISE
+                                                            : VK_FRONT_FACE_CLOCKWISE,
+        .lineWidth = 1.0F,
+    };
+    const VkPipelineMultisampleStateCreateInfo multisample{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
+        .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT,
+    };
+    const VkPipelineDepthStencilStateCreateInfo depth{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
+        .depthTestEnable = pipelineDesc.depthTest ? VK_TRUE : VK_FALSE,
+        .depthWriteEnable = pipelineDesc.depthWrite ? VK_TRUE : VK_FALSE,
+        .depthCompareOp = vk::toVk(pipelineDesc.depthCompare),
+    };
+    const VkPipelineColorBlendStateCreateInfo colorBlend{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
+        .attachmentCount = colorCount,
+        .pAttachments = blend.data(),
+    };
+    const std::array<VkDynamicState, 2> dynamicStates{VK_DYNAMIC_STATE_VIEWPORT,
+                                                      VK_DYNAMIC_STATE_SCISSOR};
+    const VkPipelineDynamicStateCreateInfo dynamic{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
+        .dynamicStateCount = static_cast<std::uint32_t>(dynamicStates.size()),
+        .pDynamicStates = dynamicStates.data(),
+    };
+    const VkGraphicsPipelineCreateInfo info{
+        .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+        .pNext = &rendering,
+        .stageCount = static_cast<std::uint32_t>(stages.size()),
+        .pStages = stages.data(),
+        .pViewportState = &viewport,
+        .pRasterizationState = &rasterization,
+        .pMultisampleState = &multisample,
+        .pDepthStencilState = &depth,
+        .pColorBlendState = &colorBlend,
+        .pDynamicState = &dynamic,
+        .layout = pipelineLayout,
+    };
+    VkPipeline pipeline = VK_NULL_HANDLE;
+    if (const VkResult result =
+            vkCreateGraphicsPipelines(device, pipelineCache, 1, &info, nullptr, &pipeline);
+        result != VK_SUCCESS) {
+        return std::unexpected(vk::makeVkError(result, "vkCreateGraphicsPipelines"));
+    }
+    setDebugName(VK_OBJECT_TYPE_PIPELINE, pipeline, pipelineDesc.debugName);
+    return pipeline;
+}
+
+namespace {
+
+void runPipelineJob(void* data) {
+    auto* job = static_cast<PipelineBuildJob*>(data);
+    Device::Impl& d = *job->device;
+    Result<VkPipeline> pipeline = VK_NULL_HANDLE;
+    if (job->mesh) {
+        MeshPipelineDesc desc = job->meshDesc;
+        desc.task = ShaderStage{job->spirv[0], job->entryPoints[0]};
+        desc.mesh = ShaderStage{job->spirv[1], job->entryPoints[1]};
+        desc.fragment = ShaderStage{job->spirv[2], job->entryPoints[2]};
+        desc.colorFormats = job->colorFormats;
+        desc.debugName = job->debugName;
+        pipeline = d.buildMeshPipeline(desc);
+    } else {
+        pipeline = d.buildComputePipeline(
+            ComputePipelineDesc{.compute = ShaderStage{job->spirv[0], job->entryPoints[0]},
+                                .debugName = job->debugName});
+    }
+    // The record outlives the job: destroyPipeline() and ~Impl wait for the counter first.
+    PipelineRecord* record = d.pipelines.get(job->handle);
+    if (pipeline) {
+        record->pipeline.store(*pipeline, std::memory_order_release);
+        record->status.store(PipelineStatus::Ready, std::memory_order_release);
+    } else {
+        logError("rhi: pipeline '{}' failed: {}", job->debugName, pipeline.error().message);
+        record->status.store(PipelineStatus::Failed, std::memory_order_release);
+    }
+}
+
+std::unique_ptr<PipelineBuildJob> makeJob(Device::Impl& device, std::string_view debugName) {
+    auto job = std::make_unique<PipelineBuildJob>();
+    job->device = &device;
+    job->debugName = std::string(debugName);
+    return job;
+}
+
+void copyStage(PipelineBuildJob& job, std::size_t index, const ShaderStage& stage) {
+    job.spirv[index].assign(stage.spirv.begin(), stage.spirv.end());
+    job.entryPoints[index] = std::string(stage.entryPoint);
+}
+
+Result<PipelineHandle> launch(Device::Impl& d, std::unique_ptr<PipelineBuildJob> job,
+                              VkPipelineBindPoint bindPoint) {
+    auto handle = d.pipelines.emplace();
+    if (!handle) {
+        return handle;
+    }
+    PipelineRecord& record = *d.pipelines.get(*handle);
+    record.bindPoint = bindPoint;
+    job->handle = *handle;
+    record.job = std::move(job);
+    if (d.desc.jobs == nullptr) {
+        runPipelineJob(record.job.get());
+        record.job.reset();
+        return handle;
+    }
+    record.counter = std::make_unique<JobCounter>();
+    const Job work{.function = runPipelineJob, .userData = record.job.get()};
+    d.desc.jobs->submit(std::span<const Job>(&work, 1), *record.counter);
+    return handle;
+}
+
+Result<PipelineHandle> storeReady(Device::Impl& d, Result<VkPipeline> pipeline,
+                                  VkPipelineBindPoint bindPoint) {
+    if (!pipeline) {
+        return std::unexpected(pipeline.error());
+    }
+    auto handle = d.pipelines.emplace();
+    if (!handle) {
+        vkDestroyPipeline(d.device, *pipeline, nullptr);
+        return handle;
+    }
+    PipelineRecord& record = *d.pipelines.get(*handle);
+    record.bindPoint = bindPoint;
+    record.pipeline.store(*pipeline);
+    record.status.store(PipelineStatus::Ready);
+    return handle;
+}
+
+} // namespace
+
+Result<PipelineHandle> Device::createComputePipeline(const ComputePipelineDesc& desc) {
+    if (auto lost = impl_->lostError()) {
+        return std::unexpected(*lost);
+    }
+    return storeReady(*impl_, impl_->buildComputePipeline(desc), VK_PIPELINE_BIND_POINT_COMPUTE);
+}
+
+Result<PipelineHandle> Device::createMeshPipeline(const MeshPipelineDesc& desc) {
+    if (auto lost = impl_->lostError()) {
+        return std::unexpected(*lost);
+    }
+    return storeReady(*impl_, impl_->buildMeshPipeline(desc), VK_PIPELINE_BIND_POINT_GRAPHICS);
+}
+
+Result<PipelineHandle> Device::createComputePipelineAsync(const ComputePipelineDesc& desc) {
+    if (auto lost = impl_->lostError()) {
+        return std::unexpected(*lost);
+    }
+    auto job = makeJob(*impl_, desc.debugName);
+    copyStage(*job, 0, desc.compute);
+    return launch(*impl_, std::move(job), VK_PIPELINE_BIND_POINT_COMPUTE);
+}
+
+Result<PipelineHandle> Device::createMeshPipelineAsync(const MeshPipelineDesc& desc) {
+    if (auto lost = impl_->lostError()) {
+        return std::unexpected(*lost);
+    }
+    auto job = makeJob(*impl_, desc.debugName);
+    job->mesh = true;
+    copyStage(*job, 0, desc.task);
+    copyStage(*job, 1, desc.mesh);
+    copyStage(*job, 2, desc.fragment);
+    job->colorFormats.assign(desc.colorFormats.begin(), desc.colorFormats.end());
+    job->meshDesc = desc;
+    return launch(*impl_, std::move(job), VK_PIPELINE_BIND_POINT_GRAPHICS);
+}
+
+PipelineStatus Device::pipelineStatus(PipelineHandle handle) const {
+    const PipelineRecord* record = impl_->pipelines.get(handle);
+    KAGAMI_ASSERT(record != nullptr, "stale or invalid PipelineHandle");
+    return record->status.load(std::memory_order_acquire);
+}
+
+void Device::destroyPipeline(PipelineHandle handle) {
+    Impl& d = *impl_;
+    PipelineRecord* record = d.pipelines.get(handle);
+    if (record == nullptr) {
+        return;
+    }
+    if (record->counter && d.desc.jobs != nullptr) {
+        d.desc.jobs->wait(*record->counter);
+    }
+    d.retire(RetiredObject{.pipeline = record->pipeline.load(std::memory_order_acquire)});
+    d.pipelines.remove(handle);
+}
+
+} // namespace kagami::rhi

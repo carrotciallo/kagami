@@ -7,6 +7,8 @@
 #   KAGAMI_LIBDECOR_FALLBACK=1  point libdecor at an empty plugin directory so it uses its
 #                               built-in fallback plugin instead of loading GTK/Cairo plugins
 #                               (used by sanitizer builds: those plugins are uninstrumented).
+#   KAGAMI_WESTON_RENDERER      Weston renderer, default "pixman"; Vulkan swapchain tests use
+#                               "gl" (RADV's Wayland WSI stalls on the pixman renderer).
 set -eu
 
 if ! command -v weston >/dev/null 2>&1; then
@@ -30,7 +32,7 @@ trap cleanup EXIT INT TERM
 
 chmod 700 "$runtime"
 socket=kagami-test
-XDG_RUNTIME_DIR="$runtime" weston --backend=headless --renderer=pixman --socket="$socket" \
+XDG_RUNTIME_DIR="$runtime" weston --backend=headless --renderer="${KAGAMI_WESTON_RENDERER:-pixman}" --socket="$socket" \
     --idle-time=0 --log="$runtime/weston.log" &
 weston_pid=$!
 

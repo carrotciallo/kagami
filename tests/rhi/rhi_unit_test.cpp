@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: Apache-2.0
+// GPU-free RHI tests: logical-queue mapping (Charter §7.2), the capability refusal report
+// (Charter §7.1) and the POD types shared with Vulkan. White-box: includes the Vulkan-free
+// engine/rhi/src/queue_selection.hpp.
+
+#include "queue_selection.hpp"
+
+#include <kagami/rhi/types.hpp>
+
+#include <doctest/doctest.h>
+
+#include <array>
+#include <cstddef>
+
+namespace rhi = kagami::rhi;
+using rhi::detail::QueueFamilyDesc;
+
+namespace {
+
+rhi::detail::QueueAssignment at(const rhi::detail::QueueMapping& mapping, rhi::QueueType queue) {
+    return mapping[static_cast<std::size_t>(queue)];
+}
+
+} // namespace
+
+TEST_CASE("RADV layout: async compute and transfer share the compute family") {
+    // Mesa RADV, no RADV_PERFTEST=transfer_queue: graphics+compute+transfer x1, compute+transfer
+    // x4.
+    const std::array families{
+        QueueFamilyDesc{.graphics = true,
+                        .compute = true,
+                        .transfer = true,
+                        .queueCount = 1,
+                        .timestampValidBits = 64},
+        QueueFamilyDesc{
+            .compute = true, .transfer = true, .queueCount = 4, .timestampValidBits = 64},
+    };
+    const auto mapping = rhi::detail::selectQueues(families);
+    REQUIRE(mapping.has_value());
+    CHECK(at(*mapping, rhi::QueueType::Graphics).family == 0);
+    CHECK(at(*mapping, rhi::QueueType::AsyncCompute).family == 1);
+    CHECK(at(*mapping, rhi::QueueType::AsyncCompute).index == 0);
+    CHECK(at(*mapping, rhi::QueueType::Transfer).family == 1);
+    CHECK(at(*mapping, rhi::QueueType::Transfer).index == 1);
+    CHECK(rhi::detail::queuesUsedInFamily(*mapping, 0) == 1);
+    CHECK(rhi::detail::queuesUsedInFamily(*mapping, 1) == 2);
+}
+
+TEST_CASE("Dedicated transfer-only family is preferred for transfer") {
+    const std::array families{
+        QueueFamilyDesc{.graphics = true, .compute = true, .transfer = true, .queueCount = 16},
+        QueueFamilyDesc{.transfer = true, .queueCount = 2},
+        QueueFamilyDesc{.compute = true, .transfer = true, .queueCount = 8},
+    };
+    const auto mapping = rhi::detail::selectQueues(families);
+    REQUIRE(mapping.has_value());
+    CHECK(at(*mapping, rhi::QueueType::Graphics).family == 0);
+    CHECK(at(*mapping, rhi::QueueType::AsyncCompute).family == 2);
+    CHECK(at(*mapping, rhi::QueueType::Transfer).family == 1);
+}
+
+TEST_CASE("Single family: logical queues take distinct indices while available") {
+    const std::array wide{
+        QueueFamilyDesc{.graphics = true, .compute = true, .transfer = true, .queueCount = 3}};
+    const auto spread = rhi::detail::selectQueues(wide);
+    REQUIRE(spread.has_value());
+    CHECK(at(*spread, rhi::QueueType::Graphics).index == 0);
+    CHECK(at(*spread, rhi::QueueType::AsyncCompute).index == 1);
+    CHECK(at(*spread, rhi::QueueType::Transfer).index == 2);
+
+    const std::array narrow{
+        QueueFamilyDesc{.graphics = true, .compute = true, .transfer = true, .queueCount = 1}};
+    const auto shared = rhi::detail::selectQueues(narrow);
+    REQUIRE(shared.has_value());
+    for (const auto& assignment : *shared) {
+        CHECK(assignment.family == 0);
+        CHECK(assignment.index == 0);
+    }
+    CHECK(rhi::detail::queuesUsedInFamily(*shared, 0) == 1);
+}
+
+TEST_CASE("No graphics+compute family is refused") {
+    const std::array families{
+        QueueFamilyDesc{.graphics = true, .queueCount = 1},
+        QueueFamilyDesc{.compute = true, .queueCount = 1},
+    };
+    const auto mapping = rhi::detail::selectQueues(families);
+    REQUIRE_FALSE(mapping.has_value());
+    CHECK((mapping.error().code == kagami::ErrorCode::Unsupported));
+}
+
+TEST_CASE("Refusal report lists every missing capability") {
+    const std::array checks{
+        rhi::detail::CapabilityCheck{"VK_KHR_ray_query", false},
+        rhi::detail::CapabilityCheck{"meshShader", true},
+        rhi::detail::CapabilityCheck{"timelineSemaphore", false},
+    };
+    CHECK(rhi::detail::describeMissing("Test GPU", checks) ==
+          "Test GPU: missing VK_KHR_ray_query, timelineSemaphore");
+    const std::array passing{rhi::detail::CapabilityCheck{"meshShader", true}};
+    CHECK(rhi::detail::describeMissing("Test GPU", passing).empty());
+}
+
+TEST_CASE("Acceleration-structure instances pack like VkAccelerationStructureInstanceKHR") {
+    const kagami::gpu::Float3x4 identity{{{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}}}};
+    const auto instance = rhi::makeInstance(identity, 0x1234'5678'9ABC'DEF0ULL, 0xABCDEFU, 0x0FU,
+                                            rhi::kInstanceForceOpaque);
+    CHECK(instance.customIndexAndMask == (0xABCDEFU | (0x0FU << 24U)));
+    CHECK(instance.sbtOffsetAndFlags == (rhi::kInstanceForceOpaque << 24U));
+    CHECK(instance.blasAddress == 0x1234'5678'9ABC'DEF0ULL);
+    CHECK(offsetof(rhi::AccelerationStructureInstance, customIndexAndMask) == 48);
+    CHECK(offsetof(rhi::AccelerationStructureInstance, blasAddress) == 56);
+}
+
+TEST_CASE("Bit-flag enums combine and test") {
+    constexpr auto kUsage = rhi::BufferUsage::Storage | rhi::BufferUsage::TransferDst;
+    static_assert(rhi::hasAny(kUsage, rhi::BufferUsage::Storage));
+    static_assert(!rhi::hasAny(kUsage, rhi::BufferUsage::Index));
+    CHECK(rhi::bytesPerTexel(rhi::Format::Rgba16Float) == 8);
+    CHECK(rhi::bytesPerTexel(rhi::Format::Rgb32Float) == 12);
+    CHECK(rhi::isDepthFormat(rhi::Format::D32Float));
+    CHECK(rhi::toString(rhi::QueueType::AsyncCompute) == "async_compute");
+}

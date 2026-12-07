@@ -1,0 +1,337 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+// The Vulkan 1.4 device (Charter §7). One Device owns the instance, the logical queues, the
+// global bindless set, memory, pipelines and swapchains.
+//
+// Threading: every Device and CommandList member function must be called from one thread (the
+// render thread). The only work done elsewhere is asynchronous pipeline creation, which runs on
+// the core job system passed in DeviceDesc.
+//
+// Frame model (Charter §6.1): beginFrame() blocks until the frame recorded kFramesInFlight
+// frames ago has finished on every queue, then recycles its command buffers, timestamp queries
+// and breadcrumbs and destroys resources retired since. Destroy calls never wait: they retire
+// the object once every queue has passed the work submitted before the call.
+
+#include <kagami/core/error.hpp>
+#include <kagami/platform/window.hpp>
+#include <kagami/rhi/types.hpp>
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace kagami {
+class JobSystem;
+} // namespace kagami
+
+namespace kagami::rhi {
+
+class Device;
+
+struct DeviceDesc {
+    std::string_view applicationName = "Kagami";
+    ValidationMode validation = ValidationMode::Off;
+    /// Enable surface/swapchain support. Headless devices need no window system at all.
+    bool presentation = false;
+    /// Runs asynchronous pipeline creation. Without it, async creation completes inline.
+    JobSystem* jobs = nullptr;
+    /// VkPipelineCache file: loaded at creation if present, written by savePipelineCache().
+    std::string_view pipelineCachePath;
+    std::array<std::uint64_t, kMemoryCategoryCount> memoryBudgets = kDefaultMemoryBudgets;
+};
+
+struct AdapterInfo {
+    std::string name;
+    std::uint32_t vendorId = 0;
+    std::uint32_t deviceId = 0;
+    std::uint32_t apiVersion = 0;
+    std::string driverInfo;
+};
+
+struct QueueInfo {
+    std::uint32_t family = 0;
+    std::uint32_t index = 0;
+    /// False when the family reports timestampValidBits == 0 (Charter §7.2).
+    bool timed = false;
+};
+
+/// Optional capabilities found on the selected device (Charter §1).
+struct OptionalFeatures {
+    bool memoryBudget = false;
+    bool deviceFault = false;
+    bool calibratedTimestamps = false;
+    bool bufferMarkers = false;
+    bool hdrMetadata = false;
+    bool swapchainColorspace = false;
+};
+
+struct MemoryCategoryStats {
+    std::uint64_t used = 0;
+    std::uint64_t budget = 0;
+};
+
+struct MemoryStats {
+    std::array<MemoryCategoryStats, kMemoryCategoryCount> categories{};
+    /// Driver-reported usage/budget of device-local heaps (VK_EXT_memory_budget when available,
+    /// otherwise heap sizes).
+    std::uint64_t deviceLocalUsage = 0;
+    std::uint64_t deviceLocalBudget = 0;
+};
+
+struct ValidationMessage {
+    bool error = false; ///< false: warning.
+    std::string messageId;
+    std::string text;
+};
+
+/// Breadcrumb state of one pass (Charter §7.6).
+struct PassBreadcrumb {
+    QueueType queue = QueueType::Graphics;
+    std::uint64_t frame = 0;
+    std::string name;
+};
+
+/// Written when the device is lost; also logged at Error level.
+struct DeviceLostReport {
+    /// True when the loss came from injectDeviceLost() rather than the driver.
+    bool injected = false;
+    /// Per queue that ran passes: the most recent pass whose end marker landed.
+    std::vector<PassBreadcrumb> lastCompleted;
+    /// Passes whose begin marker landed but whose end marker did not.
+    std::vector<PassBreadcrumb> inFlight;
+    /// VK_KHR/EXT_device_fault description and address records, when available.
+    bool faultInfoAvailable = false;
+    std::string faultDescription;
+    std::vector<std::string> faultDetails;
+
+    [[nodiscard]] std::string format() const;
+};
+
+/// Fault description used by injectDeviceLost() in place of driver fault info.
+struct InjectedFault {
+    std::string description;
+    std::vector<std::string> details;
+};
+
+struct SwapchainDesc {
+    platform::NativeWindowHandle window;
+    platform::Extent extent;
+    DisplayEncoding preferredEncoding = DisplayEncoding::Sdr;
+    bool vsync = true;
+    std::uint32_t minImageCount = 3;
+    std::string_view debugName;
+};
+
+struct SwapchainInfo {
+    /// Hdr10 falls back to Sdr when the surface lacks HDR10_ST2084 (Charter §11.3).
+    DisplayEncoding encoding = DisplayEncoding::Sdr;
+    Format format = Format::Undefined;
+    platform::Extent extent;
+    std::uint32_t imageCount = 0;
+    bool storageUsage = false; ///< Images also have a gStorageTextures slot.
+};
+
+struct AcquiredImage {
+    TextureHandle texture;
+    std::uint32_t imageIndex = 0;
+};
+
+namespace detail {
+struct CommandListState;
+} // namespace detail
+
+/// Records commands for one queue within the current frame. Obtained from
+/// Device::beginCommandList(); valid until it is submitted or the frame ends. Barriers follow
+/// Vulkan synchronization2 semantics and are, outside tests, emitted by the render graph only
+/// (Charter §8.1).
+class CommandList {
+public:
+    CommandList() = default;
+
+    [[nodiscard]] bool isValid() const noexcept { return state_ != nullptr; }
+    [[nodiscard]] QueueType queue() const noexcept;
+
+    void barrier(std::span<const GlobalBarrier> global, std::span<const BufferBarrier> buffers,
+                 std::span<const TextureBarrier> textures);
+
+    void copyBuffer(BufferHandle src, std::uint64_t srcOffset, BufferHandle dst,
+                    std::uint64_t dstOffset, std::uint64_t size);
+    /// Copies tightly packed texels into one mip level (layout TransferDst).
+    void copyBufferToTexture(BufferHandle src, std::uint64_t srcOffset, TextureHandle dst,
+                             std::uint32_t mip = 0);
+    /// Copies one mip level (layout TransferSrc) into tightly packed texels.
+    void copyTextureToBuffer(TextureHandle src, std::uint32_t mip, BufferHandle dst,
+                             std::uint64_t dstOffset);
+    void fillBuffer(BufferHandle buffer, std::uint64_t offset, std::uint64_t size,
+                    std::uint32_t value);
+
+    void beginRendering(const RenderingDesc& desc);
+    void endRendering();
+
+    /// Binds the pipeline and, on first use in this list, the global bindless set. A pipeline
+    /// that is not Ready yet is a programmer error: callers skip the pass instead (Charter §7.5).
+    void bindPipeline(PipelineHandle pipeline);
+    /// Writes up to gpu::kPushConstantSize bytes at offset 0, visible to every stage.
+    void pushConstants(std::span<const std::byte> data);
+    template <typename T>
+    void pushConstants(const T& value) {
+        static_assert(std::is_trivially_copyable_v<T>);
+        pushConstants(std::span<const std::byte>(std::as_bytes(std::span<const T, 1>(&value, 1))));
+    }
+
+    void dispatch(std::uint32_t x, std::uint32_t y, std::uint32_t z);
+    void drawMeshTasks(std::uint32_t x, std::uint32_t y, std::uint32_t z);
+
+    void buildBlas(AccelerationStructureHandle blas, std::span<const BlasTriangles> geometries,
+                   BuildMode mode, BufferHandle scratch, std::uint64_t scratchOffset);
+    void buildTlas(AccelerationStructureHandle tlas, BufferHandle instances,
+                   std::uint64_t instancesOffset, std::uint32_t instanceCount, BuildMode mode,
+                   BufferHandle scratch, std::uint64_t scratchOffset);
+
+    /// Brackets a pass with a debug label and GPU breadcrumbs. Passes do not nest and must not
+    /// span beginRendering()/endRendering().
+    void beginPass(std::string_view name);
+    void endPass();
+
+    /// Writes a timestamp once all prior work reached `stage`. Returns the query index within
+    /// this queue's frame, or nullopt if the queue is untimed or the frame's pool is full.
+    std::optional<std::uint32_t> writeTimestamp(PipelineStage stage);
+
+private:
+    friend class Device;
+    explicit CommandList(detail::CommandListState* state) noexcept : state_(state) {}
+    detail::CommandListState* state_ = nullptr;
+};
+
+struct SubmitDesc {
+    QueueType queue = QueueType::Graphics;
+    std::span<const CommandList> commandLists;
+    /// Timeline points (on any queue) this submission waits for before any of its work.
+    std::span<const SyncPoint> waits;
+    /// When valid, waits for the swapchain's acquired image and makes it presentable.
+    SwapchainHandle swapchain;
+};
+
+class Device {
+public:
+    /// Fails with Unsupported, listing every missing feature per adapter, when no adapter meets
+    /// the Charter §1 profile (Charter §7.1: refuse rather than degrade).
+    [[nodiscard]] static Result<std::unique_ptr<Device>> create(const DeviceDesc& desc);
+
+    ~Device();
+    Device(const Device&) = delete;
+    Device& operator=(const Device&) = delete;
+    Device(Device&&) = delete;
+    Device& operator=(Device&&) = delete;
+
+    [[nodiscard]] const AdapterInfo& adapter() const noexcept;
+    [[nodiscard]] const OptionalFeatures& optionalFeatures() const noexcept;
+    [[nodiscard]] QueueInfo queueInfo(QueueType queue) const noexcept;
+    /// Nanoseconds per timestamp tick.
+    [[nodiscard]] double timestampPeriod() const noexcept;
+    /// Raw ticks written by CommandList::writeTimestamp() during the frame most recently
+    /// recycled by beginFrame() (kFramesInFlight frames ago), indexed by query index. Pools are
+    /// reset on the host (Charter §7.2).
+    [[nodiscard]] std::span<const std::uint64_t> resolvedTimestamps(QueueType queue) const;
+
+    // --- Frames and submission ---
+
+    Result<void> beginFrame();
+    /// Index of the frame opened by the last beginFrame() (starts at 1).
+    [[nodiscard]] std::uint64_t frameIndex() const noexcept;
+    Result<CommandList> beginCommandList(QueueType queue);
+    Result<SyncPoint> submit(const SubmitDesc& desc);
+    /// Blocks until `point` completes or `timeoutNs` elapses (Timeout error).
+    Result<void> wait(SyncPoint point, std::uint64_t timeoutNs = ~std::uint64_t{0});
+    /// Drains every queue and retires everything pending. Not for use inside the frame loop.
+    Result<void> waitIdle();
+
+    // --- Resources ---
+
+    Result<BufferHandle> createBuffer(const BufferDesc& desc);
+    void destroyBuffer(BufferHandle handle);
+    [[nodiscard]] std::uint64_t bufferAddress(BufferHandle handle) const;
+    /// Mapped bytes of an Upload or Readback buffer; empty for Device buffers.
+    [[nodiscard]] std::span<std::byte> mappedBytes(BufferHandle handle) const;
+
+    Result<TextureHandle> createTexture(const TextureDesc& desc);
+    void destroyTexture(TextureHandle handle);
+    /// Bindless slots; 0 when the texture lacks Sampled / Storage usage.
+    [[nodiscard]] std::uint32_t sampledIndex(TextureHandle handle) const;
+    [[nodiscard]] std::uint32_t storageIndex(TextureHandle handle) const;
+
+    Result<SamplerHandle> createSampler(const SamplerDesc& desc);
+    void destroySampler(SamplerHandle handle);
+    [[nodiscard]] std::uint32_t samplerIndex(SamplerHandle handle) const;
+
+    [[nodiscard]] MemoryStats memoryStats() const;
+
+    // --- Pipelines ---
+
+    Result<PipelineHandle> createComputePipeline(const ComputePipelineDesc& desc);
+    Result<PipelineHandle> createMeshPipeline(const MeshPipelineDesc& desc);
+    /// Returns immediately; the pipeline is compiled on the job system (Charter §7.5). The
+    /// descriptor's spans are copied before returning.
+    Result<PipelineHandle> createComputePipelineAsync(const ComputePipelineDesc& desc);
+    Result<PipelineHandle> createMeshPipelineAsync(const MeshPipelineDesc& desc);
+    [[nodiscard]] PipelineStatus pipelineStatus(PipelineHandle handle) const;
+    /// Waits for a pending asynchronous build, then retires the pipeline.
+    void destroyPipeline(PipelineHandle handle);
+    Result<void> savePipelineCache();
+
+    // --- Acceleration structures ---
+
+    Result<AccelerationStructureHandle> createBlas(const BlasDesc& desc);
+    Result<AccelerationStructureHandle> createTlas(const TlasDesc& desc);
+    void destroyAccelerationStructure(AccelerationStructureHandle handle);
+    [[nodiscard]] AccelerationStructureSizes
+    accelerationStructureSizes(AccelerationStructureHandle handle) const;
+    [[nodiscard]] std::uint64_t
+    accelerationStructureAddress(AccelerationStructureHandle handle) const;
+    /// Slot in gAccelerationStructures.
+    [[nodiscard]] std::uint32_t
+    accelerationStructureIndex(AccelerationStructureHandle handle) const;
+
+    // --- Presentation ---
+
+    Result<SwapchainHandle> createSwapchain(const SwapchainDesc& desc);
+    void destroySwapchain(SwapchainHandle handle);
+    [[nodiscard]] SwapchainInfo swapchainInfo(SwapchainHandle handle) const;
+    /// Acquires the next image, recreating the swapchain first when `extent` changed or the
+    /// surface went out of date. Returns nullopt when nothing can be presented (zero extent);
+    /// the caller skips presentation for this frame.
+    Result<std::optional<AcquiredImage>> acquireNextImage(SwapchainHandle handle,
+                                                          platform::Extent extent);
+    /// Presents the acquired image on the graphics queue after the submission that named it.
+    Result<void> present(SwapchainHandle handle);
+    /// No-op returning Unsupported when VK_EXT_hdr_metadata is absent or the swapchain is Sdr.
+    Result<void> setHdrMetadata(SwapchainHandle handle, const HdrMetadata& metadata);
+
+    // --- Diagnostics ---
+
+    /// Validation-layer errors and warnings received so far (Info/Verbose are ignored).
+    [[nodiscard]] std::size_t validationMessageCount() const;
+    [[nodiscard]] std::vector<ValidationMessage> takeValidationMessages();
+
+    /// Non-null once the device is lost.
+    [[nodiscard]] const DeviceLostReport* deviceLostReport() const noexcept;
+    /// Fault injection for tests (AGENTS.md §4.3): marks the device lost as if the driver had
+    /// returned VK_ERROR_DEVICE_LOST, builds the report from the real breadcrumb buffer and
+    /// `fault`, and makes every later fallible call fail with DeviceLost.
+    void injectDeviceLost(const InjectedFault& fault);
+
+    struct Impl;
+
+private:
+    explicit Device(std::unique_ptr<Impl> impl) noexcept;
+    std::unique_ptr<Impl> impl_;
+};
+
+} // namespace kagami::rhi

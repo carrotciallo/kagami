@@ -94,6 +94,18 @@ public:
     }
 
     [[nodiscard]] bool contains(HandleType handle) const noexcept { return get(handle) != nullptr; }
+
+    /// Calls fn(handle, value) for every live value, in slot order. fn must not insert or
+    /// remove; collect handles first to remove while iterating.
+    template <typename Self, typename Fn>
+    void forEach(this Self& self, const Fn& fn) {
+        for (std::uint32_t i = 0; i < self.slots_.size(); ++i) {
+            auto& slot = self.slots_[i];
+            if (slot.value.has_value()) {
+                fn(HandleType::fromParts(i, slot.generation), *slot.value);
+            }
+        }
+    }
     [[nodiscard]] std::uint32_t size() const noexcept { return size_; }
     [[nodiscard]] std::uint32_t capacity() const noexcept {
         return static_cast<std::uint32_t>(slots_.size());
