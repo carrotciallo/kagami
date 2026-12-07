@@ -26,7 +26,7 @@ TEST_CASE("LinearArena honours alignment, capacity and rewind") {
     REQUIRE(byte != nullptr);
     auto* wide = arena.create<Wide>(Wide{42});
     REQUIRE(wide != nullptr);
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): verify pointer alignment
     CHECK(reinterpret_cast<std::uintptr_t>(wide) % alignof(Wide) == 0);
     CHECK(wide->value == 42);
     CHECK(arena.used() == 32 + sizeof(Wide));

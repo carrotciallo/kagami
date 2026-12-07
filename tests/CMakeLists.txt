@@ -196,7 +196,11 @@ set(_kagami_validation_log_pattern "vulkan validation: ")
 # without one unless KAGAMI_REQUIRE_GPU=1. Each runs once per validation pass (AGENTS.md §4.3).
 # Cross builds do not run them: Wine's Vulkan path is not a validation target.
 if(NOT CMAKE_CROSSCOMPILING)
-    add_executable(kagami_rhi_gpu_tests rhi/rhi_gpu_test.cpp)
+    add_executable(kagami_rhi_gpu_tests
+        rhi/rhi_gpu_main.cpp
+        rhi/rhi_rendering_gpu_test.cpp
+        rhi/rhi_execution_gpu_test.cpp
+        rhi/rhi_resources_gpu_test.cpp)
     target_link_libraries(kagami_rhi_gpu_tests PRIVATE kagami::render_graph doctest::doctest)
     target_compile_definitions(kagami_rhi_gpu_tests PRIVATE
         KAGAMI_RHI_SPIRV_DIR="${CMAKE_CURRENT_BINARY_DIR}/spirv")
@@ -215,7 +219,9 @@ if(NOT CMAKE_CROSSCOMPILING)
     # so transfer-queue ownership transfers cross a third family (other drivers ignore it).
     kagami_add_slang_spirv(kagami_render_graph_test_shaders SOURCES
         render_graph/shaders/busy_loop.slang)
-    add_executable(kagami_render_graph_gpu_tests render_graph/render_graph_gpu_test.cpp)
+    add_executable(kagami_render_graph_gpu_tests
+        render_graph/render_graph_gpu_sync_test.cpp
+        render_graph/render_graph_gpu_aliasing_test.cpp)
     target_link_libraries(kagami_render_graph_gpu_tests PRIVATE
         kagami::render_graph doctest::doctest)
     target_compile_definitions(kagami_render_graph_gpu_tests PRIVATE

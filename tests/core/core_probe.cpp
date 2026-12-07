@@ -78,7 +78,7 @@ int main(int argc, char** argv) {
     const std::span<char*> args(argv, static_cast<std::size_t>(argc));
     const std::string_view mode = args.size() > 1 ? std::string_view(args[1]) : "";
     if (mode == "determinism") {
-        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg)
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): fixed hex probe output format
         std::printf("digest=%016llx\n", static_cast<unsigned long long>(determinismDigest()));
         return 0;
     }
@@ -87,7 +87,7 @@ int main(int argc, char** argv) {
         KAGAMI_ASSERT(zero == 1, "probe-triggered assertion");
         return 0;
     }
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg,cert-err33-c)
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg,cert-err33-c): best-effort usage diagnostic
     std::fprintf(stderr, "usage: kagami_core_probe determinism|assert\n");
     return 2;
 }
