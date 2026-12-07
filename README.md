@@ -21,6 +21,7 @@ An experimental cross-platform 3D and HD-2D game engine written in **C++23** and
 | **3 — Render Graph** | Declarative multi-queue pass graph, automatic `synchronization2` barriers & queue-family transfers, transient aliasing, Tracy CPU/GPU zones | Done |
 | **4 — Prototype "Mirror-0"** | Mesh-shaded Visibility Buffer, inline `RayQuery` direct + 1-bounce diffuse GI, ACES 2.0 SDR/HDR10, minimal runtime & stdio MCP server | Next |
 | **5–10 — Runtime, Lighting, HD-2D, Audio** | Schema/ECS/cooker, deterministic Jolt/Box2D physics, Luau scripting, ReSTIR/denoising/upscaling, HD-2D & CJK text, Steam Audio | Planned |
+| **11 — Showcase Game** | Complete, genuinely fun game demonstrating all engine features, exportable as standalone Windows & Linux builds | Planned |
 
 **Hardware verification scope**: GPU suites pass with zero messages under both Khronos Synchronization Validation and GPU-Assisted Validation on an AMD RX 7900 XT (Linux, Mesa RADV 26.2, Vulkan 1.4). NVIDIA/Intel drivers, physical HDR10 presentation, and native Windows GPU runtime remain unverified until test hardware is available.
 

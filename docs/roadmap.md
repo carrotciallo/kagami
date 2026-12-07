@@ -7,7 +7,7 @@ This roadmap orders the work defined in [ARCHITECTURE_CHARTER.md](../ARCHITECTUR
 ## Planning Rules
 
 1. **Exit criteria are gates.** A phase is done only when every exit criterion is met and verified per AGENTS.md §4 (real exit codes, zero validation messages in both validation passes, sanitizers clean). Unverifiable items are listed as such, never assumed.
-2. **Automated gates only.** Every exit criterion is checked by a test or script with a pass/fail result. Visual inspection and profiler captures are supporting evidence, never the gate itself (the only exception is the physical HDR display check, which is recorded with a photo/measurement note).
+2. **Automated gates only.** Every exit criterion is checked by a test or script with a pass/fail result. Visual inspection and profiler captures are supporting evidence, never the gate itself (the only exceptions are the physical HDR display check, recorded with a photo/measurement note, and the Phase 11 human playtest gate).
 3. **One vertical path before breadth.** No subsystem is built ahead of the phase that consumes it (AGENTS.md §3.4, YAGNI).
 4. **Dependencies are approved per phase.** Each phase lists the third-party libraries it intends to introduce; each still requires explicit approval and license verification at integration time.
 5. **Shortcuts are tracked debt.** Any deviation from the Charter allowed inside a phase is listed with the phase that removes it.
@@ -32,10 +32,11 @@ This roadmap orders the work defined in [ARCHITECTURE_CHARTER.md](../ARCHITECTUR
 | 9a | Animation & GPU Skinning | Skinned motion vectors and BLAS refit without ghosting |
 | 9b | Audio & RT Acoustics | Real-time audio thread, Steam Audio, acoustic rays |
 | 10 | Vendor Adapters & Windows Parity | Optional FSR/DLSS/XeSS-SR, FG, low-latency; Windows runtime |
+| 11 | Showcase Game | End-to-end proof of all engine features in a genuinely fun, exportable Windows & Linux game |
 | T2 | Tier 2 GPU Simulation (optional) | AVBD / MLS-MPM, benchmark-gated |
 | R | Research Tracks (continuous) | Charter §23 items, never blocking |
 
-Phases 0–4 are sequential. 5a precedes 5b and 6. Later phases may overlap only where their inputs are complete.
+Phases 0–4 are sequential. 5a precedes 5b and 6. Later phases may overlap only where their inputs are complete; Phase 11 closes after all earlier numbered phases are complete.
 
 ---
 
@@ -272,6 +273,18 @@ Defined in [prototype.md](./prototype.md): a closed room rendered through the me
 - Frame generation: automated FLIP on UI regions shows no UI warping.
 
 **Dependencies to approve**: each vendor SDK separately, including redistribution terms.
+
+---
+
+## Phase 11 — Showcase Game
+
+**Goal**: Build a complete, playable game with Kagami Engine that demonstrates all delivered engine features, is genuinely fun to play, and exports as standalone finished builds runnable on both Windows and Linux. The specific game design is intentionally left open.
+
+**Exit criteria**
+- Exercises and demonstrates all delivered core engine features end to end.
+- Exports into standalone Windows and Linux release builds (containing only the release binary, cooked assets, and required runtime dependencies, runnable outside the source tree and dev toolchain) and runs end to end on both platforms.
+- Passes the engine's standard verification gates (zero-warning build, sanitizers, and zero messages in both Vulkan validation passes).
+- Confirmed genuinely fun and playable through human playtesting (manual review gate).
 
 ---
 
