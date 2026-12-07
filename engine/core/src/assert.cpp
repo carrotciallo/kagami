@@ -12,7 +12,7 @@ namespace detail {
 void assertFailed(const char* expression, const char* message,
                   std::source_location location) noexcept {
     // Printed directly rather than through the logger: the logger may be what failed.
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg,cert-err33-c)
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg,cert-err33-c): best-effort abort diagnostic
     std::fprintf(stderr, "KAGAMI_ASSERT failed: %s\n  message: %s\n  at %s:%u (%s)\n", expression,
                  message, location.file_name(), static_cast<unsigned>(location.line()),
                  location.function_name());

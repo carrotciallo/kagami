@@ -34,7 +34,7 @@ void writeLog(LogLevel level, std::string_view message) noexcept {
     const auto now = std::chrono::steady_clock::now().time_since_epoch();
     const auto millis = std::chrono::duration_cast<std::chrono::milliseconds>(now).count();
     const std::scoped_lock lock(gLogMutex);
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg,cert-err33-c)
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg,cert-err33-c): best-effort stderr log output
     std::fprintf(stderr, "[%lld.%03lld] %-5s %.*s\n", static_cast<long long>(millis / 1000),
                  static_cast<long long>(millis % 1000),
                  kLevelNames.at(static_cast<std::size_t>(level)), static_cast<int>(message.size()),

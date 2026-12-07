@@ -4,6 +4,7 @@
 
 #include <bit>
 #include <cstdint>
+#include <span>
 
 #ifdef __SANITIZE_ADDRESS__
 #define KAGAMI_ASAN 1
@@ -73,17 +74,17 @@ void* LinearArena::allocate(std::size_t size, std::size_t alignment) noexcept {
     if (aligned > capacity_ || size > capacity_ - aligned) {
         return nullptr;
     }
-    std::byte* result =
-        block_.get() + aligned; // NOLINT(cppcoreguidelines-pro-bounds-pointer-arithmetic)
-    unpoison(result, size);
+    const std::span<std::byte> slice = std::span(block_.get(), capacity_).subspan(aligned, size);
+    unpoison(slice.data(), slice.size());
     offset_ = aligned + size;
-    return result;
+    return slice.data();
 }
 
 void LinearArena::rewind(Marker marker) noexcept {
     KAGAMI_ASSERT(marker.offset <= offset_, "arena rewind marker is ahead of the current offset");
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-pointer-arithmetic)
-    poison(block_.get() + marker.offset, offset_ - marker.offset);
+    const std::span<std::byte> tail =
+        std::span(block_.get(), capacity_).subspan(marker.offset, offset_ - marker.offset);
+    poison(tail.data(), tail.size());
     offset_ = marker.offset;
 }
 
