@@ -76,10 +76,16 @@ std::vector<std::uint8_t> falseColor(std::span<const float> radiance, float ev10
     std::vector<std::uint8_t> out(pixels * 4);
     for (std::size_t i = 0; i < pixels; ++i) {
         const double relative = luminanceAt(radiance, i) * exposure;
-        const auto* const band = std::ranges::find_if(
-            kBands, [relative](const FalseColorBand& b) { return relative < b.upperRelative; });
-        const auto& rgb = band != kBands.end() ? band->color : kBands.back().color;
-        std::ranges::copy(rgb, out.begin() + static_cast<std::ptrdiff_t>(i * 4));
+        // The last band's bound is infinite, so a finite luminance always finds one; NaN falls
+        // through to the last (over-driven) band.
+        const FalseColorBand* band = &kBands.back();
+        for (const FalseColorBand& b : kBands) {
+            if (relative < b.upperRelative) {
+                band = &b;
+                break;
+            }
+        }
+        std::ranges::copy(band->color, out.begin() + static_cast<std::ptrdiff_t>(i * 4));
         out[(i * 4) + 3] = 255;
     }
     return out;
