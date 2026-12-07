@@ -146,6 +146,8 @@ Defined in [prototype.md](./prototype.md): a closed room rendered through the me
 
 **Exit**: all acceptance criteria in prototype.md, followed by a written go/no-go review (`docs/rfc/0001-mirror-0-review.md`) that confirms or amends the Charter and fixes the Phase 7b frame budget.
 
+**Outcome (2026-12-07)**: Mirror-0 implemented, externally audited (all 13 confirmed findings and 2 speculative items fixed), and verified across `dev` (41/41), `gcc-dev` (41/41), `asan` (40/40, zero leaks after fixing `FLIP::image` double-init), and `tsan` (40/40) with zero warnings and zero Vulkan validation messages (Sync + GPU-AV). A1–A8 and A11 pass automatically; A9 manual stdio session is recorded; A10 automated PQ decode passes while physical HDR10 display presentation remains unverified. Review recorded in [docs/rfc/0001-mirror-0-review.md](./rfc/0001-mirror-0-review.md); awaiting owner go/no-go decision (including the proposed Phase 7b frame budget).
+
 ---
 
 ## Phase 5a — Schema, ECS & Cooker

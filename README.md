@@ -7,7 +7,7 @@
 
 An experimental cross-platform 3D and HD-2D game engine written in **C++23** and **Slang**, architected from the ground up around hardware ray tracing as the sole lighting truth, end-to-end GPU-driven execution on **Vulkan 1.4**, native wide-gamut HDR, and an agent-native **MCP** control plane.
 
-> **Early Development**: Kagami is built incrementally against strict automated gates ([docs/roadmap.md](./docs/roadmap.md)). Subsystems up through the declarative multi-queue Render Graph (Phases 0–3) are implemented and tested; the first end-to-end rendering prototype (*Mirror-0*, Phase 4) is next.
+> **Early Development**: Kagami is built incrementally against strict automated gates ([docs/roadmap.md](./docs/roadmap.md)). Subsystems up through the declarative multi-queue Render Graph (Phases 0–3) are implemented and tested; the first end-to-end rendering prototype (*Mirror-0*, Phase 4) is implemented and awaiting its go/no-go review ([docs/rfc/0001-mirror-0-review.md](./docs/rfc/0001-mirror-0-review.md)).
 
 ---
 
@@ -19,7 +19,7 @@ An experimental cross-platform 3D and HD-2D game engine written in **C++23** and
 | **1 — Core & Platform** | Arenas, generational handles, work-stealing job system, deterministic math/color/PRNG/clock; Win32 & Wayland | Done |
 | **2 — RHI** | Narrow Vulkan 1.4 backend (`RayQuery`, mesh shaders, bindless/BDA, BLAS/TLAS, VMA budgets, 2 frames in flight, swapchain, fault breadcrumbs) | Done |
 | **3 — Render Graph** | Declarative multi-queue pass graph, automatic `synchronization2` barriers & queue-family transfers, transient aliasing, Tracy CPU/GPU zones | Done |
-| **4 — Prototype "Mirror-0"** | Mesh-shaded Visibility Buffer, inline `RayQuery` direct + 1-bounce diffuse GI, ACES 2.0 SDR/HDR10, minimal runtime & stdio MCP server | Next |
+| **4 — Prototype "Mirror-0"** | Mesh-shaded Visibility Buffer, inline `RayQuery` direct + 1-bounce diffuse GI, ACES 2.0 SDR/HDR10, minimal runtime & stdio MCP server | Implemented; go/no-go review pending |
 | **5–10b — Runtime, Lighting, HD-2D, Audio, Export** | Schema/ECS/cooker, deterministic Jolt/Box2D physics, Luau scripting, ReSTIR/denoising/TAAU/streaming, HD-2D & CJK text, Steam Audio, Windows parity & standalone export | Planned |
 | **11 — Showcase Game** | Complete, genuinely fun game demonstrating all mandatory engine features, exportable as standalone Windows & Linux builds | Planned |
 
@@ -43,11 +43,11 @@ An experimental cross-platform 3D and HD-2D game engine written in **C++23** and
 Dependencies flow strictly top-to-bottom. Same-layer edges are forbidden except `platform -> core` and `shader_lib -> core`.
 
 ```text
-L5  engine/agent_mcp      [planned]   MCP server, frame-boundary transactions, geometric perception
+L5  engine/agent_mcp      [prototype] MCP server, frame-boundary transactions, geometric perception
  ↓
-L4  engine/runtime        [planned]   Archetype ECS, deterministic simulation, Luau, asset streaming
+L4  engine/runtime        [prototype] Archetype ECS, deterministic simulation, Luau, asset streaming
  ↓
-L3  engine/renderer       [planned]   VisBuffer, RT lighting, denoise/upscale, ACES 2.0 HDR, HD-2D
+L3  engine/renderer       [prototype] VisBuffer, RT lighting, denoise/upscale, ACES 2.0 HDR, HD-2D
     engine/render_2d      [planned]   Quad batcher, bindless 2D atlases, MSDF text
  ↓
 L2  engine/render_graph   [done]      Multi-queue pass graph, barrier derivation, transient aliasing
@@ -74,7 +74,7 @@ L0  engine/core           [done]      Arenas, generational handles, job system, 
 | **Linux Packages** | `pkg-config`, `libwayland-dev`, `wayland-protocols`, `libxkbcommon-dev`, `libdecor-0-dev`, `weston` | `weston` is used for private headless Wayland tests |
 
 Pinned dependencies fetched automatically by CMake with SHA-256 verification (no manual `slangc` install needed):
-- **Slang** `v2026.22.1`, **Vulkan-Headers** & **volk** `vulkan-sdk-1.4.363.0`, **VMA** `v3.5.0`, **doctest** `v2.5.3`, and optional **Tracy** `v0.15.0` (`profile` preset).
+- **Slang** `v2026.22.1`, **Vulkan-Headers** & **volk** `vulkan-sdk-1.4.363.0`, **VMA** `v3.5.0`, **cgltf** `v1.15`, **meshoptimizer** `v1.3`, **stb** (pinned commit), **yyjson** `0.13.0`, **doctest** `v2.5.3` & **FLIP** (tests only), and optional **Tracy** `v0.15.0` (`profile` preset).
 
 ---
 
@@ -116,6 +116,12 @@ ctest --preset msvc-dev
   ```bash
   ctest --test-dir build/dev -L live --output-on-failure
   ```
+- **Mirror-0 viewer**: sample glTF models are fetched at configure time (SHA-256 pinned). Run the viewer in a window, offscreen, or as an MCP stdio server:
+  ```bash
+  build/dev/apps/kagami_mirror0                       # window (add --hdr for HDR10)
+  build/dev/apps/kagami_mirror0 --offscreen --mcp     # JSON-RPC MCP server on stdin/stdout
+  build/release/apps/kagami_mirror0 --perf --frames 400  # A4 timing and memory report at 1080p
+  ```
 - **Formatting**: CI enforces `clang-format` `23.1.4`:
   ```bash
   git ls-files '*.hpp' '*.cpp' '*.h' '*.c' | xargs clang-format --dry-run --Werror
@@ -127,8 +133,10 @@ ctest --preset msvc-dev
 
 ```text
 .
-├── engine/      # Implemented L0–L2 modules (core, platform, shader_lib, rhi, render_graph)
-├── tests/       # Unit, determinism, Slang ABI, layering, Wayland, and headless Vulkan validation suites
+├── engine/      # L0–L2 modules plus Mirror-0 prototypes of renderer, runtime and agent_mcp
+├── shaders/     # Slang pass and kernel modules
+├── apps/        # kagami_mirror0 viewer (window, offscreen, MCP stdio and perf modes)
+├── tests/       # Unit, determinism, Slang ABI, layering, Wayland, headless Vulkan validation suites; goldens in tests/data/
 ├── cmake/       # Compiler flags, pinned FetchContent deps, Slang rules, layering/SPDX checks
 ├── docs/        # Delivery roadmap, Mirror-0 prototype spec, and subsystem designs
 └── .github/     # Hosted CI workflows (Linux Clang/GCC + Windows MSVC + clang-format)
@@ -139,6 +147,7 @@ ctest --preset msvc-dev
 - [docs/roadmap.md](./docs/roadmap.md) — Phased delivery plan, exit criteria, and recorded outcomes
 - [docs/prototype.md](./docs/prototype.md) — Phase 4 *Mirror-0* vertical-slice architecture gate
 - [docs/render_graph.md](./docs/render_graph.md) — Declarative Render Graph design
+- [docs/rfc/0001-mirror-0-review.md](./docs/rfc/0001-mirror-0-review.md) — Mirror-0 go/no-go review with measured evidence
 
 ---
 
