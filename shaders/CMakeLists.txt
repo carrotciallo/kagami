@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# Renderer pass modules (Charter §7.5): compiled offline with the pinned Slang compiler into
+# ${CMAKE_CURRENT_BINARY_DIR}/spirv, which callers pass to kagami::renderer::RendererDesc.
+
+kagami_add_slang_spirv(kagami_shaders
+    SOURCES
+        visbuffer.slang
+        resolve.slang
+        direct.slang
+        indirect.slang
+        accumulate.slang
+        spatial.slang
+        output.slang
+        pick.slang
+    INCLUDE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}")
+
+set(KAGAMI_SHADER_DIR "${CMAKE_CURRENT_BINARY_DIR}/spirv" CACHE INTERNAL "Compiled renderer shaders")

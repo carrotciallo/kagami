@@ -30,6 +30,7 @@ kagami_add_module(NAME render_graph LAYER 2 DEPS core rhi)
 
 # Layer 3
 kagami_add_module(NAME renderer LAYER 3 DEPS core rhi render_graph shader_lib)
+target_link_libraries(kagami_renderer PRIVATE kagami_meshoptimizer)
 kagami_add_module(NAME render_2d LAYER 3 DEPS core rhi render_graph shader_lib)
 
 # Layer 4

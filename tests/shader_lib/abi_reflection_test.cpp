@@ -7,6 +7,10 @@
 
 #include "abi_probe.hpp"
 
+#include <kagami/shader_lib/aces.hpp>
+#include <kagami/shader_lib/passes.hpp>
+#include <kagami/shader_lib/scene.hpp>
+
 #include <doctest/doctest.h>
 #include <slang-com-ptr.h>
 #include <slang.h>
@@ -72,7 +76,9 @@ std::vector<std::string> buildFlagsWith(std::string_view from, std::string_view 
 // Owns a compile session and exposes the reflected layout of the probe module.
 class ProbeLayout {
 public:
-    explicit ProbeLayout(const std::vector<std::string>& flags) {
+    /// Loads the probe module, or `source` (named `name`) when given.
+    explicit ProbeLayout(const std::vector<std::string>& flags, const char* name = "abi_probe",
+                         const char* source = nullptr) {
         slang::IGlobalSession& global = globalSession();
         std::vector<const char*> argv;
         argv.reserve(flags.size());
@@ -84,14 +90,16 @@ public:
             static_cast<int>(argv.size()), argv.data(), &desc, auxAllocation_.writeRef())));
         REQUIRE(SLANG_SUCCEEDED(global.createSession(desc, session_.writeRef())));
 
-        const std::string source = readFile(KAGAMI_ABI_PROBE_SLANG_PATH);
+        const std::string text =
+            source != nullptr ? std::string(source) : readFile(KAGAMI_ABI_PROBE_SLANG_PATH);
         Slang::ComPtr<slang::IBlob> diagnostics;
         slang::IModule* module = session_->loadModuleFromSourceString(
-            "abi_probe", KAGAMI_ABI_PROBE_SLANG_PATH, source.c_str(), diagnostics.writeRef());
+            name, KAGAMI_ABI_PROBE_SLANG_PATH, text.c_str(), diagnostics.writeRef());
         if (diagnostics != nullptr && diagnostics->getBufferSize() > 0) {
-            const std::string_view text(static_cast<const char*>(diagnostics->getBufferPointer()),
-                                        diagnostics->getBufferSize());
-            FAIL_CHECK("Slang diagnostics: ", text);
+            const std::string_view message(
+                static_cast<const char*>(diagnostics->getBufferPointer()),
+                diagnostics->getBufferSize());
+            FAIL_CHECK("Slang diagnostics: ", message);
         }
         REQUIRE(module != nullptr);
         layout_ = module->getLayout(0);
@@ -236,6 +244,74 @@ TEST_CASE("Slang scalar layout matches the C++ shader_lib mirrors") {
             CHECK(layout->getColumnCount() == matrix.columns);
         }
     }
+}
+
+TEST_CASE("Slang scalar layout matches the renderer ABI (scene, ACES, pass parameters)") {
+    std::vector<std::string> flags = buildFlags();
+    flags.emplace_back("-I");
+    flags.emplace_back(KAGAMI_SHADER_LIB_INCLUDE_DIR);
+    const ProbeLayout probe(flags, "renderer_abi", R"(import "kagami/shader_lib/passes.slang";)");
+    namespace gpu = kagami::gpu;
+
+    checkStruct<gpu::MeshVertex>(probe, "MeshVertex");
+    checkStruct<gpu::Meshlet>(probe, "Meshlet");
+    checkStruct<gpu::MeshRecord>(probe, "MeshRecord");
+    checkStruct<gpu::InstanceRecord>(probe, "InstanceRecord");
+    checkStruct<gpu::MaterialRecord>(probe, "MaterialRecord");
+    checkStruct<gpu::LightRecord>(probe, "LightRecord");
+    checkStruct<gpu::TaskItem>(probe, "TaskItem");
+    checkStruct<gpu::FrameConstants>(probe, "FrameConstants");
+    checkStruct<gpu::PickResult>(probe, "PickResult");
+    checkStruct<gpu::AcesParams>(probe, "AcesParams");
+    checkStruct<gpu::GBufferSlots>(probe, "GBufferSlots");
+    checkStruct<gpu::VisBufferParams>(probe, "VisBufferParams");
+    checkStruct<gpu::ResolveParams>(probe, "ResolveParams");
+    checkStruct<gpu::DirectParams>(probe, "DirectParams");
+    checkStruct<gpu::IndirectParams>(probe, "IndirectParams");
+    checkStruct<gpu::AccumulateParams>(probe, "AccumulateParams");
+    checkStruct<gpu::SpatialParams>(probe, "SpatialParams");
+    checkStruct<gpu::DrtParams>(probe, "DrtParams");
+    checkStruct<gpu::EncodeParams>(probe, "EncodeParams");
+    checkStruct<gpu::PickParams>(probe, "PickParams");
+
+    using gpu::FrameConstants;
+    checkFields(
+        probe.type("FrameConstants"),
+        std::array{
+            expect<FrameConstants>("inverseViewProjection",
+                                   offsetof(FrameConstants, inverseViewProjection), 64),
+            expect<FrameConstants>("frustumPlanes", offsetof(FrameConstants, frustumPlanes), 80),
+            expect<FrameConstants>("instances", offsetof(FrameConstants, instances), 8),
+            expect<FrameConstants>("environment", offsetof(FrameConstants, environment), 12),
+            expect<FrameConstants>("extent", offsetof(FrameConstants, extent), 8),
+            expect<FrameConstants>("taskCount", offsetof(FrameConstants, taskCount), 4),
+        });
+    using gpu::InstanceRecord;
+    checkFields(
+        probe.type("InstanceRecord"),
+        std::array{
+            expect<InstanceRecord>("normalToWorld", offsetof(InstanceRecord, normalToWorld), 36),
+            expect<InstanceRecord>("mesh", offsetof(InstanceRecord, mesh), 4),
+            expect<InstanceRecord>("flags", offsetof(InstanceRecord, flags), 4),
+        });
+    using gpu::AcesParams;
+    checkFields(
+        probe.type("AcesParams"),
+        std::array{
+            expect<AcesParams>("limitCam16ToRgb", offsetof(AcesParams, limitCam16ToRgb), 36),
+            expect<AcesParams>("hueSearchLower", offsetof(AcesParams, hueSearchLower), 4),
+            expect<AcesParams>("reachM", offsetof(AcesParams, reachM), sizeof(AcesParams::reachM)),
+            expect<AcesParams>("cusps", offsetof(AcesParams, cusps), sizeof(AcesParams::cusps)),
+            expect<AcesParams>("upperHullGamma", offsetof(AcesParams, upperHullGamma),
+                               sizeof(AcesParams::upperHullGamma)),
+        });
+    using gpu::AccumulateParams;
+    checkFields(
+        probe.type("AccumulateParams"),
+        std::array{
+            expect<AccumulateParams>("gbuffer", offsetof(AccumulateParams, gbuffer), 16),
+            expect<AccumulateParams>("maxSamples", offsetof(AccumulateParams, maxSamples), 4),
+        });
 }
 
 TEST_CASE("Implicit tail padding is a real C++/Slang mismatch (rule in shader_lib/types.hpp)") {

@@ -23,6 +23,7 @@ include(KagamiSlang)
 include(KagamiModules)
 
 add_subdirectory(engine)
+add_subdirectory(shaders)
 kagami_write_module_map("${PROJECT_BINARY_DIR}/kagami_module_map.cmake")
 
 if(KAGAMI_BUILD_TESTS)

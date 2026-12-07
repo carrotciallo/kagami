@@ -1,0 +1,286 @@
+// SPDX-License-Identifier: Apache-2.0
+// Per-frame scene records: camera matrices, instance/mesh/material/light records, task items
+// and TLAS instances, written camera-relative (Charter §6.3) into the frame slot's buffer.
+
+#include "renderer_impl.hpp"
+
+#include <kagami/core/error.hpp>
+#include <kagami/core/math.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <span>
+
+namespace kagami::renderer {
+namespace {
+
+constexpr std::uint64_t kSectionAlignment = 64;
+constexpr std::uint32_t kMinTlasInstances = 64;
+/// Rec.2020 luminance weights (Y row of the RGB -> XYZ matrix).
+constexpr std::array kRec2020Luminance{0.2627002120F, 0.6779980715F, 0.0593017165F};
+
+[[nodiscard]] constexpr std::uint64_t alignUp(std::uint64_t value, std::uint64_t alignment) {
+    return (value + alignment - 1) / alignment * alignment;
+}
+
+[[nodiscard]] gpu::Float4x4 toGpu(const Mat4& m) {
+    gpu::Float4x4 r{};
+    for (std::size_t i = 0; i < 4; ++i) {
+        r.rows[i] = {m.rows[i].x, m.rows[i].y, m.rows[i].z, m.rows[i].w};
+    }
+    return r;
+}
+
+[[nodiscard]] gpu::Float3 toGpu(const Vec3& v) {
+    return {v.x, v.y, v.z};
+}
+
+[[nodiscard]] Mat4 viewProjection(const CameraDesc& camera, const Vec3d& origin, float aspect) {
+    const Mat4 view = makeViewMatrix(camera.rotation, toCameraRelative(camera.position, origin));
+    return makeInfiniteReverseZPerspective(camera.verticalFov, aspect, camera.nearPlane) * view;
+}
+
+/// Inverse of the camera-at-origin view-projection: inverse(view) * inverse(projection).
+[[nodiscard]] Mat4 inverseViewProjection(const CameraDesc& camera, float aspect) {
+    const float f = 1.0F / std::tan(camera.verticalFov * 0.5F);
+    const Mat4 inverseProjection{{{
+        {aspect / f, 0, 0, 0},
+        {0, -1.0F / f, 0, 0},
+        {0, 0, 0, -1},
+        {0, 0, 1.0F / camera.nearPlane, 0},
+    }}};
+    return makeRigidTransform(camera.rotation, {}) * inverseProjection;
+}
+
+/// Object -> camera-relative world, rotation * scale then translation.
+[[nodiscard]] gpu::Float3x4 objectToWorld(const Placement& p, const Vec3d& origin) {
+    const Vec3 t = toCameraRelative(p.position, origin);
+    const Vec3 x = rotate(p.rotation, {p.scale.x, 0, 0});
+    const Vec3 y = rotate(p.rotation, {0, p.scale.y, 0});
+    const Vec3 z = rotate(p.rotation, {0, 0, p.scale.z});
+    return {{{{x.x, y.x, z.x, t.x}, {x.y, y.y, z.y, t.y}, {x.z, y.z, z.z, t.z}}}};
+}
+
+/// Inverse transpose of rotation * scale: rotation * scale^-1.
+[[nodiscard]] gpu::Float3x3 normalToWorld(const Placement& p) {
+    const Vec3 x = rotate(p.rotation, {1.0F / p.scale.x, 0, 0});
+    const Vec3 y = rotate(p.rotation, {0, 1.0F / p.scale.y, 0});
+    const Vec3 z = rotate(p.rotation, {0, 0, 1.0F / p.scale.z});
+    return {{{{x.x, y.x, z.x}, {x.y, y.y, z.y}, {x.z, y.z, z.z}}}};
+}
+
+[[nodiscard]] gpu::LightRecord lightRecord(const LightDesc& light, const Vec3d& origin) {
+    const float luminance = (light.color[0] * kRec2020Luminance[0]) +
+                            (light.color[1] * kRec2020Luminance[1]) +
+                            (light.color[2] * kRec2020Luminance[2]);
+    const float norm = luminance > 0.0F ? 1.0F / luminance : 0.0F;
+    const Quat& q = light.placement.rotation;
+    gpu::LightRecord r{};
+    r.position = toGpu(toCameraRelative(light.placement.position, origin));
+    r.direction = toGpu(rotate(q, {0, 0, -1}));
+    r.intensity = light.intensity;
+    r.color = {light.color[0] * norm, light.color[1] * norm, light.color[2] * norm};
+    switch (light.type) {
+    case LightType::Directional:
+        r.type = static_cast<std::uint32_t>(gpu::LightType::Directional);
+        break;
+    case LightType::Spot:
+        r.type = static_cast<std::uint32_t>(gpu::LightType::Spot);
+        r.cosOuter = light.outerConeAngle >= kPi ? -1.0F : std::cos(light.outerConeAngle);
+        r.cosInner = light.outerConeAngle >= kPi ? -1.0F : std::cos(light.innerConeAngle);
+        break;
+    case LightType::Rect:
+        r.type = static_cast<std::uint32_t>(gpu::LightType::Rect);
+        r.tangent = toGpu(rotate(q, {light.size[0] * 0.5F, 0, 0}));
+        r.bitangent = toGpu(rotate(q, {0, light.size[1] * 0.5F, 0}));
+        break;
+    }
+    return r;
+}
+
+template <typename T>
+void writeSection(std::span<std::byte> bytes, std::uint64_t offset, std::span<const T> data) {
+    std::memcpy(bytes.subspan(offset).data(), data.data(), data.size_bytes());
+}
+
+} // namespace
+
+Result<void> Renderer::Impl::growTlas(FrameSlot& slot, std::uint32_t capacity) const {
+    device->destroyAccelerationStructure(slot.tlas);
+    device->destroyBuffer(slot.instanceStaging);
+    device->destroyBuffer(slot.instanceBuffer);
+    slot.tlasCapacity = 0;
+    const std::uint64_t bytes =
+        std::uint64_t{capacity} * sizeof(rhi::AccelerationStructureInstance);
+    auto staging = device->createBuffer(rhi::BufferDesc{.size = bytes,
+                                                        .usage = rhi::BufferUsage::TransferSrc,
+                                                        .location = rhi::MemoryLocation::Upload,
+                                                        .category = rhi::MemoryCategory::Staging,
+                                                        .debugName = "tlas_instances_staging"});
+    if (!staging) {
+        return std::unexpected(staging.error());
+    }
+    slot.instanceStaging = *staging;
+    auto buffer = device->createBuffer(rhi::BufferDesc{
+        .size = bytes,
+        .usage = rhi::BufferUsage::TransferDst | rhi::BufferUsage::AccelerationStructureInput,
+        .category = rhi::MemoryCategory::AccelerationStructures,
+        .debugName = "tlas_instances"});
+    if (!buffer) {
+        return std::unexpected(buffer.error());
+    }
+    slot.instanceBuffer = *buffer;
+    auto tlas = device->createTlas(rhi::TlasDesc{.maxInstances = capacity, .debugName = "tlas"});
+    if (!tlas) {
+        return std::unexpected(tlas.error());
+    }
+    slot.tlas = *tlas;
+    slot.tlasCapacity = capacity;
+    return {};
+}
+
+Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent extent,
+                                        std::uint32_t slotIndex) {
+    FrameSlot& slot = slots[slotIndex];
+    const Vec3d origin = frame.camera.position;
+
+    std::vector<gpu::InstanceRecord> instances;
+    std::vector<gpu::TaskItem> tasks;
+    std::vector<rhi::AccelerationStructureInstance> tlasInstances;
+    instances.reserve(frame.instances.size());
+    tlasInstances.reserve(frame.instances.size());
+    lastTriangles = 0;
+    for (const InstanceDesc& desc : frame.instances) {
+        const MeshResource* mesh = meshes.get(desc.mesh);
+        if (mesh == nullptr || !materials.contains(desc.material)) {
+            return makeError(ErrorCode::InvalidArgument,
+                             "instance names an unknown mesh or material");
+        }
+        const auto index = static_cast<std::uint32_t>(instances.size());
+        const gpu::Float3x4 transform = objectToWorld(desc.current, origin);
+        instances.push_back(
+            gpu::InstanceRecord{.objectToWorld = transform,
+                                .prevObjectToWorld = objectToWorld(desc.previous, origin),
+                                .normalToWorld = normalToWorld(desc.current),
+                                .mesh = desc.mesh.index(),
+                                .material = desc.material.index(),
+                                .entity = desc.entity,
+                                .flags = desc.lightProxy ? gpu::kInstanceLightProxy : 0U});
+        for (std::uint32_t base = 0; base < mesh->meshletCount; base += gpu::kTaskMeshlets) {
+            tasks.push_back(gpu::TaskItem{.instance = index, .meshletBase = base});
+        }
+        tlasInstances.push_back(rhi::makeInstance(transform,
+                                                  device->accelerationStructureAddress(mesh->blas),
+                                                  index, 0xFFU, rhi::kInstanceForceOpaque));
+        lastTriangles += mesh->triangleCount;
+    }
+    std::vector<gpu::MeshRecord> meshRecords;
+    meshRecords.reserve(meshOrder.size());
+    for (const MeshId id : meshOrder) {
+        meshRecords.push_back(meshes.get(id)->record);
+    }
+    std::vector<gpu::MaterialRecord> materialRecords(materialCount);
+    materials.forEach(
+        [&](MaterialId id, const gpu::MaterialRecord& m) { materialRecords[id.index()] = m; });
+    std::vector<gpu::LightRecord> lights;
+    lights.reserve(frame.lights.size());
+    for (const LightDesc& light : frame.lights) {
+        lights.push_back(lightRecord(light, origin));
+    }
+
+    // Layout: FrameConstants | instances | meshes | materials | lights | tasks | TLAS instances.
+    SceneLayout layout;
+    std::uint64_t offset = alignUp(sizeof(gpu::FrameConstants), kSectionAlignment);
+    const auto section = [&](std::uint64_t bytes) {
+        const std::uint64_t at = offset;
+        offset = alignUp(offset + std::max<std::uint64_t>(bytes, 1), kSectionAlignment);
+        return at;
+    };
+    layout.instances = section(instances.size() * sizeof(gpu::InstanceRecord));
+    layout.meshes = section(meshRecords.size() * sizeof(gpu::MeshRecord));
+    layout.materials = section(materialRecords.size() * sizeof(gpu::MaterialRecord));
+    layout.lights = section(lights.size() * sizeof(gpu::LightRecord));
+    layout.tasks = section(tasks.size() * sizeof(gpu::TaskItem));
+    layout.size = offset;
+
+    if (slot.sceneCapacity < layout.size) {
+        device->destroyBuffer(slot.scene);
+        const std::uint64_t capacity = std::max(layout.size, slot.sceneCapacity * 2);
+        auto buffer = device->createBuffer(rhi::BufferDesc{.size = capacity,
+                                                           .usage = rhi::BufferUsage::Storage,
+                                                           .location = rhi::MemoryLocation::Upload,
+                                                           .category = rhi::MemoryCategory::Staging,
+                                                           .debugName = "scene"});
+        if (!buffer) {
+            slot.sceneCapacity = 0;
+            return std::unexpected(buffer.error());
+        }
+        slot.scene = *buffer;
+        slot.sceneCapacity = capacity;
+    }
+    const auto instanceCount32 = static_cast<std::uint32_t>(instances.size());
+    if (slot.tlasCapacity < std::max(instanceCount32, 1U)) {
+        if (auto r = growTlas(
+                slot, std::max({instanceCount32, slot.tlasCapacity * 2, kMinTlasInstances}));
+            !r) {
+            return r;
+        }
+    }
+
+    const float aspect = static_cast<float>(extent.width) / static_cast<float>(extent.height);
+    const Mat4 vp = viewProjection(frame.camera, origin, aspect);
+    gpu::FrameConstants constants{};
+    constants.viewProjection = toGpu(vp);
+    constants.prevViewProjection = toGpu(viewProjection(frame.previousCamera, origin, aspect));
+    constants.inverseViewProjection = toGpu(inverseViewProjection(frame.camera, aspect));
+    // Gribb-Hartmann planes for Vulkan clip space: -w <= x, y <= w and z <= w (reverse-Z near).
+    const auto& m = vp.rows;
+    const std::array<Vec4, 5> planes{
+        Vec4{m[3].x + m[0].x, m[3].y + m[0].y, m[3].z + m[0].z, m[3].w + m[0].w},
+        Vec4{m[3].x - m[0].x, m[3].y - m[0].y, m[3].z - m[0].z, m[3].w - m[0].w},
+        Vec4{m[3].x + m[1].x, m[3].y + m[1].y, m[3].z + m[1].z, m[3].w + m[1].w},
+        Vec4{m[3].x - m[1].x, m[3].y - m[1].y, m[3].z - m[1].z, m[3].w - m[1].w},
+        Vec4{m[3].x - m[2].x, m[3].y - m[2].y, m[3].z - m[2].z, m[3].w - m[2].w},
+    };
+    for (std::size_t i = 0; i < planes.size(); ++i) {
+        const Vec4& p = planes[i];
+        const float inv = 1.0F / length(Vec3{p.x, p.y, p.z});
+        constants.frustumPlanes[i] = {p.x * inv, p.y * inv, p.z * inv, p.w * inv};
+    }
+    const std::uint64_t base = device->bufferAddress(slot.scene);
+    constants.instances = base + layout.instances;
+    constants.meshes = base + layout.meshes;
+    constants.materials = base + layout.materials;
+    constants.lights = base + layout.lights;
+    constants.tasks = base + layout.tasks;
+    constants.environment = {frame.environment[0], frame.environment[1], frame.environment[2]};
+    constants.exposure = 1.0F / (1.2F * std::exp2(frame.camera.ev100));
+    constants.extent = {extent.width, extent.height};
+    constants.lightCount = static_cast<std::uint32_t>(lights.size());
+    constants.tlas = device->accelerationStructureIndex(slot.tlas);
+    constants.frameIndex = frame.frameIndex;
+    constants.flags = (frame.directLighting ? gpu::kFrameDirectLighting : 0U) |
+                      (frame.indirectLighting ? gpu::kFrameIndirectLighting : 0U);
+    constants.linearSampler = device->samplerIndex(sampler);
+    constants.taskCount = static_cast<std::uint32_t>(tasks.size());
+
+    const std::span<std::byte> bytes = device->mappedBytes(slot.scene);
+    std::memcpy(bytes.data(), &constants, sizeof(constants));
+    writeSection(bytes, layout.instances, std::span<const gpu::InstanceRecord>(instances));
+    writeSection(bytes, layout.meshes, std::span<const gpu::MeshRecord>(meshRecords));
+    writeSection(bytes, layout.materials, std::span<const gpu::MaterialRecord>(materialRecords));
+    writeSection(bytes, layout.lights, std::span<const gpu::LightRecord>(lights));
+    writeSection(bytes, layout.tasks, std::span<const gpu::TaskItem>(tasks));
+    writeSection(device->mappedBytes(slot.instanceStaging), 0,
+                 std::span<const rhi::AccelerationStructureInstance>(tlasInstances));
+
+    scene = layout;
+    taskCount = constants.taskCount;
+    instanceCount = instanceCount32;
+    frameAddress = base;
+    return {};
+}
+
+} // namespace kagami::renderer

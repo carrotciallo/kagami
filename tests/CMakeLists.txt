@@ -64,6 +64,7 @@ if(NOT CMAKE_CROSSCOMPILING)
     list(JOIN KAGAMI_SLANG_FLAGS " " _kagami_slang_flags_string)
     target_compile_definitions(kagami_shader_lib_tests PRIVATE
         KAGAMI_ABI_PROBE_SLANG_PATH="${CMAKE_CURRENT_SOURCE_DIR}/shader_lib/abi_probe.slang"
+        KAGAMI_SHADER_LIB_INCLUDE_DIR="${PROJECT_SOURCE_DIR}/engine/shader_lib/include"
         KAGAMI_SLANG_FLAGS="${_kagami_slang_flags_string}")
     kagami_configure_target(kagami_shader_lib_tests)
     add_dependencies(kagami_shader_lib_tests kagami_test_shaders)
@@ -244,6 +245,25 @@ if(NOT CMAKE_CROSSCOMPILING)
                 FAIL_REGULAR_EXPRESSION "${_kagami_validation_log_pattern}"
                 ENVIRONMENT "${_env}")
         endforeach()
+    endforeach()
+
+    # Renderer suite: headless offscreen frames through the full Mirror-0 pass chain.
+    add_executable(kagami_renderer_gpu_tests
+        rhi/rhi_gpu_main.cpp
+        renderer/renderer_gpu_test.cpp)
+    target_link_libraries(kagami_renderer_gpu_tests PRIVATE kagami::renderer doctest::doctest)
+    target_compile_definitions(kagami_renderer_gpu_tests PRIVATE
+        KAGAMI_RHI_SPIRV_DIR="${CMAKE_CURRENT_BINARY_DIR}/spirv"
+        KAGAMI_SHADER_DIR="${KAGAMI_SHADER_DIR}")
+    kagami_configure_target(kagami_renderer_gpu_tests)
+    target_include_directories(kagami_renderer_gpu_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
+    add_dependencies(kagami_renderer_gpu_tests kagami_shaders)
+    foreach(_pass IN ITEMS sync gpuav)
+        add_test(NAME renderer.gpu.${_pass} COMMAND kagami_renderer_gpu_tests)
+        set_tests_properties(renderer.gpu.${_pass} PROPERTIES
+            SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu
+            FAIL_REGULAR_EXPRESSION "${_kagami_validation_log_pattern}"
+            ENVIRONMENT "KAGAMI_TEST_VALIDATION=${_pass};${_kagami_gpu_test_env}")
     endforeach()
 
     if(UNIX)

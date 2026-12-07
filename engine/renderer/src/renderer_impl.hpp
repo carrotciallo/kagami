@@ -1,0 +1,219 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+// Private state of kagami::renderer::Renderer, shared by its translation units.
+
+#include <kagami/core/handle.hpp>
+#include <kagami/render_graph/render_graph.hpp>
+#include <kagami/renderer/renderer.hpp>
+#include <kagami/rhi/device.hpp>
+#include <kagami/shader_lib/passes.hpp>
+#include <kagami/shader_lib/scene.hpp>
+
+#include <array>
+#include <cstdint>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace kagami::renderer {
+
+/// A mesh: one device buffer holding vertices, indices and meshlet data, plus its BLAS.
+struct MeshResource {
+    rhi::BufferHandle buffer;
+    rhi::AccelerationStructureHandle blas;
+    gpu::MeshRecord record{};
+    rhi::BlasTriangles triangles;
+    std::uint32_t meshletCount = 0;
+    std::uint32_t triangleCount = 0;
+    std::string name;
+};
+
+struct ImageResource {
+    rhi::TextureHandle texture;
+    std::uint32_t sampled = 0;
+};
+
+/// Host data waiting for the next frame's upload pass.
+struct PendingBuffer {
+    rhi::BufferHandle staging;
+    rhi::BufferHandle target;
+    std::uint64_t size = 0;
+};
+
+struct PendingImage {
+    rhi::BufferHandle staging;
+    rhi::TextureHandle target;
+    std::vector<std::uint64_t> mipOffsets;
+};
+
+/// Persistent texture with the graph state of its last use.
+struct HistoryTexture {
+    rhi::TextureHandle texture;
+    bool written = false;
+};
+
+/// Host-visible per-frame-slot buffers (Charter §6.1: one set per frame in flight).
+struct FrameSlot {
+    rhi::BufferHandle scene; ///< FrameConstants, records, task items, TLAS instances.
+    std::uint64_t sceneCapacity = 0;
+    rhi::AccelerationStructureHandle tlas;
+    rhi::BufferHandle instanceStaging; ///< Host-written TLAS instances.
+    rhi::BufferHandle instanceBuffer;  ///< Device copy built from (logical transfer queue).
+    std::uint32_t tlasCapacity = 0;
+    rhi::BufferHandle readback; ///< Radiance, display, motion, visibility, pick.
+    std::uint64_t readbackCapacity = 0;
+};
+
+/// Byte offsets inside FrameSlot::scene for the frame being declared.
+struct SceneLayout {
+    std::uint64_t instances = 0;
+    std::uint64_t meshes = 0;
+    std::uint64_t materials = 0;
+    std::uint64_t lights = 0;
+    std::uint64_t tasks = 0;
+    std::uint64_t size = 0;
+};
+
+/// Byte offsets inside FrameSlot::readback.
+struct ReadbackLayout {
+    std::uint64_t radiance = 0;
+    std::uint64_t display = 0;
+    std::uint64_t motion = 0;
+    std::uint64_t visibility = 0;
+    std::uint64_t pick = 0;
+    std::uint64_t size = 0;
+};
+
+struct Pipelines {
+    rhi::PipelineHandle visbuffer;
+    rhi::PipelineHandle resolve;
+    rhi::PipelineHandle direct;
+    rhi::PipelineHandle indirect;
+    rhi::PipelineHandle accumulate;
+    rhi::PipelineHandle spatial;
+    rhi::PipelineHandle drt;
+    rhi::PipelineHandle encode;
+    rhi::PipelineHandle pick;
+};
+
+/// Graph ids of the frame being declared; pass callbacks capture `Impl*` and read them here.
+struct FrameIds {
+    rg::BufferId scene;
+    rg::BufferId instances; ///< TLAS instances on the device.
+    rg::AccelerationStructureId tlas;
+    rg::TextureId visibility;
+    rg::TextureId motion;
+    std::array<rg::TextureId, 4> gbuffer; ///< position, normal, geometric, albedo
+    rg::TextureId direct;
+    rg::TextureId incident;
+    rg::TextureId historyIn;
+    rg::TextureId historyOut;
+    rg::TextureId distanceIn;
+    rg::TextureId distanceOut;
+    rg::TextureId radiance;
+    rg::TextureId hudless;
+    rg::TextureId target;
+    rg::BufferId readback;
+    rg::BufferId tlasScratch;
+    rg::BufferId blasScratch;
+};
+
+/// Readback request of the most recent frame that asked for one.
+struct ReadbackRequest {
+    bool valid = false;
+    std::uint32_t slot = 0;
+    platform::Extent extent;
+    rhi::DisplayEncoding encoding = rhi::DisplayEncoding::Sdr;
+    Readback flags = Readback::None;
+    ReadbackLayout layout;
+    Vec3d origin;
+    rhi::SyncPoint done;
+};
+
+struct Renderer::Impl {
+    explicit Impl(rhi::Device& d) : device(&d), graph(&d) {}
+
+    rhi::Device* device;
+    rg::RenderGraph graph;
+    Pipelines pipelines;
+    rhi::SamplerHandle sampler;
+    std::array<rhi::BufferHandle, 2> aces{}; ///< AcesParams for Sdr and Hdr10 (host-visible).
+
+    HandlePool<MeshResource, MeshTag> meshes{4096};
+    HandlePool<ImageResource, ImageTag> images{4096};
+    HandlePool<gpu::MaterialRecord, MaterialTag> materials{4096};
+    /// Insertion order; handles are never freed, so MeshRecord/MaterialRecord arrays are
+    /// indexed by Handle::index().
+    std::vector<MeshId> meshOrder;
+    std::uint32_t materialCount = 0;
+
+    std::vector<PendingBuffer> pendingBuffers;
+    std::vector<PendingImage> pendingImages;
+    std::vector<MeshId> pendingBlas;
+
+    std::array<FrameSlot, rhi::kFramesInFlight> slots{};
+    platform::Extent historyExtent;
+    std::array<HistoryTexture, 2> history{};  ///< Rgba32Float ping-pong.
+    std::array<HistoryTexture, 2> distance{}; ///< R32Float ping-pong.
+    std::uint32_t historyParity = 0;
+
+    FrameIds ids;
+    SceneLayout scene;
+    std::uint32_t taskCount = 0;
+    std::uint32_t instanceCount = 0;
+    std::uint32_t lastTriangles = 0;
+    std::uint64_t frameAddress = 0;
+    platform::Extent frameExtent;
+    std::array<std::uint32_t, 2> groups{}; ///< 8x8 compute workgroups covering frameExtent.
+    ReadbackRequest readback;
+
+    // Per-frame push constants, written while declaring and read by pass callbacks.
+    gpu::AccumulateParams accumulateMode{};
+    std::uint32_t spatialEnabled = 0;
+    std::uint32_t view = gpu::kViewLit;
+    gpu::EncodeParams encode{};
+    std::array<std::uint32_t, 2> pickPixel{};
+
+    ~Impl();
+    Impl(const Impl&) = delete;
+    Impl& operator=(const Impl&) = delete;
+    Impl(Impl&&) = delete;
+    Impl& operator=(Impl&&) = delete;
+
+    [[nodiscard]] Result<void> createPipelines(std::string_view shaderDirectory);
+    [[nodiscard]] Result<MeshId> addMesh(const MeshData& data);
+    [[nodiscard]] Result<ImageId> addImage(const ImageData& image);
+
+    /// Writes the slot's scene buffer (growing it) and fills `scene`, taskCount, frameAddress.
+    [[nodiscard]] Result<void> growTlas(FrameSlot& slot, std::uint32_t capacity) const;
+    [[nodiscard]] Result<void> writeScene(const FrameDesc& frame, platform::Extent extent,
+                                          std::uint32_t slot);
+    /// Declares the upload and BLAS passes for pending resources and imports every BLAS.
+    /// Returns the BLAS versions the TLAS build reads.
+    [[nodiscard]] std::vector<rg::AccelerationStructureId> declareUploads();
+    [[nodiscard]] Result<void> ensureHistory(platform::Extent extent);
+    [[nodiscard]] Result<void> renderFrame(const FrameDesc& frame, const FrameTarget& target);
+    [[nodiscard]] Result<FrameReadback> takeReadback();
+
+    [[nodiscard]] gpu::GBufferSlots gbufferSlots(const rg::PassContext& context) const;
+
+private:
+    // Frame declaration steps (frame.cpp), in pass order.
+    [[nodiscard]] rg::TextureId createTarget(rhi::Format format, rhi::TextureUsage usage,
+                                             std::string_view name);
+    void declareTlas(std::span<const rg::AccelerationStructureId> blas, const FrameSlot& slot);
+    void declareGeometry(std::uint32_t historyIn);
+    void declareLighting();
+    void declareAccumulation(const FrameDesc& frame);
+    void declareOutput(const FrameDesc& frame, const FrameTarget& target);
+    [[nodiscard]] Result<void> declareReadbacks(const FrameTarget& target, FrameSlot& slot);
+};
+
+/// Bindless storage slot of a graph texture.
+[[nodiscard]] inline std::uint32_t storageSlot(const rg::PassContext& context, rg::TextureId id) {
+    return context.device().storageIndex(context.texture(id));
+}
+
+} // namespace kagami::renderer

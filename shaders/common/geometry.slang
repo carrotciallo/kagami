@@ -1,0 +1,148 @@
+// SPDX-License-Identifier: Apache-2.0
+// Surface reconstruction shared by the VisBuffer resolve, the pick pass and indirect-ray hits.
+// All positions are camera-relative world space (Charter §6.3): the camera sits at the origin.
+
+import "kagami/shader_lib/scene.slang";
+
+float3 transformPoint(float3x4 m, float3 p)
+{
+    return mul(m, float4(p, 1.0));
+}
+
+float3 transformDirection(float3x4 m, float3 v)
+{
+    return mul(m, float4(v, 0.0));
+}
+
+// Mesh vertex indices of triangle `triangle` of meshlet `meshlet` (VisBuffer payload).
+uint3 meshletTriangleIndices(MeshRecord mesh, uint meshlet, uint triangle)
+{
+    Meshlet m = mesh.meshlets[meshlet];
+    uint packed = mesh.meshletTriangles[m.triangleOffset + triangle];
+    uint3 local = uint3(packed & 0xFFu, (packed >> 8) & 0xFFu, (packed >> 16) & 0xFFu);
+    return uint3(mesh.meshletVertices[m.vertexOffset + local.x],
+                 mesh.meshletVertices[m.vertexOffset + local.y],
+                 mesh.meshletVertices[m.vertexOffset + local.z]);
+}
+
+// Mesh vertex indices of BLAS primitive `primitive` (ray-query hits).
+uint3 primitiveIndices(MeshRecord mesh, uint primitive)
+{
+    return uint3(mesh.indices[3 * primitive], mesh.indices[3 * primitive + 1],
+                 mesh.indices[3 * primitive + 2]);
+}
+
+// Barycentrics (w0, w1, w2) where the line origin + t * direction meets the triangle's plane.
+float3 rayBarycentrics(float3 origin, float3 direction, float3 p0, float3 p1, float3 p2)
+{
+    float3 e1 = p1 - p0;
+    float3 e2 = p2 - p0;
+    float3 pv = cross(direction, e2);
+    float inverseDet = 1.0 / dot(e1, pv);
+    float3 tv = origin - p0;
+    float u = dot(tv, pv) * inverseDet;
+    float v = dot(direction, cross(tv, e1)) * inverseDet;
+    return float3(1.0 - u - v, u, v);
+}
+
+struct Surface
+{
+    float3 position;        // Camera-relative world space.
+    float3 geometricNormal; // Unit, facing the incoming ray.
+    float3 normal;          // Interpolated vertex normal, unit, same hemisphere as geometricNormal.
+    float4 tangent;         // xyz world tangent, w bitangent sign.
+    float2 uv;
+    float2 uvDdx;           // Texture-coordinate derivatives per pixel (zero for ray hits).
+    float2 uvDdy;
+    uint material;
+    uint entity;
+    uint flags;
+};
+
+// Interpolates triangle `indices` of `instance` at barycentrics `w`. `incoming` is the direction
+// of the ray that found the surface (normals are flipped to face it).
+Surface interpolateSurface(FrameConstants* frame, uint instanceIndex, uint3 indices, float3 w,
+                           float3 incoming)
+{
+    InstanceRecord instance = frame.instances[instanceIndex];
+    MeshRecord mesh = frame.meshes[instance.mesh];
+    MeshVertex v0 = mesh.vertices[indices.x];
+    MeshVertex v1 = mesh.vertices[indices.y];
+    MeshVertex v2 = mesh.vertices[indices.z];
+    float3 p0 = transformPoint(instance.objectToWorld, v0.position);
+    float3 p1 = transformPoint(instance.objectToWorld, v1.position);
+    float3 p2 = transformPoint(instance.objectToWorld, v2.position);
+
+    Surface s;
+    s.position = p0 * w.x + p1 * w.y + p2 * w.z;
+    float3 geometric = normalize(cross(p1 - p0, p2 - p0));
+    float3 normal = v0.normal * w.x + v1.normal * w.y + v2.normal * w.z;
+    normal = normalize(mul(instance.normalToWorld, normal));
+    if (dot(geometric, incoming) > 0.0)
+    {
+        geometric = -geometric;
+    }
+    if (dot(normal, geometric) < 0.0)
+    {
+        normal = -normal;
+    }
+    s.geometricNormal = geometric;
+    s.normal = normal;
+    float4 tangent = v0.tangent * w.x + v1.tangent * w.y + v2.tangent * w.z;
+    s.tangent = float4(transformDirection(instance.objectToWorld, tangent.xyz), tangent.w >= 0.0 ? 1.0 : -1.0);
+    s.uv = v0.uv * w.x + v1.uv * w.y + v2.uv * w.z;
+    s.uvDdx = float2(0.0);
+    s.uvDdy = float2(0.0);
+    s.material = instance.material;
+    s.entity = instance.entity;
+    s.flags = instance.flags;
+    return s;
+}
+
+// Camera ray through pixel coordinate `pixel` (in pixels, +0.5 for centers): direction from the
+// camera-relative origin (the camera itself) through the near plane.
+float3 cameraRay(FrameConstants* frame, float2 pixel)
+{
+    float2 ndc = pixel / float2(frame.extent) * 2.0 - 1.0;
+    float4 target = mul(frame.inverseViewProjection, float4(ndc, 1.0, 1.0));
+    return normalize(target.xyz / target.w);
+}
+
+// VisBuffer surface at pixel `pixel` with texture-coordinate derivatives from ray differentials.
+Surface visBufferSurface(FrameConstants* frame, uint2 vis, uint2 pixel)
+{
+    InstanceRecord instance = frame.instances[vis.x];
+    MeshRecord mesh = frame.meshes[instance.mesh];
+    uint3 indices = meshletTriangleIndices(mesh, vis.y >> kTriangleBits, vis.y & ((1u << kTriangleBits) - 1u));
+    float3 p0 = transformPoint(instance.objectToWorld, mesh.vertices[indices.x].position);
+    float3 p1 = transformPoint(instance.objectToWorld, mesh.vertices[indices.y].position);
+    float3 p2 = transformPoint(instance.objectToWorld, mesh.vertices[indices.z].position);
+    float2 center = float2(pixel) + 0.5;
+    float3 direction = cameraRay(frame, center);
+    float3 w = rayBarycentrics(float3(0.0), direction, p0, p1, p2);
+    float3 wx = rayBarycentrics(float3(0.0), cameraRay(frame, center + float2(1.0, 0.0)), p0, p1, p2);
+    float3 wy = rayBarycentrics(float3(0.0), cameraRay(frame, center + float2(0.0, 1.0)), p0, p1, p2);
+    Surface s = interpolateSurface(frame, vis.x, indices, w, direction);
+    float2 uv0 = mesh.vertices[indices.x].uv;
+    float2 uv1 = mesh.vertices[indices.y].uv;
+    float2 uv2 = mesh.vertices[indices.z].uv;
+    s.uvDdx = (uv0 * wx.x + uv1 * wx.y + uv2 * wx.z) - s.uv;
+    s.uvDdy = (uv0 * wy.x + uv1 * wy.y + uv2 * wy.z) - s.uv;
+    return s;
+}
+
+// Ray origin pushed off a surface along its geometric normal (Wächter & Binder, Ray Tracing
+// Gems ch. 6), robust in float32 at any camera-relative distance.
+float3 offsetRayOrigin(float3 p, float3 n)
+{
+    const float origin = 1.0 / 32.0;
+    const float floatScale = 1.0 / 65536.0;
+    const float intScale = 256.0;
+    int3 offset = int3(intScale * n);
+    float3 pi = float3(asfloat(asint(p.x) + (p.x < 0.0 ? -offset.x : offset.x)),
+                       asfloat(asint(p.y) + (p.y < 0.0 ? -offset.y : offset.y)),
+                       asfloat(asint(p.z) + (p.z < 0.0 ? -offset.z : offset.z)));
+    return float3(abs(p.x) < origin ? p.x + floatScale * n.x : pi.x,
+                  abs(p.y) < origin ? p.y + floatScale * n.y : pi.y,
+                  abs(p.z) < origin ? p.z + floatScale * n.z : pi.z);
+}

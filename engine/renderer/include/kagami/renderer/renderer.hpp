@@ -1,0 +1,221 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+// Mirror-0 renderer (docs/prototype.md §3.2, Charter §9–§13): mesh-shaded Visibility Buffer,
+// compute material resolve, inline-RayQuery direct lighting and one-bounce diffuse GI, temporal
+// accumulation, ACES 2.0 output in SDR or HDR10. Every pass is recorded through the render graph.
+//
+// Frame protocol (render thread): rhi::Device::beginFrame(), optionally acquire a swapchain
+// image, renderFrame(), then rhi::Device::present() when presenting. Resources added with
+// addMesh()/addTexture() are uploaded by the next renderFrame().
+
+#include <kagami/core/error.hpp>
+#include <kagami/core/handle.hpp>
+#include <kagami/core/math.hpp>
+#include <kagami/render_graph/render_graph.hpp>
+#include <kagami/rhi/device.hpp>
+#include <kagami/rhi/types.hpp>
+#include <kagami/shader_lib/scene.hpp>
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string_view>
+#include <vector>
+
+namespace kagami::renderer {
+
+struct MeshTag;
+struct ImageTag;
+struct MaterialTag;
+using MeshId = Handle<MeshTag>;
+using ImageId = Handle<ImageTag>;
+using MaterialId = Handle<MaterialTag>;
+
+struct RendererDesc {
+    /// Directory holding the compiled shaders/ modules (<name>.spv).
+    std::string_view shaderDirectory;
+};
+
+/// Triangle list in object space (glTF conventions: counter-clockwise front faces).
+struct MeshData {
+    std::span<const gpu::MeshVertex> vertices;
+    std::span<const std::uint32_t> indices;
+    std::string_view name;
+};
+
+enum class ImageEncoding : std::uint8_t {
+    Srgb,   ///< Color: sRGB transfer, Rec.709 primaries (Charter §11.1).
+    Linear, ///< Data: normals, roughness/metalness.
+};
+
+/// RGBA8 texels of the top mip; the renderer builds the mip chain.
+struct ImageData {
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    std::span<const std::byte> rgba8;
+    ImageEncoding encoding = ImageEncoding::Srgb;
+    std::string_view name;
+};
+
+/// glTF metallic-roughness. Colors are linear Rec.709 like glTF; emissive is in nits per unit
+/// texel (emissiveFactor * emissiveStrength, Charter §4).
+struct MaterialDesc {
+    std::array<float, 4> baseColorFactor{1.0F, 1.0F, 1.0F, 1.0F};
+    std::array<float, 3> emissive{0.0F, 0.0F, 0.0F};
+    float metallic = 1.0F;
+    float roughness = 1.0F;
+    float normalScale = 1.0F;
+    float specular = 1.0F; ///< KHR_materials_specular specularFactor (0: Lambertian only).
+    ImageId baseColor;
+    ImageId normal;
+    ImageId metalRough;
+    ImageId emissiveImage;
+};
+
+/// Absolute placement (Charter §4, §6.3): double position, unit quaternion, scale.
+struct Placement {
+    Vec3d position;
+    Quat rotation;
+    Vec3 scale{1.0F, 1.0F, 1.0F};
+};
+
+struct InstanceDesc {
+    MeshId mesh;
+    MaterialId material;
+    std::uint32_t entity = 0;
+    Placement current;
+    Placement previous;      ///< Last frame's placement, for motion vectors.
+    bool lightProxy = false; ///< Visible surface of a rect light (see gpu::kInstanceLightProxy).
+};
+
+enum class LightType : std::uint8_t { Directional, Spot, Rect };
+
+/// Lights point along their local -Z (Charter §4 forward). Rect lights span local X/Y.
+struct LightDesc {
+    LightType type = LightType::Directional;
+    Placement placement;                          ///< Scale is ignored.
+    float intensity = 0.0F;                       ///< lx (directional), cd (spot), nits (rect).
+    std::array<float, 3> color{1.0F, 1.0F, 1.0F}; ///< Linear Rec.2020; normalized to luminance 1.
+    float innerConeAngle = 0.0F;                  ///< Spot, radians.
+    float outerConeAngle = kPi;                   ///< Spot, radians; >= pi makes a point light.
+    std::array<float, 2> size{1.0F, 1.0F};        ///< Rect width (X) and height (Y), meters.
+};
+
+struct CameraDesc {
+    Vec3d position;
+    Quat rotation;
+    float verticalFov = 1.0F; ///< Radians.
+    float nearPlane = 0.05F;  ///< Meters (infinite reverse-Z, Charter §4).
+    float ev100 = 0.0F;
+};
+
+enum class Accumulation : std::uint8_t {
+    Temporal, ///< Reprojected exponential history plus the spatial filter.
+    Converge, ///< Unbiased 1/N mean of a static view; no filter.
+};
+
+enum class DebugView : std::uint8_t { Lit, InstanceIds };
+
+struct FrameDesc {
+    CameraDesc camera;
+    CameraDesc previousCamera;
+    std::span<const InstanceDesc> instances;
+    std::span<const LightDesc> lights;
+    std::array<float, 3> environment{0.0F, 0.0F, 0.0F}; ///< Uniform sky, Rec.2020 nits.
+    bool directLighting = true;
+    bool indirectLighting = true;
+    Accumulation accumulation = Accumulation::Temporal;
+    bool resetHistory = false; ///< Scene, camera or light commit (Charter §21.2).
+    DebugView view = DebugView::Lit;
+    std::uint32_t frameIndex = 0; ///< Seeds per-pixel sampling.
+};
+
+/// Readbacks a frame may request (bit flags).
+enum class Readback : std::uint8_t {
+    None = 0,
+    Radiance = 1U << 0U,   ///< Pre-DRT scene radiance, linear Rec.2020 nits, RGBA float.
+    Display = 1U << 1U,    ///< Encoded output: RGBA8 (SDR) or A2B10G10R10 words (HDR10).
+    Motion = 1U << 2U,     ///< Motion vectors, pixels, RG float.
+    Visibility = 1U << 3U, ///< VisBuffer (instance, meshlet << 7 | triangle), RG uint.
+    Pick = 1U << 4U,
+};
+
+[[nodiscard]] constexpr Readback operator|(Readback a, Readback b) noexcept {
+    // NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange): flag combinations.
+    return static_cast<Readback>(static_cast<std::uint8_t>(a) | static_cast<std::uint8_t>(b));
+}
+[[nodiscard]] constexpr bool has(Readback set, Readback bit) noexcept {
+    return (static_cast<std::uint8_t>(set) & static_cast<std::uint8_t>(bit)) != 0;
+}
+
+/// Where a frame goes. Without a swapchain, an offscreen target of `extent` is used.
+struct FrameTarget {
+    rhi::SwapchainHandle swapchain;
+    rhi::TextureHandle swapchainImage; ///< From acquireNextImage().
+    platform::Extent extent;
+    rhi::DisplayEncoding encoding = rhi::DisplayEncoding::Sdr;
+    Readback readbacks = Readback::None;
+    std::array<std::uint32_t, 2> pickPixel{0, 0};
+    bool testPattern = false; ///< Encode gray bands of 100/203/400/1000 nits instead (A10).
+};
+
+struct PickHit {
+    bool hit = false;
+    std::uint32_t entity = 0;
+    std::uint32_t material = 0;
+    Vec3d position; ///< Absolute world position (camera origin added in double).
+};
+
+struct FrameReadback {
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    rhi::DisplayEncoding encoding = rhi::DisplayEncoding::Sdr;
+    std::vector<float> radiance;           ///< RGBA per pixel.
+    std::vector<std::uint32_t> display;    ///< One packed word per pixel.
+    std::vector<float> motion;             ///< RG per pixel.
+    std::vector<std::uint32_t> visibility; ///< RG per pixel.
+    std::optional<PickHit> pick;
+};
+
+struct GpuStats {
+    std::vector<rg::PassTiming> passes; ///< Device ticks; see rhi::Device::timestampPeriod().
+    rhi::MemoryStats memory;
+    std::uint32_t triangles = 0; ///< Triangles of all submitted instances.
+};
+
+class Renderer {
+public:
+    [[nodiscard]] static Result<std::unique_ptr<Renderer>> create(rhi::Device& device,
+                                                                  const RendererDesc& desc);
+    ~Renderer();
+    Renderer(const Renderer&) = delete;
+    Renderer& operator=(const Renderer&) = delete;
+    Renderer(Renderer&&) = delete;
+    Renderer& operator=(Renderer&&) = delete;
+
+    /// Builds meshlets and GPU buffers; the BLAS is built on the next frame.
+    [[nodiscard]] Result<MeshId> addMesh(const MeshData& mesh);
+    [[nodiscard]] Result<ImageId> addImage(const ImageData& image);
+    [[nodiscard]] Result<MaterialId> addMaterial(const MaterialDesc& material);
+    /// Triangle count of a mesh (0 for unknown ids).
+    [[nodiscard]] std::uint32_t triangleCount(MeshId mesh) const;
+
+    /// Declares and executes one frame. Requires a frame opened by rhi::Device::beginFrame().
+    [[nodiscard]] Result<void> renderFrame(const FrameDesc& frame, const FrameTarget& target);
+    /// Waits for the most recent frame that requested readbacks and returns them.
+    [[nodiscard]] Result<FrameReadback> readback();
+    /// Pass timings (published kFramesInFlight frames late) and memory of the last frame.
+    [[nodiscard]] GpuStats stats() const;
+
+    struct Impl;
+
+private:
+    explicit Renderer(std::unique_ptr<Impl> impl) noexcept;
+    std::unique_ptr<Impl> impl_;
+};
+
+} // namespace kagami::renderer

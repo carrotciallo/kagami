@@ -77,6 +77,7 @@ enum class ShaderStages : std::uint8_t {
 };
 
 [[nodiscard]] constexpr ShaderStages operator|(ShaderStages lhs, ShaderStages rhs) noexcept {
+    // NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange): flag combinations.
     return static_cast<ShaderStages>(static_cast<std::uint8_t>(lhs) |
                                      static_cast<std::uint8_t>(rhs));
 }
