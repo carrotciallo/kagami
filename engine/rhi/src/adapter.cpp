@@ -106,7 +106,8 @@ template <typename Chain, typename Fn>
 void forEachRequiredFeature(Chain& f, const Fn& fn) {
     fn("shaderInt64", f.core.features.shaderInt64);
     fn("shaderStorageImageReadWithoutFormat", f.core.features.shaderStorageImageReadWithoutFormat);
-    fn("shaderStorageImageWriteWithoutFormat", f.core.features.shaderStorageImageWriteWithoutFormat);
+    fn("shaderStorageImageWriteWithoutFormat",
+       f.core.features.shaderStorageImageWriteWithoutFormat);
     fn("bufferDeviceAddress", f.v12.bufferDeviceAddress);
     fn("descriptorIndexing", f.v12.descriptorIndexing);
     fn("runtimeDescriptorArray", f.v12.runtimeDescriptorArray);

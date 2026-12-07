@@ -129,7 +129,7 @@ Result<void> Device::Impl::createBreadcrumbs() {
         return std::unexpected(handle.error());
     }
     breadcrumbBuffer = *handle;
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): persistently mapped uint32 markers
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): mapped uint32 markers
     breadcrumbs = {reinterpret_cast<std::uint32_t*>(buffer(breadcrumbBuffer).mapped), kMarkerCount};
     std::ranges::fill(breadcrumbs, std::uint32_t{0});
     return {};

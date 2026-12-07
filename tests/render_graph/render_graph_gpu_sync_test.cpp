@@ -23,10 +23,9 @@ TEST_CASE("a diamond across graphics and async compute runs in order; dead branc
     const auto pipeline = test::checksumPipeline(*device, spirv);
     static constexpr std::uint32_t kCount = 4096;
     static constexpr std::uint32_t kSeed = 2;
-    const auto output =
-        test::hostBuffer(*device, std::uint64_t{kCount} * 2 * sizeof(std::uint32_t),
-                         rhi::MemoryLocation::Readback, rhi::BufferUsage::TransferDst,
-                         "diamond_out");
+    const auto output = test::hostBuffer(*device, std::uint64_t{kCount} * 2 * sizeof(std::uint32_t),
+                                         rhi::MemoryLocation::Readback,
+                                         rhi::BufferUsage::TransferDst, "diamond_out");
     MESSAGE("graphics family " << device->queueInfo(QueueType::Graphics).family
                                << ", async-compute family "
                                << device->queueInfo(QueueType::AsyncCompute).family);
@@ -47,8 +46,8 @@ TEST_CASE("a diamond across graphics and async compute runs in order; dead branc
             source = pass.write(source, rg::Access::TransferDst);
         }
         left = test::addChecksum(g, "left", QueueType::Graphics, pipeline, source, left, kCount);
-        right = test::addChecksum(g, "right", QueueType::AsyncCompute, pipeline, source, right,
-                                  kCount);
+        right =
+            test::addChecksum(g, "right", QueueType::AsyncCompute, pipeline, source, right, kCount);
         {
             int* counter = &deadRuns;
             auto pass = g.addPass("dead_branch", QueueType::AsyncCompute,
@@ -121,14 +120,14 @@ TEST_CASE("a texture uploaded on the transfer queue is sampled on the graphics q
     const auto output =
         test::hostBuffer(*device, std::uint64_t{kTexels} * 4 * sizeof(float),
                          rhi::MemoryLocation::Readback, rhi::BufferUsage::Storage, "samples");
-    const auto sampler =
-        test::value(device->createSampler(rhi::SamplerDesc{.magFilter = rhi::Filter::Nearest,
-                                                           .minFilter = rhi::Filter::Nearest,
-                                                           .mipFilter = rhi::Filter::Nearest,
-                                                           .addressU = rhi::AddressMode::ClampToEdge,
-                                                           .addressV = rhi::AddressMode::ClampToEdge,
-                                                           .addressW = rhi::AddressMode::ClampToEdge}),
-                    "sampler");
+    const auto sampler = test::value(
+        device->createSampler(rhi::SamplerDesc{.magFilter = rhi::Filter::Nearest,
+                                               .minFilter = rhi::Filter::Nearest,
+                                               .mipFilter = rhi::Filter::Nearest,
+                                               .addressU = rhi::AddressMode::ClampToEdge,
+                                               .addressV = rhi::AddressMode::ClampToEdge,
+                                               .addressW = rhi::AddressMode::ClampToEdge}),
+        "sampler");
     const test::BindlessSampleParams params{.output = device->bufferAddress(output),
                                             .textureIndices = device->bufferAddress(indexBuffer),
                                             .samplerIndex = device->samplerIndex(sampler),

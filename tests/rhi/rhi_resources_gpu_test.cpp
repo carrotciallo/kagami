@@ -110,13 +110,12 @@ TEST_CASE("async pipeline creation on the job system, persisted through the pipe
             test::value(device->createComputePipelineAsync(rhi::ComputePipelineDesc{
                             .compute = {compute, "computeMain"}, .debugName = "cached_checksum"}),
                         "createComputePipelineAsync");
-        const auto meshPipeline =
-            test::value(device->createMeshPipelineAsync(rhi::MeshPipelineDesc{
-                            .mesh = {mesh, "meshMain"},
-                            .fragment = {mesh, "fragmentMain"},
-                            .colorFormats = formats,
-                            .debugName = "cached_triangle"}),
-                        "createMeshPipelineAsync");
+        const auto meshPipeline = test::value(device->createMeshPipelineAsync(rhi::MeshPipelineDesc{
+                                                  .mesh = {mesh, "meshMain"},
+                                                  .fragment = {mesh, "fragmentMain"},
+                                                  .colorFormats = formats,
+                                                  .debugName = "cached_triangle"}),
+                                              "createMeshPipelineAsync");
         waitReady(*device, computePipeline);
         waitReady(*device, meshPipeline);
         test::unwrap(device->beginFrame(), "beginFrame"); // reaps the finished build jobs
@@ -184,12 +183,11 @@ TEST_CASE("memory blocks are charged to their category and refunded after retire
             .used;
     };
     const std::uint64_t baseline = transientUsed();
-    const auto requirements =
-        test::value(device->memoryRequirements(rhi::BufferDesc{
-                        .size = 4096,
-                        .usage = rhi::BufferUsage::Storage,
-                        .category = rhi::MemoryCategory::TransientTargets}),
-                    "memoryRequirements");
+    const auto requirements = test::value(device->memoryRequirements(rhi::BufferDesc{
+                                              .size = 4096,
+                                              .usage = rhi::BufferUsage::Storage,
+                                              .category = rhi::MemoryCategory::TransientTargets}),
+                                          "memoryRequirements");
 
     const auto tooBig = device->createMemoryBlock(rhi::MemoryBlockDesc{
         .size = std::uint64_t{2} << 20U, .memoryTypeBits = requirements.memoryTypeBits});
@@ -198,9 +196,10 @@ TEST_CASE("memory blocks are charged to their category and refunded after retire
     CHECK(transientUsed() == baseline);
 
     constexpr std::uint64_t kSize = std::uint64_t{256} << 10U;
-    const auto block = test::value(device->createMemoryBlock(rhi::MemoryBlockDesc{
-                                       .size = kSize, .memoryTypeBits = requirements.memoryTypeBits}),
-                                   "createMemoryBlock");
+    const auto block =
+        test::value(device->createMemoryBlock(rhi::MemoryBlockDesc{
+                        .size = kSize, .memoryTypeBits = requirements.memoryTypeBits}),
+                    "createMemoryBlock");
     CHECK(transientUsed() >= baseline + kSize);
     device->destroyMemoryBlock(block);
     for (std::uint32_t i = 0; i < rhi::kFramesInFlight; ++i) {

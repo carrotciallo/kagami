@@ -221,8 +221,7 @@ Result<MemoryRequirements> Device::memoryRequirements(const TextureDesc& desc) c
     if (auto valid = d.validateTexture(desc); !valid) {
         return std::unexpected(valid.error());
     }
-    const VkMemoryRequirements requirements =
-        queryImageRequirements(d.device, makeImageInfo(desc));
+    const VkMemoryRequirements requirements = queryImageRequirements(d.device, makeImageInfo(desc));
     return MemoryRequirements{.size = requirements.size,
                               .alignment = requirements.alignment,
                               .memoryTypeBits = requirements.memoryTypeBits};

@@ -213,10 +213,10 @@ void Device::destroyBuffer(BufferHandle handle) {
     if (record == nullptr) {
         return;
     }
-    d.retire(RetiredObject{.payload = RetiredBuffer{.buffer = record->buffer,
-                                                    .allocation = record->allocation},
-                           .category = record->category,
-                           .charged = record->charged});
+    d.retire(RetiredObject{
+        .payload = RetiredBuffer{.buffer = record->buffer, .allocation = record->allocation},
+        .category = record->category,
+        .charged = record->charged});
     d.buffers.remove(handle);
 }
 

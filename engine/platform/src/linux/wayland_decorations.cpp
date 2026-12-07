@@ -147,7 +147,8 @@ void WaylandWindow::onLibdecorConfigure(libdecor_frame* frame,
 }
 
 Result<void> WaylandWindow::createLibdecorFrame() {
-    libdecorApi_.reset(new LibdecorApi()); // NOLINT(cppcoreguidelines-owning-memory): custom deleter
+    libdecorApi_.reset(
+        new LibdecorApi()); // NOLINT(cppcoreguidelines-owning-memory): custom deleter
     if (auto loaded = libdecorApi_->load(); !loaded) {
         return loaded;
     }

@@ -19,7 +19,7 @@ Result<VkSurfaceKHR> createSurface(VkInstance instance,
     if (window.backend != platform::WindowBackend::Win32) {
         return makeError(ErrorCode::Unsupported, "only Win32 windows can present on Windows");
     }
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): vkGetInstanceProcAddr function pointer
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): Vulkan proc pointer
     auto create = reinterpret_cast<PFN_vkCreateWin32SurfaceKHR>(
         vkGetInstanceProcAddr(instance, "vkCreateWin32SurfaceKHR"));
     const VkWin32SurfaceCreateInfoKHR info{
@@ -31,7 +31,7 @@ Result<VkSurfaceKHR> createSurface(VkInstance instance,
     if (window.backend != platform::WindowBackend::Wayland) {
         return makeError(ErrorCode::Unsupported, "only Wayland windows can present on Linux");
     }
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): vkGetInstanceProcAddr function pointer
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): Vulkan proc pointer
     auto create = reinterpret_cast<PFN_vkCreateWaylandSurfaceKHR>(
         vkGetInstanceProcAddr(instance, "vkCreateWaylandSurfaceKHR"));
     const VkWaylandSurfaceCreateInfoKHR info{

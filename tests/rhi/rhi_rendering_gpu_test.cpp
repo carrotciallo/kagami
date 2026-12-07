@@ -36,12 +36,12 @@ TEST_CASE("mesh-shader triangle renders the expected pixels") {
     auto device = test::createDevice();
     const auto spirv = test::loadSpirv("rhi/shaders/mesh_triangle");
     const std::array formats{rhi::Format::Rgba8Unorm};
-    const auto pipeline =
-        test::value(device->createMeshPipeline(rhi::MeshPipelineDesc{.mesh = {spirv, "meshMain"},
-                                                                     .fragment = {spirv, "fragmentMain"},
-                                                                     .colorFormats = formats,
-                                                                     .debugName = "triangle"}),
-                    "createMeshPipeline");
+    const auto pipeline = test::value(
+        device->createMeshPipeline(rhi::MeshPipelineDesc{.mesh = {spirv, "meshMain"},
+                                                         .fragment = {spirv, "fragmentMain"},
+                                                         .colorFormats = formats,
+                                                         .debugName = "triangle"}),
+        "createMeshPipeline");
     constexpr std::uint32_t kSize = 64;
     const auto pixels =
         test::hostBuffer(*device, std::uint64_t{kSize} * kSize * 4, rhi::MemoryLocation::Readback,
@@ -147,21 +147,20 @@ TEST_CASE("compute RayQuery hits a one-triangle BLAS/TLAS exactly where expected
     test::upload(*device, instances, std::span<const rhi::AccelerationStructureInstance>(instance));
     const auto scratch = [&](rhi::AccelerationStructureHandle structure, const char* name) {
         const rhi::AccelerationStructureSizes sizes = device->accelerationStructureSizes(structure);
-        return test::value(
-            device->createBuffer(
-                rhi::BufferDesc{.size = std::max(sizes.buildScratch, sizes.updateScratch),
-                                .usage = rhi::BufferUsage::AccelerationStructureScratch,
-                                .category = rhi::MemoryCategory::AccelerationStructures,
-                                .debugName = name}),
-            "scratch");
+        return test::value(device->createBuffer(rhi::BufferDesc{
+                               .size = std::max(sizes.buildScratch, sizes.updateScratch),
+                               .usage = rhi::BufferUsage::AccelerationStructureScratch,
+                               .category = rhi::MemoryCategory::AccelerationStructures,
+                               .debugName = name}),
+                           "scratch");
     };
     const auto blasScratch = scratch(blas, "blas_scratch");
     const auto tlasScratch = scratch(tlas, "tlas_scratch");
 
     constexpr std::uint32_t kGrid = 32;
-    const auto hits = test::hostBuffer(*device, std::uint64_t{kGrid} * kGrid * sizeof(std::uint32_t),
-                                       rhi::MemoryLocation::Readback, rhi::BufferUsage::Storage,
-                                       "hits");
+    const auto hits =
+        test::hostBuffer(*device, std::uint64_t{kGrid} * kGrid * sizeof(std::uint32_t),
+                         rhi::MemoryLocation::Readback, rhi::BufferUsage::Storage, "hits");
 
     const RayQueryParams traceParams{.output = device->bufferAddress(hits),
                                      .accelerationStructure =
@@ -282,26 +281,26 @@ TEST_CASE("bindless textures are sampled through per-thread indices") {
     std::array<std::uint32_t, kTextures * kTexelsPerTexture> indices{};
     for (std::size_t t = 0; t < kTextures; ++t) {
         textures[t] =
-            test::value(device->createTexture(rhi::TextureDesc{.width = 2,
-                                                               .height = 2,
-                                                               .format = rhi::Format::Rgba8Unorm,
-                                                               .usage = rhi::TextureUsage::Sampled |
-                                                                        rhi::TextureUsage::TransferDst,
-                                                               .debugName = "bindless_texture"}),
+            test::value(device->createTexture(rhi::TextureDesc{
+                            .width = 2,
+                            .height = 2,
+                            .format = rhi::Format::Rgba8Unorm,
+                            .usage = rhi::TextureUsage::Sampled | rhi::TextureUsage::TransferDst,
+                            .debugName = "bindless_texture"}),
                         "createTexture");
         for (std::size_t i = 0; i < kTexelsPerTexture; ++i) {
             indices[(t * kTexelsPerTexture) + i] = device->sampledIndex(textures[t]);
         }
     }
     CHECK(indices[0] != 0);
-    const auto sampler =
-        test::value(device->createSampler(rhi::SamplerDesc{.magFilter = rhi::Filter::Nearest,
-                                                           .minFilter = rhi::Filter::Nearest,
-                                                           .mipFilter = rhi::Filter::Nearest,
-                                                           .addressU = rhi::AddressMode::ClampToEdge,
-                                                           .addressV = rhi::AddressMode::ClampToEdge,
-                                                           .addressW = rhi::AddressMode::ClampToEdge}),
-                    "createSampler");
+    const auto sampler = test::value(
+        device->createSampler(rhi::SamplerDesc{.magFilter = rhi::Filter::Nearest,
+                                               .minFilter = rhi::Filter::Nearest,
+                                               .mipFilter = rhi::Filter::Nearest,
+                                               .addressU = rhi::AddressMode::ClampToEdge,
+                                               .addressV = rhi::AddressMode::ClampToEdge,
+                                               .addressW = rhi::AddressMode::ClampToEdge}),
+        "createSampler");
     const auto indexBuffer = test::hostBuffer(*device, sizeof(indices), rhi::MemoryLocation::Upload,
                                               rhi::BufferUsage::Storage, "texture_indices");
     test::upload(*device, indexBuffer, std::span<const std::uint32_t>(indices));

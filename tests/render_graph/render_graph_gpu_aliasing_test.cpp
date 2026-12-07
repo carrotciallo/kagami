@@ -115,12 +115,12 @@ TEST_CASE("aliased textures and buffers render exact results, including over a w
     auto device = test::createDevice();
     const auto spirv = test::loadSpirv("rhi/shaders/mesh_triangle");
     const std::array formats{rhi::Format::Rgba8Unorm};
-    const auto pipeline =
-        test::value(device->createMeshPipeline(rhi::MeshPipelineDesc{.mesh = {spirv, "meshMain"},
-                                                                     .fragment = {spirv, "fragmentMain"},
-                                                                     .colorFormats = formats,
-                                                                     .debugName = "triangle"}),
-                    "pipeline");
+    const auto pipeline = test::value(
+        device->createMeshPipeline(rhi::MeshPipelineDesc{.mesh = {spirv, "meshMain"},
+                                                         .fragment = {spirv, "fragmentMain"},
+                                                         .colorFormats = formats,
+                                                         .debugName = "triangle"}),
+        "pipeline");
     static constexpr std::uint32_t kSize = 64;
     static constexpr std::uint32_t kFill = 0x5A5A5A5AU;
     const auto pixels =

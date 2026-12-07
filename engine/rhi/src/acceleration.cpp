@@ -195,9 +195,9 @@ void Device::destroyAccelerationStructure(AccelerationStructureHandle handle) {
         return;
     }
     const BufferHandle storage = record->storage;
-    d.retire(RetiredObject{.payload = RetiredAccelerationStructure{
-                               .structure = record->structure,
-                               .slot = record->topLevel ? record->slot : 0U}});
+    d.retire(RetiredObject{
+        .payload = RetiredAccelerationStructure{.structure = record->structure,
+                                                .slot = record->topLevel ? record->slot : 0U}});
     d.accelerationStructures.remove(handle);
     // Retired after the structure, so it outlives it.
     destroyBuffer(storage);

@@ -34,9 +34,9 @@ TEST_CASE("buffer upload on the transfer queue is visible to the graphics queue"
     for (std::uint32_t i = 0; i < kCount; ++i) {
         data[i] = (i * 7U) + 3U;
     }
-    const auto staging = test::hostBuffer(*device, kCount * sizeof(std::uint32_t),
-                                          rhi::MemoryLocation::Upload,
-                                          rhi::BufferUsage::TransferSrc, "upload_staging");
+    const auto staging =
+        test::hostBuffer(*device, kCount * sizeof(std::uint32_t), rhi::MemoryLocation::Upload,
+                         rhi::BufferUsage::TransferSrc, "upload_staging");
     test::upload(*device, staging, std::span<const std::uint32_t>(data));
     const auto gpuBuffer =
         test::value(device->createBuffer(rhi::BufferDesc{.size = kCount * sizeof(std::uint32_t),
@@ -44,9 +44,9 @@ TEST_CASE("buffer upload on the transfer queue is visible to the graphics queue"
                                                                   rhi::BufferUsage::Storage,
                                                          .debugName = "uploaded"}),
                     "gpuBuffer");
-    const auto output = test::hostBuffer(*device, kCount * sizeof(std::uint32_t),
-                                         rhi::MemoryLocation::Readback, rhi::BufferUsage::Storage,
-                                         "checksum");
+    const auto output =
+        test::hostBuffer(*device, kCount * sizeof(std::uint32_t), rhi::MemoryLocation::Readback,
+                         rhi::BufferUsage::Storage, "checksum");
     const test::BufferChecksumParams checksumParams{.input = device->bufferAddress(gpuBuffer),
                                                     .output = device->bufferAddress(output),
                                                     .count = kCount,
