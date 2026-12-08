@@ -384,3 +384,45 @@ foreach(_entry IN ITEMS
         "${KAGAMI_SAMPLE_MODEL_DIR}/${_model}.glb"
         EXPECTED_HASH SHA256=${_sha256})
 endforeach()
+
+# --- Jolt Physics v5.7.0 (MIT), Tier 1 3D physics (Charter §15, Phase 5b) ------------------------
+# Built through its own Build/CMakeLists.txt, whose compile options stay scoped to that directory.
+# Double precision and cross-platform determinism are mandated by Charter §4/§6.3. Jolt's GPU
+# compute backends are off (they would pull Vulkan/DX12/Metal into a CPU module), as are the
+# object stream, debug renderer, profiler and install rules. RTTI stays on because engine/physics
+# derives from Jolt interfaces and UBSan's vptr check needs type info. Jolt jobs run on the core
+# job system (engine/physics/src/job_adapter.cpp); its thread pool is never instantiated.
+foreach(_option IN ITEMS DOUBLE_PRECISION CROSS_PLATFORM_DETERMINISTIC CPP_RTTI_ENABLED)
+    set(${_option} ON CACHE BOOL "" FORCE)
+endforeach()
+foreach(_option IN ITEMS OVERRIDE_CXX_FLAGS INTERPROCEDURAL_OPTIMIZATION
+                         FLOATING_POINT_EXCEPTIONS_ENABLED ENABLE_ALL_WARNINGS ENABLE_OBJECT_STREAM
+                         DEBUG_RENDERER_IN_DEBUG_AND_RELEASE PROFILER_IN_DEBUG_AND_RELEASE
+                         ENABLE_INSTALL USE_STATIC_MSVC_RUNTIME_LIBRARY GENERATE_DEBUG_SYMBOLS
+                         JPH_USE_DX12 JPH_USE_VK JPH_USE_MTL JPH_USE_CPU_COMPUTE)
+    set(${_option} OFF CACHE BOOL "" FORCE)
+endforeach()
+FetchContent_Declare(kagami_jolt
+    URL "https://github.com/jrouwe/JoltPhysics/archive/refs/tags/v5.7.0.tar.gz"
+    URL_HASH SHA256=9a0a405f2375dc4bd9f72486c56e1cbc7794c6a62e42fc48fadea45dfc93dacc
+    DOWNLOAD_EXTRACT_TIMESTAMP ON
+    SOURCE_SUBDIR Build
+    SYSTEM)
+# Optimized even in Debug presets: an unoptimized solver makes the 36000-tick replay gate ~10x
+# slower (sanitizer CI jobs). The flags are only changed for Jolt's directory scope; MSVC drops
+# /RTC1, which rejects /O2. _DEBUG and the debug runtime stay, so the ABI matches the engine.
+set(_kagami_debug_flags "${CMAKE_CXX_FLAGS_DEBUG}")
+if(MSVC)
+    string(REGEX REPLACE "/RTC[1csu]+" "" CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG}")
+    string(APPEND CMAKE_CXX_FLAGS_DEBUG " /O2")
+else()
+    string(APPEND CMAKE_CXX_FLAGS_DEBUG " -O2")
+endif()
+FetchContent_MakeAvailable(kagami_jolt)
+set(CMAKE_CXX_FLAGS_DEBUG "${_kagami_debug_flags}")
+if(MINGW)
+    # Jolt builds with AVX2 (public -mavx2), and MinGW GCC spills 32-byte vectors with aligned
+    # moves although Win64 only guarantees 16-byte stack alignment (GCC bug 54412): emit
+    # unaligned moves instead.
+    target_compile_options(Jolt PUBLIC -Wa,-muse-unaligned-vector-move)
+endif()
