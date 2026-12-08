@@ -104,6 +104,12 @@ private:
     [[nodiscard]] Result<std::vector<std::byte>> readArtifact(const cooked::ManifestEntry& entry,
                                                               cooked::AssetType type) const;
     [[nodiscard]] Result<renderer::ImageId> image(renderer::Renderer& renderer, const Guid& guid);
+    [[nodiscard]] Result<std::vector<renderer::MaterialId>> uploadMaterials(
+        renderer::Renderer& renderer, std::span<const cooked::Material> materials);
+    [[nodiscard]] Result<AssetPart> uploadPart(renderer::Renderer& renderer,
+                                               const cooked::Part& part,
+                                               std::span<const renderer::MaterialId> materials,
+                                               std::string_view modelName);
     [[nodiscard]] Result<Asset> upload(renderer::Renderer& renderer,
                                        const cooked::ManifestEntry& model);
     [[nodiscard]] Hash128 versionOf(const cooked::ManifestEntry& model) const;
@@ -111,8 +117,10 @@ private:
     std::filesystem::path directory_;
     Manifest manifest_;
     std::filesystem::file_time_type manifestTime_;
+    Hash128 manifestHash_;
     std::vector<Asset> assets_;
     std::map<Hash128, renderer::ImageId> images_; ///< By texture content hash.
+    std::map<Hash128, renderer::MeshId> meshes_;  ///< By cooked mesh content hash.
 };
 
 } // namespace kagami::runtime

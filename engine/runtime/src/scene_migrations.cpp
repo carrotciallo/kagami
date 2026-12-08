@@ -116,8 +116,7 @@ Result<yyjson_mut_val*> migrateEntity(yyjson_mut_doc* doc, yyjson_val const* src
             if (!yyjson_is_str(value)) {
                 return invalid(memberPath, "expected an asset name");
             }
-            // Legacy asset names map to GUIDs derived from the null GUID; the cooker assigns the
-            // same GUID to an asset whose .meta.json names it (docs/data_model.md §4).
+            // Legacy names are mapped to the deterministic GUID convention used by migration.
             const std::string guid = toString(deriveGuid(Guid{}, yyjson_get_str(value)));
             target = "Model";
             component = yyjson_mut_obj(doc);

@@ -233,7 +233,7 @@ add_library(kagami_xxhash INTERFACE)
 target_include_directories(kagami_xxhash SYSTEM INTERFACE "${kagami_xxhash_SOURCE_DIR}")
 
 # Compressonator CMP_Core V4.6.0 (MIT, license/corelicense.txt): BC7/BC6H block encoders for the
-# offline cooker only. The repository is large (GUI, bundled SDKs), so only the 32 files of the
+# offline cooker only. The repository is large (GUI, bundled SDKs), so only the 34 files of the
 # CMP_Core include closure are fetched, one by one, each pinned by SHA-256.
 set(_kagami_cmp_dir "${CMAKE_BINARY_DIR}/_deps/kagami_cmp_core")
 set(_kagami_cmp_commit 095a143ad8cfbf9ed5afa4ea63c735bfd0fd04dd)
@@ -322,6 +322,7 @@ foreach(_isa IN LISTS _kagami_cmp_simd)
     target_sources(kagami_cmp_core PRIVATE "${_source}")
 endforeach()
 if(MSVC)
+    target_compile_options(kagami_cmp_core PRIVATE /w /O2)
     set_source_files_properties("${_kagami_cmp_dir}/cmp_core/source/core_simd_avx.cpp"
         PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
     set_source_files_properties("${_kagami_cmp_dir}/cmp_core/source/core_simd_avx512.cpp"
@@ -336,18 +337,17 @@ else()
     # Optimized even in Debug presets: unoptimized block encoding makes a cold cook ~10x slower.
     target_compile_options(kagami_cmp_core PRIVATE -w -O2)
 endif()
-if(MINGW)
-    # CMP_Core recognizes _WIN32, but its shader headers only import C string/math names on
-    # Unix-like systems. MinGW needs the same declarations for those unqualified calls.
-endif()
-if(KAGAMI_SANITIZER AND NOT MSVC)
-    # Offline-only vendored encoder, not engine code: its BC6H shape search converts NaN to
-    # int on degenerate partitions (upstream numeric internals), which UBSan aborts on.
-    target_compile_options(kagami_cmp_core PRIVATE -fno-sanitize=all)
+if("undefined" IN_LIST KAGAMI_SANITIZER AND NOT MSVC)
+    # Upstream BC6H shape search casts NaN to int on degenerate partitions. Suppress only this
+    # UBSan check in that encoder TU; ASan, TSan and remaining UBSan checks stay enabled.
+    set_source_files_properties("${_kagami_cmp_dir}/cmp_core/shaders/bc6_encode_kernel.cpp"
+        PROPERTIES COMPILE_OPTIONS "-fno-sanitize=float-cast-overflow")
 endif()
 if(MINGW)
+    # CMP_Core shader sources call SSE4.1 floor intrinsics through bcn_common_api.h.
+    set_source_files_properties(${_kagami_cmp_sources} PROPERTIES COMPILE_OPTIONS "-msse4.1")
     # MinGW enables _WIN32, so common_def.h omits these includes despite using unqualified C APIs.
-    target_compile_options(kagami_cmp_core PRIVATE "SHELL:-include cstring" "SHELL:-include math.h" -msse4.2)
+    target_compile_options(kagami_cmp_core PRIVATE "SHELL:-include cstring" "SHELL:-include math.h")
 endif()
 target_include_directories(kagami_cmp_core SYSTEM PUBLIC "${_kagami_cmp_dir}/cmp_core/source"
     PRIVATE "${_kagami_cmp_dir}/cmp_core/shaders" "${_kagami_cmp_dir}/applications/_libs/cmp_math")

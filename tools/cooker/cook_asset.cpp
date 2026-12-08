@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <format>
 #include <limits>
 #include <memory>
@@ -70,7 +71,11 @@ template <std::size_t N>
         return fallback;
     }
     for (std::size_t i = 0; i < N; ++i) {
-        fallback.at(i) = static_cast<float>(yyjson_get_num(yyjson_arr_get(value, i)));
+        const yyjson_val* element = yyjson_arr_get(value, i);
+        if (!yyjson_is_num(element)) {
+            return fallback;
+        }
+        fallback.at(i) = static_cast<float>(yyjson_get_num(element));
     }
     return fallback;
 }
@@ -119,14 +124,23 @@ enum class SourceKind : std::uint8_t { Gltf, ProcMesh, Texture, Scene };
 
 [[nodiscard]] Result<std::filesystem::path>
 resolve(const CookOptions& options, const std::filesystem::path& metaDir, std::string_view name) {
-    std::filesystem::path local = metaDir / name;
-    if (std::filesystem::exists(local)) {
+    const std::filesystem::path relative(name);
+    if (name.empty() || name.contains('\0') || relative.is_absolute() || relative.has_root_name() ||
+        name.contains(':') || name.contains('\\') ||
+        std::ranges::any_of(relative, [](const auto& part) { return part == ".."; })) {
+        return makeError(ErrorCode::InvalidArgument, "source path must be relative and contained");
+    }
+    std::error_code error;
+    std::filesystem::path local = metaDir / relative;
+    if (std::filesystem::exists(local, error) && !error) {
         return local;
     }
+    error.clear();
     for (const std::filesystem::path& dir : options.searchPaths) {
-        if (std::filesystem::exists(dir / name)) {
-            return dir / name;
+        if (std::filesystem::exists(dir / relative, error) && !error) {
+            return dir / relative;
         }
+        error.clear();
     }
     return makeError(
         ErrorCode::NotFound,
@@ -256,9 +270,18 @@ struct Output {
         return mesh;
     }
     if (shape == "sphere") {
-        return runtime::makeSphere(number(recipe, "radius", 0.5F),
-                                   static_cast<std::uint32_t>(number(recipe, "rings", 16.0F)),
-                                   static_cast<std::uint32_t>(number(recipe, "segments", 32.0F)));
+        const float radius = number(recipe, "radius", 0.5F);
+        const float rings = number(recipe, "rings", 16.0F);
+        const float segments = number(recipe, "segments", 32.0F);
+        if (!std::isfinite(radius) || radius <= 0.0F || !std::isfinite(rings) || rings < 2.0F ||
+            rings > 1024.0F || std::trunc(rings) != rings || !std::isfinite(segments) ||
+            segments < 3.0F || segments > 1024.0F || std::trunc(segments) != segments) {
+            return makeError(
+                ErrorCode::InvalidArgument,
+                "sphere requires positive radius, integer rings 2..1024, and segments 3..1024");
+        }
+        return runtime::makeSphere(radius, static_cast<std::uint32_t>(rings),
+                                   static_cast<std::uint32_t>(segments));
     }
     if (shape == "plane") {
         return runtime::makePlane(number(recipe, "size", 1.0F));
@@ -353,7 +376,11 @@ Result<Source> loadSource(const CookOptions& options, const std::filesystem::pat
     }
     BinaryWriter keyed;
     keyed.u32(kCookerVersion);
+    keyed.u32(runtime::cooked::kSchemaVersion);
+    keyed.u32(runtime::kSchemaVersion);
+    keyed.u64(meta->size());
     keyed.bytes(*meta);
+    keyed.u64(bytes->size());
     keyed.bytes(*bytes);
     std::string stem = metaPath.filename().string();
     stem.resize(std::min(stem.find('.'), stem.size()));

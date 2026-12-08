@@ -47,10 +47,12 @@ add_executable(kagami_cook cooker/main.cpp)
 target_link_libraries(kagami_cook PRIVATE kagami_cooker)
 kagami_configure_target(kagami_cook)
 
-# Cooks the Mirror-0 room for kagami_mirror0 (on demand: a cold cook encodes every texture). The
-# GPU test suites cook the same sources in-process on first use.
-add_custom_target(kagami_mirror0_assets
-    COMMAND kagami_cook --source "${PROJECT_SOURCE_DIR}/assets/mirror0"
-        --out "${KAGAMI_MIRROR0_ASSET_DIR}" --search-path "${KAGAMI_SAMPLE_MODEL_DIR}"
-    COMMENT "Cooking assets/mirror0"
-    VERBATIM)
+# Cooks the Mirror-0 room for kagami_mirror0 (a cold cook encodes every texture). GPU tests
+# set up their cooked fixture separately. This host-executable target is unavailable to cross builds.
+if(NOT CMAKE_CROSSCOMPILING)
+    add_custom_target(kagami_mirror0_assets
+        COMMAND kagami_cook --source "${PROJECT_SOURCE_DIR}/assets/mirror0"
+            --out "${KAGAMI_MIRROR0_ASSET_DIR}" --search-path "${KAGAMI_SAMPLE_MODEL_DIR}"
+        COMMENT "Cooking assets/mirror0"
+        VERBATIM)
+endif()

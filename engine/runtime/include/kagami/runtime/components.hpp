@@ -25,7 +25,7 @@
 
 namespace kagami::runtime {
 
-/// Source scene schema version; scene files carry it as "schema_version".
+/// Schema version for runtime records.
 inline constexpr std::uint32_t kSchemaVersion = 2U;
 
 /// Light::kind; lights emit along their local -Z, rect lights span local X/Y.

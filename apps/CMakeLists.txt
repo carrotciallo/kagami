@@ -8,6 +8,9 @@ target_compile_definitions(kagami_mirror0 PRIVATE
     KAGAMI_MIRROR0_ASSET_DIR="${KAGAMI_MIRROR0_ASSET_DIR}")
 kagami_configure_target(kagami_mirror0)
 add_dependencies(kagami_mirror0 kagami_shaders)
+if(TARGET kagami_mirror0_assets)
+    add_dependencies(kagami_mirror0 kagami_mirror0_assets)
+endif()
 
 add_executable(kagami_render_demo render_demo/main.cpp)
 target_link_libraries(kagami_render_demo PRIVATE kagami::runtime)

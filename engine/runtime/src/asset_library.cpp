@@ -45,14 +45,6 @@ modifiedTime(const std::filesystem::path& path) {
     return time;
 }
 
-[[nodiscard]] Result<Manifest> readManifestFile(const std::filesystem::path& path) {
-    auto bytes = platform::readFile(path);
-    if (!bytes) {
-        return std::unexpected(bytes.error());
-    }
-    return readManifest(*bytes);
-}
-
 } // namespace
 
 Result<AssetLibrary> AssetLibrary::open(std::filesystem::path directory) {
@@ -61,7 +53,11 @@ Result<AssetLibrary> AssetLibrary::open(std::filesystem::path directory) {
     if (!time) {
         return std::unexpected(time.error());
     }
-    auto manifest = readManifestFile(path);
+    auto bytes = platform::readFile(path);
+    if (!bytes) {
+        return std::unexpected(bytes.error());
+    }
+    auto manifest = readManifest(*bytes);
     if (!manifest) {
         return std::unexpected(manifest.error());
     }
@@ -69,6 +65,7 @@ Result<AssetLibrary> AssetLibrary::open(std::filesystem::path directory) {
     library.directory_ = std::move(directory);
     library.manifest_ = std::move(*manifest);
     library.manifestTime_ = *time;
+    library.manifestHash_ = hash128(*bytes);
     return library;
 }
 
@@ -119,29 +116,25 @@ Result<renderer::ImageId> AssetLibrary::image(renderer::Renderer& renderer, cons
     return *id;
 }
 
-Result<Asset> AssetLibrary::upload(renderer::Renderer& renderer,
-                                   const cooked::ManifestEntry& model) {
-    auto bytes = readArtifact(model, cooked::AssetType::Model);
-    if (!bytes) {
-        return std::unexpected(bytes.error());
-    }
-    auto cooked = readCookedModel(*bytes);
-    if (!cooked) {
-        return std::unexpected(cooked.error());
-    }
-    std::vector<renderer::MaterialId> materials;
-    for (const cooked::Material& m : cooked->materials) {
-        renderer::MaterialDesc desc{.baseColorFactor = {m.baseColorFactor.x, m.baseColorFactor.y,
-                                                        m.baseColorFactor.z, m.baseColorFactor.w},
-                                    .emissive = {m.emissive.x, m.emissive.y, m.emissive.z},
-                                    .metallic = m.metallic,
-                                    .roughness = m.roughness,
-                                    .normalScale = m.normalScale,
-                                    .specular = m.specular};
-        for (auto [guid, slot] :
-             {std::pair{m.baseColor, &desc.baseColor}, std::pair{m.normal, &desc.normal},
-              std::pair{m.metalRough, &desc.metalRough},
-              std::pair{m.emissiveTexture, &desc.emissiveImage}}) {
+Result<std::vector<renderer::MaterialId>> AssetLibrary::uploadMaterials(
+    renderer::Renderer& renderer, std::span<const cooked::Material> materials) {
+    std::vector<renderer::MaterialId> uploaded;
+    uploaded.reserve(materials.size());
+    for (const cooked::Material& material : materials) {
+        renderer::MaterialDesc desc{
+            .baseColorFactor = {material.baseColorFactor.x, material.baseColorFactor.y,
+                                material.baseColorFactor.z, material.baseColorFactor.w},
+            .emissive = {material.emissive.x, material.emissive.y, material.emissive.z},
+            .metallic = material.metallic,
+            .roughness = material.roughness,
+            .normalScale = material.normalScale,
+            .specular = material.specular};
+        const std::array textureSlots{
+            std::pair{material.baseColor, &desc.baseColor},
+            std::pair{material.normal, &desc.normal},
+            std::pair{material.metalRough, &desc.metalRough},
+            std::pair{material.emissiveTexture, &desc.emissiveImage}};
+        for (const auto& [guid, slot] : textureSlots) {
             if (guid.isNull()) {
                 continue;
             }
@@ -155,21 +148,22 @@ Result<Asset> AssetLibrary::upload(renderer::Renderer& renderer,
         if (!id) {
             return std::unexpected(id.error());
         }
-        materials.push_back(*id);
+        uploaded.push_back(*id);
     }
-    Asset asset{.guid = model.guid,
-                .name = std::string(Manifest::nameOf(model)),
-                .parts = {},
-                .boundsMin = cooked->boundsMin,
-                .boundsMax = cooked->boundsMax,
-                .version = versionOf(model)};
-    for (const cooked::Part& part : cooked->parts) {
-        const cooked::ManifestEntry* entry = manifest_.find(part.mesh);
-        if (entry == nullptr || part.material >= materials.size()) {
-            return makeError(
-                ErrorCode::InvalidArgument,
-                std::format("model {} references a missing mesh or material", asset.name));
-        }
+    return uploaded;
+}
+
+Result<AssetPart> AssetLibrary::uploadPart(
+    renderer::Renderer& renderer, const cooked::Part& part,
+    std::span<const renderer::MaterialId> materials, std::string_view modelName) {
+    const cooked::ManifestEntry* entry = manifest_.find(part.mesh);
+    if (entry == nullptr || part.material >= materials.size()) {
+        return makeError(ErrorCode::InvalidArgument,
+                         std::format("model {} references a missing mesh or material", modelName));
+    }
+    const Hash128 meshHash = hashOf(*entry);
+    auto meshId = meshes_.find(meshHash);
+    if (meshId == meshes_.end()) {
         auto meshBytes = readArtifact(*entry, cooked::AssetType::Mesh);
         if (!meshBytes) {
             return std::unexpected(meshBytes.error());
@@ -178,16 +172,48 @@ Result<Asset> AssetLibrary::upload(renderer::Renderer& renderer,
         if (!mesh) {
             return std::unexpected(mesh.error());
         }
-        auto id = renderer.addMesh(renderer::MeshData{.vertices = mesh->vertices,
-                                                      .indices = mesh->indices,
-                                                      .meshlets = mesh->meshlets.meshlets,
-                                                      .meshletVertices = mesh->meshlets.vertices,
-                                                      .meshletTriangles = mesh->meshlets.triangles,
-                                                      .name = Manifest::nameOf(*entry)});
-        if (!id) {
-            return std::unexpected(id.error());
+        auto added = renderer.addMesh(renderer::MeshData{
+            .vertices = mesh->vertices,
+            .indices = mesh->indices,
+            .meshlets = mesh->meshlets.meshlets,
+            .meshletVertices = mesh->meshlets.vertices,
+            .meshletTriangles = mesh->meshlets.triangles,
+            .name = Manifest::nameOf(*entry)});
+        if (!added) {
+            return std::unexpected(added.error());
         }
-        asset.parts.push_back({.mesh = *id, .material = materials[part.material]});
+        meshId = meshes_.emplace(meshHash, *added).first;
+    }
+    return AssetPart{.mesh = meshId->second, .material = materials[part.material]};
+}
+
+Result<Asset> AssetLibrary::upload(renderer::Renderer& renderer,
+                                   const cooked::ManifestEntry& model) {
+    auto bytes = readArtifact(model, cooked::AssetType::Model);
+    if (!bytes) {
+        return std::unexpected(bytes.error());
+    }
+    auto cooked = readCookedModel(*bytes);
+    if (!cooked) {
+        return std::unexpected(cooked.error());
+    }
+    auto materials = uploadMaterials(renderer, cooked->materials);
+    if (!materials) {
+        return std::unexpected(materials.error());
+    }
+    Asset asset{.guid = model.guid,
+                .name = std::string(Manifest::nameOf(model)),
+                .parts = {},
+                .boundsMin = cooked->boundsMin,
+                .boundsMax = cooked->boundsMax,
+                .version = versionOf(model)};
+    asset.parts.reserve(cooked->parts.size());
+    for (const cooked::Part& part : cooked->parts) {
+        auto uploaded = uploadPart(renderer, part, *materials, asset.name);
+        if (!uploaded) {
+            return std::unexpected(uploaded.error());
+        }
+        asset.parts.push_back(*uploaded);
     }
     return asset;
 }
@@ -250,29 +276,42 @@ Result<std::uint32_t> AssetLibrary::reload(renderer::Renderer& renderer) {
     if (!time) {
         return std::unexpected(time.error());
     }
-    if (*time == manifestTime_) {
+    auto bytes = platform::readFile(path);
+    if (!bytes) {
+        return std::unexpected(bytes.error());
+    }
+    const Hash128 hash = hash128(*bytes);
+    if (hash == manifestHash_) {
+        manifestTime_ = *time;
         return 0U;
     }
-    auto manifest = readManifestFile(path);
+    auto manifest = readManifest(*bytes);
     if (!manifest) {
         return std::unexpected(manifest.error());
     }
+    Manifest previousManifest = std::move(manifest_);
     manifest_ = std::move(*manifest);
-    manifestTime_ = *time;
-    std::uint32_t reloaded = 0;
-    for (Asset& asset : assets_) {
+    std::vector<std::pair<std::size_t, Asset>> replacements;
+    for (std::size_t i = 0; i < assets_.size(); ++i) {
+        const Asset& asset = assets_[i];
         const cooked::ManifestEntry* entry = manifest_.find(asset.guid);
         if (asset.version == Hash128{} || entry == nullptr || versionOf(*entry) == asset.version) {
             continue; // Procedural, removed from the cook (kept as is), or unchanged.
         }
         auto replacement = upload(renderer, *entry);
         if (!replacement) {
+            manifest_ = std::move(previousManifest);
             return std::unexpected(replacement.error());
         }
-        logInfo("hot reload: {}", asset.name);
-        asset = std::move(*replacement);
-        ++reloaded;
+        replacements.emplace_back(i, std::move(*replacement));
     }
+    const auto reloaded = static_cast<std::uint32_t>(replacements.size());
+    for (auto& [index, replacement] : replacements) {
+        logInfo("hot reload: {}", assets_[index].name);
+        assets_[index] = std::move(replacement);
+    }
+    manifestTime_ = *time;
+    manifestHash_ = hash;
     return reloaded;
 }
 

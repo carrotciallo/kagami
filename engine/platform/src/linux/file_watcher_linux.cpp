@@ -35,6 +35,10 @@ void watchTree(int fd, const std::filesystem::path& root) {
 } // namespace
 
 Result<FileWatcher> FileWatcher::create(const std::filesystem::path& root) {
+    std::error_code rootError;
+    if (!std::filesystem::is_directory(root, rootError) || rootError) {
+        return makeError(ErrorCode::NotFound, std::format("cannot watch {}", root.string()));
+    }
     const int fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
     if (fd < 0) {
         return makeError(ErrorCode::Platform,
@@ -68,8 +72,12 @@ FileWatcher::~FileWatcher() {
 bool FileWatcher::poll() {
     const int fd = static_cast<int>(handle_);
     alignas(inotify_event) std::array<char, 4096> buffer{};
+    if (handle_ < 0) {
+        return false;
+    }
     bool changed = false;
     bool newDirectory = false;
+    bool overflow = false;
     for (;;) {
         const ssize_t length = read(fd, buffer.data(), buffer.size());
         if (length <= 0) {
@@ -80,11 +88,12 @@ bool FileWatcher::poll() {
         for (std::size_t offset = 0; offset + sizeof(inotify_event) <= events.size();) {
             inotify_event event{};
             std::memcpy(&event, events.subspan(offset).data(), sizeof(event));
+            overflow |= (event.mask & IN_Q_OVERFLOW) != 0;
             newDirectory |= (event.mask & kIsDirectory) != 0 && (event.mask & kAppeared) != 0;
             offset += sizeof(inotify_event) + event.len;
         }
     }
-    if (newDirectory) {
+    if (newDirectory || overflow) {
         watchTree(fd, root_);
     }
     return changed;

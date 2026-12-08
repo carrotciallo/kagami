@@ -352,6 +352,7 @@ Result<Registry> Registry::readCanonical(BinaryReader& in) {
         if (index >= slotCount || alive[index] != 0) {
             return malformed();
         }
+        alive[index] = 2; // Mark consumed so duplicate indices are rejected.
         registry.freeList_.push_back(index);
     }
     for (std::uint32_t id = 0; id < kResourceCount; ++id) {

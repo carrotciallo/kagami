@@ -323,11 +323,14 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
         if (!open && options.frames == 0 && options.offscreen) {
             break;
         }
+        auto reloaded = v.assets.reload(*v.renderer);
+        if (!reloaded) {
+            logWarn("hot reload: {}", reloaded.error().message);
+        } else if (*reloaded != 0) {
+            v.builder.invalidateHistory();
+        }
         if (idleOffscreenMcp) {
             continue;
-        }
-        if (auto reloaded = v.assets.reload(*v.renderer); !reloaded) {
-            logWarn("hot reload: {}", reloaded.error().message);
         }
         const std::uint64_t now = platform::monotonicNanoseconds();
         v.world.advance(now - last);

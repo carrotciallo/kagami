@@ -468,9 +468,9 @@ void emitPreamble(std::string& out, const Schema& schema) {
 
 void emitConstantsAndEnums(std::string& out, const Schema& schema) {
     if (schema.version != 0) {
-        out += "/// Source scene schema version; scene files carry it as \"schema_version\".\n";
-        out += std::format("inline constexpr std::uint32_t kSchemaVersion = {}U;\n\n",
-                           schema.version);
+        out += std::format("/// Schema version for {} records.\n", schema.module);
+        out +=
+            std::format("inline constexpr std::uint32_t kSchemaVersion = {}U;\n\n", schema.version);
     }
     for (const Constant& constant : schema.constants) {
         out += comment(constant.doc, "///");

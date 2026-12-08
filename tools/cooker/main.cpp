@@ -79,6 +79,7 @@ int main(int argc, char** argv) {
         kagami::logError("kagami_cook: --source and --out are required");
         return 2;
     }
+    options.deferGarbageCollection = watchMode;
     auto jobs = kagami::JobSystem::create({});
     if (!jobs) {
         kagami::logError("{}", jobs.error().message);

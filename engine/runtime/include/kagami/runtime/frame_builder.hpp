@@ -24,6 +24,12 @@ public:
     /// Uploads the rect-light proxy panel.
     [[nodiscard]] static Result<FrameBuilder> create(renderer::Renderer& renderer);
 
+    /// Invalidates motion and accumulation history after an asset replacement.
+    void invalidateHistory() noexcept {
+        revision_.reset();
+        previousCamera_.reset();
+    }
+
     /// Builds the next frame. The returned spans stay valid until the next build() call.
     [[nodiscard]] Result<renderer::FrameDesc> build(const World& world, const AssetLibrary& assets,
                                                     renderer::Renderer& renderer);

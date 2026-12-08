@@ -38,6 +38,7 @@ constexpr std::uint8_t kSampleFloat = 0x80;
 struct FormatInfo {
     std::uint32_t vkFormat;
     std::uint8_t model;
+    std::uint8_t primaries;
     std::uint8_t transfer;
     std::uint8_t channelFlags;
     std::uint32_t sampleUpper;
@@ -46,12 +47,12 @@ struct FormatInfo {
 FormatInfo formatInfo(TextureFormat format) {
     switch (format) {
     case TextureFormat::Bc7Unorm:
-        return {kVkBc7Unorm, kModelBc7, kTransferLinear, 0, 0xFFFFFFFFU};
+        return {kVkBc7Unorm, kModelBc7, 0, kTransferLinear, 0, 0xFFFFFFFFU};
     case TextureFormat::Bc7Srgb:
-        return {kVkBc7Srgb, kModelBc7, kTransferSrgb, 0, 0xFFFFFFFFU};
+        return {kVkBc7Srgb, kModelBc7, kPrimariesBt709, kTransferSrgb, 0, 0xFFFFFFFFU};
     case TextureFormat::Bc6hUfloat:
-        return {kVkBc6hUfloat, kModelBc6h, kTransferLinear, kSampleFloat,
-                std::bit_cast<std::uint32_t>(1.0F)};
+        return {kVkBc6hUfloat,   kModelBc6h,   0,
+                kTransferLinear, kSampleFloat, std::bit_cast<std::uint32_t>(1.0F)};
     }
     return {};
 }
@@ -74,7 +75,7 @@ void writeDfd(BinaryWriter& out, const FormatInfo& info) {
     out.u32(kDfdBytes);
     out.u32(0);                              // vendorId 0 (Khronos), descriptorType 0 (basic)
     out.u32(2U | ((kDfdBytes - 4U) << 16U)); // versionNumber 2, descriptorBlockSize
-    out.u32(info.model | (std::uint32_t{kPrimariesBt709} << 8U) |
+    out.u32(info.model | (std::uint32_t{info.primaries} << 8U) |
             (std::uint32_t{info.transfer} << 16U)); // flags 0: straight alpha
     out.u32(3U | (3U << 8U));                       // texelBlockDimension 4x4x1x1 (value - 1)
     out.u32(kBlockBytes);                           // bytesPlane0..3
@@ -91,7 +92,7 @@ std::size_t ktx2LevelBytes(std::uint32_t width, std::uint32_t height,
                            std::uint32_t level) noexcept {
     const std::uint32_t w = std::max(width >> level, 1U);
     const std::uint32_t h = std::max(height >> level, 1U);
-    return std::size_t{(w + 3) / 4} * ((h + 3) / 4) * kBlockBytes;
+    return ((std::size_t{w} + 3) / 4) * ((std::size_t{h} + 3) / 4) * kBlockBytes;
 }
 
 std::vector<std::byte> writeKtx2(const Ktx2Image& image) {

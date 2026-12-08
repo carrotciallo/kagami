@@ -7,6 +7,7 @@
 #include <kagami/core/binary_io.hpp>
 #include <kagami/core/log.hpp>
 #include <kagami/platform/system.hpp>
+#include <kagami/runtime/components.hpp>
 
 #include <algorithm>
 #include <format>
@@ -95,6 +96,8 @@ void collectGarbage(const std::filesystem::path& outDir, const runtime::Manifest
     BinaryWriter out;
     out.u32(kCookDbMagic);
     out.u32(kCookerVersion);
+    out.u32(runtime::cooked::kSchemaVersion);
+    out.u32(runtime::kSchemaVersion);
     out.u32(static_cast<std::uint32_t>(records.size()));
     for (const auto& [source, record] : records) {
         out.string(source);
@@ -116,7 +119,8 @@ void collectGarbage(const std::filesystem::path& outDir, const runtime::Manifest
 /// An unreadable or older database yields an empty map.
 [[nodiscard]] std::map<std::string, CookRecord> readCookDb(std::span<const std::byte> bytes) {
     BinaryReader in(bytes);
-    if (in.u32() != kCookDbMagic || in.u32() != kCookerVersion) {
+    if (in.u32() != kCookDbMagic || in.u32() != kCookerVersion ||
+        in.u32() != runtime::cooked::kSchemaVersion || in.u32() != runtime::kSchemaVersion) {
         return {};
     }
     std::map<std::string, CookRecord> records;
@@ -202,17 +206,22 @@ Result<CookStats> Cooker::cookAll() {
     if (!manifest) {
         return std::unexpected(manifest.error());
     }
-    if (auto written = platform::writeFileAtomic(options_.outDir / "manifest.bin",
-                                                 runtime::writeManifest(*manifest));
-        !written) {
-        return std::unexpected(written.error());
+    const std::filesystem::path manifestPath = options_.outDir / "manifest.bin";
+    const std::vector<std::byte> manifestBytes = runtime::writeManifest(*manifest);
+    const auto previousManifest = platform::readFile(manifestPath);
+    if (!previousManifest || *previousManifest != manifestBytes) {
+        if (auto written = platform::writeFileAtomic(manifestPath, manifestBytes); !written) {
+            return std::unexpected(written.error());
+        }
     }
     if (auto written = platform::writeFileAtomic(options_.outDir / "cookdb.bin", writeCookDb(next));
         !written) {
         return std::unexpected(written.error());
     }
     records_ = std::move(next);
-    collectGarbage(options_.outDir, *manifest);
+    if (!options_.deferGarbageCollection) {
+        collectGarbage(options_.outDir, *manifest);
+    }
     return stats;
 }
 

@@ -8,7 +8,6 @@
 #include <iostream>
 #include <mutex>
 #include <thread>
-#include <type_traits>
 #include <utility>
 
 #ifdef _WIN32
@@ -28,18 +27,6 @@
 #endif
 
 namespace kagami::agent_mcp {
-#ifdef _WIN32
-namespace {
-template <typename T>
-[[nodiscard]] HANDLE toHandle(T handle) {
-    if constexpr (std::is_pointer_v<T>) {
-        return static_cast<HANDLE>(handle);
-    } else {
-        return reinterpret_cast<HANDLE>(static_cast<std::uintptr_t>(handle));
-    }
-}
-} // namespace
-#endif
 
 struct StdioTransport::Impl {
     std::mutex mutex;
@@ -50,6 +37,7 @@ struct StdioTransport::Impl {
 #ifdef _WIN32
     std::atomic<bool> stopping{false};
     std::atomic<bool> finished{false};
+    std::atomic<HANDLE> readerHandle{nullptr};
 #else
     int wakeFd = -1;
 #endif
@@ -140,6 +128,14 @@ StdioTransport::StdioTransport() : impl_(std::make_unique<Impl>()) {
     impl_->reader = std::thread([impl = impl_.get()] {
         const HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
         std::string pending;
+        HANDLE readerHandle = nullptr;
+        if (DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(),
+                            &readerHandle, 0, FALSE, DUPLICATE_SAME_ACCESS) == 0) {
+            impl->markEof(pending);
+            impl->finished.store(true, std::memory_order_release);
+            return;
+        }
+        impl->readerHandle.store(readerHandle, std::memory_order_release);
         std::array<char, 4096> buffer{};
         while (!impl->stopping.load(std::memory_order_acquire) && input != nullptr &&
                input != INVALID_HANDLE_VALUE) {
@@ -164,12 +160,16 @@ StdioTransport::~StdioTransport() {
 #ifdef _WIN32
     impl_->stopping.store(true, std::memory_order_release);
     if (impl_->reader.joinable()) {
-        const HANDLE handle = toHandle(impl_->reader.native_handle());
         while (!impl_->finished.load(std::memory_order_acquire)) {
-            CancelSynchronousIo(handle);
+            if (const HANDLE handle = impl_->readerHandle.load(std::memory_order_acquire)) {
+                CancelSynchronousIo(handle);
+            }
             Sleep(1);
         }
         impl_->reader.join();
+        if (const HANDLE handle = impl_->readerHandle.load(std::memory_order_acquire)) {
+            CloseHandle(handle);
+        }
     }
 #else
     if (impl_->wakeFd >= 0) {

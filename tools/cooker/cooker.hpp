@@ -32,6 +32,7 @@ struct CookOptions {
     std::filesystem::path outDir;
     std::vector<std::filesystem::path> searchPaths; ///< For meta `source` entries.
     JobSystem* jobs = nullptr;                      ///< Null cooks serially.
+    bool deferGarbageCollection = false;            ///< Keep old artifacts for concurrent readers.
 };
 
 struct CookStats {

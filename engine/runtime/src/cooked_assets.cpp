@@ -33,9 +33,9 @@ bool readArray(BinaryReader& in, std::uint32_t count, std::vector<T>& values) {
 }
 
 template <typename T>
-bool readRecords(BinaryReader& in, std::uint32_t count, std::vector<T>& values) {
-    // Each record is at least one byte, so a count beyond the remaining bytes is corrupt.
-    if (count > in.remaining()) {
+bool readRecords(BinaryReader& in, std::uint32_t count, std::size_t serializedSize,
+                 std::vector<T>& values) {
+    if (count > in.remaining() / serializedSize) {
         in.fail();
         return false;
     }
@@ -56,24 +56,39 @@ bool rangesValid(const CookedMesh& mesh) {
                std::ranges::all_of(indices,
                                    [vertexCount](std::uint32_t i) { return i < vertexCount; });
     };
-    return indicesValid(mesh.indices) && !mesh.indices.empty() &&
+    return !mesh.meshlets.meshlets.empty() && indicesValid(mesh.indices) && !mesh.indices.empty() &&
            indicesValid(mesh.clusterIndices) && indicesValid(mesh.blasLodIndices) &&
            std::ranges::all_of(mesh.meshlets.vertices,
                                [vertexCount](std::uint32_t i) { return i < vertexCount; }) &&
-           std::ranges::all_of(mesh.meshlets.meshlets,
-                               [&](const gpu::Meshlet& m) {
-                                   return inRange(m.vertexOffset, m.vertexCount,
-                                                  mesh.meshlets.vertices.size()) &&
-                                          inRange(m.triangleOffset, m.triangleCount,
-                                                  mesh.meshlets.triangles.size());
-                               }) &&
+           std::ranges::all_of(
+               mesh.meshlets.meshlets,
+               [&](const gpu::Meshlet& m) {
+                   if (m.vertexCount > gpu::kMeshletMaxVertices ||
+                       m.triangleCount > gpu::kMeshletMaxTriangles ||
+                       !inRange(m.vertexOffset, m.vertexCount, mesh.meshlets.vertices.size()) ||
+                       !inRange(m.triangleOffset, m.triangleCount,
+                                mesh.meshlets.triangles.size())) {
+                       return false;
+                   }
+                   for (std::uint32_t t = 0; t < m.triangleCount; ++t) {
+                       const std::uint32_t packed = mesh.meshlets.triangles[m.triangleOffset + t];
+                       if ((packed & 0xffU) >= m.vertexCount ||
+                           ((packed >> 8U) & 0xffU) >= m.vertexCount ||
+                           ((packed >> 16U) & 0xffU) >= m.vertexCount) {
+                           return false;
+                       }
+                   }
+                   return true;
+               }) &&
            std::ranges::all_of(mesh.clusters,
                                [&](const cooked::Cluster& c) {
-                                   return inRange(c.indexOffset, c.indexCount,
+                                   return c.indexCount % 3 == 0 &&
+                                          inRange(c.indexOffset, c.indexCount,
                                                   mesh.clusterIndices.size());
                                }) &&
            std::ranges::all_of(mesh.blasLods, [&](const cooked::BlasLod& l) {
-               return inRange(l.indexOffset, l.indexCount, mesh.blasLodIndices.size());
+               return l.indexCount % 3 == 0 &&
+                      inRange(l.indexOffset, l.indexCount, mesh.blasLodIndices.size());
            });
 }
 
@@ -82,6 +97,9 @@ bool rangesValid(const CookedMesh& mesh) {
 MeshletSet buildMeshlets(std::span<const gpu::MeshVertex> vertices,
                          std::span<const std::uint32_t> indices) {
     const std::size_t indexCount = indices.size();
+    if (vertices.empty() || indexCount == 0 || indexCount % 3 != 0) {
+        return {};
+    }
     const float* positions = &vertices[0].position.x;
     const std::size_t bound =
         meshopt_buildMeshletsBound(indexCount, gpu::kMeshletMaxVertices, gpu::kMeshletMaxTriangles);
@@ -177,9 +195,9 @@ Result<CookedMesh> readCookedMesh(std::span<const std::byte> bytes) {
                       readArray(in, header.meshletCount, mesh.meshlets.meshlets) &&
                       readArray(in, header.meshletVertexCount, mesh.meshlets.vertices) &&
                       readArray(in, header.meshletTriangleCount, mesh.meshlets.triangles) &&
-                      readRecords(in, header.clusterCount, mesh.clusters) &&
+                      readRecords(in, header.clusterCount, 52, mesh.clusters) &&
                       readArray(in, header.clusterIndexCount, mesh.clusterIndices) &&
-                      readRecords(in, header.blasLodCount, mesh.blasLods) &&
+                      readRecords(in, header.blasLodCount, 12, mesh.blasLods) &&
                       readArray(in, header.blasLodIndexCount, mesh.blasLodIndices);
     if (!read || in.remaining() != 0 || !rangesValid(mesh)) {
         return makeError(ErrorCode::InvalidArgument, "corrupt .kmesh");
@@ -216,14 +234,17 @@ Result<CookedModel> readCookedModel(std::span<const std::byte> bytes) {
     cooked::ModelHeader header;
     cooked::read(in, header);
     CookedModel model{.boundsMin = header.boundsMin, .boundsMax = header.boundsMax};
-    const bool read = readRecords(in, header.materialCount, model.materials) &&
-                      readRecords(in, header.partCount, model.parts);
+    const bool read = readRecords(in, header.materialCount, 108, model.materials) &&
+                      readRecords(in, header.partCount, 20, model.parts);
     const bool valid = read && in.remaining() == 0 && !model.parts.empty() &&
                        std::ranges::all_of(model.parts, [&](const cooked::Part& part) {
                            return part.material < model.materials.size() && !part.mesh.isNull();
                        });
     if (!valid) {
-        return makeError(ErrorCode::InvalidArgument, "corrupt .kmodel");
+        return makeError(ErrorCode::InvalidArgument,
+                         std::format("corrupt .kmodel: read={} remaining={} materials={} parts={}",
+                                     read, in.remaining(), model.materials.size(),
+                                     model.parts.size()));
     }
     return model;
 }
