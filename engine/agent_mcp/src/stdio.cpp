@@ -8,6 +8,7 @@
 #include <iostream>
 #include <mutex>
 #include <thread>
+#include <type_traits>
 #include <utility>
 
 #ifdef _WIN32
@@ -27,6 +28,18 @@
 #endif
 
 namespace kagami::agent_mcp {
+#ifdef _WIN32
+namespace {
+template <typename T>
+[[nodiscard]] HANDLE toHandle(T handle) {
+    if constexpr (std::is_pointer_v<T>) {
+        return static_cast<HANDLE>(handle);
+    } else {
+        return reinterpret_cast<HANDLE>(static_cast<std::uintptr_t>(handle));
+    }
+}
+} // namespace
+#endif
 
 struct StdioTransport::Impl {
     std::mutex mutex;
@@ -151,7 +164,7 @@ StdioTransport::~StdioTransport() {
 #ifdef _WIN32
     impl_->stopping.store(true, std::memory_order_release);
     if (impl_->reader.joinable()) {
-        auto* const handle = static_cast<HANDLE>(impl_->reader.native_handle());
+        const HANDLE handle = toHandle(impl_->reader.native_handle());
         while (!impl_->finished.load(std::memory_order_acquire)) {
             CancelSynchronousIo(handle);
             Sleep(1);
