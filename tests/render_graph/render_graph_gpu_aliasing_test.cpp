@@ -31,15 +31,25 @@ struct BusyLoopParams {
 
 } // namespace
 
-TEST_CASE("aliased transients share memory and keep results exact across frames") {
+TEST_CASE("aliased transients stay isolated with two frames in flight and reuse their slot") {
     auto device = test::createDevice();
     const auto spirv = test::loadSpirv("rhi/shaders/buffer_checksum");
     const auto pipeline = test::checksumPipeline(*device, spirv);
+    const auto busySpirv = test::loadSpirv("render_graph/shaders/busy_loop");
+    const auto busyPipeline =
+        test::value(device->createComputePipeline(rhi::ComputePipelineDesc{
+                        .compute = {busySpirv, "computeMain"}, .debugName = "in_flight_work"}),
+                    "busy pipeline");
     static constexpr std::uint32_t kCount = 1U << 20U; // 4 MiB per buffer
     static constexpr std::size_t kStages = 6;
-    const auto output =
-        test::hostBuffer(*device, std::uint64_t{kCount} * sizeof(std::uint32_t),
-                         rhi::MemoryLocation::Readback, rhi::BufferUsage::TransferDst, "chain_out");
+    static constexpr std::size_t kFrames = rhi::kFramesInFlight + 1;
+    static_assert(rhi::kFramesInFlight == 2);
+    std::array<rhi::BufferHandle, kFrames> outputs{};
+    for (auto& output : outputs) {
+        output = test::hostBuffer(*device, std::uint64_t{kCount} * sizeof(std::uint32_t),
+                                  rhi::MemoryLocation::Readback, rhi::BufferUsage::TransferDst,
+                                  "chain_out");
+    }
     const auto transientUsed = [&] {
         return device->memoryStats()
             .categories[static_cast<std::size_t>(rhi::MemoryCategory::TransientTargets)]
@@ -48,52 +58,92 @@ TEST_CASE("aliased transients share memory and keep results exact across frames"
     const std::uint64_t baseline = transientUsed();
 
     rg::RenderGraph graph(device.get());
-    std::vector<std::uint64_t> usedAfterFrame;
-    // Three frames: the first two fill both frame slots, the third reuses slot 0's placement.
-    for (std::uint32_t frame = 0; frame < 3; ++frame) {
-        const std::uint32_t seed = frame + 1;
-        test::runFrame(*device, graph, [&](rg::RenderGraph& g) {
-            std::array<rg::BufferId, kStages> chain{};
-            for (std::size_t i = 0; i < kStages; ++i) {
-                chain[i] = g.createBuffer(test::storageBuffer(kCount, "chain"));
-            }
-            {
-                const rg::BufferId first = chain[0];
-                auto pass =
-                    g.addPass("seed", QueueType::Graphics, [first, seed](rg::PassContext& c) {
-                        c.commands().fillBuffer(c.buffer(first), 0, std::uint64_t{kCount} * 4,
-                                                seed);
-                    });
-                chain[0] = pass.write(chain[0], rg::Access::TransferDst);
-            }
-            for (std::size_t i = 1; i < kStages; ++i) {
-                chain[i] = test::addChecksum(g, "step", QueueType::Graphics, pipeline, chain[i - 1],
-                                             chain[i], kCount);
-            }
-            auto out = test::importBuffer(g, output, "chain_out");
-            const rg::BufferId last = chain[kStages - 1];
-            auto pass = g.addPass("copy_out", QueueType::Graphics, [last, out](rg::PassContext& c) {
-                c.commands().copyBuffer(c.buffer(last), 0, c.buffer(out), 0,
-                                        std::uint64_t{kCount} * 4);
-            });
-            pass.read(last, rg::Access::TransferSrc);
-            out = pass.write(out, rg::Access::TransferDst);
-            test::exportToHost(g, out);
-            return out;
-        });
-        usedAfterFrame.push_back(transientUsed() - baseline);
-
-        std::uint32_t expected = seed;
+    // Record and submit only; each returned point survives the next graph.reset().
+    const auto submitFrame = [&](std::size_t frame, std::uint64_t& address) {
+        const auto seed = static_cast<std::uint32_t>(frame + 1);
+        test::unwrap(device->beginFrame(), "beginFrame");
+        graph.reset();
+        auto& g = graph;
+        std::array<rg::BufferId, kStages> chain{};
+        for (std::size_t i = 0; i < kStages; ++i) {
+            chain[i] = g.createBuffer(test::storageBuffer(kCount, "chain"));
+        }
+        {
+            const rg::BufferId first = chain[0];
+            // Bounded GPU work lets the host submit frame B before A completes. This
+            // reuses the existing overlap shader; it never polls or waits on the GPU.
+            auto pass = g.addPass(
+                "in_flight_work", QueueType::Graphics, [first, busyPipeline](rg::PassContext& c) {
+                    c.commands().bindPipeline(busyPipeline);
+                    c.commands().pushConstants(
+                        BusyLoopParams{.output = c.device().bufferAddress(c.buffer(first)),
+                                       .iterations = 1U << 17U,
+                                       .count = 4096});
+                    c.commands().dispatch(4096 / 64, 1, 1);
+                });
+            chain[0] = pass.write(chain[0], rg::Access::StorageWrite, rg::ShaderStages::Compute);
+            pass.sideEffect(); // Keep the workload even though seed overwrites it.
+        }
+        {
+            const rg::BufferId first = chain[0];
+            auto pass =
+                g.addPass("seed", QueueType::Graphics, [first, seed, &address](rg::PassContext& c) {
+                    address = c.device().bufferAddress(c.buffer(first));
+                    c.commands().fillBuffer(c.buffer(first), 0, std::uint64_t{kCount} * 4, seed);
+                });
+            chain[0] = pass.write(chain[0], rg::Access::TransferDst);
+        }
         for (std::size_t i = 1; i < kStages; ++i) {
-            expected = test::checksum(expected);
+            chain[i] = test::addChecksum(g, "step", QueueType::Graphics, pipeline, chain[i - 1],
+                                         chain[i], kCount);
         }
-        const auto values = test::readback<std::uint32_t>(*device, output);
-        std::uint32_t wrong = 0;
-        for (const std::uint32_t v : values) {
-            wrong += v == expected ? 0U : 1U;
+        auto out = test::importBuffer(g, outputs[frame], "chain_out");
+        const rg::BufferId last = chain[kStages - 1];
+        auto pass = g.addPass("copy_out", QueueType::Graphics, [last, out](rg::PassContext& c) {
+            c.commands().copyBuffer(c.buffer(last), 0, c.buffer(out), 0, std::uint64_t{kCount} * 4);
+        });
+        pass.read(last, rg::Access::TransferSrc);
+        out = pass.write(out, rg::Access::TransferDst);
+        test::exportToHost(g, out);
+        test::unwrap(g.execute(), "execute");
+        return g.exportSyncPoint(out);
+    };
+    std::array<std::uint64_t, kFrames> usedAfterFrame{};
+    bool observedInFlight = false;
+    static constexpr std::uint32_t kAttempts = 4;
+    for (std::uint32_t attempt = 0; attempt < kAttempts; ++attempt) {
+        std::array<rhi::SyncPoint, kFrames> done{};
+        std::array<std::uint64_t, kFrames> addresses{};
+        for (std::size_t frame = 0; frame < kFrames; ++frame) {
+            done[frame] = submitFrame(frame, addresses[frame]);
+            if (attempt == 0) {
+                usedAfterFrame[frame] = transientUsed() - baseline;
+            }
+            if (frame == 1) {
+                const auto ready = device->wait(done[0], 0);
+                REQUIRE((ready || ready.error().code == kagami::ErrorCode::Timeout));
+                observedInFlight = !ready;
+            }
         }
-        CHECK(wrong == 0);
+        // Only beginFrame's slot-reuse wait may block between the three submissions.
+        for (std::size_t frame = 0; frame < kFrames; ++frame) {
+            test::unwrap(device->wait(done[frame]), "wait readback");
+            auto expected = static_cast<std::uint32_t>(frame + 1);
+            for (std::size_t i = 1; i < kStages; ++i) {
+                expected = test::checksum(expected);
+            }
+            const auto values = test::readback<std::uint32_t>(*device, outputs[frame]);
+            CHECK(std::ranges::all_of(values, [expected](auto v) { return v == expected; }));
+        }
+        CHECK(addresses[0] != 0);
+        CHECK(addresses[0] != addresses[1]);
+        CHECK(addresses[2] == addresses[0]);
+        test::unwrap(device->waitIdle(), "drain attempt");
+        if (observedInFlight) {
+            break;
+        }
     }
+    REQUIRE_MESSAGE(observedInFlight, "never observed frame A pending after frame B submission");
 
     const rg::Plan& plan = graph.plan();
     // Each buffer is live for two consecutive passes, so two ranges suffice for six buffers.
@@ -104,6 +154,7 @@ TEST_CASE("aliased transients share memory and keep results exact across frames"
                         100.0 * static_cast<double>(plan.transientBytes - plan.blockBytes) /
                             static_cast<double>(plan.transientBytes)));
     // One block per frame slot; the third frame reuses slot 0 without new allocations.
+    CHECK(usedAfterFrame[0] > 0);
     CHECK(usedAfterFrame[1] == 2 * usedAfterFrame[0]);
     CHECK(usedAfterFrame[2] == usedAfterFrame[1]);
     test::unwrap(device->waitIdle(), "waitIdle");
