@@ -111,7 +111,7 @@ state changes. The world holds it (`World::actions()`) for the ticks that follow
 - Validation: axes must be finite, and a pressed action must be held or released in the same
   tick.
 
-The session format is version 2 (data_model.md §6). Gameplay that reads only the world, meaning
+The session format is version 4 (data_model.md §6). Gameplay that reads only the world, meaning
 its registry and `actions()`, re-derives its commands on replay. The gate below checks this.
 
 ## 4. Tests
