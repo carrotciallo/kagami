@@ -11,7 +11,7 @@ namespace kagami::runtime {
 namespace {
 
 constexpr std::uint32_t kSessionMagic = 0x4C50524BU; // "KRPL"
-constexpr std::uint32_t kSessionVersion = 1;
+constexpr std::uint32_t kSessionVersion = 2;         // 2: action input (Phase 6).
 
 // --- Leaf values (components use their generated serializers) ---------------------------------
 
@@ -125,6 +125,12 @@ void readFields(BinaryReader& in, SetCharacterInput& c) {
     read(in, c.entity);
     read(in, c.input);
 }
+void writeFields(BinaryWriter& out, const SetActionState& c) {
+    write(out, c.state);
+}
+void readFields(BinaryReader& in, SetActionState& c) {
+    read(in, c.state);
+}
 
 void write(BinaryWriter& out, const Command& command) {
     out.u8(static_cast<std::uint8_t>(command.index()));
@@ -160,6 +166,7 @@ std::vector<std::byte> writeSession(const Session& session) {
     session.start.registry.writeCanonical(out);
     out.u64(session.start.physics.size());
     out.bytes(session.start.physics);
+    write(out, session.start.actions);
     out.u64(session.journal.size());
     for (const JournalEntry& entry : session.journal) {
         out.u64(entry.tick);
@@ -190,6 +197,7 @@ Result<Session> readSession(std::span<const std::byte> bytes) {
     session.start.registry = std::move(*registry);
     const std::span<const std::byte> physics = in.bytes(in.u64());
     session.start.physics.assign(physics.begin(), physics.end());
+    read(in, session.start.actions);
 
     // Counts are bounded by the bytes left (an entry takes at least 17: tick, command index and
     // an entity). The reservation is capped too: an entry is much larger in memory than on disk.

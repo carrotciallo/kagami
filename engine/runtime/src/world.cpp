@@ -12,6 +12,7 @@
 #include <format>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 
 namespace kagami::runtime {
@@ -329,6 +330,9 @@ Result<World> World::create(Registry initial, JobSystem* jobs) {
 }
 
 Result<World> World::create(const Snapshot& snapshot, JobSystem* jobs) {
+    if (auto valid = validateActionState(snapshot.actions); !valid) {
+        return std::unexpected(valid.error());
+    }
     auto physics = createPhysics(jobs);
     if (!physics) {
         return std::unexpected(physics.error());
@@ -341,31 +345,48 @@ Result<World> World::create(const Snapshot& snapshot, JobSystem* jobs) {
     }
     World world(snapshot.registry, std::move(*physics), jobs);
     world.tickIndex_ = snapshot.tick;
+    world.actions_ = snapshot.actions;
     return world;
 }
 
 Snapshot World::snapshot() const {
     BinaryWriter physics;
     physics_.saveState(physics);
-    return Snapshot{.registry = registry_, .physics = physics.take(), .tick = tickIndex_};
+    return Snapshot{
+        .registry = registry_, .physics = physics.take(), .tick = tickIndex_, .actions = actions_};
 }
 
 std::uint64_t World::stateHash() const {
     BinaryWriter state;
     registry_.writeCanonical(state);
     physics_.saveState(state);
+    write(state, actions_);
     return hash64(state.view());
 }
 
 Result<CommandResult> World::execute(const Command& command) {
-    return std::visit([this](const auto& c) { return run(registry_, physics_, c); }, command);
+    return std::visit(
+        [this]<typename C>(const C& c) -> Result<CommandResult> {
+            if constexpr (std::is_same_v<C, SetActionState>) {
+                if (auto valid = validateActionState(c.state); !valid) {
+                    return std::unexpected(valid.error());
+                }
+                actions_ = c.state;
+                return CommandResult{};
+            } else {
+                return run(registry_, physics_, c);
+            }
+        },
+        command);
 }
 Result<CommandResult> World::apply(const Command& command) {
     auto result = execute(command);
     if (!result) {
         return result;
     }
-    ++revision_;
+    if (!std::holds_alternative<SetActionState>(command)) {
+        ++revision_; // Input is not a scene edit: renderer history stays valid.
+    }
     if (snapshot_) {
         pending_.push_back(command);
     } else {
@@ -402,6 +423,7 @@ Result<void> World::rollback() {
     // Structure from the registry (bodies added, removed or reconfigured since begin), then the
     // step state. Both come from this world, so neither can fail.
     registry_ = std::move(snapshot_->registry);
+    actions_ = snapshot_->actions;
     const bool rebuilt = rebuildPhysics(physics_, registry_).has_value();
     const bool restored = physics_.restoreState(snapshot_->physics).has_value();
     KAGAMI_ASSERT(rebuilt && restored, "rollback snapshot does not match its world");
