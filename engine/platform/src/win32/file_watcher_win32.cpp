@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <kagami/core/assert.hpp>
 #include <kagami/platform/file_watcher.hpp>
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -127,9 +128,7 @@ FileWatcher::~FileWatcher() {
 }
 
 bool FileWatcher::poll() {
-    if (handle_ == -1) {
-        return false;
-    }
+    KAGAMI_ASSERT(handle_ != -1, "poll() on a moved-from FileWatcher");
     WatchState& state = *stateOf(handle_);
     bool changed = false;
     for (const DirectoryWatch& watch : state.watches) {

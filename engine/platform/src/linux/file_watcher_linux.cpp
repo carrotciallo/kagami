@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <kagami/core/assert.hpp>
 #include <kagami/platform/file_watcher.hpp>
 
 #include <sys/inotify.h>
@@ -20,9 +21,8 @@ constexpr std::uint32_t kEvents =
 constexpr std::uint32_t kAppeared = IN_CREATE | IN_MOVED_TO;
 constexpr std::uint32_t kIsDirectory = IN_ISDIR;
 
-/// Adds a watch for `root` and every directory below it (re-adding one is harmless).
-void watchTree(int fd, const std::filesystem::path& root) {
-    inotify_add_watch(fd, root.c_str(), kEvents);
+/// Adds a watch for every directory below `root` (re-adding one is harmless).
+void watchSubdirectories(int fd, const std::filesystem::path& root) {
     std::error_code error;
     for (auto it = std::filesystem::recursive_directory_iterator(root, error);
          !error && it != std::filesystem::recursive_directory_iterator(); it.increment(error)) {
@@ -50,7 +50,7 @@ Result<FileWatcher> FileWatcher::create(const std::filesystem::path& root) {
         return makeError(ErrorCode::NotFound, std::format("cannot watch {}: {}", root.string(),
                                                           std::system_category().message(error)));
     }
-    watchTree(fd, root);
+    watchSubdirectories(fd, root);
     return FileWatcher(root, fd);
 }
 
@@ -70,11 +70,9 @@ FileWatcher::~FileWatcher() {
 }
 
 bool FileWatcher::poll() {
+    KAGAMI_ASSERT(handle_ >= 0, "poll() on a moved-from FileWatcher");
     const int fd = static_cast<int>(handle_);
     alignas(inotify_event) std::array<char, 4096> buffer{};
-    if (handle_ < 0) {
-        return false;
-    }
     bool changed = false;
     bool newDirectory = false;
     bool overflow = false;
@@ -94,7 +92,7 @@ bool FileWatcher::poll() {
         }
     }
     if (newDirectory || overflow) {
-        watchTree(fd, root_);
+        watchSubdirectories(fd, root_);
     }
     return changed;
 }
