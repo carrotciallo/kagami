@@ -7,7 +7,7 @@
 
 An experimental cross-platform 3D and HD-2D game engine written in **C++23** and **Slang**, architected from the ground up around hardware ray tracing as the sole lighting truth, end-to-end GPU-driven execution on **Vulkan 1.4**, native wide-gamut HDR, and an agent-native **MCP** control plane.
 
-> **Early Development**: Kagami is built incrementally against strict automated gates ([docs/roadmap.md](./docs/roadmap.md)). Subsystems through Phase 4 (*Mirror-0*, [go/no-go approved](./docs/rfc/0001-mirror-0-review.md)) are complete. Phase 5a (Schema, ECS & Cooker) implementation and external audit remediation are complete; hosted CI passes on Linux and MSVC.
+> **Early Development**: Kagami is built incrementally against strict automated gates ([docs/roadmap.md](./docs/roadmap.md)). Subsystems through Phase 4 (*Mirror-0*, [go/no-go approved](./docs/rfc/0001-mirror-0-review.md)) are complete. Phase 5a (Schema, ECS & Cooker) is complete. Phase 5b (Tier 1 Physics & Deterministic Replay) is implemented and locally verified; its external audit is pending.
 
 ---
 
@@ -21,7 +21,8 @@ An experimental cross-platform 3D and HD-2D game engine written in **C++23** and
 | **3 — Render Graph** | Declarative multi-queue pass graph, automatic `synchronization2` barriers & queue-family transfers, transient aliasing, Tracy CPU/GPU zones | Done |
 | **4 — Prototype "Mirror-0"** | Mesh-shaded Visibility Buffer, inline `RayQuery` direct + 1-bounce diffuse GI, ACES 2.0 SDR/HDR10, minimal runtime & stdio MCP server | Done (Go approved) |
 | **5a — Schema, ECS & Cooker** | Schema-driven ECS, offline cooker, cooked asset formats, manifest-based runtime loading and model hot reload | Implementation, audit remediation and hosted CI complete |
-| **5b–10b — Runtime, Lighting, HD-2D, Audio, Export** | Deterministic Jolt/Box2D physics, Luau scripting, ReSTIR/denoising/TAAU/streaming, HD-2D & CJK text, Steam Audio, Windows parity & standalone export | Planned |
+| **5b — Tier 1 Physics & Deterministic Replay** | Jolt (double precision, cross-platform deterministic) on the core job system, `CharacterVirtual`, ECS-driven structural rollback, replay sessions with a 10-minute 3-run determinism gate | Implemented; external audit pending |
+| **6–10b — Runtime, Lighting, HD-2D, Audio, Export** | Box2D physics, Luau scripting, ReSTIR/denoising/TAAU/streaming, HD-2D & CJK text, Steam Audio, Windows parity & standalone export | Planned |
 | **11 — Showcase Game** | Complete, genuinely fun game demonstrating all mandatory engine features, exportable as standalone Windows & Linux builds | Planned |
 
 **Hardware verification scope**: GPU suites pass with zero messages under both Khronos Synchronization Validation and GPU-Assisted Validation on an AMD RX 7900 XT (Linux, Mesa RADV 26.2, Vulkan 1.4). Headless RHI, Render Graph, renderer and runtime suites also pass both validation modes on an Intel Arc B390 (Linux, Mesa 26.2.8, Vulkan loader/layer 1.4.363). NVIDIA drivers, Intel windowed presentation, physical HDR10 presentation, and native Windows GPU runtime remain unverified.
@@ -46,7 +47,7 @@ Dependencies flow strictly top-to-bottom. Same-layer edges are forbidden except 
 ```text
 L5  engine/agent_mcp      [prototype] MCP server, frame-boundary transactions, geometric perception
  ↓
-L4  engine/runtime        [Phase 5a] Archetype ECS, cooked assets, model hot reload
+L4  engine/runtime        [Phase 5b] Archetype ECS, cooked assets, model hot reload, physics sync, replay
  ↓
 L3  engine/renderer       [prototype] VisBuffer, RT lighting, denoise/upscale, ACES 2.0 HDR, HD-2D
     engine/render_2d      [planned]   Quad batcher, bindless 2D atlases, MSDF text
@@ -54,7 +55,7 @@ L3  engine/renderer       [prototype] VisBuffer, RT lighting, denoise/upscale, A
 L2  engine/render_graph   [done]      Multi-queue pass graph, barrier derivation, transient aliasing
  ↓
 L1  engine/rhi            [done]      Narrow Vulkan 1.4 backend (BDA/bindless, BLAS/TLAS, HDR swapchain)
-    engine/physics        [planned]   Tier 1 CPU physics (Jolt 3D, Box2D v3 2D)
+    engine/physics        [Phase 5b]  Tier 1 CPU physics (Jolt 3D; Box2D v3 2D planned)
     engine/animation      [planned]   CPU pose evaluation (ozz-animation)
     engine/audio          [planned]   Real-time audio thread, Steam Audio DSP
  ↓
@@ -71,11 +72,12 @@ L0  engine/core           [done]      Arenas, generational handles, job system, 
 | :--- | :--- | :--- |
 | **Compiler** | GCC 14 · Clang 19 · MSVC 19.44 (VS 2022 17.14) | C++23 (`CMAKE_CXX_EXTENSIONS OFF`), `-Werror` / `/WX` |
 | **Build Tools** | CMake ≥ 3.30, Ninja | Out-of-source builds via `CMakePresets.json` |
+| **CPU** | x86-64 with AVX2, BMI, LZCNT and F16C | Jolt Physics is built with these instruction sets |
 | **Vulkan Runtime** | Vulkan 1.4 driver + RT & mesh shader extensions | Hardware-RT GPU with ≥ 8 GB VRAM for GPU tests; loader & Khronos validation layers ≥ `1.4.357` |
 | **Linux Packages** | `pkg-config`, `libwayland-dev`, `wayland-protocols`, `libxkbcommon-dev`, `libdecor-0-dev`, `weston` | `weston` is used for private headless Wayland tests |
 
 Pinned dependencies fetched automatically by CMake with SHA-256 verification (no manual `slangc` install needed):
-- **Slang** `v2026.22.1`, **Vulkan-Headers** & **volk** `vulkan-sdk-1.4.363.0`, **VMA** `v3.5.0`, **cgltf** `v1.15`, **meshoptimizer** `v1.3` (including `clusterlod.h`), **stb** (pinned commit), **yyjson** `0.13.0`, **xxHash** `v0.8.4`, AMD **CMP_Core** `V4.6.0` (offline cooker only), **doctest** `v2.5.3` & **FLIP** (tests only), and optional **Tracy** `v0.15.0` (`profile` preset).
+- **Slang** `v2026.22.1`, **Vulkan-Headers** & **volk** `vulkan-sdk-1.4.363.0`, **VMA** `v3.5.0`, **cgltf** `v1.15`, **meshoptimizer** `v1.3` (including `clusterlod.h`), **stb** (pinned commit), **yyjson** `0.13.0`, **xxHash** `v0.8.4`, **Jolt Physics** `v5.7.0`, AMD **CMP_Core** `V4.6.0` (offline cooker only), **doctest** `v2.5.3` & **FLIP** (tests only), and optional **Tracy** `v0.15.0` (`profile` preset).
 
 ---
 
@@ -154,7 +156,7 @@ ctest --preset msvc-dev
 - [AGENTS.md](./AGENTS.md) — Engineering governance, code-shape rules, and verification requirements
 - [docs/roadmap.md](./docs/roadmap.md) — Phased delivery plan, exit criteria, and recorded outcomes
 - [docs/prototype.md](./docs/prototype.md) — Phase 4 *Mirror-0* vertical-slice architecture gate
-- [docs/data_model.md](./docs/data_model.md) — Phase 5a schema, cooker and runtime asset design
+- [docs/data_model.md](./docs/data_model.md) — Phase 5a schema, cooker and runtime asset design; Phase 5b physics and replay
 - [docs/render_graph.md](./docs/render_graph.md) — Declarative Render Graph design
 - [docs/rfc/0001-mirror-0-review.md](./docs/rfc/0001-mirror-0-review.md) — Mirror-0 go/no-go review with measured evidence
 

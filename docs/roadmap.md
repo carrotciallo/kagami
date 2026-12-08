@@ -185,7 +185,9 @@ Defined in [prototype.md](./prototype.md): a closed room rendered through the me
 - Snapshot → mutate → rollback restores a byte-identical hash including Jolt dynamic state, `CharacterVirtual` state, and **structural mutations** (adding/removing bodies and modifying shape/friction parameters before rollback).
 - Physics at 100 km from origin behaves within tolerance of the same scene at the origin.
 
-**Dependencies to approve**: Jolt Physics.
+**Dependencies**: Jolt Physics v5.7.0 (MIT), approved 2026-12-08 and fetched as a SHA-256-pinned archive with `DOUBLE_PRECISION` and `CROSS_PLATFORM_DETERMINISTIC`.
+
+**Outcome (2026-12-08 — implemented and locally verified; hosted CI and external audit pending)**: `engine/physics` wraps Jolt behind POD descriptors and caller-chosen ids, with Jolt jobs running on the core job system. `RigidBody`, `Character` and `CharacterInput` are schema components; the runtime steps physics after the schedule each tick, and rollback rebuilds topology from the registry snapshot under the same ids before restoring Jolt and `CharacterVirtual` state. Replay sessions (`.krpl`) hold the start snapshot, the committed journal and per-tick hashes. The design is in [data_model.md §6](./data_model.md#6-physics-and-replay). Large worlds use double-precision positions end to end instead of physics origin rebasing; the 100 km test compares the same scene at the origin and at (100 km, 0, −100 km) within 1 mm. Exit criteria: the 36000-tick scripted session (debris, kinematic sweeper, four characters, committed and rolled-back structural edits) replays with identical per-tick hashes in three processes on four workers; structural rollback (bodies added and removed, shape and friction changed) is byte-identical; the 100 km test passes. Jolt is compiled with optimization in Debug presets, which cut the probe from ~34 s to ~6 s per run. Verification: `dev`, `gcc-dev`, `release` (50/50), `asan`, `tsan` (49/49; replay gate 23 s + 88 s under ASan), and `mingw-cross` (27/27 under Wine; MinGW needs `-Wa,-muse-unaligned-vector-move` for Jolt's AVX2 code). MCP tools for physics are deferred to Phase 6.
 
 ---
 

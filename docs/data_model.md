@@ -1,7 +1,8 @@
-# Data Model LLD — Schema, ECS, Cooker (Phase 5a)
+# Data Model LLD — Schema, ECS, Cooker, Physics & Replay (Phases 5a–5b)
 
 Low-level design for Charter §19 (scene data, schema) and §20 (assets). The roadmap entry is
-[Phase 5a](./roadmap.md#phase-5a--schema-ecs--cooker).
+[Phase 5a](./roadmap.md#phase-5a--schema-ecs--cooker); §6 covers
+[Phase 5b](./roadmap.md#phase-5b--tier-1-physics--deterministic-replay) (Charter §4, §15).
 
 ## 1. Schema and generator
 
@@ -136,3 +137,79 @@ are procmesh recipes, the four sample models are metas with a `"source"` found o
 path, and the layout is `assets/mirror0/mirror0.scene.json`. The `kagami_mirror0_assets` target
 cooks them for the viewer; the `assets.mirror0.cook` ctest fixture does so for the GPU suites
 (skipped without a device, so hosted CI never runs a cold cook).
+
+## 6. Physics and replay
+
+**Module.** `engine/physics` wraps Jolt v5.7.0 built with `DOUBLE_PRECISION` and
+`CROSS_PLATFORM_DETERMINISTIC`. Jolt stays private: the public `physics::World` takes POD
+descriptors (`BodyDesc`, `CharacterDesc`, `CharacterMove`) and returns `BodyId` / `CharacterId`.
+Ids are chosen by the caller or as the lowest free slot, never by Jolt's allocator, and the
+`CharacterVirtual` id is set explicitly instead of drawn from Jolt's process-global counter. Jolt
+jobs run as core jobs through `CoreJobSystem` (a `JobSystemWithBarrier`), so physics has no
+thread pool of its own. Jolt is compiled with optimization even in Debug presets, and with
+AVX2/BMI/LZCNT/F16C (a CPU requirement; MinGW additionally assembles unaligned vector moves).
+
+**Components.** Declared in `components.json`:
+
+| Component | Fields | Meaning |
+| :--- | :--- | :--- |
+| `RigidBody` | `motion` (`Static`/`Kinematic`/`Dynamic`), `shape` (`Box`/`Sphere`/`Capsule`), `halfExtents`, `radius`, `halfHeight`, `friction`, `restitution`, `density` | A body at the entity `Transform`; `scale` does not apply |
+| `Character` | `radius`, `halfHeight`, `maxSlope` | A `CharacterVirtual` capsule; `Transform.position` is its feet |
+| `CharacterInput` | `velocity`, `jumpSpeed` | Control for the next ticks; a jump is consumed by one tick |
+
+The components are the configuration truth and the physics world holds step state only. An
+entity's physics id is its entity index, so the registry alone determines the physics topology.
+Physics entities need an index below `kMaxPhysicsIndex` (16384) and a `Transform`, and an entity
+carries a `RigidBody` or a `Character`, not both. Values are validated at the command and scene
+boundaries (positive sizes, finite values, restitution in [0, 1], `0 < maxSlope < pi/2`).
+
+**Tick.** `World::tick()` runs the schedule (§2), then the physics step
+(`runtime/src/physics_sync.cpp`): kinematic bodies move toward their `Transform`; characters
+step in id order with their `CharacterInput`; Jolt steps the bodies once at 1/60 s; dynamic
+bodies and characters write their `Transform` back. Commands map onto physics as follows.
+`SpawnEntity` adds the body or character. `RemoveEntity` removes it. `SetTransform` teleports it
+with zero velocity. `SetRigidBody` recreates the body under the same id, keeping position and
+velocities. `SetCharacterInput` sets the input component.
+
+**Snapshot and rollback.** `runtime::Snapshot` is the registry (§2), Jolt's saved step state
+(`PhysicsSystem::SaveState` with every state section, then each character's state in id order),
+and the tick index. Jolt's state does not cover bodies added, removed or reconfigured. Rollback
+therefore clears the physics world, recreates every body and character from the snapshot's
+registry under the same ids, and then restores the step state. The result is byte-identical,
+including structural edits made inside the transaction. `World::create(Snapshot)` resumes from a
+snapshot the same way.
+
+**State hash.** `World::stateHash()` is XXH3-64 over the registry's canonical stream followed by
+the physics state bytes.
+
+**Session file.** `runtime::writeSession` / `readSession` (`replay.hpp`), extension `.krpl`:
+
+| Field | Encoding |
+| :--- | :--- |
+| Magic, version | `u32` `KRPL`, `u32` 1 |
+| Start tick | `u64` |
+| Start registry | Canonical stream (§2) |
+| Start physics state | `u64` size, then bytes |
+| Journal | `u64` count, then per entry: `u64` tick, `u8` command index, the command's fields in declaration order (`std::optional` as a `u8` flag plus the value) |
+| Hashes | `u64` count, then one `u64` state hash per tick from the start tick |
+
+The file embeds the Jolt state stream, so it is a same-binary artifact with no compatibility
+promise across builds. A version mismatch asks for a re-record. The reader bounds counts by the
+bytes left, and rejects journal ticks that go backwards or precede the start tick.
+
+**Replay.** `World::replay(start, journal, ticks, jobs)` resumes from the snapshot, applies the
+journal entries of each tick before simulating it, and returns the hash after every tick. Only
+committed commands are journaled, so a rolled-back transaction leaves no trace in the replay.
+
+**Determinism gate.** `tests/runtime/replay_probe.cpp` records a scripted 10-minute
+(36000-tick) session with debris, a kinematic sweeper, four walking characters, and periodic
+reconfiguration, teleports, and committed and rolled-back structural edits. The
+`runtime.replay.determinism` test replays it in three processes on four workers. Every
+per-tick hash must match the recording, and the three digests must be identical (same binary,
+same machine, Charter §4).
+
+**Large worlds.** Positions are `double` in both the ECS and Jolt (Charter §6.3), so physics
+needs no origin rebasing. A test runs the same well-conditioned scene at the origin and at
+(100 km, 0, −100 km) and requires matching relative positions within 1 mm.
+
+MCP tools for physics components and replay are deferred to Phase 6.
