@@ -176,7 +176,7 @@ contacts and ground state.
 
 **Snapshot and rollback.** `runtime::Snapshot` is the registry (§2), Jolt's saved step state
 (`PhysicsSystem::SaveState` with every state section, then each character's state in id order),
-and the tick index. Jolt's state does not cover bodies added, removed or reconfigured. Rollback
+the tick index, and the action input ([input.md §3](./input.md#3-replay)). Jolt's state does not cover bodies added, removed or reconfigured. Rollback
 therefore clears the physics world, recreates every body and character from the snapshot's
 registry under the same ids, and then restores the step state. The result is byte-identical,
 including structural edits made inside the transaction. Jolt keys its contact cache by body id,
@@ -184,17 +184,19 @@ and a recreated body reuses its id, so bodies added since the last step get thei
 invalidated before it. That set is part of the saved state. `World::create(Snapshot)` resumes from a
 snapshot the same way.
 
-**State hash.** `World::stateHash()` is XXH3-64 over the registry's canonical stream followed by
-the physics state bytes.
+**State hash.** `World::stateHash()` is XXH3-64 over the registry's canonical stream, the
+physics state bytes, and the action input (`held`, `pressed`, `released` as `u64`, then 16 `f32`
+axes).
 
 **Session file.** `runtime::writeSession` / `readSession` (`replay.hpp`), extension `.krpl`:
 
 | Field | Encoding |
 | :--- | :--- |
-| Magic, version | `u32` `KRPL`, `u32` 1 |
+| Magic, version | `u32` `KRPL`, `u32` 2 (2 adds the start action input) |
 | Start tick | `u64` |
 | Start registry | Canonical stream (§2) |
 | Start physics state | `u64` size, then bytes |
+| Start action input | As in the state hash |
 | Journal | `u64` count, then per entry: `u64` tick, `u8` command index, the command's fields in declaration order (`std::optional` as a `u8` flag plus the value) |
 | Hashes | `u64` count, then one `u64` state hash per tick from the start tick |
 
