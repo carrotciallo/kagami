@@ -68,17 +68,17 @@ public:
     template <typename... T, typename F>
     void eachParallel(const F& f) {
         (check<T>(), ...);
-        const std::vector<ChunkRef> chunks = registry_->chunks(componentMask<T...>());
+        constexpr ComponentMask kRequired = componentMask<T...>();
         const auto body = [&](std::uint32_t begin, std::uint32_t end) {
-            for (std::uint32_t c = begin; c < end; ++c) {
-                const std::span<const Entity> entities = registry_->chunkEntities(chunks[c]);
-                const std::tuple<std::span<T>...> columns{registry_->column<T>(chunks[c])...};
+            registry_->forChunks(kRequired, begin, end, [&](ChunkRef ref) {
+                const std::span<const Entity> entities = registry_->chunkEntities(ref);
+                const std::tuple<std::span<T>...> columns{registry_->column<T>(ref)...};
                 for (std::size_t row = 0; row < entities.size(); ++row) {
                     std::apply([&](auto&... column) { f(entities[row], column[row]...); }, columns);
                 }
-            }
+            });
         };
-        const auto count = static_cast<std::uint32_t>(chunks.size());
+        const std::uint32_t count = registry_->chunkCount(kRequired);
         if (jobs_ == nullptr) {
             body(0, count);
         } else {

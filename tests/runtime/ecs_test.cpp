@@ -11,6 +11,8 @@
 #include <algorithm>
 #include <cstdint>
 #include <memory>
+#include <ranges>
+#include <utility>
 #include <vector>
 
 namespace runtime = kagami::runtime;
@@ -68,7 +70,7 @@ TEST_CASE("entities are generational: indices are reused LIFO and stale handles 
 
 TEST_CASE("adding and removing components moves rows between archetypes and keeps data") {
     Registry registry = populated(2000);
-    const std::vector<Entity> all = registry.entities();
+    const auto all = registry.entities() | std::ranges::to<std::vector>();
     REQUIRE(all.size() == 2000);
     // Default-construction applies schema defaults.
     const Entity lit = all[10];
@@ -99,6 +101,29 @@ TEST_CASE("adding and removing components moves rows between archetypes and keep
     CHECK(spinning == 333); // odd indices divisible by 3
 }
 
+TEST_CASE("chunk ranges split anywhere concatenate to the full iteration order") {
+    const Registry registry = populated(3000); // Two archetypes, several chunks each.
+    const runtime::ComponentMask required = runtime::componentMask<Transform>();
+    const std::uint32_t count = registry.chunkCount(required);
+    REQUIRE(count > 2);
+    const auto visit = [&](std::uint32_t begin, std::uint32_t end) {
+        std::vector<std::pair<std::uint32_t, std::uint32_t>> out;
+        registry.forChunks(required, begin, end, [&](runtime::ChunkRef ref) {
+            out.emplace_back(ref.archetype, ref.chunk);
+        });
+        return out;
+    };
+    const auto all = visit(0, count);
+    CHECK(all.size() == count);
+    for (std::uint32_t split = 0; split <= count; ++split) {
+        auto joined = visit(0, split);
+        const auto tail = visit(split, count);
+        joined.insert(joined.end(), tail.begin(), tail.end());
+        CHECK(joined == all);
+    }
+    CHECK(registry.chunkCount(runtime::componentMask<Transform, Spin>()) < count);
+}
+
 TEST_CASE("snapshot -> mutate -> rollback restores a byte-identical state") {
     Registry registry = populated(1500);
     registry.resource<runtime::Environment>().radiance = {0.5F, 0.25F, 1.0F};
@@ -107,7 +132,7 @@ TEST_CASE("snapshot -> mutate -> rollback restores a byte-identical state") {
     const std::vector<std::byte> bytes = canonical(registry);
 
     // Structural and value mutations of every kind.
-    const std::vector<Entity> all = registry.entities();
+    const auto all = registry.entities() | std::ranges::to<std::vector>();
     registry.destroy(all[3]);
     registry.destroy(all[700]);
     const Entity spawned = registry.create(runtime::componentMask<Transform, Light>());

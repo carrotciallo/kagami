@@ -113,12 +113,15 @@ private:
     [[nodiscard]] Result<Asset> upload(renderer::Renderer& renderer,
                                        const cooked::ManifestEntry& model);
     [[nodiscard]] Hash128 versionOf(const cooked::ManifestEntry& model) const;
+    /// Makes `asset` resident and indexes it by GUID (the first asset with a GUID wins).
+    std::uint32_t append(Asset asset);
 
     std::filesystem::path directory_;
     Manifest manifest_;
     std::filesystem::file_time_type manifestTime_;
     Hash128 manifestHash_;
     std::vector<Asset> assets_;
+    std::map<Guid, std::uint32_t> byGuid_;        ///< Per-entity lookups every frame.
     std::map<Hash128, renderer::ImageId> images_; ///< By texture content hash.
     std::map<Hash128, renderer::MeshId> meshes_;  ///< By cooked mesh content hash.
 };

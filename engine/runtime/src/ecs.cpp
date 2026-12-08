@@ -199,17 +199,6 @@ Entity Registry::entityAt(std::uint32_t index) const noexcept {
     return Entity::fromParts(index, slots_[index].generation);
 }
 
-std::vector<Entity> Registry::entities() const {
-    std::vector<Entity> out;
-    out.reserve(liveCount_);
-    for (std::uint32_t index = 0; index < slots_.size(); ++index) {
-        if (slots_[index].alive) {
-            out.push_back(Entity::fromParts(index, slots_[index].generation));
-        }
-    }
-    return out;
-}
-
 void* Registry::component(Entity entity, std::uint32_t id) noexcept {
     const Slot* slot = liveSlot(entity);
     if (slot == nullptr || !has(archetypes_[slot->archetype].mask, id)) {
@@ -276,17 +265,14 @@ const void* Registry::resource(std::uint32_t id) const noexcept {
     return std::span(resources_).subspan(resourceOffsets_[id]).data();
 }
 
-std::vector<ChunkRef> Registry::chunks(ComponentMask required) const {
-    std::vector<ChunkRef> out;
-    for (std::uint32_t a = 0; a < archetypes_.size(); ++a) {
-        if ((archetypes_[a].mask & required) != required) {
-            continue;
-        }
-        for (std::uint32_t c = 0; c < archetypes_[a].chunks.size(); ++c) {
-            out.push_back(ChunkRef{.archetype = a, .chunk = c});
+std::uint32_t Registry::chunkCount(ComponentMask required) const noexcept {
+    std::uint32_t count = 0;
+    for (const Archetype& archetype : archetypes_) {
+        if ((archetype.mask & required) == required) {
+            count += static_cast<std::uint32_t>(archetype.chunks.size());
         }
     }
-    return out;
+    return count;
 }
 
 void Registry::writeCanonical(BinaryWriter& out) const {

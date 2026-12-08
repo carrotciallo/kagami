@@ -20,6 +20,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <ranges>
 #include <span>
 #include <tuple>
 #include <type_traits>
@@ -63,8 +64,15 @@ public:
     [[nodiscard]] std::uint32_t size() const noexcept { return liveCount_; }
     /// Live entity at `index` (e.g. a GPU pick result), or an invalid handle.
     [[nodiscard]] Entity entityAt(std::uint32_t index) const noexcept;
-    /// Live entities in index order (the canonical order).
-    [[nodiscard]] std::vector<Entity> entities() const;
+    /// Live entities in index order (the canonical order), as a non-allocating view. create()
+    /// invalidates it; use std::ranges::to<std::vector>() for a snapshot.
+    [[nodiscard]] auto entities() const {
+        return std::views::iota(std::uint32_t{0}, static_cast<std::uint32_t>(slots_.size())) |
+               std::views::filter([this](std::uint32_t index) { return slots_[index].alive; }) |
+               std::views::transform([this](std::uint32_t index) {
+                   return Entity::fromParts(index, slots_[index].generation);
+               });
+    }
 
     /// Component storage by schema id; nullptr when absent or the entity is not alive.
     [[nodiscard]] void* component(Entity entity, std::uint32_t id) noexcept;
@@ -104,8 +112,26 @@ public:
         return *static_cast<const T*>(resource(kResourceId<T>));
     }
 
-    /// Chunks of every archetype containing all of `required`, in iteration order.
-    [[nodiscard]] std::vector<ChunkRef> chunks(ComponentMask required) const;
+    /// Number of chunks of every archetype containing all of `required`.
+    [[nodiscard]] std::uint32_t chunkCount(ComponentMask required) const noexcept;
+    /// Calls `f(ChunkRef)` for matching chunks [begin, end) in iteration order (archetype
+    /// creation order, then chunk) without allocating; each() and parallel ranges use it.
+    template <typename F>
+    void forChunks(ComponentMask required, std::uint32_t begin, std::uint32_t end,
+                   const F& f) const {
+        std::uint32_t first = 0; // Matching-chunk index of the archetype's chunk 0.
+        for (std::uint32_t a = 0; a < archetypes_.size() && first < end; ++a) {
+            if ((archetypes_[a].mask & required) != required) {
+                continue;
+            }
+            const auto count = static_cast<std::uint32_t>(archetypes_[a].chunks.size());
+            for (std::uint32_t c = begin > first ? begin - first : 0; c < count && first + c < end;
+                 ++c) {
+                f(ChunkRef{.archetype = a, .chunk = c});
+            }
+            first += count;
+        }
+    }
     [[nodiscard]] std::span<const Entity> chunkEntities(ChunkRef ref) const noexcept;
     template <typename T>
     [[nodiscard]] std::span<T> column(ChunkRef ref) noexcept {
@@ -119,13 +145,13 @@ public:
     /// Calls `f(Entity, T&...)` for every entity having all `T`, in iteration order.
     template <typename... T, typename F>
     void each(const F& f) {
-        for (const ChunkRef ref : chunks(componentMask<T...>())) {
+        forChunks(componentMask<T...>(), 0, UINT32_MAX, [&](ChunkRef ref) {
             const std::span<const Entity> entities = chunkEntities(ref);
             const std::tuple<std::span<T>...> columns{column<T>(ref)...};
             for (std::size_t row = 0; row < entities.size(); ++row) {
                 std::apply([&](auto&... column) { f(entities[row], column[row]...); }, columns);
             }
-        }
+        });
     }
 
     /// Canonical stream: slot table and free list, resources in schema order, then each live

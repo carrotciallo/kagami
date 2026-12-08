@@ -8,7 +8,9 @@
 #include <cmath>
 #include <format>
 #include <limits>
+#include <ranges>
 #include <string>
+#include <vector>
 
 namespace kagami::test {
 namespace {
@@ -96,7 +98,9 @@ TEST_CASE("A8: picks land within 1 mm, at the origin and 100 km away") {
         const std::uint64_t roomId = room.entity("room");
         const std::uint64_t bottleId = room.entity("WaterBottle");
         // Keep the room and WaterBottle (at -X, -Z, behind the room-wall camera frustum).
-        for (const runtime::Entity e : room.world.registry().entities()) {
+        // Snapshot: entity_remove mutates the registry being listed.
+        for (const runtime::Entity e :
+             room.world.registry().entities() | std::ranges::to<std::vector>()) {
             if (e.packed() != roomId && e.packed() != bottleId) {
                 room.call("entity_remove", std::format(R"({{"id":{}}})", e.packed()));
             }

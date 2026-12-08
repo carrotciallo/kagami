@@ -161,8 +161,7 @@ Result<std::uint32_t> AssetLibrary::addMesh(renderer::Renderer& renderer, std::s
                 .boundsMax = {-kInf, -kInf, -kInf},
                 .version = {}};
     appendBounds(asset, mesh);
-    assets_.push_back(std::move(asset));
-    return static_cast<std::uint32_t>(assets_.size() - 1);
+    return append(std::move(asset));
 }
 
 std::optional<std::uint32_t> AssetLibrary::find(std::string_view name) const {
@@ -174,11 +173,8 @@ std::optional<std::uint32_t> AssetLibrary::find(std::string_view name) const {
 }
 
 std::optional<std::uint32_t> AssetLibrary::find(const Guid& guid) const {
-    const auto it = std::ranges::find(assets_, guid, &Asset::guid);
-    if (it == assets_.end()) {
-        return std::nullopt;
-    }
-    return static_cast<std::uint32_t>(it - assets_.begin());
+    const auto it = byGuid_.find(guid);
+    return it != byGuid_.end() ? std::optional(it->second) : std::nullopt;
 }
 
 } // namespace kagami::runtime

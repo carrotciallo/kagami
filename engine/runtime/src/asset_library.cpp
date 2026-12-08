@@ -242,8 +242,14 @@ Result<std::uint32_t> AssetLibrary::load(renderer::Renderer& renderer, const Gui
     if (!asset) {
         return std::unexpected(asset.error());
     }
-    assets_.push_back(std::move(*asset));
-    return static_cast<std::uint32_t>(assets_.size() - 1);
+    return append(std::move(*asset));
+}
+
+std::uint32_t AssetLibrary::append(Asset asset) {
+    const auto index = static_cast<std::uint32_t>(assets_.size());
+    byGuid_.emplace(asset.guid, index);
+    assets_.push_back(std::move(asset));
+    return index;
 }
 
 Result<Registry> AssetLibrary::loadScene(renderer::Renderer& renderer, const Guid& scene) {

@@ -8,6 +8,7 @@
 #include <doctest/doctest.h>
 
 #include <cstddef>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -53,7 +54,7 @@ TEST_CASE("v1 scenes migrate to v2 components and resources") {
     REQUIRE(parsed.has_value());
     const Registry& registry = *parsed;
     REQUIRE(registry.size() == 3);
-    const std::vector<runtime::Entity> entities = registry.entities();
+    const auto entities = registry.entities() | std::ranges::to<std::vector>();
     CHECK(name(registry, entities[0]) == "sun");
     CHECK(registry.get<runtime::Light>(entities[0])->kind == runtime::LightKind::Directional);
     CHECK(registry.get<runtime::Light>(entities[0])->color.y == doctest::Approx(0.9F));
@@ -95,7 +96,7 @@ TEST_CASE("source and cooked scenes round-trip to the same state hash") {
 
     // Cooked scenes keep exact handles, including generations and the free list.
     Registry edited = *loaded;
-    edited.destroy(edited.entities()[1]);
+    edited.destroy(*std::ranges::next(edited.entities().begin()));
     (void)edited.create(runtime::componentMask<runtime::Transform>());
     const auto restored = runtime::readCookedScene(runtime::writeCookedScene(edited));
     REQUIRE(restored.has_value());
