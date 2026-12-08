@@ -104,6 +104,13 @@ hidden behind graphics work, but the number is an **extrapolation, not a measure
 Recommendation: keep rebuilds through Phase 6, and add a 1k / 10k-instance TLAS benchmark early in
 Phase 5a. Move refit and residency earlier only if that benchmark exceeds 2 ms.
 
+**Measured (Phase 5a, 2026-12-08)**: `tests/rhi/rhi_tlas_benchmark_gpu_test.cpp` builds the TLAS
+over a grid of instances of one 12-triangle BLAS on async compute. Median of 32 frames on an
+RX 7900 XT (RADV, Mesa 26.2.6), validation off: **1k instances 0.38 ms, 10k instances 0.47 ms**.
+Each frame waits for the GPU, so clocks stay low; under load the numbers should be no worse.
+Both are well under 2 ms, so full rebuilds stay through Phase 6 and refit/residency remain in
+Phase 7b.
+
 ### 4.4 `shader_lib` layout adjustments
 
 Two hand adjustments were needed. Neither required a Slang reflection override.

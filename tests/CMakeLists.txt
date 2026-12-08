@@ -216,7 +216,8 @@ if(NOT CMAKE_CROSSCOMPILING)
         rhi/rhi_gpu_main.cpp
         rhi/rhi_rendering_gpu_test.cpp
         rhi/rhi_execution_gpu_test.cpp
-        rhi/rhi_resources_gpu_test.cpp)
+        rhi/rhi_resources_gpu_test.cpp
+        rhi/rhi_tlas_benchmark_gpu_test.cpp)
     target_link_libraries(kagami_rhi_gpu_tests PRIVATE kagami::render_graph doctest::doctest)
     target_compile_definitions(kagami_rhi_gpu_tests PRIVATE
         KAGAMI_RHI_SPIRV_DIR="${CMAKE_CURRENT_BINARY_DIR}/spirv")
