@@ -23,7 +23,7 @@ An experimental cross-platform 3D and HD-2D game engine written in **C++23** and
 | **5–10b — Runtime, Lighting, HD-2D, Audio, Export** | Schema/ECS/cooker, deterministic Jolt/Box2D physics, Luau scripting, ReSTIR/denoising/TAAU/streaming, HD-2D & CJK text, Steam Audio, Windows parity & standalone export | Planned |
 | **11 — Showcase Game** | Complete, genuinely fun game demonstrating all mandatory engine features, exportable as standalone Windows & Linux builds | Planned |
 
-**Hardware verification scope**: GPU suites pass with zero messages under both Khronos Synchronization Validation and GPU-Assisted Validation on an AMD RX 7900 XT (Linux, Mesa RADV 26.2, Vulkan 1.4). NVIDIA/Intel drivers, physical HDR10 presentation, and native Windows GPU runtime remain unverified until test hardware is available.
+**Hardware verification scope**: GPU suites pass with zero messages under both Khronos Synchronization Validation and GPU-Assisted Validation on an AMD RX 7900 XT (Linux, Mesa RADV 26.2, Vulkan 1.4). Headless RHI, Render Graph, renderer and runtime suites also pass both validation modes on an Intel Arc B390 (Linux, Mesa 26.2.8, Vulkan loader/layer 1.4.363). NVIDIA drivers, Intel windowed presentation, physical HDR10 presentation, and native Windows GPU runtime remain unverified.
 
 ---
 
@@ -126,6 +126,7 @@ ctest --preset msvc-dev
   ```bash
   git ls-files '*.hpp' '*.cpp' '*.h' '*.c' | xargs clang-format --dry-run --Werror
   ```
+- **Offscreen diagnostic demo**: `build/dev/apps/kagami_render_demo --validation sync` renders one fixed glTF model and exports SDR color, entity IDs, Reverse-Z depth and matching per-pass timings to a new temporary directory. See [docs/render_demo.md](./docs/render_demo.md) for formats and GPU-assisted validation.
 
 ---
 
@@ -135,7 +136,7 @@ ctest --preset msvc-dev
 .
 ├── engine/      # L0–L2 modules plus Mirror-0 prototypes of renderer, runtime and agent_mcp
 ├── shaders/     # Slang pass and kernel modules
-├── apps/        # kagami_mirror0 viewer (window, offscreen, MCP stdio and perf modes)
+├── apps/        # kagami_mirror0 viewer and kagami_render_demo offscreen diagnostics
 ├── tests/       # Unit, determinism, Slang ABI, layering, Wayland, headless Vulkan validation suites; goldens in tests/data/
 ├── cmake/       # Compiler flags, pinned FetchContent deps, Slang rules, layering/SPDX checks
 ├── docs/        # Delivery roadmap, Mirror-0 prototype spec, and subsystem designs
