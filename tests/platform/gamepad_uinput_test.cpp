@@ -43,7 +43,10 @@ void emit(int fd, std::uint16_t type, std::uint16_t code, std::int32_t value) {
     event.type = type;
     event.code = code;
     event.value = value;
-    static_cast<void>(write(fd, &event, sizeof(event)));
+    // A short write would only make the backend checks below fail; report it here instead.
+    if (write(fd, &event, sizeof(event)) != static_cast<ssize_t>(sizeof(event))) {
+        std::perror("uinput write");
+    }
 }
 
 /// Polls until `done` holds for one of the collected events (bounded: 3 s).

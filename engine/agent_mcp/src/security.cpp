@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <format>
+#include <string>
 #include <system_error>
 #include <vector>
 
@@ -19,8 +20,27 @@ constexpr std::string_view kTempPrefix = "/tmp/kagami-";
     });
 }
 
+/// `text` in double quotes with quotes, backslashes and control bytes escaped (libstdc++ 14
+/// has no "{:?}").
+[[nodiscard]] std::string quoted(std::string_view text) {
+    std::string out = "\"";
+    for (const char c : text) {
+        const auto byte = static_cast<unsigned char>(c);
+        if (c == '"' || c == '\\') {
+            out += '\\';
+            out += c;
+        } else if (byte < 0x20U || byte == 0x7FU) {
+            out += std::format("\\x{:02x}", byte);
+        } else {
+            out += c;
+        }
+    }
+    return out + '"';
+}
+
 [[nodiscard]] std::unexpected<Error> denied(std::string_view path, std::string_view why) {
-    return makeError(ErrorCode::InvalidArgument, std::format("path {:?} rejected: {}", path, why));
+    return makeError(ErrorCode::InvalidArgument,
+                     std::format("path {} rejected: {}", quoted(path), why));
 }
 
 /// `path` lies inside `root` (both absolute and free of symbolic links).
@@ -40,8 +60,8 @@ std::optional<std::string> rejectShellLike(yyjson_val* value, yyjson_val const* 
         if (yyjson_is_str(current) && current != program) {
             const std::string_view text(yyjson_get_str(current), yyjson_get_len(current));
             if (shellLike(text)) {
-                return std::format("argument text {:?} holds a control character or one of {}",
-                                   text, kShellCharacters);
+                return std::format("argument text {} holds a control character or one of {}",
+                                   quoted(text), kShellCharacters);
             }
             continue;
         }

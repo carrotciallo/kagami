@@ -441,6 +441,13 @@ FetchContent_Declare(kagami_luau
     EXCLUDE_FROM_ALL
     SYSTEM)
 FetchContent_MakeAvailable(kagami_luau)
+if(MINGW)
+    # Luau marks internals visibility("hidden"), which PE targets ignore (-Wattributes), and
+    # uses C99 printf length modifiers that MinGW's format checker does not know (-Wformat).
+    foreach(_target IN ITEMS Luau.VM Luau.Compiler Luau.Ast)
+        target_compile_options(${_target} PRIVATE -Wno-attributes -Wno-format)
+    endforeach()
+endif()
 
 # --- SDL_GameControllerDB f95fbc0 (Zlib), gamepad mapping table (Charter §18, Phase 6) -----------
 # Data only: the mapping text file is downloaded and parsed by engine/platform. Approved 2026-12-09.

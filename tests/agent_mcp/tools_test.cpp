@@ -108,10 +108,12 @@ TEST_CASE("tool input that looks like shell syntax or escapes the sandbox is rej
     const std::filesystem::path sandbox = "/tmp/kagami-mcp-tools-test";
     std::filesystem::create_directories(sandbox / "scenes");
     Room room(Policy{.assetWrite = true, .projectRoot = sandbox});
-    for (const std::string_view name : {"a;rm -rf /", "$(id)", "`id`", "a|b", "x > y", "a\nb"}) {
+    // JSON string literals.
+    for (const std::string_view name :
+         {R"j("a;rm -rf /")j", R"j("$(id)")j", R"j("`id`")j", R"j("a|b")j", R"j("x > y")j",
+          R"j("a\nb")j"}) {
         CAPTURE(name);
-        CHECK(room.error("entity_spawn",
-                         std::format(R"({{"name":{:?},"components":{{}}}})", name))
+        CHECK(room.error("entity_spawn", std::format(R"({{"name":{},"components":{{}}}})", name))
                   .contains("argument text"));
     }
     for (const std::string_view path :
@@ -122,10 +124,12 @@ TEST_CASE("tool input that looks like shell syntax or escapes the sandbox is rej
         CHECK(room.error("scene_save", std::format(R"({{"path":"{}"}})", path))
                   .contains("rejected"));
     }
+#ifndef _WIN32 // Windows symbolic links need a privilege (and Wine has none).
     // A symbolic link inside the sandbox may not lead out of it.
     std::filesystem::remove(sandbox / "link");
     std::filesystem::create_directory_symlink("/tmp", sandbox / "link");
     CHECK(room.error("scene_save", R"({"path":"link/out.json"})").contains("outside"));
+#endif
     room.ok("scene_save", R"({"path":"scenes/room.json"})");
     room.ok("scene_save", R"({"path":"/tmp/kagami-mcp-tools-test/scenes/abs.json"})");
     CHECK(std::filesystem::file_size(sandbox / "scenes/room.json") > 0);
