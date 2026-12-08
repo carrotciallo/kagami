@@ -24,7 +24,8 @@ namespace {
 namespace fs = std::filesystem;
 
 std::string readText(const fs::path& path) {
-    std::ifstream stream(path, std::ios::binary);
+    // Text mode normalizes Windows CRLF checkouts to the generator’s canonical LF output.
+    std::ifstream stream(path);
     return {std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()};
 }
 
