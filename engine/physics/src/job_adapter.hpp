@@ -3,7 +3,9 @@
 
 // Jolt's job interface on the core job system (Charter §6.4): Jolt jobs become core jobs, so
 // physics never spawns a worker pool of its own. Barrier waits (JobSystemWithBarrier) also
-// execute ready jobs, so stepping progresses even when every core worker is busy.
+// execute ready jobs, so a step progresses even when every core worker is busy. A core job
+// keeps its Jolt job's pool slot until a worker runs it, so the stepping thread calls drain()
+// after each step (core waits execute pending jobs) to keep slots from piling up across steps.
 
 #include "jolt.hpp"
 
@@ -23,6 +25,9 @@ public:
     CoreJobSystem& operator=(CoreJobSystem&&) = delete;
     /// Waits for core jobs still holding Jolt jobs.
     ~CoreJobSystem() override;
+
+    /// Runs or waits for every core job still holding a Jolt job.
+    void drain();
 
     [[nodiscard]] int GetMaxConcurrency() const override;
     JPH::JobHandle CreateJob(const char* name, JPH::ColorArg color, const JobFunction& function,

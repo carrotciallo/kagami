@@ -1,10 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "job_adapter.hpp"
 
+#include <array>
 #include <span>
 #include <thread>
 
 namespace kagami::physics {
+
+namespace {
+/// Jobs per core submit() call.
+constexpr JPH::uint kBatch = 64;
+} // namespace
 
 CoreJobSystem::CoreJobSystem(kagami::JobSystem& jobs, JPH::uint maxJobs, JPH::uint maxBarriers)
     : jobs_(&jobs) {
@@ -13,6 +19,10 @@ CoreJobSystem::CoreJobSystem(kagami::JobSystem& jobs, JPH::uint maxJobs, JPH::ui
 }
 
 CoreJobSystem::~CoreJobSystem() {
+    drain();
+}
+
+void CoreJobSystem::drain() {
     jobs_->wait(inFlight_);
 }
 
@@ -49,28 +59,44 @@ void CoreJobSystem::CreateJobs(const char* name, JPH::ColorArg color, const JobF
         handle = JPH::JobHandle(allocate(name, color, function, dependencies));
     }
     if (dependencies == 0) {
+        std::array<Job*, kBatch> batch{};
+        JPH::uint pending = 0;
         for (const JPH::JobHandle& handle : handles) {
-            QueueJob(handle.GetPtr());
+            batch.at(pending++) = handle.GetPtr();
+            if (pending == kBatch) {
+                QueueJobs(batch.data(), pending);
+                pending = 0;
+            }
         }
+        QueueJobs(batch.data(), pending);
     }
 }
 
 void CoreJobSystem::QueueJob(Job* job) {
-    job->AddRef(); // Released by the core job after execution.
-    const kagami::Job core{.function =
-                               [](void* data) {
-                                   Job* queued = static_cast<Job*>(data);
-                                   // A barrier may have run it already; Execute() runs it once.
-                                   queued->Execute();
-                                   queued->Release();
-                               },
-                           .userData = job};
-    jobs_->submit(std::span(&core, 1), inFlight_);
+    QueueJobs(&job, 1);
 }
 
 void CoreJobSystem::QueueJobs(Job** jobs, JPH::uint count) {
+    std::array<kagami::Job, kBatch> batch{};
+    JPH::uint pending = 0;
     for (Job* job : std::span(jobs, count)) {
-        QueueJob(job);
+        job->AddRef(); // Released by the core job after execution.
+        batch.at(pending++) = kagami::Job{.function =
+                                              [](void* data) {
+                                                  Job* queued = static_cast<Job*>(data);
+                                                  // A barrier may have run it already;
+                                                  // Execute() runs it once.
+                                                  queued->Execute();
+                                                  queued->Release();
+                                              },
+                                          .userData = job};
+        if (pending == kBatch) {
+            jobs_->submit(std::span(batch.data(), pending), inFlight_);
+            pending = 0;
+        }
+    }
+    if (pending != 0) {
+        jobs_->submit(std::span(batch.data(), pending), inFlight_);
     }
 }
 

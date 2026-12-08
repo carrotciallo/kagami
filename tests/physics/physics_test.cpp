@@ -143,11 +143,20 @@ TEST_CASE("restoring a saved state into a rebuilt world reproduces the run") {
     run(world, scene, 120, 120);
     CHECK(state(world) == expected);
 
-    // A state from a different world shape is rejected.
+    // A state from a different world shape is rejected before Jolt reads it: fewer bodies,
+    // more bodies, or a different character set.
     physics::World other = makeWorld();
     REQUIRE(other.addBody(ground({})).has_value());
     CHECK_FALSE(other.restoreState(saved).has_value());
     CHECK_FALSE(other.restoreState({}).has_value());
+    physics::World fewer = makeWorld();
+    build(fewer, scene);
+    fewer.removeBody(physics::BodyId{1});
+    CHECK_FALSE(fewer.restoreState(saved).has_value());
+    physics::World more = makeWorld();
+    build(more, scene);
+    REQUIRE(more.addBody(ground({0.0, -10.0, 0.0})).has_value());
+    CHECK_FALSE(more.restoreState(saved).has_value());
 }
 
 TEST_CASE("ids are the lowest free slot and explicit ids are honored") {

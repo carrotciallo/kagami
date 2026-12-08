@@ -3,10 +3,15 @@
 #include "jolt.hpp"
 
 #include <kagami/core/assert.hpp>
+#include <kagami/core/log.hpp>
 #include <kagami/physics/world.hpp>
 
 #include <algorithm>
+#include <array>
+#include <cstdarg>
+#include <cstdio>
 #include <format>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <utility>
@@ -16,10 +21,36 @@ namespace kagami::physics {
 
 namespace {
 
-/// Registers Jolt's allocator, factory and types once per process.
+/// Jolt's default trace hook breaks into the debugger; its messages go to the log instead.
+// NOLINTBEGIN(cert-dcl50-cpp,modernize-avoid-variadic-functions,cppcoreguidelines-pro-type-vararg,cppcoreguidelines-pro-bounds-array-to-pointer-decay):
+// Jolt's TraceFunction is a C variadic; va_list forwarding needs these.
+void trace(const char* format, ...) {
+    std::array<char, 512> text{};
+    std::va_list args;
+    va_start(args, format);
+    static_cast<void>(std::vsnprintf(text.data(), text.size(), format, args));
+    va_end(args);
+    logWarn("jolt: {}", text.data());
+}
+// NOLINTEND(cert-dcl50-cpp,modernize-avoid-variadic-functions,cppcoreguidelines-pro-type-vararg,cppcoreguidelines-pro-bounds-array-to-pointer-decay)
+
+#ifdef JPH_ENABLE_ASSERTS
+/// Logs a failed Jolt assertion before Jolt stops at its breakpoint.
+bool assertFailed(const char* expression, const char* message, const char* file, JPH::uint line) {
+    logError("jolt assertion {} ({}) failed at {}:{}", expression,
+             message != nullptr ? message : "", file, line);
+    return true;
+}
+#endif
+
+/// Registers Jolt's allocator, factory, hooks and types once per process.
 void initializeJolt() {
     static std::once_flag once;
     std::call_once(once, [] {
+        JPH::Trace = trace;
+#ifdef JPH_ENABLE_ASSERTS
+        JPH::AssertFailed = assertFailed;
+#endif
         JPH::RegisterDefaultAllocator();
         // NOLINTNEXTLINE(cppcoreguidelines-owning-memory): process-lifetime Jolt singleton.
         JPH::Factory::sInstance = new JPH::Factory();
@@ -31,6 +62,8 @@ constexpr JPH::uint kMaxBodyPairs = 65536;
 constexpr JPH::uint kMaxContactConstraints = 16384;
 constexpr JPH::uint kMaxJobs = 2048;
 constexpr JPH::uint kMaxBarriers = 8;
+/// Bound on ids read from a saved state (Jolt's body index range).
+constexpr std::uint32_t kMaxIds = JPH::BodyID::cMaxBodyIndex + 1;
 constexpr std::size_t kTempBytes = std::size_t{16} * 1024 * 1024;
 
 [[nodiscard]] JPH::RVec3 toJolt(const Vec3d& v) {
@@ -128,7 +161,9 @@ struct World::Impl {
         objectVsBroadPhase = std::make_unique<JPH::ObjectVsBroadPhaseLayerFilterTable>(
             broadPhaseLayers, layers::kCount, objectPairs, layers::kCount);
         if (jobs != nullptr) {
-            jobSystem = std::make_unique<CoreJobSystem>(*jobs, kMaxJobs, kMaxBarriers);
+            auto core = std::make_unique<CoreJobSystem>(*jobs, kMaxJobs, kMaxBarriers);
+            coreJobs = core.get();
+            jobSystem = std::move(core);
         } else {
             jobSystem = std::make_unique<JPH::JobSystemSingleThreaded>(kMaxJobs);
         }
@@ -140,6 +175,48 @@ struct World::Impl {
     [[nodiscard]] JPH::BodyID bodyId(BodyId id) const {
         KAGAMI_ASSERT(id.value < bodyUsed.size() && bodyUsed[id.value], "unknown body id");
         return JPH::BodyID(id.value, 0);
+    }
+
+    /// Wakes the bodies overlapping `bounds`, in id order (a broadphase query's order depends on
+    /// the tree layout, which a rebuild after rollback does not reproduce).
+    void wakeAround(const JPH::AABox& bounds) {
+        JPH::AllHitCollisionCollector<JPH::CollideShapeBodyCollector> hits;
+        system.GetBroadPhaseQuery().CollideAABox(
+            bounds, hits, system.GetDefaultBroadPhaseLayerFilter(layers::kMoving),
+            system.GetDefaultLayerFilter(layers::kMoving));
+        std::ranges::sort(hits.mHits, {}, &JPH::BodyID::GetIndexAndSequenceNumber);
+        system.GetBodyInterfaceNoLock().ActivateBodies(hits.mHits.data(),
+                                                       static_cast<int>(hits.mHits.size()));
+    }
+
+    [[nodiscard]] JPH::AABox bounds(JPH::BodyID id) const {
+        return system.GetBodyInterfaceNoLock().GetTransformedShape(id).GetWorldSpaceBounds();
+    }
+
+    void destroyBody(BodyId id) {
+        const JPH::BodyID joltId = bodyId(id);
+        JPH::BodyInterface& bodies = system.GetBodyInterfaceNoLock();
+        bodies.RemoveBody(joltId);
+        bodies.DestroyBody(joltId);
+        markUsed(bodyUsed, id.value, false);
+        --bodyCount;
+    }
+
+    /// Writes the ids marked in `used`: a count, then the ids in order.
+    static void writeIds(BinaryWriter& out, const std::vector<bool>& used) {
+        out.u32(static_cast<std::uint32_t>(std::ranges::count(used, true)));
+        for (std::uint32_t index = 0; index < used.size(); ++index) {
+            if (used[index]) {
+                out.u32(index);
+            }
+        }
+    }
+
+    [[nodiscard]] std::vector<bool> characterSlots() const {
+        std::vector<bool> used(characters.size());
+        std::ranges::transform(characters, used.begin(),
+                               [](const auto& character) { return character != nullptr; });
+        return used;
     }
 
     [[nodiscard]] JPH::CharacterVirtual& character(CharacterId id) const {
@@ -179,9 +256,14 @@ struct World::Impl {
     std::unique_ptr<JPH::ObjectVsBroadPhaseLayerFilterTable> objectVsBroadPhase;
     JPH::TempAllocatorImpl temp;
     std::unique_ptr<JPH::JobSystem> jobSystem;
+    CoreJobSystem* coreJobs = nullptr; ///< jobSystem when stepping on the core job system.
     JPH::PhysicsSystem system;
     std::vector<bool> bodyUsed;
     std::uint32_t bodyCount = 0;
+    /// Bodies added since the last step. A new body may reuse a removed body's id (and Jolt
+    /// BodyID) in the same frame, so its contact cache is invalidated before the next step.
+    /// Part of the saved state: rebuilding the world re-adds every body.
+    std::vector<bool> freshBodies;
     std::vector<JPH::Ref<JPH::CharacterVirtual>> characters; ///< By id; null when free.
     std::uint32_t characterCount = 0;
 };
@@ -230,18 +312,16 @@ Result<BodyId> World::addBody(const BodyDesc& desc, BodyId id) {
     KAGAMI_ASSERT(body != nullptr, "Jolt rejected a free body id");
     bodies.AddBody(joltId, moving ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
     markUsed(w.bodyUsed, id.value, true);
+    markUsed(w.freshBodies, id.value, true);
     ++w.bodyCount;
     return id;
 }
 
 void World::removeBody(BodyId id) {
     Impl& w = *impl_;
-    const JPH::BodyID joltId = w.bodyId(id);
-    JPH::BodyInterface& bodies = w.system.GetBodyInterfaceNoLock();
-    bodies.RemoveBody(joltId);
-    bodies.DestroyBody(joltId);
-    markUsed(w.bodyUsed, id.value, false);
-    --w.bodyCount;
+    const JPH::AABox bounds = w.bounds(w.bodyId(id));
+    w.destroyBody(id);
+    w.wakeAround(bounds); // Sleeping bodies resting on it fall.
 }
 
 BodyState World::bodyState(BodyId id) const {
@@ -260,8 +340,10 @@ void World::teleport(BodyId id, const Pose& pose) {
     Impl& w = *impl_;
     const JPH::BodyID joltId = w.bodyId(id);
     JPH::BodyInterface& bodies = w.system.GetBodyInterfaceNoLock();
+    const JPH::AABox before = w.bounds(joltId);
     bodies.SetPositionAndRotation(joltId, toJolt(pose.position), toJolt(pose.rotation),
                                   JPH::EActivation::Activate);
+    w.wakeAround(before);
     bodies.SetLinearAndAngularVelocity(joltId, JPH::Vec3::sZero(), JPH::Vec3::sZero());
 }
 
@@ -274,10 +356,7 @@ void World::moveKinematic(BodyId id, const Pose& target, float seconds) {
 Result<CharacterId> World::addCharacter(const CharacterDesc& desc, CharacterId id) {
     Impl& w = *impl_;
     if (!id.isValid()) {
-        std::vector<bool> used(w.characters.size());
-        std::ranges::transform(w.characters, used.begin(),
-                               [](const auto& character) { return character != nullptr; });
-        id.value = lowestFree(used, w.desc.maxCharacters);
+        id.value = lowestFree(w.characterSlots(), w.desc.maxCharacters);
         if (!id.isValid()) {
             return makeError(ErrorCode::OutOfMemory, "physics character limit reached");
         }
@@ -323,10 +402,14 @@ Pose World::characterPose(CharacterId id) const {
 }
 
 void World::teleportCharacter(CharacterId id, const Pose& pose) {
-    JPH::CharacterVirtual& character = impl_->character(id);
+    Impl& w = *impl_;
+    JPH::CharacterVirtual& character = w.character(id);
     character.SetPosition(toJolt(pose.position));
     character.SetRotation(toJolt(pose.rotation));
     character.SetLinearVelocity(JPH::Vec3::sZero());
+    // Contacts and ground state of the old place would carry over (ground velocity, jumps).
+    character.RefreshContacts(w.system.GetDefaultBroadPhaseLayerFilter(layers::kMoving),
+                              w.system.GetDefaultLayerFilter(layers::kMoving), {}, {}, w.temp);
 }
 
 void World::step(float seconds, std::span<const CharacterMove> moves) {
@@ -340,9 +423,20 @@ void World::step(float seconds, std::span<const CharacterMove> moves) {
                         move != moves.end() ? *move : CharacterMove{.id = CharacterId{slot}},
                         seconds);
     }
+    JPH::BodyInterface& bodies = w.system.GetBodyInterfaceNoLock();
+    for (std::uint32_t index = 0; index < w.freshBodies.size(); ++index) {
+        if (w.freshBodies[index] && w.bodyUsed[index]) {
+            bodies.InvalidateContactCache(JPH::BodyID(index, 0));
+        }
+    }
+    w.freshBodies.clear();
     const JPH::EPhysicsUpdateError error = w.system.Update(seconds, 1, &w.temp, w.jobSystem.get());
     KAGAMI_ASSERT(error == JPH::EPhysicsUpdateError::None,
                   "physics step overflowed a preallocated limit");
+    if (w.coreJobs != nullptr) {
+        // Core jobs still reference finished Jolt jobs; release them before the next step.
+        w.coreJobs->drain();
+    }
 }
 
 void World::clear() {
@@ -351,9 +445,10 @@ void World::clear() {
     w.characterCount = 0;
     for (std::uint32_t index = 0; index < w.bodyUsed.size(); ++index) {
         if (w.bodyUsed[index]) {
-            removeBody(BodyId{index});
+            w.destroyBody(BodyId{index});
         }
     }
+    w.freshBodies.clear();
 }
 
 void World::saveState(BinaryWriter& out) const {
@@ -367,7 +462,10 @@ void World::saveState(BinaryWriter& out) const {
         }
     }
     const std::string data = recorder.GetData();
-    out.u32(w.characterCount);
+    // Topology first: restoreState() checks it before Jolt sees the stream.
+    Impl::writeIds(out, w.bodyUsed);
+    Impl::writeIds(out, w.characterSlots());
+    Impl::writeIds(out, w.freshBodies);
     out.u64(data.size());
     out.bytes(std::as_bytes(std::span(data)));
 }
@@ -378,10 +476,35 @@ Result<void> World::restoreState(std::span<const std::byte> bytes) {
         return makeError(ErrorCode::InvalidArgument, "physics state does not match this world");
     };
     BinaryReader in(bytes);
-    const std::uint32_t characterCount = in.u32();
+    // Reads a count and ids written by writeIds() as a mask; fails unless ids ascend.
+    const auto readIds = [&in] {
+        std::vector<bool> used;
+        const std::uint32_t count = in.u32();
+        for (std::uint32_t i = 0; i < count && in.ok(); ++i) {
+            const std::uint32_t index = in.u32();
+            if (index < used.size() || index >= kMaxIds) {
+                in.fail();
+                break;
+            }
+            markUsed(used, index, true);
+        }
+        return used;
+    };
+    const std::vector<bool> bodies = readIds();
+    const std::vector<bool> characters = readIds();
+    std::vector<bool> fresh = readIds();
     const std::uint64_t size = in.u64();
     const std::span<const std::byte> data = in.bytes(size);
-    if (!in.ok() || in.remaining() != 0 || characterCount != w.characterCount) {
+    const auto sameIds = [](const std::vector<bool>& a, const std::vector<bool>& b) {
+        const std::size_t common = std::min(a.size(), b.size());
+        return std::equal(a.begin(), a.begin() + static_cast<std::ptrdiff_t>(common), b.begin()) &&
+               std::none_of(a.begin() + static_cast<std::ptrdiff_t>(common), a.end(),
+                            std::identity{}) &&
+               std::none_of(b.begin() + static_cast<std::ptrdiff_t>(common), b.end(),
+                            std::identity{});
+    };
+    if (!in.ok() || in.remaining() != 0 || !sameIds(bodies, w.bodyUsed) ||
+        !sameIds(characters, w.characterSlots())) {
         return malformed();
     }
     JPH::StateRecorderImpl recorder;
@@ -404,6 +527,7 @@ Result<void> World::restoreState(std::span<const std::byte> bytes) {
     if (recorder.IsFailed()) {
         return malformed();
     }
+    w.freshBodies = std::move(fresh);
     return {};
 }
 

@@ -127,8 +127,12 @@ public:
     /// Removes every body and character (before a rebuild).
     void clear();
 
-    /// Step-modified state of bodies and characters, in id order.
+    /// The body and character ids, then the step-modified state of bodies and characters in id
+    /// order.
     void saveState(BinaryWriter& out) const;
+    /// Fails, before changing anything, when the saved ids differ from this world's. The Jolt
+    /// stream inside is trusted (saveState() output of the same binary): damage to it is
+    /// reported where Jolt notices, possibly after part of the state was restored.
     [[nodiscard]] Result<void> restoreState(std::span<const std::byte> bytes);
 
     [[nodiscard]] std::uint32_t bodyCount() const noexcept;
