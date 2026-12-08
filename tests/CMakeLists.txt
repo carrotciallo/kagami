@@ -484,3 +484,8 @@ endif()
 
 # Phase 6 Luau host.
 target_sources(kagami_runtime_tests PRIVATE runtime/script_test.cpp)
+
+# Phase 6 automated MCP gate.
+if(TARGET kagami_agent_mcp_gpu_tests)
+    target_sources(kagami_agent_mcp_gpu_tests PRIVATE agent_mcp/mcp_gate_gpu_test.cpp)
+endif()

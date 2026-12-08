@@ -179,6 +179,10 @@ ToolOutput Session::spawn(const ToolCall& call) {
             into(command.rigidBody.emplace(), runtime::reflection::kRigidBodyInfo);
         } else if (name == "Character") {
             into(command.character.emplace(), runtime::reflection::kCharacterInfo);
+        } else if (name == "Script") {
+            into(command.script.emplace(), runtime::reflection::kScriptInfo);
+        } else if (name == "ScriptState") {
+            into(command.scriptState.emplace(), runtime::reflection::kScriptStateInfo);
         } else {
             return toolError(std::format("entity_spawn cannot set component {}", name));
         }
@@ -187,6 +191,39 @@ ToolOutput Session::spawn(const ToolCall& call) {
         }
     }
     return idResult(apply(command));
+}
+
+ToolOutput Session::loadScript(const ToolCall& call) {
+    const auto name = json::string(call.args, "name");
+    const auto source = json::string(call.args, "source");
+    if (!name || !source) {
+        return toolError("script_load needs a name and a source");
+    }
+    auto applied = apply(runtime::SetScript{.name = std::string(*name),
+                                            .source = std::string(*source)});
+    if (!applied) {
+        return toolError(applied.error().message);
+    }
+    const json::MutDoc doc = json::makeDoc();
+    yyjson_mut_val* root = yyjson_mut_obj(doc.get());
+    yyjson_mut_obj_add_uint(doc.get(), root, "scripts", targets_.world->scripts().size());
+    return toolResult(doc.get(), root);
+}
+
+ToolOutput Session::scriptErrors() const {
+    const json::MutDoc doc = json::makeDoc();
+    yyjson_mut_val* list = yyjson_mut_arr(doc.get());
+    for (const runtime::ScriptError& error : targets_.world->scriptErrors()) {
+        yyjson_mut_val* item = yyjson_mut_obj(doc.get());
+        yyjson_mut_obj_add_uint(doc.get(), item, "tick", error.tick);
+        yyjson_mut_obj_add_uint(doc.get(), item, "id", error.entity.packed());
+        yyjson_mut_obj_add_strncpy(doc.get(), item, "message", error.message.data(),
+                                   error.message.size());
+        yyjson_mut_arr_append(list, item);
+    }
+    yyjson_mut_val* root = yyjson_mut_obj(doc.get());
+    yyjson_mut_obj_add_val(doc.get(), root, "errors", list);
+    return toolResult(doc.get(), root);
 }
 
 ToolOutput Session::remove(const ToolCall& call) {

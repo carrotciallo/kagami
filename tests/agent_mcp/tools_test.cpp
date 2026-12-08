@@ -210,5 +210,30 @@ TEST_CASE("layout primitives rest entities on supports and refuse interpenetrati
               .contains("no surface"));
 }
 
+TEST_CASE("scripts load over MCP, run each tick and report their failures") {
+    Room room;
+    // Program text may hold newlines and comparison operators; its name may not hold shell text.
+    room.ok("script_load", R"({"name":"rise","source":"function tick(self)\n  local t = kagami.get(self, 'Transform')\n  if t.position[2] < 10 then\n    kagami.set(self, 'Transform', { position = { 0, t.position[2] + 1, 0 } })\n  end\nend"})");
+    CHECK(room.error("script_load", R"({"name":"a;b","source":"function tick() end"})")
+              .contains("argument text"));
+    CHECK(room.error("script_load", R"({"name":"broken","source":"function tick( end"})")
+              .contains("does not compile"));
+    room.ok("script_load", R"({"name":"boom","source":"function tick(self) error('boom') end"})");
+    const std::uint64_t riser = Room::number(
+        room.ok("entity_spawn",
+                R"({"name":"riser","components":{"Script":{"name":"rise"},"ScriptState":{}}})"),
+        "id");
+    room.ok("entity_spawn", R"({"name":"bomb","components":{"Script":{"name":"boom"}}})");
+    room.world.tick();
+    room.world.tick();
+    CHECK(room.transform(riser).position.y == doctest::Approx(2.0));
+    const std::string errors = room.ok("script_errors");
+    CHECK(errors.contains("boom"));
+    CHECK(room.world.scriptErrors().size() == 2);
+    Room readOnly(Policy{.sceneEdit = false});
+    CHECK(readOnly.error("script_load", R"({"name":"x","source":""})")
+              .contains("scene edit capability"));
+}
+
 } // namespace
 } // namespace kagami::agent_mcp

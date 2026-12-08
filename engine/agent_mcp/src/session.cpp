@@ -199,7 +199,10 @@ ToolOutput Session::callTool(std::string_view name, std::string_view argumentsJs
     if (!yyjson_is_obj(args)) {
         return toolError("arguments must be a JSON object");
     }
-    if (auto rejected = rejectShellLike(args)) {
+    yyjson_val const* program =
+        tool->program.empty() ? nullptr : yyjson_obj_getn(args, tool->program.data(),
+                                                           tool->program.size());
+    if (auto rejected = rejectShellLike(args, yyjson_is_str(program) ? program : nullptr)) {
         return toolError(*rejected);
     }
     const ToolCall call{.args = args};
@@ -234,6 +237,10 @@ ToolOutput Session::callTool(std::string_view name, std::string_view argumentsJs
         return overlap(call);
     case Handler::Capture:
         return capture(call);
+    case Handler::LoadScript:
+        return loadScript(call);
+    case Handler::ScriptErrors:
+        return scriptErrors();
     case Handler::Pick:
         return pick(call);
     }

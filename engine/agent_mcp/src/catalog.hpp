@@ -35,6 +35,8 @@ enum class Handler : std::uint8_t {
     Overlap,
     Capture,
     Pick,
+    LoadScript,
+    ScriptErrors,
 };
 
 struct Tool {
@@ -44,6 +46,8 @@ struct Tool {
     std::string_view structName; ///< SetStruct: the component or resource it sets.
     std::string description;
     std::string inputSchema; ///< Complete JSON Schema text.
+    /// Top-level string argument holding Luau source: exempt from the shell-like text check.
+    std::string_view program;
 };
 
 /// Every tool, in listing order (built once).

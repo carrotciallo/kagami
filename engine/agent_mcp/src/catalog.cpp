@@ -20,6 +20,8 @@ struct Spec {
     Handler handler;
     std::string_view description;
     std::string_view input; ///< JSON Schema; the string "@Name" stands for struct Name's schema.
+    // NOLINTNEXTLINE(readability-redundant-member-init): specs omit it; -Wmissing-field-initializers.
+    std::string_view program{}; ///< Tool::program.
 };
 
 constexpr std::string_view kNoArguments =
@@ -88,6 +90,18 @@ constexpr std::string_view kPoint =
          "averages that many frames (1/N, simulation paused); p99_relative above 32 flags "
          "over-driven highlights. max is informational only.",
          ""},
+        {"script_load", Capability::SceneEdit, Handler::LoadScript,
+         "Load, hot-reload or (empty source) unload a Luau script that Script components name. "
+         "Each simulation tick calls its global tick(self) with the entity id, in entity order, "
+         "in a fresh sandbox: keep state in components (e.g. ScriptState.values). API: "
+         "kagami.get(id, component) -> table|nil, kagami.set(id, component, fields) for "
+         "Transform (no dynamic/static body), Light, Spin, CharacterInput, ScriptState; "
+         "kagami.random() in [0,1); kagami.tick(); kagami.dt. No os/io/debug/print/math.random. "
+         "A handler that errors or exceeds its instruction or memory budget is aborted and its "
+         "writes for that tick are dropped (see script_errors).",
+         "", "source"},
+        {"script_errors", Capability::Perception, Handler::ScriptErrors,
+         "Recent script failures (tick, entity id, message), oldest first.", kNoArguments},
         {"view_pick", Capability::Perception, Handler::Pick,
          "Pick at normalized view coordinates (u right, v down, both in [0,1]). Returns entity "
          "id, material id and the absolute world position in meters.",
@@ -104,7 +118,12 @@ constexpr std::string_view kPoint =
     if (name == "entity_spawn") {
         return object(
             R"("components")",
-            R"("name":{"type":"string","maxLength":63},"asset":{"type":"string","description":"Asset name from scene_describe; adds its Model"},"components":{"type":"object","additionalProperties":false,"properties":{"Transform":"@Transform","Light":"@Light","Spin":"@Spin","RigidBody":"@RigidBody","Character":"@Character"}})");
+            R"("name":{"type":"string","maxLength":63},"asset":{"type":"string","description":"Asset name from scene_describe; adds its Model"},"components":{"type":"object","additionalProperties":false,"properties":{"Transform":"@Transform","Light":"@Light","Spin":"@Spin","RigidBody":"@RigidBody","Character":"@Character","Script":"@Script","ScriptState":"@ScriptState"}})");
+    }
+    if (name == "script_load") {
+        return object(
+            R"("name","source")",
+            R"("name":{"type":"string","pattern":"^[A-Za-z0-9_.-]{1,63}$"},"source":{"type":"string","maxLength":65536,"description":"Luau defining tick(self); empty unloads"})");
     }
     if (name == "camera_look_at") {
         return object(R"("target")", std::format(R"("position":{0},"target":{0})", point));
@@ -182,7 +201,8 @@ constexpr std::array<std::string_view, 5> kSettable{"Transform", "Light", "Rigid
             .handler = spec.handler,
             .description = std::string(spec.description),
             .inputSchema =
-                substitute(spec.input.empty() ? envelope(spec.name) : std::string(spec.input))});
+                substitute(spec.input.empty() ? envelope(spec.name) : std::string(spec.input)),
+            .program = spec.program});
     }
     for (const std::string_view name : kSettable) {
         const auto* schema =

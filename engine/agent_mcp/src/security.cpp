@@ -31,13 +31,13 @@ constexpr std::string_view kTempPrefix = "/tmp/kagami-";
 
 } // namespace
 
-std::optional<std::string> rejectShellLike(yyjson_val* value) {
+std::optional<std::string> rejectShellLike(yyjson_val* value, yyjson_val const* program) {
     // Iterative: argument nesting depth is caller-controlled.
     std::vector<yyjson_val*> pending{value};
     while (!pending.empty()) {
         const yyjson_val* current = pending.back();
         pending.pop_back();
-        if (yyjson_is_str(current)) {
+        if (yyjson_is_str(current) && current != program) {
             const std::string_view text(yyjson_get_str(current), yyjson_get_len(current));
             if (shellLike(text)) {
                 return std::format("argument text {:?} holds a control character or one of {}",

@@ -109,6 +109,8 @@ private:
     [[nodiscard]] ToolOutput getEntity(const ToolCall& call) const;
     [[nodiscard]] ToolOutput transaction(std::string_view name);
     [[nodiscard]] ToolOutput spawn(const ToolCall& call);
+    [[nodiscard]] ToolOutput loadScript(const ToolCall& call);
+    [[nodiscard]] ToolOutput scriptErrors() const;
     [[nodiscard]] ToolOutput remove(const ToolCall& call);
     [[nodiscard]] ToolOutput setStruct(std::string_view structName, const ToolCall& call);
     [[nodiscard]] ToolOutput lookAt(const ToolCall& call);

@@ -18,7 +18,10 @@ namespace kagami::agent_mcp {
 
 /// Why the first string in `value` (keys included, at any depth) is unacceptable: it holds a
 /// control character or a shell metacharacter (` $ ; | & < > \). Nothing when all are clean.
-[[nodiscard]] std::optional<std::string> rejectShellLike(yyjson_val* value);
+/// `program`, when given, is a string value exempt from the check: program text that only ever
+/// reaches the sandboxed Luau compiler.
+[[nodiscard]] std::optional<std::string> rejectShellLike(yyjson_val* value,
+                                                         yyjson_val const* program = nullptr);
 
 /// The file an AssetWrite tool may write for `path`: relative to `projectRoot` (when set) or
 /// absolute under /tmp/kagami-*, made of [A-Za-z0-9._/-], without "..", ending in ".json", in

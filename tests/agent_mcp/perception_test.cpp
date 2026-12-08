@@ -134,7 +134,7 @@ TEST_CASE("JSON-RPC framing: initialize, tools/list, errors and notifications") 
 
     const auto list = exchange(session, R"({"jsonrpc":"2.0","id":"a","method":"tools/list"})");
     const yyjson_val* tools = yyjson_obj_get(yyjson_obj_get(list.root, "result"), "tools");
-    CHECK(yyjson_arr_size(tools) == 20); // Default policy: no AssetWrite (scene_save).
+    CHECK(yyjson_arr_size(tools) == 22); // Default policy: no AssetWrite (scene_save).
 
     const auto parseError = exchange(session, "{not json");
     CHECK(yyjson_get_int(yyjson_obj_get(yyjson_obj_get(parseError.root, "error"), "code")) ==
