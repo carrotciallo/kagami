@@ -141,7 +141,7 @@ ctest --preset msvc-dev
 
 ```text
 .
-├── engine/      # L0–L2 modules plus Mirror-0 prototypes of renderer, runtime and agent_mcp
+├── engine/      # L0–L2 modules, physics, runtime (ECS, assets, replay) and prototypes of renderer and agent_mcp
 ├── shaders/     # Slang pass and kernel modules
 ├── apps/        # kagami_mirror0 viewer and kagami_render_demo offscreen diagnostics
 ├── tools/       # schema generator and offline asset cooker
