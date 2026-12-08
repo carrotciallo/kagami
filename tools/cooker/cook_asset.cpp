@@ -17,6 +17,7 @@
 #include <array>
 #include <cmath>
 #include <format>
+#include <initializer_list>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -45,37 +46,85 @@ using runtime::cooked::AssetType;
     return doc;
 }
 
-[[nodiscard]] std::string_view text(const yyjson_val* value) {
-    return yyjson_is_str(value) ? std::string_view(yyjson_get_str(value), yyjson_get_len(value))
-                                : std::string_view{};
-}
+/// Optional members of one hand-written JSON object. Absent members keep their defaults; the
+/// first unknown key or wrongly typed member is kept in `error`, so a typo fails the cook instead
+/// of silently cooking with a default.
+struct Members {
+    const yyjson_val* object;
+    std::string path;
+    std::optional<std::string> error;
 
-[[nodiscard]] float number(const yyjson_val* object, const char* key, float fallback) {
-    const yyjson_val* value = yyjson_obj_get(object, key);
-    return yyjson_is_num(value) ? static_cast<float>(yyjson_get_num(value)) : fallback;
-}
-
-template <std::size_t N>
-[[nodiscard]] std::array<float, N> numbers(const yyjson_val* object, const char* key,
-                                           std::array<float, N> fallback) {
-    const yyjson_val* value = yyjson_obj_get(object, key);
-    if (!yyjson_is_arr(value) || yyjson_arr_size(value) != N) {
-        return fallback;
+    Members(const yyjson_val* json, std::string where,
+            std::initializer_list<std::string_view> allowed)
+        : object(json), path(std::move(where)) {
+        if (object != nullptr && !yyjson_is_obj(object)) {
+            error = std::format("{}: expected an object", path);
+        } else if (auto key = json::unknownKey(object, allowed)) {
+            error = std::format("{}: unknown key '{}'", path, *key);
+        }
     }
-    for (std::size_t i = 0; i < N; ++i) {
-        const yyjson_val* element = yyjson_arr_get(value, i);
-        if (!yyjson_is_num(element)) {
+
+    [[nodiscard]] std::string_view text(const char* key) {
+        const yyjson_val* value = yyjson_obj_get(object, key);
+        if (value != nullptr && !yyjson_is_str(value)) {
+            expected(key, "a string");
+        }
+        return yyjson_is_str(value) ? std::string_view(yyjson_get_str(value), yyjson_get_len(value))
+                                    : std::string_view{};
+    }
+
+    [[nodiscard]] float number(const char* key, float fallback) {
+        return numbers<1>(key, {fallback})[0];
+    }
+
+    /// N > 1 reads an array of N numbers; N == 1 a single number.
+    template <std::size_t N>
+    [[nodiscard]] std::array<float, N> numbers(const char* key, std::array<float, N> fallback) {
+        const yyjson_val* value = yyjson_obj_get(object, key);
+        if (value == nullptr) {
             return fallback;
         }
-        fallback.at(i) = static_cast<float>(yyjson_get_num(element));
+        if constexpr (N == 1) {
+            if (!yyjson_is_num(value)) {
+                expected(key, "a number");
+                return fallback;
+            }
+            return {static_cast<float>(yyjson_get_num(value))};
+        } else {
+            std::array<float, N> out{};
+            for (std::size_t i = 0; i < N; ++i) {
+                const yyjson_val* element = yyjson_arr_get(value, i);
+                if (!yyjson_is_arr(value) || yyjson_arr_size(value) != N ||
+                    !yyjson_is_num(element)) {
+                    expected(key, std::format("an array of {} numbers", N));
+                    return fallback;
+                }
+                out.at(i) = static_cast<float>(yyjson_get_num(element));
+            }
+            return out;
+        }
     }
-    return fallback;
-}
 
-[[nodiscard]] Vec3 vec3(const yyjson_val* object, const char* key, const Vec3& fallback) {
-    const auto v = numbers<3>(object, key, {fallback.x, fallback.y, fallback.z});
-    return {v[0], v[1], v[2]};
-}
+    [[nodiscard]] Vec3 vec3(const char* key, const Vec3& fallback) {
+        const auto v = numbers<3>(key, {fallback.x, fallback.y, fallback.z});
+        return {v[0], v[1], v[2]};
+    }
+
+    /// The recorded error, or success.
+    [[nodiscard]] Result<void> result() const {
+        if (error) {
+            return makeError(ErrorCode::InvalidArgument, *error);
+        }
+        return {};
+    }
+
+private:
+    void expected(const char* key, std::string_view what) {
+        if (!error) {
+            error = std::format("{}.{}: expected {}", path, key, what);
+        }
+    }
+};
 
 enum class SourceKind : std::uint8_t { Gltf, ProcMesh, Texture, Scene };
 
@@ -245,28 +294,52 @@ struct Output {
     return cookModel(out, source.guid, std::move(ingested->materials), std::move(ingested->parts));
 }
 
+/// `members` read every parameter of `mesh`; fails with the first parameter error.
+[[nodiscard]] Result<runtime::MeshBuffers> checked(const Members& members,
+                                                   runtime::MeshBuffers mesh) {
+    if (auto valid = members.result(); !valid) {
+        return std::unexpected(valid.error());
+    }
+    return mesh;
+}
+
 [[nodiscard]] Result<runtime::MeshBuffers> procMesh(const yyjson_val* recipe) {
-    const std::string_view shape = text(yyjson_obj_get(recipe, "shape"));
+    if (!yyjson_is_obj(recipe)) {
+        return makeError(ErrorCode::InvalidArgument, "recipe: expected an object");
+    }
+    const yyjson_val* shapeValue = yyjson_obj_get(recipe, "shape");
+    const std::string_view shape =
+        yyjson_is_str(shapeValue)
+            ? std::string_view(yyjson_get_str(shapeValue), yyjson_get_len(shapeValue))
+            : std::string_view{};
     if (shape == "room") {
+        Members m(recipe, std::string(shape),
+                  {"shape", "material", "interior", "wallThickness", "windowSize", "windowSill"});
         const runtime::RoomDesc defaults{};
         const auto window =
-            numbers<2>(recipe, "windowSize", {defaults.windowSize.x, defaults.windowSize.y});
-        return runtime::makeRoom(
-            {.interior = vec3(recipe, "interior", defaults.interior),
-             .wallThickness = number(recipe, "wallThickness", defaults.wallThickness),
-             .windowSize = {window[0], window[1]},
-             .windowSill = number(recipe, "windowSill", defaults.windowSill)});
+            m.numbers<2>("windowSize", {defaults.windowSize.x, defaults.windowSize.y});
+        const runtime::RoomDesc desc{.interior = m.vec3("interior", defaults.interior),
+                                     .wallThickness =
+                                         m.number("wallThickness", defaults.wallThickness),
+                                     .windowSize = {window[0], window[1]},
+                                     .windowSill = m.number("windowSill", defaults.windowSill)};
+        return checked(m, runtime::makeRoom(desc));
     }
     if (shape == "box") {
+        Members m(recipe, std::string(shape), {"shape", "material", "min", "max"});
         runtime::MeshBuffers mesh;
-        runtime::appendBox(mesh, vec3(recipe, "min", {-0.5F, -0.5F, -0.5F}),
-                           vec3(recipe, "max", {0.5F, 0.5F, 0.5F}));
-        return mesh;
+        runtime::appendBox(mesh, m.vec3("min", {-0.5F, -0.5F, -0.5F}),
+                           m.vec3("max", {0.5F, 0.5F, 0.5F}));
+        return checked(m, std::move(mesh));
     }
     if (shape == "sphere") {
-        const float radius = number(recipe, "radius", 0.5F);
-        const float rings = number(recipe, "rings", 16.0F);
-        const float segments = number(recipe, "segments", 32.0F);
+        Members m(recipe, std::string(shape), {"shape", "material", "radius", "rings", "segments"});
+        const float radius = m.number("radius", 0.5F);
+        const float rings = m.number("rings", 16.0F);
+        const float segments = m.number("segments", 32.0F);
+        if (auto valid = m.result(); !valid) {
+            return std::unexpected(valid.error());
+        }
         if (!std::isfinite(radius) || radius <= 0.0F || !std::isfinite(rings) || rings < 2.0F ||
             rings > 1024.0F || std::trunc(rings) != rings || !std::isfinite(segments) ||
             segments < 3.0F || segments > 1024.0F || std::trunc(segments) != segments) {
@@ -278,10 +351,13 @@ struct Output {
                                    static_cast<std::uint32_t>(segments));
     }
     if (shape == "plane") {
-        return runtime::makePlane(number(recipe, "size", 1.0F));
+        Members m(recipe, std::string(shape), {"shape", "material", "size"});
+        const float size = m.number("size", 1.0F);
+        return checked(m, runtime::makePlane(size));
     }
     if (shape == "panel") {
-        return runtime::makePanel();
+        const Members m(recipe, std::string(shape), {"shape", "material"});
+        return checked(m, runtime::makePanel());
     }
     return makeError(ErrorCode::InvalidArgument,
                      std::format("unknown procedural shape '{}'", shape));
@@ -297,16 +373,20 @@ struct Output {
     if (!mesh) {
         return std::unexpected(mesh.error());
     }
-    const yyjson_val* material = yyjson_obj_get(root, "material");
+    Members m(yyjson_obj_get(root, "material"), "material",
+              {"baseColor", "emissive", "metallic", "roughness"});
     const runtime::cooked::Material defaults{};
     const Vec4& d = defaults.baseColorFactor;
-    const auto color = numbers<4>(material, "baseColor", {d.x, d.y, d.z, d.w});
+    const auto color = m.numbers<4>("baseColor", {d.x, d.y, d.z, d.w});
     std::vector<runtime::cooked::Material> materials{{
         .baseColorFactor = {color[0], color[1], color[2], color[3]},
-        .emissive = vec3(material, "emissive", defaults.emissive),
-        .metallic = number(material, "metallic", defaults.metallic),
-        .roughness = number(material, "roughness", defaults.roughness),
+        .emissive = m.vec3("emissive", defaults.emissive),
+        .metallic = m.number("metallic", defaults.metallic),
+        .roughness = m.number("roughness", defaults.roughness),
     }};
+    if (auto valid = m.result(); !valid) {
+        return valid;
+    }
     std::vector<IngestedPart> parts;
     parts.push_back({.vertices = std::move(mesh->vertices),
                      .indices = std::move(mesh->indices),
@@ -342,21 +422,26 @@ Result<Source> loadSource(const CookOptions& options, const std::filesystem::pat
     if (!doc) {
         return std::unexpected(doc.error());
     }
-    const yyjson_val* root = yyjson_doc_get_root(doc->get());
-    const std::optional<Guid> guid = parseGuid(text(yyjson_obj_get(root, "guid")));
+    Members m(yyjson_doc_get_root(doc->get()), metaPath.string(), {"guid", "role", "source"});
+    const std::optional<Guid> guid = parseGuid(m.text("guid"));
+    const std::string_view roleName = m.text("role");
+    const std::string_view named = m.text("source");
+    if (auto valid = m.result(); !valid) {
+        return std::unexpected(valid.error());
+    }
     if (!guid || guid->isNull()) {
         return makeError(ErrorCode::InvalidArgument,
                          std::format(R"({}: missing or invalid "guid" (for example "{}"))",
                                      metaPath.string(), toString(randomGuid())));
     }
-    auto role = roleOf(text(yyjson_obj_get(root, "role")));
+    auto role = roleOf(roleName);
     if (!role) {
         return std::unexpected(role.error());
     }
     // `<name>.meta.json` describes `<name>` unless it names a `source` on the search path.
     std::string name = metaPath.filename().string();
     name.resize(name.size() - std::string_view(".meta.json").size());
-    if (const std::string_view named = text(yyjson_obj_get(root, "source")); !named.empty()) {
+    if (!named.empty()) {
         name = named;
     }
     auto path = resolve(options, metaPath.parent_path(), name);

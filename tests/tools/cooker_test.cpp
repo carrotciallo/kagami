@@ -389,3 +389,32 @@ TEST_CASE("cook errors name the source") {
     REQUIRE_FALSE(duplicate.has_value());
     CHECK(duplicate.error().message.find("produced by both") != std::string::npos);
 }
+
+TEST_CASE("typos and wrongly typed values in metas and recipes fail the cook") {
+    const TempDir root("cooker-strict");
+    const auto meta = [&](const std::string& file, const char* name) {
+        writeText(root.path() / "src" / (file + ".meta.json"),
+                  std::format(R"({{"guid": "{}"}})", toString(deriveGuid(Guid{}, name))));
+    };
+    // Each recipe would silently cook with a default if parsing were lenient.
+    writeText(root.path() / "src/a.procmesh.json", R"({"shape": "box", "mn": [0, 0, 0]})");
+    meta("a.procmesh.json", "a");
+    writeText(root.path() / "src/b.procmesh.json", R"({"shape": "plane", "size": "2"})");
+    meta("b.procmesh.json", "b");
+    writeText(root.path() / "src/c.procmesh.json",
+              R"({"shape": "panel", "material": {"roughness": 0.5, "metalic": 1}})");
+    meta("c.procmesh.json", "c");
+    writeText(root.path() / "src/d.procmesh.json",
+              R"({"shape": "box", "material": {"baseColor": [1, 1, 1]}})");
+    meta("d.procmesh.json", "d");
+    writeText(root.path() / "src/e.procmesh.json", R"({"shape": "panel"})");
+    writeText(root.path() / "src/e.procmesh.json.meta.json",
+              std::format(R"({{"guid": "{}", "rol": "data"}})", toString(deriveGuid(Guid{}, "e"))));
+    // The valid baseline still cooks.
+    writeText(root.path() / "src/f.procmesh.json", R"({"shape": "panel"})");
+    meta("f.procmesh.json", "f");
+
+    const cooker::CookStats stats = cook(root.path() / "src", root.path() / "out");
+    CHECK(stats.failed == 5);
+    CHECK(stats.misses == 1);
+}
