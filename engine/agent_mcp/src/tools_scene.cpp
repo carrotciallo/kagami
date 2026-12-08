@@ -185,8 +185,8 @@ void addWorldBounds(yyjson_mut_doc* doc, yyjson_mut_val* obj, const runtime::Ass
 } // namespace
 
 ToolOutput Session::callTool(std::string_view name, std::string_view argumentsJson) {
-    const json::Doc parsed = json::parse(argumentsJson);
-    yyjson_val* args = parsed ? yyjson_doc_get_root(parsed.get()) : nullptr;
+    const auto parsed = json::read(argumentsJson);
+    yyjson_val* args = parsed ? yyjson_doc_get_root(parsed->get()) : nullptr;
     if (!yyjson_is_obj(args)) {
         return toolError("arguments must be a JSON object");
     }

@@ -8,9 +8,10 @@ add_executable(kagami_schemac
     schemac/main.cpp
     schemac/model.cpp
     schemac/emit_cpp.cpp
+    schemac/emit_cpp_serializer.cpp
     schemac/emit_slang.cpp
     schemac/emit_json_schema.cpp)
-target_link_libraries(kagami_schemac PRIVATE kagami::core kagami_yyjson)
+target_link_libraries(kagami_schemac PRIVATE kagami::core)
 kagami_configure_target(kagami_schemac)
 
 # Schema files in dependency order (a struct must be declared before it is used).
@@ -40,7 +41,7 @@ add_library(kagami_cooker STATIC
 target_include_directories(kagami_cooker PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/cooker")
 target_link_libraries(kagami_cooker
     PUBLIC kagami::runtime kagami::platform kagami::core
-    PRIVATE kagami_cgltf kagami_stb kagami_clusterlod kagami_cmp_core kagami_yyjson)
+    PRIVATE kagami_cgltf kagami_stb kagami_clusterlod kagami_cmp_core)
 kagami_configure_target(kagami_cooker)
 
 add_executable(kagami_cook cooker/main.cpp)

@@ -3,31 +3,19 @@
 
 // Thin RAII and accessor helpers over yyjson for the MCP server.
 
+#include <kagami/core/json.hpp>
 #include <kagami/core/math.hpp>
 
-#include <yyjson.h>
-
 #include <array>
-#include <cstdlib>
-#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
 
 namespace kagami::agent_mcp::json {
 
-struct DocDeleter {
-    void operator()(yyjson_doc* doc) const noexcept { yyjson_doc_free(doc); }
-};
-struct MutDocDeleter {
-    void operator()(yyjson_mut_doc* doc) const noexcept { yyjson_mut_doc_free(doc); }
-};
-using Doc = std::unique_ptr<yyjson_doc, DocDeleter>;
-using MutDoc = std::unique_ptr<yyjson_mut_doc, MutDocDeleter>;
-
-[[nodiscard]] inline Doc parse(std::string_view text) {
-    return Doc(yyjson_read(text.data(), text.size(), YYJSON_READ_NOFLAG));
-}
+using kagami::json::Doc;
+using kagami::json::MutDoc;
+using kagami::json::read;
 
 [[nodiscard]] inline MutDoc makeDoc() {
     return MutDoc(yyjson_mut_doc_new(nullptr));
@@ -36,15 +24,7 @@ using MutDoc = std::unique_ptr<yyjson_mut_doc, MutDocDeleter>;
 /// Serializes `root` (compact, one line as MCP stdio framing requires).
 [[nodiscard]] inline std::string write(yyjson_mut_doc* doc, yyjson_mut_val* root) {
     yyjson_mut_doc_set_root(doc, root);
-    std::size_t length = 0;
-    char* raw = yyjson_mut_write(doc, YYJSON_WRITE_NOFLAG, &length);
-    if (raw == nullptr) {
-        return {};
-    }
-    std::string out(raw, length);
-    std::free(raw); // NOLINT(cppcoreguidelines-no-malloc,cppcoreguidelines-owning-memory): yyjson
-                    // allocates with malloc.
-    return out;
+    return kagami::json::write(doc, YYJSON_WRITE_NOFLAG);
 }
 
 [[nodiscard]] inline std::optional<double> number(yyjson_val const* obj, const char* key) {

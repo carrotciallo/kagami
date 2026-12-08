@@ -2,9 +2,8 @@
 // Source-scene migrations (docs/data_model.md §3): one JSON-DOM rewrite per schema version step.
 // Each step checks only the keys it moves; parseSceneJson validates values afterwards.
 
-#include "json_doc.hpp"
-
 #include <kagami/core/guid.hpp>
+#include <kagami/core/json.hpp>
 #include <kagami/runtime/components.hpp>
 #include <kagami/runtime/scene_io.hpp>
 
@@ -212,7 +211,7 @@ Result<std::string> migrateSceneJson(std::string_view json) {
     if (!migrated) {
         return std::unexpected(migrated.error());
     }
-    return json::write(migrated->get());
+    return json::write(migrated->get(), YYJSON_WRITE_PRETTY_TWO_SPACES) + '\n';
 }
 
 } // namespace kagami::runtime

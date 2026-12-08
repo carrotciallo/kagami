@@ -37,7 +37,8 @@ entry.
 
 **Reflection.** `kagami/core/reflection.hpp` defines `TypeInfo` and `FieldInfo` (name, kind,
 offset, size, count, nested type). The generator emits one `constexpr TypeInfo` per struct.
-Scene JSON reading and writing is a generic walk over these tables (`runtime/src/scene_json.cpp`).
+Scene JSON reading and writing is a generic walk over these tables (`runtime/src/scene_json.cpp`
+reads, `runtime/src/scene_json_writer.cpp` writes).
 
 **Binary serializer.** For component and resource types the generator emits `write(BinaryWriter&,
 const T&)` and `read(BinaryReader&, T&)`: field-wise, little-endian, padding skipped. They define

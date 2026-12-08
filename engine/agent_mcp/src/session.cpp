@@ -41,8 +41,8 @@ struct Reply {
 
 /// Copies a JSON text into `doc` as a mutable value (nullptr if it does not parse).
 [[nodiscard]] yyjson_mut_val* embed(yyjson_mut_doc* doc, std::string_view text) {
-    const json::Doc parsed = json::parse(text);
-    return parsed ? yyjson_val_mut_copy(doc, yyjson_doc_get_root(parsed.get())) : nullptr;
+    const auto parsed = json::read(text);
+    return parsed ? yyjson_val_mut_copy(doc, yyjson_doc_get_root(parsed->get())) : nullptr;
 }
 
 [[nodiscard]] std::string initializeResult(const Reply& reply) {
@@ -94,11 +94,11 @@ struct Reply {
 } // namespace
 
 std::optional<std::string> Session::handle(std::string_view message) {
-    const json::Doc parsed = json::parse(message);
+    const auto parsed = json::read(message);
     if (!parsed) {
         return Reply(nullptr).error(kParseError, "parse error");
     }
-    const yyjson_val* root = yyjson_doc_get_root(parsed.get());
+    const yyjson_val* root = yyjson_doc_get_root(parsed->get());
     if (!yyjson_is_obj(root)) {
         return Reply(nullptr).error(kInvalidRequest, "invalid request");
     }

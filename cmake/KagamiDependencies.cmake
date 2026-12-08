@@ -166,7 +166,7 @@ FetchContent_Declare(kagami_stb
     URL_HASH SHA256=87e9ecd2d2e0cb8fa35bf5a93ea6ca3999595ea4f0a4738ed1aac0a34cbd4da9
     DOWNLOAD_EXTRACT_TIMESTAMP ON
     SOURCE_SUBDIR _kagami_headers_only)
-# yyjson 0.13.0 (MIT): MCP JSON.
+# yyjson 0.13.0 (MIT): JSON for scenes, MCP, the cooker and schemac (kagami/core/json.hpp).
 FetchContent_Declare(kagami_yyjson
     URL "https://github.com/ibireme/yyjson/archive/refs/tags/0.13.0.tar.gz"
     URL_HASH SHA256=34e0f62a2bc11ab20d601e8ca1cc2b2079503aa45119a19133d89d19b94a0fae

@@ -106,6 +106,8 @@ struct Model {
                                       const std::vector<std::filesystem::path>& files);
 
 [[nodiscard]] std::string emitCpp(const Schema& schema);
+/// Appends write()/read() for one serializable struct (used by emitCpp).
+void emitSerializer(std::string& out, const Struct& type);
 [[nodiscard]] std::string emitSlang(const Schema& schema);
 [[nodiscard]] std::string emitJsonSchema(const Schema& schema);
 

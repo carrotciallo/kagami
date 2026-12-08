@@ -71,6 +71,11 @@ struct TypeInfo {
     std::span<const FieldInfo> fields;
 };
 
+/// Bytes of one array element of `field` (the whole field when it is not an array).
+[[nodiscard]] constexpr std::uint32_t elementSize(const FieldInfo& field) noexcept {
+    return field.count == 0 ? field.size : field.size / field.count;
+}
+
 /// Bytes the generated write() emits for `type`: its layout without explicit padding.
 // NOLINTNEXTLINE(misc-no-recursion): nested schema structs; depth is bounded by the schema.
 [[nodiscard]] constexpr std::uint32_t serializedSize(const TypeInfo& type) noexcept {

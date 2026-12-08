@@ -6,13 +6,12 @@
 #include "ingest_gltf.hpp"
 
 #include <kagami/core/binary_io.hpp>
+#include <kagami/core/json.hpp>
 #include <kagami/platform/system.hpp>
 #include <kagami/runtime/assets.hpp>
 #include <kagami/runtime/components.hpp>
 #include <kagami/runtime/ktx2.hpp>
 #include <kagami/runtime/scene_io.hpp>
-
-#include <yyjson.h>
 
 #include <algorithm>
 #include <array>
@@ -31,25 +30,17 @@ namespace {
 
 using runtime::cooked::AssetType;
 
-struct DocDeleter {
-    void operator()(yyjson_doc* doc) const noexcept { yyjson_doc_free(doc); }
-};
-using Doc = std::unique_ptr<yyjson_doc, DocDeleter>;
-
 [[nodiscard]] std::string_view asText(std::span<const std::byte> bytes) {
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): UTF-8 bytes viewed as chars.
     return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
 }
 
-[[nodiscard]] Result<Doc> parseJson(std::span<const std::byte> bytes, const std::string& what) {
-    yyjson_read_err error{};
-    // yyjson_read_opts only writes to the input with YYJSON_READ_INSITU, which is not set.
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast): see above.
-    char* const text = const_cast<char*>(asText(bytes).data());
-    Doc doc(yyjson_read_opts(text, bytes.size(), YYJSON_READ_NOFLAG, nullptr, &error));
+[[nodiscard]] Result<json::Doc> parseJson(std::span<const std::byte> bytes,
+                                          const std::string& what) {
+    auto doc = json::read(asText(bytes));
     if (!doc) {
         return makeError(ErrorCode::InvalidArgument,
-                         std::format("{}: {} at byte {}", what, error.msg, error.pos));
+                         std::format("{}: {}", what, doc.error().message));
     }
     return doc;
 }

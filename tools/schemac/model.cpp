@@ -3,16 +3,14 @@
 
 #include "model.hpp"
 
-#include <yyjson.h>
+#include <kagami/core/json.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cstdio>
 #include <format>
 #include <fstream>
-#include <initializer_list>
 #include <iterator>
-#include <memory>
 #include <set>
 #include <string_view>
 
@@ -54,12 +52,8 @@ constexpr std::array kPrimitives{
 };
 
 const Primitive* findPrimitive(std::string_view name) {
-    for (const Primitive& primitive : kPrimitives) {
-        if (primitive.name == name) {
-            return &primitive;
-        }
-    }
-    return nullptr;
+    const auto* it = std::ranges::find(kPrimitives, name, &Primitive::name);
+    return it != kPrimitives.end() ? it : nullptr;
 }
 
 std::unexpected<Error> fail(const std::filesystem::path& file, std::string_view what) {
@@ -67,30 +61,10 @@ std::unexpected<Error> fail(const std::filesystem::path& file, std::string_view 
                      std::format("{}: {}", file.generic_string(), what));
 }
 
-struct DocDeleter {
-    void operator()(yyjson_doc* doc) const noexcept { yyjson_doc_free(doc); }
-};
-
 std::string_view str(yyjson_val const* object, const char* key) {
     yyjson_val const* value = yyjson_obj_get(object, key);
     const char* text = yyjson_get_str(value);
     return text != nullptr ? std::string_view(text, yyjson_get_len(value)) : std::string_view();
-}
-
-/// Rejects keys outside `allowed`, so typos in schema files fail loudly.
-std::optional<std::string> unknownKey(yyjson_val const* object,
-                                      std::initializer_list<std::string_view> allowed) {
-    yyjson_val const* key = nullptr;
-    yyjson_val const* value = nullptr;
-    std::size_t index = 0;
-    std::size_t max = 0;
-    yyjson_obj_foreach(object, index, max, key, value) {
-        const std::string_view name(yyjson_get_str(key), yyjson_get_len(key));
-        if (std::ranges::find(allowed, name) == allowed.end()) {
-            return std::string(name);
-        }
-    }
-    return std::nullopt;
 }
 
 std::vector<std::string> strings(yyjson_val const* array) {
@@ -129,7 +103,7 @@ private:
 
     std::filesystem::path root_;
     Model model_;
-    std::vector<std::unique_ptr<yyjson_doc, DocDeleter>> docs_;
+    std::vector<json::Doc> docs_;
     std::vector<yyjson_val*> structArrays_; ///< Per schema, parallel to model_.schemas.
 };
 
@@ -138,18 +112,17 @@ Result<void> Loader::parse(const std::filesystem::path& file) {
     if (!stream) {
         return fail(file, "cannot open");
     }
-    // Mutable only because yyjson_read_opts takes char*; it is not modified without INSITU.
-    std::string text{std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()};
-    yyjson_read_err error{};
-    std::unique_ptr<yyjson_doc, DocDeleter> doc(
-        yyjson_read_opts(text.data(), text.size(), 0, nullptr, &error));
-    if (doc == nullptr) {
-        return fail(file, std::format("JSON error at byte {}: {}", error.pos, error.msg));
+    const std::string text{std::istreambuf_iterator<char>(stream),
+                           std::istreambuf_iterator<char>()};
+    auto read = json::read(text);
+    if (!read) {
+        return fail(file, read.error().message);
     }
+    json::Doc doc = std::move(*read);
     yyjson_val* object = yyjson_doc_get_root(doc.get());
-    if (auto key =
-            unknownKey(object, {"module", "name", "namespace", "version", "doc", "imports",
-                                "cpp_includes", "constants", "enums", "structs", "outputs"})) {
+    if (auto key = json::unknownKey(object,
+                                    {"module", "name", "namespace", "version", "doc", "imports",
+                                     "cpp_includes", "constants", "enums", "structs", "outputs"})) {
         return fail(file, "unknown key '" + *key + "'");
     }
     Schema& schema = model_.schemas.emplace_back();
@@ -186,7 +159,7 @@ Result<void> Loader::parseHeader(Schema& schema, yyjson_val* object) {
     std::size_t index = 0;
     std::size_t max = 0;
     yyjson_arr_foreach(yyjson_obj_get(object, "constants"), index, max, item) {
-        if (auto key = unknownKey(item, {"name", "type", "value", "bit", "doc"})) {
+        if (auto key = json::unknownKey(item, {"name", "type", "value", "bit", "doc"})) {
             return fail(file, "constant: unknown key '" + *key + "'");
         }
         Constant constant{.name = std::string(str(item, "name")),
@@ -211,7 +184,7 @@ Result<void> Loader::parseHeader(Schema& schema, yyjson_val* object) {
         schema.constants.push_back(std::move(constant));
     }
     yyjson_arr_foreach(yyjson_obj_get(object, "enums"), index, max, item) {
-        if (auto key = unknownKey(item, {"name", "doc", "slang_prefix", "values"})) {
+        if (auto key = json::unknownKey(item, {"name", "doc", "slang_prefix", "values"})) {
             return fail(file, "enum: unknown key '" + *key + "'");
         }
         Enum& entry =
@@ -320,8 +293,8 @@ Result<void> Loader::parseDefault(Field& field, yyjson_val* value, const Schema&
 
 Result<void> Loader::resolveStruct(Struct& target, yyjson_val* json, const Schema& schema) {
     const std::filesystem::path& file = schema.source;
-    if (auto key = unknownKey(json, {"name", "doc", "gpu", "component", "resource", "push_constant",
-                                     "stride", "fields"})) {
+    if (auto key = json::unknownKey(json, {"name", "doc", "gpu", "component", "resource",
+                                           "push_constant", "stride", "fields"})) {
         return fail(file, "struct: unknown key '" + *key + "'");
     }
     target.name = str(json, "name");
@@ -356,7 +329,8 @@ Result<void> Loader::resolveStruct(Struct& target, yyjson_val* json, const Schem
     std::size_t index = 0;
     std::size_t max = 0;
     yyjson_arr_foreach(yyjson_obj_get(json, "fields"), index, max, item) {
-        if (auto key = unknownKey(item, {"name", "type", "count", "pointee", "doc", "default"})) {
+        if (auto key =
+                json::unknownKey(item, {"name", "type", "count", "pointee", "doc", "default"})) {
             return fail(file, where + ": field: unknown key '" + *key + "'");
         }
         Field field{.name = std::string(str(item, "name")),

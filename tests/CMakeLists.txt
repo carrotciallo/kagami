@@ -79,10 +79,11 @@ add_executable(kagami_schemac_tests
     tools/schemac_test.cpp
     "${PROJECT_SOURCE_DIR}/tools/schemac/model.cpp"
     "${PROJECT_SOURCE_DIR}/tools/schemac/emit_cpp.cpp"
+    "${PROJECT_SOURCE_DIR}/tools/schemac/emit_cpp_serializer.cpp"
     "${PROJECT_SOURCE_DIR}/tools/schemac/emit_slang.cpp"
     "${PROJECT_SOURCE_DIR}/tools/schemac/emit_json_schema.cpp")
 target_include_directories(kagami_schemac_tests PRIVATE "${PROJECT_SOURCE_DIR}/tools/schemac")
-target_link_libraries(kagami_schemac_tests PRIVATE kagami::core kagami_yyjson doctest::doctest_with_main)
+target_link_libraries(kagami_schemac_tests PRIVATE kagami::core doctest::doctest_with_main)
 kagami_configure_target(kagami_schemac_tests)
 add_test(NAME schemac.unit COMMAND kagami_schemac_tests)
 
@@ -200,7 +201,7 @@ add_test(NAME runtime.unit COMMAND kagami_runtime_tests)
 
 add_executable(kagami_agent_mcp_tests agent_mcp/perception_test.cpp)
 target_link_libraries(kagami_agent_mcp_tests PRIVATE
-    kagami::agent_mcp kagami_yyjson kagami_stb doctest::doctest_with_main)
+    kagami::agent_mcp kagami_stb doctest::doctest_with_main)
 kagami_configure_target(kagami_agent_mcp_tests)
 add_test(NAME agent_mcp.unit COMMAND kagami_agent_mcp_tests)
 
@@ -361,7 +362,7 @@ if(NOT CMAKE_CROSSCOMPILING)
     # clang-analyzer follows a malloc path inside the vendored FLIP.h; the wrapper is not linted.
     set_source_files_properties(support/flip_compare.cpp PROPERTIES SKIP_LINTING ON)
     target_link_libraries(kagami_agent_mcp_gpu_tests PRIVATE
-        kagami::agent_mcp kagami_yyjson kagami_stb kagami_flip doctest::doctest)
+        kagami::agent_mcp kagami_stb kagami_flip doctest::doctest)
     target_compile_definitions(kagami_agent_mcp_gpu_tests PRIVATE
         KAGAMI_RHI_SPIRV_DIR="${CMAKE_CURRENT_BINARY_DIR}/spirv"
         KAGAMI_SHADER_DIR="${KAGAMI_SHADER_DIR}"

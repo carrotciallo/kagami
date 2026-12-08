@@ -126,7 +126,7 @@ Every Charter requirement not implemented by Mirror-0 is listed here. Shortcuts 
 | cgltf | MIT | Runtime glTF parsing (temporary) |
 | meshoptimizer | MIT | Meshlet generation |
 | stb_image / stb_image_write | MIT or public domain (dual) | Texture decode, PNG capture encode |
-| yyjson (or equivalent) | MIT | MCP JSON |
+| yyjson (or equivalent) | MIT | JSON (scenes, MCP, cooker, schemac) |
 | Tracy | BSD-3-Clause | Profiling |
 | FLIP (NVlabs) | BSD-3-Clause | Image regression in tests; it bundles stb_image, so only one translation unit defines `STB_IMAGE_IMPLEMENTATION` |
 | doctest (or equivalent) | MIT | Unit tests |
