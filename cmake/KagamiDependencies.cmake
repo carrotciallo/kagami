@@ -322,7 +322,7 @@ foreach(_isa IN LISTS _kagami_cmp_simd)
     target_sources(kagami_cmp_core PRIVATE "${_source}")
 endforeach()
 if(MSVC)
-    target_compile_options(kagami_cmp_core PRIVATE /w /O2)
+    target_compile_options(kagami_cmp_core PRIVATE /w)
     set_source_files_properties("${_kagami_cmp_dir}/cmp_core/source/core_simd_avx.cpp"
         PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
     set_source_files_properties("${_kagami_cmp_dir}/cmp_core/source/core_simd_avx512.cpp"
