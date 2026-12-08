@@ -86,24 +86,20 @@ template <std::size_t N>
     return {v[0], v[1], v[2]};
 }
 
-[[nodiscard]] bool endsWith(std::string_view text, std::string_view suffix) {
-    return text.size() >= suffix.size() && text.substr(text.size() - suffix.size()) == suffix;
-}
-
 enum class SourceKind : std::uint8_t { Gltf, ProcMesh, Texture, Scene };
 
 [[nodiscard]] Result<SourceKind> kindOf(const std::filesystem::path& path) {
     const std::string name = path.filename().string();
-    if (endsWith(name, ".glb")) {
+    if (name.ends_with(".glb")) {
         return SourceKind::Gltf;
     }
-    if (endsWith(name, ".procmesh.json")) {
+    if (name.ends_with(".procmesh.json")) {
         return SourceKind::ProcMesh;
     }
-    if (endsWith(name, ".scene.json")) {
+    if (name.ends_with(".scene.json")) {
         return SourceKind::Scene;
     }
-    if (endsWith(name, ".png") || endsWith(name, ".jpg") || endsWith(name, ".hdr")) {
+    if (name.ends_with(".png") || name.ends_with(".jpg") || name.ends_with(".hdr")) {
         return SourceKind::Texture;
     }
     return makeError(ErrorCode::Unsupported, std::format("{}: unknown source type", name));
@@ -336,11 +332,10 @@ struct Output {
     }
     std::vector<Guid> dependencies;
     registry->each<runtime::Model>([&dependencies](runtime::Entity, const runtime::Model& model) {
-        if (!std::ranges::contains(dependencies, model.asset)) {
-            dependencies.push_back(model.asset);
-        }
+        dependencies.push_back(model.asset);
     });
     std::ranges::sort(dependencies);
+    dependencies.erase(std::ranges::unique(dependencies).begin(), dependencies.end());
     return out.add(source.guid, {}, AssetType::Scene, runtime::writeCookedScene(*registry),
                    std::move(dependencies));
 }
