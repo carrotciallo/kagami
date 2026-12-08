@@ -189,6 +189,13 @@ target_include_directories(kagami_rhi_unit_tests PRIVATE "${PROJECT_SOURCE_DIR}/
 kagami_configure_target(kagami_rhi_unit_tests)
 add_test(NAME rhi.unit COMMAND kagami_rhi_unit_tests)
 
+# --- physics -------------------------------------------------------------------------------------
+
+add_executable(kagami_physics_tests physics/physics_test.cpp)
+target_link_libraries(kagami_physics_tests PRIVATE kagami::physics doctest::doctest_with_main)
+kagami_configure_target(kagami_physics_tests)
+add_test(NAME physics.unit COMMAND kagami_physics_tests)
+
 # --- runtime -------------------------------------------------------------------------------------
 
 add_executable(kagami_runtime_tests runtime/world_test.cpp runtime/assets_test.cpp runtime/ecs_test.cpp
