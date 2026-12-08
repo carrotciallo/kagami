@@ -7,7 +7,7 @@
 
 An experimental cross-platform 3D and HD-2D game engine written in **C++23** and **Slang**, architected from the ground up around hardware ray tracing as the sole lighting truth, end-to-end GPU-driven execution on **Vulkan 1.4**, native wide-gamut HDR, and an agent-native **MCP** control plane.
 
-> **Early Development**: Kagami is built incrementally against strict automated gates ([docs/roadmap.md](./docs/roadmap.md)). Subsystems through Phase 4 (*Mirror-0*, [go/no-go approved](./docs/rfc/0001-mirror-0-review.md)) are complete. Phase 5a (Schema, ECS & Cooker) implementation and external audit remediation are complete; hosted CI remains pending.
+> **Early Development**: Kagami is built incrementally against strict automated gates ([docs/roadmap.md](./docs/roadmap.md)). Subsystems through Phase 4 (*Mirror-0*, [go/no-go approved](./docs/rfc/0001-mirror-0-review.md)) are complete. Phase 5a (Schema, ECS & Cooker) implementation and external audit remediation are complete; hosted CI rerun is pending after the latest MSVC-only fix.
 
 ---
 
@@ -20,7 +20,7 @@ An experimental cross-platform 3D and HD-2D game engine written in **C++23** and
 | **2 — RHI** | Narrow Vulkan 1.4 backend (`RayQuery`, mesh shaders, bindless/BDA, BLAS/TLAS, VMA budgets, 2 frames in flight, swapchain, fault breadcrumbs) | Done |
 | **3 — Render Graph** | Declarative multi-queue pass graph, automatic `synchronization2` barriers & queue-family transfers, transient aliasing, Tracy CPU/GPU zones | Done |
 | **4 — Prototype "Mirror-0"** | Mesh-shaded Visibility Buffer, inline `RayQuery` direct + 1-bounce diffuse GI, ACES 2.0 SDR/HDR10, minimal runtime & stdio MCP server | Done (Go approved) |
-| **5a — Schema, ECS & Cooker** | Schema-driven ECS, offline cooker, cooked asset formats, manifest-based runtime loading and model hot reload | Implementation complete; audit pending |
+| **5a — Schema, ECS & Cooker** | Schema-driven ECS, offline cooker, cooked asset formats, manifest-based runtime loading and model hot reload | Implementation and audit remediation complete; hosted CI rerun pending |
 | **5b–10b — Runtime, Lighting, HD-2D, Audio, Export** | Deterministic Jolt/Box2D physics, Luau scripting, ReSTIR/denoising/TAAU/streaming, HD-2D & CJK text, Steam Audio, Windows parity & standalone export | Planned |
 | **11 — Showcase Game** | Complete, genuinely fun game demonstrating all mandatory engine features, exportable as standalone Windows & Linux builds | Planned |
 
