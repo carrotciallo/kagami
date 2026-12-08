@@ -62,7 +62,7 @@ struct FrameSlot {
     rhi::BufferHandle instanceStaging; ///< Host-written TLAS instances.
     rhi::BufferHandle instanceBuffer;  ///< Device copy built from (logical transfer queue).
     std::uint32_t tlasCapacity = 0;
-    rhi::BufferHandle readback; ///< Radiance, display, motion, visibility, pick.
+    rhi::BufferHandle readback; ///< Radiance, display, motion, visibility, depth, pick.
     std::uint64_t readbackCapacity = 0;
 };
 
@@ -82,6 +82,7 @@ struct ReadbackLayout {
     std::uint64_t display = 0;
     std::uint64_t motion = 0;
     std::uint64_t visibility = 0;
+    std::uint64_t depth = 0;
     std::uint64_t pick = 0;
     std::uint64_t size = 0;
 };
@@ -104,6 +105,7 @@ struct FrameIds {
     rg::BufferId instances; ///< TLAS instances on the device.
     rg::AccelerationStructureId tlas;
     rg::TextureId visibility;
+    rg::TextureId depth;
     rg::TextureId motion;
     std::array<rg::TextureId, 4> gbuffer; ///< position, normal, geometric, albedo
     rg::TextureId direct;
