@@ -20,7 +20,7 @@ inline constexpr platform::Extent kPerfExtent{.width = 1920, .height = 1080};
 
 /// Adds 24 spheres of 65,536 triangles each (1.57 M) inside the default camera's frustum.
 [[nodiscard]] Result<void> addPerfField(renderer::Renderer& renderer, runtime::AssetLibrary& assets,
-                                        runtime::SceneState& scene, const Vec3d& origin);
+                                        runtime::Registry& scene, const Vec3d& origin);
 
 class PerfRecorder {
 public:

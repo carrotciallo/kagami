@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <kagami/core/assert.hpp>
 #include <kagami/core/color.hpp>
 #include <kagami/runtime/frame_builder.hpp>
 
@@ -13,13 +14,30 @@ constexpr Mat3d kRec2020ToXyz = color::rgbToXyz(color::kRec2020);
 /// Radiance a rect light's visible surface emits: intensity times the luminance-normalized color
 /// (as the renderer normalizes light colors), expressed in the material's Rec.709 primaries.
 [[nodiscard]] std::array<float, 3> proxyEmission(const Light& light) {
-    const Vec3d c{light.color[0], light.color[1], light.color[2]};
+    const Vec3d c{light.color.x, light.color.y, light.color.z};
     const auto& y = kRec2020ToXyz.m[1];
     const double luminance = (y[0] * c.x) + (y[1] * c.y) + (y[2] * c.z);
     const double scale = static_cast<double>(light.intensity) / luminance;
     const Vec3d rec709 = kRec2020ToRec709 * c;
     return {static_cast<float>(rec709.x * scale), static_cast<float>(rec709.y * scale),
             static_cast<float>(rec709.z * scale)};
+}
+
+[[nodiscard]] renderer::Placement placementOf(const Transform& t) {
+    return renderer::Placement{.position = t.position, .rotation = t.rotation, .scale = t.scale};
+}
+
+[[nodiscard]] renderer::LightType lightType(LightKind kind) {
+    switch (kind) {
+    case LightKind::Directional:
+        return renderer::LightType::Directional;
+    case LightKind::Spot:
+        return renderer::LightType::Spot;
+    case LightKind::Rect:
+        return renderer::LightType::Rect;
+    }
+    KAGAMI_ASSERT(false, "invalid LightKind");
+    return renderer::LightType::Directional;
 }
 
 [[nodiscard]] renderer::CameraDesc cameraOf(const Camera& camera) {
@@ -41,7 +59,7 @@ Result<FrameBuilder> FrameBuilder::create(renderer::Renderer& renderer) {
     return FrameBuilder(*mesh);
 }
 
-Result<renderer::MaterialId> FrameBuilder::proxyMaterial(EntityId id, const Light& light,
+Result<renderer::MaterialId> FrameBuilder::proxyMaterial(std::uint64_t key, const Light& light,
                                                          renderer::Renderer& renderer) {
     const std::array<float, 3> emission = proxyEmission(light);
     const renderer::MaterialDesc desc{
@@ -50,7 +68,7 @@ Result<renderer::MaterialId> FrameBuilder::proxyMaterial(EntityId id, const Ligh
         .metallic = 0.0F,
         .specular = 0.0F,
     };
-    if (const auto it = proxyMaterials_.find(id); it != proxyMaterials_.end()) {
+    if (const auto it = proxyMaterials_.find(key); it != proxyMaterials_.end()) {
         if (it->second.emission != emission) {
             if (auto updated = renderer.updateMaterial(it->second.id, desc); !updated) {
                 return std::unexpected(updated.error());
@@ -61,43 +79,43 @@ Result<renderer::MaterialId> FrameBuilder::proxyMaterial(EntityId id, const Ligh
     }
     auto material = renderer.addMaterial(desc);
     if (material) {
-        proxyMaterials_.emplace(id, ProxyMaterial{.id = *material, .emission = emission});
+        proxyMaterials_.emplace(key, ProxyMaterial{.id = *material, .emission = emission});
     }
     return material;
 }
 
-renderer::Placement FrameBuilder::previousOf(EntityId id,
+renderer::Placement FrameBuilder::previousOf(std::uint64_t key,
                                              const renderer::Placement& current) const {
-    const auto it = std::ranges::lower_bound(rendered_, id, {},
-                                             &std::pair<EntityId, renderer::Placement>::first);
-    return it != rendered_.end() && it->first == id ? it->second : current;
+    const auto it = std::ranges::lower_bound(rendered_, key, {},
+                                             &std::pair<std::uint64_t, renderer::Placement>::first);
+    return it != rendered_.end() && it->first == key ? it->second : current;
 }
 
-Result<void> FrameBuilder::addLight(EntityId id, const Light& light,
+Result<void> FrameBuilder::addLight(Entity entity, const Light& light,
                                     const renderer::Placement& current,
                                     const renderer::Placement& previous,
                                     renderer::Renderer& renderer) {
-    lights_.push_back(renderer::LightDesc{.type = light.type,
+    lights_.push_back(renderer::LightDesc{.type = lightType(light.kind),
                                           .placement = current,
                                           .intensity = light.intensity,
-                                          .color = light.color,
+                                          .color = {light.color.x, light.color.y, light.color.z},
                                           .innerConeAngle = light.innerCone,
                                           .outerConeAngle = light.outerCone,
-                                          .size = light.size});
-    if (light.type != renderer::LightType::Rect) {
+                                          .size = {light.size.x, light.size.y}});
+    if (light.kind != LightKind::Rect) {
         return {};
     }
-    auto material = proxyMaterial(id, light, renderer);
+    auto material = proxyMaterial(entity.packed(), light, renderer);
     if (!material) {
         return std::unexpected(material.error());
     }
     const auto scaled = [&light](renderer::Placement p) {
-        p.scale = Vec3{light.size[0], light.size[1], 1.0F};
+        p.scale = Vec3{light.size.x, light.size.y, 1.0F};
         return p;
     };
     instances_.push_back(renderer::InstanceDesc{.mesh = panel_,
                                                 .material = *material,
-                                                .entity = id,
+                                                .entity = entity.index(),
                                                 .current = scaled(current),
                                                 .previous = scaled(previous),
                                                 .lightProxy = true});
@@ -109,34 +127,40 @@ Result<renderer::FrameDesc> FrameBuilder::build(const World& world, const AssetL
     instances_.clear();
     lights_.clear();
     next_.clear();
-    for (const Entity& entity : world.state().entities) {
-        const Transform current = world.renderTransform(entity);
-        const Transform previous = previousOf(entity.id, current);
-        next_.emplace_back(entity.id, current);
-        if (entity.asset) {
-            if (*entity.asset >= assets.assets().size()) {
-                return makeError(ErrorCode::InvalidArgument,
-                                 "entity references an unknown asset index");
+    const Registry& registry = world.registry();
+    for (const Entity entity : registry.entities()) {
+        if (registry.get<Transform>(entity) == nullptr) {
+            continue;
+        }
+        const renderer::Placement current = placementOf(world.renderTransform(entity));
+        const renderer::Placement previous = previousOf(entity.packed(), current);
+        next_.emplace_back(entity.packed(), current);
+        if (const auto* model = registry.get<Model>(entity); model != nullptr) {
+            const std::optional<std::uint32_t> asset = assets.find(model->asset);
+            if (!asset) {
+                return makeError(ErrorCode::NotFound,
+                                 "entity references an unknown asset " + toString(model->asset));
             }
-            for (const AssetPart& part : assets.at(*entity.asset).parts) {
+            for (const AssetPart& part : assets.at(*asset).parts) {
                 instances_.push_back(renderer::InstanceDesc{.mesh = part.mesh,
                                                             .material = part.material,
-                                                            .entity = entity.id,
+                                                            .entity = entity.index(),
                                                             .current = current,
                                                             .previous = previous});
             }
         }
-        const std::optional<Light> light = entity.light;
-        if (!light) {
+        const auto* light = registry.get<Light>(entity);
+        if (light == nullptr) {
             continue;
         }
-        if (auto added = addLight(entity.id, *light, current, previous, renderer); !added) {
+        if (auto added = addLight(entity, *light, current, previous, renderer); !added) {
             return std::unexpected(added.error());
         }
     }
+    std::ranges::sort(next_, {}, &std::pair<std::uint64_t, renderer::Placement>::first);
     std::swap(rendered_, next_);
 
-    const renderer::CameraDesc camera = cameraOf(world.state().camera);
+    const renderer::CameraDesc camera = cameraOf(world.camera());
     const bool reset = revision_ != world.revision();
     revision_ = world.revision();
     renderer::FrameDesc frame{
@@ -144,7 +168,8 @@ Result<renderer::FrameDesc> FrameBuilder::build(const World& world, const AssetL
         .previousCamera = previousCamera_.value_or(camera),
         .instances = instances_,
         .lights = lights_,
-        .environment = world.state().environment,
+        .environment = {world.environment().radiance.x, world.environment().radiance.y,
+                        world.environment().radiance.z},
         .resetHistory = reset,
         .frameIndex = frameIndex_++,
     };

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <kagami/runtime/mirror_scene.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <string>
@@ -45,13 +46,18 @@ Quat rotationBetween(const Vec3& from, const Vec3& to) {
     return normalize(Quat{c.x, c.y, c.z, 1.0F + d});
 }
 
-Result<SceneState> loadMirrorScene(renderer::Renderer& renderer, AssetLibrary& assets,
-                                   const MirrorSceneDesc& desc) {
-    SceneState scene;
-    const auto spawn = [&scene](Entity entity) {
-        entity.id = scene.nextId++;
-        entity.previous = entity.transform;
-        scene.entities.push_back(std::move(entity));
+Result<Registry> loadMirrorScene(renderer::Renderer& renderer, AssetLibrary& assets,
+                                 const MirrorSceneDesc& desc) {
+    Registry scene;
+    const auto spawn = [&scene](std::string_view name, const Transform& transform) {
+        const Entity entity = scene.create(componentMask<Name, Transform>());
+        std::ranges::copy(name.substr(0, sizeof(Name::value) - 1),
+                          scene.get<Name>(entity)->value.begin());
+        *scene.get<Transform>(entity) = transform;
+        return entity;
+    };
+    const auto model = [&assets](std::uint32_t index) {
+        return Model{.asset = assetGuid(assets.at(index).name)};
     };
 
     auto room = assets.addMesh(renderer, "room", makeRoom(kRoom),
@@ -61,7 +67,7 @@ Result<SceneState> loadMirrorScene(renderer::Renderer& renderer, AssetLibrary& a
     if (!room) {
         return std::unexpected(room.error());
     }
-    spawn(Entity{.name = "room", .transform = {.position = desc.origin}, .asset = *room});
+    scene.set(spawn("room", {.position = desc.origin}), model(*room));
 
     MeshBuffers plinthMesh;
     appendBox(plinthMesh, {-0.25F, 0.0F, -0.25F}, {0.25F, kPlinthHeight, 0.25F});
@@ -74,59 +80,52 @@ Result<SceneState> loadMirrorScene(renderer::Renderer& renderer, AssetLibrary& a
     }
 
     for (const ModelSlot& slot : kModels) {
-        auto model = assets.loadGltf(renderer, std::string(desc.modelDirectory) + "/" +
-                                                   std::string(slot.file) + ".glb");
-        if (!model) {
-            return std::unexpected(model.error());
+        auto loaded = assets.loadGltf(renderer, std::string(desc.modelDirectory) + "/" +
+                                                    std::string(slot.file) + ".glb");
+        if (!loaded) {
+            return std::unexpected(loaded.error());
         }
-        const Asset& asset = assets.at(*model);
+        const Asset& asset = assets.at(*loaded);
         const float scale = slot.height / (asset.boundsMax.y - asset.boundsMin.y);
         const float baseY = slot.onPlinth ? kPlinthHeight : 0.0F;
         if (slot.onPlinth) {
-            spawn(Entity{.name = std::string(slot.file) + "_plinth",
-                         .transform = {.position = at(desc.origin, slot.base)},
-                         .asset = *plinth});
+            scene.set(
+                spawn(std::string(slot.file) + "_plinth", {.position = at(desc.origin, slot.base)}),
+                model(*plinth));
         }
         // Center the bounds over the base point.
         const Vec3 center{(asset.boundsMin.x + asset.boundsMax.x) * 0.5F, asset.boundsMin.y,
                           (asset.boundsMin.z + asset.boundsMax.z) * 0.5F};
         const Vec3 offset = slot.base + Vec3{0.0F, baseY, 0.0F} - (center * scale);
-        spawn(Entity{
-            .name = std::string(slot.file),
-            .transform = {.position = at(desc.origin, offset), .scale = {scale, scale, scale}},
-            .asset = *model,
-            .spin = slot.spinRate != 0.0F
-                        ? std::optional<Spin>(Spin{.radiansPerSecond = slot.spinRate})
-                        : std::nullopt});
+        const Entity entity =
+            spawn(slot.file, {.position = at(desc.origin, offset), .scale = {scale, scale, scale}});
+        scene.set(entity, model(*loaded));
+        if (slot.spinRate != 0.0F) {
+            scene.set(entity, Spin{.radiansPerSecond = slot.spinRate});
+        }
     }
 
     // Sun through the -Z window, a ceiling spot and a ceiling panel, one of each kind.
     const Vec3 sunDirection = normalize(Vec3{0.25F, -0.5F, 1.0F});
-    spawn(Entity{.name = "sun",
-                 .transform = {.position = at(desc.origin, {0.0F, 5.0F, -10.0F}),
-                               .rotation = rotationBetween(kForward, sunDirection)},
-                 .light = Light{.type = renderer::LightType::Directional,
-                                .intensity = 20000.0F,
-                                .color = {1.0F, 0.95F, 0.88F}}});
-    spawn(Entity{.name = "spot",
-                 .transform = {.position = at(desc.origin, {1.6F, 2.9F, 1.0F}),
-                               .rotation = rotationBetween(kForward, kDown)},
-                 .light = Light{.type = renderer::LightType::Spot,
-                                .intensity = 400.0F,
-                                .innerCone = 0.35F,
-                                .outerCone = 0.6F}});
-    spawn(Entity{
-        .name = "panel",
-        .transform = {.position = at(desc.origin, {-1.2F, kRoom.interior.y - 0.01F, 0.5F}),
-                      .rotation = rotationBetween(kForward, kDown)},
-        .light =
-            Light{.type = renderer::LightType::Rect, .intensity = 1500.0F, .size = {1.0F, 0.4F}}});
+    scene.set(spawn("sun", {.position = at(desc.origin, {0.0F, 5.0F, -10.0F}),
+                            .rotation = rotationBetween(kForward, sunDirection)}),
+              Light{.kind = LightKind::Directional,
+                    .intensity = 20000.0F,
+                    .color = {1.0F, 0.95F, 0.88F}});
+    scene.set(
+        spawn("spot", {.position = at(desc.origin, {1.6F, 2.9F, 1.0F}),
+                       .rotation = rotationBetween(kForward, kDown)}),
+        Light{.kind = LightKind::Spot, .intensity = 400.0F, .innerCone = 0.35F, .outerCone = 0.6F});
+    scene.set(spawn("panel", {.position = at(desc.origin, {-1.2F, kRoom.interior.y - 0.01F, 0.5F}),
+                              .rotation = rotationBetween(kForward, kDown)}),
+              Light{.kind = LightKind::Rect, .intensity = 1500.0F, .size = {1.0F, 0.4F}});
 
-    scene.environment = {1500.0F, 1700.0F, 2100.0F}; // Overcast sky, seen through the window.
-    scene.camera = Camera{.position = at(desc.origin, {0.0F, 1.6F, 3.6F}),
-                          .rotation = quatFromAxisAngle({1.0F, 0.0F, 0.0F}, -0.12F),
-                          .verticalFov = 1.0F,
-                          .ev100 = 7.0F};
+    // Overcast sky, seen through the window.
+    scene.resource<Environment>() = Environment{.radiance = {1500.0F, 1700.0F, 2100.0F}};
+    scene.resource<Camera>() = Camera{.position = at(desc.origin, {0.0F, 1.6F, 3.6F}),
+                                      .rotation = quatFromAxisAngle({1.0F, 0.0F, 0.0F}, -0.12F),
+                                      .verticalFov = 1.0F,
+                                      .ev100 = 7.0F};
     return scene;
 }
 

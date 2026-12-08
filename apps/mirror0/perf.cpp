@@ -24,7 +24,7 @@ constexpr double kMiB = 1024.0 * 1024.0;
 } // namespace
 
 Result<void> addPerfField(renderer::Renderer& renderer, runtime::AssetLibrary& assets,
-                          runtime::SceneState& scene, const Vec3d& origin) {
+                          runtime::Registry& scene, const Vec3d& origin) {
     auto sphere = assets.addMesh(renderer, "perf_sphere", runtime::makeSphere(0.3F, 128, 256),
                                  renderer::MaterialDesc{.baseColorFactor = {0.7F, 0.7F, 0.7F, 1.0F},
                                                         .metallic = 0.0F,
@@ -37,11 +37,9 @@ Result<void> addPerfField(renderer::Renderer& renderer, runtime::AssetLibrary& a
         for (int column = 0; column < 6; ++column) {
             const runtime::Transform place{
                 .position = origin + Vec3d{-1.75 + (0.7 * column), 0.55 + (0.6 * row), 0.5}};
-            scene.entities.push_back(runtime::Entity{.id = scene.nextId++,
-                                                     .name = "perf_sphere",
-                                                     .transform = place,
-                                                     .previous = place,
-                                                     .asset = *sphere});
+            const runtime::Entity entity = scene.create();
+            scene.set(entity, runtime::Transform{place});
+            scene.set(entity, runtime::Model{.asset = runtime::assetGuid("perf_sphere")});
         }
     }
     return {};

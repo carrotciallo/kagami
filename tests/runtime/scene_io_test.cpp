@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: Apache-2.0
+// Scene formats (docs/data_model.md §3): v1 -> v2 migration, JSON and cooked round trips, and
+// path-qualified rejection of malformed source scenes.
+
+#include <kagami/core/guid.hpp>
+#include <kagami/runtime/scene_io.hpp>
+
+#include <doctest/doctest.h>
+
+#include <cstddef>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace runtime = kagami::runtime;
+using runtime::Registry;
+
+namespace {
+
+/// A Mirror-0 era (schema v1) scene: flat entity members, camera/environment at top level.
+constexpr std::string_view kV1Scene = R"({
+  "schema_version": 1,
+  "camera": {"position": [0, 1.6, 4], "rotation": [0, 0, 0, 1], "vertical_fov": 0.9, "ev100": 3},
+  "environment": [0.5, 0.6, 0.7],
+  "entities": [
+    {"id": 7, "name": "sun", "transform": {"rotation": [-0.5, 0, 0, 0.8660254]},
+     "light": {"type": "directional", "intensity": 1000, "color": [1, 0.9, 0.8]}},
+    {"id": 9, "name": "helmet", "asset": "DamagedHelmet",
+     "transform": {"position": [1, 0, -2], "scale": [2, 2, 2]},
+     "spin": {"axis": [0, 1, 0], "radians_per_second": 0.5}},
+    {"id": 11, "name": "lamp", "light": {"type": "spot", "intensity": 200, "outer_cone": 0.6}}
+  ]
+})";
+
+std::string name(const Registry& registry, runtime::Entity entity) {
+    return registry.get<runtime::Name>(entity)->value.data();
+}
+
+std::string errorOf(std::string_view json) {
+    const auto parsed = runtime::parseSceneJson(json);
+    REQUIRE_FALSE(parsed.has_value());
+    return parsed.error().message;
+}
+
+} // namespace
+
+TEST_CASE("v1 scenes migrate to v2 components and resources") {
+    const auto migrated = runtime::migrateSceneJson(kV1Scene);
+    REQUIRE(migrated.has_value());
+    CHECK(migrated->find("\"schema_version\": 2") != std::string::npos);
+
+    const auto parsed = runtime::parseSceneJson(kV1Scene);
+    REQUIRE(parsed.has_value());
+    const Registry& registry = *parsed;
+    REQUIRE(registry.size() == 3);
+    const std::vector<runtime::Entity> entities = registry.entities();
+    CHECK(name(registry, entities[0]) == "sun");
+    CHECK(registry.get<runtime::Light>(entities[0])->kind == runtime::LightKind::Directional);
+    CHECK(registry.get<runtime::Light>(entities[0])->color.y == doctest::Approx(0.9F));
+    CHECK(registry.get<runtime::Transform>(entities[0])->scale.x == 1.0F); // schema default
+
+    CHECK(name(registry, entities[1]) == "helmet");
+    CHECK(registry.get<runtime::Model>(entities[1])->asset ==
+          kagami::deriveGuid(kagami::Guid{}, "DamagedHelmet"));
+    CHECK(registry.get<runtime::Transform>(entities[1])->position.z == -2.0);
+    CHECK(registry.get<runtime::Spin>(entities[1])->radiansPerSecond == 0.5F);
+    CHECK(registry.get<runtime::Light>(entities[1]) == nullptr);
+
+    const auto* lamp = registry.get<runtime::Light>(entities[2]);
+    REQUIRE(lamp != nullptr);
+    CHECK(lamp->kind == runtime::LightKind::Spot);
+    CHECK(lamp->outerCone == 0.6F);
+
+    CHECK(registry.resource<runtime::Camera>().verticalFov == 0.9F);
+    CHECK(registry.resource<runtime::Camera>().position.y == 1.6);
+    CHECK(registry.resource<runtime::Environment>().radiance.z == 0.7F);
+}
+
+TEST_CASE("source and cooked scenes round-trip to the same state hash") {
+    const auto parsed = runtime::parseSceneJson(kV1Scene);
+    REQUIRE(parsed.has_value());
+    const std::uint64_t hash = parsed->stateHash();
+
+    const std::string json = runtime::writeSceneJson(*parsed);
+    const auto reparsed = runtime::parseSceneJson(json);
+    REQUIRE(reparsed.has_value());
+    CHECK(reparsed->stateHash() == hash);
+    CHECK(runtime::writeSceneJson(*reparsed) == json); // canonical writer is a fixed point
+
+    const std::vector<std::byte> cooked = runtime::writeCookedScene(*parsed);
+    const auto loaded = runtime::readCookedScene(cooked);
+    REQUIRE(loaded.has_value());
+    CHECK(loaded->stateHash() == hash);
+    CHECK(runtime::writeCookedScene(*loaded) == cooked);
+
+    // Cooked scenes keep exact handles, including generations and the free list.
+    Registry edited = *loaded;
+    edited.destroy(edited.entities()[1]);
+    (void)edited.create(runtime::componentMask<runtime::Transform>());
+    const auto restored = runtime::readCookedScene(runtime::writeCookedScene(edited));
+    REQUIRE(restored.has_value());
+    CHECK(restored->stateHash() == edited.stateHash());
+}
+
+TEST_CASE("malformed scenes are rejected with the offending path") {
+    CHECK(errorOf("{").find("JSON parse error") != std::string::npos);
+    CHECK(errorOf(R"({"schema_version": 3, "entities": []})").find("schema_version") !=
+          std::string::npos);
+    CHECK(errorOf(R"({"schema_version": 2, "entities": [{"id": 1, "components": {"Bogus": {}}}]})")
+              .find("entities[0].components.Bogus") != std::string::npos);
+    CHECK(errorOf(R"({"schema_version": 2, "entities": [{"id": 1, "components":
+                    {"Transform": {"scale": [1, 2]}}}]})")
+              .find("entities[0].components.Transform.scale") != std::string::npos);
+    CHECK(errorOf(R"({"schema_version": 2, "entities": [{"id": 1, "components":
+                    {"Light": {"kind": "Area"}}}]})")
+              .find("LightKind") != std::string::npos);
+    CHECK(
+        errorOf(R"({"schema_version": 2, "entities": [{"id": 1}, {"id": 1}]})").find("duplicate") !=
+        std::string::npos);
+    CHECK(errorOf(R"({"schema_version": 2, "entities": [], "extra": 0})").find("extra") !=
+          std::string::npos);
+    CHECK(errorOf(R"({"schema_version": 1, "entities": [{"id": 1, "light": {"type": "area"}}]})")
+              .find("entities[0].light.type") != std::string::npos);
+
+    const std::string longName(64, 'x');
+    CHECK(errorOf(
+              R"({"schema_version": 2, "entities": [{"id": 1, "components": {"Name": {"value": ")" +
+              longName + R"("}}}]})")
+              .find("at most 63") != std::string::npos);
+
+    const std::vector<std::byte> truncated(6, std::byte{0});
+    CHECK_FALSE(runtime::readCookedScene(truncated).has_value());
+}

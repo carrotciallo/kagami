@@ -58,37 +58,38 @@ constexpr Vec3 kForward{0.0F, 0.0F, -1.0F};
     return std::nullopt;
 }
 
-[[nodiscard]] std::optional<runtime::EntityId> readId(yyjson_val const* args) {
+/// Entity ids are packed generational handles (generation << 32 | index).
+[[nodiscard]] std::optional<runtime::Entity> readId(yyjson_val const* args) {
     yyjson_val const* v = yyjson_obj_get(args, "id");
-    if (!yyjson_is_uint(v) || yyjson_get_uint(v) > std::numeric_limits<runtime::EntityId>::max()) {
+    if (!yyjson_is_uint(v)) {
         return std::nullopt;
     }
-    return static_cast<runtime::EntityId>(yyjson_get_uint(v));
+    return runtime::entityFromPacked(yyjson_get_uint(v));
 }
 
 [[nodiscard]] Vec3d toVec3d(const std::array<double, 3>& a) {
     return {a[0], a[1], a[2]};
 }
 
-[[nodiscard]] std::string_view lightTypeName(renderer::LightType type) {
-    switch (type) {
-    case renderer::LightType::Directional:
+[[nodiscard]] std::string_view lightTypeName(runtime::LightKind kind) {
+    switch (kind) {
+    case runtime::LightKind::Directional:
         return "directional";
-    case renderer::LightType::Spot:
+    case runtime::LightKind::Spot:
         return "spot";
-    case renderer::LightType::Rect:
+    case runtime::LightKind::Rect:
         return "rect";
     }
     return {};
 }
 
-[[nodiscard]] std::string_view lightUnit(renderer::LightType type) {
-    switch (type) {
-    case renderer::LightType::Directional:
+[[nodiscard]] std::string_view lightUnit(runtime::LightKind kind) {
+    switch (kind) {
+    case runtime::LightKind::Directional:
         return "lx";
-    case renderer::LightType::Spot:
+    case runtime::LightKind::Spot:
         return "cd";
-    case renderer::LightType::Rect:
+    case runtime::LightKind::Rect:
         return "nits";
     }
     return {};
@@ -116,46 +117,50 @@ void addWorldBounds(yyjson_mut_doc* doc, yyjson_mut_val* obj, const runtime::Ass
 
 [[nodiscard]] yyjson_mut_val* lightJson(yyjson_mut_doc* doc, const runtime::Light& light) {
     yyjson_mut_val* obj = yyjson_mut_obj(doc);
-    const std::string_view type = lightTypeName(light.type);
-    const std::string_view unit = lightUnit(light.type);
+    const std::string_view type = lightTypeName(light.kind);
+    const std::string_view unit = lightUnit(light.kind);
     yyjson_mut_obj_add_strn(doc, obj, "type", type.data(), type.size());
     yyjson_mut_obj_add_real(doc, obj, "intensity", light.intensity);
     yyjson_mut_obj_add_strn(doc, obj, "unit", unit.data(), unit.size());
     yyjson_mut_obj_add_val(doc, obj, "color",
-                           json::array(doc, {light.color[0], light.color[1], light.color[2]}));
-    if (light.type == renderer::LightType::Spot) {
+                           json::array(doc, {light.color.x, light.color.y, light.color.z}));
+    if (light.kind == runtime::LightKind::Spot) {
         yyjson_mut_obj_add_real(doc, obj, "inner_cone_deg", light.innerCone / kDegrees);
         yyjson_mut_obj_add_real(doc, obj, "outer_cone_deg", light.outerCone / kDegrees);
     }
-    if (light.type == renderer::LightType::Rect) {
-        yyjson_mut_obj_add_val(doc, obj, "size", json::array(doc, {light.size[0], light.size[1]}));
+    if (light.kind == runtime::LightKind::Rect) {
+        yyjson_mut_obj_add_val(doc, obj, "size", json::array(doc, {light.size.x, light.size.y}));
     }
     return obj;
 }
 
-[[nodiscard]] yyjson_mut_val* entityJson(yyjson_mut_doc* doc, const runtime::Entity& e,
-                                         const runtime::AssetLibrary& assets) {
+/// Describes a placed entity (one with a Transform).
+[[nodiscard]] yyjson_mut_val* entityJson(yyjson_mut_doc* doc, const runtime::Registry& registry,
+                                         runtime::Entity e, const runtime::AssetLibrary& assets) {
+    const runtime::Transform& t = *registry.get<runtime::Transform>(e);
+    const std::string_view name = runtime::nameOf(registry, e);
     yyjson_mut_val* obj = yyjson_mut_obj(doc);
-    yyjson_mut_obj_add_uint(doc, obj, "id", e.id);
-    yyjson_mut_obj_add_strncpy(doc, obj, "name", e.name.data(), e.name.size());
-    yyjson_mut_obj_add_val(doc, obj, "position", json::vec3(doc, e.transform.position));
-    yyjson_mut_obj_add_val(doc, obj, "rotation", json::quat(doc, e.transform.rotation));
-    yyjson_mut_obj_add_val(doc, obj, "forward",
-                           json::vec3(doc, rotate(e.transform.rotation, kForward)));
-    yyjson_mut_obj_add_val(doc, obj, "scale", json::vec3(doc, e.transform.scale));
-    if (e.asset) {
-        const runtime::Asset& asset = assets.at(*e.asset);
-        yyjson_mut_obj_add_strncpy(doc, obj, "asset", asset.name.data(), asset.name.size());
-        addWorldBounds(doc, obj, asset, e.transform);
+    yyjson_mut_obj_add_uint(doc, obj, "id", e.packed());
+    yyjson_mut_obj_add_strncpy(doc, obj, "name", name.data(), name.size());
+    yyjson_mut_obj_add_val(doc, obj, "position", json::vec3(doc, t.position));
+    yyjson_mut_obj_add_val(doc, obj, "rotation", json::quat(doc, t.rotation));
+    yyjson_mut_obj_add_val(doc, obj, "forward", json::vec3(doc, rotate(t.rotation, kForward)));
+    yyjson_mut_obj_add_val(doc, obj, "scale", json::vec3(doc, t.scale));
+    if (const auto* model = registry.get<runtime::Model>(e); model != nullptr) {
+        if (const auto index = assets.find(model->asset)) {
+            const runtime::Asset& asset = assets.at(*index);
+            yyjson_mut_obj_add_strncpy(doc, obj, "asset", asset.name.data(), asset.name.size());
+            addWorldBounds(doc, obj, asset, t);
+        }
     }
-    if (e.light) {
-        yyjson_mut_obj_add_val(doc, obj, "light", lightJson(doc, *e.light));
+    if (const auto* light = registry.get<runtime::Light>(e); light != nullptr) {
+        yyjson_mut_obj_add_val(doc, obj, "light", lightJson(doc, *light));
     }
-    if (e.spin) {
-        yyjson_mut_val* spin = yyjson_mut_obj(doc);
-        yyjson_mut_obj_add_val(doc, spin, "axis", json::vec3(doc, e.spin->axis));
-        yyjson_mut_obj_add_real(doc, spin, "rad_per_s", e.spin->radiansPerSecond);
-        yyjson_mut_obj_add_val(doc, obj, "spin", spin);
+    if (const auto* spin = registry.get<runtime::Spin>(e); spin != nullptr) {
+        yyjson_mut_val* value = yyjson_mut_obj(doc);
+        yyjson_mut_obj_add_val(doc, value, "axis", json::vec3(doc, spin->axis));
+        yyjson_mut_obj_add_real(doc, value, "rad_per_s", spin->radiansPerSecond);
+        yyjson_mut_obj_add_val(doc, obj, "spin", value);
     }
     return obj;
 }
@@ -166,7 +171,7 @@ void addWorldBounds(yyjson_mut_doc* doc, yyjson_mut_val* obj, const runtime::Ass
     }
     const json::MutDoc doc = json::makeDoc();
     yyjson_mut_val* root = yyjson_mut_obj(doc.get());
-    yyjson_mut_obj_add_uint(doc.get(), root, "id", result->entity);
+    yyjson_mut_obj_add_uint(doc.get(), root, "id", result->entity.packed());
     return toolResult(doc.get(), root);
 }
 
@@ -220,7 +225,8 @@ ToolOutput Session::callTool(std::string_view name, std::string_view argumentsJs
 
 ToolOutput Session::describe() const {
     const runtime::World& world = *targets_.world;
-    const runtime::SceneState& state = world.state();
+    const runtime::Camera& sceneCamera = world.camera();
+    const Vec3& sky = world.environment().radiance;
     const json::MutDoc doc = json::makeDoc();
     yyjson_mut_doc* d = doc.get();
     yyjson_mut_val* root = yyjson_mut_obj(d);
@@ -234,16 +240,14 @@ ToolOutput Session::describe() const {
     yyjson_mut_obj_add_val(d, root, "units", units);
 
     yyjson_mut_val* camera = yyjson_mut_obj(d);
-    yyjson_mut_obj_add_val(d, camera, "position", json::vec3(d, state.camera.position));
-    yyjson_mut_obj_add_val(d, camera, "rotation", json::quat(d, state.camera.rotation));
+    yyjson_mut_obj_add_val(d, camera, "position", json::vec3(d, sceneCamera.position));
+    yyjson_mut_obj_add_val(d, camera, "rotation", json::quat(d, sceneCamera.rotation));
     yyjson_mut_obj_add_val(d, camera, "forward",
-                           json::vec3(d, rotate(state.camera.rotation, kForward)));
-    yyjson_mut_obj_add_real(d, camera, "vertical_fov_deg", state.camera.verticalFov / kDegrees);
-    yyjson_mut_obj_add_real(d, camera, "ev100", state.camera.ev100);
+                           json::vec3(d, rotate(sceneCamera.rotation, kForward)));
+    yyjson_mut_obj_add_real(d, camera, "vertical_fov_deg", sceneCamera.verticalFov / kDegrees);
+    yyjson_mut_obj_add_real(d, camera, "ev100", sceneCamera.ev100);
     yyjson_mut_obj_add_val(d, root, "camera", camera);
-    yyjson_mut_obj_add_val(
-        d, root, "environment_nits",
-        json::array(d, {state.environment[0], state.environment[1], state.environment[2]}));
+    yyjson_mut_obj_add_val(d, root, "environment_nits", json::array(d, {sky.x, sky.y, sky.z}));
 
     yyjson_mut_val* assets = yyjson_mut_arr(d);
     for (const runtime::Asset& asset : targets_.assets->assets()) {
@@ -254,8 +258,11 @@ ToolOutput Session::describe() const {
     }
     yyjson_mut_obj_add_val(d, root, "assets", assets);
     yyjson_mut_val* entities = yyjson_mut_arr(d);
-    for (const runtime::Entity& entity : state.entities) {
-        yyjson_mut_arr_append(entities, entityJson(d, entity, *targets_.assets));
+    const runtime::Registry& registry = world.registry();
+    for (const runtime::Entity entity : registry.entities()) {
+        if (registry.get<runtime::Transform>(entity) != nullptr) {
+            yyjson_mut_arr_append(entities, entityJson(d, registry, entity, *targets_.assets));
+        }
     }
     yyjson_mut_obj_add_val(d, root, "entities", entities);
     return toolResult(d, root);
@@ -293,7 +300,7 @@ ToolOutput Session::spawn(const ToolCall& call) const {
         entityName = std::string(*name);
     }
     runtime::SpawnEntity command{.name = std::move(entityName),
-                                 .asset = asset,
+                                 .model = runtime::assetGuid(*assetName),
                                  .transform = {.position = toVec3d(*position)}};
     if (auto error = readRotation(call.args, command.transform.rotation)) {
         return toolError(*error);
@@ -315,7 +322,7 @@ ToolOutput Session::remove(const ToolCall& call) const {
     if (!id) {
         return toolError("entity_remove needs an integer id");
     }
-    return entityResult(targets_.world->apply(runtime::RemoveEntity{.id = *id}));
+    return entityResult(targets_.world->apply(runtime::RemoveEntity{.entity = *id}));
 }
 
 ToolOutput Session::setTransform(const ToolCall& call) const {
@@ -323,11 +330,11 @@ ToolOutput Session::setTransform(const ToolCall& call) const {
     if (!id) {
         return toolError("entity_set_transform needs an integer id");
     }
-    const runtime::Entity* entity = targets_.world->find(*id);
-    if (entity == nullptr) {
+    const auto* current = targets_.world->registry().get<runtime::Transform>(*id);
+    if (current == nullptr) {
         return toolError("no entity with that id");
     }
-    runtime::Transform transform = entity->transform;
+    runtime::Transform transform = *current;
     if (yyjson_obj_get(call.args, "position") != nullptr) {
         const auto position = json::numbers<3>(call.args, "position");
         if (!position) {
@@ -347,7 +354,7 @@ ToolOutput Session::setTransform(const ToolCall& call) const {
         transform.scale = Vec3{s, s, s};
     }
     return entityResult(
-        targets_.world->apply(runtime::SetTransform{.id = *id, .transform = transform}));
+        targets_.world->apply(runtime::SetTransform{.entity = *id, .transform = transform}));
 }
 
 ToolOutput Session::setLight(const ToolCall& call) const {
@@ -357,34 +364,34 @@ ToolOutput Session::setLight(const ToolCall& call) const {
     if (!id || !intensity || !unit) {
         return toolError("light_set needs an integer id, intensity and unit");
     }
-    const runtime::Entity* entity = targets_.world->find(*id);
-    if (entity == nullptr || !entity->light) {
+    const auto* found = targets_.world->registry().get<runtime::Light>(*id);
+    if (found == nullptr) {
         return toolError("no light entity with that id");
     }
-    const runtime::Light& light = *entity->light;
+    const runtime::Light& light = *found;
     double native = *intensity;
-    if (light.type == renderer::LightType::Spot && *unit == "lm") {
+    if (light.kind == runtime::LightKind::Spot && *unit == "lm") {
         native = light.outerCone >= kPi
                      ? color::pointLightCandelaFromLumens(*intensity)
                      : color::spotLightCandelaFromLumens(*intensity, light.outerCone);
-    } else if (*unit != lightUnit(light.type)) {
+    } else if (*unit != lightUnit(light.kind)) {
         return toolError("unit " + std::string(*unit) + " does not apply to a " +
-                         std::string(lightTypeName(light.type)) + " light");
+                         std::string(lightTypeName(light.kind)) + " light");
     }
-    runtime::SetLight command{.id = *id, .intensity = static_cast<float>(native)};
+    runtime::SetLight command{.entity = *id, .intensity = static_cast<float>(native)};
     if (yyjson_obj_get(call.args, "color") != nullptr) {
         const auto rgb = json::numbers<3>(call.args, "color");
         if (!rgb) {
             return toolError("color must be [r, g, b] (linear Rec.2020)");
         }
-        command.color = std::array{static_cast<float>((*rgb)[0]), static_cast<float>((*rgb)[1]),
-                                   static_cast<float>((*rgb)[2])};
+        command.color = Vec3{static_cast<float>((*rgb)[0]), static_cast<float>((*rgb)[1]),
+                             static_cast<float>((*rgb)[2])};
     }
     return entityResult(targets_.world->apply(command));
 }
 
 ToolOutput Session::setCamera(const ToolCall& call) const {
-    runtime::Camera camera = targets_.world->state().camera;
+    runtime::Camera camera = targets_.world->camera();
     if (yyjson_obj_get(call.args, "position") != nullptr) {
         const auto position = json::numbers<3>(call.args, "position");
         if (!position) {

@@ -1,0 +1,76 @@
+{
+  "module": "runtime",
+  "name": "components",
+  "namespace": "kagami::runtime",
+  "version": 2,
+  "doc": [
+    "ECS components and world resources (Charter §19). Units follow Charter §4: meters, radians,",
+    "unit quaternions (x, y, z, w), photometric light intensities. Source scenes store these",
+    "fields as JSON (engine/runtime/schema/scene.schema.json); cooked scenes use the generated",
+    "binary serializers."
+  ],
+  "cpp_includes": [
+    "kagami/core/guid.hpp",
+    "kagami/core/math.hpp",
+    "kagami/runtime/entity.hpp"
+  ],
+  "outputs": {
+    "cpp": "engine/runtime/include/kagami/runtime/components.hpp",
+    "json_schema": "engine/runtime/schema/scene.schema.json"
+  },
+  "enums": [
+    {"name": "LightKind", "doc": "Light::kind; lights emit along their local -Z, rect lights span local X/Y.",
+     "values": [
+       {"name": "Directional", "doc": "intensity in lx."},
+       {"name": "Spot", "doc": "intensity in cd; outerCone >= pi makes it a point light."},
+       {"name": "Rect", "doc": "intensity in nits; one-sided."}
+     ]}
+  ],
+  "structs": [
+    {"name": "Name", "component": true, "doc": "Human- and agent-facing label; not unique.",
+     "fields": [
+      {"name": "value", "type": "string64", "doc": "UTF-8, at most 63 bytes."}
+    ]},
+    {"name": "Transform", "component": true,
+     "doc": "Absolute placement: double-precision position in meters (Charter §6.3).",
+     "fields": [
+      {"name": "position", "type": "double3", "default": [0, 0, 0]},
+      {"name": "rotation", "type": "quat", "default": [0, 0, 0, 1]},
+      {"name": "scale", "type": "float3", "default": [1, 1, 1]}
+    ]},
+    {"name": "PreviousTransform", "component": true,
+     "doc": "Transform before the latest simulation tick (render interpolation, Charter §6.2).",
+     "fields": [
+      {"name": "value", "type": "Transform"}
+    ]},
+    {"name": "Model", "component": true, "doc": "Renders a cooked model asset.",
+     "fields": [
+      {"name": "asset", "type": "guid", "doc": "Manifest GUID of a model."}
+    ]},
+    {"name": "Light", "component": true,
+     "fields": [
+      {"name": "kind", "type": "LightKind", "default": "Directional"},
+      {"name": "intensity", "type": "float", "default": 0, "doc": "lx (directional), cd (spot), nits (rect)."},
+      {"name": "color", "type": "float3", "default": [1, 1, 1], "doc": "Linear Rec.2020; normalized to luminance 1 at render."},
+      {"name": "innerCone", "type": "float", "default": 0, "doc": "Spot, radians."},
+      {"name": "outerCone", "type": "float", "default": "pi", "doc": "Spot, radians; >= pi is a point light."},
+      {"name": "size", "type": "float2", "default": [1, 1], "doc": "Rect width and height, meters."}
+    ]},
+    {"name": "Spin", "component": true, "doc": "Constant rotation driven by the simulation.",
+     "fields": [
+      {"name": "axis", "type": "float3", "default": [0, 1, 0], "doc": "Unit vector."},
+      {"name": "radiansPerSecond", "type": "float", "default": 0}
+    ]},
+    {"name": "Camera", "resource": true, "doc": "The viewer.",
+     "fields": [
+      {"name": "position", "type": "double3", "default": [0, 0, 0]},
+      {"name": "rotation", "type": "quat", "default": [0, 0, 0, 1]},
+      {"name": "verticalFov", "type": "float", "default": 1, "doc": "Radians."},
+      {"name": "ev100", "type": "float", "default": 0}
+    ]},
+    {"name": "Environment", "resource": true, "doc": "Uniform sky.",
+     "fields": [
+      {"name": "radiance", "type": "float3", "default": [0, 0, 0], "doc": "Linear Rec.2020 nits."}
+    ]}
+  ]
+}

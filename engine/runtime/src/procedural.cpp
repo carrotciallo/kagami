@@ -160,4 +160,13 @@ std::optional<std::uint32_t> AssetLibrary::find(std::string_view name) const {
     return static_cast<std::uint32_t>(it - assets_.begin());
 }
 
+std::optional<std::uint32_t> AssetLibrary::find(const Guid& guid) const {
+    const auto it = std::ranges::find_if(
+        assets_, [&guid](const Asset& asset) { return assetGuid(asset.name) == guid; });
+    if (it == assets_.end()) {
+        return std::nullopt;
+    }
+    return static_cast<std::uint32_t>(it - assets_.begin());
+}
+
 } // namespace kagami::runtime

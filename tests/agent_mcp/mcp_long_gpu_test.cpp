@@ -58,8 +58,8 @@ TEST_CASE("A3: long run with camera path, spinning object and MCP edits") {
     const int frames = gpuAssisted ? 120 : 1000;
     McpRoom room;
     room.call("view_capture", std::format(R"({{"width":{},"height":{}}})", kWidth, kHeight));
-    const runtime::EntityId spot = room.entity("spot");
-    runtime::EntityId spawned = 0;
+    const std::uint64_t spot = room.entity("spot");
+    std::uint64_t spawned = 0;
     for (int f = 0; f < frames; ++f) {
         // Move the camera every 10 frames so intermediate frames exercise temporal reprojection
         // without resetting history.
@@ -71,7 +71,7 @@ TEST_CASE("A3: long run with camera path, spinning object and MCP edits") {
         switch (f % 40) {
         case 5:
             room.call("txn_begin");
-            spawned = static_cast<runtime::EntityId>(
+            spawned = static_cast<std::uint64_t>(
                 room.call("entity_spawn", R"({"asset":"Avocado","position":[0,1,0],"scale":3})")
                     .number("id"));
             room.call("txn_commit");
@@ -93,7 +93,7 @@ TEST_CASE("A3: long run with camera path, spinning object and MCP edits") {
             // Render the uncommitted state before rolling back (ticks stay paused in txn).
             room.frame();
             room.call("txn_rollback");
-            REQUIRE(room.world.find(spawned) != nullptr);
+            REQUIRE(room.world.registry().alive(runtime::entityFromPacked(spawned)));
             break;
         case 33:
             room.call("entity_remove", std::format(R"({{"id":{}}})", spawned));

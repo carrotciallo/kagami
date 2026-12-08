@@ -7,6 +7,7 @@
 
 #include <kagami/core/assert.hpp>
 #include <kagami/core/error.hpp>
+#include <kagami/core/guid.hpp>
 #include <kagami/core/math.hpp>
 #include <kagami/renderer/renderer.hpp>
 
@@ -55,6 +56,12 @@ struct Asset {
     Vec3 boundsMax;
 };
 
+/// GUID of a library asset until cooked manifests assign them: derived from its name, as the
+/// v1 -> v2 scene migration does (docs/data_model.md §3).
+[[nodiscard]] inline Guid assetGuid(std::string_view name) noexcept {
+    return deriveGuid(Guid{}, name);
+}
+
 class AssetLibrary {
 public:
     /// Loads a self-contained glTF binary (.glb, or .gltf with data: URIs). Node transforms are
@@ -73,6 +80,7 @@ public:
         return assets_[index];
     }
     [[nodiscard]] std::optional<std::uint32_t> find(std::string_view name) const;
+    [[nodiscard]] std::optional<std::uint32_t> find(const Guid& guid) const;
     [[nodiscard]] std::span<const Asset> assets() const noexcept { return assets_; }
 
 private:

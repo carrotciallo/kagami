@@ -1,19 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
-// Mirror-0 world (docs/prototype.md §3.3): a minimal entity store with transform, asset, light
-// and spin components, a 60 Hz fixed-step simulation with render interpolation, a per-tick
-// state hash, and frame-boundary transactions with a tick-stamped journal (Charter §6.2, §21).
+// The simulation world (docs/data_model.md §2): a Registry advanced by a 60 Hz fixed-step
+// Schedule (history, then spin) with render interpolation, a per-tick state hash, and
+// frame-boundary transactions with a tick-stamped journal (Charter §6.2, §21).
 //
-// Everything here runs on one thread at frame boundaries. Commands from other threads (MCP) are
-// queued by their owner and applied through apply()/begin()/commit()/rollback().
+// Commands and transactions run on one thread at frame boundaries. Commands from other threads
+// (MCP) are queued by their owner and applied through apply()/begin()/commit()/rollback(). Ticks
+// may spread systems over the job system.
 
 #include <kagami/core/clock.hpp>
 #include <kagami/core/error.hpp>
+#include <kagami/core/guid.hpp>
+#include <kagami/core/jobs.hpp>
 #include <kagami/core/math.hpp>
-#include <kagami/renderer/renderer.hpp>
+#include <kagami/runtime/ecs.hpp>
+#include <kagami/runtime/schedule.hpp>
 
-#include <array>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -22,73 +25,26 @@
 
 namespace kagami::runtime {
 
-/// Stable entity identifier; 0 is never assigned.
-using EntityId = std::uint32_t;
-
-/// Absolute placement: double-precision position in meters, unit quaternion, scale.
-using Transform = renderer::Placement;
-
-/// Light component; lights emit along their local -Z and rect lights span local X/Y.
-struct Light {
-    renderer::LightType type = renderer::LightType::Directional;
-    float intensity = 0.0F;                       ///< lx (directional), cd (spot), nits (rect).
-    std::array<float, 3> color{1.0F, 1.0F, 1.0F}; ///< Linear Rec.2020, normalized at render.
-    float innerCone = 0.0F;                       ///< Spot, radians.
-    float outerCone = kPi;                        ///< Spot, radians; >= pi is a point light.
-    std::array<float, 2> size{1.0F, 1.0F};        ///< Rect width and height, meters.
-};
-
-/// Constant rotation driven by the simulation.
-struct Spin {
-    Vec3 axis{0.0F, 1.0F, 0.0F}; ///< Unit vector.
-    float radiansPerSecond = 0.0F;
-};
-
-struct Entity {
-    EntityId id = 0;
-    std::string name;
-    Transform transform;
-    Transform previous; ///< Transform before the latest tick (render interpolation).
-    std::optional<std::uint32_t> asset; ///< Index into the asset library.
-    std::optional<Light> light;
-    std::optional<Spin> spin;
-};
-
-struct Camera {
-    Vec3d position;
-    Quat rotation;
-    float verticalFov = 1.0F; ///< Radians.
-    float ev100 = 0.0F;
-};
-
-/// Everything the state hash covers; snapshots and rollback copy it whole.
-struct SceneState {
-    std::vector<Entity> entities; ///< Sorted by id.
-    EntityId nextId = 1;
-    Camera camera;
-    std::array<float, 3> environment{0.0F, 0.0F, 0.0F}; ///< Uniform sky, Rec.2020 nits.
-};
-
 // --- Commands -------------------------------------------------------------------------------
 
 struct SpawnEntity {
-    std::string name;
-    std::optional<std::uint32_t> asset;
+    std::string name; ///< At most 63 bytes.
+    std::optional<Guid> model;
     std::optional<Light> light;
     std::optional<Spin> spin;
     Transform transform;
 };
 struct RemoveEntity {
-    EntityId id = 0;
+    Entity entity;
 };
 struct SetTransform {
-    EntityId id = 0;
+    Entity entity;
     Transform transform;
 };
 struct SetLight {
-    EntityId id = 0;
+    Entity entity;
     float intensity = 0.0F; ///< Native unit of the light's kind.
-    std::optional<std::array<float, 3>> color;
+    std::optional<Vec3> color;
 };
 struct SetCamera {
     Camera camera;
@@ -102,17 +58,24 @@ struct JournalEntry {
 
 /// What a command changed, for history resets and MCP replies.
 struct CommandResult {
-    EntityId entity = 0; ///< Spawned / affected entity (0 for camera edits).
+    Entity entity; ///< Spawned / affected entity (invalid for camera edits).
 };
+
+/// The name of an entity, or an empty view.
+[[nodiscard]] std::string_view nameOf(const Registry& registry, Entity entity) noexcept;
 
 class World {
 public:
     static constexpr std::uint32_t kTicksPerSecond = 60;
 
-    explicit World(SceneState initial);
+    /// Every entity with a Transform gets a PreviousTransform equal to it. `jobs` may be null.
+    explicit World(Registry initial, JobSystem* jobs = nullptr);
 
-    [[nodiscard]] const SceneState& state() const noexcept { return state_; }
-    [[nodiscard]] const Entity* find(EntityId id) const;
+    [[nodiscard]] const Registry& registry() const noexcept { return registry_; }
+    [[nodiscard]] const Camera& camera() const noexcept { return registry_.resource<Camera>(); }
+    [[nodiscard]] const Environment& environment() const noexcept {
+        return registry_.resource<Environment>();
+    }
 
     /// Applies a command now (call at a frame boundary). Outside a transaction it is committed
     /// to the journal immediately as a single-command transaction.
@@ -137,27 +100,30 @@ public:
     /// Fraction of the next tick elapsed, for interpolating between previous and current.
     [[nodiscard]] double interpolationAlpha() const noexcept;
 
-    /// FNV-1a over the canonical serialization of the scene state.
-    [[nodiscard]] std::uint64_t stateHash() const;
+    /// XXH3 over the registry's canonical stream.
+    [[nodiscard]] std::uint64_t stateHash() const { return registry_.stateHash(); }
     [[nodiscard]] const std::vector<JournalEntry>& journal() const noexcept { return journal_; }
     /// Increments on every applied command and rollback (renderer history resets, §21.2).
     [[nodiscard]] std::uint64_t revision() const noexcept { return revision_; }
 
-    /// Interpolated render transform of an entity.
-    [[nodiscard]] Transform renderTransform(const Entity& entity) const;
+    /// Interpolated render transform of an entity with a Transform.
+    [[nodiscard]] Transform renderTransform(Entity entity) const;
 
     /// Replays `journal` from `initial` for `ticks` ticks; returns the state hash after each.
-    [[nodiscard]] static std::vector<std::uint64_t> replay(const SceneState& initial,
+    [[nodiscard]] static std::vector<std::uint64_t> replay(const Registry& initial,
                                                            const std::vector<JournalEntry>& journal,
-                                                           std::uint64_t ticks);
+                                                           std::uint64_t ticks,
+                                                           JobSystem* jobs = nullptr);
 
 private:
     [[nodiscard]] Result<CommandResult> execute(const Command& command);
 
-    SceneState state_;
-    std::optional<SceneState> snapshot_;
+    Registry registry_;
+    std::optional<Registry> snapshot_;
     std::vector<Command> pending_; ///< Commands of the open transaction, in order.
     std::vector<JournalEntry> journal_;
+    Schedule schedule_;
+    JobSystem* jobs_;
     FixedStepClock clock_{kTicksPerSecond};
     std::uint64_t tickIndex_ = 0;
     std::uint64_t revision_ = 0;

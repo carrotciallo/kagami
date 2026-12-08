@@ -18,6 +18,7 @@ set(KAGAMI_SCHEMAS
     engine/shader_lib/schema/aces.json
     engine/shader_lib/schema/scene.json
     engine/shader_lib/schema/passes.json
+    engine/runtime/schema/components.json
     CACHE INTERNAL "Schema files, relative to the source root")
 
 # Regenerates the committed outputs in the source tree; the schema.drift test checks them.

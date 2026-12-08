@@ -23,8 +23,8 @@ struct MirrorSceneDesc {
 /// Rotation taking unit vector `from` onto unit vector `to` (shortest arc).
 [[nodiscard]] Quat rotationBetween(const Vec3& from, const Vec3& to);
 
-/// Uploads the room's assets and returns its initial scene state.
-[[nodiscard]] Result<SceneState> loadMirrorScene(renderer::Renderer& renderer, AssetLibrary& assets,
-                                                 const MirrorSceneDesc& desc);
+/// Uploads the room's assets and returns its initial scene.
+[[nodiscard]] Result<Registry> loadMirrorScene(renderer::Renderer& renderer, AssetLibrary& assets,
+                                               const MirrorSceneDesc& desc);
 
 } // namespace kagami::runtime

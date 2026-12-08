@@ -249,6 +249,13 @@ Result<void> Loader::parseDefault(Field& field, yyjson_val* value, const Schema&
     switch (field.kind) {
     case FieldKind::Float:
     case FieldKind::Double:
+        // "pi" names the exact constant (a float literal of pi trips modernize-use-std-numbers).
+        if (yyjson_equals_str(value, "pi")) {
+            field.defaultCpp = field.kind == FieldKind::Float ? "std::numbers::pi_v<float>"
+                                                              : "std::numbers::pi";
+            field.defaultJson = "3.141592653589793";
+            return {};
+        }
         field.defaultCpp = number(yyjson_get_num(value), field.kind == FieldKind::Float);
         break;
     case FieldKind::Int32:

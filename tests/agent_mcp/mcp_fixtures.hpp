@@ -80,10 +80,11 @@ struct McpRoom : RendererFixture {
             "renderView");
     }
 
-    [[nodiscard]] runtime::EntityId entity(std::string_view name) const {
-        for (const runtime::Entity& e : world.state().entities) {
-            if (e.name == name) {
-                return e.id;
+    /// Packed handle of the entity named `name` (the id MCP tools take).
+    [[nodiscard]] std::uint64_t entity(std::string_view name) const {
+        for (const runtime::Entity e : world.registry().entities()) {
+            if (runtime::nameOf(world.registry(), e) == name) {
+                return e.packed();
             }
         }
         FAIL("no entity named " << name);

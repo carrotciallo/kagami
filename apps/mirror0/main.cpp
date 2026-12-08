@@ -231,7 +231,7 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
     if (!frame) {
         return std::unexpected(frame.error());
     }
-    v.fly.apply(v.world.state().camera, *frame, platform::monotonicNanoseconds());
+    v.fly.apply(v.world.camera(), *frame, platform::monotonicNanoseconds());
     const rhi::SwapchainInfo info = v.device->swapchainInfo(v.swapchain);
     const renderer::FrameTarget target{.swapchain = v.swapchain,
                                        .swapchainImage = (*acquired)->texture,

@@ -125,7 +125,7 @@ ToolOutput Session::capture(const ToolCall& call) {
         }
     }
 
-    const float ev100 = targets_.world->state().camera.ev100;
+    const float ev100 = targets_.world->camera().ev100;
     const LuminanceStats stats = luminanceStats(frame->radiance, ev100);
     auto sdr = png(*frame, displayBytes(frame->display));
     auto falseColorPng = png(*frame, falseColor(frame->radiance, ev100));
@@ -188,11 +188,12 @@ ToolOutput Session::pick(const ToolCall& call) {
         d, root, "pixel",
         json::array(d, {static_cast<double>(pickPixel[0]), static_cast<double>(pickPixel[1])}));
     if (hit.hit) {
-        yyjson_mut_obj_add_uint(d, root, "entity", hit.entity);
-        if (const runtime::Entity* entity = targets_.world->find(hit.entity)) {
-            yyjson_mut_obj_add_strncpy(d, root, "entity_name", entity->name.data(),
-                                       entity->name.size());
-        }
+        // The GPU stores entity indices; the live handle at that index is the hit.
+        const runtime::Registry& registry = targets_.world->registry();
+        const runtime::Entity entity = registry.entityAt(hit.entity);
+        yyjson_mut_obj_add_uint(d, root, "entity", entity.packed());
+        const std::string_view name = runtime::nameOf(registry, entity);
+        yyjson_mut_obj_add_strncpy(d, root, "entity_name", name.data(), name.size());
         yyjson_mut_obj_add_uint(d, root, "material", hit.material);
         yyjson_mut_obj_add_val(d, root, "world_position", json::vec3(d, hit.position));
     }

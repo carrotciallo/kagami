@@ -69,10 +69,13 @@ the cooked scene format and the canonical byte stream behind the ECS state hash.
 - **Source.** JSON `*.scene.json` with `"schema_version"`, `"resources"` and `"entities"`
   (`{"id", "components": {"Transform": {...}}}`).
 - **Migrations.** `runtime/src/scene_migrations.cpp` holds a chain of JSON-DOM rewrites, one per
-  version step. v1 is the Mirror-0 flat entity shape (`name`, `transform`, `light`, `spin`, `asset`
-  at entity level). v2 moves them under `components` and replaces asset names with GUIDs.
-- **Cooked.** A `.kscene` file: a `CookedHeader`, then resources, then per entity its id, its
-  component mask and the generated binary records. The runtime loads cooked scenes only.
+  version step. v1 is the Mirror-0 flat shape: entity-level `name`, `transform`, `light`
+  (`type`: `directional|spot|rect`, snake_case keys), `spin`, `asset` (a library name), and
+  top-level `camera` and `environment`. v2 moves entity members under `components`, the camera
+  and environment into `resources`, and maps an asset name `n` to `deriveGuid(null GUID, n)`.
+- **Cooked.** A `.kscene` file: magic `KSCN`, the schema version, then the registry's canonical
+  stream (§2), so loading restores entity handles, generations and the free list exactly. A
+  version mismatch is an error that asks for a re-cook. The runtime loads cooked scenes only.
 
 ## 4. Cooker (`tools/cooker`) and manifest
 

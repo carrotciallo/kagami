@@ -20,6 +20,6 @@ void pickMain()
     result.entity = result.hit != 0 ? frame.instances[vis.x].entity : 0;
     result.material = result.hit != 0 ? frame.instances[vis.x].material : 0;
     result.position = gStorageTextures[gParams.position][gParams.pixel].xyz;
-    result.padding = 0.0;
+    result.padding = 0;
     *gParams.result = result;
 }

@@ -462,11 +462,16 @@ void emitPreamble(std::string& out, const Schema& schema) {
         out += "#include <cstring>\n#include <new>\n#include <span>\n";
     }
     if (!gpu) {
-        out += "#include <type_traits>\n";
+        out += "#include <numbers>\n#include <type_traits>\n";
     }
 }
 
 void emitConstantsAndEnums(std::string& out, const Schema& schema) {
+    if (schema.version != 0) {
+        out += "/// Source scene schema version; scene files carry it as \"schema_version\".\n";
+        out += std::format("inline constexpr std::uint32_t kSchemaVersion = {}U;\n\n",
+                           schema.version);
+    }
     for (const Constant& constant : schema.constants) {
         out += comment(constant.doc, "///");
         const std::string value = constant.isBit

@@ -47,8 +47,8 @@ TEST_CASE("A6: rollback restores the hash; commit is captured and resets history
         room.frame();
     }
     const std::uint64_t before = room.world.stateHash();
-    const runtime::EntityId boombox = room.entity("BoomBox");
-    const runtime::EntityId panel = room.entity("panel");
+    const std::uint64_t boombox = room.entity("BoomBox");
+    const std::uint64_t panel = room.entity("panel");
 
     room.call("txn.begin");
     const auto spawned =
@@ -58,7 +58,8 @@ TEST_CASE("A6: rollback restores the hash; commit is captured and resets history
     room.call("entity_remove", std::format(R"({{"id":{}}})", room.entity("spot")));
     room.reject("light_set", std::format(R"({{"id":{},"intensity":100,"unit":"lx"}})", panel));
     CHECK(room.world.stateHash() != before);
-    CHECK(room.world.find(static_cast<runtime::EntityId>(spawned.number("id"))) != nullptr);
+    CHECK(room.world.registry().alive(
+        runtime::entityFromPacked(static_cast<std::uint64_t>(spawned.number("id")))));
     room.frame();                        // Edits are live while the transaction is open...
     CHECK(room.world.tickIndex() == 10); // ...but ticks pause.
     room.call("txn_rollback");
@@ -92,12 +93,12 @@ TEST_CASE("A6: rollback restores the hash; commit is captured and resets history
 TEST_CASE("A8: picks land within 1 mm, at the origin and 100 km away") {
     for (const Vec3d origin : {Vec3d{}, Vec3d{100'000.0, 0.0, 0.0}}) {
         McpRoom room(origin);
-        const runtime::EntityId roomId = room.entity("room");
-        const runtime::EntityId bottleId = room.entity("WaterBottle");
+        const std::uint64_t roomId = room.entity("room");
+        const std::uint64_t bottleId = room.entity("WaterBottle");
         // Keep the room and WaterBottle (at -X, -Z, behind the room-wall camera frustum).
-        for (const runtime::Entity& e : std::vector(room.world.state().entities)) {
-            if (e.id != roomId && e.id != bottleId) {
-                room.call("entity_remove", std::format(R"({{"id":{}}})", e.id));
+        for (const runtime::Entity e : room.world.registry().entities()) {
+            if (e.packed() != roomId && e.packed() != bottleId) {
+                room.call("entity_remove", std::format(R"({{"id":{}}})", e.packed()));
             }
         }
         const Vec3d eye{0.4, 1.5, 0.3};
@@ -107,7 +108,7 @@ TEST_CASE("A8: picks land within 1 mm, at the origin and 100 km away") {
             std::format(R"({{"position":[{},{},{}],"look_at":[{},{},{}],"vertical_fov_deg":100}})",
                         origin.x + eye.x, origin.y + eye.y, origin.z + eye.z, origin.x + 3.0,
                         origin.y + 0.5, origin.z + 4.0));
-        const runtime::Camera& camera = room.world.state().camera;
+        const runtime::Camera& camera = room.world.camera();
         const double tanHalf = std::tan(0.5 * double{camera.verticalFov});
         const double aspect = double{kWidth} / kHeight;
         int probes = 0;
@@ -117,7 +118,7 @@ TEST_CASE("A8: picks land within 1 mm, at the origin and 100 km away") {
                 const double v = (j + 0.5) / 4.0;
                 const auto pick = room.call("view_pick", std::format(R"({{"u":{},"v":{}}})", u, v));
                 REQUIRE(yyjson_get_bool(pick.get("hit")));
-                CHECK(static_cast<runtime::EntityId>(pick.number("entity")) == roomId);
+                CHECK(static_cast<std::uint64_t>(pick.number("entity")) == roomId);
                 const auto px = static_cast<std::uint32_t>(u * kWidth);
                 const auto py = static_cast<std::uint32_t>(v * kHeight);
                 const Vec3 local{
@@ -136,24 +137,28 @@ TEST_CASE("A8: picks land within 1 mm, at the origin and 100 km away") {
         }
         CHECK(probes == 20);
 
-        // Also verify picking the extra entity returns its exact EntityId at origin and 100 km.
-        const runtime::Entity* bottle = room.world.find(bottleId);
-        REQUIRE(bottle != nullptr);
-        REQUIRE(bottle->asset.has_value());
-        const runtime::Asset& bottleAsset = room.assets.at(bottle->asset.value_or(0));
+        // Also verify picking the extra entity returns its exact id at origin and 100 km.
+        const runtime::Entity bottle = runtime::entityFromPacked(bottleId);
+        const runtime::Registry& registry = room.world.registry();
+        const auto* model = registry.get<runtime::Model>(bottle);
+        const auto* transform = registry.get<runtime::Transform>(bottle);
+        REQUIRE(model != nullptr);
+        REQUIRE(transform != nullptr);
+        const auto assetIndex = room.assets.find(model->asset);
+        REQUIRE(assetIndex.has_value());
+        const runtime::Asset& bottleAsset = room.assets.at(assetIndex.value_or(0));
         const Vec3 localCenter = (bottleAsset.boundsMin + bottleAsset.boundsMax) * 0.5F;
-        const Vec3 scaled{localCenter.x * bottle->transform.scale.x,
-                          localCenter.y * bottle->transform.scale.y,
-                          localCenter.z * bottle->transform.scale.z};
-        const Vec3 rotated = rotate(bottle->transform.rotation, scaled);
-        const Vec3d target = bottle->transform.position + Vec3d{rotated.x, rotated.y, rotated.z};
+        const Vec3 scaled{localCenter.x * transform->scale.x, localCenter.y * transform->scale.y,
+                          localCenter.z * transform->scale.z};
+        const Vec3 rotated = rotate(transform->rotation, scaled);
+        const Vec3d target = transform->position + Vec3d{rotated.x, rotated.y, rotated.z};
         room.call(
             "view_set_camera",
             std::format(R"({{"position":[{},{},{}],"look_at":[{},{},{}],"vertical_fov_deg":45}})",
                         target.x, target.y, target.z + 0.8, target.x, target.y, target.z));
         const auto entityPick = room.call("view_pick", R"({"u":0.5,"v":0.5})");
         REQUIRE(yyjson_get_bool(entityPick.get("hit")));
-        CHECK(static_cast<runtime::EntityId>(entityPick.number("entity")) == bottleId);
+        CHECK(static_cast<std::uint64_t>(entityPick.number("entity")) == bottleId);
     }
 }
 

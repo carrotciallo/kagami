@@ -47,7 +47,7 @@ struct RoomFixture : RendererFixture {
 TEST_CASE("Mirror-0 room loads, simulates and renders with motion and picks") {
     RoomFixture room;
     CHECK(room.assets.assets().size() == 6); // room, plinth, four sample models.
-    CHECK(room.world.state().entities.size() == 11);
+    CHECK(room.world.registry().size() == 11);
 
     renderer::FrameReadback last;
     for (int i = 0; i < 12; ++i) {
@@ -75,7 +75,7 @@ TEST_CASE("Mirror-0 room loads, simulates and renders with motion and picks") {
     REQUIRE(last.pick.has_value());
     const renderer::PickHit hit = last.pick.value_or(renderer::PickHit{});
     CHECK(hit.hit);
-    CHECK(room.world.find(hit.entity) != nullptr);
+    CHECK(room.world.registry().entityAt(hit.entity).isValid());
 }
 
 } // namespace kagami::test
