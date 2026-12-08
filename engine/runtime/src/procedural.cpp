@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Procedural meshes and the asset library's shared bookkeeping.
+// Procedural meshes and the asset library's lookups.
 #include <kagami/runtime/assets.hpp>
+#include <kagami/runtime/cooked_assets.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -130,11 +131,21 @@ MeshBuffers makeRoom(const RoomDesc& desc) {
     return mesh;
 }
 
+Result<renderer::MeshId> uploadMesh(renderer::Renderer& renderer, const MeshBuffers& mesh,
+                                    std::string_view name) {
+    const MeshletSet meshlets = buildMeshlets(mesh.vertices, mesh.indices);
+    return renderer.addMesh(renderer::MeshData{.vertices = mesh.vertices,
+                                               .indices = mesh.indices,
+                                               .meshlets = meshlets.meshlets,
+                                               .meshletVertices = meshlets.vertices,
+                                               .meshletTriangles = meshlets.triangles,
+                                               .name = name});
+}
+
 Result<std::uint32_t> AssetLibrary::addMesh(renderer::Renderer& renderer, std::string_view name,
                                             const MeshBuffers& mesh,
                                             const renderer::MaterialDesc& material) {
-    auto meshId = renderer.addMesh(
-        renderer::MeshData{.vertices = mesh.vertices, .indices = mesh.indices, .name = name});
+    auto meshId = uploadMesh(renderer, mesh, name);
     if (!meshId) {
         return std::unexpected(meshId.error());
     }
@@ -143,10 +154,12 @@ Result<std::uint32_t> AssetLibrary::addMesh(renderer::Renderer& renderer, std::s
         return std::unexpected(materialId.error());
     }
     constexpr float kInf = std::numeric_limits<float>::infinity();
-    Asset asset{.name = std::string(name),
+    Asset asset{.guid = deriveGuid(Guid{}, name),
+                .name = std::string(name),
                 .parts = {AssetPart{.mesh = *meshId, .material = *materialId}},
                 .boundsMin = {kInf, kInf, kInf},
-                .boundsMax = {-kInf, -kInf, -kInf}};
+                .boundsMax = {-kInf, -kInf, -kInf},
+                .version = {}};
     appendBounds(asset, mesh);
     assets_.push_back(std::move(asset));
     return static_cast<std::uint32_t>(assets_.size() - 1);
@@ -161,8 +174,7 @@ std::optional<std::uint32_t> AssetLibrary::find(std::string_view name) const {
 }
 
 std::optional<std::uint32_t> AssetLibrary::find(const Guid& guid) const {
-    const auto it = std::ranges::find_if(
-        assets_, [&guid](const Asset& asset) { return assetGuid(asset.name) == guid; });
+    const auto it = std::ranges::find(assets_, guid, &Asset::guid);
     if (it == assets_.end()) {
         return std::nullopt;
     }

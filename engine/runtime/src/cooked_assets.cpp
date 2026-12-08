@@ -1,0 +1,231 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <kagami/core/binary_io.hpp>
+#include <kagami/runtime/cooked_assets.hpp>
+
+#include <meshoptimizer.h>
+
+#include <algorithm>
+#include <cstring>
+#include <format>
+#include <type_traits>
+
+namespace kagami::runtime {
+namespace {
+
+/// Raw little-endian array (GPU structs and index lists).
+template <typename T>
+void writeArray(BinaryWriter& out, const std::vector<T>& values) {
+    static_assert(std::is_trivially_copyable_v<T>);
+    out.bytes(std::as_bytes(std::span(values)));
+}
+
+template <typename T>
+bool readArray(BinaryReader& in, std::uint32_t count, std::vector<T>& values) {
+    static_assert(std::is_trivially_copyable_v<T>);
+    if (std::size_t{count} > in.remaining() / sizeof(T)) {
+        in.fail();
+        return false;
+    }
+    const std::span<const std::byte> bytes = in.bytes(std::size_t{count} * sizeof(T));
+    values.resize(count);
+    std::memcpy(values.data(), bytes.data(), bytes.size());
+    return in.ok();
+}
+
+template <typename T>
+bool readRecords(BinaryReader& in, std::uint32_t count, std::vector<T>& values) {
+    // Each record is at least one byte, so a count beyond the remaining bytes is corrupt.
+    if (count > in.remaining()) {
+        in.fail();
+        return false;
+    }
+    values.resize(count);
+    for (T& value : values) {
+        cooked::read(in, value);
+    }
+    return in.ok();
+}
+
+bool rangesValid(const CookedMesh& mesh) {
+    const auto vertexCount = static_cast<std::uint32_t>(mesh.vertices.size());
+    const auto inRange = [](std::uint32_t offset, std::uint32_t count, std::size_t size) {
+        return std::size_t{offset} + count <= size;
+    };
+    const auto indicesValid = [vertexCount](const std::vector<std::uint32_t>& indices) {
+        return indices.size() % 3 == 0 &&
+               std::ranges::all_of(indices,
+                                   [vertexCount](std::uint32_t i) { return i < vertexCount; });
+    };
+    return indicesValid(mesh.indices) && !mesh.indices.empty() &&
+           indicesValid(mesh.clusterIndices) && indicesValid(mesh.blasLodIndices) &&
+           std::ranges::all_of(mesh.meshlets.vertices,
+                               [vertexCount](std::uint32_t i) { return i < vertexCount; }) &&
+           std::ranges::all_of(mesh.meshlets.meshlets,
+                               [&](const gpu::Meshlet& m) {
+                                   return inRange(m.vertexOffset, m.vertexCount,
+                                                  mesh.meshlets.vertices.size()) &&
+                                          inRange(m.triangleOffset, m.triangleCount,
+                                                  mesh.meshlets.triangles.size());
+                               }) &&
+           std::ranges::all_of(mesh.clusters,
+                               [&](const cooked::Cluster& c) {
+                                   return inRange(c.indexOffset, c.indexCount,
+                                                  mesh.clusterIndices.size());
+                               }) &&
+           std::ranges::all_of(mesh.blasLods, [&](const cooked::BlasLod& l) {
+               return inRange(l.indexOffset, l.indexCount, mesh.blasLodIndices.size());
+           });
+}
+
+} // namespace
+
+MeshletSet buildMeshlets(std::span<const gpu::MeshVertex> vertices,
+                         std::span<const std::uint32_t> indices) {
+    const std::size_t indexCount = indices.size();
+    const float* positions = &vertices[0].position.x;
+    const std::size_t bound =
+        meshopt_buildMeshletsBound(indexCount, gpu::kMeshletMaxVertices, gpu::kMeshletMaxTriangles);
+    std::vector<meshopt_Meshlet> meshlets(bound);
+    std::vector<std::uint32_t> meshletVertices(indexCount);
+    std::vector<std::uint8_t> meshletTriangles(indexCount);
+    const std::size_t meshletCount = meshopt_buildMeshlets(
+        meshlets.data(), meshletVertices.data(), meshletTriangles.data(), indices.data(),
+        indexCount, positions, vertices.size(), sizeof(gpu::MeshVertex), gpu::kMeshletMaxVertices,
+        gpu::kMeshletMaxTriangles, 0.25F);
+    meshlets.resize(meshletCount);
+
+    MeshletSet out;
+    out.meshlets.reserve(meshletCount);
+    for (const meshopt_Meshlet& m : meshlets) {
+        meshopt_optimizeMeshlet(&meshletVertices[m.vertex_offset],
+                                &meshletTriangles[m.triangle_offset], m.triangle_count,
+                                m.vertex_count);
+        const meshopt_Bounds b = meshopt_computeMeshletBounds(
+            &meshletVertices[m.vertex_offset], &meshletTriangles[m.triangle_offset],
+            m.triangle_count, positions, vertices.size(), sizeof(gpu::MeshVertex));
+        out.meshlets.push_back(
+            gpu::Meshlet{.center = {b.center[0], b.center[1], b.center[2]},
+                         .radius = b.radius,
+                         .coneApex = {b.cone_apex[0], b.cone_apex[1], b.cone_apex[2]},
+                         .coneCutoff = b.cone_cutoff,
+                         .coneAxis = {b.cone_axis[0], b.cone_axis[1], b.cone_axis[2]},
+                         .vertexOffset = m.vertex_offset,
+                         .triangleOffset = static_cast<std::uint32_t>(out.triangles.size()),
+                         .vertexCount = m.vertex_count,
+                         .triangleCount = m.triangle_count,
+                         .padding = 0});
+        for (std::uint32_t t = 0; t < m.triangle_count; ++t) {
+            const std::size_t first = std::size_t{m.triangle_offset} + (3 * std::size_t{t});
+            out.triangles.push_back(std::uint32_t{meshletTriangles[first]} |
+                                    (std::uint32_t{meshletTriangles[first + 1]} << 8U) |
+                                    (std::uint32_t{meshletTriangles[first + 2]} << 16U));
+        }
+    }
+    const meshopt_Meshlet& last = meshlets.back();
+    meshletVertices.resize(std::size_t{last.vertex_offset} + last.vertex_count);
+    out.vertices = std::move(meshletVertices);
+    return out;
+}
+
+std::vector<std::byte> writeCookedMesh(const CookedMesh& mesh) {
+    BinaryWriter out;
+    cooked::write(
+        out, cooked::FileHeader{.magic = cooked::kMeshMagic, .version = cooked::kSchemaVersion});
+    const auto count = [](const auto& values) { return static_cast<std::uint32_t>(values.size()); };
+    cooked::write(out, cooked::MeshHeader{
+                           .boundsMin = mesh.boundsMin,
+                           .boundsMax = mesh.boundsMax,
+                           .vertexCount = count(mesh.vertices),
+                           .indexCount = count(mesh.indices),
+                           .meshletCount = count(mesh.meshlets.meshlets),
+                           .meshletVertexCount = count(mesh.meshlets.vertices),
+                           .meshletTriangleCount = count(mesh.meshlets.triangles),
+                           .clusterCount = count(mesh.clusters),
+                           .clusterIndexCount = count(mesh.clusterIndices),
+                           .blasLodCount = count(mesh.blasLods),
+                           .blasLodIndexCount = count(mesh.blasLodIndices),
+                       });
+    writeArray(out, mesh.vertices);
+    writeArray(out, mesh.indices);
+    writeArray(out, mesh.meshlets.meshlets);
+    writeArray(out, mesh.meshlets.vertices);
+    writeArray(out, mesh.meshlets.triangles);
+    for (const cooked::Cluster& cluster : mesh.clusters) {
+        cooked::write(out, cluster);
+    }
+    writeArray(out, mesh.clusterIndices);
+    for (const cooked::BlasLod& lod : mesh.blasLods) {
+        cooked::write(out, lod);
+    }
+    writeArray(out, mesh.blasLodIndices);
+    return out.take();
+}
+
+Result<CookedMesh> readCookedMesh(std::span<const std::byte> bytes) {
+    BinaryReader in(bytes);
+    cooked::FileHeader file;
+    cooked::read(in, file);
+    if (!in.ok() || file.magic != cooked::kMeshMagic || file.version != cooked::kSchemaVersion) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "not a .kmesh of this cooker version (re-cook the source)");
+    }
+    cooked::MeshHeader header;
+    cooked::read(in, header);
+    CookedMesh mesh{.boundsMin = header.boundsMin, .boundsMax = header.boundsMax};
+    const bool read = readArray(in, header.vertexCount, mesh.vertices) &&
+                      readArray(in, header.indexCount, mesh.indices) &&
+                      readArray(in, header.meshletCount, mesh.meshlets.meshlets) &&
+                      readArray(in, header.meshletVertexCount, mesh.meshlets.vertices) &&
+                      readArray(in, header.meshletTriangleCount, mesh.meshlets.triangles) &&
+                      readRecords(in, header.clusterCount, mesh.clusters) &&
+                      readArray(in, header.clusterIndexCount, mesh.clusterIndices) &&
+                      readRecords(in, header.blasLodCount, mesh.blasLods) &&
+                      readArray(in, header.blasLodIndexCount, mesh.blasLodIndices);
+    if (!read || in.remaining() != 0 || !rangesValid(mesh)) {
+        return makeError(ErrorCode::InvalidArgument, "corrupt .kmesh");
+    }
+    return mesh;
+}
+
+std::vector<std::byte> writeCookedModel(const CookedModel& model) {
+    BinaryWriter out;
+    cooked::write(
+        out, cooked::FileHeader{.magic = cooked::kModelMagic, .version = cooked::kSchemaVersion});
+    cooked::write(out, cooked::ModelHeader{
+                           .boundsMin = model.boundsMin,
+                           .boundsMax = model.boundsMax,
+                           .materialCount = static_cast<std::uint32_t>(model.materials.size()),
+                           .partCount = static_cast<std::uint32_t>(model.parts.size())});
+    for (const cooked::Material& material : model.materials) {
+        cooked::write(out, material);
+    }
+    for (const cooked::Part& part : model.parts) {
+        cooked::write(out, part);
+    }
+    return out.take();
+}
+
+Result<CookedModel> readCookedModel(std::span<const std::byte> bytes) {
+    BinaryReader in(bytes);
+    cooked::FileHeader file;
+    cooked::read(in, file);
+    if (!in.ok() || file.magic != cooked::kModelMagic || file.version != cooked::kSchemaVersion) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "not a .kmodel of this cooker version (re-cook the source)");
+    }
+    cooked::ModelHeader header;
+    cooked::read(in, header);
+    CookedModel model{.boundsMin = header.boundsMin, .boundsMax = header.boundsMax};
+    const bool read = readRecords(in, header.materialCount, model.materials) &&
+                      readRecords(in, header.partCount, model.parts);
+    const bool valid = read && in.remaining() == 0 && !model.parts.empty() &&
+                       std::ranges::all_of(model.parts, [&](const cooked::Part& part) {
+                           return part.material < model.materials.size() && !part.mesh.isNull();
+                       });
+    if (!valid) {
+        return makeError(ErrorCode::InvalidArgument, "corrupt .kmodel");
+    }
+    return model;
+}
+
+} // namespace kagami::runtime

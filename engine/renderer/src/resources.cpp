@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-// Renderer resources: pipelines, meshes (meshlets + BLAS) and images (CPU mip chain). They
+// Renderer resources: pipelines, meshes (meshlets + BLAS) and images (cooked mip chains). They
 // become resident through the passes declared in uploads.cpp.
 
 #include "renderer_impl.hpp"
 
 #include <kagami/core/error.hpp>
-
-#include <meshoptimizer.h>
 
 #include <algorithm>
 #include <array>
@@ -48,83 +46,6 @@ constexpr std::uint64_t kSectionAlignment = 16;
         return makeError(ErrorCode::Io, "cannot read shader " + path);
     }
     return words;
-}
-
-/// sRGB-encoded byte -> linear, and back (mip generation filters in linear light).
-[[nodiscard]] float srgbToLinear(std::uint8_t value) {
-    const float c = static_cast<float>(value) / 255.0F;
-    return c <= 0.04045F ? c / 12.92F : std::pow((c + 0.055F) / 1.055F, 2.4F);
-}
-
-[[nodiscard]] std::uint8_t linearToSrgb(float value) {
-    const float c = std::clamp(value, 0.0F, 1.0F);
-    const float s = c <= 0.0031308F ? c * 12.92F : (1.055F * std::pow(c, 1.0F / 2.4F)) - 0.055F;
-    return static_cast<std::uint8_t>(std::lround(s * 255.0F));
-}
-
-/// Per-channel decode to linear [0, 1]: sRGB transfer for color channels of sRGB images.
-struct TexelCodec {
-    bool srgb = false;
-    std::array<float, 256> decode{};
-
-    explicit TexelCodec(bool isSrgb) : srgb(isSrgb) {
-        for (std::uint32_t i = 0; i < decode.size(); ++i) {
-            decode[i] =
-                srgb ? srgbToLinear(static_cast<std::uint8_t>(i)) : static_cast<float>(i) / 255.0F;
-        }
-    }
-    [[nodiscard]] float toLinear(std::uint8_t v, std::uint32_t channel) const {
-        return channel == 3 ? static_cast<float>(v) / 255.0F : decode[v];
-    }
-    [[nodiscard]] std::uint8_t fromLinear(float v, std::uint32_t channel) const {
-        if (srgb && channel != 3) {
-            return linearToSrgb(v);
-        }
-        return static_cast<std::uint8_t>(std::lround(std::clamp(v, 0.0F, 1.0F) * 255.0F));
-    }
-};
-
-/// One 2x2 box-filter step of an RGBA8 image (odd edges clamp).
-[[nodiscard]] std::vector<std::uint8_t> downsample(const std::vector<std::uint8_t>& src,
-                                                   std::uint32_t w, std::uint32_t h,
-                                                   const TexelCodec& codec) {
-    const std::uint32_t nw = std::max(w / 2, 1U);
-    const std::uint32_t nh = std::max(h / 2, 1U);
-    std::vector<std::uint8_t> dst(std::size_t{nw} * nh * 4);
-    for (std::uint32_t y = 0; y < nh; ++y) {
-        for (std::uint32_t x = 0; x < nw; ++x) {
-            const std::size_t x0 = 2 * std::size_t{x};
-            const std::size_t y0 = 2 * std::size_t{y};
-            const std::size_t x1 = std::min<std::size_t>(x0 + 1, w - 1);
-            const std::size_t y1 = std::min<std::size_t>(y0 + 1, h - 1);
-            const std::array<std::size_t, 4> taps{(y0 * w) + x0, (y0 * w) + x1, (y1 * w) + x0,
-                                                  (y1 * w) + x1};
-            for (std::uint32_t c = 0; c < 4; ++c) {
-                float sum = 0.0F;
-                for (const std::size_t tap : taps) {
-                    sum += codec.toLinear(src[(tap * 4) + c], c);
-                }
-                dst[(((std::size_t{y} * nw) + x) * 4) + c] = codec.fromLinear(sum * 0.25F, c);
-            }
-        }
-    }
-    return dst;
-}
-
-/// Builds the full mip chain of an RGBA8 image.
-[[nodiscard]] std::vector<std::vector<std::uint8_t>> buildMips(const ImageData& image) {
-    const TexelCodec codec(image.encoding == ImageEncoding::Srgb);
-    std::vector<std::vector<std::uint8_t>> mips;
-    std::vector<std::uint8_t>& top = mips.emplace_back(image.rgba8.size());
-    std::memcpy(top.data(), image.rgba8.data(), image.rgba8.size());
-    std::uint32_t w = image.width;
-    std::uint32_t h = image.height;
-    while (w > 1 || h > 1) {
-        mips.push_back(downsample(mips.back(), w, h, codec));
-        w = std::max(w / 2, 1U);
-        h = std::max(h / 2, 1U);
-    }
-    return mips;
 }
 
 [[nodiscard]] Result<rhi::BufferHandle> createStaging(rhi::Device& device, std::uint64_t size,
@@ -238,54 +159,28 @@ Result<MeshId> Renderer::Impl::addMesh(const MeshData& data) {
                          "mesh index out of range: " + std::string(data.name));
     }
 
-    const float* positions = &data.vertices[0].position.x;
-    const std::size_t bound =
-        meshopt_buildMeshletsBound(indexCount, gpu::kMeshletMaxVertices, gpu::kMeshletMaxTriangles);
-    std::vector<meshopt_Meshlet> meshlets(bound);
-    std::vector<std::uint32_t> meshletVertices(indexCount);
-    std::vector<std::uint8_t> meshletTriangles(indexCount);
-    const std::size_t meshletCount = meshopt_buildMeshlets(
-        meshlets.data(), meshletVertices.data(), meshletTriangles.data(), data.indices.data(),
-        indexCount, positions, data.vertices.size(), sizeof(gpu::MeshVertex),
-        gpu::kMeshletMaxVertices, gpu::kMeshletMaxTriangles, 0.25F);
-    meshlets.resize(meshletCount);
-
-    std::vector<gpu::Meshlet> gpuMeshlets;
-    std::vector<std::uint32_t> packedTriangles;
-    gpuMeshlets.reserve(meshletCount);
-    for (const meshopt_Meshlet& m : meshlets) {
-        meshopt_optimizeMeshlet(&meshletVertices[m.vertex_offset],
-                                &meshletTriangles[m.triangle_offset], m.triangle_count,
-                                m.vertex_count);
-        const meshopt_Bounds b = meshopt_computeMeshletBounds(
-            &meshletVertices[m.vertex_offset], &meshletTriangles[m.triangle_offset],
-            m.triangle_count, positions, data.vertices.size(), sizeof(gpu::MeshVertex));
-        gpuMeshlets.push_back(
-            gpu::Meshlet{.center = {b.center[0], b.center[1], b.center[2]},
-                         .radius = b.radius,
-                         .coneApex = {b.cone_apex[0], b.cone_apex[1], b.cone_apex[2]},
-                         .coneCutoff = b.cone_cutoff,
-                         .coneAxis = {b.cone_axis[0], b.cone_axis[1], b.cone_axis[2]},
-                         .vertexOffset = m.vertex_offset,
-                         .triangleOffset = static_cast<std::uint32_t>(packedTriangles.size()),
-                         .vertexCount = m.vertex_count,
-                         .triangleCount = m.triangle_count,
-                         .padding = 0});
-        for (std::uint32_t t = 0; t < m.triangle_count; ++t) {
-            const std::size_t first = std::size_t{m.triangle_offset} + (3 * std::size_t{t});
-            packedTriangles.push_back(std::uint32_t{meshletTriangles[first]} |
-                                      (std::uint32_t{meshletTriangles[first + 1]} << 8U) |
-                                      (std::uint32_t{meshletTriangles[first + 2]} << 16U));
-        }
+    const auto inRange = [](std::uint32_t offset, std::uint32_t count, std::size_t size) {
+        return std::size_t{offset} + count <= size;
+    };
+    const bool meshletsValid =
+        !data.meshlets.empty() &&
+        std::ranges::all_of(data.meshletVertices,
+                            [&](std::uint32_t i) { return i < data.vertices.size(); }) &&
+        std::ranges::all_of(data.meshlets, [&](const gpu::Meshlet& m) {
+            return m.vertexCount <= gpu::kMeshletMaxVertices &&
+                   m.triangleCount <= gpu::kMeshletMaxTriangles &&
+                   inRange(m.vertexOffset, m.vertexCount, data.meshletVertices.size()) &&
+                   inRange(m.triangleOffset, m.triangleCount, data.meshletTriangles.size());
+        });
+    if (!meshletsValid) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "mesh meshlets are missing or out of range: " + std::string(data.name));
     }
-    const meshopt_Meshlet& last = meshlets.back();
-    meshletVertices.resize(std::size_t{last.vertex_offset} + last.vertex_count);
 
     // One buffer: vertices | indices | meshlets | meshlet vertices | meshlet triangles.
     const std::array<std::span<const std::byte>, 5> sections{
-        std::as_bytes(data.vertices), std::as_bytes(data.indices),
-        std::as_bytes(std::span(gpuMeshlets)), std::as_bytes(std::span(meshletVertices)),
-        std::as_bytes(std::span(packedTriangles))};
+        std::as_bytes(data.vertices), std::as_bytes(data.indices), std::as_bytes(data.meshlets),
+        std::as_bytes(data.meshletVertices), std::as_bytes(data.meshletTriangles)};
     std::array<std::uint64_t, 5> offsets{};
     std::uint64_t size = 0;
     for (std::size_t i = 0; i < sections.size(); ++i) {
@@ -317,7 +212,7 @@ Result<MeshId> Renderer::Impl::addMesh(const MeshData& data) {
 
     const std::uint64_t base = device->bufferAddress(mesh.buffer);
     mesh.triangleCount = static_cast<std::uint32_t>(indexCount / 3);
-    mesh.meshletCount = static_cast<std::uint32_t>(meshletCount);
+    mesh.meshletCount = static_cast<std::uint32_t>(data.meshlets.size());
     mesh.record = gpu::MeshRecord{.vertices = base + offsets[0],
                                   .indices = base + offsets[1],
                                   .meshlets = base + offsets[2],
@@ -356,24 +251,33 @@ Result<MeshId> Renderer::Impl::addMesh(const MeshData& data) {
 }
 
 Result<ImageId> Renderer::Impl::addImage(const ImageData& image) {
-    if (image.width == 0 || image.height == 0 ||
-        image.rgba8.size() != std::size_t{image.width} * image.height * 4) {
+    const auto maxMips =
+        static_cast<std::size_t>(std::bit_width(std::max(image.width, image.height)));
+    if (image.width == 0 || image.height == 0 || image.mips.empty() ||
+        image.mips.size() > maxMips) {
         return makeError(ErrorCode::InvalidArgument,
-                         "image needs width * height RGBA8 texels: " + std::string(image.name));
+                         "image needs a non-empty extent and mip chain: " +
+                             std::string(image.name));
     }
-    const std::vector<std::vector<std::uint8_t>> mips = buildMips(image);
+    const std::uint64_t block = rhi::blockExtent(image.format);
     PendingImage pending;
     std::uint64_t size = 0;
-    for (const auto& mip : mips) {
+    for (std::uint32_t mip = 0; mip < image.mips.size(); ++mip) {
+        const std::uint64_t columns = (std::max(image.width >> mip, 1U) + block - 1) / block;
+        const std::uint64_t rows = (std::max(image.height >> mip, 1U) + block - 1) / block;
+        if (image.mips[mip].size() != columns * rows * rhi::bytesPerTexel(image.format)) {
+            return makeError(ErrorCode::InvalidArgument,
+                             "image mip size does not match its format: " +
+                                 std::string(image.name));
+        }
         pending.mipOffsets.push_back(size);
-        size = alignUp(size + mip.size(), kSectionAlignment);
+        size = alignUp(size + image.mips[mip].size(), kSectionAlignment);
     }
     auto texture = device->createTexture(
         rhi::TextureDesc{.width = image.width,
                          .height = image.height,
-                         .mipLevels = static_cast<std::uint32_t>(mips.size()),
-                         .format = image.encoding == ImageEncoding::Srgb ? rhi::Format::Rgba8Srgb
-                                                                         : rhi::Format::Rgba8Unorm,
+                         .mipLevels = static_cast<std::uint32_t>(image.mips.size()),
+                         .format = image.format,
                          .usage = rhi::TextureUsage::Sampled | rhi::TextureUsage::TransferDst,
                          .category = rhi::MemoryCategory::Textures,
                          .debugName = image.name});
@@ -386,8 +290,9 @@ Result<ImageId> Renderer::Impl::addImage(const ImageData& image) {
         return std::unexpected(staging.error());
     }
     const std::span<std::byte> mapped = device->mappedBytes(*staging);
-    for (std::size_t i = 0; i < mips.size(); ++i) {
-        std::memcpy(mapped.subspan(pending.mipOffsets[i]).data(), mips[i].data(), mips[i].size());
+    for (std::size_t i = 0; i < image.mips.size(); ++i) {
+        std::memcpy(mapped.subspan(pending.mipOffsets[i]).data(), image.mips[i].data(),
+                    image.mips[i].size());
     }
     auto id = images.emplace(
         ImageResource{.texture = *texture, .sampled = device->sampledIndex(*texture)});

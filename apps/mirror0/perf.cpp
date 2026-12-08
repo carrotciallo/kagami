@@ -39,7 +39,7 @@ Result<void> addPerfField(renderer::Renderer& renderer, runtime::AssetLibrary& a
                 .position = origin + Vec3d{-1.75 + (0.7 * column), 0.55 + (0.6 * row), 0.5}};
             const runtime::Entity entity = scene.create();
             scene.set(entity, runtime::Transform{place});
-            scene.set(entity, runtime::Model{.asset = runtime::assetGuid("perf_sphere")});
+            scene.set(entity, runtime::Model{.asset = assets.at(*sphere).guid});
         }
     }
     return {};

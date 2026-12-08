@@ -1,0 +1,392 @@
+{
+  "schema_version": 2,
+  "resources": {
+    "Camera": {
+      "position": [
+        0.0,
+        1.6,
+        3.6
+      ],
+      "rotation": [
+        -0.059964005,
+        -0.0,
+        -0.0,
+        0.99820054
+      ],
+      "verticalFov": 1.0,
+      "ev100": 7.0
+    },
+    "Environment": {
+      "radiance": [
+        1500.0,
+        1700.0,
+        2100.0
+      ]
+    }
+  },
+  "entities": [
+    {
+      "id": 1,
+      "components": {
+        "Name": {
+          "value": "room"
+        },
+        "Transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "a93824af-870b-8cf5-82f0-17006f77a1f0"
+        }
+      }
+    },
+    {
+      "id": 2,
+      "components": {
+        "Name": {
+          "value": "WaterBottle_plinth"
+        },
+        "Transform": {
+          "position": [
+            -1.7999999523162842,
+            0.0,
+            -1.5
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "8e49a5e9-9a5c-8b5b-868b-cb171aa76336"
+        }
+      }
+    },
+    {
+      "id": 3,
+      "components": {
+        "Name": {
+          "value": "WaterBottle"
+        },
+        "Transform": {
+          "position": [
+            -1.7999999523162842,
+            0.9750000238418579,
+            -1.5
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.3438761,
+            1.3438761,
+            1.3438761
+          ]
+        },
+        "Model": {
+          "asset": "aa505488-24a1-8756-85f1-25fe972ff690"
+        }
+      }
+    },
+    {
+      "id": 4,
+      "components": {
+        "Name": {
+          "value": "Avocado_plinth"
+        },
+        "Transform": {
+          "position": [
+            1.7999999523162842,
+            0.0,
+            -1.5
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "8e49a5e9-9a5c-8b5b-868b-cb171aa76336"
+        }
+      }
+    },
+    {
+      "id": 5,
+      "components": {
+        "Name": {
+          "value": "Avocado"
+        },
+        "Transform": {
+          "position": [
+            1.7999999523162842,
+            0.8001518249511719,
+            -1.5
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            3.1798627,
+            3.1798627,
+            3.1798627
+          ]
+        },
+        "Model": {
+          "asset": "98774ad6-2474-8d02-b114-7a9aee37fdde"
+        }
+      }
+    },
+    {
+      "id": 6,
+      "components": {
+        "Name": {
+          "value": "BoomBox_plinth"
+        },
+        "Transform": {
+          "position": [
+            1.600000023841858,
+            0.0,
+            1.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "8e49a5e9-9a5c-8b5b-868b-cb171aa76336"
+        }
+      }
+    },
+    {
+      "id": 7,
+      "components": {
+        "Name": {
+          "value": "BoomBox"
+        },
+        "Transform": {
+          "position": [
+            1.600000023841858,
+            1.0,
+            1.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            20.467415,
+            20.467415,
+            20.467415
+          ]
+        },
+        "Model": {
+          "asset": "2a4ceb92-ccfd-80fe-8645-016c1db0414a"
+        },
+        "Spin": {
+          "axis": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "radiansPerSecond": 0.6
+        }
+      }
+    },
+    {
+      "id": 8,
+      "components": {
+        "Name": {
+          "value": "Lantern"
+        },
+        "Transform": {
+          "position": [
+            -2.408555507659912,
+            -0.01003300305455923,
+            1.5
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            0.054550655,
+            0.054550655,
+            0.054550655
+          ]
+        },
+        "Model": {
+          "asset": "746c1df7-da7e-8242-acf5-ac57fc0ad640"
+        }
+      }
+    },
+    {
+      "id": 9,
+      "components": {
+        "Name": {
+          "value": "sun"
+        },
+        "Transform": {
+          "position": [
+            0.0,
+            5.0,
+            -10.0
+          ],
+          "rotation": [
+            -0.8655337,
+            -0.43276685,
+            -0.0,
+            0.25211954
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Light": {
+          "kind": "Directional",
+          "intensity": 20000.0,
+          "color": [
+            1.0,
+            0.95,
+            0.88
+          ],
+          "innerCone": 0.0,
+          "outerCone": 3.1415927,
+          "size": [
+            1.0,
+            1.0
+          ]
+        }
+      }
+    },
+    {
+      "id": 10,
+      "components": {
+        "Name": {
+          "value": "spot"
+        },
+        "Transform": {
+          "position": [
+            1.6,
+            2.9,
+            1.0
+          ],
+          "rotation": [
+            -0.70710677,
+            -0.0,
+            -0.0,
+            0.70710677
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Light": {
+          "kind": "Spot",
+          "intensity": 400.0,
+          "color": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "innerCone": 0.35,
+          "outerCone": 0.6,
+          "size": [
+            1.0,
+            1.0
+          ]
+        }
+      }
+    },
+    {
+      "id": 11,
+      "components": {
+        "Name": {
+          "value": "panel"
+        },
+        "Transform": {
+          "position": [
+            -1.2,
+            2.990000009536743,
+            0.5
+          ],
+          "rotation": [
+            -0.70710677,
+            -0.0,
+            -0.0,
+            0.70710677
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Light": {
+          "kind": "Rect",
+          "intensity": 1500.0,
+          "color": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "innerCone": 0.0,
+          "outerCone": 3.1415927,
+          "size": [
+            1.0,
+            0.4
+          ]
+        }
+      }
+    }
+  ]
+}

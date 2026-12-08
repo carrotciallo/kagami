@@ -1,17 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
-// Mirror-0 asset library (docs/prototype.md §3.3): glTF 2.0 binaries parsed at runtime (a
-// tracked shortcut until the Phase 5a cooker, §6) and procedural meshes, uploaded to the
-// renderer and addressed by a dense asset index that entities reference.
+// Asset library (docs/data_model.md §4): cooked models addressed by GUID through the cook
+// manifest written by kagami_cook, plus procedural meshes generated at runtime. Resident assets
+// have a dense index; entities reference them by GUID. reload(), called at a frame boundary,
+// re-uploads resident models whose cooked artifacts changed (hot reload).
 
 #include <kagami/core/assert.hpp>
 #include <kagami/core/error.hpp>
 #include <kagami/core/guid.hpp>
+#include <kagami/core/hash.hpp>
 #include <kagami/core/math.hpp>
 #include <kagami/renderer/renderer.hpp>
+#include <kagami/runtime/ecs.hpp>
+#include <kagami/runtime/manifest.hpp>
 
+#include <cstddef>
 #include <cstdint>
+#include <filesystem>
+#include <map>
 #include <optional>
 #include <span>
 #include <string>
@@ -25,6 +32,10 @@ struct MeshBuffers {
     std::vector<gpu::MeshVertex> vertices;
     std::vector<std::uint32_t> indices;
 };
+
+/// Builds meshlets for `mesh` and uploads it.
+[[nodiscard]] Result<renderer::MeshId> uploadMesh(renderer::Renderer& renderer,
+                                                  const MeshBuffers& mesh, std::string_view name);
 
 /// Appends an axis-aligned box with outward faces.
 void appendBox(MeshBuffers& mesh, const Vec3& min, const Vec3& max);
@@ -50,27 +61,31 @@ struct AssetPart {
 };
 
 struct Asset {
+    Guid guid;
     std::string name;
     std::vector<AssetPart> parts;
     Vec3 boundsMin;
     Vec3 boundsMax;
+    Hash128 version; ///< Content hashes of a cooked model and its dependencies; zero otherwise.
 };
-
-/// GUID of a library asset until cooked manifests assign them: derived from its name, as the
-/// v1 -> v2 scene migration does (docs/data_model.md §3).
-[[nodiscard]] inline Guid assetGuid(std::string_view name) noexcept {
-    return deriveGuid(Guid{}, name);
-}
 
 class AssetLibrary {
 public:
-    /// Loads a self-contained glTF binary (.glb, or .gltf with data: URIs). Node transforms are
-    /// baked into the vertices; each triangle primitive becomes one part.
-    [[nodiscard]] Result<std::uint32_t> loadGltf(renderer::Renderer& renderer,
-                                                 std::string_view path);
-    [[nodiscard]] Result<std::uint32_t>
-    loadGltf(renderer::Renderer& renderer, std::span<const std::byte> file, std::string_view name);
-    /// Uploads one procedural mesh with one material.
+    /// An empty library without cooked content (procedural meshes only).
+    AssetLibrary() = default;
+    /// Reads `<directory>/manifest.bin` (kagami_cook output); nothing is uploaded yet.
+    [[nodiscard]] static Result<AssetLibrary> open(std::filesystem::path directory);
+
+    /// Makes a cooked model resident (meshes, textures, materials) and returns its index.
+    [[nodiscard]] Result<std::uint32_t> load(renderer::Renderer& renderer, const Guid& model);
+    /// Reads a cooked scene and makes every model it references resident.
+    [[nodiscard]] Result<Registry> loadScene(renderer::Renderer& renderer, const Guid& scene);
+    /// Frame-boundary hot reload: when the manifest changed on disk, re-uploads each resident
+    /// model whose artifacts changed and returns how many were replaced. Replaced GPU resources
+    /// stay allocated until the renderer is destroyed (a development-only cost).
+    [[nodiscard]] Result<std::uint32_t> reload(renderer::Renderer& renderer);
+
+    /// Uploads one procedural mesh with one material; its GUID is deriveGuid({}, name).
     [[nodiscard]] Result<std::uint32_t> addMesh(renderer::Renderer& renderer, std::string_view name,
                                                 const MeshBuffers& mesh,
                                                 const renderer::MaterialDesc& material);
@@ -79,12 +94,25 @@ public:
         KAGAMI_ASSERT(index < assets_.size(), "asset index out of range");
         return assets_[index];
     }
+    /// Resident assets by name or GUID.
     [[nodiscard]] std::optional<std::uint32_t> find(std::string_view name) const;
     [[nodiscard]] std::optional<std::uint32_t> find(const Guid& guid) const;
     [[nodiscard]] std::span<const Asset> assets() const noexcept { return assets_; }
+    [[nodiscard]] const Manifest& manifest() const noexcept { return manifest_; }
 
 private:
+    [[nodiscard]] Result<std::vector<std::byte>> readArtifact(const cooked::ManifestEntry& entry,
+                                                              cooked::AssetType type) const;
+    [[nodiscard]] Result<renderer::ImageId> image(renderer::Renderer& renderer, const Guid& guid);
+    [[nodiscard]] Result<Asset> upload(renderer::Renderer& renderer,
+                                       const cooked::ManifestEntry& model);
+    [[nodiscard]] Hash128 versionOf(const cooked::ManifestEntry& model) const;
+
+    std::filesystem::path directory_;
+    Manifest manifest_;
+    std::filesystem::file_time_type manifestTime_;
     std::vector<Asset> assets_;
+    std::map<Hash128, renderer::ImageId> images_; ///< By texture content hash.
 };
 
 } // namespace kagami::runtime

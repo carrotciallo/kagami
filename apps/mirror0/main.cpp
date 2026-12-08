@@ -3,7 +3,11 @@
 // optionally driven by an MCP client over stdio.
 //
 //   kagami_mirror0 [--offscreen] [--frames N] [--mcp] [--hdr] [--perf] [--origin-km X]
-//                  [--validation off|core|sync|gpuav] [--models DIR] [--shaders DIR]
+//                  [--validation off|core|sync|gpuav] [--assets DIR] [--shaders DIR]
+//
+// --assets names a kagami_cook output holding the "mirror0" scene (default: the build tree's
+// cook of assets/mirror0, made by the kagami_mirror0_assets target). Re-cooking while the viewer
+// runs (kagami_cook --watch) hot-reloads changed models at the next frame boundary.
 //
 // --perf renders the A4 measurement scene offscreen at 1920x1080 and fails when the frame or
 // memory budget is exceeded.
@@ -22,8 +26,8 @@
 #include <kagami/platform/window.hpp>
 #include <kagami/renderer/renderer.hpp>
 #include <kagami/rhi/device.hpp>
+#include <kagami/runtime/assets.hpp>
 #include <kagami/runtime/frame_builder.hpp>
-#include <kagami/runtime/mirror_scene.hpp>
 
 #include <charconv>
 #include <cstdint>
@@ -48,7 +52,7 @@ struct Options {
     std::uint64_t frames = 0; ///< 0: unlimited.
     double originKm = 0.0;
     rhi::ValidationMode validation = rhi::ValidationMode::Off;
-    std::string models = KAGAMI_SAMPLE_MODEL_DIR;
+    std::string assets = KAGAMI_MIRROR0_ASSET_DIR;
     std::string shaders = KAGAMI_SHADER_DIR;
 };
 
@@ -108,8 +112,8 @@ template <typename T>
             const auto mode = parseValidation(next);
             valid = mode.has_value();
             options.validation = mode.value_or(rhi::ValidationMode::Off);
-        } else if (arg == "--models") {
-            options.models = next;
+        } else if (arg == "--assets") {
+            options.assets = next;
         } else if (arg == "--shaders") {
             options.shaders = next;
         } else {
@@ -149,15 +153,25 @@ struct Viewer {
     if (!renderer) {
         return std::unexpected(renderer.error());
     }
-    runtime::AssetLibrary assets;
-    const Vec3d origin{options.originKm * 1000.0, 0.0, 0.0};
-    auto scene = runtime::loadMirrorScene(**renderer, assets,
-                                          {.modelDirectory = options.models, .origin = origin});
+    auto assets = runtime::AssetLibrary::open(options.assets);
+    if (!assets) {
+        return makeError(assets.error().code,
+                         assets.error().message +
+                             " (cook it with: cmake --build --preset <preset> --target "
+                             "kagami_mirror0_assets)");
+    }
+    const runtime::cooked::ManifestEntry* sceneEntry = assets->manifest().findByName("mirror0");
+    if (sceneEntry == nullptr) {
+        return makeError(ErrorCode::NotFound, "no \"mirror0\" scene in " + options.assets);
+    }
+    auto scene = assets->loadScene(**renderer, sceneEntry->guid);
     if (!scene) {
         return std::unexpected(scene.error());
     }
+    const Vec3d origin{options.originKm * 1000.0, 0.0, 0.0};
+    runtime::translateScene(*scene, origin);
     if (options.perf) {
-        if (auto added = mirror0::addPerfField(**renderer, assets, *scene, origin); !added) {
+        if (auto added = mirror0::addPerfField(**renderer, *assets, *scene, origin); !added) {
             return std::unexpected(added.error());
         }
     }
@@ -167,7 +181,7 @@ struct Viewer {
     }
     auto viewer = std::make_unique<Viewer>(Viewer{.device = std::move(*device),
                                                   .renderer = std::move(*renderer),
-                                                  .assets = std::move(assets),
+                                                  .assets = std::move(*assets),
                                                   .world = runtime::World(std::move(*scene)),
                                                   .builder = std::move(*builder)});
     if (!options.offscreen) {
@@ -311,6 +325,9 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
         }
         if (idleOffscreenMcp) {
             continue;
+        }
+        if (auto reloaded = v.assets.reload(*v.renderer); !reloaded) {
+            logWarn("hot reload: {}", reloaded.error().message);
         }
         const std::uint64_t now = platform::monotonicNanoseconds();
         v.world.advance(now - last);

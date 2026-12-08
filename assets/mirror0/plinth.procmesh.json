@@ -1,0 +1,6 @@
+{
+  "shape": "box",
+  "min": [-0.25, 0.0, -0.25],
+  "max": [0.25, 0.8, 0.25],
+  "material": {"baseColor": [0.3, 0.3, 0.32, 1.0], "metallic": 0.0, "roughness": 0.6}
+}

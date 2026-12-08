@@ -3,11 +3,11 @@
 
 // The Mirror-0 room behind an MCP session, rendering offscreen under validation.
 
+#include "mirror0_assets.hpp"
 #include "renderer_fixtures.hpp"
 
 #include <kagami/agent_mcp/session.hpp>
 #include <kagami/runtime/frame_builder.hpp>
-#include <kagami/runtime/mirror_scene.hpp>
 
 #include <doctest/doctest.h>
 #include <yyjson.h>
@@ -42,10 +42,7 @@ struct McpRoom : RendererFixture {
     agent_mcp::Session session;
 
     explicit McpRoom(Vec3d origin = {})
-        : world(value(
-              runtime::loadMirrorScene(
-                  *renderer, assets, {.modelDirectory = KAGAMI_SAMPLE_MODEL_DIR, .origin = origin}),
-              "loadMirrorScene")),
+        : world(loadMirror0(*renderer, assets, origin)),
           builder(value(runtime::FrameBuilder::create(*renderer), "FrameBuilder::create")),
           session({.device = device.get(),
                    .renderer = renderer.get(),

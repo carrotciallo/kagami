@@ -1,17 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
-// Mirror-0 room through the runtime: glTF + procedural assets, world simulation and the frame
-// builder driving the renderer offscreen under validation.
+// Mirror-0 room through the runtime: cooked assets, world simulation and the frame builder
+// driving the renderer offscreen under validation.
+#include "mirror0_assets.hpp"
 #include "renderer_fixtures.hpp"
 
+#include <kagami/platform/system.hpp>
 #include <kagami/runtime/frame_builder.hpp>
-#include <kagami/runtime/mirror_scene.hpp>
 
+#include <cooker.hpp>
 #include <doctest/doctest.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
+#include <format>
 #include <ranges>
+#include <span>
+#include <string>
 
 namespace kagami::test {
 namespace {
@@ -24,9 +30,7 @@ constexpr std::uint64_t kTickNs = (1'000'000'000ULL / World::kTicksPerSecond) + 
 
 struct RoomFixture : RendererFixture {
     runtime::AssetLibrary assets;
-    World world{value(
-        runtime::loadMirrorScene(*renderer, assets, {.modelDirectory = KAGAMI_SAMPLE_MODEL_DIR}),
-        "loadMirrorScene")};
+    World world{loadMirror0(*renderer, assets)};
     runtime::FrameBuilder builder{value(runtime::FrameBuilder::create(*renderer), "FrameBuilder")};
 
     /// Advances the world by one frame of wall time and renders it.
@@ -76,6 +80,70 @@ TEST_CASE("Mirror-0 room loads, simulates and renders with motion and picks") {
     const renderer::PickHit hit = last.pick.value_or(renderer::PickHit{});
     CHECK(hit.hit);
     CHECK(room.world.registry().entityAt(hit.entity).isValid());
+}
+
+TEST_CASE("cooked models hot-reload at a frame boundary") {
+    const std::filesystem::path root =
+        std::filesystem::temp_directory_path() / "kagami-hot-reload-test";
+    std::filesystem::remove_all(root);
+    const std::filesystem::path source = root / "source";
+    const std::filesystem::path out = root / "out";
+    const Guid box = deriveGuid(Guid{}, "hot-reload-box");
+    const auto write = [&source](const std::string& name, const std::string& text) {
+        std::filesystem::create_directories(source);
+        unwrap(platform::writeFileAtomic(source / name,
+                                         std::as_bytes(std::span(text.data(), text.size()))),
+               "writeFileAtomic");
+    };
+    const auto cook = [&] {
+        auto cooker = value(cooker::Cooker::open({.sourceRoot = source, .outDir = out}), "open");
+        return value(cooker.cookAll(), "cookAll");
+    };
+    write("box.procmesh.json", R"({"shape": "box"})");
+    write("box.procmesh.json.meta.json", std::format(R"({{"guid": "{}"}})", toString(box)));
+    write("scene.scene.json",
+          std::format(
+              R"({{"schema_version": 2, "resources": {{"Camera": {{"position": [0, 0, 3]}}}},)"
+              R"( "entities": [{{"id": 1, "components": {{"Transform": {{}}, )"
+              R"("Model": {{"asset": "{}"}}}}}}]}})",
+              toString(box)));
+    write("scene.scene.json.meta.json",
+          std::format(R"({{"guid": "{}"}})", toString(deriveGuid(Guid{}, "hot-reload-scene"))));
+    CHECK(cook().misses == 2);
+
+    RendererFixture fixture;
+    runtime::AssetLibrary assets = value(runtime::AssetLibrary::open(out), "open");
+    World world{value(assets.loadScene(*fixture.renderer, deriveGuid(Guid{}, "hot-reload-scene")),
+                      "loadScene")};
+    runtime::FrameBuilder builder =
+        value(runtime::FrameBuilder::create(*fixture.renderer), "FrameBuilder");
+    const auto frame = [&] {
+        unwrap(fixture.device->beginFrame(), "beginFrame");
+        const renderer::FrameDesc desc =
+            value(builder.build(world, assets, *fixture.renderer), "build");
+        unwrap(fixture.renderer->renderFrame(
+                   desc, {.extent = kExtent,
+                          .readbacks = renderer::Readback::Pick,
+                          .pickPixel = {kExtent.width / 2, kExtent.height / 2}}),
+               "renderFrame");
+        return value(fixture.renderer->readback(), "readback");
+    };
+    CHECK(frame().pick.value_or(renderer::PickHit{}).hit);
+    CHECK(value(assets.reload(*fixture.renderer), "reload") == 0); // Nothing changed.
+
+    const std::uint32_t index = assets.find(box).value_or(0);
+    const renderer::MeshId before = assets.at(index).parts.front().mesh;
+    write("box.procmesh.json", R"({"shape": "box", "min": [-1, -1, -1], "max": [1, 1, 1]})");
+    const cooker::CookStats stats = cook();
+    CHECK(stats.misses == 1);
+    CHECK(stats.hits == 1);
+    // The edit lands between two frames: the next frame draws the re-uploaded mesh.
+    CHECK(value(assets.reload(*fixture.renderer), "reload") == 1);
+    CHECK(assets.at(index).parts.front().mesh != before);
+    CHECK(assets.at(index).boundsMax.x == doctest::Approx(1.0F));
+    CHECK(frame().pick.value_or(renderer::PickHit{}).hit);
+    CHECK(value(assets.reload(*fixture.renderer), "reload") == 0);
+    std::filesystem::remove_all(root);
 }
 
 } // namespace kagami::test

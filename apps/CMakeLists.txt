@@ -5,7 +5,7 @@ add_executable(kagami_mirror0 mirror0/main.cpp mirror0/fly_camera.cpp mirror0/pe
 target_link_libraries(kagami_mirror0 PRIVATE kagami::agent_mcp)
 target_compile_definitions(kagami_mirror0 PRIVATE
     KAGAMI_SHADER_DIR="${KAGAMI_SHADER_DIR}"
-    KAGAMI_SAMPLE_MODEL_DIR="${KAGAMI_SAMPLE_MODEL_DIR}")
+    KAGAMI_MIRROR0_ASSET_DIR="${KAGAMI_MIRROR0_ASSET_DIR}")
 kagami_configure_target(kagami_mirror0)
 add_dependencies(kagami_mirror0 kagami_shaders)
 

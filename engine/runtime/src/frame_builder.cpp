@@ -51,8 +51,7 @@ constexpr Mat3d kRec2020ToXyz = color::rgbToXyz(color::kRec2020);
 
 Result<FrameBuilder> FrameBuilder::create(renderer::Renderer& renderer) {
     const MeshBuffers panel = makePanel();
-    auto mesh = renderer.addMesh(renderer::MeshData{
-        .vertices = panel.vertices, .indices = panel.indices, .name = "rect_light_proxy"});
+    auto mesh = uploadMesh(renderer, panel, "rect_light_proxy");
     if (!mesh) {
         return std::unexpected(mesh.error());
     }

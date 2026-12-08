@@ -68,7 +68,8 @@ struct Struct {
     std::uint32_t size = 0;
     std::uint32_t alignment = 1;
 
-    [[nodiscard]] bool serializable() const noexcept { return component || resource; }
+    /// CPU structs get binary serializers; GPU structs travel as raw bytes.
+    [[nodiscard]] bool serializable() const noexcept { return !gpu; }
 };
 
 struct Outputs {

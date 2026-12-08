@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Procedural mesh conventions: counter-clockwise front faces agree with the vertex normals.
 #include <kagami/runtime/assets.hpp>
-#include <kagami/runtime/mirror_scene.hpp>
 
 #include <doctest/doctest.h>
 
@@ -47,15 +46,6 @@ TEST_CASE("procedural meshes wind counter-clockwise around their normals") {
     const MeshBuffers panel = makePanel();
     CHECK(frontFacesAgree(panel));
     CHECK(panel.vertices.front().normal.z == doctest::Approx(-1.0F));
-}
-
-TEST_CASE("rotationBetween maps one unit vector onto another") {
-    const Vec3 forward{0.0F, 0.0F, -1.0F};
-    for (const Vec3 to : {Vec3{0.0F, -1.0F, 0.0F}, normalize(Vec3{0.25F, -0.5F, 1.0F}),
-                          Vec3{0.0F, 0.0F, 1.0F}, forward}) {
-        const Vec3 mapped = rotate(rotationBetween(forward, to), forward);
-        CHECK(length(mapped - to) < 1e-5F);
-    }
 }
 
 } // namespace kagami::runtime

@@ -210,6 +210,13 @@ Schedule simulation() {
 
 } // namespace
 
+void translateScene(Registry& registry, const Vec3d& offset) {
+    registry.each<Transform>([&offset](Entity, Transform& transform) {
+        transform.position = transform.position + offset;
+    });
+    registry.resource<Camera>().position = registry.resource<Camera>().position + offset;
+}
+
 std::string_view nameOf(const Registry& registry, Entity entity) noexcept {
     const Name* name = registry.get<Name>(entity);
     if (name == nullptr) {

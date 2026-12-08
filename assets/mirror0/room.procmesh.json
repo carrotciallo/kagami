@@ -1,0 +1,8 @@
+{
+  "shape": "room",
+  "interior": [6.0, 3.0, 8.0],
+  "wallThickness": 0.2,
+  "windowSize": [2.0, 1.4],
+  "windowSill": 0.9,
+  "material": {"baseColor": [0.8, 0.78, 0.74, 1.0], "metallic": 0.0, "roughness": 0.9}
+}

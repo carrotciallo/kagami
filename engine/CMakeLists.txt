@@ -31,13 +31,12 @@ kagami_add_module(NAME render_graph LAYER 2 DEPS core rhi)
 
 # Layer 3
 kagami_add_module(NAME renderer LAYER 3 DEPS core rhi render_graph shader_lib)
-target_link_libraries(kagami_renderer PRIVATE kagami_meshoptimizer)
 kagami_add_module(NAME render_2d LAYER 3 DEPS core rhi render_graph shader_lib)
 
 # Layer 4
 kagami_add_module(NAME runtime LAYER 4
-    DEPS core platform renderer render_2d physics animation audio)
-target_link_libraries(kagami_runtime PRIVATE kagami_cgltf kagami_stb kagami_yyjson)
+    DEPS core platform shader_lib renderer render_2d physics animation audio)
+target_link_libraries(kagami_runtime PRIVATE kagami_yyjson kagami_meshoptimizer)
 
 # Layer 5
 kagami_add_module(NAME agent_mcp LAYER 5 DEPS core platform rhi runtime renderer)

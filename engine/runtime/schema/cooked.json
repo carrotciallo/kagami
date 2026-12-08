@@ -1,0 +1,110 @@
+{
+  "module": "runtime",
+  "name": "cooked",
+  "namespace": "kagami::runtime::cooked",
+  "version": 1,
+  "doc": [
+    "Fixed-size records of the cooked asset formats (docs/data_model.md §4). Files are",
+    "little-endian: a FileHeader, then format-specific records written with the generated",
+    "serializers. kSchemaVersion bumps whenever a record changes; readers reject other versions",
+    "and the cooker re-cooks everything."
+  ],
+  "cpp_includes": [
+    "kagami/core/guid.hpp",
+    "kagami/core/math.hpp"
+  ],
+  "outputs": {
+    "cpp": "engine/runtime/include/kagami/runtime/cooked.hpp"
+  },
+  "constants": [
+    {"name": "kManifestMagic", "type": "uint32", "value": 1179536715, "doc": "'KMNF'."},
+    {"name": "kMeshMagic", "type": "uint32", "value": 1213418827, "doc": "'KMSH'."},
+    {"name": "kModelMagic", "type": "uint32", "value": 1146047819, "doc": "'KMOD'."}
+  ],
+  "enums": [
+    {"name": "AssetType", "doc": "ManifestEntry::type.",
+     "values": [
+       {"name": "Mesh", "doc": ".kmesh"},
+       {"name": "Texture", "doc": ".ktx2"},
+       {"name": "Model", "doc": ".kmodel"},
+       {"name": "Scene", "doc": ".kscene"}
+     ]}
+  ],
+  "structs": [
+    {"name": "FileHeader", "doc": "First record of .kmesh, .kmodel and manifest.bin.",
+     "fields": [
+      {"name": "magic", "type": "uint32"},
+      {"name": "version", "type": "uint32", "doc": "kSchemaVersion of the writer."}
+    ]},
+    {"name": "ManifestEntry",
+     "doc": "One cooked artifact. Entries are sorted by guid; dependencies are a range of the manifest's dependency GUID list.",
+     "fields": [
+      {"name": "guid", "type": "guid"},
+      {"name": "type", "type": "AssetType"},
+      {"name": "dependencyOffset", "type": "uint32"},
+      {"name": "dependencyCount", "type": "uint32"},
+      {"name": "contentHash", "type": "uint64", "count": 2, "doc": "XXH3-128 of the artifact bytes (high, low)."},
+      {"name": "size", "type": "uint64", "doc": "Artifact bytes."},
+      {"name": "path", "type": "string64", "doc": "Relative to the manifest directory, '/'-separated."},
+      {"name": "name", "type": "string64", "doc": "Debug name: the source file stem, '<stem>/<sub-asset>' for sub-assets."}
+    ]},
+    {"name": "MeshHeader", "doc": "Counts of the arrays that follow in a .kmesh.",
+     "fields": [
+      {"name": "boundsMin", "type": "float3"},
+      {"name": "boundsMax", "type": "float3"},
+      {"name": "vertexCount", "type": "uint32"},
+      {"name": "indexCount", "type": "uint32", "doc": "LOD0 triangle list."},
+      {"name": "meshletCount", "type": "uint32"},
+      {"name": "meshletVertexCount", "type": "uint32"},
+      {"name": "meshletTriangleCount", "type": "uint32", "doc": "Packed u8x3 triangles, one uint32 each."},
+      {"name": "clusterCount", "type": "uint32"},
+      {"name": "clusterIndexCount", "type": "uint32"},
+      {"name": "blasLodCount", "type": "uint32"},
+      {"name": "blasLodIndexCount", "type": "uint32"}
+    ]},
+    {"name": "Cluster",
+     "doc": "One cluster of the continuous LOD hierarchy (meshoptimizer clusterlod): rendered when its own error is acceptable and its parent's is not.",
+     "fields": [
+      {"name": "center", "type": "float3", "doc": "Bounds sphere of the cluster's group, object space."},
+      {"name": "radius", "type": "float"},
+      {"name": "error", "type": "float", "doc": "Object-space simplification error of this cluster's group."},
+      {"name": "parentCenter", "type": "float3"},
+      {"name": "parentRadius", "type": "float"},
+      {"name": "parentError", "type": "float", "doc": "Error of the group this cluster was simplified into; FLT_MAX at the root."},
+      {"name": "level", "type": "uint32", "doc": "0 = original geometry."},
+      {"name": "indexOffset", "type": "uint32", "doc": "Into the cluster index list."},
+      {"name": "indexCount", "type": "uint32"}
+    ]},
+    {"name": "BlasLod", "doc": "One reduced triangle list for ray tracing (LOD0 is the mesh's own index list).",
+     "fields": [
+      {"name": "indexOffset", "type": "uint32", "doc": "Into the BLAS LOD index list."},
+      {"name": "indexCount", "type": "uint32"},
+      {"name": "error", "type": "float", "doc": "Relative simplification error (meshopt_simplify)."}
+    ]},
+    {"name": "Material", "doc": "glTF metallic-roughness material of a .kmodel; textures are manifest GUIDs (null = none).",
+     "fields": [
+      {"name": "baseColorFactor", "type": "float4", "default": [1, 1, 1, 1]},
+      {"name": "emissive", "type": "float3", "default": [0, 0, 0], "doc": "Nits per unit texel."},
+      {"name": "metallic", "type": "float", "default": 1},
+      {"name": "roughness", "type": "float", "default": 1},
+      {"name": "normalScale", "type": "float", "default": 1},
+      {"name": "specular", "type": "float", "default": 1},
+      {"name": "baseColor", "type": "guid"},
+      {"name": "normal", "type": "guid"},
+      {"name": "metalRough", "type": "guid"},
+      {"name": "emissiveTexture", "type": "guid"}
+    ]},
+    {"name": "Part", "doc": "One mesh of a .kmodel with its material.",
+     "fields": [
+      {"name": "mesh", "type": "guid"},
+      {"name": "material", "type": "uint32", "doc": "Index into the model's materials."}
+    ]},
+    {"name": "ModelHeader", "doc": "Counts of the arrays that follow in a .kmodel.",
+     "fields": [
+      {"name": "boundsMin", "type": "float3"},
+      {"name": "boundsMax", "type": "float3"},
+      {"name": "materialCount", "type": "uint32"},
+      {"name": "partCount", "type": "uint32"}
+    ]}
+  ]
+}

@@ -300,7 +300,7 @@ ToolOutput Session::spawn(const ToolCall& call) const {
         entityName = std::string(*name);
     }
     runtime::SpawnEntity command{.name = std::move(entityName),
-                                 .model = runtime::assetGuid(*assetName),
+                                 .model = targets_.assets->at(*asset).guid,
                                  .transform = {.position = toVec3d(*position)}};
     if (auto error = readRotation(call.args, command.transform.rotation)) {
         return toolError(*error);

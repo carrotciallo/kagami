@@ -7,7 +7,7 @@
 //
 // Frame protocol (render thread): rhi::Device::beginFrame(), optionally acquire a swapchain
 // image, renderFrame(), then rhi::Device::present() when presenting. Resources added with
-// addMesh()/addTexture() are uploaded by the next renderFrame().
+// addMesh()/addImage() are uploaded by the next renderFrame().
 
 #include <kagami/core/error.hpp>
 #include <kagami/core/handle.hpp>
@@ -40,24 +40,25 @@ struct RendererDesc {
     std::string_view shaderDirectory;
 };
 
-/// Triangle list in object space (glTF conventions: counter-clockwise front faces).
+/// Triangle list in object space (glTF conventions: counter-clockwise front faces) with its
+/// prebuilt meshlets (runtime::buildMeshlets; cooked meshes carry them).
 struct MeshData {
     std::span<const gpu::MeshVertex> vertices;
     std::span<const std::uint32_t> indices;
+    std::span<const gpu::Meshlet> meshlets;
+    std::span<const std::uint32_t> meshletVertices;  ///< Mesh vertex index per meshlet vertex.
+    std::span<const std::uint32_t> meshletTriangles; ///< u8x3 local triangles, one per uint32.
     std::string_view name;
 };
 
-enum class ImageEncoding : std::uint8_t {
-    Srgb,   ///< Color: sRGB transfer, Rec.709 primaries (Charter §11.1).
-    Linear, ///< Data: normals, roughness/metalness.
-};
-
-/// RGBA8 texels of the top mip; the renderer builds the mip chain.
+/// A prebuilt mip chain, largest level first, each level tightly packed (4x4 blocks for
+/// block-compressed formats, as cooked KTX2 levels store them). Color images use an sRGB format
+/// (Rec.709 primaries, Charter §11.1); data images a UNORM one.
 struct ImageData {
     std::uint32_t width = 0;
     std::uint32_t height = 0;
-    std::span<const std::byte> rgba8;
-    ImageEncoding encoding = ImageEncoding::Srgb;
+    rhi::Format format = rhi::Format::Bc7Srgb;
+    std::span<const std::vector<std::byte>> mips;
     std::string_view name;
 };
 

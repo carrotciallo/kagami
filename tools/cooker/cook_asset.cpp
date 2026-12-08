@@ -1,0 +1,402 @@
+// SPDX-License-Identifier: Apache-2.0
+// Per-source cooking: meta sidecars, glTF models, procedural meshes, textures and scenes.
+
+#include "cook_mesh.hpp"
+#include "cooker.hpp"
+#include "ingest_gltf.hpp"
+
+#include <kagami/core/binary_io.hpp>
+#include <kagami/platform/system.hpp>
+#include <kagami/runtime/assets.hpp>
+#include <kagami/runtime/components.hpp>
+#include <kagami/runtime/ktx2.hpp>
+#include <kagami/runtime/scene_io.hpp>
+
+#include <yyjson.h>
+
+#include <algorithm>
+#include <array>
+#include <format>
+#include <limits>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+
+namespace kagami::cooker {
+namespace {
+
+using runtime::cooked::AssetType;
+
+struct DocDeleter {
+    void operator()(yyjson_doc* doc) const noexcept { yyjson_doc_free(doc); }
+};
+using Doc = std::unique_ptr<yyjson_doc, DocDeleter>;
+
+[[nodiscard]] std::string_view asText(std::span<const std::byte> bytes) {
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): UTF-8 bytes viewed as chars.
+    return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
+}
+
+[[nodiscard]] Result<Doc> parseJson(std::span<const std::byte> bytes, const std::string& what) {
+    yyjson_read_err error{};
+    // yyjson_read_opts only writes to the input with YYJSON_READ_INSITU, which is not set.
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast): see above.
+    char* const text = const_cast<char*>(asText(bytes).data());
+    Doc doc(yyjson_read_opts(text, bytes.size(), YYJSON_READ_NOFLAG, nullptr, &error));
+    if (!doc) {
+        return makeError(ErrorCode::InvalidArgument,
+                         std::format("{}: {} at byte {}", what, error.msg, error.pos));
+    }
+    return doc;
+}
+
+[[nodiscard]] std::string_view text(const yyjson_val* value) {
+    return yyjson_is_str(value) ? std::string_view(yyjson_get_str(value), yyjson_get_len(value))
+                                : std::string_view{};
+}
+
+[[nodiscard]] float number(const yyjson_val* object, const char* key, float fallback) {
+    const yyjson_val* value = yyjson_obj_get(object, key);
+    return yyjson_is_num(value) ? static_cast<float>(yyjson_get_num(value)) : fallback;
+}
+
+template <std::size_t N>
+[[nodiscard]] std::array<float, N> numbers(const yyjson_val* object, const char* key,
+                                           std::array<float, N> fallback) {
+    const yyjson_val* value = yyjson_obj_get(object, key);
+    if (!yyjson_is_arr(value) || yyjson_arr_size(value) != N) {
+        return fallback;
+    }
+    for (std::size_t i = 0; i < N; ++i) {
+        fallback.at(i) = static_cast<float>(yyjson_get_num(yyjson_arr_get(value, i)));
+    }
+    return fallback;
+}
+
+[[nodiscard]] Vec3 vec3(const yyjson_val* object, const char* key, const Vec3& fallback) {
+    const auto v = numbers<3>(object, key, {fallback.x, fallback.y, fallback.z});
+    return {v[0], v[1], v[2]};
+}
+
+[[nodiscard]] bool endsWith(std::string_view text, std::string_view suffix) {
+    return text.size() >= suffix.size() && text.substr(text.size() - suffix.size()) == suffix;
+}
+
+enum class SourceKind : std::uint8_t { Gltf, ProcMesh, Texture, Scene };
+
+[[nodiscard]] Result<SourceKind> kindOf(const std::filesystem::path& path) {
+    const std::string name = path.filename().string();
+    if (endsWith(name, ".glb")) {
+        return SourceKind::Gltf;
+    }
+    if (endsWith(name, ".procmesh.json")) {
+        return SourceKind::ProcMesh;
+    }
+    if (endsWith(name, ".scene.json")) {
+        return SourceKind::Scene;
+    }
+    if (endsWith(name, ".png") || endsWith(name, ".jpg") || endsWith(name, ".hdr")) {
+        return SourceKind::Texture;
+    }
+    return makeError(ErrorCode::Unsupported, std::format("{}: unknown source type", name));
+}
+
+[[nodiscard]] const char* extensionOf(AssetType type) {
+    switch (type) {
+    case AssetType::Mesh:
+        return "kmesh";
+    case AssetType::Texture:
+        return "ktx2";
+    case AssetType::Model:
+        return "kmodel";
+    case AssetType::Scene:
+        return "kscene";
+    }
+    return "bin";
+}
+
+[[nodiscard]] Result<std::filesystem::path>
+resolve(const CookOptions& options, const std::filesystem::path& metaDir, std::string_view name) {
+    std::filesystem::path local = metaDir / name;
+    if (std::filesystem::exists(local)) {
+        return local;
+    }
+    for (const std::filesystem::path& dir : options.searchPaths) {
+        if (std::filesystem::exists(dir / name)) {
+            return dir / name;
+        }
+    }
+    return makeError(
+        ErrorCode::NotFound,
+        std::format("source '{}' not found beside its meta or on the search path", name));
+}
+
+[[nodiscard]] Result<TextureRole> roleOf(std::string_view role) {
+    if (role.empty() || role == "color") {
+        return TextureRole::Color;
+    }
+    if (role == "data") {
+        return TextureRole::Data;
+    }
+    if (role == "hdr") {
+        return TextureRole::Hdr;
+    }
+    return makeError(ErrorCode::InvalidArgument, std::format("unknown texture role '{}'", role));
+}
+
+/// Collects the artifacts of one source.
+struct Output {
+    const CookOptions* options = nullptr;
+    CookStats* stats = nullptr;
+    CookRecord record;
+
+    std::string_view name; ///< Of the source; sub-assets append "/<sub-path>".
+
+    /// Stores `bytes` as `<out>/data/<hash>.<ext>` unless that file exists and records it.
+    [[nodiscard]] Result<void> add(const Guid& guid, std::string_view subPath, AssetType type,
+                                   std::span<const std::byte> bytes,
+                                   std::vector<Guid> dependencies = {}) {
+        const Hash128 hash = hash128(bytes);
+        const std::string path = std::format("data/{}.{}", toHex(hash), extensionOf(type));
+        runtime::cooked::ManifestEntry entry{
+            .guid = guid, .type = type, .contentHash = {hash.high, hash.low}, .size = bytes.size()};
+        std::ranges::copy(path, entry.path.begin());
+        // Longer names are cut to fit; they serve humans and lookups by short stems.
+        const std::string fullName =
+            subPath.empty() ? std::string(name) : std::format("{}/{}", name, subPath);
+        std::ranges::copy(std::string_view(fullName).substr(0, entry.name.size() - 1),
+                          entry.name.begin());
+        if (!std::filesystem::exists(options->outDir / path)) {
+            if (auto written = platform::writeFileAtomic(options->outDir / path, bytes); !written) {
+                return std::unexpected(written.error());
+            }
+            ++stats->written;
+        }
+        record.entries.push_back(entry);
+        record.dependencies.push_back(std::move(dependencies));
+        return {};
+    }
+};
+
+[[nodiscard]] Result<void> cookModel(Output& out, const Guid& guid,
+                                     std::vector<runtime::cooked::Material> materials,
+                                     std::vector<IngestedPart> parts) {
+    constexpr float kInf = std::numeric_limits<float>::infinity();
+    runtime::CookedModel model{.boundsMin = Vec3{kInf, kInf, kInf},
+                               .boundsMax = Vec3{-kInf, -kInf, -kInf},
+                               .materials = std::move(materials),
+                               .parts = {}};
+    std::vector<Guid> dependencies;
+    for (IngestedPart& part : parts) {
+        const runtime::CookedMesh mesh =
+            cookMesh(std::move(part.vertices), std::move(part.indices));
+        model.boundsMin = {std::min(model.boundsMin.x, mesh.boundsMin.x),
+                           std::min(model.boundsMin.y, mesh.boundsMin.y),
+                           std::min(model.boundsMin.z, mesh.boundsMin.z)};
+        model.boundsMax = {std::max(model.boundsMax.x, mesh.boundsMax.x),
+                           std::max(model.boundsMax.y, mesh.boundsMax.y),
+                           std::max(model.boundsMax.z, mesh.boundsMax.z)};
+        if (auto added =
+                out.add(part.guid, part.name, AssetType::Mesh, runtime::writeCookedMesh(mesh));
+            !added) {
+            return added;
+        }
+        model.parts.push_back({.mesh = part.guid, .material = part.material});
+        dependencies.push_back(part.guid);
+    }
+    for (const runtime::cooked::Material& material : model.materials) {
+        for (const Guid& texture :
+             {material.baseColor, material.normal, material.metalRough, material.emissiveTexture}) {
+            if (!texture.isNull() && !std::ranges::contains(dependencies, texture)) {
+                dependencies.push_back(texture);
+            }
+        }
+    }
+    return out.add(guid, {}, AssetType::Model, runtime::writeCookedModel(model),
+                   std::move(dependencies));
+}
+
+[[nodiscard]] Result<void> cookGltf(Output& out, const Source& source) {
+    auto ingested = ingestGltf(source.bytes, source.guid);
+    if (!ingested) {
+        return std::unexpected(ingested.error());
+    }
+    for (const IngestedImage& image : ingested->images) {
+        auto texture = cookTexture(image.encoded, image.role, out.options->jobs);
+        if (!texture) {
+            return std::unexpected(texture.error());
+        }
+        if (auto added =
+                out.add(image.guid, image.name, AssetType::Texture, runtime::writeKtx2(*texture));
+            !added) {
+            return added;
+        }
+    }
+    return cookModel(out, source.guid, std::move(ingested->materials), std::move(ingested->parts));
+}
+
+[[nodiscard]] Result<runtime::MeshBuffers> procMesh(const yyjson_val* recipe) {
+    const std::string_view shape = text(yyjson_obj_get(recipe, "shape"));
+    if (shape == "room") {
+        const runtime::RoomDesc defaults{};
+        const auto window =
+            numbers<2>(recipe, "windowSize", {defaults.windowSize.x, defaults.windowSize.y});
+        return runtime::makeRoom(
+            {.interior = vec3(recipe, "interior", defaults.interior),
+             .wallThickness = number(recipe, "wallThickness", defaults.wallThickness),
+             .windowSize = {window[0], window[1]},
+             .windowSill = number(recipe, "windowSill", defaults.windowSill)});
+    }
+    if (shape == "box") {
+        runtime::MeshBuffers mesh;
+        runtime::appendBox(mesh, vec3(recipe, "min", {-0.5F, -0.5F, -0.5F}),
+                           vec3(recipe, "max", {0.5F, 0.5F, 0.5F}));
+        return mesh;
+    }
+    if (shape == "sphere") {
+        return runtime::makeSphere(number(recipe, "radius", 0.5F),
+                                   static_cast<std::uint32_t>(number(recipe, "rings", 16.0F)),
+                                   static_cast<std::uint32_t>(number(recipe, "segments", 32.0F)));
+    }
+    if (shape == "plane") {
+        return runtime::makePlane(number(recipe, "size", 1.0F));
+    }
+    if (shape == "panel") {
+        return runtime::makePanel();
+    }
+    return makeError(ErrorCode::InvalidArgument,
+                     std::format("unknown procedural shape '{}'", shape));
+}
+
+[[nodiscard]] Result<void> cookProcMesh(Output& out, const Source& source) {
+    auto doc = parseJson(source.bytes, source.path.string());
+    if (!doc) {
+        return std::unexpected(doc.error());
+    }
+    const yyjson_val* root = yyjson_doc_get_root(doc->get());
+    auto mesh = procMesh(root);
+    if (!mesh) {
+        return std::unexpected(mesh.error());
+    }
+    const yyjson_val* material = yyjson_obj_get(root, "material");
+    const runtime::cooked::Material defaults{};
+    const Vec4& d = defaults.baseColorFactor;
+    const auto color = numbers<4>(material, "baseColor", {d.x, d.y, d.z, d.w});
+    std::vector<runtime::cooked::Material> materials{{
+        .baseColorFactor = {color[0], color[1], color[2], color[3]},
+        .emissive = vec3(material, "emissive", defaults.emissive),
+        .metallic = number(material, "metallic", defaults.metallic),
+        .roughness = number(material, "roughness", defaults.roughness),
+    }};
+    std::vector<IngestedPart> parts;
+    parts.push_back({.vertices = std::move(mesh->vertices),
+                     .indices = std::move(mesh->indices),
+                     .material = 0,
+                     .guid = deriveGuid(source.guid, "part/0"),
+                     .name = "part/0"});
+    return cookModel(out, source.guid, std::move(materials), std::move(parts));
+}
+
+[[nodiscard]] Result<void> cookScene(Output& out, const Source& source) {
+    auto registry = runtime::parseSceneJson(asText(source.bytes));
+    if (!registry) {
+        return std::unexpected(registry.error());
+    }
+    std::vector<Guid> dependencies;
+    registry->each<runtime::Model>([&dependencies](runtime::Entity, const runtime::Model& model) {
+        if (!std::ranges::contains(dependencies, model.asset)) {
+            dependencies.push_back(model.asset);
+        }
+    });
+    std::ranges::sort(dependencies);
+    return out.add(source.guid, {}, AssetType::Scene, runtime::writeCookedScene(*registry),
+                   std::move(dependencies));
+}
+
+} // namespace
+
+Result<Source> loadSource(const CookOptions& options, const std::filesystem::path& metaPath) {
+    auto meta = platform::readFile(metaPath);
+    if (!meta) {
+        return std::unexpected(meta.error());
+    }
+    auto doc = parseJson(*meta, metaPath.string());
+    if (!doc) {
+        return std::unexpected(doc.error());
+    }
+    const yyjson_val* root = yyjson_doc_get_root(doc->get());
+    const std::optional<Guid> guid = parseGuid(text(yyjson_obj_get(root, "guid")));
+    if (!guid || guid->isNull()) {
+        return makeError(ErrorCode::InvalidArgument,
+                         std::format(R"({}: missing or invalid "guid" (for example "{}"))",
+                                     metaPath.string(), toString(randomGuid())));
+    }
+    auto role = roleOf(text(yyjson_obj_get(root, "role")));
+    if (!role) {
+        return std::unexpected(role.error());
+    }
+    // `<name>.meta.json` describes `<name>` unless it names a `source` on the search path.
+    std::string name = metaPath.filename().string();
+    name.resize(name.size() - std::string_view(".meta.json").size());
+    if (const std::string_view named = text(yyjson_obj_get(root, "source")); !named.empty()) {
+        name = named;
+    }
+    auto path = resolve(options, metaPath.parent_path(), name);
+    if (!path) {
+        return std::unexpected(path.error());
+    }
+    auto bytes = platform::readFile(*path);
+    if (!bytes) {
+        return std::unexpected(bytes.error());
+    }
+    BinaryWriter keyed;
+    keyed.u32(kCookerVersion);
+    keyed.bytes(*meta);
+    keyed.bytes(*bytes);
+    std::string stem = metaPath.filename().string();
+    stem.resize(std::min(stem.find('.'), stem.size()));
+    return Source{.guid = *guid,
+                  .name = std::move(stem),
+                  .path = std::move(*path),
+                  .role = *role,
+                  .bytes = std::move(*bytes),
+                  .key = hash128(keyed.view())};
+}
+
+Result<CookRecord> cookSource(const CookOptions& options, const Source& source, CookStats& stats) {
+    auto kind = kindOf(source.path);
+    if (!kind) {
+        return std::unexpected(kind.error());
+    }
+    Output out{
+        .options = &options, .stats = &stats, .record = {.key = source.key}, .name = source.name};
+    Result<void> cooked;
+    switch (*kind) {
+    case SourceKind::Gltf:
+        cooked = cookGltf(out, source);
+        break;
+    case SourceKind::ProcMesh:
+        cooked = cookProcMesh(out, source);
+        break;
+    case SourceKind::Scene:
+        cooked = cookScene(out, source);
+        break;
+    case SourceKind::Texture: {
+        auto texture = cookTexture(source.bytes, source.role, options.jobs);
+        cooked = texture
+                     ? out.add(source.guid, {}, AssetType::Texture, runtime::writeKtx2(*texture))
+                     : std::unexpected(texture.error());
+        break;
+    }
+    }
+    if (!cooked) {
+        return std::unexpected(
+            Error{.code = cooked.error().code,
+                  .message = std::format("{}: {}", source.path.string(), cooked.error().message)});
+    }
+    return std::move(out.record);
+}
+
+} // namespace kagami::cooker

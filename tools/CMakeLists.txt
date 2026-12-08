@@ -19,6 +19,7 @@ set(KAGAMI_SCHEMAS
     engine/shader_lib/schema/scene.json
     engine/shader_lib/schema/passes.json
     engine/runtime/schema/components.json
+    engine/runtime/schema/cooked.json
     CACHE INTERNAL "Schema files, relative to the source root")
 
 # Regenerates the committed outputs in the source tree; the schema.drift test checks them.
@@ -26,4 +27,30 @@ add_custom_target(kagami_schema
     COMMAND kagami_schemac --root "${PROJECT_SOURCE_DIR}" ${KAGAMI_SCHEMAS}
     WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
     COMMENT "Regenerating schema outputs"
+    VERBATIM)
+
+# --- Asset cooker (docs/data_model.md §4) --------------------------------------------------------
+
+add_library(kagami_cooker STATIC
+    cooker/cooker.cpp
+    cooker/cook_asset.cpp
+    cooker/cook_mesh.cpp
+    cooker/cook_texture.cpp
+    cooker/ingest_gltf.cpp)
+target_include_directories(kagami_cooker PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/cooker")
+target_link_libraries(kagami_cooker
+    PUBLIC kagami::runtime kagami::platform kagami::core
+    PRIVATE kagami_cgltf kagami_stb kagami_clusterlod kagami_cmp_core kagami_yyjson)
+kagami_configure_target(kagami_cooker)
+
+add_executable(kagami_cook cooker/main.cpp)
+target_link_libraries(kagami_cook PRIVATE kagami_cooker)
+kagami_configure_target(kagami_cook)
+
+# Cooks the Mirror-0 room for kagami_mirror0 (on demand: a cold cook encodes every texture). The
+# GPU test suites cook the same sources in-process on first use.
+add_custom_target(kagami_mirror0_assets
+    COMMAND kagami_cook --source "${PROJECT_SOURCE_DIR}/assets/mirror0"
+        --out "${KAGAMI_MIRROR0_ASSET_DIR}" --search-path "${KAGAMI_SAMPLE_MODEL_DIR}"
+    COMMENT "Cooking assets/mirror0"
     VERBATIM)

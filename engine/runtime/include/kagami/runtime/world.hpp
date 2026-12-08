@@ -63,6 +63,8 @@ struct CommandResult {
 
 /// The name of an entity, or an empty view.
 [[nodiscard]] std::string_view nameOf(const Registry& registry, Entity entity) noexcept;
+/// Moves every entity Transform and the Camera by `offset` (places a scene in the world).
+void translateScene(Registry& registry, const Vec3d& offset);
 
 class World {
 public:

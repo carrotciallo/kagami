@@ -8,6 +8,7 @@
 
 #include <kagami/core/math.hpp>
 #include <kagami/renderer/renderer.hpp>
+#include <kagami/runtime/cooked_assets.hpp>
 
 #include <doctest/doctest.h>
 
@@ -73,7 +74,12 @@ struct RendererFixture {
               "Renderer::create");
 
     [[nodiscard]] renderer::MeshId addMesh(const MeshBuffers& mesh) const {
-        return value(renderer->addMesh({.vertices = mesh.vertices, .indices = mesh.indices}),
+        const runtime::MeshletSet meshlets = runtime::buildMeshlets(mesh.vertices, mesh.indices);
+        return value(renderer->addMesh({.vertices = mesh.vertices,
+                                        .indices = mesh.indices,
+                                        .meshlets = meshlets.meshlets,
+                                        .meshletVertices = meshlets.vertices,
+                                        .meshletTriangles = meshlets.triangles}),
                      "addMesh");
     }
     [[nodiscard]] renderer::MaterialId addMaterial(const renderer::MaterialDesc& material) const {

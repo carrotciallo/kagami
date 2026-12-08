@@ -1,0 +1,391 @@
+// SPDX-License-Identifier: Apache-2.0
+// Offline cooker: block-compression error bounds, glTF ingest and the incremental cache.
+
+#include "cook_texture.hpp"
+#include "cooker.hpp"
+#include "ingest_gltf.hpp"
+
+#include <kagami/core/binary_io.hpp>
+#include <kagami/platform/system.hpp>
+#include <kagami/runtime/cooked_assets.hpp>
+#include <kagami/runtime/ktx2.hpp>
+#include <kagami/runtime/manifest.hpp>
+#include <kagami/runtime/scene_io.hpp>
+
+#include <cmp_core.h>
+#include <doctest/doctest.h>
+#include <stb_image_write.h>
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <format>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace {
+
+using namespace kagami;
+
+[[nodiscard]] float fromHalf(std::uint16_t half) {
+    const std::uint32_t bits = half;
+    const std::uint32_t exponent = (bits >> 10U) & 0x1FU;
+    const std::uint32_t mantissa = bits & 0x3FFU;
+    if (exponent == 0) {
+        return std::ldexp(static_cast<float>(mantissa), -24);
+    }
+    return std::ldexp(static_cast<float>(mantissa | 0x400U), static_cast<int>(exponent) - 25);
+}
+
+/// A fresh, empty directory under the system temp directory, removed on destruction.
+class TempDir {
+public:
+    explicit TempDir(std::string_view name)
+        : path_(std::filesystem::temp_directory_path() / std::format("kagami-{}", name)) {
+        std::filesystem::remove_all(path_);
+        std::filesystem::create_directories(path_);
+    }
+    TempDir(const TempDir&) = delete;
+    TempDir& operator=(const TempDir&) = delete;
+    TempDir(TempDir&&) = delete;
+    TempDir& operator=(TempDir&&) = delete;
+    ~TempDir() {
+        std::error_code error;
+        std::filesystem::remove_all(path_, error);
+    }
+    [[nodiscard]] const std::filesystem::path& path() const noexcept { return path_; }
+
+private:
+    std::filesystem::path path_;
+};
+
+void writeText(const std::filesystem::path& path, std::string_view text) {
+    std::filesystem::create_directories(path.parent_path());
+    REQUIRE(platform::writeFileAtomic(path, std::as_bytes(std::span(text.data(), text.size())))
+                .has_value());
+}
+
+[[nodiscard]] std::vector<std::byte> pngOf(std::uint32_t size) {
+    std::vector<std::uint8_t> rgba(std::size_t{size} * size * 4);
+    for (std::uint32_t y = 0; y < size; ++y) {
+        for (std::uint32_t x = 0; x < size; ++x) {
+            const std::size_t i = ((std::size_t{y} * size) + x) * 4;
+            rgba[i] = static_cast<std::uint8_t>(x * 255 / (size - 1));
+            rgba[i + 1] = static_cast<std::uint8_t>(y * 255 / (size - 1));
+            rgba[i + 2] = 128;
+            rgba[i + 3] = 255;
+        }
+    }
+    std::vector<std::byte> png;
+    const auto sink = [](void* context, void* data, int length) {
+        auto* out = static_cast<std::vector<std::byte>*>(context);
+        const std::span bytes(static_cast<const std::byte*>(data),
+                              static_cast<std::size_t>(length));
+        out->insert(out->end(), bytes.begin(), bytes.end());
+    };
+    const int side = static_cast<int>(size);
+    const int stride = static_cast<int>(size * 4);
+    REQUIRE(stbi_write_png_to_func(sink, &png, side, side, 4, rgba.data(), stride) != 0);
+    return png;
+}
+
+/// A one-triangle GLB with one material and embedded geometry.
+[[nodiscard]] std::vector<std::byte> triangleGlb() {
+    BinaryWriter bin;
+    for (const float v : {0.0F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F, 2.0F, 0.0F}) { // POSITION
+        bin.f32(v);
+    }
+    for (int i = 0; i < 3; ++i) { // NORMAL
+        bin.f32(0.0F);
+        bin.f32(0.0F);
+        bin.f32(1.0F);
+    }
+    for (const std::uint32_t index : {0U, 1U, 2U}) {
+        bin.u32(index);
+    }
+    std::string json =
+        R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],)"
+        R"("nodes":[{"mesh":0,"translation":[0,1,0]}],)"
+        R"("meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1},)"
+        R"("indices":2,"material":0}]}],)"
+        R"("materials":[{"pbrMetallicRoughness":{"baseColorFactor":[1,0,0,1],)"
+        R"("metallicFactor":0.5,"roughnessFactor":0.25}}],)"
+        R"("buffers":[{"byteLength":84}],)"
+        R"("bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},)"
+        R"({"buffer":0,"byteOffset":36,"byteLength":36},)"
+        R"({"buffer":0,"byteOffset":72,"byteLength":12}],)"
+        R"("accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3",)"
+        R"("min":[0,0,0],"max":[1,2,0]},)"
+        R"({"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},)"
+        R"({"bufferView":2,"componentType":5125,"count":3,"type":"SCALAR"}]})";
+    while (json.size() % 4 != 0) {
+        json.push_back(' ');
+    }
+    BinaryWriter glb;
+    glb.u32(0x46546C67); // "glTF"
+    glb.u32(2);
+    glb.u32(static_cast<std::uint32_t>(12 + 8 + json.size() + 8 + bin.size()));
+    glb.u32(static_cast<std::uint32_t>(json.size()));
+    glb.u32(0x4E4F534A); // "JSON"
+    glb.bytes(std::as_bytes(std::span(json.data(), json.size())));
+    glb.u32(static_cast<std::uint32_t>(bin.size()));
+    glb.u32(0x004E4942); // "BIN\0"
+    glb.bytes(bin.view());
+    return glb.take();
+}
+
+[[nodiscard]] runtime::Manifest readManifestAt(const std::filesystem::path& out) {
+    auto bytes = platform::readFile(out / "manifest.bin");
+    REQUIRE(bytes.has_value());
+    auto manifest = runtime::readManifest(*bytes);
+    REQUIRE(manifest.has_value());
+    return std::move(*manifest);
+}
+
+[[nodiscard]] cooker::CookStats cook(const std::filesystem::path& source,
+                                     const std::filesystem::path& out) {
+    auto cooker = cooker::Cooker::open({.sourceRoot = source, .outDir = out});
+    REQUIRE(cooker.has_value());
+    auto stats = cooker->cookAll();
+    REQUIRE(stats.has_value());
+    return *stats;
+}
+
+} // namespace
+
+TEST_CASE("BC7 encoding of a gradient stays within a small error") {
+    constexpr std::uint32_t kSize = 32;
+    std::vector<std::uint8_t> rgba(std::size_t{kSize} * kSize * 4);
+    for (std::uint32_t y = 0; y < kSize; ++y) {
+        for (std::uint32_t x = 0; x < kSize; ++x) {
+            const std::size_t i = ((std::size_t{y} * kSize) + x) * 4;
+            rgba[i] = static_cast<std::uint8_t>(x * 8);
+            rgba[i + 1] = static_cast<std::uint8_t>(y * 8);
+            rgba[i + 2] = static_cast<std::uint8_t>((x + y) * 4);
+            rgba[i + 3] = static_cast<std::uint8_t>(255 - (x * 4));
+        }
+    }
+    const runtime::Ktx2Image image =
+        cooker::encodeRgba8(kSize, kSize, rgba, cooker::TextureRole::Data, nullptr);
+    CHECK(image.format == runtime::TextureFormat::Bc7Unorm);
+    REQUIRE(image.levels.size() == 6); // 32 .. 1
+    for (std::uint32_t level = 0; level < image.levels.size(); ++level) {
+        CHECK(image.levels[level].size() == runtime::ktx2LevelBytes(kSize, kSize, level));
+    }
+    double totalError = 0.0;
+    const std::vector<std::byte>& top = image.levels.front();
+    for (std::uint32_t by = 0; by < kSize / 4; ++by) {
+        for (std::uint32_t bx = 0; bx < kSize / 4; ++bx) {
+            std::array<unsigned char, 64> decoded{};
+            const std::size_t offset = ((std::size_t{by} * (kSize / 4)) + bx) * 16;
+            std::array<unsigned char, 16> block{};
+            std::memcpy(block.data(), &top[offset], block.size());
+            REQUIRE(DecompressBlockBC7(block.data(), decoded.data(), nullptr) == 0);
+            for (std::uint32_t t = 0; t < 64; ++t) {
+                const std::uint32_t x = (bx * 4) + ((t / 4) % 4);
+                const std::uint32_t y = (by * 4) + (t / 16);
+                const std::size_t source = (((std::size_t{y} * kSize) + x) * 4) + (t % 4);
+                totalError += std::abs(int{decoded.at(t)} - int{rgba[source]});
+            }
+        }
+    }
+    CHECK(totalError / static_cast<double>(rgba.size()) < 3.0);
+}
+
+TEST_CASE("BC6H encoding keeps HDR values within a few percent") {
+    constexpr std::uint32_t kSize = 16;
+    std::vector<float> rgb(std::size_t{kSize} * kSize * 3);
+    // A smooth sky-like HDR ramp from 1 to ~20. BC6H interpolates in the half-float bit domain,
+    // so a block spanning many stops loses more; real radiance varies slowly per block.
+    for (std::uint32_t y = 0; y < kSize; ++y) {
+        for (std::uint32_t x = 0; x < kSize; ++x) {
+            for (std::uint32_t c = 0; c < 3; ++c) {
+                rgb[(((std::size_t{y} * kSize) + x) * 3) + c] =
+                    (1.0F + (0.3F * static_cast<float>(x + y))) *
+                    (1.0F + (0.5F * static_cast<float>(c)));
+            }
+        }
+    }
+    const runtime::Ktx2Image image = cooker::encodeRgbFloat(kSize, kSize, rgb, nullptr);
+    CHECK(image.format == runtime::TextureFormat::Bc6hUfloat);
+    REQUIRE(image.levels.size() == 5);
+    double worst = 0.0;
+    for (std::uint32_t by = 0; by < kSize / 4; ++by) {
+        for (std::uint32_t bx = 0; bx < kSize / 4; ++bx) {
+            std::array<unsigned char, 16> block{};
+            const std::size_t offset = ((std::size_t{by} * (kSize / 4)) + bx) * 16;
+            std::memcpy(block.data(), &image.levels.front()[offset], block.size());
+            std::array<unsigned short, 48> decoded{};
+            REQUIRE(DecompressBlockBC6(block.data(), decoded.data(), nullptr) == 0);
+            for (std::uint32_t t = 0; t < 48; ++t) {
+                const std::uint32_t x = (bx * 4) + ((t / 3) % 4);
+                const std::uint32_t y = (by * 4) + (t / 12);
+                const float expected = rgb[(((std::size_t{y} * kSize) + x) * 3) + (t % 3)];
+                worst = std::max(worst,
+                                 double{std::abs(fromHalf(decoded.at(t)) - expected) / expected});
+            }
+        }
+    }
+    CHECK(worst < 0.05);
+}
+
+TEST_CASE("glTF ingest bakes node transforms and materials") {
+    const std::vector<std::byte> glb = triangleGlb();
+    const Guid model = deriveGuid(Guid{}, "triangle");
+    auto ingested = cooker::ingestGltf(glb, model);
+    REQUIRE(ingested.has_value());
+    REQUIRE(ingested->parts.size() == 1);
+    const cooker::IngestedPart& part = ingested->parts.front();
+    CHECK(part.indices == std::vector<std::uint32_t>{0, 1, 2});
+    CHECK(part.vertices[2].position.y == doctest::Approx(3.0F)); // translation applied
+    CHECK(part.guid == deriveGuid(model, "part/0"));
+    REQUIRE(ingested->materials.size() == 1);
+    CHECK(ingested->materials[0].metallic == doctest::Approx(0.5F));
+    CHECK(ingested->materials[0].roughness == doctest::Approx(0.25F));
+    CHECK(ingested->images.empty());
+
+    CHECK_FALSE(cooker::ingestGltf(std::span(glb).first(40), model).has_value());
+}
+
+TEST_CASE("cooking is incremental and content addressed") {
+    const TempDir root("cooker-test");
+    const std::filesystem::path source = root.path() / "source";
+    const std::filesystem::path out = root.path() / "out";
+    const Guid box = deriveGuid(Guid{}, "box");
+    const Guid tile = deriveGuid(Guid{}, "tile");
+    const Guid scene = deriveGuid(Guid{}, "scene");
+    const Guid triangle = deriveGuid(Guid{}, "triangle");
+
+    writeText(
+        source / "box.procmesh.json",
+        R"({"shape": "box", "material": {"baseColor": [0.5, 0.5, 0.5, 1], "roughness": 0.4}})");
+    writeText(source / "box.procmesh.json.meta.json",
+              std::format(R"({{"guid": "{}"}})", toString(box)));
+    const std::vector<std::byte> png = pngOf(8);
+    std::filesystem::create_directories(source / "textures");
+    REQUIRE(platform::writeFileAtomic(source / "textures/tile.png", png).has_value());
+    writeText(source / "textures/tile.png.meta.json",
+              std::format(R"({{"guid": "{}", "role": "color"}})", toString(tile)));
+    writeText(source / "room.scene.json",
+              std::format(R"({{"schema_version": 2, "entities": [{{"id": 1, "components": )"
+                          R"({{"Name": {{"value": "box"}}, "Model": {{"asset": "{}"}}}}}}]}})",
+                          toString(box)));
+    writeText(source / "room.scene.json.meta.json",
+              std::format(R"({{"guid": "{}"}})", toString(scene)));
+    // A meta naming a `source` on the search path (large content kept out of the tree).
+    const std::filesystem::path external = root.path() / "external";
+    std::filesystem::create_directories(external);
+    REQUIRE(platform::writeFileAtomic(external / "triangle.glb", triangleGlb()).has_value());
+    writeText(source / "models/triangle.meta.json",
+              std::format(R"({{"guid": "{}", "source": "triangle.glb"}})", toString(triangle)));
+
+    {
+        auto cooker =
+            cooker::Cooker::open({.sourceRoot = source, .outDir = out, .searchPaths = {external}});
+        REQUIRE(cooker.has_value());
+        auto stats = cooker->cookAll();
+        REQUIRE(stats.has_value());
+        CHECK(stats->misses == 4);
+        CHECK(stats->hits == 0);
+        CHECK(stats->failed == 0);
+    }
+    runtime::Manifest manifest = readManifestAt(out);
+    // box model + mesh, tile texture, scene, triangle model + mesh.
+    REQUIRE(manifest.entries.size() == 6);
+    CHECK(std::ranges::is_sorted(manifest.entries, {}, &runtime::cooked::ManifestEntry::guid));
+    const runtime::cooked::ManifestEntry* sceneEntry = manifest.find(scene);
+    REQUIRE(sceneEntry != nullptr);
+    CHECK(sceneEntry->type == runtime::cooked::AssetType::Scene);
+    CHECK(std::ranges::equal(manifest.dependenciesOf(*sceneEntry), std::array{box}));
+    const runtime::cooked::ManifestEntry* boxEntry = manifest.find(box);
+    REQUIRE(boxEntry != nullptr);
+    CHECK(std::ranges::equal(manifest.dependenciesOf(*boxEntry),
+                             std::array{deriveGuid(box, "part/0")}));
+    auto boxBytes = platform::readFile(out / runtime::Manifest::pathOf(*boxEntry));
+    REQUIRE(boxBytes.has_value());
+    CHECK(hash128(*boxBytes) == Hash128{boxEntry->contentHash[0], boxEntry->contentHash[1]});
+    auto boxModel = runtime::readCookedModel(*boxBytes);
+    REQUIRE(boxModel.has_value());
+    CHECK(boxModel->materials.front().roughness == doctest::Approx(0.4F));
+    auto sceneBytes = platform::readFile(out / runtime::Manifest::pathOf(*sceneEntry));
+    REQUIRE(sceneBytes.has_value());
+    CHECK(runtime::readCookedScene(*sceneBytes).has_value());
+    const runtime::cooked::ManifestEntry* tileEntry = manifest.find(tile);
+    REQUIRE(tileEntry != nullptr);
+    auto tileBytes = platform::readFile(out / runtime::Manifest::pathOf(*tileEntry));
+    REQUIRE(tileBytes.has_value());
+    auto tileImage = runtime::readKtx2(*tileBytes);
+    REQUIRE(tileImage.has_value());
+    CHECK(tileImage->format == runtime::TextureFormat::Bc7Srgb);
+    CHECK(tileImage->levels.size() == 4);
+
+    // Nothing changed: every source is a cache hit and nothing is rewritten.
+    {
+        auto cooker =
+            cooker::Cooker::open({.sourceRoot = source, .outDir = out, .searchPaths = {external}});
+        REQUIRE(cooker.has_value());
+        auto stats = cooker->cookAll();
+        REQUIRE(stats.has_value());
+        CHECK(stats->hits == 4);
+        CHECK(stats->misses == 0);
+        CHECK(stats->written == 0);
+    }
+
+    // Editing one source re-cooks only it; its old artifact is collected.
+    const std::string oldBoxPath(runtime::Manifest::pathOf(*boxEntry));
+    writeText(source / "box.procmesh.json", R"({"shape": "box", "material": {"roughness": 0.9}})");
+    // The external model is missing from this run's search path: it fails and keeps its output.
+    cooker::CookStats stats = cook(source, out);
+    CHECK(stats.misses == 1);
+    CHECK(stats.hits == 2);
+    CHECK(stats.failed == 1);
+    CHECK(stats.written == 1); // The box mesh is unchanged and deduplicated by content.
+    CHECK_FALSE(std::filesystem::exists(out / oldBoxPath));
+    manifest = readManifestAt(out);
+    CHECK(manifest.entries.size() == 6);
+
+    // Deleting a meta removes its artifacts from the manifest.
+    std::filesystem::remove(source / "textures/tile.png.meta.json");
+    stats = cook(source, out);
+    CHECK(stats.removed == 1);
+    manifest = readManifestAt(out);
+    CHECK(manifest.find(tile) == nullptr);
+    CHECK(manifest.entries.size() == 5);
+
+    // A corrupted cook database only costs a full re-cook.
+    REQUIRE(platform::writeFileAtomic(out / "cookdb.bin", std::array{std::byte{1}}).has_value());
+    stats = cook(source, out);
+    CHECK(stats.hits == 0);
+    CHECK(stats.misses == 2);
+}
+
+TEST_CASE("cook errors name the source") {
+    const TempDir root("cooker-errors");
+    writeText(root.path() / "src/a.procmesh.json", R"({"shape": "torus"})");
+    writeText(root.path() / "src/a.procmesh.json.meta.json",
+              std::format(R"({{"guid": "{}"}})", toString(deriveGuid(Guid{}, "a"))));
+    writeText(root.path() / "src/b.procmesh.json", R"({"shape": "panel"})");
+    writeText(root.path() / "src/b.procmesh.json.meta.json", R"({"guid": "nope"})");
+    // Two sources claiming one GUID cannot be published.
+    writeText(root.path() / "dup/c.procmesh.json", R"({"shape": "panel"})");
+    writeText(root.path() / "dup/c.procmesh.json.meta.json",
+              std::format(R"({{"guid": "{}"}})", toString(deriveGuid(Guid{}, "c"))));
+    writeText(root.path() / "dup/d.procmesh.json", R"({"shape": "plane"})");
+    writeText(root.path() / "dup/d.procmesh.json.meta.json",
+              std::format(R"({{"guid": "{}"}})", toString(deriveGuid(Guid{}, "c"))));
+
+    const cooker::CookStats stats = cook(root.path() / "src", root.path() / "out");
+    CHECK(stats.failed == 2);
+    CHECK(stats.misses == 0);
+    auto cooker =
+        cooker::Cooker::open({.sourceRoot = root.path() / "dup", .outDir = root.path() / "out2"});
+    REQUIRE(cooker.has_value());
+    auto duplicate = cooker->cookAll();
+    REQUIRE_FALSE(duplicate.has_value());
+    CHECK(duplicate.error().message.find("produced by both") != std::string::npos);
+}

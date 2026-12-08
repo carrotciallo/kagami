@@ -22,6 +22,9 @@ include(KagamiDependencies)
 include(KagamiSlang)
 include(KagamiModules)
 
+# kagami_cook output for assets/mirror0 (tools/CMakeLists.txt: kagami_mirror0_assets).
+set(KAGAMI_MIRROR0_ASSET_DIR "${PROJECT_BINARY_DIR}/assets/mirror0")
+
 add_subdirectory(engine)
 add_subdirectory(shaders)
 add_subdirectory(tools)
