@@ -189,11 +189,17 @@ enum class Format : std::uint8_t {
     Rgb32Float, ///< Vertex data only (acceleration-structure input).
     Rgba32Float,
     D32Float,
+    Bc7Unorm,   ///< 4x4 blocks of 16 bytes (sampled only).
+    Bc7Srgb,    ///< 4x4 blocks of 16 bytes (sampled only).
+    Bc6hUfloat, ///< 4x4 blocks of 16 bytes (sampled only), unsigned half-float HDR.
 };
 
 [[nodiscard]] std::string_view toString(Format format) noexcept;
-/// Size of one texel (or vertex element for Rgb32Float) in bytes; 0 for Undefined.
+/// Size of one texel (or vertex element for Rgb32Float) in bytes; for block-compressed formats
+/// the size of one block. 0 for Undefined.
 [[nodiscard]] std::uint32_t bytesPerTexel(Format format) noexcept;
+/// Texel block width and height: 4 for BC formats, 1 otherwise.
+[[nodiscard]] std::uint32_t blockExtent(Format format) noexcept;
 [[nodiscard]] bool isDepthFormat(Format format) noexcept;
 
 enum class TextureUsage : std::uint8_t {

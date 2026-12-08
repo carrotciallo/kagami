@@ -109,6 +109,7 @@ void forEachRequiredFeature(Chain& f, const Fn& fn) {
     // SV_PrimitiveID (the VisBuffer); no geometry stage exists (Charter §9.1).
     fn("geometryShader", f.core.features.geometryShader);
     fn("samplerAnisotropy", f.core.features.samplerAnisotropy);
+    fn("textureCompressionBC", f.core.features.textureCompressionBC); // Cooked KTX2 (Charter §20).
     fn("shaderStorageImageReadWithoutFormat", f.core.features.shaderStorageImageReadWithoutFormat);
     fn("shaderStorageImageWriteWithoutFormat",
        f.core.features.shaderStorageImageWriteWithoutFormat);

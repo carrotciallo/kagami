@@ -89,6 +89,9 @@ constexpr std::array kFormats{
     FormatInfo{Format::Rgb32Float, VK_FORMAT_R32G32B32_SFLOAT, 12, "rgb32_float"},
     FormatInfo{Format::Rgba32Float, VK_FORMAT_R32G32B32A32_SFLOAT, 16, "rgba32_float"},
     FormatInfo{Format::D32Float, VK_FORMAT_D32_SFLOAT, 4, "d32_float"},
+    FormatInfo{Format::Bc7Unorm, VK_FORMAT_BC7_UNORM_BLOCK, 16, "bc7_unorm"},
+    FormatInfo{Format::Bc7Srgb, VK_FORMAT_BC7_SRGB_BLOCK, 16, "bc7_srgb"},
+    FormatInfo{Format::Bc6hUfloat, VK_FORMAT_BC6H_UFLOAT_BLOCK, 16, "bc6h_ufloat"},
 };
 
 constexpr bool formatTableMatchesEnum() {
@@ -114,6 +117,11 @@ std::string_view toString(Format format) noexcept {
 }
 std::uint32_t bytesPerTexel(Format format) noexcept {
     return info(format).bytes;
+}
+std::uint32_t blockExtent(Format format) noexcept {
+    const bool compressed =
+        format == Format::Bc7Unorm || format == Format::Bc7Srgb || format == Format::Bc6hUfloat;
+    return compressed ? 4U : 1U;
 }
 bool isDepthFormat(Format format) noexcept {
     return format == Format::D32Float;
