@@ -12,12 +12,22 @@
 
 namespace kagami::physics {
 
-std::optional<RayHit> World::castRay(const Vec3d& origin, const Vec3& direction,
-                                     double maxDistance) const {
+namespace {
+
+/// Jolt's filter for "every body but `ignore`" (none ignored when it is invalid).
+[[nodiscard]] JPH::IgnoreSingleBodyFilter skipping(BodyId ignore) {
+    return JPH::IgnoreSingleBodyFilter(ignore.isValid() ? JPH::BodyID(ignore.value, 0)
+                                                        : JPH::BodyID());
+}
+
+} // namespace
+
+std::optional<RayHit> World::castRay(const Vec3d& origin, const Vec3& direction, double maxDistance,
+                                     BodyId ignore) const {
     const JPH::PhysicsSystem& system = impl_->system;
     const JPH::RRayCast ray(toJolt(origin), toJolt(direction) * static_cast<float>(maxDistance));
     JPH::RayCastResult hit;
-    if (!system.GetNarrowPhaseQueryNoLock().CastRay(ray, hit)) {
+    if (!system.GetNarrowPhaseQueryNoLock().CastRay(ray, hit, {}, {}, skipping(ignore))) {
         return std::nullopt;
     }
     const JPH::RVec3 point = ray.GetPointOnRay(hit.mFraction);
@@ -41,12 +51,9 @@ Result<std::vector<BodyId>> World::overlaps(const ShapeDesc& shape, const Pose& 
     const JPH::RMat44 transform =
         JPH::RMat44::sRotationTranslation(toJolt(pose.rotation), toJolt(pose.position));
     JPH::AllHitCollisionCollector<JPH::CollideShapeCollector> hits;
-    const JPH::IgnoreSingleBodyFilter skip(ignore.isValid() ? JPH::BodyID(ignore.value, 0)
-                                                            : JPH::BodyID());
-    const JPH::BodyFilter everything;
     impl_->system.GetNarrowPhaseQueryNoLock().CollideShape(
         created->GetPtr(), JPH::Vec3::sOne(), transform, JPH::CollideShapeSettings{},
-        toJolt(pose.position), hits, {}, {}, ignore.isValid() ? skip : everything);
+        toJolt(pose.position), hits, {}, {}, skipping(ignore));
     std::vector<BodyId> bodies;
     for (const JPH::CollideShapeResult& hit : hits.mHits) {
         if (hit.mPenetrationDepth > tolerance) {
