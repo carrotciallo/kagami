@@ -32,10 +32,11 @@ bool readArray(BinaryReader& in, std::uint32_t count, std::vector<T>& values) {
     return in.ok();
 }
 
+/// Schema records through the generated serializers; `info` is T's reflection table.
 template <typename T>
-bool readRecords(BinaryReader& in, std::uint32_t count, std::size_t serializedSize,
+bool readRecords(BinaryReader& in, std::uint32_t count, const reflect::TypeInfo& info,
                  std::vector<T>& values) {
-    if (count > in.remaining() / serializedSize) {
+    if (count > in.remaining() / reflect::serializedSize(info)) {
         in.fail();
         return false;
     }
@@ -190,15 +191,16 @@ Result<CookedMesh> readCookedMesh(std::span<const std::byte> bytes) {
     cooked::MeshHeader header;
     cooked::read(in, header);
     CookedMesh mesh{.boundsMin = header.boundsMin, .boundsMax = header.boundsMax};
-    const bool read = readArray(in, header.vertexCount, mesh.vertices) &&
-                      readArray(in, header.indexCount, mesh.indices) &&
-                      readArray(in, header.meshletCount, mesh.meshlets.meshlets) &&
-                      readArray(in, header.meshletVertexCount, mesh.meshlets.vertices) &&
-                      readArray(in, header.meshletTriangleCount, mesh.meshlets.triangles) &&
-                      readRecords(in, header.clusterCount, 52, mesh.clusters) &&
-                      readArray(in, header.clusterIndexCount, mesh.clusterIndices) &&
-                      readRecords(in, header.blasLodCount, 12, mesh.blasLods) &&
-                      readArray(in, header.blasLodIndexCount, mesh.blasLodIndices);
+    const bool read =
+        readArray(in, header.vertexCount, mesh.vertices) &&
+        readArray(in, header.indexCount, mesh.indices) &&
+        readArray(in, header.meshletCount, mesh.meshlets.meshlets) &&
+        readArray(in, header.meshletVertexCount, mesh.meshlets.vertices) &&
+        readArray(in, header.meshletTriangleCount, mesh.meshlets.triangles) &&
+        readRecords(in, header.clusterCount, cooked::reflection::kClusterInfo, mesh.clusters) &&
+        readArray(in, header.clusterIndexCount, mesh.clusterIndices) &&
+        readRecords(in, header.blasLodCount, cooked::reflection::kBlasLodInfo, mesh.blasLods) &&
+        readArray(in, header.blasLodIndexCount, mesh.blasLodIndices);
     if (!read || in.remaining() != 0 || !rangesValid(mesh)) {
         return makeError(ErrorCode::InvalidArgument, "corrupt .kmesh");
     }
@@ -234,8 +236,9 @@ Result<CookedModel> readCookedModel(std::span<const std::byte> bytes) {
     cooked::ModelHeader header;
     cooked::read(in, header);
     CookedModel model{.boundsMin = header.boundsMin, .boundsMax = header.boundsMax};
-    const bool read = readRecords(in, header.materialCount, 108, model.materials) &&
-                      readRecords(in, header.partCount, 20, model.parts);
+    const bool read =
+        readRecords(in, header.materialCount, cooked::reflection::kMaterialInfo, model.materials) &&
+        readRecords(in, header.partCount, cooked::reflection::kPartInfo, model.parts);
     const bool valid = read && in.remaining() == 0 && !model.parts.empty() &&
                        std::ranges::all_of(model.parts, [&](const cooked::Part& part) {
                            return part.material < model.materials.size() && !part.mesh.isNull();

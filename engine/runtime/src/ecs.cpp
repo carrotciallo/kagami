@@ -72,7 +72,7 @@ std::uint32_t Registry::archetypeFor(ComponentMask mask) {
     while (capacity > 1 && layout(mask, capacity, archetype.offsets) > kChunkBytes) {
         --capacity;
     }
-    layout(mask, capacity, archetype.offsets);
+    archetype.chunkBytes = layout(mask, capacity, archetype.offsets);
     archetype.capacity = capacity;
     archetypes_.push_back(std::move(archetype));
     return static_cast<std::uint32_t>(archetypes_.size() - 1);
@@ -106,9 +106,7 @@ std::pair<std::uint32_t, std::uint32_t> Registry::appendRow(std::uint32_t archet
                                                             Entity entity) {
     Archetype& a = archetypes_[archetype];
     if (a.chunks.empty() || a.chunks.back().count == a.capacity) {
-        std::array<std::uint32_t, kComponentCount> offsets{};
-        a.chunks.push_back(Chunk{
-            .bytes = std::vector<std::byte>(layout(a.mask, a.capacity, offsets)), .count = 0});
+        a.chunks.push_back(Chunk{.bytes = std::vector<std::byte>(a.chunkBytes), .count = 0});
     }
     const auto chunk = static_cast<std::uint32_t>(a.chunks.size() - 1);
     const std::uint32_t row = a.chunks.back().count++;

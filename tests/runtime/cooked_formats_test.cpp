@@ -115,3 +115,21 @@ TEST_CASE("manifest lookups go through sorted GUIDs; unsafe paths are rejected")
     dangling.entries[0].dependencyCount = 2;
     CHECK_FALSE(runtime::readManifest(runtime::writeManifest(dangling)).has_value());
 }
+
+TEST_CASE("serializedSize matches what the generated serializers write") {
+    const auto written = [](const auto& value) {
+        kagami::BinaryWriter out;
+        cooked::write(out, value);
+        return out.size();
+    };
+    namespace r = cooked::reflection;
+    using kagami::reflect::serializedSize;
+    CHECK(written(cooked::FileHeader{}) == serializedSize(r::kFileHeaderInfo));
+    CHECK(written(cooked::ManifestEntry{}) == serializedSize(r::kManifestEntryInfo));
+    CHECK(written(cooked::MeshHeader{}) == serializedSize(r::kMeshHeaderInfo));
+    CHECK(written(cooked::Cluster{}) == serializedSize(r::kClusterInfo));
+    CHECK(written(cooked::BlasLod{}) == serializedSize(r::kBlasLodInfo));
+    CHECK(written(cooked::Material{}) == serializedSize(r::kMaterialInfo));
+    CHECK(written(cooked::Part{}) == serializedSize(r::kPartInfo));
+    CHECK(written(cooked::ModelHeader{}) == serializedSize(r::kModelHeaderInfo));
+}

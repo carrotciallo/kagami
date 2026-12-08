@@ -71,6 +71,21 @@ struct TypeInfo {
     std::span<const FieldInfo> fields;
 };
 
+/// Bytes the generated write() emits for `type`: its layout without explicit padding.
+// NOLINTNEXTLINE(misc-no-recursion): nested schema structs; depth is bounded by the schema.
+[[nodiscard]] constexpr std::uint32_t serializedSize(const TypeInfo& type) noexcept {
+    std::uint32_t size = type.size;
+    for (const FieldInfo& field : type.fields) {
+        if (field.kind == FieldKind::Padding) {
+            size -= field.size;
+        } else if (field.kind == FieldKind::Struct) {
+            const std::uint32_t count = field.count == 0 ? 1 : field.count;
+            size -= field.size - (serializedSize(*field.type) * count);
+        }
+    }
+    return size;
+}
+
 /// Type-erased operations on a serializable schema type (ECS components and resources).
 struct TypeOps {
     const TypeInfo* info = nullptr;

@@ -62,10 +62,7 @@ TEST_CASE("binary streams round-trip scalars and fail sticky on overrun") {
     out.f32(1.5F);
     out.f64(-2.25);
     out.string("hi");
-    const std::size_t patchAt = out.size();
-    out.u32(0);
-    out.patchU32(patchAt, 42);
-    CHECK(out.size() == 1 + 4 + 8 + 4 + 4 + 8 + 4 + 2 + 4);
+    CHECK(out.size() == 1 + 4 + 8 + 4 + 4 + 8 + 4 + 2);
     CHECK(out.view()[1] == std::byte{0xEF}); // little-endian
 
     BinaryReader in(out.view());
@@ -76,7 +73,6 @@ TEST_CASE("binary streams round-trip scalars and fail sticky on overrun") {
     CHECK(in.f32() == 1.5F);
     CHECK(in.f64() == -2.25);
     CHECK(in.string() == "hi");
-    CHECK(in.u32() == 42);
     CHECK(in.ok());
     CHECK(in.remaining() == 0);
     CHECK(in.u32() == 0);

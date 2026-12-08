@@ -276,6 +276,9 @@ Result<std::uint32_t> AssetLibrary::reload(renderer::Renderer& renderer) {
     if (!time) {
         return std::unexpected(time.error());
     }
+    if (*time == manifestTime_) {
+        return 0U; // Called every frame: a stat, not a read, when nothing was republished.
+    }
     auto bytes = platform::readFile(path);
     if (!bytes) {
         return std::unexpected(bytes.error());

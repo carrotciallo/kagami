@@ -38,11 +38,6 @@ public:
     [[nodiscard]] std::span<const std::byte> view() const noexcept { return bytes_; }
     [[nodiscard]] std::size_t size() const noexcept { return bytes_.size(); }
     [[nodiscard]] std::vector<std::byte> take() noexcept { return std::move(bytes_); }
-    /// Overwrites a u32 written earlier (sizes and offsets patched after the fact).
-    void patchU32(std::size_t offset, std::uint32_t value) noexcept {
-        const auto raw = std::bit_cast<std::array<std::byte, sizeof(value)>>(value);
-        std::ranges::copy(raw, std::span(bytes_).subspan(offset, raw.size()).begin());
-    }
 
 private:
     template <typename T>
@@ -77,7 +72,6 @@ public:
     }
 
     [[nodiscard]] bool ok() const noexcept { return ok_; }
-    [[nodiscard]] std::size_t offset() const noexcept { return offset_; }
     [[nodiscard]] std::size_t remaining() const noexcept { return data_.size() - offset_; }
     /// Marks the stream invalid (semantic checks by the caller).
     void fail() noexcept { ok_ = false; }

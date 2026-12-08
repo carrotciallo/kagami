@@ -59,7 +59,10 @@ Result<Manifest> readManifest(std::span<const std::byte> bytes) {
     }
     const std::uint32_t entryCount = in.u32();
     const std::uint32_t dependencyCount = in.u32();
-    if (!in.ok() || entryCount > in.remaining() / 176U || dependencyCount > in.remaining() / 16) {
+    if (!in.ok() ||
+        entryCount >
+            in.remaining() / reflect::serializedSize(cooked::reflection::kManifestEntryInfo) ||
+        dependencyCount > in.remaining() / 16) {
         return corrupt();
     }
     Manifest manifest;
@@ -82,9 +85,8 @@ Result<Manifest> readManifest(std::span<const std::byte> bytes) {
         const bool depsInRange =
             std::size_t{entry.dependencyOffset} + entry.dependencyCount <= dependencyCount;
         const std::filesystem::path relative(path);
-        const bool pathSafe = !path.empty() && path.front() != '/' && !relative.is_absolute() &&
-                              !relative.has_root_name() && !path.contains("..") &&
-                              !path.contains('\\') && !path.contains(':') && !path.contains('\0');
+        const bool pathSafe = !path.empty() && !relative.has_root_path() && !path.contains("..") &&
+                              !path.contains('\\') && !path.contains(':');
         if (entry.guid.isNull() || !ordered || !depsInRange || !pathSafe) {
             return corrupt();
         }

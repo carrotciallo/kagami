@@ -423,16 +423,15 @@ Result<ComponentMask> entityMask(yyjson_val const* item, const std::string& path
 Result<void> readComponents(yyjson_val const* item, Entity entity, Registry& registry,
                             const IdMap& ids, const std::string& path) {
     yyjson_val const* components = yyjson_obj_get(item, "components");
+    if (components == nullptr) {
+        return {};
+    }
     yyjson_val* key = nullptr;
     yyjson_obj_iter iter = yyjson_obj_iter_with(components);
-    while (components != nullptr && (key = yyjson_obj_iter_next(&iter)) != nullptr) {
+    while ((key = yyjson_obj_iter_next(&iter)) != nullptr) {
         const std::optional<std::uint32_t> id =
             findType(kComponents, {yyjson_get_str(key), yyjson_get_len(key)});
-        if (!id) { // entityMask already rejected unknown names.
-            return invalid(path + ".components." +
-                               std::string(yyjson_get_str(key), yyjson_get_len(key)),
-                           "unknown component");
-        }
+        KAGAMI_ASSERT(id.has_value(), "entityMask() rejects unknown component names");
         const TypeInfo& info = *kComponents[*id].info;
         if (auto read = readStruct(info, yyjson_obj_iter_get_val(key),
                                    bytesOf(registry.component(entity, *id), info), ids,

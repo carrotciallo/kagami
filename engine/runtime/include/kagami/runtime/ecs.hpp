@@ -145,6 +145,7 @@ private:
     struct Archetype {
         ComponentMask mask = 0;
         std::uint32_t capacity = 0;
+        std::uint32_t chunkBytes = 0;                         ///< Laid-out size of one chunk.
         std::array<std::uint32_t, kComponentCount> offsets{}; ///< Column byte offsets.
         std::vector<Chunk> chunks;
     };
