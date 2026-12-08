@@ -184,7 +184,11 @@ struct World::Impl {
         system.GetBroadPhaseQuery().CollideAABox(
             bounds, hits, system.GetDefaultBroadPhaseLayerFilter(layers::kMoving),
             system.GetDefaultLayerFilter(layers::kMoving));
-        std::ranges::sort(hits.mHits, {}, &JPH::BodyID::GetIndexAndSequenceNumber);
+        // A lambda, not a member-pointer projection: GCC 14 -O3 reports a false -Warray-bounds
+        // when it inlines std::invoke on the member pointer.
+        std::ranges::sort(hits.mHits, [](JPH::BodyID a, JPH::BodyID b) {
+            return a.GetIndexAndSequenceNumber() < b.GetIndexAndSequenceNumber();
+        });
         system.GetBodyInterfaceNoLock().ActivateBodies(hits.mHits.data(),
                                                        static_cast<int>(hits.mHits.size()));
     }
