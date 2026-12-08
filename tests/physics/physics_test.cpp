@@ -181,3 +181,52 @@ TEST_CASE("ids are the lowest free slot and explicit ids are honored") {
     CHECK(world.addCharacter({})->value == 0);
     CHECK(world.characterCount() == 2);
 }
+
+TEST_CASE("rays and overlaps report bodies in id order, also 100 km from the origin") {
+    for (const Vec3d origin : {Vec3d{}, Vec3d{100000.0, 0.0, -100000.0}}) {
+        CAPTURE(origin.x);
+        physics::World world = makeWorld();
+        const auto floor = world.addBody(ground(origin));
+        const physics::BodyDesc crate{
+            .shape = {.halfExtents = {0.5F, 0.5F, 0.5F}},
+            .motion = physics::Motion::Static,
+            .pose = {.position = {origin.x + 2.0, origin.y + 0.5, origin.z}}};
+        const auto first = world.addBody(crate);
+        physics::BodyDesc second = crate;
+        second.pose.position.x += 0.8; // overlaps the first crate by 0.2 m
+        const auto other = world.addBody(second);
+        REQUIRE((floor && first && other));
+
+        const auto down =
+            world.castRay({origin.x, origin.y + 5.0, origin.z}, {0.0F, -1.0F, 0.0F}, 10.0);
+        REQUIRE(down.has_value());
+        CHECK(down->body == *floor);
+        CHECK(down->distance == doctest::Approx(5.0).epsilon(1e-4));
+        CHECK(down->position.y == doctest::Approx(origin.y).epsilon(1e-4));
+        CHECK(down->normal.y == doctest::Approx(1.0F));
+
+        const auto onCrate =
+            world.castRay({origin.x + 2.0, origin.y + 5.0, origin.z}, {0.0F, -1.0F, 0.0F}, 10.0);
+        REQUIRE(onCrate.has_value());
+        CHECK(onCrate->body == *first);
+        CHECK(onCrate->position.y == doctest::Approx(origin.y + 1.0).epsilon(1e-4));
+        CHECK_FALSE(world.castRay({origin.x, origin.y + 5.0, origin.z}, {0.0F, 1.0F, 0.0F}, 10.0));
+
+        // A probe resting on the floor touches it without penetrating beyond the tolerance.
+        const physics::ShapeDesc probe{.halfExtents = {0.5F, 0.5F, 0.5F}};
+        const auto touching =
+            world.overlaps(probe, {.position = {origin.x + 2.4, origin.y + 0.5, origin.z}}, 0.01F);
+        REQUIRE(touching.has_value());
+        CHECK(*touching == std::vector{*first, *other});
+        const auto ignoring = world.overlaps(
+            probe, {.position = {origin.x + 2.4, origin.y + 0.5, origin.z}}, 0.01F, *first);
+        CHECK(ignoring.value_or(std::vector<physics::BodyId>{}) == std::vector{*other});
+        const auto clear =
+            world.overlaps(probe, {.position = {origin.x - 5.0, origin.y + 0.5, origin.z}}, 0.01F);
+        CHECK(clear.value_or(std::vector{*floor}).empty());
+        const auto sunk =
+            world.overlaps(probe, {.position = {origin.x - 5.0, origin.y + 0.2, origin.z}}, 0.01F);
+        CHECK(sunk.value_or(std::vector<physics::BodyId>{}) == std::vector{*floor});
+    }
+    CHECK_FALSE(makeWorld().overlaps({.halfExtents = {-1.0F, 1.0F, 1.0F}}, {}, 0.0F));
+}

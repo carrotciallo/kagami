@@ -362,4 +362,28 @@ TEST_CASE("a world spanning 100 km behaves the same at both ends") {
     CHECK(position(world, near.bodies[4]).x > 2.0);
 }
 
+TEST_CASE("spatial queries report entities, including edits of an open transaction") {
+    World world = make();
+    const Entity floor = spawn(world, ground());
+    const Entity crate = spawn(world, {.name = "crate",
+                                       .rigidBody = RigidBody{.motion = MotionType::Static},
+                                       .transform = {.position = {3.0, 0.5, 0.0}}});
+    const auto hit = world.castRay({3.0, 4.0, 0.0}, {0.0F, -1.0F, 0.0F}, 10.0);
+    REQUIRE(hit.has_value());
+    const RayHit top = hit.value_or(RayHit{});
+    CHECK(top.entity == crate);
+    CHECK(top.position.y == doctest::Approx(1.0).epsilon(1e-4));
+    CHECK(world.overlaps(crate, 0.01F).empty());
+
+    REQUIRE(world.begin().has_value());
+    REQUIRE(world.apply(SetTransform{.entity = crate, .transform = {.position = {3.0, 0.3, 0.0}}})
+                .has_value());
+    CHECK(world.overlaps(crate, 0.01F) == std::vector{floor});
+    const auto box = world.overlapBox({3.0, 0.3, 0.0}, {}, {0.4F, 0.4F, 0.4F}, 0.01F, crate);
+    CHECK(box.value_or(std::vector{crate}) == std::vector{floor});
+    REQUIRE(world.rollback().has_value());
+    CHECK(world.overlaps(crate, 0.01F).empty());
+    CHECK_FALSE(world.overlapBox({}, {}, {-1.0F, 1.0F, 1.0F}, 0.0F));
+}
+
 } // namespace kagami::runtime

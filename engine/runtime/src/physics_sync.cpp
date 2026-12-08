@@ -137,13 +137,17 @@ Result<void> validatePhysicsIndex(std::uint32_t index) {
     return {};
 }
 
+physics::ShapeDesc shapeOf(const RigidBody& body) noexcept {
+    return {.type = shape(body.shape),
+            .halfExtents = body.halfExtents,
+            .radius = body.radius,
+            .halfHeight = body.halfHeight};
+}
+
 void addBody(physics::World& physics, Entity entity, const RigidBody& body,
              const Transform& transform, const physics::BodyState& state) {
     const physics::BodyDesc desc{
-        .shape = {.type = shape(body.shape),
-                  .halfExtents = body.halfExtents,
-                  .radius = body.radius,
-                  .halfHeight = body.halfHeight},
+        .shape = shapeOf(body),
         .motion = motion(body.motion),
         .pose = pose(transform),
         .linearVelocity = state.linearVelocity,

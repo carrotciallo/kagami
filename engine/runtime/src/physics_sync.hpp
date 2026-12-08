@@ -29,6 +29,8 @@ inline constexpr std::string_view kBodyOrCharacter =
 [[nodiscard]] Result<void> validateCharacterInput(const CharacterInput& input);
 [[nodiscard]] Result<void> validatePhysicsIndex(std::uint32_t index);
 
+/// The collision shape of a RigidBody.
+[[nodiscard]] physics::ShapeDesc shapeOf(const RigidBody& body) noexcept;
 /// Adds the physics body of a validated RigidBody at `transform`, keeping `state`'s velocities.
 void addBody(physics::World& physics, Entity entity, const RigidBody& body,
              const Transform& transform, const physics::BodyState& state = {});

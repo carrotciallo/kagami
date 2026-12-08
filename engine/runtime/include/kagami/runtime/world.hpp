@@ -85,6 +85,14 @@ struct CommandResult {
     Entity entity; ///< Spawned / affected entity (invalid for camera edits).
 };
 
+/// Closest RigidBody surface along a ray.
+struct RayHit {
+    Entity entity;
+    Vec3d position;
+    Vec3 normal; ///< Outward unit surface normal.
+    double distance = 0.0;
+};
+
 /// The name of an entity, or an empty view.
 [[nodiscard]] std::string_view nameOf(const Registry& registry, Entity entity) noexcept;
 /// Moves every entity Transform and the Camera by `offset` (places a scene in the world).
@@ -121,6 +129,21 @@ public:
     [[nodiscard]] Result<void> commit();
     [[nodiscard]] Result<void> rollback();
     [[nodiscard]] bool transactionOpen() const noexcept { return snapshot_.has_value(); }
+
+    // Spatial queries over the RigidBody shapes as last applied (live edits of an open
+    // transaction included). Characters are never reported. Results are in index order.
+
+    /// The closest body hit within `maxDistance` meters from `origin` along unit `direction`.
+    [[nodiscard]] std::optional<RayHit> castRay(const Vec3d& origin, const Vec3& direction,
+                                                double maxDistance) const;
+    /// Entities whose bodies an oriented box penetrates deeper than `tolerance` meters, except
+    /// `ignore`. Fails on a degenerate box.
+    [[nodiscard]] Result<std::vector<Entity>> overlapBox(const Vec3d& center, const Quat& rotation,
+                                                         const Vec3& halfExtents, float tolerance,
+                                                         Entity ignore = {}) const;
+    /// Entities whose bodies the RigidBody of `entity` penetrates deeper than `tolerance`
+    /// meters; empty when it has none.
+    [[nodiscard]] std::vector<Entity> overlaps(Entity entity, float tolerance) const;
 
     /// Pauses ticks independent of transactions (accumulating captures).
     void setPaused(bool paused) noexcept { paused_ = paused; }
