@@ -11,7 +11,7 @@ namespace kagami::runtime {
 namespace {
 
 constexpr std::uint32_t kSessionMagic = 0x4C50524BU; // "KRPL"
-constexpr std::uint32_t kSessionVersion = 2;         // 2: transaction ids, SetLight holds a Light
+constexpr std::uint32_t kSessionVersion = 3; // 3: scripts; 2: transaction ids, full SetLight
 
 // --- Leaf values (components use their generated serializers) ---------------------------------
 
@@ -58,6 +58,8 @@ void writeFields(BinaryWriter& out, const SpawnEntity& c) {
     write(out, c.spin);
     write(out, c.rigidBody);
     write(out, c.character);
+    write(out, c.script);
+    write(out, c.scriptState);
     write(out, c.transform);
 }
 void readFields(BinaryReader& in, SpawnEntity& c) {
@@ -67,6 +69,8 @@ void readFields(BinaryReader& in, SpawnEntity& c) {
     read(in, c.spin);
     read(in, c.rigidBody);
     read(in, c.character);
+    read(in, c.script);
+    read(in, c.scriptState);
     read(in, c.transform);
 }
 void writeFields(BinaryWriter& out, const RemoveEntity& c) {
@@ -114,6 +118,15 @@ void readFields(BinaryReader& in, SetCharacterInput& c) {
     read(in, c.input);
 }
 
+void writeFields(BinaryWriter& out, const SetScript& c) {
+    out.string(c.name);
+    out.string(c.source);
+}
+void readFields(BinaryReader& in, SetScript& c) {
+    c.name = std::string(in.string());
+    c.source = std::string(in.string());
+}
+
 void write(BinaryWriter& out, const Command& command) {
     out.u8(static_cast<std::uint8_t>(command.index()));
     std::visit([&out](const auto& c) { writeFields(out, c); }, command);
@@ -146,6 +159,11 @@ std::vector<std::byte> writeSession(const Session& session) {
     out.u32(kSessionVersion);
     out.u64(session.start.tick);
     session.start.registry.writeCanonical(out);
+    out.u64(session.start.scripts.size());
+    for (const ScriptSource& script : session.start.scripts) {
+        out.string(script.name);
+        out.string(script.source);
+    }
     out.u64(session.start.physics.size());
     out.bytes(session.start.physics);
     out.u64(session.journal.size());
@@ -177,6 +195,16 @@ Result<Session> readSession(std::span<const std::byte> bytes) {
         return std::unexpected(registry.error());
     }
     session.start.registry = std::move(*registry);
+    // A script takes at least 8 bytes (two string lengths); World::create validates them.
+    const std::uint64_t scripts = in.u64();
+    if (!in.ok() || scripts > in.remaining() / 8) {
+        return malformed();
+    }
+    for (std::uint64_t i = 0; i < scripts; ++i) {
+        ScriptSource& script = session.start.scripts.emplace_back();
+        script.name = std::string(in.string());
+        script.source = std::string(in.string());
+    }
     const std::span<const std::byte> physics = in.bytes(in.u64());
     session.start.physics.assign(physics.begin(), physics.end());
 

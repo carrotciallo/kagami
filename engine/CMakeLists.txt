@@ -39,7 +39,8 @@ kagami_add_module(NAME render_2d LAYER 3 DEPS core rhi render_graph shader_lib)
 # Layer 4
 kagami_add_module(NAME runtime LAYER 4
     DEPS core platform shader_lib renderer render_2d physics animation audio)
-target_link_libraries(kagami_runtime PRIVATE kagami_meshoptimizer)
+# Luau stays private: scripts reach the engine only through the script host (Charter §19.4).
+target_link_libraries(kagami_runtime PRIVATE kagami_meshoptimizer Luau.VM Luau.Compiler)
 
 # Layer 5
 kagami_add_module(NAME agent_mcp LAYER 5 DEPS core platform rhi runtime renderer)

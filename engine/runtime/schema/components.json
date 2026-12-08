@@ -101,6 +101,16 @@
       {"name": "jumpSpeed", "type": "float", "default": 0,
        "doc": "m/s; consumed by the next tick (jumps only when grounded)."}
     ]},
+    {"name": "Script", "component": true,
+     "doc": ["Runs the tick handler of the named Luau script every simulation tick (Charter §19.4).",
+             "Scripts are stateless: persistent script state lives in components such as ScriptState."],
+     "fields": [
+      {"name": "name", "type": "string64", "doc": "A script loaded with SetScript."}
+    ]},
+    {"name": "ScriptState", "component": true, "doc": "Persistent per-entity values owned by its script.",
+     "fields": [
+      {"name": "values", "type": "double", "count": 8}
+    ]},
     {"name": "Camera", "resource": true, "doc": "The viewer.",
      "fields": [
       {"name": "position", "type": "double3", "default": [0, 0, 0]},

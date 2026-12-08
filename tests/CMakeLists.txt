@@ -481,3 +481,6 @@ if(UNIX)
             ENVIRONMENT "${_kagami_gpu_test_env}")
     endforeach()
 endif()
+
+# Phase 6 Luau host.
+target_sources(kagami_runtime_tests PRIVATE runtime/script_test.cpp)

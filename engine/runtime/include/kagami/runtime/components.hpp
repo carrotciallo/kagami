@@ -276,6 +276,43 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] CharacterIn
     value.jumpSpeed = in.f32();
 }
 
+struct Script {
+    std::array<char, 64> name{}; ///< A script loaded with SetScript.
+};
+
+static_assert(std::is_trivially_copyable_v<Script> && std::is_standard_layout_v<Script>);
+static_assert(sizeof(Script) == 64 && alignof(Script) == 1);
+static_assert(offsetof(Script, name) == 0);
+
+inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const Script& value) {
+    out.bytes(std::as_bytes(std::span(value.name)));
+}
+
+inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] Script& value) {
+    { const std::span<const std::byte> bytes = in.bytes(64); if (bytes.size() == 64) { std::memcpy(value.name.data(), bytes.data(), 64); value.name[63] = '\0'; } }
+}
+
+/// Persistent per-entity values owned by its script.
+struct ScriptState {
+    std::array<double, 8> values{};
+};
+
+static_assert(std::is_trivially_copyable_v<ScriptState> && std::is_standard_layout_v<ScriptState>);
+static_assert(sizeof(ScriptState) == 64 && alignof(ScriptState) == 8);
+static_assert(offsetof(ScriptState, values) == 0);
+
+inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const ScriptState& value) {
+    for (const auto& element : value.values) {
+        out.f64(element);
+    }
+}
+
+inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] ScriptState& value) {
+    for (auto& element : value.values) {
+        element = in.f64();
+    }
+}
+
 /// The viewer.
 struct Camera {
     Vec3d position{Vec3d{0.0, 0.0, 0.0}};
@@ -409,6 +446,16 @@ inline constexpr std::array<reflect::FieldInfo, 2> kCharacterInputFields{{
 }};
 inline constexpr reflect::TypeInfo kCharacterInputInfo{.name = "CharacterInput", .size = 16, .alignment = 4, .fields = kCharacterInputFields};
 
+inline constexpr std::array<reflect::FieldInfo, 1> kScriptFields{{
+    {.name = "name", .kind = reflect::FieldKind::String64, .offset = 0, .size = 64, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kScriptInfo{.name = "Script", .size = 64, .alignment = 1, .fields = kScriptFields};
+
+inline constexpr std::array<reflect::FieldInfo, 1> kScriptStateFields{{
+    {.name = "values", .kind = reflect::FieldKind::Double, .offset = 0, .size = 64, .count = 8},
+}};
+inline constexpr reflect::TypeInfo kScriptStateInfo{.name = "ScriptState", .size = 64, .alignment = 8, .fields = kScriptStateFields};
+
 inline constexpr std::array<reflect::FieldInfo, 4> kCameraFields{{
     {.name = "position", .kind = reflect::FieldKind::Double3, .offset = 0, .size = 24, .count = 0},
     {.name = "rotation", .kind = reflect::FieldKind::Quat, .offset = 24, .size = 16, .count = 0},
@@ -423,7 +470,7 @@ inline constexpr std::array<reflect::FieldInfo, 1> kEnvironmentFields{{
 inline constexpr reflect::TypeInfo kEnvironmentInfo{.name = "Environment", .size = 12, .alignment = 4, .fields = kEnvironmentFields};
 
 /// Every struct of engine/runtime/schema/components.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 11> kComponentsTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 13> kComponentsTypes{{
     &kNameInfo,
     &kTransformInfo,
     &kPreviousTransformInfo,
@@ -433,13 +480,15 @@ inline constexpr std::array<const reflect::TypeInfo*, 11> kComponentsTypes{{
     &kRigidBodyInfo,
     &kCharacterInfo,
     &kCharacterInputInfo,
+    &kScriptInfo,
+    &kScriptStateInfo,
     &kCameraInfo,
     &kEnvironmentInfo,
 }};
 
 } // namespace reflection
 
-inline constexpr std::array<reflect::TypeOps, 9> kComponents{{
+inline constexpr std::array<reflect::TypeOps, 11> kComponents{{
     {.info = &reflection::kNameInfo,
      .construct = [](void* target) { new (target) Name{}; },
      .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const Name*>(value)); },
@@ -476,6 +525,14 @@ inline constexpr std::array<reflect::TypeOps, 9> kComponents{{
      .construct = [](void* target) { new (target) CharacterInput{}; },
      .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const CharacterInput*>(value)); },
      .read = [](BinaryReader& in, void* value) { read(in, *static_cast<CharacterInput*>(value)); }},
+    {.info = &reflection::kScriptInfo,
+     .construct = [](void* target) { new (target) Script{}; },
+     .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const Script*>(value)); },
+     .read = [](BinaryReader& in, void* value) { read(in, *static_cast<Script*>(value)); }},
+    {.info = &reflection::kScriptStateInfo,
+     .construct = [](void* target) { new (target) ScriptState{}; },
+     .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const ScriptState*>(value)); },
+     .read = [](BinaryReader& in, void* value) { read(in, *static_cast<ScriptState*>(value)); }},
 }};
 
 template <>
@@ -496,6 +553,10 @@ template <>
 inline constexpr std::uint32_t kComponentId<Character> = 7;
 template <>
 inline constexpr std::uint32_t kComponentId<CharacterInput> = 8;
+template <>
+inline constexpr std::uint32_t kComponentId<Script> = 9;
+template <>
+inline constexpr std::uint32_t kComponentId<ScriptState> = 10;
 
 inline constexpr std::array<reflect::TypeOps, 2> kResources{{
     {.info = &reflection::kCameraInfo,

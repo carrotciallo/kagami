@@ -23,6 +23,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <variant>
@@ -39,6 +40,8 @@ struct SpawnEntity {
     std::optional<Spin> spin;
     std::optional<RigidBody> rigidBody;
     std::optional<Character> character; ///< Driven by SetCharacterInput.
+    std::optional<Script> script;       ///< The script need not be loaded yet.
+    std::optional<ScriptState> scriptState;
     Transform transform;
 };
 struct RemoveEntity {
@@ -65,8 +68,14 @@ struct SetCharacterInput {
     Entity entity;
     CharacterInput input;
 };
+/// Loads, replaces (hot reload at the frame boundary) or, with an empty source, unloads a
+/// Luau script that Script components name. Fails when the source does not compile.
+struct SetScript {
+    std::string name;   ///< 1-63 bytes of [A-Za-z0-9_.-].
+    std::string source; ///< Luau source, at most kMaxScriptBytes; defines `tick(self)`.
+};
 using Command = std::variant<SpawnEntity, RemoveEntity, SetTransform, SetLight, SetCamera,
-                             SetRigidBody, SetCharacterInput>;
+                             SetRigidBody, SetCharacterInput, SetScript>;
 
 struct JournalEntry {
     std::uint64_t tick = 0; ///< Applied before simulating this tick.
@@ -75,10 +84,27 @@ struct JournalEntry {
     Command command;
 };
 
-/// Everything a tick reads: the registry and the physics step state, at a tick index.
+/// A loaded Luau script.
+struct ScriptSource {
+    std::string name;
+    std::string source;
+};
+inline constexpr std::size_t kMaxScriptBytes = std::size_t{64} * 1024;
+
+/// A script tick that failed (Luau error or instruction/memory budget overrun); only that
+/// entity's handler was aborted, and none of its writes of that tick were applied.
+struct ScriptError {
+    std::uint64_t tick = 0;
+    Entity entity;
+    std::string message;
+};
+
+/// Everything a tick reads: the registry, the loaded scripts and the physics step state, at a
+/// tick index.
 struct Snapshot {
     Registry registry;
-    std::vector<std::byte> physics; ///< physics::World::saveState().
+    std::vector<ScriptSource> scripts; ///< Sorted by name.
+    std::vector<std::byte> physics;    ///< physics::World::saveState().
     std::uint64_t tick = 0;
 };
 
@@ -99,6 +125,11 @@ struct RayHit {
 [[nodiscard]] std::string_view nameOf(const Registry& registry, Entity entity) noexcept;
 /// Moves every entity Transform and the Camera by `offset` (places a scene in the world).
 void translateScene(Registry& registry, const Vec3d& offset);
+
+class ScriptHost;
+struct ScriptHostDeleter {
+    void operator()(ScriptHost* host) const noexcept;
+};
 
 class World {
 public:
@@ -160,7 +191,15 @@ public:
     /// Fraction of the next tick elapsed, for interpolating between previous and current.
     [[nodiscard]] double interpolationAlpha() const noexcept;
 
-    /// XXH3 over the registry's canonical stream followed by the physics state.
+    [[nodiscard]] const std::vector<ScriptSource>& scripts() const noexcept { return scripts_; }
+    /// The most recent script failures (at most kMaxScriptErrors), oldest first. Diagnostics
+    /// only: not part of the simulation state.
+    [[nodiscard]] const std::vector<ScriptError>& scriptErrors() const noexcept {
+        return scriptErrors_;
+    }
+    static constexpr std::size_t kMaxScriptErrors = 64;
+
+    /// XXH3 over the registry's canonical stream, the scripts and the physics state.
     [[nodiscard]] std::uint64_t stateHash() const;
     [[nodiscard]] const std::vector<JournalEntry>& journal() const noexcept { return journal_; }
     /// Increments on every applied command and rollback (renderer history resets, §21.2).
@@ -176,9 +215,11 @@ public:
            JobSystem* jobs = nullptr);
 
 private:
-    World(Registry registry, physics::World physics, JobSystem* jobs);
+    World(Registry registry, std::vector<ScriptSource> scripts, physics::World physics,
+          JobSystem* jobs);
 
     [[nodiscard]] Result<CommandResult> execute(const Command& command);
+    [[nodiscard]] Result<CommandResult> setScript(const SetScript& command);
 
     Registry registry_;
     physics::World physics_;
@@ -186,6 +227,9 @@ private:
     std::optional<Snapshot> snapshot_;
     std::vector<Command> pending_; ///< Commands of the open transaction, in order.
     std::vector<JournalEntry> journal_;
+    std::vector<ScriptSource> scripts_; ///< Sorted by name.
+    std::unique_ptr<ScriptHost, ScriptHostDeleter> host_; ///< Compiled scripts_.
+    std::vector<ScriptError> scriptErrors_;
     Schedule schedule_;
     JobSystem* jobs_;
     FixedStepClock clock_{kTicksPerSecond};

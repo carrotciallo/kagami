@@ -19,7 +19,7 @@ struct StructSchema {
     std::string_view json;
 };
 
-inline constexpr std::array<StructSchema, 11> kStructSchemas{{
+inline constexpr std::array<StructSchema, 13> kStructSchemas{{
     StructSchema{.name = "Name", .key = "name", .component = true, .resource = false,
                  .json = R"json({"type":"object","description":"Human- and agent-facing label; not unique.","additionalProperties":false,"properties":{"value":{"type":"string","maxLength":63,"description":"UTF-8, at most 63 bytes."}}})json"},
     StructSchema{.name = "Transform", .key = "transform", .component = true, .resource = false,
@@ -38,6 +38,10 @@ inline constexpr std::array<StructSchema, 11> kStructSchemas{{
                  .json = R"json({"type":"object","additionalProperties":false,"properties":{"radius":{"type":"number","description":"Meters.","default":0.3},"halfHeight":{"type":"number","description":"Half the cylinder length, meters.","default":0.6},"maxSlope":{"type":"number","description":"Walkable slope, radians.","default":0.7853982}}})json"},
     StructSchema{.name = "CharacterInput", .key = "character_input", .component = true, .resource = false,
                  .json = R"json({"type":"object","description":"Control of a Character for the next ticks.","additionalProperties":false,"properties":{"velocity":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3,"description":"Desired velocity, m/s.","default":[0,0,0]},"jumpSpeed":{"type":"number","description":"m/s; consumed by the next tick (jumps only when grounded).","default":0}}})json"},
+    StructSchema{.name = "Script", .key = "script", .component = true, .resource = false,
+                 .json = R"json({"type":"object","additionalProperties":false,"properties":{"name":{"type":"string","maxLength":63,"description":"A script loaded with SetScript."}}})json"},
+    StructSchema{.name = "ScriptState", .key = "script_state", .component = true, .resource = false,
+                 .json = R"json({"type":"object","description":"Persistent per-entity values owned by its script.","additionalProperties":false,"properties":{"values":{"type":"array","items":{"type":"number"},"minItems":8,"maxItems":8}}})json"},
     StructSchema{.name = "Camera", .key = "camera", .component = false, .resource = true,
                  .json = R"json({"type":"object","description":"The viewer.","additionalProperties":false,"properties":{"position":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3,"default":[0,0,0]},"rotation":{"type":"array","items":{"type":"number"},"minItems":4,"maxItems":4,"default":[0,0,0,1]},"verticalFov":{"type":"number","description":"Radians.","default":1},"ev100":{"type":"number","default":0}}})json"},
     StructSchema{.name = "Environment", .key = "environment", .component = false, .resource = true,

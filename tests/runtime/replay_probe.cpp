@@ -10,6 +10,7 @@
 #include <kagami/runtime/replay.hpp>
 #include <kagami/runtime/world.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -106,6 +107,30 @@ private:
                   .rigidBody = runtime::RigidBody{.motion = runtime::MotionType::Kinematic,
                                                   .halfExtents = {8.0F, 0.4F, 0.2F}},
                   .transform = {.position = {0.0, 0.4, 0.0}}});
+        // Luau-driven state (Planning Rule 6): a kinematic paddle on a random walk whose
+        // heading lives in ScriptState, pushing the debris.
+        apply(*world_, runtime::SetScript{.name = "paddle", .source = R"(
+function tick(self)
+    local s = kagami.get(self, "ScriptState")
+    local heading = s.values[1] + (kagami.random() - 0.5) * 0.2
+    local t = kagami.get(self, "Transform")
+    local x = math.clamp(t.position[1] + math.cos(heading) * 3 * kagami.dt, -8, 8)
+    local z = math.clamp(t.position[3] + math.sin(heading) * 3 * kagami.dt, -8, 8)
+    kagami.set(self, "Transform", { position = { x, t.position[2], z } })
+    s.values[1] = heading
+    s.values[2] = s.values[2] + 1
+    kagami.set(self, "ScriptState", s)
+end
+)"});
+        runtime::Script paddle;
+        std::ranges::copy(std::string_view("paddle"), paddle.name.begin());
+        apply(*world_, runtime::SpawnEntity{
+                           .name = "paddle",
+                           .rigidBody = runtime::RigidBody{.motion = runtime::MotionType::Kinematic,
+                                                           .halfExtents = {1.0F, 0.3F, 0.3F}},
+                           .script = paddle,
+                           .scriptState = runtime::ScriptState{},
+                           .transform = {.position = {0.0, 0.3, -4.0}}});
         for (int i = 0; i < 24; ++i) {
             debris_.push_back(apply(*world_, body(above())));
         }
@@ -214,6 +239,9 @@ int record(const std::string& path, std::uint64_t ticks) {
         script.step(tick);
         world.tick();
         session.hashes.push_back(world.stateHash());
+    }
+    if (!world.scriptErrors().empty()) {
+        die("script error: " + world.scriptErrors().front().message);
     }
     session.journal = world.journal();
     const std::vector<std::byte> bytes = runtime::writeSession(session);

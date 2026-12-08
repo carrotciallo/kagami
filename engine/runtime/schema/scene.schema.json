@@ -68,6 +68,12 @@
               },
               "CharacterInput": {
                 "$ref": "#/$defs/CharacterInput"
+              },
+              "Script": {
+                "$ref": "#/$defs/Script"
+              },
+              "ScriptState": {
+                "$ref": "#/$defs/ScriptState"
               }
             }
           }
@@ -354,6 +360,32 @@
           "type": "number",
           "description": "m/s; consumed by the next tick (jumps only when grounded).",
           "default": 0
+        }
+      }
+    },
+    "Script": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "maxLength": 63,
+          "description": "A script loaded with SetScript."
+        }
+      }
+    },
+    "ScriptState": {
+      "type": "object",
+      "description": "Persistent per-entity values owned by its script.",
+      "additionalProperties": false,
+      "properties": {
+        "values": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 8,
+          "maxItems": 8
         }
       }
     },

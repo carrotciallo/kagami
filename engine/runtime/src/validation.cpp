@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: Apache-2.0
+#include "validation.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+
+namespace kagami::runtime {
+namespace {
+
+[[nodiscard]] bool finite(double value) noexcept {
+    return std::isfinite(value);
+}
+
+[[nodiscard]] bool positive(float value) noexcept {
+    return std::isfinite(value) && value > 0.0F;
+}
+
+[[nodiscard]] Result<void> validateColor(const Vec3& color) {
+    const std::array<float, 3> c{color.x, color.y, color.z};
+    const bool valid =
+        std::ranges::all_of(c, [](float v) { return std::isfinite(v) && v >= 0.0F; });
+    const bool lit = std::ranges::any_of(c, [](float v) { return v > 0.0F; });
+    if (!valid || !lit) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "light color must be finite, non-negative and not black");
+    }
+    return {};
+}
+
+} // namespace
+
+Result<Transform> validated(const Transform& transform) {
+    const Vec3d& p = transform.position;
+    const Quat& q = transform.rotation;
+    const Vec3& s = transform.scale;
+    if (!finite(p.x) || !finite(p.y) || !finite(p.z)) {
+        return makeError(ErrorCode::InvalidArgument, "transform position must be finite");
+    }
+    const float qLength = std::sqrt((q.x * q.x) + (q.y * q.y) + (q.z * q.z) + (q.w * q.w));
+    if (!std::isfinite(qLength) || std::abs(qLength - 1.0F) > 1e-2F) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "transform rotation must be a unit quaternion");
+    }
+    if (!positive(s.x) || !positive(s.y) || !positive(s.z)) {
+        return makeError(ErrorCode::InvalidArgument, "transform scale must be positive and finite");
+    }
+    return Transform{.position = p, .rotation = normalize(q), .scale = s};
+}
+
+Result<void> validateLight(const Light& light) {
+    if (!std::isfinite(light.intensity) || light.intensity < 0.0F) {
+        return makeError(ErrorCode::InvalidArgument, "light intensity must be finite and >= 0");
+    }
+    if (!std::isfinite(light.outerCone) || !std::isfinite(light.innerCone) ||
+        light.innerCone < 0.0F || light.innerCone > light.outerCone) {
+        return makeError(ErrorCode::InvalidArgument, "spot cones need 0 <= inner <= outer");
+    }
+    if (!positive(light.size.x) || !positive(light.size.y)) {
+        return makeError(ErrorCode::InvalidArgument, "rect light size must be positive");
+    }
+    return validateColor(light.color);
+}
+
+Result<void> validateSpin(const Spin& spin) {
+    const float axisLength = length(spin.axis);
+    if (!std::isfinite(axisLength) || std::abs(axisLength - 1.0F) > 1e-3F ||
+        !std::isfinite(spin.radiansPerSecond)) {
+        return makeError(ErrorCode::InvalidArgument, "spin needs a unit axis and a finite rate");
+    }
+    return {};
+}
+
+} // namespace kagami::runtime

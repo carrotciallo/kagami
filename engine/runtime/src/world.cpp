@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "physics_sync.hpp"
+#include "script_host.hpp"
+#include "validation.hpp"
 
 #include <kagami/core/assert.hpp>
 #include <kagami/core/hash.hpp>
@@ -12,6 +14,7 @@
 #include <format>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 
 namespace kagami::runtime {
@@ -19,55 +22,8 @@ namespace {
 
 // --- Validation (the command boundary; MCP input arrives here) --------------------------------
 
-[[nodiscard]] bool finite(double value) noexcept {
-    return std::isfinite(value);
-}
 [[nodiscard]] bool positive(float value) noexcept {
     return std::isfinite(value) && value > 0.0F;
-}
-
-[[nodiscard]] Result<Transform> validated(const Transform& transform) {
-    const Vec3d& p = transform.position;
-    const Quat& q = transform.rotation;
-    const Vec3& s = transform.scale;
-    if (!finite(p.x) || !finite(p.y) || !finite(p.z)) {
-        return makeError(ErrorCode::InvalidArgument, "transform position must be finite");
-    }
-    const float qLength = std::sqrt((q.x * q.x) + (q.y * q.y) + (q.z * q.z) + (q.w * q.w));
-    if (!std::isfinite(qLength) || std::abs(qLength - 1.0F) > 1e-2F) {
-        return makeError(ErrorCode::InvalidArgument,
-                         "transform rotation must be a unit quaternion");
-    }
-    if (!positive(s.x) || !positive(s.y) || !positive(s.z)) {
-        return makeError(ErrorCode::InvalidArgument, "transform scale must be positive and finite");
-    }
-    return Transform{.position = p, .rotation = normalize(q), .scale = s};
-}
-
-[[nodiscard]] Result<void> validateColor(const Vec3& color) {
-    const std::array<float, 3> c{color.x, color.y, color.z};
-    const bool valid =
-        std::ranges::all_of(c, [](float v) { return std::isfinite(v) && v >= 0.0F; });
-    const bool lit = std::ranges::any_of(c, [](float v) { return v > 0.0F; });
-    if (!valid || !lit) {
-        return makeError(ErrorCode::InvalidArgument,
-                         "light color must be finite, non-negative and not black");
-    }
-    return {};
-}
-
-[[nodiscard]] Result<void> validateLight(const Light& light) {
-    if (!std::isfinite(light.intensity) || light.intensity < 0.0F) {
-        return makeError(ErrorCode::InvalidArgument, "light intensity must be finite and >= 0");
-    }
-    if (!std::isfinite(light.outerCone) || !std::isfinite(light.innerCone) ||
-        light.innerCone < 0.0F || light.innerCone > light.outerCone) {
-        return makeError(ErrorCode::InvalidArgument, "spot cones need 0 <= inner <= outer");
-    }
-    if (!positive(light.size.x) || !positive(light.size.y)) {
-        return makeError(ErrorCode::InvalidArgument, "rect light size must be positive");
-    }
-    return validateColor(light.color);
 }
 
 [[nodiscard]] Quat nlerp(const Quat& a, Quat b, float t) noexcept {
@@ -81,14 +37,6 @@ namespace {
 
 constexpr std::size_t kMaxNameBytes = sizeof(Name::value) - 1;
 
-[[nodiscard]] Result<void> validateSpin(const Spin& spin) {
-    const float axisLength = length(spin.axis);
-    if (!std::isfinite(axisLength) || std::abs(axisLength - 1.0F) > 1e-3F ||
-        !std::isfinite(spin.radiansPerSecond)) {
-        return makeError(ErrorCode::InvalidArgument, "spin needs a unit axis and a finite rate");
-    }
-    return {};
-}
 
 [[nodiscard]] Result<void> validatePhysics(const Registry& registry, const SpawnEntity& c) {
     if (!c.rigidBody && !c.character) {
@@ -124,6 +72,15 @@ constexpr std::size_t kMaxNameBytes = sizeof(Name::value) - 1;
             return std::unexpected(valid.error());
         }
     }
+    if (c.script && !validScriptName(std::string_view(c.script->name.data(),
+                                                      strnlen(c.script->name.data(), 64)))) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "script names are 1-63 bytes of [A-Za-z0-9_.-]");
+    }
+    if (c.scriptState &&
+        !std::ranges::all_of(c.scriptState->values, [](double v) { return std::isfinite(v); })) {
+        return makeError(ErrorCode::InvalidArgument, "ScriptState values must be finite");
+    }
     if (c.spin) {
         if (auto valid = validateSpin(*c.spin); !valid) {
             return std::unexpected(valid.error());
@@ -145,6 +102,12 @@ constexpr std::size_t kMaxNameBytes = sizeof(Name::value) - 1;
     }
     if (c.spin) {
         registry.set(entity, *c.spin);
+    }
+    if (c.script) {
+        registry.set(entity, *c.script);
+    }
+    if (c.scriptState) {
+        registry.set(entity, *c.scriptState);
     }
     if (c.rigidBody) {
         registry.set(entity, *c.rigidBody);
@@ -294,9 +257,12 @@ std::string_view nameOf(const Registry& registry, Entity entity) noexcept {
     return text.substr(0, text.find('\0'));
 }
 
-World::World(Registry registry, physics::World physics, JobSystem* jobs)
-    : registry_(std::move(registry)), physics_(std::move(physics)), schedule_(simulation()),
-      jobs_(jobs) {}
+World::World(Registry registry, std::vector<ScriptSource> scripts, physics::World physics,
+             JobSystem* jobs)
+    : registry_(std::move(registry)), physics_(std::move(physics)), scripts_(std::move(scripts)),
+      host_(new ScriptHost), schedule_(simulation()), jobs_(jobs) {
+    host_->load(scripts_);
+}
 
 Result<World> World::create(Registry initial, JobSystem* jobs) {
     for (const Entity entity : initial.entities()) {
@@ -322,10 +288,20 @@ Result<World> World::create(Registry initial, JobSystem* jobs) {
     if (auto built = rebuildPhysics(*physics, initial); !built) {
         return std::unexpected(built.error());
     }
-    return World(std::move(initial), std::move(*physics), jobs);
+    return World(std::move(initial), {}, std::move(*physics), jobs);
 }
 
 Result<World> World::create(const Snapshot& snapshot, JobSystem* jobs) {
+    for (std::size_t i = 0; i < snapshot.scripts.size(); ++i) {
+        const ScriptSource& script = snapshot.scripts[i];
+        if (!validScriptName(script.name) || script.source.size() > kMaxScriptBytes ||
+            (i > 0 && snapshot.scripts[i - 1].name >= script.name)) {
+            return makeError(ErrorCode::InvalidArgument, "snapshot scripts are malformed");
+        }
+        if (auto compiled = ScriptHost::compile(script.source); !compiled) {
+            return std::unexpected(compiled.error());
+        }
+    }
     auto physics = createPhysics(jobs);
     if (!physics) {
         return std::unexpected(physics.error());
@@ -336,7 +312,7 @@ Result<World> World::create(const Snapshot& snapshot, JobSystem* jobs) {
     if (auto restored = physics->restoreState(snapshot.physics); !restored) {
         return std::unexpected(restored.error());
     }
-    World world(snapshot.registry, std::move(*physics), jobs);
+    World world(snapshot.registry, snapshot.scripts, std::move(*physics), jobs);
     world.tickIndex_ = snapshot.tick;
     return world;
 }
@@ -344,19 +320,34 @@ Result<World> World::create(const Snapshot& snapshot, JobSystem* jobs) {
 Snapshot World::snapshot() const {
     BinaryWriter physics;
     physics_.saveState(physics);
-    return Snapshot{.registry = registry_, .physics = physics.take(), .tick = tickIndex_};
+    return Snapshot{
+        .registry = registry_, .scripts = scripts_, .physics = physics.take(), .tick = tickIndex_};
 }
 
 std::uint64_t World::stateHash() const {
     BinaryWriter state;
     registry_.writeCanonical(state);
+    state.u64(scripts_.size());
+    for (const ScriptSource& script : scripts_) {
+        state.string(script.name);
+        state.string(script.source);
+    }
     physics_.saveState(state);
     return hash64(state.view());
 }
 
 Result<CommandResult> World::execute(const Command& command) {
-    return std::visit([this](const auto& c) { return run(registry_, physics_, c); }, command);
+    return std::visit(
+        [this](const auto& c) -> Result<CommandResult> {
+            if constexpr (std::is_same_v<std::remove_cvref_t<decltype(c)>, SetScript>) {
+                return setScript(c);
+            } else {
+                return run(registry_, physics_, c);
+            }
+        },
+        command);
 }
+
 Result<CommandResult> World::apply(const Command& command) {
     auto result = execute(command);
     if (!result) {
@@ -402,6 +393,8 @@ Result<void> World::rollback() {
     // Structure from the registry (bodies added, removed or reconfigured since begin), then the
     // step state. Both come from this world, so neither can fail.
     registry_ = std::move(snapshot_->registry);
+    scripts_ = std::move(snapshot_->scripts);
+    host_->load(scripts_);
     const bool rebuilt = rebuildPhysics(physics_, registry_).has_value();
     const bool restored = physics_.restoreState(snapshot_->physics).has_value();
     KAGAMI_ASSERT(rebuilt && restored, "rollback snapshot does not match its world");
@@ -426,6 +419,7 @@ void World::tick() {
     KAGAMI_ASSERT(!snapshot_, "tick() called while a transaction is open");
     constexpr float kTickSeconds = 1.0F / static_cast<float>(kTicksPerSecond);
     schedule_.run(registry_, jobs_, kTickSeconds);
+    host_->run(registry_, tickIndex_, scriptErrors_);
     stepPhysics(physics_, registry_, kTickSeconds, moves_);
     ++tickIndex_;
 }

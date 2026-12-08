@@ -1,0 +1,231 @@
+// SPDX-License-Identifier: Apache-2.0
+// Luau host (Charter §19.4): stateless per-tick handlers whose only memory is ECS components,
+// a sandbox without filesystem/network/wall clock, contained errors and budgets, and rollback /
+// replay determinism with script-driven state (roadmap Planning Rule 6).
+#include <kagami/core/jobs.hpp>
+#include <kagami/runtime/replay.hpp>
+#include <kagami/runtime/world.hpp>
+
+#include <doctest/doctest.h>
+
+#include <cstdint>
+#include <cstring>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace kagami::runtime {
+namespace {
+
+World makeWorld() {
+    auto world = World::create(Registry{});
+    REQUIRE(world.has_value());
+    return std::move(*world);
+}
+
+void load(World& world, std::string name, std::string source) {
+    const auto loaded =
+        world.apply(SetScript{.name = std::move(name), .source = std::move(source)});
+    INFO((loaded ? std::string{} : loaded.error().message));
+    REQUIRE(loaded.has_value());
+}
+
+Script scriptNamed(std::string_view name) {
+    Script script;
+    std::memcpy(script.name.data(), name.data(), name.size());
+    return script;
+}
+
+Entity spawnScripted(World& world, std::string_view script, Transform transform = {}) {
+    const auto spawned = world.apply(SpawnEntity{.name = std::string(script),
+                                                 .light = Light{.kind = LightKind::Spot},
+                                                 .script = scriptNamed(script),
+                                                 .scriptState = ScriptState{},
+                                                 .transform = transform});
+    REQUIRE(spawned.has_value());
+    return spawned->entity;
+}
+
+const ScriptState& stateOf(const World& world, Entity entity) {
+    const auto* state = world.registry().get<ScriptState>(entity);
+    REQUIRE(state != nullptr);
+    return *state;
+}
+
+/// Counts in ScriptState and in a global; moves up 1 cm and brightens a light every tick.
+constexpr std::string_view kCounter = R"(
+counter = (counter or 0) + 1 -- a global: must not survive to the next tick
+function tick(self)
+    local s = kagami.get(self, "ScriptState")
+    s.values[1] = s.values[1] + 1
+    s.values[2] = counter
+    s.values[3] = kagami.random()
+    kagami.set(self, "ScriptState", s)
+    local t = kagami.get(self, "Transform")
+    t.position[2] = t.position[2] + 0.01
+    kagami.set(self, "Transform", { position = t.position })
+    kagami.set(self, "Light", { intensity = s.values[1] * 10 })
+end
+)";
+
+TEST_CASE("script handlers are stateless and keep their state in components") {
+    World world = makeWorld();
+    load(world, "counter", std::string(kCounter));
+    const Entity a = spawnScripted(world, "counter");
+    for (int i = 0; i < 5; ++i) {
+        world.tick();
+    }
+    CHECK(world.scriptErrors().empty());
+    const ScriptState& state = stateOf(world, a);
+    CHECK(state.values[0] == 5.0);
+    CHECK(state.values[1] == 1.0); // The global restarted every tick.
+    CHECK(state.values[2] >= 0.0);
+    CHECK(state.values[2] < 1.0);
+    CHECK(world.registry().get<Transform>(a)->position.y == doctest::Approx(0.05));
+    CHECK(world.registry().get<Light>(a)->intensity == doctest::Approx(50.0F));
+}
+
+TEST_CASE("the sandbox has no filesystem, network, wall clock or VM introspection") {
+    World world = makeWorld();
+    load(world, "probe", R"(
+function tick(self)
+    local hidden = 0
+    for _, name in { "os", "io", "debug", "require", "print", "getfenv", "setfenv",
+                     "gcinfo", "collectgarbage", "loadstring", "dofile", "coroutine" } do
+        if _G[name] ~= nil then hidden = hidden + 1 end
+    end
+    if math.random ~= nil or math.randomseed ~= nil then hidden = hidden + 100 end
+    local ok = pcall(function() math.pi = 3 end)
+    if ok then hidden = hidden + 1000 end
+    kagami.set(self, "ScriptState", { values = { hidden, 0, 0, 0, 0, 0, 0, 0 } })
+end
+)");
+    const Entity e = spawnScripted(world, "probe");
+    world.tick();
+    CHECK(world.scriptErrors().empty());
+    CHECK(stateOf(world, e).values[0] == 0.0);
+}
+
+TEST_CASE("errors and budget overruns abort only the failing handler and its writes") {
+    World world = makeWorld();
+    load(world, "loop", R"(
+function tick(self)
+    kagami.set(self, "ScriptState", { values = { 7, 0, 0, 0, 0, 0, 0, 0 } })
+    while true do end
+end
+)");
+    load(world, "hog", R"(
+function tick(self)
+    local t = {}
+    for i = 1, 1e9 do t[i] = string.rep("x", 1024) .. i end
+end
+)");
+    load(world, "bad", R"(
+function tick(self)
+    kagami.set(self, "Transform", { position = { 0, 0/0, 0 } })
+end
+)");
+    load(world, "counter", std::string(kCounter));
+    const Entity loop = spawnScripted(world, "loop");
+    spawnScripted(world, "hog");
+    spawnScripted(world, "bad");
+    const Entity good = spawnScripted(world, "counter");
+    // A script name that is not loaded is reported, not fatal.
+    spawnScripted(world, "missing");
+    world.tick();
+    world.tick();
+    CHECK(stateOf(world, loop).values[0] == 0.0); // The write before the overrun was dropped.
+    CHECK(stateOf(world, good).values[0] == 2.0);
+    const auto& errors = world.scriptErrors();
+    REQUIRE(errors.size() == 8);
+    CHECK(errors[0].entity == loop);
+    CHECK(errors[0].message.contains("instruction budget"));
+    CHECK((errors[1].message.contains("memory") || errors[1].message.contains("budget")));
+    CHECK(errors[2].message.contains("Transform.position"));
+    CHECK(errors[3].message.contains("no script named 'missing'"));
+    CHECK(errors[4].tick == 1);
+}
+
+TEST_CASE("scripts write only the components and bodies they may drive") {
+    World world = makeWorld();
+    load(world, "pushy", R"(
+function tick(self)
+    local ok, err = pcall(kagami.set, self, "RigidBody", {})
+    if ok or not string.find(err, "cannot write") then error("RigidBody was writable") end
+    kagami.set(self, "Transform", {})
+end
+)");
+    const auto body = world.apply(SpawnEntity{.name = "crate",
+                                              .rigidBody = RigidBody{},
+                                              .script = scriptNamed("pushy"),
+                                              .scriptState = ScriptState{}});
+    REQUIRE(body.has_value());
+    world.tick();
+    REQUIRE(world.scriptErrors().size() == 1);
+    CHECK(world.scriptErrors()[0].message.contains("kinematic"));
+}
+
+TEST_CASE("SetScript validates names and sources and is journaled") {
+    World world = makeWorld();
+    CHECK_FALSE(world.apply(SetScript{.name = "a b", .source = "function tick() end"}));
+    CHECK_FALSE(world.apply(SetScript{.name = "x", .source = "function tick( end"}));
+    CHECK_FALSE(world.apply(SetScript{.name = "x", .source = ""})); // Not loaded.
+    CHECK_FALSE(world.apply(
+        SetScript{.name = "x", .source = std::string(kMaxScriptBytes + 1, ' ')}));
+    load(world, "x", "function tick() end");
+    load(world, "x", ""); // Unload.
+    CHECK(world.scripts().empty());
+    CHECK(world.journal().size() == 2);
+}
+
+TEST_CASE("rollback restores scripts and script-driven state; replay reproduces them") {
+    auto jobs = JobSystem::create({.workerCount = 2});
+    REQUIRE(jobs.has_value());
+    auto created = World::create(Registry{}, jobs->get());
+    REQUIRE(created.has_value());
+    World world = std::move(*created);
+    load(world, "counter", std::string(kCounter));
+    spawnScripted(world, "counter");
+    for (int i = 0; i < 3; ++i) {
+        world.tick();
+    }
+    const Snapshot start = world.snapshot();
+    const std::size_t journalStart = world.journal().size();
+    const std::uint64_t before = world.stateHash();
+
+    REQUIRE(world.begin());
+    load(world, "counter", "function tick(self) end");
+    load(world, "extra", "function tick(self) end");
+    REQUIRE(world.rollback());
+    CHECK(world.stateHash() == before);
+    CHECK(world.scripts().size() == 1);
+
+    // Record: a hot reload, a second scripted entity and 120 ticks.
+    std::vector<std::uint64_t> recorded;
+    for (int i = 0; i < 120; ++i) {
+        if (i == 30) {
+            load(world, "counter", std::string(kCounter) + "\n-- reloaded\n");
+        }
+        if (i == 60) {
+            spawnScripted(world, "counter", Transform{.position = {1.0, 0.0, 0.0}});
+        }
+        world.tick();
+        recorded.push_back(world.stateHash());
+    }
+    const std::vector<JournalEntry> journal(world.journal().begin() +
+                                                static_cast<std::ptrdiff_t>(journalStart),
+                                            world.journal().end());
+    const Session session{.start = start, .journal = journal, .hashes = recorded};
+    const auto read = readSession(writeSession(session));
+    REQUIRE(read.has_value());
+    for (int run = 0; run < 3; ++run) {
+        const auto replayed = World::replay(read->start, read->journal, recorded.size(),
+                                            run == 1 ? jobs->get() : nullptr);
+        REQUIRE(replayed.has_value());
+        CHECK(*replayed == recorded);
+    }
+}
+
+} // namespace
+} // namespace kagami::runtime

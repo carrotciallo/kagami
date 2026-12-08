@@ -174,7 +174,7 @@ velocities. `SetCharacterInput` sets the input component. Removing or teleportin
 the sleeping bodies around its old place, in id order. A teleported character refreshes its
 contacts and ground state.
 
-**Snapshot and rollback.** `runtime::Snapshot` is the registry (§2), Jolt's saved step state
+**Snapshot and rollback.** `runtime::Snapshot` is the registry (§2), the loaded scripts (§7), Jolt's saved step state
 (`PhysicsSystem::SaveState` with every state section, then each character's state in id order),
 and the tick index. Jolt's state does not cover bodies added, removed or reconfigured. Rollback
 therefore clears the physics world, recreates every body and character from the snapshot's
@@ -184,18 +184,19 @@ and a recreated body reuses its id, so bodies added since the last step get thei
 invalidated before it. That set is part of the saved state. `World::create(Snapshot)` resumes from a
 snapshot the same way.
 
-**State hash.** `World::stateHash()` is XXH3-64 over the registry's canonical stream followed by
-the physics state bytes.
+**State hash.** `World::stateHash()` is XXH3-64 over the registry's canonical stream, the loaded
+scripts (name and source, by name) and the physics state bytes.
 
 **Session file.** `runtime::writeSession` / `readSession` (`replay.hpp`), extension `.krpl`:
 
 | Field | Encoding |
 | :--- | :--- |
-| Magic, version | `u32` `KRPL`, `u32` 1 |
+| Magic, version | `u32` `KRPL`, `u32` 3 |
 | Start tick | `u64` |
 | Start registry | Canonical stream (§2) |
+| Start scripts | `u64` count, then per script: name and source as `u32`-length strings |
 | Start physics state | `u64` size, then bytes |
-| Journal | `u64` count, then per entry: `u64` tick, `u8` command index, the command's fields in declaration order (`std::optional` as a `u8` flag plus the value) |
+| Journal | `u64` count, then per entry: `u64` tick, `u64` transaction id, `u8` command index, the command's fields in declaration order (`std::optional` as a `u8` flag plus the value) |
 | Hashes | `u64` count, then one `u64` state hash per tick from the start tick |
 
 The file embeds the Jolt state stream, so it is a same-binary artifact with no compatibility
@@ -209,7 +210,8 @@ journal entries of each tick before simulating it, and returns the hash after ev
 committed commands are journaled, so a rolled-back transaction leaves no trace in the replay.
 
 **Determinism gate.** `tests/runtime/replay_probe.cpp` records a scripted 10-minute
-(36000-tick) session with debris, a kinematic sweeper, four walking characters, and periodic
+(36000-tick) session with debris, a kinematic sweeper, a Luau-driven kinematic paddle (§7),
+four walking characters, and periodic
 reconfiguration, teleports, and committed and rolled-back structural edits. The
 `runtime.replay.determinism` test replays it in three processes on four workers. Every
 per-tick hash must match the recording, and the three digests must be identical (same binary,
@@ -219,4 +221,46 @@ same machine, Charter §4).
 needs no origin rebasing. A test runs the same well-conditioned scene at the origin and at
 (100 km, 0, −100 km) and requires matching relative positions within 1 mm.
 
-MCP tools for physics components and replay are deferred to Phase 6.
+The journal records a transaction id per entry: every command applied outside a transaction is
+its own transaction, and all commands of a committed transaction share one id.
+
+## 7. Scripting (Luau)
+
+**Model** (Charter §19.4). Luau 0.748 (`Luau.VM`, `Luau.Compiler`) is linked privately into
+`engine/runtime`; scripts reach the engine only through the host in
+`runtime/src/script_host.cpp`. Luau has no VM snapshot, so scripts are stateless per-tick
+handlers:
+
+- `SetScript {name, source}` (a journaled command) compiles and loads a script; the same name
+  hot-reloads it at the frame boundary, and an empty source unloads it. Loaded scripts are part
+  of `Snapshot`, the state hash and the session file, so rollback and replay restore them.
+- A `Script {name}` component makes an entity call that script's global `tick(self)` every
+  tick, after the schedule and before the physics step, in entity index order.
+- Every call loads the chunk into a fresh sandboxed thread (`luaL_sandboxthread`), so globals
+  and upvalues never survive a call. Persistent state lives in components, typically
+  `ScriptState {values: double[8]}`.
+
+**API** (a read-only `kagami` table):
+
+| Function | Meaning |
+| :--- | :--- |
+| `kagami.get(id, component)` | The component as a table (scalars as numbers, vectors and quaternions as arrays, enums as names), or `nil` |
+| `kagami.set(id, component, fields)` | Overwrites the given fields of `Transform`, `Light`, `Spin`, `CharacterInput` or `ScriptState`; validated like commands; `Transform` only for entities without physics or with a kinematic body |
+| `kagami.random()` | `[0, 1)` from a core `Pcg32` seeded by (tick, entity) |
+| `kagami.tick()`, `kagami.dt` | Tick index and the 1/60 s step |
+
+A call's writes are buffered and applied when it returns, so entities later in the order see
+them, and reads inside a call see the call's own writes.
+
+**Sandbox.** Only the base, table, string, math, bit32, utf8, buffer and vector libraries are
+opened. `os`, `io`, `debug`, `coroutine`, `print`, `getfenv`/`setfenv`, `gcinfo`,
+`collectgarbage`, `math.random` and `math.randomseed` are absent, and `luaL_sandbox` makes every
+library and global table read-only. There is no `require`, `loadstring`, file, network or wall
+clock access. Iterating tables keyed by tables or functions follows addresses, so scripts must
+not let that order affect state.
+
+**Budgets and errors.** A call may reach 1,000,000 interrupt safepoints (calls, returns and loop
+back edges), and the VM may hold 64 MiB. A Luau error or an overrun aborts only that call: its
+writes are dropped, the other entities still run, and a `ScriptError {tick, entity, message}`
+is kept (the last 64, as diagnostics outside the state hash). Luau's C++ exceptions never leave
+the host.
