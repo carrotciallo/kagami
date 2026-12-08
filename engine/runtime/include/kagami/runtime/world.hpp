@@ -18,6 +18,7 @@
 #include <kagami/core/jobs.hpp>
 #include <kagami/core/math.hpp>
 #include <kagami/physics/world.hpp>
+#include <kagami/runtime/actions.hpp>
 #include <kagami/runtime/ecs.hpp>
 #include <kagami/runtime/schedule.hpp>
 
@@ -74,8 +75,14 @@ struct SetScript {
     std::string name;   ///< 1-63 bytes of [A-Za-z0-9_.-].
     std::string source; ///< Luau source, at most kMaxScriptBytes; defines `tick(self)`.
 };
+/// The action input of the ticks from now on (ActionMapper::sample()). Not a scene edit: it
+/// leaves revision() unchanged.
+struct SetActionState {
+    ActionState state;
+};
 using Command = std::variant<SpawnEntity, RemoveEntity, SetTransform, SetLight, SetCamera,
-                             SetRigidBody, SetCharacterInput, SetScript>;
+                             SetRigidBody, SetCharacterInput, SetActionState,
+                             SetScript>;
 
 struct JournalEntry {
     std::uint64_t tick = 0; ///< Applied before simulating this tick.
@@ -99,13 +106,15 @@ struct ScriptError {
     std::string message;
 };
 
-/// Everything a tick reads: the registry, the loaded scripts and the physics step state, at a
+/// Everything a tick reads: the registry, the loaded scripts, the physics step state and the
+/// action input, at a
 /// tick index.
 struct Snapshot {
     Registry registry;
     std::vector<ScriptSource> scripts; ///< Sorted by name.
     std::vector<std::byte> physics;    ///< physics::World::saveState().
     std::uint64_t tick = 0;
+    ActionState actions;
 };
 
 /// What a command changed, for history resets and MCP replies.
@@ -199,7 +208,11 @@ public:
     }
     static constexpr std::size_t kMaxScriptErrors = 64;
 
-    /// XXH3 over the registry's canonical stream, the scripts and the physics state.
+    /// The action input ticks currently read (SetActionState).
+    [[nodiscard]] const ActionState& actions() const noexcept { return actions_; }
+
+    /// XXH3 over the registry's canonical stream, the scripts, the physics state and the action
+    /// input.
     [[nodiscard]] std::uint64_t stateHash() const;
     [[nodiscard]] const std::vector<JournalEntry>& journal() const noexcept { return journal_; }
     /// Increments on every applied command and rollback (renderer history resets, §21.2).
@@ -224,6 +237,7 @@ private:
     Registry registry_;
     physics::World physics_;
     std::vector<physics::CharacterMove> moves_; ///< Per-tick scratch.
+    ActionState actions_;
     std::optional<Snapshot> snapshot_;
     std::vector<Command> pending_; ///< Commands of the open transaction, in order.
     std::vector<JournalEntry> journal_;

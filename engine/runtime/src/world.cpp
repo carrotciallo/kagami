@@ -302,6 +302,9 @@ Result<World> World::create(const Snapshot& snapshot, JobSystem* jobs) {
             return std::unexpected(compiled.error());
         }
     }
+    if (auto valid = validateActionState(snapshot.actions); !valid) {
+        return std::unexpected(valid.error());
+    }
     auto physics = createPhysics(jobs);
     if (!physics) {
         return std::unexpected(physics.error());
@@ -314,6 +317,7 @@ Result<World> World::create(const Snapshot& snapshot, JobSystem* jobs) {
     }
     World world(snapshot.registry, snapshot.scripts, std::move(*physics), jobs);
     world.tickIndex_ = snapshot.tick;
+    world.actions_ = snapshot.actions;
     return world;
 }
 
@@ -321,7 +325,11 @@ Snapshot World::snapshot() const {
     BinaryWriter physics;
     physics_.saveState(physics);
     return Snapshot{
-        .registry = registry_, .scripts = scripts_, .physics = physics.take(), .tick = tickIndex_};
+        .registry = registry_,
+        .scripts = scripts_,
+        .physics = physics.take(),
+        .tick = tickIndex_,
+        .actions = actions_};
 }
 
 std::uint64_t World::stateHash() const {
@@ -333,13 +341,20 @@ std::uint64_t World::stateHash() const {
         state.string(script.source);
     }
     physics_.saveState(state);
+    write(state, actions_);
     return hash64(state.view());
 }
 
 Result<CommandResult> World::execute(const Command& command) {
     return std::visit(
-        [this](const auto& c) -> Result<CommandResult> {
-            if constexpr (std::is_same_v<std::remove_cvref_t<decltype(c)>, SetScript>) {
+        [this]<typename C>(const C& c) -> Result<CommandResult> {
+            if constexpr (std::is_same_v<C, SetActionState>) {
+                if (auto valid = validateActionState(c.state); !valid) {
+                    return std::unexpected(valid.error());
+                }
+                actions_ = c.state;
+                return CommandResult{};
+            } else if constexpr (std::is_same_v<C, SetScript>) {
                 return setScript(c);
             } else {
                 return run(registry_, physics_, c);
@@ -353,7 +368,9 @@ Result<CommandResult> World::apply(const Command& command) {
     if (!result) {
         return result;
     }
-    ++revision_;
+    if (!std::holds_alternative<SetActionState>(command)) {
+        ++revision_; // Input is not a scene edit: renderer history stays valid.
+    }
     if (snapshot_) {
         pending_.push_back(command);
     } else {
@@ -395,6 +412,7 @@ Result<void> World::rollback() {
     registry_ = std::move(snapshot_->registry);
     scripts_ = std::move(snapshot_->scripts);
     host_->load(scripts_);
+    actions_ = snapshot_->actions;
     const bool rebuilt = rebuildPhysics(physics_, registry_).has_value();
     const bool restored = physics_.restoreState(snapshot_->physics).has_value();
     KAGAMI_ASSERT(rebuilt && restored, "rollback snapshot does not match its world");
