@@ -204,6 +204,22 @@ target_link_libraries(kagami_runtime_tests PRIVATE kagami::runtime doctest::doct
 kagami_configure_target(kagami_runtime_tests)
 add_test(NAME runtime.unit COMMAND kagami_runtime_tests)
 
+# Phase 5b replay gate: record a 10-minute (36000-tick) physics session once, then replay it in
+# three processes on the job system; each must match the recorded per-tick hashes and print the
+# same digest.
+add_executable(kagami_replay_probe runtime/replay_probe.cpp)
+target_link_libraries(kagami_replay_probe PRIVATE kagami::runtime)
+kagami_configure_target(kagami_replay_probe)
+set(_kagami_session "${CMAKE_CURRENT_BINARY_DIR}/replay_session.krpl")
+add_test(NAME runtime.replay.record
+    COMMAND kagami_replay_probe record "${_kagami_session}" 36000)
+set_tests_properties(runtime.replay.record PROPERTIES FIXTURES_SETUP replay_session)
+add_test(NAME runtime.replay.determinism
+    COMMAND "${CMAKE_COMMAND}"
+            "-DRUN=${_kagami_run}$<TARGET_FILE:kagami_replay_probe>;replay;${_kagami_session}" -DRUNS=3
+            -P "${PROJECT_SOURCE_DIR}/cmake/KagamiCompareRuns.cmake")
+set_tests_properties(runtime.replay.determinism PROPERTIES FIXTURES_REQUIRED replay_session)
+
 # --- agent_mcp -----------------------------------------------------------------------------------
 
 add_executable(kagami_agent_mcp_tests agent_mcp/perception_test.cpp)
