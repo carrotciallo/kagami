@@ -153,18 +153,18 @@ std::string writeSceneJson(const Registry& registry) {
     }
     yyjson_mut_obj_add_val(doc.get(), root, "resources", resources);
 
-    const auto entities = registry.entities() | std::ranges::to<std::vector>();
+    // Scene ids are 1-based positions in the canonical entity order.
     std::map<std::uint64_t, std::uint64_t> ids;
-    for (std::size_t i = 0; i < entities.size(); ++i) {
-        ids.emplace(entities[i].packed(), i + 1);
+    for (const Entity entity : registry.entities()) {
+        ids.emplace(entity.packed(), ids.size() + 1);
     }
     yyjson_mut_val* list = yyjson_mut_arr(doc.get());
-    for (std::size_t i = 0; i < entities.size(); ++i) {
+    for (const Entity entity : registry.entities()) {
         yyjson_mut_val* item = yyjson_mut_obj(doc.get());
-        yyjson_mut_obj_add_uint(doc.get(), item, "id", i + 1);
+        yyjson_mut_obj_add_uint(doc.get(), item, "id", ids.at(entity.packed()));
         yyjson_mut_val* components = yyjson_mut_obj(doc.get());
         for (std::uint32_t id = 0; id < kComponentCount; ++id) {
-            const void* storage = registry.component(entities[i], id);
+            const void* storage = registry.component(entity, id);
             if (storage == nullptr) {
                 continue;
             }

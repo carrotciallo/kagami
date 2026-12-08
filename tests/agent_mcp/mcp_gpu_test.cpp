@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <iterator>
 #include <limits>
 #include <ranges>
 #include <string>
@@ -99,8 +100,9 @@ TEST_CASE("A8: picks land within 1 mm, at the origin and 100 km away") {
         const std::uint64_t bottleId = room.entity("WaterBottle");
         // Keep the room and WaterBottle (at -X, -Z, behind the room-wall camera frustum).
         // Snapshot: entity_remove mutates the registry being listed.
-        for (const runtime::Entity e :
-             room.world.registry().entities() | std::ranges::to<std::vector>()) {
+        std::vector<runtime::Entity> snapshot;
+        std::ranges::copy(room.world.registry().entities(), std::back_inserter(snapshot));
+        for (const runtime::Entity e : snapshot) {
             if (e.packed() != roomId && e.packed() != bottleId) {
                 room.call("entity_remove", std::format(R"({{"id":{}}})", e.packed()));
             }

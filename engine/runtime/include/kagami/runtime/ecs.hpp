@@ -65,7 +65,7 @@ public:
     /// Live entity at `index` (e.g. a GPU pick result), or an invalid handle.
     [[nodiscard]] Entity entityAt(std::uint32_t index) const noexcept;
     /// Live entities in index order (the canonical order), as a non-allocating view. create()
-    /// invalidates it; use std::ranges::to<std::vector>() for a snapshot.
+    /// invalidates it; copy it into a vector for a snapshot.
     [[nodiscard]] auto entities() const {
         return std::views::iota(std::uint32_t{0}, static_cast<std::uint32_t>(slots_.size())) |
                std::views::filter([this](std::uint32_t index) { return slots_[index].alive; }) |

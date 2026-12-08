@@ -7,7 +7,9 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cstddef>
+#include <iterator>
 #include <ranges>
 #include <string>
 #include <string_view>
@@ -54,7 +56,8 @@ TEST_CASE("v1 scenes migrate to v2 components and resources") {
     REQUIRE(parsed.has_value());
     const Registry& registry = *parsed;
     REQUIRE(registry.size() == 3);
-    const auto entities = registry.entities() | std::ranges::to<std::vector>();
+    std::vector<runtime::Entity> entities;
+    std::ranges::copy(registry.entities(), std::back_inserter(entities));
     CHECK(name(registry, entities[0]) == "sun");
     CHECK(registry.get<runtime::Light>(entities[0])->kind == runtime::LightKind::Directional);
     CHECK(registry.get<runtime::Light>(entities[0])->color.y == doctest::Approx(0.9F));

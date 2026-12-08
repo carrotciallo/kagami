@@ -26,9 +26,7 @@ public:
     void i32(std::int32_t value) { raw(value); }
     void f32(float value) { raw(value); }
     void f64(double value) { raw(value); }
-    void bytes(std::span<const std::byte> data) {
-        bytes_.insert(bytes_.end(), data.begin(), data.end());
-    }
+    void bytes(std::span<const std::byte> data) { append(data); }
     /// Length-prefixed (u32) UTF-8 text.
     void string(std::string_view text) {
         u32(static_cast<std::uint32_t>(text.size()));
@@ -42,8 +40,14 @@ public:
 private:
     template <typename T>
     void raw(T value) {
-        const auto bytes = std::bit_cast<std::array<std::byte, sizeof(T)>>(value);
-        bytes_.insert(bytes_.end(), bytes.begin(), bytes.end());
+        append(std::bit_cast<std::array<std::byte, sizeof(T)>>(value));
+    }
+    // resize + copy rather than vector::insert: GCC 14 at -O3 reports a false
+    // -Wstringop-overflow on the inlined range-insert growth path.
+    void append(std::span<const std::byte> data) {
+        const std::size_t offset = bytes_.size();
+        bytes_.resize(offset + data.size());
+        std::ranges::copy(data, bytes_.begin() + static_cast<std::ptrdiff_t>(offset));
     }
 
     std::vector<std::byte> bytes_;

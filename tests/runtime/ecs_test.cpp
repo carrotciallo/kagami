@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <iterator>
 #include <memory>
 #include <ranges>
 #include <utility>
@@ -70,7 +71,8 @@ TEST_CASE("entities are generational: indices are reused LIFO and stale handles 
 
 TEST_CASE("adding and removing components moves rows between archetypes and keeps data") {
     Registry registry = populated(2000);
-    const auto all = registry.entities() | std::ranges::to<std::vector>();
+    std::vector<runtime::Entity> all;
+    std::ranges::copy(registry.entities(), std::back_inserter(all));
     REQUIRE(all.size() == 2000);
     // Default-construction applies schema defaults.
     const Entity lit = all[10];
@@ -132,7 +134,8 @@ TEST_CASE("snapshot -> mutate -> rollback restores a byte-identical state") {
     const std::vector<std::byte> bytes = canonical(registry);
 
     // Structural and value mutations of every kind.
-    const auto all = registry.entities() | std::ranges::to<std::vector>();
+    std::vector<runtime::Entity> all;
+    std::ranges::copy(registry.entities(), std::back_inserter(all));
     registry.destroy(all[3]);
     registry.destroy(all[700]);
     const Entity spawned = registry.create(runtime::componentMask<Transform, Light>());
