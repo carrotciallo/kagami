@@ -1,0 +1,238 @@
+// SPDX-License-Identifier: Apache-2.0
+#include "physics_sync.hpp"
+
+#include <kagami/core/assert.hpp>
+
+#include <cmath>
+#include <format>
+#include <numbers>
+#include <string>
+
+namespace kagami::runtime {
+namespace {
+
+[[nodiscard]] bool positive(float value) noexcept {
+    return std::isfinite(value) && value > 0.0F;
+}
+
+[[nodiscard]] physics::BodyId bodyId(Entity entity) noexcept {
+    return physics::BodyId{entity.index()};
+}
+
+[[nodiscard]] physics::CharacterId characterId(Entity entity) noexcept {
+    return physics::CharacterId{entity.index()};
+}
+
+[[nodiscard]] physics::Pose pose(const Transform& transform) noexcept {
+    return {.position = transform.position, .rotation = transform.rotation};
+}
+
+[[nodiscard]] physics::Motion motion(MotionType type) noexcept {
+    switch (type) {
+    case MotionType::Static:
+        return physics::Motion::Static;
+    case MotionType::Kinematic:
+        return physics::Motion::Kinematic;
+    case MotionType::Dynamic:
+        return physics::Motion::Dynamic;
+    }
+    KAGAMI_ASSERT(false, "invalid MotionType");
+    return physics::Motion::Static;
+}
+
+[[nodiscard]] physics::ShapeType shape(ShapeKind kind) noexcept {
+    switch (kind) {
+    case ShapeKind::Box:
+        return physics::ShapeType::Box;
+    case ShapeKind::Sphere:
+        return physics::ShapeType::Sphere;
+    case ShapeKind::Capsule:
+        return physics::ShapeType::Capsule;
+    }
+    KAGAMI_ASSERT(false, "invalid ShapeKind");
+    return physics::ShapeType::Box;
+}
+
+} // namespace
+
+Result<physics::World> createPhysics(JobSystem* jobs) {
+    return physics::World::create(
+        {.maxBodies = kMaxPhysicsIndex, .maxCharacters = kMaxPhysicsIndex}, jobs);
+}
+
+Result<void> validateRigidBody(const RigidBody& body) {
+    const bool sized = [&body] {
+        switch (body.shape) {
+        case ShapeKind::Box:
+            return positive(body.halfExtents.x) && positive(body.halfExtents.y) &&
+                   positive(body.halfExtents.z);
+        case ShapeKind::Sphere:
+            return positive(body.radius);
+        case ShapeKind::Capsule:
+            return positive(body.radius) && positive(body.halfHeight);
+        }
+        return false;
+    }();
+    if (!sized) {
+        return makeError(ErrorCode::InvalidArgument, "rigid body shape sizes must be positive");
+    }
+    if (!std::isfinite(body.friction) || body.friction < 0.0F || !std::isfinite(body.restitution) ||
+        body.restitution < 0.0F || body.restitution > 1.0F || !positive(body.density)) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "rigid body needs friction >= 0, restitution in [0, 1], density > 0");
+    }
+    return {};
+}
+
+Result<void> validateCharacter(const Character& character) {
+    if (!positive(character.radius) || !positive(character.halfHeight) ||
+        !positive(character.maxSlope) || character.maxSlope >= std::numbers::pi_v<float> / 2.0F) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "character needs positive sizes and 0 < maxSlope < pi/2");
+    }
+    return {};
+}
+
+Result<void> validateCharacterInput(const CharacterInput& input) {
+    const Vec3& v = input.velocity;
+    if (!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z) ||
+        !std::isfinite(input.jumpSpeed) || input.jumpSpeed < 0.0F) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "character input needs a finite velocity and jumpSpeed >= 0");
+    }
+    return {};
+}
+
+Result<void> validatePhysicsIndex(std::uint32_t index) {
+    if (index >= kMaxPhysicsIndex) {
+        return makeError(
+            ErrorCode::OutOfMemory,
+            std::format("physics entities need an entity index below {}", kMaxPhysicsIndex));
+    }
+    return {};
+}
+
+void addBody(physics::World& physics, Entity entity, const RigidBody& body,
+             const Transform& transform, const physics::BodyState& state) {
+    const physics::BodyDesc desc{
+        .shape = {.type = shape(body.shape),
+                  .halfExtents = body.halfExtents,
+                  .radius = body.radius,
+                  .halfHeight = body.halfHeight},
+        .motion = motion(body.motion),
+        .pose = pose(transform),
+        .linearVelocity = state.linearVelocity,
+        .angularVelocity = state.angularVelocity,
+        .friction = body.friction,
+        .restitution = body.restitution,
+        .density = body.density,
+    };
+    // Components are validated at the command and scene boundaries.
+    const bool added = physics.addBody(desc, bodyId(entity)).has_value();
+    KAGAMI_ASSERT(added, "validated rigid body rejected by physics");
+}
+
+void addCharacter(physics::World& physics, Entity entity, const Character& character,
+                  const Transform& transform) {
+    const physics::CharacterDesc desc{.radius = character.radius,
+                                      .halfHeight = character.halfHeight,
+                                      .maxSlope = character.maxSlope,
+                                      .pose = pose(transform)};
+    const bool added = physics.addCharacter(desc, characterId(entity)).has_value();
+    KAGAMI_ASSERT(added, "validated character rejected by physics");
+}
+
+void removePhysics(physics::World& physics, const Registry& registry, Entity entity) {
+    if (registry.get<RigidBody>(entity) != nullptr) {
+        physics.removeBody(bodyId(entity));
+    }
+    if (registry.get<Character>(entity) != nullptr) {
+        physics.removeCharacter(characterId(entity));
+    }
+}
+
+void teleportPhysics(physics::World& physics, const Registry& registry, Entity entity,
+                     const Transform& transform) {
+    if (registry.get<RigidBody>(entity) != nullptr) {
+        physics.teleport(bodyId(entity), pose(transform));
+    }
+    if (registry.get<Character>(entity) != nullptr) {
+        physics.teleportCharacter(characterId(entity), pose(transform));
+    }
+}
+
+void replaceBody(physics::World& physics, Entity entity, const RigidBody& body) {
+    const physics::BodyState state = physics.bodyState(bodyId(entity));
+    physics.removeBody(bodyId(entity));
+    addBody(physics, entity, body,
+            Transform{.position = state.pose.position, .rotation = state.pose.rotation}, state);
+}
+
+Result<void> rebuildPhysics(physics::World& physics, const Registry& registry) {
+    physics.clear();
+    for (const Entity entity : registry.entities()) {
+        const auto* body = registry.get<RigidBody>(entity);
+        const auto* character = registry.get<Character>(entity);
+        if (body == nullptr && character == nullptr) {
+            continue;
+        }
+        if (body != nullptr && character != nullptr) {
+            return makeError(ErrorCode::InvalidArgument, std::string(kBodyOrCharacter));
+        }
+        const auto* transform = registry.get<Transform>(entity);
+        if (transform == nullptr) {
+            return makeError(ErrorCode::InvalidArgument,
+                             "physics entities need a Transform component");
+        }
+        if (auto valid = validatePhysicsIndex(entity.index()); !valid) {
+            return valid;
+        }
+        if (body != nullptr) {
+            if (auto valid = validateRigidBody(*body); !valid) {
+                return valid;
+            }
+            addBody(physics, entity, *body, *transform);
+        }
+        if (character != nullptr) {
+            if (auto valid = validateCharacter(*character); !valid) {
+                return valid;
+            }
+            addCharacter(physics, entity, *character, *transform);
+        }
+    }
+    return {};
+}
+
+void stepPhysics(physics::World& physics, Registry& registry, float seconds,
+                 std::vector<physics::CharacterMove>& moves) {
+    registry.each<const Transform, const RigidBody>(
+        [&](Entity entity, const Transform& transform, const RigidBody& body) {
+            if (body.motion == MotionType::Kinematic) {
+                physics.moveKinematic(bodyId(entity), pose(transform), seconds);
+            }
+        });
+    moves.clear();
+    registry.each<const Character, CharacterInput>([&](Entity entity, const Character&,
+                                                       CharacterInput& input) {
+        moves.push_back(
+            {.id = characterId(entity), .velocity = input.velocity, .jumpSpeed = input.jumpSpeed});
+        input.jumpSpeed = 0.0F;
+    });
+
+    physics.step(seconds, moves);
+
+    registry.each<Transform, const RigidBody>(
+        [&](Entity entity, Transform& transform, const RigidBody& body) {
+            if (body.motion == MotionType::Dynamic) {
+                const physics::Pose current = physics.bodyState(bodyId(entity)).pose;
+                transform.position = current.position;
+                transform.rotation = current.rotation;
+            }
+        });
+    registry.each<Transform, const Character>(
+        [&](Entity entity, Transform& transform, const Character&) {
+            transform.position = physics.characterPose(characterId(entity)).position;
+        });
+}
+
+} // namespace kagami::runtime

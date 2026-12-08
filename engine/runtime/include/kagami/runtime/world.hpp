@@ -2,8 +2,11 @@
 #pragma once
 
 // The simulation world (docs/data_model.md §2): a Registry advanced by a 60 Hz fixed-step
-// Schedule (history, then spin) with render interpolation, a per-tick state hash, and
-// frame-boundary transactions with a tick-stamped journal (Charter §6.2, §21).
+// Schedule (history, then spin) followed by a Tier 1 physics step (Charter §15), with render
+// interpolation, a per-tick state hash over registry and physics state, and frame-boundary
+// transactions with a tick-stamped journal (Charter §6.2, §21). Rollback restores structure
+// (bodies added, removed or reconfigured) from the registry snapshot and step state from the
+// physics snapshot.
 //
 // Commands and transactions run on one thread at frame boundaries. Commands from other threads
 // (MCP) are queued by their owner and applied through apply()/begin()/commit()/rollback(). Ticks
@@ -14,9 +17,11 @@
 #include <kagami/core/guid.hpp>
 #include <kagami/core/jobs.hpp>
 #include <kagami/core/math.hpp>
+#include <kagami/physics/world.hpp>
 #include <kagami/runtime/ecs.hpp>
 #include <kagami/runtime/schedule.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -32,6 +37,8 @@ struct SpawnEntity {
     std::optional<Guid> model;
     std::optional<Light> light;
     std::optional<Spin> spin;
+    std::optional<RigidBody> rigidBody;
+    std::optional<Character> character; ///< Driven by SetCharacterInput.
     Transform transform;
 };
 struct RemoveEntity {
@@ -49,11 +56,28 @@ struct SetLight {
 struct SetCamera {
     Camera camera;
 };
-using Command = std::variant<SpawnEntity, RemoveEntity, SetTransform, SetLight, SetCamera>;
+/// Reconfigures a rigid body (shape, motion, material), keeping its velocities.
+struct SetRigidBody {
+    Entity entity;
+    RigidBody body;
+};
+struct SetCharacterInput {
+    Entity entity;
+    CharacterInput input;
+};
+using Command = std::variant<SpawnEntity, RemoveEntity, SetTransform, SetLight, SetCamera,
+                             SetRigidBody, SetCharacterInput>;
 
 struct JournalEntry {
     std::uint64_t tick = 0; ///< Applied before simulating this tick.
     Command command;
+};
+
+/// Everything a tick reads: the registry and the physics step state, at a tick index.
+struct Snapshot {
+    Registry registry;
+    std::vector<std::byte> physics; ///< physics::World::saveState().
+    std::uint64_t tick = 0;
 };
 
 /// What a command changed, for history resets and MCP replies.
@@ -70,8 +94,13 @@ class World {
 public:
     static constexpr std::uint32_t kTicksPerSecond = 60;
 
-    /// Every entity with a Transform gets a PreviousTransform equal to it. `jobs` may be null.
-    explicit World(Registry initial, JobSystem* jobs = nullptr);
+    /// Every entity with a Transform gets a PreviousTransform equal to it; physics bodies start
+    /// at rest. Fails on invalid physics components. `jobs` may be null.
+    [[nodiscard]] static Result<World> create(Registry initial, JobSystem* jobs = nullptr);
+    /// Resumes from a snapshot exactly. Fails when its physics state does not match.
+    [[nodiscard]] static Result<World> create(const Snapshot& snapshot, JobSystem* jobs = nullptr);
+
+    [[nodiscard]] Snapshot snapshot() const;
 
     [[nodiscard]] const Registry& registry() const noexcept { return registry_; }
     [[nodiscard]] const Camera& camera() const noexcept { return registry_.resource<Camera>(); }
@@ -102,8 +131,8 @@ public:
     /// Fraction of the next tick elapsed, for interpolating between previous and current.
     [[nodiscard]] double interpolationAlpha() const noexcept;
 
-    /// XXH3 over the registry's canonical stream.
-    [[nodiscard]] std::uint64_t stateHash() const { return registry_.stateHash(); }
+    /// XXH3 over the registry's canonical stream followed by the physics state.
+    [[nodiscard]] std::uint64_t stateHash() const;
     [[nodiscard]] const std::vector<JournalEntry>& journal() const noexcept { return journal_; }
     /// Increments on every applied command and rollback (renderer history resets, §21.2).
     [[nodiscard]] std::uint64_t revision() const noexcept { return revision_; }
@@ -111,17 +140,21 @@ public:
     /// Interpolated render transform of an entity with a Transform.
     [[nodiscard]] Transform renderTransform(Entity entity) const;
 
-    /// Replays `journal` from `initial` for `ticks` ticks; returns the state hash after each.
-    [[nodiscard]] static std::vector<std::uint64_t> replay(const Registry& initial,
-                                                           const std::vector<JournalEntry>& journal,
-                                                           std::uint64_t ticks,
-                                                           JobSystem* jobs = nullptr);
+    /// Replays `journal` (entries at or after `start.tick`) for `ticks` ticks from `start`;
+    /// returns the state hash after each. Fails when the start or a command does not apply.
+    [[nodiscard]] static Result<std::vector<std::uint64_t>>
+    replay(const Snapshot& start, const std::vector<JournalEntry>& journal, std::uint64_t ticks,
+           JobSystem* jobs = nullptr);
 
 private:
+    World(Registry registry, physics::World physics, JobSystem* jobs);
+
     [[nodiscard]] Result<CommandResult> execute(const Command& command);
 
     Registry registry_;
-    std::optional<Registry> snapshot_;
+    physics::World physics_;
+    std::vector<physics::CharacterMove> moves_; ///< Per-tick scratch.
+    std::optional<Snapshot> snapshot_;
     std::vector<Command> pending_; ///< Commands of the open transaction, in order.
     std::vector<JournalEntry> journal_;
     Schedule schedule_;

@@ -1,0 +1,221 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <kagami/runtime/replay.hpp>
+
+#include <optional>
+#include <string>
+#include <utility>
+#include <variant>
+
+namespace kagami::runtime {
+namespace {
+
+constexpr std::uint32_t kSessionMagic = 0x4C50524BU; // "KRPL"
+constexpr std::uint32_t kSessionVersion = 1;
+
+// --- Leaf values (components use their generated serializers) ---------------------------------
+
+void write(BinaryWriter& out, const Guid& guid) {
+    out.u64(guid.high);
+    out.u64(guid.low);
+}
+void read(BinaryReader& in, Guid& guid) {
+    guid.high = in.u64();
+    guid.low = in.u64();
+}
+void write(BinaryWriter& out, const Vec3& v) {
+    out.f32(v.x);
+    out.f32(v.y);
+    out.f32(v.z);
+}
+void read(BinaryReader& in, Vec3& v) {
+    v.x = in.f32();
+    v.y = in.f32();
+    v.z = in.f32();
+}
+void write(BinaryWriter& out, Entity entity) {
+    out.u64(entity.packed());
+}
+void read(BinaryReader& in, Entity& entity) {
+    entity = entityFromPacked(in.u64());
+}
+
+template <typename T>
+void write(BinaryWriter& out, const std::optional<T>& value) {
+    out.u8(value ? 1U : 0U);
+    if (value) {
+        write(out, *value);
+    }
+}
+template <typename T>
+void read(BinaryReader& in, std::optional<T>& value) {
+    const std::uint8_t present = in.u8();
+    if (present > 1U) {
+        in.fail();
+    }
+    value.reset();
+    if (present == 1U) {
+        read(in, value.emplace());
+    }
+}
+
+// --- Commands: a u8 variant index, then the alternative's fields in declaration order -----------
+
+void writeFields(BinaryWriter& out, const SpawnEntity& c) {
+    out.string(c.name);
+    write(out, c.model);
+    write(out, c.light);
+    write(out, c.spin);
+    write(out, c.rigidBody);
+    write(out, c.character);
+    write(out, c.transform);
+}
+void readFields(BinaryReader& in, SpawnEntity& c) {
+    c.name = std::string(in.string());
+    read(in, c.model);
+    read(in, c.light);
+    read(in, c.spin);
+    read(in, c.rigidBody);
+    read(in, c.character);
+    read(in, c.transform);
+}
+void writeFields(BinaryWriter& out, const RemoveEntity& c) {
+    write(out, c.entity);
+}
+void readFields(BinaryReader& in, RemoveEntity& c) {
+    read(in, c.entity);
+}
+void writeFields(BinaryWriter& out, const SetTransform& c) {
+    write(out, c.entity);
+    write(out, c.transform);
+}
+void readFields(BinaryReader& in, SetTransform& c) {
+    read(in, c.entity);
+    read(in, c.transform);
+}
+void writeFields(BinaryWriter& out, const SetLight& c) {
+    write(out, c.entity);
+    out.f32(c.intensity);
+    write(out, c.color);
+}
+void readFields(BinaryReader& in, SetLight& c) {
+    read(in, c.entity);
+    c.intensity = in.f32();
+    read(in, c.color);
+}
+void writeFields(BinaryWriter& out, const SetCamera& c) {
+    write(out, c.camera);
+}
+void readFields(BinaryReader& in, SetCamera& c) {
+    read(in, c.camera);
+}
+void writeFields(BinaryWriter& out, const SetRigidBody& c) {
+    write(out, c.entity);
+    write(out, c.body);
+}
+void readFields(BinaryReader& in, SetRigidBody& c) {
+    read(in, c.entity);
+    read(in, c.body);
+}
+void writeFields(BinaryWriter& out, const SetCharacterInput& c) {
+    write(out, c.entity);
+    write(out, c.input);
+}
+void readFields(BinaryReader& in, SetCharacterInput& c) {
+    read(in, c.entity);
+    read(in, c.input);
+}
+
+void write(BinaryWriter& out, const Command& command) {
+    out.u8(static_cast<std::uint8_t>(command.index()));
+    std::visit([&out](const auto& c) { writeFields(out, c); }, command);
+}
+
+/// Default-constructs alternative `index` (in range) and reads its fields.
+template <std::size_t... I>
+Command readAlternative(BinaryReader& in, std::size_t index,
+                        std::index_sequence<I...> /*alternatives*/) {
+    Command command;
+    ((index == I ? (command.emplace<I>(), readFields(in, std::get<I>(command)), 0) : 0), ...);
+    return command;
+}
+
+void read(BinaryReader& in, Command& command) {
+    constexpr std::size_t kAlternatives = std::variant_size_v<Command>;
+    const std::uint8_t index = in.u8();
+    if (index >= kAlternatives) {
+        in.fail();
+        return;
+    }
+    command = readAlternative(in, index, std::make_index_sequence<kAlternatives>{});
+}
+
+} // namespace
+
+std::vector<std::byte> writeSession(const Session& session) {
+    BinaryWriter out;
+    out.u32(kSessionMagic);
+    out.u32(kSessionVersion);
+    out.u64(session.start.tick);
+    session.start.registry.writeCanonical(out);
+    out.u64(session.start.physics.size());
+    out.bytes(session.start.physics);
+    out.u64(session.journal.size());
+    for (const JournalEntry& entry : session.journal) {
+        out.u64(entry.tick);
+        write(out, entry.command);
+    }
+    out.u64(session.hashes.size());
+    for (const std::uint64_t hash : session.hashes) {
+        out.u64(hash);
+    }
+    return out.take();
+}
+
+Result<Session> readSession(std::span<const std::byte> bytes) {
+    const auto malformed = [] {
+        return makeError(ErrorCode::InvalidArgument, "malformed replay session");
+    };
+    BinaryReader in(bytes);
+    if (in.u32() != kSessionMagic || in.u32() != kSessionVersion) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "not a replay session of this version (re-record it)");
+    }
+    Session session;
+    session.start.tick = in.u64();
+    auto registry = Registry::readCanonical(in);
+    if (!registry) {
+        return std::unexpected(registry.error());
+    }
+    session.start.registry = std::move(*registry);
+    const std::span<const std::byte> physics = in.bytes(in.u64());
+    session.start.physics.assign(physics.begin(), physics.end());
+
+    // Counts are bounded by the bytes left (every record takes at least 8) before reserving.
+    const std::uint64_t entries = in.u64();
+    if (!in.ok() || entries > in.remaining() / 8) {
+        return malformed();
+    }
+    session.journal.reserve(entries);
+    std::uint64_t previous = session.start.tick;
+    for (std::uint64_t i = 0; i < entries && in.ok(); ++i) {
+        JournalEntry& entry = session.journal.emplace_back();
+        entry.tick = in.u64();
+        // Replay applies entries in order from the start tick; any other order is damage.
+        if (entry.tick < previous) {
+            in.fail();
+        }
+        previous = entry.tick;
+        read(in, entry.command);
+    }
+    const std::uint64_t hashes = in.u64();
+    if (!in.ok() || hashes != in.remaining() / 8 || in.remaining() % 8 != 0) {
+        return malformed();
+    }
+    session.hashes.reserve(hashes);
+    for (std::uint64_t i = 0; i < hashes; ++i) {
+        session.hashes.push_back(in.u64());
+    }
+    return session;
+}
+
+} // namespace kagami::runtime

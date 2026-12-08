@@ -59,6 +59,15 @@
               },
               "Spin": {
                 "$ref": "#/$defs/Spin"
+              },
+              "RigidBody": {
+                "$ref": "#/$defs/RigidBody"
+              },
+              "Character": {
+                "$ref": "#/$defs/Character"
+              },
+              "CharacterInput": {
+                "$ref": "#/$defs/CharacterInput"
               }
             }
           }
@@ -73,6 +82,22 @@
         "Directional",
         "Spot",
         "Rect"
+      ]
+    },
+    "MotionType": {
+      "description": "RigidBody::motion.",
+      "enum": [
+        "Static",
+        "Kinematic",
+        "Dynamic"
+      ]
+    },
+    "ShapeKind": {
+      "description": "RigidBody::shape; centered on the entity origin.",
+      "enum": [
+        "Box",
+        "Sphere",
+        "Capsule"
       ]
     },
     "Name": {
@@ -229,6 +254,105 @@
         },
         "radiansPerSecond": {
           "type": "number",
+          "default": 0
+        }
+      }
+    },
+    "RigidBody": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "motion": {
+          "$ref": "#/$defs/MotionType",
+          "default": "Dynamic"
+        },
+        "shape": {
+          "$ref": "#/$defs/ShapeKind",
+          "default": "Box"
+        },
+        "halfExtents": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "Box, meters.",
+          "default": [
+            0.5,
+            0.5,
+            0.5
+          ]
+        },
+        "radius": {
+          "type": "number",
+          "description": "Sphere and capsule, meters.",
+          "default": 0.5
+        },
+        "halfHeight": {
+          "type": "number",
+          "description": "Capsule, meters.",
+          "default": 0.5
+        },
+        "friction": {
+          "type": "number",
+          "default": 0.5
+        },
+        "restitution": {
+          "type": "number",
+          "description": "0..1.",
+          "default": 0
+        },
+        "density": {
+          "type": "number",
+          "description": "kg/m^3; dynamic bodies.",
+          "default": 1000
+        }
+      }
+    },
+    "Character": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "radius": {
+          "type": "number",
+          "description": "Meters.",
+          "default": 0.3
+        },
+        "halfHeight": {
+          "type": "number",
+          "description": "Half the cylinder length, meters.",
+          "default": 0.6
+        },
+        "maxSlope": {
+          "type": "number",
+          "description": "Walkable slope, radians.",
+          "default": 0.7853982
+        }
+      }
+    },
+    "CharacterInput": {
+      "type": "object",
+      "description": "Control of a Character for the next ticks.",
+      "additionalProperties": false,
+      "properties": {
+        "velocity": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "Desired velocity, m/s.",
+          "default": [
+            0,
+            0,
+            0
+          ]
+        },
+        "jumpSpeed": {
+          "type": "number",
+          "description": "m/s; consumed by the next tick (jumps only when grounded).",
           "default": 0
         }
       }

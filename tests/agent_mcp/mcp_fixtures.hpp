@@ -42,7 +42,8 @@ struct McpRoom : RendererFixture {
     agent_mcp::Session session;
 
     explicit McpRoom(Vec3d origin = {})
-        : world(loadMirror0(*renderer, assets, origin)),
+        : world(value(runtime::World::create(loadMirror0(*renderer, assets, origin)),
+                      "World::create")),
           builder(value(runtime::FrameBuilder::create(*renderer), "FrameBuilder::create")),
           session({.device = device.get(),
                    .renderer = renderer.get(),

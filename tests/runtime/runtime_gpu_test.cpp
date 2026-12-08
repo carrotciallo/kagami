@@ -30,7 +30,7 @@ constexpr std::uint64_t kTickNs = (1'000'000'000ULL / World::kTicksPerSecond) + 
 
 struct RoomFixture : RendererFixture {
     runtime::AssetLibrary assets;
-    World world{loadMirror0(*renderer, assets)};
+    World world{value(World::create(loadMirror0(*renderer, assets)), "World::create")};
     runtime::FrameBuilder builder{value(runtime::FrameBuilder::create(*renderer), "FrameBuilder")};
 
     /// Advances the world by one frame of wall time and renders it.
@@ -113,8 +113,10 @@ TEST_CASE("cooked models hot-reload at a frame boundary") {
 
     RendererFixture fixture;
     runtime::AssetLibrary assets = value(runtime::AssetLibrary::open(out), "open");
-    World world{value(assets.loadScene(*fixture.renderer, deriveGuid(Guid{}, "hot-reload-scene")),
-                      "loadScene")};
+    World world{value(World::create(value(assets.loadScene(*fixture.renderer,
+                                                           deriveGuid(Guid{}, "hot-reload-scene")),
+                                          "loadScene")),
+                      "World::create")};
     runtime::FrameBuilder builder =
         value(runtime::FrameBuilder::create(*fixture.renderer), "FrameBuilder");
     const auto frame = [&] {

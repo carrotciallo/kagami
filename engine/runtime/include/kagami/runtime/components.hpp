@@ -36,6 +36,22 @@ enum class LightKind : std::uint32_t {
     Rect = 2, ///< intensity in nits; one-sided.
 };
 
+/// RigidBody::motion.
+// NOLINTNEXTLINE(performance-enum-size): schema enums are 4-byte fields
+enum class MotionType : std::uint32_t {
+    Static = 0, ///< Never moves; Transform edits teleport it.
+    Kinematic = 1, ///< Follows its Transform each tick, pushing dynamic bodies.
+    Dynamic = 2, ///< Simulated; the simulation writes its Transform.
+};
+
+/// RigidBody::shape; centered on the entity origin.
+// NOLINTNEXTLINE(performance-enum-size): schema enums are 4-byte fields
+enum class ShapeKind : std::uint32_t {
+    Box = 0, ///< halfExtents.
+    Sphere = 1, ///< radius.
+    Capsule = 2, ///< Y-aligned; radius and halfHeight (half the cylinder length).
+};
+
 /// Human- and agent-facing label; not unique.
 struct Name {
     std::array<char, 64> value{}; ///< UTF-8, at most 63 bytes.
@@ -171,6 +187,95 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] Spin& value
     value.radiansPerSecond = in.f32();
 }
 
+struct RigidBody {
+    MotionType motion{MotionType::Dynamic};
+    ShapeKind shape{ShapeKind::Box};
+    Vec3 halfExtents{Vec3{0.5F, 0.5F, 0.5F}}; ///< Box, meters.
+    float radius{0.5F}; ///< Sphere and capsule, meters.
+    float halfHeight{0.5F}; ///< Capsule, meters.
+    float friction{0.5F};
+    float restitution{0.0F}; ///< 0..1.
+    float density{1000.0F}; ///< kg/m^3; dynamic bodies.
+};
+
+static_assert(std::is_trivially_copyable_v<RigidBody> && std::is_standard_layout_v<RigidBody>);
+static_assert(sizeof(RigidBody) == 40 && alignof(RigidBody) == 4);
+static_assert(offsetof(RigidBody, motion) == 0);
+static_assert(offsetof(RigidBody, shape) == 4);
+static_assert(offsetof(RigidBody, halfExtents) == 8);
+static_assert(offsetof(RigidBody, radius) == 20);
+static_assert(offsetof(RigidBody, halfHeight) == 24);
+static_assert(offsetof(RigidBody, friction) == 28);
+static_assert(offsetof(RigidBody, restitution) == 32);
+static_assert(offsetof(RigidBody, density) == 36);
+
+inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const RigidBody& value) {
+    out.u32(static_cast<std::uint32_t>(value.motion));
+    out.u32(static_cast<std::uint32_t>(value.shape));
+    out.f32(value.halfExtents.x); out.f32(value.halfExtents.y); out.f32(value.halfExtents.z);
+    out.f32(value.radius);
+    out.f32(value.halfHeight);
+    out.f32(value.friction);
+    out.f32(value.restitution);
+    out.f32(value.density);
+}
+
+inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] RigidBody& value) {
+    { const std::uint32_t raw = in.u32(); if (raw >= 3U) { in.fail(); } else { value.motion = static_cast<MotionType>(raw); } }
+    { const std::uint32_t raw = in.u32(); if (raw >= 3U) { in.fail(); } else { value.shape = static_cast<ShapeKind>(raw); } }
+    value.halfExtents.x = in.f32(); value.halfExtents.y = in.f32(); value.halfExtents.z = in.f32();
+    value.radius = in.f32();
+    value.halfHeight = in.f32();
+    value.friction = in.f32();
+    value.restitution = in.f32();
+    value.density = in.f32();
+}
+
+struct Character {
+    float radius{0.3F}; ///< Meters.
+    float halfHeight{0.6F}; ///< Half the cylinder length, meters.
+    float maxSlope{0.7853982F}; ///< Walkable slope, radians.
+};
+
+static_assert(std::is_trivially_copyable_v<Character> && std::is_standard_layout_v<Character>);
+static_assert(sizeof(Character) == 12 && alignof(Character) == 4);
+static_assert(offsetof(Character, radius) == 0);
+static_assert(offsetof(Character, halfHeight) == 4);
+static_assert(offsetof(Character, maxSlope) == 8);
+
+inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const Character& value) {
+    out.f32(value.radius);
+    out.f32(value.halfHeight);
+    out.f32(value.maxSlope);
+}
+
+inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] Character& value) {
+    value.radius = in.f32();
+    value.halfHeight = in.f32();
+    value.maxSlope = in.f32();
+}
+
+/// Control of a Character for the next ticks.
+struct CharacterInput {
+    Vec3 velocity{Vec3{0.0F, 0.0F, 0.0F}}; ///< Desired velocity, m/s.
+    float jumpSpeed{0.0F}; ///< m/s; consumed by the next tick (jumps only when grounded).
+};
+
+static_assert(std::is_trivially_copyable_v<CharacterInput> && std::is_standard_layout_v<CharacterInput>);
+static_assert(sizeof(CharacterInput) == 16 && alignof(CharacterInput) == 4);
+static_assert(offsetof(CharacterInput, velocity) == 0);
+static_assert(offsetof(CharacterInput, jumpSpeed) == 12);
+
+inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const CharacterInput& value) {
+    out.f32(value.velocity.x); out.f32(value.velocity.y); out.f32(value.velocity.z);
+    out.f32(value.jumpSpeed);
+}
+
+inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] CharacterInput& value) {
+    value.velocity.x = in.f32(); value.velocity.y = in.f32(); value.velocity.z = in.f32();
+    value.jumpSpeed = in.f32();
+}
+
 /// The viewer.
 struct Camera {
     Vec3d position{Vec3d{0.0, 0.0, 0.0}};
@@ -226,6 +331,20 @@ inline constexpr std::array<reflect::EnumValue, 3> kLightKindValues{{
 }};
 inline constexpr reflect::EnumInfo kLightKindEnum{.name = "LightKind", .values = kLightKindValues};
 
+inline constexpr std::array<reflect::EnumValue, 3> kMotionTypeValues{{
+    {.name = "Static", .value = 0},
+    {.name = "Kinematic", .value = 1},
+    {.name = "Dynamic", .value = 2},
+}};
+inline constexpr reflect::EnumInfo kMotionTypeEnum{.name = "MotionType", .values = kMotionTypeValues};
+
+inline constexpr std::array<reflect::EnumValue, 3> kShapeKindValues{{
+    {.name = "Box", .value = 0},
+    {.name = "Sphere", .value = 1},
+    {.name = "Capsule", .value = 2},
+}};
+inline constexpr reflect::EnumInfo kShapeKindEnum{.name = "ShapeKind", .values = kShapeKindValues};
+
 inline constexpr std::array<reflect::FieldInfo, 1> kNameFields{{
     {.name = "value", .kind = reflect::FieldKind::String64, .offset = 0, .size = 64, .count = 0},
 }};
@@ -265,6 +384,31 @@ inline constexpr std::array<reflect::FieldInfo, 2> kSpinFields{{
 }};
 inline constexpr reflect::TypeInfo kSpinInfo{.name = "Spin", .size = 16, .alignment = 4, .fields = kSpinFields};
 
+inline constexpr std::array<reflect::FieldInfo, 8> kRigidBodyFields{{
+    {.name = "motion", .kind = reflect::FieldKind::Enum, .offset = 0, .size = 4, .count = 0, .enumInfo = &kMotionTypeEnum},
+    {.name = "shape", .kind = reflect::FieldKind::Enum, .offset = 4, .size = 4, .count = 0, .enumInfo = &kShapeKindEnum},
+    {.name = "halfExtents", .kind = reflect::FieldKind::Float3, .offset = 8, .size = 12, .count = 0},
+    {.name = "radius", .kind = reflect::FieldKind::Float, .offset = 20, .size = 4, .count = 0},
+    {.name = "halfHeight", .kind = reflect::FieldKind::Float, .offset = 24, .size = 4, .count = 0},
+    {.name = "friction", .kind = reflect::FieldKind::Float, .offset = 28, .size = 4, .count = 0},
+    {.name = "restitution", .kind = reflect::FieldKind::Float, .offset = 32, .size = 4, .count = 0},
+    {.name = "density", .kind = reflect::FieldKind::Float, .offset = 36, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kRigidBodyInfo{.name = "RigidBody", .size = 40, .alignment = 4, .fields = kRigidBodyFields};
+
+inline constexpr std::array<reflect::FieldInfo, 3> kCharacterFields{{
+    {.name = "radius", .kind = reflect::FieldKind::Float, .offset = 0, .size = 4, .count = 0},
+    {.name = "halfHeight", .kind = reflect::FieldKind::Float, .offset = 4, .size = 4, .count = 0},
+    {.name = "maxSlope", .kind = reflect::FieldKind::Float, .offset = 8, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kCharacterInfo{.name = "Character", .size = 12, .alignment = 4, .fields = kCharacterFields};
+
+inline constexpr std::array<reflect::FieldInfo, 2> kCharacterInputFields{{
+    {.name = "velocity", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0},
+    {.name = "jumpSpeed", .kind = reflect::FieldKind::Float, .offset = 12, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kCharacterInputInfo{.name = "CharacterInput", .size = 16, .alignment = 4, .fields = kCharacterInputFields};
+
 inline constexpr std::array<reflect::FieldInfo, 4> kCameraFields{{
     {.name = "position", .kind = reflect::FieldKind::Double3, .offset = 0, .size = 24, .count = 0},
     {.name = "rotation", .kind = reflect::FieldKind::Quat, .offset = 24, .size = 16, .count = 0},
@@ -279,20 +423,23 @@ inline constexpr std::array<reflect::FieldInfo, 1> kEnvironmentFields{{
 inline constexpr reflect::TypeInfo kEnvironmentInfo{.name = "Environment", .size = 12, .alignment = 4, .fields = kEnvironmentFields};
 
 /// Every struct of engine/runtime/schema/components.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 8> kComponentsTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 11> kComponentsTypes{{
     &kNameInfo,
     &kTransformInfo,
     &kPreviousTransformInfo,
     &kModelInfo,
     &kLightInfo,
     &kSpinInfo,
+    &kRigidBodyInfo,
+    &kCharacterInfo,
+    &kCharacterInputInfo,
     &kCameraInfo,
     &kEnvironmentInfo,
 }};
 
 } // namespace reflection
 
-inline constexpr std::array<reflect::TypeOps, 6> kComponents{{
+inline constexpr std::array<reflect::TypeOps, 9> kComponents{{
     {.info = &reflection::kNameInfo,
      .construct = [](void* target) { new (target) Name{}; },
      .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const Name*>(value)); },
@@ -317,6 +464,18 @@ inline constexpr std::array<reflect::TypeOps, 6> kComponents{{
      .construct = [](void* target) { new (target) Spin{}; },
      .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const Spin*>(value)); },
      .read = [](BinaryReader& in, void* value) { read(in, *static_cast<Spin*>(value)); }},
+    {.info = &reflection::kRigidBodyInfo,
+     .construct = [](void* target) { new (target) RigidBody{}; },
+     .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const RigidBody*>(value)); },
+     .read = [](BinaryReader& in, void* value) { read(in, *static_cast<RigidBody*>(value)); }},
+    {.info = &reflection::kCharacterInfo,
+     .construct = [](void* target) { new (target) Character{}; },
+     .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const Character*>(value)); },
+     .read = [](BinaryReader& in, void* value) { read(in, *static_cast<Character*>(value)); }},
+    {.info = &reflection::kCharacterInputInfo,
+     .construct = [](void* target) { new (target) CharacterInput{}; },
+     .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const CharacterInput*>(value)); },
+     .read = [](BinaryReader& in, void* value) { read(in, *static_cast<CharacterInput*>(value)); }},
 }};
 
 template <>
@@ -331,6 +490,12 @@ template <>
 inline constexpr std::uint32_t kComponentId<Light> = 4;
 template <>
 inline constexpr std::uint32_t kComponentId<Spin> = 5;
+template <>
+inline constexpr std::uint32_t kComponentId<RigidBody> = 6;
+template <>
+inline constexpr std::uint32_t kComponentId<Character> = 7;
+template <>
+inline constexpr std::uint32_t kComponentId<CharacterInput> = 8;
 
 inline constexpr std::array<reflect::TypeOps, 2> kResources{{
     {.info = &reflection::kCameraInfo,

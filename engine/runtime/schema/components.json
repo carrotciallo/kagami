@@ -24,6 +24,18 @@
        {"name": "Directional", "doc": "intensity in lx."},
        {"name": "Spot", "doc": "intensity in cd; outerCone >= pi makes it a point light."},
        {"name": "Rect", "doc": "intensity in nits; one-sided."}
+     ]},
+    {"name": "MotionType", "doc": "RigidBody::motion.",
+     "values": [
+       {"name": "Static", "doc": "Never moves; Transform edits teleport it."},
+       {"name": "Kinematic", "doc": "Follows its Transform each tick, pushing dynamic bodies."},
+       {"name": "Dynamic", "doc": "Simulated; the simulation writes its Transform."}
+     ]},
+    {"name": "ShapeKind", "doc": "RigidBody::shape; centered on the entity origin.",
+     "values": [
+       {"name": "Box", "doc": "halfExtents."},
+       {"name": "Sphere", "doc": "radius."},
+       {"name": "Capsule", "doc": "Y-aligned; radius and halfHeight (half the cylinder length)."}
      ]}
   ],
   "structs": [
@@ -60,6 +72,33 @@
      "fields": [
       {"name": "axis", "type": "float3", "default": [0, 1, 0], "doc": "Unit vector."},
       {"name": "radiansPerSecond", "type": "float", "default": 0}
+    ]},
+    {"name": "RigidBody", "component": true,
+     "doc": ["Tier 1 physics body (Charter §15) at the entity Transform; Transform.scale does not",
+             "apply. The physics body id is the entity index."],
+     "fields": [
+      {"name": "motion", "type": "MotionType", "default": "Dynamic"},
+      {"name": "shape", "type": "ShapeKind", "default": "Box"},
+      {"name": "halfExtents", "type": "float3", "default": [0.5, 0.5, 0.5], "doc": "Box, meters."},
+      {"name": "radius", "type": "float", "default": 0.5, "doc": "Sphere and capsule, meters."},
+      {"name": "halfHeight", "type": "float", "default": 0.5, "doc": "Capsule, meters."},
+      {"name": "friction", "type": "float", "default": 0.5},
+      {"name": "restitution", "type": "float", "default": 0, "doc": "0..1."},
+      {"name": "density", "type": "float", "default": 1000, "doc": "kg/m^3; dynamic bodies."}
+    ]},
+    {"name": "Character", "component": true,
+     "doc": ["Kinematic capsule controller (Jolt CharacterVirtual); Transform.position is its feet.",
+             "Moved by CharacterInput and gravity; its physics id is the entity index."],
+     "fields": [
+      {"name": "radius", "type": "float", "default": 0.3, "doc": "Meters."},
+      {"name": "halfHeight", "type": "float", "default": 0.6, "doc": "Half the cylinder length, meters."},
+      {"name": "maxSlope", "type": "float", "default": 0.7853982, "doc": "Walkable slope, radians."}
+    ]},
+    {"name": "CharacterInput", "component": true, "doc": "Control of a Character for the next ticks.",
+     "fields": [
+      {"name": "velocity", "type": "float3", "default": [0, 0, 0], "doc": "Desired velocity, m/s."},
+      {"name": "jumpSpeed", "type": "float", "default": 0,
+       "doc": "m/s; consumed by the next tick (jumps only when grounded)."}
     ]},
     {"name": "Camera", "resource": true, "doc": "The viewer.",
      "fields": [

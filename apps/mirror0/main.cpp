@@ -179,10 +179,14 @@ struct Viewer {
     if (!builder) {
         return std::unexpected(builder.error());
     }
+    auto world = runtime::World::create(std::move(*scene));
+    if (!world) {
+        return std::unexpected(world.error());
+    }
     auto viewer = std::make_unique<Viewer>(Viewer{.device = std::move(*device),
                                                   .renderer = std::move(*renderer),
                                                   .assets = std::move(*assets),
-                                                  .world = runtime::World(std::move(*scene)),
+                                                  .world = std::move(*world),
                                                   .builder = std::move(*builder)});
     if (!options.offscreen) {
         if (auto attached = attachWindow(*viewer, options); !attached) {

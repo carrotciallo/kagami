@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
+#include "physics_sync.hpp"
+
 #include <kagami/core/assert.hpp>
+#include <kagami/core/hash.hpp>
 #include <kagami/runtime/world.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <format>
+#include <string>
 #include <string_view>
 #include <utility>
 
@@ -85,7 +90,28 @@ constexpr std::size_t kMaxNameBytes = sizeof(Name::value) - 1;
     return {};
 }
 
-[[nodiscard]] Result<CommandResult> run(Registry& registry, const SpawnEntity& c) {
+[[nodiscard]] Result<void> validatePhysics(const Registry& registry, const SpawnEntity& c) {
+    if (!c.rigidBody && !c.character) {
+        return {};
+    }
+    if (c.rigidBody && c.character) {
+        return makeError(ErrorCode::InvalidArgument, std::string(kBodyOrCharacter));
+    }
+    if (c.rigidBody) {
+        if (auto valid = validateRigidBody(*c.rigidBody); !valid) {
+            return valid;
+        }
+    }
+    if (c.character) {
+        if (auto valid = validateCharacter(*c.character); !valid) {
+            return valid;
+        }
+    }
+    return validatePhysicsIndex(registry.nextIndex());
+}
+
+[[nodiscard]] Result<CommandResult> run(Registry& registry, physics::World& physics,
+                                        const SpawnEntity& c) {
     auto transform = validated(c.transform);
     if (!transform) {
         return std::unexpected(transform.error());
@@ -103,6 +129,10 @@ constexpr std::size_t kMaxNameBytes = sizeof(Name::value) - 1;
             return std::unexpected(valid.error());
         }
     }
+    // Everything is validated before the registry changes: a failed command leaves no trace.
+    if (auto valid = validatePhysics(registry, c); !valid) {
+        return std::unexpected(valid.error());
+    }
     const Entity entity = registry.create(componentMask<Name, Transform, PreviousTransform>());
     std::memcpy(registry.get<Name>(entity)->value.data(), c.name.data(), c.name.size());
     *registry.get<Transform>(entity) = *transform;
@@ -116,17 +146,29 @@ constexpr std::size_t kMaxNameBytes = sizeof(Name::value) - 1;
     if (c.spin) {
         registry.set(entity, *c.spin);
     }
+    if (c.rigidBody) {
+        registry.set(entity, *c.rigidBody);
+        addBody(physics, entity, *c.rigidBody, *transform);
+    }
+    if (c.character) {
+        registry.set(entity, *c.character);
+        addCharacter(physics, entity, *c.character, *transform);
+    }
     return CommandResult{.entity = entity};
 }
 
-[[nodiscard]] Result<CommandResult> run(Registry& registry, const RemoveEntity& c) {
-    if (!registry.destroy(c.entity)) {
+[[nodiscard]] Result<CommandResult> run(Registry& registry, physics::World& physics,
+                                        const RemoveEntity& c) {
+    if (!registry.alive(c.entity)) {
         return makeError(ErrorCode::NotFound, "no entity with that id");
     }
+    removePhysics(physics, registry, c.entity);
+    registry.destroy(c.entity);
     return CommandResult{.entity = c.entity};
 }
 
-[[nodiscard]] Result<CommandResult> run(Registry& registry, const SetTransform& c) {
+[[nodiscard]] Result<CommandResult> run(Registry& registry, physics::World& physics,
+                                        const SetTransform& c) {
     auto* current = registry.get<Transform>(c.entity);
     if (current == nullptr) {
         return makeError(ErrorCode::NotFound, "no placed entity with that id");
@@ -138,10 +180,12 @@ constexpr std::size_t kMaxNameBytes = sizeof(Name::value) - 1;
     // A teleport: no interpolation from the old placement.
     *current = *transform;
     registry.set(c.entity, PreviousTransform{.value = *transform});
+    teleportPhysics(physics, registry, c.entity, *transform);
     return CommandResult{.entity = c.entity};
 }
 
-[[nodiscard]] Result<CommandResult> run(Registry& registry, const SetLight& c) {
+[[nodiscard]] Result<CommandResult> run(Registry& registry, physics::World& /*physics*/,
+                                        const SetLight& c) {
     auto* current = registry.get<Light>(c.entity);
     if (current == nullptr) {
         return makeError(ErrorCode::NotFound, "no light entity with that id");
@@ -156,7 +200,8 @@ constexpr std::size_t kMaxNameBytes = sizeof(Name::value) - 1;
     return CommandResult{.entity = c.entity};
 }
 
-[[nodiscard]] Result<CommandResult> run(Registry& registry, const SetCamera& c) {
+[[nodiscard]] Result<CommandResult> run(Registry& registry, physics::World& /*physics*/,
+                                        const SetCamera& c) {
     auto placement =
         validated(Transform{.position = c.camera.position, .rotation = c.camera.rotation});
     if (!placement) {
@@ -174,6 +219,32 @@ constexpr std::size_t kMaxNameBytes = sizeof(Name::value) - 1;
     camera = c.camera;
     camera.rotation = placement->rotation;
     return CommandResult{};
+}
+
+[[nodiscard]] Result<CommandResult> run(Registry& registry, physics::World& physics,
+                                        const SetRigidBody& c) {
+    auto* current = registry.get<RigidBody>(c.entity);
+    if (current == nullptr) {
+        return makeError(ErrorCode::NotFound, "no rigid body entity with that id");
+    }
+    if (auto valid = validateRigidBody(c.body); !valid) {
+        return std::unexpected(valid.error());
+    }
+    *current = c.body;
+    replaceBody(physics, c.entity, c.body);
+    return CommandResult{.entity = c.entity};
+}
+
+[[nodiscard]] Result<CommandResult> run(Registry& registry, physics::World& /*physics*/,
+                                        const SetCharacterInput& c) {
+    if (registry.get<Character>(c.entity) == nullptr) {
+        return makeError(ErrorCode::NotFound, "no character entity with that id");
+    }
+    if (auto valid = validateCharacterInput(c.input); !valid) {
+        return std::unexpected(valid.error());
+    }
+    registry.set(c.entity, c.input);
+    return CommandResult{.entity = c.entity};
 }
 
 /// history (PreviousTransform <- Transform), then spin (Transform rotation += rate * dt).
@@ -226,17 +297,57 @@ std::string_view nameOf(const Registry& registry, Entity entity) noexcept {
     return text.substr(0, text.find('\0'));
 }
 
-World::World(Registry initial, JobSystem* jobs)
-    : registry_(std::move(initial)), schedule_(simulation()), jobs_(jobs) {
-    for (const Entity entity : registry_.entities()) {
-        if (const Transform* transform = registry_.get<Transform>(entity); transform != nullptr) {
-            registry_.set(entity, PreviousTransform{.value = *transform});
+World::World(Registry registry, physics::World physics, JobSystem* jobs)
+    : registry_(std::move(registry)), physics_(std::move(physics)), schedule_(simulation()),
+      jobs_(jobs) {}
+
+Result<World> World::create(Registry initial, JobSystem* jobs) {
+    for (const Entity entity : initial.entities()) {
+        if (const Transform* transform = initial.get<Transform>(entity); transform != nullptr) {
+            initial.set(entity, PreviousTransform{.value = *transform});
         }
     }
+    auto physics = createPhysics(jobs);
+    if (!physics) {
+        return std::unexpected(physics.error());
+    }
+    if (auto built = rebuildPhysics(*physics, initial); !built) {
+        return std::unexpected(built.error());
+    }
+    return World(std::move(initial), std::move(*physics), jobs);
+}
+
+Result<World> World::create(const Snapshot& snapshot, JobSystem* jobs) {
+    auto physics = createPhysics(jobs);
+    if (!physics) {
+        return std::unexpected(physics.error());
+    }
+    if (auto built = rebuildPhysics(*physics, snapshot.registry); !built) {
+        return std::unexpected(built.error());
+    }
+    if (auto restored = physics->restoreState(snapshot.physics); !restored) {
+        return std::unexpected(restored.error());
+    }
+    World world(snapshot.registry, std::move(*physics), jobs);
+    world.tickIndex_ = snapshot.tick;
+    return world;
+}
+
+Snapshot World::snapshot() const {
+    BinaryWriter physics;
+    physics_.saveState(physics);
+    return Snapshot{.registry = registry_, .physics = physics.take(), .tick = tickIndex_};
+}
+
+std::uint64_t World::stateHash() const {
+    BinaryWriter state;
+    registry_.writeCanonical(state);
+    physics_.saveState(state);
+    return hash64(state.view());
 }
 
 Result<CommandResult> World::execute(const Command& command) {
-    return std::visit([this](const auto& c) { return run(registry_, c); }, command);
+    return std::visit([this](const auto& c) { return run(registry_, physics_, c); }, command);
 }
 Result<CommandResult> World::apply(const Command& command) {
     auto result = execute(command);
@@ -256,7 +367,7 @@ Result<void> World::begin() {
     if (snapshot_) {
         return makeError(ErrorCode::InvalidArgument, "a transaction is already open");
     }
-    snapshot_ = registry_;
+    snapshot_ = snapshot();
     return {};
 }
 
@@ -277,7 +388,12 @@ Result<void> World::rollback() {
     if (!snapshot_) {
         return makeError(ErrorCode::InvalidArgument, "no open transaction");
     }
-    registry_ = std::move(*snapshot_);
+    // Structure from the registry (bodies added, removed or reconfigured since begin), then the
+    // step state. Both come from this world, so neither can fail.
+    registry_ = std::move(snapshot_->registry);
+    const bool rebuilt = rebuildPhysics(physics_, registry_).has_value();
+    const bool restored = physics_.restoreState(snapshot_->physics).has_value();
+    KAGAMI_ASSERT(rebuilt && restored, "rollback snapshot does not match its world");
     snapshot_.reset();
     ++revision_;
     pending_.clear();
@@ -299,6 +415,7 @@ void World::tick() {
     KAGAMI_ASSERT(!snapshot_, "tick() called while a transaction is open");
     constexpr float kTickSeconds = 1.0F / static_cast<float>(kTicksPerSecond);
     schedule_.run(registry_, jobs_, kTickSeconds);
+    stepPhysics(physics_, registry_, kTickSeconds, moves_);
     ++tickIndex_;
 }
 
@@ -323,21 +440,27 @@ Transform World::renderTransform(Entity entity) const {
     };
 }
 
-std::vector<std::uint64_t> World::replay(const Registry& initial,
-                                         const std::vector<JournalEntry>& journal,
-                                         std::uint64_t ticks, JobSystem* jobs) {
-    World world(initial, jobs);
+Result<std::vector<std::uint64_t>> World::replay(const Snapshot& start,
+                                                 const std::vector<JournalEntry>& journal,
+                                                 std::uint64_t ticks, JobSystem* jobs) {
+    auto world = create(start, jobs);
+    if (!world) {
+        return std::unexpected(world.error());
+    }
     std::vector<std::uint64_t> hashes;
     hashes.reserve(ticks);
-    auto next = journal.begin();
-    for (std::uint64_t tick = 0; tick < ticks; ++tick) {
-        for (; next != journal.end() && next->tick == tick; ++next) {
-            // Journaled commands were valid when recorded against the same state.
-            const bool applied = world.execute(next->command).has_value();
-            KAGAMI_ASSERT(applied, "journal replay diverged");
+    auto next = std::ranges::find_if(
+        journal, [&start](const JournalEntry& entry) { return entry.tick >= start.tick; });
+    for (std::uint64_t i = 0; i < ticks; ++i) {
+        for (; next != journal.end() && next->tick == world->tickIndex(); ++next) {
+            if (auto applied = world->execute(next->command); !applied) {
+                return makeError(ErrorCode::InvalidArgument,
+                                 std::format("journal command at tick {} failed: {}", next->tick,
+                                             applied.error().message));
+            }
         }
-        world.tick();
-        hashes.push_back(world.stateHash());
+        world->tick();
+        hashes.push_back(world->stateHash());
     }
     return hashes;
 }

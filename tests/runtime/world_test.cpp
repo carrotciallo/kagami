@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdint>
 #include <ostream>
+#include <utility>
 #include <vector>
 
 namespace kagami::runtime {
@@ -20,6 +21,12 @@ Registry baseScene() {
     scene.resource<Camera>() =
         Camera{.position = {0.0, 1.6, 4.0}, .verticalFov = 1.0F, .ev100 = 2.0F};
     return scene;
+}
+
+World make(Registry scene) {
+    auto world = World::create(std::move(scene));
+    REQUIRE(world.has_value());
+    return std::move(*world);
 }
 
 Entity spawn(World& world, const SpawnEntity& command) {
@@ -47,7 +54,7 @@ SpawnEntity spotLight() {
 } // namespace
 
 TEST_CASE("commands validate at the boundary and leave state untouched on rejection") {
-    World world(baseScene());
+    World world = make(baseScene());
     const std::uint64_t before = world.stateHash();
 
     auto badScale = spinner(1.0F);
@@ -77,7 +84,7 @@ TEST_CASE("commands validate at the boundary and leave state untouched on reject
 }
 
 TEST_CASE("A6: rollback restores the begin snapshot exactly; commit journals the batch") {
-    World world(baseScene());
+    World world = make(baseScene());
     const Entity spinning = spawn(world, spinner(1.0F));
     const Entity spot = spawn(world, spotLight());
     for (int i = 0; i < 10; ++i) {
@@ -113,8 +120,8 @@ TEST_CASE("A6: rollback restores the begin snapshot exactly; commit journals the
 }
 
 TEST_CASE("A7: journal replay reproduces every per-tick state hash") {
-    const Registry initial = baseScene();
-    World world(initial);
+    World world = make(baseScene());
+    const Snapshot initial = world.snapshot();
     Entity spinning;
     Entity spot;
     std::vector<std::uint64_t> live;
@@ -142,14 +149,16 @@ TEST_CASE("A7: journal replay reproduces every per-tick state hash") {
     // Three serial and three parallel replays (the schedule spreads systems over the jobs).
     auto jobs = kagami::JobSystem::create({.workerCount = 4});
     REQUIRE(jobs.has_value());
+    const std::vector<std::uint64_t> none;
     for (int run = 0; run < 3; ++run) {
-        CHECK(World::replay(initial, world.journal(), live.size()) == live);
-        CHECK(World::replay(initial, world.journal(), live.size(), jobs->get()) == live);
+        CHECK(World::replay(initial, world.journal(), live.size()).value_or(none) == live);
+        CHECK(World::replay(initial, world.journal(), live.size(), jobs->get()).value_or(none) ==
+              live);
     }
 }
 
 TEST_CASE("spin advances by the fixed step and interpolation blends previous and current") {
-    World world(baseScene());
+    World world = make(baseScene());
     const Entity spinning = spawn(world, spinner(kPi)); // Half a turn per second.
     for (std::uint32_t i = 0; i < World::kTicksPerSecond; ++i) {
         world.tick();
@@ -157,7 +166,7 @@ TEST_CASE("spin advances by the fixed step and interpolation blends previous and
     const Quat q = world.registry().get<Transform>(spinning)->rotation;
     CHECK(std::abs(q.y) == doctest::Approx(1.0F).epsilon(1e-4));
 
-    World half(baseScene());
+    World half = make(baseScene());
     const Entity entity = spawn(half, spinner(kPi));
     CHECK(half.advance((kTickNs * 3) + (kTickNs / 2)) == 3);
     CHECK(half.interpolationAlpha() == doctest::Approx(0.5).epsilon(1e-6));

@@ -62,6 +62,10 @@ public:
     [[nodiscard]] bool alive(Entity entity) const noexcept;
     [[nodiscard]] ComponentMask mask(Entity entity) const noexcept;
     [[nodiscard]] std::uint32_t size() const noexcept { return liveCount_; }
+    /// Index the next create() takes (the free list is LIFO).
+    [[nodiscard]] std::uint32_t nextIndex() const noexcept {
+        return freeList_.empty() ? static_cast<std::uint32_t>(slots_.size()) : freeList_.back();
+    }
     /// Live entity at `index` (e.g. a GPU pick result), or an invalid handle.
     [[nodiscard]] Entity entityAt(std::uint32_t index) const noexcept;
     /// Live entities in index order (the canonical order), as a non-allocating view. create()

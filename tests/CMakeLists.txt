@@ -199,7 +199,7 @@ add_test(NAME physics.unit COMMAND kagami_physics_tests)
 # --- runtime -------------------------------------------------------------------------------------
 
 add_executable(kagami_runtime_tests runtime/world_test.cpp runtime/assets_test.cpp runtime/ecs_test.cpp
-    runtime/scene_io_test.cpp runtime/cooked_formats_test.cpp)
+    runtime/scene_io_test.cpp runtime/cooked_formats_test.cpp runtime/physics_world_test.cpp)
 target_link_libraries(kagami_runtime_tests PRIVATE kagami::runtime doctest::doctest_with_main)
 kagami_configure_target(kagami_runtime_tests)
 add_test(NAME runtime.unit COMMAND kagami_runtime_tests)

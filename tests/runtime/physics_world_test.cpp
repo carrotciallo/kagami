@@ -1,0 +1,307 @@
+// SPDX-License-Identifier: Apache-2.0
+// World x Tier 1 physics: write-back, characters, structural rollback, sessions, large worlds.
+#include <kagami/core/jobs.hpp>
+#include <kagami/runtime/replay.hpp>
+#include <kagami/runtime/world.hpp>
+
+#include <doctest/doctest.h>
+
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <span>
+#include <utility>
+#include <vector>
+
+namespace kagami::runtime {
+namespace {
+
+World make(Registry scene = {}) {
+    auto world = World::create(std::move(scene));
+    REQUIRE(world.has_value());
+    return std::move(*world);
+}
+
+Entity spawn(World& world, const SpawnEntity& command) {
+    const auto result = world.apply(command);
+    REQUIRE(result.has_value());
+    return result.value_or(CommandResult{}).entity;
+}
+
+SpawnEntity ground(const Vec3d& origin = {}) {
+    return {.name = "ground",
+            .rigidBody =
+                RigidBody{.motion = MotionType::Static, .halfExtents = {40.0F, 0.5F, 40.0F}},
+            .transform = {.position = {origin.x, origin.y - 0.5, origin.z}}};
+}
+
+SpawnEntity box(const Vec3d& position) {
+    return {.name = "box", .rigidBody = RigidBody{}, .transform = {.position = position}};
+}
+
+SpawnEntity walker(const Vec3d& position) {
+    return {.name = "walker", .character = Character{}, .transform = {.position = position}};
+}
+
+struct Pile {
+    std::vector<Entity> boxes;
+    Entity character;
+};
+
+/// Ground, a staggered pile of boxes and spheres and a character, around `origin`.
+Pile buildPile(World& world, const Vec3d& origin = {}) {
+    spawn(world, ground(origin));
+    Pile pile;
+    for (int i = 0; i < 12; ++i) {
+        SpawnEntity body = box({origin.x + (0.3 * (i % 3)), origin.y + 0.6 + (1.1 * i), origin.z});
+        if (i % 4 == 0) {
+            body.rigidBody = RigidBody{.shape = ShapeKind::Sphere, .radius = 0.4F};
+        }
+        pile.boxes.push_back(spawn(world, body));
+    }
+    pile.character = spawn(world, walker({origin.x + 3.0, origin.y, origin.z}));
+    return pile;
+}
+
+struct Calm {
+    std::vector<Entity> bodies; ///< Stack (3), slider, roller, bouncer, then the character.
+    Entity character;
+};
+
+/// Ground, an aligned three-box stack, a box sliding and a ball rolling down 25-degree ramps, a
+/// bouncing ball and a character walking clear of them, around `origin`.
+Calm buildCalm(World& world, const Vec3d& origin) {
+    spawn(world, ground(origin));
+    const auto at = [&origin](double x, double y, double z) {
+        return Vec3d{origin.x + x, origin.y + y, origin.z + z};
+    };
+    const Quat ramp{0.0F, 0.0F, -0.2164396F, 0.9762960F}; // 25 degrees about -Z: down toward +X.
+    spawn(world, SpawnEntity{.name = "ramp",
+                             .rigidBody = RigidBody{.motion = MotionType::Static,
+                                                    .halfExtents = {2.0F, 0.1F, 2.0F}},
+                             .transform = {.position = at(0.0, 1.0, -6.0), .rotation = ramp}});
+    Calm calm;
+    for (int i = 0; i < 3; ++i) {
+        calm.bodies.push_back(spawn(world, box(at(-6.0, 0.51 + (1.01 * i), 0.0))));
+    }
+    SpawnEntity slider = box(at(-1.0, 1.9, -6.5));
+    slider.transform.rotation = ramp;
+    slider.rigidBody = RigidBody{.halfExtents = {0.3F, 0.3F, 0.3F}, .friction = 0.1F};
+    calm.bodies.push_back(spawn(world, slider));
+    calm.bodies.push_back(
+        spawn(world, SpawnEntity{.name = "roller",
+                                 .rigidBody = RigidBody{.shape = ShapeKind::Sphere, .radius = 0.3F},
+                                 .transform = {.position = at(-1.0, 1.95, -5.5)}}));
+    calm.bodies.push_back(spawn(
+        world,
+        SpawnEntity{.name = "bouncer",
+                    .rigidBody =
+                        RigidBody{.shape = ShapeKind::Sphere, .radius = 0.3F, .restitution = 0.5F},
+                    .transform = {.position = at(6.0, 3.0, 0.0)}}));
+    calm.character = spawn(world, walker(at(0.0, 0.0, 6.0)));
+    calm.bodies.push_back(calm.character);
+    return calm;
+}
+
+void steer(World& world, Entity character, std::uint64_t tick) {
+    const CharacterInput input{.velocity = {tick % 120 < 60 ? 1.5F : -1.5F, 0.0F, 0.5F},
+                               .jumpSpeed = tick % 100 == 0 ? 4.0F : 0.0F};
+    REQUIRE(world.apply(SetCharacterInput{.entity = character, .input = input}));
+}
+
+Vec3d position(const World& world, Entity entity) {
+    return world.registry().get<Transform>(entity)->position;
+}
+
+} // namespace
+
+TEST_CASE("dynamic bodies settle on static ground and write their Transform back") {
+    World world = make();
+    spawn(world, ground());
+    const Entity falling = spawn(world, box({0.0, 3.0, 0.0}));
+    for (int i = 0; i < 180; ++i) {
+        world.tick();
+    }
+    CHECK(position(world, falling).y == doctest::Approx(0.5).epsilon(0.05)); // Penetration slop.
+    // PreviousTransform trails by one tick for interpolation; at rest both agree.
+    const Transform& previous = world.registry().get<PreviousTransform>(falling)->value;
+    CHECK(previous.position.y == doctest::Approx(0.5).epsilon(0.05));
+}
+
+TEST_CASE("kinematic bodies follow their Transform and push dynamic bodies") {
+    World world = make();
+    spawn(world, ground());
+    spawn(world, SpawnEntity{.name = "sweeper",
+                             .spin = Spin{.axis = {0.0F, 1.0F, 0.0F}, .radiansPerSecond = 2.0F},
+                             .rigidBody = RigidBody{.motion = MotionType::Kinematic,
+                                                    .halfExtents = {3.0F, 0.25F, 0.1F}},
+                             .transform = {.position = {0.0, 0.25, 0.0}}});
+    const Entity ball =
+        spawn(world, SpawnEntity{.name = "ball",
+                                 .rigidBody = RigidBody{.shape = ShapeKind::Sphere, .radius = 0.2F},
+                                 .transform = {.position = {1.5, 0.2, 1.0}}});
+    for (int i = 0; i < 120; ++i) {
+        world.tick();
+    }
+    const Vec3d moved = position(world, ball);
+    CHECK(std::hypot(moved.x - 1.5, moved.z - 1.0) > 0.5);
+}
+
+TEST_CASE("characters walk with CharacterInput and a jump request is consumed once") {
+    World world = make();
+    spawn(world, ground());
+    const Entity character = spawn(world, walker({0.0, 0.0, 0.0}));
+    REQUIRE(world.apply(
+        SetCharacterInput{.entity = character, .input = {.velocity = {2.0F, 0.0F, 0.0F}}}));
+    for (std::uint32_t i = 0; i < World::kTicksPerSecond; ++i) {
+        world.tick();
+    }
+    CHECK(position(world, character).x == doctest::Approx(2.0).epsilon(0.05));
+    CHECK(std::abs(position(world, character).y) < 0.05);
+
+    REQUIRE(world.apply(
+        SetCharacterInput{.entity = character, .input = {.velocity = {}, .jumpSpeed = 4.0F}}));
+    for (int i = 0; i < 10; ++i) {
+        world.tick();
+    }
+    CHECK(position(world, character).y > 0.3);
+    CHECK(world.registry().get<CharacterInput>(character)->jumpSpeed == 0.0F);
+}
+
+TEST_CASE("invalid physics input is rejected without side effects") {
+    World world = make();
+    const Entity floor = spawn(world, ground());
+    const std::uint64_t before = world.stateHash();
+    const std::size_t journal = world.journal().size();
+
+    SpawnEntity badBody = box({0.0, 1.0, 0.0});
+    badBody.rigidBody = RigidBody{.shape = ShapeKind::Sphere, .radius = -1.0F};
+    CHECK_FALSE(world.apply(badBody).has_value());
+    SpawnEntity badCharacter = walker({});
+    badCharacter.character = Character{.maxSlope = 2.0F};
+    CHECK_FALSE(world.apply(badCharacter).has_value());
+    SpawnEntity both = walker({});
+    both.rigidBody = RigidBody{};
+    CHECK_FALSE(world.apply(both).has_value());
+    CHECK_FALSE(world.apply(SetRigidBody{.entity = floor, .body = {.restitution = 2.0F}}));
+    CHECK_FALSE(world.apply(SetCharacterInput{.entity = floor, .input = {}}));
+    CHECK(world.stateHash() == before);
+    CHECK(world.journal().size() == journal);
+
+    Registry scene;
+    const Entity invalid = scene.create(componentMask<Transform, RigidBody>());
+    scene.get<RigidBody>(invalid)->density = std::numeric_limits<float>::quiet_NaN();
+    CHECK_FALSE(World::create(std::move(scene)).has_value());
+}
+
+TEST_CASE("structural rollback is byte-identical and the run continues as if untouched") {
+    World touched = make();
+    World untouched = make();
+    const Pile pile = buildPile(touched);
+    buildPile(untouched);
+    for (std::uint64_t tick = 0; tick < 90; ++tick) {
+        steer(touched, pile.character, tick);
+        steer(untouched, pile.character, tick);
+        touched.tick();
+        untouched.tick();
+    }
+    const std::uint64_t before = touched.stateHash();
+    REQUIRE(before == untouched.stateHash());
+
+    REQUIRE(touched.begin());
+    spawn(touched, box({5.0, 2.0, 5.0}));
+    REQUIRE(touched.apply(RemoveEntity{.entity = pile.boxes[3]}));
+    REQUIRE(touched.apply(SetRigidBody{
+        .entity = pile.boxes[5],
+        .body = {.shape = ShapeKind::Capsule, .friction = 0.05F, .restitution = 0.6F}}));
+    REQUIRE(
+        touched.apply(SetTransform{.entity = pile.boxes[7], .transform = {.position = {0, 9, 0}}}));
+    REQUIRE(touched.apply(RemoveEntity{.entity = pile.character}));
+    spawn(touched, walker({-3.0, 0.0, 0.0})); // Reuses the removed character's entity index.
+    CHECK(touched.stateHash() != before);
+    REQUIRE(touched.rollback());
+    CHECK(touched.stateHash() == before);
+
+    for (std::uint64_t tick = 90; tick < 300; ++tick) {
+        steer(touched, pile.character, tick);
+        steer(untouched, pile.character, tick);
+        touched.tick();
+        untouched.tick();
+        REQUIRE(touched.stateHash() == untouched.stateHash());
+    }
+}
+
+TEST_CASE("a session file replays to its recorded hashes and rejects damage") {
+    World world = make();
+    Session session{.start = world.snapshot()};
+    Pile pile;
+    for (std::uint64_t tick = 0; tick < 240; ++tick) {
+        if (tick == 0) {
+            pile = buildPile(world);
+        }
+        if (tick == 60) {
+            REQUIRE(world.apply(SetRigidBody{.entity = pile.boxes[2], .body = {.friction = 0.9F}}));
+            // Not a light: rejected and not journaled.
+            CHECK_FALSE(world.apply(SetLight{.entity = pile.boxes[2], .intensity = 1.0F}));
+        }
+        if (tick == 120) {
+            REQUIRE(world.begin());
+            REQUIRE(world.apply(RemoveEntity{.entity = pile.boxes[0]}));
+            REQUIRE(world.rollback());
+            REQUIRE(world.apply(RemoveEntity{.entity = pile.boxes[1]}));
+        }
+        steer(world, pile.character, tick);
+        world.tick();
+        session.hashes.push_back(world.stateHash());
+    }
+    session.journal = world.journal();
+
+    const std::vector<std::byte> bytes = writeSession(session);
+    auto read = readSession(bytes);
+    REQUIRE(read.has_value());
+    CHECK(writeSession(*read) == bytes);
+    auto jobs = JobSystem::create({.workerCount = 4});
+    REQUIRE(jobs.has_value());
+    const auto replayed =
+        World::replay(read->start, read->journal, read->hashes.size(), jobs->get());
+    REQUIRE(replayed.has_value());
+    CHECK(*replayed == session.hashes);
+
+    CHECK_FALSE(readSession(std::span(bytes).first(bytes.size() - 3)).has_value());
+    std::vector<std::byte> wrongMagic = bytes;
+    wrongMagic[0] = std::byte{0};
+    CHECK_FALSE(readSession(wrongMagic).has_value());
+    Session reordered = session;
+    REQUIRE(reordered.journal.front().tick < reordered.journal.back().tick);
+    std::swap(reordered.journal.front(), reordered.journal.back());
+    CHECK_FALSE(readSession(writeSession(reordered)).has_value());
+}
+
+TEST_CASE("a world spanning 100 km behaves the same at both ends") {
+    // Double-precision positions (Charter §6.3) keep far bodies as precise as near ones, so
+    // physics needs no origin rebasing. The scene is well-conditioned (settling, sliding,
+    // rolling, bouncing, walking): unlike a toppling tower, small differences stay small.
+    const Vec3d far{100'000.0, 0.0, -100'000.0};
+    World world = make();
+    const Calm near = buildCalm(world, {});
+    const Calm distant = buildCalm(world, far);
+    for (std::uint64_t tick = 0; tick < 240; ++tick) {
+        steer(world, near.character, tick);
+        steer(world, distant.character, tick);
+        world.tick();
+    }
+    for (std::size_t i = 0; i < near.bodies.size(); ++i) {
+        const Vec3d p = position(world, near.bodies[i]);
+        const Vec3d q = position(world, distant.bodies[i]);
+        INFO("body " << i);
+        CHECK(std::abs(p.x - (q.x - far.x)) < 1e-3);
+        CHECK(std::abs(p.y - (q.y - far.y)) < 1e-3);
+        CHECK(std::abs(p.z - (q.z - far.z)) < 1e-3);
+    }
+    // Sanity: things moved (the slider and roller left their ramps, the walker walked).
+    CHECK(position(world, near.bodies[3]).x > 2.0);
+    CHECK(position(world, near.bodies[4]).x > 2.0);
+}
+
+} // namespace kagami::runtime
