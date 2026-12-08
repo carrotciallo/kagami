@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "backends.hpp"
 
+#include <kagami/platform/file_watcher.hpp>
 #include <kagami/platform/input.hpp>
 #include <kagami/platform/system.hpp>
 #include <kagami/platform/window.hpp>
@@ -8,9 +9,11 @@
 #include <doctest/doctest.h>
 
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <filesystem>
 #include <string>
+#include <thread>
 
 using kagami::platform::KeyCode;
 
@@ -84,6 +87,46 @@ TEST_CASE("atomic file write round-trips") {
     REQUIRE_FALSE(notAFile.has_value());
     CHECK((notAFile.error().code == kagami::ErrorCode::InvalidArgument));
     std::filesystem::remove_all(directory);
+}
+
+namespace {
+
+/// Polls until the watcher reports a change (bounded: notification may be asynchronous).
+[[nodiscard]] bool changeArrives(kagami::platform::FileWatcher& watcher) {
+    using namespace std::chrono_literals;
+    const auto deadline = std::chrono::steady_clock::now() + 5s;
+    while (std::chrono::steady_clock::now() < deadline) {
+        if (watcher.poll()) {
+            return true;
+        }
+        std::this_thread::sleep_for(10ms);
+    }
+    return false;
+}
+
+} // namespace
+
+TEST_CASE("file watcher reports changes below its root") {
+    const auto root = std::filesystem::temp_directory_path() / "kagami-watch-test";
+    std::filesystem::remove_all(root);
+    std::filesystem::create_directories(root / "existing");
+    {
+        auto watcher = kagami::platform::FileWatcher::create(root);
+        REQUIRE(watcher.has_value());
+        CHECK_FALSE(watcher->poll());
+
+        const std::array<std::byte, 1> data{std::byte{1}};
+        REQUIRE(kagami::platform::writeFileAtomic(root / "existing" / "a.txt", data).has_value());
+        CHECK(changeArrives(*watcher));
+        // A directory created after the watch started is watched too.
+        std::filesystem::create_directories(root / "fresh");
+        CHECK(changeArrives(*watcher));
+        REQUIRE(kagami::platform::writeFileAtomic(root / "fresh" / "b.txt", data).has_value());
+        CHECK(changeArrives(*watcher));
+
+        CHECK_FALSE(kagami::platform::FileWatcher::create(root / "missing").has_value());
+    }
+    std::filesystem::remove_all(root);
 }
 
 TEST_CASE("backend names") {

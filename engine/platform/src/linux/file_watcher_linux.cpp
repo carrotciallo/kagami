@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <kagami/platform/file_watcher.hpp>
+
+#include <sys/inotify.h>
+#include <unistd.h>
+
+#include <array>
+#include <cerrno>
+#include <cstring>
+#include <format>
+#include <span>
+#include <system_error>
+#include <utility>
+
+namespace kagami::platform {
+namespace {
+
+constexpr std::uint32_t kEvents =
+    IN_CLOSE_WRITE | IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO;
+constexpr std::uint32_t kAppeared = IN_CREATE | IN_MOVED_TO;
+constexpr std::uint32_t kIsDirectory = IN_ISDIR;
+
+/// Adds a watch for `root` and every directory below it (re-adding one is harmless).
+void watchTree(int fd, const std::filesystem::path& root) {
+    inotify_add_watch(fd, root.c_str(), kEvents);
+    std::error_code error;
+    for (auto it = std::filesystem::recursive_directory_iterator(root, error);
+         !error && it != std::filesystem::recursive_directory_iterator(); it.increment(error)) {
+        if (it->is_directory(error)) {
+            inotify_add_watch(fd, it->path().c_str(), kEvents);
+        }
+    }
+}
+
+} // namespace
+
+Result<FileWatcher> FileWatcher::create(const std::filesystem::path& root) {
+    const int fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+    if (fd < 0) {
+        return makeError(ErrorCode::Platform,
+                         std::format("inotify_init1: {}", std::system_category().message(errno)));
+    }
+    if (inotify_add_watch(fd, root.c_str(), kEvents) < 0) {
+        const int error = errno;
+        close(fd);
+        return makeError(ErrorCode::NotFound, std::format("cannot watch {}: {}", root.string(),
+                                                          std::system_category().message(error)));
+    }
+    watchTree(fd, root);
+    return FileWatcher(root, fd);
+}
+
+FileWatcher::FileWatcher(FileWatcher&& other) noexcept
+    : root_(std::move(other.root_)), handle_(std::exchange(other.handle_, -1)) {}
+
+FileWatcher& FileWatcher::operator=(FileWatcher&& other) noexcept {
+    std::swap(root_, other.root_);
+    std::swap(handle_, other.handle_);
+    return *this;
+}
+
+FileWatcher::~FileWatcher() {
+    if (handle_ >= 0) {
+        close(static_cast<int>(handle_));
+    }
+}
+
+bool FileWatcher::poll() {
+    const int fd = static_cast<int>(handle_);
+    alignas(inotify_event) std::array<char, 4096> buffer{};
+    bool changed = false;
+    bool newDirectory = false;
+    for (;;) {
+        const ssize_t length = read(fd, buffer.data(), buffer.size());
+        if (length <= 0) {
+            break;
+        }
+        changed = true;
+        const std::span<const char> events(buffer.data(), static_cast<std::size_t>(length));
+        for (std::size_t offset = 0; offset + sizeof(inotify_event) <= events.size();) {
+            inotify_event event{};
+            std::memcpy(&event, events.subspan(offset).data(), sizeof(event));
+            newDirectory |= (event.mask & kIsDirectory) != 0 && (event.mask & kAppeared) != 0;
+            offset += sizeof(inotify_event) + event.len;
+        }
+    }
+    if (newDirectory) {
+        watchTree(fd, root_);
+    }
+    return changed;
+}
+
+} // namespace kagami::platform
