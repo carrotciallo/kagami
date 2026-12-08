@@ -426,3 +426,27 @@ if(MINGW)
     # unaligned moves instead.
     target_compile_options(Jolt PUBLIC -Wa,-muse-unaligned-vector-move)
 endif()
+
+# --- Luau 0.748 (MIT), sandboxed gameplay scripting (Charter §19, Phase 6) ----------------------
+# Only Luau.VM and Luau.Compiler are linked; EXCLUDE_FROM_ALL keeps the CLI, analysis and code
+# generation targets out of the default build. Approved 2026-12-09.
+foreach(_option IN ITEMS LUAU_BUILD_CLI LUAU_BUILD_TESTS LUAU_BUILD_WEB LUAU_WERROR
+                         LUAU_BUILD_SHARED LUAU_STATIC_CRT)
+    set(${_option} OFF CACHE BOOL "" FORCE)
+endforeach()
+FetchContent_Declare(kagami_luau
+    URL "https://github.com/luau-lang/luau/archive/refs/tags/0.748.tar.gz"
+    URL_HASH SHA256=810b13d1480a7a2efa66fe356d7e551d2ba3548823a69a4df5a6597f2beb35e5
+    DOWNLOAD_EXTRACT_TIMESTAMP ON
+    EXCLUDE_FROM_ALL
+    SYSTEM)
+FetchContent_MakeAvailable(kagami_luau)
+
+# --- SDL_GameControllerDB f95fbc0 (Zlib), gamepad mapping table (Charter §18, Phase 6) -----------
+# Data only: the mapping text file is downloaded and parsed by engine/platform. Approved 2026-12-09.
+set(KAGAMI_GAMECONTROLLERDB "${CMAKE_BINARY_DIR}/_deps/kagami_gamecontrollerdb/gamecontrollerdb.txt"
+    CACHE INTERNAL "Pinned SDL_GameControllerDB mapping file")
+file(DOWNLOAD
+    "https://raw.githubusercontent.com/mdqinc/SDL_GameControllerDB/f95fbc0590c70bd06015b8d2fe03f55d9e2b821d/gamecontrollerdb.txt"
+    "${KAGAMI_GAMECONTROLLERDB}"
+    EXPECTED_HASH SHA256=b7f2b1ab1695e4522a4932cdb8b73313e0d3fd61298b5ceb3092a76c81c7b521)

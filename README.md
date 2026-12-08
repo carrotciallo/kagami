@@ -77,7 +77,7 @@ L0  engine/core           [done]      Arenas, generational handles, job system, 
 | **Linux Packages** | `pkg-config`, `libwayland-dev`, `wayland-protocols`, `libxkbcommon-dev`, `libdecor-0-dev`, `weston` | `weston` is used for private headless Wayland tests |
 
 Pinned dependencies fetched automatically by CMake with SHA-256 verification (no manual `slangc` install needed):
-- **Slang** `v2026.22.1`, **Vulkan-Headers** & **volk** `vulkan-sdk-1.4.363.0`, **VMA** `v3.5.0`, **cgltf** `v1.15`, **meshoptimizer** `v1.3` (including `clusterlod.h`), **stb** (pinned commit), **yyjson** `0.13.0`, **xxHash** `v0.8.4`, **Jolt Physics** `v5.7.0`, AMD **CMP_Core** `V4.6.0` (offline cooker only), **doctest** `v2.5.3` & **FLIP** (tests only), and optional **Tracy** `v0.15.0` (`profile` preset).
+- **Slang** `v2026.22.1`, **Vulkan-Headers** & **volk** `vulkan-sdk-1.4.363.0`, **VMA** `v3.5.0`, **cgltf** `v1.15`, **meshoptimizer** `v1.3` (including `clusterlod.h`), **stb** (pinned commit), **yyjson** `0.13.0`, **xxHash** `v0.8.4`, **Jolt Physics** `v5.7.0`, **Luau** `0.748`, **SDL_GameControllerDB** (pinned commit), AMD **CMP_Core** `V4.6.0` (offline cooker only), **doctest** `v2.5.3` & **FLIP** (tests only), and optional **Tracy** `v0.15.0` (`profile` preset).
 
 ---
 
