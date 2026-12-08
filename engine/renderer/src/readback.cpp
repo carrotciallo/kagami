@@ -21,9 +21,11 @@ constexpr auto kCompute = rg::ShaderStages::Compute;
     ReadbackLayout l;
     l.radiance = 0;
     l.display = l.radiance + (pixels * 16);
-    l.motion = l.display + (pixels * 4);
+    // RG32 copies need 8-byte texel alignment even when width * height is odd.
+    l.motion = (l.display + (pixels * 4) + 7) & ~std::uint64_t{7};
     l.visibility = l.motion + (pixels * 8);
-    l.pick = l.visibility + (pixels * 8);
+    l.depth = l.visibility + (pixels * 8);
+    l.pick = l.depth + (pixels * 4);
     l.size = l.pick + sizeof(gpu::PickResult);
     return l;
 }
@@ -78,15 +80,18 @@ Result<ReadbackLayout> Renderer::Impl::declareReadbacks(const FrameTarget& targe
     };
     const std::array copies{Copy{Readback::Radiance, ids.radiance},
                             Copy{Readback::Display, ids.target}, Copy{Readback::Motion, ids.motion},
-                            Copy{Readback::Visibility, ids.visibility}};
+                            Copy{Readback::Visibility, ids.visibility},
+                            Copy{Readback::Depth, ids.depth}};
     if (std::ranges::any_of(copies, [&](const Copy& c) { return has(flags, c.flag); })) {
-        auto pass = graph.addPass(
-            "readback", rhi::QueueType::Graphics, [this, layout, flags](rg::PassContext& c) {
+        auto pass =
+            graph.addPass("readback", rhi::QueueType::Graphics, [this, flags](rg::PassContext& c) {
+                const ReadbackLayout offsets = readbackLayout(frameExtent);
                 const std::array sources{
-                    std::tuple{Readback::Radiance, ids.radiance, layout.radiance},
-                    std::tuple{Readback::Display, ids.target, layout.display},
-                    std::tuple{Readback::Motion, ids.motion, layout.motion},
-                    std::tuple{Readback::Visibility, ids.visibility, layout.visibility}};
+                    std::tuple{Readback::Radiance, ids.radiance, offsets.radiance},
+                    std::tuple{Readback::Display, ids.target, offsets.display},
+                    std::tuple{Readback::Motion, ids.motion, offsets.motion},
+                    std::tuple{Readback::Visibility, ids.visibility, offsets.visibility},
+                    std::tuple{Readback::Depth, ids.depth, offsets.depth}};
                 for (const auto& [flag, texture, offset] : sources) {
                     if (has(flags, flag)) {
                         c.commands().copyTextureToBuffer(c.texture(texture), 0,
@@ -134,6 +139,9 @@ Result<FrameReadback> Renderer::Impl::takeReadback() {
     }
     if (has(req.flags, Readback::Visibility)) {
         copy(result.visibility, req.layout.visibility, pixels * 2);
+    }
+    if (has(req.flags, Readback::Depth)) {
+        copy(result.depth, req.layout.depth, pixels);
     }
     if (has(req.flags, Readback::Pick)) {
         gpu::PickResult pick{};

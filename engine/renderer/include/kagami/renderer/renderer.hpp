@@ -142,6 +142,7 @@ enum class Readback : std::uint8_t {
     Motion = 1U << 2U,     ///< Motion vectors, pixels, RG float.
     Visibility = 1U << 3U, ///< VisBuffer (instance, meshlet << 7 | triangle), RG uint.
     Pick = 1U << 4U,
+    Depth = 1U << 5U, ///< D32 infinite Reverse-Z: near = 1, background = 0.
 };
 
 [[nodiscard]] constexpr Readback operator|(Readback a, Readback b) noexcept {
@@ -178,6 +179,7 @@ struct FrameReadback {
     std::vector<std::uint32_t> display;    ///< One packed word per pixel.
     std::vector<float> motion;             ///< RG per pixel.
     std::vector<std::uint32_t> visibility; ///< RG per pixel.
+    std::vector<float> depth;              ///< Reverse-Z per pixel, not linear meters.
     std::optional<PickHit> pick;
 };
 

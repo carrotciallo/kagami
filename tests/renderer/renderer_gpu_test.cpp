@@ -6,6 +6,7 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <numbers>
@@ -97,6 +98,45 @@ TEST_CASE("pick resolves entity and absolute position far from the origin") {
     CHECK(std::abs(pick.position.x - (origin.x + 0.4)) < 0.05);
     CHECK(std::abs(pick.position.y - origin.y) < 0.05);
     CHECK(std::abs(pick.position.z - origin.z) < 1.0e-3);
+}
+
+TEST_CASE("depth readback preserves Reverse-Z and the nearest surface at odd extents") {
+    const RendererFixture f;
+    const auto quad = f.addMesh(makeQuad());
+    const auto material = f.addMaterial({});
+    const auto far = placeAt({});
+    const auto near = placeAt({0.0, 0.0, 0.5});
+    const std::array instances{
+        renderer::InstanceDesc{
+            .mesh = quad, .material = material, .entity = 42, .current = far, .previous = far},
+        renderer::InstanceDesc{
+            .mesh = quad, .material = material, .entity = 84, .current = near, .previous = near}};
+    const auto camera = cameraAt({0.0, 0.0, 2.0});
+    const renderer::FrameDesc frame{.camera = camera,
+                                    .previousCamera = camera,
+                                    .instances = instances,
+                                    .directLighting = false,
+                                    .indirectLighting = false};
+    const auto result =
+        f.render(frame,
+                 {.extent = {65, 63},
+                  .readbacks = Readback::Depth | Readback::Visibility | Readback::Display |
+                               Readback::Pick | Readback::Motion | Readback::Radiance,
+                  .pickPixel = {32, 31}},
+                 3);
+    REQUIRE(result.depth.size() == 65 * 63);
+    CHECK(result.display.size() == result.depth.size());
+    CHECK(result.motion.size() == result.depth.size() * 2);
+    CHECK(result.radiance.size() == result.depth.size() * 4);
+    CHECK(instanceAt(result, 32, 31) == 1);
+    CHECK(result.depth[(31 * std::size_t{65}) + 32] == doctest::Approx(camera.nearPlane / 1.5F));
+    CHECK(result.depth[0] == 0.0F);
+    CHECK(std::ranges::all_of(result.depth,
+                              [](float z) { return std::isfinite(z) && z >= 0.0F && z <= 1.0F; }));
+    REQUIRE(result.pick.has_value());
+    const auto pick = result.pick.value_or(renderer::PickHit{});
+    CHECK(pick.entity == 84);
+    CHECK(pick.position.z == doctest::Approx(0.5));
 }
 
 TEST_CASE("white furnace: a convex Lambertian sphere matches the environment") {

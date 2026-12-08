@@ -129,13 +129,15 @@ void Renderer::Impl::declareTlas(std::span<const rg::AccelerationStructureId> bl
     ids.tlas = pass.write(ids.tlas, rg::Access::AccelerationStructureWrite);
 }
 
-void Renderer::Impl::declareGeometry(std::uint32_t historyIn) {
+void Renderer::Impl::declareGeometry(std::uint32_t historyIn, bool readbackDepth) {
     using U = rhi::TextureUsage;
     ids.visibility =
         createTarget(rhi::Format::Rg32Uint, U::ColorAttachment | kReadable, "visibility");
     ids.motion = createTarget(rhi::Format::Rg32Float, U::ColorAttachment | kReadable, "motion");
     rg::TextureId reactive = createTarget(rhi::Format::R8Unorm, U::ColorAttachment, "reactive");
-    rg::TextureId depth = createTarget(rhi::Format::D32Float, U::DepthAttachment, "depth");
+    const rhi::TextureUsage depthUsage =
+        readbackDepth ? (U::DepthAttachment | U::TransferSrc) : U::DepthAttachment;
+    ids.depth = createTarget(rhi::Format::D32Float, depthUsage, "depth");
     ids.gbuffer = {createTarget(rhi::Format::Rgba32Float, U::Storage, "gbuffer_position"),
                    createTarget(rhi::Format::Rgba16Float, U::Storage, "gbuffer_normal"),
                    createTarget(rhi::Format::Rgba16Float, U::Storage, "gbuffer_geometric"),
@@ -156,15 +158,15 @@ void Renderer::Impl::declareGeometry(std::uint32_t historyIn) {
     ids.distanceIn = importHistory(distance[historyIn], "distance_in");
     ids.distanceOut = importHistory(distance[historyOut], "distance_out");
 
-    auto pass = graph.addPass(
-        "visbuffer", rhi::QueueType::Graphics, [this, reactive, depth](rg::PassContext& c) {
+    auto pass =
+        graph.addPass("visbuffer", rhi::QueueType::Graphics, [this, reactive](rg::PassContext& c) {
             const auto invalid = std::bit_cast<float>(gpu::kInvalidInstance);
             const std::array colors{
                 rhi::ColorAttachment{.texture = c.texture(ids.visibility),
                                      .clearColor = {invalid, invalid, 0.0F, 0.0F}},
                 rhi::ColorAttachment{.texture = c.texture(ids.motion)},
                 rhi::ColorAttachment{.texture = c.texture(reactive)}};
-            const rhi::DepthAttachment depthAttachment{.texture = c.texture(depth)};
+            const rhi::DepthAttachment depthAttachment{.texture = c.texture(ids.depth)};
             c.commands().beginRendering(rhi::RenderingDesc{.colors = colors,
                                                            .depth = &depthAttachment,
                                                            .width = frameExtent.width,
@@ -181,7 +183,7 @@ void Renderer::Impl::declareGeometry(std::uint32_t historyIn) {
     ids.visibility = pass.write(ids.visibility, rg::Access::ColorAttachmentWrite);
     ids.motion = pass.write(ids.motion, rg::Access::ColorAttachmentWrite);
     reactive = pass.write(reactive, rg::Access::ColorAttachmentWrite);
-    depth = pass.write(depth, rg::Access::DepthAttachmentWrite);
+    ids.depth = pass.write(ids.depth, rg::Access::DepthAttachmentWrite);
 }
 
 void Renderer::Impl::declareLighting() {
@@ -367,7 +369,7 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     ids = {};
     const std::vector<rg::AccelerationStructureId> blas = declareUploads();
     declareTlas(blas, slot);
-    declareGeometry(historyParity);
+    declareGeometry(historyParity, has(target.readbacks, Readback::Depth));
     declareLighting();
     declareAccumulation(frame);
     declareOutput(frame, target);
