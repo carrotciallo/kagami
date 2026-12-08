@@ -242,6 +242,9 @@ Ktx2Image encodeRgbFloat(std::uint32_t width, std::uint32_t height, std::span<co
     const Bc6Options options;
     Ktx2Image image{.format = TextureFormat::Bc6hUfloat, .width = width, .height = height};
     std::vector<float> level(rgb.begin(), rgb.end());
+    std::ranges::transform(level, level.begin(), [](float value) {
+        return std::isfinite(value) ? std::clamp(value, 0.0F, 65504.0F) : 0.0F;
+    });
     Extent extent{width, height};
     while (true) {
         image.levels.push_back(encodeLevel(

@@ -296,6 +296,8 @@ yyjson_mut_val* writeElement(yyjson_mut_doc* doc, const FieldInfo& field,
     }
     case FieldKind::Enum: {
         const auto value = load<std::uint32_t>(src);
+        KAGAMI_ASSERT(value < field.enumInfo->values.size(),
+                      "reflected enum value is out of range");
         return key(doc, field.enumInfo->values[value].name);
     }
     case FieldKind::Struct:
@@ -371,7 +373,8 @@ Result<void> readResources(yyjson_val const* resources, Registry& registry) {
     while ((key = yyjson_obj_iter_next(&iter)) != nullptr) {
         const std::string path =
             "resources." + std::string(yyjson_get_str(key), yyjson_get_len(key));
-        const std::optional<std::uint32_t> id = findType(kResources, yyjson_get_str(key));
+        const std::optional<std::uint32_t> id =
+            findType(kResources, {yyjson_get_str(key), yyjson_get_len(key)});
         if (!id) {
             return invalid(path, "unknown resource");
         }
@@ -405,9 +408,12 @@ Result<ComponentMask> entityMask(yyjson_val const* item, const std::string& path
     yyjson_val const* key = nullptr;
     yyjson_obj_iter iter = yyjson_obj_iter_with(components);
     while ((key = yyjson_obj_iter_next(&iter)) != nullptr) {
-        const std::optional<std::uint32_t> component = findType(kComponents, yyjson_get_str(key));
+        const std::optional<std::uint32_t> component =
+            findType(kComponents, {yyjson_get_str(key), yyjson_get_len(key)});
         if (!component) {
-            return invalid(path + ".components." + yyjson_get_str(key), "unknown component");
+            return invalid(path + ".components." +
+                               std::string(yyjson_get_str(key), yyjson_get_len(key)),
+                           "unknown component");
         }
         mask |= ComponentMask{1} << *component;
     }
@@ -420,9 +426,12 @@ Result<void> readComponents(yyjson_val const* item, Entity entity, Registry& reg
     yyjson_val* key = nullptr;
     yyjson_obj_iter iter = yyjson_obj_iter_with(components);
     while (components != nullptr && (key = yyjson_obj_iter_next(&iter)) != nullptr) {
-        const std::optional<std::uint32_t> id = findType(kComponents, yyjson_get_str(key));
+        const std::optional<std::uint32_t> id =
+            findType(kComponents, {yyjson_get_str(key), yyjson_get_len(key)});
         if (!id) { // entityMask already rejected unknown names.
-            return invalid(path, "unknown component");
+            return invalid(path + ".components." +
+                               std::string(yyjson_get_str(key), yyjson_get_len(key)),
+                           "unknown component");
         }
         const TypeInfo& info = *kComponents[*id].info;
         if (auto read = readStruct(info, yyjson_obj_iter_get_val(key),

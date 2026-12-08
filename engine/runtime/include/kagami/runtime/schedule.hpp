@@ -54,6 +54,7 @@ public:
           tickSeconds_(tickSeconds) {}
 
     [[nodiscard]] float tickSeconds() const noexcept { return tickSeconds_; }
+    /// Commands may be pushed only from serial system code, never concurrently in eachParallel.
     [[nodiscard]] CommandBuffer& commands() noexcept { return *commands_; }
 
     /// `f(Entity, T&...)` per entity; `const T` is a read, `T` a write.

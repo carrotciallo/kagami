@@ -328,12 +328,14 @@ if(MSVC)
     set_source_files_properties("${_kagami_cmp_dir}/cmp_core/source/core_simd_avx512.cpp"
         PROPERTIES COMPILE_OPTIONS "/arch:AVX512")
 else()
-    set_source_files_properties("${_kagami_cmp_dir}/cmp_core/source/core_simd_sse.cpp"
-        PROPERTIES COMPILE_OPTIONS "-msse4.2")
-    set_source_files_properties("${_kagami_cmp_dir}/cmp_core/source/core_simd_avx.cpp"
-        PROPERTIES COMPILE_OPTIONS "-mavx2;-mfma")
-    set_source_files_properties("${_kagami_cmp_dir}/cmp_core/source/core_simd_avx512.cpp"
-        PROPERTIES COMPILE_OPTIONS "-mavx512f;-mavx512dq;-mavx512bw;-mavx512vl")
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|i.86)$")
+        set_source_files_properties("${_kagami_cmp_dir}/cmp_core/source/core_simd_sse.cpp"
+            PROPERTIES COMPILE_OPTIONS "-msse4.2")
+        set_source_files_properties("${_kagami_cmp_dir}/cmp_core/source/core_simd_avx.cpp"
+            PROPERTIES COMPILE_OPTIONS "-mavx2;-mfma")
+        set_source_files_properties("${_kagami_cmp_dir}/cmp_core/source/core_simd_avx512.cpp"
+            PROPERTIES COMPILE_OPTIONS "-mavx512f;-mavx512dq;-mavx512bw;-mavx512vl")
+    endif()
     # Optimized even in Debug presets: unoptimized block encoding makes a cold cook ~10x slower.
     target_compile_options(kagami_cmp_core PRIVATE -w -O2)
 endif()

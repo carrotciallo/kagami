@@ -23,6 +23,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 
 namespace kagami::cooker {
@@ -182,7 +183,13 @@ struct Output {
             subPath.empty() ? std::string(name) : std::format("{}/{}", name, subPath);
         std::ranges::copy(std::string_view(fullName).substr(0, entry.name.size() - 1),
                           entry.name.begin());
-        if (!std::filesystem::exists(options->outDir / path)) {
+        std::error_code error;
+        if (!std::filesystem::exists(options->outDir / path, error)) {
+            if (error) {
+                return makeError(ErrorCode::Io,
+                                 std::format("cannot inspect {}: {}",
+                                             (options->outDir / path).string(), error.message()));
+            }
             if (auto written = platform::writeFileAtomic(options->outDir / path, bytes); !written) {
                 return std::unexpected(written.error());
             }

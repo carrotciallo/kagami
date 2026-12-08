@@ -21,24 +21,50 @@ namespace {
 constexpr std::uint32_t kCookDbMagic = 0x4244434B; // "KCDB"
 constexpr std::string_view kMetaSuffix = ".meta.json";
 
-[[nodiscard]] std::vector<std::string> findMetas(const std::filesystem::path& root) {
+[[nodiscard]] Result<std::vector<std::string>> findMetas(const std::filesystem::path& root) {
     std::vector<std::string> metas;
     std::error_code error;
-    for (auto it = std::filesystem::recursive_directory_iterator(root, error);
-         !error && it != std::filesystem::recursive_directory_iterator(); it.increment(error)) {
+    auto it = std::filesystem::recursive_directory_iterator(root, error);
+    if (error) {
+        return makeError(ErrorCode::Io,
+                         std::format("cannot scan {}: {}", root.string(), error.message()));
+    }
+    for (; it != std::filesystem::recursive_directory_iterator(); it.increment(error)) {
+        if (error) {
+            return makeError(ErrorCode::Io,
+                             std::format("cannot scan {}: {}", root.string(), error.message()));
+        }
         const std::string name = it->path().filename().string();
         if (it->is_regular_file(error) && name.ends_with(kMetaSuffix)) {
-            metas.push_back(std::filesystem::relative(it->path(), root).generic_string());
+            metas.push_back(it->path().lexically_relative(root).generic_string());
         }
+        if (error) {
+            return makeError(ErrorCode::Io, std::format("cannot inspect {}: {}",
+                                                        it->path().string(), error.message()));
+        }
+    }
+    if (error) {
+        return makeError(ErrorCode::Io,
+                         std::format("cannot scan {}: {}", root.string(), error.message()));
     }
     std::ranges::sort(metas);
     return metas;
 }
 
-[[nodiscard]] bool artifactsExist(const std::filesystem::path& outDir, const CookRecord& record) {
-    return std::ranges::all_of(record.entries, [&outDir](const runtime::cooked::ManifestEntry& e) {
-        return std::filesystem::exists(outDir / runtime::Manifest::pathOf(e));
-    });
+[[nodiscard]] Result<bool> artifactsExist(const std::filesystem::path& outDir,
+                                          const CookRecord& record) {
+    std::error_code error;
+    for (const runtime::cooked::ManifestEntry& entry : record.entries) {
+        const std::filesystem::path path = outDir / runtime::Manifest::pathOf(entry);
+        if (!std::filesystem::exists(path, error)) {
+            if (error) {
+                return makeError(ErrorCode::Io, std::format("cannot inspect {}: {}", path.string(),
+                                                            error.message()));
+            }
+            return false;
+        }
+    }
+    return true;
 }
 
 [[nodiscard]] Result<runtime::Manifest>
@@ -170,7 +196,11 @@ Result<Cooker> Cooker::open(CookOptions options) {
 Result<CookStats> Cooker::cookAll() {
     CookStats stats;
     std::map<std::string, CookRecord> next;
-    for (const std::string& meta : findMetas(options_.sourceRoot)) {
+    const auto metas = findMetas(options_.sourceRoot);
+    if (!metas) {
+        return std::unexpected(metas.error());
+    }
+    for (const std::string& meta : *metas) {
         const auto previous = records_.find(meta);
         const auto keepPrevious = [&] {
             ++stats.failed;
@@ -184,11 +214,16 @@ Result<CookStats> Cooker::cookAll() {
             keepPrevious();
             continue;
         }
-        if (previous != records_.end() && previous->second.key == source->key &&
-            artifactsExist(options_.outDir, previous->second)) {
-            ++stats.hits;
-            next.emplace(meta, previous->second);
-            continue;
+        if (previous != records_.end() && previous->second.key == source->key) {
+            const auto exists = artifactsExist(options_.outDir, previous->second);
+            if (!exists) {
+                return std::unexpected(exists.error());
+            }
+            if (*exists) {
+                ++stats.hits;
+                next.emplace(meta, previous->second);
+                continue;
+            }
         }
         auto record = cookSource(options_, *source, stats);
         if (!record) {
