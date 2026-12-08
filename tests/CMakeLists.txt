@@ -481,3 +481,48 @@ if(UNIX)
             ENVIRONMENT "${_kagami_gpu_test_env}")
     endforeach()
 endif()
+
+# --- Phase 6: action-mapped input and gamepad backends (docs/input.md) -----------------------------
+
+# White-box: recorded evdev devices and HID reports drive the backend's OS-independent layer, so
+# hot-plug handling is tested without hardware, root or uinput.
+add_executable(kagami_gamepad_tests platform/gamepad_test.cpp)
+target_link_libraries(kagami_gamepad_tests PRIVATE kagami::platform doctest::doctest_with_main)
+target_include_directories(kagami_gamepad_tests PRIVATE "${PROJECT_SOURCE_DIR}/engine/platform/src")
+kagami_configure_target(kagami_gamepad_tests)
+add_test(NAME platform.gamepad COMMAND kagami_gamepad_tests)
+
+add_executable(kagami_actions_tests runtime/actions_test.cpp)
+target_link_libraries(kagami_actions_tests PRIVATE kagami::runtime doctest::doctest_with_main)
+kagami_configure_target(kagami_actions_tests)
+add_test(NAME runtime.actions COMMAND kagami_actions_tests)
+
+# Gamepad replay gate: record a scripted session fed by a recorded evdev gamepad and keyboard
+# events through ActionMapper, then replay it (full journal, and the action stream alone) in
+# three processes with identical digests. Recording is repeated in three processes as well, so
+# the raw-input-to-action mapping itself is shown deterministic.
+add_executable(kagami_input_replay_probe runtime/input_replay_probe.cpp)
+target_link_libraries(kagami_input_replay_probe PRIVATE kagami::runtime)
+target_include_directories(kagami_input_replay_probe PRIVATE
+    "${PROJECT_SOURCE_DIR}/engine/platform/src")
+kagami_configure_target(kagami_input_replay_probe)
+set(_kagami_input_session "${CMAKE_CURRENT_BINARY_DIR}/input_replay_session.krpl")
+add_test(NAME runtime.input_replay.record
+    COMMAND "${CMAKE_COMMAND}"
+            "-DRUN=${_kagami_run}$<TARGET_FILE:kagami_input_replay_probe>;record;${_kagami_input_session};3600"
+            -DRUNS=3 -P "${PROJECT_SOURCE_DIR}/cmake/KagamiCompareRuns.cmake")
+set_tests_properties(runtime.input_replay.record PROPERTIES FIXTURES_SETUP input_replay_session)
+add_test(NAME runtime.input_replay.determinism
+    COMMAND "${CMAKE_COMMAND}"
+            "-DRUN=${_kagami_run}$<TARGET_FILE:kagami_input_replay_probe>;replay;${_kagami_input_session}"
+            -DRUNS=3 -P "${PROJECT_SOURCE_DIR}/cmake/KagamiCompareRuns.cmake")
+set_tests_properties(runtime.input_replay.determinism PROPERTIES
+    FIXTURES_REQUIRED input_replay_session)
+if(UNIX)
+    # Opt-in (`ctest -L live`): a virtual uinput gamepad, visible to the whole session.
+    add_executable(kagami_gamepad_uinput_tests platform/gamepad_uinput_test.cpp)
+    target_link_libraries(kagami_gamepad_uinput_tests PRIVATE kagami::platform)
+    kagami_configure_target(kagami_gamepad_uinput_tests)
+    add_test(NAME platform.gamepad.uinput COMMAND kagami_gamepad_uinput_tests)
+    set_tests_properties(platform.gamepad.uinput PROPERTIES SKIP_RETURN_CODE 77 LABELS live)
+endif()
