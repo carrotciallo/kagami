@@ -54,8 +54,12 @@ constexpr std::array kPrimitives{
 };
 
 const Primitive* findPrimitive(std::string_view name) {
-    const auto* it = std::ranges::find(kPrimitives, name, &Primitive::name);
-    return it != kPrimitives.end() ? it : nullptr;
+    for (const Primitive& primitive : kPrimitives) {
+        if (primitive.name == name) {
+            return &primitive;
+        }
+    }
+    return nullptr;
 }
 
 std::unexpected<Error> fail(const std::filesystem::path& file, std::string_view what) {
