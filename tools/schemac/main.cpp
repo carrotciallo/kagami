@@ -88,6 +88,9 @@ int main(int argc, char** argv) {
             ok &= handle(root, schema.outputs.jsonSchema, kagami::schemac::emitJsonSchema(schema),
                          check);
         }
+        if (!schema.outputs.mcp.empty()) {
+            ok &= handle(root, schema.outputs.mcp, kagami::schemac::emitMcpSchemas(schema), check);
+        }
     }
     return ok ? 0 : 1;
 }

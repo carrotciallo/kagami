@@ -16,7 +16,8 @@
   ],
   "outputs": {
     "cpp": "engine/runtime/include/kagami/runtime/components.hpp",
-    "json_schema": "engine/runtime/schema/scene.schema.json"
+    "json_schema": "engine/runtime/schema/scene.schema.json",
+    "mcp": "engine/agent_mcp/src/generated/struct_schemas.hpp"
   },
   "enums": [
     {"name": "LightKind", "doc": "Light::kind; lights emit along their local -Z, rect lights span local X/Y.",

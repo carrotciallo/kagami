@@ -76,6 +76,7 @@ struct Outputs {
     std::string cpp;
     std::string slang;
     std::string jsonSchema;
+    std::string mcp; ///< C++ header of self-contained per-struct JSON Schemas for MCP tools.
 };
 
 struct Schema {
@@ -110,5 +111,6 @@ struct Model {
 void emitSerializer(std::string& out, const Struct& type);
 [[nodiscard]] std::string emitSlang(const Schema& schema);
 [[nodiscard]] std::string emitJsonSchema(const Schema& schema);
+[[nodiscard]] std::string emitMcpSchemas(const Schema& schema);
 
 } // namespace kagami::schemac

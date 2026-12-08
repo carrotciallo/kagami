@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // JSON Schema (draft 2020-12) of the source scene format for component schemas
-// (Charter §19.2-19.3): validation for hand- and LLM-authored scenes, reused by MCP in Phase 6.
+// (Charter §19.2-19.3): validation for hand- and LLM-authored scenes. emitMcpSchemas() emits the
+// same struct schemas self-contained (references inlined) for the MCP tool input schemas.
 
 #include "model.hpp"
 
@@ -9,6 +10,7 @@
 #include <cstdlib>
 #include <format>
 #include <memory>
+#include <string>
 
 namespace kagami::schemac {
 namespace {
@@ -64,10 +66,11 @@ public:
     void setKeyCopy(yyjson_mut_val* object, const std::string& key, yyjson_mut_val* value) {
         yyjson_mut_obj_add(object, yyjson_mut_strncpy(doc_.get(), key.data(), key.size()), value);
     }
-    std::string write(yyjson_mut_val* root) {
+    std::string write(yyjson_mut_val* root,
+                      yyjson_write_flag flags = YYJSON_WRITE_PRETTY_TWO_SPACES) {
         yyjson_mut_doc_set_root(doc_.get(), root);
         std::size_t length = 0;
-        char* text = yyjson_mut_write(doc_.get(), YYJSON_WRITE_PRETTY_TWO_SPACES, &length);
+        char* text = yyjson_mut_write(doc_.get(), flags, &length);
         const std::string out(text, length);
         std::free(text); // NOLINT(cppcoreguidelines-no-malloc,cppcoreguidelines-owning-memory):
                          // yyjson allocates with malloc
@@ -81,7 +84,25 @@ private:
     std::unique_ptr<yyjson_mut_doc, Deleter> doc_;
 };
 
-yyjson_mut_val* elementSchema(Builder& b, const Field& field) {
+yyjson_mut_val* structSchema(Builder& b, const Struct& type, bool inlined);
+
+/// An enum's schema: its value names.
+yyjson_mut_val* enumSchema(Builder& b, const Enum& entry) {
+    yyjson_mut_val* names = b.array();
+    for (const EnumValue& item : entry.values) {
+        yyjson_mut_arr_append(names, b.text(item.name));
+    }
+    yyjson_mut_val* def = b.object();
+    if (!entry.doc.empty()) {
+        b.setString(def, "description", entry.doc);
+    }
+    b.set(def, "enum", names);
+    return def;
+}
+
+/// `inlined` expands enum and struct references in place instead of naming $defs entries.
+// NOLINTNEXTLINE(misc-no-recursion): depth is the struct nesting depth; the model rejects cycles
+yyjson_mut_val* elementSchema(Builder& b, const Field& field, bool inlined) {
     const auto numbers = [&b](std::uint32_t n) { return b.fixedArray(b.type("number"), n); };
     switch (field.kind) {
     case FieldKind::Float:
@@ -115,8 +136,9 @@ yyjson_mut_val* elementSchema(Builder& b, const Field& field) {
         return out;
     }
     case FieldKind::Enum:
+        return inlined ? enumSchema(b, *field.enumType) : b.ref(field.type);
     case FieldKind::Struct:
-        return b.ref(field.type);
+        return inlined ? structSchema(b, *field.structType, true) : b.ref(field.type);
     case FieldKind::UInt2:
     case FieldKind::UInt3:
     case FieldKind::UInt4:
@@ -130,7 +152,8 @@ yyjson_mut_val* elementSchema(Builder& b, const Field& field) {
     return nullptr;
 }
 
-yyjson_mut_val* structSchema(Builder& b, const Struct& type) {
+// NOLINTNEXTLINE(misc-no-recursion): depth is the struct nesting depth; the model rejects cycles
+yyjson_mut_val* structSchema(Builder& b, const Struct& type, bool inlined) {
     yyjson_mut_val* out = b.type("object");
     if (!type.doc.empty()) {
         b.setString(out, "description", type.doc);
@@ -141,7 +164,7 @@ yyjson_mut_val* structSchema(Builder& b, const Struct& type) {
         if (field.kind == FieldKind::Padding) {
             continue;
         }
-        yyjson_mut_val* schema = elementSchema(b, field);
+        yyjson_mut_val* schema = elementSchema(b, field, inlined);
         if (field.count != 0) {
             schema = b.fixedArray(schema, field.count);
         }
@@ -154,6 +177,22 @@ yyjson_mut_val* structSchema(Builder& b, const Struct& type) {
         b.setKeyCopy(properties, field.name, schema);
     }
     b.set(out, "properties", properties);
+    return out;
+}
+
+/// "RigidBody" -> "rigid_body".
+std::string snakeCase(const std::string& name) {
+    std::string out;
+    for (const char c : name) {
+        if (c >= 'A' && c <= 'Z') {
+            if (!out.empty()) {
+                out += '_';
+            }
+            out += static_cast<char>(c - 'A' + 'a');
+        } else {
+            out += c;
+        }
+    }
     return out;
 }
 
@@ -172,21 +211,12 @@ std::string emitJsonSchema(const Schema& schema) {
 
     yyjson_mut_val* defs = b.object();
     for (const Enum& entry : schema.enums) {
-        yyjson_mut_val* names = b.array();
-        for (const EnumValue& item : entry.values) {
-            yyjson_mut_arr_append(names, b.text(item.name));
-        }
-        yyjson_mut_val* def = b.object();
-        if (!entry.doc.empty()) {
-            b.setString(def, "description", entry.doc);
-        }
-        b.set(def, "enum", names);
-        b.setKeyCopy(defs, entry.name, def);
+        b.setKeyCopy(defs, entry.name, enumSchema(b, entry));
     }
     yyjson_mut_val* components = b.object();
     yyjson_mut_val* resources = b.object();
     for (const Struct& type : schema.structs) {
-        b.setKeyCopy(defs, type.name, structSchema(b, type));
+        b.setKeyCopy(defs, type.name, structSchema(b, type, false));
         if (type.component) {
             b.setKeyCopy(components, type.name, b.ref(type.name));
         }
@@ -230,6 +260,51 @@ std::string emitJsonSchema(const Schema& schema) {
     b.set(root, "properties", properties);
     b.set(root, "$defs", defs);
     return b.write(root);
+}
+
+std::string emitMcpSchemas(const Schema& schema) {
+    std::string entries;
+    std::size_t count = 0;
+    for (const Struct& type : schema.structs) {
+        if (!type.component && !type.resource) {
+            continue;
+        }
+        Builder b;
+        std::string json = b.write(structSchema(b, type, true), YYJSON_WRITE_NOFLAG);
+        json.pop_back(); // the trailing newline
+        entries +=
+            std::format("    StructSchema{{.name = \"{}\", .key = \"{}\", .component = {}, "
+                        ".resource = {},\n                 .json = R\"json({})json\"}},\n",
+                        type.name, snakeCase(type.name), type.component, type.resource, json);
+        ++count;
+    }
+    return std::format(R"(// SPDX-License-Identifier: Apache-2.0
+// Generated by tools/schemac from {}. Do not edit.
+// clang-format off
+#pragma once
+
+// Self-contained JSON Schemas (references inlined) of the components and resources, from which
+// the MCP tool input schemas are built (Charter §21, docs/mcp.md).
+
+#include <array>
+#include <string_view>
+
+namespace kagami::agent_mcp::generated {{
+
+struct StructSchema {{
+    std::string_view name; ///< Struct name, also its key in scene files and tool arguments.
+    std::string_view key;  ///< snake_case name, used in tool names.
+    bool component = false;
+    bool resource = false;
+    std::string_view json;
+}};
+
+inline constexpr std::array<StructSchema, {}> kStructSchemas{{{{
+{}}}}};
+
+}} // namespace kagami::agent_mcp::generated
+)",
+                       schema.source.generic_string(), count, entries);
 }
 
 } // namespace kagami::schemac

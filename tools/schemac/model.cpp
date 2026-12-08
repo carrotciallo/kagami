@@ -156,7 +156,8 @@ Result<void> Loader::parseHeader(Schema& schema, yyjson_val* object) {
     yyjson_val const* outputs = yyjson_obj_get(object, "outputs");
     schema.outputs = Outputs{.cpp = std::string(str(outputs, "cpp")),
                              .slang = std::string(str(outputs, "slang")),
-                             .jsonSchema = std::string(str(outputs, "json_schema"))};
+                             .jsonSchema = std::string(str(outputs, "json_schema")),
+                             .mcp = std::string(str(outputs, "mcp"))};
     if (schema.outputs.cpp.empty()) {
         return fail(file, "outputs.cpp is required");
     }
