@@ -65,7 +65,16 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install toolchain
+        # The runner's regional mirror has stalled for the whole job budget; fail this step early
+        # instead, and let apt drop stalled connections and fall back to other mirrors.
+        timeout-minutes: 15
         run: |
+          regional=$(grep -m1 -oP '^URIs:\s*\Khttp\S+' /etc/apt/sources.list.d/ubuntu.sources)
+          printf '%s\n' "$regional" http://archive.ubuntu.com/ubuntu/ http://azure.archive.ubuntu.com/ubuntu/ \
+            | sudo tee /etc/apt/kagami-mirrors.txt
+          sudo sed -i -E 's#^URIs:.*#URIs: mirror+file:/etc/apt/kagami-mirrors.txt#' /etc/apt/sources.list.d/ubuntu.sources
+          printf '%s\n' 'Acquire::Retries "3";' 'Acquire::http::Timeout "15";' 'Acquire::Languages "none";' \
+            | sudo tee /etc/apt/apt.conf.d/99kagami-ci
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ninja-build pkg-config \
             libwayland-dev wayland-protocols libxkbcommon-dev libdecor-0-dev weston ${{ matrix.packages }}
