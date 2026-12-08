@@ -6,7 +6,9 @@ bounding-box dimension to 2 meters. The fixed camera is at `(0, 0, 3)`, looking 
 EV100 = 12. One white directional light travels along `-Z` at 20,000 lux; the environment is black.
 
 The output is 640 × 360 SDR, accumulated over 64 static frames with deterministic frame-index
-sampling seeds. This is a diagnostic scene, not a frame-time benchmark.
+sampling seeds (`0..63`). This is a fixed single-model diagnostic tool, not a general viewer or
+frame-time benchmark. It currently loads `Avocado.glb` through the prototype runtime glTF loader
+and will migrate to cooked assets when Phase 5a removes runtime glTF loading.
 
 ```bash
 cmake --preset dev
@@ -25,7 +27,7 @@ run cannot be confused with an older capture. `--validation off` is the default.
 | `color.ppm` | Binary P6, RGB8, sRGB transfer and Rec.709 primaries after ACES 2.0 SDR output |
 | `entity_ids.u32` | One native-endian uint32 per pixel; 0 = background, 1 = the glTF object, including all its primitives |
 | `depth.f32` | One native-endian IEEE float32 per pixel; infinite Reverse-Z, near = 1, background = 0 |
-| `diagnostics.json` | Dimensions, byte order, row order, camera/light settings, instance-to-entity mapping, sample count/seed, captured and timed frame numbers, and per-pass GPU intervals and milliseconds |
+| `diagnostics.json` | Dimensions, byte order, row order, camera/light settings, instance-to-entity mapping, sample count and seed range, captured and timed frame numbers, and per-pass GPU intervals and milliseconds |
 
 Both raw arrays are tightly packed in row-major order from top left to bottom right, with no
 header or row padding. Use `width`, `height`, and `byte_order` in the JSON to decode them.
@@ -38,7 +40,9 @@ recycle that frame's slot and publish its timestamps. The exported timings there
 the captured frame, including its readback pass. Pass intervals may overlap across queues;
 summing their durations is not the frame time. Validation instrumentation also changes timings.
 
-The app fails if the model is absent/black, visibility and depth disagree, depth is nonfinite or
-outside `[0, 1]`, required timestamps are missing, file output fails, or validation emits a
-warning/error. The renderer GPU suite additionally checks analytic Reverse-Z depth, nearest
-surface selection, picking, and all readback formats together at an odd 65 × 63 extent.
+The app checks Vulkan validation before writing output files, and fails if the model is
+absent/black, visibility and depth disagree, depth is nonfinite or outside `[0, 1]`, required
+timestamps are missing, file output fails, or validation emits a warning/error. The renderer GPU
+suite additionally checks analytic Reverse-Z depth, nearest surface selection, picking, and all
+readback formats together at an odd 65 × 63 extent. `apps.render_demo.sync` and
+`apps.render_demo.gpuav` run this demo under `ctest` on GPU hosts.

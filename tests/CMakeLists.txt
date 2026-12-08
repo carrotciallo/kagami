@@ -393,4 +393,14 @@ if(UNIX)
             SKIP_RETURN_CODE 77 LABELS "gpu;perf" RESOURCE_LOCK gpu
             ENVIRONMENT "${_kagami_gpu_test_env}")
     endif()
+    # Fixed-scene offscreen diagnostic demo under both validation passes.
+    foreach(_pass IN ITEMS sync gpuav)
+        add_test(NAME apps.render_demo.${_pass}
+            COMMAND sh -c "\"$1\" --probe-only || exit $?; dir=\$(mktemp -d \"\${TMPDIR:-/tmp}/kagami-render-demo-test.XXXXXX\"); trap 'rm -rf \"\$dir\"' EXIT; \"$2\" --validation \"$3\" --output \"\$dir/out\"" sh
+                    $<TARGET_FILE:kagami_renderer_gpu_tests> $<TARGET_FILE:kagami_render_demo> ${_pass})
+        set_tests_properties(apps.render_demo.${_pass} PROPERTIES
+            SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu
+            FAIL_REGULAR_EXPRESSION "${_kagami_validation_log_pattern}"
+            ENVIRONMENT "${_kagami_gpu_test_env}")
+    endforeach()
 endif()

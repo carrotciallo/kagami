@@ -214,7 +214,7 @@ private:
     [[nodiscard]] rg::TextureId createTarget(rhi::Format format, rhi::TextureUsage usage,
                                              std::string_view name);
     void declareTlas(std::span<const rg::AccelerationStructureId> blas, const FrameSlot& slot);
-    void declareGeometry(std::uint32_t historyIn);
+    void declareGeometry(std::uint32_t historyIn, bool readbackDepth);
     void declareLighting();
     void declareAccumulation(const FrameDesc& frame);
     void declareOutput(const FrameDesc& frame, const FrameTarget& target);

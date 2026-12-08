@@ -80,10 +80,17 @@ Result<std::vector<std::uint32_t>> entityIds(const renderer::FrameReadback& capt
     return entities;
 }
 
+struct PassRecord {
+    std::string name;
+    rhi::QueueType queue = rhi::QueueType::Graphics;
+    std::uint64_t begin = 0;
+    std::uint64_t end = 0;
+};
+
 Result<void> exportCapture(const std::filesystem::path& directory,
                            const renderer::FrameReadback& capture,
                            std::span<const renderer::InstanceDesc> instances,
-                           const renderer::GpuStats& stats, double period,
+                           std::span<const PassRecord> passes, double period,
                            std::uint64_t capturedFrame, std::uint64_t timingFrame) {
     auto entities = entityIds(capture, instances);
     if (!entities) {
@@ -98,8 +105,8 @@ Result<void> exportCapture(const std::filesystem::path& directory,
     constexpr std::array<std::string_view, 5> kRequiredPasses{"visbuffer", "resolve", "direct",
                                                               "encode", "readback"};
     for (const auto name : kRequiredPasses) {
-        const auto pass = std::ranges::find(stats.passes, name, &kagami::rg::PassTiming::name);
-        if (pass == stats.passes.end() || pass->begin == 0 || pass->end <= pass->begin) {
+        const auto pass = std::ranges::find(passes, name, &PassRecord::name);
+        if (pass == passes.end() || pass->begin == 0 || pass->end <= pass->begin) {
             return makeError(ErrorCode::Unsupported,
                              "missing GPU timestamps for " + std::string(name));
         }
@@ -130,7 +137,7 @@ Result<void> exportCapture(const std::filesystem::path& directory,
         }
     }
     std::string timings;
-    for (const auto& pass : stats.passes) {
+    for (const auto& pass : passes) {
         if (pass.begin == 0 || pass.end <= pass.begin) {
             return makeError(ErrorCode::Internal, "invalid GPU pass interval");
         }
@@ -161,7 +168,7 @@ Result<void> exportCapture(const std::filesystem::path& directory,
         "  \"camera\":{{\"position\":[0,0,3],\"rotation_xyzw\":[0,0,0,1],"
         "\"vertical_fov_rad\":{},\"near_m\":{},\"ev100\":{}}},\n"
         "  \"light\":{{\"type\":\"directional\",\"direction\":[0,0,-1],\"lux\":20000}},\n"
-        "  \"accumulated_frames\":{},\"sampling_seed\":{},\"captured_device_frame\":{},\n"
+        "  \"accumulated_frames\":{},\"sampling_seed_range\":[0,{}],\"captured_device_frame\":{},\n"
         "  \"timing_device_frame\":{},\"timestamp_period_ns\":{},\"covered_pixels\":{},\n"
         "  \"instances\":[{}],\n  \"passes\":[\n{}\n  ]\n}}\n",
         capture.width, capture.height, kByteOrder, kCamera.verticalFov, kCamera.nearPlane,
@@ -172,8 +179,9 @@ Result<void> exportCapture(const std::filesystem::path& directory,
 }
 
 Result<void> run(const Options& options) {
-    auto device = rhi::Device::create(
-        {.applicationName = "kagami_render_demo", .validation = options.validation});
+    auto device = rhi::Device::create({.applicationName = "kagami_render_demo",
+                                       .validation = options.validation,
+                                       .presentation = false});
     if (!device) {
         return std::unexpected(device.error());
     }
@@ -238,12 +246,16 @@ Result<void> run(const Options& options) {
             capturedFrame = (*device)->frameIndex();
         }
     }
-    if (auto exported = exportCapture(options.output, capture, instances, (*renderer)->stats(),
-                                      (*device)->timestampPeriod(), capturedFrame,
-                                      (*device)->frameIndex() - rhi::kFramesInFlight);
-        !exported) {
-        return exported;
+    // Copy pass names before destroying the renderer; PassTiming::name views graph storage.
+    std::vector<PassRecord> passes;
+    for (const auto& pass : (*renderer)->stats().passes) {
+        passes.push_back(PassRecord{.name = std::string(pass.name),
+                                    .queue = pass.queue,
+                                    .begin = pass.begin,
+                                    .end = pass.end});
     }
+    const double period = (*device)->timestampPeriod();
+    const std::uint64_t timingFrame = (*device)->frameIndex() - rhi::kFramesInFlight;
     renderer->reset();
     if (auto idle = (*device)->waitIdle(); !idle) {
         return idle;
@@ -253,6 +265,11 @@ Result<void> run(const Options& options) {
     }
     if ((*device)->validationMessageCount() != 0) {
         return makeError(ErrorCode::Internal, "Vulkan validation reported messages");
+    }
+    if (auto exported = exportCapture(options.output, capture, instances, passes, period,
+                                      capturedFrame, timingFrame);
+        !exported) {
+        return exported;
     }
     kagami::logInfo("render demo exported to {}", options.output.string());
     return {};
