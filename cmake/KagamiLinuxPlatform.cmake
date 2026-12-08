@@ -2,6 +2,7 @@
 # Linux system libraries for engine/platform (AGENTS.md §3.4: dynamically linked OS libraries).
 #
 # - wayland-client, xkbcommon: linked. X11 is not supported (Charter §1).
+# - libudev: linked; gamepad enumeration and hot-plug notifications.
 # - libdecor: headers only; the library is loaded at runtime with dlopen() and used only on
 #   compositors without server-side decorations.
 # - Wayland protocol glue is generated with wayland-scanner from the installed wayland-protocols
@@ -12,6 +13,7 @@ find_package(PkgConfig REQUIRED)
 pkg_check_modules(KAGAMI_WAYLAND_CLIENT REQUIRED IMPORTED_TARGET GLOBAL wayland-client>=1.22)
 pkg_check_modules(KAGAMI_XKBCOMMON REQUIRED IMPORTED_TARGET GLOBAL xkbcommon>=1.5)
 pkg_check_modules(KAGAMI_LIBDECOR REQUIRED libdecor-0>=0.2)
+pkg_check_modules(KAGAMI_LIBUDEV REQUIRED IMPORTED_TARGET GLOBAL libudev)
 pkg_check_modules(KAGAMI_WAYLAND_PROTOCOLS REQUIRED wayland-protocols>=1.32)
 pkg_get_variable(_kagami_wp_dir wayland-protocols pkgdatadir)
 pkg_get_variable(_kagami_wayland_scanner wayland-scanner wayland_scanner)
@@ -60,12 +62,27 @@ target_include_directories(kagami_wayland_protocols SYSTEM PUBLIC "${_kagami_pro
 target_link_libraries(kagami_wayland_protocols PUBLIC PkgConfig::KAGAMI_WAYLAND_CLIENT)
 set_target_properties(kagami_wayland_protocols PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
+# The Linux entries of the pinned SDL_GameControllerDB, embedded as generated source.
+set(_kagami_gamepad_db_cpp "${PROJECT_BINARY_DIR}/generated/gamecontrollerdb_linux.cpp")
+add_custom_command(
+    OUTPUT "${_kagami_gamepad_db_cpp}"
+    COMMAND "${CMAKE_COMMAND}" "-DINPUT=${KAGAMI_GAMECONTROLLERDB}"
+            "-DOUTPUT=${_kagami_gamepad_db_cpp}" -DPLATFORM=Linux
+            -P "${PROJECT_SOURCE_DIR}/cmake/KagamiEmbedGamepadDb.cmake"
+    DEPENDS "${KAGAMI_GAMECONTROLLERDB}" "${PROJECT_SOURCE_DIR}/cmake/KagamiEmbedGamepadDb.cmake"
+    COMMENT "Embedding SDL_GameControllerDB (Linux)"
+    VERBATIM)
+
 # Links the Linux backends into the platform module.
 function(kagami_link_linux_platform target)
+    target_sources(${target} PRIVATE "${_kagami_gamepad_db_cpp}")
+    # Generated: one long string table; clang-tidy has nothing to check there.
+    set_source_files_properties("${_kagami_gamepad_db_cpp}" PROPERTIES SKIP_LINTING ON)
     target_link_libraries(${target} PRIVATE
         kagami_wayland_protocols
         PkgConfig::KAGAMI_WAYLAND_CLIENT
         PkgConfig::KAGAMI_XKBCOMMON
+        PkgConfig::KAGAMI_LIBUDEV
         ${CMAKE_DL_LIBS})
     target_include_directories(${target} SYSTEM PRIVATE ${KAGAMI_LIBDECOR_INCLUDE_DIRS})
 endfunction()
