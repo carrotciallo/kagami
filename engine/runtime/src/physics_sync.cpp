@@ -15,6 +15,26 @@ namespace {
     return std::isfinite(value) && value > 0.0F;
 }
 
+/// Shape sizes (m) and densities (kg/m³) whose masses and inertias stay finite and non-zero.
+constexpr float kMinSize = 1e-3F;
+constexpr float kMaxSize = 1e4F;
+constexpr float kMinDensity = 1e-2F;
+constexpr float kMaxDensity = 1e5F;
+
+[[nodiscard]] bool size(float value) noexcept {
+    return value >= kMinSize && value <= kMaxSize; // False for NaN.
+}
+
+/// Finite position and a normalized rotation. Commands and scene loading normalize
+/// placements, so anything else is damaged input.
+[[nodiscard]] bool placed(const Transform& transform) noexcept {
+    const Vec3d& p = transform.position;
+    const Quat& q = transform.rotation;
+    const float lengthSq = (q.x * q.x) + (q.y * q.y) + (q.z * q.z) + (q.w * q.w);
+    return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z) &&
+           std::abs(lengthSq - 1.0F) <= 1e-5F; // False for NaN.
+}
+
 [[nodiscard]] physics::BodyId bodyId(Entity entity) noexcept {
     return physics::BodyId{entity.index()};
 }
@@ -64,31 +84,36 @@ Result<void> validateRigidBody(const RigidBody& body) {
     const bool sized = [&body] {
         switch (body.shape) {
         case ShapeKind::Box:
-            return positive(body.halfExtents.x) && positive(body.halfExtents.y) &&
-                   positive(body.halfExtents.z);
+            return size(body.halfExtents.x) && size(body.halfExtents.y) && size(body.halfExtents.z);
         case ShapeKind::Sphere:
-            return positive(body.radius);
+            return size(body.radius);
         case ShapeKind::Capsule:
-            return positive(body.radius) && positive(body.halfHeight);
+            return size(body.radius) && size(body.halfHeight);
         }
         return false;
     }();
     if (!sized) {
-        return makeError(ErrorCode::InvalidArgument, "rigid body shape sizes must be positive");
+        return makeError(
+            ErrorCode::InvalidArgument,
+            std::format("rigid body shape sizes must be in [{}, {}] m", kMinSize, kMaxSize));
     }
     if (!std::isfinite(body.friction) || body.friction < 0.0F || !std::isfinite(body.restitution) ||
-        body.restitution < 0.0F || body.restitution > 1.0F || !positive(body.density)) {
+        body.restitution < 0.0F || body.restitution > 1.0F || !(body.density >= kMinDensity) ||
+        !(body.density <= kMaxDensity)) {
         return makeError(ErrorCode::InvalidArgument,
-                         "rigid body needs friction >= 0, restitution in [0, 1], density > 0");
+                         std::format("rigid body needs friction >= 0, restitution in [0, 1] and "
+                                     "density in [{}, {}] kg/m^3",
+                                     kMinDensity, kMaxDensity));
     }
     return {};
 }
 
 Result<void> validateCharacter(const Character& character) {
-    if (!positive(character.radius) || !positive(character.halfHeight) ||
-        !positive(character.maxSlope) || character.maxSlope >= std::numbers::pi_v<float> / 2.0F) {
+    if (!size(character.radius) || !size(character.halfHeight) || !positive(character.maxSlope) ||
+        character.maxSlope >= std::numbers::pi_v<float> / 2.0F) {
         return makeError(ErrorCode::InvalidArgument,
-                         "character needs positive sizes and 0 < maxSlope < pi/2");
+                         std::format("character needs sizes in [{}, {}] m and 0 < maxSlope < pi/2",
+                                     kMinSize, kMaxSize));
     }
     return {};
 }
@@ -168,6 +193,34 @@ void replaceBody(physics::World& physics, Entity entity, const RigidBody& body) 
             Transform{.position = state.pose.position, .rotation = state.pose.rotation}, state);
 }
 
+namespace {
+
+/// The components of a physics entity read from a scene or snapshot.
+[[nodiscard]] Result<void> validateEntity(const Registry& registry, Entity entity) {
+    const auto* body = registry.get<RigidBody>(entity);
+    const auto* character = registry.get<Character>(entity);
+    if (body != nullptr && character != nullptr) {
+        return makeError(ErrorCode::InvalidArgument, std::string(kBodyOrCharacter));
+    }
+    const auto* transform = registry.get<Transform>(entity);
+    if (transform == nullptr || !placed(*transform)) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "physics entities need a Transform with a finite position and a unit "
+                         "rotation");
+    }
+    if (const auto* input = registry.get<CharacterInput>(entity); input != nullptr) {
+        if (auto valid = validateCharacterInput(*input); !valid) {
+            return valid;
+        }
+    }
+    if (auto valid = validatePhysicsIndex(entity.index()); !valid) {
+        return valid;
+    }
+    return body != nullptr ? validateRigidBody(*body) : validateCharacter(*character);
+}
+
+} // namespace
+
 Result<void> rebuildPhysics(physics::World& physics, const Registry& registry) {
     physics.clear();
     for (const Entity entity : registry.entities()) {
@@ -176,28 +229,14 @@ Result<void> rebuildPhysics(physics::World& physics, const Registry& registry) {
         if (body == nullptr && character == nullptr) {
             continue;
         }
-        if (body != nullptr && character != nullptr) {
-            return makeError(ErrorCode::InvalidArgument, std::string(kBodyOrCharacter));
-        }
-        const auto* transform = registry.get<Transform>(entity);
-        if (transform == nullptr) {
-            return makeError(ErrorCode::InvalidArgument,
-                             "physics entities need a Transform component");
-        }
-        if (auto valid = validatePhysicsIndex(entity.index()); !valid) {
+        if (auto valid = validateEntity(registry, entity); !valid) {
             return valid;
         }
+        const Transform& transform = *registry.get<Transform>(entity);
         if (body != nullptr) {
-            if (auto valid = validateRigidBody(*body); !valid) {
-                return valid;
-            }
-            addBody(physics, entity, *body, *transform);
-        }
-        if (character != nullptr) {
-            if (auto valid = validateCharacter(*character); !valid) {
-                return valid;
-            }
-            addCharacter(physics, entity, *character, *transform);
+            addBody(physics, entity, *body, transform);
+        } else {
+            addCharacter(physics, entity, *character, transform);
         }
     }
     return {};

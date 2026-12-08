@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <kagami/runtime/replay.hpp>
 
+#include <algorithm>
 #include <optional>
 #include <string>
 #include <utility>
@@ -190,12 +191,13 @@ Result<Session> readSession(std::span<const std::byte> bytes) {
     const std::span<const std::byte> physics = in.bytes(in.u64());
     session.start.physics.assign(physics.begin(), physics.end());
 
-    // Counts are bounded by the bytes left (every record takes at least 8) before reserving.
+    // Counts are bounded by the bytes left (an entry takes at least 17: tick, command index and
+    // an entity). The reservation is capped too: an entry is much larger in memory than on disk.
     const std::uint64_t entries = in.u64();
-    if (!in.ok() || entries > in.remaining() / 8) {
+    if (!in.ok() || entries > in.remaining() / 17) {
         return malformed();
     }
-    session.journal.reserve(entries);
+    session.journal.reserve(std::min<std::uint64_t>(entries, 4096));
     std::uint64_t previous = session.start.tick;
     for (std::uint64_t i = 0; i < entries && in.ok(); ++i) {
         JournalEntry& entry = session.journal.emplace_back();

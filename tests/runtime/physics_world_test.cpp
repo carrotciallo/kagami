@@ -184,6 +184,10 @@ TEST_CASE("invalid physics input is rejected without side effects") {
     SpawnEntity both = walker({});
     both.rigidBody = RigidBody{};
     CHECK_FALSE(world.apply(both).has_value());
+    // Sizes and densities whose mass would underflow or overflow.
+    CHECK_FALSE(
+        world.apply(SetRigidBody{.entity = floor, .body = {.halfExtents = {1e-20F, 1.0F, 1.0F}}}));
+    CHECK_FALSE(world.apply(SetRigidBody{.entity = floor, .body = {.density = 1e30F}}));
     CHECK_FALSE(world.apply(SetRigidBody{.entity = floor, .body = {.restitution = 2.0F}}));
     CHECK_FALSE(world.apply(SetCharacterInput{.entity = floor, .input = {}}));
     CHECK(world.stateHash() == before);
@@ -193,6 +197,60 @@ TEST_CASE("invalid physics input is rejected without side effects") {
     const Entity invalid = scene.create(componentMask<Transform, RigidBody>());
     scene.get<RigidBody>(invalid)->density = std::numeric_limits<float>::quiet_NaN();
     CHECK_FALSE(World::create(std::move(scene)).has_value());
+
+    // Scene placements and character input are checked too; rotations are normalized.
+    Registry placed;
+    const Entity tilted = placed.create(componentMask<Transform, RigidBody>());
+    placed.get<Transform>(tilted)->rotation = {0.0F, 0.0F, 0.0F, 1.005F};
+    const auto loaded = World::create(placed);
+    REQUIRE(loaded.has_value());
+    CHECK(loaded->registry().get<Transform>(tilted)->rotation.w == 1.0F);
+    placed.get<Transform>(tilted)->position.x = std::numeric_limits<double>::infinity();
+    CHECK_FALSE(World::create(placed).has_value());
+    Registry steered;
+    const Entity runner = steered.create(componentMask<Transform, Character, CharacterInput>());
+    steered.get<CharacterInput>(runner)->velocity.x = std::numeric_limits<float>::quiet_NaN();
+    CHECK_FALSE(World::create(std::move(steered)).has_value());
+}
+
+TEST_CASE("a reshaped body gets fresh contacts and removing its support wakes it") {
+    World world = make();
+    const Entity floor = spawn(world, ground());
+    const Entity block = spawn(world, box({0.0, 0.5, 0.0}));
+    for (int i = 0; i < 10; ++i) {
+        world.tick();
+    }
+    CHECK(std::abs(position(world, block).y - 0.5) < 0.02);
+
+    // Same id, same pose, a taller shape while the pair is awake (sleeping pairs are not
+    // cached): contacts cached for the old box would hide the new penetration of the ground.
+    REQUIRE(
+        world.apply(SetRigidBody{.entity = block, .body = {.halfExtents = {0.5F, 0.8F, 0.5F}}}));
+    for (int i = 0; i < 120; ++i) {
+        world.tick();
+    }
+    CHECK(std::abs(position(world, block).y - 0.8) < 0.05); // Jolt keeps a small penetration slop.
+
+    // The box is asleep by now; it falls once the floor is gone.
+    REQUIRE(world.apply(RemoveEntity{.entity = floor}));
+    for (int i = 0; i < 30; ++i) {
+        world.tick();
+    }
+    CHECK(position(world, block).y < 0.0); // It rested at 0.8.
+}
+
+TEST_CASE("a teleported character leaves its old ground behind") {
+    World world = make();
+    spawn(world, ground());
+    const Entity runner = spawn(world, walker({}));
+    for (int i = 0; i < 30; ++i) {
+        world.tick();
+    }
+    REQUIRE(
+        world.apply(SetTransform{.entity = runner, .transform = {.position = {0.0, 5.0, 0.0}}}));
+    REQUIRE(world.apply(SetCharacterInput{.entity = runner, .input = {.jumpSpeed = 5.0F}}));
+    world.tick();
+    CHECK(position(world, runner).y < 5.0); // Falling, not jumping off the ground it left.
 }
 
 TEST_CASE("structural rollback is byte-identical and the run continues as if untouched") {

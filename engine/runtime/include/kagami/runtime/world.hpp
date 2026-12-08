@@ -95,9 +95,12 @@ public:
     static constexpr std::uint32_t kTicksPerSecond = 60;
 
     /// Every entity with a Transform gets a PreviousTransform equal to it; physics bodies start
-    /// at rest. Fails on invalid physics components. `jobs` may be null.
+    /// at rest. Fails on invalid physics components or placements (rotations of physics
+    /// entities are normalized). `jobs` may be null.
     [[nodiscard]] static Result<World> create(Registry initial, JobSystem* jobs = nullptr);
-    /// Resumes from a snapshot exactly. Fails when its physics state does not match.
+    /// Resumes from a snapshot exactly. Fails when its components are invalid or its physics
+    /// state belongs to other bodies or characters. The physics state bytes themselves are
+    /// trusted: they must come from snapshot() of the same binary (Jolt parses them).
     [[nodiscard]] static Result<World> create(const Snapshot& snapshot, JobSystem* jobs = nullptr);
 
     [[nodiscard]] Snapshot snapshot() const;

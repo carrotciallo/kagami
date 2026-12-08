@@ -235,6 +235,9 @@ int replay(const std::string& path) {
     }
     const runtime::Session session =
         must(runtime::readSession(std::as_bytes(std::span(text))), "readSession");
+    if (session.hashes.empty()) {
+        die("session has no ticks");
+    }
     const auto jobs = must(kagami::JobSystem::create({.workerCount = 4}), "JobSystem::create");
     const std::vector<std::uint64_t> hashes = must(
         World::replay(session.start, session.journal, session.hashes.size(), jobs.get()), "replay");
@@ -250,7 +253,11 @@ int replay(const std::string& path) {
 
 int run(std::span<const std::string_view> args) {
     if (args.size() == 3 && args[0] == "record") {
-        return record(std::string(args[1]), std::stoull(std::string(args[2])));
+        const std::uint64_t ticks = std::stoull(std::string(args[2]));
+        if (ticks == 0) {
+            die("record needs at least one tick");
+        }
+        return record(std::string(args[1]), ticks);
     }
     if (args.size() == 2 && args[0] == "replay") {
         return replay(std::string(args[1]));

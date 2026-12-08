@@ -303,9 +303,20 @@ World::World(Registry registry, physics::World physics, JobSystem* jobs)
 
 Result<World> World::create(Registry initial, JobSystem* jobs) {
     for (const Entity entity : initial.entities()) {
-        if (const Transform* transform = initial.get<Transform>(entity); transform != nullptr) {
-            initial.set(entity, PreviousTransform{.value = *transform});
+        auto* transform = initial.get<Transform>(entity);
+        if (transform == nullptr) {
+            continue;
         }
+        // Scene input: physics needs a finite placement and an exactly normalized rotation.
+        if (initial.get<RigidBody>(entity) != nullptr ||
+            initial.get<Character>(entity) != nullptr) {
+            auto placement = validated(*transform);
+            if (!placement) {
+                return std::unexpected(placement.error());
+            }
+            *transform = *placement;
+        }
+        initial.set(entity, PreviousTransform{.value = *transform});
     }
     auto physics = createPhysics(jobs);
     if (!physics) {
