@@ -1,0 +1,138 @@
+{
+  "module": "shader_lib",
+  "name": "scene",
+  "namespace": "kagami::gpu",
+  "doc": [
+    "GPU scene records shared by the renderer and its Slang passes (scalar layout, checked against",
+    "Slang reflection in tests/shader_lib). Positions are camera-relative (Charter §6.3); colors are",
+    "linear, with the color space stated per field (Charter §11.1); photometric quantities are in the",
+    "units of Charter §4."
+  ],
+  "outputs": {
+    "cpp": "engine/shader_lib/include/kagami/shader_lib/scene.hpp",
+    "slang": "engine/shader_lib/include/kagami/shader_lib/scene.slang"
+  },
+  "constants": [
+    {"name": "kMeshletMaxVertices", "type": "uint32", "value": 64,
+     "doc": "Meshlet limits (meshoptimizer recommendations for mesh shaders)."},
+    {"name": "kMeshletMaxTriangles", "type": "uint32", "value": 124},
+    {"name": "kTaskMeshlets", "type": "uint32", "value": 32,
+     "doc": "Meshlets one task workgroup culls; also the task workgroup size."},
+    {"name": "kTriangleBits", "type": "uint32", "value": 7,
+     "doc": "VisBuffer payload: y = (meshlet << kTriangleBits) | triangle within the meshlet."},
+    {"name": "kInvalidInstance", "type": "uint32", "value": 4294967295,
+     "doc": "VisBuffer x value of pixels no geometry covered."},
+    {"name": "kInstanceLightProxy", "type": "uint32", "bit": 0,
+     "doc": "InstanceRecord::flags: the instance is the visible surface of a light that passes sample\ndirectly, so indirect rays ignore its emission (no double counting)."},
+    {"name": "kFrameDirectLighting", "type": "uint32", "bit": 0, "doc": "FrameConstants::flags"},
+    {"name": "kFrameIndirectLighting", "type": "uint32", "bit": 1}
+  ],
+  "enums": [
+    {"name": "LightType", "slang_prefix": "kLight", "doc": "LightRecord::type",
+     "values": [
+       {"name": "Directional", "doc": "intensity in lx; direction is the direction light travels."},
+       {"name": "Spot", "doc": "intensity in cd; cosOuter = -1 makes it a point light."},
+       {"name": "Rect", "doc": "intensity in nits; one-sided, emitting along direction."}
+     ]}
+  ],
+  "structs": [
+    {"name": "MeshVertex", "gpu": true, "fields": [
+      {"name": "position", "type": "float3"},
+      {"name": "normal", "type": "float3"},
+      {"name": "tangent", "type": "float4", "doc": "xyz tangent, w bitangent sign (glTF)."},
+      {"name": "uv", "type": "float2"}
+    ]},
+    {"name": "Meshlet", "gpu": true, "stride": 64,
+     "doc": "Object-space bounds and cone (meshopt_computeMeshletBounds).", "fields": [
+      {"name": "center", "type": "float3"},
+      {"name": "radius", "type": "float"},
+      {"name": "coneApex", "type": "float3"},
+      {"name": "coneCutoff", "type": "float"},
+      {"name": "coneAxis", "type": "float3"},
+      {"name": "vertexOffset", "type": "uint32", "doc": "Into MeshRecord::meshletVertices."},
+      {"name": "triangleOffset", "type": "uint32", "doc": "Into MeshRecord::meshletTriangles."},
+      {"name": "vertexCount", "type": "uint32"},
+      {"name": "triangleCount", "type": "uint32"}
+    ]},
+    {"name": "MeshRecord", "gpu": true, "fields": [
+      {"name": "vertices", "type": "address", "pointee": "MeshVertex", "doc": "MeshVertex[]"},
+      {"name": "indices", "type": "address", "pointee": "uint", "doc": "uint[3 * triangleCount], the BLAS index order."},
+      {"name": "meshlets", "type": "address", "pointee": "Meshlet", "doc": "Meshlet[]"},
+      {"name": "meshletVertices", "type": "address", "pointee": "uint", "doc": "uint[]: mesh vertex index per meshlet vertex."},
+      {"name": "meshletTriangles", "type": "address", "pointee": "uint", "doc": "uint[]: i0 | i1 << 8 | i2 << 16 per triangle."},
+      {"name": "meshletCount", "type": "uint32"},
+      {"name": "triangleCount", "type": "uint32"}
+    ]},
+    {"name": "InstanceRecord", "gpu": true, "fields": [
+      {"name": "objectToWorld", "type": "float3x4", "doc": "To camera-relative world space."},
+      {"name": "prevObjectToWorld", "type": "float3x4", "doc": "Previous frame, rebased to the current camera origin."},
+      {"name": "normalToWorld", "type": "float3x3", "doc": "Inverse transpose of objectToWorld's 3x3."},
+      {"name": "mesh", "type": "uint32"},
+      {"name": "material", "type": "uint32"},
+      {"name": "entity", "type": "uint32"},
+      {"name": "flags", "type": "uint32", "doc": "kInstance* bits."}
+    ]},
+    {"name": "MaterialRecord", "gpu": true,
+     "doc": "glTF metallic-roughness. Factors are linear Rec.709 like the glTF source; passes convert to\nRec.2020 after multiplying with the sampled texel (Charter §11.1). Texture slots of 0 are\nabsent.",
+     "fields": [
+      {"name": "baseColorFactor", "type": "float4"},
+      {"name": "emissive", "type": "float3", "doc": "emissiveFactor * emissiveStrength: nits per unit texel (Charter §4)."},
+      {"name": "metallic", "type": "float"},
+      {"name": "roughness", "type": "float"},
+      {"name": "normalScale", "type": "float"},
+      {"name": "baseColorTexture", "type": "uint32", "doc": "sRGB-encoded Rec.709."},
+      {"name": "normalTexture", "type": "uint32"},
+      {"name": "metalRoughTexture", "type": "uint32", "doc": "G roughness, B metallic."},
+      {"name": "emissiveTexture", "type": "uint32", "doc": "sRGB-encoded Rec.709."},
+      {"name": "sampler", "type": "uint32"},
+      {"name": "specular", "type": "float", "doc": "KHR_materials_specular specularFactor: scales the dielectric F0 (0.04)."}
+    ]},
+    {"name": "LightRecord", "gpu": true, "stride": 80, "fields": [
+      {"name": "position", "type": "float3", "doc": "Camera-relative: spot position, rect center."},
+      {"name": "type", "type": "uint32", "doc": "LightType"},
+      {"name": "direction", "type": "float3", "doc": "Unit vector (see LightType)."},
+      {"name": "intensity", "type": "float"},
+      {"name": "color", "type": "float3", "doc": "Linear Rec.2020, luminance (Y) 1."},
+      {"name": "cosOuter", "type": "float"},
+      {"name": "tangent", "type": "float3", "doc": "Rect: half-extent vector along its first side."},
+      {"name": "cosInner", "type": "float"},
+      {"name": "bitangent", "type": "float3", "doc": "Rect: half-extent vector along its second side."}
+    ]},
+    {"name": "TaskItem", "gpu": true,
+     "doc": "One task workgroup: up to kTaskMeshlets meshlets of one instance from `meshletBase`.",
+     "fields": [
+      {"name": "instance", "type": "uint32"},
+      {"name": "meshletBase", "type": "uint32"}
+    ]},
+    {"name": "FrameConstants", "gpu": true,
+     "doc": "Per-frame constants, read through a device address by every pass.", "fields": [
+      {"name": "viewProjection", "type": "float4x4", "doc": "Camera-relative world -> clip."},
+      {"name": "prevViewProjection", "type": "float4x4", "doc": "Previous frame, rebased to the current origin."},
+      {"name": "inverseViewProjection", "type": "float4x4", "doc": "Clip -> camera-relative world."},
+      {"name": "frustumPlanes", "type": "float4", "count": 5, "doc": "Left, right, bottom, top, near; inside: dot >= 0."},
+      {"name": "instances", "type": "address", "pointee": "InstanceRecord", "doc": "InstanceRecord[]"},
+      {"name": "meshes", "type": "address", "pointee": "MeshRecord", "doc": "MeshRecord[]"},
+      {"name": "materials", "type": "address", "pointee": "MaterialRecord", "doc": "MaterialRecord[]"},
+      {"name": "lights", "type": "address", "pointee": "LightRecord", "doc": "LightRecord[]"},
+      {"name": "tasks", "type": "address", "pointee": "TaskItem", "doc": "TaskItem[]"},
+      {"name": "environment", "type": "float3", "doc": "Uniform environment radiance, linear Rec.2020 nits."},
+      {"name": "exposure", "type": "float", "doc": "1 / (1.2 * 2^EV100)."},
+      {"name": "extent", "type": "uint2"},
+      {"name": "lightCount", "type": "uint32"},
+      {"name": "tlas", "type": "uint32", "doc": "gAccelerationStructures slot."},
+      {"name": "frameIndex", "type": "uint32"},
+      {"name": "flags", "type": "uint32"},
+      {"name": "linearSampler", "type": "uint32"},
+      {"name": "taskCount", "type": "uint32"}
+    ]},
+    {"name": "PickResult", "gpu": true, "stride": 32,
+     "doc": "Output of the pick pass. `position` is camera-relative; the CPU adds the origin in double.",
+     "fields": [
+      {"name": "hit", "type": "uint32"},
+      {"name": "instance", "type": "uint32"},
+      {"name": "entity", "type": "uint32"},
+      {"name": "material", "type": "uint32"},
+      {"name": "position", "type": "float3"}
+    ]}
+  ]
+}

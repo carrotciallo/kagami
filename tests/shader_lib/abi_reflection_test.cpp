@@ -21,6 +21,7 @@
 #include <fstream>
 #include <iterator>
 #include <ranges>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -246,72 +247,41 @@ TEST_CASE("Slang scalar layout matches the C++ shader_lib mirrors") {
     }
 }
 
-TEST_CASE("Slang scalar layout matches the renderer ABI (scene, ACES, pass parameters)") {
+TEST_CASE("Slang scalar layout matches every generated shader_lib struct, field by field") {
     std::vector<std::string> flags = buildFlags();
     flags.emplace_back("-I");
     flags.emplace_back(KAGAMI_SHADER_LIB_INCLUDE_DIR);
     const ProbeLayout probe(flags, "renderer_abi", R"(import "kagami/shader_lib/passes.slang";)");
-    namespace gpu = kagami::gpu;
+    namespace reflection = kagami::gpu::reflection;
 
-    checkStruct<gpu::MeshVertex>(probe, "MeshVertex");
-    checkStruct<gpu::Meshlet>(probe, "Meshlet");
-    checkStruct<gpu::MeshRecord>(probe, "MeshRecord");
-    checkStruct<gpu::InstanceRecord>(probe, "InstanceRecord");
-    checkStruct<gpu::MaterialRecord>(probe, "MaterialRecord");
-    checkStruct<gpu::LightRecord>(probe, "LightRecord");
-    checkStruct<gpu::TaskItem>(probe, "TaskItem");
-    checkStruct<gpu::FrameConstants>(probe, "FrameConstants");
-    checkStruct<gpu::PickResult>(probe, "PickResult");
-    checkStruct<gpu::AcesParams>(probe, "AcesParams");
-    checkStruct<gpu::GBufferSlots>(probe, "GBufferSlots");
-    checkStruct<gpu::VisBufferParams>(probe, "VisBufferParams");
-    checkStruct<gpu::ResolveParams>(probe, "ResolveParams");
-    checkStruct<gpu::DirectParams>(probe, "DirectParams");
-    checkStruct<gpu::IndirectParams>(probe, "IndirectParams");
-    checkStruct<gpu::AccumulateParams>(probe, "AccumulateParams");
-    checkStruct<gpu::SpatialParams>(probe, "SpatialParams");
-    checkStruct<gpu::DrtParams>(probe, "DrtParams");
-    checkStruct<gpu::EncodeParams>(probe, "EncodeParams");
-    checkStruct<gpu::PickParams>(probe, "PickParams");
+    std::size_t structs = 0;
+    for (const auto& types :
+         {std::span<const kagami::reflect::TypeInfo* const>(reflection::kAcesTypes),
+          std::span<const kagami::reflect::TypeInfo* const>(reflection::kSceneTypes),
+          std::span<const kagami::reflect::TypeInfo* const>(reflection::kPassesTypes)}) {
+        for (const kagami::reflect::TypeInfo* info : types) {
+            const std::string name(info->name);
+            INFO("struct: ", name);
+            slang::TypeLayoutReflection* layout = probe.type(name.c_str());
+            // Size, array stride and alignment agree: no implicit tail padding on either side.
+            CHECK(layout->getSize() == info->size);
+            CHECK(layout->getStride() == info->size);
+            CHECK(static_cast<std::size_t>(layout->getAlignment()) == info->alignment);
+            CHECK(layout->getFieldCount() == info->fields.size());
+            for (const kagami::reflect::FieldInfo& expected : info->fields) {
+                INFO("field: ", expected.name);
+                slang::VariableLayoutReflection* reflected = field(layout, expected.name);
+                CHECK(reflected->getOffset() == expected.offset);
+                CHECK(reflected->getTypeLayout()->getSize() == expected.size);
+            }
+            ++structs;
+        }
+    }
+    CHECK(structs == 20);
 
-    using gpu::FrameConstants;
-    checkFields(
-        probe.type("FrameConstants"),
-        std::array{
-            expect<FrameConstants>("inverseViewProjection",
-                                   offsetof(FrameConstants, inverseViewProjection), 64),
-            expect<FrameConstants>("frustumPlanes", offsetof(FrameConstants, frustumPlanes), 80),
-            expect<FrameConstants>("instances", offsetof(FrameConstants, instances), 8),
-            expect<FrameConstants>("environment", offsetof(FrameConstants, environment), 12),
-            expect<FrameConstants>("extent", offsetof(FrameConstants, extent), 8),
-            expect<FrameConstants>("taskCount", offsetof(FrameConstants, taskCount), 4),
-        });
-    using gpu::InstanceRecord;
-    checkFields(
-        probe.type("InstanceRecord"),
-        std::array{
-            expect<InstanceRecord>("normalToWorld", offsetof(InstanceRecord, normalToWorld), 36),
-            expect<InstanceRecord>("mesh", offsetof(InstanceRecord, mesh), 4),
-            expect<InstanceRecord>("flags", offsetof(InstanceRecord, flags), 4),
-        });
-    using gpu::AcesParams;
-    checkFields(
-        probe.type("AcesParams"),
-        std::array{
-            expect<AcesParams>("limitCam16ToRgb", offsetof(AcesParams, limitCam16ToRgb), 36),
-            expect<AcesParams>("hueSearchLower", offsetof(AcesParams, hueSearchLower), 4),
-            expect<AcesParams>("reachM", offsetof(AcesParams, reachM), sizeof(AcesParams::reachM)),
-            expect<AcesParams>("cusps", offsetof(AcesParams, cusps), sizeof(AcesParams::cusps)),
-            expect<AcesParams>("upperHullGamma", offsetof(AcesParams, upperHullGamma),
-                               sizeof(AcesParams::upperHullGamma)),
-        });
-    using gpu::AccumulateParams;
-    checkFields(
-        probe.type("AccumulateParams"),
-        std::array{
-            expect<AccumulateParams>("gbuffer", offsetof(AccumulateParams, gbuffer), 16),
-            expect<AccumulateParams>("maxSamples", offsetof(AccumulateParams, maxSamples), 4),
-        });
+    // The generated reflection must describe the real C++ layout (also static_asserted).
+    CHECK(reflection::kFrameConstantsInfo.size == sizeof(kagami::gpu::FrameConstants));
+    CHECK(reflection::kAcesParamsInfo.size == sizeof(kagami::gpu::AcesParams));
 }
 
 TEST_CASE("Implicit tail padding is a real C++/Slang mismatch (rule in shader_lib/types.hpp)") {

@@ -6,6 +6,7 @@
 
 # Layer 0
 kagami_add_module(NAME core LAYER 0)
+target_link_libraries(kagami_core PRIVATE kagami_xxhash)
 if(KAGAMI_ENABLE_TRACY)
     target_link_libraries(kagami_core PUBLIC Tracy::TracyClient)
     target_compile_definitions(kagami_core PUBLIC KAGAMI_ENABLE_TRACY=1)
@@ -15,7 +16,7 @@ if(UNIX)
     include(KagamiLinuxPlatform)
     kagami_link_linux_platform(kagami_platform)
 endif()
-kagami_add_module(NAME shader_lib LAYER 0)
+kagami_add_module(NAME shader_lib LAYER 0 DEPS core)
 
 # Layer 1
 kagami_add_module(NAME rhi LAYER 1 DEPS core platform shader_lib)

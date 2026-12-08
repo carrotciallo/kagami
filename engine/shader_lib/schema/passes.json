@@ -1,0 +1,354 @@
+{
+  "module": "shader_lib",
+  "name": "passes",
+  "namespace": "kagami::gpu",
+  "doc": [
+    "Push-constant blocks of the renderer passes in shaders/. Texture fields are bindless storage",
+    "slots (gStorageTextures, or gStorageTexturesUint for integer formats)."
+  ],
+  "imports": [
+    "aces",
+    "scene"
+  ],
+  "cpp_includes": [
+    "kagami/shader_lib/bindless.hpp"
+  ],
+  "outputs": {
+    "cpp": "engine/shader_lib/include/kagami/shader_lib/passes.hpp",
+    "slang": "engine/shader_lib/include/kagami/shader_lib/passes.slang"
+  },
+  "constants": [
+    {
+      "name": "kAccumulateTemporal",
+      "type": "uint32",
+      "value": 0,
+      "doc": "AccumulateParams::mode"
+    },
+    {
+      "name": "kAccumulateConverge",
+      "type": "uint32",
+      "value": 1
+    },
+    {
+      "name": "kViewLit",
+      "type": "uint32",
+      "value": 0,
+      "doc": "DrtParams::view"
+    },
+    {
+      "name": "kViewInstanceIds",
+      "type": "uint32",
+      "value": 1
+    },
+    {
+      "name": "kEncodingSrgb",
+      "type": "uint32",
+      "value": 0,
+      "doc": "EncodeParams::encoding"
+    },
+    {
+      "name": "kEncodingPq",
+      "type": "uint32",
+      "value": 1
+    }
+  ],
+  "structs": [
+    {
+      "name": "VisBufferParams",
+      "gpu": true,
+      "push_constant": true,
+      "fields": [
+        {
+          "name": "frame",
+          "type": "address",
+          "pointee": "FrameConstants",
+          "doc": "FrameConstants"
+        }
+      ]
+    },
+    {
+      "name": "GBufferSlots",
+      "gpu": true,
+      "fields": [
+        {
+          "name": "position",
+          "type": "uint32",
+          "doc": "Rgba32Float: camera-relative xyz, w distance (0 = empty)."
+        },
+        {
+          "name": "normal",
+          "type": "uint32",
+          "doc": "Rgba16Float: shading normal, w roughness."
+        },
+        {
+          "name": "geometric",
+          "type": "uint32",
+          "doc": "Rgba16Float: geometric normal, w metallic."
+        },
+        {
+          "name": "albedo",
+          "type": "uint32",
+          "doc": "Rgba16Float: base color (Rec.2020), w specular."
+        }
+      ]
+    },
+    {
+      "name": "ResolveParams",
+      "gpu": true,
+      "push_constant": true,
+      "fields": [
+        {
+          "name": "frame",
+          "type": "address",
+          "pointee": "FrameConstants",
+          "doc": "FrameConstants"
+        },
+        {
+          "name": "visibility",
+          "type": "uint32",
+          "doc": "Rg32Uint"
+        },
+        {
+          "name": "gbuffer",
+          "type": "GBufferSlots"
+        },
+        {
+          "name": "radiance",
+          "type": "uint32",
+          "doc": "Rgba32Float direct radiance, seeded with emission."
+        }
+      ]
+    },
+    {
+      "name": "DirectParams",
+      "gpu": true,
+      "push_constant": true,
+      "fields": [
+        {
+          "name": "frame",
+          "type": "address",
+          "pointee": "FrameConstants",
+          "doc": "FrameConstants"
+        },
+        {
+          "name": "gbuffer",
+          "type": "GBufferSlots"
+        },
+        {
+          "name": "radiance",
+          "type": "uint32"
+        }
+      ]
+    },
+    {
+      "name": "IndirectParams",
+      "gpu": true,
+      "push_constant": true,
+      "fields": [
+        {
+          "name": "frame",
+          "type": "address",
+          "pointee": "FrameConstants",
+          "doc": "FrameConstants"
+        },
+        {
+          "name": "gbuffer",
+          "type": "GBufferSlots"
+        },
+        {
+          "name": "incident",
+          "type": "uint32",
+          "doc": "Rgba32Float incident-radiance estimate."
+        }
+      ]
+    },
+    {
+      "name": "AccumulateParams",
+      "gpu": true,
+      "push_constant": true,
+      "fields": [
+        {
+          "name": "frame",
+          "type": "address",
+          "pointee": "FrameConstants",
+          "doc": "FrameConstants"
+        },
+        {
+          "name": "gbuffer",
+          "type": "GBufferSlots"
+        },
+        {
+          "name": "direct",
+          "type": "uint32"
+        },
+        {
+          "name": "incident",
+          "type": "uint32"
+        },
+        {
+          "name": "motion",
+          "type": "uint32",
+          "doc": "Rg32Float, pixels."
+        },
+        {
+          "name": "historyIn",
+          "type": "uint32",
+          "doc": "Rgba32Float: rgb radiance, a sample count."
+        },
+        {
+          "name": "historyOut",
+          "type": "uint32"
+        },
+        {
+          "name": "distanceIn",
+          "type": "uint32",
+          "doc": "R32Float"
+        },
+        {
+          "name": "distanceOut",
+          "type": "uint32"
+        },
+        {
+          "name": "mode",
+          "type": "uint32",
+          "doc": "kAccumulate*"
+        },
+        {
+          "name": "reset",
+          "type": "uint32"
+        },
+        {
+          "name": "maxSamples",
+          "type": "uint32"
+        }
+      ]
+    },
+    {
+      "name": "SpatialParams",
+      "gpu": true,
+      "push_constant": true,
+      "fields": [
+        {
+          "name": "frame",
+          "type": "address",
+          "pointee": "FrameConstants",
+          "doc": "FrameConstants"
+        },
+        {
+          "name": "gbuffer",
+          "type": "GBufferSlots"
+        },
+        {
+          "name": "history",
+          "type": "uint32"
+        },
+        {
+          "name": "output",
+          "type": "uint32",
+          "doc": "Rgba32Float pre-DRT scene radiance."
+        },
+        {
+          "name": "enabled",
+          "type": "uint32"
+        }
+      ]
+    },
+    {
+      "name": "DrtParams",
+      "gpu": true,
+      "push_constant": true,
+      "fields": [
+        {
+          "name": "frame",
+          "type": "address",
+          "pointee": "FrameConstants",
+          "doc": "FrameConstants"
+        },
+        {
+          "name": "aces",
+          "type": "address",
+          "pointee": "AcesParams",
+          "doc": "AcesParams"
+        },
+        {
+          "name": "radiance",
+          "type": "uint32"
+        },
+        {
+          "name": "visibility",
+          "type": "uint32"
+        },
+        {
+          "name": "hudless",
+          "type": "uint32",
+          "doc": "Rgba16Float display-linear cd/m²."
+        },
+        {
+          "name": "view",
+          "type": "uint32",
+          "doc": "kView*"
+        }
+      ]
+    },
+    {
+      "name": "EncodeParams",
+      "gpu": true,
+      "push_constant": true,
+      "fields": [
+        {
+          "name": "extent",
+          "type": "uint2"
+        },
+        {
+          "name": "hudless",
+          "type": "uint32"
+        },
+        {
+          "name": "target",
+          "type": "uint32"
+        },
+        {
+          "name": "encoding",
+          "type": "uint32",
+          "doc": "kEncoding*"
+        },
+        {
+          "name": "testPattern",
+          "type": "uint32",
+          "doc": "Nonzero: gray bands of 100/203/400/1000 cd/m²."
+        }
+      ]
+    },
+    {
+      "name": "PickParams",
+      "gpu": true,
+      "push_constant": true,
+      "fields": [
+        {
+          "name": "frame",
+          "type": "address",
+          "pointee": "FrameConstants",
+          "doc": "FrameConstants"
+        },
+        {
+          "name": "result",
+          "type": "address",
+          "pointee": "PickResult",
+          "doc": "PickResult"
+        },
+        {
+          "name": "visibility",
+          "type": "uint32"
+        },
+        {
+          "name": "position",
+          "type": "uint32"
+        },
+        {
+          "name": "pixel",
+          "type": "uint2"
+        }
+      ]
+    }
+  ]
+}

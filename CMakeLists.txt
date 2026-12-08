@@ -24,6 +24,7 @@ include(KagamiModules)
 
 add_subdirectory(engine)
 add_subdirectory(shaders)
+add_subdirectory(tools)
 add_subdirectory(apps)
 kagami_write_module_map("${PROJECT_BINARY_DIR}/kagami_module_map.cmake")
 

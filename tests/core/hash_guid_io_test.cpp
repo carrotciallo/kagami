@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: Apache-2.0
+// XXH3 content hashes, GUID text/derivation, and the little-endian binary streams.
+
+#include <kagami/core/binary_io.hpp>
+#include <kagami/core/guid.hpp>
+#include <kagami/core/hash.hpp>
+
+#include <doctest/doctest.h>
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <string>
+
+using kagami::BinaryReader;
+using kagami::BinaryWriter;
+using kagami::Guid;
+
+TEST_CASE("XXH3 hashes match the reference vectors") {
+    // xxHash's published values for the empty input with seed 0.
+    CHECK(kagami::hash64({}) == 0x2D06800538D394C2ULL);
+    const kagami::Hash128 empty = kagami::hash128(std::span<const std::byte>{});
+    CHECK(empty.high == 0x99AA06D3014798D8ULL);
+    CHECK(empty.low == 0x6001C324468D497FULL);
+    CHECK(kagami::toHex(empty) == "99aa06d3014798d86001c324468d497f");
+    CHECK(kagami::hash128("kagami") != kagami::hash128("kagamj"));
+    CHECK(kagami::hash128("kagami", 1) != kagami::hash128("kagami", 2));
+}
+
+TEST_CASE("GUIDs round-trip through canonical text and reject malformed input") {
+    const Guid guid{.high = 0x0123456789ABCDEFULL, .low = 0xFEDCBA9876543210ULL};
+    const std::string text = kagami::toString(guid);
+    CHECK(text == "01234567-89ab-cdef-fedc-ba9876543210");
+    CHECK(kagami::parseGuid(text) == guid);
+    CHECK(kagami::parseGuid("01234567-89AB-CDEF-FEDC-BA9876543210") == guid);
+    CHECK_FALSE(kagami::parseGuid("01234567-89ab-cdef-fedc-ba987654321").has_value());
+    CHECK_FALSE(kagami::parseGuid("01234567_89ab-cdef-fedc-ba9876543210").has_value());
+    CHECK_FALSE(kagami::parseGuid("0123456g-89ab-cdef-fedc-ba9876543210").has_value());
+    CHECK(Guid{}.isNull());
+}
+
+TEST_CASE("derived GUIDs are stable UUIDv8 values; random GUIDs are UUIDv4") {
+    const Guid parent = kagami::randomGuid();
+    CHECK(((parent.high >> 12U) & 0xFU) == 4);
+    CHECK((parent.low >> 62U) == 2); // RFC 9562 variant 10xx
+    const Guid child = kagami::deriveGuid(parent, "mesh/0");
+    CHECK(child == kagami::deriveGuid(parent, "mesh/0"));
+    CHECK(child != kagami::deriveGuid(parent, "mesh/1"));
+    CHECK(((child.high >> 12U) & 0xFU) == 8);
+    CHECK((child.low >> 62U) == 2);
+    CHECK(parent != kagami::randomGuid());
+}
+
+TEST_CASE("binary streams round-trip scalars and fail sticky on overrun") {
+    BinaryWriter out;
+    out.u8(7);
+    out.u32(0xDEADBEEFU);
+    out.u64(0x0102030405060708ULL);
+    out.i32(-5);
+    out.f32(1.5F);
+    out.f64(-2.25);
+    out.string("hi");
+    const std::size_t patchAt = out.size();
+    out.u32(0);
+    out.patchU32(patchAt, 42);
+    CHECK(out.size() == 1 + 4 + 8 + 4 + 4 + 8 + 4 + 2 + 4);
+    CHECK(out.view()[1] == std::byte{0xEF}); // little-endian
+
+    BinaryReader in(out.view());
+    CHECK(in.u8() == 7);
+    CHECK(in.u32() == 0xDEADBEEFU);
+    CHECK(in.u64() == 0x0102030405060708ULL);
+    CHECK(in.i32() == -5);
+    CHECK(in.f32() == 1.5F);
+    CHECK(in.f64() == -2.25);
+    CHECK(in.string() == "hi");
+    CHECK(in.u32() == 42);
+    CHECK(in.ok());
+    CHECK(in.remaining() == 0);
+    CHECK(in.u32() == 0);
+    CHECK_FALSE(in.ok());
+    CHECK(in.u8() == 0); // stays failed
+
+    const std::array<std::byte, 2> shortInput{};
+    BinaryReader truncated(shortInput);
+    CHECK(truncated.bytes(3).empty());
+    CHECK_FALSE(truncated.ok());
+}

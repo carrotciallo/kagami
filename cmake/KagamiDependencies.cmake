@@ -205,6 +205,16 @@ target_compile_definitions(kagami_stb PUBLIC STBI_NO_STDIO STBI_WRITE_NO_STDIO)
 add_library(kagami_yyjson STATIC "${kagami_yyjson_SOURCE_DIR}/src/yyjson.c")
 target_include_directories(kagami_yyjson SYSTEM PUBLIC "${kagami_yyjson_SOURCE_DIR}/src")
 
+# xxHash v0.8.4 (BSD-2-Clause), xxhash.h only: content hashes and state hashes (Phase 5a). The
+# repository's xxhsum CLI is GPL-2.0 and is never fetched. engine/core/src/hash.cpp inlines it.
+FetchContent_Declare(kagami_xxhash
+    URL "https://raw.githubusercontent.com/Cyan4973/xxHash/c87183a77d67f7d37e3d2d1b7eaac5e7c695e4f0/xxhash.h"
+    URL_HASH SHA256=3dc8d161e867a62d3417f7885b55fdaded8b7b497e2f165d05c94f4fe24f2ca4
+    DOWNLOAD_NO_EXTRACT ON)
+FetchContent_MakeAvailable(kagami_xxhash)
+add_library(kagami_xxhash INTERFACE)
+target_include_directories(kagami_xxhash SYSTEM INTERFACE "${kagami_xxhash_SOURCE_DIR}")
+
 # FLIP (BSD-3-Clause), commit of 2026-10-13: perceptual image comparison in tests only.
 if(KAGAMI_BUILD_TESTS)
     FetchContent_Declare(kagami_flip

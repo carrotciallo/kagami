@@ -1,0 +1,178 @@
+{
+  "module": "shader_lib",
+  "name": "aces",
+  "namespace": "kagami::gpu",
+  "doc": [
+    "Parameters of the ACES 2.0 Output Transform (Charter §11.2). The renderer derives them on the",
+    "CPU from the ASWF aces-core reference (init_ODTParams); the DRT pass evaluates",
+    "outputTransform_fwd per pixel.",
+    "",
+    "Matrix conventions: the CTL-derived matrices keep the reference's row-vector convention",
+    "(Slang: mul(rgb, m)); workingToAp0 is a column-vector matrix like the rest of the engine",
+    "(Slang: mul(m, rgb))."
+  ],
+  "outputs": {
+    "cpp": "engine/shader_lib/include/kagami/shader_lib/aces.hpp",
+    "slang": "engine/shader_lib/include/kagami/shader_lib/aces.slang"
+  },
+  "constants": [
+    {
+      "name": "kAcesTableSize",
+      "type": "uint32",
+      "value": 362,
+      "doc": "Hue tables: 360 uniform entries plus one wrap-around entry at each end."
+    }
+  ],
+  "structs": [
+    {
+      "name": "AcesParams",
+      "gpu": true,
+      "fields": [
+        {
+          "name": "workingToAp0",
+          "type": "float3x3",
+          "doc": "Linear Rec.2020 (D65) -> AP0, Bradford-adapted (column vector)."
+        },
+        {
+          "name": "ap0ToAp1",
+          "type": "float3x3"
+        },
+        {
+          "name": "ap1ToAp0",
+          "type": "float3x3"
+        },
+        {
+          "name": "inputRgbToCam16",
+          "type": "float3x3",
+          "doc": "JMh model of the AP0 input."
+        },
+        {
+          "name": "inputConeToAab",
+          "type": "float3x3"
+        },
+        {
+          "name": "limitAabToCone",
+          "type": "float3x3",
+          "doc": "JMh model of the limiting (display) primaries, inverse direction."
+        },
+        {
+          "name": "limitCam16ToRgb",
+          "type": "float3x3"
+        },
+        {
+          "name": "inputFLn",
+          "type": "float"
+        },
+        {
+          "name": "inputCz",
+          "type": "float"
+        },
+        {
+          "name": "inputInvCz",
+          "type": "float"
+        },
+        {
+          "name": "inputAWJ",
+          "type": "float"
+        },
+        {
+          "name": "inputInvAWJ",
+          "type": "float"
+        },
+        {
+          "name": "limitInvCz",
+          "type": "float"
+        },
+        {
+          "name": "peakLuminance",
+          "type": "float",
+          "doc": "cd/m²."
+        },
+        {
+          "name": "tsNr",
+          "type": "float"
+        },
+        {
+          "name": "tsG",
+          "type": "float"
+        },
+        {
+          "name": "tsT1",
+          "type": "float"
+        },
+        {
+          "name": "tsS2",
+          "type": "float"
+        },
+        {
+          "name": "tsM2",
+          "type": "float"
+        },
+        {
+          "name": "forwardLimit",
+          "type": "float"
+        },
+        {
+          "name": "limitJMax",
+          "type": "float"
+        },
+        {
+          "name": "modelGammaInv",
+          "type": "float"
+        },
+        {
+          "name": "sat",
+          "type": "float"
+        },
+        {
+          "name": "satThr",
+          "type": "float"
+        },
+        {
+          "name": "compr",
+          "type": "float"
+        },
+        {
+          "name": "chromaCompressScale",
+          "type": "float"
+        },
+        {
+          "name": "midJ",
+          "type": "float"
+        },
+        {
+          "name": "focusDist",
+          "type": "float"
+        },
+        {
+          "name": "lowerHullGammaInv",
+          "type": "float"
+        },
+        {
+          "name": "hueSearchLower",
+          "type": "int32"
+        },
+        {
+          "name": "hueSearchUpper",
+          "type": "int32"
+        },
+        {
+          "name": "reachM",
+          "type": "float",
+          "count": "kAcesTableSize"
+        },
+        {
+          "name": "cusps",
+          "type": "float3",
+          "count": "kAcesTableSize",
+          "doc": "(J, M, hue) of the display gamut cusp."
+        },
+        {
+          "name": "upperHullGamma",
+          "type": "float",
+          "count": "kAcesTableSize"
+        }
+      ]
+    }
+  ]
+}

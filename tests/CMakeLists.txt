@@ -73,10 +73,31 @@ if(NOT CMAKE_CROSSCOMPILING)
     add_test(NAME shader_lib.abi COMMAND kagami_shader_lib_tests)
 endif()
 
+# --- schema generator ---------------------------------------------------------------------------
+
+add_executable(kagami_schemac_tests
+    tools/schemac_test.cpp
+    "${PROJECT_SOURCE_DIR}/tools/schemac/model.cpp"
+    "${PROJECT_SOURCE_DIR}/tools/schemac/emit_cpp.cpp"
+    "${PROJECT_SOURCE_DIR}/tools/schemac/emit_slang.cpp"
+    "${PROJECT_SOURCE_DIR}/tools/schemac/emit_json_schema.cpp")
+target_include_directories(kagami_schemac_tests PRIVATE "${PROJECT_SOURCE_DIR}/tools/schemac")
+target_link_libraries(kagami_schemac_tests PRIVATE kagami::core kagami_yyjson doctest::doctest_with_main)
+kagami_configure_target(kagami_schemac_tests)
+add_test(NAME schemac.unit COMMAND kagami_schemac_tests)
+
+# Committed generated files must equal a fresh generator run (docs/data_model.md §1). Cross builds
+# skip it: the generator output does not depend on the target.
+if(NOT CMAKE_CROSSCOMPILING)
+    add_test(NAME schema.drift
+        COMMAND kagami_schemac --check --root "${PROJECT_SOURCE_DIR}" ${KAGAMI_SCHEMAS})
+endif()
+
 # --- core ----------------------------------------------------------------------------------------
 
 add_executable(kagami_core_tests
     core/arena_handle_test.cpp
+    core/hash_guid_io_test.cpp
     core/jobs_test.cpp
     core/math_color_test.cpp
     core/random_clock_test.cpp)

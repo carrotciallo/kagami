@@ -1,0 +1,498 @@
+// SPDX-License-Identifier: Apache-2.0
+// Schema parsing and scalar-layout resolution (docs/data_model.md §1, RFC 0001 §4.4).
+
+#include "model.hpp"
+
+#include <yyjson.h>
+
+#include <algorithm>
+#include <array>
+#include <cstdio>
+#include <format>
+#include <fstream>
+#include <initializer_list>
+#include <iterator>
+#include <memory>
+#include <set>
+#include <string_view>
+
+namespace kagami::schemac {
+namespace {
+
+using reflect::FieldKind;
+
+struct Primitive {
+    std::string_view name;
+    FieldKind kind;
+    std::uint32_t size;
+    std::uint32_t alignment;
+    bool gpu; ///< Allowed in GPU structs.
+    bool cpu; ///< Allowed in CPU structs.
+};
+
+constexpr std::array kPrimitives{
+    Primitive{"float", FieldKind::Float, 4, 4, true, true},
+    Primitive{"double", FieldKind::Double, 8, 8, false, true},
+    Primitive{"int32", FieldKind::Int32, 4, 4, true, true},
+    Primitive{"uint32", FieldKind::UInt32, 4, 4, true, true},
+    Primitive{"uint64", FieldKind::UInt64, 8, 8, false, true},
+    Primitive{"float2", FieldKind::Float2, 8, 4, true, true},
+    Primitive{"float3", FieldKind::Float3, 12, 4, true, true},
+    Primitive{"float4", FieldKind::Float4, 16, 4, true, true},
+    Primitive{"double3", FieldKind::Double3, 24, 8, false, true},
+    Primitive{"quat", FieldKind::Quat, 16, 4, false, true},
+    Primitive{"uint2", FieldKind::UInt2, 8, 4, true, false},
+    Primitive{"uint3", FieldKind::UInt3, 12, 4, true, false},
+    Primitive{"uint4", FieldKind::UInt4, 16, 4, true, false},
+    Primitive{"float3x3", FieldKind::Float3x3, 36, 4, true, false},
+    Primitive{"float3x4", FieldKind::Float3x4, 48, 4, true, false},
+    Primitive{"float4x4", FieldKind::Float4x4, 64, 4, true, false},
+    Primitive{"address", FieldKind::Address, 8, 8, true, false},
+    Primitive{"guid", FieldKind::Guid, 16, 8, false, true},
+    Primitive{"entity", FieldKind::Entity, 8, 8, false, true},
+    Primitive{"string64", FieldKind::String64, 64, 1, false, true},
+};
+
+const Primitive* findPrimitive(std::string_view name) {
+    const auto* it = std::ranges::find(kPrimitives, name, &Primitive::name);
+    return it != kPrimitives.end() ? it : nullptr;
+}
+
+std::unexpected<Error> fail(const std::filesystem::path& file, std::string_view what) {
+    return makeError(ErrorCode::InvalidArgument,
+                     std::format("{}: {}", file.generic_string(), what));
+}
+
+struct DocDeleter {
+    void operator()(yyjson_doc* doc) const noexcept { yyjson_doc_free(doc); }
+};
+
+std::string_view str(yyjson_val const* object, const char* key) {
+    yyjson_val const* value = yyjson_obj_get(object, key);
+    const char* text = yyjson_get_str(value);
+    return text != nullptr ? std::string_view(text, yyjson_get_len(value)) : std::string_view();
+}
+
+/// Rejects keys outside `allowed`, so typos in schema files fail loudly.
+std::optional<std::string> unknownKey(yyjson_val const* object,
+                                      std::initializer_list<std::string_view> allowed) {
+    yyjson_val const* key = nullptr;
+    yyjson_val const* value = nullptr;
+    std::size_t index = 0;
+    std::size_t max = 0;
+    yyjson_obj_foreach(object, index, max, key, value) {
+        const std::string_view name(yyjson_get_str(key), yyjson_get_len(key));
+        if (std::ranges::find(allowed, name) == allowed.end()) {
+            return std::string(name);
+        }
+    }
+    return std::nullopt;
+}
+
+std::vector<std::string> strings(yyjson_val const* array) {
+    std::vector<std::string> out;
+    yyjson_val const* item = nullptr;
+    std::size_t index = 0;
+    std::size_t max = 0;
+    yyjson_arr_foreach(array, index, max, item) {
+        out.emplace_back(yyjson_get_str(item), yyjson_get_len(item));
+    }
+    return out;
+}
+
+/// Shortest round-trip decimal for a float or double literal.
+std::string number(double value, bool isFloat) {
+    std::string text =
+        isFloat ? std::format("{}", static_cast<float>(value)) : std::format("{}", value);
+    if (text.find_first_of(".e") == std::string::npos) {
+        text += ".0";
+    }
+    return isFloat ? text + "F" : text;
+}
+
+class Loader {
+public:
+    explicit Loader(std::filesystem::path root) : root_(std::move(root)) {}
+
+    Result<void> parse(const std::filesystem::path& file);
+    Result<void> resolve();
+    Model take() { return std::move(model_); }
+
+private:
+    static Result<void> parseHeader(Schema& schema, yyjson_val* object);
+    Result<void> resolveStruct(Struct& target, yyjson_val* json, const Schema& schema);
+    static Result<void> parseDefault(Field& field, yyjson_val* value, const Schema& schema);
+
+    std::filesystem::path root_;
+    Model model_;
+    std::vector<std::unique_ptr<yyjson_doc, DocDeleter>> docs_;
+    std::vector<yyjson_val*> structArrays_; ///< Per schema, parallel to model_.schemas.
+};
+
+Result<void> Loader::parse(const std::filesystem::path& file) {
+    std::ifstream stream(root_ / file, std::ios::binary);
+    if (!stream) {
+        return fail(file, "cannot open");
+    }
+    // Mutable only because yyjson_read_opts takes char*; it is not modified without INSITU.
+    std::string text{std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()};
+    yyjson_read_err error{};
+    std::unique_ptr<yyjson_doc, DocDeleter> doc(
+        yyjson_read_opts(text.data(), text.size(), 0, nullptr, &error));
+    if (doc == nullptr) {
+        return fail(file, std::format("JSON error at byte {}: {}", error.pos, error.msg));
+    }
+    yyjson_val* object = yyjson_doc_get_root(doc.get());
+    if (auto key =
+            unknownKey(object, {"module", "name", "namespace", "version", "doc", "imports",
+                                "cpp_includes", "constants", "enums", "structs", "outputs"})) {
+        return fail(file, "unknown key '" + *key + "'");
+    }
+    Schema& schema = model_.schemas.emplace_back();
+    schema.source = file;
+    if (auto parsed = parseHeader(schema, object); !parsed) {
+        return parsed;
+    }
+    structArrays_.push_back(yyjson_obj_get(object, "structs"));
+    docs_.push_back(std::move(doc));
+    return {};
+}
+
+Result<void> Loader::parseHeader(Schema& schema, yyjson_val* object) {
+    const std::filesystem::path& file = schema.source;
+    schema.module = str(object, "module");
+    schema.name = str(object, "name");
+    schema.cppNamespace = str(object, "namespace");
+    if (schema.module.empty() || schema.name.empty() || schema.cppNamespace.empty()) {
+        return fail(file, "module, name and namespace are required");
+    }
+    schema.version = static_cast<std::uint32_t>(yyjson_get_uint(yyjson_obj_get(object, "version")));
+    schema.doc = strings(yyjson_obj_get(object, "doc"));
+    schema.imports = strings(yyjson_obj_get(object, "imports"));
+    schema.cppIncludes = strings(yyjson_obj_get(object, "cpp_includes"));
+    yyjson_val const* outputs = yyjson_obj_get(object, "outputs");
+    schema.outputs = Outputs{.cpp = std::string(str(outputs, "cpp")),
+                             .slang = std::string(str(outputs, "slang")),
+                             .jsonSchema = std::string(str(outputs, "json_schema"))};
+    if (schema.outputs.cpp.empty()) {
+        return fail(file, "outputs.cpp is required");
+    }
+
+    yyjson_val const* item = nullptr;
+    std::size_t index = 0;
+    std::size_t max = 0;
+    yyjson_arr_foreach(yyjson_obj_get(object, "constants"), index, max, item) {
+        if (auto key = unknownKey(item, {"name", "type", "value", "bit", "doc"})) {
+            return fail(file, "constant: unknown key '" + *key + "'");
+        }
+        Constant constant{.name = std::string(str(item, "name")),
+                          .type = std::string(str(item, "type")),
+                          .doc = std::string(str(item, "doc"))};
+        if (yyjson_val const* bit = yyjson_obj_get(item, "bit")) {
+            constant.isBit = true;
+            constant.value = std::to_string(yyjson_get_uint(bit));
+        } else {
+            yyjson_val const* value = yyjson_obj_get(item, "value");
+            if (constant.type == "float") {
+                constant.value = number(yyjson_get_num(value), true);
+            } else if (constant.type == "int32") {
+                constant.value = std::to_string(yyjson_get_sint(value));
+            } else if (constant.type == "uint32") {
+                constant.value = std::to_string(yyjson_get_uint(value));
+            } else {
+                return fail(file,
+                            "constant " + constant.name + ": type must be uint32/int32/float");
+            }
+        }
+        schema.constants.push_back(std::move(constant));
+    }
+    yyjson_arr_foreach(yyjson_obj_get(object, "enums"), index, max, item) {
+        if (auto key = unknownKey(item, {"name", "doc", "slang_prefix", "values"})) {
+            return fail(file, "enum: unknown key '" + *key + "'");
+        }
+        Enum& entry =
+            schema.enums.emplace_back(Enum{.name = std::string(str(item, "name")),
+                                           .doc = std::string(str(item, "doc")),
+                                           .slangPrefix = std::string(str(item, "slang_prefix"))});
+        yyjson_val const* value = nullptr;
+        std::size_t valueIndex = 0;
+        std::size_t valueMax = 0;
+        yyjson_arr_foreach(yyjson_obj_get(item, "values"), valueIndex, valueMax, value) {
+            // Values are contiguous from 0, so readers can range-check with one compare.
+            entry.values.push_back(EnumValue{.name = std::string(str(value, "name")),
+                                             .value = static_cast<std::uint32_t>(valueIndex),
+                                             .doc = std::string(str(value, "doc"))});
+        }
+        if (entry.values.empty()) {
+            return fail(file, "enum " + entry.name + " has no values");
+        }
+    }
+    return {};
+}
+
+Result<void> Loader::parseDefault(Field& field, yyjson_val* value, const Schema& schema) {
+    const std::filesystem::path& file = schema.source;
+    const auto vector = [&](std::string_view type, std::size_t components,
+                            bool isFloat) -> Result<void> {
+        if (!yyjson_is_arr(value) || yyjson_arr_size(value) != components) {
+            return fail(file,
+                        field.name + ": default needs " + std::to_string(components) + " numbers");
+        }
+        std::string cpp = std::string(type) + "{";
+        for (std::size_t i = 0; i < components; ++i) {
+            cpp += (i == 0 ? "" : ", ") + number(yyjson_get_num(yyjson_arr_get(value, i)), isFloat);
+        }
+        field.defaultCpp = cpp + "}";
+        return {};
+    };
+    Result<void> result;
+    switch (field.kind) {
+    case FieldKind::Float:
+    case FieldKind::Double:
+        field.defaultCpp = number(yyjson_get_num(value), field.kind == FieldKind::Float);
+        break;
+    case FieldKind::Int32:
+        field.defaultCpp = std::to_string(yyjson_get_sint(value));
+        break;
+    case FieldKind::UInt32:
+    case FieldKind::UInt64:
+        field.defaultCpp = std::to_string(yyjson_get_uint(value)) + "U";
+        break;
+    case FieldKind::Float2:
+        result = vector("Vec2", 2, true);
+        break;
+    case FieldKind::Float3:
+        result = vector("Vec3", 3, true);
+        break;
+    case FieldKind::Float4:
+        result = vector("Vec4", 4, true);
+        break;
+    case FieldKind::Double3:
+        result = vector("Vec3d", 3, false);
+        break;
+    case FieldKind::Quat:
+        result = vector("Quat", 4, true);
+        break;
+    case FieldKind::Enum: {
+        const std::string_view name(yyjson_get_str(value), yyjson_get_len(value));
+        if (std::ranges::find(field.enumType->values, name, &EnumValue::name) ==
+            field.enumType->values.end()) {
+            return fail(file, field.name + ": unknown enum default");
+        }
+        field.defaultCpp = field.type + "::" + std::string(name);
+        break;
+    }
+    case FieldKind::UInt2:
+    case FieldKind::UInt3:
+    case FieldKind::UInt4:
+    case FieldKind::Float3x3:
+    case FieldKind::Float3x4:
+    case FieldKind::Float4x4:
+    case FieldKind::Address:
+    case FieldKind::Guid:
+    case FieldKind::Entity:
+    case FieldKind::String64:
+    case FieldKind::Struct:
+    case FieldKind::Padding:
+        return fail(file, field.name + ": type " + field.type + " takes no default");
+    }
+    if (!result) {
+        return result;
+    }
+    std::size_t length = 0;
+    char* json = yyjson_val_write(value, 0, &length);
+    field.defaultJson = std::string(json, length);
+    std::free(json); // NOLINT(cppcoreguidelines-no-malloc,cppcoreguidelines-owning-memory): yyjson
+                     // allocates with malloc
+    return {};
+}
+
+Result<void> Loader::resolveStruct(Struct& target, yyjson_val* json, const Schema& schema) {
+    const std::filesystem::path& file = schema.source;
+    if (auto key = unknownKey(json, {"name", "doc", "gpu", "component", "resource", "push_constant",
+                                     "stride", "fields"})) {
+        return fail(file, "struct: unknown key '" + *key + "'");
+    }
+    target.name = str(json, "name");
+    target.doc = str(json, "doc");
+    target.gpu = yyjson_get_bool(yyjson_obj_get(json, "gpu"));
+    target.component = yyjson_get_bool(yyjson_obj_get(json, "component"));
+    target.resource = yyjson_get_bool(yyjson_obj_get(json, "resource"));
+    target.pushConstant = yyjson_get_bool(yyjson_obj_get(json, "push_constant"));
+    target.stride = static_cast<std::uint32_t>(yyjson_get_uint(yyjson_obj_get(json, "stride")));
+    const std::string where = "struct " + target.name;
+
+    std::uint32_t offset = 0;
+    std::uint32_t paddings = 0;
+    const auto pad = [&](std::uint32_t bytes) -> Result<void> {
+        if (bytes % 4 != 0) {
+            return fail(file, where + ": padding of " + std::to_string(bytes) +
+                                  " bytes is not a whole number of uint32 words");
+        }
+        target.fields.push_back(Field{.name = "padding",
+                                      .type = "uint32",
+                                      .kind = FieldKind::Padding,
+                                      .count = bytes == 4 ? 0 : bytes / 4,
+                                      .offset = offset,
+                                      .size = bytes,
+                                      .alignment = 4});
+        offset += bytes;
+        ++paddings;
+        return {};
+    };
+
+    yyjson_val const* item = nullptr;
+    std::size_t index = 0;
+    std::size_t max = 0;
+    yyjson_arr_foreach(yyjson_obj_get(json, "fields"), index, max, item) {
+        if (auto key = unknownKey(item, {"name", "type", "count", "pointee", "doc", "default"})) {
+            return fail(file, where + ": field: unknown key '" + *key + "'");
+        }
+        Field field{.name = std::string(str(item, "name")),
+                    .type = std::string(str(item, "type")),
+                    .pointee = std::string(str(item, "pointee")),
+                    .doc = std::string(str(item, "doc"))};
+        // An array length is a number or the name of a uint32 constant of this schema.
+        if (yyjson_val const* count = yyjson_obj_get(item, "count"); yyjson_is_str(count)) {
+            field.countName = str(item, "count");
+            const auto constant =
+                std::ranges::find(schema.constants, field.countName, &Constant::name);
+            if (constant == schema.constants.end() || constant->type != "uint32" ||
+                constant->isBit) {
+                return fail(file, where + "." + field.name + ": count names no uint32 constant");
+            }
+            field.count = static_cast<std::uint32_t>(std::stoul(constant->value));
+        } else {
+            field.count = static_cast<std::uint32_t>(yyjson_get_uint(count));
+        }
+        std::uint32_t elementSize = 0;
+        if (const Primitive* primitive = findPrimitive(field.type)) {
+            if (target.gpu ? !primitive->gpu : !primitive->cpu) {
+                return fail(file, where + "." + field.name + ": type " + field.type +
+                                      " not allowed in a " + (target.gpu ? "GPU" : "CPU") +
+                                      " struct");
+            }
+            field.kind = primitive->kind;
+            elementSize = primitive->size;
+            field.alignment = primitive->alignment;
+        } else if (auto const found = model_.structs.find(field.type);
+                   found != model_.structs.end()) {
+            if (found->second->gpu != target.gpu) {
+                return fail(file, where + "." + field.name + ": mixes GPU and CPU structs");
+            }
+            field.kind = FieldKind::Struct;
+            field.structType = found->second;
+            elementSize = found->second->size;
+            field.alignment = found->second->alignment;
+        } else if (auto const e = model_.enums.find(field.type);
+                   e != model_.enums.end() && !target.gpu) {
+            field.kind = FieldKind::Enum;
+            field.enumType = e->second;
+            elementSize = 4;
+            field.alignment = 4;
+        } else {
+            return fail(file, where + "." + field.name + ": unknown type " + field.type +
+                                  " (structs must be declared before use)");
+        }
+        if (!field.pointee.empty() && field.kind != FieldKind::Address) {
+            return fail(file, where + "." + field.name + ": pointee needs type address");
+        }
+        if (yyjson_val* value = yyjson_obj_get(item, "default")) {
+            if (target.gpu) {
+                return fail(file, where + "." + field.name + ": GPU structs take no defaults");
+            }
+            if (auto parsed = parseDefault(field, value, schema); !parsed) {
+                return parsed;
+            }
+        }
+        if (offset % field.alignment != 0) {
+            if (auto padded = pad(field.alignment - (offset % field.alignment)); !padded) {
+                return padded;
+            }
+        }
+        field.offset = offset;
+        field.size = elementSize * std::max<std::uint32_t>(field.count, 1);
+        offset += field.size;
+        target.alignment = std::max(target.alignment, field.alignment);
+        target.fields.push_back(std::move(field));
+    }
+    if (target.fields.empty()) {
+        return fail(file, where + " has no fields");
+    }
+    // Round the tail to the struct alignment (and the declared stride) with explicit padding, so
+    // C++ sizeof, the Slang scalar size and the array stride all agree.
+    std::uint32_t size = (offset + target.alignment - 1) / target.alignment * target.alignment;
+    if (target.stride != 0) {
+        if (target.stride < size || target.stride % target.alignment != 0) {
+            return fail(file, where + ": stride " + std::to_string(target.stride) +
+                                  " is below the size or misaligned");
+        }
+        size = target.stride;
+    }
+    if (size > offset) {
+        if (auto padded = pad(size - offset); !padded) {
+            return padded;
+        }
+    }
+    target.size = size;
+    std::uint32_t paddingIndex = 0;
+    for (Field& field : target.fields) {
+        if (field.kind == FieldKind::Padding && paddings > 1) {
+            field.name = "padding" + std::to_string(paddingIndex++);
+        }
+    }
+    std::set<std::string, std::less<>> names;
+    for (const Field& field : target.fields) {
+        if (!names.insert(field.name).second) {
+            return fail(file, where + ": duplicate field " + field.name);
+        }
+    }
+    return {};
+}
+
+Result<void> Loader::resolve() {
+    // Register enums first: they are leaf types and any struct may use them.
+    for (Schema const& schema : model_.schemas) {
+        for (const Enum& entry : schema.enums) {
+            if (!model_.enums.emplace(entry.name, &entry).second) {
+                return fail(schema.source, "duplicate enum " + entry.name);
+            }
+        }
+    }
+    // Structs resolve in declaration order, files in command-line order.
+    for (std::size_t s = 0; s < model_.schemas.size(); ++s) {
+        Schema& schema = model_.schemas[s];
+        const std::size_t count = yyjson_arr_size(structArrays_[s]);
+        // Sized once: struct addresses are registered below and must stay stable.
+        schema.structs.resize(count);
+        for (std::size_t i = 0; i < count; ++i) {
+            Struct& target = schema.structs[i];
+            if (auto resolved = resolveStruct(target, yyjson_arr_get(structArrays_[s], i), schema);
+                !resolved) {
+                return resolved;
+            }
+            if (!model_.structs.emplace(target.name, &target).second) {
+                return fail(schema.source, "duplicate struct " + target.name);
+            }
+        }
+    }
+    return {};
+}
+
+} // namespace
+
+Result<Model> loadModel(const std::filesystem::path& root,
+                        const std::vector<std::filesystem::path>& files) {
+    Loader loader(root);
+    for (const std::filesystem::path& file : files) {
+        if (auto parsed = loader.parse(file); !parsed) {
+            return std::unexpected(parsed.error());
+        }
+    }
+    if (auto resolved = loader.resolve(); !resolved) {
+        return std::unexpected(resolved.error());
+    }
+    return loader.take();
+}
+
+} // namespace kagami::schemac
