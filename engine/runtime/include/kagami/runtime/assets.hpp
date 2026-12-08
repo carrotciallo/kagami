@@ -104,8 +104,8 @@ private:
     [[nodiscard]] Result<std::vector<std::byte>> readArtifact(const cooked::ManifestEntry& entry,
                                                               cooked::AssetType type) const;
     [[nodiscard]] Result<renderer::ImageId> image(renderer::Renderer& renderer, const Guid& guid);
-    [[nodiscard]] Result<std::vector<renderer::MaterialId>> uploadMaterials(
-        renderer::Renderer& renderer, std::span<const cooked::Material> materials);
+    [[nodiscard]] Result<std::vector<renderer::MaterialId>>
+    uploadMaterials(renderer::Renderer& renderer, std::span<const cooked::Material> materials);
     [[nodiscard]] Result<AssetPart> uploadPart(renderer::Renderer& renderer,
                                                const cooked::Part& part,
                                                std::span<const renderer::MaterialId> materials,

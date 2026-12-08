@@ -116,8 +116,9 @@ Result<renderer::ImageId> AssetLibrary::image(renderer::Renderer& renderer, cons
     return *id;
 }
 
-Result<std::vector<renderer::MaterialId>> AssetLibrary::uploadMaterials(
-    renderer::Renderer& renderer, std::span<const cooked::Material> materials) {
+Result<std::vector<renderer::MaterialId>>
+AssetLibrary::uploadMaterials(renderer::Renderer& renderer,
+                              std::span<const cooked::Material> materials) {
     std::vector<renderer::MaterialId> uploaded;
     uploaded.reserve(materials.size());
     for (const cooked::Material& material : materials) {
@@ -129,11 +130,10 @@ Result<std::vector<renderer::MaterialId>> AssetLibrary::uploadMaterials(
             .roughness = material.roughness,
             .normalScale = material.normalScale,
             .specular = material.specular};
-        const std::array textureSlots{
-            std::pair{material.baseColor, &desc.baseColor},
-            std::pair{material.normal, &desc.normal},
-            std::pair{material.metalRough, &desc.metalRough},
-            std::pair{material.emissiveTexture, &desc.emissiveImage}};
+        const std::array textureSlots{std::pair{material.baseColor, &desc.baseColor},
+                                      std::pair{material.normal, &desc.normal},
+                                      std::pair{material.metalRough, &desc.metalRough},
+                                      std::pair{material.emissiveTexture, &desc.emissiveImage}};
         for (const auto& [guid, slot] : textureSlots) {
             if (guid.isNull()) {
                 continue;
@@ -153,9 +153,9 @@ Result<std::vector<renderer::MaterialId>> AssetLibrary::uploadMaterials(
     return uploaded;
 }
 
-Result<AssetPart> AssetLibrary::uploadPart(
-    renderer::Renderer& renderer, const cooked::Part& part,
-    std::span<const renderer::MaterialId> materials, std::string_view modelName) {
+Result<AssetPart> AssetLibrary::uploadPart(renderer::Renderer& renderer, const cooked::Part& part,
+                                           std::span<const renderer::MaterialId> materials,
+                                           std::string_view modelName) {
     const cooked::ManifestEntry* entry = manifest_.find(part.mesh);
     if (entry == nullptr || part.material >= materials.size()) {
         return makeError(ErrorCode::InvalidArgument,
@@ -172,13 +172,13 @@ Result<AssetPart> AssetLibrary::uploadPart(
         if (!mesh) {
             return std::unexpected(mesh.error());
         }
-        auto added = renderer.addMesh(renderer::MeshData{
-            .vertices = mesh->vertices,
-            .indices = mesh->indices,
-            .meshlets = mesh->meshlets.meshlets,
-            .meshletVertices = mesh->meshlets.vertices,
-            .meshletTriangles = mesh->meshlets.triangles,
-            .name = Manifest::nameOf(*entry)});
+        auto added =
+            renderer.addMesh(renderer::MeshData{.vertices = mesh->vertices,
+                                                .indices = mesh->indices,
+                                                .meshlets = mesh->meshlets.meshlets,
+                                                .meshletVertices = mesh->meshlets.vertices,
+                                                .meshletTriangles = mesh->meshlets.triangles,
+                                                .name = Manifest::nameOf(*entry)});
         if (!added) {
             return std::unexpected(added.error());
         }

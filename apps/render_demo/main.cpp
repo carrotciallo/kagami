@@ -189,13 +189,19 @@ Result<void> run(const Options& options) {
     if (!renderer) {
         return std::unexpected(renderer.error());
     }
-    kagami::runtime::AssetLibrary assets;
-    const auto model =
-        assets.loadGltf(**renderer, std::string(KAGAMI_SAMPLE_MODEL_DIR) + "/Avocado.glb");
+    auto assets = kagami::runtime::AssetLibrary::open(KAGAMI_RENDER_DEMO_ASSET_DIR);
+    if (!assets) {
+        return std::unexpected(assets.error());
+    }
+    const auto modelGuid = kagami::parseGuid("f5e4d3c2-b1a0-4876-9abc-def012345678");
+    if (!modelGuid) {
+        return makeError(ErrorCode::Internal, "invalid render demo model GUID");
+    }
+    const auto model = assets->load(**renderer, *modelGuid);
     if (!model) {
         return std::unexpected(model.error());
     }
-    const auto& asset = assets.at(*model);
+    const auto& asset = assets->at(*model);
     const auto size = asset.boundsMax - asset.boundsMin;
     const float extent = std::max({size.x, size.y, size.z});
     if (!std::isfinite(extent) || extent <= 0.0F || asset.parts.empty()) {

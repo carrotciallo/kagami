@@ -16,6 +16,19 @@ add_executable(kagami_render_demo render_demo/main.cpp)
 target_link_libraries(kagami_render_demo PRIVATE kagami::runtime)
 target_compile_definitions(kagami_render_demo PRIVATE
     KAGAMI_SHADER_DIR="${KAGAMI_SHADER_DIR}"
-    KAGAMI_SAMPLE_MODEL_DIR="${KAGAMI_SAMPLE_MODEL_DIR}")
+    KAGAMI_RENDER_DEMO_ASSET_DIR="${PROJECT_BINARY_DIR}/assets/render_demo")
 kagami_configure_target(kagami_render_demo)
 add_dependencies(kagami_render_demo kagami_shaders)
+if(NOT CMAKE_CROSSCOMPILING)
+    set(_render_demo_source_dir "${PROJECT_BINARY_DIR}/render_demo_source")
+    file(MAKE_DIRECTORY "${_render_demo_source_dir}")
+    file(WRITE "${_render_demo_source_dir}/Avocado.meta.json"
+        "{\"guid\":\"f5e4d3c2-b1a0-4876-9abc-def012345678\",\"source\":\"Avocado.glb\"}\n")
+    add_custom_target(kagami_render_demo_assets
+        COMMAND kagami_cook --source "${_render_demo_source_dir}"
+            --out "${PROJECT_BINARY_DIR}/assets/render_demo"
+            --search-path "${KAGAMI_SAMPLE_MODEL_DIR}"
+        COMMENT "Cooking render demo Avocado"
+        VERBATIM)
+    add_dependencies(kagami_render_demo kagami_render_demo_assets)
+endif()
