@@ -8,6 +8,7 @@
 // path serves the cooker and agent tooling.
 
 #include <kagami/core/error.hpp>
+#include <kagami/core/reflection.hpp>
 #include <kagami/runtime/ecs.hpp>
 
 #include <cstddef>
@@ -25,6 +26,14 @@ namespace kagami::runtime {
 /// every field written, components in schema order.
 [[nodiscard]] std::string writeSceneJson(const Registry& registry);
 
+/// Overwrites the fields given in `json` (an object in scene-file form of the struct `type`) in
+/// `bytes`, which hold `type.size` bytes; other fields keep their value. Entity fields accept
+/// only 0. Fails on unknown fields or bad values, possibly after writing some of them.
+[[nodiscard]] Result<void> readStructJson(const reflect::TypeInfo& type, std::string_view json,
+                                          std::span<std::byte> bytes);
+/// The struct `type` stored in `bytes` as a scene-file JSON object (entity fields as 0).
+[[nodiscard]] std::string writeStructJson(const reflect::TypeInfo& type,
+                                          std::span<const std::byte> bytes);
 /// Upgrades a source scene document to kSchemaVersion in place (scene_migrations.cpp).
 /// `json` is the whole document; returns the migrated document text.
 [[nodiscard]] Result<std::string> migrateSceneJson(std::string_view json);

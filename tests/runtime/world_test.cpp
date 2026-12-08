@@ -35,6 +35,14 @@ Entity spawn(World& world, const SpawnEntity& command) {
     return result.value_or(CommandResult{}).entity;
 }
 
+/// The light of `entity` (or a default one) with a new intensity.
+SetLight dimmed(const World& world, Entity entity, float intensity) {
+    const auto* current = world.registry().get<Light>(entity);
+    Light light = current != nullptr ? *current : Light{};
+    light.intensity = intensity;
+    return {.entity = entity, .light = light};
+}
+
 SpawnEntity spinner(float rate) {
     return SpawnEntity{.name = "spinner",
                        .model = kagami::deriveGuid(kagami::Guid{}, "model"),
@@ -64,23 +72,25 @@ TEST_CASE("commands validate at the boundary and leave state untouched on reject
     badQuat.transform.rotation = Quat{0.0F, 0.0F, 0.0F, 2.0F};
     CHECK_FALSE(world.apply(badQuat).has_value());
     CHECK_FALSE(world.apply(RemoveEntity{.entity = entityFromPacked(42)}).has_value());
-    CHECK_FALSE(
-        world.apply(SetLight{.entity = entityFromPacked(1), .intensity = 5.0F}).has_value());
+    CHECK_FALSE(world.apply(dimmed(world, entityFromPacked(1), 5.0F)).has_value());
     CHECK_FALSE(world.apply(SetCamera{.camera = Camera{.verticalFov = 4.0F}}).has_value());
     CHECK(world.stateHash() == before);
     CHECK(world.journal().empty());
 
     const Entity spot = spawn(world, spotLight());
     CHECK(nameOf(world.registry(), spot) == "spot");
-    CHECK_FALSE(world.apply(SetLight{.entity = spot, .intensity = -1.0F}).has_value());
-    REQUIRE(world.apply(SetLight{.entity = spot, .intensity = 1600.0F}).has_value());
+    CHECK_FALSE(world.apply(dimmed(world, spot, -1.0F)).has_value());
+    REQUIRE(world.apply(dimmed(world, spot, 1600.0F)).has_value());
     const auto* light = world.registry().get<Light>(spot);
     REQUIRE(light != nullptr);
     CHECK(light->intensity == doctest::Approx(1600.0F));
     auto longName = spotLight();
     longName.name.assign(64, 'x');
     CHECK_FALSE(world.apply(longName).has_value());
-    CHECK(world.journal().size() == 2);
+    REQUIRE(world.journal().size() == 2);
+    // Outside a transaction every command is its own transaction.
+    CHECK(world.journal()[0].transaction == 1);
+    CHECK(world.journal()[1].transaction == 2);
 }
 
 TEST_CASE("A6: rollback restores the begin snapshot exactly; commit journals the batch") {
@@ -99,7 +109,7 @@ TEST_CASE("A6: rollback restores the begin snapshot exactly; commit journals the
     CHECK(world.advance(kTickNs * 3) == 0); // Simulation pauses while a transaction is open.
     REQUIRE(
         world.apply(SetTransform{.entity = spinning, .transform = {.position = {5.0, 0.0, 0.0}}}));
-    REQUIRE(world.apply(SetLight{.entity = spot, .intensity = 10.0F}));
+    REQUIRE(world.apply(dimmed(world, spot, 10.0F)));
     REQUIRE(world.apply(RemoveEntity{.entity = spinning}));
     REQUIRE(world.apply(spinner(2.0F)));
     CHECK(world.stateHash() != before);
@@ -110,12 +120,16 @@ TEST_CASE("A6: rollback restores the begin snapshot exactly; commit journals the
     CHECK_FALSE(world.rollback().has_value());
 
     REQUIRE(world.begin().has_value());
-    REQUIRE(world.apply(SetLight{.entity = spot, .intensity = 10.0F}));
+    REQUIRE(world.apply(dimmed(world, spot, 10.0F)));
     REQUIRE(world.apply(RemoveEntity{.entity = spinning}));
     REQUIRE(world.commit().has_value());
     CHECK_FALSE(world.registry().alive(spinning));
     REQUIRE(world.journal().size() == journalBefore + 2);
     CHECK(world.journal().back().tick == world.tickIndex());
+    // Both commands of the committed transaction share its id, after the earlier ones.
+    const auto& committed = world.journal();
+    CHECK(committed[journalBefore].transaction == committed[journalBefore + 1].transaction);
+    CHECK(committed[journalBefore].transaction > committed[journalBefore - 1].transaction);
     CHECK(world.ticking());
 }
 
@@ -141,7 +155,7 @@ TEST_CASE("A7: journal replay reproduces every per-tick state hash") {
             REQUIRE(world.begin().has_value());
             REQUIRE(world.apply(RemoveEntity{.entity = spot}));
             REQUIRE(world.rollback().has_value());
-            REQUIRE(world.apply(SetLight{.entity = spot, .intensity = 50.0F}));
+            REQUIRE(world.apply(dimmed(world, spot, 50.0F)));
         }
         world.tick();
         live.push_back(world.stateHash());

@@ -1,0 +1,222 @@
+// SPDX-License-Identifier: Apache-2.0
+// Tool catalog: scalar envelopes declared here, struct schemas substituted from the generator.
+#include "catalog.hpp"
+
+#include "generated/struct_schemas.hpp"
+
+#include <kagami/core/assert.hpp>
+
+#include <algorithm>
+#include <array>
+#include <format>
+#include <ranges>
+
+namespace kagami::agent_mcp {
+namespace {
+
+struct Spec {
+    std::string_view name;
+    Capability capability;
+    Handler handler;
+    std::string_view description;
+    std::string_view input; ///< JSON Schema; the string "@Name" stands for struct Name's schema.
+};
+
+constexpr std::string_view kNoArguments =
+    R"({"type":"object","properties":{},"additionalProperties":false})";
+constexpr std::string_view kId =
+    R"("id":{"type":"integer","minimum":0,"description":"Entity id from scene_describe"})";
+constexpr std::string_view kPoint =
+    R"({"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3})";
+
+[[nodiscard]] std::string object(std::string_view required, std::string_view properties) {
+    return std::format(
+        R"({{"type":"object","required":[{}],"additionalProperties":false,"properties":{{{}}}}})",
+        required, properties);
+}
+
+[[nodiscard]] std::vector<Spec> specs() {
+    return {
+        {"scene_describe", Capability::Perception, Handler::Describe,
+         "Entities with their components (scene-file form), assets with bounds, camera, "
+         "environment and units. Lengths in meters (double), rotations as unit quaternions "
+         "[x,y,z,w], light intensities in the unit of their kind. Right-handed, +Y up, -Z forward.",
+         kNoArguments},
+        {"entity_get", Capability::Perception, Handler::GetEntity,
+         "One entity's components in scene-file form, plus its world bounds.", ""},
+        {"txn_begin", Capability::SceneEdit, Handler::TxnBegin,
+         "Open a transaction. Edits apply live but simulation ticks pause until commit or "
+         "rollback. Transactions are bounded in commands and time.",
+         kNoArguments},
+        {"txn_commit", Capability::SceneEdit, Handler::TxnCommit,
+         "Commit the open transaction; it is journaled with its id at the current tick.",
+         kNoArguments},
+        {"txn_rollback", Capability::SceneEdit, Handler::TxnRollback,
+         "Discard the open transaction and restore the scene exactly as it was at txn_begin.",
+         kNoArguments},
+        {"entity_spawn", Capability::SceneEdit, Handler::Spawn,
+         "Spawn an entity from components (scene-file form) and optionally a loaded asset. "
+         "Returns the new entity id.",
+         ""},
+        {"entity_remove", Capability::SceneEdit, Handler::Remove, "Remove an entity.", ""},
+        {"camera_look_at", Capability::SceneEdit, Handler::LookAt,
+         "Point the camera at a world point (no roll), optionally moving it first.", ""},
+        {"scene_save", Capability::AssetWrite, Handler::SaveScene,
+         "Write the scene as a source scene JSON file. The path is relative to the project root "
+         "or absolute under /tmp/kagami-*, and ends in .json.",
+         ""},
+        {"layout_place_on", Capability::SceneEdit, Handler::PlaceOn,
+         "Rest an entity on the surface below it (or below [x, z]), keeping its rotation. "
+         "Rejected when the new placement would penetrate another body.",
+         ""},
+        {"layout_next_to", Capability::SceneEdit, Handler::PlaceNextTo,
+         "Place an entity beside an anchor entity along a world axis with a gap, resting on the "
+         "surface there. Rejected when it would penetrate another body.",
+         ""},
+        {"layout_row", Capability::SceneEdit, Handler::PlaceRow,
+         "Rest entities in a row from [x, z] along a horizontal direction with a center spacing. "
+         "All or none are moved; rejected when any would penetrate another body.",
+         ""},
+        {"query_raycast", Capability::Perception, Handler::Raycast,
+         "Closest physics body along a ray: entity id, absolute hit position, normal, distance.",
+         ""},
+        {"query_overlap", Capability::Perception, Handler::Overlap,
+         "Entities whose physics bodies an oriented box penetrates deeper than 1 cm.", ""},
+        {"view_capture", Capability::Perception, Handler::Capture,
+         "Render the view. Returns an SDR PNG, a false-color luminance PNG (bands relative to "
+         "the camera exposure) and scene luminance percentiles in nits. accumulate_frames > 1 "
+         "averages that many frames (1/N, simulation paused); p99_relative above 32 flags "
+         "over-driven highlights. max is informational only.",
+         ""},
+        {"view_pick", Capability::Perception, Handler::Pick,
+         "Pick at normalized view coordinates (u right, v down, both in [0,1]). Returns entity "
+         "id, material id and the absolute world position in meters.",
+         ""},
+    };
+}
+
+/// Scalar envelopes too long for the table above.
+[[nodiscard]] std::string envelope(std::string_view name) {
+    const std::string point(kPoint);
+    if (name == "entity_get" || name == "entity_remove") {
+        return object(R"("id")", kId);
+    }
+    if (name == "entity_spawn") {
+        return object(
+            R"("components")",
+            R"("name":{"type":"string","maxLength":63},"asset":{"type":"string","description":"Asset name from scene_describe; adds its Model"},"components":{"type":"object","additionalProperties":false,"properties":{"Transform":"@Transform","Light":"@Light","Spin":"@Spin","RigidBody":"@RigidBody","Character":"@Character"}})");
+    }
+    if (name == "camera_look_at") {
+        return object(R"("target")", std::format(R"("position":{0},"target":{0})", point));
+    }
+    if (name == "scene_save") {
+        return object(R"("path")", R"("path":{"type":"string","maxLength":256})");
+    }
+    if (name == "layout_place_on") {
+        return object(
+            R"("id")",
+            std::format(
+                R"({},"at":{{"type":"array","items":{{"type":"number"}},"minItems":2,"maxItems":2,"description":"[x, z]; default the current position"}})",
+                kId));
+    }
+    if (name == "layout_next_to") {
+        return object(
+            R"("id","anchor","side")",
+            std::format(
+                R"({},"anchor":{{"type":"integer","minimum":0}},"side":{{"enum":["+x","-x","+z","-z"]}},"gap":{{"type":"number","minimum":0,"maximum":100,"default":0.05}})",
+                kId));
+    }
+    if (name == "layout_row") {
+        return object(
+            R"("ids","start","direction","spacing")",
+            R"("ids":{"type":"array","items":{"type":"integer","minimum":0},"minItems":1,"maxItems":64},"start":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2,"description":"[x, z]"},"direction":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2,"description":"[x, z], normalized"},"spacing":{"type":"number","exclusiveMinimum":0,"maximum":1000})");
+    }
+    if (name == "query_raycast") {
+        return object(
+            R"("origin","direction")",
+            std::format(
+                R"("origin":{0},"direction":{0},"max_distance":{{"type":"number","exclusiveMinimum":0,"maximum":1000000,"default":1000}})",
+                point));
+    }
+    if (name == "query_overlap") {
+        return object(
+            R"("center","half_extents")",
+            std::format(
+                R"("center":{0},"half_extents":{0},"rotation":{{"type":"array","items":{{"type":"number"}},"minItems":4,"maxItems":4}})",
+                point));
+    }
+    if (name == "view_capture") {
+        return object(
+            "",
+            R"("accumulate_frames":{"type":"integer","minimum":1,"maximum":4096},"width":{"type":"integer","minimum":16,"maximum":3840},"height":{"type":"integer","minimum":16,"maximum":2160})");
+    }
+    KAGAMI_ASSERT(name == "view_pick", "tool without an envelope");
+    return object(
+        R"("u","v")",
+        R"("u":{"type":"number","minimum":0,"maximum":1},"v":{"type":"number","minimum":0,"maximum":1})");
+}
+
+/// Replaces every "@Name" string with the generated schema of struct Name.
+[[nodiscard]] std::string substitute(std::string text) {
+    for (const generated::StructSchema& schema : generated::kStructSchemas) {
+        const std::string token = std::format("\"@{}\"", schema.name);
+        for (std::size_t at = text.find(token); at != std::string::npos;
+             at = text.find(token, at + schema.json.size())) {
+            text.replace(at, token.size(), schema.json);
+        }
+    }
+    KAGAMI_ASSERT(!text.contains("\"@"), "unknown struct schema reference");
+    return text;
+}
+
+/// Structs with a set tool: the World commands that replace them.
+constexpr std::array<std::string_view, 5> kSettable{"Transform", "Light", "RigidBody",
+                                                    "CharacterInput", "Camera"};
+
+[[nodiscard]] std::vector<Tool> build() {
+    std::vector<Tool> out;
+    for (const Spec& spec : specs()) {
+        out.push_back(Tool{
+            .name = std::string(spec.name),
+            .capability = spec.capability,
+            .handler = spec.handler,
+            .description = std::string(spec.description),
+            .inputSchema =
+                substitute(spec.input.empty() ? envelope(spec.name) : std::string(spec.input))});
+    }
+    for (const std::string_view name : kSettable) {
+        const auto* schema =
+            std::ranges::find(generated::kStructSchemas, name, &generated::StructSchema::name);
+        KAGAMI_ASSERT(schema != generated::kStructSchemas.end(), "settable struct not generated");
+        const std::string value = std::format(R"("value":"@{}")", name);
+        out.push_back(Tool{
+            .name = std::format("{}_set", schema->key),
+            .capability = Capability::SceneEdit,
+            .handler = Handler::SetStruct,
+            .structName = schema->name,
+            .description =
+                std::format("Set fields of the {} {}{}; omitted fields keep their value.", name,
+                            schema->resource ? "resource" : "component of entity id",
+                            schema->resource ? "" : " (scene-file field names)"),
+            .inputSchema = substitute(
+                schema->resource ? object(R"("value")", value)
+                                 : object(R"("id","value")", std::format("{},{}", kId, value)))});
+    }
+    return out;
+}
+
+} // namespace
+
+const std::vector<Tool>& tools() {
+    static const std::vector<Tool> all = build();
+    return all;
+}
+
+const Tool* findTool(std::string_view name) {
+    std::string canonical(name);
+    std::ranges::replace(canonical, '.', '_'); // dotted aliases (Charter §21.2)
+    const auto it = std::ranges::find(tools(), canonical, &Tool::name);
+    return it != tools().end() ? &*it : nullptr;
+}
+
+} // namespace kagami::agent_mcp

@@ -11,6 +11,7 @@
 #include <stb_image.h>
 
 #include <cmath>
+#include <numbers>
 #include <cstring>
 #include <format>
 #include <string>
@@ -25,7 +26,7 @@ constexpr std::uint32_t kHeight = 180;
 constexpr float kFlipThreshold = 0.02F;
 
 std::string cameraJson(const Vec3d& position, const Vec3d& target) {
-    return std::format(R"({{"position":[{},{},{}],"look_at":[{},{},{}]}})", position.x, position.y,
+    return std::format(R"({{"position":[{},{},{}],"target":[{},{},{}]}})", position.x, position.y,
                        position.z, target.x, target.y, target.z);
 }
 
@@ -65,31 +66,35 @@ TEST_CASE("A3: long run with camera path, spinning object and MCP edits") {
         // without resetting history.
         if (f % 10 == 0) {
             const double a = 0.01 * f;
-            room.call("view_set_camera",
+            room.call("camera_look_at",
                       cameraJson({2.0 * std::sin(a), 1.6, 2.0 * std::cos(a)}, {0.0, 1.0, 0.0}));
         }
         switch (f % 40) {
         case 5:
             room.call("txn_begin");
             spawned = static_cast<std::uint64_t>(
-                room.call("entity_spawn", R"({"asset":"Avocado","position":[0,1,0],"scale":3})")
+                room.call("entity_spawn", R"({"asset":"Avocado","components":{"Transform":{"position":[0,1,0],"scale":[3,3,3]}}})")
                     .number("id"));
             room.call("txn_commit");
             break;
-        case 12:
+        case 12: {
+            const double yaw = (f % 360) * std::numbers::pi / 180.0;
             room.call(
-                "entity_set_transform",
-                std::format(R"({{"id":{},"position":[0.5,1.2,-0.5],"rotation_deg":[0,{},0]}})",
-                            spawned, f % 360));
+                "transform_set",
+                std::format(
+                    R"({{"id":{},"value":{{"position":[0.5,1.2,-0.5],"rotation":[0,{},0,{}],"scale":[3,3,3]}}}})",
+                    spawned, std::sin(0.5 * yaw), std::cos(0.5 * yaw)));
             break;
+        }
         case 19:
-            room.call("light_set", std::format(R"({{"id":{},"intensity":{},"unit":"lm"}})", spot,
-                                               2000 + ((f % 7) * 100)));
+            // Point-light candela from 2000-2600 lm.
+            room.call("light_set", std::format(R"({{"id":{},"value":{{"intensity":{}}}}})", spot,
+                                               (2000 + ((f % 7) * 100)) / (4.0 * std::numbers::pi)));
             break;
         case 26:
             room.call("txn_begin");
             room.call("entity_remove", std::format(R"({{"id":{}}})", spawned));
-            room.call("light_set", std::format(R"({{"id":{},"intensity":1,"unit":"cd"}})", spot));
+            room.call("light_set", std::format(R"({{"id":{},"value":{{"intensity":1}}}})", spot));
             // Render the uncommitted state before rolling back (ticks stay paused in txn).
             room.frame();
             room.call("txn_rollback");
@@ -118,7 +123,7 @@ TEST_CASE("A11: the room 100 km away matches the origin render and motion vector
         McpRoom room(origin);
         room.world.setPaused(true); // Only the camera moves.
         room.call("view_capture", std::format(R"({{"width":{},"height":{}}})", kWidth, kHeight));
-        room.call("view_set_camera",
+        room.call("camera_look_at",
                   cameraJson(origin + Vec3d{0.3, 1.6, 3.4}, origin + Vec3d{0.0, 1.0, 0.0}));
         Result result;
         result.display = displayBytes(converge(room, 64, renderer::Readback::Display));
@@ -127,7 +132,7 @@ TEST_CASE("A11: the room 100 km away matches the origin render and motion vector
         for (int step = 0; step < 3; ++step) {
             room.world.tick();
             const double t = 0.02 * (step + 1);
-            room.call("view_set_camera",
+            room.call("camera_look_at",
                       cameraJson(origin + Vec3d{0.3 + t, 1.6 - (0.3 * t), 3.4 - (2.0 * t)},
                                  origin + Vec3d{t, 1.0, 0.0}));
             const auto moved =
@@ -172,7 +177,7 @@ TEST_CASE("A5d: FLIP goldens of three room views") {
     room.world.setPaused(true);
     room.call("view_capture", std::format(R"({{"width":{},"height":{}}})", kWidth, kHeight));
     for (std::size_t v = 0; v < views.size(); ++v) {
-        room.call("view_set_camera", cameraJson(views.at(v).first, views.at(v).second));
+        room.call("camera_look_at", cameraJson(views.at(v).first, views.at(v).second));
         const auto rgba = displayBytes(converge(room, 256, renderer::Readback::Display));
         const std::string path = std::format("{}/room_view{}.png", KAGAMI_GOLDEN_DIR, v);
         if (update) {

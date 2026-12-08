@@ -48,10 +48,10 @@ struct SetTransform {
     Entity entity;
     Transform transform;
 };
+/// Replaces a light (intensity in the native unit of its kind).
 struct SetLight {
     Entity entity;
-    float intensity = 0.0F; ///< Native unit of the light's kind.
-    std::optional<Vec3> color;
+    Light light;
 };
 struct SetCamera {
     Camera camera;
@@ -70,6 +70,8 @@ using Command = std::variant<SpawnEntity, RemoveEntity, SetTransform, SetLight, 
 
 struct JournalEntry {
     std::uint64_t tick = 0; ///< Applied before simulating this tick.
+    std::uint64_t transaction =
+        0; ///< 1-based; a command applied outside a transaction has its own.
     Command command;
 };
 
@@ -133,9 +135,10 @@ public:
     // Spatial queries over the RigidBody shapes as last applied (live edits of an open
     // transaction included). Characters are never reported. Results are in index order.
 
-    /// The closest body hit within `maxDistance` meters from `origin` along unit `direction`.
+    /// The closest body other than `ignore`'s hit within `maxDistance` meters from `origin`
+    /// along unit `direction`.
     [[nodiscard]] std::optional<RayHit> castRay(const Vec3d& origin, const Vec3& direction,
-                                                double maxDistance) const;
+                                                double maxDistance, Entity ignore = {}) const;
     /// Entities whose bodies an oriented box penetrates deeper than `tolerance` meters, except
     /// `ignore`. Fails on a degenerate box.
     [[nodiscard]] Result<std::vector<Entity>> overlapBox(const Vec3d& center, const Quat& rotation,
@@ -188,6 +191,7 @@ private:
     FixedStepClock clock_{kTicksPerSecond};
     std::uint64_t tickIndex_ = 0;
     std::uint64_t revision_ = 0;
+    std::uint64_t transactions_ = 0; ///< Committed transactions, journaled or not.
     bool paused_ = false;
 };
 

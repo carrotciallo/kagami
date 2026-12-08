@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-// JSON-RPC 2.0 / MCP protocol layer: initialize, ping, tools/list and tools/call.
-#include "json.hpp"
-#include "schemas.hpp"
+// JSON-RPC 2.0 / MCP protocol layer (initialize, ping, tools/list, tools/call), capability
+// scoping, input checks and transaction budgets.
+#include "catalog.hpp"
+#include "security.hpp"
+#include "tools.hpp"
 
 #include <kagami/agent_mcp/session.hpp>
 
-#include <cstdlib>
+#include <format>
 #include <string>
+#include <utility>
 
 namespace kagami::agent_mcp {
 namespace {
@@ -39,12 +42,6 @@ struct Reply {
     }
 };
 
-/// Copies a JSON text into `doc` as a mutable value (nullptr if it does not parse).
-[[nodiscard]] yyjson_mut_val* embed(yyjson_mut_doc* doc, std::string_view text) {
-    const auto parsed = json::read(text);
-    return parsed ? yyjson_val_mut_copy(doc, yyjson_doc_get_root(parsed->get())) : nullptr;
-}
-
 [[nodiscard]] std::string initializeResult(const Reply& reply) {
     yyjson_mut_doc* doc = reply.doc.get();
     yyjson_mut_val* result = yyjson_mut_obj(doc);
@@ -58,12 +55,13 @@ struct Reply {
     yyjson_mut_obj_add_val(doc, result, "capabilities", capabilities);
     yyjson_mut_val* info = yyjson_mut_obj(doc);
     yyjson_mut_obj_add_strn(doc, info, "name", kServerName.data(), kServerName.size());
-    yyjson_mut_obj_add_str(doc, info, "version", "0.4.0");
+    yyjson_mut_obj_add_str(doc, info, "version", "0.6.0");
     yyjson_mut_obj_add_val(doc, result, "serverInfo", info);
-    yyjson_mut_obj_add_str(doc, result, "instructions",
-                           "Kagami Mirror-0 scene. Call scene_describe first. Edits apply at frame "
-                           "boundaries; group related edits in txn_begin/txn_commit and use "
-                           "view_capture telemetry (p99_relative) to judge exposure.");
+    yyjson_mut_obj_add_str(
+        doc, result, "instructions",
+        "Kagami scene. Call scene_describe first. Edits apply at frame boundaries; group related "
+        "edits in txn_begin/txn_commit, place objects with the layout_* tools (they reject "
+        "interpenetration) and use view_capture telemetry (p99_relative) to judge exposure.");
     return reply.result(result);
 }
 
@@ -83,7 +81,8 @@ struct Reply {
     }
     yyjson_mut_obj_add_val(doc, result, "content", content);
     if (!output.isError) {
-        if (yyjson_mut_val* structured = embed(doc, output.json); yyjson_mut_is_obj(structured)) {
+        if (yyjson_mut_val* structured = json::embed(doc, output.json);
+            yyjson_mut_is_obj(structured)) {
             yyjson_mut_obj_add_val(doc, result, "structuredContent", structured);
         }
     }
@@ -91,9 +90,49 @@ struct Reply {
     return reply.result(result);
 }
 
+[[nodiscard]] std::string_view capabilityName(Capability capability) {
+    switch (capability) {
+    case Capability::Perception:
+        return "perception";
+    case Capability::SceneEdit:
+        return "scene edit";
+    case Capability::AssetWrite:
+        return "asset write";
+    }
+    return {};
+}
+
 } // namespace
 
+Session::Session(const SessionTargets& targets, Policy policy)
+    : targets_(targets), policy_(std::move(policy)) {}
+
+std::string Session::toolsJson() const {
+    const json::MutDoc doc = json::makeDoc();
+    yyjson_mut_doc* d = doc.get();
+    yyjson_mut_val* list = yyjson_mut_arr(d);
+    for (const Tool& tool : tools()) {
+        if (!policy_.allows(tool.capability)) {
+            continue;
+        }
+        yyjson_mut_val* item = yyjson_mut_arr_add_obj(d, list);
+        yyjson_mut_obj_add_strn(d, item, "name", tool.name.data(), tool.name.size());
+        yyjson_mut_obj_add_strn(d, item, "description", tool.description.data(),
+                                tool.description.size());
+        yyjson_mut_obj_add_val(d, item, "inputSchema", json::embed(d, tool.inputSchema));
+        yyjson_mut_val* annotations = yyjson_mut_obj(d);
+        yyjson_mut_obj_add_bool(d, annotations, "readOnlyHint",
+                                tool.capability == Capability::Perception);
+        yyjson_mut_obj_add_val(d, item, "annotations", annotations);
+    }
+    return json::write(d, list);
+}
+
 std::optional<std::string> Session::handle(std::string_view message) {
+    if (message.size() > policy_.maxMessageBytes) {
+        return Reply(nullptr).error(
+            kInvalidRequest, std::format("message exceeds {} bytes", policy_.maxMessageBytes));
+    }
     const auto parsed = json::read(message);
     if (!parsed) {
         return Reply(nullptr).error(kParseError, "parse error");
@@ -121,7 +160,7 @@ std::optional<std::string> Session::handle(std::string_view message) {
     if (*method == "tools/list") {
         yyjson_mut_val* result = yyjson_mut_obj(reply.doc.get());
         yyjson_mut_obj_add_val(reply.doc.get(), result, "tools",
-                               embed(reply.doc.get(), kToolsJson));
+                               json::embed(reply.doc.get(), toolsJson()));
         return reply.result(result);
     }
     if (*method == "tools/call") {
@@ -132,18 +171,123 @@ std::optional<std::string> Session::handle(std::string_view message) {
         yyjson_val const* arguments = yyjson_obj_get(params, "arguments");
         std::string argumentsJson = "{}";
         if (arguments != nullptr) {
-            std::size_t length = 0;
-            char* raw = yyjson_val_write(arguments, YYJSON_WRITE_NOFLAG, &length);
-            if (raw == nullptr) {
+            argumentsJson = json::write(arguments);
+            if (argumentsJson.empty()) {
                 return reply.error(kInvalidParams, "unserializable arguments");
             }
-            argumentsJson.assign(raw, length);
-            std::free(raw); // NOLINT(cppcoreguidelines-no-malloc,cppcoreguidelines-owning-memory):
-                            // yyjson allocates with malloc.
         }
         return callResult(reply, callTool(*name, argumentsJson));
     }
     return reply.error(kMethodNotFound, "method not found");
+}
+
+ToolOutput Session::callTool(std::string_view name, std::string_view argumentsJson) {
+    const Tool* tool = findTool(name);
+    if (tool == nullptr) {
+        return toolError(std::format("unknown tool: {}", name));
+    }
+    if (!policy_.allows(tool->capability)) {
+        return toolError(std::format("{} needs the {} capability, which this session does not "
+                                     "grant",
+                                     tool->name, capabilityName(tool->capability)));
+    }
+    if (argumentsJson.size() > policy_.maxMessageBytes) {
+        return toolError(std::format("arguments exceed {} bytes", policy_.maxMessageBytes));
+    }
+    const auto parsed = json::read(argumentsJson);
+    yyjson_val* args = parsed ? yyjson_doc_get_root(parsed->get()) : nullptr;
+    if (!yyjson_is_obj(args)) {
+        return toolError("arguments must be a JSON object");
+    }
+    if (auto rejected = rejectShellLike(args)) {
+        return toolError(*rejected);
+    }
+    const ToolCall call{.args = args};
+    switch (tool->handler) {
+    case Handler::Describe:
+        return describe();
+    case Handler::GetEntity:
+        return getEntity(call);
+    case Handler::TxnBegin:
+    case Handler::TxnCommit:
+    case Handler::TxnRollback:
+        return transaction(tool->name);
+    case Handler::Spawn:
+        return spawn(call);
+    case Handler::Remove:
+        return remove(call);
+    case Handler::SetStruct:
+        return setStruct(tool->structName, call);
+    case Handler::LookAt:
+        return lookAt(call);
+    case Handler::SaveScene:
+        return saveScene(call);
+    case Handler::PlaceOn:
+        return placeOn(call);
+    case Handler::PlaceNextTo:
+        return placeNextTo(call);
+    case Handler::PlaceRow:
+        return placeRow(call);
+    case Handler::Raycast:
+        return raycast(call);
+    case Handler::Overlap:
+        return overlap(call);
+    case Handler::Capture:
+        return capture(call);
+    case Handler::Pick:
+        return pick(call);
+    }
+    return toolError("unhandled tool");
+}
+
+Result<runtime::CommandResult> Session::apply(const runtime::Command& command) {
+    runtime::World& world = *targets_.world;
+    if (world.transactionOpen()) {
+        if (std::chrono::steady_clock::now() - transactionStart_ > policy_.maxTransactionTime) {
+            return makeError(ErrorCode::InvalidArgument,
+                             "the transaction exceeded its time budget; roll it back");
+        }
+        if (transactionCommands_ >= policy_.maxTransactionCommands) {
+            return makeError(ErrorCode::InvalidArgument,
+                             std::format("the transaction already holds {} commands, its budget; "
+                                         "commit or roll it back",
+                                         transactionCommands_));
+        }
+    }
+    auto result = world.apply(command);
+    if (result && world.transactionOpen()) {
+        ++transactionCommands_;
+    }
+    return result;
+}
+
+ToolOutput Session::transaction(std::string_view name) {
+    runtime::World& world = *targets_.world;
+    Result<void> result;
+    if (name == "txn_begin") {
+        result = world.begin();
+        transactionCommands_ = 0;
+        transactionStart_ = std::chrono::steady_clock::now();
+    } else if (name == "txn_commit") {
+        if (world.transactionOpen() &&
+            std::chrono::steady_clock::now() - transactionStart_ > policy_.maxTransactionTime) {
+            return toolError("the transaction exceeded its time budget; roll it back");
+        }
+        result = world.commit();
+    } else {
+        result = world.rollback();
+    }
+    if (!result) {
+        return toolError(result.error().message);
+    }
+    const json::MutDoc doc = json::makeDoc();
+    yyjson_mut_val* root = yyjson_mut_obj(doc.get());
+    yyjson_mut_obj_add_bool(doc.get(), root, "ok", true);
+    yyjson_mut_obj_add_uint(doc.get(), root, "tick", world.tickIndex());
+    if (name == "txn_commit" && !world.journal().empty()) {
+        yyjson_mut_obj_add_uint(doc.get(), root, "transaction", world.journal().back().transaction);
+    }
+    return toolResult(doc.get(), root);
 }
 
 } // namespace kagami::agent_mcp

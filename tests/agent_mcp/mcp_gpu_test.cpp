@@ -21,7 +21,7 @@ constexpr std::uint32_t kHeight = 180;
 
 /// Looks straight up at the ceiling panel light from 1.7 m below it.
 std::string lookAtPanel(const Vec3d& origin) {
-    return std::format(R"({{"position":[{},{},{}],"look_at":[{},{},{}]}})", origin.x - 1.2,
+    return std::format(R"({{"position":[{},{},{}],"target":[{},{},{}]}})", origin.x - 1.2,
                        origin.y + 1.3, origin.z + 0.5, origin.x - 1.2, origin.y + 3.0,
                        origin.z + 0.5001);
 }
@@ -53,13 +53,13 @@ TEST_CASE("A6: rollback restores the hash; commit is captured and resets history
     const std::uint64_t boombox = room.entity("BoomBox");
     const std::uint64_t panel = room.entity("panel");
 
-    room.call("txn.begin");
+    room.call("txn_begin");
     const auto spawned =
-        room.call("entity_spawn", R"({"asset":"Avocado","position":[0,1,0],"scale":2})");
-    room.call("entity_set_transform", std::format(R"({{"id":{},"position":[0,0.5,2]}})", boombox));
-    room.call("light_set", std::format(R"({{"id":{},"intensity":100,"unit":"nits"}})", panel));
+        room.call("entity_spawn", R"({"asset":"Avocado","components":{"Transform":{"position":[0,1,0],"scale":[2,2,2]}}})");
+    room.call("transform_set", std::format(R"({{"id":{},"value":{{"position":[0,0.5,2]}}}})", boombox));
+    room.call("light_set", std::format(R"({{"id":{},"value":{{"intensity":100}}}})", panel));
     room.call("entity_remove", std::format(R"({{"id":{}}})", room.entity("spot")));
-    room.reject("light_set", std::format(R"({{"id":{},"intensity":100,"unit":"lx"}})", panel));
+    room.reject("light_set", std::format(R"({{"id":{},"value":{{"intensity":-1}}}})", panel));
     CHECK(room.world.stateHash() != before);
     CHECK(room.world.registry().alive(
         runtime::entityFromPacked(static_cast<std::uint64_t>(spawned.number("id")))));
@@ -70,7 +70,7 @@ TEST_CASE("A6: rollback restores the hash; commit is captured and resets history
 
     // Accumulate history looking at the 1500-nit panel, then switch it off in a transaction.
     room.call("view_capture", std::format(R"({{"width":{},"height":{}}})", kWidth, kHeight));
-    room.call("view_set_camera", lookAtPanel({}));
+    room.call("camera_look_at", lookAtPanel({}));
     for (int i = 0; i < 20; ++i) {
         room.frame();
     }
@@ -82,7 +82,7 @@ TEST_CASE("A6: rollback restores the hash; commit is captured and resets history
         room.frame();
     }
     room.call("txn_begin");
-    room.call("light_set", std::format(R"({{"id":{},"intensity":0,"unit":"nits"}})", panel));
+    room.call("light_set", std::format(R"({{"id":{},"value":{{"intensity":0}}}})", panel));
     room.call("txn_commit");
     // The very next frame carries no pre-commit history: the black proxy shows no trace of the
     // 1500 nits accumulated over the previous frames.
@@ -109,9 +109,10 @@ TEST_CASE("A8: picks land within 1 mm, at the origin and 100 km away") {
         }
         const Vec3d eye{0.4, 1.5, 0.3};
         room.call("view_capture", std::format(R"({{"width":{},"height":{}}})", kWidth, kHeight));
+        room.call("camera_set", R"({"value":{"verticalFov":1.7453292519943295}})");
         room.call(
-            "view_set_camera",
-            std::format(R"({{"position":[{},{},{}],"look_at":[{},{},{}],"vertical_fov_deg":100}})",
+            "camera_look_at",
+            std::format(R"({{"position":[{},{},{}],"target":[{},{},{}]}})",
                         origin.x + eye.x, origin.y + eye.y, origin.z + eye.z, origin.x + 3.0,
                         origin.y + 0.5, origin.z + 4.0));
         const runtime::Camera& camera = room.world.camera();
@@ -158,9 +159,10 @@ TEST_CASE("A8: picks land within 1 mm, at the origin and 100 km away") {
                           localCenter.z * transform->scale.z};
         const Vec3 rotated = rotate(transform->rotation, scaled);
         const Vec3d target = transform->position + Vec3d{rotated.x, rotated.y, rotated.z};
+        room.call("camera_set", R"({"value":{"verticalFov":0.7853981633974483}})");
         room.call(
-            "view_set_camera",
-            std::format(R"({{"position":[{},{},{}],"look_at":[{},{},{}],"vertical_fov_deg":45}})",
+            "camera_look_at",
+            std::format(R"({{"position":[{},{},{}],"target":[{},{},{}]}})",
                         target.x, target.y, target.z + 0.8, target.x, target.y, target.z));
         const auto entityPick = room.call("view_pick", R"({"u":0.5,"v":0.5})");
         REQUIRE(yyjson_get_bool(entityPick.get("hit")));
@@ -173,11 +175,11 @@ TEST_CASE("A8: p99 telemetry flags an over-driven emissive but not the normal ro
     const auto normal =
         room.call("view_capture", R"({"accumulate_frames":16,"width":320,"height":180})");
     CHECK_FALSE(yyjson_get_bool(normal.get("overdriven")));
-    room.call("view_set_camera", lookAtPanel({}));
+    room.call("camera_look_at", lookAtPanel({}));
     const auto panelView = room.call("view_capture", R"({"accumulate_frames":4})");
     CHECK_FALSE(yyjson_get_bool(panelView.get("overdriven")));
     room.call("light_set",
-              std::format(R"({{"id":{},"intensity":1e6,"unit":"nits"}})", room.entity("panel")));
+              std::format(R"({{"id":{},"value":{{"intensity":1e6}}}})", room.entity("panel")));
     const auto hot = room.call("view_capture", R"({"accumulate_frames":4})");
     CHECK(yyjson_get_bool(hot.get("overdriven")));
     CHECK(hot.number("p99_relative") > 32.0);

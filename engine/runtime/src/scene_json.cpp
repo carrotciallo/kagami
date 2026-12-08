@@ -392,6 +392,18 @@ Result<Registry> parseSceneJson(std::string_view json) {
     return parseCurrent(root);
 }
 
+Result<void> readStructJson(const reflect::TypeInfo& type, std::string_view json,
+                            std::span<std::byte> bytes) {
+    KAGAMI_ASSERT(bytes.size() == type.size, "struct storage size mismatch");
+    const auto doc = json::read(json);
+    if (!doc) {
+        return std::unexpected(doc.error());
+    }
+    // No scene ids: an entity field accepts only 0 (no entity).
+    return readStruct(type, yyjson_doc_get_root(doc->get()), bytes, IdMap{},
+                      std::string(type.name));
+}
+
 std::vector<std::byte> writeCookedScene(const Registry& registry) {
     BinaryWriter out;
     out.u32(kCookedSceneMagic);

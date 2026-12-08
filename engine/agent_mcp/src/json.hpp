@@ -7,6 +7,7 @@
 #include <kagami/core/math.hpp>
 
 #include <array>
+#include <cstdlib>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -25,6 +26,25 @@ using kagami::json::read;
 [[nodiscard]] inline std::string write(yyjson_mut_doc* doc, yyjson_mut_val* root) {
     yyjson_mut_doc_set_root(doc, root);
     return kagami::json::write(doc, YYJSON_WRITE_NOFLAG);
+}
+
+/// Serializes a read-only value compactly; empty only when yyjson runs out of memory.
+[[nodiscard]] inline std::string write(yyjson_val const* value) {
+    std::size_t length = 0;
+    char* raw = yyjson_val_write(value, YYJSON_WRITE_NOFLAG, &length);
+    if (raw == nullptr) {
+        return {};
+    }
+    std::string out(raw, length);
+    std::free(raw); // NOLINT(cppcoreguidelines-no-malloc,cppcoreguidelines-owning-memory): yyjson
+                    // allocates with malloc.
+    return out;
+}
+
+/// Copies a JSON text into `doc` as a mutable value (nullptr if it does not parse).
+[[nodiscard]] inline yyjson_mut_val* embed(yyjson_mut_doc* doc, std::string_view text) {
+    const auto parsed = read(text);
+    return parsed ? yyjson_val_mut_copy(doc, yyjson_doc_get_root(parsed->get())) : nullptr;
 }
 
 [[nodiscard]] inline std::optional<double> number(yyjson_val const* obj, const char* key) {

@@ -122,7 +122,7 @@ TEST_CASE("PNG and base64 encoding round-trip") {
 }
 
 TEST_CASE("JSON-RPC framing: initialize, tools/list, errors and notifications") {
-    Session session({}); // Protocol paths never touch the targets.
+    Session session({}, {}); // Protocol paths never touch the targets.
     const auto init = exchange(
         session,
         R"({"jsonrpc":"2.0","id":7,"method":"initialize","params":{"protocolVersion":"2025-06-18"}})");
@@ -134,7 +134,7 @@ TEST_CASE("JSON-RPC framing: initialize, tools/list, errors and notifications") 
 
     const auto list = exchange(session, R"({"jsonrpc":"2.0","id":"a","method":"tools/list"})");
     const yyjson_val* tools = yyjson_obj_get(yyjson_obj_get(list.root, "result"), "tools");
-    CHECK(yyjson_arr_size(tools) == 11);
+    CHECK(yyjson_arr_size(tools) == 20); // Default policy: no AssetWrite (scene_save).
 
     const auto parseError = exchange(session, "{not json");
     CHECK(yyjson_get_int(yyjson_obj_get(yyjson_obj_get(parseError.root, "error"), "code")) ==

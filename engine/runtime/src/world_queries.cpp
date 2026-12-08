@@ -20,11 +20,17 @@ namespace {
     return out;
 }
 
+/// The body of `entity`, or an invalid id when it has no RigidBody.
+[[nodiscard]] physics::BodyId bodyOf(const Registry& registry, Entity entity) {
+    return registry.get<RigidBody>(entity) != nullptr ? physics::BodyId{entity.index()}
+                                                      : physics::BodyId{};
+}
+
 } // namespace
 
-std::optional<RayHit> World::castRay(const Vec3d& origin, const Vec3& direction,
-                                     double maxDistance) const {
-    const auto hit = physics_.castRay(origin, direction, maxDistance);
+std::optional<RayHit> World::castRay(const Vec3d& origin, const Vec3& direction, double maxDistance,
+                                     Entity ignore) const {
+    const auto hit = physics_.castRay(origin, direction, maxDistance, bodyOf(registry_, ignore));
     if (!hit) {
         return std::nullopt;
     }
@@ -37,11 +43,9 @@ std::optional<RayHit> World::castRay(const Vec3d& origin, const Vec3& direction,
 Result<std::vector<Entity>> World::overlapBox(const Vec3d& center, const Quat& rotation,
                                               const Vec3& halfExtents, float tolerance,
                                               Entity ignore) const {
-    const physics::BodyId skip = registry_.get<RigidBody>(ignore) != nullptr
-                                     ? physics::BodyId{ignore.index()}
-                                     : physics::BodyId{};
     auto bodies = physics_.overlaps({.type = physics::ShapeType::Box, .halfExtents = halfExtents},
-                                    {.position = center, .rotation = rotation}, tolerance, skip);
+                                    {.position = center, .rotation = rotation}, tolerance,
+                                    bodyOf(registry_, ignore));
     if (!bodies) {
         return std::unexpected(std::move(bodies.error()));
     }

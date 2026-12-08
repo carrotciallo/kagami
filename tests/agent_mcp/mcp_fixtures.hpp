@@ -49,7 +49,8 @@ struct McpRoom : RendererFixture {
                    .renderer = renderer.get(),
                    .world = &world,
                    .assets = &assets,
-                   .builder = &builder}) {}
+                   .builder = &builder},
+                  agent_mcp::Policy{}) {}
 
     /// Calls a tool that must succeed and returns its structured result.
     ToolJson call(std::string_view tool, std::string_view arguments = "{}") {

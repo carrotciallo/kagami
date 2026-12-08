@@ -11,7 +11,7 @@ namespace kagami::runtime {
 namespace {
 
 constexpr std::uint32_t kSessionMagic = 0x4C50524BU; // "KRPL"
-constexpr std::uint32_t kSessionVersion = 1;
+constexpr std::uint32_t kSessionVersion = 2;         // 2: transaction ids, SetLight holds a Light
 
 // --- Leaf values (components use their generated serializers) ---------------------------------
 
@@ -22,16 +22,6 @@ void write(BinaryWriter& out, const Guid& guid) {
 void read(BinaryReader& in, Guid& guid) {
     guid.high = in.u64();
     guid.low = in.u64();
-}
-void write(BinaryWriter& out, const Vec3& v) {
-    out.f32(v.x);
-    out.f32(v.y);
-    out.f32(v.z);
-}
-void read(BinaryReader& in, Vec3& v) {
-    v.x = in.f32();
-    v.y = in.f32();
-    v.z = in.f32();
 }
 void write(BinaryWriter& out, Entity entity) {
     out.u64(entity.packed());
@@ -95,13 +85,11 @@ void readFields(BinaryReader& in, SetTransform& c) {
 }
 void writeFields(BinaryWriter& out, const SetLight& c) {
     write(out, c.entity);
-    out.f32(c.intensity);
-    write(out, c.color);
+    write(out, c.light);
 }
 void readFields(BinaryReader& in, SetLight& c) {
     read(in, c.entity);
-    c.intensity = in.f32();
-    read(in, c.color);
+    read(in, c.light);
 }
 void writeFields(BinaryWriter& out, const SetCamera& c) {
     write(out, c.camera);
@@ -163,6 +151,7 @@ std::vector<std::byte> writeSession(const Session& session) {
     out.u64(session.journal.size());
     for (const JournalEntry& entry : session.journal) {
         out.u64(entry.tick);
+        out.u64(entry.transaction);
         write(out, entry.command);
     }
     out.u64(session.hashes.size());
@@ -191,10 +180,11 @@ Result<Session> readSession(std::span<const std::byte> bytes) {
     const std::span<const std::byte> physics = in.bytes(in.u64());
     session.start.physics.assign(physics.begin(), physics.end());
 
-    // Counts are bounded by the bytes left (an entry takes at least 17: tick, command index and
-    // an entity). The reservation is capped too: an entry is much larger in memory than on disk.
+    // Counts are bounded by the bytes left (an entry takes at least 25: tick, transaction,
+    // command index and an entity). The reservation is capped too: an entry is much larger in
+    // memory than on disk.
     const std::uint64_t entries = in.u64();
-    if (!in.ok() || entries > in.remaining() / 17) {
+    if (!in.ok() || entries > in.remaining() / 25) {
         return malformed();
     }
     session.journal.reserve(std::min<std::uint64_t>(entries, 4096));
@@ -202,6 +192,7 @@ Result<Session> readSession(std::span<const std::byte> bytes) {
     for (std::uint64_t i = 0; i < entries && in.ok(); ++i) {
         JournalEntry& entry = session.journal.emplace_back();
         entry.tick = in.u64();
+        entry.transaction = in.u64();
         // Replay applies entries in order from the start tick; any other order is damage.
         if (entry.tick < previous) {
             in.fail();

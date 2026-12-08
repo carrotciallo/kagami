@@ -190,13 +190,10 @@ constexpr std::size_t kMaxNameBytes = sizeof(Name::value) - 1;
     if (current == nullptr) {
         return makeError(ErrorCode::NotFound, "no light entity with that id");
     }
-    Light light = *current;
-    light.intensity = c.intensity;
-    light.color = c.color.value_or(light.color);
-    if (auto valid = validateLight(light); !valid) {
+    if (auto valid = validateLight(c.light); !valid) {
         return std::unexpected(valid.error());
     }
-    *current = light;
+    *current = c.light;
     return CommandResult{.entity = c.entity};
 }
 
@@ -369,7 +366,8 @@ Result<CommandResult> World::apply(const Command& command) {
     if (snapshot_) {
         pending_.push_back(command);
     } else {
-        journal_.push_back(JournalEntry{.tick = tickIndex_, .command = command});
+        journal_.push_back(
+            JournalEntry{.tick = tickIndex_, .transaction = ++transactions_, .command = command});
     }
     return result;
 }
@@ -386,8 +384,10 @@ Result<void> World::commit() {
     if (!snapshot_) {
         return makeError(ErrorCode::InvalidArgument, "no open transaction");
     }
+    ++transactions_;
     for (Command& command : pending_) {
-        journal_.push_back(JournalEntry{.tick = tickIndex_, .command = std::move(command)});
+        journal_.push_back(JournalEntry{
+            .tick = tickIndex_, .transaction = transactions_, .command = std::move(command)});
     }
     pending_.clear();
     snapshot_.reset();

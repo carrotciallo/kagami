@@ -138,6 +138,14 @@ std::span<const std::byte> bytesOf(const void* storage, const TypeInfo& type) {
 
 } // namespace
 
+std::string writeStructJson(const reflect::TypeInfo& type, std::span<const std::byte> bytes) {
+    KAGAMI_ASSERT(bytes.size() == type.size, "struct storage size mismatch");
+    json::MutDoc const doc(yyjson_mut_doc_new(nullptr));
+    yyjson_mut_val* root = writeStruct(doc.get(), type, bytes, {});
+    yyjson_mut_doc_set_root(doc.get(), root);
+    return json::write(doc.get(), YYJSON_WRITE_NOFLAG);
+}
+
 std::string writeSceneJson(const Registry& registry) {
     json::MutDoc const doc(yyjson_mut_doc_new(nullptr));
     yyjson_mut_val* root = yyjson_mut_obj(doc.get());

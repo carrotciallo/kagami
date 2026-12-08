@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
-// Mirror-0 MCP session (docs/prototype.md §3.4): JSON-RPC 2.0 messages in, responses out. The
-// host calls handle() only at frame boundaries, so every scene edit lands between two frames
-// (Charter §21.2). Captures and picks render their own offscreen frames synchronously, which
-// also keeps simulation ticks paused while they accumulate.
+// MCP session (Charter §21, docs/mcp.md): JSON-RPC 2.0 messages in, responses out. The host
+// calls handle() only at frame boundaries, so every scene edit lands between two frames.
+// Captures and picks render their own offscreen frames synchronously, which also keeps
+// simulation ticks paused while they accumulate. Tools are capability-scoped and every
+// transaction is bounded in size and time (Charter §21.3).
 
 #include <kagami/core/error.hpp>
 #include <kagami/platform/window.hpp>
@@ -15,7 +16,10 @@
 #include <kagami/runtime/world.hpp>
 
 #include <array>
+#include <chrono>
+#include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -23,7 +27,40 @@
 
 namespace kagami::agent_mcp {
 
-/// What the session acts on; all owned by the host and outliving the session.
+/// What a tool may do. A session lists and accepts only the tools its Policy allows.
+enum class Capability : std::uint8_t {
+    Perception, ///< Read-only: describe, queries, captures, picks.
+    SceneEdit,  ///< Scene mutations and transactions.
+    AssetWrite, ///< Writes files (scene_save) under the project root or /tmp/kagami-*.
+};
+
+struct Policy {
+    bool perception = true;
+    bool sceneEdit = true;
+    bool assetWrite = false;
+    /// Commands in one transaction (an edit outside a transaction is one command).
+    std::size_t maxTransactionCommands = 256;
+    /// Wall time from txn_begin after which edits and the commit are refused.
+    std::chrono::seconds maxTransactionTime{300};
+    /// Bytes of one JSON-RPC message.
+    std::size_t maxMessageBytes = std::size_t{64} * 1024;
+    /// Root for AssetWrite paths (relative paths resolve against it); empty allows only
+    /// /tmp/kagami-*.
+    std::filesystem::path projectRoot;
+
+    [[nodiscard]] bool allows(Capability capability) const noexcept {
+        switch (capability) {
+        case Capability::Perception:
+            return perception;
+        case Capability::SceneEdit:
+            return sceneEdit;
+        case Capability::AssetWrite:
+            return assetWrite;
+        }
+        return false;
+    }
+};
+
 struct SessionTargets {
     rhi::Device* device = nullptr;
     renderer::Renderer* renderer = nullptr;
@@ -32,7 +69,6 @@ struct SessionTargets {
     runtime::FrameBuilder* builder = nullptr;
 };
 
-/// A tool result before JSON-RPC framing.
 struct ToolOutput {
     std::string json; ///< Structured result (also sent as the text content).
     struct Image {
@@ -45,40 +81,59 @@ struct ToolOutput {
 
 class Session {
 public:
-    explicit Session(const SessionTargets& targets) noexcept : targets_(targets) {}
+    Session(const SessionTargets& targets, Policy policy);
 
     /// Handles one JSON-RPC 2.0 message; returns the response line, or nothing for a
     /// notification.
     [[nodiscard]] std::optional<std::string> handle(std::string_view message);
-
-    /// Runs one tool directly (tests and the host's scripted runs).
+    /// Runs one tool directly (tests and the host's scripted runs), with the same capability,
+    /// input and budget checks as tools/call.
     [[nodiscard]] ToolOutput callTool(std::string_view name, std::string_view argumentsJson);
+    /// The tools/list array this session's policy allows, as JSON.
+    [[nodiscard]] std::string toolsJson() const;
 
     /// Renders one offscreen frame of the session view at the capture extent.
     [[nodiscard]] Result<renderer::FrameReadback> renderView(renderer::Readback readbacks,
                                                              std::array<std::uint32_t, 2> pickPixel,
                                                              renderer::Accumulation accumulation,
                                                              bool forceReset);
-
     [[nodiscard]] platform::Extent extent() const noexcept { return extent_; }
     /// Sets the offscreen view extent (captures may change it again).
     void setExtent(platform::Extent extent) noexcept { extent_ = extent; }
 
 private:
     struct ToolCall;
+
+    // Scene (tools_scene.cpp).
     [[nodiscard]] ToolOutput describe() const;
-    [[nodiscard]] ToolOutput transaction(std::string_view name) const;
-    [[nodiscard]] ToolOutput spawn(const ToolCall& call) const;
-    [[nodiscard]] ToolOutput remove(const ToolCall& call) const;
-    [[nodiscard]] ToolOutput setTransform(const ToolCall& call) const;
-    [[nodiscard]] ToolOutput setLight(const ToolCall& call) const;
-    [[nodiscard]] ToolOutput setCamera(const ToolCall& call) const;
+    [[nodiscard]] ToolOutput getEntity(const ToolCall& call) const;
+    [[nodiscard]] ToolOutput transaction(std::string_view name);
+    [[nodiscard]] ToolOutput spawn(const ToolCall& call);
+    [[nodiscard]] ToolOutput remove(const ToolCall& call);
+    [[nodiscard]] ToolOutput setStruct(std::string_view structName, const ToolCall& call);
+    [[nodiscard]] ToolOutput lookAt(const ToolCall& call);
+    [[nodiscard]] ToolOutput saveScene(const ToolCall& call) const;
+    // Layout and geometric queries (tools_layout.cpp).
+    [[nodiscard]] ToolOutput place(runtime::Entity entity,
+                                   const Result<runtime::Transform>& placed);
+    [[nodiscard]] ToolOutput placeOn(const ToolCall& call);
+    [[nodiscard]] ToolOutput placeNextTo(const ToolCall& call);
+    [[nodiscard]] ToolOutput placeRow(const ToolCall& call);
+    [[nodiscard]] ToolOutput raycast(const ToolCall& call) const;
+    [[nodiscard]] ToolOutput overlap(const ToolCall& call) const;
+    // View (tools_view.cpp).
     [[nodiscard]] ToolOutput capture(const ToolCall& call);
     [[nodiscard]] ToolOutput pick(const ToolCall& call);
     [[nodiscard]] Result<void> resize(const ToolCall& call);
 
+    /// Applies `command` within the transaction budget (session.cpp).
+    [[nodiscard]] Result<runtime::CommandResult> apply(const runtime::Command& command);
+
     SessionTargets targets_;
+    Policy policy_;
     platform::Extent extent_{960, 540};
+    std::size_t transactionCommands_ = 0;
+    std::chrono::steady_clock::time_point transactionStart_;
 };
 
 } // namespace kagami::agent_mcp

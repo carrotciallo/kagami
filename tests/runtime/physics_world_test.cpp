@@ -301,7 +301,8 @@ TEST_CASE("a session file replays to its recorded hashes and rejects damage") {
         if (tick == 60) {
             REQUIRE(world.apply(SetRigidBody{.entity = pile.boxes[2], .body = {.friction = 0.9F}}));
             // Not a light: rejected and not journaled.
-            CHECK_FALSE(world.apply(SetLight{.entity = pile.boxes[2], .intensity = 1.0F}));
+            CHECK_FALSE(
+                world.apply(SetLight{.entity = pile.boxes[2], .light = Light{.intensity = 1.0F}}));
         }
         if (tick == 120) {
             REQUIRE(world.begin());

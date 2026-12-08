@@ -301,7 +301,8 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
                                 .renderer = v.renderer.get(),
                                 .world = &v.world,
                                 .assets = &v.assets,
-                                .builder = &v.builder});
+                                .builder = &v.builder},
+                               agent_mcp::Policy{});
     if (options.offscreen && options.frames == 0 && !options.mcp) {
         return makeError(ErrorCode::InvalidArgument, "--offscreen needs --frames or --mcp");
     }
@@ -339,7 +340,7 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
         const std::uint64_t now = platform::monotonicNanoseconds();
         v.world.advance(now - last);
         last = now;
-        auto cont = renderStep(v, session, perf, options);
+        const auto cont = renderStep(v, session, perf, options);
         if (!cont) {
             return std::unexpected(cont.error());
         }
