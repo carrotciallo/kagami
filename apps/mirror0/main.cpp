@@ -20,6 +20,7 @@
 
 #include <kagami/agent_mcp/session.hpp>
 #include <kagami/agent_mcp/stdio.hpp>
+#include <kagami/core/jobs.hpp>
 #include <kagami/core/log.hpp>
 #include <kagami/platform/input.hpp>
 #include <kagami/platform/system.hpp>
@@ -128,6 +129,8 @@ template <typename T>
 }
 
 struct Viewer {
+    // Builds the device's pipelines asynchronously, so it outlives the device.
+    std::unique_ptr<JobSystem> jobs;
     // Declared first so it is destroyed last: the swapchain the device releases on destruction
     // still references the window's surface.
     std::unique_ptr<platform::Window> window;
@@ -143,9 +146,14 @@ struct Viewer {
 [[nodiscard]] Result<void> attachWindow(Viewer& v, const Options& options);
 
 [[nodiscard]] Result<std::unique_ptr<Viewer>> setUp(const Options& options) {
+    auto jobs = JobSystem::create({});
+    if (!jobs) {
+        return std::unexpected(jobs.error());
+    }
     auto device = rhi::Device::create(rhi::DeviceDesc{.applicationName = "kagami_mirror0",
                                                       .validation = options.validation,
-                                                      .presentation = !options.offscreen});
+                                                      .presentation = !options.offscreen,
+                                                      .jobs = jobs->get()});
     if (!device) {
         return std::unexpected(device.error());
     }
@@ -183,7 +191,8 @@ struct Viewer {
     if (!world) {
         return std::unexpected(world.error());
     }
-    auto viewer = std::make_unique<Viewer>(Viewer{.device = std::move(*device),
+    auto viewer = std::make_unique<Viewer>(Viewer{.jobs = std::move(*jobs),
+                                                  .device = std::move(*device),
                                                   .renderer = std::move(*renderer),
                                                   .assets = std::move(*assets),
                                                   .world = std::move(*world),

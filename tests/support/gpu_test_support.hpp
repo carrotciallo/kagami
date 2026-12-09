@@ -9,7 +9,9 @@
 // or no device meets the capability profile, unless KAGAMI_REQUIRE_GPU=1, which turns those
 // cases into failures (developer machines and the self-hosted GPU runner set it).
 
+#include <kagami/core/assert.hpp>
 #include <kagami/core/error.hpp>
+#include <kagami/core/jobs.hpp>
 #include <kagami/render_graph/render_graph.hpp>
 #include <kagami/rhi/device.hpp>
 
@@ -88,8 +90,22 @@ inline int probeDevice(bool presentation) {
     return 1;
 }
 
+/// Process-wide job system for devices created without one, so asynchronous pipeline builds run
+/// on workers in every GPU test. Outlives the devices: destroyed at exit.
+inline JobSystem& sharedJobs() {
+    static const std::unique_ptr<JobSystem> jobs = [] {
+        auto created = JobSystem::create(JobSystemDesc{.workerCount = 4});
+        KAGAMI_ASSERT(created.has_value(), "test job system creation failed");
+        return std::move(*created);
+    }();
+    return *jobs;
+}
+
 inline std::unique_ptr<rhi::Device> createDevice(rhi::DeviceDesc desc = {}) {
     desc.validation = validationFromEnvironment();
+    if (desc.jobs == nullptr) {
+        desc.jobs = &sharedJobs();
+    }
     auto device = rhi::Device::create(desc);
     if (!device) {
         FAIL("Device::create failed: " << device.error().message);

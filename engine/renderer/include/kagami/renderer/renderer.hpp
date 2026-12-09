@@ -192,6 +192,8 @@ struct GpuStats {
 
 class Renderer {
 public:
+    /// Queues the pipeline builds on `device`'s job system (rhi::DeviceDesc::jobs; inline without
+    /// one) and returns; the first renderFrame() waits for them.
     [[nodiscard]] static Result<std::unique_ptr<Renderer>> create(rhi::Device& device,
                                                                   const RendererDesc& desc);
     ~Renderer();

@@ -97,6 +97,10 @@ struct Pipelines {
     rhi::PipelineHandle drt;
     rhi::PipelineHandle encode;
     rhi::PipelineHandle pick;
+
+    [[nodiscard]] std::array<rhi::PipelineHandle, 9> all() const {
+        return {visbuffer, resolve, direct, indirect, accumulate, spatial, drt, encode, pick};
+    }
 };
 
 /// Graph ids of the frame being declared; pass callbacks capture `Impl*` and read them here.
@@ -140,6 +144,8 @@ struct Renderer::Impl {
     rhi::Device* device;
     rg::RenderGraph graph;
     Pipelines pipelines;
+    /// Set once the first frame has waited for every pipeline build.
+    bool pipelinesReady = false;
     rhi::SamplerHandle sampler;
     std::array<rhi::BufferHandle, 2> aces{}; ///< AcesParams for Sdr and Hdr10 (host-visible).
 
@@ -192,7 +198,10 @@ struct Renderer::Impl {
     Impl(Impl&&) = delete;
     Impl& operator=(Impl&&) = delete;
 
+    /// Queues every pipeline build on the device's job system and returns without waiting.
     [[nodiscard]] Result<void> createPipelines(std::string_view shaderDirectory);
+    /// Waits once for the builds queued by createPipelines(); later calls return immediately.
+    [[nodiscard]] Result<void> waitPipelines();
     [[nodiscard]] Result<MeshId> addMesh(const MeshData& data);
     [[nodiscard]] Result<ImageId> addImage(const ImageData& image);
 

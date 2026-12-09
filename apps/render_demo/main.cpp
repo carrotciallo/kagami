@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Fixed-camera glTF rendering with SDR, entity-id, Reverse-Z and per-pass timing exports.
 
+#include <kagami/core/jobs.hpp>
 #include <kagami/core/log.hpp>
 #include <kagami/platform/system.hpp>
 #include <kagami/renderer/renderer.hpp>
@@ -30,6 +31,7 @@ namespace renderer = kagami::renderer;
 namespace rhi = kagami::rhi;
 namespace platform = kagami::platform;
 using kagami::ErrorCode;
+using kagami::JobSystem;
 using kagami::makeError;
 using kagami::Result;
 
@@ -179,9 +181,13 @@ Result<void> exportCapture(const std::filesystem::path& directory,
 }
 
 Result<void> run(const Options& options) {
-    auto device = rhi::Device::create({.applicationName = "kagami_render_demo",
-                                       .validation = options.validation,
-                                       .presentation = false});
+    auto jobs = JobSystem::create({});
+    auto device = jobs.and_then([&](const std::unique_ptr<JobSystem>& j) {
+        return rhi::Device::create({.applicationName = "kagami_render_demo",
+                                    .validation = options.validation,
+                                    .presentation = false,
+                                    .jobs = j.get()});
+    });
     if (!device) {
         return std::unexpected(device.error());
     }
