@@ -80,7 +80,8 @@
       {"name": "mesh", "type": "uint32"},
       {"name": "material", "type": "uint32"},
       {"name": "entity", "type": "uint32"},
-      {"name": "flags", "type": "uint32", "doc": "kInstance* bits."}
+      {"name": "flags", "type": "uint32", "doc": "kInstance* bits."},
+      {"name": "emitter", "type": "uint32", "doc": "First EmissiveTriangle of the instance (alias entry lightCount + emitter + primitive), or kInvalidInstance."}
     ]},
     {"name": "MaterialRecord", "gpu": true,
      "doc": "glTF metallic-roughness. Factors are linear Rec.709 like the glTF source; passes convert to\nRec.2020 after multiplying with the sampled texel (Charter §11.1). Texture slots of 0 are\nabsent.",
@@ -128,6 +129,19 @@
       {"name": "instance", "type": "uint32"},
       {"name": "meshletBase", "type": "uint32"}
     ]},
+    {"name": "EmissiveTriangle", "gpu": true,
+     "doc": "A triangle of an emissive instance that NEE samples (docs/rendering.md §3.4).",
+     "fields": [
+      {"name": "instance", "type": "uint32"},
+      {"name": "primitive", "type": "uint32", "doc": "BLAS primitive index."}
+    ]},
+    {"name": "AliasEntry", "gpu": true,
+     "doc": "Vose alias table over the finite emitters (docs/rendering.md §4.1): entry i < lightCount is\nlights[i], the rest are emissiveTriangles[i - lightCount].",
+     "fields": [
+      {"name": "threshold", "type": "float", "doc": "Keep entry i when the fractional draw is below it, else take `alias`."},
+      {"name": "alias", "type": "uint32"},
+      {"name": "pdf", "type": "float", "doc": "Probability of entry i within the table (power / total power)."}
+    ]},
     {"name": "FrameConstants", "gpu": true,
      "doc": "Per-frame constants, read through a device address by every pass.", "fields": [
       {"name": "viewProjection", "type": "float4x4", "doc": "Camera-relative world -> clip."},
@@ -141,6 +155,8 @@
       {"name": "bsdfLuts", "type": "address", "pointee": "float", "doc": "kBsdfLutFloats floats written once by the bsdf_luts pass (docs/rendering.md §3.1)."},
       {"name": "lights", "type": "address", "pointee": "LightRecord", "doc": "LightRecord[]"},
       {"name": "tasks", "type": "address", "pointee": "TaskItem", "doc": "TaskItem[]"},
+      {"name": "emitters", "type": "address", "pointee": "AliasEntry", "doc": "AliasEntry[emitterCount]"},
+      {"name": "emissiveTriangles", "type": "address", "pointee": "EmissiveTriangle", "doc": "EmissiveTriangle[emitterCount - lightCount]"},
       {"name": "environment", "type": "float3", "doc": "Uniform environment radiance, linear Rec.2020 nits."},
       {"name": "exposure", "type": "float", "doc": "1 / (1.2 * 2^EV100)."},
       {"name": "extent", "type": "uint2"},
@@ -149,7 +165,13 @@
       {"name": "frameIndex", "type": "uint32"},
       {"name": "flags", "type": "uint32"},
       {"name": "linearSampler", "type": "uint32"},
-      {"name": "taskCount", "type": "uint32"}
+      {"name": "taskCount", "type": "uint32"},
+      {"name": "emitterCount", "type": "uint32", "doc": "Alias-table entries: lightCount plus the emissive triangles."},
+      {"name": "directionalCount", "type": "uint32", "doc": "lights[0, directionalCount) are the directional lights."},
+      {"name": "directionalProbability", "type": "float", "doc": "Light selection (docs/rendering.md §4.1): one directional light, uniformly."},
+      {"name": "skyProbability", "type": "float", "doc": "Light selection: the sky."},
+      {"name": "finiteProbability", "type": "float", "doc": "Light selection: the alias table; the three sum to 1 (or 0 without emitters)."},
+      {"name": "padding", "type": "uint32"}
     ]},
     {"name": "PickResult", "gpu": true, "stride": 32,
      "doc": "Output of the pick pass. `position` is camera-relative; the CPU adds the origin in double.",

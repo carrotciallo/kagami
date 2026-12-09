@@ -28,6 +28,20 @@ struct MeshResource {
     std::uint32_t meshletCount = 0;
     std::uint32_t triangleCount = 0;
     std::string name;
+    /// Object-space positions and triangle list, kept for emissive-triangle power (emitters.cpp).
+    std::vector<Vec3> positions;
+    std::vector<std::uint32_t> indices;
+};
+
+/// Light selection tables (emitters.cpp), cached across frames while the emitter set is stable.
+struct EmitterTable {
+    std::vector<gpu::AliasEntry> entries; ///< lights, then emissive triangles.
+    std::vector<gpu::EmissiveTriangle> triangles;
+    double power = 0.0; ///< Total power of the finite emitters.
+    std::uint64_t key = 0;
+    bool valid = false;
+    std::vector<std::byte> keyScratch;
+    std::vector<float> weightScratch;
 };
 
 struct ImageResource {
@@ -74,6 +88,8 @@ struct SceneLayout {
     std::uint64_t materialExtensions = 0;
     std::uint64_t lights = 0;
     std::uint64_t tasks = 0;
+    std::uint64_t emitters = 0;
+    std::uint64_t emissiveTriangles = 0;
     std::uint64_t size = 0;
 };
 
@@ -183,6 +199,7 @@ struct Renderer::Impl {
     std::vector<gpu::MaterialRecord> scratchMaterials;
     std::vector<gpu::MaterialExtension> scratchMaterialExtensions;
     std::vector<gpu::LightRecord> scratchLights;
+    EmitterTable emitterTable;
 
     std::array<FrameSlot, rhi::kFramesInFlight> slots{};
     platform::Extent historyExtent;
@@ -224,6 +241,15 @@ struct Renderer::Impl {
     [[nodiscard]] Result<void> growTlas(FrameSlot& slot, std::uint32_t capacity) const;
     [[nodiscard]] Result<void> writeScene(const FrameDesc& frame, platform::Extent extent,
                                           std::uint32_t slot);
+    /// Fills InstanceRecord::emitter, refreshes emitterTable and the selection constants.
+    /// `lights` must hold the directional lights first.
+    void buildEmitters(std::span<gpu::InstanceRecord> instanceRecords,
+                       std::span<const InstanceDesc> instanceDescs,
+                       std::span<const gpu::LightRecord> lights, bool sky,
+                       gpu::FrameConstants& constants);
+    void rebuildEmitterTable(std::span<const gpu::InstanceRecord> instanceRecords,
+                             std::span<const InstanceDesc> instanceDescs,
+                             std::span<const gpu::LightRecord> lights, std::uint32_t triangleCount);
     /// Declares the upload and BLAS passes for pending resources and imports every BLAS.
     /// Returns the BLAS versions the TLAS build reads.
     [[nodiscard]] std::vector<rg::AccelerationStructureId> declareUploads();

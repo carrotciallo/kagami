@@ -3,17 +3,19 @@
 // path is gated against. One inline-RayQuery megakernel path per pixel and frame:
 // - a jittered primary ray through the TLAS, up to kMaxBounces scattering vertices (plus
 //   kMaxInterfaceEvents at dielectric interfaces), Russian roulette from vertex kRouletteBounce on;
-// - NEE of every light at every vertex (common/lights.slang, the real-time sampler), MIS-weighted
-//   against BSDF-sampled hits of the area emitters with the power heuristic; delta lights take
-//   weight 1;
+// - one NEE sample per vertex through the §4.1 light selection (common/emitters.slang, shared
+//   with the real-time path), MIS-weighted against BSDF-sampled hits of the finite-solid-angle
+//   emitters (rect and sphere lights, emissive triangles) with the power heuristic; delta lights
+//   take weight 1;
 // - the shared BSDF (common/bsdf.slang), including rough dielectric interfaces with Beer-Lambert
 //   absorption inside volumes; thin-walled surfaces (thickness 0) transmit without bending;
 // - alpha-blended surfaces pass with probability 1 - alpha (stochastic transparency), cut-out
 //   texels always; neither casts shadows below its cutoff, and blended surfaces cast none;
 // - caustics rule (§9.5): shadow rays treat transmissive occluders as straight-line attenuators
 //   (transmission, 1 - F, Beer-Lambert) with NEE weight 1, so a light reached by a BSDF sample
-//   that refracted after an opaque vertex adds nothing. The uniform environment and emissive
-//   meshes have no NEE in M0, so they are always collected by BSDF hits.
+//   that refracted after an opaque vertex adds nothing, and that includes emissive triangles.
+//   The uniform environment has no NEE, so BSDF hits always collect it; so do emissive surfaces
+//   NEE leaves out (blended, cut-out, transmissive).
 // Light proxies (kInstanceLightProxy) show their emission to the camera only; deeper vertices
 // see the analytic rect instead. Excluded: radiance cache, denoiser, TAAU, particles; fog comes
 // with the froxel milestone.
@@ -21,6 +23,7 @@
 import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
 import "common/bsdf.slang";
+import "common/emitters.slang";
 import "common/geometry.slang";
 import "common/lights.slang";
 import "common/material.slang";
@@ -46,6 +49,8 @@ struct PathHit
     Surface surface;
     MaterialSample material;
     float transmission; // Weight of the dielectric interface: transmission * (1 - metallic).
+    uint instance;
+    uint primitive;
 };
 
 float alphaCutoff(MaterialRecord record)
@@ -75,7 +80,9 @@ bool traceHit(FrameConstants* frame, float3 origin, float3 direction, float maxD
     uint instance = query.CommittedInstanceID();
     float2 b = query.CommittedTriangleBarycentrics();
     MeshRecord mesh = frame.meshes[frame.instances[instance].mesh];
-    uint3 indices = primitiveIndices(mesh, query.CommittedPrimitiveIndex());
+    hit.instance = instance;
+    hit.primitive = query.CommittedPrimitiveIndex();
+    uint3 indices = primitiveIndices(mesh, hit.primitive);
     hit.distance = traveled + query.CommittedRayT();
     hit.surface = interpolateSurface(frame, instance, indices, float3(1.0 - b.x - b.y, b.x, b.y), direction);
     hit.material = evaluateMaterial(frame, hit.surface, 0.0);
@@ -173,12 +180,6 @@ Visibility shadowRay(FrameConstants* frame, float3 origin, float3 direction, flo
     return r;
 }
 
-float powerHeuristic(float a, float b)
-{
-    float a2 = a * a;
-    return a2 / max(a2 + b * b, 1e-30);
-}
-
 float maxComponent(float3 c)
 {
     return max(c.x, max(c.y, c.z));
@@ -201,6 +202,7 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
     float3 throughput = float3(1.0);
     float3 radiance = float3(0.0);
     float previousPdf = 0.0;          // BSDF pdf of `direction`, for MIS of emitter hits.
+    float3 previousPosition = float3(0.0); // The vertex `direction` leaves, where NEE sampled.
     bool previousTransmitted = false; // NEE never produces refracted directions: weight 1.
     bool scatteredOpaque = false;     // The path has scattered at a non-transmissive surface.
     bool causticSegment = false;      // Refracted since that opaque vertex: lights are NEE's.
@@ -219,7 +221,9 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
                 if (intersectLight(frame.lights[i], origin, direction, lh) &&
                     (!found || lh.distance <= hit.distance * 1.001 + 1e-4))
                 {
-                    float w = previousTransmitted ? 1.0 : powerHeuristic(previousPdf, lh.pdf);
+                    float w = previousTransmitted
+                                  ? 1.0
+                                  : powerHeuristic(previousPdf, lightSelectionPdf(frame, i) * lh.pdf);
                     radiance += throughput * lh.radiance * w;
                 }
             }
@@ -238,7 +242,19 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
         {
             throughput *= volumeTransmittance(m, hit.distance);
         }
-        if ((s.flags & kInstanceLightProxy) == 0 || vertex == 0)
+        if (vertex > 0 && lightsOn && isEmitterInstance(frame, hit.instance))
+        {
+            // NEE samples this triangle too: MIS, and nothing through a caustic segment.
+            if (!causticSegment)
+            {
+                float w = previousTransmitted
+                              ? 1.0
+                              : powerHeuristic(previousPdf, emissiveHitPdf(frame, hit.instance, hit.primitive,
+                                                                           previousPosition, s.position));
+                radiance += throughput * surfaceEmission(frame, s, m) * w;
+            }
+        }
+        else if ((s.flags & kInstanceLightProxy) == 0 || vertex == 0)
         {
             radiance += throughput * m.emission;
         }
@@ -263,26 +279,22 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
         if (lightsOn)
         {
             float3 shadowOrigin = offsetRayOrigin(s.position, s.geometricNormal);
-            for (uint i = 0; i < frame.lightCount; ++i)
+            uint kind;
+            LightSample ls = sampleEmitters(frame, s.position, float3(random.next(), random.next2()), kind);
+            if (ls.valid && dot(ls.direction, s.geometricNormal) > 0.0)
             {
-                LightSample ls = sampleLight(frame.lights[i], s.position, random.next2());
-                if (!ls.valid || dot(ls.direction, s.geometricNormal) <= 0.0)
-                {
-                    continue;
-                }
                 BsdfValue f = evaluateBsdf(frame.bsdfLuts, m, v, ls.direction, inside);
                 float3 contribution = (f.diffuse + f.specular) * ls.value;
-                if (all(contribution <= 0.0))
+                if (any(contribution > 0.0))
                 {
-                    continue;
+                    Visibility vis = shadowRay(frame, shadowOrigin, ls.direction, ls.distance);
+                    float w = 1.0;
+                    if (ls.pdf > 0.0 && continues && !vis.throughTransmissive)
+                    {
+                        w = powerHeuristic(ls.pdf, bsdfPdf(frame.bsdfLuts, m, v, ls.direction, inside));
+                    }
+                    radiance += throughput * contribution * vis.transmittance * w;
                 }
-                Visibility vis = shadowRay(frame, shadowOrigin, ls.direction, ls.distance);
-                float w = 1.0;
-                if (ls.pdf > 0.0 && continues && !vis.throughTransmissive)
-                {
-                    w = powerHeuristic(ls.pdf, bsdfPdf(frame.bsdfLuts, m, v, ls.direction, inside));
-                }
-                radiance += throughput * contribution * vis.transmittance * w;
             }
         }
         if (!continues)
@@ -323,6 +335,7 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
             causticSegment = true;
         }
         previousPdf = bs.pdf;
+        previousPosition = s.position;
         previousTransmitted = bs.transmitted;
 
         if (vertex >= kRouletteBounce)

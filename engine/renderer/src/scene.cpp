@@ -203,8 +203,15 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     for (const LightDesc& light : frame.lights) {
         lights.push_back(lightRecord(light, origin));
     }
+    // Directional lights first: light selection picks them by index (docs/rendering.md §4.1).
+    std::ranges::stable_partition(lights, [](const gpu::LightRecord& l) {
+        return l.type == static_cast<std::uint32_t>(gpu::LightType::Directional);
+    });
+    gpu::FrameConstants constants{};
+    buildEmitters(instances, frame.instances, lights, false, constants);
 
-    // Layout: FrameConstants | instances | meshes | materials | lights | tasks | TLAS instances.
+    // Layout: FrameConstants | instances | meshes | materials | lights | tasks | emitters |
+    // emissive triangles.
     SceneLayout layout;
     std::uint64_t offset = alignUp(sizeof(gpu::FrameConstants), kSectionAlignment);
     const auto section = [&](std::uint64_t bytes) {
@@ -218,6 +225,9 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     layout.materialExtensions = section(materialExtensions.size() * sizeof(gpu::MaterialExtension));
     layout.lights = section(lights.size() * sizeof(gpu::LightRecord));
     layout.tasks = section(tasks.size() * sizeof(gpu::TaskItem));
+    layout.emitters = section(emitterTable.entries.size() * sizeof(gpu::AliasEntry));
+    layout.emissiveTriangles =
+        section(emitterTable.triangles.size() * sizeof(gpu::EmissiveTriangle));
     layout.size = offset;
 
     if (slot.sceneCapacity < layout.size) {
@@ -246,7 +256,6 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
 
     const float aspect = static_cast<float>(extent.width) / static_cast<float>(extent.height);
     const Mat4 vp = viewProjection(frame.camera, origin, aspect);
-    gpu::FrameConstants constants{};
     constants.viewProjection = toGpu(vp);
     constants.prevViewProjection = toGpu(viewProjection(frame.previousCamera, origin, aspect));
     constants.inverseViewProjection = toGpu(inverseViewProjection(frame.camera, aspect));
@@ -272,6 +281,8 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     constants.bsdfLuts = device->bufferAddress(bsdfLuts);
     constants.lights = base + layout.lights;
     constants.tasks = base + layout.tasks;
+    constants.emitters = base + layout.emitters;
+    constants.emissiveTriangles = base + layout.emissiveTriangles;
     constants.environment = {frame.environment[0], frame.environment[1], frame.environment[2]};
     constants.exposure = 1.0F / (1.2F * std::exp2(frame.camera.ev100));
     constants.extent = {extent.width, extent.height};
@@ -292,6 +303,9 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
                  std::span<const gpu::MaterialExtension>(materialExtensions));
     writeSection(bytes, layout.lights, std::span<const gpu::LightRecord>(lights));
     writeSection(bytes, layout.tasks, std::span<const gpu::TaskItem>(tasks));
+    writeSection(bytes, layout.emitters, std::span<const gpu::AliasEntry>(emitterTable.entries));
+    writeSection(bytes, layout.emissiveTriangles,
+                 std::span<const gpu::EmissiveTriangle>(emitterTable.triangles));
     writeSection(device->mappedBytes(slot.instanceStaging), 0,
                  std::span<const rhi::AccelerationStructureInstance>(tlasInstances));
 

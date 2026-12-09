@@ -66,6 +66,7 @@ struct InstanceRecord
     uint material;
     uint entity;
     uint flags;
+    uint emitter;
 };
 
 struct MaterialRecord
@@ -118,6 +119,19 @@ struct TaskItem
     uint meshletBase;
 };
 
+struct EmissiveTriangle
+{
+    uint instance;
+    uint primitive;
+};
+
+struct AliasEntry
+{
+    float threshold;
+    uint alias;
+    float pdf;
+};
+
 struct FrameConstants
 {
     float4x4 viewProjection;
@@ -131,6 +145,8 @@ struct FrameConstants
     float* bsdfLuts;
     LightRecord* lights;
     TaskItem* tasks;
+    AliasEntry* emitters;
+    EmissiveTriangle* emissiveTriangles;
     float3 environment;
     float exposure;
     uint2 extent;
@@ -140,6 +156,12 @@ struct FrameConstants
     uint flags;
     uint linearSampler;
     uint taskCount;
+    uint emitterCount;
+    uint directionalCount;
+    float directionalProbability;
+    float skyProbability;
+    float finiteProbability;
+    uint padding;
 };
 
 struct PickResult

@@ -129,10 +129,11 @@ struct InstanceRecord {
     std::uint32_t material;
     std::uint32_t entity;
     std::uint32_t flags; ///< kInstance* bits.
+    std::uint32_t emitter; ///< First EmissiveTriangle of the instance (alias entry lightCount + emitter + primitive), or kInvalidInstance.
 };
 
 static_assert(kIsGpuPod<InstanceRecord>);
-static_assert(sizeof(InstanceRecord) == 148 && alignof(InstanceRecord) == 4);
+static_assert(sizeof(InstanceRecord) == 152 && alignof(InstanceRecord) == 4);
 static_assert(offsetof(InstanceRecord, objectToWorld) == 0);
 static_assert(offsetof(InstanceRecord, prevObjectToWorld) == 48);
 static_assert(offsetof(InstanceRecord, normalToWorld) == 96);
@@ -140,6 +141,7 @@ static_assert(offsetof(InstanceRecord, mesh) == 132);
 static_assert(offsetof(InstanceRecord, material) == 136);
 static_assert(offsetof(InstanceRecord, entity) == 140);
 static_assert(offsetof(InstanceRecord, flags) == 144);
+static_assert(offsetof(InstanceRecord, emitter) == 148);
 
 /// glTF metallic-roughness. Factors are linear Rec.709 like the glTF source; passes convert to
 /// Rec.2020 after multiplying with the sampled texel (Charter §11.1). Texture slots of 0 are
@@ -239,6 +241,31 @@ static_assert(sizeof(TaskItem) == 8 && alignof(TaskItem) == 4);
 static_assert(offsetof(TaskItem, instance) == 0);
 static_assert(offsetof(TaskItem, meshletBase) == 4);
 
+/// A triangle of an emissive instance that NEE samples (docs/rendering.md §3.4).
+struct EmissiveTriangle {
+    std::uint32_t instance;
+    std::uint32_t primitive; ///< BLAS primitive index.
+};
+
+static_assert(kIsGpuPod<EmissiveTriangle>);
+static_assert(sizeof(EmissiveTriangle) == 8 && alignof(EmissiveTriangle) == 4);
+static_assert(offsetof(EmissiveTriangle, instance) == 0);
+static_assert(offsetof(EmissiveTriangle, primitive) == 4);
+
+/// Vose alias table over the finite emitters (docs/rendering.md §4.1): entry i < lightCount is
+/// lights[i], the rest are emissiveTriangles[i - lightCount].
+struct AliasEntry {
+    float threshold; ///< Keep entry i when the fractional draw is below it, else take `alias`.
+    std::uint32_t alias;
+    float pdf; ///< Probability of entry i within the table (power / total power).
+};
+
+static_assert(kIsGpuPod<AliasEntry>);
+static_assert(sizeof(AliasEntry) == 12 && alignof(AliasEntry) == 4);
+static_assert(offsetof(AliasEntry, threshold) == 0);
+static_assert(offsetof(AliasEntry, alias) == 4);
+static_assert(offsetof(AliasEntry, pdf) == 8);
+
 /// Per-frame constants, read through a device address by every pass.
 struct FrameConstants {
     Float4x4 viewProjection; ///< Camera-relative world -> clip.
@@ -252,6 +279,8 @@ struct FrameConstants {
     DeviceAddress bsdfLuts; ///< kBsdfLutFloats floats written once by the bsdf_luts pass (docs/rendering.md §3.1).
     DeviceAddress lights; ///< LightRecord[]
     DeviceAddress tasks; ///< TaskItem[]
+    DeviceAddress emitters; ///< AliasEntry[emitterCount]
+    DeviceAddress emissiveTriangles; ///< EmissiveTriangle[emitterCount - lightCount]
     Float3 environment; ///< Uniform environment radiance, linear Rec.2020 nits.
     float exposure; ///< 1 / (1.2 * 2^EV100).
     UInt2 extent;
@@ -261,10 +290,16 @@ struct FrameConstants {
     std::uint32_t flags;
     std::uint32_t linearSampler;
     std::uint32_t taskCount;
+    std::uint32_t emitterCount; ///< Alias-table entries: lightCount plus the emissive triangles.
+    std::uint32_t directionalCount; ///< lights[0, directionalCount) are the directional lights.
+    float directionalProbability; ///< Light selection (docs/rendering.md §4.1): one directional light, uniformly.
+    float skyProbability; ///< Light selection: the sky.
+    float finiteProbability; ///< Light selection: the alias table; the three sum to 1 (or 0 without emitters).
+    std::uint32_t padding;
 };
 
 static_assert(kIsGpuPod<FrameConstants>);
-static_assert(sizeof(FrameConstants) == 376 && alignof(FrameConstants) == 8);
+static_assert(sizeof(FrameConstants) == 416 && alignof(FrameConstants) == 8);
 static_assert(offsetof(FrameConstants, viewProjection) == 0);
 static_assert(offsetof(FrameConstants, prevViewProjection) == 64);
 static_assert(offsetof(FrameConstants, inverseViewProjection) == 128);
@@ -276,15 +311,23 @@ static_assert(offsetof(FrameConstants, materialExtensions) == 296);
 static_assert(offsetof(FrameConstants, bsdfLuts) == 304);
 static_assert(offsetof(FrameConstants, lights) == 312);
 static_assert(offsetof(FrameConstants, tasks) == 320);
-static_assert(offsetof(FrameConstants, environment) == 328);
-static_assert(offsetof(FrameConstants, exposure) == 340);
-static_assert(offsetof(FrameConstants, extent) == 344);
-static_assert(offsetof(FrameConstants, lightCount) == 352);
-static_assert(offsetof(FrameConstants, tlas) == 356);
-static_assert(offsetof(FrameConstants, frameIndex) == 360);
-static_assert(offsetof(FrameConstants, flags) == 364);
-static_assert(offsetof(FrameConstants, linearSampler) == 368);
-static_assert(offsetof(FrameConstants, taskCount) == 372);
+static_assert(offsetof(FrameConstants, emitters) == 328);
+static_assert(offsetof(FrameConstants, emissiveTriangles) == 336);
+static_assert(offsetof(FrameConstants, environment) == 344);
+static_assert(offsetof(FrameConstants, exposure) == 356);
+static_assert(offsetof(FrameConstants, extent) == 360);
+static_assert(offsetof(FrameConstants, lightCount) == 368);
+static_assert(offsetof(FrameConstants, tlas) == 372);
+static_assert(offsetof(FrameConstants, frameIndex) == 376);
+static_assert(offsetof(FrameConstants, flags) == 380);
+static_assert(offsetof(FrameConstants, linearSampler) == 384);
+static_assert(offsetof(FrameConstants, taskCount) == 388);
+static_assert(offsetof(FrameConstants, emitterCount) == 392);
+static_assert(offsetof(FrameConstants, directionalCount) == 396);
+static_assert(offsetof(FrameConstants, directionalProbability) == 400);
+static_assert(offsetof(FrameConstants, skyProbability) == 404);
+static_assert(offsetof(FrameConstants, finiteProbability) == 408);
+static_assert(offsetof(FrameConstants, padding) == 412);
 
 /// Output of the pick pass. `position` is camera-relative; the CPU adds the origin in double.
 struct PickResult {
@@ -347,7 +390,7 @@ inline constexpr std::array<reflect::FieldInfo, 7> kMeshRecordFields{{
 }};
 inline constexpr reflect::TypeInfo kMeshRecordInfo{.name = "MeshRecord", .size = 48, .alignment = 8, .fields = kMeshRecordFields};
 
-inline constexpr std::array<reflect::FieldInfo, 7> kInstanceRecordFields{{
+inline constexpr std::array<reflect::FieldInfo, 8> kInstanceRecordFields{{
     {.name = "objectToWorld", .kind = reflect::FieldKind::Float3x4, .offset = 0, .size = 48, .count = 0},
     {.name = "prevObjectToWorld", .kind = reflect::FieldKind::Float3x4, .offset = 48, .size = 48, .count = 0},
     {.name = "normalToWorld", .kind = reflect::FieldKind::Float3x3, .offset = 96, .size = 36, .count = 0},
@@ -355,8 +398,9 @@ inline constexpr std::array<reflect::FieldInfo, 7> kInstanceRecordFields{{
     {.name = "material", .kind = reflect::FieldKind::UInt32, .offset = 136, .size = 4, .count = 0},
     {.name = "entity", .kind = reflect::FieldKind::UInt32, .offset = 140, .size = 4, .count = 0},
     {.name = "flags", .kind = reflect::FieldKind::UInt32, .offset = 144, .size = 4, .count = 0},
+    {.name = "emitter", .kind = reflect::FieldKind::UInt32, .offset = 148, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kInstanceRecordInfo{.name = "InstanceRecord", .size = 148, .alignment = 4, .fields = kInstanceRecordFields};
+inline constexpr reflect::TypeInfo kInstanceRecordInfo{.name = "InstanceRecord", .size = 152, .alignment = 4, .fields = kInstanceRecordFields};
 
 inline constexpr std::array<reflect::FieldInfo, 12> kMaterialRecordFields{{
     {.name = "baseColorFactor", .kind = reflect::FieldKind::Float4, .offset = 0, .size = 16, .count = 0},
@@ -408,7 +452,20 @@ inline constexpr std::array<reflect::FieldInfo, 2> kTaskItemFields{{
 }};
 inline constexpr reflect::TypeInfo kTaskItemInfo{.name = "TaskItem", .size = 8, .alignment = 4, .fields = kTaskItemFields};
 
-inline constexpr std::array<reflect::FieldInfo, 20> kFrameConstantsFields{{
+inline constexpr std::array<reflect::FieldInfo, 2> kEmissiveTriangleFields{{
+    {.name = "instance", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},
+    {.name = "primitive", .kind = reflect::FieldKind::UInt32, .offset = 4, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kEmissiveTriangleInfo{.name = "EmissiveTriangle", .size = 8, .alignment = 4, .fields = kEmissiveTriangleFields};
+
+inline constexpr std::array<reflect::FieldInfo, 3> kAliasEntryFields{{
+    {.name = "threshold", .kind = reflect::FieldKind::Float, .offset = 0, .size = 4, .count = 0},
+    {.name = "alias", .kind = reflect::FieldKind::UInt32, .offset = 4, .size = 4, .count = 0},
+    {.name = "pdf", .kind = reflect::FieldKind::Float, .offset = 8, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kAliasEntryInfo{.name = "AliasEntry", .size = 12, .alignment = 4, .fields = kAliasEntryFields};
+
+inline constexpr std::array<reflect::FieldInfo, 28> kFrameConstantsFields{{
     {.name = "viewProjection", .kind = reflect::FieldKind::Float4x4, .offset = 0, .size = 64, .count = 0},
     {.name = "prevViewProjection", .kind = reflect::FieldKind::Float4x4, .offset = 64, .size = 64, .count = 0},
     {.name = "inverseViewProjection", .kind = reflect::FieldKind::Float4x4, .offset = 128, .size = 64, .count = 0},
@@ -420,17 +477,25 @@ inline constexpr std::array<reflect::FieldInfo, 20> kFrameConstantsFields{{
     {.name = "bsdfLuts", .kind = reflect::FieldKind::Address, .offset = 304, .size = 8, .count = 0},
     {.name = "lights", .kind = reflect::FieldKind::Address, .offset = 312, .size = 8, .count = 0},
     {.name = "tasks", .kind = reflect::FieldKind::Address, .offset = 320, .size = 8, .count = 0},
-    {.name = "environment", .kind = reflect::FieldKind::Float3, .offset = 328, .size = 12, .count = 0},
-    {.name = "exposure", .kind = reflect::FieldKind::Float, .offset = 340, .size = 4, .count = 0},
-    {.name = "extent", .kind = reflect::FieldKind::UInt2, .offset = 344, .size = 8, .count = 0},
-    {.name = "lightCount", .kind = reflect::FieldKind::UInt32, .offset = 352, .size = 4, .count = 0},
-    {.name = "tlas", .kind = reflect::FieldKind::UInt32, .offset = 356, .size = 4, .count = 0},
-    {.name = "frameIndex", .kind = reflect::FieldKind::UInt32, .offset = 360, .size = 4, .count = 0},
-    {.name = "flags", .kind = reflect::FieldKind::UInt32, .offset = 364, .size = 4, .count = 0},
-    {.name = "linearSampler", .kind = reflect::FieldKind::UInt32, .offset = 368, .size = 4, .count = 0},
-    {.name = "taskCount", .kind = reflect::FieldKind::UInt32, .offset = 372, .size = 4, .count = 0},
+    {.name = "emitters", .kind = reflect::FieldKind::Address, .offset = 328, .size = 8, .count = 0},
+    {.name = "emissiveTriangles", .kind = reflect::FieldKind::Address, .offset = 336, .size = 8, .count = 0},
+    {.name = "environment", .kind = reflect::FieldKind::Float3, .offset = 344, .size = 12, .count = 0},
+    {.name = "exposure", .kind = reflect::FieldKind::Float, .offset = 356, .size = 4, .count = 0},
+    {.name = "extent", .kind = reflect::FieldKind::UInt2, .offset = 360, .size = 8, .count = 0},
+    {.name = "lightCount", .kind = reflect::FieldKind::UInt32, .offset = 368, .size = 4, .count = 0},
+    {.name = "tlas", .kind = reflect::FieldKind::UInt32, .offset = 372, .size = 4, .count = 0},
+    {.name = "frameIndex", .kind = reflect::FieldKind::UInt32, .offset = 376, .size = 4, .count = 0},
+    {.name = "flags", .kind = reflect::FieldKind::UInt32, .offset = 380, .size = 4, .count = 0},
+    {.name = "linearSampler", .kind = reflect::FieldKind::UInt32, .offset = 384, .size = 4, .count = 0},
+    {.name = "taskCount", .kind = reflect::FieldKind::UInt32, .offset = 388, .size = 4, .count = 0},
+    {.name = "emitterCount", .kind = reflect::FieldKind::UInt32, .offset = 392, .size = 4, .count = 0},
+    {.name = "directionalCount", .kind = reflect::FieldKind::UInt32, .offset = 396, .size = 4, .count = 0},
+    {.name = "directionalProbability", .kind = reflect::FieldKind::Float, .offset = 400, .size = 4, .count = 0},
+    {.name = "skyProbability", .kind = reflect::FieldKind::Float, .offset = 404, .size = 4, .count = 0},
+    {.name = "finiteProbability", .kind = reflect::FieldKind::Float, .offset = 408, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::UInt32, .offset = 412, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kFrameConstantsInfo{.name = "FrameConstants", .size = 376, .alignment = 8, .fields = kFrameConstantsFields};
+inline constexpr reflect::TypeInfo kFrameConstantsInfo{.name = "FrameConstants", .size = 416, .alignment = 8, .fields = kFrameConstantsFields};
 
 inline constexpr std::array<reflect::FieldInfo, 6> kPickResultFields{{
     {.name = "hit", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},
@@ -443,7 +508,7 @@ inline constexpr std::array<reflect::FieldInfo, 6> kPickResultFields{{
 inline constexpr reflect::TypeInfo kPickResultInfo{.name = "PickResult", .size = 32, .alignment = 4, .fields = kPickResultFields};
 
 /// Every struct of engine/shader_lib/schema/scene.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 10> kSceneTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 12> kSceneTypes{{
     &kMeshVertexInfo,
     &kMeshletInfo,
     &kMeshRecordInfo,
@@ -452,6 +517,8 @@ inline constexpr std::array<const reflect::TypeInfo*, 10> kSceneTypes{{
     &kMaterialExtensionInfo,
     &kLightRecordInfo,
     &kTaskItemInfo,
+    &kEmissiveTriangleInfo,
+    &kAliasEntryInfo,
     &kFrameConstantsInfo,
     &kPickResultInfo,
 }};
