@@ -24,7 +24,8 @@ inline constexpr platform::Extent kPerfExtent{.width = 1920, .height = 1080};
 
 class PerfRecorder {
 public:
-    /// Records one frame's published timings (frames before `warmup` are ignored).
+    /// Called once per rendered frame, with its published timings; ignores the first 60 calls.
+    /// Missing timings break the sequence used to measure consecutive frame completions.
     void record(const renderer::GpuStats& stats, double timestampPeriodNs);
     /// Logs the report; fails when the A4 budgets are exceeded. The 2 GB memory budget applies on
     /// every adapter, the 8 ms frame budget only on the reference GPU.
@@ -32,8 +33,14 @@ public:
                                       const rhi::AdapterInfo& adapter) const;
 
 private:
-    std::vector<double> frameMs_;
+    struct FrameSample {
+        double spanMs = 0.0;
+        std::uint64_t end = 0;
+        std::uint32_t sequence = 0;
+    };
+    std::vector<FrameSample> frames_;
     std::map<std::string, std::vector<double>, std::less<>> passMs_;
+    double timestampPeriodNs_ = 0.0;
     std::uint32_t seen_ = 0;
 };
 

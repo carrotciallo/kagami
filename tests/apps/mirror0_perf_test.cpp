@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: Apache-2.0
+// CPU-only report checks: overlapping GPU frames, missing samples, warmup and budget semantics.
+#include "perf.hpp"
+
+#include <kagami/core/log.hpp>
+
+#include <cstdint>
+#include <span>
+#include <string_view>
+
+// NOLINTNEXTLINE(bugprone-exception-escape): allocation failure terminates this test process.
+int main(int argc, char** argv) {
+    if (argc != 2) {
+        return 2;
+    }
+    const auto args = std::span<const char* const>(argv, static_cast<std::size_t>(argc));
+    const std::string_view scenario(args[1]);
+    if (scenario != "overlap" && scenario != "gap" && scenario != "single" &&
+        scenario != "reference") {
+        return 2;
+    }
+    kagami::mirror0::PerfRecorder recorder;
+    // A large epoch and a non-unit clock period catch subtraction after conversion to double.
+    constexpr std::uint64_t kEpoch = std::uint64_t{1} << 60U;
+    constexpr double kPeriodNs = 1000.0;
+    kagami::renderer::GpuStats stats{.triangles = 1'500'000};
+    stats.passes = {{.name = "upload_instances", .queue = kagami::rhi::QueueType::Transfer},
+                    {.name = "encode", .queue = kagami::rhi::QueueType::Graphics}};
+    const auto sample = [&](std::uint64_t offset) {
+        stats.passes[0].begin = kEpoch + offset;
+        stats.passes[0].end = kEpoch + offset + 1000;
+        stats.passes[1].begin = kEpoch + offset + 29'000;
+        stats.passes[1].end = kEpoch + offset + 30'000;
+        recorder.record(stats, kPeriodNs);
+    };
+    for (std::uint64_t frame = 0; frame < 60; ++frame) {
+        sample(frame * 100'000);
+    }
+    sample(0);
+    if (scenario == "gap") {
+        recorder.record({}, kPeriodNs);
+        sample(30'000);
+        sample(45'000);
+    } else if (scenario == "overlap") {
+        sample(15'000);
+        sample(30'000);
+    } else if (scenario == "reference") {
+        sample(4000);
+    }
+    kagami::rhi::AdapterInfo adapter{.name = "synthetic GPU"};
+    if (scenario == "reference") {
+        adapter.vendorId = 0x1002;
+        adapter.deviceId = 0x744C;
+    }
+    const auto result = recorder.report(stats, adapter);
+    if (!result) {
+        kagami::logError("{}", result.error().message);
+    }
+    // Even a 4 ms completion interval must not replace the existing 8 ms span budget.
+    if (result.has_value() != (scenario != "reference")) {
+        kagami::logError("unexpected A4 budget result");
+        return 1;
+    }
+    return 0;
+}

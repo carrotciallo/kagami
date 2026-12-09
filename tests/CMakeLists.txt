@@ -96,6 +96,25 @@ target_link_libraries(kagami_cooker_tests
 kagami_configure_target(kagami_cooker_tests)
 add_test(NAME cooker.unit COMMAND kagami_cooker_tests)
 
+# --- A4 report semantics (synthetic CPU timestamps; no GPU required) ------------------------------
+add_executable(kagami_mirror0_perf_tests
+    apps/mirror0_perf_test.cpp "${PROJECT_SOURCE_DIR}/apps/mirror0/perf.cpp")
+target_include_directories(kagami_mirror0_perf_tests PRIVATE "${PROJECT_SOURCE_DIR}/apps/mirror0")
+target_link_libraries(kagami_mirror0_perf_tests PRIVATE kagami::runtime)
+kagami_configure_target(kagami_mirror0_perf_tests)
+set(_kagami_completion_overlap "median 15[.]000 ms, p95 15[.]000 ms \\(2 intervals\\)")
+set(_kagami_completion_gap "median 15[.]000 ms, p95 15[.]000 ms \\(1 intervals\\)")
+set(_kagami_completion_single "unavailable \\(need two adjacent timed frames\\)")
+set(_kagami_completion_reference "median 4[.]000 ms, p95 4[.]000 ms \\(1 intervals\\)")
+foreach(_case IN ITEMS overlap gap single reference)
+    add_test(NAME apps.mirror0.perf_report.${_case} COMMAND kagami_mirror0_perf_tests ${_case})
+    set_tests_properties(apps.mirror0.perf_report.${_case} PROPERTIES PASS_REGULAR_EXPRESSION
+        "A4 GPU frame span: median 30[.]000 ms, p95 30[.]000 ms.*A4 GPU completion interval: ${_kagami_completion_${_case}}"
+        # PASS_REGULAR_EXPRESSION ignores exit codes; preserve budget and sanitizer failures.
+        FAIL_REGULAR_EXPRESSION
+        "unexpected A4 budget result;AddressSanitizer;UndefinedBehaviorSanitizer;runtime error:;ThreadSanitizer")
+endforeach()
+
 # Committed generated files must equal a fresh generator run (docs/data_model.md §1). Cross builds
 # skip it: the generator output does not depend on the target.
 if(NOT CMAKE_CROSSCOMPILING)
