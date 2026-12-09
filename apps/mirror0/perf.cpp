@@ -14,6 +14,10 @@ constexpr std::uint32_t kMinTriangles = 1'500'000;
 constexpr double kFrameBudgetMs = 8.0;
 constexpr double kMemoryBudgetBytes = 2.0 * 1024.0 * 1024.0 * 1024.0;
 constexpr double kMiB = 1024.0 * 1024.0;
+// The frame budget is defined on the RDNA 3 reference GPU (docs/prototype.md A4): Navi 31,
+// RX 7900 XT / XTX. Other adapters report their timings without gating on them.
+constexpr std::uint32_t kReferenceVendorId = 0x1002;
+constexpr std::uint32_t kReferenceDeviceId = 0x744C;
 
 [[nodiscard]] double percentile(std::vector<double> values, double p) {
     const auto rank = static_cast<std::size_t>(p * static_cast<double>(values.size() - 1));
@@ -61,7 +65,8 @@ void PerfRecorder::record(const renderer::GpuStats& stats, double timestampPerio
     frameMs_.push_back(static_cast<double>(end - begin) * timestampPeriodNs * 1e-6);
 }
 
-Result<void> PerfRecorder::report(const renderer::GpuStats& last) const {
+Result<void> PerfRecorder::report(const renderer::GpuStats& last,
+                                  const rhi::AdapterInfo& adapter) const {
     if (frameMs_.empty()) {
         return makeError(ErrorCode::Internal, "no timed frames recorded");
     }
@@ -83,8 +88,15 @@ Result<void> PerfRecorder::report(const renderer::GpuStats& last) const {
     }
     logInfo("A4 memory: {:.1f} MiB in categories, {:.1f} MiB device-local reported by the driver",
             total / kMiB, static_cast<double>(last.memory.deviceLocalUsage) / kMiB);
-    if (last.triangles < kMinTriangles || median > kFrameBudgetMs || total > kMemoryBudgetBytes ||
+    if (last.triangles < kMinTriangles || total > kMemoryBudgetBytes ||
         static_cast<double>(last.memory.deviceLocalUsage) > kMemoryBudgetBytes) {
+        return makeError(ErrorCode::Internal, "A4 budget exceeded");
+    }
+    if (adapter.vendorId != kReferenceVendorId || adapter.deviceId != kReferenceDeviceId) {
+        logInfo("A4 frame budget not gated: '{}' is not the reference GPU", adapter.name);
+        return {};
+    }
+    if (median > kFrameBudgetMs) {
         return makeError(ErrorCode::Internal, "A4 budget exceeded");
     }
     return {};

@@ -26,8 +26,10 @@ class PerfRecorder {
 public:
     /// Records one frame's published timings (frames before `warmup` are ignored).
     void record(const renderer::GpuStats& stats, double timestampPeriodNs);
-    /// Logs the report; fails when the A4 budgets (8 ms, 2 GB) are exceeded.
-    [[nodiscard]] Result<void> report(const renderer::GpuStats& last) const;
+    /// Logs the report; fails when the A4 budgets are exceeded. The 2 GB memory budget applies on
+    /// every adapter, the 8 ms frame budget only on the reference GPU.
+    [[nodiscard]] Result<void> report(const renderer::GpuStats& last,
+                                      const rhi::AdapterInfo& adapter) const;
 
 private:
     std::vector<double> frameMs_;
