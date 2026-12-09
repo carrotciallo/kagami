@@ -90,11 +90,13 @@ The initial golden is a 691,215-byte 640×360 P6 capture generated on Intel Arc 
 Mesa 26.2.8, on 2026-12-09, with engine/assets at `9705c80`. Its SHA-256 is
 `cece3e5cb745c7cac4a6b45b3c1ca90c68d6b8074f727c209365ac7539cff056`.
 It renders the pinned CC0 Avocado sample (source/license in `assets/LICENSES.md`). Repeated dev
-captures on Arc under both validation modes match at mean/p95 = 0. The normal ASan cook exposes
+captures on Arc under both validation modes match at mean/p95 = 0. The first ASan cook exposed
 [a BC7 asset defect (#6)](https://github.com/carrotciallo/kagami/issues/6): mean 0.028771243,
-p95 0.245513603, with visible stripes/speckles. The same ASan binaries using dev-cooked assets
-match at 0/0 in a controlled experiment; original ASan assets were restored. The normal ASan
-golden gate remains failing pending that fix. Neither thresholds nor goldens are adjusted for it.
+p95 0.245513603, with visible stripes/speckles. It was isolated to a BC6H/BC7 partition-lookup
+symbol collision; [the linkage fix (#8)](https://github.com/carrotciallo/kagami/pull/8) also
+invalidates the old cooker cache. Local integration with that fix on main `ab04bce` passes both
+dev and ASan Sync/GPU-AV captures at 0/0 using their own normally cooked assets. The golden and
+thresholds are unchanged; merge the cooker fix before this harness.
 
 These are initial regression limits, **not cross-vendor calibrated limits**: RX 7900 XT is
 unavailable on this host, so its delta still needs measurement. Measure that delta before
