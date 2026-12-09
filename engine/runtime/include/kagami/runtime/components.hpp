@@ -26,7 +26,7 @@
 namespace kagami::runtime {
 
 /// Schema version for runtime records.
-inline constexpr std::uint32_t kSchemaVersion = 4U;
+inline constexpr std::uint32_t kSchemaVersion = 5U;
 
 /// Light::kind; lights emit along their local -Z, rect lights span local X/Y.
 // NOLINTNEXTLINE(performance-enum-size): schema enums are 4-byte fields
@@ -147,10 +147,13 @@ struct Light {
     Vec2 size{Vec2{1.0F, 1.0F}}; ///< Rect width and height, meters.
     float radius{0.0F}; ///< Spot: emitting sphere radius in meters; 0 is a point. Surface radiance is intensity / (pi radius^2).
     float angularRadius{0.0F}; ///< Directional and sun: angular radius of the limb-darkened disk in radians (the sun: 0.004654); 0 is a delta light.
+    std::uint32_t padding{};
+    Guid ies{}; ///< Spot: manifest GUID of a cooked IES profile scaling intensity, which stays the peak candela; null is none.
+    Guid gobo{}; ///< Spot with outerCone below pi/2: manifest GUID of a texture projected across the outer cone; null is none.
 };
 
 static_assert(std::is_trivially_copyable_v<Light> && std::is_standard_layout_v<Light>);
-static_assert(sizeof(Light) == 44 && alignof(Light) == 4);
+static_assert(sizeof(Light) == 80 && alignof(Light) == 8);
 static_assert(offsetof(Light, kind) == 0);
 static_assert(offsetof(Light, intensity) == 4);
 static_assert(offsetof(Light, color) == 8);
@@ -159,6 +162,9 @@ static_assert(offsetof(Light, outerCone) == 24);
 static_assert(offsetof(Light, size) == 28);
 static_assert(offsetof(Light, radius) == 36);
 static_assert(offsetof(Light, angularRadius) == 40);
+static_assert(offsetof(Light, padding) == 44);
+static_assert(offsetof(Light, ies) == 48);
+static_assert(offsetof(Light, gobo) == 64);
 
 inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const Light& value) {
     out.u32(static_cast<std::uint32_t>(value.kind));
@@ -169,6 +175,8 @@ inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const Lig
     out.f32(value.size.x); out.f32(value.size.y);
     out.f32(value.radius);
     out.f32(value.angularRadius);
+    out.u64(value.ies.high); out.u64(value.ies.low);
+    out.u64(value.gobo.high); out.u64(value.gobo.low);
 }
 
 inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] Light& value) {
@@ -180,6 +188,8 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] Light& valu
     value.size.x = in.f32(); value.size.y = in.f32();
     value.radius = in.f32();
     value.angularRadius = in.f32();
+    value.ies.high = in.u64(); value.ies.low = in.u64();
+    value.gobo.high = in.u64(); value.gobo.low = in.u64();
 }
 
 /// Constant rotation driven by the simulation.
@@ -432,7 +442,7 @@ inline constexpr std::array<reflect::FieldInfo, 1> kModelFields{{
 }};
 inline constexpr reflect::TypeInfo kModelInfo{.name = "Model", .size = 16, .alignment = 8, .fields = kModelFields};
 
-inline constexpr std::array<reflect::FieldInfo, 8> kLightFields{{
+inline constexpr std::array<reflect::FieldInfo, 11> kLightFields{{
     {.name = "kind", .kind = reflect::FieldKind::Enum, .offset = 0, .size = 4, .count = 0, .enumInfo = &kLightKindEnum},
     {.name = "intensity", .kind = reflect::FieldKind::Float, .offset = 4, .size = 4, .count = 0},
     {.name = "color", .kind = reflect::FieldKind::Float3, .offset = 8, .size = 12, .count = 0},
@@ -441,8 +451,11 @@ inline constexpr std::array<reflect::FieldInfo, 8> kLightFields{{
     {.name = "size", .kind = reflect::FieldKind::Float2, .offset = 28, .size = 8, .count = 0},
     {.name = "radius", .kind = reflect::FieldKind::Float, .offset = 36, .size = 4, .count = 0},
     {.name = "angularRadius", .kind = reflect::FieldKind::Float, .offset = 40, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 44, .size = 4, .count = 0},
+    {.name = "ies", .kind = reflect::FieldKind::Guid, .offset = 48, .size = 16, .count = 0},
+    {.name = "gobo", .kind = reflect::FieldKind::Guid, .offset = 64, .size = 16, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kLightInfo{.name = "Light", .size = 44, .alignment = 4, .fields = kLightFields};
+inline constexpr reflect::TypeInfo kLightInfo{.name = "Light", .size = 80, .alignment = 8, .fields = kLightFields};
 
 inline constexpr std::array<reflect::FieldInfo, 2> kSpinFields{{
     {.name = "axis", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0},

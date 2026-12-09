@@ -10,6 +10,7 @@
 #include <kagami/runtime/scene_io.hpp>
 
 #include <algorithm>
+#include <array>
 #include <format>
 #include <string>
 #include <system_error>
@@ -100,7 +101,7 @@ Result<std::vector<std::byte>> AssetLibrary::readArtifact(const cooked::Manifest
     return bytes;
 }
 
-Result<renderer::ImageId> AssetLibrary::image(renderer::Renderer& renderer, const Guid& guid) {
+Result<renderer::ImageId> AssetLibrary::loadImage(renderer::Renderer& renderer, const Guid& guid) {
     const cooked::ManifestEntry* entry = manifest_.find(guid);
     if (entry == nullptr) {
         return makeError(ErrorCode::NotFound, "texture not in the manifest: " + toString(guid));
@@ -126,6 +127,52 @@ Result<renderer::ImageId> AssetLibrary::image(renderer::Renderer& renderer, cons
     }
     images_.emplace(hashOf(*entry), *id);
     return *id;
+}
+
+std::optional<renderer::ImageId> AssetLibrary::findImage(const Guid& guid) const {
+    const cooked::ManifestEntry* entry = manifest_.find(guid);
+    if (entry == nullptr) {
+        return std::nullopt;
+    }
+    const auto it = images_.find(hashOf(*entry));
+    return it != images_.end() ? std::optional(it->second) : std::nullopt;
+}
+
+Result<LightProfileAsset> AssetLibrary::loadLightProfile(renderer::Renderer& renderer,
+                                                         const Guid& guid) {
+    if (const auto it = profiles_.find(guid); it != profiles_.end()) {
+        return it->second;
+    }
+    const cooked::ManifestEntry* entry = manifest_.find(guid);
+    if (entry == nullptr) {
+        return makeError(ErrorCode::NotFound, "IES profile not in the manifest: " + toString(guid));
+    }
+    auto bytes = readArtifact(*entry, cooked::AssetType::LightProfile);
+    if (!bytes) {
+        return std::unexpected(bytes.error());
+    }
+    auto profile = readCookedLightProfile(*bytes);
+    if (!profile) {
+        return std::unexpected(profile.error());
+    }
+    const std::array mips{std::move(profile->texels)};
+    auto id = renderer.addImage(renderer::ImageData{.width = cooked::kLightProfileWidth,
+                                                    .height = cooked::kLightProfileHeight,
+                                                    .format = rhi::Format::R16Float,
+                                                    .mips = mips,
+                                                    .name = Manifest::nameOf(*entry)});
+    if (!id) {
+        return std::unexpected(id.error());
+    }
+    const LightProfileAsset asset{
+        .image = *id, .peakCandela = profile->peakCandela, .solidAngle = profile->solidAngle};
+    profiles_.emplace(guid, asset);
+    return asset;
+}
+
+const LightProfileAsset* AssetLibrary::findLightProfile(const Guid& guid) const {
+    const auto it = profiles_.find(guid);
+    return it != profiles_.end() ? &it->second : nullptr;
 }
 
 Result<std::vector<renderer::MaterialId>>
@@ -165,7 +212,7 @@ AssetLibrary::uploadMaterials(renderer::Renderer& renderer,
             if (guid.isNull()) {
                 continue;
             }
-            auto id = image(renderer, guid);
+            auto id = loadImage(renderer, guid);
             if (!id) {
                 return std::unexpected(id.error());
             }
@@ -292,8 +339,30 @@ Result<Registry> AssetLibrary::loadScene(renderer::Renderer& renderer, const Gui
     if (!registry) {
         return std::unexpected(registry.error());
     }
-    for (const Guid& model : manifest_.dependenciesOf(*entry)) {
-        if (auto loaded = load(renderer, model); !loaded) {
+    for (const Guid& guid : manifest_.dependenciesOf(*entry)) {
+        const cooked::ManifestEntry* dependency = manifest_.find(guid);
+        if (dependency == nullptr) {
+            return makeError(ErrorCode::NotFound,
+                             "scene dependency not in the manifest: " + toString(guid));
+        }
+        Result<void> loaded;
+        switch (dependency->type) {
+        case cooked::AssetType::Model:
+            loaded = load(renderer, guid).transform([](std::uint32_t) {});
+            break;
+        case cooked::AssetType::LightProfile:
+            loaded = loadLightProfile(renderer, guid).transform([](const LightProfileAsset&) {});
+            break;
+        case cooked::AssetType::Texture:
+            loaded = loadImage(renderer, guid).transform([](renderer::ImageId) {});
+            break;
+        case cooked::AssetType::Mesh:
+        case cooked::AssetType::Scene:
+            loaded = makeError(ErrorCode::InvalidArgument,
+                               "a scene depends on a mesh or scene: " + toString(guid));
+            break;
+        }
+        if (!loaded) {
             return std::unexpected(loaded.error());
         }
     }

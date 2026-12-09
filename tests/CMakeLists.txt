@@ -393,7 +393,7 @@ if(NOT CMAKE_CROSSCOMPILING)
     add_executable(kagami_runtime_gpu_tests rhi/rhi_gpu_main.cpp runtime/runtime_gpu_test.cpp)
     # The hot-reload case cooks its own sources in-process.
     target_link_libraries(kagami_runtime_gpu_tests PRIVATE
-        kagami::runtime kagami_cooker doctest::doctest)
+        kagami::runtime kagami_cooker kagami_stb doctest::doctest)
     target_compile_definitions(kagami_runtime_gpu_tests PRIVATE
         KAGAMI_RHI_SPIRV_DIR="${CMAKE_CURRENT_BINARY_DIR}/spirv"
         KAGAMI_SHADER_DIR="${KAGAMI_SHADER_DIR}"

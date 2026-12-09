@@ -2,7 +2,7 @@
   "module": "runtime",
   "name": "components",
   "namespace": "kagami::runtime",
-  "version": 4,
+  "version": 5,
   "doc": [
     "ECS components and world resources (Charter §19). Units follow Charter §4: meters, radians,",
     "unit quaternions (x, y, z, w), photometric light intensities. Source scenes store these",
@@ -75,7 +75,9 @@
       {"name": "outerCone", "type": "float", "default": "pi", "doc": "Spot, radians; >= pi is a point light."},
       {"name": "size", "type": "float2", "default": [1, 1], "doc": "Rect width and height, meters."},
       {"name": "radius", "type": "float", "default": 0, "doc": "Spot: emitting sphere radius in meters; 0 is a point. Surface radiance is intensity / (pi radius^2)."},
-      {"name": "angularRadius", "type": "float", "default": 0, "doc": "Directional and sun: angular radius of the limb-darkened disk in radians (the sun: 0.004654); 0 is a delta light."}
+      {"name": "angularRadius", "type": "float", "default": 0, "doc": "Directional and sun: angular radius of the limb-darkened disk in radians (the sun: 0.004654); 0 is a delta light."},
+      {"name": "ies", "type": "guid", "doc": "Spot: manifest GUID of a cooked IES profile scaling intensity, which stays the peak candela; null is none."},
+      {"name": "gobo", "type": "guid", "doc": "Spot with outerCone below pi/2: manifest GUID of a texture projected across the outer cone; null is none."}
     ]},
     {"name": "Spin", "component": true, "doc": "Constant rotation driven by the simulation.",
      "fields": [

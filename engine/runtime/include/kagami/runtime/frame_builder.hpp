@@ -41,7 +41,7 @@ private:
     [[nodiscard]] Result<void> addLight(Entity entity, const Light& light,
                                         const renderer::Placement& current,
                                         const renderer::Placement& previous,
-                                        renderer::Renderer& renderer);
+                                        const AssetLibrary& assets, renderer::Renderer& renderer);
     [[nodiscard]] renderer::Placement previousOf(std::uint64_t key,
                                                  const renderer::Placement& current) const;
 

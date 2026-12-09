@@ -69,6 +69,12 @@ Result<void> validateLight(const Light& light) {
         return makeError(ErrorCode::InvalidArgument,
                          "light angularRadius must be in [0, pi/2) radians");
     }
+    if ((!light.ies.isNull() || !light.gobo.isNull()) && light.kind != LightKind::Spot) {
+        return makeError(ErrorCode::InvalidArgument, "IES profiles and gobos need a Spot light");
+    }
+    if (!light.gobo.isNull() && !(light.outerCone < 0.5F * kPi)) {
+        return makeError(ErrorCode::InvalidArgument, "a gobo needs an outerCone below pi/2");
+    }
     return validateColor(light.color);
 }
 

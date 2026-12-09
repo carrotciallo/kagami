@@ -411,6 +411,13 @@ struct Output {
     registry->each<runtime::Model>([&dependencies](runtime::Entity, const runtime::Model& model) {
         dependencies.push_back(model.asset);
     });
+    registry->each<runtime::Light>([&dependencies](runtime::Entity, const runtime::Light& light) {
+        for (const Guid& guid : {light.ies, light.gobo}) {
+            if (!guid.isNull()) {
+                dependencies.push_back(guid);
+            }
+        }
+    });
     std::ranges::sort(dependencies);
     dependencies.erase(std::ranges::unique(dependencies).begin(), dependencies.end());
     return out.add(source.guid, {}, AssetType::Scene, runtime::writeCookedScene(*registry),
