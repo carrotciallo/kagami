@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <optional>
+#include <ostream> // MSVC: doctest prints string_view through operator<<.
 #include <span>
 #include <string_view>
 #include <variant>

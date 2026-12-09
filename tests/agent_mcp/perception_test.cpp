@@ -12,6 +12,7 @@
 #include <cstring>
 #include <limits>
 #include <memory>
+#include <ostream> // MSVC: doctest prints string_view through operator<<.
 #include <string>
 #include <vector>
 

@@ -14,6 +14,7 @@
 #include <cstring>
 #include <format>
 #include <numbers>
+#include <ostream> // MSVC: doctest prints string_view through operator<<.
 #include <string>
 #include <vector>
 

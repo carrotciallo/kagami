@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <ostream> // MSVC: doctest prints string_view through operator<<.
 #include <string>
 #include <string_view>
 #include <utility>

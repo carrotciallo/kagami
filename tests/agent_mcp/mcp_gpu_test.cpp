@@ -9,6 +9,7 @@
 #include <format>
 #include <iterator>
 #include <limits>
+#include <ostream> // MSVC: doctest prints string_view through operator<<.
 #include <ranges>
 #include <string>
 #include <vector>

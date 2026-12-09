@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <ostream> // MSVC: doctest prints string_view through operator<<.
 #include <string>
 #include <string_view>
 #include <utility>
