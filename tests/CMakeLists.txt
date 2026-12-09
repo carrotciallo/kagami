@@ -358,6 +358,7 @@ if(NOT CMAKE_CROSSCOMPILING)
         renderer/renderer_reference_test.cpp
         renderer/renderer_sky_test.cpp
         renderer/renderer_ies_test.cpp
+        renderer/renderer_restir_test.cpp
         support/flip_compare.cpp)
     # kagami::runtime only for buildMeshlets (the renderer uploads prebuilt meshlets);
     # kagami_cooker for the IES cooker that feeds the profile gates.
@@ -390,10 +391,11 @@ if(NOT CMAKE_CROSSCOMPILING)
         RESOURCE_LOCK gpu FIXTURES_SETUP mirror0_assets ENVIRONMENT "${_kagami_gpu_test_env}")
 
     # Runtime suite: the Mirror-0 room through world, assets and frame builder.
-    add_executable(kagami_runtime_gpu_tests rhi/rhi_gpu_main.cpp runtime/runtime_gpu_test.cpp)
+    add_executable(kagami_runtime_gpu_tests
+        rhi/rhi_gpu_main.cpp runtime/runtime_gpu_test.cpp support/flip_compare.cpp)
     # The hot-reload case cooks its own sources in-process.
     target_link_libraries(kagami_runtime_gpu_tests PRIVATE
-        kagami::runtime kagami_cooker kagami_stb doctest::doctest)
+        kagami::runtime kagami_cooker kagami_stb kagami_flip doctest::doctest)
     target_compile_definitions(kagami_runtime_gpu_tests PRIVATE
         KAGAMI_RHI_SPIRV_DIR="${CMAKE_CURRENT_BINARY_DIR}/spirv"
         KAGAMI_SHADER_DIR="${KAGAMI_SHADER_DIR}"

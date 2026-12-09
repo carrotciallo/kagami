@@ -259,7 +259,8 @@ out of scope; revisit it if Phase 7b scenes exceed ~10k emitters.
 - triangle: spherical-triangle sampling (Arvo). When `area / d² < 1e-2`, which is checked before
   any `acos`, it falls back to area sampling.
   - The threshold was `1e-4` until M2. GPU `acos`/`sin`/`cos` precision then biased the small
-    solid angles, and the 1000-emissive-triangle scene rendered 8 % off;
+    solid angles, and the 1000-emissive-triangle scene rendered 8 % off.
+  - ReSTIR DI area-samples every triangle (§4.2);
 - sky: the importance map from §4.4;
 - sun: cone sampling.
 
@@ -268,8 +269,17 @@ out of scope; revisit it if Phase 7b scenes exceed ~10k emitters.
 Bitterli et al. 2020, in the GRIS formulation (Lin et al. 2022; Wyman et al. 2023 course notes).
 
 1. **Initial candidates**:
-   - Streaming RIS over `M_light = 16` light candidates plus `M_bsdf = 1` BSDF candidate, with
+   - Streaming RIS over `M_light = 8` light candidates plus `M_bsdf = 1` BSDF candidate, with
      balance-heuristic MIS weights.
+   - Pixels with roughness ≥ 0.5 take no BSDF candidate (§12 knob 3, applied in M2).
+   - `M_light` was 16 until M2 cut it to 8 for the A4 frame gate, at unchanged R-DI quality.
+   - Light candidates come from **presampled light tiles** (Wyman and Panteleev 2021).
+     - `di_presample` draws 128 tiles × 1024 candidates per frame from the §4.1 selection.
+     - Emissive triangles (area-sampled) and the sky are complete samples. `lights[]` keep only
+       their index, and the receiver samples within them as in §4.1.
+     - Each 8×8 workgroup draws its 8 candidates per pixel from one tile, so the emitter data it
+       touches stays in cache.
+     - Per-pixel candidates measured 3.8 ms at A4 1080p.
    - Target function `p̂`: the luminance of the unshadowed contribution.
    - The initial confidence weight is `c = 1`.
 2. **Visibility reuse**: one shadow ray on the winner, skipped when the winner is the BSDF
@@ -280,11 +290,18 @@ Bitterli et al. 2020, in the GRIS formulation (Lin et al. 2022; Wyman et al. 202
    - Confidence is capped at `c ≤ 20`.
    - Temporal reservoirs are invalidated whenever the alias table is rebuilt, because light ids
      are not stable across rebuilds.
-4. **Spatial reuse**: one pass with 4 neighbors in a 30 px disk (per-frame rotated), using the same
-   similarity test and **pairwise MIS** (`O(K)` target evaluations). It is biased, because it adds
-   no extra visibility rays (§17 Q1). Mirror pixels skip DI specular (§4.3).
-5. **Shade**: one final visibility ray. The result is split into demodulated diffuse and specular,
-   and the hit distance is the distance to the light sample (directional and sky: `1e4`).
+4. **Spatial reuse**: one pass with 2 neighbors in a 30 px disk (per-frame rotated), using the same
+   similarity test and confidence-weighted **pairwise MIS** (`O(K)` target evaluations).
+   - Each reservoir holds only samples visible from its own pixel, so the canonical sample's pairwise
+     terms test its visibility from each neighbor: one shadow ray per valid neighbor (§17 Q1).
+   - Without that ray, the MIS weights credit neighbors with samples they cannot hold. This measured
+     a mean error of 17.8 % on the 1000-emissive-triangle scene.
+   - Neighbor samples need no extra ray; the final ray tests them.
+   - Mirror pixels skip DI specular (§4.3).
+5. **Shade**: one final visibility ray.
+   - An occluded result keeps its confidence and drops its sample before it is stored as history.
+   - The result is split into demodulated diffuse and specular, and the hit distance is the
+     distance to the light sample (directional and sky: `1e4`).
 
 **Gate R-DI**: runs with the denoiser and TAAU off, at 480×270.
 - Average Temporal-mode frames 64–1087 of a static camera.
@@ -294,7 +311,7 @@ Bitterli et al. 2020, in the GRIS formulation (Lin et al. 2022; Wyman et al. 202
   - p95 per-pixel luminance error ≤ 15 % (this catches contact-shadow darkening);
   - mean LDR-FLIP ≤ 0.04;
   - no NaN or Inf pixels.
-- If the p95 check fails, fall back to one extra visibility ray on the selected spatial neighbor.
+- The visibility-aware canonical terms (step 4) replace the earlier fallback of one extra ray on the selected neighbor.
 
 ### 4.3 Mirror and forward-shaded exceptions
 
@@ -967,7 +984,7 @@ Any defect fails the milestone. The transcript and verdicts are recorded in the 
 | Risk | Mitigation |
 | :--- | :--- |
 | About 8.5 rays/pixel plus cache training exceed the budget | The §12 knob order. M2 and M3 measure before M4 starts |
-| Spatial-reuse bias at contact shadows | The R-DI p95 check, with a fallback of one visibility ray on the selected neighbor |
+| Spatial-reuse bias at contact shadows | DI: visibility-aware pairwise MIS (§4.2). GI: the R-GI p95 check, with a fallback of one visibility ray on the selected neighbor |
 | Cache leaks at thin walls | Normal-keyed cells, front-face lookups, the `gi_shade` visibility ray, and the R-GI wall check |
 | Reprojection under large-world rebasing | `prevOriginDelta` everywhere (§7.1), and a 100 km gallery variant of view 12 |
 | RDNA 2 cost of non-opaque traversal | Only masked and SSS-probe rays enter non-opaque loops; measured in M6 |
@@ -978,6 +995,19 @@ Any defect fails the milestone. The transcript and verdicts are recorded in the 
 
 - **Q1 — ReSTIR bias**: accepted. Temporal mode uses pairwise MIS without visibility in spatial
   reuse, bounded by the R-DI and R-GI gates, including their p95 checks. Converge stays unbiased.
+  - Amended in M2: DI spatial reuse traces one visibility ray per neighbor for the canonical
+    sample (§4.2 step 4).
+  - M2 also cut the neighbor count from 4 to 2 to meet the A4 frame gate. 2 neighbors measured the
+    same quality as 4.
+  - The R-DI gate on the 1000-triangle scene measured mean error 17.8 % without these rays.
+  - With the rays, at 2 neighbors:
+
+    | Scene | Mean | p95 | FLIP |
+    | :--- | ---: | ---: | ---: |
+    | 1000-triangle scene | 0.23 % | 6.7 % | 0.013 |
+    | A4 room | 0.12 % | 8.2 % | 0.018 |
+
+  - R-GI decides its own spatial visibility in M3.
 - **Q2 — AgX**: AgX and AgX-HDR are implemented in-house from the published construction (§10.3).
   No third-party AgX code or configuration is copied.
 - **Q3 — Particles**: the CPU billboard emitter (§9.3) is the 7a scope. GPU particles are deferred

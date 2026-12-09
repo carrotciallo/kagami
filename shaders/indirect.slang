@@ -1,16 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // One-bounce diffuse GI (Charter §10.2, Mirror-0 subset): one cosine-distributed RayQuery per
 // pixel. The result is the incident radiance estimate (demodulated: the accumulation pass
-// multiplies by the diffuse albedo). On a hit it is the hit point's direct lighting plus its
-// emission, except for light proxies whose emission the direct pass already samples (so
-// emission is never counted twice) and MIS-weighted for emissive triangles the direct pass
-// samples too; on a miss it is the environment, MIS-weighted when the direct pass samples the sky.
+// multiplies by the diffuse albedo). On a hit it is the hit point's direct lighting; on a miss,
+// the uniform environment. Emitters and the physical sky reached by the first bounce belong to
+// ReSTIR DI (docs/rendering.md §4.1); with direct lighting off, the hit's emission and the
+// environment are added instead (light proxies excepted).
 
 import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
 import "common/atmosphere.slang";
 import "common/gbuffer.slang";
-import "common/emitters.slang";
 import "common/geometry.slang";
 import "common/lighting.slang";
 import "common/material.slang";
@@ -59,13 +58,11 @@ void indirectMain(uint3 id : SV_DispatchThreadID)
     {
     }
 
+    // ReSTIR DI owns every emitter it samples, sun and physical sky included (docs/rendering.md
+    // §4.1), so with lights on the first hit adds no emission and a miss adds only the uniform
+    // environment, which DI does not sample.
     bool lightsOn = (frame.flags & kFrameDirectLighting) != 0;
-    float cosinePdf = max(dot(g.material.normal, direction), 0.0) / kPi;
-    float3 incident = environmentRadiance(frame, direction);
-    if (lightsOn)
-    {
-        incident *= powerHeuristic(cosinePdf, skyHitPdf(frame, direction));
-    }
+    float3 incident = lightsOn && frame.skyProbability > 0.0 ? float3(0.0) : environmentRadiance(frame, direction);
     if (query.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
     {
         uint instance = query.CommittedInstanceID();
@@ -74,16 +71,10 @@ void indirectMain(uint3 id : SV_DispatchThreadID)
         uint3 indices = primitiveIndices(mesh, query.CommittedPrimitiveIndex());
         Surface s = interpolateSurface(frame, instance, indices, float3(1.0 - b.x - b.y, b.x, b.y), direction);
         MaterialSample m = evaluateMaterial(frame, s, kHitTextureLod);
-        incident = (s.flags & kInstanceLightProxy) != 0 ? float3(0.0) : m.emission;
-        if (lightsOn && isEmitterInstance(frame, instance))
-        {
-            // The direct pass samples this triangle too: weight the two strategies (MIS).
-            float emitterPdf = emissiveHitPdf(frame, instance, query.CommittedPrimitiveIndex(), g.position, s.position);
-            incident = surfaceEmission(frame, s, m) * powerHeuristic(cosinePdf, emitterPdf);
-        }
+        incident = lightsOn || (s.flags & kInstanceLightProxy) != 0 ? float3(0.0) : m.emission;
         if (lightsOn)
         {
-            incident += directLighting(frame, s.position, s.geometricNormal, -direction, m, false, random);
+            incident += directLighting(frame, s.position, s.geometricNormal, -direction, m, random);
         }
     }
     gStorageTextures[gParams.incident][id.xy] = float4(incident, 1.0);

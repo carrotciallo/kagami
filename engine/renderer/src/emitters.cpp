@@ -97,6 +97,7 @@ void Renderer::Impl::rebuildEmitterTable(std::span<const gpu::InstanceRecord> in
                                          std::span<const gpu::LightRecord> lights,
                                          std::uint32_t triangleCount) {
     emitterTable.valid = true;
+    ++emitterTable.rebuilds;
     auto& weights = emitterTable.weightScratch;
     weights.clear();
     auto& triangles = emitterTable.triangles;

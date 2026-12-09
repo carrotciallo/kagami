@@ -347,11 +347,11 @@ struct FrameConstants {
     float directionalProbability; ///< Light selection (docs/rendering.md §4.1): one directional light, uniformly.
     float skyProbability; ///< Light selection: the sky.
     float finiteProbability; ///< Light selection: the alias table; the three sum to 1 (or 0 without emitters).
-    std::uint32_t padding;
+    Float3 prevOriginDelta; ///< Previous camera position minus the current one (docs/rendering.md §7.1), computed in double: rebases previous-frame camera-relative positions.
 };
 
 static_assert(kIsGpuPod<FrameConstants>);
-static_assert(sizeof(FrameConstants) == 424 && alignof(FrameConstants) == 8);
+static_assert(sizeof(FrameConstants) == 432 && alignof(FrameConstants) == 8);
 static_assert(offsetof(FrameConstants, viewProjection) == 0);
 static_assert(offsetof(FrameConstants, prevViewProjection) == 64);
 static_assert(offsetof(FrameConstants, inverseViewProjection) == 128);
@@ -380,7 +380,7 @@ static_assert(offsetof(FrameConstants, directionalCount) == 404);
 static_assert(offsetof(FrameConstants, directionalProbability) == 408);
 static_assert(offsetof(FrameConstants, skyProbability) == 412);
 static_assert(offsetof(FrameConstants, finiteProbability) == 416);
-static_assert(offsetof(FrameConstants, padding) == 420);
+static_assert(offsetof(FrameConstants, prevOriginDelta) == 420);
 
 /// Output of the pick pass. `position` is camera-relative; the CPU adds the origin in double.
 struct PickResult {
@@ -565,9 +565,9 @@ inline constexpr std::array<reflect::FieldInfo, 29> kFrameConstantsFields{{
     {.name = "directionalProbability", .kind = reflect::FieldKind::Float, .offset = 408, .size = 4, .count = 0},
     {.name = "skyProbability", .kind = reflect::FieldKind::Float, .offset = 412, .size = 4, .count = 0},
     {.name = "finiteProbability", .kind = reflect::FieldKind::Float, .offset = 416, .size = 4, .count = 0},
-    {.name = "padding", .kind = reflect::FieldKind::UInt32, .offset = 420, .size = 4, .count = 0},
+    {.name = "prevOriginDelta", .kind = reflect::FieldKind::Float3, .offset = 420, .size = 12, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kFrameConstantsInfo{.name = "FrameConstants", .size = 424, .alignment = 8, .fields = kFrameConstantsFields};
+inline constexpr reflect::TypeInfo kFrameConstantsInfo{.name = "FrameConstants", .size = 432, .alignment = 8, .fields = kFrameConstantsFields};
 
 inline constexpr std::array<reflect::FieldInfo, 6> kPickResultFields{{
     {.name = "hit", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},

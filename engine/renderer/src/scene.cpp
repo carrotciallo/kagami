@@ -315,6 +315,7 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     const Mat4 vp = viewProjection(frame.camera, origin, aspect);
     constants.viewProjection = toGpu(vp);
     constants.prevViewProjection = toGpu(viewProjection(frame.previousCamera, origin, aspect));
+    constants.prevOriginDelta = toGpu(toCameraRelative(frame.previousCamera.position, origin));
     constants.inverseViewProjection = toGpu(inverseViewProjection(frame.camera, aspect));
     // Gribb-Hartmann planes for Vulkan clip space: -w <= x, y <= w and z <= w (reverse-Z near).
     const auto& m = vp.rows;

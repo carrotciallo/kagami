@@ -83,6 +83,7 @@ Renderer::Impl::~Impl() {
     for (std::size_t i = 0; i < history.size(); ++i) {
         device->destroyTexture(history[i].texture);
         device->destroyTexture(distance[i].texture);
+        device->destroyBuffer(diHistory[i].buffer);
     }
     for (const rhi::BufferHandle buffer : aces) {
         device->destroyBuffer(buffer);
@@ -124,7 +125,9 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
     };
     const std::array entries{
         ComputeEntry{"resolve", "resolveMain", &pipelines.resolve},
-        ComputeEntry{"direct", "directMain", &pipelines.direct},
+        ComputeEntry{"di_presample", "diPresampleMain", &pipelines.diPresample},
+        ComputeEntry{"di_candidates", "diCandidatesMain", &pipelines.diCandidates},
+        ComputeEntry{"di_reuse", "diReuseMain", &pipelines.diReuse},
         ComputeEntry{"indirect", "indirectMain", &pipelines.indirect},
         ComputeEntry{"accumulate", "accumulateMain", &pipelines.accumulate},
         ComputeEntry{"spatial", "spatialMain", &pipelines.spatial},

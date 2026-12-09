@@ -162,6 +162,10 @@ enum class Accumulation : std::uint8_t {
     /// Unbiased 1/N mean of a static view through the reference path tracer (docs/rendering.md
     /// §3.3): the ground truth the real-time path is gated against. No filter.
     Converge,
+    /// The real-time (Temporal) lighting averaged with an unbiased 1/N mean of a static view, with
+    /// no spatial filter: what the R-DI and R-GI gates compare against Converge. Switching to it
+    /// restarts the average but keeps the ReSTIR reservoirs, so warm-up frames run in Temporal.
+    Mean,
 };
 
 enum class DebugView : std::uint8_t { Lit, InstanceIds };
