@@ -7,8 +7,11 @@ name: ci
 on:
   push:
     branches: [main]
+  # Every pull request, whatever its base: stacked draft PRs (a branch targeting another feature
+  # branch) must still build and test. Filtering to base == main silently skipped them, so several
+  # commits landed in the stack having never run on a hosted runner. A plain pull_request keeps the
+  # read-only token and no access to secrets, unlike pull_request_target.
   pull_request:
-    branches: [main]
 
 permissions:
   contents: read
