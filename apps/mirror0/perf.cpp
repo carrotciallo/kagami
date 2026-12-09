@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "perf.hpp"
 
+#include <kagami/core/assert.hpp>
 #include <kagami/core/log.hpp>
 
 #include <algorithm>
@@ -62,20 +63,46 @@ void PerfRecorder::record(const renderer::GpuStats& stats, double timestampPerio
         passMs_[std::string(pass.name)].push_back(ms);
     }
     // All queues share the device timestamp domain, so the span covers async work too.
-    frameMs_.push_back(static_cast<double>(end - begin) * timestampPeriodNs * 1e-6);
+    frames_.push_back({.spanMs = static_cast<double>(end - begin) * timestampPeriodNs * 1e-6,
+                       .end = end,
+                       .sequence = seen_});
+    timestampPeriodNs_ = timestampPeriodNs;
 }
 
 Result<void> PerfRecorder::report(const renderer::GpuStats& last,
                                   const rhi::AdapterInfo& adapter) const {
-    if (frameMs_.empty()) {
+    if (frames_.empty()) {
         return makeError(ErrorCode::Internal, "no timed frames recorded");
     }
-    const double median = percentile(frameMs_, 0.5);
-    const double p95 = percentile(frameMs_, 0.95);
-    logInfo("A4 perf: {} frames at {}x{}, {} triangles submitted", frameMs_.size(),
+    // Completion statistics are derived once at report time, without another per-frame vector.
+    std::vector<double> spans;
+    std::vector<double> completions;
+    spans.reserve(frames_.size());
+    completions.reserve(frames_.size() - 1);
+    for (std::size_t i = 0; i < frames_.size(); ++i) {
+        const FrameSample& frame = frames_[i];
+        spans.push_back(frame.spanMs);
+        if (i == 0 || frame.sequence != frames_[i - 1].sequence + 1) {
+            continue;
+        }
+        // A4 ends with encode on Graphics: final timestamps follow frame submission order.
+        const std::uint64_t previous = frames_[i - 1].end;
+        KAGAMI_ASSERT(frame.end > previous, "A4 frame completion timestamps must advance");
+        completions.push_back(static_cast<double>(frame.end - previous) * timestampPeriodNs_ *
+                              1e-6);
+    }
+    const double median = percentile(spans, 0.5);
+    const double p95 = percentile(spans, 0.95);
+    logInfo("A4 perf: {} frames at {}x{}, {} triangles submitted", frames_.size(),
             kPerfExtent.width, kPerfExtent.height, last.triangles);
-    logInfo("A4 GPU frame: median {:.3f} ms, p95 {:.3f} ms (budget {} ms)", median, p95,
+    logInfo("A4 GPU frame span: median {:.3f} ms, p95 {:.3f} ms (budget {} ms)", median, p95,
             kFrameBudgetMs);
+    if (completions.empty()) {
+        logInfo("A4 GPU completion interval: unavailable (need two adjacent timed frames)");
+    } else {
+        logInfo("A4 GPU completion interval: median {:.3f} ms, p95 {:.3f} ms ({} intervals)",
+                percentile(completions, 0.5), percentile(completions, 0.95), completions.size());
+    }
     for (const auto& [name, samples] : passMs_) {
         logInfo("  pass {:<18} median {:.3f} ms", name, percentile(samples, 0.5));
     }

@@ -78,6 +78,14 @@ Measured on the development machine: AMD RX 7900 XT (hardware RT, 20 GB), Mesa R
 | A10 | HDR output | Automated: headless PQ captures of a test pattern decode to 100/203/400/1000 cd/m² within 2 %. Manual (recorded): the HDR10 swapchain presents on the HDR display with correct metadata and the steps are distinct below the display peak |
 | A11 | Large-world precision | The room at 100 km from the origin renders within the FLIP threshold of the origin render, and motion vectors under an identical camera path differ by ≤ 0.01 px |
 
+The A4 report distinguishes the **same-frame GPU span** (earliest pass begin to latest pass end)
+from the **GPU completion interval** (the difference between adjacent sampled frames' final
+timestamps). With two frames in flight, a span can include another frame's work; it is not the
+steady-state frame interval, and a sum of per-pass medians does not measure idle GPU time.
+Both metrics report median/p95 after 60 warmup frames. Missing timings break the completion
+sequence, and a single timed frame has no completion interval. The existing 8 ms reference-GPU
+gate still applies to the same-frame span; completion intervals are diagnostic only.
+
 ## 5. Work Breakdown
 
 Each step ends green on its own headless tests (both validation passes) before the next starts.
