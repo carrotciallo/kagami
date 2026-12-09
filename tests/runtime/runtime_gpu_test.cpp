@@ -4,6 +4,7 @@
 #include "ies_text.hpp"
 #include "mirror0_assets.hpp"
 #include "renderer_fixtures.hpp"
+#include "restir_gate.hpp"
 
 #include <kagami/platform/system.hpp>
 #include <kagami/runtime/frame_builder.hpp>
@@ -213,6 +214,30 @@ TEST_CASE("a cooked scene's IES profile and gobo reach the frame") {
     unwrap(fixture.renderer->renderFrame(desc, {.extent = kExtent}), "renderFrame");
     unwrap(fixture.device->waitIdle(), "waitIdle");
     std::filesystem::remove_all(root);
+}
+
+TEST_CASE("R-DI: ReSTIR DI on the A4 room against the reference") {
+    RoomFixture room;
+    unwrap(room.device->beginFrame(), "beginFrame");
+    renderer::FrameDesc frame =
+        value(room.builder.build(room.world, room.assets, *room.renderer), "build");
+    // The first build sees no previous camera, so the camera is static. DI only: the gate measures
+    // ReSTIR DI, and indirect lighting would add its own noise to both sides.
+    frame.indirectLighting = false;
+    const renderer::FrameTarget target{.extent = kGateExtent};
+    unwrap(room.renderer->renderFrame(frame, target), "renderFrame"); // Closes the build's frame.
+
+    const renderer::FrameReadback reference =
+        renderReference(*room.device, *room.renderer, frame, target);
+    const renderer::FrameReadback realtime =
+        renderRealtime(*room.device, *room.renderer, frame, target);
+    const GateMetrics m = compareToReference(reference, realtime);
+    MESSAGE("R-DI A4 room: mean luminance error " << m.meanError << ", p95 " << m.p95Error
+                                                  << ", mean FLIP " << m.flip);
+    CHECK(m.nonFinite == 0);
+    CHECK(m.meanError <= 0.03);
+    CHECK(m.p95Error <= 0.15);
+    CHECK(m.flip <= 0.04F);
 }
 
 } // namespace kagami::test

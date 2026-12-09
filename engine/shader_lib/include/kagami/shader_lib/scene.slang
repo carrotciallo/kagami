@@ -190,7 +190,7 @@ struct FrameConstants
     float directionalProbability;
     float skyProbability;
     float finiteProbability;
-    uint padding;
+    float3 prevOriginDelta;
 };
 
 struct PickResult

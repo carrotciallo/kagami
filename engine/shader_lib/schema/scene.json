@@ -200,7 +200,7 @@
       {"name": "directionalProbability", "type": "float", "doc": "Light selection (docs/rendering.md §4.1): one directional light, uniformly."},
       {"name": "skyProbability", "type": "float", "doc": "Light selection: the sky."},
       {"name": "finiteProbability", "type": "float", "doc": "Light selection: the alias table; the three sum to 1 (or 0 without emitters)."},
-      {"name": "padding", "type": "uint32"}
+      {"name": "prevOriginDelta", "type": "float3", "doc": "Previous camera position minus the current one (docs/rendering.md §7.1), computed in double: rebases previous-frame camera-relative positions."}
     ]},
     {"name": "PickResult", "gpu": true, "stride": 32,
      "doc": "Output of the pick pass. `position` is camera-relative; the CPU adds the origin in double.",

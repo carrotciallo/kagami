@@ -30,6 +30,35 @@
       "value": 1
     },
     {
+      "name": "kAccumulateMean",
+      "type": "uint32",
+      "value": 2,
+      "doc": "Temporal lighting averaged with an unbiased 1/N mean of a static view, without the spatial filter (gates)."
+    },
+    {
+      "name": "kDiLightSky",
+      "type": "uint32",
+      "value": 4294967294,
+      "doc": "DiSample::light"
+    },
+    {
+      "name": "kDiLightNone",
+      "type": "uint32",
+      "value": 4294967295
+    },
+    {
+      "name": "kDiTileCount",
+      "type": "uint32",
+      "value": 128,
+      "doc": "ReSTIR DI light tiles presampled per frame (docs/rendering.md \u00a74.2)."
+    },
+    {
+      "name": "kDiTileSize",
+      "type": "uint32",
+      "value": 1024,
+      "doc": "Light samples per ReSTIR DI tile."
+    },
+    {
       "name": "kViewLit",
       "type": "uint32",
       "value": 0,
@@ -128,7 +157,178 @@
       ]
     },
     {
-      "name": "DirectParams",
+      "name": "DiSample",
+      "gpu": true,
+      "doc": "One ReSTIR DI light sample (docs/rendering.md \u00a74.2): an emitter and a point on it, shared by every pixel that reuses it.",
+      "fields": [
+        {
+          "name": "light",
+          "type": "uint32",
+          "doc": "lights[] index, alias-table index of an emissive triangle (>= FrameConstants::lightCount), kDiLightSky, or kDiLightNone."
+        },
+        {
+          "name": "point",
+          "type": "float3",
+          "doc": "Finite emitters: camera-relative position on the emitter. Directional lights and the sky: unit direction towards the emitter."
+        },
+        {
+          "name": "radiance",
+          "type": "float3",
+          "doc": "Emissive triangles: emitted radiance (textured emission, so stored rather than re-evaluated)."
+        },
+        {
+          "name": "normal",
+          "type": "uint32",
+          "doc": "Emissive triangles: octahedral (2 x snorm16) normal of the counter-clockwise (front) side; double-sided materials also emit from the back."
+        }
+      ]
+    },
+    {
+      "name": "DiTileSample",
+      "gpu": true,
+      "doc": "One presampled ReSTIR DI light candidate, independent of any receiver.",
+      "fields": [
+        {
+          "name": "sample",
+          "type": "DiSample",
+          "doc": "Emissive triangles and the sky: complete. lights[]: only `light`; the receiver samples within the light."
+        },
+        {
+          "name": "pdf",
+          "type": "float",
+          "doc": "Emissive triangles and the sky: light-sampling pdf in the sample's measure, selection included. lights[]: unused."
+        }
+      ]
+    },
+    {
+      "name": "DiReservoir",
+      "gpu": true,
+      "doc": "A ReSTIR DI reservoir in the GRIS formulation.",
+      "fields": [
+        {
+          "name": "sample",
+          "type": "DiSample"
+        },
+        {
+          "name": "weight",
+          "type": "float",
+          "doc": "Unbiased contribution weight W (0 = empty or occluded)."
+        },
+        {
+          "name": "confidence",
+          "type": "float",
+          "doc": "Confidence weight c."
+        }
+      ]
+    },
+    {
+      "name": "DiSurface",
+      "gpu": true,
+      "doc": "The receiving surface a history reservoir was resampled for, compressed for temporal reuse.",
+      "fields": [
+        {
+          "name": "position",
+          "type": "float3",
+          "doc": "Camera-relative position of the frame that wrote it."
+        },
+        {
+          "name": "normal",
+          "type": "uint32",
+          "doc": "Octahedral (2 x snorm16) shading normal."
+        },
+        {
+          "name": "baseColor",
+          "type": "uint32",
+          "doc": "RGB unorm8 base color, unorm8 specular."
+        },
+        {
+          "name": "material",
+          "type": "uint32",
+          "doc": "Bits 0-15 roughness (unorm16), 16-23 metallic (unorm8), bit 24 valid."
+        }
+      ]
+    },
+    {
+      "name": "DiHistory",
+      "gpu": true,
+      "doc": "Per-pixel ReSTIR DI state kept for the next frame.",
+      "fields": [
+        {
+          "name": "reservoir",
+          "type": "DiReservoir"
+        },
+        {
+          "name": "surface",
+          "type": "DiSurface"
+        }
+      ]
+    },
+    {
+      "name": "DiCandidatesParams",
+      "gpu": true,
+      "push_constant": true,
+      "fields": [
+        {
+          "name": "frame",
+          "type": "address",
+          "pointee": "FrameConstants",
+          "doc": "FrameConstants"
+        },
+        {
+          "name": "gbuffer",
+          "type": "GBufferSlots"
+        },
+        {
+          "name": "motion",
+          "type": "uint32",
+          "doc": "Rg32Float, pixels."
+        },
+        {
+          "name": "temporal",
+          "type": "uint32",
+          "doc": "1 when `history` holds the previous frame's reservoirs for the same emitter table."
+        },
+        {
+          "name": "history",
+          "type": "address",
+          "pointee": "DiHistory",
+          "doc": "DiHistory[extent.x * extent.y], previous frame (read)."
+        },
+        {
+          "name": "reservoirs",
+          "type": "address",
+          "pointee": "DiReservoir",
+          "doc": "DiReservoir[extent.x * extent.y]: initial plus temporal reservoirs (written)."
+        },
+        {
+          "name": "tiles",
+          "type": "address",
+          "pointee": "DiTileSample",
+          "doc": "DiTileSample[kDiTileCount * kDiTileSize], this frame's light tiles (read)."
+        }
+      ]
+    },
+    {
+      "name": "DiPresampleParams",
+      "gpu": true,
+      "push_constant": true,
+      "fields": [
+        {
+          "name": "frame",
+          "type": "address",
+          "pointee": "FrameConstants",
+          "doc": "FrameConstants"
+        },
+        {
+          "name": "tiles",
+          "type": "address",
+          "pointee": "DiTileSample",
+          "doc": "DiTileSample[kDiTileCount * kDiTileSize] (written)."
+        }
+      ]
+    },
+    {
+      "name": "DiReuseParams",
       "gpu": true,
       "push_constant": true,
       "fields": [
@@ -144,7 +344,20 @@
         },
         {
           "name": "radiance",
-          "type": "uint32"
+          "type": "uint32",
+          "doc": "Rgba32Float: the resolve pass's emission; direct lighting is added to it."
+        },
+        {
+          "name": "reservoirs",
+          "type": "address",
+          "pointee": "DiReservoir",
+          "doc": "DiCandidatesParams::reservoirs (read)."
+        },
+        {
+          "name": "history",
+          "type": "address",
+          "pointee": "DiHistory",
+          "doc": "DiHistory[extent.x * extent.y] for the next frame (written)."
         }
       ]
     },

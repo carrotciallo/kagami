@@ -40,6 +40,8 @@ struct EmitterTable {
     std::vector<gpu::EmissiveTriangle> triangles;
     double power = 0.0; ///< Total power of the finite emitters.
     std::uint64_t key = 0;
+    /// Incremented by every rebuild: light ids, and so ReSTIR DI reservoirs, do not survive one.
+    std::uint64_t rebuilds = 0;
     bool valid = false;
     std::vector<std::byte> keyScratch;
     std::vector<float> weightScratch;
@@ -89,6 +91,11 @@ struct HistoryTexture {
     bool written = false;
 };
 
+struct HistoryBuffer {
+    rhi::BufferHandle buffer;
+    bool written = false;
+};
+
 /// Host-visible per-frame-slot buffers (Charter §6.1: one set per frame in flight).
 struct FrameSlot {
     rhi::BufferHandle scene; ///< FrameConstants, records, task items, TLAS instances.
@@ -129,7 +136,9 @@ struct ReadbackLayout {
 struct Pipelines {
     rhi::PipelineHandle visbuffer;
     rhi::PipelineHandle resolve;
-    rhi::PipelineHandle direct;
+    rhi::PipelineHandle diPresample;
+    rhi::PipelineHandle diCandidates;
+    rhi::PipelineHandle diReuse;
     rhi::PipelineHandle indirect;
     rhi::PipelineHandle accumulate;
     rhi::PipelineHandle spatial;
@@ -144,10 +153,12 @@ struct Pipelines {
     rhi::PipelineHandle skyImportance;
     rhi::PipelineHandle aerialPerspective;
 
-    [[nodiscard]] std::array<rhi::PipelineHandle, 16> all() const {
+    [[nodiscard]] std::array<rhi::PipelineHandle, 18> all() const {
         return {visbuffer,
                 resolve,
-                direct,
+                diPresample,
+                diCandidates,
+                diReuse,
                 indirect,
                 accumulate,
                 spatial,
@@ -180,6 +191,10 @@ struct FrameIds {
     rg::TextureId historyOut;
     rg::TextureId distanceIn;
     rg::TextureId distanceOut;
+    rg::BufferId diHistoryIn;  ///< gpu::DiHistory per pixel, previous frame.
+    rg::BufferId diHistoryOut; ///< gpu::DiHistory per pixel, this frame.
+    rg::BufferId diTiles;      ///< gpu::DiTileSample[kDiTileCount * kDiTileSize], this frame.
+    rg::BufferId diReservoirs; ///< gpu::DiReservoir per pixel: initial plus temporal.
     rg::TextureId radiance;
     rg::TextureId hudless;
     rg::TextureId target;
@@ -221,6 +236,8 @@ struct Renderer::Impl {
     /// pass.
     rhi::BufferHandle bsdfLuts;
     bool bsdfLutsWritten = false;
+    bool diHistoryValid = false;
+    Accumulation lastAccumulation = Accumulation::Temporal;
 
     HandlePool<MeshResource, MeshTag> meshes{4096};
     HandlePool<ImageResource, ImageTag> images{4096};
@@ -251,6 +268,10 @@ struct Renderer::Impl {
     AtmosphereResources atmosphere;
 
     std::array<FrameSlot, rhi::kFramesInFlight> slots{};
+    std::array<HistoryBuffer, 2> diHistory{}; ///< gpu::DiHistory per pixel, ping-pong.
+    /// diHistory[historyParity] holds the previous frame's reservoirs when diHistoryValid and
+    /// emitterTable.rebuilds == diHistoryRebuilds (a Converge frame or a resize invalidates it).
+    std::uint64_t diHistoryRebuilds = 0;
     platform::Extent historyExtent;
     std::array<HistoryTexture, 2> history{};  ///< Rgba32Float ping-pong.
     std::array<HistoryTexture, 2> distance{}; ///< R32Float ping-pong.
@@ -268,6 +289,7 @@ struct Renderer::Impl {
 
     // Per-frame push constants, written while declaring and read by pass callbacks.
     gpu::AccumulateParams accumulateMode{};
+    std::uint32_t diTemporal = 0;
     std::uint32_t spatialEnabled = 0;
     std::uint32_t view = gpu::kViewLit;
     gpu::EncodeParams encode{};
@@ -312,6 +334,9 @@ struct Renderer::Impl {
     void declareSky();
     /// Declares the sky reads of a pass that evaluates the environment or aerial perspective.
     void readSky(rg::PassBuilder& pass) const;
+    /// Declares the reads of a pass that shades G-buffer pixels: scene, BSDF LUTs, TLAS,
+    /// G-buffer and sky.
+    void readShading(rg::PassBuilder& pass) const;
     void finishSky();
     /// Declares the upload and BLAS passes for pending resources and imports every BLAS.
     /// Returns the BLAS versions the TLAS build reads.
@@ -328,8 +353,10 @@ private:
                                              std::string_view name);
     void declareTlas(std::span<const rg::AccelerationStructureId> blas, const FrameSlot& slot);
     void declareGeometry(std::uint32_t historyIn, bool readbackDepth);
-    /// Temporal: direct and indirect passes. Converge: the reference path tracer.
+    /// Temporal and Mean: ReSTIR DI and indirect passes. Converge: the reference path tracer.
     void declareLighting(bool reference);
+    /// ReSTIR DI (restir_di.cpp): adds direct lighting to `ids.direct`.
+    void declareDirectLighting();
     void declareAccumulation(const FrameDesc& frame);
     void declareOutput(const FrameDesc& frame, const FrameTarget& target);
     [[nodiscard]] Result<ReadbackLayout> declareReadbacks(const FrameTarget& target,

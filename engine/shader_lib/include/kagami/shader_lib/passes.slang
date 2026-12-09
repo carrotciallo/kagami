@@ -7,6 +7,11 @@ import "kagami/shader_lib/scene.slang";
 
 static const uint kAccumulateTemporal = 0u;
 static const uint kAccumulateConverge = 1u;
+static const uint kAccumulateMean = 2u;
+static const uint kDiLightSky = 4294967294u;
+static const uint kDiLightNone = 4294967295u;
+static const uint kDiTileCount = 128u;
+static const uint kDiTileSize = 1024u;
 static const uint kViewLit = 0u;
 static const uint kViewInstanceIds = 1u;
 static const uint kEncodingSrgb = 0u;
@@ -38,12 +43,66 @@ struct BsdfLutParams
     float* luts;
 };
 
-struct DirectParams
+struct DiSample
+{
+    uint light;
+    float3 point;
+    float3 radiance;
+    uint normal;
+};
+
+struct DiTileSample
+{
+    DiSample sample;
+    float pdf;
+};
+
+struct DiReservoir
+{
+    DiSample sample;
+    float weight;
+    float confidence;
+};
+
+struct DiSurface
+{
+    float3 position;
+    uint normal;
+    uint baseColor;
+    uint material;
+};
+
+struct DiHistory
+{
+    DiReservoir reservoir;
+    DiSurface surface;
+};
+
+struct DiCandidatesParams
+{
+    FrameConstants* frame;
+    GBufferSlots gbuffer;
+    uint motion;
+    uint temporal;
+    DiHistory* history;
+    DiReservoir* reservoirs;
+    DiTileSample* tiles;
+};
+
+struct DiPresampleParams
+{
+    FrameConstants* frame;
+    DiTileSample* tiles;
+};
+
+struct DiReuseParams
 {
     FrameConstants* frame;
     GBufferSlots gbuffer;
     uint radiance;
     uint padding;
+    DiReservoir* reservoirs;
+    DiHistory* history;
 };
 
 struct IndirectParams

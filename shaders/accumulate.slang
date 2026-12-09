@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Temporal accumulation (Mirror-0 stand-in for the engine denoiser, docs/prototype.md §6).
-// Temporal mode combines direct radiance with the albedo-modulated indirect estimate; converge
-// mode takes the reference path tracer's complete sample from `direct`. Either is blended with
-// the history. Temporal mode reprojects through the motion vectors and rejects history
-// whose distance disagrees; converge mode is an unbiased 1/N mean for static views and tests.
-// History is reset on scene, camera and light commits.
+// Temporal and mean modes combine direct radiance with the albedo-modulated indirect estimate;
+// converge mode takes the reference path tracer's complete sample from `direct`. Either is blended
+// with the history. Temporal mode reprojects through the motion vectors and rejects history
+// whose distance disagrees; converge and mean modes are unbiased 1/N means for static views and
+// tests. History is reset on scene, camera and light commits.
 
 import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
@@ -33,7 +33,7 @@ void accumulateMain(uint3 id : SV_DispatchThreadID)
     float4 history = float4(0.0);
     if (gParams.reset == 0)
     {
-        if (gParams.mode == kAccumulateConverge)
+        if (gParams.mode != kAccumulateTemporal)
         {
             history = gStorageTextures[gParams.historyIn][id.xy];
         }

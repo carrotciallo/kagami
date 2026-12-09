@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-// Direct lighting with inline RayQuery shadow rays (Charter §9.4, §10), the real-time stand-in
-// until ReSTIR DI (docs/rendering.md §4.2): every light is sampled once per call (NEE owns the
-// analytic lights, weight 1), plus one §4.1 selection sample that counts only when it picks an
-// emissive triangle or the sky. Both are also reached by the indirect pass's cosine sample;
-// `misCosine` power-weights the diffuse part of their NEE against it.
+// Shadow rays and the direct lighting of indirect-bounce hits (Charter §9.4, §10): every light is
+// sampled once per call, plus one §4.1 selection sample that counts only when it picks an emissive
+// triangle or the sky. Nothing else reaches emitters from those hits, so each sample has weight 1.
+// Primary surfaces use ReSTIR DI instead (docs/rendering.md §4.2).
 
 import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
@@ -35,7 +34,7 @@ bool unoccluded(uint tlas, float3 origin, float3 direction, float distance)
 // sample per light (common/lights.slang) and one emissive-triangle or sky sample. `geometric` is the
 // geometric normal on the viewer's side, used to offset shadow rays.
 float3 directLighting(FrameConstants* frame, float3 p, float3 geometric, float3 v, MaterialSample m,
-                      bool misCosine, inout Random random)
+                      inout Random random)
 {
     float3 origin = offsetRayOrigin(p, geometric);
     float3 radiance = float3(0.0);
@@ -60,8 +59,7 @@ float3 directLighting(FrameConstants* frame, float3 p, float3 geometric, float3 
         return radiance;
     }
     BsdfValue f = evaluateBsdf(frame.bsdfLuts, m, v, es.direction, false);
-    float w = misCosine ? powerHeuristic(es.pdf, max(dot(m.normal, es.direction), 0.0) / kPi) : 1.0;
-    float3 contribution = (f.diffuse * w + f.specular) * es.value;
+    float3 contribution = (f.diffuse + f.specular) * es.value;
     if (any(contribution > 0.0) && unoccluded(frame.tlas, origin, es.direction, es.distance))
     {
         radiance += contribution;

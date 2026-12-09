@@ -6,7 +6,9 @@ kagami_add_slang_spirv(kagami_shaders
     SOURCES
         visbuffer.slang
         resolve.slang
-        direct.slang
+        di_candidates.slang
+        di_presample.slang
+        di_reuse.slang
         indirect.slang
         accumulate.slang
         spatial.slang

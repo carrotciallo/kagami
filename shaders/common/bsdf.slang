@@ -220,19 +220,18 @@ struct BsdfValue
     float3 specular;
 };
 
-BsdfValue evaluateBsdf(float* luts, MaterialSample m, float3 v, float3 l, bool inside)
+// evaluateBsdf with the lobes of (m, v) already decomposed, for callers that evaluate many `l`.
+BsdfValue evaluateLobes(BsdfLobes b, float3 n, float3 v, float3 l)
 {
     BsdfValue r;
     r.diffuse = float3(0.0);
     r.specular = float3(0.0);
-    float3 n = m.normal;
     float nv = dot(n, v);
     float nl = dot(n, l);
     if (nv <= kBsdfMinCos || nl <= kBsdfMinCos)
     {
         return r;
     }
-    BsdfLobes b = decompose(luts, m, nv, inside);
     float3 h = normalize(v + l);
     float nh = saturate(dot(n, h));
     float vh = saturate(dot(v, h));
@@ -245,17 +244,20 @@ BsdfValue evaluateBsdf(float* luts, MaterialSample m, float3 v, float3 l, bool i
     return r;
 }
 
-// Solid-angle pdf with which sampleBsdf produces `l` (any side), for MIS.
-float bsdfPdf(float* luts, MaterialSample m, float3 v, float3 l, bool inside)
+BsdfValue evaluateBsdf(float* luts, MaterialSample m, float3 v, float3 l, bool inside)
 {
-    float3 n = m.normal;
+    return evaluateLobes(decompose(luts, m, dot(m.normal, v), inside), m.normal, v, l);
+}
+
+// bsdfPdf with the lobes of (m, v) already decomposed.
+float lobesPdf(BsdfLobes b, float3 n, float3 v, float3 l)
+{
     float nv = dot(n, v);
     float nl = dot(n, l);
     if (nv <= kBsdfMinCos || abs(nl) <= kBsdfMinCos)
     {
         return 0.0;
     }
-    BsdfLobes b = decompose(luts, m, nv, inside);
     float a2 = b.alpha * b.alpha;
     float g1 = smithG1(nv, a2);
     float pdf = 0.0;
@@ -286,6 +288,12 @@ float bsdfPdf(float* luts, MaterialSample m, float3 v, float3 l, bool inside)
     float jacobian = b.eta * b.eta * abs(lh) / (denom * denom);
     float hPdf = g1 * vh * ggxD(saturate(dot(n, h)), a2) / nv;
     return b.probDielectric * (1.0 - fresnelDielectric(vh, b.eta)) * hPdf * jacobian;
+}
+
+// Solid-angle pdf with which sampleBsdf produces `l` (any side), for MIS.
+float bsdfPdf(float* luts, MaterialSample m, float3 v, float3 l, bool inside)
+{
+    return lobesPdf(decompose(luts, m, dot(m.normal, v), inside), m.normal, v, l);
 }
 
 struct BsdfSample

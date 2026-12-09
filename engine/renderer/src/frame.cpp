@@ -57,9 +57,12 @@ Result<void> Renderer::Impl::ensureHistory(platform::Extent extent) {
     for (std::size_t i = 0; i < history.size(); ++i) {
         device->destroyTexture(history[i].texture);
         device->destroyTexture(distance[i].texture);
+        device->destroyBuffer(diHistory[i].buffer);
         history[i] = {};
         distance[i] = {};
+        diHistory[i] = {};
     }
+    diHistoryValid = false;
     for (std::size_t i = 0; i < history.size(); ++i) {
         auto h = createHistory(*device, extent, rhi::Format::Rgba32Float, "history");
         if (!h) {
@@ -71,6 +74,15 @@ Result<void> Renderer::Impl::ensureHistory(platform::Extent extent) {
             return std::unexpected(d.error());
         }
         distance[i].texture = *d;
+        auto di = device->createBuffer(rhi::BufferDesc{
+            .size = std::uint64_t{extent.width} * extent.height * sizeof(gpu::DiHistory),
+            .usage = rhi::BufferUsage::Storage,
+            .category = rhi::MemoryCategory::TransientTargets,
+            .debugName = "di_history"});
+        if (!di) {
+            return std::unexpected(di.error());
+        }
+        diHistory[i].buffer = *di;
     }
     historyExtent = extent;
     return {};
@@ -186,6 +198,16 @@ void Renderer::Impl::declareGeometry(std::uint32_t historyIn, bool readbackDepth
     ids.depth = pass.write(ids.depth, rg::Access::DepthAttachmentWrite);
 }
 
+void Renderer::Impl::readShading(rg::PassBuilder& pass) const {
+    pass.read(ids.scene, rg::Access::StorageRead, kCompute);
+    pass.read(ids.bsdfLuts, rg::Access::StorageRead, kCompute);
+    pass.read(ids.tlas, rg::Access::AccelerationStructureRead, kCompute);
+    for (const rg::TextureId t : ids.gbuffer) {
+        pass.read(t, rg::Access::StorageRead, kCompute);
+    }
+    readSky(pass);
+}
+
 void Renderer::Impl::declareLighting(bool reference) {
     // docs/rendering.md §3.1: the BSDF compensation LUTs are generated once, by the first frame.
     ids.bsdfLuts = graph.importBuffer(
@@ -204,15 +226,6 @@ void Renderer::Impl::declareLighting(bool reference) {
             });
         ids.bsdfLuts = pass.write(ids.bsdfLuts, rg::Access::StorageWrite, kCompute);
     }
-    const auto readShading = [&](rg::PassBuilder& pass) {
-        pass.read(ids.scene, rg::Access::StorageRead, kCompute);
-        pass.read(ids.bsdfLuts, rg::Access::StorageRead, kCompute);
-        pass.read(ids.tlas, rg::Access::AccelerationStructureRead, kCompute);
-        for (const rg::TextureId t : ids.gbuffer) {
-            pass.read(t, rg::Access::StorageRead, kCompute);
-        }
-        readSky(pass);
-    };
     {
         auto pass = graph.addPass("resolve", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
             c.commands().bindPipeline(pipelines.resolve);
@@ -247,18 +260,7 @@ void Renderer::Impl::declareLighting(bool reference) {
         return;
     }
     ids.incident = createTarget(rhi::Format::Rgba32Float, rhi::TextureUsage::Storage, "incident");
-    {
-        auto pass = graph.addPass("direct", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
-            c.commands().bindPipeline(pipelines.direct);
-            c.commands().pushConstants(gpu::DirectParams{.frame = frameAddress,
-                                                         .gbuffer = gbufferSlots(c),
-                                                         .radiance = storageSlot(c, ids.direct),
-                                                         .padding = 0});
-            c.commands().dispatch(groups[0], groups[1], 1);
-        });
-        readShading(pass);
-        ids.direct = pass.write(ids.direct, rg::Access::StorageWrite, kCompute);
-    }
+    declareDirectLighting();
     {
         auto pass = graph.addPass("indirect", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
             c.commands().bindPipeline(pipelines.indirect);
@@ -275,10 +277,25 @@ void Renderer::Impl::declareLighting(bool reference) {
 
 void Renderer::Impl::declareAccumulation(const FrameDesc& frame) {
     const bool converge = frame.accumulation == Accumulation::Converge;
-    accumulateMode.mode = converge ? gpu::kAccumulateConverge : gpu::kAccumulateTemporal;
-    accumulateMode.reset = frame.resetHistory || !history[historyParity].written ? 1U : 0U;
-    accumulateMode.maxSamples = converge ? 0xFFFFFFFFU : kTemporalMaxSamples;
-    spatialEnabled = converge ? 0U : 1U;
+    const bool temporal = frame.accumulation == Accumulation::Temporal;
+    switch (frame.accumulation) {
+    case Accumulation::Temporal:
+        accumulateMode.mode = gpu::kAccumulateTemporal;
+        break;
+    case Accumulation::Converge:
+        accumulateMode.mode = gpu::kAccumulateConverge;
+        break;
+    case Accumulation::Mean:
+        accumulateMode.mode = gpu::kAccumulateMean;
+        break;
+    }
+    // A mode switch restarts the history (Mean starts its average there), not the reservoirs.
+    accumulateMode.reset = frame.resetHistory || !history[historyParity].written ||
+                                   frame.accumulation != lastAccumulation
+                               ? 1U
+                               : 0U;
+    accumulateMode.maxSamples = temporal ? kTemporalMaxSamples : 0xFFFFFFFFU;
+    spatialEnabled = temporal ? 1U : 0U;
     {
         auto pass = graph.addPass("accumulate", rhi::QueueType::Graphics,
                                   [this, converge](rg::PassContext& c) {
@@ -405,13 +422,18 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
         return r;
     }
 
+    const bool converge = frame.accumulation == Accumulation::Converge;
+    diTemporal = diHistoryValid && !frame.resetHistory && emitterTable.rebuilds == diHistoryRebuilds
+                     ? 1U
+                     : 0U;
+
     graph.reset();
     ids = {};
     const std::vector<rg::AccelerationStructureId> blas = declareUploads();
     declareTlas(blas, slot);
     declareGeometry(historyParity, has(target.readbacks, Readback::Depth));
     declareSky();
-    declareLighting(frame.accumulation == Accumulation::Converge);
+    declareLighting(converge);
     declareAccumulation(frame);
     declareOutput(frame, target);
     finishSky();
@@ -447,6 +469,10 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
         atmosphere.aerialWritten = true;
     }
     distance[out].written = true;
+    diHistory[out].written = diHistory[out].written || !converge;
+    diHistoryValid = !converge;
+    diHistoryRebuilds = emitterTable.rebuilds;
+    lastAccumulation = frame.accumulation;
     historyParity = out;
     if (wantsReadback) {
         readback.valid = true;
