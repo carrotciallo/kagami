@@ -267,7 +267,8 @@ kagami_add_slang_spirv(kagami_rhi_test_shaders SOURCES
     rhi/shaders/mesh_triangle.slang
     rhi/shaders/ray_query.slang
     rhi/shaders/bindless_sample.slang
-    rhi/shaders/buffer_checksum.slang)
+    rhi/shaders/buffer_checksum.slang
+    rhi/shaders/volume_texture.slang)
 
 # Environment shared by every GPU suite. Implicit layers (overlays, frame generators) are disabled
 # so results do not depend on the host. The loader keeps driver and layer libraries mapped until
