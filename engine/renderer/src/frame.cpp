@@ -354,6 +354,9 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     if (toSwapchain && has(target.readbacks, Readback::Display)) {
         return makeError(ErrorCode::InvalidArgument, "display readback needs an offscreen target");
     }
+    if (auto ready = waitPipelines(); !ready) {
+        return ready;
+    }
     const auto slotIndex = static_cast<std::uint32_t>(device->frameIndex() % rhi::kFramesInFlight);
     FrameSlot& slot = slots[slotIndex];
     frameExtent = target.extent;

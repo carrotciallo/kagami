@@ -88,9 +88,7 @@ Renderer::Impl::~Impl() {
         device->destroyBuffer(buffer);
     }
     device->destroySampler(sampler);
-    for (const rhi::PipelineHandle p : {pipelines.visbuffer, pipelines.resolve, pipelines.direct,
-                                        pipelines.indirect, pipelines.accumulate, pipelines.spatial,
-                                        pipelines.drt, pipelines.encode, pipelines.pick}) {
+    for (const rhi::PipelineHandle p : pipelines.all()) {
         device->destroyPipeline(p);
     }
 }
@@ -102,7 +100,7 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
     }
     constexpr std::array kVisFormats{rhi::Format::Rg32Uint, rhi::Format::Rg32Float,
                                      rhi::Format::R8Unorm};
-    auto mesh = device->createMeshPipeline(
+    auto mesh = device->createMeshPipelineAsync(
         rhi::MeshPipelineDesc{.task = {.spirv = *visbuffer, .entryPoint = "taskMain"},
                               .mesh = {.spirv = *visbuffer, .entryPoint = "meshMain"},
                               .fragment = {.spirv = *visbuffer, .entryPoint = "fragmentMain"},
@@ -137,13 +135,26 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
         if (!spirv) {
             return std::unexpected(spirv.error());
         }
-        auto pipeline = device->createComputePipeline(rhi::ComputePipelineDesc{
+        auto pipeline = device->createComputePipelineAsync(rhi::ComputePipelineDesc{
             .compute = {.spirv = *spirv, .entryPoint = e.entry}, .debugName = e.entry});
         if (!pipeline) {
             return std::unexpected(pipeline.error());
         }
         *e.out = *pipeline;
     }
+    return {};
+}
+
+Result<void> Renderer::Impl::waitPipelines() {
+    if (pipelinesReady) {
+        return {};
+    }
+    for (const rhi::PipelineHandle p : pipelines.all()) {
+        if (auto r = device->waitPipeline(p); !r) {
+            return r;
+        }
+    }
+    pipelinesReady = true;
     return {};
 }
 
