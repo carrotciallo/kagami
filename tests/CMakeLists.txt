@@ -583,7 +583,7 @@ if(UNIX)
             COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/support/render_demo_golden.sh"
                 $<TARGET_FILE:kagami_renderer_gpu_tests> $<TARGET_FILE:kagami_render_demo>
                 $<TARGET_FILE:kagami_render_demo_compare>
-                "${CMAKE_CURRENT_SOURCE_DIR}/data/render_demo_arc_b390.ppm" ${_pass})
+                "${CMAKE_CURRENT_SOURCE_DIR}/data/render_demo_avocado.ppm" ${_pass})
         set_tests_properties(renderer.render_demo.golden.${_pass} PROPERTIES
             SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu
             FAIL_REGULAR_EXPRESSION "${_kagami_validation_log_pattern}"

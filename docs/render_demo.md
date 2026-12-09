@@ -62,13 +62,14 @@ ctest --preset dev -R '^renderer\.(ldr_flip|render_demo\.golden\.(sync|gpuav))$'
 ```
 
 `renderer.render_demo.golden.{sync,gpuav}` renders a fresh 64-sample capture, then compares
-`color.ppm` with `tests/data/render_demo_arc_b390.ppm`. Both **mean ≤ 0.01** and **p95 ≤ 0.05**
+`color.ppm` with `tests/data/render_demo_avocado.ppm`. Both **mean ≤ 0.01** and **p95 ≤ 0.05**
 must pass. These are FLIP error values in `[0,1]`, not percentages or byte differences. Mean is
 the arithmetic mean over every pixel, including the background. P95 is the unweighted
 nearest-rank percentile: sort the per-pixel errors and select `ceil(0.95*N)-1` (zero-based).
 This bounds the typical worst 5% independently of the mean; it does not bound the maximum.
 
-Every run prints its `/tmp/kagami-render-demo-golden.*` directory. On a threshold failure it
+Every run prints its `/tmp/kagami-render-demo-golden.*` directory and removes it on success.
+On a threshold failure it
 exits nonzero and retains `error.ppm`: grayscale RGB8, `round(255*FLIP)` in each channel,
 black = 0 and white = 1. The candidate image and diagnostics remain beside it. Normal tests
 never update the committed golden. Missing supported hardware skips unless
@@ -80,10 +81,10 @@ committing. Run from the repository root:
 ```sh
 directory=$(mktemp -d /tmp/kagami-render-demo-regenerate.XXXXXX)
 build/dev/apps/kagami_render_demo --validation sync --output "$directory/capture"
-build/dev/tests/kagami_render_demo_compare tests/data/render_demo_arc_b390.ppm \
+build/dev/tests/kagami_render_demo_compare tests/data/render_demo_avocado.ppm \
     "$directory/capture/color.ppm" "$directory/error.ppm"
 # After reviewing an intentional rendering change, replace the golden explicitly:
-cp "$directory/capture/color.ppm" tests/data/render_demo_arc_b390.ppm
+cp "$directory/capture/color.ppm" tests/data/render_demo_avocado.ppm
 ```
 
 The initial golden is a 691,215-byte 640×360 P6 capture generated on Intel Arc B390 / ANV,
@@ -98,6 +99,8 @@ invalidates the old cooker cache. Local integration with that fix on main `ab04b
 dev and ASan Sync/GPU-AV captures at 0/0 using their own normally cooked assets. The golden and
 thresholds are unchanged; merge the cooker fix before this harness.
 
-These are initial regression limits, **not cross-vendor calibrated limits**: RX 7900 XT is
-unavailable on this host, so its delta still needs measurement. Measure that delta before
-changing thresholds or introducing a vendor-specific golden.
+The maintainer also measured RX 7900 XT / RADV / Mesa 26.3.1 on an idle GPU, using main
+`d3b6531` with the cooker fix and this harness. Both Sync and GPU-AV comparisons against the
+same Arc-produced golden yielded mean **0.001150127**, p95 **0.009943208**, with zero validation
+messages ([measurement](https://github.com/carrotciallo/kagami/pull/7#issuecomment-7537628924)).
+The existing limits therefore hold on both measured GPUs; no vendor-specific golden is needed.

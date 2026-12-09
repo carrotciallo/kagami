@@ -12,3 +12,4 @@ directory=$(mktemp -d /tmp/kagami-render-demo-golden.XXXXXX)
 printf 'Golden capture: %s\n' "$directory"
 "$demo" --validation "$validation" --output "$directory/capture"
 "$compare" "$golden" "$directory/capture/color.ppm" "$directory/error.ppm"
+rm -r -- "$directory"
