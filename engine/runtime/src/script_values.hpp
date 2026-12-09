@@ -21,8 +21,7 @@ void pushStruct(lua_State* state, const reflect::TypeInfo& type, std::span<const
 
 /// Overwrites the fields of `bytes` that the table at stack `index` names; on failure returns
 /// the reason (`bytes` may then be partly written).
-[[nodiscard]] std::optional<std::string> readStruct(lua_State* state, int index,
-                                                    const reflect::TypeInfo& type,
-                                                    std::span<std::byte> bytes);
+[[nodiscard]] std::optional<std::string>
+readStruct(lua_State* state, int index, const reflect::TypeInfo& type, std::span<std::byte> bytes);
 
 } // namespace kagami::runtime

@@ -11,7 +11,7 @@ namespace kagami::runtime {
 namespace {
 
 constexpr std::uint32_t kSessionMagic = 0x4C50524BU; // "KRPL"
-constexpr std::uint32_t kSessionVersion = 4; // 4: scripts + actions; 3/2: one each
+constexpr std::uint32_t kSessionVersion = 4;         // 4: scripts + actions; 3/2: one each
 
 // --- Leaf values (components use their generated serializers) ---------------------------------
 

@@ -117,8 +117,7 @@ enum class Scalar : std::uint8_t { F32, F64, I32, U32, U64 };
         return integral && value >= 0.0 && value <= UINT32_MAX &&
                put(static_cast<std::uint32_t>(value));
     case Scalar::U64:
-        return integral && value >= 0.0 && value < 0x1p53 &&
-               put(static_cast<std::uint64_t>(value));
+        return integral && value >= 0.0 && value < 0x1p53 && put(static_cast<std::uint64_t>(value));
     }
     return false;
 }
@@ -196,8 +195,7 @@ std::optional<std::string> readString(lua_State* state, int index, std::span<std
 
 std::optional<std::string> readEnum(lua_State* state, int index, const reflect::EnumInfo& info,
                                     std::span<std::byte> p) {
-    const char* text =
-        lua_type(state, index) == LUA_TSTRING ? lua_tostring(state, index) : nullptr;
+    const char* text = lua_type(state, index) == LUA_TSTRING ? lua_tostring(state, index) : nullptr;
     for (const reflect::EnumValue& entry : info.values) {
         if (text != nullptr && entry.name == text) {
             std::memcpy(p.data(), &entry.value, sizeof(entry.value));
@@ -208,7 +206,7 @@ std::optional<std::string> readEnum(lua_State* state, int index, const reflect::
 }
 
 std::optional<std::string> readElement(lua_State* state, int index, const FieldInfo& field,
-                                        std::span<std::byte> p);
+                                       std::span<std::byte> p);
 
 // NOLINTNEXTLINE(misc-no-recursion): nested schema structs; depth is bounded by the schema.
 std::optional<std::string> readFields(lua_State* state, int index, const reflect::TypeInfo& type,
@@ -245,9 +243,9 @@ std::optional<std::string> readFields(lua_State* state, int index, const reflect
         } else {
             for (std::uint32_t i = 0; i < field->count && !error; ++i) {
                 lua_rawgeti(state, value, static_cast<int>(i) + 1);
-                error = readElement(state, lua_absindex(state, -1), *field,
-                                    bytes.subspan(field->offset +
-                                                  (std::size_t{i} * reflect::elementSize(*field))));
+                error = readElement(
+                    state, lua_absindex(state, -1), *field,
+                    bytes.subspan(field->offset + (std::size_t{i} * reflect::elementSize(*field))));
                 lua_pop(state, 1);
             }
         }
@@ -262,7 +260,7 @@ std::optional<std::string> readFields(lua_State* state, int index, const reflect
 
 // NOLINTNEXTLINE(misc-no-recursion): nested schema structs; depth is bounded by the schema.
 std::optional<std::string> readElement(lua_State* state, int index, const FieldInfo& field,
-                                        std::span<std::byte> p) {
+                                       std::span<std::byte> p) {
     if (field.kind == FieldKind::Struct) {
         return readFields(state, index, *field.type, p);
     }
@@ -285,8 +283,8 @@ std::optional<std::string> readElement(lua_State* state, int index, const FieldI
     }
     for (int i = 0; i < n; ++i) {
         lua_rawgeti(state, index, i + 1);
-        const bool stored = lua_type(state, -1) == LUA_TNUMBER &&
-                            store(field.kind, p, i, lua_tonumber(state, -1));
+        const bool stored =
+            lua_type(state, -1) == LUA_TNUMBER && store(field.kind, p, i, lua_tonumber(state, -1));
         lua_pop(state, 1);
         if (!stored) {
             return std::format("expected an array of {} numbers in range", n);

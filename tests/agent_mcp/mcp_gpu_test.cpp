@@ -54,9 +54,11 @@ TEST_CASE("A6: rollback restores the hash; commit is captured and resets history
     const std::uint64_t panel = room.entity("panel");
 
     room.call("txn_begin");
-    const auto spawned =
-        room.call("entity_spawn", R"({"asset":"Avocado","components":{"Transform":{"position":[0,1,0],"scale":[2,2,2]}}})");
-    room.call("transform_set", std::format(R"({{"id":{},"value":{{"position":[0,0.5,2]}}}})", boombox));
+    const auto spawned = room.call(
+        "entity_spawn",
+        R"({"asset":"Avocado","components":{"Transform":{"position":[0,1,0],"scale":[2,2,2]}}})");
+    room.call("transform_set",
+              std::format(R"({{"id":{},"value":{{"position":[0,0.5,2]}}}})", boombox));
     room.call("light_set", std::format(R"({{"id":{},"value":{{"intensity":100}}}})", panel));
     room.call("entity_remove", std::format(R"({{"id":{}}})", room.entity("spot")));
     room.reject("light_set", std::format(R"({{"id":{},"value":{{"intensity":-1}}}})", panel));
@@ -110,11 +112,10 @@ TEST_CASE("A8: picks land within 1 mm, at the origin and 100 km away") {
         const Vec3d eye{0.4, 1.5, 0.3};
         room.call("view_capture", std::format(R"({{"width":{},"height":{}}})", kWidth, kHeight));
         room.call("camera_set", R"({"value":{"verticalFov":1.7453292519943295}})");
-        room.call(
-            "camera_look_at",
-            std::format(R"({{"position":[{},{},{}],"target":[{},{},{}]}})",
-                        origin.x + eye.x, origin.y + eye.y, origin.z + eye.z, origin.x + 3.0,
-                        origin.y + 0.5, origin.z + 4.0));
+        room.call("camera_look_at",
+                  std::format(R"({{"position":[{},{},{}],"target":[{},{},{}]}})", origin.x + eye.x,
+                              origin.y + eye.y, origin.z + eye.z, origin.x + 3.0, origin.y + 0.5,
+                              origin.z + 4.0));
         const runtime::Camera& camera = room.world.camera();
         const double tanHalf = std::tan(0.5 * double{camera.verticalFov});
         const double aspect = double{kWidth} / kHeight;
@@ -160,10 +161,9 @@ TEST_CASE("A8: picks land within 1 mm, at the origin and 100 km away") {
         const Vec3 rotated = rotate(transform->rotation, scaled);
         const Vec3d target = transform->position + Vec3d{rotated.x, rotated.y, rotated.z};
         room.call("camera_set", R"({"value":{"verticalFov":0.7853981633974483}})");
-        room.call(
-            "camera_look_at",
-            std::format(R"({{"position":[{},{},{}],"target":[{},{},{}]}})",
-                        target.x, target.y, target.z + 0.8, target.x, target.y, target.z));
+        room.call("camera_look_at",
+                  std::format(R"({{"position":[{},{},{}],"target":[{},{},{}]}})", target.x,
+                              target.y, target.z + 0.8, target.x, target.y, target.z));
         const auto entityPick = room.call("view_pick", R"({"u":0.5,"v":0.5})");
         REQUIRE(yyjson_get_bool(entityPick.get("hit")));
         CHECK(static_cast<std::uint64_t>(entityPick.number("entity")) == bottleId);

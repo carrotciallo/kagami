@@ -11,9 +11,9 @@
 #include <stb_image.h>
 
 #include <cmath>
-#include <numbers>
 #include <cstring>
 #include <format>
+#include <numbers>
 #include <string>
 #include <vector>
 
@@ -73,7 +73,9 @@ TEST_CASE("A3: long run with camera path, spinning object and MCP edits") {
         case 5:
             room.call("txn_begin");
             spawned = static_cast<std::uint64_t>(
-                room.call("entity_spawn", R"({"asset":"Avocado","components":{"Transform":{"position":[0,1,0],"scale":[3,3,3]}}})")
+                room.call(
+                        "entity_spawn",
+                        R"({"asset":"Avocado","components":{"Transform":{"position":[0,1,0],"scale":[3,3,3]}}})")
                     .number("id"));
             room.call("txn_commit");
             break;
@@ -88,8 +90,9 @@ TEST_CASE("A3: long run with camera path, spinning object and MCP edits") {
         }
         case 19:
             // Point-light candela from 2000-2600 lm.
-            room.call("light_set", std::format(R"({{"id":{},"value":{{"intensity":{}}}}})", spot,
-                                               (2000 + ((f % 7) * 100)) / (4.0 * std::numbers::pi)));
+            room.call("light_set",
+                      std::format(R"({{"id":{},"value":{{"intensity":{}}}}})", spot,
+                                  (2000 + ((f % 7) * 100)) / (4.0 * std::numbers::pi)));
             break;
         case 26:
             room.call("txn_begin");

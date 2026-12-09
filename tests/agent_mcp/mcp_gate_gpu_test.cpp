@@ -22,10 +22,11 @@ constexpr std::uint32_t kHeight = 180;
 
 std::uint64_t spawnCrate(McpRoom& room, std::string_view asset) {
     return static_cast<std::uint64_t>(
-        room.call("entity_spawn",
-                  std::format(
-                      R"({{"name":"crate","asset":"{}","components":{{"Transform":{{"position":[0,2,0]}},"RigidBody":{{"motion":"Static","halfExtents":[0.15,0.15,0.15]}}}}}})",
-                      asset))
+        room.call(
+                "entity_spawn",
+                std::format(
+                    R"({{"name":"crate","asset":"{}","components":{{"Transform":{{"position":[0,2,0]}},"RigidBody":{{"motion":"Static","halfExtents":[0.15,0.15,0.15]}}}}}})",
+                    asset))
             .number("id"));
 }
 
@@ -38,8 +39,8 @@ std::pair<std::uint64_t, double> brightestRectLight(McpRoom& room) {
     yyjson_arr_iter iter = yyjson_arr_iter_with(scene.get("entities"));
     while ((entity = yyjson_arr_iter_next(&iter)) != nullptr) {
         yyjson_val const* light = yyjson_obj_get(yyjson_obj_get(entity, "components"), "Light");
-        if (light == nullptr || std::string_view(yyjson_get_str(yyjson_obj_get(light, "kind"))) !=
-                                    "Rect") {
+        if (light == nullptr ||
+            std::string_view(yyjson_get_str(yyjson_obj_get(light, "kind"))) != "Rect") {
             continue;
         }
         const double intensity = yyjson_get_num(yyjson_obj_get(light, "intensity"));
@@ -59,8 +60,7 @@ TEST_CASE("Phase 6 gate: layout, over-exposure fix and rollback of a rejected ed
     room.call(
         "entity_spawn",
         R"({"name":"floor","components":{"Transform":{"position":[0,-0.05,0]},"RigidBody":{"motion":"Static","halfExtents":[3,0.05,4]}}})");
-    const std::array<std::uint64_t, 3> row{spawnCrate(room, "Avocado"),
-                                           spawnCrate(room, "BoomBox"),
+    const std::array<std::uint64_t, 3> row{spawnCrate(room, "Avocado"), spawnCrate(room, "BoomBox"),
                                            spawnCrate(room, "WaterBottle")};
     const std::uint64_t beside = spawnCrate(room, "Avocado");
     room.call("layout_row",

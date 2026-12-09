@@ -37,7 +37,6 @@ namespace {
 
 constexpr std::size_t kMaxNameBytes = sizeof(Name::value) - 1;
 
-
 [[nodiscard]] Result<void> validatePhysics(const Registry& registry, const SpawnEntity& c) {
     if (!c.rigidBody && !c.character) {
         return {};
@@ -324,12 +323,11 @@ Result<World> World::create(const Snapshot& snapshot, JobSystem* jobs) {
 Snapshot World::snapshot() const {
     BinaryWriter physics;
     physics_.saveState(physics);
-    return Snapshot{
-        .registry = registry_,
-        .scripts = scripts_,
-        .physics = physics.take(),
-        .tick = tickIndex_,
-        .actions = actions_};
+    return Snapshot{.registry = registry_,
+                    .scripts = scripts_,
+                    .physics = physics.take(),
+                    .tick = tickIndex_,
+                    .actions = actions_};
 }
 
 std::uint64_t World::stateHash() const {
