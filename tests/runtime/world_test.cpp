@@ -83,6 +83,9 @@ TEST_CASE("commands validate at the boundary and leave state untouched on reject
     SetLight negativeRadius = dimmed(world, spot, 800.0F);
     negativeRadius.light.radius = -0.1F;
     CHECK_FALSE(world.apply(negativeRadius).has_value());
+    SetLight negativeDisk = dimmed(world, spot, 800.0F);
+    negativeDisk.light.angularRadius = -0.1F;
+    CHECK_FALSE(world.apply(negativeDisk).has_value());
     REQUIRE(world.apply(dimmed(world, spot, 1600.0F)).has_value());
     const auto* light = world.registry().get<Light>(spot);
     REQUIRE(light != nullptr);
@@ -90,7 +93,16 @@ TEST_CASE("commands validate at the boundary and leave state untouched on reject
     auto longName = spotLight();
     longName.name.assign(64, 'x');
     CHECK_FALSE(world.apply(longName).has_value());
-    REQUIRE(world.journal().size() == 2);
+    // At most one Sun light: a second one is rejected whether spawned or set.
+    auto sun = spotLight();
+    sun.light = Light{.kind = LightKind::Sun};
+    const Entity first = spawn(world, sun);
+    CHECK_FALSE(world.apply(sun).has_value());
+    SetLight secondSun = dimmed(world, spot, 1600.0F);
+    secondSun.light.kind = LightKind::Sun;
+    CHECK_FALSE(world.apply(secondSun).has_value());
+    REQUIRE(world.apply(dimmed(world, first, 10.0F)).has_value()); // The sun itself may change.
+    REQUIRE(world.journal().size() == 4);
     // Outside a transaction every command is its own transaction.
     CHECK(world.journal()[0].transaction == 1);
     CHECK(world.journal()[1].transaction == 2);

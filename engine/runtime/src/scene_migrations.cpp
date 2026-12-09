@@ -206,7 +206,7 @@ Result<std::string> migrateSceneJson(std::string_view json) {
         return std::string(json);
     }
     // Add a step here per schema version bump.
-    static_assert(kSchemaVersion == 3, "add a migration step for the new schema version");
+    static_assert(kSchemaVersion == 4, "add a migration step for the new schema version");
     json::MutDoc migrated(yyjson_doc_mut_copy(doc->get(), nullptr));
     if (version == 1) {
         auto v2 = migrateV1(root);
@@ -215,10 +215,11 @@ Result<std::string> migrateSceneJson(std::string_view json) {
         }
         migrated = std::move(*v2);
     }
-    // v2 → v3: Light gains optional fields only (`radius`), so only the version changes.
+    // v2 → v3 (Light `radius`) and v3 → v4 (Light `angularRadius`, LightKind `Sun`,
+    // Environment `mode`) add optional fields and enumerators only, so only the version changes.
     yyjson_mut_val* out = yyjson_mut_doc_get_root(migrated.get());
     yyjson_mut_obj_put(out, yyjson_mut_str(migrated.get(), "schema_version"),
-                       yyjson_mut_uint(migrated.get(), 3));
+                       yyjson_mut_uint(migrated.get(), kSchemaVersion));
     return json::write(migrated.get(), YYJSON_WRITE_PRETTY_TWO_SPACES) + '\n';
 }
 

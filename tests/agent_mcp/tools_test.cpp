@@ -117,6 +117,19 @@ TEST_CASE("generated struct tools merge the given fields over the current value"
     CHECK(light->intensity == doctest::Approx(100.0F));
     CHECK(room.error("light_set", std::format(R"({{"id":{},"value":{{"radius":-1}}}})", lamp))
               .contains("radius"));
+    // At most one sun (docs/rendering.md §3.4), with a disk of angularRadius.
+    const std::uint64_t sun = Room::number(
+        room.ok(
+            "entity_spawn",
+            R"({"name":"sun","components":{"Transform":{},"Light":{"kind":"Sun","intensity":1e5,"angularRadius":0.004654}}})"),
+        "id");
+    CHECK(
+        room.world.registry().get<runtime::Light>(runtime::entityFromPacked(sun))->angularRadius ==
+        doctest::Approx(0.004654F));
+    CHECK(room.error("light_set", std::format(R"({{"id":{},"value":{{"kind":"Sun"}}}})", lamp))
+              .contains("Sun"));
+    CHECK(room.error("light_set", std::format(R"({{"id":{},"value":{{"angularRadius":-1}}}})", sun))
+              .contains("angularRadius"));
     room.ok("camera_set", R"({"value":{"ev100":3.5}})");
     CHECK(room.world.camera().ev100 == doctest::Approx(3.5F));
     CHECK(room.session.toolsJson().contains("\"halfExtents\"")); // generated RigidBody schema

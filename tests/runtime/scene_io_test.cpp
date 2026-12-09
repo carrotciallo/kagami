@@ -50,7 +50,7 @@ std::string errorOf(std::string_view json) {
 TEST_CASE("v1 scenes migrate to v3 components and resources") {
     const auto migrated = runtime::migrateSceneJson(kV1Scene);
     REQUIRE(migrated.has_value());
-    CHECK(migrated->find("\"schema_version\": 3") != std::string::npos);
+    CHECK(migrated->find("\"schema_version\": 4") != std::string::npos);
 
     const auto parsed = runtime::parseSceneJson(kV1Scene);
     REQUIRE(parsed.has_value());
@@ -106,12 +106,12 @@ TEST_CASE("source and cooked scenes round-trip to the same state hash") {
     CHECK(restored->stateHash() == edited.stateHash());
 }
 
-TEST_CASE("v2 scenes migrate to v3 and spot lights keep their sphere radius") {
+TEST_CASE("v2 scenes migrate to v4; spot radius, sun disks and the atmosphere round-trip") {
     constexpr std::string_view kV2Scene = R"({"schema_version": 2, "entities": [{"id": 1,
         "components": {"Light": {"kind": "Spot", "intensity": 100}}}]})";
     const auto migrated = runtime::migrateSceneJson(kV2Scene);
     REQUIRE(migrated.has_value());
-    CHECK(migrated->find("\"schema_version\": 3") != std::string::npos);
+    CHECK(migrated->find("\"schema_version\": 4") != std::string::npos);
     const auto parsed = runtime::parseSceneJson(kV2Scene);
     REQUIRE(parsed.has_value());
     const runtime::Entity entity = *parsed->entities().begin();
@@ -122,11 +122,22 @@ TEST_CASE("v2 scenes migrate to v3 and spot lights keep their sphere radius") {
         "components": {"Light": {"kind": "Spot", "intensity": 100, "radius": 0.25}}}]})");
     REQUIRE(sphere.has_value());
     CHECK(sphere->get<runtime::Light>(*sphere->entities().begin())->radius == 0.25F);
+
+    const auto sky = runtime::parseSceneJson(R"({"schema_version": 4,
+        "resources": {"Environment": {"mode": "Atmosphere"}},
+        "entities": [{"id": 1, "components": {"Light": {"kind": "Sun", "intensity": 1e5,
+                                                        "angularRadius": 0.004654}}}]})");
+    REQUIRE(sky.has_value());
+    const auto* sun = sky->get<runtime::Light>(*sky->entities().begin());
+    REQUIRE(sun != nullptr);
+    CHECK(sun->kind == runtime::LightKind::Sun);
+    CHECK(sun->angularRadius == 0.004654F);
+    CHECK(sky->resource<runtime::Environment>().mode == runtime::EnvironmentMode::Atmosphere);
 }
 
 TEST_CASE("malformed scenes are rejected with the offending path") {
     CHECK(errorOf("{").find("JSON parse error") != std::string::npos);
-    CHECK(errorOf(R"({"schema_version": 4, "entities": []})").find("schema_version") !=
+    CHECK(errorOf(R"({"schema_version": 5, "entities": []})").find("schema_version") !=
           std::string::npos);
     CHECK(errorOf(R"({"schema_version": 2, "entities": [{"id": 1, "components": {"Bogus": {}}}]})")
               .find("entities[0].components.Bogus") != std::string::npos);

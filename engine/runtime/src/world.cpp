@@ -70,6 +70,9 @@ constexpr std::size_t kMaxNameBytes = sizeof(Name::value) - 1;
         if (auto valid = validateLight(*c.light); !valid) {
             return std::unexpected(valid.error());
         }
+        if (auto valid = validateSun(registry, Entity{}, *c.light); !valid) {
+            return std::unexpected(valid.error());
+        }
     }
     if (c.script && !validScriptName(std::string_view(c.script->name.data(),
                                                       strnlen(c.script->name.data(), 64)))) {
@@ -153,6 +156,9 @@ constexpr std::size_t kMaxNameBytes = sizeof(Name::value) - 1;
         return makeError(ErrorCode::NotFound, "no light entity with that id");
     }
     if (auto valid = validateLight(c.light); !valid) {
+        return std::unexpected(valid.error());
+    }
+    if (auto valid = validateSun(registry, c.entity, c.light); !valid) {
         return std::unexpected(valid.error());
     }
     *current = c.light;

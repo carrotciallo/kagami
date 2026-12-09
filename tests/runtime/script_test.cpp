@@ -222,6 +222,21 @@ end
     CHECK(world.scriptErrors()[0].message.contains("kinematic"));
 }
 
+TEST_CASE("scripts cannot add a second Sun light") {
+    World world = makeWorld();
+    REQUIRE(world.apply(SpawnEntity{.name = "sun", .light = Light{.kind = LightKind::Sun}})
+                .has_value());
+    load(world, "usurper", R"(
+function tick(self)
+    local ok, err = pcall(kagami.set, self, "Light", { kind = "Sun" })
+    if ok or not string.find(err, "Sun") then error("a second Sun was accepted") end
+end
+)");
+    (void)spawnScripted(world, "usurper");
+    world.tick();
+    CHECK(world.scriptErrors().empty());
+}
+
 TEST_CASE("SetScript validates names and sources and is journaled") {
     World world = makeWorld();
     CHECK_FALSE(world.apply(SetScript{.name = "a b", .source = "function tick() end"}));

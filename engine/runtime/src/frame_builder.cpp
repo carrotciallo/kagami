@@ -30,6 +30,7 @@ constexpr Mat3d kRec2020ToXyz = color::rgbToXyz(color::kRec2020);
 [[nodiscard]] renderer::LightType lightType(LightKind kind) {
     switch (kind) {
     case LightKind::Directional:
+    case LightKind::Sun:
         return renderer::LightType::Directional;
     case LightKind::Spot:
         return renderer::LightType::Spot;
@@ -38,6 +39,20 @@ constexpr Mat3d kRec2020ToXyz = color::rgbToXyz(color::kRec2020);
     }
     KAGAMI_ASSERT(false, "invalid LightKind");
     return renderer::LightType::Directional;
+}
+
+[[nodiscard]] renderer::EnvironmentDesc environmentOf(const Environment& environment) {
+    renderer::EnvironmentDesc desc{
+        .radiance = {environment.radiance.x, environment.radiance.y, environment.radiance.z}};
+    switch (environment.mode) {
+    case EnvironmentMode::Uniform:
+        desc.mode = renderer::EnvironmentMode::Uniform;
+        break;
+    case EnvironmentMode::Atmosphere:
+        desc.mode = renderer::EnvironmentMode::Atmosphere;
+        break;
+    }
+    return desc;
 }
 
 [[nodiscard]] renderer::CameraDesc cameraOf(const Camera& camera) {
@@ -101,7 +116,9 @@ Result<void> FrameBuilder::addLight(Entity entity, const Light& light,
                                           .innerConeAngle = light.innerCone,
                                           .outerConeAngle = light.outerCone,
                                           .size = {light.size.x, light.size.y},
-                                          .radius = light.radius});
+                                          .radius = light.radius,
+                                          .angularRadius = light.angularRadius,
+                                          .sun = light.kind == LightKind::Sun});
     if (light.kind != LightKind::Rect) {
         return {};
     }
@@ -168,8 +185,7 @@ Result<renderer::FrameDesc> FrameBuilder::build(const World& world, const AssetL
         .previousCamera = previousCamera_.value_or(camera),
         .instances = instances_,
         .lights = lights_,
-        .environment = {.radiance = {world.environment().radiance.x, world.environment().radiance.y,
-                                     world.environment().radiance.z}},
+        .environment = environmentOf(world.environment()),
         .resetHistory = reset,
         .frameIndex = frameIndex_++,
     };

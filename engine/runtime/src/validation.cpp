@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "validation.hpp"
 
+#include <kagami/core/math.hpp>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -62,7 +64,25 @@ Result<void> validateLight(const Light& light) {
     if (!std::isfinite(light.radius) || light.radius < 0.0F) {
         return makeError(ErrorCode::InvalidArgument, "light radius must be finite and >= 0");
     }
+    if (!std::isfinite(light.angularRadius) || light.angularRadius < 0.0F ||
+        light.angularRadius >= 0.5F * kPi) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "light angularRadius must be in [0, pi/2) radians");
+    }
     return validateColor(light.color);
+}
+
+Result<void> validateSun(const Registry& registry, Entity self, const Light& light) {
+    if (light.kind != LightKind::Sun) {
+        return {};
+    }
+    for (const Entity e : registry.entities()) {
+        const auto* other = registry.get<Light>(e);
+        if (e != self && other != nullptr && other->kind == LightKind::Sun) {
+            return makeError(ErrorCode::InvalidArgument, "a world holds at most one Sun light");
+        }
+    }
+    return {};
 }
 
 Result<void> validateSpin(const Spin& spin) {
