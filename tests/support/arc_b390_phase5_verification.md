@@ -40,9 +40,27 @@ The dev failure is `apps.mirror0.perf`, whose A4 gate uses the RX 7900 XT refere
 ```text
 A4 perf: 340 frames at 1920x1080, 1589632 triangles submitted
 A4 GPU frame: median 29.427 ms, p95 29.823 ms (budget 8 ms)
+  pass accumulate         median 1.879 ms
+  pass build_tlas         median 0.484 ms
+  pass direct             median 2.304 ms
+  pass drt                median 0.602 ms
+  pass encode             median 0.194 ms
+  pass indirect           median 3.069 ms
+  pass resolve            median 1.097 ms
+  pass spatial            median 4.104 ms
+  pass upload_instances   median 0.003 ms
+  pass visbuffer          median 1.407 ms
+  memory geometry                 3.5 MiB
+  memory textures                 90.0 MiB
+  memory acceleration_structures  10.1 MiB
+  memory transient_targets        430.5 MiB
+  memory staging                  0.1 MiB
 A4 memory: 534.1 MiB in categories, 831.8 MiB device-local reported by the driver
 A4 budget exceeded
 ```
+
+The full timing/memory output above was extracted from the original baseline log, not a new
+benchmark run. Per-pass medians are not additive into a frame-time estimate.
 
 The threshold was left unchanged. This result does not meet the reference frame-time budget;
 it is not a successful performance gate. All dev functional and validation tests passed,
@@ -147,3 +165,23 @@ KAGAMI_TEST_VALIDATION=off KAGAMI_REQUIRE_GPU=1 \
 Window suites create their own Weston through `tests/support/headless_wayland.sh`. Do not use
 the `live` label for this verification. Benchmark numbers apply only to the GPU/driver named
 above. RX 7900 XT measurements were not repeated on this host.
+
+## Follow-up on main `ab04bce`
+
+After the maintainer added the ANV-only suppression, the updated main was configured and fully
+built under TSan (including the new Phase 6 sources) and the full preset re-run on the same B390:
+**53 passed / 0 failed / 0 skipped**, CTest exit **0**, 580.24 seconds. All private Weston window
+and offscreen suites passed, with zero Vulkan validation warning/error messages and no
+unsuppressed TSan warnings. This follow-up does not replace the original unsuppressed result.
+
+A targeted audit ran the async pipeline-cache case with `print_suppressions=1`: the committed
+rules exited 0 and reported **2 matches of `race:libvulkan_intel.so`**, with all 17 assertions
+passing. Using only the original validation-layer lock-order suppression in a temporary file
+reproduced one data-race report and exit 66. Its conflicting writes were again `memcpy` and
+`mmap64` inside ANV, at offsets `0x6fbda` and `0xf741`, reached through the two pipeline workers.
+No engine-frame suppression was introduced. This comparison verifies the observed report and
+rule behavior; a library-wide rule cannot prove that every possible future driver race is benign.
+
+The BC7 artifact discrepancy was subsequently isolated to a BC6H/BC7 C++ symbol collision in
+CMP_Core; the fix and CPU regression are tracked separately in issue #6. No renderer-side
+fallback or suppression was added for that defect.
