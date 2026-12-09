@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Long validation run with MCP edits (A3), large-world precision (A11) and FLIP goldens of the
 // room (A5d).
-#include "flip_compare.hpp"
+#include "ldr_flip.hpp"
 #include "mcp_fixtures.hpp"
 
 #include <kagami/agent_mcp/perception.hpp>
@@ -33,12 +33,33 @@ std::string cameraJson(const Vec3d& position, const Vec3d& target) {
 
 std::vector<std::uint8_t> displayBytes(const renderer::FrameReadback& frame) {
     std::vector<std::uint8_t> bytes;
+    bytes.reserve(frame.display.size() * 4);
     for (const std::uint32_t w : frame.display) {
         for (unsigned shift = 0; shift < 32U; shift += 8U) {
             bytes.push_back(static_cast<std::uint8_t>(w >> shift));
         }
     }
     return bytes;
+}
+
+// Strip alpha once at the test boundary; the renderer/readback formats stay unchanged.
+std::vector<std::uint8_t> rgbBytes(std::span<const std::uint8_t> rgba) {
+    std::vector<std::uint8_t> rgb((rgba.size() / 4) * 3);
+    for (std::size_t pixel = 0; pixel < rgba.size() / 4; ++pixel) {
+        for (std::size_t channel = 0; channel < 3; ++channel) {
+            rgb[(pixel * 3) + channel] = rgba[(pixel * 4) + channel];
+        }
+    }
+    return rgb;
+}
+
+double meanFlip(std::span<const std::uint8_t> reference, std::span<const std::uint8_t> candidate) {
+    const auto referenceRgb = rgbBytes(reference);
+    const auto candidateRgb = rgbBytes(candidate);
+    return value(ldr_flip::compare({kWidth, kHeight, std::span<const std::uint8_t>(referenceRgb)},
+                                   {kWidth, kHeight, std::span<const std::uint8_t>(candidateRgb)}),
+                 "LDR-FLIP comparison")
+        .mean;
 }
 
 /// Converged (1/N) render of the current view.
@@ -152,7 +173,7 @@ TEST_CASE("A11: the room 100 km away matches the origin render and motion vector
     };
     const Result near = render({});
     const Result far = render({100'000.0, 0.0, 0.0});
-    const float flip = meanFlip(near.display, far.display, kWidth, kHeight);
+    const double flip = meanFlip(near.display, far.display);
     MESSAGE("A11 mean FLIP " << flip);
     CHECK(flip <= kFlipThreshold);
     REQUIRE(near.motion.size() == far.motion.size());
@@ -202,7 +223,7 @@ TEST_CASE("A5d: FLIP goldens of three room views") {
         REQUIRE(golden != nullptr);
         REQUIRE(w == static_cast<int>(kWidth));
         REQUIRE(h == static_cast<int>(kHeight));
-        const float flip = meanFlip(std::span(golden.get(), rgba.size()), rgba, kWidth, kHeight);
+        const double flip = meanFlip(std::span(golden.get(), rgba.size()), rgba);
         MESSAGE("golden view " << v << " mean FLIP " << flip);
         CHECK(flip <= kFlipThreshold);
     }

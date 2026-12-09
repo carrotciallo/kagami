@@ -52,8 +52,8 @@ readback formats together at an odd 65 × 63 extent. `apps.render_demo.sync` and
 The test-only `kagami_ldr_flip` library independently implements the color and feature pipelines
 in [Andersson et al. (2020)](https://doi.org/10.1145/3406183), sections 4.1–4.3. It accepts tightly
 packed RGB8 or float RGB in sRGB or linear Rec.709, rejects nonfinite/out-of-range floats, and
-uses 67 pixels/degree with replicated borders. It does not link the older NVIDIA FLIP wrapper
-used by other renderer tests. There is no HDR-FLIP path.
+uses 67 pixels/degree with replicated borders. The demo and room regression suites share this
+implementation; no external FLIP header is fetched. There is no HDR-FLIP path.
 
 ```sh
 cmake --build --preset dev --target kagami_render_demo kagami_renderer_gpu_tests \

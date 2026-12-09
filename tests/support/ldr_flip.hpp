@@ -27,7 +27,7 @@ struct Comparison {
 };
 
 /// Original implementation of Andersson et al. (2020), equations 4–10, at 67 pixels/degree.
-/// Replicate borders. Test-only; does not use the existing NVIDIA FLIP wrapper or dependency.
+/// Replicate borders. Test-only; no external FLIP implementation or dependency.
 [[nodiscard]] Result<Comparison> compare(const Image& reference, const Image& candidate);
 
 } // namespace kagami::test::ldr_flip
