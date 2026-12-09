@@ -85,11 +85,15 @@ queries (`World::castRay`, `World::overlapBox`) before applying it:
   256 queued lines; beyond that it stops reading until the host drains the queue.
 - **Numbers.** Values that overflow their float or integer field are rejected, and queries
   refuse degenerate rotations, extents and directions.
-- **Shell-like text.** Any string, keys included and at any depth, is rejected if it holds a
-  control character or one of `` ` $ ; | & < > \ ``. No tool passes text to a shell; the check
-  rejects confused or injected input early. The only exemption is the `source` argument of
-  `script_load`, because Luau source holds newlines and comparisons. Source reaches only the
-  sandboxed Luau compiler.
+- **Text.** Argument strings are ordinary text: no tool passes them to a shell, so characters
+  such as `;`, `|`, `>`, `$` and backslashes are accepted wherever the field's own rule allows
+  them. Earlier revisions scanned every argument string for shell metacharacters and rejected the
+  whole call; that protected nothing (the text never reached a shell) and refused names, labels
+  and Luau source that a scene legitimately contains.
+- **Fixed-size text.** `Name` components (at most 63 bytes) and reflection `String64` fields are
+  NUL-padded and read back with `strnlen`, so an embedded NUL would silently truncate the value.
+  Both boundaries reject one instead: `entity_spawn` for the name, the scene reader for every
+  `String64` field. Script names keep their own rule, `[A-Za-z0-9_.-]{1,63}`.
 - **File writes.** `scene_save` writes only `.json` paths made of `[A-Za-z0-9._/-]` and without
   `..`. A relative path resolves against `projectRoot`; an absolute path must lie under
   `/tmp/kagami-<name>/`, and that directory must be a real directory in `/tmp`, not a link. The

@@ -149,6 +149,11 @@ Result<void> readText(const FieldInfo& field, yyjson_val const* value, std::span
             return invalid(path,
                            std::format("expected a string of at most {} bytes", dst.size() - 1));
         }
+        // String64 is NUL-padded and read back with strnlen, so an embedded NUL would truncate the
+        // value instead of being rejected. Check it where the text enters the fixed-size buffer.
+        if (text.contains('\0')) {
+            return invalid(path, "expected a string without NUL");
+        }
         std::ranges::fill(dst, std::byte{0});
         std::memcpy(dst.data(), text.data(), text.size());
         return {};
