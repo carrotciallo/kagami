@@ -7,7 +7,7 @@
 
 An experimental cross-platform 3D and HD-2D game engine written in **C++23** and **Slang**, architected from the ground up around hardware ray tracing as the sole lighting truth, end-to-end GPU-driven execution on **Vulkan 1.4**, native wide-gamut HDR, and an agent-native **MCP** control plane.
 
-> **Early Development**: Kagami is built incrementally against strict automated gates ([docs/roadmap.md](./docs/roadmap.md)). Subsystems through Phase 4 (*Mirror-0*, [go/no-go approved](./docs/rfc/0001-mirror-0-review.md)) are complete. Phases 5a (Schema, ECS & Cooker) and 5b (Tier 1 Physics & Deterministic Replay) are complete. Phase 6 (MCP Control Plane v1 & Scripting) is implemented, externally audited and locally verified on CPU; its GPU re-run after the audit fixes and hosted CI are pending.
+> **Early Development**: Kagami is built incrementally against strict automated gates ([docs/roadmap.md](./docs/roadmap.md)). Subsystems through Phase 4 (*Mirror-0*, [go/no-go approved](./docs/rfc/0001-mirror-0-review.md)) are complete. Phases 5a (Schema, ECS & Cooker), 5b (Tier 1 Physics & Deterministic Replay) and 6 (MCP Control Plane v1 & Scripting) are complete; the Phase 6 GPU re-run after its audit fixes is deferred. Next: Phase 7a (Lighting Quality, Denoising, TAAU & Full HDR).
 
 ---
 
