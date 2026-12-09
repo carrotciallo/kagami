@@ -218,8 +218,9 @@ TEST_CASE("rays and overlaps report bodies in id order, also 100 km from the ori
             world.overlaps(probe, {.position = {origin.x + 2.4, origin.y + 0.5, origin.z}}, 0.01F);
         REQUIRE(touching.has_value());
         CHECK(*touching == std::vector{*first, *other});
-        const auto ignoring = world.overlaps(
-            probe, {.position = {origin.x + 2.4, origin.y + 0.5, origin.z}}, 0.01F, *first);
+        const auto ignoring =
+            world.overlaps(probe, {.position = {origin.x + 2.4, origin.y + 0.5, origin.z}}, 0.01F,
+                           std::array{*first});
         CHECK(ignoring.value_or(std::vector<physics::BodyId>{}) == std::vector{*other});
         const auto clear =
             world.overlaps(probe, {.position = {origin.x - 5.0, origin.y + 0.5, origin.z}}, 0.01F);

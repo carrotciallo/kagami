@@ -137,14 +137,16 @@ public:
     // Queries read the state after the last step or edit; characters are not bodies and are
     // never reported.
 
-    /// The closest body other than `ignore` hit within `maxDistance` meters from `origin` along
+    /// The closest body not in `ignore` hit within `maxDistance` meters from `origin` along
     /// unit `direction`.
     [[nodiscard]] std::optional<RayHit> castRay(const Vec3d& origin, const Vec3& direction,
-                                                double maxDistance, BodyId ignore = {}) const;
+                                                double maxDistance,
+                                                std::span<const BodyId> ignore = {}) const;
     /// Bodies whose shapes `shape` at `pose` penetrates deeper than `tolerance` meters, in
     /// ascending id order, excluding `ignore`. Fails when `shape` is invalid.
     [[nodiscard]] Result<std::vector<BodyId>> overlaps(const ShapeDesc& shape, const Pose& pose,
-                                                       float tolerance, BodyId ignore = {}) const;
+                                                       float tolerance,
+                                                       std::span<const BodyId> ignore = {}) const;
 
     /// Removes every body and character (before a rebuild).
     void clear();

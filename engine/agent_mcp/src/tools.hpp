@@ -80,6 +80,9 @@ template <typename T>
 struct LocalBox {
     Vec3 center;
     Vec3 halfExtents;
+    /// Above 0 for spheres and capsules: the shape is a segment along local Y of half-length
+    /// halfExtents.y - radius, swept by this radius, which keeps rotated bounds tight.
+    float radius = 0.0F;
 };
 
 /// From its RigidBody shape, else its Model's asset bounds; none without either.

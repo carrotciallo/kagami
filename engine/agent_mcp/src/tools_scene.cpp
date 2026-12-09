@@ -4,8 +4,10 @@
 #include "tools.hpp"
 
 #include <cmath>
+#include <filesystem>
 #include <fstream>
 #include <string>
+#include <system_error>
 
 namespace kagami::agent_mcp {
 namespace {
@@ -199,8 +201,8 @@ ToolOutput Session::loadScript(const ToolCall& call) {
     if (!name || !source) {
         return toolError("script_load needs a name and a source");
     }
-    auto applied = apply(runtime::SetScript{.name = std::string(*name),
-                                            .source = std::string(*source)});
+    auto applied =
+        apply(runtime::SetScript{.name = std::string(*name), .source = std::string(*source)});
     if (!applied) {
         return toolError(applied.error().message);
     }
@@ -223,6 +225,25 @@ ToolOutput Session::scriptErrors() const {
     }
     yyjson_mut_val* root = yyjson_mut_obj(doc.get());
     yyjson_mut_obj_add_val(doc.get(), root, "errors", list);
+    return toolResult(doc.get(), root);
+}
+
+ToolOutput Session::step(const ToolCall& call) const {
+    const auto ticks = json::number(call.args, "ticks");
+    if (!ticks || *ticks < 1.0 || *ticks > 600.0 || *ticks != std::floor(*ticks)) {
+        return toolError("ticks must be an integer in [1, 600]");
+    }
+    runtime::World& world = *targets_.world;
+    if (world.transactionOpen()) {
+        return toolError("ticks pause while a transaction is open; commit or roll it back");
+    }
+    for (int i = 0; i < static_cast<int>(*ticks); ++i) {
+        world.tick();
+    }
+    const json::MutDoc doc = json::makeDoc();
+    yyjson_mut_val* root = yyjson_mut_obj(doc.get());
+    yyjson_mut_obj_add_uint(doc.get(), root, "tick", world.tickIndex());
+    yyjson_mut_obj_add_uint(doc.get(), root, "script_errors", world.scriptErrors().size());
     return toolResult(doc.get(), root);
 }
 
@@ -306,9 +327,32 @@ ToolOutput Session::saveScene(const ToolCall& call) const {
         return toolError(file.error().message);
     }
     const std::string text = runtime::writeSceneJson(targets_.world->registry());
-    std::ofstream stream(*file, std::ios::binary | std::ios::trunc);
-    stream << text;
-    if (!stream) {
+    // Write a fresh file next to the target and rename it over the target: the rename replaces
+    // the directory entry itself, so a link or FIFO planted there after the check is never
+    // followed or opened.
+    std::filesystem::path partial = *file;
+    partial += ".partial";
+    std::error_code error;
+    std::filesystem::remove(partial, error);
+    {
+#ifdef _WIN32
+        // MinGW's libstdc++ cannot open wide paths with noreplace. Windows has no FIFOs, and
+        // creating a symbolic link takes a privilege, so a plain create is enough there.
+        constexpr auto kCreate = std::ios::trunc;
+#else
+        constexpr auto kCreate = std::ios::noreplace; // Never follow a link planted here.
+#endif
+        std::ofstream stream(partial, std::ios::binary | kCreate);
+        stream << text;
+        stream.close();
+        if (!stream) {
+            std::filesystem::remove(partial, error);
+            return toolError("cannot write the scene file");
+        }
+    }
+    std::filesystem::rename(partial, *file, error);
+    if (error) {
+        std::filesystem::remove(partial, error);
         return toolError("cannot write the scene file");
     }
     const json::MutDoc doc = json::makeDoc();

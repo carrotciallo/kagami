@@ -4,9 +4,12 @@
 #include <array>
 #include <atomic>
 #include <condition_variable>
+#include <cstddef>
 #include <cstdint>
 #include <iostream>
 #include <mutex>
+#include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 
@@ -28,11 +31,22 @@
 
 namespace kagami::agent_mcp {
 
+namespace {
+
+/// Lines the reader queues before it stops reading until poll() drains them (backpressure).
+constexpr std::size_t kMaxQueuedLines = 256;
+
+} // namespace
+
 struct StdioTransport::Impl {
     std::mutex mutex;
-    std::condition_variable cv;
+    std::condition_variable cv;    ///< A line was queued or stdin closed.
+    std::condition_variable space; ///< poll() drained the queue, or the transport is closing.
     std::vector<std::string> lines;
     bool eof = false;
+    bool closing = false;
+    std::size_t maxLineBytes = 0;
+    bool discarding = false; ///< The current line already exceeds maxLineBytes.
     std::thread reader;
 #ifdef _WIN32
     std::atomic<bool> stopping{false};
@@ -50,19 +64,34 @@ struct StdioTransport::Impl {
             return;
         }
         {
-            const std::scoped_lock lock(mutex);
+            std::unique_lock lock(mutex);
+            space.wait(lock, [this] { return lines.size() < kMaxQueuedLines || closing; });
+            if (closing) {
+                return;
+            }
             lines.push_back(std::move(line));
         }
         cv.notify_one();
     }
 
+    /// Splits `chunk` into lines. A line keeps at most maxLineBytes + 1 bytes, so the session
+    /// still sees (and refuses) an oversize message while the rest is dropped unbuffered.
     void appendChunk(std::string& pending, std::string_view chunk) {
-        pending.append(chunk);
-        std::size_t pos = 0;
-        while ((pos = pending.find('\n')) != std::string::npos) {
-            std::string line = pending.substr(0, pos);
-            pending.erase(0, pos + 1);
-            pushLine(line);
+        for (;;) {
+            const std::size_t newline = chunk.find('\n');
+            const std::string_view part = chunk.substr(0, newline);
+            if (!discarding) {
+                const std::size_t room = maxLineBytes + 1 - pending.size();
+                pending.append(part.substr(0, room));
+                discarding = part.size() > room;
+            }
+            if (newline == std::string_view::npos) {
+                return;
+            }
+            pushLine(pending);
+            pending.clear();
+            discarding = false;
+            chunk.remove_prefix(newline + 1);
         }
     }
 
@@ -123,7 +152,8 @@ struct StdioTransport::Impl {
 #endif
 };
 
-StdioTransport::StdioTransport() : impl_(std::make_unique<Impl>()) {
+StdioTransport::StdioTransport(std::size_t maxLineBytes) : impl_(std::make_unique<Impl>()) {
+    impl_->maxLineBytes = maxLineBytes;
 #ifdef _WIN32
     impl_->reader = std::thread([impl = impl_.get()] {
         const HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
@@ -157,6 +187,11 @@ StdioTransport::StdioTransport() : impl_(std::make_unique<Impl>()) {
 }
 
 StdioTransport::~StdioTransport() {
+    {
+        const std::scoped_lock lock(impl_->mutex);
+        impl_->closing = true;
+    }
+    impl_->space.notify_all();
 #ifdef _WIN32
     impl_->stopping.store(true, std::memory_order_release);
     if (impl_->reader.joinable()) {
@@ -186,8 +221,13 @@ StdioTransport::~StdioTransport() {
 }
 
 std::vector<std::string> StdioTransport::poll() {
-    const std::scoped_lock lock(impl_->mutex);
-    return std::exchange(impl_->lines, {});
+    std::vector<std::string> lines;
+    {
+        const std::scoped_lock lock(impl_->mutex);
+        lines = std::exchange(impl_->lines, {});
+    }
+    impl_->space.notify_one();
+    return lines;
 }
 
 void StdioTransport::wait() {

@@ -37,6 +37,7 @@ enum class Handler : std::uint8_t {
     Pick,
     LoadScript,
     ScriptErrors,
+    Step,
 };
 
 struct Tool {

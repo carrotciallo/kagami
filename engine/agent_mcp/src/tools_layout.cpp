@@ -3,9 +3,13 @@
 // (Charter §21.2, docs/mcp.md §3).
 #include "tools.hpp"
 
+#include <kagami/core/assert.hpp>
+
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -28,25 +32,45 @@ constexpr double kRayLength = 100000.0;
     return std::format("{} ({})", runtime::nameOf(registry, entity), entity.packed());
 }
 
-/// The transform at which `box` (rotation of `start`) rests on the first body below its top
-/// at (x, z); an error when nothing is below or the placement penetrates another body.
+/// Smallest half extent of a penetration probe; Jolt refuses flat boxes, meters.
+constexpr float kMinProbeHalfExtent = 0.001F;
+
+/// The transform at which `box` (rotation of `start`) of `entity` rests on the first body below
+/// its top at (x, z), ignoring the bodies of `ignore` (which include `entity`); an error when
+/// nothing is below or the placement penetrates another body.
 [[nodiscard]] Result<runtime::Transform> rest(const runtime::World& world, runtime::Entity entity,
+                                              std::span<const runtime::Entity> ignore,
                                               const LocalBox& box, runtime::Transform start,
                                               double x, double z) {
     start.position.x = x;
     start.position.z = z;
     const auto [lo, hi] = worldBounds(box, {.rotation = start.rotation});
-    const Vec3d origin{x, start.position.y + hi.y + kRayLift, z};
-    const auto hit = world.castRay(origin, {0.0F, -1.0F, 0.0F}, kRayLength, entity);
+    // Probe below the middle of the bounds, which need not be the entity origin.
+    const Vec3d origin{x + ((lo.x + hi.x) * 0.5), start.position.y + hi.y + kRayLift,
+                       z + ((lo.z + hi.z) * 0.5)};
+    const auto hit = world.castRay(origin, {0.0F, -1.0F, 0.0F}, kRayLength, ignore);
     if (!hit) {
         return makeError(ErrorCode::NotFound, std::format("no surface below [{}, {}]", x, z));
     }
     start.position.y = hit->position.y - lo.y + kClearance;
-    const Vec3d center = start.position + toVec3d(rotate(start.rotation, box.center));
-    auto blocking =
-        world.overlapBox(center, start.rotation, box.halfExtents, kPenetrationTolerance, entity);
+    // Boxes probe as themselves; spheres and capsules as their axis-aligned bounds, since a
+    // rotated cube around them would reach past their surface.
+    const bool round = box.radius > 0.0F;
+    const auto [placedLo, placedHi] = worldBounds(box, start);
+    const Vec3d middle{(placedLo.x + placedHi.x) * 0.5, (placedLo.y + placedHi.y) * 0.5,
+                       (placedLo.z + placedHi.z) * 0.5};
+    const Vec3d center =
+        round ? middle : start.position + toVec3d(rotate(start.rotation, box.center));
+    const Vec3 half = round ? Vec3{static_cast<float>((placedHi.x - placedLo.x) * 0.5),
+                                   static_cast<float>((placedHi.y - placedLo.y) * 0.5),
+                                   static_cast<float>((placedHi.z - placedLo.z) * 0.5)}
+                            : box.halfExtents;
+    const Vec3 probe{std::max(half.x, kMinProbeHalfExtent), std::max(half.y, kMinProbeHalfExtent),
+                     std::max(half.z, kMinProbeHalfExtent)};
+    const auto blocking = world.overlapBox(center, round ? Quat{} : start.rotation, probe,
+                                           kPenetrationTolerance, ignore);
     if (!blocking) {
-        return std::unexpected(std::move(blocking.error()));
+        return std::unexpected(blocking.error());
     }
     if (!blocking->empty()) {
         std::string names;
@@ -95,6 +119,67 @@ struct Placeable {
 
 constexpr std::string_view kNotPlaceable =
     "must name a live entity with a Transform and a RigidBody or Model";
+
+/// The distinct placeable entities of a layout_row `ids` array, checked to keep `spacing`
+/// between neighbours along the unit direction (ux, uz).
+[[nodiscard]] Result<std::vector<Placeable>> rowMembers(const runtime::Registry& registry,
+                                                        yyjson_val const* ids,
+                                                        const runtime::AssetLibrary& assets,
+                                                        double ux, double uz, double spacing) {
+    std::vector<Placeable> targets;
+    for (std::size_t i = 0; i < yyjson_arr_size(ids); ++i) {
+        auto target = placeable(registry, yyjson_arr_get(ids, i), assets);
+        if (!target) {
+            return makeError(ErrorCode::InvalidArgument,
+                             std::format("ids[{}] {}", i, kNotPlaceable));
+        }
+        if (std::ranges::contains(targets, target->entity, &Placeable::entity)) {
+            return makeError(ErrorCode::InvalidArgument,
+                             std::format("ids[{}] repeats an earlier id", i));
+        }
+        targets.push_back(*target);
+    }
+    // Neighbours must not overlap along the row, or later members would land on earlier ones.
+    const auto halfAlong = [&](const Placeable& p) {
+        const auto [lo, hi] = worldBounds(p.box, {.rotation = p.transform.rotation});
+        return 0.5 * ((std::abs(ux) * (hi.x - lo.x)) + (std::abs(uz) * (hi.z - lo.z)));
+    };
+    for (std::size_t i = 1; i < targets.size(); ++i) {
+        const double needed = halfAlong(targets[i - 1]) + halfAlong(targets[i]);
+        if (needed > spacing) {
+            return makeError(ErrorCode::InvalidArgument,
+                             std::format("spacing {} m is below the {:.3f} m that ids[{}] and "
+                                         "ids[{}] need along the row",
+                                         spacing, needed, i - 1, i));
+        }
+    }
+    return targets;
+}
+/// Where each row member rests: member i at start + i * step ([x, z]). Members ignore each
+/// other wherever they are now, so each placement depends only on the rest of the scene.
+[[nodiscard]] Result<std::vector<runtime::Transform>>
+rowPlacements(const runtime::World& world, const std::vector<Placeable>& targets,
+              std::array<double, 2> start, std::array<double, 2> step) {
+    std::vector<runtime::Entity> members;
+    members.reserve(targets.size());
+    for (const Placeable& target : targets) {
+        members.push_back(target.entity);
+    }
+    std::vector<runtime::Transform> placements;
+    placements.reserve(targets.size());
+    for (std::size_t i = 0; i < targets.size(); ++i) {
+        const Placeable& target = targets[i];
+        const auto n = static_cast<double>(i);
+        auto placed = rest(world, target.entity, members, target.box, target.transform,
+                           start[0] + (step[0] * n), start[1] + (step[1] * n));
+        if (!placed) {
+            return std::unexpected(std::move(placed.error()));
+        }
+        placements.push_back(*placed);
+    }
+    return placements;
+}
+
 } // namespace
 
 std::optional<LocalBox> localBox(const runtime::Registry& registry, runtime::Entity entity,
@@ -105,10 +190,12 @@ std::optional<LocalBox> localBox(const runtime::Registry& registry, runtime::Ent
         case runtime::ShapeKind::Box:
             return LocalBox{.halfExtents = body->halfExtents};
         case runtime::ShapeKind::Sphere:
-            return LocalBox{.halfExtents = {body->radius, body->radius, body->radius}};
+            return LocalBox{.halfExtents = {body->radius, body->radius, body->radius},
+                            .radius = body->radius};
         case runtime::ShapeKind::Capsule:
             return LocalBox{
-                .halfExtents = {body->radius, body->halfHeight + body->radius, body->radius}};
+                .halfExtents = {body->radius, body->halfHeight + body->radius, body->radius},
+                .radius = body->radius};
         }
     }
     const auto* model = registry.get<runtime::Model>(entity);
@@ -125,6 +212,14 @@ std::optional<LocalBox> localBox(const runtime::Registry& registry, runtime::Ent
 }
 
 std::pair<Vec3d, Vec3d> worldBounds(const LocalBox& box, const runtime::Transform& transform) {
+    if (box.radius > 0.0F) {
+        const Vec3d center = transform.position + toVec3d(rotate(transform.rotation, box.center));
+        const Vec3 axis =
+            rotate(transform.rotation, Vec3{0.0F, box.halfExtents.y - box.radius, 0.0F});
+        const Vec3d extent{std::abs(axis.x) + box.radius, std::abs(axis.y) + box.radius,
+                           std::abs(axis.z) + box.radius};
+        return {center - extent, center + extent};
+    }
     Vec3d lo{std::numeric_limits<double>::max(), std::numeric_limits<double>::max(),
              std::numeric_limits<double>::max()};
     Vec3d hi{-lo.x, -lo.y, -lo.z};
@@ -169,7 +264,8 @@ ToolOutput Session::placeOn(const ToolCall& call) {
         x = (*at)[0];
         z = (*at)[1];
     }
-    return place(target->entity, rest(world, target->entity, target->box, target->transform, x, z));
+    return place(target->entity, rest(world, target->entity, std::array{target->entity},
+                                      target->box, target->transform, x, z));
 }
 
 ToolOutput Session::placeNextTo(const ToolCall& call) {
@@ -204,7 +300,8 @@ ToolOutput Session::placeNextTo(const ToolCall& call) {
     // Look for the support from above both tops.
     runtime::Transform start = target->transform;
     start.position.y = std::max(start.position.y, anchorHi.y - hi.y);
-    return place(target->entity, rest(world, target->entity, target->box, start, x, z));
+    return place(target->entity,
+                 rest(world, target->entity, std::array{target->entity}, target->box, start, x, z));
 }
 
 ToolOutput Session::placeRow(const ToolCall& call) {
@@ -220,59 +317,49 @@ ToolOutput Session::placeRow(const ToolCall& call) {
         return toolError("layout_row needs ids (1-64), start [x, z], a non-zero direction [x, z] "
                          "and spacing in (0, 1000] meters");
     }
-    std::vector<Placeable> targets;
-    targets.reserve(count);
-    for (std::size_t i = 0; i < count; ++i) {
-        auto target = placeable(world.registry(), yyjson_arr_get(ids, i), *targets_.assets);
-        if (!target) {
-            return toolError(std::format("ids[{}] {}", i, kNotPlaceable));
-        }
-        targets.push_back(*target);
-    }
-    // Neighbours must not overlap along the row, or later members would land on earlier ones.
     const double ux = (*direction)[0] / length;
     const double uz = (*direction)[1] / length;
-    const auto halfAlong = [&](const Placeable& p) {
-        const auto [lo, hi] = worldBounds(p.box, {.rotation = p.transform.rotation});
-        return 0.5 * ((std::abs(ux) * (hi.x - lo.x)) + (std::abs(uz) * (hi.z - lo.z)));
-    };
-    for (std::size_t i = 1; i < count; ++i) {
-        const double needed = halfAlong(targets[i - 1]) + halfAlong(targets[i]);
-        if (needed > spacing) {
-            return toolError(std::format("spacing {} m is below the {:.3f} m that ids[{}] and "
-                                         "ids[{}] need along the row",
-                                         spacing, needed, i - 1, i));
-        }
+    const auto targets = rowMembers(world.registry(), ids, *targets_.assets, ux, uz, spacing);
+    if (!targets) {
+        return toolError(targets.error().message);
     }
-    // All or nothing: run inside the caller's transaction or a private one.
+    const auto placements =
+        rowPlacements(world, *targets, {(*start)[0], (*start)[1]}, {ux * spacing, uz * spacing});
+    if (!placements) {
+        return toolError(placements.error().message);
+    }
     const bool own = !world.transactionOpen();
+    if ((own ? 0 : transactionCommands_) + count > policy_.maxTransactionCommands) {
+        return toolError("layout_row would exceed the transaction's command budget");
+    }
+    // One journaled transaction: the caller's or a private one.
     if (own) {
         if (ToolOutput begun = transaction("txn_begin"); begun.isError) {
             return begun;
         }
     }
-    const auto fail = [&](std::string_view message) {
-        if (own) {
-            static_cast<void>(transaction("txn_rollback"));
-        }
-        return toolError(message);
-    };
     const json::MutDoc doc = json::makeDoc();
     yyjson_mut_val* placedList = yyjson_mut_arr(doc.get());
     for (std::size_t i = 0; i < count; ++i) {
-        const Placeable& target = targets[i];
-        const double offset = static_cast<double>(i) * spacing;
-        const auto placed = rest(world, target.entity, target.box, target.transform,
-                                 (*start)[0] + (ux * offset), (*start)[1] + (uz * offset));
-        if (!placed) {
-            return fail(placed.error().message);
+        auto applied = apply(
+            runtime::SetTransform{.entity = (*targets)[i].entity, .transform = (*placements)[i]});
+        if (!applied) {
+            // Undo the members already moved: the private transaction, or each move inside the
+            // caller's (outside its budget, which the refused move may have hit).
+            if (own) {
+                static_cast<void>(transaction("txn_rollback"));
+            } else {
+                for (std::size_t j = 0; j < i; ++j) {
+                    const Placeable& moved = (*targets)[j];
+                    const auto undone = targets_.world->apply(runtime::SetTransform{
+                        .entity = moved.entity, .transform = moved.transform});
+                    KAGAMI_ASSERT(undone.has_value(), "restoring a stored transform failed");
+                }
+            }
+            return toolError(applied.error().message);
         }
-        if (auto applied =
-                apply(runtime::SetTransform{.entity = target.entity, .transform = *placed});
-            !applied) {
-            return fail(applied.error().message);
-        }
-        yyjson_mut_arr_append(placedList, placedJson(doc.get(), target.entity, *placed));
+        yyjson_mut_arr_append(placedList,
+                              placedJson(doc.get(), (*targets)[i].entity, (*placements)[i]));
     }
     if (own) {
         if (ToolOutput committed = transaction("txn_commit"); committed.isError) {
@@ -296,7 +383,7 @@ ToolOutput Session::raycast(const ToolCall& call) const {
         return invalid();
     }
     const double length = std::hypot((*direction)[0], (*direction)[1], (*direction)[2]);
-    if (length < 1e-9) {
+    if (length < 1e-9 || !std::isfinite(length)) {
         return invalid();
     }
     const Vec3 unit{static_cast<float>((*direction)[0] / length),
@@ -322,17 +409,21 @@ ToolOutput Session::raycast(const ToolCall& call) const {
 ToolOutput Session::overlap(const ToolCall& call) const {
     const auto center = json::numbers<3>(call.args, "center");
     const auto half = json::numbers<3>(call.args, "half_extents");
-    if (!center || !half) {
-        return toolError("query_overlap needs center and half_extents [x, y, z]");
+    const auto inRange = [](double h) { return h > 0.0 && h <= 1e5; };
+    if (!center || !half || !std::ranges::all_of(*half, inRange)) {
+        return toolError("query_overlap needs center [x, y, z] and half_extents [x, y, z] in "
+                         "(0, 1e5] meters");
     }
     Quat rotation{};
     if (yyjson_obj_get(call.args, "rotation") != nullptr) {
         const auto q = json::numbers<4>(call.args, "rotation");
-        if (!q) {
-            return toolError("rotation must be a quaternion [x, y, z, w]");
+        const double norm =
+            q ? std::hypot(std::hypot((*q)[0], (*q)[1]), std::hypot((*q)[2], (*q)[3])) : 0.0;
+        if (!q || norm < 1e-6 || !std::isfinite(norm)) {
+            return toolError("rotation must be a non-zero quaternion [x, y, z, w]");
         }
-        rotation = normalize(Quat{static_cast<float>((*q)[0]), static_cast<float>((*q)[1]),
-                                  static_cast<float>((*q)[2]), static_cast<float>((*q)[3])});
+        rotation = Quat{static_cast<float>((*q)[0] / norm), static_cast<float>((*q)[1] / norm),
+                        static_cast<float>((*q)[2] / norm), static_cast<float>((*q)[3] / norm)};
     }
     const runtime::World& world = *targets_.world;
     const auto found =

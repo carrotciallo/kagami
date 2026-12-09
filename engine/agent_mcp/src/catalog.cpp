@@ -20,7 +20,7 @@ struct Spec {
     Handler handler;
     std::string_view description;
     std::string_view input; ///< JSON Schema; the string "@Name" stands for struct Name's schema.
-    // NOLINTNEXTLINE(readability-redundant-member-init): specs omit it; -Wmissing-field-initializers.
+    // NOLINTNEXTLINE(readability-redundant-member-init): avoids -Wmissing-field-initializers.
     std::string_view program{}; ///< Tool::program.
 };
 
@@ -102,6 +102,11 @@ constexpr std::string_view kPoint =
          "", "source"},
         {"script_errors", Capability::Perception, Handler::ScriptErrors,
          "Recent script failures (tick, entity id, message), oldest first.", kNoArguments},
+        {"sim_step", Capability::SceneEdit, Handler::Step,
+         "Run 1-600 fixed simulation ticks (60 per second: scripts, physics, spin) now, for hosts "
+         "whose simulation does not advance on its own, such as an offscreen viewer. Refused "
+         "while a transaction is open, since ticks pause then.",
+         ""},
         {"view_pick", Capability::Perception, Handler::Pick,
          "Pick at normalized view coordinates (u right, v down, both in [0,1]). Returns entity "
          "id, material id and the absolute world position in meters.",
@@ -169,6 +174,9 @@ constexpr std::string_view kPoint =
             "",
             R"("accumulate_frames":{"type":"integer","minimum":1,"maximum":4096},"width":{"type":"integer","minimum":16,"maximum":3840},"height":{"type":"integer","minimum":16,"maximum":2160})");
     }
+    if (name == "sim_step") {
+        return object(R"("ticks")", R"("ticks":{"type":"integer","minimum":1,"maximum":600})");
+    }
     KAGAMI_ASSERT(name == "view_pick", "tool without an envelope");
     return object(
         R"("u","v")",
@@ -195,32 +203,35 @@ constexpr std::array<std::string_view, 5> kSettable{"Transform", "Light", "Rigid
 [[nodiscard]] std::vector<Tool> build() {
     std::vector<Tool> out;
     for (const Spec& spec : specs()) {
-        out.push_back(Tool{
-            .name = std::string(spec.name),
-            .capability = spec.capability,
-            .handler = spec.handler,
-            .description = std::string(spec.description),
-            .inputSchema =
-                substitute(spec.input.empty() ? envelope(spec.name) : std::string(spec.input)),
-            .program = spec.program});
+        out.push_back(Tool{.name = std::string(spec.name),
+                           .capability = spec.capability,
+                           .handler = spec.handler,
+                           .description = std::string(spec.description),
+                           .inputSchema = substitute(spec.input.empty() ? envelope(spec.name)
+                                                                        : std::string(spec.input)),
+                           .program = spec.program});
     }
     for (const std::string_view name : kSettable) {
-        const auto* schema =
-            std::ranges::find(generated::kStructSchemas, name, &generated::StructSchema::name);
-        KAGAMI_ASSERT(schema != generated::kStructSchemas.end(), "settable struct not generated");
+        // An index, not an iterator: std::array iterators are pointers in libstdc++ but classes
+        // in MSVC's STL.
+        const auto& schemas = generated::kStructSchemas;
+        const auto index = static_cast<std::size_t>(
+            std::ranges::find(schemas, name, &generated::StructSchema::name) - schemas.begin());
+        KAGAMI_ASSERT(index < schemas.size(), "settable struct not generated");
+        const generated::StructSchema& schema = schemas.at(index);
         const std::string value = std::format(R"("value":"@{}")", name);
         out.push_back(Tool{
-            .name = std::format("{}_set", schema->key),
+            .name = std::format("{}_set", schema.key),
             .capability = Capability::SceneEdit,
             .handler = Handler::SetStruct,
-            .structName = schema->name,
+            .structName = schema.name,
             .description =
                 std::format("Set fields of the {} {}{}; omitted fields keep their value.", name,
-                            schema->resource ? "resource" : "component of entity id",
-                            schema->resource ? "" : " (scene-file field names)"),
+                            schema.resource ? "resource" : "component of entity id",
+                            schema.resource ? "" : " (scene-file field names)"),
             .inputSchema = substitute(
-                schema->resource ? object(R"("value")", value)
-                                 : object(R"("id","value")", std::format("{},{}", kId, value)))});
+                schema.resource ? object(R"("value")", value)
+                                : object(R"("id","value")", std::format("{},{}", kId, value)))});
     }
     return out;
 }

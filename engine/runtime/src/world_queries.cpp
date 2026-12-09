@@ -5,7 +5,10 @@
 #include <kagami/core/assert.hpp>
 #include <kagami/runtime/world.hpp>
 
+#include <array>
+#include <span>
 #include <utility>
+#include <vector>
 
 namespace kagami::runtime {
 namespace {
@@ -20,17 +23,23 @@ namespace {
     return out;
 }
 
-/// The body of `entity`, or an invalid id when it has no RigidBody.
-[[nodiscard]] physics::BodyId bodyOf(const Registry& registry, Entity entity) {
-    return registry.get<RigidBody>(entity) != nullptr ? physics::BodyId{entity.index()}
-                                                      : physics::BodyId{};
+/// The bodies of those `entities` that have a RigidBody.
+[[nodiscard]] std::vector<physics::BodyId> bodiesOf(const Registry& registry,
+                                                    std::span<const Entity> entities) {
+    std::vector<physics::BodyId> bodies;
+    for (const Entity entity : entities) {
+        if (registry.get<RigidBody>(entity) != nullptr) {
+            bodies.push_back(physics::BodyId{entity.index()});
+        }
+    }
+    return bodies;
 }
 
 } // namespace
 
 std::optional<RayHit> World::castRay(const Vec3d& origin, const Vec3& direction, double maxDistance,
-                                     Entity ignore) const {
-    const auto hit = physics_.castRay(origin, direction, maxDistance, bodyOf(registry_, ignore));
+                                     std::span<const Entity> ignore) const {
+    const auto hit = physics_.castRay(origin, direction, maxDistance, bodiesOf(registry_, ignore));
     if (!hit) {
         return std::nullopt;
     }
@@ -42,10 +51,10 @@ std::optional<RayHit> World::castRay(const Vec3d& origin, const Vec3& direction,
 
 Result<std::vector<Entity>> World::overlapBox(const Vec3d& center, const Quat& rotation,
                                               const Vec3& halfExtents, float tolerance,
-                                              Entity ignore) const {
+                                              std::span<const Entity> ignore) const {
     auto bodies = physics_.overlaps({.type = physics::ShapeType::Box, .halfExtents = halfExtents},
                                     {.position = center, .rotation = rotation}, tolerance,
-                                    bodyOf(registry_, ignore));
+                                    bodiesOf(registry_, ignore));
     if (!bodies) {
         return std::unexpected(std::move(bodies.error()));
     }
@@ -61,7 +70,7 @@ std::vector<Entity> World::overlaps(Entity entity, float tolerance) const {
     // The shape of a stored RigidBody was validated when it was applied.
     const auto bodies = physics_.overlaps(
         shapeOf(*body), {.position = transform->position, .rotation = transform->rotation},
-        tolerance, physics::BodyId{entity.index()});
+        tolerance, std::array{physics::BodyId{entity.index()}});
     KAGAMI_ASSERT(bodies.has_value(), "validated rigid body shape rejected by physics");
     return entitiesOf(registry_, bodies.value_or(std::vector<physics::BodyId>{}));
 }

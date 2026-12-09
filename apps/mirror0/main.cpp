@@ -297,18 +297,19 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
         return std::unexpected(viewer.error());
     }
     Viewer& v = **viewer;
+    const agent_mcp::Policy policy{};
     agent_mcp::Session session({.device = v.device.get(),
                                 .renderer = v.renderer.get(),
                                 .world = &v.world,
                                 .assets = &v.assets,
                                 .builder = &v.builder},
-                               agent_mcp::Policy{});
+                               policy);
     if (options.offscreen && options.frames == 0 && !options.mcp) {
         return makeError(ErrorCode::InvalidArgument, "--offscreen needs --frames or --mcp");
     }
     std::optional<agent_mcp::StdioTransport> transport;
     if (options.mcp) {
-        transport.emplace();
+        transport.emplace(policy.maxMessageBytes);
     }
     mirror0::PerfRecorder perf;
     if (options.perf) {

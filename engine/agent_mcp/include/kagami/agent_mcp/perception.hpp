@@ -28,6 +28,9 @@ struct LuminanceStats {
     double max = 0.0;         ///< Reported only; never drives exposure decisions.
     double p99Relative = 0.0; ///< p99 times the camera exposure 1 / (1.2 * 2^EV100).
     bool overdriven = false;  ///< p99Relative > kOverdrivenRelative.
+    /// Pixels whose luminance is +Inf or NaN. They rank above every finite pixel, as false
+    /// color shows them in the over-driven band.
+    std::size_t nonFinite = 0;
 };
 
 /// `radiance` holds RGBA float pixels in linear Rec.2020 nits.

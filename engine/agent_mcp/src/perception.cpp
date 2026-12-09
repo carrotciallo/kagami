@@ -50,9 +50,15 @@ void appendBytes(void* context, void* data, int size) {
 LuminanceStats luminanceStats(std::span<const float> radiance, float ev100) {
     KAGAMI_ASSERT(radiance.size() % 4 == 0 && !radiance.empty(), "RGBA radiance expected");
     std::vector<double> y(radiance.size() / 4);
+    std::size_t nonFinite = 0;
     for (std::size_t i = 0; i < y.size(); ++i) {
         const double lum = luminanceAt(radiance, i);
-        y[i] = std::isfinite(lum) ? lum : 0.0;
+        if (std::isfinite(lum) || lum < 0.0) {
+            y[i] = std::max(lum, 0.0); // -Inf is black.
+            continue;
+        }
+        y[i] = std::numeric_limits<double>::max(); // +Inf and NaN: brighter than anything.
+        ++nonFinite;
     }
     const auto percentile = [&y](double p) {
         const auto rank = static_cast<std::size_t>(p * static_cast<double>(y.size() - 1));
@@ -63,8 +69,9 @@ LuminanceStats luminanceStats(std::span<const float> radiance, float ev100) {
                          .p95 = percentile(0.95),
                          .p99 = percentile(0.99),
                          .max = std::ranges::max(y)};
-    stats.p99Relative = stats.p99 * exposureOf(ev100);
+    stats.p99Relative = std::min(stats.p99 * exposureOf(ev100), std::numeric_limits<double>::max());
     stats.overdriven = stats.p99Relative > kOverdrivenRelative;
+    stats.nonFinite = nonFinite;
     return stats;
 }
 

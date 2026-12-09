@@ -77,6 +77,18 @@ TEST_CASE("luminance percentiles and the over-driven flag") {
     CHECK(std::isfinite(sanitized.p99));
     CHECK(std::isfinite(sanitized.max));
     CHECK(std::isfinite(sanitized.p99Relative));
+    CHECK(sanitized.nonFinite == 2);
+    CHECK(std::isfinite(luminanceStats(grayPixels(bad), -20.0F).p99Relative));
+
+    // Overflowed pixels count as the brightest, as false color paints them over-driven.
+    nits.assign(1000, 10.0F);
+    for (std::size_t i = 0; i < 50; ++i) {
+        nits[i] = std::numeric_limits<float>::infinity();
+    }
+    const LuminanceStats overflowed = luminanceStats(grayPixels(nits), 10.0F);
+    CHECK(overflowed.overdriven);
+    CHECK(overflowed.nonFinite == 50);
+    CHECK(overflowed.p50 == doctest::Approx(10.0).epsilon(1e-6));
 }
 
 TEST_CASE("false color bands follow exposure-relative luminance") {
@@ -134,7 +146,7 @@ TEST_CASE("JSON-RPC framing: initialize, tools/list, errors and notifications") 
 
     const auto list = exchange(session, R"({"jsonrpc":"2.0","id":"a","method":"tools/list"})");
     const yyjson_val* tools = yyjson_obj_get(yyjson_obj_get(list.root, "result"), "tools");
-    CHECK(yyjson_arr_size(tools) == 22); // Default policy: no AssetWrite (scene_save).
+    CHECK(yyjson_arr_size(tools) == 23); // Default policy: no AssetWrite (scene_save).
 
     const auto parseError = exchange(session, "{not json");
     CHECK(yyjson_get_int(yyjson_obj_get(yyjson_obj_get(parseError.root, "error"), "code")) ==

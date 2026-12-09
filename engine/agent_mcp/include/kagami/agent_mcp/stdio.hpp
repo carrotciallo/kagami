@@ -5,6 +5,7 @@
 // A reader thread collects lines; the host drains them at frame boundaries, so the session
 // itself stays single-threaded. Engine logs go to stderr and never mix with responses.
 
+#include <cstddef>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -14,8 +15,9 @@ namespace kagami::agent_mcp {
 
 class StdioTransport {
 public:
-    /// Starts a joinable reader thread on stdin.
-    StdioTransport();
+    /// Starts a joinable reader thread on stdin. Lines longer than `maxLineBytes` are cut to
+    /// maxLineBytes + 1 bytes (pass Policy::maxMessageBytes, so the session refuses them).
+    explicit StdioTransport(std::size_t maxLineBytes);
     ~StdioTransport();
     StdioTransport(const StdioTransport&) = delete;
     StdioTransport& operator=(const StdioTransport&) = delete;

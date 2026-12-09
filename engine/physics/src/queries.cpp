@@ -9,25 +9,35 @@
 #include <Jolt/Physics/Collision/RayCast.h>
 
 #include <algorithm>
+#include <cmath>
+#include <span>
 
 namespace kagami::physics {
 
 namespace {
 
-/// Jolt's filter for "every body but `ignore`" (none ignored when it is invalid).
-[[nodiscard]] JPH::IgnoreSingleBodyFilter skipping(BodyId ignore) {
-    return JPH::IgnoreSingleBodyFilter(ignore.isValid() ? JPH::BodyID(ignore.value, 0)
-                                                        : JPH::BodyID());
-}
+/// Jolt's filter for "every body not in `ignore`".
+class IgnoreBodies final : public JPH::BodyFilter {
+public:
+    explicit IgnoreBodies(std::span<const BodyId> ignore) : ignore_(ignore) {}
+
+    [[nodiscard]] bool ShouldCollide(const JPH::BodyID& body) const override {
+        return std::ranges::none_of(
+            ignore_, [&body](BodyId id) { return id.isValid() && id.value == body.GetIndex(); });
+    }
+
+private:
+    std::span<const BodyId> ignore_;
+};
 
 } // namespace
 
 std::optional<RayHit> World::castRay(const Vec3d& origin, const Vec3& direction, double maxDistance,
-                                     BodyId ignore) const {
+                                     std::span<const BodyId> ignore) const {
     const JPH::PhysicsSystem& system = impl_->system;
     const JPH::RRayCast ray(toJolt(origin), toJolt(direction) * static_cast<float>(maxDistance));
     JPH::RayCastResult hit;
-    if (!system.GetNarrowPhaseQueryNoLock().CastRay(ray, hit, {}, {}, skipping(ignore))) {
+    if (!system.GetNarrowPhaseQueryNoLock().CastRay(ray, hit, {}, {}, IgnoreBodies(ignore))) {
         return std::nullopt;
     }
     const JPH::RVec3 point = ray.GetPointOnRay(hit.mFraction);
@@ -41,7 +51,12 @@ std::optional<RayHit> World::castRay(const Vec3d& origin, const Vec3& direction,
 }
 
 Result<std::vector<BodyId>> World::overlaps(const ShapeDesc& shape, const Pose& pose,
-                                            float tolerance, BodyId ignore) const {
+                                            float tolerance, std::span<const BodyId> ignore) const {
+    const Quat& q = pose.rotation;
+    const float norm = (q.x * q.x) + (q.y * q.y) + (q.z * q.z) + (q.w * q.w);
+    if (!(std::abs(norm - 1.0F) <= 1e-3F)) { // Also false for NaN.
+        return makeError(ErrorCode::InvalidArgument, "overlap rotation must be a unit quaternion");
+    }
     auto created = createShape(shape, 1000.0F);
     if (!created) {
         return std::unexpected(created.error());
@@ -53,7 +68,7 @@ Result<std::vector<BodyId>> World::overlaps(const ShapeDesc& shape, const Pose& 
     JPH::AllHitCollisionCollector<JPH::CollideShapeCollector> hits;
     impl_->system.GetNarrowPhaseQueryNoLock().CollideShape(
         created->GetPtr(), JPH::Vec3::sOne(), transform, JPH::CollideShapeSettings{},
-        toJolt(pose.position), hits, {}, {}, skipping(ignore));
+        toJolt(pose.position), hits, {}, {}, IgnoreBodies(ignore));
     std::vector<BodyId> bodies;
     for (const JPH::CollideShapeResult& hit : hits.mHits) {
         if (hit.mPenetrationDepth > tolerance) {

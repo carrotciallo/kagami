@@ -45,6 +45,10 @@ Result<renderer::FrameReadback> Session::renderView(renderer::Readback readbacks
                                                     std::array<std::uint32_t, 2> pickPixel,
                                                     renderer::Accumulation accumulation,
                                                     bool forceReset) {
+    if (targets_.device == nullptr || targets_.renderer == nullptr || targets_.builder == nullptr ||
+        targets_.assets == nullptr) {
+        return makeError(ErrorCode::Unsupported, "this session has no renderer to capture with");
+    }
     if (auto begun = targets_.device->beginFrame(); !begun) {
         return std::unexpected(begun.error());
     }
@@ -148,6 +152,7 @@ ToolOutput Session::capture(const ToolCall& call) {
     yyjson_mut_obj_add_real(d, nits, "max", stats.max);
     yyjson_mut_obj_add_val(d, root, "luminance_nits", nits);
     yyjson_mut_obj_add_real(d, root, "p99_relative", stats.p99Relative);
+    yyjson_mut_obj_add_uint(d, root, "non_finite_pixels", stats.nonFinite);
     yyjson_mut_obj_add_bool(d, root, "overdriven", stats.overdriven);
     yyjson_mut_val* legend = yyjson_mut_arr(d);
     for (const FalseColorBand& band : falseColorBands()) {

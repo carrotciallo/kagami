@@ -85,6 +85,45 @@ std::optional<std::string> rejectShellLike(yyjson_val* value, yyjson_val const* 
     return std::nullopt;
 }
 
+namespace {
+
+/// The canonical form of an existing root directory.
+[[nodiscard]] Result<std::filesystem::path> realDirectory(std::string_view path,
+                                                          const std::filesystem::path& root) {
+    std::error_code error;
+    std::filesystem::path real = std::filesystem::canonical(root, error);
+    if (error) {
+        return denied(path, "its root directory does not exist");
+    }
+    return real;
+}
+
+/// The canonical /tmp/kagami-<name> root of an absolute sandbox path. The root must be a real
+/// directory directly inside /tmp, not a symbolic link that leads elsewhere.
+[[nodiscard]] Result<std::filesystem::path> tempRoot(std::string_view path,
+                                                     const std::filesystem::path& given) {
+    namespace fs = std::filesystem;
+    if (!path.starts_with(kTempPrefix)) {
+        return denied(path, "absolute paths must be under /tmp/kagami-*");
+    }
+    if (std::ranges::distance(given) < 4) {
+        return denied(path, "it must name a file inside a /tmp/kagami-* directory");
+    }
+    const fs::path root =
+        *std::next(given.begin(), 0) / *std::next(given.begin(), 1) / *std::next(given.begin(), 2);
+    std::error_code error;
+    if (fs::symlink_status(root, error).type() != fs::file_type::directory) {
+        return denied(path, "its root is not a directory");
+    }
+    auto real = realDirectory(path, root);
+    if (real && real->parent_path() != fs::canonical(root.parent_path(), error)) {
+        return denied(path, "its root resolves outside /tmp");
+    }
+    return real;
+}
+
+} // namespace
+
 Result<std::filesystem::path> resolveWritePath(std::string_view path,
                                                const std::filesystem::path& projectRoot) {
     namespace fs = std::filesystem;
@@ -102,36 +141,28 @@ Result<std::filesystem::path> resolveWritePath(std::string_view path,
     if (std::ranges::any_of(given, [](const fs::path& part) { return part == ".."; })) {
         return denied(path, "\"..\" is not allowed");
     }
-    fs::path root;
-    if (given.is_absolute()) {
-        if (!path.starts_with(kTempPrefix)) {
-            return denied(path, "absolute paths must be under /tmp/kagami-*");
-        }
-        // The /tmp/kagami-<name> directory itself is the root.
-        root = *std::next(given.begin(), 0) / *std::next(given.begin(), 1) /
-               *std::next(given.begin(), 2);
-    } else {
-        if (projectRoot.empty()) {
-            return denied(path, "relative paths need a project root");
-        }
-        root = projectRoot;
+    // A leading '/' marks a sandbox path on every platform (on Windows it is drive-relative).
+    const bool temp = path.starts_with('/');
+    if (!temp && projectRoot.empty()) {
+        return denied(path, "relative paths need a project root");
+    }
+    const auto realRoot = temp ? tempRoot(path, given) : realDirectory(path, projectRoot);
+    if (!realRoot) {
+        return std::unexpected(realRoot.error());
     }
     std::error_code error;
-    const fs::path realRoot = fs::canonical(root, error);
-    if (error) {
-        return denied(path, "its root directory does not exist");
-    }
-    const fs::path target = given.is_absolute() ? given : projectRoot / given;
+    const fs::path target = temp ? given : projectRoot / given;
     const fs::path realParent = fs::canonical(target.parent_path(), error);
     if (error) {
         return denied(path, "its directory does not exist");
     }
-    if (realParent != realRoot && !inside(realParent, realRoot)) {
+    if (realParent != *realRoot && !inside(realParent, *realRoot)) {
         return denied(path, "it resolves outside its root");
     }
     fs::path file = realParent / target.filename();
-    if (fs::is_symlink(file, error)) {
-        return denied(path, "it is a symbolic link");
+    const fs::file_type type = fs::symlink_status(file, error).type();
+    if (type != fs::file_type::not_found && type != fs::file_type::regular) {
+        return denied(path, "it exists and is not a regular file");
     }
     return file;
 }

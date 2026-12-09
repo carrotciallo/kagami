@@ -6,6 +6,7 @@
 
 #include <doctest/doctest.h>
 
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -380,7 +381,8 @@ TEST_CASE("spatial queries report entities, including edits of an open transacti
     REQUIRE(world.apply(SetTransform{.entity = crate, .transform = {.position = {3.0, 0.3, 0.0}}})
                 .has_value());
     CHECK(world.overlaps(crate, 0.01F) == std::vector{floor});
-    const auto box = world.overlapBox({3.0, 0.3, 0.0}, {}, {0.4F, 0.4F, 0.4F}, 0.01F, crate);
+    const auto box =
+        world.overlapBox({3.0, 0.3, 0.0}, {}, {0.4F, 0.4F, 0.4F}, 0.01F, std::array{crate});
     CHECK(box.value_or(std::vector{crate}) == std::vector{floor});
     REQUIRE(world.rollback().has_value());
     CHECK(world.overlaps(crate, 0.01F).empty());

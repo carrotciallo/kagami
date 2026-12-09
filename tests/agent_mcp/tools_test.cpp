@@ -15,6 +15,10 @@
 #include <string_view>
 #include <utility>
 
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
+
 namespace kagami::agent_mcp {
 namespace {
 
@@ -69,8 +73,9 @@ struct Room {
 
 std::uint64_t floorOf(Room& room) {
     return Room::number(
-        room.ok("entity_spawn",
-                R"({"name":"floor","components":{"Transform":{"position":[0,-0.5,0]},"RigidBody":{"motion":"Static","halfExtents":[20,0.5,20]}}})"),
+        room.ok(
+            "entity_spawn",
+            R"({"name":"floor","components":{"Transform":{"position":[0,-0.5,0]},"RigidBody":{"motion":"Static","halfExtents":[20,0.5,20]}}})"),
         "id");
 }
 
@@ -109,9 +114,8 @@ TEST_CASE("tool input that looks like shell syntax or escapes the sandbox is rej
     std::filesystem::create_directories(sandbox / "scenes");
     Room room(Policy{.assetWrite = true, .projectRoot = sandbox});
     // JSON string literals.
-    for (const std::string_view name :
-         {R"j("a;rm -rf /")j", R"j("$(id)")j", R"j("`id`")j", R"j("a|b")j", R"j("x > y")j",
-          R"j("a\nb")j"}) {
+    for (const std::string_view name : {R"j("a;rm -rf /")j", R"j("$(id)")j", R"j("`id`")j",
+                                        R"j("a|b")j", R"j("x > y")j", R"j("a\nb")j"}) {
         CAPTURE(name);
         CHECK(room.error("entity_spawn", std::format(R"({{"name":{},"components":{{}}}})", name))
                   .contains("argument text"));
@@ -121,14 +125,31 @@ TEST_CASE("tool input that looks like shell syntax or escapes the sandbox is rej
           "/tmp/kagami-mcp-tools-test/missing/a.json", "scenes/a.txt", "scenes/a b.json",
           "/tmp/kagami-mcp-tools-test/../kagami-mcp-tools-test/a.json"}) {
         CAPTURE(path);
-        CHECK(room.error("scene_save", std::format(R"({{"path":"{}"}})", path))
-                  .contains("rejected"));
+        CHECK(
+            room.error("scene_save", std::format(R"({{"path":"{}"}})", path)).contains("rejected"));
     }
 #ifndef _WIN32 // Windows symbolic links need a privilege (and Wine has none).
     // A symbolic link inside the sandbox may not lead out of it.
     std::filesystem::remove(sandbox / "link");
     std::filesystem::create_directory_symlink("/tmp", sandbox / "link");
     CHECK(room.error("scene_save", R"({"path":"link/out.json"})").contains("outside"));
+    // A /tmp/kagami-* root that is itself a link out of /tmp, a link or FIFO at the target, and
+    // a file directly in /tmp are refused.
+    const std::filesystem::path outside = sandbox / "outside";
+    const std::filesystem::path evil = "/tmp/kagami-mcp-tools-test-evil";
+    std::filesystem::create_directories(outside);
+    std::filesystem::remove(evil);
+    std::filesystem::create_directory_symlink(outside, evil);
+    CHECK(room.error("scene_save", R"({"path":"/tmp/kagami-mcp-tools-test-evil/a.json"})")
+              .contains("root is not a directory"));
+    std::filesystem::remove(evil);
+    CHECK(room.error("scene_save", R"({"path":"/tmp/kagami-mcp-tools-test.json"})")
+              .contains("inside a /tmp/kagami-* directory"));
+    std::filesystem::create_symlink(outside / "target.json", sandbox / "scenes/link.json");
+    CHECK(room.error("scene_save", R"({"path":"scenes/link.json"})").contains("not a regular"));
+    REQUIRE(::mkfifo((sandbox / "scenes/fifo.json").c_str(), 0600) == 0);
+    CHECK(room.error("scene_save", R"({"path":"scenes/fifo.json"})").contains("not a regular"));
+    CHECK_FALSE(std::filesystem::exists(outside / "target.json"));
 #endif
     room.ok("scene_save", R"({"path":"scenes/room.json"})");
     room.ok("scene_save", R"({"path":"/tmp/kagami-mcp-tools-test/scenes/abs.json"})");
@@ -149,8 +170,8 @@ TEST_CASE("messages and transactions are bounded") {
         room.ok("transform_set",
                 std::format(R"({{"id":{},"value":{{"position":[{},3,0]}}}})", id, i));
     }
-    CHECK(room.error("transform_set", std::format(R"({{"id":{},"value":{{"position":[9,3,0]}}}})",
-                                                  id))
+    CHECK(room.error("transform_set",
+                     std::format(R"({{"id":{},"value":{{"position":[9,3,0]}}}})", id))
               .contains("budget"));
     const std::string committed = room.ok("txn_commit");
     // The spawn outside the transaction was transaction 1; the three edits share id 2.
@@ -160,9 +181,27 @@ TEST_CASE("messages and transactions are bounded") {
     CHECK(journal[0].transaction == 1);
     CHECK(journal[3].transaction == 2);
 
+    // A refused txn_begin inside an open transaction does not reset its budgets.
+    room.ok("txn_begin");
+    for (int i = 0; i < 3; ++i) {
+        room.ok("transform_set", std::format(R"({{"id":{},"value":{{"position":[1,3,0]}}}})", id));
+    }
+    CHECK(room.error("txn_begin").contains("already open"));
+    CHECK(room.error("transform_set",
+                     std::format(R"({{"id":{},"value":{{"position":[2,3,0]}}}})", id))
+              .contains("budget"));
+    room.ok("txn_rollback");
+    // A session without a renderer refuses captures instead of crashing.
+    CHECK(room.error("view_capture").contains("no renderer"));
+    CHECK(room.error("view_pick", R"({"u":0.5,"v":0.5})").contains("no renderer"));
+    // An empty transaction reports no id.
+    room.ok("txn_begin");
+    CHECK_FALSE(room.ok("txn_commit").contains("transaction"));
+
     Room slow(Policy{.maxTransactionTime = std::chrono::seconds{-1}});
     slow.ok("txn_begin");
     CHECK(slow.error("entity_spawn", R"({"components":{}})").contains("time budget"));
+    CHECK(slow.error("txn_begin").contains("already open"));
     CHECK(slow.error("txn_commit").contains("time budget"));
     slow.ok("txn_rollback");
 }
@@ -180,44 +219,125 @@ TEST_CASE("layout primitives rest entities on supports and refuse interpenetrati
     // Stack b on a, then put c beside a.
     room.ok("layout_place_on", std::format(R"({{"id":{},"at":[0,0]}})", b));
     CHECK(room.transform(b).position.y == doctest::Approx(1.502).epsilon(1e-4));
-    room.ok("layout_next_to", std::format(R"({{"id":{},"anchor":{},"side":"+x","gap":0.25}})", c, a));
+    room.ok("layout_next_to",
+            std::format(R"({{"id":{},"anchor":{},"side":"+x","gap":0.25}})", c, a));
     CHECK(room.transform(c).position.x == doctest::Approx(1.25).epsilon(1e-4));
     CHECK(room.transform(c).position.y == doctest::Approx(0.501).epsilon(1e-4));
 
     // Raycast and overlap queries see the result.
     const std::string hit = room.ok("query_raycast", R"({"origin":[0,10,0],"direction":[0,-1,0]})");
     CHECK(Room::number(hit, "id") == b);
-    const std::string over = room.ok("query_overlap", R"({"center":[0,0,0],"half_extents":[0.4,0.4,0.4]})");
+    const std::string over =
+        room.ok("query_overlap", R"({"center":[0,0,0],"half_extents":[0.4,0.4,0.4]})");
     CHECK(over.contains(std::format("\"id\":{}", a)));
     CHECK(over.contains(std::format("\"id\":{}", floor)));
 
     // A row narrower than the crates is refused before anything moves.
-    CHECK(room.error("layout_row",
-                     std::format(R"({{"ids":[{},{}],"start":[-5,5],"direction":[1,0],"spacing":0.5}})",
-                                 a, c))
-              .contains("spacing"));
+    CHECK(
+        room.error("layout_row",
+                   std::format(
+                       R"({{"ids":[{},{}],"start":[-5,5],"direction":[1,0],"spacing":0.5}})", a, c))
+            .contains("spacing"));
     // A pillar beside c's slot: a is placed, c would penetrate the pillar, so a moves back too.
-    room.ok("entity_spawn",
-            R"({"name":"pillar","components":{"Transform":{"position":[-2.2,3,5]},"RigidBody":{"motion":"Static","halfExtents":[0.5,3,0.5]}}})");
+    room.ok(
+        "entity_spawn",
+        R"({"name":"pillar","components":{"Transform":{"position":[-2.2,3,5]},"RigidBody":{"motion":"Static","halfExtents":[0.5,3,0.5]}}})");
     const runtime::Transform before = room.transform(a);
     CHECK(room.error("layout_row",
-                     std::format(R"({{"ids":[{},{}],"start":[-5,5],"direction":[1,0],"spacing":2}})",
-                                 a, c))
+                     std::format(
+                         R"({{"ids":[{},{}],"start":[-5,5],"direction":[1,0],"spacing":2}})", a, c))
               .contains("penetrate"));
     CHECK(room.transform(a).position.x == doctest::Approx(before.position.x));
     CHECK_FALSE(room.world.transactionOpen());
-    room.ok("layout_row",
-            std::format(R"({{"ids":[{},{}],"start":[-5,-8],"direction":[1,0],"spacing":2}})", a, c));
+    room.ok(
+        "layout_row",
+        std::format(R"({{"ids":[{},{}],"start":[-5,-8],"direction":[1,0],"spacing":2}})", a, c));
     CHECK(room.transform(c).position.x == doctest::Approx(-3.0));
     CHECK(room.transform(c).position.y == doctest::Approx(0.501).epsilon(1e-4));
     CHECK(room.error("layout_place_on", std::format(R"({{"id":{},"at":[100,100]}})", a))
               .contains("no surface"));
 }
 
+TEST_CASE("sim_step runs ticks for hosts that do not advance the simulation") {
+    Room room;
+    room.ok(
+        "script_load",
+        R"({"name":"count","source":"function tick(self)\n local s = kagami.get(self, \"ScriptState\")\n s.values[1] = s.values[1] + 1\n kagami.set(self, \"ScriptState\", s)\nend"})");
+    const std::uint64_t id = Room::number(
+        room.ok("entity_spawn",
+                R"({"components":{"Transform":{},"Script":{"name":"count"},"ScriptState":{}}})"),
+        "id");
+    CHECK(Room::number(room.ok("sim_step", R"({"ticks":3})"), "tick") == 3);
+    const auto* state =
+        room.world.registry().get<runtime::ScriptState>(runtime::entityFromPacked(id));
+    REQUIRE(state != nullptr);
+    CHECK(state->values[0] == 3.0);
+    CHECK(room.error("sim_step", R"({"ticks":0})").contains("[1, 600]"));
+    CHECK(room.error("sim_step", R"({"ticks":1.5})").contains("[1, 600]"));
+    room.ok("txn_begin");
+    CHECK(room.error("sim_step", R"({"ticks":1})").contains("transaction"));
+    room.ok("txn_rollback");
+}
+
+TEST_CASE("layout rows ignore their members, stay atomic and bound rotated round shapes") {
+    Room room;
+    floorOf(room);
+    // Three crates spawned on one spot: each member must rest on the floor, not on a sibling
+    // that has not moved yet.
+    const std::uint64_t a = room.spawnBox("a", 0.0, 3.0, 0.0, false);
+    const std::uint64_t b = room.spawnBox("b", 0.0, 3.0, 0.0, false);
+    const std::uint64_t c = room.spawnBox("c", 0.0, 3.0, 0.0, false);
+    room.ok("layout_row",
+            std::format(R"({{"ids":[{},{},{}],"start":[-2,0],"direction":[1,0],"spacing":2}})", a,
+                        b, c));
+    for (const std::uint64_t id : {a, b, c}) {
+        CHECK(room.transform(id).position.y == doctest::Approx(0.501).epsilon(1e-4));
+    }
+    CHECK(room.error("layout_row",
+                     std::format(R"({{"ids":[{},{}],"start":[0,0],"direction":[1,0],"spacing":2}})",
+                                 a, a))
+              .contains("repeats"));
+
+    // Inside the caller's transaction, a refused row moves nothing either.
+    room.ok(
+        "entity_spawn",
+        R"({"name":"pillar","components":{"Transform":{"position":[2,3,5]},"RigidBody":{"motion":"Static","halfExtents":[0.5,3,0.5]}}})");
+    room.ok("txn_begin");
+    CHECK(room.error("layout_row",
+                     std::format(R"({{"ids":[{},{}],"start":[0,5],"direction":[1,0],"spacing":2}})",
+                                 a, b))
+              .contains("penetrate"));
+    CHECK(room.transform(a).position.x == doctest::Approx(-2.0));
+    room.ok("txn_commit");
+
+    // A sphere rotated off its axes still rests with its bottom on the floor.
+    const std::uint64_t ball = Room::number(
+        room.ok(
+            "entity_spawn",
+            R"({"name":"ball","components":{"Transform":{"position":[5,4,5],"rotation":[0.3535534,0.1464466,0.3535534,0.8535534]},"RigidBody":{"motion":"Static","shape":"Sphere","radius":0.5}}})"),
+        "id");
+    room.ok("layout_place_on", std::format(R"({{"id":{}}})", ball));
+    CHECK(room.transform(ball).position.y == doctest::Approx(0.501).epsilon(1e-4));
+
+    // Degenerate query input is refused instead of reaching the physics engine.
+    CHECK(room.error("query_overlap",
+                     R"({"center":[0,0,0],"half_extents":[1,1,1],"rotation":[0,0,0,0]})")
+              .contains("non-zero quaternion"));
+    CHECK(room.error("query_overlap", R"({"center":[0,0,0],"half_extents":[0,1,1]})")
+              .contains("half_extents"));
+    CHECK(room.error("query_raycast", R"({"origin":[0,5,0],"direction":[1.7e308,1.7e308,1.7e308]})")
+              .contains("non-zero direction"));
+    CHECK(room.error("entity_spawn",
+                     R"({"components":{"Transform":{"position":[0,0,0],"scale":[1e300,1,1]}}})")
+              .contains("range"));
+}
+
 TEST_CASE("scripts load over MCP, run each tick and report their failures") {
     Room room;
     // Program text may hold newlines and comparison operators; its name may not hold shell text.
-    room.ok("script_load", R"({"name":"rise","source":"function tick(self)\n  local t = kagami.get(self, 'Transform')\n  if t.position[2] < 10 then\n    kagami.set(self, 'Transform', { position = { 0, t.position[2] + 1, 0 } })\n  end\nend"})");
+    room.ok(
+        "script_load",
+        R"({"name":"rise","source":"function tick(self)\n  local t = kagami.get(self, 'Transform')\n  if t.position[2] < 10 then\n    kagami.set(self, 'Transform', { position = { 0, t.position[2] + 1, 0 } })\n  end\nend"})");
     CHECK(room.error("script_load", R"({"name":"a;b","source":"function tick() end"})")
               .contains("argument text"));
     CHECK(room.error("script_load", R"({"name":"broken","source":"function tick( end"})")

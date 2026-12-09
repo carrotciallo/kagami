@@ -200,8 +200,8 @@ ToolOutput Session::callTool(std::string_view name, std::string_view argumentsJs
         return toolError("arguments must be a JSON object");
     }
     yyjson_val const* program =
-        tool->program.empty() ? nullptr : yyjson_obj_getn(args, tool->program.data(),
-                                                           tool->program.size());
+        tool->program.empty() ? nullptr
+                              : yyjson_obj_getn(args, tool->program.data(), tool->program.size());
     if (auto rejected = rejectShellLike(args, yyjson_is_str(program) ? program : nullptr)) {
         return toolError(*rejected);
     }
@@ -241,6 +241,8 @@ ToolOutput Session::callTool(std::string_view name, std::string_view argumentsJs
         return loadScript(call);
     case Handler::ScriptErrors:
         return scriptErrors();
+    case Handler::Step:
+        return step(call);
     case Handler::Pick:
         return pick(call);
     }
@@ -271,10 +273,13 @@ Result<runtime::CommandResult> Session::apply(const runtime::Command& command) {
 ToolOutput Session::transaction(std::string_view name) {
     runtime::World& world = *targets_.world;
     Result<void> result;
+    const std::size_t journaled = world.journal().size();
     if (name == "txn_begin") {
         result = world.begin();
-        transactionCommands_ = 0;
-        transactionStart_ = std::chrono::steady_clock::now();
+        if (result) { // A refused begin keeps the open transaction's budgets.
+            transactionCommands_ = 0;
+            transactionStart_ = std::chrono::steady_clock::now();
+        }
     } else if (name == "txn_commit") {
         if (world.transactionOpen() &&
             std::chrono::steady_clock::now() - transactionStart_ > policy_.maxTransactionTime) {
@@ -291,7 +296,8 @@ ToolOutput Session::transaction(std::string_view name) {
     yyjson_mut_val* root = yyjson_mut_obj(doc.get());
     yyjson_mut_obj_add_bool(doc.get(), root, "ok", true);
     yyjson_mut_obj_add_uint(doc.get(), root, "tick", world.tickIndex());
-    if (name == "txn_commit" && !world.journal().empty()) {
+    // An empty transaction journals nothing and has no id to report.
+    if (name == "txn_commit" && world.journal().size() > journaled) {
         yyjson_mut_obj_add_uint(doc.get(), root, "transaction", world.journal().back().transaction);
     }
     return toolResult(doc.get(), root);

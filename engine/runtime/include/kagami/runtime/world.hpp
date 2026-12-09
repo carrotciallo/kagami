@@ -26,6 +26,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <variant>
 #include <vector>
@@ -81,8 +82,7 @@ struct SetActionState {
     ActionState state;
 };
 using Command = std::variant<SpawnEntity, RemoveEntity, SetTransform, SetLight, SetCamera,
-                             SetRigidBody, SetCharacterInput, SetActionState,
-                             SetScript>;
+                             SetRigidBody, SetCharacterInput, SetActionState, SetScript>;
 
 struct JournalEntry {
     std::uint64_t tick = 0; ///< Applied before simulating this tick.
@@ -175,15 +175,16 @@ public:
     // Spatial queries over the RigidBody shapes as last applied (live edits of an open
     // transaction included). Characters are never reported. Results are in index order.
 
-    /// The closest body other than `ignore`'s hit within `maxDistance` meters from `origin`
-    /// along unit `direction`.
+    /// The closest body, other than those of the `ignore` entities, hit within `maxDistance`
+    /// meters from `origin` along unit `direction`.
     [[nodiscard]] std::optional<RayHit> castRay(const Vec3d& origin, const Vec3& direction,
-                                                double maxDistance, Entity ignore = {}) const;
+                                                double maxDistance,
+                                                std::span<const Entity> ignore = {}) const;
     /// Entities whose bodies an oriented box penetrates deeper than `tolerance` meters, except
-    /// `ignore`. Fails on a degenerate box.
+    /// the `ignore` entities. Fails on a degenerate box or a non-unit rotation.
     [[nodiscard]] Result<std::vector<Entity>> overlapBox(const Vec3d& center, const Quat& rotation,
                                                          const Vec3& halfExtents, float tolerance,
-                                                         Entity ignore = {}) const;
+                                                         std::span<const Entity> ignore = {}) const;
     /// Entities whose bodies the RigidBody of `entity` penetrates deeper than `tolerance`
     /// meters; empty when it has none.
     [[nodiscard]] std::vector<Entity> overlaps(Entity entity, float tolerance) const;
@@ -241,7 +242,7 @@ private:
     std::optional<Snapshot> snapshot_;
     std::vector<Command> pending_; ///< Commands of the open transaction, in order.
     std::vector<JournalEntry> journal_;
-    std::vector<ScriptSource> scripts_; ///< Sorted by name.
+    std::vector<ScriptSource> scripts_;                   ///< Sorted by name.
     std::unique_ptr<ScriptHost, ScriptHostDeleter> host_; ///< Compiled scripts_.
     std::vector<ScriptError> scriptErrors_;
     Schedule schedule_;
