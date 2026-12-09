@@ -229,7 +229,9 @@ TEST_CASE("point light on a Lambertian plane falls off with the inverse square")
                                     .instances = instances,
                                     .lights = lights,
                                     .accumulation = renderer::Accumulation::Converge};
-    const auto r = f.render(frame, {.extent = kExtent, .readbacks = Readback::Radiance}, 2);
+    // Converge jitters primary rays over the pixel; 64 frames average the footprint down to its
+    // center value, which the expectation below uses.
+    const auto r = f.render(frame, {.extent = kExtent, .readbacks = Readback::Radiance}, 64);
     const double tanHalf = std::tan(0.5 * double{camera.verticalFov});
     const double aspect = double{kExtent.width} / kExtent.height;
     for (const auto& [x, y] : {std::pair{32U, 24U}, std::pair{44U, 30U}, std::pair{8U, 6U}}) {

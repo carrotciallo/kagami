@@ -33,7 +33,7 @@ void bsdfLutsMain(uint3 id : SV_DispatchThreadID)
     uint x = entry % kBsdfLutSize;
     uint y = (entry / kBsdfLutSize) % kBsdfLutSize;
     float nv = (float(x) + 0.5) / float(kBsdfLutSize);
-    float roughness = (float(y) + 0.5) / float(kBsdfLutSize);
+    float roughness = lutRoughness(y);
     float alpha = roughness * roughness;
     float a2 = alpha * alpha;
     float3 v = float3(sqrt(1.0 - nv * nv), 0.0, nv);

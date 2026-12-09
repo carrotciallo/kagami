@@ -99,10 +99,11 @@ struct Pipelines {
     rhi::PipelineHandle encode;
     rhi::PipelineHandle pick;
     rhi::PipelineHandle bsdfLuts;
+    rhi::PipelineHandle reference;
 
-    [[nodiscard]] std::array<rhi::PipelineHandle, 10> all() const {
-        return {visbuffer, resolve, direct,  indirect, accumulate,
-                spatial,   drt,     encode, pick,     bsdfLuts};
+    [[nodiscard]] std::array<rhi::PipelineHandle, 11> all() const {
+        return {visbuffer, resolve, direct, indirect, accumulate, spatial,
+                drt,       encode,  pick,   bsdfLuts, reference};
     }
 };
 
@@ -116,8 +117,8 @@ struct FrameIds {
     rg::TextureId depth;
     rg::TextureId motion;
     std::array<rg::TextureId, 4> gbuffer; ///< position, normal, geometric, albedo
-    rg::TextureId direct;
-    rg::TextureId incident;
+    rg::TextureId direct;                 ///< Converge: the reference_pt sample.
+    rg::TextureId incident;               ///< Temporal only.
     rg::TextureId historyIn;
     rg::TextureId historyOut;
     rg::TextureId distanceIn;
@@ -152,7 +153,8 @@ struct Renderer::Impl {
     bool pipelinesReady = false;
     rhi::SamplerHandle sampler;
     std::array<rhi::BufferHandle, 2> aces{}; ///< AcesParams for Sdr and Hdr10 (host-visible).
-    /// BSDF compensation LUTs (docs/rendering.md §3.1), written by the first frame's bsdf_luts pass.
+    /// BSDF compensation LUTs (docs/rendering.md §3.1), written by the first frame's bsdf_luts
+    /// pass.
     rhi::BufferHandle bsdfLuts;
     bool bsdfLutsWritten = false;
 
@@ -237,7 +239,8 @@ private:
                                              std::string_view name);
     void declareTlas(std::span<const rg::AccelerationStructureId> blas, const FrameSlot& slot);
     void declareGeometry(std::uint32_t historyIn, bool readbackDepth);
-    void declareLighting();
+    /// Temporal: direct and indirect passes. Converge: the reference path tracer.
+    void declareLighting(bool reference);
     void declareAccumulation(const FrameDesc& frame);
     void declareOutput(const FrameDesc& frame, const FrameTarget& target);
     [[nodiscard]] Result<ReadbackLayout> declareReadbacks(const FrameTarget& target,

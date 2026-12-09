@@ -10,6 +10,7 @@ import "common/geometry.slang";
 struct MaterialSample
 {
     float3 baseColor; // Linear Rec.2020.
+    float alpha;      // Base-color alpha (coverage for kAlphaModeMask and kAlphaModeBlend).
     float metallic;
     float roughness;  // Perceptual roughness.
     float specular;   // KHR_materials_specular specularFactor: dielectric F0 scale and F90.
@@ -81,6 +82,7 @@ MaterialSample evaluateMaterial(FrameConstants* frame, Surface s, float lod)
 
     MaterialSample result;
     result.baseColor = max(rec709ToRec2020(baseColor.rgb), float3(0.0));
+    result.alpha = saturate(baseColor.a);
     result.metallic = saturate(metallic);
     result.roughness = clamp(roughness, 0.03, 1.0);
     result.specular = m.specular;

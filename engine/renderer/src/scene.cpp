@@ -90,6 +90,7 @@ constexpr std::array kRec2020Luminance{0.2627002120F, 0.6779980715F, 0.059301716
         r.type = static_cast<std::uint32_t>(gpu::LightType::Spot);
         r.cosOuter = light.outerConeAngle >= kPi ? -1.0F : std::cos(light.outerConeAngle);
         r.cosInner = light.outerConeAngle >= kPi ? -1.0F : std::cos(light.innerConeAngle);
+        r.radius = std::max(light.radius, 0.0F);
         break;
     case LightType::Rect:
         r.type = static_cast<std::uint32_t>(gpu::LightType::Rect);
@@ -214,8 +215,7 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     layout.instances = section(instances.size() * sizeof(gpu::InstanceRecord));
     layout.meshes = section(meshRecords.size() * sizeof(gpu::MeshRecord));
     layout.materials = section(materialRecords.size() * sizeof(gpu::MaterialRecord));
-    layout.materialExtensions =
-        section(materialExtensions.size() * sizeof(gpu::MaterialExtension));
+    layout.materialExtensions = section(materialExtensions.size() * sizeof(gpu::MaterialExtension));
     layout.lights = section(lights.size() * sizeof(gpu::LightRecord));
     layout.tasks = section(tasks.size() * sizeof(gpu::TaskItem));
     layout.size = offset;

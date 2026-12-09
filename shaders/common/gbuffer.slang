@@ -24,6 +24,7 @@ GBufferPixel loadGBuffer(GBufferSlots slots, uint2 pixel)
     g.position = position.xyz;
     g.geometricNormal = geometric.xyz;
     g.material.baseColor = albedo.rgb;
+    g.material.alpha = 1.0;
     g.material.specular = albedo.w;
     g.material.metallic = geometric.w;
     g.material.roughness = normal.w;

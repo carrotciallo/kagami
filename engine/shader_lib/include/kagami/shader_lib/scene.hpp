@@ -34,6 +34,10 @@ inline constexpr std::uint32_t kFrameDirectLighting = 1U << 0U;
 inline constexpr std::uint32_t kFrameIndirectLighting = 1U << 1U;
 /// MaterialRecord::flags bits 0-1: cooked::AlphaMode.
 inline constexpr std::uint32_t kMaterialAlphaModeMask = 3U;
+/// MaterialRecord::flags & kMaterialAlphaModeMask: alpha cutout.
+inline constexpr std::uint32_t kAlphaModeMask = 1U;
+/// MaterialRecord::flags & kMaterialAlphaModeMask: alpha blending.
+inline constexpr std::uint32_t kAlphaModeBlend = 2U;
 inline constexpr std::uint32_t kMaterialDoubleSided = 1U << 2U;
 /// materialExtensions[index] holds non-default values.
 inline constexpr std::uint32_t kMaterialExtension = 1U << 3U;
@@ -208,7 +212,7 @@ struct LightRecord {
     Float3 tangent; ///< Rect: half-extent vector along its first side.
     float cosInner;
     Float3 bitangent; ///< Rect: half-extent vector along its second side.
-    std::uint32_t padding;
+    float radius; ///< Spot: emitting sphere radius in meters; 0 is a point (docs/rendering.md §3.4).
 };
 
 static_assert(kIsGpuPod<LightRecord>);
@@ -222,7 +226,7 @@ static_assert(offsetof(LightRecord, cosOuter) == 44);
 static_assert(offsetof(LightRecord, tangent) == 48);
 static_assert(offsetof(LightRecord, cosInner) == 60);
 static_assert(offsetof(LightRecord, bitangent) == 64);
-static_assert(offsetof(LightRecord, padding) == 76);
+static_assert(offsetof(LightRecord, radius) == 76);
 
 /// One task workgroup: up to kTaskMeshlets meshlets of one instance from `meshletBase`.
 struct TaskItem {
@@ -394,7 +398,7 @@ inline constexpr std::array<reflect::FieldInfo, 10> kLightRecordFields{{
     {.name = "tangent", .kind = reflect::FieldKind::Float3, .offset = 48, .size = 12, .count = 0},
     {.name = "cosInner", .kind = reflect::FieldKind::Float, .offset = 60, .size = 4, .count = 0},
     {.name = "bitangent", .kind = reflect::FieldKind::Float3, .offset = 64, .size = 12, .count = 0},
-    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 76, .size = 4, .count = 0},
+    {.name = "radius", .kind = reflect::FieldKind::Float, .offset = 76, .size = 4, .count = 0},
 }};
 inline constexpr reflect::TypeInfo kLightRecordInfo{.name = "LightRecord", .size = 80, .alignment = 4, .fields = kLightRecordFields};
 

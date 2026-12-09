@@ -27,6 +27,8 @@
     {"name": "kFrameDirectLighting", "type": "uint32", "bit": 0, "doc": "FrameConstants::flags"},
     {"name": "kFrameIndirectLighting", "type": "uint32", "bit": 1},
     {"name": "kMaterialAlphaModeMask", "type": "uint32", "value": 3, "doc": "MaterialRecord::flags bits 0-1: cooked::AlphaMode."},
+    {"name": "kAlphaModeMask", "type": "uint32", "value": 1, "doc": "MaterialRecord::flags & kMaterialAlphaModeMask: alpha cutout."},
+    {"name": "kAlphaModeBlend", "type": "uint32", "value": 2, "doc": "MaterialRecord::flags & kMaterialAlphaModeMask: alpha blending."},
     {"name": "kMaterialDoubleSided", "type": "uint32", "bit": 2},
     {"name": "kMaterialExtension", "type": "uint32", "bit": 3, "doc": "materialExtensions[index] holds non-default values."},
     {"name": "kMaterialTransmission", "type": "uint32", "bit": 4, "doc": "transmission > 0: drawn only by the translucent pass (docs/rendering.md §9)."},
@@ -117,7 +119,8 @@
       {"name": "cosOuter", "type": "float"},
       {"name": "tangent", "type": "float3", "doc": "Rect: half-extent vector along its first side."},
       {"name": "cosInner", "type": "float"},
-      {"name": "bitangent", "type": "float3", "doc": "Rect: half-extent vector along its second side."}
+      {"name": "bitangent", "type": "float3", "doc": "Rect: half-extent vector along its second side."},
+      {"name": "radius", "type": "float", "doc": "Spot: emitting sphere radius in meters; 0 is a point (docs/rendering.md §3.4)."}
     ]},
     {"name": "TaskItem", "gpu": true,
      "doc": "One task workgroup: up to kTaskMeshlets meshlets of one instance from `meshletBase`.",

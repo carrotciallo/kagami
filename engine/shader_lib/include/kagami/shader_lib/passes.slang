@@ -54,6 +54,13 @@ struct IndirectParams
     uint padding;
 };
 
+struct ReferenceParams
+{
+    FrameConstants* frame;
+    uint radiance;
+    uint padding;
+};
+
 struct AccumulateParams
 {
     FrameConstants* frame;

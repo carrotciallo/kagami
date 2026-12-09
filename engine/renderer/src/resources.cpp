@@ -131,6 +131,7 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
         ComputeEntry{"output", "encodeMain", &pipelines.encode},
         ComputeEntry{"pick", "pickMain", &pipelines.pick},
         ComputeEntry{"bsdf_luts", "bsdfLutsMain", &pipelines.bsdfLuts},
+        ComputeEntry{"reference_pt", "referenceMain", &pipelines.reference},
     };
     for (const ComputeEntry& e : entries) {
         auto spirv = loadSpirv(shaderDirectory, e.module);

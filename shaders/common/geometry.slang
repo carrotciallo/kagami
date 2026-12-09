@@ -64,6 +64,7 @@ struct Surface
     uint material;
     uint entity;
     uint flags;
+    bool frontFace;         // The ray hit the counter-clockwise (outward) side (docs/rendering.md §8.3).
 };
 
 // Interpolates triangle `indices` of `instance` at barycentrics `w`. `incoming` is the direction
@@ -85,7 +86,8 @@ Surface interpolateSurface(FrameConstants* frame, uint instanceIndex, uint3 indi
     float3 geometric = normalize(cross(p1 - p0, p2 - p0));
     float3 normal = v0.normal * w.x + v1.normal * w.y + v2.normal * w.z;
     normal = normalize(mul(instance.normalToWorld, normal));
-    if (dot(geometric, incoming) > 0.0)
+    s.frontFace = dot(geometric, incoming) <= 0.0;
+    if (!s.frontFace)
     {
         geometric = -geometric;
     }

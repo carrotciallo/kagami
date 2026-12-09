@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Temporal accumulation (Mirror-0 stand-in for the engine denoiser, docs/prototype.md §6).
-// Combines direct radiance with the albedo-modulated indirect estimate and blends it with the
-// reprojected history. Temporal mode reprojects through the motion vectors and rejects history
+// Temporal mode combines direct radiance with the albedo-modulated indirect estimate; converge
+// mode takes the reference path tracer's complete sample from `direct`. Either is blended with
+// the history. Temporal mode reprojects through the motion vectors and rejects history
 // whose distance disagrees; converge mode is an unbiased 1/N mean for static views and tests.
 // History is reset on scene, camera and light commits.
 
@@ -22,7 +23,7 @@ void accumulateMain(uint3 id : SV_DispatchThreadID)
     }
     float3 radiance = gStorageTextures[gParams.direct][id.xy].rgb;
     float distance = gStorageTextures[gParams.gbuffer.position][id.xy].w;
-    if (distance > 0.0)
+    if (distance > 0.0 && gParams.mode != kAccumulateConverge)
     {
         float3 baseColor = gStorageTextures[gParams.gbuffer.albedo][id.xy].rgb;
         float metallic = gStorageTextures[gParams.gbuffer.geometric][id.xy].w;

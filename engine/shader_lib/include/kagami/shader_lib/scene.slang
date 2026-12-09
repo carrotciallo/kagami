@@ -11,6 +11,8 @@ static const uint kInstanceLightProxy = 1u << 0;
 static const uint kFrameDirectLighting = 1u << 0;
 static const uint kFrameIndirectLighting = 1u << 1;
 static const uint kMaterialAlphaModeMask = 3u;
+static const uint kAlphaModeMask = 1u;
+static const uint kAlphaModeBlend = 2u;
 static const uint kMaterialDoubleSided = 1u << 2;
 static const uint kMaterialExtension = 1u << 3;
 static const uint kMaterialTransmission = 1u << 4;
@@ -107,7 +109,7 @@ struct LightRecord
     float3 tangent;
     float cosInner;
     float3 bitangent;
-    uint padding;
+    float radius;
 };
 
 struct TaskItem

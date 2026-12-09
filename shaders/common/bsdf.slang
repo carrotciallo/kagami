@@ -74,16 +74,28 @@ float fresnelDielectric(float cosI, float eta)
 
 // ---- Compensation LUTs (layout: scene.json kBsdfLut*) ----
 
+// cos(theta_v) axis: cell centers. Roughness axis: endpoints included, so roughness 1 is
+// tabulated exactly (its E_ss falls steeply there).
 float lutCoord(float x)
 {
     return clamp(x * float(kBsdfLutSize) - 0.5, 0.0, float(kBsdfLutSize - 1));
+}
+
+float lutRoughnessCoord(float roughness)
+{
+    return clamp(roughness * float(kBsdfLutSize - 1), 0.0, float(kBsdfLutSize - 1));
+}
+
+float lutRoughness(uint index)
+{
+    return float(index) / float(kBsdfLutSize - 1);
 }
 
 // Directional albedo split of a white GGX lobe: E_spec = A * F0 + B * F90.
 float2 dfgLut(float* luts, float nv, float roughness)
 {
     float x = lutCoord(nv);
-    float y = lutCoord(roughness);
+    float y = lutRoughnessCoord(roughness);
     uint x0 = uint(x);
     uint y0 = uint(y);
     uint x1 = min(x0 + 1, kBsdfLutSize - 1);
@@ -112,7 +124,7 @@ float lutIor(uint index)
 float transmissionLut(float* luts, float nv, float roughness, float ior, bool exiting)
 {
     float x = lutCoord(nv);
-    float y = lutCoord(roughness);
+    float y = lutRoughnessCoord(roughness);
     float z = clamp((ior - 1.0) * 0.5 * float(kBsdfLutIorCount - 1), 0.0, float(kBsdfLutIorCount - 1));
     uint3 p0 = uint3(float3(x, y, z));
     uint3 p1 = min(p0 + 1, uint3(kBsdfLutSize - 1, kBsdfLutSize - 1, kBsdfLutIorCount - 1));

@@ -119,6 +119,9 @@ struct LightDesc {
     float innerConeAngle = 0.0F;                  ///< Spot, radians.
     float outerConeAngle = kPi;                   ///< Spot, radians; >= pi makes a point light.
     std::array<float, 2> size{1.0F, 1.0F};        ///< Rect width (X) and height (Y), meters.
+    /// Spot: radius of the emitting sphere, meters; 0 is a point. Its surface radiance is
+    /// I / (pi R^2), so `intensity` keeps its candela meaning (docs/rendering.md §3.4).
+    float radius = 0.0F;
 };
 
 struct CameraDesc {
@@ -131,7 +134,9 @@ struct CameraDesc {
 
 enum class Accumulation : std::uint8_t {
     Temporal, ///< Reprojected exponential history plus the spatial filter.
-    Converge, ///< Unbiased 1/N mean of a static view; no filter.
+    /// Unbiased 1/N mean of a static view through the reference path tracer (docs/rendering.md
+    /// §3.3): the ground truth the real-time path is gated against. No filter.
+    Converge,
 };
 
 enum class DebugView : std::uint8_t { Lit, InstanceIds };

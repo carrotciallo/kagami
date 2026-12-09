@@ -105,11 +105,24 @@ static_assert(offsetof(IndirectParams, incident) == 24);
 static_assert(offsetof(IndirectParams, padding) == 28);
 static_assert(sizeof(IndirectParams) <= kPushConstantSize);
 
+struct ReferenceParams {
+    DeviceAddress frame; ///< FrameConstants
+    std::uint32_t radiance; ///< Rgba32Float: one path-traced radiance sample per pixel (docs/rendering.md §3.3).
+    std::uint32_t padding;
+};
+
+static_assert(kIsGpuPod<ReferenceParams>);
+static_assert(sizeof(ReferenceParams) == 16 && alignof(ReferenceParams) == 8);
+static_assert(offsetof(ReferenceParams, frame) == 0);
+static_assert(offsetof(ReferenceParams, radiance) == 8);
+static_assert(offsetof(ReferenceParams, padding) == 12);
+static_assert(sizeof(ReferenceParams) <= kPushConstantSize);
+
 struct AccumulateParams {
     DeviceAddress frame; ///< FrameConstants
     GBufferSlots gbuffer;
-    std::uint32_t direct;
-    std::uint32_t incident;
+    std::uint32_t direct; ///< Temporal: direct radiance. Converge: the reference_pt sample (complete radiance).
+    std::uint32_t incident; ///< Temporal only.
     std::uint32_t motion; ///< Rg32Float, pixels.
     std::uint32_t historyIn; ///< Rgba32Float: rgb radiance, a sample count.
     std::uint32_t historyOut;
@@ -252,6 +265,13 @@ inline constexpr std::array<reflect::FieldInfo, 4> kIndirectParamsFields{{
 }};
 inline constexpr reflect::TypeInfo kIndirectParamsInfo{.name = "IndirectParams", .size = 32, .alignment = 8, .fields = kIndirectParamsFields};
 
+inline constexpr std::array<reflect::FieldInfo, 3> kReferenceParamsFields{{
+    {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
+    {.name = "radiance", .kind = reflect::FieldKind::UInt32, .offset = 8, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 12, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kReferenceParamsInfo{.name = "ReferenceParams", .size = 16, .alignment = 8, .fields = kReferenceParamsFields};
+
 inline constexpr std::array<reflect::FieldInfo, 12> kAccumulateParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
     {.name = "gbuffer", .kind = reflect::FieldKind::Struct, .offset = 8, .size = 16, .count = 0, .type = &kGBufferSlotsInfo},
@@ -307,13 +327,14 @@ inline constexpr std::array<reflect::FieldInfo, 5> kPickParamsFields{{
 inline constexpr reflect::TypeInfo kPickParamsInfo{.name = "PickParams", .size = 32, .alignment = 8, .fields = kPickParamsFields};
 
 /// Every struct of engine/shader_lib/schema/passes.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 11> kPassesTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 12> kPassesTypes{{
     &kVisBufferParamsInfo,
     &kGBufferSlotsInfo,
     &kResolveParamsInfo,
     &kBsdfLutParamsInfo,
     &kDirectParamsInfo,
     &kIndirectParamsInfo,
+    &kReferenceParamsInfo,
     &kAccumulateParamsInfo,
     &kSpatialParamsInfo,
     &kDrtParamsInfo,
