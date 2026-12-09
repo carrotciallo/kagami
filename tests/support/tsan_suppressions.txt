@@ -5,3 +5,9 @@
 # Lock-order inversion between a Vulkan loader mutex and a Khronos validation layer mutex (GPU-AV),
 # both taken inside those libraries on one thread (swapchain present vs. device destruction).
 deadlock:libVkLayer_khronos_validation.so
+#
+# Intel ANV: concurrent vkCreate*Pipelines on job workers report mmap64 vs. memcpy inside
+# libvulkan_intel.so (issue #2, PR #5). The pipeline cache is created without
+# EXTERNALLY_SYNCHRONIZED, so the driver owns its synchronization; the hand-off goes through
+# uninstrumented atomics in Mesa. The validation layer's thread-safety checks report nothing.
+race:libvulkan_intel.so
