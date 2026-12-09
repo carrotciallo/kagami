@@ -204,6 +204,13 @@ target_link_libraries(kagami_runtime_tests PRIVATE kagami::runtime doctest::doct
 kagami_configure_target(kagami_runtime_tests)
 add_test(NAME runtime.unit COMMAND kagami_runtime_tests)
 
+# Canonical-serialization and transaction benchmark: not a gate, a measurement tool (see
+# tests/support/canonical_bench.md). Run it directly; it is not registered with ctest because a
+# wall-clock threshold would be machine-dependent.
+add_executable(kagami_canonical_bench runtime/canonical_bench.cpp)
+target_link_libraries(kagami_canonical_bench PRIVATE kagami::runtime)
+kagami_configure_target(kagami_canonical_bench)
+
 # Phase 5b replay gate: record a 10-minute (36000-tick) physics session once, then replay it in
 # three processes on the job system; each must match the recorded per-tick hashes and print the
 # same digest.
