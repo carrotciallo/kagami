@@ -561,3 +561,32 @@ target_sources(kagami_runtime_tests PRIVATE runtime/script_test.cpp)
 if(TARGET kagami_agent_mcp_gpu_tests)
     target_sources(kagami_agent_mcp_gpu_tests PRIVATE agent_mcp/mcp_gate_gpu_test.cpp)
 endif()
+
+# --- Original LDR-FLIP and render-demo goldens (test-only, no NVIDIA FLIP dependency) --------------
+add_library(kagami_ldr_flip STATIC support/ldr_flip.cpp)
+target_include_directories(kagami_ldr_flip PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/support")
+target_link_libraries(kagami_ldr_flip PUBLIC kagami::core)
+kagami_configure_target(kagami_ldr_flip)
+
+add_executable(kagami_ldr_flip_tests renderer/ldr_flip_test.cpp)
+target_link_libraries(kagami_ldr_flip_tests PRIVATE kagami_ldr_flip doctest::doctest_with_main)
+kagami_configure_target(kagami_ldr_flip_tests)
+add_test(NAME renderer.ldr_flip COMMAND kagami_ldr_flip_tests)
+
+add_executable(kagami_render_demo_compare renderer/render_demo_compare.cpp)
+target_link_libraries(kagami_render_demo_compare PRIVATE kagami_ldr_flip kagami::platform)
+kagami_configure_target(kagami_render_demo_compare)
+
+if(UNIX)
+    foreach(_pass IN ITEMS sync gpuav)
+        add_test(NAME renderer.render_demo.golden.${_pass}
+            COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/support/render_demo_golden.sh"
+                $<TARGET_FILE:kagami_renderer_gpu_tests> $<TARGET_FILE:kagami_render_demo>
+                $<TARGET_FILE:kagami_render_demo_compare>
+                "${CMAKE_CURRENT_SOURCE_DIR}/data/render_demo_arc_b390.ppm" ${_pass})
+        set_tests_properties(renderer.render_demo.golden.${_pass} PROPERTIES
+            SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu
+            FAIL_REGULAR_EXPRESSION "${_kagami_validation_log_pattern}"
+            ENVIRONMENT "${_kagami_gpu_test_env}")
+    endforeach()
+endif()
