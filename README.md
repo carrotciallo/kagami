@@ -7,7 +7,7 @@
 
 An experimental cross-platform 3D and HD-2D game engine written in **C++23** and **Slang**, architected from the ground up around hardware ray tracing as the sole lighting truth, end-to-end GPU-driven execution on **Vulkan 1.4**, native wide-gamut HDR, and an agent-native **MCP** control plane.
 
-> **Early Development**: Kagami is built incrementally against strict automated gates ([docs/roadmap.md](./docs/roadmap.md)). Subsystems through Phase 4 (*Mirror-0*, [go/no-go approved](./docs/rfc/0001-mirror-0-review.md)) are complete. Phases 5a (Schema, ECS & Cooker) and 5b (Tier 1 Physics & Deterministic Replay) are complete. Phase 6 (MCP Control Plane v1 & Scripting) is implemented and locally verified; its GPU re-run, external audit and hosted CI are pending.
+> **Early Development**: Kagami is built incrementally against strict automated gates ([docs/roadmap.md](./docs/roadmap.md)). Subsystems through Phase 4 (*Mirror-0*, [go/no-go approved](./docs/rfc/0001-mirror-0-review.md)) are complete. Phases 5a (Schema, ECS & Cooker) and 5b (Tier 1 Physics & Deterministic Replay) are complete. Phase 6 (MCP Control Plane v1 & Scripting) is implemented, externally audited and locally verified on CPU; its GPU re-run after the audit fixes and hosted CI are pending.
 
 ---
 
@@ -22,7 +22,7 @@ An experimental cross-platform 3D and HD-2D game engine written in **C++23** and
 | **4 — Prototype "Mirror-0"** | Mesh-shaded Visibility Buffer, inline `RayQuery` direct + 1-bounce diffuse GI, ACES 2.0 SDR/HDR10, minimal runtime & stdio MCP server | Done (Go approved) |
 | **5a — Schema, ECS & Cooker** | Schema-driven ECS, offline cooker, cooked asset formats, manifest-based runtime loading and model hot reload | Implementation, audit remediation and hosted CI complete |
 | **5b — Tier 1 Physics & Deterministic Replay** | Jolt (double precision, cross-platform deterministic) on the core job system, `CharacterVirtual`, ECS-driven structural rollback, replay sessions with a 10-minute 3-run determinism gate | Done |
-| **6 — MCP Control Plane v1 & Scripting** | Schema-generated, capability-scoped MCP tools, physics-validated semantic layout, luminance perception, sandboxed Luau host, action-mapped input with gamepad backends | Implemented; GPU re-run, external audit and hosted CI pending |
+| **6 — MCP Control Plane v1 & Scripting** | Schema-generated, capability-scoped MCP tools, physics-validated semantic layout, luminance perception, sandboxed Luau host, action-mapped input with gamepad backends | Implemented and audited; GPU re-run and hosted CI pending |
 | **7a–10b — Runtime, Lighting, HD-2D, Audio, Export** | Box2D physics, ReSTIR/denoising/TAAU/streaming, HD-2D & CJK text, Steam Audio, Windows parity & standalone export | Planned |
 | **11 — Showcase Game** | Complete, genuinely fun game demonstrating all mandatory engine features, exportable as standalone Windows & Linux builds | Planned |
 

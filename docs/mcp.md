@@ -45,6 +45,7 @@ described by hand. Dotted names (`txn.begin`) are accepted as aliases of the und
 | `view_capture`, `view_pick` | Perception | Rendered views with luminance telemetry, and picks at absolute `double` positions |
 | `script_load` | SceneEdit | Load, hot-reload or unload a Luau script (data_model.md §7) |
 | `script_errors` | Perception | Recent script failures |
+| `sim_step` | SceneEdit | Run 1-600 ticks now, for hosts that do not advance the simulation themselves (the offscreen viewer) |
 | `scene_save` | AssetWrite | Write the scene as source JSON (§4) |
 
 Lengths are meters, rotations are unit quaternions `[x, y, z, w]`, and light intensities use the
@@ -56,21 +57,34 @@ The layout tools place an entity by its extent and validate the result with Tier
 queries (`World::castRay`, `World::overlapBox`) before applying it:
 
 - **Extent.** The extent of a `RigidBody` is its shape; `Transform.scale` does not apply. A
-  `Model` without a body uses its asset bounds times `scale`.
-- **Resting.** To rest an entity, cast a ray down from above the entity's top. The ray ignores the
-  entity itself. The entity's bottom is then put 1 mm above the hit.
+  `Model` without a body uses its asset bounds times `scale`. Spheres and capsules keep tight
+  bounds under any rotation.
+- **Resting.** To rest an entity, cast a ray down from above the entity's top, through the
+  middle of its bounds. The ray ignores the entity itself. The entity's bottom is then put 1 mm
+  above the hit.
 - **Penetration check.** The tool rejects any placement whose box penetrates another body by
-  more than 5 mm, and names the bodies it would penetrate.
+  more than 5 mm, and names the bodies it would penetrate. Spheres and capsules are checked as
+  their axis-aligned bounds, so they may be refused close to an edge they would clear.
 - **`layout_next_to`.** Puts the entity beside an anchor along `±x` or `±z` with a gap, then rests
   it.
-- **`layout_row`.** Rests the entities along a horizontal direction at a center spacing. It fails
-  before moving anything when the spacing is below what neighbors need along the row. Otherwise
-  it runs in the caller's transaction or in a private one, so all of the entities move or none do.
+- **`layout_row`.** Rests distinct entities along a horizontal direction at a center spacing.
+  Members ignore one another wherever they are, so entities spawned on one spot line up cleanly.
+  It fails before moving anything when the spacing is below what neighbors need along the row,
+  or when any member has no support or would penetrate a body. All placements are computed
+  first and then applied in the caller's transaction or a private one.
+- **Body and mesh origins.** A `RigidBody` is centered on the entity origin. A mesh whose origin
+  is at its base (such as the plinth) therefore sits half its height above its body once the
+  body is rested, and whatever is rested on the body is hidden inside the mesh. Until the
+  schema has a body offset, author such meshes with a centered origin or seat them by hand
+  with `transform_set` (recorded-session finding S2).
 
 ## 4. Input hardening
 
 - **Size and shape.** Messages and arguments over `maxMessageBytes` are rejected, and arguments
-  must be a JSON object.
+  must be a JSON object. The stdio reader keeps at most `maxMessageBytes + 1` bytes of a line and
+  256 queued lines; beyond that it stops reading until the host drains the queue.
+- **Numbers.** Values that overflow their float or integer field are rejected, and queries
+  refuse degenerate rotations, extents and directions.
 - **Shell-like text.** Any string, keys included and at any depth, is rejected if it holds a
   control character or one of `` ` $ ; | & < > \ ``. No tool passes text to a shell; the check
   rejects confused or injected input early. The only exemption is the `source` argument of
@@ -78,8 +92,11 @@ queries (`World::castRay`, `World::overlapBox`) before applying it:
   sandboxed Luau compiler.
 - **File writes.** `scene_save` writes only `.json` paths made of `[A-Za-z0-9._/-]` and without
   `..`. A relative path resolves against `projectRoot`; an absolute path must lie under
-  `/tmp/kagami-<name>/`. The parent directory must exist and must still lie inside its root after
-  symbolic links are resolved. The target itself must not be a symbolic link.
+  `/tmp/kagami-<name>/`, and that directory must be a real directory in `/tmp`, not a link. The
+  parent directory must exist and must still lie inside its root after symbolic links are
+  resolved. The target must be absent or a regular file. The scene is written to a new file
+  beside it and renamed over it, so a link or FIFO planted in between is replaced, never
+  followed.
 
 `tests/agent_mcp/tools_test.cpp` covers these rules.
 
@@ -103,10 +120,13 @@ edit. That is enough to replay a session (data_model.md §6).
 
 - an SDR PNG;
 - a false-color luminance PNG, banded relative to the camera exposure;
-- scene-luminance percentiles in nits.
+- scene-luminance percentiles in nits, and `non_finite_pixels`, the count of +Inf or NaN
+  pixels. Those rank above every finite pixel, as false color paints them over-driven.
 
 `accumulate_frames > 1` averages frames while the simulation is paused. `p99_relative` above 32
-flags over-driven highlights, such as an emissive far too bright for the exposure.
+flags over-driven highlights, such as an emissive far too bright for the exposure. An emitter
+covering under 1 % of the view does not move p99: frame it closely to check it (A9 finding,
+still open).
 
 `view_pick` returns the entity id, the material id and the absolute world position at normalized
 view coordinates.

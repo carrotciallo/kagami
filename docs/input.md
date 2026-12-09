@@ -37,8 +37,12 @@ string literal per line (MSVC limits a single literal to 64 KiB). Only Linux bui
 because XInput reports a fixed layout. Lookup follows SDL: the exact GUID first, then without
 the name CRC, then also without the version. Later lines override earlier lines.
 Inputs `bN`, `aN`, `+aN`/`-aN` (half axes), `aN~` (inverted) and `hN.M` (hat masks) map to
-full-axis or half-axis outputs. Unknown fields (`hint:`, `crc:`, `sdk>=:`, `misc2`…) are
-ignored. A damaged line in the embedded table is a build defect and asserts.
+full-axis or half-axis outputs. Two half outputs of one axis combine (the larger deflection
+wins), and a full axis bound to a button presses past half of its positive travel. Lines for
+other platforms and SDL's symbolic pseudo-GUID lines (`xinput`, `default`, `hidapi`) are
+skipped before they are validated, so the unfiltered database parses. Unknown fields
+(`hint:`, `crc:`, `sdk>=:`, `misc2`…) are ignored. A damaged line in the embedded table is a
+build defect and asserts.
 
 **Linux.** libudev enumerates the `hidraw` and `input` subsystems and monitors both for
 hot-plug. Joysticks are the `event*` nodes that udev tags `ID_INPUT_JOYSTICK=1`. A device is

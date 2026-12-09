@@ -259,10 +259,16 @@ opened. `os`, `io`, `debug`, `coroutine`, `print`, `getfenv`/`setfenv`, `gcinfo`
 `collectgarbage`, `math.random` and `math.randomseed` are absent, and `luaL_sandbox` makes every
 library and global table read-only. There is no `require`, `loadstring`, file, network or wall
 clock access. Iterating tables keyed by tables or functions follows addresses, so scripts must
-not let that order affect state.
+not let that order affect state. `tostring` and `string.format` print tables, functions,
+buffers, threads and userdata without `__tostring` as their type name only, because their
+default text is a heap address that differs between processes.
 
 **Budgets and errors.** A call may reach 1,000,000 interrupt safepoints (calls, returns and loop
-back edges), and the VM may hold 64 MiB. A Luau error or an overrun aborts only that call: its
-writes are dropped, the other entities still run, and a `ScriptError {tick, entity, message}`
-is kept (the last 64, as diagnostics outside the state hash). Luau's C++ exceptions never leave
-the host.
+back edges), and the VM may hold 64 MiB. Work that runs without interrupts is charged too:
+`kagami.get`/`kagami.set` cost one safepoint plus one per pending write they scan, and plain
+`string.find` and `string.split` cost their worst-case byte comparisons / 1024 up front. The
+VM is fully collected after every call, so one call's garbage never counts against the next.
+A Luau error or an overrun aborts only that call: its writes are dropped, the other entities
+still run, and a `ScriptError {tick, entity, message}` is kept (the last 64, as diagnostics
+outside the state hash). Luau's C++ exceptions never leave the host, including allocation
+failures outside `lua_pcall`.
