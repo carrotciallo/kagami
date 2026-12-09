@@ -6,6 +6,7 @@
 #include "ingest_gltf.hpp"
 
 #include <kagami/core/binary_io.hpp>
+#include <kagami/core/jobs.hpp>
 #include <kagami/platform/system.hpp>
 #include <kagami/runtime/cooked_assets.hpp>
 #include <kagami/runtime/ktx2.hpp>
@@ -197,6 +198,47 @@ TEST_CASE("BC7 encoding of a gradient stays within a small error") {
     CHECK(totalError / static_cast<double>(rgba.size()) < 3.0);
 }
 
+TEST_CASE("opaque BC7 partitions stay correct when linked with BC6H and cooked in parallel") {
+    // Near-constant 4x4 block reduced from Avocado. BC6H exports a different helper with the
+    // same C++ signature as BC7's partition lookup; an out-of-line BC7 call must not bind to it.
+    constexpr std::uint32_t kSize = 8;
+    std::vector<std::uint8_t> rgba(std::size_t{kSize} * kSize * 4);
+    for (std::uint32_t y = 0; y < kSize; ++y) {
+        for (std::uint32_t x = 0; x < kSize; ++x) {
+            const auto pixel = (std::size_t{y} * kSize) + x;
+            const auto local = ((y % 4) * 4) + (x % 4);
+            rgba[pixel * 4] = 255;
+            rgba[(pixel * 4) + 1] = 228;
+            rgba[(pixel * 4) + 2] =
+                local == 4 || local == 8 || local == 9 || local == 12 || local == 13 ? 76 : 77;
+            rgba[(pixel * 4) + 3] = 255;
+        }
+    }
+    auto jobs = JobSystem::create({.workerCount = 2});
+    REQUIRE(jobs.has_value());
+    const auto serial =
+        cooker::encodeRgba8(kSize, kSize, rgba, cooker::TextureRole::Color, nullptr);
+    const auto parallel =
+        cooker::encodeRgba8(kSize, kSize, rgba, cooker::TextureRole::Color, jobs->get());
+    CHECK(serial.levels == parallel.levels);
+    double error = 0.0;
+    for (std::uint32_t by = 0; by < kSize / 4; ++by) {
+        for (std::uint32_t bx = 0; bx < kSize / 4; ++bx) {
+            std::array<unsigned char, 16> block{};
+            std::array<unsigned char, 64> decoded{};
+            const auto offset = ((std::size_t{by} * (kSize / 4)) + bx) * 16;
+            std::memcpy(block.data(), &serial.levels.front()[offset], block.size());
+            REQUIRE(DecompressBlockBC7(block.data(), decoded.data(), nullptr) == 0);
+            for (std::uint32_t t = 0; t < 64; ++t) {
+                const auto pixel = (std::size_t{(by * 4) + (t / 16)} * kSize) +
+                                   (std::size_t{bx} * 4) + ((t / 4) % 4);
+                error += std::abs(int{decoded[t]} - int{rgba[(pixel * 4) + (t % 4)]});
+            }
+        }
+    }
+    CHECK(error / static_cast<double>(rgba.size()) < 1.0);
+}
+
 TEST_CASE("BC6H encoding keeps HDR values within a few percent") {
     constexpr std::uint32_t kSize = 16;
     std::vector<float> rgb(std::size_t{kSize} * kSize * 3);
@@ -334,6 +376,23 @@ TEST_CASE("cooking is incremental and content addressed") {
         CHECK(stats->hits == 4);
         CHECK(stats->misses == 0);
         CHECK(stats->written == 0);
+    }
+
+    // A previous cooker version must not reuse outputs from a defective encoder.
+    auto oldDatabase = platform::readFile(out / "cookdb.bin");
+    REQUIRE(oldDatabase.has_value());
+    const auto oldVersion = std::bit_cast<std::array<std::byte, 4>>(cooker::kCookerVersion - 1);
+    std::ranges::copy(oldVersion, oldDatabase->begin() + 4); // Version follows the u32 magic.
+    REQUIRE(platform::writeFileAtomic(out / "cookdb.bin", *oldDatabase).has_value());
+    {
+        auto cooker =
+            cooker::Cooker::open({.sourceRoot = source, .outDir = out, .searchPaths = {external}});
+        REQUIRE(cooker.has_value());
+        const auto stats = cooker->cookAll();
+        REQUIRE(stats.has_value());
+        CHECK(stats->hits == 0);
+        CHECK(stats->misses == 4);
+        CHECK(stats->failed == 0);
     }
 
     // Editing one source re-cooks only it; its old artifact is collected.
