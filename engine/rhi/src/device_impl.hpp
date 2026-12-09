@@ -136,6 +136,8 @@ struct PipelineBuildJob {
 struct PipelineRecord {
     std::atomic<VkPipeline> pipeline{VK_NULL_HANDLE};
     std::atomic<PipelineStatus> status{PipelineStatus::Pending};
+    /// Written by the build job before `status` is released as Failed.
+    Error error;
     VkPipelineBindPoint bindPoint = VK_PIPELINE_BIND_POINT_COMPUTE;
     std::unique_ptr<JobCounter> counter;
     std::unique_ptr<PipelineBuildJob> job;

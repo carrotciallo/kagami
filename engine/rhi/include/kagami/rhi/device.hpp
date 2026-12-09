@@ -312,6 +312,9 @@ public:
     Result<PipelineHandle> createComputePipelineAsync(const ComputePipelineDesc& desc);
     Result<PipelineHandle> createMeshPipelineAsync(const MeshPipelineDesc& desc);
     [[nodiscard]] PipelineStatus pipelineStatus(PipelineHandle handle) const;
+    /// Blocks until the pipeline is built, running queued jobs meanwhile; returns the build error
+    /// if it failed. Owning thread only.
+    [[nodiscard]] Result<void> waitPipeline(PipelineHandle handle);
     /// Waits for a pending asynchronous build, then retires the pipeline.
     void destroyPipeline(PipelineHandle handle);
     Result<void> savePipelineCache();
