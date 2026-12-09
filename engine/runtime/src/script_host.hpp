@@ -65,6 +65,14 @@ private:
     static int luaSet(lua_State* state);
     static int luaRandom(lua_State* state);
     static int luaTick(lua_State* state);
+    // Sandbox wrappers around library functions (the original is upvalue 1).
+    static int luaToString(lua_State* state);
+    static int luaFormat(lua_State* state);
+    static int luaFind(lua_State* state);
+    static int luaSplit(lua_State* state);
+
+    /// Adds `steps` safepoints to the handler's instruction budget; raises a Luau error past it.
+    static void charge(lua_State* state, std::uint64_t steps);
 
     /// Runs one handler; the error message when it failed.
     [[nodiscard]] std::optional<std::string> call(Entity entity, std::string_view script);

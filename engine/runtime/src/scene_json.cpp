@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstring>
 #include <format>
 #include <limits>
@@ -35,6 +36,12 @@ void store(std::span<std::byte> dst, const T& value) {
     std::memcpy(dst.data(), &value, sizeof(T));
 }
 
+/// Whether `value` (JSON numbers are finite doubles) narrows to T without overflow.
+template <typename T>
+[[nodiscard]] bool fitsIn(double value) {
+    return std::abs(value) <= static_cast<double>(std::numeric_limits<T>::max());
+}
+
 /// Reads an array of `out.size()` numbers.
 template <typename T>
 Result<void> readNumbers(yyjson_val* value, std::span<T> out, const std::string& path) {
@@ -45,6 +52,9 @@ Result<void> readNumbers(yyjson_val* value, std::span<T> out, const std::string&
         yyjson_val const* item = yyjson_arr_get(value, i);
         if (!yyjson_is_num(item)) {
             return invalid(path, "expected a number");
+        }
+        if (!fitsIn<T>(yyjson_get_num(item))) {
+            return invalid(path, "number out of range");
         }
         out[i] = static_cast<T>(yyjson_get_num(item));
     }
@@ -62,6 +72,9 @@ Result<void> readNumber(FieldKind kind, yyjson_val const* value, std::span<std::
             return invalid(path, "expected a number");
         }
         if (kind == FieldKind::Float) {
+            if (!fitsIn<float>(yyjson_get_num(value))) {
+                return invalid(path, "number out of float range");
+            }
             store(dst, static_cast<float>(yyjson_get_num(value)));
         } else {
             store(dst, yyjson_get_num(value));

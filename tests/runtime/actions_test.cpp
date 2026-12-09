@@ -255,6 +255,19 @@ TEST_CASE("action maps reject invalid definitions") {
         .name = "A", .kind = ActionKind::Stick, .bindings = {runtime::GamepadAxisBinding{}}}}));
     CHECK(fails({ActionDesc{.name = "A", .response = {.deadzone = 0.5F, .saturation = 0.4F}}}));
     CHECK(fails({ActionDesc{.name = "A", .pressThreshold = 0.0F}}));
+    // Out-of-range enums (a data-driven map) and a mouse scale that would overflow.
+    CHECK(fails({ActionDesc{.name = "A",
+                            .bindings = {runtime::KeyBinding{.key = platform::KeyCode::Count}}}}));
+    CHECK(fails({ActionDesc{
+        .name = "A",
+        .bindings = {runtime::GamepadButtonBinding{.button = platform::GamepadButton::Count}}}}));
+    CHECK(fails({ActionDesc{
+        .name = "A",
+        .kind = ActionKind::Axis,
+        .bindings = {runtime::GamepadAxisBinding{.axis = platform::GamepadAxis::Count}}}}));
+    CHECK(fails({ActionDesc{.name = "A",
+                            .kind = ActionKind::Stick,
+                            .bindings = {runtime::MouseMotionBinding{.scale = 1e30F}}}}));
     std::vector<ActionDesc> sticks;
     sticks.reserve(9);
     for (int i = 0; i < 9; ++i) {

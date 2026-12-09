@@ -19,29 +19,39 @@ constexpr float kGlyphAxisThreshold = 0.5F;
 constexpr double kGlyphPointerPixels = 2.0;
 
 // Which action kinds a binding may drive.
-bool fits(const KeyBinding& /*b*/, ActionKind kind) {
-    return kind == ActionKind::Button;
+// A binding fits when its action kind matches and its enums are in range (ActionMap::create
+// is the boundary for data-driven maps).
+[[nodiscard]] bool validKey(platform::KeyCode key) {
+    return key < platform::KeyCode::Count;
 }
-bool fits(const MouseButtonBinding& /*b*/, ActionKind kind) {
-    return kind == ActionKind::Button;
+/// Largest |MouseMotionBinding::scale|; pixel deltas times it stay finite floats.
+constexpr float kMaxMouseScale = 1e6F;
+
+bool fits(const KeyBinding& b, ActionKind kind) {
+    return kind == ActionKind::Button && validKey(b.key);
 }
-bool fits(const GamepadButtonBinding& /*b*/, ActionKind kind) {
-    return kind == ActionKind::Button;
+bool fits(const MouseButtonBinding& b, ActionKind kind) {
+    return kind == ActionKind::Button && b.button <= platform::MouseButton::Other;
 }
-bool fits(const GamepadAxisBinding& /*b*/, ActionKind kind) {
-    return kind != ActionKind::Stick;
+bool fits(const GamepadButtonBinding& b, ActionKind kind) {
+    return kind == ActionKind::Button && b.button < platform::GamepadButton::Count;
 }
-bool fits(const KeyAxisBinding& /*b*/, ActionKind kind) {
-    return kind == ActionKind::Axis;
+bool fits(const GamepadAxisBinding& b, ActionKind kind) {
+    return kind != ActionKind::Stick && b.axis < platform::GamepadAxis::Count;
 }
-bool fits(const GamepadStickBinding& /*b*/, ActionKind kind) {
-    return kind == ActionKind::Stick;
+bool fits(const KeyAxisBinding& b, ActionKind kind) {
+    return kind == ActionKind::Axis && validKey(b.negative) && validKey(b.positive);
 }
-bool fits(const KeyStickBinding& /*b*/, ActionKind kind) {
-    return kind == ActionKind::Stick;
+bool fits(const GamepadStickBinding& b, ActionKind kind) {
+    return kind == ActionKind::Stick &&
+           (b.stick == GamepadStick::Left || b.stick == GamepadStick::Right);
+}
+bool fits(const KeyStickBinding& b, ActionKind kind) {
+    return kind == ActionKind::Stick && validKey(b.up) && validKey(b.down) && validKey(b.left) &&
+           validKey(b.right);
 }
 bool fits(const MouseMotionBinding& b, ActionKind kind) {
-    return kind == ActionKind::Stick && std::isfinite(b.scale);
+    return kind == ActionKind::Stick && std::abs(b.scale) <= kMaxMouseScale; // False for NaN.
 }
 
 bool isGamepad(const Binding& binding) noexcept {
@@ -165,7 +175,8 @@ Result<ActionMap> ActionMap::create(std::vector<ActionDesc> actions) {
         for (const Binding& binding : action.bindings) {
             if (!std::visit([&](const auto& b) { return fits(b, action.kind); }, binding)) {
                 return makeError(ErrorCode::InvalidArgument,
-                                 std::format("action '{}': binding {} does not fit its kind",
+                                 std::format("action '{}': binding {} does not fit its kind or "
+                                             "names an unknown input",
                                              action.name, binding.index()));
             }
         }

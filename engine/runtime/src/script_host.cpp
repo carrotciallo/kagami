@@ -16,11 +16,13 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <format>
 #include <iterator>
 #include <memory>
 #include <ranges>
 #include <span>
+#include <string_view>
 
 namespace kagami::runtime {
 namespace {
@@ -41,9 +43,8 @@ namespace {
 
 /// Scripts may write these components (when the entity has them).
 [[nodiscard]] bool writable(std::uint32_t id) noexcept {
-    return id == kComponentId<Transform> || id == kComponentId<Light> ||
-           id == kComponentId<Spin> || id == kComponentId<CharacterInput> ||
-           id == kComponentId<ScriptState>;
+    return id == kComponentId<Transform> || id == kComponentId<Light> || id == kComponentId<Spin> ||
+           id == kComponentId<CharacterInput> || id == kComponentId<ScriptState>;
 }
 
 /// Validates (and normalizes) a script write of component `id` held in `bytes`.
@@ -61,8 +62,8 @@ template <typename T>
     return {};
 }
 
-[[nodiscard]] Result<void> validateWrite(const Registry& registry, Entity entity,
-                                         std::uint32_t id, std::byte* bytes) {
+[[nodiscard]] Result<void> validateWrite(const Registry& registry, Entity entity, std::uint32_t id,
+                                         std::byte* bytes) {
     if (id == kComponentId<Transform>) {
         const auto* body = registry.get<RigidBody>(entity);
         if ((body != nullptr && body->motion != MotionType::Kinematic) ||
@@ -111,6 +112,64 @@ template <typename T>
 
 constexpr std::size_t kMaxComponentBytes = 128;
 
+/// Byte comparisons the plain-search wrappers charge as one safepoint.
+constexpr std::uint64_t kComparesPerStep = 1024;
+
+/// Worst-case comparisons of a naive search for a `needle`-byte string in `haystack` bytes, in
+/// safepoints. Luau's plain search (string.find, string.split) runs without interrupts.
+[[nodiscard]] std::uint64_t searchSteps(std::size_t haystack, std::size_t needle) {
+    if (needle == 0 || needle > haystack) {
+        return 0;
+    }
+    return static_cast<std::uint64_t>(haystack - needle + 1) * needle / kComparesPerStep;
+}
+
+/// A reference value without __tostring, whose default text is its heap address. Addresses
+/// differ between processes, so scripts see only the type name (replay determinism).
+[[nodiscard]] bool addressText(lua_State* state, int index) {
+    switch (lua_type(state, index)) {
+    case LUA_TTABLE:
+    case LUA_TFUNCTION:
+    case LUA_TUSERDATA:
+    case LUA_TLIGHTUSERDATA:
+    case LUA_TTHREAD:
+    case LUA_TBUFFER:
+        break;
+    default:
+        return false;
+    }
+    if (luaL_getmetafield(state, index, "__tostring") == 0) {
+        return true;
+    }
+    lua_pop(state, 1);
+    return false;
+}
+
+/// Calls upvalue 1 with this call's arguments and returns all of its results.
+int forward(lua_State* state) {
+    const int arguments = lua_gettop(state);
+    lua_pushvalue(state, lua_upvalueindex(1));
+    lua_insert(state, 1);
+    lua_call(state, arguments, LUA_MULTRET);
+    return lua_gettop(state);
+}
+
+/// Replaces `table[name]` (the globals when `table` is null) with `wrapper`, which receives the
+/// original as upvalue 1.
+void wrap(lua_State* state, const char* table, const char* name, lua_CFunction wrapper) {
+    if (table != nullptr) {
+        lua_getglobal(state, table);
+        lua_getfield(state, -1, name);
+        lua_pushcclosure(state, wrapper, name, 1);
+        lua_setfield(state, -2, name);
+        lua_pop(state, 1);
+        return;
+    }
+    lua_getglobal(state, name);
+    lua_pushcclosure(state, wrapper, name, 1);
+    lua_setglobal(state, name);
+}
+
 } // namespace
 
 bool validScriptName(std::string_view name) noexcept {
@@ -153,6 +212,10 @@ ScriptHost::ScriptHost() : state_(lua_newstate(&ScriptHost::allocate, this)) {
     lua_pushnil(state_);
     lua_setfield(state_, -2, "randomseed");
     lua_pop(state_, 1);
+    wrap(state_, nullptr, "tostring", &ScriptHost::luaToString);
+    wrap(state_, LUA_STRLIBNAME, "format", &ScriptHost::luaFormat);
+    wrap(state_, LUA_STRLIBNAME, "find", &ScriptHost::luaFind);
+    wrap(state_, LUA_STRLIBNAME, "split", &ScriptHost::luaSplit);
 
     lua_createtable(state_, 0, 5);
     lua_pushcfunction(state_, &ScriptHost::luaGet, "get");
@@ -239,37 +302,44 @@ void ScriptHost::run(Registry& registry, std::uint64_t tick, std::vector<ScriptE
 }
 
 std::optional<std::string> ScriptHost::call(Entity entity, std::string_view script) {
-    const auto found = std::ranges::find(bytecode_, script,
-                                         &std::pair<std::string, std::string>::first);
+    const auto found =
+        std::ranges::find(bytecode_, script, &std::pair<std::string, std::string>::first);
     if (found == bytecode_.end()) {
         return std::format("no script named '{}' is loaded", script);
     }
-    lua_State* thread = lua_newthread(state_);
-    luaL_sandboxthread(thread); // Fresh globals: nothing persists to the next call.
-    const std::string chunk = std::format("={}", script);
+    const int top = lua_gettop(state_);
     std::optional<std::string> error;
-    const auto failed = [&](int status) {
-        if (status == LUA_OK) {
-            return false;
+    try {
+        lua_State* thread = lua_newthread(state_);
+        luaL_sandboxthread(thread); // Fresh globals: nothing persists to the next call.
+        const std::string chunk = std::format("={}", script);
+        const auto failed = [&](int status) {
+            if (status == LUA_OK) {
+                return false;
+            }
+            const char* message = lua_tostring(thread, -1);
+            error = std::format("{}: {}", script, message != nullptr ? message : "error");
+            return true;
+        };
+        if (!failed(
+                luau_load(thread, chunk.c_str(), found->second.data(), found->second.size(), 0)) &&
+            !failed(lua_pcall(thread, 0, 0, 0))) {
+            lua_getglobal(thread, "tick");
+            if (lua_isfunction(thread, -1)) {
+                lua_pushnumber(thread, static_cast<double>(entity.packed()));
+                static_cast<void>(failed(lua_pcall(thread, 1, 0, 0)));
+            } else {
+                error = std::format("{}: defines no tick(self) function", script);
+            }
         }
-        const char* message = lua_tostring(thread, -1);
-        error = std::format("{}: {}", script, message != nullptr ? message : "error");
-        return true;
-    };
-    if (!failed(luau_load(thread, chunk.c_str(), found->second.data(), found->second.size(), 0)) &&
-        !failed(lua_pcall(thread, 0, 0, 0))) {
-        lua_getglobal(thread, "tick");
-        if (lua_isfunction(thread, -1)) {
-            lua_pushnumber(thread, static_cast<double>(entity.packed()));
-            static_cast<void>(failed(lua_pcall(thread, 1, 0, 0)));
-        } else {
-            error = std::format("{}: defines no tick(self) function", script);
-        }
+    } catch (const std::exception& exception) {
+        // Luau raises errors as C++ exceptions. One raised outside lua_pcall (an allocation in
+        // lua_newthread or luau_load past the memory budget) stops at this adapter boundary.
+        error = std::format("{}: {}", script, exception.what());
     }
-    lua_pop(state_, 1);
-    if (error) {
-        lua_gc(state_, LUA_GCCOLLECT, 0); // Recover from a memory-budget overrun.
-    }
+    lua_settop(state_, top);
+    // Collect after every handler, so one script's garbage never counts against the next.
+    lua_gc(state_, LUA_GCCOLLECT, 0);
     return error;
 }
 
@@ -285,11 +355,12 @@ const std::byte* ScriptHost::current(Entity entity, std::uint32_t component) con
     return static_cast<const std::byte*>(std::as_const(*registry_).component(entity, component));
 }
 
+// The Luau allocator contract (lua_Alloc) is realloc/free on raw blocks.
+// NOLINTBEGIN(cppcoreguidelines-no-malloc,cppcoreguidelines-owning-memory)
 void* ScriptHost::allocate(void* host, void* block, std::size_t oldSize, std::size_t newSize) {
     std::size_t& memory = static_cast<ScriptHost*>(host)->memory_;
     const std::size_t old = block != nullptr ? oldSize : 0;
     if (newSize == 0) {
-        // NOLINTNEXTLINE(cppcoreguidelines-no-malloc,cppcoreguidelines-owning-memory): Luau allocator contract.
         std::free(block);
         memory -= old;
         return nullptr;
@@ -297,19 +368,25 @@ void* ScriptHost::allocate(void* host, void* block, std::size_t oldSize, std::si
     if (newSize > old && memory - old + newSize > kMemoryBudget) {
         return nullptr; // Luau raises LUA_ERRMEM in the running handler.
     }
-    // NOLINTNEXTLINE(cppcoreguidelines-no-malloc,cppcoreguidelines-owning-memory): Luau allocator contract.
     void* resized = std::realloc(block, newSize);
     if (resized != nullptr) {
         memory = memory - old + newSize;
     }
     return resized;
 }
+// NOLINTEND(cppcoreguidelines-no-malloc,cppcoreguidelines-owning-memory)
 
 void ScriptHost::interrupt(lua_State* state, int gc) {
     if (gc >= 0) {
         return; // GC steps are not script instructions.
     }
-    if (++hostOf(state).steps_ > kInstructionBudget) {
+    charge(state, 1);
+}
+
+void ScriptHost::charge(lua_State* state, std::uint64_t steps) {
+    ScriptHost& host = hostOf(state);
+    host.steps_ += steps;
+    if (host.steps_ > kInstructionBudget) {
         luaL_error(state, "instruction budget of %llu safepoints exceeded",
                    static_cast<unsigned long long>(kInstructionBudget));
     }
@@ -319,6 +396,7 @@ int ScriptHost::luaGet(lua_State* state) {
     const ScriptHost& host = hostOf(state);
     const Entity entity = entityArgument(state, 1);
     const std::uint32_t id = componentArgument(state, 2);
+    charge(state, 1 + host.writes_.size()); // current() scans the pending writes.
     const std::byte* bytes = host.current(entity, id);
     if (bytes == nullptr) {
         lua_pushnil(state);
@@ -336,6 +414,7 @@ int ScriptHost::luaSet(lua_State* state) {
     if (!writable(id)) {
         luaL_error(state, "scripts cannot write %s", std::string(type.name).c_str());
     }
+    charge(state, 1 + host.writes_.size()); // current() scans the pending writes.
     const std::byte* base = host.current(entity, id);
     if (base == nullptr) {
         luaL_error(state, "entity has no %s", std::string(type.name).c_str());
@@ -365,6 +444,51 @@ int ScriptHost::luaRandom(lua_State* state) {
 int ScriptHost::luaTick(lua_State* state) {
     lua_pushnumber(state, static_cast<double>(hostOf(state).tick_));
     return 1;
+}
+
+int ScriptHost::luaToString(lua_State* state) {
+    luaL_checkany(state, 1);
+    if (addressText(state, 1)) {
+        lua_pushstring(state, luaL_typename(state, 1));
+        return 1;
+    }
+    return forward(state);
+}
+
+int ScriptHost::luaFormat(lua_State* state) {
+    for (int index = 2; index <= lua_gettop(state); ++index) {
+        if (addressText(state, index)) {
+            lua_pushstring(state, luaL_typename(state, index));
+            lua_replace(state, index);
+        }
+    }
+    return forward(state);
+}
+
+int ScriptHost::luaFind(lua_State* state) {
+    std::size_t haystack = 0;
+    std::size_t needle = 0;
+    luaL_checklstring(state, 1, &haystack);
+    const char* pattern = luaL_checklstring(state, 2, &needle);
+    // Patterns run in the interrupt-checked matcher; plain text goes to an unchecked search.
+    const bool plain =
+        lua_toboolean(state, 4) != 0 ||
+        std::string_view(pattern, needle).find_first_of("^$*+?.([%-") == std::string_view::npos;
+    if (plain) {
+        charge(state, searchSteps(haystack, needle));
+    }
+    return forward(state);
+}
+
+int ScriptHost::luaSplit(lua_State* state) {
+    std::size_t haystack = 0;
+    std::size_t needle = 1; // The default separator is ",".
+    luaL_checklstring(state, 1, &haystack);
+    if (!lua_isnoneornil(state, 2)) {
+        luaL_checklstring(state, 2, &needle);
+    }
+    charge(state, searchSteps(haystack, needle));
+    return forward(state);
 }
 
 // --- World script commands ----------------------------------------------------------------

@@ -147,6 +147,61 @@ end
     CHECK(errors[4].tick == 1);
 }
 
+TEST_CASE("hostile handlers cannot starve others, outrun the budget or observe addresses") {
+    World world = makeWorld();
+    // Fills the memory budget inside pcall and returns normally; its garbage must not make the
+    // next handler fail.
+    load(world, "hoard", R"(
+function tick(self)
+    pcall(function()
+        local t = {}
+        for i = 1, 1e6 do t[i] = buffer.create(1048576) end
+    end)
+end
+)");
+    // Host calls scan the pending writes, and plain search runs without interrupts: both are
+    // charged against the instruction budget.
+    load(world, "writes", R"(
+function tick(self)
+    for i = 1, 20000 do kagami.set(self, "ScriptState", { values = { i, 0, 0, 0, 0, 0, 0, 0 } }) end
+    for i = 1, 20000 do kagami.get(999999, "Transform") end
+end
+)");
+    load(world, "find", R"(
+function tick(self)
+    string.find(string.rep("a", 400000), string.rep("a", 200000) .. "b", 1, true)
+end
+)");
+    load(world, "split", R"(
+function tick(self)
+    string.split(string.rep("a", 400000), string.rep("a", 200000) .. "b")
+end
+)");
+    // Reference values print as their type, never as a heap address.
+    load(world, "address", R"(
+function tick(self)
+    local same = tostring({}) == "table" and string.format("%s", print or tick) == "function"
+        and tostring(setmetatable({}, { __tostring = function() return "named" end })) == "named"
+        and tostring(12) == "12"
+    kagami.set(self, "ScriptState", { values = { same and 1 or 0, 0, 0, 0, 0, 0, 0, 0 } })
+end
+)");
+    spawnScripted(world, "hoard");
+    const Entity innocent = spawnScripted(world, "address");
+    const Entity writes = spawnScripted(world, "writes");
+    spawnScripted(world, "find");
+    spawnScripted(world, "split");
+    world.tick();
+    CHECK(stateOf(world, innocent).values[0] == 1.0);
+    const auto& errors = world.scriptErrors();
+    REQUIRE(errors.size() == 3);
+    CHECK(errors[0].entity == writes);
+    for (const ScriptError& error : errors) {
+        CAPTURE(error.message);
+        CHECK(error.message.contains("instruction budget"));
+    }
+}
+
 TEST_CASE("scripts write only the components and bodies they may drive") {
     World world = makeWorld();
     load(world, "pushy", R"(
@@ -171,8 +226,8 @@ TEST_CASE("SetScript validates names and sources and is journaled") {
     CHECK_FALSE(world.apply(SetScript{.name = "a b", .source = "function tick() end"}));
     CHECK_FALSE(world.apply(SetScript{.name = "x", .source = "function tick( end"}));
     CHECK_FALSE(world.apply(SetScript{.name = "x", .source = ""})); // Not loaded.
-    CHECK_FALSE(world.apply(
-        SetScript{.name = "x", .source = std::string(kMaxScriptBytes + 1, ' ')}));
+    CHECK_FALSE(
+        world.apply(SetScript{.name = "x", .source = std::string(kMaxScriptBytes + 1, ' ')}));
     load(world, "x", "function tick() end");
     load(world, "x", ""); // Unload.
     CHECK(world.scripts().empty());
@@ -213,9 +268,8 @@ TEST_CASE("rollback restores scripts and script-driven state; replay reproduces 
         world.tick();
         recorded.push_back(world.stateHash());
     }
-    const std::vector<JournalEntry> journal(world.journal().begin() +
-                                                static_cast<std::ptrdiff_t>(journalStart),
-                                            world.journal().end());
+    const std::vector<JournalEntry> journal(
+        world.journal().begin() + static_cast<std::ptrdiff_t>(journalStart), world.journal().end());
     const Session session{.start = start, .journal = journal, .hashes = recorded};
     const auto read = readSession(writeSession(session));
     REQUIRE(read.has_value());
