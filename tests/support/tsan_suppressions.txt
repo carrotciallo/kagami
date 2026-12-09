@@ -22,3 +22,12 @@ deadlock:libVkLayer_khronos_validation.so
 #
 # [1] https://docs.vulkan.org/refpages/latest/refpages/source/vkCreatePipelineCache.html
 race:libvulkan_intel.so
+
+# AMD RADV (Mesa): the same class of report once the renderer builds its pipelines on job workers
+# (issue #4). Every racing access has a libvulkan_radeon.so frame innermost (strcmp, memcpy, memset,
+# vsnprintf on driver-allocated heap blocks) under runPipelineJob; no engine frame touches the
+# memory. It persists with the Mesa disk cache disabled and with no VkPipelineCache passed, so it is
+# inside the driver's compile path rather than the cache the engine owns. Whole-library for the
+# same reason and with the same caveats as the ANV entry; recorded in docs/tsan-anv.md, tracked
+# in issue #18.
+race:libvulkan_radeon.so
