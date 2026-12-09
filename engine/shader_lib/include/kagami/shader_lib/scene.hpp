@@ -32,6 +32,13 @@ inline constexpr std::uint32_t kInstanceLightProxy = 1U << 0U;
 /// FrameConstants::flags
 inline constexpr std::uint32_t kFrameDirectLighting = 1U << 0U;
 inline constexpr std::uint32_t kFrameIndirectLighting = 1U << 1U;
+/// MaterialRecord::flags bits 0-1: cooked::AlphaMode.
+inline constexpr std::uint32_t kMaterialAlphaModeMask = 3U;
+inline constexpr std::uint32_t kMaterialDoubleSided = 1U << 2U;
+/// materialExtensions[index] holds non-default values.
+inline constexpr std::uint32_t kMaterialExtension = 1U << 3U;
+/// transmission > 0: drawn only by the translucent pass (docs/rendering.md §9).
+inline constexpr std::uint32_t kMaterialTransmission = 1U << 4U;
 
 /// LightRecord::type
 // NOLINTNEXTLINE(performance-enum-size): schema enums are 4-byte fields
@@ -137,10 +144,11 @@ struct MaterialRecord {
     std::uint32_t emissiveTexture; ///< sRGB-encoded Rec.709.
     std::uint32_t sampler;
     float specular; ///< KHR_materials_specular specularFactor: scales the dielectric F0 (0.04).
+    std::uint32_t flags; ///< kMaterial* bits; bits 16-31 hold alphaCutoff as unorm16.
 };
 
 static_assert(kIsGpuPod<MaterialRecord>);
-static_assert(sizeof(MaterialRecord) == 64 && alignof(MaterialRecord) == 4);
+static_assert(sizeof(MaterialRecord) == 68 && alignof(MaterialRecord) == 4);
 static_assert(offsetof(MaterialRecord, baseColorFactor) == 0);
 static_assert(offsetof(MaterialRecord, emissive) == 16);
 static_assert(offsetof(MaterialRecord, metallic) == 28);
@@ -152,6 +160,35 @@ static_assert(offsetof(MaterialRecord, metalRoughTexture) == 48);
 static_assert(offsetof(MaterialRecord, emissiveTexture) == 52);
 static_assert(offsetof(MaterialRecord, sampler) == 56);
 static_assert(offsetof(MaterialRecord, specular) == 60);
+static_assert(offsetof(MaterialRecord, flags) == 64);
+
+/// Parallel to MaterialRecord (same index); read only when the record's flags have kMaterialExtension.
+/// Colors are linear Rec.709 like their glTF source.
+struct MaterialExtension {
+    Float3 specularColor; ///< KHR_materials_specular specularColorFactor.
+    float ior;
+    Float3 attenuationColor;
+    float attenuationDistance; ///< Meters; 0 encodes +infinity.
+    float transmission;
+    float thickness; ///< 0 is thin-walled.
+    float dispersion; ///< 20 / Abbe number; 0 disables it.
+    std::uint32_t transmissionTexture;
+    std::uint32_t thicknessTexture;
+    std::array<std::uint32_t, 3> padding; ///< Fixed 64-byte stride.
+};
+
+static_assert(kIsGpuPod<MaterialExtension>);
+static_assert(sizeof(MaterialExtension) == 64 && alignof(MaterialExtension) == 4);
+static_assert(offsetof(MaterialExtension, specularColor) == 0);
+static_assert(offsetof(MaterialExtension, ior) == 12);
+static_assert(offsetof(MaterialExtension, attenuationColor) == 16);
+static_assert(offsetof(MaterialExtension, attenuationDistance) == 28);
+static_assert(offsetof(MaterialExtension, transmission) == 32);
+static_assert(offsetof(MaterialExtension, thickness) == 36);
+static_assert(offsetof(MaterialExtension, dispersion) == 40);
+static_assert(offsetof(MaterialExtension, transmissionTexture) == 44);
+static_assert(offsetof(MaterialExtension, thicknessTexture) == 48);
+static_assert(offsetof(MaterialExtension, padding) == 52);
 
 struct LightRecord {
     Float3 position; ///< Camera-relative: spot position, rect center.
@@ -199,6 +236,7 @@ struct FrameConstants {
     DeviceAddress instances; ///< InstanceRecord[]
     DeviceAddress meshes; ///< MeshRecord[]
     DeviceAddress materials; ///< MaterialRecord[]
+    DeviceAddress materialExtensions; ///< MaterialExtension[], parallel to materials.
     DeviceAddress lights; ///< LightRecord[]
     DeviceAddress tasks; ///< TaskItem[]
     Float3 environment; ///< Uniform environment radiance, linear Rec.2020 nits.
@@ -213,7 +251,7 @@ struct FrameConstants {
 };
 
 static_assert(kIsGpuPod<FrameConstants>);
-static_assert(sizeof(FrameConstants) == 360 && alignof(FrameConstants) == 8);
+static_assert(sizeof(FrameConstants) == 368 && alignof(FrameConstants) == 8);
 static_assert(offsetof(FrameConstants, viewProjection) == 0);
 static_assert(offsetof(FrameConstants, prevViewProjection) == 64);
 static_assert(offsetof(FrameConstants, inverseViewProjection) == 128);
@@ -221,17 +259,18 @@ static_assert(offsetof(FrameConstants, frustumPlanes) == 192);
 static_assert(offsetof(FrameConstants, instances) == 272);
 static_assert(offsetof(FrameConstants, meshes) == 280);
 static_assert(offsetof(FrameConstants, materials) == 288);
-static_assert(offsetof(FrameConstants, lights) == 296);
-static_assert(offsetof(FrameConstants, tasks) == 304);
-static_assert(offsetof(FrameConstants, environment) == 312);
-static_assert(offsetof(FrameConstants, exposure) == 324);
-static_assert(offsetof(FrameConstants, extent) == 328);
-static_assert(offsetof(FrameConstants, lightCount) == 336);
-static_assert(offsetof(FrameConstants, tlas) == 340);
-static_assert(offsetof(FrameConstants, frameIndex) == 344);
-static_assert(offsetof(FrameConstants, flags) == 348);
-static_assert(offsetof(FrameConstants, linearSampler) == 352);
-static_assert(offsetof(FrameConstants, taskCount) == 356);
+static_assert(offsetof(FrameConstants, materialExtensions) == 296);
+static_assert(offsetof(FrameConstants, lights) == 304);
+static_assert(offsetof(FrameConstants, tasks) == 312);
+static_assert(offsetof(FrameConstants, environment) == 320);
+static_assert(offsetof(FrameConstants, exposure) == 332);
+static_assert(offsetof(FrameConstants, extent) == 336);
+static_assert(offsetof(FrameConstants, lightCount) == 344);
+static_assert(offsetof(FrameConstants, tlas) == 348);
+static_assert(offsetof(FrameConstants, frameIndex) == 352);
+static_assert(offsetof(FrameConstants, flags) == 356);
+static_assert(offsetof(FrameConstants, linearSampler) == 360);
+static_assert(offsetof(FrameConstants, taskCount) == 364);
 
 /// Output of the pick pass. `position` is camera-relative; the CPU adds the origin in double.
 struct PickResult {
@@ -305,7 +344,7 @@ inline constexpr std::array<reflect::FieldInfo, 7> kInstanceRecordFields{{
 }};
 inline constexpr reflect::TypeInfo kInstanceRecordInfo{.name = "InstanceRecord", .size = 148, .alignment = 4, .fields = kInstanceRecordFields};
 
-inline constexpr std::array<reflect::FieldInfo, 11> kMaterialRecordFields{{
+inline constexpr std::array<reflect::FieldInfo, 12> kMaterialRecordFields{{
     {.name = "baseColorFactor", .kind = reflect::FieldKind::Float4, .offset = 0, .size = 16, .count = 0},
     {.name = "emissive", .kind = reflect::FieldKind::Float3, .offset = 16, .size = 12, .count = 0},
     {.name = "metallic", .kind = reflect::FieldKind::Float, .offset = 28, .size = 4, .count = 0},
@@ -317,8 +356,23 @@ inline constexpr std::array<reflect::FieldInfo, 11> kMaterialRecordFields{{
     {.name = "emissiveTexture", .kind = reflect::FieldKind::UInt32, .offset = 52, .size = 4, .count = 0},
     {.name = "sampler", .kind = reflect::FieldKind::UInt32, .offset = 56, .size = 4, .count = 0},
     {.name = "specular", .kind = reflect::FieldKind::Float, .offset = 60, .size = 4, .count = 0},
+    {.name = "flags", .kind = reflect::FieldKind::UInt32, .offset = 64, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kMaterialRecordInfo{.name = "MaterialRecord", .size = 64, .alignment = 4, .fields = kMaterialRecordFields};
+inline constexpr reflect::TypeInfo kMaterialRecordInfo{.name = "MaterialRecord", .size = 68, .alignment = 4, .fields = kMaterialRecordFields};
+
+inline constexpr std::array<reflect::FieldInfo, 10> kMaterialExtensionFields{{
+    {.name = "specularColor", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0},
+    {.name = "ior", .kind = reflect::FieldKind::Float, .offset = 12, .size = 4, .count = 0},
+    {.name = "attenuationColor", .kind = reflect::FieldKind::Float3, .offset = 16, .size = 12, .count = 0},
+    {.name = "attenuationDistance", .kind = reflect::FieldKind::Float, .offset = 28, .size = 4, .count = 0},
+    {.name = "transmission", .kind = reflect::FieldKind::Float, .offset = 32, .size = 4, .count = 0},
+    {.name = "thickness", .kind = reflect::FieldKind::Float, .offset = 36, .size = 4, .count = 0},
+    {.name = "dispersion", .kind = reflect::FieldKind::Float, .offset = 40, .size = 4, .count = 0},
+    {.name = "transmissionTexture", .kind = reflect::FieldKind::UInt32, .offset = 44, .size = 4, .count = 0},
+    {.name = "thicknessTexture", .kind = reflect::FieldKind::UInt32, .offset = 48, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::UInt32, .offset = 52, .size = 12, .count = 3},
+}};
+inline constexpr reflect::TypeInfo kMaterialExtensionInfo{.name = "MaterialExtension", .size = 64, .alignment = 4, .fields = kMaterialExtensionFields};
 
 inline constexpr std::array<reflect::FieldInfo, 10> kLightRecordFields{{
     {.name = "position", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0},
@@ -340,7 +394,7 @@ inline constexpr std::array<reflect::FieldInfo, 2> kTaskItemFields{{
 }};
 inline constexpr reflect::TypeInfo kTaskItemInfo{.name = "TaskItem", .size = 8, .alignment = 4, .fields = kTaskItemFields};
 
-inline constexpr std::array<reflect::FieldInfo, 18> kFrameConstantsFields{{
+inline constexpr std::array<reflect::FieldInfo, 19> kFrameConstantsFields{{
     {.name = "viewProjection", .kind = reflect::FieldKind::Float4x4, .offset = 0, .size = 64, .count = 0},
     {.name = "prevViewProjection", .kind = reflect::FieldKind::Float4x4, .offset = 64, .size = 64, .count = 0},
     {.name = "inverseViewProjection", .kind = reflect::FieldKind::Float4x4, .offset = 128, .size = 64, .count = 0},
@@ -348,19 +402,20 @@ inline constexpr std::array<reflect::FieldInfo, 18> kFrameConstantsFields{{
     {.name = "instances", .kind = reflect::FieldKind::Address, .offset = 272, .size = 8, .count = 0},
     {.name = "meshes", .kind = reflect::FieldKind::Address, .offset = 280, .size = 8, .count = 0},
     {.name = "materials", .kind = reflect::FieldKind::Address, .offset = 288, .size = 8, .count = 0},
-    {.name = "lights", .kind = reflect::FieldKind::Address, .offset = 296, .size = 8, .count = 0},
-    {.name = "tasks", .kind = reflect::FieldKind::Address, .offset = 304, .size = 8, .count = 0},
-    {.name = "environment", .kind = reflect::FieldKind::Float3, .offset = 312, .size = 12, .count = 0},
-    {.name = "exposure", .kind = reflect::FieldKind::Float, .offset = 324, .size = 4, .count = 0},
-    {.name = "extent", .kind = reflect::FieldKind::UInt2, .offset = 328, .size = 8, .count = 0},
-    {.name = "lightCount", .kind = reflect::FieldKind::UInt32, .offset = 336, .size = 4, .count = 0},
-    {.name = "tlas", .kind = reflect::FieldKind::UInt32, .offset = 340, .size = 4, .count = 0},
-    {.name = "frameIndex", .kind = reflect::FieldKind::UInt32, .offset = 344, .size = 4, .count = 0},
-    {.name = "flags", .kind = reflect::FieldKind::UInt32, .offset = 348, .size = 4, .count = 0},
-    {.name = "linearSampler", .kind = reflect::FieldKind::UInt32, .offset = 352, .size = 4, .count = 0},
-    {.name = "taskCount", .kind = reflect::FieldKind::UInt32, .offset = 356, .size = 4, .count = 0},
+    {.name = "materialExtensions", .kind = reflect::FieldKind::Address, .offset = 296, .size = 8, .count = 0},
+    {.name = "lights", .kind = reflect::FieldKind::Address, .offset = 304, .size = 8, .count = 0},
+    {.name = "tasks", .kind = reflect::FieldKind::Address, .offset = 312, .size = 8, .count = 0},
+    {.name = "environment", .kind = reflect::FieldKind::Float3, .offset = 320, .size = 12, .count = 0},
+    {.name = "exposure", .kind = reflect::FieldKind::Float, .offset = 332, .size = 4, .count = 0},
+    {.name = "extent", .kind = reflect::FieldKind::UInt2, .offset = 336, .size = 8, .count = 0},
+    {.name = "lightCount", .kind = reflect::FieldKind::UInt32, .offset = 344, .size = 4, .count = 0},
+    {.name = "tlas", .kind = reflect::FieldKind::UInt32, .offset = 348, .size = 4, .count = 0},
+    {.name = "frameIndex", .kind = reflect::FieldKind::UInt32, .offset = 352, .size = 4, .count = 0},
+    {.name = "flags", .kind = reflect::FieldKind::UInt32, .offset = 356, .size = 4, .count = 0},
+    {.name = "linearSampler", .kind = reflect::FieldKind::UInt32, .offset = 360, .size = 4, .count = 0},
+    {.name = "taskCount", .kind = reflect::FieldKind::UInt32, .offset = 364, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kFrameConstantsInfo{.name = "FrameConstants", .size = 360, .alignment = 8, .fields = kFrameConstantsFields};
+inline constexpr reflect::TypeInfo kFrameConstantsInfo{.name = "FrameConstants", .size = 368, .alignment = 8, .fields = kFrameConstantsFields};
 
 inline constexpr std::array<reflect::FieldInfo, 6> kPickResultFields{{
     {.name = "hit", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},
@@ -373,12 +428,13 @@ inline constexpr std::array<reflect::FieldInfo, 6> kPickResultFields{{
 inline constexpr reflect::TypeInfo kPickResultInfo{.name = "PickResult", .size = 32, .alignment = 4, .fields = kPickResultFields};
 
 /// Every struct of engine/shader_lib/schema/scene.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 9> kSceneTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 10> kSceneTypes{{
     &kMeshVertexInfo,
     &kMeshletInfo,
     &kMeshRecordInfo,
     &kInstanceRecordInfo,
     &kMaterialRecordInfo,
+    &kMaterialExtensionInfo,
     &kLightRecordInfo,
     &kTaskItemInfo,
     &kFrameConstantsInfo,

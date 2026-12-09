@@ -189,9 +189,13 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
         meshRecords.push_back(meshes.get(id)->record);
     }
     auto& materialRecords = scratchMaterials;
+    auto& materialExtensions = scratchMaterialExtensions;
     materialRecords.assign(materialCount, gpu::MaterialRecord{});
-    materials.forEach(
-        [&](MaterialId id, const gpu::MaterialRecord& m) { materialRecords[id.index()] = m; });
+    materialExtensions.assign(materialCount, gpu::MaterialExtension{});
+    materials.forEach([&](MaterialId id, const MaterialGpu& m) {
+        materialRecords[id.index()] = m.record;
+        materialExtensions[id.index()] = m.extension;
+    });
     auto& lights = scratchLights;
     lights.clear();
     lights.reserve(frame.lights.size());
@@ -210,6 +214,8 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     layout.instances = section(instances.size() * sizeof(gpu::InstanceRecord));
     layout.meshes = section(meshRecords.size() * sizeof(gpu::MeshRecord));
     layout.materials = section(materialRecords.size() * sizeof(gpu::MaterialRecord));
+    layout.materialExtensions =
+        section(materialExtensions.size() * sizeof(gpu::MaterialExtension));
     layout.lights = section(lights.size() * sizeof(gpu::LightRecord));
     layout.tasks = section(tasks.size() * sizeof(gpu::TaskItem));
     layout.size = offset;
@@ -262,6 +268,7 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     constants.instances = base + layout.instances;
     constants.meshes = base + layout.meshes;
     constants.materials = base + layout.materials;
+    constants.materialExtensions = base + layout.materialExtensions;
     constants.lights = base + layout.lights;
     constants.tasks = base + layout.tasks;
     constants.environment = {frame.environment[0], frame.environment[1], frame.environment[2]};
@@ -280,6 +287,8 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     writeSection(bytes, layout.instances, std::span<const gpu::InstanceRecord>(instances));
     writeSection(bytes, layout.meshes, std::span<const gpu::MeshRecord>(meshRecords));
     writeSection(bytes, layout.materials, std::span<const gpu::MaterialRecord>(materialRecords));
+    writeSection(bytes, layout.materialExtensions,
+                 std::span<const gpu::MaterialExtension>(materialExtensions));
     writeSection(bytes, layout.lights, std::span<const gpu::LightRecord>(lights));
     writeSection(bytes, layout.tasks, std::span<const gpu::TaskItem>(tasks));
     writeSection(device->mappedBytes(slot.instanceStaging), 0,

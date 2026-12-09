@@ -10,6 +10,10 @@ static const uint kInvalidInstance = 4294967295u;
 static const uint kInstanceLightProxy = 1u << 0;
 static const uint kFrameDirectLighting = 1u << 0;
 static const uint kFrameIndirectLighting = 1u << 1;
+static const uint kMaterialAlphaModeMask = 3u;
+static const uint kMaterialDoubleSided = 1u << 2;
+static const uint kMaterialExtension = 1u << 3;
+static const uint kMaterialTransmission = 1u << 4;
 static const uint kLightDirectional = 0u;
 static const uint kLightSpot = 1u;
 static const uint kLightRect = 2u;
@@ -71,6 +75,21 @@ struct MaterialRecord
     uint emissiveTexture;
     uint sampler;
     float specular;
+    uint flags;
+};
+
+struct MaterialExtension
+{
+    float3 specularColor;
+    float ior;
+    float3 attenuationColor;
+    float attenuationDistance;
+    float transmission;
+    float thickness;
+    float dispersion;
+    uint transmissionTexture;
+    uint thicknessTexture;
+    uint padding[3];
 };
 
 struct LightRecord
@@ -102,6 +121,7 @@ struct FrameConstants
     InstanceRecord* instances;
     MeshRecord* meshes;
     MaterialRecord* materials;
+    MaterialExtension* materialExtensions;
     LightRecord* lights;
     TaskItem* tasks;
     float3 environment;

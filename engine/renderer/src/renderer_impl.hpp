@@ -71,6 +71,7 @@ struct SceneLayout {
     std::uint64_t instances = 0;
     std::uint64_t meshes = 0;
     std::uint64_t materials = 0;
+    std::uint64_t materialExtensions = 0;
     std::uint64_t lights = 0;
     std::uint64_t tasks = 0;
     std::uint64_t size = 0;
@@ -151,7 +152,12 @@ struct Renderer::Impl {
 
     HandlePool<MeshResource, MeshTag> meshes{4096};
     HandlePool<ImageResource, ImageTag> images{4096};
-    HandlePool<gpu::MaterialRecord, MaterialTag> materials{4096};
+    /// A material's record and its parallel extension (same index in the uploaded arrays).
+    struct MaterialGpu {
+        gpu::MaterialRecord record;
+        gpu::MaterialExtension extension;
+    };
+    HandlePool<MaterialGpu, MaterialTag> materials{4096};
     /// Insertion order; handles are never freed, so MeshRecord/MaterialRecord arrays are
     /// indexed by Handle::index().
     std::vector<MeshId> meshOrder;
@@ -167,6 +173,7 @@ struct Renderer::Impl {
     std::vector<rhi::AccelerationStructureInstance> scratchTlasInstances;
     std::vector<gpu::MeshRecord> scratchMeshes;
     std::vector<gpu::MaterialRecord> scratchMaterials;
+    std::vector<gpu::MaterialExtension> scratchMaterialExtensions;
     std::vector<gpu::LightRecord> scratchLights;
 
     std::array<FrameSlot, rhi::kFramesInFlight> slots{};

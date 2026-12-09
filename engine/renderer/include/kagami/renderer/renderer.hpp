@@ -64,6 +64,8 @@ struct ImageData {
 
 /// glTF metallic-roughness. Colors are linear Rec.709 like glTF; emissive is in nits per unit
 /// texel (emissiveFactor * emissiveStrength, Charter §4).
+enum class AlphaMode : std::uint8_t { Opaque, Mask, Blend };
+
 struct MaterialDesc {
     std::array<float, 4> baseColorFactor{1.0F, 1.0F, 1.0F, 1.0F};
     std::array<float, 3> emissive{0.0F, 0.0F, 0.0F};
@@ -75,6 +77,19 @@ struct MaterialDesc {
     ImageId normal;
     ImageId metalRough;
     ImageId emissiveImage;
+    AlphaMode alphaMode = AlphaMode::Opaque;
+    float alphaCutoff = 0.5F;
+    bool doubleSided = false;
+    // Extension values (glTF defaults); colors are linear Rec.709 like their source.
+    std::array<float, 3> specularColor{1.0F, 1.0F, 1.0F};
+    float ior = 1.5F;
+    float transmission = 0.0F;
+    float thickness = 0.0F;           ///< 0 is thin-walled.
+    float attenuationDistance = 0.0F; ///< Meters; 0 encodes +infinity.
+    std::array<float, 3> attenuationColor{1.0F, 1.0F, 1.0F};
+    float dispersion = 0.0F; ///< 20 / Abbe number.
+    ImageId transmissionImage;
+    ImageId thicknessImage;
 };
 
 /// Absolute placement (Charter §4, §6.3): double position, unit quaternion, scale.

@@ -7,6 +7,10 @@
 #include <kagami/core/error.hpp>
 #include <kagami/renderer/renderer.hpp>
 
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <memory>
 #include <utility>
@@ -59,8 +63,20 @@ Result<ImageId> Renderer::addImage(const ImageData& image) {
 
 namespace {
 
-[[nodiscard]] Result<gpu::MaterialRecord> makeMaterialRecord(const Renderer::Impl& impl,
-                                                             const MaterialDesc& m) {
+[[nodiscard]] std::uint32_t alphaModeBits(AlphaMode mode) {
+    switch (mode) {
+    case AlphaMode::Opaque:
+        return 0U;
+    case AlphaMode::Mask:
+        return 1U;
+    case AlphaMode::Blend:
+        return 2U;
+    }
+    return 0U;
+}
+
+[[nodiscard]] Result<Renderer::Impl::MaterialGpu> makeMaterial(const Renderer::Impl& impl,
+                                                               const MaterialDesc& m) {
     const auto slot = [&impl](ImageId id) -> Result<std::uint32_t> {
         if (!id.isValid()) {
             return 0U;
@@ -75,33 +91,57 @@ namespace {
     const auto normal = slot(m.normal);
     const auto metalRough = slot(m.metalRough);
     const auto emissive = slot(m.emissiveImage);
-    for (const auto* r : {&baseColor, &normal, &metalRough, &emissive}) {
+    const auto transmission = slot(m.transmissionImage);
+    const auto thickness = slot(m.thicknessImage);
+    for (const auto* r : {&baseColor, &normal, &metalRough, &emissive, &transmission, &thickness}) {
         if (!*r) {
             return std::unexpected(r->error());
         }
     }
-    return gpu::MaterialRecord{.baseColorFactor = {m.baseColorFactor[0], m.baseColorFactor[1],
-                                                   m.baseColorFactor[2], m.baseColorFactor[3]},
-                               .emissive = {m.emissive[0], m.emissive[1], m.emissive[2]},
-                               .metallic = m.metallic,
-                               .roughness = m.roughness,
-                               .normalScale = m.normalScale,
-                               .baseColorTexture = *baseColor,
-                               .normalTexture = *normal,
-                               .metalRoughTexture = *metalRough,
-                               .emissiveTexture = *emissive,
-                               .sampler = impl.device->samplerIndex(impl.sampler),
-                               .specular = m.specular};
+    const gpu::MaterialExtension extension{
+        .specularColor = {m.specularColor[0], m.specularColor[1], m.specularColor[2]},
+        .ior = m.ior,
+        .attenuationColor = {m.attenuationColor[0], m.attenuationColor[1], m.attenuationColor[2]},
+        .attenuationDistance = m.attenuationDistance,
+        .transmission = m.transmission,
+        .thickness = m.thickness,
+        .dispersion = m.dispersion,
+        .transmissionTexture = *transmission,
+        .thicknessTexture = *thickness};
+    const bool hasExtension = m.specularColor != std::array{1.0F, 1.0F, 1.0F} || m.ior != 1.5F ||
+                              m.transmission > 0.0F || m.dispersion > 0.0F;
+    const auto cutoff = static_cast<std::uint32_t>(std::lround(std::clamp(m.alphaCutoff, 0.0F, 1.0F) *
+                                                               65535.0F));
+    const std::uint32_t flags = alphaModeBits(m.alphaMode) |
+                                (m.doubleSided ? gpu::kMaterialDoubleSided : 0U) |
+                                (hasExtension ? gpu::kMaterialExtension : 0U) |
+                                (m.transmission > 0.0F ? gpu::kMaterialTransmission : 0U) |
+                                (cutoff << 16U);
+    return Renderer::Impl::MaterialGpu{
+        .record = {.baseColorFactor = {m.baseColorFactor[0], m.baseColorFactor[1],
+                                       m.baseColorFactor[2], m.baseColorFactor[3]},
+                   .emissive = {m.emissive[0], m.emissive[1], m.emissive[2]},
+                   .metallic = m.metallic,
+                   .roughness = m.roughness,
+                   .normalScale = m.normalScale,
+                   .baseColorTexture = *baseColor,
+                   .normalTexture = *normal,
+                   .metalRoughTexture = *metalRough,
+                   .emissiveTexture = *emissive,
+                   .sampler = impl.device->samplerIndex(impl.sampler),
+                   .specular = m.specular,
+                   .flags = flags},
+        .extension = extension};
 }
 
 } // namespace
 
 Result<MaterialId> Renderer::addMaterial(const MaterialDesc& m) {
-    auto record = makeMaterialRecord(*impl_, m);
-    if (!record) {
-        return std::unexpected(record.error());
+    auto material = makeMaterial(*impl_, m);
+    if (!material) {
+        return std::unexpected(material.error());
     }
-    auto id = impl_->materials.emplace(*record);
+    auto id = impl_->materials.emplace(*material);
     if (id) {
         ++impl_->materialCount;
     }
@@ -109,15 +149,15 @@ Result<MaterialId> Renderer::addMaterial(const MaterialDesc& m) {
 }
 
 Result<void> Renderer::updateMaterial(MaterialId id, const MaterialDesc& m) {
-    gpu::MaterialRecord* existing = impl_->materials.get(id);
+    Impl::MaterialGpu* existing = impl_->materials.get(id);
     if (existing == nullptr) {
         return makeError(ErrorCode::NotFound, "unknown material");
     }
-    auto record = makeMaterialRecord(*impl_, m);
-    if (!record) {
-        return std::unexpected(record.error());
+    auto material = makeMaterial(*impl_, m);
+    if (!material) {
+        return std::unexpected(material.error());
     }
-    *existing = *record;
+    *existing = *material;
     return {};
 }
 

@@ -25,7 +25,11 @@
     {"name": "kInstanceLightProxy", "type": "uint32", "bit": 0,
      "doc": "InstanceRecord::flags: the instance is the visible surface of a light that passes sample\ndirectly, so indirect rays ignore its emission (no double counting)."},
     {"name": "kFrameDirectLighting", "type": "uint32", "bit": 0, "doc": "FrameConstants::flags"},
-    {"name": "kFrameIndirectLighting", "type": "uint32", "bit": 1}
+    {"name": "kFrameIndirectLighting", "type": "uint32", "bit": 1},
+    {"name": "kMaterialAlphaModeMask", "type": "uint32", "value": 3, "doc": "MaterialRecord::flags bits 0-1: cooked::AlphaMode."},
+    {"name": "kMaterialDoubleSided", "type": "uint32", "bit": 2},
+    {"name": "kMaterialExtension", "type": "uint32", "bit": 3, "doc": "materialExtensions[index] holds non-default values."},
+    {"name": "kMaterialTransmission", "type": "uint32", "bit": 4, "doc": "transmission > 0: drawn only by the translucent pass (docs/rendering.md §9)."}
   ],
   "enums": [
     {"name": "LightType", "slang_prefix": "kLight", "doc": "LightRecord::type",
@@ -85,7 +89,20 @@
       {"name": "metalRoughTexture", "type": "uint32", "doc": "G roughness, B metallic."},
       {"name": "emissiveTexture", "type": "uint32", "doc": "sRGB-encoded Rec.709."},
       {"name": "sampler", "type": "uint32"},
-      {"name": "specular", "type": "float", "doc": "KHR_materials_specular specularFactor: scales the dielectric F0 (0.04)."}
+      {"name": "specular", "type": "float", "doc": "KHR_materials_specular specularFactor: scales the dielectric F0 (0.04)."},
+      {"name": "flags", "type": "uint32", "doc": "kMaterial* bits; bits 16-31 hold alphaCutoff as unorm16."}
+    ]},
+    {"name": "MaterialExtension", "gpu": true, "doc": "Parallel to MaterialRecord (same index); read only when the record's flags have kMaterialExtension.\nColors are linear Rec.709 like their glTF source.", "fields": [
+      {"name": "specularColor", "type": "float3", "doc": "KHR_materials_specular specularColorFactor."},
+      {"name": "ior", "type": "float"},
+      {"name": "attenuationColor", "type": "float3"},
+      {"name": "attenuationDistance", "type": "float", "doc": "Meters; 0 encodes +infinity."},
+      {"name": "transmission", "type": "float"},
+      {"name": "thickness", "type": "float", "doc": "0 is thin-walled."},
+      {"name": "dispersion", "type": "float", "doc": "20 / Abbe number; 0 disables it."},
+      {"name": "transmissionTexture", "type": "uint32"},
+      {"name": "thicknessTexture", "type": "uint32"},
+      {"name": "padding", "type": "uint32", "count": 3, "doc": "Fixed 64-byte stride."}
     ]},
     {"name": "LightRecord", "gpu": true, "stride": 80, "fields": [
       {"name": "position", "type": "float3", "doc": "Camera-relative: spot position, rect center."},
@@ -113,6 +130,7 @@
       {"name": "instances", "type": "address", "pointee": "InstanceRecord", "doc": "InstanceRecord[]"},
       {"name": "meshes", "type": "address", "pointee": "MeshRecord", "doc": "MeshRecord[]"},
       {"name": "materials", "type": "address", "pointee": "MaterialRecord", "doc": "MaterialRecord[]"},
+      {"name": "materialExtensions", "type": "address", "pointee": "MaterialExtension", "doc": "MaterialExtension[], parallel to materials."},
       {"name": "lights", "type": "address", "pointee": "LightRecord", "doc": "LightRecord[]"},
       {"name": "tasks", "type": "address", "pointee": "TaskItem", "doc": "TaskItem[]"},
       {"name": "environment", "type": "float3", "doc": "Uniform environment radiance, linear Rec.2020 nits."},
