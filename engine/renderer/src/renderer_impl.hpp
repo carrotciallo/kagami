@@ -71,6 +71,7 @@ struct SceneLayout {
     std::uint64_t instances = 0;
     std::uint64_t meshes = 0;
     std::uint64_t materials = 0;
+    std::uint64_t materialExtensions = 0;
     std::uint64_t lights = 0;
     std::uint64_t tasks = 0;
     std::uint64_t size = 0;
@@ -97,23 +98,27 @@ struct Pipelines {
     rhi::PipelineHandle drt;
     rhi::PipelineHandle encode;
     rhi::PipelineHandle pick;
+    rhi::PipelineHandle bsdfLuts;
+    rhi::PipelineHandle reference;
 
-    [[nodiscard]] std::array<rhi::PipelineHandle, 9> all() const {
-        return {visbuffer, resolve, direct, indirect, accumulate, spatial, drt, encode, pick};
+    [[nodiscard]] std::array<rhi::PipelineHandle, 11> all() const {
+        return {visbuffer, resolve, direct, indirect, accumulate, spatial,
+                drt,       encode,  pick,   bsdfLuts, reference};
     }
 };
 
 /// Graph ids of the frame being declared; pass callbacks capture `Impl*` and read them here.
 struct FrameIds {
     rg::BufferId scene;
+    rg::BufferId bsdfLuts;
     rg::BufferId instances; ///< TLAS instances on the device.
     rg::AccelerationStructureId tlas;
     rg::TextureId visibility;
     rg::TextureId depth;
     rg::TextureId motion;
     std::array<rg::TextureId, 4> gbuffer; ///< position, normal, geometric, albedo
-    rg::TextureId direct;
-    rg::TextureId incident;
+    rg::TextureId direct;                 ///< Converge: the reference_pt sample.
+    rg::TextureId incident;               ///< Temporal only.
     rg::TextureId historyIn;
     rg::TextureId historyOut;
     rg::TextureId distanceIn;
@@ -148,10 +153,19 @@ struct Renderer::Impl {
     bool pipelinesReady = false;
     rhi::SamplerHandle sampler;
     std::array<rhi::BufferHandle, 2> aces{}; ///< AcesParams for Sdr and Hdr10 (host-visible).
+    /// BSDF compensation LUTs (docs/rendering.md §3.1), written by the first frame's bsdf_luts
+    /// pass.
+    rhi::BufferHandle bsdfLuts;
+    bool bsdfLutsWritten = false;
 
     HandlePool<MeshResource, MeshTag> meshes{4096};
     HandlePool<ImageResource, ImageTag> images{4096};
-    HandlePool<gpu::MaterialRecord, MaterialTag> materials{4096};
+    /// A material's record and its parallel extension (same index in the uploaded arrays).
+    struct MaterialGpu {
+        gpu::MaterialRecord record;
+        gpu::MaterialExtension extension;
+    };
+    HandlePool<MaterialGpu, MaterialTag> materials{4096};
     /// Insertion order; handles are never freed, so MeshRecord/MaterialRecord arrays are
     /// indexed by Handle::index().
     std::vector<MeshId> meshOrder;
@@ -167,6 +181,7 @@ struct Renderer::Impl {
     std::vector<rhi::AccelerationStructureInstance> scratchTlasInstances;
     std::vector<gpu::MeshRecord> scratchMeshes;
     std::vector<gpu::MaterialRecord> scratchMaterials;
+    std::vector<gpu::MaterialExtension> scratchMaterialExtensions;
     std::vector<gpu::LightRecord> scratchLights;
 
     std::array<FrameSlot, rhi::kFramesInFlight> slots{};
@@ -224,7 +239,8 @@ private:
                                              std::string_view name);
     void declareTlas(std::span<const rg::AccelerationStructureId> blas, const FrameSlot& slot);
     void declareGeometry(std::uint32_t historyIn, bool readbackDepth);
-    void declareLighting();
+    /// Temporal: direct and indirect passes. Converge: the reference path tracer.
+    void declareLighting(bool reference);
     void declareAccumulation(const FrameDesc& frame);
     void declareOutput(const FrameDesc& frame, const FrameTarget& target);
     [[nodiscard]] Result<ReadbackLayout> declareReadbacks(const FrameTarget& target,

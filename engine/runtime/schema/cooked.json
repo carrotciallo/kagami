@@ -2,7 +2,7 @@
   "module": "runtime",
   "name": "cooked",
   "namespace": "kagami::runtime::cooked",
-  "version": 1,
+  "version": 2,
   "doc": [
     "Fixed-size records of the cooked asset formats (docs/data_model.md §4). Files are",
     "little-endian: a FileHeader, then format-specific records written with the generated",
@@ -28,7 +28,10 @@
        {"name": "Texture", "doc": ".ktx2"},
        {"name": "Model", "doc": ".kmodel"},
        {"name": "Scene", "doc": ".kscene"}
-     ]}
+     ]},
+    {"name": "AlphaMode", "doc": "glTF alphaMode.", "values": [
+      {"name": "Opaque"}, {"name": "Mask", "doc": "Alpha-tested against alphaCutoff."},
+      {"name": "Blend", "doc": "Forward-composited translucency (docs/rendering.md §9)."}]}
   ],
   "structs": [
     {"name": "FileHeader", "doc": "First record of .kmesh, .kmodel and manifest.bin.",
@@ -92,7 +95,19 @@
       {"name": "baseColor", "type": "guid"},
       {"name": "normal", "type": "guid"},
       {"name": "metalRough", "type": "guid"},
-      {"name": "emissiveTexture", "type": "guid"}
+      {"name": "emissiveTexture", "type": "guid"},
+      {"name": "alphaMode", "type": "AlphaMode"},
+      {"name": "alphaCutoff", "type": "float", "default": 0.5},
+      {"name": "doubleSided", "type": "uint32", "doc": "0 or 1."},
+      {"name": "ior", "type": "float", "default": 1.5, "doc": "KHR_materials_ior."},
+      {"name": "specularColor", "type": "float3", "default": [1, 1, 1], "doc": "KHR_materials_specular specularColorFactor, linear Rec.709."},
+      {"name": "transmission", "type": "float", "doc": "KHR_materials_transmission transmissionFactor."},
+      {"name": "thickness", "type": "float", "doc": "KHR_materials_volume thicknessFactor; 0 is thin-walled."},
+      {"name": "attenuationDistance", "type": "float", "doc": "KHR_materials_volume; 0 encodes +infinity (no absorption)."},
+      {"name": "attenuationColor", "type": "float3", "default": [1, 1, 1], "doc": "KHR_materials_volume, linear Rec.709."},
+      {"name": "dispersion", "type": "float", "doc": "KHR_materials_dispersion: 20 / Abbe number; 0 disables it."},
+      {"name": "transmissionTexture", "type": "guid", "doc": "R: transmission."},
+      {"name": "thicknessTexture", "type": "guid", "doc": "G: thickness."}
     ]},
     {"name": "Part", "doc": "One mesh of a .kmodel with its material.",
      "fields": [

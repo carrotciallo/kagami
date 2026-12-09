@@ -64,6 +64,8 @@ struct ImageData {
 
 /// glTF metallic-roughness. Colors are linear Rec.709 like glTF; emissive is in nits per unit
 /// texel (emissiveFactor * emissiveStrength, Charter §4).
+enum class AlphaMode : std::uint8_t { Opaque, Mask, Blend };
+
 struct MaterialDesc {
     std::array<float, 4> baseColorFactor{1.0F, 1.0F, 1.0F, 1.0F};
     std::array<float, 3> emissive{0.0F, 0.0F, 0.0F};
@@ -75,6 +77,19 @@ struct MaterialDesc {
     ImageId normal;
     ImageId metalRough;
     ImageId emissiveImage;
+    AlphaMode alphaMode = AlphaMode::Opaque;
+    float alphaCutoff = 0.5F;
+    bool doubleSided = false;
+    // Extension values (glTF defaults); colors are linear Rec.709 like their source.
+    std::array<float, 3> specularColor{1.0F, 1.0F, 1.0F};
+    float ior = 1.5F;
+    float transmission = 0.0F;
+    float thickness = 0.0F;           ///< 0 is thin-walled.
+    float attenuationDistance = 0.0F; ///< Meters; 0 encodes +infinity.
+    std::array<float, 3> attenuationColor{1.0F, 1.0F, 1.0F};
+    float dispersion = 0.0F; ///< 20 / Abbe number.
+    ImageId transmissionImage;
+    ImageId thicknessImage;
 };
 
 /// Absolute placement (Charter §4, §6.3): double position, unit quaternion, scale.
@@ -104,6 +119,9 @@ struct LightDesc {
     float innerConeAngle = 0.0F;                  ///< Spot, radians.
     float outerConeAngle = kPi;                   ///< Spot, radians; >= pi makes a point light.
     std::array<float, 2> size{1.0F, 1.0F};        ///< Rect width (X) and height (Y), meters.
+    /// Spot: radius of the emitting sphere, meters; 0 is a point. Its surface radiance is
+    /// I / (pi R^2), so `intensity` keeps its candela meaning (docs/rendering.md §3.4).
+    float radius = 0.0F;
 };
 
 struct CameraDesc {
@@ -116,7 +134,9 @@ struct CameraDesc {
 
 enum class Accumulation : std::uint8_t {
     Temporal, ///< Reprojected exponential history plus the spatial filter.
-    Converge, ///< Unbiased 1/N mean of a static view; no filter.
+    /// Unbiased 1/N mean of a static view through the reference path tracer (docs/rendering.md
+    /// §3.3): the ground truth the real-time path is gated against. No filter.
+    Converge,
 };
 
 enum class DebugView : std::uint8_t { Lit, InstanceIds };

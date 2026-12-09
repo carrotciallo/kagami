@@ -24,10 +24,14 @@ GBufferPixel loadGBuffer(GBufferSlots slots, uint2 pixel)
     g.position = position.xyz;
     g.geometricNormal = geometric.xyz;
     g.material.baseColor = albedo.rgb;
+    g.material.alpha = 1.0;
     g.material.specular = albedo.w;
     g.material.metallic = geometric.w;
     g.material.roughness = normal.w;
     g.material.normal = normal.xyz;
+    // The G-buffer carries only the core metallic-roughness inputs; the ReSTIR passes (M2) read
+    // the full material through its id instead.
+    setExtensionDefaults(g.material);
     g.material.emission = float3(0.0);
     return g;
 }

@@ -120,6 +120,14 @@
       ]
     },
     {
+      "name": "BsdfLutParams",
+      "gpu": true,
+      "push_constant": true,
+      "fields": [
+        {"name": "luts", "type": "address", "pointee": "float", "doc": "kBsdfLutFloats floats."}
+      ]
+    },
+    {
       "name": "DirectParams",
       "gpu": true,
       "push_constant": true,
@@ -163,6 +171,24 @@
       ]
     },
     {
+      "name": "ReferenceParams",
+      "gpu": true,
+      "push_constant": true,
+      "fields": [
+        {
+          "name": "frame",
+          "type": "address",
+          "pointee": "FrameConstants",
+          "doc": "FrameConstants"
+        },
+        {
+          "name": "radiance",
+          "type": "uint32",
+          "doc": "Rgba32Float: one path-traced radiance sample per pixel (docs/rendering.md §3.3)."
+        }
+      ]
+    },
+    {
       "name": "AccumulateParams",
       "gpu": true,
       "push_constant": true,
@@ -179,11 +205,13 @@
         },
         {
           "name": "direct",
-          "type": "uint32"
+          "type": "uint32",
+          "doc": "Temporal: direct radiance. Converge: the reference_pt sample (complete radiance)."
         },
         {
           "name": "incident",
-          "type": "uint32"
+          "type": "uint32",
+          "doc": "Temporal only."
         },
         {
           "name": "motion",

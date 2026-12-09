@@ -102,6 +102,7 @@ struct TextureRecord {
     std::uint32_t width = 0;
     std::uint32_t height = 0;
     std::uint32_t mipLevels = 1;
+    bool volume = false; ///< 3D: slots come from the 3D allocators.
     TextureUsage usage = TextureUsage::None;
     std::uint32_t sampledSlot = 0;
     std::uint32_t storageSlot = 0;
@@ -266,6 +267,7 @@ struct RetiredTexture {
     VmaAllocation allocation = VK_NULL_HANDLE; ///< Null when placed in a memory block.
     std::uint32_t sampledSlot = 0;
     std::uint32_t storageSlot = 0;
+    bool volume = false;
 };
 
 struct RetiredMemoryBlock {
@@ -432,6 +434,8 @@ struct Device::Impl {
     VkPipelineCache pipelineCache = VK_NULL_HANDLE;
     SlotAllocator sampledSlots;
     SlotAllocator storageSlots;
+    SlotAllocator sampledSlots3D;
+    SlotAllocator storageSlots3D;
     SlotAllocator samplerSlots;
     SlotAllocator accelerationSlots;
 

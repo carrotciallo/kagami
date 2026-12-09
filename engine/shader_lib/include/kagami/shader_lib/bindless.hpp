@@ -20,6 +20,10 @@ inline constexpr std::uint32_t kBindingAccelerationStructures = 3;
 /// numbering of kBindingStorageTextures: a texture's storage slot indexes whichever array matches
 /// its format, so shaders declare the element type the format needs.
 inline constexpr std::uint32_t kBindingStorageTexturesUint = 4;
+/// 3D textures (rhi::TextureDesc::depth > 1), sampled and storage, with their own slot numbering
+/// (docs/rendering.md §8.3: aerial perspective, froxels).
+inline constexpr std::uint32_t kBindingSampledTextures3D = 5;
+inline constexpr std::uint32_t kBindingStorageTextures3D = 6;
 
 /// Array capacities (kMaxStorageTextures applies to both storage arrays). Device selection
 /// refuses devices whose update-after-bind limits are lower.
@@ -27,6 +31,8 @@ inline constexpr std::uint32_t kMaxSampledTextures = 16384;
 inline constexpr std::uint32_t kMaxSamplers = 256;
 inline constexpr std::uint32_t kMaxStorageTextures = 4096;
 inline constexpr std::uint32_t kMaxAccelerationStructures = 1024;
+/// Capacity of each 3D array.
+inline constexpr std::uint32_t kMaxTextures3D = 256;
 
 /// Push-constant block size shared by every pipeline (Vulkan 1.4 guarantees at least 256).
 inline constexpr std::uint32_t kPushConstantSize = 128;

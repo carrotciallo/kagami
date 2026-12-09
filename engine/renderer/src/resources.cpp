@@ -87,6 +87,7 @@ Renderer::Impl::~Impl() {
     for (const rhi::BufferHandle buffer : aces) {
         device->destroyBuffer(buffer);
     }
+    device->destroyBuffer(bsdfLuts);
     device->destroySampler(sampler);
     for (const rhi::PipelineHandle p : pipelines.all()) {
         device->destroyPipeline(p);
@@ -129,6 +130,8 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
         ComputeEntry{"output", "drtMain", &pipelines.drt},
         ComputeEntry{"output", "encodeMain", &pipelines.encode},
         ComputeEntry{"pick", "pickMain", &pipelines.pick},
+        ComputeEntry{"bsdf_luts", "bsdfLutsMain", &pipelines.bsdfLuts},
+        ComputeEntry{"reference_pt", "referenceMain", &pipelines.reference},
     };
     for (const ComputeEntry& e : entries) {
         auto spirv = loadSpirv(shaderDirectory, e.module);

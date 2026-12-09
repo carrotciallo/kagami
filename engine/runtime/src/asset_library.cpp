@@ -45,6 +45,18 @@ modifiedTime(const std::filesystem::path& path) {
     return time;
 }
 
+[[nodiscard]] renderer::AlphaMode alphaModeOf(cooked::AlphaMode mode) {
+    switch (mode) {
+    case cooked::AlphaMode::Opaque:
+        return renderer::AlphaMode::Opaque;
+    case cooked::AlphaMode::Mask:
+        return renderer::AlphaMode::Mask;
+    case cooked::AlphaMode::Blend:
+        return renderer::AlphaMode::Blend;
+    }
+    return renderer::AlphaMode::Opaque;
+}
+
 } // namespace
 
 Result<AssetLibrary> AssetLibrary::open(std::filesystem::path directory) {
@@ -129,11 +141,26 @@ AssetLibrary::uploadMaterials(renderer::Renderer& renderer,
             .metallic = material.metallic,
             .roughness = material.roughness,
             .normalScale = material.normalScale,
-            .specular = material.specular};
-        const std::array textureSlots{std::pair{material.baseColor, &desc.baseColor},
-                                      std::pair{material.normal, &desc.normal},
-                                      std::pair{material.metalRough, &desc.metalRough},
-                                      std::pair{material.emissiveTexture, &desc.emissiveImage}};
+            .specular = material.specular,
+            .alphaMode = alphaModeOf(material.alphaMode),
+            .alphaCutoff = material.alphaCutoff,
+            .doubleSided = material.doubleSided != 0,
+            .specularColor = {material.specularColor.x, material.specularColor.y,
+                              material.specularColor.z},
+            .ior = material.ior,
+            .transmission = material.transmission,
+            .thickness = material.thickness,
+            .attenuationDistance = material.attenuationDistance,
+            .attenuationColor = {material.attenuationColor.x, material.attenuationColor.y,
+                                 material.attenuationColor.z},
+            .dispersion = material.dispersion};
+        const std::array textureSlots{
+            std::pair{material.baseColor, &desc.baseColor},
+            std::pair{material.normal, &desc.normal},
+            std::pair{material.metalRough, &desc.metalRough},
+            std::pair{material.emissiveTexture, &desc.emissiveImage},
+            std::pair{material.transmissionTexture, &desc.transmissionImage},
+            std::pair{material.thicknessTexture, &desc.thicknessImage}};
         for (const auto& [guid, slot] : textureSlots) {
             if (guid.isNull()) {
                 continue;

@@ -267,7 +267,8 @@ kagami_add_slang_spirv(kagami_rhi_test_shaders SOURCES
     rhi/shaders/mesh_triangle.slang
     rhi/shaders/ray_query.slang
     rhi/shaders/bindless_sample.slang
-    rhi/shaders/buffer_checksum.slang)
+    rhi/shaders/buffer_checksum.slang
+    rhi/shaders/volume_texture.slang)
 
 # Environment shared by every GPU suite. Implicit layers (overlays, frame generators) are disabled
 # so results do not depend on the host. The loader keeps driver and layer libraries mapped until
@@ -352,7 +353,8 @@ if(NOT CMAKE_CROSSCOMPILING)
     add_executable(kagami_renderer_gpu_tests
         rhi/rhi_gpu_main.cpp
         renderer/renderer_gpu_test.cpp
-        renderer/renderer_color_test.cpp)
+        renderer/renderer_color_test.cpp
+        renderer/renderer_reference_test.cpp)
     # kagami::runtime only for buildMeshlets (the renderer uploads prebuilt meshlets).
     target_link_libraries(kagami_renderer_gpu_tests PRIVATE kagami::renderer kagami::runtime
         doctest::doctest)

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Frame declaration (docs/prototype.md §3.2): TLAS build, VisBuffer, resolve, direct and
-// indirect lighting, accumulation, spatial filter, DRT, encode, pick and readbacks. Every
-// resource transition is derived by the render graph (Charter §8).
+// indirect lighting (or, in Converge mode, the reference path tracer of docs/rendering.md §3.3),
+// accumulation, spatial filter, DRT, encode, pick and readbacks. Every resource transition is
+// derived by the render graph (Charter §8).
 
 #include "renderer_impl.hpp"
 
@@ -143,7 +144,6 @@ void Renderer::Impl::declareGeometry(std::uint32_t historyIn, bool readbackDepth
                    createTarget(rhi::Format::Rgba16Float, U::Storage, "gbuffer_geometric"),
                    createTarget(rhi::Format::Rgba16Float, U::Storage, "gbuffer_albedo")};
     ids.direct = createTarget(rhi::Format::Rgba32Float, U::Storage, "direct");
-    ids.incident = createTarget(rhi::Format::Rgba32Float, U::Storage, "incident");
     ids.radiance = createTarget(rhi::Format::Rgba32Float, kReadable, "radiance");
     ids.hudless = createTarget(rhi::Format::Rgba16Float, U::Storage, "hudless");
 
@@ -186,8 +186,28 @@ void Renderer::Impl::declareGeometry(std::uint32_t historyIn, bool readbackDepth
     ids.depth = pass.write(ids.depth, rg::Access::DepthAttachmentWrite);
 }
 
-void Renderer::Impl::declareLighting() {
-    const auto readGBuffer = [&](rg::PassBuilder& pass) {
+void Renderer::Impl::declareLighting(bool reference) {
+    // docs/rendering.md §3.1: the BSDF compensation LUTs are generated once, by the first frame.
+    ids.bsdfLuts = graph.importBuffer(
+        bsdfLuts, rg::ImportDesc{.state = bsdfLutsWritten ? kComputeRead : rg::ResourceState{},
+                                 .name = "bsdf_luts"});
+    if (!bsdfLutsWritten) {
+        auto pass =
+            graph.addPass("bsdf_luts", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
+                // One DFG (A, B) entry per cell plus entering/exiting E_t for every IOR slice.
+                constexpr std::uint32_t kEntries =
+                    gpu::kBsdfLutSize * gpu::kBsdfLutSize * (1 + (2 * gpu::kBsdfLutIorCount));
+                c.commands().bindPipeline(pipelines.bsdfLuts);
+                c.commands().pushConstants(
+                    gpu::BsdfLutParams{.luts = device->bufferAddress(c.buffer(ids.bsdfLuts))});
+                c.commands().dispatch((kEntries + 63) / 64, 1, 1);
+            });
+        ids.bsdfLuts = pass.write(ids.bsdfLuts, rg::Access::StorageWrite, kCompute);
+    }
+    const auto readShading = [&](rg::PassBuilder& pass) {
+        pass.read(ids.scene, rg::Access::StorageRead, kCompute);
+        pass.read(ids.bsdfLuts, rg::Access::StorageRead, kCompute);
+        pass.read(ids.tlas, rg::Access::AccelerationStructureRead, kCompute);
         for (const rg::TextureId t : ids.gbuffer) {
             pass.read(t, rg::Access::StorageRead, kCompute);
         }
@@ -209,6 +229,21 @@ void Renderer::Impl::declareLighting() {
         }
         ids.direct = pass.write(ids.direct, rg::Access::StorageWrite, kCompute);
     }
+    if (reference) {
+        auto pass =
+            graph.addPass("reference_pt", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
+                c.commands().bindPipeline(pipelines.reference);
+                c.commands().pushConstants(gpu::ReferenceParams{
+                    .frame = frameAddress, .radiance = storageSlot(c, ids.direct), .padding = 0});
+                c.commands().dispatch(groups[0], groups[1], 1);
+            });
+        pass.read(ids.scene, rg::Access::StorageRead, kCompute);
+        pass.read(ids.bsdfLuts, rg::Access::StorageRead, kCompute);
+        pass.read(ids.tlas, rg::Access::AccelerationStructureRead, kCompute);
+        ids.direct = pass.write(ids.direct, rg::Access::StorageWrite, kCompute);
+        return;
+    }
+    ids.incident = createTarget(rhi::Format::Rgba32Float, rhi::TextureUsage::Storage, "incident");
     {
         auto pass = graph.addPass("direct", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
             c.commands().bindPipeline(pipelines.direct);
@@ -218,9 +253,7 @@ void Renderer::Impl::declareLighting() {
                                                          .padding = 0});
             c.commands().dispatch(groups[0], groups[1], 1);
         });
-        pass.read(ids.scene, rg::Access::StorageRead, kCompute);
-        pass.read(ids.tlas, rg::Access::AccelerationStructureRead, kCompute);
-        readGBuffer(pass);
+        readShading(pass);
         ids.direct = pass.write(ids.direct, rg::Access::StorageWrite, kCompute);
     }
     {
@@ -232,9 +265,7 @@ void Renderer::Impl::declareLighting() {
                                                            .padding = 0});
             c.commands().dispatch(groups[0], groups[1], 1);
         });
-        pass.read(ids.scene, rg::Access::StorageRead, kCompute);
-        pass.read(ids.tlas, rg::Access::AccelerationStructureRead, kCompute);
-        readGBuffer(pass);
+        readShading(pass);
         ids.incident = pass.write(ids.incident, rg::Access::StorageWrite, kCompute);
     }
 }
@@ -246,29 +277,31 @@ void Renderer::Impl::declareAccumulation(const FrameDesc& frame) {
     accumulateMode.maxSamples = converge ? 0xFFFFFFFFU : kTemporalMaxSamples;
     spatialEnabled = converge ? 0U : 1U;
     {
-        auto pass =
-            graph.addPass("accumulate", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
-                gpu::AccumulateParams p = accumulateMode;
-                p.frame = frameAddress;
-                p.gbuffer = gbufferSlots(c);
-                p.direct = storageSlot(c, ids.direct);
-                p.incident = storageSlot(c, ids.incident);
-                p.motion = storageSlot(c, ids.motion);
-                p.historyIn = storageSlot(c, ids.historyIn);
-                p.historyOut = storageSlot(c, ids.historyOut);
-                p.distanceIn = storageSlot(c, ids.distanceIn);
-                p.distanceOut = storageSlot(c, ids.distanceOut);
-                c.commands().bindPipeline(pipelines.accumulate);
-                c.commands().pushConstants(p);
-                c.commands().dispatch(groups[0], groups[1], 1);
-            });
+        auto pass = graph.addPass("accumulate", rhi::QueueType::Graphics,
+                                  [this, converge](rg::PassContext& c) {
+                                      gpu::AccumulateParams p = accumulateMode;
+                                      p.frame = frameAddress;
+                                      p.gbuffer = gbufferSlots(c);
+                                      p.direct = storageSlot(c, ids.direct);
+                                      p.incident = converge ? 0 : storageSlot(c, ids.incident);
+                                      p.motion = storageSlot(c, ids.motion);
+                                      p.historyIn = storageSlot(c, ids.historyIn);
+                                      p.historyOut = storageSlot(c, ids.historyOut);
+                                      p.distanceIn = storageSlot(c, ids.distanceIn);
+                                      p.distanceOut = storageSlot(c, ids.distanceOut);
+                                      c.commands().bindPipeline(pipelines.accumulate);
+                                      c.commands().pushConstants(p);
+                                      c.commands().dispatch(groups[0], groups[1], 1);
+                                  });
         pass.read(ids.scene, rg::Access::StorageRead, kCompute);
         for (const rg::TextureId t : ids.gbuffer) {
             pass.read(t, rg::Access::StorageRead, kCompute);
         }
-        for (const rg::TextureId t :
-             {ids.direct, ids.incident, ids.motion, ids.historyIn, ids.distanceIn}) {
+        for (const rg::TextureId t : {ids.direct, ids.motion, ids.historyIn, ids.distanceIn}) {
             pass.read(t, rg::Access::StorageRead, kCompute);
+        }
+        if (!converge) {
+            pass.read(ids.incident, rg::Access::StorageRead, kCompute);
         }
         ids.historyOut = pass.write(ids.historyOut, rg::Access::StorageWrite, kCompute);
         ids.distanceOut = pass.write(ids.distanceOut, rg::Access::StorageWrite, kCompute);
@@ -373,7 +406,7 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     const std::vector<rg::AccelerationStructureId> blas = declareUploads();
     declareTlas(blas, slot);
     declareGeometry(historyParity, has(target.readbacks, Readback::Depth));
-    declareLighting();
+    declareLighting(frame.accumulation == Accumulation::Converge);
     declareAccumulation(frame);
     declareOutput(frame, target);
     const bool wantsReadback = target.readbacks != Readback::None;
@@ -401,6 +434,7 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     pendingBlas.clear();
     const std::uint32_t out = 1 - historyParity;
     history[out].written = true;
+    bsdfLutsWritten = true;
     distance[out].written = true;
     historyParity = out;
     if (wantsReadback) {
