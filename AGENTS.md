@@ -153,10 +153,13 @@ Each module under `engine/<module>/` MUST separate public headers from private i
 
 ## 5. Git & Commit Discipline
 
-1. **Commit Identity**:
-   ```text
-   Author: carrotciallo <69567867+carrotciallo@users.noreply.github.com>
-   ```
+1. **Commit Identity**: commits carry the identity of the person whose work they are; an agent's commits carry the identity of the person who runs it.
+   - The maintainer, and agents the maintainer runs, commit as:
+     ```text
+     Author: carrotciallo <69567867+carrotciallo@users.noreply.github.com>
+     ```
+   - Other contributors, and agents they run, commit under the contributor's own GitHub identity (their `users.noreply.github.com` address is fine). Set it per clone with `git config user.name` and `git config user.email`. Never use the maintainer identity above.
+   - Agents never copy an identity from documentation. They use the identity configured for the clone, and stop and ask if none is set.
 2. **Explicit Staging Only**:
    - **`git add .` and `git add -A` are strictly prohibited.** Always stage explicit file paths (`git add <file1> <file2>`).
    - Inspect `git status` and `git diff --cached` prior to every commit to verify `.gitignore` coverage and ensure zero build outputs, local configs, or credentials are staged.
