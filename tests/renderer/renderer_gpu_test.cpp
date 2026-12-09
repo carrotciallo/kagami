@@ -149,11 +149,12 @@ TEST_CASE("white furnace: a convex Lambertian sphere matches the environment") {
         .mesh = sphere, .material = white, .current = place, .previous = place}};
     const renderer::CameraDesc camera = cameraAt({0.0, 0.0, 4.0});
     constexpr float kEnvironment = 1.0F; // A5a: uniform L = 1.
-    const renderer::FrameDesc frame{.camera = camera,
-                                    .previousCamera = camera,
-                                    .instances = instances,
-                                    .environment = {kEnvironment, kEnvironment, kEnvironment},
-                                    .accumulation = renderer::Accumulation::Converge};
+    const renderer::FrameDesc frame{
+        .camera = camera,
+        .previousCamera = camera,
+        .instances = instances,
+        .environment = {.radiance = {kEnvironment, kEnvironment, kEnvironment}},
+        .accumulation = renderer::Accumulation::Converge};
     // A5a: 256-frame 1/N accumulation, pre-DRT linear Rec.2020.
     const auto r = f.render(
         frame, {.extent = kExtent, .readbacks = Readback::Radiance | Readback::Visibility}, 256);

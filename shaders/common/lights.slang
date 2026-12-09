@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Light sampling shared by the real-time direct pass and the reference path tracer
 // (docs/rendering.md §3.3, §3.4), so both integrate the same emitters:
-// - directional: a delta direction carrying illuminance in lux;
+// - directional with radius 0: a delta direction carrying illuminance in lux;
+// - directional with angular radius R > 0: a limb-darkened disk of the same illuminance (a sun),
+//   sampled uniformly in its cone;
 // - spot with radius 0: a delta point carrying intensity in candela;
 // - spot with radius R > 0: a sphere of radiance I / (pi R^2), sampled by its visible cone;
 // - rect: a one-sided quad of radiance `intensity` (nits), sampled uniformly by area.
@@ -37,6 +39,39 @@ float sphereCapHeight(float radius, float distance)
     return sin2 / (1.0 + sqrt(1.0 - sin2));
 }
 
+// Solar limb darkening D(mu) = mu^a per channel (Neckel & Labs 1994 power-law fit, red to blue),
+// mu the cosine of the emission angle on the disk.
+static const float3 kLimbDarkening = float3(0.397, 0.503, 0.652);
+
+// Radiance of a directional light's disk at angle cos `cosAngle` from its center:
+// L0 D(mu), with L0 chosen so that the disk delivers the light's illuminance at normal incidence
+// (docs/rendering.md §3.4): int L0 D(mu) cos dw = 2 pi sin^2 R L0 / (a + 2) = E.
+float3 diskRadiance(LightRecord light, float cosAngle)
+{
+    float sinR = sin(light.radius);
+    float sin2 = saturate(1.0 - cosAngle * cosAngle);
+    float mu = sqrt(saturate(1.0 - sin2 / (sinR * sinR)));
+    float3 l0 = (kLimbDarkening + 2.0) / (2.0 * kPi * sinR * sinR);
+    return light.color * light.intensity * l0 * pow(float3(mu), kLimbDarkening);
+}
+
+// 1 - cos(R) of a directional light's disk, stable for small R.
+float diskCapHeight(LightRecord light)
+{
+    float s = sin(0.5 * light.radius);
+    return 2.0 * s * s;
+}
+
+// Unit direction at polar cos `cosTheta`, azimuth `phi` around `axis`.
+float3 coneDirection(float3 axis, float cosTheta, float phi)
+{
+    float sinTheta = sqrt(saturate(1.0 - cosTheta * cosTheta));
+    float3 t;
+    float3 b;
+    basis(axis, t, b);
+    return normalize(t * (sinTheta * cos(phi)) + b * (sinTheta * sin(phi)) + axis * cosTheta);
+}
+
 float rectArea(LightRecord light)
 {
     return 4.0 * length(light.tangent) * length(light.bitangent);
@@ -53,10 +88,19 @@ LightSample sampleLight(LightRecord light, float3 p, float2 u)
     s.valid = false;
     if (light.type == kLightDirectional)
     {
-        s.direction = -light.direction;
         s.distance = 1e30;
-        s.value = light.color * light.intensity;
         s.valid = true;
+        if (light.radius <= 0.0)
+        {
+            s.direction = -light.direction;
+            s.value = light.color * light.intensity;
+            return s;
+        }
+        float cap = diskCapHeight(light);
+        float cosTheta = 1.0 - u.x * cap;
+        s.direction = coneDirection(-light.direction, cosTheta, 2.0 * kPi * u.y);
+        s.pdf = 1.0 / (2.0 * kPi * cap);
+        s.value = diskRadiance(light, cosTheta) / s.pdf;
         return s;
     }
     if (light.type == kLightSpot)
@@ -81,12 +125,7 @@ LightSample sampleLight(LightRecord light, float3 p, float2 u)
         // Uniform direction in the cone the sphere subtends.
         float cap = sphereCapHeight(light.radius, distance);
         float cosTheta = 1.0 - u.x * cap;
-        float sinTheta = sqrt(saturate(1.0 - cosTheta * cosTheta));
-        float phi = 2.0 * kPi * u.y;
-        float3 t;
-        float3 b;
-        basis(axis, t, b);
-        s.direction = normalize(t * (sinTheta * cos(phi)) + b * (sinTheta * sin(phi)) + axis * cosTheta);
+        s.direction = coneDirection(axis, cosTheta, 2.0 * kPi * u.y);
         float along = distance * cosTheta;
         s.distance = max(along - sqrt(max(light.radius * light.radius - (d2 - along * along), 0.0)), 0.0);
         s.pdf = 1.0 / (2.0 * kPi * cap);
@@ -125,13 +164,26 @@ struct LightHit
     float pdf;       // Solid-angle pdf with which sampleLight produces this direction.
 };
 
-// Where the ray `p + t l` meets the area emitter `light` (rects and spheres; delta lights are
-// never hit). Returns false on a miss.
+// Where the ray `p + t l` meets the area emitter `light` (rects, spheres and directional disks,
+// which are at distance 1e30; delta lights are never hit). Returns false on a miss.
 bool intersectLight(LightRecord light, float3 p, float3 l, out LightHit hit)
 {
     hit.distance = 0.0;
     hit.radiance = float3(0.0);
     hit.pdf = 0.0;
+    if (light.type == kLightDirectional)
+    {
+        float cap = diskCapHeight(light);
+        float cosAngle = dot(l, -light.direction);
+        if (light.radius <= 0.0 || 1.0 - cosAngle > cap)
+        {
+            return false;
+        }
+        hit.distance = 1e30;
+        hit.pdf = 1.0 / (2.0 * kPi * cap);
+        hit.radiance = diskRadiance(light, cosAngle);
+        return true;
+    }
     if (light.type == kLightSpot)
     {
         if (light.radius <= 0.0)

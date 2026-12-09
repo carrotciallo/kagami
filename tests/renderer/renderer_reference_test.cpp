@@ -48,7 +48,7 @@ struct FurnaceCase {
     const renderer::FrameDesc frame{.camera = camera,
                                     .previousCamera = camera,
                                     .instances = instances,
-                                    .environment = {1.0F, 1.0F, 1.0F},
+                                    .environment = {.radiance = {1.0F, 1.0F, 1.0F}},
                                     .accumulation = renderer::Accumulation::Converge};
     const auto r = f.render(
         frame, {.extent = kExtent, .readbacks = Readback::Radiance | Readback::Visibility}, 128);
@@ -279,6 +279,24 @@ TEST_CASE("M1 emissive triangles: NEE with MIS on a Lambertian plane") {
                                                     .size = {0.4F, 0.4F}}};
         check(lights, panels, 512);
     }
+}
+
+TEST_CASE("M1 directional disk: a limb-darkened sun on a Lambertian plane") {
+    // By symmetry the disk's irradiance on a plane is its normal-incidence illuminance times the
+    // cosine of its center, whatever the limb darkening: E cos(45 degrees). The disk is far larger
+    // than the sun so that cone sampling and the disk normalization are exercised.
+    constexpr float kIlluminance = 10.0F;
+    const renderer::LightDesc light{
+        .type = renderer::LightType::Directional,
+        .placement =
+            placeAt({}, {1.0F, 1.0F, 1.0F}, quatFromAxisAngle({1.0F, 0.0F, 0.0F}, 0.25F * kPi)),
+        .intensity = kIlluminance,
+        .angularRadius = 0.2F};
+    const auto irradiance = [](double, double) {
+        return kIlluminance * std::cos(0.25 * std::numbers::pi);
+    };
+    checkLitPlane(std::span(&light, 1), {}, 256, irradiance);
+    checkLitPlane(std::span(&light, 1), {}, 64, irradiance, renderer::Accumulation::Temporal, 0.05);
 }
 
 } // namespace kagami::test

@@ -97,6 +97,13 @@ struct DrtParams
     uint view;
 };
 
+struct SkyParams
+{
+    FrameConstants* frame;
+    uint target;
+    uint target2;
+};
+
 struct EncodeParams
 {
     uint2 extent;

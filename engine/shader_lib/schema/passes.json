@@ -319,6 +319,17 @@
       ]
     },
     {
+      "name": "SkyParams",
+      "gpu": true,
+      "push_constant": true,
+      "doc": "Physical-sky LUT passes (shaders/sky.slang).",
+      "fields": [
+        {"name": "frame", "type": "address", "pointee": "FrameConstants", "doc": "FrameConstants"},
+        {"name": "target", "type": "uint32", "doc": "Storage slot written (gStorageTextures, or gStorageTextures3D for aerial scattering)."},
+        {"name": "target2", "type": "uint32", "doc": "Aerial perspective: transmittance (gStorageTextures3D)."}
+      ]
+    },
+    {
       "name": "EncodeParams",
       "gpu": true,
       "push_constant": true,

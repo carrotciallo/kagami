@@ -168,8 +168,8 @@ Result<renderer::FrameDesc> FrameBuilder::build(const World& world, const AssetL
         .previousCamera = previousCamera_.value_or(camera),
         .instances = instances_,
         .lights = lights_,
-        .environment = {world.environment().radiance.x, world.environment().radiance.y,
-                        world.environment().radiance.z},
+        .environment = {.radiance = {world.environment().radiance.x, world.environment().radiance.y,
+                                     world.environment().radiance.z}},
         .resetHistory = reset,
         .frameIndex = frameIndex_++,
     };

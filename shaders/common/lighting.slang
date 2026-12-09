@@ -2,7 +2,7 @@
 // Direct lighting with inline RayQuery shadow rays (Charter §9.4, §10), the real-time stand-in
 // until ReSTIR DI (docs/rendering.md §4.2): every light is sampled once per call (NEE owns the
 // analytic lights, weight 1), plus one §4.1 selection sample that counts only when it picks an
-// emissive triangle. Emissive triangles are also reached by the indirect pass's cosine sample;
+// emissive triangle or the sky. Both are also reached by the indirect pass's cosine sample;
 // `misCosine` power-weights the diffuse part of their NEE against it.
 
 import "kagami/shader_lib/bindless.slang";
@@ -32,7 +32,7 @@ bool unoccluded(uint tlas, float3 origin, float3 direction, float distance)
 }
 
 // Reflected radiance (nits) from every light at surface point `p` seen from direction `v`, one
-// sample per light (common/lights.slang) and one emissive-triangle sample. `geometric` is the
+// sample per light (common/lights.slang) and one emissive-triangle or sky sample. `geometric` is the
 // geometric normal on the viewer's side, used to offset shadow rays.
 float3 directLighting(FrameConstants* frame, float3 p, float3 geometric, float3 v, MaterialSample m,
                       bool misCosine, inout Random random)
@@ -55,7 +55,7 @@ float3 directLighting(FrameConstants* frame, float3 p, float3 geometric, float3 
     }
     uint kind;
     LightSample es = sampleEmitters(frame, p, float3(random.next(), random.next2()), kind);
-    if (kind != kEmitterTriangle || !es.valid || dot(es.direction, geometric) <= 0.0)
+    if ((kind != kEmitterTriangle && kind != kEmitterSky) || !es.valid || dot(es.direction, geometric) <= 0.0)
     {
         return radiance;
     }

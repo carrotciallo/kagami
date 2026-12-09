@@ -32,6 +32,8 @@ inline constexpr std::uint32_t kInstanceLightProxy = 1U << 0U;
 /// FrameConstants::flags
 inline constexpr std::uint32_t kFrameDirectLighting = 1U << 0U;
 inline constexpr std::uint32_t kFrameIndirectLighting = 1U << 1U;
+/// The environment is the physical atmosphere of FrameConstants::sky, not the uniform `environment`.
+inline constexpr std::uint32_t kFrameAtmosphere = 1U << 2U;
 /// MaterialRecord::flags bits 0-1: cooked::AlphaMode.
 inline constexpr std::uint32_t kMaterialAlphaModeMask = 3U;
 /// MaterialRecord::flags & kMaterialAlphaModeMask: alpha cutout.
@@ -51,6 +53,19 @@ inline constexpr std::uint32_t kBsdfLutIorCount = 16U;
 inline constexpr std::uint32_t kBsdfLutTransmissionOffset = 2048U;
 /// DFG pairs plus E_t for entering and exiting interfaces: 2048 + 2 * 16 * 32 * 32.
 inline constexpr std::uint32_t kBsdfLutFloats = 34816U;
+/// Physical-sky LUT sizes (docs/rendering.md §4.4).
+inline constexpr std::uint32_t kSkyTransmittanceWidth = 256U;
+inline constexpr std::uint32_t kSkyTransmittanceHeight = 64U;
+inline constexpr std::uint32_t kSkyMultiScatteringSize = 32U;
+inline constexpr std::uint32_t kSkyViewWidth = 192U;
+inline constexpr std::uint32_t kSkyViewHeight = 108U;
+/// Sky importance map over the upper hemisphere in uniform (phi, theta).
+inline constexpr std::uint32_t kSkyImportanceWidth = 128U;
+inline constexpr std::uint32_t kSkyImportanceHeight = 64U;
+/// The map and its sum pyramid down to 1x1: 8192 + 2048 + 512 + 128 + 32 + 8 + 2 + 1.
+inline constexpr std::uint32_t kSkyImportanceFloats = 10923U;
+/// Aerial-perspective froxels: screen tiles per axis and depth slices.
+inline constexpr std::uint32_t kAerialPerspectiveSize = 32U;
 
 /// LightRecord::type
 // NOLINTNEXTLINE(performance-enum-size): schema enums are 4-byte fields
@@ -214,7 +229,7 @@ struct LightRecord {
     Float3 tangent; ///< Rect: half-extent vector along its first side.
     float cosInner;
     Float3 bitangent; ///< Rect: half-extent vector along its second side.
-    float radius; ///< Spot: emitting sphere radius in meters; 0 is a point (docs/rendering.md §3.4).
+    float radius; ///< Spot: emitting sphere radius in meters; directional: disk angular radius in radians; 0 is a delta light (docs/rendering.md §3.4).
 };
 
 static_assert(kIsGpuPod<LightRecord>);
@@ -266,6 +281,36 @@ static_assert(offsetof(AliasEntry, threshold) == 0);
 static_assert(offsetof(AliasEntry, alias) == 4);
 static_assert(offsetof(AliasEntry, pdf) == 8);
 
+/// Physical atmosphere of the frame (docs/rendering.md §4.4). Lengths in km; LUTs hold Rec.709 radiance per unit
+/// sun illuminance.
+struct SkyRecord {
+    DeviceAddress importance; ///< kSkyImportanceFloats: luminance * sin(theta) and its sum pyramid.
+    Float3 sunDirection; ///< Unit, towards the sun (+Y up).
+    float viewRadius; ///< Camera distance from the planet center, km.
+    Float3 sunIlluminance; ///< Top-of-atmosphere sun illuminance, linear Rec.709 lux (0 without a sun).
+    float aerialDistance; ///< Depth the aerial-perspective froxels cover, km.
+    std::uint32_t transmittanceLut; ///< gSampledTextures slot.
+    std::uint32_t multiScatteringLut; ///< gSampledTextures slot.
+    std::uint32_t skyViewLut; ///< gSampledTextures slot.
+    std::uint32_t aerialScattering; ///< gSampledTextures3D slot: in-scattered radiance from the camera.
+    std::uint32_t aerialTransmittance; ///< gSampledTextures3D slot.
+    std::uint32_t sampler; ///< Linear clamp-to-edge sampler slot.
+};
+
+static_assert(kIsGpuPod<SkyRecord>);
+static_assert(sizeof(SkyRecord) == 64 && alignof(SkyRecord) == 8);
+static_assert(offsetof(SkyRecord, importance) == 0);
+static_assert(offsetof(SkyRecord, sunDirection) == 8);
+static_assert(offsetof(SkyRecord, viewRadius) == 20);
+static_assert(offsetof(SkyRecord, sunIlluminance) == 24);
+static_assert(offsetof(SkyRecord, aerialDistance) == 36);
+static_assert(offsetof(SkyRecord, transmittanceLut) == 40);
+static_assert(offsetof(SkyRecord, multiScatteringLut) == 44);
+static_assert(offsetof(SkyRecord, skyViewLut) == 48);
+static_assert(offsetof(SkyRecord, aerialScattering) == 52);
+static_assert(offsetof(SkyRecord, aerialTransmittance) == 56);
+static_assert(offsetof(SkyRecord, sampler) == 60);
+
 /// Per-frame constants, read through a device address by every pass.
 struct FrameConstants {
     Float4x4 viewProjection; ///< Camera-relative world -> clip.
@@ -281,6 +326,7 @@ struct FrameConstants {
     DeviceAddress tasks; ///< TaskItem[]
     DeviceAddress emitters; ///< AliasEntry[emitterCount]
     DeviceAddress emissiveTriangles; ///< EmissiveTriangle[emitterCount - lightCount]
+    DeviceAddress sky; ///< Valid with kFrameAtmosphere.
     Float3 environment; ///< Uniform environment radiance, linear Rec.2020 nits.
     float exposure; ///< 1 / (1.2 * 2^EV100).
     UInt2 extent;
@@ -299,7 +345,7 @@ struct FrameConstants {
 };
 
 static_assert(kIsGpuPod<FrameConstants>);
-static_assert(sizeof(FrameConstants) == 416 && alignof(FrameConstants) == 8);
+static_assert(sizeof(FrameConstants) == 424 && alignof(FrameConstants) == 8);
 static_assert(offsetof(FrameConstants, viewProjection) == 0);
 static_assert(offsetof(FrameConstants, prevViewProjection) == 64);
 static_assert(offsetof(FrameConstants, inverseViewProjection) == 128);
@@ -313,21 +359,22 @@ static_assert(offsetof(FrameConstants, lights) == 312);
 static_assert(offsetof(FrameConstants, tasks) == 320);
 static_assert(offsetof(FrameConstants, emitters) == 328);
 static_assert(offsetof(FrameConstants, emissiveTriangles) == 336);
-static_assert(offsetof(FrameConstants, environment) == 344);
-static_assert(offsetof(FrameConstants, exposure) == 356);
-static_assert(offsetof(FrameConstants, extent) == 360);
-static_assert(offsetof(FrameConstants, lightCount) == 368);
-static_assert(offsetof(FrameConstants, tlas) == 372);
-static_assert(offsetof(FrameConstants, frameIndex) == 376);
-static_assert(offsetof(FrameConstants, flags) == 380);
-static_assert(offsetof(FrameConstants, linearSampler) == 384);
-static_assert(offsetof(FrameConstants, taskCount) == 388);
-static_assert(offsetof(FrameConstants, emitterCount) == 392);
-static_assert(offsetof(FrameConstants, directionalCount) == 396);
-static_assert(offsetof(FrameConstants, directionalProbability) == 400);
-static_assert(offsetof(FrameConstants, skyProbability) == 404);
-static_assert(offsetof(FrameConstants, finiteProbability) == 408);
-static_assert(offsetof(FrameConstants, padding) == 412);
+static_assert(offsetof(FrameConstants, sky) == 344);
+static_assert(offsetof(FrameConstants, environment) == 352);
+static_assert(offsetof(FrameConstants, exposure) == 364);
+static_assert(offsetof(FrameConstants, extent) == 368);
+static_assert(offsetof(FrameConstants, lightCount) == 376);
+static_assert(offsetof(FrameConstants, tlas) == 380);
+static_assert(offsetof(FrameConstants, frameIndex) == 384);
+static_assert(offsetof(FrameConstants, flags) == 388);
+static_assert(offsetof(FrameConstants, linearSampler) == 392);
+static_assert(offsetof(FrameConstants, taskCount) == 396);
+static_assert(offsetof(FrameConstants, emitterCount) == 400);
+static_assert(offsetof(FrameConstants, directionalCount) == 404);
+static_assert(offsetof(FrameConstants, directionalProbability) == 408);
+static_assert(offsetof(FrameConstants, skyProbability) == 412);
+static_assert(offsetof(FrameConstants, finiteProbability) == 416);
+static_assert(offsetof(FrameConstants, padding) == 420);
 
 /// Output of the pick pass. `position` is camera-relative; the CPU adds the origin in double.
 struct PickResult {
@@ -465,7 +512,22 @@ inline constexpr std::array<reflect::FieldInfo, 3> kAliasEntryFields{{
 }};
 inline constexpr reflect::TypeInfo kAliasEntryInfo{.name = "AliasEntry", .size = 12, .alignment = 4, .fields = kAliasEntryFields};
 
-inline constexpr std::array<reflect::FieldInfo, 28> kFrameConstantsFields{{
+inline constexpr std::array<reflect::FieldInfo, 11> kSkyRecordFields{{
+    {.name = "importance", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
+    {.name = "sunDirection", .kind = reflect::FieldKind::Float3, .offset = 8, .size = 12, .count = 0},
+    {.name = "viewRadius", .kind = reflect::FieldKind::Float, .offset = 20, .size = 4, .count = 0},
+    {.name = "sunIlluminance", .kind = reflect::FieldKind::Float3, .offset = 24, .size = 12, .count = 0},
+    {.name = "aerialDistance", .kind = reflect::FieldKind::Float, .offset = 36, .size = 4, .count = 0},
+    {.name = "transmittanceLut", .kind = reflect::FieldKind::UInt32, .offset = 40, .size = 4, .count = 0},
+    {.name = "multiScatteringLut", .kind = reflect::FieldKind::UInt32, .offset = 44, .size = 4, .count = 0},
+    {.name = "skyViewLut", .kind = reflect::FieldKind::UInt32, .offset = 48, .size = 4, .count = 0},
+    {.name = "aerialScattering", .kind = reflect::FieldKind::UInt32, .offset = 52, .size = 4, .count = 0},
+    {.name = "aerialTransmittance", .kind = reflect::FieldKind::UInt32, .offset = 56, .size = 4, .count = 0},
+    {.name = "sampler", .kind = reflect::FieldKind::UInt32, .offset = 60, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kSkyRecordInfo{.name = "SkyRecord", .size = 64, .alignment = 8, .fields = kSkyRecordFields};
+
+inline constexpr std::array<reflect::FieldInfo, 29> kFrameConstantsFields{{
     {.name = "viewProjection", .kind = reflect::FieldKind::Float4x4, .offset = 0, .size = 64, .count = 0},
     {.name = "prevViewProjection", .kind = reflect::FieldKind::Float4x4, .offset = 64, .size = 64, .count = 0},
     {.name = "inverseViewProjection", .kind = reflect::FieldKind::Float4x4, .offset = 128, .size = 64, .count = 0},
@@ -479,23 +541,24 @@ inline constexpr std::array<reflect::FieldInfo, 28> kFrameConstantsFields{{
     {.name = "tasks", .kind = reflect::FieldKind::Address, .offset = 320, .size = 8, .count = 0},
     {.name = "emitters", .kind = reflect::FieldKind::Address, .offset = 328, .size = 8, .count = 0},
     {.name = "emissiveTriangles", .kind = reflect::FieldKind::Address, .offset = 336, .size = 8, .count = 0},
-    {.name = "environment", .kind = reflect::FieldKind::Float3, .offset = 344, .size = 12, .count = 0},
-    {.name = "exposure", .kind = reflect::FieldKind::Float, .offset = 356, .size = 4, .count = 0},
-    {.name = "extent", .kind = reflect::FieldKind::UInt2, .offset = 360, .size = 8, .count = 0},
-    {.name = "lightCount", .kind = reflect::FieldKind::UInt32, .offset = 368, .size = 4, .count = 0},
-    {.name = "tlas", .kind = reflect::FieldKind::UInt32, .offset = 372, .size = 4, .count = 0},
-    {.name = "frameIndex", .kind = reflect::FieldKind::UInt32, .offset = 376, .size = 4, .count = 0},
-    {.name = "flags", .kind = reflect::FieldKind::UInt32, .offset = 380, .size = 4, .count = 0},
-    {.name = "linearSampler", .kind = reflect::FieldKind::UInt32, .offset = 384, .size = 4, .count = 0},
-    {.name = "taskCount", .kind = reflect::FieldKind::UInt32, .offset = 388, .size = 4, .count = 0},
-    {.name = "emitterCount", .kind = reflect::FieldKind::UInt32, .offset = 392, .size = 4, .count = 0},
-    {.name = "directionalCount", .kind = reflect::FieldKind::UInt32, .offset = 396, .size = 4, .count = 0},
-    {.name = "directionalProbability", .kind = reflect::FieldKind::Float, .offset = 400, .size = 4, .count = 0},
-    {.name = "skyProbability", .kind = reflect::FieldKind::Float, .offset = 404, .size = 4, .count = 0},
-    {.name = "finiteProbability", .kind = reflect::FieldKind::Float, .offset = 408, .size = 4, .count = 0},
-    {.name = "padding", .kind = reflect::FieldKind::UInt32, .offset = 412, .size = 4, .count = 0},
+    {.name = "sky", .kind = reflect::FieldKind::Address, .offset = 344, .size = 8, .count = 0},
+    {.name = "environment", .kind = reflect::FieldKind::Float3, .offset = 352, .size = 12, .count = 0},
+    {.name = "exposure", .kind = reflect::FieldKind::Float, .offset = 364, .size = 4, .count = 0},
+    {.name = "extent", .kind = reflect::FieldKind::UInt2, .offset = 368, .size = 8, .count = 0},
+    {.name = "lightCount", .kind = reflect::FieldKind::UInt32, .offset = 376, .size = 4, .count = 0},
+    {.name = "tlas", .kind = reflect::FieldKind::UInt32, .offset = 380, .size = 4, .count = 0},
+    {.name = "frameIndex", .kind = reflect::FieldKind::UInt32, .offset = 384, .size = 4, .count = 0},
+    {.name = "flags", .kind = reflect::FieldKind::UInt32, .offset = 388, .size = 4, .count = 0},
+    {.name = "linearSampler", .kind = reflect::FieldKind::UInt32, .offset = 392, .size = 4, .count = 0},
+    {.name = "taskCount", .kind = reflect::FieldKind::UInt32, .offset = 396, .size = 4, .count = 0},
+    {.name = "emitterCount", .kind = reflect::FieldKind::UInt32, .offset = 400, .size = 4, .count = 0},
+    {.name = "directionalCount", .kind = reflect::FieldKind::UInt32, .offset = 404, .size = 4, .count = 0},
+    {.name = "directionalProbability", .kind = reflect::FieldKind::Float, .offset = 408, .size = 4, .count = 0},
+    {.name = "skyProbability", .kind = reflect::FieldKind::Float, .offset = 412, .size = 4, .count = 0},
+    {.name = "finiteProbability", .kind = reflect::FieldKind::Float, .offset = 416, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::UInt32, .offset = 420, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kFrameConstantsInfo{.name = "FrameConstants", .size = 416, .alignment = 8, .fields = kFrameConstantsFields};
+inline constexpr reflect::TypeInfo kFrameConstantsInfo{.name = "FrameConstants", .size = 424, .alignment = 8, .fields = kFrameConstantsFields};
 
 inline constexpr std::array<reflect::FieldInfo, 6> kPickResultFields{{
     {.name = "hit", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},
@@ -508,7 +571,7 @@ inline constexpr std::array<reflect::FieldInfo, 6> kPickResultFields{{
 inline constexpr reflect::TypeInfo kPickResultInfo{.name = "PickResult", .size = 32, .alignment = 4, .fields = kPickResultFields};
 
 /// Every struct of engine/shader_lib/schema/scene.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 12> kSceneTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 13> kSceneTypes{{
     &kMeshVertexInfo,
     &kMeshletInfo,
     &kMeshRecordInfo,
@@ -519,6 +582,7 @@ inline constexpr std::array<const reflect::TypeInfo*, 12> kSceneTypes{{
     &kTaskItemInfo,
     &kEmissiveTriangleInfo,
     &kAliasEntryInfo,
+    &kSkyRecordInfo,
     &kFrameConstantsInfo,
     &kPickResultInfo,
 }};

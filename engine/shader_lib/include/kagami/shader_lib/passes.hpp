@@ -187,6 +187,20 @@ static_assert(offsetof(DrtParams, hudless) == 24);
 static_assert(offsetof(DrtParams, view) == 28);
 static_assert(sizeof(DrtParams) <= kPushConstantSize);
 
+/// Physical-sky LUT passes (shaders/sky.slang).
+struct SkyParams {
+    DeviceAddress frame; ///< FrameConstants
+    std::uint32_t target; ///< Storage slot written (gStorageTextures, or gStorageTextures3D for aerial scattering).
+    std::uint32_t target2; ///< Aerial perspective: transmittance (gStorageTextures3D).
+};
+
+static_assert(kIsGpuPod<SkyParams>);
+static_assert(sizeof(SkyParams) == 16 && alignof(SkyParams) == 8);
+static_assert(offsetof(SkyParams, frame) == 0);
+static_assert(offsetof(SkyParams, target) == 8);
+static_assert(offsetof(SkyParams, target2) == 12);
+static_assert(sizeof(SkyParams) <= kPushConstantSize);
+
 struct EncodeParams {
     UInt2 extent;
     std::uint32_t hudless;
@@ -308,6 +322,13 @@ inline constexpr std::array<reflect::FieldInfo, 6> kDrtParamsFields{{
 }};
 inline constexpr reflect::TypeInfo kDrtParamsInfo{.name = "DrtParams", .size = 32, .alignment = 8, .fields = kDrtParamsFields};
 
+inline constexpr std::array<reflect::FieldInfo, 3> kSkyParamsFields{{
+    {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
+    {.name = "target", .kind = reflect::FieldKind::UInt32, .offset = 8, .size = 4, .count = 0},
+    {.name = "target2", .kind = reflect::FieldKind::UInt32, .offset = 12, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kSkyParamsInfo{.name = "SkyParams", .size = 16, .alignment = 8, .fields = kSkyParamsFields};
+
 inline constexpr std::array<reflect::FieldInfo, 5> kEncodeParamsFields{{
     {.name = "extent", .kind = reflect::FieldKind::UInt2, .offset = 0, .size = 8, .count = 0},
     {.name = "hudless", .kind = reflect::FieldKind::UInt32, .offset = 8, .size = 4, .count = 0},
@@ -327,7 +348,7 @@ inline constexpr std::array<reflect::FieldInfo, 5> kPickParamsFields{{
 inline constexpr reflect::TypeInfo kPickParamsInfo{.name = "PickParams", .size = 32, .alignment = 8, .fields = kPickParamsFields};
 
 /// Every struct of engine/shader_lib/schema/passes.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 12> kPassesTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 13> kPassesTypes{{
     &kVisBufferParamsInfo,
     &kGBufferSlotsInfo,
     &kResolveParamsInfo,
@@ -338,6 +359,7 @@ inline constexpr std::array<const reflect::TypeInfo*, 12> kPassesTypes{{
     &kAccumulateParamsInfo,
     &kSpatialParamsInfo,
     &kDrtParamsInfo,
+    &kSkyParamsInfo,
     &kEncodeParamsInfo,
     &kPickParamsInfo,
 }};

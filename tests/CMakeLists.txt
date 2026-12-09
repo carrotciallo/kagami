@@ -354,7 +354,8 @@ if(NOT CMAKE_CROSSCOMPILING)
         rhi/rhi_gpu_main.cpp
         renderer/renderer_gpu_test.cpp
         renderer/renderer_color_test.cpp
-        renderer/renderer_reference_test.cpp)
+        renderer/renderer_reference_test.cpp
+        renderer/renderer_sky_test.cpp)
     # kagami::runtime only for buildMeshlets (the renderer uploads prebuilt meshlets).
     target_link_libraries(kagami_renderer_gpu_tests PRIVATE kagami::renderer kagami::runtime
         doctest::doctest)

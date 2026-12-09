@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <optional>
 #include <span>
 
 namespace kagami::renderer {
@@ -85,6 +86,7 @@ constexpr std::array kRec2020Luminance{0.2627002120F, 0.6779980715F, 0.059301716
     switch (light.type) {
     case LightType::Directional:
         r.type = static_cast<std::uint32_t>(gpu::LightType::Directional);
+        r.radius = std::max(light.angularRadius, 0.0F);
         break;
     case LightType::Spot:
         r.type = static_cast<std::uint32_t>(gpu::LightType::Spot);
@@ -99,6 +101,35 @@ constexpr std::array kRec2020Luminance{0.2627002120F, 0.6779980715F, 0.059301716
         break;
     }
     return r;
+}
+
+/// Fills `lights`, directional lights first (light selection picks them by index,
+/// docs/rendering.md §4.1), and returns the sun's record before any atmospheric attenuation.
+/// A positive `viewRadius` (km) attenuates the sun by the atmosphere seen from there.
+[[nodiscard]] Result<std::optional<gpu::LightRecord>>
+buildLights(const FrameDesc& frame, const Vec3d& origin, double viewRadius,
+            std::vector<gpu::LightRecord>& lights) {
+    lights.clear();
+    lights.reserve(frame.lights.size());
+    std::optional<gpu::LightRecord> sun;
+    for (const LightDesc& light : frame.lights) {
+        gpu::LightRecord record = lightRecord(light, origin);
+        if (light.sun) {
+            if (sun || light.type != LightType::Directional) {
+                return makeError(ErrorCode::InvalidArgument,
+                                 "a frame has at most one sun, and it is a directional light");
+            }
+            sun = record;
+            if (viewRadius > 0.0) {
+                Renderer::Impl::attenuateSun(record, viewRadius);
+            }
+        }
+        lights.push_back(record);
+    }
+    std::ranges::stable_partition(lights, [](const gpu::LightRecord& l) {
+        return l.type == static_cast<std::uint32_t>(gpu::LightType::Directional);
+    });
+    return sun;
 }
 
 template <typename T>
@@ -197,21 +228,24 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
         materialRecords[id.index()] = m.record;
         materialExtensions[id.index()] = m.extension;
     });
+    const bool atmosphereMode = frame.environment.mode == EnvironmentMode::Atmosphere;
+    const double viewRadius = atmosphereViewRadius(frame.camera);
     auto& lights = scratchLights;
-    lights.clear();
-    lights.reserve(frame.lights.size());
-    for (const LightDesc& light : frame.lights) {
-        lights.push_back(lightRecord(light, origin));
+    const auto built = buildLights(frame, origin, atmosphereMode ? viewRadius : 0.0, lights);
+    if (!built) {
+        return std::unexpected(built.error());
     }
-    // Directional lights first: light selection picks them by index (docs/rendering.md §4.1).
-    std::ranges::stable_partition(lights, [](const gpu::LightRecord& l) {
-        return l.type == static_cast<std::uint32_t>(gpu::LightType::Directional);
-    });
+    const std::optional<gpu::LightRecord>& sun = *built;
     gpu::FrameConstants constants{};
-    buildEmitters(instances, frame.instances, lights, false, constants);
+    const bool sky = atmosphereMode && sun && sun->intensity > 0.0F;
+    buildEmitters(instances, frame.instances, lights, sky, constants);
+    const auto skyData = prepareSky(atmosphereMode, sun, viewRadius);
+    if (!skyData) {
+        return std::unexpected(skyData.error());
+    }
 
     // Layout: FrameConstants | instances | meshes | materials | lights | tasks | emitters |
-    // emissive triangles.
+    // emissive triangles | sky.
     SceneLayout layout;
     std::uint64_t offset = alignUp(sizeof(gpu::FrameConstants), kSectionAlignment);
     const auto section = [&](std::uint64_t bytes) {
@@ -228,6 +262,7 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     layout.emitters = section(emitterTable.entries.size() * sizeof(gpu::AliasEntry));
     layout.emissiveTriangles =
         section(emitterTable.triangles.size() * sizeof(gpu::EmissiveTriangle));
+    layout.sky = section(sizeof(gpu::SkyRecord));
     layout.size = offset;
 
     if (slot.sceneCapacity < layout.size) {
@@ -283,14 +318,17 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     constants.tasks = base + layout.tasks;
     constants.emitters = base + layout.emitters;
     constants.emissiveTriangles = base + layout.emissiveTriangles;
-    constants.environment = {frame.environment[0], frame.environment[1], frame.environment[2]};
+    constants.sky = base + layout.sky;
+    const auto& environment = frame.environment.radiance;
+    constants.environment = {environment[0], environment[1], environment[2]};
     constants.exposure = 1.0F / (1.2F * std::exp2(frame.camera.ev100));
     constants.extent = {extent.width, extent.height};
     constants.lightCount = static_cast<std::uint32_t>(lights.size());
     constants.tlas = device->accelerationStructureIndex(slot.tlas);
     constants.frameIndex = frame.frameIndex;
     constants.flags = (frame.directLighting ? gpu::kFrameDirectLighting : 0U) |
-                      (frame.indirectLighting ? gpu::kFrameIndirectLighting : 0U);
+                      (frame.indirectLighting ? gpu::kFrameIndirectLighting : 0U) |
+                      (atmosphereMode ? gpu::kFrameAtmosphere : 0U);
     constants.linearSampler = device->samplerIndex(sampler);
     constants.taskCount = static_cast<std::uint32_t>(tasks.size());
 
@@ -306,6 +344,7 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     writeSection(bytes, layout.emitters, std::span<const gpu::AliasEntry>(emitterTable.entries));
     writeSection(bytes, layout.emissiveTriangles,
                  std::span<const gpu::EmissiveTriangle>(emitterTable.triangles));
+    writeSection(bytes, layout.sky, std::span<const gpu::SkyRecord>(&*skyData, 1));
     writeSection(device->mappedBytes(slot.instanceStaging), 0,
                  std::span<const rhi::AccelerationStructureInstance>(tlasInstances));
 

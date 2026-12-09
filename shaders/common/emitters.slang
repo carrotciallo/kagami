@@ -4,6 +4,7 @@
 // - selection: fixed probabilities pick one directional light (uniformly) or the sky; the rest
 //   goes to a Vose alias table over the finite emitters (FrameConstants::emitters: the lights,
 //   then the emissive triangles), weighted by power;
+// - sky (atmosphere mode): the importance map of common/atmosphere.slang;
 // - emissive triangles: spherical-triangle sampling (Arvo 1995), falling back to uniform area
 //   sampling when area / d^2 < 1e-4, where the angle sum loses precision. A triangle emits from
 //   its front face, or both faces when its material is double-sided.
@@ -11,6 +12,7 @@
 // emitterHitPdf of a BSDF-sampled hit matches what sampleEmitters would have produced.
 
 import "kagami/shader_lib/scene.slang";
+import "common/atmosphere.slang";
 import "common/geometry.slang";
 import "common/lights.slang";
 import "common/material.slang";
@@ -230,7 +232,19 @@ LightSample sampleEmitters(FrameConstants* frame, float3 p, float3 u, out uint k
         if (x < frame.skyProbability)
         {
             kind = kEmitterSky;
-            return none; // The atmosphere's importance map arrives with the physical sky.
+            float3 d = sampleSkyDirection(frame.sky, u.yz);
+            float pdf = frame.skyProbability * skyDirectionPdf(frame.sky, d);
+            if (pdf <= 0.0)
+            {
+                return none;
+            }
+            LightSample ls;
+            ls.direction = d;
+            ls.distance = 1e30;
+            ls.pdf = pdf;
+            ls.value = atmosphereRadiance(frame.sky, d) / pdf;
+            ls.valid = true;
+            return ls;
         }
         x -= frame.skyProbability;
         if (frame.finiteProbability <= 0.0 || frame.emitterCount == 0)
@@ -260,4 +274,19 @@ LightSample sampleEmitters(FrameConstants* frame, float3 p, float3 u, out uint k
     ls.value /= selection;
     ls.pdf *= selection;
     return ls;
+}
+
+// Directional-light disks (suns) seen along `d` by the camera, which NEE does not cover.
+float3 directionalDisks(FrameConstants* frame, float3 d)
+{
+    float3 radiance = float3(0.0);
+    for (uint i = 0; i < frame.directionalCount; ++i)
+    {
+        LightHit hit;
+        if (intersectLight(frame.lights[i], float3(0.0), d, hit))
+        {
+            radiance += hit.radiance;
+        }
+    }
+    return radiance;
 }

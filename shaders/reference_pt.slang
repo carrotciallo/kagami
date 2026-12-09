@@ -5,8 +5,8 @@
 //   kMaxInterfaceEvents at dielectric interfaces), Russian roulette from vertex kRouletteBounce on;
 // - one NEE sample per vertex through the §4.1 light selection (common/emitters.slang, shared
 //   with the real-time path), MIS-weighted against BSDF-sampled hits of the finite-solid-angle
-//   emitters (rect and sphere lights, emissive triangles) with the power heuristic; delta lights
-//   take weight 1;
+//   emitters (rect and sphere lights, directional disks, emissive triangles, the atmosphere's
+//   sky above the horizon) with the power heuristic; delta lights take weight 1;
 // - the shared BSDF (common/bsdf.slang), including rough dielectric interfaces with Beer-Lambert
 //   absorption inside volumes; thin-walled surfaces (thickness 0) transmit without bending;
 // - alpha-blended surfaces pass with probability 1 - alpha (stochastic transparency), cut-out
@@ -14,14 +14,16 @@
 // - caustics rule (§9.5): shadow rays treat transmissive occluders as straight-line attenuators
 //   (transmission, 1 - F, Beer-Lambert) with NEE weight 1, so a light reached by a BSDF sample
 //   that refracted after an opaque vertex adds nothing, and that includes emissive triangles.
-//   The uniform environment has no NEE, so BSDF hits always collect it; so do emissive surfaces
-//   NEE leaves out (blended, cut-out, transmissive).
+//   The uniform environment and the ground below the atmosphere's horizon have no NEE, so BSDF
+//   samples always collect them; so do emissive surfaces NEE leaves out (blended, cut-out,
+//   transmissive). The camera sees directional disks (suns) directly.
 // Light proxies (kInstanceLightProxy) show their emission to the camera only; deeper vertices
 // see the analytic rect instead. Excluded: radiance cache, denoiser, TAAU, particles; fog comes
 // with the froxel milestone.
 
 import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
+import "common/atmosphere.slang";
 import "common/bsdf.slang";
 import "common/emitters.slang";
 import "common/geometry.slang";
@@ -230,7 +232,19 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
         }
         if (!found)
         {
-            radiance += throughput * frame.environment;
+            float3 environment = environmentRadiance(frame, direction);
+            float skyPdf = lightsOn ? skyHitPdf(frame, direction) : 0.0;
+            if (vertex == 0)
+            {
+                environment += directionalDisks(frame, direction);
+            }
+            else if (skyPdf > 0.0)
+            {
+                // NEE samples the sky too: MIS, and nothing through a caustic segment.
+                float w = previousTransmitted ? 1.0 : powerHeuristic(previousPdf, skyPdf);
+                environment *= causticSegment ? 0.0 : w;
+            }
+            radiance += throughput * environment;
             break;
         }
 

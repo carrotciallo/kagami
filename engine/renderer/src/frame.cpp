@@ -211,6 +211,7 @@ void Renderer::Impl::declareLighting(bool reference) {
         for (const rg::TextureId t : ids.gbuffer) {
             pass.read(t, rg::Access::StorageRead, kCompute);
         }
+        readSky(pass);
     };
     {
         auto pass = graph.addPass("resolve", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
@@ -224,6 +225,7 @@ void Renderer::Impl::declareLighting(bool reference) {
         });
         pass.read(ids.scene, rg::Access::StorageRead, kCompute);
         pass.read(ids.visibility, rg::Access::StorageRead, kCompute);
+        readSky(pass);
         for (rg::TextureId& t : ids.gbuffer) {
             t = pass.write(t, rg::Access::StorageWrite, kCompute);
         }
@@ -240,6 +242,7 @@ void Renderer::Impl::declareLighting(bool reference) {
         pass.read(ids.scene, rg::Access::StorageRead, kCompute);
         pass.read(ids.bsdfLuts, rg::Access::StorageRead, kCompute);
         pass.read(ids.tlas, rg::Access::AccelerationStructureRead, kCompute);
+        readSky(pass);
         ids.direct = pass.write(ids.direct, rg::Access::StorageWrite, kCompute);
         return;
     }
@@ -322,6 +325,7 @@ void Renderer::Impl::declareAccumulation(const FrameDesc& frame) {
             pass.read(t, rg::Access::StorageRead, kCompute);
         }
         pass.read(ids.historyOut, rg::Access::StorageRead, kCompute);
+        readSky(pass);
         ids.radiance = pass.write(ids.radiance, rg::Access::StorageWrite, kCompute);
     }
     for (const rg::TextureId t : {ids.historyIn, ids.historyOut, ids.distanceIn, ids.distanceOut}) {
@@ -406,9 +410,11 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     const std::vector<rg::AccelerationStructureId> blas = declareUploads();
     declareTlas(blas, slot);
     declareGeometry(historyParity, has(target.readbacks, Readback::Depth));
+    declareSky();
     declareLighting(frame.accumulation == Accumulation::Converge);
     declareAccumulation(frame);
     declareOutput(frame, target);
+    finishSky();
     const bool wantsReadback = target.readbacks != Readback::None;
     ReadbackLayout pendingLayout{};
     if (wantsReadback) {
@@ -435,6 +441,11 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     const std::uint32_t out = 1 - historyParity;
     history[out].written = true;
     bsdfLutsWritten = true;
+    if (atmosphere.active) {
+        atmosphere.lutsWritten = true;
+        atmosphere.skyViewWritten = true;
+        atmosphere.aerialWritten = true;
+    }
     distance[out].written = true;
     historyParity = out;
     if (wantsReadback) {

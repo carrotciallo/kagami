@@ -14,6 +14,7 @@ kagami_add_slang_spirv(kagami_shaders
         pick.slang
         bsdf_luts.slang
         reference_pt.slang
+        sky.slang
     INCLUDE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}")
 
 set(KAGAMI_SHADER_DIR "${CMAKE_CURRENT_BINARY_DIR}/spirv" CACHE INTERNAL "Compiled renderer shaders")

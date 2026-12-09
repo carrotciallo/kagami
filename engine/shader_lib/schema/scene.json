@@ -26,6 +26,7 @@
      "doc": "InstanceRecord::flags: the instance is the visible surface of a light that passes sample\ndirectly, so indirect rays ignore its emission (no double counting)."},
     {"name": "kFrameDirectLighting", "type": "uint32", "bit": 0, "doc": "FrameConstants::flags"},
     {"name": "kFrameIndirectLighting", "type": "uint32", "bit": 1},
+    {"name": "kFrameAtmosphere", "type": "uint32", "bit": 2, "doc": "The environment is the physical atmosphere of FrameConstants::sky, not the uniform `environment`."},
     {"name": "kMaterialAlphaModeMask", "type": "uint32", "value": 3, "doc": "MaterialRecord::flags bits 0-1: cooked::AlphaMode."},
     {"name": "kAlphaModeMask", "type": "uint32", "value": 1, "doc": "MaterialRecord::flags & kMaterialAlphaModeMask: alpha cutout."},
     {"name": "kAlphaModeBlend", "type": "uint32", "value": 2, "doc": "MaterialRecord::flags & kMaterialAlphaModeMask: alpha blending."},
@@ -35,7 +36,16 @@
     {"name": "kBsdfLutSize", "type": "uint32", "value": 32, "doc": "BSDF LUT resolution along cos(theta_v) and perceptual roughness."},
     {"name": "kBsdfLutIorCount", "type": "uint32", "value": 16, "doc": "IOR samples of the transmission LUT, spanning [1, 3]."},
     {"name": "kBsdfLutTransmissionOffset", "type": "uint32", "value": 2048, "doc": "Float offset of E_t after the DFG (A, B) pairs: 2 * kBsdfLutSize^2."},
-    {"name": "kBsdfLutFloats", "type": "uint32", "value": 34816, "doc": "DFG pairs plus E_t for entering and exiting interfaces: 2048 + 2 * 16 * 32 * 32."}
+    {"name": "kBsdfLutFloats", "type": "uint32", "value": 34816, "doc": "DFG pairs plus E_t for entering and exiting interfaces: 2048 + 2 * 16 * 32 * 32."},
+    {"name": "kSkyTransmittanceWidth", "type": "uint32", "value": 256, "doc": "Physical-sky LUT sizes (docs/rendering.md §4.4)."},
+    {"name": "kSkyTransmittanceHeight", "type": "uint32", "value": 64},
+    {"name": "kSkyMultiScatteringSize", "type": "uint32", "value": 32},
+    {"name": "kSkyViewWidth", "type": "uint32", "value": 192},
+    {"name": "kSkyViewHeight", "type": "uint32", "value": 108},
+    {"name": "kSkyImportanceWidth", "type": "uint32", "value": 128, "doc": "Sky importance map over the upper hemisphere in uniform (phi, theta)."},
+    {"name": "kSkyImportanceHeight", "type": "uint32", "value": 64},
+    {"name": "kSkyImportanceFloats", "type": "uint32", "value": 10923, "doc": "The map and its sum pyramid down to 1x1: 8192 + 2048 + 512 + 128 + 32 + 8 + 2 + 1."},
+    {"name": "kAerialPerspectiveSize", "type": "uint32", "value": 32, "doc": "Aerial-perspective froxels: screen tiles per axis and depth slices."}
   ],
   "enums": [
     {"name": "LightType", "slang_prefix": "kLight", "doc": "LightRecord::type",
@@ -121,7 +131,7 @@
       {"name": "tangent", "type": "float3", "doc": "Rect: half-extent vector along its first side."},
       {"name": "cosInner", "type": "float"},
       {"name": "bitangent", "type": "float3", "doc": "Rect: half-extent vector along its second side."},
-      {"name": "radius", "type": "float", "doc": "Spot: emitting sphere radius in meters; 0 is a point (docs/rendering.md §3.4)."}
+      {"name": "radius", "type": "float", "doc": "Spot: emitting sphere radius in meters; directional: disk angular radius in radians; 0 is a delta light (docs/rendering.md §3.4)."}
     ]},
     {"name": "TaskItem", "gpu": true,
      "doc": "One task workgroup: up to kTaskMeshlets meshlets of one instance from `meshletBase`.",
@@ -142,6 +152,21 @@
       {"name": "alias", "type": "uint32"},
       {"name": "pdf", "type": "float", "doc": "Probability of entry i within the table (power / total power)."}
     ]},
+    {"name": "SkyRecord", "gpu": true,
+     "doc": "Physical atmosphere of the frame (docs/rendering.md §4.4). Lengths in km; LUTs hold Rec.709 radiance per unit\nsun illuminance.",
+     "fields": [
+      {"name": "importance", "type": "address", "pointee": "float", "doc": "kSkyImportanceFloats: luminance * sin(theta) and its sum pyramid."},
+      {"name": "sunDirection", "type": "float3", "doc": "Unit, towards the sun (+Y up)."},
+      {"name": "viewRadius", "type": "float", "doc": "Camera distance from the planet center, km."},
+      {"name": "sunIlluminance", "type": "float3", "doc": "Top-of-atmosphere sun illuminance, linear Rec.709 lux (0 without a sun)."},
+      {"name": "aerialDistance", "type": "float", "doc": "Depth the aerial-perspective froxels cover, km."},
+      {"name": "transmittanceLut", "type": "uint32", "doc": "gSampledTextures slot."},
+      {"name": "multiScatteringLut", "type": "uint32", "doc": "gSampledTextures slot."},
+      {"name": "skyViewLut", "type": "uint32", "doc": "gSampledTextures slot."},
+      {"name": "aerialScattering", "type": "uint32", "doc": "gSampledTextures3D slot: in-scattered radiance from the camera."},
+      {"name": "aerialTransmittance", "type": "uint32", "doc": "gSampledTextures3D slot."},
+      {"name": "sampler", "type": "uint32", "doc": "Linear clamp-to-edge sampler slot."}
+    ]},
     {"name": "FrameConstants", "gpu": true,
      "doc": "Per-frame constants, read through a device address by every pass.", "fields": [
       {"name": "viewProjection", "type": "float4x4", "doc": "Camera-relative world -> clip."},
@@ -157,6 +182,7 @@
       {"name": "tasks", "type": "address", "pointee": "TaskItem", "doc": "TaskItem[]"},
       {"name": "emitters", "type": "address", "pointee": "AliasEntry", "doc": "AliasEntry[emitterCount]"},
       {"name": "emissiveTriangles", "type": "address", "pointee": "EmissiveTriangle", "doc": "EmissiveTriangle[emitterCount - lightCount]"},
+      {"name": "sky", "type": "address", "pointee": "SkyRecord", "doc": "Valid with kFrameAtmosphere."},
       {"name": "environment", "type": "float3", "doc": "Uniform environment radiance, linear Rec.2020 nits."},
       {"name": "exposure", "type": "float", "doc": "1 / (1.2 * 2^EV100)."},
       {"name": "extent", "type": "uint2"},

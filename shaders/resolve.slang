@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Compute material resolve over the Visibility Buffer (Charter §9.1): reconstructs the surface of
 // each pixel analytically from its triangle, evaluates the material, and writes the G-buffer. It
-// also seeds the direct-radiance target with emission (or the environment for empty pixels); the
-// direct pass adds light contributions on top.
+// also seeds the direct-radiance target with emission (or, for empty pixels, the environment and
+// any sun disk); the direct pass adds light contributions on top.
 
 import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
+import "common/atmosphere.slang";
+import "common/emitters.slang";
 import "common/geometry.slang";
 import "common/material.slang";
 import "kagami/shader_lib/passes.slang";
@@ -28,7 +30,9 @@ void resolveMain(uint3 id : SV_DispatchThreadID)
         gStorageTextures[gParams.gbuffer.normal][id.xy] = float4(0.0);
         gStorageTextures[gParams.gbuffer.geometric][id.xy] = float4(0.0);
         gStorageTextures[gParams.gbuffer.albedo][id.xy] = float4(0.0);
-        gStorageTextures[gParams.radiance][id.xy] = float4(frame.environment, 1.0);
+        float3 d = cameraRay(frame, float2(id.xy) + 0.5);
+        float3 background = environmentRadiance(frame, d) + directionalDisks(frame, d);
+        gStorageTextures[gParams.radiance][id.xy] = float4(background, 1.0);
         return;
     }
     Surface s = visBufferSurface(frame, vis, id.xy);
