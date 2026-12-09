@@ -256,8 +256,10 @@ out of scope; revisit it if Phase 7b scenes exceed ~10k emitters.
 **Within an emitter**:
 - rect: spherical-rectangle solid-angle sampling (Ureña 2013);
 - sphere: cone sampling;
-- triangle: spherical-triangle sampling (Arvo). When `area / d² < 1e-4`, which is checked before
-  any `acos`, it falls back to area sampling;
+- triangle: spherical-triangle sampling (Arvo). When `area / d² < 1e-2`, which is checked before
+  any `acos`, it falls back to area sampling.
+  - The threshold was `1e-4` until M2. GPU `acos`/`sin`/`cos` precision then biased the small
+    solid angles, and the 1000-emissive-triangle scene rendered 8 % off;
 - sky: the importance map from §4.4;
 - sun: cone sampling.
 

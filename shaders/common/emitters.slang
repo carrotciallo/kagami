@@ -23,7 +23,10 @@ static const uint kEmitterLight = 1;    // lights[] (directional, spot, rect).
 static const uint kEmitterTriangle = 2; // An emissive triangle.
 static const uint kEmitterSky = 3;
 
-static const float kSphericalTriangleMinSolidAngle = 1e-4;
+// Below this `area / d²`, triangles are area-sampled. Arvo's construction takes the small solid
+// angle as a difference of angles near 0 and pi, and the GPU's acos/sin/cos (Vulkan allows
+// ~2^-11 absolute error) bias it: at 1e-4 the 1000-emissive-triangle scene rendered 8 % off.
+static const float kSphericalTriangleMinSolidAngle = 1e-2;
 
 float powerHeuristic(float a, float b)
 {
