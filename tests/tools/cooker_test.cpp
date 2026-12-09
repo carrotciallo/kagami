@@ -96,7 +96,13 @@ void writeText(const std::filesystem::path& path, std::string_view text) {
 }
 
 /// A one-triangle GLB with one material and embedded geometry.
-[[nodiscard]] std::vector<std::byte> triangleGlb() {
+constexpr std::string_view kDefaultMaterial =
+    R"({"pbrMetallicRoughness":{"baseColorFactor":[1,0,0,1],"metallicFactor":0.5,)"
+    R"("roughnessFactor":0.25}})";
+
+/// One triangle; `material` is the JSON of materials[0], `extra` adds top-level members.
+[[nodiscard]] std::vector<std::byte> triangleGlb(std::string_view material = kDefaultMaterial,
+                                                 std::string_view extra = {}) {
     BinaryWriter bin;
     for (const float v : {0.0F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F, 2.0F, 0.0F}) { // POSITION
         bin.f32(v);
@@ -109,21 +115,20 @@ void writeText(const std::filesystem::path& path, std::string_view text) {
     for (const std::uint32_t index : {0U, 1U, 2U}) {
         bin.u32(index);
     }
-    std::string json =
-        R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],)"
-        R"("nodes":[{"mesh":0,"translation":[0,1,0]}],)"
-        R"("meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1},)"
-        R"("indices":2,"material":0}]}],)"
-        R"("materials":[{"pbrMetallicRoughness":{"baseColorFactor":[1,0,0,1],)"
-        R"("metallicFactor":0.5,"roughnessFactor":0.25}}],)"
-        R"("buffers":[{"byteLength":84}],)"
-        R"("bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},)"
-        R"({"buffer":0,"byteOffset":36,"byteLength":36},)"
-        R"({"buffer":0,"byteOffset":72,"byteLength":12}],)"
-        R"("accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3",)"
-        R"("min":[0,0,0],"max":[1,2,0]},)"
-        R"({"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},)"
-        R"({"bufferView":2,"componentType":5125,"count":3,"type":"SCALAR"}]})";
+    std::string json = R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],)";
+    json += extra;
+    json += R"("nodes":[{"mesh":0,"translation":[0,1,0]}],)"
+            R"("meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1},)"
+            R"("indices":2,"material":0}]}],"materials":[)";
+    json += material;
+    json += R"(],"buffers":[{"byteLength":84}],)"
+            R"("bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},)"
+            R"({"buffer":0,"byteOffset":36,"byteLength":36},)"
+            R"({"buffer":0,"byteOffset":72,"byteLength":12}],)"
+            R"("accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3",)"
+            R"("min":[0,0,0],"max":[1,2,0]},)"
+            R"({"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},)"
+            R"({"bufferView":2,"componentType":5125,"count":3,"type":"SCALAR"}]})";
     while (json.size() % 4 != 0) {
         json.push_back(' ');
     }
@@ -292,6 +297,50 @@ TEST_CASE("glTF ingest bakes node transforms and materials") {
     CHECK(ingested->images.empty());
 
     CHECK_FALSE(cooker::ingestGltf(std::span(glb).first(40), model).has_value());
+}
+
+TEST_CASE("glTF ingest reads alpha, volume and transmission material data") {
+    const Guid model = deriveGuid(Guid{}, "glass");
+    const std::vector<std::byte> glb = triangleGlb(
+        R"({"alphaMode":"MASK","alphaCutoff":0.25,"doubleSided":true,"extensions":{)"
+        R"("KHR_materials_ior":{"ior":1.33},"KHR_materials_transmission":)"
+        R"({"transmissionFactor":0.9},"KHR_materials_volume":{"thicknessFactor":0.02,)"
+        R"("attenuationDistance":0.5,"attenuationColor":[0.9,0.8,0.7]},)"
+        R"("KHR_materials_dispersion":{"dispersion":0.4},"KHR_materials_specular":)"
+        R"({"specularColorFactor":[0.5,0.6,0.7]}}})",
+        R"("extensionsUsed":["KHR_materials_ior","KHR_materials_transmission",)"
+        R"("KHR_materials_volume","KHR_materials_dispersion","KHR_materials_specular"],)");
+    auto ingested = cooker::ingestGltf(glb, model);
+    REQUIRE(ingested.has_value());
+    REQUIRE(ingested->materials.size() == 1);
+    const runtime::cooked::Material& m = ingested->materials[0];
+    CHECK((m.alphaMode == runtime::cooked::AlphaMode::Mask));
+    CHECK(m.alphaCutoff == doctest::Approx(0.25F));
+    CHECK(m.doubleSided == 1U);
+    CHECK(m.ior == doctest::Approx(1.33F));
+    CHECK(m.transmission == doctest::Approx(0.9F));
+    CHECK(m.thickness == doctest::Approx(0.02F));
+    CHECK(m.attenuationDistance == doctest::Approx(0.5F));
+    CHECK(m.attenuationColor.y == doctest::Approx(0.8F));
+    CHECK(m.dispersion == doctest::Approx(0.4F));
+    CHECK(m.specularColor.z == doctest::Approx(0.7F));
+
+    // Defaults: opaque, single-sided, infinite attenuation distance encoded as 0.
+    auto plain = cooker::ingestGltf(triangleGlb(), model);
+    REQUIRE(plain.has_value());
+    CHECK((plain->materials[0].alphaMode == runtime::cooked::AlphaMode::Opaque));
+    CHECK(plain->materials[0].ior == doctest::Approx(1.5F));
+    CHECK(plain->materials[0].attenuationDistance == 0.0F);
+}
+
+TEST_CASE("glTF ingest rejects files that require unsupported extensions") {
+    const Guid model = deriveGuid(Guid{}, "required");
+    const std::vector<std::byte> glb = triangleGlb(
+        kDefaultMaterial, R"("extensionsUsed":["KHR_materials_unlit"],)"
+                          R"("extensionsRequired":["KHR_materials_unlit"],)");
+    auto ingested = cooker::ingestGltf(glb, model);
+    REQUIRE_FALSE(ingested.has_value());
+    CHECK((ingested.error().code == ErrorCode::Unsupported));
 }
 
 TEST_CASE("cooking is incremental and content addressed") {
