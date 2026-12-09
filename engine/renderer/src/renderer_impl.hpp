@@ -98,15 +98,18 @@ struct Pipelines {
     rhi::PipelineHandle drt;
     rhi::PipelineHandle encode;
     rhi::PipelineHandle pick;
+    rhi::PipelineHandle bsdfLuts;
 
-    [[nodiscard]] std::array<rhi::PipelineHandle, 9> all() const {
-        return {visbuffer, resolve, direct, indirect, accumulate, spatial, drt, encode, pick};
+    [[nodiscard]] std::array<rhi::PipelineHandle, 10> all() const {
+        return {visbuffer, resolve, direct,  indirect, accumulate,
+                spatial,   drt,     encode, pick,     bsdfLuts};
     }
 };
 
 /// Graph ids of the frame being declared; pass callbacks capture `Impl*` and read them here.
 struct FrameIds {
     rg::BufferId scene;
+    rg::BufferId bsdfLuts;
     rg::BufferId instances; ///< TLAS instances on the device.
     rg::AccelerationStructureId tlas;
     rg::TextureId visibility;
@@ -149,6 +152,9 @@ struct Renderer::Impl {
     bool pipelinesReady = false;
     rhi::SamplerHandle sampler;
     std::array<rhi::BufferHandle, 2> aces{}; ///< AcesParams for Sdr and Hdr10 (host-visible).
+    /// BSDF compensation LUTs (docs/rendering.md §3.1), written by the first frame's bsdf_luts pass.
+    rhi::BufferHandle bsdfLuts;
+    bool bsdfLutsWritten = false;
 
     HandlePool<MeshResource, MeshTag> meshes{4096};
     HandlePool<ImageResource, ImageTag> images{4096};

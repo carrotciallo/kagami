@@ -66,6 +66,15 @@ static_assert(offsetof(ResolveParams, gbuffer) == 12);
 static_assert(offsetof(ResolveParams, radiance) == 28);
 static_assert(sizeof(ResolveParams) <= kPushConstantSize);
 
+struct BsdfLutParams {
+    DeviceAddress luts; ///< kBsdfLutFloats floats.
+};
+
+static_assert(kIsGpuPod<BsdfLutParams>);
+static_assert(sizeof(BsdfLutParams) == 8 && alignof(BsdfLutParams) == 8);
+static_assert(offsetof(BsdfLutParams, luts) == 0);
+static_assert(sizeof(BsdfLutParams) <= kPushConstantSize);
+
 struct DirectParams {
     DeviceAddress frame; ///< FrameConstants
     GBufferSlots gbuffer;
@@ -222,6 +231,11 @@ inline constexpr std::array<reflect::FieldInfo, 4> kResolveParamsFields{{
 }};
 inline constexpr reflect::TypeInfo kResolveParamsInfo{.name = "ResolveParams", .size = 32, .alignment = 8, .fields = kResolveParamsFields};
 
+inline constexpr std::array<reflect::FieldInfo, 1> kBsdfLutParamsFields{{
+    {.name = "luts", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kBsdfLutParamsInfo{.name = "BsdfLutParams", .size = 8, .alignment = 8, .fields = kBsdfLutParamsFields};
+
 inline constexpr std::array<reflect::FieldInfo, 4> kDirectParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
     {.name = "gbuffer", .kind = reflect::FieldKind::Struct, .offset = 8, .size = 16, .count = 0, .type = &kGBufferSlotsInfo},
@@ -293,10 +307,11 @@ inline constexpr std::array<reflect::FieldInfo, 5> kPickParamsFields{{
 inline constexpr reflect::TypeInfo kPickParamsInfo{.name = "PickParams", .size = 32, .alignment = 8, .fields = kPickParamsFields};
 
 /// Every struct of engine/shader_lib/schema/passes.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 10> kPassesTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 11> kPassesTypes{{
     &kVisBufferParamsInfo,
     &kGBufferSlotsInfo,
     &kResolveParamsInfo,
+    &kBsdfLutParamsInfo,
     &kDirectParamsInfo,
     &kIndirectParamsInfo,
     &kAccumulateParamsInfo,

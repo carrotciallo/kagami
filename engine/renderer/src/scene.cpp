@@ -269,6 +269,7 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     constants.meshes = base + layout.meshes;
     constants.materials = base + layout.materials;
     constants.materialExtensions = base + layout.materialExtensions;
+    constants.bsdfLuts = device->bufferAddress(bsdfLuts);
     constants.lights = base + layout.lights;
     constants.tasks = base + layout.tasks;
     constants.environment = {frame.environment[0], frame.environment[1], frame.environment[2]};

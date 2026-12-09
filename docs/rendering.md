@@ -134,19 +134,26 @@ lets the furnace tests cover production shading.
 - **Thin-walled translucency** (`KHR_materials_diffuse_transmission`, optional at ingest, §17 Q4):
   a back-facing Lambert lobe.
 - **Transmission** (`KHR_materials_transmission`, `_ior`, `_volume`, optional `_dispersion`):
-  - Rough transmission uses the same Turquin-style compensation, with a 3D directional-albedo LUT
-    `E_t(μ, α, η)` covering reflection plus transmission for entering (`η`) and exiting (`1/η`)
-    interfaces.
+  - Rough transmission (Walter 2007) uses the same Turquin-style compensation, with a
+    directional-albedo LUT `E_t(μ, α, η)` covering reflection plus transmission for entering (`η`)
+    and exiting (`1/η`) interfaces.
+  - The BTDF omits the `1/η²` radiance scaling: for a closed volume the entering and exiting
+    factors cancel. Camera paths that end inside a medium are therefore off by `η²`, which no
+    supported content hits (the camera is never inside glass).
   - Transmissive materials never reach stages 3–4 (Charter §13 Invariant 6). They are drawn only by
     `translucent` (§9.2) and traced by `reference_pt`.
   - `_dispersion` stores `20 / V_d`; 0 means no dispersion.
   - `attenuationDistance = +∞` and `attenuationColor = 0` are handled as their limits, without
     dividing by zero.
 
-All LUTs are computed by compute passes at renderer creation, with no committed binaries:
-- DFG `(A, B)`;
-- sheen `E`;
-- `E_t` (32 × 32 × 16 over μ, α and η, using 256 samples per entry).
+All LUTs are computed by compute passes on the first frame, with no committed binaries. They
+share `bsdf.slang` with the shading passes and live in one storage buffer (`FrameConstants.bsdfLuts`),
+read with manual bilinear/trilinear filtering, so no 3D texture support is needed:
+- DFG `(A, B)` (32 × 32 over μ and α);
+- sheen `E` (M6, with sheen);
+- `E_t` (2 × 16 × 32 × 32 over entering/exiting, η ∈ [1, 3], α and μ).
+
+Each entry uses 1024 Hammersley samples.
 
 ### 3.2 ABI and cooker
 

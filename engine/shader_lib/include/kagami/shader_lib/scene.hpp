@@ -39,6 +39,14 @@ inline constexpr std::uint32_t kMaterialDoubleSided = 1U << 2U;
 inline constexpr std::uint32_t kMaterialExtension = 1U << 3U;
 /// transmission > 0: drawn only by the translucent pass (docs/rendering.md §9).
 inline constexpr std::uint32_t kMaterialTransmission = 1U << 4U;
+/// BSDF LUT resolution along cos(theta_v) and perceptual roughness.
+inline constexpr std::uint32_t kBsdfLutSize = 32U;
+/// IOR samples of the transmission LUT, spanning [1, 3].
+inline constexpr std::uint32_t kBsdfLutIorCount = 16U;
+/// Float offset of E_t after the DFG (A, B) pairs: 2 * kBsdfLutSize^2.
+inline constexpr std::uint32_t kBsdfLutTransmissionOffset = 2048U;
+/// DFG pairs plus E_t for entering and exiting interfaces: 2048 + 2 * 16 * 32 * 32.
+inline constexpr std::uint32_t kBsdfLutFloats = 34816U;
 
 /// LightRecord::type
 // NOLINTNEXTLINE(performance-enum-size): schema enums are 4-byte fields
@@ -237,6 +245,7 @@ struct FrameConstants {
     DeviceAddress meshes; ///< MeshRecord[]
     DeviceAddress materials; ///< MaterialRecord[]
     DeviceAddress materialExtensions; ///< MaterialExtension[], parallel to materials.
+    DeviceAddress bsdfLuts; ///< kBsdfLutFloats floats written once by the bsdf_luts pass (docs/rendering.md §3.1).
     DeviceAddress lights; ///< LightRecord[]
     DeviceAddress tasks; ///< TaskItem[]
     Float3 environment; ///< Uniform environment radiance, linear Rec.2020 nits.
@@ -251,7 +260,7 @@ struct FrameConstants {
 };
 
 static_assert(kIsGpuPod<FrameConstants>);
-static_assert(sizeof(FrameConstants) == 368 && alignof(FrameConstants) == 8);
+static_assert(sizeof(FrameConstants) == 376 && alignof(FrameConstants) == 8);
 static_assert(offsetof(FrameConstants, viewProjection) == 0);
 static_assert(offsetof(FrameConstants, prevViewProjection) == 64);
 static_assert(offsetof(FrameConstants, inverseViewProjection) == 128);
@@ -260,17 +269,18 @@ static_assert(offsetof(FrameConstants, instances) == 272);
 static_assert(offsetof(FrameConstants, meshes) == 280);
 static_assert(offsetof(FrameConstants, materials) == 288);
 static_assert(offsetof(FrameConstants, materialExtensions) == 296);
-static_assert(offsetof(FrameConstants, lights) == 304);
-static_assert(offsetof(FrameConstants, tasks) == 312);
-static_assert(offsetof(FrameConstants, environment) == 320);
-static_assert(offsetof(FrameConstants, exposure) == 332);
-static_assert(offsetof(FrameConstants, extent) == 336);
-static_assert(offsetof(FrameConstants, lightCount) == 344);
-static_assert(offsetof(FrameConstants, tlas) == 348);
-static_assert(offsetof(FrameConstants, frameIndex) == 352);
-static_assert(offsetof(FrameConstants, flags) == 356);
-static_assert(offsetof(FrameConstants, linearSampler) == 360);
-static_assert(offsetof(FrameConstants, taskCount) == 364);
+static_assert(offsetof(FrameConstants, bsdfLuts) == 304);
+static_assert(offsetof(FrameConstants, lights) == 312);
+static_assert(offsetof(FrameConstants, tasks) == 320);
+static_assert(offsetof(FrameConstants, environment) == 328);
+static_assert(offsetof(FrameConstants, exposure) == 340);
+static_assert(offsetof(FrameConstants, extent) == 344);
+static_assert(offsetof(FrameConstants, lightCount) == 352);
+static_assert(offsetof(FrameConstants, tlas) == 356);
+static_assert(offsetof(FrameConstants, frameIndex) == 360);
+static_assert(offsetof(FrameConstants, flags) == 364);
+static_assert(offsetof(FrameConstants, linearSampler) == 368);
+static_assert(offsetof(FrameConstants, taskCount) == 372);
 
 /// Output of the pick pass. `position` is camera-relative; the CPU adds the origin in double.
 struct PickResult {
@@ -394,7 +404,7 @@ inline constexpr std::array<reflect::FieldInfo, 2> kTaskItemFields{{
 }};
 inline constexpr reflect::TypeInfo kTaskItemInfo{.name = "TaskItem", .size = 8, .alignment = 4, .fields = kTaskItemFields};
 
-inline constexpr std::array<reflect::FieldInfo, 19> kFrameConstantsFields{{
+inline constexpr std::array<reflect::FieldInfo, 20> kFrameConstantsFields{{
     {.name = "viewProjection", .kind = reflect::FieldKind::Float4x4, .offset = 0, .size = 64, .count = 0},
     {.name = "prevViewProjection", .kind = reflect::FieldKind::Float4x4, .offset = 64, .size = 64, .count = 0},
     {.name = "inverseViewProjection", .kind = reflect::FieldKind::Float4x4, .offset = 128, .size = 64, .count = 0},
@@ -403,19 +413,20 @@ inline constexpr std::array<reflect::FieldInfo, 19> kFrameConstantsFields{{
     {.name = "meshes", .kind = reflect::FieldKind::Address, .offset = 280, .size = 8, .count = 0},
     {.name = "materials", .kind = reflect::FieldKind::Address, .offset = 288, .size = 8, .count = 0},
     {.name = "materialExtensions", .kind = reflect::FieldKind::Address, .offset = 296, .size = 8, .count = 0},
-    {.name = "lights", .kind = reflect::FieldKind::Address, .offset = 304, .size = 8, .count = 0},
-    {.name = "tasks", .kind = reflect::FieldKind::Address, .offset = 312, .size = 8, .count = 0},
-    {.name = "environment", .kind = reflect::FieldKind::Float3, .offset = 320, .size = 12, .count = 0},
-    {.name = "exposure", .kind = reflect::FieldKind::Float, .offset = 332, .size = 4, .count = 0},
-    {.name = "extent", .kind = reflect::FieldKind::UInt2, .offset = 336, .size = 8, .count = 0},
-    {.name = "lightCount", .kind = reflect::FieldKind::UInt32, .offset = 344, .size = 4, .count = 0},
-    {.name = "tlas", .kind = reflect::FieldKind::UInt32, .offset = 348, .size = 4, .count = 0},
-    {.name = "frameIndex", .kind = reflect::FieldKind::UInt32, .offset = 352, .size = 4, .count = 0},
-    {.name = "flags", .kind = reflect::FieldKind::UInt32, .offset = 356, .size = 4, .count = 0},
-    {.name = "linearSampler", .kind = reflect::FieldKind::UInt32, .offset = 360, .size = 4, .count = 0},
-    {.name = "taskCount", .kind = reflect::FieldKind::UInt32, .offset = 364, .size = 4, .count = 0},
+    {.name = "bsdfLuts", .kind = reflect::FieldKind::Address, .offset = 304, .size = 8, .count = 0},
+    {.name = "lights", .kind = reflect::FieldKind::Address, .offset = 312, .size = 8, .count = 0},
+    {.name = "tasks", .kind = reflect::FieldKind::Address, .offset = 320, .size = 8, .count = 0},
+    {.name = "environment", .kind = reflect::FieldKind::Float3, .offset = 328, .size = 12, .count = 0},
+    {.name = "exposure", .kind = reflect::FieldKind::Float, .offset = 340, .size = 4, .count = 0},
+    {.name = "extent", .kind = reflect::FieldKind::UInt2, .offset = 344, .size = 8, .count = 0},
+    {.name = "lightCount", .kind = reflect::FieldKind::UInt32, .offset = 352, .size = 4, .count = 0},
+    {.name = "tlas", .kind = reflect::FieldKind::UInt32, .offset = 356, .size = 4, .count = 0},
+    {.name = "frameIndex", .kind = reflect::FieldKind::UInt32, .offset = 360, .size = 4, .count = 0},
+    {.name = "flags", .kind = reflect::FieldKind::UInt32, .offset = 364, .size = 4, .count = 0},
+    {.name = "linearSampler", .kind = reflect::FieldKind::UInt32, .offset = 368, .size = 4, .count = 0},
+    {.name = "taskCount", .kind = reflect::FieldKind::UInt32, .offset = 372, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kFrameConstantsInfo{.name = "FrameConstants", .size = 368, .alignment = 8, .fields = kFrameConstantsFields};
+inline constexpr reflect::TypeInfo kFrameConstantsInfo{.name = "FrameConstants", .size = 376, .alignment = 8, .fields = kFrameConstantsFields};
 
 inline constexpr std::array<reflect::FieldInfo, 6> kPickResultFields{{
     {.name = "hit", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},

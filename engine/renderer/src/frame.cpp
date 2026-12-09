@@ -187,7 +187,27 @@ void Renderer::Impl::declareGeometry(std::uint32_t historyIn, bool readbackDepth
 }
 
 void Renderer::Impl::declareLighting() {
-    const auto readGBuffer = [&](rg::PassBuilder& pass) {
+    // docs/rendering.md §3.1: the BSDF compensation LUTs are generated once, by the first frame.
+    ids.bsdfLuts = graph.importBuffer(
+        bsdfLuts, rg::ImportDesc{.state = bsdfLutsWritten ? kComputeRead : rg::ResourceState{},
+                                 .name = "bsdf_luts"});
+    if (!bsdfLutsWritten) {
+        auto pass =
+            graph.addPass("bsdf_luts", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
+                // One DFG (A, B) entry per cell plus entering/exiting E_t for every IOR slice.
+                constexpr std::uint32_t kEntries =
+                    gpu::kBsdfLutSize * gpu::kBsdfLutSize * (1 + (2 * gpu::kBsdfLutIorCount));
+                c.commands().bindPipeline(pipelines.bsdfLuts);
+                c.commands().pushConstants(
+                    gpu::BsdfLutParams{.luts = device->bufferAddress(c.buffer(ids.bsdfLuts))});
+                c.commands().dispatch((kEntries + 63) / 64, 1, 1);
+            });
+        ids.bsdfLuts = pass.write(ids.bsdfLuts, rg::Access::StorageWrite, kCompute);
+    }
+    const auto readShading = [&](rg::PassBuilder& pass) {
+        pass.read(ids.scene, rg::Access::StorageRead, kCompute);
+        pass.read(ids.bsdfLuts, rg::Access::StorageRead, kCompute);
+        pass.read(ids.tlas, rg::Access::AccelerationStructureRead, kCompute);
         for (const rg::TextureId t : ids.gbuffer) {
             pass.read(t, rg::Access::StorageRead, kCompute);
         }
@@ -218,9 +238,7 @@ void Renderer::Impl::declareLighting() {
                                                          .padding = 0});
             c.commands().dispatch(groups[0], groups[1], 1);
         });
-        pass.read(ids.scene, rg::Access::StorageRead, kCompute);
-        pass.read(ids.tlas, rg::Access::AccelerationStructureRead, kCompute);
-        readGBuffer(pass);
+        readShading(pass);
         ids.direct = pass.write(ids.direct, rg::Access::StorageWrite, kCompute);
     }
     {
@@ -232,9 +250,7 @@ void Renderer::Impl::declareLighting() {
                                                            .padding = 0});
             c.commands().dispatch(groups[0], groups[1], 1);
         });
-        pass.read(ids.scene, rg::Access::StorageRead, kCompute);
-        pass.read(ids.tlas, rg::Access::AccelerationStructureRead, kCompute);
-        readGBuffer(pass);
+        readShading(pass);
         ids.incident = pass.write(ids.incident, rg::Access::StorageWrite, kCompute);
     }
 }
@@ -401,6 +417,7 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     pendingBlas.clear();
     const std::uint32_t out = 1 - historyParity;
     history[out].written = true;
+    bsdfLutsWritten = true;
     distance[out].written = true;
     historyParity = out;
     if (wantsReadback) {

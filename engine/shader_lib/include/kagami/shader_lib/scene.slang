@@ -14,6 +14,10 @@ static const uint kMaterialAlphaModeMask = 3u;
 static const uint kMaterialDoubleSided = 1u << 2;
 static const uint kMaterialExtension = 1u << 3;
 static const uint kMaterialTransmission = 1u << 4;
+static const uint kBsdfLutSize = 32u;
+static const uint kBsdfLutIorCount = 16u;
+static const uint kBsdfLutTransmissionOffset = 2048u;
+static const uint kBsdfLutFloats = 34816u;
 static const uint kLightDirectional = 0u;
 static const uint kLightSpot = 1u;
 static const uint kLightRect = 2u;
@@ -122,6 +126,7 @@ struct FrameConstants
     MeshRecord* meshes;
     MaterialRecord* materials;
     MaterialExtension* materialExtensions;
+    float* bsdfLuts;
     LightRecord* lights;
     TaskItem* tasks;
     float3 environment;

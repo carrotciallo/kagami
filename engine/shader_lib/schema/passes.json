@@ -120,6 +120,14 @@
       ]
     },
     {
+      "name": "BsdfLutParams",
+      "gpu": true,
+      "push_constant": true,
+      "fields": [
+        {"name": "luts", "type": "address", "pointee": "float", "doc": "kBsdfLutFloats floats."}
+      ]
+    },
+    {
       "name": "DirectParams",
       "gpu": true,
       "push_constant": true,

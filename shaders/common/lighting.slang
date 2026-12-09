@@ -4,41 +4,11 @@
 
 import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
+import "common/bsdf.slang";
 import "common/geometry.slang";
 import "common/material.slang";
 import "common/random.slang";
 import "common/sampling.slang";
-
-// Diffuse color of the Lambertian lobe.
-float3 diffuseAlbedo(MaterialSample m)
-{
-    return m.baseColor * (1.0 - m.metallic);
-}
-
-// glTF metallic-roughness BRDF times cos(theta_l): Lambert diffuse plus GGX specular with
-// height-correlated Smith visibility and Schlick Fresnel.
-float3 evaluateBrdfCos(MaterialSample m, float3 v, float3 l)
-{
-    float3 n = m.normal;
-    float nl = dot(n, l);
-    float nv = dot(n, v);
-    if (nl <= 0.0 || nv <= 0.0)
-    {
-        return float3(0.0);
-    }
-    float3 h = normalize(v + l);
-    float nh = saturate(dot(n, h));
-    float vh = saturate(dot(v, h));
-    float a = m.roughness * m.roughness;
-    float a2 = a * a;
-    float d = a2 / (kPi * pow(nh * nh * (a2 - 1.0) + 1.0, 2.0));
-    float visibility = 0.5 / (nl * sqrt(nv * nv * (1.0 - a2) + a2) + nv * sqrt(nl * nl * (1.0 - a2) + a2));
-    float3 f0 = lerp(float3(0.04 * m.specular), m.baseColor, m.metallic);
-    float3 fresnel = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
-    float3 specular = fresnel * (d * visibility);
-    float3 diffuse = diffuseAlbedo(m) / kPi;
-    return (diffuse + specular) * nl;
-}
 
 // True when nothing blocks the segment from `origin` along `direction` up to `distance`.
 bool unoccluded(uint tlas, float3 origin, float3 direction, float distance)
@@ -122,7 +92,8 @@ float3 directLighting(FrameConstants* frame, float3 p, float3 geometric, float3 
         {
             continue;
         }
-        float3 contribution = evaluateBrdfCos(m, v, l) * irradiance;
+        BsdfValue f = evaluateBsdf(frame.bsdfLuts, m, v, l, false);
+        float3 contribution = (f.diffuse + f.specular) * irradiance;
         if (any(contribution > 0.0) && unoccluded(frame.tlas, origin, l, distance))
         {
             radiance += contribution;

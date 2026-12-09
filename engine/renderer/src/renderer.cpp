@@ -50,6 +50,16 @@ Result<std::unique_ptr<Renderer>> Renderer::create(rhi::Device& device, const Re
         impl->aces[i] = *buffer;
         std::memcpy(device.mappedBytes(*buffer).data(), &params[i], sizeof(gpu::AcesParams));
     }
+    auto luts = device.createBuffer(
+        rhi::BufferDesc{.size = std::uint64_t{gpu::kBsdfLutFloats} * sizeof(float),
+                        .usage = rhi::BufferUsage::Storage,
+                        .location = rhi::MemoryLocation::Device,
+                        .category = rhi::MemoryCategory::Textures,
+                        .debugName = "bsdf_luts"});
+    if (!luts) {
+        return std::unexpected(luts.error());
+    }
+    impl->bsdfLuts = *luts;
     return std::unique_ptr<Renderer>(new Renderer(std::move(impl)));
 }
 

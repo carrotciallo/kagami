@@ -12,10 +12,27 @@ struct MaterialSample
     float3 baseColor; // Linear Rec.2020.
     float metallic;
     float roughness;  // Perceptual roughness.
-    float specular;   // Dielectric F0 scale.
+    float specular;   // KHR_materials_specular specularFactor: dielectric F0 scale and F90.
+    float3 specularColor; // KHR_materials_specular specularColorFactor, linear Rec.2020.
+    float ior;
+    float transmission;   // KHR_materials_transmission; 0 for opaque materials.
+    float thickness;      // KHR_materials_volume; 0 is thin-walled.
+    float3 attenuationColor;   // Linear Rec.2020.
+    float attenuationDistance; // Meters; 0 encodes +infinity.
     float3 emission;  // Linear Rec.2020 nits.
     float3 normal;    // Shading normal after normal mapping, same hemisphere as the geometry.
 };
+
+// glTF defaults for the KHR material extensions a MaterialRecord without kMaterialExtension omits.
+void setExtensionDefaults(inout MaterialSample m)
+{
+    m.specularColor = float3(1.0);
+    m.ior = 1.5;
+    m.transmission = 0.0;
+    m.thickness = 0.0;
+    m.attenuationColor = float3(1.0);
+    m.attenuationDistance = 0.0;
+}
 
 // Samples with explicit gradients (VisBuffer pixels) or, when both are zero, at mip `lod`.
 float4 sampleTexture(uint texture, uint sampler, Surface s, float lod)
@@ -67,6 +84,25 @@ MaterialSample evaluateMaterial(FrameConstants* frame, Surface s, float lod)
     result.metallic = saturate(metallic);
     result.roughness = clamp(roughness, 0.03, 1.0);
     result.specular = m.specular;
+    setExtensionDefaults(result);
+    if ((m.flags & kMaterialExtension) != 0)
+    {
+        MaterialExtension e = frame.materialExtensions[s.material];
+        result.specularColor = max(rec709ToRec2020(e.specularColor), float3(0.0));
+        result.ior = e.ior;
+        result.transmission = e.transmission;
+        if (e.transmissionTexture != 0)
+        {
+            result.transmission *= sampleTexture(e.transmissionTexture, m.sampler, s, lod).r;
+        }
+        result.thickness = e.thickness;
+        if (e.thicknessTexture != 0)
+        {
+            result.thickness *= sampleTexture(e.thicknessTexture, m.sampler, s, lod).g;
+        }
+        result.attenuationColor = saturate(rec709ToRec2020(e.attenuationColor));
+        result.attenuationDistance = e.attenuationDistance;
+    }
     result.emission = max(rec709ToRec2020(emission), float3(0.0));
     result.normal = normal;
     return result;

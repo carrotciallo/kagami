@@ -29,7 +29,11 @@
     {"name": "kMaterialAlphaModeMask", "type": "uint32", "value": 3, "doc": "MaterialRecord::flags bits 0-1: cooked::AlphaMode."},
     {"name": "kMaterialDoubleSided", "type": "uint32", "bit": 2},
     {"name": "kMaterialExtension", "type": "uint32", "bit": 3, "doc": "materialExtensions[index] holds non-default values."},
-    {"name": "kMaterialTransmission", "type": "uint32", "bit": 4, "doc": "transmission > 0: drawn only by the translucent pass (docs/rendering.md §9)."}
+    {"name": "kMaterialTransmission", "type": "uint32", "bit": 4, "doc": "transmission > 0: drawn only by the translucent pass (docs/rendering.md §9)."},
+    {"name": "kBsdfLutSize", "type": "uint32", "value": 32, "doc": "BSDF LUT resolution along cos(theta_v) and perceptual roughness."},
+    {"name": "kBsdfLutIorCount", "type": "uint32", "value": 16, "doc": "IOR samples of the transmission LUT, spanning [1, 3]."},
+    {"name": "kBsdfLutTransmissionOffset", "type": "uint32", "value": 2048, "doc": "Float offset of E_t after the DFG (A, B) pairs: 2 * kBsdfLutSize^2."},
+    {"name": "kBsdfLutFloats", "type": "uint32", "value": 34816, "doc": "DFG pairs plus E_t for entering and exiting interfaces: 2048 + 2 * 16 * 32 * 32."}
   ],
   "enums": [
     {"name": "LightType", "slang_prefix": "kLight", "doc": "LightRecord::type",
@@ -131,6 +135,7 @@
       {"name": "meshes", "type": "address", "pointee": "MeshRecord", "doc": "MeshRecord[]"},
       {"name": "materials", "type": "address", "pointee": "MaterialRecord", "doc": "MaterialRecord[]"},
       {"name": "materialExtensions", "type": "address", "pointee": "MaterialExtension", "doc": "MaterialExtension[], parallel to materials."},
+      {"name": "bsdfLuts", "type": "address", "pointee": "float", "doc": "kBsdfLutFloats floats written once by the bsdf_luts pass (docs/rendering.md §3.1)."},
       {"name": "lights", "type": "address", "pointee": "LightRecord", "doc": "LightRecord[]"},
       {"name": "tasks", "type": "address", "pointee": "TaskItem", "doc": "TaskItem[]"},
       {"name": "environment", "type": "float3", "doc": "Uniform environment radiance, linear Rec.2020 nits."},

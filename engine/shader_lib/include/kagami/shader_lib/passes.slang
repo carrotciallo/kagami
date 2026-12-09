@@ -33,6 +33,11 @@ struct ResolveParams
     uint radiance;
 };
 
+struct BsdfLutParams
+{
+    float* luts;
+};
+
 struct DirectParams
 {
     FrameConstants* frame;
