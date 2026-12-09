@@ -2,7 +2,7 @@
   "module": "runtime",
   "name": "components",
   "namespace": "kagami::runtime",
-  "version": 2,
+  "version": 3,
   "doc": [
     "ECS components and world resources (Charter §19). Units follow Charter §4: meters, radians,",
     "unit quaternions (x, y, z, w), photometric light intensities. Source scenes store these",
@@ -67,7 +67,8 @@
       {"name": "color", "type": "float3", "default": [1, 1, 1], "doc": "Linear Rec.2020; normalized to luminance 1 at render."},
       {"name": "innerCone", "type": "float", "default": 0, "doc": "Spot, radians."},
       {"name": "outerCone", "type": "float", "default": "pi", "doc": "Spot, radians; >= pi is a point light."},
-      {"name": "size", "type": "float2", "default": [1, 1], "doc": "Rect width and height, meters."}
+      {"name": "size", "type": "float2", "default": [1, 1], "doc": "Rect width and height, meters."},
+      {"name": "radius", "type": "float", "default": 0, "doc": "Spot: emitting sphere radius in meters; 0 is a point. Surface radiance is intensity / (pi radius^2)."}
     ]},
     {"name": "Spin", "component": true, "doc": "Constant rotation driven by the simulation.",
      "fields": [

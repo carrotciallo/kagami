@@ -26,7 +26,7 @@
 namespace kagami::runtime {
 
 /// Schema version for runtime records.
-inline constexpr std::uint32_t kSchemaVersion = 2U;
+inline constexpr std::uint32_t kSchemaVersion = 3U;
 
 /// Light::kind; lights emit along their local -Z, rect lights span local X/Y.
 // NOLINTNEXTLINE(performance-enum-size): schema enums are 4-byte fields
@@ -137,16 +137,18 @@ struct Light {
     float innerCone{0.0F}; ///< Spot, radians.
     float outerCone{std::numbers::pi_v<float>}; ///< Spot, radians; >= pi is a point light.
     Vec2 size{Vec2{1.0F, 1.0F}}; ///< Rect width and height, meters.
+    float radius{0.0F}; ///< Spot: emitting sphere radius in meters; 0 is a point. Surface radiance is intensity / (pi radius^2).
 };
 
 static_assert(std::is_trivially_copyable_v<Light> && std::is_standard_layout_v<Light>);
-static_assert(sizeof(Light) == 36 && alignof(Light) == 4);
+static_assert(sizeof(Light) == 40 && alignof(Light) == 4);
 static_assert(offsetof(Light, kind) == 0);
 static_assert(offsetof(Light, intensity) == 4);
 static_assert(offsetof(Light, color) == 8);
 static_assert(offsetof(Light, innerCone) == 20);
 static_assert(offsetof(Light, outerCone) == 24);
 static_assert(offsetof(Light, size) == 28);
+static_assert(offsetof(Light, radius) == 36);
 
 inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const Light& value) {
     out.u32(static_cast<std::uint32_t>(value.kind));
@@ -155,6 +157,7 @@ inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const Lig
     out.f32(value.innerCone);
     out.f32(value.outerCone);
     out.f32(value.size.x); out.f32(value.size.y);
+    out.f32(value.radius);
 }
 
 inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] Light& value) {
@@ -164,6 +167,7 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] Light& valu
     value.innerCone = in.f32();
     value.outerCone = in.f32();
     value.size.x = in.f32(); value.size.y = in.f32();
+    value.radius = in.f32();
 }
 
 /// Constant rotation driven by the simulation.
@@ -405,15 +409,16 @@ inline constexpr std::array<reflect::FieldInfo, 1> kModelFields{{
 }};
 inline constexpr reflect::TypeInfo kModelInfo{.name = "Model", .size = 16, .alignment = 8, .fields = kModelFields};
 
-inline constexpr std::array<reflect::FieldInfo, 6> kLightFields{{
+inline constexpr std::array<reflect::FieldInfo, 7> kLightFields{{
     {.name = "kind", .kind = reflect::FieldKind::Enum, .offset = 0, .size = 4, .count = 0, .enumInfo = &kLightKindEnum},
     {.name = "intensity", .kind = reflect::FieldKind::Float, .offset = 4, .size = 4, .count = 0},
     {.name = "color", .kind = reflect::FieldKind::Float3, .offset = 8, .size = 12, .count = 0},
     {.name = "innerCone", .kind = reflect::FieldKind::Float, .offset = 20, .size = 4, .count = 0},
     {.name = "outerCone", .kind = reflect::FieldKind::Float, .offset = 24, .size = 4, .count = 0},
     {.name = "size", .kind = reflect::FieldKind::Float2, .offset = 28, .size = 8, .count = 0},
+    {.name = "radius", .kind = reflect::FieldKind::Float, .offset = 36, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kLightInfo{.name = "Light", .size = 36, .alignment = 4, .fields = kLightFields};
+inline constexpr reflect::TypeInfo kLightInfo{.name = "Light", .size = 40, .alignment = 4, .fields = kLightFields};
 
 inline constexpr std::array<reflect::FieldInfo, 2> kSpinFields{{
     {.name = "axis", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0},

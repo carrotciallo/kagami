@@ -105,6 +105,18 @@ TEST_CASE("generated struct tools merge the given fields over the current value"
               .contains("no such field"));
     CHECK(room.error("light_set", std::format(R"({{"id":{},"value":{{"intensity":5}}}})", id))
               .contains("Light"));
+    const std::uint64_t lamp = Room::number(
+        room.ok(
+            "entity_spawn",
+            R"({"name":"lamp","components":{"Transform":{},"Light":{"kind":"Spot","intensity":100}}})"),
+        "id");
+    room.ok("light_set", std::format(R"({{"id":{},"value":{{"radius":0.2}}}})", lamp));
+    const auto* light = room.world.registry().get<runtime::Light>(runtime::entityFromPacked(lamp));
+    REQUIRE(light != nullptr);
+    CHECK(light->radius == doctest::Approx(0.2F));
+    CHECK(light->intensity == doctest::Approx(100.0F));
+    CHECK(room.error("light_set", std::format(R"({{"id":{},"value":{{"radius":-1}}}})", lamp))
+              .contains("radius"));
     room.ok("camera_set", R"({"value":{"ev100":3.5}})");
     CHECK(room.world.camera().ev100 == doctest::Approx(3.5F));
     CHECK(room.session.toolsJson().contains("\"halfExtents\"")); // generated RigidBody schema

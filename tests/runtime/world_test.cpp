@@ -80,6 +80,9 @@ TEST_CASE("commands validate at the boundary and leave state untouched on reject
     const Entity spot = spawn(world, spotLight());
     CHECK(nameOf(world.registry(), spot) == "spot");
     CHECK_FALSE(world.apply(dimmed(world, spot, -1.0F)).has_value());
+    SetLight negativeRadius = dimmed(world, spot, 800.0F);
+    negativeRadius.light.radius = -0.1F;
+    CHECK_FALSE(world.apply(negativeRadius).has_value());
     REQUIRE(world.apply(dimmed(world, spot, 1600.0F)).has_value());
     const auto* light = world.registry().get<Light>(spot);
     REQUIRE(light != nullptr);

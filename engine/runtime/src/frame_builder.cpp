@@ -100,7 +100,8 @@ Result<void> FrameBuilder::addLight(Entity entity, const Light& light,
                                           .color = {light.color.x, light.color.y, light.color.z},
                                           .innerConeAngle = light.innerCone,
                                           .outerConeAngle = light.outerCone,
-                                          .size = {light.size.x, light.size.y}});
+                                          .size = {light.size.x, light.size.y},
+                                          .radius = light.radius});
     if (light.kind != LightKind::Rect) {
         return {};
     }

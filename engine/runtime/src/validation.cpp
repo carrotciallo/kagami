@@ -59,6 +59,9 @@ Result<void> validateLight(const Light& light) {
     if (!positive(light.size.x) || !positive(light.size.y)) {
         return makeError(ErrorCode::InvalidArgument, "rect light size must be positive");
     }
+    if (!std::isfinite(light.radius) || light.radius < 0.0F) {
+        return makeError(ErrorCode::InvalidArgument, "light radius must be finite and >= 0");
+    }
     return validateColor(light.color);
 }
 

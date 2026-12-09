@@ -75,6 +75,8 @@ the cooked scene format and the canonical byte stream behind the ECS state hash.
   (`type`: `directional|spot|rect`, snake_case keys), `spin`, `asset` (a library name), and
   top-level `camera` and `environment`. v2 moves entity members under `components`, the camera
   and environment into `resources`, and maps an asset name `n` to `deriveGuid(null GUID, n)`.
+  v3 adds optional component fields (`Light.radius`, docs/rendering.md §3.4), so its step only
+  rewrites the version.
 - **Cooked.** A `.kscene` file: magic `KSCN`, the schema version, then the registry's canonical
   stream (§2), so loading restores entity handles, generations and the free list exactly. A
   version mismatch is an error that asks for a re-cook. The runtime loads cooked scenes only.
