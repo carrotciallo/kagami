@@ -101,6 +101,11 @@ TEST_CASE("SDL_GameControllerDB lines parse into mapping elements") {
     CHECK_FALSE(detail::parseMappingLine("# comment", "Linux")->has_value());
     CHECK_FALSE(detail::parseMappingLine("", "Linux")->has_value());
     CHECK_FALSE(detail::parseMappingLine("zz,Bad,a:b0,platform:Linux,", "Linux").has_value());
+    // Lines of other platforms and SDL's pseudo-GUID lines are skipped before validation, as
+    // the full database holds both.
+    CHECK_FALSE(detail::parseMappingLine("zz,Other,a:b0,platform:Windows,", "Linux")->has_value());
+    CHECK_FALSE(detail::parseMappingLine("xinput,XInput Controller,a:b0,platform:Linux,", "Linux")
+                    ->has_value());
     CHECK_FALSE(detail::parseMappingLine(
                     "030000005e040000120b00000b050000,Bad,a:q0,platform:Linux,", "Linux")
                     .has_value());
@@ -134,6 +139,22 @@ TEST_CASE("half-axis, inverted and hat inputs map like SDL") {
     CHECK(axis(next, GamepadAxis::LeftTrigger) == doctest::Approx(1.0));
     CHECK(axis(next, GamepadAxis::RightTrigger) == doctest::Approx(0.0));
     CHECK_FALSE(next.buttons.test(button(GamepadButton::South)));
+}
+
+TEST_CASE("split axis halves combine and whole axes press past half travel") {
+    auto parsed = detail::parseMappingLine(
+        "03000000000000000000000000000000,Split,-leftx:+a0,+leftx:+a1,b:a2,platform:Linux,",
+        "Linux");
+    REQUIRE(parsed.has_value());
+    const detail::GamepadMapping& split = unwrap(*parsed);
+    detail::JoystickState raw{.buttons = {}, .axes = {0.8F, 0.0F, 0.0F}, .hats = {}};
+    detail::GamepadState state = detail::mapJoystick(split, raw);
+    CHECK(axis(state, GamepadAxis::LeftX) == doctest::Approx(-0.8)); // The resting half keeps it.
+    CHECK_FALSE(state.buttons.test(button(GamepadButton::East)));    // A centered axis is up.
+    raw.axes = {0.0F, 0.6F, 0.6F};
+    state = detail::mapJoystick(split, raw);
+    CHECK(axis(state, GamepadAxis::LeftX) == doctest::Approx(0.6));
+    CHECK(state.buttons.test(button(GamepadButton::East)));
 }
 
 TEST_CASE("database lookup falls back from CRC to version, last entry wins") {
@@ -226,6 +247,22 @@ TEST_CASE("hot-plug: a recorded evdev gamepad connects, reports and disconnects"
     hub.connect(7, unwrap(replugged).info(), unwrap(replugged).state(), 600, out);
     REQUIRE(out.size() == 1);
     CHECK(std::get<GamepadConnectedEvent>(out[0].payload).id == 2);
+}
+
+TEST_CASE("devices with more than 256 buttons keep distinct button indices") {
+    const auto db = detail::MappingDb::parse("", "Linux");
+    REQUIRE(db.has_value());
+    detail::EvdevDeviceDesc desc = xboxDevice();
+    desc.product = 0x7777; // Not in the database: the kernel mapping applies.
+    desc.keys.clear();
+    for (std::uint16_t code = 0x120; code <= 0x2FF; ++code) {
+        desc.keys.push_back(code);
+    }
+    desc.pressed = {0x120}; // BTN_TRIGGER is button 0; BTN_DPAD_UP is button 256.
+    auto created = detail::EvdevGamepad::create(desc, *db);
+    const detail::EvdevGamepad& pad = unwrap(created);
+    CHECK_FALSE(pad.fromDatabase());
+    CHECK_FALSE(pad.state().buttons.test(button(GamepadButton::DpadUp)));
 }
 
 TEST_CASE("hot-plug: dropped events resynchronize from the device state") {

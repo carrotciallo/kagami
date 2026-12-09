@@ -127,7 +127,7 @@ GamepadMapping EvdevGamepad::kernelMapping() const {
     GamepadMapping mapping;
     auto& elements = mapping.elements;
     const auto button = [this](std::uint16_t code) {
-        return ButtonInput{static_cast<std::uint8_t>(buttonIndex_[code])};
+        return ButtonInput{static_cast<std::uint16_t>(buttonIndex_[code])};
     };
     for (const KernelButton& entry : kKernelButtons) {
         if (buttonIndex_[entry.code] >= 0) {

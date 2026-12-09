@@ -48,7 +48,7 @@ enum class AxisRange : std::uint8_t { Full, Positive, Negative };
 
 /// Raw joystick inputs, numbered as SDL numbers them for the device.
 struct ButtonInput {
-    std::uint8_t index = 0;
+    std::uint16_t index = 0; ///< evdev numbers up to 512 key codes.
 };
 struct AxisInput {
     std::uint8_t index = 0;

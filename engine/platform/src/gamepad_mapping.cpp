@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <format>
 #include <memory>
 #include <utility>
@@ -91,8 +92,9 @@ std::optional<MappingInput> parseInput(std::string_view text) noexcept {
         return std::nullopt; // Range and inversion apply to axes only.
     }
     if (kind == 'b') {
-        const auto index = parseIndex(text);
-        return index ? std::optional<MappingInput>(ButtonInput{*index}) : std::nullopt;
+        std::uint16_t index = 0;
+        return parseNumber(text, index) ? std::optional<MappingInput>(ButtonInput{index})
+                                        : std::nullopt;
     }
     const std::size_t dot = text.find('.');
     if (kind != 'h' || dot == std::string_view::npos) {
@@ -193,12 +195,20 @@ Result<std::optional<GamepadMapping>> parseMappingLine(std::string_view line,
     if (fields.size() < 2) {
         return malformed("expected GUID and name");
     }
+    // Lines for other platforms are skipped unparsed, as are SDL's symbolic pseudo-GUID lines.
+    const auto platformField = std::ranges::find_if(
+        fields, [](std::string_view field) { return field.starts_with("platform:"); });
+    if (platformField == fields.end() || platformField->substr(9) != platform) {
+        return std::nullopt;
+    }
+    if (fields[0] == "xinput" || fields[0] == "default" || fields[0] == "hidapi") {
+        return std::nullopt;
+    }
     const auto guid = parseJoystickGuid(fields[0]);
     if (!guid) {
         return malformed("bad GUID");
     }
     GamepadMapping mapping{.guid = *guid, .name = std::string(fields[1]), .elements = {}};
-    std::string_view linePlatform;
     for (const std::string_view field : std::span(fields).subspan(2)) {
         const std::size_t colon = field.find(':');
         if (field.empty()) {
@@ -209,10 +219,6 @@ Result<std::optional<GamepadMapping>> parseMappingLine(std::string_view line,
         }
         const std::string_view key = field.substr(0, colon);
         const std::string_view value = field.substr(colon + 1);
-        if (key == "platform") {
-            linePlatform = value;
-            continue;
-        }
         const auto output = parseOutput(key);
         if (!output) {
             continue; // hint:, crc:, sdk>=:, misc2: and other fields this engine ignores.
@@ -222,9 +228,6 @@ Result<std::optional<GamepadMapping>> parseMappingLine(std::string_view line,
             return malformed(std::format("bad input '{}'", value));
         }
         mapping.elements.push_back(MappingElement{.input = *input, .output = *output});
-    }
-    if (linePlatform != platform) {
-        return std::nullopt;
     }
     return mapping;
 }
@@ -297,6 +300,7 @@ namespace {
 struct InputPosition {
     float t = 0.0F;
     bool digital = true;
+    bool fullAxis = false; ///< A whole -1..1 axis, whose rest position is t = 0.5.
 };
 
 std::optional<InputPosition> position(const ButtonInput& input, const JoystickState& state) {
@@ -321,7 +325,7 @@ std::optional<InputPosition> position(const AxisInput& input, const JoystickStat
     const float v = input.invert ? -state.axes[input.index] : state.axes[input.index];
     switch (input.range) {
     case AxisRange::Full:
-        return InputPosition{.t = (v + 1.0F) * 0.5F, .digital = false};
+        return InputPosition{.t = (v + 1.0F) * 0.5F, .digital = false, .fullAxis = true};
     case AxisRange::Positive:
         return v >= 0.0F ? std::optional(InputPosition{.t = v, .digital = false}) : std::nullopt;
     case AxisRange::Negative:
@@ -331,7 +335,8 @@ std::optional<InputPosition> position(const AxisInput& input, const JoystickStat
 }
 
 void apply(GamepadButton button, InputPosition input, GamepadState& out) {
-    if (input.t >= 0.5F) {
+    // A whole axis presses past half of its positive travel, not at rest.
+    if (input.t >= (input.fullAxis ? 0.75F : 0.5F)) {
         out.buttons.set(static_cast<std::size_t>(button));
     }
 }
@@ -349,7 +354,13 @@ void apply(const AxisOutput& output, InputPosition input, GamepadState& out) {
     } else if (!trigger && output.range == AxisRange::Negative) {
         value = -input.t;
     }
-    out.axes.at(static_cast<std::size_t>(output.axis)) = std::clamp(value, -1.0F, 1.0F);
+    float& axis = out.axes.at(static_cast<std::size_t>(output.axis));
+    value = std::clamp(value, -1.0F, 1.0F);
+    // Half outputs combine: a resting half must not erase the other half's deflection.
+    if (output.range != AxisRange::Full && std::abs(value) < std::abs(axis)) {
+        return;
+    }
+    axis = value;
 }
 
 } // namespace

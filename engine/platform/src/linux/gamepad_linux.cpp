@@ -205,8 +205,9 @@ private:
             }
         }
         const std::string_view kind = subsystem;
-        if (kind == "input" && property(device, "ID_INPUT_JOYSTICK") == "1" &&
-            std::string_view(udev_device_get_sysname(device)).starts_with("event")) {
+        const char* sysname = udev_device_get_sysname(device);
+        if (kind == "input" && property(device, "ID_INPUT_JOYSTICK") == "1" && sysname != nullptr &&
+            std::string_view(sysname).starts_with("event")) {
             addEvdev(key, std::move(parent), node, out);
         } else if (kind == "hidraw") {
             addHidraw(key, std::move(parent), node, out);
@@ -312,7 +313,8 @@ private:
         for (;;) {
             const ssize_t bytes = ::read(device.fd, report.data(), report.size());
             if (bytes <= 0) {
-                if (bytes < 0 && errno == ENODEV) {
+                // hidraw reports an unplugged device as EIO (evdev uses ENODEV).
+                if (bytes < 0 && (errno == ENODEV || errno == EIO)) {
                     remove(device.key, out);
                 }
                 return;
