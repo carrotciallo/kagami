@@ -12,6 +12,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -28,6 +29,40 @@ struct MeshResource {
     std::uint32_t meshletCount = 0;
     std::uint32_t triangleCount = 0;
     std::string name;
+    /// Object-space positions and triangle list, kept for emissive-triangle power (emitters.cpp).
+    std::vector<Vec3> positions;
+    std::vector<std::uint32_t> indices;
+};
+
+/// Light selection tables (emitters.cpp), cached across frames while the emitter set is stable.
+struct EmitterTable {
+    std::vector<gpu::AliasEntry> entries; ///< lights, then emissive triangles.
+    std::vector<gpu::EmissiveTriangle> triangles;
+    double power = 0.0; ///< Total power of the finite emitters.
+    std::uint64_t key = 0;
+    bool valid = false;
+    std::vector<std::byte> keyScratch;
+    std::vector<float> weightScratch;
+};
+
+/// Physical-sky LUTs (atmosphere.cpp), created by the first atmosphere frame.
+struct AtmosphereResources {
+    rhi::TextureHandle transmittance;
+    rhi::TextureHandle multiScattering;
+    rhi::TextureHandle skyView;
+    rhi::TextureHandle aerialScattering;    ///< 3D.
+    rhi::TextureHandle aerialTransmittance; ///< 3D.
+    rhi::BufferHandle importance;           ///< kSkyImportanceFloats.
+    rhi::SamplerHandle sampler;             ///< Linear, clamp to edge.
+    bool lutsWritten = false;               ///< Transmittance and multiple scattering.
+    bool skyViewWritten = false;            ///< Sky view and importance map.
+    bool aerialWritten = false;
+    bool active = false;       ///< This frame uses the atmosphere.
+    bool skyViewDirty = false; ///< This frame rewrites the sky view and importance map.
+    // Inputs of the current sky view.
+    gpu::Float3 sunDirection{};
+    gpu::Float3 sunIlluminance{};
+    float viewRadius = 0.0F;
 };
 
 struct ImageResource {
@@ -74,6 +109,9 @@ struct SceneLayout {
     std::uint64_t materialExtensions = 0;
     std::uint64_t lights = 0;
     std::uint64_t tasks = 0;
+    std::uint64_t emitters = 0;
+    std::uint64_t emissiveTriangles = 0;
+    std::uint64_t sky = 0;
     std::uint64_t size = 0;
 };
 
@@ -100,10 +138,29 @@ struct Pipelines {
     rhi::PipelineHandle pick;
     rhi::PipelineHandle bsdfLuts;
     rhi::PipelineHandle reference;
+    rhi::PipelineHandle skyTransmittance;
+    rhi::PipelineHandle skyMultiScattering;
+    rhi::PipelineHandle skyView;
+    rhi::PipelineHandle skyImportance;
+    rhi::PipelineHandle aerialPerspective;
 
-    [[nodiscard]] std::array<rhi::PipelineHandle, 11> all() const {
-        return {visbuffer, resolve, direct, indirect, accumulate, spatial,
-                drt,       encode,  pick,   bsdfLuts, reference};
+    [[nodiscard]] std::array<rhi::PipelineHandle, 16> all() const {
+        return {visbuffer,
+                resolve,
+                direct,
+                indirect,
+                accumulate,
+                spatial,
+                drt,
+                encode,
+                pick,
+                bsdfLuts,
+                reference,
+                skyTransmittance,
+                skyMultiScattering,
+                skyView,
+                skyImportance,
+                aerialPerspective};
     }
 };
 
@@ -129,6 +186,13 @@ struct FrameIds {
     rg::BufferId readback;
     rg::BufferId tlasScratch;
     rg::BufferId blasScratch;
+    // Atmosphere frames only.
+    rg::TextureId skyTransmittance;
+    rg::TextureId skyMultiScattering;
+    rg::TextureId skyView;
+    rg::TextureId aerialScattering;
+    rg::TextureId aerialTransmittance;
+    rg::BufferId skyImportance;
 };
 
 /// Readback request of the most recent frame that asked for one.
@@ -183,6 +247,8 @@ struct Renderer::Impl {
     std::vector<gpu::MaterialRecord> scratchMaterials;
     std::vector<gpu::MaterialExtension> scratchMaterialExtensions;
     std::vector<gpu::LightRecord> scratchLights;
+    EmitterTable emitterTable;
+    AtmosphereResources atmosphere;
 
     std::array<FrameSlot, rhi::kFramesInFlight> slots{};
     platform::Extent historyExtent;
@@ -224,6 +290,29 @@ struct Renderer::Impl {
     [[nodiscard]] Result<void> growTlas(FrameSlot& slot, std::uint32_t capacity) const;
     [[nodiscard]] Result<void> writeScene(const FrameDesc& frame, platform::Extent extent,
                                           std::uint32_t slot);
+    /// Fills InstanceRecord::emitter, refreshes emitterTable and the selection constants.
+    /// `lights` must hold the directional lights first.
+    void buildEmitters(std::span<gpu::InstanceRecord> instanceRecords,
+                       std::span<const InstanceDesc> instanceDescs,
+                       std::span<const gpu::LightRecord> lights, bool sky,
+                       gpu::FrameConstants& constants);
+    void rebuildEmitterTable(std::span<const gpu::InstanceRecord> instanceRecords,
+                             std::span<const InstanceDesc> instanceDescs,
+                             std::span<const gpu::LightRecord> lights, std::uint32_t triangleCount);
+    // Physical sky (atmosphere.cpp).
+    [[nodiscard]] Result<void> ensureAtmosphere();
+    void destroyAtmosphere() const;
+    [[nodiscard]] static double atmosphereViewRadius(const CameraDesc& camera);
+    /// Multiplies the sun's color by its Rec.709 transmittance from `viewRadius` (km).
+    static void attenuateSun(gpu::LightRecord& sun, double viewRadius);
+    /// Activates the atmosphere for this frame when `enabled` and returns its SkyRecord for
+    /// `sun` (unattenuated), creating the LUTs on first use and flagging a stale sky view.
+    [[nodiscard]] Result<gpu::SkyRecord>
+    prepareSky(bool enabled, const std::optional<gpu::LightRecord>& sun, double viewRadius);
+    void declareSky();
+    /// Declares the sky reads of a pass that evaluates the environment or aerial perspective.
+    void readSky(rg::PassBuilder& pass) const;
+    void finishSky();
     /// Declares the upload and BLAS passes for pending resources and imports every BLAS.
     /// Returns the BLAS versions the TLAS build reads.
     [[nodiscard]] std::vector<rg::AccelerationStructureId> declareUploads();

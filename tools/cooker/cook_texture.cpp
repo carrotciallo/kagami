@@ -116,35 +116,6 @@ struct Extent {
     return out;
 }
 
-/// IEEE 754 binary16, round to nearest even; inputs are finite and non-negative.
-[[nodiscard]] std::uint16_t toHalf(float value) {
-    constexpr float kMaxHalf = 65504.0F;
-    const float clamped = std::isfinite(value) ? std::clamp(value, 0.0F, kMaxHalf) : 0.0F;
-    const auto bits = std::bit_cast<std::uint32_t>(clamped);
-    const auto exponent = static_cast<std::int32_t>((bits >> 23U) & 0xFFU) - 127 + 15;
-    const std::uint32_t mantissa = bits & 0x7FFFFFU;
-    if (exponent <= 0) { // Subnormal half (or zero).
-        if (exponent < -10) {
-            return 0;
-        }
-        const std::uint32_t full = mantissa | 0x800000U;
-        const auto shift = static_cast<std::uint32_t>(14 - exponent);
-        std::uint32_t half = full >> shift;
-        const std::uint32_t rest = full & ((1U << shift) - 1U);
-        const std::uint32_t halfway = 1U << (shift - 1U);
-        if (rest > halfway || (rest == halfway && (half & 1U) != 0)) {
-            ++half;
-        }
-        return static_cast<std::uint16_t>(half);
-    }
-    std::uint32_t half = (static_cast<std::uint32_t>(exponent) << 10U) | (mantissa >> 13U);
-    const std::uint32_t rest = mantissa & 0x1FFFU;
-    if (rest > 0x1000U || (rest == 0x1000U && (half & 1U) != 0)) {
-        ++half; // May carry into the exponent, which is the correctly rounded result.
-    }
-    return static_cast<std::uint16_t>(half);
-}
-
 /// Encodes every 4x4 block of a level; `encode(x, y, out)` fills one block.
 template <typename EncodeBlock>
 [[nodiscard]] std::vector<std::byte> encodeLevel(Extent extent, JobSystem* jobs,
@@ -198,6 +169,34 @@ struct StbiDeleter {
 };
 
 } // namespace
+
+std::uint16_t toHalf(float value) {
+    constexpr float kMaxHalf = 65504.0F;
+    const float clamped = std::isfinite(value) ? std::clamp(value, 0.0F, kMaxHalf) : 0.0F;
+    const auto bits = std::bit_cast<std::uint32_t>(clamped);
+    const auto exponent = static_cast<std::int32_t>((bits >> 23U) & 0xFFU) - 127 + 15;
+    const std::uint32_t mantissa = bits & 0x7FFFFFU;
+    if (exponent <= 0) { // Subnormal half (or zero).
+        if (exponent < -10) {
+            return 0;
+        }
+        const std::uint32_t full = mantissa | 0x800000U;
+        const auto shift = static_cast<std::uint32_t>(14 - exponent);
+        std::uint32_t half = full >> shift;
+        const std::uint32_t rest = full & ((1U << shift) - 1U);
+        const std::uint32_t halfway = 1U << (shift - 1U);
+        if (rest > halfway || (rest == halfway && (half & 1U) != 0)) {
+            ++half;
+        }
+        return static_cast<std::uint16_t>(half);
+    }
+    std::uint32_t half = (static_cast<std::uint32_t>(exponent) << 10U) | (mantissa >> 13U);
+    const std::uint32_t rest = mantissa & 0x1FFFU;
+    if (rest > 0x1000U || (rest == 0x1000U && (half & 1U) != 0)) {
+        ++half; // May carry into the exponent, which is the correctly rounded result.
+    }
+    return static_cast<std::uint16_t>(half);
+}
 
 Ktx2Image encodeRgba8(std::uint32_t width, std::uint32_t height, std::span<const std::uint8_t> rgba,
                       TextureRole role, JobSystem* jobs) {

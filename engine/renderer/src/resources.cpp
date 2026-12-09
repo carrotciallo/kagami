@@ -89,6 +89,7 @@ Renderer::Impl::~Impl() {
     }
     device->destroyBuffer(bsdfLuts);
     device->destroySampler(sampler);
+    destroyAtmosphere();
     for (const rhi::PipelineHandle p : pipelines.all()) {
         device->destroyPipeline(p);
     }
@@ -132,6 +133,11 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
         ComputeEntry{"pick", "pickMain", &pipelines.pick},
         ComputeEntry{"bsdf_luts", "bsdfLutsMain", &pipelines.bsdfLuts},
         ComputeEntry{"reference_pt", "referenceMain", &pipelines.reference},
+        ComputeEntry{"sky", "transmittanceMain", &pipelines.skyTransmittance},
+        ComputeEntry{"sky", "multiScatteringMain", &pipelines.skyMultiScattering},
+        ComputeEntry{"sky", "skyViewMain", &pipelines.skyView},
+        ComputeEntry{"sky", "skyImportanceMain", &pipelines.skyImportance},
+        ComputeEntry{"sky", "aerialPerspectiveMain", &pipelines.aerialPerspective},
     };
     for (const ComputeEntry& e : entries) {
         auto spirv = loadSpirv(shaderDirectory, e.module);
@@ -204,6 +210,11 @@ Result<MeshId> Renderer::Impl::addMesh(const MeshData& data) {
 
     MeshResource mesh;
     mesh.name = data.name;
+    mesh.positions.reserve(data.vertices.size());
+    for (const gpu::MeshVertex& v : data.vertices) {
+        mesh.positions.push_back(Vec3{v.position.x, v.position.y, v.position.z});
+    }
+    mesh.indices.assign(data.indices.begin(), data.indices.end());
     auto buffer = device->createBuffer(
         rhi::BufferDesc{.size = size,
                         .usage = rhi::BufferUsage::Storage | rhi::BufferUsage::TransferDst |

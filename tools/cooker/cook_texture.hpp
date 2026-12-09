@@ -29,6 +29,10 @@ enum class TextureRole : std::uint8_t {
 [[nodiscard]] runtime::Ktx2Image encodeRgba8(std::uint32_t width, std::uint32_t height,
                                              std::span<const std::uint8_t> rgba, TextureRole role,
                                              JobSystem* jobs);
+/// IEEE 754 binary16, round to nearest even; NaN and negative values become 0, large ones clamp
+/// to the largest finite half.
+[[nodiscard]] std::uint16_t toHalf(float value);
+
 /// Encodes a linear RGB float top level as BC6H (negative values clamp to 0).
 [[nodiscard]] runtime::Ktx2Image encodeRgbFloat(std::uint32_t width, std::uint32_t height,
                                                 std::span<const float> rgb, JobSystem* jobs);

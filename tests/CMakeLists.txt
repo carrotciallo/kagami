@@ -89,7 +89,8 @@ add_test(NAME schemac.unit COMMAND kagami_schemac_tests)
 
 # --- asset cooker --------------------------------------------------------------------------------
 
-add_executable(kagami_cooker_tests tools/cooker_test.cpp)
+add_executable(kagami_cooker_tests tools/cooker_test.cpp tools/cook_ies_test.cpp)
+target_include_directories(kagami_cooker_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
 # CMP_Core decodes blocks for the error bounds; stb writes the PNG fixture.
 target_link_libraries(kagami_cooker_tests
     PRIVATE kagami_cooker kagami_cmp_core kagami_stb doctest::doctest_with_main)
@@ -354,10 +355,14 @@ if(NOT CMAKE_CROSSCOMPILING)
         rhi/rhi_gpu_main.cpp
         renderer/renderer_gpu_test.cpp
         renderer/renderer_color_test.cpp
-        renderer/renderer_reference_test.cpp)
-    # kagami::runtime only for buildMeshlets (the renderer uploads prebuilt meshlets).
+        renderer/renderer_reference_test.cpp
+        renderer/renderer_sky_test.cpp
+        renderer/renderer_ies_test.cpp
+        support/flip_compare.cpp)
+    # kagami::runtime only for buildMeshlets (the renderer uploads prebuilt meshlets);
+    # kagami_cooker for the IES cooker that feeds the profile gates.
     target_link_libraries(kagami_renderer_gpu_tests PRIVATE kagami::renderer kagami::runtime
-        doctest::doctest)
+        kagami_cooker kagami_flip doctest::doctest)
     target_compile_definitions(kagami_renderer_gpu_tests PRIVATE
         KAGAMI_RHI_SPIRV_DIR="${CMAKE_CURRENT_BINARY_DIR}/spirv"
         KAGAMI_SHADER_DIR="${KAGAMI_SHADER_DIR}")
@@ -388,7 +393,7 @@ if(NOT CMAKE_CROSSCOMPILING)
     add_executable(kagami_runtime_gpu_tests rhi/rhi_gpu_main.cpp runtime/runtime_gpu_test.cpp)
     # The hot-reload case cooks its own sources in-process.
     target_link_libraries(kagami_runtime_gpu_tests PRIVATE
-        kagami::runtime kagami_cooker doctest::doctest)
+        kagami::runtime kagami_cooker kagami_stb doctest::doctest)
     target_compile_definitions(kagami_runtime_gpu_tests PRIVATE
         KAGAMI_RHI_SPIRV_DIR="${CMAKE_CURRENT_BINARY_DIR}/spirv"
         KAGAMI_SHADER_DIR="${KAGAMI_SHADER_DIR}"

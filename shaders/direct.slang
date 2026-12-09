@@ -27,7 +27,7 @@ void directMain(uint3 id : SV_DispatchThreadID)
     }
     Random random = Random(id.xy, frame.frameIndex, 0);
     float3 v = -normalize(g.position);
-    float3 lit = directLighting(frame, g.position, g.geometricNormal, v, g.material, random);
+    float3 lit = directLighting(frame, g.position, g.geometricNormal, v, g.material, true, random);
     float4 radiance = gStorageTextures[gParams.radiance][id.xy];
     gStorageTextures[gParams.radiance][id.xy] = float4(radiance.rgb + lit, 1.0);
 }

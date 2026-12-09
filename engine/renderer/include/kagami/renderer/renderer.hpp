@@ -122,6 +122,31 @@ struct LightDesc {
     /// Spot: radius of the emitting sphere, meters; 0 is a point. Its surface radiance is
     /// I / (pi R^2), so `intensity` keeps its candela meaning (docs/rendering.md §3.4).
     float radius = 0.0F;
+    /// Spot: an IES profile (docs/rendering.md §3.5), an R16F image of candela / peak with
+    /// theta (from local -Z) down its rows and phi (from local +X towards +Y) across; it scales
+    /// `intensity`, which stays the peak candela.
+    ImageId profile;
+    float profileSolidAngle = 0.0F; ///< Integral of the profile over the sphere, steradians.
+    /// Spot with an outer cone below 90 degrees: an image projected across the outer cone
+    /// (u along local +X, v along local -Y) that filters `color`.
+    ImageId gobo;
+    /// Directional: angular radius of its limb-darkened disk, radians (the sun: 0.004654); 0 is
+    /// a delta light. `intensity` stays the illuminance at normal incidence.
+    float angularRadius = 0.0F;
+    /// Directional: the sun that lights the atmosphere (at most one per frame). In atmosphere
+    /// mode its `intensity` is the top-of-atmosphere illuminance and the renderer attenuates it
+    /// by the transmittance towards the camera.
+    bool sun = false;
+};
+
+enum class EnvironmentMode : std::uint8_t {
+    Uniform,    ///< Constant radiance in every direction (furnace tests).
+    Atmosphere, ///< Physical sky lit by the `sun` light, with aerial perspective (§4.4).
+};
+
+struct EnvironmentDesc {
+    EnvironmentMode mode = EnvironmentMode::Uniform;
+    std::array<float, 3> radiance{0.0F, 0.0F, 0.0F}; ///< Uniform mode, Rec.2020 nits.
 };
 
 struct CameraDesc {
@@ -146,7 +171,7 @@ struct FrameDesc {
     CameraDesc previousCamera;
     std::span<const InstanceDesc> instances;
     std::span<const LightDesc> lights;
-    std::array<float, 3> environment{0.0F, 0.0F, 0.0F}; ///< Uniform sky, Rec.2020 nits.
+    EnvironmentDesc environment;
     bool directLighting = true;
     bool indirectLighting = true;
     Accumulation accumulation = Accumulation::Temporal;

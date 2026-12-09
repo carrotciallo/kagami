@@ -16,6 +16,7 @@
 #include <span>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace kagami::test {
 namespace {
@@ -47,7 +48,7 @@ struct FurnaceCase {
     const renderer::FrameDesc frame{.camera = camera,
                                     .previousCamera = camera,
                                     .instances = instances,
-                                    .environment = {1.0F, 1.0F, 1.0F},
+                                    .environment = {.radiance = {1.0F, 1.0F, 1.0F}},
                                     .accumulation = renderer::Accumulation::Converge};
     const auto r = f.render(
         frame, {.extent = kExtent, .readbacks = Readback::Radiance | Readback::Visibility}, 128);
@@ -95,10 +96,30 @@ struct FurnaceCase {
     return 0.5 * radiance * std::abs(sum);
 }
 
-/// Renders a Lambertian plane (albedo 0.5) under `light` and checks 8x8-pixel block means against
-/// `irradiance(x, y)` * albedo / pi.
+/// A downward-facing emissive panel (radiance `radiance` nits, white) of `size` centered at
+/// `center`, placed out of the camera's view of the checked blocks.
+struct EmissivePanel {
+    std::array<float, 2> size;
+    std::array<double, 3> center;
+    float radiance;
+
+    [[nodiscard]] std::array<std::array<double, 3>, 4> corners() const {
+        const double hx = size[0] * 0.5;
+        const double hy = size[1] * 0.5;
+        const auto [x, y, z] = center;
+        return {
+            {{x - hx, y - hy, z}, {x + hx, y - hy, z}, {x + hx, y + hy, z}, {x - hx, y + hy, z}}};
+    }
+};
+
+/// Renders a Lambertian plane (albedo 0.5) under `lights` and `panels` and checks 8x8-pixel block
+/// means against `irradiance(x, y)` * albedo / pi.
 template <typename Irradiance>
-void checkLitPlane(const renderer::LightDesc& light, std::uint32_t frames, Irradiance irradiance) {
+void checkLitPlane(std::span<const renderer::LightDesc> lights,
+                   std::span<const EmissivePanel> panels, std::uint32_t frames,
+                   Irradiance irradiance,
+                   renderer::Accumulation accumulation = renderer::Accumulation::Converge,
+                   double tolerance = kTolerance) {
     constexpr float kAlbedo = 0.5F;
     constexpr double kCamera = 3.0;
     const RendererFixture f;
@@ -106,15 +127,25 @@ void checkLitPlane(const renderer::LightDesc& light, std::uint32_t frames, Irrad
     const renderer::MaterialId gray = f.addMaterial(
         {.baseColorFactor = {kAlbedo, kAlbedo, kAlbedo, 1.0F}, .metallic = 0.0F, .specular = 0.0F});
     const renderer::Placement place = placeAt({}, {20.0F, 20.0F, 1.0F});
-    const std::array instances{renderer::InstanceDesc{
+    std::vector instances{renderer::InstanceDesc{
         .mesh = quad, .material = gray, .current = place, .previous = place}};
-    const std::array lights{light};
+    for (const EmissivePanel& panel : panels) {
+        const renderer::MaterialId emissive =
+            f.addMaterial({.baseColorFactor = {0.0F, 0.0F, 0.0F, 1.0F},
+                           .emissive = {panel.radiance, panel.radiance, panel.radiance},
+                           .metallic = 0.0F,
+                           .specular = 0.0F});
+        const renderer::Placement at = placeAt({panel.center[0], panel.center[1], panel.center[2]},
+                                               {panel.size[0], panel.size[1], 1.0F},
+                                               quatFromAxisAngle({1.0F, 0.0F, 0.0F}, kPi));
+        instances.push_back({.mesh = quad, .material = emissive, .current = at, .previous = at});
+    }
     const renderer::CameraDesc camera = cameraAt({0.0, 0.0, kCamera});
     const renderer::FrameDesc frame{.camera = camera,
                                     .previousCamera = camera,
                                     .instances = instances,
                                     .lights = lights,
-                                    .accumulation = renderer::Accumulation::Converge};
+                                    .accumulation = accumulation};
     const auto r = f.render(frame, {.extent = kExtent, .readbacks = Readback::Radiance}, frames);
     for (const auto& [bx, by] : {std::pair{28U, 28U}, std::pair{8U, 40U}, std::pair{48U, 4U}}) {
         double rendered = 0.0;
@@ -129,7 +160,7 @@ void checkLitPlane(const renderer::LightDesc& light, std::uint32_t frames, Irrad
         CAPTURE(bx);
         CAPTURE(by);
         MESSAGE("block (" << bx << ", " << by << ") rendered / expected " << rendered / expected);
-        CHECK(std::abs((rendered / expected) - 1.0) <= kTolerance);
+        CHECK(std::abs((rendered / expected) - 1.0) <= tolerance);
     }
 }
 
@@ -165,7 +196,7 @@ TEST_CASE("M0 analytic lights: directional, sphere and rect on a Lambertian plan
             .placement =
                 placeAt({}, {1.0F, 1.0F, 1.0F}, quatFromAxisAngle({1.0F, 0.0F, 0.0F}, 0.25F * kPi)),
             .intensity = kIlluminance};
-        checkLitPlane(light, 16, [](double, double) {
+        checkLitPlane(std::span(&light, 1), {}, 16, [](double, double) {
             return kIlluminance * std::cos(0.25 * std::numbers::pi);
         });
     }
@@ -179,7 +210,7 @@ TEST_CASE("M0 analytic lights: directional, sphere and rect on a Lambertian plan
                                         .intensity = static_cast<float>(kIntensity),
                                         .outerConeAngle = kPi,
                                         .radius = 0.25F};
-        checkLitPlane(light, 256, [&](double x, double y) {
+        checkLitPlane(std::span(&light, 1), {}, 256, [&](double x, double y) {
             const double dx = kCenter[0] - x;
             const double dy = kCenter[1] - y;
             const double d2 = (dx * dx) + (dy * dy) + (kCenter[2] * kCenter[2]);
@@ -198,10 +229,74 @@ TEST_CASE("M0 analytic lights: directional, sphere and rect on a Lambertian plan
                                                             {0.5, -0.25, kHeight},
                                                             {0.5, 0.25, kHeight},
                                                             {-0.5, 0.25, kHeight}}};
-        checkLitPlane(light, 256, [&](double x, double y) {
+        checkLitPlane(std::span(&light, 1), {}, 256, [&](double x, double y) {
             return polygonIrradiance(corners, {x, y, 0.0}, kRadiance);
         });
     }
+}
+
+TEST_CASE("M1 emissive triangles: NEE with MIS on a Lambertian plane") {
+    // Spherical-triangle sampling (large panel), the area fallback (area / d^2 < 1e-4) and the
+    // selection between a rect light and emissive triangles. Emitters share one height, so none
+    // shadows another.
+    const auto check = [](std::span<const renderer::LightDesc> lights,
+                          std::span<const EmissivePanel> panels, std::uint32_t frames) {
+        const auto irradiance = [&](double x, double y) {
+            double e = 0.0;
+            for (const EmissivePanel& panel : panels) {
+                e += polygonIrradiance(panel.corners(), {x, y, 0.0}, panel.radiance);
+            }
+            for (const renderer::LightDesc& light : lights) {
+                const EmissivePanel rect{.size = light.size,
+                                         .center = {light.placement.position.x,
+                                                    light.placement.position.y,
+                                                    light.placement.position.z}};
+                e += polygonIrradiance(rect.corners(), {x, y, 0.0}, light.intensity);
+            }
+            return e;
+        };
+        checkLitPlane(lights, panels, frames, irradiance);
+        // The real-time path: direct NEE and the indirect pass's cosine hits, MIS-weighted.
+        // Temporal history is capped, so only the 8x8 block means are tight enough to check.
+        checkLitPlane(lights, panels, 64, irradiance, renderer::Accumulation::Temporal, 0.05);
+    };
+    SUBCASE("large panel") {
+        const std::array panels{
+            EmissivePanel{.size = {1.0F, 0.5F}, .center = {-0.3, 1.0, 1.0}, .radiance = 10.0F}};
+        check({}, panels, 256);
+    }
+    SUBCASE("small panel (area sampling)") {
+        const std::array panels{
+            EmissivePanel{.size = {0.01F, 0.01F}, .center = {0.5, -0.8, 1.0}, .radiance = 1.0e5F}};
+        check({}, panels, 256);
+    }
+    SUBCASE("panel and rect light") {
+        const std::array panels{
+            EmissivePanel{.size = {0.6F, 0.6F}, .center = {-0.3, 1.0, 1.0}, .radiance = 5.0F}};
+        const std::array lights{renderer::LightDesc{.type = renderer::LightType::Rect,
+                                                    .placement = placeAt({0.6, -0.9, 1.0}),
+                                                    .intensity = 20.0F,
+                                                    .size = {0.4F, 0.4F}}};
+        check(lights, panels, 512);
+    }
+}
+
+TEST_CASE("M1 directional disk: a limb-darkened sun on a Lambertian plane") {
+    // By symmetry the disk's irradiance on a plane is its normal-incidence illuminance times the
+    // cosine of its center, whatever the limb darkening: E cos(45 degrees). The disk is far larger
+    // than the sun so that cone sampling and the disk normalization are exercised.
+    constexpr float kIlluminance = 10.0F;
+    const renderer::LightDesc light{
+        .type = renderer::LightType::Directional,
+        .placement =
+            placeAt({}, {1.0F, 1.0F, 1.0F}, quatFromAxisAngle({1.0F, 0.0F, 0.0F}, 0.25F * kPi)),
+        .intensity = kIlluminance,
+        .angularRadius = 0.2F};
+    const auto irradiance = [](double, double) {
+        return kIlluminance * std::cos(0.25 * std::numbers::pi);
+    };
+    checkLitPlane(std::span(&light, 1), {}, 256, irradiance);
+    checkLitPlane(std::span(&light, 1), {}, 64, irradiance, renderer::Accumulation::Temporal, 0.05);
 }
 
 } // namespace kagami::test
