@@ -1,6 +1,6 @@
-# ThreadSanitizer reports inside Intel ANV
+# ThreadSanitizer reports inside Mesa Vulkan drivers (ANV, RADV)
 
-Tracking note for the `race:libvulkan_intel.so` suppression in
+Tracking note for the `race:libvulkan_intel.so` and `race:libvulkan_radeon.so` suppressions in
 [tests/support/tsan_suppressions.txt](../tests/support/tsan_suppressions.txt). It records what was
 observed, what was and was not concluded, and what would be needed to narrow the exemption.
 
@@ -49,12 +49,31 @@ Two workarounds were considered and rejected for now:
 
 `race:libvulkan_intel.so` suppresses **every** race TSan reports with a frame in that module, not
 only the `mmap64`/`memcpy` stack above. The engine-level guarantee is weaker than it looks: TSan is
-still clean for loader and validation-layer frames and for all engine frames on other drivers
-(RADV passes without this entry), but on ANV a real engine-adjacent race reported inside the driver
-would also be hidden.
+still clean for loader and validation-layer frames and for all engine frames, but on ANV (and on
+RADV, below) a real engine-adjacent race reported inside the driver would also be hidden.
 
 `deadlock:libVkLayer_khronos_validation.so` is a separate, narrower entry (a loader/validation
 lock-order inversion on one thread) and is unaffected by this note.
+
+## RADV: same pattern
+
+RADV passed only while concurrent creation was limited to one RHI test with two workers. Once the
+renderer queued all of its start-up pipelines on the job system (issue #4), `renderer.gpu.*`,
+`apps.render_demo.*` and `assets.mirror0.cook` failed under TSan with `race:libvulkan_radeon.so`
+absent, so the suppression file now carries that entry too.
+
+| Field | Value |
+| --- | --- |
+| Driver | Mesa RADV 26.3.1 (Arch `vulkan-radeon 3:26.3.1-5`), RX 7900 XT |
+| Host | CachyOS, Clang 23.1.5 |
+| Report | `strcmp`, `memcpy`, `memset`, `__vsnprintf_chk` on 2096-byte heap blocks the driver allocated on other workers; ~160 reports per `renderer.gpu.sync` run |
+| Engine frames | only `runPipelineJob` calling `vkCreate*Pipelines`; none on the conflicting memory |
+
+Two checks place it inside the driver's compile path rather than in a cache the engine controls: the
+report count is unchanged with `MESA_SHADER_CACHE_DISABLE=true` (164 → 156) and with
+`VK_NULL_HANDLE` passed instead of the engine's `VkPipelineCache` (171). As with ANV, nothing here
+shows whether this is uninstrumented synchronization or a real driver race, and the same
+workarounds were rejected for the same reasons. Narrowing both entries is tracked in issue #18.
 
 ## What would narrow or remove it
 
