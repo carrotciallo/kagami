@@ -5,9 +5,20 @@
 # Lock-order inversion between a Vulkan loader mutex and a Khronos validation layer mutex (GPU-AV),
 # both taken inside those libraries on one thread (swapchain present vs. device destruction).
 deadlock:libVkLayer_khronos_validation.so
+
+# Intel ANV (Mesa): concurrent vkCreate*Pipelines calls from job workers report an
+# mmap64/memcpy race entirely inside libvulkan_intel.so (issues #2, #5). This entry is deliberately
+# whole-library: it hides anything TSan reports from that driver, not only this stack.
 #
-# Intel ANV: concurrent vkCreate*Pipelines on job workers report mmap64 vs. memcpy inside
-# libvulkan_intel.so (issue #2, PR #5). The pipeline cache is created without
-# EXTERNALLY_SYNCHRONIZED, so the driver owns its synchronization; the hand-off goes through
-# uninstrumented atomics in Mesa. The validation layer's thread-safety checks report nothing.
+# Why the engine does not serialize around it: a pipeline cache created without
+# VK_PIPELINE_CACHE_CREATE_EXTERNALLY_SYNCHRONIZED_BIT is the driver's to synchronize [1], and the
+# validation layer's thread-safety checks report nothing here. TSan sees the hand-off only if the
+# driver's own atomics are instrumented, which a prebuilt libvulkan_intel.so is not.
+#
+# Tracking: the exact stacks, driver and loader versions, and the scope of this suppression are
+# recorded in docs/tsan-anv.md. Narrowing it back to specific frames needs a TSan-instrumented ANV
+# build (or a driver fix carrying that guarantee); until then, adding a mutex or changing the cache
+# flag in the engine would be an unverified workaround for an unreproduced cause.
+#
+# [1] https://docs.vulkan.org/refpages/latest/refpages/source/vkCreatePipelineCache.html
 race:libvulkan_intel.so
