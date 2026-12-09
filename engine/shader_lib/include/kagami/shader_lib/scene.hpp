@@ -226,14 +226,17 @@ struct LightRecord {
     float intensity;
     Float3 color; ///< Linear Rec.2020, luminance (Y) 1.
     float cosOuter;
-    Float3 tangent; ///< Rect: half-extent vector along its first side.
+    Float3 tangent; ///< Rect: half-extent vector along its first side; spot: unit local +X (IES phi = 0, gobo u).
     float cosInner;
-    Float3 bitangent; ///< Rect: half-extent vector along its second side.
+    Float3 bitangent; ///< Rect: half-extent vector along its second side; spot: unit local +Y (IES phi = 90 degrees, gobo -v).
     float radius; ///< Spot: emitting sphere radius in meters; directional: disk angular radius in radians; 0 is a delta light (docs/rendering.md §3.4).
+    std::uint32_t profile; ///< Spot: sampled slot of an R16F IES profile (candela / peak, kLightProfileWidth x kLightProfileHeight, rows by theta from the axis); 0 is none.
+    std::uint32_t gobo; ///< Spot: sampled slot of a gobo image (sRGB Rec.709) spanning the outer cone; 0 is none.
+    float solidAngle; ///< Spot: emission solid angle for light selection, intensity * solidAngle is its power (cone or IES integral).
 };
 
 static_assert(kIsGpuPod<LightRecord>);
-static_assert(sizeof(LightRecord) == 80 && alignof(LightRecord) == 4);
+static_assert(sizeof(LightRecord) == 92 && alignof(LightRecord) == 4);
 static_assert(offsetof(LightRecord, position) == 0);
 static_assert(offsetof(LightRecord, type) == 12);
 static_assert(offsetof(LightRecord, direction) == 16);
@@ -244,6 +247,9 @@ static_assert(offsetof(LightRecord, tangent) == 48);
 static_assert(offsetof(LightRecord, cosInner) == 60);
 static_assert(offsetof(LightRecord, bitangent) == 64);
 static_assert(offsetof(LightRecord, radius) == 76);
+static_assert(offsetof(LightRecord, profile) == 80);
+static_assert(offsetof(LightRecord, gobo) == 84);
+static_assert(offsetof(LightRecord, solidAngle) == 88);
 
 /// One task workgroup: up to kTaskMeshlets meshlets of one instance from `meshletBase`.
 struct TaskItem {
@@ -479,7 +485,7 @@ inline constexpr std::array<reflect::FieldInfo, 10> kMaterialExtensionFields{{
 }};
 inline constexpr reflect::TypeInfo kMaterialExtensionInfo{.name = "MaterialExtension", .size = 64, .alignment = 4, .fields = kMaterialExtensionFields};
 
-inline constexpr std::array<reflect::FieldInfo, 10> kLightRecordFields{{
+inline constexpr std::array<reflect::FieldInfo, 13> kLightRecordFields{{
     {.name = "position", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0},
     {.name = "type", .kind = reflect::FieldKind::UInt32, .offset = 12, .size = 4, .count = 0},
     {.name = "direction", .kind = reflect::FieldKind::Float3, .offset = 16, .size = 12, .count = 0},
@@ -490,8 +496,11 @@ inline constexpr std::array<reflect::FieldInfo, 10> kLightRecordFields{{
     {.name = "cosInner", .kind = reflect::FieldKind::Float, .offset = 60, .size = 4, .count = 0},
     {.name = "bitangent", .kind = reflect::FieldKind::Float3, .offset = 64, .size = 12, .count = 0},
     {.name = "radius", .kind = reflect::FieldKind::Float, .offset = 76, .size = 4, .count = 0},
+    {.name = "profile", .kind = reflect::FieldKind::UInt32, .offset = 80, .size = 4, .count = 0},
+    {.name = "gobo", .kind = reflect::FieldKind::UInt32, .offset = 84, .size = 4, .count = 0},
+    {.name = "solidAngle", .kind = reflect::FieldKind::Float, .offset = 88, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kLightRecordInfo{.name = "LightRecord", .size = 80, .alignment = 4, .fields = kLightRecordFields};
+inline constexpr reflect::TypeInfo kLightRecordInfo{.name = "LightRecord", .size = 92, .alignment = 4, .fields = kLightRecordFields};
 
 inline constexpr std::array<reflect::FieldInfo, 2> kTaskItemFields{{
     {.name = "instance", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},

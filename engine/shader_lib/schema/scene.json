@@ -121,17 +121,20 @@
       {"name": "thicknessTexture", "type": "uint32"},
       {"name": "padding", "type": "uint32", "count": 3, "doc": "Fixed 64-byte stride."}
     ]},
-    {"name": "LightRecord", "gpu": true, "stride": 80, "fields": [
+    {"name": "LightRecord", "gpu": true, "stride": 92, "fields": [
       {"name": "position", "type": "float3", "doc": "Camera-relative: spot position, rect center."},
       {"name": "type", "type": "uint32", "doc": "LightType"},
       {"name": "direction", "type": "float3", "doc": "Unit vector (see LightType)."},
       {"name": "intensity", "type": "float"},
       {"name": "color", "type": "float3", "doc": "Linear Rec.2020, luminance (Y) 1."},
       {"name": "cosOuter", "type": "float"},
-      {"name": "tangent", "type": "float3", "doc": "Rect: half-extent vector along its first side."},
+      {"name": "tangent", "type": "float3", "doc": "Rect: half-extent vector along its first side; spot: unit local +X (IES phi = 0, gobo u)."},
       {"name": "cosInner", "type": "float"},
-      {"name": "bitangent", "type": "float3", "doc": "Rect: half-extent vector along its second side."},
-      {"name": "radius", "type": "float", "doc": "Spot: emitting sphere radius in meters; directional: disk angular radius in radians; 0 is a delta light (docs/rendering.md §3.4)."}
+      {"name": "bitangent", "type": "float3", "doc": "Rect: half-extent vector along its second side; spot: unit local +Y (IES phi = 90 degrees, gobo -v)."},
+      {"name": "radius", "type": "float", "doc": "Spot: emitting sphere radius in meters; directional: disk angular radius in radians; 0 is a delta light (docs/rendering.md §3.4)."},
+      {"name": "profile", "type": "uint32", "doc": "Spot: sampled slot of an R16F IES profile (candela / peak, kLightProfileWidth x kLightProfileHeight, rows by theta from the axis); 0 is none."},
+      {"name": "gobo", "type": "uint32", "doc": "Spot: sampled slot of a gobo image (sRGB Rec.709) spanning the outer cone; 0 is none."},
+      {"name": "solidAngle", "type": "float", "doc": "Spot: emission solid angle for light selection, intensity * solidAngle is its power (cone or IES integral)."}
     ]},
     {"name": "TaskItem", "gpu": true,
      "doc": "One task workgroup: up to kTaskMeshlets meshlets of one instance from `meshletBase`.",

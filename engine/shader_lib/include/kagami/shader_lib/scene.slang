@@ -121,6 +121,9 @@ struct LightRecord
     float cosInner;
     float3 bitangent;
     float radius;
+    uint profile;
+    uint gobo;
+    float solidAngle;
 };
 
 struct TaskItem

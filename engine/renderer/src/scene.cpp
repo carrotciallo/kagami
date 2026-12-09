@@ -93,6 +93,12 @@ constexpr std::array kRec2020Luminance{0.2627002120F, 0.6779980715F, 0.059301716
         r.cosOuter = light.outerConeAngle >= kPi ? -1.0F : std::cos(light.outerConeAngle);
         r.cosInner = light.outerConeAngle >= kPi ? -1.0F : std::cos(light.innerConeAngle);
         r.radius = std::max(light.radius, 0.0F);
+        r.tangent = toGpu(rotate(q, {1, 0, 0}));
+        r.bitangent = toGpu(rotate(q, {0, 1, 0}));
+        r.solidAngle = 2.0F * kPi * (1.0F - r.cosOuter);
+        if (light.profile.isValid()) {
+            r.solidAngle = std::min(r.solidAngle, light.profileSolidAngle);
+        }
         break;
     case LightType::Rect:
         r.type = static_cast<std::uint32_t>(gpu::LightType::Rect);
@@ -108,12 +114,27 @@ constexpr std::array kRec2020Luminance{0.2627002120F, 0.6779980715F, 0.059301716
 /// A positive `viewRadius` (km) attenuates the sun by the atmosphere seen from there.
 [[nodiscard]] Result<std::optional<gpu::LightRecord>>
 buildLights(const FrameDesc& frame, const Vec3d& origin, double viewRadius,
+            const HandlePool<ImageResource, ImageTag>& images,
             std::vector<gpu::LightRecord>& lights) {
     lights.clear();
     lights.reserve(frame.lights.size());
     std::optional<gpu::LightRecord> sun;
     for (const LightDesc& light : frame.lights) {
         gpu::LightRecord record = lightRecord(light, origin);
+        const auto slot = [&images](ImageId id, std::uint32_t& out) {
+            const ImageResource* image = id.isValid() ? images.get(id) : nullptr;
+            out = image != nullptr ? image->sampled : 0U;
+            return !id.isValid() || image != nullptr;
+        };
+        const bool spot = light.type == LightType::Spot;
+        const bool attached = light.profile.isValid() || light.gobo.isValid();
+        if ((attached && !spot) || (light.profile.isValid() && !(light.profileSolidAngle > 0.0F)) ||
+            (light.gobo.isValid() && !(light.outerConeAngle < 0.5F * kPi)) ||
+            !slot(light.profile, record.profile) || !slot(light.gobo, record.gobo)) {
+            return makeError(ErrorCode::InvalidArgument,
+                             "IES profiles and gobos need a spot light, a known image, a positive "
+                             "profile solid angle and, for gobos, an outer cone below 90 degrees");
+        }
         if (light.sun) {
             if (sun || light.type != LightType::Directional) {
                 return makeError(ErrorCode::InvalidArgument,
@@ -231,7 +252,8 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     const bool atmosphereMode = frame.environment.mode == EnvironmentMode::Atmosphere;
     const double viewRadius = atmosphereViewRadius(frame.camera);
     auto& lights = scratchLights;
-    const auto built = buildLights(frame, origin, atmosphereMode ? viewRadius : 0.0, lights);
+    const auto built =
+        buildLights(frame, origin, atmosphereMode ? viewRadius : 0.0, images, lights);
     if (!built) {
         return std::unexpected(built.error());
     }

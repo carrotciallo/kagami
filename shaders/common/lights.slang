@@ -7,10 +7,13 @@
 // - spot with radius 0: a delta point carrying intensity in candela;
 // - spot with radius R > 0: a sphere of radiance I / (pi R^2), sampled by its visible cone;
 // - rect: a one-sided quad of radiance `intensity` (nits), sampled uniformly by area.
-// Spot cone falloff is evaluated along the axis from the light center to the shaded point.
+// Spot emission (cone falloff, IES profile, gobo) is evaluated along the axis from the light
+// center to the shaded point.
 
 import "kagami/shader_lib/scene.slang";
+import "common/color.slang";
 import "common/sampling.slang";
+import "kagami/shader_lib/bindless.slang";
 
 struct LightSample
 {
@@ -30,6 +33,69 @@ float spotFalloff(LightRecord light, float3 fromLight)
     float cosAxis = dot(fromLight, light.direction);
     return light.cosInner > light.cosOuter ? smoothstep(light.cosOuter, light.cosInner, cosAxis)
                                            : (cosAxis >= light.cosOuter ? 1.0 : 0.0);
+}
+
+// Bilinear texel fetch at continuous texel coordinates (texel centers at +0.5); columns wrap
+// when `wrapX`, everything else clamps to the edge.
+float4 bilinearLoad(uint slot, float2 texel, bool wrapX)
+{
+    Texture2D<float4> t = gSampledTextures[NonUniformResourceIndex(slot)];
+    uint width;
+    uint height;
+    t.GetDimensions(width, height);
+    float2 x = texel - 0.5;
+    float2 base = floor(x);
+    float2 f = x - base;
+    int2 size = int2(int(width), int(height));
+    int2 i0 = int2(base);
+    int2 i1 = i0 + 1;
+    if (wrapX)
+    {
+        i0.x = (i0.x % size.x + size.x) % size.x;
+        i1.x = (i1.x % size.x + size.x) % size.x;
+    }
+    i0 = clamp(i0, int2(0), size - 1);
+    i1 = clamp(i1, int2(0), size - 1);
+    float4 top = lerp(t.Load(int3(i0.x, i0.y, 0)), t.Load(int3(i1.x, i0.y, 0)), f.x);
+    float4 bottom = lerp(t.Load(int3(i0.x, i1.y, 0)), t.Load(int3(i1.x, i1.y, 0)), f.x);
+    return lerp(top, bottom, f.y);
+}
+
+// Spot emission along `fromLight` (unit, from the light center) relative to `intensity`:
+// the cone falloff, the IES profile (docs/rendering.md §3.5) and the gobo filter.
+float3 spotEmission(LightRecord light, float3 fromLight)
+{
+    float falloff = spotFalloff(light, fromLight);
+    if (falloff <= 0.0)
+    {
+        return float3(0.0);
+    }
+    float cosTheta = clamp(dot(fromLight, light.direction), -1.0, 1.0);
+    float x = dot(fromLight, light.tangent);
+    float y = dot(fromLight, light.bitangent);
+    float3 emission = float3(falloff);
+    if (light.profile != 0)
+    {
+        uint width;
+        uint height;
+        gSampledTextures[NonUniformResourceIndex(light.profile)].GetDimensions(width, height);
+        float phi = atan2(y, x);
+        phi = phi < 0.0 ? phi + 2.0 * kPi : phi;
+        float2 texel = float2(phi / (2.0 * kPi) * float(width), acos(cosTheta) / kPi * float(height));
+        emission *= bilinearLoad(light.profile, texel, true).x;
+    }
+    if (light.gobo != 0)
+    {
+        // cosOuter > 0: the outer cone maps onto the unit square around the axis.
+        float tanOuter = sqrt(1.0 - light.cosOuter * light.cosOuter) / light.cosOuter;
+        float2 uv = 0.5 + 0.5 * float2(x, -y) / (max(cosTheta, 1e-6) * tanOuter);
+        uint width;
+        uint height;
+        gSampledTextures[NonUniformResourceIndex(light.gobo)].GetDimensions(width, height);
+        float3 filter = bilinearLoad(light.gobo, uv * float2(width, height), false).rgb;
+        emission *= max(rec709ToRec2020(filter), float3(0.0));
+    }
+    return emission;
 }
 
 // 1 - cos of the half-angle a sphere of `radius` subtends at `distance`, stable for small spheres.
@@ -113,12 +179,12 @@ LightSample sampleLight(LightRecord light, float3 p, float2 u)
         }
         float distance = sqrt(d2);
         float3 axis = toLight / distance;
-        float falloff = spotFalloff(light, -axis);
+        float3 emission = spotEmission(light, -axis);
         if (light.radius <= 0.0)
         {
             s.direction = axis;
             s.distance = distance;
-            s.value = light.color * (light.intensity * falloff / d2);
+            s.value = light.color * emission * (light.intensity / d2);
             s.valid = true;
             return s;
         }
@@ -129,7 +195,7 @@ LightSample sampleLight(LightRecord light, float3 p, float2 u)
         float along = distance * cosTheta;
         s.distance = max(along - sqrt(max(light.radius * light.radius - (d2 - along * along), 0.0)), 0.0);
         s.pdf = 1.0 / (2.0 * kPi * cap);
-        s.value = light.color * (light.intensity * falloff / (kPi * light.radius * light.radius)) / s.pdf;
+        s.value = light.color * emission * (light.intensity / (kPi * light.radius * light.radius)) / s.pdf;
         s.valid = true;
         return s;
     }
@@ -202,7 +268,7 @@ bool intersectLight(LightRecord light, float3 p, float3 l, out LightHit hit)
         float distance = sqrt(d2);
         hit.distance = max(along - sqrt(r2 - h2), 0.0);
         hit.pdf = 1.0 / (2.0 * kPi * sphereCapHeight(light.radius, distance));
-        hit.radiance = light.color * (light.intensity * spotFalloff(light, -toLight / distance) / (kPi * r2));
+        hit.radiance = light.color * spotEmission(light, -toLight / distance) * (light.intensity / (kPi * r2));
         return true;
     }
     if (light.type != kLightRect)

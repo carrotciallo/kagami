@@ -356,10 +356,13 @@ if(NOT CMAKE_CROSSCOMPILING)
         renderer/renderer_gpu_test.cpp
         renderer/renderer_color_test.cpp
         renderer/renderer_reference_test.cpp
-        renderer/renderer_sky_test.cpp)
-    # kagami::runtime only for buildMeshlets (the renderer uploads prebuilt meshlets).
+        renderer/renderer_sky_test.cpp
+        renderer/renderer_ies_test.cpp
+        support/flip_compare.cpp)
+    # kagami::runtime only for buildMeshlets (the renderer uploads prebuilt meshlets);
+    # kagami_cooker for the IES cooker that feeds the profile gates.
     target_link_libraries(kagami_renderer_gpu_tests PRIVATE kagami::renderer kagami::runtime
-        doctest::doctest)
+        kagami_cooker kagami_flip doctest::doctest)
     target_compile_definitions(kagami_renderer_gpu_tests PRIVATE
         KAGAMI_RHI_SPIRV_DIR="${CMAKE_CURRENT_BINARY_DIR}/spirv"
         KAGAMI_SHADER_DIR="${KAGAMI_SHADER_DIR}")

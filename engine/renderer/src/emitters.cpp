@@ -28,11 +28,8 @@ constexpr std::array kRec709Luminance{0.2126F, 0.7152F, 0.0722F};
     switch (static_cast<gpu::LightType>(light.type)) {
     case gpu::LightType::Directional:
         return 0.0F; // Selected by kDirectionalProbability.
-    case gpu::LightType::Spot: {
-        const float solidAngle =
-            light.cosOuter <= -1.0F ? 4.0F * kPi : 2.0F * kPi * (1.0F - light.cosOuter);
-        return light.intensity * solidAngle;
-    }
+    case gpu::LightType::Spot:
+        return light.intensity * light.solidAngle;
     case gpu::LightType::Rect: {
         const Vec3 t{light.tangent.x, light.tangent.y, light.tangent.z};
         const Vec3 b{light.bitangent.x, light.bitangent.y, light.bitangent.z};
@@ -153,9 +150,11 @@ void Renderer::Impl::buildEmitters(std::span<gpu::InstanceRecord> instanceRecord
     for (const gpu::LightRecord& light : lights) {
         add(light.type);
         add(light.intensity);
-        add(light.cosOuter);
-        add(light.tangent);
-        add(light.bitangent);
+        add(light.solidAngle);
+        if (light.type == static_cast<std::uint32_t>(gpu::LightType::Rect)) {
+            add(light.tangent); // Spot frames rotate freely without changing the table.
+            add(light.bitangent);
+        }
     }
     std::uint32_t triangleCount = 0;
     for (std::size_t i = 0; i < instanceRecords.size(); ++i) {
