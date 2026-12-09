@@ -2,6 +2,7 @@
 // Archetype ECS (docs/data_model.md §2): entity lifetime, archetype moves, chunked iteration,
 // byte-identical snapshot/rollback, and deterministic parallel system scheduling.
 
+#include <kagami/core/hash.hpp>
 #include <kagami/core/jobs.hpp>
 #include <kagami/runtime/ecs.hpp>
 #include <kagami/runtime/schedule.hpp>
@@ -152,6 +153,100 @@ TEST_CASE("snapshot -> mutate -> rollback restores a byte-identical state") {
     // The restored free list and generations behave like the original.
     Registry original = snapshot;
     CHECK(registry.create() == original.create());
+}
+
+TEST_CASE("canonical records read each live slot's current row") {
+    // writeCanonical() resolves components from a slot's own (archetype, chunk, row) instead of
+    // calling mask()/component(). Those two must agree for every row, so this compares the record
+    // section against a writer that goes back through the accessors. The cases below are the only
+    // ways a slot's location changes: creation, swap-removal (the last row fills the hole and its
+    // slot is patched), slot reuse with a bumped generation, and a move between archetypes.
+    // The accessor-only writer for the record section. Everything before it (slot table, free
+    // list, resources) is covered by the existing round-trip tests, so only records are compared.
+    const auto recordsViaAccessors = [](const Registry& registry) {
+        kagami::BinaryWriter out;
+        for (const Entity entity : registry.entities()) {
+            const runtime::ComponentMask mask = registry.mask(entity);
+            out.u64(entity.packed());
+            out.u64(mask);
+            for (std::uint32_t id = 0; id < runtime::kComponentCount; ++id) {
+                if (((mask >> id) & 1U) != 0) {
+                    runtime::kComponents[id].write(out, registry.component(entity, id));
+                }
+            }
+        }
+        return out.take();
+    };
+    // The same records, cut out of a full canonical stream. The resource section sits before them
+    // and its length depends on the schema, so its end is found by writing the resources alone.
+    const auto resourceBytes = [](const Registry& registry) {
+        kagami::BinaryWriter out;
+        for (std::uint32_t id = 0; id < runtime::kResourceCount; ++id) {
+            runtime::kResources[id].write(out, registry.resource(id));
+        }
+        return out.take();
+    };
+    const auto recordsOf = [](const std::vector<std::byte>& stream,
+                              std::size_t resources) -> std::vector<std::byte> {
+        kagami::BinaryReader in(stream);
+        const std::uint32_t slots = in.u32();
+        for (std::uint32_t i = 0; i < slots; ++i) {
+            static_cast<void>(in.u32());
+            static_cast<void>(in.u8());
+        }
+        const std::uint32_t freeCount = in.u32();
+        for (std::uint32_t i = 0; i < freeCount; ++i) {
+            static_cast<void>(in.u32());
+        }
+        const std::size_t header = stream.size() - in.remaining();
+        const std::span<const std::byte> bytes(stream);
+        return {bytes.begin() + static_cast<std::ptrdiff_t>(header + resources), bytes.end()};
+    };
+
+    Registry registry = populated(40);
+    const auto agrees = [&] {
+        const std::vector<std::byte> full = canonical(registry);
+        const std::vector<std::byte> slow = recordsViaAccessors(registry);
+        const std::vector<std::byte> fast = recordsOf(full, resourceBytes(registry).size());
+        REQUIRE(fast.size() == slow.size());
+        return std::ranges::equal(fast, slow);
+    };
+    CHECK(agrees());
+
+    // Creation, in a new archetype.
+    const Entity spawned = registry.create(runtime::componentMask<Transform, Light>());
+    registry.set(spawned, at(123.0));
+    CHECK(agrees());
+
+    // Swap-removal: the last row of the last chunk fills the hole, so the slot that moves has to
+    // serialize from its new row.
+    std::vector<Entity> all;
+    std::ranges::copy(registry.entities(), std::back_inserter(all));
+    REQUIRE(all.size() > 4);
+    REQUIRE(registry.destroy(all.front()));
+    CHECK(agrees());
+    REQUIRE(registry.destroy(all.back()));
+    CHECK(agrees());
+
+    // Slot reuse with a bumped generation.
+    const Entity reusedEntity = registry.create(runtime::componentMask<Transform>());
+    registry.set(reusedEntity, at(-7.5));
+    CHECK(agrees());
+
+    // A move between archetypes keeps the shared columns and adds Light.
+    registry.set(all.at(1), Light{.kind = runtime::LightKind::Spot});
+    CHECK(agrees());
+    CHECK(registry.get<Light>(all.at(1))->kind == runtime::LightKind::Spot);
+    CHECK(registry.get<Transform>(all.at(1))->position.x == 1.0);
+
+    // The state round-trips through readCanonical byte-identically. The reader borrows the bytes,
+    // so they outlive it here.
+    const std::vector<std::byte> stream = canonical(registry);
+    kagami::BinaryReader in(stream);
+    const auto decoded = Registry::readCanonical(in);
+    REQUIRE(decoded.has_value());
+    CHECK(canonical(*decoded) == stream);
+    CHECK(decoded->stateHash() == kagami::hash64(stream));
 }
 
 TEST_CASE("systems are batched by declared access and run deterministically in parallel") {

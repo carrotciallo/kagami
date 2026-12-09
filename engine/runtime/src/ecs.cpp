@@ -288,13 +288,26 @@ void Registry::writeCanonical(BinaryWriter& out) const {
     for (std::uint32_t id = 0; id < kResourceCount; ++id) {
         kResources[id].write(out, resource(id));
     }
-    for (const Entity entity : entities()) {
-        const ComponentMask entityMask = mask(entity);
-        out.u64(entity.packed());
-        out.u64(entityMask);
+    // Index order is the canonical order, so this walks slots rather than entities(): a live
+    // slot already names its archetype, chunk and row, and mask()/component() would each repeat
+    // that lookup (through liveSlot()) once per entity and once per component. The bytes written
+    // are identical to what the accessors produce for the same registry.
+    for (std::uint32_t index = 0; index < slots_.size(); ++index) {
+        const Slot& slot = slots_[index];
+        if (!slot.alive) {
+            continue;
+        }
+        const Archetype& archetype = archetypes_[slot.archetype];
+        // Column-major storage: offsets[id] is the column's start within the chunk and the
+        // component sits row * sizeof(T) into that column, which is exactly what cell() computes.
+        const std::span<const std::byte> chunkBytes = archetype.chunks[slot.chunk].bytes;
+        out.u64(Entity::fromParts(index, slot.generation).packed());
+        out.u64(archetype.mask);
         for (std::uint32_t id = 0; id < kComponentCount; ++id) {
-            if (has(entityMask, id)) {
-                kComponents[id].write(out, component(entity, id));
+            if (has(archetype.mask, id)) {
+                const reflect::TypeInfo& info = *kComponents[id].info;
+                const std::size_t at = archetype.offsets[id] + (info.size * slot.row);
+                kComponents[id].write(out, chunkBytes.subspan(at).data());
             }
         }
     }
