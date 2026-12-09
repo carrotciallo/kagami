@@ -1,0 +1,1011 @@
+# Rendering — Low-Level Design (Phase 7a)
+
+Status: **final (owner sign-off 2026-12-09)**, revision 2 after external review · 2026-12-09 · Charter §6.3, §9–§13, §21.2, §22 ·
+Roadmap Phase 7a
+
+This document fixes how Phase 7a replaces the Mirror-0 lighting stand-ins (prototype §6) with the
+production lighting path, denoiser, temporal upscaler and full HDR output. It also fixes the
+quantitative thresholds that the roadmap defers to "the Phase 7a LLD".
+
+Numbers marked *(calibrate)* are first estimates. Each may move once, at the milestone that first
+measures it, and the change is recorded here in the same commit. §18 records the review
+disposition.
+
+## 1. Scope and Starting Point
+
+**In scope**: everything listed under roadmap Phase 7a.
+
+**Out of scope**:
+- Phase 7b: Hi-Z culling, cluster LOD, TLAS residency and refit, streaming.
+- Phase 8: UI and the 2D compositor.
+- Phase 10a: vendor upscalers.
+- GPU particle simulation (§17 Q3).
+- Caustics (§9.5).
+
+**Starting point**: Mirror-0, measured in RFC 0001 §3 on the A4 scene at native 1080p, at 3.96 ms
+per frame.
+
+| Today | Replaced by |
+| :--- | :--- |
+| `direct`: one shadow ray per light; directional, spot/point and rect lights only | ReSTIR DI over all emitters, including emissive meshes, sun and sky (§4) |
+| `indirect`: one cosine-sampled diffuse bounce; a miss returns a uniform environment | ReSTIR GI and specular rays, terminated in a world-space radiance cache (§5) |
+| `accumulate` + `spatial`: fixed 16-sample history and a 5×5 bilateral filter | Split-signal spatiotemporal denoiser (§6) |
+| Native-resolution rendering, no jitter | Jittered internal resolution, TAAU and dynamic resolution (§7) |
+| HDR10 only, fixed 1000-nit preset | scRGB, platform peak luminance, the full ACES 2.0 preset set, AgX looks (§10) |
+| Metallic-roughness + `KHR_materials_specular`; alpha mode and double-sidedness ignored | Extended BRDFs, alpha cutout, translucency and refraction (§3, §8, §9) |
+
+`Accumulation::Converge` stays the unbiased `1/N` mode and becomes a reference path tracer (§3.3),
+which is the ground truth for every quality gate.
+
+## 2. Frame Graph (Internal → Native)
+
+All passes are render-graph passes on the graphics queue unless marked otherwise. Stage numbers
+follow Charter §13.
+
+| # | Pass | Resolution | Main outputs |
+| :--- | :--- | :--- | :--- |
+| 2a | `upload`, `upload_instances` | — | Instance, material, light and emissive-triangle buffers |
+| 2c | `build_tlas` (async compute) | — | TLAS: full rebuild until Phase 7b; instance masks per §8.3 |
+| 2c | `sky_luts` (async compute) | LUT | Sky LUTs and the sky importance map, per their dirty triggers (§4.4) |
+| 3 | `visbuffer` | internal | `visibility`, `depth`, `motion`, `history_reset`. Opaque and masked materials only (§8) |
+| 3 | `resolve` | internal | Guide buffers and `emission` (§2.1) |
+| 4 | `restir_di_initial`, `restir_di_temporal`, `restir_di_spatial`, `restir_di_shade` | internal | Direct diffuse and specular, demodulated |
+| 4 | `gi_trace`, `restir_gi_temporal`, `restir_gi_spatial`, `gi_shade` | internal | Indirect diffuse, and rough indirect specular (§5.3) |
+| 4 | `spec_trace` | internal | Glossy and mirror indirect specular |
+| 4 | `cache_update` | sparse | Accumulates training paths into the cache's staging buffer (§5.1) |
+| 4 | `cache_resolve` | table | EMA, eviction and probe-window maintenance (§5.1) |
+| 4 | `froxel_fog` (quality-gated) | froxel | In-scattering and transmittance volume (§4.5) |
+| 5a | `dn_prepass`, `dn_temporal`, `dn_atrous` ×4, `dn_stabilize`, `remodulate` | internal | Opaque linear Rec.2020 radiance |
+| 5a | `translucent` (§9) | internal | Alpha-blended, refractive and particle surfaces, composited over the opaque radiance. Writes `reactive` |
+| 5b | `taau` (§7) | internal → native | Native linear Rec.2020, plus native `motion_native` and `depth_native` for stage 6 |
+| 6 | `exposure`, `bloom` (incl. glare and flare), `dof`, `motion_blur`, `drt` (incl. vignette) | native | `hudless` (§10, §11) |
+| 8 | `encode` | native | Swapchain image (sRGB, PQ or scRGB) |
+
+**Converge mode** replaces stages 3–5 with `reference_pt` (§3.3). That pass traces its own jittered
+primary rays against the TLAS, so it sees glass, alpha-blended panels and fog. Converge still runs
+the unjittered `visbuffer` only when a pick or visibility readback is requested.
+
+### 2.1 Targets and memory
+
+Internal targets are allocated at the quality tier's maximum internal resolution, which is the
+nominal scale (High: 0.75 of native). Dynamic resolution only lowers the scale from there (§7.2).
+
+| Target | Format | Notes |
+| :--- | :--- | :--- |
+| `visibility`, `depth`, `motion` | Rg32Uint, D32F, Rg16F | Unchanged from Mirror-0, except that `motion` is stored unjittered (§7.1) |
+| `history_reset` | R8Uint | `HistoryResetMask`. Written only by `visbuffer`. Resets denoiser and TAAU history |
+| `reactive` | R8Unorm | `ReactiveMask`. Written only by `translucent` (MAX blend). Read only by `taau` |
+| `position` | Rgba32F | Camera-relative. Kept (Charter §6.3); depth reconstruction is a 7b memory item |
+| `normal_roughness` | Rgba16F | Octahedral shading normal, roughness, and the octahedral geometric normal packed as 2× snorm8 in the last channel's bits via `asfloat16` |
+| `surface_flags` | R16Uint | Mirror, emissive, sky, SSS and decal flags. Never packed into a float channel |
+| `emission` | Rgba16F | Added after remodulation |
+| `diff_albedo`, `spec_albedo` | Rgba16F each | The exact clamped 3-channel demodulation factors (§6.1). Reused verbatim by `remodulate` |
+| `diff_radiance`, `spec_radiance` | Rgba16F | Demodulated RGB. Alpha holds the hit distance, clamped to [1e-3, 1e4] m (§6.1) |
+| Previous-frame guides | `position`, `normal_roughness`, `visibility` copies | For ReSTIR and denoiser reprojection |
+| DI reservoirs | 16 B/px ×2 | Light id (24 bits), sample uv (2×12 bits unorm), `W` f32, confidence `c` f32 |
+| GI reservoirs | 32 B/px ×2 | Hit position f32×3 (camera-relative), hit normal (octahedral 2×u16), radiance RGB9E5, `W` f32, `c` f16 and age u16 |
+| Denoiser | Per signal: slow and fast history Rgba16F ping-pong, moments Rg16F ping-pong, length R8 ping-pong, one À-Trous scratch, one stabilize history | — |
+| TAAU | Native Rgba16F history ping-pong, R8 length | — |
+| Radiance cache | 48 MiB table + 32 MiB accumulation staging (§5.1) | — |
+
+**Memory estimate** at High (1440p native, 1080p internal) *(calibrate)*:
+- about 350 B/px internal, which is about 725 MiB;
+- about 30 B/px native, which is about 105 MiB;
+- 80 MiB for the cache.
+
+That totals ≤ 1.0 GiB of targets, inside the existing `TransientTargets` category (1536 MiB).
+Phase 7b enforces the 8 GB total under VMA caps. The Mirror-0 Rgba32F `direct`, `incident` and
+`history` targets are removed.
+
+## 3. Materials, ABI and the Reference Path Tracer
+
+### 3.1 Material model
+
+One evaluation module, `shaders/common/bsdf.slang`, serves:
+- every stage-4 pass, which reconstructs `Surface` and the material sample from `visibility`
+  through `geometry.slang`, as `pick` and the ray hits already do;
+- every ray-hit shader;
+- the reference path tracer.
+
+The G-buffer holds only guides; the shading inputs come from `bsdf.slang`. One code path is what
+lets the furnace tests cover production shading.
+
+**Lobes**
+
+- **Base**:
+  - Lambert diffuse.
+  - GGX specular with height-correlated Smith G2, and VNDF sampling with spherical caps
+    (Dupuy & Benyoub 2023).
+  - Schlick Fresnel with `F0` from `ior` and `KHR_materials_specular`, and
+    `F90 = lerp(specularFactor, 1, metallic)`.
+- **Energy compensation** (Turquin 2019): specular is scaled by `1 + F0 · (1 / E_ss − 1)`, using
+  `E_ss` from the DFG LUT. For dielectrics, diffuse is scaled by `1 − E_spec(μ_o)`, the directional
+  albedo of the compensated specular lobe. There is no separate `E_avg` LUT.
+- **Clearcoat** (`KHR_materials_clearcoat`):
+  - An isotropic GGX layer using `clearcoatNormalTexture`. Its Fresnel uses `N_c · V`.
+  - The base is attenuated by `1 − Fc · clearcoat`, as the extension defines.
+- **Sheen** (`KHR_materials_sheen`):
+  - The Charlie distribution, with Estevez–Kulla albedo scaling.
+  - The base is attenuated by `min(1 − max3(sheenColor) · E(N·V), 1 − max3(sheenColor) · E(N·L))`.
+- **Anisotropy** (`KHR_materials_anisotropy`): anisotropic GGX, with direction from the tangent
+  frame and the anisotropy texture.
+- **Iridescence** (`KHR_materials_iridescence`): the analytic Belcour–Barla `evalSensitivity` in CIE
+  XYZ, converted with an XYZ→Rec.2020 matrix derived in `core/color`, then clamped.
+- **Thin-walled translucency** (`KHR_materials_diffuse_transmission`, optional at ingest, §17 Q4):
+  a back-facing Lambert lobe.
+- **Transmission** (`KHR_materials_transmission`, `_ior`, `_volume`, optional `_dispersion`):
+  - Rough transmission uses the same Turquin-style compensation, with a 3D directional-albedo LUT
+    `E_t(μ, α, η)` covering reflection plus transmission for entering (`η`) and exiting (`1/η`)
+    interfaces.
+  - Transmissive materials never reach stages 3–4 (Charter §13 Invariant 6). They are drawn only by
+    `translucent` (§9.2) and traced by `reference_pt`.
+  - `_dispersion` stores `20 / V_d`; 0 means no dispersion.
+  - `attenuationDistance = +∞` and `attenuationColor = 0` are handled as their limits, without
+    dividing by zero.
+
+All LUTs are computed by compute passes at renderer creation, with no committed binaries:
+- DFG `(A, B)`;
+- sheen `E`;
+- `E_t` (32 × 32 × 16 over μ, α and η, using 256 samples per entry).
+
+### 3.2 ABI and cooker
+
+`MaterialRecord` (`engine/shader_lib/schema/scene.json`, generated by schemac) grows from 64 to
+72 B and keeps `alignof == 4`:
+- `uint32_t flags`: `alphaMode` (2 bits), `doubleSided` (1 bit), `featureMask` (13 bits), and
+  `alphaCutoff` as f16 in the upper 16 bits, packed with `f32tof16`.
+- `uint32_t extension`: an index into a `MaterialExtension` array addressed from
+  `FrameConstants`. `0xFFFFFFFF` means none.
+
+This avoids 8-byte alignment and needs no 16-bit Vulkan features or schemac primitives.
+
+`MaterialExtension` holds the extension parameters and texture indices, the four
+`KHR_texture_transform` transforms (offset, scale, rotation per texture slot), and the SSS mean free
+path (§14).
+
+The cooker (`tools/cooker/ingest_gltf.cpp`, cgltf, which already parses every extension listed)
+reads:
+- `alphaMode`, `alphaCutoff`, `doubleSided`;
+- `KHR_texture_transform`;
+- the extensions above.
+
+An unknown *required* extension is an ingest error; an unknown optional one is a warning.
+
+### 3.3 Reference path tracer (Converge mode)
+
+`reference_pt` is an inline-`RayQuery` megakernel compute pass.
+
+- **Paths**: one path per pixel per frame, starting from a jittered primary ray through the TLAS.
+  Up to 8 bounces, with Russian roulette after bounce 3.
+- **NEE**: through the §4.1 light sampling, with no reservoir reuse. Finite-solid-angle emitters
+  (rect, sphere, triangle, sky, sun cone) are MIS-weighted against BSDF hits with the power
+  heuristic. Delta lights take NEE weight 1.
+- **Alpha-blended surfaces**: stochastic transparency, which passes through with probability
+  `1 − α`. This is the unbiased counterpart of blending.
+- **Refractive surfaces**: full interfaces, with the same caustics rule as §9.5.
+- **Fog**: when `Fog` is active, free-flight distances are sampled analytically for the
+  exponential-height medium. Scattering events use the same NEE.
+- **Excluded**: the radiance cache, the denoiser, TAAU and particles. Particles are cosmetic and
+  have no reference (§9.3).
+
+It shares `bsdf.slang` and the samplers with the real-time path. Any difference a gate finds is
+therefore a reuse, cache, denoise or upscale error, not a shading mismatch.
+
+MCP `accumulate_frames` uses this mode.
+
+### 3.4 Lights and photometry
+
+`LightRecord` and the `Light` component gain the following:
+
+| Field | Meaning |
+| :--- | :--- |
+| `radius` | Sphere radius for spot/point lights, in meters; 0 is a true point. Surface radiance is `L = I / (π R²)`, so `I` keeps its candela meaning as `R → 0`. Sampled by cone; BSDF hits use an analytic ray-sphere test |
+| `angularRadius` | Directional lights; 0.267° default for the sun |
+| `sun` | Marks the directional light that drives the atmosphere. At most one, validated at the schema/MCP boundary |
+| `ies` | A cooked IES profile asset (§3.5). Spot and point only |
+| `gobo` | A texture asset projected along the spot axis; multiplies intensity. Spot only |
+
+**Sun disk**: limb-darkened radiance `L_0 · D(μ)`, with `L_0` normalized so that
+`∫ L_0 D(μ) cos θ dω = E`, where `E` is the light's illuminance in lux.
+
+**Emissive meshes**: at upload, every triangle of an instance whose material has non-zero emission
+becomes an `EmissiveTriangle` record (instance, primitive, flux weight). Rect-light proxy instances
+(`kInstanceLightProxy`) are excluded, because the rect light samples them analytically.
+
+### 3.5 IES profiles
+
+The cooker parses IESNA LM-63-2002/2019, type C photometry, with all five horizontal-symmetry modes
+(0°, 0–90°, 0–180°, 90–270°, 0–360°). It resamples the candela grid to 128 vertical × 64
+horizontal entries, stored as R16F (16 KiB), plus the peak candela and the normalized solid-angle
+integral `∫ profile/peak dω`.
+
+A light's intensity is multiplied by `profile(θ, φ) / peak`. Its alias-table weight uses
+`I · ∫ profile/peak dω`, not the file's lamp lumens.
+
+Malformed files are rejected at the cooker boundary (`std::expected`). Tests cover truncated
+files, negative values and non-monotonic angle tables.
+
+## 4. Direct Lighting
+
+### 4.1 Light selection
+
+**Ownership rule**: ReSTIR DI owns every emitter for the diffuse lobe, and for the specular lobe
+on non-mirror pixels. That means lights, emissive triangles, sun and sky. Indirect paths (§5)
+therefore add no emission and no sky on their first hit or miss. See §4.3 for mirrors.
+
+**Selection** works on two levels.
+1. Fixed probabilities pick the sun (0.25) or the sky (0.15) when present *(calibrate)*.
+2. The remainder goes to a flux-proportional **alias table** (Vose) over the finite emitters:
+   punctual (with IES weight), rect, and emissive triangles.
+
+This avoids mixing lumens and lux in one table. The CPU rebuilds the alias table only when the
+emitter set changes, and positions are resolved on the GPU from instance transforms. A light BVH is
+out of scope; revisit it if Phase 7b scenes exceed ~10k emitters.
+
+**Within an emitter**:
+- rect: spherical-rectangle solid-angle sampling (Ureña 2013);
+- sphere: cone sampling;
+- triangle: spherical-triangle sampling (Arvo). When `area / d² < 1e-4`, which is checked before
+  any `acos`, it falls back to area sampling;
+- sky: the importance map from §4.4;
+- sun: cone sampling.
+
+### 4.2 ReSTIR DI
+
+Bitterli et al. 2020, in the GRIS formulation (Lin et al. 2022; Wyman et al. 2023 course notes).
+
+1. **Initial candidates**:
+   - Streaming RIS over `M_light = 16` light candidates plus `M_bsdf = 1` BSDF candidate, with
+     balance-heuristic MIS weights.
+   - Target function `p̂`: the luminance of the unshadowed contribution.
+   - The initial confidence weight is `c = 1`.
+2. **Visibility reuse**: one shadow ray on the winner, skipped when the winner is the BSDF
+   candidate, whose ray was already traced. An occluded winner sets `W = 0` and keeps `c`.
+3. **Temporal reuse**:
+   - Reproject with surface motion; previous positions are rebased by `prevOriginDelta` (§7.1).
+   - Valid if `|Δdepth| / depth < 0.1`, `n·n' > 0.9`, and `history_reset` is clear.
+   - Confidence is capped at `c ≤ 20`.
+   - Temporal reservoirs are invalidated whenever the alias table is rebuilt, because light ids
+     are not stable across rebuilds.
+4. **Spatial reuse**: one pass with 4 neighbors in a 30 px disk (per-frame rotated), using the same
+   similarity test and **pairwise MIS** (`O(K)` target evaluations). It is biased, because it adds
+   no extra visibility rays (§17 Q1). Mirror pixels skip DI specular (§4.3).
+5. **Shade**: one final visibility ray. The result is split into demodulated diffuse and specular,
+   and the hit distance is the distance to the light sample (directional and sky: `1e4`).
+
+**Gate R-DI**: runs with the denoiser and TAAU off, at 480×270.
+- Average Temporal-mode frames 64–1087 of a static camera.
+- Compare against Converge at 4096 frames, on the A4 scene and on a 1000-emissive-triangle scene.
+- Pass *(calibrate)* if:
+  - mean luminance error ≤ 3 %;
+  - p95 per-pixel luminance error ≤ 15 % (this catches contact-shadow darkening);
+  - mean LDR-FLIP ≤ 0.04;
+  - no NaN or Inf pixels.
+- If the p95 check fails, fall back to one extra visibility ray on the selected spatial neighbor.
+
+### 4.3 Mirror and forward-shaded exceptions
+
+**Mirror pixels** (`roughness < 0.02`):
+- DI shades only the diffuse lobe.
+- `spec_trace` (§5.3) traces the exact reflection and includes emission and sky at the hit, with
+  no MIS because no other estimator covers that lobe.
+
+**Forward-shaded fragments** (§9) cannot read the screen reservoirs. They run RIS with `M = 4`
+over §4.1, plus one shadow ray.
+
+### 4.4 Physical sky and aerial perspective
+
+**Model**: Hillaire 2020, with its Earth defaults (per meter).
+
+| Component | Value |
+| :--- | :--- |
+| Rayleigh scattering | (5.802, 13.558, 33.1)·10⁻⁶; density scale height 8 km |
+| Mie | Scattering 3.996·10⁻⁶, absorption 0.444·10⁻⁶ (extinction 4.440·10⁻⁶); scale height 1.2 km; phase `g = 0.8` |
+| Ozone absorption | (0.650, 1.881, 0.085)·10⁻⁶; tent profile centred at 25 km with 15 km half-width |
+| Geometry | Ground radius 6360 km, atmosphere 100 km, ground albedo 0.3 |
+
+These coefficients are defined at Rec.709-like wavelengths. The LUTs are therefore computed in
+Rec.709 primaries, and only the *output radiance* is converted to Rec.2020. The coefficients
+themselves are never transformed, because a primary matrix applied to an extinction rate is
+physically meaningless.
+
+**LUTs and dirty triggers**:
+
+| LUT | Size | Recomputed when |
+| :--- | :--- | :--- |
+| Transmittance | 256×64 | The atmosphere changes |
+| Multiple scattering | 32×32 | The atmosphere changes |
+| Sky view | 192×108 | The atmosphere, the sun, or the camera altitude changes (> 10 m) |
+| Aerial perspective | 32×32×32 | Every frame in which the camera or sun moves |
+
+**Sky importance map**: a power-of-two 128×64 map in uniform `(φ, θ)` over the upper hemisphere,
+resampled from the sky-view LUT on every sky-view update. Its value is `luminance · sin θ`, and the
+solid-angle pdf divides by the `sin θ` Jacobian. Samples are warped hierarchically through the mip
+chain. The ground below the horizon is an opaque albedo plane and is not sampled.
+
+`Environment` becomes `{ mode: Uniform | Atmosphere, radiance, atmosphere }`. Uniform mode stays
+for the furnace tests. Aerial perspective is applied in `remodulate` and `translucent` to surfaces;
+sky pixels already include it.
+
+### 4.5 Froxel volumetric fog (quality-gated)
+
+- **Grid**: 160×90×64 at High (80×45×64 on Medium; off on Low), with exponential slices to 100 m.
+  Froxels beyond the frame's maximum depth are skipped.
+- **Medium**: from the `Fog` component (density, height falloff, albedo, Henyey–Greenstein `g`),
+  plus aerial-perspective continuity at the far plane.
+- **In-scattering**: per froxel per frame, 2 rays: one jittered sun-visibility ray, and one local
+  light chosen by RIS with its shadow ray.
+- **Temporal blend**: 0.05, rejected outside the previous frustum.
+- **Integration**: front to back. Opaque and translucent surfaces sample it. This is the only path
+  for god rays.
+
+## 5. Indirect Lighting
+
+### 5.1 World-space radiance cache
+
+This is the runtime RT-updated cache that Charter §10.1(a) allows.
+
+**Contents**: the *indirect diffuse* reflected radiance of a cell: light that arrived after at
+least one bounce, times the cell's diffuse response. This is view-independent, so glossy
+reflections are never stored. A secondary hit adds its own NEE and emission rules (§4.1) and takes
+only further bounces from the cache.
+
+**Key**:
+- Level of detail: `L = clamp(⌊log2(d / 4 m)⌋, 0, 7)`, where `d` is the distance to the camera.
+  The cell size is `0.025 m · 2^L`.
+- Integer cell coordinates are world-stable. The CPU passes the camera's integer cell at level 0
+  (`int64×3`) and its sub-cell remainder (`float3`), both derived from the double camera position
+  (Charter §6.3). The GPU computes
+  `cell_L = (camCell0 + floor((p_rel + camRemainder0) / 0.025)) >> L`.
+- The key is the hash of `(cell_L, L, normal axis 3 bits)`.
+
+**Storage (no 64-bit atomics)**:
+- 2²¹ slots, each holding:
+  - a 32-bit fingerprint, claimed by a 32-bit CAS;
+  - radiance (RGB f16×3);
+  - a sample count (u16);
+  - the last-used frame (u32).
+- That is 16 B per slot, plus padding to 24 B, for 48 MiB in total.
+- The slot index comes from a second, independent hash, with linear probing over a window of 8.
+- Lookups always scan the full window, so evicted slots never break a probe chain.
+
+**Update**:
+- `cache_update` starts one training path per 4×4 pixel tile (a random pixel, per frame), with up
+  to 4 bounces.
+- Each vertex adds its indirect estimate, as `uint32` fixed point, to a staging accumulation buffer
+  (32 MiB) with `InterlockedAdd`.
+- `cache_resolve` folds the staging sums into an EMA capped at 32 samples, clears the staging
+  buffer, and evicts slots unused for 64 frames.
+- Instances flagged in `history_reset` reset the cells their training paths touch.
+
+**Lookup**:
+- A path terminates in the cache once the ray-cone footprint `spread · t` exceeds the cell size,
+  or at bounce 2, whichever comes first.
+- Lookups are done only on hits whose geometric normal faces the ray.
+- A missing entry falls back to the environment term at that vertex.
+
+**Leak control**: the normal axis in the key, front-face-only lookups, and ray-origin offsetting
+(Charter §9.3).
+
+### 5.2 ReSTIR GI
+
+Ouyang et al. 2021.
+
+- **`gi_trace`**:
+  - One cosine-weighted ray per pixel, on every pixel, including rough metals, whose reservoir
+    feeds §5.3.
+  - The hit radiance is NEE at the hit (one §4.1 sample and one shadow ray) plus the cache lookup.
+    It includes no emission at the first hit (§4.1).
+  - A miss contributes 0, because sky is owned by DI.
+- **Temporal and spatial reuse**:
+  - The same similarity tests as §4.2.
+  - Reservoir hit positions are camera-relative and are rebased by `prevOriginDelta` before reuse.
+  - Every reuse applies the reconnection Jacobian. Samples with a Jacobian outside [1/10, 10] are
+    rejected.
+  - Pairwise MIS. Temporal confidence is capped at `c ≤ 30`.
+  - Spatial reuse uses 3 neighbors in a 24 px disk.
+- **`gi_shade`**: traces one final visibility ray from the pixel to the selected sample point, so
+  that reuse cannot leak light through thin walls. It evaluates the diffuse lobe for
+  `diff_radiance`, and the rough-specular term of §5.3.
+
+### 5.3 Specular indirect and reflections
+
+- **`spec_trace`** runs on pixels with `roughness < 0.6` *(calibrate)*:
+  - One VNDF-sampled ray (mirror pixels use the exact reflection direction).
+  - The hit is shaded with full `bsdf.slang`, NEE (one sample) and the cache.
+  - The first hit adds no emission or sky, except on mirror pixels (§4.3).
+  - It writes the hit distance.
+- **Rough pixels** (`roughness ≥ 0.6`): specular indirect reuses the GI reservoir's sample, as
+  `f_spec(V, ω_i) · cos θ_i · L_i · W_GI`.
+- **Specular occlusion only** (Charter §10.2): no standalone AO term exists. Short-range ray
+  occlusion may guide the denoiser, but never multiplies lighting.
+
+**Rays per pixel** at High, worst case (pixels with `roughness < 0.6`):
+- DI: 3 (BSDF candidate, visibility reuse, final visibility);
+- GI: 3 (trace, NEE at the hit, final visibility);
+- specular: 2 (trace, NEE at the hit);
+- cache training: about 0.5.
+
+That totals about **8.5 rays/pixel**. Mirror-0 traced about 4 rays/pixel in the 1.24 ms
+`indirect` pass, about 6.7 G rays/s including shading. That puts the raw tracing of §5 at roughly
+2.6 ms, which is inside the §12 budget.
+
+**Gate R-GI**: same method as R-DI, on the A4 scene and on a Cornell box with a 5 cm dividing wall
+and strong color bleed. Pass *(calibrate)* if:
+- mean luminance error ≤ 5 %;
+- p95 ≤ 20 %;
+- mean LDR-FLIP ≤ 0.06;
+- no light on the shadowed side of the wall above the reference + 2 %.
+
+## 6. Denoiser (Charter §10.4)
+
+The engine-owned Slang denoiser runs on the diffuse and specular signals independently.
+
+### 6.1 Contract
+
+**Demodulation factors**: one function, `demodulationFactors(material, V)` in `bsdf.slang`, is
+used by stage 4 to divide and by `remodulate` to multiply. It reads the stored values in
+`diff_albedo` and `spec_albedo` (Rgba16F, linear Rec.2020 RGB), never recomputed values:
+- **Diffuse**: `max((1 − metallic) · baseColor · (1 − E_spec(μ_o)) · coatAttenuation · sheenAttenuation, 1e-3)`.
+- **Specular**: `max((A · F0 + B · F90) · msCompensation · coatAttenuation · sheenAttenuation + clearcoat · E_c + sheenAlbedo, 1e-3)`.
+
+The `1e-3` clamp is applied per channel and stored in f16 exactly. The choice of denominator
+changes only noise, not correctness, as long as division and multiplication use the same stored
+value.
+
+**Hit distance**: each signal stores the distance of its dominant contributor, which is the
+larger-luminance one of direct versus indirect for that lobe. It is clamped to [1e-3, 1e4] m
+before f16 storage. Directional lights and sky use 1e4, so they reproject by direction only.
+
+**Bypass**:
+- Emission, sky and miss pixels, and mirror pixels skip spatial filtering.
+- Emission is added after remodulation.
+
+### 6.2 Passes
+
+1. **`dn_prepass`**:
+   - Firefly suppression: clamp each pixel's luminance to `mean + 3σ` of its **8 neighbors**,
+     excluding the center (diffuse and specular separately).
+   - Normalize hit distance.
+   - Replace NaN or Inf with 0, set history length to 0, and count it for the `non_finite_pixels`
+     perception telemetry.
+2. **`dn_temporal`**:
+   - **Diffuse**: reproject with surface motion.
+     - A bilinear tap is valid if:
+       - the plane distance `|n_prev · (p − p_prev)| < 0.01 · depth` (positions rebased by
+         `prevOriginDelta`);
+       - `n·n_prev > cos 25°`;
+       - the instance id matches;
+       - `history_reset` is clear.
+     - Weights are renormalized over the valid taps.
+     - Slow history is capped at 32, fast history at 4.
+   - **Specular**:
+     - The virtual point is `x_v = x − V · hitDistance`, where `V` points from the surface toward
+       the camera. That puts the point behind the reflector, at `normalize(x) · (‖x‖ + hd)` in
+       camera-relative space. It is reprojected with `prevViewProjection`.
+     - Surface and virtual motion are blended by
+       `w_virtual = 1 − smoothstep(0.2, 0.6, roughness)`.
+     - A virtual tap is rejected if `|hd − hd'| / hd > 0.1` or `n·n' < cos 15°`; it then falls back
+       to surface motion.
+     - Slow history is capped at `lerp(6, 32, smoothstep(0.05, 0.5, roughness))`.
+   - **Antilag**: if `|slow − fast| > 2σ` (luminance), clamp slow to `fast ± 2σ` and cut the
+     history length to 4.
+   - The first and second luminance moments are updated here. Pixels with history length < 4 use
+     a 3×3 spatial moment estimate instead, fused into this pass.
+3. **`dn_atrous` ×4** (steps 1, 2, 4, 8): a **3×3** kernel, 9 taps per iteration per signal.
+   - **Weights**:
+     - plane distance;
+     - normal (`pow(n·n', 64)` for diffuse; roughness-lobe overlap for specular);
+     - variance-normalized luminance (`σ_l = 4`).
+   - **Per-pixel radius limit `r`**:
+     - diffuse: the hit distance projected to pixels at the view depth;
+     - specular: `hd · tan(lobe half-angle)` projected at the virtual depth `viewDepth + hd`.
+   - Iterations whose step exceeds `r` are skipped.
+4. **`dn_stabilize`**: an output-side temporal blend (α = 0.2) with 3×3 YCoCg clamping. It uses the
+   same motion selection as `dn_temporal` (virtual for specular).
+5. **`remodulate`**: computes `diff · diff_albedo + spec · spec_albedo + emission`, then applies
+   aerial perspective and fog.
+
+### 6.3 Denoiser gates
+
+**Setup**:
+- Compare against the Converge reference: 4096 frames for static views, per frame for animated
+  views.
+- Run at 480×270, scale 1.0, with TAAU off, so that the denoiser is isolated.
+- LDR-FLIP is measured on the ACES 2.0 SDR output at fixed exposure.
+- Every gate requires zero NaN or Inf pixels.
+- D-b runs again after M5 with TAAU on, with the same thresholds plus 2 frames.
+
+| Gate | Scene | Pass criteria *(calibrate)* |
+| :--- | :--- | :--- |
+| **D-a** Demodulation fidelity | High-frequency albedo checker, detailed normal map, conductor and dielectric spheres, clearcoat on black paint | Frame 32 at 1 spp: mean FLIP ≤ 0.08. Laplacian-energy ratio to the reference over textured regions within [0.90, 1.15] |
+| **D-b** Antilag | Light toggled on and off, and moved by 1 m | Mean luminance error in the affected region ≤ 10 % of the step within 8 frames. FLIP ≤ 0.10 by frame 30 |
+| **D-c** Specular stability | Mirror (`r = 0`), `r = 0.15`, `r = 0.5`, a curved sphere, and a moving reflected object, under a 120-frame orbit | Per-frame FLIP p95 ≤ 0.10. Flicker (mean absolute frame-to-frame luminance delta) ≤ 1.5× the reference's. Mirror case FLIP ≤ 0.03. Ghost trail ≤ 2 px at 10 % contrast |
+
+## 7. Jitter, TAAU and Dynamic Resolution
+
+### 7.1 Jitter and frame constants
+
+**Jitter**: Halton(2, 3) in internal pixels, with `phaseCount = clamp(8 · (native/internal)², 8, 32)`.
+
+How the jittered and unjittered matrices are used:
+- `visbuffer` rasterizes with the jittered projection.
+- Motion is computed from the *unjittered* current and previous clip positions.
+- `resolve` reconstructs with the jittered `inverseViewProjection`, matching the rasterized pixels.
+- `pick` no longer reads the VisBuffer. It traces an unjittered primary `RayQuery` at native
+  `(u, v)`, so it also sees glass and alpha-blended surfaces.
+
+**New `FrameConstants`**:
+- `jitter` and `prevJitter`;
+- `internalExtent`, `prevInternalExtent`, `nativeExtent`;
+- `prevOriginDelta`: `float3(prevCameraPos − cameraPos)`, computed in double on the CPU. It rebases
+  every previous-frame position (Charter §6.3).
+
+**Cross-frame UVs**: any internal-resolution history is sampled at
+`uv · prevInternalExtent / allocatedExtent`, clamped to
+`(prevInternalExtent − 0.5) / allocatedExtent`, so padding texels are never read.
+
+### 7.2 TAAU (`taau`, internal → native, after the translucent composite)
+
+1. **Current sample**: Gaussian reconstruction from the 3×3 internal samples around the output
+   pixel's jittered position, with σ scaled by the upscale ratio.
+2. **History**: motion dilated to the closest-depth sample in 3×3; 5-tap Catmull-Rom history
+   sampling.
+3. **Rectification**: YCoCg variance clip, γ = 1.0, rising to 1.25 when history length exceeds 8.
+4. **Blend**:
+   - Anti-flicker weight `1 / (1 + Y · exposure)`, computed on exposure-scaled luminance.
+   - `α = max(1 / historyLength, 0.8 · reactive)`, with history length capped at
+     `max(16, phaseCount)`.
+5. **Resets**: `history_reset` and depth-reprojection disocclusion reset the pixel.
+6. **Stage 6 inputs**: `taau` also writes `motion_native` (native pixels) and `depth_native` (the
+   dilated, unjittered nearest depth).
+
+### 7.3 Dynamic resolution
+
+- **Scale range**: [0.5, nominal] per axis, in steps that keep the internal extent a multiple of
+  8 px. A scale change never reallocates (§2.1).
+- **Denoiser history across a scale change**: sampled through the §7.1 UV rule. The changed
+  footprint costs a 50 % history-length cut.
+- **Controller**:
+  - A PI controller on the stage-4 + 5a GPU timestamps of frame N−2, which is the pipeline depth.
+  - Targets the §12 lighting line.
+  - 10 % hysteresis.
+  - At most one step per 4 frames.
+- **Fixed scales**: also available, as quality presets.
+
+**Gate T**: static views, and a moving 60-frame dolly, at each scale below, against a native
+Converge reference. Static views are measured at frame 32; moving views per frame, at p95 ≤ the
+static bound + 0.03.
+
+| Scale | Mean FLIP *(calibrate)* |
+| ---: | ---: |
+| 1.0 | ≤ 0.03 |
+| 0.75 | ≤ 0.04 |
+| 0.67 | ≤ 0.05 |
+| 0.5 | ≤ 0.07 |
+
+The controller gate is a 2000-frame random-walk run on the reference GPU (`0x1002:0x744C`) only.
+It must make ≤ 6 scale changes per 60 frames. The p95 GPU time must be ≤ 1.10 × target, unless the
+scale is pinned at 0.5.
+
+## 8. Geometry Features
+
+### 8.1 Double-sided materials
+
+Double-sided instances use a pipeline variant with `VK_DYNAMIC_STATE_CULL_MODE` set to none. The
+task shader skips backface-cone culling for them. Shading flips the normal toward the viewer, and
+ray hits do the same, using the raw front-face flag (§8.3).
+
+### 8.2 Alpha cutout
+
+**VisBuffer**: masked instances use a second mesh pipeline whose fragment shader samples base-color
+alpha and discards below the cutoff. Two pipelines, not one per material (Charter §10.3).
+
+**Ray tracing**:
+- Masked instances get the TLAS flag `kInstanceForceNoOpaque`; all other instances keep
+  `kInstanceForceOpaque`.
+- `RAY_FLAG_FORCE_OPAQUE` is removed from the shared ray helpers.
+- Every `RayQuery` loop handles `CANDIDATE_NON_OPAQUE_TRIANGLE`: it fetches UVs, samples alpha at
+  ray-cone LOD, and commits when `alpha ≥ cutoff`.
+- Shadow rays share the loop. Opaque instances keep the fast path (Charter §9.4).
+
+**Gate**: a foliage card and a chain-link fence, in raster and in their shadows. FLIP against the
+reference ≤ 0.05.
+
+### 8.3 TLAS instance masks and RHI prerequisites
+
+**8-bit instance masks**:
+
+| Bit | Name | Covers |
+| :--- | :--- | :--- |
+| 0 | `Opaque` | Opaque and masked instances |
+| 1 | `Transmissive` | Transmissive instances |
+| 2 | `AlphaBlend` | Alpha-blended instances |
+| 3 | `Sss` | SSS instances |
+
+Which bits each ray uses:
+- **Shadow rays**: `Opaque | Transmissive`. Transmissive occluders attenuate (§9.5). Alpha-blended
+  surfaces and particles cast no shadows in 7a, which is documented, and the reference does the
+  same.
+- **Primary-equivalent and reflection rays**: all bits.
+
+Ray hits return the raw front-face flag. `geometry.slang` flips the normal only for double-sided
+opaque surfaces; refraction uses the flag to tell entering from exiting.
+
+**RHI work**:
+- Instance flags (`kInstanceForceNoOpaque`) and instance masks.
+- Dynamic cull mode.
+- `MeshPipelineDesc` blend states. Enable `independentBlend`, which `translucent` needs for
+  premultiplied color plus MAX on `reactive`.
+- 3D textures (sampled and storage) with bindless 3D slots, for aerial perspective, froxels and
+  `E_t`.
+- Async pipeline creation on the job system: the RFC 0001 debt, issue #4. Pipeline count rises
+  from 9 to about 40.
+- `setHdrMetadata` for scRGB, and 8 B/px FP16 display readback.
+
+## 9. Translucency, Refraction and Particles (Charter §13 Invariant 6)
+
+Everything here is drawn only by `translucent`:
+- at internal resolution, after `remodulate`;
+- depth-tested against the opaque Reverse-Z depth, with no depth writes;
+- composited premultiplied into the opaque radiance before TAAU.
+
+It writes `reactive` and never writes `history_reset`, so the opaque denoiser history is untouched.
+
+### 9.1 Alpha-blended surfaces
+
+**Lighting**:
+- direct light from §4.3 RIS;
+- indirect diffuse from a cache lookup;
+- specular from one cache-terminated reflection ray at High, or a cache lookup at Medium.
+
+**Order**: the CPU sorts instances back to front by their bounds' center. Order within an instance
+is undefined; order-independent transparency is out of scope. `reactive = max(α)`.
+
+### 9.2 Refractive media
+
+Each fragment traces a bounded inline `RayQuery` path:
+- **Interfaces**: up to 4 at High, 2 at Medium.
+- **First interface**: traces both reflection and refraction. Deeper interfaces pick one
+  stochastically by Fresnel.
+- **TIR**: when `sin θ_t > 1`, the path reflects with weight 1.
+- **Beer–Lambert**: inside a volume, apply
+  `σ_a = −ln(attenuationColor) / attenuationDistance` over the traveled distance.
+- **Thin-walled** (`thickness = 0`): the ray refracts without bending or absorption.
+- **Rough transmission**: a VNDF-sampled refraction lobe with §3.1 compensation; 1 path at High,
+  4 at Ultra.
+- **Dispersion** (Ultra only): 3 paths per frame, one per R, G and B wavelength, with IOR derived
+  from `20 / V_d`.
+- **Path ends**:
+  - a terminal opaque hit gets full `bsdf.slang` shading, one-sample RIS NEE, the cache lookup and
+    emission;
+  - a miss gets the sky, with aerial perspective.
+
+`reactive` on refractive pixels is a constant 0.25 *(calibrate)*, so TAAU can still accumulate
+rough transmission over about 4–8 frames.
+
+### 9.3 Particles
+
+A minimal `ParticleEmitter` component feeds `translucent`. Its parameters are rate, lifetime,
+velocity cone, size, color and opacity curves, and texture.
+- **Simulation**: CPU, as billboards.
+- **Rendering**: soft particles, fading over 0.2 m of depth. Lit as §9.1, without a reflection
+  ray.
+- **Determinism**: particle instances are cosmetic transient state. They reset on rollback and are
+  excluded from the deterministic state hash, as Tier 2 is (roadmap planning rule 6).
+- **Reference**: particles have none. The gates check their mask behavior; the VLM gallery checks
+  how they look.
+
+### 9.4 Translucency gates
+
+All run in Converge mode against analytic expectations or the reference.
+
+- **Furnace**: smooth and rough glass spheres in a uniform environment conserve energy within 2 %.
+- **TIR**: a prism beyond the critical angle transmits < 10⁻³ of the energy.
+- **Beer–Lambert**: 1, 2 and 4 cm slabs match `exp(−σ_a d)` within 1 %.
+- **Composite**: glass, an alpha-blended panel and particles over a detailed opaque floor, under a
+  moving camera.
+  - The opaque denoiser history length behind the translucents equals the history length with
+    them removed.
+  - FLIP against the particle-free reference is within the D-c bound.
+
+### 9.5 Caustics rule
+
+Caustics are out of scope in 7a.
+
+In **both** the real-time path and the reference:
+- shadow rays treat transmissive occluders as straight-line attenuators, using transmission,
+  `(1 − F)` and Beer–Lambert;
+- a BSDF-sampled path vertex reached through refraction adds no emitter radiance.
+
+Real-time and reference therefore stay comparable.
+
+## 10. HDR Completion (Charter §11)
+
+### 10.1 Outputs
+
+**scRGB**: `DisplayEncoding` gains `Scrgb`, which is `R16G16B16A16_SFLOAT` with
+`VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT`. `encode` converts linear Rec.2020 to linear Rec.709,
+allowing negative values, and scales by `1/80` per nit. Selection order: HDR10, then scRGB, then
+SDR. An option forces one.
+
+**DRT output space**: `hudless` is always in the encoding's space:
+- Rec.2020 linear for HDR10 and scRGB;
+- Rec.709 for SDR.
+
+The ACES 2.0 output transform clamps in its limiting primaries. A new
+`AcesParams.limitToEncoding` matrix (for example P3-D65 → Rec.2020) then converts into the
+encoding primaries.
+
+### 10.2 Peak luminance
+
+`platform` adds `DisplayColorInfo { peakNits, minNits, referenceNits, primaries, source }` and a
+`DisplayColorChanged` event.
+
+**Wayland** (`wp_color_manager_v1`, bound at `min(advertised, 2)`):
+1. Call `get_surface_feedback(surface)`.
+2. Call `get_preferred_parametric` when `feature.parametric` is advertised, else `get_preferred`.
+   An ICC-only description yields no luminance; keep the default.
+3. Wait for `ready2` (v2) or `ready` (v1). Handle `failed`.
+4. Only then call `get_information`. Calling it earlier is the fatal `not_ready` error.
+5. Collect `target_max_cll`, `target_luminance`, `target_primaries` and `luminances` until `done`.
+
+The peak is `target_max_cll` if it is > 0, else `target_luminance.max_lum`.
+`luminances.max_lum` is used only for non-PQ transfer functions; for PQ it is the 10000-nit
+container swing. `min_lum` values are ×10000.
+
+`preferred_changed2` (v2) or `preferred_changed` (v1) triggers a re-query.
+
+The platform never calls `get_surface` or `set_image_description`. Once the swapchain uses an HDR
+color space, Mesa's Vulkan WSI owns the surface's description, and a second `get_surface` is the
+`surface_exists` protocol error.
+
+**Windows**: `IDXGIOutput6::GetDesc1` for the output that contains the window. `MaxLuminance` is
+used only when `ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020`.
+
+The renderer feeds `peakNits` into the DRT parameters and into `VK_EXT_hdr_metadata`, which is
+outbound only.
+
+### 10.3 DRT presets and looks
+
+The ACES 2.0 output transforms come from `aces-core` (Apache-2.0, Charter §11.2). The DRT preset
+(peak, limiting primaries) is separate from the encoding (sRGB, PQ, scRGB).
+
+| Preset | Peak | Limiting primaries | Encodings |
+| :--- | ---: | :--- | :--- |
+| SDR | 100 nits | Rec.709 | sRGB |
+| HDR 500 / 1000 / 2000 / 4000 | as named | P3-D65 | PQ, scRGB |
+| HDR 1000 Rec.2020 | 1000 nits | Rec.2020 | PQ, scRGB. This is the current Mirror-0 preset |
+| Matched | the queried peak, clamped to [400, 4000] nits | the display's `target_primaries` if reported, else P3-D65 | PQ, scRGB |
+
+Each preset is checked against the existing OCIO reference test at 5 test colors.
+
+**AgX and AgX-HDR** (§17 Q2) are selectable looks, implemented in-house from the published
+construction:
+- inset/outset 3×3 matrices derived in `core/color`;
+- a log2 shaper;
+- a sigmoid;
+- for AgX-HDR, a parametric shoulder that reaches `peakNits`.
+
+No third-party AgX code or configuration is copied. Of the candidate references, `sobotka/AgX` and
+`EaryChow/AgX` carry no license, and Blender's is GPL. A CPU test checks monotonicity, neutral-axis
+neutrality and that the output reaches the peak.
+
+`PaperWhiteNits` stays at 203 for Phase 8.
+
+### 10.4 HDR gates
+
+- **Wayland protocol test**: an in-process mock compositor built on `libwayland-server` (a system
+  library). It runs the §10.2 sequence for v1 and v2, `failed`, an ICC-only description, and
+  `preferred_changed2`, and checks that the client never sends `get_surface`. CPU-only. Hosted CI gets
+  the protocol per §17 Q6.
+- **scRGB encode** (always runs, offscreen, no surface needed): the 100/203/400/1000-nit pattern,
+  plus a wide-gamut Rec.2020 color that must produce negative Rec.709 values, read back from an
+  FP16 target within 0.5 %.
+- **scRGB swapchain**: created where the surface exposes the color space; otherwise skipped with
+  the reason.
+- **Unverified in 7a**: physical HDR display output (deferred to Phase 11 sign-off, per the
+  roadmap), KDE and GNOME Wayland HDR, and Windows `IDXGIOutput6`.
+
+## 11. Linear Post-Processing (Stage 6, Charter §10.1)
+
+Every effect runs at native resolution, in linear Rec.2020, before the DRT. Every effect is off by
+default except exposure, and every effect is quality-gated.
+
+| Effect | Design |
+| :--- | :--- |
+| Auto-exposure | 128-bin log2 luminance histogram over [−8, +20] EV, center-weighted, ignoring the bottom 50 % and the top 2 %. Exponential adaptation with time constants 0.3 s (brightening) and 1.0 s (darkening). Snaps on `resetHistory`. Manual `ev100` stays the default |
+| Bloom | 6-level down/up chain composited as `lerp(scene, bloom, intensity)` (default 0.04), which conserves energy |
+| Glare | Aperture-diffraction starburst (blade count from `Camera`) applied to the bloom mips |
+| Flare | Up to 4 ghosts along the optical axis; High and Ultra only |
+| Vignette | Natural `cos⁴` falloff from the field of view, plus an artistic strength; inside `drt` |
+| DoF / tilt-shift | Thin-lens circle of confusion from focal length, f-number and focus distance. Half-resolution gather with near/far separation, using `depth_native`. Tilt-shift tilts the focus plane by `tiltShift` (pitch, yaw) |
+| Motion blur | Tile-max velocity over 20 px tiles, 8 samples, from `motion_native` and the camera shutter angle |
+
+`Camera` gains `focalLength`, `fNumber`, `focusDistance`, `shutterAngle`, `bladeCount` and
+`tiltShift`. Their defaults disable DoF and motion blur.
+
+**Gates**:
+- bloom energy conserved within 1 %;
+- an in-focus plane under DoF has FLIP ≤ 0.01 against the no-DoF image;
+- a static scene under motion blur is unchanged;
+- auto-exposure converges to within 0.25 EV of the histogram target in 3 time constants;
+- everything else is covered by the gallery (§15).
+
+**Schema**: the new `Light`, `Camera` and `Environment` fields, plus the new `Fog`, `Decal` and
+`ParticleEmitter` components, bump `kSchemaVersion` from 2 to 3, with migration tests from v2
+scenes.
+
+## 12. Budgets (High, RX 7900 XT, A4 scene, 1080p internal → 1440p)
+
+| Stage | Budget *(calibrate)* |
+| :--- | ---: |
+| ReSTIR DI (4 passes) | 1.5 ms |
+| GI trace + ReSTIR GI + shade | 2.0 ms |
+| Specular trace | 1.0 ms |
+| Radiance cache update + resolve | 0.6 ms |
+| Denoiser, both signals (3×3 À-Trous) | 2.0 ms |
+| Sky LUTs (amortized) + translucent | 0.4 ms |
+| **7a lighting total** | **≤ 7.5 ms**, against the RFC 0001 line of ≤ 8.0 ms |
+| TAAU + exposure + bloom + DRT + encode, at 1440p | ≤ 1.3 ms. RFC 0001 allows ≤ 1.5 ms including Phase 8 UI |
+| Froxel fog, when enabled | +1.0 ms, outside the reference budget |
+
+Budgets are asserted from GPU timestamps by a `renderer.gpu.budget` test. Like the existing A4
+frame-budget gate, it fails only on the reference GPU (`0x1002:0x744C`); other GPUs report their
+numbers.
+
+If M2 or M3 measures over budget, these knobs apply in order:
+1. the §5.3 roughness cutoff;
+2. cache training density;
+3. dropping `M_bsdf` in `restir_di_initial` for rough pixels;
+4. dynamic resolution.
+
+## 13. Milestones
+
+Each milestone ends green on:
+- the full CPU matrix;
+- the GPU suites, dev and asan, run serially with `DISABLE_LSFGVK=1` and only when no other GPU
+  compute is running;
+- both validation passes.
+
+| M | Content | Gates closed |
+| :--- | :--- | :--- |
+| M0 | Deferred Phase 6 GPU re-run. FLIP harness: PR #7's in-house LDR-FLIP replaces the fetched NVlabs header in `tests/support/flip_compare.cpp`; taken over if PR #7 has not moved by 2026-12-16. RHI prerequisites (§8.3) and async pipelines (#4). Material ABI v2, cooker, `bsdf.slang` with all compensation LUTs. `reference_pt` | Furnace: dielectric, conductor and rough glass at every roughness, within 2 %. Analytic sphere, rect and directional lights within 2 % |
+| M1 | Emissive triangles, sphere radius, IES, gobos, light selection, physical sky and sun, aerial perspective | IES candela within 2 % at 16 angles. IES and gobo FLIP views ≤ 0.04. Sky radiance within 3 % of a ray-marched integration. Aerial perspective on distant geometry within 3 % |
+| M2 | ReSTIR DI | R-DI |
+| M3 | Radiance cache, ReSTIR GI, specular trace | R-GI |
+| M4 | Denoiser | D-a, D-b, D-c |
+| M5 | Jitter, TAAU, dynamic resolution, pick by ray | T; D-b re-run with TAAU |
+| M6 | Extended BRDFs, double-sided, alpha cutout, translucency, refraction, particles, SSS, decals | Extended-BRDF furnace. FLIP ≤ 0.05 against the reference for each extended-BRDF view (clearcoat, sheen, anisotropy, iridescence, backlit foliage). §8.2, §9.4, §14 gates |
+| M7 | Froxel fog | Fog FLIP ≤ 0.06 against the reference |
+| M8 | scRGB, peak-luminance query, DRT presets, AgX, post-processing | §10.4, §10.3 AgX test, §11 gates |
+| M9 | Optical gallery, VLM gate, budget test, external audit, docs | VLM gate. §12 budgets |
+
+**Gate resolution**: Converge references are generated live, at 480×270 (4096 frames takes about
+10–20 s per view). Committed goldens under `tests/data/goldens/` stay ≤ 960×540 and are used only
+for regression.
+
+## 14. Quality-Gated SSS and Decals
+
+### SSS (High and Ultra)
+
+Ray-traced disk-projection sampling of a Burley normalized-diffusion profile.
+- **Mean free path**: an RGB value in `MaterialExtension`, set by a cooker material override, and
+  defaulting to `attenuationDistance · attenuationColor`.
+- **Probe rays**:
+  - Up to 2 per pixel, along the local axes.
+  - Traced against the TLAS with mask `Sss` and `RAY_FLAG_FORCE_NON_OPAQUE`, so every candidate
+    enters the loop.
+  - Candidates whose instance is not the shading instance are skipped.
+- **At each probe hit**: one-sample RIS NEE plus a cache lookup. That costs about 2 extra rays per
+  SSS pixel.
+- **Output**: the diffuse signal, with the albedo factor adjusted accordingly.
+- **Lower tiers**: Medium and Low fall back to Lambert.
+
+**Gate**: a thin-slab translucency profile within 5 % of the reference's luminance.
+
+### Ray-visible decals
+
+A `Decal` component: an oriented-box projector, a material reference and an angle fade.
+- Decals are applied inside `bsdf.slang` material evaluation, so stage 4, every ray hit and the
+  reference all see them.
+- 7a uses a flat list capped at 64, with OBB tests. Spatial binning is a Phase 7b item.
+
+**Gate**: a decal seen directly and in a mirror. FLIP ≤ 0.05 against the reference, in both
+places.
+
+## 15. Optical Gallery and VLM Gate
+
+The gallery lives in `tests/renderer/gallery/` as scene JSON plus camera paths. It has 16 views:
+1. mirror and rough metals;
+2. a glass prism with TIR;
+3. a glass of water (volume absorption);
+4. clearcoat car paint;
+5. sheen fabric;
+6. brushed anisotropic metal;
+7. iridescent film;
+8. backlit foliage cutout;
+9. sunset atmosphere with aerial perspective;
+10. fog with god rays;
+11. a night scene with 1000 emitters;
+12. the A4 field;
+13. IES and gobo spotlights;
+14. SSS and decals;
+15. particles over glass;
+16. post-processing: DoF, tilt-shift, motion blur, bloom, glare, flare, vignette.
+
+Every view is also rendered under SDR, ACES HDR 1000, Matched, AgX and AgX-HDR.
+
+**Captures per view**:
+- Converge at 4096 frames;
+- Temporal mode at frame 64 after a camera cut;
+- false-color luminance.
+
+**VLM gate** (Charter §22): a multimodal model checks each set against a fixed checklist:
+- fireflies, ghosting, light leaks, banding;
+- wrong refraction or TIR;
+- denoiser blotches, texture blur;
+- HDR clipping, tone-mapping hue shifts.
+
+Any defect fails the milestone. The transcript and verdicts are recorded in the roadmap outcome.
+
+## 16. Risks
+
+| Risk | Mitigation |
+| :--- | :--- |
+| About 8.5 rays/pixel plus cache training exceed the budget | The §12 knob order. M2 and M3 measure before M4 starts |
+| Spatial-reuse bias at contact shadows | The R-DI p95 check, with a fallback of one visibility ray on the selected neighbor |
+| Cache leaks at thin walls | Normal-keyed cells, front-face lookups, the `gi_shade` visibility ray, and the R-GI wall check |
+| Reprojection under large-world rebasing | `prevOriginDelta` everywhere (§7.1), and a 100 km gallery variant of view 12 |
+| RDNA 2 cost of non-opaque traversal | Only masked and SSS-probe rays enter non-opaque loops; measured in M6 |
+| 3×3 À-Trous too weak for 1-spp GI noise | A fifth iteration (step 16) costs about +0.3 ms *(calibrate in M4)* |
+| PR #7 (FLIP) stalls | M0 takes it over on 2026-12-16 |
+
+## 17. Owner Decisions (2026-12-09)
+
+- **Q1 — ReSTIR bias**: accepted. Temporal mode uses pairwise MIS without visibility in spatial
+  reuse, bounded by the R-DI and R-GI gates, including their p95 checks. Converge stays unbiased.
+- **Q2 — AgX**: AgX and AgX-HDR are implemented in-house from the published construction (§10.3).
+  No third-party AgX code or configuration is copied.
+- **Q3 — Particles**: the CPU billboard emitter (§9.3) is the 7a scope. GPU particles are deferred
+  and not scheduled.
+- **Q4 — Thin-walled translucency**: sourced from `KHR_materials_diffuse_transmission`, which is
+  still a release candidate. It is optional at ingest, so assets without it still load, and its
+  parameters are isolated in `MaterialExtension`.
+- **Q5 — Render settings over MCP**: deferred to Phase 10b. In 7a, quality tier, render scale, DRT
+  preset and feature toggles go through `RendererDesc` and command-line options. Tests and gallery
+  captures use the same path.
+- **Q6 — `color-management-v1.xml` in hosted CI**: Option A. Ubuntu 24.04 ships
+  wayland-protocols 1.34, and the protocol first appears in 1.41. CMake therefore fetches a pinned
+  wayland-protocols release (MIT) with a SHA-256 check, and uses it only when the system copy is
+  older than 1.41. The pin follows the two-week rule and is recorded in
+  `cmake/KagamiDependencies.cmake`, `README.md`, and the license notices.
+
+## 18. Review Disposition (agy Gemini 4 Neon, 2026-12-09)
+
+The first draft was rated "rework". It had 35 findings: 9 critical, 13 high, 8 medium, 3 low and 2
+nit. All were checked against the code, the protocol XML and the papers. Four were re-verified
+independently: F02 (`MaterialRecord` is fully packed), F04 (`V` points toward the camera), F08
+(protocol v3, `ready` deprecated, Ubuntu 24.04 has 1.34) and F09 (Hillaire defaults: Mie extinction
+4.440·10⁻⁶).
+
+| Findings | Disposition |
+| :--- | :--- |
+| F01, F21 (transmissive surfaces in stages 3–4; reference blind to glass and fog) | Applied: §3.1, §9, §3.3 |
+| F02 (`MaterialRecord` has no padding) | Applied: 72-byte record, no 16-bit features (§3.2) |
+| F03, F22 (demodulation formats; energy compensation) | Applied: §6.1, §3.1 |
+| F04, F05, F26 (virtual motion sign; firefly clamp; denoiser math and gates) | Applied: §6 |
+| F06 (double counting; mirrors) | Applied: §4.1 ownership rule, §4.3 |
+| F07 (mask packing) | Applied: separate `history_reset` and `reactive` targets |
+| F08, F29 (Wayland sequence; HDR test scope) | Applied: §10.2, §10.4. The CI protocol source is Q6 |
+| F09, F12 (sky coefficients; importance map) | Applied: §4.4 |
+| F10, F11 (hit distance; G-buffer) | Applied: §6.1, §2.1, §3.1 |
+| F13, F14 (cache keying and atomics; ReSTIR GI) | Applied: §5.1, §5.2 |
+| F15, F18 (refraction ends and dispersion; SSS tracing) | Applied: §9.2, §8.3, §14 |
+| F16, F17, F30 (RHI prerequisites; DRT limiting primaries; async pipelines and gallery) | Applied: §8.3, §10.3, §13, §15 |
+| F19, F20 (budgets and ray count; memory) | Applied: §12, §5.3, §2.1 |
+| F23, F24 (TAAU details; jitter consistency) | Applied: §7 |
+| F25, F27, F28 (photometry; GRIS confidence; schema and particles) | Applied: §3.4, §3.5, §4.2, §9.3, §11 |
+| F31–F35 (wording, citations, minor omissions) | Applied |
+| Reviewer's answer to Q5 (add an MCP `render_settings` tool now) | Not adopted. The owner decision stands, and tests use `RendererDesc` instead |
+| Reviewer's Q2 alternative (port from Filament or three.js) | Not adopted. The owner chose in-house |

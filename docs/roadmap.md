@@ -221,6 +221,8 @@ A recorded LLM-driven session (Claude over stdio, `kagami_mirror0 --offscreen --
 
 **Goal**: Production-grade RT lighting, translucent/sky rendering, temporal upscaling, and full HDR output.
 
+**Design**: [rendering.md](./rendering.md) (LLD, owner sign-off 2026-12-09) fixes the quantitative thresholds referenced below. **Dependency approved**: a SHA-256-pinned wayland-protocols release (MIT), fetched only when the system copy predates `color-management-v1` (1.41).
+
 - ReSTIR DI (punctual, directional, emissive meshes, sky/environment, **IES photometric profiles** & gobos); ReSTIR GI (or path-traced bounces) with world-space radiance cache; specular GI and RT reflections; specular occlusion only (no AO multiply); MIS throughout.
 - **Physical sky & participating media**: Rayleigh + Mie physical atmosphere and aerial perspective; quality-gated **Froxel volumetric fog / god rays** with ray-traced visibility.
 - **Extended surface & refractive optics**: glTF `KHR_materials_clearcoat`, `KHR_materials_sheen`, `KHR_materials_anisotropy`, `KHR_materials_iridescence`, thin-walled translucency (foliage/fabric backlighting); quality-gated **Subsurface Scattering (SSS)** and **ray-visible decals**; **RT refraction, Total Internal Reflection (TIR) & Beer-Lambert volume absorption** (`KHR_materials_transmission`, `KHR_materials_ior`, `KHR_materials_volume`, optional `KHR_materials_dispersion`) via bounded multi-bounce inline `RayQuery`.
