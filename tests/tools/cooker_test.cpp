@@ -335,9 +335,9 @@ TEST_CASE("glTF ingest reads alpha, volume and transmission material data") {
 
 TEST_CASE("glTF ingest rejects files that require unsupported extensions") {
     const Guid model = deriveGuid(Guid{}, "required");
-    const std::vector<std::byte> glb = triangleGlb(
-        kDefaultMaterial, R"("extensionsUsed":["KHR_materials_unlit"],)"
-                          R"("extensionsRequired":["KHR_materials_unlit"],)");
+    const std::vector<std::byte> glb =
+        triangleGlb(kDefaultMaterial, R"("extensionsUsed":["KHR_materials_unlit"],)"
+                                      R"("extensionsRequired":["KHR_materials_unlit"],)");
     auto ingested = cooker::ingestGltf(glb, model);
     REQUIRE_FALSE(ingested.has_value());
     CHECK((ingested.error().code == ErrorCode::Unsupported));

@@ -107,8 +107,12 @@ struct NodeTransform {
 /// Extensions the cooker understands (or that cgltf decodes transparently). A file that
 /// requires any other extension cannot be shown correctly and is rejected.
 constexpr std::array<std::string_view, 7> kSupportedRequiredExtensions{
-    "KHR_materials_emissive_strength", "KHR_materials_specular", "KHR_materials_ior",
-    "KHR_materials_transmission",      "KHR_materials_volume",   "KHR_materials_dispersion",
+    "KHR_materials_emissive_strength",
+    "KHR_materials_specular",
+    "KHR_materials_ior",
+    "KHR_materials_transmission",
+    "KHR_materials_volume",
+    "KHR_materials_dispersion",
     "KHR_mesh_quantization"};
 
 class Ingest {

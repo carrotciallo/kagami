@@ -57,7 +57,6 @@ modifiedTime(const std::filesystem::path& path) {
     return renderer::AlphaMode::Opaque;
 }
 
-
 } // namespace
 
 Result<AssetLibrary> AssetLibrary::open(std::filesystem::path directory) {

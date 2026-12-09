@@ -120,13 +120,12 @@ namespace {
         .thicknessTexture = *thickness};
     const bool hasExtension = m.specularColor != std::array{1.0F, 1.0F, 1.0F} || m.ior != 1.5F ||
                               m.transmission > 0.0F || m.dispersion > 0.0F;
-    const auto cutoff = static_cast<std::uint32_t>(std::lround(std::clamp(m.alphaCutoff, 0.0F, 1.0F) *
-                                                               65535.0F));
-    const std::uint32_t flags = alphaModeBits(m.alphaMode) |
-                                (m.doubleSided ? gpu::kMaterialDoubleSided : 0U) |
-                                (hasExtension ? gpu::kMaterialExtension : 0U) |
-                                (m.transmission > 0.0F ? gpu::kMaterialTransmission : 0U) |
-                                (cutoff << 16U);
+    const auto cutoff =
+        static_cast<std::uint32_t>(std::lround(std::clamp(m.alphaCutoff, 0.0F, 1.0F) * 65535.0F));
+    const std::uint32_t flags =
+        alphaModeBits(m.alphaMode) | (m.doubleSided ? gpu::kMaterialDoubleSided : 0U) |
+        (hasExtension ? gpu::kMaterialExtension : 0U) |
+        (m.transmission > 0.0F ? gpu::kMaterialTransmission : 0U) | (cutoff << 16U);
     return Renderer::Impl::MaterialGpu{
         .record = {.baseColorFactor = {m.baseColorFactor[0], m.baseColorFactor[1],
                                        m.baseColorFactor[2], m.baseColorFactor[3]},
