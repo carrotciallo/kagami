@@ -19,7 +19,10 @@
   "constants": [
     {"name": "kManifestMagic", "type": "uint32", "value": 1179536715, "doc": "'KMNF'."},
     {"name": "kMeshMagic", "type": "uint32", "value": 1213418827, "doc": "'KMSH'."},
-    {"name": "kModelMagic", "type": "uint32", "value": 1146047819, "doc": "'KMOD'."}
+    {"name": "kModelMagic", "type": "uint32", "value": 1146047819, "doc": "'KMOD'."},
+    {"name": "kLightProfileMagic", "type": "uint32", "value": 1397049675, "doc": "'KIES'."},
+    {"name": "kLightProfileWidth", "type": "uint32", "value": 64, "doc": "Horizontal (phi) entries of a cooked IES profile, over [0, 2pi)."},
+    {"name": "kLightProfileHeight", "type": "uint32", "value": 128, "doc": "Vertical (theta) entries of a cooked IES profile, over [0, pi]."}
   ],
   "enums": [
     {"name": "AssetType", "doc": "ManifestEntry::type.",
@@ -27,7 +30,8 @@
        {"name": "Mesh", "doc": ".kmesh"},
        {"name": "Texture", "doc": ".ktx2"},
        {"name": "Model", "doc": ".kmodel"},
-       {"name": "Scene", "doc": ".kscene"}
+       {"name": "Scene", "doc": ".kscene"},
+       {"name": "LightProfile", "doc": ".kies"}
      ]},
     {"name": "AlphaMode", "doc": "glTF alphaMode.", "values": [
       {"name": "Opaque"}, {"name": "Mask", "doc": "Alpha-tested against alphaCutoff."},
@@ -120,6 +124,11 @@
       {"name": "boundsMax", "type": "float3"},
       {"name": "materialCount", "type": "uint32"},
       {"name": "partCount", "type": "uint32"}
+    ]},
+    {"name": "LightProfileHeader", "doc": "Header of a .kies; kLightProfileWidth x kLightProfileHeight R16F values of candela / peak follow, row-major by theta, at cell centers.",
+     "fields": [
+      {"name": "peakCandela", "type": "float", "doc": "Largest candela value of the source file (multiplier and ballast factor applied)."},
+      {"name": "solidAngle", "type": "float", "doc": "Integral of the normalized profile over the sphere, in steradians (light selection weight)."}
     ]}
   ]
 }

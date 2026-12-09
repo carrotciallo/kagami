@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <kagami/core/assert.hpp>
 #include <kagami/core/binary_io.hpp>
 #include <kagami/runtime/cooked_assets.hpp>
 
@@ -250,6 +251,45 @@ Result<CookedModel> readCookedModel(std::span<const std::byte> bytes) {
                                      model.parts.size()));
     }
     return model;
+}
+
+namespace {
+
+constexpr std::size_t kLightProfileBytes =
+    std::size_t{cooked::kLightProfileWidth} * cooked::kLightProfileHeight * sizeof(std::uint16_t);
+
+} // namespace
+
+std::vector<std::byte> writeCookedLightProfile(const CookedLightProfile& profile) {
+    KAGAMI_ASSERT(profile.texels.size() == kLightProfileBytes, "light profile size");
+    BinaryWriter out;
+    cooked::write(out, cooked::FileHeader{.magic = cooked::kLightProfileMagic,
+                                          .version = cooked::kSchemaVersion});
+    cooked::write(out, cooked::LightProfileHeader{.peakCandela = profile.peakCandela,
+                                                  .solidAngle = profile.solidAngle});
+    out.bytes(profile.texels);
+    return out.take();
+}
+
+Result<CookedLightProfile> readCookedLightProfile(std::span<const std::byte> bytes) {
+    BinaryReader in(bytes);
+    cooked::FileHeader file;
+    cooked::read(in, file);
+    if (!in.ok() || file.magic != cooked::kLightProfileMagic ||
+        file.version != cooked::kSchemaVersion) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "not a .kies of this cooker version (re-cook the source)");
+    }
+    cooked::LightProfileHeader header;
+    cooked::read(in, header);
+    const std::span<const std::byte> texels = in.bytes(kLightProfileBytes);
+    if (!in.ok() || in.remaining() != 0 || !(header.peakCandela > 0.0F) ||
+        !(header.solidAngle > 0.0F)) {
+        return makeError(ErrorCode::InvalidArgument, "corrupt .kies");
+    }
+    return CookedLightProfile{.peakCandela = header.peakCandela,
+                              .solidAngle = header.solidAngle,
+                              .texels = {texels.begin(), texels.end()}};
 }
 
 } // namespace kagami::runtime

@@ -33,6 +33,12 @@ inline constexpr std::uint32_t kManifestMagic = 1179536715U;
 inline constexpr std::uint32_t kMeshMagic = 1213418827U;
 /// 'KMOD'.
 inline constexpr std::uint32_t kModelMagic = 1146047819U;
+/// 'KIES'.
+inline constexpr std::uint32_t kLightProfileMagic = 1397049675U;
+/// Horizontal (phi) entries of a cooked IES profile, over [0, 2pi).
+inline constexpr std::uint32_t kLightProfileWidth = 64U;
+/// Vertical (theta) entries of a cooked IES profile, over [0, pi].
+inline constexpr std::uint32_t kLightProfileHeight = 128U;
 
 /// ManifestEntry::type.
 // NOLINTNEXTLINE(performance-enum-size): schema enums are 4-byte fields
@@ -41,6 +47,7 @@ enum class AssetType : std::uint32_t {
     Texture = 1, ///< .ktx2
     Model = 2, ///< .kmodel
     Scene = 3, ///< .kscene
+    LightProfile = 4, ///< .kies
 };
 
 /// glTF alphaMode.
@@ -112,7 +119,7 @@ inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const Man
 
 inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] ManifestEntry& value) {
     value.guid.high = in.u64(); value.guid.low = in.u64();
-    { const std::uint32_t raw = in.u32(); if (raw >= 4U) { in.fail(); } else { value.type = static_cast<AssetType>(raw); } }
+    { const std::uint32_t raw = in.u32(); if (raw >= 5U) { in.fail(); } else { value.type = static_cast<AssetType>(raw); } }
     value.dependencyOffset = in.u32();
     value.dependencyCount = in.u32();
     for (auto& element : value.contentHash) {
@@ -409,13 +416,35 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] ModelHeader
     value.partCount = in.u32();
 }
 
+/// Header of a .kies; kLightProfileWidth x kLightProfileHeight R16F values of candela / peak follow, row-major by theta, at cell centers.
+struct LightProfileHeader {
+    float peakCandela{}; ///< Largest candela value of the source file (multiplier and ballast factor applied).
+    float solidAngle{}; ///< Integral of the normalized profile over the sphere, in steradians (light selection weight).
+};
+
+static_assert(std::is_trivially_copyable_v<LightProfileHeader> && std::is_standard_layout_v<LightProfileHeader>);
+static_assert(sizeof(LightProfileHeader) == 8 && alignof(LightProfileHeader) == 4);
+static_assert(offsetof(LightProfileHeader, peakCandela) == 0);
+static_assert(offsetof(LightProfileHeader, solidAngle) == 4);
+
+inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const LightProfileHeader& value) {
+    out.f32(value.peakCandela);
+    out.f32(value.solidAngle);
+}
+
+inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] LightProfileHeader& value) {
+    value.peakCandela = in.f32();
+    value.solidAngle = in.f32();
+}
+
 namespace reflection {
 
-inline constexpr std::array<reflect::EnumValue, 4> kAssetTypeValues{{
+inline constexpr std::array<reflect::EnumValue, 5> kAssetTypeValues{{
     {.name = "Mesh", .value = 0},
     {.name = "Texture", .value = 1},
     {.name = "Model", .value = 2},
     {.name = "Scene", .value = 3},
+    {.name = "LightProfile", .value = 4},
 }};
 inline constexpr reflect::EnumInfo kAssetTypeEnum{.name = "AssetType", .values = kAssetTypeValues};
 
@@ -522,8 +551,14 @@ inline constexpr std::array<reflect::FieldInfo, 4> kModelHeaderFields{{
 }};
 inline constexpr reflect::TypeInfo kModelHeaderInfo{.name = "ModelHeader", .size = 32, .alignment = 4, .fields = kModelHeaderFields};
 
+inline constexpr std::array<reflect::FieldInfo, 2> kLightProfileHeaderFields{{
+    {.name = "peakCandela", .kind = reflect::FieldKind::Float, .offset = 0, .size = 4, .count = 0},
+    {.name = "solidAngle", .kind = reflect::FieldKind::Float, .offset = 4, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kLightProfileHeaderInfo{.name = "LightProfileHeader", .size = 8, .alignment = 4, .fields = kLightProfileHeaderFields};
+
 /// Every struct of engine/runtime/schema/cooked.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 8> kCookedTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 9> kCookedTypes{{
     &kFileHeaderInfo,
     &kManifestEntryInfo,
     &kMeshHeaderInfo,
@@ -532,6 +567,7 @@ inline constexpr std::array<const reflect::TypeInfo*, 8> kCookedTypes{{
     &kMaterialInfo,
     &kPartInfo,
     &kModelHeaderInfo,
+    &kLightProfileHeaderInfo,
 }};
 
 } // namespace reflection

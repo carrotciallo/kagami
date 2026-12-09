@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Per-source cooking: meta sidecars, glTF models, procedural meshes, textures and scenes.
 
+#include "cook_ies.hpp"
 #include "cook_mesh.hpp"
 #include "cooker.hpp"
 #include "ingest_gltf.hpp"
@@ -126,7 +127,7 @@ private:
     }
 };
 
-enum class SourceKind : std::uint8_t { Gltf, ProcMesh, Texture, Scene };
+enum class SourceKind : std::uint8_t { Gltf, ProcMesh, Texture, Scene, LightProfile };
 
 [[nodiscard]] Result<SourceKind> kindOf(const std::filesystem::path& path) {
     const std::string name = path.filename().string();
@@ -142,6 +143,9 @@ enum class SourceKind : std::uint8_t { Gltf, ProcMesh, Texture, Scene };
     if (name.ends_with(".png") || name.ends_with(".jpg") || name.ends_with(".hdr")) {
         return SourceKind::Texture;
     }
+    if (name.ends_with(".ies")) {
+        return SourceKind::LightProfile;
+    }
     return makeError(ErrorCode::Unsupported, std::format("{}: unknown source type", name));
 }
 
@@ -155,6 +159,8 @@ enum class SourceKind : std::uint8_t { Gltf, ProcMesh, Texture, Scene };
         return "kmodel";
     case AssetType::Scene:
         return "kscene";
+    case AssetType::LightProfile:
+        return "kies";
     }
     return "bin";
 }
@@ -493,6 +499,13 @@ Result<CookRecord> cookSource(const CookOptions& options, const Source& source, 
         cooked = texture
                      ? out.add(source.guid, {}, AssetType::Texture, runtime::writeKtx2(*texture))
                      : std::unexpected(texture.error());
+        break;
+    }
+    case SourceKind::LightProfile: {
+        auto profile = cookIes(source.bytes);
+        cooked = profile ? out.add(source.guid, {}, AssetType::LightProfile,
+                                   runtime::writeCookedLightProfile(*profile))
+                         : std::unexpected(profile.error());
         break;
     }
     }
