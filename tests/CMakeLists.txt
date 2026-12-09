@@ -381,12 +381,9 @@ if(NOT CMAKE_CROSSCOMPILING)
     add_executable(kagami_agent_mcp_gpu_tests
         rhi/rhi_gpu_main.cpp
         agent_mcp/mcp_gpu_test.cpp
-        agent_mcp/mcp_long_gpu_test.cpp
-        support/flip_compare.cpp)
-    # clang-analyzer follows a malloc path inside the vendored FLIP.h; the wrapper is not linted.
-    set_source_files_properties(support/flip_compare.cpp PROPERTIES SKIP_LINTING ON)
+        agent_mcp/mcp_long_gpu_test.cpp)
     target_link_libraries(kagami_agent_mcp_gpu_tests PRIVATE
-        kagami::agent_mcp kagami_stb kagami_flip doctest::doctest)
+        kagami::agent_mcp kagami_stb kagami_ldr_flip doctest::doctest)
     target_compile_definitions(kagami_agent_mcp_gpu_tests PRIVATE
         KAGAMI_RHI_SPIRV_DIR="${CMAKE_CURRENT_BINARY_DIR}/spirv"
         KAGAMI_SHADER_DIR="${KAGAMI_SHADER_DIR}"
