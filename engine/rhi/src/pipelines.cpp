@@ -261,6 +261,9 @@ void runPipelineJob(void* data) {
         record->status.store(PipelineStatus::Ready, std::memory_order_release);
     } else {
         logError("rhi: pipeline '{}' failed: {}", job->debugName, pipeline.error().message);
+        record->error = Error{
+            .code = pipeline.error().code,
+            .message = std::format("pipeline '{}': {}", job->debugName, pipeline.error().message)};
         record->status.store(PipelineStatus::Failed, std::memory_order_release);
     }
 }
@@ -379,6 +382,26 @@ PipelineStatus Device::pipelineStatus(PipelineHandle handle) const {
     const PipelineRecord* record = impl_->pipelines.get(handle);
     KAGAMI_ASSERT(record != nullptr, "stale or invalid PipelineHandle");
     return record->status.load(std::memory_order_acquire);
+}
+
+Result<void> Device::waitPipeline(PipelineHandle handle) {
+    Impl& d = *impl_;
+    const PipelineRecord* record = d.pipelines.get(handle);
+    KAGAMI_ASSERT(record != nullptr, "stale or invalid PipelineHandle");
+    if (record->counter) {
+        d.desc.jobs->wait(*record->counter);
+    }
+    const PipelineStatus status = record->status.load(std::memory_order_acquire);
+    KAGAMI_ASSERT(status != PipelineStatus::Pending, "pipeline build finished without a status");
+    if (status == PipelineStatus::Ready) {
+        return {};
+    }
+    // Builds run on job workers and only report errors; the device-lost transition happens
+    // here, on the owning thread.
+    if (record->error.code == ErrorCode::DeviceLost) {
+        return std::unexpected(d.fail(VK_ERROR_DEVICE_LOST, record->error.message));
+    }
+    return std::unexpected(record->error);
 }
 
 void Device::destroyPipeline(PipelineHandle handle) {

@@ -18,7 +18,6 @@
 #include <span>
 #include <string>
 #include <system_error>
-#include <thread>
 
 namespace rhi = kagami::rhi;
 namespace rg = kagami::rg;
@@ -27,12 +26,8 @@ using rhi::QueueType;
 
 namespace {
 
-void waitReady(const rhi::Device& device, rhi::PipelineHandle pipeline) {
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-    while (device.pipelineStatus(pipeline) == rhi::PipelineStatus::Pending &&
-           std::chrono::steady_clock::now() < deadline) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
+void waitReady(rhi::Device& device, rhi::PipelineHandle pipeline) {
+    test::unwrap(device.waitPipeline(pipeline), "waitPipeline");
     REQUIRE((device.pipelineStatus(pipeline) == rhi::PipelineStatus::Ready));
 }
 
@@ -116,11 +111,21 @@ TEST_CASE("async pipeline creation on the job system, persisted through the pipe
                                                   .colorFormats = formats,
                                                   .debugName = "cached_triangle"}),
                                               "createMeshPipelineAsync");
+        // Rejected before reaching the driver, so the job fails without a validation message.
+        const auto empty = test::value(device->createComputePipelineAsync(rhi::ComputePipelineDesc{
+                                           .compute = {{}, "computeMain"}, .debugName = "empty"}),
+                                       "createComputePipelineAsync");
         waitReady(*device, computePipeline);
         waitReady(*device, meshPipeline);
+        const auto failed = device->waitPipeline(empty);
+        REQUIRE_FALSE(failed.has_value());
+        CHECK((failed.error().code == kagami::ErrorCode::InvalidArgument));
+        CHECK(failed.error().message.contains("pipeline 'empty'"));
+        CHECK((device->pipelineStatus(empty) == rhi::PipelineStatus::Failed));
         test::unwrap(device->beginFrame(), "beginFrame"); // reaps the finished build jobs
         device->destroyPipeline(computePipeline);
         device->destroyPipeline(meshPipeline);
+        device->destroyPipeline(empty);
         test::unwrap(device->waitIdle(), "waitIdle");
         test::requireCleanValidation(*device);
     }
