@@ -310,6 +310,17 @@ endif()
 string(REPLACE "${_kagami_bc7_ub}"
     "packed_index[k / 8] |= (CGV_UINT32)(src_index[k] & 0x0F) << (shift % 32);"
     _kagami_bc7 "${_kagami_bc7}")
+# BC6H exports get_partition_subset(int,int,int) with different semantics and return type.
+# Return types are not mangled: an out-of-line BC7 inline call can bind to BC6H's strong
+# definition under sanitizers. Keep the BC7 lookup private, without changing the hot path.
+set(_kagami_bc7_partition
+    "INLINE CGV_UINT8 get_partition_subset(CGV_INT part_id, CGU_INT maxSubsets, CGV_INT index)")
+string(FIND "${_kagami_bc7}" "${_kagami_bc7_partition}" _kagami_bc7_partition_at)
+if(_kagami_bc7_partition_at EQUAL -1)
+    message(FATAL_ERROR "CMP_Core bc7_encode_kernel.cpp no longer matches the partition linkage patch")
+endif()
+string(REPLACE "${_kagami_bc7_partition}" "static ${_kagami_bc7_partition}"
+    _kagami_bc7 "${_kagami_bc7}")
 file(CONFIGURE OUTPUT "${_kagami_generated}/cmp_core/bc7_encode_kernel.cpp"
     CONTENT "${_kagami_bc7}" @ONLY)
 list(APPEND _kagami_cmp_sources "${_kagami_generated}/cmp_core/bc7_encode_kernel.cpp")
