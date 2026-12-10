@@ -151,18 +151,18 @@ TEST_CASE("R-GI: indirect lighting in a Cornell box with a thin dividing wall") 
     // Rotated quads map local (X, Y) to: up/down (X, -Z or Z), right/left (-Z or Z, Y). Edges that
     // meet another face run 1 cm past it, so rasterization leaves no crack along the corners.
     const std::array placements{
-        placeAt({-0.3425, 0.0, -0.005}, {1.335F, 2.01F, 1.0F}, up),  // 0 floor, lit part
-        placeAt({0.6675, 0.0, -0.405}, {0.685F, 1.21F, 1.0F}, up),   // 1 floor behind the wall
-        placeAt({0.6675, 0.0, 0.6}, {0.685F, 0.8F, 1.0F}, up),       // 2 floor in front of it
-        placeAt({0.0, 2.0, -0.005}, {2.02F, 2.01F, 1.0F}, down),     // 3 ceiling
-        placeAt({-0.3425, 1.0, -1.0}, {1.335F, 2.02F, 1.0F}, {}),    // 4 back wall, lit part
-        placeAt({0.6675, 1.0, -1.0}, {0.685F, 2.02F, 1.0F}, {}),     // 5 back wall behind the wall
-        placeAt({-1.0, 1.0, -0.005}, {2.01F, 2.02F, 1.0F}, right),   // 6 red wall
-        placeAt({1.0, 1.0, -0.005}, {2.01F, 2.02F, 1.0F}, left),     // 7 green wall
-        placeAt({0.275, 1.0, -0.405}, {1.21F, 2.02F, 1.0F}, left),   // 8 divider, lit face
-        placeAt({0.325, 1.0, -0.405}, {1.21F, 2.02F, 1.0F}, right),  // 9 divider, shaded face
-        placeAt({0.3, 1.0, 0.2}, {0.05F, 2.02F, 1.0F}, {}),          // 10 divider, front edge
-        placeAt({-0.45, 0.25, -0.2}, {0.25F, 0.25F, 0.25F}, {})};    // 11 glossy ball
+        placeAt({-0.3425, 0.0, -0.005}, {1.335F, 2.01F, 1.0F}, up), // 0 floor, lit part
+        placeAt({0.6675, 0.0, -0.405}, {0.685F, 1.21F, 1.0F}, up),  // 1 floor behind the wall
+        placeAt({0.6675, 0.0, 0.6}, {0.685F, 0.8F, 1.0F}, up),      // 2 floor in front of it
+        placeAt({0.0, 2.0, -0.005}, {2.02F, 2.01F, 1.0F}, down),    // 3 ceiling
+        placeAt({-0.3425, 1.0, -1.0}, {1.335F, 2.02F, 1.0F}, {}),   // 4 back wall, lit part
+        placeAt({0.6675, 1.0, -1.0}, {0.685F, 2.02F, 1.0F}, {}),    // 5 back wall behind the wall
+        placeAt({-1.0, 1.0, -0.005}, {2.01F, 2.02F, 1.0F}, right),  // 6 red wall
+        placeAt({1.0, 1.0, -0.005}, {2.01F, 2.02F, 1.0F}, left),    // 7 green wall
+        placeAt({0.275, 1.0, -0.405}, {1.21F, 2.02F, 1.0F}, left),  // 8 divider, lit face
+        placeAt({0.325, 1.0, -0.405}, {1.21F, 2.02F, 1.0F}, right), // 9 divider, shaded face
+        placeAt({0.3, 1.0, 0.2}, {0.05F, 2.02F, 1.0F}, {}),         // 10 divider, front edge
+        placeAt({-0.45, 0.25, -0.2}, {0.25F, 0.25F, 0.25F}, {})};   // 11 glossy ball
     const renderer::MeshId sphere = f.addMesh(makeSphere(32, 64));
     std::vector<renderer::InstanceDesc> instances;
     instances.reserve(placements.size());
@@ -180,10 +180,8 @@ TEST_CASE("R-GI: indirect lighting in a Cornell box with a thin dividing wall") 
         .intensity = 400.0F,
         .size = {0.5F, 0.5F}}};
     const renderer::CameraDesc camera = cameraAt({0.0, 1.0, 3.4});
-    const renderer::FrameDesc frame{.camera = camera,
-                                    .previousCamera = camera,
-                                    .instances = instances,
-                                    .lights = lights};
+    const renderer::FrameDesc frame{
+        .camera = camera, .previousCamera = camera, .instances = instances, .lights = lights};
     const renderer::FrameTarget target{.extent = kGateExtent};
 
     const renderer::FrameReadback reference =
@@ -203,8 +201,8 @@ TEST_CASE("R-GI: indirect lighting in a Cornell box with a thin dividing wall") 
     const double shadedReference = maskedLuminance(reference, pixelInstances, shaded);
     const double shadedRealtime = maskedLuminance(realtime, pixelInstances, shaded);
     MESSAGE("R-GI Cornell box: mean luminance error "
-            << m.meanError << ", p95 " << m.p95Error << ", mean FLIP " << m.flip
-            << ", shaded side " << shadedRealtime << " vs reference " << shadedReference);
+            << m.meanError << ", p95 " << m.p95Error << ", mean FLIP " << m.flip << ", shaded side "
+            << shadedRealtime << " vs reference " << shadedReference);
     CHECK(m.nonFinite == 0);
     CHECK(m.meanError <= 0.05);
     CHECK(m.p95Error <= 0.20);

@@ -50,12 +50,13 @@ Result<void> Renderer::Impl::ensureRadianceCache() {
 void Renderer::Impl::declareIndirectLighting() {
     const auto import = [&](rhi::BufferHandle buffer, bool written, std::string_view name) {
         return graph.importBuffer(
-            buffer, rg::ImportDesc{.state = written ? kComputeRead : rg::ResourceState{}, .name = name});
+            buffer,
+            rg::ImportDesc{.state = written ? kComputeRead : rg::ResourceState{}, .name = name});
     };
     ids.radianceCache = import(radianceCache, cacheWritten, "radiance_cache");
     ids.cacheStaging = import(cacheStaging, cacheWritten, "radiance_cache_staging");
-    ids.giHistoryIn = import(giHistory[historyParity].buffer, giHistory[historyParity].written,
-                             "gi_history_in");
+    ids.giHistoryIn =
+        import(giHistory[historyParity].buffer, giHistory[historyParity].written, "gi_history_in");
     ids.giHistoryOut = import(giHistory[1 - historyParity].buffer,
                               giHistory[1 - historyParity].written, "gi_history_out");
     const std::uint64_t pixels = std::uint64_t{frameExtent.width} * frameExtent.height;
@@ -67,15 +68,13 @@ void Renderer::Impl::declareIndirectLighting() {
     if (clearCache || !cacheWritten) {
         // A new cache, or a scene, camera or light commit: start from empty slots.
         const bool clearStaging = !cacheWritten;
-        auto pass = graph.addPass("cache_clear", rhi::QueueType::Graphics,
-                                  [this, clearStaging](rg::PassContext& c) {
-                                      c.commands().fillBuffer(c.buffer(ids.radianceCache), 0,
-                                                              kCacheTableBytes, 0);
-                                      if (clearStaging) {
-                                          c.commands().fillBuffer(c.buffer(ids.cacheStaging), 0,
-                                                                  kCacheStagingBytes, 0);
-                                      }
-                                  });
+        auto pass = graph.addPass(
+            "cache_clear", rhi::QueueType::Graphics, [this, clearStaging](rg::PassContext& c) {
+                c.commands().fillBuffer(c.buffer(ids.radianceCache), 0, kCacheTableBytes, 0);
+                if (clearStaging) {
+                    c.commands().fillBuffer(c.buffer(ids.cacheStaging), 0, kCacheStagingBytes, 0);
+                }
+            });
         ids.radianceCache = pass.write(ids.radianceCache, rg::Access::TransferDst);
         if (clearStaging) {
             ids.cacheStaging = pass.write(ids.cacheStaging, rg::Access::TransferDst);
@@ -135,12 +134,12 @@ void Renderer::Impl::declareIndirectLighting() {
     {
         auto pass = graph.addPass("gi_reuse", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
             c.commands().bindPipeline(pipelines.giReuse);
-            c.commands().pushConstants(gpu::GiReuseParams{
-                .frame = frameAddress,
-                .gbuffer = gbufferSlots(c),
-                .indirect = storageSlot(c, ids.indirect),
-                .reservoirs = device->bufferAddress(c.buffer(ids.giReservoirs)),
-                .history = device->bufferAddress(c.buffer(ids.giHistoryOut))});
+            c.commands().pushConstants(
+                gpu::GiReuseParams{.frame = frameAddress,
+                                   .gbuffer = gbufferSlots(c),
+                                   .indirect = storageSlot(c, ids.indirect),
+                                   .reservoirs = device->bufferAddress(c.buffer(ids.giReservoirs)),
+                                   .history = device->bufferAddress(c.buffer(ids.giHistoryOut))});
             c.commands().dispatch(groups[0], groups[1], 1);
         });
         readShading(pass);

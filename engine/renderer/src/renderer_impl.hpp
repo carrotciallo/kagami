@@ -199,13 +199,13 @@ struct FrameIds {
     rg::TextureId historyOut;
     rg::TextureId distanceIn;
     rg::TextureId distanceOut;
-    rg::BufferId diHistoryIn;  ///< gpu::DiHistory per pixel, previous frame.
-    rg::BufferId diHistoryOut; ///< gpu::DiHistory per pixel, this frame.
-    rg::BufferId diTiles;      ///< gpu::DiTileSample[kDiTileCount * kDiTileSize], this frame.
-    rg::BufferId diReservoirs; ///< gpu::DiReservoir per pixel: initial plus temporal.
-    rg::BufferId giHistoryIn;  ///< gpu::GiReservoir per pixel, previous frame.
-    rg::BufferId giHistoryOut; ///< gpu::GiReservoir per pixel, this frame.
-    rg::BufferId giReservoirs; ///< gpu::GiReservoir per pixel: initial plus temporal.
+    rg::BufferId diHistoryIn;   ///< gpu::DiHistory per pixel, previous frame.
+    rg::BufferId diHistoryOut;  ///< gpu::DiHistory per pixel, this frame.
+    rg::BufferId diTiles;       ///< gpu::DiTileSample[kDiTileCount * kDiTileSize], this frame.
+    rg::BufferId diReservoirs;  ///< gpu::DiReservoir per pixel: initial plus temporal.
+    rg::BufferId giHistoryIn;   ///< gpu::GiReservoir per pixel, previous frame.
+    rg::BufferId giHistoryOut;  ///< gpu::GiReservoir per pixel, this frame.
+    rg::BufferId giReservoirs;  ///< gpu::GiReservoir per pixel: initial plus temporal.
     rg::BufferId radianceCache; ///< gpu::CacheSlot[kCacheSlots].
     rg::BufferId cacheStaging;  ///< gpu::CacheStaging[kCacheSlots].
     rg::TextureId radiance;
