@@ -209,6 +209,9 @@ struct RenderGraph::Impl {
     Result<void> preparePhysical(SlotCache& slot);
     [[nodiscard]] bool cacheMatches(const SlotCache& slot) const;
     Result<void> createPhysical(SlotCache& slot);
+    /// Retires the slot's placed resources and keeps its memory block.
+    void releaseEntries(SlotCache& slot) const;
+    /// Retires the placed resources and the memory block.
     void releaseSlot(SlotCache& slot) const;
     Result<rhi::SyncPoint> submitBatch(const RenderGraph& graph, SlotCache& slot,
                                        std::uint32_t index);
