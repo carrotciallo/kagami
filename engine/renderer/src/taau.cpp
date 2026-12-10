@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: Apache-2.0
+// TAAU (docs/rendering.md §7.1–§7.2): internal extent and jitter per frame, and the taau pass
+// that upscales the scene radiance to the native extent.
+
+#include "renderer_impl.hpp"
+
+#include <kagami/core/error.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <variant>
+
+namespace kagami::renderer {
+namespace {
+
+constexpr auto kCompute = rg::ShaderStages::Compute;
+constexpr rg::ResourceState kSampled{.access = rg::Access::SampledRead, .stages = kCompute};
+
+/// Radical inverse of `index` in `base` (Halton sequence).
+[[nodiscard]] float halton(std::uint32_t index, std::uint32_t base) {
+    float result = 0.0F;
+    float fraction = 1.0F;
+    for (; index > 0; index /= base) {
+        fraction /= static_cast<float>(base);
+        result += fraction * static_cast<float>(index % base);
+    }
+    return result;
+}
+
+/// Per-axis internal size: `native * scale` rounded to a multiple of 8 px (§7.3).
+[[nodiscard]] std::uint32_t internalSize(std::uint32_t native, float scale) {
+    const auto blocks = std::lround(static_cast<double>(native) * scale / 8.0);
+    return std::clamp(static_cast<std::uint32_t>(blocks) * 8U, std::min(8U, native), native);
+}
+
+} // namespace
+
+Result<void> Renderer::Impl::beginUpscaling(const FrameDesc& frame,
+                                            const FrameTarget& frameTarget) {
+    const platform::Extent target = frameTarget.extent;
+    nativeExtent = target;
+    frameExtent = target;
+    jitter = {};
+    upscaled = std::holds_alternative<Taau>(frame.upscaling);
+    if (upscaled) {
+        const float scale = std::get<Taau>(frame.upscaling).renderScale;
+        if (std::isnan(scale) || scale < 0.5F || scale > 1.0F) {
+            return makeError(ErrorCode::InvalidArgument, "TAAU render scale must be in [0.5, 1]");
+        }
+        if (frame.accumulation != Accumulation::Temporal) {
+            return makeError(ErrorCode::InvalidArgument, "TAAU needs Temporal accumulation");
+        }
+        const Readback internal = Readback::Motion | Readback::Visibility | Readback::Depth;
+        if ((static_cast<std::uint8_t>(frameTarget.readbacks) &
+             static_cast<std::uint8_t>(internal)) != 0) {
+            return makeError(ErrorCode::InvalidArgument,
+                             "internal-resolution readbacks need NoUpscale");
+        }
+        frameExtent = {internalSize(target.width, scale), internalSize(target.height, scale)};
+        // phaseCount = clamp(8 * (native / internal)^2, 8, 32), the ratio taken over the area.
+        const double ratio = (static_cast<double>(target.width) * target.height) /
+                             (static_cast<double>(frameExtent.width) * frameExtent.height);
+        const auto phases =
+            std::clamp(static_cast<std::uint32_t>(std::lround(8.0 * ratio)), 8U, 32U);
+        jitterIndex = (jitterIndex + 1) % phases;
+        jitter = {halton(jitterIndex + 1, 2) - 0.5F, halton(jitterIndex + 1, 3) - 0.5F};
+        taauMaxHistory = static_cast<float>(std::max(16U, phases));
+        if (!taauHistory[0].texture.isValid() || taauExtent.width != target.width ||
+            taauExtent.height != target.height) {
+            for (HistoryTexture& h : taauHistory) {
+                device->destroyTexture(h.texture);
+                auto texture = device->createTexture(rhi::TextureDesc{
+                    .width = target.width,
+                    .height = target.height,
+                    .format = rhi::Format::Rgba16Float,
+                    .usage = rhi::TextureUsage::Storage | rhi::TextureUsage::Sampled,
+                    .category = rhi::MemoryCategory::TransientTargets,
+                    .debugName = "taau_history"});
+                if (!texture) {
+                    return std::unexpected(texture.error());
+                }
+                h = {.texture = *texture};
+            }
+            taauExtent = target;
+            taauValid = false;
+        }
+    }
+    if (prevInternalExtent.width == 0) {
+        prevInternalExtent = frameExtent;
+    }
+    groups = {(frameExtent.width + 7) / 8, (frameExtent.height + 7) / 8};
+    nativeGroups = {(nativeExtent.width + 7) / 8, (nativeExtent.height + 7) / 8};
+    return {};
+}
+
+void Renderer::Impl::declareTaau(bool reset) {
+    if (!upscaled) {
+        ids.output = ids.radiance;
+        return;
+    }
+    const HistoryTexture& in = taauHistory.at(historyParity);
+    const HistoryTexture& out = taauHistory.at(1 - historyParity);
+    ids.taauHistoryIn = graph.importTexture(
+        in.texture, rg::ImportDesc{.state = in.written ? kSampled : rg::ResourceState{},
+                                   .name = "taau_history"});
+    ids.taauHistoryOut = graph.importTexture(
+        out.texture, rg::ImportDesc{.state = out.written ? kSampled : rg::ResourceState{},
+                                    .name = "taau_history"});
+    ids.output = createNativeTarget(rhi::Format::Rgba32Float,
+                                    rhi::TextureUsage::Storage | rhi::TextureUsage::TransferSrc,
+                                    "radiance_native");
+    const std::uint32_t valid = reset || !taauValid ? 0U : 1U;
+    auto pass = graph.addPass("taau", rhi::QueueType::Graphics, [this, valid](rg::PassContext& c) {
+        c.commands().bindPipeline(pipelines.taau);
+        c.commands().pushConstants(
+            gpu::TaauParams{.frame = frameAddress,
+                            .radiance = storageSlot(c, ids.radiance),
+                            .motion = storageSlot(c, ids.motion),
+                            .reactive = storageSlot(c, ids.reactive),
+                            .position = storageSlot(c, ids.gbuffer[0]),
+                            .historyIn = c.device().sampledIndex(c.texture(ids.taauHistoryIn)),
+                            .historyOut = storageSlot(c, ids.taauHistoryOut),
+                            .output = storageSlot(c, ids.output),
+                            .historyValid = valid,
+                            .maxHistory = taauMaxHistory});
+        c.commands().dispatch(nativeGroups[0], nativeGroups[1], 1);
+    });
+    pass.read(ids.scene, rg::Access::StorageRead, kCompute);
+    for (const rg::TextureId t : {ids.radiance, ids.motion, ids.reactive, ids.gbuffer[0]}) {
+        pass.read(t, rg::Access::StorageRead, kCompute);
+    }
+    pass.read(ids.taauHistoryIn, rg::Access::SampledRead, kCompute);
+    ids.taauHistoryOut = pass.write(ids.taauHistoryOut, rg::Access::StorageWrite, kCompute);
+    ids.output = pass.write(ids.output, rg::Access::StorageWrite, kCompute);
+    graph.exportTexture(ids.taauHistoryIn, kSampled);
+    graph.exportTexture(ids.taauHistoryOut, kSampled);
+}
+
+} // namespace kagami::renderer

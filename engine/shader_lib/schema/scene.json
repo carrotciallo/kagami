@@ -197,7 +197,7 @@
       {"name": "sky", "type": "address", "pointee": "SkyRecord", "doc": "Valid with kFrameAtmosphere."},
       {"name": "environment", "type": "float3", "doc": "Uniform environment radiance, linear Rec.2020 nits."},
       {"name": "exposure", "type": "float", "doc": "1 / (1.2 * 2^EV100)."},
-      {"name": "extent", "type": "uint2"},
+      {"name": "extent", "type": "uint2", "doc": "Internal (render) extent: every internal target and dispatch (docs/rendering.md §7)."},
       {"name": "lightCount", "type": "uint32"},
       {"name": "tlas", "type": "uint32", "doc": "gAccelerationStructures slot."},
       {"name": "frameIndex", "type": "uint32"},
@@ -214,7 +214,11 @@
       {"name": "cacheCellX", "type": "int32", "doc": "Radiance cache: the camera's level-0 cell, floor(position / 0.025 m) in double (+-53,000 km)."},
       {"name": "cacheCellY", "type": "int32"},
       {"name": "cacheCellZ", "type": "int32"},
-      {"name": "cacheRemainder", "type": "float3", "doc": "Camera position minus its level-0 cell corner, meters, in [0, 0.025)."}
+      {"name": "cacheRemainder", "type": "float3", "doc": "Camera position minus its level-0 cell corner, meters, in [0, 0.025)."},
+      {"name": "jitter", "type": "float2", "doc": "Sub-pixel jitter, internal pixels (docs/rendering.md §7.1): pixel p samples p + 0.5 + jitter. viewProjection and inverseViewProjection include it; prevViewProjection and motion do not."},
+      {"name": "prevJitter", "type": "float2", "doc": "The previous frame's jitter, internal pixels of prevInternalExtent."},
+      {"name": "nativeExtent", "type": "uint2", "doc": "Output extent after the upscaler; equals extent without one."},
+      {"name": "prevInternalExtent", "type": "uint2", "doc": "The previous frame's extent, for internal histories across a scale change (docs/rendering.md §7.1)."}
     ]},
     {"name": "PickResult", "gpu": true, "stride": 32,
      "doc": "Output of the pick pass. `position` is camera-relative; the CPU adds the origin in double.",

@@ -160,6 +160,7 @@ struct Pipelines {
     rhi::PipelineHandle dnStabilize;
     rhi::PipelineHandle accumulate;
     rhi::PipelineHandle spatial;
+    rhi::PipelineHandle taau;
     rhi::PipelineHandle drt;
     rhi::PipelineHandle encode;
     rhi::PipelineHandle pick;
@@ -171,20 +172,33 @@ struct Pipelines {
     rhi::PipelineHandle skyImportance;
     rhi::PipelineHandle aerialPerspective;
 
-    [[nodiscard]] std::array<rhi::PipelineHandle, 25> all() const {
-        return {visbuffer,        resolve,
-                diPresample,      diCandidates,
-                diReuse,          cacheUpdate,
-                cacheResolve,     giTrace,
-                giReuse,          specTrace,
-                dnTemporal,       dnAtrous,
-                dnStabilize,      accumulate,
-                spatial,          drt,
-                encode,           pick,
-                bsdfLuts,         reference,
-                skyTransmittance, skyMultiScattering,
-                skyView,          skyImportance,
-                aerialPerspective};
+    [[nodiscard]] std::array<rhi::PipelineHandle, 26> all() const {
+        return {visbuffer,
+                resolve,
+                diPresample,
+                diCandidates,
+                diReuse,
+                cacheUpdate,
+                cacheResolve,
+                giTrace,
+                giReuse,
+                specTrace,
+                dnTemporal,
+                dnAtrous,
+                dnStabilize,
+                accumulate,
+                spatial,
+                drt,
+                encode,
+                pick,
+                bsdfLuts,
+                reference,
+                skyTransmittance,
+                skyMultiScattering,
+                skyView,
+                skyImportance,
+                aerialPerspective,
+                taau};
     }
 };
 
@@ -197,6 +211,7 @@ struct FrameIds {
     rg::TextureId visibility;
     rg::TextureId depth;
     rg::TextureId motion;
+    rg::TextureId reactive;
     std::array<rg::TextureId, 4> gbuffer; ///< position, normal, geometric, albedo
     /// diffuse, specular, diffuseAlbedo, specularAlbedo, emission (gpu::SignalSlots).
     std::array<rg::TextureId, 5> signals;
@@ -218,7 +233,12 @@ struct FrameIds {
     rg::BufferId giReservoirs;  ///< gpu::GiReservoir per pixel: initial plus temporal.
     rg::BufferId radianceCache; ///< gpu::CacheSlot[kCacheSlots].
     rg::BufferId cacheStaging;  ///< gpu::CacheStaging[kCacheSlots].
-    rg::TextureId radiance;
+    rg::TextureId radiance;     ///< Internal scene radiance.
+    /// What drt and the Radiance readback read: `radiance`, or taau's native output. Pass
+    /// callbacks read ids at execution, so a pass never re-points an id at another resource.
+    rg::TextureId output;
+    rg::TextureId taauHistoryIn;
+    rg::TextureId taauHistoryOut;
     rg::TextureId hudless;
     rg::TextureId target;
     rg::BufferId readback;
@@ -319,6 +339,18 @@ struct Renderer::Impl {
     std::array<std::array<HistoryTexture, kDenoiserTextureCount>, 2> denoiser{};
     platform::Extent denoiserExtent;
     bool denoiserValid = false;
+    /// TAAU (taau.cpp): native ping-pong histories, created by the first upscaled frame;
+    /// taauValid when the previous frame wrote taauHistory[historyParity].
+    bool taauValid = false;
+    bool upscaled = false; ///< This frame runs TAAU.
+    std::array<HistoryTexture, 2> taauHistory{};
+    platform::Extent taauExtent;
+    std::uint32_t jitterIndex = 0; ///< Halton phase of this frame.
+    float taauMaxHistory = 16.0F;  ///< max(16, phaseCount).
+    gpu::Float2 jitter{};          ///< Internal pixels (gpu::FrameConstants::jitter).
+    /// The previous frame's jitter and internal extent (commitHistories).
+    gpu::Float2 prevJitter{};
+    platform::Extent prevInternalExtent;
 
     FrameIds ids;
     SceneLayout scene;
@@ -326,8 +358,10 @@ struct Renderer::Impl {
     std::uint32_t instanceCount = 0;
     std::uint32_t lastTriangles = 0;
     std::uint64_t frameAddress = 0;
-    platform::Extent frameExtent;
+    platform::Extent frameExtent;          ///< Internal extent.
     std::array<std::uint32_t, 2> groups{}; ///< 8x8 compute workgroups covering frameExtent.
+    platform::Extent nativeExtent;         ///< Target extent; frameExtent without upscaling.
+    std::array<std::uint32_t, 2> nativeGroups{};
     ReadbackRequest readback;
 
     // Per-frame push constants, written while declaring and read by pass callbacks.
@@ -404,6 +438,8 @@ private:
     // Frame declaration steps (frame.cpp), in pass order.
     [[nodiscard]] rg::TextureId createTarget(rhi::Format format, rhi::TextureUsage usage,
                                              std::string_view name);
+    [[nodiscard]] rg::TextureId createNativeTarget(rhi::Format format, rhi::TextureUsage usage,
+                                                   std::string_view name);
     void declareTlas(std::span<const rg::AccelerationStructureId> blas, const FrameSlot& slot);
     void declareGeometry(bool readbackDepth);
     /// Temporal and Mean: ReSTIR DI and indirect passes. Converge: the reference path tracer.
@@ -417,6 +453,11 @@ private:
     /// Temporal (denoise.cpp): the engine denoiser and remodulate, writing `ids.radiance`.
     [[nodiscard]] Result<void> ensureDenoiser(platform::Extent extent);
     void declareDenoiser(bool reset);
+    /// TAAU (taau.cpp): picks this frame's extents and jitter, before writeScene().
+    [[nodiscard]] Result<void> beginUpscaling(const FrameDesc& frame,
+                                              const FrameTarget& frameTarget);
+    /// Sets `ids.output`: `ids.radiance`, or in an upscaled frame its TAAU upscale.
+    void declareTaau(bool reset);
     void declareOutput(const FrameDesc& frame, const FrameTarget& target);
     /// After a frame executes: marks what it wrote and flips the history parity.
     void commitHistories(Accumulation accumulation);

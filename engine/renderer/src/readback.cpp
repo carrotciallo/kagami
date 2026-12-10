@@ -35,7 +35,7 @@ constexpr auto kCompute = rg::ShaderStages::Compute;
 Result<ReadbackLayout> Renderer::Impl::declareReadbacks(const FrameTarget& target,
                                                         FrameSlot& slot) {
     const Readback flags = target.readbacks;
-    const ReadbackLayout layout = readbackLayout(frameExtent);
+    const ReadbackLayout layout = readbackLayout(nativeExtent);
     if (slot.readbackCapacity < layout.size) {
         device->destroyBuffer(slot.readback);
         auto buffer = device->createBuffer(
@@ -54,23 +54,19 @@ Result<ReadbackLayout> Renderer::Impl::declareReadbacks(const FrameTarget& targe
     ids.readback = graph.importBuffer(slot.readback, rg::ImportDesc{.name = "readback"});
 
     if (has(flags, Readback::Pick)) {
-        pickPixel = {std::min(target.pickPixel[0], frameExtent.width - 1),
-                     std::min(target.pickPixel[1], frameExtent.height - 1)};
+        pickPixel = {std::min(target.pickPixel[0], nativeExtent.width - 1),
+                     std::min(target.pickPixel[1], nativeExtent.height - 1)};
         const std::uint64_t result = device->bufferAddress(slot.readback) + layout.pick;
         auto pass =
             graph.addPass("pick", rhi::QueueType::Graphics, [this, result](rg::PassContext& c) {
                 c.commands().bindPipeline(pipelines.pick);
-                c.commands().pushConstants(
-                    gpu::PickParams{.frame = frameAddress,
-                                    .result = result,
-                                    .visibility = storageSlot(c, ids.visibility),
-                                    .position = storageSlot(c, ids.gbuffer[0]),
-                                    .pixel = {pickPixel[0], pickPixel[1]}});
+                c.commands().pushConstants(gpu::PickParams{.frame = frameAddress,
+                                                           .result = result,
+                                                           .pixel = {pickPixel[0], pickPixel[1]}});
                 c.commands().dispatch(1, 1, 1);
             });
         pass.read(ids.scene, rg::Access::StorageRead, kCompute);
-        pass.read(ids.visibility, rg::Access::StorageRead, kCompute);
-        pass.read(ids.gbuffer[0], rg::Access::StorageRead, kCompute);
+        pass.read(ids.tlas, rg::Access::AccelerationStructureRead, kCompute);
         ids.readback = pass.write(ids.readback, rg::Access::StorageWrite, kCompute);
     }
 
@@ -78,16 +74,16 @@ Result<ReadbackLayout> Renderer::Impl::declareReadbacks(const FrameTarget& targe
         Readback flag;
         rg::TextureId texture;
     };
-    const std::array copies{Copy{Readback::Radiance, ids.radiance},
+    const std::array copies{Copy{Readback::Radiance, ids.output},
                             Copy{Readback::Display, ids.target}, Copy{Readback::Motion, ids.motion},
                             Copy{Readback::Visibility, ids.visibility},
                             Copy{Readback::Depth, ids.depth}};
     if (std::ranges::any_of(copies, [&](const Copy& c) { return has(flags, c.flag); })) {
         auto pass =
             graph.addPass("readback", rhi::QueueType::Graphics, [this, flags](rg::PassContext& c) {
-                const ReadbackLayout offsets = readbackLayout(frameExtent);
+                const ReadbackLayout offsets = readbackLayout(nativeExtent);
                 const std::array sources{
-                    std::tuple{Readback::Radiance, ids.radiance, offsets.radiance},
+                    std::tuple{Readback::Radiance, ids.output, offsets.radiance},
                     std::tuple{Readback::Display, ids.target, offsets.display},
                     std::tuple{Readback::Motion, ids.motion, offsets.motion},
                     std::tuple{Readback::Visibility, ids.visibility, offsets.visibility},

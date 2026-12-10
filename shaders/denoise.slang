@@ -9,6 +9,7 @@ import "kagami/shader_lib/scene.slang";
 import "kagami/shader_lib/passes.slang";
 import "common/color.slang";
 import "common/denoise.slang";
+import "common/geometry.slang";
 import "common/random.slang";
 import "common/signals.slang";
 
@@ -177,7 +178,7 @@ void dnTemporalMain(uint3 id : SV_DispatchThreadID)
     float4 fastIn = float4(0.0);
     if (p.reset == 0)
     {
-        float2 surfacePixel = surfacePrevPixel(p.motion, id.xy);
+        float2 surfacePixel = previousPixel(frame, id.xy, gStorageTextures[p.motion][id.xy].xy);
         diffuseTaps = historyTaps(frame, p.surfaces, p.guide, current, surfacePixel);
         float3 specularPixel =
             specularPrevPixel(frame, p.surfaces, surfacePixel, p.fastIn, current, specularInput.value.a);

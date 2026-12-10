@@ -52,6 +52,7 @@ constexpr auto kPasses = std::to_array<std::string_view>({"upload",
                                                           "accumulate",
                                                           "spatial",
                                                           "reference_pt",
+                                                          "taau",
                                                           "drt",
                                                           "encode",
                                                           "pick"});
@@ -229,6 +230,14 @@ TEST_CASE("every renderer pass runs: lights, atmosphere, all accumulation modes 
     frame.view = renderer::DebugView::InstanceIds;
     (void)renderOne(Readback::Display);
     frame.view = renderer::DebugView::Lit;
+
+    // TAAU at half resolution (24x16 internal), with a pick through the upscaled frame.
+    frame.upscaling = renderer::Taau{.renderScale = 0.5F};
+    (void)renderOne(Readback::None);
+    const auto upscaled = renderOne(Readback::Radiance | Readback::Display | Readback::Pick);
+    CHECK(upscaled.radiance.size() == std::size_t{48} * 32 * 4);
+    CHECK(upscaled.pick.has_value());
+    frame.upscaling = renderer::NoUpscale{};
 
     // Pass timings lag kFramesInFlight frames: flush them.
     for (std::uint32_t i = 0; i < rhi::kFramesInFlight + 1; ++i) {

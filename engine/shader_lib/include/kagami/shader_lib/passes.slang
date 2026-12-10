@@ -269,6 +269,21 @@ struct DrtParams
     uint view;
 };
 
+struct TaauParams
+{
+    FrameConstants* frame;
+    uint radiance;
+    uint motion;
+    uint reactive;
+    uint position;
+    uint historyIn;
+    uint historyOut;
+    uint output;
+    uint historyValid;
+    float maxHistory;
+    uint padding;
+};
+
 struct SkyParams
 {
     FrameConstants* frame;
@@ -289,7 +304,5 @@ struct PickParams
 {
     FrameConstants* frame;
     PickResult* result;
-    uint visibility;
-    uint position;
     uint2 pixel;
 };

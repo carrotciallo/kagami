@@ -313,8 +313,17 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
         }
     }
 
-    const float aspect = static_cast<float>(extent.width) / static_cast<float>(extent.height);
-    const Mat4 vp = viewProjection(frame.camera, origin, aspect);
+    // The native aspect: the internal extent is rounded to 8 px, so its pixels may be non-square.
+    const float aspect =
+        static_cast<float>(nativeExtent.width) / static_cast<float>(nativeExtent.height);
+    // docs/rendering.md §7.1: shift the projection by -jitter internal pixels, so pixel p samples
+    // the unjittered point p + 0.5 + jitter; the inverse shifts back. prevViewProjection stays
+    // unjittered for motion.
+    const float jx = -2.0F * jitter.x / static_cast<float>(extent.width);
+    const float jy = -2.0F * jitter.y / static_cast<float>(extent.height);
+    const Mat4 shift{{{{1, 0, 0, jx}, {0, 1, 0, jy}, {0, 0, 1, 0}, {0, 0, 0, 1}}}};
+    const Mat4 unshift{{{{1, 0, 0, -jx}, {0, 1, 0, -jy}, {0, 0, 1, 0}, {0, 0, 0, 1}}}};
+    const Mat4 vp = shift * viewProjection(frame.camera, origin, aspect);
     constants.viewProjection = toGpu(vp);
     constants.prevViewProjection = toGpu(viewProjection(frame.previousCamera, origin, aspect));
     constants.prevOriginDelta = toGpu(toCameraRelative(frame.previousCamera.position, origin));
@@ -333,7 +342,7 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     constants.cacheCellY = cell[1];
     constants.cacheCellZ = cell[2];
     constants.cacheRemainder = {remainder[0], remainder[1], remainder[2]};
-    constants.inverseViewProjection = toGpu(inverseViewProjection(frame.camera, aspect));
+    constants.inverseViewProjection = toGpu(inverseViewProjection(frame.camera, aspect) * unshift);
     // Gribb-Hartmann planes for Vulkan clip space: -w <= x, y <= w and z <= w (reverse-Z near).
     const auto& m = vp.rows;
     const std::array<Vec4, 5> planes{
@@ -363,6 +372,10 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     constants.environment = {environment[0], environment[1], environment[2]};
     constants.exposure = 1.0F / (1.2F * std::exp2(frame.camera.ev100));
     constants.extent = {extent.width, extent.height};
+    constants.jitter = jitter;
+    constants.prevJitter = prevJitter;
+    constants.nativeExtent = {nativeExtent.width, nativeExtent.height};
+    constants.prevInternalExtent = {prevInternalExtent.width, prevInternalExtent.height};
     constants.lightCount = static_cast<std::uint32_t>(lights.size());
     constants.tlas = device->accelerationStructureIndex(slot.tlas);
     constants.frameIndex = frame.frameIndex;

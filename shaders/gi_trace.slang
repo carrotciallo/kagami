@@ -106,10 +106,10 @@ void giTraceMain(uint3 id : SV_DispatchThreadID)
     addSpecular(gParams.signals, id.xy, missed.specular, kMaxHitDistance, frame.exposure);
     if (gParams.temporal != 0)
     {
-        float2 previous = float2(id.xy) + 0.5 + gStorageTextures[gParams.motion][id.xy].xy;
-        if (all(previous >= 0.0) && all(previous < float2(frame.extent)))
+        float2 previous = previousPixel(frame, id.xy, gStorageTextures[gParams.motion][id.xy].xy);
+        if (all(previous >= 0.0) && all(previous < float2(frame.prevInternalExtent)))
         {
-            uint p = uint(previous.y) * frame.extent.x + uint(previous.x);
+            uint p = uint(previous.y) * frame.prevInternalExtent.x + uint(previous.x);
             DiReceiver there = unpackSurface(frame.bsdfLuts, gParams.surfaces[p].surface, frame.prevOriginDelta);
             reservoir = temporalReuse(frame, reservoir, r, gParams.history[p], there, random);
         }

@@ -117,6 +117,21 @@ float3 cameraRay(FrameConstants* frame, float2 pixel)
     return normalize(target.xyz / target.w);
 }
 
+// Continuous pixel position in the previous frame's internal grid of the screen point `uv` (in
+// [0, 1]^2, unjittered): rescaled to prevInternalExtent and shifted by the previous jitter, so it
+// addresses the texels the previous frame actually wrote (docs/rendering.md §7.1).
+float2 previousRaster(FrameConstants* frame, float2 uv)
+{
+    return uv * float2(frame.prevInternalExtent) - frame.prevJitter;
+}
+
+// Where internal pixel `pixel` was in the previous frame's internal grid, from its unjittered
+// motion (current internal pixels): the sample sits at pixel + 0.5 + jitter.
+float2 previousPixel(FrameConstants* frame, uint2 pixel, float2 motion)
+{
+    return previousRaster(frame, (float2(pixel) + 0.5 + frame.jitter + motion) / float2(frame.extent));
+}
+
 // VisBuffer surface at pixel `pixel` with texture-coordinate derivatives from ray differentials.
 Surface visBufferSurface(FrameConstants* frame, uint2 vis, uint2 pixel)
 {

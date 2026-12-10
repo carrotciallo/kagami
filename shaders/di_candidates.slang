@@ -120,11 +120,11 @@ void diCandidatesMain(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID)
     DiReservoir reservoir = initialReservoir(frame, r, tile, random);
     if (gParams.temporal != 0)
     {
-        float2 previous = float2(id.xy) + 0.5 + gStorageTextures[gParams.motion][id.xy].xy;
-        if (all(previous >= 0.0) && all(previous < float2(frame.extent)))
+        float2 previous = previousPixel(frame, id.xy, gStorageTextures[gParams.motion][id.xy].xy);
+        if (all(previous >= 0.0) && all(previous < float2(frame.prevInternalExtent)))
         {
             uint2 p = uint2(previous);
-            reservoir = temporalReuse(frame, reservoir, r, gParams.history[p.y * frame.extent.x + p.x], random);
+            reservoir = temporalReuse(frame, reservoir, r, gParams.history[p.y * frame.prevInternalExtent.x + p.x], random);
         }
     }
     gParams.reservoirs[index] = reservoir;

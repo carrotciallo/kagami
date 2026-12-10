@@ -98,6 +98,17 @@ TEST_CASE("pick resolves entity and absolute position far from the origin") {
     CHECK(std::abs(pick.position.x - (origin.x + 0.4)) < 0.05);
     CHECK(std::abs(pick.position.y - origin.y) < 0.05);
     CHECK(std::abs(pick.position.z - origin.z) < 1.0e-3);
+
+    // Under TAAU at half resolution the pick traces the same unjittered native ray.
+    renderer::FrameDesc upscaledFrame = scene.frame;
+    upscaledFrame.upscaling = renderer::Taau{.renderScale = 0.5F};
+    const auto u = f.render(
+        upscaledFrame, {.extent = kExtent, .readbacks = Readback::Pick, .pickPixel = {44, 32}});
+    const renderer::PickHit upscaled = u.pick.value_or(renderer::PickHit{});
+    CHECK(upscaled.entity == pick.entity);
+    CHECK(std::abs(upscaled.position.x - pick.position.x) < 1.0e-3);
+    CHECK(std::abs(upscaled.position.y - pick.position.y) < 1.0e-3);
+    CHECK(std::abs(upscaled.position.z - pick.position.z) < 1.0e-3);
 }
 
 TEST_CASE("depth readback preserves Reverse-Z and the nearest surface at odd extents" *

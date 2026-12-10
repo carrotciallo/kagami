@@ -352,7 +352,7 @@ struct FrameConstants {
     DeviceAddress sky; ///< Valid with kFrameAtmosphere.
     Float3 environment; ///< Uniform environment radiance, linear Rec.2020 nits.
     float exposure; ///< 1 / (1.2 * 2^EV100).
-    UInt2 extent;
+    UInt2 extent; ///< Internal (render) extent: every internal target and dispatch (docs/rendering.md §7).
     std::uint32_t lightCount;
     std::uint32_t tlas; ///< gAccelerationStructures slot.
     std::uint32_t frameIndex;
@@ -370,10 +370,14 @@ struct FrameConstants {
     std::int32_t cacheCellY;
     std::int32_t cacheCellZ;
     Float3 cacheRemainder; ///< Camera position minus its level-0 cell corner, meters, in [0, 0.025).
+    Float2 jitter; ///< Sub-pixel jitter, internal pixels (docs/rendering.md §7.1): pixel p samples p + 0.5 + jitter. viewProjection and inverseViewProjection include it; prevViewProjection and motion do not.
+    Float2 prevJitter; ///< The previous frame's jitter, internal pixels of prevInternalExtent.
+    UInt2 nativeExtent; ///< Output extent after the upscaler; equals extent without one.
+    UInt2 prevInternalExtent; ///< The previous frame's extent, for internal histories across a scale change (docs/rendering.md §7.1).
 };
 
 static_assert(kIsGpuPod<FrameConstants>);
-static_assert(sizeof(FrameConstants) == 464 && alignof(FrameConstants) == 8);
+static_assert(sizeof(FrameConstants) == 496 && alignof(FrameConstants) == 8);
 static_assert(offsetof(FrameConstants, viewProjection) == 0);
 static_assert(offsetof(FrameConstants, prevViewProjection) == 64);
 static_assert(offsetof(FrameConstants, inverseViewProjection) == 128);
@@ -408,6 +412,10 @@ static_assert(offsetof(FrameConstants, cacheCellX) == 440);
 static_assert(offsetof(FrameConstants, cacheCellY) == 444);
 static_assert(offsetof(FrameConstants, cacheCellZ) == 448);
 static_assert(offsetof(FrameConstants, cacheRemainder) == 452);
+static_assert(offsetof(FrameConstants, jitter) == 464);
+static_assert(offsetof(FrameConstants, prevJitter) == 472);
+static_assert(offsetof(FrameConstants, nativeExtent) == 480);
+static_assert(offsetof(FrameConstants, prevInternalExtent) == 488);
 
 /// Output of the pick pass. `position` is camera-relative; the CPU adds the origin in double.
 struct PickResult {
@@ -571,7 +579,7 @@ inline constexpr std::array<reflect::FieldInfo, 4> kCacheSlotFields{{
 }};
 inline constexpr reflect::TypeInfo kCacheSlotInfo{.name = "CacheSlot", .size = 16, .alignment = 4, .fields = kCacheSlotFields};
 
-inline constexpr std::array<reflect::FieldInfo, 34> kFrameConstantsFields{{
+inline constexpr std::array<reflect::FieldInfo, 38> kFrameConstantsFields{{
     {.name = "viewProjection", .kind = reflect::FieldKind::Float4x4, .offset = 0, .size = 64, .count = 0},
     {.name = "prevViewProjection", .kind = reflect::FieldKind::Float4x4, .offset = 64, .size = 64, .count = 0},
     {.name = "inverseViewProjection", .kind = reflect::FieldKind::Float4x4, .offset = 128, .size = 64, .count = 0},
@@ -606,8 +614,12 @@ inline constexpr std::array<reflect::FieldInfo, 34> kFrameConstantsFields{{
     {.name = "cacheCellY", .kind = reflect::FieldKind::Int32, .offset = 444, .size = 4, .count = 0},
     {.name = "cacheCellZ", .kind = reflect::FieldKind::Int32, .offset = 448, .size = 4, .count = 0},
     {.name = "cacheRemainder", .kind = reflect::FieldKind::Float3, .offset = 452, .size = 12, .count = 0},
+    {.name = "jitter", .kind = reflect::FieldKind::Float2, .offset = 464, .size = 8, .count = 0},
+    {.name = "prevJitter", .kind = reflect::FieldKind::Float2, .offset = 472, .size = 8, .count = 0},
+    {.name = "nativeExtent", .kind = reflect::FieldKind::UInt2, .offset = 480, .size = 8, .count = 0},
+    {.name = "prevInternalExtent", .kind = reflect::FieldKind::UInt2, .offset = 488, .size = 8, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kFrameConstantsInfo{.name = "FrameConstants", .size = 464, .alignment = 8, .fields = kFrameConstantsFields};
+inline constexpr reflect::TypeInfo kFrameConstantsInfo{.name = "FrameConstants", .size = 496, .alignment = 8, .fields = kFrameConstantsFields};
 
 inline constexpr std::array<reflect::FieldInfo, 6> kPickResultFields{{
     {.name = "hit", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},
