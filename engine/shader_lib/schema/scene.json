@@ -45,7 +45,8 @@
     {"name": "kSkyImportanceWidth", "type": "uint32", "value": 128, "doc": "Sky importance map over the upper hemisphere in uniform (phi, theta)."},
     {"name": "kSkyImportanceHeight", "type": "uint32", "value": 64},
     {"name": "kSkyImportanceFloats", "type": "uint32", "value": 10923, "doc": "The map and its sum pyramid down to 1x1: 8192 + 2048 + 512 + 128 + 32 + 8 + 2 + 1."},
-    {"name": "kAerialPerspectiveSize", "type": "uint32", "value": 32, "doc": "Aerial-perspective froxels: screen tiles per axis and depth slices."}
+    {"name": "kAerialPerspectiveSize", "type": "uint32", "value": 32, "doc": "Aerial-perspective froxels: screen tiles per axis and depth slices."},
+    {"name": "kCacheSlots", "type": "uint32", "value": 2097152, "doc": "World-space radiance cache slots (docs/rendering.md \u00a75.1): 2^21."}
   ],
   "enums": [
     {"name": "LightType", "slang_prefix": "kLight", "doc": "LightRecord::type",
@@ -170,6 +171,14 @@
       {"name": "aerialTransmittance", "type": "uint32", "doc": "gSampledTextures3D slot."},
       {"name": "sampler", "type": "uint32", "doc": "Linear clamp-to-edge sampler slot."}
     ]},
+    {"name": "CacheSlot", "gpu": true,
+     "doc": "One world-space radiance cache entry (docs/rendering.md \u00a75.1): indirect diffuse reflected radiance of a cell.",
+     "fields": [
+      {"name": "fingerprint", "type": "uint32", "doc": "Key hash claimed by a 32-bit CAS; 0 = empty."},
+      {"name": "radianceRG", "type": "uint32", "doc": "Red and green as f16 (low, high), linear Rec.2020 nits."},
+      {"name": "radianceB", "type": "uint32", "doc": "Blue as f16 (low half); sample count, at most 32 (high half)."},
+      {"name": "lastUsed", "type": "uint32", "doc": "Frame index of the last training deposit or lookup."}
+    ]},
     {"name": "FrameConstants", "gpu": true,
      "doc": "Per-frame constants, read through a device address by every pass.", "fields": [
       {"name": "viewProjection", "type": "float4x4", "doc": "Camera-relative world -> clip."},
@@ -200,7 +209,12 @@
       {"name": "directionalProbability", "type": "float", "doc": "Light selection (docs/rendering.md §4.1): one directional light, uniformly."},
       {"name": "skyProbability", "type": "float", "doc": "Light selection: the sky."},
       {"name": "finiteProbability", "type": "float", "doc": "Light selection: the alias table; the three sum to 1 (or 0 without emitters)."},
-      {"name": "prevOriginDelta", "type": "float3", "doc": "Previous camera position minus the current one (docs/rendering.md §7.1), computed in double: rebases previous-frame camera-relative positions."}
+      {"name": "prevOriginDelta", "type": "float3", "doc": "Previous camera position minus the current one (docs/rendering.md §7.1), computed in double: rebases previous-frame camera-relative positions."},
+      {"name": "radianceCache", "type": "address", "pointee": "CacheSlot", "doc": "CacheSlot[kCacheSlots]."},
+      {"name": "cacheCellX", "type": "int32", "doc": "Radiance cache: the camera's level-0 cell, floor(position / 0.025 m) in double (+-53,000 km)."},
+      {"name": "cacheCellY", "type": "int32"},
+      {"name": "cacheCellZ", "type": "int32"},
+      {"name": "cacheRemainder", "type": "float3", "doc": "Camera position minus its level-0 cell corner, meters, in [0, 0.025)."}
     ]},
     {"name": "PickResult", "gpu": true, "stride": 32,
      "doc": "Output of the pick pass. `position` is camera-relative; the CPU adds the origin in double.",

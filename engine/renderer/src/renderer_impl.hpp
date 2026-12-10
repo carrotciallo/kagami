@@ -139,7 +139,11 @@ struct Pipelines {
     rhi::PipelineHandle diPresample;
     rhi::PipelineHandle diCandidates;
     rhi::PipelineHandle diReuse;
-    rhi::PipelineHandle indirect;
+    rhi::PipelineHandle cacheUpdate;
+    rhi::PipelineHandle cacheResolve;
+    rhi::PipelineHandle giTrace;
+    rhi::PipelineHandle giReuse;
+    rhi::PipelineHandle specTrace;
     rhi::PipelineHandle accumulate;
     rhi::PipelineHandle spatial;
     rhi::PipelineHandle drt;
@@ -153,13 +157,17 @@ struct Pipelines {
     rhi::PipelineHandle skyImportance;
     rhi::PipelineHandle aerialPerspective;
 
-    [[nodiscard]] std::array<rhi::PipelineHandle, 18> all() const {
+    [[nodiscard]] std::array<rhi::PipelineHandle, 22> all() const {
         return {visbuffer,
                 resolve,
                 diPresample,
                 diCandidates,
                 diReuse,
-                indirect,
+                cacheUpdate,
+                cacheResolve,
+                giTrace,
+                giReuse,
+                specTrace,
                 accumulate,
                 spatial,
                 drt,
@@ -186,7 +194,7 @@ struct FrameIds {
     rg::TextureId motion;
     std::array<rg::TextureId, 4> gbuffer; ///< position, normal, geometric, albedo
     rg::TextureId direct;                 ///< Converge: the reference_pt sample.
-    rg::TextureId incident;               ///< Temporal only.
+    rg::TextureId indirect;               ///< Temporal and Mean: ReSTIR GI and specular rays.
     rg::TextureId historyIn;
     rg::TextureId historyOut;
     rg::TextureId distanceIn;
@@ -195,6 +203,11 @@ struct FrameIds {
     rg::BufferId diHistoryOut; ///< gpu::DiHistory per pixel, this frame.
     rg::BufferId diTiles;      ///< gpu::DiTileSample[kDiTileCount * kDiTileSize], this frame.
     rg::BufferId diReservoirs; ///< gpu::DiReservoir per pixel: initial plus temporal.
+    rg::BufferId giHistoryIn;  ///< gpu::GiReservoir per pixel, previous frame.
+    rg::BufferId giHistoryOut; ///< gpu::GiReservoir per pixel, this frame.
+    rg::BufferId giReservoirs; ///< gpu::GiReservoir per pixel: initial plus temporal.
+    rg::BufferId radianceCache; ///< gpu::CacheSlot[kCacheSlots].
+    rg::BufferId cacheStaging;  ///< gpu::CacheStaging[kCacheSlots].
     rg::TextureId radiance;
     rg::TextureId hudless;
     rg::TextureId target;
@@ -235,8 +248,13 @@ struct Renderer::Impl {
     /// BSDF compensation LUTs (docs/rendering.md §3.1), written by the first frame's bsdf_luts
     /// pass.
     rhi::BufferHandle bsdfLuts;
+    /// World-space radiance cache (docs/rendering.md §5.1), created by the first frame.
+    rhi::BufferHandle radianceCache;
+    rhi::BufferHandle cacheStaging;
     bool bsdfLutsWritten = false;
     bool diHistoryValid = false;
+    bool cacheWritten = false; ///< The radiance cache buffers hold zeroed or trained contents.
+    bool clearCache = false;   ///< This frame empties the radiance cache.
     Accumulation lastAccumulation = Accumulation::Temporal;
 
     HandlePool<MeshResource, MeshTag> meshes{4096};
@@ -269,6 +287,7 @@ struct Renderer::Impl {
 
     std::array<FrameSlot, rhi::kFramesInFlight> slots{};
     std::array<HistoryBuffer, 2> diHistory{}; ///< gpu::DiHistory per pixel, ping-pong.
+    std::array<HistoryBuffer, 2> giHistory{}; ///< gpu::GiReservoir per pixel, ping-pong.
     /// diHistory[historyParity] holds the previous frame's reservoirs when diHistoryValid and
     /// emitterTable.rebuilds == diHistoryRebuilds (a Converge frame or a resize invalidates it).
     std::uint64_t diHistoryRebuilds = 0;
@@ -290,6 +309,9 @@ struct Renderer::Impl {
     // Per-frame push constants, written while declaring and read by pass callbacks.
     gpu::AccumulateParams accumulateMode{};
     std::uint32_t diTemporal = 0;
+    /// The GI history and the DI history's surfaces hold the previous frame (no emitter-table
+    /// condition: GI samples are positions, not light ids).
+    std::uint32_t giTemporal = 0;
     std::uint32_t spatialEnabled = 0;
     std::uint32_t view = gpu::kViewLit;
     gpu::EncodeParams encode{};
@@ -342,6 +364,7 @@ struct Renderer::Impl {
     /// Returns the BLAS versions the TLAS build reads.
     [[nodiscard]] std::vector<rg::AccelerationStructureId> declareUploads();
     [[nodiscard]] Result<void> ensureHistory(platform::Extent extent);
+    [[nodiscard]] Result<void> ensureRadianceCache();
     [[nodiscard]] Result<void> renderFrame(const FrameDesc& frame, const FrameTarget& target);
     [[nodiscard]] Result<FrameReadback> takeReadback();
 
@@ -357,6 +380,8 @@ private:
     void declareLighting(bool reference);
     /// ReSTIR DI (restir_di.cpp): adds direct lighting to `ids.direct`.
     void declareDirectLighting();
+    /// Radiance cache, ReSTIR GI and specular rays (restir_gi.cpp): writes `ids.indirect`.
+    void declareIndirectLighting();
     void declareAccumulation(const FrameDesc& frame);
     void declareOutput(const FrameDesc& frame, const FrameTarget& target);
     [[nodiscard]] Result<ReadbackLayout> declareReadbacks(const FrameTarget& target,

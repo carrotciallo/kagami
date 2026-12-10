@@ -362,7 +362,31 @@
       ]
     },
     {
-      "name": "IndirectParams",
+      "name": "CacheStaging",
+      "gpu": true,
+      "doc": "Radiance cache training sums of one slot for this frame (docs/rendering.md \u00a75.1): exposed radiance in 16.16 fixed point.",
+      "fields": [
+        {
+          "name": "red",
+          "type": "uint32"
+        },
+        {
+          "name": "green",
+          "type": "uint32"
+        },
+        {
+          "name": "blue",
+          "type": "uint32"
+        },
+        {
+          "name": "count",
+          "type": "uint32",
+          "doc": "Training deposits."
+        }
+      ]
+    },
+    {
+      "name": "CacheUpdateParams",
       "gpu": true,
       "push_constant": true,
       "fields": [
@@ -377,9 +401,167 @@
           "type": "GBufferSlots"
         },
         {
-          "name": "incident",
+          "name": "staging",
+          "type": "address",
+          "pointee": "CacheStaging",
+          "doc": "CacheStaging[kCacheSlots] (accumulated)."
+        }
+      ]
+    },
+    {
+      "name": "CacheResolveParams",
+      "gpu": true,
+      "push_constant": true,
+      "fields": [
+        {
+          "name": "frame",
+          "type": "address",
+          "pointee": "FrameConstants",
+          "doc": "FrameConstants"
+        },
+        {
+          "name": "staging",
+          "type": "address",
+          "pointee": "CacheStaging",
+          "doc": "CacheStaging[kCacheSlots] (folded in, then cleared)."
+        }
+      ]
+    },
+    {
+      "name": "GiReservoir",
+      "gpu": true,
+      "doc": "A ReSTIR GI reservoir (docs/rendering.md \u00a75.2): one reconnection vertex with its outgoing radiance.",
+      "fields": [
+        {
+          "name": "position",
+          "type": "float3",
+          "doc": "Camera-relative hit point of the frame that wrote it."
+        },
+        {
+          "name": "normal",
           "type": "uint32",
-          "doc": "Rgba32Float incident-radiance estimate."
+          "doc": "Octahedral (2 x snorm16) geometric normal at the hit, on the side the ray arrived from."
+        },
+        {
+          "name": "radiance",
+          "type": "uint32",
+          "doc": "RGB9E5 radiance leaving the hit towards the pixel that traced it."
+        },
+        {
+          "name": "weight",
+          "type": "float",
+          "doc": "Unbiased contribution weight W in the area measure at the hit (0 = empty or occluded)."
+        },
+        {
+          "name": "confidence",
+          "type": "float",
+          "doc": "Confidence weight c."
+        }
+      ]
+    },
+    {
+      "name": "GiTraceParams",
+      "gpu": true,
+      "push_constant": true,
+      "fields": [
+        {
+          "name": "frame",
+          "type": "address",
+          "pointee": "FrameConstants",
+          "doc": "FrameConstants"
+        },
+        {
+          "name": "gbuffer",
+          "type": "GBufferSlots"
+        },
+        {
+          "name": "indirect",
+          "type": "uint32",
+          "doc": "Rgba32Float indirect radiance: the environment light of missed rays (written)."
+        },
+        {
+          "name": "motion",
+          "type": "uint32",
+          "doc": "Rg32Float, pixels."
+        },
+        {
+          "name": "temporal",
+          "type": "uint32",
+          "doc": "1 when `history` and `surfaces` hold the previous frame's state."
+        },
+        {
+          "name": "history",
+          "type": "address",
+          "pointee": "GiReservoir",
+          "doc": "GiReservoir[extent.x * extent.y], previous frame (read)."
+        },
+        {
+          "name": "surfaces",
+          "type": "address",
+          "pointee": "DiHistory",
+          "doc": "DiHistory[extent.x * extent.y], previous frame: the receivers `history` was resampled for (read)."
+        },
+        {
+          "name": "reservoirs",
+          "type": "address",
+          "pointee": "GiReservoir",
+          "doc": "GiReservoir[extent.x * extent.y]: initial plus temporal reservoirs (written)."
+        }
+      ]
+    },
+    {
+      "name": "GiReuseParams",
+      "gpu": true,
+      "push_constant": true,
+      "fields": [
+        {
+          "name": "frame",
+          "type": "address",
+          "pointee": "FrameConstants",
+          "doc": "FrameConstants"
+        },
+        {
+          "name": "gbuffer",
+          "type": "GBufferSlots"
+        },
+        {
+          "name": "indirect",
+          "type": "uint32",
+          "doc": "Rgba32Float indirect radiance: diffuse and rough specular are added to it."
+        },
+        {
+          "name": "reservoirs",
+          "type": "address",
+          "pointee": "GiReservoir",
+          "doc": "GiTraceParams::reservoirs (read)."
+        },
+        {
+          "name": "history",
+          "type": "address",
+          "pointee": "GiReservoir",
+          "doc": "GiReservoir[extent.x * extent.y] for the next frame (written)."
+        }
+      ]
+    },
+    {
+      "name": "SpecTraceParams",
+      "gpu": true,
+      "push_constant": true,
+      "fields": [
+        {
+          "name": "frame",
+          "type": "address",
+          "pointee": "FrameConstants",
+          "doc": "FrameConstants"
+        },
+        {
+          "name": "gbuffer",
+          "type": "GBufferSlots"
+        },
+        {
+          "name": "indirect",
+          "type": "uint32",
+          "doc": "Rgba32Float indirect radiance: glossy and mirror specular is added to it."
         }
       ]
     },
@@ -422,9 +604,9 @@
           "doc": "Temporal: direct radiance. Converge: the reference_pt sample (complete radiance)."
         },
         {
-          "name": "incident",
+          "name": "indirect",
           "type": "uint32",
-          "doc": "Temporal only."
+          "doc": "Temporal and Mean: indirect radiance (GiReuseParams::indirect)."
         },
         {
           "name": "motion",

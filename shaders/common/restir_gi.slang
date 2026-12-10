@@ -1,0 +1,150 @@
+// SPDX-License-Identifier: Apache-2.0
+// ReSTIR GI (docs/rendering.md §5.2, Ouyang et al. 2021) in the GRIS formulation. A sample is a
+// reconnection vertex: a hit point with its normal and the radiance it sends back. Contribution
+// weights are kept in the area measure at the hit, which every receiver shares, so reuse needs no
+// shift of the sample; the receiver-dependent geometry term G = cos(phi) / d^2 lives in the target
+// function instead, and the ratio of the two receivers' G (the reconnection Jacobian) is bounded.
+
+import "kagami/shader_lib/scene.slang";
+import "kagami/shader_lib/passes.slang";
+import "common/bsdf.slang";
+import "common/color.slang";
+import "common/path.slang";
+import "common/restir_di.slang";
+import "common/sampling.slang";
+
+static const float kGiMaxConfidence = 30.0;
+static const uint kGiSpatialNeighbors = 2;
+static const float kGiSpatialRadius = 24.0;
+static const float kGiMaxJacobian = 10.0;
+
+// --- RGB9E5 ---
+
+uint packRgb9e5(float3 rgb)
+{
+    const float maxValue = 65408.0; // (2^9 - 1) / 2^9 * 2^16
+    float3 c = clamp(rgb, 0.0, maxValue);
+    float largest = max(c.r, max(c.g, c.b));
+    int exponent = max(-16, int(floor(log2(max(largest, 1e-30))))) + 1 + 15;
+    float scale = exp2(float(exponent - 15 - 9));
+    if (uint(floor(largest / scale + 0.5)) == 512)
+    {
+        scale *= 2.0;
+        exponent += 1;
+    }
+    uint3 m = uint3(floor(c / scale + 0.5));
+    return m.r | (m.g << 9) | (m.b << 18) | (uint(exponent) << 27);
+}
+
+float3 unpackRgb9e5(uint v)
+{
+    float scale = exp2(float(int(v >> 27) - 15 - 9));
+    return float3(v & 0x1FF, (v >> 9) & 0x1FF, (v >> 18) & 0x1FF) * scale;
+}
+
+// --- Reservoirs ---
+
+GiReservoir emptyGiReservoir()
+{
+    GiReservoir r;
+    r.position = float3(0.0);
+    r.normal = 0;
+    r.radiance = 0;
+    r.weight = 0.0;
+    r.confidence = 0.0;
+    return r;
+}
+
+// Whether the specular lobe of `r` is shaded from the GI sample (§5.3).
+bool roughSpecular(DiReceiver r)
+{
+    return r.material.roughness >= kSpecTraceMaxRoughness;
+}
+
+// cos(phi) / d^2 of the sample seen from `r`: the solid angle per unit area at the hit.
+float geometryTerm(GiReservoir s, DiReceiver r)
+{
+    float3 toReceiver = r.position - s.position;
+    float d2 = dot(toReceiver, toReceiver);
+    if (d2 <= 1e-8)
+    {
+        return 0.0;
+    }
+    return max(dot(unpackOctahedral(s.normal), toReceiver), 0.0) * rsqrt(d2) / d2;
+}
+
+// Reflected radiance of the sample at `r` per unit area at the hit, without visibility.
+float3 evaluateGi(GiReservoir s, DiReceiver r)
+{
+    if (!r.valid)
+    {
+        return float3(0.0);
+    }
+    float3 l = normalize(s.position - r.position);
+    if (dot(l, r.geometric) <= 0.0)
+    {
+        return float3(0.0);
+    }
+    BsdfValue f = evaluateLobes(r.lobes, r.material.normal, r.v, l);
+    float3 bsdf = f.diffuse + (roughSpecular(r) ? f.specular : float3(0.0));
+    return bsdf * unpackRgb9e5(s.radiance) * geometryTerm(s, r);
+}
+
+float giTarget(GiReservoir s, DiReceiver r)
+{
+    return luminance(evaluateGi(s, r));
+}
+
+// The reconnection Jacobian from `from` to `to`, accepted within [1/10, 10] (§5.2).
+bool jacobianInRange(GiReservoir s, DiReceiver from, DiReceiver to)
+{
+    float source = geometryTerm(s, from);
+    float target = geometryTerm(s, to);
+    return source > 0.0 && target <= kGiMaxJacobian * source && target * kGiMaxJacobian >= source;
+}
+
+struct GiStream
+{
+    GiReservoir reservoir;
+    float weightSum;
+    float target;
+
+    __init()
+    {
+        reservoir = emptyGiReservoir();
+        weightSum = 0.0;
+        target = 0.0;
+    }
+
+    [mutating]
+    void add(GiReservoir s, float w, float targetValue, float confidence, float u)
+    {
+        reservoir.confidence += confidence;
+        if (!(w > 0.0))
+        {
+            return;
+        }
+        weightSum += w;
+        if (u * weightSum >= w)
+        {
+            return;
+        }
+        float c = reservoir.confidence;
+        reservoir = s;
+        reservoir.confidence = c;
+        target = targetValue;
+    }
+
+    GiReservoir finish()
+    {
+        GiReservoir r = reservoir;
+        r.weight = target > 0.0 ? weightSum / target : 0.0;
+        if (!(r.weight > 0.0) || isinf(r.weight))
+        {
+            float c = r.confidence;
+            r = emptyGiReservoir();
+            r.confidence = c;
+        }
+        return r;
+    }
+};

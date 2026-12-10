@@ -240,4 +240,26 @@ TEST_CASE("R-DI: ReSTIR DI on the A4 room against the reference") {
     CHECK(m.flip <= 0.04F);
 }
 
+TEST_CASE("R-GI: ReSTIR DI and GI on the A4 room against the reference") {
+    RoomFixture room;
+    unwrap(room.device->beginFrame(), "beginFrame");
+    const renderer::FrameDesc frame =
+        value(room.builder.build(room.world, room.assets, *room.renderer), "build");
+    REQUIRE(frame.indirectLighting);
+    const renderer::FrameTarget target{.extent = kGateExtent};
+    unwrap(room.renderer->renderFrame(frame, target), "renderFrame"); // Closes the build's frame.
+
+    const renderer::FrameReadback reference =
+        renderReference(*room.device, *room.renderer, frame, target);
+    const renderer::FrameReadback realtime =
+        renderRealtime(*room.device, *room.renderer, frame, target);
+    const GateMetrics m = compareToReference(reference, realtime);
+    MESSAGE("R-GI A4 room: mean luminance error " << m.meanError << ", p95 " << m.p95Error
+                                                  << ", mean FLIP " << m.flip);
+    CHECK(m.nonFinite == 0);
+    CHECK(m.meanError <= 0.05);
+    CHECK(m.p95Error <= 0.20);
+    CHECK(m.flip <= 0.06F);
+}
+
 } // namespace kagami::test

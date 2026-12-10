@@ -9,7 +9,10 @@ kagami_add_slang_spirv(kagami_shaders
         di_candidates.slang
         di_presample.slang
         di_reuse.slang
-        indirect.slang
+        cache.slang
+        gi_trace.slang
+        gi_reuse.slang
+        spec_trace.slang
         accumulate.slang
         spatial.slang
         output.slang

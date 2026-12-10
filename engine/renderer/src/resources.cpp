@@ -84,7 +84,10 @@ Renderer::Impl::~Impl() {
         device->destroyTexture(history[i].texture);
         device->destroyTexture(distance[i].texture);
         device->destroyBuffer(diHistory[i].buffer);
+        device->destroyBuffer(giHistory[i].buffer);
     }
+    device->destroyBuffer(radianceCache);
+    device->destroyBuffer(cacheStaging);
     for (const rhi::BufferHandle buffer : aces) {
         device->destroyBuffer(buffer);
     }
@@ -128,7 +131,11 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
         ComputeEntry{"di_presample", "diPresampleMain", &pipelines.diPresample},
         ComputeEntry{"di_candidates", "diCandidatesMain", &pipelines.diCandidates},
         ComputeEntry{"di_reuse", "diReuseMain", &pipelines.diReuse},
-        ComputeEntry{"indirect", "indirectMain", &pipelines.indirect},
+        ComputeEntry{"cache", "cacheUpdateMain", &pipelines.cacheUpdate},
+        ComputeEntry{"cache", "cacheResolveMain", &pipelines.cacheResolve},
+        ComputeEntry{"gi_trace", "giTraceMain", &pipelines.giTrace},
+        ComputeEntry{"gi_reuse", "giReuseMain", &pipelines.giReuse},
+        ComputeEntry{"spec_trace", "specTraceMain", &pipelines.specTrace},
         ComputeEntry{"accumulate", "accumulateMain", &pipelines.accumulate},
         ComputeEntry{"spatial", "spatialMain", &pipelines.spatial},
         ComputeEntry{"output", "drtMain", &pipelines.drt},
