@@ -386,3 +386,28 @@ float3 specularAlbedo(float* luts, MaterialSample m, float nv)
     float2 ab = dfgLut(luts, nv, m.roughness);
     return b.opaque * (ab.x * b.f0 + ab.y * b.f90) * b.compensation;
 }
+
+// Diffuse-only denoiser contract (docs/rendering.md §6.1): feed the opaque Lambert albedo
+// from decompose(). Divide by its binary16 value, exactly as written to the RGBA16F
+// guide. Remodulation must load that guide, not derive the factor from the material again.
+struct DiffuseSignal
+{
+    float3 factor;
+    float3 demodulated;
+};
+
+DiffuseSignal demodulateDiffuse(float3 radiance, float3 diffuseAlbedo)
+{
+    float3 clamped = max(diffuseAlbedo, float3(1e-3));
+    // Keep 32-bit shader arithmetic and don't require the optional Float16 capability.
+    float3 factor = spirv_asm { result:$$float3 = OpQuantizeToF16 $clamped };
+    DiffuseSignal signal;
+    signal.factor = factor;
+    signal.demodulated = radiance / factor;
+    return signal;
+}
+
+float3 remodulateDiffuse(float3 demodulated, float3 storedFactor)
+{
+    return demodulated * storedFactor;
+}

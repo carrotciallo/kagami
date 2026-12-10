@@ -350,11 +350,15 @@ if(NOT CMAKE_CROSSCOMPILING)
         endforeach()
     endforeach()
 
+    kagami_add_slang_spirv(kagami_renderer_test_shaders SOURCES renderer/shaders/diffuse_round_trip.slang
+        INCLUDE_DIRS "${PROJECT_SOURCE_DIR}/shaders")
+
     # Renderer suite: headless offscreen frames through the full Mirror-0 pass chain.
     add_executable(kagami_renderer_gpu_tests
         rhi/rhi_gpu_main.cpp
         renderer/renderer_gpu_test.cpp
         renderer/renderer_color_test.cpp
+        renderer/renderer_diffuse_test.cpp
         renderer/renderer_reference_test.cpp
         renderer/renderer_sky_test.cpp
         renderer/renderer_ies_test.cpp
@@ -368,7 +372,7 @@ if(NOT CMAKE_CROSSCOMPILING)
         KAGAMI_SHADER_DIR="${KAGAMI_SHADER_DIR}")
     kagami_configure_target(kagami_renderer_gpu_tests)
     target_include_directories(kagami_renderer_gpu_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
-    add_dependencies(kagami_renderer_gpu_tests kagami_shaders)
+    add_dependencies(kagami_renderer_gpu_tests kagami_shaders kagami_renderer_test_shaders)
     foreach(_pass IN ITEMS sync gpuav)
         add_test(NAME renderer.gpu.${_pass} COMMAND kagami_renderer_gpu_tests)
         set_tests_properties(renderer.gpu.${_pass} PROPERTIES
