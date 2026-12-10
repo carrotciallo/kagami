@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// Shadow rays and the direct lighting of indirect-bounce hits (Charter §9.4, §10): every light is
-// sampled once per call, plus one §4.1 selection sample that counts only when it picks an emissive
-// triangle or the sky. Nothing else reaches emitters from those hits, so each sample has weight 1.
-// Primary surfaces use ReSTIR DI instead (docs/rendering.md §4.2).
+// Shadow rays and the direct lighting of secondary path vertices (Charter §9.4, §10): one §4.1
+// selection sample per vertex. Primary surfaces use ReSTIR DI instead (docs/rendering.md §4.2).
 
 import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
@@ -10,7 +8,6 @@ import "common/bsdf.slang";
 import "common/emitters.slang";
 import "common/geometry.slang";
 import "common/lights.slang";
-import "common/material.slang";
 import "common/random.slang";
 import "common/sampling.slang";
 
@@ -30,39 +27,24 @@ bool unoccluded(uint tlas, float3 origin, float3 direction, float distance)
     return query.CommittedStatus() == COMMITTED_NOTHING;
 }
 
-// Reflected radiance (nits) from every light at surface point `p` seen from direction `v`, one
-// sample per light (common/lights.slang) and one emissive-triangle or sky sample. `geometric` is the
-// geometric normal on the viewer's side, used to offset shadow rays.
-float3 directLighting(FrameConstants* frame, float3 p, float3 geometric, float3 v, MaterialSample m,
-                      inout Random random)
+// One NEE sample (§4.1) of the light `lobes` reflect towards `v` at a secondary path vertex `p`:
+// one selection sample over every emitter, the full BSDF and one shadow ray. Nothing else reaches
+// emitters from these vertices, so the sample has weight 1. `geometric` is the geometric normal on
+// the viewer's side, used to offset the shadow ray.
+float3 sampleDirect(FrameConstants* frame, float3 p, float3 geometric, float3 n, float3 v, BsdfLobes lobes,
+                    inout Random random)
 {
-    float3 origin = offsetRayOrigin(p, geometric);
-    float3 radiance = float3(0.0);
-    for (uint i = 0; i < frame.lightCount; ++i)
-    {
-        LightSample ls = sampleLight(frame.lights[i], p, random.next2());
-        if (!ls.valid || dot(ls.direction, geometric) <= 0.0)
-        {
-            continue;
-        }
-        BsdfValue f = evaluateBsdf(frame.bsdfLuts, m, v, ls.direction, false);
-        float3 contribution = (f.diffuse + f.specular) * ls.value;
-        if (any(contribution > 0.0) && unoccluded(frame.tlas, origin, ls.direction, ls.distance))
-        {
-            radiance += contribution;
-        }
-    }
     uint kind;
-    LightSample es = sampleEmitters(frame, p, float3(random.next(), random.next2()), kind);
-    if ((kind != kEmitterTriangle && kind != kEmitterSky) || !es.valid || dot(es.direction, geometric) <= 0.0)
+    LightSample ls = sampleEmitters(frame, p, float3(random.next(), random.next2()), kind);
+    if (!ls.valid || dot(ls.direction, geometric) <= 0.0)
     {
-        return radiance;
+        return float3(0.0);
     }
-    BsdfValue f = evaluateBsdf(frame.bsdfLuts, m, v, es.direction, false);
-    float3 contribution = (f.diffuse + f.specular) * es.value;
-    if (any(contribution > 0.0) && unoccluded(frame.tlas, origin, es.direction, es.distance))
+    BsdfValue f = evaluateLobes(lobes, n, v, ls.direction);
+    float3 contribution = (f.diffuse + f.specular) * ls.value;
+    if (any(contribution > 0.0) && unoccluded(frame.tlas, offsetRayOrigin(p, geometric), ls.direction, ls.distance))
     {
-        radiance += contribution;
+        return contribution;
     }
-    return radiance;
+    return float3(0.0);
 }

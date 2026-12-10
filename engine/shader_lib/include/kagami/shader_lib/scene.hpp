@@ -66,6 +66,8 @@ inline constexpr std::uint32_t kSkyImportanceHeight = 64U;
 inline constexpr std::uint32_t kSkyImportanceFloats = 10923U;
 /// Aerial-perspective froxels: screen tiles per axis and depth slices.
 inline constexpr std::uint32_t kAerialPerspectiveSize = 32U;
+/// World-space radiance cache slots (docs/rendering.md §5.1): 2^21.
+inline constexpr std::uint32_t kCacheSlots = 2097152U;
 
 /// LightRecord::type
 // NOLINTNEXTLINE(performance-enum-size): schema enums are 4-byte fields
@@ -317,6 +319,21 @@ static_assert(offsetof(SkyRecord, aerialScattering) == 52);
 static_assert(offsetof(SkyRecord, aerialTransmittance) == 56);
 static_assert(offsetof(SkyRecord, sampler) == 60);
 
+/// One world-space radiance cache entry (docs/rendering.md §5.1): indirect diffuse reflected radiance of a cell.
+struct CacheSlot {
+    std::uint32_t fingerprint; ///< Key hash claimed by a 32-bit CAS; 0 = empty.
+    std::uint32_t radianceRG; ///< Red and green as f16 (low, high), linear Rec.2020 nits.
+    std::uint32_t radianceB; ///< Blue as f16 (low half); sample count, at most 32 (high half).
+    std::uint32_t lastUsed; ///< Frame index of the last training deposit or lookup.
+};
+
+static_assert(kIsGpuPod<CacheSlot>);
+static_assert(sizeof(CacheSlot) == 16 && alignof(CacheSlot) == 4);
+static_assert(offsetof(CacheSlot, fingerprint) == 0);
+static_assert(offsetof(CacheSlot, radianceRG) == 4);
+static_assert(offsetof(CacheSlot, radianceB) == 8);
+static_assert(offsetof(CacheSlot, lastUsed) == 12);
+
 /// Per-frame constants, read through a device address by every pass.
 struct FrameConstants {
     Float4x4 viewProjection; ///< Camera-relative world -> clip.
@@ -348,10 +365,15 @@ struct FrameConstants {
     float skyProbability; ///< Light selection: the sky.
     float finiteProbability; ///< Light selection: the alias table; the three sum to 1 (or 0 without emitters).
     Float3 prevOriginDelta; ///< Previous camera position minus the current one (docs/rendering.md §7.1), computed in double: rebases previous-frame camera-relative positions.
+    DeviceAddress radianceCache; ///< CacheSlot[kCacheSlots].
+    std::int32_t cacheCellX; ///< Radiance cache: the camera's level-0 cell, floor(position / 0.025 m) in double (+-53,000 km).
+    std::int32_t cacheCellY;
+    std::int32_t cacheCellZ;
+    Float3 cacheRemainder; ///< Camera position minus its level-0 cell corner, meters, in [0, 0.025).
 };
 
 static_assert(kIsGpuPod<FrameConstants>);
-static_assert(sizeof(FrameConstants) == 432 && alignof(FrameConstants) == 8);
+static_assert(sizeof(FrameConstants) == 464 && alignof(FrameConstants) == 8);
 static_assert(offsetof(FrameConstants, viewProjection) == 0);
 static_assert(offsetof(FrameConstants, prevViewProjection) == 64);
 static_assert(offsetof(FrameConstants, inverseViewProjection) == 128);
@@ -381,6 +403,11 @@ static_assert(offsetof(FrameConstants, directionalProbability) == 408);
 static_assert(offsetof(FrameConstants, skyProbability) == 412);
 static_assert(offsetof(FrameConstants, finiteProbability) == 416);
 static_assert(offsetof(FrameConstants, prevOriginDelta) == 420);
+static_assert(offsetof(FrameConstants, radianceCache) == 432);
+static_assert(offsetof(FrameConstants, cacheCellX) == 440);
+static_assert(offsetof(FrameConstants, cacheCellY) == 444);
+static_assert(offsetof(FrameConstants, cacheCellZ) == 448);
+static_assert(offsetof(FrameConstants, cacheRemainder) == 452);
 
 /// Output of the pick pass. `position` is camera-relative; the CPU adds the origin in double.
 struct PickResult {
@@ -536,7 +563,15 @@ inline constexpr std::array<reflect::FieldInfo, 11> kSkyRecordFields{{
 }};
 inline constexpr reflect::TypeInfo kSkyRecordInfo{.name = "SkyRecord", .size = 64, .alignment = 8, .fields = kSkyRecordFields};
 
-inline constexpr std::array<reflect::FieldInfo, 29> kFrameConstantsFields{{
+inline constexpr std::array<reflect::FieldInfo, 4> kCacheSlotFields{{
+    {.name = "fingerprint", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},
+    {.name = "radianceRG", .kind = reflect::FieldKind::UInt32, .offset = 4, .size = 4, .count = 0},
+    {.name = "radianceB", .kind = reflect::FieldKind::UInt32, .offset = 8, .size = 4, .count = 0},
+    {.name = "lastUsed", .kind = reflect::FieldKind::UInt32, .offset = 12, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kCacheSlotInfo{.name = "CacheSlot", .size = 16, .alignment = 4, .fields = kCacheSlotFields};
+
+inline constexpr std::array<reflect::FieldInfo, 34> kFrameConstantsFields{{
     {.name = "viewProjection", .kind = reflect::FieldKind::Float4x4, .offset = 0, .size = 64, .count = 0},
     {.name = "prevViewProjection", .kind = reflect::FieldKind::Float4x4, .offset = 64, .size = 64, .count = 0},
     {.name = "inverseViewProjection", .kind = reflect::FieldKind::Float4x4, .offset = 128, .size = 64, .count = 0},
@@ -566,8 +601,13 @@ inline constexpr std::array<reflect::FieldInfo, 29> kFrameConstantsFields{{
     {.name = "skyProbability", .kind = reflect::FieldKind::Float, .offset = 412, .size = 4, .count = 0},
     {.name = "finiteProbability", .kind = reflect::FieldKind::Float, .offset = 416, .size = 4, .count = 0},
     {.name = "prevOriginDelta", .kind = reflect::FieldKind::Float3, .offset = 420, .size = 12, .count = 0},
+    {.name = "radianceCache", .kind = reflect::FieldKind::Address, .offset = 432, .size = 8, .count = 0},
+    {.name = "cacheCellX", .kind = reflect::FieldKind::Int32, .offset = 440, .size = 4, .count = 0},
+    {.name = "cacheCellY", .kind = reflect::FieldKind::Int32, .offset = 444, .size = 4, .count = 0},
+    {.name = "cacheCellZ", .kind = reflect::FieldKind::Int32, .offset = 448, .size = 4, .count = 0},
+    {.name = "cacheRemainder", .kind = reflect::FieldKind::Float3, .offset = 452, .size = 12, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kFrameConstantsInfo{.name = "FrameConstants", .size = 432, .alignment = 8, .fields = kFrameConstantsFields};
+inline constexpr reflect::TypeInfo kFrameConstantsInfo{.name = "FrameConstants", .size = 464, .alignment = 8, .fields = kFrameConstantsFields};
 
 inline constexpr std::array<reflect::FieldInfo, 6> kPickResultFields{{
     {.name = "hit", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},
@@ -580,7 +620,7 @@ inline constexpr std::array<reflect::FieldInfo, 6> kPickResultFields{{
 inline constexpr reflect::TypeInfo kPickResultInfo{.name = "PickResult", .size = 32, .alignment = 4, .fields = kPickResultFields};
 
 /// Every struct of engine/shader_lib/schema/scene.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 13> kSceneTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 14> kSceneTypes{{
     &kMeshVertexInfo,
     &kMeshletInfo,
     &kMeshRecordInfo,
@@ -592,6 +632,7 @@ inline constexpr std::array<const reflect::TypeInfo*, 13> kSceneTypes{{
     &kEmissiveTriangleInfo,
     &kAliasEntryInfo,
     &kSkyRecordInfo,
+    &kCacheSlotInfo,
     &kFrameConstantsInfo,
     &kPickResultInfo,
 }};

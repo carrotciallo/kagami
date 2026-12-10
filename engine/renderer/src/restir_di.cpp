@@ -85,8 +85,7 @@ void Renderer::Impl::declareDirectLighting() {
         ids.direct = pass.write(ids.direct, rg::Access::StorageWrite, kCompute);
         ids.diHistoryOut = pass.write(ids.diHistoryOut, rg::Access::StorageWrite, kCompute);
     }
-    graph.exportBuffer(ids.diHistoryIn, kComputeRead);
-    graph.exportBuffer(ids.diHistoryOut, kComputeRead);
+    // Exported by declareIndirectLighting(), whose temporal reuse reads the surfaces.
 }
 
 } // namespace kagami::renderer

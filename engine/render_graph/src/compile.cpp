@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <limits>
 #include <utility>
 
 namespace kagami::rg {
@@ -125,12 +126,41 @@ void RenderGraph::Impl::computeLifetimes() {
 std::uint64_t RenderGraph::Impl::firstFit(const Lifetime& lifetime) {
     const std::uint64_t size = lifetime.requirements.size;
     const std::uint64_t alignment = std::max<std::uint64_t>(lifetime.requirements.alignment, 1);
-    // First fit among ranges of the same class (buffers or textures) that overlap in time (or
-    // cannot alias). The two classes are packed separately; see placeTransients().
+    // A buffer aliases another buffer only over exactly the same range: GPU-assisted validation
+    // checks device-address accesses against buffer ranges, and an aliased buffer's end inside
+    // another buffer splits that range, so a valid access straddling it is reported as out of
+    // bounds. Reuse the lowest such range whose every occupant is dead by now.
+    if (!lifetime.texture) {
+        std::uint64_t best = std::numeric_limits<std::uint64_t>::max();
+        for (const TransientPlacement& candidate : plan.transients) {
+            if (lifetimes[candidate.resource].texture || candidate.size != size ||
+                candidate.offset % alignment != 0 || candidate.offset >= best) {
+                continue;
+            }
+            const bool reusable = std::ranges::none_of(plan.transients, [&](const auto& placed) {
+                const Lifetime& other = lifetimes[placed.resource];
+                const bool overlaps = placed.offset < candidate.offset + size &&
+                                      candidate.offset < placed.offset + placed.size;
+                return !other.texture && overlaps &&
+                       (placed.offset != candidate.offset || placed.size != size ||
+                        conflicts(lifetime, other));
+            });
+            if (reusable) {
+                best = candidate.offset;
+            }
+        }
+        if (best != std::numeric_limits<std::uint64_t>::max()) {
+            return best;
+        }
+    }
+    // Otherwise first fit among ranges of the same class (buffers or textures) that overlap in
+    // time or cannot alias; every buffer range counts as occupied (see above). The two classes
+    // are packed separately; see placeTransients().
     occupied.clear();
     for (const TransientPlacement& placed : plan.transients) {
         const Lifetime& other = lifetimes[placed.resource];
-        if (other.texture == lifetime.texture && conflicts(lifetime, other)) {
+        if (other.texture == lifetime.texture &&
+            (!lifetime.texture || conflicts(lifetime, other))) {
             occupied.emplace_back(placed.offset, placed.offset + placed.size);
         }
     }

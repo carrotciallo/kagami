@@ -1,16 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
-// Gate R-DI (docs/rendering.md §4.2) on a 1000-emissive-triangle scene: ReSTIR DI averaged over
-// frames 64-1087 against Converge at 4096 frames, at 480x270 with indirect lighting off on both
-// sides so that only direct lighting is compared. The A4 half runs in the runtime suite on the
-// cooked Mirror-0 room.
+// Gates R-DI (docs/rendering.md §4.2) and R-GI (§5.3): the real-time path averaged over frames
+// 64-1087 against Converge at 4096 frames, at 480x270. R-DI runs on a 1000-emissive-triangle scene
+// with indirect lighting off on both sides, so that only direct lighting is compared; R-GI runs on
+// a Cornell box with a 5 cm dividing wall and full lighting. The A4 halves run in the runtime suite
+// on the cooked Mirror-0 room.
 
 #include "renderer_fixtures.hpp"
 #include "restir_gate.hpp"
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
+#include <span>
+#include <vector>
 
 namespace kagami::test {
 namespace {
@@ -51,6 +56,24 @@ MeshBuffers makeEmitterField(std::uint32_t count, std::uint32_t seed) {
         m.indices.insert(m.indices.end(), {base, base + 1, base + 2});
     }
     return m;
+}
+
+/// Mean reference luminance over the pixels whose VisBuffer instance is in `mask`.
+double maskedLuminance(const renderer::FrameReadback& frame,
+                       const std::vector<std::uint32_t>& instances,
+                       std::span<const std::uint32_t> mask) {
+    double sum = 0.0;
+    std::size_t count = 0;
+    for (std::size_t i = 0; i < instances.size(); ++i) {
+        if (std::ranges::find(mask, instances[i]) == mask.end()) {
+            continue;
+        }
+        sum += (0.2627 * frame.radiance[i * 4]) + (0.6780 * frame.radiance[(i * 4) + 1]) +
+               (0.0593 * frame.radiance[(i * 4) + 2]);
+        ++count;
+    }
+    REQUIRE(count > 0);
+    return sum / static_cast<double>(count);
 }
 
 } // namespace
@@ -102,6 +125,89 @@ TEST_CASE("R-DI: ReSTIR DI on 1000 emissive triangles against the reference") {
     CHECK(m.meanError <= 0.03);
     CHECK(m.p95Error <= 0.15);
     CHECK(m.flip <= 0.04F);
+}
+
+TEST_CASE("R-GI: indirect lighting in a Cornell box with a thin dividing wall") {
+    // A 2 m box (+Y up, open towards +Z) lit by a ceiling rect light over its left part. A 5 cm
+    // wall from the back to z = 0.2 shades the right part, which receives light only through the
+    // opening in front of the wall: cache or reuse leaks through the wall would brighten it.
+    RendererFixture f;
+    const renderer::MeshId quad = f.addMesh(makeQuad());
+    const renderer::MaterialId white = f.addMaterial(
+        {.baseColorFactor = {0.6F, 0.6F, 0.6F, 1.0F}, .metallic = 0.0F, .roughness = 0.8F});
+    const renderer::MaterialId red = f.addMaterial(
+        {.baseColorFactor = {0.7F, 0.08F, 0.06F, 1.0F}, .metallic = 0.0F, .roughness = 0.8F});
+    const renderer::MaterialId green = f.addMaterial(
+        {.baseColorFactor = {0.1F, 0.6F, 0.08F, 1.0F}, .metallic = 0.0F, .roughness = 0.8F});
+    const renderer::MaterialId glossy = f.addMaterial(
+        {.baseColorFactor = {0.9F, 0.8F, 0.6F, 1.0F}, .metallic = 1.0F, .roughness = 0.3F});
+    const Vec3 x{1.0F, 0.0F, 0.0F};
+    const Vec3 y{0.0F, 1.0F, 0.0F};
+    // makeQuad() faces +Z; these turn it to face +Y, -Y, +X and -X.
+    const Quat up = quatFromAxisAngle(x, -0.5F * kPi);
+    const Quat down = quatFromAxisAngle(x, 0.5F * kPi);
+    const Quat right = quatFromAxisAngle(y, 0.5F * kPi);
+    const Quat left = quatFromAxisAngle(y, -0.5F * kPi);
+    // Rotated quads map local (X, Y) to: up/down (X, -Z or Z), right/left (-Z or Z, Y). Edges that
+    // meet another face run 1 cm past it, so rasterization leaves no crack along the corners.
+    const std::array placements{
+        placeAt({-0.3425, 0.0, -0.005}, {1.335F, 2.01F, 1.0F}, up), // 0 floor, lit part
+        placeAt({0.6675, 0.0, -0.405}, {0.685F, 1.21F, 1.0F}, up),  // 1 floor behind the wall
+        placeAt({0.6675, 0.0, 0.6}, {0.685F, 0.8F, 1.0F}, up),      // 2 floor in front of it
+        placeAt({0.0, 2.0, -0.005}, {2.02F, 2.01F, 1.0F}, down),    // 3 ceiling
+        placeAt({-0.3425, 1.0, -1.0}, {1.335F, 2.02F, 1.0F}, {}),   // 4 back wall, lit part
+        placeAt({0.6675, 1.0, -1.0}, {0.685F, 2.02F, 1.0F}, {}),    // 5 back wall behind the wall
+        placeAt({-1.0, 1.0, -0.005}, {2.01F, 2.02F, 1.0F}, right),  // 6 red wall
+        placeAt({1.0, 1.0, -0.005}, {2.01F, 2.02F, 1.0F}, left),    // 7 green wall
+        placeAt({0.275, 1.0, -0.405}, {1.21F, 2.02F, 1.0F}, left),  // 8 divider, lit face
+        placeAt({0.325, 1.0, -0.405}, {1.21F, 2.02F, 1.0F}, right), // 9 divider, shaded face
+        placeAt({0.3, 1.0, 0.2}, {0.05F, 2.02F, 1.0F}, {}),         // 10 divider, front edge
+        placeAt({-0.45, 0.25, -0.2}, {0.25F, 0.25F, 0.25F}, {})};   // 11 glossy ball
+    const renderer::MeshId sphere = f.addMesh(makeSphere(32, 64));
+    std::vector<renderer::InstanceDesc> instances;
+    instances.reserve(placements.size());
+    for (const renderer::Placement& p : placements) {
+        instances.push_back(
+            renderer::InstanceDesc{.mesh = quad, .material = white, .current = p, .previous = p});
+    }
+    instances[6].material = red;
+    instances[7].material = green;
+    instances[11].mesh = sphere;
+    instances[11].material = glossy;
+    const std::array lights{renderer::LightDesc{
+        .type = renderer::LightType::Rect,
+        .placement = placeAt({-0.35, 1.99, -0.3}, {}, quatFromAxisAngle(x, -0.5F * kPi)),
+        .intensity = 400.0F,
+        .size = {0.5F, 0.5F}}};
+    const renderer::CameraDesc camera = cameraAt({0.0, 1.0, 3.4});
+    const renderer::FrameDesc frame{
+        .camera = camera, .previousCamera = camera, .instances = instances, .lights = lights};
+    const renderer::FrameTarget target{.extent = kGateExtent};
+
+    const renderer::FrameReadback reference =
+        renderReference(*f.device, *f.renderer, frame, target);
+    const renderer::FrameReadback realtime = renderRealtime(*f.device, *f.renderer, frame, target);
+    const GateMetrics m = compareToReference(reference, realtime);
+
+    renderer::FrameTarget ids = target;
+    ids.readbacks = renderer::Readback::Visibility;
+    const renderer::FrameReadback vis = f.render(frame, ids);
+    std::vector<std::uint32_t> pixelInstances(vis.visibility.size() / 2);
+    for (std::size_t i = 0; i < pixelInstances.size(); ++i) {
+        pixelInstances[i] = vis.visibility[i * 2];
+    }
+    // The floor, back wall and wall face behind the divider.
+    const std::array<std::uint32_t, 3> shaded{1, 5, 9};
+    const double shadedReference = maskedLuminance(reference, pixelInstances, shaded);
+    const double shadedRealtime = maskedLuminance(realtime, pixelInstances, shaded);
+    MESSAGE("R-GI Cornell box: mean luminance error "
+            << m.meanError << ", p95 " << m.p95Error << ", mean FLIP " << m.flip << ", shaded side "
+            << shadedRealtime << " vs reference " << shadedReference);
+    CHECK(m.nonFinite == 0);
+    CHECK(m.meanError <= 0.05);
+    CHECK(m.p95Error <= 0.20);
+    CHECK(m.flip <= 0.06F);
+    CHECK(shadedRealtime <= shadedReference * 1.02);
 }
 
 } // namespace kagami::test

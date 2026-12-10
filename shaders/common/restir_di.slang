@@ -30,6 +30,8 @@ static const float kDiDepthThreshold = 0.1;
 static const float kDiNormalThreshold = 0.9;
 static const uint kDiSpatialNeighbors = 2;
 static const float kDiSpatialRadius = 30.0;
+// §4.3: below this roughness DI shades only the diffuse lobe; spec_trace owns the mirror reflection.
+static const float kMirrorRoughness = 0.02;
 
 // --- Packing ---
 
@@ -243,7 +245,8 @@ DiEval evaluateSample(FrameConstants* frame, DiSample s, DiReceiver r)
         return e;
     }
     BsdfValue f = evaluateLobes(r.lobes, r.material.normal, r.v, e.direction);
-    e.value = (f.diffuse + f.specular) * incident;
+    float3 specular = r.material.roughness < kMirrorRoughness ? float3(0.0) : f.specular;
+    e.value = (f.diffuse + specular) * incident;
     return e;
 }
 

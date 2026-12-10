@@ -58,9 +58,11 @@ Result<void> Renderer::Impl::ensureHistory(platform::Extent extent) {
         device->destroyTexture(history[i].texture);
         device->destroyTexture(distance[i].texture);
         device->destroyBuffer(diHistory[i].buffer);
+        device->destroyBuffer(giHistory[i].buffer);
         history[i] = {};
         distance[i] = {};
         diHistory[i] = {};
+        giHistory[i] = {};
     }
     diHistoryValid = false;
     for (std::size_t i = 0; i < history.size(); ++i) {
@@ -83,6 +85,15 @@ Result<void> Renderer::Impl::ensureHistory(platform::Extent extent) {
             return std::unexpected(di.error());
         }
         diHistory[i].buffer = *di;
+        auto gi = device->createBuffer(rhi::BufferDesc{
+            .size = std::uint64_t{extent.width} * extent.height * sizeof(gpu::GiReservoir),
+            .usage = rhi::BufferUsage::Storage,
+            .category = rhi::MemoryCategory::TransientTargets,
+            .debugName = "gi_history"});
+        if (!gi) {
+            return std::unexpected(gi.error());
+        }
+        giHistory[i].buffer = *gi;
     }
     historyExtent = extent;
     return {};
@@ -259,20 +270,9 @@ void Renderer::Impl::declareLighting(bool reference) {
         ids.direct = pass.write(ids.direct, rg::Access::StorageWrite, kCompute);
         return;
     }
-    ids.incident = createTarget(rhi::Format::Rgba32Float, rhi::TextureUsage::Storage, "incident");
+    ids.indirect = createTarget(rhi::Format::Rgba32Float, rhi::TextureUsage::Storage, "indirect");
     declareDirectLighting();
-    {
-        auto pass = graph.addPass("indirect", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
-            c.commands().bindPipeline(pipelines.indirect);
-            c.commands().pushConstants(gpu::IndirectParams{.frame = frameAddress,
-                                                           .gbuffer = gbufferSlots(c),
-                                                           .incident = storageSlot(c, ids.incident),
-                                                           .padding = 0});
-            c.commands().dispatch(groups[0], groups[1], 1);
-        });
-        readShading(pass);
-        ids.incident = pass.write(ids.incident, rg::Access::StorageWrite, kCompute);
-    }
+    declareIndirectLighting();
 }
 
 void Renderer::Impl::declareAccumulation(const FrameDesc& frame) {
@@ -303,7 +303,7 @@ void Renderer::Impl::declareAccumulation(const FrameDesc& frame) {
                                       p.frame = frameAddress;
                                       p.gbuffer = gbufferSlots(c);
                                       p.direct = storageSlot(c, ids.direct);
-                                      p.incident = converge ? 0 : storageSlot(c, ids.incident);
+                                      p.indirect = converge ? 0 : storageSlot(c, ids.indirect);
                                       p.motion = storageSlot(c, ids.motion);
                                       p.historyIn = storageSlot(c, ids.historyIn);
                                       p.historyOut = storageSlot(c, ids.historyOut);
@@ -321,7 +321,7 @@ void Renderer::Impl::declareAccumulation(const FrameDesc& frame) {
             pass.read(t, rg::Access::StorageRead, kCompute);
         }
         if (!converge) {
-            pass.read(ids.incident, rg::Access::StorageRead, kCompute);
+            pass.read(ids.indirect, rg::Access::StorageRead, kCompute);
         }
         ids.historyOut = pass.write(ids.historyOut, rg::Access::StorageWrite, kCompute);
         ids.distanceOut = pass.write(ids.distanceOut, rg::Access::StorageWrite, kCompute);
@@ -415,6 +415,9 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     FrameSlot& slot = slots[slotIndex];
     frameExtent = target.extent;
     groups = {(frameExtent.width + 7) / 8, (frameExtent.height + 7) / 8};
+    if (auto r = ensureRadianceCache(); !r) {
+        return r;
+    }
     if (auto r = writeScene(frame, frameExtent, slotIndex); !r) {
         return r;
     }
@@ -426,6 +429,8 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     diTemporal = diHistoryValid && !frame.resetHistory && emitterTable.rebuilds == diHistoryRebuilds
                      ? 1U
                      : 0U;
+    giTemporal = diHistoryValid && !frame.resetHistory ? 1U : 0U;
+    clearCache = frame.resetHistory;
 
     graph.reset();
     ids = {};
@@ -470,6 +475,8 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     }
     distance[out].written = true;
     diHistory[out].written = diHistory[out].written || !converge;
+    giHistory[out].written = giHistory[out].written || !converge;
+    cacheWritten = cacheWritten || !converge;
     diHistoryValid = !converge;
     diHistoryRebuilds = emitterTable.rebuilds;
     lastAccumulation = frame.accumulation;

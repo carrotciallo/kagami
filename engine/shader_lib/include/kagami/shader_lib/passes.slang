@@ -105,11 +105,64 @@ struct DiReuseParams
     DiHistory* history;
 };
 
-struct IndirectParams
+struct CacheStaging
+{
+    uint red;
+    uint green;
+    uint blue;
+    uint count;
+};
+
+struct CacheUpdateParams
 {
     FrameConstants* frame;
     GBufferSlots gbuffer;
-    uint incident;
+    CacheStaging* staging;
+};
+
+struct CacheResolveParams
+{
+    FrameConstants* frame;
+    CacheStaging* staging;
+};
+
+struct GiReservoir
+{
+    float3 position;
+    uint normal;
+    uint radiance;
+    float weight;
+    float confidence;
+};
+
+struct GiTraceParams
+{
+    FrameConstants* frame;
+    GBufferSlots gbuffer;
+    uint indirect;
+    uint motion;
+    uint temporal;
+    uint padding;
+    GiReservoir* history;
+    DiHistory* surfaces;
+    GiReservoir* reservoirs;
+};
+
+struct GiReuseParams
+{
+    FrameConstants* frame;
+    GBufferSlots gbuffer;
+    uint indirect;
+    uint padding;
+    GiReservoir* reservoirs;
+    GiReservoir* history;
+};
+
+struct SpecTraceParams
+{
+    FrameConstants* frame;
+    GBufferSlots gbuffer;
+    uint indirect;
     uint padding;
 };
 
@@ -125,7 +178,7 @@ struct AccumulateParams
     FrameConstants* frame;
     GBufferSlots gbuffer;
     uint direct;
-    uint incident;
+    uint indirect;
     uint motion;
     uint historyIn;
     uint historyOut;

@@ -30,6 +30,7 @@ static const uint kSkyImportanceWidth = 128u;
 static const uint kSkyImportanceHeight = 64u;
 static const uint kSkyImportanceFloats = 10923u;
 static const uint kAerialPerspectiveSize = 32u;
+static const uint kCacheSlots = 2097152u;
 static const uint kLightDirectional = 0u;
 static const uint kLightSpot = 1u;
 static const uint kLightRect = 2u;
@@ -160,6 +161,14 @@ struct SkyRecord
     uint sampler;
 };
 
+struct CacheSlot
+{
+    uint fingerprint;
+    uint radianceRG;
+    uint radianceB;
+    uint lastUsed;
+};
+
 struct FrameConstants
 {
     float4x4 viewProjection;
@@ -191,6 +200,11 @@ struct FrameConstants
     float skyProbability;
     float finiteProbability;
     float3 prevOriginDelta;
+    CacheSlot* radianceCache;
+    int cacheCellX;
+    int cacheCellY;
+    int cacheCellZ;
+    float3 cacheRemainder;
 };
 
 struct PickResult
