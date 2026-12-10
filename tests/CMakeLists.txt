@@ -370,11 +370,16 @@ if(NOT CMAKE_CROSSCOMPILING)
     target_include_directories(kagami_renderer_gpu_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
     add_dependencies(kagami_renderer_gpu_tests kagami_shaders)
     foreach(_pass IN ITEMS sync gpuav)
-        add_test(NAME renderer.gpu.${_pass} COMMAND kagami_renderer_gpu_tests)
-        set_tests_properties(renderer.gpu.${_pass} PROPERTIES
-            SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu
+        add_test(NAME renderer.gpu.smoke.${_pass}
+            COMMAND kagami_renderer_gpu_tests "--test-suite=gpu-smoke")
+        add_test(NAME renderer.gpu.quality.${_pass}
+            COMMAND kagami_renderer_gpu_tests "--test-suite-exclude=gpu-smoke")
+        set_tests_properties(renderer.gpu.smoke.${_pass} renderer.gpu.quality.${_pass} PROPERTIES
+            SKIP_RETURN_CODE 77 RESOURCE_LOCK gpu
             FAIL_REGULAR_EXPRESSION "${_kagami_validation_log_pattern}"
             ENVIRONMENT "KAGAMI_TEST_VALIDATION=${_pass};${_kagami_gpu_test_env}")
+        set_tests_properties(renderer.gpu.smoke.${_pass} PROPERTIES LABELS "gpu;gpu-smoke")
+        set_tests_properties(renderer.gpu.quality.${_pass} PROPERTIES LABELS "gpu;gpu-quality" TIMEOUT 1800)
     endforeach()
 
     # Cooks assets/mirror0 for the suites that load the room (FIXTURES_REQUIRED mirror0_assets).
@@ -404,11 +409,16 @@ if(NOT CMAKE_CROSSCOMPILING)
         "${CMAKE_CURRENT_SOURCE_DIR}/support" "${CMAKE_CURRENT_SOURCE_DIR}/renderer")
     add_dependencies(kagami_runtime_gpu_tests kagami_shaders)
     foreach(_pass IN ITEMS sync gpuav)
-        add_test(NAME runtime.gpu.${_pass} COMMAND kagami_runtime_gpu_tests)
-        set_tests_properties(runtime.gpu.${_pass} PROPERTIES
-            SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu FIXTURES_REQUIRED mirror0_assets
+        add_test(NAME runtime.gpu.smoke.${_pass}
+            COMMAND kagami_runtime_gpu_tests "--test-suite=gpu-smoke")
+        add_test(NAME runtime.gpu.quality.${_pass}
+            COMMAND kagami_runtime_gpu_tests "--test-suite-exclude=gpu-smoke")
+        set_tests_properties(runtime.gpu.smoke.${_pass} runtime.gpu.quality.${_pass} PROPERTIES
+            SKIP_RETURN_CODE 77 RESOURCE_LOCK gpu FIXTURES_REQUIRED mirror0_assets
             FAIL_REGULAR_EXPRESSION "${_kagami_validation_log_pattern}"
             ENVIRONMENT "KAGAMI_TEST_VALIDATION=${_pass};${_kagami_gpu_test_env}")
+        set_tests_properties(runtime.gpu.smoke.${_pass} PROPERTIES LABELS "gpu;gpu-smoke")
+        set_tests_properties(runtime.gpu.quality.${_pass} PROPERTIES LABELS "gpu;gpu-quality" TIMEOUT 1800)
     endforeach()
 
     # MCP suite: tools, transactions and perception against the rendered room.

@@ -58,15 +58,15 @@ lock-order inversion on one thread) and is unaffected by this note.
 ## RADV: same pattern
 
 RADV passed only while concurrent creation was limited to one RHI test with two workers. Once the
-renderer queued all of its start-up pipelines on the job system (issue #4), `renderer.gpu.*`,
-`apps.render_demo.*` and `assets.mirror0.cook` failed under TSan with `race:libvulkan_radeon.so`
-absent, so the suppression file now carries that entry too.
+renderer queued all of its start-up pipelines on the job system (issue #4), the renderer GPU suite
+(now `renderer.gpu.{smoke,quality}.{sync,gpuav}`), `apps.render_demo.*` and `assets.mirror0.cook`
+failed under TSan without `race:libvulkan_radeon.so`, so the suppression file now carries that entry too.
 
 | Field | Value |
 | --- | --- |
 | Driver | Mesa RADV 26.3.1 (Arch `vulkan-radeon 3:26.3.1-5`), RX 7900 XT |
 | Host | CachyOS, Clang 23.1.5 |
-| Report | `strcmp`, `memcpy`, `memset`, `__vsnprintf_chk` on 2096-byte heap blocks the driver allocated on other workers; ~160 reports per `renderer.gpu.sync` run |
+| Report | `strcmp`, `memcpy`, `memset`, `__vsnprintf_chk` on 2096-byte heap blocks the driver allocated on other workers; ~160 reports per Sync run of the renderer suite before the smoke/quality split |
 | Engine frames | only `runPipelineJob` calling `vkCreate*Pipelines`; none on the conflicting memory |
 
 Two checks place it inside the driver's compile path rather than in a cache the engine controls: the
