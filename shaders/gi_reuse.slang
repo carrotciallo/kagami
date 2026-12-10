@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// ReSTIR GI spatial reuse and shading (docs/rendering.md §5.2): one spatial pass over 3 neighbors
+// ReSTIR GI spatial reuse and shading (docs/rendering.md §5.2): one spatial pass over 1 neighbor
 // in a 24 px disk with confidence-weighted pairwise MIS, neighbors whose reconnection Jacobian
 // leaves [1/10, 10] rejected; then gi_shade's final visibility ray from the pixel to the selected
 // hit, so reuse cannot carry light through thin walls. The diffuse lobe, and the specular lobe of
