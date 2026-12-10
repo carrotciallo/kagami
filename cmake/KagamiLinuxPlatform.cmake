@@ -30,6 +30,10 @@ if(NOT _kagami_wayland_scanner)
     find_program(_kagami_wayland_scanner wayland-scanner REQUIRED)
 endif()
 
+execute_process(COMMAND "${_kagami_wayland_scanner}" --version
+    OUTPUT_VARIABLE _kagami_scanner_version ERROR_VARIABLE _kagami_scanner_version)
+string(REGEX MATCH "[0-9]+[.][0-9]+[.][0-9]+" _kagami_scanner_version "${_kagami_scanner_version}")
+
 # tablet-v2 moved from unstable/ to stable/ in wayland-protocols 1.43; cursor-shape needs it.
 if(EXISTS "${_kagami_wp_dir}/stable/tablet/tablet-v2.xml")
     set(_kagami_tablet_xml "stable/tablet/tablet-v2.xml")
@@ -54,6 +58,16 @@ set(_kagami_protocol_sources)
 foreach(_xml IN LISTS _kagami_wayland_protocols)
     cmake_path(GET _xml STEM _name)
     set(_xml_abs "${_kagami_wp_dir}/${_xml}")
+    # Wayland 1.22 (Ubuntu 24.04) rejects the deprecation annotation added in 1.23.
+    # Strip only that metadata from a build-tree copy; keep the pinned XML and wire ABI unchanged.
+    if(_name STREQUAL "color-management-v1" AND _kagami_scanner_version
+       AND _kagami_scanner_version VERSION_LESS "1.23")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_xml_abs}")
+        file(READ "${_xml_abs}" _xml_contents)
+        string(REGEX REPLACE " deprecated-since=\"[0-9]+\"" "" _xml_contents "${_xml_contents}")
+        set(_xml_abs "${_kagami_protocol_dir}/${_name}-compat.xml")
+        file(GENERATE OUTPUT "${_xml_abs}" CONTENT "${_xml_contents}")
+    endif()
     set(_header "${_kagami_protocol_dir}/${_name}-client-protocol.h")
     set(_code "${_kagami_protocol_dir}/${_name}-protocol.c")
     set(_server_header "${_kagami_protocol_dir}/${_name}-server-protocol.h")
