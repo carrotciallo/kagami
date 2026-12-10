@@ -1,0 +1,243 @@
+// SPDX-License-Identifier: Apache-2.0
+// Pass coverage for the GPU-assisted validation run. GPU-AV only checks shader accesses that
+// actually execute, and the image-quality gates run under synchronization validation only
+// (AGENTS.md §4.3), so this gpu-smoke case drives every renderer pass at a small extent: all
+// accumulation modes, every light type including IES profiles and gobos, the atmosphere, textured
+// and transmissive materials, a lighting change, motion, HDR10, the test pattern and picking.
+#include "renderer_fixtures.hpp"
+
+#include <doctest/doctest.h>
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <numbers>
+#include <set>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace kagami::test {
+namespace {
+
+using renderer::Accumulation;
+using renderer::Readback;
+
+/// Every pass the renderer records. A new pass belongs here and in the frame sequence below.
+constexpr auto kPasses = std::to_array<std::string_view>({"upload",
+                                                          "publish_uploads",
+                                                          "build_blas",
+                                                          "upload_instances",
+                                                          "build_tlas",
+                                                          "bsdf_luts",
+                                                          "sky_transmittance",
+                                                          "sky_multiple_scattering",
+                                                          "sky_view",
+                                                          "sky_importance",
+                                                          "aerial_perspective",
+                                                          "visbuffer",
+                                                          "resolve",
+                                                          "di_presample",
+                                                          "di_candidates",
+                                                          "di_reuse",
+                                                          "gi_trace",
+                                                          "gi_reuse",
+                                                          "cache_clear",
+                                                          "cache_update",
+                                                          "cache_resolve",
+                                                          "spec_trace",
+                                                          "dn_temporal",
+                                                          "dn_atrous",
+                                                          "dn_stabilize",
+                                                          "accumulate",
+                                                          "spatial",
+                                                          "reference_pt",
+                                                          "drt",
+                                                          "encode",
+                                                          "pick"});
+
+/// A `size` x `size` RGBA8 image whose texels come from `texel(x, y)`.
+[[nodiscard]] renderer::ImageId uploadRgba8(const RendererFixture& f, std::uint32_t size,
+                                            rhi::Format format, const auto& texel) {
+    std::vector<std::byte> rgba;
+    for (std::uint32_t y = 0; y < size; ++y) {
+        for (std::uint32_t x = 0; x < size; ++x) {
+            for (const std::uint8_t v : texel(x, y)) {
+                rgba.push_back(std::byte{v});
+            }
+        }
+    }
+    const std::vector<std::vector<std::byte>> mips{rgba};
+    return value(
+        f.renderer->addImage({.width = size, .height = size, .format = format, .mips = mips}),
+        "addImage");
+}
+
+/// A flat light profile: R16F 1.0 (0x3C00) in every texel.
+[[nodiscard]] renderer::ImageId uploadFlatProfile(const RendererFixture& f) {
+    constexpr std::uint32_t kWidth = 64;
+    constexpr std::uint32_t kHeight = 128;
+    std::vector<std::byte> texels;
+    for (std::uint32_t i = 0; i < kWidth * kHeight; ++i) {
+        texels.insert(texels.end(), {std::byte{0x00}, std::byte{0x3C}});
+    }
+    const std::vector<std::vector<std::byte>> mips{texels};
+    return value(
+        f.renderer->addImage(
+            {.width = kWidth, .height = kHeight, .format = rhi::Format::R16Float, .mips = mips}),
+        "addImage");
+}
+
+} // namespace
+
+TEST_CASE("every renderer pass runs: lights, atmosphere, all accumulation modes and outputs" *
+          doctest::test_suite("gpu-smoke")) {
+    const RendererFixture f;
+    const auto quad = f.addMesh(makeQuad());
+    const auto sphere = f.addMesh(makeSphere(12, 24));
+    const auto checker =
+        uploadRgba8(f, 4, rhi::Format::Rgba8Srgb, [](std::uint32_t x, std::uint32_t y) {
+            const auto v = static_cast<std::uint8_t>(((x ^ y) & 1U) != 0U ? 220 : 40);
+            return std::array<std::uint8_t, 4>{v, v, v, 255};
+        });
+    const auto bumps =
+        uploadRgba8(f, 4, rhi::Format::Rgba8Unorm, [](std::uint32_t x, std::uint32_t) {
+            return std::array<std::uint8_t, 4>{static_cast<std::uint8_t>(x * 60), 128, 255, 255};
+        });
+    const auto ground =
+        f.addMaterial({.metallic = 0.0F, .roughness = 0.6F, .baseColor = checker, .normal = bumps});
+    const auto mirror = f.addMaterial({.roughness = 0.0F});
+    const auto glossy = f.addMaterial(
+        {.baseColorFactor = {0.1F, 0.1F, 0.1F, 1.0F}, .metallic = 0.0F, .roughness = 0.2F});
+    const auto glass = f.addMaterial({.metallic = 0.0F, .roughness = 0.1F, .transmission = 1.0F});
+    const auto emitter = f.addMaterial(
+        {.baseColorFactor = {0.0F, 0.0F, 0.0F, 1.0F}, .emissive = {50.0F, 40.0F, 30.0F}});
+
+    const auto down = quatFromAxisAngle({1.0F, 0.0F, 0.0F}, -0.5F * std::numbers::pi_v<float>);
+    const auto floor = placeAt({0.0, -0.5, -2.0}, {4.0F, 4.0F, 1.0F}, down);
+    const auto lamp = placeAt({0.8, 0.6, -2.5}, {0.3F, 0.3F, 1.0F});
+    const auto ball = placeAt({-0.5, 0.0, -2.0}, {0.3F, 0.3F, 0.3F});
+    const auto ballMoved = placeAt({-0.4, 0.0, -2.0}, {0.3F, 0.3F, 0.3F});
+    const auto mirrorBall = placeAt({0.4, 0.0, -2.2}, {0.3F, 0.3F, 0.3F});
+    const auto glassBall = placeAt({0.0, 0.1, -1.6}, {0.2F, 0.2F, 0.2F});
+    const auto instancesAt = [&](const renderer::Placement& current,
+                                 const renderer::Placement& previous) {
+        return std::array{
+            renderer::InstanceDesc{
+                .mesh = quad, .material = ground, .entity = 1, .current = floor, .previous = floor},
+            renderer::InstanceDesc{
+                .mesh = quad, .material = emitter, .entity = 2, .current = lamp, .previous = lamp},
+            renderer::InstanceDesc{.mesh = sphere,
+                                   .material = glossy,
+                                   .entity = 3,
+                                   .current = current,
+                                   .previous = previous},
+            renderer::InstanceDesc{.mesh = sphere,
+                                   .material = mirror,
+                                   .entity = 4,
+                                   .current = mirrorBall,
+                                   .previous = mirrorBall},
+            renderer::InstanceDesc{.mesh = sphere,
+                                   .material = glass,
+                                   .entity = 5,
+                                   .current = glassBall,
+                                   .previous = glassBall}};
+    };
+    const auto still = instancesAt(ball, ball);
+    const auto moving = instancesAt(ballMoved, ball);
+
+    const auto gobo = uploadRgba8(f, 2, rhi::Format::Rgba8Srgb, [](std::uint32_t x, std::uint32_t) {
+        return std::array<std::uint8_t, 4>{255, static_cast<std::uint8_t>(x * 255), 0, 255};
+    });
+    const auto spotDown = placeAt({0.0, 1.0, -2.0}, {1.0F, 1.0F, 1.0F}, down);
+    std::array lights{
+        renderer::LightDesc{.type = renderer::LightType::Directional,
+                            .placement = placeAt({}, {1.0F, 1.0F, 1.0F},
+                                                 quatFromAxisAngle({1.0F, 0.0F, 0.0F}, -0.8F)),
+                            .intensity = 20000.0F,
+                            .angularRadius = 0.004654F,
+                            .sun = true},
+        renderer::LightDesc{.type = renderer::LightType::Spot,
+                            .placement = spotDown,
+                            .intensity = 200.0F,
+                            .outerConeAngle = 0.8F,
+                            .radius = 0.05F,
+                            .profile = uploadFlatProfile(f),
+                            .profileSolidAngle = 4.0F * std::numbers::pi_v<float>,
+                            .gobo = gobo},
+        renderer::LightDesc{.type = renderer::LightType::Rect,
+                            .placement = placeAt({-1.0, 0.8, -2.0}, {1.0F, 1.0F, 1.0F}, down),
+                            .intensity = 500.0F,
+                            .size = {0.4F, 0.4F}}};
+
+    const auto camera = cameraAt({0.0, 0.2, 0.0});
+    renderer::FrameDesc frame{.camera = camera,
+                              .previousCamera = camera,
+                              .instances = still,
+                              .lights = lights,
+                              .environment = {.mode = renderer::EnvironmentMode::Atmosphere}};
+    renderer::FrameTarget target{.extent = {48, 32}};
+
+    std::set<std::string, std::less<>> seen;
+    std::uint32_t index = 0;
+    const auto renderOne = [&](Readback readbacks) {
+        unwrap(f.device->beginFrame(), "beginFrame");
+        for (const rg::PassTiming& pass : f.renderer->stats().passes) {
+            seen.emplace(pass.name);
+        }
+        frame.frameIndex = index;
+        frame.resetHistory = index == 0;
+        ++index;
+        target.readbacks = readbacks;
+        unwrap(f.renderer->renderFrame(frame, target), "renderFrame");
+        return readbacks == Readback::None ? renderer::FrameReadback{}
+                                           : value(f.renderer->readback(), "readback");
+    };
+
+    // Real-time path: ReSTIR DI/GI, radiance cache, specular trace and the denoiser.
+    for (int i = 0; i < 3; ++i) {
+        (void)renderOne(Readback::None);
+    }
+    const auto lit = renderOne(Readback::Radiance | Readback::Display | Readback::Motion |
+                               Readback::Visibility | Readback::Depth | Readback::Pick);
+    CHECK(lit.radiance.size() == std::size_t{48} * 32 * 4);
+    CHECK(lit.pick.has_value());
+
+    // A light change (cache clear) and an object moving (motion, disocclusion).
+    lights[2].intensity = 900.0F;
+    frame.instances = moving;
+    (void)renderOne(Readback::Motion);
+    frame.instances = still;
+
+    // Uniform environment, Mean (accumulate, spatial), Converge (reference_pt).
+    frame.environment = {.mode = renderer::EnvironmentMode::Uniform,
+                         .radiance = {0.5F, 0.5F, 0.5F}};
+    frame.accumulation = Accumulation::Mean;
+    (void)renderOne(Readback::None);
+    (void)renderOne(Readback::None);
+    frame.accumulation = Accumulation::Converge;
+    (void)renderOne(Readback::None);
+    (void)renderOne(Readback::Radiance);
+
+    // HDR10 encode, the HDR10 test pattern and the instance-id debug view.
+    frame.accumulation = Accumulation::Temporal;
+    target.encoding = rhi::DisplayEncoding::Hdr10;
+    (void)renderOne(Readback::Display);
+    target.testPattern = true;
+    (void)renderOne(Readback::Display);
+    target.testPattern = false;
+    frame.view = renderer::DebugView::InstanceIds;
+    (void)renderOne(Readback::Display);
+    frame.view = renderer::DebugView::Lit;
+
+    // Pass timings lag kFramesInFlight frames: flush them.
+    for (std::uint32_t i = 0; i < rhi::kFramesInFlight + 1; ++i) {
+        (void)renderOne(Readback::None);
+    }
+    for (const std::string_view pass : kPasses) {
+        CAPTURE(pass);
+        CHECK(seen.contains(pass));
+    }
+}
+
+} // namespace kagami::test

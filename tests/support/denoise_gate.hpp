@@ -83,14 +83,6 @@ inline std::vector<double> radianceLuminance(const renderer::FrameReadback& fram
     return out;
 }
 
-inline renderer::FrameReadback renderConverge(rhi::Device& device, renderer::Renderer& r,
-                                              const renderer::FrameDesc& frame,
-                                              const renderer::FrameTarget& target,
-                                              std::uint32_t frames) {
-    return renderGateFrames(device, r, frame, target, frames, renderer::Accumulation::Converge, 0,
-                            renderer::Accumulation::Converge);
-}
-
 /// Renders `frames` Temporal frames from a reset history. `sceneAt(i)` gives frame i (its spans
 /// must stay valid until the next call); frames where `readbacksAt(i)` is not None are read
 /// back and handed to `onReadback(i, readback)`.

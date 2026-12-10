@@ -198,11 +198,13 @@ void Renderer::Impl::buildEmitters(std::span<gpu::InstanceRecord> instanceRecord
     constants.finiteProbability = pFinite * norm;
 }
 
-std::uint64_t lightingKey(std::span<const LightDesc> lights) {
+std::uint64_t lightingKey(std::span<const LightDesc> lights, const EnvironmentDesc& environment) {
     std::uint64_t key = 0;
     const auto add = [&key](const auto& value) {
         key = hash64(std::as_bytes(std::span(&value, 1)), key);
     };
+    add(environment.mode);
+    add(environment.radiance);
     // Field by field: LightDesc has padding, whose bytes are unspecified.
     for (const LightDesc& l : lights) {
         add(l.type);

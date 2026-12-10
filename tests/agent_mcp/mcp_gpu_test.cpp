@@ -45,7 +45,8 @@ Vec3d roomExit(const Vec3d& o, const Vec3d& d) {
 
 } // namespace
 
-TEST_CASE("A6: rollback restores the hash; commit is captured and resets history") {
+TEST_CASE("A6: rollback restores the hash; commit is captured and resets history" *
+          doctest::test_suite("gpu-smoke")) {
     McpRoom room;
     for (int i = 0; i < 10; ++i) {
         room.frame();
@@ -98,7 +99,8 @@ TEST_CASE("A6: rollback restores the hash; commit is captured and resets history
     CHECK(room.world.journal().size() == 2); // set_camera and the committed light edit.
 }
 
-TEST_CASE("A8: picks land within 1 mm, at the origin and 100 km away") {
+TEST_CASE("A8: picks land within 1 mm, at the origin and 100 km away" *
+          doctest::test_suite("gpu-smoke")) {
     for (const Vec3d origin : {Vec3d{}, Vec3d{100'000.0, 0.0, 0.0}}) {
         McpRoom room(origin);
         const std::uint64_t roomId = room.entity("room");
@@ -173,7 +175,8 @@ TEST_CASE("A8: picks land within 1 mm, at the origin and 100 km away") {
     }
 }
 
-TEST_CASE("A8: p99 telemetry flags an over-driven emissive but not the normal room") {
+TEST_CASE("A8: p99 telemetry flags an over-driven emissive but not the normal room" *
+          doctest::test_suite("gpu-smoke")) {
     McpRoom room;
     const auto normal =
         room.call("view_capture", R"({"accumulate_frames":16,"width":320,"height":180})");

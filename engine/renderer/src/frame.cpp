@@ -491,7 +491,7 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     }
 
     const bool converge = frame.accumulation == Accumulation::Converge;
-    frameLighting = lightingKey(frame.lights);
+    frameLighting = lightingKey(frame.lights, frame.environment);
     const bool sameLighting = frameLighting == historyLighting;
     diTemporal = diHistoryValid && !frame.resetHistory && sameLighting &&
                          emitterTable.rebuilds == diHistoryRebuilds

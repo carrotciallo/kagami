@@ -5,6 +5,7 @@
 
 #include "gpu_test_support.hpp"
 #include "ldr_flip_rgba.hpp"
+#include "reference_cache.hpp"
 
 #include <kagami/renderer/renderer.hpp>
 #include <kagami/rhi/device.hpp>
@@ -13,6 +14,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <source_location>
 #include <vector>
 
 namespace kagami::test {
@@ -50,11 +52,22 @@ inline renderer::FrameReadback renderRealtime(rhi::Device& device, renderer::Ren
                             renderer::Accumulation::Mean);
 }
 
-inline renderer::FrameReadback renderReference(rhi::Device& device, renderer::Renderer& r,
-                                               const renderer::FrameDesc& frame,
-                                               const renderer::FrameTarget& target) {
-    return renderGateFrames(device, r, frame, target, kGateReferenceFrames,
-                            renderer::Accumulation::Converge, 0, renderer::Accumulation::Converge);
+/// Converge over `frames` frames; cached on disk (reference_cache.hpp), keyed by the call site.
+inline renderer::FrameReadback
+renderConverge(rhi::Device& device, renderer::Renderer& r, const renderer::FrameDesc& frame,
+               const renderer::FrameTarget& target, std::uint32_t frames,
+               std::source_location where = std::source_location::current()) {
+    return cachedReference(device, frame, target, frames, where, [&] {
+        return renderGateFrames(device, r, frame, target, frames, renderer::Accumulation::Converge,
+                                0, renderer::Accumulation::Converge);
+    });
+}
+
+inline renderer::FrameReadback
+renderReference(rhi::Device& device, renderer::Renderer& r, const renderer::FrameDesc& frame,
+                const renderer::FrameTarget& target,
+                std::source_location where = std::source_location::current()) {
+    return renderConverge(device, r, frame, target, kGateReferenceFrames, where);
 }
 
 struct GateMetrics {

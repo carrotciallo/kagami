@@ -303,7 +303,8 @@ struct Renderer::Impl {
     std::uint64_t diHistoryRebuilds = 0;
     /// lightingKey() of the frame the reservoir and cache histories were written for, and of the
     /// frame being rendered. A lighting change drops the reservoirs and clears the cache, whose
-    /// stored radiance would otherwise outlive the light that produced it.
+    /// stored radiance would otherwise outlive the light that produced it. Sky samples in the
+    /// reservoirs must not survive a switch away from the atmosphere, whose LUTs then go away.
     std::uint64_t historyLighting = 0;
     std::uint64_t frameLighting = 0;
     platform::Extent historyExtent;
@@ -420,8 +421,9 @@ private:
 };
 
 /// Bindless storage slot of a graph texture.
-/// Hash of everything about `lights` that affects lighting, in world space.
-[[nodiscard]] std::uint64_t lightingKey(std::span<const LightDesc> lights);
+/// Hash of everything about `lights` and `environment` that affects lighting, in world space.
+[[nodiscard]] std::uint64_t lightingKey(std::span<const LightDesc> lights,
+                                        const EnvironmentDesc& environment);
 
 [[nodiscard]] inline std::uint32_t storageSlot(const rg::PassContext& context, rg::TextureId id) {
     return context.device().storageIndex(context.texture(id));

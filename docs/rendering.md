@@ -981,13 +981,15 @@ Each milestone ends green on:
 **Running renderer tests** (the labels include the renderer and runtime groups):
 `ctest --preset dev -L '^gpu-smoke$' --output-on-failure` selects depth/visibility readback and a cooked-room frame smoke test;
 `ctest --preset dev -L '^gpu-quality$' --output-on-failure` selects the remaining cases, including
-reference lighting, IES/gobo and ReSTIR. Both include Sync and GPU-AV; the runtime tests retain
-their cooked-asset fixture. Set `KAGAMI_REQUIRE_GPU=1` when a real GPU pass is required.
+reference lighting, IES/gobo and ReSTIR. Smoke runs under Sync and GPU-AV, quality under Sync only
+(the coverage smoke case dispatches every renderer pass); the runtime tests retain their
+cooked-asset fixture. Set `KAGAMI_REQUIRE_GPU=1` when a real GPU pass is required.
 `ctest --preset dev -L '^gpu$'` and the unchanged default presets still run both groups,
 along with their other GPU tests.
 
-**Gate resolution**: Converge references are generated live, at 480×270 (4096 frames takes about
-10–20 s per view). Committed goldens under `tests/data/goldens/` stay ≤ 960×540 and are used only
+**Gate resolution**: Converge references render at 480×270 (4096 frames takes about 10–20 s per
+view) and are cached in `build/<preset>/reference-cache/`, keyed by the engine libraries, compiled
+shaders, calling test source, frame parameters and driver (`tests/support/reference_cache.hpp`). Committed goldens under `tests/data/goldens/` stay ≤ 960×540 and are used only
 for regression.
 
 ## 14. Quality-Gated SSS and Decals
