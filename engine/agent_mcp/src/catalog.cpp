@@ -20,8 +20,6 @@ struct Spec {
     Handler handler;
     std::string_view description;
     std::string_view input; ///< JSON Schema; the string "@Name" stands for struct Name's schema.
-    // NOLINTNEXTLINE(readability-redundant-member-init): avoids -Wmissing-field-initializers.
-    std::string_view program{}; ///< Tool::program.
 };
 
 constexpr std::string_view kNoArguments =
@@ -99,7 +97,7 @@ constexpr std::string_view kPoint =
          "kagami.random() in [0,1); kagami.tick(); kagami.dt. No os/io/debug/print/math.random. "
          "A handler that errors or exceeds its instruction or memory budget is aborted and its "
          "writes for that tick are dropped (see script_errors).",
-         "", "source"},
+         ""},
         {"script_errors", Capability::Perception, Handler::ScriptErrors,
          "Recent script failures (tick, entity id, message), oldest first.", kNoArguments},
         {"sim_step", Capability::SceneEdit, Handler::Step,
@@ -203,13 +201,13 @@ constexpr std::array<std::string_view, 5> kSettable{"Transform", "Light", "Rigid
 [[nodiscard]] std::vector<Tool> build() {
     std::vector<Tool> out;
     for (const Spec& spec : specs()) {
-        out.push_back(Tool{.name = std::string(spec.name),
-                           .capability = spec.capability,
-                           .handler = spec.handler,
-                           .description = std::string(spec.description),
-                           .inputSchema = substitute(spec.input.empty() ? envelope(spec.name)
-                                                                        : std::string(spec.input)),
-                           .program = spec.program});
+        out.push_back(Tool{
+            .name = std::string(spec.name),
+            .capability = spec.capability,
+            .handler = spec.handler,
+            .description = std::string(spec.description),
+            .inputSchema =
+                substitute(spec.input.empty() ? envelope(spec.name) : std::string(spec.input))});
     }
     for (const std::string_view name : kSettable) {
         // An index, not an iterator: std::array iterators are pointers in libstdc++ but classes

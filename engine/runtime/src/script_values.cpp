@@ -188,6 +188,9 @@ std::optional<std::string> readString(lua_State* state, int index, std::span<std
     if (text == nullptr || length > 63) {
         return "expected a string of at most 63 bytes";
     }
+    if (std::string_view{text, length}.contains('\0')) {
+        return "expected a string without NUL";
+    }
     std::memset(p.data(), 0, 64);
     std::memcpy(p.data(), text, length);
     return std::nullopt;

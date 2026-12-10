@@ -66,6 +66,12 @@ constexpr std::size_t kMaxNameBytes = sizeof(Name::value) - 1;
     if (c.name.size() > kMaxNameBytes) {
         return makeError(ErrorCode::InvalidArgument, "entity names hold at most 63 bytes");
     }
+    // A Name is a NUL-padded 64-byte buffer and nameOf() reads it with strnlen, so an embedded NUL
+    // would silently truncate the name rather than being rejected. This is the boundary where
+    // caller text enters that buffer, so it is checked here once.
+    if (c.name.contains('\0')) {
+        return makeError(ErrorCode::InvalidArgument, "entity names cannot contain NUL");
+    }
     if (c.light) {
         if (auto valid = validateLight(*c.light); !valid) {
             return std::unexpected(valid.error());

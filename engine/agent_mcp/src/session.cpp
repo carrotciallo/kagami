@@ -199,12 +199,6 @@ ToolOutput Session::callTool(std::string_view name, std::string_view argumentsJs
     if (!yyjson_is_obj(args)) {
         return toolError("arguments must be a JSON object");
     }
-    yyjson_val const* program =
-        tool->program.empty() ? nullptr
-                              : yyjson_obj_getn(args, tool->program.data(), tool->program.size());
-    if (auto rejected = rejectShellLike(args, yyjson_is_str(program) ? program : nullptr)) {
-        return toolError(*rejected);
-    }
     const ToolCall call{.args = args};
     switch (tool->handler) {
     case Handler::Describe:

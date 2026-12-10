@@ -135,17 +135,46 @@ TEST_CASE("generated struct tools merge the given fields over the current value"
     CHECK(room.session.toolsJson().contains("\"halfExtents\"")); // generated RigidBody schema
 }
 
-TEST_CASE("tool input that looks like shell syntax or escapes the sandbox is rejected") {
+TEST_CASE("tool text may hold shell metacharacters; only real input limits reject") {
+    // No tool passes argument text to a shell, so shell syntax is ordinary text now (docs/mcp.md
+    // §4). What still rejects is what the boundary actually cannot store or what escapes the
+    // sandbox: over-long names, embedded NUL, illegal script names and paths outside the root.
     const std::filesystem::path sandbox = "/tmp/kagami-mcp-tools-test";
     std::filesystem::create_directories(sandbox / "scenes");
     Room room(Policy{.assetWrite = true, .projectRoot = sandbox});
-    // JSON string literals.
     for (const std::string_view name : {R"j("a;rm -rf /")j", R"j("$(id)")j", R"j("`id`")j",
-                                        R"j("a|b")j", R"j("x > y")j", R"j("a\nb")j"}) {
+                                        R"j("a|b")j", R"j("x > y")j", R"j("back\\slash")j"}) {
         CAPTURE(name);
-        CHECK(room.error("entity_spawn", std::format(R"({{"name":{},"components":{{}}}})", name))
-                  .contains("argument text"));
+        room.ok("entity_spawn", std::format(R"({{"name":{},"components":{{}}}})", name));
     }
+    // A newline is a legal JSON escape and a legal name byte; it used to be rejected as a control
+    // character. Names are NUL-padded, so an embedded NUL must fail instead of truncating.
+    room.ok("entity_spawn", R"j({"name":"a\nb","components":{}})j");
+    CHECK(room.error("entity_spawn", R"j({"name":"a\u0000b","components":{}})j").contains("NUL"));
+    // 63 bytes is the limit; 64 is not.
+    room.ok("entity_spawn",
+            std::format(R"({{"name":"{}","components":{{}}}})", std::string(63, 'x')));
+    CHECK(room.error("entity_spawn",
+                     std::format(R"({{"name":"{}","components":{{}}}})", std::string(64, 'x')))
+              .contains("63 bytes"));
+    // Script names keep their own pattern.
+    CHECK(room.error("script_load", R"({"name":"bad name","source":""})").contains("script"));
+    // Luau source is ordinary text: it holds newlines, semicolons and comparisons.
+    room.ok(
+        "script_load",
+        R"j({"name":"ok","source":"function tick(self) local x = 1; if x < 2 then x = x + 1 end end"})j");
+    // A path that stays inside the root is still writable; the sandbox tests live in their own
+    // case below.
+    room.ok("scene_save", R"({"path":"scenes/room.json"})");
+    CHECK(std::filesystem::file_size(sandbox / "scenes/room.json") > 0);
+
+    std::filesystem::remove_all(sandbox);
+}
+
+TEST_CASE("paths outside the sandbox are rejected") {
+    const std::filesystem::path sandbox = "/tmp/kagami-mcp-tools-test";
+    std::filesystem::create_directories(sandbox / "scenes");
+    Room room(Policy{.assetWrite = true, .projectRoot = sandbox});
     for (const std::string_view path :
          {"/etc/passwd.json", "../escape.json", "scenes/../../x.json", "/tmp/other/a.json",
           "/tmp/kagami-mcp-tools-test/missing/a.json", "scenes/a.txt", "scenes/a b.json",
@@ -154,6 +183,11 @@ TEST_CASE("tool input that looks like shell syntax or escapes the sandbox is rej
         CHECK(
             room.error("scene_save", std::format(R"({{"path":"{}"}})", path)).contains("rejected"));
     }
+    // A relative path resolves against the project root, an absolute one must sit under
+    // /tmp/kagami-<name>/.
+    room.ok("scene_save", R"({"path":"scenes/room.json"})");
+    room.ok("scene_save", R"({"path":"/tmp/kagami-mcp-tools-test/scenes/abs.json"})");
+    CHECK(std::filesystem::file_size(sandbox / "scenes/room.json") > 0);
 #ifndef _WIN32 // Windows symbolic links need a privilege (and Wine has none).
     // A symbolic link inside the sandbox may not lead out of it.
     std::filesystem::remove(sandbox / "link");
@@ -177,9 +211,6 @@ TEST_CASE("tool input that looks like shell syntax or escapes the sandbox is rej
     CHECK(room.error("scene_save", R"({"path":"scenes/fifo.json"})").contains("not a regular"));
     CHECK_FALSE(std::filesystem::exists(outside / "target.json"));
 #endif
-    room.ok("scene_save", R"({"path":"scenes/room.json"})");
-    room.ok("scene_save", R"({"path":"/tmp/kagami-mcp-tools-test/scenes/abs.json"})");
-    CHECK(std::filesystem::file_size(sandbox / "scenes/room.json") > 0);
     std::filesystem::remove_all(sandbox);
 }
 
@@ -360,12 +391,13 @@ TEST_CASE("layout rows ignore their members, stay atomic and bound rotated round
 
 TEST_CASE("scripts load over MCP, run each tick and report their failures") {
     Room room;
-    // Program text may hold newlines and comparison operators; its name may not hold shell text.
+    // Program text may hold newlines and comparison operators. The script *name* has its own
+    // character rule, so `a;b` is refused for that reason, not for looking like shell syntax.
     room.ok(
         "script_load",
         R"({"name":"rise","source":"function tick(self)\n  local t = kagami.get(self, 'Transform')\n  if t.position[2] < 10 then\n    kagami.set(self, 'Transform', { position = { 0, t.position[2] + 1, 0 } })\n  end\nend"})");
     CHECK(room.error("script_load", R"({"name":"a;b","source":"function tick() end"})")
-              .contains("argument text"));
+              .contains("script names are"));
     CHECK(room.error("script_load", R"({"name":"broken","source":"function tick( end"})")
               .contains("does not compile"));
     room.ok("script_load", R"({"name":"boom","source":"function tick(self) error('boom') end"})");
