@@ -370,7 +370,7 @@ struct Renderer::Impl {
     std::uint32_t instanceCount = 0;
     std::uint32_t lastTriangles = 0;
     std::uint64_t frameAddress = 0;
-    platform::Extent frameExtent;          ///< Internal extent.
+    platform::Extent frameExtent; ///< Internal extent.
     /// Allocated extent of the internal targets and histories: the nominal scale's, so a dynamic
     /// scale change never reallocates (§2.1). Equals frameExtent without dynamic resolution.
     platform::Extent allocExtent;

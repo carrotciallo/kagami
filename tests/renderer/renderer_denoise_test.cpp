@@ -391,8 +391,7 @@ TEST_CASE("D-b: antilag after a light is toggled and moved") {
             c.after.upscaling = upscaling;
             const AntilagResult r = runAntilag(f, c.before, c.after, *c.refBefore, *c.refAfter);
             const std::string suffix = upscaling.index() == 0 ? "" : " (TAAU 0.75)";
-            MESSAGE("D-b light " << c.name << suffix
-                                 << ": region error after 8 frames " << r.error8
+            MESSAGE("D-b light " << c.name << suffix << ": region error after 8 frames " << r.error8
                                  << " of the step, FLIP after 30 frames " << r.flip30);
             CHECK(r.nonFinite == 0);
             CHECK(r.error8 <= 0.10);

@@ -252,7 +252,7 @@ struct FrameReadback {
 struct GpuStats {
     std::vector<rg::PassTiming> passes; ///< Device ticks; see rhi::Device::timestampPeriod().
     rhi::MemoryStats memory;
-    std::uint32_t triangles = 0; ///< Triangles of all submitted instances.
+    std::uint32_t triangles = 0;     ///< Triangles of all submitted instances.
     platform::Extent internalExtent; ///< Internal extent of the last rendered frame.
 };
 

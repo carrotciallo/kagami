@@ -282,10 +282,8 @@ TEST_CASE("dynamic resolution steps between 0.5 and the nominal scale without re
     const std::array lights{
         renderer::LightDesc{.type = renderer::LightType::Directional, .intensity = kIlluminance}};
     const renderer::CameraDesc camera = cameraAt({0.0, 0.0, 3.0});
-    renderer::FrameDesc frame{.camera = camera,
-                              .previousCamera = camera,
-                              .instances = instances,
-                              .lights = lights};
+    renderer::FrameDesc frame{
+        .camera = camera, .previousCamera = camera, .instances = instances, .lights = lights};
     constexpr platform::Extent kNative{.width = 128, .height = 128};
 
     // An unreachable budget walks the scale down to 0.5 (64 px), a generous one back up to the

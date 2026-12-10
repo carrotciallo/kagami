@@ -266,7 +266,6 @@ TEST_CASE("R-GI: ReSTIR DI and GI on the A4 room against the reference") {
     CHECK(m.flip <= 0.06F);
 }
 
-
 namespace {
 
 /// GPU span of the lighting passes (stages 4 + 5a) in `stats`, as the dynamic-resolution

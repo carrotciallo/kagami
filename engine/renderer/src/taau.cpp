@@ -93,8 +93,8 @@ float Renderer::Impl::controlScale(const Taau& taau) {
     const double error = 0.5 * std::log(kAim * budget / ms);
     state.integral = std::clamp(state.integral + error, -kIntegralLimit, kIntegralLimit);
     const double step = (kProportional * error) + (kIntegral * state.integral);
-    const float scale = std::clamp(static_cast<float>(state.scale * std::exp(step)), kMinScale,
-                                   state.nominal);
+    const float scale =
+        std::clamp(static_cast<float>(state.scale * std::exp(step)), kMinScale, state.nominal);
     const platform::Extent n = nativeExtent;
     if (internalSize(n.width, scale) != internalSize(n.width, state.scale) ||
         internalSize(n.height, scale) != internalSize(n.height, state.scale)) {
@@ -118,8 +118,8 @@ Result<void> Renderer::Impl::beginUpscaling(const FrameDesc& frame,
             taau.renderScale > 1.0F) {
             return makeError(ErrorCode::InvalidArgument, "TAAU render scale must be in [0.5, 1]");
         }
-        if (taau.lightingBudgetMs && (!std::isfinite(*taau.lightingBudgetMs) ||
-                                      *taau.lightingBudgetMs <= 0.0F)) {
+        if (taau.lightingBudgetMs &&
+            (!std::isfinite(*taau.lightingBudgetMs) || *taau.lightingBudgetMs <= 0.0F)) {
             return makeError(ErrorCode::InvalidArgument, "lighting budget must be positive");
         }
         if (frame.accumulation != Accumulation::Temporal) {
