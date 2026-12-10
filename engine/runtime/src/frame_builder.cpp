@@ -30,6 +30,7 @@ constexpr Mat3d kRec2020ToXyz = color::rgbToXyz(color::kRec2020);
 [[nodiscard]] renderer::LightType lightType(LightKind kind) {
     switch (kind) {
     case LightKind::Directional:
+    case LightKind::Sun:
         return renderer::LightType::Directional;
     case LightKind::Spot:
         return renderer::LightType::Spot;
@@ -38,6 +39,20 @@ constexpr Mat3d kRec2020ToXyz = color::rgbToXyz(color::kRec2020);
     }
     KAGAMI_ASSERT(false, "invalid LightKind");
     return renderer::LightType::Directional;
+}
+
+[[nodiscard]] renderer::EnvironmentDesc environmentOf(const Environment& environment) {
+    renderer::EnvironmentDesc desc{
+        .radiance = {environment.radiance.x, environment.radiance.y, environment.radiance.z}};
+    switch (environment.mode) {
+    case EnvironmentMode::Uniform:
+        desc.mode = renderer::EnvironmentMode::Uniform;
+        break;
+    case EnvironmentMode::Atmosphere:
+        desc.mode = renderer::EnvironmentMode::Atmosphere;
+        break;
+    }
+    return desc;
 }
 
 [[nodiscard]] renderer::CameraDesc cameraOf(const Camera& camera) {
@@ -92,15 +107,39 @@ renderer::Placement FrameBuilder::previousOf(std::uint64_t key,
 
 Result<void> FrameBuilder::addLight(Entity entity, const Light& light,
                                     const renderer::Placement& current,
-                                    const renderer::Placement& previous,
+                                    const renderer::Placement& previous, const AssetLibrary& assets,
                                     renderer::Renderer& renderer) {
+    LightProfileAsset profile;
+    if (!light.ies.isNull()) {
+        const LightProfileAsset* resident = assets.findLightProfile(light.ies);
+        if (resident == nullptr) {
+            return makeError(ErrorCode::NotFound,
+                             "light references an unknown IES profile " + toString(light.ies));
+        }
+        profile = *resident;
+    }
+    renderer::ImageId gobo;
+    if (!light.gobo.isNull()) {
+        const std::optional<renderer::ImageId> resident = assets.findImage(light.gobo);
+        if (!resident) {
+            return makeError(ErrorCode::NotFound,
+                             "light references an unknown gobo " + toString(light.gobo));
+        }
+        gobo = *resident;
+    }
     lights_.push_back(renderer::LightDesc{.type = lightType(light.kind),
                                           .placement = current,
                                           .intensity = light.intensity,
                                           .color = {light.color.x, light.color.y, light.color.z},
                                           .innerConeAngle = light.innerCone,
                                           .outerConeAngle = light.outerCone,
-                                          .size = {light.size.x, light.size.y}});
+                                          .size = {light.size.x, light.size.y},
+                                          .radius = light.radius,
+                                          .profile = profile.image,
+                                          .profileSolidAngle = profile.solidAngle,
+                                          .gobo = gobo,
+                                          .angularRadius = light.angularRadius,
+                                          .sun = light.kind == LightKind::Sun});
     if (light.kind != LightKind::Rect) {
         return {};
     }
@@ -152,7 +191,7 @@ Result<renderer::FrameDesc> FrameBuilder::build(const World& world, const AssetL
         if (light == nullptr) {
             continue;
         }
-        if (auto added = addLight(entity, *light, current, previous, renderer); !added) {
+        if (auto added = addLight(entity, *light, current, previous, assets, renderer); !added) {
             return std::unexpected(added.error());
         }
     }
@@ -167,8 +206,7 @@ Result<renderer::FrameDesc> FrameBuilder::build(const World& world, const AssetL
         .previousCamera = previousCamera_.value_or(camera),
         .instances = instances_,
         .lights = lights_,
-        .environment = {world.environment().radiance.x, world.environment().radiance.y,
-                        world.environment().radiance.z},
+        .environment = environmentOf(world.environment()),
         .resetHistory = reset,
         .frameIndex = frameIndex_++,
     };

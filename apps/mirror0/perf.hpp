@@ -28,7 +28,7 @@ public:
     /// Missing timings break the sequence used to measure consecutive frame completions.
     void record(const renderer::GpuStats& stats, double timestampPeriodNs);
     /// Logs the report; fails when the A4 budgets are exceeded. The 2 GB memory budget applies on
-    /// every adapter, the 8 ms frame budget only on the reference GPU.
+    /// every adapter, the frame budget only on the reference GPU.
     [[nodiscard]] Result<void> report(const renderer::GpuStats& last,
                                       const rhi::AdapterInfo& adapter) const;
 

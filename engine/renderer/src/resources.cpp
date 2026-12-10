@@ -83,11 +83,17 @@ Renderer::Impl::~Impl() {
     for (std::size_t i = 0; i < history.size(); ++i) {
         device->destroyTexture(history[i].texture);
         device->destroyTexture(distance[i].texture);
+        device->destroyBuffer(diHistory[i].buffer);
+        device->destroyBuffer(giHistory[i].buffer);
     }
+    device->destroyBuffer(radianceCache);
+    device->destroyBuffer(cacheStaging);
     for (const rhi::BufferHandle buffer : aces) {
         device->destroyBuffer(buffer);
     }
+    device->destroyBuffer(bsdfLuts);
     device->destroySampler(sampler);
+    destroyAtmosphere();
     for (const rhi::PipelineHandle p : pipelines.all()) {
         device->destroyPipeline(p);
     }
@@ -122,13 +128,26 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
     };
     const std::array entries{
         ComputeEntry{"resolve", "resolveMain", &pipelines.resolve},
-        ComputeEntry{"direct", "directMain", &pipelines.direct},
-        ComputeEntry{"indirect", "indirectMain", &pipelines.indirect},
+        ComputeEntry{"di_presample", "diPresampleMain", &pipelines.diPresample},
+        ComputeEntry{"di_candidates", "diCandidatesMain", &pipelines.diCandidates},
+        ComputeEntry{"di_reuse", "diReuseMain", &pipelines.diReuse},
+        ComputeEntry{"cache", "cacheUpdateMain", &pipelines.cacheUpdate},
+        ComputeEntry{"cache", "cacheResolveMain", &pipelines.cacheResolve},
+        ComputeEntry{"gi_trace", "giTraceMain", &pipelines.giTrace},
+        ComputeEntry{"gi_reuse", "giReuseMain", &pipelines.giReuse},
+        ComputeEntry{"spec_trace", "specTraceMain", &pipelines.specTrace},
         ComputeEntry{"accumulate", "accumulateMain", &pipelines.accumulate},
         ComputeEntry{"spatial", "spatialMain", &pipelines.spatial},
         ComputeEntry{"output", "drtMain", &pipelines.drt},
         ComputeEntry{"output", "encodeMain", &pipelines.encode},
         ComputeEntry{"pick", "pickMain", &pipelines.pick},
+        ComputeEntry{"bsdf_luts", "bsdfLutsMain", &pipelines.bsdfLuts},
+        ComputeEntry{"reference_pt", "referenceMain", &pipelines.reference},
+        ComputeEntry{"sky", "transmittanceMain", &pipelines.skyTransmittance},
+        ComputeEntry{"sky", "multiScatteringMain", &pipelines.skyMultiScattering},
+        ComputeEntry{"sky", "skyViewMain", &pipelines.skyView},
+        ComputeEntry{"sky", "skyImportanceMain", &pipelines.skyImportance},
+        ComputeEntry{"sky", "aerialPerspectiveMain", &pipelines.aerialPerspective},
     };
     for (const ComputeEntry& e : entries) {
         auto spirv = loadSpirv(shaderDirectory, e.module);
@@ -201,6 +220,11 @@ Result<MeshId> Renderer::Impl::addMesh(const MeshData& data) {
 
     MeshResource mesh;
     mesh.name = data.name;
+    mesh.positions.reserve(data.vertices.size());
+    for (const gpu::MeshVertex& v : data.vertices) {
+        mesh.positions.push_back(Vec3{v.position.x, v.position.y, v.position.z});
+    }
+    mesh.indices.assign(data.indices.begin(), data.indices.end());
     auto buffer = device->createBuffer(
         rhi::BufferDesc{.size = size,
                         .usage = rhi::BufferUsage::Storage | rhi::BufferUsage::TransferDst |

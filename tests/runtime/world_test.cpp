@@ -80,6 +80,21 @@ TEST_CASE("commands validate at the boundary and leave state untouched on reject
     const Entity spot = spawn(world, spotLight());
     CHECK(nameOf(world.registry(), spot) == "spot");
     CHECK_FALSE(world.apply(dimmed(world, spot, -1.0F)).has_value());
+    SetLight negativeRadius = dimmed(world, spot, 800.0F);
+    negativeRadius.light.radius = -0.1F;
+    CHECK_FALSE(world.apply(negativeRadius).has_value());
+    SetLight negativeDisk = dimmed(world, spot, 800.0F);
+    negativeDisk.light.angularRadius = -0.1F;
+    CHECK_FALSE(world.apply(negativeDisk).has_value());
+    // IES profiles and gobos need a spot light; gobos an outer cone below 90 degrees.
+    SetLight directionalProfile = dimmed(world, spot, 800.0F);
+    directionalProfile.light.kind = LightKind::Directional;
+    directionalProfile.light.ies = kagami::deriveGuid(kagami::Guid{}, "profile");
+    CHECK_FALSE(world.apply(directionalProfile).has_value());
+    SetLight wideGobo = dimmed(world, spot, 800.0F);
+    wideGobo.light.gobo = kagami::deriveGuid(kagami::Guid{}, "gobo");
+    wideGobo.light.outerCone = 1.6F;
+    CHECK_FALSE(world.apply(wideGobo).has_value());
     REQUIRE(world.apply(dimmed(world, spot, 1600.0F)).has_value());
     const auto* light = world.registry().get<Light>(spot);
     REQUIRE(light != nullptr);
@@ -87,7 +102,16 @@ TEST_CASE("commands validate at the boundary and leave state untouched on reject
     auto longName = spotLight();
     longName.name.assign(64, 'x');
     CHECK_FALSE(world.apply(longName).has_value());
-    REQUIRE(world.journal().size() == 2);
+    // At most one Sun light: a second one is rejected whether spawned or set.
+    auto sun = spotLight();
+    sun.light = Light{.kind = LightKind::Sun};
+    const Entity first = spawn(world, sun);
+    CHECK_FALSE(world.apply(sun).has_value());
+    SetLight secondSun = dimmed(world, spot, 1600.0F);
+    secondSun.light.kind = LightKind::Sun;
+    CHECK_FALSE(world.apply(secondSun).has_value());
+    REQUIRE(world.apply(dimmed(world, first, 10.0F)).has_value()); // The sun itself may change.
+    REQUIRE(world.journal().size() == 4);
     // Outside a transaction every command is its own transaction.
     CHECK(world.journal()[0].transaction == 1);
     CHECK(world.journal()[1].transaction == 2);

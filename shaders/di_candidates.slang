@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: Apache-2.0
+// ReSTIR DI steps 1-3 (docs/rendering.md §4.2): streaming RIS over 8 light candidates from a
+// presampled light tile and one BSDF candidate with balance-heuristic MIS, one shadow ray on the
+// winner, then temporal reuse of the previous frame's reservoir with confidence-weighted MIS.
+
+import "kagami/shader_lib/bindless.slang";
+import "kagami/shader_lib/scene.slang";
+import "kagami/shader_lib/passes.slang";
+import "common/color.slang";
+import "common/gbuffer.slang";
+import "common/geometry.slang";
+import "common/lighting.slang";
+import "common/random.slang";
+import "common/restir_di.slang";
+import "common/restir_di_candidates.slang";
+
+[[vk::push_constant]] ConstantBuffer<DiCandidatesParams> gParams;
+
+// Initial candidates at `r`, drawn from light tile `tile`, with the winner's visibility resolved
+// (step 2). Tile entries are independent draws of the light-sampling distribution, so a uniform
+// pick among them is a light-sampling candidate.
+DiReservoir initialReservoir(FrameConstants* frame, DiReceiver r, uint tile, inout Random random)
+{
+    DiStream stream = DiStream();
+    float lightCount = float(kDiLightCandidates);
+    float bsdfCount = r.material.roughness < kDiBsdfCandidateMaxRoughness ? 1.0 : 0.0;
+    for (uint i = 0; i < kDiLightCandidates; ++i)
+    {
+        uint entry = min(uint(random.next() * float(kDiTileSize)), kDiTileSize - 1);
+        float lightPdf;
+        DiSample s = finishLightCandidate(frame, gParams.tiles[tile * kDiTileSize + entry], r.position,
+                                          random.next2(), lightPdf);
+        if (!(lightPdf > 0.0))
+        {
+            continue;
+        }
+        DiEval e = evaluateSample(frame, s, r);
+        float target = luminance(e.value);
+        float mixture = lightCount * lightPdf + (bsdfCount > 0.0 ? bsdfSamplePdf(frame, s, r, e.direction) : 0.0);
+        stream.add(s, target / mixture, target, 0.0, random.next());
+    }
+    bool bsdfWinner = false;
+    if (bsdfCount > 0.0)
+    {
+        float bsdfPdf;
+        DiSample s = traceBsdfCandidate(frame, r, float3(random.next(), random.next2()), bsdfPdf);
+        if (bsdfPdf > 0.0)
+        {
+            float target = targetPdf(frame, s, r);
+            float mixture = lightCount * lightSamplePdf(frame, s, r.position) + bsdfPdf;
+            bsdfWinner = stream.add(s, target / mixture, target, 0.0, random.next());
+        }
+    }
+    DiReservoir reservoir = stream.finish();
+    reservoir.confidence = 1.0;
+    if (reservoir.weight > 0.0 && !bsdfWinner)
+    {
+        // The BSDF candidate's own ray already tested its visibility.
+        DiEval e = evaluateSample(frame, reservoir.sample, r);
+        if (!unoccluded(frame.tlas, offsetRayOrigin(r.position, r.geometric), e.direction, e.distance))
+        {
+            reservoir.sample = noSample();
+            reservoir.weight = 0.0;
+        }
+    }
+    return reservoir;
+}
+
+// Temporal reuse (step 3): combines `current` with the reprojected history at `previous`.
+DiReservoir temporalReuse(FrameConstants* frame, DiReservoir current, DiReceiver r, DiHistory history,
+                          inout Random random)
+{
+    DiReceiver previous = unpackSurface(frame.bsdfLuts, history.surface, frame.prevOriginDelta);
+    if (!similarSurfaces(r, previous) || history.reservoir.confidence <= 0.0)
+    {
+        return current;
+    }
+    DiReservoir old = history.reservoir;
+    if (isFinite(frame, old.sample))
+    {
+        old.sample.point += frame.prevOriginDelta;
+    }
+    float cCurrent = current.confidence;
+    float cOld = min(old.confidence, kDiMaxConfidence - cCurrent);
+
+    // Generalized balance heuristic over the two domains, weighted by confidence.
+    float currentHere = targetPdf(frame, current.sample, r);
+    float currentThere = targetPdf(frame, current.sample, previous);
+    float oldHere = targetPdf(frame, old.sample, r);
+    float oldThere = targetPdf(frame, old.sample, previous);
+    float mCurrent = cCurrent * currentHere / max(cCurrent * currentHere + cOld * currentThere, 1e-30);
+    float mOld = cOld * oldThere / max(cCurrent * oldHere + cOld * oldThere, 1e-30);
+
+    DiStream stream = DiStream();
+    stream.add(current.sample, mCurrent * currentHere * current.weight, currentHere, cCurrent, random.next());
+    stream.add(old.sample, mOld * oldHere * old.weight, oldHere, cOld, random.next());
+    return stream.finish();
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void diCandidatesMain(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID)
+{
+    FrameConstants* frame = gParams.frame;
+    if (any(id.xy >= frame.extent))
+    {
+        return;
+    }
+    uint index = id.y * frame.extent.x + id.x;
+    DiReceiver r = receiverFromGBuffer(frame.bsdfLuts, loadGBuffer(gParams.gbuffer, id.xy));
+    if (!r.valid || (frame.flags & kFrameDirectLighting) == 0)
+    {
+        gParams.reservoirs[index] = emptyReservoir();
+        return;
+    }
+    // One tile per workgroup, re-drawn every frame.
+    Random tileRandom = Random(group.xy, frame.frameIndex, 5);
+    uint tile = min(uint(tileRandom.next() * float(kDiTileCount)), kDiTileCount - 1);
+    Random random = Random(id.xy, frame.frameIndex, 2);
+    DiReservoir reservoir = initialReservoir(frame, r, tile, random);
+    if (gParams.temporal != 0)
+    {
+        float2 previous = float2(id.xy) + 0.5 + gStorageTextures[gParams.motion][id.xy].xy;
+        if (all(previous >= 0.0) && all(previous < float2(frame.extent)))
+        {
+            uint2 p = uint2(previous);
+            reservoir = temporalReuse(frame, reservoir, r, gParams.history[p.y * frame.extent.x + p.x], random);
+        }
+    }
+    gParams.reservoirs[index] = reservoir;
+}

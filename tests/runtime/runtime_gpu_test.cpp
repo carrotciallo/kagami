@@ -1,20 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 // Mirror-0 room through the runtime: cooked assets, world simulation and the frame builder
 // driving the renderer offscreen under validation.
+#include "ies_text.hpp"
 #include "mirror0_assets.hpp"
 #include "renderer_fixtures.hpp"
+#include "restir_gate.hpp"
 
 #include <kagami/platform/system.hpp>
 #include <kagami/runtime/frame_builder.hpp>
 
 #include <cooker.hpp>
 #include <doctest/doctest.h>
+#include <stb_image_write.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <format>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <string>
@@ -146,6 +150,116 @@ TEST_CASE("cooked models hot-reload at a frame boundary") {
     CHECK(frame().pick.value_or(renderer::PickHit{}).hit);
     CHECK(value(assets.reload(*fixture.renderer), "reload") == 0);
     std::filesystem::remove_all(root);
+}
+
+TEST_CASE("a cooked scene's IES profile and gobo reach the frame") {
+    const std::filesystem::path root =
+        std::filesystem::temp_directory_path() / "kagami-light-assets-test";
+    std::filesystem::remove_all(root);
+    const std::filesystem::path source = root / "source";
+    const std::filesystem::path out = root / "out";
+    const auto write = [&source](const std::string& name, std::span<const std::byte> bytes) {
+        std::filesystem::create_directories(source);
+        unwrap(platform::writeFileAtomic(source / name, bytes), "writeFileAtomic");
+    };
+    const auto writeText = [&write](const std::string& name, const std::string& text) {
+        write(name, std::as_bytes(std::span(text.data(), text.size())));
+    };
+    const Guid profile = deriveGuid(Guid{}, "light-assets-profile");
+    const Guid gobo = deriveGuid(Guid{}, "light-assets-gobo");
+    const Guid scene = deriveGuid(Guid{}, "light-assets-scene");
+    writeText("lamp.ies", iesFile(range(0.0, 90.0, 10.0), {0.0},
+                                  [](double theta, double) { return 100.0 + theta; }));
+    writeText("lamp.ies.meta.json", std::format(R"({{"guid": "{}"}})", toString(profile)));
+    std::vector<std::byte> png;
+    const std::array<std::uint8_t, 64> rgba{}; // 4 x 4 RGBA8.
+    REQUIRE(stbi_write_png_to_func(
+                [](void* context, void* data, int length) {
+                    const std::span bytes(static_cast<const std::byte*>(data),
+                                          static_cast<std::size_t>(length));
+                    auto* sink = static_cast<std::vector<std::byte>*>(context);
+                    sink->insert(sink->end(), bytes.begin(), bytes.end());
+                },
+                &png, 4, 4, 4, rgba.data(), 16) != 0);
+    write("gobo.png", png);
+    writeText("gobo.png.meta.json", std::format(R"({{"guid": "{}"}})", toString(gobo)));
+    writeText("scene.scene.json",
+              std::format(R"({{"schema_version": 5, "resources": {{}}, "entities": [)"
+                          R"({{"id": 1, "components": {{"Transform": {{}}, "Light": {{)"
+                          R"("kind": "Spot", "intensity": 100, "outerCone": 0.5, )"
+                          R"("ies": "{}", "gobo": "{}"}}}}}}]}})",
+                          toString(profile), toString(gobo)));
+    writeText("scene.scene.json.meta.json", std::format(R"({{"guid": "{}"}})", toString(scene)));
+    auto cooker = value(cooker::Cooker::open({.sourceRoot = source, .outDir = out}), "open");
+    CHECK(value(cooker.cookAll(), "cookAll").misses == 3);
+
+    RendererFixture fixture;
+    runtime::AssetLibrary assets = value(runtime::AssetLibrary::open(out), "open");
+    World world{value(World::create(value(assets.loadScene(*fixture.renderer, scene), "loadScene")),
+                      "World::create")};
+    const runtime::LightProfileAsset* resident = assets.findLightProfile(profile);
+    REQUIRE(resident != nullptr);
+    CHECK(resident->peakCandela == doctest::Approx(190.0F));
+    const std::optional<renderer::ImageId> goboImage = assets.findImage(gobo);
+    REQUIRE(goboImage.has_value());
+    runtime::FrameBuilder builder =
+        value(runtime::FrameBuilder::create(*fixture.renderer), "FrameBuilder");
+    unwrap(fixture.device->beginFrame(), "beginFrame");
+    const renderer::FrameDesc desc =
+        value(builder.build(world, assets, *fixture.renderer), "build");
+    REQUIRE(desc.lights.size() == 1);
+    CHECK(desc.lights[0].profile == resident->image);
+    CHECK(desc.lights[0].profileSolidAngle == resident->solidAngle);
+    CHECK(desc.lights[0].gobo == goboImage.value_or(renderer::ImageId{}));
+    unwrap(fixture.renderer->renderFrame(desc, {.extent = kExtent}), "renderFrame");
+    unwrap(fixture.device->waitIdle(), "waitIdle");
+    std::filesystem::remove_all(root);
+}
+
+TEST_CASE("R-DI: ReSTIR DI on the A4 room against the reference") {
+    RoomFixture room;
+    unwrap(room.device->beginFrame(), "beginFrame");
+    renderer::FrameDesc frame =
+        value(room.builder.build(room.world, room.assets, *room.renderer), "build");
+    // The first build sees no previous camera, so the camera is static. DI only: the gate measures
+    // ReSTIR DI, and indirect lighting would add its own noise to both sides.
+    frame.indirectLighting = false;
+    const renderer::FrameTarget target{.extent = kGateExtent};
+    unwrap(room.renderer->renderFrame(frame, target), "renderFrame"); // Closes the build's frame.
+
+    const renderer::FrameReadback reference =
+        renderReference(*room.device, *room.renderer, frame, target);
+    const renderer::FrameReadback realtime =
+        renderRealtime(*room.device, *room.renderer, frame, target);
+    const GateMetrics m = compareToReference(reference, realtime);
+    MESSAGE("R-DI A4 room: mean luminance error " << m.meanError << ", p95 " << m.p95Error
+                                                  << ", mean FLIP " << m.flip);
+    CHECK(m.nonFinite == 0);
+    CHECK(m.meanError <= 0.03);
+    CHECK(m.p95Error <= 0.15);
+    CHECK(m.flip <= 0.04F);
+}
+
+TEST_CASE("R-GI: ReSTIR DI and GI on the A4 room against the reference") {
+    RoomFixture room;
+    unwrap(room.device->beginFrame(), "beginFrame");
+    const renderer::FrameDesc frame =
+        value(room.builder.build(room.world, room.assets, *room.renderer), "build");
+    REQUIRE(frame.indirectLighting);
+    const renderer::FrameTarget target{.extent = kGateExtent};
+    unwrap(room.renderer->renderFrame(frame, target), "renderFrame"); // Closes the build's frame.
+
+    const renderer::FrameReadback reference =
+        renderReference(*room.device, *room.renderer, frame, target);
+    const renderer::FrameReadback realtime =
+        renderRealtime(*room.device, *room.renderer, frame, target);
+    const GateMetrics m = compareToReference(reference, realtime);
+    MESSAGE("R-GI A4 room: mean luminance error " << m.meanError << ", p95 " << m.p95Error
+                                                  << ", mean FLIP " << m.flip);
+    CHECK(m.nonFinite == 0);
+    CHECK(m.meanError <= 0.05);
+    CHECK(m.p95Error <= 0.20);
+    CHECK(m.flip <= 0.06F);
 }
 
 } // namespace kagami::test

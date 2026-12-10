@@ -40,7 +40,7 @@ Result<void> Device::Impl::createBindlessSet() {
         VkDescriptorBindingFlags{VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT} |
         VkDescriptorBindingFlags{VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT} |
         VkDescriptorBindingFlags{VK_DESCRIPTOR_BINDING_UPDATE_UNUSED_WHILE_PENDING_BIT};
-    const std::array<VkDescriptorSetLayoutBinding, 5> bindings{{
+    const std::array<VkDescriptorSetLayoutBinding, 7> bindings{{
         {gpu::kBindingSampledTextures, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, gpu::kMaxSampledTextures,
          VK_SHADER_STAGE_ALL, nullptr},
         {gpu::kBindingSamplers, VK_DESCRIPTOR_TYPE_SAMPLER, gpu::kMaxSamplers, VK_SHADER_STAGE_ALL,
@@ -51,9 +51,13 @@ Result<void> Device::Impl::createBindlessSet() {
          gpu::kMaxAccelerationStructures, VK_SHADER_STAGE_ALL, nullptr},
         {gpu::kBindingStorageTexturesUint, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
          gpu::kMaxStorageTextures, VK_SHADER_STAGE_ALL, nullptr},
+        {gpu::kBindingSampledTextures3D, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, gpu::kMaxTextures3D,
+         VK_SHADER_STAGE_ALL, nullptr},
+        {gpu::kBindingStorageTextures3D, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, gpu::kMaxTextures3D,
+         VK_SHADER_STAGE_ALL, nullptr},
     }};
-    const std::array<VkDescriptorBindingFlags, 5> flags{kBindingFlags, kBindingFlags, kBindingFlags,
-                                                        kBindingFlags, kBindingFlags};
+    std::array<VkDescriptorBindingFlags, bindings.size()> flags{};
+    flags.fill(kBindingFlags);
     const VkDescriptorSetLayoutBindingFlagsCreateInfo flagsInfo{
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO,
         .bindingCount = static_cast<std::uint32_t>(flags.size()),
@@ -73,9 +77,9 @@ Result<void> Device::Impl::createBindlessSet() {
     }
 
     const std::array<VkDescriptorPoolSize, 4> sizes{{
-        {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, gpu::kMaxSampledTextures},
+        {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, gpu::kMaxSampledTextures + gpu::kMaxTextures3D},
         {VK_DESCRIPTOR_TYPE_SAMPLER, gpu::kMaxSamplers},
-        {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 2 * gpu::kMaxStorageTextures},
+        {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, (2 * gpu::kMaxStorageTextures) + gpu::kMaxTextures3D},
         {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, gpu::kMaxAccelerationStructures},
     }};
     const VkDescriptorPoolCreateInfo poolInfo{
@@ -174,8 +178,8 @@ void Device::Impl::destroyRetired(RetiredObject& object) {
             } else {
                 vkDestroyImage(device, item.image, nullptr); // placed
             }
-            sampledSlots.release(item.sampledSlot);
-            storageSlots.release(item.storageSlot);
+            (item.volume ? sampledSlots3D : sampledSlots).release(item.sampledSlot);
+            (item.volume ? storageSlots3D : storageSlots).release(item.storageSlot);
         } else if constexpr (std::is_same_v<T, RetiredMemoryBlock>) {
             vmaFreeMemory(allocator, item.allocation);
         } else if constexpr (std::is_same_v<T, RetiredSampler>) {

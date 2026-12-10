@@ -11,6 +11,8 @@
 #include <cstring>
 #include <format>
 #include <map>
+#include <span>
+#include <string_view>
 #include <utility>
 
 namespace kagami::cooker {
@@ -89,12 +91,43 @@ struct NodeTransform {
     return {};
 }
 
+[[nodiscard]] runtime::cooked::AlphaMode alphaMode(cgltf_alpha_mode mode) {
+    switch (mode) {
+    case cgltf_alpha_mode_mask:
+        return runtime::cooked::AlphaMode::Mask;
+    case cgltf_alpha_mode_blend:
+        return runtime::cooked::AlphaMode::Blend;
+    case cgltf_alpha_mode_opaque:
+    case cgltf_alpha_mode_max_enum: // Never produced by the parser.
+        return runtime::cooked::AlphaMode::Opaque;
+    }
+    return runtime::cooked::AlphaMode::Opaque;
+}
+
+/// Extensions the cooker understands (or that cgltf decodes transparently). A file that
+/// requires any other extension cannot be shown correctly and is rejected.
+constexpr std::array<std::string_view, 7> kSupportedRequiredExtensions{
+    "KHR_materials_emissive_strength",
+    "KHR_materials_specular",
+    "KHR_materials_ior",
+    "KHR_materials_transmission",
+    "KHR_materials_volume",
+    "KHR_materials_dispersion",
+    "KHR_mesh_quantization"};
+
 class Ingest {
 public:
     Ingest(const cgltf_data& data, const Guid& model, IngestedModel& out)
         : data_(&data), model_(model), out_(&out) {}
 
     [[nodiscard]] Result<void> run() {
+        for (const char* name :
+             std::span(data_->extensions_required, data_->extensions_required_count)) {
+            if (!std::ranges::contains(kSupportedRequiredExtensions, std::string_view(name))) {
+                return makeError(ErrorCode::Unsupported,
+                                 std::format("glTF requires unsupported extension {}", name));
+            }
+        }
         for (const cgltf_node& node : std::span(data_->nodes, data_->nodes_count)) {
             if (node.mesh == nullptr) {
                 continue;
@@ -210,11 +243,13 @@ private:
         material.emissive = {source.emissive_factor[0] * strength,
                              source.emissive_factor[1] * strength,
                              source.emissive_factor[2] * strength};
-        const std::array<std::pair<const cgltf_texture_view*, Guid*>, 4> views{{
+        const std::array<std::pair<const cgltf_texture_view*, Guid*>, 6> views{{
             {&source.pbr_metallic_roughness.base_color_texture, &material.baseColor},
             {&source.pbr_metallic_roughness.metallic_roughness_texture, &material.metalRough},
             {&source.normal_texture, &material.normal},
             {&source.emissive_texture, &material.emissiveTexture},
+            {&source.transmission.transmission_texture, &material.transmissionTexture},
+            {&source.volume.thickness_texture, &material.thicknessTexture},
         }};
         if (source.has_pbr_metallic_roughness != 0) {
             const cgltf_pbr_metallic_roughness& pbr = source.pbr_metallic_roughness;
@@ -225,8 +260,32 @@ private:
         }
         if (source.has_specular != 0) {
             material.specular = source.specular.specular_factor;
+            material.specularColor = {source.specular.specular_color_factor[0],
+                                      source.specular.specular_color_factor[1],
+                                      source.specular.specular_color_factor[2]};
         }
         material.normalScale = source.normal_texture.scale;
+        material.alphaMode = alphaMode(source.alpha_mode);
+        material.alphaCutoff = source.alpha_cutoff;
+        material.doubleSided = source.double_sided != 0 ? 1U : 0U;
+        if (source.has_ior != 0) {
+            material.ior = source.ior.ior;
+        }
+        if (source.has_transmission != 0) {
+            material.transmission = source.transmission.transmission_factor;
+        }
+        if (source.has_volume != 0) {
+            const cgltf_volume& volume = source.volume;
+            material.thickness = volume.thickness_factor;
+            // glTF's default distance is +infinity; 0 encodes it (no absorption).
+            material.attenuationDistance =
+                std::isfinite(volume.attenuation_distance) ? volume.attenuation_distance : 0.0F;
+            material.attenuationColor = {volume.attenuation_color[0], volume.attenuation_color[1],
+                                         volume.attenuation_color[2]};
+        }
+        if (source.has_dispersion != 0) {
+            material.dispersion = source.dispersion.dispersion;
+        }
         for (std::size_t i = 0; i < views.size(); ++i) {
             const bool metalRough = i == 1;
             if (metalRough && source.has_pbr_metallic_roughness == 0) {

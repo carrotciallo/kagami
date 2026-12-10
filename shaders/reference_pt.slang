@@ -1,0 +1,373 @@
+// SPDX-License-Identifier: Apache-2.0
+// Reference path tracer (docs/rendering.md §3.3): the Converge-mode ground truth the real-time
+// path is gated against. One inline-RayQuery megakernel path per pixel and frame:
+// - a jittered primary ray through the TLAS, up to kMaxBounces scattering vertices (plus
+//   kMaxInterfaceEvents at dielectric interfaces), Russian roulette from vertex kRouletteBounce on;
+// - one NEE sample per vertex through the §4.1 light selection (common/emitters.slang, shared
+//   with the real-time path), MIS-weighted against BSDF-sampled hits of the finite-solid-angle
+//   emitters (rect and sphere lights, directional disks, emissive triangles, the atmosphere's
+//   sky above the horizon) with the power heuristic; delta lights take weight 1;
+// - the shared BSDF (common/bsdf.slang), including rough dielectric interfaces with Beer-Lambert
+//   absorption inside volumes; thin-walled surfaces (thickness 0) transmit without bending;
+// - alpha-blended surfaces pass with probability 1 - alpha (stochastic transparency), cut-out
+//   texels always; neither casts shadows below its cutoff, and blended surfaces cast none;
+// - caustics rule (§9.5): shadow rays treat transmissive occluders as straight-line attenuators
+//   (transmission, 1 - F, Beer-Lambert) with NEE weight 1, so a light reached by a BSDF sample
+//   that refracted after an opaque vertex adds nothing, and that includes emissive triangles.
+//   The uniform environment and the ground below the atmosphere's horizon have no NEE, so BSDF
+//   samples always collect them; so do emissive surfaces NEE leaves out (blended, cut-out,
+//   transmissive). The camera sees directional disks (suns) directly.
+// Light proxies (kInstanceLightProxy) show their emission to the camera only; deeper vertices
+// see the analytic rect instead. Excluded: radiance cache, denoiser, TAAU, particles; fog comes
+// with the froxel milestone.
+
+import "kagami/shader_lib/bindless.slang";
+import "kagami/shader_lib/scene.slang";
+import "common/atmosphere.slang";
+import "common/bsdf.slang";
+import "common/emitters.slang";
+import "common/geometry.slang";
+import "common/lights.slang";
+import "common/material.slang";
+import "common/random.slang";
+import "common/sampling.slang";
+import "kagami/shader_lib/passes.slang";
+
+[[vk::push_constant]] ConstantBuffer<ReferenceParams> gParams;
+
+// Scattering vertices on non-transmissive surfaces. Dielectric interface events (refraction and
+// internal reflection) have their own budget: rough glass traps paths by total internal
+// reflection, and truncating them at 8 would cost the rough-glass furnace several percent.
+static const uint kMaxBounces = 8;
+static const uint kMaxInterfaceEvents = 64;
+static const uint kRouletteBounce = 3;
+// Surfaces a single ray segment may pass through (stochastic transparency, cutouts, glass for
+// shadow rays) before it is treated as blocked.
+static const uint kMaxPassThrough = 16;
+
+struct PathHit
+{
+    float distance;
+    Surface surface;
+    MaterialSample material;
+    float transmission; // Weight of the dielectric interface: transmission * (1 - metallic).
+    uint instance;
+    uint primitive;
+};
+
+float alphaCutoff(MaterialRecord record)
+{
+    return float(record.flags >> 16) / 65535.0;
+}
+
+// Closest triangle along the segment, with its surface and material. False on a miss.
+bool traceHit(FrameConstants* frame, float3 origin, float3 direction, float maxDistance, float traveled,
+              out PathHit hit)
+{
+    RayDesc ray;
+    ray.Origin = origin;
+    ray.Direction = direction;
+    ray.TMin = 0.0;
+    ray.TMax = maxDistance;
+    RayQuery<RAY_FLAG_FORCE_OPAQUE> query;
+    query.TraceRayInline(gAccelerationStructures[NonUniformResourceIndex(frame.tlas)], RAY_FLAG_NONE, 0xFF, ray);
+    while (query.Proceed())
+    {
+    }
+    if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
+    {
+        hit = (PathHit)0;
+        return false;
+    }
+    uint instance = query.CommittedInstanceID();
+    float2 b = query.CommittedTriangleBarycentrics();
+    MeshRecord mesh = frame.meshes[frame.instances[instance].mesh];
+    hit.instance = instance;
+    hit.primitive = query.CommittedPrimitiveIndex();
+    uint3 indices = primitiveIndices(mesh, hit.primitive);
+    hit.distance = traveled + query.CommittedRayT();
+    hit.surface = interpolateSurface(frame, instance, indices, float3(1.0 - b.x - b.y, b.x, b.y), direction);
+    hit.material = evaluateMaterial(frame, hit.surface, 0.0);
+    hit.transmission = hit.material.transmission * (1.0 - hit.material.metallic);
+    return true;
+}
+
+// Closest surface the path scatters at, skipping cut-out texels and, with probability 1 - alpha,
+// alpha-blended surfaces. False on a miss.
+bool tracePath(FrameConstants* frame, float3 origin, float3 direction, inout Random random, out PathHit hit)
+{
+    float traveled = 0.0;
+    for (uint i = 0; i < kMaxPassThrough; ++i)
+    {
+        if (!traceHit(frame, origin, direction, 1e30, traveled, hit))
+        {
+            return false;
+        }
+        MaterialRecord record = frame.materials[hit.surface.material];
+        uint alphaMode = record.flags & kMaterialAlphaModeMask;
+        bool skip = (alphaMode == kAlphaModeMask && hit.material.alpha < alphaCutoff(record)) ||
+                    (alphaMode == kAlphaModeBlend && random.next() >= hit.material.alpha);
+        if (!skip)
+        {
+            return true;
+        }
+        traveled = hit.distance;
+        origin = offsetRayOrigin(hit.surface.position, -hit.surface.geometricNormal);
+    }
+    return false;
+}
+
+// Beer-Lambert transmittance over `distance` inside the volume of `m` (1 when thin-walled or
+// non-absorbing: attenuationDistance 0 encodes +infinity).
+float3 volumeTransmittance(MaterialSample m, float distance)
+{
+    if (m.thickness <= 0.0 || m.attenuationDistance <= 0.0)
+    {
+        return float3(1.0);
+    }
+    return pow(m.attenuationColor, float3(distance / m.attenuationDistance));
+}
+
+struct Visibility
+{
+    float3 transmittance;
+    bool throughTransmissive;
+};
+
+// Straight-line visibility of a light sample (§9.5): blended surfaces and cut-out texels pass,
+// transmissive surfaces attenuate, anything else blocks.
+Visibility shadowRay(FrameConstants* frame, float3 origin, float3 direction, float distance)
+{
+    Visibility r;
+    r.transmittance = float3(1.0);
+    r.throughTransmissive = false;
+    float remaining = distance;
+    for (uint i = 0; i < kMaxPassThrough; ++i)
+    {
+        PathHit hit;
+        if (!traceHit(frame, origin, direction, remaining, 0.0, hit))
+        {
+            return r;
+        }
+        MaterialRecord record = frame.materials[hit.surface.material];
+        uint alphaMode = record.flags & kMaterialAlphaModeMask;
+        bool passes = alphaMode == kAlphaModeBlend ||
+                      (alphaMode == kAlphaModeMask && hit.material.alpha < alphaCutoff(record));
+        if (!passes)
+        {
+            if (hit.transmission <= 0.0)
+            {
+                r.transmittance = float3(0.0);
+                return r;
+            }
+            MaterialSample m = hit.material;
+            bool exiting = !hit.surface.frontFace && m.thickness > 0.0;
+            float eta = exiting ? 1.0 / m.ior : m.ior;
+            float fresnel = fresnelDielectric(abs(dot(direction, m.normal)), eta);
+            r.transmittance *= m.baseColor * (hit.transmission * (1.0 - fresnel));
+            if (exiting)
+            {
+                r.transmittance *= volumeTransmittance(m, hit.distance);
+            }
+            r.throughTransmissive = true;
+            if (all(r.transmittance <= 0.0))
+            {
+                return r;
+            }
+        }
+        remaining -= hit.distance;
+        origin = offsetRayOrigin(hit.surface.position, -hit.surface.geometricNormal);
+    }
+    r.transmittance = float3(0.0);
+    return r;
+}
+
+float maxComponent(float3 c)
+{
+    return max(c.x, max(c.y, c.z));
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void referenceMain(uint3 id : SV_DispatchThreadID)
+{
+    FrameConstants* frame = gParams.frame;
+    if (any(id.xy >= frame.extent))
+    {
+        return;
+    }
+    bool lightsOn = (frame.flags & kFrameDirectLighting) != 0;
+    bool indirectOn = (frame.flags & kFrameIndirectLighting) != 0;
+    Random random = Random(id.xy, frame.frameIndex, 2);
+    float3 origin = float3(0.0);
+    float3 direction = cameraRay(frame, float2(id.xy) + random.next2());
+    float3 throughput = float3(1.0);
+    float3 radiance = float3(0.0);
+    float previousPdf = 0.0;          // BSDF pdf of `direction`, for MIS of emitter hits.
+    float3 previousPosition = float3(0.0); // The vertex `direction` leaves, where NEE sampled.
+    bool previousTransmitted = false; // NEE never produces refracted directions: weight 1.
+    bool scatteredOpaque = false;     // The path has scattered at a non-transmissive surface.
+    bool causticSegment = false;      // Refracted since that opaque vertex: lights are NEE's.
+
+    uint bounces = 0;    // Vertices on non-transmissive surfaces.
+    uint interfaces = 0; // Vertices on dielectric interfaces.
+    for (uint vertex = 0; vertex < kMaxBounces + kMaxInterfaceEvents; ++vertex)
+    {
+        PathHit hit;
+        bool found = tracePath(frame, origin, direction, random, hit);
+        if (lightsOn && vertex > 0 && !causticSegment)
+        {
+            for (uint i = 0; i < frame.lightCount; ++i)
+            {
+                LightHit lh;
+                if (intersectLight(frame.lights[i], origin, direction, lh) &&
+                    (!found || lh.distance <= hit.distance * 1.001 + 1e-4))
+                {
+                    float w = previousTransmitted
+                                  ? 1.0
+                                  : powerHeuristic(previousPdf, lightSelectionPdf(frame, i) * lh.pdf);
+                    radiance += throughput * lh.radiance * w;
+                }
+            }
+        }
+        if (!found)
+        {
+            float3 environment = environmentRadiance(frame, direction);
+            float skyPdf = lightsOn ? skyHitPdf(frame, direction) : 0.0;
+            if (vertex == 0)
+            {
+                environment += directionalDisks(frame, direction);
+            }
+            else if (skyPdf > 0.0)
+            {
+                // NEE samples the sky too: MIS, and nothing through a caustic segment.
+                float w = previousTransmitted ? 1.0 : powerHeuristic(previousPdf, skyPdf);
+                environment *= causticSegment ? 0.0 : w;
+            }
+            radiance += throughput * environment;
+            break;
+        }
+
+        Surface s = hit.surface;
+        MaterialSample m = hit.material;
+        bool volume = hit.transmission > 0.0 && m.thickness > 0.0;
+        bool inside = volume && !s.frontFace;
+        if (inside)
+        {
+            throughput *= volumeTransmittance(m, hit.distance);
+        }
+        if (vertex > 0 && lightsOn && isEmitterInstance(frame, hit.instance))
+        {
+            // NEE samples this triangle too: MIS, and nothing through a caustic segment.
+            if (!causticSegment)
+            {
+                float w = previousTransmitted
+                              ? 1.0
+                              : powerHeuristic(previousPdf, emissiveHitPdf(frame, hit.instance, hit.primitive,
+                                                                           previousPosition, s.position));
+                radiance += throughput * surfaceEmission(frame, s, m) * w;
+            }
+        }
+        else if ((s.flags & kInstanceLightProxy) == 0 || vertex == 0)
+        {
+            radiance += throughput * m.emission;
+        }
+
+        float3 v = -direction;
+        if (dot(m.normal, v) <= kBsdfMinCos)
+        {
+            // Interpolated normals turn away from grazing viewers at silhouettes; the BSDF would
+            // return nothing there, so shade with the facet instead.
+            m.normal = s.geometricNormal;
+        }
+        bool opaqueVertex = hit.transmission <= 0.0;
+        if (opaqueVertex)
+        {
+            ++bounces;
+        }
+        else
+        {
+            ++interfaces;
+        }
+        bool continues = indirectOn && bounces < kMaxBounces && interfaces < kMaxInterfaceEvents;
+        if (lightsOn)
+        {
+            float3 shadowOrigin = offsetRayOrigin(s.position, s.geometricNormal);
+            uint kind;
+            LightSample ls = sampleEmitters(frame, s.position, float3(random.next(), random.next2()), kind);
+            if (ls.valid && dot(ls.direction, s.geometricNormal) > 0.0)
+            {
+                BsdfValue f = evaluateBsdf(frame.bsdfLuts, m, v, ls.direction, inside);
+                float3 contribution = (f.diffuse + f.specular) * ls.value;
+                if (any(contribution > 0.0))
+                {
+                    Visibility vis = shadowRay(frame, shadowOrigin, ls.direction, ls.distance);
+                    float w = 1.0;
+                    if (ls.pdf > 0.0 && continues && !vis.throughTransmissive)
+                    {
+                        w = powerHeuristic(ls.pdf, bsdfPdf(frame.bsdfLuts, m, v, ls.direction, inside));
+                    }
+                    radiance += throughput * contribution * vis.transmittance * w;
+                }
+            }
+        }
+        if (!continues)
+        {
+            break;
+        }
+
+        BsdfSample bs = sampleBsdf(frame.bsdfLuts, m, v, float3(random.next(), random.next2()), inside);
+        if (bs.pdf <= 0.0 || all(bs.weight <= 0.0))
+        {
+            break;
+        }
+        float3 next = bs.direction;
+        if (bs.transmitted && !volume)
+        {
+            // Thin-walled: leave through the parallel back interface, undoing the bend.
+            next = refract(next, m.normal, m.ior);
+            if (all(next == 0.0))
+            {
+                break;
+            }
+        }
+        else if (!bs.transmitted && dot(next, s.geometricNormal) <= 0.0)
+        {
+            // Shading normals send some reflections below the geometric surface; mirror them
+            // across it instead of dropping them (as the real-time indirect pass does).
+            next = normalize(next - 2.0 * dot(next, s.geometricNormal) * s.geometricNormal +
+                             1e-4 * s.geometricNormal);
+        }
+        throughput *= bs.weight;
+        if (opaqueVertex)
+        {
+            scatteredOpaque = true;
+            causticSegment = false;
+        }
+        if (bs.transmitted && scatteredOpaque)
+        {
+            causticSegment = true;
+        }
+        previousPdf = bs.pdf;
+        previousPosition = s.position;
+        previousTransmitted = bs.transmitted;
+
+        if (vertex >= kRouletteBounce)
+        {
+            float survive = saturate(maxComponent(throughput));
+            if (random.next() >= survive)
+            {
+                break;
+            }
+            throughput /= survive;
+        }
+        origin = offsetRayOrigin(s.position, bs.transmitted ? -s.geometricNormal : s.geometricNormal);
+        direction = next;
+    }
+    // A non-finite sample would poison the 1/N mean of every later frame.
+    if (any(isnan(radiance)) || any(isinf(radiance)))
+    {
+        radiance = float3(0.0);
+    }
+    gStorageTextures[gParams.radiance][id.xy] = float4(radiance, 1.0);
+}

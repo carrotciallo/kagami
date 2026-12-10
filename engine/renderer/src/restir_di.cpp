@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: Apache-2.0
+// ReSTIR DI passes (docs/rendering.md §4.2): di_presample (receiver-independent light tiles),
+// di_candidates (initial candidates, visibility and temporal reuse) and di_reuse (spatial reuse
+// and shading). The final reservoirs persist with
+// their surfaces in a ping-pong buffer pair for the next frame's temporal reuse.
+
+#include "renderer_impl.hpp"
+
+#include <cstdint>
+#include <string_view>
+
+namespace kagami::renderer {
+
+namespace {
+
+constexpr auto kCompute = rg::ShaderStages::Compute;
+constexpr rg::ResourceState kComputeRead{.access = rg::Access::StorageRead, .stages = kCompute};
+
+} // namespace
+
+void Renderer::Impl::declareDirectLighting() {
+    const auto importHistory = [&](const HistoryBuffer& h, std::string_view name) {
+        return graph.importBuffer(
+            h.buffer,
+            rg::ImportDesc{.state = h.written ? kComputeRead : rg::ResourceState{}, .name = name});
+    };
+    ids.diHistoryIn = importHistory(diHistory[historyParity], "di_history_in");
+    ids.diHistoryOut = importHistory(diHistory[1 - historyParity], "di_history_out");
+    const std::uint64_t pixels = std::uint64_t{frameExtent.width} * frameExtent.height;
+    ids.diReservoirs =
+        graph.createBuffer(rhi::BufferDesc{.size = pixels * sizeof(gpu::DiReservoir),
+                                           .usage = rhi::BufferUsage::Storage,
+                                           .category = rhi::MemoryCategory::TransientTargets,
+                                           .debugName = "di_reservoirs"});
+    ids.diTiles = graph.createBuffer(rhi::BufferDesc{
+        .size = std::uint64_t{gpu::kDiTileCount} * gpu::kDiTileSize * sizeof(gpu::DiTileSample),
+        .usage = rhi::BufferUsage::Storage,
+        .category = rhi::MemoryCategory::TransientTargets,
+        .debugName = "di_tiles"});
+    {
+        auto pass =
+            graph.addPass("di_presample", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
+                c.commands().bindPipeline(pipelines.diPresample);
+                c.commands().pushConstants(gpu::DiPresampleParams{
+                    .frame = frameAddress, .tiles = device->bufferAddress(c.buffer(ids.diTiles))});
+                c.commands().dispatch((gpu::kDiTileCount * gpu::kDiTileSize) / 64, 1, 1);
+            });
+        readShading(pass);
+        ids.diTiles = pass.write(ids.diTiles, rg::Access::StorageWrite, kCompute);
+    }
+    {
+        auto pass =
+            graph.addPass("di_candidates", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
+                c.commands().bindPipeline(pipelines.diCandidates);
+                c.commands().pushConstants(gpu::DiCandidatesParams{
+                    .frame = frameAddress,
+                    .gbuffer = gbufferSlots(c),
+                    .motion = storageSlot(c, ids.motion),
+                    .temporal = diTemporal,
+                    .history = device->bufferAddress(c.buffer(ids.diHistoryIn)),
+                    .reservoirs = device->bufferAddress(c.buffer(ids.diReservoirs)),
+                    .tiles = device->bufferAddress(c.buffer(ids.diTiles))});
+                c.commands().dispatch(groups[0], groups[1], 1);
+            });
+        readShading(pass);
+        pass.read(ids.diTiles, rg::Access::StorageRead, kCompute);
+        pass.read(ids.motion, rg::Access::StorageRead, kCompute);
+        pass.read(ids.diHistoryIn, rg::Access::StorageRead, kCompute);
+        ids.diReservoirs = pass.write(ids.diReservoirs, rg::Access::StorageWrite, kCompute);
+    }
+    {
+        auto pass = graph.addPass("di_reuse", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
+            c.commands().bindPipeline(pipelines.diReuse);
+            c.commands().pushConstants(
+                gpu::DiReuseParams{.frame = frameAddress,
+                                   .gbuffer = gbufferSlots(c),
+                                   .radiance = storageSlot(c, ids.direct),
+                                   .padding = 0,
+                                   .reservoirs = device->bufferAddress(c.buffer(ids.diReservoirs)),
+                                   .history = device->bufferAddress(c.buffer(ids.diHistoryOut))});
+            c.commands().dispatch(groups[0], groups[1], 1);
+        });
+        readShading(pass);
+        pass.read(ids.diReservoirs, rg::Access::StorageRead, kCompute);
+        ids.direct = pass.write(ids.direct, rg::Access::StorageWrite, kCompute);
+        ids.diHistoryOut = pass.write(ids.diHistoryOut, rg::Access::StorageWrite, kCompute);
+    }
+    // Exported by declareIndirectLighting(), whose temporal reuse reads the surfaces.
+}
+
+} // namespace kagami::renderer

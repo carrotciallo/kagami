@@ -1,0 +1,201 @@
+// SPDX-License-Identifier: Apache-2.0
+// Light selection tables (docs/rendering.md §3.4, §4.1): the emissive triangles NEE samples and
+// a Vose alias table over the finite emitters (punctual and rect lights, emissive triangles),
+// weighted by power. Directional lights and the sky are picked with fixed probabilities instead,
+// so lumens and lux never share a table. The table is rebuilt only when the emitter set changes.
+
+#include "renderer_impl.hpp"
+
+#include <kagami/core/hash.hpp>
+#include <kagami/core/math.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <span>
+#include <vector>
+
+namespace kagami::renderer {
+namespace {
+
+constexpr float kDirectionalProbability = 0.25F;
+constexpr float kSkyProbability = 0.15F;
+constexpr float kFiniteProbability = 1.0F - kDirectionalProbability - kSkyProbability;
+/// Rec.709 luminance weights: material emission is stored in Rec.709 primaries.
+constexpr std::array kRec709Luminance{0.2126F, 0.7152F, 0.0722F};
+
+[[nodiscard]] float lightPower(const gpu::LightRecord& light) {
+    switch (static_cast<gpu::LightType>(light.type)) {
+    case gpu::LightType::Directional:
+        return 0.0F; // Selected by kDirectionalProbability.
+    case gpu::LightType::Spot:
+        return light.intensity * light.solidAngle;
+    case gpu::LightType::Rect: {
+        const Vec3 t{light.tangent.x, light.tangent.y, light.tangent.z};
+        const Vec3 b{light.bitangent.x, light.bitangent.y, light.bitangent.z};
+        return kPi * light.intensity * 4.0F * length(t) * length(b);
+    }
+    }
+    return 0.0F;
+}
+
+/// Luminance of an NEE-sampled emissive material, or 0 when NEE leaves it to BSDF hits: blended,
+/// cut-out and transmissive surfaces are not opaque emitters.
+[[nodiscard]] float emitterLuminance(const gpu::MaterialRecord& m) {
+    if ((m.flags & (gpu::kMaterialAlphaModeMask | gpu::kMaterialTransmission)) != 0) {
+        return 0.0F;
+    }
+    return std::max((m.emissive.x * kRec709Luminance[0]) + (m.emissive.y * kRec709Luminance[1]) +
+                        (m.emissive.z * kRec709Luminance[2]),
+                    0.0F);
+}
+
+[[nodiscard]] Vec3 linearPart(const gpu::Float3x4& m, const Vec3& v) {
+    const auto row = [&](const gpu::Float4& r) { return (r.x * v.x) + (r.y * v.y) + (r.z * v.z); };
+    return {row(m.rows[0]), row(m.rows[1]), row(m.rows[2])};
+}
+
+/// Vose's alias method over `weights` (Vose 1991), written into `entries`.
+void buildAliasTable(std::span<const float> weights, double total,
+                     std::vector<gpu::AliasEntry>& entries) {
+    const auto n = static_cast<std::uint32_t>(weights.size());
+    entries.assign(n, gpu::AliasEntry{});
+    std::vector<double> scaled(n);
+    std::vector<std::uint32_t> small;
+    std::vector<std::uint32_t> large;
+    for (std::uint32_t i = 0; i < n; ++i) {
+        entries[i].pdf = static_cast<float>(weights[i] / total);
+        entries[i].alias = i;
+        scaled[i] = static_cast<double>(weights[i]) * static_cast<double>(n) / total;
+        (scaled[i] < 1.0 ? small : large).push_back(i);
+    }
+    while (!small.empty() && !large.empty()) {
+        const std::uint32_t s = small.back();
+        small.pop_back();
+        const std::uint32_t l = large.back();
+        entries[s].threshold = static_cast<float>(scaled[s]);
+        entries[s].alias = l;
+        scaled[l] -= 1.0 - scaled[s];
+        if (scaled[l] < 1.0) {
+            large.pop_back();
+            small.push_back(l);
+        }
+    }
+    // Leftovers are 1 up to rounding.
+    for (const std::uint32_t i : small) {
+        entries[i].threshold = 1.0F;
+    }
+    for (const std::uint32_t i : large) {
+        entries[i].threshold = 1.0F;
+    }
+}
+
+} // namespace
+
+void Renderer::Impl::rebuildEmitterTable(std::span<const gpu::InstanceRecord> instanceRecords,
+                                         std::span<const InstanceDesc> instanceDescs,
+                                         std::span<const gpu::LightRecord> lights,
+                                         std::uint32_t triangleCount) {
+    emitterTable.valid = true;
+    ++emitterTable.rebuilds;
+    auto& weights = emitterTable.weightScratch;
+    weights.clear();
+    auto& triangles = emitterTable.triangles;
+    triangles.clear();
+    triangles.reserve(triangleCount);
+    double total = 0.0;
+    for (const gpu::LightRecord& light : lights) {
+        weights.push_back(lightPower(light));
+        total += weights.back();
+    }
+    for (std::size_t i = 0; i < instanceRecords.size(); ++i) {
+        const gpu::InstanceRecord& record = instanceRecords[i];
+        if (record.emitter == gpu::kInvalidInstance) {
+            continue;
+        }
+        const MeshResource& mesh = *meshes.get(instanceDescs[i].mesh);
+        const gpu::MaterialRecord& material = materials.get(instanceDescs[i].material)->record;
+        const float sides = (material.flags & gpu::kMaterialDoubleSided) != 0 ? 2.0F : 1.0F;
+        const float radiance = emitterLuminance(material) * sides * kPi;
+        for (std::uint32_t t = 0; t < mesh.triangleCount; ++t) {
+            const Vec3& p0 = mesh.positions[mesh.indices[(3 * t) + 0]];
+            const Vec3& p1 = mesh.positions[mesh.indices[(3 * t) + 1]];
+            const Vec3& p2 = mesh.positions[mesh.indices[(3 * t) + 2]];
+            const Vec3 e1 = linearPart(record.objectToWorld, p1 - p0);
+            const Vec3 e2 = linearPart(record.objectToWorld, p2 - p0);
+            triangles.push_back(
+                gpu::EmissiveTriangle{.instance = static_cast<std::uint32_t>(i), .primitive = t});
+            weights.push_back(radiance * 0.5F * length(cross(e1, e2)));
+            total += weights.back();
+        }
+    }
+    emitterTable.power = total;
+    if (total > 0.0) {
+        buildAliasTable(weights, total, emitterTable.entries);
+    } else {
+        emitterTable.entries.assign(weights.size(), gpu::AliasEntry{});
+    }
+}
+
+void Renderer::Impl::buildEmitters(std::span<gpu::InstanceRecord> instanceRecords,
+                                   std::span<const InstanceDesc> instanceDescs,
+                                   std::span<const gpu::LightRecord> lights, bool sky,
+                                   gpu::FrameConstants& constants) {
+    // Key: everything the table depends on, except camera-relative translations.
+    auto& keyBytes = emitterTable.keyScratch;
+    keyBytes.clear();
+    const auto add = [&keyBytes](const auto& value) {
+        const auto bytes = std::as_bytes(std::span(&value, 1));
+        keyBytes.insert(keyBytes.end(), bytes.begin(), bytes.end());
+    };
+    for (const gpu::LightRecord& light : lights) {
+        add(light.type);
+        add(light.intensity);
+        add(light.solidAngle);
+        if (light.type == static_cast<std::uint32_t>(gpu::LightType::Rect)) {
+            add(light.tangent); // Spot frames rotate freely without changing the table.
+            add(light.bitangent);
+        }
+    }
+    std::uint32_t triangleCount = 0;
+    for (std::size_t i = 0; i < instanceRecords.size(); ++i) {
+        gpu::InstanceRecord& record = instanceRecords[i];
+        record.emitter = gpu::kInvalidInstance;
+        const MaterialGpu* material = materials.get(instanceDescs[i].material);
+        if ((record.flags & gpu::kInstanceLightProxy) != 0 ||
+            emitterLuminance(material->record) <= 0.0F) {
+            continue;
+        }
+        record.emitter = triangleCount;
+        triangleCount += meshes.get(instanceDescs[i].mesh)->triangleCount;
+        add(i);
+        add(record.mesh);
+        add(material->record.emissive);
+        add(material->record.flags);
+        for (const gpu::Float4& row : record.objectToWorld.rows) {
+            add(Vec3{row.x, row.y, row.z});
+        }
+    }
+    const std::uint64_t key = hash64(std::span<const std::byte>(keyBytes));
+    if (!emitterTable.valid || key != emitterTable.key) {
+        rebuildEmitterTable(instanceRecords, instanceDescs, lights, triangleCount);
+        emitterTable.key = key;
+    }
+
+    const auto directional =
+        static_cast<std::uint32_t>(std::ranges::count_if(lights, [](const gpu::LightRecord& l) {
+            return l.type == static_cast<std::uint32_t>(gpu::LightType::Directional);
+        }));
+    const float pDirectional = directional > 0 ? kDirectionalProbability : 0.0F;
+    const float pSky = sky ? kSkyProbability : 0.0F;
+    const float pFinite = emitterTable.power > 0.0 ? kFiniteProbability : 0.0F;
+    const float sum = pDirectional + pSky + pFinite;
+    const float norm = sum > 0.0F ? 1.0F / sum : 0.0F;
+    constants.emitterCount = static_cast<std::uint32_t>(emitterTable.entries.size());
+    constants.directionalCount = directional;
+    constants.directionalProbability = pDirectional * norm;
+    constants.skyProbability = pSky * norm;
+    constants.finiteProbability = pFinite * norm;
+}
+
+} // namespace kagami::renderer

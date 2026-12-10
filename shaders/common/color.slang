@@ -9,12 +9,23 @@ static const float3x3 kRec709ToRec2020 = float3x3(
     0.0690972894, 0.9195403951, 0.0113623156,
     0.0163914389, 0.0880133079, 0.8955952532);
 
+// Its inverse, for quantities defined per Rec.709 channel (physical-sky coefficients).
+static const float3x3 kRec2020ToRec709 = float3x3(
+    1.6604910023, -0.5876411389, -0.0728498633,
+    -0.1245504746, 1.1328998971, -0.0083494226,
+    -0.0181507634, -0.1005788980, 1.1187296614);
+
 // Luminance (CIE Y) of linear Rec.2020.
 static const float3 kRec2020Luminance = float3(0.2627002120, 0.6779980715, 0.0593017165);
 
 float3 rec709ToRec2020(float3 rgb)
 {
     return mul(kRec709ToRec2020, rgb);
+}
+
+float3 rec2020ToRec709(float3 rgb)
+{
+    return mul(kRec2020ToRec709, rgb);
 }
 
 float luminance(float3 rec2020)

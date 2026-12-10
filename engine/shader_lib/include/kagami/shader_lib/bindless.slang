@@ -13,3 +13,6 @@
 // Storage images with integer formats; slots are numbered like gStorageTextures.
 // Unknown format: Slang would otherwise infer Rgba32ui from the element type.
 [[vk::binding(4, 0)]] [format("unknown")] RWTexture2D<uint4> gStorageTexturesUint[];
+// 3D textures, with their own slot numbering.
+[[vk::binding(5, 0)]] Texture3D<float4> gSampledTextures3D[];
+[[vk::binding(6, 0)]] RWTexture3D<float4> gStorageTextures3D[];

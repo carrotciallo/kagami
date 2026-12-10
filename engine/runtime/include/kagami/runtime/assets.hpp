@@ -69,6 +69,13 @@ struct Asset {
     Hash128 version; ///< Content hashes of a cooked model and its dependencies; zero otherwise.
 };
 
+/// A resident IES profile (docs/rendering.md §3.5).
+struct LightProfileAsset {
+    renderer::ImageId image;
+    float peakCandela = 0.0F;
+    float solidAngle = 0.0F; ///< Integral of the normalized profile, steradians.
+};
+
 class AssetLibrary {
 public:
     /// An empty library without cooked content (procedural meshes only).
@@ -78,7 +85,13 @@ public:
 
     /// Makes a cooked model resident (meshes, textures, materials) and returns its index.
     [[nodiscard]] Result<std::uint32_t> load(renderer::Renderer& renderer, const Guid& model);
-    /// Reads a cooked scene and makes every model it references resident.
+    /// Makes a cooked IES profile resident.
+    [[nodiscard]] Result<LightProfileAsset> loadLightProfile(renderer::Renderer& renderer,
+                                                             const Guid& guid);
+    /// Makes a cooked texture resident (gobos; materials load theirs with their model).
+    [[nodiscard]] Result<renderer::ImageId> loadImage(renderer::Renderer& renderer,
+                                                      const Guid& guid);
+    /// Reads a cooked scene and makes every model, IES profile and gobo it references resident.
     [[nodiscard]] Result<Registry> loadScene(renderer::Renderer& renderer, const Guid& scene);
     /// Frame-boundary hot reload: when the manifest changed on disk, re-uploads each resident
     /// model whose artifacts changed and returns how many were replaced. Replaced GPU resources
@@ -98,12 +111,14 @@ public:
     [[nodiscard]] std::optional<std::uint32_t> find(std::string_view name) const;
     [[nodiscard]] std::optional<std::uint32_t> find(const Guid& guid) const;
     [[nodiscard]] std::span<const Asset> assets() const noexcept { return assets_; }
+    /// Resident IES profiles and textures by GUID.
+    [[nodiscard]] const LightProfileAsset* findLightProfile(const Guid& guid) const;
+    [[nodiscard]] std::optional<renderer::ImageId> findImage(const Guid& guid) const;
     [[nodiscard]] const Manifest& manifest() const noexcept { return manifest_; }
 
 private:
     [[nodiscard]] Result<std::vector<std::byte>> readArtifact(const cooked::ManifestEntry& entry,
                                                               cooked::AssetType type) const;
-    [[nodiscard]] Result<renderer::ImageId> image(renderer::Renderer& renderer, const Guid& guid);
     [[nodiscard]] Result<std::vector<renderer::MaterialId>>
     uploadMaterials(renderer::Renderer& renderer, std::span<const cooked::Material> materials);
     [[nodiscard]] Result<AssetPart> uploadPart(renderer::Renderer& renderer,
@@ -124,6 +139,7 @@ private:
     std::map<Guid, std::uint32_t> byGuid_;        ///< Per-entity lookups every frame.
     std::map<Hash128, renderer::ImageId> images_; ///< By texture content hash.
     std::map<Hash128, renderer::MeshId> meshes_;  ///< By cooked mesh content hash.
+    std::map<Guid, LightProfileAsset> profiles_;
 };
 
 } // namespace kagami::runtime

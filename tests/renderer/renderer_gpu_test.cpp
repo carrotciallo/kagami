@@ -149,11 +149,12 @@ TEST_CASE("white furnace: a convex Lambertian sphere matches the environment") {
         .mesh = sphere, .material = white, .current = place, .previous = place}};
     const renderer::CameraDesc camera = cameraAt({0.0, 0.0, 4.0});
     constexpr float kEnvironment = 1.0F; // A5a: uniform L = 1.
-    const renderer::FrameDesc frame{.camera = camera,
-                                    .previousCamera = camera,
-                                    .instances = instances,
-                                    .environment = {kEnvironment, kEnvironment, kEnvironment},
-                                    .accumulation = renderer::Accumulation::Converge};
+    const renderer::FrameDesc frame{
+        .camera = camera,
+        .previousCamera = camera,
+        .instances = instances,
+        .environment = {.radiance = {kEnvironment, kEnvironment, kEnvironment}},
+        .accumulation = renderer::Accumulation::Converge};
     // A5a: 256-frame 1/N accumulation, pre-DRT linear Rec.2020.
     const auto r = f.render(
         frame, {.extent = kExtent, .readbacks = Readback::Radiance | Readback::Visibility}, 256);
@@ -229,7 +230,9 @@ TEST_CASE("point light on a Lambertian plane falls off with the inverse square")
                                     .instances = instances,
                                     .lights = lights,
                                     .accumulation = renderer::Accumulation::Converge};
-    const auto r = f.render(frame, {.extent = kExtent, .readbacks = Readback::Radiance}, 2);
+    // Converge jitters primary rays over the pixel; 64 frames average the footprint down to its
+    // center value, which the expectation below uses.
+    const auto r = f.render(frame, {.extent = kExtent, .readbacks = Readback::Radiance}, 64);
     const double tanHalf = std::tan(0.5 * double{camera.verticalFov});
     const double aspect = double{kExtent.width} / kExtent.height;
     for (const auto& [x, y] : {std::pair{32U, 24U}, std::pair{44U, 30U}, std::pair{8U, 6U}}) {

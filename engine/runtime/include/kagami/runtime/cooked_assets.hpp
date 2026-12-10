@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
-// Cooked meshes (.kmesh) and models (.kmodel) (docs/data_model.md §4), and the meshlet builder
-// shared by the cooker and runtime-generated geometry, so the renderer only ever uploads
-// prebuilt meshlets.
+// Cooked meshes (.kmesh), models (.kmodel) and IES profiles (.kies) (docs/data_model.md §4), and
+// the meshlet builder shared by the cooker and runtime-generated geometry, so the renderer only
+// ever uploads prebuilt meshlets.
 
 #include <kagami/core/error.hpp>
 #include <kagami/core/math.hpp>
@@ -51,5 +51,16 @@ struct CookedModel {
 
 [[nodiscard]] std::vector<std::byte> writeCookedModel(const CookedModel& model);
 [[nodiscard]] Result<CookedModel> readCookedModel(std::span<const std::byte> bytes);
+
+/// A cooked IES profile (.kies, docs/rendering.md §3.5).
+struct CookedLightProfile {
+    float peakCandela = 0.0F;
+    float solidAngle = 0.0F; ///< Integral of candela / peak over the sphere, steradians.
+    /// kLightProfileWidth x kLightProfileHeight R16F texels of candela / peak, rows by theta.
+    std::vector<std::byte> texels;
+};
+
+[[nodiscard]] std::vector<std::byte> writeCookedLightProfile(const CookedLightProfile& profile);
+[[nodiscard]] Result<CookedLightProfile> readCookedLightProfile(std::span<const std::byte> bytes);
 
 } // namespace kagami::runtime

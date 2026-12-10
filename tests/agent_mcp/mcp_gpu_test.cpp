@@ -77,7 +77,9 @@ TEST_CASE("A6: rollback restores the hash; commit is captured and resets history
     for (int i = 0; i < 20; ++i) {
         room.frame();
     }
-    const auto lit = room.call("view_capture", R"({"accumulate_frames":8})");
+    // Captures converge through the reference path tracer; 64 frames keep its fireflies out of
+    // the p99 compared below.
+    const auto lit = room.call("view_capture", R"({"accumulate_frames":64})");
     CHECK(lit.get("luminance_nits") != nullptr);
     const double litP99 = yyjson_get_num(yyjson_obj_get(lit.get("luminance_nits"), "p99"));
     CHECK(litP99 > 1000.0);
@@ -91,7 +93,7 @@ TEST_CASE("A6: rollback restores the hash; commit is captured and resets history
     // 1500 nits accumulated over the previous frames.
     const auto next = room.frame(renderer::Readback::Radiance);
     CHECK(luminance(next, kWidth / 2, kHeight / 2) < 1.0);
-    const auto dark = room.call("view_capture", R"({"accumulate_frames":8})");
+    const auto dark = room.call("view_capture", R"({"accumulate_frames":64})");
     CHECK(yyjson_get_num(yyjson_obj_get(dark.get("luminance_nits"), "p99")) < 0.5 * litP99);
     CHECK(room.world.journal().size() == 2); // set_camera and the committed light edit.
 }
