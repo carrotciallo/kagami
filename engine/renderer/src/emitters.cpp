@@ -198,4 +198,31 @@ void Renderer::Impl::buildEmitters(std::span<gpu::InstanceRecord> instanceRecord
     constants.finiteProbability = pFinite * norm;
 }
 
+std::uint64_t lightingKey(std::span<const LightDesc> lights) {
+    std::uint64_t key = 0;
+    const auto add = [&key](const auto& value) {
+        key = hash64(std::as_bytes(std::span(&value, 1)), key);
+    };
+    // Field by field: LightDesc has padding, whose bytes are unspecified.
+    for (const LightDesc& l : lights) {
+        add(l.type);
+        add(l.placement.position.x);
+        add(l.placement.position.y);
+        add(l.placement.position.z);
+        add(l.placement.rotation);
+        add(l.intensity);
+        add(l.color);
+        add(l.innerConeAngle);
+        add(l.outerConeAngle);
+        add(l.size);
+        add(l.radius);
+        add(l.profile);
+        add(l.profileSolidAngle);
+        add(l.gobo);
+        add(l.angularRadius);
+        add(l.sun);
+    }
+    return key;
+}
+
 } // namespace kagami::renderer

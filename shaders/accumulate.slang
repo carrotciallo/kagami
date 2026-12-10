@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Temporal accumulation (Mirror-0 stand-in for the engine denoiser, docs/prototype.md §6).
-// Temporal and mean modes add the indirect radiance (ReSTIR GI and specular rays) to the direct
-// radiance; converge mode takes the reference path tracer's complete sample from `direct`. Either is blended
+// Temporal and mean modes remodulate the demodulated diffuse and specular signals and add emission;
+// converge mode takes the reference path tracer's complete sample from `reference`. Either is blended
 // with the history. Temporal mode reprojects through the motion vectors and rejects history
 // whose distance disagrees; converge and mean modes are unbiased 1/N means for static views and
 // tests. History is reset on scene, camera and light commits.
@@ -9,6 +9,7 @@
 import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
 import "kagami/shader_lib/passes.slang";
+import "common/signals.slang";
 
 [[vk::push_constant]] ConstantBuffer<AccumulateParams> gParams;
 
@@ -21,11 +22,17 @@ void accumulateMain(uint3 id : SV_DispatchThreadID)
     {
         return;
     }
-    float3 radiance = gStorageTextures[gParams.direct][id.xy].rgb;
     float distance = gStorageTextures[gParams.gbuffer.position][id.xy].w;
-    if (distance > 0.0 && gParams.mode != kAccumulateConverge)
+    float3 radiance;
+    if (gParams.mode == kAccumulateConverge)
     {
-        radiance += gStorageTextures[gParams.indirect][id.xy].rgb;
+        radiance = gStorageTextures[gParams.reference][id.xy].rgb;
+    }
+    else
+    {
+        SignalSlots s = gParams.signals;
+        radiance = remodulate(s, id.xy, gStorageTextures[s.diffuse][id.xy].rgb,
+                              gStorageTextures[s.specular][id.xy].rgb, frame.exposure);
     }
 
     float4 history = float4(0.0);

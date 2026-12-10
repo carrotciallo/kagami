@@ -8,6 +8,7 @@
 import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
 import "kagami/shader_lib/passes.slang";
+import "common/signals.slang";
 import "common/bsdf.slang";
 import "common/gbuffer.slang";
 import "common/geometry.slang";
@@ -22,10 +23,11 @@ import "common/sampling.slang";
 static const float kGiTextureLod = 2.0;
 
 // The initial reservoir at `r`: one candidate whose area-measure pdf is the cosine pdf times G.
-// A miss adds its environment light to `missed` instead.
-GiReservoir initialReservoir(FrameConstants* frame, DiReceiver r, inout Random random, out float3 missed)
+// A miss returns its environment light in `missed` instead.
+GiReservoir initialReservoir(FrameConstants* frame, DiReceiver r, inout Random random, out BsdfValue missed)
 {
-    missed = float3(0.0);
+    missed.diffuse = float3(0.0);
+    missed.specular = float3(0.0);
     GiReservoir s = emptyGiReservoir();
     s.confidence = 1.0;
     float3 direction = sampleDiffuseDirection(r.material.normal, r.geometric, random.next2());
@@ -34,11 +36,12 @@ GiReservoir initialReservoir(FrameConstants* frame, DiReceiver r, inout Random r
     if (!traceVertex(frame, offsetRayOrigin(r.position, r.geometric), direction, kGiTextureLod, x))
     {
         BsdfValue f = evaluateLobes(r.lobes, r.material.normal, r.v, direction);
-        float3 bsdf = f.diffuse + (roughSpecular(r) ? f.specular : float3(0.0));
-        missed = bsdf * missRadiance(frame, direction) / pdf;
+        float3 incident = missRadiance(frame, direction) / pdf;
+        missed.diffuse = f.diffuse * incident;
+        missed.specular = roughSpecular(r) ? f.specular * incident : float3(0.0);
         return s;
     }
-    float3 radiance = vertexDirect(frame, x, random) + vertexIndirect(frame, x, kGiTextureLod, random);
+    float3 radiance = vertexDirect(frame, x, random) + vertexIndirect(frame, x, kGiTextureLod, false, random);
     s.position = x.position;
     s.normal = packOctahedral(x.geometric);
     s.radiance = packRgb9e5(radiance);
@@ -94,13 +97,13 @@ void giTraceMain(uint3 id : SV_DispatchThreadID)
     if (!r.valid || (frame.flags & kFrameIndirectLighting) == 0)
     {
         gParams.reservoirs[index] = emptyGiReservoir();
-        gStorageTextures[gParams.indirect][id.xy] = float4(0.0);
         return;
     }
     Random random = Random(id.xy, frame.frameIndex, 7);
-    float3 missed;
+    BsdfValue missed;
     GiReservoir reservoir = initialReservoir(frame, r, random, missed);
-    gStorageTextures[gParams.indirect][id.xy] = float4(missed, 1.0);
+    addDiffuse(gParams.signals, id.xy, missed.diffuse, kMaxHitDistance, frame.exposure);
+    addSpecular(gParams.signals, id.xy, missed.specular, kMaxHitDistance, frame.exposure);
     if (gParams.temporal != 0)
     {
         float2 previous = float2(id.xy) + 0.5 + gStorageTextures[gParams.motion][id.xy].xy;

@@ -158,7 +158,8 @@ struct CameraDesc {
 };
 
 enum class Accumulation : std::uint8_t {
-    Temporal, ///< Reprojected exponential history plus the spatial filter.
+    Temporal, ///< The real-time path: demodulated signals through the denoiser (docs/rendering.md
+              ///< §6).
     /// Unbiased 1/N mean of a static view through the reference path tracer (docs/rendering.md
     /// §3.3): the ground truth the real-time path is gated against. No filter.
     Converge,

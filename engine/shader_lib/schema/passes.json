@@ -122,6 +122,37 @@
       ]
     },
     {
+      "name": "SignalSlots",
+      "gpu": true,
+      "fields": [
+        {
+          "name": "diffuse",
+          "type": "uint32",
+          "doc": "Rgba16Float: demodulated diffuse radiance * exposure, w hit distance in m (docs/rendering.md \u00a76.1)."
+        },
+        {
+          "name": "specular",
+          "type": "uint32",
+          "doc": "Rgba16Float: demodulated specular radiance * exposure, w hit distance in m."
+        },
+        {
+          "name": "diffuseAlbedo",
+          "type": "uint32",
+          "doc": "Rgba16Float: diffuse demodulation factor, clamped to 1e-3 per channel."
+        },
+        {
+          "name": "specularAlbedo",
+          "type": "uint32",
+          "doc": "Rgba16Float: specular demodulation factor, clamped to 1e-3 per channel."
+        },
+        {
+          "name": "emission",
+          "type": "uint32",
+          "doc": "Rgba16Float: emission and background radiance * exposure, added after remodulation."
+        }
+      ]
+    },
+    {
       "name": "ResolveParams",
       "gpu": true,
       "push_constant": true,
@@ -142,9 +173,8 @@
           "type": "GBufferSlots"
         },
         {
-          "name": "radiance",
-          "type": "uint32",
-          "doc": "Rgba32Float direct radiance, seeded with emission."
+          "name": "signals",
+          "type": "SignalSlots"
         }
       ]
     },
@@ -343,9 +373,8 @@
           "type": "GBufferSlots"
         },
         {
-          "name": "radiance",
-          "type": "uint32",
-          "doc": "Rgba32Float: the resolve pass's emission; direct lighting is added to it."
+          "name": "signals",
+          "type": "SignalSlots"
         },
         {
           "name": "reservoirs",
@@ -475,9 +504,8 @@
           "type": "GBufferSlots"
         },
         {
-          "name": "indirect",
-          "type": "uint32",
-          "doc": "Rgba32Float indirect radiance: the environment light of missed rays (written)."
+          "name": "signals",
+          "type": "SignalSlots"
         },
         {
           "name": "motion",
@@ -525,9 +553,8 @@
           "type": "GBufferSlots"
         },
         {
-          "name": "indirect",
-          "type": "uint32",
-          "doc": "Rgba32Float indirect radiance: diffuse and rough specular are added to it."
+          "name": "signals",
+          "type": "SignalSlots"
         },
         {
           "name": "reservoirs",
@@ -559,9 +586,8 @@
           "type": "GBufferSlots"
         },
         {
-          "name": "indirect",
-          "type": "uint32",
-          "doc": "Rgba32Float indirect radiance: glossy and mirror specular is added to it."
+          "name": "signals",
+          "type": "SignalSlots"
         }
       ]
     },
@@ -599,14 +625,14 @@
           "type": "GBufferSlots"
         },
         {
-          "name": "direct",
-          "type": "uint32",
-          "doc": "Temporal: direct radiance. Converge: the reference_pt sample (complete radiance)."
+          "name": "signals",
+          "type": "SignalSlots",
+          "doc": "Temporal and Mean: the lighting, recomposed here."
         },
         {
-          "name": "indirect",
+          "name": "reference",
           "type": "uint32",
-          "doc": "Temporal and Mean: indirect radiance (GiReuseParams::indirect)."
+          "doc": "Converge: the reference_pt sample (Rgba32Float, complete radiance)."
         },
         {
           "name": "motion",
@@ -673,6 +699,197 @@
         {
           "name": "enabled",
           "type": "uint32"
+        }
+      ]
+    },
+    {
+      "name": "DenoisePair",
+      "gpu": true,
+      "fields": [
+        {
+          "name": "diffuse",
+          "type": "uint32",
+          "doc": "Rgba16Float"
+        },
+        {
+          "name": "specular",
+          "type": "uint32",
+          "doc": "Rgba16Float"
+        }
+      ]
+    },
+    {
+      "name": "DenoiseTemporalParams",
+      "gpu": true,
+      "push_constant": true,
+      "fields": [
+        {
+          "name": "frame",
+          "type": "address",
+          "pointee": "FrameConstants",
+          "doc": "FrameConstants"
+        },
+        {
+          "name": "gbuffer",
+          "type": "GBufferSlots"
+        },
+        {
+          "name": "visibility",
+          "type": "uint32",
+          "doc": "Rg32Uint"
+        },
+        {
+          "name": "motion",
+          "type": "uint32",
+          "doc": "Rg32Float, pixels."
+        },
+        {
+          "name": "guide",
+          "type": "uint32",
+          "doc": "R32Uint: the previous frame's instance ids."
+        },
+        {
+          "name": "guideOut",
+          "type": "uint32",
+          "doc": "R32Uint: this frame's instance ids, kept for the next frame's history test (written)."
+        },
+        {
+          "name": "reset",
+          "type": "uint32",
+          "doc": "1 when there is no usable history."
+        },
+        {
+          "name": "input",
+          "type": "DenoisePair",
+          "doc": "SignalSlots::diffuse and SignalSlots::specular: rgb exposed demodulated radiance, w hit distance (read)."
+        },
+        {
+          "name": "slowIn",
+          "type": "DenoisePair",
+          "doc": "Previous slow history: rgb, w history length."
+        },
+        {
+          "name": "slowOut",
+          "type": "DenoisePair"
+        },
+        {
+          "name": "fastIn",
+          "type": "uint32",
+          "doc": "Previous fast history, Rgba16Float: diffuse (luminance, hit distance), specular (luminance, hit distance)."
+        },
+        {
+          "name": "fastOut",
+          "type": "uint32",
+          "doc": "This frame's fast history (written); its hit distances guide dn_atrous and dn_stabilize."
+        },
+        {
+          "name": "momentsIn",
+          "type": "uint32",
+          "doc": "Rgba16Float: diffuse (m1, m2), specular (m1, m2) of the exposed luminance."
+        },
+        {
+          "name": "momentsOut",
+          "type": "uint32"
+        },
+        {
+          "name": "filtered",
+          "type": "DenoisePair",
+          "doc": "Written: slow history rgb, w luminance variance, for the first \u00c0-Trous iteration."
+        },
+        {
+          "name": "surfaces",
+          "type": "address",
+          "pointee": "DiHistory",
+          "doc": "DiHistory[extent.x * extent.y], previous frame: the surfaces the history was written for (read)."
+        },
+        {
+          "name": "stableIn",
+          "type": "DenoisePair",
+          "doc": "Previous stabilized output (read)."
+        },
+        {
+          "name": "stableOut",
+          "type": "DenoisePair",
+          "doc": "Written: the previous stabilized output reprojected to this frame, w = 1 with history and 0 without; dn_stabilize completes it in place."
+        }
+      ]
+    },
+    {
+      "name": "DenoiseAtrousParams",
+      "gpu": true,
+      "push_constant": true,
+      "fields": [
+        {
+          "name": "frame",
+          "type": "address",
+          "pointee": "FrameConstants",
+          "doc": "FrameConstants"
+        },
+        {
+          "name": "gbuffer",
+          "type": "GBufferSlots"
+        },
+        {
+          "name": "fast",
+          "type": "uint32",
+          "doc": "DenoiseTemporalParams::fastOut: hit distances (read)."
+        },
+        {
+          "name": "source",
+          "type": "DenoisePair",
+          "doc": "rgb, w variance (read)."
+        },
+        {
+          "name": "target",
+          "type": "DenoisePair",
+          "doc": "rgb, w variance (written)."
+        },
+        {
+          "name": "step",
+          "type": "uint32",
+          "doc": "1, 2, 4 or 8 pixels."
+        }
+      ]
+    },
+    {
+      "name": "DenoiseStabilizeParams",
+      "gpu": true,
+      "push_constant": true,
+      "fields": [
+        {
+          "name": "frame",
+          "type": "address",
+          "pointee": "FrameConstants",
+          "doc": "FrameConstants"
+        },
+        {
+          "name": "gbuffer",
+          "type": "GBufferSlots"
+        },
+        {
+          "name": "signals",
+          "type": "SignalSlots",
+          "doc": "Demodulation factors and emission (read)."
+        },
+        {
+          "name": "fast",
+          "type": "uint32",
+          "doc": "DenoiseTemporalParams::fastOut: hit distances (read)."
+        },
+        {
+          "name": "filtered",
+          "type": "DenoisePair",
+          "doc": "The last \u00c0-Trous output (read)."
+        },
+        {
+          "name": "stable",
+          "type": "DenoisePair",
+          "doc": "DenoiseTemporalParams::stableOut: read as the reprojected history, written as the stabilized output (w hit distance)."
+        },
+        {
+          "name": "radiance",
+          "type": "uint32",
+          "doc": "Rgba32Float pre-DRT scene radiance (written)."
         }
       ]
     },

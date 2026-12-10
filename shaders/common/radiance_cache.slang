@@ -6,6 +6,7 @@
 
 import "kagami/shader_lib/scene.slang";
 import "kagami/shader_lib/passes.slang";
+import "common/color.slang";
 import "common/random.slang";
 
 static const float kCacheCellSize = 0.025; // Level-0 cell edge, meters.
@@ -58,18 +59,6 @@ CacheKey cacheKey(FrameConstants* frame, float3 p, float3 n)
 uint cacheIndex(CacheKey k, uint probe)
 {
     return (k.slot + probe) & (kCacheSlots - 1);
-}
-
-// GLSL.std.450 PackHalf2x16 / UnpackHalf2x16: unlike f32tof16, they need no Float16 or Int16
-// capability, which the device does not enable.
-uint packHalfPair(float2 v)
-{
-    return spirv_asm { result:$$uint = OpExtInst glsl450 PackHalf2x16 $v };
-}
-
-float2 unpackHalfPair(uint v)
-{
-    return spirv_asm { result:$$float2 = OpExtInst glsl450 UnpackHalf2x16 $v };
 }
 
 float3 slotRadiance(CacheSlot s)

@@ -74,25 +74,31 @@ float geometryTerm(GiReservoir s, DiReceiver r)
 }
 
 // Reflected radiance of the sample at `r` per unit area at the hit, without visibility.
-float3 evaluateGi(GiReservoir s, DiReceiver r)
+BsdfValue evaluateGi(GiReservoir s, DiReceiver r)
 {
+    BsdfValue v;
+    v.diffuse = float3(0.0);
+    v.specular = float3(0.0);
     if (!r.valid)
     {
-        return float3(0.0);
+        return v;
     }
     float3 l = normalize(s.position - r.position);
     if (dot(l, r.geometric) <= 0.0)
     {
-        return float3(0.0);
+        return v;
     }
     BsdfValue f = evaluateLobes(r.lobes, r.material.normal, r.v, l);
-    float3 bsdf = f.diffuse + (roughSpecular(r) ? f.specular : float3(0.0));
-    return bsdf * unpackRgb9e5(s.radiance) * geometryTerm(s, r);
+    float3 radiance = unpackRgb9e5(s.radiance) * geometryTerm(s, r);
+    v.diffuse = f.diffuse * radiance;
+    v.specular = roughSpecular(r) ? f.specular * radiance : float3(0.0);
+    return v;
 }
 
 float giTarget(GiReservoir s, DiReceiver r)
 {
-    return luminance(evaluateGi(s, r));
+    BsdfValue v = evaluateGi(s, r);
+    return luminance(v.diffuse + v.specular);
 }
 
 // The reconnection Jacobian from `from` to `to`, accepted within [1/10, 10] (§5.2).

@@ -9,6 +9,8 @@
 import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
 import "kagami/shader_lib/passes.slang";
+import "common/signals.slang";
+import "common/bsdf.slang";
 import "common/gbuffer.slang";
 import "common/geometry.slang";
 import "common/lighting.slang";
@@ -122,11 +124,12 @@ void giReuseMain(uint3 id : SV_DispatchThreadID)
     }
     Random random = Random(id.xy, frame.frameIndex, 9);
     GiReservoir reservoir = spatialReuse(frame, id.xy, gParams.reservoirs[index], r, random);
-    float3 value = evaluateGi(reservoir, r);
-    if (reservoir.weight > 0.0 && any(value > 0.0) && visibleFrom(frame, r, reservoir))
+    BsdfValue value = evaluateGi(reservoir, r);
+    if (reservoir.weight > 0.0 && any(value.diffuse + value.specular > 0.0) && visibleFrom(frame, r, reservoir))
     {
-        float4 indirect = gStorageTextures[gParams.indirect][id.xy];
-        gStorageTextures[gParams.indirect][id.xy] = float4(indirect.rgb + value * reservoir.weight, 1.0);
+        float distance = length(reservoir.position - r.position);
+        addDiffuse(gParams.signals, id.xy, value.diffuse * reservoir.weight, distance, frame.exposure);
+        addSpecular(gParams.signals, id.xy, value.specular * reservoir.weight, distance, frame.exposure);
     }
     else
     {

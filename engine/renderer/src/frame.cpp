@@ -44,16 +44,53 @@ constexpr std::uint32_t kTemporalMaxSamples = 16;
 
 } // namespace
 
+gpu::SignalSlots Renderer::Impl::signalSlots(const rg::PassContext& context) const {
+    return {storageSlot(context, ids.signals[0]), storageSlot(context, ids.signals[1]),
+            storageSlot(context, ids.signals[2]), storageSlot(context, ids.signals[3]),
+            storageSlot(context, ids.signals[4])};
+}
+
+void Renderer::Impl::addToSignals(rg::PassBuilder& pass) {
+    pass.read(ids.signals[2], rg::Access::StorageRead, kCompute);
+    pass.read(ids.signals[3], rg::Access::StorageRead, kCompute);
+    ids.signals[0] = pass.write(ids.signals[0], rg::Access::StorageWrite, kCompute);
+    ids.signals[1] = pass.write(ids.signals[1], rg::Access::StorageWrite, kCompute);
+}
+
 gpu::GBufferSlots Renderer::Impl::gbufferSlots(const rg::PassContext& context) const {
     return {storageSlot(context, ids.gbuffer[0]), storageSlot(context, ids.gbuffer[1]),
             storageSlot(context, ids.gbuffer[2]), storageSlot(context, ids.gbuffer[3])};
 }
 
-Result<void> Renderer::Impl::ensureHistory(platform::Extent extent) {
-    if (history[0].texture.isValid() && historyExtent.width == extent.width &&
-        historyExtent.height == extent.height) {
+Result<void> Renderer::Impl::ensureHistory(platform::Extent extent, bool withDenoiser) {
+    if (historyExtent.width != extent.width || historyExtent.height != extent.height) {
+        if (auto r = createReservoirHistory(extent); !r) {
+            return r;
+        }
+    }
+    if (withDenoiser) {
+        return ensureDenoiser(extent);
+    }
+    if (history[0].texture.isValid()) {
         return {};
     }
+    // The Mean and Converge accumulation history exists only once such a frame is rendered.
+    for (std::size_t i = 0; i < history.size(); ++i) {
+        auto h = createHistory(*device, extent, rhi::Format::Rgba32Float, "history");
+        if (!h) {
+            return std::unexpected(h.error());
+        }
+        history[i].texture = *h;
+        auto d = createHistory(*device, extent, rhi::Format::R32Float, "history_distance");
+        if (!d) {
+            return std::unexpected(d.error());
+        }
+        distance[i].texture = *d;
+    }
+    return {};
+}
+
+Result<void> Renderer::Impl::createReservoirHistory(platform::Extent extent) {
     for (std::size_t i = 0; i < history.size(); ++i) {
         device->destroyTexture(history[i].texture);
         device->destroyTexture(distance[i].texture);
@@ -66,16 +103,6 @@ Result<void> Renderer::Impl::ensureHistory(platform::Extent extent) {
     }
     diHistoryValid = false;
     for (std::size_t i = 0; i < history.size(); ++i) {
-        auto h = createHistory(*device, extent, rhi::Format::Rgba32Float, "history");
-        if (!h) {
-            return std::unexpected(h.error());
-        }
-        history[i].texture = *h;
-        auto d = createHistory(*device, extent, rhi::Format::R32Float, "history_distance");
-        if (!d) {
-            return std::unexpected(d.error());
-        }
-        distance[i].texture = *d;
         auto di = device->createBuffer(rhi::BufferDesc{
             .size = std::uint64_t{extent.width} * extent.height * sizeof(gpu::DiHistory),
             .usage = rhi::BufferUsage::Storage,
@@ -153,7 +180,7 @@ void Renderer::Impl::declareTlas(std::span<const rg::AccelerationStructureId> bl
     ids.tlas = pass.write(ids.tlas, rg::Access::AccelerationStructureWrite);
 }
 
-void Renderer::Impl::declareGeometry(std::uint32_t historyIn, bool readbackDepth) {
+void Renderer::Impl::declareGeometry(bool readbackDepth) {
     using U = rhi::TextureUsage;
     ids.visibility =
         createTarget(rhi::Format::Rg32Uint, U::ColorAttachment | kReadable, "visibility");
@@ -166,20 +193,13 @@ void Renderer::Impl::declareGeometry(std::uint32_t historyIn, bool readbackDepth
                    createTarget(rhi::Format::Rgba16Float, U::Storage, "gbuffer_normal"),
                    createTarget(rhi::Format::Rgba16Float, U::Storage, "gbuffer_geometric"),
                    createTarget(rhi::Format::Rgba16Float, U::Storage, "gbuffer_albedo")};
-    ids.direct = createTarget(rhi::Format::Rgba32Float, U::Storage, "direct");
+    ids.signals = {createTarget(rhi::Format::Rgba16Float, U::Storage, "diff_radiance"),
+                   createTarget(rhi::Format::Rgba16Float, U::Storage, "spec_radiance"),
+                   createTarget(rhi::Format::Rgba16Float, U::Storage, "diff_albedo"),
+                   createTarget(rhi::Format::Rgba16Float, U::Storage, "spec_albedo"),
+                   createTarget(rhi::Format::Rgba16Float, U::Storage, "emission")};
     ids.radiance = createTarget(rhi::Format::Rgba32Float, kReadable, "radiance");
     ids.hudless = createTarget(rhi::Format::Rgba16Float, U::Storage, "hudless");
-
-    const std::uint32_t historyOut = 1 - historyIn;
-    const auto importHistory = [&](const HistoryTexture& h, std::string_view name) {
-        return graph.importTexture(
-            h.texture,
-            rg::ImportDesc{.state = h.written ? kComputeRead : rg::ResourceState{}, .name = name});
-    };
-    ids.historyIn = importHistory(history[historyIn], "history_in");
-    ids.historyOut = importHistory(history[historyOut], "history_out");
-    ids.distanceIn = importHistory(distance[historyIn], "distance_in");
-    ids.distanceOut = importHistory(distance[historyOut], "distance_out");
 
     auto pass =
         graph.addPass("visbuffer", rhi::QueueType::Graphics, [this, reactive](rg::PassContext& c) {
@@ -244,7 +264,7 @@ void Renderer::Impl::declareLighting(bool reference) {
                 gpu::ResolveParams{.frame = frameAddress,
                                    .visibility = storageSlot(c, ids.visibility),
                                    .gbuffer = gbufferSlots(c),
-                                   .radiance = storageSlot(c, ids.direct)});
+                                   .signals = signalSlots(c)});
             c.commands().dispatch(groups[0], groups[1], 1);
         });
         pass.read(ids.scene, rg::Access::StorageRead, kCompute);
@@ -253,9 +273,13 @@ void Renderer::Impl::declareLighting(bool reference) {
         for (rg::TextureId& t : ids.gbuffer) {
             t = pass.write(t, rg::Access::StorageWrite, kCompute);
         }
-        ids.direct = pass.write(ids.direct, rg::Access::StorageWrite, kCompute);
+        for (rg::TextureId& t : ids.signals) {
+            t = pass.write(t, rg::Access::StorageWrite, kCompute);
+        }
     }
     if (reference) {
+        ids.direct =
+            createTarget(rhi::Format::Rgba32Float, rhi::TextureUsage::Storage, "reference");
         auto pass =
             graph.addPass("reference_pt", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
                 c.commands().bindPipeline(pipelines.reference);
@@ -270,12 +294,20 @@ void Renderer::Impl::declareLighting(bool reference) {
         ids.direct = pass.write(ids.direct, rg::Access::StorageWrite, kCompute);
         return;
     }
-    ids.indirect = createTarget(rhi::Format::Rgba32Float, rhi::TextureUsage::Storage, "indirect");
     declareDirectLighting();
     declareIndirectLighting();
 }
 
 void Renderer::Impl::declareAccumulation(const FrameDesc& frame) {
+    const auto importHistory = [&](const HistoryTexture& h, std::string_view name) {
+        return graph.importTexture(
+            h.texture,
+            rg::ImportDesc{.state = h.written ? kComputeRead : rg::ResourceState{}, .name = name});
+    };
+    ids.historyIn = importHistory(history[historyParity], "history_in");
+    ids.historyOut = importHistory(history[1 - historyParity], "history_out");
+    ids.distanceIn = importHistory(distance[historyParity], "distance_in");
+    ids.distanceOut = importHistory(distance[1 - historyParity], "distance_out");
     const bool converge = frame.accumulation == Accumulation::Converge;
     const bool temporal = frame.accumulation == Accumulation::Temporal;
     switch (frame.accumulation) {
@@ -302,8 +334,8 @@ void Renderer::Impl::declareAccumulation(const FrameDesc& frame) {
                                       gpu::AccumulateParams p = accumulateMode;
                                       p.frame = frameAddress;
                                       p.gbuffer = gbufferSlots(c);
-                                      p.direct = storageSlot(c, ids.direct);
-                                      p.indirect = converge ? 0 : storageSlot(c, ids.indirect);
+                                      p.signals = signalSlots(c);
+                                      p.reference = converge ? storageSlot(c, ids.direct) : 0;
                                       p.motion = storageSlot(c, ids.motion);
                                       p.historyIn = storageSlot(c, ids.historyIn);
                                       p.historyOut = storageSlot(c, ids.historyOut);
@@ -317,11 +349,15 @@ void Renderer::Impl::declareAccumulation(const FrameDesc& frame) {
         for (const rg::TextureId t : ids.gbuffer) {
             pass.read(t, rg::Access::StorageRead, kCompute);
         }
-        for (const rg::TextureId t : {ids.direct, ids.motion, ids.historyIn, ids.distanceIn}) {
+        for (const rg::TextureId t : {ids.motion, ids.historyIn, ids.distanceIn}) {
             pass.read(t, rg::Access::StorageRead, kCompute);
         }
-        if (!converge) {
-            pass.read(ids.indirect, rg::Access::StorageRead, kCompute);
+        if (converge) {
+            pass.read(ids.direct, rg::Access::StorageRead, kCompute);
+        } else {
+            for (const rg::TextureId t : ids.signals) {
+                pass.read(t, rg::Access::StorageRead, kCompute);
+            }
         }
         ids.historyOut = pass.write(ids.historyOut, rg::Access::StorageWrite, kCompute);
         ids.distanceOut = pass.write(ids.distanceOut, rg::Access::StorageWrite, kCompute);
@@ -397,6 +433,34 @@ void Renderer::Impl::declareOutput(const FrameDesc& frame, const FrameTarget& ta
     }
 }
 
+void Renderer::Impl::commitHistories(Accumulation accumulation) {
+    const bool temporal = accumulation == Accumulation::Temporal;
+    const bool converge = accumulation == Accumulation::Converge;
+    const std::uint32_t out = 1 - historyParity;
+    history[out].written = history[out].written || !temporal;
+    distance[out].written = distance[out].written || !temporal;
+    if (temporal) {
+        for (HistoryTexture& h : denoiser.at(out)) {
+            h.written = true;
+        }
+    }
+    denoiserValid = temporal;
+    bsdfLutsWritten = true;
+    if (atmosphere.active) {
+        atmosphere.lutsWritten = true;
+        atmosphere.skyViewWritten = true;
+        atmosphere.aerialWritten = true;
+    }
+    diHistory[out].written = diHistory[out].written || !converge;
+    giHistory[out].written = giHistory[out].written || !converge;
+    cacheWritten = cacheWritten || !converge;
+    diHistoryValid = !converge;
+    diHistoryRebuilds = emitterTable.rebuilds;
+    historyLighting = frameLighting;
+    lastAccumulation = accumulation;
+    historyParity = out;
+}
+
 Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarget& target) {
     if (target.extent.width == 0 || target.extent.height == 0) {
         return makeError(ErrorCode::InvalidArgument, "frame target has a zero extent");
@@ -421,25 +485,33 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     if (auto r = writeScene(frame, frameExtent, slotIndex); !r) {
         return r;
     }
-    if (auto r = ensureHistory(frameExtent); !r) {
+    const bool temporal = frame.accumulation == Accumulation::Temporal;
+    if (auto r = ensureHistory(frameExtent, temporal); !r) {
         return r;
     }
 
     const bool converge = frame.accumulation == Accumulation::Converge;
-    diTemporal = diHistoryValid && !frame.resetHistory && emitterTable.rebuilds == diHistoryRebuilds
+    frameLighting = lightingKey(frame.lights);
+    const bool sameLighting = frameLighting == historyLighting;
+    diTemporal = diHistoryValid && !frame.resetHistory && sameLighting &&
+                         emitterTable.rebuilds == diHistoryRebuilds
                      ? 1U
                      : 0U;
-    giTemporal = diHistoryValid && !frame.resetHistory ? 1U : 0U;
-    clearCache = frame.resetHistory;
+    giTemporal = diHistoryValid && !frame.resetHistory && sameLighting ? 1U : 0U;
+    clearCache = frame.resetHistory || !sameLighting;
 
     graph.reset();
     ids = {};
     const std::vector<rg::AccelerationStructureId> blas = declareUploads();
     declareTlas(blas, slot);
-    declareGeometry(historyParity, has(target.readbacks, Readback::Depth));
+    declareGeometry(has(target.readbacks, Readback::Depth));
     declareSky();
     declareLighting(converge);
-    declareAccumulation(frame);
+    if (temporal) {
+        declareDenoiser(frame.resetHistory || !denoiserValid || !diHistoryValid);
+    } else {
+        declareAccumulation(frame);
+    }
     declareOutput(frame, target);
     finishSky();
     const bool wantsReadback = target.readbacks != Readback::None;
@@ -465,22 +537,7 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     pendingBuffers.clear();
     pendingImages.clear();
     pendingBlas.clear();
-    const std::uint32_t out = 1 - historyParity;
-    history[out].written = true;
-    bsdfLutsWritten = true;
-    if (atmosphere.active) {
-        atmosphere.lutsWritten = true;
-        atmosphere.skyViewWritten = true;
-        atmosphere.aerialWritten = true;
-    }
-    distance[out].written = true;
-    diHistory[out].written = diHistory[out].written || !converge;
-    giHistory[out].written = giHistory[out].written || !converge;
-    cacheWritten = cacheWritten || !converge;
-    diHistoryValid = !converge;
-    diHistoryRebuilds = emitterTable.rebuilds;
-    lastAccumulation = frame.accumulation;
-    historyParity = out;
+    commitHistories(frame.accumulation);
     if (wantsReadback) {
         readback.valid = true;
         readback.slot = slotIndex;

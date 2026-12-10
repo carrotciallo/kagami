@@ -12,6 +12,7 @@ import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
 import "kagami/shader_lib/passes.slang";
 import "common/bsdf.slang";
+import "common/color.slang";
 import "common/gbuffer.slang";
 import "common/material.slang";
 import "common/geometry.slang";
