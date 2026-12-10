@@ -103,9 +103,10 @@ Result<void> exportCapture(const std::filesystem::path& directory,
     if (timingFrame != capturedFrame) {
         return makeError(ErrorCode::Internal, "GPU timings do not belong to the captured frame");
     }
-    // Timings belong to the captured frame, published after its slot is recycled.
-    constexpr std::array<std::string_view, 5> kRequiredPasses{"visbuffer", "resolve", "direct",
-                                                              "encode", "readback"};
+    // Timings belong to the captured frame, published after its slot is recycled. Converge
+    // frames light through the reference path tracer (docs/rendering.md §3.3).
+    constexpr std::array<std::string_view, 5> kRequiredPasses{"visbuffer", "resolve",
+                                                              "reference_pt", "encode", "readback"};
     for (const auto name : kRequiredPasses) {
         const auto pass = std::ranges::find(passes, name, &PassRecord::name);
         if (pass == passes.end() || pass->begin == 0 || pass->end <= pass->begin) {

@@ -26,7 +26,7 @@
 namespace kagami::runtime {
 
 /// Schema version for runtime records.
-inline constexpr std::uint32_t kSchemaVersion = 2U;
+inline constexpr std::uint32_t kSchemaVersion = 5U;
 
 /// Light::kind; lights emit along their local -Z, rect lights span local X/Y.
 // NOLINTNEXTLINE(performance-enum-size): schema enums are 4-byte fields
@@ -34,6 +34,14 @@ enum class LightKind : std::uint32_t {
     Directional = 0, ///< intensity in lx.
     Spot = 1, ///< intensity in cd; outerCone >= pi makes it a point light.
     Rect = 2, ///< intensity in nits; one-sided.
+    Sun = 3, ///< A directional light that also lights the atmosphere; intensity in lx at the top of the atmosphere. At most one per world.
+};
+
+/// Environment::mode.
+// NOLINTNEXTLINE(performance-enum-size): schema enums are 4-byte fields
+enum class EnvironmentMode : std::uint32_t {
+    Uniform = 0, ///< Constant `radiance` in every direction.
+    Atmosphere = 1, ///< Physical sky and aerial perspective lit by the Sun light (black without one).
 };
 
 /// RigidBody::motion.
@@ -132,21 +140,31 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] Model& valu
 
 struct Light {
     LightKind kind{LightKind::Directional};
-    float intensity{0.0F}; ///< lx (directional), cd (spot), nits (rect).
+    float intensity{0.0F}; ///< lx (directional, sun), cd (spot), nits (rect).
     Vec3 color{Vec3{1.0F, 1.0F, 1.0F}}; ///< Linear Rec.2020; normalized to luminance 1 at render.
     float innerCone{0.0F}; ///< Spot, radians.
     float outerCone{std::numbers::pi_v<float>}; ///< Spot, radians; >= pi is a point light.
     Vec2 size{Vec2{1.0F, 1.0F}}; ///< Rect width and height, meters.
+    float radius{0.0F}; ///< Spot: emitting sphere radius in meters; 0 is a point. Surface radiance is intensity / (pi radius^2).
+    float angularRadius{0.0F}; ///< Directional and sun: angular radius of the limb-darkened disk in radians (the sun: 0.004654); 0 is a delta light.
+    std::uint32_t padding{};
+    Guid ies{}; ///< Spot: manifest GUID of a cooked IES profile scaling intensity, which stays the peak candela; null is none.
+    Guid gobo{}; ///< Spot with outerCone below pi/2: manifest GUID of a texture projected across the outer cone; null is none.
 };
 
 static_assert(std::is_trivially_copyable_v<Light> && std::is_standard_layout_v<Light>);
-static_assert(sizeof(Light) == 36 && alignof(Light) == 4);
+static_assert(sizeof(Light) == 80 && alignof(Light) == 8);
 static_assert(offsetof(Light, kind) == 0);
 static_assert(offsetof(Light, intensity) == 4);
 static_assert(offsetof(Light, color) == 8);
 static_assert(offsetof(Light, innerCone) == 20);
 static_assert(offsetof(Light, outerCone) == 24);
 static_assert(offsetof(Light, size) == 28);
+static_assert(offsetof(Light, radius) == 36);
+static_assert(offsetof(Light, angularRadius) == 40);
+static_assert(offsetof(Light, padding) == 44);
+static_assert(offsetof(Light, ies) == 48);
+static_assert(offsetof(Light, gobo) == 64);
 
 inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const Light& value) {
     out.u32(static_cast<std::uint32_t>(value.kind));
@@ -155,15 +173,23 @@ inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const Lig
     out.f32(value.innerCone);
     out.f32(value.outerCone);
     out.f32(value.size.x); out.f32(value.size.y);
+    out.f32(value.radius);
+    out.f32(value.angularRadius);
+    out.u64(value.ies.high); out.u64(value.ies.low);
+    out.u64(value.gobo.high); out.u64(value.gobo.low);
 }
 
 inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] Light& value) {
-    { const std::uint32_t raw = in.u32(); if (raw >= 3U) { in.fail(); } else { value.kind = static_cast<LightKind>(raw); } }
+    { const std::uint32_t raw = in.u32(); if (raw >= 4U) { in.fail(); } else { value.kind = static_cast<LightKind>(raw); } }
     value.intensity = in.f32();
     value.color.x = in.f32(); value.color.y = in.f32(); value.color.z = in.f32();
     value.innerCone = in.f32();
     value.outerCone = in.f32();
     value.size.x = in.f32(); value.size.y = in.f32();
+    value.radius = in.f32();
+    value.angularRadius = in.f32();
+    value.ies.high = in.u64(); value.ies.low = in.u64();
+    value.gobo.high = in.u64(); value.gobo.low = in.u64();
 }
 
 /// Constant rotation driven by the simulation.
@@ -342,31 +368,42 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] Camera& val
     value.ev100 = in.f32();
 }
 
-/// Uniform sky.
+/// Sky: uniform radiance or the physical atmosphere.
 struct Environment {
-    Vec3 radiance{Vec3{0.0F, 0.0F, 0.0F}}; ///< Linear Rec.2020 nits.
+    Vec3 radiance{Vec3{0.0F, 0.0F, 0.0F}}; ///< Uniform mode: linear Rec.2020 nits.
+    EnvironmentMode mode{EnvironmentMode::Uniform};
 };
 
 static_assert(std::is_trivially_copyable_v<Environment> && std::is_standard_layout_v<Environment>);
-static_assert(sizeof(Environment) == 12 && alignof(Environment) == 4);
+static_assert(sizeof(Environment) == 16 && alignof(Environment) == 4);
 static_assert(offsetof(Environment, radiance) == 0);
+static_assert(offsetof(Environment, mode) == 12);
 
 inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const Environment& value) {
     out.f32(value.radiance.x); out.f32(value.radiance.y); out.f32(value.radiance.z);
+    out.u32(static_cast<std::uint32_t>(value.mode));
 }
 
 inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] Environment& value) {
     value.radiance.x = in.f32(); value.radiance.y = in.f32(); value.radiance.z = in.f32();
+    { const std::uint32_t raw = in.u32(); if (raw >= 2U) { in.fail(); } else { value.mode = static_cast<EnvironmentMode>(raw); } }
 }
 
 namespace reflection {
 
-inline constexpr std::array<reflect::EnumValue, 3> kLightKindValues{{
+inline constexpr std::array<reflect::EnumValue, 4> kLightKindValues{{
     {.name = "Directional", .value = 0},
     {.name = "Spot", .value = 1},
     {.name = "Rect", .value = 2},
+    {.name = "Sun", .value = 3},
 }};
 inline constexpr reflect::EnumInfo kLightKindEnum{.name = "LightKind", .values = kLightKindValues};
+
+inline constexpr std::array<reflect::EnumValue, 2> kEnvironmentModeValues{{
+    {.name = "Uniform", .value = 0},
+    {.name = "Atmosphere", .value = 1},
+}};
+inline constexpr reflect::EnumInfo kEnvironmentModeEnum{.name = "EnvironmentMode", .values = kEnvironmentModeValues};
 
 inline constexpr std::array<reflect::EnumValue, 3> kMotionTypeValues{{
     {.name = "Static", .value = 0},
@@ -405,15 +442,20 @@ inline constexpr std::array<reflect::FieldInfo, 1> kModelFields{{
 }};
 inline constexpr reflect::TypeInfo kModelInfo{.name = "Model", .size = 16, .alignment = 8, .fields = kModelFields};
 
-inline constexpr std::array<reflect::FieldInfo, 6> kLightFields{{
+inline constexpr std::array<reflect::FieldInfo, 11> kLightFields{{
     {.name = "kind", .kind = reflect::FieldKind::Enum, .offset = 0, .size = 4, .count = 0, .enumInfo = &kLightKindEnum},
     {.name = "intensity", .kind = reflect::FieldKind::Float, .offset = 4, .size = 4, .count = 0},
     {.name = "color", .kind = reflect::FieldKind::Float3, .offset = 8, .size = 12, .count = 0},
     {.name = "innerCone", .kind = reflect::FieldKind::Float, .offset = 20, .size = 4, .count = 0},
     {.name = "outerCone", .kind = reflect::FieldKind::Float, .offset = 24, .size = 4, .count = 0},
     {.name = "size", .kind = reflect::FieldKind::Float2, .offset = 28, .size = 8, .count = 0},
+    {.name = "radius", .kind = reflect::FieldKind::Float, .offset = 36, .size = 4, .count = 0},
+    {.name = "angularRadius", .kind = reflect::FieldKind::Float, .offset = 40, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 44, .size = 4, .count = 0},
+    {.name = "ies", .kind = reflect::FieldKind::Guid, .offset = 48, .size = 16, .count = 0},
+    {.name = "gobo", .kind = reflect::FieldKind::Guid, .offset = 64, .size = 16, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kLightInfo{.name = "Light", .size = 36, .alignment = 4, .fields = kLightFields};
+inline constexpr reflect::TypeInfo kLightInfo{.name = "Light", .size = 80, .alignment = 8, .fields = kLightFields};
 
 inline constexpr std::array<reflect::FieldInfo, 2> kSpinFields{{
     {.name = "axis", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0},
@@ -464,10 +506,11 @@ inline constexpr std::array<reflect::FieldInfo, 4> kCameraFields{{
 }};
 inline constexpr reflect::TypeInfo kCameraInfo{.name = "Camera", .size = 48, .alignment = 8, .fields = kCameraFields};
 
-inline constexpr std::array<reflect::FieldInfo, 1> kEnvironmentFields{{
+inline constexpr std::array<reflect::FieldInfo, 2> kEnvironmentFields{{
     {.name = "radiance", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0},
+    {.name = "mode", .kind = reflect::FieldKind::Enum, .offset = 12, .size = 4, .count = 0, .enumInfo = &kEnvironmentModeEnum},
 }};
-inline constexpr reflect::TypeInfo kEnvironmentInfo{.name = "Environment", .size = 12, .alignment = 4, .fields = kEnvironmentFields};
+inline constexpr reflect::TypeInfo kEnvironmentInfo{.name = "Environment", .size = 16, .alignment = 4, .fields = kEnvironmentFields};
 
 /// Every struct of engine/runtime/schema/components.json, in declaration order.
 inline constexpr std::array<const reflect::TypeInfo*, 13> kComponentsTypes{{

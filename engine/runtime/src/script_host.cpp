@@ -74,7 +74,12 @@ template <typename T>
         return check<Transform>(bytes, [](const Transform& t) { return validated(t); });
     }
     if (id == kComponentId<Light>) {
-        return check<Light>(bytes, [](const Light& l) { return validateLight(l); });
+        return check<Light>(bytes, [&](const Light& l) -> Result<void> {
+            if (auto valid = validateLight(l); !valid) {
+                return valid;
+            }
+            return validateSun(registry, entity, l);
+        });
     }
     if (id == kComponentId<Spin>) {
         return check<Spin>(bytes, [](const Spin& s) { return validateSpin(s); });

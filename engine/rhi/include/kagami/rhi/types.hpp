@@ -218,6 +218,9 @@ struct EnableBitmask<TextureUsage> : std::true_type {};
 struct TextureDesc {
     std::uint32_t width = 0;
     std::uint32_t height = 0;
+    /// > 1 makes a 3D texture: one mip, Sampled/Storage/Transfer usage only, bound in the 3D
+    /// bindless arrays with their own slot numbering (gpu::kBindingSampledTextures3D).
+    std::uint32_t depth = 1;
     std::uint32_t mipLevels = 1;
     Format format = Format::Undefined;
     TextureUsage usage = TextureUsage::None;

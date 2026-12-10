@@ -10,6 +10,27 @@ static const uint kInvalidInstance = 4294967295u;
 static const uint kInstanceLightProxy = 1u << 0;
 static const uint kFrameDirectLighting = 1u << 0;
 static const uint kFrameIndirectLighting = 1u << 1;
+static const uint kFrameAtmosphere = 1u << 2;
+static const uint kMaterialAlphaModeMask = 3u;
+static const uint kAlphaModeMask = 1u;
+static const uint kAlphaModeBlend = 2u;
+static const uint kMaterialDoubleSided = 1u << 2;
+static const uint kMaterialExtension = 1u << 3;
+static const uint kMaterialTransmission = 1u << 4;
+static const uint kBsdfLutSize = 32u;
+static const uint kBsdfLutIorCount = 16u;
+static const uint kBsdfLutTransmissionOffset = 2048u;
+static const uint kBsdfLutFloats = 34816u;
+static const uint kSkyTransmittanceWidth = 256u;
+static const uint kSkyTransmittanceHeight = 64u;
+static const uint kSkyMultiScatteringSize = 32u;
+static const uint kSkyViewWidth = 192u;
+static const uint kSkyViewHeight = 108u;
+static const uint kSkyImportanceWidth = 128u;
+static const uint kSkyImportanceHeight = 64u;
+static const uint kSkyImportanceFloats = 10923u;
+static const uint kAerialPerspectiveSize = 32u;
+static const uint kCacheSlots = 2097152u;
 static const uint kLightDirectional = 0u;
 static const uint kLightSpot = 1u;
 static const uint kLightRect = 2u;
@@ -56,6 +77,7 @@ struct InstanceRecord
     uint material;
     uint entity;
     uint flags;
+    uint emitter;
 };
 
 struct MaterialRecord
@@ -71,6 +93,21 @@ struct MaterialRecord
     uint emissiveTexture;
     uint sampler;
     float specular;
+    uint flags;
+};
+
+struct MaterialExtension
+{
+    float3 specularColor;
+    float ior;
+    float3 attenuationColor;
+    float attenuationDistance;
+    float transmission;
+    float thickness;
+    float dispersion;
+    uint transmissionTexture;
+    uint thicknessTexture;
+    uint padding[3];
 };
 
 struct LightRecord
@@ -84,13 +121,52 @@ struct LightRecord
     float3 tangent;
     float cosInner;
     float3 bitangent;
-    uint padding;
+    float radius;
+    uint profile;
+    uint gobo;
+    float solidAngle;
 };
 
 struct TaskItem
 {
     uint instance;
     uint meshletBase;
+};
+
+struct EmissiveTriangle
+{
+    uint instance;
+    uint primitive;
+};
+
+struct AliasEntry
+{
+    float threshold;
+    uint alias;
+    float pdf;
+};
+
+struct SkyRecord
+{
+    float* importance;
+    float3 sunDirection;
+    float viewRadius;
+    float3 sunIlluminance;
+    float aerialDistance;
+    uint transmittanceLut;
+    uint multiScatteringLut;
+    uint skyViewLut;
+    uint aerialScattering;
+    uint aerialTransmittance;
+    uint sampler;
+};
+
+struct CacheSlot
+{
+    uint fingerprint;
+    uint radianceRG;
+    uint radianceB;
+    uint lastUsed;
 };
 
 struct FrameConstants
@@ -102,8 +178,13 @@ struct FrameConstants
     InstanceRecord* instances;
     MeshRecord* meshes;
     MaterialRecord* materials;
+    MaterialExtension* materialExtensions;
+    float* bsdfLuts;
     LightRecord* lights;
     TaskItem* tasks;
+    AliasEntry* emitters;
+    EmissiveTriangle* emissiveTriangles;
+    SkyRecord* sky;
     float3 environment;
     float exposure;
     uint2 extent;
@@ -113,6 +194,17 @@ struct FrameConstants
     uint flags;
     uint linearSampler;
     uint taskCount;
+    uint emitterCount;
+    uint directionalCount;
+    float directionalProbability;
+    float skyProbability;
+    float finiteProbability;
+    float3 prevOriginDelta;
+    CacheSlot* radianceCache;
+    int cacheCellX;
+    int cacheCellY;
+    int cacheCellZ;
+    float3 cacheRemainder;
 };
 
 struct PickResult

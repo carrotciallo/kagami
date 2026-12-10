@@ -32,6 +32,42 @@ inline constexpr std::uint32_t kInstanceLightProxy = 1U << 0U;
 /// FrameConstants::flags
 inline constexpr std::uint32_t kFrameDirectLighting = 1U << 0U;
 inline constexpr std::uint32_t kFrameIndirectLighting = 1U << 1U;
+/// The environment is the physical atmosphere of FrameConstants::sky, not the uniform `environment`.
+inline constexpr std::uint32_t kFrameAtmosphere = 1U << 2U;
+/// MaterialRecord::flags bits 0-1: cooked::AlphaMode.
+inline constexpr std::uint32_t kMaterialAlphaModeMask = 3U;
+/// MaterialRecord::flags & kMaterialAlphaModeMask: alpha cutout.
+inline constexpr std::uint32_t kAlphaModeMask = 1U;
+/// MaterialRecord::flags & kMaterialAlphaModeMask: alpha blending.
+inline constexpr std::uint32_t kAlphaModeBlend = 2U;
+inline constexpr std::uint32_t kMaterialDoubleSided = 1U << 2U;
+/// materialExtensions[index] holds non-default values.
+inline constexpr std::uint32_t kMaterialExtension = 1U << 3U;
+/// transmission > 0: drawn only by the translucent pass (docs/rendering.md §9).
+inline constexpr std::uint32_t kMaterialTransmission = 1U << 4U;
+/// BSDF LUT resolution along cos(theta_v) and perceptual roughness.
+inline constexpr std::uint32_t kBsdfLutSize = 32U;
+/// IOR samples of the transmission LUT, spanning [1, 3].
+inline constexpr std::uint32_t kBsdfLutIorCount = 16U;
+/// Float offset of E_t after the DFG (A, B) pairs: 2 * kBsdfLutSize^2.
+inline constexpr std::uint32_t kBsdfLutTransmissionOffset = 2048U;
+/// DFG pairs plus E_t for entering and exiting interfaces: 2048 + 2 * 16 * 32 * 32.
+inline constexpr std::uint32_t kBsdfLutFloats = 34816U;
+/// Physical-sky LUT sizes (docs/rendering.md §4.4).
+inline constexpr std::uint32_t kSkyTransmittanceWidth = 256U;
+inline constexpr std::uint32_t kSkyTransmittanceHeight = 64U;
+inline constexpr std::uint32_t kSkyMultiScatteringSize = 32U;
+inline constexpr std::uint32_t kSkyViewWidth = 192U;
+inline constexpr std::uint32_t kSkyViewHeight = 108U;
+/// Sky importance map over the upper hemisphere in uniform (phi, theta).
+inline constexpr std::uint32_t kSkyImportanceWidth = 128U;
+inline constexpr std::uint32_t kSkyImportanceHeight = 64U;
+/// The map and its sum pyramid down to 1x1: 8192 + 2048 + 512 + 128 + 32 + 8 + 2 + 1.
+inline constexpr std::uint32_t kSkyImportanceFloats = 10923U;
+/// Aerial-perspective froxels: screen tiles per axis and depth slices.
+inline constexpr std::uint32_t kAerialPerspectiveSize = 32U;
+/// World-space radiance cache slots (docs/rendering.md §5.1): 2^21.
+inline constexpr std::uint32_t kCacheSlots = 2097152U;
 
 /// LightRecord::type
 // NOLINTNEXTLINE(performance-enum-size): schema enums are 4-byte fields
@@ -110,10 +146,11 @@ struct InstanceRecord {
     std::uint32_t material;
     std::uint32_t entity;
     std::uint32_t flags; ///< kInstance* bits.
+    std::uint32_t emitter; ///< First EmissiveTriangle of the instance (alias entry lightCount + emitter + primitive), or kInvalidInstance.
 };
 
 static_assert(kIsGpuPod<InstanceRecord>);
-static_assert(sizeof(InstanceRecord) == 148 && alignof(InstanceRecord) == 4);
+static_assert(sizeof(InstanceRecord) == 152 && alignof(InstanceRecord) == 4);
 static_assert(offsetof(InstanceRecord, objectToWorld) == 0);
 static_assert(offsetof(InstanceRecord, prevObjectToWorld) == 48);
 static_assert(offsetof(InstanceRecord, normalToWorld) == 96);
@@ -121,6 +158,7 @@ static_assert(offsetof(InstanceRecord, mesh) == 132);
 static_assert(offsetof(InstanceRecord, material) == 136);
 static_assert(offsetof(InstanceRecord, entity) == 140);
 static_assert(offsetof(InstanceRecord, flags) == 144);
+static_assert(offsetof(InstanceRecord, emitter) == 148);
 
 /// glTF metallic-roughness. Factors are linear Rec.709 like the glTF source; passes convert to
 /// Rec.2020 after multiplying with the sampled texel (Charter §11.1). Texture slots of 0 are
@@ -137,10 +175,11 @@ struct MaterialRecord {
     std::uint32_t emissiveTexture; ///< sRGB-encoded Rec.709.
     std::uint32_t sampler;
     float specular; ///< KHR_materials_specular specularFactor: scales the dielectric F0 (0.04).
+    std::uint32_t flags; ///< kMaterial* bits; bits 16-31 hold alphaCutoff as unorm16.
 };
 
 static_assert(kIsGpuPod<MaterialRecord>);
-static_assert(sizeof(MaterialRecord) == 64 && alignof(MaterialRecord) == 4);
+static_assert(sizeof(MaterialRecord) == 68 && alignof(MaterialRecord) == 4);
 static_assert(offsetof(MaterialRecord, baseColorFactor) == 0);
 static_assert(offsetof(MaterialRecord, emissive) == 16);
 static_assert(offsetof(MaterialRecord, metallic) == 28);
@@ -152,6 +191,35 @@ static_assert(offsetof(MaterialRecord, metalRoughTexture) == 48);
 static_assert(offsetof(MaterialRecord, emissiveTexture) == 52);
 static_assert(offsetof(MaterialRecord, sampler) == 56);
 static_assert(offsetof(MaterialRecord, specular) == 60);
+static_assert(offsetof(MaterialRecord, flags) == 64);
+
+/// Parallel to MaterialRecord (same index); read only when the record's flags have kMaterialExtension.
+/// Colors are linear Rec.709 like their glTF source.
+struct MaterialExtension {
+    Float3 specularColor; ///< KHR_materials_specular specularColorFactor.
+    float ior;
+    Float3 attenuationColor;
+    float attenuationDistance; ///< Meters; 0 encodes +infinity.
+    float transmission;
+    float thickness; ///< 0 is thin-walled.
+    float dispersion; ///< 20 / Abbe number; 0 disables it.
+    std::uint32_t transmissionTexture;
+    std::uint32_t thicknessTexture;
+    std::array<std::uint32_t, 3> padding; ///< Fixed 64-byte stride.
+};
+
+static_assert(kIsGpuPod<MaterialExtension>);
+static_assert(sizeof(MaterialExtension) == 64 && alignof(MaterialExtension) == 4);
+static_assert(offsetof(MaterialExtension, specularColor) == 0);
+static_assert(offsetof(MaterialExtension, ior) == 12);
+static_assert(offsetof(MaterialExtension, attenuationColor) == 16);
+static_assert(offsetof(MaterialExtension, attenuationDistance) == 28);
+static_assert(offsetof(MaterialExtension, transmission) == 32);
+static_assert(offsetof(MaterialExtension, thickness) == 36);
+static_assert(offsetof(MaterialExtension, dispersion) == 40);
+static_assert(offsetof(MaterialExtension, transmissionTexture) == 44);
+static_assert(offsetof(MaterialExtension, thicknessTexture) == 48);
+static_assert(offsetof(MaterialExtension, padding) == 52);
 
 struct LightRecord {
     Float3 position; ///< Camera-relative: spot position, rect center.
@@ -160,14 +228,17 @@ struct LightRecord {
     float intensity;
     Float3 color; ///< Linear Rec.2020, luminance (Y) 1.
     float cosOuter;
-    Float3 tangent; ///< Rect: half-extent vector along its first side.
+    Float3 tangent; ///< Rect: half-extent vector along its first side; spot: unit local +X (IES phi = 0, gobo u).
     float cosInner;
-    Float3 bitangent; ///< Rect: half-extent vector along its second side.
-    std::uint32_t padding;
+    Float3 bitangent; ///< Rect: half-extent vector along its second side; spot: unit local +Y (IES phi = 90 degrees, gobo -v).
+    float radius; ///< Spot: emitting sphere radius in meters; directional: disk angular radius in radians; 0 is a delta light (docs/rendering.md §3.4).
+    std::uint32_t profile; ///< Spot: sampled slot of an R16F IES profile (candela / peak, kLightProfileWidth x kLightProfileHeight, rows by theta from the axis); 0 is none.
+    std::uint32_t gobo; ///< Spot: sampled slot of a gobo image (sRGB Rec.709) spanning the outer cone; 0 is none.
+    float solidAngle; ///< Spot: emission solid angle for light selection, intensity * solidAngle is its power (cone or IES integral).
 };
 
 static_assert(kIsGpuPod<LightRecord>);
-static_assert(sizeof(LightRecord) == 80 && alignof(LightRecord) == 4);
+static_assert(sizeof(LightRecord) == 92 && alignof(LightRecord) == 4);
 static_assert(offsetof(LightRecord, position) == 0);
 static_assert(offsetof(LightRecord, type) == 12);
 static_assert(offsetof(LightRecord, direction) == 16);
@@ -177,7 +248,10 @@ static_assert(offsetof(LightRecord, cosOuter) == 44);
 static_assert(offsetof(LightRecord, tangent) == 48);
 static_assert(offsetof(LightRecord, cosInner) == 60);
 static_assert(offsetof(LightRecord, bitangent) == 64);
-static_assert(offsetof(LightRecord, padding) == 76);
+static_assert(offsetof(LightRecord, radius) == 76);
+static_assert(offsetof(LightRecord, profile) == 80);
+static_assert(offsetof(LightRecord, gobo) == 84);
+static_assert(offsetof(LightRecord, solidAngle) == 88);
 
 /// One task workgroup: up to kTaskMeshlets meshlets of one instance from `meshletBase`.
 struct TaskItem {
@@ -190,6 +264,76 @@ static_assert(sizeof(TaskItem) == 8 && alignof(TaskItem) == 4);
 static_assert(offsetof(TaskItem, instance) == 0);
 static_assert(offsetof(TaskItem, meshletBase) == 4);
 
+/// A triangle of an emissive instance that NEE samples (docs/rendering.md §3.4).
+struct EmissiveTriangle {
+    std::uint32_t instance;
+    std::uint32_t primitive; ///< BLAS primitive index.
+};
+
+static_assert(kIsGpuPod<EmissiveTriangle>);
+static_assert(sizeof(EmissiveTriangle) == 8 && alignof(EmissiveTriangle) == 4);
+static_assert(offsetof(EmissiveTriangle, instance) == 0);
+static_assert(offsetof(EmissiveTriangle, primitive) == 4);
+
+/// Vose alias table over the finite emitters (docs/rendering.md §4.1): entry i < lightCount is
+/// lights[i], the rest are emissiveTriangles[i - lightCount].
+struct AliasEntry {
+    float threshold; ///< Keep entry i when the fractional draw is below it, else take `alias`.
+    std::uint32_t alias;
+    float pdf; ///< Probability of entry i within the table (power / total power).
+};
+
+static_assert(kIsGpuPod<AliasEntry>);
+static_assert(sizeof(AliasEntry) == 12 && alignof(AliasEntry) == 4);
+static_assert(offsetof(AliasEntry, threshold) == 0);
+static_assert(offsetof(AliasEntry, alias) == 4);
+static_assert(offsetof(AliasEntry, pdf) == 8);
+
+/// Physical atmosphere of the frame (docs/rendering.md §4.4). Lengths in km; LUTs hold Rec.709 radiance per unit
+/// sun illuminance.
+struct SkyRecord {
+    DeviceAddress importance; ///< kSkyImportanceFloats: luminance * sin(theta) and its sum pyramid.
+    Float3 sunDirection; ///< Unit, towards the sun (+Y up).
+    float viewRadius; ///< Camera distance from the planet center, km.
+    Float3 sunIlluminance; ///< Top-of-atmosphere sun illuminance, linear Rec.709 lux (0 without a sun).
+    float aerialDistance; ///< Depth the aerial-perspective froxels cover, km.
+    std::uint32_t transmittanceLut; ///< gSampledTextures slot.
+    std::uint32_t multiScatteringLut; ///< gSampledTextures slot.
+    std::uint32_t skyViewLut; ///< gSampledTextures slot.
+    std::uint32_t aerialScattering; ///< gSampledTextures3D slot: in-scattered radiance from the camera.
+    std::uint32_t aerialTransmittance; ///< gSampledTextures3D slot.
+    std::uint32_t sampler; ///< Linear clamp-to-edge sampler slot.
+};
+
+static_assert(kIsGpuPod<SkyRecord>);
+static_assert(sizeof(SkyRecord) == 64 && alignof(SkyRecord) == 8);
+static_assert(offsetof(SkyRecord, importance) == 0);
+static_assert(offsetof(SkyRecord, sunDirection) == 8);
+static_assert(offsetof(SkyRecord, viewRadius) == 20);
+static_assert(offsetof(SkyRecord, sunIlluminance) == 24);
+static_assert(offsetof(SkyRecord, aerialDistance) == 36);
+static_assert(offsetof(SkyRecord, transmittanceLut) == 40);
+static_assert(offsetof(SkyRecord, multiScatteringLut) == 44);
+static_assert(offsetof(SkyRecord, skyViewLut) == 48);
+static_assert(offsetof(SkyRecord, aerialScattering) == 52);
+static_assert(offsetof(SkyRecord, aerialTransmittance) == 56);
+static_assert(offsetof(SkyRecord, sampler) == 60);
+
+/// One world-space radiance cache entry (docs/rendering.md §5.1): indirect diffuse reflected radiance of a cell.
+struct CacheSlot {
+    std::uint32_t fingerprint; ///< Key hash claimed by a 32-bit CAS; 0 = empty.
+    std::uint32_t radianceRG; ///< Red and green as f16 (low, high), linear Rec.2020 nits.
+    std::uint32_t radianceB; ///< Blue as f16 (low half); sample count, at most 32 (high half).
+    std::uint32_t lastUsed; ///< Frame index of the last training deposit or lookup.
+};
+
+static_assert(kIsGpuPod<CacheSlot>);
+static_assert(sizeof(CacheSlot) == 16 && alignof(CacheSlot) == 4);
+static_assert(offsetof(CacheSlot, fingerprint) == 0);
+static_assert(offsetof(CacheSlot, radianceRG) == 4);
+static_assert(offsetof(CacheSlot, radianceB) == 8);
+static_assert(offsetof(CacheSlot, lastUsed) == 12);
+
 /// Per-frame constants, read through a device address by every pass.
 struct FrameConstants {
     Float4x4 viewProjection; ///< Camera-relative world -> clip.
@@ -199,8 +343,13 @@ struct FrameConstants {
     DeviceAddress instances; ///< InstanceRecord[]
     DeviceAddress meshes; ///< MeshRecord[]
     DeviceAddress materials; ///< MaterialRecord[]
+    DeviceAddress materialExtensions; ///< MaterialExtension[], parallel to materials.
+    DeviceAddress bsdfLuts; ///< kBsdfLutFloats floats written once by the bsdf_luts pass (docs/rendering.md §3.1).
     DeviceAddress lights; ///< LightRecord[]
     DeviceAddress tasks; ///< TaskItem[]
+    DeviceAddress emitters; ///< AliasEntry[emitterCount]
+    DeviceAddress emissiveTriangles; ///< EmissiveTriangle[emitterCount - lightCount]
+    DeviceAddress sky; ///< Valid with kFrameAtmosphere.
     Float3 environment; ///< Uniform environment radiance, linear Rec.2020 nits.
     float exposure; ///< 1 / (1.2 * 2^EV100).
     UInt2 extent;
@@ -210,10 +359,21 @@ struct FrameConstants {
     std::uint32_t flags;
     std::uint32_t linearSampler;
     std::uint32_t taskCount;
+    std::uint32_t emitterCount; ///< Alias-table entries: lightCount plus the emissive triangles.
+    std::uint32_t directionalCount; ///< lights[0, directionalCount) are the directional lights.
+    float directionalProbability; ///< Light selection (docs/rendering.md §4.1): one directional light, uniformly.
+    float skyProbability; ///< Light selection: the sky.
+    float finiteProbability; ///< Light selection: the alias table; the three sum to 1 (or 0 without emitters).
+    Float3 prevOriginDelta; ///< Previous camera position minus the current one (docs/rendering.md §7.1), computed in double: rebases previous-frame camera-relative positions.
+    DeviceAddress radianceCache; ///< CacheSlot[kCacheSlots].
+    std::int32_t cacheCellX; ///< Radiance cache: the camera's level-0 cell, floor(position / 0.025 m) in double (+-53,000 km).
+    std::int32_t cacheCellY;
+    std::int32_t cacheCellZ;
+    Float3 cacheRemainder; ///< Camera position minus its level-0 cell corner, meters, in [0, 0.025).
 };
 
 static_assert(kIsGpuPod<FrameConstants>);
-static_assert(sizeof(FrameConstants) == 360 && alignof(FrameConstants) == 8);
+static_assert(sizeof(FrameConstants) == 464 && alignof(FrameConstants) == 8);
 static_assert(offsetof(FrameConstants, viewProjection) == 0);
 static_assert(offsetof(FrameConstants, prevViewProjection) == 64);
 static_assert(offsetof(FrameConstants, inverseViewProjection) == 128);
@@ -221,17 +381,33 @@ static_assert(offsetof(FrameConstants, frustumPlanes) == 192);
 static_assert(offsetof(FrameConstants, instances) == 272);
 static_assert(offsetof(FrameConstants, meshes) == 280);
 static_assert(offsetof(FrameConstants, materials) == 288);
-static_assert(offsetof(FrameConstants, lights) == 296);
-static_assert(offsetof(FrameConstants, tasks) == 304);
-static_assert(offsetof(FrameConstants, environment) == 312);
-static_assert(offsetof(FrameConstants, exposure) == 324);
-static_assert(offsetof(FrameConstants, extent) == 328);
-static_assert(offsetof(FrameConstants, lightCount) == 336);
-static_assert(offsetof(FrameConstants, tlas) == 340);
-static_assert(offsetof(FrameConstants, frameIndex) == 344);
-static_assert(offsetof(FrameConstants, flags) == 348);
-static_assert(offsetof(FrameConstants, linearSampler) == 352);
-static_assert(offsetof(FrameConstants, taskCount) == 356);
+static_assert(offsetof(FrameConstants, materialExtensions) == 296);
+static_assert(offsetof(FrameConstants, bsdfLuts) == 304);
+static_assert(offsetof(FrameConstants, lights) == 312);
+static_assert(offsetof(FrameConstants, tasks) == 320);
+static_assert(offsetof(FrameConstants, emitters) == 328);
+static_assert(offsetof(FrameConstants, emissiveTriangles) == 336);
+static_assert(offsetof(FrameConstants, sky) == 344);
+static_assert(offsetof(FrameConstants, environment) == 352);
+static_assert(offsetof(FrameConstants, exposure) == 364);
+static_assert(offsetof(FrameConstants, extent) == 368);
+static_assert(offsetof(FrameConstants, lightCount) == 376);
+static_assert(offsetof(FrameConstants, tlas) == 380);
+static_assert(offsetof(FrameConstants, frameIndex) == 384);
+static_assert(offsetof(FrameConstants, flags) == 388);
+static_assert(offsetof(FrameConstants, linearSampler) == 392);
+static_assert(offsetof(FrameConstants, taskCount) == 396);
+static_assert(offsetof(FrameConstants, emitterCount) == 400);
+static_assert(offsetof(FrameConstants, directionalCount) == 404);
+static_assert(offsetof(FrameConstants, directionalProbability) == 408);
+static_assert(offsetof(FrameConstants, skyProbability) == 412);
+static_assert(offsetof(FrameConstants, finiteProbability) == 416);
+static_assert(offsetof(FrameConstants, prevOriginDelta) == 420);
+static_assert(offsetof(FrameConstants, radianceCache) == 432);
+static_assert(offsetof(FrameConstants, cacheCellX) == 440);
+static_assert(offsetof(FrameConstants, cacheCellY) == 444);
+static_assert(offsetof(FrameConstants, cacheCellZ) == 448);
+static_assert(offsetof(FrameConstants, cacheRemainder) == 452);
 
 /// Output of the pick pass. `position` is camera-relative; the CPU adds the origin in double.
 struct PickResult {
@@ -294,7 +470,7 @@ inline constexpr std::array<reflect::FieldInfo, 7> kMeshRecordFields{{
 }};
 inline constexpr reflect::TypeInfo kMeshRecordInfo{.name = "MeshRecord", .size = 48, .alignment = 8, .fields = kMeshRecordFields};
 
-inline constexpr std::array<reflect::FieldInfo, 7> kInstanceRecordFields{{
+inline constexpr std::array<reflect::FieldInfo, 8> kInstanceRecordFields{{
     {.name = "objectToWorld", .kind = reflect::FieldKind::Float3x4, .offset = 0, .size = 48, .count = 0},
     {.name = "prevObjectToWorld", .kind = reflect::FieldKind::Float3x4, .offset = 48, .size = 48, .count = 0},
     {.name = "normalToWorld", .kind = reflect::FieldKind::Float3x3, .offset = 96, .size = 36, .count = 0},
@@ -302,10 +478,11 @@ inline constexpr std::array<reflect::FieldInfo, 7> kInstanceRecordFields{{
     {.name = "material", .kind = reflect::FieldKind::UInt32, .offset = 136, .size = 4, .count = 0},
     {.name = "entity", .kind = reflect::FieldKind::UInt32, .offset = 140, .size = 4, .count = 0},
     {.name = "flags", .kind = reflect::FieldKind::UInt32, .offset = 144, .size = 4, .count = 0},
+    {.name = "emitter", .kind = reflect::FieldKind::UInt32, .offset = 148, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kInstanceRecordInfo{.name = "InstanceRecord", .size = 148, .alignment = 4, .fields = kInstanceRecordFields};
+inline constexpr reflect::TypeInfo kInstanceRecordInfo{.name = "InstanceRecord", .size = 152, .alignment = 4, .fields = kInstanceRecordFields};
 
-inline constexpr std::array<reflect::FieldInfo, 11> kMaterialRecordFields{{
+inline constexpr std::array<reflect::FieldInfo, 12> kMaterialRecordFields{{
     {.name = "baseColorFactor", .kind = reflect::FieldKind::Float4, .offset = 0, .size = 16, .count = 0},
     {.name = "emissive", .kind = reflect::FieldKind::Float3, .offset = 16, .size = 12, .count = 0},
     {.name = "metallic", .kind = reflect::FieldKind::Float, .offset = 28, .size = 4, .count = 0},
@@ -317,10 +494,25 @@ inline constexpr std::array<reflect::FieldInfo, 11> kMaterialRecordFields{{
     {.name = "emissiveTexture", .kind = reflect::FieldKind::UInt32, .offset = 52, .size = 4, .count = 0},
     {.name = "sampler", .kind = reflect::FieldKind::UInt32, .offset = 56, .size = 4, .count = 0},
     {.name = "specular", .kind = reflect::FieldKind::Float, .offset = 60, .size = 4, .count = 0},
+    {.name = "flags", .kind = reflect::FieldKind::UInt32, .offset = 64, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kMaterialRecordInfo{.name = "MaterialRecord", .size = 64, .alignment = 4, .fields = kMaterialRecordFields};
+inline constexpr reflect::TypeInfo kMaterialRecordInfo{.name = "MaterialRecord", .size = 68, .alignment = 4, .fields = kMaterialRecordFields};
 
-inline constexpr std::array<reflect::FieldInfo, 10> kLightRecordFields{{
+inline constexpr std::array<reflect::FieldInfo, 10> kMaterialExtensionFields{{
+    {.name = "specularColor", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0},
+    {.name = "ior", .kind = reflect::FieldKind::Float, .offset = 12, .size = 4, .count = 0},
+    {.name = "attenuationColor", .kind = reflect::FieldKind::Float3, .offset = 16, .size = 12, .count = 0},
+    {.name = "attenuationDistance", .kind = reflect::FieldKind::Float, .offset = 28, .size = 4, .count = 0},
+    {.name = "transmission", .kind = reflect::FieldKind::Float, .offset = 32, .size = 4, .count = 0},
+    {.name = "thickness", .kind = reflect::FieldKind::Float, .offset = 36, .size = 4, .count = 0},
+    {.name = "dispersion", .kind = reflect::FieldKind::Float, .offset = 40, .size = 4, .count = 0},
+    {.name = "transmissionTexture", .kind = reflect::FieldKind::UInt32, .offset = 44, .size = 4, .count = 0},
+    {.name = "thicknessTexture", .kind = reflect::FieldKind::UInt32, .offset = 48, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::UInt32, .offset = 52, .size = 12, .count = 3},
+}};
+inline constexpr reflect::TypeInfo kMaterialExtensionInfo{.name = "MaterialExtension", .size = 64, .alignment = 4, .fields = kMaterialExtensionFields};
+
+inline constexpr std::array<reflect::FieldInfo, 13> kLightRecordFields{{
     {.name = "position", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0},
     {.name = "type", .kind = reflect::FieldKind::UInt32, .offset = 12, .size = 4, .count = 0},
     {.name = "direction", .kind = reflect::FieldKind::Float3, .offset = 16, .size = 12, .count = 0},
@@ -330,9 +522,12 @@ inline constexpr std::array<reflect::FieldInfo, 10> kLightRecordFields{{
     {.name = "tangent", .kind = reflect::FieldKind::Float3, .offset = 48, .size = 12, .count = 0},
     {.name = "cosInner", .kind = reflect::FieldKind::Float, .offset = 60, .size = 4, .count = 0},
     {.name = "bitangent", .kind = reflect::FieldKind::Float3, .offset = 64, .size = 12, .count = 0},
-    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 76, .size = 4, .count = 0},
+    {.name = "radius", .kind = reflect::FieldKind::Float, .offset = 76, .size = 4, .count = 0},
+    {.name = "profile", .kind = reflect::FieldKind::UInt32, .offset = 80, .size = 4, .count = 0},
+    {.name = "gobo", .kind = reflect::FieldKind::UInt32, .offset = 84, .size = 4, .count = 0},
+    {.name = "solidAngle", .kind = reflect::FieldKind::Float, .offset = 88, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kLightRecordInfo{.name = "LightRecord", .size = 80, .alignment = 4, .fields = kLightRecordFields};
+inline constexpr reflect::TypeInfo kLightRecordInfo{.name = "LightRecord", .size = 92, .alignment = 4, .fields = kLightRecordFields};
 
 inline constexpr std::array<reflect::FieldInfo, 2> kTaskItemFields{{
     {.name = "instance", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},
@@ -340,7 +535,43 @@ inline constexpr std::array<reflect::FieldInfo, 2> kTaskItemFields{{
 }};
 inline constexpr reflect::TypeInfo kTaskItemInfo{.name = "TaskItem", .size = 8, .alignment = 4, .fields = kTaskItemFields};
 
-inline constexpr std::array<reflect::FieldInfo, 18> kFrameConstantsFields{{
+inline constexpr std::array<reflect::FieldInfo, 2> kEmissiveTriangleFields{{
+    {.name = "instance", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},
+    {.name = "primitive", .kind = reflect::FieldKind::UInt32, .offset = 4, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kEmissiveTriangleInfo{.name = "EmissiveTriangle", .size = 8, .alignment = 4, .fields = kEmissiveTriangleFields};
+
+inline constexpr std::array<reflect::FieldInfo, 3> kAliasEntryFields{{
+    {.name = "threshold", .kind = reflect::FieldKind::Float, .offset = 0, .size = 4, .count = 0},
+    {.name = "alias", .kind = reflect::FieldKind::UInt32, .offset = 4, .size = 4, .count = 0},
+    {.name = "pdf", .kind = reflect::FieldKind::Float, .offset = 8, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kAliasEntryInfo{.name = "AliasEntry", .size = 12, .alignment = 4, .fields = kAliasEntryFields};
+
+inline constexpr std::array<reflect::FieldInfo, 11> kSkyRecordFields{{
+    {.name = "importance", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
+    {.name = "sunDirection", .kind = reflect::FieldKind::Float3, .offset = 8, .size = 12, .count = 0},
+    {.name = "viewRadius", .kind = reflect::FieldKind::Float, .offset = 20, .size = 4, .count = 0},
+    {.name = "sunIlluminance", .kind = reflect::FieldKind::Float3, .offset = 24, .size = 12, .count = 0},
+    {.name = "aerialDistance", .kind = reflect::FieldKind::Float, .offset = 36, .size = 4, .count = 0},
+    {.name = "transmittanceLut", .kind = reflect::FieldKind::UInt32, .offset = 40, .size = 4, .count = 0},
+    {.name = "multiScatteringLut", .kind = reflect::FieldKind::UInt32, .offset = 44, .size = 4, .count = 0},
+    {.name = "skyViewLut", .kind = reflect::FieldKind::UInt32, .offset = 48, .size = 4, .count = 0},
+    {.name = "aerialScattering", .kind = reflect::FieldKind::UInt32, .offset = 52, .size = 4, .count = 0},
+    {.name = "aerialTransmittance", .kind = reflect::FieldKind::UInt32, .offset = 56, .size = 4, .count = 0},
+    {.name = "sampler", .kind = reflect::FieldKind::UInt32, .offset = 60, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kSkyRecordInfo{.name = "SkyRecord", .size = 64, .alignment = 8, .fields = kSkyRecordFields};
+
+inline constexpr std::array<reflect::FieldInfo, 4> kCacheSlotFields{{
+    {.name = "fingerprint", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},
+    {.name = "radianceRG", .kind = reflect::FieldKind::UInt32, .offset = 4, .size = 4, .count = 0},
+    {.name = "radianceB", .kind = reflect::FieldKind::UInt32, .offset = 8, .size = 4, .count = 0},
+    {.name = "lastUsed", .kind = reflect::FieldKind::UInt32, .offset = 12, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kCacheSlotInfo{.name = "CacheSlot", .size = 16, .alignment = 4, .fields = kCacheSlotFields};
+
+inline constexpr std::array<reflect::FieldInfo, 34> kFrameConstantsFields{{
     {.name = "viewProjection", .kind = reflect::FieldKind::Float4x4, .offset = 0, .size = 64, .count = 0},
     {.name = "prevViewProjection", .kind = reflect::FieldKind::Float4x4, .offset = 64, .size = 64, .count = 0},
     {.name = "inverseViewProjection", .kind = reflect::FieldKind::Float4x4, .offset = 128, .size = 64, .count = 0},
@@ -348,19 +579,35 @@ inline constexpr std::array<reflect::FieldInfo, 18> kFrameConstantsFields{{
     {.name = "instances", .kind = reflect::FieldKind::Address, .offset = 272, .size = 8, .count = 0},
     {.name = "meshes", .kind = reflect::FieldKind::Address, .offset = 280, .size = 8, .count = 0},
     {.name = "materials", .kind = reflect::FieldKind::Address, .offset = 288, .size = 8, .count = 0},
-    {.name = "lights", .kind = reflect::FieldKind::Address, .offset = 296, .size = 8, .count = 0},
-    {.name = "tasks", .kind = reflect::FieldKind::Address, .offset = 304, .size = 8, .count = 0},
-    {.name = "environment", .kind = reflect::FieldKind::Float3, .offset = 312, .size = 12, .count = 0},
-    {.name = "exposure", .kind = reflect::FieldKind::Float, .offset = 324, .size = 4, .count = 0},
-    {.name = "extent", .kind = reflect::FieldKind::UInt2, .offset = 328, .size = 8, .count = 0},
-    {.name = "lightCount", .kind = reflect::FieldKind::UInt32, .offset = 336, .size = 4, .count = 0},
-    {.name = "tlas", .kind = reflect::FieldKind::UInt32, .offset = 340, .size = 4, .count = 0},
-    {.name = "frameIndex", .kind = reflect::FieldKind::UInt32, .offset = 344, .size = 4, .count = 0},
-    {.name = "flags", .kind = reflect::FieldKind::UInt32, .offset = 348, .size = 4, .count = 0},
-    {.name = "linearSampler", .kind = reflect::FieldKind::UInt32, .offset = 352, .size = 4, .count = 0},
-    {.name = "taskCount", .kind = reflect::FieldKind::UInt32, .offset = 356, .size = 4, .count = 0},
+    {.name = "materialExtensions", .kind = reflect::FieldKind::Address, .offset = 296, .size = 8, .count = 0},
+    {.name = "bsdfLuts", .kind = reflect::FieldKind::Address, .offset = 304, .size = 8, .count = 0},
+    {.name = "lights", .kind = reflect::FieldKind::Address, .offset = 312, .size = 8, .count = 0},
+    {.name = "tasks", .kind = reflect::FieldKind::Address, .offset = 320, .size = 8, .count = 0},
+    {.name = "emitters", .kind = reflect::FieldKind::Address, .offset = 328, .size = 8, .count = 0},
+    {.name = "emissiveTriangles", .kind = reflect::FieldKind::Address, .offset = 336, .size = 8, .count = 0},
+    {.name = "sky", .kind = reflect::FieldKind::Address, .offset = 344, .size = 8, .count = 0},
+    {.name = "environment", .kind = reflect::FieldKind::Float3, .offset = 352, .size = 12, .count = 0},
+    {.name = "exposure", .kind = reflect::FieldKind::Float, .offset = 364, .size = 4, .count = 0},
+    {.name = "extent", .kind = reflect::FieldKind::UInt2, .offset = 368, .size = 8, .count = 0},
+    {.name = "lightCount", .kind = reflect::FieldKind::UInt32, .offset = 376, .size = 4, .count = 0},
+    {.name = "tlas", .kind = reflect::FieldKind::UInt32, .offset = 380, .size = 4, .count = 0},
+    {.name = "frameIndex", .kind = reflect::FieldKind::UInt32, .offset = 384, .size = 4, .count = 0},
+    {.name = "flags", .kind = reflect::FieldKind::UInt32, .offset = 388, .size = 4, .count = 0},
+    {.name = "linearSampler", .kind = reflect::FieldKind::UInt32, .offset = 392, .size = 4, .count = 0},
+    {.name = "taskCount", .kind = reflect::FieldKind::UInt32, .offset = 396, .size = 4, .count = 0},
+    {.name = "emitterCount", .kind = reflect::FieldKind::UInt32, .offset = 400, .size = 4, .count = 0},
+    {.name = "directionalCount", .kind = reflect::FieldKind::UInt32, .offset = 404, .size = 4, .count = 0},
+    {.name = "directionalProbability", .kind = reflect::FieldKind::Float, .offset = 408, .size = 4, .count = 0},
+    {.name = "skyProbability", .kind = reflect::FieldKind::Float, .offset = 412, .size = 4, .count = 0},
+    {.name = "finiteProbability", .kind = reflect::FieldKind::Float, .offset = 416, .size = 4, .count = 0},
+    {.name = "prevOriginDelta", .kind = reflect::FieldKind::Float3, .offset = 420, .size = 12, .count = 0},
+    {.name = "radianceCache", .kind = reflect::FieldKind::Address, .offset = 432, .size = 8, .count = 0},
+    {.name = "cacheCellX", .kind = reflect::FieldKind::Int32, .offset = 440, .size = 4, .count = 0},
+    {.name = "cacheCellY", .kind = reflect::FieldKind::Int32, .offset = 444, .size = 4, .count = 0},
+    {.name = "cacheCellZ", .kind = reflect::FieldKind::Int32, .offset = 448, .size = 4, .count = 0},
+    {.name = "cacheRemainder", .kind = reflect::FieldKind::Float3, .offset = 452, .size = 12, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kFrameConstantsInfo{.name = "FrameConstants", .size = 360, .alignment = 8, .fields = kFrameConstantsFields};
+inline constexpr reflect::TypeInfo kFrameConstantsInfo{.name = "FrameConstants", .size = 464, .alignment = 8, .fields = kFrameConstantsFields};
 
 inline constexpr std::array<reflect::FieldInfo, 6> kPickResultFields{{
     {.name = "hit", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},
@@ -373,14 +620,19 @@ inline constexpr std::array<reflect::FieldInfo, 6> kPickResultFields{{
 inline constexpr reflect::TypeInfo kPickResultInfo{.name = "PickResult", .size = 32, .alignment = 4, .fields = kPickResultFields};
 
 /// Every struct of engine/shader_lib/schema/scene.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 9> kSceneTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 14> kSceneTypes{{
     &kMeshVertexInfo,
     &kMeshletInfo,
     &kMeshRecordInfo,
     &kInstanceRecordInfo,
     &kMaterialRecordInfo,
+    &kMaterialExtensionInfo,
     &kLightRecordInfo,
     &kTaskItemInfo,
+    &kEmissiveTriangleInfo,
+    &kAliasEntryInfo,
+    &kSkyRecordInfo,
+    &kCacheSlotInfo,
     &kFrameConstantsInfo,
     &kPickResultInfo,
 }};

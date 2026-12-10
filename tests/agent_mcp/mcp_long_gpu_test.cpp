@@ -203,7 +203,9 @@ TEST_CASE("A5d: FLIP goldens of three room views") {
     room.call("view_capture", std::format(R"({{"width":{},"height":{}}})", kWidth, kHeight));
     for (std::size_t v = 0; v < views.size(); ++v) {
         room.call("camera_look_at", cameraJson(views.at(v).first, views.at(v).second));
-        const auto rgba = displayBytes(converge(room, 256, renderer::Readback::Display));
+        // 512 frames: the reference takes one light-selection sample per vertex (docs/rendering.md
+        // §4.1), so it needs twice the frames of a sample-every-light estimator for the same noise.
+        const auto rgba = displayBytes(converge(room, 512, renderer::Readback::Display));
         const std::string path = std::format("{}/room_view{}.png", KAGAMI_GOLDEN_DIR, v);
         if (update) {
             const auto png = value(agent_mcp::encodePng(kWidth, kHeight, rgba), "encodePng");

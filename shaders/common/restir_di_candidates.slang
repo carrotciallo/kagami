@@ -1,0 +1,205 @@
+// SPDX-License-Identifier: Apache-2.0
+// The two ReSTIR DI candidate strategies of docs/rendering.md §4.1 and §4.2: light sampling, split
+// into receiver-independent tile presampling and a per-receiver finish, and one BSDF-sampled ray.
+
+import "kagami/shader_lib/bindless.slang";
+import "kagami/shader_lib/scene.slang";
+import "kagami/shader_lib/passes.slang";
+import "common/atmosphere.slang";
+import "common/bsdf.slang";
+import "common/emitters.slang";
+import "common/geometry.slang";
+import "common/lights.slang";
+import "common/material.slang";
+import "common/restir_di.slang";
+
+// §4.1 emitter selection: a lights[] index, an alias-table index (>= lightCount) of an emissive
+// triangle, kDiLightSky, or kDiLightNone when nothing can be selected.
+uint selectEmitter(FrameConstants* frame, float pick)
+{
+    if (pick < frame.directionalProbability)
+    {
+        return min(uint(pick / frame.directionalProbability * float(frame.directionalCount)),
+                   frame.directionalCount - 1);
+    }
+    pick -= frame.directionalProbability;
+    if (pick < frame.skyProbability)
+    {
+        return kDiLightSky;
+    }
+    pick -= frame.skyProbability;
+    if (frame.finiteProbability <= 0.0 || frame.emitterCount == 0)
+    {
+        return kDiLightNone;
+    }
+    float y = saturate(pick / frame.finiteProbability) * float(frame.emitterCount);
+    uint index = min(uint(y), frame.emitterCount - 1);
+    return y - float(index) >= frame.emitters[index].threshold ? frame.emitters[index].alias : index;
+}
+
+// A uniformly distributed point on the emissive triangle `index`, with its area pdf (selection
+// included). Area sampling needs no receiver, so the whole sample is presampled once per tile.
+DiSample presampleTriangle(FrameConstants* frame, uint index, float2 u, out float pdf)
+{
+    pdf = 0.0;
+    EmissiveTriangle record = frame.emissiveTriangles[index - frame.lightCount];
+    EmitterTriangle t = loadEmitterTriangle(frame, record.instance, record.primitive);
+    float3 edges = cross(t.p1 - t.p0, t.p2 - t.p0);
+    float twiceArea = length(edges);
+    if (!(twiceArea > 0.0))
+    {
+        return noSample();
+    }
+    float3 n = edges / twiceArea;
+    float su = sqrt(u.x);
+    float3 w = float3(1.0 - su, u.y * su, su * (1.0 - u.y));
+    // Seen from the front side, so that surfaceEmission returns the front emission.
+    Surface surface = interpolateSurface(frame, t.instance, t.indices, w, -n);
+    float3 emitted = surfaceEmission(frame, surface, evaluateMaterial(frame, surface, 0.0));
+    if (all(emitted <= 0.0))
+    {
+        return noSample();
+    }
+    DiSample s;
+    s.light = index;
+    s.point = t.p0 * w.x + t.p1 * w.y + t.p2 * w.z;
+    s.normal = packOctahedral(n);
+    s.radiance = emitted;
+    pdf = frame.finiteProbability * frame.emitters[index].pdf * 2.0 / twiceArea;
+    return s;
+}
+
+// One light-sampling candidate for a tile: selection plus, for triangles and the sky, the whole
+// sample; lights[] keep only their index and are sampled at the receiver (§4.1 strategies).
+DiTileSample presampleLight(FrameConstants* frame, float3 u)
+{
+    DiTileSample t;
+    t.sample = noSample();
+    t.pdf = 0.0;
+    uint index = selectEmitter(frame, u.x);
+    if (index == kDiLightNone)
+    {
+        return t;
+    }
+    if (index == kDiLightSky)
+    {
+        t.sample.light = kDiLightSky;
+        t.sample.point = sampleSkyDirection(frame.sky, u.yz);
+        t.pdf = lightSamplePdf(frame, t.sample, float3(0.0));
+        return t;
+    }
+    if (index >= frame.lightCount)
+    {
+        t.sample = presampleTriangle(frame, index, u.yz, t.pdf);
+        return t;
+    }
+    t.sample.light = index;
+    return t;
+}
+
+// Finishes a tile candidate at `x`: `pdf` is the light-sampling pdf in the sample's measure.
+DiSample finishLightCandidate(FrameConstants* frame, DiTileSample t, float3 x, float2 u, out float pdf)
+{
+    pdf = t.pdf;
+    if (t.sample.light == kDiLightNone || t.sample.light >= frame.lightCount)
+    {
+        return t.sample;
+    }
+    pdf = 0.0;
+    LightRecord light = frame.lights[t.sample.light];
+    LightSample ls = sampleLight(light, x, u);
+    if (!ls.valid)
+    {
+        return noSample();
+    }
+    DiSample s = noSample();
+    s.light = t.sample.light;
+    if (light.type == kLightDirectional)
+    {
+        s.point = ls.direction;
+    }
+    else if (light.type == kLightSpot && light.radius <= 0.0)
+    {
+        s.point = light.position;
+    }
+    else
+    {
+        // sampleLight stops rect samples short of the proxy; spheres return the exact distance.
+        s.point = x + ls.direction * (light.type == kLightRect ? ls.distance / 0.999 : ls.distance);
+    }
+    pdf = lightSamplePdf(frame, s, x);
+    return s;
+}
+
+// The BSDF candidate: one BSDF-sampled ray from `r`, and the emitter it reaches first. The ray
+// itself is the candidate's visibility test.
+DiSample traceBsdfCandidate(FrameConstants* frame, DiReceiver r, float3 u, out float pdf)
+{
+    pdf = 0.0;
+    BsdfSample bs = sampleBsdf(frame.bsdfLuts, r.material, r.v, u, false);
+    if (bs.pdf <= 0.0 || bs.transmitted || dot(bs.direction, r.geometric) <= 0.0)
+    {
+        return noSample();
+    }
+    float3 d = bs.direction;
+    RayDesc ray;
+    ray.Origin = offsetRayOrigin(r.position, r.geometric);
+    ray.Direction = d;
+    ray.TMin = 0.0;
+    ray.TMax = 1e30;
+    RayQuery<RAY_FLAG_FORCE_OPAQUE> query;
+    query.TraceRayInline(gAccelerationStructures[NonUniformResourceIndex(frame.tlas)], RAY_FLAG_NONE, 0xFF, ray);
+    while (query.Proceed())
+    {
+    }
+    bool hit = query.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+    float geometry = hit ? query.CommittedRayT() : 1e30;
+
+    // Analytic emitters: a light's own proxy surface coincides with it, so allow 1 % slack.
+    DiSample s = noSample();
+    float nearest = geometry * 1.01 + 1e-3;
+    for (uint i = 0; i < frame.lightCount; ++i)
+    {
+        LightHit lh;
+        if (intersectLight(frame.lights[i], r.position, d, lh) && lh.distance <= nearest)
+        {
+            nearest = lh.distance;
+            s.light = i;
+            s.point = frame.lights[i].type == kLightDirectional ? d : r.position + d * lh.distance;
+        }
+    }
+    if (s.light == kDiLightNone && hit)
+    {
+        uint instance = query.CommittedInstanceID();
+        if (!isEmitterInstance(frame, instance) || (frame.instances[instance].flags & kInstanceLightProxy) != 0)
+        {
+            return noSample();
+        }
+        float2 b = query.CommittedTriangleBarycentrics();
+        uint primitive = query.CommittedPrimitiveIndex();
+        MeshRecord mesh = frame.meshes[frame.instances[instance].mesh];
+        Surface hitSurface = interpolateSurface(frame, instance, primitiveIndices(mesh, primitive),
+                                                float3(1.0 - b.x - b.y, b.x, b.y), d);
+        float3 emitted = surfaceEmission(frame, hitSurface, evaluateMaterial(frame, hitSurface, 0.0));
+        if (all(emitted <= 0.0))
+        {
+            return noSample();
+        }
+        s.light = frame.lightCount + frame.instances[instance].emitter + primitive;
+        s.point = hitSurface.position;
+        s.normal = packOctahedral(hitSurface.frontFace ? hitSurface.geometricNormal : -hitSurface.geometricNormal);
+        s.radiance = emitted;
+    }
+    else if (s.light == kDiLightNone)
+    {
+        if (frame.skyProbability <= 0.0)
+        {
+            return noSample();
+        }
+        s.light = kDiLightSky;
+        s.point = d;
+    }
+    pdf = bsdfSamplePdf(frame, s, r, d);
+    return s;
+}
+

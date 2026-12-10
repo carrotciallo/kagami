@@ -26,7 +26,7 @@ An experimental cross-platform 3D and HD-2D game engine written in **C++23** and
 | **7a–10b — Runtime, Lighting, HD-2D, Audio, Export** | Box2D physics, ReSTIR/denoising/TAAU/streaming, HD-2D & CJK text, Steam Audio, Windows parity & standalone export | Planned |
 | **11 — Showcase Game** | Complete, genuinely fun game demonstrating all mandatory engine features, exportable as standalone Windows & Linux builds | Planned |
 
-**Hardware verification scope**: GPU suites pass with zero messages under both Khronos Synchronization Validation and GPU-Assisted Validation on an AMD RX 7900 XT (Linux, Mesa RADV 26.2, Vulkan 1.4). Headless RHI, Render Graph, renderer and runtime suites also pass both validation modes on an Intel Arc B390 (Linux, Mesa 26.2.8, Vulkan loader/layer 1.4.363). NVIDIA drivers, Intel windowed presentation, physical HDR10 presentation, and native Windows GPU runtime remain unverified.
+**Hardware verification scope**: GPU suites pass with zero messages under both Khronos Synchronization Validation and GPU-Assisted Validation on an AMD RX 7900 XT (Linux, Mesa RADV 26.2, Vulkan 1.4). On an Intel Arc B390 (Linux, Mesa ANV 26.2.8, Vulkan loader/layer 1.4.363) the Phase 5 `dev`, `asan` and `tsan` suites pass both validation modes (`tsan` with the committed ANV driver-frame suppression), including windowed presentation on a headless Weston compositor; the Mirror-0 A4 frame time (median 29.4 ms) exceeds the 8 ms RX 7900 XT reference budget (report: issue #2). NVIDIA drivers, physical-display and HDR10 presentation, and native Windows GPU runtime remain unverified.
 
 ---
 

@@ -21,6 +21,15 @@ namespace kagami::gpu {
 /// AccumulateParams::mode
 inline constexpr std::uint32_t kAccumulateTemporal = 0U;
 inline constexpr std::uint32_t kAccumulateConverge = 1U;
+/// Temporal lighting averaged with an unbiased 1/N mean of a static view, without the spatial filter (gates).
+inline constexpr std::uint32_t kAccumulateMean = 2U;
+/// DiSample::light
+inline constexpr std::uint32_t kDiLightSky = 4294967294U;
+inline constexpr std::uint32_t kDiLightNone = 4294967295U;
+/// ReSTIR DI light tiles presampled per frame (docs/rendering.md §4.2).
+inline constexpr std::uint32_t kDiTileCount = 128U;
+/// Light samples per ReSTIR DI tile.
+inline constexpr std::uint32_t kDiTileSize = 1024U;
 /// DrtParams::view
 inline constexpr std::uint32_t kViewLit = 0U;
 inline constexpr std::uint32_t kViewInstanceIds = 1U;
@@ -66,41 +75,264 @@ static_assert(offsetof(ResolveParams, gbuffer) == 12);
 static_assert(offsetof(ResolveParams, radiance) == 28);
 static_assert(sizeof(ResolveParams) <= kPushConstantSize);
 
-struct DirectParams {
+struct BsdfLutParams {
+    DeviceAddress luts; ///< kBsdfLutFloats floats.
+};
+
+static_assert(kIsGpuPod<BsdfLutParams>);
+static_assert(sizeof(BsdfLutParams) == 8 && alignof(BsdfLutParams) == 8);
+static_assert(offsetof(BsdfLutParams, luts) == 0);
+static_assert(sizeof(BsdfLutParams) <= kPushConstantSize);
+
+/// One ReSTIR DI light sample (docs/rendering.md §4.2): an emitter and a point on it, shared by every pixel that reuses it.
+struct DiSample {
+    std::uint32_t light; ///< lights[] index, alias-table index of an emissive triangle (>= FrameConstants::lightCount), kDiLightSky, or kDiLightNone.
+    Float3 point; ///< Finite emitters: camera-relative position on the emitter. Directional lights and the sky: unit direction towards the emitter.
+    Float3 radiance; ///< Emissive triangles: emitted radiance (textured emission, so stored rather than re-evaluated).
+    std::uint32_t normal; ///< Emissive triangles: octahedral (2 x snorm16) normal of the counter-clockwise (front) side; double-sided materials also emit from the back.
+};
+
+static_assert(kIsGpuPod<DiSample>);
+static_assert(sizeof(DiSample) == 32 && alignof(DiSample) == 4);
+static_assert(offsetof(DiSample, light) == 0);
+static_assert(offsetof(DiSample, point) == 4);
+static_assert(offsetof(DiSample, radiance) == 16);
+static_assert(offsetof(DiSample, normal) == 28);
+
+/// One presampled ReSTIR DI light candidate, independent of any receiver.
+struct DiTileSample {
+    DiSample sample; ///< Emissive triangles and the sky: complete. lights[]: only `light`; the receiver samples within the light.
+    float pdf; ///< Emissive triangles and the sky: light-sampling pdf in the sample's measure, selection included. lights[]: unused.
+};
+
+static_assert(kIsGpuPod<DiTileSample>);
+static_assert(sizeof(DiTileSample) == 36 && alignof(DiTileSample) == 4);
+static_assert(offsetof(DiTileSample, sample) == 0);
+static_assert(offsetof(DiTileSample, pdf) == 32);
+
+/// A ReSTIR DI reservoir in the GRIS formulation.
+struct DiReservoir {
+    DiSample sample;
+    float weight; ///< Unbiased contribution weight W (0 = empty or occluded).
+    float confidence; ///< Confidence weight c.
+};
+
+static_assert(kIsGpuPod<DiReservoir>);
+static_assert(sizeof(DiReservoir) == 40 && alignof(DiReservoir) == 4);
+static_assert(offsetof(DiReservoir, sample) == 0);
+static_assert(offsetof(DiReservoir, weight) == 32);
+static_assert(offsetof(DiReservoir, confidence) == 36);
+
+/// The receiving surface a history reservoir was resampled for, compressed for temporal reuse.
+struct DiSurface {
+    Float3 position; ///< Camera-relative position of the frame that wrote it.
+    std::uint32_t normal; ///< Octahedral (2 x snorm16) shading normal.
+    std::uint32_t baseColor; ///< RGB unorm8 base color, unorm8 specular.
+    std::uint32_t material; ///< Bits 0-15 roughness (unorm16), 16-23 metallic (unorm8), bit 24 valid.
+};
+
+static_assert(kIsGpuPod<DiSurface>);
+static_assert(sizeof(DiSurface) == 24 && alignof(DiSurface) == 4);
+static_assert(offsetof(DiSurface, position) == 0);
+static_assert(offsetof(DiSurface, normal) == 12);
+static_assert(offsetof(DiSurface, baseColor) == 16);
+static_assert(offsetof(DiSurface, material) == 20);
+
+/// Per-pixel ReSTIR DI state kept for the next frame.
+struct DiHistory {
+    DiReservoir reservoir;
+    DiSurface surface;
+};
+
+static_assert(kIsGpuPod<DiHistory>);
+static_assert(sizeof(DiHistory) == 64 && alignof(DiHistory) == 4);
+static_assert(offsetof(DiHistory, reservoir) == 0);
+static_assert(offsetof(DiHistory, surface) == 40);
+
+struct DiCandidatesParams {
     DeviceAddress frame; ///< FrameConstants
     GBufferSlots gbuffer;
-    std::uint32_t radiance;
+    std::uint32_t motion; ///< Rg32Float, pixels.
+    std::uint32_t temporal; ///< 1 when `history` holds the previous frame's reservoirs for the same emitter table.
+    DeviceAddress history; ///< DiHistory[extent.x * extent.y], previous frame (read).
+    DeviceAddress reservoirs; ///< DiReservoir[extent.x * extent.y]: initial plus temporal reservoirs (written).
+    DeviceAddress tiles; ///< DiTileSample[kDiTileCount * kDiTileSize], this frame's light tiles (read).
+};
+
+static_assert(kIsGpuPod<DiCandidatesParams>);
+static_assert(sizeof(DiCandidatesParams) == 56 && alignof(DiCandidatesParams) == 8);
+static_assert(offsetof(DiCandidatesParams, frame) == 0);
+static_assert(offsetof(DiCandidatesParams, gbuffer) == 8);
+static_assert(offsetof(DiCandidatesParams, motion) == 24);
+static_assert(offsetof(DiCandidatesParams, temporal) == 28);
+static_assert(offsetof(DiCandidatesParams, history) == 32);
+static_assert(offsetof(DiCandidatesParams, reservoirs) == 40);
+static_assert(offsetof(DiCandidatesParams, tiles) == 48);
+static_assert(sizeof(DiCandidatesParams) <= kPushConstantSize);
+
+struct DiPresampleParams {
+    DeviceAddress frame; ///< FrameConstants
+    DeviceAddress tiles; ///< DiTileSample[kDiTileCount * kDiTileSize] (written).
+};
+
+static_assert(kIsGpuPod<DiPresampleParams>);
+static_assert(sizeof(DiPresampleParams) == 16 && alignof(DiPresampleParams) == 8);
+static_assert(offsetof(DiPresampleParams, frame) == 0);
+static_assert(offsetof(DiPresampleParams, tiles) == 8);
+static_assert(sizeof(DiPresampleParams) <= kPushConstantSize);
+
+struct DiReuseParams {
+    DeviceAddress frame; ///< FrameConstants
+    GBufferSlots gbuffer;
+    std::uint32_t radiance; ///< Rgba32Float: the resolve pass's emission; direct lighting is added to it.
+    std::uint32_t padding;
+    DeviceAddress reservoirs; ///< DiCandidatesParams::reservoirs (read).
+    DeviceAddress history; ///< DiHistory[extent.x * extent.y] for the next frame (written).
+};
+
+static_assert(kIsGpuPod<DiReuseParams>);
+static_assert(sizeof(DiReuseParams) == 48 && alignof(DiReuseParams) == 8);
+static_assert(offsetof(DiReuseParams, frame) == 0);
+static_assert(offsetof(DiReuseParams, gbuffer) == 8);
+static_assert(offsetof(DiReuseParams, radiance) == 24);
+static_assert(offsetof(DiReuseParams, padding) == 28);
+static_assert(offsetof(DiReuseParams, reservoirs) == 32);
+static_assert(offsetof(DiReuseParams, history) == 40);
+static_assert(sizeof(DiReuseParams) <= kPushConstantSize);
+
+/// Radiance cache training sums of one slot for this frame (docs/rendering.md §5.1): exposed radiance in 16.16 fixed point.
+struct CacheStaging {
+    std::uint32_t red;
+    std::uint32_t green;
+    std::uint32_t blue;
+    std::uint32_t count; ///< Training deposits.
+};
+
+static_assert(kIsGpuPod<CacheStaging>);
+static_assert(sizeof(CacheStaging) == 16 && alignof(CacheStaging) == 4);
+static_assert(offsetof(CacheStaging, red) == 0);
+static_assert(offsetof(CacheStaging, green) == 4);
+static_assert(offsetof(CacheStaging, blue) == 8);
+static_assert(offsetof(CacheStaging, count) == 12);
+
+struct CacheUpdateParams {
+    DeviceAddress frame; ///< FrameConstants
+    GBufferSlots gbuffer;
+    DeviceAddress staging; ///< CacheStaging[kCacheSlots] (accumulated).
+};
+
+static_assert(kIsGpuPod<CacheUpdateParams>);
+static_assert(sizeof(CacheUpdateParams) == 32 && alignof(CacheUpdateParams) == 8);
+static_assert(offsetof(CacheUpdateParams, frame) == 0);
+static_assert(offsetof(CacheUpdateParams, gbuffer) == 8);
+static_assert(offsetof(CacheUpdateParams, staging) == 24);
+static_assert(sizeof(CacheUpdateParams) <= kPushConstantSize);
+
+struct CacheResolveParams {
+    DeviceAddress frame; ///< FrameConstants
+    DeviceAddress staging; ///< CacheStaging[kCacheSlots] (folded in, then cleared).
+};
+
+static_assert(kIsGpuPod<CacheResolveParams>);
+static_assert(sizeof(CacheResolveParams) == 16 && alignof(CacheResolveParams) == 8);
+static_assert(offsetof(CacheResolveParams, frame) == 0);
+static_assert(offsetof(CacheResolveParams, staging) == 8);
+static_assert(sizeof(CacheResolveParams) <= kPushConstantSize);
+
+/// A ReSTIR GI reservoir (docs/rendering.md §5.2): one reconnection vertex with its outgoing radiance.
+struct GiReservoir {
+    Float3 position; ///< Camera-relative hit point of the frame that wrote it.
+    std::uint32_t normal; ///< Octahedral (2 x snorm16) geometric normal at the hit, on the side the ray arrived from.
+    std::uint32_t radiance; ///< RGB9E5 radiance leaving the hit towards the pixel that traced it.
+    float weight; ///< Unbiased contribution weight W in the area measure at the hit (0 = empty or occluded).
+    float confidence; ///< Confidence weight c.
+};
+
+static_assert(kIsGpuPod<GiReservoir>);
+static_assert(sizeof(GiReservoir) == 28 && alignof(GiReservoir) == 4);
+static_assert(offsetof(GiReservoir, position) == 0);
+static_assert(offsetof(GiReservoir, normal) == 12);
+static_assert(offsetof(GiReservoir, radiance) == 16);
+static_assert(offsetof(GiReservoir, weight) == 20);
+static_assert(offsetof(GiReservoir, confidence) == 24);
+
+struct GiTraceParams {
+    DeviceAddress frame; ///< FrameConstants
+    GBufferSlots gbuffer;
+    std::uint32_t indirect; ///< Rgba32Float indirect radiance: the environment light of missed rays (written).
+    std::uint32_t motion; ///< Rg32Float, pixels.
+    std::uint32_t temporal; ///< 1 when `history` and `surfaces` hold the previous frame's state.
+    std::uint32_t padding;
+    DeviceAddress history; ///< GiReservoir[extent.x * extent.y], previous frame (read).
+    DeviceAddress surfaces; ///< DiHistory[extent.x * extent.y], previous frame: the receivers `history` was resampled for (read).
+    DeviceAddress reservoirs; ///< GiReservoir[extent.x * extent.y]: initial plus temporal reservoirs (written).
+};
+
+static_assert(kIsGpuPod<GiTraceParams>);
+static_assert(sizeof(GiTraceParams) == 64 && alignof(GiTraceParams) == 8);
+static_assert(offsetof(GiTraceParams, frame) == 0);
+static_assert(offsetof(GiTraceParams, gbuffer) == 8);
+static_assert(offsetof(GiTraceParams, indirect) == 24);
+static_assert(offsetof(GiTraceParams, motion) == 28);
+static_assert(offsetof(GiTraceParams, temporal) == 32);
+static_assert(offsetof(GiTraceParams, padding) == 36);
+static_assert(offsetof(GiTraceParams, history) == 40);
+static_assert(offsetof(GiTraceParams, surfaces) == 48);
+static_assert(offsetof(GiTraceParams, reservoirs) == 56);
+static_assert(sizeof(GiTraceParams) <= kPushConstantSize);
+
+struct GiReuseParams {
+    DeviceAddress frame; ///< FrameConstants
+    GBufferSlots gbuffer;
+    std::uint32_t indirect; ///< Rgba32Float indirect radiance: diffuse and rough specular are added to it.
+    std::uint32_t padding;
+    DeviceAddress reservoirs; ///< GiTraceParams::reservoirs (read).
+    DeviceAddress history; ///< GiReservoir[extent.x * extent.y] for the next frame (written).
+};
+
+static_assert(kIsGpuPod<GiReuseParams>);
+static_assert(sizeof(GiReuseParams) == 48 && alignof(GiReuseParams) == 8);
+static_assert(offsetof(GiReuseParams, frame) == 0);
+static_assert(offsetof(GiReuseParams, gbuffer) == 8);
+static_assert(offsetof(GiReuseParams, indirect) == 24);
+static_assert(offsetof(GiReuseParams, padding) == 28);
+static_assert(offsetof(GiReuseParams, reservoirs) == 32);
+static_assert(offsetof(GiReuseParams, history) == 40);
+static_assert(sizeof(GiReuseParams) <= kPushConstantSize);
+
+struct SpecTraceParams {
+    DeviceAddress frame; ///< FrameConstants
+    GBufferSlots gbuffer;
+    std::uint32_t indirect; ///< Rgba32Float indirect radiance: glossy and mirror specular is added to it.
     std::uint32_t padding;
 };
 
-static_assert(kIsGpuPod<DirectParams>);
-static_assert(sizeof(DirectParams) == 32 && alignof(DirectParams) == 8);
-static_assert(offsetof(DirectParams, frame) == 0);
-static_assert(offsetof(DirectParams, gbuffer) == 8);
-static_assert(offsetof(DirectParams, radiance) == 24);
-static_assert(offsetof(DirectParams, padding) == 28);
-static_assert(sizeof(DirectParams) <= kPushConstantSize);
+static_assert(kIsGpuPod<SpecTraceParams>);
+static_assert(sizeof(SpecTraceParams) == 32 && alignof(SpecTraceParams) == 8);
+static_assert(offsetof(SpecTraceParams, frame) == 0);
+static_assert(offsetof(SpecTraceParams, gbuffer) == 8);
+static_assert(offsetof(SpecTraceParams, indirect) == 24);
+static_assert(offsetof(SpecTraceParams, padding) == 28);
+static_assert(sizeof(SpecTraceParams) <= kPushConstantSize);
 
-struct IndirectParams {
+struct ReferenceParams {
     DeviceAddress frame; ///< FrameConstants
-    GBufferSlots gbuffer;
-    std::uint32_t incident; ///< Rgba32Float incident-radiance estimate.
+    std::uint32_t radiance; ///< Rgba32Float: one path-traced radiance sample per pixel (docs/rendering.md §3.3).
     std::uint32_t padding;
 };
 
-static_assert(kIsGpuPod<IndirectParams>);
-static_assert(sizeof(IndirectParams) == 32 && alignof(IndirectParams) == 8);
-static_assert(offsetof(IndirectParams, frame) == 0);
-static_assert(offsetof(IndirectParams, gbuffer) == 8);
-static_assert(offsetof(IndirectParams, incident) == 24);
-static_assert(offsetof(IndirectParams, padding) == 28);
-static_assert(sizeof(IndirectParams) <= kPushConstantSize);
+static_assert(kIsGpuPod<ReferenceParams>);
+static_assert(sizeof(ReferenceParams) == 16 && alignof(ReferenceParams) == 8);
+static_assert(offsetof(ReferenceParams, frame) == 0);
+static_assert(offsetof(ReferenceParams, radiance) == 8);
+static_assert(offsetof(ReferenceParams, padding) == 12);
+static_assert(sizeof(ReferenceParams) <= kPushConstantSize);
 
 struct AccumulateParams {
     DeviceAddress frame; ///< FrameConstants
     GBufferSlots gbuffer;
-    std::uint32_t direct;
-    std::uint32_t incident;
+    std::uint32_t direct; ///< Temporal: direct radiance. Converge: the reference_pt sample (complete radiance).
+    std::uint32_t indirect; ///< Temporal and Mean: indirect radiance (GiReuseParams::indirect).
     std::uint32_t motion; ///< Rg32Float, pixels.
     std::uint32_t historyIn; ///< Rgba32Float: rgb radiance, a sample count.
     std::uint32_t historyOut;
@@ -116,7 +348,7 @@ static_assert(sizeof(AccumulateParams) == 64 && alignof(AccumulateParams) == 8);
 static_assert(offsetof(AccumulateParams, frame) == 0);
 static_assert(offsetof(AccumulateParams, gbuffer) == 8);
 static_assert(offsetof(AccumulateParams, direct) == 24);
-static_assert(offsetof(AccumulateParams, incident) == 28);
+static_assert(offsetof(AccumulateParams, indirect) == 28);
 static_assert(offsetof(AccumulateParams, motion) == 32);
 static_assert(offsetof(AccumulateParams, historyIn) == 36);
 static_assert(offsetof(AccumulateParams, historyOut) == 40);
@@ -164,6 +396,20 @@ static_assert(offsetof(DrtParams, visibility) == 20);
 static_assert(offsetof(DrtParams, hudless) == 24);
 static_assert(offsetof(DrtParams, view) == 28);
 static_assert(sizeof(DrtParams) <= kPushConstantSize);
+
+/// Physical-sky LUT passes (shaders/sky.slang).
+struct SkyParams {
+    DeviceAddress frame; ///< FrameConstants
+    std::uint32_t target; ///< Storage slot written (gStorageTextures, or gStorageTextures3D for aerial scattering).
+    std::uint32_t target2; ///< Aerial perspective: transmittance (gStorageTextures3D).
+};
+
+static_assert(kIsGpuPod<SkyParams>);
+static_assert(sizeof(SkyParams) == 16 && alignof(SkyParams) == 8);
+static_assert(offsetof(SkyParams, frame) == 0);
+static_assert(offsetof(SkyParams, target) == 8);
+static_assert(offsetof(SkyParams, target2) == 12);
+static_assert(sizeof(SkyParams) <= kPushConstantSize);
 
 struct EncodeParams {
     UInt2 extent;
@@ -222,27 +468,146 @@ inline constexpr std::array<reflect::FieldInfo, 4> kResolveParamsFields{{
 }};
 inline constexpr reflect::TypeInfo kResolveParamsInfo{.name = "ResolveParams", .size = 32, .alignment = 8, .fields = kResolveParamsFields};
 
-inline constexpr std::array<reflect::FieldInfo, 4> kDirectParamsFields{{
+inline constexpr std::array<reflect::FieldInfo, 1> kBsdfLutParamsFields{{
+    {.name = "luts", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kBsdfLutParamsInfo{.name = "BsdfLutParams", .size = 8, .alignment = 8, .fields = kBsdfLutParamsFields};
+
+inline constexpr std::array<reflect::FieldInfo, 4> kDiSampleFields{{
+    {.name = "light", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},
+    {.name = "point", .kind = reflect::FieldKind::Float3, .offset = 4, .size = 12, .count = 0},
+    {.name = "radiance", .kind = reflect::FieldKind::Float3, .offset = 16, .size = 12, .count = 0},
+    {.name = "normal", .kind = reflect::FieldKind::UInt32, .offset = 28, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kDiSampleInfo{.name = "DiSample", .size = 32, .alignment = 4, .fields = kDiSampleFields};
+
+inline constexpr std::array<reflect::FieldInfo, 2> kDiTileSampleFields{{
+    {.name = "sample", .kind = reflect::FieldKind::Struct, .offset = 0, .size = 32, .count = 0, .type = &kDiSampleInfo},
+    {.name = "pdf", .kind = reflect::FieldKind::Float, .offset = 32, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kDiTileSampleInfo{.name = "DiTileSample", .size = 36, .alignment = 4, .fields = kDiTileSampleFields};
+
+inline constexpr std::array<reflect::FieldInfo, 3> kDiReservoirFields{{
+    {.name = "sample", .kind = reflect::FieldKind::Struct, .offset = 0, .size = 32, .count = 0, .type = &kDiSampleInfo},
+    {.name = "weight", .kind = reflect::FieldKind::Float, .offset = 32, .size = 4, .count = 0},
+    {.name = "confidence", .kind = reflect::FieldKind::Float, .offset = 36, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kDiReservoirInfo{.name = "DiReservoir", .size = 40, .alignment = 4, .fields = kDiReservoirFields};
+
+inline constexpr std::array<reflect::FieldInfo, 4> kDiSurfaceFields{{
+    {.name = "position", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0},
+    {.name = "normal", .kind = reflect::FieldKind::UInt32, .offset = 12, .size = 4, .count = 0},
+    {.name = "baseColor", .kind = reflect::FieldKind::UInt32, .offset = 16, .size = 4, .count = 0},
+    {.name = "material", .kind = reflect::FieldKind::UInt32, .offset = 20, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kDiSurfaceInfo{.name = "DiSurface", .size = 24, .alignment = 4, .fields = kDiSurfaceFields};
+
+inline constexpr std::array<reflect::FieldInfo, 2> kDiHistoryFields{{
+    {.name = "reservoir", .kind = reflect::FieldKind::Struct, .offset = 0, .size = 40, .count = 0, .type = &kDiReservoirInfo},
+    {.name = "surface", .kind = reflect::FieldKind::Struct, .offset = 40, .size = 24, .count = 0, .type = &kDiSurfaceInfo},
+}};
+inline constexpr reflect::TypeInfo kDiHistoryInfo{.name = "DiHistory", .size = 64, .alignment = 4, .fields = kDiHistoryFields};
+
+inline constexpr std::array<reflect::FieldInfo, 7> kDiCandidatesParamsFields{{
+    {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
+    {.name = "gbuffer", .kind = reflect::FieldKind::Struct, .offset = 8, .size = 16, .count = 0, .type = &kGBufferSlotsInfo},
+    {.name = "motion", .kind = reflect::FieldKind::UInt32, .offset = 24, .size = 4, .count = 0},
+    {.name = "temporal", .kind = reflect::FieldKind::UInt32, .offset = 28, .size = 4, .count = 0},
+    {.name = "history", .kind = reflect::FieldKind::Address, .offset = 32, .size = 8, .count = 0},
+    {.name = "reservoirs", .kind = reflect::FieldKind::Address, .offset = 40, .size = 8, .count = 0},
+    {.name = "tiles", .kind = reflect::FieldKind::Address, .offset = 48, .size = 8, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kDiCandidatesParamsInfo{.name = "DiCandidatesParams", .size = 56, .alignment = 8, .fields = kDiCandidatesParamsFields};
+
+inline constexpr std::array<reflect::FieldInfo, 2> kDiPresampleParamsFields{{
+    {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
+    {.name = "tiles", .kind = reflect::FieldKind::Address, .offset = 8, .size = 8, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kDiPresampleParamsInfo{.name = "DiPresampleParams", .size = 16, .alignment = 8, .fields = kDiPresampleParamsFields};
+
+inline constexpr std::array<reflect::FieldInfo, 6> kDiReuseParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
     {.name = "gbuffer", .kind = reflect::FieldKind::Struct, .offset = 8, .size = 16, .count = 0, .type = &kGBufferSlotsInfo},
     {.name = "radiance", .kind = reflect::FieldKind::UInt32, .offset = 24, .size = 4, .count = 0},
     {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 28, .size = 4, .count = 0},
+    {.name = "reservoirs", .kind = reflect::FieldKind::Address, .offset = 32, .size = 8, .count = 0},
+    {.name = "history", .kind = reflect::FieldKind::Address, .offset = 40, .size = 8, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kDirectParamsInfo{.name = "DirectParams", .size = 32, .alignment = 8, .fields = kDirectParamsFields};
+inline constexpr reflect::TypeInfo kDiReuseParamsInfo{.name = "DiReuseParams", .size = 48, .alignment = 8, .fields = kDiReuseParamsFields};
 
-inline constexpr std::array<reflect::FieldInfo, 4> kIndirectParamsFields{{
+inline constexpr std::array<reflect::FieldInfo, 4> kCacheStagingFields{{
+    {.name = "red", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},
+    {.name = "green", .kind = reflect::FieldKind::UInt32, .offset = 4, .size = 4, .count = 0},
+    {.name = "blue", .kind = reflect::FieldKind::UInt32, .offset = 8, .size = 4, .count = 0},
+    {.name = "count", .kind = reflect::FieldKind::UInt32, .offset = 12, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kCacheStagingInfo{.name = "CacheStaging", .size = 16, .alignment = 4, .fields = kCacheStagingFields};
+
+inline constexpr std::array<reflect::FieldInfo, 3> kCacheUpdateParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
     {.name = "gbuffer", .kind = reflect::FieldKind::Struct, .offset = 8, .size = 16, .count = 0, .type = &kGBufferSlotsInfo},
-    {.name = "incident", .kind = reflect::FieldKind::UInt32, .offset = 24, .size = 4, .count = 0},
+    {.name = "staging", .kind = reflect::FieldKind::Address, .offset = 24, .size = 8, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kCacheUpdateParamsInfo{.name = "CacheUpdateParams", .size = 32, .alignment = 8, .fields = kCacheUpdateParamsFields};
+
+inline constexpr std::array<reflect::FieldInfo, 2> kCacheResolveParamsFields{{
+    {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
+    {.name = "staging", .kind = reflect::FieldKind::Address, .offset = 8, .size = 8, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kCacheResolveParamsInfo{.name = "CacheResolveParams", .size = 16, .alignment = 8, .fields = kCacheResolveParamsFields};
+
+inline constexpr std::array<reflect::FieldInfo, 5> kGiReservoirFields{{
+    {.name = "position", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0},
+    {.name = "normal", .kind = reflect::FieldKind::UInt32, .offset = 12, .size = 4, .count = 0},
+    {.name = "radiance", .kind = reflect::FieldKind::UInt32, .offset = 16, .size = 4, .count = 0},
+    {.name = "weight", .kind = reflect::FieldKind::Float, .offset = 20, .size = 4, .count = 0},
+    {.name = "confidence", .kind = reflect::FieldKind::Float, .offset = 24, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kGiReservoirInfo{.name = "GiReservoir", .size = 28, .alignment = 4, .fields = kGiReservoirFields};
+
+inline constexpr std::array<reflect::FieldInfo, 9> kGiTraceParamsFields{{
+    {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
+    {.name = "gbuffer", .kind = reflect::FieldKind::Struct, .offset = 8, .size = 16, .count = 0, .type = &kGBufferSlotsInfo},
+    {.name = "indirect", .kind = reflect::FieldKind::UInt32, .offset = 24, .size = 4, .count = 0},
+    {.name = "motion", .kind = reflect::FieldKind::UInt32, .offset = 28, .size = 4, .count = 0},
+    {.name = "temporal", .kind = reflect::FieldKind::UInt32, .offset = 32, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 36, .size = 4, .count = 0},
+    {.name = "history", .kind = reflect::FieldKind::Address, .offset = 40, .size = 8, .count = 0},
+    {.name = "surfaces", .kind = reflect::FieldKind::Address, .offset = 48, .size = 8, .count = 0},
+    {.name = "reservoirs", .kind = reflect::FieldKind::Address, .offset = 56, .size = 8, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kGiTraceParamsInfo{.name = "GiTraceParams", .size = 64, .alignment = 8, .fields = kGiTraceParamsFields};
+
+inline constexpr std::array<reflect::FieldInfo, 6> kGiReuseParamsFields{{
+    {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
+    {.name = "gbuffer", .kind = reflect::FieldKind::Struct, .offset = 8, .size = 16, .count = 0, .type = &kGBufferSlotsInfo},
+    {.name = "indirect", .kind = reflect::FieldKind::UInt32, .offset = 24, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 28, .size = 4, .count = 0},
+    {.name = "reservoirs", .kind = reflect::FieldKind::Address, .offset = 32, .size = 8, .count = 0},
+    {.name = "history", .kind = reflect::FieldKind::Address, .offset = 40, .size = 8, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kGiReuseParamsInfo{.name = "GiReuseParams", .size = 48, .alignment = 8, .fields = kGiReuseParamsFields};
+
+inline constexpr std::array<reflect::FieldInfo, 4> kSpecTraceParamsFields{{
+    {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
+    {.name = "gbuffer", .kind = reflect::FieldKind::Struct, .offset = 8, .size = 16, .count = 0, .type = &kGBufferSlotsInfo},
+    {.name = "indirect", .kind = reflect::FieldKind::UInt32, .offset = 24, .size = 4, .count = 0},
     {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 28, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kIndirectParamsInfo{.name = "IndirectParams", .size = 32, .alignment = 8, .fields = kIndirectParamsFields};
+inline constexpr reflect::TypeInfo kSpecTraceParamsInfo{.name = "SpecTraceParams", .size = 32, .alignment = 8, .fields = kSpecTraceParamsFields};
+
+inline constexpr std::array<reflect::FieldInfo, 3> kReferenceParamsFields{{
+    {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
+    {.name = "radiance", .kind = reflect::FieldKind::UInt32, .offset = 8, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 12, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kReferenceParamsInfo{.name = "ReferenceParams", .size = 16, .alignment = 8, .fields = kReferenceParamsFields};
 
 inline constexpr std::array<reflect::FieldInfo, 12> kAccumulateParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
     {.name = "gbuffer", .kind = reflect::FieldKind::Struct, .offset = 8, .size = 16, .count = 0, .type = &kGBufferSlotsInfo},
     {.name = "direct", .kind = reflect::FieldKind::UInt32, .offset = 24, .size = 4, .count = 0},
-    {.name = "incident", .kind = reflect::FieldKind::UInt32, .offset = 28, .size = 4, .count = 0},
+    {.name = "indirect", .kind = reflect::FieldKind::UInt32, .offset = 28, .size = 4, .count = 0},
     {.name = "motion", .kind = reflect::FieldKind::UInt32, .offset = 32, .size = 4, .count = 0},
     {.name = "historyIn", .kind = reflect::FieldKind::UInt32, .offset = 36, .size = 4, .count = 0},
     {.name = "historyOut", .kind = reflect::FieldKind::UInt32, .offset = 40, .size = 4, .count = 0},
@@ -274,6 +639,13 @@ inline constexpr std::array<reflect::FieldInfo, 6> kDrtParamsFields{{
 }};
 inline constexpr reflect::TypeInfo kDrtParamsInfo{.name = "DrtParams", .size = 32, .alignment = 8, .fields = kDrtParamsFields};
 
+inline constexpr std::array<reflect::FieldInfo, 3> kSkyParamsFields{{
+    {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
+    {.name = "target", .kind = reflect::FieldKind::UInt32, .offset = 8, .size = 4, .count = 0},
+    {.name = "target2", .kind = reflect::FieldKind::UInt32, .offset = 12, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kSkyParamsInfo{.name = "SkyParams", .size = 16, .alignment = 8, .fields = kSkyParamsFields};
+
 inline constexpr std::array<reflect::FieldInfo, 5> kEncodeParamsFields{{
     {.name = "extent", .kind = reflect::FieldKind::UInt2, .offset = 0, .size = 8, .count = 0},
     {.name = "hudless", .kind = reflect::FieldKind::UInt32, .offset = 8, .size = 4, .count = 0},
@@ -293,15 +665,31 @@ inline constexpr std::array<reflect::FieldInfo, 5> kPickParamsFields{{
 inline constexpr reflect::TypeInfo kPickParamsInfo{.name = "PickParams", .size = 32, .alignment = 8, .fields = kPickParamsFields};
 
 /// Every struct of engine/shader_lib/schema/passes.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 10> kPassesTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 26> kPassesTypes{{
     &kVisBufferParamsInfo,
     &kGBufferSlotsInfo,
     &kResolveParamsInfo,
-    &kDirectParamsInfo,
-    &kIndirectParamsInfo,
+    &kBsdfLutParamsInfo,
+    &kDiSampleInfo,
+    &kDiTileSampleInfo,
+    &kDiReservoirInfo,
+    &kDiSurfaceInfo,
+    &kDiHistoryInfo,
+    &kDiCandidatesParamsInfo,
+    &kDiPresampleParamsInfo,
+    &kDiReuseParamsInfo,
+    &kCacheStagingInfo,
+    &kCacheUpdateParamsInfo,
+    &kCacheResolveParamsInfo,
+    &kGiReservoirInfo,
+    &kGiTraceParamsInfo,
+    &kGiReuseParamsInfo,
+    &kSpecTraceParamsInfo,
+    &kReferenceParamsInfo,
     &kAccumulateParamsInfo,
     &kSpatialParamsInfo,
     &kDrtParamsInfo,
+    &kSkyParamsInfo,
     &kEncodeParamsInfo,
     &kPickParamsInfo,
 }};

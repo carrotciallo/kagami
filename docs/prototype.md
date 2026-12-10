@@ -83,8 +83,9 @@ from the **GPU completion interval** (the difference between adjacent sampled fr
 timestamps). With two frames in flight, a span can include another frame's work; it is not the
 steady-state frame interval, and a sum of per-pass medians does not measure idle GPU time.
 Both metrics report median/p95 after 60 warmup frames. Missing timings break the completion
-sequence, and a single timed frame has no completion interval. The existing 8 ms reference-GPU
-gate still applies to the same-frame span; completion intervals are diagnostic only.
+sequence, and a single timed frame has no completion interval. The reference-GPU gate applies to the
+same-frame span; completion intervals are diagnostic only. From Phase 7a M3 until M5 the gate is
+relaxed to 10.5 ms (docs/rendering.md §12); M5 restores 8 ms.
 
 ## 5. Work Breakdown
 

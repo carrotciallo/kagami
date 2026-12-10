@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: Apache-2.0
+// ReSTIR GI initial sample and temporal reuse (docs/rendering.md §5.2). Every pixel traces one
+// cosine-distributed ray; the hit's radiance towards the pixel is one NEE sample plus
+// vertexIndirect, with no emission (ReSTIR DI owns the emitters, §4.1). A miss is shaded here directly and
+// written to `indirect`; only hits become reservoir samples. The previous frame's reservoir at the
+// reprojected pixel is then combined with confidence-weighted MIS (c <= 30), as in ReSTIR DI.
+
+import "kagami/shader_lib/bindless.slang";
+import "kagami/shader_lib/scene.slang";
+import "kagami/shader_lib/passes.slang";
+import "common/bsdf.slang";
+import "common/gbuffer.slang";
+import "common/geometry.slang";
+import "common/path.slang";
+import "common/random.slang";
+import "common/restir_di.slang";
+import "common/restir_gi.slang";
+import "common/sampling.slang";
+
+[[vk::push_constant]] ConstantBuffer<GiTraceParams> gParams;
+
+static const float kGiTextureLod = 2.0;
+
+// The initial reservoir at `r`: one candidate whose area-measure pdf is the cosine pdf times G.
+// A miss adds its environment light to `missed` instead.
+GiReservoir initialReservoir(FrameConstants* frame, DiReceiver r, inout Random random, out float3 missed)
+{
+    missed = float3(0.0);
+    GiReservoir s = emptyGiReservoir();
+    s.confidence = 1.0;
+    float3 direction = sampleDiffuseDirection(r.material.normal, r.geometric, random.next2());
+    float pdf = max(dot(direction, r.material.normal), kBsdfMinCos) / kPi;
+    PathVertex x;
+    if (!traceVertex(frame, offsetRayOrigin(r.position, r.geometric), direction, kGiTextureLod, x))
+    {
+        BsdfValue f = evaluateLobes(r.lobes, r.material.normal, r.v, direction);
+        float3 bsdf = f.diffuse + (roughSpecular(r) ? f.specular : float3(0.0));
+        missed = bsdf * missRadiance(frame, direction) / pdf;
+        return s;
+    }
+    float3 radiance = vertexDirect(frame, x, random) + vertexIndirect(frame, x, kGiTextureLod, random);
+    s.position = x.position;
+    s.normal = packOctahedral(x.geometric);
+    s.radiance = packRgb9e5(radiance);
+    float g = geometryTerm(s, r);
+    s.weight = g > 0.0 && giTarget(s, r) > 0.0 ? 1.0 / (pdf * g) : 0.0;
+    if (!(s.weight > 0.0) || isinf(s.weight))
+    {
+        s.weight = 0.0;
+    }
+    return s;
+}
+
+// Temporal reuse: combines `current` with the previous frame's reservoir `old`, resampled for
+// receiver `previous`.
+GiReservoir temporalReuse(FrameConstants* frame, GiReservoir current, DiReceiver r, GiReservoir old,
+                          DiReceiver previous, inout Random random)
+{
+    if (!similarSurfaces(r, previous) || old.confidence <= 0.0)
+    {
+        return current;
+    }
+    old.position += frame.prevOriginDelta;
+    if (old.weight > 0.0 && !jacobianInRange(old, previous, r))
+    {
+        return current;
+    }
+    float cCurrent = current.confidence;
+    float cOld = min(old.confidence, kGiMaxConfidence - cCurrent);
+    float currentHere = giTarget(current, r);
+    float currentThere = jacobianInRange(current, r, previous) ? giTarget(current, previous) : 0.0;
+    float oldHere = giTarget(old, r);
+    float oldThere = giTarget(old, previous);
+    float mCurrent = cCurrent * currentHere / max(cCurrent * currentHere + cOld * currentThere, 1e-30);
+    float mOld = cOld * oldThere / max(cCurrent * oldHere + cOld * oldThere, 1e-30);
+
+    GiStream stream = GiStream();
+    stream.add(current, mCurrent * currentHere * current.weight, currentHere, cCurrent, random.next());
+    stream.add(old, mOld * oldHere * old.weight, oldHere, cOld, random.next());
+    return stream.finish();
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void giTraceMain(uint3 id : SV_DispatchThreadID)
+{
+    FrameConstants* frame = gParams.frame;
+    if (any(id.xy >= frame.extent))
+    {
+        return;
+    }
+    uint index = id.y * frame.extent.x + id.x;
+    DiReceiver r = receiverFromGBuffer(frame.bsdfLuts, loadGBuffer(gParams.gbuffer, id.xy));
+    if (!r.valid || (frame.flags & kFrameIndirectLighting) == 0)
+    {
+        gParams.reservoirs[index] = emptyGiReservoir();
+        gStorageTextures[gParams.indirect][id.xy] = float4(0.0);
+        return;
+    }
+    Random random = Random(id.xy, frame.frameIndex, 7);
+    float3 missed;
+    GiReservoir reservoir = initialReservoir(frame, r, random, missed);
+    gStorageTextures[gParams.indirect][id.xy] = float4(missed, 1.0);
+    if (gParams.temporal != 0)
+    {
+        float2 previous = float2(id.xy) + 0.5 + gStorageTextures[gParams.motion][id.xy].xy;
+        if (all(previous >= 0.0) && all(previous < float2(frame.extent)))
+        {
+            uint p = uint(previous.y) * frame.extent.x + uint(previous.x);
+            DiReceiver there = unpackSurface(frame.bsdfLuts, gParams.surfaces[p].surface, frame.prevOriginDelta);
+            reservoir = temporalReuse(frame, reservoir, r, gParams.history[p], there, random);
+        }
+    }
+    gParams.reservoirs[index] = reservoir;
+}

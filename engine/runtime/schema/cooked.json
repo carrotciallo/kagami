@@ -2,7 +2,7 @@
   "module": "runtime",
   "name": "cooked",
   "namespace": "kagami::runtime::cooked",
-  "version": 1,
+  "version": 2,
   "doc": [
     "Fixed-size records of the cooked asset formats (docs/data_model.md §4). Files are",
     "little-endian: a FileHeader, then format-specific records written with the generated",
@@ -19,7 +19,10 @@
   "constants": [
     {"name": "kManifestMagic", "type": "uint32", "value": 1179536715, "doc": "'KMNF'."},
     {"name": "kMeshMagic", "type": "uint32", "value": 1213418827, "doc": "'KMSH'."},
-    {"name": "kModelMagic", "type": "uint32", "value": 1146047819, "doc": "'KMOD'."}
+    {"name": "kModelMagic", "type": "uint32", "value": 1146047819, "doc": "'KMOD'."},
+    {"name": "kLightProfileMagic", "type": "uint32", "value": 1397049675, "doc": "'KIES'."},
+    {"name": "kLightProfileWidth", "type": "uint32", "value": 64, "doc": "Horizontal (phi) entries of a cooked IES profile, over [0, 2pi)."},
+    {"name": "kLightProfileHeight", "type": "uint32", "value": 128, "doc": "Vertical (theta) entries of a cooked IES profile, over [0, pi]."}
   ],
   "enums": [
     {"name": "AssetType", "doc": "ManifestEntry::type.",
@@ -27,8 +30,12 @@
        {"name": "Mesh", "doc": ".kmesh"},
        {"name": "Texture", "doc": ".ktx2"},
        {"name": "Model", "doc": ".kmodel"},
-       {"name": "Scene", "doc": ".kscene"}
-     ]}
+       {"name": "Scene", "doc": ".kscene"},
+       {"name": "LightProfile", "doc": ".kies"}
+     ]},
+    {"name": "AlphaMode", "doc": "glTF alphaMode.", "values": [
+      {"name": "Opaque"}, {"name": "Mask", "doc": "Alpha-tested against alphaCutoff."},
+      {"name": "Blend", "doc": "Forward-composited translucency (docs/rendering.md §9)."}]}
   ],
   "structs": [
     {"name": "FileHeader", "doc": "First record of .kmesh, .kmodel and manifest.bin.",
@@ -92,7 +99,19 @@
       {"name": "baseColor", "type": "guid"},
       {"name": "normal", "type": "guid"},
       {"name": "metalRough", "type": "guid"},
-      {"name": "emissiveTexture", "type": "guid"}
+      {"name": "emissiveTexture", "type": "guid"},
+      {"name": "alphaMode", "type": "AlphaMode"},
+      {"name": "alphaCutoff", "type": "float", "default": 0.5},
+      {"name": "doubleSided", "type": "uint32", "doc": "0 or 1."},
+      {"name": "ior", "type": "float", "default": 1.5, "doc": "KHR_materials_ior."},
+      {"name": "specularColor", "type": "float3", "default": [1, 1, 1], "doc": "KHR_materials_specular specularColorFactor, linear Rec.709."},
+      {"name": "transmission", "type": "float", "doc": "KHR_materials_transmission transmissionFactor."},
+      {"name": "thickness", "type": "float", "doc": "KHR_materials_volume thicknessFactor; 0 is thin-walled."},
+      {"name": "attenuationDistance", "type": "float", "doc": "KHR_materials_volume; 0 encodes +infinity (no absorption)."},
+      {"name": "attenuationColor", "type": "float3", "default": [1, 1, 1], "doc": "KHR_materials_volume, linear Rec.709."},
+      {"name": "dispersion", "type": "float", "doc": "KHR_materials_dispersion: 20 / Abbe number; 0 disables it."},
+      {"name": "transmissionTexture", "type": "guid", "doc": "R: transmission."},
+      {"name": "thicknessTexture", "type": "guid", "doc": "G: thickness."}
     ]},
     {"name": "Part", "doc": "One mesh of a .kmodel with its material.",
      "fields": [
@@ -105,6 +124,11 @@
       {"name": "boundsMax", "type": "float3"},
       {"name": "materialCount", "type": "uint32"},
       {"name": "partCount", "type": "uint32"}
+    ]},
+    {"name": "LightProfileHeader", "doc": "Header of a .kies; kLightProfileWidth x kLightProfileHeight R16F values of candela / peak follow, row-major by theta, at cell centers.",
+     "fields": [
+      {"name": "peakCandela", "type": "float", "doc": "Largest candela value of the source file (multiplier and ballast factor applied)."},
+      {"name": "solidAngle", "type": "float", "doc": "Integral of the normalized profile over the sphere, in steradians (light selection weight)."}
     ]}
   ]
 }

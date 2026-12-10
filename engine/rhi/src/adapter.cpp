@@ -166,23 +166,27 @@ profileChecks(const LimitsChain& limits, const FeatureChain& features,
         {"maxPushConstantsSize >= 128", core.maxPushConstantsSize >= gpu::kPushConstantSize},
         {"maxSamplerAnisotropy >= 16", core.maxSamplerAnisotropy >= 16.0F},
         {"maxDescriptorSetUpdateAfterBindSampledImages",
-         l.maxDescriptorSetUpdateAfterBindSampledImages >= gpu::kMaxSampledTextures &&
-             l.maxPerStageDescriptorUpdateAfterBindSampledImages >= gpu::kMaxSampledTextures},
+         l.maxDescriptorSetUpdateAfterBindSampledImages >=
+                 gpu::kMaxSampledTextures + gpu::kMaxTextures3D &&
+             l.maxPerStageDescriptorUpdateAfterBindSampledImages >=
+                 gpu::kMaxSampledTextures + gpu::kMaxTextures3D},
         {"maxDescriptorSetUpdateAfterBindSamplers",
          l.maxDescriptorSetUpdateAfterBindSamplers >= gpu::kMaxSamplers &&
              l.maxPerStageDescriptorUpdateAfterBindSamplers >= gpu::kMaxSamplers},
         {"maxDescriptorSetUpdateAfterBindStorageImages",
-         l.maxDescriptorSetUpdateAfterBindStorageImages >= 2 * gpu::kMaxStorageTextures &&
-             l.maxPerStageDescriptorUpdateAfterBindStorageImages >= 2 * gpu::kMaxStorageTextures},
+         l.maxDescriptorSetUpdateAfterBindStorageImages >=
+                 (2 * gpu::kMaxStorageTextures) + gpu::kMaxTextures3D &&
+             l.maxPerStageDescriptorUpdateAfterBindStorageImages >=
+                 (2 * gpu::kMaxStorageTextures) + gpu::kMaxTextures3D},
         {"maxDescriptorSetUpdateAfterBindAccelerationStructures",
          limits.acceleration.maxDescriptorSetUpdateAfterBindAccelerationStructures >=
                  gpu::kMaxAccelerationStructures &&
              limits.acceleration.maxPerStageDescriptorUpdateAfterBindAccelerationStructures >=
                  gpu::kMaxAccelerationStructures},
         {"maxUpdateAfterBindDescriptorsInAllPools",
-         l.maxUpdateAfterBindDescriptorsInAllPools >= gpu::kMaxSampledTextures + gpu::kMaxSamplers +
-                                                          (2 * gpu::kMaxStorageTextures) +
-                                                          gpu::kMaxAccelerationStructures},
+         l.maxUpdateAfterBindDescriptorsInAllPools >=
+             gpu::kMaxSampledTextures + gpu::kMaxSamplers + (2 * gpu::kMaxStorageTextures) +
+                 (2 * gpu::kMaxTextures3D) + gpu::kMaxAccelerationStructures},
         {"timestampComputeAndGraphics", core.timestampComputeAndGraphics != VK_FALSE},
     }};
     checks.insert(checks.end(), limitChecks.begin(), limitChecks.end());

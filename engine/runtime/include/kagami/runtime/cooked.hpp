@@ -25,7 +25,7 @@
 namespace kagami::runtime::cooked {
 
 /// Schema version for runtime records.
-inline constexpr std::uint32_t kSchemaVersion = 1U;
+inline constexpr std::uint32_t kSchemaVersion = 2U;
 
 /// 'KMNF'.
 inline constexpr std::uint32_t kManifestMagic = 1179536715U;
@@ -33,6 +33,12 @@ inline constexpr std::uint32_t kManifestMagic = 1179536715U;
 inline constexpr std::uint32_t kMeshMagic = 1213418827U;
 /// 'KMOD'.
 inline constexpr std::uint32_t kModelMagic = 1146047819U;
+/// 'KIES'.
+inline constexpr std::uint32_t kLightProfileMagic = 1397049675U;
+/// Horizontal (phi) entries of a cooked IES profile, over [0, 2pi).
+inline constexpr std::uint32_t kLightProfileWidth = 64U;
+/// Vertical (theta) entries of a cooked IES profile, over [0, pi].
+inline constexpr std::uint32_t kLightProfileHeight = 128U;
 
 /// ManifestEntry::type.
 // NOLINTNEXTLINE(performance-enum-size): schema enums are 4-byte fields
@@ -41,6 +47,15 @@ enum class AssetType : std::uint32_t {
     Texture = 1, ///< .ktx2
     Model = 2, ///< .kmodel
     Scene = 3, ///< .kscene
+    LightProfile = 4, ///< .kies
+};
+
+/// glTF alphaMode.
+// NOLINTNEXTLINE(performance-enum-size): schema enums are 4-byte fields
+enum class AlphaMode : std::uint32_t {
+    Opaque = 0,
+    Mask = 1, ///< Alpha-tested against alphaCutoff.
+    Blend = 2, ///< Forward-composited translucency (docs/rendering.md §9).
 };
 
 /// First record of .kmesh, .kmodel and manifest.bin.
@@ -104,7 +119,7 @@ inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const Man
 
 inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] ManifestEntry& value) {
     value.guid.high = in.u64(); value.guid.low = in.u64();
-    { const std::uint32_t raw = in.u32(); if (raw >= 4U) { in.fail(); } else { value.type = static_cast<AssetType>(raw); } }
+    { const std::uint32_t raw = in.u32(); if (raw >= 5U) { in.fail(); } else { value.type = static_cast<AssetType>(raw); } }
     value.dependencyOffset = in.u32();
     value.dependencyCount = in.u32();
     for (auto& element : value.contentHash) {
@@ -259,10 +274,22 @@ struct Material {
     Guid normal{};
     Guid metalRough{};
     Guid emissiveTexture{};
+    AlphaMode alphaMode{};
+    float alphaCutoff{0.5F};
+    std::uint32_t doubleSided{}; ///< 0 or 1.
+    float ior{1.5F}; ///< KHR_materials_ior.
+    Vec3 specularColor{Vec3{1.0F, 1.0F, 1.0F}}; ///< KHR_materials_specular specularColorFactor, linear Rec.709.
+    float transmission{}; ///< KHR_materials_transmission transmissionFactor.
+    float thickness{}; ///< KHR_materials_volume thicknessFactor; 0 is thin-walled.
+    float attenuationDistance{}; ///< KHR_materials_volume; 0 encodes +infinity (no absorption).
+    Vec3 attenuationColor{Vec3{1.0F, 1.0F, 1.0F}}; ///< KHR_materials_volume, linear Rec.709.
+    float dispersion{}; ///< KHR_materials_dispersion: 20 / Abbe number; 0 disables it.
+    Guid transmissionTexture{}; ///< R: transmission.
+    Guid thicknessTexture{}; ///< G: thickness.
 };
 
 static_assert(std::is_trivially_copyable_v<Material> && std::is_standard_layout_v<Material>);
-static_assert(sizeof(Material) == 112 && alignof(Material) == 8);
+static_assert(sizeof(Material) == 200 && alignof(Material) == 8);
 static_assert(offsetof(Material, baseColorFactor) == 0);
 static_assert(offsetof(Material, emissive) == 16);
 static_assert(offsetof(Material, metallic) == 28);
@@ -274,6 +301,18 @@ static_assert(offsetof(Material, baseColor) == 48);
 static_assert(offsetof(Material, normal) == 64);
 static_assert(offsetof(Material, metalRough) == 80);
 static_assert(offsetof(Material, emissiveTexture) == 96);
+static_assert(offsetof(Material, alphaMode) == 112);
+static_assert(offsetof(Material, alphaCutoff) == 116);
+static_assert(offsetof(Material, doubleSided) == 120);
+static_assert(offsetof(Material, ior) == 124);
+static_assert(offsetof(Material, specularColor) == 128);
+static_assert(offsetof(Material, transmission) == 140);
+static_assert(offsetof(Material, thickness) == 144);
+static_assert(offsetof(Material, attenuationDistance) == 148);
+static_assert(offsetof(Material, attenuationColor) == 152);
+static_assert(offsetof(Material, dispersion) == 164);
+static_assert(offsetof(Material, transmissionTexture) == 168);
+static_assert(offsetof(Material, thicknessTexture) == 184);
 
 inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const Material& value) {
     out.f32(value.baseColorFactor.x); out.f32(value.baseColorFactor.y); out.f32(value.baseColorFactor.z); out.f32(value.baseColorFactor.w);
@@ -286,6 +325,18 @@ inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const Mat
     out.u64(value.normal.high); out.u64(value.normal.low);
     out.u64(value.metalRough.high); out.u64(value.metalRough.low);
     out.u64(value.emissiveTexture.high); out.u64(value.emissiveTexture.low);
+    out.u32(static_cast<std::uint32_t>(value.alphaMode));
+    out.f32(value.alphaCutoff);
+    out.u32(value.doubleSided);
+    out.f32(value.ior);
+    out.f32(value.specularColor.x); out.f32(value.specularColor.y); out.f32(value.specularColor.z);
+    out.f32(value.transmission);
+    out.f32(value.thickness);
+    out.f32(value.attenuationDistance);
+    out.f32(value.attenuationColor.x); out.f32(value.attenuationColor.y); out.f32(value.attenuationColor.z);
+    out.f32(value.dispersion);
+    out.u64(value.transmissionTexture.high); out.u64(value.transmissionTexture.low);
+    out.u64(value.thicknessTexture.high); out.u64(value.thicknessTexture.low);
 }
 
 inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] Material& value) {
@@ -299,6 +350,18 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] Material& v
     value.normal.high = in.u64(); value.normal.low = in.u64();
     value.metalRough.high = in.u64(); value.metalRough.low = in.u64();
     value.emissiveTexture.high = in.u64(); value.emissiveTexture.low = in.u64();
+    { const std::uint32_t raw = in.u32(); if (raw >= 3U) { in.fail(); } else { value.alphaMode = static_cast<AlphaMode>(raw); } }
+    value.alphaCutoff = in.f32();
+    value.doubleSided = in.u32();
+    value.ior = in.f32();
+    value.specularColor.x = in.f32(); value.specularColor.y = in.f32(); value.specularColor.z = in.f32();
+    value.transmission = in.f32();
+    value.thickness = in.f32();
+    value.attenuationDistance = in.f32();
+    value.attenuationColor.x = in.f32(); value.attenuationColor.y = in.f32(); value.attenuationColor.z = in.f32();
+    value.dispersion = in.f32();
+    value.transmissionTexture.high = in.u64(); value.transmissionTexture.low = in.u64();
+    value.thicknessTexture.high = in.u64(); value.thicknessTexture.low = in.u64();
 }
 
 /// One mesh of a .kmodel with its material.
@@ -353,15 +416,44 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] ModelHeader
     value.partCount = in.u32();
 }
 
+/// Header of a .kies; kLightProfileWidth x kLightProfileHeight R16F values of candela / peak follow, row-major by theta, at cell centers.
+struct LightProfileHeader {
+    float peakCandela{}; ///< Largest candela value of the source file (multiplier and ballast factor applied).
+    float solidAngle{}; ///< Integral of the normalized profile over the sphere, in steradians (light selection weight).
+};
+
+static_assert(std::is_trivially_copyable_v<LightProfileHeader> && std::is_standard_layout_v<LightProfileHeader>);
+static_assert(sizeof(LightProfileHeader) == 8 && alignof(LightProfileHeader) == 4);
+static_assert(offsetof(LightProfileHeader, peakCandela) == 0);
+static_assert(offsetof(LightProfileHeader, solidAngle) == 4);
+
+inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const LightProfileHeader& value) {
+    out.f32(value.peakCandela);
+    out.f32(value.solidAngle);
+}
+
+inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] LightProfileHeader& value) {
+    value.peakCandela = in.f32();
+    value.solidAngle = in.f32();
+}
+
 namespace reflection {
 
-inline constexpr std::array<reflect::EnumValue, 4> kAssetTypeValues{{
+inline constexpr std::array<reflect::EnumValue, 5> kAssetTypeValues{{
     {.name = "Mesh", .value = 0},
     {.name = "Texture", .value = 1},
     {.name = "Model", .value = 2},
     {.name = "Scene", .value = 3},
+    {.name = "LightProfile", .value = 4},
 }};
 inline constexpr reflect::EnumInfo kAssetTypeEnum{.name = "AssetType", .values = kAssetTypeValues};
+
+inline constexpr std::array<reflect::EnumValue, 3> kAlphaModeValues{{
+    {.name = "Opaque", .value = 0},
+    {.name = "Mask", .value = 1},
+    {.name = "Blend", .value = 2},
+}};
+inline constexpr reflect::EnumInfo kAlphaModeEnum{.name = "AlphaMode", .values = kAlphaModeValues};
 
 inline constexpr std::array<reflect::FieldInfo, 2> kFileHeaderFields{{
     {.name = "magic", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},
@@ -417,7 +509,7 @@ inline constexpr std::array<reflect::FieldInfo, 3> kBlasLodFields{{
 }};
 inline constexpr reflect::TypeInfo kBlasLodInfo{.name = "BlasLod", .size = 12, .alignment = 4, .fields = kBlasLodFields};
 
-inline constexpr std::array<reflect::FieldInfo, 11> kMaterialFields{{
+inline constexpr std::array<reflect::FieldInfo, 23> kMaterialFields{{
     {.name = "baseColorFactor", .kind = reflect::FieldKind::Float4, .offset = 0, .size = 16, .count = 0},
     {.name = "emissive", .kind = reflect::FieldKind::Float3, .offset = 16, .size = 12, .count = 0},
     {.name = "metallic", .kind = reflect::FieldKind::Float, .offset = 28, .size = 4, .count = 0},
@@ -429,8 +521,20 @@ inline constexpr std::array<reflect::FieldInfo, 11> kMaterialFields{{
     {.name = "normal", .kind = reflect::FieldKind::Guid, .offset = 64, .size = 16, .count = 0},
     {.name = "metalRough", .kind = reflect::FieldKind::Guid, .offset = 80, .size = 16, .count = 0},
     {.name = "emissiveTexture", .kind = reflect::FieldKind::Guid, .offset = 96, .size = 16, .count = 0},
+    {.name = "alphaMode", .kind = reflect::FieldKind::Enum, .offset = 112, .size = 4, .count = 0, .enumInfo = &kAlphaModeEnum},
+    {.name = "alphaCutoff", .kind = reflect::FieldKind::Float, .offset = 116, .size = 4, .count = 0},
+    {.name = "doubleSided", .kind = reflect::FieldKind::UInt32, .offset = 120, .size = 4, .count = 0},
+    {.name = "ior", .kind = reflect::FieldKind::Float, .offset = 124, .size = 4, .count = 0},
+    {.name = "specularColor", .kind = reflect::FieldKind::Float3, .offset = 128, .size = 12, .count = 0},
+    {.name = "transmission", .kind = reflect::FieldKind::Float, .offset = 140, .size = 4, .count = 0},
+    {.name = "thickness", .kind = reflect::FieldKind::Float, .offset = 144, .size = 4, .count = 0},
+    {.name = "attenuationDistance", .kind = reflect::FieldKind::Float, .offset = 148, .size = 4, .count = 0},
+    {.name = "attenuationColor", .kind = reflect::FieldKind::Float3, .offset = 152, .size = 12, .count = 0},
+    {.name = "dispersion", .kind = reflect::FieldKind::Float, .offset = 164, .size = 4, .count = 0},
+    {.name = "transmissionTexture", .kind = reflect::FieldKind::Guid, .offset = 168, .size = 16, .count = 0},
+    {.name = "thicknessTexture", .kind = reflect::FieldKind::Guid, .offset = 184, .size = 16, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kMaterialInfo{.name = "Material", .size = 112, .alignment = 8, .fields = kMaterialFields};
+inline constexpr reflect::TypeInfo kMaterialInfo{.name = "Material", .size = 200, .alignment = 8, .fields = kMaterialFields};
 
 inline constexpr std::array<reflect::FieldInfo, 3> kPartFields{{
     {.name = "mesh", .kind = reflect::FieldKind::Guid, .offset = 0, .size = 16, .count = 0},
@@ -447,8 +551,14 @@ inline constexpr std::array<reflect::FieldInfo, 4> kModelHeaderFields{{
 }};
 inline constexpr reflect::TypeInfo kModelHeaderInfo{.name = "ModelHeader", .size = 32, .alignment = 4, .fields = kModelHeaderFields};
 
+inline constexpr std::array<reflect::FieldInfo, 2> kLightProfileHeaderFields{{
+    {.name = "peakCandela", .kind = reflect::FieldKind::Float, .offset = 0, .size = 4, .count = 0},
+    {.name = "solidAngle", .kind = reflect::FieldKind::Float, .offset = 4, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kLightProfileHeaderInfo{.name = "LightProfileHeader", .size = 8, .alignment = 4, .fields = kLightProfileHeaderFields};
+
 /// Every struct of engine/runtime/schema/cooked.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 8> kCookedTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 9> kCookedTypes{{
     &kFileHeaderInfo,
     &kManifestEntryInfo,
     &kMeshHeaderInfo,
@@ -457,6 +567,7 @@ inline constexpr std::array<const reflect::TypeInfo*, 8> kCookedTypes{{
     &kMaterialInfo,
     &kPartInfo,
     &kModelHeaderInfo,
+    &kLightProfileHeaderInfo,
 }};
 
 } // namespace reflection

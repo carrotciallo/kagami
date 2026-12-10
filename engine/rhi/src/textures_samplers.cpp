@@ -17,9 +17,9 @@ namespace {
 VkImageCreateInfo makeImageInfo(const TextureDesc& desc) {
     return VkImageCreateInfo{
         .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
-        .imageType = VK_IMAGE_TYPE_2D,
+        .imageType = desc.depth > 1 ? VK_IMAGE_TYPE_3D : VK_IMAGE_TYPE_2D,
         .format = vk::toVk(desc.format),
-        .extent = {desc.width, desc.height, 1},
+        .extent = {desc.width, desc.height, desc.depth},
         .mipLevels = desc.mipLevels,
         .arrayLayers = 1,
         .samples = VK_SAMPLE_COUNT_1_BIT,
@@ -55,13 +55,15 @@ void Device::Impl::writeTextureDescriptors(const TextureRecord& record) {
     if (record.sampledSlot != 0) {
         images[count] = VkDescriptorImageInfo{
             .imageView = record.view, .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-        writes[count] = VkWriteDescriptorSet{.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-                                             .dstSet = bindlessSet,
-                                             .dstBinding = gpu::kBindingSampledTextures,
-                                             .dstArrayElement = record.sampledSlot,
-                                             .descriptorCount = 1,
-                                             .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
-                                             .pImageInfo = &images[count]};
+        writes[count] =
+            VkWriteDescriptorSet{.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                                 .dstSet = bindlessSet,
+                                 .dstBinding = record.volume ? gpu::kBindingSampledTextures3D
+                                                             : gpu::kBindingSampledTextures,
+                                 .dstArrayElement = record.sampledSlot,
+                                 .descriptorCount = 1,
+                                 .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
+                                 .pImageInfo = &images[count]};
         ++count;
     }
     if (record.storageSlot != 0) {
@@ -70,16 +72,20 @@ void Device::Impl::writeTextureDescriptors(const TextureRecord& record) {
         const bool integer = record.format == Format::R32Uint ||
                              record.format == Format::Rg32Uint ||
                              record.format == Format::Rgba32Uint;
+        std::uint32_t binding =
+            integer ? gpu::kBindingStorageTexturesUint : gpu::kBindingStorageTextures;
+        if (record.volume) {
+            binding = gpu::kBindingStorageTextures3D;
+        }
         images[count] =
             VkDescriptorImageInfo{.imageView = record.view, .imageLayout = VK_IMAGE_LAYOUT_GENERAL};
-        writes[count] = VkWriteDescriptorSet{
-            .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-            .dstSet = bindlessSet,
-            .dstBinding = integer ? gpu::kBindingStorageTexturesUint : gpu::kBindingStorageTextures,
-            .dstArrayElement = record.storageSlot,
-            .descriptorCount = 1,
-            .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
-            .pImageInfo = &images[count]};
+        writes[count] = VkWriteDescriptorSet{.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                                             .dstSet = bindlessSet,
+                                             .dstBinding = binding,
+                                             .dstArrayElement = record.storageSlot,
+                                             .descriptorCount = 1,
+                                             .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+                                             .pImageInfo = &images[count]};
         ++count;
     }
     if (count > 0) {
@@ -95,16 +101,27 @@ Result<void> Device::Impl::validateTexture(const TextureDesc& textureDesc) const
         static_cast<std::uint32_t>(std::bit_width(std::max(textureDesc.width, textureDesc.height)));
     if (textureDesc.width == 0 || textureDesc.height == 0 || textureDesc.mipLevels == 0 ||
         textureDesc.mipLevels > mipLimit || textureDesc.usage == TextureUsage::None ||
-        textureDesc.format == Format::Undefined || textureDesc.format == Format::Rgb32Float) {
+        textureDesc.format == Format::Undefined || textureDesc.format == Format::Rgb32Float ||
+        textureDesc.depth == 0) {
         return makeError(ErrorCode::InvalidArgument, "invalid texture descriptor");
+    }
+    const bool volume = textureDesc.depth > 1;
+    constexpr TextureUsage kVolumeUsage = TextureUsage::Sampled | TextureUsage::Storage |
+                                          TextureUsage::TransferSrc | TextureUsage::TransferDst;
+    if (volume &&
+        (textureDesc.mipLevels != 1 || (textureDesc.usage | kVolumeUsage) != kVolumeUsage ||
+         isDepthFormat(textureDesc.format))) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "3D textures take one mip and sampled, storage or transfer usage");
     }
     VkImageFormatProperties limits{};
     if (vkGetPhysicalDeviceImageFormatProperties(
-            physicalDevice, vk::toVk(textureDesc.format), VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_OPTIMAL,
+            physicalDevice, vk::toVk(textureDesc.format),
+            volume ? VK_IMAGE_TYPE_3D : VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_OPTIMAL,
             vk::toVk(textureDesc.usage), 0, &limits) != VK_SUCCESS ||
         textureDesc.width > limits.maxExtent.width ||
         textureDesc.height > limits.maxExtent.height ||
-        textureDesc.mipLevels > limits.maxMipLevels) {
+        textureDesc.depth > limits.maxExtent.depth || textureDesc.mipLevels > limits.maxMipLevels) {
         return makeError(ErrorCode::Unsupported,
                          std::format("format {} does not support the requested usage or size",
                                      toString(textureDesc.format)));
@@ -117,7 +134,7 @@ Result<TextureHandle> Device::Impl::finishTexture(TextureRecord& record,
     const VkImageViewCreateInfo viewInfo{
         .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
         .image = record.image,
-        .viewType = VK_IMAGE_VIEW_TYPE_2D,
+        .viewType = record.volume ? VK_IMAGE_VIEW_TYPE_3D : VK_IMAGE_VIEW_TYPE_2D,
         .format = vk::toVk(textureDesc.format),
         .subresourceRange = {isDepthFormat(textureDesc.format)
                                  ? VkImageAspectFlags{VK_IMAGE_ASPECT_DEPTH_BIT}
@@ -132,8 +149,8 @@ Result<TextureHandle> Device::Impl::finishTexture(TextureRecord& record,
         } else {
             vkDestroyImage(device, record.image, nullptr);
         }
-        sampledSlots.release(record.sampledSlot);
-        storageSlots.release(record.storageSlot);
+        (record.volume ? sampledSlots3D : sampledSlots).release(record.sampledSlot);
+        (record.volume ? storageSlots3D : storageSlots).release(record.storageSlot);
     };
     if (const VkResult result = vkCreateImageView(device, &viewInfo, nullptr, &record.view);
         result != VK_SUCCESS) {
@@ -141,7 +158,7 @@ Result<TextureHandle> Device::Impl::finishTexture(TextureRecord& record,
         return std::unexpected(fail(result, "vkCreateImageView"));
     }
     if (hasAny(textureDesc.usage, TextureUsage::Sampled)) {
-        const auto slot = sampledSlots.allocate();
+        const auto slot = (record.volume ? sampledSlots3D : sampledSlots).allocate();
         if (!slot) {
             cleanup();
             return makeError(ErrorCode::OutOfMemory, "no free sampled-texture slot");
@@ -149,7 +166,7 @@ Result<TextureHandle> Device::Impl::finishTexture(TextureRecord& record,
         record.sampledSlot = *slot;
     }
     if (hasAny(textureDesc.usage, TextureUsage::Storage)) {
-        const auto slot = storageSlots.allocate();
+        const auto slot = (record.volume ? storageSlots3D : storageSlots).allocate();
         if (!slot) {
             cleanup();
             return makeError(ErrorCode::OutOfMemory, "no free storage-texture slot");
@@ -178,6 +195,7 @@ Result<TextureHandle> Device::createTexture(const TextureDesc& desc) {
                          .width = desc.width,
                          .height = desc.height,
                          .mipLevels = desc.mipLevels,
+                         .volume = desc.depth > 1,
                          .usage = desc.usage,
                          .category = desc.category};
     VmaAllocationInfo info{};
@@ -212,6 +230,7 @@ Result<TextureHandle> Device::createTexture(const TextureDesc& desc,
                          .width = desc.width,
                          .height = desc.height,
                          .mipLevels = desc.mipLevels,
+                         .volume = desc.depth > 1,
                          .usage = desc.usage,
                          .category = block->category};
     if (const VkResult result = vmaCreateAliasingImage2(
@@ -245,7 +264,8 @@ void Device::destroyTexture(TextureHandle handle) {
                                                      .view = record->view,
                                                      .allocation = record->allocation,
                                                      .sampledSlot = record->sampledSlot,
-                                                     .storageSlot = record->storageSlot},
+                                                     .storageSlot = record->storageSlot,
+                                                     .volume = record->volume},
                            .category = record->category,
                            .charged = record->charged});
     d.textures.remove(handle);

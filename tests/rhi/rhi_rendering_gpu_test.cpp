@@ -361,3 +361,92 @@ TEST_CASE("bindless textures are sampled through per-thread indices") {
     test::unwrap(device->waitIdle(), "waitIdle");
     test::requireCleanValidation(*device);
 }
+
+TEST_CASE("3D textures are written through storage slots and sampled trilinearly") {
+    struct VolumeParams {
+        std::uint64_t output;
+        std::uint32_t storage;
+        std::uint32_t sampled;
+        std::uint32_t samplerIndex;
+        std::uint32_t size;
+    };
+    constexpr std::uint32_t kSize = 4;
+    constexpr std::uint32_t kSamples = 8;
+    auto device = test::createDevice();
+    const auto spirv = test::loadSpirv("rhi/shaders/volume_texture");
+    const auto fill = test::value(device->createComputePipeline(rhi::ComputePipelineDesc{
+                                      .compute = {spirv, "fillMain"}, .debugName = "volume_fill"}),
+                                  "createComputePipeline");
+    const auto sample =
+        test::value(device->createComputePipeline(rhi::ComputePipelineDesc{
+                        .compute = {spirv, "sampleMain"}, .debugName = "volume_sample"}),
+                    "createComputePipeline");
+    CHECK_FALSE(device
+                    ->createTexture(rhi::TextureDesc{.width = kSize,
+                                                     .height = kSize,
+                                                     .depth = kSize,
+                                                     .format = rhi::Format::Rgba16Float,
+                                                     .usage = rhi::TextureUsage::ColorAttachment,
+                                                     .debugName = "volume_attachment"})
+                    .has_value());
+    const auto volume =
+        test::value(device->createTexture(rhi::TextureDesc{.width = kSize,
+                                                           .height = kSize,
+                                                           .depth = kSize,
+                                                           .format = rhi::Format::Rgba16Float,
+                                                           .usage = rhi::TextureUsage::Storage |
+                                                                    rhi::TextureUsage::Sampled,
+                                                           .debugName = "volume"}),
+                    "createTexture");
+    const auto sampler = test::value(
+        device->createSampler(rhi::SamplerDesc{.addressU = rhi::AddressMode::ClampToEdge,
+                                               .addressV = rhi::AddressMode::ClampToEdge,
+                                               .addressW = rhi::AddressMode::ClampToEdge}),
+        "createSampler");
+    const auto output =
+        test::hostBuffer(*device, kSamples * sizeof(float) * 4, rhi::MemoryLocation::Readback,
+                         rhi::BufferUsage::Storage, "volume_samples");
+    const VolumeParams params{.output = device->bufferAddress(output),
+                              .storage = device->storageIndex(volume),
+                              .sampled = device->sampledIndex(volume),
+                              .samplerIndex = device->samplerIndex(sampler),
+                              .size = kSize};
+    CHECK(params.storage != 0);
+    CHECK(params.sampled != 0);
+
+    rg::RenderGraph graph(device.get());
+    test::runFrame(*device, graph, [&](rg::RenderGraph& g) {
+        auto id = g.importTexture(volume, rg::ImportDesc{.name = "volume"});
+        {
+            auto pass = g.addPass("fill", QueueType::Graphics, [&](rg::PassContext& context) {
+                context.commands().bindPipeline(fill);
+                context.commands().pushConstants(params);
+                context.commands().dispatch(1, 1, 1);
+            });
+            id = pass.write(id, rg::Access::StorageWrite, rg::ShaderStages::Compute);
+        }
+        auto out = test::importBuffer(g, output, "volume_samples");
+        auto pass = g.addPass("sample", QueueType::Graphics, [&](rg::PassContext& context) {
+            context.commands().bindPipeline(sample);
+            context.commands().pushConstants(params);
+            context.commands().dispatch(1, 1, 1);
+        });
+        pass.read(id, rg::Access::SampledRead, rg::ShaderStages::Compute);
+        out = pass.write(out, rg::Access::StorageWrite, rg::ShaderStages::Compute);
+        test::exportToHost(g, out);
+        return out;
+    });
+
+    const auto samples = test::readback<float>(*device, output);
+    for (std::uint32_t i = 0; i < kSamples; ++i) {
+        CAPTURE(i);
+        // Clamp-to-edge holds the last texel past its center.
+        CHECK(samples[(i * 4) + 0] ==
+              doctest::Approx(std::min(0.5 * i, kSize - 1.0)).epsilon(1e-3));
+        CHECK(samples[(i * 4) + 1] == doctest::Approx(i % kSize).epsilon(1e-3));
+        CHECK(samples[(i * 4) + 2] == doctest::Approx(kSize - 1).epsilon(1e-3));
+    }
+
+    test::unwrap(device->waitIdle(), "waitIdle");
+    test::requireCleanValidation(*device);
+}

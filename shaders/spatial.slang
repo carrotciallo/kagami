@@ -2,39 +2,28 @@
 // Edge-aware spatial filter over the accumulated radiance (Mirror-0 stand-in for the engine
 // denoiser). A 5x5 cross-bilateral kernel weighted by distance, normal and albedo similarity;
 // its strength fades as the history grows. Disabled (pass-through) in converge mode, which
-// must stay unbiased.
+// must stay unbiased. In atmosphere mode, surface pixels then receive aerial perspective
+// (docs/rendering.md §4.4) in both modes; sky pixels already include it.
 
 import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
 import "kagami/shader_lib/passes.slang";
+import "common/atmosphere.slang";
 
 [[vk::push_constant]] ConstantBuffer<SpatialParams> gParams;
 
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void spatialMain(uint3 id : SV_DispatchThreadID)
+// Cross-bilateral 5x5 estimate at surface pixel `id`, blended in by history length.
+float3 filter(FrameConstants* frame, uint2 id, float4 center, float distance)
 {
-    FrameConstants* frame = gParams.frame;
-    if (any(id.xy >= frame.extent))
-    {
-        return;
-    }
-    float4 center = gStorageTextures[gParams.history][id.xy];
-    float distance = gStorageTextures[gParams.gbuffer.position][id.xy].w;
-    if (gParams.enabled == 0 || distance == 0.0)
-    {
-        gStorageTextures[gParams.output][id.xy] = float4(center.rgb, 1.0);
-        return;
-    }
-    float3 normal = gStorageTextures[gParams.gbuffer.normal][id.xy].xyz;
-    float3 albedo = gStorageTextures[gParams.gbuffer.albedo][id.xy].rgb;
+    float3 normal = gStorageTextures[gParams.gbuffer.normal][id].xyz;
+    float3 albedo = gStorageTextures[gParams.gbuffer.albedo][id].rgb;
     float3 sum = float3(0.0);
     float weights = 0.0;
     for (int dy = -2; dy <= 2; ++dy)
     {
         for (int dx = -2; dx <= 2; ++dx)
         {
-            int2 p = int2(id.xy) + int2(dx, dy);
+            int2 p = int2(id) + int2(dx, dy);
             if (any(p < 0) || any(p >= int2(frame.extent)))
             {
                 continue;
@@ -53,6 +42,30 @@ void spatialMain(uint3 id : SV_DispatchThreadID)
         }
     }
     float strength = saturate(4.0 / center.a);
-    float3 filtered = lerp(center.rgb, sum / max(weights, 1e-6), strength);
-    gStorageTextures[gParams.output][id.xy] = float4(filtered, 1.0);
+    return lerp(center.rgb, sum / max(weights, 1e-6), strength);
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void spatialMain(uint3 id : SV_DispatchThreadID)
+{
+    FrameConstants* frame = gParams.frame;
+    if (any(id.xy >= frame.extent))
+    {
+        return;
+    }
+    float4 center = gStorageTextures[gParams.history][id.xy];
+    float distance = gStorageTextures[gParams.gbuffer.position][id.xy].w;
+    if (distance == 0.0)
+    {
+        gStorageTextures[gParams.output][id.xy] = float4(center.rgb, 1.0);
+        return;
+    }
+    float3 radiance = gParams.enabled != 0 ? filter(frame, id.xy, center, distance) : center.rgb;
+    if ((frame.flags & kFrameAtmosphere) != 0)
+    {
+        float2 uv = (float2(id.xy) + 0.5) / float2(frame.extent);
+        radiance = applyAerialPerspective(frame.sky, uv, distance, radiance);
+    }
+    gStorageTextures[gParams.output][id.xy] = float4(radiance, 1.0);
 }

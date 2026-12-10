@@ -1,0 +1,389 @@
+// SPDX-License-Identifier: Apache-2.0
+// ReSTIR DI (docs/rendering.md §4.2) in the GRIS formulation: light samples, their unshadowed
+// contribution, target function and pdfs, the receiver surfaces that temporal and spatial reuse
+// evaluate them at, and streaming resampling. The candidate strategies are in restir_di_candidates.
+//
+// A sample is an emitter plus a point on it, so the shift between pixels is the identity and
+// needs no Jacobian. Each emitter kind has its own measure, shared by every pixel: area for
+// spheres, rects and emissive triangles; solid angle for directional disks and the sky; a
+// discrete point for punctual and delta directional lights. Pdfs and contributions are always
+// expressed in the sample's measure.
+
+import "kagami/shader_lib/bindless.slang";
+import "kagami/shader_lib/scene.slang";
+import "kagami/shader_lib/passes.slang";
+import "common/atmosphere.slang";
+import "common/bsdf.slang";
+import "common/color.slang";
+import "common/emitters.slang";
+import "common/gbuffer.slang";
+import "common/geometry.slang";
+import "common/lights.slang";
+import "common/material.slang";
+import "common/sampling.slang";
+
+static const uint kDiLightCandidates = 8;
+// §12 knob 3: pixels at least this rough take no BSDF candidate; light sampling covers them.
+static const float kDiBsdfCandidateMaxRoughness = 0.5;
+static const float kDiMaxConfidence = 20.0;
+static const float kDiDepthThreshold = 0.1;
+static const float kDiNormalThreshold = 0.9;
+static const uint kDiSpatialNeighbors = 2;
+static const float kDiSpatialRadius = 30.0;
+// §4.3: below this roughness DI shades only the diffuse lobe; spec_trace owns the mirror reflection.
+static const float kMirrorRoughness = 0.02;
+
+// --- Packing ---
+
+uint packOctahedral(float3 n)
+{
+    float2 p = n.xy / (abs(n.x) + abs(n.y) + abs(n.z));
+    if (n.z < 0.0)
+    {
+        p = (1.0 - abs(p.yx)) * select(p >= 0.0, float2(1.0), float2(-1.0));
+    }
+    uint2 q = uint2(int2(round(clamp(p, -1.0, 1.0) * 32767.0)) & 0xFFFF);
+    return q.x | (q.y << 16);
+}
+
+float3 unpackOctahedral(uint packed)
+{
+    int2 q = int2(int(packed << 16) >> 16, int(packed) >> 16);
+    float2 p = float2(q) / 32767.0;
+    float3 n = float3(p, 1.0 - abs(p.x) - abs(p.y));
+    float t = saturate(-n.z);
+    n.xy += select(n.xy >= 0.0, float2(-t), float2(t));
+    return normalize(n);
+}
+
+// --- Receivers ---
+
+// The surface a reservoir is resampled for: `v` points to the camera.
+struct DiReceiver
+{
+    bool valid;
+    float3 position;
+    float3 geometric;
+    float3 v;
+    MaterialSample material;
+    BsdfLobes lobes; // decompose(material, n·v), shared by every sample evaluated here.
+};
+
+DiReceiver receiverFromGBuffer(float* luts, GBufferPixel g)
+{
+    DiReceiver r;
+    r.valid = g.valid;
+    r.position = g.position;
+    r.geometric = g.geometricNormal;
+    r.v = -normalize(g.position);
+    r.material = g.material;
+    r.lobes = decompose(luts, r.material, dot(r.material.normal, r.v), false);
+    return r;
+}
+
+DiSurface packSurface(DiReceiver r)
+{
+    DiSurface s;
+    s.position = r.position;
+    s.normal = packOctahedral(r.material.normal);
+    uint4 color = uint4(round(saturate(float4(r.material.baseColor, r.material.specular)) * 255.0));
+    s.baseColor = color.x | (color.y << 8) | (color.z << 16) | (color.w << 24);
+    s.material = uint(round(saturate(r.material.roughness) * 65535.0)) |
+                 (uint(round(saturate(r.material.metallic) * 255.0)) << 16) | (r.valid ? 1u << 24 : 0u);
+    return s;
+}
+
+// A previous-frame surface, rebased to the current camera. Only the shading normal is kept, so it
+// also stands in for the geometric normal.
+DiReceiver unpackSurface(float* luts, DiSurface s, float3 originDelta)
+{
+    DiReceiver r;
+    r.valid = (s.material & (1u << 24)) != 0;
+    r.position = s.position + originDelta;
+    r.v = -normalize(r.position);
+    r.material.baseColor = float3(s.baseColor & 0xFF, (s.baseColor >> 8) & 0xFF, (s.baseColor >> 16) & 0xFF) / 255.0;
+    r.material.specular = float(s.baseColor >> 24) / 255.0;
+    r.material.roughness = float(s.material & 0xFFFF) / 65535.0;
+    r.material.metallic = float((s.material >> 16) & 0xFF) / 255.0;
+    r.material.normal = unpackOctahedral(s.normal);
+    r.material.alpha = 1.0;
+    setExtensionDefaults(r.material);
+    r.material.emission = float3(0.0);
+    r.geometric = r.material.normal;
+    r.lobes = decompose(luts, r.material, dot(r.material.normal, r.v), false);
+    return r;
+}
+
+// The §4.2 similarity test shared by temporal and spatial reuse.
+bool similarSurfaces(DiReceiver a, DiReceiver b)
+{
+    float depth = length(a.position);
+    return b.valid && abs(length(b.position) - depth) < kDiDepthThreshold * depth &&
+           dot(a.material.normal, b.material.normal) > kDiNormalThreshold;
+}
+
+// --- Samples ---
+
+DiSample noSample()
+{
+    DiSample s;
+    s.light = kDiLightNone;
+    s.point = float3(0.0);
+    s.radiance = float3(0.0);
+    s.normal = 0;
+    return s;
+}
+
+DiReservoir emptyReservoir()
+{
+    DiReservoir r;
+    r.sample = noSample();
+    r.weight = 0.0;
+    r.confidence = 0.0;
+    return r;
+}
+
+// Whether the emissive triangle with alias-table index `light` emits from both sides.
+bool doubleSidedTriangle(FrameConstants* frame, uint light)
+{
+    uint instance = frame.emissiveTriangles[light - frame.lightCount].instance;
+    return (frame.materials[frame.instances[instance].material].flags & kMaterialDoubleSided) != 0;
+}
+
+// True when `point` is a position (moves with the camera origin) rather than a direction.
+bool isFinite(FrameConstants* frame, DiSample s)
+{
+    if (s.light == kDiLightSky || s.light == kDiLightNone)
+    {
+        return false;
+    }
+    return s.light >= frame.lightCount || frame.lights[s.light].type != kLightDirectional;
+}
+
+// Unshadowed reflected radiance of `s` at `r`, in the sample's measure, plus the shadow ray.
+struct DiEval
+{
+    float3 value;
+    float3 direction;
+    float distance;
+};
+
+DiEval evaluateSample(FrameConstants* frame, DiSample s, DiReceiver r)
+{
+    DiEval e;
+    e.value = float3(0.0);
+    e.direction = float3(0.0, 0.0, 1.0);
+    e.distance = 0.0;
+    if (s.light == kDiLightNone || !r.valid)
+    {
+        return e;
+    }
+    float3 incident;
+    if (s.light == kDiLightSky)
+    {
+        e.direction = s.point;
+        e.distance = 1e30;
+        incident = atmosphereRadiance(frame.sky, s.point);
+    }
+    else if (s.light < frame.lightCount && frame.lights[s.light].type == kLightDirectional)
+    {
+        LightRecord light = frame.lights[s.light];
+        e.distance = 1e30;
+        if (light.radius <= 0.0)
+        {
+            e.direction = -light.direction;
+            incident = light.color * light.intensity;
+        }
+        else
+        {
+            e.direction = s.point;
+            float cosAngle = dot(s.point, -light.direction);
+            incident = 1.0 - cosAngle > diskCapHeight(light) ? float3(0.0) : diskRadiance(light, cosAngle);
+        }
+    }
+    else
+    {
+        float3 toLight = s.point - r.position;
+        float d2 = dot(toLight, toLight);
+        if (d2 <= 1e-12)
+        {
+            return e;
+        }
+        float distance = sqrt(d2);
+        e.direction = toLight / distance;
+        e.distance = distance * 0.999; // Stop short of the emitter's own surface (its proxy).
+        if (s.light >= frame.lightCount)
+        {
+            float cosLight = dot(unpackOctahedral(s.normal), -e.direction);
+            cosLight = doubleSidedTriangle(frame, s.light) ? abs(cosLight) : cosLight;
+            incident = cosLight > 0.0 ? s.radiance * (cosLight / d2) : float3(0.0);
+        }
+        else
+        {
+            LightRecord light = frame.lights[s.light];
+            if (light.type == kLightRect)
+            {
+                float cosLight = dot(-e.direction, light.direction);
+                incident = cosLight > 0.0 ? light.color * light.intensity * (cosLight / d2) : float3(0.0);
+            }
+            else if (light.radius <= 0.0)
+            {
+                incident = light.color * spotEmission(light, -e.direction) * (light.intensity / d2);
+            }
+            else
+            {
+                float3 outward = normalize(r.position - light.position);
+                float cosLight = dot(normalize(s.point - light.position), -e.direction);
+                float3 emitted = light.color * spotEmission(light, outward) *
+                                 (light.intensity / (kPi * light.radius * light.radius));
+                incident = cosLight > 0.0 ? emitted * (cosLight / d2) : float3(0.0);
+            }
+        }
+    }
+    if (dot(e.direction, r.geometric) <= 0.0 || all(incident <= 0.0))
+    {
+        return e;
+    }
+    BsdfValue f = evaluateLobes(r.lobes, r.material.normal, r.v, e.direction);
+    float3 specular = r.material.roughness < kMirrorRoughness ? float3(0.0) : f.specular;
+    e.value = (f.diffuse + specular) * incident;
+    return e;
+}
+
+// The target function p̂: luminance of the unshadowed contribution.
+float targetPdf(FrameConstants* frame, DiSample s, DiReceiver r)
+{
+    return luminance(evaluateSample(frame, s, r).value);
+}
+
+// Converts a solid-angle pdf at `x` into the sample's measure.
+float toSampleMeasure(FrameConstants* frame, DiSample s, float3 x, float solidAnglePdf)
+{
+    if (!isFinite(frame, s))
+    {
+        return solidAnglePdf;
+    }
+    float3 toLight = s.point - x;
+    float d2 = dot(toLight, toLight);
+    float3 l = toLight * rsqrt(max(d2, 1e-24));
+    float3 n;
+    if (s.light >= frame.lightCount)
+    {
+        n = unpackOctahedral(s.normal);
+    }
+    else if (frame.lights[s.light].type == kLightRect)
+    {
+        n = frame.lights[s.light].direction;
+    }
+    else
+    {
+        n = normalize(s.point - frame.lights[s.light].position);
+    }
+    return solidAnglePdf * abs(dot(n, l)) / max(d2, 1e-24);
+}
+
+// Pdf with which DI light sampling (tile presampling plus the receiver's finish) produces `s` from `x`,
+// selection included.
+float lightSamplePdf(FrameConstants* frame, DiSample s, float3 x)
+{
+    if (s.light == kDiLightNone)
+    {
+        return 0.0;
+    }
+    if (s.light == kDiLightSky)
+    {
+        return frame.skyProbability * skyDirectionPdf(frame.sky, s.point);
+    }
+    if (s.light >= frame.lightCount)
+    {
+        // Presampled uniformly by area (restir_di_candidates.slang): already in the sample's measure.
+        float selection = frame.finiteProbability * frame.emitters[s.light].pdf;
+        EmissiveTriangle record = frame.emissiveTriangles[s.light - frame.lightCount];
+        EmitterTriangle t = loadEmitterTriangle(frame, record.instance, record.primitive);
+        return selection * 2.0 / length(cross(t.p1 - t.p0, t.p2 - t.p0));
+    }
+    LightRecord light = frame.lights[s.light];
+    float selection = lightSelectionPdf(frame, s.light);
+    if (light.radius <= 0.0 && light.type != kLightRect)
+    {
+        return selection; // Punctual or delta directional: discrete.
+    }
+    if (light.type == kLightDirectional)
+    {
+        return selection / (2.0 * kPi * diskCapHeight(light));
+    }
+    if (light.type == kLightRect)
+    {
+        return selection / rectArea(light);
+    }
+    float cap = sphereCapHeight(light.radius, length(light.position - x));
+    return toSampleMeasure(frame, s, x, selection / (2.0 * kPi * cap));
+}
+
+// Pdf with which the BSDF candidate produces `s` at `r`, in the sample's measure.
+float bsdfSamplePdf(FrameConstants* frame, DiSample s, DiReceiver r, float3 direction)
+{
+    if (s.light == kDiLightNone)
+    {
+        return 0.0;
+    }
+    if (s.light < frame.lightCount && frame.lights[s.light].radius <= 0.0 &&
+        frame.lights[s.light].type != kLightRect)
+    {
+        return 0.0; // Delta lights are never hit.
+    }
+    if (s.light == kDiLightSky && any(directionalDisks(frame, direction) > 0.0))
+    {
+        return 0.0; // A BSDF ray through a sun disk returns the disk, not the sky behind it.
+    }
+    float pdf = lobesPdf(r.lobes, r.material.normal, r.v, direction);
+    return toSampleMeasure(frame, s, r.position, pdf);
+}
+
+// --- Streaming resampling ---
+
+struct DiStream
+{
+    DiReservoir reservoir;
+    float weightSum;
+    float target; // p̂ of the selected sample at the receiver being resampled for.
+
+    __init()
+    {
+        reservoir = emptyReservoir();
+        weightSum = 0.0;
+        target = 0.0;
+    }
+
+    // Adds `s` with resampling weight `w`; returns true when it becomes the selected sample.
+    [mutating]
+    bool add(DiSample s, float w, float targetValue, float confidence, float u)
+    {
+        reservoir.confidence += confidence;
+        if (!(w > 0.0))
+        {
+            return false;
+        }
+        weightSum += w;
+        if (u * weightSum >= w)
+        {
+            return false;
+        }
+        reservoir.sample = s;
+        target = targetValue;
+        return true;
+    }
+
+    // Unbiased contribution weight W = (sum of weights) / p̂(selected).
+    DiReservoir finish()
+    {
+        DiReservoir r = reservoir;
+        r.weight = target > 0.0 ? weightSum / target : 0.0;
+        if (r.weight <= 0.0)
+        {
+            r.sample = noSample();
+            r.weight = 0.0;
+        }
+        return r;
+    }
+};
