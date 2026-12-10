@@ -27,8 +27,9 @@ void fill(FLIP::image<FLIP::color3>& image, std::span<const std::uint8_t> rgba, 
 
 } // namespace
 
-float meanFlip(std::span<const std::uint8_t> reference, std::span<const std::uint8_t> test,
-               std::uint32_t width, std::uint32_t height) {
+std::vector<float> flipMap(std::span<const std::uint8_t> reference,
+                           std::span<const std::uint8_t> test, std::uint32_t width,
+                           std::uint32_t height) {
     const auto w = static_cast<int>(width);
     const auto h = static_cast<int>(height);
     // Default-construct: setPixels() allocates via init() without freeing an existing buffer.
@@ -39,13 +40,24 @@ float meanFlip(std::span<const std::uint8_t> reference, std::span<const std::uin
     FLIP::Parameters parameters;
     FLIP::image<float> error(w, h, 0.0F);
     FLIP::evaluate(ref, tst, false, parameters, error);
-    double sum = 0.0;
+    std::vector<float> map(static_cast<std::size_t>(width) * height);
     for (int y = 0; y < h; ++y) {
         for (int x = 0; x < w; ++x) {
-            sum += error.get(x, y);
+            map[(static_cast<std::size_t>(y) * width) + static_cast<std::size_t>(x)] =
+                error.get(x, y);
         }
     }
-    return static_cast<float>(sum / (static_cast<double>(w) * h));
+    return map;
+}
+
+float meanFlip(std::span<const std::uint8_t> reference, std::span<const std::uint8_t> test,
+               std::uint32_t width, std::uint32_t height) {
+    const std::vector<float> map = flipMap(reference, test, width, height);
+    double sum = 0.0;
+    for (const float e : map) {
+        sum += e;
+    }
+    return static_cast<float>(sum / static_cast<double>(map.size()));
 }
 
 } // namespace kagami::test
