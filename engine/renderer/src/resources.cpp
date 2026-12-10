@@ -141,6 +141,7 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
         ComputeEntry{"denoise_filter", "dnStabilizeMain", &pipelines.dnStabilize},
         ComputeEntry{"accumulate", "accumulateMain", &pipelines.accumulate},
         ComputeEntry{"spatial", "spatialMain", &pipelines.spatial},
+        ComputeEntry{"taau", "taauMain", &pipelines.taau},
         ComputeEntry{"output", "drtMain", &pipelines.drt},
         ComputeEntry{"output", "encodeMain", &pipelines.encode},
         ComputeEntry{"pick", "pickMain", &pipelines.pick},

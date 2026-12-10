@@ -42,6 +42,22 @@ constexpr std::uint32_t kTemporalMaxSamples = 16;
                                                  .debugName = name});
 }
 
+[[nodiscard]] Result<void> validateTarget(const rhi::Device& device, const FrameTarget& target) {
+    if (target.extent.width == 0 || target.extent.height == 0) {
+        return makeError(ErrorCode::InvalidArgument, "frame target has a zero extent");
+    }
+    if (!target.swapchain.isValid()) {
+        return {};
+    }
+    if (!device.swapchainInfo(target.swapchain).storageUsage) {
+        return makeError(ErrorCode::Unsupported, "swapchain images lack storage usage");
+    }
+    if (has(target.readbacks, Readback::Display)) {
+        return makeError(ErrorCode::InvalidArgument, "display readback needs an offscreen target");
+    }
+    return {};
+}
+
 } // namespace
 
 gpu::SignalSlots Renderer::Impl::signalSlots(const rg::PassContext& context) const {
@@ -128,8 +144,18 @@ Result<void> Renderer::Impl::createReservoirHistory(platform::Extent extent) {
 
 rg::TextureId Renderer::Impl::createTarget(rhi::Format format, rhi::TextureUsage usage,
                                            std::string_view name) {
-    return graph.createTexture(rhi::TextureDesc{.width = frameExtent.width,
-                                                .height = frameExtent.height,
+    return graph.createTexture(rhi::TextureDesc{.width = allocExtent.width,
+                                                .height = allocExtent.height,
+                                                .format = format,
+                                                .usage = usage,
+                                                .category = rhi::MemoryCategory::TransientTargets,
+                                                .debugName = name});
+}
+
+rg::TextureId Renderer::Impl::createNativeTarget(rhi::Format format, rhi::TextureUsage usage,
+                                                 std::string_view name) {
+    return graph.createTexture(rhi::TextureDesc{.width = nativeExtent.width,
+                                                .height = nativeExtent.height,
                                                 .format = format,
                                                 .usage = usage,
                                                 .category = rhi::MemoryCategory::TransientTargets,
@@ -185,7 +211,7 @@ void Renderer::Impl::declareGeometry(bool readbackDepth) {
     ids.visibility =
         createTarget(rhi::Format::Rg32Uint, U::ColorAttachment | kReadable, "visibility");
     ids.motion = createTarget(rhi::Format::Rg32Float, U::ColorAttachment | kReadable, "motion");
-    rg::TextureId reactive = createTarget(rhi::Format::R8Unorm, U::ColorAttachment, "reactive");
+    ids.reactive = createTarget(rhi::Format::R8Unorm, U::ColorAttachment | U::Storage, "reactive");
     const rhi::TextureUsage depthUsage =
         readbackDepth ? (U::DepthAttachment | U::TransferSrc) : U::DepthAttachment;
     ids.depth = createTarget(rhi::Format::D32Float, depthUsage, "depth");
@@ -199,33 +225,30 @@ void Renderer::Impl::declareGeometry(bool readbackDepth) {
                    createTarget(rhi::Format::Rgba16Float, U::Storage, "spec_albedo"),
                    createTarget(rhi::Format::Rgba16Float, U::Storage, "emission")};
     ids.radiance = createTarget(rhi::Format::Rgba32Float, kReadable, "radiance");
-    ids.hudless = createTarget(rhi::Format::Rgba16Float, U::Storage, "hudless");
 
-    auto pass =
-        graph.addPass("visbuffer", rhi::QueueType::Graphics, [this, reactive](rg::PassContext& c) {
-            const auto invalid = std::bit_cast<float>(gpu::kInvalidInstance);
-            const std::array colors{
-                rhi::ColorAttachment{.texture = c.texture(ids.visibility),
-                                     .clearColor = {invalid, invalid, 0.0F, 0.0F}},
-                rhi::ColorAttachment{.texture = c.texture(ids.motion)},
-                rhi::ColorAttachment{.texture = c.texture(reactive)}};
-            const rhi::DepthAttachment depthAttachment{.texture = c.texture(ids.depth)};
-            c.commands().beginRendering(rhi::RenderingDesc{.colors = colors,
-                                                           .depth = &depthAttachment,
-                                                           .width = frameExtent.width,
-                                                           .height = frameExtent.height});
-            if (taskCount > 0) {
-                c.commands().bindPipeline(pipelines.visbuffer);
-                c.commands().pushConstants(gpu::VisBufferParams{.frame = frameAddress});
-                c.commands().drawMeshTasks(taskCount, 1, 1);
-            }
-            c.commands().endRendering();
-        });
+    auto pass = graph.addPass("visbuffer", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
+        const auto invalid = std::bit_cast<float>(gpu::kInvalidInstance);
+        const std::array colors{rhi::ColorAttachment{.texture = c.texture(ids.visibility),
+                                                     .clearColor = {invalid, invalid, 0.0F, 0.0F}},
+                                rhi::ColorAttachment{.texture = c.texture(ids.motion)},
+                                rhi::ColorAttachment{.texture = c.texture(ids.reactive)}};
+        const rhi::DepthAttachment depthAttachment{.texture = c.texture(ids.depth)};
+        c.commands().beginRendering(rhi::RenderingDesc{.colors = colors,
+                                                       .depth = &depthAttachment,
+                                                       .width = frameExtent.width,
+                                                       .height = frameExtent.height});
+        if (taskCount > 0) {
+            c.commands().bindPipeline(pipelines.visbuffer);
+            c.commands().pushConstants(gpu::VisBufferParams{.frame = frameAddress});
+            c.commands().drawMeshTasks(taskCount, 1, 1);
+        }
+        c.commands().endRendering();
+    });
     pass.read(ids.scene, rg::Access::StorageRead,
               rg::ShaderStages::Task | rg::ShaderStages::Mesh | rg::ShaderStages::Fragment);
     ids.visibility = pass.write(ids.visibility, rg::Access::ColorAttachmentWrite);
     ids.motion = pass.write(ids.motion, rg::Access::ColorAttachmentWrite);
-    reactive = pass.write(reactive, rg::Access::ColorAttachmentWrite);
+    ids.reactive = pass.write(ids.reactive, rg::Access::ColorAttachmentWrite);
     ids.depth = pass.write(ids.depth, rg::Access::DepthAttachmentWrite);
 }
 
@@ -389,6 +412,8 @@ void Renderer::Impl::declareAccumulation(const FrameDesc& frame) {
 void Renderer::Impl::declareOutput(const FrameDesc& frame, const FrameTarget& target) {
     const bool hdr = target.encoding == rhi::DisplayEncoding::Hdr10;
     view = frame.view == DebugView::InstanceIds ? gpu::kViewInstanceIds : gpu::kViewLit;
+    ids.hudless =
+        createNativeTarget(rhi::Format::Rgba16Float, rhi::TextureUsage::Storage, "hudless");
     {
         const std::uint64_t acesAddress = device->bufferAddress(aces[hdr ? 1 : 0]);
         auto pass =
@@ -397,21 +422,22 @@ void Renderer::Impl::declareOutput(const FrameDesc& frame, const FrameTarget& ta
                 c.commands().pushConstants(
                     gpu::DrtParams{.frame = frameAddress,
                                    .aces = acesAddress,
-                                   .radiance = storageSlot(c, ids.radiance),
+                                   .radiance = storageSlot(c, ids.output),
                                    .visibility = storageSlot(c, ids.visibility),
                                    .hudless = storageSlot(c, ids.hudless),
                                    .view = view});
-                c.commands().dispatch(groups[0], groups[1], 1);
+                c.commands().dispatch(nativeGroups[0], nativeGroups[1], 1);
             });
         pass.read(ids.scene, rg::Access::StorageRead, kCompute);
-        pass.read(ids.radiance, rg::Access::StorageRead, kCompute);
+        pass.read(ids.output, rg::Access::StorageRead, kCompute);
         pass.read(ids.visibility, rg::Access::StorageRead, kCompute);
         ids.hudless = pass.write(ids.hudless, rg::Access::StorageWrite, kCompute);
     }
     const bool toSwapchain = target.swapchain.isValid();
-    ids.target = toSwapchain ? graph.importSwapchainImage(target.swapchain, target.swapchainImage)
-                             : createTarget(displayFormat(target.encoding), kReadable, "display");
-    encode = gpu::EncodeParams{.extent = {frameExtent.width, frameExtent.height},
+    ids.target = toSwapchain
+                     ? graph.importSwapchainImage(target.swapchain, target.swapchainImage)
+                     : createNativeTarget(displayFormat(target.encoding), kReadable, "display");
+    encode = gpu::EncodeParams{.extent = {nativeExtent.width, nativeExtent.height},
                                .hudless = 0,
                                .target = 0,
                                .encoding = hdr ? gpu::kEncodingPq : gpu::kEncodingSrgb,
@@ -422,7 +448,7 @@ void Renderer::Impl::declareOutput(const FrameDesc& frame, const FrameTarget& ta
         p.target = storageSlot(c, ids.target);
         c.commands().bindPipeline(pipelines.encode);
         c.commands().pushConstants(p);
-        c.commands().dispatch(groups[0], groups[1], 1);
+        c.commands().dispatch(nativeGroups[0], nativeGroups[1], 1);
     });
     pass.read(ids.hudless, rg::Access::StorageRead, kCompute);
     ids.target = pass.write(ids.target, rg::Access::StorageWrite, kCompute);
@@ -445,6 +471,12 @@ void Renderer::Impl::commitHistories(Accumulation accumulation) {
         }
     }
     denoiserValid = temporal;
+    if (upscaled) {
+        taauHistory[out].written = true;
+    }
+    taauValid = upscaled;
+    prevJitter = jitter;
+    prevInternalExtent = frameExtent;
     bsdfLutsWritten = true;
     if (atmosphere.active) {
         atmosphere.lutsWritten = true;
@@ -463,23 +495,17 @@ void Renderer::Impl::commitHistories(Accumulation accumulation) {
 }
 
 Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarget& target) {
-    if (target.extent.width == 0 || target.extent.height == 0) {
-        return makeError(ErrorCode::InvalidArgument, "frame target has a zero extent");
-    }
-    const bool toSwapchain = target.swapchain.isValid();
-    if (toSwapchain && !device->swapchainInfo(target.swapchain).storageUsage) {
-        return makeError(ErrorCode::Unsupported, "swapchain images lack storage usage");
-    }
-    if (toSwapchain && has(target.readbacks, Readback::Display)) {
-        return makeError(ErrorCode::InvalidArgument, "display readback needs an offscreen target");
+    if (auto valid = validateTarget(*device, target); !valid) {
+        return valid;
     }
     if (auto ready = waitPipelines(); !ready) {
         return ready;
     }
     const auto slotIndex = static_cast<std::uint32_t>(device->frameIndex() % rhi::kFramesInFlight);
     FrameSlot& slot = slots[slotIndex];
-    frameExtent = target.extent;
-    groups = {(frameExtent.width + 7) / 8, (frameExtent.height + 7) / 8};
+    if (auto r = beginUpscaling(frame, target); !r) {
+        return r;
+    }
     if (auto r = ensureRadianceCache(); !r) {
         return r;
     }
@@ -487,7 +513,7 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
         return r;
     }
     const bool temporal = frame.accumulation == Accumulation::Temporal;
-    if (auto r = ensureHistory(frameExtent, temporal); !r) {
+    if (auto r = ensureHistory(allocExtent, temporal); !r) {
         return r;
     }
 
@@ -513,6 +539,7 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     } else {
         declareAccumulation(frame);
     }
+    declareTaau(frame.resetHistory);
     declareOutput(frame, target);
     finishSky();
     const bool wantsReadback = target.readbacks != Readback::None;
@@ -542,7 +569,7 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     if (wantsReadback) {
         readback.valid = true;
         readback.slot = slotIndex;
-        readback.extent = frameExtent;
+        readback.extent = nativeExtent;
         readback.encoding = target.encoding;
         readback.flags = target.readbacks;
         readback.layout = pendingLayout;

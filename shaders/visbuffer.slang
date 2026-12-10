@@ -141,7 +141,8 @@ FragmentOut fragmentMain(VertexOut vertex, uint triangle : SV_PrimitiveID)
     {
         float2 prevNdc = vertex.prevClip.xy / vertex.prevClip.w;
         float2 prevPixel = (prevNdc * 0.5 + 0.5) * float2(frame.extent);
-        result.motion = prevPixel - vertex.position.xy;
+        // Unjittered on both sides (docs/rendering.md §7.1): this fragment samples position + jitter.
+        result.motion = prevPixel - (vertex.position.xy + frame.jitter);
     }
     else
     {

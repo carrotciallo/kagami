@@ -12,10 +12,9 @@ namespace {
 
 constexpr std::uint32_t kWarmupFrames = 60;
 constexpr std::uint32_t kMinTriangles = 1'500'000;
-// Temporarily relaxed from Phase 7a M3 (ReSTIR GI, 10.5 ms), M4 (denoiser, 11.5 ms) and M4b (back
-// to 10.5 ms) until M5 dynamic resolution restores the docs/prototype.md A4 line of 8 ms
-// (docs/rendering.md §12).
-constexpr double kFrameBudgetMs = 10.5;
+// The docs/prototype.md A4 line, held since Phase 7a M5 by dynamic resolution (docs/rendering.md
+// §7.3, §12).
+constexpr double kFrameBudgetMs = 8.0;
 constexpr double kMemoryBudgetBytes = 2.0 * 1024.0 * 1024.0 * 1024.0;
 constexpr double kMiB = 1024.0 * 1024.0;
 // The frame budget is defined on the RDNA 3 reference GPU (docs/prototype.md A4): Navi 31,
@@ -96,8 +95,9 @@ Result<void> PerfRecorder::report(const renderer::GpuStats& last,
     }
     const double median = percentile(spans, 0.5);
     const double p95 = percentile(spans, 0.95);
-    logInfo("A4 perf: {} frames at {}x{}, {} triangles submitted", frames_.size(),
-            kPerfExtent.width, kPerfExtent.height, last.triangles);
+    logInfo("A4 perf: {} frames at {}x{} (last internal {}x{}), {} triangles submitted",
+            frames_.size(), kPerfExtent.width, kPerfExtent.height, last.internalExtent.width,
+            last.internalExtent.height, last.triangles);
     logInfo("A4 GPU frame span: median {:.3f} ms, p95 {:.3f} ms (budget {} ms)", median, p95,
             kFrameBudgetMs);
     if (completions.empty()) {

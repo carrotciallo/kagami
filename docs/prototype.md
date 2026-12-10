@@ -84,8 +84,10 @@ timestamps). With two frames in flight, a span can include another frame's work;
 steady-state frame interval, and a sum of per-pass medians does not measure idle GPU time.
 Both metrics report median/p95 after 60 warmup frames. Missing timings break the completion
 sequence, and a single timed frame has no completion interval. The reference-GPU gate applies to the
-same-frame span; completion intervals are diagnostic only. From Phase 7a M3 until M5 the gate is
-relaxed (10.5 ms in M3, 11.5 ms in M4, 10.5 ms from M4b; docs/rendering.md §12); M5 restores 8 ms.
+same-frame span; completion intervals are diagnostic only. From Phase 7a M3 until M5 the gate was
+relaxed (10.5 ms in M3, 11.5 ms in M4, 10.5 ms from M4b; docs/rendering.md §12). Since M5 the
+scene renders at 2560×1440 through TAAU from at most 1920×1080 internal, with dynamic resolution
+(docs/rendering.md §7.3), and the gate is back at 8 ms.
 
 ## 5. Work Breakdown
 

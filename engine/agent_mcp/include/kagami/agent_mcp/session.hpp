@@ -100,6 +100,9 @@ public:
     [[nodiscard]] platform::Extent extent() const noexcept { return extent_; }
     /// Sets the offscreen view extent (captures may change it again).
     void setExtent(platform::Extent extent) noexcept { extent_ = extent; }
+    /// Upscaling of the Temporal frames renderView() draws without internal-resolution readbacks
+    /// (Motion, Visibility, Depth); every other frame renders at the view extent.
+    void setUpscaling(const renderer::Upscaling& upscaling) noexcept { upscaling_ = upscaling; }
 
 private:
     struct ToolCall;
@@ -135,6 +138,7 @@ private:
     SessionTargets targets_;
     Policy policy_;
     platform::Extent extent_{960, 540};
+    renderer::Upscaling upscaling_ = renderer::NoUpscale{};
     std::size_t transactionCommands_ = 0;
     std::chrono::steady_clock::time_point transactionStart_;
 };

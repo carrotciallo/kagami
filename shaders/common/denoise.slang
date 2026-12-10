@@ -48,7 +48,7 @@ DnSurface currentSurface(GBufferSlots gbuffer, uint visibility, uint2 pixel)
 // The surface the previous frame wrote at `pixel`, rebased to the current camera.
 DnSurface previousSurface(FrameConstants* frame, DiHistory* surfaces, uint guide, uint2 pixel)
 {
-    DiSurface packed = surfaces[pixel.y * frame.extent.x + pixel.x].surface;
+    DiSurface packed = surfaces[pixel.y * frame.prevInternalExtent.x + pixel.x].surface;
     DnSurface s;
     s.valid = (packed.material & (1u << 24)) != 0;
     s.position = packed.position + frame.prevOriginDelta;
@@ -89,7 +89,7 @@ DnTaps historyTaps(FrameConstants* frame, DiHistory* surfaces, uint guide, DnSur
         float w = ((i & 1) != 0 ? f.x : 1.0 - f.x) * ((i >> 1) != 0 ? f.y : 1.0 - f.y);
         t.pixel[i] = uint2(max(q, int2(0)));
         t.weight[i] = 0.0;
-        if (any(q < 0) || any(q >= int2(frame.extent)) || w <= 0.0)
+        if (any(q < 0) || any(q >= int2(frame.prevInternalExtent)) || w <= 0.0)
         {
             continue;
         }
@@ -121,11 +121,6 @@ float4 fetchTaps(uint texture, DnTaps t)
     return sum;
 }
 
-float2 surfacePrevPixel(uint motion, uint2 pixel)
-{
-    return float2(pixel) + 0.5 + gStorageTextures[motion][pixel].xy;
-}
-
 // The previous-frame pixel of the virtual point behind a reflector at hit distance `hd`
 // (§6.2: normalize(x) · (‖x‖ + hd), camera-relative), or an off-screen position when it was
 // behind the previous camera.
@@ -137,7 +132,7 @@ float2 virtualPrevPixel(FrameConstants* frame, float3 position, float hd)
     {
         return float2(-1.0);
     }
-    return (clip.xy / clip.w * 0.5 + 0.5) * float2(frame.extent);
+    return previousRaster(frame, clip.xy / clip.w * 0.5 + 0.5);
 }
 
 // §6.2 specular motion: the virtual point's reprojection for smooth surfaces, blended toward the
@@ -156,12 +151,12 @@ float3 specularPrevPixel(FrameConstants* frame, DiHistory* surfaces, float2 surf
     float3 rejected = float3(surfacePixel, current.roughness < kMirrorRoughness ? 0.0 : 1.0);
     float2 virtualPixel = virtualPrevPixel(frame, current.position, hd);
     int2 q = int2(floor(virtualPixel));
-    if (any(q < 0) || any(q >= int2(frame.extent)))
+    if (any(q < 0) || any(q >= int2(frame.prevInternalExtent)))
     {
         return rejected;
     }
     float hdThere = gStorageTextures[previousHd][uint2(q)].w;
-    float3 previousNormal = unpackOctahedral(surfaces[q.y * frame.extent.x + q.x].surface.normal);
+    float3 previousNormal = unpackOctahedral(surfaces[q.y * frame.prevInternalExtent.x + q.x].surface.normal);
     if (abs(hd - hdThere) > kDnVirtualHitTolerance * hd || dot(previousNormal, current.normal) < kDnCosVirtualNormal)
     {
         return rejected;

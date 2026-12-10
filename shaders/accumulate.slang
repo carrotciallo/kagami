@@ -9,6 +9,7 @@
 import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
 import "kagami/shader_lib/passes.slang";
+import "common/geometry.slang";
 import "common/signals.slang";
 
 [[vk::push_constant]] ConstantBuffer<AccumulateParams> gParams;
@@ -44,8 +45,8 @@ void accumulateMain(uint3 id : SV_DispatchThreadID)
         }
         else
         {
-            float2 previous = float2(id.xy) + 0.5 + gStorageTextures[gParams.motion][id.xy].xy;
-            if (all(previous >= 0.0) && all(previous < float2(frame.extent)))
+            float2 previous = previousPixel(frame, id.xy, gStorageTextures[gParams.motion][id.xy].xy);
+            if (all(previous >= 0.0) && all(previous < float2(frame.prevInternalExtent)))
             {
                 uint2 p = uint2(previous);
                 float previousDistance = gStorageTextures[gParams.distanceIn][p].x;

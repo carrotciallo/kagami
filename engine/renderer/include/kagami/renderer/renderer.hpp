@@ -24,6 +24,7 @@
 #include <optional>
 #include <span>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 namespace kagami::renderer {
@@ -171,6 +172,19 @@ enum class Accumulation : std::uint8_t {
 
 enum class DebugView : std::uint8_t { Lit, InstanceIds };
 
+/// Internal resolution equals the target extent, without jitter or upscaler.
+struct NoUpscale {};
+/// TAAU (docs/rendering.md §7.2): jittered internal frames at `renderScale` per axis, in
+/// [0.5, 1], rounded to a multiple of 8 px, upscaled to the target extent. Temporal accumulation
+/// only; internal-resolution readbacks (Motion, Visibility, Depth) are unavailable.
+/// With `lightingBudgetMs`, dynamic resolution (§7.3) lowers the scale from `renderScale` (the
+/// nominal, allocated scale) down to 0.5 to hold the lighting passes' GPU time to the budget.
+struct Taau {
+    float renderScale = 1.0F;
+    std::optional<float> lightingBudgetMs;
+};
+using Upscaling = std::variant<NoUpscale, Taau>;
+
 struct FrameDesc {
     CameraDesc camera;
     CameraDesc previousCamera;
@@ -183,6 +197,7 @@ struct FrameDesc {
     bool resetHistory = false; ///< Scene, camera or light commit (Charter §21.2).
     DebugView view = DebugView::Lit;
     std::uint32_t frameIndex = 0; ///< Seeds per-pixel sampling.
+    Upscaling upscaling = NoUpscale{};
 };
 
 /// Readbacks a frame may request (bit flags).
@@ -237,7 +252,8 @@ struct FrameReadback {
 struct GpuStats {
     std::vector<rg::PassTiming> passes; ///< Device ticks; see rhi::Device::timestampPeriod().
     rhi::MemoryStats memory;
-    std::uint32_t triangles = 0; ///< Triangles of all submitted instances.
+    std::uint32_t triangles = 0;     ///< Triangles of all submitted instances.
+    platform::Extent internalExtent; ///< Internal extent of the last rendered frame.
 };
 
 class Renderer {

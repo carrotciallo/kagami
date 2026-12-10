@@ -21,14 +21,16 @@ import "kagami/shader_lib/passes.slang";
 void drtMain(uint3 id : SV_DispatchThreadID)
 {
     FrameConstants* frame = gDrt.frame;
-    if (any(id.xy >= frame.extent))
+    if (any(id.xy >= frame.nativeExtent))
     {
         return;
     }
     float3 display;
     if (gDrt.view == kViewInstanceIds)
     {
-        uint instance = gStorageTexturesUint[gDrt.visibility][id.xy].x;
+        // The VisBuffer is internal: take the internal pixel under this native one.
+        uint2 internal = uint2((float2(id.xy) + 0.5) * float2(frame.extent) / float2(frame.nativeExtent));
+        uint instance = gStorageTexturesUint[gDrt.visibility][internal].x;
         uint hash = pcgHash(instance);
         display = instance == kInvalidInstance
                       ? float3(0.0)

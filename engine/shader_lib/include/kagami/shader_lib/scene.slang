@@ -205,6 +205,10 @@ struct FrameConstants
     int cacheCellY;
     int cacheCellZ;
     float3 cacheRemainder;
+    float2 jitter;
+    float2 prevJitter;
+    uint2 nativeExtent;
+    uint2 prevInternalExtent;
 };
 
 struct PickResult

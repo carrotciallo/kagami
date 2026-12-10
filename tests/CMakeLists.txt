@@ -454,12 +454,22 @@ if(NOT CMAKE_CROSSCOMPILING)
             ENVIRONMENT "KAGAMI_TEST_VALIDATION=${_pass};${_kagami_gpu_test_env}")
     endforeach()
     add_test(NAME runtime.gpu.quality.sync
-        COMMAND kagami_runtime_gpu_tests "--test-suite-exclude=gpu-smoke")
+        COMMAND kagami_runtime_gpu_tests "--test-suite-exclude=gpu-smoke,gpu-perf")
     set_tests_properties(runtime.gpu.quality.sync PROPERTIES
         SKIP_RETURN_CODE 77 LABELS "gpu;gpu-quality" RESOURCE_LOCK gpu.other TIMEOUT 1800
         FIXTURES_REQUIRED mirror0_assets
         FAIL_REGULAR_EXPRESSION "${_kagami_validation_log_pattern}"
         ENVIRONMENT "KAGAMI_TEST_VALIDATION=sync;${_kagami_gpu_test_env}")
+    # The §7.3 controller gate measures GPU time like apps.mirror0.perf: alone on the GPU, without
+    # validation (its CPU overhead idles and down-clocks the GPU), never under sanitizers. Its
+    # frames run the same passes as the validated dynamic-resolution renderer case.
+    if(NOT KAGAMI_SANITIZER)
+        add_test(NAME runtime.gpu.perf COMMAND kagami_runtime_gpu_tests "--test-suite=gpu-perf")
+        set_tests_properties(runtime.gpu.perf PROPERTIES
+            SKIP_RETURN_CODE 77 LABELS "gpu;perf" RESOURCE_LOCK "gpu.renderer;gpu.other"
+            FIXTURES_REQUIRED mirror0_assets TIMEOUT 1800
+            ENVIRONMENT "KAGAMI_TEST_VALIDATION=off;${_kagami_gpu_test_env}")
+    endif()
 
     # MCP suite: tools, transactions and perception against the rendered room.
     add_executable(kagami_agent_mcp_gpu_tests

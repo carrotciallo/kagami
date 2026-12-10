@@ -931,6 +931,24 @@
       ]
     },
     {
+      "name": "TaauParams",
+      "gpu": true,
+      "push_constant": true,
+      "doc": "Temporal anti-aliasing and upscaling, internal to native (docs/rendering.md §7.2; shaders/taau.slang).",
+      "fields": [
+        {"name": "frame", "type": "address", "pointee": "FrameConstants", "doc": "FrameConstants"},
+        {"name": "radiance", "type": "uint32", "doc": "Internal Rgba32Float scene radiance (storage slot)."},
+        {"name": "motion", "type": "uint32", "doc": "Internal unjittered motion, pixels (storage slot)."},
+        {"name": "reactive", "type": "uint32", "doc": "Internal R8Unorm reactive mask (storage slot)."},
+        {"name": "position", "type": "uint32", "doc": "G-buffer position (storage slot): w > 0 marks geometry; |xyz| is the depth for motion dilation."},
+        {"name": "historyIn", "type": "uint32", "doc": "Native Rgba16Float previous output (sampled slot): pre-exposed rgb, history length in a."},
+        {"name": "historyOut", "type": "uint32", "doc": "Native Rgba16Float output history (storage slot)."},
+        {"name": "output", "type": "uint32", "doc": "Native Rgba32Float scene radiance, linear Rec.2020 nits (storage slot)."},
+        {"name": "historyValid", "type": "uint32", "doc": "0 restarts every pixel (resetHistory or a new history)."},
+        {"name": "maxHistory", "type": "float", "doc": "History length cap: max(16, phaseCount)."}
+      ]
+    },
+    {
       "name": "SkyParams",
       "gpu": true,
       "push_constant": true,
@@ -988,16 +1006,9 @@
           "doc": "PickResult"
         },
         {
-          "name": "visibility",
-          "type": "uint32"
-        },
-        {
-          "name": "position",
-          "type": "uint32"
-        },
-        {
           "name": "pixel",
-          "type": "uint2"
+          "type": "uint2",
+          "doc": "Native (output) pixel."
         }
       ]
     }
