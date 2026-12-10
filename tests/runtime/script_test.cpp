@@ -264,6 +264,35 @@ TEST_CASE("Luau String64 rejects an embedded NUL before writing the field") {
     CHECK(name.value == before);
 }
 
+TEST_CASE("Luau enum values and field names compare by full length, NUL included") {
+    const std::unique_ptr<lua_State, decltype(&lua_close)> state(luaL_newstate(), lua_close);
+    REQUIRE(state != nullptr);
+    lua_State* const vm = state.get();
+
+    Light light{};
+    const auto bytes = std::as_writable_bytes(std::span{&light, 1});
+    lua_newtable(vm);
+    lua_pushliteral(vm, "Spot");
+    lua_setfield(vm, -2, "kind");
+    REQUIRE_FALSE(readStruct(vm, -1, reflection::kLightInfo, bytes));
+    REQUIRE(light.kind == LightKind::Spot);
+    lua_pop(vm, 1);
+
+    lua_newtable(vm);
+    lua_pushlstring(vm, "Sun\0x", 5);
+    lua_setfield(vm, -2, "kind");
+    CHECK(readStruct(vm, -1, reflection::kLightInfo, bytes).has_value());
+    CHECK(light.kind == LightKind::Spot);
+    lua_pop(vm, 1);
+
+    lua_newtable(vm);
+    lua_pushlstring(vm, "kind\0x", 6);
+    lua_pushliteral(vm, "Sun");
+    lua_rawset(vm, -3);
+    CHECK(readStruct(vm, -1, reflection::kLightInfo, bytes).has_value());
+    CHECK(light.kind == LightKind::Spot);
+}
+
 TEST_CASE("SetScript validates names and sources and is journaled") {
     World world = makeWorld();
     CHECK_FALSE(world.apply(SetScript{.name = "a b", .source = "function tick() end"}));
