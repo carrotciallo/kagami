@@ -55,7 +55,7 @@ follow Charter §13.
 | 4 | `cache_update` | sparse | Accumulates training paths into the cache's staging buffer (§5.1) |
 | 4 | `cache_resolve` | table | EMA, eviction and probe-window maintenance (§5.1) |
 | 4 | `froxel_fog` (quality-gated) | froxel | In-scattering and transmittance volume (§4.5) |
-| 5a | `dn_prepass`, `dn_temporal`, `dn_atrous` ×4, `dn_stabilize`, `remodulate` | internal | Opaque linear Rec.2020 radiance |
+| 5a | `dn_prepass`, `dn_temporal`, `dn_atrous` ×3, `dn_stabilize`, `remodulate` | internal | Opaque linear Rec.2020 radiance |
 | 5a | `translucent` (§9) | internal | Alpha-blended, refractive and particle surfaces, composited over the opaque radiance. Writes `reactive` |
 | 5b | `taau` (§7) | internal → native | Native linear Rec.2020, plus native `motion_native` and `depth_native` for stage 6 |
 | 6 | `exposure`, `bloom` (incl. glare and flare), `dof`, `motion_blur`, `drt` (incl. vignette) | native | `hudless` (§10, §11) |
@@ -403,8 +403,11 @@ only further bounces from the cache.
 - Lookups always scan the full window, so evicted slots never break a probe chain.
 
 **Update**:
-- `cache_update` starts one training path per 4×4 pixel tile (a random pixel, per frame), with up
+- `cache_update` starts one training path per 8×8 pixel tile (a random pixel, per frame), with up
   to 4 bounces.
+- Each estimate is deposited at two levels: the vertex's own level `L` and the 2× coarser
+  `min(L + 1, 7)`. A lookup prefers `L` and falls back to `L + 1` on a miss (since 2026-12-10: at
+  4×4 tiles without the fallback, 8×8 failed the A4 R-GI gate).
 - Each vertex adds its indirect estimate, as `uint32` fixed point, to a staging accumulation buffer
   (32 MiB) with `InterlockedAdd`.
 - `cache_resolve` folds the staging sums into an EMA capped at 32 samples, clears the staging
@@ -558,11 +561,12 @@ in each.
        the restarted average shed only harmonically.
    - The first and second luminance moments are updated here. Pixels with history length < 4 use
      a 3×3 spatial moment estimate instead, fused into this pass.
-3. **`dn_atrous` ×4** (steps 1, 2, 4, 8): a **3×3** kernel, 9 taps per iteration per signal.
+3. **`dn_atrous` ×3** (steps 1, 2, 4): a **3×3** kernel (9 taps) at step 1, then a 5-tap cross
+   (centre 1/2, arms 1/8) at steps 2 and 4.
    - **Weights**:
      - plane distance;
      - normal (`pow(n·n', 64)` for diffuse; roughness-lobe overlap for specular);
-     - variance-normalized luminance (`σ_l = 4`).
+     - variance-normalized luminance (`σ_l = 4`), on the centre pixel's variance.
    - **Per-pixel radius limit `r`**:
      - diffuse: the hit distance projected to pixels at the view depth;
      - specular: `hd · tan(lobe half-angle)` projected at the virtual depth `viewDepth + hd`.
@@ -1001,6 +1005,16 @@ the M2–M4 lighting passes. Each was measured on A4 before adoption (400-frame 
   (0.18; about +58 MiB at 1080p as built), and ray sorting.
 
 The interim gate returns to 10.5 ms until M5.
+
+**Follow-up measurement (2026-12-10)**: two changes from a separate optimization branch, each
+re-measured here against an M4b build in the same session (A4 span 10.06–10.11 → 9.57–9.61 ms):
+- Radiance cache: 8×8 training tiles with the two-level fallback (§5.1). `cache_update` 0.65 →
+  0.31; `gi_trace` +0.1 for the fallback lookups. R-GI A4: mean 0.50 % → 0.84 %, p95 0.179 →
+  0.186, FLIP 0.045 → 0.048 (gates 0.20 and 0.06).
+- À-Trous: three iterations, the last two on a 5-tap cross (§6.2). `dn_atrous` 4 × 0.25 →
+  3 × 0.22. D-a 0.053, D-b 0.003 / 0.031 / 0.067, D-c trails 13 and 27 px: unchanged within noise.
+- Not taken: tile-correlated GI ray directions (−0.1 in `gi_trace`, but neighbouring pixels
+  share noise across 4×4 blocks) and rewrites of the reuse similarity test (no measurable gain).
 
 ## 13. Milestones
 
