@@ -38,7 +38,7 @@ TEST_CASE("diffuse demodulation preserves an albedo checkerboard through RGBA16F
                                 .usage = rhi::TextureUsage::Storage};
     const auto factor = value(device->createTexture(desc), "create diffuse factor texture");
     const auto signal = value(device->createTexture(desc), "create diffuse signal texture");
-    const auto result = hostBuffer(*device, kSize * kSize * 3 * sizeof(Pixel),
+    const auto result = hostBuffer(*device, sizeof(Pixel) * 3 * kSize * kSize,
                                    rhi::MemoryLocation::Readback, rhi::BufferUsage::Storage);
     const ProbeParams params{.results = device->bufferAddress(result),
                              .factor = device->storageIndex(factor),
