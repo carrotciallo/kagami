@@ -92,8 +92,9 @@ queries (`World::castRay`, `World::overlapBox`) before applying it:
   and Luau source that a scene legitimately contains.
 - **Fixed-size text.** `Name` components (at most 63 bytes) and reflection `String64` fields are
   NUL-padded and read back with `strnlen`, so an embedded NUL would silently truncate the value.
-  Both boundaries reject one instead: `entity_spawn` for the name, the scene reader for every
-  `String64` field. Script names keep their own rule, `[A-Za-z0-9_.-]{1,63}`.
+  Entity creation, the scene reader and the Luau field reader reject embedded NUL before storing
+  the value. The Luau writable-component list is unchanged. Script names keep their own rule,
+  `[A-Za-z0-9_.-]{1,63}`.
 - **File writes.** `scene_save` writes only `.json` paths made of `[A-Za-z0-9._/-]` and without
   `..`. A relative path resolves against `projectRoot`; an absolute path must lie under
   `/tmp/kagami-<name>/`, and that directory must be a real directory in `/tmp`, not a link. The

@@ -565,6 +565,8 @@ endif()
 
 # Phase 6 Luau host.
 target_sources(kagami_runtime_tests PRIVATE runtime/script_test.cpp)
+target_include_directories(kagami_runtime_tests PRIVATE "${PROJECT_SOURCE_DIR}/engine/runtime/src")
+target_link_libraries(kagami_runtime_tests PRIVATE Luau.VM)
 
 # Phase 6 automated MCP gate.
 if(TARGET kagami_agent_mcp_gpu_tests)
