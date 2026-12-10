@@ -275,17 +275,11 @@ foreach(_entry IN ITEMS
     string(REPLACE ":" ";" _entry "${_entry}")
     list(GET _entry 0 _path)
     list(GET _entry 1 _sha256)
-    if(NOT EXISTS "${_kagami_cmp_dir}/${_path}")
-        file(DOWNLOAD
-            "https://raw.githubusercontent.com/GPUOpen-Tools/compressonator/${_kagami_cmp_commit}/${_path}"
-            "${_kagami_cmp_dir}/${_path}"
-            EXPECTED_HASH SHA256=${_sha256})
-    else()
-        file(SHA256 "${_kagami_cmp_dir}/${_path}" _actual)
-        if(NOT _actual STREQUAL _sha256)
-            message(FATAL_ERROR "CMP_Core file ${_path} does not match its pinned hash")
-        endif()
-    endif()
+    # Skips a file whose hash already matches and re-fetches one left empty by a failed download.
+    file(DOWNLOAD
+        "https://raw.githubusercontent.com/GPUOpen-Tools/compressonator/${_kagami_cmp_commit}/${_path}"
+        "${_kagami_cmp_dir}/${_path}"
+        EXPECTED_HASH SHA256=${_sha256})
 endforeach()
 set(_kagami_cmp_sources
     cmp_core/source/cmp_core.cpp
