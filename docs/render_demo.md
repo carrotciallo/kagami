@@ -102,10 +102,12 @@ captures on Arc under both validation modes match at mean/p95 = 0. The first ASa
 p95 0.245513603, with visible stripes/speckles. It was isolated to a BC6H/BC7 partition-lookup
 symbol collision; [the linkage fix (#8)](https://github.com/carrotciallo/kagami/pull/8) also
 invalidates the old cooker cache. Local integration with that fix on main `ab04bce` passes both
-dev and ASan Sync/GPU-AV captures at 0/0 using their own normally cooked assets. Those measurements use the original Mirror-0 capture.
+dev and ASan Sync/GPU-AV captures at 0/0 using their own normally cooked assets. Those
+measurements use the initial golden.
 
-The maintainer also measured RX 7900 XT / RADV / Mesa 26.3.1 on an idle GPU, using main
-`d3b6531` with the cooker fix and this harness. Both Sync and GPU-AV comparisons against the
-same Arc-produced golden yielded mean **0.001150127**, p95 **0.009943208**, with zero validation
-messages ([measurement](https://github.com/carrotciallo/kagami/pull/7#issuecomment-7537628924)).
-These Radeon measurements predate the Phase 7a capture above.
+Cross-vendor check on RX 7900 XT / RADV / Mesa 26.3.1 (idle GPU): against the current
+Arc-produced golden, dev and ASan Sync/GPU-AV comparisons all yield mean **0.000894884**,
+p95 **0.007809089**, with zero validation or sanitizer messages. The initial golden measured
+mean 0.001150127, p95 0.009943208 on the same GPU
+([measurement](https://github.com/carrotciallo/kagami/pull/7#issuecomment-7537628924)).
+No vendor-specific golden is needed.
