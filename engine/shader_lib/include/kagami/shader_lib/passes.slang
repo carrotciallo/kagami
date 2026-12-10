@@ -30,12 +30,21 @@ struct GBufferSlots
     uint albedo;
 };
 
+struct SignalSlots
+{
+    uint diffuse;
+    uint specular;
+    uint diffuseAlbedo;
+    uint specularAlbedo;
+    uint emission;
+};
+
 struct ResolveParams
 {
     FrameConstants* frame;
     uint visibility;
     GBufferSlots gbuffer;
-    uint radiance;
+    SignalSlots signals;
 };
 
 struct BsdfLutParams
@@ -99,7 +108,7 @@ struct DiReuseParams
 {
     FrameConstants* frame;
     GBufferSlots gbuffer;
-    uint radiance;
+    SignalSlots signals;
     uint padding;
     DiReservoir* reservoirs;
     DiHistory* history;
@@ -139,7 +148,7 @@ struct GiTraceParams
 {
     FrameConstants* frame;
     GBufferSlots gbuffer;
-    uint indirect;
+    SignalSlots signals;
     uint motion;
     uint temporal;
     uint padding;
@@ -152,7 +161,7 @@ struct GiReuseParams
 {
     FrameConstants* frame;
     GBufferSlots gbuffer;
-    uint indirect;
+    SignalSlots signals;
     uint padding;
     GiReservoir* reservoirs;
     GiReservoir* history;
@@ -162,7 +171,7 @@ struct SpecTraceParams
 {
     FrameConstants* frame;
     GBufferSlots gbuffer;
-    uint indirect;
+    SignalSlots signals;
     uint padding;
 };
 
@@ -177,8 +186,8 @@ struct AccumulateParams
 {
     FrameConstants* frame;
     GBufferSlots gbuffer;
-    uint direct;
-    uint indirect;
+    SignalSlots signals;
+    uint reference;
     uint motion;
     uint historyIn;
     uint historyOut;
@@ -196,6 +205,57 @@ struct SpatialParams
     uint history;
     uint output;
     uint enabled;
+    uint padding;
+};
+
+struct DenoisePair
+{
+    uint diffuse;
+    uint specular;
+};
+
+struct DenoiseTemporalParams
+{
+    FrameConstants* frame;
+    GBufferSlots gbuffer;
+    uint visibility;
+    uint motion;
+    uint guide;
+    uint guideOut;
+    uint reset;
+    DenoisePair input;
+    DenoisePair slowIn;
+    DenoisePair slowOut;
+    uint fastIn;
+    uint fastOut;
+    uint momentsIn;
+    uint momentsOut;
+    DenoisePair filtered;
+    uint padding;
+    DiHistory* surfaces;
+    DenoisePair stableIn;
+    DenoisePair stableOut;
+};
+
+struct DenoiseAtrousParams
+{
+    FrameConstants* frame;
+    GBufferSlots gbuffer;
+    uint fast;
+    DenoisePair source;
+    DenoisePair target;
+    uint step;
+};
+
+struct DenoiseStabilizeParams
+{
+    FrameConstants* frame;
+    GBufferSlots gbuffer;
+    SignalSlots signals;
+    uint fast;
+    DenoisePair filtered;
+    DenoisePair stable;
+    uint radiance;
     uint padding;
 };
 

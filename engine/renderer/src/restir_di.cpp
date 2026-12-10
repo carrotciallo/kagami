@@ -6,6 +6,7 @@
 
 #include "renderer_impl.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <string_view>
 
@@ -26,12 +27,14 @@ void Renderer::Impl::declareDirectLighting() {
     };
     ids.diHistoryIn = importHistory(diHistory[historyParity], "di_history_in");
     ids.diHistoryOut = importHistory(diHistory[1 - historyParity], "di_history_out");
+    // One transient buffer holds the DI reservoirs and, once DI is done with them, the GI
+    // reservoirs (restir_gi.cpp): transient buffers only alias over identical ranges.
     const std::uint64_t pixels = std::uint64_t{frameExtent.width} * frameExtent.height;
-    ids.diReservoirs =
-        graph.createBuffer(rhi::BufferDesc{.size = pixels * sizeof(gpu::DiReservoir),
-                                           .usage = rhi::BufferUsage::Storage,
-                                           .category = rhi::MemoryCategory::TransientTargets,
-                                           .debugName = "di_reservoirs"});
+    ids.diReservoirs = graph.createBuffer(rhi::BufferDesc{
+        .size = pixels * std::max(sizeof(gpu::DiReservoir), sizeof(gpu::GiReservoir)),
+        .usage = rhi::BufferUsage::Storage,
+        .category = rhi::MemoryCategory::TransientTargets,
+        .debugName = "reservoirs"});
     ids.diTiles = graph.createBuffer(rhi::BufferDesc{
         .size = std::uint64_t{gpu::kDiTileCount} * gpu::kDiTileSize * sizeof(gpu::DiTileSample),
         .usage = rhi::BufferUsage::Storage,
@@ -74,7 +77,7 @@ void Renderer::Impl::declareDirectLighting() {
             c.commands().pushConstants(
                 gpu::DiReuseParams{.frame = frameAddress,
                                    .gbuffer = gbufferSlots(c),
-                                   .radiance = storageSlot(c, ids.direct),
+                                   .signals = signalSlots(c),
                                    .padding = 0,
                                    .reservoirs = device->bufferAddress(c.buffer(ids.diReservoirs)),
                                    .history = device->bufferAddress(c.buffer(ids.diHistoryOut))});
@@ -82,7 +85,7 @@ void Renderer::Impl::declareDirectLighting() {
         });
         readShading(pass);
         pass.read(ids.diReservoirs, rg::Access::StorageRead, kCompute);
-        ids.direct = pass.write(ids.direct, rg::Access::StorageWrite, kCompute);
+        addToSignals(pass);
         ids.diHistoryOut = pass.write(ids.diHistoryOut, rg::Access::StorageWrite, kCompute);
     }
     // Exported by declareIndirectLighting(), whose temporal reuse reads the surfaces.

@@ -461,6 +461,8 @@ TEST_CASE("M1 sky and sun NEE: a Lambertian plane under the atmosphere") {
             .mesh = quad, .material = gray, .current = place, .previous = place}};
         renderer::CameraDesc camera = cameraAt({0.0, 3.0, 0.0}, 0.5F);
         camera.rotation = quatFromAxisAngle({1.0F, 0.0F, 0.0F}, -0.5F * kPi);
+        // Daylight exposure: the real-time signals are pre-exposed f16 (docs/rendering.md §6.1).
+        camera.ev100 = 15.0F;
         const std::array lights{sunLight()};
         const renderer::FrameDesc frame{
             .camera = camera,

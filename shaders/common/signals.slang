@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: Apache-2.0
+// Demodulated lighting signals (docs/rendering.md §6.1): stage 4 divides each lobe's radiance by
+// the stored demodulation factor and the denoiser's remodulate multiplies by the same value.
+// Values are pre-exposed (radiance * exposure) to stay inside the f16 range.
+import "kagami/shader_lib/bindless.slang";
+import "kagami/shader_lib/passes.slang";
+import "common/color.slang";
+
+static const float kMinHitDistance = 1e-3;
+// Directional lights, the sky and misses: reprojected by direction only.
+static const float kMaxHitDistance = 1e4;
+// Below the f16 maximum (65504): a mis-exposed spike saturates instead of becoming infinite.
+static const float kMaxSignal = 6.0e4;
+
+float clampHitDistance(float d)
+{
+    return clamp(d, kMinHitDistance, kMaxHitDistance);
+}
+
+// Adds `value` (radiance, not yet exposed) to one signal. The hit distance follows the dominant
+// contributor: it is replaced when this contribution outweighs everything accumulated so far.
+void addSignal(uint signal, uint albedo, uint2 pixel, float3 value, float hitDistance, float exposure)
+{
+    if (all(value <= 0.0))
+    {
+        return;
+    }
+    float4 current = gStorageTextures[signal][pixel];
+    float3 add = value * exposure / gStorageTextures[albedo][pixel].rgb;
+    float distance = luminance(add) > luminance(current.rgb) ? clampHitDistance(hitDistance) : current.a;
+    gStorageTextures[signal][pixel] = float4(min(current.rgb + add, float3(kMaxSignal)), distance);
+}
+
+void addDiffuse(SignalSlots s, uint2 pixel, float3 value, float hitDistance, float exposure)
+{
+    addSignal(s.diffuse, s.diffuseAlbedo, pixel, value, hitDistance, exposure);
+}
+
+void addSpecular(SignalSlots s, uint2 pixel, float3 value, float hitDistance, float exposure)
+{
+    addSignal(s.specular, s.specularAlbedo, pixel, value, hitDistance, exposure);
+}
+
+// Remodulated radiance (not exposed back): diffuse * diffuseAlbedo + specular * specularAlbedo +
+// emission, from signal values `diffuse` and `specular`.
+float3 remodulate(SignalSlots s, uint2 pixel, float3 diffuse, float3 specular, float exposure)
+{
+    float3 sum = diffuse * gStorageTextures[s.diffuseAlbedo][pixel].rgb +
+                 specular * gStorageTextures[s.specularAlbedo][pixel].rgb +
+                 gStorageTextures[s.emission][pixel].rgb;
+    return sum / exposure;
+}

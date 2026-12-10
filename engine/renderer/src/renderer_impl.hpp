@@ -91,6 +91,17 @@ struct HistoryTexture {
     bool written = false;
 };
 
+/// Persistent denoiser textures (docs/rendering.md §6.2), one set per ping-pong parity.
+inline constexpr std::size_t kDnSlowDiffuse = 0; ///< Rgba16Float: rgb, history length.
+inline constexpr std::size_t kDnSlowSpecular = 1;
+/// Rgba16Float: diffuse (luminance, hit distance), specular (luminance, hit distance).
+inline constexpr std::size_t kDnFast = 2;
+inline constexpr std::size_t kDnStableDiffuse = 3; ///< Rgba16Float: stabilized rgb, hit distance.
+inline constexpr std::size_t kDnStableSpecular = 4;
+inline constexpr std::size_t kDnMoments = 5; ///< Rgba16Float: diffuse and specular (m1, m2).
+inline constexpr std::size_t kDnGuide = 6;   ///< R32Uint: instance id.
+inline constexpr std::size_t kDenoiserTextureCount = 7;
+
 struct HistoryBuffer {
     rhi::BufferHandle buffer;
     bool written = false;
@@ -144,6 +155,9 @@ struct Pipelines {
     rhi::PipelineHandle giTrace;
     rhi::PipelineHandle giReuse;
     rhi::PipelineHandle specTrace;
+    rhi::PipelineHandle dnTemporal;
+    rhi::PipelineHandle dnAtrous;
+    rhi::PipelineHandle dnStabilize;
     rhi::PipelineHandle accumulate;
     rhi::PipelineHandle spatial;
     rhi::PipelineHandle drt;
@@ -157,28 +171,19 @@ struct Pipelines {
     rhi::PipelineHandle skyImportance;
     rhi::PipelineHandle aerialPerspective;
 
-    [[nodiscard]] std::array<rhi::PipelineHandle, 22> all() const {
-        return {visbuffer,
-                resolve,
-                diPresample,
-                diCandidates,
-                diReuse,
-                cacheUpdate,
-                cacheResolve,
-                giTrace,
-                giReuse,
-                specTrace,
-                accumulate,
-                spatial,
-                drt,
-                encode,
-                pick,
-                bsdfLuts,
-                reference,
-                skyTransmittance,
-                skyMultiScattering,
-                skyView,
-                skyImportance,
+    [[nodiscard]] std::array<rhi::PipelineHandle, 25> all() const {
+        return {visbuffer,        resolve,
+                diPresample,      diCandidates,
+                diReuse,          cacheUpdate,
+                cacheResolve,     giTrace,
+                giReuse,          specTrace,
+                dnTemporal,       dnAtrous,
+                dnStabilize,      accumulate,
+                spatial,          drt,
+                encode,           pick,
+                bsdfLuts,         reference,
+                skyTransmittance, skyMultiScattering,
+                skyView,          skyImportance,
                 aerialPerspective};
     }
 };
@@ -193,8 +198,13 @@ struct FrameIds {
     rg::TextureId depth;
     rg::TextureId motion;
     std::array<rg::TextureId, 4> gbuffer; ///< position, normal, geometric, albedo
-    rg::TextureId direct;                 ///< Converge: the reference_pt sample.
-    rg::TextureId indirect;               ///< Temporal and Mean: ReSTIR GI and specular rays.
+    /// diffuse, specular, diffuseAlbedo, specularAlbedo, emission (gpu::SignalSlots).
+    std::array<rg::TextureId, 5> signals;
+    rg::TextureId direct; ///< Converge: the reference_pt sample.
+    std::array<rg::TextureId, kDenoiserTextureCount> denoiserIn;  ///< Previous frame.
+    std::array<rg::TextureId, kDenoiserTextureCount> denoiserOut; ///< This frame.
+    /// À-Trous ping-pong: [buffer][diffuse, specular]; dn_temporal writes buffer 0.
+    std::array<std::array<rg::TextureId, 2>, 2> dnScratch;
     rg::TextureId historyIn;
     rg::TextureId historyOut;
     rg::TextureId distanceIn;
@@ -291,10 +301,19 @@ struct Renderer::Impl {
     /// diHistory[historyParity] holds the previous frame's reservoirs when diHistoryValid and
     /// emitterTable.rebuilds == diHistoryRebuilds (a Converge frame or a resize invalidates it).
     std::uint64_t diHistoryRebuilds = 0;
+    /// lightingKey() of the frame the reservoir and cache histories were written for, and of the
+    /// frame being rendered. A lighting change drops the reservoirs and clears the cache, whose
+    /// stored radiance would otherwise outlive the light that produced it.
+    std::uint64_t historyLighting = 0;
+    std::uint64_t frameLighting = 0;
     platform::Extent historyExtent;
     std::array<HistoryTexture, 2> history{};  ///< Rgba32Float ping-pong.
     std::array<HistoryTexture, 2> distance{}; ///< R32Float ping-pong.
     std::uint32_t historyParity = 0;
+    /// Created by the first Temporal frame; denoiserValid when the previous frame wrote them.
+    std::array<std::array<HistoryTexture, kDenoiserTextureCount>, 2> denoiser{};
+    platform::Extent denoiserExtent;
+    bool denoiserValid = false;
 
     FrameIds ids;
     SceneLayout scene;
@@ -363,32 +382,47 @@ struct Renderer::Impl {
     /// Declares the upload and BLAS passes for pending resources and imports every BLAS.
     /// Returns the BLAS versions the TLAS build reads.
     [[nodiscard]] std::vector<rg::AccelerationStructureId> declareUploads();
-    [[nodiscard]] Result<void> ensureHistory(platform::Extent extent);
+    /// Reservoir histories (recreated on resize), plus the denoiser's textures for a Temporal frame
+    /// (`withDenoiser`) or the accumulation history otherwise.
+    [[nodiscard]] Result<void> ensureHistory(platform::Extent extent, bool withDenoiser);
+    [[nodiscard]] Result<void> createReservoirHistory(platform::Extent extent);
     [[nodiscard]] Result<void> ensureRadianceCache();
     [[nodiscard]] Result<void> renderFrame(const FrameDesc& frame, const FrameTarget& target);
     [[nodiscard]] Result<FrameReadback> takeReadback();
 
     [[nodiscard]] gpu::GBufferSlots gbufferSlots(const rg::PassContext& context) const;
+    [[nodiscard]] gpu::SignalSlots signalSlots(const rg::PassContext& context) const;
+    /// A lighting pass adds to the diffuse and specular signals, dividing by the stored albedos.
+    void addToSignals(rg::PassBuilder& pass);
 
 private:
     // Frame declaration steps (frame.cpp), in pass order.
     [[nodiscard]] rg::TextureId createTarget(rhi::Format format, rhi::TextureUsage usage,
                                              std::string_view name);
     void declareTlas(std::span<const rg::AccelerationStructureId> blas, const FrameSlot& slot);
-    void declareGeometry(std::uint32_t historyIn, bool readbackDepth);
+    void declareGeometry(bool readbackDepth);
     /// Temporal and Mean: ReSTIR DI and indirect passes. Converge: the reference path tracer.
     void declareLighting(bool reference);
-    /// ReSTIR DI (restir_di.cpp): adds direct lighting to `ids.direct`.
+    /// ReSTIR DI (restir_di.cpp): adds direct lighting to `ids.signals`.
     void declareDirectLighting();
-    /// Radiance cache, ReSTIR GI and specular rays (restir_gi.cpp): writes `ids.indirect`.
+    /// Radiance cache, ReSTIR GI and specular rays (restir_gi.cpp): add to `ids.signals`.
     void declareIndirectLighting();
+    /// Mean and Converge: 1/N history and the Mirror-0 spatial pass, writing `ids.radiance`.
     void declareAccumulation(const FrameDesc& frame);
+    /// Temporal (denoise.cpp): the engine denoiser and remodulate, writing `ids.radiance`.
+    [[nodiscard]] Result<void> ensureDenoiser(platform::Extent extent);
+    void declareDenoiser(bool reset);
     void declareOutput(const FrameDesc& frame, const FrameTarget& target);
+    /// After a frame executes: marks what it wrote and flips the history parity.
+    void commitHistories(Accumulation accumulation);
     [[nodiscard]] Result<ReadbackLayout> declareReadbacks(const FrameTarget& target,
                                                           FrameSlot& slot);
 };
 
 /// Bindless storage slot of a graph texture.
+/// Hash of everything about `lights` that affects lighting, in world space.
+[[nodiscard]] std::uint64_t lightingKey(std::span<const LightDesc> lights);
+
 [[nodiscard]] inline std::uint32_t storageSlot(const rg::PassContext& context, rg::TextureId id) {
     return context.device().storageIndex(context.texture(id));
 }

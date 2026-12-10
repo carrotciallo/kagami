@@ -8,6 +8,7 @@
 import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
 import "kagami/shader_lib/passes.slang";
+import "common/signals.slang";
 import "common/atmosphere.slang";
 import "common/bsdf.slang";
 import "common/gbuffer.slang";
@@ -100,7 +101,7 @@ void specTraceMain(uint3 id : SV_DispatchThreadID)
     float3 radiance = mirror ? mirrorEmission(frame, origin, direction, found, x) : float3(0.0);
     if (found)
     {
-        radiance += vertexDirect(frame, x, random) + vertexIndirect(frame, x, kSpecTextureLod, random);
+        radiance += vertexDirect(frame, x, random) + vertexIndirect(frame, x, kSpecTextureLod, true, random);
     }
     else if (!mirror)
     {
@@ -111,6 +112,6 @@ void specTraceMain(uint3 id : SV_DispatchThreadID)
     {
         return;
     }
-    float4 indirect = gStorageTextures[gParams.indirect][id.xy];
-    gStorageTextures[gParams.indirect][id.xy] = float4(indirect.rgb + value, 1.0);
+    addSpecular(gParams.signals, id.xy, value, found ? length(x.position - r.position) : kMaxHitDistance,
+                frame.exposure);
 }

@@ -51,3 +51,32 @@ float pqEncode(float nits)
     float y = pow(saturate(nits / 10000.0), m1);
     return pow((c1 + c2 * y) / (1.0 + c3 * y), m2);
 }
+
+// GLSL.std.450 PackHalf2x16 / UnpackHalf2x16: unlike f32tof16, they need no Float16 or Int16
+// capability, which the device does not enable.
+uint packHalfPair(float2 v)
+{
+    return spirv_asm { result:$$uint = OpExtInst glsl450 PackHalf2x16 $v };
+}
+
+float2 unpackHalfPair(uint v)
+{
+    return spirv_asm { result:$$float2 = OpExtInst glsl450 UnpackHalf2x16 $v };
+}
+
+// Rounds a non-negative `x` to one of its two neighboring f16 values, choosing the upper one with
+// probability proportional to the distance from the lower: unbiased in expectation, so repeated
+// small exponential-average increments do not drift. `u` is uniform in [0, 1).
+float stochasticHalf(float x, float u)
+{
+    uint h = packHalfPair(float2(x, 0.0)) & 0xFFFF;
+    float nearest = unpackHalfPair(h).x;
+    if (nearest == x || x <= 0.0 || h >= 0x7BFF)
+    {
+        return nearest;
+    }
+    uint lo = nearest > x ? h - 1 : h;
+    float a = unpackHalfPair(lo).x;
+    float b = unpackHalfPair(lo + 1).x;
+    return u * (b - a) < x - a ? b : a;
+}

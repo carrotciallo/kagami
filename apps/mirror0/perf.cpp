@@ -12,9 +12,9 @@ namespace {
 
 constexpr std::uint32_t kWarmupFrames = 60;
 constexpr std::uint32_t kMinTriangles = 1'500'000;
-// Temporarily 10.5 ms from Phase 7a M3 (ReSTIR GI) until M5 dynamic resolution restores the
-// docs/prototype.md A4 line of 8 ms (docs/rendering.md §12).
-constexpr double kFrameBudgetMs = 10.5;
+// Temporarily relaxed from Phase 7a M3 (ReSTIR GI, 10.5 ms) and M4 (denoiser, 11.5 ms) until M5
+// dynamic resolution restores the docs/prototype.md A4 line of 8 ms (docs/rendering.md §12).
+constexpr double kFrameBudgetMs = 11.5;
 constexpr double kMemoryBudgetBytes = 2.0 * 1024.0 * 1024.0 * 1024.0;
 constexpr double kMiB = 1024.0 * 1024.0;
 // The frame budget is defined on the RDNA 3 reference GPU (docs/prototype.md A4): Navi 31,

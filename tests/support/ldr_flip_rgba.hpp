@@ -22,15 +22,27 @@ inline std::vector<std::uint8_t> flipRgbBytes(std::span<const std::uint8_t> rgba
     return rgb;
 }
 
-inline double meanFlip(std::span<const std::uint8_t> reference,
-                       std::span<const std::uint8_t> candidate, std::uint32_t width,
-                       std::uint32_t height) {
+inline ldr_flip::Comparison compareRgba(std::span<const std::uint8_t> reference,
+                                        std::span<const std::uint8_t> candidate,
+                                        std::uint32_t width, std::uint32_t height) {
     const auto referenceRgb = flipRgbBytes(reference);
     const auto candidateRgb = flipRgbBytes(candidate);
     return value(ldr_flip::compare({width, height, std::span<const std::uint8_t>(referenceRgb)},
                                    {width, height, std::span<const std::uint8_t>(candidateRgb)}),
-                 "LDR-FLIP comparison")
-        .mean;
+                 "LDR-FLIP comparison");
+}
+
+inline double meanFlip(std::span<const std::uint8_t> reference,
+                       std::span<const std::uint8_t> candidate, std::uint32_t width,
+                       std::uint32_t height) {
+    return compareRgba(reference, candidate, width, height).mean;
+}
+
+// Per-pixel LDR-FLIP error, row-major.
+inline std::vector<float> flipMap(std::span<const std::uint8_t> reference,
+                                  std::span<const std::uint8_t> candidate, std::uint32_t width,
+                                  std::uint32_t height) {
+    return compareRgba(reference, candidate, width, height).error;
 }
 
 } // namespace kagami::test

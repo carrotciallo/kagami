@@ -180,9 +180,29 @@ bool sampleSpecularLobe(BsdfLobes lobes, float3 n, float3 geometric, float3 v, f
 // does) or, with probability equal to the specular share, one reflection ray ending at the next
 // hit (NEE plus cache there). Tracing only glossy and metallic hits keeps the extra ray from
 // stalling whole waves on the common rough surfaces.
-float3 vertexIndirect(FrameConstants* frame, PathVertex x, float lod, inout Random random)
+// Indirect diffuse light at a front-facing hit whose cache cell no training path has reached: one
+// cosine-sampled bounce ending in NEE plus the cache at the next hit. A moving object enters new
+// cells every frame; without this its reflections go dark until the cache learns them.
+float3 uncachedIndirect(FrameConstants* frame, PathVertex x, float lod, inout Random random)
 {
-    float3 radiance = cachedIndirect(frame, x);
+    float3 direction = sampleDiffuseDirection(x.material.normal, x.geometric, random.next2());
+    PathVertex y;
+    if (!traceVertex(frame, offsetRayOrigin(x.position, x.geometric), direction, lod, y))
+    {
+        return x.lobes.diffuse * missRadiance(frame, direction);
+    }
+    return x.lobes.diffuse * (vertexDirect(frame, y, random) + cachedIndirect(frame, y));
+}
+
+// `traceMisses` adds that bounce on cache misses. spec_trace takes it: a reflection shows the miss
+// directly. gi_trace does not: on A4 it cost 1.5 ms there, for light the denoiser spreads anyway.
+float3 vertexIndirect(FrameConstants* frame, PathVertex x, float lod, bool traceMisses, inout Random random)
+{
+    float3 radiance = float3(0.0);
+    if (x.cacheable && !cacheLookup(frame, x.position, x.geometric, radiance) && traceMisses)
+    {
+        radiance = uncachedIndirect(frame, x, lod, random);
+    }
     float3 specular = lobeSpecularAlbedo(frame.bsdfLuts, x.lobes, x.material.roughness, dot(x.material.normal, x.v));
     if (x.material.roughness >= kSpecTraceMaxRoughness && all(x.lobes.diffuse > kMinCacheDiffuse))
     {

@@ -14,6 +14,7 @@
 import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
 import "kagami/shader_lib/passes.slang";
+import "common/signals.slang";
 import "common/color.slang";
 import "common/gbuffer.slang";
 import "common/geometry.slang";
@@ -121,8 +122,8 @@ void diReuseMain(uint3 id : SV_DispatchThreadID)
     if (reservoir.weight > 0.0 && any(e.value > 0.0) &&
         unoccluded(frame.tlas, offsetRayOrigin(r.position, r.geometric), e.direction, e.distance))
     {
-        float4 radiance = gStorageTextures[gParams.radiance][id.xy];
-        gStorageTextures[gParams.radiance][id.xy] = float4(radiance.rgb + e.value * reservoir.weight, 1.0);
+        addDiffuse(gParams.signals, id.xy, e.diffuse * reservoir.weight, e.distance, frame.exposure);
+        addSpecular(gParams.signals, id.xy, e.specular * reservoir.weight, e.distance, frame.exposure);
     }
     else
     {

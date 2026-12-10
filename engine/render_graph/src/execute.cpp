@@ -46,7 +46,7 @@ bool sameDesc(const rhi::BufferDesc& lhs, const rhi::BufferDesc& rhs) {
 
 } // namespace
 
-void RenderGraph::Impl::releaseSlot(SlotCache& slot) const {
+void RenderGraph::Impl::releaseEntries(SlotCache& slot) const {
     for (const PhysicalEntry& entry : slot.entries) {
         std::visit(
             [&](const auto& item) {
@@ -61,6 +61,10 @@ void RenderGraph::Impl::releaseSlot(SlotCache& slot) const {
             entry.payload);
     }
     slot.entries.clear();
+}
+
+void RenderGraph::Impl::releaseSlot(SlotCache& slot) const {
+    releaseEntries(slot);
     if (slot.block.isValid()) {
         device->destroyMemoryBlock(slot.block);
     }
@@ -70,7 +74,7 @@ void RenderGraph::Impl::releaseSlot(SlotCache& slot) const {
 }
 
 bool RenderGraph::Impl::cacheMatches(const SlotCache& slot) const {
-    if (slot.size != plan.blockBytes || slot.memoryTypeBits != plan.memoryTypeBits ||
+    if (slot.size < plan.blockBytes || slot.memoryTypeBits != plan.memoryTypeBits ||
         slot.entries.size() != plan.transients.size()) {
         return false;
     }
@@ -101,8 +105,22 @@ bool RenderGraph::Impl::cacheMatches(const SlotCache& slot) const {
 
 Result<void> RenderGraph::Impl::preparePhysical(SlotCache& slot) {
     if (!cacheMatches(slot)) {
-        // Retired through the RHI's deferred destruction: frames in flight keep using them.
-        releaseSlot(slot);
+        // Retired through the RHI's deferred destruction: frames in flight keep using them. A
+        // block that still fits is kept: the slot's previous frame has completed (beginFrame waits
+        // for it), and a second block alive next to the retired one could exceed the category
+        // budget.
+        if (slot.size >= plan.blockBytes && slot.memoryTypeBits == plan.memoryTypeBits) {
+            releaseEntries(slot);
+            // The new entries can land on the exact device-address ranges of the retired ones;
+            // destroying a retired buffer after its replacement exists would drop the shared
+            // range from GPU-assisted validation's address tracking. Plan changes are rare (mode
+            // switches, resizes), so wait and destroy the retired entries first.
+            if (auto idle = device->waitIdle(); !idle) {
+                return idle;
+            }
+        } else {
+            releaseSlot(slot);
+        }
         if (auto created = createPhysical(slot); !created) {
             releaseSlot(slot);
             return created;
@@ -129,17 +147,19 @@ Result<void> RenderGraph::Impl::createPhysical(SlotCache& slot) {
     if (plan.transients.empty()) {
         return {};
     }
-    auto block = device->createMemoryBlock(
-        rhi::MemoryBlockDesc{.size = plan.blockBytes,
-                             .memoryTypeBits = plan.memoryTypeBits,
-                             .category = rhi::MemoryCategory::TransientTargets,
-                             .debugName = "render_graph.transients"});
-    if (!block) {
-        return std::unexpected(block.error());
+    if (!slot.block.isValid()) {
+        auto block = device->createMemoryBlock(
+            rhi::MemoryBlockDesc{.size = plan.blockBytes,
+                                 .memoryTypeBits = plan.memoryTypeBits,
+                                 .category = rhi::MemoryCategory::TransientTargets,
+                                 .debugName = "render_graph.transients"});
+        if (!block) {
+            return std::unexpected(block.error());
+        }
+        slot.block = *block;
+        slot.size = plan.blockBytes;
+        slot.memoryTypeBits = plan.memoryTypeBits;
     }
-    slot.block = *block;
-    slot.size = plan.blockBytes;
-    slot.memoryTypeBits = plan.memoryTypeBits;
     for (const TransientPlacement& placement : plan.transients) {
         const Resource& r = resources[placement.resource];
         const rhi::MemoryPlacement where{.block = slot.block, .offset = placement.offset};

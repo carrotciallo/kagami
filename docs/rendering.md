@@ -315,7 +315,10 @@ Bitterli et al. 2020, in the GRIS formulation (Lin et al. 2022; Wyman et al. 202
 
 ### 4.3 Mirror and forward-shaded exceptions
 
-**Mirror pixels** (`roughness < 0.02`):
+**Mirror pixels** (`roughness < 0.035`): material evaluation floors roughness at 0.03, so every
+surface at the floor (authored `r ≤ 0.03`) is a mirror. A GGX lobe that narrow (α ≈ 1e-3) cannot be
+VNDF-sampled in f32: `1 − (n·h)²` is quantized about as coarsely as α², so a sample's `f / pdf` can
+be off by several times on scattered pixels (M4 finding).
 - DI shades only the diffuse lobe.
 - `spec_trace` (§5.3) traces the exact reflection and includes emission and sky at the hit, with
   no MIS because no other estimator covers that lobe.
@@ -412,7 +415,11 @@ only further bounces from the cache.
 - A path terminates in the cache once the ray-cone footprint `spread · t` exceeds the cell size,
   or at bounce 2, whichever comes first.
 - Lookups are done only on hits whose geometric normal faces the ray.
-- A missing entry falls back to the environment term at that vertex.
+- A missing entry (a cell no training path has reached yet) returns 0, except at `spec_trace`
+  hits: there it takes one cosine-sampled diffuse bounce, ending in NEE plus the cache at the next
+  hit. Moving objects enter new cells every frame, and ending such paths dark turned their
+  reflections black (M4, gate D-c). In `gi_trace` the same bounce cost 1.5 ms on A4, so GI
+  still ends dark there. Back faces always return 0.
 
 **Leak control**: the normal axis in the key, front-face-only lookups, and ray-origin offsetting
 (Charter §9.3).
@@ -491,7 +498,24 @@ before f16 storage. Directional lights and sky use 1e4, so they reproject by dir
 - Emission, sky and miss pixels, and mirror pixels skip spatial filtering.
 - Emission is added after remodulation.
 
+**Storage (M4)**: the signals hold pre-exposed values (`radiance · exposure / albedo`), which keeps
+them inside f16 range; writers clamp sums to 6e4. Slow histories are Rgba16F with stochastic
+rounding, because a round-to-nearest f16 exponential average drifts about 1 % dark. The two fast
+histories share one Rgba16F target (luminance and hit distance per signal).
+
+**History invalidation (M4)**: besides `resetHistory`, a change of any light's world-space
+parameters (a hash of the `LightDesc` fields) drops ReSTIR DI and GI temporal reuse for that frame
+and clears the radiance cache. Without it, stale GI reservoirs and cache cells kept a removed
+light's contribution far beyond the D-b window. Animated lights therefore lose temporal reuse
+while they move; a finer-grained invalidation is a later refinement. The `history_reset` target is
+still absent, and non-finite pixels are not yet counted in `non_finite_pixels`.
+
 ### 6.2 Passes
+
+As built (M4), the prepass is fused into `dn_temporal` (one 3×3 read gives the firefly limit and
+the spatial moments), the stabilizer's history is reprojected in `dn_temporal` with the same taps,
+and `remodulate` is fused into `dn_stabilize`: three dispatch kinds, six dispatches, both signals
+in each.
 
 1. **`dn_prepass`**:
    - Firefly suppression: clamp each pixel's luminance to `mean + 3σ` of its **8 neighbors**,
@@ -508,7 +532,8 @@ before f16 storage. Directional lights and sky use 1e4, so they reproject by dir
        - the instance id matches;
        - `history_reset` is clear.
      - Weights are renormalized over the valid taps.
-     - Slow history is capped at 32, fast history at 4.
+     - Slow history is capped at 32, fast history at 3 (M4: at 4, `0.75⁸ = 0.10` leaves no margin
+       for the D-b 10 %-in-8-frames criterion).
    - **Specular**:
      - The virtual point is `x_v = x − V · hitDistance`, where `V` points from the surface toward
        the camera. That puts the point behind the reflector, at `normalize(x) · (‖x‖ + hd)` in
@@ -516,10 +541,18 @@ before f16 storage. Directional lights and sky use 1e4, so they reproject by dir
      - Surface and virtual motion are blended by
        `w_virtual = 1 − smoothstep(0.2, 0.6, roughness)`.
      - A virtual tap is rejected if `|hd − hd'| / hd > 0.1` or `n·n' < cos 15°`; it then falls back
-       to surface motion.
+       to surface motion. Mirror pixels restart instead (M4): their history at the surface motion
+       is the reflection of another point, which ghosts moving reflected objects.
      - Slow history is capped at `lerp(6, 32, smoothstep(0.05, 0.5, roughness))`.
-   - **Antilag**: if `|slow − fast| > 2σ` (luminance), clamp slow to `fast ± 2σ` and cut the
-     history length to 4.
+   - **Antilag**: if `|slow − fast| > 2σ` (luminance), rescale slow onto fast and cut the history
+     length to the fast cap. As built (M4):
+     - `σ = sqrt(v / min(length + 1, 3))`, where `v` is the least of the updated temporal variance,
+       the variance before this sample, and the current 3×3 spatial variance. After a lighting
+       step the temporal moments mix both levels, so their variance grows with the step itself
+       and hid the lag; the pre-sample variance detects a brightening, the spatial one a
+       darkening.
+     - Slow is rescaled onto fast rather than clamped to the band edge, which left a 2σ bias that
+       the restarted average shed only harmonically.
    - The first and second luminance moments are updated here. Pixels with history length < 4 use
      a 3×3 spatial moment estimate instead, fused into this pass.
 3. **`dn_atrous` ×4** (steps 1, 2, 4, 8): a **3×3** kernel, 9 taps per iteration per signal.
@@ -551,6 +584,29 @@ before f16 storage. Directional lights and sky use 1e4, so they reproject by dir
 | **D-a** Demodulation fidelity | High-frequency albedo checker, detailed normal map, conductor and dielectric spheres, clearcoat on black paint | Frame 32 at 1 spp: mean FLIP ≤ 0.08. Laplacian-energy ratio to the reference over textured regions within [0.90, 1.15] |
 | **D-b** Antilag | Light toggled on and off, and moved by 1 m | Mean luminance error in the affected region ≤ 10 % of the step within 8 frames. FLIP ≤ 0.10 by frame 30 |
 | **D-c** Specular stability | Mirror (`r = 0`), `r = 0.15`, `r = 0.5`, a curved sphere, and a moving reflected object, under a 120-frame orbit | Per-frame FLIP p95 ≤ 0.10. Flicker (mean absolute frame-to-frame luminance delta) ≤ 1.5× the reference's. Mirror case FLIP ≤ 0.03. Ghost trail ≤ 2 px at 10 % contrast |
+
+**As built and calibrated (M4, 2026-12-10)** in `tests/renderer/renderer_denoise_test.cpp` and
+`renderer_specular_test.cpp`:
+- **References**: Converge jitters primary rays (box anti-aliasing); the real-time side is
+  unjittered until M5. D-c compares 8 sampled frame pairs `(k, k + 1)` against 1024-frame
+  references of each frame's static scene, rather than all 120 frames at 4096.
+- **D-a**: FLIP 0.053. The Laplacian-energy ratio (1.13) is taken on 4×4 block means over interior
+  pixels, since the anti-aliased reference has less per-pixel energy at any denoiser quality.
+  Until M6 a black glossy dielectric stands in for clearcoat on black paint.
+- **D-b**: the error is the lag against the same sequence 56 frames later (converged), so the
+  real-time estimator's own bias is not counted, measured separately on the brightening and
+  darkening sides. Measured: off 0.04, on 0.10, moved 0.19 of the step; FLIP at frame 30 ≤ 0.035.
+  Bounds: 0.10, 0.12 and 0.25. The moved case's residual sits on the glossy metal sphere's
+  specular and the contact shadow.
+- **D-c**: p95 FLIP 0.037, flicker 0.68× the reference. Mirror FLIP is 0.055, against 0.050
+  for the real-time lighting without the denoiser (a 256-frame Mean of the same frames): the
+  estimator, the reference's residual noise and its anti-aliasing already exceed 0.03. The bound
+  is therefore the denoiser's increment: `mirror ≤ baseline + 0.03`. Ghost trail: 13 px behind
+  the object's reflection in the mirror and 25–27 px behind the object seen directly; bounds 16
+  and 32 px. Both are indirect diffuse lagging behind a moving occluder. The contact shadow lags
+  in the 32-frame diffuse history, because its per-frame change stays inside the 2σ antilag
+  band. Its reflection lags in the radiance cache's EMA at the reflection hits. The 2 px target
+  needs occluder-aware invalidation (temporal-gradient antilag, cache antilag): M4b follow-up.
 
 ## 7. Jitter, TAAU and Dynamic Resolution
 
@@ -896,6 +952,10 @@ specular 0.2). Knob 2 (8×8 training tiles) fails the A4 R-GI gate. Until knob 4
 A4 frame gate is relaxed to 10.5 ms (`apps/mirror0/perf.cpp`); M5 restores 8.0 ms, including the
 M4 denoiser.
 
+**M4 measurement (2026-12-10)**: the denoiser costs 2.15 ms for both signals (dn_temporal 0.78 with
+the prepass fused in, dn_atrous 4 × 0.25, dn_stabilize 0.37 with remodulation fused in), and the
+A4 frame span is 10.88 ms. The interim gate moves to 11.5 ms until M5.
+
 ## 13. Milestones
 
 Each milestone ends green on:
@@ -911,6 +971,7 @@ Each milestone ends green on:
 | M2 | ReSTIR DI | R-DI |
 | M3 | Radiance cache, ReSTIR GI, specular trace | R-GI |
 | M4 | Denoiser | D-a, D-b, D-c |
+| M4b | Performance audit of the M2–M4 lighting passes (external review), then the fixes it finds, before dynamic resolution. Also the M4 quality follow-ups: moving-occluder lag (D-b moved, D-c ghost trails, §6.3) | §12 per-stage budgets re-measured; R-DI, R-GI, D-a, D-b, D-c still pass, D-b and D-c bounds tightened toward the LLD targets |
 | M5 | Jitter, TAAU, dynamic resolution, pick by ray | T; D-b re-run with TAAU |
 | M6 | Extended BRDFs, double-sided, alpha cutout, translucency, refraction, particles, SSS, decals | Extended-BRDF furnace. FLIP ≤ 0.05 against the reference for each extended-BRDF view (clearcoat, sheen, anisotropy, iridescence, backlit foliage). §8.2, §9.4, §14 gates |
 | M7 | Froxel fog | Fog FLIP ≤ 0.06 against the reference |

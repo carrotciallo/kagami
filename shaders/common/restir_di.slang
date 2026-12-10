@@ -31,7 +31,10 @@ static const float kDiNormalThreshold = 0.9;
 static const uint kDiSpatialNeighbors = 2;
 static const float kDiSpatialRadius = 30.0;
 // §4.3: below this roughness DI shades only the diffuse lobe; spec_trace owns the mirror reflection.
-static const float kMirrorRoughness = 0.02;
+// Material evaluation floors roughness at 0.03, so this classifies everything at the floor (authored
+// r ≤ 0.03) as a mirror. The GGX lobe there (α ≈ 1e-3) is too narrow for f32 sampling: 1 - (n·h)²
+// is quantized as coarsely as α², so f / pdf of a VNDF sample can be off by several times.
+static const float kMirrorRoughness = 0.035;
 
 // --- Packing ---
 
@@ -163,7 +166,9 @@ bool isFinite(FrameConstants* frame, DiSample s)
 // Unshadowed reflected radiance of `s` at `r`, in the sample's measure, plus the shadow ray.
 struct DiEval
 {
-    float3 value;
+    float3 value; // diffuse + specular
+    float3 diffuse;
+    float3 specular;
     float3 direction;
     float distance;
 };
@@ -172,6 +177,8 @@ DiEval evaluateSample(FrameConstants* frame, DiSample s, DiReceiver r)
 {
     DiEval e;
     e.value = float3(0.0);
+    e.diffuse = float3(0.0);
+    e.specular = float3(0.0);
     e.direction = float3(0.0, 0.0, 1.0);
     e.distance = 0.0;
     if (s.light == kDiLightNone || !r.valid)
@@ -245,8 +252,9 @@ DiEval evaluateSample(FrameConstants* frame, DiSample s, DiReceiver r)
         return e;
     }
     BsdfValue f = evaluateLobes(r.lobes, r.material.normal, r.v, e.direction);
-    float3 specular = r.material.roughness < kMirrorRoughness ? float3(0.0) : f.specular;
-    e.value = (f.diffuse + specular) * incident;
+    e.diffuse = f.diffuse * incident;
+    e.specular = r.material.roughness < kMirrorRoughness ? float3(0.0) : f.specular * incident;
+    e.value = e.diffuse + e.specular;
     return e;
 }
 

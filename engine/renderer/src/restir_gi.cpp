@@ -59,12 +59,7 @@ void Renderer::Impl::declareIndirectLighting() {
         import(giHistory[historyParity].buffer, giHistory[historyParity].written, "gi_history_in");
     ids.giHistoryOut = import(giHistory[1 - historyParity].buffer,
                               giHistory[1 - historyParity].written, "gi_history_out");
-    const std::uint64_t pixels = std::uint64_t{frameExtent.width} * frameExtent.height;
-    ids.giReservoirs =
-        graph.createBuffer(rhi::BufferDesc{.size = pixels * sizeof(gpu::GiReservoir),
-                                           .usage = rhi::BufferUsage::Storage,
-                                           .category = rhi::MemoryCategory::TransientTargets,
-                                           .debugName = "gi_reservoirs"});
+    ids.giReservoirs = ids.diReservoirs; // Sized for both (declareDirectLighting).
     if (clearCache || !cacheWritten) {
         // A new cache, or a scene, camera or light commit: start from empty slots.
         const bool clearStaging = !cacheWritten;
@@ -115,9 +110,10 @@ void Renderer::Impl::declareIndirectLighting() {
             c.commands().pushConstants(gpu::GiTraceParams{
                 .frame = frameAddress,
                 .gbuffer = gbufferSlots(c),
-                .indirect = storageSlot(c, ids.indirect),
+                .signals = signalSlots(c),
                 .motion = storageSlot(c, ids.motion),
                 .temporal = giTemporal,
+                .padding = 0,
                 .history = device->bufferAddress(c.buffer(ids.giHistoryIn)),
                 .surfaces = device->bufferAddress(c.buffer(ids.diHistoryIn)),
                 .reservoirs = device->bufferAddress(c.buffer(ids.giReservoirs))});
@@ -129,7 +125,7 @@ void Renderer::Impl::declareIndirectLighting() {
         pass.read(ids.diHistoryIn, rg::Access::StorageRead, kCompute);
         ids.radianceCache = pass.write(ids.radianceCache, rg::Access::StorageWrite, kCompute);
         ids.giReservoirs = pass.write(ids.giReservoirs, rg::Access::StorageWrite, kCompute);
-        ids.indirect = pass.write(ids.indirect, rg::Access::StorageWrite, kCompute);
+        addToSignals(pass);
     }
     {
         auto pass = graph.addPass("gi_reuse", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
@@ -137,29 +133,30 @@ void Renderer::Impl::declareIndirectLighting() {
             c.commands().pushConstants(
                 gpu::GiReuseParams{.frame = frameAddress,
                                    .gbuffer = gbufferSlots(c),
-                                   .indirect = storageSlot(c, ids.indirect),
+                                   .signals = signalSlots(c),
+                                   .padding = 0,
                                    .reservoirs = device->bufferAddress(c.buffer(ids.giReservoirs)),
                                    .history = device->bufferAddress(c.buffer(ids.giHistoryOut))});
             c.commands().dispatch(groups[0], groups[1], 1);
         });
         readShading(pass);
         pass.read(ids.giReservoirs, rg::Access::StorageRead, kCompute);
-        ids.indirect = pass.write(ids.indirect, rg::Access::StorageWrite, kCompute);
+        addToSignals(pass);
         ids.giHistoryOut = pass.write(ids.giHistoryOut, rg::Access::StorageWrite, kCompute);
     }
     {
         auto pass =
             graph.addPass("spec_trace", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
                 c.commands().bindPipeline(pipelines.specTrace);
-                c.commands().pushConstants(
-                    gpu::SpecTraceParams{.frame = frameAddress,
-                                         .gbuffer = gbufferSlots(c),
-                                         .indirect = storageSlot(c, ids.indirect)});
+                c.commands().pushConstants(gpu::SpecTraceParams{.frame = frameAddress,
+                                                                .gbuffer = gbufferSlots(c),
+                                                                .signals = signalSlots(c),
+                                                                .padding = 0});
                 c.commands().dispatch(groups[0], groups[1], 1);
             });
         readShading(pass);
         ids.radianceCache = pass.write(ids.radianceCache, rg::Access::StorageWrite, kCompute);
-        ids.indirect = pass.write(ids.indirect, rg::Access::StorageWrite, kCompute);
+        addToSignals(pass);
     }
     for (const rg::BufferId b : {ids.radianceCache, ids.cacheStaging, ids.giHistoryIn,
                                  ids.giHistoryOut, ids.diHistoryIn, ids.diHistoryOut}) {

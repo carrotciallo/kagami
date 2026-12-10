@@ -13,6 +13,8 @@ kagami_add_slang_spirv(kagami_shaders
         gi_trace.slang
         gi_reuse.slang
         spec_trace.slang
+        denoise.slang
+        denoise_filter.slang
         accumulate.slang
         spatial.slang
         output.slang
