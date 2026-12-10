@@ -156,9 +156,13 @@ struct PointerLockEvent {
     bool locked = false;
 };
 
+/// The window's display color information has changed; query Window::displayColorInfo().
+struct DisplayColorChanged {};
+
 using WindowEventPayload =
     std::variant<CloseRequestedEvent, ResizeEvent, FocusEvent, KeyEvent, TextEvent, MouseMoveEvent,
-                 MouseDeltaEvent, MouseButtonEvent, ScrollEvent, PointerLockEvent>;
+                 MouseDeltaEvent, MouseButtonEvent, ScrollEvent, PointerLockEvent,
+                 DisplayColorChanged>;
 
 struct WindowEvent {
     std::uint64_t timestampNs = 0;

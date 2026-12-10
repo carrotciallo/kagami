@@ -41,6 +41,10 @@ struct xkb_state;
 struct libdecor;
 struct libdecor_frame;
 struct libdecor_configuration;
+struct wp_color_manager_v1;
+struct wp_color_management_surface_feedback_v1;
+struct wp_image_description_v1;
+struct wp_image_description_info_v1;
 
 namespace kagami::platform::detail {
 
@@ -65,6 +69,7 @@ public:
     [[nodiscard]] double contentScale() const override { return scale_; }
     [[nodiscard]] NativeWindowHandle nativeHandle() const override;
     [[nodiscard]] WindowBackend backend() const override { return WindowBackend::Wayland; }
+    [[nodiscard]] DisplayColorInfo displayColorInfo() const override { return displayColor_; }
     Result<void> setPointerLocked(bool locked) override;
     [[nodiscard]] bool pointerLocked() const override { return pointerLocked_; }
 
@@ -94,6 +99,13 @@ private:
     void onLibdecorConfigure(libdecor_frame* frame, libdecor_configuration* configuration);
     void destroyDecorations() noexcept;
     void destroyInput() noexcept;
+    void bindColorManager(wl_registry* registry, std::uint32_t name, std::uint32_t version);
+    void createColorFeedback();
+    void queryDisplayColor();
+    void readDisplayColor(wp_image_description_v1* description);
+    void finishDisplayColor();
+    void destroyColorQuery() noexcept;
+    void destroyDisplayColor() noexcept;
     Result<void> dispatchPending();
     void bindGlobal(wl_registry* registry, std::uint32_t name, const char* interface,
                     std::uint32_t version);
@@ -134,6 +146,19 @@ private:
     wp_cursor_shape_manager_v1* cursorShapeManager_ = nullptr;
 
     wl_surface* surface_ = nullptr;
+    wp_color_manager_v1* colorManager_ = nullptr;
+    wp_color_management_surface_feedback_v1* colorFeedback_ = nullptr;
+    wp_image_description_v1* colorDescription_ = nullptr;
+    wp_image_description_info_v1* colorInformation_ = nullptr;
+    DisplayColorInfo displayColor_;
+    DisplayColorInfo pendingColor_;
+    std::uint32_t targetPeak_ = 0;
+    std::uint32_t targetMaxCll_ = 0;
+    std::uint32_t encodingPeak_ = 0;
+    std::optional<std::uint32_t> targetMinimum_;
+    bool colorParametric_ = false;
+    bool colorIcc_ = false;
+    bool colorPq_ = false;
     xdg_surface* xdgSurface_ = nullptr;
     xdg_toplevel* toplevel_ = nullptr;
     zxdg_toplevel_decoration_v1* toplevelDecoration_ = nullptr;

@@ -104,6 +104,7 @@ Result<void> WaylandWindow::connect(const WindowDesc& desc) {
     };
     surface_ = wl_compositor_create_surface(compositor_);
     wl_surface_add_listener(surface_, &kSurfaceListener, this);
+    createColorFeedback();
 
     if (fractionalScaleManager_ != nullptr && viewporter_ != nullptr) {
         static constexpr wp_fractional_scale_v1_listener kFractionalListener{
@@ -146,6 +147,8 @@ void WaylandWindow::bindGlobal(wl_registry* registry, std::uint32_t name, const 
     };
     if (iface == wl_compositor_interface.name && version >= 4) {
         compositor_ = static_cast<wl_compositor*>(bind(&wl_compositor_interface, 6));
+    } else if (iface == "wp_color_manager_v1") {
+        bindColorManager(registry, name, version);
     } else if (iface == xdg_wm_base_interface.name) {
         static constexpr xdg_wm_base_listener kWmBaseListener{
             .ping = [](void*, xdg_wm_base* base,
@@ -290,6 +293,7 @@ Result<void> WaylandWindow::pollEvents(std::vector<WindowEvent>& out) {
 }
 
 WaylandWindow::~WaylandWindow() {
+    destroyDisplayColor();
     destroyInput();
     destroyDecorations();
     destroyIf(fractionalScale_, wp_fractional_scale_v1_destroy);

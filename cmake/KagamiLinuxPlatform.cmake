@@ -11,11 +11,20 @@
 enable_language(C)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(KAGAMI_WAYLAND_CLIENT REQUIRED IMPORTED_TARGET GLOBAL wayland-client>=1.22)
+if(KAGAMI_BUILD_TESTS)
+    pkg_check_modules(KAGAMI_WAYLAND_SERVER REQUIRED IMPORTED_TARGET GLOBAL wayland-server>=1.22)
+endif()
 pkg_check_modules(KAGAMI_XKBCOMMON REQUIRED IMPORTED_TARGET GLOBAL xkbcommon>=1.5)
 pkg_check_modules(KAGAMI_LIBDECOR REQUIRED libdecor-0>=0.2)
 pkg_check_modules(KAGAMI_LIBUDEV REQUIRED IMPORTED_TARGET GLOBAL libudev)
 pkg_check_modules(KAGAMI_WAYLAND_PROTOCOLS REQUIRED wayland-protocols>=1.32)
 pkg_get_variable(_kagami_wp_dir wayland-protocols pkgdatadir)
+# Version 1.41 introduced color-management v1; 1.47 adds the v2 ready/changed events.
+# Fetch XML data only on older systems, including Ubuntu 24.04's 1.34.
+if(KAGAMI_WAYLAND_PROTOCOLS_VERSION VERSION_LESS 1.47)
+    FetchContent_MakeAvailable(kagami_wayland_protocols_source)
+    set(_kagami_wp_dir "${kagami_wayland_protocols_source_SOURCE_DIR}")
+endif()
 pkg_get_variable(_kagami_wayland_scanner wayland-scanner wayland_scanner)
 if(NOT _kagami_wayland_scanner)
     find_program(_kagami_wayland_scanner wayland-scanner REQUIRED)
@@ -29,6 +38,7 @@ else()
 endif()
 
 set(_kagami_wayland_protocols
+    staging/color-management/color-management-v1.xml
     stable/xdg-shell/xdg-shell.xml
     stable/viewporter/viewporter.xml
     unstable/xdg-decoration/xdg-decoration-unstable-v1.xml
@@ -46,15 +56,17 @@ foreach(_xml IN LISTS _kagami_wayland_protocols)
     set(_xml_abs "${_kagami_wp_dir}/${_xml}")
     set(_header "${_kagami_protocol_dir}/${_name}-client-protocol.h")
     set(_code "${_kagami_protocol_dir}/${_name}-protocol.c")
+    set(_server_header "${_kagami_protocol_dir}/${_name}-server-protocol.h")
     add_custom_command(
-        OUTPUT "${_header}" "${_code}"
+        OUTPUT "${_header}" "${_code}" "${_server_header}"
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${_kagami_protocol_dir}"
         COMMAND "${_kagami_wayland_scanner}" client-header "${_xml_abs}" "${_header}"
         COMMAND "${_kagami_wayland_scanner}" private-code "${_xml_abs}" "${_code}"
+        COMMAND "${_kagami_wayland_scanner}" server-header "${_xml_abs}" "${_server_header}"
         DEPENDS "${_xml_abs}"
         COMMENT "wayland-scanner: ${_name}"
         VERBATIM)
-    list(APPEND _kagami_protocol_sources "${_code}" "${_header}")
+    list(APPEND _kagami_protocol_sources "${_code}" "${_header}" "${_server_header}")
 endforeach()
 
 add_library(kagami_wayland_protocols STATIC ${_kagami_protocol_sources})

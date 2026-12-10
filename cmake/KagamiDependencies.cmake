@@ -3,6 +3,14 @@
 
 include(FetchContent)
 
+# --- Wayland protocols (MIT), 1.47 released 2025-12-15 -----------------------------------------
+# Official-source GitHub mirror avoids freedesktop GitLab's interactive download challenge.
+FetchContent_Declare(kagami_wayland_protocols_source
+    URL "https://github.com/wayland-mirror/wayland-protocols/archive/refs/tags/1.47.tar.gz"
+    URL_HASH SHA256=dd2df14ab5f41038257aaedcc4b5fb9ac0ee018f3f0f94af9097028e60d33223
+    DOWNLOAD_EXTRACT_TIMESTAMP ON
+    SOURCE_SUBDIR _kagami_protocol_data_only)
+
 # --- Slang (Apache-2.0 WITH LLVM-exception), exact release pin --------------------------------
 set(KAGAMI_SLANG_VERSION "2026.22.1")
 if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_HOST_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
