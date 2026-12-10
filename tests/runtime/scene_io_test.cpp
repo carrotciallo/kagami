@@ -3,6 +3,7 @@
 // path-qualified rejection of malformed source scenes.
 
 #include <kagami/core/guid.hpp>
+#include <kagami/runtime/components.hpp>
 #include <kagami/runtime/scene_io.hpp>
 
 #include <doctest/doctest.h>
@@ -11,6 +12,7 @@
 #include <cstddef>
 #include <iterator>
 #include <ranges>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -160,6 +162,27 @@ TEST_CASE("malformed scenes are rejected with the offending path") {
               R"({"schema_version": 2, "entities": [{"id": 1, "components": {"Name": {"value": ")" +
               longName + R"("}}}]})")
               .find("at most 63") != std::string::npos);
+
+    // String64 is NUL-padded and read back with strnlen, so an embedded NUL would silently
+    // truncate the value instead of failing. Both String64 fields (Name::value, Script::name)
+    // reject one at the scene boundary.
+    CHECK(errorOf(R"({"schema_version": 2, "entities": [{"id": 1, "components":
+                    {"Name": {"value": "a\u0000b"}}}]})")
+              .find("without NUL") != std::string::npos);
+    CHECK(errorOf(R"({"schema_version": 2, "entities": [{"id": 1, "components":
+                    {"Script": {"name": "a\u0000b"}}}]})")
+              .find("without NUL") != std::string::npos);
+
+    // A rejected read leaves the destination untouched: the NUL is refused before any byte is
+    // written into the fixed-size buffer, so a pre-filled Name keeps its contents.
+    runtime::Name untouched{};
+    untouched.value.front() = 'Z';
+    runtime::Name before = untouched;
+    const auto read =
+        runtime::readStructJson(runtime::reflection::kNameInfo, R"({"value": "a\u0000b"})",
+                                std::as_writable_bytes(std::span(&untouched, 1)));
+    CHECK_FALSE(read.has_value());
+    CHECK(untouched.value == before.value);
 
     const std::vector<std::byte> truncated(6, std::byte{0});
     CHECK_FALSE(runtime::readCookedScene(truncated).has_value());

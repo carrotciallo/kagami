@@ -100,7 +100,8 @@ TEST_CASE("pick resolves entity and absolute position far from the origin") {
     CHECK(std::abs(pick.position.z - origin.z) < 1.0e-3);
 }
 
-TEST_CASE("depth readback preserves Reverse-Z and the nearest surface at odd extents") {
+TEST_CASE("depth readback preserves Reverse-Z and the nearest surface at odd extents" *
+          doctest::test_suite("gpu-smoke")) {
     const RendererFixture f;
     const auto quad = f.addMesh(makeQuad());
     const auto material = f.addMaterial({});

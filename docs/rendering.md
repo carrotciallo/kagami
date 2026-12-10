@@ -978,6 +978,14 @@ Each milestone ends green on:
 | M8 | scRGB, peak-luminance query, DRT presets, AgX, post-processing | §10.4, §10.3 AgX test, §11 gates |
 | M9 | Optical gallery, VLM gate, budget test, external audit, docs | VLM gate. §12 budgets |
 
+**Running renderer tests** (the labels include the renderer and runtime groups):
+`ctest --preset dev -L '^gpu-smoke$' --output-on-failure` selects depth/visibility readback and a cooked-room frame smoke test;
+`ctest --preset dev -L '^gpu-quality$' --output-on-failure` selects the remaining cases, including
+reference lighting, IES/gobo and ReSTIR. Both include Sync and GPU-AV; the runtime tests retain
+their cooked-asset fixture. Set `KAGAMI_REQUIRE_GPU=1` when a real GPU pass is required.
+`ctest --preset dev -L '^gpu$'` and the unchanged default presets still run both groups,
+along with their other GPU tests.
+
 **Gate resolution**: Converge references are generated live, at 480×270 (4096 frames takes about
 10–20 s per view). Committed goldens under `tests/data/goldens/` stay ≤ 960×540 and are used only
 for regression.

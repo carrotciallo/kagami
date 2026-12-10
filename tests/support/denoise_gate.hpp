@@ -4,7 +4,6 @@
 // masks from the VisBuffer readback.
 #pragma once
 
-#include "flip_compare.hpp"
 #include "gpu_test_support.hpp"
 #include "restir_gate.hpp"
 

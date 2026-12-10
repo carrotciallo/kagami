@@ -360,12 +360,11 @@ if(NOT CMAKE_CROSSCOMPILING)
         renderer/renderer_ies_test.cpp
         renderer/renderer_restir_test.cpp
         renderer/renderer_denoise_test.cpp
-        renderer/renderer_specular_test.cpp
-        support/flip_compare.cpp)
+        renderer/renderer_specular_test.cpp)
     # kagami::runtime only for buildMeshlets (the renderer uploads prebuilt meshlets);
     # kagami_cooker for the IES cooker that feeds the profile gates.
     target_link_libraries(kagami_renderer_gpu_tests PRIVATE kagami::renderer kagami::runtime
-        kagami_cooker kagami_flip doctest::doctest)
+        kagami_cooker kagami_ldr_flip doctest::doctest)
     target_compile_definitions(kagami_renderer_gpu_tests PRIVATE
         KAGAMI_RHI_SPIRV_DIR="${CMAKE_CURRENT_BINARY_DIR}/spirv"
         KAGAMI_SHADER_DIR="${KAGAMI_SHADER_DIR}")
@@ -373,11 +372,16 @@ if(NOT CMAKE_CROSSCOMPILING)
     target_include_directories(kagami_renderer_gpu_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
     add_dependencies(kagami_renderer_gpu_tests kagami_shaders)
     foreach(_pass IN ITEMS sync gpuav)
-        add_test(NAME renderer.gpu.${_pass} COMMAND kagami_renderer_gpu_tests)
-        set_tests_properties(renderer.gpu.${_pass} PROPERTIES
-            SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu
+        add_test(NAME renderer.gpu.smoke.${_pass}
+            COMMAND kagami_renderer_gpu_tests "--test-suite=gpu-smoke")
+        add_test(NAME renderer.gpu.quality.${_pass}
+            COMMAND kagami_renderer_gpu_tests "--test-suite-exclude=gpu-smoke")
+        set_tests_properties(renderer.gpu.smoke.${_pass} renderer.gpu.quality.${_pass} PROPERTIES
+            SKIP_RETURN_CODE 77 RESOURCE_LOCK gpu
             FAIL_REGULAR_EXPRESSION "${_kagami_validation_log_pattern}"
             ENVIRONMENT "KAGAMI_TEST_VALIDATION=${_pass};${_kagami_gpu_test_env}")
+        set_tests_properties(renderer.gpu.smoke.${_pass} PROPERTIES LABELS "gpu;gpu-smoke")
+        set_tests_properties(renderer.gpu.quality.${_pass} PROPERTIES LABELS "gpu;gpu-quality" TIMEOUT 1800)
     endforeach()
 
     # Cooks assets/mirror0 for the suites that load the room (FIXTURES_REQUIRED mirror0_assets).
@@ -394,10 +398,10 @@ if(NOT CMAKE_CROSSCOMPILING)
 
     # Runtime suite: the Mirror-0 room through world, assets and frame builder.
     add_executable(kagami_runtime_gpu_tests
-        rhi/rhi_gpu_main.cpp runtime/runtime_gpu_test.cpp support/flip_compare.cpp)
+        rhi/rhi_gpu_main.cpp runtime/runtime_gpu_test.cpp)
     # The hot-reload case cooks its own sources in-process.
     target_link_libraries(kagami_runtime_gpu_tests PRIVATE
-        kagami::runtime kagami_cooker kagami_stb kagami_flip doctest::doctest)
+        kagami::runtime kagami_cooker kagami_stb kagami_ldr_flip doctest::doctest)
     target_compile_definitions(kagami_runtime_gpu_tests PRIVATE
         KAGAMI_RHI_SPIRV_DIR="${CMAKE_CURRENT_BINARY_DIR}/spirv"
         KAGAMI_SHADER_DIR="${KAGAMI_SHADER_DIR}"
@@ -407,23 +411,25 @@ if(NOT CMAKE_CROSSCOMPILING)
         "${CMAKE_CURRENT_SOURCE_DIR}/support" "${CMAKE_CURRENT_SOURCE_DIR}/renderer")
     add_dependencies(kagami_runtime_gpu_tests kagami_shaders)
     foreach(_pass IN ITEMS sync gpuav)
-        add_test(NAME runtime.gpu.${_pass} COMMAND kagami_runtime_gpu_tests)
-        set_tests_properties(runtime.gpu.${_pass} PROPERTIES
-            SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu FIXTURES_REQUIRED mirror0_assets
+        add_test(NAME runtime.gpu.smoke.${_pass}
+            COMMAND kagami_runtime_gpu_tests "--test-suite=gpu-smoke")
+        add_test(NAME runtime.gpu.quality.${_pass}
+            COMMAND kagami_runtime_gpu_tests "--test-suite-exclude=gpu-smoke")
+        set_tests_properties(runtime.gpu.smoke.${_pass} runtime.gpu.quality.${_pass} PROPERTIES
+            SKIP_RETURN_CODE 77 RESOURCE_LOCK gpu FIXTURES_REQUIRED mirror0_assets
             FAIL_REGULAR_EXPRESSION "${_kagami_validation_log_pattern}"
             ENVIRONMENT "KAGAMI_TEST_VALIDATION=${_pass};${_kagami_gpu_test_env}")
+        set_tests_properties(runtime.gpu.smoke.${_pass} PROPERTIES LABELS "gpu;gpu-smoke")
+        set_tests_properties(runtime.gpu.quality.${_pass} PROPERTIES LABELS "gpu;gpu-quality" TIMEOUT 1800)
     endforeach()
 
     # MCP suite: tools, transactions and perception against the rendered room.
     add_executable(kagami_agent_mcp_gpu_tests
         rhi/rhi_gpu_main.cpp
         agent_mcp/mcp_gpu_test.cpp
-        agent_mcp/mcp_long_gpu_test.cpp
-        support/flip_compare.cpp)
-    # clang-analyzer follows a malloc path inside the vendored FLIP.h; the wrapper is not linted.
-    set_source_files_properties(support/flip_compare.cpp PROPERTIES SKIP_LINTING ON)
+        agent_mcp/mcp_long_gpu_test.cpp)
     target_link_libraries(kagami_agent_mcp_gpu_tests PRIVATE
-        kagami::agent_mcp kagami_stb kagami_flip doctest::doctest)
+        kagami::agent_mcp kagami_stb kagami_ldr_flip doctest::doctest)
     target_compile_definitions(kagami_agent_mcp_gpu_tests PRIVATE
         KAGAMI_RHI_SPIRV_DIR="${CMAKE_CURRENT_BINARY_DIR}/spirv"
         KAGAMI_SHADER_DIR="${KAGAMI_SHADER_DIR}"
@@ -567,8 +573,39 @@ endif()
 
 # Phase 6 Luau host.
 target_sources(kagami_runtime_tests PRIVATE runtime/script_test.cpp)
+target_include_directories(kagami_runtime_tests PRIVATE "${PROJECT_SOURCE_DIR}/engine/runtime/src")
+target_link_libraries(kagami_runtime_tests PRIVATE Luau.VM)
 
 # Phase 6 automated MCP gate.
 if(TARGET kagami_agent_mcp_gpu_tests)
     target_sources(kagami_agent_mcp_gpu_tests PRIVATE agent_mcp/mcp_gate_gpu_test.cpp)
+endif()
+
+# --- Original LDR-FLIP and render-demo goldens (test-only, no NVIDIA FLIP dependency) --------------
+add_library(kagami_ldr_flip STATIC support/ldr_flip.cpp)
+target_include_directories(kagami_ldr_flip PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/support")
+target_link_libraries(kagami_ldr_flip PUBLIC kagami::core)
+kagami_configure_target(kagami_ldr_flip)
+
+add_executable(kagami_ldr_flip_tests renderer/ldr_flip_test.cpp)
+target_link_libraries(kagami_ldr_flip_tests PRIVATE kagami_ldr_flip doctest::doctest_with_main)
+kagami_configure_target(kagami_ldr_flip_tests)
+add_test(NAME renderer.ldr_flip COMMAND kagami_ldr_flip_tests)
+
+add_executable(kagami_render_demo_compare renderer/render_demo_compare.cpp)
+target_link_libraries(kagami_render_demo_compare PRIVATE kagami_ldr_flip kagami::platform)
+kagami_configure_target(kagami_render_demo_compare)
+
+if(UNIX)
+    foreach(_pass IN ITEMS sync gpuav)
+        add_test(NAME renderer.render_demo.golden.${_pass}
+            COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/support/render_demo_golden.sh"
+                $<TARGET_FILE:kagami_renderer_gpu_tests> $<TARGET_FILE:kagami_render_demo>
+                $<TARGET_FILE:kagami_render_demo_compare>
+                "${CMAKE_CURRENT_SOURCE_DIR}/data/render_demo_avocado.ppm" ${_pass})
+        set_tests_properties(renderer.render_demo.golden.${_pass} PROPERTIES
+            SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu
+            FAIL_REGULAR_EXPRESSION "${_kagami_validation_log_pattern}"
+            ENVIRONMENT "${_kagami_gpu_test_env}")
+    endforeach()
 endif()

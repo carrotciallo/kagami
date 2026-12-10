@@ -5,8 +5,8 @@
 // view lit without the profile (the M1 real-time path's own noise floor exceeds 0.04 there).
 
 #include "cook_ies.hpp"
-#include "flip_compare.hpp"
 #include "ies_text.hpp"
+#include "ldr_flip_rgba.hpp"
 #include "renderer_fixtures.hpp"
 
 #include <kagami/core/color.hpp>
@@ -291,7 +291,7 @@ std::vector<std::uint8_t> displayBytes(const renderer::FrameReadback& frame) {
     frame.accumulation = renderer::Accumulation::Temporal;
     const auto realtime =
         displayBytes(f.render(frame, {.extent = kViewExtent, .readbacks = Readback::Display}, 64));
-    return meanFlip(reference, realtime, kViewExtent.width, kViewExtent.height);
+    return static_cast<float>(meanFlip(reference, realtime, kViewExtent.width, kViewExtent.height));
 }
 
 } // namespace

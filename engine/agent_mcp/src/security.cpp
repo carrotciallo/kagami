@@ -10,15 +10,7 @@
 namespace kagami::agent_mcp {
 namespace {
 
-constexpr std::string_view kShellCharacters = "`$;|&<>\\";
 constexpr std::string_view kTempPrefix = "/tmp/kagami-";
-
-[[nodiscard]] bool shellLike(std::string_view text) {
-    return std::ranges::any_of(text, [](char c) {
-        const auto byte = static_cast<unsigned char>(c);
-        return byte < 0x20U || byte == 0x7FU || kShellCharacters.contains(c);
-    });
-}
 
 /// `text` in double quotes with quotes, backslashes and control bytes escaped (libstdc++ 14
 /// has no "{:?}").
@@ -50,40 +42,6 @@ constexpr std::string_view kTempPrefix = "/tmp/kagami-";
 }
 
 } // namespace
-
-std::optional<std::string> rejectShellLike(yyjson_val* value, yyjson_val const* program) {
-    // Iterative: argument nesting depth is caller-controlled.
-    std::vector<yyjson_val*> pending{value};
-    while (!pending.empty()) {
-        const yyjson_val* current = pending.back();
-        pending.pop_back();
-        if (yyjson_is_str(current) && current != program) {
-            const std::string_view text(yyjson_get_str(current), yyjson_get_len(current));
-            if (shellLike(text)) {
-                return std::format("argument text {} holds a control character or one of {}",
-                                   quoted(text), kShellCharacters);
-            }
-            continue;
-        }
-        if (yyjson_is_arr(current)) {
-            yyjson_val* item = nullptr;
-            yyjson_arr_iter iter = yyjson_arr_iter_with(current);
-            while ((item = yyjson_arr_iter_next(&iter)) != nullptr) {
-                pending.push_back(item);
-            }
-            continue;
-        }
-        if (yyjson_is_obj(current)) {
-            yyjson_val* key = nullptr;
-            yyjson_obj_iter iter = yyjson_obj_iter_with(current);
-            while ((key = yyjson_obj_iter_next(&iter)) != nullptr) {
-                pending.push_back(key);
-                pending.push_back(yyjson_obj_iter_get_val(key));
-            }
-        }
-    }
-    return std::nullopt;
-}
 
 namespace {
 

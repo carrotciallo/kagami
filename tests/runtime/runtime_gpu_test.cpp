@@ -52,7 +52,8 @@ struct RoomFixture : RendererFixture {
 
 } // namespace
 
-TEST_CASE("Mirror-0 room loads, simulates and renders with motion and picks") {
+TEST_CASE("Mirror-0 room loads, simulates and renders with motion and picks" *
+          doctest::test_suite("gpu-smoke")) {
     RoomFixture room;
     CHECK(room.assets.assets().size() == 6); // room, plinth, four sample models.
     CHECK(room.world.registry().size() == 11);

@@ -209,8 +209,8 @@ TEST_CASE("D-a: demodulated denoising keeps texture and normal-map detail") {
         },
         [&](std::uint32_t, const renderer::FrameReadback& r) { realtime = r; });
 
-    const float flip = meanFlip(displayBytes(reference), displayBytes(realtime), kGateExtent.width,
-                                kGateExtent.height);
+    const auto flip = static_cast<float>(meanFlip(displayBytes(reference), displayBytes(realtime),
+                                                  kGateExtent.width, kGateExtent.height));
     const std::array<std::uint32_t, 2> textured{0, 1};
     const std::vector<bool> mask = interiorMask(pixelInstances(realtime), textured);
     const double ratio = laplacianEnergy(displayLuminance(realtime), mask) /
@@ -290,8 +290,8 @@ AntilagResult runAntilag(const RendererFixture& f, const renderer::FrameDesc& be
             if (i == kAt8) {
                 at8 = r;
             } else if (i == kAt30) {
-                result.flip30 = meanFlip(displayBytes(refAfter), displayBytes(r), kGateExtent.width,
-                                         kGateExtent.height);
+                result.flip30 = static_cast<float>(meanFlip(displayBytes(refAfter), displayBytes(r),
+                                                            kGateExtent.width, kGateExtent.height));
             } else {
                 result.error8 = relativeError(at8, r);
             }
