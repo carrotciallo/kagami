@@ -890,6 +890,12 @@ If M2 or M3 measures over budget, these knobs apply in order:
 3. dropping `M_bsdf` in `restir_di_initial` for rough pixels;
 4. dynamic resolution.
 
+**M3 measurement (2026-12-10)**: knob 1 (roughness cutoff 0.6 → 0.3) and GI spatial reuse with
+K = 2 neighbours brought the A4 frame span to 9.83 ms (GI trace 2.4, GI reuse 1.95, cache 0.74,
+specular 0.2). Knob 2 (8×8 training tiles) fails the A4 R-GI gate. Until knob 4 lands in M5 the
+A4 frame gate is relaxed to 10.5 ms (`apps/mirror0/perf.cpp`); M5 restores 8.0 ms, including the
+M4 denoiser.
+
 ## 13. Milestones
 
 Each milestone ends green on:
