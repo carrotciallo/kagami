@@ -97,7 +97,19 @@ static const int2 kTapOffsets[8] = { int2(-1, -1), int2(0, -1), int2(1, -1), int
                                      int2(1, 0),   int2(-1, 1), int2(0, 1),  int2(1, 1) };
 static const float kTapWeights[8] = { 0.0625, 0.125, 0.0625, 0.125, 0.125, 0.0625, 0.125, 0.0625 };
 
-// Both signals share the neighbor geometry loads: one 3×3 pass reads each tap's G-buffer once.
+// 5-tap cross kernel for larger steps (step >= 2): halves random texture fetches.
+static const int2 kCrossOffsets[4] = { int2(0, -1), int2(-1, 0), int2(1, 0), int2(0, 1) };
+
+// Single-pass À-Trous filter: uses center variance for luminance edge-stopping (dropping the
+// 64-VGPR tap arrays) and avoids data-dependent branches before texture loads so VMEM latency
+// stays hidden across taps. Uses a 5-tap cross kernel for step >= 2.
+void atrousTapUnchecked(inout AtrousSignal a, float4 tap, float w, float3 centerNormal, float3 tapNormal,
+                        float roughness, bool specular)
+{
+    float nw = normalWeight(centerNormal, tapNormal, roughness, specular);
+    atrousTap(a, tap, w, nw);
+}
+
 void atrousPair(DenoiseAtrousParams p, DnSurface center, uint2 pixel)
 {
     FrameConstants* frame = p.frame;
@@ -111,51 +123,67 @@ void atrousPair(DenoiseAtrousParams p, DnSurface center, uint2 pixel)
         gStorageTextures[p.target.specular][pixel] = s.center;
         return;
     }
-    // Pass 1: neighbor values and the kernel-weighted variance estimate of each signal.
-    float4 dTaps[8];
-    float4 sTaps[8];
-    bool inside[8];
-    float2 varianceEstimate = float2(d.center.a, s.center.a) * kCenterWeight;
-    float kernelSum = kCenterWeight;
-    for (int i = 0; i < 8; ++i)
-    {
-        int2 q = int2(pixel) + kTapOffsets[i] * step;
-        inside[i] = all(q >= 0) && all(q < int2(frame.extent));
-        if (!inside[i])
-        {
-            continue;
-        }
-        dTaps[i] = gStorageTextures[p.source.diffuse][uint2(q)];
-        sTaps[i] = gStorageTextures[p.source.specular][uint2(q)];
-        varianceEstimate += float2(dTaps[i].a, sTaps[i].a) * kTapWeights[i];
-        kernelSum += kTapWeights[i];
-    }
-    varianceEstimate /= kernelSum;
-    d.luminanceScale = kLuminanceSigma * sqrt(max(varianceEstimate.x, 0.0)) + 1e-4;
-    s.luminanceScale = kLuminanceSigma * sqrt(max(varianceEstimate.y, 0.0)) + 1e-4;
-    // Pass 2: geometry edge-stopping, shared by both signals.
+    d.luminanceScale = kLuminanceSigma * sqrt(max(d.center.a, 0.0)) + 1e-4;
+    s.luminanceScale = kLuminanceSigma * sqrt(max(s.center.a, 0.0)) + 1e-4;
+
     float depth = length(center.position);
-    for (int i = 0; i < 8; ++i)
+    float invPlaneLimit = 1.0 / (kDnPlaneThreshold * depth);
+    if (step >= 2)
     {
-        if (!inside[i])
+        d.sum = d.center.rgb * 0.5;
+        d.variance = d.center.a * 0.25;
+        d.weights = 0.5;
+        s.sum = s.center.rgb * 0.5;
+        s.variance = s.center.a * 0.25;
+        s.weights = 0.5;
+        [unroll]
+        for (int i = 0; i < 4; ++i)
         {
-            continue;
+            int2 qi = int2(pixel) + kCrossOffsets[i] * step;
+            if (any(qi < 0) || any(qi >= int2(frame.extent)))
+            {
+                continue;
+            }
+            uint2 q = uint2(qi);
+            DnSurface t = currentGeometry(p.gbuffer, q);
+            float4 dt = d.active ? gStorageTextures[p.source.diffuse][q] : float4(0.0);
+            float4 st = s.active ? gStorageTextures[p.source.specular][q] : float4(0.0);
+            float plane = abs(dot(center.normal, t.position - center.position));
+            float w = t.valid ? 0.125 * exp(-plane * invPlaneLimit) : 0.0;
+            if (d.active && w > 0.0)
+            {
+                atrousTapUnchecked(d, dt, w, center.normal, t.normal, center.roughness, false);
+            }
+            if (s.active && w > 0.0)
+            {
+                atrousTapUnchecked(s, st, w, center.normal, t.normal, center.roughness, true);
+            }
         }
-        uint2 q = uint2(int2(pixel) + kTapOffsets[i] * step);
-        DnSurface t = currentGeometry(p.gbuffer, q);
-        if (!t.valid)
+    }
+    else
+    {
+        [unroll]
+        for (int i = 0; i < 8; ++i)
         {
-            continue;
-        }
-        float plane = abs(dot(center.normal, t.position - center.position));
-        float w = kTapWeights[i] * exp(-plane / (kDnPlaneThreshold * depth));
-        if (d.active)
-        {
-            atrousTap(d, dTaps[i], w, normalWeight(center.normal, t.normal, center.roughness, false));
-        }
-        if (s.active)
-        {
-            atrousTap(s, sTaps[i], w, normalWeight(center.normal, t.normal, center.roughness, true));
+            int2 qi = int2(pixel) + kTapOffsets[i] * step;
+            if (any(qi < 0) || any(qi >= int2(frame.extent)))
+            {
+                continue;
+            }
+            uint2 q = uint2(qi);
+            DnSurface t = currentGeometry(p.gbuffer, q);
+            float4 dt = d.active ? gStorageTextures[p.source.diffuse][q] : float4(0.0);
+            float4 st = s.active ? gStorageTextures[p.source.specular][q] : float4(0.0);
+            float plane = abs(dot(center.normal, t.position - center.position));
+            float w = t.valid ? kTapWeights[i] * exp(-plane * invPlaneLimit) : 0.0;
+            if (d.active && w > 0.0)
+            {
+                atrousTapUnchecked(d, dt, w, center.normal, t.normal, center.roughness, false);
+            }
+            if (s.active && w > 0.0)
+            {
+                atrousTapUnchecked(s, st, w, center.normal, t.normal, center.roughness, true);
+            }
         }
     }
     gStorageTextures[p.target.diffuse][pixel] = atrousEnd(d);
@@ -202,13 +230,17 @@ float4 stabilizeSignal(uint filtered, float4 history, float hd, uint2 pixel)
     {
         return float4(current, hd);
     }
-    float3 lo = float3(1e30);
-    float3 hi = float3(-1e30);
+    float3 lo = toYCoCg(current);
+    float3 hi = lo;
     int2 extent = int2(gStabilize.frame.extent);
     for (int dy = -1; dy <= 1; ++dy)
     {
         for (int dx = -1; dx <= 1; ++dx)
         {
+            if (dx == 0 && dy == 0)
+            {
+                continue;
+            }
             int2 q = clamp(int2(pixel) + int2(dx, dy), int2(0), extent - 1);
             float3 y = toYCoCg(gStorageTextures[filtered][uint2(q)].rgb);
             lo = min(lo, y);

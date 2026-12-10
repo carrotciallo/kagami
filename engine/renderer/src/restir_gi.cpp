@@ -83,8 +83,8 @@ void Renderer::Impl::declareIndirectLighting() {
                     .frame = frameAddress,
                     .gbuffer = gbufferSlots(c),
                     .staging = device->bufferAddress(c.buffer(ids.cacheStaging))});
-                // One training path per 4x4 tile, 8x8 tiles per workgroup.
-                c.commands().dispatch((frameExtent.width + 31) / 32, (frameExtent.height + 31) / 32,
+                // One training path per 8x8 tile (backed by 2-level coarse fallback), 8x8 tiles/wg.
+                c.commands().dispatch((frameExtent.width + 63) / 64, (frameExtent.height + 63) / 64,
                                       1);
             });
         readShading(pass);

@@ -39,12 +39,12 @@ struct TrainingVertex
 void cacheUpdateMain(uint3 id : SV_DispatchThreadID)
 {
     FrameConstants* frame = gUpdate.frame;
-    if (any(id.xy >= (frame.extent + 3) / 4) || (frame.flags & kFrameIndirectLighting) == 0)
+    if (any(id.xy >= (frame.extent + 7) / 8) || (frame.flags & kFrameIndirectLighting) == 0)
     {
         return;
     }
     Random random = Random(id.xy, frame.frameIndex, 6);
-    uint2 pixel = min(id.xy * 4 + uint2(random.next2() * 4.0), frame.extent - 1);
+    uint2 pixel = min(id.xy * 8 + uint2(random.next2() * 8.0), frame.extent - 1);
     GBufferPixel g = loadGBuffer(gUpdate.gbuffer, pixel);
     if (!g.valid)
     {
