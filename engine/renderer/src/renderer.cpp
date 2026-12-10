@@ -187,7 +187,8 @@ GpuStats Renderer::stats() const {
     const auto timings = impl_->graph.passTimings();
     return GpuStats{.passes = {timings.begin(), timings.end()},
                     .memory = impl_->device->memoryStats(),
-                    .triangles = impl_->lastTriangles};
+                    .triangles = impl_->lastTriangles,
+                    .internalExtent = impl_->prevInternalExtent};
 }
 
 } // namespace kagami::renderer

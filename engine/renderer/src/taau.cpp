@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <string_view>
 #include <variant>
 
 namespace kagami::renderer {
@@ -34,7 +35,75 @@ constexpr rg::ResourceState kSampled{.access = rg::Access::SampledRead, .stages 
     return std::clamp(static_cast<std::uint32_t>(blocks) * 8U, std::min(8U, native), native);
 }
 
+/// Dynamic resolution (§7.3): timings are published kFramesInFlight frames late. The controller
+/// averages kSamples frames rendered at the current extent before it decides, holds the lighting
+/// time inside [kHysteresis, 1] × budget and aims at kAim × budget.
+constexpr std::uint32_t kSamples = 8;
+constexpr double kHysteresis = 0.9;
+constexpr double kAim = 0.95;
+constexpr double kProportional = 0.8;
+constexpr double kIntegral = 0.2;
+constexpr double kIntegralLimit = 1.0;
+constexpr float kMinScale = 0.5F;
+
+/// Stage 4 + 5a passes (§2), whose cost scales with the internal pixel count.
+[[nodiscard]] bool isLightingPass(std::string_view name) {
+    return name.starts_with("di_") || name.starts_with("gi_") || name.starts_with("cache_") ||
+           name.starts_with("spec_") || name.starts_with("dn_");
+}
+
 } // namespace
+
+float Renderer::Impl::controlScale(const Taau& taau) {
+    DynamicResolution& state = dynamicResolution;
+    if (!taau.lightingBudgetMs) {
+        state = {};
+        return taau.renderScale;
+    }
+    if (state.nominal != taau.renderScale) {
+        state = {.scale = taau.renderScale, .nominal = taau.renderScale};
+    }
+    if (++state.framesSinceStep <= rhi::kFramesInFlight) {
+        return state.scale; // The published timings predate the current extent.
+    }
+    std::uint64_t begin = UINT64_MAX;
+    std::uint64_t end = 0;
+    for (const rg::PassTiming& pass : graph.passTimings()) {
+        if (isLightingPass(pass.name)) {
+            begin = std::min(begin, pass.begin);
+            end = std::max(end, pass.end);
+        }
+    }
+    if (end > begin) {
+        state.sumMs += static_cast<double>(end - begin) * device->timestampPeriod() * 1e-6;
+        ++state.samples;
+    }
+    if (state.samples < kSamples) {
+        return state.scale;
+    }
+    const double ms = state.sumMs / state.samples;
+    state.sumMs = 0.0;
+    state.samples = 0;
+    const double budget = *taau.lightingBudgetMs;
+    if (ms <= budget && ms >= kHysteresis * budget) {
+        state.integral = 0.0;
+        return state.scale;
+    }
+    // The lighting cost follows the pixel count, scale squared: the error in log-scale units.
+    const double error = 0.5 * std::log(kAim * budget / ms);
+    state.integral = std::clamp(state.integral + error, -kIntegralLimit, kIntegralLimit);
+    const double step = (kProportional * error) + (kIntegral * state.integral);
+    const float scale = std::clamp(static_cast<float>(state.scale * std::exp(step)), kMinScale,
+                                   state.nominal);
+    const platform::Extent n = nativeExtent;
+    if (internalSize(n.width, scale) != internalSize(n.width, state.scale) ||
+        internalSize(n.height, scale) != internalSize(n.height, state.scale)) {
+        state.framesSinceStep = 0;
+        state.integral = 0.0;
+    }
+    state.scale = scale;
+    return scale;
+}
 
 Result<void> Renderer::Impl::beginUpscaling(const FrameDesc& frame,
                                             const FrameTarget& frameTarget) {
@@ -44,9 +113,14 @@ Result<void> Renderer::Impl::beginUpscaling(const FrameDesc& frame,
     jitter = {};
     upscaled = std::holds_alternative<Taau>(frame.upscaling);
     if (upscaled) {
-        const float scale = std::get<Taau>(frame.upscaling).renderScale;
-        if (std::isnan(scale) || scale < 0.5F || scale > 1.0F) {
+        const Taau& taau = std::get<Taau>(frame.upscaling);
+        if (std::isnan(taau.renderScale) || taau.renderScale < kMinScale ||
+            taau.renderScale > 1.0F) {
             return makeError(ErrorCode::InvalidArgument, "TAAU render scale must be in [0.5, 1]");
+        }
+        if (taau.lightingBudgetMs && (!std::isfinite(*taau.lightingBudgetMs) ||
+                                      *taau.lightingBudgetMs <= 0.0F)) {
+            return makeError(ErrorCode::InvalidArgument, "lighting budget must be positive");
         }
         if (frame.accumulation != Accumulation::Temporal) {
             return makeError(ErrorCode::InvalidArgument, "TAAU needs Temporal accumulation");
@@ -57,6 +131,9 @@ Result<void> Renderer::Impl::beginUpscaling(const FrameDesc& frame,
             return makeError(ErrorCode::InvalidArgument,
                              "internal-resolution readbacks need NoUpscale");
         }
+        allocExtent = {internalSize(target.width, taau.renderScale),
+                       internalSize(target.height, taau.renderScale)};
+        const float scale = controlScale(taau);
         frameExtent = {internalSize(target.width, scale), internalSize(target.height, scale)};
         // phaseCount = clamp(8 * (native / internal)^2, 8, 32), the ratio taken over the area.
         const double ratio = (static_cast<double>(target.width) * target.height) /
@@ -85,6 +162,10 @@ Result<void> Renderer::Impl::beginUpscaling(const FrameDesc& frame,
             taauExtent = target;
             taauValid = false;
         }
+    }
+    if (!upscaled) {
+        dynamicResolution = {};
+        allocExtent = frameExtent;
     }
     if (prevInternalExtent.width == 0) {
         prevInternalExtent = frameExtent;

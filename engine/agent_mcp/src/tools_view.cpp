@@ -57,6 +57,12 @@ Result<renderer::FrameReadback> Session::renderView(renderer::Readback readbacks
         return std::unexpected(desc.error());
     }
     desc->accumulation = accumulation;
+    const bool internalReadback = has(readbacks, renderer::Readback::Motion) ||
+                                  has(readbacks, renderer::Readback::Visibility) ||
+                                  has(readbacks, renderer::Readback::Depth);
+    if (accumulation == renderer::Accumulation::Temporal && !internalReadback) {
+        desc->upscaling = upscaling_;
+    }
     desc->resetHistory = desc->resetHistory || forceReset;
     const renderer::FrameTarget target{.extent = extent_,
                                        .encoding = rhi::DisplayEncoding::Sdr,

@@ -144,8 +144,8 @@ Result<void> Renderer::Impl::createReservoirHistory(platform::Extent extent) {
 
 rg::TextureId Renderer::Impl::createTarget(rhi::Format format, rhi::TextureUsage usage,
                                            std::string_view name) {
-    return graph.createTexture(rhi::TextureDesc{.width = frameExtent.width,
-                                                .height = frameExtent.height,
+    return graph.createTexture(rhi::TextureDesc{.width = allocExtent.width,
+                                                .height = allocExtent.height,
                                                 .format = format,
                                                 .usage = usage,
                                                 .category = rhi::MemoryCategory::TransientTargets,
@@ -513,7 +513,7 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
         return r;
     }
     const bool temporal = frame.accumulation == Accumulation::Temporal;
-    if (auto r = ensureHistory(frameExtent, temporal); !r) {
+    if (auto r = ensureHistory(allocExtent, temporal); !r) {
         return r;
     }
 

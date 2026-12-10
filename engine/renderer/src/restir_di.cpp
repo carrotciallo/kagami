@@ -29,7 +29,7 @@ void Renderer::Impl::declareDirectLighting() {
     ids.diHistoryOut = importHistory(diHistory[1 - historyParity], "di_history_out");
     // One transient buffer holds the DI reservoirs and, once DI is done with them, the GI
     // reservoirs (restir_gi.cpp): transient buffers only alias over identical ranges.
-    const std::uint64_t pixels = std::uint64_t{frameExtent.width} * frameExtent.height;
+    const std::uint64_t pixels = std::uint64_t{allocExtent.width} * allocExtent.height;
     ids.diReservoirs = graph.createBuffer(rhi::BufferDesc{
         .size = pixels * std::max(sizeof(gpu::DiReservoir), sizeof(gpu::GiReservoir)),
         .usage = rhi::BufferUsage::Storage,

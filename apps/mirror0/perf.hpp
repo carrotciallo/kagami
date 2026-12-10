@@ -16,7 +16,11 @@
 
 namespace kagami::mirror0 {
 
-inline constexpr platform::Extent kPerfExtent{.width = 1920, .height = 1080};
+/// A4 at High (docs/rendering.md §12): TAAU to 1440p from at most 1080p internal, with dynamic
+/// resolution holding the lighting passes to the share of the 8 ms frame the other passes leave.
+inline constexpr platform::Extent kPerfExtent{.width = 2560, .height = 1440};
+inline const renderer::Upscaling kPerfUpscaling =
+    renderer::Taau{.renderScale = 0.75F, .lightingBudgetMs = 6.5F};
 
 /// Adds 24 spheres of 65,536 triangles each (1.57 M) inside the default camera's frustum.
 [[nodiscard]] Result<void> addPerfField(renderer::Renderer& renderer, runtime::AssetLibrary& assets,

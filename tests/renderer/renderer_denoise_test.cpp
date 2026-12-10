@@ -382,13 +382,22 @@ TEST_CASE("D-b: antilag after a light is toggled and moved") {
     const std::array cases{Case{"off", scene(on), scene(off), &refOn, &refOff},
                            Case{"on", scene(off), scene(on), &refOff, &refOn},
                            Case{"moved", scene(on), scene(moved), &refOn, &refMoved}};
-    for (const Case& c : cases) {
-        const AntilagResult r = runAntilag(f, c.before, c.after, *c.refBefore, *c.refAfter);
-        MESSAGE("D-b light " << c.name << ": region error after 8 frames " << r.error8
-                             << " of the step, FLIP after 30 frames " << r.flip30);
-        CHECK(r.nonFinite == 0);
-        CHECK(r.error8 <= 0.10);
-        CHECK(r.flip30 <= 0.10F);
+    // M5: the same bounds hold through TAAU at the High nominal scale.
+    const std::array<renderer::Upscaling, 2> upscalings{renderer::NoUpscale{},
+                                                        renderer::Taau{.renderScale = 0.75F}};
+    for (const renderer::Upscaling& upscaling : upscalings) {
+        for (Case c : cases) {
+            c.before.upscaling = upscaling;
+            c.after.upscaling = upscaling;
+            const AntilagResult r = runAntilag(f, c.before, c.after, *c.refBefore, *c.refAfter);
+            const std::string suffix = upscaling.index() == 0 ? "" : " (TAAU 0.75)";
+            MESSAGE("D-b light " << c.name << suffix
+                                 << ": region error after 8 frames " << r.error8
+                                 << " of the step, FLIP after 30 frames " << r.flip30);
+            CHECK(r.nonFinite == 0);
+            CHECK(r.error8 <= 0.10);
+            CHECK(r.flip30 <= 0.10F);
+        }
     }
 }
 

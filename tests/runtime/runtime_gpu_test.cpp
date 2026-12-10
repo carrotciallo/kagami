@@ -6,6 +6,7 @@
 #include "renderer_fixtures.hpp"
 #include "restir_gate.hpp"
 
+#include <kagami/core/random.hpp>
 #include <kagami/platform/system.hpp>
 #include <kagami/runtime/frame_builder.hpp>
 
@@ -22,6 +23,8 @@
 #include <ranges>
 #include <span>
 #include <string>
+#include <string_view>
+#include <vector>
 
 namespace kagami::test {
 namespace {
@@ -261,6 +264,125 @@ TEST_CASE("R-GI: ReSTIR DI and GI on the A4 room against the reference") {
     CHECK(m.meanError <= 0.05);
     CHECK(m.p95Error <= 0.20);
     CHECK(m.flip <= 0.06F);
+}
+
+
+namespace {
+
+/// GPU span of the lighting passes (stages 4 + 5a) in `stats`, as the dynamic-resolution
+/// controller measures it; nullopt when the published frame ran none.
+std::optional<double> lightingMs(const renderer::GpuStats& stats, double periodNs) {
+    std::uint64_t begin = UINT64_MAX;
+    std::uint64_t end = 0;
+    for (const rg::PassTiming& pass : stats.passes) {
+        for (const std::string_view prefix : {"di_", "gi_", "cache_", "spec_", "dn_"}) {
+            if (pass.name.starts_with(prefix)) {
+                begin = std::min(begin, pass.begin);
+                end = std::max(end, pass.end);
+            }
+        }
+    }
+    if (end <= begin) {
+        return std::nullopt;
+    }
+    return static_cast<double>(end - begin) * periodNs * 1e-6;
+}
+
+[[nodiscard]] double percentile(std::vector<double> values, double p) {
+    const auto rank = static_cast<std::size_t>(p * static_cast<double>(values.size() - 1));
+    std::ranges::nth_element(values, values.begin() + static_cast<std::ptrdiff_t>(rank));
+    return values[rank];
+}
+
+} // namespace
+
+// docs/rendering.md §7.3 controller gate: a 2000-frame camera random walk through the A4 room at
+// 1440p, with a lighting budget the nominal scale (0.75) misses. Gated on the reference GPU only.
+TEST_CASE("dynamic resolution holds the lighting budget on a random walk" *
+          doctest::test_suite("gpu-perf")) {
+    RoomFixture room;
+    constexpr platform::Extent kNative{2560, 1440};
+    constexpr std::uint32_t kWarmup = 60;
+    constexpr std::uint32_t kFrames = 2000;
+    constexpr std::size_t kWindow = 60;
+    const double period = room.device->timestampPeriod();
+    const renderer::CameraDesc start = [&room] {
+        room.world.advance(kTickNs);
+        return value(room.builder.build(room.world, room.assets, *room.renderer), "build").camera;
+    }();
+
+    Pcg32 random(7, 11);
+    renderer::CameraDesc camera = start;
+    float yaw = 0.0F;
+    const auto render = [&](const renderer::Upscaling& upscaling) {
+        const renderer::CameraDesc previous = camera;
+        // A bounded walk: ±1 cm steps inside a 1 m box, ±0.3° yaw inside ±20°.
+        const auto stepAxis = [&random](double p, double origin) {
+            const double next = p + ((random.nextFloat01() - 0.5) * 0.02);
+            return std::clamp(next, origin - 0.5, origin + 0.5);
+        };
+        camera.position = {stepAxis(camera.position.x, start.position.x),
+                           stepAxis(camera.position.y, start.position.y),
+                           stepAxis(camera.position.z, start.position.z)};
+        yaw = std::clamp(yaw + ((random.nextFloat01() - 0.5F) * 0.0105F), -0.35F, 0.35F);
+        camera.rotation = quatFromAxisAngle({0.0F, 1.0F, 0.0F}, yaw) * start.rotation;
+        room.world.advance(kTickNs);
+        unwrap(room.device->beginFrame(), "beginFrame");
+        renderer::FrameDesc desc =
+            value(room.builder.build(room.world, room.assets, *room.renderer), "build");
+        desc.camera = camera;
+        desc.previousCamera = previous;
+        desc.upscaling = upscaling;
+        unwrap(room.renderer->renderFrame(desc, {.extent = kNative}), "renderFrame");
+        return room.renderer->stats();
+    };
+
+    // The nominal scale's lighting time sets the budget at 70 % of it.
+    std::vector<double> nominal;
+    for (std::uint32_t i = 0; i < kWarmup; ++i) {
+        const renderer::GpuStats stats = render(renderer::Taau{.renderScale = 0.75F});
+        if (const auto ms = lightingMs(stats, period); ms && i >= kWarmup / 2) {
+            nominal.push_back(*ms);
+        }
+    }
+    REQUIRE(!nominal.empty());
+    const auto budget = static_cast<float>(0.7 * percentile(nominal, 0.5));
+
+    // widths[i]: internal width of frame i; timings published with frame i belong to frame i - 2.
+    const renderer::Taau dynamic{.renderScale = 0.75F, .lightingBudgetMs = budget};
+    std::vector<std::uint32_t> widths;
+    std::vector<double> settled;
+    std::uint32_t minimumWidth = UINT32_MAX;
+    for (std::uint32_t i = 0; i < kFrames; ++i) {
+        const renderer::GpuStats stats = render(dynamic);
+        widths.push_back(stats.internalExtent.width);
+        minimumWidth = std::min(minimumWidth, stats.internalExtent.width);
+        const auto ms = lightingMs(stats, period);
+        // Frames after the first 120 are steady state; frames pinned at 0.5 are exempt.
+        if (ms && i >= 120 && widths[i - 2] > kNative.width / 2) {
+            settled.push_back(*ms);
+        }
+    }
+    std::size_t maxChanges = 0;
+    for (std::size_t first = 0; first + kWindow <= widths.size(); ++first) {
+        std::size_t changes = 0;
+        for (std::size_t i = first + 1; i < first + kWindow; ++i) {
+            changes += widths[i] != widths[i - 1] ? 1U : 0U;
+        }
+        maxChanges = std::max(maxChanges, changes);
+    }
+    const double p95 = settled.empty() ? 0.0 : percentile(settled, 0.95);
+    MESSAGE(std::format("budget {:.3f} ms, p95 {:.3f} ms ({} frames), internal width {}..{}, "
+                        "at most {} scale changes per {} frames",
+                        budget, p95, settled.size(), minimumWidth,
+                        *std::ranges::max_element(widths), maxChanges, kWindow));
+    const rhi::AdapterInfo& adapter = room.device->adapter();
+    if (adapter.vendorId != 0x1002 || adapter.deviceId != 0x744C) {
+        MESSAGE("controller gate not enforced: not the reference GPU");
+        return;
+    }
+    CHECK(maxChanges <= 6);
+    CHECK(p95 <= 1.10 * budget);
 }
 
 } // namespace kagami::test

@@ -9,8 +9,9 @@
 // cook of assets/mirror0, made by the kagami_mirror0_assets target). Re-cooking while the viewer
 // runs (kagami_cook --watch) hot-reloads changed models at the next frame boundary.
 //
-// --perf renders the A4 measurement scene offscreen at 1920x1080 and fails when the memory budget
-// or, on the RX 7900 XT reference GPU, the frame budget is exceeded.
+// --perf renders the A4 measurement scene offscreen at 2560x1440 (TAAU with dynamic resolution
+// from at most 1920x1080) and fails when the memory budget or, on the RX 7900 XT reference GPU,
+// the frame budget is exceeded.
 //
 // With --mcp, stdout carries only JSON-RPC; logs go to stderr. Without a frame limit the viewer
 // runs until the window closes or, offscreen, until stdin reaches end of file.
@@ -323,6 +324,7 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
     mirror0::PerfRecorder perf;
     if (options.perf) {
         session.setExtent(mirror0::kPerfExtent);
+        session.setUpscaling(mirror0::kPerfUpscaling);
     }
     std::uint64_t last = platform::monotonicNanoseconds();
     const bool idleOffscreenMcp = options.offscreen && options.mcp && options.frames == 0;

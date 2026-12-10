@@ -79,8 +79,9 @@ struct TemporalOut
 };
 
 // `fastIn` is the previous fast history's (luminance, hit distance) for this signal.
+// `lengthScale` < 1 cuts the history length after an internal-extent change (§7.3).
 TemporalOut temporalSignal(PreparedSignal input, uint slowIn, float2 fastIn, float2 momentsIn, DnTaps taps,
-                           float maxLength, inout Random random)
+                           float maxLength, float lengthScale, inout Random random)
 {
     float hd = input.value.a;
     float3 x = input.value.rgb;
@@ -92,7 +93,7 @@ TemporalOut temporalSignal(PreparedSignal input, uint slowIn, float2 fastIn, flo
     if (taps.count > 0 && !input.restart)
     {
         float4 s = fetchTaps(slowIn, taps);
-        length = s.a;
+        length = s.a * lengthScale;
         slow = s.rgb;
         fast = fastIn.x;
         moments = momentsIn;
@@ -199,10 +200,12 @@ void dnTemporalMain(uint3 id : SV_DispatchThreadID)
     gStorageTextures[p.stableOut.specular][id.xy] = reprojectStable(p.stableIn.specular, specularTaps);
     Random random = Random(id.xy, frame.frameIndex, 11);
     float specularMaxLength = lerp(6.0, kDiffuseMaxLength, smoothstep(0.05, 0.5, current.roughness));
-    TemporalOut d =
-        temporalSignal(diffuseInput, p.slowIn.diffuse, fastIn.xy, momentsIn.xy, diffuseTaps, kDiffuseMaxLength, random);
+    // A dynamic-resolution step changes every pixel's footprint: half the history survives it.
+    float lengthScale = all(frame.extent == frame.prevInternalExtent) ? 1.0 : 0.5;
+    TemporalOut d = temporalSignal(diffuseInput, p.slowIn.diffuse, fastIn.xy, momentsIn.xy, diffuseTaps,
+                                   kDiffuseMaxLength, lengthScale, random);
     TemporalOut s = temporalSignal(specularInput, p.slowIn.specular, fastIn.zw, momentsIn.zw, specularTaps,
-                                   specularMaxLength, random);
+                                   specularMaxLength, lengthScale, random);
     gStorageTextures[p.slowOut.diffuse][id.xy] = d.slow;
     gStorageTextures[p.slowOut.specular][id.xy] = s.slow;
     gStorageTextures[p.fastOut][id.xy] = float4(d.fast, s.fast);

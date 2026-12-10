@@ -351,6 +351,18 @@ struct Renderer::Impl {
     /// The previous frame's jitter and internal extent (commitHistories).
     gpu::Float2 prevJitter{};
     platform::Extent prevInternalExtent;
+    /// Dynamic resolution (taau.cpp, §7.3): the controller's scale, the nominal scale it serves,
+    /// its integral term (log-scale units), the frames since its last extent change and the
+    /// lighting timings gathered since (at that extent). nominal == 0 when the previous frame did
+    /// not run it.
+    struct DynamicResolution {
+        float scale = 1.0F;
+        float nominal = 0.0F;
+        double integral = 0.0;
+        std::uint32_t framesSinceStep = 0;
+        double sumMs = 0.0;
+        std::uint32_t samples = 0;
+    } dynamicResolution;
 
     FrameIds ids;
     SceneLayout scene;
@@ -359,6 +371,9 @@ struct Renderer::Impl {
     std::uint32_t lastTriangles = 0;
     std::uint64_t frameAddress = 0;
     platform::Extent frameExtent;          ///< Internal extent.
+    /// Allocated extent of the internal targets and histories: the nominal scale's, so a dynamic
+    /// scale change never reallocates (§2.1). Equals frameExtent without dynamic resolution.
+    platform::Extent allocExtent;
     std::array<std::uint32_t, 2> groups{}; ///< 8x8 compute workgroups covering frameExtent.
     platform::Extent nativeExtent;         ///< Target extent; frameExtent without upscaling.
     std::array<std::uint32_t, 2> nativeGroups{};
@@ -456,6 +471,8 @@ private:
     /// TAAU (taau.cpp): picks this frame's extents and jitter, before writeScene().
     [[nodiscard]] Result<void> beginUpscaling(const FrameDesc& frame,
                                               const FrameTarget& frameTarget);
+    /// Dynamic resolution: this frame's scale from the lighting time of frame N−2.
+    [[nodiscard]] float controlScale(const Taau& taau);
     /// Sets `ids.output`: `ids.radiance`, or in an upscaled frame its TAAU upscale.
     void declareTaau(bool reset);
     void declareOutput(const FrameDesc& frame, const FrameTarget& target);

@@ -650,7 +650,8 @@ How the jittered and unjittered matrices are used:
 ### 7.2 TAAU (`taau`, internal → native, after the translucent composite)
 
 1. **Current sample**: Gaussian reconstruction from the 3×3 internal samples around the output
-   pixel's jittered position, with σ scaled by the upscale ratio.
+   pixel's jittered position, with σ = 0.4 *native* pixels. A σ fixed in internal pixels
+   (0.25–0.6 swept) measured worse at every scale below 1.
 2. **History**: motion dilated to the closest-depth sample in 3×3; 5-tap Catmull-Rom history
    sampling.
 3. **Rectification**: YCoCg variance clip, γ = 1.0, rising to 1.25 when history length exceeds 8.
@@ -658,37 +659,53 @@ How the jittered and unjittered matrices are used:
    - Anti-flicker weight `1 / (1 + Y · exposure)`, computed on exposure-scaled luminance.
    - `α = max(1 / historyLength, 0.8 · reactive)`, with history length capped at
      `max(16, phaseCount)`.
-5. **Resets**: `history_reset` and depth-reprojection disocclusion reset the pixel.
-6. **Stage 6 inputs**: `taau` also writes `motion_native` (native pixels) and `depth_native` (the
-   dilated, unjittered nearest depth).
+5. **Resets**: `history_reset` resets the pixel. *M5 status*: no depth-reprojection
+   disocclusion test yet; the variance clip rejects disoccluded history, within gate T.
+6. **Stage 6 inputs**: `taau` will also write `motion_native` (native pixels) and `depth_native`
+   (the dilated, unjittered nearest depth). *M5 status*: deferred until their first stage-6
+   consumer (`dof`, `motion_blur`) lands.
 
 ### 7.3 Dynamic resolution
 
 - **Scale range**: [0.5, nominal] per axis, in steps that keep the internal extent a multiple of
-  8 px. A scale change never reallocates (§2.1).
-- **Denoiser history across a scale change**: sampled through the §7.1 UV rule. The changed
-  footprint costs a 50 % history-length cut.
-- **Controller**:
-  - A PI controller on the stage-4 + 5a GPU timestamps of frame N−2, which is the pipeline depth.
-  - Targets the §12 lighting line.
-  - 10 % hysteresis.
-  - At most one step per 4 frames.
-- **Fixed scales**: also available, as quality presets.
+  8 px. Internal targets and histories are allocated at the nominal scale, so a scale change
+  never reallocates (§2.1).
+- **History across a scale change**: internal histories are addressed through
+  `prevInternalExtent` (§7.1). The changed footprint costs the denoiser a 50 % history-length cut.
+- **Controller** (`Taau::lightingBudgetMs`; `taau.cpp`):
+  - Measures the GPU span of the stage-4 + 5a passes (`di_*`, `gi_*`, `cache_*`, `spec_*`,
+    `dn_*`), published `kFramesInFlight` frames late.
+  - Averages 8 frames rendered at the current extent before deciding, so it steps at most once
+    per 10 frames.
+  - Holds the span inside [0.9, 1.0] × budget (10 % hysteresis) and aims at 0.95 × budget.
+  - PI in log-scale units: error `½ ln(0.95 · budget / measured)` (cost follows scale²), gains
+    0.8 and 0.2; the integral resets inside the band and on every extent change.
+  - The budget is the caller's. A4 uses 6.5 ms: at 1440p the other passes take ~1.3 ms of the
+    8 ms frame, which leaves less than the §12 lighting line of 7.5 ms.
+- **Fixed scales**: `Taau` without a budget, as quality presets.
 
 **Gate T**: static views, and a moving 60-frame dolly, at each scale below, against a native
 Converge reference. Static views are measured at frame 32; moving views per frame, at p95 ≤ the
 static bound + 0.03.
 
-| Scale | Mean FLIP *(calibrate)* |
-| ---: | ---: |
-| 1.0 | ≤ 0.03 |
-| 0.75 | ≤ 0.04 |
-| 0.67 | ≤ 0.05 |
-| 0.5 | ≤ 0.07 |
+| Scale | Mean FLIP | M5 measured (static, dolly p95) |
+| ---: | ---: | ---: |
+| 1.0 | ≤ 0.045 | 0.039, 0.057 |
+| 0.75 | ≤ 0.05 | 0.045, 0.063 |
+| 0.67 | ≤ 0.055 | 0.047, 0.066 |
+| 0.5 | ≤ 0.07 | 0.060, 0.085 |
 
-The controller gate is a 2000-frame random-walk run on the reference GPU (`0x1002:0x744C`) only.
-It must make ≤ 6 scale changes per 60 frames. The p95 GPU time must be ≤ 1.10 × target, unless the
-scale is pinned at 0.5.
+The bounds were calibrated in M5. The original 0.03 and 0.04 at scales 1.0 and 0.75 sit below the
+denoiser's own residual on this view (D-a: 0.051 without TAAU).
+
+D-b (§6.3) re-runs through TAAU at 0.75: region error after 8 frames ≤ 0.071 of the step, FLIP
+after 30 frames ≤ 0.048, against the same bounds.
+
+The controller gate (`runtime.gpu.perf`) is a 2000-frame camera random walk through the A4 room
+at 1440p, on the reference GPU (`0x1002:0x744C`) only. The budget is 70 % of the nominal scale's
+lighting time. It must make ≤ 6 scale changes per 60 frames. The p95 lighting span must be
+≤ 1.10 × budget, excluding frames pinned at 0.5. M5 measured at most 1 change per 60 frames and
+a p95 of 4.44 ms against a 4.40 ms budget.
 
 ## 8. Geometry Features
 
@@ -1015,6 +1032,12 @@ re-measured here against an M4b build in the same session (A4 span 10.06–10.11
   3 × 0.22. D-a 0.053, D-b 0.003 / 0.031 / 0.067, D-c trails 13 and 27 px: unchanged within noise.
 - Not taken: tile-correlated GI ray directions (−0.1 in `gi_trace`, but neighbouring pixels
   share noise across 4×4 blocks) and rewrites of the reuse similarity test (no measurable gain).
+
+**M5 measurement (2026-12-10)**: A4 now renders at its §12 definition, 2560×1440 output through
+TAAU from at most 1920×1080 internal. At the fixed 0.75 scale the span is 9.88 ms (lighting
+passes ≈ 8.5, `taau` 0.27, `drt` 0.22 at 1440p). With dynamic resolution and a 6.5 ms lighting
+budget (§7.3) it is 7.30 ms median, 7.42 ms p95, and the 8.0 ms A4 gate is restored
+(`apps/mirror0/perf.cpp`). Internal target memory stays at the nominal 1080p allocation.
 
 ## 13. Milestones
 

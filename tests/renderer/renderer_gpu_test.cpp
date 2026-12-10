@@ -10,6 +10,8 @@
 #include <cmath>
 #include <cstdint>
 #include <numbers>
+#include <optional>
+#include <vector>
 
 namespace kagami::test {
 namespace {
@@ -27,6 +29,11 @@ constexpr platform::Extent kExtent{.width = 64, .height = 64};
                                               std::uint32_t y) {
     const std::size_t i = ((std::size_t{y} * r.width) + x) * 4;
     return {r.radiance[i], r.radiance[i + 1], r.radiance[i + 2]};
+}
+
+[[nodiscard]] std::uint64_t transientBytes(const renderer::GpuStats& stats) {
+    return stats.memory.categories[static_cast<std::size_t>(rhi::MemoryCategory::TransientTargets)]
+        .used;
 }
 
 /// Two front-facing quads and one back-facing quad in front of a camera at `origin` + 2 m Z.
@@ -258,6 +265,69 @@ TEST_CASE("point light on a Lambertian plane falls off with the inverse square")
         CAPTURE(y);
         for (const float c : radianceAt(r, x, y)) {
             CHECK(c == doctest::Approx(expected).epsilon(0.01)); // A5b: within 1 %.
+        }
+    }
+}
+
+TEST_CASE("dynamic resolution steps between 0.5 and the nominal scale without reallocating") {
+    const RendererFixture f;
+    const renderer::MeshId quad = f.addMesh(makeQuad());
+    constexpr float kAlbedo = 0.5F;
+    constexpr float kIlluminance = 10.0F;
+    const renderer::MaterialId gray = f.addMaterial(
+        {.baseColorFactor = {kAlbedo, kAlbedo, kAlbedo, 1.0F}, .metallic = 0.0F, .specular = 0.0F});
+    const renderer::Placement place = placeAt({}, {10.0F, 10.0F, 1.0F});
+    const std::array instances{renderer::InstanceDesc{
+        .mesh = quad, .material = gray, .current = place, .previous = place}};
+    const std::array lights{
+        renderer::LightDesc{.type = renderer::LightType::Directional, .intensity = kIlluminance}};
+    const renderer::CameraDesc camera = cameraAt({0.0, 0.0, 3.0});
+    renderer::FrameDesc frame{.camera = camera,
+                              .previousCamera = camera,
+                              .instances = instances,
+                              .lights = lights};
+    constexpr platform::Extent kNative{.width = 128, .height = 128};
+
+    // An unreachable budget walks the scale down to 0.5 (64 px), a generous one back up to the
+    // nominal 0.75 (96 px); each step waits for the timings of its own scale (4 frames).
+    std::vector<std::uint32_t> widths;
+    std::uint64_t memory = 0;
+    for (std::uint32_t i = 0; i < 120; ++i) {
+        const float budget = i < 60 ? 1.0e-4F : 1.0e3F;
+        frame.upscaling = renderer::Taau{.renderScale = 0.75F, .lightingBudgetMs = budget};
+        frame.frameIndex = i;
+        frame.resetHistory = i == 0;
+        unwrap(f.device->beginFrame(), "beginFrame");
+        const Readback readbacks = i + 1 == 120 ? Readback::Radiance : Readback::None;
+        unwrap(f.renderer->renderFrame(frame, {.extent = kNative, .readbacks = readbacks}),
+               "renderFrame");
+        const renderer::GpuStats stats = f.renderer->stats();
+        widths.push_back(stats.internalExtent.width);
+        if (i == 10) {
+            memory = transientBytes(stats);
+        }
+        if (i == 59 || i == 119) {
+            CHECK(transientBytes(stats) == memory);
+        }
+    }
+    const renderer::FrameReadback last = value(f.renderer->readback(), "readback");
+    CHECK(widths.front() == 96);
+    CHECK(widths[59] == 64);
+    CHECK(widths.back() == 96);
+    std::optional<std::size_t> lastChange;
+    for (std::size_t i = 1; i < widths.size(); ++i) {
+        if (widths[i] != widths[i - 1]) {
+            CAPTURE(i);
+            CHECK((!lastChange || i - *lastChange >= 4));
+            lastChange = i;
+        }
+    }
+    const float expected = kAlbedo * kIlluminance / std::numbers::pi_v<float>;
+    for (const auto& [x, y] : {std::pair{64U, 64U}, std::pair{10U, 10U}, std::pair{120U, 80U}}) {
+        CAPTURE(x);
+        CAPTURE(y);
+        for (const float c : radianceAt(last, x, y)) {
+            CHECK(c == doctest::Approx(expected).epsilon(0.02));
         }
     }
 }
