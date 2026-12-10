@@ -41,11 +41,15 @@ uint normalAxis(float3 n)
     return n.z < 0.0 ? 5 : 4;
 }
 
-// The key of camera-relative point `p` with geometric normal `n` (facing the ray that found it).
-CacheKey cacheKey(FrameConstants* frame, float3 p, float3 n)
+uint cacheBaseLevel(float3 p)
 {
     float distance = max(length(p), 1e-6);
-    uint level = uint(clamp(floor(log2(distance / kCacheLodDistance)), 0.0, float(kCacheMaxLevel)));
+    return uint(clamp(floor(log2(distance / kCacheLodDistance)), 0.0, float(kCacheMaxLevel)));
+}
+
+// The key of camera-relative point `p` with geometric normal `n` at explicit LOD `level`.
+CacheKey cacheKeyAtLevel(FrameConstants* frame, float3 p, float3 n, uint level)
+{
     int3 camera = int3(frame.cacheCellX, frame.cacheCellY, frame.cacheCellZ);
     int3 cell = (camera + int3(floor((p + frame.cacheRemainder) / kCacheCellSize))) >> level;
     uint tag = level | (normalAxis(n) << 3);
@@ -71,10 +75,8 @@ uint slotCount(CacheSlot s)
     return s.radianceB >> 16;
 }
 
-// The cached indirect diffuse radiance at (p, n), if a trained entry exists. Marks it used.
-bool cacheLookup(FrameConstants* frame, float3 p, float3 n, out float3 radiance)
+bool cacheLookupKey(FrameConstants* frame, CacheKey k, out float3 radiance)
 {
-    CacheKey k = cacheKey(frame, p, n);
     // The whole window is scanned: eviction leaves holes, so an empty slot ends nothing.
     for (uint i = 0; i < kCacheProbeWindow; ++i)
     {
@@ -95,15 +97,27 @@ bool cacheLookup(FrameConstants* frame, float3 p, float3 n, out float3 radiance)
     return false;
 }
 
-// Adds one training estimate of the indirect diffuse radiance at (p, n), claiming a slot for a new
-// key. Dropped when the probe window is full.
-void cacheDeposit(FrameConstants* frame, CacheStaging* staging, float3 p, float3 n, float3 radiance)
+// The cached indirect diffuse radiance at (p, n): prefers fine LOD L (preserves thin-wall
+// boundaries), falling back to 2x coarser LOD min(L + 1, 7) on sparse misses.
+bool cacheLookup(FrameConstants* frame, float3 p, float3 n, out float3 radiance)
 {
-    if (!all(isfinite(radiance)))
+    uint fineLevel = cacheBaseLevel(p);
+    if (cacheLookupKey(frame, cacheKeyAtLevel(frame, p, n, fineLevel), radiance))
     {
-        return;
+        return true;
     }
-    CacheKey k = cacheKey(frame, p, n);
+    uint coarseLevel = min(fineLevel + 1u, kCacheMaxLevel);
+    if (coarseLevel != fineLevel &&
+        cacheLookupKey(frame, cacheKeyAtLevel(frame, p, n, coarseLevel), radiance))
+    {
+        return true;
+    }
+    radiance = float3(0.0);
+    return false;
+}
+
+void cacheDepositKey(FrameConstants* frame, CacheStaging* staging, CacheKey k, uint3 fixed)
+{
     for (uint i = 0; i < kCacheProbeWindow; ++i)
     {
         uint index = cacheIndex(k, i);
@@ -113,11 +127,28 @@ void cacheDeposit(FrameConstants* frame, CacheStaging* staging, float3 p, float3
         {
             continue;
         }
-        uint3 fixed = uint3(clamp(radiance * frame.exposure, 0.0, kCacheMaxExposed) * kCacheFixedScale + 0.5);
         InterlockedAdd(staging[index].red, fixed.x);
         InterlockedAdd(staging[index].green, fixed.y);
         InterlockedAdd(staging[index].blue, fixed.z);
         InterlockedAdd(staging[index].count, 1u);
         return;
+    }
+}
+
+// Adds one training estimate of the indirect diffuse radiance at (p, n) to both fine LOD L and
+// coarse fallback LOD min(L + 1, 7).
+void cacheDeposit(FrameConstants* frame, CacheStaging* staging, float3 p, float3 n, float3 radiance)
+{
+    if (!all(isfinite(radiance)))
+    {
+        return;
+    }
+    uint3 fixed = uint3(clamp(radiance * frame.exposure, 0.0, kCacheMaxExposed) * kCacheFixedScale + 0.5);
+    uint fineLevel = cacheBaseLevel(p);
+    cacheDepositKey(frame, staging, cacheKeyAtLevel(frame, p, n, fineLevel), fixed);
+    uint coarseLevel = min(fineLevel + 1u, kCacheMaxLevel);
+    if (coarseLevel != fineLevel)
+    {
+        cacheDepositKey(frame, staging, cacheKeyAtLevel(frame, p, n, coarseLevel), fixed);
     }
 }
