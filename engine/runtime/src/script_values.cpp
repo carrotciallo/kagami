@@ -198,9 +198,13 @@ std::optional<std::string> readString(lua_State* state, int index, std::span<std
 
 std::optional<std::string> readEnum(lua_State* state, int index, const reflect::EnumInfo& info,
                                     std::span<std::byte> p) {
-    const char* text = lua_type(state, index) == LUA_TSTRING ? lua_tostring(state, index) : nullptr;
+    // Compare with the Lua length: Lua strings may hold NUL, and a C-string comparison would
+    // accept "Spot\0x" as "Spot".
+    std::size_t length = 0;
+    const char* text =
+        lua_type(state, index) == LUA_TSTRING ? lua_tolstring(state, index, &length) : nullptr;
     for (const reflect::EnumValue& entry : info.values) {
-        if (text != nullptr && entry.name == text) {
+        if (text != nullptr && entry.name == std::string_view{text, length}) {
             std::memcpy(p.data(), &entry.value, sizeof(entry.value));
             return std::nullopt;
         }
@@ -224,7 +228,9 @@ std::optional<std::string> readFields(lua_State* state, int index, const reflect
             lua_pop(state, 2);
             return std::format("{} keys must be field names", type.name);
         }
-        const std::string_view key = lua_tostring(state, -2);
+        std::size_t keyLength = 0;
+        const char* keyText = lua_tolstring(state, -2, &keyLength);
+        const std::string_view key{keyText, keyLength};
         const FieldInfo* field = nullptr;
         for (const FieldInfo& candidate : type.fields) {
             if (candidate.name == key && visible(candidate.kind)) {
