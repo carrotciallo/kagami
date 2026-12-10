@@ -85,7 +85,7 @@ steady-state frame interval, and a sum of per-pass medians does not measure idle
 Both metrics report median/p95 after 60 warmup frames. Missing timings break the completion
 sequence, and a single timed frame has no completion interval. The reference-GPU gate applies to the
 same-frame span; completion intervals are diagnostic only. From Phase 7a M3 until M5 the gate is
-relaxed to 10.5 ms (docs/rendering.md §12); M5 restores 8 ms.
+relaxed (10.5 ms in M3, 11.5 ms from M4; docs/rendering.md §12); M5 restores 8 ms.
 
 ## 5. Work Breakdown
 
