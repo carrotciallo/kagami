@@ -275,20 +275,47 @@ kagami_add_slang_spirv(kagami_rhi_test_shaders SOURCES
 # so results do not depend on the host. The loader keeps driver and layer libraries mapped until
 # exit: LeakSanitizer cannot see roots held by an unloaded library's globals and would report
 # them as leaks, and unloaded frames cannot be symbolized. TSan reads the committed driver/loader
-# suppressions (tests/support/tsan_suppressions.txt). Mesa's on-disk shader cache is disabled:
-# tests stay hermetic (no writes to the user's cache) and Mesa's cache worker threads, whose
-# internal pthread_barrier use TSan reports as a race, are never started.
+# suppressions (tests/support/tsan_suppressions.txt). Mesa's on-disk shader cache lives in this
+# build tree, never the user's cache: every test case creates its own device and pipelines, and
+# without the cache RADV recompiles them each time (~4 s per case for GPU-AV's instrumented
+# shaders). Mesa keys entries by driver build, so a driver update cannot serve stale code. TSan
+# builds keep it disabled: Mesa's cache worker threads use a pthread_barrier TSan reports as a race.
 set(_kagami_gpu_test_env
     "VK_LOADER_LAYERS_DISABLE=~implicit~"
-    "VK_LOADER_DISABLE_DYNAMIC_LIBRARY_UNLOADING=1"
-    "MESA_SHADER_CACHE_DISABLE=true")
+    "VK_LOADER_DISABLE_DYNAMIC_LIBRARY_UNLOADING=1")
 if("thread" IN_LIST KAGAMI_SANITIZER)
     list(APPEND _kagami_gpu_test_env
+         "MESA_SHADER_CACHE_DISABLE=true"
          "TSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/support/tsan_suppressions.txt")
+else()
+    list(APPEND _kagami_gpu_test_env "MESA_SHADER_CACHE_DIR=${CMAKE_BINARY_DIR}/mesa-shader-cache")
 endif()
+
+# Validation passes (AGENTS.md §4.3). Synchronization validation runs every GPU suite. GPU-assisted
+# validation runs all but the image-quality gates (the gpu-quality label): its instrumented shaders
+# made them ~3x slower for no extra coverage, since the gpu-smoke cases already dispatch every
+# renderer pass (renderer/renderer_coverage_test.cpp). Sanitizer builds run synchronization
+# validation only; their GPU runs are for host-side sanitizer coverage.
+if(KAGAMI_SANITIZER)
+    set(_kagami_validation_passes sync)
+else()
+    set(_kagami_validation_passes sync gpuav)
+endif()
+
+# GPU tests hold one of two locks: gpu.renderer (renderer and render-demo suites) or gpu.other
+# (everything else), so ctest -j2 or higher runs two GPU tests at once and the serial GPU time
+# splits roughly in half. apps.mirror0.perf holds both and measures on an otherwise idle queue.
 
 # Cooked Mirror-0 room (assets.mirror0.cook) for the runtime and MCP suites.
 set(_kagami_mirror0_definitions KAGAMI_MIRROR0_ASSET_DIR="${KAGAMI_MIRROR0_ASSET_DIR}")
+
+# The quality gates cache their Converge references in the build tree
+# (support/reference_cache.hpp). These engine inputs, '|'-separated, are part of the key.
+set(_kagami_reference_inputs "$<TARGET_FILE:kagami::core>|$<TARGET_FILE:kagami::rhi>")
+string(APPEND _kagami_reference_inputs "|$<TARGET_FILE:kagami::render_graph>")
+string(APPEND _kagami_reference_inputs "|$<TARGET_FILE:kagami::renderer>|${KAGAMI_SHADER_DIR}")
+set(_kagami_reference_cache_definitions
+    KAGAMI_REFERENCE_CACHE_DIR="${CMAKE_BINARY_DIR}/reference-cache")
 
 # Every validation message is also logged ("vulkan validation: ..."). Tests check the count
 # before tearing the device down; this pattern also fails a test for messages emitted during
@@ -311,10 +338,10 @@ if(NOT CMAKE_CROSSCOMPILING)
     kagami_configure_target(kagami_rhi_gpu_tests)
     target_include_directories(kagami_rhi_gpu_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
     add_dependencies(kagami_rhi_gpu_tests kagami_rhi_test_shaders)
-    foreach(_pass IN ITEMS sync gpuav)
+    foreach(_pass IN LISTS _kagami_validation_passes)
         add_test(NAME rhi.gpu.${_pass} COMMAND kagami_rhi_gpu_tests)
         set_tests_properties(rhi.gpu.${_pass} PROPERTIES
-            SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu
+            SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu.other
             FAIL_REGULAR_EXPRESSION "${_kagami_validation_log_pattern}"
             ENVIRONMENT "KAGAMI_TEST_VALIDATION=${_pass};${_kagami_gpu_test_env}")
     endforeach()
@@ -334,7 +361,7 @@ if(NOT CMAKE_CROSSCOMPILING)
     target_include_directories(kagami_render_graph_gpu_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
     add_dependencies(kagami_render_graph_gpu_tests
         kagami_rhi_test_shaders kagami_render_graph_test_shaders)
-    foreach(_pass IN ITEMS sync gpuav)
+    foreach(_pass IN LISTS _kagami_validation_passes)
         foreach(_variant IN ITEMS default transfer_queue)
             set(_name render_graph.gpu.${_pass})
             set(_env "KAGAMI_TEST_VALIDATION=${_pass};${_kagami_gpu_test_env}")
@@ -344,7 +371,7 @@ if(NOT CMAKE_CROSSCOMPILING)
             endif()
             add_test(NAME ${_name} COMMAND kagami_render_graph_gpu_tests)
             set_tests_properties(${_name} PROPERTIES
-                SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu
+                SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu.other
                 FAIL_REGULAR_EXPRESSION "${_kagami_validation_log_pattern}"
                 ENVIRONMENT "${_env}")
         endforeach()
@@ -354,6 +381,7 @@ if(NOT CMAKE_CROSSCOMPILING)
     add_executable(kagami_renderer_gpu_tests
         rhi/rhi_gpu_main.cpp
         renderer/renderer_gpu_test.cpp
+        renderer/renderer_coverage_test.cpp
         renderer/renderer_color_test.cpp
         renderer/renderer_reference_test.cpp
         renderer/renderer_sky_test.cpp
@@ -367,22 +395,26 @@ if(NOT CMAKE_CROSSCOMPILING)
         kagami_cooker kagami_ldr_flip doctest::doctest)
     target_compile_definitions(kagami_renderer_gpu_tests PRIVATE
         KAGAMI_RHI_SPIRV_DIR="${CMAKE_CURRENT_BINARY_DIR}/spirv"
-        KAGAMI_SHADER_DIR="${KAGAMI_SHADER_DIR}")
+        KAGAMI_SHADER_DIR="${KAGAMI_SHADER_DIR}"
+        ${_kagami_reference_cache_definitions}
+        KAGAMI_REFERENCE_CACHE_INPUTS="${_kagami_reference_inputs}")
     kagami_configure_target(kagami_renderer_gpu_tests)
     target_include_directories(kagami_renderer_gpu_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
     add_dependencies(kagami_renderer_gpu_tests kagami_shaders)
-    foreach(_pass IN ITEMS sync gpuav)
+    foreach(_pass IN LISTS _kagami_validation_passes)
         add_test(NAME renderer.gpu.smoke.${_pass}
             COMMAND kagami_renderer_gpu_tests "--test-suite=gpu-smoke")
-        add_test(NAME renderer.gpu.quality.${_pass}
-            COMMAND kagami_renderer_gpu_tests "--test-suite-exclude=gpu-smoke")
-        set_tests_properties(renderer.gpu.smoke.${_pass} renderer.gpu.quality.${_pass} PROPERTIES
-            SKIP_RETURN_CODE 77 RESOURCE_LOCK gpu
+        set_tests_properties(renderer.gpu.smoke.${_pass} PROPERTIES
+            SKIP_RETURN_CODE 77 LABELS "gpu;gpu-smoke" RESOURCE_LOCK gpu.renderer
             FAIL_REGULAR_EXPRESSION "${_kagami_validation_log_pattern}"
             ENVIRONMENT "KAGAMI_TEST_VALIDATION=${_pass};${_kagami_gpu_test_env}")
-        set_tests_properties(renderer.gpu.smoke.${_pass} PROPERTIES LABELS "gpu;gpu-smoke")
-        set_tests_properties(renderer.gpu.quality.${_pass} PROPERTIES LABELS "gpu;gpu-quality" TIMEOUT 1800)
     endforeach()
+    add_test(NAME renderer.gpu.quality.sync
+        COMMAND kagami_renderer_gpu_tests "--test-suite-exclude=gpu-smoke")
+    set_tests_properties(renderer.gpu.quality.sync PROPERTIES
+        SKIP_RETURN_CODE 77 LABELS "gpu;gpu-quality" RESOURCE_LOCK gpu.renderer TIMEOUT 1800
+        FAIL_REGULAR_EXPRESSION "${_kagami_validation_log_pattern}"
+        ENVIRONMENT "KAGAMI_TEST_VALIDATION=sync;${_kagami_gpu_test_env}")
 
     # Cooks assets/mirror0 for the suites that load the room (FIXTURES_REQUIRED mirror0_assets).
     # Hosts without a usable device skip it like the GPU suites: hosted CI never pays for a cold
@@ -394,7 +426,7 @@ if(NOT CMAKE_CROSSCOMPILING)
             "-DSEARCH=${KAGAMI_SAMPLE_MODEL_DIR}" -P "${CMAKE_CURRENT_SOURCE_DIR}/support/cook_mirror0.cmake")
     set_tests_properties(assets.mirror0.cook PROPERTIES
         SKIP_REGULAR_EXPRESSION "Mirror-0 cook skipped: no usable GPU" LABELS gpu
-        RESOURCE_LOCK gpu FIXTURES_SETUP mirror0_assets ENVIRONMENT "${_kagami_gpu_test_env}")
+        RESOURCE_LOCK gpu.other FIXTURES_SETUP mirror0_assets ENVIRONMENT "${_kagami_gpu_test_env}")
 
     # Runtime suite: the Mirror-0 room through world, assets and frame builder.
     add_executable(kagami_runtime_gpu_tests
@@ -405,23 +437,29 @@ if(NOT CMAKE_CROSSCOMPILING)
     target_compile_definitions(kagami_runtime_gpu_tests PRIVATE
         KAGAMI_RHI_SPIRV_DIR="${CMAKE_CURRENT_BINARY_DIR}/spirv"
         KAGAMI_SHADER_DIR="${KAGAMI_SHADER_DIR}"
-        ${_kagami_mirror0_definitions})
+        ${_kagami_mirror0_definitions}
+        ${_kagami_reference_cache_definitions}
+        KAGAMI_REFERENCE_CACHE_INPUTS="${_kagami_reference_inputs}|$<TARGET_FILE:kagami::runtime>|${KAGAMI_MIRROR0_ASSET_DIR}")
     kagami_configure_target(kagami_runtime_gpu_tests)
     target_include_directories(kagami_runtime_gpu_tests PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/support" "${CMAKE_CURRENT_SOURCE_DIR}/renderer")
     add_dependencies(kagami_runtime_gpu_tests kagami_shaders)
-    foreach(_pass IN ITEMS sync gpuav)
+    foreach(_pass IN LISTS _kagami_validation_passes)
         add_test(NAME runtime.gpu.smoke.${_pass}
             COMMAND kagami_runtime_gpu_tests "--test-suite=gpu-smoke")
-        add_test(NAME runtime.gpu.quality.${_pass}
-            COMMAND kagami_runtime_gpu_tests "--test-suite-exclude=gpu-smoke")
-        set_tests_properties(runtime.gpu.smoke.${_pass} runtime.gpu.quality.${_pass} PROPERTIES
-            SKIP_RETURN_CODE 77 RESOURCE_LOCK gpu FIXTURES_REQUIRED mirror0_assets
+        set_tests_properties(runtime.gpu.smoke.${_pass} PROPERTIES
+            SKIP_RETURN_CODE 77 LABELS "gpu;gpu-smoke" RESOURCE_LOCK gpu.other
+            FIXTURES_REQUIRED mirror0_assets
             FAIL_REGULAR_EXPRESSION "${_kagami_validation_log_pattern}"
             ENVIRONMENT "KAGAMI_TEST_VALIDATION=${_pass};${_kagami_gpu_test_env}")
-        set_tests_properties(runtime.gpu.smoke.${_pass} PROPERTIES LABELS "gpu;gpu-smoke")
-        set_tests_properties(runtime.gpu.quality.${_pass} PROPERTIES LABELS "gpu;gpu-quality" TIMEOUT 1800)
     endforeach()
+    add_test(NAME runtime.gpu.quality.sync
+        COMMAND kagami_runtime_gpu_tests "--test-suite-exclude=gpu-smoke")
+    set_tests_properties(runtime.gpu.quality.sync PROPERTIES
+        SKIP_RETURN_CODE 77 LABELS "gpu;gpu-quality" RESOURCE_LOCK gpu.other TIMEOUT 1800
+        FIXTURES_REQUIRED mirror0_assets
+        FAIL_REGULAR_EXPRESSION "${_kagami_validation_log_pattern}"
+        ENVIRONMENT "KAGAMI_TEST_VALIDATION=sync;${_kagami_gpu_test_env}")
 
     # MCP suite: tools, transactions and perception against the rendered room.
     add_executable(kagami_agent_mcp_gpu_tests
@@ -439,13 +477,22 @@ if(NOT CMAKE_CROSSCOMPILING)
     target_include_directories(kagami_agent_mcp_gpu_tests PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/support" "${CMAKE_CURRENT_SOURCE_DIR}/renderer")
     add_dependencies(kagami_agent_mcp_gpu_tests kagami_shaders)
-    foreach(_pass IN ITEMS sync gpuav)
-        add_test(NAME agent_mcp.gpu.${_pass} COMMAND kagami_agent_mcp_gpu_tests)
-        set_tests_properties(agent_mcp.gpu.${_pass} PROPERTIES
-            SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu FIXTURES_REQUIRED mirror0_assets
+    foreach(_pass IN LISTS _kagami_validation_passes)
+        add_test(NAME agent_mcp.gpu.smoke.${_pass}
+            COMMAND kagami_agent_mcp_gpu_tests "--test-suite=gpu-smoke")
+        set_tests_properties(agent_mcp.gpu.smoke.${_pass} PROPERTIES
+            SKIP_RETURN_CODE 77 LABELS "gpu;gpu-smoke" RESOURCE_LOCK gpu.other
+            FIXTURES_REQUIRED mirror0_assets
             FAIL_REGULAR_EXPRESSION "${_kagami_validation_log_pattern}"
             ENVIRONMENT "KAGAMI_TEST_VALIDATION=${_pass};${_kagami_gpu_test_env}")
     endforeach()
+    add_test(NAME agent_mcp.gpu.quality.sync
+        COMMAND kagami_agent_mcp_gpu_tests "--test-suite-exclude=gpu-smoke")
+    set_tests_properties(agent_mcp.gpu.quality.sync PROPERTIES
+        SKIP_RETURN_CODE 77 LABELS "gpu;gpu-quality" RESOURCE_LOCK gpu.other TIMEOUT 1800
+        FIXTURES_REQUIRED mirror0_assets
+        FAIL_REGULAR_EXPRESSION "${_kagami_validation_log_pattern}"
+        ENVIRONMENT "KAGAMI_TEST_VALIDATION=sync;${_kagami_gpu_test_env}")
 
     if(UNIX)
         # Swapchain stress on a private headless Weston. Its GL renderer is required: RADV's
@@ -457,14 +504,14 @@ if(NOT CMAKE_CROSSCOMPILING)
             KAGAMI_RHI_SPIRV_DIR="${CMAKE_CURRENT_BINARY_DIR}/spirv")
         kagami_configure_target(kagami_rhi_wayland_tests)
         target_include_directories(kagami_rhi_wayland_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
-        foreach(_pass IN ITEMS sync gpuav)
+        foreach(_pass IN LISTS _kagami_validation_passes)
             # Probe for a device first; only then start the compositor.
             add_test(NAME rhi.wayland.${_pass}
                 COMMAND sh -c "\"$1\" --probe-only && exec sh \"$2\" \"$1\"" sh
                         $<TARGET_FILE:kagami_rhi_wayland_tests>
                         "${CMAKE_CURRENT_SOURCE_DIR}/support/headless_wayland.sh")
             set_tests_properties(rhi.wayland.${_pass} PROPERTIES
-                SKIP_RETURN_CODE 77 LABELS "gpu;display" RESOURCE_LOCK gpu
+                SKIP_RETURN_CODE 77 LABELS "gpu;display" RESOURCE_LOCK gpu.other
                 FAIL_REGULAR_EXPRESSION "${_kagami_validation_log_pattern}"
                 ENVIRONMENT
                 "KAGAMI_TEST_VALIDATION=${_pass};${_kagami_gpu_test_env};KAGAMI_WESTON_RENDERER=gl")
@@ -480,19 +527,21 @@ endif()
 
 # The Mirror-0 viewer end to end. Each test probes for a device first (exit 77 skips without one).
 if(UNIX)
-    foreach(_pass IN ITEMS sync gpuav)
+    foreach(_pass IN LISTS _kagami_validation_passes)
         # Window and swapchain on a private headless Weston, never the developer's desktop. The
         # libdecor GTK plugin crashes without a seat there, so the built-in fallback is used.
+        # Mailbox present: FIFO on headless Weston 15 blocks ~0.35 s per frame (120 frames took
+        # 45-60 s); FIFO and vsync stay covered by rhi.wayland.
         add_test(NAME apps.mirror0.window.${_pass}
             COMMAND sh -c "\"$1\" --probe-only && exec sh \"$2\" \"$3\" --frames 120 --validation $4" sh
                     $<TARGET_FILE:kagami_rhi_wayland_tests>
                     "${CMAKE_CURRENT_SOURCE_DIR}/support/headless_wayland.sh"
                     $<TARGET_FILE:kagami_mirror0> ${_pass})
         set_tests_properties(apps.mirror0.window.${_pass} PROPERTIES
-            SKIP_RETURN_CODE 77 LABELS "gpu;display" RESOURCE_LOCK gpu
+            SKIP_RETURN_CODE 77 LABELS "gpu;display" RESOURCE_LOCK gpu.other
             FIXTURES_REQUIRED mirror0_assets
             FAIL_REGULAR_EXPRESSION "${_kagami_validation_log_pattern}"
-            ENVIRONMENT "${_kagami_gpu_test_env};KAGAMI_WESTON_RENDERER=gl;KAGAMI_LIBDECOR_FALLBACK=1")
+            ENVIRONMENT "${_kagami_gpu_test_env};KAGAMI_WESTON_RENDERER=gl;KAGAMI_LIBDECOR_FALLBACK=1;MESA_VK_WSI_PRESENT_MODE=mailbox")
     endforeach()
     # MCP over real stdio: every request answered, no tool error, no validation message.
     add_test(NAME apps.mirror0.mcp
@@ -500,7 +549,7 @@ if(UNIX)
                 $<TARGET_FILE:kagami_renderer_gpu_tests> $<TARGET_FILE:kagami_mirror0>
                 "${CMAKE_CURRENT_SOURCE_DIR}/data/mcp_smoke.jsonl")
     set_tests_properties(apps.mirror0.mcp PROPERTIES
-        SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu FIXTURES_REQUIRED mirror0_assets
+        SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu.other FIXTURES_REQUIRED mirror0_assets
         PASS_REGULAR_EXPRESSION "\"id\":5,\"result\":{\"content\""
         FAIL_REGULAR_EXPRESSION "${_kagami_validation_log_pattern};\"isError\":true;\"error\":{"
         ENVIRONMENT "${_kagami_gpu_test_env}")
@@ -510,17 +559,17 @@ if(UNIX)
             COMMAND sh -c "\"$1\" --probe-only && exec \"$2\" --perf --frames 400" sh
                     $<TARGET_FILE:kagami_renderer_gpu_tests> $<TARGET_FILE:kagami_mirror0>)
         set_tests_properties(apps.mirror0.perf PROPERTIES
-            SKIP_RETURN_CODE 77 LABELS "gpu;perf" RESOURCE_LOCK gpu
+            SKIP_RETURN_CODE 77 LABELS "gpu;perf" RESOURCE_LOCK "gpu.renderer;gpu.other"
             FIXTURES_REQUIRED mirror0_assets
             ENVIRONMENT "${_kagami_gpu_test_env}")
     endif()
     # Fixed-scene offscreen diagnostic demo under both validation passes.
-    foreach(_pass IN ITEMS sync gpuav)
+    foreach(_pass IN LISTS _kagami_validation_passes)
         add_test(NAME apps.render_demo.${_pass}
             COMMAND sh -c "\"$1\" --probe-only || exit $?; dir=\$(mktemp -d \"\${TMPDIR:-/tmp}/kagami-render-demo-test.XXXXXX\"); trap 'rm -rf \"\$dir\"' EXIT; \"$2\" --validation \"$3\" --output \"\$dir/out\"" sh
                     $<TARGET_FILE:kagami_renderer_gpu_tests> $<TARGET_FILE:kagami_render_demo> ${_pass})
         set_tests_properties(apps.render_demo.${_pass} PROPERTIES
-            SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu
+            SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu.renderer
             FAIL_REGULAR_EXPRESSION "${_kagami_validation_log_pattern}"
             ENVIRONMENT "${_kagami_gpu_test_env}")
     endforeach()
@@ -597,14 +646,14 @@ target_link_libraries(kagami_render_demo_compare PRIVATE kagami_ldr_flip kagami:
 kagami_configure_target(kagami_render_demo_compare)
 
 if(UNIX)
-    foreach(_pass IN ITEMS sync gpuav)
+    foreach(_pass IN LISTS _kagami_validation_passes)
         add_test(NAME renderer.render_demo.golden.${_pass}
             COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/support/render_demo_golden.sh"
                 $<TARGET_FILE:kagami_renderer_gpu_tests> $<TARGET_FILE:kagami_render_demo>
                 $<TARGET_FILE:kagami_render_demo_compare>
                 "${CMAKE_CURRENT_SOURCE_DIR}/data/render_demo_avocado.ppm" ${_pass})
         set_tests_properties(renderer.render_demo.golden.${_pass} PROPERTIES
-            SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu
+            SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu.renderer
             FAIL_REGULAR_EXPRESSION "${_kagami_validation_log_pattern}"
             ENVIRONMENT "${_kagami_gpu_test_env}")
     endforeach()
