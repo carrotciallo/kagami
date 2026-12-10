@@ -3,8 +3,8 @@
 // 64-1087 of a static camera (Accumulation::Mean, denoiser off) against Converge at 4096 frames.
 #pragma once
 
-#include "flip_compare.hpp"
 #include "gpu_test_support.hpp"
+#include "ldr_flip_rgba.hpp"
 
 #include <kagami/renderer/renderer.hpp>
 #include <kagami/rhi/device.hpp>
@@ -105,7 +105,8 @@ inline GateMetrics compareToReference(const renderer::FrameReadback& reference,
         }
         return out;
     };
-    m.flip = meanFlip(bytes(reference), bytes(test), reference.width, reference.height);
+    m.flip = static_cast<float>(
+        meanFlip(bytes(reference), bytes(test), reference.width, reference.height));
     return m;
 }
 
