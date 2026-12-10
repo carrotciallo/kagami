@@ -265,6 +265,10 @@ struct Renderer::Impl {
     bool diHistoryValid = false;
     bool cacheWritten = false; ///< The radiance cache buffers hold zeroed or trained contents.
     bool clearCache = false;   ///< This frame empties the radiance cache.
+    /// The last rendered frame changed the lighting (see historyLighting). A change after a steady
+    /// frame (a light switched or moved once) also restarts the denoiser histories; an animated
+    /// light, which changes every frame, keeps them, or its pixels would never accumulate.
+    bool lightingChanged = false;
     Accumulation lastAccumulation = Accumulation::Temporal;
 
     HandlePool<MeshResource, MeshTag> meshes{4096};

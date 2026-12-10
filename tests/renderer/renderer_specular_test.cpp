@@ -324,13 +324,13 @@ TEST_CASE("D-c: specular stability under a camera orbit") {
     // estimator, the reference's residual noise and its anti-aliasing already leave ~0.05 here.
     CHECK(mirrorFlip <= baseline + 0.03);
     CHECK(flicker <= 1.5);
-    // §6.3 calibration: the 2 px target is not met. Both trails are the lag of indirect diffuse
-    // light behind a moving occluder: the contact shadow seen directly lags in the 32-frame
-    // diffuse history (its per-frame change stays inside the 2σ antilag band), and the one seen
-    // in the mirror in the radiance cache's EMA at the reflection hits. Bounds are the measured
-    // 13 and 27 px plus margin, so regressions still fail; the fix is an M4b follow-up.
-    CHECK(trail <= 16.0);
-    CHECK(directTrail <= 32.0);
+    // §6.3 calibration: the 2 px target is not met. The same metric on each frame's static scene
+    // after convergence already measures 2-17 px: the real-time estimator's darkening near the
+    // contact sits at the 10 % threshold. The rest is lag spread over the DI and GI reservoir
+    // confidences, the diffuse history and the stabilizer (M4b analysis). Bounds are the measured
+    // 13 and 28 px plus margin, so regressions still fail.
+    CHECK(trail <= 15.0);
+    CHECK(directTrail <= 30.0);
 }
 
 } // namespace kagami::test

@@ -440,7 +440,7 @@ Ouyang et al. 2021.
   - Every reuse applies the reconnection Jacobian. Samples with a Jacobian outside [1/10, 10] are
     rejected.
   - Pairwise MIS. Temporal confidence is capped at `c ≤ 30`.
-  - Spatial reuse uses 3 neighbors in a 24 px disk.
+  - Spatial reuse uses 1 neighbor in a 24 px disk (M4b; a second cost 0.73 ms on A4, §12).
 - **`gi_shade`**: traces one final visibility ray from the pixel to the selected sample point, so
   that reuse cannot leak light through thin walls. It evaluates the diffuse lobe for
   `diff_radiance`, and the rough-specular term of §5.3.
@@ -507,7 +507,10 @@ histories share one Rgba16F target (luminance and hit distance per signal).
 parameters (a hash of the `LightDesc` fields) drops ReSTIR DI and GI temporal reuse for that frame
 and clears the radiance cache. Without it, stale GI reservoirs and cache cells kept a removed
 light's contribution far beyond the D-b window. Animated lights therefore lose temporal reuse
-while they move; a finer-grained invalidation is a later refinement. The `history_reset` target is
+while they move; a finer-grained invalidation is a later refinement. Since M4b a discrete change
+(a frame whose lights differ from the previous frame's, after a frame where they did not) also
+restarts the denoiser histories, as `resetHistory` does; a light that changes every frame keeps
+them. The 32-frame diffuse history otherwise held the old lighting for most of the D-b window. The `history_reset` target is
 still absent, and non-finite pixels are not yet counted in `non_finite_pixels`.
 
 ### 6.2 Passes
@@ -595,18 +598,27 @@ in each.
   Until M6 a black glossy dielectric stands in for clearcoat on black paint.
 - **D-b**: the error is the lag against the same sequence 56 frames later (converged), so the
   real-time estimator's own bias is not counted, measured separately on the brightening and
-  darkening sides. Measured: off 0.04, on 0.10, moved 0.19 of the step; FLIP at frame 30 ≤ 0.035.
-  Bounds: 0.10, 0.12 and 0.25. The moved case's residual sits on the glossy metal sphere's
-  specular and the contact shadow.
+  darkening sides. M4: off 0.04, on 0.10, moved 0.19 of the step. Since M4b's denoiser restart
+  on a discrete lighting change (§6.1): off 0.002, on 0.03, moved 0.07; FLIP at frame 30 ≤ 0.036.
+  The bound is the LLD's 0.10 in all three cases. The moved case's residual sits on the glossy
+  metal sphere's specular and the contact shadow, where ReSTIR confidence rebuilds.
 - **D-c**: p95 FLIP 0.037, flicker 0.68× the reference. Mirror FLIP is 0.055, against 0.050
   for the real-time lighting without the denoiser (a 256-frame Mean of the same frames): the
   estimator, the reference's residual noise and its anti-aliasing already exceed 0.03. The bound
   is therefore the denoiser's increment: `mirror ≤ baseline + 0.03`. Ghost trail: 13 px behind
-  the object's reflection in the mirror and 25–27 px behind the object seen directly; bounds 16
-  and 32 px. Both are indirect diffuse lagging behind a moving occluder. The contact shadow lags
-  in the 32-frame diffuse history, because its per-frame change stays inside the 2σ antilag
-  band. Its reflection lags in the radiance cache's EMA at the reflection hits. The 2 px target
-  needs occluder-aware invalidation (temporal-gradient antilag, cache antilag): M4b follow-up.
+  the object's reflection in the mirror and 25–28 px behind the object seen directly; bounds 15
+  and 30 px (M4: 16 and 32).
+  - **M4b analysis**: the static converged scene alone measures 2–17 px. The estimator darkens
+    the contact region by about the 10 % threshold, so part of the trail is a bias floor, not lag.
+  - The rest is lag spread over the DI and GI reservoir confidences, the 32-frame diffuse
+    history, the cache EMA and the stabilizer. Each knob alone (stabilizer α 0.4, DI `c ≤ 10`,
+    GI `c ≤ 15`, diffuse history 16) gains 1–3 px.
+  - A ReSTIR temporal-gradient antilag (re-evaluating the previous sample at its old surface,
+    both directions) had no measurable effect and was dropped: the lag is in sky and area-light
+    occlusion folded into the reservoir weight, not in the selected sample.
+  - A GI sample-validation ray cost 1.3 ms with no effect.
+  - The 2 px target needs per-pixel occlusion gradients for the denoiser (an A-SVGF-style
+    gradient pass). That is open after M4b.
 
 ## 7. Jitter, TAAU and Dynamic Resolution
 
@@ -956,6 +968,40 @@ M4 denoiser.
 the prepass fused in, dn_atrous 4 × 0.25, dn_stabilize 0.37 with remodulation fused in), and the
 A4 frame span is 10.88 ms. The interim gate moves to 11.5 ms until M5.
 
+**M4b measurement (2026-12-10)**: an external audit (agy Gemini 4 Neon) proposed 12 findings for
+the M2–M4 lighting passes. Each was measured on A4 before adoption (400-frame medians, ms):
+
+| Stage | M4 | M4b |
+| :--- | ---: | ---: |
+| di_candidates + di_reuse | 1.23 + 1.25 | 1.24 + 1.25 |
+| gi_trace + gi_reuse | 2.42 + 1.97 | 2.34 + 1.24 |
+| cache_update + cache_resolve | 0.64 + 0.10 | 0.65 + 0.10 |
+| spec_trace | 0.22 | 0.22 |
+| dn_temporal + dn_atrous + dn_stabilize | 0.78 + 4 × 0.25 + 0.37 | unchanged |
+| **A4 frame span** | **10.86** | **10.08** (p95 10.25) |
+
+- Adopted: GI spatial reuse at 1 neighbor (−0.73 ms; R-GI unchanged within noise), and
+  `cacheLookup` storing `lastUsed` only when it differs from the frame index (−0.07 ms).
+- Rejected on measurement:
+  - Wave32 compute (`RADV_PERFTEST=cswave32`): 0.
+  - Slang `-O3`, a uniform TLAS index, `[loop]` on DI candidates, one-decode neighbor reuse,
+    a prepass LDS tile: 0 each.
+  - Virtual-motion cutoff (−0.01) and À-Trous geometry bandwidth (≤ 0.01 per iteration).
+  - DI light candidates 8 → 4 (−0.32), not worth the variance.
+- Rejected on quality:
+  - Dropping the secondary specular bounce in GI paths (−0.66): Cornell R-GI error 1.2 % → 2.3 %
+    and D-c trails 30 and 50 px, because metal-reflected room light is lost.
+  - Cache training at 2 or 3 bounces instead of 4 (−0.27): 3 bounces fails A4 R-GI FLIP
+    (0.070 > 0.06).
+  - DI spatial reuse at 1 neighbor (−0.39): unbiased, but the M1 emissive-triangle real-time
+    block check reached 6–8 % against its 5 % bound.
+  - Dropping the GI canonical visibility rays (−0.91): a bias, outside §17 Q1.
+- Deferred: spot IES and gobo evaluation through a hardware sampler (≤ 0.16 in di_candidates;
+  needs an ABI or IES layout change), a compact previous-surface history for reprojection taps
+  (0.18; about +58 MiB at 1080p as built), and ray sorting.
+
+The interim gate returns to 10.5 ms until M5.
+
 ## 13. Milestones
 
 Each milestone ends green on:
@@ -1085,6 +1131,9 @@ Any defect fails the milestone. The transcript and verdicts are recorded in the 
     | A4 room | 0.12 % | 8.2 % | 0.018 |
 
   - R-GI decides its own spatial visibility in M3.
+  - M4b: GI spatial reuse runs at 1 neighbor; DI stays at 2 (§12). Measured R-DI: 0.30 % / 6.8 % /
+    0.013 (1000 triangles) and 0.09 % / 8.2 % / 0.018 (A4). R-GI: 1.17 % / 8.0 % / 0.017 (Cornell)
+    and 0.52 % / 17.9 % / 0.045 (A4).
 - **Q2 — AgX**: AgX and AgX-HDR are implemented in-house from the published construction (§10.3).
   No third-party AgX code or configuration is copied.
 - **Q3 — Particles**: the CPU billboard emitter (§9.3) is the 7a scope. GPU particles are deferred

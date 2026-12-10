@@ -357,19 +357,18 @@ TEST_CASE("D-b: antilag after a light is toggled and moved") {
         renderer::FrameDesc after;
         const renderer::FrameReadback* refBefore = nullptr;
         const renderer::FrameReadback* refAfter = nullptr;
-        double maxLag = 0.0;
     };
-    // Calibrated (docs/rendering.md §6.3): the LLD's 10 % holds for the light switched off; a
-    // brightening lags more on the glossy sphere, whose noisy specular widens the antilag window.
-    const std::array cases{Case{"off", scene(on), scene(off), &refOn, &refOff, 0.10},
-                           Case{"on", scene(off), scene(on), &refOff, &refOn, 0.12},
-                           Case{"moved", scene(on), scene(moved), &refOn, &refMoved, 0.25}};
+    // docs/rendering.md §6.3: a light switched or moved once also restarts the denoiser (M4b), so
+    // the LLD's 10 % holds in all three cases.
+    const std::array cases{Case{"off", scene(on), scene(off), &refOn, &refOff},
+                           Case{"on", scene(off), scene(on), &refOff, &refOn},
+                           Case{"moved", scene(on), scene(moved), &refOn, &refMoved}};
     for (const Case& c : cases) {
         const AntilagResult r = runAntilag(f, c.before, c.after, *c.refBefore, *c.refAfter);
         MESSAGE("D-b light " << c.name << ": region error after 8 frames " << r.error8
                              << " of the step, FLIP after 30 frames " << r.flip30);
         CHECK(r.nonFinite == 0);
-        CHECK(r.error8 <= c.maxLag);
+        CHECK(r.error8 <= 0.10);
         CHECK(r.flip30 <= 0.10F);
     }
 }

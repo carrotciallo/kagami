@@ -456,6 +456,7 @@ void Renderer::Impl::commitHistories(Accumulation accumulation) {
     cacheWritten = cacheWritten || !converge;
     diHistoryValid = !converge;
     diHistoryRebuilds = emitterTable.rebuilds;
+    lightingChanged = frameLighting != historyLighting;
     historyLighting = frameLighting;
     lastAccumulation = accumulation;
     historyParity = out;

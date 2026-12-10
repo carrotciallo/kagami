@@ -14,7 +14,9 @@ import "common/restir_di.slang";
 import "common/sampling.slang";
 
 static const float kGiMaxConfidence = 30.0;
-static const uint kGiSpatialNeighbors = 2;
+// M4b: one neighbor (two cost 0.73 ms more on A4: each needs a visibility ray for the canonical
+// sample's pairwise MIS); pairwise MIS stays unbiased for any count.
+static const uint kGiSpatialNeighbors = 1;
 static const float kGiSpatialRadius = 24.0;
 static const float kGiMaxJacobian = 10.0;
 
