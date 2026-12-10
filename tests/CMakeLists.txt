@@ -369,12 +369,11 @@ if(NOT CMAKE_CROSSCOMPILING)
     kagami_configure_target(kagami_renderer_gpu_tests)
     target_include_directories(kagami_renderer_gpu_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
     add_dependencies(kagami_renderer_gpu_tests kagami_shaders)
-    set(_renderer_smoke_cases "depth readback preserves Reverse-Z*")
     foreach(_pass IN ITEMS sync gpuav)
         add_test(NAME renderer.gpu.smoke.${_pass}
-            COMMAND kagami_renderer_gpu_tests "--test-case=${_renderer_smoke_cases}")
+            COMMAND kagami_renderer_gpu_tests "--test-suite=gpu-smoke")
         add_test(NAME renderer.gpu.quality.${_pass}
-            COMMAND kagami_renderer_gpu_tests "--test-case-exclude=${_renderer_smoke_cases}")
+            COMMAND kagami_renderer_gpu_tests "--test-suite-exclude=gpu-smoke")
         set_tests_properties(renderer.gpu.smoke.${_pass} renderer.gpu.quality.${_pass} PROPERTIES
             SKIP_RETURN_CODE 77 RESOURCE_LOCK gpu
             FAIL_REGULAR_EXPRESSION "${_kagami_validation_log_pattern}"
@@ -409,12 +408,11 @@ if(NOT CMAKE_CROSSCOMPILING)
     target_include_directories(kagami_runtime_gpu_tests PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/support" "${CMAKE_CURRENT_SOURCE_DIR}/renderer")
     add_dependencies(kagami_runtime_gpu_tests kagami_shaders)
-    set(_runtime_smoke_cases "Mirror-0 room loads*")
     foreach(_pass IN ITEMS sync gpuav)
         add_test(NAME runtime.gpu.smoke.${_pass}
-            COMMAND kagami_runtime_gpu_tests "--test-case=${_runtime_smoke_cases}")
+            COMMAND kagami_runtime_gpu_tests "--test-suite=gpu-smoke")
         add_test(NAME runtime.gpu.quality.${_pass}
-            COMMAND kagami_runtime_gpu_tests "--test-case-exclude=${_runtime_smoke_cases}")
+            COMMAND kagami_runtime_gpu_tests "--test-suite-exclude=gpu-smoke")
         set_tests_properties(runtime.gpu.smoke.${_pass} runtime.gpu.quality.${_pass} PROPERTIES
             SKIP_RETURN_CODE 77 RESOURCE_LOCK gpu FIXTURES_REQUIRED mirror0_assets
             FAIL_REGULAR_EXPRESSION "${_kagami_validation_log_pattern}"
