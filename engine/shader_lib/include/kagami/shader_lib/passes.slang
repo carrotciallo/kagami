@@ -30,6 +30,7 @@ struct GBufferSlots
     uint normal;
     uint geometric;
     uint albedo;
+    uint visibility;
 };
 
 struct SignalSlots
@@ -47,6 +48,7 @@ struct ResolveParams
     uint visibility;
     GBufferSlots gbuffer;
     SignalSlots signals;
+    uint padding;
 };
 
 struct BsdfLutParams
@@ -95,6 +97,7 @@ struct DiCandidatesParams
     GBufferSlots gbuffer;
     uint motion;
     uint temporal;
+    uint padding;
     DiHistory* history;
     DiReservoir* reservoirs;
     DiTileSample* tiles;
@@ -111,7 +114,6 @@ struct DiReuseParams
     FrameConstants* frame;
     GBufferSlots gbuffer;
     SignalSlots signals;
-    uint padding;
     DiReservoir* reservoirs;
     DiHistory* history;
 };
@@ -128,6 +130,7 @@ struct CacheUpdateParams
 {
     FrameConstants* frame;
     GBufferSlots gbuffer;
+    uint padding;
     CacheStaging* staging;
 };
 
@@ -153,7 +156,6 @@ struct GiTraceParams
     SignalSlots signals;
     uint motion;
     uint temporal;
-    uint padding;
     GiReservoir* history;
     DiHistory* surfaces;
     GiReservoir* reservoirs;
@@ -164,7 +166,6 @@ struct GiReuseParams
     FrameConstants* frame;
     GBufferSlots gbuffer;
     SignalSlots signals;
-    uint padding;
     GiReservoir* reservoirs;
     GiReservoir* history;
 };
@@ -174,7 +175,6 @@ struct SpecTraceParams
     FrameConstants* frame;
     GBufferSlots gbuffer;
     SignalSlots signals;
-    uint padding;
 };
 
 struct ReferenceParams
@@ -198,6 +198,7 @@ struct AccumulateParams
     uint mode;
     uint reset;
     uint maxSamples;
+    uint padding;
 };
 
 struct SpatialParams
@@ -207,7 +208,6 @@ struct SpatialParams
     uint history;
     uint output;
     uint enabled;
-    uint padding;
 };
 
 struct DenoisePair
@@ -233,7 +233,6 @@ struct DenoiseTemporalParams
     uint momentsIn;
     uint momentsOut;
     DenoisePair filtered;
-    uint padding;
     DiHistory* surfaces;
     DenoisePair stableIn;
     DenoisePair stableOut;
@@ -247,6 +246,7 @@ struct DenoiseAtrousParams
     DenoisePair source;
     DenoisePair target;
     uint step;
+    uint padding;
 };
 
 struct DenoiseStabilizeParams
@@ -258,7 +258,6 @@ struct DenoiseStabilizeParams
     DenoisePair filtered;
     DenoisePair stable;
     uint radiance;
-    uint padding;
 };
 
 struct DrtParams

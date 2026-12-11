@@ -123,6 +123,11 @@
           "name": "albedo",
           "type": "uint32",
           "doc": "Rgba16Float: base color (Rec.2020), w specular."
+        },
+        {
+          "name": "visibility",
+          "type": "uint32",
+          "doc": "Rg32Uint VisBuffer the G-buffer was resolved from; loadGBuffer re-evaluates extended materials through it (docs/rendering.md \u00a73.1)."
         }
       ]
     },

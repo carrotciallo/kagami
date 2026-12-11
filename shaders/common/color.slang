@@ -15,6 +15,12 @@ static const float3x3 kRec2020ToRec709 = float3x3(
     -0.1245504746, 1.1328998971, -0.0083494226,
     -0.0181507634, -0.1005788980, 1.1187296614);
 
+// CIE XYZ -> linear Rec.2020 (kagami::color::kXyzToRec2020), for the thin-film spectral fit.
+static const float3x3 kXyzToRec2020 = float3x3(
+    1.7166511880, -0.3556707838, -0.2533662814,
+    -0.6666843518, 1.6164812366, 0.0157685458,
+    0.0176398574, -0.0427706133, 0.9421031212);
+
 // Luminance (CIE Y) of linear Rec.2020.
 static const float3 kRec2020Luminance = float3(0.2627002120, 0.6779980715, 0.0593017165);
 

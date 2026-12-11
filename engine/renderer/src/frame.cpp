@@ -75,7 +75,8 @@ void Renderer::Impl::addToSignals(rg::PassBuilder& pass) {
 
 gpu::GBufferSlots Renderer::Impl::gbufferSlots(const rg::PassContext& context) const {
     return {storageSlot(context, ids.gbuffer[0]), storageSlot(context, ids.gbuffer[1]),
-            storageSlot(context, ids.gbuffer[2]), storageSlot(context, ids.gbuffer[3])};
+            storageSlot(context, ids.gbuffer[2]), storageSlot(context, ids.gbuffer[3]),
+            storageSlot(context, ids.visibility)};
 }
 
 Result<void> Renderer::Impl::ensureHistory(platform::Extent extent, bool withDenoiser) {
@@ -271,6 +272,8 @@ void Renderer::Impl::readShading(rg::PassBuilder& pass) const {
     for (const rg::TextureId t : ids.gbuffer) {
         pass.read(t, rg::Access::StorageRead, kCompute);
     }
+    // loadGBuffer re-evaluates extended materials from the VisBuffer (docs/rendering.md §3.1).
+    pass.read(ids.visibility, rg::Access::StorageRead, kCompute);
     readSky(pass);
 }
 
@@ -282,9 +285,10 @@ void Renderer::Impl::declareLighting(bool reference) {
     if (!bsdfLutsWritten) {
         auto pass =
             graph.addPass("bsdf_luts", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
-                // One DFG (A, B) entry per cell plus entering/exiting E_t for every IOR slice.
+                // One DFG (A, B) entry per cell, entering/exiting E_t for every IOR slice, and the
+                // sheen albedo.
                 constexpr std::uint32_t kEntries =
-                    gpu::kBsdfLutSize * gpu::kBsdfLutSize * (1 + (2 * gpu::kBsdfLutIorCount));
+                    gpu::kBsdfLutSize * gpu::kBsdfLutSize * (2 + (2 * gpu::kBsdfLutIorCount));
                 c.commands().bindPipeline(pipelines.bsdfLuts);
                 c.commands().pushConstants(
                     gpu::BsdfLutParams{.luts = device->bufferAddress(c.buffer(ids.bsdfLuts))});
@@ -299,7 +303,8 @@ void Renderer::Impl::declareLighting(bool reference) {
                 gpu::ResolveParams{.frame = frameAddress,
                                    .visibility = storageSlot(c, ids.visibility),
                                    .gbuffer = gbufferSlots(c),
-                                   .signals = signalSlots(c)});
+                                   .signals = signalSlots(c),
+                                   .padding = 0});
             c.commands().dispatch(groups[0], groups[1], 1);
         });
         pass.read(ids.scene, rg::Access::StorageRead, kCompute);
@@ -404,8 +409,7 @@ void Renderer::Impl::declareAccumulation(const FrameDesc& frame) {
                                                           .gbuffer = gbufferSlots(c),
                                                           .history = storageSlot(c, ids.historyOut),
                                                           .output = storageSlot(c, ids.radiance),
-                                                          .enabled = spatialEnabled,
-                                                          .padding = 0});
+                                                          .enabled = spatialEnabled});
             c.commands().dispatch(groups[0], groups[1], 1);
         });
         pass.read(ids.scene, rg::Access::StorageRead, kCompute);

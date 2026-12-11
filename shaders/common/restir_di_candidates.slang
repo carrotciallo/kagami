@@ -138,13 +138,14 @@ DiSample traceBsdfCandidate(FrameConstants* frame, DiReceiver r, float3 u, out f
 {
     pdf = 0.0;
     BsdfSample bs = sampleBsdf(frame.bsdfLuts, r.material, r.v, u, false);
-    if (bs.pdf <= 0.0 || bs.transmitted || dot(bs.direction, r.geometric) <= 0.0)
+    bool behind = dot(bs.direction, r.geometric) <= 0.0;
+    if (bs.pdf <= 0.0 || bs.transmitted || (behind && !bs.diffuseTransmitted))
     {
         return noSample();
     }
     float3 d = bs.direction;
     RayDesc ray;
-    ray.Origin = offsetRayOrigin(r.position, r.geometric);
+    ray.Origin = receiverOrigin(r, d);
     ray.Direction = d;
     ray.TMin = 0.0;
     ray.TMax = 1e30;

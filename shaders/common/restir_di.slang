@@ -69,7 +69,7 @@ struct DiReceiver
     float3 geometric;
     float3 v;
     MaterialSample material;
-    BsdfLobes lobes; // decompose(material, n·v), shared by every sample evaluated here.
+    BsdfLobes lobes; // decompose(material, v), shared by every sample evaluated here.
 };
 
 DiReceiver receiverFromGBuffer(float* luts, GBufferPixel g)
@@ -80,7 +80,7 @@ DiReceiver receiverFromGBuffer(float* luts, GBufferPixel g)
     r.geometric = g.geometricNormal;
     r.v = -normalize(g.position);
     r.material = g.material;
-    r.lobes = decompose(luts, r.material, dot(r.material.normal, r.v), false);
+    r.lobes = decompose(luts, r.material, r.v, false);
     return r;
 }
 
@@ -113,8 +113,25 @@ DiReceiver unpackSurface(float* luts, DiSurface s, float3 originDelta)
     setExtensionDefaults(r.material);
     r.material.emission = float3(0.0);
     r.geometric = r.material.normal;
-    r.lobes = decompose(luts, r.material, dot(r.material.normal, r.v), false);
+    r.lobes = decompose(luts, r.material, r.v, false);
     return r;
+}
+
+// Origin of a ray from `r` towards `direction`: off the side of the surface it leaves through. A ray
+// into the back hemisphere (diffuse transmission) first undoes the G-buffer pull towards the camera.
+float3 receiverOrigin(DiReceiver r, float3 direction)
+{
+    if (dot(direction, r.geometric) >= 0.0)
+    {
+        return offsetRayOrigin(r.position, r.geometric);
+    }
+    return offsetRayOrigin(r.position / (1.0 - kGBufferPullback), -r.geometric);
+}
+
+// The lobes DI shades at `r`: every lobe except mirror ones, whose reflections spec_trace traces (§4.3).
+BsdfLobes directLobes(DiReceiver r)
+{
+    return routeSpecular(r.lobes, kMirrorRoughness, 2.0, true);
 }
 
 // The §4.2 similarity test shared by temporal and spatial reuse.
@@ -247,13 +264,13 @@ DiEval evaluateSample(FrameConstants* frame, DiSample s, DiReceiver r)
             }
         }
     }
-    if (dot(e.direction, r.geometric) <= 0.0 || all(incident <= 0.0))
+    if ((dot(e.direction, r.geometric) <= 0.0 && !transmitsDiffuse(r.lobes)) || all(incident <= 0.0))
     {
         return e;
     }
-    BsdfValue f = evaluateLobes(r.lobes, r.material.normal, r.v, e.direction);
+    BsdfValue f = evaluateLobes(directLobes(r), r.material.normal, r.v, e.direction);
     e.diffuse = f.diffuse * incident;
-    e.specular = r.material.roughness < kMirrorRoughness ? float3(0.0) : f.specular * incident;
+    e.specular = f.specular * incident;
     e.value = e.diffuse + e.specular;
     return e;
 }

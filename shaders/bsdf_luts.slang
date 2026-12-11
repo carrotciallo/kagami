@@ -4,10 +4,13 @@
 //   DFG: E_spec = A * F0 + B * F90 of a white GGX reflection lobe, per (cos(theta_v), roughness).
 //   E_t: reflection + transmission albedo of a rough dielectric interface, per (cos(theta_v),
 //        roughness, IOR) for entering (eta = ior) and exiting (eta = 1 / ior) rays.
+//   Sheen: E of a white Charlie sheen lobe, per (cos(theta_v), sheen roughness), which the layers
+//        under it lose (Estevez & Kulla 2017 albedo scaling).
 
 import "kagami/shader_lib/passes.slang";
 import "kagami/shader_lib/scene.slang";
 import "common/bsdf.slang";
+import "common/sampling.slang";
 
 [[vk::push_constant]] ConstantBuffer<BsdfLutParams> gParams;
 
@@ -24,12 +27,13 @@ void bsdfLutsMain(uint3 id : SV_DispatchThreadID)
 {
     uint dfgEntries = kBsdfLutSize * kBsdfLutSize;
     uint transmissionEntries = 2 * kBsdfLutIorCount * dfgEntries;
+    uint sheenStart = dfgEntries + transmissionEntries;
     uint index = id.x;
-    if (index >= dfgEntries + transmissionEntries)
+    if (index >= sheenStart + dfgEntries)
     {
         return;
     }
-    uint entry = index < dfgEntries ? index : index - dfgEntries;
+    uint entry = index < dfgEntries ? index : (index < sheenStart ? index - dfgEntries : index - sheenStart);
     uint x = entry % kBsdfLutSize;
     uint y = (entry / kBsdfLutSize) % kBsdfLutSize;
     float nv = (float(x) + 0.5) / float(kBsdfLutSize);
@@ -38,6 +42,25 @@ void bsdfLutsMain(uint3 id : SV_DispatchThreadID)
     float a2 = alpha * alpha;
     float3 v = float3(sqrt(1.0 - nv * nv), 0.0, nv);
     float g1 = smithG1(nv, a2);
+
+    if (index >= sheenStart)
+    {
+        // Uniform hemisphere sampling: the lobe is wide, and cosine sampling would divide by n·l.
+        float sheenAlpha = max(roughness, 0.07) * max(roughness, 0.07);
+        float e = 0.0;
+        for (uint i = 0; i < kLutSamples; ++i)
+        {
+            float2 u = hammersley(i);
+            float z = u.x;
+            float r = sqrt(max(1.0 - z * z, 0.0));
+            float phi = 2.0 * kPi * u.y;
+            float3 l = float3(r * cos(phi), r * sin(phi), z);
+            float3 h = normalize(v + l);
+            e += charlieLobe(nv, z, h.z, sheenAlpha) * (2.0 * kPi);
+        }
+        gParams.luts[kBsdfLutSheenOffset + entry] = saturate(e / float(kLutSamples));
+        return;
+    }
 
     if (index < dfgEntries)
     {

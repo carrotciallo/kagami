@@ -287,10 +287,12 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
         bool continues = indirectOn && bounces < kMaxBounces && interfaces < kMaxInterfaceEvents;
         if (lightsOn)
         {
-            float3 shadowOrigin = offsetRayOrigin(s.position, s.geometricNormal);
             uint kind;
             LightSample ls = sampleEmitters(frame, s.position, float3(random.next(), random.next2()), kind);
-            if (ls.valid && dot(ls.direction, s.geometricNormal) > 0.0)
+            // Light from behind the surface reaches only a diffuse transmitter (§3.1).
+            bool behind = dot(ls.direction, s.geometricNormal) <= 0.0;
+            float3 shadowOrigin = offsetRayOrigin(s.position, behind ? -s.geometricNormal : s.geometricNormal);
+            if (ls.valid && (!behind || m.diffuseTransmission > 0.0))
             {
                 BsdfValue f = evaluateBsdf(frame.bsdfLuts, m, v, ls.direction, inside);
                 float3 contribution = (f.diffuse + f.specular) * ls.value;
@@ -326,7 +328,13 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
                 break;
             }
         }
-        else if (!bs.transmitted && dot(next, s.geometricNormal) <= 0.0)
+        else if (bs.diffuseTransmitted && dot(next, s.geometricNormal) >= 0.0)
+        {
+            // The same for diffuse transmission, whose directions belong behind the surface.
+            next = normalize(next - 2.0 * dot(next, s.geometricNormal) * s.geometricNormal -
+                             1e-4 * s.geometricNormal);
+        }
+        else if (!bs.transmitted && !bs.diffuseTransmitted && dot(next, s.geometricNormal) <= 0.0)
         {
             // Shading normals send some reflections below the geometric surface; mirror them
             // across it instead of dropping them (as the real-time indirect pass does).
@@ -356,7 +364,8 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
             }
             throughput /= survive;
         }
-        origin = offsetRayOrigin(s.position, bs.transmitted ? -s.geometricNormal : s.geometricNormal);
+        bool leavesBack = bs.transmitted || bs.diffuseTransmitted;
+        origin = offsetRayOrigin(s.position, leavesBack ? -s.geometricNormal : s.geometricNormal);
         direction = next;
     }
     // A non-finite sample would poison the 1/N mean of every later frame.

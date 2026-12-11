@@ -91,6 +91,30 @@ struct MaterialDesc {
     float dispersion = 0.0F; ///< 20 / Abbe number.
     ImageId transmissionImage;
     ImageId thicknessImage;
+    // Layered lobes (docs/rendering.md §3.1); each is off at its glTF default.
+    float clearcoat = 0.0F; ///< KHR_materials_clearcoat clearcoatFactor.
+    float clearcoatRoughness = 0.0F;
+    float clearcoatNormalScale = 1.0F;
+    std::array<float, 3> sheenColor{0.0F, 0.0F, 0.0F}; ///< KHR_materials_sheen; black is off.
+    float sheenRoughness = 0.0F;
+    float anisotropyStrength = 0.0F; ///< KHR_materials_anisotropy.
+    float anisotropyRotation = 0.0F; ///< Radians, from the tangent towards the bitangent.
+    float iridescence = 0.0F;        ///< KHR_materials_iridescence iridescenceFactor.
+    float iridescenceIor = 1.3F;
+    float iridescenceThicknessMin = 100.0F; ///< Nanometers.
+    float iridescenceThicknessMax = 400.0F; ///< Nanometers.
+    float diffuseTransmission = 0.0F;       ///< KHR_materials_diffuse_transmission factor.
+    std::array<float, 3> diffuseTransmissionColor{1.0F, 1.0F, 1.0F};
+    ImageId clearcoatImage;                ///< R: clearcoat.
+    ImageId clearcoatRoughnessImage;       ///< G: clearcoat roughness.
+    ImageId clearcoatNormalImage;          ///< Tangent-space normal map of the coat.
+    ImageId sheenColorImage;               ///< RGB: sheen color.
+    ImageId sheenRoughnessImage;           ///< A: sheen roughness.
+    ImageId anisotropyImage;               ///< RG: direction in tangent space, B: strength.
+    ImageId iridescenceImage;              ///< R: iridescence.
+    ImageId iridescenceThicknessImage;     ///< G: film thickness between min and max.
+    ImageId diffuseTransmissionImage;      ///< A: diffuse transmission.
+    ImageId diffuseTransmissionColorImage; ///< RGB: diffuse transmission color.
 };
 
 /// Absolute placement (Charter §4, §6.3): double position, unit quaternion, scale.

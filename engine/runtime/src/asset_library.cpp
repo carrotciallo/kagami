@@ -200,14 +200,40 @@ AssetLibrary::uploadMaterials(renderer::Renderer& renderer,
             .attenuationDistance = material.attenuationDistance,
             .attenuationColor = {material.attenuationColor.x, material.attenuationColor.y,
                                  material.attenuationColor.z},
-            .dispersion = material.dispersion};
+            .dispersion = material.dispersion,
+            .clearcoat = material.clearcoat,
+            .clearcoatRoughness = material.clearcoatRoughness,
+            .clearcoatNormalScale = material.clearcoatNormalScale,
+            .sheenColor = {material.sheenColor.x, material.sheenColor.y, material.sheenColor.z},
+            .sheenRoughness = material.sheenRoughness,
+            .anisotropyStrength = material.anisotropyStrength,
+            .anisotropyRotation = material.anisotropyRotation,
+            .iridescence = material.iridescence,
+            .iridescenceIor = material.iridescenceIor,
+            .iridescenceThicknessMin = material.iridescenceThicknessMin,
+            .iridescenceThicknessMax = material.iridescenceThicknessMax,
+            .diffuseTransmission = material.diffuseTransmission,
+            .diffuseTransmissionColor = {material.diffuseTransmissionColor.x,
+                                         material.diffuseTransmissionColor.y,
+                                         material.diffuseTransmissionColor.z}};
         const std::array textureSlots{
             std::pair{material.baseColor, &desc.baseColor},
             std::pair{material.normal, &desc.normal},
             std::pair{material.metalRough, &desc.metalRough},
             std::pair{material.emissiveTexture, &desc.emissiveImage},
             std::pair{material.transmissionTexture, &desc.transmissionImage},
-            std::pair{material.thicknessTexture, &desc.thicknessImage}};
+            std::pair{material.thicknessTexture, &desc.thicknessImage},
+            std::pair{material.clearcoatTexture, &desc.clearcoatImage},
+            std::pair{material.clearcoatRoughnessTexture, &desc.clearcoatRoughnessImage},
+            std::pair{material.clearcoatNormalTexture, &desc.clearcoatNormalImage},
+            std::pair{material.sheenColorTexture, &desc.sheenColorImage},
+            std::pair{material.sheenRoughnessTexture, &desc.sheenRoughnessImage},
+            std::pair{material.anisotropyTexture, &desc.anisotropyImage},
+            std::pair{material.iridescenceTexture, &desc.iridescenceImage},
+            std::pair{material.iridescenceThicknessTexture, &desc.iridescenceThicknessImage},
+            std::pair{material.diffuseTransmissionTexture, &desc.diffuseTransmissionImage},
+            std::pair{material.diffuseTransmissionColorTexture,
+                      &desc.diffuseTransmissionColorImage}};
         for (const auto& [guid, slot] : textureSlots) {
             if (guid.isNull()) {
                 continue;

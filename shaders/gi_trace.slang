@@ -30,15 +30,24 @@ GiReservoir initialReservoir(FrameConstants* frame, DiReceiver r, inout Random r
     missed.specular = float3(0.0);
     GiReservoir s = emptyGiReservoir();
     s.confidence = 1.0;
-    float3 direction = sampleDiffuseDirection(r.material.normal, r.geometric, random.next2());
-    float pdf = max(dot(direction, r.material.normal), kBsdfMinCos) / kPi;
+    // A thin diffuse transmitter sends a share of its rays out through its back (§3.1).
+    float back = diffuseTransmissionShare(r.lobes);
+    // Draws only for diffuse transmitters, so other materials keep their random sequence.
+    bool behind = back > 0.0 && random.next() < back;
+    float3 n = r.material.normal;
+    float3 direction = behind ? sampleDiffuseDirection(-n, -r.geometric, random.next2())
+                              : sampleDiffuseDirection(n, r.geometric, random.next2());
+    float nl = dot(direction, n);
+    float pdf = (behind ? back * max(-nl, kBsdfMinCos) + (1.0 - back) * max(nl, 0.0)
+                        : (1.0 - back) * max(nl, kBsdfMinCos) + back * max(-nl, 0.0)) /
+                kPi;
     PathVertex x;
-    if (!traceVertex(frame, offsetRayOrigin(r.position, r.geometric), direction, kGiTextureLod, x))
+    if (!traceVertex(frame, receiverOrigin(r, direction), direction, kGiTextureLod, x))
     {
-        BsdfValue f = evaluateLobes(r.lobes, r.material.normal, r.v, direction);
+        BsdfValue f = evaluateLobes(indirectLobes(r), n, r.v, direction);
         float3 incident = missRadiance(frame, direction) / pdf;
         missed.diffuse = f.diffuse * incident;
-        missed.specular = roughSpecular(r) ? f.specular * incident : float3(0.0);
+        missed.specular = f.specular * incident;
         return s;
     }
     float3 radiance = vertexDirect(frame, x, random) + vertexIndirect(frame, x, kGiTextureLod, false, random);
@@ -93,7 +102,7 @@ void giTraceMain(uint3 id : SV_DispatchThreadID)
         return;
     }
     uint index = id.y * frame.extent.x + id.x;
-    DiReceiver r = receiverFromGBuffer(frame.bsdfLuts, loadGBuffer(gParams.gbuffer, id.xy));
+    DiReceiver r = receiverFromGBuffer(frame.bsdfLuts, loadGBuffer(frame, gParams.gbuffer, id.xy));
     if (!r.valid || (frame.flags & kFrameIndirectLighting) == 0)
     {
         gParams.reservoirs[index] = emptyGiReservoir();

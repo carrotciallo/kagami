@@ -57,10 +57,19 @@ GiReservoir emptyGiReservoir()
     return r;
 }
 
-// Whether the specular lobe of `r` is shaded from the GI sample (§5.3).
+// Whether `r` has no specular lobe smooth enough for spec_trace, so the whole of its indirect
+// specular is shaded from the GI sample (§5.3).
 bool roughSpecular(DiReceiver r)
 {
-    return r.material.roughness >= kSpecTraceMaxRoughness;
+    bool smoothCoat = r.lobes.coat > 0.0 && r.lobes.coatRoughness < kSpecTraceMaxRoughness;
+    return baseRoughness(r.lobes) >= kSpecTraceMaxRoughness && !smoothCoat;
+}
+
+// The lobes GI shades at `r`: the diffuse, the sheen and every specular lobe too rough for
+// spec_trace (§5.3).
+BsdfLobes indirectLobes(DiReceiver r)
+{
+    return routeSpecular(r.lobes, kSpecTraceMaxRoughness, 2.0, true);
 }
 
 // cos(phi) / d^2 of the sample seen from `r`: the solid angle per unit area at the hit.
@@ -86,14 +95,14 @@ BsdfValue evaluateGi(GiReservoir s, DiReceiver r)
         return v;
     }
     float3 l = normalize(s.position - r.position);
-    if (dot(l, r.geometric) <= 0.0)
+    if (dot(l, r.geometric) <= 0.0 && !transmitsDiffuse(r.lobes))
     {
         return v;
     }
-    BsdfValue f = evaluateLobes(r.lobes, r.material.normal, r.v, l);
+    BsdfValue f = evaluateLobes(indirectLobes(r), r.material.normal, r.v, l);
     float3 radiance = unpackRgb9e5(s.radiance) * geometryTerm(s, r);
     v.diffuse = f.diffuse * radiance;
-    v.specular = roughSpecular(r) ? f.specular * radiance : float3(0.0);
+    v.specular = f.specular * radiance;
     return v;
 }
 

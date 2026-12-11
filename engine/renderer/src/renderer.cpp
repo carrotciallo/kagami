@@ -97,17 +97,34 @@ namespace {
         }
         return image->sampled;
     };
-    const auto baseColor = slot(m.baseColor);
-    const auto normal = slot(m.normal);
-    const auto metalRough = slot(m.metalRough);
-    const auto emissive = slot(m.emissiveImage);
-    const auto transmission = slot(m.transmissionImage);
-    const auto thickness = slot(m.thicknessImage);
-    for (const auto* r : {&baseColor, &normal, &metalRough, &emissive, &transmission, &thickness}) {
-        if (!*r) {
-            return std::unexpected(r->error());
+    const std::array images{m.baseColor,
+                            m.normal,
+                            m.metalRough,
+                            m.emissiveImage,
+                            m.transmissionImage,
+                            m.thicknessImage,
+                            m.clearcoatImage,
+                            m.clearcoatRoughnessImage,
+                            m.clearcoatNormalImage,
+                            m.sheenColorImage,
+                            m.sheenRoughnessImage,
+                            m.anisotropyImage,
+                            m.iridescenceImage,
+                            m.iridescenceThicknessImage,
+                            m.diffuseTransmissionImage,
+                            m.diffuseTransmissionColorImage};
+    std::array<std::uint32_t, images.size()> slots{};
+    for (std::size_t i = 0; i < images.size(); ++i) {
+        auto bound = slot(images.at(i));
+        if (!bound) {
+            return std::unexpected(bound.error());
         }
+        slots.at(i) = *bound;
     }
+    const auto [baseColor, normal, metalRough, emissive, transmission, thickness, clearcoat,
+                clearcoatRoughness, clearcoatNormal, sheenColor, sheenRoughness, anisotropy,
+                iridescence, iridescenceThickness, diffuseTransmission, diffuseTransmissionColor] =
+        slots;
     const gpu::MaterialExtension extension{
         .specularColor = {m.specularColor[0], m.specularColor[1], m.specularColor[2]},
         .ior = m.ior,
@@ -116,10 +133,37 @@ namespace {
         .transmission = m.transmission,
         .thickness = m.thickness,
         .dispersion = m.dispersion,
-        .transmissionTexture = *transmission,
-        .thicknessTexture = *thickness};
+        .transmissionTexture = transmission,
+        .thicknessTexture = thickness,
+        .clearcoat = m.clearcoat,
+        .clearcoatRoughness = m.clearcoatRoughness,
+        .clearcoatNormalScale = m.clearcoatNormalScale,
+        .clearcoatTexture = clearcoat,
+        .clearcoatRoughnessTexture = clearcoatRoughness,
+        .clearcoatNormalTexture = clearcoatNormal,
+        .sheenColor = {m.sheenColor[0], m.sheenColor[1], m.sheenColor[2]},
+        .sheenRoughness = m.sheenRoughness,
+        .sheenColorTexture = sheenColor,
+        .sheenRoughnessTexture = sheenRoughness,
+        .anisotropyStrength = m.anisotropyStrength,
+        .anisotropyRotation = m.anisotropyRotation,
+        .anisotropyTexture = anisotropy,
+        .iridescence = m.iridescence,
+        .iridescenceIor = m.iridescenceIor,
+        .iridescenceThicknessMin = m.iridescenceThicknessMin,
+        .iridescenceThicknessMax = m.iridescenceThicknessMax,
+        .iridescenceTexture = iridescence,
+        .iridescenceThicknessTexture = iridescenceThickness,
+        .diffuseTransmission = m.diffuseTransmission,
+        .diffuseTransmissionColor = {m.diffuseTransmissionColor[0], m.diffuseTransmissionColor[1],
+                                     m.diffuseTransmissionColor[2]},
+        .diffuseTransmissionTexture = diffuseTransmission,
+        .diffuseTransmissionColorTexture = diffuseTransmissionColor};
+    const bool layered = m.clearcoat > 0.0F || m.sheenColor != std::array{0.0F, 0.0F, 0.0F} ||
+                         m.anisotropyStrength > 0.0F || m.iridescence > 0.0F ||
+                         m.diffuseTransmission > 0.0F;
     const bool hasExtension = m.specularColor != std::array{1.0F, 1.0F, 1.0F} || m.ior != 1.5F ||
-                              m.transmission > 0.0F || m.dispersion > 0.0F;
+                              m.transmission > 0.0F || m.dispersion > 0.0F || layered;
     const auto cutoff =
         static_cast<std::uint32_t>(std::lround(std::clamp(m.alphaCutoff, 0.0F, 1.0F) * 65535.0F));
     const std::uint32_t flags =
@@ -133,10 +177,10 @@ namespace {
                    .metallic = m.metallic,
                    .roughness = m.roughness,
                    .normalScale = m.normalScale,
-                   .baseColorTexture = *baseColor,
-                   .normalTexture = *normal,
-                   .metalRoughTexture = *metalRough,
-                   .emissiveTexture = *emissive,
+                   .baseColorTexture = baseColor,
+                   .normalTexture = normal,
+                   .metalRoughTexture = metalRough,
+                   .emissiveTexture = emissive,
                    .sampler = impl.device->samplerIndex(impl.sampler),
                    .specular = m.specular,
                    .flags = flags},

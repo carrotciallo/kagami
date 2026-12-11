@@ -58,7 +58,7 @@ DiReservoir initialReservoir(FrameConstants* frame, DiReceiver r, uint tile, ino
     {
         // The BSDF candidate's own ray already tested its visibility.
         DiEval e = evaluateSample(frame, reservoir.sample, r);
-        if (!unoccluded(frame, offsetRayOrigin(r.position, r.geometric), e.direction, e.distance))
+        if (!unoccluded(frame, receiverOrigin(r, e.direction), e.direction, e.distance))
         {
             reservoir.sample = noSample();
             reservoir.weight = 0.0;
@@ -108,7 +108,7 @@ void diCandidatesMain(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID)
         return;
     }
     uint index = id.y * frame.extent.x + id.x;
-    DiReceiver r = receiverFromGBuffer(frame.bsdfLuts, loadGBuffer(gParams.gbuffer, id.xy));
+    DiReceiver r = receiverFromGBuffer(frame.bsdfLuts, loadGBuffer(frame, gParams.gbuffer, id.xy));
     if (!r.valid || (frame.flags & kFrameDirectLighting) == 0)
     {
         gParams.reservoirs[index] = emptyReservoir();
