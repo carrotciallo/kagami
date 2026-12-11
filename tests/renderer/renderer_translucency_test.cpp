@@ -330,23 +330,35 @@ TEST_CASE("M6 translucency furnace: glass spheres conserve energy in the referen
     // §9.4. Smooth interfaces are exact deltas (§3.1): 0.9988 in real time, where a GGX lobe at
     // the roughness floor measured 0.9964. Rough real-time paths that are still inside after 8
     // interfaces finish with a terminal ray past transmissive instances (§9.2); a 4-interface cap
-    // without it measured 0.986 at roughness 0.25 and 0.927 at 0.5.
+    // without it measured 0.986 at roughness 0.25 and 0.927 at 0.5. On rough glass the real-time
+    // tolerance is wider: the denoiser filters the refraction alone (the reflection is added back
+    // unfiltered), and refraction falls towards the silhouette, so the spatial filter carries
+    // dimmer pixels into the measured disk: −0.3 to −0.4 % against no spatial filter at
+    // roughness 0.25, at four seeds 0.9939–0.9965. With reflection and refraction filtered
+    // together their sum is flat in a furnace and hid this.
     struct Case {
         std::string_view name;
         renderer::MaterialDesc material;
         double tolerance;
+        double realtimeTolerance;
     };
     const std::array cases{
         Case{"smooth",
              {.metallic = 0.0F, .roughness = 0.0F, .transmission = 1.0F, .thickness = 1.0F},
+             0.002,
              0.002},
         Case{"frosted",
              {.metallic = 0.0F, .roughness = 0.25F, .transmission = 1.0F, .thickness = 1.0F},
-             0.005},
+             0.005,
+             0.008},
         Case{"rough",
              {.metallic = 0.0F, .roughness = 0.5F, .transmission = 1.0F, .thickness = 1.0F},
-             0.005},
-        Case{"thin-walled", {.metallic = 0.0F, .roughness = 0.0F, .transmission = 1.0F}, 0.002},
+             0.005,
+             0.008},
+        Case{"thin-walled",
+             {.metallic = 0.0F, .roughness = 0.0F, .transmission = 1.0F},
+             0.002,
+             0.002},
     };
     for (const Case& c : cases) {
         for (const Accumulation mode : {Accumulation::Converge, Accumulation::Temporal}) {
@@ -355,7 +367,8 @@ TEST_CASE("M6 translucency furnace: glass spheres conserve energy in the referen
             const double mean = glassFurnace(c.material, mode);
             MESSAGE(c.name << (mode == Accumulation::Converge ? " reference" : " real-time")
                            << " furnace mean " << mean);
-            CHECK(std::abs(mean - 1.0) <= c.tolerance);
+            CHECK(std::abs(mean - 1.0) <=
+                  (mode == Accumulation::Converge ? c.tolerance : c.realtimeTolerance));
         }
     }
 }

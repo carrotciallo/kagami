@@ -68,6 +68,21 @@ Result<void> Renderer::Impl::gatherParticles(const FrameDesc& frame, const Vec3d
 }
 
 Result<void> Renderer::Impl::ensureTranslucentHistory(platform::Extent extent) {
+    if (translucentGainCapacity < std::max(instanceCount, 1U)) {
+        device->destroyBuffer(translucentGain.buffer);
+        const std::uint32_t capacity = std::max(instanceCount * 2, 64U);
+        auto buffer =
+            device->createBuffer(rhi::BufferDesc{.size = std::uint64_t{capacity} * sizeof(float),
+                                                 .usage = rhi::BufferUsage::Storage,
+                                                 .category = rhi::MemoryCategory::TransientTargets,
+                                                 .debugName = "translucent_gain"});
+        if (!buffer) {
+            return std::unexpected(buffer.error());
+        }
+        translucentGain = {.buffer = *buffer};
+        translucentGainCapacity = capacity;
+        translucentValid = false;
+    }
     if (translucentHistory[0].texture.isValid() && translucentExtent.width == extent.width &&
         translucentExtent.height == extent.height) {
         return {};
@@ -141,6 +156,7 @@ void Renderer::Impl::declareRefraction(rg::TextureId& translucent, bool reset) {
         ids.depth = pass.write(ids.depth, rg::Access::DepthAttachmentWrite);
     }
     r.guide = createTarget(rhi::Format::Rgba16Float, U::Storage, "translucent_guide");
+    r.reflection = createTarget(rhi::Format::Rgba16Float, U::Storage, "translucent_reflection");
     {
         auto pass = graph.addPass(
             "translucent_resolve", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
@@ -150,7 +166,8 @@ void Renderer::Impl::declareRefraction(rg::TextureId& translucent, bool reset) {
                     gpu::TranslucentResolveParams{.frame = frameAddress,
                                                   .visibility = storageSlot(c, t.visibility),
                                                   .translucent = storageSlot(c, t.layer),
-                                                  .guide = storageSlot(c, t.guide)});
+                                                  .guide = storageSlot(c, t.guide),
+                                                  .reflection = storageSlot(c, t.reflection)});
                 c.commands().dispatch(groups[0], groups[1], 1);
             });
         pass.read(ids.scene, rg::Access::StorageRead, kCompute);
@@ -161,6 +178,7 @@ void Renderer::Impl::declareRefraction(rg::TextureId& translucent, bool reset) {
         pass.read(r.visibility, rg::Access::StorageRead, kCompute);
         r.layer = pass.write(r.layer, rg::Access::StorageWrite, kCompute);
         r.guide = pass.write(r.guide, rg::Access::StorageWrite, kCompute);
+        r.reflection = pass.write(r.reflection, rg::Access::StorageWrite, kCompute);
     }
 
     const auto import = [&](const HistoryTexture& h, std::string_view name) {
@@ -174,6 +192,17 @@ void Renderer::Impl::declareRefraction(rg::TextureId& translucent, bool reset) {
     r.instancesIn = import(translucentInstances.at(historyParity), "translucent_instances");
     r.instancesOut = import(translucentInstances.at(out), "translucent_instances");
     r.scratch = createTarget(rhi::Format::Rgba16Float, U::Storage, "translucent_scratch");
+    const std::uint64_t energyBytes =
+        std::uint64_t{std::max(instanceCount, 1U)} * 2 * sizeof(std::uint32_t);
+    r.energy = graph.createBuffer(
+        rhi::BufferDesc{.size = energyBytes,
+                        .usage = rhi::BufferUsage::Storage | rhi::BufferUsage::TransferDst,
+                        .category = rhi::MemoryCategory::TransientTargets,
+                        .debugName = "translucent_energy"});
+    r.gain = graph.importBuffer(
+        translucentGain.buffer,
+        rg::ImportDesc{.state = translucentGain.written ? kComputeRead : rg::ResourceState{},
+                       .name = "translucent_gain"});
     // A dynamic-resolution step moves every pixel's footprint: restart the history.
     const std::uint32_t valid = !reset && translucentValid &&
                                         frameExtent.width == prevInternalExtent.width &&
@@ -194,8 +223,20 @@ void Renderer::Impl::declareRefraction(rg::TextureId& translucent, bool reset) {
                                              .instancesIn = storageSlot(c, t.instancesIn),
                                              .instancesOut = storageSlot(c, t.instancesOut),
                                              .historyValid = valid,
+                                             .reflection = storageSlot(c, t.reflection),
+                                             .energy = device->bufferAddress(c.buffer(t.energy)),
+                                             .gain = device->bufferAddress(c.buffer(t.gain)),
+                                             .instanceCount = instanceCount,
                                              .step = step};
     };
+    {
+        auto pass = graph.addPass("translucent_energy_clear", rhi::QueueType::Graphics,
+                                  [this, energyBytes](rg::PassContext& c) {
+                                      c.commands().fillBuffer(c.buffer(ids.refraction.energy), 0,
+                                                              energyBytes, 0);
+                                  });
+        r.energy = pass.write(r.energy, rg::Access::TransferDst);
+    }
     {
         auto pass = graph.addPass("translucent_temporal", rhi::QueueType::Graphics,
                                   [this, params](rg::PassContext& c) {
@@ -205,19 +246,27 @@ void Renderer::Impl::declareRefraction(rg::TextureId& translucent, bool reset) {
                                   });
         pass.read(ids.scene, rg::Access::StorageRead, kCompute);
         for (const rg::TextureId t :
-             {r.visibility, r.guide, ids.motion, r.historyIn, r.instancesIn}) {
+             {r.visibility, r.guide, r.layer, ids.motion, r.historyIn, r.instancesIn}) {
             pass.read(t, rg::Access::StorageRead, kCompute);
         }
-        r.layer = pass.write(r.layer, rg::Access::StorageWrite, kCompute);
         ids.reactive = pass.write(ids.reactive, rg::Access::StorageWrite, kCompute);
         r.historyOut = pass.write(r.historyOut, rg::Access::StorageWrite, kCompute);
         r.instancesOut = pass.write(r.instancesOut, rg::Access::StorageWrite, kCompute);
+        r.energy = pass.write(r.energy, rg::Access::StorageWrite, kCompute);
     }
-    for (const rg::TextureId t : {r.historyIn, r.historyOut, r.instancesIn, r.instancesOut}) {
-        graph.exportTexture(t, kComputeRead);
+    {
+        auto pass = graph.addPass(
+            "translucent_gain", rhi::QueueType::Graphics, [this, params](rg::PassContext& c) {
+                c.commands().bindPipeline(pipelines.translucentGain);
+                c.commands().pushConstants(params(c, 0));
+                c.commands().dispatch((std::max(instanceCount, 1U) + 63) / 64, 1, 1);
+            });
+        pass.read(r.energy, rg::Access::StorageRead, kCompute);
+        r.gain = pass.write(r.gain, rg::Access::StorageWrite, kCompute);
     }
-    // Step 1 filters the layer into scratch, step 2 back into the layer.
-    for (const std::uint32_t step : {1U, 2U}) {
+    // Steps 1, 2 and 4 filter the temporal result (historyOut) into the layer, scratch and the
+    // layer again; step 4 adds the reflection.
+    for (const std::uint32_t step : {1U, 2U, 4U}) {
         auto pass = graph.addPass("translucent_spatial", rhi::QueueType::Graphics,
                                   [this, params, step](rg::PassContext& c) {
                                       c.commands().bindPipeline(pipelines.translucentSpatial);
@@ -227,13 +276,21 @@ void Renderer::Impl::declareRefraction(rg::TextureId& translucent, bool reset) {
         pass.read(ids.scene, rg::Access::StorageRead, kCompute);
         pass.read(r.visibility, rg::Access::StorageRead, kCompute);
         pass.read(r.guide, rg::Access::StorageRead, kCompute);
-        if (step == 1) {
+        pass.read(r.reflection, rg::Access::StorageRead, kCompute); // Step 4 only; read-only.
+        if (step == 2) {
             pass.read(r.layer, rg::Access::StorageRead, kCompute);
             r.scratch = pass.write(r.scratch, rg::Access::StorageWrite, kCompute);
         } else {
-            pass.read(r.scratch, rg::Access::StorageRead, kCompute);
+            pass.read(step == 1 ? r.historyOut : r.scratch, rg::Access::StorageRead, kCompute);
             r.layer = pass.write(r.layer, rg::Access::StorageWrite, kCompute);
         }
+        if (step == 1) {
+            pass.read(r.gain, rg::Access::StorageRead, kCompute);
+        }
+    }
+    graph.exportBuffer(r.gain, kComputeRead);
+    for (const rg::TextureId t : {r.historyIn, r.historyOut, r.instancesIn, r.instancesOut}) {
+        graph.exportTexture(t, kComputeRead);
     }
     translucent = r.layer;
 }

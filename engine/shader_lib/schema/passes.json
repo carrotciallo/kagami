@@ -1114,12 +1114,17 @@
         {
           "name": "translucent",
           "type": "uint32",
-          "doc": "Storage slot of the premultiplied translucent layer, in exposed radiance; written at every pixel."
+          "doc": "Storage slot of the premultiplied translucent layer: the refraction, in exposed radiance; written at every pixel."
         },
         {
           "name": "guide",
           "type": "uint32",
-          "doc": "Storage slot of the denoiser guide: shading normal (xyz) and perceptual roughness (w) of the refracting surface."
+          "doc": "Storage slot of the denoiser guide: shading normal (xyz) and path roughness (w), the roughest interface the refraction path crossed."
+        },
+        {
+          "name": "reflection",
+          "type": "uint32",
+          "doc": "Storage slot of the reflection off the refracting surface and the chains it splits into, in exposed radiance; written at every pixel and added back after the denoiser, unfiltered."
         }
       ]
     },
@@ -1143,12 +1148,12 @@
         {
           "name": "guide",
           "type": "uint32",
-          "doc": "Storage slot of the resolve's guide: shading normal and perceptual roughness of the refracting surface."
+          "doc": "Storage slot of the resolve's guide: shading normal and path roughness of the refracting surface."
         },
         {
           "name": "layer",
           "type": "uint32",
-          "doc": "Storage slot of the translucent layer (premultiplied exposed radiance): read, and written filtered."
+          "doc": "Storage slot of the translucent layer (premultiplied exposed radiance): read, and written filtered with the reflection added."
         },
         {
           "name": "scratch",
@@ -1189,6 +1194,28 @@
           "name": "historyValid",
           "type": "uint32",
           "doc": "1 when the previous frame wrote historyIn and instancesIn at this extent."
+        },
+        {
+          "name": "reflection",
+          "type": "uint32",
+          "doc": "Storage slot of the resolve's unfiltered reflection, which the last spatial step adds to the layer."
+        },
+        {
+          "name": "energy",
+          "type": "address",
+          "pointee": "uint",
+          "doc": "Per instance: luminance of this frame's refracting samples kept and clamped off by translucent_temporal, 1/256 fixed point (uint2, cleared each frame)."
+        },
+        {
+          "name": "gain",
+          "type": "address",
+          "pointee": "float",
+          "doc": "Per instance: the energy gain the first spatial step applies, an exponential mean of (kept + clamped off) / kept."
+        },
+        {
+          "name": "instanceCount",
+          "type": "uint32",
+          "doc": "Instances in the frame, the gain pass's dispatch width."
         },
         {
           "name": "step",

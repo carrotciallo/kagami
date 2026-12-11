@@ -193,7 +193,8 @@ template <typename CameraAt>
 } // namespace
 
 TEST_CASE("M6 glass view: real time matches the reference per object, steadily") {
-    // §9.2: without the translucent denoiser the rough spheres read 0.80 at 5-6 % temporal noise.
+    // §9.2: without the translucent denoiser the rough spheres read 0.80 at 5-6 % temporal noise;
+    // with it, before path regularization and the firefly clamp, 0.93-0.95 at up to 3.8 %.
     constexpr std::uint32_t kFrames = 64;
     constexpr std::uint32_t kTail = 16;
     const GlassView view;
@@ -203,9 +204,9 @@ TEST_CASE("M6 glass view: real time matches the reference per object, steadily")
     for (std::size_t i = 0; i < kObjects; ++i) {
         CAPTURE(kObjectNames.at(i));
         MESSAGE("mean ratio " << stats.at(i).ratio << ", temporal noise " << stats.at(i).noise);
-        CHECK(stats.at(i).ratio >= 0.88);
+        CHECK(stats.at(i).ratio >= 0.90);
         CHECK(stats.at(i).ratio <= 1.05);
-        CHECK(stats.at(i).noise <= 0.05);
+        CHECK(stats.at(i).noise <= 0.02);
     }
 }
 

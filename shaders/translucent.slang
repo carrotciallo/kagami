@@ -175,8 +175,15 @@ static const uint kChainRefraction = 2; // One path through the dielectric inter
 // hit past kMaxRefractionInterfaces interfaces), or on Russian roulette. The chains share one shadeVertex and one traceVertex
 // call site: drivers inline every call, and with a site per chain the GPU-assisted validation
 // build of this pipeline took a minute and GiBs of host memory to compile (#44).
-float3 translucentRadiance(FrameConstants* frame, PathVertex x, inout Random random)
+// `reflection`: the surface and mirror chains' share, which the translucent denoiser leaves
+// unfiltered. `pathRoughness`: the roughest interface the refracted path crossed, x's included,
+// which the denoiser filters by: smooth glass showing rough glass behind it is as noisy as the
+// rough glass.
+float3 translucentRadiance(FrameConstants* frame, PathVertex x, inout Random random,
+                           out float3 reflection, out float pathRoughness)
 {
+    pathRoughness = baseRoughness(x.lobes);
+    reflection = float3(0.0);
     bool indirect = (frame.flags & kFrameIndirectLighting) != 0;
     float nv = dot(x.material.normal, x.v);
     float3 radiance = float3(0.0);
@@ -267,6 +274,7 @@ float3 translucentRadiance(FrameConstants* frame, PathVertex x, inout Random ran
                 break;
             }
             direction = bs.direction;
+            pathRoughness = y.lobes.deltaDielectric ? pathRoughness : max(pathRoughness, baseRoughness(y.lobes));
             // NEE cannot produce the thin-walled straight-through direction: weight 1.
             bsdfPdf = rough ? bs.pdf : 0.0;
             if (bs.transmitted && y.material.thickness <= 0.0)
@@ -292,6 +300,7 @@ float3 translucentRadiance(FrameConstants* frame, PathVertex x, inout Random ran
             sum += throughput * shadeVertex(frame, v, base, vIndirect, random);
         }
         radiance += scale * sum;
+        reflection += chain == kChainRefraction ? float3(0.0) : scale * sum;
     }
     return radiance;
 }
@@ -304,7 +313,9 @@ TranslucentOut translucentMain(VertexOut vertex, uint triangle : SV_PrimitiveID)
     Surface s = visBufferSurface(frame, uint2(vertex.id.x, vertex.id.y | triangle), pixel);
     PathVertex x = primaryVertex(frame, s);
     Random random = Random(pixel, frame.frameIndex, 12);
-    float3 radiance = translucentRadiance(frame, x, random);
+    float3 reflection;
+    float pathRoughness;
+    float3 radiance = translucentRadiance(frame, x, random, reflection, pathRoughness);
     bool refracts = x.lobes.dielectric > 0.0 && (frame.flags & kFrameIndirectLighting) != 0;
     bool blend = (frame.materials[s.material].flags & kMaterialAlphaModeMask) == kAlphaModeBlend;
     float alpha = blend ? x.material.alpha : 1.0;
@@ -334,21 +345,33 @@ void translucentResolveMain(uint3 id : SV_DispatchThreadID)
     if (vis.x == kInvalidInstance)
     {
         gStorageTextures[gResolve.translucent][pixel] = float4(0.0);
+        gStorageTextures[gResolve.reflection][pixel] = float4(0.0);
         return;
     }
     PathVertex x = primaryVertex(frame, visBufferSurface(frame, vis, pixel));
     float roughness = baseRoughness(x.lobes);
-    gStorageTextures[gResolve.guide][pixel] = float4(x.material.normal, roughness);
     // Rough glass traces half its pixels per frame, on an alternating checkerboard; the
     // translucent denoiser fills the others (alpha 0 marks them).
     if (roughness >= kHalfRateRoughness && ((pixel.x + pixel.y + frame.frameIndex) & 1u) != 0)
     {
+        gStorageTextures[gResolve.guide][pixel] = float4(x.material.normal, roughness);
         gStorageTextures[gResolve.translucent][pixel] = float4(0.0);
+        gStorageTextures[gResolve.reflection][pixel] = float4(0.0);
         return;
     }
     Random random = Random(pixel, frame.frameIndex, 12);
-    float3 radiance = translucentRadiance(frame, x, random);
-    // The layer is Rgba16Float: a rare bright sample above its range would store +inf.
-    float3 exposed = min(radiance * frame.exposure, float3(6e4));
-    gStorageTextures[gResolve.translucent][pixel] = all(isfinite(radiance)) ? float4(exposed, 1.0) : float4(0.0);
+    float3 reflection;
+    float pathRoughness;
+    float3 radiance = translucentRadiance(frame, x, random, reflection, pathRoughness);
+    gStorageTextures[gResolve.guide][pixel] = float4(x.material.normal, pathRoughness);
+    // The targets are Rgba16Float: a rare bright sample above their range would store +inf.
+    if (!all(isfinite(radiance)))
+    {
+        gStorageTextures[gResolve.translucent][pixel] = float4(0.0);
+        gStorageTextures[gResolve.reflection][pixel] = float4(0.0);
+        return;
+    }
+    float3 refraction = max(radiance - reflection, float3(0.0));
+    gStorageTextures[gResolve.translucent][pixel] = float4(min(refraction * frame.exposure, float3(6e4)), 1.0);
+    gStorageTextures[gResolve.reflection][pixel] = float4(min(reflection * frame.exposure, float3(6e4)), 1.0);
 }

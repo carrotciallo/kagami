@@ -333,7 +333,7 @@ struct TranslucentResolveParams
     uint visibility;
     uint translucent;
     uint guide;
-    uint padding;
+    uint reflection;
 };
 
 struct TranslucentDenoiseParams
@@ -350,6 +350,10 @@ struct TranslucentDenoiseParams
     uint instancesIn;
     uint instancesOut;
     uint historyValid;
+    uint reflection;
+    uint* energy;
+    float* gain;
+    uint instanceCount;
     uint step;
 };
 
