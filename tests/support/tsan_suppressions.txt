@@ -15,10 +15,11 @@ deadlock:libVkLayer_khronos_validation.so
 # validation layer's thread-safety checks report nothing here. TSan sees the hand-off only if the
 # driver's own atomics are instrumented, which a prebuilt libvulkan_intel.so is not.
 #
-# Tracking: the exact stacks, driver and loader versions, and the scope of this suppression are
-# recorded in docs/tsan-anv.md. Narrowing it back to specific frames needs a TSan-instrumented ANV
-# build (or a driver fix carrying that guarantee); until then, adding a mutex or changing the cache
-# flag in the engine would be an unverified workaround for an unreproduced cause.
+# Instrumented ANV 26.2.8: all five binaries run in #28. Renderer reports fell from 619
+# (system driver) to 2, both Mesa globals in spirv_to_nir.c: C11 call_once interception and
+# debug-only vtn_log lazy init. No engine access races on those globals. See docs/tsan-anv.md
+# for the external build guard patch, ignorelist and evidence limits. Keep this broad entry
+# for uninstrumented drivers; narrower patterns cannot expose their internal synchronization.
 #
 # [1] https://docs.vulkan.org/refpages/latest/refpages/source/vkCreatePipelineCache.html
 race:libvulkan_intel.so
@@ -29,5 +30,8 @@ race:libvulkan_intel.so
 # memory. It persists with the Mesa disk cache disabled and with no VkPipelineCache passed, so it is
 # inside the driver's compile path rather than the cache the engine owns. Whole-library for the
 # same reason and with the same caveats as the ANV entry; recorded in docs/tsan-anv.md, tracked
-# in issue #18.
+# in issue #18. Instrumented RADV 26.3.1 reduced renderer reports from 39 to 2;
+# all five binaries found only the same two Mesa-global locations (9 reports total), no
+# engine-owned conflicting access. Retain the broad entry for prebuilt drivers; see the
+# instrumented-driver results and limits in docs/tsan-anv.md.
 race:libvulkan_radeon.so

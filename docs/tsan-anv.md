@@ -21,12 +21,30 @@ engine code. Three fresh targeted processes reproduced it, exit code 66 each.
 
 Source: issue #2 and the verification report in PR #5.
 
-## Not concluded
+## Instrumented-driver findings (2026-12-10)
 
-**This is not recorded as a confirmed driver bug, and not as an engine bug.** The report is
-consistent with a driver whose internal hand-off uses atomics the TSan runtime cannot instrument in
-a prebuilt shared object, but that has not been demonstrated — a genuine data race in the driver
-would look identical from outside it. No cause is asserted until one of the paths below resolves it.
+The [RADV report](https://github.com/carrotciallo/kagami/issues/18#issuecomment-7584550267)
+and [ANV report](https://github.com/carrotciallo/kagami/issues/28#issuecomment-7588884932)
+ran all five GPU binaries with TSan-instrumented Mesa and the corresponding whole-library
+suppression removed. These are reported verification results, not new runs made for this note.
+
+| Driver | RHI / render graph reports | Renderer / runtime / MCP reports | Cases |
+| --- | --- | --- | --- |
+| RADV 26.3.1, RX 7900 XT | 0 / 0 | 2 / 3 / 4 | 11/11, 5/5, 25/25, 5/5, 7/7 |
+| ANV 26.2.8, Arc B390 | 0 / 0 | 2 / 2 / 2 | 11/11, 5/5, 24/25, 5/5, 7/7 |
+
+Both drivers' remaining reports access Mesa globals in `spirv_to_nir.c`: initialization of
+`mesa_spirv_debug` through glibc C11 `call_once` (a TSan interceptor gap, supported by an ANV
+standalone `call_once`/`pthread_once` comparison), and the debug-only unsynchronized lazy init of
+`vtn_log.default_level`. Engine frames appear only as callers; none accesses the raced globals.
+System-driver renderer reports dropped from 39 to 2 on RADV and 619 to 2 on ANV after instrumentation.
+All six ANV runs had zero Sync validation messages. The older ANV TSan renderer baseline failed
+D-c's mirror trail check (16 px versus 15); the later #29 dev/ASan baseline passed (13 px).
+That quality discrepancy is separate from race classification and is not evidence of a race fix.
+
+The ANV instrumented build needed an external Mesa futex-declaration guard patch and retained
+Mesa's compile-time TSan ignorelist; the linked report records both. These sweeps classify the
+exercised paths, not every possible driver or engine-adjacent race.
 
 ## Why the engine does not work around it
 
@@ -71,17 +89,19 @@ failed under TSan without `race:libvulkan_radeon.so`, so the suppression file no
 
 Two checks place it inside the driver's compile path rather than in a cache the engine controls: the
 report count is unchanged with `MESA_SHADER_CACHE_DISABLE=true` (164 → 156) and with
-`VK_NULL_HANDLE` passed instead of the engine's `VkPipelineCache` (171). As with ANV, nothing here
-shows whether this is uninstrumented synchronization or a real driver race, and the same
-workarounds were rejected for the same reasons. Narrowing both entries is tracked in issue #18.
+`VK_NULL_HANDLE` passed instead of the engine's `VkPipelineCache` (171). The instrumented-driver results above now distinguish the missing synchronization visibility
+from the two Mesa-global reports on the exercised paths. The same engine workarounds remain
+unjustified.
 
-## What would narrow or remove it
+## Disposition and limits
 
-- A TSan-instrumented ANV build, to show whether the hand-off is atomic and uninstrumented or a real
-  race. This is the direct route and needs no engine change.
-- An upstream driver fix or report that states the guarantee explicitly; then the entry can be
-  dropped and the suite re-run.
-- Failing both, a reproducible engine-side trigger that shows the report depends on our call pattern
-  rather than on the driver alone.
+Keep both whole-library entries for prebuilt-driver runs. Narrow source-frame patterns cannot
+restore synchronization that an uninstrumented driver does not expose, and would bring back
+hundreds of unclassified reports. No engine serialization or pipeline-cache flag change is justified.
+The remaining debug Mesa race can be reported upstream independently; its fix alone would not
+remove the prebuilt-driver instrumentation gap.
 
-Until one of these lands, the entry stays and this note is the record of its extent.
+Revisit this policy when the TSan verification flow uses instrumented drivers, a runtime or driver
+change demonstrably restores synchronization visibility, or a reproducible engine-owned conflicting
+access appears. Whole-library suppression can hide an engine-adjacent race whose stack passes
+through a driver, so a clean suppressed run is not proof that none exists.
