@@ -277,7 +277,7 @@ TEST_CASE("Slang scalar layout matches every generated shader_lib struct, field 
             ++structs;
         }
     }
-    CHECK(structs == 50);
+    CHECK(structs == 51);
 
     // The generated reflection must describe the real C++ layout (also static_asserted).
     CHECK(reflection::kFrameConstantsInfo.size == sizeof(kagami::gpu::FrameConstants));

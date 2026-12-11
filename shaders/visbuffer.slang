@@ -7,7 +7,8 @@
 // instances use meshMain / fragmentMain; alpha-cutout instances use meshMaskedMain /
 // fragmentMaskedMain, which carries texture coordinates and discards below the cutoff. Each is
 // drawn twice per frame, back-face culled for single-sided and unculled for double-sided
-// instances, over its own range of the task list.
+// instances, over its own range of the task list. The translucent prepass uses meshMain /
+// fragmentTranslucentMain.
 
 import "kagami/shader_lib/scene.slang";
 import "common/geometry.slang";
@@ -214,6 +215,14 @@ FragmentOut visibilityOutputs(FrameConstants* frame, float4 position, float4 pre
 FragmentOut fragmentMain(VertexOut vertex, uint triangle : SV_PrimitiveID)
 {
     return visibilityOutputs(gParams.frame, vertex.position, vertex.prevClip, vertex.id, triangle);
+}
+
+// Translucent prepass (docs/rendering.md §9.2): the visibility of the nearest refracting surface,
+// whose depth joins the opaque depth. translucent.slang's resolve shades it.
+[shader("fragment")]
+uint2 fragmentTranslucentMain(VertexOut vertex, uint triangle : SV_PrimitiveID) : SV_Target0
+{
+    return uint2(vertex.id.x, vertex.id.y | triangle);
 }
 
 // Alpha cutout (docs/rendering.md §8.2): base-color alpha below the material's cutoff discards,

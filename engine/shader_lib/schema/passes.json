@@ -1095,6 +1095,35 @@
       ]
     },
     {
+      "name": "TranslucentResolveParams",
+      "gpu": true,
+      "push_constant": true,
+      "doc": "Shading of the nearest refracting surface per pixel (shaders/translucent.slang, docs/rendering.md §9).",
+      "fields": [
+        {
+          "name": "frame",
+          "type": "address",
+          "pointee": "FrameConstants",
+          "doc": "FrameConstants"
+        },
+        {
+          "name": "visibility",
+          "type": "uint32",
+          "doc": "Storage slot of the translucent prepass visibility (instance, meshlet and triangle), kInvalidInstance where none."
+        },
+        {
+          "name": "translucent",
+          "type": "uint32",
+          "doc": "Storage slot of the premultiplied translucent layer, in exposed radiance; written at every pixel."
+        },
+        {
+          "name": "reactive",
+          "type": "uint32",
+          "doc": "Storage slot of the reactive mask, raised to kRefractionReactive where a surface refracts."
+        }
+      ]
+    },
+    {
       "name": "PickParams",
       "gpu": true,
       "push_constant": true,

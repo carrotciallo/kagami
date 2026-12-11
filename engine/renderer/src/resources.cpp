@@ -154,6 +154,23 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
         return std::unexpected(translucent.error());
     }
     pipelines.translucent = *translucent;
+    // The nearest refracting surface's visibility; its depth joins the opaque depth, which the
+    // forward pass then tests blended surfaces and particles against.
+    constexpr std::array kPrepassFormats{rhi::Format::Rg32Uint};
+    auto prepass = device->createMeshPipelineAsync(rhi::MeshPipelineDesc{
+        .task = {.spirv = *visbuffer, .entryPoint = "taskMain"},
+        .mesh = {.spirv = *visbuffer, .entryPoint = "meshMain"},
+        .fragment = {.spirv = *visbuffer, .entryPoint = "fragmentTranslucentMain"},
+        .colorFormats = kPrepassFormats,
+        .depthFormat = rhi::Format::D32Float,
+        .dynamicCullMode = true,
+        .depthTest = true,
+        .depthWrite = true,
+        .debugName = "translucent_prepass"});
+    if (!prepass) {
+        return std::unexpected(prepass.error());
+    }
+    pipelines.translucentPrepass = *prepass;
     auto particlesSpirv = loadSpirv(shaderDirectory, "particles");
     if (!particlesSpirv) {
         return std::unexpected(particlesSpirv.error());
@@ -190,6 +207,7 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
         ComputeEntry{"denoise_filter", "dnAtrousMain", &pipelines.dnAtrous},
         ComputeEntry{"denoise_filter", "dnStabilizeMain", &pipelines.dnStabilize},
         ComputeEntry{"accumulate", "accumulateMain", &pipelines.accumulate},
+        ComputeEntry{"translucent", "translucentResolveMain", &pipelines.translucentResolve},
         ComputeEntry{"translucent_composite", "compositeMain", &pipelines.translucentComposite},
         ComputeEntry{"spatial", "spatialMain", &pipelines.spatial},
         ComputeEntry{"taau", "taauMain", &pipelines.taau},
