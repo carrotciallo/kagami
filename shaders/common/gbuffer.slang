@@ -2,6 +2,8 @@
 // G-buffer decoding shared by the lighting passes (layout written by resolve.slang).
 
 import "kagami/shader_lib/bindless.slang";
+import "kagami/shader_lib/scene.slang";
+import "common/geometry.slang";
 import "common/material.slang";
 import "kagami/shader_lib/passes.slang";
 
@@ -15,7 +17,7 @@ struct GBufferPixel
     MaterialSample material;
 };
 
-GBufferPixel loadGBuffer(GBufferSlots slots, uint2 pixel)
+GBufferPixel loadGBuffer(FrameConstants* frame, GBufferSlots slots, uint2 pixel)
 {
     float4 position = gStorageTextures[slots.position][pixel];
     float4 normal = gStorageTextures[slots.normal][pixel];
@@ -35,9 +37,24 @@ GBufferPixel loadGBuffer(GBufferSlots slots, uint2 pixel)
     g.material.metallic = geometric.w;
     g.material.roughness = normal.w;
     g.material.normal = normal.xyz;
-    // The G-buffer carries only the core metallic-roughness inputs; the ReSTIR passes (M2) read
-    // the full material through its id instead.
     setExtensionDefaults(g.material);
     g.material.emission = float3(0.0);
+    if (!g.valid)
+    {
+        return g;
+    }
+    // The G-buffer carries only the core metallic-roughness inputs. A material with the M6 lobes is
+    // evaluated again from the VisBuffer, as resolve did (docs/rendering.md §3.1); transmission stays
+    // off, because the real-time passes shade transmissive surfaces as opaque.
+    uint2 vis = gStorageTexturesUint[slots.visibility][pixel].xy;
+    if ((frame.materials[frame.instances[vis.x].material].flags & kMaterialExtension) != 0)
+    {
+        MaterialSample m = evaluateMaterial(frame, visBufferSurface(frame, vis, pixel), 0.0);
+        m.normal = g.material.normal;
+        m.transmission = 0.0;
+        m.thickness = 0.0;
+        m.emission = float3(0.0);
+        g.material = m;
+    }
     return g;
 }

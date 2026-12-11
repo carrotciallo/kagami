@@ -33,7 +33,7 @@ float visibleTargetPdf(FrameConstants* frame, DiSample s, DiReceiver r)
 {
     DiEval e = evaluateSample(frame, s, r);
     float target = luminance(e.value);
-    if (target > 0.0 && !unoccluded(frame, offsetRayOrigin(r.position, r.geometric), e.direction, e.distance))
+    if (target > 0.0 && !unoccluded(frame, receiverOrigin(r, e.direction), e.direction, e.distance))
     {
         return 0.0;
     }
@@ -60,7 +60,7 @@ DiReservoir spatialReuse(FrameConstants* frame, uint2 pixel, DiReservoir canonic
             continue;
         }
         DiReservoir n = gParams.reservoirs[uint(p.y) * frame.extent.x + uint(p.x)];
-        if (n.confidence <= 0.0 || !similarSurfaces(r, receiverFromGBuffer(frame.bsdfLuts, loadGBuffer(gParams.gbuffer, uint2(p)))))
+        if (n.confidence <= 0.0 || !similarSurfaces(r, receiverFromGBuffer(frame.bsdfLuts, loadGBuffer(frame, gParams.gbuffer, uint2(p)))))
         {
             continue;
         }
@@ -79,7 +79,7 @@ DiReservoir spatialReuse(FrameConstants* frame, uint2 pixel, DiReservoir canonic
     for (uint i = 0; i < count; ++i)
     {
         DiReservoir n = gParams.reservoirs[neighbors[i].y * frame.extent.x + neighbors[i].x];
-        DiReceiver there = receiverFromGBuffer(frame.bsdfLuts, loadGBuffer(gParams.gbuffer, neighbors[i]));
+        DiReceiver there = receiverFromGBuffer(frame.bsdfLuts, loadGBuffer(frame, gParams.gbuffer, neighbors[i]));
         float pair = (n.confidence + cCanonical) / total;
         float neighborHere = targetPdf(frame, n.sample, r);
         float neighborThere = targetPdf(frame, n.sample, there);
@@ -108,7 +108,7 @@ void diReuseMain(uint3 id : SV_DispatchThreadID)
         return;
     }
     uint index = id.y * frame.extent.x + id.x;
-    DiReceiver r = receiverFromGBuffer(frame.bsdfLuts, loadGBuffer(gParams.gbuffer, id.xy));
+    DiReceiver r = receiverFromGBuffer(frame.bsdfLuts, loadGBuffer(frame, gParams.gbuffer, id.xy));
     DiHistory history;
     history.surface = packSurface(r);
     history.reservoir = emptyReservoir();
@@ -121,7 +121,7 @@ void diReuseMain(uint3 id : SV_DispatchThreadID)
     DiReservoir reservoir = spatialReuse(frame, id.xy, gParams.reservoirs[index], r, random);
     DiEval e = evaluateSample(frame, reservoir.sample, r);
     if (reservoir.weight > 0.0 && any(e.value > 0.0) &&
-        unoccluded(frame, offsetRayOrigin(r.position, r.geometric), e.direction, e.distance))
+        unoccluded(frame, receiverOrigin(r, e.direction), e.direction, e.distance))
     {
         addDiffuse(gParams.signals, id.xy, e.diffuse * reservoir.weight, e.distance, frame.exposure);
         addSpecular(gParams.signals, id.xy, e.specular * reservoir.weight, e.distance, frame.exposure);

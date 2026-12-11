@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-// Glossy and mirror indirect specular (docs/rendering.md §5.3) on pixels below the roughness cutoff:
-// one VNDF-sampled reflection ray, whose hit sends back one NEE sample plus vertexIndirect. The
-// first hit adds no emission and a miss no sky, which ReSTIR DI owns, except on mirror pixels
-// (§4.3): DI shades only their diffuse lobe, so the exact reflection collects emitters, sun disks
-// and sky itself, with no MIS. Rougher pixels take their specular lobe from the GI sample instead.
+// Glossy and mirror indirect specular (docs/rendering.md §5.3) on pixels with a lobe below the
+// roughness cutoff, base or clearcoat (§3.1): one VNDF-sampled reflection ray of one of them, whose
+// hit sends back one NEE sample plus vertexIndirect. The first hit adds no emission and a miss no
+// sky, which ReSTIR DI owns, except on mirror lobes (§4.3): DI leaves them out, so the exact
+// reflection collects emitters, sun disks and sky itself, with no MIS. Rougher lobes take their
+// light from the GI sample instead.
 
 import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
@@ -11,6 +12,7 @@ import "kagami/shader_lib/passes.slang";
 import "common/signals.slang";
 import "common/atmosphere.slang";
 import "common/bsdf.slang";
+import "common/color.slang";
 import "common/gbuffer.slang";
 import "common/geometry.slang";
 import "common/lights.slang";
@@ -59,39 +61,48 @@ void specTraceMain(uint3 id : SV_DispatchThreadID)
     {
         return;
     }
-    DiReceiver r = receiverFromGBuffer(frame.bsdfLuts, loadGBuffer(gParams.gbuffer, id.xy));
+    DiReceiver r = receiverFromGBuffer(frame.bsdfLuts, loadGBuffer(frame, gParams.gbuffer, id.xy));
     if (!r.valid || roughSpecular(r))
     {
         return;
     }
     Random random = Random(id.xy, frame.frameIndex, 8);
+    // One ray for the smooth lobes, base or clearcoat, picked by their albedos (§3.1).
+    BsdfLobes lobes = r.lobes;
     float3 n = r.material.normal;
     float nv = dot(n, r.v);
-    if (nv <= kBsdfMinCos)
+    bool baseSmooth = baseRoughness(lobes) < kSpecTraceMaxRoughness && nv > kBsdfMinCos;
+    bool coatSmooth = lobes.coat > 0.0 && lobes.coatRoughness < kSpecTraceMaxRoughness &&
+                      dot(lobes.coatNormal, r.v) > kBsdfMinCos;
+    float baseWeight = baseSmooth ? luminance(baseSpecularAlbedo(lobes, nv)) : 0.0;
+    float coatWeight = coatSmooth ? coatAlbedo(lobes) : 0.0;
+    if (!(baseWeight + coatWeight > 0.0))
     {
         return;
     }
-    bool mirror = r.material.roughness < kMirrorRoughness;
+    float coatChance = coatWeight / (baseWeight + coatWeight);
+    bool coat = random.next() < coatChance;
+    float chance = coat ? coatChance : 1.0 - coatChance;
+    float3 lobeNormal = coat ? lobes.coatNormal : n;
+    bool mirror = (coat ? lobes.coatRoughness : baseRoughness(lobes)) < kMirrorRoughness;
+    lobes.baseSpecularOn = coat ? 0.0 : 1.0;
+    lobes.coatOn = coat ? 1.0 : 0.0;
+    lobes.sheenOn = 0.0;
     float3 direction;
     float3 weight;
     if (mirror)
     {
-        direction = reflect(-r.v, n);
-        weight = specularAlbedo(frame.bsdfLuts, r.material, nv);
+        direction = reflect(-r.v, lobeNormal);
+        weight = (coat ? float3(coatAlbedo(lobes)) : baseSpecularAlbedo(lobes, nv)) / chance;
     }
     else
     {
-        float3 t;
-        float3 b;
-        basis(n, t, b);
-        float3 hLocal = sampleVndf(float3(dot(r.v, t), dot(r.v, b), nv), r.lobes.alpha, random.next2());
-        float3 h = t * hLocal.x + b * hLocal.y + n * hLocal.z;
-        direction = reflect(-r.v, h);
-        float a2 = r.lobes.alpha * r.lobes.alpha;
-        float pdf = smithG1(nv, a2) * ggxD(saturate(dot(n, h)), a2) / (4.0 * nv);
-        weight = pdf > 0.0 ? evaluateLobes(r.lobes, n, r.v, direction).specular / pdf : float3(0.0);
+        direction = coat ? sampleCoatDirection(lobes, r.v, random.next2())
+                         : reflect(-r.v, sampleBaseNormal(lobes, n, r.v, random.next2()));
+        float pdf = coat ? coatReflectionPdf(lobes, r.v, direction) : baseReflectionPdf(lobes, n, r.v, direction);
+        weight = pdf > 0.0 ? evaluateLobes(lobes, n, r.v, direction).specular / (pdf * chance) : float3(0.0);
     }
-    if (dot(direction, r.geometric) <= 0.0 || dot(direction, n) <= kBsdfMinCos || all(weight <= 0.0))
+    if (dot(direction, r.geometric) <= 0.0 || dot(direction, lobeNormal) <= kBsdfMinCos || all(weight <= 0.0))
     {
         return;
     }

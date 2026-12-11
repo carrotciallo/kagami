@@ -6,6 +6,7 @@ import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
 import "common/color.slang";
 import "common/geometry.slang";
+import "common/sampling.slang";
 
 struct MaterialSample
 {
@@ -22,6 +23,19 @@ struct MaterialSample
     float attenuationDistance; // Meters; 0 encodes +infinity.
     float3 emission;  // Linear Rec.2020 nits.
     float3 normal;    // Shading normal after normal mapping, same hemisphere as the geometry.
+    // Extended lobes (docs/rendering.md §3.1); each is off at its default.
+    float clearcoat;          // KHR_materials_clearcoat layer weight; 0 disables the coat.
+    float clearcoatRoughness; // Perceptual.
+    float3 clearcoatNormal;   // Coat shading normal, same hemisphere as the geometry.
+    float3 sheenColor;        // KHR_materials_sheen, linear Rec.2020; black disables the sheen.
+    float sheenRoughness;     // Perceptual.
+    float anisotropy;         // KHR_materials_anisotropy strength in [0, 1].
+    float3 anisotropyDirection; // World-space unit tangent of the stretched GGX axis, normal to `normal`.
+    float iridescence;        // KHR_materials_iridescence weight; 0 disables the film.
+    float iridescenceIor;
+    float iridescenceThickness; // Nanometers.
+    float diffuseTransmission;  // KHR_materials_diffuse_transmission weight (thin-walled).
+    float3 diffuseTransmissionColor; // Linear Rec.2020.
 };
 
 // glTF defaults for the KHR material extensions a MaterialRecord without kMaterialExtension omits.
@@ -33,6 +47,18 @@ void setExtensionDefaults(inout MaterialSample m)
     m.thickness = 0.0;
     m.attenuationColor = float3(1.0);
     m.attenuationDistance = 0.0;
+    m.clearcoat = 0.0;
+    m.clearcoatRoughness = 0.0;
+    m.clearcoatNormal = float3(0.0, 0.0, 1.0);
+    m.sheenColor = float3(0.0);
+    m.sheenRoughness = 0.0;
+    m.anisotropy = 0.0;
+    m.anisotropyDirection = float3(1.0, 0.0, 0.0);
+    m.iridescence = 0.0;
+    m.iridescenceIor = 1.3;
+    m.iridescenceThickness = 0.0;
+    m.diffuseTransmission = 0.0;
+    m.diffuseTransmissionColor = float3(1.0);
 }
 
 // Samples with explicit gradients (VisBuffer pixels) or, when both are zero, at mip `lod`.
@@ -68,6 +94,136 @@ float baseColorAlpha(MaterialRecord m, float2 uv, float2 ddx, float2 ddy, float 
     return alpha;
 }
 
+// The tangent of `s` made orthogonal to `n`; false when the mesh has no tangents.
+bool surfaceTangent(Surface s, float3 n, out float3 tangent, out float3 bitangent)
+{
+    tangent = float3(1.0, 0.0, 0.0);
+    bitangent = float3(0.0, 1.0, 0.0);
+    if (dot(s.tangent.xyz, s.tangent.xyz) <= 0.0)
+    {
+        return false;
+    }
+    float3 t = s.tangent.xyz - n * dot(s.tangent.xyz, n);
+    if (dot(t, t) <= 1e-12)
+    {
+        return false;
+    }
+    tangent = normalize(t);
+    bitangent = cross(n, tangent) * s.tangent.w;
+    return true;
+}
+
+// The interpolated normal of `s` perturbed by tangent-space normal map `texture` (0: none), kept on
+// the visible side of the geometry.
+float3 mappedNormal(Surface s, uint texture, uint sampler, float scale, float lod)
+{
+    float3 tangent;
+    float3 bitangent;
+    if (texture == 0 || !surfaceTangent(s, s.normal, tangent, bitangent))
+    {
+        return s.normal;
+    }
+    float3 t = sampleTexture(texture, sampler, s, lod).xyz * 2.0 - 1.0;
+    t.xy *= scale;
+    float3 mapped = normalize(tangent * t.x + bitangent * t.y + s.normal * max(t.z, 1e-4));
+    return dot(mapped, s.geometricNormal) > 0.0 ? mapped : s.normal;
+}
+
+// Reads the M6 lobes of MaterialExtension `e` (docs/rendering.md §3.1, §3.2) into `m`, whose
+// `normal` is already final.
+void evaluateExtendedLobes(inout MaterialSample m, MaterialExtension e, Surface s, uint sampler, float lod)
+{
+    m.clearcoat = e.clearcoat;
+    m.clearcoatRoughness = e.clearcoatRoughness;
+    m.clearcoatNormal = s.normal;
+    if (m.clearcoat > 0.0)
+    {
+        if (e.clearcoatTexture != 0)
+        {
+            m.clearcoat *= sampleTexture(e.clearcoatTexture, sampler, s, lod).r;
+        }
+        if (e.clearcoatRoughnessTexture != 0)
+        {
+            m.clearcoatRoughness *= sampleTexture(e.clearcoatRoughnessTexture, sampler, s, lod).g;
+        }
+        m.clearcoatNormal = mappedNormal(s, e.clearcoatNormalTexture, sampler, e.clearcoatNormalScale, lod);
+    }
+    m.clearcoat = saturate(m.clearcoat);
+    m.clearcoatRoughness = clamp(m.clearcoatRoughness, 0.03, 1.0);
+
+    float3 sheen = e.sheenColor;
+    float sheenRoughness = e.sheenRoughness;
+    if (any(sheen > 0.0))
+    {
+        if (e.sheenColorTexture != 0)
+        {
+            sheen *= sampleTexture(e.sheenColorTexture, sampler, s, lod).rgb;
+        }
+        if (e.sheenRoughnessTexture != 0)
+        {
+            sheenRoughness *= sampleTexture(e.sheenRoughnessTexture, sampler, s, lod).a;
+        }
+    }
+    m.sheenColor = saturate(rec709ToRec2020(sheen));
+    // The Charlie distribution degenerates towards 0; 0.07 is where its fit stays accurate.
+    m.sheenRoughness = clamp(sheenRoughness, 0.07, 1.0);
+
+    float2 direction = float2(1.0, 0.0);
+    float anisotropy = e.anisotropyStrength;
+    if (anisotropy > 0.0 && e.anisotropyTexture != 0)
+    {
+        float3 a = sampleTexture(e.anisotropyTexture, sampler, s, lod).rgb;
+        direction = a.rg * 2.0 - 1.0;
+        anisotropy *= a.b;
+    }
+    float c = cos(e.anisotropyRotation);
+    float sn = sin(e.anisotropyRotation);
+    direction = float2(c * direction.x - sn * direction.y, sn * direction.x + c * direction.y);
+    float3 tangent;
+    float3 bitangent;
+    if (!surfaceTangent(s, m.normal, tangent, bitangent))
+    {
+        basis(m.normal, tangent, bitangent);
+    }
+    float3 world = tangent * direction.x + bitangent * direction.y;
+    m.anisotropy = dot(world, world) > 1e-12 ? saturate(anisotropy) : 0.0;
+    m.anisotropyDirection = m.anisotropy > 0.0 ? normalize(world) : tangent;
+
+    m.iridescence = e.iridescence;
+    m.iridescenceIor = e.iridescenceIor;
+    m.iridescenceThickness = e.iridescenceThicknessMax;
+    if (m.iridescence > 0.0)
+    {
+        if (e.iridescenceTexture != 0)
+        {
+            m.iridescence *= sampleTexture(e.iridescenceTexture, sampler, s, lod).r;
+        }
+        if (e.iridescenceThicknessTexture != 0)
+        {
+            float t = sampleTexture(e.iridescenceThicknessTexture, sampler, s, lod).g;
+            m.iridescenceThickness = lerp(e.iridescenceThicknessMin, e.iridescenceThicknessMax, t);
+        }
+    }
+    m.iridescence = saturate(m.iridescence);
+    m.iridescenceThickness = max(m.iridescenceThickness, 0.0);
+
+    float3 transmissionColor = e.diffuseTransmissionColor;
+    float diffuseTransmission = e.diffuseTransmission;
+    if (diffuseTransmission > 0.0)
+    {
+        if (e.diffuseTransmissionTexture != 0)
+        {
+            diffuseTransmission *= sampleTexture(e.diffuseTransmissionTexture, sampler, s, lod).a;
+        }
+        if (e.diffuseTransmissionColorTexture != 0)
+        {
+            transmissionColor *= sampleTexture(e.diffuseTransmissionColorTexture, sampler, s, lod).rgb;
+        }
+    }
+    m.diffuseTransmission = saturate(diffuseTransmission);
+    m.diffuseTransmissionColor = saturate(rec709ToRec2020(transmissionColor));
+}
+
 MaterialSample evaluateMaterial(FrameConstants* frame, Surface s, float lod)
 {
     MaterialRecord m = frame.materials[s.material];
@@ -89,17 +245,7 @@ MaterialSample evaluateMaterial(FrameConstants* frame, Surface s, float lod)
     {
         emission *= sampleTexture(m.emissiveTexture, m.sampler, s, lod).rgb;
     }
-    float3 normal = s.normal;
-    if (m.normalTexture != 0 && dot(s.tangent.xyz, s.tangent.xyz) > 0.0)
-    {
-        float3 t = sampleTexture(m.normalTexture, m.sampler, s, lod).xyz * 2.0 - 1.0;
-        t.xy *= m.normalScale;
-        float3 tangent = normalize(s.tangent.xyz - s.normal * dot(s.tangent.xyz, s.normal));
-        float3 bitangent = cross(s.normal, tangent) * s.tangent.w;
-        float3 mapped = normalize(tangent * t.x + bitangent * t.y + s.normal * max(t.z, 1e-4));
-        // Keep the mapped normal on the visible side of the geometry.
-        normal = dot(mapped, s.geometricNormal) > 0.0 ? mapped : s.normal;
-    }
+    float3 normal = mappedNormal(s, m.normalTexture, m.sampler, m.normalScale, lod);
 
     MaterialSample result;
     result.baseColor = max(rec709ToRec2020(baseColor.rgb), float3(0.0));
@@ -128,5 +274,10 @@ MaterialSample evaluateMaterial(FrameConstants* frame, Surface s, float lod)
     }
     result.emission = max(rec709ToRec2020(emission), float3(0.0));
     result.normal = normal;
+    result.clearcoatNormal = normal;
+    if ((m.flags & kMaterialExtension) != 0)
+    {
+        evaluateExtendedLobes(result, frame.materialExtensions[s.material], s, m.sampler, lod);
+    }
     return result;
 }

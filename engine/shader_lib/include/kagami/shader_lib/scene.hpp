@@ -61,8 +61,10 @@ inline constexpr std::uint32_t kBsdfLutSize = 32U;
 inline constexpr std::uint32_t kBsdfLutIorCount = 16U;
 /// Float offset of E_t after the DFG (A, B) pairs: 2 * kBsdfLutSize^2.
 inline constexpr std::uint32_t kBsdfLutTransmissionOffset = 2048U;
-/// DFG pairs plus E_t for entering and exiting interfaces: 2048 + 2 * 16 * 32 * 32.
-inline constexpr std::uint32_t kBsdfLutFloats = 34816U;
+/// Float offset of the sheen albedo E after E_t: 2048 + 2 * 16 * 32 * 32.
+inline constexpr std::uint32_t kBsdfLutSheenOffset = 34816U;
+/// DFG pairs, E_t for entering and exiting interfaces, then sheen E: 34816 + 32 * 32.
+inline constexpr std::uint32_t kBsdfLutFloats = 35840U;
 /// Physical-sky LUT sizes (docs/rendering.md §4.4).
 inline constexpr std::uint32_t kSkyTransmittanceWidth = 256U;
 inline constexpr std::uint32_t kSkyTransmittanceHeight = 64U;
@@ -215,11 +217,33 @@ struct MaterialExtension {
     float dispersion; ///< 20 / Abbe number; 0 disables it.
     std::uint32_t transmissionTexture;
     std::uint32_t thicknessTexture;
-    std::array<std::uint32_t, 3> padding; ///< Fixed 64-byte stride.
+    float clearcoat; ///< KHR_materials_clearcoat clearcoatFactor; 0 disables the layer.
+    float clearcoatRoughness;
+    float clearcoatNormalScale;
+    std::uint32_t clearcoatTexture; ///< R: clearcoat.
+    std::uint32_t clearcoatRoughnessTexture; ///< G: clearcoat roughness.
+    std::uint32_t clearcoatNormalTexture;
+    Float3 sheenColor; ///< KHR_materials_sheen sheenColorFactor; black disables the layer.
+    float sheenRoughness;
+    std::uint32_t sheenColorTexture; ///< RGB: sheen color.
+    std::uint32_t sheenRoughnessTexture; ///< A: sheen roughness.
+    float anisotropyStrength; ///< KHR_materials_anisotropy; 0 is isotropic.
+    float anisotropyRotation; ///< Radians, from the tangent towards the bitangent.
+    std::uint32_t anisotropyTexture; ///< RG: direction in tangent space, B: strength.
+    float iridescence; ///< KHR_materials_iridescence iridescenceFactor; 0 disables the film.
+    float iridescenceIor;
+    float iridescenceThicknessMin; ///< Nanometers.
+    float iridescenceThicknessMax; ///< Nanometers.
+    std::uint32_t iridescenceTexture; ///< R: iridescence.
+    std::uint32_t iridescenceThicknessTexture; ///< G: film thickness between min and max.
+    float diffuseTransmission; ///< KHR_materials_diffuse_transmission diffuseTransmissionFactor.
+    Float3 diffuseTransmissionColor;
+    std::uint32_t diffuseTransmissionTexture; ///< A: diffuse transmission.
+    std::uint32_t diffuseTransmissionColorTexture; ///< RGB: diffuse transmission color.
 };
 
 static_assert(kIsGpuPod<MaterialExtension>);
-static_assert(sizeof(MaterialExtension) == 64 && alignof(MaterialExtension) == 4);
+static_assert(sizeof(MaterialExtension) == 160 && alignof(MaterialExtension) == 4);
 static_assert(offsetof(MaterialExtension, specularColor) == 0);
 static_assert(offsetof(MaterialExtension, ior) == 12);
 static_assert(offsetof(MaterialExtension, attenuationColor) == 16);
@@ -229,7 +253,29 @@ static_assert(offsetof(MaterialExtension, thickness) == 36);
 static_assert(offsetof(MaterialExtension, dispersion) == 40);
 static_assert(offsetof(MaterialExtension, transmissionTexture) == 44);
 static_assert(offsetof(MaterialExtension, thicknessTexture) == 48);
-static_assert(offsetof(MaterialExtension, padding) == 52);
+static_assert(offsetof(MaterialExtension, clearcoat) == 52);
+static_assert(offsetof(MaterialExtension, clearcoatRoughness) == 56);
+static_assert(offsetof(MaterialExtension, clearcoatNormalScale) == 60);
+static_assert(offsetof(MaterialExtension, clearcoatTexture) == 64);
+static_assert(offsetof(MaterialExtension, clearcoatRoughnessTexture) == 68);
+static_assert(offsetof(MaterialExtension, clearcoatNormalTexture) == 72);
+static_assert(offsetof(MaterialExtension, sheenColor) == 76);
+static_assert(offsetof(MaterialExtension, sheenRoughness) == 88);
+static_assert(offsetof(MaterialExtension, sheenColorTexture) == 92);
+static_assert(offsetof(MaterialExtension, sheenRoughnessTexture) == 96);
+static_assert(offsetof(MaterialExtension, anisotropyStrength) == 100);
+static_assert(offsetof(MaterialExtension, anisotropyRotation) == 104);
+static_assert(offsetof(MaterialExtension, anisotropyTexture) == 108);
+static_assert(offsetof(MaterialExtension, iridescence) == 112);
+static_assert(offsetof(MaterialExtension, iridescenceIor) == 116);
+static_assert(offsetof(MaterialExtension, iridescenceThicknessMin) == 120);
+static_assert(offsetof(MaterialExtension, iridescenceThicknessMax) == 124);
+static_assert(offsetof(MaterialExtension, iridescenceTexture) == 128);
+static_assert(offsetof(MaterialExtension, iridescenceThicknessTexture) == 132);
+static_assert(offsetof(MaterialExtension, diffuseTransmission) == 136);
+static_assert(offsetof(MaterialExtension, diffuseTransmissionColor) == 140);
+static_assert(offsetof(MaterialExtension, diffuseTransmissionTexture) == 152);
+static_assert(offsetof(MaterialExtension, diffuseTransmissionColorTexture) == 156);
 
 struct LightRecord {
     Float3 position; ///< Camera-relative: spot position, rect center.
@@ -516,7 +562,7 @@ inline constexpr std::array<reflect::FieldInfo, 12> kMaterialRecordFields{{
 }};
 inline constexpr reflect::TypeInfo kMaterialRecordInfo{.name = "MaterialRecord", .size = 68, .alignment = 4, .fields = kMaterialRecordFields};
 
-inline constexpr std::array<reflect::FieldInfo, 10> kMaterialExtensionFields{{
+inline constexpr std::array<reflect::FieldInfo, 32> kMaterialExtensionFields{{
     {.name = "specularColor", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0},
     {.name = "ior", .kind = reflect::FieldKind::Float, .offset = 12, .size = 4, .count = 0},
     {.name = "attenuationColor", .kind = reflect::FieldKind::Float3, .offset = 16, .size = 12, .count = 0},
@@ -526,9 +572,31 @@ inline constexpr std::array<reflect::FieldInfo, 10> kMaterialExtensionFields{{
     {.name = "dispersion", .kind = reflect::FieldKind::Float, .offset = 40, .size = 4, .count = 0},
     {.name = "transmissionTexture", .kind = reflect::FieldKind::UInt32, .offset = 44, .size = 4, .count = 0},
     {.name = "thicknessTexture", .kind = reflect::FieldKind::UInt32, .offset = 48, .size = 4, .count = 0},
-    {.name = "padding", .kind = reflect::FieldKind::UInt32, .offset = 52, .size = 12, .count = 3},
+    {.name = "clearcoat", .kind = reflect::FieldKind::Float, .offset = 52, .size = 4, .count = 0},
+    {.name = "clearcoatRoughness", .kind = reflect::FieldKind::Float, .offset = 56, .size = 4, .count = 0},
+    {.name = "clearcoatNormalScale", .kind = reflect::FieldKind::Float, .offset = 60, .size = 4, .count = 0},
+    {.name = "clearcoatTexture", .kind = reflect::FieldKind::UInt32, .offset = 64, .size = 4, .count = 0},
+    {.name = "clearcoatRoughnessTexture", .kind = reflect::FieldKind::UInt32, .offset = 68, .size = 4, .count = 0},
+    {.name = "clearcoatNormalTexture", .kind = reflect::FieldKind::UInt32, .offset = 72, .size = 4, .count = 0},
+    {.name = "sheenColor", .kind = reflect::FieldKind::Float3, .offset = 76, .size = 12, .count = 0},
+    {.name = "sheenRoughness", .kind = reflect::FieldKind::Float, .offset = 88, .size = 4, .count = 0},
+    {.name = "sheenColorTexture", .kind = reflect::FieldKind::UInt32, .offset = 92, .size = 4, .count = 0},
+    {.name = "sheenRoughnessTexture", .kind = reflect::FieldKind::UInt32, .offset = 96, .size = 4, .count = 0},
+    {.name = "anisotropyStrength", .kind = reflect::FieldKind::Float, .offset = 100, .size = 4, .count = 0},
+    {.name = "anisotropyRotation", .kind = reflect::FieldKind::Float, .offset = 104, .size = 4, .count = 0},
+    {.name = "anisotropyTexture", .kind = reflect::FieldKind::UInt32, .offset = 108, .size = 4, .count = 0},
+    {.name = "iridescence", .kind = reflect::FieldKind::Float, .offset = 112, .size = 4, .count = 0},
+    {.name = "iridescenceIor", .kind = reflect::FieldKind::Float, .offset = 116, .size = 4, .count = 0},
+    {.name = "iridescenceThicknessMin", .kind = reflect::FieldKind::Float, .offset = 120, .size = 4, .count = 0},
+    {.name = "iridescenceThicknessMax", .kind = reflect::FieldKind::Float, .offset = 124, .size = 4, .count = 0},
+    {.name = "iridescenceTexture", .kind = reflect::FieldKind::UInt32, .offset = 128, .size = 4, .count = 0},
+    {.name = "iridescenceThicknessTexture", .kind = reflect::FieldKind::UInt32, .offset = 132, .size = 4, .count = 0},
+    {.name = "diffuseTransmission", .kind = reflect::FieldKind::Float, .offset = 136, .size = 4, .count = 0},
+    {.name = "diffuseTransmissionColor", .kind = reflect::FieldKind::Float3, .offset = 140, .size = 12, .count = 0},
+    {.name = "diffuseTransmissionTexture", .kind = reflect::FieldKind::UInt32, .offset = 152, .size = 4, .count = 0},
+    {.name = "diffuseTransmissionColorTexture", .kind = reflect::FieldKind::UInt32, .offset = 156, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kMaterialExtensionInfo{.name = "MaterialExtension", .size = 64, .alignment = 4, .fields = kMaterialExtensionFields};
+inline constexpr reflect::TypeInfo kMaterialExtensionInfo{.name = "MaterialExtension", .size = 160, .alignment = 4, .fields = kMaterialExtensionFields};
 
 inline constexpr std::array<reflect::FieldInfo, 13> kLightRecordFields{{
     {.name = "position", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0},

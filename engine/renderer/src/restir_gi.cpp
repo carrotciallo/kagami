@@ -82,6 +82,7 @@ void Renderer::Impl::declareIndirectLighting() {
                 c.commands().pushConstants(gpu::CacheUpdateParams{
                     .frame = frameAddress,
                     .gbuffer = gbufferSlots(c),
+                    .padding = 0,
                     .staging = device->bufferAddress(c.buffer(ids.cacheStaging))});
                 // One training path per 8x8 tile (backed by 2-level coarse fallback), 8x8 tiles/wg.
                 c.commands().dispatch((frameExtent.width + 63) / 64, (frameExtent.height + 63) / 64,
@@ -113,7 +114,6 @@ void Renderer::Impl::declareIndirectLighting() {
                 .signals = signalSlots(c),
                 .motion = storageSlot(c, ids.motion),
                 .temporal = giTemporal,
-                .padding = 0,
                 .history = device->bufferAddress(c.buffer(ids.giHistoryIn)),
                 .surfaces = device->bufferAddress(c.buffer(ids.diHistoryIn)),
                 .reservoirs = device->bufferAddress(c.buffer(ids.giReservoirs))});
@@ -134,7 +134,6 @@ void Renderer::Impl::declareIndirectLighting() {
                 gpu::GiReuseParams{.frame = frameAddress,
                                    .gbuffer = gbufferSlots(c),
                                    .signals = signalSlots(c),
-                                   .padding = 0,
                                    .reservoirs = device->bufferAddress(c.buffer(ids.giReservoirs)),
                                    .history = device->bufferAddress(c.buffer(ids.giHistoryOut))});
             c.commands().dispatch(groups[0], groups[1], 1);
@@ -148,10 +147,8 @@ void Renderer::Impl::declareIndirectLighting() {
         auto pass =
             graph.addPass("spec_trace", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
                 c.commands().bindPipeline(pipelines.specTrace);
-                c.commands().pushConstants(gpu::SpecTraceParams{.frame = frameAddress,
-                                                                .gbuffer = gbufferSlots(c),
-                                                                .signals = signalSlots(c),
-                                                                .padding = 0});
+                c.commands().pushConstants(gpu::SpecTraceParams{
+                    .frame = frameAddress, .gbuffer = gbufferSlots(c), .signals = signalSlots(c)});
                 c.commands().dispatch(groups[0], groups[1], 1);
             });
         readShading(pass);

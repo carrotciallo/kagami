@@ -53,8 +53,8 @@ void resolveMain(uint3 id : SV_DispatchThreadID)
     gStorageTextures[gParams.gbuffer.normal][id.xy] = float4(m.normal, m.roughness);
     gStorageTextures[gParams.gbuffer.geometric][id.xy] = float4(s.geometricNormal, m.metallic);
     gStorageTextures[gParams.gbuffer.albedo][id.xy] = float4(m.baseColor, m.specular);
-    float nv = dot(m.normal, -normalize(s.position));
-    BsdfLobes lobes = decompose(frame.bsdfLuts, m, nv, false);
-    writeSignals(id.xy, max(lobes.diffuse, float3(1e-3)), max(specularAlbedo(frame.bsdfLuts, m, nv), float3(1e-3)),
+    float3 v = -normalize(s.position);
+    BsdfLobes lobes = decompose(frame.bsdfLuts, m, v, false);
+    writeSignals(id.xy, max(diffuseAlbedo(lobes), float3(1e-3)), max(specularAlbedo(lobes, dot(m.normal, v)), float3(1e-3)),
                  m.emission * frame.exposure);
 }

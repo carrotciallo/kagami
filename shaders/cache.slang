@@ -45,7 +45,7 @@ void cacheUpdateMain(uint3 id : SV_DispatchThreadID)
     }
     Random random = Random(id.xy, frame.frameIndex, 6);
     uint2 pixel = min(id.xy * 8 + uint2(random.next2() * 8.0), frame.extent - 1);
-    GBufferPixel g = loadGBuffer(gUpdate.gbuffer, pixel);
+    GBufferPixel g = loadGBuffer(frame, gUpdate.gbuffer, pixel);
     if (!g.valid)
     {
         return;
@@ -56,14 +56,13 @@ void cacheUpdateMain(uint3 id : SV_DispatchThreadID)
     float3 geometric = g.geometricNormal;
     float3 normal = g.material.normal;
     float3 v = -normalize(g.position);
-    MaterialSample material = g.material;
-    BsdfLobes lobes = decompose(frame.bsdfLuts, material, dot(normal, v), false);
+    BsdfLobes lobes = decompose(frame.bsdfLuts, g.material, v, false);
     bool cacheable = true; // The camera sees front faces or double-sided ones.
     float3 tail = float3(0.0); // Indirect radiance the last vertex sends back.
     uint count = 0;
     for (uint k = 0; k < kTrainingBounces; ++k)
     {
-        float share = specularShare(lobeSpecularAlbedo(frame.bsdfLuts, lobes, material.roughness, dot(normal, v)), lobes);
+        float share = specularShare(specularAlbedo(lobes, dot(normal, v)), lobes);
         float3 direction;
         path[k].position = position;
         path[k].geometric = geometric;
@@ -73,9 +72,10 @@ void cacheUpdateMain(uint3 id : SV_DispatchThreadID)
         if (path[k].diffuse)
         {
             direction = sampleDiffuseDirection(normal, geometric, random.next2());
-            path[k].weight = lobes.diffuse / (1.0 - share);
+            path[k].weight = layeredDiffuse(lobes) / (1.0 - share);
         }
-        else if (sampleSpecularLobe(lobes, normal, geometric, v, random.next2(), direction, path[k].weight))
+        else if (sampleSpecularLobe(lobes, normal, geometric, v, float3(random.next(), random.next2()), direction,
+                                    path[k].weight))
         {
             path[k].weight /= share;
         }
@@ -102,7 +102,6 @@ void cacheUpdateMain(uint3 id : SV_DispatchThreadID)
         geometric = x.geometric;
         normal = x.material.normal;
         v = x.v;
-        material = x.material;
         lobes = x.lobes;
         cacheable = x.cacheable;
     }

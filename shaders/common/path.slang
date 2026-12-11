@@ -67,7 +67,7 @@ bool traceVertex(FrameConstants* frame, float3 origin, float3 direction, float l
         // Interpolated normals turn away from grazing rays at silhouettes; shade with the facet.
         x.material.normal = s.geometricNormal;
     }
-    x.lobes = decompose(frame.bsdfLuts, x.material, dot(x.material.normal, x.v), false);
+    x.lobes = decompose(frame.bsdfLuts, x.material, x.v, false);
     x.cacheable = s.frontFace || (frame.materials[s.material].flags & kMaterialDoubleSided) != 0;
     x.lightProxy = (s.flags & kInstanceLightProxy) != 0;
     return true;
@@ -122,25 +122,25 @@ float3 sampleDiffuseDirection(float3 n, float3 geometric, float2 u)
     return direction;
 }
 
-// Directional albedo of the GGX reflection lobe at cos(theta_v) = nv.
-float3 lobeSpecularAlbedo(float* luts, BsdfLobes lobes, float roughness, float nv)
+// The diffuse reflection albedo under the coat and sheen, seen from the viewer.
+float3 layeredDiffuse(BsdfLobes lobes)
 {
-    float2 ab = dfgLut(luts, nv, roughness);
-    return lobes.opaque * (ab.x * lobes.f0 + ab.y * lobes.f90) * lobes.compensation;
+    return lobes.diffuse * (lobes.coatAttenuation * lobes.sheenView);
 }
 
-// Probability of following the specular lobe rather than the diffuse one: its share of the albedo.
+// Probability of following the specular lobes rather than the diffuse one: their share of the albedo.
 float specularShare(float3 specularAlbedo, BsdfLobes lobes)
 {
     float specular = luminance(specularAlbedo);
-    float diffuse = luminance(lobes.diffuse);
+    float diffuse = luminance(layeredDiffuse(lobes));
     return specular + diffuse > 0.0 ? specular / (specular + diffuse) : 0.0;
 }
 
-// One VNDF sample of the GGX reflection lobe at normal `n` seen from `v`: direction `l` and weight
-// f_spec * cos / pdf. False when the sample leaves the surface. Near-mirror lobes are widened to
-// alpha 2e-3, where the pdf is still finite.
-bool sampleSpecularLobe(BsdfLobes lobes, float3 n, float3 geometric, float3 v, float2 u, out float3 l,
+// One sample of the specular lobes of `lobes` switched on (base GGX, coat, sheen), each picked by
+// `u.x` in proportion to its albedo: direction `l` and weight f_spec * cos / pdf over the mixture.
+// False when the sample leaves the surface. Near-mirror lobes are widened to alpha 2e-3, where the
+// pdf is still finite.
+bool sampleSpecularLobe(BsdfLobes lobes, float3 n, float3 geometric, float3 v, float3 u, out float3 l,
                         out float3 weight)
 {
     l = n;
@@ -152,18 +152,38 @@ bool sampleSpecularLobe(BsdfLobes lobes, float3 n, float3 geometric, float3 v, f
     }
     BsdfLobes b = lobes;
     b.alpha = max(b.alpha, 2e-3);
-    float3 t;
-    float3 bt;
-    basis(n, t, bt);
-    float3 hLocal = sampleVndf(float3(dot(v, t), dot(v, bt), nv), b.alpha, u);
-    float3 h = t * hLocal.x + bt * hLocal.y + n * hLocal.z;
-    l = reflect(-v, h);
-    if (dot(l, geometric) <= 0.0 || dot(l, n) <= kBsdfMinCos)
+    b.alphaT = max(b.alphaT, 2e-3);
+    b.alphaB = max(b.alphaB, 2e-3);
+    b.coatAlpha = max(b.coatAlpha, 2e-3);
+    float wBase = b.baseSpecularOn * luminance(baseSpecularAlbedo(b, nv));
+    float wCoat = b.coat > 0.0 ? b.coatOn * coatAlbedo(b) : 0.0;
+    float wSheen = b.sheenOn * luminance(sheenAlbedo(b, nv));
+    float total = wBase + wCoat + wSheen;
+    if (!(total > 0.0))
     {
         return false;
     }
-    float a2 = b.alpha * b.alpha;
-    float pdf = smithG1(nv, a2) * ggxD(saturate(dot(n, h)), a2) / (4.0 * nv);
+    float pBase = wBase / total;
+    float pCoat = wCoat / total;
+    float pSheen = wSheen / total;
+    if (u.x < pCoat)
+    {
+        l = sampleCoatDirection(b, v, u.yz);
+    }
+    else if (u.x < pCoat + pSheen)
+    {
+        l = sampleCosineHemisphere(n, u.yz);
+    }
+    else
+    {
+        l = reflect(-v, sampleBaseNormal(b, n, v, u.yz));
+    }
+    float nl = dot(l, n);
+    if (dot(l, geometric) <= 0.0 || nl <= kBsdfMinCos)
+    {
+        return false;
+    }
+    float pdf = pBase * baseReflectionPdf(b, n, v, l) + pCoat * coatReflectionPdf(b, v, l) + pSheen * nl / kPi;
     if (!(pdf > 0.0))
     {
         return false;
@@ -186,9 +206,9 @@ float3 uncachedIndirect(FrameConstants* frame, PathVertex x, float lod, inout Ra
     PathVertex y;
     if (!traceVertex(frame, offsetRayOrigin(x.position, x.geometric), direction, lod, y))
     {
-        return x.lobes.diffuse * missRadiance(frame, direction);
+        return layeredDiffuse(x.lobes) * missRadiance(frame, direction);
     }
-    return x.lobes.diffuse * (vertexDirect(frame, y, random) + cachedIndirect(frame, y));
+    return layeredDiffuse(x.lobes) * (vertexDirect(frame, y, random) + cachedIndirect(frame, y));
 }
 
 // `traceMisses` adds that bounce on cache misses. spec_trace takes it: a reflection shows the miss
@@ -200,10 +220,12 @@ float3 vertexIndirect(FrameConstants* frame, PathVertex x, float lod, bool trace
     {
         radiance = uncachedIndirect(frame, x, lod, random);
     }
-    float3 specular = lobeSpecularAlbedo(frame.bsdfLuts, x.lobes, x.material.roughness, dot(x.material.normal, x.v));
-    if (x.material.roughness >= kSpecTraceMaxRoughness && all(x.lobes.diffuse > kMinCacheDiffuse))
+    float3 specular = specularAlbedo(x.lobes, dot(x.material.normal, x.v));
+    float3 diffuse = layeredDiffuse(x.lobes);
+    bool smoothCoat = x.lobes.coat > 0.0 && x.lobes.coatRoughness < kSpecTraceMaxRoughness;
+    if (baseRoughness(x.lobes) >= kSpecTraceMaxRoughness && !smoothCoat && all(diffuse > kMinCacheDiffuse))
     {
-        return radiance * (1.0 + specular / x.lobes.diffuse);
+        return radiance * (1.0 + specular / diffuse);
     }
     float share = specularShare(specular, x.lobes);
     if (random.next() >= share)
@@ -212,7 +234,8 @@ float3 vertexIndirect(FrameConstants* frame, PathVertex x, float lod, bool trace
     }
     float3 direction;
     float3 weight;
-    if (!sampleSpecularLobe(x.lobes, x.material.normal, x.geometric, x.v, random.next2(), direction, weight))
+    if (!sampleSpecularLobe(x.lobes, x.material.normal, x.geometric, x.v, float3(random.next(), random.next2()),
+                            direction, weight))
     {
         return radiance;
     }

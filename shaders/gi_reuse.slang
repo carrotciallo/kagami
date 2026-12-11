@@ -29,7 +29,7 @@ static const float kGoldenAngle = 2.39996323;
 // otherwise occluded by the surface it lies on.
 bool visibleFrom(FrameConstants* frame, DiReceiver r, GiReservoir s)
 {
-    float3 origin = offsetRayOrigin(r.position, r.geometric);
+    float3 origin = receiverOrigin(r, s.position - r.position);
     float3 toHit = offsetRayOrigin(s.position, unpackOctahedral(s.normal)) - origin;
     float distance = length(toHit);
     return distance > 0.0 && segmentClear(frame, origin, toHit / distance, distance, kRayMaskAll);
@@ -62,7 +62,7 @@ GiReservoir spatialReuse(FrameConstants* frame, uint2 pixel, GiReservoir canonic
         {
             continue;
         }
-        DiReceiver there = receiverFromGBuffer(frame.bsdfLuts, loadGBuffer(gParams.gbuffer, uint2(p)));
+        DiReceiver there = receiverFromGBuffer(frame.bsdfLuts, loadGBuffer(frame, gParams.gbuffer, uint2(p)));
         if (!similarSurfaces(r, there))
         {
             continue;
@@ -82,7 +82,7 @@ GiReservoir spatialReuse(FrameConstants* frame, uint2 pixel, GiReservoir canonic
     for (uint i = 0; i < count; ++i)
     {
         GiReservoir n = gParams.reservoirs[neighbors[i].y * frame.extent.x + neighbors[i].x];
-        DiReceiver there = receiverFromGBuffer(frame.bsdfLuts, loadGBuffer(gParams.gbuffer, neighbors[i]));
+        DiReceiver there = receiverFromGBuffer(frame.bsdfLuts, loadGBuffer(frame, gParams.gbuffer, neighbors[i]));
         float pair = (n.confidence + cCanonical) / total;
         float neighborHere = shiftedTarget(n, there, r);
         float neighborThere = giTarget(n, there);
@@ -117,7 +117,7 @@ void giReuseMain(uint3 id : SV_DispatchThreadID)
         return;
     }
     uint index = id.y * frame.extent.x + id.x;
-    DiReceiver r = receiverFromGBuffer(frame.bsdfLuts, loadGBuffer(gParams.gbuffer, id.xy));
+    DiReceiver r = receiverFromGBuffer(frame.bsdfLuts, loadGBuffer(frame, gParams.gbuffer, id.xy));
     if (!r.valid || (frame.flags & kFrameIndirectLighting) == 0)
     {
         gParams.history[index] = emptyGiReservoir();

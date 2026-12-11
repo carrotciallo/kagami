@@ -171,7 +171,8 @@ void Renderer::Impl::declareDenoiser(bool reset) {
                                              .fast = storageSlot(c, ids.denoiserOut[kDnFast]),
                                              .source = pairSlots(c, ids.dnScratch.at(source)),
                                              .target = pairSlots(c, ids.dnScratch.at(1 - source)),
-                                             .step = step});
+                                             .step = step,
+                                             .padding = 0});
                 c.commands().dispatch(groups[0], groups[1], 1);
             });
         readGuides(pass);
