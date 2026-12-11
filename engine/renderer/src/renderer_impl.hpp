@@ -421,6 +421,9 @@ struct Renderer::Impl {
     [[nodiscard]] Result<void> growTlas(FrameSlot& slot, std::uint32_t capacity) const;
     [[nodiscard]] Result<void> writeScene(const FrameDesc& frame, platform::Extent extent,
                                           std::uint32_t slot);
+    /// Fills scratchInstances, scratchTasks (bucket by bucket, with taskOffsets) and
+    /// scratchTlasInstances from the frame's instances, and counts lastTriangles.
+    [[nodiscard]] Result<void> gatherInstances(const FrameDesc& frame, const Vec3d& origin);
     /// Fills InstanceRecord::emitter, refreshes emitterTable and the selection constants.
     /// `lights` must hold the directional lights first.
     void buildEmitters(std::span<gpu::InstanceRecord> instanceRecords,

@@ -224,11 +224,7 @@ Result<void> Renderer::Impl::growTlas(FrameSlot& slot, std::uint32_t capacity) c
     return {};
 }
 
-Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent extent,
-                                        std::uint32_t slotIndex) {
-    FrameSlot& slot = slots[slotIndex];
-    const Vec3d origin = frame.camera.position;
-
+Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d& origin) {
     auto& instances = scratchInstances;
     auto& tasks = scratchTasks;
     auto& bucketTasks = scratchBucketTasks;
@@ -274,6 +270,20 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
         tasks.insert(tasks.end(), bucketTasks[b].begin(), bucketTasks[b].end());
     }
     taskOffsets[kVisBuckets] = static_cast<std::uint32_t>(tasks.size());
+    return {};
+}
+
+Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent extent,
+                                        std::uint32_t slotIndex) {
+    FrameSlot& slot = slots[slotIndex];
+    const Vec3d origin = frame.camera.position;
+
+    if (auto gathered = gatherInstances(frame, origin); !gathered) {
+        return gathered;
+    }
+    auto& instances = scratchInstances;
+    const auto& tasks = scratchTasks;
+    const auto& tlasInstances = scratchTlasInstances;
     auto& meshRecords = scratchMeshes;
     meshRecords.clear();
     meshRecords.reserve(meshOrder.size());
