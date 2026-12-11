@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <cstdint>
 
 namespace kagami::renderer {
@@ -277,7 +278,7 @@ void Renderer::Impl::readShading(rg::PassBuilder& pass) const {
     readSky(pass);
 }
 
-void Renderer::Impl::declareLighting(bool reference) {
+void Renderer::Impl::declareLighting(bool reference, float referenceFogExtinction) {
     // docs/rendering.md §3.1: the BSDF compensation LUTs are generated once, by the first frame.
     ids.bsdfLuts = graph.importBuffer(
         bsdfLuts, rg::ImportDesc{.state = bsdfLutsWritten ? kComputeRead : rg::ResourceState{},
@@ -320,13 +321,15 @@ void Renderer::Impl::declareLighting(bool reference) {
     if (reference) {
         ids.direct =
             createTarget(rhi::Format::Rgba32Float, rhi::TextureUsage::Storage, "reference");
-        auto pass =
-            graph.addPass("reference_pt", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
-                c.commands().bindPipeline(pipelines.reference);
-                c.commands().pushConstants(gpu::ReferenceParams{
-                    .frame = frameAddress, .radiance = storageSlot(c, ids.direct), .padding = 0});
-                c.commands().dispatch(groups[0], groups[1], 1);
-            });
+        auto pass = graph.addPass("reference_pt", rhi::QueueType::Graphics,
+                                  [this, referenceFogExtinction](rg::PassContext& c) {
+                                      c.commands().bindPipeline(pipelines.reference);
+                                      c.commands().pushConstants(gpu::ReferenceParams{
+                                          .frame = frameAddress,
+                                          .radiance = storageSlot(c, ids.direct),
+                                          .fogExtinction = referenceFogExtinction});
+                                      c.commands().dispatch(groups[0], groups[1], 1);
+                                  });
         pass.read(ids.scene, rg::Access::StorageRead, kCompute);
         pass.read(ids.bsdfLuts, rg::Access::StorageRead, kCompute);
         pass.read(ids.tlas, rg::Access::AccelerationStructureRead, kCompute);
@@ -363,7 +366,8 @@ void Renderer::Impl::declareAccumulation(const FrameDesc& frame) {
     }
     // A mode switch restarts the history (Mean starts its average there), not the reservoirs.
     accumulateMode.reset = frame.resetHistory || !history[historyParity].written ||
-                                   frame.accumulation != lastAccumulation
+                                   frame.accumulation != lastAccumulation ||
+                                   frame.referenceFogExtinction != lastReferenceFogExtinction
                                ? 1U
                                : 0U;
     accumulateMode.maxSamples = temporal ? kTemporalMaxSamples : 0xFFFFFFFFU;
@@ -511,6 +515,11 @@ void Renderer::Impl::commitHistories(Accumulation accumulation) {
 }
 
 Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarget& target) {
+    if (!std::isfinite(frame.referenceFogExtinction) || frame.referenceFogExtinction < 0.0F ||
+        (frame.referenceFogExtinction > 0.0F && frame.accumulation != Accumulation::Converge)) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "reference fog requires finite nonnegative extinction and Converge mode");
+    }
     if (auto valid = validateTarget(*device, target); !valid) {
         return valid;
     }
@@ -549,7 +558,7 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     declareTlas(blas, slot);
     declareGeometry(has(target.readbacks, Readback::Depth));
     declareSky();
-    declareLighting(converge);
+    declareLighting(converge, frame.referenceFogExtinction);
     if (temporal) {
         declareDenoiser(frame.resetHistory || !denoiserValid || !diHistoryValid);
     } else {
@@ -583,6 +592,7 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     pendingImages.clear();
     pendingBlas.clear();
     commitHistories(frame.accumulation);
+    lastReferenceFogExtinction = frame.referenceFogExtinction;
     if (wantsReadback) {
         readback.valid = true;
         readback.slot = slotIndex;

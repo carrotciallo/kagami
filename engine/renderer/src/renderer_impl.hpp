@@ -318,6 +318,7 @@ struct Renderer::Impl {
     /// light, which changes every frame, keeps them, or its pixels would never accumulate.
     bool lightingChanged = false;
     Accumulation lastAccumulation = Accumulation::Temporal;
+    float lastReferenceFogExtinction = 0.0F;
 
     HandlePool<MeshResource, MeshTag> meshes{4096};
     HandlePool<ImageResource, ImageTag> images{4096};
@@ -504,7 +505,7 @@ private:
     void declareTlas(std::span<const rg::AccelerationStructureId> blas, const FrameSlot& slot);
     void declareGeometry(bool readbackDepth);
     /// Temporal and Mean: ReSTIR DI and indirect passes. Converge: the reference path tracer.
-    void declareLighting(bool reference);
+    void declareLighting(bool reference, float referenceFogExtinction);
     /// ReSTIR DI (restir_di.cpp): adds direct lighting to `ids.signals`.
     void declareDirectLighting();
     /// Radiance cache, ReSTIR GI and specular rays (restir_gi.cpp): add to `ids.signals`.

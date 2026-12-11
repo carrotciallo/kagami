@@ -340,14 +340,14 @@ static_assert(sizeof(SpecTraceParams) <= kPushConstantSize);
 struct ReferenceParams {
     DeviceAddress frame; ///< FrameConstants
     std::uint32_t radiance; ///< Rgba32Float: one path-traced radiance sample per pixel (docs/rendering.md §3.3).
-    std::uint32_t padding;
+    float fogExtinction; ///< Homogeneous reference fog absorption per meter, zero disables fog.
 };
 
 static_assert(kIsGpuPod<ReferenceParams>);
 static_assert(sizeof(ReferenceParams) == 16 && alignof(ReferenceParams) == 8);
 static_assert(offsetof(ReferenceParams, frame) == 0);
 static_assert(offsetof(ReferenceParams, radiance) == 8);
-static_assert(offsetof(ReferenceParams, padding) == 12);
+static_assert(offsetof(ReferenceParams, fogExtinction) == 12);
 static_assert(sizeof(ReferenceParams) <= kPushConstantSize);
 
 struct AccumulateParams {
@@ -802,7 +802,7 @@ inline constexpr reflect::TypeInfo kSpecTraceParamsInfo{.name = "SpecTraceParams
 inline constexpr std::array<reflect::FieldInfo, 3> kReferenceParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
     {.name = "radiance", .kind = reflect::FieldKind::UInt32, .offset = 8, .size = 4, .count = 0},
-    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 12, .size = 4, .count = 0},
+    {.name = "fogExtinction", .kind = reflect::FieldKind::Float, .offset = 12, .size = 4, .count = 0},
 }};
 inline constexpr reflect::TypeInfo kReferenceParamsInfo{.name = "ReferenceParams", .size = 16, .alignment = 8, .fields = kReferenceParamsFields};
 

@@ -235,6 +235,8 @@ struct FrameDesc {
     DebugView view = DebugView::Lit;
     std::uint32_t frameIndex = 0; ///< Seeds per-pixel sampling.
     Upscaling upscaling = NoUpscale{};
+    /// Converge-only absorption coefficient (m⁻¹) inside a 100 m camera-centered volume.
+    float referenceFogExtinction = 0.0F;
 };
 
 /// Readbacks a frame may request (bit flags).
