@@ -137,6 +137,11 @@ lets the furnace tests cover production shading.
   - Rough transmission (Walter 2007) uses the same Turquin-style compensation, with a
     directional-albedo LUT `E_t(μ, α, η)` covering reflection plus transmission for entering (`η`)
     and exiting (`1/η`) interfaces.
+  - Below the mirror threshold (perceptual roughness 0.035, §4.3) the interface is an exact delta:
+    `sampleBsdf` reflects or refracts about the shading normal, picked by the exact Fresnel term
+    (`E_t = 1`), and evaluation and pdf leave it out, so NEE never targets it and its BSDF hits
+    take MIS weight 1. The reference, the real-time refraction chain and its mirror reflection
+    share this branch.
   - The BTDF omits the `1/η²` radiance scaling: for a closed volume the entering and exiting
     factors cancel. Camera paths that end inside a medium are therefore off by `η²`, which no
     supported content hits (the camera is never inside glass).
@@ -893,7 +898,9 @@ Caustics are out of scope in 7a.
 In **both** the real-time path and the reference:
 - shadow rays treat transmissive occluders as straight-line attenuators, using transmission,
   `(1 − F)` and Beer–Lambert;
-- a BSDF-sampled path vertex reached through refraction adds no emitter radiance.
+- after an opaque scatter, a BSDF-sampled path vertex reached through refraction, or through the
+  exact reflection of a delta (mirror-smooth) dielectric interface (`L S D E`), adds no emitter
+  radiance.
 
 Real-time and reference therefore stay comparable.
 
@@ -935,14 +942,16 @@ Real-time and reference therefore stay comparable.
 - **Not built yet**: rough transmission at 4 paths (Ultra), dispersion and the Medium setting.
 - **Gates** (`tests/renderer/renderer_translucency_test.cpp`, RX 7900 XT):
   - Reference furnace: within 0.002 for smooth, rough (0.25 and 0.5) and thin-walled glass.
-  - Real-time furnace: 0.997 for smooth and thin-walled glass. Rough glass loses the light still
+  - Real-time furnace: 0.9993 for smooth and thin-walled glass (delta interfaces, gated within
+    0.002; a GGX lobe at the roughness floor measured 0.9964). Rough glass loses the light still
     inside after 4 interfaces: 0.986 at roughness 0.25 and 0.927 at 0.5 (0.9997 with 32
     interfaces; means of 32 frames). Forcing the last interface to transmit did not recover it, since rough
     interfaces mostly lose light to microfacet TIR.
   - Sun through rough glass (sun right behind a sphere, 32-frame mean against Converge): within
     5 %, measured −1.4 % at roughness 0.25 and +0.3 % at 0.5 (−20 % and −25 % without interface
     NEE).
-  - TIR: leak 6·10⁻⁶ (reference) and 0 (real time).
+  - TIR: leak exactly 0 in both modes (the reference leaked 3·10⁻⁶ through the GGX tail before
+    smooth interfaces became deltas).
   - Beer–Lambert, 1, 2 and 4 cm at IOR 1: within 0.1 % in both modes.
   - Composite (glass sphere, rough glass block, blended panel on a checkered floor; TAAU at scale
     1, static camera): mean FLIP 0.058, gated at 0.065 within the D-c bound. The same view with an

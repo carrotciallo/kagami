@@ -385,22 +385,29 @@ TEST_CASE("M6 translucency furnace: glass spheres conserve energy in the referen
     // The reference conserves energy within 2 % (§9.4). The real-time path stops after 4
     // interfaces (§9.2, High) and drops the light still inside: little for smooth glass, more as
     // rough interfaces reflect internally (measured 0.986 at roughness 0.25, 0.927 at 0.5).
+    // Smooth interfaces are exact deltas (§3.1): 0.9993 in real time, where a GGX lobe at the
+    // roughness floor measured 0.9964.
     struct Case {
         std::string_view name;
         renderer::MaterialDesc material;
         double realtimeLoss;
+        double tolerance;
     };
     const std::array cases{
         Case{"smooth",
              {.metallic = 0.0F, .roughness = 0.0F, .transmission = 1.0F, .thickness = 1.0F},
-             0.0},
+             0.0,
+             0.002},
         Case{"frosted",
              {.metallic = 0.0F, .roughness = 0.25F, .transmission = 1.0F, .thickness = 1.0F},
-             0.014},
+             0.014,
+             0.005},
         Case{"rough",
              {.metallic = 0.0F, .roughness = 0.5F, .transmission = 1.0F, .thickness = 1.0F},
-             0.073},
-        Case{"thin-walled", {.metallic = 0.0F, .roughness = 0.0F, .transmission = 1.0F}, 0.0},
+             0.073,
+             0.005},
+        Case{
+            "thin-walled", {.metallic = 0.0F, .roughness = 0.0F, .transmission = 1.0F}, 0.0, 0.002},
     };
     for (const Case& c : cases) {
         for (const Accumulation mode : {Accumulation::Converge, Accumulation::Temporal}) {
@@ -410,7 +417,7 @@ TEST_CASE("M6 translucency furnace: glass spheres conserve energy in the referen
             MESSAGE(c.name << (mode == Accumulation::Converge ? " reference" : " real-time")
                            << " furnace mean " << mean);
             const double expected = mode == Accumulation::Converge ? 1.0 : 1.0 - c.realtimeLoss;
-            CHECK(std::abs(mean - expected) <= 0.02);
+            CHECK(std::abs(mean - expected) <= c.tolerance);
         }
     }
 }
@@ -463,13 +470,15 @@ TEST_CASE("M6 translucency sun through rough glass: real time matches the refere
     }
 }
 
-TEST_CASE("M6 translucency TIR: a prism beyond the critical angle transmits < 1e-3") {
+TEST_CASE("M6 translucency TIR: a prism beyond the critical angle transmits nothing") {
+    // Smooth glass is an exact delta (§3.1), so total internal reflection is exact in both modes;
+    // a GGX lobe at the roughness floor leaked 3e-6 in the reference.
     for (const Accumulation mode : {Accumulation::Converge, Accumulation::Temporal}) {
         CAPTURE(mode == Accumulation::Converge);
         const double through = prism(mode);
         MESSAGE((mode == Accumulation::Converge ? "reference" : "real-time")
                 << " TIR leak " << through);
-        CHECK(through < 1e-3);
+        CHECK(through == 0.0);
     }
 }
 

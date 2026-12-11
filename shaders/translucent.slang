@@ -242,9 +242,8 @@ float3 translucentRadiance(FrameConstants* frame, PathVertex x, inout Random ran
                 break;
             }
             bool inside = !y.frontFace && y.material.thickness > 0.0;
-            // Mirror-smooth interfaces have no NEE: their lobe is too narrow to evaluate in f32
-            // (kMirrorRoughness), so the BSDF path collects their lights alone.
-            bool rough = directLightingOn(frame) && baseRoughness(y.lobes) >= kMirrorRoughness;
+            // Delta (mirror-smooth) interfaces have no NEE: the BSDF path collects their lights alone.
+            bool rough = directLightingOn(frame) && !y.lobes.deltaDielectric;
             if (rough)
             {
                 BsdfLobes lobes = inside ? decompose(frame.bsdfLuts, y.material, y.v, true) : y.lobes;
