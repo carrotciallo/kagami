@@ -102,6 +102,13 @@ inline constexpr std::size_t kDnMoments = 5; ///< Rgba16Float: diffuse and specu
 inline constexpr std::size_t kDnGuide = 6;   ///< R32Uint: instance id.
 inline constexpr std::size_t kDenoiserTextureCount = 7;
 
+/// VisBuffer draw buckets (docs/rendering.md §8.1, §8.2): pipeline x cull mode. Bucket index is
+/// masked * 2 + doubleSided; the frame issues one drawMeshTasks per non-empty bucket.
+inline constexpr std::size_t kVisBuckets = 4;
+[[nodiscard]] constexpr std::size_t visBucket(bool masked, bool doubleSided) noexcept {
+    return (masked ? 2U : 0U) + (doubleSided ? 1U : 0U);
+}
+
 struct HistoryBuffer {
     rhi::BufferHandle buffer;
     bool written = false;
@@ -146,6 +153,7 @@ struct ReadbackLayout {
 
 struct Pipelines {
     rhi::PipelineHandle visbuffer;
+    rhi::PipelineHandle visbufferMasked; ///< Alpha-cutout instances (docs/rendering.md §8.2).
     rhi::PipelineHandle resolve;
     rhi::PipelineHandle diPresample;
     rhi::PipelineHandle diCandidates;
@@ -172,8 +180,9 @@ struct Pipelines {
     rhi::PipelineHandle skyImportance;
     rhi::PipelineHandle aerialPerspective;
 
-    [[nodiscard]] std::array<rhi::PipelineHandle, 26> all() const {
+    [[nodiscard]] std::array<rhi::PipelineHandle, 27> all() const {
         return {visbuffer,
+                visbufferMasked,
                 resolve,
                 diPresample,
                 diCandidates,
@@ -310,6 +319,8 @@ struct Renderer::Impl {
 
     // Reusable per-frame staging buffers for writeScene() (no per-frame heap churn).
     std::vector<gpu::InstanceRecord> scratchInstances;
+    /// One task list per VisBuffer bucket, concatenated into the scene buffer in that order.
+    std::array<std::vector<gpu::TaskItem>, kVisBuckets> scratchBucketTasks;
     std::vector<gpu::TaskItem> scratchTasks;
     std::vector<rhi::AccelerationStructureInstance> scratchTlasInstances;
     std::vector<gpu::MeshRecord> scratchMeshes;
@@ -367,6 +378,9 @@ struct Renderer::Impl {
     FrameIds ids;
     SceneLayout scene;
     std::uint32_t taskCount = 0;
+    /// First FrameConstants::tasks entry of each VisBuffer bucket; bucket b spans
+    /// [taskOffsets[b], taskOffsets[b + 1]).
+    std::array<std::uint32_t, kVisBuckets + 1> taskOffsets{};
     std::uint32_t instanceCount = 0;
     std::uint32_t lastTriangles = 0;
     std::uint64_t frameAddress = 0;

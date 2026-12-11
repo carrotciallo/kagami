@@ -1,11 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Mesh-shaded Visibility Buffer (Charter §9.1). Task workgroups cull up to kTaskMeshlets meshlets
-// of one instance against the view frustum and their normal cones; mesh workgroups emit one
-// meshlet each. The fragment stage writes (instance, meshlet << kTriangleBits | triangle),
-// Reverse-Z depth (fixed function), motion vectors in pixels and the reactive mask.
+// of one instance against the view frustum and, for single-sided materials, their normal cones;
+// mesh workgroups emit one meshlet each. The fragment stage writes (instance, meshlet <<
+// kTriangleBits | triangle), Reverse-Z depth (fixed function), motion vectors in pixels and the
+// reactive mask. Two pipelines share the module (docs/rendering.md §8.1, §8.2): opaque
+// instances use meshMain / fragmentMain; alpha-cutout instances use meshMaskedMain /
+// fragmentMaskedMain, which carries texture coordinates and discards below the cutoff. Each is
+// drawn twice per frame, back-face culled for single-sided and unculled for double-sided
+// instances, over its own range of the task list.
 
 import "kagami/shader_lib/scene.slang";
 import "common/geometry.slang";
+import "common/material.slang";
 import "kagami/shader_lib/passes.slang";
 
 [[vk::push_constant]] ConstantBuffer<VisBufferParams> gParams;
@@ -19,7 +25,7 @@ struct Payload
 groupshared Payload gPayload;
 groupshared uint gVisibleCount;
 
-bool meshletVisible(FrameConstants* frame, InstanceRecord instance, Meshlet meshlet)
+bool meshletVisible(FrameConstants* frame, InstanceRecord instance, Meshlet meshlet, bool doubleSided)
 {
     float3x4 m = instance.objectToWorld;
     float3 center = transformPoint(m, meshlet.center);
@@ -35,8 +41,8 @@ bool meshletVisible(FrameConstants* frame, InstanceRecord instance, Meshlet mesh
         }
     }
     // Backface cone (meshopt_computeMeshletBounds); the camera is at the origin. A cutoff of 1
-    // marks a cone too wide to cull.
-    if (meshlet.coneCutoff < 1.0)
+    // marks a cone too wide to cull. Double-sided meshlets show their back faces.
+    if (!doubleSided && meshlet.coneCutoff < 1.0)
     {
         float3 apex = transformPoint(m, meshlet.coneApex);
         float apexLen2 = dot(apex, apex);
@@ -57,9 +63,10 @@ bool meshletVisible(FrameConstants* frame, InstanceRecord instance, Meshlet mesh
 void taskMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
 {
     FrameConstants* frame = gParams.frame;
-    TaskItem item = frame.tasks[group.x];
+    TaskItem item = frame.tasks[gParams.taskBase + group.x];
     InstanceRecord instance = frame.instances[item.instance];
     MeshRecord mesh = frame.meshes[instance.mesh];
+    bool doubleSided = (frame.materials[instance.material].flags & kMaterialDoubleSided) != 0;
     if (lane == 0)
     {
         gVisibleCount = 0;
@@ -68,7 +75,7 @@ void taskMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     GroupMemoryBarrierWithGroupSync();
 
     uint meshlet = item.meshletBase + lane;
-    if (meshlet < mesh.meshletCount && meshletVisible(frame, instance, mesh.meshlets[meshlet]))
+    if (meshlet < mesh.meshletCount && meshletVisible(frame, instance, mesh.meshlets[meshlet], doubleSided))
     {
         uint slot;
         InterlockedAdd(gVisibleCount, 1u, slot);
@@ -88,10 +95,35 @@ struct VertexOut
     nointerpolation uint2 id : TEXCOORD1;
 };
 
+// Alpha-cutout instances also interpolate the texture coordinate for the coverage test.
+struct MaskedVertexOut
+{
+    float4 position : SV_Position;
+    float4 prevClip : TEXCOORD0;
+    nointerpolation uint2 id : TEXCOORD1;
+    float2 uv : TEXCOORD2;
+};
+
 struct PrimitiveOut
 {
     uint triangle : SV_PrimitiveID;
 };
+
+// Clip-space positions of vertex `lane` of `meshlet`, this frame's and last frame's.
+void meshletVertex(FrameConstants* frame, InstanceRecord instance, MeshRecord mesh, Meshlet meshlet, uint lane,
+                   out float4 position, out float4 prevClip, out float2 uv)
+{
+    MeshVertex v = mesh.vertices[mesh.meshletVertices[meshlet.vertexOffset + lane]];
+    position = mul(frame.viewProjection, float4(transformPoint(instance.objectToWorld, v.position), 1.0));
+    prevClip = mul(frame.prevViewProjection, float4(transformPoint(instance.prevObjectToWorld, v.position), 1.0));
+    uv = v.uv;
+}
+
+uint3 meshletTriangle(MeshRecord mesh, Meshlet meshlet, uint t)
+{
+    uint packed = mesh.meshletTriangles[meshlet.triangleOffset + t];
+    return uint3(packed & 0xFFu, (packed >> 8) & 0xFFu, (packed >> 16) & 0xFFu);
+}
 
 [shader("mesh")]
 [numthreads(kMeshletMaxVertices, 1, 1)]
@@ -110,16 +142,41 @@ void meshMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex, in payload Pa
 
     if (lane < meshlet.vertexCount)
     {
-        float3 p = mesh.vertices[mesh.meshletVertices[meshlet.vertexOffset + lane]].position;
-        vertices[lane].position = mul(frame.viewProjection, float4(transformPoint(instance.objectToWorld, p), 1.0));
-        vertices[lane].prevClip =
-            mul(frame.prevViewProjection, float4(transformPoint(instance.prevObjectToWorld, p), 1.0));
+        float2 uv;
+        meshletVertex(frame, instance, mesh, meshlet, lane, vertices[lane].position, vertices[lane].prevClip, uv);
         vertices[lane].id = uint2(payload.instance, meshletIndex << kTriangleBits);
     }
     for (uint t = lane; t < meshlet.triangleCount; t += kMeshletMaxVertices)
     {
-        uint packed = mesh.meshletTriangles[meshlet.triangleOffset + t];
-        triangles[t] = uint3(packed & 0xFFu, (packed >> 8) & 0xFFu, (packed >> 16) & 0xFFu);
+        triangles[t] = meshletTriangle(mesh, meshlet, t);
+        primitives[t].triangle = t;
+    }
+}
+
+[shader("mesh")]
+[numthreads(kMeshletMaxVertices, 1, 1)]
+[outputtopology("triangle")]
+void meshMaskedMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex, in payload Payload payload,
+                    out vertices MaskedVertexOut vertices[kMeshletMaxVertices],
+                    out indices uint3 triangles[kMeshletMaxTriangles],
+                    out primitives PrimitiveOut primitives[kMeshletMaxTriangles])
+{
+    FrameConstants* frame = gParams.frame;
+    uint meshletIndex = payload.meshlets[group.x];
+    InstanceRecord instance = frame.instances[payload.instance];
+    MeshRecord mesh = frame.meshes[instance.mesh];
+    Meshlet meshlet = mesh.meshlets[meshletIndex];
+    SetMeshOutputCounts(meshlet.vertexCount, meshlet.triangleCount);
+
+    if (lane < meshlet.vertexCount)
+    {
+        meshletVertex(frame, instance, mesh, meshlet, lane, vertices[lane].position, vertices[lane].prevClip,
+                      vertices[lane].uv);
+        vertices[lane].id = uint2(payload.instance, meshletIndex << kTriangleBits);
+    }
+    for (uint t = lane; t < meshlet.triangleCount; t += kMeshletMaxVertices)
+    {
+        triangles[t] = meshletTriangle(mesh, meshlet, t);
         primitives[t].triangle = t;
     }
 }
@@ -131,26 +188,44 @@ struct FragmentOut
     float reactive : SV_Target2;
 };
 
-[shader("fragment")]
-FragmentOut fragmentMain(VertexOut vertex, uint triangle : SV_PrimitiveID)
+FragmentOut visibilityOutputs(FrameConstants* frame, float4 position, float4 prevClip, uint2 id, uint triangle)
 {
-    FrameConstants* frame = gParams.frame;
     FragmentOut result;
-    result.visibility = uint2(vertex.id.x, vertex.id.y | triangle);
-    if (vertex.prevClip.w > 0.0)
+    result.visibility = uint2(id.x, id.y | triangle);
+    if (prevClip.w > 0.0)
     {
-        float2 prevNdc = vertex.prevClip.xy / vertex.prevClip.w;
+        float2 prevNdc = prevClip.xy / prevClip.w;
         float2 prevPixel = (prevNdc * 0.5 + 0.5) * float2(frame.extent);
         // Unjittered on both sides (docs/rendering.md §7.1): this fragment samples position + jitter.
-        result.motion = prevPixel - (vertex.position.xy + frame.jitter);
+        result.motion = prevPixel - (position.xy + frame.jitter);
     }
     else
     {
         // Point was behind the previous camera: push previous pixel out of bounds so temporal
         // accumulation rejects history without dividing by a non-positive w.
-        result.motion = -vertex.position.xy - float2(1.0);
+        result.motion = -position.xy - float2(1.0);
     }
     // No reactive-mask producers yet (docs/prototype.md §6): the mask is written, never read.
     result.reactive = 0.0;
     return result;
+}
+
+[shader("fragment")]
+FragmentOut fragmentMain(VertexOut vertex, uint triangle : SV_PrimitiveID)
+{
+    return visibilityOutputs(gParams.frame, vertex.position, vertex.prevClip, vertex.id, triangle);
+}
+
+// Alpha cutout (docs/rendering.md §8.2): base-color alpha below the material's cutoff discards,
+// so depth and the VisBuffer keep the surface behind.
+[shader("fragment")]
+FragmentOut fragmentMaskedMain(MaskedVertexOut vertex, uint triangle : SV_PrimitiveID)
+{
+    FrameConstants* frame = gParams.frame;
+    MaterialRecord m = frame.materials[frame.instances[vertex.id.x].material];
+    if (baseColorAlpha(m, vertex.uv, ddx(vertex.uv), ddy(vertex.uv), 0.0) < alphaCutoff(m))
+    {
+        discard;
+    }
+    return visibilityOutputs(frame, vertex.position, vertex.prevClip, vertex.id, triangle);
 }

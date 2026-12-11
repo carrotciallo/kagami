@@ -731,6 +731,19 @@ alpha and discards below the cutoff. Two pipelines, not one per material (Charte
 **Gate**: a foliage card and a chain-link fence, in raster and in their shadows. FLIP against the
 reference ≤ 0.05.
 
+**As built (M6, part 1)**:
+- The VisBuffer draws up to four buckets of the task list, opaque or masked pipeline times back-face
+  or no culling. `VisBufferParams::taskBase` selects the bucket, and `writeScene` groups the tasks.
+- `shaders/common/trace.slang` holds the shared loops: `traceClosest` for path vertices, BSDF
+  candidates and the pick, and `segmentClear` for shadow and reuse visibility. The reference path
+  tracer keeps `RAY_FLAG_FORCE_OPAQUE` and its own pass-through loop.
+- The alpha test samples at the caller's shading LOD (0 for shadow, visibility and pick rays), not
+  yet at ray-cone LOD.
+- Alpha-blended and transmissive instances get their §8.3 mask bits now, but stay in the opaque
+  VisBuffer pipeline until the translucent pass (§9) draws them.
+- `geometry.slang` still flips every hit normal toward the ray and keeps the raw front-face flag.
+  Restricting the flip to double-sided surfaces waits for refraction (§9).
+
 ### 8.3 TLAS instance masks and RHI prerequisites
 
 **8-bit instance masks**:

@@ -2,12 +2,13 @@
 // Pick by ray (Charter §21.2, docs/rendering.md §7.1): an unjittered primary ray through the
 // centre of one native pixel, so the hit matches the upscaled image and is independent of the
 // VisBuffer. Entity, material and the exact camera-relative hit position; the CPU adds the camera
-// origin in double precision.
+// origin in double precision. Cut-out texels are skipped, so a pick passes through them.
 
 import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
 import "kagami/shader_lib/passes.slang";
 import "common/geometry.slang";
+import "common/trace.slang";
 
 [[vk::push_constant]] ConstantBuffer<PickParams> gParams;
 
@@ -23,20 +24,15 @@ void pickMain()
     ray.Direction = cameraRay(frame, internal - frame.jitter);
     ray.TMin = 0.0;
     ray.TMax = 1e30;
-    RayQuery<RAY_FLAG_FORCE_OPAQUE> query;
-    query.TraceRayInline(gAccelerationStructures[NonUniformResourceIndex(frame.tlas)], RAY_FLAG_NONE, 0xFF, ray);
-    while (query.Proceed())
-    {
-    }
     PickResult result = (PickResult)0;
-    if (query.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
+    TraceHit hit;
+    if (traceClosest(frame, ray, kRayMaskAll, 0.0, hit))
     {
-        uint instance = query.CommittedInstanceID();
         result.hit = 1;
-        result.instance = instance;
-        result.entity = frame.instances[instance].entity;
-        result.material = frame.instances[instance].material;
-        result.position = ray.Direction * query.CommittedRayT();
+        result.instance = hit.instance;
+        result.entity = frame.instances[hit.instance].entity;
+        result.material = frame.instances[hit.instance].material;
+        result.position = ray.Direction * hit.distance;
     }
     *gParams.result = result;
 }

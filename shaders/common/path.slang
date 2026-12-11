@@ -18,6 +18,7 @@ import "common/material.slang";
 import "common/radiance_cache.slang";
 import "common/random.slang";
 import "common/sampling.slang";
+import "common/trace.slang";
 
 // §5.3: the specular lobe of rougher pixels comes from the GI sample; smoother ones trace their own.
 // Rough hits on secondary paths likewise take their specular light from the cache.
@@ -37,7 +38,8 @@ struct PathVertex
     bool lightProxy;
 };
 
-// Closest opaque hit along the ray; false on a miss. `lod` is the texture mip level at the hit.
+// Closest hit along the ray, cut-out texels skipped; false on a miss. `lod` is the texture mip
+// level at the hit.
 bool traceVertex(FrameConstants* frame, float3 origin, float3 direction, float lod, out PathVertex x)
 {
     x = (PathVertex)0;
@@ -46,24 +48,19 @@ bool traceVertex(FrameConstants* frame, float3 origin, float3 direction, float l
     ray.Direction = direction;
     ray.TMin = 0.0;
     ray.TMax = 1e30;
-    RayQuery<RAY_FLAG_FORCE_OPAQUE> query;
-    query.TraceRayInline(gAccelerationStructures[NonUniformResourceIndex(frame.tlas)], RAY_FLAG_NONE, 0xFF, ray);
-    while (query.Proceed())
-    {
-    }
-    if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
+    TraceHit hit;
+    if (!traceClosest(frame, ray, kRayMaskAll, lod, hit))
     {
         return false;
     }
-    uint instance = query.CommittedInstanceID();
-    float2 b = query.CommittedTriangleBarycentrics();
-    MeshRecord mesh = frame.meshes[frame.instances[instance].mesh];
-    uint3 indices = primitiveIndices(mesh, query.CommittedPrimitiveIndex());
-    Surface s = interpolateSurface(frame, instance, indices, float3(1.0 - b.x - b.y, b.x, b.y), direction);
+    float2 b = hit.barycentrics;
+    MeshRecord mesh = frame.meshes[frame.instances[hit.instance].mesh];
+    uint3 indices = primitiveIndices(mesh, hit.primitive);
+    Surface s = interpolateSurface(frame, hit.instance, indices, float3(1.0 - b.x - b.y, b.x, b.y), direction);
     x.position = s.position;
     x.geometric = s.geometricNormal;
     x.v = -direction;
-    x.distance = query.CommittedRayT();
+    x.distance = hit.distance;
     x.material = evaluateMaterial(frame, s, lod);
     if (dot(x.material.normal, x.v) <= kBsdfMinCos)
     {

@@ -47,6 +47,27 @@ float4 sampleTexture(uint texture, uint sampler, Surface s, float lod)
     return t.SampleLevel(state, s.uv, lod);
 }
 
+// glTF alphaCutoff, stored as unorm16 in MaterialRecord::flags bits 16-31.
+float alphaCutoff(MaterialRecord m)
+{
+    return float(m.flags >> 16) / 65535.0;
+}
+
+// Base-color alpha of `m` at `uv`, the coverage of alpha-cutout and alpha-blended materials:
+// with explicit gradients (VisBuffer fragments) or, when both are zero, at mip `lod` (ray hits).
+float baseColorAlpha(MaterialRecord m, float2 uv, float2 ddx, float2 ddy, float lod)
+{
+    float alpha = m.baseColorFactor.a;
+    if (m.baseColorTexture != 0)
+    {
+        Texture2D<float4> t = gSampledTextures[NonUniformResourceIndex(m.baseColorTexture)];
+        SamplerState state = gSamplers[NonUniformResourceIndex(m.sampler)];
+        bool gradients = any(ddx != 0.0) || any(ddy != 0.0);
+        alpha *= gradients ? t.SampleGrad(state, uv, ddx, ddy).a : t.SampleLevel(state, uv, lod).a;
+    }
+    return alpha;
+}
+
 MaterialSample evaluateMaterial(FrameConstants* frame, Surface s, float lod)
 {
     MaterialRecord m = frame.materials[s.material];

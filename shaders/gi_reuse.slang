@@ -18,6 +18,7 @@ import "common/random.slang";
 import "common/restir_di.slang";
 import "common/restir_gi.slang";
 import "common/sampling.slang";
+import "common/trace.slang";
 
 [[vk::push_constant]] ConstantBuffer<GiReuseParams> gParams;
 
@@ -31,7 +32,7 @@ bool visibleFrom(FrameConstants* frame, DiReceiver r, GiReservoir s)
     float3 origin = offsetRayOrigin(r.position, r.geometric);
     float3 toHit = offsetRayOrigin(s.position, unpackOctahedral(s.normal)) - origin;
     float distance = length(toHit);
-    return distance > 0.0 && unoccluded(frame.tlas, origin, toHit / distance, distance);
+    return distance > 0.0 && segmentClear(frame, origin, toHit / distance, distance, kRayMaskAll);
 }
 
 // The target of `s` at `r` if `from` could have produced it there, else 0.

@@ -22,6 +22,7 @@ import "common/lighting.slang";
 import "common/random.slang";
 import "common/restir_di.slang";
 import "common/sampling.slang";
+import "common/trace.slang";
 
 [[vk::push_constant]] ConstantBuffer<DiReuseParams> gParams;
 
@@ -32,7 +33,7 @@ float visibleTargetPdf(FrameConstants* frame, DiSample s, DiReceiver r)
 {
     DiEval e = evaluateSample(frame, s, r);
     float target = luminance(e.value);
-    if (target > 0.0 && !unoccluded(frame.tlas, offsetRayOrigin(r.position, r.geometric), e.direction, e.distance))
+    if (target > 0.0 && !unoccluded(frame, offsetRayOrigin(r.position, r.geometric), e.direction, e.distance))
     {
         return 0.0;
     }
@@ -120,7 +121,7 @@ void diReuseMain(uint3 id : SV_DispatchThreadID)
     DiReservoir reservoir = spatialReuse(frame, id.xy, gParams.reservoirs[index], r, random);
     DiEval e = evaluateSample(frame, reservoir.sample, r);
     if (reservoir.weight > 0.0 && any(e.value > 0.0) &&
-        unoccluded(frame.tlas, offsetRayOrigin(r.position, r.geometric), e.direction, e.distance))
+        unoccluded(frame, offsetRayOrigin(r.position, r.geometric), e.direction, e.distance))
     {
         addDiffuse(gParams.signals, id.xy, e.diffuse * reservoir.weight, e.distance, frame.exposure);
         addSpecular(gParams.signals, id.xy, e.specular * reservoir.weight, e.distance, frame.exposure);

@@ -106,20 +106,30 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
     }
     constexpr std::array kVisFormats{rhi::Format::Rg32Uint, rhi::Format::Rg32Float,
                                      rhi::Format::R8Unorm};
-    auto mesh = device->createMeshPipelineAsync(
-        rhi::MeshPipelineDesc{.task = {.spirv = *visbuffer, .entryPoint = "taskMain"},
-                              .mesh = {.spirv = *visbuffer, .entryPoint = "meshMain"},
-                              .fragment = {.spirv = *visbuffer, .entryPoint = "fragmentMain"},
-                              .colorFormats = kVisFormats,
-                              .depthFormat = rhi::Format::D32Float,
-                              .cullMode = rhi::CullMode::Back,
-                              .depthTest = true,
-                              .depthWrite = true,
-                              .debugName = "visbuffer"});
-    if (!mesh) {
-        return std::unexpected(mesh.error());
+    // Cull mode is dynamic: each draw sets it from its bucket (docs/rendering.md §8.1).
+    const auto createVisBuffer = [&](std::string_view mesh, std::string_view fragment,
+                                     std::string_view name) {
+        return device->createMeshPipelineAsync(
+            rhi::MeshPipelineDesc{.task = {.spirv = *visbuffer, .entryPoint = "taskMain"},
+                                  .mesh = {.spirv = *visbuffer, .entryPoint = mesh},
+                                  .fragment = {.spirv = *visbuffer, .entryPoint = fragment},
+                                  .colorFormats = kVisFormats,
+                                  .depthFormat = rhi::Format::D32Float,
+                                  .dynamicCullMode = true,
+                                  .depthTest = true,
+                                  .depthWrite = true,
+                                  .debugName = name});
+    };
+    auto opaque = createVisBuffer("meshMain", "fragmentMain", "visbuffer");
+    if (!opaque) {
+        return std::unexpected(opaque.error());
     }
-    pipelines.visbuffer = *mesh;
+    pipelines.visbuffer = *opaque;
+    auto masked = createVisBuffer("meshMaskedMain", "fragmentMaskedMain", "visbuffer_masked");
+    if (!masked) {
+        return std::unexpected(masked.error());
+    }
+    pipelines.visbufferMasked = *masked;
 
     struct ComputeEntry {
         std::string_view module;
