@@ -26,7 +26,7 @@
 namespace kagami::runtime {
 
 /// Schema version for runtime records.
-inline constexpr std::uint32_t kSchemaVersion = 5U;
+inline constexpr std::uint32_t kSchemaVersion = 6U;
 
 /// Light::kind; lights emit along their local -Z, rect lights span local X/Y.
 // NOLINTNEXTLINE(performance-enum-size): schema enums are 4-byte fields
@@ -339,6 +339,70 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] ScriptState
     }
 }
 
+struct ParticleEmitter {
+    float rate{10.0F}; ///< Particles per second; rate * lifetime <= 4096.
+    float lifetime{2.0F}; ///< Seconds.
+    float speed{1.0F}; ///< Initial speed, m/s.
+    float coneAngle{0.25F}; ///< Half-angle around local +Y, radians, 0..pi.
+    Vec3 acceleration{Vec3{0.0F, 0.0F, 0.0F}}; ///< World space, m/s^2 (gravity, buoyancy).
+    float sizeStart{0.1F}; ///< Billboard edge length at birth, meters.
+    float sizeEnd{0.1F}; ///< Meters, at the end of life.
+    Vec3 colorStart{Vec3{1.0F, 1.0F, 1.0F}}; ///< Linear Rec.2020 albedo at birth, 0..1.
+    Vec3 colorEnd{Vec3{1.0F, 1.0F, 1.0F}};
+    float opacityStart{1.0F}; ///< 0..1.
+    float opacityEnd{0.0F};
+    Vec3 emission{Vec3{0.0F, 0.0F, 0.0F}}; ///< Linear Rec.2020 nits.
+    Guid texture{}; ///< Manifest GUID of a texture multiplying color and emission; null is a soft round disk.
+};
+
+static_assert(std::is_trivially_copyable_v<ParticleEmitter> && std::is_standard_layout_v<ParticleEmitter>);
+static_assert(sizeof(ParticleEmitter) == 96 && alignof(ParticleEmitter) == 8);
+static_assert(offsetof(ParticleEmitter, rate) == 0);
+static_assert(offsetof(ParticleEmitter, lifetime) == 4);
+static_assert(offsetof(ParticleEmitter, speed) == 8);
+static_assert(offsetof(ParticleEmitter, coneAngle) == 12);
+static_assert(offsetof(ParticleEmitter, acceleration) == 16);
+static_assert(offsetof(ParticleEmitter, sizeStart) == 28);
+static_assert(offsetof(ParticleEmitter, sizeEnd) == 32);
+static_assert(offsetof(ParticleEmitter, colorStart) == 36);
+static_assert(offsetof(ParticleEmitter, colorEnd) == 48);
+static_assert(offsetof(ParticleEmitter, opacityStart) == 60);
+static_assert(offsetof(ParticleEmitter, opacityEnd) == 64);
+static_assert(offsetof(ParticleEmitter, emission) == 68);
+static_assert(offsetof(ParticleEmitter, texture) == 80);
+
+inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const ParticleEmitter& value) {
+    out.f32(value.rate);
+    out.f32(value.lifetime);
+    out.f32(value.speed);
+    out.f32(value.coneAngle);
+    out.f32(value.acceleration.x); out.f32(value.acceleration.y); out.f32(value.acceleration.z);
+    out.f32(value.sizeStart);
+    out.f32(value.sizeEnd);
+    out.f32(value.colorStart.x); out.f32(value.colorStart.y); out.f32(value.colorStart.z);
+    out.f32(value.colorEnd.x); out.f32(value.colorEnd.y); out.f32(value.colorEnd.z);
+    out.f32(value.opacityStart);
+    out.f32(value.opacityEnd);
+    out.f32(value.emission.x); out.f32(value.emission.y); out.f32(value.emission.z);
+    out.u64(value.texture.high); out.u64(value.texture.low);
+}
+
+inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] ParticleEmitter& value) {
+    value.rate = in.f32();
+    value.lifetime = in.f32();
+    value.speed = in.f32();
+    value.coneAngle = in.f32();
+    value.acceleration.x = in.f32(); value.acceleration.y = in.f32(); value.acceleration.z = in.f32();
+    value.sizeStart = in.f32();
+    value.sizeEnd = in.f32();
+    value.colorStart.x = in.f32(); value.colorStart.y = in.f32(); value.colorStart.z = in.f32();
+    value.colorEnd.x = in.f32(); value.colorEnd.y = in.f32(); value.colorEnd.z = in.f32();
+    value.opacityStart = in.f32();
+    value.opacityEnd = in.f32();
+    value.emission.x = in.f32(); value.emission.y = in.f32(); value.emission.z = in.f32();
+    value.texture.high = in.u64(); value.texture.low = in.u64();
+}
+
 /// The viewer.
 struct Camera {
     Vec3d position{Vec3d{0.0, 0.0, 0.0}};
@@ -498,6 +562,23 @@ inline constexpr std::array<reflect::FieldInfo, 1> kScriptStateFields{{
 }};
 inline constexpr reflect::TypeInfo kScriptStateInfo{.name = "ScriptState", .size = 64, .alignment = 8, .fields = kScriptStateFields};
 
+inline constexpr std::array<reflect::FieldInfo, 13> kParticleEmitterFields{{
+    {.name = "rate", .kind = reflect::FieldKind::Float, .offset = 0, .size = 4, .count = 0},
+    {.name = "lifetime", .kind = reflect::FieldKind::Float, .offset = 4, .size = 4, .count = 0},
+    {.name = "speed", .kind = reflect::FieldKind::Float, .offset = 8, .size = 4, .count = 0},
+    {.name = "coneAngle", .kind = reflect::FieldKind::Float, .offset = 12, .size = 4, .count = 0},
+    {.name = "acceleration", .kind = reflect::FieldKind::Float3, .offset = 16, .size = 12, .count = 0},
+    {.name = "sizeStart", .kind = reflect::FieldKind::Float, .offset = 28, .size = 4, .count = 0},
+    {.name = "sizeEnd", .kind = reflect::FieldKind::Float, .offset = 32, .size = 4, .count = 0},
+    {.name = "colorStart", .kind = reflect::FieldKind::Float3, .offset = 36, .size = 12, .count = 0},
+    {.name = "colorEnd", .kind = reflect::FieldKind::Float3, .offset = 48, .size = 12, .count = 0},
+    {.name = "opacityStart", .kind = reflect::FieldKind::Float, .offset = 60, .size = 4, .count = 0},
+    {.name = "opacityEnd", .kind = reflect::FieldKind::Float, .offset = 64, .size = 4, .count = 0},
+    {.name = "emission", .kind = reflect::FieldKind::Float3, .offset = 68, .size = 12, .count = 0},
+    {.name = "texture", .kind = reflect::FieldKind::Guid, .offset = 80, .size = 16, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kParticleEmitterInfo{.name = "ParticleEmitter", .size = 96, .alignment = 8, .fields = kParticleEmitterFields};
+
 inline constexpr std::array<reflect::FieldInfo, 4> kCameraFields{{
     {.name = "position", .kind = reflect::FieldKind::Double3, .offset = 0, .size = 24, .count = 0},
     {.name = "rotation", .kind = reflect::FieldKind::Quat, .offset = 24, .size = 16, .count = 0},
@@ -513,7 +594,7 @@ inline constexpr std::array<reflect::FieldInfo, 2> kEnvironmentFields{{
 inline constexpr reflect::TypeInfo kEnvironmentInfo{.name = "Environment", .size = 16, .alignment = 4, .fields = kEnvironmentFields};
 
 /// Every struct of engine/runtime/schema/components.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 13> kComponentsTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 14> kComponentsTypes{{
     &kNameInfo,
     &kTransformInfo,
     &kPreviousTransformInfo,
@@ -525,13 +606,14 @@ inline constexpr std::array<const reflect::TypeInfo*, 13> kComponentsTypes{{
     &kCharacterInputInfo,
     &kScriptInfo,
     &kScriptStateInfo,
+    &kParticleEmitterInfo,
     &kCameraInfo,
     &kEnvironmentInfo,
 }};
 
 } // namespace reflection
 
-inline constexpr std::array<reflect::TypeOps, 11> kComponents{{
+inline constexpr std::array<reflect::TypeOps, 12> kComponents{{
     {.info = &reflection::kNameInfo,
      .construct = [](void* target) { new (target) Name{}; },
      .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const Name*>(value)); },
@@ -576,6 +658,10 @@ inline constexpr std::array<reflect::TypeOps, 11> kComponents{{
      .construct = [](void* target) { new (target) ScriptState{}; },
      .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const ScriptState*>(value)); },
      .read = [](BinaryReader& in, void* value) { read(in, *static_cast<ScriptState*>(value)); }},
+    {.info = &reflection::kParticleEmitterInfo,
+     .construct = [](void* target) { new (target) ParticleEmitter{}; },
+     .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const ParticleEmitter*>(value)); },
+     .read = [](BinaryReader& in, void* value) { read(in, *static_cast<ParticleEmitter*>(value)); }},
 }};
 
 template <>
@@ -600,6 +686,8 @@ template <>
 inline constexpr std::uint32_t kComponentId<Script> = 9;
 template <>
 inline constexpr std::uint32_t kComponentId<ScriptState> = 10;
+template <>
+inline constexpr std::uint32_t kComponentId<ParticleEmitter> = 11;
 
 inline constexpr std::array<reflect::TypeOps, 2> kResources{{
     {.info = &reflection::kCameraInfo,

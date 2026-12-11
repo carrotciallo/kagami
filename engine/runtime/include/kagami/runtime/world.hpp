@@ -44,6 +44,7 @@ struct SpawnEntity {
     std::optional<Character> character; ///< Driven by SetCharacterInput.
     std::optional<Script> script;       ///< The script need not be loaded yet.
     std::optional<ScriptState> scriptState;
+    std::optional<ParticleEmitter> particleEmitter;
     Transform transform;
 };
 struct RemoveEntity {

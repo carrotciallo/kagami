@@ -5,6 +5,7 @@
 import "kagami/shader_lib/aces.slang";
 import "kagami/shader_lib/scene.slang";
 
+static const uint kParticlesPerGroup = 32u;
 static const uint kAccumulateTemporal = 0u;
 static const uint kAccumulateConverge = 1u;
 static const uint kAccumulateMean = 2u;
@@ -299,6 +300,24 @@ struct EncodeParams
     uint target;
     uint encoding;
     uint testPattern;
+};
+
+struct ParticleRecord
+{
+    float3 position;
+    float size;
+    float4 color;
+    float3 emission;
+    float rotation;
+    uint texture;
+};
+
+struct ParticleParams
+{
+    FrameConstants* frame;
+    ParticleRecord* particles;
+    uint count;
+    uint gbufferPosition;
 };
 
 struct TranslucentCompositeParams

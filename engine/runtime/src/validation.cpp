@@ -91,6 +91,29 @@ Result<void> validateSun(const Registry& registry, Entity self, const Light& lig
     return {};
 }
 
+Result<void> validateParticleEmitter(const ParticleEmitter& emitter) {
+    const auto unit = [](float v) { return std::isfinite(v) && v >= 0.0F && v <= 1.0F; };
+    const auto unitColor = [&unit](const Vec3& c) { return unit(c.x) && unit(c.y) && unit(c.z); };
+    const Vec3& a = emitter.acceleration;
+    const Vec3& e = emitter.emission;
+    const bool valid =
+        std::isfinite(emitter.rate) && emitter.rate >= 0.0F && positive(emitter.lifetime) &&
+        emitter.rate * emitter.lifetime <= kMaxParticlesPerEmitter &&
+        std::isfinite(emitter.speed) && emitter.speed >= 0.0F && std::isfinite(emitter.coneAngle) &&
+        emitter.coneAngle >= 0.0F && emitter.coneAngle <= kPi && std::isfinite(a.x) &&
+        std::isfinite(a.y) && std::isfinite(a.z) && positive(emitter.sizeStart) &&
+        positive(emitter.sizeEnd) && unitColor(emitter.colorStart) && unitColor(emitter.colorEnd) &&
+        unit(emitter.opacityStart) && unit(emitter.opacityEnd) && std::isfinite(e.x) &&
+        std::isfinite(e.y) && std::isfinite(e.z) && e.x >= 0.0F && e.y >= 0.0F && e.z >= 0.0F;
+    if (!valid) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "particle emitter needs rate >= 0, lifetime > 0, rate * lifetime <= "
+                         "4096, speed >= 0, coneAngle in [0, pi], finite acceleration, positive "
+                         "sizes, colors and opacities in [0, 1] and non-negative emission");
+    }
+    return {};
+}
+
 Result<void> validateSpin(const Spin& spin) {
     const float axisLength = length(spin.axis);
     if (!std::isfinite(axisLength) || std::abs(axisLength - 1.0F) > 1e-3F ||

@@ -46,6 +46,8 @@ constexpr auto kPasses = std::to_array<std::string_view>({"upload",
                                                           "cache_update",
                                                           "cache_resolve",
                                                           "spec_trace",
+                                                          "translucent",
+                                                          "translucent_composite",
                                                           "dn_temporal",
                                                           "dn_atrous",
                                                           "dn_stabilize",
@@ -171,11 +173,21 @@ TEST_CASE("every renderer pass runs: lights, atmosphere, all accumulation modes 
                             .intensity = 500.0F,
                             .size = {0.4F, 0.4F}}};
 
+    // Particles (docs/rendering.md §9.3): a textured card and a soft disk, both in front of the
+    // glass ball, so the particle draw lands between translucent instances.
+    const std::array particles{
+        renderer::ParticleDesc{.position = {0.1, 0.1, -1.4}, .size = 0.2F, .texture = checker},
+        renderer::ParticleDesc{.position = {-0.1, 0.1, -1.9},
+                               .size = 0.2F,
+                               .rotation = 0.5F,
+                               .color = {0.8F, 0.5F, 0.2F, 0.7F},
+                               .emission = {2.0F, 1.0F, 0.5F}}};
     const auto camera = cameraAt({0.0, 0.2, 0.0});
     renderer::FrameDesc frame{.camera = camera,
                               .previousCamera = camera,
                               .instances = still,
                               .lights = lights,
+                              .particles = particles,
                               .environment = {.mode = renderer::EnvironmentMode::Atmosphere}};
     renderer::FrameTarget target{.extent = {48, 32}};
 

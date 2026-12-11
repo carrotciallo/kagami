@@ -19,6 +19,12 @@
   },
   "constants": [
     {
+      "name": "kParticlesPerGroup",
+      "type": "uint32",
+      "value": 32,
+      "doc": "Particles per mesh workgroup of the particle draw (4 vertices and 2 triangles each)."
+    },
+    {
       "name": "kAccumulateTemporal",
       "type": "uint32",
       "value": 0,
@@ -995,6 +1001,72 @@
           "name": "testPattern",
           "type": "uint32",
           "doc": "Nonzero: gray bands of 100/203/400/1000 cd/m²."
+        }
+      ]
+    },
+    {
+      "name": "ParticleRecord",
+      "gpu": true,
+      "doc": "One camera-facing billboard of the particle draw (docs/rendering.md §9.3), sorted back to front.",
+      "fields": [
+        {
+          "name": "position",
+          "type": "float3",
+          "doc": "Center, camera-relative meters."
+        },
+        {
+          "name": "size",
+          "type": "float",
+          "doc": "Edge length, meters."
+        },
+        {
+          "name": "color",
+          "type": "float4",
+          "doc": "Linear Rec.2020 albedo; alpha is the opacity."
+        },
+        {
+          "name": "emission",
+          "type": "float3",
+          "doc": "Linear Rec.2020 nits."
+        },
+        {
+          "name": "rotation",
+          "type": "float",
+          "doc": "Radians about the view axis."
+        },
+        {
+          "name": "texture",
+          "type": "uint32",
+          "doc": "Sampled slot of an sRGB Rec.709 RGBA texture multiplying color and emission, or 0 for a soft round disk."
+        }
+      ]
+    },
+    {
+      "name": "ParticleParams",
+      "gpu": true,
+      "push_constant": true,
+      "doc": "The particle draw of the translucent pass (shaders/particles.slang, docs/rendering.md §9.3).",
+      "fields": [
+        {
+          "name": "frame",
+          "type": "address",
+          "pointee": "FrameConstants",
+          "doc": "FrameConstants"
+        },
+        {
+          "name": "particles",
+          "type": "address",
+          "pointee": "ParticleRecord",
+          "doc": "`count` records; mesh workgroup i draws records [i * kParticlesPerGroup, (i + 1) * kParticlesPerGroup)."
+        },
+        {
+          "name": "count",
+          "type": "uint32"
+        },
+        {
+          "name": "gbufferPosition",
+          "type": "uint32",
+          "doc": "Storage slot of the G-buffer position (w: opaque camera distance), for the soft-particle fade."
         }
       ]
     },

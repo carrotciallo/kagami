@@ -812,6 +812,8 @@ opaque surfaces; refraction uses the flag to tell entering from exiting.
 - Dynamic cull mode.
 - `MeshPipelineDesc` blend states. Enable `independentBlend`, which `translucent` needs for
   premultiplied color plus MAX on `reactive`.
+- Enable `fragmentStoresAndAtomics`: particles read the G-buffer position, a bindless storage
+  image, in their fragment shader to fade softly.
 - 3D textures (sampled and storage) with bindless 3D slots, for aerial perspective, froxels and
   `E_t`.
 - Async pipeline creation on the job system: the RFC 0001 debt, issue #4. Pipeline count rises
@@ -925,8 +927,7 @@ Real-time and reference therefore stay comparable.
 - **Reactive**: blended pixels write α and refracting pixels 0.25. Translucent surfaces accumulate
   only in TAAU. Without upscaling (`NoUpscale`) they are single-sample, and Mean frames do not
   average them either.
-- **Not built yet**: rough transmission at 4 paths (Ultra), dispersion, the Medium setting, and the
-  composite gate's history-length check, which comes with particles.
+- **Not built yet**: rough transmission at 4 paths (Ultra), dispersion and the Medium setting.
 - **Gates** (`tests/renderer/renderer_translucency_test.cpp`, RX 7900 XT):
   - Reference furnace: within 0.002 for smooth, rough (0.25 and 0.5) and thin-walled glass.
   - Real-time furnace: 0.997 for smooth and thin-walled glass. Rough glass loses the light still
@@ -939,6 +940,37 @@ Real-time and reference therefore stay comparable.
     1, static camera): mean FLIP 0.058, gated at 0.065 within the D-c bound. The same view with an
     opaque sphere measures 0.062: the floor's denoised sun-shadow penumbrae set the level, not the
     translucents.
+
+**As built (M6, part 4: particles)**:
+- **Runtime**: `ParticleEmitter` (scene schema v6) holds rate, lifetime, speed, a cone around local
+  +Y, a world acceleration, start/end size, color and opacity (linear over life), emission and a
+  texture GUID. At most 4096 live particles per emitter (`rate · lifetime`). `FrameBuilder`
+  simulates them on the CPU against simulation time (`tickIndex + interpolationAlpha`), so they
+  freeze while ticks pause; a step is capped at 0.25 s. They are not in `Snapshot` or the state
+  hash. Every world revision change (edit, commit, rollback) restarts them, as it resets renderer
+  history.
+- **Renderer**: `FrameDesc::particles` is a flat list of `ParticleDesc` billboards. Temporal and
+  Mean frames sort them back to front and draw them in one mesh-shader draw (`particles.slang`,
+  32 particles per group, no task stage) inside `translucent`. The draw sits among the translucent
+  instances at the particles' centroid distance; within it, primitive order is blend order.
+  Converge frames drop them.
+- **Lighting**: per particle, at its center, as a two-sided diffuse card (`f = albedo / 2π` per
+  face, so a uniform environment returns the albedo): 4 RIS direct estimates (4 candidates and 1
+  shadow ray each) and 4 cosine rays from a random face that end in the radiance cache, as
+  uncached path vertices do. No reflection ray. One estimate covers the whole billboard, so its
+  noise shows as flicker that the reactive mask lets through.
+- **Fragments**: texture (sRGB Rec.709, multiplying color and emission) or a soft disk
+  `(1 − r²)²`; soft fade over 0.2 m of the distance to the G-buffer position behind; premultiplied
+  exposed radiance and `reactive = α`. Reading the G-buffer storage image in a fragment shader
+  requires `fragmentStoresAndAtomics`.
+- **Gates** (`tests/renderer/renderer_translucency_test.cpp`):
+  - Opaque history: a 24-frame run whose last frame drops a cloud of bright emissive particles
+    matches a run that never had them, at mean |difference| 0, while the cloud doubles the
+    view's mean radiance when present.
+  - Composite: 48 particles added to the composite view measure FLIP 0.060 against the
+    particle-free reference (0.057 without them), within the D-c bound (0.10).
+  - Runtime: the cooked-scene test checks the texture dependency, the spawn count against
+    simulation time and the restart on a revision change.
 
 ## 10. HDR Completion (Charter §11)
 

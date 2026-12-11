@@ -3,9 +3,11 @@
 
 // Bridges the world's interpolated render state to a renderer::FrameDesc: one instance per
 // asset part, light records plus visible proxies for rect lights, last-rendered placements for
-// motion vectors, and history resets whenever the world revision changes (Charter §21.2).
+// motion vectors, history resets whenever the world revision changes (Charter §21.2), and the
+// cosmetic particles of ParticleEmitter entities (docs/rendering.md §9.3).
 
 #include <kagami/core/error.hpp>
+#include <kagami/core/random.hpp>
 #include <kagami/renderer/renderer.hpp>
 #include <kagami/runtime/assets.hpp>
 #include <kagami/runtime/world.hpp>
@@ -44,6 +46,9 @@ private:
                                         const AssetLibrary& assets, renderer::Renderer& renderer);
     [[nodiscard]] renderer::Placement previousOf(std::uint64_t key,
                                                  const renderer::Placement& current) const;
+    /// Advances every emitter's particles by `dt` seconds and fills particles_.
+    [[nodiscard]] Result<void> addParticles(const World& world, const AssetLibrary& assets,
+                                            float dt);
 
     renderer::MeshId panel_;
     std::vector<renderer::InstanceDesc> instances_;
@@ -59,6 +64,23 @@ private:
     /// One rect-light proxy material per light entity, updated in place when emission changes.
     std::map<std::uint64_t, ProxyMaterial> proxyMaterials_;
     std::optional<std::uint64_t> revision_;
+    struct Particle {
+        Vec3d position;
+        Vec3 velocity;
+        float age = 0.0F; ///< Seconds.
+        float rotation = 0.0F;
+    };
+    struct EmitterState {
+        std::vector<Particle> particles;
+        Pcg32 random;
+        double carry = 0.0; ///< Fraction of the next particle accrued.
+        bool seen = false;
+    };
+    /// Per emitter entity (packed handle); cleared whenever the world revision changes.
+    std::map<std::uint64_t, EmitterState> emitters_;
+    std::vector<renderer::ParticleDesc> particles_;
+    /// Simulation time of the last build, seconds.
+    std::optional<double> particleTime_;
     std::uint32_t frameIndex_ = 0;
 };
 

@@ -316,6 +316,9 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     if (auto gathered = gatherInstances(frame, origin); !gathered) {
         return gathered;
     }
+    if (auto gathered = gatherParticles(frame, origin); !gathered) {
+        return gathered;
+    }
     auto& instances = scratchInstances;
     const auto& tasks = scratchTasks;
     const auto& tlasInstances = scratchTlasInstances;
@@ -351,7 +354,7 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     }
 
     // Layout: FrameConstants | instances | meshes | materials | lights | tasks | emitters |
-    // emissive triangles | sky.
+    // emissive triangles | sky | particles.
     SceneLayout layout;
     std::uint64_t offset = alignUp(sizeof(gpu::FrameConstants), kSectionAlignment);
     const auto section = [&](std::uint64_t bytes) {
@@ -369,6 +372,7 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     layout.emissiveTriangles =
         section(emitterTable.triangles.size() * sizeof(gpu::EmissiveTriangle));
     layout.sky = section(sizeof(gpu::SkyRecord));
+    layout.particles = section(scratchParticles.size() * sizeof(gpu::ParticleRecord));
     layout.size = offset;
 
     if (slot.sceneCapacity < layout.size) {
@@ -481,6 +485,7 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     writeSection(bytes, layout.emissiveTriangles,
                  std::span<const gpu::EmissiveTriangle>(emitterTable.triangles));
     writeSection(bytes, layout.sky, std::span<const gpu::SkyRecord>(&*skyData, 1));
+    writeSection(bytes, layout.particles, std::span<const gpu::ParticleRecord>(scratchParticles));
     writeSection(device->mappedBytes(slot.instanceStaging), 0,
                  std::span<const rhi::AccelerationStructureInstance>(tlasInstances));
 

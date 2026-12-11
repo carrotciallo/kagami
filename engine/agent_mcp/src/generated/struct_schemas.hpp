@@ -19,7 +19,7 @@ struct StructSchema {
     std::string_view json;
 };
 
-inline constexpr std::array<StructSchema, 13> kStructSchemas{{
+inline constexpr std::array<StructSchema, 14> kStructSchemas{{
     StructSchema{.name = "Name", .key = "name", .component = true, .resource = false,
                  .json = R"json({"type":"object","description":"Human- and agent-facing label; not unique.","additionalProperties":false,"properties":{"value":{"type":"string","maxLength":63,"description":"UTF-8, at most 63 bytes."}}})json"},
     StructSchema{.name = "Transform", .key = "transform", .component = true, .resource = false,
@@ -42,6 +42,8 @@ inline constexpr std::array<StructSchema, 13> kStructSchemas{{
                  .json = R"json({"type":"object","additionalProperties":false,"properties":{"name":{"type":"string","maxLength":63,"description":"A script loaded with SetScript."}}})json"},
     StructSchema{.name = "ScriptState", .key = "script_state", .component = true, .resource = false,
                  .json = R"json({"type":"object","description":"Persistent per-entity values owned by its script.","additionalProperties":false,"properties":{"values":{"type":"array","items":{"type":"number"},"minItems":8,"maxItems":8}}})json"},
+    StructSchema{.name = "ParticleEmitter", .key = "particle_emitter", .component = true, .resource = false,
+                 .json = R"json({"type":"object","additionalProperties":false,"properties":{"rate":{"type":"number","description":"Particles per second; rate * lifetime <= 4096.","default":10},"lifetime":{"type":"number","description":"Seconds.","default":2},"speed":{"type":"number","description":"Initial speed, m/s.","default":1},"coneAngle":{"type":"number","description":"Half-angle around local +Y, radians, 0..pi.","default":0.25},"acceleration":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3,"description":"World space, m/s^2 (gravity, buoyancy).","default":[0,0,0]},"sizeStart":{"type":"number","description":"Billboard edge length at birth, meters.","default":0.1},"sizeEnd":{"type":"number","description":"Meters, at the end of life.","default":0.1},"colorStart":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3,"description":"Linear Rec.2020 albedo at birth, 0..1.","default":[1,1,1]},"colorEnd":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3,"default":[1,1,1]},"opacityStart":{"type":"number","description":"0..1.","default":1},"opacityEnd":{"type":"number","default":0},"emission":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3,"description":"Linear Rec.2020 nits.","default":[0,0,0]},"texture":{"type":"string","pattern":"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$","description":"Manifest GUID of a texture multiplying color and emission; null is a soft round disk."}}})json"},
     StructSchema{.name = "Camera", .key = "camera", .component = false, .resource = true,
                  .json = R"json({"type":"object","description":"The viewer.","additionalProperties":false,"properties":{"position":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3,"default":[0,0,0]},"rotation":{"type":"array","items":{"type":"number"},"minItems":4,"maxItems":4,"default":[0,0,0,1]},"verticalFov":{"type":"number","description":"Radians.","default":1},"ev100":{"type":"number","default":0}}})json"},
     StructSchema{.name = "Environment", .key = "environment", .component = false, .resource = true,

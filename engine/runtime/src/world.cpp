@@ -57,6 +57,38 @@ constexpr std::size_t kMaxNameBytes = sizeof(Name::value) - 1;
     return validatePhysicsIndex(registry.nextIndex());
 }
 
+/// The optional components of a spawn, before the registry changes.
+[[nodiscard]] Result<void> validateComponents(const Registry& registry, const SpawnEntity& c) {
+    if (c.light) {
+        if (auto valid = validateLight(*c.light); !valid) {
+            return valid;
+        }
+        if (auto valid = validateSun(registry, Entity{}, *c.light); !valid) {
+            return valid;
+        }
+    }
+    if (c.script && !validScriptName(std::string_view(c.script->name.data(),
+                                                      strnlen(c.script->name.data(), 64)))) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "script names are 1-63 bytes of [A-Za-z0-9_.-]");
+    }
+    if (c.scriptState &&
+        !std::ranges::all_of(c.scriptState->values, [](double v) { return std::isfinite(v); })) {
+        return makeError(ErrorCode::InvalidArgument, "ScriptState values must be finite");
+    }
+    if (c.spin) {
+        if (auto valid = validateSpin(*c.spin); !valid) {
+            return valid;
+        }
+    }
+    if (c.particleEmitter) {
+        if (auto valid = validateParticleEmitter(*c.particleEmitter); !valid) {
+            return valid;
+        }
+    }
+    return {};
+}
+
 [[nodiscard]] Result<CommandResult> run(Registry& registry, physics::World& physics,
                                         const SpawnEntity& c) {
     auto transform = validated(c.transform);
@@ -72,27 +104,8 @@ constexpr std::size_t kMaxNameBytes = sizeof(Name::value) - 1;
     if (c.name.contains('\0')) {
         return makeError(ErrorCode::InvalidArgument, "entity names cannot contain NUL");
     }
-    if (c.light) {
-        if (auto valid = validateLight(*c.light); !valid) {
-            return std::unexpected(valid.error());
-        }
-        if (auto valid = validateSun(registry, Entity{}, *c.light); !valid) {
-            return std::unexpected(valid.error());
-        }
-    }
-    if (c.script && !validScriptName(std::string_view(c.script->name.data(),
-                                                      strnlen(c.script->name.data(), 64)))) {
-        return makeError(ErrorCode::InvalidArgument,
-                         "script names are 1-63 bytes of [A-Za-z0-9_.-]");
-    }
-    if (c.scriptState &&
-        !std::ranges::all_of(c.scriptState->values, [](double v) { return std::isfinite(v); })) {
-        return makeError(ErrorCode::InvalidArgument, "ScriptState values must be finite");
-    }
-    if (c.spin) {
-        if (auto valid = validateSpin(*c.spin); !valid) {
-            return std::unexpected(valid.error());
-        }
+    if (auto valid = validateComponents(registry, c); !valid) {
+        return std::unexpected(valid.error());
     }
     // Everything is validated before the registry changes: a failed command leaves no trace.
     if (auto valid = validatePhysics(registry, c); !valid) {
@@ -116,6 +129,9 @@ constexpr std::size_t kMaxNameBytes = sizeof(Name::value) - 1;
     }
     if (c.scriptState) {
         registry.set(entity, *c.scriptState);
+    }
+    if (c.particleEmitter) {
+        registry.set(entity, *c.particleEmitter);
     }
     if (c.rigidBody) {
         registry.set(entity, *c.rigidBody);

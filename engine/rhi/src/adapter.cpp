@@ -112,6 +112,9 @@ void forEachRequiredFeature(Chain& f, const Fn& fn) {
     // The translucent pass blends radiance (premultiplied over) and the reactive mask (max) at once
     // (docs/rendering.md §9.1).
     fn("independentBlend", f.core.features.independentBlend);
+    // Particles read the G-buffer position (a bindless storage image) in their fragment shader for
+    // soft fading (docs/rendering.md §9.3); the bindless array is not declared read-only.
+    fn("fragmentStoresAndAtomics", f.core.features.fragmentStoresAndAtomics);
     fn("textureCompressionBC", f.core.features.textureCompressionBC); // Cooked KTX2 (Charter §20).
     fn("shaderStorageImageReadWithoutFormat", f.core.features.shaderStorageImageReadWithoutFormat);
     fn("shaderStorageImageWriteWithoutFormat",
