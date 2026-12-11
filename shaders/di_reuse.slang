@@ -37,8 +37,11 @@ float visibleTargetPdf(FrameConstants* frame, DiSample s, DiReceiver r)
     {
         return 0.0;
     }
-    // Transmissive occluders scale the target by what they let through (§9.5).
-    return target * luminance(shadowTransmittance(frame, receiverOrigin(r, e.direction), e.direction, e.distance));
+    // Binary, as the domain is: reservoirs drop occluded samples but keep those behind transmissive
+    // occluders unscaled. Scaling by the transmittance here would shrink the neighbor's domain below
+    // what it holds, so the MIS weights would sum above 1 and temporal reuse would compound it.
+    float3 t = shadowTransmittance(frame, receiverOrigin(r, e.direction), e.direction, e.distance);
+    return any(t > 0.0) ? target : 0.0;
 }
 
 // Pairwise MIS (Bitterli 2022, with confidence weights): neighbor i and the canonical pixel share a

@@ -180,6 +180,54 @@ constexpr std::uint32_t kRealtimeFrames = 32;
                    4.0);
 }
 
+/// Direct light on the centre of a white wall lit by a sun at 45 degrees, optionally through the
+/// straight-line shadow (§9.5) of a slab with transmittance 0.5: IOR 1, so no Fresnel or total
+/// internal reflection, 10 cm thick along the sun with a 10 cm attenuation distance. Camera rays to
+/// the centre pixels pass beside the slab.
+[[nodiscard]] double wallBehindSlab(bool withSlab, Accumulation mode) {
+    const RendererFixture f;
+    const renderer::MeshId quad = f.addMesh(makeQuad());
+    const renderer::MeshId box = f.addMesh(makeBox());
+    const renderer::Placement wall = placeAt({0.0, 0.0, -3.0}, {8.0F, 8.0F, 1.0F});
+    // Its thin axis along the sun, (-1, 0, 1) / sqrt 2, halfway between the wall centre and the
+    // sun.
+    const renderer::Placement slab = placeAt({-1.5, 0.0, -1.5}, {2.0F, 4.0F, 0.1F},
+                                             quatFromAxisAngle({0.0F, 1.0F, 0.0F}, -0.25F * kPi));
+    std::vector<renderer::InstanceDesc> instances{
+        {.mesh = quad,
+         .material = f.addMaterial(
+             {.baseColorFactor = {0.8F, 0.8F, 0.8F, 1.0F}, .metallic = 0.0F, .roughness = 1.0F}),
+         .current = wall,
+         .previous = wall}};
+    if (withSlab) {
+        instances.push_back({.mesh = box,
+                             .material = f.addMaterial({.metallic = 0.0F,
+                                                        .roughness = 0.0F,
+                                                        .ior = 1.0F,
+                                                        .transmission = 1.0F,
+                                                        .thickness = 1.0F,
+                                                        .attenuationDistance = 0.1F,
+                                                        .attenuationColor = {0.5F, 0.5F, 0.5F}}),
+                             .current = slab,
+                             .previous = slab});
+    }
+    // Shining along (1, 0, -1) / sqrt 2.
+    const std::array lights{renderer::LightDesc{
+        .type = renderer::LightType::Directional,
+        .placement =
+            placeAt({}, {1.0F, 1.0F, 1.0F}, quatFromAxisAngle({0.0F, 1.0F, 0.0F}, -0.25F * kPi)),
+        .intensity = 6.0F,
+        .angularRadius = 0.004654F}};
+    const renderer::CameraDesc camera = cameraAt({0.0, 0.0, 0.0});
+    renderer::FrameDesc frame{.camera = camera,
+                              .previousCamera = camera,
+                              .instances = instances,
+                              .lights = lights,
+                              .accumulation = mode};
+    frame.indirectLighting = false;
+    return measure(f, frame, 8.0);
+}
+
 /// Radiance seen through the +Z leg of a glass prism whose hypotenuse faces a bright panel: every
 /// camera ray meets the hypotenuse at 45 degrees, beyond the critical angle of IOR 1.5, reflects
 /// and leaves through the -X leg into a black environment.
@@ -257,6 +305,19 @@ TEST_CASE("M6 translucency furnace: glass spheres conserve energy in the referen
             CHECK(std::abs(mean - expected) <= 0.02);
         }
     }
+}
+
+TEST_CASE("M6 translucency shadow: real-time direct light through glass matches the reference") {
+    // ReSTIR DI once weighted the canonical sample's spatial MIS by the transmittance while the
+    // reservoirs it pairs with hold samples behind glass unscaled: the weights summed above 1 and
+    // temporal reuse compounded it, so glass shadows grew brighter than the open wall.
+    const double open = wallBehindSlab(false, Accumulation::Converge);
+    const double reference = wallBehindSlab(true, Accumulation::Converge);
+    const double realtime = wallBehindSlab(true, Accumulation::Temporal);
+    MESSAGE("open wall " << open << ", through the slab: reference " << reference << ", real-time "
+                         << realtime);
+    CHECK(std::abs((reference / open) - 0.5) <= 0.01);
+    CHECK(std::abs((realtime / reference) - 1.0) <= 0.03);
 }
 
 TEST_CASE("M6 translucency TIR: a prism beyond the critical angle transmits < 1e-3") {
