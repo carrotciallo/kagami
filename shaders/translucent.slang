@@ -108,107 +108,129 @@ float3 risDirect(FrameConstants* frame, float3 p, float3 geometric, float3 n, fl
     return kept * (wSum / float(kRisCandidates)) * shadowTransmittance(frame, origin, keptDirection, keptDistance);
 }
 
-// Direct light at a path vertex behind the translucent surface: RIS, or with direct lighting off
-// its own emission (as vertexDirect).
-float3 risVertexDirect(FrameConstants* frame, PathVertex y, inout Random random)
+// Light vertex `v` reflects towards `v.v`: `base` (its emission where no ray collects it), RIS
+// direct light and, with `indirect`, the radiance cache plus its reflection ray (vertexIndirect).
+float3 shadeVertex(FrameConstants* frame, PathVertex v, float3 base, bool indirect, inout Random random)
 {
-    if (!directLightingOn(frame))
-    {
-        return y.lightProxy ? float3(0.0) : y.material.emission;
-    }
-    return risDirect(frame, y.position, y.geometric, y.material.normal, y.v, y.lobes, random);
-}
-
-// Light `x` reflects towards the camera. Mirror lobes trace their exact reflection, which collects
-// emitters by hitting them; NEE covers the rest (as ReSTIR DI and spec_trace split it, §4.3).
-float3 reflectedRadiance(FrameConstants* frame, PathVertex x, inout Random random)
-{
-    float3 radiance = x.lightProxy ? float3(0.0) : x.material.emission;
-    PathVertex glossy = x;
-    glossy.lobes = routeSpecular(x.lobes, kMirrorRoughness, 2.0, true);
+    float3 radiance = base;
     if (directLightingOn(frame))
     {
-        radiance += risDirect(frame, x.position, x.geometric, x.material.normal, x.v, glossy.lobes, random);
+        radiance += risDirect(frame, v.position, v.geometric, v.material.normal, v.v, v.lobes, random);
     }
-    if ((frame.flags & kFrameIndirectLighting) == 0)
+    if (indirect)
     {
-        return radiance;
+        radiance += vertexIndirect(frame, v, 0.0, true, random);
     }
-    radiance += vertexIndirect(frame, glossy, 0.0, true, random);
-    float nv = dot(x.material.normal, x.v);
-    if (baseRoughness(x.lobes) >= kMirrorRoughness || nv <= kBsdfMinCos)
-    {
-        return radiance;
-    }
-    BsdfLobes mirror = x.lobes;
-    mirror.coatOn = 0.0;
-    mirror.sheenOn = 0.0;
-    float3 direction = reflect(-x.v, x.material.normal);
-    if (dot(direction, x.geometric) <= 0.0)
-    {
-        return radiance;
-    }
-    float3 origin = offsetRayOrigin(x.position, x.geometric);
-    PathVertex y;
-    bool found = traceVertex(frame, origin, direction, 0.0, y);
-    float3 reflected = mirrorEmission(frame, origin, direction, found, y);
-    if (found)
-    {
-        reflected += risVertexDirect(frame, y, random) + vertexIndirect(frame, y, 0.0, true, random);
-    }
-    return radiance + baseSpecularAlbedo(mirror, nv) * reflected;
+    return radiance;
 }
 
-// Light refracted through `x` towards the camera: one path through the dielectric interfaces
-// behind it, with Beer-Lambert absorption inside volumes. Thin-walled surfaces transmit without
-// bending. The path ends at the first non-transmissive surface, which adds NEE and its indirect
-// light, or after kMaxRefractionInterfaces interfaces.
-float3 refractedRadiance(FrameConstants* frame, PathVertex x, inout Random random)
+static const uint kChainSurface = 0;    // x itself; no ray.
+static const uint kChainMirror = 1;     // Mirror lobes trace their exact reflection: one segment.
+static const uint kChainRefraction = 2; // One path through the dielectric interfaces behind x.
+
+// Light x sends towards the camera, as three chains of segments. Mirror lobes trace their exact
+// reflection, which collects emitters by hitting them; NEE covers the rest (as ReSTIR DI and
+// spec_trace split it, §4.3). The refracted path crosses dielectric interfaces with Beer-Lambert
+// absorption inside volumes; thin-walled surfaces transmit without bending. Both rays end at the
+// first surface they shade (for refraction the first non-transmissive one), or the refracted path
+// after kMaxRefractionInterfaces interfaces. The chains share one shadeVertex and one traceVertex
+// call site: drivers inline every call, and with a site per chain the GPU-assisted validation
+// build of this pipeline took a minute and GiBs of host memory to compile (#44).
+float3 translucentRadiance(FrameConstants* frame, PathVertex x, inout Random random)
 {
-    float3 direction;
-    float3 throughput;
-    if (!sampleRefraction(x.lobes, x.material.normal, x.v, random.next2(), direction, throughput))
-    {
-        return float3(0.0);
-    }
-    if (x.material.thickness <= 0.0)
-    {
-        direction = -x.v;
-    }
-    float3 origin = offsetRayOrigin(x.position, -x.geometric);
+    bool indirect = (frame.flags & kFrameIndirectLighting) != 0;
+    float nv = dot(x.material.normal, x.v);
     float3 radiance = float3(0.0);
-    for (uint i = 0; i < kMaxRefractionInterfaces; ++i)
+    [loop]
+    for (uint chain = kChainSurface; chain <= kChainRefraction; ++chain)
     {
-        PathVertex y;
-        bool found = traceVertex(frame, origin, direction, 0.0, y);
-        radiance += throughput * mirrorEmission(frame, origin, direction, found, y);
-        if (!found)
+        PathVertex v = x;
+        float3 base = x.lightProxy ? float3(0.0) : x.material.emission;
+        bool vIndirect = indirect;
+        float3 scale = float3(1.0);
+        float3 throughput = float3(1.0);
+        float3 origin = float3(0.0);
+        float3 direction = float3(0.0);
+        uint segments = 0;
+        if (chain == kChainSurface)
+        {
+            v.lobes = routeSpecular(x.lobes, kMirrorRoughness, 2.0, true);
+        }
+        else if (!indirect)
         {
             break;
         }
-        if (!y.frontFace && y.material.thickness > 0.0)
+        else if (chain == kChainMirror)
         {
-            throughput *= volumeTransmittance(y.material, y.distance);
+            direction = reflect(-x.v, x.material.normal);
+            if (baseRoughness(x.lobes) >= kMirrorRoughness || nv <= kBsdfMinCos || dot(direction, x.geometric) <= 0.0)
+            {
+                continue;
+            }
+            BsdfLobes mirror = x.lobes;
+            mirror.coatOn = 0.0;
+            mirror.sheenOn = 0.0;
+            scale = baseSpecularAlbedo(mirror, nv);
+            origin = offsetRayOrigin(x.position, x.geometric);
+            segments = 1;
         }
-        if (y.lobes.dielectric <= 0.0)
+        else
         {
-            radiance += throughput * (risVertexDirect(frame, y, random) + vertexIndirect(frame, y, 0.0, true, random));
-            break;
+            if (!(x.lobes.dielectric > 0.0) ||
+                !sampleRefraction(x.lobes, x.material.normal, x.v, random.next2(), direction, throughput))
+            {
+                continue;
+            }
+            if (x.material.thickness <= 0.0)
+            {
+                direction = -x.v;
+            }
+            origin = offsetRayOrigin(x.position, -x.geometric);
+            segments = kMaxRefractionInterfaces;
         }
-        bool inside = !y.frontFace && y.material.thickness > 0.0;
-        BsdfSample bs = sampleBsdf(frame.bsdfLuts, y.material, y.v, float3(random.next(), random.next2()), inside);
-        if (bs.pdf <= 0.0 || all(bs.weight <= 0.0))
+        float3 sum = float3(0.0);
+        bool shade = segments == 0;
+        for (uint i = 0; i < segments; ++i)
         {
-            break;
+            PathVertex y;
+            bool found = traceVertex(frame, origin, direction, 0.0, y);
+            sum += throughput * mirrorEmission(frame, origin, direction, found, y);
+            if (!found)
+            {
+                break;
+            }
+            if (chain == kChainRefraction && !y.frontFace && y.material.thickness > 0.0)
+            {
+                throughput *= volumeTransmittance(y.material, y.distance);
+            }
+            if (chain == kChainMirror || y.lobes.dielectric <= 0.0)
+            {
+                v = y;
+                base = directLightingOn(frame) || y.lightProxy ? float3(0.0) : y.material.emission;
+                vIndirect = true;
+                shade = true;
+                break;
+            }
+            bool inside = !y.frontFace && y.material.thickness > 0.0;
+            BsdfSample bs = sampleBsdf(frame.bsdfLuts, y.material, y.v, float3(random.next(), random.next2()), inside);
+            if (bs.pdf <= 0.0 || all(bs.weight <= 0.0))
+            {
+                break;
+            }
+            direction = bs.direction;
+            if (bs.transmitted && y.material.thickness <= 0.0)
+            {
+                direction = -y.v;
+            }
+            throughput *= bs.weight;
+            bool behind = dot(direction, y.geometric) < 0.0;
+            origin = offsetRayOrigin(y.position, behind ? -y.geometric : y.geometric);
         }
-        direction = bs.direction;
-        if (bs.transmitted && y.material.thickness <= 0.0)
+        if (shade)
         {
-            direction = -y.v;
+            sum += throughput * shadeVertex(frame, v, base, vIndirect, random);
         }
-        throughput *= bs.weight;
-        bool behind = dot(direction, y.geometric) < 0.0;
-        origin = offsetRayOrigin(y.position, behind ? -y.geometric : y.geometric);
+        radiance += scale * sum;
     }
     return radiance;
 }
@@ -221,12 +243,8 @@ TranslucentOut translucentMain(VertexOut vertex, uint triangle : SV_PrimitiveID)
     Surface s = visBufferSurface(frame, uint2(vertex.id.x, vertex.id.y | triangle), pixel);
     PathVertex x = primaryVertex(frame, s);
     Random random = Random(pixel, frame.frameIndex, 12);
-    float3 radiance = reflectedRadiance(frame, x, random);
+    float3 radiance = translucentRadiance(frame, x, random);
     bool refracts = x.lobes.dielectric > 0.0 && (frame.flags & kFrameIndirectLighting) != 0;
-    if (refracts)
-    {
-        radiance += refractedRadiance(frame, x, random);
-    }
     bool blend = (frame.materials[s.material].flags & kMaterialAlphaModeMask) == kAlphaModeBlend;
     float alpha = blend ? x.material.alpha : 1.0;
     TranslucentOut result;
