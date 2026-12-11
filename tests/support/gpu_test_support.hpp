@@ -91,7 +91,7 @@ inline int probeDevice(bool presentation) {
 }
 
 /// Process-wide job system for devices created without one, so asynchronous pipeline builds run
-/// on workers by default. Outlives the devices: destroyed at exit.
+/// on workers in every GPU test. Outlives the devices: destroyed at exit.
 inline JobSystem& sharedJobs() {
     static const std::unique_ptr<JobSystem> jobs = [] {
         auto created = JobSystem::create(JobSystemDesc{.workerCount = 4});
@@ -103,11 +103,7 @@ inline JobSystem& sharedJobs() {
 
 inline std::unique_ptr<rhi::Device> createDevice(rhi::DeviceDesc desc = {}) {
     desc.validation = validationFromEnvironment();
-    // GPU-AV adds shader instrumentation before driver compilation. The renderer smoke
-    // suite can use the RHI inline path to bound how many instrumented builds overlap.
-    const bool inlinePipelines = desc.validation == rhi::ValidationMode::GpuAssisted &&
-                                 environmentValue("KAGAMI_TEST_INLINE_PIPELINES") == "1";
-    if (desc.jobs == nullptr && !inlinePipelines) {
+    if (desc.jobs == nullptr) {
         desc.jobs = &sharedJobs();
     }
     auto device = rhi::Device::create(desc);
