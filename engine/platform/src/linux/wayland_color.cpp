@@ -56,7 +56,7 @@ void WaylandWindow::queryDisplayColor() {
             : wp_color_management_surface_feedback_v1_get_preferred(colorFeedback_);
     static constexpr wp_image_description_v1_listener kListener{
         .failed = [](void* data, wp_image_description_v1*, std::uint32_t,
-                     const char*) { self(data)->finishDisplayColor(); },
+                     const char*) { self(data)->destroyColorQuery(); },
         .ready = [](void* data, wp_image_description_v1* description,
                     std::uint32_t) { self(data)->readDisplayColor(description); },
         .ready2 = [](void* data, wp_image_description_v1* description, std::uint32_t,

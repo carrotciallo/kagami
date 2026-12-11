@@ -4,10 +4,10 @@
 include(FetchContent)
 
 # --- Wayland protocols (MIT), 1.47 released 2025-12-15 -----------------------------------------
-# Official-source GitHub mirror avoids freedesktop GitLab's interactive download challenge.
+# Official release artifact: stable bytes, verified against the upstream release.
 FetchContent_Declare(kagami_wayland_protocols_source
-    URL "https://github.com/wayland-mirror/wayland-protocols/archive/refs/tags/1.47.tar.gz"
-    URL_HASH SHA256=dd2df14ab5f41038257aaedcc4b5fb9ac0ee018f3f0f94af9097028e60d33223
+    URL "https://gitlab.freedesktop.org/wayland/wayland-protocols/-/releases/1.47/downloads/wayland-protocols-1.47.tar.xz"
+    URL_HASH SHA256=5fd4349bcbc9bab9a46f8cf77d1f434296a7a052c87440a094f63fcf62a58e20
     DOWNLOAD_EXTRACT_TIMESTAMP ON
     SOURCE_SUBDIR _kagami_protocol_data_only)
 

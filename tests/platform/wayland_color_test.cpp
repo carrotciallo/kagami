@@ -21,7 +21,7 @@
 
 namespace {
 using kagami::platform::detail::WaylandWindow;
-enum class Description : std::uint8_t { Parametric, Failed, Icc, PqContainer, Sdr };
+enum class Description : std::uint8_t { Parametric, Failed, Icc, PqContainer, Sdr, FailedRefresh };
 
 void destroy(wl_client* /*client*/, wl_resource* resource) {
     wl_resource_destroy(resource);
@@ -252,6 +252,13 @@ private:
             .get_information =
                 [](wl_client* c, wl_resource* p, std::uint32_t i) {
                     auto& server = owner(p);
+                    if (server.pendingDescription_ == p) {
+                        ++server.forbiddenRequests_;
+                        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): fixed protocol error
+                        wl_resource_post_error(p, WP_IMAGE_DESCRIPTION_V1_ERROR_NOT_READY,
+                                               "get_information before ready");
+                        return;
+                    }
                     ++server.informationQueries_;
                     auto* info =
                         server.resource(c, &wp_image_description_info_v1_interface, i, nullptr);
@@ -262,13 +269,25 @@ private:
         };
         auto* result = resource(client, &wp_image_description_v1_interface, id, &kInterface,
                                 wl_resource_get_version(parent));
-        if (description_ == Description::Failed) {
+        if (description_ == Description::Failed ||
+            (description_ == Description::FailedRefresh && changed_)) {
             wp_image_description_v1_send_failed(result, WP_IMAGE_DESCRIPTION_V1_CAUSE_UNSUPPORTED,
                                                 "mock failure");
-        } else if (version_ >= 2) {
-            wp_image_description_v1_send_ready2(result, 0, 1);
         } else {
-            wp_image_description_v1_send_ready(result, 1);
+            pendingDescription_ = result;
+            wl_event_loop_add_idle(
+                wl_display_get_event_loop(display_),
+                [](void* data) {
+                    auto& server = *static_cast<Compositor*>(data);
+                    auto* description = server.pendingDescription_;
+                    server.pendingDescription_ = nullptr;
+                    if (server.version_ >= 2) {
+                        wp_image_description_v1_send_ready2(description, 0, 1);
+                    } else {
+                        wp_image_description_v1_send_ready(description, 1);
+                    }
+                },
+                this);
         }
     }
     void sendInformation(wl_resource* info) const {
@@ -280,7 +299,7 @@ private:
             return;
         }
         // Target events deliberately precede encoding events: wire order has no priority.
-        if (description_ == Description::Parametric) {
+        if (description_ == Description::Parametric || description_ == Description::FailedRefresh) {
             wp_image_description_info_v1_send_target_max_cll(info, changed_ ? 0 : 1200);
             wp_image_description_info_v1_send_target_luminance(info, 50, changed_ ? 600 : 1000);
             wp_image_description_info_v1_send_target_primaries(info, 680000, 320000, 265000, 690000,
@@ -299,6 +318,7 @@ private:
     std::atomic<unsigned> forbiddenRequests_ = 0;
     wl_display* display_ = nullptr;
     wl_resource* feedback_ = nullptr;
+    wl_resource* pendingDescription_ = nullptr;
     wl_event_source* wakeSource_ = nullptr;
     std::array<Global, 4> globals_{};
     std::size_t globalCount_ = 0;
@@ -330,7 +350,9 @@ TEST_CASE("Wayland display feedback is read-only and supports protocol v1 and v2
         CHECK(color.minNits == doctest::Approx(0.005));
         CHECK(color.referenceNits == 203);
         REQUIRE(color.primaries.has_value());
-        CHECK(color.primaries->red.x == doctest::Approx(0.68));
+        if (color.primaries) {
+            CHECK(color.primaries->red.x == doctest::Approx(0.68));
+        }
         CHECK(color.primaries->white.y == doctest::Approx(0.329));
         CHECK(compositor.queries() == 1);
         CHECK(compositor.parametricQueries() == 1);
@@ -378,6 +400,39 @@ TEST_CASE("Wayland encoding luminance is a fallback only for non-PQ descriptions
         CHECK((*window)->displayColorInfo().peakNits ==
               (description == Description::Sdr ? 250
                                                : kagami::platform::DisplayColorInfo{}.peakNits));
+        CHECK(compositor.forbiddenRequests() == 0);
+    }
+}
+
+TEST_CASE("Wayland failed refresh retains the last good display information") {
+    for (const auto version : {1U, 2U}) {
+        Compositor compositor(version, Description::FailedRefresh);
+        auto window = WaylandWindow::create({});
+        REQUIRE(window.has_value());
+        drain(**window);
+        REQUIRE((*window)->displayColorInfo().peakNits == 1200);
+        std::vector<kagami::platform::WindowEvent> events;
+        REQUIRE((*window)->pollEvents(events).has_value());
+        compositor.changePreferred();
+        for (int i = 0; i < 10; ++i) {
+            drain(**window);
+        }
+        CHECK(compositor.queries() == 2);
+        CHECK(compositor.informationQueries() == 1);
+        const auto color = (*window)->displayColorInfo();
+        CHECK(color.peakNits == 1200);
+        CHECK(color.minNits == doctest::Approx(0.005));
+        CHECK(color.referenceNits == 203);
+        CHECK(color.source == kagami::platform::DisplayColorSource::Wayland);
+        REQUIRE(color.primaries.has_value());
+        if (color.primaries) {
+            CHECK(color.primaries->red.x == doctest::Approx(0.68));
+        }
+        events.clear();
+        REQUIRE((*window)->pollEvents(events).has_value());
+        CHECK(std::ranges::none_of(events, [](const auto& event) {
+            return std::holds_alternative<kagami::platform::DisplayColorChanged>(event.payload);
+        }));
         CHECK(compositor.forbiddenRequests() == 0);
     }
 }

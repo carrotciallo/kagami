@@ -72,15 +72,23 @@ foreach(_xml IN LISTS _kagami_wayland_protocols)
     set(_code "${_kagami_protocol_dir}/${_name}-protocol.c")
     set(_server_header "${_kagami_protocol_dir}/${_name}-server-protocol.h")
     add_custom_command(
-        OUTPUT "${_header}" "${_code}" "${_server_header}"
+        OUTPUT "${_header}" "${_code}"
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${_kagami_protocol_dir}"
         COMMAND "${_kagami_wayland_scanner}" client-header "${_xml_abs}" "${_header}"
         COMMAND "${_kagami_wayland_scanner}" private-code "${_xml_abs}" "${_code}"
-        COMMAND "${_kagami_wayland_scanner}" server-header "${_xml_abs}" "${_server_header}"
         DEPENDS "${_xml_abs}"
         COMMENT "wayland-scanner: ${_name}"
         VERBATIM)
-    list(APPEND _kagami_protocol_sources "${_code}" "${_header}" "${_server_header}")
+    list(APPEND _kagami_protocol_sources "${_code}" "${_header}")
+    if(KAGAMI_BUILD_TESTS AND _name MATCHES "^(color-management-v1|xdg-shell|xdg-decoration-unstable-v1)$")
+        add_custom_command(
+            OUTPUT "${_server_header}"
+            COMMAND "${_kagami_wayland_scanner}" server-header "${_xml_abs}" "${_server_header}"
+            DEPENDS "${_xml_abs}" "${_header}"
+            COMMENT "wayland-scanner server header: ${_name}"
+            VERBATIM)
+        list(APPEND _kagami_protocol_sources "${_server_header}")
+    endif()
 endforeach()
 
 add_library(kagami_wayland_protocols STATIC ${_kagami_protocol_sources})
