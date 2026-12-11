@@ -651,10 +651,12 @@ in each.
   for the real-time lighting without the denoiser (a 256-frame Mean of the same frames): the
   estimator, the reference's residual noise and its anti-aliasing already exceed 0.03. The bound
   is therefore the denoiser's increment: `mirror ≤ baseline + 0.03`. Ghost trail: 13 px behind
-  the object's reflection in the mirror and 25–28 px behind the object seen directly; bounds 15
-  and 30 px (M4: 16 and 32). M6 widened the direct bound to 38 px: with the algorithms
-  unchanged, other DI reuse random streams measured 29–35 px, and a never-taken branch in
-  `bsdf.slang` moved it from 29 to 35 px through driver codegen alone.
+  the object's reflection in the mirror and 25–28 px behind the object seen directly; interim
+  bounds were 15 and 30 px (M4: 16 and 32). M6 widened the direct bound to 38 px after observing
+  29–35 px with different DI reuse random streams and a 29-to-35 px change after introducing an
+  unreachable branch. Those experiments show sensitivity to the tested shader builds and sample
+  streams. The 38 px ceiling is provisional: the raw metric includes static estimator bias, and
+  the observed range does not establish an upper bound or isolate a temporal regression.
   - **M4b analysis**: the static converged scene alone measures 2–17 px. The estimator darkens
     the contact region by about the 10 % threshold, so part of the trail is a bias floor, not lag.
   - The rest is lag spread over the DI and GI reservoir confidences, the 32-frame diffuse
@@ -840,7 +842,8 @@ is undefined; order-independent transparency is out of scope. `reactive = max(α
 ### 9.2 Refractive media
 
 Each fragment traces a bounded inline `RayQuery` path:
-- **Interfaces**: up to 4 at High, 2 at Medium.
+- **Interfaces**: High traces up to 16 continuation ray queries after the primary interface.
+  A miss or an opaque hit ends the path early. The planned Medium tier uses 2 continuation queries.
 - **First interface**: traces both reflection and refraction. Deeper interfaces pick one
   stochastically by Fresnel.
 - **TIR**: when `sin θ_t > 1`, the path reflects with weight 1.
@@ -915,7 +918,7 @@ Real-time and reference therefore stay comparable.
   reflection is shaded separately. Deeper interfaces use `sampleBsdf` (Fresnel pick, TIR reflects
   with weight 1). Each segment adds `mirrorEmission` (emitters and environment, weight 1, as in the
   reference). Thin-walled surfaces continue along `−v`. A non-transmissive hit ends the path. The
-  path stops after 4 interfaces, as at High; there is no Medium setting yet.
+  path caps continuation queries at 16, as at High. There is no Medium setting yet.
 - **Shadows (§9.5)**: `shadowTransmittance` replaces `unoccluded`. It tests opaque occluders with
   one any-hit ray. When the frame has transmissive instances (`kFrameTransmissive`), it then walks
   up to 4 transmissive hits, applying `baseColor · transmission · (1 − metallic) · (1 − F)` and
@@ -929,10 +932,10 @@ Real-time and reference therefore stay comparable.
   composite gate's history-length check, which comes with particles.
 - **Gates** (`tests/renderer/renderer_translucency_test.cpp`, RX 7900 XT):
   - Reference furnace: within 0.002 for smooth, rough (0.25 and 0.5) and thin-walled glass.
-  - Real-time furnace: 0.997 for smooth and thin-walled glass. Rough glass loses the light still
-    inside after 4 interfaces: 0.986 at roughness 0.25 and 0.927 at 0.5 (0.9997 with 32
-    interfaces; means of 32 frames). Forcing the last interface to transmit did not recover it, since rough
-    interfaces mostly lose light to microfacet TIR.
+  - The original four-query cap measured 0.927 at roughness 0.5, because paths still carrying
+    energy after internal reflection were truncated. The furnace now applies the same 2 % bound
+    around unit radiance to both modes and all four materials. A longer bounded path gives those
+    rays time to leave the glass.
   - TIR: leak 6·10⁻⁶ (reference) and 0 (real time).
   - Beer–Lambert, 1, 2 and 4 cm at IOR 1: within 0.1 % in both modes.
   - Composite (glass sphere, rough glass block, blended panel on a checkered floor; TAAU at scale

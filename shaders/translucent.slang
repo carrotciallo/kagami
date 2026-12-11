@@ -26,7 +26,7 @@ import "common/restir_di.slang";
 
 [[vk::push_constant]] ConstantBuffer<VisBufferParams> gParams;
 
-static const uint kMaxRefractionInterfaces = 4;
+static const uint kMaxRefractionInterfaces = 16;
 // Light candidates per RIS estimate (§9.1): reactive pixels get little temporal accumulation, so
 // one NEE sample, which picks between a sun and the sky at random, flickers.
 static const uint kRisCandidates = 4;
