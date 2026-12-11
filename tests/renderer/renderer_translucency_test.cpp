@@ -9,6 +9,7 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -212,6 +213,93 @@ constexpr std::uint32_t kRealtimeFrames = 32;
         8.0);
 }
 
+/// Mean radiance of the inner pixels of a glass sphere inside a box whose inner walls emit L = 1
+/// and reflect nothing (no dielectric specular either, or the walls would add their reflections).
+/// Every path ends on an emitter that NEE samples too, so a double-counted or mis-weighted
+/// light path moves the mean off 1 (the uniform environment of glassFurnace has no NEE).
+[[nodiscard]] double emissiveFurnace(const renderer::MaterialDesc& material) {
+    const RendererFixture f;
+    const renderer::MeshId sphere = f.addMesh(makeSphere(48, 96));
+    const renderer::MeshId box = f.addMesh(makeBox());
+    const renderer::Placement place = placeAt({});
+    const renderer::Placement room = placeAt({}, {12.0F, 12.0F, 12.0F});
+    const std::array instances{
+        renderer::InstanceDesc{.mesh = sphere,
+                               .material = f.addMaterial(material),
+                               .current = place,
+                               .previous = place},
+        renderer::InstanceDesc{.mesh = box,
+                               .material =
+                                   f.addMaterial({.baseColorFactor = {0.0F, 0.0F, 0.0F, 1.0F},
+                                                  .emissive = {1.0F, 1.0F, 1.0F},
+                                                  .metallic = 0.0F,
+                                                  .specular = 0.0F,
+                                                  .doubleSided = true}),
+                               .current = room,
+                               .previous = room}};
+    const renderer::CameraDesc camera = cameraAt({0.0, 0.0, 4.0});
+    return measure(f,
+                   {.camera = camera,
+                    .previousCamera = camera,
+                    .instances = instances,
+                    .accumulation = Accumulation::Converge},
+                   11.0);
+}
+
+/// Pixels of a Converge image of a rough glass sphere with the sun right behind it whose
+/// luminance exceeds 4x the median of their 5x5 neighborhood plus 0.05 nits: fireflies.
+[[nodiscard]] std::uint32_t sunThroughGlassFireflies(std::uint32_t frames) {
+    const RendererFixture f;
+    const renderer::MeshId sphere = f.addMesh(makeSphere(48, 96));
+    const renderer::Placement place = placeAt({});
+    const std::array instances{renderer::InstanceDesc{
+        .mesh = sphere,
+        .material = f.addMaterial(
+            {.metallic = 0.0F, .roughness = 0.5F, .transmission = 1.0F, .thickness = 1.0F}),
+        .current = place,
+        .previous = place}};
+    // Shining along +Z, towards the camera, from behind the sphere.
+    const std::array lights{renderer::LightDesc{
+        .type = renderer::LightType::Directional,
+        .placement = placeAt({}, {1.0F, 1.0F, 1.0F}, quatFromAxisAngle({0.0F, 1.0F, 0.0F}, kPi)),
+        .intensity = 6.0F,
+        .angularRadius = 0.004654F}};
+    const renderer::CameraDesc camera = cameraAt({0.0, 0.0, 4.0});
+    const renderer::FrameReadback r =
+        f.render({.camera = camera,
+                  .previousCamera = camera,
+                  .instances = instances,
+                  .lights = lights,
+                  .environment = {.radiance = {0.05F, 0.05F, 0.05F}},
+                  .accumulation = Accumulation::Converge},
+                 {.extent = kExtent, .readbacks = Readback::Radiance}, frames);
+    const auto width = static_cast<std::int64_t>(kExtent.width);
+    const auto height = static_cast<std::int64_t>(kExtent.height);
+    const auto luminanceAt = [&](std::int64_t x, std::int64_t y) {
+        const auto i =
+            static_cast<std::size_t>(((std::clamp<std::int64_t>(y, 0, height - 1) * width) +
+                                      std::clamp<std::int64_t>(x, 0, width - 1)) *
+                                     4);
+        return (0.2627 * r.radiance[i]) + (0.678 * r.radiance[i + 1]) +
+               (0.0593 * r.radiance[i + 2]);
+    };
+    std::uint32_t fireflies = 0;
+    for (std::int64_t y = 0; y < height; ++y) {
+        for (std::int64_t x = 0; x < width; ++x) {
+            std::array<double, 25> window{};
+            for (std::size_t k = 0; k < window.size(); ++k) {
+                window.at(k) = luminanceAt(x + static_cast<std::int64_t>(k % 5) - 2,
+                                           y + static_cast<std::int64_t>(k / 5) - 2);
+            }
+            std::ranges::sort(window);
+            if (luminanceAt(x, y) > (4.0 * window[12]) + 0.05) {
+                ++fireflies;
+            }
+        }
+    }
+    return fireflies;
+}
+
 [[nodiscard]] std::vector<std::uint8_t> displayBytes(const renderer::FrameReadback& frame) {
     std::vector<std::uint8_t> bytes;
     bytes.reserve(frame.display.size() * 4);
@@ -257,6 +345,28 @@ TEST_CASE("M6 translucency furnace: glass spheres conserve energy in the referen
             CHECK(std::abs(mean - expected) <= 0.02);
         }
     }
+}
+
+TEST_CASE("M6 translucency emissive furnace: NEE and BSDF hits count each light path once") {
+    // §3.3, §9.5: through-glass shadow rays and refracted BSDF hits must not both collect a light.
+    const std::array<float, 3> roughness{0.0F, 0.25F, 0.5F};
+    for (const float r : roughness) {
+        CAPTURE(r);
+        const double mean = emissiveFurnace(
+            {.metallic = 0.0F, .roughness = r, .transmission = 1.0F, .thickness = 1.0F});
+        MESSAGE("roughness " << r << " emissive furnace mean " << mean);
+        // Measured 1.0001, 0.9998, 0.9981; before the fix 1.03 to 1.09 (double counting).
+        CHECK(std::abs(mean - 1.0) <= 0.01);
+    }
+}
+
+TEST_CASE("M6 translucency reference: fireflies through rough glass do not grow with samples") {
+    // A sun seen through rough glass is NEE's (rough BTDF, MIS), not blind BSDF hits'. Those
+    // made the firefly count grow with the sample count.
+    const std::uint32_t few = sunThroughGlassFireflies(256);
+    const std::uint32_t many = sunThroughGlassFireflies(1024);
+    MESSAGE("fireflies at 256 spp " << few << ", at 1024 spp " << many);
+    CHECK(many <= few);
 }
 
 TEST_CASE("M6 translucency TIR: a prism beyond the critical angle transmits < 1e-3") {
