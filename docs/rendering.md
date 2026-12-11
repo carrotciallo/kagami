@@ -846,8 +846,8 @@ is undefined; order-independent transparency is out of scope. `reactive = max(α
 
 ### 9.2 Refractive media
 
+The nearest refracting surface of each pixel traces a bounded inline `RayQuery` path:
 - **Interfaces**: up to 8 at High, then one terminal ray past transmissive instances; 2 at Medium.
-- **Interfaces**: up to 4 at High, 2 at Medium.
 - **First interface**: traces both reflection and refraction. Deeper interfaces pick one
   stochastically by Fresnel.
 - **TIR**: when `sin θ_t > 1`, the path reflects with weight 1.
@@ -909,13 +909,23 @@ Real-time and reference therefore stay comparable.
   VisBuffer buckets. Each becomes one `drawMeshTasks` over its own task range, sorted back to front
   by the camera distance of its bounds center. Converge frames keep them in the VisBuffer, which
   keeps readbacks the same for every material; the reference traces them itself.
-- **Pass**: `translucent` reuses the VisBuffer task and mesh stages with its own fragment stage
-  (`shaders/translucent.slang`). It writes a transient Rgba16Float target of premultiplied exposed
-  radiance (`ColorBlend::PremultipliedOver`) and `reactive` (`ColorBlend::Max`), and tests depth
-  read-only. `translucent_composite` is a compute pass, since blending into Rgba32Float is not
-  mandatory. It lays the target over `radiance` after the denoiser or accumulation and before
-  TAAU. Single-sided transmissive instances cull back faces, so a closed mesh shows its front
-  interfaces and the path traces the back ones.
+- **Passes**: a Rgba16Float transient target holds premultiplied exposed radiance.
+  - `translucent_prepass` draws the refracting (transmissive, not blended) instances front to back
+    with the VisBuffer task and mesh stages. It writes their visibility into `translucent_visibility`
+    and their depth into `depth`, so it keeps only the nearest refracting surface of each pixel.
+  - `translucent_resolve` (compute, `translucentResolveMain`) shades that surface once per pixel,
+    writes the target (cleared where there is none) and raises `reactive`. A glass object behind
+    another costs nothing beyond the front one's refracted path, and no helper lanes trace rays.
+  - `translucent` draws blended instances and particles back to front over it with its own
+    fragment stage (`ColorBlend::PremultipliedOver`, `reactive` by `ColorBlend::Max`), testing
+    the opaque and refracting depth read-only.
+  - `translucent_composite` is a compute pass, since blending into Rgba32Float is not mandatory. It
+    lays the target over `radiance` after the denoiser or accumulation and before TAAU.
+  - Single-sided transmissive instances cull back faces, so a closed mesh shows its front interface
+    and the path traces the back ones. Real-time `depth` therefore includes refracting surfaces, as
+    in Converge, where they are in the VisBuffer.
+  - Measured in the glass view of the path-length note below: 9.5 ms for the forward pass,
+    6.1 ms for prepass and resolve together.
 - **Shading**: emission; RIS direct light over 4 candidates with one shadow ray (also at the path's
   terminal hits); the cache plus `vertexIndirect` for the glossy lobes. A mirror base lobe traces
   its exact reflection, which collects emitters by hitting them. Mirror and glossy lobes split at

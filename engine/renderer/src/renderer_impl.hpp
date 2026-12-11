@@ -118,6 +118,7 @@ struct TranslucentDraw {
     std::uint32_t taskBase = 0;
     std::uint32_t taskCount = 0;
     bool doubleSided = false;
+    bool blend = false;     ///< Alpha-blended: drawn forward; otherwise it refracts (prepass).
     float distance2 = 0.0F; ///< Squared camera distance of the bounds center.
 };
 
@@ -168,6 +169,9 @@ struct Pipelines {
     rhi::PipelineHandle visbuffer;
     rhi::PipelineHandle visbufferMasked; ///< Alpha-cutout instances (docs/rendering.md §8.2).
     rhi::PipelineHandle translucent;     ///< Forward translucency (docs/rendering.md §9.1).
+    /// Nearest refracting surface per pixel, shaded by translucentResolve (docs/rendering.md §9.2).
+    rhi::PipelineHandle translucentPrepass;
+    rhi::PipelineHandle translucentResolve;
     rhi::PipelineHandle translucentComposite;
     rhi::PipelineHandle particles; ///< Billboards of the translucent pass (docs/rendering.md §9.3).
     rhi::PipelineHandle resolve;
@@ -196,10 +200,12 @@ struct Pipelines {
     rhi::PipelineHandle skyImportance;
     rhi::PipelineHandle aerialPerspective;
 
-    [[nodiscard]] std::array<rhi::PipelineHandle, 30> all() const {
+    [[nodiscard]] std::array<rhi::PipelineHandle, 32> all() const {
         return {visbuffer,
                 visbufferMasked,
                 translucent,
+                translucentPrepass,
+                translucentResolve,
                 translucentComposite,
                 particles,
                 resolve,
@@ -524,6 +530,8 @@ private:
     /// Temporal and Mean (translucent.cpp): forward translucency over `ids.radiance`. Converge
     /// frames have no translucent draws: the reference traces those instances itself.
     void declareTranslucent();
+    void declareRefraction(rg::TextureId& translucent);
+    void declareBlending(rg::TextureId& translucent, bool refracting);
     void declareOutput(const FrameDesc& frame, const FrameTarget& target);
     /// After a frame executes: marks what it wrote and flips the history parity.
     void commitHistories(Accumulation accumulation);

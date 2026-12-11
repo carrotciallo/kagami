@@ -279,6 +279,7 @@ Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d
                 TranslucentDraw{.instance = index,
                                 .meshletCount = mesh->meshletCount,
                                 .doubleSided = routing.doubleSided,
+                                .blend = routing.tlasMask == gpu::kTlasMaskAlphaBlend,
                                 .distance2 = (p.x * p.x) + (p.y * p.y) + (p.z * p.z)});
         } else {
             auto& bucket = bucketTasks[routing.bucket];

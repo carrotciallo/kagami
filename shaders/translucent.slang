@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-// Forward translucency (docs/rendering.md §9.1, §9.2). Blended and transmissive instances skip the
-// VisBuffer in the real-time modes; after the opaque radiance is resolved they are drawn back to
-// front with the VisBuffer task and mesh stages and this fragment stage, which shades each surface
-// in full: RIS direct light, the radiance cache and one reflection ray for the reflected light, and
-// for transmissive materials one refracted path through up to kMaxRefractionInterfaces
-// interfaces and a terminal ray, with NEE at each interface it crosses and MIS against the emitters it hits, as in
-// the reference. Output is premultiplied exposed radiance over the opaque image, plus the
+// Translucency (docs/rendering.md §9.1, §9.2). Blended and transmissive instances skip the
+// VisBuffer in the real-time modes. After the opaque radiance is resolved, the translucent prepass
+// writes the nearest refracting surface of each pixel, which translucentResolveMain shades once;
+// blended instances are then drawn back to front with the VisBuffer task and mesh stages and
+// translucentMain, tested against the opaque and refracting depth. Each surface is shaded in full:
+// RIS direct light, the radiance cache and one reflection ray for the reflected light, and for
+// transmissive materials one refracted path through up to kMaxRefractionInterfaces interfaces and
+// a terminal ray, with NEE at each interface it crosses and MIS against the emitters it hits, as
+// in the reference. Output is premultiplied exposed radiance over the opaque image, plus the
 // reactive mask by maximum; translucent_composite.slang then lays it over the radiance target.
 // With indirect lighting off a surface shows only its emission and NEE, as in the reference.
 
@@ -25,6 +27,7 @@ import "common/trace.slang";
 import "common/restir_di.slang";
 
 [[vk::push_constant]] ConstantBuffer<VisBufferParams> gParams;
+[[vk::push_constant]] ConstantBuffer<TranslucentResolveParams> gResolve;
 
 // Interfaces the refracted path crosses (§9.2). From kRefractionRouletteInterface on, Russian
 // roulette on the throughput ends absorbed paths early. A path still going after the last one takes
@@ -309,4 +312,36 @@ TranslucentOut translucentMain(VertexOut vertex, uint triangle : SV_PrimitiveID)
     result.color = all(isfinite(radiance)) ? float4(exposed, alpha) : float4(0.0);
     result.reactive = max(blend ? alpha : 0.0, refracts ? kRefractionReactive : 0.0);
     return result;
+}
+
+// The nearest refracting surface of each pixel, from the translucent prepass (§9.2), shaded once:
+// no overdraw of glass behind glass and no helper lanes tracing rays. Pixels without one clear
+// the layer, which the forward pass then blends over.
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void translucentResolveMain(uint3 id : SV_DispatchThreadID)
+{
+    FrameConstants* frame = gResolve.frame;
+    uint2 pixel = id.xy;
+    if (any(pixel >= frame.extent))
+    {
+        return;
+    }
+    uint2 vis = gStorageTexturesUint[gResolve.visibility][pixel].xy;
+    if (vis.x == kInvalidInstance)
+    {
+        gStorageTextures[gResolve.translucent][pixel] = float4(0.0);
+        return;
+    }
+    PathVertex x = primaryVertex(frame, visBufferSurface(frame, vis, pixel));
+    Random random = Random(pixel, frame.frameIndex, 12);
+    float3 radiance = translucentRadiance(frame, x, random);
+    // The layer is Rgba16Float: a rare bright sample above its range would store +inf.
+    float3 exposed = min(radiance * frame.exposure, float3(6e4));
+    gStorageTextures[gResolve.translucent][pixel] = all(isfinite(radiance)) ? float4(exposed, 1.0) : float4(0.0);
+    if ((frame.flags & kFrameIndirectLighting) != 0)
+    {
+        float reactive = gStorageTextures[gResolve.reactive][pixel].x;
+        gStorageTextures[gResolve.reactive][pixel] = float4(max(reactive, kRefractionReactive));
+    }
 }

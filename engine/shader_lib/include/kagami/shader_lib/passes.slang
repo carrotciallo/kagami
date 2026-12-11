@@ -327,6 +327,15 @@ struct TranslucentCompositeParams
     uint radiance;
 };
 
+struct TranslucentResolveParams
+{
+    FrameConstants* frame;
+    uint visibility;
+    uint translucent;
+    uint reactive;
+    uint padding;
+};
+
 struct PickParams
 {
     FrameConstants* frame;

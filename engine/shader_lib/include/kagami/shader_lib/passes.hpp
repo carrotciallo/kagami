@@ -624,6 +624,24 @@ static_assert(offsetof(TranslucentCompositeParams, translucent) == 8);
 static_assert(offsetof(TranslucentCompositeParams, radiance) == 12);
 static_assert(sizeof(TranslucentCompositeParams) <= kPushConstantSize);
 
+/// Shading of the nearest refracting surface per pixel (shaders/translucent.slang, docs/rendering.md §9).
+struct TranslucentResolveParams {
+    DeviceAddress frame; ///< FrameConstants
+    std::uint32_t visibility; ///< Storage slot of the translucent prepass visibility (instance, meshlet and triangle), kInvalidInstance where none.
+    std::uint32_t translucent; ///< Storage slot of the premultiplied translucent layer, in exposed radiance; written at every pixel.
+    std::uint32_t reactive; ///< Storage slot of the reactive mask, raised to kRefractionReactive where a surface refracts.
+    std::uint32_t padding;
+};
+
+static_assert(kIsGpuPod<TranslucentResolveParams>);
+static_assert(sizeof(TranslucentResolveParams) == 24 && alignof(TranslucentResolveParams) == 8);
+static_assert(offsetof(TranslucentResolveParams, frame) == 0);
+static_assert(offsetof(TranslucentResolveParams, visibility) == 8);
+static_assert(offsetof(TranslucentResolveParams, translucent) == 12);
+static_assert(offsetof(TranslucentResolveParams, reactive) == 16);
+static_assert(offsetof(TranslucentResolveParams, padding) == 20);
+static_assert(sizeof(TranslucentResolveParams) <= kPushConstantSize);
+
 struct PickParams {
     DeviceAddress frame; ///< FrameConstants
     DeviceAddress result; ///< PickResult
@@ -948,6 +966,15 @@ inline constexpr std::array<reflect::FieldInfo, 3> kTranslucentCompositeParamsFi
 }};
 inline constexpr reflect::TypeInfo kTranslucentCompositeParamsInfo{.name = "TranslucentCompositeParams", .size = 16, .alignment = 8, .fields = kTranslucentCompositeParamsFields};
 
+inline constexpr std::array<reflect::FieldInfo, 5> kTranslucentResolveParamsFields{{
+    {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
+    {.name = "visibility", .kind = reflect::FieldKind::UInt32, .offset = 8, .size = 4, .count = 0},
+    {.name = "translucent", .kind = reflect::FieldKind::UInt32, .offset = 12, .size = 4, .count = 0},
+    {.name = "reactive", .kind = reflect::FieldKind::UInt32, .offset = 16, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 20, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kTranslucentResolveParamsInfo{.name = "TranslucentResolveParams", .size = 24, .alignment = 8, .fields = kTranslucentResolveParamsFields};
+
 inline constexpr std::array<reflect::FieldInfo, 3> kPickParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
     {.name = "result", .kind = reflect::FieldKind::Address, .offset = 8, .size = 8, .count = 0},
@@ -956,7 +983,7 @@ inline constexpr std::array<reflect::FieldInfo, 3> kPickParamsFields{{
 inline constexpr reflect::TypeInfo kPickParamsInfo{.name = "PickParams", .size = 24, .alignment = 8, .fields = kPickParamsFields};
 
 /// Every struct of engine/shader_lib/schema/passes.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 35> kPassesTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 36> kPassesTypes{{
     &kVisBufferParamsInfo,
     &kGBufferSlotsInfo,
     &kSignalSlotsInfo,
@@ -991,6 +1018,7 @@ inline constexpr std::array<const reflect::TypeInfo*, 35> kPassesTypes{{
     &kParticleRecordInfo,
     &kParticleParamsInfo,
     &kTranslucentCompositeParamsInfo,
+    &kTranslucentResolveParamsInfo,
     &kPickParamsInfo,
 }};
 
