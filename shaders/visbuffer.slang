@@ -217,12 +217,23 @@ FragmentOut fragmentMain(VertexOut vertex, uint triangle : SV_PrimitiveID)
     return visibilityOutputs(gParams.frame, vertex.position, vertex.prevClip, vertex.id, triangle);
 }
 
-// Translucent prepass (docs/rendering.md §9.2): the visibility of the nearest refracting surface,
-// whose depth joins the opaque depth. translucent.slang's resolve shades it.
-[shader("fragment")]
-uint2 fragmentTranslucentMain(VertexOut vertex, uint triangle : SV_PrimitiveID) : SV_Target0
+struct TranslucentOut
 {
-    return uint2(vertex.id.x, vertex.id.y | triangle);
+    uint2 visibility : SV_Target0;
+    float2 motion : SV_Target1;
+};
+
+// Translucent prepass (docs/rendering.md §9.2): the visibility and motion of the nearest
+// refracting surface, whose depth joins the opaque depth. translucent.slang's resolve shades it;
+// the translucent denoiser and TAAU reproject it with its motion.
+[shader("fragment")]
+TranslucentOut fragmentTranslucentMain(VertexOut vertex, uint triangle : SV_PrimitiveID)
+{
+    FragmentOut o = visibilityOutputs(gParams.frame, vertex.position, vertex.prevClip, vertex.id, triangle);
+    TranslucentOut result;
+    result.visibility = o.visibility;
+    result.motion = o.motion;
+    return result;
 }
 
 // Alpha cutout (docs/rendering.md §8.2): base-color alpha below the material's cutoff discards,

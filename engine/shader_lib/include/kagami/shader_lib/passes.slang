@@ -332,8 +332,25 @@ struct TranslucentResolveParams
     FrameConstants* frame;
     uint visibility;
     uint translucent;
-    uint reactive;
+    uint guide;
     uint padding;
+};
+
+struct TranslucentDenoiseParams
+{
+    FrameConstants* frame;
+    uint visibility;
+    uint guide;
+    uint layer;
+    uint scratch;
+    uint motion;
+    uint reactive;
+    uint historyIn;
+    uint historyOut;
+    uint instancesIn;
+    uint instancesOut;
+    uint historyValid;
+    uint step;
 };
 
 struct PickParams

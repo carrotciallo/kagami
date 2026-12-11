@@ -156,7 +156,7 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
     pipelines.translucent = *translucent;
     // The nearest refracting surface's visibility; its depth joins the opaque depth, which the
     // forward pass then tests blended surfaces and particles against.
-    constexpr std::array kPrepassFormats{rhi::Format::Rg32Uint};
+    constexpr std::array kPrepassFormats{rhi::Format::Rg32Uint, rhi::Format::Rg32Float};
     auto prepass = device->createMeshPipelineAsync(rhi::MeshPipelineDesc{
         .task = {.spirv = *visbuffer, .entryPoint = "taskMain"},
         .mesh = {.spirv = *visbuffer, .entryPoint = "meshMain"},
@@ -208,6 +208,10 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
         ComputeEntry{"denoise_filter", "dnStabilizeMain", &pipelines.dnStabilize},
         ComputeEntry{"accumulate", "accumulateMain", &pipelines.accumulate},
         ComputeEntry{"translucent", "translucentResolveMain", &pipelines.translucentResolve},
+        ComputeEntry{"translucent_denoise", "translucentTemporalMain",
+                     &pipelines.translucentTemporal},
+        ComputeEntry{"translucent_denoise", "translucentSpatialMain",
+                     &pipelines.translucentSpatial},
         ComputeEntry{"translucent_composite", "compositeMain", &pipelines.translucentComposite},
         ComputeEntry{"spatial", "spatialMain", &pipelines.spatial},
         ComputeEntry{"taau", "taauMain", &pipelines.taau},

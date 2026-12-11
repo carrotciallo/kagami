@@ -863,8 +863,8 @@ The nearest refracting surface of each pixel traces a bounded inline `RayQuery` 
     emission;
   - a miss gets the sky, with aerial perspective.
 
-`reactive` on refractive pixels is a constant 0.25 *(calibrate)*, so TAAU can still accumulate
-rough transmission over about 4–8 frames.
+The refracting layer is filtered temporally and spatially before TAAU (as built, part 3). `reactive`
+on refractive pixels falls with roughness, from 0.25 on smooth glass to 0 on rough glass.
 
 ### 9.3 Particles
 
@@ -913,9 +913,12 @@ Real-time and reference therefore stay comparable.
   - `translucent_prepass` draws the refracting (transmissive, not blended) instances front to back
     with the VisBuffer task and mesh stages. It writes their visibility into `translucent_visibility`
     and their depth into `depth`, so it keeps only the nearest refracting surface of each pixel.
-  - `translucent_resolve` (compute, `translucentResolveMain`) shades that surface once per pixel,
-    writes the target (cleared where there is none) and raises `reactive`. A glass object behind
-    another costs nothing beyond the front one's refracted path, and no helper lanes trace rays.
+  - `translucent_resolve` (compute, `translucentResolveMain`) shades that surface once per pixel
+    and writes the target (cleared where there is none) and `translucent_guide` (normal and
+    roughness). A glass object behind another costs nothing beyond the front one's refracted path,
+    and no helper lanes trace rays.
+  - `translucent_temporal` and two `translucent_spatial` passes filter the refracting layer in
+    place (see Denoise below) and raise `reactive`.
   - `translucent` draws blended instances and particles back to front over it with its own
     fragment stage (`ColorBlend::PremultipliedOver`, `reactive` by `ColorBlend::Max`), testing
     the opaque and refracting depth read-only.
@@ -925,7 +928,8 @@ Real-time and reference therefore stay comparable.
     and the path traces the back ones. Real-time `depth` therefore includes refracting surfaces, as
     in Converge, where they are in the VisBuffer.
   - Measured in the glass view of the path-length note below: 9.5 ms for the forward pass,
-    6.1 ms for prepass and resolve together.
+    6.1 ms for prepass and resolve together, 5.5 ms with half-rate rough glass and the denoise
+    passes.
 - **Shading**: emission; RIS direct light over 4 candidates with one shadow ray (also at the path's
   terminal hits); the cache plus `vertexIndirect` for the glossy lobes. A mirror base lobe traces
   its exact reflection, which collects emitters by hitting them. Mirror and glossy lobes split at
@@ -957,19 +961,43 @@ Real-time and reference therefore stay comparable.
   Beer–Lambert on exit. DI candidates, DI reuse (`visibleTargetPdf`) and shading use it. The DI
   BSDF candidate ray now intersects only opaque geometry, like a shadow ray, so its pdf in the
   light candidates' mixture also holds for lights behind glass and blended surfaces.
-- **Reactive**: blended pixels write α and refracting pixels 0.25. Translucent surfaces accumulate
-  only in TAAU. Without upscaling (`NoUpscale`) they are single-sample, and Mean frames do not
-  average them either.
+- **Denoise** (`translucent_denoise.slang`): TAAU alone gave refracting pixels about 5 effective
+  samples, and its `1 / (1 + Y)` weight darkened their noisy input: in the glass view at 480×270,
+  128 frames against Converge, the sphere means came out at 0.81 (smooth), 0.76 (roughness 0.25)
+  and 0.74 (0.5) of the reference, with a per-pixel temporal deviation of 9–16 % of the mean.
+  - **Half rate**: glass at roughness ≥ 0.2 traces a checkerboard that alternates each frame; the
+    other pixels write alpha 0.
+  - **Temporal**: the prepass also writes `motion`, so the history reprojects with the refracting
+    surface (bilinear, taps kept only on the same instance through `translucent_instances`). It
+    blends at `1 / historyLength`, the length capped by roughness: 2 frames on mirror-smooth glass,
+    whose content moves with the scene behind it rather than the surface, rising to 32 at
+    roughness 0.3. Half-rate pixels without a sample keep the history. The history is Rgba32Float:
+    in Rgba16Float, `1 / 32` steps fall below the half-float spacing near 1 and the stores lost
+    about 1 % of the mean on rough glass (real-time furnace 0.989 over 128 frames).
+  - **Spatial**: two 3×3 à-trous steps (1 and 2) over the same instance, weighted by normal
+    similarity (`dot^32`) and by alpha, on glass rough at least 0.1 and 0.2. They also fill
+    half-rate pixels that have no history yet.
+  - **Reactive**: refracting pixels write `0.25 · (1 − min(roughness / 0.3, 1))` when indirect
+    lighting is on; blended pixels write α. Without upscaling (`NoUpscale`) only refracting
+    surfaces accumulate (in their own history); Mean frames do not average translucents either.
+  - Measured in the same view: sphere means 0.87, 0.94 and 0.95, the box 0.96, with temporal
+    deviations of 1–5 %. Half rate measured no loss against tracing every pixel. What remains is
+    TAAU's weight on the still-noisy input, largest on smooth glass with its 2-frame history.
 - **Not built yet**: rough transmission at 4 paths (Ultra), dispersion and the Medium setting.
+  Disocclusion of a refracting surface restarts its history at one frame, with no spatial
+  fallback beyond the two à-trous steps.
 - **Gates** (`tests/renderer/renderer_translucency_test.cpp`, RX 7900 XT):
   - Reference furnace: within 0.002 for smooth, rough (0.25 and 0.5) and thin-walled glass.
-  - Real-time furnace (means of 32 frames): 0.9993 for smooth and thin-walled glass (delta
-    interfaces, gated within 0.002; a GGX lobe at the roughness floor measured 0.9964); 0.998 at
-    roughness 0.25 and 0.5, gated within 0.005 (4 interfaces without the terminal ray measured
+  - Real-time furnace (means of 32 frames): 0.9988 for smooth and thin-walled glass (delta
+    interfaces, gated within 0.002; a GGX lobe at the roughness floor measured 0.9964); 0.996 at
+    roughness 0.25 and 0.5 (0.998 over 128 frames, as the denoiser history fills), gated within 0.005 (4 interfaces without the terminal ray measured
     0.986 and 0.927).
   - Sun through rough glass (sun right behind a sphere, 32-frame mean against Converge): within
     5 %, measured −1.4 % at roughness 0.25 and +0.3 % at 0.5 (−20 % and −25 % without interface
     NEE).
+  - Denoiser (rough glass sphere at 0.5 under a sun behind it, TAAU at scale 1, mean of the last 16
+    of 64 frames against Converge): ratio within 6 % and temporal deviation ≤ 2 % of the mean,
+    measured 0.962 and 0.7 % (0.855 and 5.5 % with the history at one frame and no spatial pass).
   - TIR: leak exactly 0 in both modes (the reference leaked 3·10⁻⁶ through the GGX tail before
     smooth interfaces became deltas).
   - Beer–Lambert, 1, 2 and 4 cm at IOR 1: within 0.1 % in both modes.

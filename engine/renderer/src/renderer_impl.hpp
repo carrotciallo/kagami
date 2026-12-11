@@ -172,6 +172,8 @@ struct Pipelines {
     /// Nearest refracting surface per pixel, shaded by translucentResolve (docs/rendering.md §9.2).
     rhi::PipelineHandle translucentPrepass;
     rhi::PipelineHandle translucentResolve;
+    rhi::PipelineHandle translucentTemporal; ///< Translucent denoiser (docs/rendering.md §9.2).
+    rhi::PipelineHandle translucentSpatial;
     rhi::PipelineHandle translucentComposite;
     rhi::PipelineHandle particles; ///< Billboards of the translucent pass (docs/rendering.md §9.3).
     rhi::PipelineHandle resolve;
@@ -200,12 +202,14 @@ struct Pipelines {
     rhi::PipelineHandle skyImportance;
     rhi::PipelineHandle aerialPerspective;
 
-    [[nodiscard]] std::array<rhi::PipelineHandle, 32> all() const {
+    [[nodiscard]] std::array<rhi::PipelineHandle, 34> all() const {
         return {visbuffer,
                 visbufferMasked,
                 translucent,
                 translucentPrepass,
                 translucentResolve,
+                translucentTemporal,
+                translucentSpatial,
                 translucentComposite,
                 particles,
                 resolve,
@@ -273,6 +277,17 @@ struct FrameIds {
     rg::TextureId output;
     rg::TextureId taauHistoryIn;
     rg::TextureId taauHistoryOut;
+    /// Refracting translucent layer and its denoiser (translucent.cpp, §9.2).
+    struct Refraction {
+        rg::TextureId visibility;
+        rg::TextureId guide;
+        rg::TextureId layer;
+        rg::TextureId scratch;
+        rg::TextureId historyIn;
+        rg::TextureId historyOut;
+        rg::TextureId instancesIn;
+        rg::TextureId instancesOut;
+    } refraction;
     rg::TextureId hudless;
     rg::TextureId target;
     rg::BufferId readback;
@@ -383,6 +398,14 @@ struct Renderer::Impl {
     bool upscaled = false; ///< This frame runs TAAU.
     std::array<HistoryTexture, 2> taauHistory{};
     platform::Extent taauExtent;
+    /// Translucent denoiser (translucent.cpp, §9.2): ping-pong history (Rgba32Float: rgb, history
+    /// length) and refracting instance per pixel (R32Uint), created by the first frame with a
+    /// refracting instance; translucentValid when the previous frame wrote the [historyParity] set.
+    std::array<HistoryTexture, 2> translucentHistory{};
+    std::array<HistoryTexture, 2> translucentInstances{};
+    platform::Extent translucentExtent;
+    bool translucentValid = false;
+    bool refracting = false;       ///< This frame has refracting instances (translucent_prepass).
     std::uint32_t jitterIndex = 0; ///< Halton phase of this frame.
     float taauMaxHistory = 16.0F;  ///< max(16, phaseCount).
     gpu::Float2 jitter{};          ///< Internal pixels (gpu::FrameConstants::jitter).
@@ -519,6 +542,7 @@ private:
     void declareAccumulation(const FrameDesc& frame);
     /// Temporal (denoise.cpp): the engine denoiser and remodulate, writing `ids.radiance`.
     [[nodiscard]] Result<void> ensureDenoiser(platform::Extent extent);
+    [[nodiscard]] Result<void> ensureTranslucentHistory(platform::Extent extent);
     void declareDenoiser(bool reset);
     /// TAAU (taau.cpp): picks this frame's extents and jitter, before writeScene().
     [[nodiscard]] Result<void> beginUpscaling(const FrameDesc& frame,
@@ -529,9 +553,9 @@ private:
     void declareTaau(bool reset);
     /// Temporal and Mean (translucent.cpp): forward translucency over `ids.radiance`. Converge
     /// frames have no translucent draws: the reference traces those instances itself.
-    void declareTranslucent();
-    void declareRefraction(rg::TextureId& translucent);
-    void declareBlending(rg::TextureId& translucent, bool refracting);
+    void declareTranslucent(bool reset);
+    void declareRefraction(rg::TextureId& translucent, bool reset);
+    void declareBlending(rg::TextureId& translucent);
     void declareOutput(const FrameDesc& frame, const FrameTarget& target);
     /// After a frame executes: marks what it wrote and flips the history parity.
     void commitHistories(Accumulation accumulation);
