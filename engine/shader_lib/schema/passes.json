@@ -92,6 +92,11 @@
           "type": "address",
           "pointee": "FrameConstants",
           "doc": "FrameConstants"
+        },
+        {
+          "name": "taskBase",
+          "type": "uint32",
+          "doc": "First FrameConstants::tasks entry of this draw; task workgroup i reads tasks[taskBase + i]."
         }
       ]
     },

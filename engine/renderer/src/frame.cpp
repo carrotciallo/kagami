@@ -237,10 +237,22 @@ void Renderer::Impl::declareGeometry(bool readbackDepth) {
                                                        .depth = &depthAttachment,
                                                        .width = frameExtent.width,
                                                        .height = frameExtent.height});
-        if (taskCount > 0) {
-            c.commands().bindPipeline(pipelines.visbuffer);
-            c.commands().pushConstants(gpu::VisBufferParams{.frame = frameAddress});
-            c.commands().drawMeshTasks(taskCount, 1, 1);
+        // One draw per non-empty bucket (docs/rendering.md §8.1, §8.2): opaque then alpha
+        // cutout, each back-face culled for single-sided and unculled for double-sided
+        // instances.
+        for (std::size_t bucket = 0; bucket < kVisBuckets; ++bucket) {
+            const std::uint32_t first = taskOffsets[bucket];
+            const std::uint32_t count = taskOffsets[bucket + 1] - first;
+            if (count == 0) {
+                continue;
+            }
+            const bool masked = bucket >= visBucket(true, false);
+            const bool doubleSided = (bucket % 2U) != 0U;
+            c.commands().bindPipeline(masked ? pipelines.visbufferMasked : pipelines.visbuffer);
+            c.commands().setCullMode(doubleSided ? rhi::CullMode::None : rhi::CullMode::Back);
+            c.commands().pushConstants(
+                gpu::VisBufferParams{.frame = frameAddress, .taskBase = first});
+            c.commands().drawMeshTasks(count, 1, 1);
         }
         c.commands().endRendering();
     });

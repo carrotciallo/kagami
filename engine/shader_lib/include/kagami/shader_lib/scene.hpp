@@ -45,6 +45,16 @@ inline constexpr std::uint32_t kMaterialDoubleSided = 1U << 2U;
 inline constexpr std::uint32_t kMaterialExtension = 1U << 3U;
 /// transmission > 0: drawn only by the translucent pass (docs/rendering.md §9).
 inline constexpr std::uint32_t kMaterialTransmission = 1U << 4U;
+/// TLAS instance mask bits (docs/rendering.md §8.3): opaque and alpha-cutout instances.
+inline constexpr std::uint32_t kTlasMaskOpaque = 1U << 0U;
+/// Instances whose material has kMaterialTransmission.
+inline constexpr std::uint32_t kTlasMaskTransmissive = 1U << 1U;
+/// Alpha-blended instances; they cast no shadows in Phase 7a.
+inline constexpr std::uint32_t kTlasMaskAlphaBlend = 1U << 2U;
+/// Instance mask of shadow rays: kTlasMaskOpaque | kTlasMaskTransmissive.
+inline constexpr std::uint32_t kRayMaskShadow = 3U;
+/// Instance mask of primary-equivalent and reflection rays.
+inline constexpr std::uint32_t kRayMaskAll = 255U;
 /// BSDF LUT resolution along cos(theta_v) and perceptual roughness.
 inline constexpr std::uint32_t kBsdfLutSize = 32U;
 /// IOR samples of the transmission LUT, spanning [1, 3].

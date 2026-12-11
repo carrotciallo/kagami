@@ -397,7 +397,8 @@ if(NOT CMAKE_CROSSCOMPILING)
         renderer/renderer_ies_test.cpp
         renderer/renderer_restir_test.cpp
         renderer/renderer_denoise_test.cpp
-        renderer/renderer_specular_test.cpp)
+        renderer/renderer_specular_test.cpp
+        renderer/renderer_geometry_test.cpp)
     # kagami::runtime only for buildMeshlets (the renderer uploads prebuilt meshlets);
     # kagami_cooker for the IES cooker that feeds the profile gates.
     target_link_libraries(kagami_renderer_gpu_tests PRIVATE kagami::renderer kagami::runtime

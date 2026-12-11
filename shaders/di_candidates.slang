@@ -13,6 +13,7 @@ import "common/lighting.slang";
 import "common/random.slang";
 import "common/restir_di.slang";
 import "common/restir_di_candidates.slang";
+import "common/trace.slang";
 
 [[vk::push_constant]] ConstantBuffer<DiCandidatesParams> gParams;
 
@@ -57,7 +58,7 @@ DiReservoir initialReservoir(FrameConstants* frame, DiReceiver r, uint tile, ino
     {
         // The BSDF candidate's own ray already tested its visibility.
         DiEval e = evaluateSample(frame, reservoir.sample, r);
-        if (!unoccluded(frame.tlas, offsetRayOrigin(r.position, r.geometric), e.direction, e.distance))
+        if (!unoccluded(frame, offsetRayOrigin(r.position, r.geometric), e.direction, e.distance))
         {
             reservoir.sample = noSample();
             reservoir.weight = 0.0;

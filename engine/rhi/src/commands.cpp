@@ -307,6 +307,11 @@ void CommandList::pushConstants(std::span<const std::byte> data) {
                        static_cast<std::uint32_t>(data.size()), data.data());
 }
 
+void CommandList::setCullMode(CullMode mode) {
+    const detail::CommandListState& s = detail::openCommandList(state_, frame_);
+    vkCmdSetCullMode(s.commandBuffer, vk::toVk(mode));
+}
+
 void CommandList::dispatch(std::uint32_t x, std::uint32_t y, std::uint32_t z) {
     const detail::CommandListState& s = detail::openCommandList(state_, frame_);
     KAGAMI_ASSERT(!s.inRendering, "dispatch() inside dynamic rendering");

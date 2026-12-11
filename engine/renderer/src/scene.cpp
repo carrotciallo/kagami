@@ -155,6 +155,31 @@ buildLights(const FrameDesc& frame, const Vec3d& origin, double viewRadius,
     return sun;
 }
 
+// Where an instance's material sends it: its VisBuffer bucket and its TLAS mask and flags
+// (docs/rendering.md §8.2, §8.3). Cutout instances run the alpha test in every ray query; the rest
+// are forced opaque.
+struct InstanceRouting {
+    std::size_t bucket = 0;
+    std::uint32_t tlasMask = gpu::kTlasMaskOpaque;
+    std::uint32_t tlasFlags = rhi::kInstanceForceOpaque;
+};
+
+InstanceRouting routeInstance(std::uint32_t materialFlags) {
+    const std::uint32_t alphaMode = materialFlags & gpu::kMaterialAlphaModeMask;
+    const bool masked = alphaMode == gpu::kAlphaModeMask;
+    const bool doubleSided = (materialFlags & gpu::kMaterialDoubleSided) != 0U;
+    InstanceRouting routing{.bucket = visBucket(masked, doubleSided)};
+    if (alphaMode == gpu::kAlphaModeBlend) {
+        routing.tlasMask = gpu::kTlasMaskAlphaBlend;
+    } else if ((materialFlags & gpu::kMaterialTransmission) != 0U) {
+        routing.tlasMask = gpu::kTlasMaskTransmissive;
+    }
+    if (masked) {
+        routing.tlasFlags = rhi::kInstanceForceNoOpaque;
+    }
+    return routing;
+}
+
 template <typename T>
 void writeSection(std::span<std::byte> bytes, std::uint64_t offset, std::span<const T> data) {
     if (data.empty()) {
@@ -199,26 +224,28 @@ Result<void> Renderer::Impl::growTlas(FrameSlot& slot, std::uint32_t capacity) c
     return {};
 }
 
-Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent extent,
-                                        std::uint32_t slotIndex) {
-    FrameSlot& slot = slots[slotIndex];
-    const Vec3d origin = frame.camera.position;
-
+Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d& origin) {
     auto& instances = scratchInstances;
     auto& tasks = scratchTasks;
+    auto& bucketTasks = scratchBucketTasks;
     auto& tlasInstances = scratchTlasInstances;
     instances.clear();
     tasks.clear();
+    for (auto& bucket : bucketTasks) {
+        bucket.clear();
+    }
     tlasInstances.clear();
     instances.reserve(frame.instances.size());
     tlasInstances.reserve(frame.instances.size());
     lastTriangles = 0;
     for (const InstanceDesc& desc : frame.instances) {
         const MeshResource* mesh = meshes.get(desc.mesh);
-        if (mesh == nullptr || !materials.contains(desc.material)) {
+        const MaterialGpu* material = materials.get(desc.material);
+        if (mesh == nullptr || material == nullptr) {
             return makeError(ErrorCode::InvalidArgument,
                              "instance names an unknown mesh or material");
         }
+        const InstanceRouting routing = routeInstance(material->record.flags);
         const auto index = static_cast<std::uint32_t>(instances.size());
         const gpu::Float3x4 transform = objectToWorld(desc.current, origin);
         instances.push_back(
@@ -229,14 +256,34 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
                                 .material = desc.material.index(),
                                 .entity = desc.entity,
                                 .flags = desc.lightProxy ? gpu::kInstanceLightProxy : 0U});
+        auto& bucket = bucketTasks[routing.bucket];
         for (std::uint32_t base = 0; base < mesh->meshletCount; base += gpu::kTaskMeshlets) {
-            tasks.push_back(gpu::TaskItem{.instance = index, .meshletBase = base});
+            bucket.push_back(gpu::TaskItem{.instance = index, .meshletBase = base});
         }
         tlasInstances.push_back(rhi::makeInstance(transform,
                                                   device->accelerationStructureAddress(mesh->blas),
-                                                  index, 0xFFU, rhi::kInstanceForceOpaque));
+                                                  index, routing.tlasMask, routing.tlasFlags));
         lastTriangles += mesh->triangleCount;
     }
+    for (std::size_t b = 0; b < kVisBuckets; ++b) {
+        taskOffsets[b] = static_cast<std::uint32_t>(tasks.size());
+        tasks.insert(tasks.end(), bucketTasks[b].begin(), bucketTasks[b].end());
+    }
+    taskOffsets[kVisBuckets] = static_cast<std::uint32_t>(tasks.size());
+    return {};
+}
+
+Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent extent,
+                                        std::uint32_t slotIndex) {
+    FrameSlot& slot = slots[slotIndex];
+    const Vec3d origin = frame.camera.position;
+
+    if (auto gathered = gatherInstances(frame, origin); !gathered) {
+        return gathered;
+    }
+    auto& instances = scratchInstances;
+    const auto& tasks = scratchTasks;
+    const auto& tlasInstances = scratchTlasInstances;
     auto& meshRecords = scratchMeshes;
     meshRecords.clear();
     meshRecords.reserve(meshOrder.size());

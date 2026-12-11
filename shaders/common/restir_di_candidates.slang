@@ -12,6 +12,7 @@ import "common/geometry.slang";
 import "common/lights.slang";
 import "common/material.slang";
 import "common/restir_di.slang";
+import "common/trace.slang";
 
 // §4.1 emitter selection: a lights[] index, an alias-table index (>= lightCount) of an emissive
 // triangle, kDiLightSky, or kDiLightNone when nothing can be selected.
@@ -147,13 +148,9 @@ DiSample traceBsdfCandidate(FrameConstants* frame, DiReceiver r, float3 u, out f
     ray.Direction = d;
     ray.TMin = 0.0;
     ray.TMax = 1e30;
-    RayQuery<RAY_FLAG_FORCE_OPAQUE> query;
-    query.TraceRayInline(gAccelerationStructures[NonUniformResourceIndex(frame.tlas)], RAY_FLAG_NONE, 0xFF, ray);
-    while (query.Proceed())
-    {
-    }
-    bool hit = query.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
-    float geometry = hit ? query.CommittedRayT() : 1e30;
+    TraceHit closest;
+    bool hit = traceClosest(frame, ray, kRayMaskAll, 0.0, closest);
+    float geometry = hit ? closest.distance : 1e30;
 
     // Analytic emitters: a light's own proxy surface coincides with it, so allow 1 % slack.
     DiSample s = noSample();
@@ -170,13 +167,13 @@ DiSample traceBsdfCandidate(FrameConstants* frame, DiReceiver r, float3 u, out f
     }
     if (s.light == kDiLightNone && hit)
     {
-        uint instance = query.CommittedInstanceID();
+        uint instance = closest.instance;
         if (!isEmitterInstance(frame, instance) || (frame.instances[instance].flags & kInstanceLightProxy) != 0)
         {
             return noSample();
         }
-        float2 b = query.CommittedTriangleBarycentrics();
-        uint primitive = query.CommittedPrimitiveIndex();
+        float2 b = closest.barycentrics;
+        uint primitive = closest.primitive;
         MeshRecord mesh = frame.meshes[frame.instances[instance].mesh];
         Surface hitSurface = interpolateSurface(frame, instance, primitiveIndices(mesh, primitive),
                                                 float3(1.0 - b.x - b.y, b.x, b.y), d);

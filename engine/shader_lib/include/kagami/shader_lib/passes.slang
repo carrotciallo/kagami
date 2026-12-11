@@ -20,6 +20,8 @@ static const uint kEncodingPq = 1u;
 struct VisBufferParams
 {
     FrameConstants* frame;
+    uint taskBase;
+    uint padding;
 };
 
 struct GBufferSlots

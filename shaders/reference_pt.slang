@@ -55,11 +55,6 @@ struct PathHit
     uint primitive;
 };
 
-float alphaCutoff(MaterialRecord record)
-{
-    return float(record.flags >> 16) / 65535.0;
-}
-
 // Closest triangle along the segment, with its surface and material. False on a miss.
 bool traceHit(FrameConstants* frame, float3 origin, float3 direction, float maxDistance, float traveled,
               out PathHit hit)
