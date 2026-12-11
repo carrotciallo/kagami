@@ -11,9 +11,13 @@
 //   absorption inside volumes; thin-walled surfaces (thickness 0) transmit without bending;
 // - alpha-blended surfaces pass with probability 1 - alpha (stochastic transparency), cut-out
 //   texels always; neither casts shadows below its cutoff, and blended surfaces cast none;
-// - caustics rule (§9.5): shadow rays treat transmissive occluders as straight-line attenuators
-//   (transmission, 1 - F, Beer-Lambert) with NEE weight 1, so a light reached by a BSDF sample
-//   that refracted after an opaque vertex adds nothing, and that includes emissive triangles.
+// - caustics rule (§9.5): shadow rays from opaque vertices treat transmissive occluders as
+//   straight-line attenuators (transmission, 1 - F, Beer-Lambert) with NEE weight 1, so after an
+//   opaque vertex the path adds no light through refraction, from NEE or from BSDF hits, and
+//   that includes emissive triangles. On a dielectric interface NEE also samples the rough
+//   refraction lobe (a light behind the surface), MIS-weighted like reflection, and its shadow
+//   rays stop at transmissive surfaces: light through further glass is the BSDF path's, never
+//   both. Thin-walled transmission undoes the bend, so NEE leaves it to BSDF hits (weight 1).
 //   The uniform environment and the ground below the atmosphere's horizon have no NEE, so BSDF
 //   samples always collect them; so do emissive surfaces NEE leaves out (blended, cut-out,
 //   transmissive). The camera sees directional disks (suns) directly.
@@ -119,8 +123,8 @@ struct Visibility
 };
 
 // Straight-line visibility of a light sample (§9.5): blended surfaces and cut-out texels pass,
-// transmissive surfaces attenuate, anything else blocks.
-Visibility shadowRay(FrameConstants* frame, float3 origin, float3 direction, float distance)
+// transmissive surfaces attenuate (or, with `glassBlocks`, block), anything else blocks.
+Visibility shadowRay(FrameConstants* frame, float3 origin, float3 direction, float distance, bool glassBlocks)
 {
     Visibility r;
     r.transmittance = float3(1.0);
@@ -139,7 +143,7 @@ Visibility shadowRay(FrameConstants* frame, float3 origin, float3 direction, flo
                       (alphaMode == kAlphaModeMask && hit.material.alpha < alphaCutoff(record));
         if (!passes)
         {
-            if (hit.transmission <= 0.0)
+            if (hit.transmission <= 0.0 || glassBlocks)
             {
                 r.transmittance = float3(0.0);
                 return r;
@@ -189,7 +193,7 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
     float3 radiance = float3(0.0);
     float previousPdf = 0.0;          // BSDF pdf of `direction`, for MIS of emitter hits.
     float3 previousPosition = float3(0.0); // The vertex `direction` leaves, where NEE sampled.
-    bool previousTransmitted = false; // NEE never produces refracted directions: weight 1.
+    bool previousUnsampled = false;   // NEE cannot produce `direction` (thin-walled): weight 1.
     bool scatteredOpaque = false;     // The path has scattered at a non-transmissive surface.
     bool causticSegment = false;      // Refracted since that opaque vertex: lights are NEE's.
 
@@ -207,7 +211,7 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
                 if (intersectLight(frame.lights[i], origin, direction, lh) &&
                     (!found || lh.distance <= hit.distance * 1.001 + 1e-4))
                 {
-                    float w = previousTransmitted
+                    float w = previousUnsampled
                                   ? 1.0
                                   : powerHeuristic(previousPdf, lightSelectionPdf(frame, i) * lh.pdf);
                     radiance += throughput * lh.radiance * w;
@@ -225,7 +229,7 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
             else if (skyPdf > 0.0)
             {
                 // NEE samples the sky too: MIS, and nothing through a caustic segment.
-                float w = previousTransmitted ? 1.0 : powerHeuristic(previousPdf, skyPdf);
+                float w = previousUnsampled ? 1.0 : powerHeuristic(previousPdf, skyPdf);
                 environment *= causticSegment ? 0.0 : w;
             }
             radiance += throughput * environment;
@@ -245,7 +249,7 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
             // NEE samples this triangle too: MIS, and nothing through a caustic segment.
             if (!causticSegment)
             {
-                float w = previousTransmitted
+                float w = previousUnsampled
                               ? 1.0
                               : powerHeuristic(previousPdf, emissiveHitPdf(frame, hit.instance, hit.primitive,
                                                                            previousPosition, s.position));
@@ -268,26 +272,31 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
         if (opaqueVertex)
         {
             ++bounces;
+            scatteredOpaque = true;
+            causticSegment = false;
         }
         else
         {
             ++interfaces;
         }
         bool continues = indirectOn && bounces < kMaxBounces && interfaces < kMaxInterfaceEvents;
-        if (lightsOn)
+        // No NEE through a caustic segment: its lights belong to the opaque vertex's shadow rays.
+        if (lightsOn && !causticSegment)
         {
             uint kind;
             LightSample ls = sampleEmitters(frame, s.position, float3(random.next(), random.next2()), kind);
-            // Light from behind the surface reaches only a diffuse transmitter (§3.1).
+            // Light from behind the surface reaches a diffuse transmitter (§3.1) and, refracted, a
+            // dielectric volume's interface, unless an opaque vertex came first (a caustic).
             bool behind = dot(ls.direction, s.geometricNormal) <= 0.0;
             float3 shadowOrigin = offsetRayOrigin(s.position, behind ? -s.geometricNormal : s.geometricNormal);
-            if (ls.valid && (!behind || m.diffuseTransmission > 0.0))
+            bool refracts = volume && !scatteredOpaque;
+            if (ls.valid && (!behind || m.diffuseTransmission > 0.0 || refracts))
             {
                 BsdfValue f = evaluateBsdf(frame.bsdfLuts, m, v, ls.direction, inside);
                 float3 contribution = (f.diffuse + f.specular) * ls.value;
                 if (any(contribution > 0.0))
                 {
-                    Visibility vis = shadowRay(frame, shadowOrigin, ls.direction, ls.distance);
+                    Visibility vis = shadowRay(frame, shadowOrigin, ls.direction, ls.distance, !opaqueVertex);
                     float w = 1.0;
                     if (ls.pdf > 0.0 && continues && !vis.throughTransmissive)
                     {
@@ -331,18 +340,13 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
                              1e-4 * s.geometricNormal);
         }
         throughput *= bs.weight;
-        if (opaqueVertex)
-        {
-            scatteredOpaque = true;
-            causticSegment = false;
-        }
         if (bs.transmitted && scatteredOpaque)
         {
             causticSegment = true;
         }
         previousPdf = bs.pdf;
         previousPosition = s.position;
-        previousTransmitted = bs.transmitted;
+        previousUnsampled = bs.transmitted && !volume;
 
         if (vertex >= kRouletteBounce)
         {

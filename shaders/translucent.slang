@@ -248,7 +248,9 @@ TranslucentOut translucentMain(VertexOut vertex, uint triangle : SV_PrimitiveID)
     bool blend = (frame.materials[s.material].flags & kMaterialAlphaModeMask) == kAlphaModeBlend;
     float alpha = blend ? x.material.alpha : 1.0;
     TranslucentOut result;
-    result.color = all(isfinite(radiance)) ? float4(radiance * (alpha * frame.exposure), alpha) : float4(0.0);
+    // The target is Rgba16Float: a rare bright sample above its range would store +inf.
+    float3 exposed = min(radiance * (alpha * frame.exposure), float3(6e4));
+    result.color = all(isfinite(radiance)) ? float4(exposed, alpha) : float4(0.0);
     result.reactive = max(blend ? alpha : 0.0, refracts ? kRefractionReactive : 0.0);
     return result;
 }
