@@ -181,7 +181,7 @@ TEST_CASE("M7 reference fog: homogeneous extinction matches Beer–Lambert") {
                               .directLighting = false,
                               .indirectLighting = false,
                               .accumulation = renderer::Accumulation::Converge};
-    const std::size_t center = (kExtent.height / 2) * kExtent.width + (kExtent.width / 2);
+    const std::size_t center = ((kExtent.height / 2) * kExtent.width) + (kExtent.width / 2);
     CHECK(meanRadiance(f.render(frame, target), center) == doctest::Approx(1.0));
     constexpr float kExtinction = 0.025F;
     frame.referenceFogExtinction = kExtinction;
