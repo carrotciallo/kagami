@@ -4,7 +4,7 @@
 // front with the VisBuffer task and mesh stages and this fragment stage, which shades each surface
 // in full: RIS direct light, the radiance cache and one reflection ray for the reflected light, and
 // for transmissive materials one refracted path through up to kMaxRefractionInterfaces
-// interfaces, with NEE at each interface it crosses and MIS against the emitters it hits, as in
+// interfaces and a terminal ray, with NEE at each interface it crosses and MIS against the emitters it hits, as in
 // the reference. Output is premultiplied exposed radiance over the opaque image, plus the
 // reactive mask by maximum; translucent_composite.slang then lays it over the radiance target.
 // With indirect lighting off a surface shows only its emission and NEE, as in the reference.
@@ -26,7 +26,13 @@ import "common/restir_di.slang";
 
 [[vk::push_constant]] ConstantBuffer<VisBufferParams> gParams;
 
-static const uint kMaxRefractionInterfaces = 4;
+// Interfaces the refracted path crosses (§9.2). From kRefractionRouletteInterface on, Russian
+// roulette on the throughput ends absorbed paths early. A path still going after the last one takes
+// a terminal ray that skips transmissive instances, which keeps the light rough interfaces trap by
+// internal reflection (a 4-interface cap lost 7 % of it at roughness 0.5) at the cost of the
+// remaining bends, Fresnel and absorption.
+static const uint kMaxRefractionInterfaces = 8;
+static const uint kRefractionRouletteInterface = 2;
 // Light candidates per RIS estimate (§9.1): reactive pixels get little temporal accumulation, so
 // one NEE sample, which picks between a sun and the sky at random, flickers.
 static const uint kRisCandidates = 4;
@@ -113,8 +119,7 @@ float3 risDirect(FrameConstants* frame, float3 p, float3 geometric, float3 n, fl
 // interface from outside. Its shadow ray stops at transmissive surfaces: light through further
 // glass is the BSDF path's (mirrorEmission), which this sample MIS-weights against, never both.
 // Emissive triangles stay the BSDF path's (weight 1): a hit carries no triangle to weight.
-float3 interfaceDirect(FrameConstants* frame, PathVertex y, BsdfLobes lobes, bool inside, bool continues,
-                       inout Random random)
+float3 interfaceDirect(FrameConstants* frame, PathVertex y, BsdfLobes lobes, bool inside, inout Random random)
 {
     uint kind;
     LightSample ls = sampleEmitters(frame, y.position, float3(random.next(), random.next2()), kind);
@@ -132,8 +137,8 @@ float3 interfaceDirect(FrameConstants* frame, PathVertex y, BsdfLobes lobes, boo
     {
         return float3(0.0);
     }
-    // The last interface's BSDF sample is never traced: NEE alone covers its lights.
-    float w = continues && ls.pdf > 0.0 ? powerHeuristic(ls.pdf, lobesPdf(lobes, n, y.v, ls.direction)) : 1.0;
+    // The path always traces its BSDF sample on (the terminal ray past the last interface).
+    float w = ls.pdf > 0.0 ? powerHeuristic(ls.pdf, lobesPdf(lobes, n, y.v, ls.direction)) : 1.0;
     return contribution * w;
 }
 
@@ -161,8 +166,8 @@ static const uint kChainRefraction = 2; // One path through the dielectric inter
 // reflection, which collects emitters by hitting them; NEE covers the rest (as ReSTIR DI and
 // spec_trace split it, §4.3). The refracted path crosses dielectric interfaces with Beer-Lambert
 // absorption inside volumes; thin-walled surfaces transmit without bending. Both rays end at the
-// first surface they shade (for refraction the first non-transmissive one), or the refracted path
-// after kMaxRefractionInterfaces interfaces. The chains share one shadeVertex and one traceVertex
+// first surface they shade (for refraction the first non-transmissive one, or the terminal ray's
+// hit past kMaxRefractionInterfaces interfaces), or on Russian roulette. The chains share one shadeVertex and one traceVertex
 // call site: drivers inline every call, and with a site per chain the GPU-assisted validation
 // build of this pipeline took a minute and GiBs of host memory to compile (#44).
 float3 translucentRadiance(FrameConstants* frame, PathVertex x, inout Random random)
@@ -215,7 +220,7 @@ float3 translucentRadiance(FrameConstants* frame, PathVertex x, inout Random ran
                 direction = -x.v;
             }
             origin = offsetRayOrigin(x.position, -x.geometric);
-            segments = kMaxRefractionInterfaces;
+            segments = kMaxRefractionInterfaces + 1;
         }
         float3 sum = float3(0.0);
         bool shade = segments == 0;
@@ -223,7 +228,9 @@ float3 translucentRadiance(FrameConstants* frame, PathVertex x, inout Random ran
         for (uint i = 0; i < segments; ++i)
         {
             PathVertex y;
-            bool found = traceVertex(frame, origin, direction, 0.0, y);
+            bool terminal = chain == kChainRefraction && i == kMaxRefractionInterfaces;
+            uint mask = terminal ? kRayMaskAll & ~kTlasMaskTransmissive : kRayMaskAll;
+            bool found = traceVertex(frame, origin, direction, 0.0, mask, y);
             sum += throughput * mirrorEmission(frame, origin, direction, found, y, bsdfPdf);
             if (!found)
             {
@@ -233,7 +240,7 @@ float3 translucentRadiance(FrameConstants* frame, PathVertex x, inout Random ran
             {
                 throughput *= volumeTransmittance(y.material, y.distance);
             }
-            if (chain == kChainMirror || y.lobes.dielectric <= 0.0)
+            if (chain == kChainMirror || terminal || y.lobes.dielectric <= 0.0)
             {
                 v = y;
                 base = directLightingOn(frame) || y.lightProxy ? float3(0.0) : y.material.emission;
@@ -247,7 +254,7 @@ float3 translucentRadiance(FrameConstants* frame, PathVertex x, inout Random ran
             if (rough)
             {
                 BsdfLobes lobes = inside ? decompose(frame.bsdfLuts, y.material, y.v, true) : y.lobes;
-                sum += throughput * interfaceDirect(frame, y, lobes, inside, i + 1 < segments, random);
+                sum += throughput * interfaceDirect(frame, y, lobes, inside, random);
             }
             BsdfSample bs = sampleBsdf(frame.bsdfLuts, y.material, y.v, float3(random.next(), random.next2()), inside);
             if (bs.pdf <= 0.0 || all(bs.weight <= 0.0))
@@ -263,6 +270,15 @@ float3 translucentRadiance(FrameConstants* frame, PathVertex x, inout Random ran
                 bsdfPdf = 0.0;
             }
             throughput *= bs.weight;
+            if (i + 1 >= kRefractionRouletteInterface)
+            {
+                float survive = saturate(max(throughput.x, max(throughput.y, throughput.z)));
+                if (random.next() >= survive)
+                {
+                    break;
+                }
+                throughput /= survive;
+            }
             bool behind = dot(direction, y.geometric) < 0.0;
             origin = offsetRayOrigin(y.position, behind ? -y.geometric : y.geometric);
         }

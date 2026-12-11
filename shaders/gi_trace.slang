@@ -42,7 +42,7 @@ GiReservoir initialReservoir(FrameConstants* frame, DiReceiver r, inout Random r
                         : (1.0 - back) * max(nl, kBsdfMinCos) + back * max(-nl, 0.0)) /
                 kPi;
     PathVertex x;
-    if (!traceVertex(frame, receiverOrigin(r, direction), direction, kGiTextureLod, x))
+    if (!traceVertex(frame, receiverOrigin(r, direction), direction, kGiTextureLod, kRayMaskAll, x))
     {
         BsdfValue f = evaluateLobes(indirectLobes(r), n, r.v, direction);
         float3 incident = missRadiance(frame, direction) / pdf;

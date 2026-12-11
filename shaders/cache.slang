@@ -96,7 +96,7 @@ void cacheUpdateMain(uint3 id : SV_DispatchThreadID)
         // A ray out of the back of the G-buffer pixel first undoes its pull towards the camera.
         float3 origin = behind ? offsetRayOrigin(k == 0 ? position / (1.0 - kGBufferPullback) : position, -geometric)
                                : offsetRayOrigin(position, geometric);
-        if (!traceVertex(frame, origin, direction, kTrainingTextureLod, x))
+        if (!traceVertex(frame, origin, direction, kTrainingTextureLod, kRayMaskAll, x))
         {
             tail = missRadiance(frame, direction);
             break;

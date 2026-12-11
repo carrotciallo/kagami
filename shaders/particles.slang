@@ -99,7 +99,7 @@ float3 indirect(FrameConstants* frame, float3 p, float3 n, inout Random random)
     float3 side = random.next() < 0.5 ? n : -n;
     float3 direction = sampleCosineHemisphere(side, random.next2());
     PathVertex y;
-    if (!traceVertex(frame, p, direction, 0.0, y))
+    if (!traceVertex(frame, p, direction, 0.0, kRayMaskAll, y))
     {
         return missRadiance(frame, direction);
     }
