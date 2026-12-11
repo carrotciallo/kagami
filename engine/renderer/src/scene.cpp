@@ -155,6 +155,31 @@ buildLights(const FrameDesc& frame, const Vec3d& origin, double viewRadius,
     return sun;
 }
 
+// Where an instance's material sends it: its VisBuffer bucket and its TLAS mask and flags
+// (docs/rendering.md §8.2, §8.3). Cutout instances run the alpha test in every ray query; the rest
+// are forced opaque.
+struct InstanceRouting {
+    std::size_t bucket = 0;
+    std::uint32_t tlasMask = gpu::kTlasMaskOpaque;
+    std::uint32_t tlasFlags = rhi::kInstanceForceOpaque;
+};
+
+InstanceRouting routeInstance(std::uint32_t materialFlags) {
+    const std::uint32_t alphaMode = materialFlags & gpu::kMaterialAlphaModeMask;
+    const bool masked = alphaMode == gpu::kAlphaModeMask;
+    const bool doubleSided = (materialFlags & gpu::kMaterialDoubleSided) != 0U;
+    InstanceRouting routing{.bucket = visBucket(masked, doubleSided)};
+    if (alphaMode == gpu::kAlphaModeBlend) {
+        routing.tlasMask = gpu::kTlasMaskAlphaBlend;
+    } else if ((materialFlags & gpu::kMaterialTransmission) != 0U) {
+        routing.tlasMask = gpu::kTlasMaskTransmissive;
+    }
+    if (masked) {
+        routing.tlasFlags = rhi::kInstanceForceNoOpaque;
+    }
+    return routing;
+}
+
 template <typename T>
 void writeSection(std::span<std::byte> bytes, std::uint64_t offset, std::span<const T> data) {
     if (data.empty()) {
@@ -224,20 +249,7 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
             return makeError(ErrorCode::InvalidArgument,
                              "instance names an unknown mesh or material");
         }
-        const std::uint32_t materialFlags = material->record.flags;
-        const std::uint32_t alphaMode = materialFlags & gpu::kMaterialAlphaModeMask;
-        const bool masked = alphaMode == gpu::kAlphaModeMask;
-        const bool doubleSided = (materialFlags & gpu::kMaterialDoubleSided) != 0U;
-        // TLAS mask and flags (docs/rendering.md §8.2, §8.3): cutout instances run the alpha
-        // test in every ray query; the rest are forced opaque.
-        std::uint32_t tlasMask = gpu::kTlasMaskOpaque;
-        if (alphaMode == gpu::kAlphaModeBlend) {
-            tlasMask = gpu::kTlasMaskAlphaBlend;
-        } else if ((materialFlags & gpu::kMaterialTransmission) != 0U) {
-            tlasMask = gpu::kTlasMaskTransmissive;
-        }
-        const std::uint32_t tlasFlags =
-            masked ? rhi::kInstanceForceNoOpaque : rhi::kInstanceForceOpaque;
+        const InstanceRouting routing = routeInstance(material->record.flags);
         const auto index = static_cast<std::uint32_t>(instances.size());
         const gpu::Float3x4 transform = objectToWorld(desc.current, origin);
         instances.push_back(
@@ -248,13 +260,13 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
                                 .material = desc.material.index(),
                                 .entity = desc.entity,
                                 .flags = desc.lightProxy ? gpu::kInstanceLightProxy : 0U});
-        auto& bucket = bucketTasks[visBucket(masked, doubleSided)];
+        auto& bucket = bucketTasks[routing.bucket];
         for (std::uint32_t base = 0; base < mesh->meshletCount; base += gpu::kTaskMeshlets) {
             bucket.push_back(gpu::TaskItem{.instance = index, .meshletBase = base});
         }
         tlasInstances.push_back(rhi::makeInstance(transform,
                                                   device->accelerationStructureAddress(mesh->blas),
-                                                  index, tlasMask, tlasFlags));
+                                                  index, routing.tlasMask, routing.tlasFlags));
         lastTriangles += mesh->triangleCount;
     }
     for (std::size_t b = 0; b < kVisBuckets; ++b) {
