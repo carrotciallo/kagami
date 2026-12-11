@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <kagami/core/agx.hpp>
 #include <kagami/core/color.hpp>
 #include <kagami/core/math.hpp>
 
@@ -7,6 +8,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 
 namespace {
 
@@ -124,4 +126,116 @@ TEST_CASE("Photometric conversions follow Charter §4") {
     // A 90-degree outer cone is a hemisphere: 2π sr.
     CHECK(spotLightCandelaFromLumens(2.0 * kagami::kPiD, kagami::kPiD / 2) == Approx(1.0));
     CHECK(emissiveNits(1.0, kPaperWhiteNits) == Approx(203.0));
+}
+
+namespace {
+std::array<double, 3> components(kagami::Vec3d value) {
+    return {value.x, value.y, value.z};
+}
+
+template <typename Map>
+void checkAgxProperties(Map map, double peak) {
+    std::array<double, 3> previous{};
+    for (int i = 0; i <= 2048; ++i) {
+        const double value = i == 0 ? 0.0 : std::exp2(-24.0 + (60.0 * i / 2048.0));
+        const auto output = components(map(kagami::Vec3d{value, value, value}));
+        CAPTURE(value);
+        CAPTURE(peak);
+        for (std::size_t c = 0; c < output.size(); ++c) {
+            CHECK(std::isfinite(output.at(c)));
+            CHECK(output.at(c) >= previous.at(c) - (1e-10 * peak));
+            CHECK(output.at(c) >= 0.0);
+            CHECK(output.at(c) <= peak);
+        }
+        CHECK(std::abs(output.at(0) - output.at(1)) < 1e-10 * peak);
+        CHECK(std::abs(output.at(0) - output.at(2)) < 1e-10 * peak);
+        previous = output;
+    }
+    CHECK(previous.at(0) == Approx(peak).epsilon(1e-9));
+
+    // Ramp each input primary independently, including nonzero backgrounds. Check its
+    // corresponding output channel; other channels may change with highlight desaturation.
+    for (const double background : {0.0, 0.18, 1.0, 4.0}) {
+        for (std::size_t c = 0; c < 3; ++c) {
+            double last = 0.0;
+            for (int i = 0; i <= 1024; ++i) {
+                std::array<double, 3> input{background, background, background};
+                input.at(c) = i == 0 ? 0.0 : std::exp2(-24.0 + (60.0 * i / 1024.0));
+                const auto output =
+                    components(map(kagami::Vec3d{input.at(0), input.at(1), input.at(2)}));
+                CAPTURE(background);
+                CAPTURE(c);
+                CAPTURE(i);
+                CAPTURE(peak);
+                CHECK(output.at(c) >= last - (1e-10 * peak));
+                for (const double channel : output) {
+                    CHECK(std::isfinite(channel));
+                    CHECK(channel >= 0.0);
+                    CHECK(channel <= peak);
+                }
+                last = output.at(c);
+            }
+        }
+    }
+}
+} // namespace
+
+TEST_CASE("AgX shaper and sigmoid are bounded and monotone") {
+    CHECK(kagami::color::agxLogShaper(0.0) == 0.0);
+    CHECK(kagami::color::agxLogShaper(-1.0) == 0.0);
+    CHECK(kagami::color::agxLogShaper(std::numeric_limits<double>::quiet_NaN()) == 0.0);
+    CHECK(kagami::color::agxLogShaper(-std::numeric_limits<double>::infinity()) == 0.0);
+    CHECK(kagami::color::agxLogShaper(std::numeric_limits<double>::infinity()) == 1.0);
+    CHECK(kagami::color::agxSigmoid(0.0) == 0.0);
+    CHECK(kagami::color::agxSigmoid(1.0) == 1.0);
+    double previous = 0.0;
+    for (int i = 0; i <= 4096; ++i) {
+        const double output = kagami::color::agxSigmoid(i / 4096.0);
+        CHECK(output >= previous);
+        CHECK(output <= 1.0);
+        previous = output;
+    }
+}
+
+TEST_CASE("AgX preserves neutrals and monotonic primary ramps") {
+    checkAgxProperties(kagami::color::agx, 1.0);
+}
+
+TEST_CASE("AgX HDR is neutral and monotone and converges to each display peak") {
+    for (const double peak : {400.0, 1000.0, 4000.0}) {
+        checkAgxProperties(
+            [peak](kagami::Vec3d color) { return kagami::color::agxHdr(color, peak); }, peak);
+    }
+}
+
+TEST_CASE("AgX HDR keeps its toe independent of peak and joins its shoulder continuously") {
+    constexpr double kGray = 0.18;
+    for (const double value : {0.0, 0.001, 0.01, kGray}) {
+        const auto a = kagami::color::agxHdr({value, value, value}, 400);
+        const auto b = kagami::color::agxHdr({value, value, value}, 4000);
+        CHECK(a.x == Approx(b.x).epsilon(1e-10));
+        CHECK(a.y == Approx(b.y).epsilon(1e-10));
+        CHECK(a.z == Approx(b.z).epsilon(1e-10));
+    }
+    constexpr double kStep = 1e-6;
+    const auto f = [](double value) {
+        return kagami::color::agxHdr({value, value, value}, 1000).x;
+    };
+    const double left = (f(kGray) - f(kGray - kStep)) / kStep;
+    const double right = (f(kGray + kStep) - f(kGray)) / kStep;
+    CHECK(left == Approx(right).epsilon(1e-4));
+}
+
+TEST_CASE("AgX maps a NaN scene sample to finite black in SDR and HDR") {
+    const kagami::Vec3d sample{std::numeric_limits<double>::quiet_NaN(), 0.18, 1.0};
+    const auto sdr = kagami::color::agx(sample);
+    CHECK(sdr.x == 0.0);
+    CHECK(sdr.y == 0.0);
+    CHECK(sdr.z == 0.0);
+    for (const double peak : {400.0, 1000.0, 4000.0}) {
+        const auto hdr = kagami::color::agxHdr(sample, peak);
+        CHECK(hdr.x == 0.0);
+        CHECK(hdr.y == 0.0);
+        CHECK(hdr.z == 0.0);
+    }
 }
