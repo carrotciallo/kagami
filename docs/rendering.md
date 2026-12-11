@@ -846,7 +846,7 @@ is undefined; order-independent transparency is out of scope. `reactive = max(α
 
 ### 9.2 Refractive media
 
-Each fragment traces a bounded inline `RayQuery` path:
+- **Interfaces**: up to 8 at High, then one terminal ray past transmissive instances; 2 at Medium.
 - **Interfaces**: up to 4 at High, 2 at Medium.
 - **First interface**: traces both reflection and refraction. Deeper interfaces pick one
   stochastically by Fresnel.
@@ -928,8 +928,19 @@ Real-time and reference therefore stay comparable.
   light through further glass stays the BSDF path's. Each segment adds `mirrorEmission` (emitters
   and environment), power-heuristic weighted against that sample, as in the reference; mirror-smooth
   interfaces, emissive triangles and the thin-walled direction keep weight 1. Thin-walled surfaces
-  continue along `−v`. A non-transmissive hit ends the path. The
-  path stops after 4 interfaces, as at High; there is no Medium setting yet.
+  continue along `−v`. A non-transmissive hit ends the path.
+- **Path length**: up to 8 interfaces, with Russian roulette on the throughput from the third on
+  (absorbing media end early). A path still going after the eighth takes one terminal ray that
+  skips transmissive instances and shades its hit like any terminal hit. It keeps the light rough
+  interfaces trap by internal reflection, at the cost of the remaining bends, Fresnel terms and
+  absorption. There is no Medium setting yet.
+  - Measured in a 1080p view of three glass spheres (roughness 0, 0.25, 0.5) before a rough glass
+    box, TAAU at scale 1, RX 7900 XT: `translucent` 7.39 ms at 4 interfaces (no terminal ray),
+    9.25 ms as built. Rejected: 4 interfaces plus the terminal ray (7.73 ms) leaks through total
+    internal reflection (1.5·10⁻³ in the TIR gate); a refraction about the macro normal before
+    that ray (8.07 ms) total-internally reflects inside rough spheres (furnace 0.951 at roughness
+    0.5); roulette with a fixed 0.5 survival from the fourth interface to 16 (8.38 ms) has
+    heavy-tailed weights that 32 frames under-average (0.965).
 - **Shadows (§9.5)**: `shadowTransmittance` replaces `unoccluded`. It tests opaque occluders with
   one any-hit ray. When the frame has transmissive instances (`kFrameTransmissive`), it then walks
   up to 4 transmissive hits, applying `baseColor · transmission · (1 − metallic) · (1 − F)` and
@@ -942,11 +953,10 @@ Real-time and reference therefore stay comparable.
 - **Not built yet**: rough transmission at 4 paths (Ultra), dispersion and the Medium setting.
 - **Gates** (`tests/renderer/renderer_translucency_test.cpp`, RX 7900 XT):
   - Reference furnace: within 0.002 for smooth, rough (0.25 and 0.5) and thin-walled glass.
-  - Real-time furnace: 0.9993 for smooth and thin-walled glass (delta interfaces, gated within
-    0.002; a GGX lobe at the roughness floor measured 0.9964). Rough glass loses the light still
-    inside after 4 interfaces: 0.986 at roughness 0.25 and 0.927 at 0.5 (0.9997 with 32
-    interfaces; means of 32 frames). Forcing the last interface to transmit did not recover it, since rough
-    interfaces mostly lose light to microfacet TIR.
+  - Real-time furnace (means of 32 frames): 0.9993 for smooth and thin-walled glass (delta
+    interfaces, gated within 0.002; a GGX lobe at the roughness floor measured 0.9964); 0.998 at
+    roughness 0.25 and 0.5, gated within 0.005 (4 interfaces without the terminal ray measured
+    0.986 and 0.927).
   - Sun through rough glass (sun right behind a sphere, 32-frame mean against Converge): within
     5 %, measured −1.4 % at roughness 0.25 and +0.3 % at 0.5 (−20 % and −25 % without interface
     NEE).

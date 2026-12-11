@@ -41,9 +41,9 @@ struct PathVertex
     bool frontFace; // The ray arrived on the outward side (Surface::frontFace).
 };
 
-// Closest hit along the ray, cut-out texels skipped; false on a miss. `lod` is the texture mip
-// level at the hit.
-bool traceVertex(FrameConstants* frame, float3 origin, float3 direction, float lod, out PathVertex x)
+// Closest hit along the ray among the TLAS instances in `mask`, cut-out texels skipped; false on
+// a miss. `lod` is the texture mip level at the hit.
+bool traceVertex(FrameConstants* frame, float3 origin, float3 direction, float lod, uint mask, out PathVertex x)
 {
     x = (PathVertex)0;
     RayDesc ray;
@@ -52,7 +52,7 @@ bool traceVertex(FrameConstants* frame, float3 origin, float3 direction, float l
     ray.TMin = 0.0;
     ray.TMax = 1e30;
     TraceHit hit;
-    if (!traceClosest(frame, ray, kRayMaskAll, lod, hit))
+    if (!traceClosest(frame, ray, mask, lod, hit))
     {
         return false;
     }
@@ -260,7 +260,7 @@ float3 uncachedIndirect(FrameConstants* frame, PathVertex x, float lod, inout Ra
 {
     float3 direction = sampleDiffuseDirection(x.material.normal, x.geometric, random.next2());
     PathVertex y;
-    if (!traceVertex(frame, offsetRayOrigin(x.position, x.geometric), direction, lod, y))
+    if (!traceVertex(frame, offsetRayOrigin(x.position, x.geometric), direction, lod, kRayMaskAll, y))
     {
         return layeredDiffuse(x.lobes) * missRadiance(frame, direction);
     }
@@ -299,7 +299,7 @@ float3 vertexIndirect(FrameConstants* frame, PathVertex x, float lod, bool trace
     }
     weight /= share;
     PathVertex y;
-    if (!traceVertex(frame, offsetRayOrigin(x.position, x.geometric), direction, lod, y))
+    if (!traceVertex(frame, offsetRayOrigin(x.position, x.geometric), direction, lod, kRayMaskAll, y))
     {
         return radiance + weight * missRadiance(frame, direction);
     }
