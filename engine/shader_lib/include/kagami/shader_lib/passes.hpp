@@ -39,11 +39,15 @@ inline constexpr std::uint32_t kEncodingPq = 1U;
 
 struct VisBufferParams {
     DeviceAddress frame; ///< FrameConstants
+    std::uint32_t taskBase; ///< First FrameConstants::tasks entry of this draw; task workgroup i reads tasks[taskBase + i].
+    std::uint32_t padding;
 };
 
 static_assert(kIsGpuPod<VisBufferParams>);
-static_assert(sizeof(VisBufferParams) == 8 && alignof(VisBufferParams) == 8);
+static_assert(sizeof(VisBufferParams) == 16 && alignof(VisBufferParams) == 8);
 static_assert(offsetof(VisBufferParams, frame) == 0);
+static_assert(offsetof(VisBufferParams, taskBase) == 8);
+static_assert(offsetof(VisBufferParams, padding) == 12);
 static_assert(sizeof(VisBufferParams) <= kPushConstantSize);
 
 struct GBufferSlots {
@@ -586,10 +590,12 @@ static_assert(sizeof(PickParams) <= kPushConstantSize);
 
 namespace reflection {
 
-inline constexpr std::array<reflect::FieldInfo, 1> kVisBufferParamsFields{{
+inline constexpr std::array<reflect::FieldInfo, 3> kVisBufferParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
+    {.name = "taskBase", .kind = reflect::FieldKind::UInt32, .offset = 8, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 12, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kVisBufferParamsInfo{.name = "VisBufferParams", .size = 8, .alignment = 8, .fields = kVisBufferParamsFields};
+inline constexpr reflect::TypeInfo kVisBufferParamsInfo{.name = "VisBufferParams", .size = 16, .alignment = 8, .fields = kVisBufferParamsFields};
 
 inline constexpr std::array<reflect::FieldInfo, 4> kGBufferSlotsFields{{
     {.name = "position", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},

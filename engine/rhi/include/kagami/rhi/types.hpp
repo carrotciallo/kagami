@@ -413,6 +413,9 @@ struct MeshPipelineDesc {
     std::span<const Format> colorFormats;
     Format depthFormat = Format::Undefined;
     CullMode cullMode = CullMode::None;
+    /// Cull mode is dynamic state: set it with CommandList::setCullMode() before each draw, and
+    /// `cullMode` is ignored. One pipeline then serves single- and double-sided instances.
+    bool dynamicCullMode = false;
     bool frontFaceCounterClockwise = true;
     bool depthTest = false;
     bool depthWrite = false;
@@ -483,6 +486,8 @@ static_assert(std::is_trivially_copyable_v<AccelerationStructureInstance>);
 /// Instance flag bits (bits 24–31 of sbtOffsetAndFlags).
 inline constexpr std::uint32_t kInstanceTriangleCullDisable = 0x1U;
 inline constexpr std::uint32_t kInstanceForceOpaque = 0x4U;
+/// Every triangle is a non-opaque candidate that the RayQuery loop commits or skips.
+inline constexpr std::uint32_t kInstanceForceNoOpaque = 0x8U;
 
 [[nodiscard]] constexpr AccelerationStructureInstance
 makeInstance(const gpu::Float3x4& transform, std::uint64_t blasAddress,

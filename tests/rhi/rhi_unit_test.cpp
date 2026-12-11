@@ -6,6 +6,7 @@
 #include "queue_selection.hpp"
 
 #include <kagami/rhi/types.hpp>
+#include <kagami/shader_lib/scene.hpp>
 
 #include <doctest/doctest.h>
 
@@ -111,6 +112,23 @@ TEST_CASE("Acceleration-structure instances pack like VkAccelerationStructureIns
     CHECK(instance.blasAddress == 0x1234'5678'9ABC'DEF0ULL);
     CHECK(offsetof(rhi::AccelerationStructureInstance, customIndexAndMask) == 48);
     CHECK(offsetof(rhi::AccelerationStructureInstance, blasAddress) == 56);
+}
+
+TEST_CASE("Alpha-cutout instances pack force-no-opaque and their TLAS mask") {
+    // VkGeometryInstanceFlagBitsKHR: FORCE_OPAQUE = 0x4, FORCE_NO_OPAQUE = 0x8.
+    static_assert(rhi::kInstanceForceNoOpaque == 0x8U);
+    static_assert((rhi::kInstanceForceNoOpaque & rhi::kInstanceForceOpaque) == 0U);
+    const kagami::gpu::Float3x4 identity{{{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}}}};
+    const auto instance = rhi::makeInstance(identity, 0x1000ULL, 7U, kagami::gpu::kTlasMaskOpaque,
+                                            rhi::kInstanceForceNoOpaque);
+    CHECK(instance.customIndexAndMask == (7U | (kagami::gpu::kTlasMaskOpaque << 24U)));
+    CHECK(instance.sbtOffsetAndFlags == (rhi::kInstanceForceNoOpaque << 24U));
+    // docs/rendering.md §8.3: shadow rays see opaque and transmissive instances, never blended
+    // ones; every other ray sees all of them.
+    static_assert(kagami::gpu::kRayMaskShadow ==
+                  (kagami::gpu::kTlasMaskOpaque | kagami::gpu::kTlasMaskTransmissive));
+    static_assert((kagami::gpu::kRayMaskShadow & kagami::gpu::kTlasMaskAlphaBlend) == 0U);
+    static_assert((kagami::gpu::kRayMaskAll & kagami::gpu::kTlasMaskAlphaBlend) != 0U);
 }
 
 TEST_CASE("Bit-flag enums combine and test") {

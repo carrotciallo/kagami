@@ -194,6 +194,9 @@ public:
         pushConstants(std::span<const std::byte>(std::as_bytes(std::span<const T, 1>(&value, 1))));
     }
 
+    /// Sets the cull mode of the bound pipeline, which needs MeshPipelineDesc::dynamicCullMode.
+    void setCullMode(CullMode mode);
+
     void dispatch(std::uint32_t x, std::uint32_t y, std::uint32_t z);
     void drawMeshTasks(std::uint32_t x, std::uint32_t y, std::uint32_t z);
 

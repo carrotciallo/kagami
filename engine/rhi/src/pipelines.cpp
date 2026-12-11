@@ -205,11 +205,12 @@ Result<VkPipeline> Device::Impl::buildMeshPipeline(const MeshPipelineDesc& pipel
         .attachmentCount = colorCount,
         .pAttachments = blend.data(),
     };
-    const std::array<VkDynamicState, 2> dynamicStates{VK_DYNAMIC_STATE_VIEWPORT,
-                                                      VK_DYNAMIC_STATE_SCISSOR};
+    // Vulkan 1.3 core: VK_DYNAMIC_STATE_CULL_MODE needs no extension or feature.
+    const std::array<VkDynamicState, 3> dynamicStates{
+        VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_CULL_MODE};
     const VkPipelineDynamicStateCreateInfo dynamic{
         .sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
-        .dynamicStateCount = static_cast<std::uint32_t>(dynamicStates.size()),
+        .dynamicStateCount = pipelineDesc.dynamicCullMode ? 3U : 2U,
         .pDynamicStates = dynamicStates.data(),
     };
     const VkGraphicsPipelineCreateInfo info{
