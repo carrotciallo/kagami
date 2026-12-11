@@ -264,7 +264,9 @@ float3 uncachedIndirect(FrameConstants* frame, PathVertex x, float lod, inout Ra
 float3 vertexIndirect(FrameConstants* frame, PathVertex x, float lod, bool traceMisses, inout Random random)
 {
     float3 radiance = float3(0.0);
-    if (x.cacheable && !cacheLookup(frame, x.position, x.geometric, radiance) && traceMisses)
+    // uncachedIndirect returns layeredDiffuse times its bounce: none to trace on glass and metal.
+    if (x.cacheable && !cacheLookup(frame, x.position, x.geometric, radiance) && traceMisses &&
+        any(layeredDiffuse(x.lobes) > 0.0))
     {
         radiance = uncachedIndirect(frame, x, lod, random);
     }

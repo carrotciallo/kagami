@@ -68,14 +68,20 @@ float Renderer::Impl::controlScale(const Taau& taau) {
     }
     std::uint64_t begin = UINT64_MAX;
     std::uint64_t end = 0;
+    // Forward translucency (§9.1) shades at the internal extent too, but runs after other passes:
+    // its own durations, not part of the lighting span.
+    std::uint64_t translucent = 0;
     for (const rg::PassTiming& pass : graph.passTimings()) {
         if (isLightingPass(pass.name)) {
             begin = std::min(begin, pass.begin);
             end = std::max(end, pass.end);
+        } else if (pass.name.starts_with("translucent")) {
+            translucent += pass.end - pass.begin;
         }
     }
     if (end > begin) {
-        state.sumMs += static_cast<double>(end - begin) * device->timestampPeriod() * 1e-6;
+        state.sumMs +=
+            static_cast<double>(end - begin + translucent) * device->timestampPeriod() * 1e-6;
         ++state.samples;
     }
     if (state.samples < kSamples) {

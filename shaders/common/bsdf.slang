@@ -348,6 +348,32 @@ struct BsdfValue
     float3 specular;
 };
 
+// The microfacet normal that refracts `v` into `l` across the interface (Walter 2007's generalized
+// half vector), on `n`'s side. False for back-facing microfacets, and at an index-matched
+// interface (eta 1) where straight transmission leaves no half vector.
+bool refractionHalfVector(BsdfLobes b, float3 n, float3 v, float3 l, out float3 h)
+{
+    float3 sum = v + b.eta * l;
+    h = n;
+    if (dot(sum, sum) <= 1e-12)
+    {
+        return false;
+    }
+    h = -normalize(sum);
+    if (dot(h, n) < 0.0)
+    {
+        h = -h;
+    }
+    return dot(v, h) > 0.0 && dot(l, h) < 0.0;
+}
+
+// Jacobian of the refracted direction with respect to the half vector, |dω_h / dω_l|.
+float refractionJacobian(float eta, float vh, float lh)
+{
+    float denom = vh + eta * lh;
+    return eta * eta * abs(lh) / (denom * denom);
+}
+
 // evaluateBsdf with the lobes of (m, v) already decomposed, for callers that evaluate many `l`.
 BsdfValue evaluateLobes(BsdfLobes b, float3 n, float3 v, float3 l)
 {
@@ -362,9 +388,26 @@ BsdfValue evaluateLobes(BsdfLobes b, float3 n, float3 v, float3 l)
     }
     if (nl <= kBsdfMinCos)
     {
-        if (nl < -kBsdfMinCos && any(b.diffuseTransmission > 0.0))
+        if (nl >= -kBsdfMinCos)
         {
-            r.diffuse = b.diffuseTransmission * (b.coatAttenuation * b.sheenView * -nl / kPi);
+            return r;
+        }
+        float layered = b.coatAttenuation * b.sheenView;
+        if (any(b.diffuseTransmission > 0.0))
+        {
+            r.diffuse = b.diffuseTransmission * (layered * -nl / kPi);
+        }
+        float3 h;
+        if (b.dielectric > 0.0 && refractionHalfVector(b, n, v, l, h))
+        {
+            // Rough refraction (Walter 2007), normalized like sampleBsdf's refraction weight:
+            // dielectric (1 - F) / E_t * tint * D G2 (v·h) J / (n·v), J = |dω_h / dω_l|, which
+            // already holds the |n·l| of the rendering equation.
+            float vh = dot(v, h);
+            float lh = dot(l, h);
+            float t = b.dielectric * (1.0 - fresnelDielectric(vh, b.eta)) / b.transmissionAlbedo *
+                      baseD(b, n, h) * baseG2(b, n, v, l) * vh * refractionJacobian(b.eta, vh, lh) / nv;
+            r.specular = b.tint * (t * layered * b.baseSpecularOn);
         }
         return r;
     }
@@ -433,22 +476,15 @@ float lobesPdf(BsdfLobes b, float3 n, float3 v, float3 l)
     {
         return pdf;
     }
-    // Refraction: generalized half vector of the interface (Walter 2007).
-    float3 h = -normalize(v + b.eta * l);
-    if (dot(h, n) < 0.0)
-    {
-        h = -h;
-    }
-    float vh = dot(v, h);
-    float lh = dot(l, h);
-    if (vh <= 0.0 || lh >= 0.0)
+    float3 h;
+    if (!refractionHalfVector(b, n, v, l, h))
     {
         return pdf;
     }
-    float denom = vh + b.eta * lh;
-    float jacobian = b.eta * b.eta * abs(lh) / (denom * denom);
+    float vh = dot(v, h);
     float hPdf = g1 * vh * baseD(b, n, h) / nv;
-    return pdf + b.probDielectric * (1.0 - fresnelDielectric(vh, b.eta)) * hPdf * jacobian;
+    return pdf + b.probDielectric * (1.0 - fresnelDielectric(vh, b.eta)) * hPdf *
+                     refractionJacobian(b.eta, vh, dot(l, h));
 }
 
 // Solid-angle pdf with which sampleBsdf produces `l` (any side), for MIS.
@@ -517,7 +553,9 @@ BsdfSample sampleBsdf(float* luts, MaterialSample m, float3 v, float3 u, bool in
                 // under the coat and sheen above it.
                 s.direction = l;
                 s.transmitted = true;
-                s.pdf = lobesPdf(b, n, v, l);
+                // An index-matched interface passes l = -v for every h: a delta lobe NEE cannot
+                // reach, so a huge pdf gives the BSDF hit full MIS weight (and stays finite squared).
+                s.pdf = abs(b.eta - 1.0) < 1e-4 ? 1e15 : lobesPdf(b, n, v, l);
                 float g = baseG2(b, n, v, l) / baseG1(b, n, v);
                 float layered = b.coatAttenuation * b.sheenView;
                 s.weight = b.tint * (b.dielectric * g * layered / (b.transmissionAlbedo * b.probDielectric));
