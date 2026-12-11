@@ -81,6 +81,9 @@ inline constexpr RgbColorSpace kAcesAp0{
 inline constexpr Mat3d kRec709ToRec2020 = rgbToRgb(kRec709, kRec2020);
 /// Linear Rec.2020 (D65) -> ACES AP0 (ACES 2.0 DRT input).
 inline constexpr Mat3d kRec2020ToAp0 = rgbToRgb(kRec2020, kAcesAp0);
+/// CIE XYZ -> linear Rec.2020, for spectral quantities integrated against the CIE observer
+/// (thin-film iridescence, docs/rendering.md §3.1).
+inline constexpr Mat3d kXyzToRec2020 = inverse(rgbToXyz(kRec2020));
 
 // --- Photometry (Charter §4) -------------------------------------------------------------------
 

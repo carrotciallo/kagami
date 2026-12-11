@@ -102,6 +102,19 @@ TEST_CASE("Rec.2020 to AP0 matches the OpenColorIO ACES config (Bradford D65 -> 
                 1e-6);
 }
 
+TEST_CASE("XYZ to Rec.2020 matches the ITU-R BT.2020 primaries and D65 white") {
+    checkMatrix(kagami::color::kXyzToRec2020,
+                {{{1.7166512, -0.3556708, -0.2533663},
+                  {-0.6666844, 1.6164812, 0.0157685},
+                  {0.0176399, -0.0427706, 0.9421031}}},
+                1e-6);
+    const auto white =
+        kagami::color::kXyzToRec2020 * kagami::color::xyToXyz(kagami::color::kWhiteD65);
+    CHECK(white.x == Approx(1.0).epsilon(1e-9));
+    CHECK(white.y == Approx(1.0).epsilon(1e-9));
+    CHECK(white.z == Approx(1.0).epsilon(1e-9));
+}
+
 TEST_CASE("Color conversions preserve white") {
     const kagami::Vec3d white{1, 1, 1};
     for (const auto* matrix : {&kagami::color::kRec709ToRec2020, &kagami::color::kRec2020ToAp0}) {
