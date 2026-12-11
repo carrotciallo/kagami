@@ -144,7 +144,7 @@ inline constexpr double kAgxMidExposure = -kAgxMinStops / (kAgxMaxStops - kAgxMi
 }
 
 [[nodiscard]] inline double agxHdrChannel(double linear, double peak) noexcept {
-    if (linear <= kAgxMiddleGray) {
+    if (!(linear > kAgxMiddleGray)) {
         return agxLinearChannel(linear);
     }
     const double headroom = peak - agxMidOutput();

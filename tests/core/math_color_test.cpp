@@ -225,3 +225,17 @@ TEST_CASE("AgX HDR keeps its toe independent of peak and joins its shoulder cont
     const double right = (f(kGray + kStep) - f(kGray)) / kStep;
     CHECK(left == Approx(right).epsilon(1e-4));
 }
+
+TEST_CASE("AgX maps a NaN scene sample to finite black in SDR and HDR") {
+    const kagami::Vec3d sample{std::numeric_limits<double>::quiet_NaN(), 0.18, 1.0};
+    const auto sdr = kagami::color::agx(sample);
+    CHECK(sdr.x == 0.0);
+    CHECK(sdr.y == 0.0);
+    CHECK(sdr.z == 0.0);
+    for (const double peak : {400.0, 1000.0, 4000.0}) {
+        const auto hdr = kagami::color::agxHdr(sample, peak);
+        CHECK(hdr.x == 0.0);
+        CHECK(hdr.y == 0.0);
+        CHECK(hdr.z == 0.0);
+    }
+}
