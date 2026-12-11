@@ -169,11 +169,11 @@ TEST_CASE("M6 extended-BRDF gate: each layered lobe at FLIP <= 0.05 against the 
         CHECK(flip <= 0.05);
     }
     SUBCASE("sheen") {
-        renderer::MaterialDesc velvet{.baseColorFactor = {0.2F, 0.02F, 0.05F, 1.0F},
-                                      .metallic = 0.0F,
-                                      .roughness = 0.9F,
-                                      .sheenColor = {0.9F, 0.3F, 0.5F},
-                                      .sheenRoughness = 0.4F};
+        const renderer::MaterialDesc velvet{.baseColorFactor = {0.2F, 0.02F, 0.05F, 1.0F},
+                                            .metallic = 0.0F,
+                                            .roughness = 0.9F,
+                                            .sheenColor = {0.9F, 0.3F, 0.5F},
+                                            .sheenRoughness = 0.4F};
         renderer::MaterialDesc cloth = velvet;
         cloth.sheenRoughness = 0.9F;
         renderer::MaterialDesc dusty = red;
