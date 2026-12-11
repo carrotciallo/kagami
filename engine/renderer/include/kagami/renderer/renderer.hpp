@@ -133,6 +133,17 @@ struct InstanceDesc {
     bool lightProxy = false; ///< Visible surface of a rect light (see gpu::kInstanceLightProxy).
 };
 
+/// One camera-facing billboard (docs/rendering.md §9.3). Particles are cosmetic: they are lit like
+/// a two-sided diffuse card, cast no shadows, are invisible to rays and have no reference.
+struct ParticleDesc {
+    Vec3d position;
+    float size = 0.1F;                                  ///< Edge length, meters.
+    float rotation = 0.0F;                              ///< Radians about the view axis.
+    std::array<float, 4> color{1.0F, 1.0F, 1.0F, 1.0F}; ///< Linear Rec.2020 albedo; alpha: opacity.
+    std::array<float, 3> emission{0.0F, 0.0F, 0.0F};    ///< Linear Rec.2020 nits.
+    ImageId texture; ///< sRGB Rec.709 RGBA multiplying color and emission; null: a soft disk.
+};
+
 enum class LightType : std::uint8_t { Directional, Spot, Rect };
 
 /// Lights point along their local -Z (Charter §4 forward). Rect lights span local X/Y.
@@ -214,6 +225,8 @@ struct FrameDesc {
     CameraDesc previousCamera;
     std::span<const InstanceDesc> instances;
     std::span<const LightDesc> lights;
+    /// Drawn in Temporal and Mean frames only; Converge frames ignore them.
+    std::span<const ParticleDesc> particles;
     EnvironmentDesc environment;
     bool directLighting = true;
     bool indirectLighting = true;

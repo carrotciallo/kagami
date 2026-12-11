@@ -149,6 +149,7 @@ struct SceneLayout {
     std::uint64_t emitters = 0;
     std::uint64_t emissiveTriangles = 0;
     std::uint64_t sky = 0;
+    std::uint64_t particles = 0;
     std::uint64_t size = 0;
 };
 
@@ -168,6 +169,7 @@ struct Pipelines {
     rhi::PipelineHandle visbufferMasked; ///< Alpha-cutout instances (docs/rendering.md §8.2).
     rhi::PipelineHandle translucent;     ///< Forward translucency (docs/rendering.md §9.1).
     rhi::PipelineHandle translucentComposite;
+    rhi::PipelineHandle particles; ///< Billboards of the translucent pass (docs/rendering.md §9.3).
     rhi::PipelineHandle resolve;
     rhi::PipelineHandle diPresample;
     rhi::PipelineHandle diCandidates;
@@ -194,11 +196,12 @@ struct Pipelines {
     rhi::PipelineHandle skyImportance;
     rhi::PipelineHandle aerialPerspective;
 
-    [[nodiscard]] std::array<rhi::PipelineHandle, 29> all() const {
+    [[nodiscard]] std::array<rhi::PipelineHandle, 30> all() const {
         return {visbuffer,
                 visbufferMasked,
                 translucent,
                 translucentComposite,
+                particles,
                 resolve,
                 diPresample,
                 diCandidates,
@@ -343,6 +346,8 @@ struct Renderer::Impl {
     std::vector<gpu::MaterialRecord> scratchMaterials;
     std::vector<gpu::MaterialExtension> scratchMaterialExtensions;
     std::vector<gpu::LightRecord> scratchLights;
+    /// Particles of a real-time frame, back to front (docs/rendering.md §9.3).
+    std::vector<gpu::ParticleRecord> scratchParticles;
     EmitterTable emitterTable;
     AtmosphereResources atmosphere;
 
@@ -400,6 +405,9 @@ struct Renderer::Impl {
     /// Translucent instances of a real-time frame, back to front, after the VisBuffer buckets.
     std::vector<TranslucentDraw> translucentDraws;
     bool transmissiveInstances = false; ///< Sets gpu::kFrameTransmissive.
+    /// The particles draw after the first `particleOrder` translucentDraws: their centroid sorts
+    /// among the instances like one more instance.
+    std::size_t particleOrder = 0;
     std::uint32_t instanceCount = 0;
     std::uint32_t lastTriangles = 0;
     std::uint64_t frameAddress = 0;
@@ -443,6 +451,8 @@ struct Renderer::Impl {
     /// Fills scratchInstances, scratchTasks (bucket by bucket, with taskOffsets) and
     /// scratchTlasInstances from the frame's instances, and counts lastTriangles.
     [[nodiscard]] Result<void> gatherInstances(const FrameDesc& frame, const Vec3d& origin);
+    /// translucent.cpp: fills scratchParticles and particleOrder, after gatherInstances.
+    [[nodiscard]] Result<void> gatherParticles(const FrameDesc& frame, const Vec3d& origin);
     /// Fills InstanceRecord::emitter, refreshes emitterTable and the selection constants.
     /// `lights` must hold the directional lights first.
     void buildEmitters(std::span<gpu::InstanceRecord> instanceRecords,

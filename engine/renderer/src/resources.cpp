@@ -154,6 +154,22 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
         return std::unexpected(translucent.error());
     }
     pipelines.translucent = *translucent;
+    auto particlesSpirv = loadSpirv(shaderDirectory, "particles");
+    if (!particlesSpirv) {
+        return std::unexpected(particlesSpirv.error());
+    }
+    auto particles = device->createMeshPipelineAsync(rhi::MeshPipelineDesc{
+        .mesh = {.spirv = *particlesSpirv, .entryPoint = "particleMeshMain"},
+        .fragment = {.spirv = *particlesSpirv, .entryPoint = "particleFragmentMain"},
+        .colorFormats = kTranslucentFormats,
+        .colorBlend = kTranslucentBlend,
+        .depthFormat = rhi::Format::D32Float,
+        .depthTest = true,
+        .debugName = "particles"});
+    if (!particles) {
+        return std::unexpected(particles.error());
+    }
+    pipelines.particles = *particles;
 
     struct ComputeEntry {
         std::string_view module;

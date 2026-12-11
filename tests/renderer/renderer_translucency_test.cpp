@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // M6 translucency (docs/rendering.md §9.4): glass furnaces, total internal reflection and
 // Beer-Lambert slabs against analytic values in both the reference and the real-time forward
-// pass, and a composite view of glass and an alpha-blended panel against the reference.
+// pass, a composite view of glass, an alpha-blended panel and particles against the reference,
+// and particles leaving the opaque history untouched.
 
 #include "ldr_flip_rgba.hpp"
 #include "renderer_fixtures.hpp"
@@ -12,6 +13,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string_view>
 #include <vector>
 
@@ -358,6 +360,100 @@ TEST_CASE("M6 translucency composite: glass and an alpha-blended panel against t
     // Within the D-c bound (0.10). Measured 0.058; the same view with an opaque sphere measures
     // 0.062, so the floor's denoised sun-shadow penumbrae set this level, not the translucents.
     CHECK(flip <= 0.065);
+
+    // §9.4: particles over the same view stay within the D-c bound of the particle-free reference.
+    std::vector<renderer::ParticleDesc> particles;
+    for (int i = 0; i < 48; ++i) {
+        const double t = i / 48.0;
+        const double angle = 4.0 * kPi * t;
+        particles.push_back(
+            {.position = {0.6 * std::cos(angle), -0.2 + (0.4 * std::sin(angle)), 0.3 + (0.8 * t)},
+             .size = 0.12F,
+             .rotation = static_cast<float>(angle),
+             .color = {0.7F, 0.7F, 0.7F, 0.5F}});
+    }
+    frame.particles = particles;
+    const auto withParticles =
+        displayBytes(f.render(frame, {.extent = kViewExtent, .readbacks = Readback::Display}, 64));
+    const double particleFlip =
+        meanFlip(reference, withParticles, kViewExtent.width, kViewExtent.height);
+    MESSAGE("translucency composite with particles mean FLIP " << particleFlip);
+    CHECK(particleFlip > flip);  // They are drawn...
+    CHECK(particleFlip <= 0.10); // ...within the D-c bound.
+}
+
+TEST_CASE("M6 particles: the opaque history behind particles equals the history without them") {
+    const RendererFixture f;
+    const renderer::MeshId quad = f.addMesh(makeQuad());
+    const renderer::Placement floor = placeAt({}, {4.0F, 4.0F, 1.0F});
+    const std::array instances{renderer::InstanceDesc{
+        .mesh = quad,
+        .material = f.addMaterial(
+            {.baseColorFactor = {0.6F, 0.6F, 0.6F, 1.0F}, .metallic = 0.0F, .roughness = 0.8F}),
+        .current = floor,
+        .previous = floor}};
+    const std::array lights{renderer::LightDesc{
+        .type = renderer::LightType::Directional,
+        .placement =
+            placeAt({}, {1.0F, 1.0F, 1.0F}, quatFromAxisAngle({0.6F, -0.8F, 0.0F}, 0.2F * kPi)),
+        .intensity = 4.0F,
+        .angularRadius = 0.004654F}};
+    // Bright emissive cards of zero albedo, half a meter above the floor, covering the view.
+    std::vector<renderer::ParticleDesc> cloud;
+    for (int y = -2; y <= 2; ++y) {
+        for (int x = -2; x <= 2; ++x) {
+            cloud.push_back({.position = {0.25 * x, 0.25 * y, 0.5},
+                             .size = 0.3F,
+                             .color = {0.0F, 0.0F, 0.0F, 0.8F},
+                             .emission = {20.0F, 5.0F, 1.0F}});
+        }
+    }
+    const renderer::CameraDesc camera = cameraAt({0.0, 0.0, 2.0});
+    renderer::FrameDesc frame{.camera = camera,
+                              .previousCamera = camera,
+                              .instances = instances,
+                              .lights = lights,
+                              .environment = {.radiance = {0.1F, 0.1F, 0.12F}}};
+    constexpr std::uint32_t kFrames = 24;
+    // `particleFrames` frames with the cloud, the rest without; the radiance of the last frame.
+    const auto run = [&](std::uint32_t particleFrames) {
+        for (std::uint32_t i = 0; i < kFrames; ++i) {
+            unwrap(f.device->beginFrame(), "beginFrame");
+            frame.frameIndex = i;
+            frame.resetHistory = i == 0;
+            frame.particles = i < particleFrames ? std::span<const renderer::ParticleDesc>(cloud)
+                                                 : std::span<const renderer::ParticleDesc>();
+            unwrap(
+                f.renderer->renderFrame(
+                    frame, {.extent = kExtent,
+                            .readbacks = i + 1 == kFrames ? Readback::Radiance : Readback::None}),
+                "renderFrame");
+        }
+        return value(f.renderer->readback(), "readback").radiance;
+    };
+    const auto mean = [](const std::vector<float>& r) {
+        double sum = 0.0;
+        for (std::size_t i = 0; i < r.size(); i += 4) {
+            sum += (double{r[i]} + r[i + 1] + r[i + 2]) / 3.0;
+        }
+        return 4.0 * sum / static_cast<double>(r.size());
+    };
+    const auto clean = run(0);
+    const auto covered = run(kFrames);
+    const auto removed = run(kFrames - 1);
+    double difference = 0.0;
+    for (std::size_t i = 0; i < clean.size(); i += 4) {
+        for (std::size_t c = 0; c < 3; ++c) {
+            difference += std::abs(double{removed[i + c]} - clean[i + c]) / 3.0;
+        }
+    }
+    difference *= 4.0 / static_cast<double>(clean.size());
+    MESSAGE("particles: clean " << mean(clean) << ", covered " << mean(covered)
+                                << ", removed mean |difference| " << difference);
+    CHECK(mean(covered) > 2.0 * mean(clean)); // The cloud covers the view...
+    // ...yet the frame after it is gone matches a history that never saw it, up to the run-to-run
+    // noise of the radiance cache's atomic training.
+    CHECK(difference <= 1e-3 * mean(clean));
 }
 
 } // namespace kagami::test

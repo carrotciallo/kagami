@@ -18,6 +18,8 @@
 
 namespace kagami::gpu {
 
+/// Particles per mesh workgroup of the particle draw (4 vertices and 2 triangles each).
+inline constexpr std::uint32_t kParticlesPerGroup = 32U;
 /// AccumulateParams::mode
 inline constexpr std::uint32_t kAccumulateTemporal = 0U;
 inline constexpr std::uint32_t kAccumulateConverge = 1U;
@@ -573,6 +575,41 @@ static_assert(offsetof(EncodeParams, encoding) == 16);
 static_assert(offsetof(EncodeParams, testPattern) == 20);
 static_assert(sizeof(EncodeParams) <= kPushConstantSize);
 
+/// One camera-facing billboard of the particle draw (docs/rendering.md §9.3), sorted back to front.
+struct ParticleRecord {
+    Float3 position; ///< Center, camera-relative meters.
+    float size; ///< Edge length, meters.
+    Float4 color; ///< Linear Rec.2020 albedo; alpha is the opacity.
+    Float3 emission; ///< Linear Rec.2020 nits.
+    float rotation; ///< Radians about the view axis.
+    std::uint32_t texture; ///< Sampled slot of an sRGB Rec.709 RGBA texture multiplying color and emission, or 0 for a soft round disk.
+};
+
+static_assert(kIsGpuPod<ParticleRecord>);
+static_assert(sizeof(ParticleRecord) == 52 && alignof(ParticleRecord) == 4);
+static_assert(offsetof(ParticleRecord, position) == 0);
+static_assert(offsetof(ParticleRecord, size) == 12);
+static_assert(offsetof(ParticleRecord, color) == 16);
+static_assert(offsetof(ParticleRecord, emission) == 32);
+static_assert(offsetof(ParticleRecord, rotation) == 44);
+static_assert(offsetof(ParticleRecord, texture) == 48);
+
+/// The particle draw of the translucent pass (shaders/particles.slang, docs/rendering.md §9.3).
+struct ParticleParams {
+    DeviceAddress frame; ///< FrameConstants
+    DeviceAddress particles; ///< `count` records; mesh workgroup i draws records [i * kParticlesPerGroup, (i + 1) * kParticlesPerGroup).
+    std::uint32_t count;
+    std::uint32_t gbufferPosition; ///< Storage slot of the G-buffer position (w: opaque camera distance), for the soft-particle fade.
+};
+
+static_assert(kIsGpuPod<ParticleParams>);
+static_assert(sizeof(ParticleParams) == 24 && alignof(ParticleParams) == 8);
+static_assert(offsetof(ParticleParams, frame) == 0);
+static_assert(offsetof(ParticleParams, particles) == 8);
+static_assert(offsetof(ParticleParams, count) == 16);
+static_assert(offsetof(ParticleParams, gbufferPosition) == 20);
+static_assert(sizeof(ParticleParams) <= kPushConstantSize);
+
 /// Composite of the translucent pass over the opaque radiance (shaders/translucent.slang, docs/rendering.md §9).
 struct TranslucentCompositeParams {
     DeviceAddress frame; ///< FrameConstants
@@ -886,6 +923,24 @@ inline constexpr std::array<reflect::FieldInfo, 5> kEncodeParamsFields{{
 }};
 inline constexpr reflect::TypeInfo kEncodeParamsInfo{.name = "EncodeParams", .size = 24, .alignment = 4, .fields = kEncodeParamsFields};
 
+inline constexpr std::array<reflect::FieldInfo, 6> kParticleRecordFields{{
+    {.name = "position", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0},
+    {.name = "size", .kind = reflect::FieldKind::Float, .offset = 12, .size = 4, .count = 0},
+    {.name = "color", .kind = reflect::FieldKind::Float4, .offset = 16, .size = 16, .count = 0},
+    {.name = "emission", .kind = reflect::FieldKind::Float3, .offset = 32, .size = 12, .count = 0},
+    {.name = "rotation", .kind = reflect::FieldKind::Float, .offset = 44, .size = 4, .count = 0},
+    {.name = "texture", .kind = reflect::FieldKind::UInt32, .offset = 48, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kParticleRecordInfo{.name = "ParticleRecord", .size = 52, .alignment = 4, .fields = kParticleRecordFields};
+
+inline constexpr std::array<reflect::FieldInfo, 4> kParticleParamsFields{{
+    {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
+    {.name = "particles", .kind = reflect::FieldKind::Address, .offset = 8, .size = 8, .count = 0},
+    {.name = "count", .kind = reflect::FieldKind::UInt32, .offset = 16, .size = 4, .count = 0},
+    {.name = "gbufferPosition", .kind = reflect::FieldKind::UInt32, .offset = 20, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kParticleParamsInfo{.name = "ParticleParams", .size = 24, .alignment = 8, .fields = kParticleParamsFields};
+
 inline constexpr std::array<reflect::FieldInfo, 3> kTranslucentCompositeParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
     {.name = "translucent", .kind = reflect::FieldKind::UInt32, .offset = 8, .size = 4, .count = 0},
@@ -901,7 +956,7 @@ inline constexpr std::array<reflect::FieldInfo, 3> kPickParamsFields{{
 inline constexpr reflect::TypeInfo kPickParamsInfo{.name = "PickParams", .size = 24, .alignment = 8, .fields = kPickParamsFields};
 
 /// Every struct of engine/shader_lib/schema/passes.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 33> kPassesTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 35> kPassesTypes{{
     &kVisBufferParamsInfo,
     &kGBufferSlotsInfo,
     &kSignalSlotsInfo,
@@ -933,6 +988,8 @@ inline constexpr std::array<const reflect::TypeInfo*, 33> kPassesTypes{{
     &kTaauParamsInfo,
     &kSkyParamsInfo,
     &kEncodeParamsInfo,
+    &kParticleRecordInfo,
+    &kParticleParamsInfo,
     &kTranslucentCompositeParamsInfo,
     &kPickParamsInfo,
 }};
