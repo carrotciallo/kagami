@@ -27,7 +27,7 @@ An experimental cross-platform 3D and HD-2D game engine written in **C++23** and
 | **7b–10b — Streaming, HD-2D, Animation, Audio, Export** | Culling, cluster LOD & streaming, Box2D physics, HD-2D & CJK text, GPU skinning, Steam Audio, Windows parity & standalone export | Planned |
 | **11 — Showcase Game** | Complete, genuinely fun game demonstrating all mandatory engine features, exportable as standalone Windows & Linux builds | Planned |
 
-**Hardware verification scope**: GPU suites pass with zero messages under both Khronos Synchronization Validation and GPU-Assisted Validation on an AMD RX 7900 XT (Linux, Mesa RADV 26.2, Vulkan 1.4). On an Intel Arc B390 (Linux, Mesa ANV 26.2.8, Vulkan loader/layer 1.4.363) the Phase 5 `dev`, `asan` and `tsan` suites pass both validation modes (`tsan` with the committed ANV driver-frame suppression), including windowed presentation on a headless Weston compositor; the Mirror-0 A4 frame time (median 29.4 ms) exceeds the 8 ms RX 7900 XT reference budget (report: issue #2). NVIDIA drivers, physical-display and HDR10 presentation, and native Windows GPU runtime remain unverified.
+**Hardware verification scope**: GPU suites pass with zero messages under both Khronos Synchronization Validation and GPU-Assisted Validation on an AMD RX 7900 XT (Linux, Mesa RADV 26.2, Vulkan 1.4). On an Intel Arc B390 (Linux, Mesa ANV 26.2.8, Vulkan loader/layer 1.4.363), Phase 7a M0–M4 passed the `dev` split Sync/GPU-AV suites (26 CTest entries across two invocations) and ASan/UBSan Sync suites (15 entries), with zero validation messages ([#29](https://github.com/carrotciallo/kagami/issues/29)). M5 Gate T, TAAU D-b and scale-change checks passed focused Sync validation; the ANV lighting-time tail remains under investigation ([#37](https://github.com/carrotciallo/kagami/issues/37), [#39](https://github.com/carrotciallo/kagami/issues/39)). Instrumented ANV and RADV TSan sweeps found only the documented Mesa-internal reports; prebuilt-driver runs retain whole-library suppressions, which limit visibility into driver-adjacent races ([TSan scope](./docs/tsan-anv.md)). Intel performance is informative; AMD reference deadlines are not enforced on Intel. NVIDIA drivers, physical-display and HDR10 presentation, and native Windows GPU runtime remain unverified.
 
 ---
 
@@ -76,7 +76,7 @@ L0  engine/core           [done]      Arenas, generational handles, job system, 
 | **Build Tools** | CMake ≥ 3.30, Ninja | Out-of-source builds via `CMakePresets.json` |
 | **CPU** | x86-64 with AVX2, BMI, LZCNT and F16C | Jolt Physics is built with these instruction sets |
 | **Vulkan Runtime** | Vulkan 1.4 driver + RT & mesh shader extensions | Hardware-RT GPU with ≥ 8 GB VRAM for GPU tests; loader & Khronos validation layers ≥ `1.4.357` |
-| **Linux Packages** | `pkg-config`, `libwayland-dev`, `wayland-protocols`, `libxkbcommon-dev`, `libdecor-0-dev`, `weston` | `weston` is used for private headless Wayland tests |
+| **Linux Packages** | `pkg-config`, `libwayland-dev`, `wayland-protocols`, `libxkbcommon-dev`, `libdecor-0-dev`, `weston` | `weston` is used for private headless Wayland tests; system wayland-protocols < 1.47 uses the pinned MIT 1.47 release for color-management v2, and CPU protocol tests also need `libwayland-server` |
 
 Pinned dependencies fetched automatically by CMake with SHA-256 verification (no manual `slangc` install needed):
 - **Slang** `v2026.22.1`, **Vulkan-Headers** & **volk** `vulkan-sdk-1.4.363.0`, **VMA** `v3.5.0`, **cgltf** `v1.15`, **meshoptimizer** `v1.3` (including `clusterlod.h`), **stb** (pinned commit), **yyjson** `0.13.0`, **xxHash** `v0.8.4`, **Jolt Physics** `v5.7.0`, **Luau** `0.748`, **SDL_GameControllerDB** (pinned commit), AMD **CMP_Core** `V4.6.0` (offline cooker only), **doctest** `v2.5.3`, and optional **Tracy** `v0.15.0` (`profile` preset).
@@ -168,5 +168,7 @@ ctest --preset msvc-dev
 ---
 
 ## License
+
+The optional Wayland protocol XML pin is wayland-protocols 1.47 (MIT), fetched from the official release artifact with SHA-256 verification; its `COPYING` and per-protocol notices remain in the fetched source. AgX CPU math retains the Godot MIT sigmoid attribution in its header.
 
 Licensed under the [Apache License, Version 2.0](./LICENSE). Every source file carries an `SPDX-License-Identifier: Apache-2.0` header.

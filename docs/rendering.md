@@ -904,11 +904,15 @@ construction:
 - inset/outset 3×3 matrices derived in `core/color`;
 - a log2 shaper;
 - a sigmoid;
-- for AgX-HDR, a parametric shoulder that reaches `peakNits`.
+- for AgX-HDR, a parametric shoulder that converges asymptotically to `peakNits`.
+  The CPU foundation preserves the SDR toe and its slope at mid-grey; +6.5 stops is
+  the SDR white point, not an HDR peak anchor. M8 must calibrate exposure and the shoulder
+  against images at 400/1000/4000 nits before selecting a shipping look.
 
 No third-party AgX code or configuration is copied. Of the candidate references, `sobotka/AgX` and
 `EaryChow/AgX` carry no license, and Blender's is GPL. A CPU test checks monotonicity, neutral-axis
-neutrality and that the output reaches the peak.
+neutrality and convergence to the peak without exceeding it. The initial independent
+primary inset/outset parameters adopted in PR #35 remain subject to M8 image calibration.
 
 `PaperWhiteNits` stays at 203 for Phase 8.
 
@@ -1182,9 +1186,10 @@ Any defect fails the milestone. The transcript and verdicts are recorded in the 
   preset and feature toggles go through `RendererDesc` and command-line options. Tests and gallery
   captures use the same path.
 - **Q6 — `color-management-v1.xml` in hosted CI**: Option A. Ubuntu 24.04 ships
-  wayland-protocols 1.34, and the protocol first appears in 1.41. CMake therefore fetches a pinned
+  wayland-protocols 1.34; the protocol first appears in 1.41, and its v2 events require 1.47.
+  CMake therefore fetches a pinned
   wayland-protocols release (MIT) with a SHA-256 check, and uses it only when the system copy is
-  older than 1.41. The pin follows the two-week rule and is recorded in
+  older than 1.47. The pin follows the two-week rule and is recorded in
   `cmake/KagamiDependencies.cmake`, `README.md`, and the license notices.
 
 ## 18. Review Disposition (agy Gemini 4 Neon, 2026-12-09)
