@@ -416,10 +416,15 @@ if(NOT CMAKE_CROSSCOMPILING)
     foreach(_pass IN LISTS _kagami_validation_passes)
         add_test(NAME renderer.gpu.smoke.${_pass}
             COMMAND kagami_renderer_gpu_tests "--test-suite=gpu-smoke")
+        set(_renderer_smoke_env "KAGAMI_TEST_VALIDATION=${_pass};${_kagami_gpu_test_env}")
+        if(_pass STREQUAL "gpuav")
+            # Keep the same instrumented passes while limiting driver compilation overlap (#44).
+            list(APPEND _renderer_smoke_env "KAGAMI_TEST_INLINE_PIPELINES=1")
+        endif()
         set_tests_properties(renderer.gpu.smoke.${_pass} PROPERTIES
             SKIP_RETURN_CODE 77 LABELS "gpu;gpu-smoke" RESOURCE_LOCK gpu.renderer
             FAIL_REGULAR_EXPRESSION "${_kagami_validation_log_pattern}"
-            ENVIRONMENT "KAGAMI_TEST_VALIDATION=${_pass};${_kagami_gpu_test_env}")
+            ENVIRONMENT "${_renderer_smoke_env}")
     endforeach()
     add_test(NAME renderer.gpu.quality.sync
         COMMAND kagami_renderer_gpu_tests "--test-suite-exclude=gpu-smoke")
