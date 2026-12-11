@@ -156,7 +156,7 @@ TEST_CASE("cooked models hot-reload at a frame boundary") {
     std::filesystem::remove_all(root);
 }
 
-TEST_CASE("a cooked scene's IES profile and gobo reach the frame") {
+TEST_CASE("a cooked scene's IES profile, gobo and particle texture reach the frame") {
     const std::filesystem::path root =
         std::filesystem::temp_directory_path() / "kagami-light-assets-test";
     std::filesystem::remove_all(root);
@@ -188,11 +188,13 @@ TEST_CASE("a cooked scene's IES profile and gobo reach the frame") {
     write("gobo.png", png);
     writeText("gobo.png.meta.json", std::format(R"({{"guid": "{}"}})", toString(gobo)));
     writeText("scene.scene.json",
-              std::format(R"({{"schema_version": 5, "resources": {{}}, "entities": [)"
+              std::format(R"({{"schema_version": 6, "resources": {{}}, "entities": [)"
                           R"({{"id": 1, "components": {{"Transform": {{}}, "Light": {{)"
                           R"("kind": "Spot", "intensity": 100, "outerCone": 0.5, )"
-                          R"("ies": "{}", "gobo": "{}"}}}}}}]}})",
-                          toString(profile), toString(gobo)));
+                          R"("ies": "{}", "gobo": "{}"}}}}}}, )"
+                          R"({{"id": 2, "components": {{"Transform": {{}}, )"
+                          R"("ParticleEmitter": {{"rate": 600, "texture": "{}"}}}}}}]}})",
+                          toString(profile), toString(gobo), toString(gobo)));
     writeText("scene.scene.json.meta.json", std::format(R"({{"guid": "{}"}})", toString(scene)));
     auto cooker = value(cooker::Cooker::open({.sourceRoot = source, .outDir = out}), "open");
     CHECK(value(cooker.cookAll(), "cookAll").misses == 3);
@@ -215,7 +217,36 @@ TEST_CASE("a cooked scene's IES profile and gobo reach the frame") {
     CHECK(desc.lights[0].profile == resident->image);
     CHECK(desc.lights[0].profileSolidAngle == resident->solidAngle);
     CHECK(desc.lights[0].gobo == goboImage.value_or(renderer::ImageId{}));
+    CHECK(desc.particles.empty()); // No simulation time has passed yet.
     unwrap(fixture.renderer->renderFrame(desc, {.extent = kExtent}), "renderFrame");
+
+    // Particles follow simulation time: 600/s over one 1/60 s tick, none while time stands still,
+    // and a revision change restarts them.
+    const auto particlesAfter = [&](std::uint32_t ticks) {
+        for (std::uint32_t i = 0; i < ticks; ++i) {
+            world.tick();
+        }
+        unwrap(fixture.device->beginFrame(), "beginFrame");
+        const renderer::FrameDesc frame =
+            value(builder.build(world, assets, *fixture.renderer), "build");
+        unwrap(fixture.renderer->renderFrame(frame, {.extent = kExtent}), "renderFrame");
+        return std::vector(frame.particles.begin(), frame.particles.end());
+    };
+    const std::vector<renderer::ParticleDesc> spawned = particlesAfter(1);
+    CHECK(spawned.size() == 10);
+    for (const renderer::ParticleDesc& p : spawned) {
+        CHECK(p.texture == goboImage.value_or(renderer::ImageId{}));
+        CHECK(p.position.y > 0.0); // Along local +Y, within the step.
+        CHECK(p.position.y < (1.0 / 60.0) + 1e-6);
+    }
+    CHECK(particlesAfter(0).size() == 10);
+    CHECK(particlesAfter(2).size() == 30);
+    for (const runtime::Entity e : world.registry().entities()) {
+        if (world.registry().get<runtime::ParticleEmitter>(e) != nullptr) {
+            unwrap(world.apply(runtime::SetTransform{.entity = e, .transform = {}}), "apply");
+        }
+    }
+    CHECK(particlesAfter(0).empty());
     unwrap(fixture.device->waitIdle(), "waitIdle");
     std::filesystem::remove_all(root);
 }

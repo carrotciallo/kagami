@@ -185,6 +185,8 @@ ToolOutput Session::spawn(const ToolCall& call) {
             into(command.script.emplace(), runtime::reflection::kScriptInfo);
         } else if (name == "ScriptState") {
             into(command.scriptState.emplace(), runtime::reflection::kScriptStateInfo);
+        } else if (name == "ParticleEmitter") {
+            into(command.particleEmitter.emplace(), runtime::reflection::kParticleEmitterInfo);
         } else {
             return toolError(std::format("entity_spawn cannot set component {}", name));
         }

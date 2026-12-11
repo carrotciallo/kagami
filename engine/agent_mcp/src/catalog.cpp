@@ -121,7 +121,7 @@ constexpr std::string_view kPoint =
     if (name == "entity_spawn") {
         return object(
             R"("components")",
-            R"("name":{"type":"string","maxLength":63},"asset":{"type":"string","description":"Asset name from scene_describe; adds its Model"},"components":{"type":"object","additionalProperties":false,"properties":{"Transform":"@Transform","Light":"@Light","Spin":"@Spin","RigidBody":"@RigidBody","Character":"@Character","Script":"@Script","ScriptState":"@ScriptState"}})");
+            R"("name":{"type":"string","maxLength":63},"asset":{"type":"string","description":"Asset name from scene_describe; adds its Model"},"components":{"type":"object","additionalProperties":false,"properties":{"Transform":"@Transform","Light":"@Light","Spin":"@Spin","RigidBody":"@RigidBody","Character":"@Character","Script":"@Script","ScriptState":"@ScriptState","ParticleEmitter":"@ParticleEmitter"}})");
     }
     if (name == "script_load") {
         return object(

@@ -79,7 +79,8 @@ the cooked scene format and the canonical byte stream behind the ECS state hash.
   rewrites the version. v4 likewise adds only optional fields and enumerators: `Light.angularRadius`,
   the `Sun` light kind (at most one per world) and `Environment.mode` (`Uniform`/`Atmosphere`,
   docs/rendering.md §4.4). v5 adds `Light.ies` and `Light.gobo` (spot lights only, GUIDs of a
-  cooked IES profile and texture, docs/rendering.md §3.4).
+  cooked IES profile and texture, docs/rendering.md §3.4). v6 adds the `ParticleEmitter`
+  component (docs/rendering.md §9.3); its texture is a scene dependency like a gobo.
 - **Cooked.** A `.kscene` file: magic `KSCN`, the schema version, then the registry's canonical
   stream (§2), so loading restores entity handles, generations and the free list exactly. A
   version mismatch is an error that asks for a re-cook. The runtime loads cooked scenes only.

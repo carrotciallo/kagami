@@ -16,5 +16,8 @@ namespace kagami::runtime {
 /// `self` (invalid for a new entity), may be a Sun only if no other entity holds one.
 [[nodiscard]] Result<void> validateSun(const Registry& registry, Entity self, const Light& light);
 [[nodiscard]] Result<void> validateSpin(const Spin& spin);
+/// Bounds the particle count of one emitter (rate * lifetime).
+inline constexpr float kMaxParticlesPerEmitter = 4096.0F;
+[[nodiscard]] Result<void> validateParticleEmitter(const ParticleEmitter& emitter);
 
 } // namespace kagami::runtime

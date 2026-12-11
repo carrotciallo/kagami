@@ -2,7 +2,7 @@
   "module": "runtime",
   "name": "components",
   "namespace": "kagami::runtime",
-  "version": 5,
+  "version": 6,
   "doc": [
     "ECS components and world resources (Charter §19). Units follow Charter §4: meters, radians,",
     "unit quaternions (x, y, z, w), photometric light intensities. Source scenes store these",
@@ -120,6 +120,26 @@
     {"name": "ScriptState", "component": true, "doc": "Persistent per-entity values owned by its script.",
      "fields": [
       {"name": "values", "type": "double", "count": 8}
+    ]},
+    {"name": "ParticleEmitter", "component": true,
+     "doc": ["Camera-facing billboard particles (docs/rendering.md §9.3), simulated on the CPU at",
+             "render time. Cosmetic: not part of Snapshot or the state hash; they restart whenever",
+             "the world revision changes (edits, commits, rollbacks). Particles leave along the",
+             "entity's local +Y within coneAngle; size, color and opacity run linearly over life."],
+     "fields": [
+      {"name": "rate", "type": "float", "default": 10, "doc": "Particles per second; rate * lifetime <= 4096."},
+      {"name": "lifetime", "type": "float", "default": 2, "doc": "Seconds."},
+      {"name": "speed", "type": "float", "default": 1, "doc": "Initial speed, m/s."},
+      {"name": "coneAngle", "type": "float", "default": 0.25, "doc": "Half-angle around local +Y, radians, 0..pi."},
+      {"name": "acceleration", "type": "float3", "default": [0, 0, 0], "doc": "World space, m/s^2 (gravity, buoyancy)."},
+      {"name": "sizeStart", "type": "float", "default": 0.1, "doc": "Billboard edge length at birth, meters."},
+      {"name": "sizeEnd", "type": "float", "default": 0.1, "doc": "Meters, at the end of life."},
+      {"name": "colorStart", "type": "float3", "default": [1, 1, 1], "doc": "Linear Rec.2020 albedo at birth, 0..1."},
+      {"name": "colorEnd", "type": "float3", "default": [1, 1, 1]},
+      {"name": "opacityStart", "type": "float", "default": 1, "doc": "0..1."},
+      {"name": "opacityEnd", "type": "float", "default": 0},
+      {"name": "emission", "type": "float3", "default": [0, 0, 0], "doc": "Linear Rec.2020 nits."},
+      {"name": "texture", "type": "guid", "doc": "Manifest GUID of a texture multiplying color and emission; null is a soft round disk."}
     ]},
     {"name": "Camera", "resource": true, "doc": "The viewer.",
      "fields": [

@@ -115,6 +115,22 @@ TEST_CASE("commands validate at the boundary and leave state untouched on reject
     // Outside a transaction every command is its own transaction.
     CHECK(world.journal()[0].transaction == 1);
     CHECK(world.journal()[1].transaction == 2);
+
+    // Particle emitters: bounded count, positive life and sizes, unit colors and opacities.
+    const auto emitter = [](runtime::ParticleEmitter e) {
+        auto c = spotLight();
+        c.light.reset();
+        c.particleEmitter = e;
+        return c;
+    };
+    CHECK_FALSE(world.apply(emitter({.rate = 5000.0F, .lifetime = 1.0F})).has_value());
+    CHECK_FALSE(world.apply(emitter({.lifetime = 0.0F})).has_value());
+    CHECK_FALSE(world.apply(emitter({.sizeStart = 0.0F})).has_value());
+    CHECK_FALSE(world.apply(emitter({.colorEnd = {1.5F, 1.0F, 1.0F}})).has_value());
+    CHECK_FALSE(world.apply(emitter({.coneAngle = 4.0F})).has_value());
+    const Entity smoke = spawn(world, emitter({.rate = 50.0F, .opacityStart = 0.5F}));
+    REQUIRE(world.registry().get<runtime::ParticleEmitter>(smoke) != nullptr);
+    CHECK(world.registry().get<runtime::ParticleEmitter>(smoke)->rate == 50.0F);
 }
 
 TEST_CASE("A6: rollback restores the begin snapshot exactly; commit journals the batch") {

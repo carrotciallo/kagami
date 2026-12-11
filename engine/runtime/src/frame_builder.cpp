@@ -4,6 +4,7 @@
 #include <kagami/runtime/frame_builder.hpp>
 
 #include <algorithm>
+#include <cmath>
 
 namespace kagami::runtime {
 namespace {
@@ -60,6 +61,48 @@ constexpr Mat3d kRec2020ToXyz = color::rgbToXyz(color::kRec2020);
                                 .rotation = camera.rotation,
                                 .verticalFov = camera.verticalFov,
                                 .ev100 = camera.ev100};
+}
+
+/// Longest particle step, seconds: a stalled frame does not release a burst.
+constexpr double kMaxParticleStep = 0.25;
+
+/// Ages, moves and retires `state`'s particles over `dt`, then spawns the particles due.
+template <typename State>
+void stepEmitter(const ParticleEmitter& emitter, const Transform& at, float dt, State& state) {
+    std::erase_if(state.particles, [&](auto& p) {
+        p.age += dt;
+        return p.age >= emitter.lifetime;
+    });
+    const Vec3& a = emitter.acceleration;
+    for (auto& p : state.particles) {
+        p.velocity = {p.velocity.x + (a.x * dt), p.velocity.y + (a.y * dt),
+                      p.velocity.z + (a.z * dt)};
+        p.position = {p.position.x + double{p.velocity.x * dt},
+                      p.position.y + double{p.velocity.y * dt},
+                      p.position.z + double{p.velocity.z * dt}};
+    }
+    const auto budget = static_cast<std::size_t>(std::ceil(emitter.rate * emitter.lifetime));
+    state.carry += double{emitter.rate} * dt;
+    const float cosCone = std::cos(emitter.coneAngle);
+    for (; state.carry >= 1.0; state.carry -= 1.0) {
+        if (state.particles.size() >= budget) {
+            continue;
+        }
+        // Uniform over the cone's solid angle around local +Y; born within this step.
+        const float cosTheta = 1.0F - (state.random.nextFloat01() * (1.0F - cosCone));
+        const float sinTheta = std::sqrt(std::max(0.0F, 1.0F - (cosTheta * cosTheta)));
+        const float phi = 2.0F * kPi * state.random.nextFloat01();
+        const Vec3 d =
+            rotate(at.rotation, {sinTheta * std::cos(phi), cosTheta, sinTheta * std::sin(phi)});
+        const Vec3 v{d.x * emitter.speed, d.y * emitter.speed, d.z * emitter.speed};
+        const float age = state.random.nextFloat01() * dt;
+        state.particles.push_back(
+            {.position = {at.position.x + double{v.x * age}, at.position.y + double{v.y * age},
+                          at.position.z + double{v.z * age}},
+             .velocity = v,
+             .age = age,
+             .rotation = 2.0F * kPi * state.random.nextFloat01()});
+    }
 }
 
 } // namespace
@@ -160,6 +203,52 @@ Result<void> FrameBuilder::addLight(Entity entity, const Light& light,
     return {};
 }
 
+Result<void> FrameBuilder::addParticles(const World& world, const AssetLibrary& assets, float dt) {
+    particles_.clear();
+    for (auto& [key, state] : emitters_) {
+        state.seen = false;
+    }
+    const Registry& registry = world.registry();
+    for (const Entity entity : registry.entities()) {
+        const auto* emitter = registry.get<ParticleEmitter>(entity);
+        if (emitter == nullptr || registry.get<Transform>(entity) == nullptr) {
+            continue;
+        }
+        renderer::ImageId texture;
+        if (!emitter->texture.isNull()) {
+            const std::optional<renderer::ImageId> resident = assets.findImage(emitter->texture);
+            if (!resident) {
+                return makeError(ErrorCode::NotFound, "particle emitter references an unknown "
+                                                      "texture " +
+                                                          toString(emitter->texture));
+            }
+            texture = *resident;
+        }
+        const auto [it, inserted] = emitters_.try_emplace(
+            entity.packed(), EmitterState{.random = Pcg32(entity.packed(), 0x9E3779B97F4A7C15ULL)});
+        EmitterState& state = it->second;
+        state.seen = true;
+        stepEmitter(*emitter, world.renderTransform(entity), dt, state);
+        for (const Particle& p : state.particles) {
+            const float t = p.age / emitter->lifetime;
+            const Vec3& c0 = emitter->colorStart;
+            const Vec3& c1 = emitter->colorEnd;
+            const Vec3& e = emitter->emission;
+            particles_.push_back(renderer::ParticleDesc{
+                .position = p.position,
+                .size = std::lerp(emitter->sizeStart, emitter->sizeEnd, t),
+                .rotation = p.rotation,
+                .color = {std::lerp(c0.x, c1.x, t), std::lerp(c0.y, c1.y, t),
+                          std::lerp(c0.z, c1.z, t),
+                          std::lerp(emitter->opacityStart, emitter->opacityEnd, t)},
+                .emission = {e.x, e.y, e.z},
+                .texture = texture});
+        }
+    }
+    std::erase_if(emitters_, [](const auto& entry) { return !entry.second.seen; });
+    return {};
+}
+
 Result<renderer::FrameDesc> FrameBuilder::build(const World& world, const AssetLibrary& assets,
                                                 renderer::Renderer& renderer) {
     instances_.clear();
@@ -201,11 +290,26 @@ Result<renderer::FrameDesc> FrameBuilder::build(const World& world, const AssetL
     const renderer::CameraDesc camera = cameraOf(world.camera());
     const bool reset = revision_ != world.revision();
     revision_ = world.revision();
+    // Particles follow simulation time, so they freeze while ticks pause. They are not world
+    // state: a revision change (edit, commit, rollback) restarts them.
+    const double time = (static_cast<double>(world.tickIndex()) + world.interpolationAlpha()) /
+                        World::kTicksPerSecond;
+    if (reset) {
+        emitters_.clear();
+    }
+    const double step = reset || !particleTime_ ? 0.0 : time - *particleTime_;
+    particleTime_ = time;
+    if (auto added = addParticles(world, assets,
+                                  static_cast<float>(std::clamp(step, 0.0, kMaxParticleStep)));
+        !added) {
+        return std::unexpected(added.error());
+    }
     renderer::FrameDesc frame{
         .camera = camera,
         .previousCamera = previousCamera_.value_or(camera),
         .instances = instances_,
         .lights = lights_,
+        .particles = particles_,
         .environment = environmentOf(world.environment()),
         .resetHistory = reset,
         .frameIndex = frameIndex_++,

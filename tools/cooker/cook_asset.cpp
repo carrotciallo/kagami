@@ -418,6 +418,12 @@ struct Output {
             }
         }
     });
+    registry->each<runtime::ParticleEmitter>(
+        [&dependencies](runtime::Entity, const runtime::ParticleEmitter& emitter) {
+            if (!emitter.texture.isNull()) {
+                dependencies.push_back(emitter.texture);
+            }
+        });
     std::ranges::sort(dependencies);
     dependencies.erase(std::ranges::unique(dependencies).begin(), dependencies.end());
     return out.add(source.guid, {}, AssetType::Scene, runtime::writeCookedScene(*registry),

@@ -37,7 +37,7 @@ described by hand. Dotted names (`txn.begin`) are accepted as aliases of the und
 | :--- | :--- | :--- |
 | `scene_describe`, `entity_get` | Perception | Entities in scene-file form, assets with bounds, camera, environment, world bounds |
 | `txn_begin`, `txn_commit`, `txn_rollback` | SceneEdit | Transactions (§5) |
-| `entity_spawn`, `entity_remove` | SceneEdit | Spawn from scene-file components (`Transform`, `Light`, `Spin`, `RigidBody`, `Character`, `Script`, `ScriptState`) and an optional asset |
+| `entity_spawn`, `entity_remove` | SceneEdit | Spawn from scene-file components (`Transform`, `Light`, `Spin`, `RigidBody`, `Character`, `Script`, `ScriptState`, `ParticleEmitter`) and an optional asset |
 | `transform_set`, `light_set`, `rigid_body_set`, `character_input_set`, `camera_set` | SceneEdit | Generated from the schema: overwrite only the given fields of `value`, keep the rest |
 | `camera_look_at` | SceneEdit | Aim the camera at a point |
 | `layout_place_on`, `layout_next_to`, `layout_row` | SceneEdit | Semantic layout (§3) |
