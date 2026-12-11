@@ -133,6 +133,9 @@ void forEachRequiredFeature(Chain& f, const Fn& fn) {
     fn("synchronization2", f.v13.synchronization2);
     fn("dynamicRendering", f.v13.dynamicRendering);
     fn("maintenance4", f.v13.maintenance4);
+    // Slang lowers `discard` to OpDemoteToHelperInvocation (VisBuffer alpha cutout, rendering.md
+    // §8.2); required by Vulkan 1.3, so no 1.4 device lacks it.
+    fn("shaderDemoteToHelperInvocation", f.v13.shaderDemoteToHelperInvocation);
     fn("accelerationStructure", f.acceleration.accelerationStructure);
     fn("descriptorBindingAccelerationStructureUpdateAfterBind",
        f.acceleration.descriptorBindingAccelerationStructureUpdateAfterBind);
