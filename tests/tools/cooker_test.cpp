@@ -333,6 +333,49 @@ TEST_CASE("glTF ingest reads alpha, volume and transmission material data") {
     CHECK(plain->materials[0].attenuationDistance == 0.0F);
 }
 
+TEST_CASE("glTF ingest reads the layered-lobe material extensions") {
+    const Guid model = deriveGuid(Guid{}, "layered");
+    const std::vector<std::byte> glb = triangleGlb(
+        R"({"extensions":{"KHR_materials_clearcoat":{"clearcoatFactor":0.8,)"
+        R"("clearcoatRoughnessFactor":0.1},"KHR_materials_sheen":{"sheenColorFactor":[0.2,0.3,0.4],)"
+        R"("sheenRoughnessFactor":0.6},"KHR_materials_anisotropy":{"anisotropyStrength":0.7,)"
+        R"("anisotropyRotation":1.5},"KHR_materials_iridescence":{"iridescenceFactor":0.9,)"
+        R"("iridescenceIor":1.4,"iridescenceThicknessMaximum":500},)"
+        R"("KHR_materials_diffuse_transmission":{"diffuseTransmissionFactor":0.3,)"
+        R"("diffuseTransmissionColorFactor":[0.5,1.0,0.25]}}})",
+        R"("extensionsUsed":["KHR_materials_clearcoat","KHR_materials_sheen",)"
+        R"("KHR_materials_anisotropy","KHR_materials_iridescence",)"
+        R"("KHR_materials_diffuse_transmission"],"extensionsRequired":["KHR_materials_clearcoat"],)");
+    auto ingested = cooker::ingestGltf(glb, model);
+    REQUIRE(ingested.has_value());
+    REQUIRE(ingested->materials.size() == 1);
+    const runtime::cooked::Material& m = ingested->materials[0];
+    CHECK(m.clearcoat == doctest::Approx(0.8F));
+    CHECK(m.clearcoatRoughness == doctest::Approx(0.1F));
+    CHECK(m.clearcoatNormalScale == doctest::Approx(1.0F));
+    CHECK(m.sheenColor.y == doctest::Approx(0.3F));
+    CHECK(m.sheenRoughness == doctest::Approx(0.6F));
+    CHECK(m.anisotropyStrength == doctest::Approx(0.7F));
+    CHECK(m.anisotropyRotation == doctest::Approx(1.5F));
+    CHECK(m.iridescence == doctest::Approx(0.9F));
+    CHECK(m.iridescenceIor == doctest::Approx(1.4F));
+    CHECK(m.iridescenceThicknessMin == doctest::Approx(100.0F)); // glTF default
+    CHECK(m.iridescenceThicknessMax == doctest::Approx(500.0F));
+    CHECK(m.diffuseTransmission == doctest::Approx(0.3F));
+    CHECK(m.diffuseTransmissionColor.z == doctest::Approx(0.25F));
+    CHECK(m.clearcoatTexture.isNull());
+
+    // Without the extensions every layer stays off.
+    auto plain = cooker::ingestGltf(triangleGlb(), model);
+    REQUIRE(plain.has_value());
+    const runtime::cooked::Material& p = plain->materials[0];
+    CHECK(p.clearcoat == 0.0F);
+    CHECK(p.sheenColor.x == 0.0F);
+    CHECK(p.iridescence == 0.0F);
+    CHECK(p.diffuseTransmission == 0.0F);
+    CHECK(p.diffuseTransmissionColor.x == doctest::Approx(1.0F));
+}
+
 TEST_CASE("glTF ingest rejects files that require unsupported extensions") {
     const Guid model = deriveGuid(Guid{}, "required");
     const std::vector<std::byte> glb =

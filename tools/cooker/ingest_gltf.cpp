@@ -106,14 +106,26 @@ struct NodeTransform {
 
 /// Extensions the cooker understands (or that cgltf decodes transparently). A file that
 /// requires any other extension cannot be shown correctly and is rejected.
-constexpr std::array<std::string_view, 7> kSupportedRequiredExtensions{
+constexpr std::array<std::string_view, 12> kSupportedRequiredExtensions{
     "KHR_materials_emissive_strength",
     "KHR_materials_specular",
     "KHR_materials_ior",
     "KHR_materials_transmission",
     "KHR_materials_volume",
     "KHR_materials_dispersion",
+    "KHR_materials_clearcoat",
+    "KHR_materials_sheen",
+    "KHR_materials_anisotropy",
+    "KHR_materials_iridescence",
+    "KHR_materials_diffuse_transmission",
     "KHR_mesh_quantization"};
+
+/// A texture slot of a cooked material: its glTF view, its GUID field and its color encoding.
+struct TextureSlot {
+    const cgltf_texture_view* view;
+    Guid* guid;
+    TextureRole role;
+};
 
 class Ingest {
 public:
@@ -243,14 +255,6 @@ private:
         material.emissive = {source.emissive_factor[0] * strength,
                              source.emissive_factor[1] * strength,
                              source.emissive_factor[2] * strength};
-        const std::array<std::pair<const cgltf_texture_view*, Guid*>, 6> views{{
-            {&source.pbr_metallic_roughness.base_color_texture, &material.baseColor},
-            {&source.pbr_metallic_roughness.metallic_roughness_texture, &material.metalRough},
-            {&source.normal_texture, &material.normal},
-            {&source.emissive_texture, &material.emissiveTexture},
-            {&source.transmission.transmission_texture, &material.transmissionTexture},
-            {&source.volume.thickness_texture, &material.thicknessTexture},
-        }};
         if (source.has_pbr_metallic_roughness != 0) {
             const cgltf_pbr_metallic_roughness& pbr = source.pbr_metallic_roughness;
             material.baseColorFactor = {pbr.base_color_factor[0], pbr.base_color_factor[1],
@@ -286,19 +290,96 @@ private:
         if (source.has_dispersion != 0) {
             material.dispersion = source.dispersion.dispersion;
         }
-        for (std::size_t i = 0; i < views.size(); ++i) {
-            const bool metalRough = i == 1;
-            if (metalRough && source.has_pbr_metallic_roughness == 0) {
+        fillLayers(source, material);
+        for (const TextureSlot& slot : textureSlots(source, material)) {
+            if (slot.view == nullptr) {
                 continue;
             }
-            const TextureRole role = (i == 0 || i == 3) ? TextureRole::Color : TextureRole::Data;
-            auto guid = image(*views.at(i).first, role);
+            auto guid = image(*slot.view, slot.role);
             if (!guid) {
                 return std::unexpected(guid.error());
             }
-            *views.at(i).second = *guid;
+            *slot.guid = *guid;
         }
         return {};
+    }
+
+    /// The factors of the layered-lobe extensions (docs/rendering.md §3.1); cgltf fills each
+    /// extension's glTF defaults before parsing it.
+    static void fillLayers(const cgltf_material& source, runtime::cooked::Material& material) {
+        if (source.has_clearcoat != 0) {
+            material.clearcoat = source.clearcoat.clearcoat_factor;
+            material.clearcoatRoughness = source.clearcoat.clearcoat_roughness_factor;
+            const cgltf_texture_view& normal = source.clearcoat.clearcoat_normal_texture;
+            if (normal.texture != nullptr) {
+                material.clearcoatNormalScale = normal.scale;
+            }
+        }
+        if (source.has_sheen != 0) {
+            const cgltf_sheen& sheen = source.sheen;
+            material.sheenColor = {sheen.sheen_color_factor[0], sheen.sheen_color_factor[1],
+                                   sheen.sheen_color_factor[2]};
+            material.sheenRoughness = sheen.sheen_roughness_factor;
+        }
+        if (source.has_anisotropy != 0) {
+            material.anisotropyStrength = source.anisotropy.anisotropy_strength;
+            material.anisotropyRotation = source.anisotropy.anisotropy_rotation;
+        }
+        if (source.has_iridescence != 0) {
+            const cgltf_iridescence& film = source.iridescence;
+            material.iridescence = film.iridescence_factor;
+            material.iridescenceIor = film.iridescence_ior;
+            material.iridescenceThicknessMin = film.iridescence_thickness_min;
+            material.iridescenceThicknessMax = film.iridescence_thickness_max;
+        }
+        if (source.has_diffuse_transmission != 0) {
+            const cgltf_diffuse_transmission& dt = source.diffuse_transmission;
+            material.diffuseTransmission = dt.diffuse_transmission_factor;
+            material.diffuseTransmissionColor = {dt.diffuse_transmission_color_factor[0],
+                                                 dt.diffuse_transmission_color_factor[1],
+                                                 dt.diffuse_transmission_color_factor[2]};
+        }
+    }
+
+    /// Every texture slot of `material`; a slot whose extension `source` lacks has no view.
+    static std::array<TextureSlot, 16> textureSlots(const cgltf_material& source,
+                                                    runtime::cooked::Material& material) {
+        const auto when = [](cgltf_bool present, const cgltf_texture_view& view) {
+            return present != 0 ? &view : nullptr;
+        };
+        const cgltf_pbr_metallic_roughness& pbr = source.pbr_metallic_roughness;
+        return {{
+            {&pbr.base_color_texture, &material.baseColor, TextureRole::Color},
+            {when(source.has_pbr_metallic_roughness, pbr.metallic_roughness_texture),
+             &material.metalRough, TextureRole::Data},
+            {&source.normal_texture, &material.normal, TextureRole::Data},
+            {&source.emissive_texture, &material.emissiveTexture, TextureRole::Color},
+            {&source.transmission.transmission_texture, &material.transmissionTexture,
+             TextureRole::Data},
+            {&source.volume.thickness_texture, &material.thicknessTexture, TextureRole::Data},
+            {when(source.has_clearcoat, source.clearcoat.clearcoat_texture),
+             &material.clearcoatTexture, TextureRole::Data},
+            {when(source.has_clearcoat, source.clearcoat.clearcoat_roughness_texture),
+             &material.clearcoatRoughnessTexture, TextureRole::Data},
+            {when(source.has_clearcoat, source.clearcoat.clearcoat_normal_texture),
+             &material.clearcoatNormalTexture, TextureRole::Data},
+            {when(source.has_sheen, source.sheen.sheen_color_texture), &material.sheenColorTexture,
+             TextureRole::Color},
+            {when(source.has_sheen, source.sheen.sheen_roughness_texture),
+             &material.sheenRoughnessTexture, TextureRole::Data},
+            {when(source.has_anisotropy, source.anisotropy.anisotropy_texture),
+             &material.anisotropyTexture, TextureRole::Data},
+            {when(source.has_iridescence, source.iridescence.iridescence_texture),
+             &material.iridescenceTexture, TextureRole::Data},
+            {when(source.has_iridescence, source.iridescence.iridescence_thickness_texture),
+             &material.iridescenceThicknessTexture, TextureRole::Data},
+            {when(source.has_diffuse_transmission,
+                  source.diffuse_transmission.diffuse_transmission_texture),
+             &material.diffuseTransmissionTexture, TextureRole::Data},
+            {when(source.has_diffuse_transmission,
+                  source.diffuse_transmission.diffuse_transmission_color_texture),
+             &material.diffuseTransmissionColorTexture, TextureRole::Color},
+        }};
     }
 
     /// One texture sub-asset per (image, role); absent textures map to the null GUID.
