@@ -885,6 +885,8 @@ All run in Converge mode against analytic expectations or the reference.
 - **Furnace**: smooth and rough glass spheres in a uniform environment conserve energy within 2 %.
 - **TIR**: a prism beyond the critical angle transmits < 10⁻³ of the energy.
 - **Beer–Lambert**: 1, 2 and 4 cm slabs match `exp(−σ_a d)` within 1 %.
+- **Glass view**: sunlit smooth, rough and stacked glass at 480×270 against the reference, per
+  object, static and under a moving camera, with a reference firefly-rate check.
 - **Composite**: glass, an alpha-blended panel and particles over a detailed opaque floor, under a
   moving camera.
   - The opaque denoiser history length behind the translucents equals the history length with
@@ -902,7 +904,9 @@ In **both** the real-time path and the reference:
   exact reflection of a delta (mirror-smooth) dielectric interface (`L S D E`), adds no emitter
   radiance.
 
-Real-time and reference therefore stay comparable.
+Real-time and reference therefore stay comparable. The reference glass gates check that the rule
+holds: fireflies through rough glass, with the sun behind it or across a sunlit glass view, do not
+grow with the sample count.
 
 **As built (M6, part 3: translucency and refraction)**:
 - **Routing**: in Temporal and Mean frames, `alphaMode = Blend` and transmissive instances skip the
@@ -995,12 +999,26 @@ Real-time and reference therefore stay comparable.
   - Sun through rough glass (sun right behind a sphere, 32-frame mean against Converge): within
     5 %, measured −1.4 % at roughness 0.25 and +0.3 % at 0.5 (−20 % and −25 % without interface
     NEE).
-  - Denoiser (rough glass sphere at 0.5 under a sun behind it, TAAU at scale 1, mean of the last 16
-    of 64 frames against Converge): ratio within 6 % and temporal deviation ≤ 2 % of the mean,
-    measured 0.962 and 0.7 % (0.855 and 5.5 % with the history at one frame and no spatial pass).
   - TIR: leak exactly 0 in both modes (the reference leaked 3·10⁻⁶ through the GGX tail before
     smooth interfaces became deltas).
   - Beer–Lambert, 1, 2 and 4 cm at IOR 1: within 0.1 % in both modes.
+  - Glass view (`tests/renderer/renderer_glass_test.cpp`): smooth, 0.25 and 0.5 spheres, the
+    0.25 one before a 0.3 rough box, over a grey floor with the sun behind them, 480×270, TAAU at
+    scale 1, against Converge at 1024 spp. Per object (Converge visibility mask), mean luminance is
+    capped at 4× the object's reference median, so the sun that smooth glass images sub-pixel,
+    which TAAU's weight suppresses by design, does not decide the mean (uncapped, the smooth
+    sphere reads 0.86).
+    - Static (mean of the last 16 of 64 frames): every object within [0.88, 1.05] and temporal
+      deviation ≤ 5 % of the mean. Measured 0.93–0.95 (floor 0.928, smooth 0.937, 0.25 0.942,
+      0.5 0.930, box 0.951) and 0.2–3.8 %. Without the denoiser the rough spheres read 0.80 at
+      5–6 %.
+    - Moving camera (0.8 m sideways over 48 frames, last frame): each object within 6 % of a
+      static run at the final pose, measured within 3.2 %. Ignoring motion in the translucent
+      reprojection measures −14 % and +7.5 %.
+    - Reference fireflies (§9.5): 65 at 256 spp, 3 at 1024 spp; gated to not grow and to stay
+      ≤ 0.01 % of pixels at 1024 spp.
+    - The floor, and the same view with every object opaque, also read about 0.93 (0.96 without
+      TAAU): real time sits 4–9 % under Converge in this view with or without glass (#58).
   - Composite (glass sphere, rough glass block, blended panel on a checkered floor; TAAU at scale
     1, static camera): mean FLIP 0.058, gated at 0.065 within the D-c bound. The same view with an
     opaque sphere measures 0.062: the floor's denoised sun-shadow penumbrae set the level, not the
@@ -1240,6 +1258,13 @@ TAAU from at most 1920×1080 internal. At the fixed 0.75 scale the span is 9.88 
 passes ≈ 8.5, `taau` 0.27, `drt` 0.22 at 1440p). With dynamic resolution and a 6.5 ms lighting
 budget (§7.3) it is 7.30 ms median, 7.42 ms p95, and the 8.0 ms A4 gate is restored
 (`apps/mirror0/perf.cpp`). Internal target memory stays at the nominal 1080p allocation.
+
+**Glass-heavy line (M6, 2026-12-11)**: A4 has no glass, so translucency has its own line. In
+the §9.2 glass view at 1080p internal (TAAU at scale 1), the translucent passes, composite
+excluded, are budgeted at ≤ 6.0 ms *(calibrate)*. Measured: 9.5 ms with one forward pass (8
+interfaces), 6.1 ms with the prepass and compute resolve, 5.5 ms with half-rate rough glass and
+the denoise passes. Not gated in `ctest`, whose GPU suites share the GPU across two lanes; a
+glass-heavy scene beside A4 would carry it.
 
 ## 13. Milestones
 
