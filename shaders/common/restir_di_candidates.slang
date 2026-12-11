@@ -133,7 +133,9 @@ DiSample finishLightCandidate(FrameConstants* frame, DiTileSample t, float3 x, f
 }
 
 // The BSDF candidate: one BSDF-sampled ray from `r`, and the emitter it reaches first. The ray
-// itself is the candidate's visibility test.
+// itself is the candidate's opaque visibility test. Like a shadow ray (§9.5) it passes blended and
+// transmissive surfaces, so the light candidates' mixture pdf holds behind glass too; the final
+// shadow ray applies their transmittance.
 DiSample traceBsdfCandidate(FrameConstants* frame, DiReceiver r, float3 u, out float pdf)
 {
     pdf = 0.0;
@@ -150,7 +152,7 @@ DiSample traceBsdfCandidate(FrameConstants* frame, DiReceiver r, float3 u, out f
     ray.TMin = 0.0;
     ray.TMax = 1e30;
     TraceHit closest;
-    bool hit = traceClosest(frame, ray, kRayMaskAll, 0.0, closest);
+    bool hit = traceClosest(frame, ray, kTlasMaskOpaque, 0.0, closest);
     float geometry = hit ? closest.distance : 1e30;
 
     // Analytic emitters: a light's own proxy surface coincides with it, so allow 1 % slack.

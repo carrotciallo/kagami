@@ -58,7 +58,7 @@ DiReservoir initialReservoir(FrameConstants* frame, DiReceiver r, uint tile, ino
     {
         // The BSDF candidate's own ray already tested its visibility.
         DiEval e = evaluateSample(frame, reservoir.sample, r);
-        if (!unoccluded(frame, receiverOrigin(r, e.direction), e.direction, e.distance))
+        if (all(shadowTransmittance(frame, receiverOrigin(r, e.direction), e.direction, e.distance) <= 0.0))
         {
             reservoir.sample = noSample();
             reservoir.weight = 0.0;

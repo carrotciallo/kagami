@@ -652,7 +652,9 @@ in each.
   estimator, the reference's residual noise and its anti-aliasing already exceed 0.03. The bound
   is therefore the denoiser's increment: `mirror ≤ baseline + 0.03`. Ghost trail: 13 px behind
   the object's reflection in the mirror and 25–28 px behind the object seen directly; bounds 15
-  and 30 px (M4: 16 and 32).
+  and 30 px (M4: 16 and 32). M6 widened the direct bound to 38 px: with the algorithms
+  unchanged, other DI reuse random streams measured 29–35 px, and a never-taken branch in
+  `bsdf.slang` moved it from 29 to 35 px through driver codegen alone.
   - **M4b analysis**: the static converged scene alone measures 2–17 px. The estimator darkens
     the contact region by about the 10 % threshold, so part of the trail is a bias floor, not lag.
   - The rest is lag spread over the DI and GI reservoir confidences, the 32-frame diffuse
@@ -892,6 +894,51 @@ In **both** the real-time path and the reference:
 - a BSDF-sampled path vertex reached through refraction adds no emitter radiance.
 
 Real-time and reference therefore stay comparable.
+
+**As built (M6, part 3: translucency and refraction)**:
+- **Routing**: in Temporal and Mean frames, `alphaMode = Blend` and transmissive instances skip the
+  VisBuffer buckets. Each becomes one `drawMeshTasks` over its own task range, sorted back to front
+  by the camera distance of its bounds center. Converge frames keep them in the VisBuffer, which
+  keeps readbacks the same for every material; the reference traces them itself.
+- **Pass**: `translucent` reuses the VisBuffer task and mesh stages with its own fragment stage
+  (`shaders/translucent.slang`). It writes a transient Rgba16Float target of premultiplied exposed
+  radiance (`ColorBlend::PremultipliedOver`) and `reactive` (`ColorBlend::Max`), and tests depth
+  read-only. `translucent_composite` is a compute pass, since blending into Rgba32Float is not
+  mandatory. It lays the target over `radiance` after the denoiser or accumulation and before
+  TAAU. Single-sided transmissive instances cull back faces, so a closed mesh shows its front
+  interfaces and the path traces the back ones.
+- **Shading**: emission; RIS direct light over 4 candidates with one shadow ray (also at the path's
+  terminal hits); the cache plus `vertexIndirect` for the glossy lobes. A mirror base lobe traces
+  its exact reflection, which collects emitters by hitting them. Mirror and glossy lobes split at
+  the DI routing threshold (0.035).
+- **Refraction**: `sampleRefraction` takes the first interface, weighted by `1 − F`, since the
+  reflection is shaded separately. Deeper interfaces use `sampleBsdf` (Fresnel pick, TIR reflects
+  with weight 1). Each segment adds `mirrorEmission` (emitters and environment, weight 1, as in the
+  reference). Thin-walled surfaces continue along `−v`. A non-transmissive hit ends the path. The
+  path stops after 4 interfaces, as at High; there is no Medium setting yet.
+- **Shadows (§9.5)**: `shadowTransmittance` replaces `unoccluded`. It tests opaque occluders with
+  one any-hit ray. When the frame has transmissive instances (`kFrameTransmissive`), it then walks
+  up to 4 transmissive hits, applying `baseColor · transmission · (1 − metallic) · (1 − F)` and
+  Beer–Lambert on exit. DI candidates, DI reuse (`visibleTargetPdf`) and shading use it. The DI
+  BSDF candidate ray now intersects only opaque geometry, like a shadow ray, so its pdf in the
+  light candidates' mixture also holds for lights behind glass and blended surfaces.
+- **Reactive**: blended pixels write α and refracting pixels 0.25. Translucent surfaces accumulate
+  only in TAAU. Without upscaling (`NoUpscale`) they are single-sample, and Mean frames do not
+  average them either.
+- **Not built yet**: rough transmission at 4 paths (Ultra), dispersion, the Medium setting, and the
+  composite gate's history-length check, which comes with particles.
+- **Gates** (`tests/renderer/renderer_translucency_test.cpp`, RX 7900 XT):
+  - Reference furnace: within 0.002 for smooth, rough (0.25 and 0.5) and thin-walled glass.
+  - Real-time furnace: 0.997 for smooth and thin-walled glass. Rough glass loses the light still
+    inside after 4 interfaces: 0.986 at roughness 0.25 and 0.927 at 0.5 (0.9997 with 32
+    interfaces; means of 32 frames). Forcing the last interface to transmit did not recover it, since rough
+    interfaces mostly lose light to microfacet TIR.
+  - TIR: leak 6·10⁻⁶ (reference) and 0 (real time).
+  - Beer–Lambert, 1, 2 and 4 cm at IOR 1: within 0.1 % in both modes.
+  - Composite (glass sphere, rough glass block, blended panel on a checkered floor; TAAU at scale
+    1, static camera): mean FLIP 0.058, gated at 0.065 within the D-c bound. The same view with an
+    opaque sphere measures 0.062: the floor's denoised sun-shadow penumbrae set the level, not the
+    translucents.
 
 ## 10. HDR Completion (Charter §11)
 

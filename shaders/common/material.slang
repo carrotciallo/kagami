@@ -224,6 +224,17 @@ void evaluateExtendedLobes(inout MaterialSample m, MaterialExtension e, Surface 
     m.diffuseTransmissionColor = saturate(rec709ToRec2020(transmissionColor));
 }
 
+// Beer-Lambert transmittance over `distance` inside the volume of `m` (1 when thin-walled or
+// non-absorbing: attenuationDistance 0 encodes +infinity).
+float3 volumeTransmittance(MaterialSample m, float distance)
+{
+    if (m.thickness <= 0.0 || m.attenuationDistance <= 0.0)
+    {
+        return float3(1.0);
+    }
+    return pow(m.attenuationColor, float3(distance / m.attenuationDistance));
+}
+
 MaterialSample evaluateMaterial(FrameConstants* frame, Surface s, float lod)
 {
     MaterialRecord m = frame.materials[s.material];

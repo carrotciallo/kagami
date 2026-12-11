@@ -301,6 +301,13 @@ struct EncodeParams
     uint testPattern;
 };
 
+struct TranslucentCompositeParams
+{
+    FrameConstants* frame;
+    uint translucent;
+    uint radiance;
+};
+
 struct PickParams
 {
     FrameConstants* frame;

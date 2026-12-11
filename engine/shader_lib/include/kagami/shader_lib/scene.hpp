@@ -34,6 +34,8 @@ inline constexpr std::uint32_t kFrameDirectLighting = 1U << 0U;
 inline constexpr std::uint32_t kFrameIndirectLighting = 1U << 1U;
 /// The environment is the physical atmosphere of FrameConstants::sky, not the uniform `environment`.
 inline constexpr std::uint32_t kFrameAtmosphere = 1U << 2U;
+/// Some instance carries kTlasMaskTransmissive: real-time shadow rays run the docs/rendering.md §9.5 attenuation loop.
+inline constexpr std::uint32_t kFrameTransmissive = 1U << 3U;
 /// MaterialRecord::flags bits 0-1: cooked::AlphaMode.
 inline constexpr std::uint32_t kMaterialAlphaModeMask = 3U;
 /// MaterialRecord::flags & kMaterialAlphaModeMask: alpha cutout.

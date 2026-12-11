@@ -3,12 +3,16 @@
 // are built with kInstanceForceNoOpaque, so their triangles reach the query loop as non-opaque
 // candidates and are committed only where base-color alpha reaches the cutoff; every other
 // instance is forced opaque and stays on the fast path (Charter §9.4). The reference path tracer
-// keeps RAY_FLAG_FORCE_OPAQUE and skips cut-out texels itself.
+// keeps RAY_FLAG_FORCE_OPAQUE and skips cut-out texels itself. Shadow rays attenuate through
+// transmissive instances as the reference's do (§9.5).
 
 import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
 import "common/geometry.slang";
 import "common/material.slang";
+import "common/microfacet.slang";
+
+static const uint kMaxShadowInterfaces = 4;
 
 struct TraceHit
 {
@@ -80,8 +84,52 @@ bool segmentClear(FrameConstants* frame, float3 origin, float3 direction, float 
     return query.CommittedStatus() == COMMITTED_NOTHING;
 }
 
-// Shadow-ray visibility (§8.3): alpha-blended surfaces cast no shadows in Phase 7a.
-bool unoccluded(FrameConstants* frame, float3 origin, float3 direction, float distance)
+// Straight-line transmittance of a light sample (§8.3, §9.5), as the reference's shadow rays:
+// opaque and cut-out geometry blocks; a transmissive surface passes base color * transmission *
+// (1 - F), times Beer-Lambert where the ray leaves its volume; alpha-blended surfaces cast no
+// shadows in Phase 7a. Frames without transmissive instances pay one any-hit query.
+float3 shadowTransmittance(FrameConstants* frame, float3 origin, float3 direction, float distance)
 {
-    return segmentClear(frame, origin, direction, distance, kRayMaskShadow);
+    if (!segmentClear(frame, origin, direction, distance, kTlasMaskOpaque))
+    {
+        return float3(0.0);
+    }
+    float3 transmittance = float3(1.0);
+    if ((frame.flags & kFrameTransmissive) == 0)
+    {
+        return transmittance;
+    }
+    float remaining = distance;
+    for (uint i = 0; i < kMaxShadowInterfaces; ++i)
+    {
+        RayDesc ray;
+        ray.Origin = origin;
+        ray.Direction = direction;
+        ray.TMin = 0.0;
+        ray.TMax = remaining;
+        TraceHit hit;
+        if (!traceClosest(frame, ray, kTlasMaskTransmissive, 0.0, hit))
+        {
+            return transmittance;
+        }
+        MeshRecord mesh = frame.meshes[frame.instances[hit.instance].mesh];
+        float2 b = hit.barycentrics;
+        Surface s = interpolateSurface(frame, hit.instance, primitiveIndices(mesh, hit.primitive),
+                                       float3(1.0 - b.x - b.y, b.x, b.y), direction);
+        MaterialSample m = evaluateMaterial(frame, s, 0.0);
+        bool exiting = !s.frontFace && m.thickness > 0.0;
+        float fresnel = fresnelDielectric(abs(dot(direction, m.normal)), exiting ? 1.0 / m.ior : m.ior);
+        transmittance *= m.baseColor * (m.transmission * (1.0 - m.metallic) * (1.0 - fresnel));
+        if (exiting)
+        {
+            transmittance *= volumeTransmittance(m, hit.distance);
+        }
+        if (all(transmittance <= 0.0))
+        {
+            return transmittance;
+        }
+        remaining -= hit.distance;
+        origin = offsetRayOrigin(s.position, -s.geometricNormal);
+    }
+    return transmittance;
 }

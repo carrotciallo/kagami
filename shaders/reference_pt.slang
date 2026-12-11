@@ -112,17 +112,6 @@ bool tracePath(FrameConstants* frame, float3 origin, float3 direction, inout Ran
     return false;
 }
 
-// Beer-Lambert transmittance over `distance` inside the volume of `m` (1 when thin-walled or
-// non-absorbing: attenuationDistance 0 encodes +infinity).
-float3 volumeTransmittance(MaterialSample m, float distance)
-{
-    if (m.thickness <= 0.0 || m.attenuationDistance <= 0.0)
-    {
-        return float3(1.0);
-    }
-    return pow(m.attenuationColor, float3(distance / m.attenuationDistance));
-}
-
 struct Visibility
 {
     float3 transmittance;

@@ -555,6 +555,7 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     } else {
         declareAccumulation(frame);
     }
+    declareTranslucent();
     declareTaau(frame.resetHistory);
     declareOutput(frame, target);
     finishSky();

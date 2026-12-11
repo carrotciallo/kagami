@@ -14,6 +14,7 @@ import "common/bsdf.slang";
 import "common/color.slang";
 import "common/geometry.slang";
 import "common/lighting.slang";
+import "common/lights.slang";
 import "common/material.slang";
 import "common/radiance_cache.slang";
 import "common/random.slang";
@@ -36,6 +37,7 @@ struct PathVertex
     BsdfLobes lobes;
     bool cacheable; // The ray arrived on a side the cache stores: a front face or a double-sided one.
     bool lightProxy;
+    bool frontFace; // The ray arrived on the outward side (Surface::frontFace).
 };
 
 // Closest hit along the ray, cut-out texels skipped; false on a miss. `lod` is the texture mip
@@ -70,6 +72,7 @@ bool traceVertex(FrameConstants* frame, float3 origin, float3 direction, float l
     x.lobes = decompose(frame.bsdfLuts, x.material, x.v, false);
     x.cacheable = s.frontFace || (frame.materials[s.material].flags & kMaterialDoubleSided) != 0;
     x.lightProxy = (s.flags & kInstanceLightProxy) != 0;
+    x.frontFace = s.frontFace;
     return true;
 }
 
@@ -95,6 +98,32 @@ float3 cachedIndirect(FrameConstants* frame, PathVertex x)
     // Unknown: a back face or a cell no training path has reached. The environment is no estimate
     // for it (indoors it is occluded), so the path ends dark until the cache learns the cell.
     return float3(0.0);
+}
+
+// Light along a mirror (or refracted) segment that no NEE sample covers: area lights in front of
+// the hit, the emission of the surface hit, or on a miss the environment with its sun disks.
+float3 mirrorEmission(FrameConstants* frame, float3 origin, float3 direction, bool found, PathVertex x)
+{
+    if (!directLightingOn(frame))
+    {
+        return found ? float3(0.0) : environmentRadiance(frame, direction); // vertexDirect has the emission.
+    }
+    float3 radiance = float3(0.0);
+    for (uint i = 0; i < frame.lightCount; ++i)
+    {
+        LightHit hit;
+        if (intersectLight(frame.lights[i], origin, direction, hit) &&
+            (!found || hit.distance <= x.distance * 1.001 + 1e-4))
+        {
+            radiance += hit.radiance;
+        }
+    }
+    if (!found)
+    {
+        return radiance + environmentRadiance(frame, direction);
+    }
+    // Light proxies are the visible surfaces of the analytic lights intersected above.
+    return x.cacheable && !x.lightProxy ? radiance + x.material.emission : radiance;
 }
 
 // Direct light x sends back along the ray: one NEE sample, or, with direct lighting off, its own

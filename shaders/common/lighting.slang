@@ -30,9 +30,9 @@ float3 sampleDirect(FrameConstants* frame, float3 p, float3 geometric, float3 n,
     BsdfValue f = evaluateLobes(lobes, n, v, ls.direction);
     float3 contribution = (f.diffuse + f.specular) * ls.value;
     float3 origin = offsetRayOrigin(p, behind ? -geometric : geometric);
-    if (any(contribution > 0.0) && unoccluded(frame, origin, ls.direction, ls.distance))
+    if (!any(contribution > 0.0))
     {
-        return contribution;
+        return float3(0.0);
     }
-    return float3(0.0);
+    return contribution * shadowTransmittance(frame, origin, ls.direction, ls.distance);
 }

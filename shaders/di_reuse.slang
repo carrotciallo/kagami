@@ -33,11 +33,12 @@ float visibleTargetPdf(FrameConstants* frame, DiSample s, DiReceiver r)
 {
     DiEval e = evaluateSample(frame, s, r);
     float target = luminance(e.value);
-    if (target > 0.0 && !unoccluded(frame, receiverOrigin(r, e.direction), e.direction, e.distance))
+    if (target <= 0.0)
     {
         return 0.0;
     }
-    return target;
+    // Transmissive occluders scale the target by what they let through (§9.5).
+    return target * luminance(shadowTransmittance(frame, receiverOrigin(r, e.direction), e.direction, e.distance));
 }
 
 // Pairwise MIS (Bitterli 2022, with confidence weights): neighbor i and the canonical pixel share a
@@ -120,11 +121,14 @@ void diReuseMain(uint3 id : SV_DispatchThreadID)
     Random random = Random(id.xy, frame.frameIndex, 3);
     DiReservoir reservoir = spatialReuse(frame, id.xy, gParams.reservoirs[index], r, random);
     DiEval e = evaluateSample(frame, reservoir.sample, r);
-    if (reservoir.weight > 0.0 && any(e.value > 0.0) &&
-        unoccluded(frame, receiverOrigin(r, e.direction), e.direction, e.distance))
+    float3 transmittance = reservoir.weight > 0.0 && any(e.value > 0.0)
+                               ? shadowTransmittance(frame, receiverOrigin(r, e.direction), e.direction, e.distance)
+                               : float3(0.0);
+    if (any(transmittance > 0.0))
     {
-        addDiffuse(gParams.signals, id.xy, e.diffuse * reservoir.weight, e.distance, frame.exposure);
-        addSpecular(gParams.signals, id.xy, e.specular * reservoir.weight, e.distance, frame.exposure);
+        addDiffuse(gParams.signals, id.xy, e.diffuse * transmittance * reservoir.weight, e.distance, frame.exposure);
+        addSpecular(gParams.signals, id.xy, e.specular * transmittance * reservoir.weight, e.distance,
+                    frame.exposure);
     }
     else
     {

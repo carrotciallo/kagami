@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <cstring>
 #include <fstream>
+#include <limits>
 #include <span>
 #include <string>
 #include <vector>
@@ -130,6 +131,29 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
         return std::unexpected(masked.error());
     }
     pipelines.visbufferMasked = *masked;
+    auto translucentSpirv = loadSpirv(shaderDirectory, "translucent");
+    if (!translucentSpirv) {
+        return std::unexpected(translucentSpirv.error());
+    }
+    // Premultiplied exposed radiance and the reactive mask (docs/rendering.md §9.1); depth is
+    // tested against the opaque surfaces, not written.
+    constexpr std::array kTranslucentFormats{rhi::Format::Rgba16Float, rhi::Format::R8Unorm};
+    constexpr std::array kTranslucentBlend{rhi::ColorBlend::PremultipliedOver,
+                                           rhi::ColorBlend::Max};
+    auto translucent = device->createMeshPipelineAsync(rhi::MeshPipelineDesc{
+        .task = {.spirv = *visbuffer, .entryPoint = "taskMain"},
+        .mesh = {.spirv = *visbuffer, .entryPoint = "meshMain"},
+        .fragment = {.spirv = *translucentSpirv, .entryPoint = "translucentMain"},
+        .colorFormats = kTranslucentFormats,
+        .colorBlend = kTranslucentBlend,
+        .depthFormat = rhi::Format::D32Float,
+        .dynamicCullMode = true,
+        .depthTest = true,
+        .debugName = "translucent"});
+    if (!translucent) {
+        return std::unexpected(translucent.error());
+    }
+    pipelines.translucent = *translucent;
 
     struct ComputeEntry {
         std::string_view module;
@@ -150,6 +174,7 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
         ComputeEntry{"denoise_filter", "dnAtrousMain", &pipelines.dnAtrous},
         ComputeEntry{"denoise_filter", "dnStabilizeMain", &pipelines.dnStabilize},
         ComputeEntry{"accumulate", "accumulateMain", &pipelines.accumulate},
+        ComputeEntry{"translucent_composite", "compositeMain", &pipelines.translucentComposite},
         ComputeEntry{"spatial", "spatialMain", &pipelines.spatial},
         ComputeEntry{"taau", "taauMain", &pipelines.taau},
         ComputeEntry{"output", "drtMain", &pipelines.drt},
@@ -235,9 +260,17 @@ Result<MeshId> Renderer::Impl::addMesh(const MeshData& data) {
     MeshResource mesh;
     mesh.name = data.name;
     mesh.positions.reserve(data.vertices.size());
+    constexpr float kInf = std::numeric_limits<float>::infinity();
+    Vec3 lo{.x = kInf, .y = kInf, .z = kInf};
+    Vec3 hi{.x = -kInf, .y = -kInf, .z = -kInf};
     for (const gpu::MeshVertex& v : data.vertices) {
         mesh.positions.push_back(Vec3{v.position.x, v.position.y, v.position.z});
+        lo = {std::min(lo.x, v.position.x), std::min(lo.y, v.position.y),
+              std::min(lo.z, v.position.z)};
+        hi = {std::max(hi.x, v.position.x), std::max(hi.y, v.position.y),
+              std::max(hi.z, v.position.z)};
     }
+    mesh.boundsCenter = {0.5F * (lo.x + hi.x), 0.5F * (lo.y + hi.y), 0.5F * (lo.z + hi.z)};
     mesh.indices.assign(data.indices.begin(), data.indices.end());
     auto buffer = device->createBuffer(
         rhi::BufferDesc{.size = size,

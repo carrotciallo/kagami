@@ -520,7 +520,7 @@ BsdfSample sampleBsdf(float* luts, MaterialSample m, float3 v, float3 u, bool in
                 s.pdf = lobesPdf(b, n, v, l);
                 float g = baseG2(b, n, v, l) / baseG1(b, n, v);
                 float layered = b.coatAttenuation * b.sheenView;
-                s.weight = b.tint * (g * layered / (b.transmissionAlbedo * b.probDielectric));
+                s.weight = b.tint * (b.dielectric * g * layered / (b.transmissionAlbedo * b.probDielectric));
                 return s;
             }
         }
@@ -566,7 +566,8 @@ BsdfSample sampleBsdf(float* luts, MaterialSample m, float3 v, float3 u, bool in
 
 // ---- Directional albedos (Charter §10.4 demodulation, real-time lobe selection) ----
 
-// Of the base GGX reflection lobe under the coat and sheen. Iridescence is taken at n·v.
+// Of the base GGX reflection lobe under the coat and sheen: the opaque part's Fresnel and the
+// transmissive dielectric's reflection, which share its microfacets. Iridescence is taken at n·v.
 float3 baseSpecularAlbedo(BsdfLobes b, float nv)
 {
     float roughness = b.anisotropic ? anisotropicLutRoughness(b.alphaT, b.alphaB) : b.roughness;
@@ -576,7 +577,43 @@ float3 baseSpecularAlbedo(BsdfLobes b, float nv)
     {
         f0 = lerp(f0, iridescenceFresnel(saturate(nv), b.iridescenceIor, b.iridescenceThickness, b.f0), b.iridescence);
     }
-    return b.opaque * (ab.x * f0 + ab.y * b.f90) * b.compensation * (b.coatAttenuation * b.sheenView);
+    float3 albedo = b.opaque * (ab.x * f0 + ab.y * b.f90) * b.compensation;
+    if (b.dielectric > 0.0)
+    {
+        // Schlick's average of the interface's Fresnel, over E_t like dielectricReflect in evaluateLobes.
+        float dielectricF0 = iorToF0(b.eta, 1.0);
+        albedo += b.dielectric * (ab.x * dielectricF0 + ab.y) / b.transmissionAlbedo;
+    }
+    return albedo * (b.coatAttenuation * b.sheenView);
+}
+
+// The refracted direction of one visible-normal sample of the dielectric lobe, and its weight:
+// the expected value over the Fresnel choice between reflection and refraction, dielectric *
+// (1 - F) * tint * G2 / G1 under the coat and sheen, over E_t (sampleBsdf's refraction without
+// the lobe pick). False on total internal reflection or a direction on the wrong side.
+bool sampleRefraction(BsdfLobes b, float3 n, float3 v, float2 u, out float3 l, out float3 weight)
+{
+    l = -v;
+    weight = float3(0.0);
+    if (b.dielectric <= 0.0 || dot(n, v) <= kBsdfMinCos)
+    {
+        return false;
+    }
+    float3 h = sampleBaseNormal(b, n, v, u);
+    float vh = dot(v, h);
+    float fresnel = vh > 0.0 ? fresnelDielectric(vh, b.eta) : 1.0;
+    if (fresnel >= 1.0)
+    {
+        return false;
+    }
+    l = refract(-v, h, 1.0 / b.eta);
+    if (dot(n, l) >= -kBsdfMinCos)
+    {
+        return false;
+    }
+    float g = baseG2(b, n, v, l) / baseG1(b, n, v);
+    weight = b.tint * (b.dielectric * (1.0 - fresnel) * g * b.coatAttenuation * b.sheenView / b.transmissionAlbedo);
+    return true;
 }
 
 float coatAlbedo(BsdfLobes b)

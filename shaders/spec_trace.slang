@@ -26,32 +26,6 @@ import "common/sampling.slang";
 
 static const float kSpecTextureLod = 0.0;
 
-// Light along a mirror reflection that DI leaves to this pass: area lights in front of the hit,
-// the emission of the surface hit, or on a miss the environment with its sun disks.
-float3 mirrorEmission(FrameConstants* frame, float3 origin, float3 direction, bool found, PathVertex x)
-{
-    if (!directLightingOn(frame))
-    {
-        return found ? float3(0.0) : environmentRadiance(frame, direction); // vertexDirect has the emission.
-    }
-    float3 radiance = float3(0.0);
-    for (uint i = 0; i < frame.lightCount; ++i)
-    {
-        LightHit hit;
-        if (intersectLight(frame.lights[i], origin, direction, hit) &&
-            (!found || hit.distance <= x.distance * 1.001 + 1e-4))
-        {
-            radiance += hit.radiance;
-        }
-    }
-    if (!found)
-    {
-        return radiance + environmentRadiance(frame, direction);
-    }
-    // Light proxies are the visible surfaces of the analytic lights intersected above.
-    return x.cacheable && !x.lightProxy ? radiance + x.material.emission : radiance;
-}
-
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void specTraceMain(uint3 id : SV_DispatchThreadID)
