@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <optional>
 #include <span>
 
@@ -155,11 +156,13 @@ buildLights(const FrameDesc& frame, const Vec3d& origin, double viewRadius,
     return sun;
 }
 
-// Where an instance's material sends it: its VisBuffer bucket and its TLAS mask and flags
-// (docs/rendering.md §8.2, §8.3). Cutout instances run the alpha test in every ray query; the rest
-// are forced opaque.
+// Where an instance's material sends it: its VisBuffer bucket, whether the real-time path draws it
+// in the translucent pass instead (§9), and its TLAS mask and flags (docs/rendering.md §8.2, §8.3).
+// Cutout instances run the alpha test in every ray query; the rest are forced opaque.
 struct InstanceRouting {
     std::size_t bucket = 0;
+    bool translucent = false;
+    bool doubleSided = false;
     std::uint32_t tlasMask = gpu::kTlasMaskOpaque;
     std::uint32_t tlasFlags = rhi::kInstanceForceOpaque;
 };
@@ -168,10 +171,12 @@ InstanceRouting routeInstance(std::uint32_t materialFlags) {
     const std::uint32_t alphaMode = materialFlags & gpu::kMaterialAlphaModeMask;
     const bool masked = alphaMode == gpu::kAlphaModeMask;
     const bool doubleSided = (materialFlags & gpu::kMaterialDoubleSided) != 0U;
-    InstanceRouting routing{.bucket = visBucket(masked, doubleSided)};
+    InstanceRouting routing{.bucket = visBucket(masked, doubleSided), .doubleSided = doubleSided};
     if (alphaMode == gpu::kAlphaModeBlend) {
+        routing.translucent = true;
         routing.tlasMask = gpu::kTlasMaskAlphaBlend;
     } else if ((materialFlags & gpu::kMaterialTransmission) != 0U) {
+        routing.translucent = true;
         routing.tlasMask = gpu::kTlasMaskTransmissive;
     }
     if (masked) {
@@ -235,9 +240,14 @@ Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d
         bucket.clear();
     }
     tlasInstances.clear();
+    translucentDraws.clear();
+    transmissiveInstances = false;
     instances.reserve(frame.instances.size());
     tlasInstances.reserve(frame.instances.size());
     lastTriangles = 0;
+    // The reference traces translucents itself; keeping them in its VisBuffer keeps readbacks
+    // (visibility, depth) the same for every material.
+    const bool forward = frame.accumulation != Accumulation::Converge;
     for (const InstanceDesc& desc : frame.instances) {
         const MeshResource* mesh = meshes.get(desc.mesh);
         const MaterialGpu* material = materials.get(desc.material);
@@ -246,6 +256,8 @@ Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d
                              "instance names an unknown mesh or material");
         }
         const InstanceRouting routing = routeInstance(material->record.flags);
+        transmissiveInstances =
+            transmissiveInstances || routing.tlasMask == gpu::kTlasMaskTransmissive;
         const auto index = static_cast<std::uint32_t>(instances.size());
         const gpu::Float3x4 transform = objectToWorld(desc.current, origin);
         instances.push_back(
@@ -256,9 +268,23 @@ Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d
                                 .material = desc.material.index(),
                                 .entity = desc.entity,
                                 .flags = desc.lightProxy ? gpu::kInstanceLightProxy : 0U});
-        auto& bucket = bucketTasks[routing.bucket];
-        for (std::uint32_t base = 0; base < mesh->meshletCount; base += gpu::kTaskMeshlets) {
-            bucket.push_back(gpu::TaskItem{.instance = index, .meshletBase = base});
+        if (forward && routing.translucent) {
+            const Vec3 c = mesh->boundsCenter;
+            const Vec3 center = rotate(desc.current.rotation,
+                                       {c.x * desc.current.scale.x, c.y * desc.current.scale.y,
+                                        c.z * desc.current.scale.z});
+            const Vec3 t = toCameraRelative(desc.current.position, origin);
+            const Vec3 p{center.x + t.x, center.y + t.y, center.z + t.z};
+            translucentDraws.push_back(
+                TranslucentDraw{.instance = index,
+                                .meshletCount = mesh->meshletCount,
+                                .doubleSided = routing.doubleSided,
+                                .distance2 = (p.x * p.x) + (p.y * p.y) + (p.z * p.z)});
+        } else {
+            auto& bucket = bucketTasks[routing.bucket];
+            for (std::uint32_t base = 0; base < mesh->meshletCount; base += gpu::kTaskMeshlets) {
+                bucket.push_back(gpu::TaskItem{.instance = index, .meshletBase = base});
+            }
         }
         tlasInstances.push_back(rhi::makeInstance(transform,
                                                   device->accelerationStructureAddress(mesh->blas),
@@ -270,6 +296,15 @@ Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d
         tasks.insert(tasks.end(), bucketTasks[b].begin(), bucketTasks[b].end());
     }
     taskOffsets[kVisBuckets] = static_cast<std::uint32_t>(tasks.size());
+    // §9.1: back to front by bounds center; ties keep submission order.
+    std::ranges::stable_sort(translucentDraws, std::ranges::greater{}, &TranslucentDraw::distance2);
+    for (TranslucentDraw& draw : translucentDraws) {
+        draw.taskBase = static_cast<std::uint32_t>(tasks.size());
+        for (std::uint32_t base = 0; base < draw.meshletCount; base += gpu::kTaskMeshlets) {
+            tasks.push_back(gpu::TaskItem{.instance = draw.instance, .meshletBase = base});
+        }
+        draw.taskCount = static_cast<std::uint32_t>(tasks.size()) - draw.taskBase;
+    }
     return {};
 }
 
@@ -428,7 +463,8 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     constants.frameIndex = frame.frameIndex;
     constants.flags = (frame.directLighting ? gpu::kFrameDirectLighting : 0U) |
                       (frame.indirectLighting ? gpu::kFrameIndirectLighting : 0U) |
-                      (atmosphereMode ? gpu::kFrameAtmosphere : 0U);
+                      (atmosphereMode ? gpu::kFrameAtmosphere : 0U) |
+                      (transmissiveInstances ? gpu::kFrameTransmissive : 0U);
     constants.linearSampler = device->samplerIndex(sampler);
     constants.taskCount = static_cast<std::uint32_t>(tasks.size());
 

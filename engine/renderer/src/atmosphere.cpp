@@ -292,14 +292,14 @@ void Renderer::Impl::declareSky() {
     ids.aerialTransmittance = ap.write(ids.aerialTransmittance, rg::Access::StorageWrite, kCompute);
 }
 
-void Renderer::Impl::readSky(rg::PassBuilder& pass) const {
+void Renderer::Impl::readSky(rg::PassBuilder& pass, rg::ShaderStages stages) const {
     if (!atmosphere.active) {
         return;
     }
     for (const rg::TextureId t : {ids.skyView, ids.aerialScattering, ids.aerialTransmittance}) {
-        pass.read(t, rg::Access::SampledRead, kCompute);
+        pass.read(t, rg::Access::SampledRead, stages);
     }
-    pass.read(ids.skyImportance, rg::Access::StorageRead, kCompute);
+    pass.read(ids.skyImportance, rg::Access::StorageRead, stages);
 }
 
 void Renderer::Impl::finishSky() {

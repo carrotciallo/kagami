@@ -573,6 +573,20 @@ static_assert(offsetof(EncodeParams, encoding) == 16);
 static_assert(offsetof(EncodeParams, testPattern) == 20);
 static_assert(sizeof(EncodeParams) <= kPushConstantSize);
 
+/// Composite of the translucent pass over the opaque radiance (shaders/translucent.slang, docs/rendering.md §9).
+struct TranslucentCompositeParams {
+    DeviceAddress frame; ///< FrameConstants
+    std::uint32_t translucent; ///< Storage slot of the premultiplied translucent layer, in exposed radiance.
+    std::uint32_t radiance; ///< Storage slot of the opaque radiance, composited in place.
+};
+
+static_assert(kIsGpuPod<TranslucentCompositeParams>);
+static_assert(sizeof(TranslucentCompositeParams) == 16 && alignof(TranslucentCompositeParams) == 8);
+static_assert(offsetof(TranslucentCompositeParams, frame) == 0);
+static_assert(offsetof(TranslucentCompositeParams, translucent) == 8);
+static_assert(offsetof(TranslucentCompositeParams, radiance) == 12);
+static_assert(sizeof(TranslucentCompositeParams) <= kPushConstantSize);
+
 struct PickParams {
     DeviceAddress frame; ///< FrameConstants
     DeviceAddress result; ///< PickResult
@@ -872,6 +886,13 @@ inline constexpr std::array<reflect::FieldInfo, 5> kEncodeParamsFields{{
 }};
 inline constexpr reflect::TypeInfo kEncodeParamsInfo{.name = "EncodeParams", .size = 24, .alignment = 4, .fields = kEncodeParamsFields};
 
+inline constexpr std::array<reflect::FieldInfo, 3> kTranslucentCompositeParamsFields{{
+    {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
+    {.name = "translucent", .kind = reflect::FieldKind::UInt32, .offset = 8, .size = 4, .count = 0},
+    {.name = "radiance", .kind = reflect::FieldKind::UInt32, .offset = 12, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kTranslucentCompositeParamsInfo{.name = "TranslucentCompositeParams", .size = 16, .alignment = 8, .fields = kTranslucentCompositeParamsFields};
+
 inline constexpr std::array<reflect::FieldInfo, 3> kPickParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
     {.name = "result", .kind = reflect::FieldKind::Address, .offset = 8, .size = 8, .count = 0},
@@ -880,7 +901,7 @@ inline constexpr std::array<reflect::FieldInfo, 3> kPickParamsFields{{
 inline constexpr reflect::TypeInfo kPickParamsInfo{.name = "PickParams", .size = 24, .alignment = 8, .fields = kPickParamsFields};
 
 /// Every struct of engine/shader_lib/schema/passes.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 32> kPassesTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 33> kPassesTypes{{
     &kVisBufferParamsInfo,
     &kGBufferSlotsInfo,
     &kSignalSlotsInfo,
@@ -912,6 +933,7 @@ inline constexpr std::array<const reflect::TypeInfo*, 32> kPassesTypes{{
     &kTaauParamsInfo,
     &kSkyParamsInfo,
     &kEncodeParamsInfo,
+    &kTranslucentCompositeParamsInfo,
     &kPickParamsInfo,
 }};
 

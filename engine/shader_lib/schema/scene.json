@@ -27,6 +27,7 @@
     {"name": "kFrameDirectLighting", "type": "uint32", "bit": 0, "doc": "FrameConstants::flags"},
     {"name": "kFrameIndirectLighting", "type": "uint32", "bit": 1},
     {"name": "kFrameAtmosphere", "type": "uint32", "bit": 2, "doc": "The environment is the physical atmosphere of FrameConstants::sky, not the uniform `environment`."},
+    {"name": "kFrameTransmissive", "type": "uint32", "bit": 3, "doc": "Some instance carries kTlasMaskTransmissive: real-time shadow rays run the docs/rendering.md §9.5 attenuation loop."},
     {"name": "kMaterialAlphaModeMask", "type": "uint32", "value": 3, "doc": "MaterialRecord::flags bits 0-1: cooked::AlphaMode."},
     {"name": "kAlphaModeMask", "type": "uint32", "value": 1, "doc": "MaterialRecord::flags & kMaterialAlphaModeMask: alpha cutout."},
     {"name": "kAlphaModeBlend", "type": "uint32", "value": 2, "doc": "MaterialRecord::flags & kMaterialAlphaModeMask: alpha blending."},

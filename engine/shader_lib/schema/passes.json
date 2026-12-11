@@ -999,6 +999,30 @@
       ]
     },
     {
+      "name": "TranslucentCompositeParams",
+      "gpu": true,
+      "push_constant": true,
+      "doc": "Composite of the translucent pass over the opaque radiance (shaders/translucent.slang, docs/rendering.md §9).",
+      "fields": [
+        {
+          "name": "frame",
+          "type": "address",
+          "pointee": "FrameConstants",
+          "doc": "FrameConstants"
+        },
+        {
+          "name": "translucent",
+          "type": "uint32",
+          "doc": "Storage slot of the premultiplied translucent layer, in exposed radiance."
+        },
+        {
+          "name": "radiance",
+          "type": "uint32",
+          "doc": "Storage slot of the opaque radiance, composited in place."
+        }
+      ]
+    },
+    {
       "name": "PickParams",
       "gpu": true,
       "push_constant": true,

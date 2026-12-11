@@ -48,6 +48,33 @@ constexpr auto kWriteAllComponents = VkColorComponentFlags{VK_COLOR_COMPONENT_R_
                                      VkColorComponentFlags{VK_COLOR_COMPONENT_B_BIT} |
                                      VkColorComponentFlags{VK_COLOR_COMPONENT_A_BIT};
 
+[[nodiscard]] VkPipelineColorBlendAttachmentState blendState(ColorBlend mode) noexcept {
+    VkPipelineColorBlendAttachmentState state{.colorWriteMask = kWriteAllComponents};
+    switch (mode) {
+    case ColorBlend::Replace:
+        return state;
+    case ColorBlend::PremultipliedOver:
+        state.blendEnable = VK_TRUE;
+        state.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
+        state.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        state.colorBlendOp = VK_BLEND_OP_ADD;
+        state.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+        state.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        state.alphaBlendOp = VK_BLEND_OP_ADD;
+        return state;
+    case ColorBlend::Max:
+        state.blendEnable = VK_TRUE;
+        state.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
+        state.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
+        state.colorBlendOp = VK_BLEND_OP_MAX;
+        state.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+        state.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+        state.alphaBlendOp = VK_BLEND_OP_MAX;
+        return state;
+    }
+    return state;
+}
+
 } // namespace
 
 Result<void> Device::Impl::loadPipelineCache() {
@@ -167,9 +194,12 @@ Result<VkPipeline> Device::Impl::buildMeshPipeline(const MeshPipelineDesc& pipel
     std::array<VkFormat, kMaxColorAttachments> colorFormats{};
     std::array<VkPipelineColorBlendAttachmentState, kMaxColorAttachments> blend{};
     const auto colorCount = static_cast<std::uint32_t>(pipelineDesc.colorFormats.size());
+    KAGAMI_ASSERT(pipelineDesc.colorBlend.empty() || pipelineDesc.colorBlend.size() == colorCount,
+                  "MeshPipelineDesc::colorBlend needs one entry per color attachment");
     for (std::uint32_t i = 0; i < colorCount; ++i) {
         colorFormats[i] = vk::toVk(pipelineDesc.colorFormats[i]);
-        blend[i].colorWriteMask = kWriteAllComponents;
+        blend[i] = blendState(pipelineDesc.colorBlend.empty() ? ColorBlend::Replace
+                                                              : pipelineDesc.colorBlend[i]);
     }
     const VkPipelineRenderingCreateInfo rendering{
         .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
@@ -248,6 +278,7 @@ void runPipelineJob(void* data) {
         desc.mesh = ShaderStage{job->spirv[1], job->entryPoints[1]};
         desc.fragment = ShaderStage{job->spirv[2], job->entryPoints[2]};
         desc.colorFormats = job->colorFormats;
+        desc.colorBlend = job->colorBlend;
         desc.debugName = job->debugName;
         pipeline = d.buildMeshPipeline(desc);
     } else {
@@ -360,6 +391,7 @@ Result<PipelineHandle> Device::createMeshPipelineAsync(const MeshPipelineDesc& d
     copyStage(*job, 1, desc.mesh);
     copyStage(*job, 2, desc.fragment);
     job->colorFormats.assign(desc.colorFormats.begin(), desc.colorFormats.end());
+    job->colorBlend.assign(desc.colorBlend.begin(), desc.colorBlend.end());
     job->meshDesc = desc;
     return launch(*impl_, std::move(job), VK_PIPELINE_BIND_POINT_GRAPHICS);
 }

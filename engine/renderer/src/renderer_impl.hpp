@@ -28,6 +28,7 @@ struct MeshResource {
     rhi::BlasTriangles triangles;
     std::uint32_t meshletCount = 0;
     std::uint32_t triangleCount = 0;
+    Vec3 boundsCenter; ///< Object-space AABB center: the back-to-front key of translucents.
     std::string name;
     /// Object-space positions and triangle list, kept for emissive-triangle power (emitters.cpp).
     std::vector<Vec3> positions;
@@ -109,6 +110,17 @@ inline constexpr std::size_t kVisBuckets = 4;
     return (masked ? 2U : 0U) + (doubleSided ? 1U : 0U);
 }
 
+/// One instance of the translucent pass (docs/rendering.md §9): a drawMeshTasks over its own range
+/// of FrameConstants::tasks, issued back to front.
+struct TranslucentDraw {
+    std::uint32_t instance = 0;
+    std::uint32_t meshletCount = 0;
+    std::uint32_t taskBase = 0;
+    std::uint32_t taskCount = 0;
+    bool doubleSided = false;
+    float distance2 = 0.0F; ///< Squared camera distance of the bounds center.
+};
+
 struct HistoryBuffer {
     rhi::BufferHandle buffer;
     bool written = false;
@@ -154,6 +166,8 @@ struct ReadbackLayout {
 struct Pipelines {
     rhi::PipelineHandle visbuffer;
     rhi::PipelineHandle visbufferMasked; ///< Alpha-cutout instances (docs/rendering.md §8.2).
+    rhi::PipelineHandle translucent;     ///< Forward translucency (docs/rendering.md §9.1).
+    rhi::PipelineHandle translucentComposite;
     rhi::PipelineHandle resolve;
     rhi::PipelineHandle diPresample;
     rhi::PipelineHandle diCandidates;
@@ -180,9 +194,11 @@ struct Pipelines {
     rhi::PipelineHandle skyImportance;
     rhi::PipelineHandle aerialPerspective;
 
-    [[nodiscard]] std::array<rhi::PipelineHandle, 27> all() const {
+    [[nodiscard]] std::array<rhi::PipelineHandle, 29> all() const {
         return {visbuffer,
                 visbufferMasked,
+                translucent,
+                translucentComposite,
                 resolve,
                 diPresample,
                 diCandidates,
@@ -381,6 +397,9 @@ struct Renderer::Impl {
     /// First FrameConstants::tasks entry of each VisBuffer bucket; bucket b spans
     /// [taskOffsets[b], taskOffsets[b + 1]).
     std::array<std::uint32_t, kVisBuckets + 1> taskOffsets{};
+    /// Translucent instances of a real-time frame, back to front, after the VisBuffer buckets.
+    std::vector<TranslucentDraw> translucentDraws;
+    bool transmissiveInstances = false; ///< Sets gpu::kFrameTransmissive.
     std::uint32_t instanceCount = 0;
     std::uint32_t lastTriangles = 0;
     std::uint64_t frameAddress = 0;
@@ -445,7 +464,7 @@ struct Renderer::Impl {
     prepareSky(bool enabled, const std::optional<gpu::LightRecord>& sun, double viewRadius);
     void declareSky();
     /// Declares the sky reads of a pass that evaluates the environment or aerial perspective.
-    void readSky(rg::PassBuilder& pass) const;
+    void readSky(rg::PassBuilder& pass, rg::ShaderStages stages = rg::ShaderStages::Compute) const;
     /// Declares the reads of a pass that shades G-buffer pixels: scene, BSDF LUTs, TLAS,
     /// G-buffer and sky.
     void readShading(rg::PassBuilder& pass) const;
@@ -492,6 +511,9 @@ private:
     [[nodiscard]] float controlScale(const Taau& taau);
     /// Sets `ids.output`: `ids.radiance`, or in an upscaled frame its TAAU upscale.
     void declareTaau(bool reset);
+    /// Temporal and Mean (translucent.cpp): forward translucency over `ids.radiance`. Converge
+    /// frames have no translucent draws: the reference traces those instances itself.
+    void declareTranslucent();
     void declareOutput(const FrameDesc& frame, const FrameTarget& target);
     /// After a frame executes: marks what it wrote and flips the history parity.
     void commitHistories(Accumulation accumulation);
