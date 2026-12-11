@@ -12,6 +12,7 @@
 #include <array>
 #include <bit>
 #include <cstdint>
+#include <functional>
 
 namespace kagami::renderer {
 namespace {
@@ -491,6 +492,11 @@ void Renderer::Impl::commitHistories(Accumulation accumulation) {
         taauHistory[out].written = true;
     }
     taauValid = upscaled;
+    if (refracting) {
+        translucentHistory[out].written = true;
+        translucentInstances[out].written = true;
+    }
+    translucentValid = refracting;
     prevJitter = jitter;
     prevInternalExtent = frameExtent;
     bsdfLutsWritten = true;
@@ -532,6 +538,12 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     if (auto r = ensureHistory(allocExtent, temporal); !r) {
         return r;
     }
+    refracting = std::ranges::any_of(translucentDraws, std::not_fn(&TranslucentDraw::blend));
+    if (refracting) {
+        if (auto r = ensureTranslucentHistory(allocExtent); !r) {
+            return r;
+        }
+    }
 
     const bool converge = frame.accumulation == Accumulation::Converge;
     frameLighting = lightingKey(frame.lights, frame.environment);
@@ -555,7 +567,7 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     } else {
         declareAccumulation(frame);
     }
-    declareTranslucent();
+    declareTranslucent(frame.resetHistory);
     declareTaau(frame.resetHistory);
     declareOutput(frame, target);
     finishSky();

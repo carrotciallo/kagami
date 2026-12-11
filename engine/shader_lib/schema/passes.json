@@ -1117,9 +1117,83 @@
           "doc": "Storage slot of the premultiplied translucent layer, in exposed radiance; written at every pixel."
         },
         {
+          "name": "guide",
+          "type": "uint32",
+          "doc": "Storage slot of the denoiser guide: shading normal (xyz) and perceptual roughness (w) of the refracting surface."
+        }
+      ]
+    },
+    {
+      "name": "TranslucentDenoiseParams",
+      "gpu": true,
+      "push_constant": true,
+      "doc": "Temporal and spatial filtering of the refracting translucent layer (shaders/translucent_denoise.slang, docs/rendering.md §9.2).",
+      "fields": [
+        {
+          "name": "frame",
+          "type": "address",
+          "pointee": "FrameConstants",
+          "doc": "FrameConstants"
+        },
+        {
+          "name": "visibility",
+          "type": "uint32",
+          "doc": "Storage slot of the translucent prepass visibility; kInvalidInstance where no surface refracts."
+        },
+        {
+          "name": "guide",
+          "type": "uint32",
+          "doc": "Storage slot of the resolve's guide: shading normal and perceptual roughness of the refracting surface."
+        },
+        {
+          "name": "layer",
+          "type": "uint32",
+          "doc": "Storage slot of the translucent layer (premultiplied exposed radiance): read, and written filtered."
+        },
+        {
+          "name": "scratch",
+          "type": "uint32",
+          "doc": "Storage slot of the spatial filter's ping-pong target."
+        },
+        {
+          "name": "motion",
+          "type": "uint32",
+          "doc": "Storage slot of the motion vectors, which hold the refracting surface's where it is nearest."
+        },
+        {
           "name": "reactive",
           "type": "uint32",
-          "doc": "Storage slot of the reactive mask, raised to kRefractionReactive where a surface refracts."
+          "doc": "Storage slot of the reactive mask, raised where a surface refracts."
+        },
+        {
+          "name": "historyIn",
+          "type": "uint32",
+          "doc": "Storage slot of the previous frame's translucent history (rgb, history length)."
+        },
+        {
+          "name": "historyOut",
+          "type": "uint32",
+          "doc": "Storage slot of this frame's translucent history."
+        },
+        {
+          "name": "instancesIn",
+          "type": "uint32",
+          "doc": "Storage slot of the previous frame's refracting instance per pixel."
+        },
+        {
+          "name": "instancesOut",
+          "type": "uint32",
+          "doc": "Storage slot of this frame's refracting instance per pixel."
+        },
+        {
+          "name": "historyValid",
+          "type": "uint32",
+          "doc": "1 when the previous frame wrote historyIn and instancesIn at this extent."
+        },
+        {
+          "name": "step",
+          "type": "uint32",
+          "doc": "Spatial pass: tap spacing in pixels (1, 2, 4); also selects the ping-pong direction."
         }
       ]
     },

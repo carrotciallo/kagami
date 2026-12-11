@@ -41,6 +41,8 @@ static const uint kRefractionRouletteInterface = 2;
 static const uint kRisCandidates = 4;
 // Reactive value of refracting pixels: their content moves with the scene behind, not the surface.
 static const float kRefractionReactive = 0.25;
+// From this perceptual roughness on, refracting pixels are traced at half rate (§9.2).
+static const float kHalfRateRoughness = 0.2;
 
 struct VertexOut
 {
@@ -316,7 +318,8 @@ TranslucentOut translucentMain(VertexOut vertex, uint triangle : SV_PrimitiveID)
 
 // The nearest refracting surface of each pixel, from the translucent prepass (§9.2), shaded once:
 // no overdraw of glass behind glass and no helper lanes tracing rays. Pixels without one clear
-// the layer, which the forward pass then blends over.
+// the layer, which the forward pass then blends over. The guide feeds translucent_denoise.slang.
+// A non-finite sample counts as untraced, like the half-rate pixels.
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void translucentResolveMain(uint3 id : SV_DispatchThreadID)
@@ -334,14 +337,18 @@ void translucentResolveMain(uint3 id : SV_DispatchThreadID)
         return;
     }
     PathVertex x = primaryVertex(frame, visBufferSurface(frame, vis, pixel));
+    float roughness = baseRoughness(x.lobes);
+    gStorageTextures[gResolve.guide][pixel] = float4(x.material.normal, roughness);
+    // Rough glass traces half its pixels per frame, on an alternating checkerboard; the
+    // translucent denoiser fills the others (alpha 0 marks them).
+    if (roughness >= kHalfRateRoughness && ((pixel.x + pixel.y + frame.frameIndex) & 1u) != 0)
+    {
+        gStorageTextures[gResolve.translucent][pixel] = float4(0.0);
+        return;
+    }
     Random random = Random(pixel, frame.frameIndex, 12);
     float3 radiance = translucentRadiance(frame, x, random);
     // The layer is Rgba16Float: a rare bright sample above its range would store +inf.
     float3 exposed = min(radiance * frame.exposure, float3(6e4));
     gStorageTextures[gResolve.translucent][pixel] = all(isfinite(radiance)) ? float4(exposed, 1.0) : float4(0.0);
-    if ((frame.flags & kFrameIndirectLighting) != 0)
-    {
-        float reactive = gStorageTextures[gResolve.reactive][pixel].x;
-        gStorageTextures[gResolve.reactive][pixel] = float4(max(reactive, kRefractionReactive));
-    }
 }

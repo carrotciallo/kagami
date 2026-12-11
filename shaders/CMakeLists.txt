@@ -19,6 +19,7 @@ kagami_add_slang_spirv(kagami_shaders
         particles.slang
         translucent.slang
         translucent_composite.slang
+        translucent_denoise.slang
         spatial.slang
         taau.slang
         output.slang
