@@ -108,6 +108,16 @@ float sheenLut(float* luts, float nv, float roughness)
 
 // ---- Material decomposition ----
 
+// The compensation LUTs are isotropic. An anisotropic lobe loses about as much energy to multiple
+// scattering as the isotropic lobe whose alpha is the power-1.75 mean of its two alphas: fitted to
+// the white-conductor furnace, where the geometric mean understates the loss of the wide axis
+// and the RMS overstates it (docs/rendering.md §3.1).
+float anisotropicLutRoughness(float alphaT, float alphaB)
+{
+    float alpha = pow(0.5 * (pow(alphaT, 1.75) + pow(alphaB, 1.75)), 1.0 / 1.75);
+    return sqrt(alpha);
+}
+
 // Lobe weights and Fresnel parameters of one shading point seen from `v` (docs/rendering.md §3.1).
 // The layers stack as KHR_materials_clearcoat and _sheen specify them: coat over sheen over the
 // base, each layer above scaling the ones below by one minus its directional albedo.
@@ -144,7 +154,7 @@ struct BsdfLobes
     float sheenRoughness;
     float sheenMax;      // max3(sheenColor), for the albedo scaling of the base.
     float sheenView;     // 1 - sheenMax * E_sheen(n·v).
-    float* luts;         // For E_sheen(n·l) in evaluateLobes.
+    float* luts;         // For the directional albedos of the lobes.
     float probDiffuse;
     float probReflect;
     float probDielectric;
@@ -182,8 +192,7 @@ BsdfLobes decompose(float* luts, MaterialSample m, float3 v, bool inside)
     // KHR_materials_anisotropy: the tangent axis widens towards alpha 1.
     b.alphaT = b.anisotropic ? lerp(b.alpha, 1.0, m.anisotropy * m.anisotropy) : b.alpha;
     b.alphaB = b.alpha;
-    // The compensation LUTs are isotropic: look them up at the lobe's mean roughness.
-    float lutRoughnessValue = b.anisotropic ? sqrt(sqrt(b.alphaT * b.alphaB)) : m.roughness;
+    float lutRoughnessValue = b.anisotropic ? anisotropicLutRoughness(b.alphaT, b.alphaB) : m.roughness;
 
     float transmission = m.transmission * (1.0 - m.metallic);
     float f0Ior = pow((m.ior - 1.0) / (m.ior + 1.0), 2.0);
@@ -330,16 +339,6 @@ float3 opaqueFresnel(BsdfLobes b, float vh)
     return f;
 }
 
-// Albedo scaling of everything under the sheen for light arriving at |cos| = nl (Kulla & Conty).
-float sheenScale(BsdfLobes b, float nl)
-{
-    if (b.sheenMax <= 0.0)
-    {
-        return 1.0;
-    }
-    return min(b.sheenView, 1.0 - b.sheenMax * sheenLut(b.luts, abs(nl), b.sheenRoughness));
-}
-
 // BSDF * |cos(theta_l)| for `l` on the reflection side, split for demodulation (Charter §10.4).
 // Light from the back hemisphere reaches only the thin-walled diffuse transmission lobe, which is
 // returned as diffuse.
@@ -365,7 +364,7 @@ BsdfValue evaluateLobes(BsdfLobes b, float3 n, float3 v, float3 l)
     {
         if (nl < -kBsdfMinCos && any(b.diffuseTransmission > 0.0))
         {
-            r.diffuse = b.diffuseTransmission * (b.coatAttenuation * sheenScale(b, nl) * -nl / kPi);
+            r.diffuse = b.diffuseTransmission * (b.coatAttenuation * b.sheenView * -nl / kPi);
         }
         return r;
     }
@@ -374,7 +373,7 @@ BsdfValue evaluateLobes(BsdfLobes b, float3 n, float3 v, float3 l)
     float dg = baseD(b, n, h) * baseG2(b, n, v, l) / (4.0 * nv * nl);
     float3 fresnel = b.opaque * opaqueFresnel(b, vh) * b.compensation;
     float dielectricReflect = b.dielectric * fresnelDielectric(vh, b.eta) / b.transmissionAlbedo;
-    float layered = b.coatAttenuation * sheenScale(b, nl);
+    float layered = b.coatAttenuation * b.sheenView;
     r.specular = (fresnel + dielectricReflect) * (dg * nl * layered * b.baseSpecularOn);
     r.diffuse = b.diffuse * (nl * layered / kPi);
     if (b.sheenMax > 0.0)
@@ -547,7 +546,7 @@ BsdfSample sampleBsdf(float* luts, MaterialSample m, float3 v, float3 u, bool in
         s.direction = l;
         s.diffuseTransmitted = true;
         s.pdf = lobesPdf(b, n, v, l);
-        s.weight = b.diffuseTransmission * (b.coatAttenuation * sheenScale(b, nl) / b.probDiffuseTransmission);
+        s.weight = b.diffuseTransmission * (b.coatAttenuation * b.sheenView / b.probDiffuseTransmission);
         return s;
     }
     float nl = dot(n, s.direction);
@@ -570,7 +569,7 @@ BsdfSample sampleBsdf(float* luts, MaterialSample m, float3 v, float3 u, bool in
 // Of the base GGX reflection lobe under the coat and sheen. Iridescence is taken at n·v.
 float3 baseSpecularAlbedo(BsdfLobes b, float nv)
 {
-    float roughness = b.anisotropic ? sqrt(sqrt(b.alphaT * b.alphaB)) : b.roughness;
+    float roughness = b.anisotropic ? anisotropicLutRoughness(b.alphaT, b.alphaB) : b.roughness;
     float2 ab = dfgLut(b.luts, nv, roughness);
     float3 f0 = b.f0;
     if (b.iridescence > 0.0)

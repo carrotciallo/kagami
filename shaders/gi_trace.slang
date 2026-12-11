@@ -32,7 +32,8 @@ GiReservoir initialReservoir(FrameConstants* frame, DiReceiver r, inout Random r
     s.confidence = 1.0;
     // A thin diffuse transmitter sends a share of its rays out through its back (§3.1).
     float back = diffuseTransmissionShare(r.lobes);
-    bool behind = random.next() < back;
+    // Draws only for diffuse transmitters, so other materials keep their random sequence.
+    bool behind = back > 0.0 && random.next() < back;
     float3 n = r.material.normal;
     float3 direction = behind ? sampleDiffuseDirection(-n, -r.geometric, random.next2())
                               : sampleDiffuseDirection(n, r.geometric, random.next2());

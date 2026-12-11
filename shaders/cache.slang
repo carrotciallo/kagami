@@ -4,7 +4,8 @@
 //   to kTrainingBounces bounces, each following the diffuse or the specular lobe in proportion to
 //   their albedos. Each hit takes one NEE sample; the last one ends in the cache, which carries
 //   the bounces beyond it over frames. Every vertex the path left deposits its estimate of the
-//   indirect diffuse radiance it reflects: zero, still counted, when it followed the specular lobe.
+//   indirect diffuse radiance it sends back, reflected and, for thin-walled diffuse transmitters,
+//   transmitted from behind (§3.1): zero, still counted, when it followed the specular lobe.
 // - cache_resolve: one thread per slot folds the staging sums into an EMA capped at
 //   kCacheMaxSamples, clears them, and evicts slots unused for kCacheEvictFrames frames.
 
@@ -28,7 +29,7 @@ struct TrainingVertex
     float3 position;
     float3 geometric;
     float3 weight;  // Path throughput of the lobe followed, divided by its selection probability.
-    bool diffuse;   // The lobe followed was the diffuse one.
+    bool diffuse;   // The lobe followed was a diffuse one, reflection or transmission.
     bool cacheable;
 };
 
@@ -69,13 +70,18 @@ void cacheUpdateMain(uint3 id : SV_DispatchThreadID)
         path[k].cacheable = cacheable;
         lit[k] = float3(0.0);
         path[k].diffuse = random.next() >= share;
+        bool behind = false;
         if (path[k].diffuse)
         {
-            direction = sampleDiffuseDirection(normal, geometric, random.next2());
-            path[k].weight = layeredDiffuse(lobes) / (1.0 - share);
+            // Draws only for diffuse transmitters, so other materials keep their random sequence.
+            float back = diffuseTransmissionShare(lobes);
+            behind = back > 0.0 && random.next() < back;
+            direction = behind ? sampleDiffuseDirection(-normal, -geometric, random.next2())
+                               : sampleDiffuseDirection(normal, geometric, random.next2());
+            path[k].weight = behind ? layeredTransmission(lobes) / ((1.0 - share) * back)
+                                    : layeredDiffuse(lobes) / ((1.0 - share) * (1.0 - back));
         }
-        else if (sampleSpecularLobe(lobes, normal, geometric, v, float3(random.next(), random.next2()), direction,
-                                    path[k].weight))
+        else if (sampleSpecularLobe(lobes, normal, geometric, v, random, direction, path[k].weight))
         {
             path[k].weight /= share;
         }
@@ -87,7 +93,10 @@ void cacheUpdateMain(uint3 id : SV_DispatchThreadID)
         }
         count = k + 1;
         PathVertex x;
-        if (!traceVertex(frame, offsetRayOrigin(position, geometric), direction, kTrainingTextureLod, x))
+        // A ray out of the back of the G-buffer pixel first undoes its pull towards the camera.
+        float3 origin = behind ? offsetRayOrigin(k == 0 ? position / (1.0 - kGBufferPullback) : position, -geometric)
+                               : offsetRayOrigin(position, geometric);
+        if (!traceVertex(frame, origin, direction, kTrainingTextureLod, x))
         {
             tail = missRadiance(frame, direction);
             break;

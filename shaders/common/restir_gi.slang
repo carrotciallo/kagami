@@ -72,15 +72,6 @@ BsdfLobes indirectLobes(DiReceiver r)
     return routeSpecular(r.lobes, kSpecTraceMaxRoughness, 2.0, true);
 }
 
-// Probability that a GI ray leaves `r` through its back, in proportion to the diffuse
-// transmission it carries (§3.1).
-float diffuseTransmissionShare(BsdfLobes b)
-{
-    float back = luminance(b.diffuseTransmission);
-    float front = luminance(b.diffuse);
-    return back > 0.0 ? back / (back + front) : 0.0;
-}
-
 // cos(phi) / d^2 of the sample seen from `r`: the solid angle per unit area at the hit.
 float geometryTerm(GiReservoir s, DiReceiver r)
 {

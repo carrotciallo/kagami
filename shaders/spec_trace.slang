@@ -81,7 +81,8 @@ void specTraceMain(uint3 id : SV_DispatchThreadID)
         return;
     }
     float coatChance = coatWeight / (baseWeight + coatWeight);
-    bool coat = random.next() < coatChance;
+    // Draws only when both lobes are smooth, so uncoated materials keep their random sequence.
+    bool coat = coatChance >= 1.0 || (coatChance > 0.0 && random.next() < coatChance);
     float chance = coat ? coatChance : 1.0 - coatChance;
     float3 lobeNormal = coat ? lobes.coatNormal : n;
     bool mirror = (coat ? lobes.coatRoughness : baseRoughness(lobes)) < kMirrorRoughness;

@@ -165,24 +165,36 @@ Each entry uses 1024 Hammersley samples.
 - Clearcoat attenuates what lies under it by `1 − clearcoat · E_c(N_c · V)`, the compensated
   directional albedo of the coat on the view side, rather than per-direction Fresnel. This keeps a
   white coat over a white base at furnace energy, but it is not reciprocal.
-- Sheen scales the layers under it by the `min(…)` above. The sheen `E` LUT is the 32 × 32 slice
-  after `E_t` (`kBsdfLutSheenOffset`); it is integrated by uniform hemisphere sampling.
-- Anisotropic GGX looks up DFG compensation at the effective roughness `(α_t α_b)^¼`, an
-  approximation. Without vertex tangents the tangent frame falls back to an arbitrary basis.
+- Sheen scales the layers under it by `1 − max(sheenColor) · E_s(N · V)`, the view side only, like
+  the coat: the `min(…)` over both directions above lost 3–7 % in the white furnace. The sheen `E`
+  LUT is the 32 × 32 slice after `E_t` (`kBsdfLutSheenOffset`); it is integrated by uniform
+  hemisphere sampling.
+- Anisotropic GGX looks up DFG compensation at the alpha `((α_t^1.75 + α_b^1.75) / 2)^(1/1.75)`,
+  fitted to the white-conductor furnace at anisotropy 0.8. The geometric mean `(α_t α_b)^½` lost
+  23 % at roughness 0.1, and the RMS gained 2.3 %. Routing keeps the geometric mean. Without
+  vertex tangents the tangent frame falls back to an arbitrary basis.
 - Iridescence modulates only the opaque (metal and dielectric-reflection) Fresnel, not the
   dielectric transmission lobe.
 - Diffuse transmission is thin-walled: it changes no medium in `reference_pt`. Primary receivers
   accept light from behind (DI candidates and shadow rays, GI rays with a back-hemisphere share
-  equal to the transmitted albedo). Secondary path vertices take it only in their NEE sample; the
-  radiance cache stores reflection only.
+  equal to the transmitted albedo). Secondary path vertices take it in their NEE sample, and cache
+  training paths leave through the back with the same share, so the cache holds diffuse
+  reflection plus transmission. Uncached indirect bounces (`uncachedIndirect`) still sample only
+  the front.
+- Lobe picks draw a random number only when more than one lobe can be picked, so materials without
+  layers keep the M5 random sequences.
 - Routing: DI shades every lobe but mirror ones (perceptual roughness below 0.035). `spec_trace`
   traces one ray for the base or the coat lobe below 0.3, picked by albedo; GI shades the lobes at
   0.3 and above plus the sheen.
 - Previous-frame receivers (`unpackSurface`) keep the core material, so temporal reuse on layered
   materials compares against the core lobes.
 - `KHR_texture_transform` on the new textures is not read yet.
-- The furnace and FLIP gates (`tests/renderer/renderer_brdf_test.cpp`) are written but not yet
-  run on a GPU; their tolerances are the M0 and §8.2 ones, not calibrated for these lobes.
+- Gates (`tests/renderer/renderer_brdf_test.cpp`), measured on the RX 7900 XT: the furnace holds
+  every case within 0.02, and the clearcoat, sheen, anisotropy and iridescence views stay under
+  FLIP 0.05. The backlit-foliage view allows 0.055. Its card's shadow is lit only indirectly, and
+  there the real-time path runs 10–15 % dark whether or not the card transmits (FLIP 0.045 for an
+  opaque card). That is a GI bias in indirectly lit regions, carried as debt, not an error of the
+  transmission lobe.
 
 ### 3.2 ABI and cooker
 

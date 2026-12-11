@@ -128,23 +128,41 @@ float3 layeredDiffuse(BsdfLobes lobes)
     return lobes.diffuse * (lobes.coatAttenuation * lobes.sheenView);
 }
 
-// Probability of following the specular lobes rather than the diffuse one: their share of the albedo.
+// The thin-walled diffuse transmission albedo under the coat and sheen (§3.1).
+float3 layeredTransmission(BsdfLobes lobes)
+{
+    return lobes.diffuseTransmission * (lobes.coatAttenuation * lobes.sheenView);
+}
+
+// Probability that a diffuse ray leaves through the back, in proportion to the diffuse
+// transmission the surface carries (§3.1).
+float diffuseTransmissionShare(BsdfLobes b)
+{
+    float back = luminance(b.diffuseTransmission);
+    float front = luminance(b.diffuse);
+    return back > 0.0 ? back / (back + front) : 0.0;
+}
+
+// Probability of following the specular lobes rather than the diffuse ones (reflection and
+// transmission): their share of the albedo.
 float specularShare(float3 specularAlbedo, BsdfLobes lobes)
 {
     float specular = luminance(specularAlbedo);
-    float diffuse = luminance(layeredDiffuse(lobes));
+    float diffuse = luminance(layeredDiffuse(lobes) + layeredTransmission(lobes));
     return specular + diffuse > 0.0 ? specular / (specular + diffuse) : 0.0;
 }
 
-// One sample of the specular lobes of `lobes` switched on (base GGX, coat, sheen), each picked by
-// `u.x` in proportion to its albedo: direction `l` and weight f_spec * cos / pdf over the mixture.
-// False when the sample leaves the surface. Near-mirror lobes are widened to alpha 2e-3, where the
-// pdf is still finite.
-bool sampleSpecularLobe(BsdfLobes lobes, float3 n, float3 geometric, float3 v, float3 u, out float3 l,
+// One sample of the specular lobes of `lobes` switched on (base GGX, coat, sheen), each picked in
+// proportion to its albedo: direction `l` and weight f_spec * cos / pdf over the mixture. The pick
+// draws a number only when several lobes are on, so materials without layers keep their random
+// sequence. False when the sample leaves the surface. Near-mirror lobes are widened to alpha 2e-3,
+// where the pdf is still finite.
+bool sampleSpecularLobe(BsdfLobes lobes, float3 n, float3 geometric, float3 v, inout Random random, out float3 l,
                         out float3 weight)
 {
     l = n;
     weight = float3(0.0);
+    float2 u = random.next2();
     float nv = dot(n, v);
     if (nv <= kBsdfMinCos)
     {
@@ -166,17 +184,18 @@ bool sampleSpecularLobe(BsdfLobes lobes, float3 n, float3 geometric, float3 v, f
     float pBase = wBase / total;
     float pCoat = wCoat / total;
     float pSheen = wSheen / total;
-    if (u.x < pCoat)
+    float pick = pBase < 1.0 ? random.next() : 1.0;
+    if (pick < pCoat)
     {
-        l = sampleCoatDirection(b, v, u.yz);
+        l = sampleCoatDirection(b, v, u);
     }
-    else if (u.x < pCoat + pSheen)
+    else if (pick < pCoat + pSheen)
     {
-        l = sampleCosineHemisphere(n, u.yz);
+        l = sampleCosineHemisphere(n, u);
     }
     else
     {
-        l = reflect(-v, sampleBaseNormal(b, n, v, u.yz));
+        l = reflect(-v, sampleBaseNormal(b, n, v, u));
     }
     float nl = dot(l, n);
     if (dot(l, geometric) <= 0.0 || nl <= kBsdfMinCos)
@@ -221,7 +240,8 @@ float3 vertexIndirect(FrameConstants* frame, PathVertex x, float lod, bool trace
         radiance = uncachedIndirect(frame, x, lod, random);
     }
     float3 specular = specularAlbedo(x.lobes, dot(x.material.normal, x.v));
-    float3 diffuse = layeredDiffuse(x.lobes);
+    // The cache holds the diffuse reflection and transmission together (cache.slang).
+    float3 diffuse = layeredDiffuse(x.lobes) + layeredTransmission(x.lobes);
     bool smoothCoat = x.lobes.coat > 0.0 && x.lobes.coatRoughness < kSpecTraceMaxRoughness;
     if (baseRoughness(x.lobes) >= kSpecTraceMaxRoughness && !smoothCoat && all(diffuse > kMinCacheDiffuse))
     {
@@ -234,8 +254,7 @@ float3 vertexIndirect(FrameConstants* frame, PathVertex x, float lod, bool trace
     }
     float3 direction;
     float3 weight;
-    if (!sampleSpecularLobe(x.lobes, x.material.normal, x.geometric, x.v, float3(random.next(), random.next2()),
-                            direction, weight))
+    if (!sampleSpecularLobe(x.lobes, x.material.normal, x.geometric, x.v, random, direction, weight))
     {
         return radiance;
     }
