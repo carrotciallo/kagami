@@ -6,11 +6,13 @@
 // A Window never draws; the RHI creates a swapchain from nativeHandle(). Events are pulled with
 // pollEvents(), which never blocks.
 
+#include <kagami/core/color.hpp>
 #include <kagami/core/error.hpp>
 #include <kagami/platform/input.hpp>
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string_view>
 #include <vector>
 
@@ -47,6 +49,18 @@ struct Extent {
     friend constexpr bool operator==(const Extent&, const Extent&) = default;
 };
 
+enum class DisplayColorSource : std::uint8_t { Default, Wayland };
+
+/// Luminances are cd/m². Unknown display data retains the Mirror-0 1000-nit preset;
+/// absent target primaries let the renderer choose its fallback limiting gamut.
+struct DisplayColorInfo {
+    double peakNits = 1000.0;
+    double minNits = 0.0;
+    double referenceNits = color::kPaperWhiteNits;
+    std::optional<color::RgbColorSpace> primaries;
+    DisplayColorSource source = DisplayColorSource::Default;
+};
+
 class Window {
 public:
     [[nodiscard]] static Result<std::unique_ptr<Window>> create(const WindowDesc& desc);
@@ -67,6 +81,7 @@ public:
     [[nodiscard]] virtual double contentScale() const = 0;
     [[nodiscard]] virtual NativeWindowHandle nativeHandle() const = 0;
     [[nodiscard]] virtual WindowBackend backend() const = 0;
+    [[nodiscard]] virtual DisplayColorInfo displayColorInfo() const { return {}; }
 
     /// Requests relative-mouse mode: the cursor is hidden and confined, and motion arrives as
     /// MouseDeltaEvent. The compositor may grant or revoke the lock later (PointerLockEvent).

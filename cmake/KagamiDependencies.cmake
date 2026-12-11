@@ -3,6 +3,14 @@
 
 include(FetchContent)
 
+# --- Wayland protocols (MIT), 1.47 released 2025-12-15 -----------------------------------------
+# Official release artifact: stable bytes, verified against the upstream release.
+FetchContent_Declare(kagami_wayland_protocols_source
+    URL "https://gitlab.freedesktop.org/wayland/wayland-protocols/-/releases/1.47/downloads/wayland-protocols-1.47.tar.xz"
+    URL_HASH SHA256=5fd4349bcbc9bab9a46f8cf77d1f434296a7a052c87440a094f63fcf62a58e20
+    DOWNLOAD_EXTRACT_TIMESTAMP ON
+    SOURCE_SUBDIR _kagami_protocol_data_only)
+
 # --- Slang (Apache-2.0 WITH LLVM-exception), exact release pin --------------------------------
 set(KAGAMI_SLANG_VERSION "2026.22.1")
 if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_HOST_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
