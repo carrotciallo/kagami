@@ -17,7 +17,9 @@
 //   that includes emissive triangles. On a dielectric interface NEE also samples the rough
 //   refraction lobe (a light behind the surface), MIS-weighted like reflection, and its shadow
 //   rays stop at transmissive surfaces: light through further glass is the BSDF path's, never
-//   both. Thin-walled transmission undoes the bend, so NEE leaves it to BSDF hits (weight 1).
+//   both. Mirror-smooth interfaces (below kMirrorRoughness) are exact deltas that NEE cannot
+//   sample, and their reflection after an opaque vertex is a caustic too (L S D E). Thin-walled
+//   transmission undoes the bend, so NEE leaves it to BSDF hits (weight 1).
 //   The uniform environment and the ground below the atmosphere's horizon have no NEE, so BSDF
 //   samples always collect them; so do emissive surfaces NEE leaves out (blended, cut-out,
 //   transmissive). The camera sees directional disks (suns) directly.
@@ -193,9 +195,9 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
     float3 radiance = float3(0.0);
     float previousPdf = 0.0;          // BSDF pdf of `direction`, for MIS of emitter hits.
     float3 previousPosition = float3(0.0); // The vertex `direction` leaves, where NEE sampled.
-    bool previousUnsampled = false;   // NEE cannot produce `direction` (thin-walled): weight 1.
+    bool previousUnsampled = false;   // NEE cannot produce `direction` (delta, thin-walled): weight 1.
     bool scatteredOpaque = false;     // The path has scattered at a non-transmissive surface.
-    bool causticSegment = false;      // Refracted since that opaque vertex: lights are NEE's.
+    bool causticSegment = false;      // Refracted or delta-reflected since that opaque vertex: lights are NEE's.
 
     uint bounces = 0;    // Vertices on non-transmissive surfaces.
     uint interfaces = 0; // Vertices on dielectric interfaces.
@@ -340,13 +342,15 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
                              1e-4 * s.geometricNormal);
         }
         throughput *= bs.weight;
-        if (bs.transmitted && scatteredOpaque)
+        // Refraction, or a mirror-smooth interface's exact reflection (L S D E), after an opaque
+        // vertex: a caustic (§9.5).
+        if ((bs.transmitted || bs.delta) && scatteredOpaque)
         {
             causticSegment = true;
         }
         previousPdf = bs.pdf;
         previousPosition = s.position;
-        previousUnsampled = bs.transmitted && !volume;
+        previousUnsampled = bs.delta || (bs.transmitted && !volume);
 
         if (vertex >= kRouletteBounce)
         {

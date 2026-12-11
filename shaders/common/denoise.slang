@@ -6,6 +6,7 @@
 import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
 import "kagami/shader_lib/passes.slang";
+import "common/bsdf.slang";
 import "common/geometry.slang";
 import "common/restir_di.slang";
 import "common/signals.slang";

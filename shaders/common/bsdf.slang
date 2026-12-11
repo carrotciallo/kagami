@@ -17,6 +17,14 @@ import "common/material.slang";
 __exported import "common/microfacet.slang";
 import "common/sampling.slang";
 
+// Below this perceptual roughness a lobe is a mirror (docs/rendering.md §3.1, §4.3): DI shades
+// only the diffuse lobe and spec_trace owns the mirror reflection, and a transmissive dielectric
+// interface is an exact delta (BsdfLobes.deltaDielectric). Material evaluation floors roughness at
+// 0.03, so this classifies everything at the floor (authored r <= 0.03) as a mirror. The GGX lobe
+// there (alpha ~ 1e-3) is too narrow for f32 sampling: 1 - (n.h)^2 is quantized as coarsely as
+// alpha^2, so f / pdf of a VNDF sample can be off by several times.
+static const float kMirrorRoughness = 0.035;
+
 // ---- Compensation LUTs (layout: scene.json kBsdfLut*) ----
 
 // cos(theta_v) axis: cell centers. Roughness axis: endpoints included, so roughness 1 is
@@ -137,8 +145,11 @@ struct BsdfLobes
     float3 diffuseTransmission; // Albedo of the thin-walled back Lambert lobe, scaled like `diffuse`.
     float opaque;        // Weight of the GGX reflection lobe's Fresnel (metal + opaque dielectric).
     float dielectric;    // Weight of the transmissive dielectric interface: (1 - metallic) * transmission.
+    // The interface is mirror-smooth (below kMirrorRoughness): sampleBsdf reflects or refracts it
+    // about `n` exactly, and evaluateLobes and lobesPdf leave it out, as for any delta lobe.
+    bool deltaDielectric;
     float eta;           // n_transmitted / n_incident at this interface.
-    float transmissionAlbedo; // E_t of the interface seen from v.
+    float transmissionAlbedo; // E_t of the interface seen from v; 1 for a delta interface.
     float3 tint;         // Base color applied to transmitted light.
     float iridescence;   // Film weight on the opaque reflection lobe's Fresnel.
     float iridescenceIor;
@@ -214,8 +225,11 @@ BsdfLobes decompose(float* luts, MaterialSample m, float3 v, bool inside)
     b.diffuse = dielectricDiffuse * m.baseColor * (1.0 - m.diffuseTransmission);
     b.diffuseTransmission = dielectricDiffuse * m.diffuseTransmissionColor * m.diffuseTransmission;
     b.dielectric = transmission;
+    b.deltaDielectric = transmission > 0.0 && baseRoughness(b) < kMirrorRoughness;
     b.eta = inside ? 1.0 / m.ior : m.ior;
-    b.transmissionAlbedo = transmission > 0.0 ? transmissionLut(luts, nv, m.roughness, m.ior, inside) : 1.0;
+    b.transmissionAlbedo = transmission > 0.0 && !b.deltaDielectric
+                               ? transmissionLut(luts, nv, m.roughness, m.ior, inside)
+                               : 1.0;
     b.tint = m.baseColor;
     b.iridescence = m.iridescence;
     b.iridescenceIor = m.iridescenceIor;
@@ -398,7 +412,7 @@ BsdfValue evaluateLobes(BsdfLobes b, float3 n, float3 v, float3 l)
             r.diffuse = b.diffuseTransmission * (layered * -nl / kPi);
         }
         float3 h;
-        if (b.dielectric > 0.0 && refractionHalfVector(b, n, v, l, h))
+        if (b.dielectric > 0.0 && !b.deltaDielectric && refractionHalfVector(b, n, v, l, h))
         {
             // Rough refraction (Walter 2007), normalized like sampleBsdf's refraction weight:
             // dielectric (1 - F) / E_t * tint * D G2 (v·h) J / (n·v), J = |dω_h / dω_l|, which
@@ -415,7 +429,8 @@ BsdfValue evaluateLobes(BsdfLobes b, float3 n, float3 v, float3 l)
     float vh = saturate(dot(v, h));
     float dg = baseD(b, n, h) * baseG2(b, n, v, l) / (4.0 * nv * nl);
     float3 fresnel = b.opaque * opaqueFresnel(b, vh) * b.compensation;
-    float dielectricReflect = b.dielectric * fresnelDielectric(vh, b.eta) / b.transmissionAlbedo;
+    float dielectricReflect =
+        b.deltaDielectric ? 0.0 : b.dielectric * fresnelDielectric(vh, b.eta) / b.transmissionAlbedo;
     float layered = b.coatAttenuation * b.sheenView;
     r.specular = (fresnel + dielectricReflect) * (dg * nl * layered * b.baseSpecularOn);
     r.diffuse = b.diffuse * (nl * layered / kPi);
@@ -464,7 +479,10 @@ float lobesPdf(BsdfLobes b, float3 n, float3 v, float3 l)
         pdf += b.probDiffuse * nl / kPi;
         pdf += b.probSheen * nl / kPi;
         pdf += b.probReflect * reflectPdf;
-        pdf += b.probDielectric * fresnelDielectric(vh, b.eta) * reflectPdf;
+        if (!b.deltaDielectric)
+        {
+            pdf += b.probDielectric * fresnelDielectric(vh, b.eta) * reflectPdf;
+        }
         if (b.probCoat > 0.0)
         {
             pdf += b.probCoat * coatReflectionPdf(b, v, l);
@@ -472,7 +490,7 @@ float lobesPdf(BsdfLobes b, float3 n, float3 v, float3 l)
         return pdf;
     }
     pdf = b.probDiffuseTransmission * -nl / kPi;
-    if (b.probDielectric <= 0.0)
+    if (b.probDielectric <= 0.0 || b.deltaDielectric)
     {
         return pdf;
     }
@@ -497,7 +515,8 @@ struct BsdfSample
 {
     float3 direction;
     float3 weight; // BSDF * |cos| / pdf.
-    float pdf;     // Mixture pdf, for MIS.
+    float pdf;     // Mixture pdf, for MIS; for a delta lobe its discrete probability.
+    bool delta;    // From the delta dielectric interface: no NEE can produce it (MIS weight 1).
     bool transmitted;        // Refracted into (or out of) the dielectric's volume.
     bool diffuseTransmitted; // Left through the thin-walled back side; no medium change.
 };
@@ -511,6 +530,7 @@ BsdfSample sampleBsdf(float* luts, MaterialSample m, float3 v, float3 u, bool in
     s.direction = float3(0.0);
     s.weight = float3(0.0);
     s.pdf = 0.0;
+    s.delta = false;
     s.transmitted = false;
     s.diffuseTransmitted = false;
     float3 n = m.normal;
@@ -527,6 +547,27 @@ BsdfSample sampleBsdf(float* luts, MaterialSample m, float3 v, float3 u, bool in
     if (u.x < b.probDiffuse)
     {
         s.direction = sampleCosineHemisphere(n, u.yz);
+    }
+    else if (u.x >= b.probDiffuse + b.probReflect && u.x < dielectricEnd && b.deltaDielectric)
+    {
+        // A mirror-smooth interface reflects or refracts about n exactly, picked by Fresnel with
+        // the lobe pick's u.x: the limit of the rough branch below (G2 / G1 = 1, E_t = 1).
+        float pick = (u.x - b.probDiffuse - b.probReflect) / max(b.probDielectric, 1e-6);
+        float fresnel = fresnelDielectric(nv, b.eta);
+        float weight = b.dielectric * b.coatAttenuation * b.sheenView / b.probDielectric;
+        s.delta = true;
+        if (pick < fresnel)
+        {
+            s.direction = reflect(-v, n);
+            s.pdf = b.probDielectric * fresnel;
+            s.weight = float3(weight);
+            return s;
+        }
+        s.direction = refract(-v, n, 1.0 / b.eta);
+        s.transmitted = true;
+        s.pdf = b.probDielectric * (1.0 - fresnel);
+        s.weight = b.tint * weight;
+        return s;
     }
     else if (u.x < dielectricEnd)
     {
@@ -616,7 +657,12 @@ float3 baseSpecularAlbedo(BsdfLobes b, float nv)
         f0 = lerp(f0, iridescenceFresnel(saturate(nv), b.iridescenceIor, b.iridescenceThickness, b.f0), b.iridescence);
     }
     float3 albedo = b.opaque * (ab.x * f0 + ab.y * b.f90) * b.compensation;
-    if (b.dielectric > 0.0)
+    if (b.deltaDielectric)
+    {
+        // Exactly what the mirror reflection of sampleBsdf's delta branch carries.
+        albedo += b.dielectric * fresnelDielectric(saturate(nv), b.eta);
+    }
+    else if (b.dielectric > 0.0)
     {
         // Schlick's average of the interface's Fresnel, over E_t like dielectricReflect in evaluateLobes.
         float dielectricF0 = iorToF0(b.eta, 1.0);
@@ -637,7 +683,8 @@ bool sampleRefraction(BsdfLobes b, float3 n, float3 v, float2 u, out float3 l, o
     {
         return false;
     }
-    float3 h = sampleBaseNormal(b, n, v, u);
+    // A delta interface refracts about n itself (G2 / G1 = 1).
+    float3 h = b.deltaDielectric ? n : sampleBaseNormal(b, n, v, u);
     float vh = dot(v, h);
     float fresnel = vh > 0.0 ? fresnelDielectric(vh, b.eta) : 1.0;
     if (fresnel >= 1.0)
@@ -649,7 +696,7 @@ bool sampleRefraction(BsdfLobes b, float3 n, float3 v, float2 u, out float3 l, o
     {
         return false;
     }
-    float g = baseG2(b, n, v, l) / baseG1(b, n, v);
+    float g = b.deltaDielectric ? 1.0 : baseG2(b, n, v, l) / baseG1(b, n, v);
     weight = b.tint * (b.dielectric * (1.0 - fresnel) * g * b.coatAttenuation * b.sheenView / b.transmissionAlbedo);
     return true;
 }

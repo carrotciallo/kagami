@@ -30,11 +30,6 @@ static const float kDiDepthThreshold = 0.1;
 static const float kDiNormalThreshold = 0.9;
 static const uint kDiSpatialNeighbors = 2;
 static const float kDiSpatialRadius = 30.0;
-// §4.3: below this roughness DI shades only the diffuse lobe; spec_trace owns the mirror reflection.
-// Material evaluation floors roughness at 0.03, so this classifies everything at the floor (authored
-// r ≤ 0.03) as a mirror. The GGX lobe there (α ≈ 1e-3) is too narrow for f32 sampling: 1 - (n·h)²
-// is quantized as coarsely as α², so f / pdf of a VNDF sample can be off by several times.
-static const float kMirrorRoughness = 0.035;
 
 // --- Packing ---
 
