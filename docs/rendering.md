@@ -915,8 +915,13 @@ Real-time and reference therefore stay comparable.
   the DI routing threshold (0.035).
 - **Refraction**: `sampleRefraction` takes the first interface, weighted by `1 − F`, since the
   reflection is shaded separately. Deeper interfaces use `sampleBsdf` (Fresnel pick, TIR reflects
-  with weight 1). Each segment adds `mirrorEmission` (emitters and environment, weight 1, as in the
-  reference). Thin-walled surfaces continue along `−v`. A non-transmissive hit ends the path. The
+  with weight 1). Each interface with roughness ≥ `kMirrorRoughness` takes one emitter sample
+  (`interfaceDirect`): through the rough refraction lobe where the path leaves a volume, through
+  reflection where it meets one from outside. Its shadow ray stops at transmissive surfaces, so
+  light through further glass stays the BSDF path's. Each segment adds `mirrorEmission` (emitters
+  and environment), power-heuristic weighted against that sample, as in the reference; mirror-smooth
+  interfaces, emissive triangles and the thin-walled direction keep weight 1. Thin-walled surfaces
+  continue along `−v`. A non-transmissive hit ends the path. The
   path stops after 4 interfaces, as at High; there is no Medium setting yet.
 - **Shadows (§9.5)**: `shadowTransmittance` replaces `unoccluded`. It tests opaque occluders with
   one any-hit ray. When the frame has transmissive instances (`kFrameTransmissive`), it then walks
@@ -934,6 +939,9 @@ Real-time and reference therefore stay comparable.
     inside after 4 interfaces: 0.986 at roughness 0.25 and 0.927 at 0.5 (0.9997 with 32
     interfaces; means of 32 frames). Forcing the last interface to transmit did not recover it, since rough
     interfaces mostly lose light to microfacet TIR.
+  - Sun through rough glass (sun right behind a sphere, 32-frame mean against Converge): within
+    5 %, measured −1.4 % at roughness 0.25 and +0.3 % at 0.5 (−20 % and −25 % without interface
+    NEE).
   - TIR: leak 6·10⁻⁶ (reference) and 0 (real time).
   - Beer–Lambert, 1, 2 and 4 cm at IOR 1: within 0.1 % in both modes.
   - Composite (glass sphere, rough glass block, blended panel on a checkered floor; TAAU at scale

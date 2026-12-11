@@ -4,10 +4,10 @@
 // front with the VisBuffer task and mesh stages and this fragment stage, which shades each surface
 // in full: RIS direct light, the radiance cache and one reflection ray for the reflected light, and
 // for transmissive materials one refracted path through up to kMaxRefractionInterfaces
-// interfaces, which collects emitters by hitting them (weight 1, as in the reference). Output is
-// premultiplied exposed radiance over the opaque image, plus the reactive mask by maximum;
-// translucent_composite.slang then lays it over the radiance target. With indirect lighting off a
-// surface shows only its emission and NEE, as in the reference.
+// interfaces, with NEE at each interface it crosses and MIS against the emitters it hits, as in
+// the reference. Output is premultiplied exposed radiance over the opaque image, plus the
+// reactive mask by maximum; translucent_composite.slang then lays it over the radiance target.
+// With indirect lighting off a surface shows only its emission and NEE, as in the reference.
 
 import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
@@ -108,6 +108,35 @@ float3 risDirect(FrameConstants* frame, float3 p, float3 geometric, float3 n, fl
     return kept * (wSum / float(kRisCandidates)) * shadowTransmittance(frame, origin, keptDirection, keptDistance);
 }
 
+// NEE at a dielectric interface `y` of the refracted path (§9.2): one emitter sample, through the
+// rough refraction lobe where the path leaves a volume and through reflection where it meets an
+// interface from outside. Its shadow ray stops at transmissive surfaces: light through further
+// glass is the BSDF path's (mirrorEmission), which this sample MIS-weights against, never both.
+// Emissive triangles stay the BSDF path's (weight 1): a hit carries no triangle to weight.
+float3 interfaceDirect(FrameConstants* frame, PathVertex y, BsdfLobes lobes, bool inside, bool continues,
+                       inout Random random)
+{
+    uint kind;
+    LightSample ls = sampleEmitters(frame, y.position, float3(random.next(), random.next2()), kind);
+    bool behind = dot(ls.direction, y.geometric) <= 0.0;
+    if (!ls.valid || kind == kEmitterTriangle || behind != inside)
+    {
+        return float3(0.0);
+    }
+    float3 n = y.material.normal;
+    BsdfValue f = evaluateLobes(lobes, n, y.v, ls.direction);
+    float3 contribution = (f.diffuse + f.specular) * ls.value;
+    float3 origin = offsetRayOrigin(y.position, behind ? -y.geometric : y.geometric);
+    if (!any(contribution > 0.0) ||
+        !segmentClear(frame, origin, ls.direction, ls.distance, kTlasMaskOpaque | kTlasMaskTransmissive))
+    {
+        return float3(0.0);
+    }
+    // The last interface's BSDF sample is never traced: NEE alone covers its lights.
+    float w = continues && ls.pdf > 0.0 ? powerHeuristic(ls.pdf, lobesPdf(lobes, n, y.v, ls.direction)) : 1.0;
+    return contribution * w;
+}
+
 // Light vertex `v` reflects towards `v.v`: `base` (its emission where no ray collects it), RIS
 // direct light and, with `indirect`, the radiance cache plus its reflection ray (vertexIndirect).
 float3 shadeVertex(FrameConstants* frame, PathVertex v, float3 base, bool indirect, inout Random random)
@@ -190,11 +219,12 @@ float3 translucentRadiance(FrameConstants* frame, PathVertex x, inout Random ran
         }
         float3 sum = float3(0.0);
         bool shade = segments == 0;
+        float bsdfPdf = 0.0; // Of `direction`, where NEE sampled its lights too (mirrorEmission).
         for (uint i = 0; i < segments; ++i)
         {
             PathVertex y;
             bool found = traceVertex(frame, origin, direction, 0.0, y);
-            sum += throughput * mirrorEmission(frame, origin, direction, found, y);
+            sum += throughput * mirrorEmission(frame, origin, direction, found, y, bsdfPdf);
             if (!found)
             {
                 break;
@@ -212,15 +242,26 @@ float3 translucentRadiance(FrameConstants* frame, PathVertex x, inout Random ran
                 break;
             }
             bool inside = !y.frontFace && y.material.thickness > 0.0;
+            // Mirror-smooth interfaces have no NEE: their lobe is too narrow to evaluate in f32
+            // (kMirrorRoughness), so the BSDF path collects their lights alone.
+            bool rough = directLightingOn(frame) && baseRoughness(y.lobes) >= kMirrorRoughness;
+            if (rough)
+            {
+                BsdfLobes lobes = inside ? decompose(frame.bsdfLuts, y.material, y.v, true) : y.lobes;
+                sum += throughput * interfaceDirect(frame, y, lobes, inside, i + 1 < segments, random);
+            }
             BsdfSample bs = sampleBsdf(frame.bsdfLuts, y.material, y.v, float3(random.next(), random.next2()), inside);
             if (bs.pdf <= 0.0 || all(bs.weight <= 0.0))
             {
                 break;
             }
             direction = bs.direction;
+            // NEE cannot produce the thin-walled straight-through direction: weight 1.
+            bsdfPdf = rough ? bs.pdf : 0.0;
             if (bs.transmitted && y.material.thickness <= 0.0)
             {
                 direction = -y.v;
+                bsdfPdf = 0.0;
             }
             throughput *= bs.weight;
             bool behind = dot(direction, y.geometric) < 0.0;

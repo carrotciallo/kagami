@@ -294,33 +294,53 @@ constexpr std::uint32_t kRealtimeFrames = 32;
                    11.0);
 }
 
-/// Pixels of a Converge image of a rough glass sphere with the sun right behind it whose
-/// luminance exceeds 4x the median of their 5x5 neighborhood plus 0.05 nits: fireflies.
-[[nodiscard]] std::uint32_t sunThroughGlassFireflies(std::uint32_t frames) {
-    const RendererFixture f;
-    const renderer::MeshId sphere = f.addMesh(makeSphere(48, 96));
-    const renderer::Placement place = placeAt({});
-    const std::array instances{renderer::InstanceDesc{
-        .mesh = sphere,
-        .material = f.addMaterial(
-            {.metallic = 0.0F, .roughness = 0.5F, .transmission = 1.0F, .thickness = 1.0F}),
-        .current = place,
-        .previous = place}};
-    // Shining along +Z, towards the camera, from behind the sphere.
-    const std::array lights{renderer::LightDesc{
+/// A rough glass sphere at the origin seen from z = 4 with the sun right behind it, shining along
+/// +Z towards the camera, in a dim environment: its light reaches the camera only through the
+/// sphere's rough refraction lobe.
+struct SunBehindGlass {
+    RendererFixture f;
+    renderer::MeshId sphere = f.addMesh(makeSphere(48, 96));
+    renderer::Placement place = placeAt({});
+    std::array<renderer::InstanceDesc, 1> instances;
+    std::array<renderer::LightDesc, 1> lights{renderer::LightDesc{
         .type = renderer::LightType::Directional,
         .placement = placeAt({}, {1.0F, 1.0F, 1.0F}, quatFromAxisAngle({0.0F, 1.0F, 0.0F}, kPi)),
         .intensity = 6.0F,
         .angularRadius = 0.004654F}};
-    const renderer::CameraDesc camera = cameraAt({0.0, 0.0, 4.0});
+    renderer::CameraDesc camera = cameraAt({0.0, 0.0, 4.0});
+
+    explicit SunBehindGlass(float roughness)
+        : instances{renderer::InstanceDesc{.mesh = sphere,
+                                           .material = f.addMaterial({.metallic = 0.0F,
+                                                                      .roughness = roughness,
+                                                                      .transmission = 1.0F,
+                                                                      .thickness = 1.0F}),
+                                           .current = place,
+                                           .previous = place}} {}
+
+    [[nodiscard]] renderer::FrameDesc frame(Accumulation mode) const {
+        return {.camera = camera,
+                .previousCamera = camera,
+                .instances = instances,
+                .lights = lights,
+                .environment = {.radiance = {0.05F, 0.05F, 0.05F}},
+                .accumulation = mode};
+    }
+};
+
+/// Mean radiance of the inner pixels of SunBehindGlass.
+[[nodiscard]] double sunThroughGlass(float roughness, Accumulation mode) {
+    const SunBehindGlass scene(roughness);
+    return measure(scene.f, scene.frame(mode), 11.0);
+}
+
+/// Pixels of a Converge image of SunBehindGlass at roughness 0.5 whose luminance exceeds 4x the
+/// median of their 5x5 neighborhood plus 0.05 nits: fireflies.
+[[nodiscard]] std::uint32_t sunThroughGlassFireflies(std::uint32_t frames) {
+    const SunBehindGlass scene(0.5F);
     const renderer::FrameReadback r =
-        f.render({.camera = camera,
-                  .previousCamera = camera,
-                  .instances = instances,
-                  .lights = lights,
-                  .environment = {.radiance = {0.05F, 0.05F, 0.05F}},
-                  .accumulation = Accumulation::Converge},
-                 {.extent = kExtent, .readbacks = Readback::Radiance}, frames);
+        scene.f.render(scene.frame(Accumulation::Converge),
+                       {.extent = kExtent, .readbacks = Readback::Radiance}, frames);
     const auto width = static_cast<std::int64_t>(kExtent.width);
     const auto height = static_cast<std::int64_t>(kExtent.height);
     const auto luminanceAt = [&](std::int64_t x, std::int64_t y) {
@@ -428,6 +448,19 @@ TEST_CASE("M6 translucency reference: fireflies through rough glass do not grow 
     const std::uint32_t many = sunThroughGlassFireflies(1024);
     MESSAGE("fireflies at 256 spp " << few << ", at 1024 spp " << many);
     CHECK(many <= few);
+}
+
+TEST_CASE("M6 translucency sun through rough glass: real time matches the reference") {
+    // §9.2: the refracted path takes NEE at each rough interface it crosses, with MIS against the
+    // emitters it hits; collecting the sun only by hitting it left the real-time lobe almost empty.
+    for (const float r : {0.25F, 0.5F}) {
+        CAPTURE(r);
+        const double reference = sunThroughGlass(r, Accumulation::Converge);
+        const double realtime = sunThroughGlass(r, Accumulation::Temporal);
+        MESSAGE("roughness " << r << ": reference " << reference << ", real-time " << realtime);
+        // Measured -1.4 % and +0.3 %; without interface NEE -20 % and -25 %.
+        CHECK(std::abs((realtime / reference) - 1.0) <= 0.05);
+    }
 }
 
 TEST_CASE("M6 translucency TIR: a prism beyond the critical angle transmits < 1e-3") {

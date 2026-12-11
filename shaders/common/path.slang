@@ -12,6 +12,7 @@ import "kagami/shader_lib/scene.slang";
 import "common/atmosphere.slang";
 import "common/bsdf.slang";
 import "common/color.slang";
+import "common/emitters.slang";
 import "common/geometry.slang";
 import "common/lighting.slang";
 import "common/lights.slang";
@@ -100,9 +101,13 @@ float3 cachedIndirect(FrameConstants* frame, PathVertex x)
     return float3(0.0);
 }
 
-// Light along a mirror (or refracted) segment that no NEE sample covers: area lights in front of
-// the hit, the emission of the surface hit, or on a miss the environment with its sun disks.
-float3 mirrorEmission(FrameConstants* frame, float3 origin, float3 direction, bool found, PathVertex x)
+// Light along a mirror (or refracted) segment: area lights in front of the hit, the emission of
+// the surface hit, or on a miss the environment with its sun disks. `bsdfPdf` is the solid-angle
+// pdf of `direction` when NEE at `origin` sampled the lights and the sky too: those then take the
+// power heuristic (§4.1). 0 when no NEE did (weight 1); emissive surfaces always take weight 1,
+// as that NEE leaves them out.
+float3 mirrorEmission(FrameConstants* frame, float3 origin, float3 direction, bool found, PathVertex x,
+                      float bsdfPdf)
 {
     if (!directLightingOn(frame))
     {
@@ -115,12 +120,15 @@ float3 mirrorEmission(FrameConstants* frame, float3 origin, float3 direction, bo
         if (intersectLight(frame.lights[i], origin, direction, hit) &&
             (!found || hit.distance <= x.distance * 1.001 + 1e-4))
         {
-            radiance += hit.radiance;
+            float w = bsdfPdf > 0.0 ? powerHeuristic(bsdfPdf, lightSelectionPdf(frame, i) * hit.pdf) : 1.0;
+            radiance += hit.radiance * w;
         }
     }
     if (!found)
     {
-        return radiance + environmentRadiance(frame, direction);
+        float skyPdf = bsdfPdf > 0.0 ? skyHitPdf(frame, direction) : 0.0;
+        float w = skyPdf > 0.0 ? powerHeuristic(bsdfPdf, skyPdf) : 1.0;
+        return radiance + environmentRadiance(frame, direction) * w;
     }
     // Light proxies are the visible surfaces of the analytic lights intersected above.
     return x.cacheable && !x.lightProxy ? radiance + x.material.emission : radiance;
