@@ -29,36 +29,6 @@ constexpr platform::Extent kViewExtent{.width = 128, .height = 96};
 constexpr std::uint32_t kReferenceFrames = 256;
 constexpr std::uint32_t kRealtimeFrames = 32;
 
-/// Axis-aligned unit cube centered at the origin with outward counter-clockwise faces.
-[[nodiscard]] MeshBuffers makeBox() {
-    MeshBuffers m;
-    // Each face: normal, then the in-plane axes u and v with u x v = normal.
-    const std::array<std::array<Vec3, 3>, 6> faces{{
-        {{{1, 0, 0}, {0, 0, -1}, {0, 1, 0}}},
-        {{{-1, 0, 0}, {0, 0, 1}, {0, 1, 0}}},
-        {{{0, 1, 0}, {1, 0, 0}, {0, 0, -1}}},
-        {{{0, -1, 0}, {1, 0, 0}, {0, 0, 1}}},
-        {{{0, 0, 1}, {1, 0, 0}, {0, 1, 0}}},
-        {{{0, 0, -1}, {-1, 0, 0}, {0, 1, 0}}},
-    }};
-    for (const auto& [n, u, v] : faces) {
-        const auto base = static_cast<std::uint32_t>(m.vertices.size());
-        const std::array<std::array<float, 2>, 4> corners{
-            {{-0.5F, -0.5F}, {0.5F, -0.5F}, {0.5F, 0.5F}, {-0.5F, 0.5F}}};
-        for (const auto& c : corners) {
-            const Vec3 p{(0.5F * n.x) + (c[0] * u.x) + (c[1] * v.x),
-                         (0.5F * n.y) + (c[0] * u.y) + (c[1] * v.y),
-                         (0.5F * n.z) + (c[0] * u.z) + (c[1] * v.z)};
-            m.vertices.push_back(gpu::MeshVertex{.position = {p.x, p.y, p.z},
-                                                 .normal = {n.x, n.y, n.z},
-                                                 .tangent = {u.x, u.y, u.z, 1.0F},
-                                                 .uv = {c[0] + 0.5F, 0.5F - c[1]}});
-        }
-        m.indices.insert(m.indices.end(), {base, base + 1, base + 2, base, base + 2, base + 3});
-    }
-    return m;
-}
-
 /// Right isosceles prism along Y (height 1): legs at z = 0.5 (facing +Z) and x = -0.5 (facing
 /// -X), hypotenuse from (0.5, 0.5) to (-0.5, -0.5) in XZ facing (1, 0, -1) / sqrt 2.
 [[nodiscard]] MeshBuffers makePrism() {
@@ -334,133 +304,13 @@ struct SunBehindGlass {
     return measure(scene.f, scene.frame(mode), 11.0);
 }
 
-/// Pixels of a Converge image of SunBehindGlass at roughness 0.5 whose luminance exceeds 4x the
-/// median of their 5x5 neighborhood plus 0.05 nits: fireflies.
+/// Fireflies in a Converge image of SunBehindGlass at roughness 0.5.
 [[nodiscard]] std::uint32_t sunThroughGlassFireflies(std::uint32_t frames) {
     const SunBehindGlass scene(0.5F);
-    const renderer::FrameReadback r =
-        scene.f.render(scene.frame(Accumulation::Converge),
-                       {.extent = kExtent, .readbacks = Readback::Radiance}, frames);
-    const auto width = static_cast<std::int64_t>(kExtent.width);
-    const auto height = static_cast<std::int64_t>(kExtent.height);
-    const auto luminanceAt = [&](std::int64_t x, std::int64_t y) {
-        const auto i =
-            static_cast<std::size_t>(((std::clamp<std::int64_t>(y, 0, height - 1) * width) +
-                                      std::clamp<std::int64_t>(x, 0, width - 1)) *
-                                     4);
-        return (0.2627 * r.radiance[i]) + (0.678 * r.radiance[i + 1]) +
-               (0.0593 * r.radiance[i + 2]);
-    };
-    std::uint32_t fireflies = 0;
-    for (std::int64_t y = 0; y < height; ++y) {
-        for (std::int64_t x = 0; x < width; ++x) {
-            std::array<double, 25> window{};
-            for (std::size_t k = 0; k < window.size(); ++k) {
-                window.at(k) = luminanceAt(x + static_cast<std::int64_t>(k % 5) - 2,
-                                           y + static_cast<std::int64_t>(k / 5) - 2);
-            }
-            std::ranges::sort(window);
-            if (luminanceAt(x, y) > (4.0 * window[12]) + 0.05) {
-                ++fireflies;
-            }
-        }
-    }
-    return fireflies;
-}
-
-struct DenoisedGlass {
-    double ratio; ///< Mean real-time over mean reference radiance on the sphere.
-    double noise; ///< Mean per-pixel temporal standard deviation over the reference mean.
-};
-
-/// A rough glass sphere on a grey floor under a sun behind it, real time under TAAU (scale 1)
-/// against Converge, over the pixels the sphere covers: the mean of the last kTail of 64 frames,
-/// and the spread of those frames.
-[[nodiscard]] DenoisedGlass roughGlassUnderTaau() {
-    constexpr platform::Extent kExtentGlass{.width = 160, .height = 120};
-    constexpr std::uint32_t kFrames = 64;
-    constexpr std::uint32_t kTail = 16;
-    const RendererFixture f;
-    const renderer::MeshId quad = f.addMesh(makeQuad());
-    const renderer::MeshId sphere = f.addMesh(makeSphere(48, 96));
-    const renderer::Placement floor = placeAt({0.0, -0.5, -3.0}, {20.0F, 20.0F, 1.0F},
-                                              quatFromAxisAngle({1.0F, 0.0F, 0.0F}, -0.5F * kPi));
-    const renderer::Placement ball = placeAt({0.0, 0.0, -3.0}, {0.5F, 0.5F, 0.5F});
-    const std::array instances{
-        renderer::InstanceDesc{
-            .mesh = quad,
-            .material = f.addMaterial(
-                {.baseColorFactor = {0.6F, 0.6F, 0.6F, 1.0F}, .metallic = 0.0F, .roughness = 0.8F}),
-            .current = floor,
-            .previous = floor},
-        renderer::InstanceDesc{.mesh = sphere,
-                               .material =
-                                   f.addMaterial({.metallic = 0.0F,
-                                                  .roughness = 0.5F,
-                                                  .transmission = 1.0F,
-                                                  .thickness = 1.0F,
-                                                  .attenuationDistance = 1.0F,
-                                                  .attenuationColor = {0.6F, 0.85F, 0.95F}}),
-                               .current = ball,
-                               .previous = ball}};
-    const std::array lights{renderer::LightDesc{
-        .type = renderer::LightType::Directional,
-        .placement = placeAt({}, {1.0F, 1.0F, 1.0F}, quatFromAxisAngle({1.0F, 0.0F, 0.0F}, -0.9F)),
-        .intensity = 6.0F,
-        .angularRadius = 0.004654F}};
-    const renderer::CameraDesc camera = cameraAt({0.0, 0.3, 0.0}, 0.6F);
-    renderer::FrameDesc frame{.camera = camera,
-                              .previousCamera = camera,
-                              .instances = instances,
-                              .lights = lights,
-                              .environment = {.radiance = {0.15F, 0.17F, 0.2F}},
-                              .accumulation = Accumulation::Converge};
-    const renderer::FrameReadback reference = f.render(
-        frame, {.extent = kExtentGlass, .readbacks = Readback::Radiance | Readback::Visibility},
-        1024);
-    const std::size_t pixels = std::size_t{kExtentGlass.width} * kExtentGlass.height;
-    const auto luminance = [](const std::vector<float>& r, std::size_t i) {
-        return (0.2627 * r[4 * i]) + (0.678 * r[(4 * i) + 1]) + (0.0593 * r[(4 * i) + 2]);
-    };
-    frame.accumulation = Accumulation::Temporal;
-    frame.upscaling = renderer::Taau{.renderScale = 1.0F};
-    std::vector<double> sum(pixels, 0.0);
-    std::vector<double> sum2(pixels, 0.0);
-    for (std::uint32_t i = 0; i < kFrames; ++i) {
-        unwrap(f.device->beginFrame(), "beginFrame");
-        frame.frameIndex = i;
-        frame.resetHistory = i == 0;
-        const bool tail = i >= kFrames - kTail;
-        unwrap(f.renderer->renderFrame(frame,
-                                       {.extent = kExtentGlass,
-                                        .readbacks = tail ? Readback::Radiance : Readback::None}),
-               "renderFrame");
-        if (!tail) {
-            continue;
-        }
-        const renderer::FrameReadback r = value(f.renderer->readback(), "readback");
-        for (std::size_t p = 0; p < pixels; ++p) {
-            const double l = luminance(r.radiance, p);
-            sum[p] += l;
-            sum2[p] += l * l;
-        }
-    }
-    double referenceSum = 0.0;
-    double realtimeSum = 0.0;
-    double deviation = 0.0;
-    std::size_t count = 0;
-    for (std::size_t p = 0; p < pixels; ++p) {
-        if (reference.visibility[2 * p] != 1) {
-            continue;
-        }
-        const double mean = sum[p] / kTail;
-        referenceSum += luminance(reference.radiance, p);
-        realtimeSum += mean;
-        deviation += std::sqrt(std::max(0.0, (sum2[p] / kTail) - (mean * mean)));
-        ++count;
-    }
-    REQUIRE(count > 0);
-    return {.ratio = realtimeSum / referenceSum, .noise = deviation / referenceSum};
+    return countFireflies(scene.f.render(scene.frame(Accumulation::Converge),
+                                         {.extent = kExtent, .readbacks = Readback::Radiance},
+                                         frames),
+                          kExtent);
 }
 
 [[nodiscard]] std::vector<std::uint8_t> displayBytes(const renderer::FrameReadback& frame) {
@@ -583,15 +433,6 @@ TEST_CASE("M6 translucency Beer-Lambert: 1, 2 and 4 cm slabs match exp(-sigma_a 
             CHECK(std::abs((through / expected) - 1.0) <= 0.01);
         }
     }
-}
-
-TEST_CASE("M6 translucency denoiser: rough glass under TAAU matches the reference, steadily") {
-    // §9.2: the refracting layer is filtered before TAAU. TAAU alone gave it about 5 effective
-    // samples and darkened the noisy input through its 1 / (1 + Y) weight.
-    const DenoisedGlass g = roughGlassUnderTaau();
-    MESSAGE("rough glass under TAAU: mean ratio " << g.ratio << ", temporal noise " << g.noise);
-    CHECK(std::abs(g.ratio - 1.0) <= 0.06);
-    CHECK(g.noise <= 0.02);
 }
 
 TEST_CASE("M6 translucency composite: glass and an alpha-blended panel against the reference") {

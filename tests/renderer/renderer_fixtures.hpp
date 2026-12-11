@@ -12,7 +12,10 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -63,6 +66,36 @@ inline MeshBuffers makeSphere(std::uint32_t rings, std::uint32_t segments) {
             const std::uint32_t b = a + stride;
             m.indices.insert(m.indices.end(), {a, b, a + 1, a + 1, b, b + 1});
         }
+    }
+    return m;
+}
+
+/// Axis-aligned unit cube centered at the origin with outward counter-clockwise faces.
+inline MeshBuffers makeBox() {
+    MeshBuffers m;
+    // Each face: normal, then the in-plane axes u and v with u x v = normal.
+    const std::array<std::array<Vec3, 3>, 6> faces{{
+        {{{1, 0, 0}, {0, 0, -1}, {0, 1, 0}}},
+        {{{-1, 0, 0}, {0, 0, 1}, {0, 1, 0}}},
+        {{{0, 1, 0}, {1, 0, 0}, {0, 0, -1}}},
+        {{{0, -1, 0}, {1, 0, 0}, {0, 0, 1}}},
+        {{{0, 0, 1}, {1, 0, 0}, {0, 1, 0}}},
+        {{{0, 0, -1}, {-1, 0, 0}, {0, 1, 0}}},
+    }};
+    for (const auto& [n, u, v] : faces) {
+        const auto base = static_cast<std::uint32_t>(m.vertices.size());
+        const std::array<std::array<float, 2>, 4> corners{
+            {{-0.5F, -0.5F}, {0.5F, -0.5F}, {0.5F, 0.5F}, {-0.5F, 0.5F}}};
+        for (const auto& c : corners) {
+            const Vec3 p{(0.5F * n.x) + (c[0] * u.x) + (c[1] * v.x),
+                         (0.5F * n.y) + (c[0] * u.y) + (c[1] * v.y),
+                         (0.5F * n.z) + (c[0] * u.z) + (c[1] * v.z)};
+            m.vertices.push_back(gpu::MeshVertex{.position = {p.x, p.y, p.z},
+                                                 .normal = {n.x, n.y, n.z},
+                                                 .tangent = {u.x, u.y, u.z, 1.0F},
+                                                 .uv = {c[0] + 0.5F, 0.5F - c[1]}});
+        }
+        m.indices.insert(m.indices.end(), {base, base + 1, base + 2, base, base + 2, base + 3});
     }
     return m;
 }
@@ -121,6 +154,36 @@ inline renderer::CameraDesc cameraAt(Vec3d position, float verticalFov = 1.0F) {
 inline renderer::Placement placeAt(Vec3d position, Vec3 scale = {1.0F, 1.0F, 1.0F},
                                    Quat rotation = {}) {
     return renderer::Placement{.position = position, .rotation = rotation, .scale = scale};
+}
+
+/// Pixels of `r` (radiance read back at `extent`) whose luminance exceeds 4x the median of their
+/// 5x5 neighborhood plus 0.05 nits: fireflies.
+inline std::uint32_t countFireflies(const renderer::FrameReadback& r, platform::Extent extent) {
+    const auto width = static_cast<std::int64_t>(extent.width);
+    const auto height = static_cast<std::int64_t>(extent.height);
+    const auto luminanceAt = [&](std::int64_t x, std::int64_t y) {
+        const auto i =
+            static_cast<std::size_t>(((std::clamp<std::int64_t>(y, 0, height - 1) * width) +
+                                      std::clamp<std::int64_t>(x, 0, width - 1)) *
+                                     4);
+        return (0.2627 * r.radiance[i]) + (0.678 * r.radiance[i + 1]) +
+               (0.0593 * r.radiance[i + 2]);
+    };
+    std::uint32_t fireflies = 0;
+    for (std::int64_t y = 0; y < height; ++y) {
+        for (std::int64_t x = 0; x < width; ++x) {
+            std::array<double, 25> window{};
+            for (std::size_t k = 0; k < window.size(); ++k) {
+                window.at(k) = luminanceAt(x + static_cast<std::int64_t>(k % 5) - 2,
+                                           y + static_cast<std::int64_t>(k / 5) - 2);
+            }
+            std::ranges::sort(window);
+            if (luminanceAt(x, y) > (4.0 * window[12]) + 0.05) {
+                ++fireflies;
+            }
+        }
+    }
+    return fireflies;
 }
 
 } // namespace kagami::test
