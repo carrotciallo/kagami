@@ -7,7 +7,7 @@
 
 An experimental cross-platform 3D and HD-2D game engine written in **C++23** and **Slang**, architected from the ground up around hardware ray tracing as the sole lighting truth, end-to-end GPU-driven execution on **Vulkan 1.4**, native wide-gamut HDR, and an agent-native **MCP** control plane.
 
-> **Early Development**: Kagami is built incrementally against strict automated gates ([docs/roadmap.md](./docs/roadmap.md)). Subsystems through Phase 4 (*Mirror-0*, [go/no-go approved](./docs/rfc/0001-mirror-0-review.md)) are complete. Phases 5a (Schema, ECS & Cooker), 5b (Tier 1 Physics & Deterministic Replay) and 6 (MCP Control Plane v1 & Scripting) are complete. Next: Phase 7a (Lighting Quality, Denoising, TAAU & Full HDR).
+> **Early Development**: Kagami is built incrementally against strict automated gates ([docs/roadmap.md](./docs/roadmap.md)). Subsystems through Phase 4 (*Mirror-0*, [go/no-go approved](./docs/rfc/0001-mirror-0-review.md)) are complete. Phases 5a (Schema, ECS & Cooker), 5b (Tier 1 Physics & Deterministic Replay) and 6 (MCP Control Plane v1 & Scripting) are complete. Phase 7a (Lighting Quality, Denoising, TAAU & Full HDR) is in progress: milestones M0–M5 of the [rendering LLD](./docs/rendering.md#13-milestones) are done, through TAAU and dynamic resolution. Next: M6 (extended BRDFs, alpha cutout, translucency, refraction and particles).
 
 ---
 
@@ -22,8 +22,9 @@ An experimental cross-platform 3D and HD-2D game engine written in **C++23** and
 | **4 — Prototype "Mirror-0"** | Mesh-shaded Visibility Buffer, inline `RayQuery` direct + 1-bounce diffuse GI, ACES 2.0 SDR/HDR10, minimal runtime & stdio MCP server | Done (Go approved) |
 | **5a — Schema, ECS & Cooker** | Schema-driven ECS, offline cooker, cooked asset formats, manifest-based runtime loading and model hot reload | Implementation, audit remediation and hosted CI complete |
 | **5b — Tier 1 Physics & Deterministic Replay** | Jolt (double precision, cross-platform deterministic) on the core job system, `CharacterVirtual`, ECS-driven structural rollback, replay sessions with a 10-minute 3-run determinism gate | Done |
-| **6 — MCP Control Plane v1 & Scripting** | Schema-generated, capability-scoped MCP tools, physics-validated semantic layout, luminance perception, sandboxed Luau host, action-mapped input with gamepad backends | Implemented and audited; GPU re-run and hosted CI pending |
-| **7a–10b — Runtime, Lighting, HD-2D, Audio, Export** | Box2D physics, ReSTIR/denoising/TAAU/streaming, HD-2D & CJK text, Steam Audio, Windows parity & standalone export | Planned |
+| **6 — MCP Control Plane v1 & Scripting** | Schema-generated, capability-scoped MCP tools, physics-validated semantic layout, luminance perception, sandboxed Luau host, action-mapped input with gamepad backends | Done |
+| **7a — Lighting Quality, Denoising, TAAU & Full HDR** | ReSTIR DI/GI with a world-space radiance cache, specular GI, split-signal denoiser, TAAU & dynamic resolution, extended BRDFs & RT refraction, physical sky & froxel fog, scRGB & AgX | In progress: M0–M5 done (reference path tracer, lights & sky, ReSTIR DI/GI, denoiser, TAAU & dynamic resolution); next M6 |
+| **7b–10b — Streaming, HD-2D, Animation, Audio, Export** | Culling, cluster LOD & streaming, Box2D physics, HD-2D & CJK text, GPU skinning, Steam Audio, Windows parity & standalone export | Planned |
 | **11 — Showcase Game** | Complete, genuinely fun game demonstrating all mandatory engine features, exportable as standalone Windows & Linux builds | Planned |
 
 **Hardware verification scope**: GPU suites pass with zero messages under both Khronos Synchronization Validation and GPU-Assisted Validation on an AMD RX 7900 XT (Linux, Mesa RADV 26.2, Vulkan 1.4). On an Intel Arc B390 (Linux, Mesa ANV 26.2.8, Vulkan loader/layer 1.4.363) the Phase 5 `dev`, `asan` and `tsan` suites pass both validation modes (`tsan` with the committed ANV driver-frame suppression), including windowed presentation on a headless Weston compositor; the Mirror-0 A4 frame time (median 29.4 ms) exceeds the 8 ms RX 7900 XT reference budget (report: issue #2). NVIDIA drivers, physical-display and HDR10 presentation, and native Windows GPU runtime remain unverified.
@@ -50,7 +51,7 @@ L5  engine/agent_mcp      [Phase 6]   Schema-generated MCP tools, capability sco
  ↓
 L4  engine/runtime        [Phase 6]   Archetype ECS, cooked assets, hot reload, physics sync, replay, Luau, actions
  ↓
-L3  engine/renderer       [prototype] VisBuffer, RT lighting, denoise/upscale, ACES 2.0 HDR, HD-2D
+L3  engine/renderer       [Phase 7a]  VisBuffer, RT lighting, denoise/upscale, ACES 2.0 HDR, HD-2D
     engine/render_2d      [planned]   Quad batcher, bindless 2D atlases, MSDF text
  ↓
 L2  engine/render_graph   [done]      Multi-queue pass graph, barrier derivation, transient aliasing
@@ -142,7 +143,7 @@ ctest --preset msvc-dev
 
 ```text
 .
-├── engine/      # L0–L2 modules, physics, runtime (ECS, assets, replay) and prototypes of renderer and agent_mcp
+├── engine/      # L0–L2 modules, physics, runtime (ECS, assets, replay, scripting), renderer and agent_mcp
 ├── shaders/     # Slang pass and kernel modules
 ├── apps/        # kagami_mirror0 viewer and kagami_render_demo offscreen diagnostics
 ├── tools/       # schema generator and offline asset cooker
