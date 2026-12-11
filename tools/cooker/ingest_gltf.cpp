@@ -69,6 +69,35 @@ struct NodeTransform {
     return normalize(cross(axis, n));
 }
 
+[[nodiscard]] Vec3 position(const gpu::MeshVertex& v) {
+    return {v.position.x, v.position.y, v.position.z};
+}
+
+/// Restores counter-clockwise front faces under a `mirrored` node transform, and drops zero-area
+/// triangles: they have no geometric normal, and the renderer's normalize(cross(...)) turns them
+/// into NaN ray origins. The area test uses the same float arithmetic.
+void finishTriangles(IngestedPart& part, bool mirrored) {
+    if (mirrored) {
+        for (std::size_t i = 0; i + 2 < part.indices.size(); i += 3) {
+            std::swap(part.indices[i + 1], part.indices[i + 2]);
+        }
+    }
+    std::size_t kept = 0;
+    for (std::size_t i = 0; i + 2 < part.indices.size(); i += 3) {
+        const Vec3 a = position(part.vertices[part.indices[i]]);
+        const Vec3 face = cross(position(part.vertices[part.indices[i + 1]]) - a,
+                                position(part.vertices[part.indices[i + 2]]) - a);
+        if (!(dot(face, face) > 0.0F)) {
+            continue;
+        }
+        for (std::size_t k = 0; k < 3; ++k) {
+            part.indices[kept + k] = part.indices[i + k];
+        }
+        kept += 3;
+    }
+    part.indices.resize(kept);
+}
+
 [[nodiscard]] const cgltf_accessor* attribute(const cgltf_primitive& primitive,
                                               cgltf_attribute_type type) {
     for (const cgltf_attribute& a : std::span(primitive.attributes, primitive.attributes_count)) {
@@ -216,10 +245,9 @@ private:
             }
             part.indices[i] = static_cast<std::uint32_t>(index);
         }
-        if (transform.mirrored) { // Keep counter-clockwise front faces.
-            for (std::size_t i = 0; i + 2 < part.indices.size(); i += 3) {
-                std::swap(part.indices[i + 1], part.indices[i + 2]);
-            }
+        finishTriangles(part, transform.mirrored);
+        if (part.indices.empty()) {
+            return {}; // Nothing visible; the primitive contributes no part.
         }
         auto material = materialFor(primitive.material);
         if (!material) {

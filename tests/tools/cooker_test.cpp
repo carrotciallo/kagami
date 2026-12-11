@@ -25,6 +25,7 @@
 #include <cstring>
 #include <filesystem>
 #include <format>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -100,9 +101,11 @@ constexpr std::string_view kDefaultMaterial =
     R"({"pbrMetallicRoughness":{"baseColorFactor":[1,0,0,1],"metallicFactor":0.5,)"
     R"("roughnessFactor":0.25}})";
 
-/// One triangle; `material` is the JSON of materials[0], `extra` adds top-level members.
-[[nodiscard]] std::vector<std::byte> triangleGlb(std::string_view material = kDefaultMaterial,
-                                                 std::string_view extra = {}) {
+/// Three vertices indexed by `indices` (one triangle by default); `material` is the JSON of
+/// materials[0], `extra` adds top-level members.
+[[nodiscard]] std::vector<std::byte>
+triangleGlb(std::string_view material = kDefaultMaterial, std::string_view extra = {},
+            std::span<const std::uint32_t> indices = std::array<std::uint32_t, 3>{0, 1, 2}) {
     BinaryWriter bin;
     for (const float v : {0.0F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F, 2.0F, 0.0F}) { // POSITION
         bin.f32(v);
@@ -112,23 +115,25 @@ constexpr std::string_view kDefaultMaterial =
         bin.f32(0.0F);
         bin.f32(1.0F);
     }
-    for (const std::uint32_t index : {0U, 1U, 2U}) {
+    for (const std::uint32_t index : indices) {
         bin.u32(index);
     }
+    const std::size_t indexBytes = indices.size() * 4;
     std::string json = R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],)";
     json += extra;
     json += R"("nodes":[{"mesh":0,"translation":[0,1,0]}],)"
             R"("meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1},)"
             R"("indices":2,"material":0}]}],"materials":[)";
     json += material;
-    json += R"(],"buffers":[{"byteLength":84}],)"
-            R"("bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},)"
-            R"({"buffer":0,"byteOffset":36,"byteLength":36},)"
-            R"({"buffer":0,"byteOffset":72,"byteLength":12}],)"
-            R"("accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3",)"
+    json += std::format(R"(],"buffers":[{{"byteLength":{}}}],)", 72 + indexBytes);
+    json += R"("bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},)"
+            R"({"buffer":0,"byteOffset":36,"byteLength":36},)";
+    json += std::format(R"({{"buffer":0,"byteOffset":72,"byteLength":{}}}],)", indexBytes);
+    json += R"("accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3",)"
             R"("min":[0,0,0],"max":[1,2,0]},)"
-            R"({"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},)"
-            R"({"bufferView":2,"componentType":5125,"count":3,"type":"SCALAR"}]})";
+            R"({"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},)";
+    json += std::format(R"({{"bufferView":2,"componentType":5125,"count":{},"type":"SCALAR"}}]}})",
+                        indices.size());
     while (json.size() % 4 != 0) {
         json.push_back(' ');
     }
@@ -297,6 +302,19 @@ TEST_CASE("glTF ingest bakes node transforms and materials") {
     CHECK(ingested->images.empty());
 
     CHECK_FALSE(cooker::ingestGltf(std::span(glb).first(40), model).has_value());
+}
+
+TEST_CASE("glTF ingest drops zero-area triangles") {
+    const Guid model = deriveGuid(Guid{}, "degenerate");
+    // A repeated index and the real triangle: only the latter survives.
+    const std::array<std::uint32_t, 6> mixed{0, 0, 1, 0, 1, 2};
+    auto ingested = cooker::ingestGltf(triangleGlb(kDefaultMaterial, {}, mixed), model);
+    REQUIRE(ingested.has_value());
+    REQUIRE(ingested->parts.size() == 1);
+    CHECK(ingested->parts.front().indices == std::vector<std::uint32_t>{0, 1, 2});
+    // A primitive with no area left contributes no part, so this file has no mesh to cook.
+    const std::array<std::uint32_t, 3> flat{2, 2, 1};
+    CHECK_FALSE(cooker::ingestGltf(triangleGlb(kDefaultMaterial, {}, flat), model).has_value());
 }
 
 TEST_CASE("glTF ingest reads alpha, volume and transmission material data") {

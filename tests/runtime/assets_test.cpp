@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// Procedural mesh conventions: counter-clockwise front faces agree with the vertex normals.
+// Procedural mesh conventions: counter-clockwise front faces agree with the vertex normals, and no
+// triangle has zero area (the renderer derives NaN ray origins from those).
 #include <kagami/runtime/assets.hpp>
 
 #include <doctest/doctest.h>
@@ -13,7 +14,7 @@ Vec3 toVec3(const gpu::Float3& f) {
     return {f.x, f.y, f.z};
 }
 
-/// Every triangle's winding normal points along its vertices' normals.
+/// Every triangle has area and its winding normal points along its vertices' normals.
 bool frontFacesAgree(const MeshBuffers& mesh) {
     for (std::size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
         const gpu::MeshVertex& a = mesh.vertices.at(mesh.indices.at(i));
@@ -21,9 +22,6 @@ bool frontFacesAgree(const MeshBuffers& mesh) {
         const gpu::MeshVertex& c = mesh.vertices.at(mesh.indices.at(i + 2));
         const Vec3 face =
             cross(toVec3(b.position) - toVec3(a.position), toVec3(c.position) - toVec3(a.position));
-        if (length(face) < 1e-6F) {
-            continue; // Degenerate pole triangles of the UV sphere.
-        }
         for (const gpu::MeshVertex* v : {&a, &b, &c}) {
             if (dot(face, toVec3(v->normal)) <= 0.0F) {
                 return false;

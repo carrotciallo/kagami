@@ -84,7 +84,13 @@ MeshBuffers makeSphere(float radius, std::uint32_t rings, std::uint32_t segments
         for (std::uint32_t s = 0; s < segments; ++s) {
             const std::uint32_t i0 = (r * stride) + s;
             const std::uint32_t i1 = i0 + stride;
-            mesh.indices.insert(mesh.indices.end(), {i0, i1, i0 + 1, i0 + 1, i1, i1 + 1});
+            // The pole rows collapse to one point, so each polar cell has one triangle with area.
+            if (r != 0) {
+                mesh.indices.insert(mesh.indices.end(), {i0, i1, i0 + 1});
+            }
+            if (r + 1 != rings) {
+                mesh.indices.insert(mesh.indices.end(), {i0 + 1, i1, i1 + 1});
+            }
         }
     }
     return mesh;
