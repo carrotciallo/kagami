@@ -8,6 +8,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 
 namespace {
 
@@ -182,6 +183,9 @@ void checkAgxProperties(Map map, double peak) {
 TEST_CASE("AgX shaper and sigmoid are bounded and monotone") {
     CHECK(kagami::color::agxLogShaper(0.0) == 0.0);
     CHECK(kagami::color::agxLogShaper(-1.0) == 0.0);
+    CHECK(kagami::color::agxLogShaper(std::numeric_limits<double>::quiet_NaN()) == 0.0);
+    CHECK(kagami::color::agxLogShaper(-std::numeric_limits<double>::infinity()) == 0.0);
+    CHECK(kagami::color::agxLogShaper(std::numeric_limits<double>::infinity()) == 1.0);
     CHECK(kagami::color::agxSigmoid(0.0) == 0.0);
     CHECK(kagami::color::agxSigmoid(1.0) == 1.0);
     double previous = 0.0;

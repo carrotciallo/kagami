@@ -3,13 +3,12 @@
 
 // AgX Base-style color-volume mapping, in linear Rec.2020 (D65).
 // Construction: Eary Chow's prose explanation,
-// https://github.com/godotengine/godot-proposals/issues/12317#issuecomment-2835824250 Numerical
-// references (MIT): three.js r181, ShaderChunk/tonemapping_pars_fragment.glsl.js; Godot 4.4-stable,
+// https://github.com/godotengine/godot-proposals/issues/12317#issuecomment-2835824250
+// Numerical reference (MIT): Godot 4.4-stable,
 // drivers/gles3/shaders/tonemap_inc.glsl (sigmoid fit and linearization). No Blender configuration,
 // unlicensed generator, LUT, or matrix table is included.
 //
 // MIT reference attribution:
-// Copyright (c) 2010-2025 three.js authors.
 // Copyright (c) 2014-present Godot Engine contributors (see Godot AUTHORS.md).
 // Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.
 // Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -43,20 +42,21 @@ struct AgxPrimaryParameters {
     double rotationRadians;
 };
 
-// Recovered analytically from the MIT three.js r181 reference in Rec.2020:
-// XYZ' = rgbToXyz(Rec2020) * M; normalize each XYZ' column to xy, then compare its
-// vector from D65 with the original primary: inset = 1-|v'|/|v|, angle = atan2(v×v',v·v').
-// These named initial parameters are independently retunable in the M8 quality phase.
+// Initial parameters supplied by the maintainer's independent fit in PR #35 review:
+// https://github.com/carrotciallo/kagami/pull/35
+// Objective: hue drift over exposure, highlight whitening, mid-tone chroma and clipping,
+// sampled in Oklab from the construction alone, without third-party matrix targets.
+// These values remain subject to image calibration in M8; no fit metrics are a quality gate.
 inline constexpr std::array<AgxPrimaryParameters, 3> kAgxInsetParameters{{
-    {0.3599686546420652, 0.03734587719047821},
-    {0.3062621705972440, -0.02143740357837141},
-    {0.1983493794347757, -0.05326294245792944},
+    {0.29302156072066593, -0.015071735103992193},
+    {0.5613250873174345, -0.02937906823451679},
+    {0.1852708904742632, -0.023841260271828334},
 }};
 // The outset has its own inset precursor, not the inverse of the input inset.
 inline constexpr std::array<AgxPrimaryParameters, 3> kAgxOutsetParameters{{
-    {0.3231743940483884, 0.0},
-    {0.2832560582935639, 0.0},
-    {0.03743261674651288, 0.0},
+    {0.2816264059850985, 0.0},
+    {0.5050282035656033, 0.0},
+    {0.21764626579266566, 0.0},
 }};
 
 [[nodiscard]] inline Mat3d
@@ -85,8 +85,16 @@ agxPrimaryMatrix(const std::array<AgxPrimaryParameters, 3>& parameters) noexcept
 
 // C++23 does not require constexpr sin/cos: the two matrices are initialized once,
 // never rebuilt by the per-color functions below.
-inline const Mat3d kAgxInset = detail::agxPrimaryMatrix(detail::kAgxInsetParameters);
-inline const Mat3d kAgxOutset = inverse(detail::agxPrimaryMatrix(detail::kAgxOutsetParameters));
+namespace detail {
+[[nodiscard]] inline const Mat3d& agxInset() noexcept {
+    static const Mat3d value = agxPrimaryMatrix(kAgxInsetParameters);
+    return value;
+}
+[[nodiscard]] inline const Mat3d& agxOutset() noexcept {
+    static const Mat3d value = inverse(agxPrimaryMatrix(kAgxOutsetParameters));
+    return value;
+}
+} // namespace detail
 
 inline constexpr double kAgxMiddleGray = 0.18;
 /// Stops relative to 0.18 mid-grey, not absolute log2 bounds.
@@ -96,10 +104,10 @@ inline constexpr double kAgxMaxStops = 6.5;
 inline constexpr double kAgxMinLog2 = -12.473931188332412;
 inline constexpr double kAgxMaxLog2 = 4.026068811667588;
 
-/// Scene-linear input -> normalized log2 exposure; black and negative values map to zero.
+/// Scene-linear input -> normalized log2 exposure; black, negative values and NaN map to zero.
 [[nodiscard]] inline double agxLogShaper(double linear) noexcept {
     constexpr double kBlack = kAgxMiddleGray / 1024.0;
-    if (linear <= kBlack) {
+    if (!(linear > kBlack)) {
         return 0.0;
     }
     return std::min((std::log2(linear) - kAgxMinLog2) / (kAgxMaxLog2 - kAgxMinLog2), 1.0);
@@ -118,23 +126,30 @@ namespace detail {
 // The exponential shoulder is tangent to the SDR curve at mid-grey. Its asymptote is
 // peak/203, while the toe and middle-grey luminance stay independent of display peak.
 inline constexpr double kAgxMidExposure = -kAgxMinStops / (kAgxMaxStops - kAgxMinStops);
-inline const double kAgxMidOutput = std::pow(agxSigmoid(kAgxMidExposure), 2.4);
-inline const double kAgxMidSlope = [] noexcept {
-    constexpr double kX = kAgxMidExposure;
-    constexpr double kDerivative =
-        0.021 +
-        (kX * (8.0222 + (kX * (-77.046 + (kX * (281.436 + (kX * (-373.89 + (kX * 162.414)))))))));
-    return 2.4 * std::pow(agxSigmoid(kX), 1.4) * kDerivative / detail::agxPolynomial(1.0) /
-           ((kAgxMaxStops - kAgxMinStops) * std::numbers::ln2 * kAgxMiddleGray);
-}();
+[[nodiscard]] inline double agxMidOutput() noexcept {
+    static const double value = std::pow(agxSigmoid(kAgxMidExposure), 2.4);
+    return value;
+}
+[[nodiscard]] inline double agxMidSlope() noexcept {
+    static const double value = [] noexcept {
+        constexpr double kX = kAgxMidExposure;
+        constexpr double kDerivative =
+            0.021 +
+            (kX *
+             (8.0222 + (kX * (-77.046 + (kX * (281.436 + (kX * (-373.89 + (kX * 162.414)))))))));
+        return 2.4 * std::pow(agxSigmoid(kX), 1.4) * kDerivative / detail::agxPolynomial(1.0) /
+               ((kAgxMaxStops - kAgxMinStops) * std::numbers::ln2 * kAgxMiddleGray);
+    }();
+    return value;
+}
 
 [[nodiscard]] inline double agxHdrChannel(double linear, double peak) noexcept {
     if (linear <= kAgxMiddleGray) {
         return agxLinearChannel(linear);
     }
-    const double headroom = peak - kAgxMidOutput;
-    return kAgxMidOutput -
-           (headroom * std::expm1(-kAgxMidSlope * (linear - kAgxMiddleGray) / headroom));
+    const double headroom = peak - agxMidOutput();
+    return agxMidOutput() -
+           (headroom * std::expm1(-agxMidSlope() * (linear - kAgxMiddleGray) / headroom));
 }
 
 [[nodiscard]] constexpr Vec3d agxClip(Vec3d color, double peak) noexcept {
@@ -145,21 +160,24 @@ inline const double kAgxMidSlope = [] noexcept {
 
 /// SDR display-linear Rec.2020, normalized to its peak (no output transfer encoding).
 [[nodiscard]] inline Vec3d agx(Vec3d sceneLinear) noexcept {
-    const auto inset = kAgxInset * sceneLinear;
+    const auto inset = detail::agxInset() * sceneLinear;
     const Vec3d mapped{detail::agxLinearChannel(inset.x), detail::agxLinearChannel(inset.y),
                        detail::agxLinearChannel(inset.z)};
-    return detail::agxClip(kAgxOutset * mapped, 1.0);
+    return detail::agxClip(detail::agxOutset() * mapped, 1.0);
 }
 
 /// HDR display-linear Rec.2020 in nits, with 203-nit paper white. peakNits is finite and >= 203.
 /// This is Kagami's analytic HDR extension, not a reproduction of a vendor HDR LUT.
+/// The shoulder approaches peakNits asymptotically; +6.5 stops is the SDR white point,
+/// not an HDR peak anchor. Exposure/shoulder image calibration is deferred to M8.
 [[nodiscard]] inline Vec3d agxHdr(Vec3d sceneLinear, double peakNits) noexcept {
-    KAGAMI_ASSERT(peakNits >= kPaperWhiteNits, "AgX HDR peak must cover paper white");
+    KAGAMI_ASSERT(std::isfinite(peakNits) && peakNits >= kPaperWhiteNits,
+                  "AgX HDR peak must cover paper white");
     const double peak = peakNits / kPaperWhiteNits;
-    const auto inset = kAgxInset * sceneLinear;
+    const auto inset = detail::agxInset() * sceneLinear;
     const Vec3d mapped{detail::agxHdrChannel(inset.x, peak), detail::agxHdrChannel(inset.y, peak),
                        detail::agxHdrChannel(inset.z, peak)};
-    const auto output = detail::agxClip(kAgxOutset * mapped, peak);
+    const auto output = detail::agxClip(detail::agxOutset() * mapped, peak);
     return {output.x * kPaperWhiteNits, output.y * kPaperWhiteNits, output.z * kPaperWhiteNits};
 }
 } // namespace kagami::color
