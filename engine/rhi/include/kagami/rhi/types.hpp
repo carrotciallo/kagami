@@ -391,6 +391,12 @@ struct ComputePipelineDesc {
 };
 
 enum class CullMode : std::uint8_t { None, Front, Back };
+/// Fixed-function blend of one color attachment.
+enum class ColorBlend : std::uint8_t {
+    Replace,           ///< The fragment overwrites the attachment.
+    PremultipliedOver, ///< dst = src + (1 - src.a) * dst, on every channel.
+    Max,               ///< dst = max(src, dst), on every channel.
+};
 enum class CompareOp : std::uint8_t {
     Never,
     Less,
@@ -411,6 +417,8 @@ struct MeshPipelineDesc {
     ShaderStage mesh;
     ShaderStage fragment;
     std::span<const Format> colorFormats;
+    /// Empty: every attachment is ColorBlend::Replace. Otherwise one entry per `colorFormats`.
+    std::span<const ColorBlend> colorBlend;
     Format depthFormat = Format::Undefined;
     CullMode cullMode = CullMode::None;
     /// Cull mode is dynamic state: set it with CommandList::setCullMode() before each draw, and

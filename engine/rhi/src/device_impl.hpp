@@ -131,6 +131,7 @@ struct PipelineBuildJob {
     std::array<std::vector<std::uint32_t>, 3> spirv; ///< compute | task, mesh, fragment
     std::array<std::string, 3> entryPoints;
     std::vector<Format> colorFormats;
+    std::vector<ColorBlend> colorBlend;
     MeshPipelineDesc meshDesc; ///< Spans rebound to the vectors above before building.
 };
 

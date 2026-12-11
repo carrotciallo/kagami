@@ -109,6 +109,9 @@ void forEachRequiredFeature(Chain& f, const Fn& fn) {
     // SV_PrimitiveID (the VisBuffer); no geometry stage exists (Charter §9.1).
     fn("geometryShader", f.core.features.geometryShader);
     fn("samplerAnisotropy", f.core.features.samplerAnisotropy);
+    // The translucent pass blends radiance (premultiplied over) and the reactive mask (max) at once
+    // (docs/rendering.md §9.1).
+    fn("independentBlend", f.core.features.independentBlend);
     fn("textureCompressionBC", f.core.features.textureCompressionBC); // Cooked KTX2 (Charter §20).
     fn("shaderStorageImageReadWithoutFormat", f.core.features.shaderStorageImageReadWithoutFormat);
     fn("shaderStorageImageWriteWithoutFormat",
