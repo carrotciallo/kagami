@@ -574,8 +574,8 @@ and 1.112; D-b region error at most 0.041 after 8 frames), so both are offered.
 ### 5.2.2 Visibility and dispatch cost
 
 RFC 0002 direction 2: `gi_trace` and `gi_reuse` use 8×4 groups for pixels and sparse cells,
-including glass tracing. The ray-free `gi_upsample` and DI keep 8×8. The two GI visibility
-queries generally have different origins: the neighbor tests the canonical sample for pairwise
+including glass tracing. `gi_upsample`, `di_candidates` and `di_reuse` keep 8×8. The two GI
+visibility queries generally have different origins: the neighbor tests the canonical sample for pairwise
 MIS, then the receiver tests the winner. Neither result can stand in for the other or be taken
 from history. Both still terminate at the first accepted hit, between offset endpoints. Shortening
 that segment could miss a thin blocker; forcing opaque hits would bypass cutout tests.
