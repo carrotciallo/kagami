@@ -22,58 +22,139 @@ memory tier is needed (§3.3).
 
 ## 2. Baseline (2026-12-12)
 
-A4 room from `kagami_mirror0 --perf` (1.58 M triangles, High tier, full RT lighting), release
-build, validation off, RADV (Mesa 26.3.1), offscreen, 400 frames with 340 timed. GPU frame span
-medians; the completion interval matches within 0.2 ms, so the GPU is saturated. CPU-side game work
-and presentation are not included.
+A4 room at `25f1a61`, 1,577,344 submitted triangles, High, RX 7900 XT, Linux, RADV Mesa
+26.3.1-arch3.5, release, validation off. Local `kagami_mirror0 --perf --frames 400` runs set
+TAAU to 1.0 with no lighting budget and raised only the transient cap to 6144 MiB. Logged
+internal and output extents matched. No window, capture, shader counters or replay in timing runs.
+Each run held the shared GPU lock separately. Drop 60 frames per run, pool 3 × 340 per size;
+median / p95 in ms use rank floor(p × (N − 1)), as in PerfRecorder. Span is earliest GPU begin
+through latest end, excluding game work and presentation. These are not passes of the 8 ms / 2 GiB
+dynamic A4 gate: the unchanged report returned exit 1 (`A4 budget exceeded`) after recording.
 
-| Output | Internal | Frame (median / p95) | fps | Device-local |
-| :--- | :--- | ---: | ---: | ---: |
-| 1920×1080 | 1920×1080 (native) | 12.39 / 12.48 ms | ~80 | — |
-| 1920×1080 | 1440×808 (TAAU 0.75) | 7.18 / 7.25 ms | ~139 | 1.2 GiB |
-| 2560×1440 | 1368×768 (dynamic, A4 default) | 6.80 / 6.86 ms | ~147 | 1.7 GiB |
-| 3840×2160 | 1920×1080 (TAAU 0.5) | 13.29 / 13.41 ms | ~75 | 1.8 GiB |
-| 3840×2160 | 2880×1624 (TAAU 0.75) | 27.86 / 28.16 ms | ~36 | 3.4 GiB |
-| 3840×2160 | 3840×2160 (native) | 48.16 / 57.28 ms | ~21 | 5.3 GiB |
+| Native | GPU span | Median fps | ms/MP | Driver device-local MiB |
+| :--- | ---: | ---: | ---: | ---: |
+| 1920×1080 | 14.963 / 17.386 | 66.8 | 7.22 | 1764.1 |
+| 2560×1440 | 25.861 / 27.621 | 38.7 | 7.02 | 2698.7 |
+| 3840×2160 | 57.649 / 59.222 | 17.3 | 6.95 | 5301.5 |
 
-Observations:
+4K needs 3.47× for 16.6 ms and 5.19× for 11.1 ms. Do not compare native 1440p to the A4
+controller as equal work: its 6.5 ms lighting budget can take it down to 0.5 scale (§7.3 of
+the LLD). Earlier measurements from the draft:
 
-- **Cost is almost purely per pixel**: 6.0, 5.96 and 5.81 ms per internal megapixel at native
-  1080p, 4K 0.75 and native 4K. Native 4K needs a 2.9× (60 fps) to 4.3× (90 fps) reduction.
-- The A4 frame gate (8 ms at 1440p) currently passes because dynamic resolution settles near the
-  0.5 floor (1368×768), not at the nominal 1080p internal.
-- Native 4K has a visible tail (p95 57 ms against a 48 ms median), not yet explained.
-- The 4K 0.75 and native runs needed `TransientTargets` raised above its 1536 MiB default
-  (`kDefaultMemoryBudgets`). Transient targets cost about 390 bytes per internal pixel plus the
-  64 MiB radiance cache.
+| Output | Internal | Median / p95 ms |
+| :--- | :--- | ---: |
+| 1080p | native | 12.39 / 12.48 |
+| 1080p | 1440×808 | 7.18 / 7.25 |
+| 1440p | 1368×768 dynamic | 6.80 / 6.86 |
+| 4K | 1920×1080 | 13.29 / 13.41 |
+| 4K | 2880×1624 | 27.86 / 28.16 |
+| 4K | native | 48.16 / 57.28 |
 
-## 3. Known cost centres
+**Revision control.** One 340-sample native 4K run with the six tracing modules rebuilt from
+`bcae57e` (unused glass entry stub for the new loader) gave 49.866 / 50.213 ms on the same
+host binary. Opaque `gi_trace` alone went from 14.020 to 21.480 ms, accounting for 7.46 of
+the 7.78 ms median difference. This isolates a shader-set regression after the draft, not the
+cost of a specific lobe. Preserve the indirect-transport fixes when testing specialization.
 
-### 3.1 Shader size after M6 (measured, RADV ACO, M5 `bc4265a` → `9cd456e`)
+## 3. Measured cost centres
 
-| Pipeline | VGPRs | Code bytes | Waves/SIMD |
-| :--- | ---: | ---: | ---: |
-| `diCandidatesMain` | 120 → 168 | 78 K → 118 K | 12 → 9 |
-| `diReuseMain` | 144 → 240 | 50 K → 105 K | 10 → 6 |
-| `giTraceMain` | 168 → 256 | 66 K → 137 K | 8 → 5 |
-| `giReuseMain` | 96 → 192 | 14 K → 57 K | 16 → 8 |
-| `cacheUpdateMain` | 144 → 240 | 34 K → 74 K | 10 → 6 |
-| `specTraceMain` | 168 → 240 | 86 K → 170 K | 5 → 3 |
+### 3.1 Per-pass GPU time and shader resources
 
-No spills. Lighting rose about 25 % at fixed scale (#39). The layered lobes (§3.1 of the LLD) are
-compiled into every lighting shader, although most pixels use only Lambert + GGX.
+Median / p95 ms. The three filter dispatches are in issue order. Gap = span minus the sum of
+that frame's pass durations; no negative adjacent gaps were observed in these runs. Percentiles
+are not additive. Last column: **VGPRs : code bytes : subgroups/SIMD** from RADV ACO
+(`RADV_DEBUG=shaderstats`, disk cache disabled, serialized pipeline creation in a separate run).
+All listed shaders report **108 SGPRs**. These are compiler limits, not measured active waves.
+VisBuffer lists opaque task, mesh, pixel stages; the masked pixel variant reports 48:1012:32.
+Transfer and driver TLAS build have no application shader.
 
-### 3.2 Rays per pixel
+| Pass | 1080p | 1440p | 4K | V:B:W |
+| :--- | ---: | ---: | ---: | :--- |
+| upload_instances | 0.003 / 0.021 | 0.003 / 0.021 | 0.003 / 0.011 | n/a |
+| build_tlas | 0.057 / 0.231 | 0.060 / 0.180 | 0.061 / 0.149 | n/a |
+| visbuffer | 0.189 / 0.209 | 0.217 / 0.243 | 0.275 / 0.315 | 24:1584:16, 24:1472:32, 48:316:32 |
+| resolve | 0.227 / 0.370 | 0.597 / 0.732 | 1.648 / 1.761 | 96:21156:16 |
+| di_presample | 0.007 / 0.012 | 0.007 / 0.011 | 0.007 / 0.008 | 48:4508:32 |
+| di_candidates | 1.980 / 2.093 | 3.415 / 3.562 | 7.598 / 7.700 | 240:127008:6 |
+| di_reuse | 1.800 / 1.890 | 3.065 / 3.177 | 7.067 / 7.167 | 240:105276:6 |
+| cache_update | 0.427 / 0.450 | 0.631 / 0.675 | 1.264 / 1.317 | 256:132628:4 |
+| cache_resolve | 0.103 / 0.104 | 0.098 / 0.099 | 0.100 / 0.100 | 36:452:32 |
+| gi_trace | 5.433 / 5.495 | 9.359 / 9.662 | 21.480 / 21.607 | 256:138972:3 |
+| gi_reuse | 1.924 / 1.944 | 3.369 / 3.403 | 7.787 / 7.880 | 192:57340:8 |
+| spec_trace | 0.236 / 0.256 | 0.368 / 0.388 | 0.821 / 0.856 | 216:127132:5 |
+| dn_temporal | 0.786 / 0.789 | 1.409 / 1.423 | 3.193 / 3.224 | 60:13368:24 |
+| dn_atrous 1 | 0.265 / 0.268 | 0.457 / 0.467 | 0.980 / 0.987 | 60:9652:24 |
+| dn_atrous 2 | 0.224 / 0.227 | 0.394 / 0.397 | 0.877 / 0.882 | 60:9652:24 |
+| dn_atrous 3 | 0.221 / 0.222 | 0.392 / 0.394 | 0.874 / 0.877 | 60:9652:24 |
+| dn_stabilize | 0.366 / 0.369 | 0.659 / 0.663 | 1.500 / 1.503 | 48:2900:32 |
+| taau | 0.222 / 0.223 | 0.407 / 0.409 | 0.918 / 0.922 | 60:4240:24 |
+| drt | 0.110 / 0.113 | 0.217 / 0.236 | 0.492 / 0.535 | 48:5104:32 |
+| encode | 0.011 / 0.011 | 0.020 / 0.021 | 0.146 / 0.147 | 12:796:32 |
+| gap | 0.308 / 2.874 | 0.362 / 2.719 | 0.546 / 2.730 | n/a |
+| span | 14.963 / 17.386 | 25.861 / 27.621 | 57.649 / 59.222 | n/a |
 
-Per pixel and frame: DI candidate visibility plus temporal and spatial visibility (3–4 rays), GI
-trace plus NEE and spatial visibility (2–3), the specular trace plus NEE (1–2), and the cache
-training paths (one per 8×8 tile, up to 4 bounces). No per-pass ray count is instrumented yet.
+Compared to the M6 snapshot (`9cd456e`, same V:bytes:W notation, rounded old sizes):
+DI candidates 168:118K:9 and cache update 240:74K:6 both lost occupancy. Cache update now
+reports **76 spilled VGPRs** and 6656 scratch bytes; the other listed compute passes report
+no spills. GI trace went from 256:137K:5 to 3 subgroups with 20 KiB LDS; VGPR count alone
+does not explain it. DI reuse 240:105K:6 and GI reuse 192:57K:8 are similar. Specular improved
+from 240:170K:3 but costs only 0.82 ms at 4K in this room.
+
+### 3.2 Queries and traversal sensitivity
+
+Queries per **output pixel**, closest + first-hit visibility. Separate counter build: at both
+`TraceRayInline` sites in `common/trace.slang`, count active lanes by wave and add once to
+per-module counters; read and reset the retired frame slot. Average 38 post-warmup frames per
+size. No primary RT queries (VisBuffer), no translucent dispatch in A4, no queries in the other
+listed passes. Closest includes DI BSDF probes; visibility includes NEE and reconnections.
+
+| Pass | 1080p | 1440p | 4K | 1080p 1× / 2× / 3× ms | Traversal / rest |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| di_candidates | 0.0110 + 0.7348 | 0.0109 + 0.7347 | 0.0117 + 0.7342 | 1.978 / 2.528 / 2.994 | 26 / 74 % |
+| di_reuse | 0.0000 + 0.5775 | 0.0000 + 0.5956 | 0.0000 + 0.6106 | 1.815 / 2.451 / 3.111 | 36 / 64 % |
+| gi_trace | 0.9987 + 0.5001 | 0.9986 + 0.5002 | 0.9988 + 0.5004 | 5.490 / 8.644 / 11.611 | 56 / 44 % |
+| gi_reuse | 0.0000 + 1.8673 | 0.0000 + 1.8977 | 0.0000 + 1.9259 | 1.939 / 3.154 / 4.323 | 61 / 39 % |
+| spec_trace | 0.0080 + 0.0045 | 0.0083 + 0.0050 | 0.0100 + 0.0068 | 0.239 / 0.317 / 0.385 | 31 / 69 % |
+| cache_update | 0.0601 + 0.0322 | 0.0601 + 0.0322 | 0.0601 + 0.0322 | 0.431 / 0.640 / 0.844 | 48 / 52 % |
+
+Totals: **4.794 / 4.843 / 4.891** queries per pixel. At 4K GI reuse alone issues 39 % of
+all queries; the DI passes together issue 1.36, not the draft's 3–4. Visibility already uses
+`RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH`.
+
+The last columns use a separate **same-ray replay** variant, not hardware instruction timing.
+Repeat each query N times (runtime loop, same ray, consume every hit predicate, keep last hit),
+shade once. Two 200-frame runs per N, order 1/2/3/3/2/1, 60 warmup each. Estimate traversal
+as (T3 − T1)/(2 × T1). Adjacent slopes for GI trace give 54–57 % and GI reuse 60–63 %;
+across passes the two slopes differ by less than 5 percentage points. This is sensitivity, not an
+error bound: hot BVH data may understate cold cost, loops can change occupancy and divergence,
+and the remainder includes shading, memory and control. Do not extrapolate to glass.
 
 ### 3.3 Memory
 
-`kDefaultMemoryBudgets` is one fixed set sized for 8 GB (7.5 GiB over all categories). Native 4K
-needs about 4.9 GiB of transient targets. A 12 GB tier with about 5.5 GiB of transient targets
-and the 3 GiB texture budget leaves headroom for real content.
+Last-frame native 4K allocation charges (MiB): geometry 3.5, textures 80.8, acceleration
+structures 12.4, transient targets **4930.6**, staging 0.7. Total 5028.0, versus driver
+5301.5 device-local; different accounting, not additive. Transients exceed the 1536 MiB default
+even at native 1440p. The temporary 6144 MiB cap is not a tier recommendation. A proposed
+5.5 GiB pool leaves ~701 MiB above A4; a 12 GB tier still needs real-content tests.
+
+### 3.4 4K tail and captures
+
+The largest variable interval is **end of async-compute TLAS build to start of graphics
+VisBuffer**, not GI shader time. Subtracting just that interval per frame narrows the tail:
+
+| Run | Span ms | TLAS → VisBuffer gap ms | Span minus gap ms | Completion interval ms |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 57.66 / 59.90 | 0.33 / 3.21 | 57.25 / 57.62 | 57.92 / 60.02 |
+| 2 | 57.60 / 59.22 | 0.18 / 2.57 | 57.33 / 57.58 | 57.73 / 59.29 |
+| 3 | 57.69 / 58.06 | 0.27 / 0.50 | 57.41 / 57.68 | 57.95 / 58.34 |
+
+No overlap with the preceding timed frame in these 4K runs. Timestamps locate the delay, not
+its cause: submission, synchronization and unrelated scheduling are not distinguished. The old
+9.12 ms spread did not recur even with the old shaders; without its trace we cannot attribute it.
+
+Separate headless Sway presentation runs captured 1080p and 4K RGP traces with
+`MESA_VK_TRACE=rgp MESA_VK_TRACE_FRAME=66` and instruction timing enabled. No RGP viewer or
+AMD RGA installed (the local `rga` is ripgrep-all); no dynamic occupancy or ISA timing decoded.
 
 ## 4. Literature (2026-12-12 survey, primary sources read)
 
@@ -103,24 +184,23 @@ GI continuation through glass directly. These are engineering or research items 
 
 ## 5. Candidate directions
 
-Estimates are engineering guesses for this engine and are to be replaced by the step-1 profile
-(§6). Each item names the gates that bound it.
+Priority for experiments, retaining the original IDs. Figures are measured 4K **costs in scope**,
+not predicted savings. The scopes overlap. Re-measure each change against the same revision.
 
-| # | Direction | Expected | Risk | Notes |
-| ---: | :--- | :--- | :--- | :--- |
-| 1 | Material-class shader split: a lean Lambert + GGX path, layered lobes only where a material uses them; branches to selects in reservoir code | Recover most of the M6 25 % | Low | Quality-neutral by construction; all furnace and BRDF gates apply. ReSTIR PT Enhanced reports occupancy 22 → 31 % from the select rewrite alone |
-| 2 | Ray budget audit: reuse visibility already proven last frame, terminate-on-first-hit shadow rays, tighter `tMax`, 8×4 groups for tracing passes (all are 8×8 today) | 10–25 % of lighting | Low–medium | R-DI, R-GI |
-| 3 | Paired (reciprocal) spatial reuse and footprint-based reconnection in DI/GI (ReSTIR PT Enhanced) | Spatial reuse up to 1.63× | Medium | DI pays one visibility ray per neighbour for the canonical MIS weight (`visibleTargetPdf`); pairing pays it once per pair, but the pair's results must be shared (two passes or one thread per pair). R-DI, R-GI, D-c |
-| 4 | Cache misses never return black: prefiltered values, light-leak key bit | Quality first; fewer wasted GI rays | Medium | Training already starts from visible pixels along BRDF samples (GI-1.1 placement). Open from GI-1.0: tile mips for prefiltering, the short-ray key bit. Thin-wall R-GI; `L + 2` is already rejected (#58) |
-| 5 | Async-compute overlap of cache update/resolve with raster | Unknown | Medium | Needs the profile |
-| 6 | BVH quality and wide-BVH traversal, ray reordering | 0–large, depending on traversal vs shading share | High | No SER on RDNA 3 and none for inline ray queries; cut-code reordering needs a shader-side proxy hierarchy. Only after RGP shows traversal-bound passes |
-| 7 | Denoiser restructure (fewer À-Trous passes, recurrent blur, early-out by confidence) | Part of ~20 % of lighting | Medium | D-a, D-b, D-c, T |
-| 8 | Signal-rate decoupling: diffuse GI at checkerboard or lower rate, DI and specular at full rate, native output | Largest single item | Medium, plus a quality trade-off | GI-1.0 traces diffuse GI at 1/64 rate into screen probes; Enlisted ships checkerboard GI. Our denoiser must do the reconstruction. Accepted as a tier setting (§5.1) |
-| 9 | Neural radiance cache on WMMA (time-boxed feasibility test first) | Only class large enough for 90 fps | High | Kill-or-unlock spike; no published RDNA 3 measurement exists |
+| # | Direction | Evidence and decision | Risk / gates |
+| ---: | :--- | :--- | :--- |
+| 1 | Material-class split and lean opaque paths | Six tracing passes cost 46.02 ms. Start with the 7.46 ms GI trace regression, 3 subgroups/SIMD and cache spills. Test specialization against the current layered path, not a rollback. | Low if equivalent; furnace, BRDF, R-GI |
+| 8 | Decouple diffuse GI sampling from native output | GI trace + reuse cost 29.25 ms (51 %). Halving both at ideal linear scaling would save 14.63 ms before reconstruction, insufficient alone. Prototype as a tier. | Medium; R-GI, D-a to D-c, T |
+| 2 | Audit visibility and ray budgets | Target GI reuse (1.93 queries/pixel, 61 % replay sensitivity), then DI. Check tighter bounds and 8×4 groups. First-hit termination is already on; never assume previous visibility is current. | Low to medium; R-DI, R-GI |
+| 3 | Reciprocal spatial reuse | GI and DI reuse cost 7.79 and 7.07 ms. Only part is reciprocal. Measure pair communication and MIS weights; no transfer of the paper's 1.63×. | Medium; R-DI, R-GI, D-c |
+| 7 | Denoiser restructure | 7.42 ms total; temporal alone costs 3.19 ms vs 2.73 for all three filters. Test confidence-based early outs after M6 v2. | Medium; D-a to D-c, T |
+| 6 | BVH quality and ray ordering | GI replay is traversal-sensitive, but repeats do not measure incoherence. Inspect SQTT and BVHs before building a proxy hierarchy; no inline SER. | High; R-GI, T |
+| 4 | Cache prefiltering and short-ray key | Quality first. Training + resolve cost ~1.36 ms; no measurement yet of savings from fewer misses. Do not restore the leaky L + 2 fallback. | Medium; thin-wall R-GI |
+| 5 | Async cache overlap | VisBuffer is only 0.28 ms and training needs current surfaces. Check dependencies and the queue gap first; it is not free overlap. | Medium; sync validation, p95 |
+| 9 | WMMA neural cache | No local inference or quality measurement. Time-box a feasibility test, not a 90 fps forecast. | High; R-GI, D-c |
 
-The survey's own stack estimate is that directions 1–5 and 7–8 together reach roughly 28–32 ms at
-native 4K. 60 fps would then need direction 8 and strong results from 6. 90 fps would need a
-structural step such as direction 9. Treat these figures as hypotheses until step 1.
+Even deleting both GI passes outright would leave about 28 ms at 4K. There is no measured
+stack that meets 60 or 90 fps yet.
 
 ### 5.1 Quality tiers
 
@@ -132,13 +212,12 @@ table is written into the LLD (§12) once step 1 of the plan has measured the co
 
 ## 6. Plan
 
-1. **Profile at native 1080p and 4K**: per-pass GPU time, rays per pixel per pass (counters),
-   RGP captures via `MESA_VK_TRACE=rgp` (occupancy, instruction timing, traversal share), RRA for
-   the BVHs, and the 4K tail. Output: a measured cost split that replaces the estimates in §5.
+1. **Native profile**: timing, counters, replay, memory and trace collection at §2–3. RGP
+   instruction analysis, RRA and a causal diagnosis of the older tail remain open.
 2. **Low-risk items first**: directions 1 and 2, each gated by every existing quality gate. Speed
    never trades a gate silently.
-3. **Prototypes in order of measured payoff**: 3, 4, 7 and 8 (as a tier setting), then 5 and 6
-   if the profile supports them. 9 is a time-boxed spike.
+3. **Prototypes**: start the tier experiment (8) alongside step 2, then 3 and 7. Investigate
+   6 before implementation. Keep 4 as quality work, 5 conditional, 9 time-boxed.
 4. **Gate it**: once step 1 lands, add native-resolution frame targets for 1080p and 4K to the
    LLD (§12) next to the A4 gate. Add a 12 GB memory tier so that native 4K fits.
 
