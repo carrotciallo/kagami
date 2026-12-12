@@ -10,6 +10,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -44,10 +45,11 @@ std::vector<std::uint32_t> readWords(const std::filesystem::path& path) {
     REQUIRE_MESSAGE(file.good(), "missing " << path.string());
     const auto bytes = static_cast<std::size_t>(std::filesystem::file_size(path));
     REQUIRE(bytes % sizeof(std::uint32_t) == 0);
-    std::vector<std::uint32_t> words(bytes / sizeof(std::uint32_t));
-    file.read(static_cast<char*>(static_cast<void*>(words.data())),
-              static_cast<std::streamsize>(bytes));
+    std::vector<char> raw(bytes);
+    file.read(raw.data(), static_cast<std::streamsize>(bytes));
     REQUIRE(file.good());
+    std::vector<std::uint32_t> words(bytes / sizeof(std::uint32_t));
+    std::memcpy(words.data(), raw.data(), bytes);
     REQUIRE(words.size() > 5);
     REQUIRE(words[0] == kMagic);
     return words;
@@ -75,7 +77,7 @@ Module parse(const std::filesystem::path& path) {
     std::unordered_map<std::uint32_t, bool> rayQueryPointer;
     Function* current = nullptr;
     for (std::size_t i = 5; i < words.size();) {
-        const auto count = static_cast<std::size_t>(words[i] >> 16);
+        const auto count = static_cast<std::size_t>(words[i] >> 16U);
         const auto op = static_cast<std::uint16_t>(words[i] & 0xFFFFU);
         REQUIRE(count > 0);
         REQUIRE(i + count <= words.size());
@@ -100,14 +102,19 @@ Module parse(const std::filesystem::path& path) {
     return module;
 }
 
-// Ray query objects an entry point has once every call is inlined, as the driver sees it.
-std::size_t inlinedRayQueries(const Module& module, std::uint32_t function, std::size_t depth = 0) {
-    REQUIRE(depth < 64);
-    const auto it = module.functions.find(function);
-    REQUIRE(it != module.functions.end());
-    std::size_t total = it->second.rayQueries;
-    for (const std::uint32_t callee : it->second.calls) {
-        total += inlinedRayQueries(module, callee, depth + 1);
+// Ray query objects an entry point has once every call is inlined, as the driver sees it. SPIR-V
+// forbids recursion, so the walk ends; the step bound only guards against a malformed module.
+std::size_t inlinedRayQueries(const Module& module, std::uint32_t entry) {
+    std::size_t total = 0;
+    std::vector<std::uint32_t> pending{entry};
+    for (std::size_t steps = 0; !pending.empty(); ++steps) {
+        REQUIRE(steps < 100000);
+        const std::uint32_t function = pending.back();
+        pending.pop_back();
+        const auto it = module.functions.find(function);
+        REQUIRE(it != module.functions.end());
+        total += it->second.rayQueries;
+        pending.insert(pending.end(), it->second.calls.begin(), it->second.calls.end());
     }
     return total;
 }
