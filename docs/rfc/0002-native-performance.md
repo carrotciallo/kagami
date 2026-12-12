@@ -3,7 +3,9 @@
 Status: Draft · Date: 2026-12-12 · Phase 7a ([rendering.md](../rendering.md))
 
 The owner's priority is the highest frame rate at **native** resolution: a pure ray-traced engine
-should render correct, stable lighting without leaning on upscaling. TAAU, vendor super-resolution
+should render correct, stable lighting without leaning on upscaling. "Native" refers to the output
+resolution only (owner decision, 2026-12-12). Rays per pixel, bounce counts and per-signal
+sampling rates are ordinary ray-tracing trade-offs, set per quality tier. TAAU, vendor super-resolution
 (FSR 4.1's INT8 path runs on RDNA 3) and frame generation stay as supplements. This RFC records
 the measured baseline, the gap to the target, the candidate directions with their evidence, and
 the plan for a native-performance milestone. Nothing here changes a gate yet.
@@ -109,12 +111,20 @@ Estimates are engineering guesses for this engine and are to be replaced by the 
 | 5 | Async-compute overlap of cache update/resolve with raster | Unknown | Medium | Needs the profile |
 | 6 | BVH quality and wide-BVH traversal, ray reordering | 0–large, depending on traversal vs shading share | High | Only after RGP shows traversal-bound passes |
 | 7 | Denoiser restructure (fewer À-Trous passes, recurrent blur, early-out by confidence) | Part of ~20 % of lighting | Medium | D-a, D-b, D-c, T |
-| 8 | Signal-rate decoupling: diffuse GI at checkerboard or half rate, DI and specular at full rate, native output | Largest single item in the survey | Medium, plus a quality trade-off | **Owner decision**: it is a sampling-rate trade-off, not output upscaling |
+| 8 | Signal-rate decoupling: diffuse GI at checkerboard or half rate, DI and specular at full rate, native output | Largest single item in the survey | Medium, plus a quality trade-off | Accepted as a tier setting (§5.1) |
 | 9 | Neural radiance cache on WMMA (time-boxed feasibility test first) | Only class large enough for 90 fps | High | Kill-or-unlock spike |
 
 The survey's own stack estimate is that directions 1–5 and 7–8 together reach roughly 28–32 ms at
 native 4K. 60 fps would then need direction 8 and strong results from 6. 90 fps would need a
 structural step such as direction 9. Treat these figures as hypotheses until step 1.
+
+### 5.1 Quality tiers
+
+Sampling rates belong to the quality tiers, not to fixed engine constants. Each tier fixes, per
+signal, the rate (full, checkerboard or half), the ray and bounce budget, and the denoiser
+configuration. Output resolution stays native in every tier. Every tier keeps its own quality
+gates against the Converge reference, so a tier's trade-off is measured, not assumed. The tier
+table is written into the LLD (§12) once step 1 of the plan has measured the costs.
 
 ## 6. Plan
 
@@ -123,8 +133,8 @@ structural step such as direction 9. Treat these figures as hypotheses until ste
    measured cost split that replaces the estimates in §5.
 2. **Low-risk items first**: directions 1 and 2, each gated by every existing quality gate. Speed
    never trades a gate silently.
-3. **Prototypes in order of measured payoff**: 3, 4 and 7, then 5 and 6 if the profile supports
-   them. 8 waits for the owner's decision; 9 is a time-boxed spike.
+3. **Prototypes in order of measured payoff**: 3, 4, 7 and 8 (as a tier setting), then 5 and 6
+   if the profile supports them. 9 is a time-boxed spike.
 4. **Gate it**: once step 1 lands, add native-resolution frame targets for 1080p and 4K to the
    LLD (§12) next to the A4 gate. Add a 12 GB memory tier so that native 4K fits.
 
