@@ -17,6 +17,7 @@
 #include <limits>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace kagami::renderer {
@@ -56,6 +57,16 @@ constexpr std::uint64_t kSectionAlignment = 16;
                                                .location = rhi::MemoryLocation::Upload,
                                                .category = rhi::MemoryCategory::Staging,
                                                .debugName = name});
+}
+
+[[nodiscard]] Result<rhi::TextureHandle> createHistory(rhi::Device& device, platform::Extent extent,
+                                                       rhi::Format format, std::string_view name) {
+    return device.createTexture(rhi::TextureDesc{.width = extent.width,
+                                                 .height = extent.height,
+                                                 .format = format,
+                                                 .usage = rhi::TextureUsage::Storage,
+                                                 .category = rhi::MemoryCategory::TransientTargets,
+                                                 .debugName = name});
 }
 
 } // namespace
@@ -426,6 +437,70 @@ Result<ImageId> Renderer::Impl::addImage(const ImageData& image) {
     pending.target = *texture;
     pendingImages.push_back(std::move(pending));
     return *id;
+}
+
+Result<void> Renderer::Impl::ensureHistory(platform::Extent extent, bool withDenoiser) {
+    if (historyExtent.width != extent.width || historyExtent.height != extent.height) {
+        if (auto r = createReservoirHistory(extent); !r) {
+            return r;
+        }
+    }
+    if (withDenoiser) {
+        return ensureDenoiser(extent);
+    }
+    if (history[0].texture.isValid()) {
+        return {};
+    }
+    // The Mean and Converge accumulation history exists only once such a frame is rendered.
+    for (std::size_t i = 0; i < history.size(); ++i) {
+        auto h = createHistory(*device, extent, rhi::Format::Rgba32Float, "history");
+        if (!h) {
+            return std::unexpected(h.error());
+        }
+        history[i].texture = *h;
+        auto d = createHistory(*device, extent, rhi::Format::R32Float, "history_distance");
+        if (!d) {
+            return std::unexpected(d.error());
+        }
+        distance[i].texture = *d;
+    }
+    return {};
+}
+
+Result<void> Renderer::Impl::createReservoirHistory(platform::Extent extent) {
+    for (std::size_t i = 0; i < history.size(); ++i) {
+        device->destroyTexture(history[i].texture);
+        device->destroyTexture(distance[i].texture);
+        device->destroyBuffer(diHistory[i].buffer);
+        device->destroyBuffer(giHistory[i].buffer);
+        history[i] = {};
+        distance[i] = {};
+        diHistory[i] = {};
+        giHistory[i] = {};
+    }
+    diHistoryValid = false;
+    for (std::size_t i = 0; i < history.size(); ++i) {
+        auto di = device->createBuffer(rhi::BufferDesc{
+            .size = std::uint64_t{extent.width} * extent.height * sizeof(gpu::DiHistory),
+            .usage = rhi::BufferUsage::Storage,
+            .category = rhi::MemoryCategory::TransientTargets,
+            .debugName = "di_history"});
+        if (!di) {
+            return std::unexpected(di.error());
+        }
+        diHistory[i].buffer = *di;
+        auto gi = device->createBuffer(rhi::BufferDesc{
+            .size = std::uint64_t{extent.width} * extent.height * sizeof(gpu::GiReservoir),
+            .usage = rhi::BufferUsage::Storage,
+            .category = rhi::MemoryCategory::TransientTargets,
+            .debugName = "gi_history"});
+        if (!gi) {
+            return std::unexpected(gi.error());
+        }
+        giHistory[i].buffer = *gi;
+    }
+    historyExtent = extent;
+    return {};
 }
 
 } // namespace kagami::renderer

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Frame declaration (docs/prototype.md §3.2): TLAS build, VisBuffer, resolve, direct and
 // indirect lighting (or, in Converge mode, the reference path tracer of docs/rendering.md §3.3),
-// accumulation, spatial filter, DRT, encode, pick and readbacks. Every resource transition is
-// derived by the render graph (Charter §8).
+// DRT, encode, pick and readbacks. Accumulation is in accumulation.cpp and the history
+// allocation in resources.cpp. Every resource transition is derived by the render graph
+// (Charter §8).
 
 #include "renderer_impl.hpp"
 
@@ -20,8 +21,6 @@ namespace {
 constexpr auto kCompute = rg::ShaderStages::Compute;
 constexpr rg::ResourceState kComputeRead{.access = rg::Access::StorageRead, .stages = kCompute};
 constexpr rhi::TextureUsage kReadable = rhi::TextureUsage::Storage | rhi::TextureUsage::TransferSrc;
-/// Temporal mode caps the history so lighting changes fade in within ~16 frames.
-constexpr std::uint32_t kTemporalMaxSamples = 16;
 
 [[nodiscard]] rhi::Format displayFormat(rhi::DisplayEncoding encoding) {
     switch (encoding) {
@@ -31,16 +30,6 @@ constexpr std::uint32_t kTemporalMaxSamples = 16;
         return rhi::Format::A2b10g10r10Unorm;
     }
     return rhi::Format::Undefined;
-}
-
-[[nodiscard]] Result<rhi::TextureHandle> createHistory(rhi::Device& device, platform::Extent extent,
-                                                       rhi::Format format, std::string_view name) {
-    return device.createTexture(rhi::TextureDesc{.width = extent.width,
-                                                 .height = extent.height,
-                                                 .format = format,
-                                                 .usage = rhi::TextureUsage::Storage,
-                                                 .category = rhi::MemoryCategory::TransientTargets,
-                                                 .debugName = name});
 }
 
 [[nodiscard]] Result<void> validateTarget(const rhi::Device& device, const FrameTarget& target) {
@@ -78,70 +67,6 @@ gpu::GBufferSlots Renderer::Impl::gbufferSlots(const rg::PassContext& context) c
     return {storageSlot(context, ids.gbuffer[0]), storageSlot(context, ids.gbuffer[1]),
             storageSlot(context, ids.gbuffer[2]), storageSlot(context, ids.gbuffer[3]),
             storageSlot(context, ids.visibility)};
-}
-
-Result<void> Renderer::Impl::ensureHistory(platform::Extent extent, bool withDenoiser) {
-    if (historyExtent.width != extent.width || historyExtent.height != extent.height) {
-        if (auto r = createReservoirHistory(extent); !r) {
-            return r;
-        }
-    }
-    if (withDenoiser) {
-        return ensureDenoiser(extent);
-    }
-    if (history[0].texture.isValid()) {
-        return {};
-    }
-    // The Mean and Converge accumulation history exists only once such a frame is rendered.
-    for (std::size_t i = 0; i < history.size(); ++i) {
-        auto h = createHistory(*device, extent, rhi::Format::Rgba32Float, "history");
-        if (!h) {
-            return std::unexpected(h.error());
-        }
-        history[i].texture = *h;
-        auto d = createHistory(*device, extent, rhi::Format::R32Float, "history_distance");
-        if (!d) {
-            return std::unexpected(d.error());
-        }
-        distance[i].texture = *d;
-    }
-    return {};
-}
-
-Result<void> Renderer::Impl::createReservoirHistory(platform::Extent extent) {
-    for (std::size_t i = 0; i < history.size(); ++i) {
-        device->destroyTexture(history[i].texture);
-        device->destroyTexture(distance[i].texture);
-        device->destroyBuffer(diHistory[i].buffer);
-        device->destroyBuffer(giHistory[i].buffer);
-        history[i] = {};
-        distance[i] = {};
-        diHistory[i] = {};
-        giHistory[i] = {};
-    }
-    diHistoryValid = false;
-    for (std::size_t i = 0; i < history.size(); ++i) {
-        auto di = device->createBuffer(rhi::BufferDesc{
-            .size = std::uint64_t{extent.width} * extent.height * sizeof(gpu::DiHistory),
-            .usage = rhi::BufferUsage::Storage,
-            .category = rhi::MemoryCategory::TransientTargets,
-            .debugName = "di_history"});
-        if (!di) {
-            return std::unexpected(di.error());
-        }
-        diHistory[i].buffer = *di;
-        auto gi = device->createBuffer(rhi::BufferDesc{
-            .size = std::uint64_t{extent.width} * extent.height * sizeof(gpu::GiReservoir),
-            .usage = rhi::BufferUsage::Storage,
-            .category = rhi::MemoryCategory::TransientTargets,
-            .debugName = "gi_history"});
-        if (!gi) {
-            return std::unexpected(gi.error());
-        }
-        giHistory[i].buffer = *gi;
-    }
-    historyExtent = extent;
-    return {};
 }
 
 rg::TextureId Renderer::Impl::createTarget(rhi::Format format, rhi::TextureUsage usage,
@@ -337,93 +262,6 @@ void Renderer::Impl::declareLighting(bool reference) {
     }
     declareDirectLighting();
     declareIndirectLighting();
-}
-
-void Renderer::Impl::declareAccumulation(const FrameDesc& frame) {
-    const auto importHistory = [&](const HistoryTexture& h, std::string_view name) {
-        return graph.importTexture(
-            h.texture,
-            rg::ImportDesc{.state = h.written ? kComputeRead : rg::ResourceState{}, .name = name});
-    };
-    ids.historyIn = importHistory(history[historyParity], "history_in");
-    ids.historyOut = importHistory(history[1 - historyParity], "history_out");
-    ids.distanceIn = importHistory(distance[historyParity], "distance_in");
-    ids.distanceOut = importHistory(distance[1 - historyParity], "distance_out");
-    const bool converge = frame.accumulation == Accumulation::Converge;
-    const bool temporal = frame.accumulation == Accumulation::Temporal;
-    switch (frame.accumulation) {
-    case Accumulation::Temporal:
-        accumulateMode.mode = gpu::kAccumulateTemporal;
-        break;
-    case Accumulation::Converge:
-        accumulateMode.mode = gpu::kAccumulateConverge;
-        break;
-    case Accumulation::Mean:
-        accumulateMode.mode = gpu::kAccumulateMean;
-        break;
-    }
-    // A mode switch restarts the history (Mean starts its average there), not the reservoirs.
-    accumulateMode.reset = frame.resetHistory || !history[historyParity].written ||
-                                   frame.accumulation != lastAccumulation
-                               ? 1U
-                               : 0U;
-    accumulateMode.maxSamples = temporal ? kTemporalMaxSamples : 0xFFFFFFFFU;
-    spatialEnabled = temporal ? 1U : 0U;
-    {
-        auto pass = graph.addPass("accumulate", rhi::QueueType::Graphics,
-                                  [this, converge](rg::PassContext& c) {
-                                      gpu::AccumulateParams p = accumulateMode;
-                                      p.frame = frameAddress;
-                                      p.gbuffer = gbufferSlots(c);
-                                      p.signals = signalSlots(c);
-                                      p.reference = converge ? storageSlot(c, ids.direct) : 0;
-                                      p.motion = storageSlot(c, ids.motion);
-                                      p.historyIn = storageSlot(c, ids.historyIn);
-                                      p.historyOut = storageSlot(c, ids.historyOut);
-                                      p.distanceIn = storageSlot(c, ids.distanceIn);
-                                      p.distanceOut = storageSlot(c, ids.distanceOut);
-                                      c.commands().bindPipeline(pipelines.accumulate);
-                                      c.commands().pushConstants(p);
-                                      c.commands().dispatch(groups[0], groups[1], 1);
-                                  });
-        pass.read(ids.scene, rg::Access::StorageRead, kCompute);
-        for (const rg::TextureId t : ids.gbuffer) {
-            pass.read(t, rg::Access::StorageRead, kCompute);
-        }
-        for (const rg::TextureId t : {ids.motion, ids.historyIn, ids.distanceIn}) {
-            pass.read(t, rg::Access::StorageRead, kCompute);
-        }
-        if (converge) {
-            pass.read(ids.direct, rg::Access::StorageRead, kCompute);
-        } else {
-            for (const rg::TextureId t : ids.signals) {
-                pass.read(t, rg::Access::StorageRead, kCompute);
-            }
-        }
-        ids.historyOut = pass.write(ids.historyOut, rg::Access::StorageWrite, kCompute);
-        ids.distanceOut = pass.write(ids.distanceOut, rg::Access::StorageWrite, kCompute);
-    }
-    {
-        auto pass = graph.addPass("spatial", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
-            c.commands().bindPipeline(pipelines.spatial);
-            c.commands().pushConstants(gpu::SpatialParams{.frame = frameAddress,
-                                                          .gbuffer = gbufferSlots(c),
-                                                          .history = storageSlot(c, ids.historyOut),
-                                                          .output = storageSlot(c, ids.radiance),
-                                                          .enabled = spatialEnabled});
-            c.commands().dispatch(groups[0], groups[1], 1);
-        });
-        pass.read(ids.scene, rg::Access::StorageRead, kCompute);
-        for (const rg::TextureId t : ids.gbuffer) {
-            pass.read(t, rg::Access::StorageRead, kCompute);
-        }
-        pass.read(ids.historyOut, rg::Access::StorageRead, kCompute);
-        readSky(pass);
-        ids.radiance = pass.write(ids.radiance, rg::Access::StorageWrite, kCompute);
-    }
-    for (const rg::TextureId t : {ids.historyIn, ids.historyOut, ids.distanceIn, ids.distanceOut}) {
-        graph.exportTexture(t, kComputeRead);
-    }
 }
 
 void Renderer::Impl::declareOutput(const FrameDesc& frame, const FrameTarget& target) {
