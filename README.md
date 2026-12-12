@@ -164,6 +164,7 @@ ctest --preset msvc-dev
 - [docs/input.md](./docs/input.md) — Action-mapped input, gamepad backends and the replay input stream
 - [docs/render_graph.md](./docs/render_graph.md) — Declarative Render Graph design
 - [docs/rfc/0001-mirror-0-review.md](./docs/rfc/0001-mirror-0-review.md) — Mirror-0 go/no-go review with measured evidence
+- [docs/rfc/0002-native-performance.md](./docs/rfc/0002-native-performance.md) — Native-resolution performance: measured baseline, 4K targets, literature and plan (draft)
 
 ---
 
