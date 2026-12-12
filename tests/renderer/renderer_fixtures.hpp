@@ -64,7 +64,13 @@ inline MeshBuffers makeSphere(std::uint32_t rings, std::uint32_t segments) {
         for (std::uint32_t s = 0; s < segments; ++s) {
             const std::uint32_t a = (r * stride) + s;
             const std::uint32_t b = a + stride;
-            m.indices.insert(m.indices.end(), {a, b, a + 1, a + 1, b, b + 1});
+            // Each polar cell has only one triangle with nonzero area.
+            if (r != 0) {
+                m.indices.insert(m.indices.end(), {a, b, a + 1});
+            }
+            if (r + 1 != rings) {
+                m.indices.insert(m.indices.end(), {a + 1, b, b + 1});
+            }
         }
     }
     return m;
