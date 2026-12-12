@@ -561,7 +561,15 @@ and 1/4; `gi_upsample` then shades every pixel at full resolution.
 Reusing a neighbor's visibility and reconnecting without MIS make the sparse rates a biased
 approximation of §5.2: thin occluders between two receivers can leak or darken. The tiers run the
 same R-GI, D-a, D-b and D-c gates as `Full`, with the same bounds; a tier whose gate fails is not
-offered. *(calibrate: measurements of each rate, native 1080p and 4K, pending.)*
+offered.
+
+Measured on an RX 7900 XT (RADV), native resolution without TAAU, Mirror-0 perf scene, frame
+median against `Full`: `Checkerboard` 8.60 ms against 10.01 ms at 1080p and 32.79 ms against
+38.64 ms at 4K (−14 % and −15 %); `Quarter` 7.72 ms and 29.19 ms (−23 % and −24 %). The GI passes
+together fall from 15.27 ms to 9.41 ms and 5.82 ms at 4K; `gi_upsample` costs 1.44 ms and 1.36 ms
+of that. Both tiers pass every gate with the `Full` bounds under synchronization validation
+(A4 R-GI mean luminance error 0.0129 and 0.0106 against 0.0120 at `Full`; D-a energy ratio 1.106
+and 1.112; D-b region error at most 0.041 after 8 frames), so both are offered.
 
 ### 5.3 Specular indirect and reflections
 
