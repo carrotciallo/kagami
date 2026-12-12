@@ -252,6 +252,7 @@ add_test(NAME runtime.replay.record
 set_tests_properties(runtime.replay.record PROPERTIES FIXTURES_SETUP replay_session)
 add_test(NAME runtime.replay.determinism
     COMMAND "${CMAKE_COMMAND}"
+            -DPARALLEL=ON
             "-DRUN=${_kagami_run}$<TARGET_FILE:kagami_replay_probe>;replay;${_kagami_session}" -DRUNS=3
             -P "${PROJECT_SOURCE_DIR}/cmake/KagamiCompareRuns.cmake")
 set_tests_properties(runtime.replay.determinism PROPERTIES FIXTURES_REQUIRED replay_session)
@@ -630,6 +631,7 @@ add_test(NAME runtime.input_replay.record
 set_tests_properties(runtime.input_replay.record PROPERTIES FIXTURES_SETUP input_replay_session)
 add_test(NAME runtime.input_replay.determinism
     COMMAND "${CMAKE_COMMAND}"
+            -DPARALLEL=ON
             "-DRUN=${_kagami_run}$<TARGET_FILE:kagami_input_replay_probe>;replay;${_kagami_input_session}"
             -DRUNS=3 -P "${PROJECT_SOURCE_DIR}/cmake/KagamiCompareRuns.cmake")
 set_tests_properties(runtime.input_replay.determinism PROPERTIES
