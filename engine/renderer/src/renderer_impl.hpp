@@ -172,6 +172,10 @@ struct LightingPipelines {
     rhi::PipelineHandle giTrace;
     rhi::PipelineHandle giReuse;
     rhi::PipelineHandle specTrace;
+    /// GiRate::Checkerboard and Quarter (docs/rendering.md §5.2.1).
+    rhi::PipelineHandle giTraceSparse;
+    rhi::PipelineHandle giReuseSparse;
+    rhi::PipelineHandle giUpsample;
 };
 
 struct Pipelines {
@@ -193,6 +197,7 @@ struct Pipelines {
     rhi::PipelineHandle cacheResolve;
     rhi::PipelineHandle cacheUpdateGlass;
     rhi::PipelineHandle giTraceGlass;
+    rhi::PipelineHandle giTraceSparseGlass;
     rhi::PipelineHandle dnTemporal;
     rhi::PipelineHandle dnAtrous;
     rhi::PipelineHandle dnStabilize;
@@ -210,7 +215,7 @@ struct Pipelines {
     rhi::PipelineHandle skyImportance;
     rhi::PipelineHandle aerialPerspective;
 
-    [[nodiscard]] std::array<rhi::PipelineHandle, 43> all() const {
+    [[nodiscard]] std::array<rhi::PipelineHandle, 50> all() const {
         return {visbuffer,
                 visbufferMasked,
                 translucent,
@@ -229,15 +234,22 @@ struct Pipelines {
                 base.giTrace,
                 base.giReuse,
                 base.specTrace,
+                base.giTraceSparse,
+                base.giReuseSparse,
+                base.giUpsample,
                 extended.diCandidates,
                 extended.diReuse,
                 extended.cacheUpdate,
                 extended.giTrace,
                 extended.giReuse,
                 extended.specTrace,
+                extended.giTraceSparse,
+                extended.giReuseSparse,
+                extended.giUpsample,
                 cacheResolve,
                 cacheUpdateGlass,
                 giTraceGlass,
+                giTraceSparseGlass,
                 dnTemporal,
                 dnAtrous,
                 dnStabilize,
@@ -283,9 +295,10 @@ struct FrameIds {
     rg::BufferId diHistoryOut;  ///< gpu::DiHistory per pixel, this frame.
     rg::BufferId diTiles;       ///< gpu::DiTileSample[kDiTileCount * kDiTileSize], this frame.
     rg::BufferId diReservoirs;  ///< gpu::DiReservoir per pixel: initial plus temporal.
-    rg::BufferId giHistoryIn;   ///< gpu::GiReservoir per pixel, previous frame.
-    rg::BufferId giHistoryOut;  ///< gpu::GiReservoir per pixel, this frame.
-    rg::BufferId giReservoirs;  ///< gpu::GiReservoir per pixel: initial plus temporal.
+    rg::BufferId giHistoryIn;   ///< gpu::GiReservoir per pixel (per cell), previous frame.
+    rg::BufferId giHistoryOut;  ///< gpu::GiReservoir per pixel (per cell), this frame.
+    rg::BufferId giReservoirs;  ///< gpu::GiReservoir per pixel (per cell): initial plus temporal.
+    rg::BufferId giMisses;      ///< gpu::GiMiss per cell (sparse GiRate only).
     rg::BufferId radianceCache; ///< gpu::CacheSlot[kCacheSlots].
     rg::BufferId cacheStaging;  ///< gpu::CacheStaging[kCacheSlots].
     rg::TextureId radiance;     ///< Internal scene radiance.
@@ -462,6 +475,9 @@ struct Renderer::Impl {
     /// Translucent instances of a real-time frame, back to front, after the VisBuffer buckets.
     std::vector<TranslucentDraw> translucentDraws;
     bool transmissiveInstances = false; ///< Sets gpu::kFrameTransmissive.
+    /// GI sampling rate of this frame and of the frame that wrote the GI history (§5.2.1).
+    GiRate giRate = GiRate::Full;
+    GiRate historyGiRate = GiRate::Full;
     /// The particles draw after the first `particleOrder` translucentDraws: their centroid sorts
     /// among the instances like one more instance.
     std::size_t particleOrder = 0;
@@ -483,6 +499,10 @@ struct Renderer::Impl {
     /// The GI history and the DI history's surfaces hold the previous frame (no emitter-table
     /// condition: GI samples are positions, not light ids).
     std::uint32_t giTemporal = 0;
+    /// Rotating receiver phase of this frame and of the frame that wrote the GI history
+    /// (§5.2.1); it advances every frame. The rates are giRate and historyGiRate.
+    std::uint32_t giPhase = 0;
+    std::uint32_t prevGiPhase = 0;
     std::uint32_t spatialEnabled = 0;
     std::uint32_t view = gpu::kViewLit;
     gpu::EncodeParams encode{};
@@ -566,6 +586,8 @@ private:
     void declareDirectLighting();
     /// Radiance cache, ReSTIR GI and specular rays (restir_gi.cpp): add to `ids.signals`.
     void declareIndirectLighting();
+    void declareGiFull();   ///< gi_trace and gi_reuse per pixel (GiRate::Full).
+    void declareGiSparse(); ///< gi_trace, gi_reuse and gi_upsample (§5.2.1).
     /// Mean and Converge: 1/N history and the Mirror-0 spatial pass, writing `ids.radiance`.
     void declareAccumulation(const FrameDesc& frame);
     /// Temporal (denoise.cpp): the engine denoiser and remodulate, writing `ids.radiance`.

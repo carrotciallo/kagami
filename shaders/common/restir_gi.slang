@@ -72,16 +72,22 @@ BsdfLobes indirectLobes(DiReceiver r)
     return routeSpecular(r.lobes, kSpecTraceMaxRoughness, 2.0, true);
 }
 
-// cos(phi) / d^2 of the sample seen from `r`: the solid angle per unit area at the hit.
-float geometryTerm(GiReservoir s, DiReceiver r)
+// cos(phi) / d^2 of the sample seen from a receiver at `position`: the solid angle per unit area
+// at the hit.
+float geometryTermAt(GiReservoir s, float3 position)
 {
-    float3 toReceiver = r.position - s.position;
+    float3 toReceiver = position - s.position;
     float d2 = dot(toReceiver, toReceiver);
     if (d2 <= 1e-8)
     {
         return 0.0;
     }
     return max(dot(unpackOctahedral(s.normal), toReceiver), 0.0) * rsqrt(d2) / d2;
+}
+
+float geometryTerm(GiReservoir s, DiReceiver r)
+{
+    return geometryTermAt(s, r.position);
 }
 
 // Reflected radiance of the sample at `r` per unit area at the hit, without visibility.
@@ -106,18 +112,75 @@ BsdfValue evaluateGi(GiReservoir s, DiReceiver r)
     return v;
 }
 
+// --- Environment misses ---
+
+// A GI ray that left the scene: its direction and the environment radiance over its pdf
+// (`incident` is 0 when the ray hit something).
+struct GiMissSample
+{
+    float3 direction;
+    float3 incident;
+};
+
+GiMissSample noMiss()
+{
+    GiMissSample m;
+    m.direction = float3(0.0, 0.0, 1.0);
+    m.incident = float3(0.0);
+    return m;
+}
+
+// The miss reflected at `r`. Its direction was sampled at `r` or, after sparse sampling, at a
+// nearby receiver, whose caller applies evaluateGi's hemisphere test first.
+BsdfValue evaluateMiss(GiMissSample m, DiReceiver r)
+{
+    BsdfValue v;
+    v.diffuse = float3(0.0);
+    v.specular = float3(0.0);
+    if (all(m.incident <= 0.0))
+    {
+        return v;
+    }
+    BsdfValue f = evaluateLobes(indirectLobes(r), r.material.normal, r.v, m.direction);
+    v.diffuse = f.diffuse * m.incident;
+    v.specular = f.specular * m.incident;
+    return v;
+}
+
+GiMiss packMiss(GiMissSample m)
+{
+    GiMiss p;
+    p.direction = packOctahedral(m.direction);
+    p.radiance = all(m.incident <= 0.0) ? 0u : packRgb9e5(m.incident);
+    return p;
+}
+
+GiMissSample unpackMiss(GiMiss p)
+{
+    GiMissSample m;
+    m.direction = unpackOctahedral(p.direction);
+    m.incident = unpackRgb9e5(p.radiance);
+    return m;
+}
+
 float giTarget(GiReservoir s, DiReceiver r)
 {
     BsdfValue v = evaluateGi(s, r);
     return luminance(v.diffuse + v.specular);
 }
 
-// The reconnection Jacobian from `from` to `to`, accepted within [1/10, 10] (§5.2).
+// The reconnection Jacobian from a receiver at `from` to one at `to`, accepted within [1/10, 10]
+// (§5.2).
+bool jacobianInRangeAt(GiReservoir s, float3 from, float3 to)
+{
+    float source = geometryTermAt(s, from);
+    float target = geometryTermAt(s, to);
+    return source > 0.0 && target <= kGiMaxJacobian * source && target * kGiMaxJacobian >= source;
+}
+
 bool jacobianInRange(GiReservoir s, DiReceiver from, DiReceiver to)
 {
-    float source = geometryTerm(s, from);
-    float target = geometryTerm(s, to);
-    return source > 0.0 && target <= kGiMaxJacobian * source && target * kGiMaxJacobian >= source;
+    return jacobianInRangeAt(s, from.position, to.position);
 }
 
 struct GiStream
@@ -152,3 +215,29 @@ struct GiStream
         return select(r.weight > 0.0 && !isinf(r.weight), r, empty);
     }
 };
+
+// --- Sparse sampling (§5.2.1) ---
+
+// Cells of `block` pixels that cover `extent`; each holds one GI receiver per frame.
+uint2 sparseCells(uint2 extent, uint2 block)
+{
+    return (extent + block - 1u) / block;
+}
+
+// The pixel of `cell` that is its GI receiver at `phase`. A 2 x 1 block alternates its column per
+// row and frame (a checkerboard); a 2 x 2 block visits its four pixels in Bayer order, offset per
+// cell so that adjacent cells pick different pixels. Clamped into `extent` at its far edges.
+uint2 sparsePixel(uint2 cell, uint2 block, uint phase, uint2 extent)
+{
+    uint2 offset;
+    if (block.y == 1u)
+    {
+        offset = uint2((phase + cell.y) & 1u, 0u);
+    }
+    else
+    {
+        uint k = (phase + (cell.x & 1u) + 2u * (cell.y & 1u)) & 3u;
+        offset = uint2((k ^ (k >> 1u)) & 1u, k & 1u);
+    }
+    return min(cell * block + offset, extent - 1u);
+}

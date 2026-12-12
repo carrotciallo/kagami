@@ -300,6 +300,7 @@ Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d
     if (transmissiveInstances) {
         lighting.cacheUpdate = pipelines.cacheUpdateGlass;
         lighting.giTrace = pipelines.giTraceGlass;
+        lighting.giTraceSparse = pipelines.giTraceSparseGlass;
     }
     for (std::size_t b = 0; b < kVisBuckets; ++b) {
         taskOffsets[b] = static_cast<std::uint32_t>(tasks.size());

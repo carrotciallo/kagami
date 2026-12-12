@@ -57,6 +57,7 @@ Result<renderer::FrameReadback> Session::renderView(renderer::Readback readbacks
         return std::unexpected(desc.error());
     }
     desc->accumulation = accumulation;
+    desc->giRate = giRate_;
     const bool internalReadback = has(readbacks, renderer::Readback::Motion) ||
                                   has(readbacks, renderer::Readback::Visibility) ||
                                   has(readbacks, renderer::Readback::Depth);

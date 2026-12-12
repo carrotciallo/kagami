@@ -2,7 +2,8 @@
 // Denoiser gates D-a (demodulation fidelity) and D-b (antilag), docs/rendering.md §6.3: the
 // Temporal path with the engine denoiser at 480x270, scale 1.0, TAAU off, against Converge at
 // 4096 frames, LDR-FLIP on the ACES SDR output at fixed exposure. D-c is in
-// renderer_specular_test.cpp. Gate T (§7.3) runs TAAU on the D-a view.
+// renderer_specular_test.cpp. Gate T (§7.3) runs TAAU on the D-a view. D-a and D-b also run at
+// the sparse GI rates (§5.2.1).
 
 #include "denoise_gate.hpp"
 #include "renderer_fixtures.hpp"
@@ -21,6 +22,14 @@ namespace kagami::test {
 namespace {
 
 constexpr std::uint32_t kTexels = 128;
+
+struct GiRateCase {
+    renderer::GiRate rate;
+    const char* name;
+};
+constexpr std::array kGiRates{GiRateCase{renderer::GiRate::Full, "full"},
+                              GiRateCase{renderer::GiRate::Checkerboard, "checkerboard"},
+                              GiRateCase{renderer::GiRate::Quarter, "quarter"}};
 
 /// sRGB RGBA8 checker of 4-texel cells: 32 cells across, magnified on screen so that the point-
 /// sampled real-time frame and the jittered reference resolve the same edges.
@@ -217,29 +226,38 @@ TEST_CASE("D-a: demodulated denoising keeps texture and normal-map detail") {
 
     const renderer::FrameReadback reference =
         renderConverge(*f.device, *f.renderer, frame, target, kGateReferenceFrames);
-    renderer::FrameReadback realtime;
     constexpr std::uint32_t kFrame = 32;
-    runTemporal(
-        *f.device, *f.renderer, target, kFrame + 1, [&](std::uint32_t) { return frame; },
-        [&](std::uint32_t i) {
-            return i == kFrame ? renderer::Readback::Radiance | renderer::Readback::Display |
-                                     renderer::Readback::Visibility
-                               : renderer::Readback::None;
-        },
-        [&](std::uint32_t, const renderer::FrameReadback& r) { realtime = r; });
+    // Every GI rate (docs/rendering.md §5.2.1): gi_upsample must not smear the demodulated detail.
+    for (const GiRateCase& rate : kGiRates) {
+        // doctest prints a const char* as a pointer.
+        const std::string rateName(rate.name);
+        CAPTURE(rateName);
+        renderer::FrameDesc tier = frame;
+        tier.giRate = rate.rate;
+        renderer::FrameReadback realtime;
+        runTemporal(
+            *f.device, *f.renderer, target, kFrame + 1, [&](std::uint32_t) { return tier; },
+            [&](std::uint32_t i) {
+                return i == kFrame ? renderer::Readback::Radiance | renderer::Readback::Display |
+                                         renderer::Readback::Visibility
+                                   : renderer::Readback::None;
+            },
+            [&](std::uint32_t, const renderer::FrameReadback& r) { realtime = r; });
 
-    const auto flip = static_cast<float>(meanFlip(displayBytes(reference), displayBytes(realtime),
-                                                  kGateExtent.width, kGateExtent.height));
-    const std::array<std::uint32_t, 2> textured{0, 1};
-    const std::vector<bool> mask = interiorMask(pixelInstances(realtime), textured);
-    const double ratio = laplacianEnergy(displayLuminance(realtime), mask) /
-                         laplacianEnergy(displayLuminance(reference), mask);
-    MESSAGE("D-a frame " << kFrame << ": mean FLIP " << flip << ", Laplacian-energy ratio "
-                         << ratio);
-    CHECK(nonFinite(realtime) == 0);
-    CHECK(flip <= 0.08F);
-    CHECK(ratio >= 0.90);
-    CHECK(ratio <= 1.15);
+        const auto flip =
+            static_cast<float>(meanFlip(displayBytes(reference), displayBytes(realtime),
+                                        kGateExtent.width, kGateExtent.height));
+        const std::array<std::uint32_t, 2> textured{0, 1};
+        const std::vector<bool> mask = interiorMask(pixelInstances(realtime), textured);
+        const double ratio = laplacianEnergy(displayLuminance(realtime), mask) /
+                             laplacianEnergy(displayLuminance(reference), mask);
+        MESSAGE("D-a frame " << kFrame << " (" << rateName << "): mean FLIP " << flip
+                             << ", Laplacian-energy ratio " << ratio);
+        CHECK(nonFinite(realtime) == 0);
+        CHECK(flip <= 0.08F);
+        CHECK(ratio >= 0.90);
+        CHECK(ratio <= 1.15);
+    }
 }
 
 namespace {
@@ -393,6 +411,23 @@ TEST_CASE("D-b: antilag after a light is toggled and moved") {
             const std::string suffix = upscaling.index() == 0 ? "" : " (TAAU 0.75)";
             MESSAGE("D-b light " << c.name << suffix << ": region error after 8 frames " << r.error8
                                  << " of the step, FLIP after 30 frames " << r.flip30);
+            CHECK(r.nonFinite == 0);
+            CHECK(r.error8 <= 0.10);
+            CHECK(r.flip30 <= 0.10F);
+        }
+    }
+    // The sparse GI rates (§5.2.1) at native resolution: fewer GI samples must not add lag.
+    for (const GiRateCase& rate : kGiRates) {
+        if (rate.rate == renderer::GiRate::Full) {
+            continue;
+        }
+        const std::string rateName(rate.name);
+        for (Case c : cases) {
+            c.before.giRate = rate.rate;
+            c.after.giRate = rate.rate;
+            const AntilagResult r = runAntilag(f, c.before, c.after, *c.refBefore, *c.refAfter);
+            MESSAGE("D-b light " << c.name << " (" << rateName << "): region error after 8 frames "
+                                 << r.error8 << " of the step, FLIP after 30 frames " << r.flip30);
             CHECK(r.nonFinite == 0);
             CHECK(r.error8 <= 0.10);
             CHECK(r.flip30 <= 0.10F);
