@@ -124,7 +124,7 @@ GiReservoir spatialReuse<let kSparse : bool>(FrameConstants* frame, GBufferSlots
 }
 
 [shader("compute")]
-[numthreads(8, 8, 1)]
+[numthreads(8, 4, 1)]
 void giReuseMain(uint3 id : SV_DispatchThreadID)
 {
     FrameConstants* frame = gParams.frame;
@@ -165,7 +165,7 @@ void giReuseMain(uint3 id : SV_DispatchThreadID)
 // selected sample, emptied when occluded there, goes to the history, which gi_upsample spreads
 // over the cell's pixels and the next frame's gi_trace reuses.
 [shader("compute")]
-[numthreads(8, 8, 1)]
+[numthreads(8, 4, 1)]
 void giReuseSparseMain(uint3 id : SV_DispatchThreadID)
 {
     FrameConstants* frame = gSparse.frame;
