@@ -15,6 +15,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <string>
 #include <vector>
 
 namespace kagami::test {
@@ -341,7 +342,9 @@ TEST_CASE("D-c: specular stability under a camera orbit") {
                                 Rate{renderer::GiRate::Checkerboard, "checkerboard"},
                                 Rate{renderer::GiRate::Quarter, "quarter"}};
     for (const Rate& rate : kRates) {
-        CAPTURE(rate.name);
+        // doctest prints a const char* as a pointer.
+        const std::string rateName(rate.name);
+        CAPTURE(rateName);
         giRate = rate.rate;
         if (rate.rate != renderer::GiRate::Full) {
             realtime = renderRealtimeFrames();
@@ -350,7 +353,7 @@ TEST_CASE("D-c: specular stability under a camera orbit") {
         const double baseline = meanMirrorFlip(
             *f.device, *f.renderer, [&](std::uint32_t i) { return sceneAt(i, false); }, reference,
             realtime);
-        MESSAGE("D-c orbit (" << rate.name << "): per-frame FLIP p95 " << m.flipP95
+        MESSAGE("D-c orbit (" << rateName << "): per-frame FLIP p95 " << m.flipP95
                               << ", mirror FLIP " << m.mirrorFlip << " (without the denoiser "
                               << baseline << "), flicker " << m.flicker
                               << "x the reference, ghost trail " << m.trail << " px in the mirror, "

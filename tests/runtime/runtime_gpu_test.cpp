@@ -296,13 +296,15 @@ TEST_CASE("R-GI: ReSTIR DI and GI on the A4 room against the reference") {
                                 Rate{renderer::GiRate::Checkerboard, "checkerboard"},
                                 Rate{renderer::GiRate::Quarter, "quarter"}};
     for (const Rate& rate : kRates) {
-        CAPTURE(rate.name);
+        // doctest prints a const char* as a pointer.
+        const std::string rateName(rate.name);
+        CAPTURE(rateName);
         renderer::FrameDesc tier = frame;
         tier.giRate = rate.rate;
         const renderer::FrameReadback realtime =
             renderRealtime(*room.device, *room.renderer, tier, target);
         const GateMetrics m = compareToReference(reference, realtime);
-        MESSAGE("R-GI A4 room (" << rate.name << "): mean luminance error " << m.meanError
+        MESSAGE("R-GI A4 room (" << rateName << "): mean luminance error " << m.meanError
                                  << ", p95 " << m.p95Error << ", mean FLIP " << m.flip);
         CHECK(m.nonFinite == 0);
         CHECK(m.meanError <= 0.05);

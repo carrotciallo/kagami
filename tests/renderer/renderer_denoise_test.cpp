@@ -229,7 +229,9 @@ TEST_CASE("D-a: demodulated denoising keeps texture and normal-map detail") {
     constexpr std::uint32_t kFrame = 32;
     // Every GI rate (docs/rendering.md §5.2.1): gi_upsample must not smear the demodulated detail.
     for (const GiRateCase& rate : kGiRates) {
-        CAPTURE(rate.name);
+        // doctest prints a const char* as a pointer.
+        const std::string rateName(rate.name);
+        CAPTURE(rateName);
         renderer::FrameDesc tier = frame;
         tier.giRate = rate.rate;
         renderer::FrameReadback realtime;
@@ -249,7 +251,7 @@ TEST_CASE("D-a: demodulated denoising keeps texture and normal-map detail") {
         const std::vector<bool> mask = interiorMask(pixelInstances(realtime), textured);
         const double ratio = laplacianEnergy(displayLuminance(realtime), mask) /
                              laplacianEnergy(displayLuminance(reference), mask);
-        MESSAGE("D-a frame " << kFrame << " (" << rate.name << "): mean FLIP " << flip
+        MESSAGE("D-a frame " << kFrame << " (" << rateName << "): mean FLIP " << flip
                              << ", Laplacian-energy ratio " << ratio);
         CHECK(nonFinite(realtime) == 0);
         CHECK(flip <= 0.08F);
@@ -419,11 +421,12 @@ TEST_CASE("D-b: antilag after a light is toggled and moved") {
         if (rate.rate == renderer::GiRate::Full) {
             continue;
         }
+        const std::string rateName(rate.name);
         for (Case c : cases) {
             c.before.giRate = rate.rate;
             c.after.giRate = rate.rate;
             const AntilagResult r = runAntilag(f, c.before, c.after, *c.refBefore, *c.refAfter);
-            MESSAGE("D-b light " << c.name << " (" << rate.name << "): region error after 8 frames "
+            MESSAGE("D-b light " << c.name << " (" << rateName << "): region error after 8 frames "
                                  << r.error8 << " of the step, FLIP after 30 frames " << r.flip30);
             CHECK(r.nonFinite == 0);
             CHECK(r.error8 <= 0.10);

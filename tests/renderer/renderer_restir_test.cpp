@@ -15,6 +15,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <string>
 #include <vector>
 
 namespace kagami::test {
@@ -139,14 +140,16 @@ TEST_CASE("R-DI: ReSTIR DI on 1000 emissive triangles against the reference") {
                                 Rate{renderer::GiRate::Checkerboard, "checkerboard"},
                                 Rate{renderer::GiRate::Quarter, "quarter"}};
     for (const Rate& rate : kRates) {
-        CAPTURE(rate.name);
+        // doctest prints a const char* as a pointer.
+        const std::string rateName(rate.name);
+        CAPTURE(rateName);
         renderer::FrameDesc tier = frame;
         tier.giRate = rate.rate;
         const renderer::FrameReadback realtime =
             renderRealtime(*f.device, *f.renderer, tier, target);
         const GateMetrics m = compareToReference(reference, realtime);
         const double shadedRealtime = maskedLuminance(realtime, pixelInstances, shaded);
-        MESSAGE("R-GI Cornell box (" << rate.name << "): mean luminance error " << m.meanError
+        MESSAGE("R-GI Cornell box (" << rateName << "): mean luminance error " << m.meanError
                                      << ", p95 " << m.p95Error << ", mean FLIP " << m.flip
                                      << ", shaded side " << shadedRealtime << " vs reference "
                                      << shadedReference);
