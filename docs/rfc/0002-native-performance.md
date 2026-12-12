@@ -75,24 +75,28 @@ training paths (one per 8×8 tile, up to 4 bounces). No per-pass ray count is in
 needs about 4.9 GiB of transient targets. A 12 GB tier with about 5.5 GiB of transient targets
 and the 3 GiB texture budget leaves headroom for real content.
 
-## 4. Literature (2026-12-12 survey)
+## 4. Literature (2026-12-12 survey, primary sources read)
 
-A survey of 2020–2026 real-time ray-tracing work was collected from search indexes. Five load-bearing
-claims were then checked against the primary pages; the rest are leads, not evidence. "Checked"
-means the claim was read on the source page.
+A survey of 2020–2026 real-time ray-tracing work was collected from search indexes, then the
+primary sources of the load-bearing items were read in full. "Read" means the figure below was
+taken from the paper, talk or manual itself; "index only" items are leads, not evidence. Source
+files are kept outside the repository.
 
-| Work | Relevance | Status |
+| Work | What the primary source says | Status |
 | :--- | :--- | :--- |
-| ReSTIR PT Enhanced (Lin, Kettunen, Wyman; I3D 2026, best paper) | 2–3× faster ReSTIR PT overall; reciprocal neighbour selection halves spatial-reuse cost. Applies to our DI/GI spatial passes | Checked (overall 2–3×, reciprocal selection). The occupancy figures quoted in the survey were not found |
-| GRIS / ReSTIR PT (Lin et al., SIGGRAPH 2022); ReSTIR GI (Ouyang et al., HPG 2021); Area ReSTIR (2024); Conditional RIS (SIGGRAPH Asia 2023); Reservoir Splatting (SIGGRAPH 2025) | Reuse theory and its extensions | Index only |
-| AMD GI-1.x (Capsaicin) | Two-level radiance cache, the same design class as ours | Checked: "two-level radiance caching structure". Timing and licence not stated on the page |
-| NVIDIA SHaRC; Neural Radiance Cache (Müller et al., 2021) | Hash-grid and neural caches; NRC is the only cache class large enough to replace a bounce | Index only. NRC needs a WMMA feasibility test on RDNA 3 |
-| NRD (ReBLUR / ReLAX) | Denoiser cost reference: ReBLUR diffuse+specular 2.55 ms at native 1440p on an RTX 4080 | Checked. Licence not verified; reimplement from papers, do not copy code |
-| FSR Redstone ray regeneration / radiance caching | Reported RDNA 4-only | Not checked (source refused the fetch) |
-| H-PLOC (HPG 2024), Fused Collapsing (HPG 2025), CWBVH / tinybvh (MIT) | BVH build quality and wide-BVH layouts for shader-side traversal | Index only |
-| Hierarchy Cut Code (CGF 2023), coherent ray generation (EG 2024) | Secondary-ray reordering, up to 1.81× reported | Index only |
-| Checkerboard / half-rate GI in production (Enlisted, 2025) | Signal-rate decoupling with native output | Index only, developer post |
-| DOOM: The Dark Ages path tracing (GPC 2025) | Production SHaRC use; SER cited as a major win (we have no SER) | Not checked (fetch failed) |
+| ReSTIR PT Enhanced (Lin, Kettunen, Wyman; I3D 2026, CC BY 4.0) | 2.74× average from cost reductions, 2.30× with all quality fixes (37.1 → 12.6 ms in Fig. 1). Paired spatial reuse: a per-pixel pairing texture makes A↔B reuse reciprocal, so each shift is paid once; spatial reuse 1.63× faster at equal or lower FLIP (Opera House, about 6.2 → 3.8 ms). Divergence work (branches to selects, 88 → 64 B reservoirs, stream compaction of replay) raised warp occupancy 22.4 % → 31.1 %. One reservoir for DI and GI cut storage 431 → 265 MB at 1080p | Read |
+| GRIS / ReSTIR PT (2022); ReSTIR GI (2021); Area ReSTIR (2024); Conditional RIS (2023); Reservoir Splatting (2025) | Reuse theory and its extensions | Index only |
+| AMD GI-1.0 / GI-1.1 (Capsaicin, MIT) | Screen probes (one 8×8 probe per tile, upscaled) over a hash-grid world cache. Diffuse + specular GI 4.1–5.1 ms at 1080p on an RX 7900 XTX, of which GI-1.0 is 3.1–3.7 ms. Cache: two hashes (bucket + fingerprint, linear probing), decay-based eviction, 2D tiles with mips for prefiltering, and a light-leak bit (ray shorter than the cell) in the key. GI-1.1 places cells along BRDF samples from visible pixels so glossy hits do not miss | Read |
+| NVIDIA SHaRC (production use in DOOM) | 4 bounces when updating, 2 when a cell is valid; 2^22 entries × 40 B = 160 MB | Read (DOOM talk) |
+| Neural Radiance Cache (Müller et al., 2021); WMMA on RDNA 3 | No measured NRC or small-MLP inference on RDNA 3 WMMA or cooperative matrix found anywhere | Read; the RDNA 3 result does not exist yet |
+| NRD (ReBLUR / ReLAX) | ReBLUR diffuse+specular 2.55 ms at native 1440p on an RTX 4080. NVIDIA RTX SDK License | Read. Reimplement from the papers, do not copy code |
+| DOOM: The Dark Ages path tracing (GPC 2025) | 60 fps target on every hardware tier; SER 20–40 % (NVIDIA-only, hit-object pipelines); OMMs 2–3 ms (alpha-tested geometry) | Read. Neither applies to us today |
+| AMD RDNA performance guide, ray-tracing section | Trace few rays; 8×4 thread groups; traversal uses LDS, so keep group-shared memory low; terminate-on-first-hit and skip non-opaque via ray flags; RGP and RRA for profiling | Read |
+| Mesa `MESA_VK_TRACE=rgp` | RADV writes RGP captures (`MESA_VK_TRACE_FRAME`, `_TRIGGER`, `_PER_SUBMIT`) | Read |
+| FSR Redstone ray regeneration / radiance caching | Manual pages saved, RDNA 4 targeted | Saved, not yet evaluated |
+| H-PLOC (HPG 2024), Fused Collapsing (HPG 2025), CWBVH / tinybvh (MIT) | BVH build and wide-BVH layouts; the driver builds our BVHs, so these only matter for a shader-side proxy | Index only |
+| Hierarchy Cut Code (CGF 2023) | Ray reordering by BVH cut, up to 1.81× on secondary rays; needs BVH node bounds, which Vulkan acceleration structures do not expose | Read |
+| Enlisted ray tracing update (2025, developer post) | Checkerboard path-traced GI halves its cost; traced pixels ×2; reconstruction left to DLSS-RR | Read. Production evidence, not a method |
 
 No published work found addresses layered-BSDF register pressure, rough-transmission denoising, or
 GI continuation through glass directly. These are engineering or research items for us.
@@ -104,15 +108,15 @@ Estimates are engineering guesses for this engine and are to be replaced by the 
 
 | # | Direction | Expected | Risk | Notes |
 | ---: | :--- | :--- | :--- | :--- |
-| 1 | Material-class shader split: a lean Lambert + GGX path, layered lobes only where a material uses them | Recover most of the M6 25 % | Low | Quality-neutral by construction; all furnace and BRDF gates apply |
-| 2 | Ray budget audit: reuse visibility already proven last frame, terminate-on-first-hit shadow rays, tighter `tMax` | 10–25 % of lighting | Low–medium | R-DI, R-GI |
-| 3 | Reciprocal neighbour selection and footprint-based reconnection in DI/GI spatial reuse (ReSTIR PT Enhanced) | Up to half of spatial-reuse cost | Medium | R-DI, R-GI, D-c |
-| 4 | Cache misses never return black: coarser-level fallback, prefiltered values, training placement | Quality first; fewer wasted GI rays | Medium | Thin-wall R-GI; `L + 2` is already rejected (#58) |
+| 1 | Material-class shader split: a lean Lambert + GGX path, layered lobes only where a material uses them; branches to selects in reservoir code | Recover most of the M6 25 % | Low | Quality-neutral by construction; all furnace and BRDF gates apply. ReSTIR PT Enhanced reports occupancy 22 → 31 % from the select rewrite alone |
+| 2 | Ray budget audit: reuse visibility already proven last frame, terminate-on-first-hit shadow rays, tighter `tMax`, 8×4 groups for tracing passes (all are 8×8 today) | 10–25 % of lighting | Low–medium | R-DI, R-GI |
+| 3 | Paired (reciprocal) spatial reuse and footprint-based reconnection in DI/GI (ReSTIR PT Enhanced) | Spatial reuse up to 1.63× | Medium | DI pays one visibility ray per neighbour for the canonical MIS weight (`visibleTargetPdf`); pairing pays it once per pair, but the pair's results must be shared (two passes or one thread per pair). R-DI, R-GI, D-c |
+| 4 | Cache misses never return black: prefiltered values, light-leak key bit | Quality first; fewer wasted GI rays | Medium | Training already starts from visible pixels along BRDF samples (GI-1.1 placement). Open from GI-1.0: tile mips for prefiltering, the short-ray key bit. Thin-wall R-GI; `L + 2` is already rejected (#58) |
 | 5 | Async-compute overlap of cache update/resolve with raster | Unknown | Medium | Needs the profile |
-| 6 | BVH quality and wide-BVH traversal, ray reordering | 0–large, depending on traversal vs shading share | High | Only after RGP shows traversal-bound passes |
+| 6 | BVH quality and wide-BVH traversal, ray reordering | 0–large, depending on traversal vs shading share | High | No SER on RDNA 3 and none for inline ray queries; cut-code reordering needs a shader-side proxy hierarchy. Only after RGP shows traversal-bound passes |
 | 7 | Denoiser restructure (fewer À-Trous passes, recurrent blur, early-out by confidence) | Part of ~20 % of lighting | Medium | D-a, D-b, D-c, T |
-| 8 | Signal-rate decoupling: diffuse GI at checkerboard or half rate, DI and specular at full rate, native output | Largest single item in the survey | Medium, plus a quality trade-off | Accepted as a tier setting (§5.1) |
-| 9 | Neural radiance cache on WMMA (time-boxed feasibility test first) | Only class large enough for 90 fps | High | Kill-or-unlock spike |
+| 8 | Signal-rate decoupling: diffuse GI at checkerboard or lower rate, DI and specular at full rate, native output | Largest single item | Medium, plus a quality trade-off | GI-1.0 traces diffuse GI at 1/64 rate into screen probes; Enlisted ships checkerboard GI. Our denoiser must do the reconstruction. Accepted as a tier setting (§5.1) |
+| 9 | Neural radiance cache on WMMA (time-boxed feasibility test first) | Only class large enough for 90 fps | High | Kill-or-unlock spike; no published RDNA 3 measurement exists |
 
 The survey's own stack estimate is that directions 1–5 and 7–8 together reach roughly 28–32 ms at
 native 4K. 60 fps would then need direction 8 and strong results from 6. 90 fps would need a
@@ -129,8 +133,8 @@ table is written into the LLD (§12) once step 1 of the plan has measured the co
 ## 6. Plan
 
 1. **Profile at native 1080p and 4K**: per-pass GPU time, rays per pixel per pass (counters),
-   RGP captures (occupancy, instruction timing, traversal share), and the 4K tail. Output: a
-   measured cost split that replaces the estimates in §5.
+   RGP captures via `MESA_VK_TRACE=rgp` (occupancy, instruction timing, traversal share), RRA for
+   the BVHs, and the 4K tail. Output: a measured cost split that replaces the estimates in §5.
 2. **Low-risk items first**: directions 1 and 2, each gated by every existing quality gate. Speed
    never trades a gate silently.
 3. **Prototypes in order of measured payoff**: 3, 4, 7 and 8 (as a tier setting), then 5 and 6
