@@ -475,6 +475,9 @@ struct Renderer::Impl {
     /// Translucent instances of a real-time frame, back to front, after the VisBuffer buckets.
     std::vector<TranslucentDraw> translucentDraws;
     bool transmissiveInstances = false; ///< Sets gpu::kFrameTransmissive.
+    /// GI sampling rate of this frame and of the frame that wrote the GI history (§5.2.1).
+    GiRate giRate = GiRate::Full;
+    GiRate historyGiRate = GiRate::Full;
     /// The particles draw after the first `particleOrder` translucentDraws: their centroid sorts
     /// among the instances like one more instance.
     std::size_t particleOrder = 0;
@@ -496,10 +499,8 @@ struct Renderer::Impl {
     /// The GI history and the DI history's surfaces hold the previous frame (no emitter-table
     /// condition: GI samples are positions, not light ids).
     std::uint32_t giTemporal = 0;
-    /// GI sampling rate of this frame and of the frame that wrote the GI history, and the
-    /// rotating receiver phase of each (§5.2.1); the phase advances every frame.
-    GiRate giRate = GiRate::Full;
-    GiRate historyGiRate = GiRate::Full;
+    /// Rotating receiver phase of this frame and of the frame that wrote the GI history
+    /// (§5.2.1); it advances every frame. The rates are giRate and historyGiRate.
     std::uint32_t giPhase = 0;
     std::uint32_t prevGiPhase = 0;
     std::uint32_t spatialEnabled = 0;

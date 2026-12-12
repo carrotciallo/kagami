@@ -202,6 +202,54 @@ double meanMirrorFlip(rhi::Device& device, renderer::Renderer& r,
     return meanMirror;
 }
 
+/// The orbit gate's metrics of one real-time sequence against the references.
+struct OrbitMetrics {
+    float flipP95 = 0.0F;
+    double mirrorFlip = 0.0;
+    double flicker = 0.0;
+    double trail = 0.0;
+    double directTrail = 0.0;
+    std::size_t invalid = 0;
+};
+
+OrbitMetrics orbitMetrics(const std::vector<renderer::FrameReadback>& realtime,
+                          const std::vector<renderer::FrameReadback>& reference) {
+    OrbitMetrics m;
+    std::vector<float> flips;
+    double testFlicker = 0.0;
+    double referenceFlicker = 0.0;
+    for (std::uint32_t p = 0; p < kPairs; ++p) {
+        const std::uint32_t k = sampledFrame(p);
+        for (const std::uint32_t i : {k, k + 1}) {
+            m.invalid += nonFinite(realtime[i]);
+            const std::vector<float> map =
+                flipMap(displayBytes(reference[i]), displayBytes(realtime[i]), kGateExtent.width,
+                        kGateExtent.height);
+            double sum = 0.0;
+            for (const float e : map) {
+                sum += e;
+            }
+            flips.push_back(static_cast<float>(sum / static_cast<double>(map.size())));
+            const std::vector<bool> mirror = instanceMask(realtime[i], kMirror);
+            const std::vector<double> mirrorMap(map.begin(), map.end());
+            m.mirrorFlip += maskedMean(mirrorMap, mirror) / (2.0 * kPairs);
+        }
+        const std::vector<double> t0 = displayLuminance(realtime[k]);
+        const std::vector<double> t1 = displayLuminance(realtime[k + 1]);
+        const std::vector<double> r1 = displayLuminance(reference[k + 1]);
+        testFlicker += meanAbsDelta(t1, t0);
+        referenceFlicker += meanAbsDelta(r1, displayLuminance(reference[k]));
+        const Trails pair = pairTrails(realtime[k], realtime[k + 1], reference[k], t1, r1);
+        m.trail = std::max(m.trail, pair.mirror);
+        m.directTrail = std::max(m.directTrail, pair.direct);
+    }
+    const auto p95 = flips.begin() + static_cast<std::ptrdiff_t>((flips.size() * 95) / 100);
+    std::nth_element(flips.begin(), p95, flips.end());
+    m.flipP95 = *p95;
+    m.flicker = testFlicker / referenceFlicker;
+    return m;
+}
+
 } // namespace
 
 TEST_CASE("D-c: specular stability under a camera orbit") {
@@ -298,55 +346,21 @@ TEST_CASE("D-c: specular stability under a camera orbit") {
         if (rate.rate != renderer::GiRate::Full) {
             realtime = renderRealtimeFrames();
         }
-        std::vector<float> flips;
-        double mirrorFlip = 0.0;
-        double testFlicker = 0.0;
-        double referenceFlicker = 0.0;
-        double trail = 0.0;
-        double directTrail = 0.0;
-        std::size_t invalid = 0;
-        for (std::uint32_t p = 0; p < kPairs; ++p) {
-            const std::uint32_t k = sampledFrame(p);
-            for (const std::uint32_t i : {k, k + 1}) {
-                invalid += nonFinite(realtime[i]);
-                const std::vector<float> map =
-                    flipMap(displayBytes(reference[i]), displayBytes(realtime[i]),
-                            kGateExtent.width, kGateExtent.height);
-                double sum = 0.0;
-                for (const float e : map) {
-                    sum += e;
-                }
-                flips.push_back(static_cast<float>(sum / static_cast<double>(map.size())));
-                const std::vector<bool> mirror = instanceMask(realtime[i], kMirror);
-                const std::vector<double> mirrorMap(map.begin(), map.end());
-                mirrorFlip += maskedMean(mirrorMap, mirror) / (2.0 * kPairs);
-            }
-            const std::vector<double> t0 = displayLuminance(realtime[k]);
-            const std::vector<double> t1 = displayLuminance(realtime[k + 1]);
-            const std::vector<double> r1 = displayLuminance(reference[k + 1]);
-            testFlicker += meanAbsDelta(t1, t0);
-            referenceFlicker += meanAbsDelta(r1, displayLuminance(reference[k]));
-            const Trails pair = pairTrails(realtime[k], realtime[k + 1], reference[k], t1, r1);
-            trail = std::max(trail, pair.mirror);
-            directTrail = std::max(directTrail, pair.direct);
-        }
+        const OrbitMetrics m = orbitMetrics(realtime, reference);
         const double baseline = meanMirrorFlip(
             *f.device, *f.renderer, [&](std::uint32_t i) { return sceneAt(i, false); }, reference,
             realtime);
-        const auto p95 = flips.begin() + static_cast<std::ptrdiff_t>((flips.size() * 95) / 100);
-        std::nth_element(flips.begin(), p95, flips.end());
-        const double flicker = testFlicker / referenceFlicker;
-        MESSAGE("D-c orbit (" << rate.name << "): per-frame FLIP p95 " << *p95 << ", mirror FLIP "
-                              << mirrorFlip << " (without the denoiser " << baseline
-                              << "), flicker " << flicker << "x the reference, ghost trail "
-                              << trail << " px in the mirror, " << directTrail
-                              << " px seen directly");
-        CHECK(invalid == 0);
-        CHECK(*p95 <= 0.10F);
+        MESSAGE("D-c orbit (" << rate.name << "): per-frame FLIP p95 " << m.flipP95
+                              << ", mirror FLIP " << m.mirrorFlip << " (without the denoiser "
+                              << baseline << "), flicker " << m.flicker
+                              << "x the reference, ghost trail " << m.trail << " px in the mirror, "
+                              << m.directTrail << " px seen directly");
+        CHECK(m.invalid == 0);
+        CHECK(m.flipP95 <= 0.10F);
         // §6.3 calibration: the 0.03 bound applies to what the denoiser adds. Without it the
         // estimator, the reference's residual noise and its anti-aliasing already leave ~0.05 here.
-        CHECK(mirrorFlip <= baseline + 0.03);
-        CHECK(flicker <= 1.5);
+        CHECK(m.mirrorFlip <= baseline + 0.03);
+        CHECK(m.flicker <= 1.5);
         // §6.3 calibration: the 2 px target is not met. The same metric on each frame's static
         // scene after convergence already measures 2-17 px: the real-time estimator's darkening
         // near the contact sits at the 10 % threshold. The rest is lag spread over the DI and GI
@@ -355,8 +369,8 @@ TEST_CASE("D-c: specular stability under a camera orbit") {
         // the noise realization: the same algorithms measured 29-35 px with other DI reuse random
         // streams, and codegen-only shader changes move it alike (M6), so its bound covers that
         // spread.
-        CHECK(trail <= 15.0);
-        CHECK(directTrail <= 38.0);
+        CHECK(m.trail <= 15.0);
+        CHECK(m.directTrail <= 38.0);
     }
 }
 
