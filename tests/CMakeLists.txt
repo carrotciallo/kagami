@@ -252,6 +252,7 @@ add_test(NAME runtime.replay.record
 set_tests_properties(runtime.replay.record PROPERTIES FIXTURES_SETUP replay_session)
 add_test(NAME runtime.replay.determinism
     COMMAND "${CMAKE_COMMAND}"
+            -DPARALLEL=ON
             "-DRUN=${_kagami_run}$<TARGET_FILE:kagami_replay_probe>;replay;${_kagami_session}" -DRUNS=3
             -P "${PROJECT_SOURCE_DIR}/cmake/KagamiCompareRuns.cmake")
 set_tests_properties(runtime.replay.determinism PROPERTIES FIXTURES_REQUIRED replay_session)
@@ -311,9 +312,8 @@ else()
     set(_kagami_validation_passes sync gpuav)
 endif()
 
-# GPU tests hold one of two locks: gpu.renderer (renderer and render-demo suites) or gpu.other
-# (everything else), so ctest -j2 or higher runs two GPU tests at once and the serial GPU time
-# splits roughly in half. apps.mirror0.perf holds both and measures on an otherwise idle queue.
+# Keep two GPU lanes. Split the two long FIFO window passes across them and reserve both
+# locks for performance measurements, which need an otherwise idle queue.
 
 # Cooked Mirror-0 room (assets.mirror0.cook) for the runtime and MCP suites.
 set(_kagami_mirror0_definitions KAGAMI_MIRROR0_ASSET_DIR="${KAGAMI_MIRROR0_ASSET_DIR}")
@@ -422,10 +422,23 @@ if(NOT CMAKE_CROSSCOMPILING)
             FAIL_REGULAR_EXPRESSION "${_kagami_validation_log_pattern}"
             ENVIRONMENT "KAGAMI_TEST_VALIDATION=${_pass};${_kagami_gpu_test_env}")
     endforeach()
+    # The ASan orbit gate alone takes about a minute. Run it on the shorter lane; the
+    # complementary filters keep every non-smoke case in exactly one sync invocation.
+    set(_quality_tests renderer.gpu.quality.sync)
+    set(_quality_filter)
+    if(KAGAMI_SANITIZER)
+        set(_orbit_file "*renderer_specular_test.cpp")
+        set(_quality_filter "--source-file-exclude=${_orbit_file}")
+        add_test(NAME renderer.gpu.quality.orbit.sync COMMAND kagami_renderer_gpu_tests
+            "--test-suite-exclude=gpu-smoke" "--source-file=${_orbit_file}")
+        list(APPEND _quality_tests renderer.gpu.quality.orbit.sync)
+        set_tests_properties(renderer.gpu.quality.orbit.sync PROPERTIES RESOURCE_LOCK gpu.other)
+    endif()
     add_test(NAME renderer.gpu.quality.sync
-        COMMAND kagami_renderer_gpu_tests "--test-suite-exclude=gpu-smoke")
-    set_tests_properties(renderer.gpu.quality.sync PROPERTIES
-        SKIP_RETURN_CODE 77 LABELS "gpu;gpu-quality" RESOURCE_LOCK gpu.renderer TIMEOUT 1800
+        COMMAND kagami_renderer_gpu_tests "--test-suite-exclude=gpu-smoke" ${_quality_filter})
+    set_tests_properties(renderer.gpu.quality.sync PROPERTIES RESOURCE_LOCK gpu.renderer)
+    set_tests_properties(${_quality_tests} PROPERTIES
+        SKIP_RETURN_CODE 77 LABELS "gpu;gpu-quality" TIMEOUT 1800
         FAIL_REGULAR_EXPRESSION "${_kagami_validation_log_pattern}"
         ENVIRONMENT "KAGAMI_TEST_VALIDATION=sync;${_kagami_gpu_test_env}")
 
@@ -533,8 +546,12 @@ if(NOT CMAKE_CROSSCOMPILING)
                 COMMAND sh -c "\"$1\" --probe-only && exec sh \"$2\" \"$1\"" sh
                         $<TARGET_FILE:kagami_rhi_wayland_tests>
                         "${CMAKE_CURRENT_SOURCE_DIR}/support/headless_wayland.sh")
+            set(_wsi_lock gpu.other)
+            if(_pass STREQUAL "gpuav")
+                set(_wsi_lock gpu.renderer)
+            endif()
             set_tests_properties(rhi.wayland.${_pass} PROPERTIES
-                SKIP_RETURN_CODE 77 LABELS "gpu;display" RESOURCE_LOCK gpu.other
+                SKIP_RETURN_CODE 77 LABELS "gpu;display" RESOURCE_LOCK ${_wsi_lock}
                 FAIL_REGULAR_EXPRESSION "${_kagami_validation_log_pattern}"
                 ENVIRONMENT
                 "KAGAMI_TEST_VALIDATION=${_pass};${_kagami_gpu_test_env};KAGAMI_WESTON_RENDERER=gl")
@@ -630,6 +647,7 @@ add_test(NAME runtime.input_replay.record
 set_tests_properties(runtime.input_replay.record PROPERTIES FIXTURES_SETUP input_replay_session)
 add_test(NAME runtime.input_replay.determinism
     COMMAND "${CMAKE_COMMAND}"
+            -DPARALLEL=ON
             "-DRUN=${_kagami_run}$<TARGET_FILE:kagami_input_replay_probe>;replay;${_kagami_input_session}"
             -DRUNS=3 -P "${PROJECT_SOURCE_DIR}/cmake/KagamiCompareRuns.cmake")
 set_tests_properties(runtime.input_replay.determinism PROPERTIES
@@ -658,6 +676,11 @@ add_library(kagami_ldr_flip STATIC support/ldr_flip.cpp)
 target_include_directories(kagami_ldr_flip PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/support")
 target_link_libraries(kagami_ldr_flip PUBLIC kagami::core)
 kagami_configure_target(kagami_ldr_flip)
+# The scalar reference convolutions dominate Debug image comparisons. Keep the same FP
+# and sanitizer flags, but inline the per-tap span/vector accesses in this test-only library.
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU" AND NOT MSVC)
+    target_compile_options(kagami_ldr_flip PRIVATE "$<$<CONFIG:Debug>:-O2>")
+endif()
 
 add_executable(kagami_ldr_flip_tests renderer/ldr_flip_test.cpp)
 target_link_libraries(kagami_ldr_flip_tests PRIVATE kagami_ldr_flip doctest::doctest_with_main)
