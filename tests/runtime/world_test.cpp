@@ -233,4 +233,20 @@ TEST_CASE("spin advances by the fixed step and interpolation blends previous and
           half.registry().get<Transform>(entity)->rotation);
 }
 
+TEST_CASE("a static entity renders its stored transform at every interpolation alpha") {
+    // The renderer keys lighting history on the light's bytes, so a static light must not drift.
+    World world = make(baseScene());
+    SpawnEntity light = spotLight();
+    light.transform.rotation = normalize(Quat{0.3F, -0.5F, 0.2F, 0.78F});
+    const Entity entity = spawn(world, light);
+    const Transform stored = *world.registry().get<Transform>(entity);
+    for (std::uint64_t step = 1; step < 64; ++step) {
+        world.advance((kTickNs * step) / 7);
+        const Transform rendered = world.renderTransform(entity);
+        CHECK(rendered.position == stored.position);
+        CHECK(rendered.rotation == stored.rotation);
+        CHECK(rendered.scale == stored.scale);
+    }
+}
+
 } // namespace kagami::runtime
