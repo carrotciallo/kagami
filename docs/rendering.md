@@ -461,9 +461,10 @@ only further bounces from the cache.
   the box in the M6 opaque control (#58) from 0.905 to 0.939, but leaked light in the A4 room:
   R-GI p95 0.224 and FLIP 0.069, over the 0.20 and 0.06 gates (0.180 and 0.045 with `L + 1`).
 - The M6 opaque control uses the glass view with transmission zero, 64 TAAU frames at scale 1
-  (last 16 averaged) against 1024 spp Converge. With §4.2 temporal visibility the floor measures
-  0.959 (gate 0.95), the spheres 0.943–0.949 and the box 0.905 (gate 0.90), all at most 1.05,
-  using the glass view's capped means. The remaining sphere and box gap is open (#58).
+  (last 16 averaged) against 1024 spp Converge. With §4.2 temporal visibility and the miss
+  bounce below, capped means rose from 0.959 to 0.971 on the floor, 0.943–0.949 to
+  0.964/0.972/0.969 on the spheres and 0.905 to 0.962 on the box (#58). Lower bounds in that
+  order are 0.96, 0.955, 0.96, 0.96 and 0.95; all upper bounds remain 1.05.
 - Each vertex adds its indirect estimate, as `uint32` fixed point, to a staging accumulation buffer
   (32 MiB) with `InterlockedAdd`.
 - `cache_resolve` folds the staging sums into an EMA capped at 32 samples, clears the staging
@@ -474,11 +475,12 @@ only further bounces from the cache.
 - A path terminates in the cache once the ray-cone footprint `spread · t` exceeds the cell size,
   or at bounce 2, whichever comes first.
 - Lookups are done only on hits whose geometric normal faces the ray.
-- A missing entry (a cell no training path has reached yet) returns 0, except at `spec_trace`
-  hits: there it takes one cosine-sampled diffuse bounce, ending in NEE plus the cache at the next
-  hit. Moving objects enter new cells every frame, and ending such paths dark turned their
-  reflections black (M4, gate D-c). In `gi_trace` the same bounce cost 1.5 ms on A4, so GI
-  still ends dark there. Back faces always return 0.
+- A front-facing miss at a secondary vertex now shares the existing glossy ray with diffuse
+  transport. Rough dielectrics use one cosine sample and the same specular-to-diffuse scaling
+  as a cache hit. Other materials choose by albedo, dividing by the chosen lobe probability.
+  Diffuse transmission samples the back hemisphere in proportion to its albedo. The next hit
+  ends in NEE plus a lookup, never another miss bounce. No new lookup radius or training density.
+  This also covers moving objects entering fresh cells (M4, D-c); back faces remain uncached.
 
 **Leak control**: the normal axis in the key, front-face-only lookups, and ray-origin offsetting
 (Charter §9.3).
@@ -1380,6 +1382,11 @@ TAAU from at most 1920×1080 internal. At the fixed 0.75 scale the span is 9.88 
 passes ≈ 8.5, `taau` 0.27, `drt` 0.22 at 1440p). With dynamic resolution and a 6.5 ms lighting
 budget (§7.3) it is 7.30 ms median, 7.42 ms p95, and the 8.0 ms A4 gate is restored
 (`apps/mirror0/perf.cpp`). Internal target memory stays at the nominal 1080p allocation.
+
+**M6 indirect transport (#58)**: a separate diffuse miss ray measured 8.179 ms on A4
+(gi_trace 3.430). Sharing the glossy ray instead measured 7.169 ms (gi_trace 2.449), with
+R-GI p95 0.185 and FLIP 0.047. A4 has no glass; it selects the opaque GI entry point and
+never needs the interface loop. These are 400-frame runs with dynamic resolution (§7.3).
 
 **Glass-heavy line (M6, 2026-12-11)**: A4 has no glass, so translucency has its own line. In
 the §9.2 glass view at 1080p internal (TAAU at scale 1), the translucent passes, composite

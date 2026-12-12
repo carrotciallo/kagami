@@ -327,12 +327,13 @@ TEST_CASE("M6 opaque control: jittered shadows and sparse GI preserve surface me
     const renderer::FrameReadback reference = view.reference(glassCamera());
     const Run run = runRealtime(view, [](std::uint32_t) { return glassCamera(); }, kFrames, kTail);
     const auto stats = perObject(reference, run.sum, run.sum2, kTail);
-    // DI temporal visibility (docs/rendering.md §4.2) raised the floor from 0.931 to 0.959. The
-    // spheres (0.943-0.949) and the box (0.905) are still short of the reference (#58).
+    // DI temporal visibility raised the floor to 0.959. One bounce on a cache miss (§5.1)
+    // also lifts the spheres from 0.943-0.949 and the box from 0.905 (#58).
+    constexpr std::array<double, kObjects> kMinimum{0.96, 0.955, 0.96, 0.96, 0.95};
     for (std::size_t i = 0; i < kObjects; ++i) {
         CAPTURE(kObjectNames.at(i));
         MESSAGE("opaque mean ratio " << stats.at(i).ratio);
-        CHECK(stats.at(i).ratio >= (i == 0 ? 0.95 : 0.90));
+        CHECK(stats.at(i).ratio >= kMinimum.at(i));
         CHECK(stats.at(i).ratio <= 1.05);
     }
 }
