@@ -182,7 +182,7 @@ struct ReferenceParams
 {
     FrameConstants* frame;
     uint radiance;
-    uint padding;
+    float fogExtinction;
 };
 
 struct AccumulateParams

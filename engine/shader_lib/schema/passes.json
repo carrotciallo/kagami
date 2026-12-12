@@ -622,6 +622,11 @@
           "name": "radiance",
           "type": "uint32",
           "doc": "Rgba32Float: one path-traced radiance sample per pixel (docs/rendering.md §3.3)."
+        },
+        {
+          "name": "fogExtinction",
+          "type": "float",
+          "doc": "Homogeneous reference fog absorption per meter, zero disables fog."
         }
       ]
     },

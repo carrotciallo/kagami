@@ -24,8 +24,8 @@
 //   samples always collect them; so do emissive surfaces NEE leaves out (blended, cut-out,
 //   transmissive). The camera sees directional disks (suns) directly.
 // Light proxies (kInstanceLightProxy) show their emission to the camera only; deeper vertices
-// see the analytic rect instead. Excluded: radiance cache, denoiser, TAAU, particles; fog comes
-// with the froxel milestone.
+// see the analytic rect instead. The M7 reference fog first models pure absorption.
+// Excluded: radiance cache, denoiser, TAAU and particles.
 
 import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
@@ -172,6 +172,28 @@ Visibility shadowRay(FrameConstants* frame, float3 origin, float3 direction, flo
     return r;
 }
 
+// Beer–Lambert absorption over the part of the segment inside the camera-centered test volume.
+// Origin and direction are camera relative; direction is unit length.
+float fogTransmittance(float3 origin, float3 direction, float distance)
+{
+    if (gParams.fogExtinction == 0.0)
+    {
+        return 1.0;
+    }
+    const float radius = 100.0;
+    float projected = dot(origin, direction);
+    float3 closest = origin - projected * direction;
+    float halfChordSquared = radius * radius - dot(closest, closest);
+    if (halfChordSquared <= 0.0)
+    {
+        return 1.0;
+    }
+    float halfChord = sqrt(halfChordSquared);
+    float enter = max(-projected - halfChord, 0.0);
+    float leave = min(-projected + halfChord, distance);
+    return exp(-gParams.fogExtinction * max(leave - enter, 0.0));
+}
+
 float maxComponent(float3 c)
 {
     return max(c.x, max(c.y, c.z));
@@ -216,10 +238,12 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
                     float w = previousUnsampled
                                   ? 1.0
                                   : powerHeuristic(previousPdf, lightSelectionPdf(frame, i) * lh.pdf);
-                    radiance += throughput * lh.radiance * w;
+                    radiance += throughput * lh.radiance * w *
+                                fogTransmittance(origin, direction, lh.distance);
                 }
             }
         }
+        throughput *= fogTransmittance(origin, direction, found ? hit.distance : 1e30);
         if (!found)
         {
             float3 environment = environmentRadiance(frame, direction);
@@ -304,7 +328,8 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
                     {
                         w = powerHeuristic(ls.pdf, bsdfPdf(frame.bsdfLuts, m, v, ls.direction, inside));
                     }
-                    radiance += throughput * contribution * vis.transmittance * w;
+                    radiance += throughput * contribution * vis.transmittance * w *
+                                fogTransmittance(shadowOrigin, ls.direction, ls.distance);
                 }
             }
         }

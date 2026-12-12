@@ -166,6 +166,57 @@ void checkLitPlane(std::span<const renderer::LightDesc> lights,
 
 } // namespace
 
+TEST_CASE("M7 reference fog: homogeneous extinction matches Beer–Lambert") {
+    const RendererFixture f;
+    const auto quad = f.addMesh(makeQuad());
+    const auto emitter = f.addMaterial(
+        {.baseColorFactor = {0.0F, 0.0F, 0.0F, 1.0F}, .emissive = {1.0F, 1.0F, 1.0F}});
+    const auto camera = cameraAt({});
+    const auto close = placeAt({0.0, 0.0, -5.0}, {10.0F, 10.0F, 1.0F});
+    const auto far = placeAt({0.0, 0.0, -150.0}, {200.0F, 200.0F, 1.0F});
+    const renderer::FrameTarget target{.extent = kExtent, .readbacks = Readback::Radiance};
+    renderer::FrameDesc frame{.camera = camera,
+                              .previousCamera = camera,
+                              .environment = {.radiance = {1.0F, 1.0F, 1.0F}},
+                              .directLighting = false,
+                              .indirectLighting = false,
+                              .accumulation = renderer::Accumulation::Converge};
+    const std::size_t center = ((kExtent.height / 2) * kExtent.width) + (kExtent.width / 2);
+    CHECK(meanRadiance(f.render(frame, target), center) == doctest::Approx(1.0));
+    constexpr float kExtinction = 0.025F;
+    frame.referenceFogExtinction = kExtinction;
+    // Switch extinction without a caller reset so this also checks Converge history invalidation.
+    unwrap(f.device->beginFrame(), "beginFrame");
+    unwrap(f.renderer->renderFrame(frame, target), "renderFrame with changed extinction");
+    const double sky = meanRadiance(value(f.renderer->readback(), "readback"), center);
+    CHECK(sky == doctest::Approx(std::exp(-100.0 * kExtinction)).epsilon(0.001));
+
+    for (const auto& [placement, distance] : {std::pair{close, 5.0}, std::pair{far, 100.0}}) {
+        const std::array instances{renderer::InstanceDesc{
+            .mesh = quad, .material = emitter, .current = placement, .previous = placement}};
+        frame.instances = instances;
+        const double value = meanRadiance(f.render(frame, target), center);
+        CAPTURE(distance);
+        CHECK(value == doctest::Approx(std::exp(-distance * kExtinction)).epsilon(0.001));
+    }
+
+    // A light along +Z contributes through 105 m of fog to the plane, then 5 m to the camera.
+    const auto matte = f.addMaterial(
+        {.baseColorFactor = {0.5F, 0.5F, 0.5F, 1.0F}, .metallic = 0.0F, .specular = 0.0F});
+    const std::array instances{renderer::InstanceDesc{
+        .mesh = quad, .material = matte, .current = close, .previous = close}};
+    const std::array lights{renderer::LightDesc{
+        .type = renderer::LightType::Directional, .placement = placeAt({}), .intensity = 10.0F}};
+    frame.instances = instances;
+    frame.lights = lights;
+    frame.directLighting = true;
+    const double litInFog = meanRadiance(f.render(frame, target), center);
+    frame.referenceFogExtinction = 0.0F;
+    const double litInVacuum = meanRadiance(f.render(frame, target), center);
+    REQUIRE(litInVacuum > 0.0);
+    CHECK(litInFog / litInVacuum == doctest::Approx(std::exp(-110.0 * kExtinction)).epsilon(0.001));
+}
+
 TEST_CASE("M0 furnace: dielectric, conductor and rough glass conserve energy at every roughness") {
     constexpr std::array<float, 5> kRoughness{0.0F, 0.25F, 0.5F, 0.75F, 1.0F};
     for (const float roughness : kRoughness) {

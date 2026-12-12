@@ -418,6 +418,13 @@ sky pixels already include it.
 - **Integration**: front to back. Opaque and translucent surfaces sample it. This is the only path
   for god rays.
 
+**M7 draft reference fixture**: Converge accepts an extinction coefficient (m⁻¹) for a
+homogeneous, purely absorbing, camera-centered volume of radius 100 m. Each path and
+shadow segment uses Beer–Lambert attenuation only along its intersection with the volume.
+The analytic gate checks vacuum, a surface inside the volume, a surface beyond its boundary,
+and a ray to the environment. Height falloff, scattering events, and the real-time froxel
+volume are subsequent steps.
+
 ## 5. Indirect Lighting
 
 ### 5.1 World-space radiance cache
