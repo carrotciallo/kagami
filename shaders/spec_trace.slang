@@ -87,7 +87,7 @@ void specTraceMain(uint3 id : SV_DispatchThreadID)
     float3 radiance = mirror ? mirrorEmission(frame, origin, direction, found, x, 0.0) : float3(0.0);
     if (found)
     {
-        radiance += vertexDirect(frame, x, random) + vertexIndirect(frame, x, kSpecTextureLod, true, random);
+        radiance += vertexDirect(frame, x, random) + vertexIndirect(frame, x, kSpecTextureLod, random);
     }
     else if (!mirror)
     {

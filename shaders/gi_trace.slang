@@ -24,7 +24,8 @@ static const float kGiTextureLod = 2.0;
 
 // The initial reservoir at `r`: one candidate whose area-measure pdf is the cosine pdf times G.
 // A miss returns its environment light in `missed` instead.
-GiReservoir initialReservoir(FrameConstants* frame, DiReceiver r, inout Random random, out BsdfValue missed)
+GiReservoir initialReservoir(FrameConstants* frame, DiReceiver r, bool glass, inout Random random,
+                             out BsdfValue missed)
 {
     missed.diffuse = float3(0.0);
     missed.specular = float3(0.0);
@@ -50,9 +51,21 @@ GiReservoir initialReservoir(FrameConstants* frame, DiReceiver r, inout Random r
         missed.specular = f.specular * incident;
         return s;
     }
-    float3 radiance = vertexDirect(frame, x, random) + vertexIndirect(frame, x, kGiTextureLod, false, random);
+    // Reconnect to the first interface, never through it to the far-side cache cell.
     s.position = x.position;
     s.normal = packOctahedral(x.geometric);
+    float3 radiance = float3(0.0);
+    float3 throughput = float3(1.0);
+    bool shade = true;
+    if (glass && x.lobes.dielectric > 0.0)
+    {
+        shade = followInterfaces(frame, kGiTextureLod, random, x, radiance, throughput);
+    }
+    if (shade)
+    {
+        radiance += throughput * (vertexDirect(frame, x, random) +
+                                  vertexIndirect(frame, x, kGiTextureLod, random));
+    }
     s.radiance = packRgb9e5(radiance);
     float g = geometryTerm(s, r);
     s.weight = g > 0.0 && giTarget(s, r) > 0.0 ? 1.0 / (pdf * g) : 0.0;
@@ -92,9 +105,7 @@ GiReservoir temporalReuse(FrameConstants* frame, GiReservoir current, DiReceiver
     return stream.finish();
 }
 
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void giTraceMain(uint3 id : SV_DispatchThreadID)
+void giTrace(uint3 id, bool glass)
 {
     FrameConstants* frame = gParams.frame;
     if (any(id.xy >= frame.extent))
@@ -110,7 +121,7 @@ void giTraceMain(uint3 id : SV_DispatchThreadID)
     }
     Random random = Random(id.xy, frame.frameIndex, 7);
     BsdfValue missed;
-    GiReservoir reservoir = initialReservoir(frame, r, random, missed);
+    GiReservoir reservoir = initialReservoir(frame, r, glass, random, missed);
     addDiffuse(gParams.signals, id.xy, missed.diffuse, kMaxHitDistance, frame.exposure);
     addSpecular(gParams.signals, id.xy, missed.specular, kMaxHitDistance, frame.exposure);
     if (gParams.temporal != 0)
@@ -124,4 +135,19 @@ void giTraceMain(uint3 id : SV_DispatchThreadID)
         }
     }
     gParams.reservoirs[index] = reservoir;
+}
+
+// Keep interface tracing out of the opaque kernel's register footprint (§12).
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void giTraceMain(uint3 id : SV_DispatchThreadID)
+{
+    giTrace(id, false);
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void giTraceGlassMain(uint3 id : SV_DispatchThreadID)
+{
+    giTrace(id, true);
 }

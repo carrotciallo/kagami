@@ -18,7 +18,7 @@ import "common/trace.slang";
 // the viewer's side, used to offset the shadow ray; light from behind it reaches only a diffuse
 // transmitter (§3.1).
 float3 sampleDirect(FrameConstants* frame, float3 p, float3 geometric, float3 n, float3 v, BsdfLobes lobes,
-                    inout Random random)
+                    inout Random random, bool interfaceOnly = false)
 {
     uint kind;
     LightSample ls = sampleEmitters(frame, p, float3(random.next(), random.next2()), kind);
@@ -33,6 +33,12 @@ float3 sampleDirect(FrameConstants* frame, float3 p, float3 geometric, float3 n,
     if (!any(contribution > 0.0))
     {
         return float3(0.0);
+    }
+    // Interface NEE stops at further glass (§9.5); only opaque vertices see through it.
+    if (interfaceOnly)
+    {
+        return segmentClear(frame, origin, ls.direction, ls.distance, kTlasMaskOpaque | kTlasMaskTransmissive)
+                   ? contribution : float3(0.0);
     }
     return contribution * shadowTransmittance(frame, origin, ls.direction, ls.distance);
 }

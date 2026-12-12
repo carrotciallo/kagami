@@ -147,6 +147,76 @@ float3 vertexDirect(FrameConstants* frame, PathVertex x, inout Random random)
     return sampleDirect(frame, x.position, x.geometric, x.material.normal, x.v, x.lobes, random);
 }
 
+// Interfaces the refracted path crosses (§9.2). From kRefractionRouletteInterface on, Russian
+// roulette on the throughput ends absorbed paths early. A path still going after the last one takes
+// a terminal ray that skips transmissive instances, which keeps the light rough interfaces trap by
+// internal reflection (a 4-interface cap lost 7 % of it at roughness 0.5) at the cost of the
+// remaining bends, Fresnel and absorption.
+static const uint kMaxRefractionInterfaces = 8;
+static const uint kRefractionRouletteInterface = 2;
+
+// Between opaque vertices, NEE owns sampled emitters with weight one. After refraction or
+// delta reflection even interface NEE stops (§9.5). A miss still sees the unsampled uniform
+// environment. Return interface light separately from the weight of the next opaque vertex.
+bool followInterfaces(FrameConstants* frame, float lod, inout Random random, inout PathVertex x,
+                      out float3 light, out float3 throughput)
+{
+    light = float3(0.0);
+    throughput = float3(1.0);
+    bool caustic = false;
+    [loop]
+    for (uint i = 0; i < kMaxRefractionInterfaces && x.lobes.dielectric > 0.0; ++i)
+    {
+        bool volume = x.material.thickness > 0.0;
+        bool inside = volume && !x.frontFace;
+        if (inside)
+        {
+            throughput *= volumeTransmittance(x.material, x.distance);
+        }
+        if (!directLightingOn(frame))
+        {
+            light += throughput * vertexDirect(frame, x, random);
+        }
+        else if (!caustic)
+        {
+            BsdfLobes lobes = inside ? decompose(frame.bsdfLuts, x.material, x.v, true) : x.lobes;
+            light += throughput * sampleDirect(frame, x.position, x.geometric, x.material.normal, x.v,
+                                               lobes, random, true);
+        }
+        BsdfSample bs = sampleBsdf(frame.bsdfLuts, x.material, x.v, float3(random.next(), random.next2()), inside);
+        if (bs.pdf <= 0.0 || all(bs.weight <= 0.0))
+        {
+            return false;
+        }
+        caustic = caustic || bs.transmitted || bs.delta;
+        throughput *= bs.weight;
+        if (i >= kRefractionRouletteInterface)
+        {
+            float survive = saturate(max(throughput.x, max(throughput.y, throughput.z)));
+            if (random.next() >= survive)
+            {
+                return false;
+            }
+            throughput /= survive;
+        }
+        float3 direction = bs.transmitted && !volume ? -x.v : bs.direction;
+        float3 side = bs.transmitted || bs.diffuseTransmitted ? -x.geometric : x.geometric;
+        float below = dot(direction, side);
+        if (below <= 0.0)
+        {
+            direction = normalize(direction - 2.0 * below * side + 1e-4 * side);
+        }
+        float3 origin = offsetRayOrigin(x.position, side);
+        uint mask = i + 1 == kMaxRefractionInterfaces ? kRayMaskAll & ~kTlasMaskTransmissive : kRayMaskAll;
+        if (!traceVertex(frame, origin, direction, lod, mask, x))
+        {
+            light += throughput * missRadiance(frame, direction);
+            return false;
+        }
+    }
+    return true;
+}
+
 // A cosine-distributed direction around shading normal `n`. Shading normals of tessellated
 // surfaces send some samples below the geometric surface; those are mirrored across it instead of
 // dropped, which would darken curved surfaces.
@@ -250,58 +320,54 @@ bool sampleSpecularLobe(BsdfLobes lobes, float3 n, float3 geometric, float3 v, i
     return all(isfinite(weight));
 }
 
-// Indirect light hit `x` sends back: the cache for its diffuse lobe and, for its specular lobe,
-// either the same light (rough dielectrics, whose specular lobe sees about what the diffuse one
-// does) or, with probability equal to the specular share, one reflection ray ending at the next
-// hit (NEE plus cache there). Tracing only glossy and metallic hits keeps the extra ray from
-// stalling whole waves on the common rough surfaces.
-// Indirect diffuse light at a front-facing hit whose cache cell no training path has reached: one
-// cosine-sampled bounce ending in NEE plus the cache at the next hit. A moving object enters new
-// cells every frame; without this its reflections go dark until the cache learns them.
-float3 uncachedIndirect(FrameConstants* frame, PathVertex x, float lod, inout Random random)
-{
-    float3 direction = sampleDiffuseDirection(x.material.normal, x.geometric, random.next2());
-    PathVertex y;
-    if (!traceVertex(frame, offsetRayOrigin(x.position, x.geometric), direction, lod, kRayMaskAll, y))
-    {
-        return layeredDiffuse(x.lobes) * missRadiance(frame, direction);
-    }
-    return layeredDiffuse(x.lobes) * (vertexDirect(frame, y, random) + cachedIndirect(frame, y));
-}
-
-// `traceMisses` adds that bounce on cache misses. spec_trace takes it: a reflection shows the miss
-// directly. gi_trace does not: on A4 it cost 1.5 ms there, for light the denoiser spreads anyway.
-float3 vertexIndirect(FrameConstants* frame, PathVertex x, float lod, bool traceMisses, inout Random random)
+// On a cache miss, share the one secondary ray between diffuse and glossy transport.
+// A cached rough dielectric estimates both from its diffuse radiance. On a miss use the
+// same approximation with a fresh cosine sample. Smooth surfaces pick one lobe by albedo.
+float3 vertexIndirect(FrameConstants* frame, PathVertex x, float lod, inout Random random)
 {
     float3 radiance = float3(0.0);
-    // uncachedIndirect returns layeredDiffuse times its bounce: none to trace on glass and metal.
-    if (x.cacheable && !cacheLookup(frame, x.position, x.geometric, radiance) && traceMisses &&
-        any(layeredDiffuse(x.lobes) > 0.0))
+    bool missing = false;
+    if (x.cacheable)
     {
-        radiance = uncachedIndirect(frame, x, lod, random);
+        missing = !cacheLookup(frame, x.position, x.geometric, radiance);
     }
     float3 specular = specularAlbedo(x.lobes, dot(x.material.normal, x.v));
-    // The cache holds the diffuse reflection and transmission together (cache.slang).
     float3 diffuse = layeredDiffuse(x.lobes) + layeredTransmission(x.lobes);
     bool smoothCoat = x.lobes.coat > 0.0 && x.lobes.coatRoughness < kSpecTraceMaxRoughness;
-    if (baseRoughness(x.lobes) >= kSpecTraceMaxRoughness && !smoothCoat && all(diffuse > kMinCacheDiffuse))
+    bool rough = baseRoughness(x.lobes) >= kSpecTraceMaxRoughness && !smoothCoat &&
+                 all(diffuse > kMinCacheDiffuse);
+    if (rough && !missing)
     {
         return radiance * (1.0 + specular / diffuse);
     }
-    float share = specularShare(specular, x.lobes);
-    if (random.next() >= share)
-    {
-        return radiance;
-    }
+    float share = rough ? 0.0 : specularShare(specular, x.lobes);
     float3 direction;
     float3 weight;
-    if (!sampleSpecularLobe(x.lobes, x.material.normal, x.geometric, x.v, random, direction, weight))
+    bool behind = false;
+    if (rough || random.next() >= share)
     {
-        return radiance;
+        if (!missing || !any(diffuse > 0.0))
+        {
+            return radiance;
+        }
+        float back = diffuseTransmissionShare(x.lobes);
+        behind = back > 0.0 && random.next() < back;
+        direction = behind ? sampleDiffuseDirection(-x.material.normal, -x.geometric, random.next2())
+                           : sampleDiffuseDirection(x.material.normal, x.geometric, random.next2());
+        weight = behind ? layeredTransmission(x.lobes) / back : layeredDiffuse(x.lobes) / (1.0 - back);
+        weight *= rough ? 1.0 + specular / diffuse : float3(1.0 / (1.0 - share));
     }
-    weight /= share;
+    else
+    {
+        if (!sampleSpecularLobe(x.lobes, x.material.normal, x.geometric, x.v, random, direction, weight))
+        {
+            return radiance;
+        }
+        weight /= share;
+    }
+    float3 origin = offsetRayOrigin(x.position, behind ? -x.geometric : x.geometric);
     PathVertex y;
-    if (!traceVertex(frame, offsetRayOrigin(x.position, x.geometric), direction, lod, kRayMaskAll, y))
+    if (!traceVertex(frame, origin, direction, lod, kRayMaskAll, y))
     {
         return radiance + weight * missRadiance(frame, direction);
     }
