@@ -298,6 +298,7 @@ Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d
     lighting =
         (materialFlags & gpu::kMaterialExtension) != 0U ? pipelines.extended : pipelines.base;
     if (transmissiveInstances) {
+        lighting.cacheUpdate = pipelines.cacheUpdateGlass;
         lighting.giTrace = pipelines.giTraceGlass;
     }
     for (std::size_t b = 0; b < kVisBuckets; ++b) {

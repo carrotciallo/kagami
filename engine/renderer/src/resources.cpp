@@ -214,6 +214,7 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
         ComputeEntry{"cache_base", "cacheUpdateMain", &pipelines.base.cacheUpdate},
         ComputeEntry{"cache", "cacheUpdateMain", &pipelines.extended.cacheUpdate},
         ComputeEntry{"cache", "cacheResolveMain", &pipelines.cacheResolve},
+        ComputeEntry{"cache", "cacheUpdateGlassMain", &pipelines.cacheUpdateGlass},
         ComputeEntry{"gi_trace_base", "giTraceMain", &pipelines.base.giTrace},
         ComputeEntry{"gi_trace", "giTraceMain", &pipelines.extended.giTrace},
         ComputeEntry{"gi_trace", "giTraceGlassMain", &pipelines.giTraceGlass},

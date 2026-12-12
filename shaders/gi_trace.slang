@@ -24,8 +24,8 @@ static const float kGiTextureLod = 2.0;
 
 // The initial reservoir at `r`: one candidate whose area-measure pdf is the cosine pdf times G.
 // A miss returns its environment light in `missed` instead.
-GiReservoir initialReservoir(FrameConstants* frame, DiReceiver r, bool glass, inout Random random,
-                             out BsdfValue missed)
+GiReservoir initialReservoir<let kGlass : bool>(FrameConstants* frame, DiReceiver r,
+                                                inout Random random, out BsdfValue missed)
 {
     missed.diffuse = float3(0.0);
     missed.specular = float3(0.0);
@@ -57,7 +57,7 @@ GiReservoir initialReservoir(FrameConstants* frame, DiReceiver r, bool glass, in
     float3 radiance = float3(0.0);
     float3 throughput = float3(1.0);
     bool shade = true;
-    if (glass && x.lobes.dielectric > 0.0)
+    if (kGlass && x.lobes.dielectric > 0.0)
     {
         shade = followInterfaces(frame, kGiTextureLod, random, x, radiance, throughput);
     }
@@ -102,7 +102,7 @@ GiReservoir temporalReuse(FrameConstants* frame, GiReservoir current, DiReceiver
     return stream.finish();
 }
 
-void giTrace(uint3 id, bool glass)
+void giTrace<let kGlass : bool>(uint3 id)
 {
     FrameConstants* frame = gParams.frame;
     if (any(id.xy >= frame.extent))
@@ -118,7 +118,7 @@ void giTrace(uint3 id, bool glass)
     }
     Random random = Random(id.xy, frame.frameIndex, 7);
     BsdfValue missed;
-    GiReservoir reservoir = initialReservoir(frame, r, glass, random, missed);
+    GiReservoir reservoir = initialReservoir<kGlass>(frame, r, random, missed);
     addDiffuse(gParams.signals, id.xy, missed.diffuse, kMaxHitDistance, frame.exposure);
     addSpecular(gParams.signals, id.xy, missed.specular, kMaxHitDistance, frame.exposure);
     if (gParams.temporal != 0)
@@ -134,17 +134,19 @@ void giTrace(uint3 id, bool glass)
     gParams.reservoirs[index] = reservoir;
 }
 
-// Keep interface tracing out of the opaque kernel's register footprint (§12).
+// Keep interface tracing out of the opaque kernel's register footprint and its SPIR-V (§3.1, §12).
+// `kGlass` has to be a compile-time value: with a runtime bool the opaque module kept the
+// interface loop's ray queries, and RADV reserves LDS for each one before removing dead code.
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void giTraceMain(uint3 id : SV_DispatchThreadID)
 {
-    giTrace(id, false);
+    giTrace<false>(id);
 }
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void giTraceGlassMain(uint3 id : SV_DispatchThreadID)
 {
-    giTrace(id, true);
+    giTrace<true>(id);
 }

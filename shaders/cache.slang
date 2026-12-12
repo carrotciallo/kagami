@@ -36,9 +36,7 @@ struct TrainingVertex
 
 [[vk::push_constant]] ConstantBuffer<CacheUpdateParams> gUpdate;
 
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void cacheUpdateMain(uint3 id : SV_DispatchThreadID)
+void cacheUpdate<let kGlass : bool>(uint3 id)
 {
     FrameConstants* frame = gUpdate.frame;
     if (any(id.xy >= (frame.extent + 7) / 8) || (frame.flags & kFrameIndirectLighting) == 0)
@@ -103,8 +101,8 @@ void cacheUpdateMain(uint3 id : SV_DispatchThreadID)
             tail = missRadiance(frame, direction);
             break;
         }
-        float3 light;
-        if (!followInterfaces(frame, kTrainingTextureLod, random, x, light, path[k].throughput))
+        float3 light = float3(0.0);
+        if (kGlass && !followInterfaces(frame, kTrainingTextureLod, random, x, light, path[k].throughput))
         {
             lit[k] = light;
             break;
@@ -131,6 +129,22 @@ void cacheUpdateMain(uint3 id : SV_DispatchThreadID)
                          path[k].diffuse ? tail : float3(0.0));
         }
     }
+}
+
+// As in gi_trace, the interface loop is a compile-time branch, so the opaque kernel's SPIR-V
+// carries none of its ray queries (docs/rendering.md §3.1).
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void cacheUpdateMain(uint3 id : SV_DispatchThreadID)
+{
+    cacheUpdate<false>(id);
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void cacheUpdateGlassMain(uint3 id : SV_DispatchThreadID)
+{
+    cacheUpdate<true>(id);
 }
 
 [[vk::push_constant]] ConstantBuffer<CacheResolveParams> gResolve;
