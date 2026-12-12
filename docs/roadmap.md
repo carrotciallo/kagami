@@ -1,6 +1,6 @@
 # Kagami Engine — Delivery Roadmap
 
-Status: active · Last updated: 2026-12-09 · Revision 4 (Phase 4 Go approved; adds RT optics extensions & multimodal VLM self-verification gates)
+Status: active · Last updated: 2026-12-12 · Revision 4 (Phase 4 Go approved; adds RT optics extensions & multimodal VLM self-verification gates)
 
 This roadmap orders the work defined in [ARCHITECTURE_CHARTER.md](../ARCHITECTURE_CHARTER.md) into phases with measurable exit criteria. It is risk-driven: the earliest phases prove the assumptions the rest of the Charter depends on, and Phase 4 ([prototype.md](./prototype.md)) is an explicit go/no-go gate on the architecture itself.
 
@@ -230,6 +230,14 @@ A recorded LLM-driven session (Claude over stdio, `kagami_mirror0 --offscreen --
 - Engine-owned pure-Slang split-signal spatiotemporal denoiser (Charter §10.4): demodulated opaque Diffuse (`max((1 − metallic) · baseColor, ε)`) and Specular (`max(preintegrated_BRDF_DFG, ε)`) signals with hit distances, diffuse/specular albedo guide buffers, and firefly suppression; emissive, sky/miss, and `roughness ≈ 0` mirror bypass; temporal accumulation with plane-distance/normal/instance disocclusion for diffuse, roughness-blended surface vs. virtual motion vectors (with hit-distance/normal consistency fallback) for specular, fast-history + variance-clamping antilag, and `HistoryResetMask` resets; hit-distance and roughness-guided multi-scale À-Trous spatial filtering; history stabilization and remodulation with the same clamped factors; unbiased `1/N` convergence bypass preserved for furnace/analytic tests and MCP captures.
 - Engine-owned TAAU; dynamic resolution.
 - HDR completion: scRGB, platform display peak-luminance query (`wp-color-management-v1` preferred image description on Linux/Wayland, `IDXGIOutput6::GetDesc1` on Windows via `platform`; `VK_EXT_hdr_metadata` outbound only per Charter §11.3), full ACES 2.0 HDR preset set, AgX and AgX-HDR looks.
+
+**Progress (2026-12-12)**: milestones follow [rendering.md §13](./rendering.md#13-milestones).
+- **Done and merged**: M0 (`reference_pt`, BSDF compensation LUTs, in-house LDR-FLIP), M1 (lights, IES, gobos, physical sky and aerial perspective), M2 (ReSTIR DI), M3 (radiance cache, ReSTIR GI, specular trace), M4 (split-signal denoiser), M4b (lighting performance audit and fixes), and M5 (TAAU and dynamic resolution, with the A4 frame back under 8 ms).
+- **M6, mostly done**: extended BRDFs (clearcoat, sheen, anisotropy, iridescence, thin-walled transmission), double-sided and alpha-cutout geometry, the forward translucent pass with RT refraction, TIR and volume absorption, and particles. Rough glass got interface NEE with MIS, exact delta dielectrics, Russian roulette with a terminal ray, a compute resolve, and its own temporal/spatial denoiser with refraction-anchor reprojection (#50, #60). **Open**: subsurface scattering, decals, Ultra-tier rough transmission and dispersion. In the glass view, opaque surfaces still read 4–10 % under Converge, and the glass shadows miss part of their transmitted indirect light (#58).
+- **M7**: an analytic fog reference is in review (#46). The `Fog` component (density, height falloff, albedo, `g`; schema v7) is decided. The froxel path has not started.
+- **M8**: AgX and peak-aware HDR color math (`core`, #31) and the Wayland `wp-color-management-v1` peak-luminance query (`platform`, #30) have landed. The renderer side (scRGB output, DRT presets, AgX in the output pass, post-processing) is open.
+- **M9**: not started.
+- **Hardware**: M0–M4 pass the split validation suites on Intel Arc B390 (#29). The ANV lighting-time tail after M5 is under investigation (#39). A static-light history bug found there is fixed in #61.
 
 **Exit criteria**
 - Full furnace tests (dielectric, conductor, and transmissive/refractive with multiscatter compensation & TIR energy conservation) and analytic lighting tests within tolerance; FLIP regression suite green (covering opaque, sky/atmosphere, IES, alpha-cutout, glass/prism refraction+TIR+volume absorption, extended BRDFs, volumetric fog, and translucent/particle reference views, verifying translucents do not trigger opaque denoiser noise).
