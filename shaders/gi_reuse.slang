@@ -23,6 +23,7 @@ import "common/sampling.slang";
 import "common/trace.slang";
 
 [[vk::push_constant]] ConstantBuffer<GiReuseParams> gParams;
+[[vk::push_constant]] ConstantBuffer<GiSparseParams> gSparse;
 
 static const float kGoldenAngle = 2.39996323;
 
@@ -165,25 +166,25 @@ void giReuseMain(uint3 id : SV_DispatchThreadID)
 // over the cell's pixels and the next frame's gi_trace reuses.
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void giReuseSparseMain(uint3 id : SV_DispatchThreadID, uniform GiSparseParams p)
+void giReuseSparseMain(uint3 id : SV_DispatchThreadID)
 {
-    FrameConstants* frame = p.frame;
-    uint2 cells = sparseCells(frame.extent, p.block);
+    FrameConstants* frame = gSparse.frame;
+    uint2 cells = sparseCells(frame.extent, gSparse.block);
     if (any(id.xy >= cells))
     {
         return;
     }
     uint index = id.y * cells.x + id.x;
-    uint2 pixel = sparsePixel(id.xy, p.block, p.phase, frame.extent);
-    DiReceiver r = receiverFromGBuffer(frame.bsdfLuts, loadGBuffer(frame, p.gbuffer, pixel));
+    uint2 pixel = sparsePixel(id.xy, gSparse.block, gSparse.phase, frame.extent);
+    DiReceiver r = receiverFromGBuffer(frame.bsdfLuts, loadGBuffer(frame, gSparse.gbuffer, pixel));
     if (!r.valid || (frame.flags & kFrameIndirectLighting) == 0)
     {
-        p.history[index] = emptyGiReservoir();
+        gSparse.history[index] = emptyGiReservoir();
         return;
     }
     Random random = Random(pixel, frame.frameIndex, 9);
-    GiReservoir reservoir = spatialReuse<true>(frame, p.gbuffer, p.reservoirs, p.block, p.phase, pixel,
-                                               p.reservoirs[index], r, random);
+    GiReservoir reservoir = spatialReuse<true>(frame, gSparse.gbuffer, gSparse.reservoirs, gSparse.block,
+                                               gSparse.phase, pixel, gSparse.reservoirs[index], r, random);
     BsdfValue value = evaluateGi(reservoir, r);
     bool lit = reservoir.weight > 0.0 && any(value.diffuse + value.specular > 0.0);
     if (!(lit && visibleFrom(frame, r, reservoir)))
@@ -193,7 +194,7 @@ void giReuseSparseMain(uint3 id : SV_DispatchThreadID, uniform GiSparseParams p)
         reservoir = emptyGiReservoir();
         reservoir.confidence = c;
     }
-    p.history[index] = reservoir;
+    gSparse.history[index] = reservoir;
 }
 
 // Weight of a cell whose receiver fails the §4.2 similarity test against this pixel: it still
@@ -208,25 +209,25 @@ static const float kGiDissimilarWeight = 1e-3;
 // distance d to their receiver, times kGiDissimilarWeight unless the surfaces are similar.
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void giUpsampleMain(uint3 id : SV_DispatchThreadID, uniform GiSparseParams p)
+void giUpsampleMain(uint3 id : SV_DispatchThreadID)
 {
-    FrameConstants* frame = p.frame;
+    FrameConstants* frame = gSparse.frame;
     if (any(id.xy >= frame.extent) || (frame.flags & kFrameIndirectLighting) == 0)
     {
         return;
     }
-    DiReceiver r = receiverFromGBuffer(frame.bsdfLuts, loadGBuffer(frame, p.gbuffer, id.xy));
+    DiReceiver r = receiverFromGBuffer(frame.bsdfLuts, loadGBuffer(frame, gSparse.gbuffer, id.xy));
     if (!r.valid)
     {
         return;
     }
-    uint2 cells = sparseCells(frame.extent, p.block);
-    int2 own = int2(id.xy / p.block);
+    uint2 cells = sparseCells(frame.extent, gSparse.block);
+    int2 own = int2(id.xy / gSparse.block);
     int side = (id.x & 1u) != 0 ? 1 : -1;
     int2 offsets[4];
     offsets[0] = int2(0, 0);
     offsets[1] = int2(side, 0);
-    if (p.block.y == 1u)
+    if (gSparse.block.y == 1u)
     {
         offsets[2] = int2(0, -1);
         offsets[3] = int2(0, 1);
@@ -250,21 +251,21 @@ void giUpsampleMain(uint3 id : SV_DispatchThreadID, uniform GiSparseParams p)
         {
             continue;
         }
-        uint2 at = sparsePixel(uint2(cell), p.block, p.phase, frame.extent);
-        float4 position = gStorageTextures[p.gbuffer.position][at];
+        uint2 at = sparsePixel(uint2(cell), gSparse.block, gSparse.phase, frame.extent);
+        float4 position = gStorageTextures[gSparse.gbuffer.position][at];
         if (position.w <= 0.0)
         {
             continue;
         }
         float3 there = position.xyz * (1.0 - kGBufferPullback);
-        float3 normal = gStorageTextures[p.gbuffer.normal][at].xyz;
+        float3 normal = gStorageTextures[gSparse.gbuffer.normal][at].xyz;
         float2 d = float2(at) - float2(id.xy);
         bool similar = abs(length(there) - depth) < kDiDepthThreshold * depth &&
                        dot(r.material.normal, normal) > kDiNormalThreshold;
         float w = (similar ? 1.0 : kGiDissimilarWeight) / (1.0 + dot(d, d));
         weights += w;
         uint c = uint(cell.y) * cells.x + uint(cell.x);
-        GiReservoir s = p.history[c];
+        GiReservoir s = gSparse.history[c];
         if (s.weight > 0.0 && jacobianInRangeAt(s, there, r.position))
         {
             BsdfValue v = evaluateGi(s, r);
@@ -277,7 +278,7 @@ void giUpsampleMain(uint3 id : SV_DispatchThreadID, uniform GiSparseParams p)
                 distance = length(s.position - r.position);
             }
         }
-        GiMissSample miss = unpackMiss(p.misses[c]);
+        GiMissSample miss = unpackMiss(gSparse.misses[c]);
         if (dot(miss.direction, r.geometric) > 0.0 || transmitsDiffuse(r.lobes))
         {
             BsdfValue v = evaluateMiss(miss, r);
@@ -292,7 +293,7 @@ void giUpsampleMain(uint3 id : SV_DispatchThreadID, uniform GiSparseParams p)
     }
     if (weights > 0.0)
     {
-        addDiffuse(p.signals, id.xy, diffuse / weights, distance, frame.exposure);
-        addSpecular(p.signals, id.xy, specular / weights, distance, frame.exposure);
+        addDiffuse(gSparse.signals, id.xy, diffuse / weights, distance, frame.exposure);
+        addSpecular(gSparse.signals, id.xy, specular / weights, distance, frame.exposure);
     }
 }
