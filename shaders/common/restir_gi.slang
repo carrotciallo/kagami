@@ -137,31 +137,18 @@ struct GiStream
     void add(GiReservoir s, float w, float targetValue, float confidence, float u)
     {
         reservoir.confidence += confidence;
-        if (!(w > 0.0))
-        {
-            return;
-        }
-        weightSum += w;
-        if (u * weightSum >= w)
-        {
-            return;
-        }
-        float c = reservoir.confidence;
-        reservoir = s;
-        reservoir.confidence = c;
-        target = targetValue;
+        bool take = streamWeight(weightSum, w, u);
+        s.confidence = reservoir.confidence;
+        reservoir = select(take, s, reservoir);
+        target = select(take, targetValue, target);
     }
 
     GiReservoir finish()
     {
         GiReservoir r = reservoir;
         r.weight = target > 0.0 ? weightSum / target : 0.0;
-        if (!(r.weight > 0.0) || isinf(r.weight))
-        {
-            float c = r.confidence;
-            r = emptyGiReservoir();
-            r.confidence = c;
-        }
-        return r;
+        GiReservoir empty = emptyGiReservoir();
+        empty.confidence = r.confidence;
+        return select(r.weight > 0.0 && !isinf(r.weight), r, empty);
     }
 };

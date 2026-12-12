@@ -39,7 +39,7 @@ GBufferPixel loadGBuffer(FrameConstants* frame, GBufferSlots slots, uint2 pixel)
     g.material.normal = normal.xyz;
     setExtensionDefaults(g.material);
     g.material.emission = float3(0.0);
-    if (!g.valid)
+    if (!kExtendedMaterials || !g.valid)
     {
         return g;
     }

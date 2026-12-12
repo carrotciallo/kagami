@@ -2,17 +2,19 @@
 # Renderer pass modules (Charter §7.5): compiled offline with the pinned Slang compiler into
 # ${CMAKE_CURRENT_BINARY_DIR}/spirv, which callers pass to kagami::renderer::RendererDesc.
 
+# Only the six BSDF-heavy passes get a second material class (docs/rendering.md §3.1).
+set(_lighting di_candidates.slang di_reuse.slang cache.slang gi_trace.slang gi_reuse.slang spec_trace.slang)
+kagami_add_slang_spirv(kagami_base_lighting
+    SOURCES ${_lighting}
+    LINK common/base.slang
+    INCLUDE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}")
+
 kagami_add_slang_spirv(kagami_shaders
     SOURCES
         visbuffer.slang
         resolve.slang
-        di_candidates.slang
+        ${_lighting}
         di_presample.slang
-        di_reuse.slang
-        cache.slang
-        gi_trace.slang
-        gi_reuse.slang
-        spec_trace.slang
         denoise.slang
         denoise_filter.slang
         accumulate.slang
@@ -29,4 +31,5 @@ kagami_add_slang_spirv(kagami_shaders
         sky.slang
     INCLUDE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}")
 
+add_dependencies(kagami_shaders kagami_base_lighting)
 set(KAGAMI_SHADER_DIR "${CMAKE_CURRENT_BINARY_DIR}/spirv" CACHE INTERNAL "Compiled renderer shaders")

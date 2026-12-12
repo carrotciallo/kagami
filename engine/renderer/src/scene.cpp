@@ -242,6 +242,7 @@ Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d
     tlasInstances.clear();
     translucentDraws.clear();
     transmissiveInstances = false;
+    std::uint32_t materialFlags = 0;
     instances.reserve(frame.instances.size());
     tlasInstances.reserve(frame.instances.size());
     lastTriangles = 0;
@@ -255,6 +256,7 @@ Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d
             return makeError(ErrorCode::InvalidArgument,
                              "instance names an unknown mesh or material");
         }
+        materialFlags |= material->record.flags;
         const InstanceRouting routing = routeInstance(material->record.flags);
         transmissiveInstances =
             transmissiveInstances || routing.tlasMask == gpu::kTlasMaskTransmissive;
@@ -291,6 +293,12 @@ Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d
                                                   device->accelerationStructureAddress(mesh->blas),
                                                   index, routing.tlasMask, routing.tlasFlags));
         lastTriangles += mesh->triangleCount;
+    }
+    // Secondary rays can hit off-screen instances. Select once over the whole TLAS, not draws.
+    lighting =
+        (materialFlags & gpu::kMaterialExtension) != 0U ? pipelines.extended : pipelines.base;
+    if (transmissiveInstances) {
+        lighting.giTrace = pipelines.giTraceGlass;
     }
     for (std::size_t b = 0; b < kVisBuckets; ++b) {
         taskOffsets[b] = static_cast<std::uint32_t>(tasks.size());

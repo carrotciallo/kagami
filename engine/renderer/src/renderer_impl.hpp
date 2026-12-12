@@ -165,6 +165,15 @@ struct ReadbackLayout {
     std::uint64_t size = 0;
 };
 
+struct LightingPipelines {
+    rhi::PipelineHandle diCandidates;
+    rhi::PipelineHandle diReuse;
+    rhi::PipelineHandle cacheUpdate;
+    rhi::PipelineHandle giTrace;
+    rhi::PipelineHandle giReuse;
+    rhi::PipelineHandle specTrace;
+};
+
 struct Pipelines {
     rhi::PipelineHandle visbuffer;
     rhi::PipelineHandle visbufferMasked; ///< Alpha-cutout instances (docs/rendering.md §8.2).
@@ -179,14 +188,10 @@ struct Pipelines {
     rhi::PipelineHandle particles; ///< Billboards of the translucent pass (docs/rendering.md §9.3).
     rhi::PipelineHandle resolve;
     rhi::PipelineHandle diPresample;
-    rhi::PipelineHandle diCandidates;
-    rhi::PipelineHandle diReuse;
-    rhi::PipelineHandle cacheUpdate;
+    LightingPipelines base;
+    LightingPipelines extended;
     rhi::PipelineHandle cacheResolve;
-    rhi::PipelineHandle giTrace;
     rhi::PipelineHandle giTraceGlass;
-    rhi::PipelineHandle giReuse;
-    rhi::PipelineHandle specTrace;
     rhi::PipelineHandle dnTemporal;
     rhi::PipelineHandle dnAtrous;
     rhi::PipelineHandle dnStabilize;
@@ -204,7 +209,7 @@ struct Pipelines {
     rhi::PipelineHandle skyImportance;
     rhi::PipelineHandle aerialPerspective;
 
-    [[nodiscard]] std::array<rhi::PipelineHandle, 36> all() const {
+    [[nodiscard]] std::array<rhi::PipelineHandle, 42> all() const {
         return {visbuffer,
                 visbufferMasked,
                 translucent,
@@ -217,14 +222,20 @@ struct Pipelines {
                 particles,
                 resolve,
                 diPresample,
-                diCandidates,
-                diReuse,
-                cacheUpdate,
+                base.diCandidates,
+                base.diReuse,
+                base.cacheUpdate,
+                base.giTrace,
+                base.giReuse,
+                base.specTrace,
+                extended.diCandidates,
+                extended.diReuse,
+                extended.cacheUpdate,
+                extended.giTrace,
+                extended.giReuse,
+                extended.specTrace,
                 cacheResolve,
-                giTrace,
                 giTraceGlass,
-                giReuse,
-                specTrace,
                 dnTemporal,
                 dnAtrous,
                 dnStabilize,
@@ -329,6 +340,7 @@ struct Renderer::Impl {
     rhi::Device* device;
     rg::RenderGraph graph;
     Pipelines pipelines;
+    LightingPipelines lighting; ///< Selected for all mesh instances by gatherInstances().
     /// Set once the first frame has waited for every pipeline build.
     bool pipelinesReady = false;
     rhi::SamplerHandle sampler;

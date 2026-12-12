@@ -110,6 +110,15 @@ One evaluation module, `shaders/common/bsdf.slang`, serves:
 The G-buffer holds only guides; the shading inputs come from `bsdf.slang`. One code path is what
 lets the furnace tests cover production shading.
 
+**Lighting variants** (RFC 0002 §5, direction 1). At instance gather, OR the material flags
+across the whole frame, including off-screen ray hits. If no instance sets `kMaterialExtension`,
+DI candidates and reuse, GI trace and reuse, cache update and specular trace use the same Slang
+sources linked with `common/base.slang`. Its link-time constant removes extension loads, layered
+lobes and transmissive shadows before pipeline creation. Base textures, normal mapping, alpha
+cutout and double-sided geometry still work. Otherwise all six passes use the full model; GI
+trace keeps its separate glass entry for transmissive instances. This costs six extra pipelines,
+not one per feature combination. Reference shading is always full.
+
 **Lobes**
 
 - **Base**:

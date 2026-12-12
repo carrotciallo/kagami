@@ -78,7 +78,7 @@ void Renderer::Impl::declareIndirectLighting() {
     {
         auto pass =
             graph.addPass("cache_update", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
-                c.commands().bindPipeline(pipelines.cacheUpdate);
+                c.commands().bindPipeline(lighting.cacheUpdate);
                 c.commands().pushConstants(gpu::CacheUpdateParams{
                     .frame = frameAddress,
                     .gbuffer = gbufferSlots(c),
@@ -107,8 +107,7 @@ void Renderer::Impl::declareIndirectLighting() {
     }
     {
         auto pass = graph.addPass("gi_trace", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
-            c.commands().bindPipeline(transmissiveInstances ? pipelines.giTraceGlass
-                                                            : pipelines.giTrace);
+            c.commands().bindPipeline(lighting.giTrace);
             c.commands().pushConstants(gpu::GiTraceParams{
                 .frame = frameAddress,
                 .gbuffer = gbufferSlots(c),
@@ -130,7 +129,7 @@ void Renderer::Impl::declareIndirectLighting() {
     }
     {
         auto pass = graph.addPass("gi_reuse", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
-            c.commands().bindPipeline(pipelines.giReuse);
+            c.commands().bindPipeline(lighting.giReuse);
             c.commands().pushConstants(
                 gpu::GiReuseParams{.frame = frameAddress,
                                    .gbuffer = gbufferSlots(c),
@@ -147,7 +146,7 @@ void Renderer::Impl::declareIndirectLighting() {
     {
         auto pass =
             graph.addPass("spec_trace", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
-                c.commands().bindPipeline(pipelines.specTrace);
+                c.commands().bindPipeline(lighting.specTrace);
                 c.commands().pushConstants(gpu::SpecTraceParams{
                     .frame = frameAddress, .gbuffer = gbufferSlots(c), .signals = signalSlots(c)});
                 c.commands().dispatch(groups[0], groups[1], 1);

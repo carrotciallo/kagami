@@ -8,6 +8,9 @@ import "common/color.slang";
 import "common/geometry.slang";
 import "common/sampling.slang";
 
+// Overridden at link time by base.slang. All other consumers keep the complete material model.
+extern static const bool kExtendedMaterials = true;
+
 struct MaterialSample
 {
     float3 baseColor; // Linear Rec.2020.
@@ -265,7 +268,10 @@ MaterialSample evaluateMaterial(FrameConstants* frame, Surface s, float lod)
     result.roughness = clamp(roughness, 0.03, 1.0);
     result.specular = m.specular;
     setExtensionDefaults(result);
-    if ((m.flags & kMaterialExtension) != 0)
+    result.emission = max(rec709ToRec2020(emission), float3(0.0));
+    result.normal = normal;
+    result.clearcoatNormal = normal;
+    if (kExtendedMaterials && (m.flags & kMaterialExtension) != 0)
     {
         MaterialExtension e = frame.materialExtensions[s.material];
         result.specularColor = max(rec709ToRec2020(e.specularColor), float3(0.0));
@@ -282,13 +288,7 @@ MaterialSample evaluateMaterial(FrameConstants* frame, Surface s, float lod)
         }
         result.attenuationColor = saturate(rec709ToRec2020(e.attenuationColor));
         result.attenuationDistance = e.attenuationDistance;
-    }
-    result.emission = max(rec709ToRec2020(emission), float3(0.0));
-    result.normal = normal;
-    result.clearcoatNormal = normal;
-    if ((m.flags & kMaterialExtension) != 0)
-    {
-        evaluateExtendedLobes(result, frame.materialExtensions[s.material], s, m.sampler, lod);
+        evaluateExtendedLobes(result, e, s, m.sampler, lod);
     }
     return result;
 }
