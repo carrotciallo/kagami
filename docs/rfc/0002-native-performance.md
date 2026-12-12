@@ -142,4 +142,9 @@ table is written into the LLD (§12) once step 1 of the plan has measured the co
 4. **Gate it**: once step 1 lands, add native-resolution frame targets for 1080p and 4K to the
    LLD (§12) next to the A4 gate. Add a 12 GB memory tier so that native 4K fits.
 
-Open: where this milestone sits relative to M7–M9 in [rendering.md §13](../rendering.md#13-milestones).
+Placement relative to [rendering.md §13](../rendering.md#13-milestones): steps 1 and 2 start now
+and run alongside M7 (fog) and M8 (output and post-processing), which touch different passes.
+Step 3 (directions 3, 4, 7, 8) lands before M9, because M9 freezes the §12 budgets and runs the
+external audit; budgets and an audit taken before the lighting passes are restructured would
+have to be redone. Direction 9 is a time-boxed spike after M9. Direction 7 waits for the M6 v2
+denoiser to be accepted.
