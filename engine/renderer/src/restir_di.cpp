@@ -54,7 +54,7 @@ void Renderer::Impl::declareDirectLighting() {
     {
         auto pass =
             graph.addPass("di_candidates", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
-                c.commands().bindPipeline(pipelines.diCandidates);
+                c.commands().bindPipeline(lighting.diCandidates);
                 c.commands().pushConstants(gpu::DiCandidatesParams{
                     .frame = frameAddress,
                     .gbuffer = gbufferSlots(c),
@@ -74,7 +74,7 @@ void Renderer::Impl::declareDirectLighting() {
     }
     {
         auto pass = graph.addPass("di_reuse", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
-            c.commands().bindPipeline(pipelines.diReuse);
+            c.commands().bindPipeline(lighting.diReuse);
             c.commands().pushConstants(
                 gpu::DiReuseParams{.frame = frameAddress,
                                    .gbuffer = gbufferSlots(c),

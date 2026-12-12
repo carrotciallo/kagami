@@ -379,6 +379,15 @@ float bsdfSamplePdf(FrameConstants* frame, DiSample s, DiReceiver r, float3 dire
 
 // --- Streaming resampling ---
 
+// DI and GI count confidence even for rejected candidates. Keep the original rejection
+// comparison (including ties) and never add a non-positive or unordered weight.
+bool streamWeight(inout float weightSum, float w, float u)
+{
+    bool valid = w > 0.0;
+    weightSum = select(valid, weightSum + w, weightSum);
+    return select(valid, !(u * weightSum >= w), false);
+}
+
 struct DiStream
 {
     DiReservoir reservoir;
@@ -397,18 +406,10 @@ struct DiStream
     bool add(DiSample s, float w, float targetValue, float confidence, float u)
     {
         reservoir.confidence += confidence;
-        if (!(w > 0.0))
-        {
-            return false;
-        }
-        weightSum += w;
-        if (u * weightSum >= w)
-        {
-            return false;
-        }
-        reservoir.sample = s;
-        target = targetValue;
-        return true;
+        bool take = streamWeight(weightSum, w, u);
+        reservoir.sample = select(take, s, reservoir.sample);
+        target = select(take, targetValue, target);
+        return take;
     }
 
     // Unbiased contribution weight W = (sum of weights) / p̂(selected).
@@ -416,11 +417,8 @@ struct DiStream
     {
         DiReservoir r = reservoir;
         r.weight = target > 0.0 ? weightSum / target : 0.0;
-        if (r.weight <= 0.0)
-        {
-            r.sample = noSample();
-            r.weight = 0.0;
-        }
-        return r;
+        DiReservoir empty = emptyReservoir();
+        empty.confidence = r.confidence;
+        return select(r.weight <= 0.0, empty, r);
     }
 };

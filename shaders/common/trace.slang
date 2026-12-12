@@ -95,7 +95,7 @@ float3 shadowTransmittance(FrameConstants* frame, float3 origin, float3 directio
         return float3(0.0);
     }
     float3 transmittance = float3(1.0);
-    if ((frame.flags & kFrameTransmissive) == 0)
+    if (!kExtendedMaterials || (frame.flags & kFrameTransmissive) == 0)
     {
         return transmittance;
     }

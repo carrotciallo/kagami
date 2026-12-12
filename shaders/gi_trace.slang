@@ -69,10 +69,7 @@ GiReservoir initialReservoir(FrameConstants* frame, DiReceiver r, bool glass, in
     s.radiance = packRgb9e5(radiance);
     float g = geometryTerm(s, r);
     s.weight = g > 0.0 && giTarget(s, r) > 0.0 ? 1.0 / (pdf * g) : 0.0;
-    if (!(s.weight > 0.0) || isinf(s.weight))
-    {
-        s.weight = 0.0;
-    }
+    s.weight = select(s.weight > 0.0 && !isinf(s.weight), s.weight, 0.0);
     return s;
 }
 
