@@ -7,12 +7,10 @@
 //   with its anchor (TranslucentResolveParams::anchor), not the surface, so it searches the
 //   previous frame's anchors for this frame's (trackAnchor) and writes the motion found, which
 //   TAAU reads too. It reprojects the history with that motion (taps kept only on the same
-//   instance; Catmull-Rom behind a delta surface, bilinear elsewhere) and blends with
-//   1 / historyLength, capped by path roughness up to kRoughHistory at kRoughRoughness. A
-//   tracked smooth path keeps kTrackedSmoothHistory frames and leaves the rest to TAAU (no
-//   reactive mask): more history here would average jittered samples of a sharp image a second
-//   time. Untracked ones keep the surface motion, kSmoothHistory frames and a reactive mask from
-//   roughness, so TAAU follows the moving image.
+//   instance and compatible refraction anchors). The bilinear estimate blends with 1 / historyLength,
+//   capped by path roughness up to kRoughHistory at kRoughRoughness. Tracked smooth paths keep
+//   kTrackedSmoothHistory frames and leave the rest to TAAU (no reactive mask). An untracked
+//   refraction falls back to surface motion with a short history and a reactive mask.
 //   On glass the spatial pass filters, it first clamps fireflies: rare bright samples (sunlight
 //   through two rough interfaces) carry several percent of rough glass's energy, so what the
 //   clamp removes returns as a per-instance gain (translucentGainMain) instead of being lost.
@@ -248,49 +246,43 @@ void translucentTemporalMain(uint3 id : SV_DispatchThreadID)
     }
     float3 history = float3(0.0);
     float length = 0.0;
+    bool fullFootprint = false;
     if (gParams.historyValid != 0)
     {
-        // Behind a delta surface: Catmull-Rom over the 4x4 texels around `previous` (taps on other
-        // instances dropped), kept within the range of the inner 2x2. Bilinear, repeated every
-        // frame at a new jitter offset, softened the sharp images there by about a pixel; on rough
-        // surfaces it stays, as Catmull-Rom raised their noise by about 12 %. The inner 2x2's
-        // bilinear weights give the history length.
+        // The foreground instance alone cannot distinguish the two sides of a refracted edge.
+        // Reject other destinations, but keep unanchored taps: rare internal reflections must
+        // still contribute to the estimate. Renormalize the remaining bilinear weights.
         previous -= 0.5;
         int2 base = int2(floor(previous));
         float2 f = previous - float2(base);
-        float2 w[4] = {f * (-0.5 + f * (1.0 - 0.5 * f)), 1.0 + f * f * (-2.5 + 1.5 * f),
-                       f * (0.5 + f * (2.0 - 1.5 * f)), f * f * (-0.5 + 0.5 * f)};
-        float3 sum = float3(0.0);
+        float4 sum = float4(0.0);
         float weightSum = 0.0;
-        float4 bilinear = float4(0.0);
-        float bilinearSum = 0.0;
-        float3 lo = float3(1e30);
-        float3 hi = float3(0.0);
-        for (uint k = 0; k < 16; ++k)
+        for (uint k = 0; k < 4; ++k)
         {
-            uint2 i = uint2(k & 3u, k >> 2u);
-            int2 tap = base + int2(i) - 1;
+            int2 i = int2(k & 1u, k >> 1u);
+            int2 tap = base + i;
             if (any(tap < 0) || any(tap >= int2(frame.extent)) ||
                 gStorageTexturesUint[gParams.instancesIn][tap].x != instance)
             {
                 continue;
             }
-            float4 h = gStorageTextures[gParams.historyIn][tap];
-            sum += h.rgb * (w[i.x].x * w[i.y].y);
-            weightSum += w[i.x].x * w[i.y].y;
-            if (all(i >= 1u) && all(i <= 2u))
+            if (anchor.w > 0.0)
             {
-                float b = (i.x == 1u ? 1.0 - f.x : f.x) * (i.y == 1u ? 1.0 - f.y : f.y);
-                bilinear += h * b;
-                bilinearSum += b;
-                lo = min(lo, h.rgb);
-                hi = max(hi, h.rgb);
+                float previousId = gStorageTextures[gParams.anchorIn][tap].w;
+                if (previousId != 0.0 && previousId != anchor.w)
+                {
+                    continue;
+                }
             }
+            float w = (i.x == 0 ? 1.0 - f.x : f.x) * (i.y == 0 ? 1.0 - f.y : f.y);
+            sum += gStorageTextures[gParams.historyIn][tap] * w;
+            weightSum += w;
         }
-        if (bilinearSum > 0.1)
+        if (weightSum > 0.1)
         {
-            history = anchor.w > 0.0 && weightSum > 0.5 ? clamp(sum / weightSum, lo, hi) : bilinear.rgb / bilinearSum;
-            length = bilinear.a / bilinearSum;
+            fullFootprint = weightSum > 0.99;
+            history = sum.rgb / weightSum;
+            length = sum.a / weightSum;
         }
     }
     // Alpha 0: the resolve traced no sample here (half rate). The history stands in for it, or
@@ -299,9 +291,13 @@ void translucentTemporalMain(uint3 id : SV_DispatchThreadID)
     float3 filtered = history;
     if (sampled)
     {
-        // Untracked images behind a delta surface move with neither motion: keep them short.
-        float cap = tracked ? lerp(kTrackedSmoothHistory, kRoughHistory, rough)
-                            : (anchor.w > 0.0 ? kSmoothHistory : lerp(kSmoothHistory, kRoughHistory, rough));
+        float cap = lerp(tracked ? kTrackedSmoothHistory : kSmoothHistory, kRoughHistory, rough);
+        if (!tracked && anchor.w > 0.0)
+        {
+            // Surface motion is only a guess. Keep four frames on a continuous footprint, two
+            // at an edge; even a rough path behind this delta surface must not trail for 32.
+            cap = fullFootprint ? kTrackedSmoothHistory : kSmoothHistory;
+        }
         length = min(length + 1.0, cap);
         filtered = lerp(history, current.rgb, 1.0 / length);
     }

@@ -993,20 +993,23 @@ grow with the sample count.
     pixel's (Gauss-Newton on their finite differences, up to 4 steps from the surface motion) and
     writes the motion found to `motion`, which its own reprojection and TAAU use. In the glass
     view at 960×540, 89 % of the smooth sphere's pixels track.
-  - **Temporal**: the history reprojects with that motion, or the surface's where the pixel shows
-    its own surface (taps kept only on the same instance through `translucent_instances`):
-    Catmull-Rom behind a delta surface, clamped to the inner 2×2, bilinear elsewhere. It blends at
-    `1 / historyLength`, the length capped by path roughness: 4 frames for a tracked smooth path,
-    2 for an untracked one, rising to 32 at roughness 0.3; an untracked image behind a delta
-    surface keeps 2 at any roughness. Bilinear resampling, repeated each frame at a new jitter
-    offset, and longer smooth histories average jittered samples of a sharp image before TAAU does:
-    a refracted box edge through the smooth sphere measured 3.15 px (10–90 %) against 1.72 px in
-    Converge, now 1.81 px; moving, the edge trailed 3.1 px and spread to 8.6 px with surface
-    motion, now 0.4 px and 4.5 px. Without any translucent history the edges measure 1.6–1.8 px
-    but the smooth sphere's noise doubles (3.4 → 7.0 %); with these caps it reads 3.6 % (2.9 %
-    moving) against 3.4 % (2.7 %) before. Catmull-Rom on rough surfaces raised their noise by
-    about 12 % with nothing to sharpen. Half-rate pixels without a sample keep the history. The
-    history is Rgba32Float:
+  - **Temporal**: reproject with the anchor motion, falling back to the surface motion. Keep
+    bilinear taps on the same foreground instance (`translucent_instances`). Behind a delta
+    surface also reject taps with a different nonzero anchor ID: otherwise sky, floor and box
+    bleed across their refracted boundaries even with correct motion. Keep unanchored taps so
+    rare internal reflections still contribute. Renormalize above 0.1 surviving weight, else
+    restart. Blend at `1 / historyLength`; a tracked path keeps 4 frames at smooth, rising to 32
+    at roughness 0.3. An untracked positive anchor keeps 4 at any roughness if over 99 % of the
+    footprint survives, otherwise 2. Half-rate pixels without a sample keep the history.
+    - Glass view, 960×540, frame 48, static / moving: replacing foreground-only Catmull-Rom
+      with this filter narrowed the smooth sphere's refracted horizon (10–90 %) from 2.38 / 2.62
+      to 1.70 / 1.75 px (Converge 1.57). The upper box edge went from 1.81 / 4.53 to 1.75 / 2.02 px
+      (Converge 1.72); moving offset +0.42 to −0.06 px. Seed-pair noise (0 and 7919, interior,
+      top 0.1 % of absolute differences excluded) fell from 3.60 / 2.94 % to 2.93 / 2.72 %.
+      The ID test cannot separate features on one instance. Without any translucent history the
+      edges measured 1.6–1.8 px but the smooth sphere's noise doubled (3.4 → 7.0 %). At 1080p the temporal pass measured
+      0.137 ms vs 0.157 ms (RX 7900 XT, median of 36 frames after 12 warm-up frames).
+    - The history is Rgba32Float:
     in Rgba16Float, `1 / 32` steps fall below the half-float spacing near 1 and the stores lost
     about 1 % of the mean on rough glass (real-time furnace 0.989 over 128 frames).
   - **Spatial**: three 3×3 à-trous steps (1, 2 and 4) over the same instance, weighted by normal
@@ -1022,9 +1025,10 @@ grow with the sample count.
     instance and adds the luminance kept and clamped off to per-instance sums (`translucent_energy`,
     1/256 fixed point); `translucent_gain` turns them into a gain `(kept + clamped) / kept`,
     averaged over frames at 1/16, which step 1 applies where the clamp applies. A neighbor clamp
-    without the gain lost 6–17 % of a rough sphere's energy. The clamp also takes a persistent
-    sub-pixel feature built of such samples: the sun imaged through the rough box and the smooth
-    sphere, a 1-pixel glint in Converge, is gone (its energy spread over the instance).
+    without the gain lost 6–17 % of a rough sphere's energy. The missing sub-pixel sun glint on
+    the smooth sphere is not a refraction clamp loss. At the final pose (960×540, 2048 spp),
+    684.74 of the peak luminance 685.51 at (163, 285) came from a first-bounce mirror hit on the
+    light. That reflection bypasses the clamp but still goes through TAAU.
   - **Rejected**: path regularization (NEE behind rough interfaces through a lobe widened by the
     α² crossed) raised the rough spheres from 0.93 to 0.99 of Converge in the glass view, but by
     blurring the sun it read −11 % at roughness 0.5 in the sun-through-glass gate (−6 % at half
@@ -1070,7 +1074,7 @@ grow with the sample count.
     which TAAU's weight suppresses by design, does not decide the mean (uncapped, the smooth
     sphere reads 0.86).
     - Static (mean of the last 16 of 64 frames): every object within [0.90, 1.05] and temporal
-      deviation ≤ 2 % of the mean. Measured 0.93–0.96 (floor 0.928, smooth 0.960, 0.25 0.930,
+      deviation ≤ 2 % of the mean. Measured 0.93–0.96 (floor 0.928, smooth 0.953, 0.25 0.930,
       0.5 0.939, box 0.948) and 0.2–1.2 %. Before the firefly clamp: 0.93–0.95 at 0.2–3.8 %;
       without the denoiser the rough spheres read 0.80 at 5–6 %.
     - Moving camera (0.8 m sideways over 48 frames, last frame): each object within 6 % of a
@@ -1078,7 +1082,8 @@ grow with the sample count.
       reprojection measures −14 % and +7.5 %. On the smooth sphere's interior (4 px inside its
       silhouette), the mean absolute error against Converge, both blurred by a 5×5 binomial and
       capped as above, may exceed the static run's by at most 0.02 of the reference mean:
-      measured 0.0140 with refraction anchors, 0.0277 with surface motion.
+      measured 0.0047 with anchor tap rejection, 0.0140 with anchor motion alone, 0.0277 with
+      surface motion.
     - Reference fireflies (§9.5): 65 at 256 spp, 3 at 1024 spp; gated to not grow and to stay
       ≤ 0.01 % of pixels at 1024 spp.
     - The floor, and the same view with every object opaque, also read about 0.93 (0.96 without

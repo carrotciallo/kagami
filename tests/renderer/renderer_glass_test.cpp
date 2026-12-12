@@ -304,7 +304,7 @@ TEST_CASE("M6 glass view: a moving camera keeps the per-object means") {
     const double movingError = blurredError(reference, 1, moving.sum);
     MESSAGE("smooth sphere error against the reference: static " << stillError << ", moving "
                                                                  << movingError);
-    // Surface motion for the refracted images measured 0.0277 here; anchor tracking 0.0140.
+    // Surface motion gave 0.0277; anchor motion alone 0.0140, with tap rejection 0.0047.
     CHECK(movingError - stillError <= 0.02);
 }
 
