@@ -334,6 +334,8 @@ struct TranslucentResolveParams
     uint translucent;
     uint guide;
     uint reflection;
+    uint anchor;
+    uint padding;
 };
 
 struct TranslucentDenoiseParams
@@ -355,6 +357,8 @@ struct TranslucentDenoiseParams
     float* gain;
     uint instanceCount;
     uint step;
+    uint anchorIn;
+    uint anchorOut;
 };
 
 struct PickParams

@@ -39,6 +39,7 @@ struct PathVertex
     bool cacheable; // The ray arrived on a side the cache stores: a front face or a double-sided one.
     bool lightProxy;
     bool frontFace; // The ray arrived on the outward side (Surface::frontFace).
+    uint instance;  // traceVertex hits only.
 };
 
 // Closest hit along the ray among the TLAS instances in `mask`, cut-out texels skipped; false on
@@ -74,6 +75,7 @@ bool traceVertex(FrameConstants* frame, float3 origin, float3 direction, float l
     x.cacheable = s.frontFace || (frame.materials[s.material].flags & kMaterialDoubleSided) != 0;
     x.lightProxy = (s.flags & kInstanceLightProxy) != 0;
     x.frontFace = s.frontFace;
+    x.instance = hit.instance;
     return true;
 }
 

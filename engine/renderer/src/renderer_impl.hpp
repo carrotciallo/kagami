@@ -290,8 +290,10 @@ struct FrameIds {
         rg::TextureId historyOut;
         rg::TextureId instancesIn;
         rg::TextureId instancesOut;
-        rg::BufferId energy; ///< Per instance: kept and clamped-off luminance (uint2).
-        rg::BufferId gain;   ///< Per instance: the firefly energy gain (float).
+        rg::TextureId anchorsIn;  ///< Previous frame's refraction anchors.
+        rg::TextureId anchorsOut; ///< This frame's, from the resolve.
+        rg::BufferId energy;      ///< Per instance: kept and clamped-off luminance (uint2).
+        rg::BufferId gain;        ///< Per instance: the firefly energy gain (float).
     } refraction;
     rg::TextureId hudless;
     rg::TextureId target;
@@ -404,10 +406,12 @@ struct Renderer::Impl {
     std::array<HistoryTexture, 2> taauHistory{};
     platform::Extent taauExtent;
     /// Translucent denoiser (translucent.cpp, §9.2): ping-pong history (Rgba32Float: rgb, history
-    /// length) and refracting instance per pixel (R32Uint), created by the first frame with a
+    /// length), refracting instance per pixel (R32Uint) and refraction anchor per pixel
+    /// (Rgba32Float, TranslucentResolveParams::anchor), created by the first frame with a
     /// refracting instance; translucentValid when the previous frame wrote the [historyParity] set.
     std::array<HistoryTexture, 2> translucentHistory{};
     std::array<HistoryTexture, 2> translucentInstances{};
+    std::array<HistoryTexture, 2> translucentAnchors{};
     platform::Extent translucentExtent;
     /// Per instance (float), for translucentGainCapacity instances; valid with translucentValid.
     HistoryBuffer translucentGain;

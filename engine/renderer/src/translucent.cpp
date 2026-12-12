@@ -90,7 +90,8 @@ Result<void> Renderer::Impl::ensureTranslucentHistory(platform::Extent extent) {
     for (std::size_t i = 0; i < 2; ++i) {
         for (auto [set, format, name] :
              {std::tuple{&translucentHistory, rhi::Format::Rgba32Float, "translucent_history"},
-              std::tuple{&translucentInstances, rhi::Format::R32Uint, "translucent_instances"}}) {
+              std::tuple{&translucentInstances, rhi::Format::R32Uint, "translucent_instances"},
+              std::tuple{&translucentAnchors, rhi::Format::Rgba32Float, "translucent_anchors"}}) {
             HistoryTexture& h = set->at(i);
             device->destroyTexture(h.texture);
             auto texture = device->createTexture(
@@ -155,6 +156,14 @@ void Renderer::Impl::declareRefraction(rg::TextureId& translucent, bool reset) {
         ids.motion = pass.write(ids.motion, rg::Access::ColorAttachmentWrite);
         ids.depth = pass.write(ids.depth, rg::Access::DepthAttachmentWrite);
     }
+    const auto import = [&](const HistoryTexture& h, std::string_view name) {
+        return graph.importTexture(
+            h.texture,
+            rg::ImportDesc{.state = h.written ? kComputeRead : rg::ResourceState{}, .name = name});
+    };
+    const std::uint32_t out = 1 - historyParity;
+    r.anchorsIn = import(translucentAnchors.at(historyParity), "translucent_anchors");
+    r.anchorsOut = import(translucentAnchors.at(out), "translucent_anchors");
     r.guide = createTarget(rhi::Format::Rgba16Float, U::Storage, "translucent_guide");
     r.reflection = createTarget(rhi::Format::Rgba16Float, U::Storage, "translucent_reflection");
     {
@@ -167,7 +176,8 @@ void Renderer::Impl::declareRefraction(rg::TextureId& translucent, bool reset) {
                                                   .visibility = storageSlot(c, t.visibility),
                                                   .translucent = storageSlot(c, t.layer),
                                                   .guide = storageSlot(c, t.guide),
-                                                  .reflection = storageSlot(c, t.reflection)});
+                                                  .reflection = storageSlot(c, t.reflection),
+                                                  .anchor = storageSlot(c, t.anchorsOut)});
                 c.commands().dispatch(groups[0], groups[1], 1);
             });
         pass.read(ids.scene, rg::Access::StorageRead, kCompute);
@@ -179,14 +189,9 @@ void Renderer::Impl::declareRefraction(rg::TextureId& translucent, bool reset) {
         r.layer = pass.write(r.layer, rg::Access::StorageWrite, kCompute);
         r.guide = pass.write(r.guide, rg::Access::StorageWrite, kCompute);
         r.reflection = pass.write(r.reflection, rg::Access::StorageWrite, kCompute);
+        r.anchorsOut = pass.write(r.anchorsOut, rg::Access::StorageWrite, kCompute);
     }
 
-    const auto import = [&](const HistoryTexture& h, std::string_view name) {
-        return graph.importTexture(
-            h.texture,
-            rg::ImportDesc{.state = h.written ? kComputeRead : rg::ResourceState{}, .name = name});
-    };
-    const std::uint32_t out = 1 - historyParity;
     r.historyIn = import(translucentHistory.at(historyParity), "translucent_history");
     r.historyOut = import(translucentHistory.at(out), "translucent_history");
     r.instancesIn = import(translucentInstances.at(historyParity), "translucent_instances");
@@ -227,7 +232,9 @@ void Renderer::Impl::declareRefraction(rg::TextureId& translucent, bool reset) {
                                              .energy = device->bufferAddress(c.buffer(t.energy)),
                                              .gain = device->bufferAddress(c.buffer(t.gain)),
                                              .instanceCount = instanceCount,
-                                             .step = step};
+                                             .step = step,
+                                             .anchorIn = storageSlot(c, t.anchorsIn),
+                                             .anchorOut = storageSlot(c, t.anchorsOut)};
     };
     {
         auto pass = graph.addPass("translucent_energy_clear", rhi::QueueType::Graphics,
@@ -245,10 +252,12 @@ void Renderer::Impl::declareRefraction(rg::TextureId& translucent, bool reset) {
                                       c.commands().dispatch(groups[0], groups[1], 1);
                                   });
         pass.read(ids.scene, rg::Access::StorageRead, kCompute);
-        for (const rg::TextureId t :
-             {r.visibility, r.guide, r.layer, ids.motion, r.historyIn, r.instancesIn}) {
+        for (const rg::TextureId t : {r.visibility, r.guide, r.layer, r.historyIn, r.instancesIn,
+                                      r.anchorsIn, r.anchorsOut}) {
             pass.read(t, rg::Access::StorageRead, kCompute);
         }
+        // Refracting pixels whose anchor is found take its motion (TAAU reads it too).
+        ids.motion = pass.write(ids.motion, rg::Access::StorageWrite, kCompute);
         ids.reactive = pass.write(ids.reactive, rg::Access::StorageWrite, kCompute);
         r.historyOut = pass.write(r.historyOut, rg::Access::StorageWrite, kCompute);
         r.instancesOut = pass.write(r.instancesOut, rg::Access::StorageWrite, kCompute);
@@ -289,7 +298,8 @@ void Renderer::Impl::declareRefraction(rg::TextureId& translucent, bool reset) {
         }
     }
     graph.exportBuffer(r.gain, kComputeRead);
-    for (const rg::TextureId t : {r.historyIn, r.historyOut, r.instancesIn, r.instancesOut}) {
+    for (const rg::TextureId t :
+         {r.historyIn, r.historyOut, r.instancesIn, r.instancesOut, r.anchorsIn, r.anchorsOut}) {
         graph.exportTexture(t, kComputeRead);
     }
     translucent = r.layer;

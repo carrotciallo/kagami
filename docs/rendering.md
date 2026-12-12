@@ -982,11 +982,31 @@ grow with the sample count.
     crossed, the surface's included, and the filters use it in place of the surface's roughness.
     Smooth glass in front of rough glass is as noisy as the rough glass: filtered by its own
     roughness, it kept 1 spp sparkle.
-  - **Temporal**: the prepass also writes `motion`, so the history reprojects with the refracting
-    surface (bilinear, taps kept only on the same instance through `translucent_instances`). It
-    blends at `1 / historyLength`, the length capped by roughness: 2 frames on mirror-smooth glass,
-    whose content moves with the scene behind it rather than the surface, rising to 32 at
-    roughness 0.3. Half-rate pixels without a sample keep the history. The history is Rgba32Float:
+  - **Refraction anchors**: the image smooth glass shows moves with the scene behind it, not with
+    the glass (a ball lens even inverts it). The resolve writes each pixel's anchor to
+    `translucent_anchors` (Rgba32Float ping-pong): the first vertex of the refracted path past a
+    delta interface that is not one (a rough interface or an opaque surface), in that instance's
+    object space, or the path's direction when it leaves the scene; rough glass anchors on itself.
+    The anchor follows the more probable branch of each delta interface and no roulette runs
+    before it, so a stray internal reflection leaves a pixel without one instead of a wrong one;
+    such pixels borrow a neighbor's. `translucent_temporal` searches the previous anchors for the
+    pixel's (Gauss-Newton on their finite differences, up to 4 steps from the surface motion) and
+    writes the motion found to `motion`, which its own reprojection and TAAU use. In the glass
+    view at 960×540, 89 % of the smooth sphere's pixels track.
+  - **Temporal**: the history reprojects with that motion, or the surface's where the pixel shows
+    its own surface (taps kept only on the same instance through `translucent_instances`):
+    Catmull-Rom behind a delta surface, clamped to the inner 2×2, bilinear elsewhere. It blends at
+    `1 / historyLength`, the length capped by path roughness: 4 frames for a tracked smooth path,
+    2 for an untracked one, rising to 32 at roughness 0.3; an untracked image behind a delta
+    surface keeps 2 at any roughness. Bilinear resampling, repeated each frame at a new jitter
+    offset, and longer smooth histories average jittered samples of a sharp image before TAAU does:
+    a refracted box edge through the smooth sphere measured 3.15 px (10–90 %) against 1.72 px in
+    Converge, now 1.81 px; moving, the edge trailed 3.1 px and spread to 8.6 px with surface
+    motion, now 0.4 px and 4.5 px. Without any translucent history the edges measure 1.6–1.8 px
+    but the smooth sphere's noise doubles (3.4 → 7.0 %); with these caps it reads 3.6 % (2.9 %
+    moving) against 3.4 % (2.7 %) before. Catmull-Rom on rough surfaces raised their noise by
+    about 12 % with nothing to sharpen. Half-rate pixels without a sample keep the history. The
+    history is Rgba32Float:
     in Rgba16Float, `1 / 32` steps fall below the half-float spacing near 1 and the stores lost
     about 1 % of the mean on rough glass (real-time furnace 0.989 over 128 frames).
   - **Spatial**: three 3×3 à-trous steps (1, 2 and 4) over the same instance, weighted by normal
@@ -1014,8 +1034,8 @@ grow with the sample count.
     1080p view
     with its own NEE call site (the driver inlines each) and +1.4 ms as a detour segment sharing
     the path's sites. A third à-trous step without the clamp spread the blots into a haze.
-  - **Reactive**: refracting pixels write `0.25 · (1 − min(roughness / 0.3, 1))` when indirect
-    lighting is on; blended pixels write α. Without upscaling (`NoUpscale`) only refracting
+  - **Reactive**: refracting pixels whose motion is not tracked write
+    `0.25 · (1 − min(roughness / 0.3, 1))` when indirect lighting is on; blended pixels write α. Without upscaling (`NoUpscale`) only refracting
     surfaces accumulate (in their own history); Mean frames do not average translucents either.
   - Measured in the same view: sphere means 0.87, 0.94 and 0.95, the box 0.96, with temporal
     deviations of 0.7–5 % before the firefly clamp, path-roughness guide and separate reflection;
@@ -1055,7 +1075,10 @@ grow with the sample count.
       without the denoiser the rough spheres read 0.80 at 5–6 %.
     - Moving camera (0.8 m sideways over 48 frames, last frame): each object within 6 % of a
       static run at the final pose, measured within 3.0 %. Ignoring motion in the translucent
-      reprojection measures −14 % and +7.5 %.
+      reprojection measures −14 % and +7.5 %. On the smooth sphere's interior (4 px inside its
+      silhouette), the mean absolute error against Converge, both blurred by a 5×5 binomial and
+      capped as above, may exceed the static run's by at most 0.02 of the reference mean:
+      measured 0.0140 with refraction anchors, 0.0277 with surface motion.
     - Reference fireflies (§9.5): 65 at 256 spp, 3 at 1024 spp; gated to not grow and to stay
       ≤ 0.01 % of pixels at 1024 spp.
     - The floor, and the same view with every object opaque, also read about 0.93 (0.96 without

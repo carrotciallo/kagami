@@ -3,11 +3,16 @@
 // between translucent_resolve and the forward blending pass. TAAU alone gave refracting pixels
 // about 5 effective samples and, through its 1 / (1 + Y) weight, darkened their noisy input by up
 // to 25 % on rough glass; this layer reaches it filtered.
-// - translucentTemporalMain reprojects the history with the refracting surface's motion
-//   (bilinear, taps kept only on the same instance) and blends with 1 / historyLength, capped by
-//   roughness: refracted content moves with the scene behind, not the surface, so smooth glass
-//   keeps kSmoothHistory frames and glass at kRoughRoughness and above kRoughHistory. It also
-//   sets the reactive mask from the same roughness.
+// - translucentTemporalMain first tracks the refraction: the image a delta surface shows moves
+//   with its anchor (TranslucentResolveParams::anchor), not the surface, so it searches the
+//   previous frame's anchors for this frame's (trackAnchor) and writes the motion found, which
+//   TAAU reads too. It reprojects the history with that motion (taps kept only on the same
+//   instance; Catmull-Rom behind a delta surface, bilinear elsewhere) and blends with
+//   1 / historyLength, capped by path roughness up to kRoughHistory at kRoughRoughness. A
+//   tracked smooth path keeps kTrackedSmoothHistory frames and leaves the rest to TAAU (no
+//   reactive mask): more history here would average jittered samples of a sharp image a second
+//   time. Untracked ones keep the surface motion, kSmoothHistory frames and a reactive mask from
+//   roughness, so TAAU follows the moving image.
 //   On glass the spatial pass filters, it first clamps fireflies: rare bright samples (sunlight
 //   through two rough interfaces) carry several percent of rough glass's energy, so what the
 //   clamp removes returns as a per-instance gain (translucentGainMain) instead of being lost.
@@ -27,6 +32,12 @@ import "common/geometry.slang";
 [[vk::push_constant]] ConstantBuffer<TranslucentDenoiseParams> gParams;
 
 static const float kSmoothHistory = 2.0;
+static const float kTrackedSmoothHistory = 4.0;
+// Anchor search: Gauss-Newton steps over the previous anchors, each at most kAnchorStep pixels;
+// found when the linearized anchor is within kAnchorTolerance pixel footprints of the target.
+static const uint kAnchorIterations = 4;
+static const float kAnchorStep = 8.0;
+static const float kAnchorTolerance = 0.5;
 static const float kRoughHistory = 32.0;
 static const float kRoughRoughness = 0.3;
 // Reactive of mirror-smooth refracting pixels, falling to 0 at kRoughRoughness.
@@ -70,6 +81,103 @@ float brightestNeighbor(uint2 pixel, uint instance, uint2 extent)
     return brightest;
 }
 
+// The previous anchor at `q`, if it is on the anchor instance `id` (abs of the w channel).
+bool previousAnchor(int2 q, float id, out float3 anchor)
+{
+    anchor = float3(0.0);
+    if (any(q < 0) || any(q >= int2(gParams.frame.prevInternalExtent)))
+    {
+        return false;
+    }
+    float4 a = gStorageTextures[gParams.anchorIn][q];
+    anchor = a.xyz;
+    return abs(a.w) == id;
+}
+
+// The derivative of the previous anchors along `axis` at `q` (one pixel), forward or backward.
+bool anchorDerivative(int2 q, int2 axis, float id, float3 centre, out float3 derivative)
+{
+    float3 a;
+    derivative = float3(0.0);
+    if (previousAnchor(q + axis, id, a))
+    {
+        derivative = a - centre;
+        return true;
+    }
+    if (previousAnchor(q - axis, id, a))
+    {
+        derivative = centre - a;
+        return true;
+    }
+    return false;
+}
+
+// The texel nearest `r` that holds an anchor on `id`, the one closest to `target` among its 3x3
+// when `r`'s own is on another (steps land across the image's edges).
+bool anchorTexel(float2 r, float4 target, float id, out int2 q, out float3 anchor)
+{
+    q = int2(floor(r));
+    if (previousAnchor(q, id, anchor))
+    {
+        return true;
+    }
+    int2 centre = q;
+    float best = 1e30;
+    for (uint k = 0; k < 9; ++k)
+    {
+        int2 tap = centre + int2(int(k % 3u) - 1, int(k / 3u) - 1);
+        float3 a;
+        if (k != 4u && previousAnchor(tap, id, a) && length(a - target.xyz) < best)
+        {
+            best = length(a - target.xyz);
+            q = tap;
+            anchor = a;
+        }
+    }
+    return best < 1e30;
+}
+
+// Where the previous frame showed `target` (an anchor, instance + 1 in w), in previousRaster
+// coordinates, starting from the surface's previous position `start`: Gauss-Newton on the
+// previous anchors, linearized at each step's texel.
+bool trackAnchor(float4 target, float2 start, out float2 found)
+{
+    found = start;
+    float id = abs(target.w);
+    float2 r = start;
+    for (uint i = 0; i < kAnchorIterations; ++i)
+    {
+        int2 q;
+        float3 a;
+        float3 dx;
+        float3 dy;
+        if (!anchorTexel(r, target, id, q, a) || !anchorDerivative(q, int2(1, 0), id, a, dx) ||
+            !anchorDerivative(q, int2(0, 1), id, a, dy))
+        {
+            return false;
+        }
+        float3 e = target.xyz - a;
+        float xx = dot(dx, dx);
+        float xy = dot(dx, dy);
+        float yy = dot(dy, dy);
+        float det = xx * yy - xy * xy;
+        if (!(det > 1e-6 * xx * yy))
+        {
+            return false;
+        }
+        float2 step = float2(yy * dot(dx, e) - xy * dot(dy, e), xx * dot(dy, e) - xy * dot(dx, e)) / det;
+        float residual = length(e - dx * step.x - dy * step.y);
+        float2 offset = clamp(step, -kAnchorStep, kAnchorStep);
+        r = float2(q) + 0.5 + offset;
+        if (all(abs(step) <= 1.0) && residual <= kAnchorTolerance * sqrt(min(xx, yy)))
+        {
+            found = r;
+            return true;
+        }
+    }
+    return false;
+}
+
 void addEnergy(uint instance, float kept, float clamped)
 {
     uint unused;
@@ -107,31 +215,82 @@ void translucentTemporalMain(uint3 id : SV_DispatchThreadID)
         addEnergy(instance, kept, y - kept);
         current.rgb *= y > 0.0 ? kept / y : 0.0;
     }
+    // Anchored on the surface itself (w < 0), the surface motion is the image's. Without an anchor
+    // (a stray reflection was sampled), a neighbor's on the same surface stands in, offset by the
+    // pixel between them.
+    float4 anchor = gStorageTextures[gParams.anchorOut][pixel];
+    int2 offset = int2(0);
+    for (uint k = 0; k < 9 && anchor.w == 0.0; ++k)
+    {
+        int2 tap = int2(pixel) + int2(int(k % 3u) - 1, int(k / 3u) - 1);
+        if (k != 4u && all(tap >= 0) && all(tap < int2(frame.extent)) &&
+            gStorageTexturesUint[gParams.visibility][tap].x == instance)
+        {
+            float4 a = gStorageTextures[gParams.anchorOut][tap];
+            anchor = a.w > 0.0 ? a : anchor;
+            offset = a.w > 0.0 ? tap - int2(pixel) : offset;
+        }
+    }
+    float2 previous = previousPixel(frame, pixel, gStorageTextures[gParams.motion][pixel].xy);
+    bool tracked = anchor.w < 0.0;
+    if (gParams.historyValid != 0 && anchor.w > 0.0)
+    {
+        float2 found;
+        tracked = trackAnchor(anchor, previous + float2(offset), found);
+        if (tracked)
+        {
+            found -= float2(offset);
+            previous = found;
+            float2 uv = (found + frame.prevJitter) / float2(frame.prevInternalExtent);
+            float2 motion = uv * float2(frame.extent) - (float2(pixel) + 0.5 + frame.jitter);
+            gStorageTextures[gParams.motion][pixel] = float4(motion, 0.0, 0.0);
+        }
+    }
     float3 history = float3(0.0);
     float length = 0.0;
     if (gParams.historyValid != 0)
     {
-        float2 previous = previousPixel(frame, pixel, gStorageTextures[gParams.motion][pixel].xy) - 0.5;
+        // Behind a delta surface: Catmull-Rom over the 4x4 texels around `previous` (taps on other
+        // instances dropped), kept within the range of the inner 2x2. Bilinear, repeated every
+        // frame at a new jitter offset, softened the sharp images there by about a pixel; on rough
+        // surfaces it stays, as Catmull-Rom raised their noise by about 12 %. The inner 2x2's
+        // bilinear weights give the history length.
+        previous -= 0.5;
         int2 base = int2(floor(previous));
         float2 f = previous - float2(base);
+        float2 w[4] = {f * (-0.5 + f * (1.0 - 0.5 * f)), 1.0 + f * f * (-2.5 + 1.5 * f),
+                       f * (0.5 + f * (2.0 - 1.5 * f)), f * f * (-0.5 + 0.5 * f)};
+        float3 sum = float3(0.0);
         float weightSum = 0.0;
-        float4 sum = float4(0.0);
-        for (uint k = 0; k < 4; ++k)
+        float4 bilinear = float4(0.0);
+        float bilinearSum = 0.0;
+        float3 lo = float3(1e30);
+        float3 hi = float3(0.0);
+        for (uint k = 0; k < 16; ++k)
         {
-            int2 tap = base + int2(k & 1u, k >> 1u);
+            uint2 i = uint2(k & 3u, k >> 2u);
+            int2 tap = base + int2(i) - 1;
             if (any(tap < 0) || any(tap >= int2(frame.extent)) ||
                 gStorageTexturesUint[gParams.instancesIn][tap].x != instance)
             {
                 continue;
             }
-            float w = ((k & 1u) != 0 ? f.x : 1.0 - f.x) * ((k >> 1u) != 0 ? f.y : 1.0 - f.y);
-            sum += gStorageTextures[gParams.historyIn][tap] * w;
-            weightSum += w;
+            float4 h = gStorageTextures[gParams.historyIn][tap];
+            sum += h.rgb * (w[i.x].x * w[i.y].y);
+            weightSum += w[i.x].x * w[i.y].y;
+            if (all(i >= 1u) && all(i <= 2u))
+            {
+                float b = (i.x == 1u ? 1.0 - f.x : f.x) * (i.y == 1u ? 1.0 - f.y : f.y);
+                bilinear += h * b;
+                bilinearSum += b;
+                lo = min(lo, h.rgb);
+                hi = max(hi, h.rgb);
+            }
         }
-        if (weightSum > 0.1)
+        if (bilinearSum > 0.1)
         {
-            history = sum.rgb / weightSum;
-            length = sum.a / weightSum;
+            history = anchor.w > 0.0 && weightSum > 0.5 ? clamp(sum / weightSum, lo, hi) : bilinear.rgb / bilinearSum;
+            length = bilinear.a / bilinearSum;
         }
     }
     // Alpha 0: the resolve traced no sample here (half rate). The history stands in for it, or
@@ -140,13 +299,16 @@ void translucentTemporalMain(uint3 id : SV_DispatchThreadID)
     float3 filtered = history;
     if (sampled)
     {
-        length = min(length + 1.0, lerp(kSmoothHistory, kRoughHistory, rough));
+        // Untracked images behind a delta surface move with neither motion: keep them short.
+        float cap = tracked ? lerp(kTrackedSmoothHistory, kRoughHistory, rough)
+                            : (anchor.w > 0.0 ? kSmoothHistory : lerp(kSmoothHistory, kRoughHistory, rough));
+        length = min(length + 1.0, cap);
         filtered = lerp(history, current.rgb, 1.0 / length);
     }
     // The spatial pass reads the filtered value from historyOut.
     gStorageTextures[gParams.historyOut][pixel] = float4(filtered, length);
     float reactive = gStorageTextures[gParams.reactive][pixel].x;
-    if ((frame.flags & kFrameIndirectLighting) != 0)
+    if (!tracked && (frame.flags & kFrameIndirectLighting) != 0)
     {
         gStorageTextures[gParams.reactive][pixel] = float4(max(reactive, kSmoothReactive * (1.0 - rough)));
     }

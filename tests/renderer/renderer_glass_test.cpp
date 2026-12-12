@@ -149,6 +149,74 @@ struct ObjectStats {
     return stats;
 }
 
+/// Pixels of instance `id` in `reference` at least kInset pixels from its silhouette.
+[[nodiscard]] std::vector<std::size_t> interior(const renderer::FrameReadback& reference,
+                                                std::uint32_t id) {
+    constexpr std::size_t kInset = 4;
+    const std::size_t w = kGlassExtent.width;
+    const std::size_t h = kGlassExtent.height;
+    const auto inside = [&](std::size_t x, std::size_t y) {
+        for (std::size_t v = y - kInset; v <= y + kInset; ++v) {
+            for (std::size_t u = x - kInset; u <= x + kInset; ++u) {
+                if (reference.visibility[2 * ((v * w) + u)] != id) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    };
+    std::vector<std::size_t> pixels;
+    for (std::size_t y = kInset; y + kInset < h; ++y) {
+        for (std::size_t x = kInset; x + kInset < w; ++x) {
+            if (inside(x, y)) {
+                pixels.push_back((y * w) + x);
+            }
+        }
+    }
+    return pixels;
+}
+
+/// `l` at pixel `p` (at least 2 pixels inside the image), capped at `cap` and blurred by a 5x5
+/// binomial kernel.
+[[nodiscard]] double blurred(const std::vector<double>& l, double cap, std::size_t p) {
+    constexpr std::array<double, 5> kBinomial{1.0, 4.0, 6.0, 4.0, 1.0};
+    const std::size_t w = kGlassExtent.width;
+    double sum = 0.0;
+    for (std::size_t j = 0; j < kBinomial.size(); ++j) {
+        for (std::size_t i = 0; i < kBinomial.size(); ++i) {
+            sum +=
+                kBinomial.at(i) * kBinomial.at(j) * std::min(l[p + (j * w) + i - (2 * w) - 2], cap);
+        }
+    }
+    return sum / 256.0;
+}
+
+/// Mean absolute error against `reference` inside instance `id` (interior()), both blurred and
+/// capped at 4x the region's reference median so noise and the sub-pixel sun do not decide it,
+/// over the reference mean: an image that lags or blurs behind a moving camera adds to it.
+[[nodiscard]] double blurredError(const renderer::FrameReadback& reference, std::uint32_t id,
+                                  const std::vector<double>& image) {
+    const std::vector<std::size_t> pixels = interior(reference, id);
+    REQUIRE(pixels.size() >= 100);
+    std::vector<double> truth(image.size());
+    for (std::size_t p = 0; p < truth.size(); ++p) {
+        truth[p] = luminance(reference.radiance, p);
+    }
+    std::vector<double> region(pixels.size());
+    std::ranges::transform(pixels, region.begin(), [&](std::size_t p) { return truth[p]; });
+    std::ranges::nth_element(region,
+                             region.begin() + static_cast<std::ptrdiff_t>(region.size() / 2));
+    const double cap = 4.0 * region[region.size() / 2];
+    double error = 0.0;
+    double total = 0.0;
+    for (const std::size_t p : pixels) {
+        const double t = blurred(truth, cap, p);
+        error += std::abs(blurred(image, cap, p) - t);
+        total += t;
+    }
+    return error / total;
+}
+
 /// Per-pixel luminance sums over the frames a real-time run reads back.
 struct Run {
     std::vector<double> sum;
@@ -211,8 +279,9 @@ TEST_CASE("M6 glass view: real time matches the reference per object, steadily")
 }
 
 TEST_CASE("M6 glass view: a moving camera keeps the per-object means") {
-    // §9.2: the translucent history reprojects with the refracting surface's motion; ignoring it
-    // moved the stacked and rough spheres by -14 % and +7.5 %.
+    // §9.2: the translucent history reprojects with the refracting surface's motion, or behind
+    // smooth glass with its refraction anchor's; ignoring motion moved the stacked and rough
+    // spheres by -14 % and +7.5 %.
     constexpr std::uint32_t kFrames = 48;
     const GlassView view;
     const auto camera = [](std::uint32_t i) {
@@ -230,6 +299,13 @@ TEST_CASE("M6 glass view: a moving camera keeps the per-object means") {
         MESSAGE("moving ratio " << stats.at(i).ratio << ", static " << stillStats.at(i).ratio);
         CHECK(std::abs(stats.at(i).ratio - stillStats.at(i).ratio) <= 0.06);
     }
+    // §9.2 refraction anchors: the images smooth glass shows follow what they show, not the glass.
+    const double stillError = blurredError(reference, 1, still.sum);
+    const double movingError = blurredError(reference, 1, moving.sum);
+    MESSAGE("smooth sphere error against the reference: static " << stillError << ", moving "
+                                                                 << movingError);
+    // Surface motion for the refracted images measured 0.0277 here; anchor tracking 0.0140.
+    CHECK(movingError - stillError <= 0.02);
 }
 
 TEST_CASE("M6 glass view reference: fireflies stay rare and do not grow with samples") {

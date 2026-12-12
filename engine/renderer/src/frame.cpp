@@ -495,6 +495,7 @@ void Renderer::Impl::commitHistories(Accumulation accumulation) {
     if (refracting) {
         translucentHistory[out].written = true;
         translucentInstances[out].written = true;
+        translucentAnchors[out].written = true;
         translucentGain.written = true;
     }
     translucentValid = refracting;
