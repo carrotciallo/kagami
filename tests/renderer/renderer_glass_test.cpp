@@ -38,14 +38,14 @@ struct GlassView {
         .intensity = 6.0F,
         .angularRadius = 0.004654F}};
 
-    GlassView() {
+    explicit GlassView(float transmission = 1.0F) {
         const renderer::MeshId quad = f.addMesh(makeQuad());
         const renderer::MeshId sphere = f.addMesh(makeSphere(48, 96));
         const renderer::MeshId box = f.addMesh(makeBox());
         const auto glass = [&](float roughness) {
             return f.addMaterial({.metallic = 0.0F,
                                   .roughness = roughness,
-                                  .transmission = 1.0F,
+                                  .transmission = transmission,
                                   .thickness = 1.0F,
                                   .attenuationDistance = 1.0F,
                                   .attenuationColor = {0.6F, 0.85F, 0.95F}});
@@ -275,6 +275,23 @@ TEST_CASE("M6 glass view: real time matches the reference per object, steadily")
         CHECK(stats.at(i).ratio >= 0.90);
         CHECK(stats.at(i).ratio <= 1.05);
         CHECK(stats.at(i).noise <= 0.02);
+    }
+}
+
+TEST_CASE("M6 opaque control: jittered shadows and sparse GI preserve surface means") {
+    constexpr std::uint32_t kFrames = 64;
+    constexpr std::uint32_t kTail = 16;
+    const GlassView view(0.0F);
+    const renderer::FrameReadback reference = view.reference(glassCamera());
+    const Run run = runRealtime(view, [](std::uint32_t) { return glassCamera(); }, kFrames, kTail);
+    const auto stats = perObject(reference, run.sum, run.sum2, kTail);
+    // DI temporal visibility (docs/rendering.md §4.2) raised the floor from 0.931 to 0.959. The
+    // spheres (0.943-0.949) and the box (0.905) are still short of the reference (#58).
+    for (std::size_t i = 0; i < kObjects; ++i) {
+        CAPTURE(kObjectNames.at(i));
+        MESSAGE("opaque mean ratio " << stats.at(i).ratio);
+        CHECK(stats.at(i).ratio >= (i == 0 ? 0.95 : 0.90));
+        CHECK(stats.at(i).ratio <= 1.05);
     }
 }
 

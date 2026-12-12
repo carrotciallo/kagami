@@ -104,11 +104,7 @@ void Renderer::Impl::declareDenoiser(bool reset) {
     };
     ids.dnScratch = {createPair("dn_atrous_a_diffuse", "dn_atrous_a_specular"),
                      createPair("dn_atrous_b_diffuse", "dn_atrous_b_specular")};
-    // A discrete lighting change also restarts the histories: the slow ones are then a step away
-    // from the new level, and the antilag test, which compares them with a noisy 3-frame history,
-    // removes that step only over many frames (gate D-b).
-    const bool lightingStep = frameLighting != historyLighting && !lightingChanged;
-    const std::uint32_t resetFlag = reset || lightingStep ? 1U : 0U;
+    const std::uint32_t resetFlag = reset ? 1U : 0U;
     const auto readGuides = [&](rg::PassBuilder& pass) {
         pass.read(ids.scene, rg::Access::StorageRead, kCompute);
         for (const rg::TextureId t : ids.gbuffer) {
