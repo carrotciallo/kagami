@@ -383,3 +383,4 @@ Charter §23 items proceed only as isolated experiments with baseline fallbacks 
 | GPU hangs on the only desktop GPU | Driver reset can kill the session | No live hang tests in automation (AGENTS.md §4.3) |
 | Hosted CI runners have no RT-capable GPU | GPU tests cannot run there | Self-hosted runner (trusted branches only) from Phase 2 |
 | Self-hosted runner on a desktop | Untrusted code execution; noisy timings | No fork PRs; concurrency 1; timing gates only on an idle GPU |
+
