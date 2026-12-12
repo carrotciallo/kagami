@@ -191,6 +191,7 @@ struct Pipelines {
     LightingPipelines base;
     LightingPipelines extended;
     rhi::PipelineHandle cacheResolve;
+    rhi::PipelineHandle cacheUpdateGlass;
     rhi::PipelineHandle giTraceGlass;
     rhi::PipelineHandle dnTemporal;
     rhi::PipelineHandle dnAtrous;
@@ -209,7 +210,7 @@ struct Pipelines {
     rhi::PipelineHandle skyImportance;
     rhi::PipelineHandle aerialPerspective;
 
-    [[nodiscard]] std::array<rhi::PipelineHandle, 42> all() const {
+    [[nodiscard]] std::array<rhi::PipelineHandle, 43> all() const {
         return {visbuffer,
                 visbufferMasked,
                 translucent,
@@ -235,6 +236,7 @@ struct Pipelines {
                 extended.giReuse,
                 extended.specTrace,
                 cacheResolve,
+                cacheUpdateGlass,
                 giTraceGlass,
                 dnTemporal,
                 dnAtrous,

@@ -116,8 +116,16 @@ DI candidates and reuse, GI trace and reuse, cache update and specular trace use
 sources linked with `common/base.slang`. Its link-time constant removes extension loads, layered
 lobes and transmissive shadows before pipeline creation. Base textures, normal mapping, alpha
 cutout and double-sided geometry still work. Otherwise all six passes use the full model; GI
-trace keeps its separate glass entry for transmissive instances. This costs six extra pipelines,
-not one per feature combination. Reference shading is always full.
+trace and cache update keep separate glass entries for transmissive instances. The base variants
+cost six extra pipelines, not one per feature combination. Reference shading is always full.
+
+The glass choice must be a compile-time value (a generic `bool`), not a runtime argument.
+RADV reserves an LDS traversal stack for every ray query object in a module, also in branches
+that are later removed as dead code. With a runtime `bool`, the opaque `gi_trace` kept the 4
+ray queries of the interface loop: 10 instead of 6, 20 KiB LDS and 3 subgroups per SIMD
+instead of 5, while RFC 0002 §2 measured it 7.46 ms slower at native 4K. The `renderer.shader_ray_queries`
+test bounds the ray queries of the opaque `gi_trace` and `cache_update` entries in the
+compiled SPIR-V.
 
 **Lobes**
 
