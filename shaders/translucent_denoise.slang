@@ -14,10 +14,11 @@
 //   On glass the spatial pass filters, it first clamps fireflies: rare bright samples (sunlight
 //   through two rough interfaces) carry several percent of rough glass's energy, so what the
 //   clamp removes returns as a per-instance gain (translucentGainMain) instead of being lost.
-// - translucentSpatialMain runs three times (steps 1, 2 and 4: historyOut -> layer -> scratch ->
+// - translucentSpatialMain runs three times (step 1, 2 and 4: historyOut -> layer -> scratch ->
 //   layer), a 3x3 a-trous tap set on the same instance weighted by normal similarity and
 //   stopped at path-roughness edges: step 1 on glass whose path is at least kSpatialRoughness
-//   rough, steps 2 and 4 at twice that. It also fills the half-rate pixels (translucent.slang,
+//   rough, steps 2 and 4 at twice that. Step 4 spaces its taps 6 pixels apart and stops at
+//   refraction luminance edges. It also fills the half-rate pixels (translucent.slang,
 //   kHalfRateRoughness) that have no history yet. The layer holds refraction only; step 4 adds
 //   the resolve's reflection back unfiltered (tracedReflection), so highlights keep their shape.
 
@@ -275,13 +276,16 @@ void translucentTemporalMain(uint3 id : SV_DispatchThreadID)
                 }
             }
             float w = (i.x == 0 ? 1.0 - f.x : f.x) * (i.y == 0 ? 1.0 - f.y : f.y);
-            sum += gStorageTextures[gParams.historyIn][tap] * w;
+            // For surface anchors interpolate sample sums, not means. Checkerboard
+            // holes have zero samples. Keep the original bilinear weights behind glass.
+            float4 h = gStorageTextures[gParams.historyIn][tap];
+            sum += float4(h.rgb * (anchor.w < 0.0 ? h.a : 1.0), h.a) * w;
             weightSum += w;
         }
-        if (weightSum > 0.1)
+        if (weightSum > 0.1 && sum.a > 0.0)
         {
             fullFootprint = weightSum > 0.99;
-            history = sum.rgb / weightSum;
+            history = sum.rgb / (anchor.w < 0.0 ? sum.a : weightSum);
             length = sum.a / weightSum;
         }
     }
@@ -372,19 +376,24 @@ void translucentSpatialMain(uint3 id : SV_DispatchThreadID)
         gStorageTextures[target][pixel] = center + reflection;
         return;
     }
+    // Spread the same nine taps farther on the last pass. The first two passes
+    // already cover +/-3 pixels, so a stride of six leaves no gaps. Glass rough
+    // enough for all three passes uses a flat kernel on each of them.
+    bool wide = guide.w >= 2.0 * kSpatialRoughness;
+    int stride = gParams.step == 4 ? 6 : int(gParams.step);
     float4 sum = float4(0.0);
     float weightSum = 0.0;
     for (int y = -1; y <= 1; ++y)
     {
         for (int x = -1; x <= 1; ++x)
         {
-            int2 tap = int2(pixel) + int2(x, y) * int(gParams.step);
+            int2 tap = int2(pixel) + int2(x, y) * stride;
             if (any(tap < 0) || any(tap >= int2(frame.extent)) ||
                 gStorageTexturesUint[gParams.visibility][tap].x != instance)
             {
                 continue;
             }
-            float kernel = (x == 0 ? 0.5 : 0.25) * (y == 0 ? 0.5 : 0.25);
+            float kernel = wide ? 1.0 : (x == 0 ? 0.5 : 0.25) * (y == 0 ? 0.5 : 0.25);
             float4 tapGuide = gStorageTextures[gParams.guide][tap];
             float3 normal = tapGuide.xyz;
             // Pixels with neither a sample nor a history (alpha 0) take no part.
@@ -392,6 +401,15 @@ void translucentSpatialMain(uint3 id : SV_DispatchThreadID)
             // Path roughness edges: smooth glass keeps its sharp refractions beside rough ones.
             float w = kernel * value.a * pow(saturate(dot(normal, guide.xyz)), kNormalPower) *
                       saturate(1.0 - abs(tapGuide.w - guide.w) / kRoughnessEdge);
+            // Compare only the prefiltered refractions. Raw sun samples are too
+            // noisy to guide the filter, and the reflection stays separate.
+            if (gParams.step == 4 && center.a > 0.0)
+            {
+                float a = luminance(center.rgb);
+                float b = luminance(value.rgb);
+                float delta = (a - b) / max(a + b, 1e-5);
+                w /= 1.0 + 8.0 * delta * delta;
+            }
             sum += value * w;
             weightSum += w;
         }

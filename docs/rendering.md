@@ -1001,6 +1001,11 @@ grow with the sample count.
     restart. Blend at `1 / historyLength`; a tracked path keeps 4 frames at smooth, rising to 32
     at roughness 0.3. An untracked positive anchor keeps 4 at any roughness if over 99 % of the
     footprint survives, otherwise 2. Half-rate pixels without a sample keep the history.
+    - For surface anchors, interpolate sample sums (RGB times history length) and lengths
+      separately, then divide by the interpolated length. A checkerboard hole after a reset or
+      disocclusion has zero samples, not one black sample. Interpolating means instead darkened
+      the 960×540 rough objects by about two percentage points even at frame 48. Behind delta
+      interfaces keep bilinear color weights so mature taps do not pull refracted edges.
     - Glass view, 960×540, frame 48, static / moving: replacing foreground-only Catmull-Rom
       with this filter narrowed the smooth sphere's refracted horizon (10–90 %) from 2.38 / 2.62
       to 1.70 / 1.75 px (Converge 1.57). The upper box edge went from 1.81 / 4.53 to 1.75 / 2.02 px
@@ -1012,10 +1017,30 @@ grow with the sample count.
     - The history is Rgba32Float:
     in Rgba16Float, `1 / 32` steps fall below the half-float spacing near 1 and the stores lost
     about 1 % of the mean on rough glass (real-time furnace 0.989 over 128 frames).
-  - **Spatial**: three 3×3 à-trous steps (1, 2 and 4) over the same instance, weighted by normal
+  - **Spatial**: three 3×3 passes (strides 1, 2 and 6 px) over the same instance, weighted by normal
     similarity (`dot^32`), by alpha and by path roughness (`1 − |Δ| / 0.1`, so smooth refractions
     stay sharp beside rough ones), the first on glass whose path is rough at least 0.1, the others
     at 0.2. They read the temporal result and also fill half-rate pixels that have no history yet.
+    At path roughness ≥ 0.2 use uniform rather than binomial kernel weights. The first two passes
+    cover ±3 px, so the last can reach ±9 px in total without gaps or extra taps. On that pass
+    divide the weight by `1 + 8 d²`, where `d = (Ycenter − Ytap) / max(Ycenter + Ytap, 10⁻⁵)`
+    uses prefiltered refraction only. Skip the contrast test when filling an empty center.
+    - Glass view, 960×540, TAAU, frame 48, static / moving, seeds 0 and 7919 as above. Interior
+      seed-pair noise (standard deviation of the difference divided by √2 and the first image's
+      mean) and whole-object mean relative to 2048 spp Converge, before → after:
+
+      | Object | Noise (%) | Mean / Converge |
+      | --- | --- | --- |
+      | Frosted sphere | 2.45 / 2.83 → 2.08 / 2.50 | 0.922 / 0.916 → 0.942 / 0.935 |
+      | Rough sphere | 2.37 / 2.31 → 1.84 / 1.85 | 0.947 / 0.966 → 0.965 / 0.985 |
+      | Rough box | 1.49 / 1.95 → 1.27 / 1.68 | 0.940 / 0.927 → 0.958 / 0.955 |
+
+    - For low-frequency noise take the same difference over sliding 16×16 means entirely on
+      the object, without trimming, normalized by the reference mean. The rough sphere went
+      from 1.27 / 1.07 % to 1.13 / 0.95 %. The moving box went from 0.87 to 0.89 % despite
+      lower pixel noise. The frosted sphere's interior peak stayed at 5.39 / 4.77 → 5.41 / 4.78.
+      Total translucent GPU time at 1080p: 5.786 → 5.789 ms (RX 7900 XT, median of 36 frames
+      after 12 warm-up frames).
   - **Fireflies**: sunlight reaching the camera through rough glass mostly takes paths with an
     internal reflection, which the Fresnel pick chooses with probability F of a few percent: per
     frame the rough spheres measured a deviation of 1.2–2.4× their mean with the sun (0.2–0.58×
@@ -1053,16 +1078,16 @@ grow with the sample count.
   moves.
 - **Gates** (`tests/renderer/renderer_translucency_test.cpp`, RX 7900 XT):
   - Reference furnace: within 0.002 for smooth, rough (0.25 and 0.5) and thin-walled glass.
-  - Real-time furnace (means of 32 frames): 0.9988 for smooth and thin-walled glass (delta
-    interfaces, gated within 0.002; a GGX lobe at the roughness floor measured 0.9964); 0.996 at
-    roughness 0.25 and 0.5 (0.998 over 128 frames, as the denoiser history fills), gated within
+  - Real-time furnace (means of 32 frames): 0.9986 for smooth and thin-walled glass (delta
+    interfaces, gated within 0.002; a GGX lobe at the roughness floor measured 0.9964); 0.9943 at
+    roughness 0.25 and 1.0006 at 0.5, gated within
     0.008 (4 interfaces without the terminal ray measured 0.986 and 0.927). The denoiser filters
     the refraction alone, which falls towards the silhouette, and carries dimmer pixels into the
     measured disk: 0.994–0.997 at roughness 0.25 over four seeds, 0.3–0.4 % under filtering
     reflection and refraction together, whose sum is flat in a furnace; equal without the spatial
     filter.
   - Sun through rough glass (sun right behind a sphere, 32-frame mean against Converge): within
-    5 %, measured −1.4 % at roughness 0.25 and +0.3 % at 0.5 (−20 % and −25 % without interface
+    5 %, measured −3.6 % at roughness 0.25 and +0.4 % at 0.5 (−20 % and −25 % without interface
     NEE).
   - TIR: leak exactly 0 in both modes (the reference leaked 3·10⁻⁶ through the GGX tail before
     smooth interfaces became deltas).
@@ -1074,15 +1099,15 @@ grow with the sample count.
     which TAAU's weight suppresses by design, does not decide the mean (uncapped, the smooth
     sphere reads 0.86).
     - Static (mean of the last 16 of 64 frames): every object within [0.90, 1.05] and temporal
-      deviation ≤ 2 % of the mean. Measured 0.93–0.96 (floor 0.928, smooth 0.953, 0.25 0.930,
-      0.5 0.939, box 0.948) and 0.2–1.2 %. Before the firefly clamp: 0.93–0.95 at 0.2–3.8 %;
+      deviation ≤ 2 % of the mean. Measured 0.93–0.96 (floor 0.928, smooth 0.953, 0.25 0.947,
+      0.5 0.954, box 0.961) and 0.2–1.1 %. Before the firefly clamp: 0.93–0.95 at 0.2–3.8 %;
       without the denoiser the rough spheres read 0.80 at 5–6 %.
     - Moving camera (0.8 m sideways over 48 frames, last frame): each object within 6 % of a
       static run at the final pose, measured within 3.0 %. Ignoring motion in the translucent
       reprojection measures −14 % and +7.5 %. On the smooth sphere's interior (4 px inside its
       silhouette), the mean absolute error against Converge, both blurred by a 5×5 binomial and
       capped as above, may exceed the static run's by at most 0.02 of the reference mean:
-      measured 0.0047 with anchor tap rejection, 0.0140 with anchor motion alone, 0.0277 with
+      measured 0.0039 with anchor tap rejection, 0.0140 with anchor motion alone, 0.0277 with
       surface motion.
     - Reference fireflies (§9.5): 65 at 256 spp, 3 at 1024 spp; gated to not grow and to stay
       ≤ 0.01 % of pixels at 1024 spp.
