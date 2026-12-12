@@ -123,9 +123,10 @@ The glass choice must be a compile-time value (a generic `bool`), not a runtime 
 RADV reserves an LDS traversal stack for every ray query object in a module, also in branches
 that are later removed as dead code. With a runtime `bool`, the opaque `gi_trace` kept the 4
 ray queries of the interface loop: 10 instead of 6, 20 KiB LDS and 3 subgroups per SIMD
-instead of 5, while RFC 0002 §2 measured it 7.46 ms slower at native 4K. The `renderer.shader_ray_queries`
-test bounds the ray queries of the opaque `gi_trace` and `cache_update` entries in the
-compiled SPIR-V.
+instead of 5. On an RX 7900 XT (RADV, Mesa 26.3.1) at native resolution, the compile-time split
+took opaque `gi_trace` from 15.63 to 9.64 ms at 4K and from 3.95 to 2.41 ms at 1080p, and the
+20 KiB LDS block left the shader stats (PR #73). The `renderer.shader_ray_queries` test bounds
+the ray queries of the opaque `gi_trace` and `cache_update` entries in the compiled SPIR-V.
 
 **Lobes**
 
