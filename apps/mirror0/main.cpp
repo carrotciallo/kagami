@@ -3,7 +3,8 @@
 // optionally driven by an MCP client over stdio.
 //
 //   kagami_mirror0 [--offscreen] [--frames N] [--mcp] [--hdr] [--perf] [--origin-km X]
-//                  [--validation off|core|sync|gpuav] [--assets DIR] [--shaders DIR]
+//                  [--validation off|core|sync|gpuav] [--gi-rate full|checkerboard|quarter]
+//                  [--assets DIR] [--shaders DIR]
 //
 // --assets names a kagami_cook output holding the "mirror0" scene (default: the build tree's
 // cook of assets/mirror0, made by the kagami_mirror0_assets target). Re-cooking while the viewer
@@ -12,6 +13,9 @@
 // --perf renders the A4 measurement scene offscreen at 2560x1440 (TAAU with dynamic resolution
 // from at most 1920x1080) and fails when the memory budget or, on the RX 7900 XT reference GPU,
 // the frame budget is exceeded.
+//
+// --gi-rate selects the ReSTIR GI sampling rate (docs/rendering.md §5.2.1): one GI path per pixel
+// (default), per 2 x 1 pixels or per 2 x 2 pixels.
 //
 // With --mcp, stdout carries only JSON-RPC; logs go to stderr. Without a frame limit the viewer
 // runs until the window closes or, offscreen, until stdin reaches end of file.
@@ -54,6 +58,7 @@ struct Options {
     std::uint64_t frames = 0; ///< 0: unlimited.
     double originKm = 0.0;
     rhi::ValidationMode validation = rhi::ValidationMode::Off;
+    renderer::GiRate giRate = renderer::GiRate::Full;
     std::string assets = KAGAMI_MIRROR0_ASSET_DIR;
     std::string shaders = KAGAMI_SHADER_DIR;
 };
@@ -78,6 +83,19 @@ template <typename T>
     }
     if (text == "gpuav") {
         return rhi::ValidationMode::GpuAssisted;
+    }
+    return std::nullopt;
+}
+
+[[nodiscard]] std::optional<renderer::GiRate> parseGiRate(std::string_view text) {
+    if (text == "full") {
+        return renderer::GiRate::Full;
+    }
+    if (text == "checkerboard") {
+        return renderer::GiRate::Checkerboard;
+    }
+    if (text == "quarter") {
+        return renderer::GiRate::Quarter;
     }
     return std::nullopt;
 }
@@ -114,6 +132,10 @@ template <typename T>
             const auto mode = parseValidation(next);
             valid = mode.has_value();
             options.validation = mode.value_or(rhi::ValidationMode::Off);
+        } else if (arg == "--gi-rate") {
+            const auto rate = parseGiRate(next);
+            valid = rate.has_value();
+            options.giRate = rate.value_or(renderer::GiRate::Full);
         } else if (arg == "--assets") {
             options.assets = next;
         } else if (arg == "--shaders") {
@@ -233,7 +255,7 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
 }
 
 /// Renders and presents one window frame; false when the window asked to close.
-[[nodiscard]] Result<bool> windowFrame(Viewer& v) {
+[[nodiscard]] Result<bool> windowFrame(Viewer& v, renderer::GiRate giRate) {
     std::vector<platform::WindowEvent> events;
     if (auto polled = v.window->pollEvents(events); !polled) {
         return std::unexpected(polled.error());
@@ -260,6 +282,7 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
         return std::unexpected(frame.error());
     }
     v.fly.apply(v.world.camera(), *frame, platform::monotonicNanoseconds());
+    frame->giRate = giRate;
     const rhi::SwapchainInfo info = v.device->swapchainInfo(v.swapchain);
     const renderer::FrameTarget target{.swapchain = v.swapchain,
                                        .swapchainImage = (*acquired)->texture,
@@ -288,7 +311,7 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
 [[nodiscard]] Result<bool> renderStep(Viewer& v, agent_mcp::Session& session,
                                       mirror0::PerfRecorder& perf, const Options& options) {
     if (v.window) {
-        return windowFrame(v);
+        return windowFrame(v, options.giRate);
     }
     if (auto rendered = session.renderView(renderer::Readback::None, {0, 0},
                                            renderer::Accumulation::Temporal, false);
@@ -322,6 +345,7 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
         transport.emplace(policy.maxMessageBytes);
     }
     mirror0::PerfRecorder perf;
+    session.setGiRate(options.giRate);
     if (options.perf) {
         session.setExtent(mirror0::kPerfExtent);
         session.setUpscaling(mirror0::kPerfUpscaling);

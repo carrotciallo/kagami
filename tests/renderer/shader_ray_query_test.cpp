@@ -140,6 +140,11 @@ TEST_CASE("Opaque lighting kernels carry none of the glass kernels' ray queries"
     constexpr std::array kBounds{
         Bound{.shader = "gi_trace_base", .entry = "giTraceMain", .maximum = 4},
         Bound{.shader = "gi_trace", .entry = "giTraceMain", .maximum = 6},
+        Bound{.shader = "gi_trace_base", .entry = "giTraceSparseMain", .maximum = 4},
+        Bound{.shader = "gi_trace", .entry = "giTraceSparseMain", .maximum = 6},
+        // Sparse GI (§5.2.1): reuse keeps the final visibility ray; upsampling traces none.
+        Bound{.shader = "gi_reuse", .entry = "giReuseSparseMain", .maximum = 2},
+        Bound{.shader = "gi_reuse", .entry = "giUpsampleMain", .maximum = 0},
         Bound{.shader = "cache_base", .entry = "cacheUpdateMain", .maximum = 2},
         Bound{.shader = "cache", .entry = "cacheUpdateMain", .maximum = 3},
     };
@@ -152,5 +157,7 @@ TEST_CASE("Opaque lighting kernels carry none of the glass kernels' ray queries"
     }
     // The glass kernels need the interface loop, so they keep more.
     CHECK(rayQueries("gi_trace", "giTraceGlassMain") > rayQueries("gi_trace", "giTraceMain"));
+    CHECK(rayQueries("gi_trace", "giTraceSparseGlassMain") >
+          rayQueries("gi_trace", "giTraceSparseMain"));
     CHECK(rayQueries("cache", "cacheUpdateGlassMain") > rayQueries("cache", "cacheUpdateMain"));
 }

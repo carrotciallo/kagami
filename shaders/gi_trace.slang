@@ -4,6 +4,7 @@
 // vertexIndirect, with no emission (ReSTIR DI owns the emitters, §4.1). A miss is shaded here directly and
 // written to `indirect`; only hits become reservoir samples. The previous frame's reservoir at the
 // reprojected pixel is then combined with confidence-weighted MIS (c <= 30), as in ReSTIR DI.
+// The sparse entry points (§5.2.1) run the same estimator on one pixel per cell.
 
 import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
@@ -25,10 +26,9 @@ static const float kGiTextureLod = 2.0;
 // The initial reservoir at `r`: one candidate whose area-measure pdf is the cosine pdf times G.
 // A miss returns its environment light in `missed` instead.
 GiReservoir initialReservoir<let kGlass : bool>(FrameConstants* frame, DiReceiver r,
-                                                inout Random random, out BsdfValue missed)
+                                                inout Random random, out GiMissSample missed)
 {
-    missed.diffuse = float3(0.0);
-    missed.specular = float3(0.0);
+    missed = noMiss();
     GiReservoir s = emptyGiReservoir();
     s.confidence = 1.0;
     // A thin diffuse transmitter sends a share of its rays out through its back (§3.1).
@@ -45,10 +45,8 @@ GiReservoir initialReservoir<let kGlass : bool>(FrameConstants* frame, DiReceive
     PathVertex x;
     if (!traceVertex(frame, receiverOrigin(r, direction), direction, kGiTextureLod, kRayMaskAll, x))
     {
-        BsdfValue f = evaluateLobes(indirectLobes(r), n, r.v, direction);
-        float3 incident = missRadiance(frame, direction) / pdf;
-        missed.diffuse = f.diffuse * incident;
-        missed.specular = f.specular * incident;
+        missed.direction = direction;
+        missed.incident = missRadiance(frame, direction) / pdf;
         return s;
     }
     // Reconnect to the first interface, never through it to the far-side cache cell.
@@ -117,8 +115,9 @@ void giTrace<let kGlass : bool>(uint3 id)
         return;
     }
     Random random = Random(id.xy, frame.frameIndex, 7);
-    BsdfValue missed;
-    GiReservoir reservoir = initialReservoir<kGlass>(frame, r, random, missed);
+    GiMissSample miss;
+    GiReservoir reservoir = initialReservoir<kGlass>(frame, r, random, miss);
+    BsdfValue missed = evaluateMiss(miss, r);
     addDiffuse(gParams.signals, id.xy, missed.diffuse, kMaxHitDistance, frame.exposure);
     addSpecular(gParams.signals, id.xy, missed.specular, kMaxHitDistance, frame.exposure);
     if (gParams.temporal != 0)
@@ -132,6 +131,46 @@ void giTrace<let kGlass : bool>(uint3 id)
         }
     }
     gParams.reservoirs[index] = reservoir;
+}
+
+// Sparse rates (§5.2.1): the same estimator at one receiver per cell of `p.block` pixels. A miss
+// is kept for gi_upsample instead of being shaded here, and temporal reuse reads the previous
+// frame's reservoir of the cell the receiver reprojects into, resampled for that cell's receiver.
+void giTraceSparse<let kGlass : bool>(uint3 id, GiSparseParams p)
+{
+    FrameConstants* frame = p.frame;
+    uint2 cells = sparseCells(frame.extent, p.block);
+    if (any(id.xy >= cells))
+    {
+        return;
+    }
+    uint index = id.y * cells.x + id.x;
+    uint2 pixel = sparsePixel(id.xy, p.block, p.phase, frame.extent);
+    DiReceiver r = receiverFromGBuffer(frame.bsdfLuts, loadGBuffer(frame, p.gbuffer, pixel));
+    if (!r.valid || (frame.flags & kFrameIndirectLighting) == 0)
+    {
+        p.reservoirs[index] = emptyGiReservoir();
+        p.misses[index] = packMiss(noMiss());
+        return;
+    }
+    Random random = Random(pixel, frame.frameIndex, 7);
+    GiMissSample miss;
+    GiReservoir reservoir = initialReservoir<kGlass>(frame, r, random, miss);
+    p.misses[index] = packMiss(miss);
+    if (p.temporal != 0)
+    {
+        float2 previous = previousPixel(frame, pixel, gStorageTextures[p.motion][pixel].xy);
+        if (all(previous >= 0.0) && all(previous < float2(frame.prevInternalExtent)))
+        {
+            uint2 cell = uint2(previous) / p.block;
+            uint2 at = sparsePixel(cell, p.block, p.prevPhase, frame.prevInternalExtent);
+            uint c = cell.y * sparseCells(frame.prevInternalExtent, p.block).x + cell.x;
+            uint surface = at.y * frame.prevInternalExtent.x + at.x;
+            DiReceiver there = unpackSurface(frame.bsdfLuts, p.surfaces[surface].surface, frame.prevOriginDelta);
+            reservoir = temporalReuse(frame, reservoir, r, p.history[c], there, random);
+        }
+    }
+    p.reservoirs[index] = reservoir;
 }
 
 // Keep interface tracing out of the opaque kernel's register footprint and its SPIR-V (§3.1, §12).
@@ -149,4 +188,18 @@ void giTraceMain(uint3 id : SV_DispatchThreadID)
 void giTraceGlassMain(uint3 id : SV_DispatchThreadID)
 {
     giTrace<true>(id);
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void giTraceSparseMain(uint3 id : SV_DispatchThreadID, uniform GiSparseParams p)
+{
+    giTraceSparse<false>(id, p);
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void giTraceSparseGlassMain(uint3 id : SV_DispatchThreadID, uniform GiSparseParams p)
+{
+    giTraceSparse<true>(id, p);
 }

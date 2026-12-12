@@ -103,6 +103,8 @@ public:
     /// Upscaling of the Temporal frames renderView() draws without internal-resolution readbacks
     /// (Motion, Visibility, Depth); every other frame renders at the view extent.
     void setUpscaling(const renderer::Upscaling& upscaling) noexcept { upscaling_ = upscaling; }
+    /// GI sampling rate of the frames renderView() draws (docs/rendering.md §5.2.1).
+    void setGiRate(renderer::GiRate rate) noexcept { giRate_ = rate; }
 
 private:
     struct ToolCall;
@@ -139,6 +141,7 @@ private:
     Policy policy_;
     platform::Extent extent_{960, 540};
     renderer::Upscaling upscaling_ = renderer::NoUpscale{};
+    renderer::GiRate giRate_ = renderer::GiRate::Full;
     std::size_t transactionCommands_ = 0;
     std::chrono::steady_clock::time_point transactionStart_;
 };

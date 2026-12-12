@@ -42,6 +42,7 @@ constexpr auto kPasses = std::to_array<std::string_view>({"upload",
                                                           "di_reuse",
                                                           "gi_trace",
                                                           "gi_reuse",
+                                                          "gi_upsample",
                                                           "cache_clear",
                                                           "cache_update",
                                                           "cache_resolve",
@@ -256,6 +257,25 @@ TEST_CASE("every renderer pass runs: lights, atmosphere, all accumulation modes 
     CHECK(upscaled.radiance.size() == std::size_t{48} * 32 * 4);
     CHECK(upscaled.pick.has_value());
     frame.upscaling = renderer::NoUpscale{};
+
+    // Sparse GI rates (gi_upsample): a rate change drops the GI history, the next frame reuses
+    // it; the glass ball runs the sparse glass gi_trace, and Quarter also runs through TAAU.
+    frame.giRate = renderer::GiRate::Checkerboard;
+    (void)renderOne(Readback::None);
+    (void)renderOne(Readback::Radiance);
+    frame.giRate = renderer::GiRate::Quarter;
+    (void)renderOne(Readback::None);
+    frame.instances = moving;
+    (void)renderOne(Readback::Motion);
+    frame.instances = still;
+    frame.accumulation = Accumulation::Mean;
+    (void)renderOne(Readback::None);
+    frame.accumulation = Accumulation::Temporal;
+    frame.upscaling = renderer::Taau{.renderScale = 0.5F};
+    (void)renderOne(Readback::None);
+    (void)renderOne(Readback::Radiance);
+    frame.upscaling = renderer::NoUpscale{};
+    frame.giRate = renderer::GiRate::Full;
 
     // Pass timings lag kFramesInFlight frames: flush them.
     for (std::uint32_t i = 0; i < rhi::kFramesInFlight + 1; ++i) {

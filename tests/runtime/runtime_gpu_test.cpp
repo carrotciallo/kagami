@@ -15,6 +15,7 @@
 #include <stb_image_write.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
@@ -286,15 +287,28 @@ TEST_CASE("R-GI: ReSTIR DI and GI on the A4 room against the reference") {
 
     const renderer::FrameReadback reference =
         renderReference(*room.device, *room.renderer, frame, target);
-    const renderer::FrameReadback realtime =
-        renderRealtime(*room.device, *room.renderer, frame, target);
-    const GateMetrics m = compareToReference(reference, realtime);
-    MESSAGE("R-GI A4 room: mean luminance error " << m.meanError << ", p95 " << m.p95Error
-                                                  << ", mean FLIP " << m.flip);
-    CHECK(m.nonFinite == 0);
-    CHECK(m.meanError <= 0.05);
-    CHECK(m.p95Error <= 0.20);
-    CHECK(m.flip <= 0.06F);
+    // Every GI rate (docs/rendering.md §5.2.1) against the same reference.
+    struct Rate {
+        renderer::GiRate rate;
+        const char* name;
+    };
+    constexpr std::array kRates{Rate{renderer::GiRate::Full, "full"},
+                                Rate{renderer::GiRate::Checkerboard, "checkerboard"},
+                                Rate{renderer::GiRate::Quarter, "quarter"}};
+    for (const Rate& rate : kRates) {
+        CAPTURE(rate.name);
+        renderer::FrameDesc tier = frame;
+        tier.giRate = rate.rate;
+        const renderer::FrameReadback realtime =
+            renderRealtime(*room.device, *room.renderer, tier, target);
+        const GateMetrics m = compareToReference(reference, realtime);
+        MESSAGE("R-GI A4 room (" << rate.name << "): mean luminance error " << m.meanError
+                                 << ", p95 " << m.p95Error << ", mean FLIP " << m.flip);
+        CHECK(m.nonFinite == 0);
+        CHECK(m.meanError <= 0.05);
+        CHECK(m.p95Error <= 0.20);
+        CHECK(m.flip <= 0.06F);
+    }
 }
 
 namespace {

@@ -207,6 +207,13 @@ enum class Accumulation : std::uint8_t {
 
 enum class DebugView : std::uint8_t { Lit, InstanceIds };
 
+/// Sampling rate of ReSTIR GI (docs/rendering.md §5.2.1): one GI path per pixel, or one per
+/// 2 x 1 or 2 x 2 cell of internal pixels at a pixel that rotates every frame, which gi_upsample
+/// then reconnects at every pixel of the neighborhood. A quality tier (RFC 0002 direction 8):
+/// Checkerboard and Quarter cut the GI trace and reuse cost to about 1/2 and 1/4 for a softer,
+/// noisier indirect term. A change of rate drops the GI history.
+enum class GiRate : std::uint8_t { Full, Checkerboard, Quarter };
+
 /// Internal resolution equals the target extent, without jitter or upscaler.
 struct NoUpscale {};
 /// TAAU (docs/rendering.md §7.2): jittered internal frames at `renderScale` per axis, in
@@ -235,6 +242,7 @@ struct FrameDesc {
     DebugView view = DebugView::Lit;
     std::uint32_t frameIndex = 0; ///< Seeds per-pixel sampling.
     Upscaling upscaling = NoUpscale{};
+    GiRate giRate = GiRate::Full; ///< Temporal and Mean frames; Converge frames ignore it.
 };
 
 /// Readbacks a frame may request (bit flags).

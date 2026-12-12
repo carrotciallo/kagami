@@ -324,6 +324,49 @@ static_assert(offsetof(GiReuseParams, reservoirs) == 48);
 static_assert(offsetof(GiReuseParams, history) == 56);
 static_assert(sizeof(GiReuseParams) <= kPushConstantSize);
 
+/// The environment seen by a sparse GI ray that hit nothing (docs/rendering.md §5.2.1).
+struct GiMiss {
+    std::uint32_t direction; ///< Octahedral (2 x snorm16) direction of the ray.
+    std::uint32_t radiance; ///< RGB9E5 environment radiance over the ray's pdf (0 = no miss).
+};
+
+static_assert(kIsGpuPod<GiMiss>);
+static_assert(sizeof(GiMiss) == 8 && alignof(GiMiss) == 4);
+static_assert(offsetof(GiMiss, direction) == 0);
+static_assert(offsetof(GiMiss, radiance) == 4);
+
+/// The sparse GI passes (docs/rendering.md §5.2.1): gi_trace, gi_reuse and gi_upsample at one GI receiver per `block` of pixels.
+struct GiSparseParams {
+    DeviceAddress frame; ///< FrameConstants
+    GBufferSlots gbuffer;
+    SignalSlots signals;
+    std::uint32_t motion; ///< Rg32Float, pixels.
+    std::uint32_t temporal; ///< 1 when `history` holds the previous frame's sparse reservoirs at the same block.
+    UInt2 block; ///< Pixels per cell: 2 x 1 (checkerboard) or 2 x 2 (quarter).
+    std::uint32_t phase; ///< Selects the receiver pixel of each cell this frame.
+    std::uint32_t prevPhase; ///< `phase` of the frame that wrote `history`.
+    DeviceAddress history; ///< GiReservoir per cell: the previous frame's in gi_trace; this frame's after spatial reuse and visibility in gi_reuse (written) and gi_upsample (read).
+    DeviceAddress surfaces; ///< DiHistory per pixel, previous frame (read by gi_trace).
+    DeviceAddress reservoirs; ///< GiReservoir per cell: initial plus temporal (written by gi_trace, read by gi_reuse).
+    DeviceAddress misses; ///< GiMiss per cell (written by gi_trace, read by gi_upsample).
+};
+
+static_assert(kIsGpuPod<GiSparseParams>);
+static_assert(sizeof(GiSparseParams) == 104 && alignof(GiSparseParams) == 8);
+static_assert(offsetof(GiSparseParams, frame) == 0);
+static_assert(offsetof(GiSparseParams, gbuffer) == 8);
+static_assert(offsetof(GiSparseParams, signals) == 28);
+static_assert(offsetof(GiSparseParams, motion) == 48);
+static_assert(offsetof(GiSparseParams, temporal) == 52);
+static_assert(offsetof(GiSparseParams, block) == 56);
+static_assert(offsetof(GiSparseParams, phase) == 64);
+static_assert(offsetof(GiSparseParams, prevPhase) == 68);
+static_assert(offsetof(GiSparseParams, history) == 72);
+static_assert(offsetof(GiSparseParams, surfaces) == 80);
+static_assert(offsetof(GiSparseParams, reservoirs) == 88);
+static_assert(offsetof(GiSparseParams, misses) == 96);
+static_assert(sizeof(GiSparseParams) <= kPushConstantSize);
+
 struct SpecTraceParams {
     DeviceAddress frame; ///< FrameConstants
     GBufferSlots gbuffer;
@@ -860,6 +903,28 @@ inline constexpr std::array<reflect::FieldInfo, 5> kGiReuseParamsFields{{
 }};
 inline constexpr reflect::TypeInfo kGiReuseParamsInfo{.name = "GiReuseParams", .size = 64, .alignment = 8, .fields = kGiReuseParamsFields};
 
+inline constexpr std::array<reflect::FieldInfo, 2> kGiMissFields{{
+    {.name = "direction", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},
+    {.name = "radiance", .kind = reflect::FieldKind::UInt32, .offset = 4, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kGiMissInfo{.name = "GiMiss", .size = 8, .alignment = 4, .fields = kGiMissFields};
+
+inline constexpr std::array<reflect::FieldInfo, 12> kGiSparseParamsFields{{
+    {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
+    {.name = "gbuffer", .kind = reflect::FieldKind::Struct, .offset = 8, .size = 20, .count = 0, .type = &kGBufferSlotsInfo},
+    {.name = "signals", .kind = reflect::FieldKind::Struct, .offset = 28, .size = 20, .count = 0, .type = &kSignalSlotsInfo},
+    {.name = "motion", .kind = reflect::FieldKind::UInt32, .offset = 48, .size = 4, .count = 0},
+    {.name = "temporal", .kind = reflect::FieldKind::UInt32, .offset = 52, .size = 4, .count = 0},
+    {.name = "block", .kind = reflect::FieldKind::UInt2, .offset = 56, .size = 8, .count = 0},
+    {.name = "phase", .kind = reflect::FieldKind::UInt32, .offset = 64, .size = 4, .count = 0},
+    {.name = "prevPhase", .kind = reflect::FieldKind::UInt32, .offset = 68, .size = 4, .count = 0},
+    {.name = "history", .kind = reflect::FieldKind::Address, .offset = 72, .size = 8, .count = 0},
+    {.name = "surfaces", .kind = reflect::FieldKind::Address, .offset = 80, .size = 8, .count = 0},
+    {.name = "reservoirs", .kind = reflect::FieldKind::Address, .offset = 88, .size = 8, .count = 0},
+    {.name = "misses", .kind = reflect::FieldKind::Address, .offset = 96, .size = 8, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kGiSparseParamsInfo{.name = "GiSparseParams", .size = 104, .alignment = 8, .fields = kGiSparseParamsFields};
+
 inline constexpr std::array<reflect::FieldInfo, 3> kSpecTraceParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
     {.name = "gbuffer", .kind = reflect::FieldKind::Struct, .offset = 8, .size = 20, .count = 0, .type = &kGBufferSlotsInfo},
@@ -1058,7 +1123,7 @@ inline constexpr std::array<reflect::FieldInfo, 3> kPickParamsFields{{
 inline constexpr reflect::TypeInfo kPickParamsInfo{.name = "PickParams", .size = 24, .alignment = 8, .fields = kPickParamsFields};
 
 /// Every struct of engine/shader_lib/schema/passes.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 37> kPassesTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 39> kPassesTypes{{
     &kVisBufferParamsInfo,
     &kGBufferSlotsInfo,
     &kSignalSlotsInfo,
@@ -1078,6 +1143,8 @@ inline constexpr std::array<const reflect::TypeInfo*, 37> kPassesTypes{{
     &kGiReservoirInfo,
     &kGiTraceParamsInfo,
     &kGiReuseParamsInfo,
+    &kGiMissInfo,
+    &kGiSparseParamsInfo,
     &kSpecTraceParamsInfo,
     &kReferenceParamsInfo,
     &kAccumulateParamsInfo,

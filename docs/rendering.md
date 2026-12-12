@@ -529,6 +529,40 @@ Ouyang et al. 2021.
   that reuse cannot leak light through thin walls. It evaluates the diffuse lobe for
   `diff_radiance`, and the rough-specular term of §5.3.
 
+### 5.2.1 Sparse GI rates (quality tier)
+
+RFC 0002 direction 8: the GI sampling rate is a quality-tier setting (`FrameDesc::giRate`), not an
+engine constant. `Full` is §5.2 as written. `Checkerboard` and `Quarter` run `gi_trace` and the
+spatial reuse once per cell of 2 × 1 or 2 × 2 internal pixels, so their cost falls to about 1/2
+and 1/4; `gi_upsample` then shades every pixel at full resolution.
+
+- **Receivers**: each cell traces from one of its pixels, which rotates every frame: the column
+  alternates per row and frame for 2 × 1 (a checkerboard), and 2 × 2 cells visit their four
+  pixels in Bayer order, offset per cell so that neighbors pick different pixels. Over 2 or 4
+  frames every pixel is a receiver.
+- **`gi_trace`**: the §5.2 estimator at the receiver. A miss is stored per cell (direction and
+  RGB9E5 radiance over pdf) instead of being shaded. Temporal reuse reads the previous frame's
+  reservoir of the cell that the receiver reprojects into, with that cell's previous receiver
+  as its surface.
+- **Spatial reuse**: as §5.2, over cells: the disk offset picks a cell, and the neighbor is that
+  cell's receiver. The final visibility ray runs at the receiver; an occluded sample is dropped
+  as in §5.2. Nothing is shaded in this pass.
+- **`gi_upsample`**: each pixel gathers its own cell and the three nearest across its side of it
+  (2 × 2), or its own cell and the cells left or right, above and below (2 × 1, whose receivers
+  are then its direct neighbors). Each cell's selected sample is reconnected at the pixel within
+  the §5.2 Jacobian bound and evaluated with the pixel's own BSDF; the cell's miss is reflected at
+  the pixel when its direction is in the pixel's hemisphere. The receiver's visibility is reused.
+  Cells average with weight 1 / (1 + d²) over the pixel distance d to their receiver, times 10⁻³
+  when the receiver fails the §4.2 similarity test, so that a thin feature with no similar cell
+  nearby is still lit. The hit distance written for the denoiser is the strongest cell's.
+- **History**: the GI reservoirs persist per cell. A rate change drops them (the cells differ);
+  the DI and denoiser histories are unaffected.
+
+Reusing a neighbor's visibility and reconnecting without MIS make the sparse rates a biased
+approximation of §5.2: thin occluders between two receivers can leak or darken. The tiers run the
+same R-GI, D-a, D-b and D-c gates as `Full`, with the same bounds; a tier whose gate fails is not
+offered. *(calibrate: measurements of each rate, native 1080p and 4K, pending.)*
+
 ### 5.3 Specular indirect and reflections
 
 - **`spec_trace`** runs on pixels with `roughness < 0.6` *(calibrate)*:

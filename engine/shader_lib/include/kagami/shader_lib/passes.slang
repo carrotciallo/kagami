@@ -171,6 +171,28 @@ struct GiReuseParams
     GiReservoir* history;
 };
 
+struct GiMiss
+{
+    uint direction;
+    uint radiance;
+};
+
+struct GiSparseParams
+{
+    FrameConstants* frame;
+    GBufferSlots gbuffer;
+    SignalSlots signals;
+    uint motion;
+    uint temporal;
+    uint2 block;
+    uint phase;
+    uint prevPhase;
+    GiReservoir* history;
+    DiHistory* surfaces;
+    GiReservoir* reservoirs;
+    GiMiss* misses;
+};
+
 struct SpecTraceParams
 {
     FrameConstants* frame;
