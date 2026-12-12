@@ -54,6 +54,10 @@ if [ "${KAGAMI_LIBDECOR_FALLBACK:-0}" = 1 ]; then
     export LIBDECOR_PLUGIN_DIR
 fi
 
+# Do not let GTK decorations wait for desktop portals on the host session bus. A private,
+# nonexistent socket fails immediately without disabling the real libdecor plugins.
+export DBUS_SESSION_BUS_ADDRESS="unix:path=$runtime/bus"
+
 status=0
 env -u DISPLAY XDG_RUNTIME_DIR="$runtime" WAYLAND_DISPLAY="$socket" "$@" || status=$?
 exit "$status"
