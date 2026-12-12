@@ -27,6 +27,11 @@ namespace {
 }
 
 [[nodiscard]] Quat nlerp(const Quat& a, Quat b, float t) noexcept {
+    // Equal ends return exactly: the blend and renormalization would move the last bits with `t`,
+    // and the renderer keys lighting history on a light's bytes.
+    if (a == b) {
+        return b;
+    }
     if ((a.x * b.x) + (a.y * b.y) + (a.z * b.z) + (a.w * b.w) < 0.0F) {
         b = Quat{-b.x, -b.y, -b.z, -b.w};
     }
