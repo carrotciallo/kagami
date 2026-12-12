@@ -628,26 +628,30 @@ static_assert(sizeof(TranslucentCompositeParams) <= kPushConstantSize);
 struct TranslucentResolveParams {
     DeviceAddress frame; ///< FrameConstants
     std::uint32_t visibility; ///< Storage slot of the translucent prepass visibility (instance, meshlet and triangle), kInvalidInstance where none.
-    std::uint32_t translucent; ///< Storage slot of the premultiplied translucent layer, in exposed radiance; written at every pixel.
-    std::uint32_t guide; ///< Storage slot of the denoiser guide: shading normal (xyz) and perceptual roughness (w) of the refracting surface.
+    std::uint32_t translucent; ///< Storage slot of the premultiplied translucent layer: the refraction, in exposed radiance; written at every pixel.
+    std::uint32_t guide; ///< Storage slot of the denoiser guide: shading normal (xyz) and path roughness (w), the roughest interface the refraction path crossed.
+    std::uint32_t reflection; ///< Storage slot of the reflection off the refracting surface and the chains it splits into, in exposed radiance; written at every pixel and added back after the denoiser, unfiltered.
+    std::uint32_t anchor; ///< Storage slot of this frame's refraction anchors (Rgba32Float): object-space position of the first non-delta vertex the pixel shows and its instance + 1, positive behind a delta surface and negative for the refracting surface itself, 0 for none; written at every pixel.
     std::uint32_t padding;
 };
 
 static_assert(kIsGpuPod<TranslucentResolveParams>);
-static_assert(sizeof(TranslucentResolveParams) == 24 && alignof(TranslucentResolveParams) == 8);
+static_assert(sizeof(TranslucentResolveParams) == 32 && alignof(TranslucentResolveParams) == 8);
 static_assert(offsetof(TranslucentResolveParams, frame) == 0);
 static_assert(offsetof(TranslucentResolveParams, visibility) == 8);
 static_assert(offsetof(TranslucentResolveParams, translucent) == 12);
 static_assert(offsetof(TranslucentResolveParams, guide) == 16);
-static_assert(offsetof(TranslucentResolveParams, padding) == 20);
+static_assert(offsetof(TranslucentResolveParams, reflection) == 20);
+static_assert(offsetof(TranslucentResolveParams, anchor) == 24);
+static_assert(offsetof(TranslucentResolveParams, padding) == 28);
 static_assert(sizeof(TranslucentResolveParams) <= kPushConstantSize);
 
 /// Temporal and spatial filtering of the refracting translucent layer (shaders/translucent_denoise.slang, docs/rendering.md §9.2).
 struct TranslucentDenoiseParams {
     DeviceAddress frame; ///< FrameConstants
     std::uint32_t visibility; ///< Storage slot of the translucent prepass visibility; kInvalidInstance where no surface refracts.
-    std::uint32_t guide; ///< Storage slot of the resolve's guide: shading normal and perceptual roughness of the refracting surface.
-    std::uint32_t layer; ///< Storage slot of the translucent layer (premultiplied exposed radiance): read, and written filtered.
+    std::uint32_t guide; ///< Storage slot of the resolve's guide: shading normal and path roughness of the refracting surface.
+    std::uint32_t layer; ///< Storage slot of the translucent layer (premultiplied exposed radiance): read, and written filtered with the reflection added.
     std::uint32_t scratch; ///< Storage slot of the spatial filter's ping-pong target.
     std::uint32_t motion; ///< Storage slot of the motion vectors, which hold the refracting surface's where it is nearest.
     std::uint32_t reactive; ///< Storage slot of the reactive mask, raised where a surface refracts.
@@ -656,11 +660,17 @@ struct TranslucentDenoiseParams {
     std::uint32_t instancesIn; ///< Storage slot of the previous frame's refracting instance per pixel.
     std::uint32_t instancesOut; ///< Storage slot of this frame's refracting instance per pixel.
     std::uint32_t historyValid; ///< 1 when the previous frame wrote historyIn and instancesIn at this extent.
+    std::uint32_t reflection; ///< Storage slot of the resolve's unfiltered reflection, which the last spatial step adds to the layer.
+    DeviceAddress energy; ///< Per instance: luminance of this frame's refracting samples kept and clamped off by translucent_temporal, 1/256 fixed point (uint2, cleared each frame).
+    DeviceAddress gain; ///< Per instance: the energy gain the first spatial step applies, an exponential mean of (kept + clamped off) / kept.
+    std::uint32_t instanceCount; ///< Instances in the frame, the gain pass's dispatch width.
     std::uint32_t step; ///< Spatial pass: tap spacing in pixels (1, 2, 4); also selects the ping-pong direction.
+    std::uint32_t anchorIn; ///< Storage slot of the previous frame's refraction anchors, which translucent_temporal searches for this frame's (valid with historyValid).
+    std::uint32_t anchorOut; ///< Storage slot of this frame's refraction anchors, from the resolve.
 };
 
 static_assert(kIsGpuPod<TranslucentDenoiseParams>);
-static_assert(sizeof(TranslucentDenoiseParams) == 56 && alignof(TranslucentDenoiseParams) == 8);
+static_assert(sizeof(TranslucentDenoiseParams) == 88 && alignof(TranslucentDenoiseParams) == 8);
 static_assert(offsetof(TranslucentDenoiseParams, frame) == 0);
 static_assert(offsetof(TranslucentDenoiseParams, visibility) == 8);
 static_assert(offsetof(TranslucentDenoiseParams, guide) == 12);
@@ -673,7 +683,13 @@ static_assert(offsetof(TranslucentDenoiseParams, historyOut) == 36);
 static_assert(offsetof(TranslucentDenoiseParams, instancesIn) == 40);
 static_assert(offsetof(TranslucentDenoiseParams, instancesOut) == 44);
 static_assert(offsetof(TranslucentDenoiseParams, historyValid) == 48);
-static_assert(offsetof(TranslucentDenoiseParams, step) == 52);
+static_assert(offsetof(TranslucentDenoiseParams, reflection) == 52);
+static_assert(offsetof(TranslucentDenoiseParams, energy) == 56);
+static_assert(offsetof(TranslucentDenoiseParams, gain) == 64);
+static_assert(offsetof(TranslucentDenoiseParams, instanceCount) == 72);
+static_assert(offsetof(TranslucentDenoiseParams, step) == 76);
+static_assert(offsetof(TranslucentDenoiseParams, anchorIn) == 80);
+static_assert(offsetof(TranslucentDenoiseParams, anchorOut) == 84);
 static_assert(sizeof(TranslucentDenoiseParams) <= kPushConstantSize);
 
 struct PickParams {
@@ -1000,16 +1016,18 @@ inline constexpr std::array<reflect::FieldInfo, 3> kTranslucentCompositeParamsFi
 }};
 inline constexpr reflect::TypeInfo kTranslucentCompositeParamsInfo{.name = "TranslucentCompositeParams", .size = 16, .alignment = 8, .fields = kTranslucentCompositeParamsFields};
 
-inline constexpr std::array<reflect::FieldInfo, 5> kTranslucentResolveParamsFields{{
+inline constexpr std::array<reflect::FieldInfo, 7> kTranslucentResolveParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
     {.name = "visibility", .kind = reflect::FieldKind::UInt32, .offset = 8, .size = 4, .count = 0},
     {.name = "translucent", .kind = reflect::FieldKind::UInt32, .offset = 12, .size = 4, .count = 0},
     {.name = "guide", .kind = reflect::FieldKind::UInt32, .offset = 16, .size = 4, .count = 0},
-    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 20, .size = 4, .count = 0},
+    {.name = "reflection", .kind = reflect::FieldKind::UInt32, .offset = 20, .size = 4, .count = 0},
+    {.name = "anchor", .kind = reflect::FieldKind::UInt32, .offset = 24, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 28, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kTranslucentResolveParamsInfo{.name = "TranslucentResolveParams", .size = 24, .alignment = 8, .fields = kTranslucentResolveParamsFields};
+inline constexpr reflect::TypeInfo kTranslucentResolveParamsInfo{.name = "TranslucentResolveParams", .size = 32, .alignment = 8, .fields = kTranslucentResolveParamsFields};
 
-inline constexpr std::array<reflect::FieldInfo, 13> kTranslucentDenoiseParamsFields{{
+inline constexpr std::array<reflect::FieldInfo, 19> kTranslucentDenoiseParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
     {.name = "visibility", .kind = reflect::FieldKind::UInt32, .offset = 8, .size = 4, .count = 0},
     {.name = "guide", .kind = reflect::FieldKind::UInt32, .offset = 12, .size = 4, .count = 0},
@@ -1022,9 +1040,15 @@ inline constexpr std::array<reflect::FieldInfo, 13> kTranslucentDenoiseParamsFie
     {.name = "instancesIn", .kind = reflect::FieldKind::UInt32, .offset = 40, .size = 4, .count = 0},
     {.name = "instancesOut", .kind = reflect::FieldKind::UInt32, .offset = 44, .size = 4, .count = 0},
     {.name = "historyValid", .kind = reflect::FieldKind::UInt32, .offset = 48, .size = 4, .count = 0},
-    {.name = "step", .kind = reflect::FieldKind::UInt32, .offset = 52, .size = 4, .count = 0},
+    {.name = "reflection", .kind = reflect::FieldKind::UInt32, .offset = 52, .size = 4, .count = 0},
+    {.name = "energy", .kind = reflect::FieldKind::Address, .offset = 56, .size = 8, .count = 0},
+    {.name = "gain", .kind = reflect::FieldKind::Address, .offset = 64, .size = 8, .count = 0},
+    {.name = "instanceCount", .kind = reflect::FieldKind::UInt32, .offset = 72, .size = 4, .count = 0},
+    {.name = "step", .kind = reflect::FieldKind::UInt32, .offset = 76, .size = 4, .count = 0},
+    {.name = "anchorIn", .kind = reflect::FieldKind::UInt32, .offset = 80, .size = 4, .count = 0},
+    {.name = "anchorOut", .kind = reflect::FieldKind::UInt32, .offset = 84, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kTranslucentDenoiseParamsInfo{.name = "TranslucentDenoiseParams", .size = 56, .alignment = 8, .fields = kTranslucentDenoiseParamsFields};
+inline constexpr reflect::TypeInfo kTranslucentDenoiseParamsInfo{.name = "TranslucentDenoiseParams", .size = 88, .alignment = 8, .fields = kTranslucentDenoiseParamsFields};
 
 inline constexpr std::array<reflect::FieldInfo, 3> kPickParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},

@@ -163,6 +163,19 @@ float3 shadeVertex(FrameConstants* frame, PathVertex v, float3 base, bool indire
     return radiance;
 }
 
+// Refraction anchor (TranslucentResolveParams::anchor): `position` (camera-relative) in the object
+// space of `instance`, which moves with it, and the instance + 1, negated with `self`.
+// normalToWorld is the inverse transpose of objectToWorld's 3x3. A path that leaves the scene
+// anchors on its direction (kSkyAnchor), which the camera's translation does not move.
+static const float kSkyAnchor = 16777215.0; // 2^24 - 1: above any instance + 1, exact in float.
+float4 refractionAnchor(FrameConstants* frame, uint instance, float3 position, bool self)
+{
+    InstanceRecord record = frame.instances[instance];
+    float3x4 m = record.objectToWorld;
+    float3 local = mul(transpose(record.normalToWorld), position - float3(m[0][3], m[1][3], m[2][3]));
+    return float4(local, (self ? -1.0 : 1.0) * float(instance + 1));
+}
+
 static const uint kChainSurface = 0;    // x itself; no ray.
 static const uint kChainMirror = 1;     // Mirror lobes trace their exact reflection: one segment.
 static const uint kChainRefraction = 2; // One path through the dielectric interfaces behind x.
@@ -175,8 +188,17 @@ static const uint kChainRefraction = 2; // One path through the dielectric inter
 // hit past kMaxRefractionInterfaces interfaces), or on Russian roulette. The chains share one shadeVertex and one traceVertex
 // call site: drivers inline every call, and with a site per chain the GPU-assisted validation
 // build of this pipeline took a minute and GiBs of host memory to compile (#44).
-float3 translucentRadiance(FrameConstants* frame, PathVertex x, inout Random random)
+// `reflection`: the surface and mirror chains' share, which the translucent denoiser leaves
+// unfiltered. `pathRoughness`: the roughest interface the refracted path crossed, x's included,
+// which the denoiser filters by: smooth glass showing rough glass behind it is as noisy as the
+// rough glass. `anchor`: the first vertex past x on the refracted path that is not a delta
+// interface (refractionAnchor), where the image x shows through delta interfaces sits; 0 for none.
+float3 translucentRadiance(FrameConstants* frame, PathVertex x, inout Random random,
+                           out float3 reflection, out float pathRoughness, out float4 anchor)
 {
+    pathRoughness = baseRoughness(x.lobes);
+    reflection = float3(0.0);
+    anchor = float4(0.0);
     bool indirect = (frame.flags & kFrameIndirectLighting) != 0;
     float nv = dot(x.material.normal, x.v);
     float3 radiance = float3(0.0);
@@ -229,6 +251,9 @@ float3 translucentRadiance(FrameConstants* frame, PathVertex x, inout Random ran
         }
         float3 sum = float3(0.0);
         bool shade = segments == 0;
+        // Until the anchor is found, along the more probable branch of each delta interface only:
+        // the image the surface shows, not a stray reflection (that pixel gets none).
+        bool anchoring = chain == kChainRefraction;
         float bsdfPdf = 0.0; // Of `direction`, where NEE sampled its lights too (mirrorEmission).
         for (uint i = 0; i < segments; ++i)
         {
@@ -237,9 +262,18 @@ float3 translucentRadiance(FrameConstants* frame, PathVertex x, inout Random ran
             uint mask = terminal ? kRayMaskAll & ~kTlasMaskTransmissive : kRayMaskAll;
             bool found = traceVertex(frame, origin, direction, 0.0, mask, y);
             sum += throughput * mirrorEmission(frame, origin, direction, found, y, bsdfPdf);
+            if (anchoring && !found)
+            {
+                anchor = float4(direction, kSkyAnchor);
+            }
             if (!found)
             {
                 break;
+            }
+            if (anchoring && !(y.lobes.dielectric > 0.0 && y.lobes.deltaDielectric))
+            {
+                anchor = refractionAnchor(frame, y.instance, y.position, false);
+                anchoring = false;
             }
             if (chain == kChainRefraction && !y.frontFace && y.material.thickness > 0.0)
             {
@@ -267,6 +301,7 @@ float3 translucentRadiance(FrameConstants* frame, PathVertex x, inout Random ran
                 break;
             }
             direction = bs.direction;
+            pathRoughness = y.lobes.deltaDielectric ? pathRoughness : max(pathRoughness, baseRoughness(y.lobes));
             // NEE cannot produce the thin-walled straight-through direction: weight 1.
             bsdfPdf = rough ? bs.pdf : 0.0;
             if (bs.transmitted && y.material.thickness <= 0.0)
@@ -275,7 +310,9 @@ float3 translucentRadiance(FrameConstants* frame, PathVertex x, inout Random ran
                 bsdfPdf = 0.0;
             }
             throughput *= bs.weight;
-            if (i + 1 >= kRefractionRouletteInterface)
+            anchoring = anchoring && !(bs.delta && bs.pdf < 0.5);
+            // No roulette before the anchor: it would leave pixels without one at random.
+            if (!anchoring && i + 1 >= kRefractionRouletteInterface)
             {
                 float survive = saturate(max(throughput.x, max(throughput.y, throughput.z)));
                 if (random.next() >= survive)
@@ -292,6 +329,7 @@ float3 translucentRadiance(FrameConstants* frame, PathVertex x, inout Random ran
             sum += throughput * shadeVertex(frame, v, base, vIndirect, random);
         }
         radiance += scale * sum;
+        reflection += chain == kChainRefraction ? float3(0.0) : scale * sum;
     }
     return radiance;
 }
@@ -304,7 +342,10 @@ TranslucentOut translucentMain(VertexOut vertex, uint triangle : SV_PrimitiveID)
     Surface s = visBufferSurface(frame, uint2(vertex.id.x, vertex.id.y | triangle), pixel);
     PathVertex x = primaryVertex(frame, s);
     Random random = Random(pixel, frame.frameIndex, 12);
-    float3 radiance = translucentRadiance(frame, x, random);
+    float3 reflection;
+    float pathRoughness;
+    float4 anchor;
+    float3 radiance = translucentRadiance(frame, x, random, reflection, pathRoughness, anchor);
     bool refracts = x.lobes.dielectric > 0.0 && (frame.flags & kFrameIndirectLighting) != 0;
     bool blend = (frame.materials[s.material].flags & kMaterialAlphaModeMask) == kAlphaModeBlend;
     float alpha = blend ? x.material.alpha : 1.0;
@@ -334,21 +375,39 @@ void translucentResolveMain(uint3 id : SV_DispatchThreadID)
     if (vis.x == kInvalidInstance)
     {
         gStorageTextures[gResolve.translucent][pixel] = float4(0.0);
+        gStorageTextures[gResolve.reflection][pixel] = float4(0.0);
+        gStorageTextures[gResolve.anchor][pixel] = float4(0.0);
         return;
     }
     PathVertex x = primaryVertex(frame, visBufferSurface(frame, vis, pixel));
     float roughness = baseRoughness(x.lobes);
-    gStorageTextures[gResolve.guide][pixel] = float4(x.material.normal, roughness);
+    // Rough glass shows its own surface: the anchor is x, which the surface motion tracks.
+    float4 selfAnchor = refractionAnchor(frame, vis.x, x.position, true);
     // Rough glass traces half its pixels per frame, on an alternating checkerboard; the
     // translucent denoiser fills the others (alpha 0 marks them).
     if (roughness >= kHalfRateRoughness && ((pixel.x + pixel.y + frame.frameIndex) & 1u) != 0)
     {
+        gStorageTextures[gResolve.guide][pixel] = float4(x.material.normal, roughness);
+        gStorageTextures[gResolve.anchor][pixel] = selfAnchor;
         gStorageTextures[gResolve.translucent][pixel] = float4(0.0);
+        gStorageTextures[gResolve.reflection][pixel] = float4(0.0);
         return;
     }
     Random random = Random(pixel, frame.frameIndex, 12);
-    float3 radiance = translucentRadiance(frame, x, random);
-    // The layer is Rgba16Float: a rare bright sample above its range would store +inf.
-    float3 exposed = min(radiance * frame.exposure, float3(6e4));
-    gStorageTextures[gResolve.translucent][pixel] = all(isfinite(radiance)) ? float4(exposed, 1.0) : float4(0.0);
+    float3 reflection;
+    float pathRoughness;
+    float4 anchor;
+    float3 radiance = translucentRadiance(frame, x, random, reflection, pathRoughness, anchor);
+    gStorageTextures[gResolve.guide][pixel] = float4(x.material.normal, pathRoughness);
+    gStorageTextures[gResolve.anchor][pixel] = x.lobes.deltaDielectric ? anchor : selfAnchor;
+    // The targets are Rgba16Float: a rare bright sample above their range would store +inf.
+    if (!all(isfinite(radiance)))
+    {
+        gStorageTextures[gResolve.translucent][pixel] = float4(0.0);
+        gStorageTextures[gResolve.reflection][pixel] = float4(0.0);
+        return;
+    }
+    float3 refraction = max(radiance - reflection, float3(0.0));
+    gStorageTextures[gResolve.translucent][pixel] = float4(min(refraction * frame.exposure, float3(6e4)), 1.0);
+    gStorageTextures[gResolve.reflection][pixel] = float4(min(reflection * frame.exposure, float3(6e4)), 1.0);
 }

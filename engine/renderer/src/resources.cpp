@@ -212,6 +212,7 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
                      &pipelines.translucentTemporal},
         ComputeEntry{"translucent_denoise", "translucentSpatialMain",
                      &pipelines.translucentSpatial},
+        ComputeEntry{"translucent_denoise", "translucentGainMain", &pipelines.translucentGain},
         ComputeEntry{"translucent_composite", "compositeMain", &pipelines.translucentComposite},
         ComputeEntry{"spatial", "spatialMain", &pipelines.spatial},
         ComputeEntry{"taau", "taauMain", &pipelines.taau},

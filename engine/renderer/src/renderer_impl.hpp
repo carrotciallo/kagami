@@ -174,6 +174,7 @@ struct Pipelines {
     rhi::PipelineHandle translucentResolve;
     rhi::PipelineHandle translucentTemporal; ///< Translucent denoiser (docs/rendering.md §9.2).
     rhi::PipelineHandle translucentSpatial;
+    rhi::PipelineHandle translucentGain;
     rhi::PipelineHandle translucentComposite;
     rhi::PipelineHandle particles; ///< Billboards of the translucent pass (docs/rendering.md §9.3).
     rhi::PipelineHandle resolve;
@@ -202,7 +203,7 @@ struct Pipelines {
     rhi::PipelineHandle skyImportance;
     rhi::PipelineHandle aerialPerspective;
 
-    [[nodiscard]] std::array<rhi::PipelineHandle, 34> all() const {
+    [[nodiscard]] std::array<rhi::PipelineHandle, 35> all() const {
         return {visbuffer,
                 visbufferMasked,
                 translucent,
@@ -210,6 +211,7 @@ struct Pipelines {
                 translucentResolve,
                 translucentTemporal,
                 translucentSpatial,
+                translucentGain,
                 translucentComposite,
                 particles,
                 resolve,
@@ -282,11 +284,16 @@ struct FrameIds {
         rg::TextureId visibility;
         rg::TextureId guide;
         rg::TextureId layer;
+        rg::TextureId reflection; ///< Unfiltered, added back by the last spatial step.
         rg::TextureId scratch;
         rg::TextureId historyIn;
         rg::TextureId historyOut;
         rg::TextureId instancesIn;
         rg::TextureId instancesOut;
+        rg::TextureId anchorsIn;  ///< Previous frame's refraction anchors.
+        rg::TextureId anchorsOut; ///< This frame's, from the resolve.
+        rg::BufferId energy;      ///< Per instance: kept and clamped-off luminance (uint2).
+        rg::BufferId gain;        ///< Per instance: the firefly energy gain (float).
     } refraction;
     rg::TextureId hudless;
     rg::TextureId target;
@@ -399,11 +406,16 @@ struct Renderer::Impl {
     std::array<HistoryTexture, 2> taauHistory{};
     platform::Extent taauExtent;
     /// Translucent denoiser (translucent.cpp, §9.2): ping-pong history (Rgba32Float: rgb, history
-    /// length) and refracting instance per pixel (R32Uint), created by the first frame with a
+    /// length), refracting instance per pixel (R32Uint) and refraction anchor per pixel
+    /// (Rgba32Float, TranslucentResolveParams::anchor), created by the first frame with a
     /// refracting instance; translucentValid when the previous frame wrote the [historyParity] set.
     std::array<HistoryTexture, 2> translucentHistory{};
     std::array<HistoryTexture, 2> translucentInstances{};
+    std::array<HistoryTexture, 2> translucentAnchors{};
     platform::Extent translucentExtent;
+    /// Per instance (float), for translucentGainCapacity instances; valid with translucentValid.
+    HistoryBuffer translucentGain;
+    std::uint32_t translucentGainCapacity = 0;
     bool translucentValid = false;
     bool refracting = false;       ///< This frame has refracting instances (translucent_prepass).
     std::uint32_t jitterIndex = 0; ///< Halton phase of this frame.

@@ -3,33 +3,188 @@
 // between translucent_resolve and the forward blending pass. TAAU alone gave refracting pixels
 // about 5 effective samples and, through its 1 / (1 + Y) weight, darkened their noisy input by up
 // to 25 % on rough glass; this layer reaches it filtered.
-// - translucentTemporalMain reprojects the history with the refracting surface's motion
-//   (bilinear, taps kept only on the same instance) and blends with 1 / historyLength, capped by
-//   roughness: refracted content moves with the scene behind, not the surface, so smooth glass
-//   keeps kSmoothHistory frames and glass at kRoughRoughness and above kRoughHistory. It also
-//   sets the reactive mask from the same roughness.
-// - translucentSpatialMain runs twice (steps 1 and 2), a 3x3 a-trous tap set on the same instance
-//   weighted by normal similarity, on glass at least step * kSpatialRoughness rough. It also
-//   fills the half-rate pixels (translucent.slang, kHalfRateRoughness) that have no history yet.
+// - translucentTemporalMain first tracks the refraction: the image a delta surface shows moves
+//   with its anchor (TranslucentResolveParams::anchor), not the surface, so it searches the
+//   previous frame's anchors for this frame's (trackAnchor) and writes the motion found, which
+//   TAAU reads too. It reprojects the history with that motion (taps kept only on the same
+//   instance and compatible refraction anchors). The bilinear estimate blends with 1 / historyLength,
+//   capped by path roughness up to kRoughHistory at kRoughRoughness. Tracked smooth paths keep
+//   kTrackedSmoothHistory frames and leave the rest to TAAU (no reactive mask). An untracked
+//   refraction falls back to surface motion with a short history and a reactive mask.
+//   On glass the spatial pass filters, it first clamps fireflies: rare bright samples (sunlight
+//   through two rough interfaces) carry several percent of rough glass's energy, so what the
+//   clamp removes returns as a per-instance gain (translucentGainMain) instead of being lost.
+// - translucentSpatialMain runs three times (step 1, 2 and 4: historyOut -> layer -> scratch ->
+//   layer), a 3x3 a-trous tap set on the same instance weighted by normal similarity and
+//   stopped at path-roughness edges: step 1 on glass whose path is at least kSpatialRoughness
+//   rough, steps 2 and 4 at twice that. Step 4 spaces its taps 6 pixels apart and stops at
+//   refraction luminance edges. It also fills the half-rate pixels (translucent.slang,
+//   kHalfRateRoughness) that have no history yet. The layer holds refraction only; step 4 adds
+//   the resolve's reflection back unfiltered (tracedReflection), so highlights keep their shape.
 
 import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
 import "kagami/shader_lib/passes.slang";
+import "common/color.slang";
 import "common/geometry.slang";
 
 [[vk::push_constant]] ConstantBuffer<TranslucentDenoiseParams> gParams;
 
 static const float kSmoothHistory = 2.0;
+static const float kTrackedSmoothHistory = 4.0;
+// Anchor search: Gauss-Newton steps over the previous anchors, each at most kAnchorStep pixels;
+// found when the linearized anchor is within kAnchorTolerance pixel footprints of the target.
+static const uint kAnchorIterations = 4;
+static const float kAnchorStep = 8.0;
+static const float kAnchorTolerance = 0.5;
 static const float kRoughHistory = 32.0;
 static const float kRoughRoughness = 0.3;
 // Reactive of mirror-smooth refracting pixels, falling to 0 at kRoughRoughness.
 static const float kSmoothReactive = 0.25;
 static const float kSpatialRoughness = 0.1;
 static const float kNormalPower = 32.0;
+static const float kRoughnessEdge = 0.1; // Path roughness difference that stops the filter.
+// Fireflies (glass the spatial pass filters): a sample keeps at most kFireflyRatio times the
+// brightest traced neighbor on its instance. What it loses goes back as a per-instance gain
+// (translucentGainMain), so the instance keeps its energy without the blots.
+static const float kFireflyRatio = 4.0;
+static const float kEnergyScale = 256.0;   // Fixed point of the per-instance luminance sums.
+static const float kMaxEnergy = 65536.0;   // Per sample, so the sums cannot overflow.
+static const float kGainBlend = 1.0 / 16.0;
 
 float roughShare(float roughness)
 {
     return saturate(roughness / kRoughRoughness);
+}
+
+float brightestNeighbor(uint2 pixel, uint instance, uint2 extent)
+{
+    float brightest = -1.0;
+    for (int y = -1; y <= 1; ++y)
+    {
+        for (int x = -1; x <= 1; ++x)
+        {
+            int2 tap = int2(pixel) + int2(x, y);
+            if ((x == 0 && y == 0) || any(tap < 0) || any(tap >= int2(extent)) ||
+                gStorageTexturesUint[gParams.visibility][tap].x != instance)
+            {
+                continue;
+            }
+            float4 neighbor = gStorageTextures[gParams.layer][tap];
+            if (neighbor.a > 0.0)
+            {
+                brightest = max(brightest, luminance(neighbor.rgb));
+            }
+        }
+    }
+    return brightest;
+}
+
+// The previous anchor at `q`, if it is on the anchor instance `id` (abs of the w channel).
+bool previousAnchor(int2 q, float id, out float3 anchor)
+{
+    anchor = float3(0.0);
+    if (any(q < 0) || any(q >= int2(gParams.frame.prevInternalExtent)))
+    {
+        return false;
+    }
+    float4 a = gStorageTextures[gParams.anchorIn][q];
+    anchor = a.xyz;
+    return abs(a.w) == id;
+}
+
+// The derivative of the previous anchors along `axis` at `q` (one pixel), forward or backward.
+bool anchorDerivative(int2 q, int2 axis, float id, float3 centre, out float3 derivative)
+{
+    float3 a;
+    derivative = float3(0.0);
+    if (previousAnchor(q + axis, id, a))
+    {
+        derivative = a - centre;
+        return true;
+    }
+    if (previousAnchor(q - axis, id, a))
+    {
+        derivative = centre - a;
+        return true;
+    }
+    return false;
+}
+
+// The texel nearest `r` that holds an anchor on `id`, the one closest to `target` among its 3x3
+// when `r`'s own is on another (steps land across the image's edges).
+bool anchorTexel(float2 r, float4 target, float id, out int2 q, out float3 anchor)
+{
+    q = int2(floor(r));
+    if (previousAnchor(q, id, anchor))
+    {
+        return true;
+    }
+    int2 centre = q;
+    float best = 1e30;
+    for (uint k = 0; k < 9; ++k)
+    {
+        int2 tap = centre + int2(int(k % 3u) - 1, int(k / 3u) - 1);
+        float3 a;
+        if (k != 4u && previousAnchor(tap, id, a) && length(a - target.xyz) < best)
+        {
+            best = length(a - target.xyz);
+            q = tap;
+            anchor = a;
+        }
+    }
+    return best < 1e30;
+}
+
+// Where the previous frame showed `target` (an anchor, instance + 1 in w), in previousRaster
+// coordinates, starting from the surface's previous position `start`: Gauss-Newton on the
+// previous anchors, linearized at each step's texel.
+bool trackAnchor(float4 target, float2 start, out float2 found)
+{
+    found = start;
+    float id = abs(target.w);
+    float2 r = start;
+    for (uint i = 0; i < kAnchorIterations; ++i)
+    {
+        int2 q;
+        float3 a;
+        float3 dx;
+        float3 dy;
+        if (!anchorTexel(r, target, id, q, a) || !anchorDerivative(q, int2(1, 0), id, a, dx) ||
+            !anchorDerivative(q, int2(0, 1), id, a, dy))
+        {
+            return false;
+        }
+        float3 e = target.xyz - a;
+        float xx = dot(dx, dx);
+        float xy = dot(dx, dy);
+        float yy = dot(dy, dy);
+        float det = xx * yy - xy * xy;
+        if (!(det > 1e-6 * xx * yy))
+        {
+            return false;
+        }
+        float2 step = float2(yy * dot(dx, e) - xy * dot(dy, e), xx * dot(dy, e) - xy * dot(dx, e)) / det;
+        float residual = length(e - dx * step.x - dy * step.y);
+        float2 offset = clamp(step, -kAnchorStep, kAnchorStep);
+        r = float2(q) + 0.5 + offset;
+        if (all(abs(step) <= 1.0) && residual <= kAnchorTolerance * sqrt(min(xx, yy)))
+        {
+            found = r;
+            return true;
+        }
+    }
+    return false;
+}
+
+void addEnergy(uint instance, float kept, float clamped)
+{
+    uint unused;
+    InterlockedAdd(gParams.energy[2 * instance], uint(min(kept, kMaxEnergy) * kEnergyScale), unused);
+    if (clamped > 0.0)
+    {
+        InterlockedAdd(gParams.energy[2 * instance + 1], uint(min(clamped, kMaxEnergy) * kEnergyScale), unused);
+    }
 }
 
 [shader("compute")]
@@ -49,31 +204,88 @@ void translucentTemporalMain(uint3 id : SV_DispatchThreadID)
         return;
     }
     float4 current = gStorageTextures[gParams.layer][pixel];
-    float rough = roughShare(gStorageTextures[gParams.guide][pixel].w);
+    float roughness = gStorageTextures[gParams.guide][pixel].w;
+    float rough = roughShare(roughness);
+    if (current.a > 0.0 && roughness >= kSpatialRoughness)
+    {
+        float y = luminance(current.rgb);
+        float limit = kFireflyRatio * brightestNeighbor(pixel, instance, frame.extent);
+        float kept = limit >= 0.0 ? min(y, limit) : y;
+        addEnergy(instance, kept, y - kept);
+        current.rgb *= y > 0.0 ? kept / y : 0.0;
+    }
+    // Anchored on the surface itself (w < 0), the surface motion is the image's. Without an anchor
+    // (a stray reflection was sampled), a neighbor's on the same surface stands in, offset by the
+    // pixel between them.
+    float4 anchor = gStorageTextures[gParams.anchorOut][pixel];
+    int2 offset = int2(0);
+    for (uint k = 0; k < 9 && anchor.w == 0.0; ++k)
+    {
+        int2 tap = int2(pixel) + int2(int(k % 3u) - 1, int(k / 3u) - 1);
+        if (k != 4u && all(tap >= 0) && all(tap < int2(frame.extent)) &&
+            gStorageTexturesUint[gParams.visibility][tap].x == instance)
+        {
+            float4 a = gStorageTextures[gParams.anchorOut][tap];
+            anchor = a.w > 0.0 ? a : anchor;
+            offset = a.w > 0.0 ? tap - int2(pixel) : offset;
+        }
+    }
+    float2 previous = previousPixel(frame, pixel, gStorageTextures[gParams.motion][pixel].xy);
+    bool tracked = anchor.w < 0.0;
+    if (gParams.historyValid != 0 && anchor.w > 0.0)
+    {
+        float2 found;
+        tracked = trackAnchor(anchor, previous + float2(offset), found);
+        if (tracked)
+        {
+            found -= float2(offset);
+            previous = found;
+            float2 uv = (found + frame.prevJitter) / float2(frame.prevInternalExtent);
+            float2 motion = uv * float2(frame.extent) - (float2(pixel) + 0.5 + frame.jitter);
+            gStorageTextures[gParams.motion][pixel] = float4(motion, 0.0, 0.0);
+        }
+    }
     float3 history = float3(0.0);
     float length = 0.0;
+    bool fullFootprint = false;
     if (gParams.historyValid != 0)
     {
-        float2 previous = previousPixel(frame, pixel, gStorageTextures[gParams.motion][pixel].xy) - 0.5;
+        // The foreground instance alone cannot distinguish the two sides of a refracted edge.
+        // Reject other destinations, but keep unanchored taps: rare internal reflections must
+        // still contribute to the estimate. Renormalize the remaining bilinear weights.
+        previous -= 0.5;
         int2 base = int2(floor(previous));
         float2 f = previous - float2(base);
-        float weightSum = 0.0;
         float4 sum = float4(0.0);
+        float weightSum = 0.0;
         for (uint k = 0; k < 4; ++k)
         {
-            int2 tap = base + int2(k & 1u, k >> 1u);
+            int2 i = int2(k & 1u, k >> 1u);
+            int2 tap = base + i;
             if (any(tap < 0) || any(tap >= int2(frame.extent)) ||
                 gStorageTexturesUint[gParams.instancesIn][tap].x != instance)
             {
                 continue;
             }
-            float w = ((k & 1u) != 0 ? f.x : 1.0 - f.x) * ((k >> 1u) != 0 ? f.y : 1.0 - f.y);
-            sum += gStorageTextures[gParams.historyIn][tap] * w;
+            if (anchor.w > 0.0)
+            {
+                float previousId = gStorageTextures[gParams.anchorIn][tap].w;
+                if (previousId != 0.0 && previousId != anchor.w)
+                {
+                    continue;
+                }
+            }
+            float w = (i.x == 0 ? 1.0 - f.x : f.x) * (i.y == 0 ? 1.0 - f.y : f.y);
+            // For surface anchors interpolate sample sums, not means. Checkerboard
+            // holes have zero samples. Keep the original bilinear weights behind glass.
+            float4 h = gStorageTextures[gParams.historyIn][tap];
+            sum += float4(h.rgb * (anchor.w < 0.0 ? h.a : 1.0), h.a) * w;
             weightSum += w;
         }
-        if (weightSum > 0.1)
+        if (weightSum > 0.1 && sum.a > 0.0)
         {
-            history = sum.rgb / weightSum;
+            fullFootprint = weightSum > 0.99;
+            history = sum.rgb / (anchor.w < 0.0 ? sum.a : weightSum);
             length = sum.a / weightSum;
         }
     }
@@ -83,16 +295,58 @@ void translucentTemporalMain(uint3 id : SV_DispatchThreadID)
     float3 filtered = history;
     if (sampled)
     {
-        length = min(length + 1.0, lerp(kSmoothHistory, kRoughHistory, rough));
+        float cap = lerp(tracked ? kTrackedSmoothHistory : kSmoothHistory, kRoughHistory, rough);
+        if (!tracked && anchor.w > 0.0)
+        {
+            // Surface motion is only a guess. Keep four frames on a continuous footprint, two
+            // at an edge; even a rough path behind this delta surface must not trail for 32.
+            cap = fullFootprint ? kTrackedSmoothHistory : kSmoothHistory;
+        }
+        length = min(length + 1.0, cap);
         filtered = lerp(history, current.rgb, 1.0 / length);
     }
+    // The spatial pass reads the filtered value from historyOut.
     gStorageTextures[gParams.historyOut][pixel] = float4(filtered, length);
-    gStorageTextures[gParams.layer][pixel] = float4(filtered, length > 0.0 ? 1.0 : 0.0);
     float reactive = gStorageTextures[gParams.reactive][pixel].x;
-    if ((frame.flags & kFrameIndirectLighting) != 0)
+    if (!tracked && (frame.flags & kFrameIndirectLighting) != 0)
     {
         gStorageTextures[gParams.reactive][pixel] = float4(max(reactive, kSmoothReactive * (1.0 - rough)));
     }
+}
+
+// Step 1 reads the temporal result (alpha 1 where it has a history), with its instance's gain
+// where translucentTemporalMain clamps; steps 2 and 4 the previous step's.
+float4 spatialSource(int2 pixel, uint instance)
+{
+    if (gParams.step == 1)
+    {
+        float4 h = gStorageTextures[gParams.historyOut][pixel];
+        bool clamped = gStorageTextures[gParams.guide][pixel].w >= kSpatialRoughness;
+        return float4(h.rgb * (clamped ? gParams.gain[instance] : 1.0), h.a > 0.0 ? 1.0 : 0.0);
+    }
+    return gStorageTextures[gParams.step == 2 ? gParams.layer : gParams.scratch][pixel];
+}
+
+// The resolve's reflection, or where the half-rate checkerboard skipped it, the mean of its four
+// edge neighbors on the instance (all traced, the checkerboard alternating).
+float3 tracedReflection(uint2 pixel, uint instance, uint2 extent)
+{
+    float4 center = gStorageTextures[gParams.reflection][pixel];
+    if (center.a > 0.0)
+    {
+        return center.rgb;
+    }
+    float4 sum = float4(0.0);
+    for (uint k = 0; k < 4; ++k)
+    {
+        int2 tap = int2(pixel) + int2(k == 0 ? -1 : k == 1 ? 1 : 0, k == 2 ? -1 : k == 3 ? 1 : 0);
+        if (any(tap < 0) || any(tap >= int2(extent)) || gStorageTexturesUint[gParams.visibility][tap].x != instance)
+        {
+            continue;
+        }
+        sum += gStorageTextures[gParams.reflection][tap];
+    }
+    return sum.a > 0.0 ? sum.rgb / sum.a : float3(0.0);
 }
 
 [shader("compute")]
@@ -105,37 +359,81 @@ void translucentSpatialMain(uint3 id : SV_DispatchThreadID)
     {
         return;
     }
-    // Step 1 filters layer into scratch, step 2 scratch back into layer.
-    uint source = gParams.step == 1 ? gParams.layer : gParams.scratch;
-    uint target = gParams.step == 1 ? gParams.scratch : gParams.layer;
-    float4 center = gStorageTextures[source][pixel];
+    // Pixels without a refracting surface keep the layer the resolve cleared.
     uint instance = gStorageTexturesUint[gParams.visibility][pixel].x;
-    float4 guide = instance != kInvalidInstance ? gStorageTextures[gParams.guide][pixel] : float4(0.0);
-    if (instance == kInvalidInstance || guide.w < kSpatialRoughness * float(gParams.step))
+    if (instance == kInvalidInstance)
     {
-        gStorageTextures[target][pixel] = center;
         return;
     }
+    uint target = gParams.step == 2 ? gParams.scratch : gParams.layer;
+    float4 center = spatialSource(int2(pixel), instance);
+    float4 guide = gStorageTextures[gParams.guide][pixel];
+    // The last step adds the reflection back, outside the refraction's wide filter.
+    float4 reflection =
+        gParams.step == 4 ? float4(tracedReflection(pixel, instance, frame.extent), 0.0) : float4(0.0);
+    if (guide.w < kSpatialRoughness * float(min(gParams.step, 2u)))
+    {
+        gStorageTextures[target][pixel] = center + reflection;
+        return;
+    }
+    // Spread the same nine taps farther on the last pass. The first two passes
+    // already cover +/-3 pixels, so a stride of six leaves no gaps. Glass rough
+    // enough for all three passes uses a flat kernel on each of them.
+    bool wide = guide.w >= 2.0 * kSpatialRoughness;
+    int stride = gParams.step == 4 ? 6 : int(gParams.step);
     float4 sum = float4(0.0);
     float weightSum = 0.0;
     for (int y = -1; y <= 1; ++y)
     {
         for (int x = -1; x <= 1; ++x)
         {
-            int2 tap = int2(pixel) + int2(x, y) * int(gParams.step);
+            int2 tap = int2(pixel) + int2(x, y) * stride;
             if (any(tap < 0) || any(tap >= int2(frame.extent)) ||
                 gStorageTexturesUint[gParams.visibility][tap].x != instance)
             {
                 continue;
             }
-            float kernel = (x == 0 ? 0.5 : 0.25) * (y == 0 ? 0.5 : 0.25);
-            float3 normal = gStorageTextures[gParams.guide][tap].xyz;
+            float kernel = wide ? 1.0 : (x == 0 ? 0.5 : 0.25) * (y == 0 ? 0.5 : 0.25);
+            float4 tapGuide = gStorageTextures[gParams.guide][tap];
+            float3 normal = tapGuide.xyz;
             // Pixels with neither a sample nor a history (alpha 0) take no part.
-            float4 value = gStorageTextures[source][tap];
-            float w = kernel * value.a * pow(saturate(dot(normal, guide.xyz)), kNormalPower);
+            float4 value = spatialSource(tap, instance);
+            // Path roughness edges: smooth glass keeps its sharp refractions beside rough ones.
+            float w = kernel * value.a * pow(saturate(dot(normal, guide.xyz)), kNormalPower) *
+                      saturate(1.0 - abs(tapGuide.w - guide.w) / kRoughnessEdge);
+            // Compare only the prefiltered refractions. Raw sun samples are too
+            // noisy to guide the filter, and the reflection stays separate.
+            if (gParams.step == 4 && center.a > 0.0)
+            {
+                float a = luminance(center.rgb);
+                float b = luminance(value.rgb);
+                float delta = (a - b) / max(a + b, 1e-5);
+                w /= 1.0 + 8.0 * delta * delta;
+            }
             sum += value * w;
             weightSum += w;
         }
     }
-    gStorageTextures[target][pixel] = weightSum > 0.0 ? sum / weightSum : center;
+    gStorageTextures[target][pixel] = (weightSum > 0.0 ? sum / weightSum : center) + reflection;
+}
+
+// Per instance: the gain that returns the energy translucentTemporalMain clamped off.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void translucentGainMain(uint3 id : SV_DispatchThreadID)
+{
+    uint instance = id.x;
+    if (instance >= gParams.instanceCount)
+    {
+        return;
+    }
+    float kept = float(gParams.energy[2 * instance]);
+    float clamped = float(gParams.energy[2 * instance + 1]);
+    float gain = gParams.historyValid != 0 ? gParams.gain[instance] : 1.0;
+    if (kept > 0.0)
+    {
+        float frameGain = (kept + clamped) / kept;
+        gain = gParams.historyValid != 0 ? lerp(gain, frameGain, kGainBlend) : frameGain;
+    }
+    gParams.gain[instance] = gain;
 }

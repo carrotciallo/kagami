@@ -918,11 +918,13 @@ grow with the sample count.
     with the VisBuffer task and mesh stages. It writes their visibility into `translucent_visibility`
     and their depth into `depth`, so it keeps only the nearest refracting surface of each pixel.
   - `translucent_resolve` (compute, `translucentResolveMain`) shades that surface once per pixel
-    and writes the target (cleared where there is none) and `translucent_guide` (normal and
-    roughness). A glass object behind another costs nothing beyond the front one's refracted path,
+    and writes the target (cleared where there is none) with its refraction,
+    `translucent_reflection` with the surface's reflection, and `translucent_guide` (normal and
+    path roughness). A glass object behind another costs nothing beyond the front one's refracted path,
     and no helper lanes trace rays.
-  - `translucent_temporal` and two `translucent_spatial` passes filter the refracting layer in
-    place (see Denoise below) and raise `reactive`.
+  - `translucent_energy_clear`, `translucent_temporal`, `translucent_gain` and three
+    `translucent_spatial` passes filter the refracting layer in place, add the reflection back
+    (see Denoise below) and raise `reactive`.
   - `translucent` draws blended instances and particles back to front over it with its own
     fragment stage (`ColorBlend::PremultipliedOver`, `reactive` by `ColorBlend::Max`), testing
     the opaque and refracting depth read-only.
@@ -933,7 +935,7 @@ grow with the sample count.
     in Converge, where they are in the VisBuffer.
   - Measured in the glass view of the path-length note below: 9.5 ms for the forward pass,
     6.1 ms for prepass and resolve together, 5.5 ms with half-rate rough glass and the denoise
-    passes.
+    passes, 5.8 ms with the denoiser of the next notes.
 - **Shading**: emission; RIS direct light over 4 candidates with one shadow ray (also at the path's
   terminal hits); the cache plus `vertexIndirect` for the glossy lobes. A mirror base lobe traces
   its exact reflection, which collects emitters by hitting them. Mirror and glossy lobes split at
@@ -971,33 +973,121 @@ grow with the sample count.
   and 0.74 (0.5) of the reference, with a per-pixel temporal deviation of 9–16 % of the mean.
   - **Half rate**: glass at roughness ≥ 0.2 traces a checkerboard that alternates each frame; the
     other pixels write alpha 0.
-  - **Temporal**: the prepass also writes `motion`, so the history reprojects with the refracting
-    surface (bilinear, taps kept only on the same instance through `translucent_instances`). It
-    blends at `1 / historyLength`, the length capped by roughness: 2 frames on mirror-smooth glass,
-    whose content moves with the scene behind it rather than the surface, rising to 32 at
-    roughness 0.3. Half-rate pixels without a sample keep the history. The history is Rgba32Float:
+  - **Reflection apart**: the resolve writes the reflection off the refracting surface (its surface
+    and mirror chains) to its own target, and the layer holds the refraction only. The last
+    spatial step adds the reflection back unfiltered; half-rate pixels take the mean of their four
+    edge neighbors, all traced. Filtered with the refraction, the sun's highlight on 0.25-rough
+    glass spread into a soft disc and smooth glass showed a filtered blob where none belongs.
+  - **Path roughness**: the guide holds the roughest non-delta interface the refracted path
+    crossed, the surface's included, and the filters use it in place of the surface's roughness.
+    Smooth glass in front of rough glass is as noisy as the rough glass: filtered by its own
+    roughness, it kept 1 spp sparkle.
+  - **Refraction anchors**: the image smooth glass shows moves with the scene behind it, not with
+    the glass (a ball lens even inverts it). The resolve writes each pixel's anchor to
+    `translucent_anchors` (Rgba32Float ping-pong): the first vertex of the refracted path past a
+    delta interface that is not one (a rough interface or an opaque surface), in that instance's
+    object space, or the path's direction when it leaves the scene; rough glass anchors on itself.
+    The anchor follows the more probable branch of each delta interface and no roulette runs
+    before it, so a stray internal reflection leaves a pixel without one instead of a wrong one;
+    such pixels borrow a neighbor's. `translucent_temporal` searches the previous anchors for the
+    pixel's (Gauss-Newton on their finite differences, up to 4 steps from the surface motion) and
+    writes the motion found to `motion`, which its own reprojection and TAAU use. In the glass
+    view at 960×540, 89 % of the smooth sphere's pixels track.
+  - **Temporal**: reproject with the anchor motion, falling back to the surface motion. Keep
+    bilinear taps on the same foreground instance (`translucent_instances`). Behind a delta
+    surface also reject taps with a different nonzero anchor ID: otherwise sky, floor and box
+    bleed across their refracted boundaries even with correct motion. Keep unanchored taps so
+    rare internal reflections still contribute. Renormalize above 0.1 surviving weight, else
+    restart. Blend at `1 / historyLength`; a tracked path keeps 4 frames at smooth, rising to 32
+    at roughness 0.3. An untracked positive anchor keeps 4 at any roughness if over 99 % of the
+    footprint survives, otherwise 2. Half-rate pixels without a sample keep the history.
+    - For surface anchors, interpolate sample sums (RGB times history length) and lengths
+      separately, then divide by the interpolated length. A checkerboard hole after a reset or
+      disocclusion has zero samples, not one black sample. Interpolating means instead darkened
+      the 960×540 rough objects by about two percentage points even at frame 48. Behind delta
+      interfaces keep bilinear color weights so mature taps do not pull refracted edges.
+    - Glass view, 960×540, frame 48, static / moving: replacing foreground-only Catmull-Rom
+      with this filter narrowed the smooth sphere's refracted horizon (10–90 %) from 2.38 / 2.62
+      to 1.70 / 1.75 px (Converge 1.57). The upper box edge went from 1.81 / 4.53 to 1.75 / 2.02 px
+      (Converge 1.72); moving offset +0.42 to −0.06 px. Seed-pair noise (0 and 7919, interior,
+      top 0.1 % of absolute differences excluded) fell from 3.60 / 2.94 % to 2.93 / 2.72 %.
+      The ID test cannot separate features on one instance. Without any translucent history the
+      edges measured 1.6–1.8 px but the smooth sphere's noise doubled (3.4 → 7.0 %). At 1080p the temporal pass measured
+      0.137 ms vs 0.157 ms (RX 7900 XT, median of 36 frames after 12 warm-up frames).
+    - The history is Rgba32Float:
     in Rgba16Float, `1 / 32` steps fall below the half-float spacing near 1 and the stores lost
     about 1 % of the mean on rough glass (real-time furnace 0.989 over 128 frames).
-  - **Spatial**: two 3×3 à-trous steps (1 and 2) over the same instance, weighted by normal
-    similarity (`dot^32`) and by alpha, on glass rough at least 0.1 and 0.2. They also fill
-    half-rate pixels that have no history yet.
-  - **Reactive**: refracting pixels write `0.25 · (1 − min(roughness / 0.3, 1))` when indirect
-    lighting is on; blended pixels write α. Without upscaling (`NoUpscale`) only refracting
+  - **Spatial**: three 3×3 passes (strides 1, 2 and 6 px) over the same instance, weighted by normal
+    similarity (`dot^32`), by alpha and by path roughness (`1 − |Δ| / 0.1`, so smooth refractions
+    stay sharp beside rough ones), the first on glass whose path is rough at least 0.1, the others
+    at 0.2. They read the temporal result and also fill half-rate pixels that have no history yet.
+    At path roughness ≥ 0.2 use uniform rather than binomial kernel weights. The first two passes
+    cover ±3 px, so the last can reach ±9 px in total without gaps or extra taps. On that pass
+    divide the weight by `1 + 8 d²`, where `d = (Ycenter − Ytap) / max(Ycenter + Ytap, 10⁻⁵)`
+    uses prefiltered refraction only. Skip the contrast test when filling an empty center.
+    - Glass view, 960×540, TAAU, frame 48, static / moving, seeds 0 and 7919 as above. Interior
+      seed-pair noise (standard deviation of the difference divided by √2 and the first image's
+      mean) and whole-object mean relative to 2048 spp Converge, before → after:
+
+      | Object | Noise (%) | Mean / Converge |
+      | --- | --- | --- |
+      | Frosted sphere | 2.45 / 2.83 → 2.08 / 2.50 | 0.922 / 0.916 → 0.942 / 0.935 |
+      | Rough sphere | 2.37 / 2.31 → 1.84 / 1.85 | 0.947 / 0.966 → 0.965 / 0.985 |
+      | Rough box | 1.49 / 1.95 → 1.27 / 1.68 | 0.940 / 0.927 → 0.958 / 0.955 |
+
+    - For low-frequency noise take the same difference over sliding 16×16 means entirely on
+      the object, without trimming, normalized by the reference mean. The rough sphere went
+      from 1.27 / 1.07 % to 1.13 / 0.95 %. The moving box went from 0.87 to 0.89 % despite
+      lower pixel noise. The frosted sphere's interior peak stayed at 5.39 / 4.77 → 5.41 / 4.78.
+      Total translucent GPU time at 1080p: 5.786 → 5.789 ms (RX 7900 XT, median of 36 frames
+      after 12 warm-up frames).
+  - **Fireflies**: sunlight reaching the camera through rough glass mostly takes paths with an
+    internal reflection, which the Fresnel pick chooses with probability F of a few percent: per
+    frame the rough spheres measured a deviation of 1.2–2.4× their mean with the sun (0.2–0.58×
+    without), and samples above 10× the reference carried about 12 % of their energy. The history
+    kept each for many frames, and the filter spread it into blots. On glass the spatial pass
+    filters, `translucent_temporal` now clamps a sample to 4× the brightest traced neighbor on its
+    instance and adds the luminance kept and clamped off to per-instance sums (`translucent_energy`,
+    1/256 fixed point); `translucent_gain` turns them into a gain `(kept + clamped) / kept`,
+    averaged over frames at 1/16, which step 1 applies where the clamp applies. A neighbor clamp
+    without the gain lost 6–17 % of a rough sphere's energy. The missing sub-pixel sun glint on
+    the smooth sphere is not a refraction clamp loss. At the final pose (960×540, 2048 spp),
+    684.74 of the peak luminance 685.51 at (163, 285) came from a first-bounce mirror hit on the
+    light. That reflection bypasses the clamp but still goes through TAAU.
+  - **Rejected**: path regularization (NEE behind rough interfaces through a lobe widened by the
+    α² crossed) raised the rough spheres from 0.93 to 0.99 of Converge in the glass view, but by
+    blurring the sun it read −11 % at roughness 0.5 in the sun-through-glass gate (−6 % at half
+    the widening, −3 % at a quarter); unbiased NEE stays. Fresnel splitting (NEE along a sampled
+    internal reflection at the first rough interface met from inside each volume) lowered the
+    0.5 sphere's temporal deviation from 0.76 % to 0.56 % (with regularization), at +4 ms in the
+    1080p view
+    with its own NEE call site (the driver inlines each) and +1.4 ms as a detour segment sharing
+    the path's sites. A third à-trous step without the clamp spread the blots into a haze.
+  - **Reactive**: refracting pixels whose motion is not tracked write
+    `0.25 · (1 − min(roughness / 0.3, 1))` when indirect lighting is on; blended pixels write α. Without upscaling (`NoUpscale`) only refracting
     surfaces accumulate (in their own history); Mean frames do not average translucents either.
   - Measured in the same view: sphere means 0.87, 0.94 and 0.95, the box 0.96, with temporal
-    deviations of 1–5 %. Half rate measured no loss against tracing every pixel. What remains is
-    TAAU's weight on the still-noisy input, largest on smooth glass with its 2-frame history.
+    deviations of 0.7–5 % before the firefly clamp, path-roughness guide and separate reflection;
+    see the glass-view gates below for the current figures. Half rate measured no loss against
+    tracing every pixel.
 - **Not built yet**: rough transmission at 4 paths (Ultra), dispersion and the Medium setting.
   Disocclusion of a refracting surface restarts its history at one frame, with no spatial
-  fallback beyond the two à-trous steps.
+  fallback beyond the three à-trous steps. In the glass view, the spheres' 16-pixel block means
+  deviate from Converge by 2–3.5 % (standard deviation, shading differences included); rough
+  silhouettes over rough glass show low-frequency blotches, with more grain while the camera
+  moves.
 - **Gates** (`tests/renderer/renderer_translucency_test.cpp`, RX 7900 XT):
   - Reference furnace: within 0.002 for smooth, rough (0.25 and 0.5) and thin-walled glass.
-  - Real-time furnace (means of 32 frames): 0.9988 for smooth and thin-walled glass (delta
-    interfaces, gated within 0.002; a GGX lobe at the roughness floor measured 0.9964); 0.996 at
-    roughness 0.25 and 0.5 (0.998 over 128 frames, as the denoiser history fills), gated within 0.005 (4 interfaces without the terminal ray measured
-    0.986 and 0.927).
+  - Real-time furnace (means of 32 frames): 0.9986 for smooth and thin-walled glass (delta
+    interfaces, gated within 0.002; a GGX lobe at the roughness floor measured 0.9964); 0.9943 at
+    roughness 0.25 and 1.0006 at 0.5, gated within
+    0.008 (4 interfaces without the terminal ray measured 0.986 and 0.927). The denoiser filters
+    the refraction alone, which falls towards the silhouette, and carries dimmer pixels into the
+    measured disk: 0.994–0.997 at roughness 0.25 over four seeds, 0.3–0.4 % under filtering
+    reflection and refraction together, whose sum is flat in a furnace; equal without the spatial
+    filter.
   - Sun through rough glass (sun right behind a sphere, 32-frame mean against Converge): within
-    5 %, measured −1.4 % at roughness 0.25 and +0.3 % at 0.5 (−20 % and −25 % without interface
+    5 %, measured −3.6 % at roughness 0.25 and +0.4 % at 0.5 (−20 % and −25 % without interface
     NEE).
   - TIR: leak exactly 0 in both modes (the reference leaked 3·10⁻⁶ through the GGX tail before
     smooth interfaces became deltas).
@@ -1008,13 +1098,17 @@ grow with the sample count.
     capped at 4× the object's reference median, so the sun that smooth glass images sub-pixel,
     which TAAU's weight suppresses by design, does not decide the mean (uncapped, the smooth
     sphere reads 0.86).
-    - Static (mean of the last 16 of 64 frames): every object within [0.88, 1.05] and temporal
-      deviation ≤ 5 % of the mean. Measured 0.93–0.95 (floor 0.928, smooth 0.937, 0.25 0.942,
-      0.5 0.930, box 0.951) and 0.2–3.8 %. Without the denoiser the rough spheres read 0.80 at
-      5–6 %.
+    - Static (mean of the last 16 of 64 frames): every object within [0.90, 1.05] and temporal
+      deviation ≤ 2 % of the mean. Measured 0.93–0.96 (floor 0.928, smooth 0.953, 0.25 0.947,
+      0.5 0.954, box 0.961) and 0.2–1.1 %. Before the firefly clamp: 0.93–0.95 at 0.2–3.8 %;
+      without the denoiser the rough spheres read 0.80 at 5–6 %.
     - Moving camera (0.8 m sideways over 48 frames, last frame): each object within 6 % of a
-      static run at the final pose, measured within 3.2 %. Ignoring motion in the translucent
-      reprojection measures −14 % and +7.5 %.
+      static run at the final pose, measured within 3.0 %. Ignoring motion in the translucent
+      reprojection measures −14 % and +7.5 %. On the smooth sphere's interior (4 px inside its
+      silhouette), the mean absolute error against Converge, both blurred by a 5×5 binomial and
+      capped as above, may exceed the static run's by at most 0.02 of the reference mean:
+      measured 0.0039 with anchor tap rejection, 0.0140 with anchor motion alone, 0.0277 with
+      surface motion.
     - Reference fireflies (§9.5): 65 at 256 spp, 3 at 1024 spp; gated to not grow and to stay
       ≤ 0.01 % of pixels at 1024 spp.
     - The floor, and the same view with every object opaque, also read about 0.93 (0.96 without
@@ -1263,7 +1357,7 @@ budget (§7.3) it is 7.30 ms median, 7.42 ms p95, and the 8.0 ms A4 gate is rest
 the §9.2 glass view at 1080p internal (TAAU at scale 1), the translucent passes, composite
 excluded, are budgeted at ≤ 6.0 ms *(calibrate)*. Measured: 9.5 ms with one forward pass (8
 interfaces), 6.1 ms with the prepass and compute resolve, 5.5 ms with half-rate rough glass and
-the denoise passes. Not gated in `ctest`, whose GPU suites share the GPU across two lanes; a
+the denoise passes, 5.8 ms with the firefly clamp and separate reflection (§9.2). Not gated in `ctest`, whose GPU suites share the GPU across two lanes; a
 glass-heavy scene beside A4 would carry it.
 
 ## 13. Milestones
