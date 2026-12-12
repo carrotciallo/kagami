@@ -29,13 +29,6 @@ import "common/restir_di.slang";
 [[vk::push_constant]] ConstantBuffer<VisBufferParams> gParams;
 [[vk::push_constant]] ConstantBuffer<TranslucentResolveParams> gResolve;
 
-// Interfaces the refracted path crosses (§9.2). From kRefractionRouletteInterface on, Russian
-// roulette on the throughput ends absorbed paths early. A path still going after the last one takes
-// a terminal ray that skips transmissive instances, which keeps the light rough interfaces trap by
-// internal reflection (a 4-interface cap lost 7 % of it at roughness 0.5) at the cost of the
-// remaining bends, Fresnel and absorption.
-static const uint kMaxRefractionInterfaces = 8;
-static const uint kRefractionRouletteInterface = 2;
 // Light candidates per RIS estimate (§9.1): reactive pixels get little temporal accumulation, so
 // one NEE sample, which picks between a sun and the sky at random, flickers.
 static const uint kRisCandidates = 4;

@@ -212,6 +212,7 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
         ComputeEntry{"cache", "cacheUpdateMain", &pipelines.cacheUpdate},
         ComputeEntry{"cache", "cacheResolveMain", &pipelines.cacheResolve},
         ComputeEntry{"gi_trace", "giTraceMain", &pipelines.giTrace},
+        ComputeEntry{"gi_trace", "giTraceGlassMain", &pipelines.giTraceGlass},
         ComputeEntry{"gi_reuse", "giReuseMain", &pipelines.giReuse},
         ComputeEntry{"spec_trace", "specTraceMain", &pipelines.specTrace},
         ComputeEntry{"denoise", "dnTemporalMain", &pipelines.dnTemporal},

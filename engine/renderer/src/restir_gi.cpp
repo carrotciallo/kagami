@@ -107,7 +107,8 @@ void Renderer::Impl::declareIndirectLighting() {
     }
     {
         auto pass = graph.addPass("gi_trace", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
-            c.commands().bindPipeline(pipelines.giTrace);
+            c.commands().bindPipeline(transmissiveInstances ? pipelines.giTraceGlass
+                                                            : pipelines.giTrace);
             c.commands().pushConstants(gpu::GiTraceParams{
                 .frame = frameAddress,
                 .gbuffer = gbufferSlots(c),

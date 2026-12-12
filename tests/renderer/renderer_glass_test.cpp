@@ -227,13 +227,15 @@ struct Run {
 /// the luminance sums of the last `tail`.
 template <typename CameraAt>
 [[nodiscard]] Run runRealtime(const GlassView& view, CameraAt camera, std::uint32_t frames,
-                              std::uint32_t tail) {
+                              std::uint32_t tail,
+                              renderer::Upscaling upscaling = renderer::Taau{.renderScale = 1.0F}) {
     const std::size_t pixels = std::size_t{kGlassExtent.width} * kGlassExtent.height;
     Run run{.sum = std::vector<double>(pixels, 0.0), .sum2 = std::vector<double>(pixels, 0.0)};
     for (std::uint32_t i = 0; i < frames; ++i) {
         unwrap(view.f.device->beginFrame(), "beginFrame");
         renderer::FrameDesc frame =
             view.frame(camera(i), camera(i == 0 ? 0 : i - 1), Accumulation::Temporal);
+        frame.upscaling = upscaling;
         frame.frameIndex = i;
         frame.resetHistory = i == 0;
         const bool last = i >= frames - tail;
@@ -276,6 +278,46 @@ TEST_CASE("M6 glass view: real time matches the reference per object, steadily")
         CHECK(stats.at(i).ratio <= 1.05);
         CHECK(stats.at(i).noise <= 0.02);
     }
+}
+
+TEST_CASE("M6 glass view: indirect light reaches the floor in glass shadows") {
+    // The opaque direct-only reference isolates the umbra independently of the glass estimate.
+    const auto camera = glassCamera();
+    const auto mask = [&] {
+        const GlassView opaque(0.0F);
+        auto frame = opaque.frame(camera, camera, Accumulation::Converge);
+        frame.indirectLighting = false;
+        return opaque.f.render(
+            frame, {.extent = kGlassExtent, .readbacks = Readback::Radiance | Readback::Visibility},
+            kGlassReferenceFrames);
+    }();
+    const GlassView view;
+    const auto reference = view.reference(camera);
+    // TAAU bleeds lit pixels into the shadow. Measure the last 16 frames without upscaling.
+    constexpr std::uint32_t kTail = 16;
+    const Run run =
+        runRealtime(view, [&](std::uint32_t) { return camera; }, 64, kTail, renderer::NoUpscale{});
+    std::vector<std::size_t> pixels;
+    std::vector<double> region;
+    for (std::size_t p = 0; p < run.sum.size(); ++p) {
+        if (mask.visibility[2 * p] == 0 && luminance(mask.radiance, p) < 0.01) {
+            pixels.push_back(p);
+            region.push_back(luminance(reference.radiance, p));
+        }
+    }
+    REQUIRE(pixels.size() >= 2000);
+    const auto middle = region.begin() + static_cast<std::ptrdiff_t>(region.size() / 2);
+    std::ranges::nth_element(region, middle);
+    const double cap = 4.0 * *middle;
+    double truth = 0.0;
+    double realtime = 0.0;
+    for (const std::size_t p : pixels) {
+        truth += std::min(luminance(reference.radiance, p), cap);
+        realtime += std::min(run.sum[p] / kTail, cap);
+    }
+    MESSAGE("NoUpscale glass shadow mean ratio " << realtime / truth);
+    CHECK(realtime / truth >= 0.93);
+    CHECK(realtime / truth <= 1.05);
 }
 
 TEST_CASE("M6 opaque control: jittered shadows and sparse GI preserve surface means") {

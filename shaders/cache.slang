@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Radiance cache training and resolve (docs/rendering.md §5.1).
-// - cache_update: one training path per 4x4 pixel tile, from a random pixel of the tile, with up
+// - cache_update: one training path per 8x8 pixel tile, from a random pixel of the tile, with up
 //   to kTrainingBounces bounces, each following the diffuse or the specular lobe in proportion to
 //   their albedos. Each hit takes one NEE sample; the last one ends in the cache, which carries
 //   the bounces beyond it over frames. Every vertex the path left deposits its estimate of the
@@ -29,6 +29,7 @@ struct TrainingVertex
     float3 position;
     float3 geometric;
     float3 weight;  // Path throughput of the lobe followed, divided by its selection probability.
+    float3 throughput; // Interfaces crossed after this bounce, not part of the far cell's deposit.
     bool diffuse;   // The lobe followed was a diffuse one, reflection or transmission.
     bool cacheable;
 };
@@ -69,6 +70,7 @@ void cacheUpdateMain(uint3 id : SV_DispatchThreadID)
         path[k].geometric = geometric;
         path[k].cacheable = cacheable;
         lit[k] = float3(0.0);
+        path[k].throughput = float3(1.0);
         path[k].diffuse = random.next() >= share;
         bool behind = false;
         if (path[k].diffuse)
@@ -101,7 +103,13 @@ void cacheUpdateMain(uint3 id : SV_DispatchThreadID)
             tail = missRadiance(frame, direction);
             break;
         }
-        lit[k] = vertexDirect(frame, x, random);
+        float3 light;
+        if (!followInterfaces(frame, kTrainingTextureLod, random, x, light, path[k].throughput))
+        {
+            lit[k] = light;
+            break;
+        }
+        lit[k] = light + path[k].throughput * vertexDirect(frame, x, random);
         if (k + 1 == kTrainingBounces || !x.cacheable)
         {
             tail = cachedIndirect(frame, x);
@@ -116,7 +124,7 @@ void cacheUpdateMain(uint3 id : SV_DispatchThreadID)
     }
     for (int k = int(count) - 1; k >= 0; --k)
     {
-        tail = path[k].weight * (lit[k] + tail);
+        tail = path[k].weight * (lit[k] + path[k].throughput * tail);
         if (path[k].cacheable)
         {
             cacheDeposit(frame, gUpdate.staging, path[k].position, path[k].geometric,

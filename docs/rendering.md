@@ -492,7 +492,12 @@ Ouyang et al. 2021.
     feeds §5.3.
   - The hit radiance is NEE at the hit (one §4.1 sample and one shadow ray) plus the cache lookup.
     It includes no emission at the first hit (§4.1).
-  - A miss contributes 0, because sky is owned by DI.
+  - A miss adds only the uniform environment, which DI does not sample.
+  - In scenes with transmissive instances a separate entry point runs the same estimator with
+    interface continuation (§9.5). Reconnect at the first hit, not at the refracted endpoint:
+    the final visibility ray must stop at the near interface. Training follows the same chain
+    between opaque bounces, scaling the returning light only on the near side. Neither the
+    view-dependent chain nor its attenuation is deposited in the far-side cell.
 - **Temporal and spatial reuse**:
   - The same similarity tests as §4.2.
   - Reservoir hit positions are camera-relative and are rebased by `prevOriginDelta` before reuse.
@@ -917,6 +922,14 @@ In **both** the real-time path and the reference:
   exact reflection of a delta (mirror-smooth) dielectric interface (`L S D E`), adds no emitter
   radiance.
 
+After opaque scatter, GI and cache training sample one BSDF branch per dielectric interface
+(Fresnel, TIR, tint and Beer–Lambert; thin sheets continue straight). Before a refraction or
+delta reflection, interface NEE sees reflection but stops at further glass. After either event
+it stops altogether until an opaque surface restarts NEE and diffuse caching. NEE has weight 1:
+the continuation never adds a sampled emitter or importance-sampled sky, but a miss still sees
+an unsampled uniform environment. As in §9.2, roulette starts at interface three, with one
+terminal ray past transmissive instances after eight interfaces.
+
 Real-time and reference therefore stay comparable. The reference glass gates check that the rule
 holds: fireflies through rough glass, with the sun behind it or across a sunlit glass view, do not
 grow with the sample count.
@@ -1124,8 +1137,10 @@ grow with the sample count.
       surface motion.
     - Reference fireflies (§9.5): 65 at 256 spp, 3 at 1024 spp; gated to not grow and to stay
       ≤ 0.01 % of pixels at 1024 spp.
-    - The floor, and the same view with every object opaque, also read about 0.93 (0.96 without
-      TAAU): real time sits 4–9 % under Converge in this view with or without glass (#58).
+    - Glass shadows (#58): floor pixels with opaque-control direct-only Converge luminance
+      below 0.01 (2085 pixels). Against glass Converge, the NoUpscale capped mean (last 16 of
+      64 frames, 1024 spp references) rose from 0.627 to 0.949 with GI continuation; gate
+      [0.93, 1.05]. TAAU blends lit edges into the mask and is not a transport measurement.
   - Composite (glass sphere, rough glass block, blended panel on a checkered floor; TAAU at scale
     1, static camera): mean FLIP 0.058, gated at 0.065 within the D-c bound. The same view with an
     opaque sphere measures 0.062: the floor's denoised sun-shadow penumbrae set the level, not the
