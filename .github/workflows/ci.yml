@@ -25,6 +25,38 @@ env:
   KAGAMI_CLANG_TIDY_VERSION: "23.1.4"
 
 jobs:
+  # Pull requests that touch only documentation skip the build and test steps. The linux and
+  # windows jobs still run and report success under their own names: skipping a whole job, or
+  # filtering the workflow by path, would leave main's required checks pending forever. A failure
+  # here skips the dependent jobs, which leaves the checks pending, never silently green.
+  changes:
+    name: changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.classify.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - name: Classify changed paths
+        id: classify
+        # A pull request's checkout is its merge commit; its first parent is the base it merges
+        # into. Pushes to main always build. Renames list both paths so moving code is never "docs".
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+            echo code=true >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          code=false
+          while IFS= read -r path; do
+            case "$path" in
+              docs/* | *.md | LICENSE) ;;
+              *) code=true ;;
+            esac
+          done < <(git diff --no-renames --name-only HEAD^1 HEAD)
+          echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+
   format:
     name: clang-format
     runs-on: ubuntu-24.04
@@ -38,6 +70,7 @@ jobs:
 
   linux:
     name: linux (${{ matrix.preset }})
+    needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -73,7 +106,9 @@ jobs:
             packages: clang-19 libclang-rt-19-dev
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.changes.outputs.code == 'true'
       - name: Install toolchain
+        if: needs.changes.outputs.code == 'true'
         # The runner's regional mirror has stalled for the whole job budget; fail this step early
         # instead. Short timeouts turn a stalled connection into an error, on which the image's
         # mirror+file source list moves on to its next mirror.
@@ -88,43 +123,54 @@ jobs:
             libwayland-dev wayland-protocols libxkbcommon-dev libdecor-0-dev libudev-dev weston \
             ccache ${{ matrix.packages }}
       - name: Install clang-tidy
-        if: matrix.tidy
+        if: needs.changes.outputs.code == 'true' && matrix.tidy
         run: pipx install "clang-tidy==${KAGAMI_CLANG_TIDY_VERSION}"
       - name: Allow ThreadSanitizer address layout
-        if: matrix.preset == 'tsan'
+        if: needs.changes.outputs.code == 'true' && matrix.preset == 'tsan'
         # Runner kernels use 32 bits of mmap randomization, which older TSan runtimes reject.
         run: sudo sysctl vm.mmap_rnd_bits=28
       - name: Restore compiler cache
+        if: needs.changes.outputs.code == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ccache
           key: ccache-${{ matrix.preset }}-${{ github.sha }}
           restore-keys: ccache-${{ matrix.preset }}-
       - name: Configure
+        if: needs.changes.outputs.code == 'true'
         run: >-
           cmake --preset ${{ matrix.preset }}
           -DCMAKE_C_COMPILER=${{ matrix.cc }} -DCMAKE_CXX_COMPILER=${{ matrix.cxx }}
           -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
       - name: Build
+        if: needs.changes.outputs.code == 'true'
         run: cmake --build --preset ${{ matrix.preset }}
       - name: Compiler cache statistics
+        if: needs.changes.outputs.code == 'true'
         run: ccache --show-stats
       - name: Test
+        if: needs.changes.outputs.code == 'true'
         # GPU suites skip without a device; the rest are independent processes.
         run: ctest --preset ${{ matrix.preset }} --parallel "$(nproc)"
 
   windows:
     name: windows (msvc-dev)
+    needs: changes
     runs-on: windows-2025
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.changes.outputs.code == 'true'
       - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        if: needs.changes.outputs.code == 'true'
         with:
           arch: x64
       - name: Configure
+        if: needs.changes.outputs.code == 'true'
         run: cmake --preset msvc-dev
       - name: Build
+        if: needs.changes.outputs.code == 'true'
         run: cmake --build --preset msvc-dev
       - name: Test
+        if: needs.changes.outputs.code == 'true'
         run: ctest --preset msvc-dev --parallel $env:NUMBER_OF_PROCESSORS
