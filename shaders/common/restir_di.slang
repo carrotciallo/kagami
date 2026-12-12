@@ -21,6 +21,7 @@ import "common/geometry.slang";
 import "common/lights.slang";
 import "common/material.slang";
 import "common/sampling.slang";
+import "common/trace.slang";
 
 static const uint kDiLightCandidates = 8;
 // §12 knob 3: pixels at least this rough take no BSDF candidate; light sampling covers them.
@@ -274,6 +275,22 @@ DiEval evaluateSample(FrameConstants* frame, DiSample s, DiReceiver r)
 float targetPdf(FrameConstants* frame, DiSample s, DiReceiver r)
 {
     return luminance(evaluateSample(frame, s, r).value);
+}
+
+// p̂ of `s` at `r` restricted to what `r` sees: the target of a domain that holds visible samples.
+float visibleTargetPdf(FrameConstants* frame, DiSample s, DiReceiver r)
+{
+    DiEval e = evaluateSample(frame, s, r);
+    float target = luminance(e.value);
+    if (target <= 0.0)
+    {
+        return 0.0;
+    }
+    // Binary, as the domain is: reservoirs drop occluded samples but keep those behind transmissive
+    // occluders unscaled. Scaling by the transmittance here would shrink the receiver's domain below
+    // what it holds, so the MIS weights would sum above 1 and temporal reuse would compound it.
+    float3 t = shadowTransmittance(frame, receiverOrigin(r, e.direction), e.direction, e.distance);
+    return any(t > 0.0) ? target : 0.0;
 }
 
 // Converts a solid-angle pdf at `x` into the sample's measure.

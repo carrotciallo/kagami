@@ -550,12 +550,16 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     const bool converge = frame.accumulation == Accumulation::Converge;
     frameLighting = lightingKey(frame.lights, frame.environment);
     const bool sameLighting = frameLighting == historyLighting;
-    diTemporal = diHistoryValid && !frame.resetHistory && sameLighting &&
-                         emitterTable.rebuilds == diHistoryRebuilds
-                     ? 1U
-                     : 0U;
-    giTemporal = diHistoryValid && !frame.resetHistory && sameLighting ? 1U : 0U;
     clearCache = frame.resetHistory || !sameLighting;
+    const bool reuseLighting = diHistoryValid && !clearCache;
+    // The shader flags are 32-bit integers.
+    diTemporal =
+        static_cast<std::uint32_t>(reuseLighting && emitterTable.rebuilds == diHistoryRebuilds);
+    giTemporal = static_cast<std::uint32_t>(reuseLighting);
+    // Restart both filters on a discrete lighting step (D-b). Keeping TAAU's old output
+    // reintroduces the lag even if the denoiser restarts. Preserve both for animated lights.
+    const bool lightingStep = !sameLighting && !lightingChanged;
+    const bool resetFilters = frame.resetHistory || lightingStep;
 
     graph.reset();
     ids = {};
@@ -565,12 +569,12 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     declareSky();
     declareLighting(converge);
     if (temporal) {
-        declareDenoiser(frame.resetHistory || !denoiserValid || !diHistoryValid);
+        declareDenoiser(resetFilters || !denoiserValid || !diHistoryValid);
     } else {
         declareAccumulation(frame);
     }
     declareTranslucent(frame.resetHistory);
-    declareTaau(frame.resetHistory);
+    declareTaau(resetFilters);
     declareOutput(frame, target);
     finishSky();
     const bool wantsReadback = target.readbacks != Readback::None;

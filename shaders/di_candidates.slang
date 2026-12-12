@@ -86,7 +86,9 @@ DiReservoir temporalReuse(FrameConstants* frame, DiReservoir current, DiReceiver
 
     // Generalized balance heuristic over the two domains, weighted by confidence.
     float currentHere = targetPdf(frame, current.sample, r);
-    float currentThere = targetPdf(frame, current.sample, previous);
+    // Jitter can move the reprojected receiver across a shadow edge. Its history cannot
+    // supply a sample hidden there; crediting it anyway darkens the newly lit side.
+    float currentThere = visibleTargetPdf(frame, current.sample, previous);
     float oldHere = targetPdf(frame, old.sample, r);
     float oldThere = targetPdf(frame, old.sample, previous);
     float mCurrent = cCurrent * currentHere / max(cCurrent * currentHere + cOld * currentThere, 1e-30);

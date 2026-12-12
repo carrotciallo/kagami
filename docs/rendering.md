@@ -334,6 +334,10 @@ Bitterli et al. 2020, in the GRIS formulation (Lin et al. 2022; Wyman et al. 202
    - Reproject with surface motion; previous positions are rebased by `prevOriginDelta` (§7.1).
    - Valid if `|Δdepth| / depth < 0.1`, `n·n' > 0.9`, and `history_reset` is clear.
    - Confidence is capped at `c ≤ 20`.
+   - Test the current winner's visibility at the reprojected receiver (binary, as in step 4).
+     Jitter moves even a static camera's samples across shadow edges. Giving the previous
+     reservoir weight for a sample it could not see darkened the lit side. In the M6 opaque
+     control (#58), this ray raised the TAAU floor's direct-only ratio from 0.958 to 0.997.
    - Temporal reservoirs are invalidated whenever the alias table is rebuilt, because light ids
      are not stable across rebuilds.
 4. **Spatial reuse**: one pass with 2 neighbors in a 30 px disk (per-frame rotated), using the same
@@ -453,7 +457,13 @@ only further bounces from the cache.
   to 4 bounces.
 - Each estimate is deposited at two levels: the vertex's own level `L` and the 2× coarser
   `min(L + 1, 7)`. A lookup prefers `L` and falls back to `L + 1` on a miss (since 2026-12-10: at
-  4×4 tiles without the fallback, 8×8 failed the A4 R-GI gate).
+  4×4 tiles without the fallback, 8×8 failed the A4 R-GI gate). A 4× fallback (`L + 2`) raised
+  the box in the M6 opaque control (#58) from 0.905 to 0.939, but leaked light in the A4 room:
+  R-GI p95 0.224 and FLIP 0.069, over the 0.20 and 0.06 gates (0.180 and 0.045 with `L + 1`).
+- The M6 opaque control uses the glass view with transmission zero, 64 TAAU frames at scale 1
+  (last 16 averaged) against 1024 spp Converge. With §4.2 temporal visibility the floor measures
+  0.959 (gate 0.95), the spheres 0.943–0.949 and the box 0.905 (gate 0.90), all at most 1.05,
+  using the glass view's capped means. The remaining sphere and box gap is open (#58).
 - Each vertex adds its indirect estimate, as `uint32` fixed point, to a staging accumulation buffer
   (32 MiB) with `InterlockedAdd`.
 - `cache_resolve` folds the staging sums into an EMA capped at 32 samples, clears the staging
@@ -558,8 +568,10 @@ and clears the radiance cache. Without it, stale GI reservoirs and cache cells k
 light's contribution far beyond the D-b window. Animated lights therefore lose temporal reuse
 while they move; a finer-grained invalidation is a later refinement. Since M4b a discrete change
 (a frame whose lights differ from the previous frame's, after a frame where they did not) also
-restarts the denoiser histories, as `resetHistory` does; a light that changes every frame keeps
-them. The 32-frame diffuse history otherwise held the old lighting for most of the D-b window. The `history_reset` target is
+restarts the denoiser histories, and since M6 (#58) the TAAU history too. A light that changes
+every frame keeps them. The 32-frame diffuse history otherwise held the old lighting for most
+of the D-b window; resetting only the denoiser left 0.101 of the moved-light step at frame 8
+with TAAU at 0.75, versus 0.043 resetting both. The `history_reset` target is
 still absent, and non-finite pixels are not yet counted in `non_finite_pixels`.
 
 ### 6.2 Passes
@@ -707,7 +719,8 @@ How the jittered and unjittered matrices are used:
    - Anti-flicker weight `1 / (1 + Y · exposure)`, computed on exposure-scaled luminance.
    - `α = max(1 / historyLength, 0.8 · reactive)`, with history length capped at
      `max(16, phaseCount)`.
-5. **Resets**: `history_reset` resets the pixel. *M5 status*: no depth-reprojection
+5. **Resets**: `history_reset` resets the pixel; discrete lighting steps reset the history
+   with the denoiser (§6.1). *M5 status*: no depth-reprojection
    disocclusion test yet; the variance clip rejects disoccluded history, within gate T.
 6. **Stage 6 inputs**: `taau` will also write `motion_native` (native pixels) and `depth_native`
    (the dilated, unjittered nearest depth). *M5 status*: deferred until their first stage-6
@@ -1478,6 +1491,7 @@ Any defect fails the milestone. The transcript and verdicts are recorded in the 
   reuse, bounded by the R-DI and R-GI gates, including their p95 checks. Converge stays unbiased.
   - Amended in M2: DI spatial reuse traces one visibility ray per neighbor for the canonical
     sample (§4.2 step 4).
+  - M6 (#58): DI temporal reuse also tests the current winner at the previous receiver (§4.2).
   - M2 also cut the neighbor count from 4 to 2 to meet the A4 frame gate. 2 neighbors measured the
     same quality as 4.
   - The R-DI gate on the 1000-triangle scene measured mean error 17.8 % without these rays.

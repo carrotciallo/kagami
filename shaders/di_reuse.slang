@@ -28,22 +28,6 @@ import "common/trace.slang";
 
 static const float kGoldenAngle = 2.39996323;
 
-// p̂ of `s` at `r` restricted to what `r` sees: the target of a domain that holds visible samples.
-float visibleTargetPdf(FrameConstants* frame, DiSample s, DiReceiver r)
-{
-    DiEval e = evaluateSample(frame, s, r);
-    float target = luminance(e.value);
-    if (target <= 0.0)
-    {
-        return 0.0;
-    }
-    // Binary, as the domain is: reservoirs drop occluded samples but keep those behind transmissive
-    // occluders unscaled. Scaling by the transmittance here would shrink the neighbor's domain below
-    // what it holds, so the MIS weights would sum above 1 and temporal reuse would compound it.
-    float3 t = shadowTransmittance(frame, receiverOrigin(r, e.direction), e.direction, e.distance);
-    return any(t > 0.0) ? target : 0.0;
-}
-
 // Pairwise MIS (Bitterli 2022, with confidence weights): neighbor i and the canonical pixel share a
 // pair whose weight is (c_i + c_c / K) / C, split between them by a two-domain balance heuristic.
 // The pair weights sum to 1, so the MIS weights do too.
