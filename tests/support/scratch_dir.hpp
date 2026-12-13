@@ -18,6 +18,7 @@ class ScratchDir {
 public:
     explicit ScratchDir(std::string_view name, const std::filesystem::path& parent =
                                                    std::filesystem::temp_directory_path()) {
+        std::filesystem::create_directories(parent); // "/tmp" is drive-relative on Windows.
         std::random_device entropy;
         for (;;) {
             const std::uint64_t tag = (std::uint64_t{entropy()} << 32U) | entropy();
