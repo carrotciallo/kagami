@@ -158,21 +158,6 @@ constexpr std::string_view kNotPlaceable =
 }
 /// Where each row member rests: member i at start + i * step ([x, z]). Members ignore each
 /// other wherever they are now, so each placement depends only on the rest of the scene.
-/// Undoes the moves of a refused row: rolls back its own transaction, or restores each moved
-/// member inside the caller's.
-void undoRow(runtime::World& world, bool own, std::span<const Placeable> moved) {
-    if (own) {
-        const Result<void> rolled = world.rollback();
-        KAGAMI_ASSERT(rolled.has_value(), "the row's own transaction is open");
-        return;
-    }
-    for (const Placeable& member : moved) {
-        const auto undone = world.apply(
-            runtime::SetTransform{.entity = member.entity, .transform = member.transform});
-        KAGAMI_ASSERT(undone.has_value(), "restoring a stored transform failed");
-    }
-}
-
 [[nodiscard]] Result<std::vector<runtime::Transform>>
 rowPlacements(const runtime::World& world, const std::vector<Placeable>& targets,
               std::array<double, 2> start, std::array<double, 2> step) {
@@ -362,12 +347,10 @@ ToolOutput Session::placeRow(const ToolCall& call) {
     const json::MutDoc doc = json::makeDoc();
     yyjson_mut_val* placedList = yyjson_mut_arr(doc.get());
     for (std::size_t i = 0; i < count; ++i) {
-        auto applied = world.apply(
+        const auto applied = world.apply(
             runtime::SetTransform{.entity = (*targets)[i].entity, .transform = (*placements)[i]});
-        if (!applied) {
-            undoRow(world, own, std::span(*targets).first(i));
-            return toolError(applied.error().message);
-        }
+        // Loaded and applied transforms are valid, and a placement only moves one.
+        KAGAMI_ASSERT(applied.has_value(), "a row placement was refused");
         yyjson_mut_arr_append(placedList,
                               placedJson(doc.get(), (*targets)[i].entity, (*placements)[i]));
     }
