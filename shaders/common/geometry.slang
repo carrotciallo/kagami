@@ -132,6 +132,14 @@ float2 previousPixel(FrameConstants* frame, uint2 pixel, float2 motion)
     return previousRaster(frame, (float2(pixel) + 0.5 + frame.jitter + motion) / float2(frame.extent));
 }
 
+// Where internal pixel `pixel` was in the previous frame's unjittered pixel grid (§7.1):
+// motion alone, with no jitter delta, so a still camera reads texel-exact without nearest-texel
+// Halton drift.
+float2 previousUnjitteredPixel(FrameConstants* frame, uint2 pixel, float2 motion)
+{
+    return (float2(pixel) + 0.5 + motion) / float2(frame.extent) * float2(frame.prevInternalExtent);
+}
+
 // VisBuffer surface at pixel `pixel` with texture-coordinate derivatives from ray differentials.
 Surface visBufferSurface(FrameConstants* frame, uint2 vis, uint2 pixel)
 {
