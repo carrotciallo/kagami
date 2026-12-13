@@ -158,8 +158,12 @@ Result<void> validateEntity(const Registry& registry, Entity entity) {
                 return makeError(ErrorCode::InvalidArgument, "values must be finite");
             }),
     };
-    const auto* const failed = std::ranges::find_if(checks, [](const Result<void>& r) { return !r; });
-    return failed != checks.end() ? *failed : Result<void>{};
+    for (const Result<void>& check : checks) {
+        if (!check) {
+            return check;
+        }
+    }
+    return {};
 }
 
 Result<void> validateLoaded(const Registry& registry) {
