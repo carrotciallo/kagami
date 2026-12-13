@@ -274,14 +274,14 @@ Result<CookedModel> readCookedModel(std::span<const std::byte> bytes) {
         return toon.material < model.materials.size() &&
                (i == 0 || model.toon[i - 1].material < toon.material) && validateToon(toon);
     };
-    const bool valid = read && in.remaining() == 0 && !model.parts.empty() &&
-                       std::ranges::all_of(model.parts,
-                                           [&](const cooked::Part& part) {
-                                               return part.material < model.materials.size() &&
-                                                      !part.mesh.isNull();
-                                           }) &&
-                       std::ranges::all_of(std::views::iota(std::size_t{0}, model.toon.size()),
-                                           toonValid);
+    const bool valid =
+        read && in.remaining() == 0 && !model.parts.empty() &&
+        std::ranges::all_of(model.parts,
+                            [&](const cooked::Part& part) {
+                                return part.material < model.materials.size() &&
+                                       !part.mesh.isNull();
+                            }) &&
+        std::ranges::all_of(std::views::iota(std::size_t{0}, model.toon.size()), toonValid);
     if (!valid) {
         return makeError(ErrorCode::InvalidArgument,
                          std::format("corrupt .kmodel: read={} remaining={} materials={} parts={}",
