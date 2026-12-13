@@ -5,11 +5,17 @@
 //   kagami_mirror0 [--offscreen] [--frames N] [--mcp] [--hdr] [--perf] [--origin-km X]
 //                  [--validation off|core|sync|gpuav] [--quality low|medium|high|ultra]
 //                  [--gi-rate full|checkerboard|quarter] [--memory 8gb|12gb] [--assets DIR]
-//                  [--shaders DIR]
+//                  [--shaders DIR] [--scene NAME] [--capture DIR]
 //
 // --assets names a kagami_cook output holding the "mirror0" scene (default: the build tree's
 // cook of assets/mirror0, made by the kagami_mirror0_assets target). Re-cooking while the viewer
 // runs (kagami_cook --watch) hot-reloads changed models at the next frame boundary.
+//
+// --scene picks the cooked scene to load (default "mirror0").
+//
+// --capture writes the scene's optical gallery captures (docs/rendering.md §15) to DIR and exits:
+// a Converge reference of --frames frames (default 4096) and the Temporal frame 64 frames after a
+// camera cut, each as SDR and false-color PNGs, plus luminance telemetry. Implies --offscreen.
 //
 // --perf renders the A4 measurement scene offscreen at 2560x1440 (TAAU with dynamic resolution
 // from at most 1920x1080) and fails when the memory budget or, on the RX 7900 XT reference GPU,
@@ -25,6 +31,7 @@
 // With --mcp, stdout carries only JSON-RPC; logs go to stderr. Without a frame limit the viewer
 // runs until the window closes or, offscreen, until stdin reaches end of file.
 
+#include "capture.hpp"
 #include "fly_camera.hpp"
 #include "perf.hpp"
 
@@ -60,13 +67,15 @@ struct Options {
     bool mcp = false;
     bool hdr = false;
     bool perf = false;        ///< A4 measurement: implies --offscreen.
-    std::uint64_t frames = 0; ///< 0: unlimited.
+    std::uint64_t frames = 0; ///< 0: unlimited (--capture: the Converge frame count).
     double originKm = 0.0;
     rhi::ValidationMode validation = rhi::ValidationMode::Off;
     renderer::GiRate giRate = renderer::GiRate::Full;
     bool memory12Gb = false; ///< --memory 12gb: the 12 GB memory tier instead of the 8 GB baseline.
     std::string assets = KAGAMI_MIRROR0_ASSET_DIR;
     std::string shaders = KAGAMI_SHADER_DIR;
+    std::string scene = "mirror0";
+    std::string capture; ///< Gallery output directory; empty: no capture.
 };
 
 template <typename T>
@@ -122,6 +131,23 @@ template <typename T>
     return std::nullopt;
 }
 
+/// The string field a text-valued option sets, or null.
+[[nodiscard]] std::string* textOption(Options& options, std::string_view arg) {
+    if (arg == "--assets") {
+        return &options.assets;
+    }
+    if (arg == "--shaders") {
+        return &options.shaders;
+    }
+    if (arg == "--scene") {
+        return &options.scene;
+    }
+    if (arg == "--capture") {
+        return &options.capture;
+    }
+    return nullptr;
+}
+
 [[nodiscard]] Result<Options> parseOptions(std::span<const char* const> args) {
     Options options;
     for (std::size_t i = 1; i < args.size(); ++i) {
@@ -166,10 +192,8 @@ template <typename T>
         } else if (arg == "--memory") {
             valid = next == "8gb" || next == "12gb";
             options.memory12Gb = next == "12gb";
-        } else if (arg == "--assets") {
-            options.assets = next;
-        } else if (arg == "--shaders") {
-            options.shaders = next;
+        } else if (std::string* text = textOption(options, arg)) {
+            *text = next;
         } else {
             return makeError(ErrorCode::InvalidArgument, "unknown argument: " + std::string(arg));
         }
@@ -178,6 +202,7 @@ template <typename T>
         }
         i += consumed ? 1 : 0;
     }
+    options.offscreen = options.offscreen || !options.capture.empty();
     return options;
 }
 
@@ -224,9 +249,10 @@ struct Viewer {
                              " (cook it with: cmake --build --preset <preset> --target "
                              "kagami_mirror0_assets)");
     }
-    const runtime::cooked::ManifestEntry* sceneEntry = assets->manifest().findByName("mirror0");
+    const runtime::cooked::ManifestEntry* sceneEntry = assets->manifest().findByName(options.scene);
     if (sceneEntry == nullptr) {
-        return makeError(ErrorCode::NotFound, "no \"mirror0\" scene in " + options.assets);
+        return makeError(ErrorCode::NotFound,
+                         "no \"" + options.scene + "\" scene in " + options.assets);
     }
     auto scene = assets->loadScene(**renderer, sceneEntry->guid);
     if (!scene) {
@@ -357,6 +383,22 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
     return true;
 }
 
+/// --capture: writes the gallery captures of the loaded scene.
+[[nodiscard]] Result<void> capture(Viewer& v, agent_mcp::Session& session, const Options& options) {
+    const std::uint64_t frames =
+        options.frames == 0 ? std::uint64_t{mirror0::kGalleryConvergeFrames} : options.frames;
+    if (frames > mirror0::kGalleryConvergeFrames) {
+        return makeError(ErrorCode::InvalidArgument, "--capture takes at most 4096 frames");
+    }
+    session.setGiRate(options.giRate);
+    auto captured = mirror0::captureGallery(session, v.world.camera().ev100, options.capture,
+                                            options.scene, static_cast<std::uint32_t>(frames));
+    if (!captured) {
+        return captured;
+    }
+    return v.device->waitIdle();
+}
+
 [[nodiscard]] Result<void> run(const Options& options) {
     auto viewer = setUp(options);
     if (!viewer) {
@@ -370,8 +412,8 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
                                 .assets = &v.assets,
                                 .builder = &v.builder},
                                policy);
-    if (options.offscreen && options.frames == 0 && !options.mcp) {
-        return makeError(ErrorCode::InvalidArgument, "--offscreen needs --frames or --mcp");
+    if (!options.capture.empty()) {
+        return capture(v, session, options);
     }
     std::optional<agent_mcp::StdioTransport> transport;
     if (options.mcp) {
@@ -431,6 +473,10 @@ int main(int argc, char** argv) {
         parseOptions(std::span<const char* const>(argv, static_cast<std::size_t>(argc)));
     if (!options) {
         kagami::logError("{}", options.error().message);
+        return 2;
+    }
+    if (options->offscreen && options->frames == 0 && !options->mcp && options->capture.empty()) {
+        kagami::logError("--offscreen needs --frames, --mcp or --capture");
         return 2;
     }
     if (auto result = run(*options); !result) {
