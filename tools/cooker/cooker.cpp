@@ -51,16 +51,32 @@ constexpr std::string_view kMetaSuffix = ".meta.json";
     return metas;
 }
 
-[[nodiscard]] Result<bool> artifactsExist(const std::filesystem::path& outDir,
-                                          const CookRecord& record) {
-    std::error_code error;
+/// Whether every artifact of `record` is on disk with its manifest size, and with its manifest
+/// hash when `verify` is set. A damaged artifact makes the source cook again.
+[[nodiscard]] Result<bool> artifactsIntact(const std::filesystem::path& outDir,
+                                           const CookRecord& record, bool verify) {
     for (const runtime::cooked::ManifestEntry& entry : record.entries) {
         const std::filesystem::path path = outDir / runtime::Manifest::pathOf(entry);
-        if (!std::filesystem::exists(path, error)) {
-            if (error) {
-                return makeError(ErrorCode::Io, std::format("cannot inspect {}: {}", path.string(),
-                                                            error.message()));
-            }
+        std::error_code error;
+        const std::uintmax_t size = std::filesystem::file_size(path, error);
+        if (error == std::errc::no_such_file_or_directory) {
+            return false;
+        }
+        if (error) {
+            return makeError(ErrorCode::Io,
+                             std::format("cannot inspect {}: {}", path.string(), error.message()));
+        }
+        if (size != entry.size) {
+            return false;
+        }
+        if (!verify) {
+            continue;
+        }
+        auto bytes = platform::readFile(path);
+        if (!bytes) {
+            return std::unexpected(bytes.error());
+        }
+        if (hash128(*bytes) != Hash128{entry.contentHash[0], entry.contentHash[1]}) {
             return false;
         }
     }
@@ -215,7 +231,8 @@ Result<CookStats> Cooker::cookAll() {
             continue;
         }
         if (previous != records_.end() && previous->second.key == source->key) {
-            const auto exists = artifactsExist(options_.outDir, previous->second);
+            const auto exists =
+                artifactsIntact(options_.outDir, previous->second, options_.verifyArtifacts);
             if (!exists) {
                 return std::unexpected(exists.error());
             }
