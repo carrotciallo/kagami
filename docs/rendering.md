@@ -258,8 +258,17 @@ record change, and the cooker then re-cooks everything.
 - **Alpha-blended surfaces**: stochastic transparency, which passes through with probability
   `1 − α`. This is the unbiased counterpart of blending.
 - **Refractive surfaces**: full interfaces, with the same caustics rule as §9.5.
-- **Fog**: when `Fog` is active, free-flight distances are sampled analytically for the
-  exponential-height medium. Scattering events use the same NEE.
+- **Fog**: when `Fog` is active (`density > 0`), free-flight distances are sampled analytically
+  for the exponential-height medium, `σt(y) = density · exp(−heightFalloff · y)` at world height
+  `y`. Extinction is grey, so a path that passes a segment keeps its throughput and one that
+  scatters takes the albedo. The medium fills the world outside dielectric volumes and is
+  unbounded, so the froxel gate measures froxel truncation too. Scattering events count as
+  opaque bounces: the same NEE, Henyey–Greenstein phase sampling, and power-heuristic MIS between
+  them. Shadow rays take the closed-form transmittance
+  `exp(−σt(o) · t · (1 − e^{−a}) / a)`, with `a = heightFalloff · d.y · t`.
+  Gates: Beer–Lambert transmittance per pixel (homogeneous, slanted and near-vertical rays in
+  height fog) within 1 %, and single scattering of a directional light against quadrature within
+  2 % (`renderer_reference_test.cpp`).
 - **Excluded**: the radiance cache, the denoiser, TAAU and particles. Particles are cosmetic and
   have no reference (§9.3).
 

@@ -185,6 +185,16 @@ struct EnvironmentDesc {
     std::array<float, 3> radiance{0.0F, 0.0F, 0.0F}; ///< Uniform mode, Rec.2020 nits.
 };
 
+/// Exponential-height participating medium (docs/rendering.md §3.3): extinction
+/// density * exp(-heightFalloff * y) per meter at world height y, grey. Converge frames trace it;
+/// the real-time path ignores it until the froxel pass (§4.5). Callers validate the ranges.
+struct FogDesc {
+    float density = 0.0F;                          ///< 1/m at y = 0; 0 disables the fog.
+    float heightFalloff = 0.0F;                    ///< 1/m; 0 is homogeneous.
+    std::array<float, 3> albedo{1.0F, 1.0F, 1.0F}; ///< Scattering / extinction, Rec.2020.
+    float g = 0.0F;                                ///< Henyey-Greenstein anisotropy in (-1, 1).
+};
+
 struct CameraDesc {
     Vec3d position;
     Quat rotation;
@@ -235,6 +245,7 @@ struct FrameDesc {
     /// Drawn in Temporal and Mean frames only; Converge frames ignore them.
     std::span<const ParticleDesc> particles;
     EnvironmentDesc environment;
+    FogDesc fog;
     bool directLighting = true;
     bool indirectLighting = true;
     Accumulation accumulation = Accumulation::Temporal;

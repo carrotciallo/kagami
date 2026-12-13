@@ -24,14 +24,20 @@
 //   samples always collect them; so do emissive surfaces NEE leaves out (blended, cut-out,
 //   transmissive). The camera sees directional disks (suns) directly.
 // Light proxies (kInstanceLightProxy) show their emission to the camera only; deeper vertices
-// see the analytic rect instead. Excluded: radiance cache, denoiser, TAAU, particles; fog comes
-// with the froxel milestone.
+// see the analytic rect instead.
+// Fog (FrameConstants fog*): an exponential-height medium with grey extinction outside dielectric
+// volumes. Free-flight distances are sampled analytically, so a path that passes a segment keeps
+// its throughput and one that scatters takes the albedo; scattering vertices count as opaque
+// bounces, with NEE and Henyey-Greenstein phase sampling MIS-weighted like a BSDF. Shadow rays
+// take the fog's transmittance in closed form.
+// Excluded: radiance cache, denoiser, TAAU, particles.
 
 import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
 import "common/atmosphere.slang";
 import "common/bsdf.slang";
 import "common/emitters.slang";
+import "common/fog.slang";
 import "common/geometry.slang";
 import "common/lights.slang";
 import "common/material.slang";
@@ -137,6 +143,7 @@ Visibility shadowRay(FrameConstants* frame, float3 origin, float3 direction, flo
         PathHit hit;
         if (!traceHit(frame, origin, direction, remaining, 0.0, hit))
         {
+            r.transmittance *= fogTransmittance(frame, origin, direction, remaining);
             return r;
         }
         MaterialRecord record = frame.materials[hit.surface.material];
@@ -155,15 +162,18 @@ Visibility shadowRay(FrameConstants* frame, float3 origin, float3 direction, flo
             float eta = exiting ? 1.0 / m.ior : m.ior;
             float fresnel = fresnelDielectric(abs(dot(direction, m.normal)), eta);
             r.transmittance *= m.baseColor * (hit.transmission * (1.0 - fresnel));
-            if (exiting)
-            {
-                r.transmittance *= volumeTransmittance(m, hit.distance);
-            }
+            // The segment up to here ran inside the volume or through the fog.
+            r.transmittance *= exiting ? volumeTransmittance(m, hit.distance)
+                                       : float3(fogTransmittance(frame, origin, direction, hit.distance));
             r.throughTransmissive = true;
             if (all(r.transmittance <= 0.0))
             {
                 return r;
             }
+        }
+        else
+        {
+            r.transmittance *= fogTransmittance(frame, origin, direction, hit.distance);
         }
         remaining -= hit.distance;
         origin = offsetRayOrigin(hit.surface.position, -hit.surface.geometricNormal);
@@ -175,6 +185,22 @@ Visibility shadowRay(FrameConstants* frame, float3 origin, float3 direction, flo
 float maxComponent(float3 c)
 {
     return max(c.x, max(c.y, c.z));
+}
+
+// Russian roulette from vertex kRouletteBounce on; false ends the path.
+bool survives(uint vertex, inout Random random, inout float3 throughput)
+{
+    if (vertex < kRouletteBounce)
+    {
+        return true;
+    }
+    float survive = saturate(maxComponent(throughput));
+    if (random.next() >= survive)
+    {
+        return false;
+    }
+    throughput /= survive;
+    return true;
 }
 
 [shader("compute")]
@@ -205,13 +231,18 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
     {
         PathHit hit;
         bool found = tracePath(frame, origin, direction, random, hit);
+        // Free flight through the fog; a segment that ends on a volume's back face ran inside it.
+        bool inVolume = found && hit.transmission > 0.0 && hit.material.thickness > 0.0 && !hit.surface.frontFace;
+        float scatter = fogActive(frame) && !inVolume ? fogFreeFlight(frame, origin, direction, random.next())
+                                                      : kNoScatter;
+        bool scatters = scatter < (found ? hit.distance : 1e30);
         if (lightsOn && vertex > 0 && !causticSegment)
         {
             for (uint i = 0; i < frame.lightCount; ++i)
             {
                 LightHit lh;
                 if (intersectLight(frame.lights[i], origin, direction, lh) &&
-                    (!found || lh.distance <= hit.distance * 1.001 + 1e-4))
+                    (!found || lh.distance <= hit.distance * 1.001 + 1e-4) && (!scatters || lh.distance <= scatter))
                 {
                     float w = previousUnsampled
                                   ? 1.0
@@ -219,6 +250,41 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
                     radiance += throughput * lh.radiance * w;
                 }
             }
+        }
+        if (scatters)
+        {
+            // A fog scattering vertex: the albedo, then NEE and the phase function in place of
+            // the BSDF. It is an opaque vertex for the caustics rule.
+            float3 p = origin + direction * scatter;
+            throughput *= frame.fogAlbedo;
+            ++bounces;
+            scatteredOpaque = true;
+            causticSegment = false;
+            bool continues = indirectOn && bounces < kMaxBounces && interfaces < kMaxInterfaceEvents;
+            if (lightsOn)
+            {
+                uint kind;
+                LightSample ls = sampleEmitters(frame, p, float3(random.next(), random.next2()), kind);
+                if (ls.valid)
+                {
+                    float phase = hgPhase(frame.fogG, dot(direction, ls.direction));
+                    Visibility vis = shadowRay(frame, p, ls.direction, ls.distance, false);
+                    float w = ls.pdf > 0.0 && continues && !vis.throughTransmissive ? powerHeuristic(ls.pdf, phase)
+                                                                                     : 1.0;
+                    radiance += throughput * ls.value * vis.transmittance * (phase * w);
+                }
+            }
+            if (!continues || !survives(vertex, random, throughput))
+            {
+                break;
+            }
+            float3 next = sampleHg(frame.fogG, direction, random.next2());
+            previousPdf = hgPhase(frame.fogG, dot(direction, next));
+            previousPosition = p;
+            previousUnsampled = false;
+            origin = p;
+            direction = next;
+            continue;
         }
         if (!found)
         {
@@ -352,14 +418,9 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
         previousPosition = s.position;
         previousUnsampled = bs.delta || (bs.transmitted && !volume);
 
-        if (vertex >= kRouletteBounce)
+        if (!survives(vertex, random, throughput))
         {
-            float survive = saturate(maxComponent(throughput));
-            if (random.next() >= survive)
-            {
-                break;
-            }
-            throughput /= survive;
+            break;
         }
         bool leavesBack = bs.transmitted || bs.diffuseTransmitted;
         origin = offsetRayOrigin(s.position, leavesBack ? -s.geometricNormal : s.geometricNormal);

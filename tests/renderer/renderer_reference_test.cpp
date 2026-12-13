@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-// M0 gates of the reference path tracer (docs/rendering.md §3.3, §13): furnace tests of the
-// dielectric, conductor and rough-glass BSDFs at every roughness, and analytic directional,
-// sphere and rect lights. Each converged estimate must be within 2 % of its expectation.
+// Gates of the reference path tracer (docs/rendering.md §3.3, §13): furnace tests of the
+// dielectric, conductor and rough-glass BSDFs at every roughness, analytic directional, sphere
+// and rect lights (M0-M1), and the M7 fog's transmittance and single scattering. Each converged
+// estimate must be within 2 % of its expectation.
 
 #include "renderer_fixtures.hpp"
 
@@ -164,6 +165,60 @@ void checkLitPlane(std::span<const renderer::LightDesc> lights,
     }
 }
 
+/// Camera-space direction (unnormalized, z = -1) through the center of pixel (x, y).
+[[nodiscard]] std::array<double, 3> pixelRay(std::uint32_t x, std::uint32_t y) {
+    const auto p = planePoint(x, y, 1.0);
+    return {p[0], p[1], -1.0};
+}
+
+/// Optical depth of `fog` along `t` meters of a unit ray starting at world height `y` with
+/// vertical component `dy`: the closed form of docs/rendering.md §3.3, in double.
+[[nodiscard]] double fogDepth(const renderer::FogDesc& fog, double y, double dy, double t) {
+    const double sigma = double{fog.density} * std::exp(-double{fog.heightFalloff} * y);
+    const double a = double{fog.heightFalloff} * dy * t;
+    return sigma * t * (std::abs(a) < 1e-9 ? 1.0 : -std::expm1(-a) / a);
+}
+
+/// Mean radiance over the image of an emissive (L = 1) plane `depth` meters ahead of a camera at
+/// height `height` in a non-scattering fog, against Beer-Lambert per pixel. `down` turns the
+/// camera (and the plane) to look along -Y, so every ray is close to vertical.
+void checkFogTransmittance(const renderer::FogDesc& fog, double height, bool down) {
+    constexpr double kDepth = 5.0;
+    const RendererFixture f;
+    const auto quad = f.addMesh(makeQuad());
+    const auto emitter = f.addMaterial(
+        {.baseColorFactor = {0.0F, 0.0F, 0.0F, 1.0F}, .emissive = {1.0F, 1.0F, 1.0F}});
+    const Quat rotation = down ? quatFromAxisAngle({1.0F, 0.0F, 0.0F}, -0.5F * kPi) : Quat{};
+    renderer::CameraDesc camera = cameraAt({0.0, height, 0.0});
+    camera.rotation = rotation;
+    const Vec3d plane = down ? Vec3d{0.0, height - kDepth, 0.0} : Vec3d{0.0, height, -kDepth};
+    const auto place = placeAt(plane, {40.0F, 40.0F, 1.0F}, rotation);
+    const std::array instances{renderer::InstanceDesc{
+        .mesh = quad, .material = emitter, .current = place, .previous = place}};
+    const renderer::FrameDesc frame{.camera = camera,
+                                    .previousCamera = camera,
+                                    .instances = instances,
+                                    .fog = fog,
+                                    .directLighting = false,
+                                    .indirectLighting = false,
+                                    .accumulation = renderer::Accumulation::Converge};
+    const auto r = f.render(frame, {.extent = kExtent, .readbacks = Readback::Radiance}, 64);
+    double measured = 0.0;
+    double expected = 0.0;
+    for (std::uint32_t y = 0; y < kExtent.height; ++y) {
+        for (std::uint32_t x = 0; x < kExtent.width; ++x) {
+            const auto v = pixelRay(x, y);
+            const double n = std::hypot(v[0], v[1], v[2]);
+            const double dy = down ? -1.0 / n : v[1] / n;
+            expected += std::exp(-fogDepth(fog, height, dy, kDepth * n));
+            measured += meanRadiance(r, (std::size_t{y} * kExtent.width) + x);
+        }
+    }
+    CAPTURE(height);
+    CAPTURE(down);
+    CHECK(measured / expected == doctest::Approx(1.0).epsilon(0.01));
+}
+
 } // namespace
 
 TEST_CASE("M0 furnace: dielectric, conductor and rough glass conserve energy at every roughness") {
@@ -297,6 +352,76 @@ TEST_CASE("M1 directional disk: a limb-darkened sun on a Lambertian plane") {
     };
     checkLitPlane(std::span(&light, 1), {}, 256, irradiance);
     checkLitPlane(std::span(&light, 1), {}, 64, irradiance, renderer::Accumulation::Temporal, 0.05);
+}
+
+TEST_CASE("M7 fog: Beer-Lambert transmittance, homogeneous and with height falloff") {
+    // Homogeneous (heightFalloff 0), then exponential height with slanted rays across the image
+    // (camera 2 m up), then near-vertical rays looking down into the denser fog.
+    checkFogTransmittance({.density = 0.1F, .albedo = {0.0F, 0.0F, 0.0F}}, 0.0, false);
+    const renderer::FogDesc height{
+        .density = 0.1F, .heightFalloff = 0.3F, .albedo = {0.0F, 0.0F, 0.0F}};
+    checkFogTransmittance(height, 2.0, false);
+    checkFogTransmittance(height, 2.0, true);
+}
+
+TEST_CASE("M7 fog: single scattering of a directional light against quadrature") {
+    // Indirect lighting off: each path scatters at most once and takes NEE towards the light,
+    // so the image is the single-scattering integral
+    //   L = int sigma(t) T(0, t) albedo p_HG(dot(d, l)) E T_sun(t) dt,
+    // with T_sun the closed-form depth to the top of the fog, sigma(y) / (k l.y).
+    constexpr float kIlluminance = 10.0F;
+    constexpr double kHeight = 1.0;
+    const renderer::FogDesc fog{
+        .density = 0.08F, .heightFalloff = 0.3F, .albedo = {0.8F, 0.8F, 0.8F}, .g = 0.5F};
+    // The light travels down and forward: l, towards it, is up and behind the camera.
+    const renderer::LightDesc light{
+        .type = renderer::LightType::Directional,
+        .placement =
+            placeAt({}, {1.0F, 1.0F, 1.0F}, quatFromAxisAngle({1.0F, 0.0F, 0.0F}, -0.25F * kPi)),
+        .intensity = kIlluminance};
+    const std::array<double, 3> l{0.0, std::numbers::sqrt2 / 2.0, std::numbers::sqrt2 / 2.0};
+
+    const RendererFixture f;
+    const auto camera = cameraAt({0.0, kHeight, 0.0});
+    const renderer::FrameDesc frame{.camera = camera,
+                                    .previousCamera = camera,
+                                    .lights = std::span(&light, 1),
+                                    .fog = fog,
+                                    .indirectLighting = false,
+                                    .accumulation = renderer::Accumulation::Converge};
+    const auto r = f.render(frame, {.extent = kExtent, .readbacks = Readback::Radiance}, 128);
+
+    const double k = fog.heightFalloff;
+    const double g = fog.g;
+    double measured = 0.0;
+    double expected = 0.0;
+    for (std::uint32_t y = 0; y < kExtent.height; ++y) {
+        for (std::uint32_t x = 0; x < kExtent.width; ++x) {
+            const auto v = pixelRay(x, y);
+            const double n = std::hypot(v[0], v[1], v[2]);
+            const double cosTheta = ((v[1] * l[1]) + (v[2] * l[2])) / n;
+            const double denom = 1.0 + (g * g) - (2.0 * g * cosTheta);
+            const double phase =
+                (1.0 - (g * g)) / (4.0 * std::numbers::pi * denom * std::sqrt(denom));
+            // Midpoint rule in steps of 2 cm until the transmittance is negligible.
+            constexpr double kStep = 0.02;
+            double integral = 0.0;
+            for (int i = 0; i < 20000; ++i) {
+                const double t = (i + 0.5) * kStep;
+                const double depth = fogDepth(fog, kHeight, v[1] / n, t);
+                if (depth > 30.0) {
+                    break;
+                }
+                const double sigma =
+                    double{fog.density} * std::exp(-k * (kHeight + (t * v[1] / n)));
+                integral += sigma * std::exp(-depth - (sigma / (k * l[1]))) * kStep;
+            }
+            expected += integral * double{fog.albedo[0]} * phase * kIlluminance;
+            measured += meanRadiance(r, (std::size_t{y} * kExtent.width) + x);
+        }
+    }
+    REQUIRE(expected > 0.0);
+    CHECK(measured / expected == doctest::Approx(1.0).epsilon(kTolerance));
 }
 
 } // namespace kagami::test

@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <format>
 #include <iterator>
 #include <ranges>
 #include <span>
@@ -52,7 +53,7 @@ std::string errorOf(std::string_view json) {
 TEST_CASE("v1 scenes migrate to v3 components and resources") {
     const auto migrated = runtime::migrateSceneJson(kV1Scene);
     REQUIRE(migrated.has_value());
-    CHECK(migrated->find("\"schema_version\": 6") != std::string::npos);
+    CHECK(migrated->find("\"schema_version\": 7") != std::string::npos);
 
     const auto parsed = runtime::parseSceneJson(kV1Scene);
     REQUIRE(parsed.has_value());
@@ -108,12 +109,12 @@ TEST_CASE("source and cooked scenes round-trip to the same state hash") {
     CHECK(restored->stateHash() == edited.stateHash());
 }
 
-TEST_CASE("v2 scenes migrate to v6; spot radius, sun disks and the atmosphere round-trip") {
+TEST_CASE("v2 scenes migrate to v7; spot radius, sun disks and the atmosphere round-trip") {
     constexpr std::string_view kV2Scene = R"({"schema_version": 2, "entities": [{"id": 1,
         "components": {"Light": {"kind": "Spot", "intensity": 100}}}]})";
     const auto migrated = runtime::migrateSceneJson(kV2Scene);
     REQUIRE(migrated.has_value());
-    CHECK(migrated->find("\"schema_version\": 6") != std::string::npos);
+    CHECK(migrated->find("\"schema_version\": 7") != std::string::npos);
     const auto parsed = runtime::parseSceneJson(kV2Scene);
     REQUIRE(parsed.has_value());
     const runtime::Entity entity = *parsed->entities().begin();
@@ -135,11 +136,36 @@ TEST_CASE("v2 scenes migrate to v6; spot radius, sun disks and the atmosphere ro
     CHECK(sun->kind == runtime::LightKind::Sun);
     CHECK(sun->angularRadius == 0.004654F);
     CHECK(sky->resource<runtime::Environment>().mode == runtime::EnvironmentMode::Atmosphere);
+    CHECK(sky->resource<runtime::Fog>().density == 0.0F);
+}
+
+TEST_CASE("v7 Fog resource round-trips and out-of-range fog is rejected") {
+    const auto foggy = runtime::parseSceneJson(R"({"schema_version": 7, "resources": {"Fog":
+        {"density": 0.05, "heightFalloff": 0.2, "albedo": [0.9, 0.8, 0.7], "g": 0.6}},
+        "entities": []})");
+    REQUIRE(foggy.has_value());
+    const auto& fog = foggy->resource<runtime::Fog>();
+    CHECK(fog.density == 0.05F);
+    CHECK(fog.heightFalloff == 0.2F);
+    CHECK(fog.albedo.z == 0.7F);
+    CHECK(fog.g == 0.6F);
+    const auto again = runtime::parseSceneJson(runtime::writeSceneJson(*foggy));
+    REQUIRE(again.has_value());
+    CHECK(again->stateHash() == foggy->stateHash());
+
+    for (const std::string_view bad : {R"({"density": -1})", R"({"heightFalloff": -0.1})",
+                                       R"({"albedo": [1.5, 0, 0]})", R"({"g": 1})"}) {
+        CAPTURE(bad);
+        CHECK(errorOf(std::format(R"({{"schema_version": 7, "resources": {{"Fog": {}}},
+                                    "entities": []}})",
+                                  bad))
+                  .find("resources.Fog") != std::string::npos);
+    }
 }
 
 TEST_CASE("malformed scenes are rejected with the offending path") {
     CHECK(errorOf("{").find("JSON parse error") != std::string::npos);
-    CHECK(errorOf(R"({"schema_version": 7, "entities": []})").find("schema_version") !=
+    CHECK(errorOf(R"({"schema_version": 8, "entities": []})").find("schema_version") !=
           std::string::npos);
     CHECK(errorOf(R"({"schema_version": 2, "entities": [{"id": 1, "components": {"Bogus": {}}}]})")
               .find("entities[0].components.Bogus") != std::string::npos);

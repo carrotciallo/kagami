@@ -2,7 +2,7 @@
   "module": "runtime",
   "name": "components",
   "namespace": "kagami::runtime",
-  "version": 6,
+  "version": 7,
   "doc": [
     "ECS components and world resources (Charter §19). Units follow Charter §4: meters, radians,",
     "unit quaternions (x, y, z, w), photometric light intensities. Source scenes store these",
@@ -152,6 +152,13 @@
      "fields": [
       {"name": "radiance", "type": "float3", "default": [0, 0, 0], "doc": "Uniform mode: linear Rec.2020 nits."},
       {"name": "mode", "type": "EnvironmentMode", "default": "Uniform"}
+    ]},
+    {"name": "Fog", "resource": true, "doc": "Exponential-height participating medium (docs/rendering.md §3.3, §4.5); density 0 disables it.",
+     "fields": [
+      {"name": "density", "type": "float", "default": 0, "doc": "Extinction coefficient at world height y = 0, 1/m."},
+      {"name": "heightFalloff", "type": "float", "default": 0, "doc": "k in 1/m: extinction is density * exp(-k * y); 0 is homogeneous."},
+      {"name": "albedo", "type": "float3", "default": [1, 1, 1], "doc": "Single-scattering albedo (scattering / extinction), linear Rec.2020."},
+      {"name": "g", "type": "float", "default": 0, "doc": "Henyey-Greenstein anisotropy in (-1, 1)."}
     ]}
   ]
 }

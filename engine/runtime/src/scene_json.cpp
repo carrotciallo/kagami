@@ -3,6 +3,8 @@
 // walk over the generated reflection tables; values move through memcpy, so no typed casts are
 // needed. The JSON writer is scene_json_writer.cpp.
 
+#include "validation.hpp"
+
 #include <kagami/core/assert.hpp>
 #include <kagami/core/guid.hpp>
 #include <kagami/core/json.hpp>
@@ -347,6 +349,9 @@ Result<Registry> parseCurrent(yyjson_val const* root) {
     Registry registry;
     if (auto read = readResources(yyjson_obj_get(root, "resources"), registry); !read) {
         return std::unexpected(read.error());
+    }
+    if (auto fog = validateFog(registry.resource<Fog>()); !fog) {
+        return invalid("resources.Fog", fog.error().message);
     }
     yyjson_val const* entities = yyjson_obj_get(root, "entities");
     if (!yyjson_is_arr(entities)) {
