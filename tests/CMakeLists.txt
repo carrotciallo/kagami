@@ -82,6 +82,7 @@ add_executable(kagami_schemac_tests
     "${PROJECT_SOURCE_DIR}/tools/schemac/emit_cpp_serializer.cpp"
     "${PROJECT_SOURCE_DIR}/tools/schemac/emit_slang.cpp"
     "${PROJECT_SOURCE_DIR}/tools/schemac/emit_json_schema.cpp")
+target_include_directories(kagami_schemac_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
 target_include_directories(kagami_schemac_tests PRIVATE "${PROJECT_SOURCE_DIR}/tools/schemac")
 target_link_libraries(kagami_schemac_tests PRIVATE kagami::core doctest::doctest_with_main)
 kagami_configure_target(kagami_schemac_tests)
@@ -152,7 +153,8 @@ add_test(NAME core.assert
 # White-box tests include private backend headers from engine/platform/src.
 add_executable(kagami_platform_tests platform/platform_test.cpp)
 target_link_libraries(kagami_platform_tests PRIVATE kagami::platform doctest::doctest_with_main)
-target_include_directories(kagami_platform_tests PRIVATE "${PROJECT_SOURCE_DIR}/engine/platform/src")
+target_include_directories(kagami_platform_tests PRIVATE "${PROJECT_SOURCE_DIR}/engine/platform/src"
+                                                    "${CMAKE_CURRENT_SOURCE_DIR}/support")
 kagami_configure_target(kagami_platform_tests)
 add_test(NAME platform.unit COMMAND kagami_platform_tests)
 
@@ -267,6 +269,7 @@ add_executable(kagami_agent_mcp_tests agent_mcp/perception_test.cpp agent_mcp/st
                                        agent_mcp/tools_test.cpp)
 target_link_libraries(kagami_agent_mcp_tests PRIVATE
     kagami::agent_mcp kagami_stb doctest::doctest_with_main)
+target_include_directories(kagami_agent_mcp_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
 kagami_configure_target(kagami_agent_mcp_tests)
 add_test(NAME agent_mcp.unit COMMAND kagami_agent_mcp_tests)
 

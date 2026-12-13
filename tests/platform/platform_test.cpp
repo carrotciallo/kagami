@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "backends.hpp"
+#include "scratch_dir.hpp"
 
 #include <kagami/platform/file_watcher.hpp>
 #include <kagami/platform/input.hpp>
@@ -70,8 +71,8 @@ TEST_CASE("monotonic clock never goes backwards") {
 }
 
 TEST_CASE("atomic file write round-trips") {
-    const auto directory = std::filesystem::temp_directory_path() / "kagami-platform-test";
-    std::filesystem::create_directories(directory);
+    const kagami::test::ScratchDir scratch("platform-test");
+    const std::filesystem::path& directory = scratch.path();
     const auto path = directory / "roundtrip.bin";
     const std::array<std::byte, 5> data{std::byte{0}, std::byte{1}, std::byte{0xFE},
                                         std::byte{0x7F}, std::byte{42}};
@@ -90,7 +91,6 @@ TEST_CASE("atomic file write round-trips") {
     const auto notAFile = kagami::platform::readFile(directory);
     REQUIRE_FALSE(notAFile.has_value());
     CHECK((notAFile.error().code == kagami::ErrorCode::InvalidArgument));
-    std::filesystem::remove_all(directory);
 }
 
 namespace {
@@ -111,8 +111,8 @@ namespace {
 } // namespace
 
 TEST_CASE("file watcher reports changes below its root") {
-    const auto root = std::filesystem::temp_directory_path() / "kagami-watch-test";
-    std::filesystem::remove_all(root);
+    const kagami::test::ScratchDir scratch("watch-test");
+    const std::filesystem::path& root = scratch.path();
     std::filesystem::create_directories(root / "existing");
     {
         auto watcher = kagami::platform::FileWatcher::create(root);
@@ -130,7 +130,6 @@ TEST_CASE("file watcher reports changes below its root") {
 
         CHECK_FALSE(kagami::platform::FileWatcher::create(root / "missing").has_value());
     }
-    std::filesystem::remove_all(root);
 }
 
 #ifdef __linux__
@@ -138,8 +137,8 @@ TEST_CASE("file watcher reports directories it cannot watch") {
     if (geteuid() == 0) {
         return; // Root reads any directory: the fault cannot be injected.
     }
-    const auto root = std::filesystem::temp_directory_path() / "kagami-watch-denied-test";
-    std::filesystem::remove_all(root);
+    const kagami::test::ScratchDir scratch("watch-denied-test");
+    const std::filesystem::path& root = scratch.path();
     std::filesystem::create_directories(root / "locked");
     const auto lock = [&](bool locked) {
         std::filesystem::permissions(root / "locked", locked ? std::filesystem::perms::none
@@ -164,7 +163,6 @@ TEST_CASE("file watcher reports directories it cannot watch") {
         REQUIRE(kagami::platform::writeFileAtomic(root / "later" / "c.txt", data).has_value());
         CHECK(changeArrives(*watcher));
     }
-    std::filesystem::remove_all(root);
 }
 #endif
 

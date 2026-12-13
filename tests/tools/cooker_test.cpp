@@ -4,6 +4,7 @@
 #include "cook_texture.hpp"
 #include "cooker.hpp"
 #include "ingest_gltf.hpp"
+#include "scratch_dir.hpp"
 
 #include <kagami/core/binary_io.hpp>
 #include <kagami/core/jobs.hpp>
@@ -44,27 +45,7 @@ using namespace kagami;
     return std::ldexp(static_cast<float>(mantissa | 0x400U), static_cast<int>(exponent) - 25);
 }
 
-/// A fresh, empty directory under the system temp directory, removed on destruction.
-class TempDir {
-public:
-    explicit TempDir(std::string_view name)
-        : path_(std::filesystem::temp_directory_path() / std::format("kagami-{}", name)) {
-        std::filesystem::remove_all(path_);
-        std::filesystem::create_directories(path_);
-    }
-    TempDir(const TempDir&) = delete;
-    TempDir& operator=(const TempDir&) = delete;
-    TempDir(TempDir&&) = delete;
-    TempDir& operator=(TempDir&&) = delete;
-    ~TempDir() {
-        std::error_code error;
-        std::filesystem::remove_all(path_, error);
-    }
-    [[nodiscard]] const std::filesystem::path& path() const noexcept { return path_; }
-
-private:
-    std::filesystem::path path_;
-};
+using TempDir = kagami::test::ScratchDir;
 
 void writeText(const std::filesystem::path& path, std::string_view text) {
     std::filesystem::create_directories(path.parent_path());
