@@ -527,14 +527,14 @@ static_assert(offsetof(DenoiseStabilizeParams, stable) == 60);
 static_assert(offsetof(DenoiseStabilizeParams, radiance) == 68);
 static_assert(sizeof(DenoiseStabilizeParams) <= kPushConstantSize);
 
-/// One step of the bloom chain (shaders/bloom.slang, docs/rendering.md §11).
+/// One step of the bloom chain, or the flare ghosts (shaders/bloom.slang, docs/rendering.md §11).
 struct BloomParams {
-    std::uint32_t source; ///< Storage slot read: the previous level (down), the next smaller level's sum (up, composite).
+    std::uint32_t source; ///< Storage slot read: the previous level (down), the next smaller level's sum (up, composite), level 1 (flare).
     std::uint32_t target; ///< Storage slot written.
-    std::uint32_t added; ///< Up: this level's downsample, added to the upsampled source. Composite: the scene radiance.
+    std::uint32_t added; ///< Up: this level's downsample, added to the upsampled source. Composite and flare: the scene radiance.
     UInt2 sourceExtent;
     UInt2 targetExtent;
-    float intensity; ///< Composite: lerp(scene, bloom, intensity).
+    float intensity; ///< Composite: lerp(scene, bloom, intensity). Flare: lerp(scene, ghosts, intensity).
 };
 
 static_assert(kIsGpuPod<BloomParams>);

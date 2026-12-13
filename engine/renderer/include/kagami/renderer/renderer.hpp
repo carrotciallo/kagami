@@ -275,6 +275,9 @@ struct FrameDesc {
     /// Bloom intensity (docs/rendering.md §11): the share of the energy-conserving bloom image in
     /// the scene radiance before the DRT; 0 disables it, about 0.04 is typical.
     float bloom = 0.0F;
+    /// Lens-flare ghost intensity (§11): the share of the four ghosts in the scene radiance, which
+    /// they take their energy from; 0 disables them. Callers enable it on High and Ultra only.
+    float flare = 0.0F;
 };
 
 /// Readbacks a frame may request (bit flags).

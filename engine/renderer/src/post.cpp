@@ -20,16 +20,17 @@ constexpr auto kCompute = rg::ShaderStages::Compute;
 
 } // namespace
 
-void Renderer::Impl::declareBloom(float intensity) {
-    if (intensity <= 0.0F) {
+void Renderer::Impl::declarePost(float bloom, float flare) {
+    if (bloom <= 0.0F && flare <= 0.0F) {
         return;
     }
     // Level i is the native extent halved i + 1 times (rounded up). Levels hold f32: the sun's
-    // radiance overflows f16.
+    // radiance overflows f16. Flare alone needs levels 0 and 1.
+    const std::uint32_t levels = bloom > 0.0F ? gpu::kBloomLevels : 2U;
     std::array<rg::TextureId, gpu::kBloomLevels> down{};
     std::array<gpu::UInt2, gpu::kBloomLevels> extents{};
     gpu::UInt2 extent{nativeExtent.width, nativeExtent.height};
-    for (std::uint32_t i = 0; i < gpu::kBloomLevels; ++i) {
+    for (std::uint32_t i = 0; i < levels; ++i) {
         extent = {(extent.x + 1U) / 2U, (extent.y + 1U) / 2U};
         extents.at(i) = extent;
         down.at(i) =
@@ -41,7 +42,7 @@ void Renderer::Impl::declareBloom(float intensity) {
                                                  .debugName = "bloom_down"});
     }
     const gpu::UInt2 native{nativeExtent.width, nativeExtent.height};
-    for (std::uint32_t i = 0; i < gpu::kBloomLevels; ++i) {
+    for (std::uint32_t i = 0; i < levels; ++i) {
         const rg::TextureId source = i == 0 ? ids.output : down.at(i - 1);
         const gpu::UInt2 sourceExtent = i == 0 ? native : extents.at(i - 1);
         const rg::TextureId target = down.at(i);
@@ -58,6 +59,29 @@ void Renderer::Impl::declareBloom(float intensity) {
             });
         pass.read(source, rg::Access::StorageRead, kCompute);
         down.at(i) = pass.write(target, rg::Access::StorageWrite, kCompute);
+    }
+    if (flare > 0.0F) {
+        // Before bloom_up overwrites level 1 with its sum.
+        const rg::TextureId ghosts = down.at(1);
+        const gpu::UInt2 ghostExtent = extents.at(1);
+        auto pass = graph.addPass("flare", rhi::QueueType::Graphics,
+                                  [this, ghosts, ghostExtent, native, flare](rg::PassContext& c) {
+                                      const std::uint32_t slot = storageSlot(c, ids.output);
+                                      c.commands().bindPipeline(pipelines.flare);
+                                      c.commands().pushConstants(
+                                          gpu::BloomParams{.source = storageSlot(c, ghosts),
+                                                           .target = slot,
+                                                           .added = slot,
+                                                           .sourceExtent = ghostExtent,
+                                                           .targetExtent = native,
+                                                           .intensity = flare});
+                                      c.commands().dispatch(nativeGroups[0], nativeGroups[1], 1);
+                                  });
+        pass.read(ghosts, rg::Access::StorageRead, kCompute);
+        ids.output = pass.write(ids.output, rg::Access::StorageWrite, kCompute);
+    }
+    if (bloom <= 0.0F) {
+        return;
     }
     // up_i = down_i + bilinear(up_{i+1}), accumulated in place into down_i.
     for (std::uint32_t i = gpu::kBloomLevels - 1; i-- > 0;) {
@@ -80,22 +104,22 @@ void Renderer::Impl::declareBloom(float intensity) {
         pass.read(source, rg::Access::StorageRead, kCompute);
         down.at(i) = pass.write(target, rg::Access::StorageWrite, kCompute);
     }
-    const rg::TextureId bloom = down.at(0);
-    const gpu::UInt2 bloomExtent = extents.at(0);
-    auto pass = graph.addPass("bloom_composite", rhi::QueueType::Graphics,
-                              [this, bloom, bloomExtent, native, intensity](rg::PassContext& c) {
-                                  const std::uint32_t slot = storageSlot(c, ids.output);
-                                  c.commands().bindPipeline(pipelines.bloomComposite);
-                                  c.commands().pushConstants(
-                                      gpu::BloomParams{.source = storageSlot(c, bloom),
-                                                       .target = slot,
-                                                       .added = slot,
-                                                       .sourceExtent = bloomExtent,
-                                                       .targetExtent = native,
-                                                       .intensity = intensity});
-                                  c.commands().dispatch(nativeGroups[0], nativeGroups[1], 1);
-                              });
-    pass.read(bloom, rg::Access::StorageRead, kCompute);
+    const rg::TextureId sum = down.at(0);
+    const gpu::UInt2 sumExtent = extents.at(0);
+    auto pass =
+        graph.addPass("bloom_composite", rhi::QueueType::Graphics,
+                      [this, sum, sumExtent, native, bloom](rg::PassContext& c) {
+                          const std::uint32_t slot = storageSlot(c, ids.output);
+                          c.commands().bindPipeline(pipelines.bloomComposite);
+                          c.commands().pushConstants(gpu::BloomParams{.source = storageSlot(c, sum),
+                                                                      .target = slot,
+                                                                      .added = slot,
+                                                                      .sourceExtent = sumExtent,
+                                                                      .targetExtent = native,
+                                                                      .intensity = bloom});
+                          c.commands().dispatch(nativeGroups[0], nativeGroups[1], 1);
+                      });
+    pass.read(sum, rg::Access::StorageRead, kCompute);
     ids.output = pass.write(ids.output, rg::Access::StorageWrite, kCompute);
 }
 
