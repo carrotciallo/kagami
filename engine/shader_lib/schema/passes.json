@@ -1091,6 +1091,55 @@
       ]
     },
     {
+      "name": "MotionBlurParams",
+      "gpu": true,
+      "push_constant": true,
+      "doc": "Camera motion blur (shaders/motion_blur.slang, docs/rendering.md §11); one struct for its four passes.",
+      "fields": [
+        {
+          "name": "frame",
+          "type": "address",
+          "pointee": "FrameConstants",
+          "doc": "FrameConstants"
+        },
+        {
+          "name": "radiance",
+          "type": "uint32",
+          "doc": "Storage slot of the native scene radiance: read by motion_blur, written by motion_resolve."
+        },
+        {
+          "name": "blurred",
+          "type": "uint32",
+          "doc": "Storage slot, native: motion_blur's result where the neighborhood moves, copied back by motion_resolve."
+        },
+        {
+          "name": "motion",
+          "type": "uint32",
+          "doc": "Storage slot of the internal motion vectors (current to previous, internal pixels)."
+        },
+        {
+          "name": "position",
+          "type": "uint32",
+          "doc": "Storage slot of the internal camera-relative position (w: distance, 0 for the sky)."
+        },
+        {
+          "name": "velocity",
+          "type": "uint32",
+          "doc": "Storage slot, native Rgba16Float: the blur vector in native pixels (xy) and the inverse view distance (z, 0 for the sky)."
+        },
+        {
+          "name": "tiles",
+          "type": "uint32",
+          "doc": "Storage slot: per 20x20 native tile, the longest blur vector (xy)."
+        },
+        {
+          "name": "shutter",
+          "type": "float",
+          "doc": "Camera shutterAngle / 2pi: the share of the frame's motion the shutter sees."
+        }
+      ]
+    },
+    {
       "name": "DrtParams",
       "gpu": true,
       "push_constant": true,

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Output-path tests (docs/prototype.md A5c, A10): ACES 2.0 against OpenColorIO references,
 // neutrality of a white surface under a D65 sun, PQ test-pattern levels, bloom and flare
-// energy conservation, and depth of field (docs/rendering.md §11).
+// energy conservation, depth of field and motion blur (docs/rendering.md §11).
 
 #include "ldr_flip_rgba.hpp"
 #include "renderer_fixtures.hpp"
@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <numbers>
 #include <vector>
 
 namespace kagami::test {
@@ -358,6 +359,60 @@ TEST_CASE("DoF: far and near emitters blur by their CoC; an emitter in focus sta
     REQUIRE(nearTop < 120);
     CHECK(green(sharp, 240, nearTop - 8) == 0.0F);
     CHECK(green(blurred, 240, nearTop - 8) > 0.0F);
+}
+
+TEST_CASE("Motion blur: a static scene is unchanged; a moving emitter smears along its motion, "
+          "keeping its energy within 1 %") {
+    constexpr platform::Extent kBlurExtent{.width = 480, .height = 270};
+    const RendererFixture f;
+    const renderer::MeshId quad = f.addMesh(makeQuad());
+    const renderer::MaterialId emitter = f.addMaterial({.emissive = {10.0F, 10.0F, 10.0F}});
+    // 0.2 m at 3 m is about 16 px; the previous frame had it 0.4 m (about 33 px) to the left.
+    const renderer::Placement now = placeAt({}, {0.2F, 0.2F, 1.0F});
+    const renderer::Placement before = placeAt({-0.4, 0.0, 0.0}, {0.2F, 0.2F, 1.0F});
+    std::array instances{
+        renderer::InstanceDesc{.mesh = quad, .material = emitter, .current = now, .previous = now}};
+    renderer::FrameDesc frame{.camera = cameraAt({0.0, 0.0, 3.0}),
+                              .previousCamera = cameraAt({0.0, 0.0, 3.0}),
+                              .instances = instances,
+                              .accumulation = renderer::Accumulation::Converge};
+    const renderer::FrameTarget target{.extent = kBlurExtent, .readbacks = Readback::Radiance};
+    const auto still = f.render(frame, target);
+    frame.camera.shutterAngle = std::numbers::pi_v<float>; // 180 degrees: half the motion.
+    const auto stillShutter = f.render(frame, target);
+    CHECK(stillShutter.radiance == still.radiance);
+
+    instances[0].previous = before;
+    frame.camera.shutterAngle = 0.0F;
+    const auto sharp = f.render(frame, target);
+    frame.camera.shutterAngle = std::numbers::pi_v<float>;
+    const auto blurred = f.render(frame, target);
+    const auto green = [&](const renderer::FrameReadback& r, std::uint32_t x, std::uint32_t y) {
+        return r.radiance[(((std::size_t{y} * kBlurExtent.width) + x) * 4) + 1];
+    };
+    std::uint32_t right = 240;
+    while (green(sharp, right + 1, 135) > 0.0F) {
+        ++right;
+    }
+    std::uint32_t top = 135;
+    while (green(sharp, 240, top - 1) > 0.0F) {
+        --top;
+    }
+    CAPTURE(right);
+    CAPTURE(top);
+    // Along the motion: lit 6 px past the edge (the blur reaches about 8 px). Across it: unchanged.
+    CHECK(green(sharp, right + 6, 135) == 0.0F);
+    CHECK(green(blurred, right + 6, 135) > 0.0F);
+    CHECK(green(blurred, 240, top - 3) == green(sharp, 240, top - 3));
+    double sharpSum = 0.0;
+    double blurredSum = 0.0;
+    for (std::size_t i = 0; i < sharp.radiance.size(); i += 4) {
+        sharpSum += sharp.radiance[i + 1];
+        blurredSum += blurred.radiance[i + 1];
+    }
+    CAPTURE(sharpSum);
+    CAPTURE(blurredSum);
+    CHECK(std::abs(blurredSum - sharpSum) <= 0.01 * sharpSum);
 }
 
 } // namespace kagami::test

@@ -306,6 +306,19 @@ struct DofParams
     float cocScale;
 };
 
+struct MotionBlurParams
+{
+    FrameConstants* frame;
+    uint radiance;
+    uint blurred;
+    uint motion;
+    uint position;
+    uint velocity;
+    uint tiles;
+    float shutter;
+    uint padding;
+};
+
 struct DrtParams
 {
     FrameConstants* frame;

@@ -235,8 +235,12 @@ struct Pipelines {
     rhi::PipelineHandle dofTiles;
     rhi::PipelineHandle dofGather;
     rhi::PipelineHandle dofComposite;
+    rhi::PipelineHandle motionPrepare;
+    rhi::PipelineHandle motionTiles;
+    rhi::PipelineHandle motionBlur;
+    rhi::PipelineHandle motionResolve;
 
-    [[nodiscard]] std::array<rhi::PipelineHandle, 60> all() const {
+    [[nodiscard]] std::array<rhi::PipelineHandle, 64> all() const {
         return {visbuffer,
                 visbufferMasked,
                 translucent,
@@ -296,6 +300,10 @@ struct Pipelines {
                 dofTiles,
                 dofGather,
                 dofComposite,
+                motionPrepare,
+                motionTiles,
+                motionBlur,
+                motionResolve,
                 taau};
     }
 };
@@ -338,6 +346,8 @@ struct FrameIds {
     rg::TextureId taauHistoryOut;
     /// Depth of field (post.cpp): half-resolution source, tiles, far and near fields, native CoC.
     std::array<rg::TextureId, 5> dof;
+    /// Motion blur (post.cpp): blurred result, native blur vectors, tiles.
+    std::array<rg::TextureId, 3> motionBlur;
     /// Refracting translucent layer and its denoiser (translucent.cpp, §9.2).
     struct Refraction {
         rg::TextureId visibility;
@@ -541,7 +551,8 @@ struct Renderer::Impl {
     std::uint32_t prevGiPhase = 0;
     std::uint32_t view = gpu::kViewLit;
     gpu::EncodeParams encode{};
-    gpu::DofParams dof{}; ///< Slots filled per pass.
+    gpu::DofParams dof{};               ///< Slots filled per pass.
+    gpu::MotionBlurParams motionBlur{}; ///< Slots filled per pass.
     std::array<std::uint32_t, 2> pickPixel{};
 
     ~Impl();
@@ -651,6 +662,8 @@ private:
     void declareTaau(bool reset);
     /// Thin-lens depth of field (post.cpp, §11) on `ids.output`; fNumber 0 declares nothing.
     void declareDof(const CameraDesc& camera);
+    /// Camera motion blur (post.cpp, §11) on `ids.output`; shutterAngle 0 declares nothing.
+    void declareMotionBlur(const CameraDesc& camera);
     /// Bloom and flare (post.cpp, §11): blend into `ids.output`; an intensity of 0 skips the
     /// effect.
     void declarePost(float bloom, float flare);

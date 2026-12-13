@@ -585,6 +585,32 @@ static_assert(offsetof(DofParams, focalLength) == 80);
 static_assert(offsetof(DofParams, cocScale) == 84);
 static_assert(sizeof(DofParams) <= kPushConstantSize);
 
+/// Camera motion blur (shaders/motion_blur.slang, docs/rendering.md §11); one struct for its four passes.
+struct MotionBlurParams {
+    DeviceAddress frame; ///< FrameConstants
+    std::uint32_t radiance; ///< Storage slot of the native scene radiance: read by motion_blur, written by motion_resolve.
+    std::uint32_t blurred; ///< Storage slot, native: motion_blur's result where the neighborhood moves, copied back by motion_resolve.
+    std::uint32_t motion; ///< Storage slot of the internal motion vectors (current to previous, internal pixels).
+    std::uint32_t position; ///< Storage slot of the internal camera-relative position (w: distance, 0 for the sky).
+    std::uint32_t velocity; ///< Storage slot, native Rgba16Float: the blur vector in native pixels (xy) and the inverse view distance (z, 0 for the sky).
+    std::uint32_t tiles; ///< Storage slot: per 20x20 native tile, the longest blur vector (xy).
+    float shutter; ///< Camera shutterAngle / 2pi: the share of the frame's motion the shutter sees.
+    std::uint32_t padding;
+};
+
+static_assert(kIsGpuPod<MotionBlurParams>);
+static_assert(sizeof(MotionBlurParams) == 40 && alignof(MotionBlurParams) == 8);
+static_assert(offsetof(MotionBlurParams, frame) == 0);
+static_assert(offsetof(MotionBlurParams, radiance) == 8);
+static_assert(offsetof(MotionBlurParams, blurred) == 12);
+static_assert(offsetof(MotionBlurParams, motion) == 16);
+static_assert(offsetof(MotionBlurParams, position) == 20);
+static_assert(offsetof(MotionBlurParams, velocity) == 24);
+static_assert(offsetof(MotionBlurParams, tiles) == 28);
+static_assert(offsetof(MotionBlurParams, shutter) == 32);
+static_assert(offsetof(MotionBlurParams, padding) == 36);
+static_assert(sizeof(MotionBlurParams) <= kPushConstantSize);
+
 struct DrtParams {
     DeviceAddress frame; ///< FrameConstants
     DeviceAddress aces; ///< AcesParams
@@ -1103,6 +1129,19 @@ inline constexpr std::array<reflect::FieldInfo, 15> kDofParamsFields{{
 }};
 inline constexpr reflect::TypeInfo kDofParamsInfo{.name = "DofParams", .size = 88, .alignment = 4, .fields = kDofParamsFields};
 
+inline constexpr std::array<reflect::FieldInfo, 9> kMotionBlurParamsFields{{
+    {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
+    {.name = "radiance", .kind = reflect::FieldKind::UInt32, .offset = 8, .size = 4, .count = 0},
+    {.name = "blurred", .kind = reflect::FieldKind::UInt32, .offset = 12, .size = 4, .count = 0},
+    {.name = "motion", .kind = reflect::FieldKind::UInt32, .offset = 16, .size = 4, .count = 0},
+    {.name = "position", .kind = reflect::FieldKind::UInt32, .offset = 20, .size = 4, .count = 0},
+    {.name = "velocity", .kind = reflect::FieldKind::UInt32, .offset = 24, .size = 4, .count = 0},
+    {.name = "tiles", .kind = reflect::FieldKind::UInt32, .offset = 28, .size = 4, .count = 0},
+    {.name = "shutter", .kind = reflect::FieldKind::Float, .offset = 32, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 36, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kMotionBlurParamsInfo{.name = "MotionBlurParams", .size = 40, .alignment = 8, .fields = kMotionBlurParamsFields};
+
 inline constexpr std::array<reflect::FieldInfo, 6> kDrtParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
     {.name = "aces", .kind = reflect::FieldKind::Address, .offset = 8, .size = 8, .count = 0},
@@ -1220,7 +1259,7 @@ inline constexpr std::array<reflect::FieldInfo, 3> kPickParamsFields{{
 inline constexpr reflect::TypeInfo kPickParamsInfo{.name = "PickParams", .size = 24, .alignment = 8, .fields = kPickParamsFields};
 
 /// Every struct of engine/shader_lib/schema/passes.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 42> kPassesTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 43> kPassesTypes{{
     &kVisBufferParamsInfo,
     &kGBufferSlotsInfo,
     &kSignalSlotsInfo,
@@ -1252,6 +1291,7 @@ inline constexpr std::array<const reflect::TypeInfo*, 42> kPassesTypes{{
     &kDenoiseStabilizeParamsInfo,
     &kBloomParamsInfo,
     &kDofParamsInfo,
+    &kMotionBlurParamsInfo,
     &kDrtParamsInfo,
     &kTaauParamsInfo,
     &kFogParamsInfo,
