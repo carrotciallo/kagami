@@ -51,16 +51,6 @@ Result<void> Renderer::Impl::prepareFog(bool enabled, bool reset, gpu::FrameCons
             }
             fog.source.at(i) = *texture;
         }
-        if (!fog.sampler.isValid()) {
-            auto clamp =
-                device->createSampler(rhi::SamplerDesc{.addressU = rhi::AddressMode::ClampToEdge,
-                                                       .addressV = rhi::AddressMode::ClampToEdge,
-                                                       .addressW = rhi::AddressMode::ClampToEdge});
-            if (!clamp) {
-                return std::unexpected(clamp.error());
-            }
-            fog.sampler = *clamp;
-        }
         volume.debugName = "fog_scattering";
         auto scattering = device->createTexture(volume);
         if (!scattering) {
