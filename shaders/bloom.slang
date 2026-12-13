@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// Bloom (docs/rendering.md §11): a kBloomLevels-level chain over the native linear radiance.
+// Bloom and lens-flare ghosts (docs/rendering.md §11): a kBloomLevels-level chain over the native
+// linear radiance.
 // bloomDownMain halves a level with a separable [1 3 3 1] / 8 tent (16 texels); bloomUpMain adds
 // each level to the bilinear 2x upsample of the next smaller level's sum; bloomCompositeMain
 // upsamples the half-resolution sum, divides it by kBloomLevels and writes
@@ -76,4 +77,36 @@ void bloomCompositeMain(uint3 id : SV_DispatchThreadID)
     float3 bloom = bilinear(gParams.source, q, gParams.sourceExtent) / float(kBloomLevels);
     float4 scene = gStorageTextures[gParams.added][id.xy];
     gStorageTextures[gParams.target][id.xy] = float4(lerp(scene.rgb, bloom, gParams.intensity), scene.a);
+}
+
+// Lens-flare ghosts: reflections between lens surfaces image the scene again, scaled by s through
+// the optical axis (the native center; negative s flips it). Ghost k at native position p shows
+// the scene at c + (p - c) / s_k, from level 1 (quarter resolution, already blurred); radiance
+// divided by s_k^2 keeps each ghost's energy, which flareMain takes from the image with
+// lerp(scene, ghosts, intensity). Light whose ghost lands off screen is lost.
+static const float kGhostScales[4] = { -2.0, -1.0, -0.5, 0.6 };
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void flareMain(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id.xy >= gParams.targetExtent))
+    {
+        return;
+    }
+    float2 extent = float2(gParams.targetExtent);
+    float2 center = 0.5 * extent;
+    float2 p = float2(id.xy) + 0.5;
+    float3 ghosts = float3(0.0);
+    for (int k = 0; k < 4; ++k)
+    {
+        float s = kGhostScales[k];
+        float2 q = center + (p - center) / s;
+        if (all(q >= 0.0) && all(q < extent))
+        {
+            ghosts += bilinear(gParams.source, q * 0.25, gParams.sourceExtent) / (s * s);
+        }
+    }
+    float4 scene = gStorageTextures[gParams.added][id.xy];
+    gStorageTextures[gParams.target][id.xy] = float4(lerp(scene.rgb, 0.25 * ghosts, gParams.intensity), scene.a);
 }

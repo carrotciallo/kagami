@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Output-path tests (docs/prototype.md A5c, A10): ACES 2.0 against OpenColorIO references,
-// neutrality of a white surface under a D65 sun, PQ test-pattern levels, and bloom energy
-// conservation (docs/rendering.md §11).
+// neutrality of a white surface under a D65 sun, PQ test-pattern levels, and bloom and flare
+// energy conservation (docs/rendering.md §11).
 
 #include "renderer_fixtures.hpp"
 
@@ -200,6 +200,46 @@ TEST_CASE("Bloom conserves the mean scene radiance within 1 % and spreads a brig
     CHECK(green(plain, 240 + 32, 135) == 0.0F);
     CHECK(green(bloomed, 240 + 32, 135) > 0.0F);
     CHECK(green(bloomed, 240, 135) < green(plain, 240, 135));
+}
+
+TEST_CASE("Flare ghosts keep the scene radiance within 1 % and mirror an off-axis emitter") {
+    constexpr platform::Extent kFlareExtent{.width = 480, .height = 270};
+    const RendererFixture f;
+    const renderer::MeshId quad = f.addMesh(makeQuad());
+    const renderer::MaterialId emitter = f.addMaterial({.emissive = {1000.0F, 1000.0F, 1000.0F}});
+    // About 60 px right of the center: ghosts at -120, -60, -30 and +36 px stay on screen.
+    const renderer::Placement place = placeAt({0.73, 0.0, 0.0}, {0.2F, 0.2F, 1.0F});
+    const std::array instances{renderer::InstanceDesc{
+        .mesh = quad, .material = emitter, .current = place, .previous = place}};
+    const renderer::CameraDesc camera = cameraAt({0.0, 0.0, 3.0});
+    renderer::FrameDesc frame{.camera = camera,
+                              .previousCamera = camera,
+                              .instances = instances,
+                              .accumulation = renderer::Accumulation::Converge};
+    const renderer::FrameTarget target{.extent = kFlareExtent, .readbacks = Readback::Radiance};
+    const auto plain = f.render(frame, target);
+    frame.flare = 0.5F;
+    const auto flared = f.render(frame, target);
+    REQUIRE(plain.radiance.size() == flared.radiance.size());
+
+    double plainSum = 0.0;
+    double flaredSum = 0.0;
+    for (std::size_t i = 0; i < plain.radiance.size(); i += 4) {
+        plainSum += plain.radiance[i + 1];
+        flaredSum += flared.radiance[i + 1];
+    }
+    CAPTURE(plainSum);
+    CAPTURE(flaredSum);
+    CHECK(plainSum > 0.0);
+    CHECK(std::abs(flaredSum - plainSum) <= 0.01 * plainSum);
+
+    // The s = -1 ghost mirrors the emitter through the center; the emitter loses energy to it.
+    const auto green = [&](const renderer::FrameReadback& r, std::uint32_t x, std::uint32_t y) {
+        return r.radiance[(((std::size_t{y} * kFlareExtent.width) + x) * 4) + 1];
+    };
+    CHECK(green(plain, 240 - 60, 135) == 0.0F);
+    CHECK(green(flared, 240 - 60, 135) > 0.0F);
+    CHECK(green(flared, 240 + 60, 135) < green(plain, 240 + 60, 135));
 }
 
 } // namespace kagami::test

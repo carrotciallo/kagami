@@ -1426,7 +1426,7 @@ default except exposure, and every effect is quality-gated.
 | Auto-exposure | 128-bin log2 luminance histogram over [−8, +20] EV, center-weighted, ignoring the bottom 50 % and the top 2 %. Exponential adaptation with time constants 0.3 s (brightening) and 1.0 s (darkening). Snaps on `resetHistory`. Manual `ev100` stays the default |
 | Bloom | `FrameDesc::bloom` (0 off; about 0.04 typical). Six f32 levels from half resolution down, each the previous halved and rounded up with a 4×4 `[1 3 3 1]` tent; summed back up as `up_i = down_i + bilinear(up_{i+1})` on the exact 2× grid; composited as `lerp(scene, bilinear(up_0) / 6, intensity)` into the native radiance. Each filter keeps the mean, so the composite conserves energy except what the coarsest levels smear past the border (measurable only on images far below 480×270). Storage loads, no sampler: 6 down, 5 up and 1 composite pass (`post.cpp`), about 0.16 ms at 1440p (RX 7900 XT, `kagami_mirror0 --perf`) |
 | Glare | Aperture-diffraction starburst (blade count from `Camera`) applied to the bloom mips |
-| Flare | Up to 4 ghosts along the optical axis; High and Ultra only |
+| Flare | `FrameDesc::flare` (0 off; callers enable it on High and Ultra only). Four ghosts through the native center at scales −2, −1, −0.5 and 0.6: ghost k at p shows bloom level 1 at `c + (p − c) / s_k`, divided by `s_k²` so each keeps its energy, and `lerp(scene, mean(ghosts), intensity)` takes that energy from the image. Light whose ghost lands off screen is lost. One `flare` pass before `bloom_up`; flare alone builds only bloom levels 0 and 1, about 0.15 ms at 1440p (RX 7900 XT, `kagami_mirror0 --perf`) |
 | Vignette | Natural `cos⁴` falloff from the field of view, plus an artistic strength; inside `drt` |
 | DoF / tilt-shift | Thin-lens circle of confusion from focal length, f-number and focus distance. Half-resolution gather with near/far separation, using `depth_native`. Tilt-shift tilts the focus plane by `tiltShift` (pitch, yaw) |
 | Motion blur | Tile-max velocity over 20 px tiles, 8 samples, from `motion_native` and the camera shutter angle |
@@ -1435,7 +1435,7 @@ default except exposure, and every effect is quality-gated.
 `tiltShift`. Their defaults disable DoF and motion blur.
 
 **Gates**:
-- bloom energy conserved within 1 %;
+- bloom and flare energy conserved within 1 % (`renderer_color_test.cpp`, 480×270);
 - an in-focus plane under DoF has FLIP ≤ 0.01 against the no-DoF image;
 - a static scene under motion blur is unchanged;
 - auto-exposure converges to within 0.25 EV of the histogram target in 3 time constants;

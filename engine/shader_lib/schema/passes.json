@@ -976,12 +976,12 @@
       "name": "BloomParams",
       "gpu": true,
       "push_constant": true,
-      "doc": "One step of the bloom chain (shaders/bloom.slang, docs/rendering.md §11).",
+      "doc": "One step of the bloom chain, or the flare ghosts (shaders/bloom.slang, docs/rendering.md §11).",
       "fields": [
         {
           "name": "source",
           "type": "uint32",
-          "doc": "Storage slot read: the previous level (down), the next smaller level's sum (up, composite)."
+          "doc": "Storage slot read: the previous level (down), the next smaller level's sum (up, composite), level 1 (flare)."
         },
         {
           "name": "target",
@@ -991,7 +991,7 @@
         {
           "name": "added",
           "type": "uint32",
-          "doc": "Up: this level's downsample, added to the upsampled source. Composite: the scene radiance."
+          "doc": "Up: this level's downsample, added to the upsampled source. Composite and flare: the scene radiance."
         },
         {
           "name": "sourceExtent",
@@ -1004,7 +1004,7 @@
         {
           "name": "intensity",
           "type": "float",
-          "doc": "Composite: lerp(scene, bloom, intensity)."
+          "doc": "Composite: lerp(scene, bloom, intensity). Flare: lerp(scene, ghosts, intensity)."
         }
       ]
     },

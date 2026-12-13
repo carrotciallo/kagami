@@ -230,8 +230,9 @@ struct Pipelines {
     rhi::PipelineHandle bloomDown;
     rhi::PipelineHandle bloomUp;
     rhi::PipelineHandle bloomComposite;
+    rhi::PipelineHandle flare;
 
-    [[nodiscard]] std::array<rhi::PipelineHandle, 55> all() const {
+    [[nodiscard]] std::array<rhi::PipelineHandle, 56> all() const {
         return {visbuffer,
                 visbufferMasked,
                 translucent,
@@ -286,6 +287,7 @@ struct Pipelines {
                 bloomDown,
                 bloomUp,
                 bloomComposite,
+                flare,
                 taau};
     }
 };
@@ -636,8 +638,9 @@ private:
     [[nodiscard]] float controlScale(const Taau& taau);
     /// Sets `ids.output`: `ids.radiance`, or in an upscaled frame its TAAU upscale.
     void declareTaau(bool reset);
-    /// Bloom (post.cpp, §11): blends the bloom chain into `ids.output`; 0 declares nothing.
-    void declareBloom(float intensity);
+    /// Bloom and flare (post.cpp, §11): blend into `ids.output`; an intensity of 0 skips the
+    /// effect.
+    void declarePost(float bloom, float flare);
     /// Temporal and Mean (translucent.cpp): forward translucency over `ids.radiance`. Converge
     /// frames have no translucent draws: the reference traces those instances itself.
     void declareTranslucent(bool reset);

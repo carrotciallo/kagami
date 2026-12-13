@@ -417,7 +417,7 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     }
     declareTranslucent(frame.resetHistory);
     declareTaau(resetFilters);
-    declareBloom(frame.bloom);
+    declarePost(frame.bloom, frame.flare);
     declareOutput(frame, target);
     finishSky();
     finishFog();
