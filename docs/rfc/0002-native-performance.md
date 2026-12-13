@@ -100,6 +100,17 @@ no spills. GI trace went from 256:137K:5 to 3 subgroups with 20 KiB LDS; VGPR co
 does not explain it. DI reuse 240:105K:6 and GI reuse 192:57K:8 are similar. Specular improved
 from 240:170K:3 but costs only 0.82 ms at 4K in this room.
 
+After direction 1 (`edb9311`, 2026-12-13), the table above describes the **extended** material
+variants. The A4 room runs the base variants, which report: DI candidates 144:84K:10, DI reuse
+144:53K:10, GI trace 168:70K:8, specular 168:65K:8, cache update 168:36K:9 and GI reuse
+192:59K:8, none spilling. The extended GI trace is now 256:140K:5 without spills. Spills remain
+only in the glass and translucent variants: GI trace through glass 256:196K:3 (12 spilled
+VGPRs), cache update through glass 256:133K:4 (76), translucent 256:177K:5 (106) and translucent
+resolve 256:180K:4 (142). Pipelines compiled asynchronously in this run, so each stats block was
+matched to its shader by code size (disassembly bytes plus at most 1.8 KB of constants, with no
+ambiguous match). A DI reuse VGPR cut for A4 therefore has no occupancy to win; the remaining
+pressure is in the glass and translucent paths.
+
 ### 3.2 Queries and traversal sensitivity
 
 Queries per **output pixel**, closest + first-hit visibility. Separate counter build: at both
@@ -135,7 +146,8 @@ Last-frame native 4K allocation charges (MiB): geometry 3.5, textures 80.8, acce
 structures 12.4, transient targets **4930.6**, staging 0.7. Total 5028.0, versus driver
 5301.5 device-local; different accounting, not additive. Transients exceed the 1536 MiB default
 even at native 1440p. The temporary 6144 MiB cap is not a tier recommendation. A proposed
-5.5 GiB pool leaves ~701 MiB above A4; a 12 GB tier still needs real-content tests.
+5.5 GiB pool leaves ~701 MiB above A4. It is now the 12 GB tier (§6 step 4), checked with
+native 4K A4 only; heavier content is untested.
 
 ### 3.4 4K tail and captures
 
@@ -155,6 +167,43 @@ its cause: submission, synchronization and unrelated scheduling are not distingu
 Separate headless Sway presentation runs captured 1080p and 4K RGP traces with
 `MESA_VK_TRACE=rgp MESA_VK_TRACE_FRAME=66` and instruction timing enabled. No RGP viewer or
 AMD RGA installed (the local `rga` is ripgrep-all); no dynamic occupancy or ISA timing decoded.
+
+### 3.5 Denoiser floor (direction 7, 2026-12-13)
+
+Native 4K A4 at `43db6d2`, release, RADV, 12 GB tier, TAAU 1.0, two runs of 400 frames per
+variant (medians agreed within 0.02 ms). Each variant was a local shader edit, reverted after the
+run; the camera is static.
+
+| Variant | `dn_temporal` | `dn_atrous` (each) | `dn_stabilize` |
+| :--- | ---: | ---: | ---: |
+| Baseline | 3.18 | 0.88 | 1.50 |
+| Temporal: center sample only (no 3×3 firefly and moment window) | 3.21 | — | — |
+| Temporal: no history reprojection (as with `reset`) | 2.13 | — | — |
+| À-trous: taps reuse the center geometry (no G-buffer reads per tap) | — | 0.86 | — |
+| À-trous: copy only (no filtering) | — | 0.62 | — |
+| Stabilize: no aerial perspective or froxel fog | — | — | 1.26 |
+| Stabilize: no 3×3 YCoCg clamp | — | — | 1.25 |
+
+The passes are bound by full-screen reads and writes, not by their filters. Neighborhood reads
+hit the cache (the 3×3 windows and per-tap geometry cost ≤ 0.03 ms). A copy-only à-trous
+iteration costs 70 % of a real one, and temporal without reprojection still costs 2.13 ms for
+its nine output targets. Consequences:
+
+- **Confidence early outs** cannot go below the copy floor: a skipped pixel still moves its
+  value to the next ping-pong target. They would save at most the 0.26 ms filter share per
+  iteration, and only where whole waves skip. On this static camera every pixel converges, so
+  the benchmark would overstate the gain.
+- **Fusing iterations** through groupshared tiles removes round trips but recomputes halos:
+  fusing all three iterations with 16×16 tiles reads a 30×30 input and filters 784 + 576 + 256
+  pixels per 256 outputs (about 40 KiB of LDS). The estimated net gain is 0.4–1.0 ms at 4K, at the
+  cost of occupancy.
+- **Byte trimming** (the filtered pair duplicates the slow history's RGB; the stable history's
+  w duplicates the hit distance in `dn_fast`) saves about 0.1–0.2 ms.
+
+The whole denoiser is 7.3 ms of a 38–41 ms native 4K frame, and its realistic ceiling is about
+1–1.5 ms. GI trace and reuse (15.1 ms) and DI candidates and reuse (10.6 ms) dominate. Direction 7
+is therefore deferred behind the lighting passes; fusion stays an option if the denoiser grows
+(for example with RFC 0003's key-visibility signal).
 
 ## 4. Literature (2026-12-12 survey, primary sources read)
 
@@ -192,8 +241,8 @@ not predicted savings. The scopes overlap. Re-measure each change against the sa
 | 1 | Material-class split and lean opaque paths | Six tracing passes cost 46.02 ms. Start with the 7.46 ms GI trace regression, 3 subgroups/SIMD and cache spills. Test specialization against the current layered path, not a rollback. | Low if equivalent; furnace, BRDF, R-GI |
 | 8 | Decouple diffuse GI sampling from native output | GI trace + reuse cost 29.25 ms (51 %). Halving both at ideal linear scaling would save 14.63 ms before reconstruction, insufficient alone. Prototype as a tier: `GiRate` Checkerboard and Quarter ([rendering.md §5.2.1](../rendering.md#521-sparse-gi-rates-quality-tier)). Measured at native 4K: frame 38.64 → 32.79 ms (Checkerboard) and 29.19 ms (Quarter), every gate passing with the Full bounds. | Medium; R-GI, D-a to D-c, T |
 | 2 | Audit visibility and ray budgets | [8×4 GI groups](../rendering.md#522-visibility-and-dispatch-cost) vs `d0d21a0`, native TAAU 1.0: Full frame 10.059 → 9.932 ms at 1080p, 38.756 → 38.211 ms at 4K (trace 9.761 → 9.236, reuse 5.565 → 5.487). GI reuse still needs ~1.93 queries/pixel at 4K: MIS and final visibility differ. Keep first-hit termination, current-frame tests and 8×8 DI candidates/reuse. | Low; R-DI, R-GI |
-| 3 | Reciprocal spatial reuse | GI and DI reuse cost 7.79 and 7.07 ms. Only part is reciprocal. Measure pair communication and MIS weights; no transfer of the paper's 1.63×. | Medium; R-DI, R-GI, D-c |
-| 7 | Denoiser restructure | 7.42 ms total; temporal alone costs 3.19 ms vs 2.73 for all three filters. Test confidence-based early outs after M6 v2. | Medium; D-a to D-c, T |
+| 3 | Reciprocal spatial reuse | **Rejected (2026-12-13).** Both reuses use the reconnection shift, so a shift costs no ray; pairing can only share visibility rays. Ablations at native 4K, `cbd04e3`, release, 3 runs each (2 for the bound): `gi_reuse` 5.42 ms; without its MIS visibility ray 3.57 ms, without the final ray 4.01 ms. In a pair A↔B, A's MIS ray (B → A's sample) is the final ray of B only when B selects A's sample. Skipping every such final ray (biased, as a bound) gives 5.30 ms: −0.12 ms, because a wave saves time only when all its lanes skip. `di_reuse` 5.08 ms, 4.19 ms without both MIS rays; its final ray is the shading shadow ray. Neither bound pays for a thread-per-pair restructure. | — |
+| 7 | Denoiser restructure | **Deferred (2026-12-13).** Bandwidth-bound (§3.5): copy-only à-trous costs 0.62 of 0.88 ms, temporal without reprojection 2.13 of 3.18 ms. Ceiling about 1–1.5 ms of 7.3 ms at native 4K; early outs cannot pass the copy floor. | Medium; D-a to D-c, T |
 | 6 | BVH quality and ray ordering | GI replay is traversal-sensitive, but repeats do not measure incoherence. Inspect SQTT and BVHs before building a proxy hierarchy; no inline SER. | High; R-GI, T |
 | 4 | Cache prefiltering and short-ray key | Quality first. Training + resolve cost ~1.36 ms; no measurement yet of savings from fewer misses. Do not restore the leaky L + 2 fallback. | Medium; thin-wall R-GI |
 | 5 | Async cache overlap | VisBuffer is only 0.28 ms and training needs current surfaces. Check dependencies and the queue gap first; it is not free overlap. | Medium; sync validation, p95 |
@@ -208,7 +257,7 @@ Sampling rates belong to the quality tiers, not to fixed engine constants. Each 
 signal, the rate (full, checkerboard or half), the ray and bounce budget, and the denoiser
 configuration. Output resolution stays native in every tier. Every tier keeps its own quality
 gates against the Converge reference, so a tier's trade-off is measured, not assumed. The tier
-table is written into the LLD (§12) once step 1 of the plan has measured the costs.
+table is [rendering.md §12.1](../rendering.md#121-quality-tiers).
 
 ## 6. Plan
 
@@ -216,14 +265,16 @@ table is written into the LLD (§12) once step 1 of the plan has measured the co
    instruction analysis, RRA and a causal diagnosis of the older tail remain open.
 2. **Low-risk items first**: directions 1 and 2, each gated by every existing quality gate. Speed
    never trades a gate silently.
-3. **Prototypes**: start the tier experiment (8) alongside step 2, then 3 and 7. Investigate
-   6 before implementation. Keep 4 as quality work, 5 conditional, 9 time-boxed.
+3. **Prototypes**: start the tier experiment (8) alongside step 2 (both done); 3 was measured and
+   rejected, 7 measured and deferred (§3.5). Investigate 6 before implementation. Keep 4 as quality work, 5 conditional, 9
+   time-boxed.
 4. **Gate it**: once step 1 lands, add native-resolution frame targets for 1080p and 4K to the
-   LLD (§12) next to the A4 gate. Add a 12 GB memory tier so that native 4K fits.
+   LLD (§12) next to the A4 gate. The 12 GB memory tier (`rhi::k12GbMemoryBudgets`,
+   `kagami_mirror0 --memory 12gb`) is in: native 4K A4 charges 4930.6 of its 5632 MiB of
+   transient targets (2026-12-13).
 
 Placement relative to [rendering.md §13](../rendering.md#13-milestones): steps 1 and 2 start now
 and run alongside M7 (fog) and M8 (output and post-processing), which touch different passes.
-Step 3 (directions 3, 4, 7, 8) lands before M9, because M9 freezes the §12 budgets and runs the
+Step 3 (directions 4 and 8; 7 is deferred) lands before M9, because M9 freezes the §12 budgets and runs the
 external audit; budgets and an audit taken before the lighting passes are restructured would
-have to be redone. Direction 9 is a time-boxed spike after M9. Direction 7 waits for the M6 v2
-denoiser to be accepted.
+have to be redone. Direction 9 is a time-boxed spike after M9.

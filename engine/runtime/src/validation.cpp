@@ -1,11 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "validation.hpp"
 
+#include "physics_sync.hpp"
+#include "script_host.hpp"
+
 #include <kagami/core/math.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <format>
+#include <string>
+#include <string_view>
+#include <utility>
 
 namespace kagami::runtime {
 namespace {
@@ -91,6 +100,108 @@ Result<void> validateSun(const Registry& registry, Entity self, const Light& lig
     return {};
 }
 
+namespace {
+
+/// `validate(component)` when the entity has a T; the error names the component.
+template <typename T, typename F>
+[[nodiscard]] Result<void> checkComponent(const Registry& registry, Entity entity,
+                                          std::string_view name, F&& validate) {
+    const T* component = registry.get<T>(entity);
+    if (component == nullptr) {
+        return {};
+    }
+    Result<void> valid = std::forward<F>(validate)(*component);
+    if (!valid) {
+        return makeError(valid.error().code, std::format("{}: {}", name, valid.error().message));
+    }
+    return {};
+}
+
+} // namespace
+
+Result<void> validateEntity(const Registry& registry, Entity entity) {
+    const auto* body = registry.get<RigidBody>(entity);
+    const auto* character = registry.get<Character>(entity);
+    if (body != nullptr && character != nullptr) {
+        return makeError(ErrorCode::InvalidArgument, std::string(kBodyOrCharacter));
+    }
+    const std::array checks{
+        checkComponent<Transform>(registry, entity, "Transform",
+                                  [](const Transform& transform) -> Result<void> {
+                                      if (auto valid = validated(transform); !valid) {
+                                          return std::unexpected(valid.error());
+                                      }
+                                      return {};
+                                  }),
+        checkComponent<RigidBody>(registry, entity, "RigidBody", validateRigidBody),
+        checkComponent<Character>(registry, entity, "Character", validateCharacter),
+        checkComponent<CharacterInput>(registry, entity, "CharacterInput", validateCharacterInput),
+        checkComponent<Light>(registry, entity, "Light", validateLight),
+        checkComponent<Spin>(registry, entity, "Spin",
+                             [&](const Spin& spin) -> Result<void> {
+                                 if (auto valid = validateSpin(spin); !valid) {
+                                     return valid;
+                                 }
+                                 return validateSpinBody(body, character);
+                             }),
+        checkComponent<ParticleEmitter>(registry, entity, "ParticleEmitter",
+                                        validateParticleEmitter),
+        checkComponent<Script>(
+            registry, entity, "Script",
+            [](const Script& script) -> Result<void> {
+                if (validScriptName(std::string_view(
+                        script.name.data(), strnlen(script.name.data(), script.name.size())))) {
+                    return {};
+                }
+                return makeError(ErrorCode::InvalidArgument,
+                                 "names are 1-63 bytes of [A-Za-z0-9_.-]");
+            }),
+        checkComponent<ScriptState>(
+            registry, entity, "ScriptState",
+            [](const ScriptState& state) -> Result<void> {
+                if (std::ranges::all_of(state.values, [](double v) { return std::isfinite(v); })) {
+                    return {};
+                }
+                return makeError(ErrorCode::InvalidArgument, "values must be finite");
+            }),
+    };
+    for (const Result<void>& check : checks) {
+        if (!check) {
+            return check;
+        }
+    }
+    return {};
+}
+
+Result<void> validateLoaded(const Registry& registry) {
+    if (auto fog = validateFog(registry.resource<Fog>()); !fog) {
+        return fog;
+    }
+    if (auto camera = validateCamera(registry.resource<Camera>()); !camera) {
+        return camera;
+    }
+    bool sun = false;
+    for (const Entity e : registry.entities()) {
+        if (auto valid = validateEntity(registry, e); !valid) {
+            return makeError(valid.error().code,
+                             std::format("entity {}: {}", e.packed(), valid.error().message));
+        }
+        const auto* light = registry.get<Light>(e);
+        if (light != nullptr && light->kind == LightKind::Sun && std::exchange(sun, true)) {
+            return makeError(ErrorCode::InvalidArgument, "a world holds at most one Sun light");
+        }
+    }
+    return {};
+}
+
+Result<void> validateSpinBody(const RigidBody* body, const Character* character) {
+    if ((body != nullptr && body->motion != MotionType::Kinematic) || character != nullptr) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "Spin needs an entity without physics or a kinematic rigid body");
+    }
+    return {};
+}
+
 Result<void> validateParticleEmitter(const ParticleEmitter& emitter) {
     const auto unit = [](float v) { return std::isfinite(v) && v >= 0.0F && v <= 1.0F; };
     const auto unitColor = [&unit](const Vec3& c) { return unit(c.x) && unit(c.y) && unit(c.z); };
@@ -124,6 +235,35 @@ Result<void> validateFog(const Fog& fog) {
         return makeError(
             ErrorCode::InvalidArgument,
             "fog needs density >= 0, heightFalloff >= 0, albedo in [0, 1] and |g| < 1");
+    }
+    return {};
+}
+
+Result<void> validateCamera(const Camera& camera) {
+    constexpr float kMaxEv100 = 30.0F;
+    constexpr std::uint32_t kMaxBlades = 16;
+    const auto finite = [](float v) { return std::isfinite(v); };
+    const auto tilt = [](float v) { return std::isfinite(v) && std::abs(v) < 0.5F * kPi; };
+    const bool view = finite(camera.verticalFov) && camera.verticalFov > 0.0F &&
+                      camera.verticalFov < kPi && finite(camera.ev100) &&
+                      std::abs(camera.ev100) <= kMaxEv100;
+    const bool lens =
+        finite(camera.focalLength) && camera.focalLength > 0.0F && finite(camera.fNumber) &&
+        (camera.fNumber == 0.0F || camera.fNumber >= 0.5F) && finite(camera.focusDistance) &&
+        camera.focusDistance > 0.0F && finite(camera.shutterAngle) && camera.shutterAngle >= 0.0F &&
+        camera.shutterAngle <= 2.0F * kPi &&
+        (camera.bladeCount == 0 || (camera.bladeCount >= 3 && camera.bladeCount <= kMaxBlades)) &&
+        tilt(camera.tiltShift.x) && tilt(camera.tiltShift.y);
+    if (auto pose = validated(Transform{.position = camera.position, .rotation = camera.rotation});
+        !pose) {
+        return makeError(pose.error().code, std::format("camera {}", pose.error().message));
+    }
+    if (!view || !lens) {
+        return makeError(
+            ErrorCode::InvalidArgument,
+            "camera needs 0 < fov < pi, EV100 in [-30, 30], focalLength > 0, fNumber 0 "
+            "or >= 0.5, focusDistance > 0, shutterAngle in [0, 2pi], bladeCount 0 or "
+            "3..16 and |tiltShift| < pi/2");
     }
     return {};
 }

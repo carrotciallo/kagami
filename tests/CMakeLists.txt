@@ -82,6 +82,7 @@ add_executable(kagami_schemac_tests
     "${PROJECT_SOURCE_DIR}/tools/schemac/emit_cpp_serializer.cpp"
     "${PROJECT_SOURCE_DIR}/tools/schemac/emit_slang.cpp"
     "${PROJECT_SOURCE_DIR}/tools/schemac/emit_json_schema.cpp")
+target_include_directories(kagami_schemac_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
 target_include_directories(kagami_schemac_tests PRIVATE "${PROJECT_SOURCE_DIR}/tools/schemac")
 target_link_libraries(kagami_schemac_tests PRIVATE kagami::core doctest::doctest_with_main)
 kagami_configure_target(kagami_schemac_tests)
@@ -152,7 +153,8 @@ add_test(NAME core.assert
 # White-box tests include private backend headers from engine/platform/src.
 add_executable(kagami_platform_tests platform/platform_test.cpp)
 target_link_libraries(kagami_platform_tests PRIVATE kagami::platform doctest::doctest_with_main)
-target_include_directories(kagami_platform_tests PRIVATE "${PROJECT_SOURCE_DIR}/engine/platform/src")
+target_include_directories(kagami_platform_tests PRIVATE "${PROJECT_SOURCE_DIR}/engine/platform/src"
+                                                    "${CMAKE_CURRENT_SOURCE_DIR}/support")
 kagami_configure_target(kagami_platform_tests)
 add_test(NAME platform.unit COMMAND kagami_platform_tests)
 
@@ -238,6 +240,10 @@ add_test(NAME runtime.unit COMMAND kagami_runtime_tests)
 # ctest because a wall-clock threshold would be machine-dependent.
 add_executable(kagami_canonical_bench runtime/canonical_bench.cpp)
 target_link_libraries(kagami_canonical_bench PRIVATE kagami::runtime)
+if(MINGW)
+  # libstdc++ on Windows keeps std::print's terminal support in libstdc++exp.
+  target_link_libraries(kagami_canonical_bench PRIVATE stdc++exp)
+endif()
 kagami_configure_target(kagami_canonical_bench)
 
 # Phase 5b replay gate: record a 10-minute (36000-tick) physics session once, then replay it in
@@ -263,6 +269,7 @@ add_executable(kagami_agent_mcp_tests agent_mcp/perception_test.cpp agent_mcp/st
                                        agent_mcp/tools_test.cpp)
 target_link_libraries(kagami_agent_mcp_tests PRIVATE
     kagami::agent_mcp kagami_stb doctest::doctest_with_main)
+target_include_directories(kagami_agent_mcp_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
 kagami_configure_target(kagami_agent_mcp_tests)
 add_test(NAME agent_mcp.unit COMMAND kagami_agent_mcp_tests)
 
@@ -587,14 +594,15 @@ if(UNIX)
             ENVIRONMENT "${_kagami_gpu_test_env};KAGAMI_WESTON_RENDERER=gl;KAGAMI_LIBDECOR_FALLBACK=1;MESA_VK_WSI_PRESENT_MODE=mailbox")
     endforeach()
     # MCP over real stdio: every request answered, no tool error, no validation message.
+    # tests/support/mcp_smoke.cmake checks every response by id and the exit status.
     add_test(NAME apps.mirror0.mcp
-        COMMAND sh -c "\"$1\" --probe-only && exec \"$2\" --offscreen --mcp --validation sync < \"$3\"" sh
-                $<TARGET_FILE:kagami_renderer_gpu_tests> $<TARGET_FILE:kagami_mirror0>
-                "${CMAKE_CURRENT_SOURCE_DIR}/data/mcp_smoke.jsonl")
+        COMMAND sh -c "\"$1\" --probe-only && exec \"$2\" -DAPP=\"$3\" -DINPUT=\"$4\" -P \"$5\"" sh
+                $<TARGET_FILE:kagami_renderer_gpu_tests> ${CMAKE_COMMAND} $<TARGET_FILE:kagami_mirror0>
+                "${CMAKE_CURRENT_SOURCE_DIR}/data/mcp_smoke.jsonl"
+                "${CMAKE_CURRENT_SOURCE_DIR}/support/mcp_smoke.cmake")
     set_tests_properties(apps.mirror0.mcp PROPERTIES
         SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu.other FIXTURES_REQUIRED mirror0_assets
-        PASS_REGULAR_EXPRESSION "\"id\":5,\"result\":{\"content\""
-        FAIL_REGULAR_EXPRESSION "${_kagami_validation_log_pattern};\"isError\":true;\"error\":{"
+        FAIL_REGULAR_EXPRESSION "${_kagami_validation_log_pattern}"
         ENVIRONMENT "${_kagami_gpu_test_env}")
     # A4 budgets on the development GPU (RDNA 3); timings are meaningless under sanitizers.
     if(NOT KAGAMI_SANITIZER)
@@ -715,3 +723,25 @@ if(UNIX)
             ENVIRONMENT "${_kagami_gpu_test_env}")
     endforeach()
 endif()
+
+# The MCP smoke checker (apps.mirror0.mcp) on canned output: a valid run passes; a missing or
+# duplicate response or a failing exit status is reported.
+set(_kagami_smoke_check "${CMAKE_CURRENT_SOURCE_DIR}/support/mcp_smoke.cmake")
+add_test(NAME tests.mcp_smoke_check.ok
+    COMMAND ${CMAKE_COMMAND} -DOUTPUT_FILE=${CMAKE_CURRENT_SOURCE_DIR}/data/mcp_smoke_responses.jsonl
+            -DEXIT_CODE=0 -P ${_kagami_smoke_check})
+foreach(_case IN ITEMS "missing4|request 4: 0 responses" "duplicate3|request 3: 2 responses"
+                       "responses|exit status 1")
+    string(REPLACE "|" ";" _case "${_case}")
+    list(GET _case 0 _file)
+    list(GET _case 1 _expected)
+    set(_exit 0)
+    if(_file STREQUAL "responses")
+        set(_exit 1)
+    endif()
+    add_test(NAME tests.mcp_smoke_check.${_file}_exit${_exit}
+        COMMAND ${CMAKE_COMMAND} -DOUTPUT_FILE=${CMAKE_CURRENT_SOURCE_DIR}/data/mcp_smoke_${_file}.jsonl
+                -DEXIT_CODE=${_exit} -P ${_kagami_smoke_check})
+    set_tests_properties(tests.mcp_smoke_check.${_file}_exit${_exit} PROPERTIES
+        PASS_REGULAR_EXPRESSION "${_expected}")
+endforeach()

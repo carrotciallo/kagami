@@ -71,7 +71,9 @@ queries (`World::castRay`, `World::overlapBox`) before applying it:
   Members ignore one another wherever they are, so entities spawned on one spot line up cleanly.
   It fails before moving anything when the spacing is below what neighbors need along the row,
   or when any member has no support or would penetrate a body. All placements are computed
-  first and then applied in the caller's transaction or a private one.
+  first and then applied in the caller's transaction or a private one. The time budget is
+  checked once before the first move: a private transaction ends within the call, and an expired
+  caller transaction refuses the whole row.
 - **Body and mesh origins.** A `RigidBody` is centered on the entity origin. A mesh whose origin
   is at its base (such as the plinth) therefore sits half its height above its body once the
   body is rested, and whatever is rested on the body is hidden inside the mesh. Until the

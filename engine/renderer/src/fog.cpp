@@ -71,7 +71,7 @@ Result<void> Renderer::Impl::prepareFog(bool enabled, bool reset, gpu::FrameCons
     constants.flags |= gpu::kFrameFroxelFog;
     constants.fogScattering = device->sampledIndex(fog.scattering);
     constants.fogSource = device->sampledIndex(fog.source[1 - fog.parity]);
-    constants.fogSampler = device->samplerIndex(fog.sampler);
+    constants.fogSampler = device->samplerIndex(clampSampler);
     return {};
 }
 
@@ -79,7 +79,6 @@ void Renderer::Impl::destroyFog() const {
     for (const rhi::TextureHandle t : {fog.source[0], fog.source[1], fog.scattering}) {
         device->destroyTexture(t);
     }
-    device->destroySampler(fog.sampler);
 }
 
 void Renderer::Impl::declareFog() {

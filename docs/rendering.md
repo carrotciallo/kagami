@@ -94,6 +94,9 @@ nominal scale (High: 0.75 of native). Dynamic resolution only lowers the scale f
 - 80 MiB for the cache.
 
 That totals ≤ 1.0 GiB of targets, inside the existing `TransientTargets` category (1536 MiB).
+Native 4K internal resolution needs about 4.9 GiB of targets. The 12 GB memory tier
+(`rhi::k12GbMemoryBudgets`, `kagami_mirror0 --memory 12gb`; RFC 0002 §3.3) raises
+`TransientTargets` to 5632 MiB and leaves the other categories at the baseline.
 Phase 7b enforces the 8 GB total under VMA caps. The Mirror-0 Rgba32F `direct`, `incident` and
 `history` targets are removed.
 
@@ -510,8 +513,10 @@ only further bounces from the cache.
 - The M6 opaque control uses the glass view with transmission zero, 64 TAAU frames at scale 1
   (last 16 averaged) against 1024 spp Converge. With §4.2 temporal visibility and the miss
   bounce below, capped means rose from 0.959 to 0.971 on the floor, 0.943–0.949 to
-  0.964/0.972/0.969 on the spheres and 0.905 to 0.962 on the box (#58). Lower bounds in that
-  order are 0.96, 0.955, 0.96, 0.96 and 0.95; all upper bounds remain 1.05.
+  0.964/0.972/0.969 on the spheres and 0.905 to 0.962 on the box (#58). Sharper TAAU (§7.1,
+  `dn_temporal` on the unjittered grid) stopped the lit floor bleeding into them: 0.968, 0.963,
+  0.970, 0.958 and 0.958 in the same order. Lower bounds are 0.96, 0.955, 0.96, 0.955 and 0.95;
+  all upper bounds remain 1.05.
 - Each vertex adds its indirect estimate, as `uint32` fixed point, to a staging accumulation buffer
   (32 MiB) with `InterlockedAdd`.
 - `cache_resolve` folds the staging sums into an EMA capped at 32 samples, clears the staging
@@ -716,8 +721,11 @@ still absent, and non-finite pixels are not yet counted in `non_finite_pixels`.
 
 As built (M4), the prepass is fused into `dn_temporal` (one 3×3 read gives the firefly limit and
 the spatial moments), the stabilizer's history is reprojected in `dn_temporal` with the same taps,
-and `remodulate` is fused into `dn_stabilize`: three dispatch kinds, six dispatches, both signals
-in each.
+and `remodulate` is fused into `dn_stabilize`: three dispatch kinds, five dispatches, both signals
+in each. The moments and filter variances store standard deviations, not squares: exposed signals
+reach `kMaxSignal` (6·10⁴), and their squares above an exposed luminance of 256 overflow f16. The
+moments keep `(m1, σ)` and rebuild `m2 = σ² + m1²` per history tap, so the variance never comes
+from cancelling two rounded values.
 
 1. **`dn_prepass`**:
    - Firefly suppression: clamp each pixel's luminance to `mean + 3σ` of its **8 neighbors**,
@@ -743,7 +751,8 @@ in each.
      - Surface and virtual motion are blended by
        `w_virtual = 1 − smoothstep(0.2, 0.6, roughness)`.
      - A virtual tap is rejected if `|hd − hd'| / hd > 0.1` or `n·n' < cos 15°`; it then falls back
-       to surface motion. Mirror pixels restart instead (M4): their history at the surface motion
+       to surface motion. The test reads the texel under the unjittered virtual position, the
+       grid the history taps use (§7.1). Mirror pixels restart instead (M4): their history at the surface motion
        is the reflection of another point, which ghosts moving reflected objects.
      - Slow history is capped at `lerp(6, 32, smoothstep(0.05, 0.5, roughness))`.
    - **Antilag**: if `|slow − fast| > 2σ` (luminance), rescale slow onto fast and cut the history
@@ -755,7 +764,7 @@ in each.
        darkening.
      - Slow is rescaled onto fast rather than clamped to the band edge, which left a 2σ bias that
        the restarted average shed only harmonically.
-   - The first and second luminance moments are updated here. Pixels with history length < 4 use
+   - The first and second luminance moments are updated here. Pixels with history length < 3 use
      a 3×3 spatial moment estimate instead, fused into this pass.
 3. **`dn_atrous` ×3** (steps 1, 2, 4): a **3×3** kernel (9 taps) at step 1, then a 5-tap cross
    (centre 1/2, arms 1/8) at steps 2 and 4.
@@ -832,6 +841,16 @@ How the jittered and unjittered matrices are used:
 - `visbuffer` rasterizes with the jittered projection.
 - Motion is computed from the *unjittered* current and previous clip positions.
 - `resolve` reconstructs with the jittered `inverseViewProjection`, matching the rasterized pixels.
+- `dn_temporal` keeps the denoiser histories on the *unjittered* internal grid: it reprojects
+  with the motion alone, so each history texel averages its pixel's samples over the jitter
+  sequence and a still camera reads it texel-exact. Following the jitter (sampling the previous
+  frame at its jittered position) resampled the histories bilinearly every frame and blurred
+  edges over 6–8 pixels under TAAU; the #58 glass shadows read 1.33× their reference mean that
+  way, 0.97× now. The ReSTIR reservoirs still follow the jitter (nearest texel). The translucent
+  denoiser (§9.2) also still follows it: its histories are short (2–4 frames behind smooth
+  glass), and the unjittered variant measured no gain (glass view, 2026-12-13: smooth sphere
+  0.961 → 0.957 static, its moving error growing by 0.0070 instead of 0.0045). `accumulate`
+  (Mean and Converge) reads its history per pixel, without reprojection.
 - `pick` no longer reads the VisBuffer. It traces an unjittered primary `RayQuery` at native
   `(u, v)`, so it also sees glass and alpha-blended surfaces.
 
@@ -887,12 +906,12 @@ How the jittered and unjittered matrices are used:
 Converge reference. Static views are measured at frame 32; moving views per frame, at p95 ≤ the
 static bound + 0.03.
 
-| Scale | Mean FLIP | M5 measured (static, dolly p95) |
-| ---: | ---: | ---: |
-| 1.0 | ≤ 0.045 | 0.039, 0.057 |
-| 0.75 | ≤ 0.05 | 0.045, 0.063 |
-| 0.67 | ≤ 0.055 | 0.047, 0.066 |
-| 0.5 | ≤ 0.07 | 0.060, 0.085 |
+| Scale | Mean FLIP | M5 measured (static, dolly p95) | 2026-12-13, before / after unjittered `dn_temporal` (§7.1) |
+| ---: | ---: | ---: | ---: |
+| 1.0 | ≤ 0.045 | 0.039, 0.057 | 0.025, 0.043 / 0.023, 0.042 |
+| 0.75 | ≤ 0.05 | 0.045, 0.063 | 0.033, 0.049 / 0.029, 0.047 |
+| 0.67 | ≤ 0.055 | 0.047, 0.066 | 0.035, 0.052 / 0.030, 0.050 |
+| 0.5 | ≤ 0.07 | 0.060, 0.085 | 0.050, 0.071 / 0.044, 0.070 |
 
 The bounds were calibrated in M5. The original 0.03 and 0.04 at scales 1.0 and 0.75 sit below the
 denoiser's own residual on this view (D-a: 0.051 without TAAU).
@@ -1273,7 +1292,8 @@ grow with the sample count.
     - Glass shadows (#58): floor pixels with opaque-control direct-only Converge luminance
       below 0.01 (2085 pixels). Against glass Converge, the NoUpscale capped mean (last 16 of
       64 frames, 1024 spp references) rose from 0.627 to 0.949 with GI continuation; gate
-      [0.93, 1.05]. TAAU blends lit edges into the mask and is not a transport measurement.
+      [0.93, 1.05]. Under TAAU (scale 1) the same gate holds since `dn_temporal` reprojects on
+      the unjittered grid (§7.1); before, the blurred histories bled lit edges into the mask (1.33).
   - Composite (glass sphere, rough glass block, blended panel on a checkered floor; TAAU at scale
     1, static camera): mean FLIP 0.058, gated at 0.065 within the D-c bound. The same view with an
     opaque sphere measures 0.062: the floor's denoised sun-shadow penumbrae set the level, not the
@@ -1409,26 +1429,29 @@ default except exposure, and every effect is quality-gated.
 | Effect | Design |
 | :--- | :--- |
 | Auto-exposure | 128-bin log2 luminance histogram over [−8, +20] EV, center-weighted, ignoring the bottom 50 % and the top 2 %. Exponential adaptation with time constants 0.3 s (brightening) and 1.0 s (darkening). Snaps on `resetHistory`. Manual `ev100` stays the default |
-| Bloom | 6-level down/up chain composited as `lerp(scene, bloom, intensity)` (default 0.04), which conserves energy |
+| Bloom | `FrameDesc::bloom` (0 off; about 0.04 typical). Six f32 levels from half resolution down, each the previous halved and rounded up with a 4×4 `[1 3 3 1]` tent; summed back up as `up_i = down_i + bilinear(up_{i+1})` on the exact 2× grid; composited as `lerp(scene, bilinear(up_0) / 6, intensity)` into the native radiance. Each filter keeps the mean, so the composite conserves energy except what the coarsest levels smear past the border (measurable only on images far below 480×270). Storage loads, no sampler: 6 down, 5 up and 1 composite pass (`post.cpp`), about 0.16 ms at 1440p (RX 7900 XT, `kagami_mirror0 --perf`) |
 | Glare | Aperture-diffraction starburst (blade count from `Camera`) applied to the bloom mips |
-| Flare | Up to 4 ghosts along the optical axis; High and Ultra only |
+| Flare | `FrameDesc::flare` (0 off; callers enable it on High and Ultra only). Four ghosts through the native center at scales −2, −1, −0.5 and 0.6: ghost k at p shows bloom level 1 at `c + (p − c) / s_k`, divided by `s_k²` so each keeps its energy, and `lerp(scene, mean(ghosts), intensity)` takes that energy from the image. Light whose ghost lands off screen is lost. One `flare` pass before `bloom_up`; flare alone builds only bloom levels 0 and 1, about 0.15 ms at 1440p (RX 7900 XT, `kagami_mirror0 --perf`) |
 | Vignette | Natural `cos⁴` falloff from the field of view, plus an artistic strength; inside `drt` |
-| DoF / tilt-shift | Thin-lens circle of confusion from focal length, f-number and focus distance. Half-resolution gather with near/far separation, using `depth_native`. Tilt-shift tilts the focus plane by `tiltShift` (pitch, yaw) |
-| Motion blur | Tile-max velocity over 20 px tiles, 8 samples, from `motion_native` and the camera shutter angle |
+| DoF / tilt-shift | `Camera` `fNumber` > 0 (0, the default, is a pinhole). Thin-lens CoC radius `cocScale · (1 − z_f / z) / (z_f − f)` in native pixels from focal length, f-number, focus distance and `verticalFov` (sensor height), with `z_f` where the pixel's ray meets the focus plane, tilted by `tiltShift`; sky at infinity. Four passes (`dof.slang`, `post.cpp`) before flare and bloom: `dof_prepare` (half resolution; CoC from the internal position, the far field eroded by one pixel against edge halos, radiance of the chosen layer only), `dof_tiles` (8×8 max \|CoC\|), `dof_gather` (48-sample golden spiral over the 3×3-tile radius, at most 16 half pixels; far samples weighted by their CoC capped at the center's, near samples scattered by area into a premultiplied coverage layer) and `dof_composite` (native; bilateral far upsample, sharp below 1 px CoC, near over by coverage). About 0.6 ms at 1440p, f/1.4 (RX 7900 XT, `kagami_mirror0 --perf`) |
+| Motion blur | `Camera` `shutterAngle` > 0 (radians of the frame period; 0, the default, disables it). Four passes (`motion_blur.slang`, `post.cpp`) after DoF: `motion_prepare` (native blur vector = internal motion × `shutterAngle / 2π`, at most 40 px, the sky reprojecting its view direction; Rgba16Float with the inverse distance), `motion_tiles` (longest vector per 20 px tile, one workgroup each), `motion_blur` (mean of 8 dithered samples along the longest vector of the 3×3 tiles: a sample in front whose motion sweeps over the pixel, or behind and uncovered by the pixel's motion, shows its color, otherwise the pixel's own, which is an energy-preserving box filter for moving objects over a still background) and `motion_resolve` (copies the result back). Both skip pixels whose neighborhood moves under half a pixel, so a static scene is bit-identical. About 0.15 ms at 1440p on a static frame and 0.5 ms when everything moves (RX 7900 XT, `kagami_mirror0 --perf`) |
 
-`Camera` gains `focalLength`, `fNumber`, `focusDistance`, `shutterAngle`, `bladeCount` and
-`tiltShift`. Their defaults disable DoF and motion blur.
+`Camera` (schema v8) and `CameraDesc` carry `focalLength` (meters; with `verticalFov` it sets the
+sensor height), `fNumber` (0 is a pinhole), `focusDistance` (meters), `shutterAngle` (radians of
+the frame period, 0..2π), `bladeCount` (0 round, or 3..16) and `tiltShift` (focus-plane pitch and
+yaw, radians). Their defaults disable DoF and motion blur. The Mirror-0 fly camera moves the view
+and takes the lens and shutter from the scene.
 
 **Gates**:
-- bloom energy conserved within 1 %;
-- an in-focus plane under DoF has FLIP ≤ 0.01 against the no-DoF image;
-- a static scene under motion blur is unchanged;
+- bloom and flare energy conserved within 1 % (`renderer_color_test.cpp`, 480×270);
+- an in-focus plane under DoF has FLIP ≤ 0.01 against the no-DoF image, and an in-focus emitter keeps its neighborhood within 1 % while far and near emitters blur (`renderer_color_test.cpp`);
+- a static scene under motion blur is unchanged (bit-identical), and a moving emitter smears along its motion only, keeping its energy within 1 % (`renderer_color_test.cpp`);
 - auto-exposure converges to within 0.25 EV of the histogram target in 3 time constants;
 - everything else is covered by the gallery (§15).
 
-**Schema**: the new `Light`, `Camera` and `Environment` fields, plus the new `Fog`, `Decal` and
-`ParticleEmitter` components, bump `kSchemaVersion` from 2 to 3, with migration tests from v2
-scenes.
+**Schema**: each new field, component or resource bumps `kSchemaVersion` by one with a no-op
+migration and a round-trip test (docs/data_model.md): `ParticleEmitter` v6, `Fog` v7, the `Camera`
+lens and shutter v8; `Decal` follows.
 
 ## 12. Budgets (High, RX 7900 XT, A4 scene, 1080p internal → 1440p)
 
@@ -1525,6 +1548,31 @@ excluded, are budgeted at ≤ 6.0 ms *(calibrate)*. Measured: 9.5 ms with one fo
 interfaces), 6.1 ms with the prepass and compute resolve, 5.5 ms with half-rate rough glass and
 the denoise passes, 5.8 ms with the firefly clamp and separate reflection (§9.2). Not gated in `ctest`, whose GPU suites share the GPU across two lanes; a
 glass-heavy scene beside A4 would carry it.
+
+### 12.1 Quality tiers
+
+Output resolution is native in every tier (RFC 0002 §5.1); the tiers trade per-signal sampling
+rates, ray budgets and features. `FrameDesc` keeps each setting as its own field, so tests and
+tools can set one alone; `renderer::QualityTier` names the tiers, and an application applies a
+tier's choices (`qualityGiRate`, `kagami_mirror0 --quality`). The §12 budgets and the A4 gate are
+defined at High. Every tier passes the same quality gates with the same bounds; a setting whose
+gate fails is not offered.
+
+| Setting | Low | Medium | High | Ultra | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| ReSTIR GI rate (§5.2.1) | Quarter | Checkerboard | Full | Full | Built (`qualityGiRate`) |
+| Froxel fog grid (§4.5) | 80×45×64 | 80×45×64 | 160×90×64 | 160×90×64 | Low uses the Medium grid until fog switch-off is implemented |
+| Alpha-blended specular (§9.1) | Cache lookup | Cache lookup | One reflection ray | One reflection ray | High path built; no tier switch |
+| Refraction interfaces (§9.2) | 2 | 2 | 8, then a terminal ray | 8, then a terminal ray | High path built; no tier switch |
+| Rough transmission paths (§9.2) | 1 | 1 | 1 | 4 | Ultra not built |
+| Dispersion (§9.2) | — | — | — | 3 paths | Not built |
+| Subsurface scattering (§14) | Lambert | Lambert | On | On | Not built |
+| Lens flare (§10) | — | — | Up to 4 ghosts | Up to 4 ghosts | Not built |
+
+Only the GI rate has a tier switch so far. The other rows record the targets their sections set
+and become switches when their Medium or Ultra paths are built; where a section names only
+Medium, Low takes the Medium value. Measured GI-rate costs are in
+§5.2.1.
 
 ## 13. Milestones
 

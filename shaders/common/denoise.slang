@@ -141,8 +141,10 @@ float2 virtualPrevPixel(FrameConstants* frame, float3 position, float hd)
 // `previousHd`) or the normal at the virtual tap disagrees, or the tap is off-screen, glossy pixels
 // fall back to `surfacePixel`. Mirror pixels restart instead (z = 0): their history at the surface
 // motion is the reflection of another point, a ghost of moving reflected objects.
-float3 specularPrevPixel(FrameConstants* frame, DiHistory* surfaces, float2 surfacePixel, uint previousHd,
-                         DnSurface current, float hd)
+// `surfacePixel` is already on the unjittered history grid (§7.1); the virtual pixel is moved onto
+// it by `unjitter` before validation, so the validated texel is the one the taps read.
+float3 specularPrevPixel(FrameConstants* frame, DiHistory* surfaces, float2 surfacePixel, float2 unjitter,
+                         uint previousHd, DnSurface current, float hd)
 {
     float wVirtual = 1.0 - smoothstep(0.2, 0.6, current.roughness);
     if (wVirtual <= 0.0)
@@ -150,7 +152,7 @@ float3 specularPrevPixel(FrameConstants* frame, DiHistory* surfaces, float2 surf
         return float3(surfacePixel, 1.0);
     }
     float3 rejected = float3(surfacePixel, current.roughness < kMirrorRoughness ? 0.0 : 1.0);
-    float2 virtualPixel = virtualPrevPixel(frame, current.position, hd);
+    float2 virtualPixel = virtualPrevPixel(frame, current.position, hd) - unjitter;
     int2 q = int2(floor(virtualPixel));
     if (any(q < 0) || any(q >= int2(frame.prevInternalExtent)))
     {

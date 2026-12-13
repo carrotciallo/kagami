@@ -15,7 +15,17 @@ namespace kagami::runtime {
 /// At most one Sun light per world (docs/rendering.md §3.4): `light`, about to be written to
 /// `self` (invalid for a new entity), may be a Sun only if no other entity holds one.
 [[nodiscard]] Result<void> validateSun(const Registry& registry, Entity self, const Light& light);
+/// The component rules of spawn, for one entity of a loaded registry; errors name the component.
+[[nodiscard]] Result<void> validateEntity(const Registry& registry, Entity entity);
+/// A registry from outside the command path (scene file, cooked scene, snapshot): its resources,
+/// every entity (validateEntity) and at most one Sun.
+[[nodiscard]] Result<void> validateLoaded(const Registry& registry);
+/// The view, lens and shutter ranges, at the scene boundary and SetCamera.
+[[nodiscard]] Result<void> validateCamera(const Camera& camera);
 [[nodiscard]] Result<void> validateSpin(const Spin& spin);
+/// Spin rotates the Transform but never the physics pose, so it needs an entity without physics
+/// or a kinematic body (synced to Jolt every tick).
+[[nodiscard]] Result<void> validateSpinBody(const RigidBody* body, const Character* character);
 /// Bounds the particle count of one emitter (rate * lifetime).
 inline constexpr float kMaxParticlesPerEmitter = 4096.0F;
 [[nodiscard]] Result<void> validateParticleEmitter(const ParticleEmitter& emitter);

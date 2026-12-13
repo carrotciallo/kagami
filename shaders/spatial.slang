@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Edge-aware spatial filter over the accumulated radiance (Mirror-0 stand-in for the engine
-// denoiser). A 5x5 cross-bilateral kernel weighted by distance, normal and albedo similarity;
-// its strength fades as the history grows. Disabled (pass-through) in converge mode, which
-// must stay unbiased. In atmosphere mode, surface pixels then receive aerial perspective
-// (docs/rendering.md §4.4) in both modes; sky pixels already include it.
+// Output of the accumulated (Mean and Converge) radiance: surface pixels receive aerial
+// perspective in atmosphere mode (docs/rendering.md §4.4; sky pixels already include it), and
+// every pixel the froxel fog (§4.5). No filtering: both modes stay unbiased.
 
 import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
@@ -13,39 +11,6 @@ import "common/fog.slang";
 import "common/geometry.slang";
 
 [[vk::push_constant]] ConstantBuffer<SpatialParams> gParams;
-
-// Cross-bilateral 5x5 estimate at surface pixel `id`, blended in by history length.
-float3 filter(FrameConstants* frame, uint2 id, float4 center, float distance)
-{
-    float3 normal = gStorageTextures[gParams.gbuffer.normal][id].xyz;
-    float3 albedo = gStorageTextures[gParams.gbuffer.albedo][id].rgb;
-    float3 sum = float3(0.0);
-    float weights = 0.0;
-    for (int dy = -2; dy <= 2; ++dy)
-    {
-        for (int dx = -2; dx <= 2; ++dx)
-        {
-            int2 p = int2(id) + int2(dx, dy);
-            if (any(p < 0) || any(p >= int2(frame.extent)))
-            {
-                continue;
-            }
-            float d = gStorageTextures[gParams.gbuffer.position][p].w;
-            if (d == 0.0)
-            {
-                continue;
-            }
-            float3 n = gStorageTextures[gParams.gbuffer.normal][p].xyz;
-            float3 a = gStorageTextures[gParams.gbuffer.albedo][p].rgb;
-            float w = exp(-abs(d - distance) / (0.02 * distance)) * pow(saturate(dot(n, normal)), 32.0) *
-                      exp(-8.0 * dot(abs(a - albedo), float3(1.0)));
-            sum += gStorageTextures[gParams.history][p].rgb * w;
-            weights += w;
-        }
-    }
-    float strength = saturate(4.0 / center.a);
-    return lerp(center.rgb, sum / max(weights, 1e-6), strength);
-}
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -66,7 +31,7 @@ void spatialMain(uint3 id : SV_DispatchThreadID)
             float4(applyFroxelFog(frame, uv, direction, kSkyDistance, center.rgb), 1.0);
         return;
     }
-    float3 radiance = gParams.enabled != 0 ? filter(frame, id.xy, center, distance) : center.rgb;
+    float3 radiance = center.rgb;
     if ((frame.flags & kFrameAtmosphere) != 0)
     {
         radiance = applyAerialPerspective(frame.sky, uv, distance, radiance);

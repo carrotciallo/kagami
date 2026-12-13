@@ -5,6 +5,7 @@
 #include <kagami/core/guid.hpp>
 #include <kagami/runtime/components.hpp>
 #include <kagami/runtime/scene_io.hpp>
+#include <kagami/runtime/world.hpp>
 
 #include <doctest/doctest.h>
 
@@ -54,7 +55,7 @@ std::string errorOf(std::string_view json) {
 TEST_CASE("v1 scenes migrate to v3 components and resources") {
     const auto migrated = runtime::migrateSceneJson(kV1Scene);
     REQUIRE(migrated.has_value());
-    CHECK(migrated->find("\"schema_version\": 7") != std::string::npos);
+    CHECK(migrated->find("\"schema_version\": 8") != std::string::npos);
 
     const auto parsed = runtime::parseSceneJson(kV1Scene);
     REQUIRE(parsed.has_value());
@@ -110,12 +111,12 @@ TEST_CASE("source and cooked scenes round-trip to the same state hash") {
     CHECK(restored->stateHash() == edited.stateHash());
 }
 
-TEST_CASE("v2 scenes migrate to v7; spot radius, sun disks and the atmosphere round-trip") {
+TEST_CASE("v2 scenes migrate to v8; spot radius, sun disks and the atmosphere round-trip") {
     constexpr std::string_view kV2Scene = R"({"schema_version": 2, "entities": [{"id": 1,
         "components": {"Light": {"kind": "Spot", "intensity": 100}}}]})";
     const auto migrated = runtime::migrateSceneJson(kV2Scene);
     REQUIRE(migrated.has_value());
-    CHECK(migrated->find("\"schema_version\": 7") != std::string::npos);
+    CHECK(migrated->find("\"schema_version\": 8") != std::string::npos);
     const auto parsed = runtime::parseSceneJson(kV2Scene);
     REQUIRE(parsed.has_value());
     const runtime::Entity entity = *parsed->entities().begin();
@@ -138,6 +139,67 @@ TEST_CASE("v2 scenes migrate to v7; spot radius, sun disks and the atmosphere ro
     CHECK(sun->angularRadius == 0.004654F);
     CHECK(sky->resource<runtime::Environment>().mode == runtime::EnvironmentMode::Atmosphere);
     CHECK(sky->resource<runtime::Fog>().density == 0.0F);
+}
+
+TEST_CASE("a scene holds at most one Sun light at every ingestion boundary") {
+    const auto twoSuns = runtime::parseSceneJson(R"({"schema_version": 8, "entities": [
+        {"id": 1, "components": {"Light": {"kind": "Sun"}}},
+        {"id": 2, "components": {"Light": {"kind": "Sun"}}}]})");
+    REQUIRE_FALSE(twoSuns.has_value());
+    CHECK(twoSuns.error().message.contains("one Sun"));
+
+    // Cooked bytes are not validated on read; World::create is the runtime boundary.
+    runtime::Registry registry;
+    for (int i = 0; i < 2; ++i) {
+        const runtime::Entity e = registry.create(runtime::componentMask<runtime::Light>());
+        registry.get<runtime::Light>(e)->kind = runtime::LightKind::Sun;
+    }
+    const auto cooked = runtime::readCookedScene(runtime::writeCookedScene(registry));
+    REQUIRE(cooked.has_value());
+    const auto world = runtime::World::create(*cooked);
+    REQUIRE_FALSE(world.has_value());
+    CHECK(world.error().message.contains("one Sun"));
+
+    registry.get<runtime::Light>(*registry.entities().begin())->kind = runtime::LightKind::Spot;
+    CHECK(runtime::World::create(registry).has_value());
+}
+
+TEST_CASE("scene ingestion applies the spawn rules to every component") {
+    const auto parsed = runtime::parseSceneJson(R"({"schema_version": 8, "resources": {},
+        "entities": [{"id": 1, "components": {"Transform": {}}},
+                     {"id": 2, "components": {"Transform": {},
+                                              "ParticleEmitter": {"lifetime": 0}}}]})");
+    REQUIRE_FALSE(parsed.has_value());
+    CHECK(parsed.error().message.contains("entities[1].components"));
+    CHECK(parsed.error().message.contains("ParticleEmitter"));
+
+    runtime::Registry registry;
+    const runtime::Entity e =
+        registry.create(runtime::componentMask<runtime::Transform, runtime::ParticleEmitter>());
+    registry.get<runtime::ParticleEmitter>(e)->lifetime = 0.0F;
+    const auto cooked = runtime::readCookedScene(runtime::writeCookedScene(registry));
+    REQUIRE(cooked.has_value());
+    const auto world = runtime::World::create(*cooked);
+    REQUIRE_FALSE(world.has_value());
+    CHECK(world.error().message.contains("ParticleEmitter"));
+    const auto restored = runtime::World::create(runtime::Snapshot{.registry = registry});
+    REQUIRE_FALSE(restored.has_value());
+    CHECK(restored.error().message.contains("ParticleEmitter"));
+}
+
+TEST_CASE("every ingestion boundary rejects a degenerate Transform") {
+    const auto parsed = runtime::parseSceneJson(R"({"schema_version": 8, "resources": {},
+        "entities": [{"id": 1, "components": {"Transform": {"scale": [0, 1, 1]}}}]})");
+    REQUIRE_FALSE(parsed.has_value());
+    CHECK(parsed.error().message.contains("entities[0].components"));
+    CHECK(parsed.error().message.contains("Transform"));
+
+    // No physics body: only the shared validation sees it.
+    runtime::Registry registry;
+    const runtime::Entity e = registry.create(runtime::componentMask<runtime::Transform>());
+    registry.get<runtime::Transform>(e)->rotation = kagami::Quat{0.0F, 0.0F, 0.0F, 2.0F};
+    CHECK_FALSE(runtime::World::create(runtime::Snapshot{.registry = registry}).has_value());
+    CHECK_FALSE(runtime::World::create(registry).has_value());
 }
 
 TEST_CASE("v7 Fog resource round-trips and out-of-range fog is rejected") {
@@ -164,9 +226,41 @@ TEST_CASE("v7 Fog resource round-trips and out-of-range fog is rejected") {
     }
 }
 
+TEST_CASE("v8 Camera lens fields default off, round-trip, and reject out-of-range values") {
+    const auto plain = runtime::parseSceneJson(R"({"schema_version": 7, "entities": []})");
+    REQUIRE(plain.has_value());
+    const auto& defaults = plain->resource<runtime::Camera>();
+    CHECK(defaults.fNumber == 0.0F);
+    CHECK(defaults.shutterAngle == 0.0F);
+
+    const auto lens = runtime::parseSceneJson(R"({"schema_version": 8, "resources": {"Camera":
+        {"focalLength": 0.035, "fNumber": 2.8, "focusDistance": 4, "shutterAngle": 3.14159,
+         "bladeCount": 7, "tiltShift": [0.1, -0.05]}}, "entities": []})");
+    REQUIRE(lens.has_value());
+    const auto& camera = lens->resource<runtime::Camera>();
+    CHECK(camera.focalLength == 0.035F);
+    CHECK(camera.fNumber == 2.8F);
+    CHECK(camera.bladeCount == 7);
+    CHECK(camera.tiltShift.y == -0.05F);
+    const auto again = runtime::parseSceneJson(runtime::writeSceneJson(*lens));
+    REQUIRE(again.has_value());
+    CHECK(again->stateHash() == lens->stateHash());
+
+    for (const std::string_view bad :
+         {R"({"focalLength": 0})", R"({"fNumber": 0.2})", R"({"focusDistance": -1})",
+          R"({"shutterAngle": 7})", R"({"bladeCount": 2})", R"({"tiltShift": [1.6, 0]})",
+          R"({"verticalFov": 0})", R"({"rotation": [0, 0, 0, 0]})"}) {
+        CAPTURE(bad);
+        CHECK(errorOf(std::format(R"({{"schema_version": 8, "resources": {{"Camera": {}}},
+                                    "entities": []}})",
+                                  bad))
+                  .find("resources.Camera") != std::string::npos);
+    }
+}
+
 TEST_CASE("malformed scenes are rejected with the offending path") {
     CHECK(errorOf("{").find("JSON parse error") != std::string::npos);
-    CHECK(errorOf(R"({"schema_version": 8, "entities": []})").find("schema_version") !=
+    CHECK(errorOf(R"({"schema_version": 9, "entities": []})").find("schema_version") !=
           std::string::npos);
     CHECK(errorOf(R"({"schema_version": 2, "entities": [{"id": 1, "components": {"Bogus": {}}}]})")
               .find("entities[0].components.Bogus") != std::string::npos);

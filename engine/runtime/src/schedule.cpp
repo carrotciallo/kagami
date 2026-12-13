@@ -26,29 +26,21 @@ void Schedule::add(SystemDesc system) {
         batches_.resize(batch + 1);
     }
     batches_[batch].push_back(index);
+    commands_.resize(systems_.size());
+    tasks_.reserve(batches_[batch].size());
+    submitted_.reserve(batches_[batch].size());
 }
 
 void Schedule::run(Registry& registry, JobSystem* jobs, float tickSeconds) {
-    std::vector<CommandBuffer> commands(systems_.size());
-    struct Task {
-        Schedule* schedule;
-        Registry* registry;
-        CommandBuffer* commands;
-        JobSystem* jobs;
-        std::uint32_t system;
-        float tickSeconds;
-    };
-    std::vector<Task> tasks;
-    std::vector<Job> submitted;
     for (const std::vector<std::uint32_t>& batch : batches_) {
-        tasks.clear();
+        tasks_.clear();
         for (const std::uint32_t system : batch) {
-            tasks.push_back(Task{.schedule = this,
-                                 .registry = &registry,
-                                 .commands = &commands[system],
-                                 .jobs = jobs,
-                                 .system = system,
-                                 .tickSeconds = tickSeconds});
+            tasks_.push_back(Task{.schedule = this,
+                                  .registry = &registry,
+                                  .commands = &commands_[system],
+                                  .jobs = jobs,
+                                  .system = system,
+                                  .tickSeconds = tickSeconds});
         }
         const auto runTask = [](void* data) {
             const Task& task = *static_cast<const Task*>(data);
@@ -57,21 +49,21 @@ void Schedule::run(Registry& registry, JobSystem* jobs, float tickSeconds) {
                                   task.tickSeconds);
             desc.run(context);
         };
-        if (jobs == nullptr || tasks.size() == 1) {
-            for (Task& task : tasks) {
+        if (jobs == nullptr || tasks_.size() == 1) {
+            for (Task& task : tasks_) {
                 runTask(&task);
             }
             continue;
         }
-        submitted.clear();
-        for (Task& task : tasks) {
-            submitted.push_back(Job{.function = runTask, .userData = &task});
+        submitted_.clear();
+        for (Task& task : tasks_) {
+            submitted_.push_back(Job{.function = runTask, .userData = &task});
         }
         JobCounter counter;
-        jobs->submit(submitted, counter);
+        jobs->submit(submitted_, counter);
         jobs->wait(counter);
     }
-    for (CommandBuffer& buffer : commands) {
+    for (CommandBuffer& buffer : commands_) {
         buffer.apply(registry);
     }
 }

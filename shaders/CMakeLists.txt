@@ -30,6 +30,9 @@ kagami_add_slang_spirv(kagami_shaders
         reference_pt.slang
         sky.slang
         froxel_fog.slang
+        bloom.slang
+        dof.slang
+        motion_blur.slang
     INCLUDE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}")
 
 add_dependencies(kagami_shaders kagami_base_lighting)

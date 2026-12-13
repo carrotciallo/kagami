@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <limits>
 #include <span>
@@ -305,7 +306,7 @@ ToolOutput Session::placeNextTo(const ToolCall& call) {
 }
 
 ToolOutput Session::placeRow(const ToolCall& call) {
-    const runtime::World& world = *targets_.world;
+    runtime::World& world = *targets_.world;
     const auto start = json::numbers<2>(call.args, "start");
     const auto direction = json::numbers<2>(call.args, "direction");
     const double spacing = json::number(call.args, "spacing").value_or(0.0);
@@ -332,7 +333,12 @@ ToolOutput Session::placeRow(const ToolCall& call) {
     if ((own ? 0 : transactionCommands_) + count > policy_.maxTransactionCommands) {
         return toolError("layout_row would exceed the transaction's command budget");
     }
-    // One journaled transaction: the caller's or a private one.
+    // One journaled transaction: the caller's or a private one. The time budget bounds a
+    // transaction across calls, so it is checked once here: a private transaction ends within
+    // this call, and a deadline passing mid-row must not strand a partial row.
+    if (!own && std::chrono::steady_clock::now() - transactionStart_ > policy_.maxTransactionTime) {
+        return toolError("the transaction exceeded its time budget; roll it back");
+    }
     if (own) {
         if (ToolOutput begun = transaction("txn_begin"); begun.isError) {
             return begun;
@@ -341,30 +347,18 @@ ToolOutput Session::placeRow(const ToolCall& call) {
     const json::MutDoc doc = json::makeDoc();
     yyjson_mut_val* placedList = yyjson_mut_arr(doc.get());
     for (std::size_t i = 0; i < count; ++i) {
-        auto applied = apply(
+        const auto applied = world.apply(
             runtime::SetTransform{.entity = (*targets)[i].entity, .transform = (*placements)[i]});
-        if (!applied) {
-            // Undo the members already moved: the private transaction, or each move inside the
-            // caller's (outside its budget, which the refused move may have hit).
-            if (own) {
-                static_cast<void>(transaction("txn_rollback"));
-            } else {
-                for (std::size_t j = 0; j < i; ++j) {
-                    const Placeable& moved = (*targets)[j];
-                    const auto undone = targets_.world->apply(runtime::SetTransform{
-                        .entity = moved.entity, .transform = moved.transform});
-                    KAGAMI_ASSERT(undone.has_value(), "restoring a stored transform failed");
-                }
-            }
-            return toolError(applied.error().message);
-        }
+        // Loaded and applied transforms are valid, and a placement only moves one.
+        KAGAMI_ASSERT(applied.has_value(), "a row placement was refused");
         yyjson_mut_arr_append(placedList,
                               placedJson(doc.get(), (*targets)[i].entity, (*placements)[i]));
     }
     if (own) {
-        if (ToolOutput committed = transaction("txn_commit"); committed.isError) {
-            return committed;
-        }
+        const Result<void> committed = world.commit();
+        KAGAMI_ASSERT(committed.has_value(), "the row's own transaction is open");
+    } else {
+        transactionCommands_ += count;
     }
     yyjson_mut_val* root = yyjson_mut_obj(doc.get());
     yyjson_mut_obj_add_val(doc.get(), root, "placed", placedList);

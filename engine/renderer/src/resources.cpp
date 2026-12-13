@@ -94,7 +94,6 @@ Renderer::Impl::~Impl() {
     }
     for (std::size_t i = 0; i < history.size(); ++i) {
         device->destroyTexture(history[i].texture);
-        device->destroyTexture(distance[i].texture);
         device->destroyBuffer(diHistory[i].buffer);
         device->destroyBuffer(giHistory[i].buffer);
     }
@@ -105,6 +104,7 @@ Renderer::Impl::~Impl() {
     }
     device->destroyBuffer(bsdfLuts);
     device->destroySampler(sampler);
+    device->destroySampler(clampSampler);
     destroyAtmosphere();
     destroyFog();
     for (const rhi::PipelineHandle p : pipelines.all()) {
@@ -243,6 +243,18 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
         ComputeEntry{"translucent_composite", "compositeMain", &pipelines.translucentComposite},
         ComputeEntry{"spatial", "spatialMain", &pipelines.spatial},
         ComputeEntry{"taau", "taauMain", &pipelines.taau},
+        ComputeEntry{"bloom", "bloomDownMain", &pipelines.bloomDown},
+        ComputeEntry{"bloom", "bloomUpMain", &pipelines.bloomUp},
+        ComputeEntry{"bloom", "bloomCompositeMain", &pipelines.bloomComposite},
+        ComputeEntry{"bloom", "flareMain", &pipelines.flare},
+        ComputeEntry{"dof", "dofPrepareMain", &pipelines.dofPrepare},
+        ComputeEntry{"dof", "dofTilesMain", &pipelines.dofTiles},
+        ComputeEntry{"dof", "dofGatherMain", &pipelines.dofGather},
+        ComputeEntry{"dof", "dofCompositeMain", &pipelines.dofComposite},
+        ComputeEntry{"motion_blur", "motionPrepareMain", &pipelines.motionPrepare},
+        ComputeEntry{"motion_blur", "motionTilesMain", &pipelines.motionTiles},
+        ComputeEntry{"motion_blur", "motionBlurMain", &pipelines.motionBlur},
+        ComputeEntry{"motion_blur", "motionResolveMain", &pipelines.motionResolve},
         ComputeEntry{"output", "drtMain", &pipelines.drt},
         ComputeEntry{"output", "encodeMain", &pipelines.encode},
         ComputeEntry{"pick", "pickMain", &pipelines.pick},
@@ -470,17 +482,12 @@ Result<void> Renderer::Impl::ensureHistory(platform::Extent extent, bool withDen
         return {};
     }
     // The Mean and Converge accumulation history exists only once such a frame is rendered.
-    for (std::size_t i = 0; i < history.size(); ++i) {
-        auto h = createHistory(*device, extent, rhi::Format::Rgba32Float, "history");
-        if (!h) {
-            return std::unexpected(h.error());
+    for (HistoryTexture& h : history) {
+        auto texture = createHistory(*device, extent, rhi::Format::Rgba32Float, "history");
+        if (!texture) {
+            return std::unexpected(texture.error());
         }
-        history[i].texture = *h;
-        auto d = createHistory(*device, extent, rhi::Format::R32Float, "history_distance");
-        if (!d) {
-            return std::unexpected(d.error());
-        }
-        distance[i].texture = *d;
+        h.texture = *texture;
     }
     return {};
 }
@@ -488,11 +495,9 @@ Result<void> Renderer::Impl::ensureHistory(platform::Extent extent, bool withDen
 Result<void> Renderer::Impl::createReservoirHistory(platform::Extent extent) {
     for (std::size_t i = 0; i < history.size(); ++i) {
         device->destroyTexture(history[i].texture);
-        device->destroyTexture(distance[i].texture);
         device->destroyBuffer(diHistory[i].buffer);
         device->destroyBuffer(giHistory[i].buffer);
         history[i] = {};
-        distance[i] = {};
         diHistory[i] = {};
         giHistory[i] = {};
     }

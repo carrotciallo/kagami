@@ -82,7 +82,10 @@ the cooked scene format and the canonical byte stream behind the ECS state hash.
   cooked IES profile and texture, docs/rendering.md §3.4). v6 adds the `ParticleEmitter`
   component (docs/rendering.md §9.3); its texture is a scene dependency like a gobo. v7 adds the
   `Fog` resource (density, height falloff, albedo, `g`; docs/rendering.md §3.3, §4.5), which the
-  scene reader validates; density 0, the default, disables it.
+  scene reader validates; density 0, the default, disables it. v8 adds the `Camera` lens and
+  shutter fields (`focalLength`, `fNumber`, `focusDistance`, `shutterAngle`, `bladeCount`,
+  `tiltShift`; docs/rendering.md §11). The scene reader and `SetCamera` validate the whole camera;
+  the defaults (`fNumber` 0, a pinhole, and `shutterAngle` 0) disable depth of field and motion blur.
 - **Cooked.** A `.kscene` file: magic `KSCN`, the schema version, then the registry's canonical
   stream (§2), so loading restores entity handles, generations and the free list exactly. A
   version mismatch is an error that asks for a re-cook. The runtime loads cooked scenes only.
@@ -107,7 +110,9 @@ the cooked scene format and the canonical byte stream behind the ECS state hash.
   artifacts are stored content-addressed in `<out>/data/<hash>.<ext>`, so unchanged outputs of a
   changed source are not rewritten. `<out>/cookdb.bin` maps each meta to its key and outputs; a
   missing, older or corrupt database only costs a full re-cook. A re-cook hashes every source
-  and skips those whose key is unchanged and whose outputs exist. `CookStats` counts hits,
+  and skips those whose key is unchanged and whose outputs exist with their manifest size
+  (`--verify` also checks their hashes). An existing artifact file is reused only when it holds
+  the freshly cooked bytes, so a re-cook repairs damage. `CookStats` counts hits,
   misses, removed sources, failures and written files. A source that fails keeps its previous
   outputs in the manifest. Two sources producing one GUID abort the publish. Files in `data/`
   that the new manifest no longer references are deleted.
@@ -129,9 +134,14 @@ the cooked scene format and the canonical byte stream behind the ECS state hash.
   contentHash, size, path, name}` sorted by GUID, then the dependency GUID list. Runtime lookup
   goes through the GUID (the name serves tools and logs). Phase 10b bundles are a filtered copy
   of the manifest plus the files it references, with no change to lookup.
-- **Watching.** `kagami_cook --watch` polls a recursive `platform::FileWatcher` (inotify;
-  `FindFirstChangeNotificationW` on Windows), waits until changes settle for 200 ms, re-cooks,
-  and rewrites the manifest atomically (write temp, rename).
+- **Watching.** `kagami_cook --watch` registers a recursive `platform::FileWatcher` (inotify;
+  `FindFirstChangeNotificationW` on Windows) before its first cook, polls it, waits until
+  changes settle for 200 ms, re-cooks, and rewrites the manifest atomically (write temp,
+  rename). The watcher fails to start when a directory cannot be watched; one created later
+  that cannot be watched keeps reporting changes until it can.
+- **glTF scope.** Only nodes reachable from the default scene (or the only one) are cooked;
+  several scenes without a default, and textures using a UV set other than `TEXCOORD_0`, are
+  rejected.
 
 ## 5. Runtime assets and hot reload
 
@@ -140,8 +150,10 @@ read artifacts by GUID, check each against its manifest size and content hash, a
 (with their cooked meshlets), BC textures (deduplicated by content hash) and materials to the
 renderer. `reload()` is called at the frame boundary: when the manifest's modification time
 changed it re-reads the manifest and re-uploads every resident model whose content hash, or a
-dependency's, changed; the frame builder draws the new parts from the next frame on. Scenes are
-not hot-reloaded. The renderer has no resource removal yet, so replaced GPU resources stay
+dependency's, changed, and every standalone texture (gobos, particle textures) whose content
+hash changed. All uploads finish before any replacement is published, so a failed reload keeps
+the old manifest and bindings; the frame builder draws the new data from the next frame on, and
+a non-zero count invalidates temporal history. Scenes and IES profiles are not hot-reloaded. The renderer has no resource removal yet, so replaced GPU resources stay
 allocated until shutdown, a development-only cost. The engine never links the cooker.
 
 The Mirror-0 runtime glTF path and the hard-coded room setup are removed. The room and plinth
@@ -179,7 +191,9 @@ boundaries: sizes in [1 mm, 10 km], density in [0.01, 1e5] kg/m³, restitution i
 **Tick.** `World::tick()` runs the schedule (§2), then the physics step
 (`runtime/src/physics_sync.cpp`): kinematic bodies move toward their `Transform`; characters
 step in id order with their `CharacterInput`; Jolt steps the bodies once at 1/60 s; dynamic
-bodies and characters write their `Transform` back. Commands map onto physics as follows.
+bodies and characters write their `Transform` back. `Spin` rotates only the `Transform`, so it
+is rejected on static and dynamic bodies and on characters, at spawn, scene load and
+`SetRigidBody`. Commands map onto physics as follows.
 `SpawnEntity` adds the body or character. `RemoveEntity` removes it. `SetTransform` teleports it
 with zero velocity. `SetRigidBody` recreates the body under the same id, keeping position and
 velocities. `SetCharacterInput` sets the input component. Removing or teleporting a body wakes
@@ -204,13 +218,13 @@ scripts (name and source, by name), the physics state bytes, and the action inpu
 
 | Field | Encoding |
 | :--- | :--- |
-| Magic, version | `u32` `KRPL`, `u32` 4 |
+| Magic, version | `u32` `KRPL`, `u32` 5 (older versions are rejected: re-record) |
 | Start tick | `u64` |
 | Start registry | Canonical stream (§2) |
 | Start scripts | `u64` count, then per script: name and source as `u32`-length strings |
 | Start physics state | `u64` size, then bytes |
 | Start action input | As in the state hash |
-| Journal | `u64` count, then per entry: `u64` tick, `u64` transaction id, `u8` command index, the command's fields in declaration order (`std::optional` as a `u8` flag plus the value) |
+| Journal | Only the entries after the start snapshot. `u64` count, then per entry: `u64` tick, `u64` transaction id, `u8` command index, the command's fields in declaration order (`std::optional` as a `u8` flag plus the value) |
 | Hashes | `u64` count, then one `u64` state hash per tick from the start tick |
 
 The file embeds the Jolt state stream, so it is a same-binary artifact with no compatibility
@@ -220,7 +234,10 @@ checks the saved body and character ids against the rebuilt world before Jolt re
 The Jolt stream itself is trusted input: Jolt's parser is not hardened against crafted data.
 
 **Replay.** `World::replay(start, journal, ticks, jobs)` resumes from the snapshot, applies the
-journal entries of each tick before simulating it, and returns the hash after every tick. Only
+journal entries of each tick before simulating it, and returns the hash after every tick. A
+snapshot records how many transactions were committed when it was taken, and replay skips the
+entries numbered up to that, so the whole world journal and the suffix after the snapshot replay
+alike, even when commands precede and follow the snapshot within one tick. Only
 committed commands are journaled, so a rolled-back transaction leaves no trace in the replay.
 
 **Determinism gate.** `tests/runtime/replay_probe.cpp` records a scripted 10-minute

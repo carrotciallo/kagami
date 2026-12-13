@@ -33,6 +33,14 @@ Result<std::unique_ptr<Renderer>> Renderer::create(rhi::Device& device, const Re
         return std::unexpected(sampler.error());
     }
     impl->sampler = *sampler;
+    auto clampSampler =
+        device.createSampler(rhi::SamplerDesc{.addressU = rhi::AddressMode::ClampToEdge,
+                                              .addressV = rhi::AddressMode::ClampToEdge,
+                                              .addressW = rhi::AddressMode::ClampToEdge});
+    if (!clampSampler) {
+        return std::unexpected(clampSampler.error());
+    }
+    impl->clampSampler = *clampSampler;
 
     // Display limits of the two outputs (Charter §11.3): SDR 100 cd/m² Rec.709, HDR10
     // 1000 cd/m² Rec.2020.

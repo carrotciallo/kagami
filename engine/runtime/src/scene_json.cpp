@@ -353,6 +353,9 @@ Result<Registry> parseCurrent(yyjson_val const* root) {
     if (auto fog = validateFog(registry.resource<Fog>()); !fog) {
         return invalid("resources.Fog", fog.error().message);
     }
+    if (auto camera = validateCamera(registry.resource<Camera>()); !camera) {
+        return invalid("resources.Camera", camera.error().message);
+    }
     yyjson_val const* entities = yyjson_obj_get(root, "entities");
     if (!yyjson_is_arr(entities)) {
         return invalid("entities", "expected an array");
@@ -379,6 +382,13 @@ Result<Registry> parseCurrent(yyjson_val const* root) {
             !read) {
             return std::unexpected(read.error());
         }
+        if (auto valid = validateEntity(registry, created[i]); !valid) {
+            return invalid(std::format("entities[{}].components", i), valid.error().message);
+        }
+    }
+    // The cross-entity rules (one Sun); per-entity errors above carry the entity's path.
+    if (auto loaded = validateLoaded(registry); !loaded) {
+        return invalid("entities", loaded.error().message);
     }
     return registry;
 }

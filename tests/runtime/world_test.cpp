@@ -1,11 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // World command, transaction and replay tests (docs/prototype.md A6, A7).
+#include "particle_step.hpp"
+
 #include <kagami/core/jobs.hpp>
+#include <kagami/core/random.hpp>
+#include <kagami/runtime/replay.hpp>
 #include <kagami/runtime/world.hpp>
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <ostream>
 #include <utility>
@@ -211,6 +217,34 @@ TEST_CASE("A7: journal replay reproduces every per-tick state hash") {
     }
 }
 
+// Audit #96 A22: a spawned emitter must survive the session codec, or a replay from disk loses it.
+TEST_CASE("a session file keeps the emitter of a spawned entity") {
+    World world = make(baseScene());
+    Session session{.start = world.snapshot()};
+    SpawnEntity smoke = spotLight();
+    smoke.light.reset();
+    smoke.particleEmitter = runtime::ParticleEmitter{.rate = 45.0F, .opacityStart = 0.5F};
+    spawn(world, smoke);
+    for (int i = 0; i < 3; ++i) {
+        world.tick();
+        session.hashes.push_back(world.stateHash());
+    }
+    session.journal = world.journal();
+    const auto read = readSession(writeSession(session));
+    REQUIRE(read.has_value());
+    REQUIRE(read->journal.size() == 1);
+    const auto* spawned = std::get_if<SpawnEntity>(&read->journal.front().command);
+    REQUIRE(spawned != nullptr);
+    CHECK(spawned->particleEmitter.has_value());
+    const runtime::ParticleEmitter decoded =
+        spawned->particleEmitter.value_or(runtime::ParticleEmitter{});
+    CHECK(decoded.rate == 45.0F);
+    CHECK(decoded.opacityStart == 0.5F);
+    const std::vector<std::uint64_t> none;
+    CHECK(World::replay(read->start, read->journal, session.hashes.size()).value_or(none) ==
+          session.hashes);
+}
+
 TEST_CASE("spin advances by the fixed step and interpolation blends previous and current") {
     World world = make(baseScene());
     const Entity spinning = spawn(world, spinner(kPi)); // Half a turn per second.
@@ -247,6 +281,107 @@ TEST_CASE("a static entity renders its stored transform at every interpolation a
         CHECK(rendered.rotation == stored.rotation);
         CHECK(rendered.scale == stored.scale);
     }
+}
+
+TEST_CASE("replay skips journal entries the snapshot already holds, even within one tick") {
+    auto created = World::create(Registry{});
+    REQUIRE(created.has_value());
+    World world = std::move(*created);
+    REQUIRE(world.apply(SpawnEntity{.name = "before"}).has_value());
+    const Snapshot start = world.snapshot();
+    REQUIRE(world.apply(SpawnEntity{.name = "after"}).has_value()); // Same tick as the snapshot.
+    std::vector<std::uint64_t> live;
+    for (int i = 0; i < 3; ++i) {
+        world.tick();
+        live.push_back(world.stateHash());
+    }
+    REQUIRE(world.journal().size() == 2);
+    const std::vector<std::uint64_t> none;
+    CHECK(World::replay(start, world.journal(), live.size()).value_or(none) == live);
+    const std::vector suffix(world.journal().begin() + 1, world.journal().end());
+    CHECK(World::replay(start, suffix, live.size()).value_or(none) == live);
+    const auto read = readSession(
+        writeSession(Session{.start = start, .journal = world.journal(), .hashes = live}));
+    REQUIRE(read.has_value());
+    CHECK(read->journal.size() == 1);
+    CHECK(World::replay(read->start, read->journal, live.size()).value_or(none) == live);
+}
+
+TEST_CASE("a session whose journal transactions run backwards is damaged") {
+    auto created = World::create(Registry{});
+    REQUIRE(created.has_value());
+    World world = std::move(*created);
+    REQUIRE(world.apply(SpawnEntity{.name = "a"}).has_value());
+    REQUIRE(world.apply(SpawnEntity{.name = "b"}).has_value());
+    std::vector<JournalEntry> journal = world.journal();
+    REQUIRE(journal.size() == 2);
+    const Session session{.start = Snapshot{}, .journal = journal};
+    CHECK(readSession(writeSession(session)).has_value());
+    std::swap(journal[0].transaction, journal[1].transaction);
+    CHECK_FALSE(
+        readSession(writeSession(Session{.start = Snapshot{}, .journal = journal})).has_value());
+}
+
+namespace {
+
+struct TestParticle {
+    Vec3d position;
+    Vec3 velocity;
+    float age = 0.0F;
+    float rotation = 0.0F;
+};
+struct TestEmitterState {
+    std::vector<TestParticle> particles;
+    Pcg32 random{1, 0x9E3779B97F4A7C15ULL};
+    double carry = 0.0;
+};
+
+} // namespace
+
+TEST_CASE("particle steps spawn only live births and bound their work") {
+    const auto step = [](ParticleEmitter emitter, float dt, int steps = 1) {
+        TestEmitterState state;
+        const auto budget = static_cast<std::size_t>(std::ceil(emitter.rate * emitter.lifetime));
+        for (int i = 0; i < steps; ++i) {
+            stepEmitter(emitter, Transform{}, dt, state);
+            CHECK(state.particles.size() <= budget);
+            CHECK(state.carry >= 0.0);
+            CHECK(state.carry < 1.0);
+        }
+        for (const TestParticle& p : state.particles) {
+            CHECK(p.age >= 0.0F);
+            CHECK(p.age < emitter.lifetime); // So the opacity ramp age / lifetime stays in [0, 1).
+        }
+        return state;
+    };
+    constexpr float kDt = 1.0F / 60.0F;
+    // dt above the lifetime: of the 10 births due, only those of the last 5 ms are alive.
+    CHECK(step(ParticleEmitter{.rate = 600.0F, .lifetime = 0.005F}, kDt).particles.size() == 3);
+    // Fewer than one survivor per step on average: the mean holds, not zero. Every particle
+    // dies within one step, so the per-step counts sum to the survivors, about 600 * 0.2.
+    {
+        const ParticleEmitter flicker{.rate = 20.0F, .lifetime = 0.01F};
+        TestEmitterState state;
+        std::size_t shown = 0;
+        for (int i = 0; i < 600; ++i) {
+            stepEmitter(flicker, Transform{}, kDt, state);
+            shown += state.particles.size();
+        }
+        CHECK(shown >= 80);
+        CHECK(shown <= 160);
+    }
+    // dt below and equal to the lifetime: every birth due lives.
+    CHECK(step(ParticleEmitter{.rate = 600.0F, .lifetime = 1.0F}, kDt).particles.size() == 10);
+    CHECK(step(ParticleEmitter{.rate = 600.0F, .lifetime = kDt}, kDt).particles.size() == 10);
+    // Zero dt spawns nothing and carries nothing.
+    const TestEmitterState still = step(ParticleEmitter{.rate = 600.0F, .lifetime = 1.0F}, 0.0F);
+    CHECK(still.particles.empty());
+    CHECK(still.carry == 0.0);
+    // Saturation: the budget holds even when the births due dwarf it.
+    CHECK(step(ParticleEmitter{.rate = 4096.0F, .lifetime = 1.0F}, 0.25F, 8).particles.size() ==
+          4096);
+    const ParticleEmitter burst{.rate = 1.0e9F, .lifetime = 4.0e-6F};
+    CHECK(step(burst, 0.25F).particles.size() >= 3999); // About rate * lifetime = 4000.
 }
 
 } // namespace kagami::runtime

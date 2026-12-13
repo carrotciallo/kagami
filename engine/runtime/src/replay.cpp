@@ -2,7 +2,9 @@
 #include <kagami/runtime/replay.hpp>
 
 #include <algorithm>
+#include <iterator>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <utility>
 #include <variant>
@@ -11,7 +13,7 @@ namespace kagami::runtime {
 namespace {
 
 constexpr std::uint32_t kSessionMagic = 0x4C50524BU; // "KRPL"
-constexpr std::uint32_t kSessionVersion = 4;         // 4: scripts + actions; 3/2: one each
+constexpr std::uint32_t kSessionVersion = 5;         // 5: spawned emitters; 4: scripts + actions
 
 // --- Leaf values (components use their generated serializers) ---------------------------------
 
@@ -60,6 +62,7 @@ void writeFields(BinaryWriter& out, const SpawnEntity& c) {
     write(out, c.character);
     write(out, c.script);
     write(out, c.scriptState);
+    write(out, c.particleEmitter);
     write(out, c.transform);
 }
 void readFields(BinaryReader& in, SpawnEntity& c) {
@@ -71,6 +74,7 @@ void readFields(BinaryReader& in, SpawnEntity& c) {
     read(in, c.character);
     read(in, c.script);
     read(in, c.scriptState);
+    read(in, c.particleEmitter);
     read(in, c.transform);
 }
 void writeFields(BinaryWriter& out, const RemoveEntity& c) {
@@ -173,8 +177,12 @@ std::vector<std::byte> writeSession(const Session& session) {
     out.u64(session.start.physics.size());
     out.bytes(session.start.physics);
     write(out, session.start.actions);
-    out.u64(session.journal.size());
-    for (const JournalEntry& entry : session.journal) {
+    // Only the entries after the start snapshot: a read session's start counts no transactions.
+    const auto suffix = std::ranges::find_if(session.journal, [&](const JournalEntry& entry) {
+        return entry.transaction > session.start.transactions;
+    });
+    out.u64(static_cast<std::uint64_t>(std::distance(suffix, session.journal.end())));
+    for (const JournalEntry& entry : std::ranges::subrange(suffix, session.journal.end())) {
         out.u64(entry.tick);
         out.u64(entry.transaction);
         write(out, entry.command);
@@ -225,15 +233,18 @@ Result<Session> readSession(std::span<const std::byte> bytes) {
     }
     session.journal.reserve(std::min<std::uint64_t>(entries, 4096));
     std::uint64_t previous = session.start.tick;
+    std::uint64_t previousTransaction = session.start.transactions + 1;
     for (std::uint64_t i = 0; i < entries && in.ok(); ++i) {
         JournalEntry& entry = session.journal.emplace_back();
         entry.tick = in.u64();
         entry.transaction = in.u64();
-        // Replay applies entries in order from the start tick; any other order is damage.
-        if (entry.tick < previous) {
+        // Replay applies entries in order from the start tick, and the file holds only the
+        // transactions committed after the start: any other order or number is damage.
+        if (entry.tick < previous || entry.transaction < previousTransaction) {
             in.fail();
         }
         previous = entry.tick;
+        previousTransaction = entry.transaction;
         read(in, entry.command);
     }
     const std::uint64_t hashes = in.u64();

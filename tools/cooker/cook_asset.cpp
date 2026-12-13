@@ -225,14 +225,22 @@ struct Output {
             subPath.empty() ? std::string(name) : std::format("{}/{}", name, subPath);
         std::ranges::copy(std::string_view(fullName).substr(0, entry.name.size() - 1),
                           entry.name.begin());
+        // Content-addressed: an existing file is reused only when it holds these bytes, so a
+        // recook repairs a damaged artifact.
+        const std::filesystem::path file = options->outDir / path;
         std::error_code error;
-        if (!std::filesystem::exists(options->outDir / path, error)) {
-            if (error) {
-                return makeError(ErrorCode::Io,
-                                 std::format("cannot inspect {}: {}",
-                                             (options->outDir / path).string(), error.message()));
-            }
-            if (auto written = platform::writeFileAtomic(options->outDir / path, bytes); !written) {
+        const bool present = std::filesystem::exists(file, error);
+        if (error) {
+            return makeError(ErrorCode::Io,
+                             std::format("cannot inspect {}: {}", file.string(), error.message()));
+        }
+        bool reusable = false;
+        if (present) {
+            const auto existing = platform::readFile(file);
+            reusable = existing && std::ranges::equal(*existing, bytes);
+        }
+        if (!reusable) {
+            if (auto written = platform::writeFileAtomic(file, bytes); !written) {
                 return std::unexpected(written.error());
             }
             ++stats->written;
@@ -269,9 +277,18 @@ struct Output {
         model.parts.push_back({.mesh = part.guid, .material = part.material});
         dependencies.push_back(part.guid);
     }
+    // Every texture slot: an embedded image's GUID depends on its model, index and role, not on
+    // its bytes, so only the dependency hash notices an edit. Update with cooked::Material.
+    static_assert(sizeof(runtime::cooked::Material) == 432);
     for (const runtime::cooked::Material& material : model.materials) {
         for (const Guid& texture :
-             {material.baseColor, material.normal, material.metalRough, material.emissiveTexture}) {
+             {material.baseColor, material.normal, material.metalRough, material.emissiveTexture,
+              material.transmissionTexture, material.thicknessTexture, material.clearcoatTexture,
+              material.clearcoatRoughnessTexture, material.clearcoatNormalTexture,
+              material.sheenColorTexture, material.sheenRoughnessTexture,
+              material.anisotropyTexture, material.iridescenceTexture,
+              material.iridescenceThicknessTexture, material.diffuseTransmissionTexture,
+              material.diffuseTransmissionColorTexture}) {
             if (!texture.isNull() && !std::ranges::contains(dependencies, texture)) {
                 dependencies.push_back(texture);
             }

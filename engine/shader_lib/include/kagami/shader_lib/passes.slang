@@ -6,7 +6,7 @@ import "kagami/shader_lib/aces.slang";
 import "kagami/shader_lib/scene.slang";
 
 static const uint kParticlesPerGroup = 32u;
-static const uint kAccumulateTemporal = 0u;
+static const uint kBloomLevels = 6u;
 static const uint kAccumulateConverge = 1u;
 static const uint kAccumulateMean = 2u;
 static const uint kDiLightSky = 4294967294u;
@@ -210,18 +210,12 @@ struct ReferenceParams
 struct AccumulateParams
 {
     FrameConstants* frame;
-    GBufferSlots gbuffer;
     SignalSlots signals;
     uint reference;
-    uint motion;
     uint historyIn;
     uint historyOut;
-    uint distanceIn;
-    uint distanceOut;
     uint mode;
     uint reset;
-    uint maxSamples;
-    uint padding;
 };
 
 struct SpatialParams
@@ -230,7 +224,7 @@ struct SpatialParams
     GBufferSlots gbuffer;
     uint history;
     uint output;
-    uint enabled;
+    uint padding;
 };
 
 struct DenoisePair
@@ -281,6 +275,48 @@ struct DenoiseStabilizeParams
     DenoisePair filtered;
     DenoisePair stable;
     uint radiance;
+};
+
+struct BloomParams
+{
+    uint source;
+    uint target;
+    uint added;
+    uint2 sourceExtent;
+    uint2 targetExtent;
+    float intensity;
+};
+
+struct DofParams
+{
+    uint radiance;
+    uint position;
+    uint halved;
+    uint coc;
+    uint tiles;
+    uint far;
+    uint near;
+    uint2 extent;
+    uint2 nativeExtent;
+    uint2 halfExtent;
+    float3 forward;
+    float3 focusNormal;
+    float focusDistance;
+    float focalLength;
+    float cocScale;
+};
+
+struct MotionBlurParams
+{
+    FrameConstants* frame;
+    uint radiance;
+    uint blurred;
+    uint motion;
+    uint position;
+    uint velocity;
+    uint tiles;
+    float shutter;
+    uint padding;
 };
 
 struct DrtParams

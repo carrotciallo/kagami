@@ -56,7 +56,6 @@ struct AtmosphereResources {
     rhi::TextureHandle aerialScattering;    ///< 3D.
     rhi::TextureHandle aerialTransmittance; ///< 3D.
     rhi::BufferHandle importance;           ///< kSkyImportanceFloats.
-    rhi::SamplerHandle sampler;             ///< Linear, clamp to edge.
     bool lutsWritten = false;               ///< Transmittance and multiple scattering.
     bool skyViewWritten = false;            ///< Sky view and importance map.
     bool aerialWritten = false;
@@ -76,7 +75,6 @@ struct FogResources {
     /// 3D, ping-pong: albedo times in-scattered radiance (exposed); source[parity] is the newest.
     std::array<rhi::TextureHandle, 2> source;
     rhi::TextureHandle scattering; ///< 3D: integrated in-scattering (exposed) and transmittance.
-    rhi::SamplerHandle sampler;    ///< Linear, clamp to edge.
     std::array<bool, 2> sourceWritten{};
     bool scatteringWritten = false;
     std::uint32_t parity = 0;
@@ -232,8 +230,20 @@ struct Pipelines {
     rhi::PipelineHandle aerialPerspective;
     rhi::PipelineHandle fogInject;
     rhi::PipelineHandle fogIntegrate;
+    rhi::PipelineHandle bloomDown;
+    rhi::PipelineHandle bloomUp;
+    rhi::PipelineHandle bloomComposite;
+    rhi::PipelineHandle flare;
+    rhi::PipelineHandle dofPrepare;
+    rhi::PipelineHandle dofTiles;
+    rhi::PipelineHandle dofGather;
+    rhi::PipelineHandle dofComposite;
+    rhi::PipelineHandle motionPrepare;
+    rhi::PipelineHandle motionTiles;
+    rhi::PipelineHandle motionBlur;
+    rhi::PipelineHandle motionResolve;
 
-    [[nodiscard]] std::array<rhi::PipelineHandle, 52> all() const {
+    [[nodiscard]] std::array<rhi::PipelineHandle, 64> all() const {
         return {visbuffer,
                 visbufferMasked,
                 translucent,
@@ -285,6 +295,18 @@ struct Pipelines {
                 aerialPerspective,
                 fogInject,
                 fogIntegrate,
+                bloomDown,
+                bloomUp,
+                bloomComposite,
+                flare,
+                dofPrepare,
+                dofTiles,
+                dofGather,
+                dofComposite,
+                motionPrepare,
+                motionTiles,
+                motionBlur,
+                motionResolve,
                 taau};
     }
 };
@@ -309,8 +331,6 @@ struct FrameIds {
     std::array<std::array<rg::TextureId, 2>, 2> dnScratch;
     rg::TextureId historyIn;
     rg::TextureId historyOut;
-    rg::TextureId distanceIn;
-    rg::TextureId distanceOut;
     rg::BufferId diHistoryIn;   ///< gpu::DiHistory per pixel, previous frame.
     rg::BufferId diHistoryOut;  ///< gpu::DiHistory per pixel, this frame.
     rg::BufferId diTiles;       ///< gpu::DiTileSample[kDiTileCount * kDiTileSize], this frame.
@@ -327,6 +347,10 @@ struct FrameIds {
     rg::TextureId output;
     rg::TextureId taauHistoryIn;
     rg::TextureId taauHistoryOut;
+    /// Depth of field (post.cpp): half-resolution source, tiles, far and near fields, native CoC.
+    std::array<rg::TextureId, 5> dof;
+    /// Motion blur (post.cpp): blurred result, native blur vectors, tiles.
+    std::array<rg::TextureId, 3> motionBlur;
     /// Refracting translucent layer and its denoiser (translucent.cpp, §9.2).
     struct Refraction {
         rg::TextureId visibility;
@@ -383,6 +407,7 @@ struct Renderer::Impl {
     /// Set once the first frame has waited for every pipeline build.
     bool pipelinesReady = false;
     rhi::SamplerHandle sampler;
+    rhi::SamplerHandle clampSampler;         ///< Linear, clamp to edge: sky LUTs and fog volumes.
     std::array<rhi::BufferHandle, 2> aces{}; ///< AcesParams for Sdr and Hdr10 (host-visible).
     /// BSDF compensation LUTs (docs/rendering.md §3.1), written by the first frame's bsdf_luts
     /// pass.
@@ -446,8 +471,7 @@ struct Renderer::Impl {
     std::uint64_t historyLighting = 0;
     std::uint64_t frameLighting = 0;
     platform::Extent historyExtent;
-    std::array<HistoryTexture, 2> history{};  ///< Rgba32Float ping-pong.
-    std::array<HistoryTexture, 2> distance{}; ///< R32Float ping-pong.
+    std::array<HistoryTexture, 2> history{}; ///< Rgba32Float ping-pong.
     std::uint32_t historyParity = 0;
     /// Created by the first Temporal frame; denoiserValid when the previous frame wrote them.
     std::array<std::array<HistoryTexture, kDenoiserTextureCount>, 2> denoiser{};
@@ -528,9 +552,10 @@ struct Renderer::Impl {
     /// (§5.2.1); it advances every frame. The rates are giRate and historyGiRate.
     std::uint32_t giPhase = 0;
     std::uint32_t prevGiPhase = 0;
-    std::uint32_t spatialEnabled = 0;
     std::uint32_t view = gpu::kViewLit;
     gpu::EncodeParams encode{};
+    gpu::DofParams dof{};               ///< Slots filled per pass.
+    gpu::MotionBlurParams motionBlur{}; ///< Slots filled per pass.
     std::array<std::uint32_t, 2> pickPixel{};
 
     ~Impl();
@@ -638,6 +663,13 @@ private:
     [[nodiscard]] float controlScale(const Taau& taau);
     /// Sets `ids.output`: `ids.radiance`, or in an upscaled frame its TAAU upscale.
     void declareTaau(bool reset);
+    /// Thin-lens depth of field (post.cpp, §11) on `ids.output`; fNumber 0 declares nothing.
+    void declareDof(const CameraDesc& camera);
+    /// Camera motion blur (post.cpp, §11) on `ids.output`; shutterAngle 0 declares nothing.
+    void declareMotionBlur(const CameraDesc& camera);
+    /// Bloom and flare (post.cpp, §11): blend into `ids.output`; an intensity of 0 skips the
+    /// effect.
+    void declarePost(float bloom, float flare);
     /// Temporal and Mean (translucent.cpp): forward translucency over `ids.radiance`. Converge
     /// frames have no translucent draws: the reference traces those instances itself.
     void declareTranslucent(bool reset);

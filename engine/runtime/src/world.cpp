@@ -22,10 +22,6 @@ namespace {
 
 // --- Validation (the command boundary; MCP input arrives here) --------------------------------
 
-[[nodiscard]] bool positive(float value) noexcept {
-    return std::isfinite(value) && value > 0.0F;
-}
-
 [[nodiscard]] Quat nlerp(const Quat& a, Quat b, float t) noexcept {
     // Equal ends return exactly: the blend and renormalization would move the last bits with `t`,
     // and the renderer keys lighting history on a light's bytes.
@@ -83,6 +79,11 @@ constexpr std::size_t kMaxNameBytes = sizeof(Name::value) - 1;
     }
     if (c.spin) {
         if (auto valid = validateSpin(*c.spin); !valid) {
+            return valid;
+        }
+        if (auto valid = validateSpinBody(c.rigidBody ? &*c.rigidBody : nullptr,
+                                          c.character ? &*c.character : nullptr);
+            !valid) {
             return valid;
         }
     }
@@ -199,13 +200,8 @@ constexpr std::size_t kMaxNameBytes = sizeof(Name::value) - 1;
     if (!placement) {
         return std::unexpected(placement.error());
     }
-    constexpr float kMinEv100 = -30.0F;
-    constexpr float kMaxEv100 = 30.0F;
-    const float fov = c.camera.verticalFov;
-    if (!positive(fov) || fov >= kPi || !std::isfinite(c.camera.ev100) ||
-        c.camera.ev100 < kMinEv100 || c.camera.ev100 > kMaxEv100) {
-        return makeError(ErrorCode::InvalidArgument,
-                         "camera needs 0 < fov < pi and EV100 in [-30, 30]");
+    if (auto valid = validateCamera(c.camera); !valid) {
+        return std::unexpected(valid.error());
     }
     auto& camera = registry.resource<Camera>();
     camera = c.camera;
@@ -221,6 +217,11 @@ constexpr std::size_t kMaxNameBytes = sizeof(Name::value) - 1;
     }
     if (auto valid = validateRigidBody(c.body); !valid) {
         return std::unexpected(valid.error());
+    }
+    if (registry.get<Spin>(c.entity) != nullptr) {
+        if (auto valid = validateSpinBody(&c.body, nullptr); !valid) {
+            return std::unexpected(valid.error());
+        }
     }
     *current = c.body;
     replaceBody(physics, c.entity, c.body);
@@ -297,6 +298,9 @@ World::World(Registry registry, std::vector<ScriptSource> scripts, physics::Worl
 }
 
 Result<World> World::create(Registry initial, JobSystem* jobs) {
+    if (auto loaded = validateLoaded(initial); !loaded) {
+        return std::unexpected(loaded.error());
+    }
     for (const Entity entity : initial.entities()) {
         auto* transform = initial.get<Transform>(entity);
         if (transform == nullptr) {
@@ -337,6 +341,9 @@ Result<World> World::create(const Snapshot& snapshot, JobSystem* jobs) {
     if (auto valid = validateActionState(snapshot.actions); !valid) {
         return std::unexpected(valid.error());
     }
+    if (auto loaded = validateLoaded(snapshot.registry); !loaded) {
+        return std::unexpected(loaded.error());
+    }
     auto physics = createPhysics(jobs);
     if (!physics) {
         return std::unexpected(physics.error());
@@ -350,6 +357,7 @@ Result<World> World::create(const Snapshot& snapshot, JobSystem* jobs) {
     World world(snapshot.registry, snapshot.scripts, std::move(*physics), jobs);
     world.tickIndex_ = snapshot.tick;
     world.actions_ = snapshot.actions;
+    world.transactions_ = snapshot.transactions;
     return world;
 }
 
@@ -360,7 +368,8 @@ Snapshot World::snapshot() const {
                     .scripts = scripts_,
                     .physics = physics.take(),
                     .tick = tickIndex_,
-                    .actions = actions_};
+                    .actions = actions_,
+                    .transactions = transactions_};
 }
 
 std::uint64_t World::stateHash() const {
@@ -503,8 +512,14 @@ Result<std::vector<std::uint64_t>> World::replay(const Snapshot& start,
     }
     std::vector<std::uint64_t> hashes;
     hashes.reserve(ticks);
-    auto next = std::ranges::find_if(
-        journal, [&start](const JournalEntry& entry) { return entry.tick >= start.tick; });
+    auto next = std::ranges::find_if(journal, [&start](const JournalEntry& entry) {
+        return entry.transaction > start.transactions;
+    });
+    if (next != journal.end() && next->tick < start.tick) {
+        return makeError(ErrorCode::InvalidArgument,
+                         std::format("journal entry at tick {} follows a snapshot at tick {}",
+                                     next->tick, start.tick));
+    }
     for (std::uint64_t i = 0; i < ticks; ++i) {
         for (; next != journal.end() && next->tick == world->tickIndex(); ++next) {
             if (auto applied = world->execute(next->command); !applied) {
