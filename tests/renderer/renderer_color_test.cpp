@@ -166,8 +166,7 @@ TEST_CASE("Bloom conserves the mean scene radiance within 1 % and spreads a brig
     constexpr platform::Extent kBloomExtent{.width = 480, .height = 270};
     const RendererFixture f;
     const renderer::MeshId quad = f.addMesh(makeQuad());
-    const renderer::MaterialId emitter =
-        f.addMaterial({.emissive = {1000.0F, 1000.0F, 1000.0F}});
+    const renderer::MaterialId emitter = f.addMaterial({.emissive = {1000.0F, 1000.0F, 1000.0F}});
     const renderer::Placement place = placeAt({}, {0.2F, 0.2F, 1.0F});
     const std::array instances{renderer::InstanceDesc{
         .mesh = quad, .material = emitter, .current = place, .previous = place}};

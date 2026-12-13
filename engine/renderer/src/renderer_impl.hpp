@@ -382,7 +382,7 @@ struct Renderer::Impl {
     /// Set once the first frame has waited for every pipeline build.
     bool pipelinesReady = false;
     rhi::SamplerHandle sampler;
-    rhi::SamplerHandle clampSampler; ///< Linear, clamp to edge: sky LUTs and fog volumes.
+    rhi::SamplerHandle clampSampler;         ///< Linear, clamp to edge: sky LUTs and fog volumes.
     std::array<rhi::BufferHandle, 2> aces{}; ///< AcesParams for Sdr and Hdr10 (host-visible).
     /// BSDF compensation LUTs (docs/rendering.md §3.1), written by the first frame's bsdf_luts
     /// pass.
