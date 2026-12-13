@@ -160,6 +160,63 @@ TEST_CASE("failed readback growth preserves the last submitted pixels" *
     CHECK(recovered.display == initial.display);
 }
 
+TEST_CASE("readbacks reserve only the requested planes on each frame slot" *
+          doctest::test_suite("gpu-smoke")) {
+    const RendererFixture f;
+    const QuadScene scene(f, {}, false);
+    constexpr platform::Extent kReadbackExtent{.width = 65, .height = 63};
+    constexpr std::uint64_t kPixels = std::uint64_t{kReadbackExtent.width} * kReadbackExtent.height;
+    constexpr std::uint64_t kPickBytes = 32; // PickResult ABI.
+    constexpr auto kStaging = static_cast<std::size_t>(rhi::MemoryCategory::Staging);
+    const auto stagingBytes = [&] { return f.device->memoryStats().categories.at(kStaging).used; };
+    for (std::uint32_t i = 0; i < rhi::kFramesInFlight; ++i) {
+        unwrap(f.device->beginFrame(), "begin warmup frame");
+        unwrap(f.renderer->renderFrame(scene.frame, {.extent = kReadbackExtent}),
+               "warm up readback slot");
+    }
+    unwrap(f.device->waitIdle(), "drain warmup");
+    const auto baseline = stagingBytes();
+
+    const auto chargedBytes = [&](std::uint64_t size) {
+        const auto buffer =
+            value(f.device->createBuffer(
+                      {.size = size,
+                       .usage = rhi::BufferUsage::TransferDst | rhi::BufferUsage::Storage,
+                       .location = rhi::MemoryLocation::Readback,
+                       .category = rhi::MemoryCategory::Staging}),
+                  "measure readback allocation charge");
+        const auto bytes = stagingBytes() - baseline;
+        f.device->destroyBuffer(buffer);
+        unwrap(f.device->waitIdle(), "retire measurement buffer");
+        return bytes;
+    };
+    const auto pickCharge = chargedBytes(kPickBytes);
+    // Display is four bytes per pixel. The following RG32 motion plane needs four bytes of padding.
+    const auto combinedCharge = chargedBytes((kPixels * 12) + 4 + kPickBytes);
+
+    renderer::FrameTarget target{
+        .extent = kReadbackExtent, .readbacks = Readback::Pick, .pickPixel = {44, 31}};
+    const auto picked = f.render(scene.frame, target);
+    REQUIRE(picked.pick.has_value());
+    CHECK(picked.pick.value_or(renderer::PickHit{}).entity == 101);
+    CHECK(picked.display.empty());
+    CHECK(picked.motion.empty());
+    CHECK(stagingBytes() - baseline == pickCharge);
+
+    target.readbacks = Readback::Display | Readback::Motion | Readback::Pick;
+    const auto combined = f.render(scene.frame, target);
+    REQUIRE(combined.pick.has_value());
+    CHECK(combined.pick.value_or(renderer::PickHit{}).entity == 101);
+    CHECK(combined.display.size() == kPixels);
+    CHECK(combined.motion.size() == kPixels * 2);
+    CHECK(combined.radiance.empty());
+    CHECK(stagingBytes() - baseline == pickCharge + combinedCharge);
+
+    target.readbacks = Readback::Pick;
+    CHECK(f.render(scene.frame, target).pick.has_value());
+    CHECK(stagingBytes() - baseline == pickCharge + combinedCharge);
+}
+
 TEST_CASE("visbuffer writes instance ids and culls back faces") {
     for (const bool thirdFacesCamera : {false, true}) {
         CAPTURE(thirdFacesCamera);
