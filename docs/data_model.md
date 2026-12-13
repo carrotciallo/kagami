@@ -110,7 +110,9 @@ the cooked scene format and the canonical byte stream behind the ECS state hash.
   artifacts are stored content-addressed in `<out>/data/<hash>.<ext>`, so unchanged outputs of a
   changed source are not rewritten. `<out>/cookdb.bin` maps each meta to its key and outputs; a
   missing, older or corrupt database only costs a full re-cook. A re-cook hashes every source
-  and skips those whose key is unchanged and whose outputs exist. `CookStats` counts hits,
+  and skips those whose key is unchanged and whose outputs exist with their manifest size
+  (`--verify` also checks their hashes). An existing artifact file is reused only when it holds
+  the freshly cooked bytes, so a re-cook repairs damage. `CookStats` counts hits,
   misses, removed sources, failures and written files. A source that fails keeps its previous
   outputs in the manifest. Two sources producing one GUID abort the publish. Files in `data/`
   that the new manifest no longer references are deleted.
@@ -132,9 +134,14 @@ the cooked scene format and the canonical byte stream behind the ECS state hash.
   contentHash, size, path, name}` sorted by GUID, then the dependency GUID list. Runtime lookup
   goes through the GUID (the name serves tools and logs). Phase 10b bundles are a filtered copy
   of the manifest plus the files it references, with no change to lookup.
-- **Watching.** `kagami_cook --watch` polls a recursive `platform::FileWatcher` (inotify;
-  `FindFirstChangeNotificationW` on Windows), waits until changes settle for 200 ms, re-cooks,
-  and rewrites the manifest atomically (write temp, rename).
+- **Watching.** `kagami_cook --watch` registers a recursive `platform::FileWatcher` (inotify;
+  `FindFirstChangeNotificationW` on Windows) before its first cook, polls it, waits until
+  changes settle for 200 ms, re-cooks, and rewrites the manifest atomically (write temp,
+  rename). The watcher fails to start when a directory cannot be watched; one created later
+  that cannot be watched keeps reporting changes until it can.
+- **glTF scope.** Only nodes reachable from the default scene (or the only one) are cooked;
+  several scenes without a default, and textures using a UV set other than `TEXCOORD_0`, are
+  rejected.
 
 ## 5. Runtime assets and hot reload
 
