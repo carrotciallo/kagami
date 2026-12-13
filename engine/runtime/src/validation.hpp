@@ -15,8 +15,10 @@ namespace kagami::runtime {
 /// At most one Sun light per world (docs/rendering.md §3.4): `light`, about to be written to
 /// `self` (invalid for a new entity), may be a Sun only if no other entity holds one.
 [[nodiscard]] Result<void> validateSun(const Registry& registry, Entity self, const Light& light);
-/// Cross-component rules of a loaded registry: valid Lights, at most one Sun, and Spin only
-/// where validateSpinBody allows it.
+/// The component rules of spawn, for one entity of a loaded registry; errors name the component.
+[[nodiscard]] Result<void> validateEntity(const Registry& registry, Entity entity);
+/// A registry from outside the command path (scene file, cooked scene, snapshot): its resources,
+/// every entity (validateEntity) and at most one Sun.
 [[nodiscard]] Result<void> validateLoaded(const Registry& registry);
 /// The view, lens and shutter ranges, at the scene boundary and SetCamera.
 [[nodiscard]] Result<void> validateCamera(const Camera& camera);

@@ -1,12 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "validation.hpp"
 
+#include "physics_sync.hpp"
+#include "script_host.hpp"
+
 #include <kagami/core/math.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
+#include <format>
+#include <string>
+#include <string_view>
 #include <utility>
 
 namespace kagami::runtime {
@@ -93,24 +100,83 @@ Result<void> validateSun(const Registry& registry, Entity self, const Light& lig
     return {};
 }
 
+namespace {
+
+/// `validate(component)` when the entity has a T; the error names the component.
+template <typename T, typename F>
+[[nodiscard]] Result<void> checkComponent(const Registry& registry, Entity entity,
+                                          std::string_view name, F&& validate) {
+    const T* component = registry.get<T>(entity);
+    if (component == nullptr) {
+        return {};
+    }
+    Result<void> valid = std::forward<F>(validate)(*component);
+    if (!valid) {
+        return makeError(valid.error().code, std::format("{}: {}", name, valid.error().message));
+    }
+    return {};
+}
+
+} // namespace
+
+Result<void> validateEntity(const Registry& registry, Entity entity) {
+    const auto* body = registry.get<RigidBody>(entity);
+    const auto* character = registry.get<Character>(entity);
+    if (body != nullptr && character != nullptr) {
+        return makeError(ErrorCode::InvalidArgument, std::string(kBodyOrCharacter));
+    }
+    const std::array checks{
+        checkComponent<RigidBody>(registry, entity, "RigidBody", validateRigidBody),
+        checkComponent<Character>(registry, entity, "Character", validateCharacter),
+        checkComponent<CharacterInput>(registry, entity, "CharacterInput", validateCharacterInput),
+        checkComponent<Light>(registry, entity, "Light", validateLight),
+        checkComponent<Spin>(registry, entity, "Spin",
+                             [&](const Spin& spin) -> Result<void> {
+                                 if (auto valid = validateSpin(spin); !valid) {
+                                     return valid;
+                                 }
+                                 return validateSpinBody(body, character);
+                             }),
+        checkComponent<ParticleEmitter>(registry, entity, "ParticleEmitter",
+                                        validateParticleEmitter),
+        checkComponent<Script>(
+            registry, entity, "Script",
+            [](const Script& script) -> Result<void> {
+                if (validScriptName(std::string_view(
+                        script.name.data(), strnlen(script.name.data(), script.name.size())))) {
+                    return {};
+                }
+                return makeError(ErrorCode::InvalidArgument,
+                                 "names are 1-63 bytes of [A-Za-z0-9_.-]");
+            }),
+        checkComponent<ScriptState>(
+            registry, entity, "ScriptState",
+            [](const ScriptState& state) -> Result<void> {
+                if (std::ranges::all_of(state.values, [](double v) { return std::isfinite(v); })) {
+                    return {};
+                }
+                return makeError(ErrorCode::InvalidArgument, "values must be finite");
+            }),
+    };
+    const auto* const failed = std::ranges::find_if(checks, [](const Result<void>& r) { return !r; });
+    return failed != checks.end() ? *failed : Result<void>{};
+}
+
 Result<void> validateLoaded(const Registry& registry) {
+    if (auto fog = validateFog(registry.resource<Fog>()); !fog) {
+        return fog;
+    }
+    if (auto camera = validateCamera(registry.resource<Camera>()); !camera) {
+        return camera;
+    }
     bool sun = false;
     for (const Entity e : registry.entities()) {
-        if (registry.get<Spin>(e) != nullptr) {
-            if (auto valid =
-                    validateSpinBody(registry.get<RigidBody>(e), registry.get<Character>(e));
-                !valid) {
-                return valid;
-            }
+        if (auto valid = validateEntity(registry, e); !valid) {
+            return makeError(valid.error().code,
+                             std::format("entity {}: {}", e.packed(), valid.error().message));
         }
         const auto* light = registry.get<Light>(e);
-        if (light == nullptr) {
-            continue;
-        }
-        if (auto valid = validateLight(*light); !valid) {
-            return valid;
-        }
-        if (light->kind == LightKind::Sun && std::exchange(sun, true)) {
+        if (light != nullptr && light->kind == LightKind::Sun && std::exchange(sun, true)) {
             return makeError(ErrorCode::InvalidArgument, "a world holds at most one Sun light");
         }
     }
