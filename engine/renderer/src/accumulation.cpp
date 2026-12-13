@@ -98,6 +98,7 @@ void Renderer::Impl::declareAccumulation(const FrameDesc& frame) {
         }
         pass.read(ids.historyOut, rg::Access::StorageRead, kCompute);
         readSky(pass);
+        readFog(pass);
         ids.radiance = pass.write(ids.radiance, rg::Access::StorageWrite, kCompute);
     }
     for (const rg::TextureId t : {ids.historyIn, ids.historyOut, ids.distanceIn, ids.distanceOut}) {

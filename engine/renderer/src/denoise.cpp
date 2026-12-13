@@ -199,6 +199,7 @@ void Renderer::Impl::declareDenoiser(bool reset) {
         read(pass, ids.dnScratch[kFiltered]);
         write(pass, next, kDnStableDiffuse); // read-modify-write: reprojected by dn_temporal
         readSky(pass);
+        readFog(pass);
         ids.radiance = pass.write(ids.radiance, rg::Access::StorageWrite, kCompute);
     }
     for (std::size_t i = 0; i < kDenoiserTextureCount; ++i) {

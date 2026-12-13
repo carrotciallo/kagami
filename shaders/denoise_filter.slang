@@ -8,6 +8,8 @@ import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
 import "kagami/shader_lib/passes.slang";
 import "common/atmosphere.slang";
+import "common/fog.slang";
+import "common/geometry.slang";
 import "common/bsdf.slang";
 import "common/color.slang";
 import "common/denoise.slang";
@@ -253,7 +255,7 @@ float4 stabilizeSignal(uint filtered, float4 history, float hd, uint2 pixel)
 }
 
 // dn_stabilize, then remodulation: the stabilized signals times their demodulation factors, plus
-// emission and aerial perspective.
+// emission, aerial perspective and the froxel fog.
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void dnStabilizeMain(uint3 id : SV_DispatchThreadID)
@@ -273,10 +275,12 @@ void dnStabilizeMain(uint3 id : SV_DispatchThreadID)
     gStorageTextures[p.stable.specular][id.xy] = specular;
     float3 radiance = remodulate(p.signals, id.xy, diffuse.rgb, specular.rgb, frame.exposure);
     float distance = gStorageTextures[p.gbuffer.position][id.xy].w;
+    float2 uv = (float2(id.xy) + 0.5) / float2(frame.extent);
     if (distance > 0.0 && (frame.flags & kFrameAtmosphere) != 0)
     {
-        float2 uv = (float2(id.xy) + 0.5) / float2(frame.extent);
         radiance = applyAerialPerspective(frame.sky, uv, distance, radiance);
     }
+    float3 direction = cameraRay(frame, float2(id.xy) + 0.5);
+    radiance = applyFroxelFog(frame, uv, direction, distance > 0.0 ? distance : kSkyDistance, radiance);
     gStorageTextures[p.radiance][id.xy] = float4(radiance, 1.0);
 }

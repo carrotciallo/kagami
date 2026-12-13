@@ -308,6 +308,15 @@ struct TaauParams
     uint padding;
 };
 
+struct FogParams
+{
+    FrameConstants* frame;
+    uint source;
+    uint history;
+    uint scattering;
+    uint historyValid;
+};
+
 struct SkyParams
 {
     FrameConstants* frame;

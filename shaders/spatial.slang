@@ -9,6 +9,8 @@ import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
 import "kagami/shader_lib/passes.slang";
 import "common/atmosphere.slang";
+import "common/fog.slang";
+import "common/geometry.slang";
 
 [[vk::push_constant]] ConstantBuffer<SpatialParams> gParams;
 
@@ -56,16 +58,19 @@ void spatialMain(uint3 id : SV_DispatchThreadID)
     }
     float4 center = gStorageTextures[gParams.history][id.xy];
     float distance = gStorageTextures[gParams.gbuffer.position][id.xy].w;
+    float2 uv = (float2(id.xy) + 0.5) / float2(frame.extent);
+    float3 direction = cameraRay(frame, float2(id.xy) + 0.5);
     if (distance == 0.0)
     {
-        gStorageTextures[gParams.output][id.xy] = float4(center.rgb, 1.0);
+        gStorageTextures[gParams.output][id.xy] =
+            float4(applyFroxelFog(frame, uv, direction, kSkyDistance, center.rgb), 1.0);
         return;
     }
     float3 radiance = gParams.enabled != 0 ? filter(frame, id.xy, center, distance) : center.rgb;
     if ((frame.flags & kFrameAtmosphere) != 0)
     {
-        float2 uv = (float2(id.xy) + 0.5) / float2(frame.extent);
         radiance = applyAerialPerspective(frame.sky, uv, distance, radiance);
     }
+    radiance = applyFroxelFog(frame, uv, direction, distance, radiance);
     gStorageTextures[gParams.output][id.xy] = float4(radiance, 1.0);
 }

@@ -410,7 +410,7 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     declareTlas(blas, slot);
     declareGeometry(has(target.readbacks, Readback::Depth));
     declareSky();
-    declareLighting(converge);
+    declareLighting(converge); // declareIndirectLighting declares the fog passes.
     if (temporal) {
         declareDenoiser(resetFilters || !denoiserValid || !diHistoryValid);
     } else {
@@ -420,6 +420,7 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     declareTaau(resetFilters);
     declareOutput(frame, target);
     finishSky();
+    finishFog();
     const bool wantsReadback = target.readbacks != Readback::None;
     ReadbackLayout pendingLayout{};
     if (wantsReadback) {
@@ -444,6 +445,7 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     pendingImages.clear();
     pendingBlas.clear();
     commitHistories(frame.accumulation);
+    commitFog();
     if (wantsReadback) {
         readback.valid = true;
         readback.slot = slotIndex;

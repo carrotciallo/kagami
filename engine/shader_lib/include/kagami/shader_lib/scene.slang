@@ -12,6 +12,7 @@ static const uint kFrameDirectLighting = 1u << 0;
 static const uint kFrameIndirectLighting = 1u << 1;
 static const uint kFrameAtmosphere = 1u << 2;
 static const uint kFrameTransmissive = 1u << 3;
+static const uint kFrameFroxelFog = 1u << 4;
 static const uint kMaterialAlphaModeMask = 3u;
 static const uint kAlphaModeMask = 1u;
 static const uint kAlphaModeBlend = 2u;
@@ -37,6 +38,9 @@ static const uint kSkyImportanceWidth = 128u;
 static const uint kSkyImportanceHeight = 64u;
 static const uint kSkyImportanceFloats = 10923u;
 static const uint kAerialPerspectiveSize = 32u;
+static const uint kFroxelWidth = 160u;
+static const uint kFroxelHeight = 90u;
+static const uint kFroxelDepth = 64u;
 static const uint kCacheSlots = 2097152u;
 static const uint kLightDirectional = 0u;
 static const uint kLightSpot = 1u;
@@ -243,7 +247,9 @@ struct FrameConstants
     float fogHeightFalloff;
     float fogG;
     float cameraHeight;
-    uint padding;
+    uint fogScattering;
+    uint fogSource;
+    uint fogSampler;
 };
 
 struct PickResult

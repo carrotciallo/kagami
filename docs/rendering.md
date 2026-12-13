@@ -54,7 +54,7 @@ follow Charter §13.
 | 4 | `spec_trace` | internal | Glossy and mirror indirect specular |
 | 4 | `cache_update` | sparse | Accumulates training paths into the cache's staging buffer (§5.1) |
 | 4 | `cache_resolve` | table | EMA, eviction and probe-window maintenance (§5.1) |
-| 4 | `froxel_fog` (quality-gated) | froxel | In-scattering and transmittance volume (§4.5) |
+| 4 | `fog_inject`, `fog_integrate` (when `Fog` is active) | froxel | In-scattering and transmittance volume, after `cache_resolve` and before GI (§4.5) |
 | 5a | `dn_prepass`, `dn_temporal`, `dn_atrous` ×3, `dn_stabilize`, `remodulate` | internal | Opaque linear Rec.2020 radiance |
 | 5a | `translucent` (§9) | internal | Alpha-blended, refractive and particle surfaces, composited over the opaque radiance. Writes `reactive` |
 | 5b | `taau` (§7) | internal → native | Native linear Rec.2020, plus native `motion_native` and `depth_native` for stage 6 |
@@ -439,15 +439,34 @@ sky pixels already include it.
 
 ### 4.5 Froxel volumetric fog (quality-gated)
 
-- **Grid**: 160×90×64 at High (80×45×64 on Medium; off on Low), with exponential slices to 100 m.
-  Froxels beyond the frame's maximum depth are skipped.
-- **Medium**: from the `Fog` component (density, height falloff, albedo, Henyey–Greenstein `g`),
-  plus aerial-perspective continuity at the far plane.
-- **In-scattering**: per froxel per frame, 2 rays: one jittered sun-visibility ray, and one local
-  light chosen by RIS with its shadow ray.
-- **Temporal blend**: 0.05, rejected outside the previous frustum.
-- **Integration**: front to back. Opaque and translucent surfaces sample it. This is the only path
-  for god rays.
+- **Grid**: 160×90×64 (`kFroxelWidth/Height/Depth`), slices out to 100 m:
+  `distance(w) = s · ((1 + R/s)^{w/N} − 1)` with `s = 1 m`, `R = 100 m`. Each froxel stores
+  `albedo · L_in` (exposed, Rgba16F) in a ping-pong source volume. The Medium-tier 80×45 grid and
+  skipping froxels beyond the frame's maximum depth are not implemented.
+- **Medium**: the `Fog` resource (density, height falloff, albedo, Henyey–Greenstein `g`). The
+  extinction is the closed form of §3.3 everywhere; only the in-scattering is volumetric.
+- **In-scattering** (`fog_inject`, after `cache_resolve`): per froxel per frame, at a jittered
+  point, 2 NEE samples from the direct-light sampler with their shadow rays (which include the
+  fog's transmittance), plus one phase-sampled ray. That ray takes a free-flight distance in the
+  medium: if it scatters before its hit, it reads the previous frame's source there (multiple
+  scattering through feedback); otherwise it takes the hit's direct light plus the radiance cache,
+  or the environment on a miss.
+- **Temporal blend**: 0.05 against the previous frame's source, reprojected through
+  `prevViewProjection`; rejected outside the previous froxel volume and on history resets.
+- **Integration** (`fog_integrate`): front to back per froxel column, into in-scattering and
+  transmittance at each slice's far end. `dn_stabilize` (Temporal) and `spatial` (Mean) apply it
+  to surfaces and the sky. Beyond 100 m the transmittance is the closed form and the
+  in-scattering continues with the last slice's source. This is the only path for god rays.
+- **Lit by the fog**: GI hits and misses, and specular-trace segments, add the segment's
+  in-scattering `(1 − T) · S`. `S` is the froxel source at the point that splits the segment's
+  in-scattering in half; points outside the frustum clamp to its edge. The source holds the phase
+  function towards the camera, not along the segment, which is the main remaining bias.
+- **Converge** frames skip the froxel passes; `reference_pt` traces the fog itself (§3.3).
+- **Cost** (RX 7900 XT, `kagami_mirror0 --perf`, fog 0.03/m): `fog_inject` 0.81 ms,
+  `fog_integrate` 0.02 ms, against the +1.0 ms budget of §12.
+- **Gate**: the M7 view (a sunlit pillar casting shafts towards the camera in height fog, albedo
+  0.7) has mean FLIP 0.057 against Converge, ≤ 0.06 required. The same view without fog scores
+  0.025.
 
 ## 5. Indirect Lighting
 
