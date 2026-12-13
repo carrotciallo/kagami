@@ -36,10 +36,15 @@ void stepEmitter(const ParticleEmitter& emitter, const Transform& at, float dt, 
     if (due == 0.0) {
         return;
     }
-    // Births spread evenly over the step; those older than the lifetime died within it.
+    // Births spread evenly over the step; those older than the lifetime died within it. The
+    // expected survivors round stochastically, so a short-lived emitter still shows its mean.
     const float window = std::min(dt, emitter.lifetime);
-    const double alive =
-        window < dt ? std::min(due, std::round(double{emitter.rate} * window)) : due;
+    double alive = due;
+    if (window < dt) {
+        const double expected = due * double{window} / double{dt};
+        alive = std::floor(expected);
+        alive += state.random.nextDouble01() < expected - alive ? 1.0 : 0.0;
+    }
     const auto budget = static_cast<std::size_t>(std::ceil(emitter.rate * emitter.lifetime));
     const std::size_t room = budget - std::min(budget, state.particles.size());
     const auto births = static_cast<std::size_t>(std::min(alive, static_cast<double>(room)));

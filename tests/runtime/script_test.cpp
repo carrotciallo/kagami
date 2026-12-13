@@ -293,6 +293,28 @@ end
     CHECK(world.scriptErrors().empty());
 }
 
+TEST_CASE("the one-Sun scan is charged for every slot, live or free") {
+    World world = makeWorld();
+    load(world, "scanner", R"(
+function tick(self)
+    for i = 1, 2000 do pcall(kagami.set, self, "Light", { kind = "Sun" }) end
+end
+)");
+    (void)spawnScripted(world, "scanner");
+    // Slot 1 freed last: the next create() reuses it, but the scan still walks every slot.
+    const auto low = world.apply(SpawnEntity{.name = "low"});
+    REQUIRE(low.has_value());
+    REQUIRE(world.apply(SpawnEntity{.name = "sun", .light = Light{.kind = LightKind::Sun}})
+                .has_value());
+    for (int i = 0; i < 1000; ++i) {
+        REQUIRE(world.apply(SpawnEntity{.name = "filler"}).has_value());
+    }
+    REQUIRE(world.apply(RemoveEntity{.entity = low->entity}).has_value());
+    world.tick();
+    REQUIRE(world.scriptErrors().size() == 1);
+    CHECK(world.scriptErrors()[0].message.contains("instruction budget"));
+}
+
 TEST_CASE("the one-Sun rule counts the handler's own pending writes") {
     // ScriptState.values[1] names the other light; both start as Spot lights.
     constexpr std::string_view kPromote = R"(

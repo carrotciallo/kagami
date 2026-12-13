@@ -187,6 +187,21 @@ TEST_CASE("scene ingestion applies the spawn rules to every component") {
     CHECK(restored.error().message.contains("ParticleEmitter"));
 }
 
+TEST_CASE("every ingestion boundary rejects a degenerate Transform") {
+    const auto parsed = runtime::parseSceneJson(R"({"schema_version": 8, "resources": {},
+        "entities": [{"id": 1, "components": {"Transform": {"scale": [0, 1, 1]}}}]})");
+    REQUIRE_FALSE(parsed.has_value());
+    CHECK(parsed.error().message.contains("entities[0].components"));
+    CHECK(parsed.error().message.contains("Transform"));
+
+    // No physics body: only the shared validation sees it.
+    runtime::Registry registry;
+    const runtime::Entity e = registry.create(runtime::componentMask<runtime::Transform>());
+    registry.get<runtime::Transform>(e)->rotation = kagami::Quat{0.0F, 0.0F, 0.0F, 2.0F};
+    CHECK_FALSE(runtime::World::create(runtime::Snapshot{.registry = registry}).has_value());
+    CHECK_FALSE(runtime::World::create(registry).has_value());
+}
+
 TEST_CASE("v7 Fog resource round-trips and out-of-range fog is rejected") {
     const auto foggy = runtime::parseSceneJson(R"({"schema_version": 7, "resources": {"Fog":
         {"density": 0.05, "heightFalloff": 0.2, "albedo": [0.9, 0.8, 0.7], "g": 0.6}},
@@ -234,7 +249,7 @@ TEST_CASE("v8 Camera lens fields default off, round-trip, and reject out-of-rang
     for (const std::string_view bad :
          {R"({"focalLength": 0})", R"({"fNumber": 0.2})", R"({"focusDistance": -1})",
           R"({"shutterAngle": 7})", R"({"bladeCount": 2})", R"({"tiltShift": [1.6, 0]})",
-          R"({"verticalFov": 0})"}) {
+          R"({"verticalFov": 0})", R"({"rotation": [0, 0, 0, 0]})"}) {
         CAPTURE(bad);
         CHECK(errorOf(std::format(R"({{"schema_version": 8, "resources": {{"Camera": {}}},
                                     "entities": []}})",

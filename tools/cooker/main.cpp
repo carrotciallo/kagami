@@ -35,9 +35,12 @@ int watch(kagami::cooker::Cooker& cooker, kagami::platform::FileWatcher& watcher
         if (!watcher.poll()) {
             continue;
         }
-        // Let a burst of writes (an editor's save, a copy) settle before cooking.
+        // Let a burst of writes (an editor's save, a copy) settle before cooking. The deadline
+        // bounds the wait: a watcher missing a directory keeps reporting, and is rescanned by
+        // cooking every few seconds instead of never.
+        const auto deadline = std::chrono::steady_clock::now() + 2s;
         std::this_thread::sleep_for(200ms);
-        while (watcher.poll()) {
+        while (watcher.poll() && std::chrono::steady_clock::now() < deadline) {
             std::this_thread::sleep_for(200ms);
         }
         auto stats = cooker.cookAll();

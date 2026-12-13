@@ -126,6 +126,13 @@ Result<void> validateEntity(const Registry& registry, Entity entity) {
         return makeError(ErrorCode::InvalidArgument, std::string(kBodyOrCharacter));
     }
     const std::array checks{
+        checkComponent<Transform>(registry, entity, "Transform",
+                                  [](const Transform& transform) -> Result<void> {
+                                      if (auto valid = validated(transform); !valid) {
+                                          return std::unexpected(valid.error());
+                                      }
+                                      return {};
+                                  }),
         checkComponent<RigidBody>(registry, entity, "RigidBody", validateRigidBody),
         checkComponent<Character>(registry, entity, "Character", validateCharacter),
         checkComponent<CharacterInput>(registry, entity, "CharacterInput", validateCharacterInput),
@@ -247,6 +254,10 @@ Result<void> validateCamera(const Camera& camera) {
         camera.shutterAngle <= 2.0F * kPi &&
         (camera.bladeCount == 0 || (camera.bladeCount >= 3 && camera.bladeCount <= kMaxBlades)) &&
         tilt(camera.tiltShift.x) && tilt(camera.tiltShift.y);
+    if (auto pose = validated(Transform{.position = camera.position, .rotation = camera.rotation});
+        !pose) {
+        return makeError(pose.error().code, std::format("camera {}", pose.error().message));
+    }
     if (!view || !lens) {
         return makeError(
             ErrorCode::InvalidArgument,

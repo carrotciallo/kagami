@@ -28,8 +28,15 @@ constexpr std::uint32_t kIsDirectory = IN_ISDIR;
     bool complete = true;
     for (auto it = std::filesystem::recursive_directory_iterator(root, error);
          !error && it != std::filesystem::recursive_directory_iterator(); it.increment(error)) {
-        if (it->is_directory(error) && inotify_add_watch(fd, it->path().c_str(), kEvents) < 0) {
+        std::error_code entryError;
+        if (!it->is_directory(entryError)) {
+            complete = complete && !entryError;
+            continue;
+        }
+        if (inotify_add_watch(fd, it->path().c_str(), kEvents) < 0) {
+            // Skip the directory, so an unreadable one does not end the walk over its siblings.
             complete = false;
+            it.disable_recursion_pending();
         }
     }
     return complete && !error;

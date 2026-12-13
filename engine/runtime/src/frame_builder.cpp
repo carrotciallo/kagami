@@ -248,6 +248,10 @@ Result<renderer::FrameDesc> FrameBuilder::build(const World& world, const AssetL
     instances_.clear();
     lights_.clear();
     next_.clear();
+    // A failed build may have marked proxies; only this build's marks decide what is recycled.
+    for (auto& entry : proxyMaterials_) {
+        entry.second.seen = false;
+    }
     const Registry& registry = world.registry();
     for (const Entity entity : registry.entities()) {
         if (registry.get<Transform>(entity) == nullptr) {
@@ -286,7 +290,7 @@ Result<renderer::FrameDesc> FrameBuilder::build(const World& world, const AssetL
         if (!entry.second.seen) {
             freeProxies_.push_back(entry.second.id);
         }
-        return !std::exchange(entry.second.seen, false);
+        return !entry.second.seen;
     });
     std::ranges::sort(next_, {}, &std::pair<std::uint64_t, renderer::Placement>::first);
     std::swap(rendered_, next_);

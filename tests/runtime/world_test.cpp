@@ -307,6 +307,21 @@ TEST_CASE("replay skips journal entries the snapshot already holds, even within 
     CHECK(World::replay(read->start, read->journal, live.size()).value_or(none) == live);
 }
 
+TEST_CASE("a session whose journal transactions run backwards is damaged") {
+    auto created = World::create(Registry{});
+    REQUIRE(created.has_value());
+    World world = std::move(*created);
+    REQUIRE(world.apply(SpawnEntity{.name = "a"}).has_value());
+    REQUIRE(world.apply(SpawnEntity{.name = "b"}).has_value());
+    std::vector<JournalEntry> journal = world.journal();
+    REQUIRE(journal.size() == 2);
+    const Session session{.start = Snapshot{}, .journal = journal};
+    CHECK(readSession(writeSession(session)).has_value());
+    std::swap(journal[0].transaction, journal[1].transaction);
+    CHECK_FALSE(
+        readSession(writeSession(Session{.start = Snapshot{}, .journal = journal})).has_value());
+}
+
 namespace {
 
 struct TestParticle {
@@ -342,6 +357,19 @@ TEST_CASE("particle steps spawn only live births and bound their work") {
     constexpr float kDt = 1.0F / 60.0F;
     // dt above the lifetime: of the 10 births due, only those of the last 5 ms are alive.
     CHECK(step(ParticleEmitter{.rate = 600.0F, .lifetime = 0.005F}, kDt).particles.size() == 3);
+    // Fewer than one survivor per step on average: the mean holds, not zero. Every particle
+    // dies within one step, so the per-step counts sum to the survivors, about 600 * 0.2.
+    {
+        const ParticleEmitter flicker{.rate = 20.0F, .lifetime = 0.01F};
+        TestEmitterState state;
+        std::size_t shown = 0;
+        for (int i = 0; i < 600; ++i) {
+            stepEmitter(flicker, Transform{}, kDt, state);
+            shown += state.particles.size();
+        }
+        CHECK(shown >= 80);
+        CHECK(shown <= 160);
+    }
     // dt below and equal to the lifetime: every birth due lives.
     CHECK(step(ParticleEmitter{.rate = 600.0F, .lifetime = 1.0F}, kDt).particles.size() == 10);
     CHECK(step(ParticleEmitter{.rate = 600.0F, .lifetime = kDt}, kDt).particles.size() == 10);
