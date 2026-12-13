@@ -75,7 +75,7 @@ TEST_CASE("failed readback growth preserves the last submitted pixels" *
     auto budgets = rhi::kDefaultMemoryBudgets;
     budgets.at(static_cast<std::size_t>(rhi::MemoryCategory::Staging)) = 1U << 20U;
     RendererFixture f({.memoryBudgets = budgets});
-    QuadScene scene(f, {}, false);
+    const QuadScene scene(f, {}, false);
     const renderer::FrameTarget small{.extent = kExtent, .readbacks = Readback::Display};
     const auto initial = f.render(scene.frame, small);
     REQUIRE_FALSE(initial.display.empty());
