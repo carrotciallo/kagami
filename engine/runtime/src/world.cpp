@@ -288,6 +288,9 @@ World::World(Registry registry, std::vector<ScriptSource> scripts, physics::Worl
 }
 
 Result<World> World::create(Registry initial, JobSystem* jobs) {
+    if (auto lights = validateLights(initial); !lights) {
+        return std::unexpected(lights.error());
+    }
     for (const Entity entity : initial.entities()) {
         auto* transform = initial.get<Transform>(entity);
         if (transform == nullptr) {
@@ -327,6 +330,9 @@ Result<World> World::create(const Snapshot& snapshot, JobSystem* jobs) {
     }
     if (auto valid = validateActionState(snapshot.actions); !valid) {
         return std::unexpected(valid.error());
+    }
+    if (auto lights = validateLights(snapshot.registry); !lights) {
+        return std::unexpected(lights.error());
     }
     auto physics = createPhysics(jobs);
     if (!physics) {

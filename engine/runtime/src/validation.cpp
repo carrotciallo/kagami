@@ -7,6 +7,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <utility>
 
 namespace kagami::runtime {
 namespace {
@@ -86,6 +87,23 @@ Result<void> validateSun(const Registry& registry, Entity self, const Light& lig
     for (const Entity e : registry.entities()) {
         const auto* other = registry.get<Light>(e);
         if (e != self && other != nullptr && other->kind == LightKind::Sun) {
+            return makeError(ErrorCode::InvalidArgument, "a world holds at most one Sun light");
+        }
+    }
+    return {};
+}
+
+Result<void> validateLights(const Registry& registry) {
+    bool sun = false;
+    for (const Entity e : registry.entities()) {
+        const auto* light = registry.get<Light>(e);
+        if (light == nullptr) {
+            continue;
+        }
+        if (auto valid = validateLight(*light); !valid) {
+            return valid;
+        }
+        if (light->kind == LightKind::Sun && std::exchange(sun, true)) {
             return makeError(ErrorCode::InvalidArgument, "a world holds at most one Sun light");
         }
     }

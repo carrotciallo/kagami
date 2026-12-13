@@ -292,6 +292,73 @@ end
     CHECK(world.scriptErrors().empty());
 }
 
+TEST_CASE("the one-Sun rule counts the handler's own pending writes") {
+    // ScriptState.values[1] names the other light; both start as Spot lights.
+    constexpr std::string_view kPromote = R"(
+function tick(self)
+    local other = kagami.get(self, "ScriptState").values[1]
+    if kagami.get(self, "ScriptState").values[2] == 1 then
+        kagami.set(other, "Light", { kind = "Spot" })
+    end
+    kagami.set(self, "Light", { kind = "Sun" })
+    kagami.set(other, "Light", { kind = "Sun" })
+end
+)";
+    const auto run = [&](bool handoff) {
+        World world = makeWorld();
+        load(world, "promote", std::string(kPromote));
+        const auto other = world.apply(SpawnEntity{
+            .name = "other", .light = Light{.kind = handoff ? LightKind::Sun : LightKind::Spot}});
+        REQUIRE(other.has_value());
+        ScriptState state;
+        state.values[0] = static_cast<double>(other->entity.packed());
+        state.values[1] = handoff ? 1.0 : 0.0;
+        const auto self = world.apply(SpawnEntity{.name = "self",
+                                                  .light = Light{.kind = LightKind::Spot},
+                                                  .script = scriptNamed("promote"),
+                                                  .scriptState = state});
+        REQUIRE(self.has_value());
+        world.tick();
+        REQUIRE(world.scriptErrors().size() == 1);
+        CHECK(world.scriptErrors()[0].message.contains("one Sun"));
+        // The failed handler commits nothing.
+        CHECK(world.registry().get<Light>(self->entity)->kind == LightKind::Spot);
+        CHECK(world.registry().get<Light>(other->entity)->kind ==
+              (handoff ? LightKind::Sun : LightKind::Spot));
+    };
+    SUBCASE("two Spot lights promoted together") {
+        run(false);
+    }
+    SUBCASE("a handoff that demotes the old Sun first, then promotes it back") {
+        run(true);
+    }
+}
+
+TEST_CASE("a handler may hand the Sun to another light after demoting the old one") {
+    World world = makeWorld();
+    load(world, "handoff", R"(
+function tick(self)
+    local old = kagami.get(self, "ScriptState").values[1]
+    kagami.set(old, "Light", { kind = "Spot" })
+    kagami.set(self, "Light", { kind = "Sun" })
+end
+)");
+    const auto old =
+        world.apply(SpawnEntity{.name = "old", .light = Light{.kind = LightKind::Sun}});
+    REQUIRE(old.has_value());
+    ScriptState state;
+    state.values[0] = static_cast<double>(old->entity.packed());
+    const auto self = world.apply(SpawnEntity{.name = "self",
+                                              .light = Light{.kind = LightKind::Spot},
+                                              .script = scriptNamed("handoff"),
+                                              .scriptState = state});
+    REQUIRE(self.has_value());
+    world.tick();
+    CHECK(world.scriptErrors().empty());
+    CHECK(world.registry().get<Light>(self->entity)->kind == LightKind::Sun);
+    CHECK(world.registry().get<Light>(old->entity)->kind == LightKind::Spot);
+}
+
 TEST_CASE("Luau String64 rejects an embedded NUL before writing the field") {
     const std::unique_ptr<lua_State, decltype(&lua_close)> state(luaL_newstate(), lua_close);
     REQUIRE(state != nullptr);
