@@ -464,7 +464,7 @@ bool ScriptHost::sunElsewhere(lua_State* state, Entity entity, const std::byte* 
         return false;
     }
     // Earlier writes of this handler commit together with this one, so they count.
-    charge(state, registry_->nextIndex() * (1 + writes_.size()));
+    charge(state, std::uint64_t{registry_->slotCount()} * (1 + writes_.size()));
     return std::ranges::any_of(registry_->entities(), [&](Entity other) {
         const std::byte* light = other == entity ? nullptr : current(other, kComponentId<Light>);
         return light != nullptr && isSun(light);

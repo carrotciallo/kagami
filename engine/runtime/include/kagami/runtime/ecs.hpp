@@ -62,6 +62,10 @@ public:
     [[nodiscard]] bool alive(Entity entity) const noexcept;
     [[nodiscard]] ComponentMask mask(Entity entity) const noexcept;
     [[nodiscard]] std::uint32_t size() const noexcept { return liveCount_; }
+    /// Slots ever created, live or free: what a walk over entities() visits.
+    [[nodiscard]] std::uint32_t slotCount() const noexcept {
+        return static_cast<std::uint32_t>(slots_.size());
+    }
     /// Index the next create() takes (the free list is LIFO).
     [[nodiscard]] std::uint32_t nextIndex() const noexcept {
         return freeList_.empty() ? static_cast<std::uint32_t>(slots_.size()) : freeList_.back();
