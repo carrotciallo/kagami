@@ -3,6 +3,7 @@
 
 #include "cook_ies.hpp"
 #include "cook_mesh.hpp"
+#include "cook_procmesh.hpp"
 #include "cook_toon.hpp"
 #include "cooker.hpp"
 #include "ingest_gltf.hpp"
@@ -260,75 +261,6 @@ struct Output {
                      std::move(ingested->toon));
 }
 
-/// `members` read every parameter of `mesh`; fails with the first parameter error.
-[[nodiscard]] Result<runtime::MeshBuffers> checked(const Members& members,
-                                                   runtime::MeshBuffers mesh) {
-    if (auto valid = members.result(); !valid) {
-        return std::unexpected(valid.error());
-    }
-    return mesh;
-}
-
-[[nodiscard]] Result<runtime::MeshBuffers> procMesh(const yyjson_val* recipe) {
-    if (!yyjson_is_obj(recipe)) {
-        return makeError(ErrorCode::InvalidArgument, "recipe: expected an object");
-    }
-    const yyjson_val* shapeValue = yyjson_obj_get(recipe, "shape");
-    const std::string_view shape =
-        yyjson_is_str(shapeValue)
-            ? std::string_view(yyjson_get_str(shapeValue), yyjson_get_len(shapeValue))
-            : std::string_view{};
-    if (shape == "room") {
-        Members m(recipe, std::string(shape),
-                  {"shape", "material", "interior", "wallThickness", "windowSize", "windowSill"});
-        const runtime::RoomDesc defaults{};
-        const auto window =
-            m.numbers<2>("windowSize", {defaults.windowSize.x, defaults.windowSize.y});
-        const runtime::RoomDesc desc{.interior = m.vec3("interior", defaults.interior),
-                                     .wallThickness =
-                                         m.number("wallThickness", defaults.wallThickness),
-                                     .windowSize = {window[0], window[1]},
-                                     .windowSill = m.number("windowSill", defaults.windowSill)};
-        return checked(m, runtime::makeRoom(desc));
-    }
-    if (shape == "box") {
-        Members m(recipe, std::string(shape), {"shape", "material", "min", "max"});
-        runtime::MeshBuffers mesh;
-        runtime::appendBox(mesh, m.vec3("min", {-0.5F, -0.5F, -0.5F}),
-                           m.vec3("max", {0.5F, 0.5F, 0.5F}));
-        return checked(m, std::move(mesh));
-    }
-    if (shape == "sphere") {
-        Members m(recipe, std::string(shape), {"shape", "material", "radius", "rings", "segments"});
-        const float radius = m.number("radius", 0.5F);
-        const float rings = m.number("rings", 16.0F);
-        const float segments = m.number("segments", 32.0F);
-        if (auto valid = m.result(); !valid) {
-            return std::unexpected(valid.error());
-        }
-        if (!std::isfinite(radius) || radius <= 0.0F || !std::isfinite(rings) || rings < 2.0F ||
-            rings > 1024.0F || std::trunc(rings) != rings || !std::isfinite(segments) ||
-            segments < 3.0F || segments > 1024.0F || std::trunc(segments) != segments) {
-            return makeError(
-                ErrorCode::InvalidArgument,
-                "sphere requires positive radius, integer rings 2..1024, and segments 3..1024");
-        }
-        return runtime::makeSphere(radius, static_cast<std::uint32_t>(rings),
-                                   static_cast<std::uint32_t>(segments));
-    }
-    if (shape == "plane") {
-        Members m(recipe, std::string(shape), {"shape", "material", "size"});
-        const float size = m.number("size", 1.0F);
-        return checked(m, runtime::makePlane(size));
-    }
-    if (shape == "panel") {
-        const Members m(recipe, std::string(shape), {"shape", "material"});
-        return checked(m, runtime::makePanel());
-    }
-    return makeError(ErrorCode::InvalidArgument,
-                     std::format("unknown procedural shape '{}'", shape));
-}
-
 [[nodiscard]] Result<void> cookProcMesh(Output& out, const Source& source) {
     auto doc = parseJson(source.bytes, source.path.string());
     if (!doc) {
@@ -339,19 +271,9 @@ struct Output {
     if (!mesh) {
         return std::unexpected(mesh.error());
     }
-    Members m(yyjson_obj_get(root, "material"), "material",
-              {"baseColor", "emissive", "metallic", "roughness"});
-    const runtime::cooked::Material defaults{};
-    const Vec4& d = defaults.baseColorFactor;
-    const auto color = m.numbers<4>("baseColor", {d.x, d.y, d.z, d.w});
-    std::vector<runtime::cooked::Material> materials{{
-        .baseColorFactor = {color[0], color[1], color[2], color[3]},
-        .emissive = m.vec3("emissive", defaults.emissive),
-        .metallic = m.number("metallic", defaults.metallic),
-        .roughness = m.number("roughness", defaults.roughness),
-    }};
-    if (auto valid = m.result(); !valid) {
-        return valid;
+    auto material = procMaterial(yyjson_obj_get(root, "material"));
+    if (!material) {
+        return std::unexpected(material.error());
     }
     std::vector<IngestedPart> parts;
     parts.push_back({.vertices = std::move(mesh->vertices),
@@ -359,7 +281,7 @@ struct Output {
                      .material = 0,
                      .guid = deriveGuid(source.guid, "part/0"),
                      .name = "part/0"});
-    return cookModel(out, source.guid, std::move(materials), std::move(parts), {});
+    return cookModel(out, source.guid, {*material}, std::move(parts), {});
 }
 
 [[nodiscard]] Result<void> cookScene(Output& out, const Source& source) {
