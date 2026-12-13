@@ -57,8 +57,15 @@ constexpr DWORD kChanges = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR
     bool complete = true;
     for (auto it = std::filesystem::recursive_directory_iterator(root, error);
          !error && it != std::filesystem::recursive_directory_iterator(); it.increment(error)) {
-        if (it->is_directory(error) && !addDirectory(state, it->path())) {
+        std::error_code entryError;
+        if (!it->is_directory(entryError)) {
+            complete = complete && !entryError;
+            continue;
+        }
+        if (!addDirectory(state, it->path())) {
+            // Skip the directory, so an unreadable one does not end the walk over its siblings.
             complete = false;
+            it.disable_recursion_pending();
         }
     }
     return complete && !error;
