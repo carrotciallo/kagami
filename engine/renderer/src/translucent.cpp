@@ -3,7 +3,7 @@
 // prepass and a compute resolve, blended instances and particles drawn back to front over it, then
 // composited into the resolved opaque radiance before TAAU.
 
-#include "renderer_impl.hpp"
+#include "history_textures.hpp"
 
 #include <algorithm>
 #include <array>
@@ -11,7 +11,6 @@
 #include <functional>
 #include <ranges>
 #include <string_view>
-#include <tuple>
 
 namespace kagami::renderer {
 namespace {
@@ -68,8 +67,36 @@ Result<void> Renderer::Impl::gatherParticles(const FrameDesc& frame, const Vec3d
 }
 
 Result<void> Renderer::Impl::ensureTranslucentHistory(platform::Extent extent) {
-    if (translucentGainCapacity < std::max(instanceCount, 1U)) {
-        device->destroyBuffer(translucentGain.buffer);
+    const bool growGain = translucentGainCapacity < std::max(instanceCount, 1U);
+    const bool resizeTextures = !translucentHistory[0].texture.isValid() ||
+                                translucentExtent.width != extent.width ||
+                                translucentExtent.height != extent.height;
+    if (!growGain && !resizeTextures) {
+        return {};
+    }
+
+    const std::array sets{&translucentHistory, &translucentInstances, &translucentAnchors};
+    std::array<HistoryTexture, 6> replacement{};
+    if (resizeTextures) {
+        constexpr std::array kFormats{rhi::Format::Rgba32Float, rhi::Format::R32Uint,
+                                      rhi::Format::Rgba32Float};
+        constexpr std::array<std::string_view, 3> kNames{
+            "translucent_history", "translucent_instances", "translucent_anchors"};
+        auto next = allocateHistoryTextures<6>(*device, [&](std::size_t i) {
+            const auto kind = i % sets.size();
+            return rhi::TextureDesc{.width = extent.width,
+                                    .height = extent.height,
+                                    .format = kFormats.at(kind),
+                                    .usage = rhi::TextureUsage::Storage,
+                                    .category = rhi::MemoryCategory::TransientTargets,
+                                    .debugName = kNames.at(kind)};
+        });
+        if (!next) {
+            return std::unexpected(next.error());
+        }
+        replacement = *next;
+    }
+    if (growGain) {
         const std::uint32_t capacity = std::max(instanceCount * 2, 64U);
         auto buffer =
             device->createBuffer(rhi::BufferDesc{.size = std::uint64_t{capacity} * sizeof(float),
@@ -77,37 +104,20 @@ Result<void> Renderer::Impl::ensureTranslucentHistory(platform::Extent extent) {
                                                  .category = rhi::MemoryCategory::TransientTargets,
                                                  .debugName = "translucent_gain"});
         if (!buffer) {
+            retireHistoryTextures(*device, replacement);
             return std::unexpected(buffer.error());
         }
+        device->destroyBuffer(translucentGain.buffer);
         translucentGain = {.buffer = *buffer};
         translucentGainCapacity = capacity;
-        translucentValid = false;
     }
-    if (translucentHistory[0].texture.isValid() && translucentExtent.width == extent.width &&
-        translucentExtent.height == extent.height) {
-        return {};
-    }
-    for (std::size_t i = 0; i < 2; ++i) {
-        for (auto [set, format, name] :
-             {std::tuple{&translucentHistory, rhi::Format::Rgba32Float, "translucent_history"},
-              std::tuple{&translucentInstances, rhi::Format::R32Uint, "translucent_instances"},
-              std::tuple{&translucentAnchors, rhi::Format::Rgba32Float, "translucent_anchors"}}) {
-            HistoryTexture& h = set->at(i);
-            device->destroyTexture(h.texture);
-            auto texture = device->createTexture(
-                rhi::TextureDesc{.width = extent.width,
-                                 .height = extent.height,
-                                 .format = format,
-                                 .usage = rhi::TextureUsage::Storage,
-                                 .category = rhi::MemoryCategory::TransientTargets,
-                                 .debugName = name});
-            if (!texture) {
-                return std::unexpected(texture.error());
-            }
-            h = {.texture = *texture};
+    if (resizeTextures) {
+        for (std::size_t i = 0; i < sets.size(); ++i) {
+            retireHistoryTextures(*device, *sets.at(i));
+            *sets.at(i) = {replacement.at(i), replacement.at(i + sets.size())};
         }
+        translucentExtent = extent;
     }
-    translucentExtent = extent;
     translucentValid = false;
     return {};
 }
