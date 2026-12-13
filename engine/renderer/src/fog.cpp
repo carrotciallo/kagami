@@ -98,18 +98,18 @@ void Renderer::Impl::declareFog() {
     const std::uint32_t groupsX = (fog.extent.width + 7) / 8;
     const std::uint32_t groupsY = (fog.extent.height + 7) / 8;
 
-    auto inject = graph.addPass(
-        "fog_inject", rhi::QueueType::Graphics,
-        [this, historyValid, groupsX, groupsY](rg::PassContext& c) {
-            c.commands().bindPipeline(pipelines.fogInject);
-            c.commands().pushConstants(
-                gpu::FogParams{.frame = frameAddress,
-                               .source = storageSlot(c, ids.fogSource),
-                               .history = c.device().sampledIndex(c.texture(ids.fogHistory)),
-                               .scattering = 0,
-                               .historyValid = historyValid});
-            c.commands().dispatch(groupsX, groupsY, gpu::kFroxelDepth);
-        });
+    auto inject =
+        graph.addPass("fog_inject", rhi::QueueType::Graphics,
+                      [this, historyValid, groupsX, groupsY](rg::PassContext& c) {
+                          c.commands().bindPipeline(pipelines.fogInject);
+                          c.commands().pushConstants(gpu::FogParams{
+                              .frame = frameAddress,
+                              .source = storageSlot(c, ids.fogSource),
+                              .history = c.device().sampledIndex(c.texture(ids.fogHistory)),
+                              .scattering = 0,
+                              .historyValid = historyValid});
+                          c.commands().dispatch(groupsX, groupsY, gpu::kFroxelDepth);
+                      });
     inject.read(ids.scene, rg::Access::StorageRead, kCompute);
     inject.read(ids.bsdfLuts, rg::Access::StorageRead, kCompute);
     inject.read(ids.tlas, rg::Access::AccelerationStructureRead, kCompute);
