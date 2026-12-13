@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "ingest_gltf.hpp"
 
+#include "cook_toon.hpp"
+
 #include <kagami/core/math.hpp>
 
 #include <cgltf.h>
@@ -11,8 +13,11 @@
 #include <cstring>
 #include <format>
 #include <map>
+#include <optional>
 #include <span>
+#include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -307,8 +312,55 @@ private:
         }
         const auto index = static_cast<std::uint32_t>(out_->materials.size());
         out_->materials.push_back(material);
+        out_->materialNames.emplace_back(source != nullptr && source->name != nullptr ? source->name
+                                                                                      : "");
         materials_.emplace(source, index);
+        if (source != nullptr) {
+            if (auto toon = mtoon(*source, index); !toon) {
+                return std::unexpected(toon.error());
+            }
+        }
         return index;
+    }
+
+    /// The material's VRMC_materials_mtoon extension, if any, as a Generic toon record.
+    [[nodiscard]] Result<void> mtoon(const cgltf_material& source, std::uint32_t index) {
+        const std::span extensions(source.extensions, source.extensions_count);
+        const auto extension = std::ranges::find_if(extensions, [](const cgltf_extension& e) {
+            return std::string_view(e.name) == "VRMC_materials_mtoon";
+        });
+        if (extension == extensions.end()) {
+            return {};
+        }
+        auto parsed = parseMToon(extension->data, index);
+        if (!parsed) {
+            return std::unexpected(parsed.error());
+        }
+        runtime::cooked::ToonMaterial& toon = parsed->toon;
+        const std::array<std::tuple<const std::optional<MToonTexture>&, Guid&, TextureRole>, 3>
+            textures{{{parsed->shadeMultiply, toon.shadeMultiplyTexture, TextureRole::Color},
+                      {parsed->shadingShift, toon.shadingShiftTexture, TextureRole::Data},
+                      {parsed->rimMultiply, toon.rimMultiplyTexture, TextureRole::Color}}};
+        for (const auto& [info, guid, role] : textures) {
+            if (!info) {
+                continue;
+            }
+            if (info->index >= data_->textures_count) {
+                return makeError(ErrorCode::InvalidArgument,
+                                 std::format("VRMC_materials_mtoon names texture {} of {}",
+                                             info->index, data_->textures_count));
+            }
+            cgltf_texture_view view{};
+            view.texture = &std::span(data_->textures, data_->textures_count)[info->index];
+            view.texcoord = static_cast<cgltf_int>(info->texcoord);
+            auto texture = image(view, role);
+            if (!texture) {
+                return std::unexpected(texture.error());
+            }
+            guid = *texture;
+        }
+        out_->toon.push_back(toon);
+        return {};
     }
 
     [[nodiscard]] Result<void> fill(const cgltf_material& source,

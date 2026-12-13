@@ -47,6 +47,9 @@ struct IngestedModel {
     std::unique_ptr<cgltf_data, CgltfDeleter> data; ///< Owns the buffers `images` point into.
     std::vector<IngestedPart> parts;
     std::vector<runtime::cooked::Material> materials; ///< Texture fields hold image GUIDs.
+    std::vector<std::string> materialNames;           ///< glTF name per material ("" if none).
+    /// Imported VRMC_materials_mtoon records, sorted by material.
+    std::vector<runtime::cooked::ToonMaterial> toon;
     std::vector<IngestedImage> images;
 };
 

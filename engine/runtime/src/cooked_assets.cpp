@@ -6,8 +6,10 @@
 #include <meshoptimizer.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <format>
+#include <ranges>
 #include <type_traits>
 
 namespace kagami::runtime {
@@ -208,6 +210,28 @@ Result<CookedMesh> readCookedMesh(std::span<const std::byte> bytes) {
     return mesh;
 }
 
+Result<void> validateToon(const cooked::ToonMaterial& toon) {
+    const auto finite = [](float v) { return std::isfinite(v); };
+    const auto unit = [](float v) { return v >= 0.0F && v <= 1.0F; };
+    const auto color = [](const Vec3& c) {
+        return std::isfinite(c.x) && std::isfinite(c.y) && std::isfinite(c.z) && c.x >= 0.0F &&
+               c.y >= 0.0F && c.z >= 0.0F;
+    };
+    const bool valid = color(toon.shadeColor) && color(toon.rimColor) &&
+                       toon.shadingShift >= -1.0F && toon.shadingShift <= 1.0F &&
+                       unit(toon.shadingToony) && finite(toon.shadingShiftTextureScale) &&
+                       unit(toon.giEqualization) && unit(toon.rimLightingMix) &&
+                       finite(toon.rimFresnelPower) && toon.rimFresnelPower >= 0.0F &&
+                       finite(toon.rimLift);
+    if (!valid) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "toon colors must be finite and >= 0, shadingShift in [-1, 1], "
+                         "shadingToony, giEqualization and rimLightingMix in [0, 1], "
+                         "rimFresnelPower >= 0 and every factor finite");
+    }
+    return {};
+}
+
 std::vector<std::byte> writeCookedModel(const CookedModel& model) {
     BinaryWriter out;
     cooked::write(
@@ -216,12 +240,16 @@ std::vector<std::byte> writeCookedModel(const CookedModel& model) {
                            .boundsMin = model.boundsMin,
                            .boundsMax = model.boundsMax,
                            .materialCount = static_cast<std::uint32_t>(model.materials.size()),
-                           .partCount = static_cast<std::uint32_t>(model.parts.size())});
+                           .partCount = static_cast<std::uint32_t>(model.parts.size()),
+                           .toonCount = static_cast<std::uint32_t>(model.toon.size())});
     for (const cooked::Material& material : model.materials) {
         cooked::write(out, material);
     }
     for (const cooked::Part& part : model.parts) {
         cooked::write(out, part);
+    }
+    for (const cooked::ToonMaterial& toon : model.toon) {
+        cooked::write(out, toon);
     }
     return out.take();
 }
@@ -239,11 +267,21 @@ Result<CookedModel> readCookedModel(std::span<const std::byte> bytes) {
     CookedModel model{.boundsMin = header.boundsMin, .boundsMax = header.boundsMax};
     const bool read =
         readRecords(in, header.materialCount, cooked::reflection::kMaterialInfo, model.materials) &&
-        readRecords(in, header.partCount, cooked::reflection::kPartInfo, model.parts);
-    const bool valid = read && in.remaining() == 0 && !model.parts.empty() &&
-                       std::ranges::all_of(model.parts, [&](const cooked::Part& part) {
-                           return part.material < model.materials.size() && !part.mesh.isNull();
-                       });
+        readRecords(in, header.partCount, cooked::reflection::kPartInfo, model.parts) &&
+        readRecords(in, header.toonCount, cooked::reflection::kToonMaterialInfo, model.toon);
+    const auto toonValid = [&](std::size_t i) {
+        const cooked::ToonMaterial& toon = model.toon[i];
+        return toon.material < model.materials.size() &&
+               (i == 0 || model.toon[i - 1].material < toon.material) && validateToon(toon);
+    };
+    const bool valid =
+        read && in.remaining() == 0 && !model.parts.empty() &&
+        std::ranges::all_of(model.parts,
+                            [&](const cooked::Part& part) {
+                                return part.material < model.materials.size() &&
+                                       !part.mesh.isNull();
+                            }) &&
+        std::ranges::all_of(std::views::iota(std::size_t{0}, model.toon.size()), toonValid);
     if (!valid) {
         return makeError(ErrorCode::InvalidArgument,
                          std::format("corrupt .kmodel: read={} remaining={} materials={} parts={}",

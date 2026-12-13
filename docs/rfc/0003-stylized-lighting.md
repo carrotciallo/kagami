@@ -85,6 +85,11 @@ optional import of the
 [VRMC_materials_mtoon 1.0](https://github.com/vrm-c/vrm-specification/blob/master/specification/VRMC_materials_mtoon-1.0/README.md)
 subset into the generic model. No private glTF extension.
 
+*Data side (2026-12-13):* the override sits in the model's own meta and is keyed by the glTF
+material name, which must be unique among the model's materials; a derived material GUID is
+added only when something outside the model needs to reference a material. The format is in
+[data_model.md §4](../data_model.md#4-cooker-toolscooker-and-manifest).
+
 Scope of the first version: **primary-view opaque surfaces**. Reflections, refraction and indirect
 hits keep the physical material, so a toon character seen in a mirror is physically shaded; this is
 a stated limitation.
