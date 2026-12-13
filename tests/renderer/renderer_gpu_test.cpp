@@ -4,6 +4,8 @@
 
 #include "renderer_fixtures.hpp"
 
+#include <kagami/shader_lib/passes.hpp>
+
 #include <doctest/doctest.h>
 
 #include <algorithm>
@@ -215,6 +217,106 @@ TEST_CASE("readbacks reserve only the requested planes on each frame slot" *
     target.readbacks = Readback::Pick;
     CHECK(f.render(scene.frame, target).pick.has_value());
     CHECK(stagingBytes() - baseline == pickCharge + combinedCharge);
+}
+
+TEST_CASE("radiance cache creation retries after the staging allocation fails" *
+          doctest::test_suite("gpu-smoke")) {
+    constexpr auto category = rhi::MemoryCategory::TransientTargets;
+    constexpr auto budgetIndex = static_cast<std::size_t>(category);
+    constexpr std::uint64_t cacheTable = std::uint64_t{gpu::kCacheSlots} * sizeof(gpu::CacheSlot);
+    constexpr std::uint64_t cacheStaging =
+        std::uint64_t{gpu::kCacheSlots} * sizeof(gpu::CacheStaging);
+    constexpr std::uint64_t margin = 8U << 20U;
+    auto budgets = rhi::kDefaultMemoryBudgets;
+    budgets.at(budgetIndex) = cacheTable + cacheStaging + margin;
+    auto device = createDevice({.memoryBudgets = budgets});
+    auto renderer =
+        value(renderer::Renderer::create(*device, {.shaderDirectory = KAGAMI_SHADER_DIR}),
+              "create renderer");
+    const auto pressure =
+        value(device->createBuffer(
+                  {.size = margin * 2, .usage = rhi::BufferUsage::Storage, .category = category}),
+              "reserve transient budget");
+    const auto baseline = device->memoryStats().categories.at(budgetIndex).used;
+
+    const auto camera = cameraAt({0.0, 0.0, 2.0});
+    const renderer::FrameDesc frame{.camera = camera, .previousCamera = camera};
+    const renderer::FrameTarget target{.extent = kExtent, .readbacks = Readback::Display};
+    for (std::uint32_t attempt = 0; attempt < 2; ++attempt) {
+        CAPTURE(attempt);
+        unwrap(device->beginFrame(), "begin budget-limited frame");
+        const auto result = renderer->renderFrame(frame, target);
+        REQUIRE_FALSE(result.has_value());
+        REQUIRE((result.error().code == ErrorCode::OutOfMemory));
+        unwrap(device->waitIdle(), "retire the partial cache");
+        REQUIRE(device->memoryStats().categories.at(budgetIndex).used == baseline);
+    }
+
+    device->destroyBuffer(pressure);
+    unwrap(device->waitIdle(), "release transient budget");
+    unwrap(device->beginFrame(), "begin recovery frame");
+    unwrap(renderer->renderFrame(frame, target), "recreate both cache buffers");
+    CHECK_FALSE(value(renderer->readback(), "read recovered frame").display.empty());
+    renderer.reset();
+    unwrap(device->waitIdle(), "retire renderer");
+    requireCleanValidation(*device);
+}
+
+TEST_CASE("accumulation retries after the second history texture fails" *
+          doctest::test_suite("gpu-smoke")) {
+    constexpr auto category = rhi::MemoryCategory::TransientTargets;
+    constexpr auto budgetIndex = static_cast<std::size_t>(category);
+    constexpr std::uint64_t budget = 96U << 20U;
+    auto budgets = rhi::kDefaultMemoryBudgets;
+    budgets.at(budgetIndex) = budget;
+    auto device = createDevice({.memoryBudgets = budgets});
+    auto renderer =
+        value(renderer::Renderer::create(*device, {.shaderDirectory = KAGAMI_SHADER_DIR}),
+              "create renderer");
+    const auto camera = cameraAt({0.0, 0.0, 2.0});
+    renderer::FrameDesc frame{.camera = camera, .previousCamera = camera};
+    const renderer::FrameTarget target{.extent = kExtent, .readbacks = Readback::Display};
+    unwrap(device->beginFrame(), "begin temporal frame");
+    unwrap(renderer->renderFrame(frame, target), "warm up shared histories");
+    unwrap(device->waitIdle(), "finish temporal frame");
+
+    const auto used = [&] { return device->memoryStats().categories.at(budgetIndex).used; };
+    const auto baseline = used();
+    const auto probe = value(device->createTexture({.width = kExtent.width,
+                                                    .height = kExtent.height,
+                                                    .format = rhi::Format::Rgba32Float,
+                                                    .usage = rhi::TextureUsage::Storage,
+                                                    .category = category}),
+                             "measure one accumulation texture");
+    const auto textureBytes = used() - baseline;
+    device->destroyTexture(probe);
+    unwrap(device->waitIdle(), "retire accumulation probe");
+    const auto headroom = textureBytes + (textureBytes / 2);
+    REQUIRE(budget > used() + headroom);
+    const auto pressure = value(device->createBuffer({.size = budget - used() - headroom,
+                                                      .usage = rhi::BufferUsage::Storage,
+                                                      .category = category}),
+                                "leave room for only one accumulation texture");
+    const auto constrained = used();
+    REQUIRE(budget - constrained >= textureBytes);
+    REQUIRE(budget - constrained < 2 * textureBytes);
+
+    frame.accumulation = renderer::Accumulation::Mean;
+    unwrap(device->beginFrame(), "begin budget-limited mean frame");
+    const auto result = renderer->renderFrame(frame, target);
+    REQUIRE_FALSE(result.has_value());
+    REQUIRE((result.error().code == ErrorCode::OutOfMemory));
+    unwrap(device->waitIdle(), "retire partial accumulation history");
+    REQUIRE(used() == constrained);
+
+    device->destroyBuffer(pressure);
+    unwrap(device->waitIdle(), "release transient budget");
+    unwrap(device->beginFrame(), "begin mean recovery frame");
+    unwrap(renderer->renderFrame(frame, target), "recreate both accumulation textures");
+    CHECK_FALSE(value(renderer->readback(), "read recovered frame").display.empty());
+    renderer.reset();
+    unwrap(device->waitIdle(), "retire renderer");
+    requireCleanValidation(*device);
 }
 
 TEST_CASE("visbuffer writes instance ids and culls back faces") {

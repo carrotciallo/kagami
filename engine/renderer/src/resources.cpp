@@ -494,13 +494,16 @@ Result<void> Renderer::Impl::ensureHistory(platform::Extent extent, bool withDen
         return {};
     }
     // The Mean and Converge accumulation history exists only once such a frame is rendered.
-    for (HistoryTexture& h : history) {
-        auto texture = createHistory(*device, extent, rhi::Format::Rgba32Float, "history");
-        if (!texture) {
-            return std::unexpected(texture.error());
-        }
-        h.texture = *texture;
+    auto first = createHistory(*device, extent, rhi::Format::Rgba32Float, "history");
+    if (!first) {
+        return std::unexpected(first.error());
     }
+    auto second = createHistory(*device, extent, rhi::Format::Rgba32Float, "history");
+    if (!second) {
+        device->destroyTexture(*first);
+        return std::unexpected(second.error());
+    }
+    history = {HistoryTexture{.texture = *first}, HistoryTexture{.texture = *second}};
     return {};
 }
 
