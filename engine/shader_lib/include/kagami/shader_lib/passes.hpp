@@ -20,6 +20,8 @@ namespace kagami::gpu {
 
 /// Particles per mesh workgroup of the particle draw (4 vertices and 2 triangles each).
 inline constexpr std::uint32_t kParticlesPerGroup = 32U;
+/// Levels of the bloom chain, from half resolution down (docs/rendering.md §11).
+inline constexpr std::uint32_t kBloomLevels = 6U;
 /// AccumulateParams::mode
 inline constexpr std::uint32_t kAccumulateConverge = 1U;
 /// The real-time lighting averaged as an unbiased 1/N mean of a static view (gates).
@@ -525,6 +527,26 @@ static_assert(offsetof(DenoiseStabilizeParams, stable) == 60);
 static_assert(offsetof(DenoiseStabilizeParams, radiance) == 68);
 static_assert(sizeof(DenoiseStabilizeParams) <= kPushConstantSize);
 
+/// One step of the bloom chain (shaders/bloom.slang, docs/rendering.md §11).
+struct BloomParams {
+    std::uint32_t source; ///< Storage slot read: the previous level (down), the next smaller level's sum (up, composite).
+    std::uint32_t target; ///< Storage slot written.
+    std::uint32_t added; ///< Up: this level's downsample, added to the upsampled source. Composite: the scene radiance.
+    UInt2 sourceExtent;
+    UInt2 targetExtent;
+    float intensity; ///< Composite: lerp(scene, bloom, intensity).
+};
+
+static_assert(kIsGpuPod<BloomParams>);
+static_assert(sizeof(BloomParams) == 32 && alignof(BloomParams) == 4);
+static_assert(offsetof(BloomParams, source) == 0);
+static_assert(offsetof(BloomParams, target) == 4);
+static_assert(offsetof(BloomParams, added) == 8);
+static_assert(offsetof(BloomParams, sourceExtent) == 12);
+static_assert(offsetof(BloomParams, targetExtent) == 20);
+static_assert(offsetof(BloomParams, intensity) == 28);
+static_assert(sizeof(BloomParams) <= kPushConstantSize);
+
 struct DrtParams {
     DeviceAddress frame; ///< FrameConstants
     DeviceAddress aces; ///< AcesParams
@@ -1014,6 +1036,16 @@ inline constexpr std::array<reflect::FieldInfo, 7> kDenoiseStabilizeParamsFields
 }};
 inline constexpr reflect::TypeInfo kDenoiseStabilizeParamsInfo{.name = "DenoiseStabilizeParams", .size = 72, .alignment = 8, .fields = kDenoiseStabilizeParamsFields};
 
+inline constexpr std::array<reflect::FieldInfo, 6> kBloomParamsFields{{
+    {.name = "source", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},
+    {.name = "target", .kind = reflect::FieldKind::UInt32, .offset = 4, .size = 4, .count = 0},
+    {.name = "added", .kind = reflect::FieldKind::UInt32, .offset = 8, .size = 4, .count = 0},
+    {.name = "sourceExtent", .kind = reflect::FieldKind::UInt2, .offset = 12, .size = 8, .count = 0},
+    {.name = "targetExtent", .kind = reflect::FieldKind::UInt2, .offset = 20, .size = 8, .count = 0},
+    {.name = "intensity", .kind = reflect::FieldKind::Float, .offset = 28, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kBloomParamsInfo{.name = "BloomParams", .size = 32, .alignment = 4, .fields = kBloomParamsFields};
+
 inline constexpr std::array<reflect::FieldInfo, 6> kDrtParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
     {.name = "aces", .kind = reflect::FieldKind::Address, .offset = 8, .size = 8, .count = 0},
@@ -1131,7 +1163,7 @@ inline constexpr std::array<reflect::FieldInfo, 3> kPickParamsFields{{
 inline constexpr reflect::TypeInfo kPickParamsInfo{.name = "PickParams", .size = 24, .alignment = 8, .fields = kPickParamsFields};
 
 /// Every struct of engine/shader_lib/schema/passes.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 40> kPassesTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 41> kPassesTypes{{
     &kVisBufferParamsInfo,
     &kGBufferSlotsInfo,
     &kSignalSlotsInfo,
@@ -1161,6 +1193,7 @@ inline constexpr std::array<const reflect::TypeInfo*, 40> kPassesTypes{{
     &kDenoiseTemporalParamsInfo,
     &kDenoiseAtrousParamsInfo,
     &kDenoiseStabilizeParamsInfo,
+    &kBloomParamsInfo,
     &kDrtParamsInfo,
     &kTaauParamsInfo,
     &kFogParamsInfo,

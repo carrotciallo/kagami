@@ -272,6 +272,9 @@ struct FrameDesc {
     std::uint32_t frameIndex = 0; ///< Seeds per-pixel sampling.
     Upscaling upscaling = NoUpscale{};
     GiRate giRate = GiRate::Full; ///< Temporal and Mean frames; Converge frames ignore it.
+    /// Bloom intensity (docs/rendering.md §11): the share of the energy-conserving bloom image in
+    /// the scene radiance before the DRT; 0 disables it, about 0.04 is typical.
+    float bloom = 0.0F;
 };
 
 /// Readbacks a frame may request (bit flags).
