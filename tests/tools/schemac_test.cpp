@@ -3,6 +3,7 @@
 // padding, declared strides, and rejection of malformed schemas.
 
 #include "model.hpp"
+#include "scratch_dir.hpp"
 
 #include <doctest/doctest.h>
 
@@ -17,10 +18,10 @@ namespace fs = std::filesystem;
 namespace schemac = kagami::schemac;
 using kagami::reflect::FieldKind;
 
-/// Writes `structs` (a JSON array body) into a one-file schema under /tmp/kagami-schemac-test.
+/// Writes `structs` (a JSON array body) into a one-file schema in a scratch directory.
 kagami::Result<schemac::Model> load(std::string_view structs, std::string_view extra = {}) {
-    const fs::path root = fs::temp_directory_path() / "kagami-schemac-test";
-    fs::create_directories(root);
+    const kagami::test::ScratchDir scratch("schemac-test");
+    const fs::path& root = scratch.path();
     std::ofstream(root / "test.json", std::ios::trunc)
         << R"({"module": "test", "name": "test", "namespace": "kagami::test", )" << extra
         << R"("outputs": {"cpp": "test.hpp"}, "structs": [)" << structs << "]}";

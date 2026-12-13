@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // MCP tools without a GPU: capability scoping, input hardening, budgets, generated struct
 // tools, physics-validated layout and geometric queries (Charter §21, docs/mcp.md).
+#include "scratch_dir.hpp"
+
 #include <kagami/agent_mcp/session.hpp>
 #include <kagami/core/json.hpp>
 
@@ -139,7 +141,8 @@ TEST_CASE("tool text may hold shell metacharacters; only real input limits rejec
     // No tool passes argument text to a shell, so shell syntax is ordinary text now (docs/mcp.md
     // §4). What still rejects is what the boundary actually cannot store or what escapes the
     // sandbox: over-long names, embedded NUL, illegal script names and paths outside the root.
-    const std::filesystem::path sandbox = "/tmp/kagami-mcp-tools-test";
+    const kagami::test::ScratchDir scratch("mcp-tools-test", "/tmp");
+    const std::filesystem::path& sandbox = scratch.path();
     std::filesystem::create_directories(sandbox / "scenes");
     Room room(Policy{.assetWrite = true, .projectRoot = sandbox});
     for (const std::string_view name : {R"j("a;rm -rf /")j", R"j("$(id)")j", R"j("`id`")j",
@@ -167,18 +170,20 @@ TEST_CASE("tool text may hold shell metacharacters; only real input limits rejec
     // case below.
     room.ok("scene_save", R"({"path":"scenes/room.json"})");
     CHECK(std::filesystem::file_size(sandbox / "scenes/room.json") > 0);
-
-    std::filesystem::remove_all(sandbox);
 }
 
 TEST_CASE("paths outside the sandbox are rejected") {
-    const std::filesystem::path sandbox = "/tmp/kagami-mcp-tools-test";
+    const kagami::test::ScratchDir scratch("mcp-tools-test", "/tmp");
+    const std::filesystem::path& sandbox = scratch.path();
+    const std::string root = sandbox.generic_string();
+    const std::string leaf = sandbox.filename().generic_string();
     std::filesystem::create_directories(sandbox / "scenes");
     Room room(Policy{.assetWrite = true, .projectRoot = sandbox});
-    for (const std::string_view path :
-         {"/etc/passwd.json", "../escape.json", "scenes/../../x.json", "/tmp/other/a.json",
-          "/tmp/kagami-mcp-tools-test/missing/a.json", "scenes/a.txt", "scenes/a b.json",
-          "/tmp/kagami-mcp-tools-test/../kagami-mcp-tools-test/a.json"}) {
+    for (const std::string& path :
+         {std::string("/etc/passwd.json"), std::string("../escape.json"),
+          std::string("scenes/../../x.json"), std::string("/tmp/other/a.json"),
+          root + "/missing/a.json", std::string("scenes/a.txt"), std::string("scenes/a b.json"),
+          std::format("{}/../{}/a.json", root, leaf)}) {
         CAPTURE(path);
         CHECK(
             room.error("scene_save", std::format(R"({{"path":"{}"}})", path)).contains("rejected"));
@@ -186,7 +191,7 @@ TEST_CASE("paths outside the sandbox are rejected") {
     // A relative path resolves against the project root, an absolute one must sit under
     // /tmp/kagami-<name>/.
     room.ok("scene_save", R"({"path":"scenes/room.json"})");
-    room.ok("scene_save", R"({"path":"/tmp/kagami-mcp-tools-test/scenes/abs.json"})");
+    room.ok("scene_save", std::format(R"({{"path":"{}/scenes/abs.json"}})", root));
     CHECK(std::filesystem::file_size(sandbox / "scenes/room.json") > 0);
 #ifndef _WIN32 // Windows symbolic links need a privilege (and Wine has none).
     // A symbolic link inside the sandbox may not lead out of it.
@@ -196,14 +201,13 @@ TEST_CASE("paths outside the sandbox are rejected") {
     // A /tmp/kagami-* root that is itself a link out of /tmp, a link or FIFO at the target, and
     // a file directly in /tmp are refused.
     const std::filesystem::path outside = sandbox / "outside";
-    const std::filesystem::path evil = "/tmp/kagami-mcp-tools-test-evil";
+    const std::filesystem::path evil = root + "-evil"; // Derived from the owned name.
     std::filesystem::create_directories(outside);
-    std::filesystem::remove(evil);
     std::filesystem::create_directory_symlink(outside, evil);
-    CHECK(room.error("scene_save", R"({"path":"/tmp/kagami-mcp-tools-test-evil/a.json"})")
+    CHECK(room.error("scene_save", std::format(R"({{"path":"{}-evil/a.json"}})", root))
               .contains("root is not a directory"));
     std::filesystem::remove(evil);
-    CHECK(room.error("scene_save", R"({"path":"/tmp/kagami-mcp-tools-test.json"})")
+    CHECK(room.error("scene_save", std::format(R"({{"path":"{}.json"}})", root))
               .contains("inside a /tmp/kagami-* directory"));
     std::filesystem::create_symlink(outside / "target.json", sandbox / "scenes/link.json");
     CHECK(room.error("scene_save", R"({"path":"scenes/link.json"})").contains("not a regular"));
@@ -211,7 +215,6 @@ TEST_CASE("paths outside the sandbox are rejected") {
     CHECK(room.error("scene_save", R"({"path":"scenes/fifo.json"})").contains("not a regular"));
     CHECK_FALSE(std::filesystem::exists(outside / "target.json"));
 #endif
-    std::filesystem::remove_all(sandbox);
 }
 
 TEST_CASE("messages and transactions are bounded") {

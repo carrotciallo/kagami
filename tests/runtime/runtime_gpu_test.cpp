@@ -5,6 +5,7 @@
 #include "mirror0_assets.hpp"
 #include "renderer_fixtures.hpp"
 #include "restir_gate.hpp"
+#include "scratch_dir.hpp"
 
 #include <kagami/core/random.hpp>
 #include <kagami/platform/system.hpp>
@@ -92,9 +93,8 @@ TEST_CASE("Mirror-0 room loads, simulates and renders with motion and picks" *
 }
 
 TEST_CASE("cooked models hot-reload at a frame boundary") {
-    const std::filesystem::path root =
-        std::filesystem::temp_directory_path() / "kagami-hot-reload-test";
-    std::filesystem::remove_all(root);
+    const kagami::test::ScratchDir scratch("hot-reload-test");
+    const std::filesystem::path& root = scratch.path();
     const std::filesystem::path source = root / "source";
     const std::filesystem::path out = root / "out";
     const Guid box = deriveGuid(Guid{}, "hot-reload-box");
@@ -154,13 +154,11 @@ TEST_CASE("cooked models hot-reload at a frame boundary") {
     CHECK(assets.at(index).boundsMax.x == doctest::Approx(1.0F));
     CHECK(frame().pick.value_or(renderer::PickHit{}).hit);
     CHECK(value(assets.reload(*fixture.renderer), "reload") == 0);
-    std::filesystem::remove_all(root);
 }
 
 TEST_CASE("a cooked scene's IES profile, gobo and particle texture reach the frame") {
-    const std::filesystem::path root =
-        std::filesystem::temp_directory_path() / "kagami-light-assets-test";
-    std::filesystem::remove_all(root);
+    const kagami::test::ScratchDir scratch("light-assets-test");
+    const std::filesystem::path& root = scratch.path();
     const std::filesystem::path source = root / "source";
     const std::filesystem::path out = root / "out";
     const auto write = [&source](const std::string& name, std::span<const std::byte> bytes) {
@@ -304,7 +302,6 @@ TEST_CASE("a cooked scene's IES profile, gobo and particle texture reach the fra
     CHECK(std::ranges::any_of(
         sparks, [&](const renderer::ParticleDesc& p) { return p.texture == sparkImage; }));
     unwrap(fixture.device->waitIdle(), "waitIdle");
-    std::filesystem::remove_all(root);
 }
 
 TEST_CASE("rect-light proxy materials are reused across light churn") {
