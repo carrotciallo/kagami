@@ -307,6 +307,41 @@ TEST_CASE("a cooked scene's IES profile, gobo and particle texture reach the fra
     std::filesystem::remove_all(root);
 }
 
+TEST_CASE("rect-light proxy materials are reused across light churn") {
+    RendererFixture fixture;
+    const runtime::AssetLibrary assets;
+    World world{value(World::create(runtime::Registry{}), "World::create")};
+    runtime::FrameBuilder builder =
+        value(runtime::FrameBuilder::create(*fixture.renderer), "FrameBuilder");
+    const runtime::Light rect{.kind = runtime::LightKind::Rect, .intensity = 10.0F};
+    const auto spawnRect = [&] {
+        return value(world.apply(runtime::SpawnEntity{.name = "panel", .light = rect}), "apply")
+            .entity;
+    };
+    const runtime::Entity live = spawnRect(); // Stays for the whole run.
+    std::vector<renderer::MaterialId> proxies;
+    runtime::Entity churned = spawnRect();
+    for (int i = 0; i < 300; ++i) {
+        unwrap(fixture.device->beginFrame(), "beginFrame");
+        const renderer::FrameDesc desc =
+            value(builder.build(world, assets, *fixture.renderer), "build");
+        CHECK(std::ranges::count_if(desc.instances, &renderer::InstanceDesc::lightProxy) == 2);
+        for (const renderer::InstanceDesc& instance : desc.instances) {
+            if (instance.lightProxy && !std::ranges::contains(proxies, instance.material)) {
+                proxies.push_back(instance.material);
+            }
+        }
+        unwrap(fixture.renderer->renderFrame(desc, {.extent = kExtent}), "renderFrame");
+        unwrap(world.apply(runtime::RemoveEntity{.entity = churned}), "apply");
+        churned = spawnRect();
+    }
+    // The live light keeps its material. A build retires removed lights after placing the new
+    // ones, so the churned light alternates between two slots instead of adding one per cycle.
+    CHECK(proxies.size() == 3);
+    CHECK(world.registry().get<runtime::Light>(live) != nullptr);
+    unwrap(fixture.device->waitIdle(), "waitIdle");
+}
+
 TEST_CASE("R-DI: ReSTIR DI on the A4 room against the reference") {
     RoomFixture room;
     unwrap(room.device->beginFrame(), "beginFrame");

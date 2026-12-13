@@ -102,6 +102,7 @@ Result<renderer::MaterialId> FrameBuilder::proxyMaterial(std::uint64_t key, cons
         .specular = 0.0F,
     };
     if (const auto it = proxyMaterials_.find(key); it != proxyMaterials_.end()) {
+        it->second.seen = true;
         if (it->second.emission != emission) {
             if (auto updated = renderer.updateMaterial(it->second.id, desc); !updated) {
                 return std::unexpected(updated.error());
@@ -110,9 +111,18 @@ Result<renderer::MaterialId> FrameBuilder::proxyMaterial(std::uint64_t key, cons
         }
         return it->second.id;
     }
-    auto material = renderer.addMaterial(desc);
+    Result<renderer::MaterialId> material;
+    if (freeProxies_.empty()) {
+        material = renderer.addMaterial(desc);
+    } else if (auto updated = renderer.updateMaterial(freeProxies_.back(), desc); !updated) {
+        material = std::unexpected(updated.error());
+    } else {
+        material = freeProxies_.back();
+        freeProxies_.pop_back();
+    }
     if (material) {
-        proxyMaterials_.emplace(key, ProxyMaterial{.id = *material, .emission = emission});
+        proxyMaterials_.emplace(key,
+                                ProxyMaterial{.id = *material, .emission = emission, .seen = true});
     }
     return material;
 }
@@ -272,6 +282,12 @@ Result<renderer::FrameDesc> FrameBuilder::build(const World& world, const AssetL
         return std::unexpected(resolved.error());
     }
     // Nothing below fails: history changes only for a frame that is returned.
+    std::erase_if(proxyMaterials_, [this](auto& entry) {
+        if (!entry.second.seen) {
+            freeProxies_.push_back(entry.second.id);
+        }
+        return !std::exchange(entry.second.seen, false);
+    });
     std::ranges::sort(next_, {}, &std::pair<std::uint64_t, renderer::Placement>::first);
     std::swap(rendered_, next_);
 

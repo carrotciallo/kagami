@@ -62,9 +62,13 @@ private:
     struct ProxyMaterial {
         renderer::MaterialId id;
         std::array<float, 3> emission{};
+        bool seen = false; ///< Used by the build in progress.
     };
     /// One rect-light proxy material per light entity, updated in place when emission changes.
     std::map<std::uint64_t, ProxyMaterial> proxyMaterials_;
+    /// Materials of removed rect lights, reused by the next new ones. Each frame copies the
+    /// material tables, so an update never reaches a frame in flight.
+    std::vector<renderer::MaterialId> freeProxies_;
     std::optional<std::uint64_t> revision_;
     struct Particle {
         Vec3d position;
