@@ -260,6 +260,46 @@ TEST_CASE("D-a: demodulated denoising keeps texture and normal-map detail") {
     }
 }
 
+// The denoiser works on exposed signals up to kMaxSignal (6e4); second moments and variances must
+// not overflow f16 above an exposed luminance of 256. The D-a view at EV 4 keeps every exposed
+// value below that; at EV -6 (1024x the exposure) most of the frame exceeds it. Both runs use the
+// same seeds and the radiance readback removes the exposure, so the two must agree. Measured
+// 2026-12-13 on RADV: 0.70 % with deviation storage, 2.0 % with raw f16 second moments.
+TEST_CASE("Denoiser: the output is exposure-invariant across the f16 moment range") {
+    RendererFixture f;
+    const DetailScene scene = makeDetailScene(f);
+    const renderer::FrameTarget target{.extent = kGateExtent};
+    constexpr std::uint32_t kFrame = 32;
+    const auto render = [&](float ev100) {
+        renderer::CameraDesc camera = scene.camera;
+        camera.ev100 = ev100;
+        const renderer::FrameDesc frame = scene.frame(camera, camera);
+        renderer::FrameReadback last;
+        runTemporal(
+            *f.device, *f.renderer, target, kFrame + 1, [&](std::uint32_t) { return frame; },
+            [&](std::uint32_t i) {
+                return i == kFrame ? renderer::Readback::Radiance : renderer::Readback::None;
+            },
+            [&](std::uint32_t, const renderer::FrameReadback& r) { last = r; });
+        return last;
+    };
+    const renderer::FrameReadback dim = render(4.0F);
+    const renderer::FrameReadback bright = render(-6.0F);
+    CHECK(nonFinite(bright) == 0);
+    double difference = 0.0;
+    double total = 0.0;
+    for (std::size_t i = 0; i < dim.radiance.size(); i += 4) {
+        for (std::size_t c = 0; c < 3; ++c) {
+            const double d = dim.radiance[i + c];
+            difference += std::abs(bright.radiance[i + c] - d);
+            total += d;
+        }
+    }
+    const double relative = difference / total;
+    MESSAGE("radiance at EV -6 vs EV 4: relative L1 difference " << relative);
+    CHECK(relative < 0.01);
+}
+
 namespace {
 
 /// One D-b case: the Temporal sequence switches from `before` to `after` at kSwitch without a

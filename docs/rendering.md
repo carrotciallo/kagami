@@ -720,8 +720,11 @@ still absent, and non-finite pixels are not yet counted in `non_finite_pixels`.
 
 As built (M4), the prepass is fused into `dn_temporal` (one 3×3 read gives the firefly limit and
 the spatial moments), the stabilizer's history is reprojected in `dn_temporal` with the same taps,
-and `remodulate` is fused into `dn_stabilize`: three dispatch kinds, six dispatches, both signals
-in each.
+and `remodulate` is fused into `dn_stabilize`: three dispatch kinds, five dispatches, both signals
+in each. The moments and filter variances store standard deviations, not squares: exposed signals
+reach `kMaxSignal` (6·10⁴), and their squares above an exposed luminance of 256 overflow f16. The
+moments keep `(m1, σ)` and rebuild `m2 = σ² + m1²` per history tap, so the variance never comes
+from cancelling two rounded values.
 
 1. **`dn_prepass`**:
    - Firefly suppression: clamp each pixel's luminance to `mean + 3σ` of its **8 neighbors**,
@@ -747,7 +750,8 @@ in each.
      - Surface and virtual motion are blended by
        `w_virtual = 1 − smoothstep(0.2, 0.6, roughness)`.
      - A virtual tap is rejected if `|hd − hd'| / hd > 0.1` or `n·n' < cos 15°`; it then falls back
-       to surface motion. Mirror pixels restart instead (M4): their history at the surface motion
+       to surface motion. The test reads the texel under the unjittered virtual position, the
+       grid the history taps use (§7.1). Mirror pixels restart instead (M4): their history at the surface motion
        is the reflection of another point, which ghosts moving reflected objects.
      - Slow history is capped at `lerp(6, 32, smoothstep(0.05, 0.5, roughness))`.
    - **Antilag**: if `|slow − fast| > 2σ` (luminance), rescale slow onto fast and cut the history
@@ -759,7 +763,7 @@ in each.
        darkening.
      - Slow is rescaled onto fast rather than clamped to the band edge, which left a 2σ bias that
        the restarted average shed only harmonically.
-   - The first and second luminance moments are updated here. Pixels with history length < 4 use
+   - The first and second luminance moments are updated here. Pixels with history length < 3 use
      a 3×3 spatial moment estimate instead, fused into this pass.
 3. **`dn_atrous` ×3** (steps 1, 2, 4): a **3×3** kernel (9 taps) at step 1, then a 5-tap cross
    (centre 1/2, arms 1/8) at steps 2 and 4.
