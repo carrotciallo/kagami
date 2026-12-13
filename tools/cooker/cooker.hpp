@@ -25,7 +25,7 @@
 namespace kagami::cooker {
 
 /// Bump when cooking output changes for unchanged inputs (invalidates every cache entry).
-inline constexpr std::uint32_t kCookerVersion = 2;
+inline constexpr std::uint32_t kCookerVersion = 3; // 3: models list all 16 texture slots.
 
 struct CookOptions {
     std::filesystem::path sourceRoot;

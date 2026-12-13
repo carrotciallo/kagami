@@ -269,9 +269,18 @@ struct Output {
         model.parts.push_back({.mesh = part.guid, .material = part.material});
         dependencies.push_back(part.guid);
     }
+    // Every texture slot: an embedded image's GUID depends on its model, index and role, not on
+    // its bytes, so only the dependency hash notices an edit. Update with cooked::Material.
+    static_assert(sizeof(runtime::cooked::Material) == 432);
     for (const runtime::cooked::Material& material : model.materials) {
         for (const Guid& texture :
-             {material.baseColor, material.normal, material.metalRough, material.emissiveTexture}) {
+             {material.baseColor, material.normal, material.metalRough, material.emissiveTexture,
+              material.transmissionTexture, material.thicknessTexture, material.clearcoatTexture,
+              material.clearcoatRoughnessTexture, material.clearcoatNormalTexture,
+              material.sheenColorTexture, material.sheenRoughnessTexture,
+              material.anisotropyTexture, material.iridescenceTexture,
+              material.iridescenceThicknessTexture, material.diffuseTransmissionTexture,
+              material.diffuseTransmissionColorTexture}) {
             if (!texture.isNull() && !std::ranges::contains(dependencies, texture)) {
                 dependencies.push_back(texture);
             }
