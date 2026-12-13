@@ -6,7 +6,6 @@ import "kagami/shader_lib/aces.slang";
 import "kagami/shader_lib/scene.slang";
 
 static const uint kParticlesPerGroup = 32u;
-static const uint kAccumulateTemporal = 0u;
 static const uint kAccumulateConverge = 1u;
 static const uint kAccumulateMean = 2u;
 static const uint kDiLightSky = 4294967294u;
@@ -210,18 +209,12 @@ struct ReferenceParams
 struct AccumulateParams
 {
     FrameConstants* frame;
-    GBufferSlots gbuffer;
     SignalSlots signals;
     uint reference;
-    uint motion;
     uint historyIn;
     uint historyOut;
-    uint distanceIn;
-    uint distanceOut;
     uint mode;
     uint reset;
-    uint maxSamples;
-    uint padding;
 };
 
 struct SpatialParams
@@ -230,7 +223,7 @@ struct SpatialParams
     GBufferSlots gbuffer;
     uint history;
     uint output;
-    uint enabled;
+    uint padding;
 };
 
 struct DenoisePair

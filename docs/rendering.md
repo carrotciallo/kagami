@@ -841,7 +841,11 @@ How the jittered and unjittered matrices are used:
   sequence and a still camera reads it texel-exact. Following the jitter (sampling the previous
   frame at its jittered position) resampled the histories bilinearly every frame and blurred
   edges over 6–8 pixels under TAAU; the #58 glass shadows read 1.33× their reference mean that
-  way, 0.97× now. The ReSTIR reservoirs still follow the jitter (nearest texel).
+  way, 0.97× now. The ReSTIR reservoirs still follow the jitter (nearest texel). The translucent
+  denoiser (§9.2) also still follows it: its histories are short (2–4 frames behind smooth
+  glass), and the unjittered variant measured no gain (glass view, 2026-12-13: smooth sphere
+  0.961 → 0.957 static, its moving error growing by 0.0070 instead of 0.0045). `accumulate`
+  (Mean and Converge) reads its history per pixel, without reprojection.
 - `pick` no longer reads the VisBuffer. It traces an unjittered primary `RayQuery` at native
   `(u, v)`, so it also sees glass and alpha-blended surfaces.
 
