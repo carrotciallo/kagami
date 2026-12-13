@@ -124,7 +124,7 @@ void giTrace<let kGlass : bool>(uint3 id)
     addSpecular(gParams.signals, id.xy, missed.specular, kMaxHitDistance, frame.exposure);
     if (gParams.temporal != 0)
     {
-        float2 previous = previousPixel(frame, id.xy, gStorageTextures[gParams.motion][id.xy].xy);
+        float2 previous = previousUnjitteredPixel(frame, id.xy, gStorageTextures[gParams.motion][id.xy].xy);
         if (all(previous >= 0.0) && all(previous < float2(frame.prevInternalExtent)))
         {
             uint p = uint(previous.y) * frame.prevInternalExtent.x + uint(previous.x);
@@ -161,7 +161,7 @@ void giTraceSparse<let kGlass : bool>(uint3 id)
     gSparse.misses[index] = packMiss(miss);
     if (gSparse.temporal != 0)
     {
-        float2 previous = previousPixel(frame, pixel, gStorageTextures[gSparse.motion][pixel].xy);
+        float2 previous = previousUnjitteredPixel(frame, pixel, gStorageTextures[gSparse.motion][pixel].xy);
         if (all(previous >= 0.0) && all(previous < float2(frame.prevInternalExtent)))
         {
             uint2 cell = uint2(previous) / gSparse.block;

@@ -16,8 +16,11 @@ import "common/signals.slang";
 
 [[vk::push_constant]] ConstantBuffer<DenoiseTemporalParams> gTemporal;
 
-static const float kFireflySigmas = 3.0;
+static const float kFireflySigmas = 6.0;
 static const float kDiffuseMaxLength = 32.0;
+// ReSTIR temporal reuse correlates consecutive frames (GI confidence cap 30), so a long history holds
+// far fewer independent samples than its length: the filter variance divides by at most this.
+static const float kVarianceMaxLength = 12.0;
 static const float kFastMaxLength = 3.0;
 static const float kAntilagSigmas = 2.0;
 // A non-finite input is replaced by 0 and restarts the pixel's history.
@@ -79,7 +82,8 @@ struct TemporalOut
 // its (m1, m2). A non-finite input restarts the history: length 0, so the next sample replaces it.
 // `lengthScale` < 1 cuts the history length after an internal-extent change (§7.3).
 TemporalOut temporalSignal(PreparedSignal input, uint slowIn, float2 fastIn, float2 momentsIn, DnTaps taps,
-                           float maxLength, float lengthScale, float3 stable, bool sparse, inout Random random)
+                           float maxLength, float lengthScale, float3 stable, bool sparse, bool smoothHd,
+                           inout Random random)
 {
     float hd = input.value.a;
     float3 x = input.value.rgb;
@@ -114,6 +118,12 @@ TemporalOut temporalSignal(PreparedSignal input, uint slowIn, float2 fastIn, flo
     float2 moments = momentsIn;
     float newLength = min(length + 1.0, maxLength);
     float a = 1.0 / newLength;
+    // One diffuse GI ray that hits the adjacent wall of a crease would shrink the filter radius
+    // below the second À-Trous step for that frame: average finite hit distances over the history.
+    if (smoothHd && length > 0.0 && fastIn.y < kMaxHitDistance && hd < kMaxHitDistance)
+    {
+        hd = lerp(fastIn.y, hd, a);
+    }
     slow = lerp(slow, x, a);
     fast = lerp(fast, l, 1.0 / min(length + 1.0, kFastMaxLength));
     float2 sampleMoments = float2(l, l * l);
@@ -146,7 +156,7 @@ TemporalOut temporalSignal(PreparedSignal input, uint slowIn, float2 fastIn, flo
     o.fast = float2(fast, hd);
     o.moments = float2(moments.x, sqrt(max(moments.y - moments.x * moments.x, 0.0)));
     // Approximate standard error; recurrent feedback and reservoir reuse correlate samples.
-    o.filtered = float4(slow, sqrt(sampleVariance / newLength));
+    o.filtered = float4(slow, sqrt(sampleVariance / min(newLength, kVarianceMaxLength)));
     return o;
 }
 
@@ -250,9 +260,9 @@ void dnTemporalMain(uint3 id : SV_DispatchThreadID)
         thin = frame.materialExtensions[material].diffuseTransmission > 0.0;
     }
     TemporalOut d = temporalSignal(diffuseInput, p.slowIn.diffuse, fastIn.xy, momentsIn.xy, diffuseTaps,
-                                   kDiffuseMaxLength, lengthScale, diffuseStable.rgb, thin, random);
+                                   kDiffuseMaxLength, lengthScale, diffuseStable.rgb, thin, true, random);
     TemporalOut s = temporalSignal(specularInput, p.slowIn.specular, fastIn.zw, momentsIn.zw, specularTaps,
-                                   specularMaxLength, lengthScale, specularStable.rgb, glossy, random);
+                                   specularMaxLength, lengthScale, specularStable.rgb, glossy, false, random);
     gStorageTextures[p.slowOut.diffuse][id.xy] = d.slow;
     gStorageTextures[p.slowOut.specular][id.xy] = s.slow;
     gStorageTextures[p.fastOut][id.xy] = float4(d.fast, s.fast);

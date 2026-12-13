@@ -106,7 +106,7 @@ static const int2 kTapOffsets[8] = { int2(-1, -1), int2(0, -1), int2(1, -1), int
                                      int2(1, 0),   int2(-1, 1), int2(0, 1),  int2(1, 1) };
 static const float kTapWeights[8] = { 0.0625, 0.125, 0.0625, 0.125, 0.125, 0.0625, 0.125, 0.0625 };
 
-// 5-tap cross kernel for larger steps (step >= 2): halves random texture fetches.
+// 5-tap cross kernel for larger steps (step >= 2): centre 1/4, arms 3/16; halves random texture fetches.
 static const int2 kCrossOffsets[4] = { int2(0, -1), int2(-1, 0), int2(1, 0), int2(0, 1) };
 
 // Single-pass À-Trous filter: uses center variance for luminance edge-stopping (dropping the
@@ -139,12 +139,6 @@ void atrousPair(DenoiseAtrousParams p, DnSurface center, uint2 pixel)
     float invPlaneLimit = 1.0 / (kDnPlaneThreshold * depth);
     if (step >= 2)
     {
-        d.sum = d.center.rgb * 0.5;
-        d.variance = d.center.a * d.center.a * 0.25;
-        d.weights = 0.5;
-        s.sum = s.center.rgb * 0.5;
-        s.variance = s.center.a * s.center.a * 0.25;
-        s.weights = 0.5;
         [unroll]
         for (int i = 0; i < 4; ++i)
         {
@@ -158,7 +152,7 @@ void atrousPair(DenoiseAtrousParams p, DnSurface center, uint2 pixel)
             float4 dt = d.active ? gStorageTextures[p.source.diffuse][q] : float4(0.0);
             float4 st = s.active ? gStorageTextures[p.source.specular][q] : float4(0.0);
             float plane = abs(dot(center.normal, t.position - center.position));
-            float w = t.valid ? 0.125 * exp(-plane * invPlaneLimit) : 0.0;
+            float w = t.valid ? 0.1875 * exp(-plane * invPlaneLimit) : 0.0;
             if (d.active && w > 0.0)
             {
                 atrousTapUnchecked(d, dt, w, center.normal, t.normal, center.roughness, false);

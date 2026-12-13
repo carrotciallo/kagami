@@ -780,7 +780,8 @@ from cancelling two rounded values.
        instead of rejecting on the hit distance; mirror pixels keep the strict test. The hit
        distance that drives the motion is the fraction blended 1:3 with the previous fast one, so
        one sky miss does not pull a nearby reflection to infinity.
-   - **Firefly limit** (2026-12-14): `mean + 3σ` of the 8 neighbors. On 1-spp glossy (and
+   - **Firefly limit** (2026-12-14): `mean + 6σ` of the 8 neighbors; 3σ clipped the upper tail
+     of stationary GI samples (1.3–2 SDR levels darker walls in mirror0). On 1-spp glossy (and
      diffuse-transmission) signals a lone sun return is often the only nonzero sample of its 3×3
      block, so there the limit is raised to at least `10 · (max(m1, stable) + σ_temporal)` once the
      pixel has history. The 3×3 limit alone darkened the reflected sunlit floor of
@@ -801,10 +802,16 @@ from cancelling two rounded values.
        darkening.
      - Slow is rescaled onto fast rather than clamped to the band edge, which left a 2σ bias that
        the restarted average shed only harmonically.
+   - Diffuse hit distance is averaged over the history (finite values only), so one GI ray into
+     the adjacent wall of a crease does not shrink the filter radius for a frame and leave 1 px
+     specks. The filter variance divides the sample variance by `min(length, 12)`, not the
+     length: ReSTIR temporal reuse correlates consecutive frames, and the full divisor switched
+     the wider À-Trous steps off on GI walls.
    - The first and second luminance moments are updated here. Pixels with history length < 3 use
      a 3×3 spatial moment estimate instead, fused into this pass.
 3. **`dn_atrous` ×3** (steps 1, 2, 4): a **3×3** kernel (9 taps) at step 1, then a 5-tap cross
-   (centre 1/2, arms 1/8) at steps 2 and 4.
+   (centre 1/4, arms 3/16; 1/2 and 1/8 kept a quarter of the centre's error per step) at steps 2
+   and 4.
    - **Weights**:
      - plane distance;
      - normal (`pow(n·n', 64)` for diffuse; for specular `exp(−‖n − n'‖² / clamp(2α², 6.5e-4,
@@ -887,7 +894,12 @@ How the jittered and unjittered matrices are used:
   sequence and a still camera reads it texel-exact. Following the jitter (sampling the previous
   frame at its jittered position) resampled the histories bilinearly every frame and blurred
   edges over 6–8 pixels under TAAU; the #58 glass shadows read 1.33× their reference mean that
-  way, 0.97× now. The ReSTIR reservoirs still follow the jitter (nearest texel). The translucent
+  way, 0.97× now. The ReSTIR DI and GI temporal reuse reads the same grid (nearest texel,
+  `previousUnjitteredPixel`). Following the jitter, `floor(0.5 + Δjitter)` of Halton(2, 3) is not
+  zero-mean: over 8 phases the nearest texel drifted by (+1, −3) pixels, so on a still camera every
+  GI reservoir marched about 12 pixels diagonally over its 30-frame confidence. That drew diagonal
+  streaks on flat walls and dragged near-crease samples along creases into a feathered fringe
+  (2026-12-14; mirror0 seam band RMSE 7.35 → 4.91 with the §6.2 changes below). The translucent
   denoiser (§9.2) also still follows it: its histories are short (2–4 frames behind smooth
   glass), and the unjittered variant measured no gain (glass view, 2026-12-13: smooth sphere
   0.961 → 0.957 static, its moving error growing by 0.0070 instead of 0.0045). `accumulate`
