@@ -4,7 +4,8 @@
 //
 //   kagami_mirror0 [--offscreen] [--frames N] [--mcp] [--hdr] [--perf] [--origin-km X]
 //                  [--validation off|core|sync|gpuav] [--quality low|medium|high|ultra]
-//                  [--gi-rate full|checkerboard|quarter] [--assets DIR] [--shaders DIR]
+//                  [--gi-rate full|checkerboard|quarter] [--memory 8gb|12gb] [--assets DIR]
+//                  [--shaders DIR]
 //
 // --assets names a kagami_cook output holding the "mirror0" scene (default: the build tree's
 // cook of assets/mirror0, made by the kagami_mirror0_assets target). Re-cooking while the viewer
@@ -17,6 +18,9 @@
 // --quality applies a quality tier's settings (docs/rendering.md §12.1; default high). --gi-rate
 // then overrides its ReSTIR GI sampling rate (§5.2.1): one GI path per pixel, per 2 x 1 pixels or
 // per 2 x 2 pixels.
+//
+// --memory selects the GPU memory budgets: the 8 GB baseline (default) or the 12 GB tier, which
+// native 4K internal resolution needs.
 //
 // With --mcp, stdout carries only JSON-RPC; logs go to stderr. Without a frame limit the viewer
 // runs until the window closes or, offscreen, until stdin reaches end of file.
@@ -60,6 +64,7 @@ struct Options {
     double originKm = 0.0;
     rhi::ValidationMode validation = rhi::ValidationMode::Off;
     renderer::GiRate giRate = renderer::GiRate::Full;
+    bool memory12Gb = false; ///< --memory 12gb: the 12 GB memory tier instead of the 8 GB baseline.
     std::string assets = KAGAMI_MIRROR0_ASSET_DIR;
     std::string shaders = KAGAMI_SHADER_DIR;
 };
@@ -158,6 +163,9 @@ template <typename T>
             const auto rate = parseGiRate(next);
             valid = rate.has_value();
             options.giRate = rate.value_or(renderer::GiRate::Full);
+        } else if (arg == "--memory") {
+            valid = next == "8gb" || next == "12gb";
+            options.memory12Gb = next == "12gb";
         } else if (arg == "--assets") {
             options.assets = next;
         } else if (arg == "--shaders") {
@@ -195,10 +203,13 @@ struct Viewer {
     if (!jobs) {
         return std::unexpected(jobs.error());
     }
-    auto device = rhi::Device::create(rhi::DeviceDesc{.applicationName = "kagami_mirror0",
-                                                      .validation = options.validation,
-                                                      .presentation = !options.offscreen,
-                                                      .jobs = jobs->get()});
+    auto device = rhi::Device::create(
+        rhi::DeviceDesc{.applicationName = "kagami_mirror0",
+                        .validation = options.validation,
+                        .presentation = !options.offscreen,
+                        .jobs = jobs->get(),
+                        .memoryBudgets = options.memory12Gb ? rhi::k12GbMemoryBudgets
+                                                            : rhi::kDefaultMemoryBudgets});
     if (!device) {
         return std::unexpected(device.error());
     }

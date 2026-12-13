@@ -130,6 +130,7 @@ ctest --preset msvc-dev
   # Override the viewer cook output with --assets <directory>
   build/dev/apps/kagami_mirror0 --assets build/dev/assets/mirror0
   build/release/apps/kagami_mirror0 --perf --frames 400  # A4 timing and memory report at 1080p
+  build/release/apps/kagami_mirror0 --quality medium --memory 12gb  # quality tier; 12 GB budgets
   ```
 - **Formatting**: CI enforces `clang-format` `23.1.4`:
   ```bash

@@ -135,7 +135,8 @@ Last-frame native 4K allocation charges (MiB): geometry 3.5, textures 80.8, acce
 structures 12.4, transient targets **4930.6**, staging 0.7. Total 5028.0, versus driver
 5301.5 device-local; different accounting, not additive. Transients exceed the 1536 MiB default
 even at native 1440p. The temporary 6144 MiB cap is not a tier recommendation. A proposed
-5.5 GiB pool leaves ~701 MiB above A4; a 12 GB tier still needs real-content tests.
+5.5 GiB pool leaves ~701 MiB above A4. It is now the 12 GB tier (§6 step 4), checked with
+native 4K A4 only; heavier content is untested.
 
 ### 3.4 4K tail and captures
 
@@ -217,10 +218,12 @@ table is [rendering.md §12.1](../rendering.md#121-quality-tiers).
 2. **Low-risk items first**: directions 1 and 2, each gated by every existing quality gate. Speed
    never trades a gate silently.
 3. **Prototypes**: start the tier experiment (8) alongside step 2, then 7 (3 was measured and
-   rejected). Investigate
-   6 before implementation. Keep 4 as quality work, 5 conditional, 9 time-boxed.
+   rejected). Investigate 6 before implementation. Keep 4 as quality work, 5 conditional, 9
+   time-boxed.
 4. **Gate it**: once step 1 lands, add native-resolution frame targets for 1080p and 4K to the
-   LLD (§12) next to the A4 gate. Add a 12 GB memory tier so that native 4K fits.
+   LLD (§12) next to the A4 gate. The 12 GB memory tier (`rhi::k12GbMemoryBudgets`,
+   `kagami_mirror0 --memory 12gb`) is in: native 4K A4 charges 4930.6 of its 5632 MiB of
+   transient targets (2026-12-13).
 
 Placement relative to [rendering.md §13](../rendering.md#13-milestones): steps 1 and 2 start now
 and run alongside M7 (fog) and M8 (output and post-processing), which touch different passes.

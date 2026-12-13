@@ -94,6 +94,9 @@ nominal scale (High: 0.75 of native). Dynamic resolution only lowers the scale f
 - 80 MiB for the cache.
 
 That totals ≤ 1.0 GiB of targets, inside the existing `TransientTargets` category (1536 MiB).
+Native 4K internal resolution needs about 4.9 GiB of targets. The 12 GB memory tier
+(`rhi::k12GbMemoryBudgets`, `kagami_mirror0 --memory 12gb`; RFC 0002 §3.3) raises
+`TransientTargets` to 5632 MiB and leaves the other categories at the baseline.
 Phase 7b enforces the 8 GB total under VMA caps. The Mirror-0 Rgba32F `direct`, `incident` and
 `history` targets are removed.
 
