@@ -178,28 +178,28 @@ void giTraceSparse<let kGlass : bool>(uint3 id)
 // `kGlass` has to be a compile-time value: with a runtime bool the opaque module kept the
 // interface loop's ray queries, and RADV reserves LDS for each one before removing dead code.
 [shader("compute")]
-[numthreads(8, 8, 1)]
+[numthreads(8, 4, 1)]
 void giTraceMain(uint3 id : SV_DispatchThreadID)
 {
     giTrace<false>(id);
 }
 
 [shader("compute")]
-[numthreads(8, 8, 1)]
+[numthreads(8, 4, 1)]
 void giTraceGlassMain(uint3 id : SV_DispatchThreadID)
 {
     giTrace<true>(id);
 }
 
 [shader("compute")]
-[numthreads(8, 8, 1)]
+[numthreads(8, 4, 1)]
 void giTraceSparseMain(uint3 id : SV_DispatchThreadID)
 {
     giTraceSparse<false>(id);
 }
 
 [shader("compute")]
-[numthreads(8, 8, 1)]
+[numthreads(8, 4, 1)]
 void giTraceSparseGlassMain(uint3 id : SV_DispatchThreadID)
 {
     giTraceSparse<true>(id);

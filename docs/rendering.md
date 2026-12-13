@@ -571,6 +571,48 @@ of that. Both tiers pass every gate with the `Full` bounds under synchronization
 (A4 R-GI mean luminance error 0.0129 and 0.0106 against 0.0120 at `Full`; D-a energy ratio 1.106
 and 1.112; D-b region error at most 0.041 after 8 frames), so both are offered.
 
+### 5.2.2 Visibility and dispatch cost
+
+RFC 0002 direction 2: `gi_trace` and `gi_reuse` use 8×4 groups for pixels and sparse cells,
+including glass tracing. `gi_upsample`, `di_candidates` and `di_reuse` keep 8×8. The two GI
+visibility queries generally have different origins: the neighbor tests the canonical sample for pairwise
+MIS, then the receiver tests the winner. Neither result can stand in for the other or be taken
+from history. Both still terminate at the first accepted hit, between offset endpoints. Shortening
+that segment could miss a thin blocker; forcing opaque hits would bypass cutout tests.
+
+Mirror-0 A4, RX 7900 XT, RADV Mesa 26.3.1-arch3.5, release, validation off, `d0d21a0` → 8×4 GI.
+Native TAAU 1.0, no lighting budget, transient cap 6144 MiB in the measurement build only.
+For each row alternate main / branch / main / branch; each value is the mean of two GPU medians
+in ms (400 frames per run, discard 60). Frame is the GPU timestamp span. These are not §12's
+dynamic-resolution budget tests.
+
+| Native / rate | Frame | gi_trace | gi_reuse | gi_upsample | di_candidates | di_reuse |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1080p Full | 10.059 → 9.932 | 2.458 → 2.328 | 1.386 → 1.358 | n/a | 1.376 → 1.382 | 1.242 → 1.247 |
+| 1080p Checkerboard | 8.676 → 8.619 | 1.350 → 1.288 | 0.700 → 0.704 | 0.363 → 0.363 | 1.381 → 1.383 | 1.245 → 1.246 |
+| 1080p Quarter | 7.792 → 7.726 | 0.802 → 0.732 | 0.404 → 0.399 | 0.340 → 0.340 | 1.378 → 1.381 | 1.244 → 1.246 |
+| 4K Full | 38.756 → 38.211 | 9.761 → 9.236 | 5.565 → 5.487 | n/a | 5.301 → 5.330 | 5.113 → 5.130 |
+| 4K Checkerboard | 32.928 → 32.610 | 5.268 → 4.962 | 2.762 → 2.719 | 1.443 → 1.444 | 5.340 → 5.363 | 5.135 → 5.137 |
+| 4K Quarter | 29.281 → 28.978 | 2.997 → 2.702 | 1.499 → 1.461 | 1.360 → 1.361 | 5.349 → 5.372 | 5.145 → 5.145 |
+
+`di_presample` measured 0.007 ms throughout. The gain comes mostly from `gi_trace`, not fewer
+rays. Separate counter runs counted active lanes at both `TraceRayInline` sites, averaged over
+38 post-warmup frames per build. Queries per output pixel (closest plus visibility, rounded):
+
+| Native / rate | gi_trace | gi_reuse | di_candidates | di_reuse | spec_trace | cache_update |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1080p Full | 1.4984 → 1.4984 | 1.8672 → 1.8672 | 0.7463 → 0.7463 | 0.5782 → 0.5782 | 0.0131 → 0.0132 | 0.0923 → 0.0923 |
+| 1080p Checkerboard | 0.7491 → 0.7491 | 0.9332 → 0.9332 | 0.7466 → 0.7466 | 0.5782 → 0.5782 | 0.0135 → 0.0136 | 0.0923 → 0.0923 |
+| 1080p Quarter | 0.3746 → 0.3745 | 0.4663 → 0.4663 | 0.7467 → 0.7467 | 0.5782 → 0.5782 | 0.0137 → 0.0137 | 0.0923 → 0.0923 |
+| 4K Full | 1.4990 → 1.4990 | 1.9260 → 1.9261 | 0.7459 → 0.7458 | 0.6121 → 0.6123 | 0.0159 → 0.0156 | 0.0923 → 0.0923 |
+| 4K Checkerboard | 0.7495 → 0.7495 | 0.9628 → 0.9629 | 0.7456 → 0.7456 | 0.6130 → 0.6131 | 0.0149 → 0.0147 | 0.0923 → 0.0923 |
+| 4K Quarter | 0.3747 → 0.3747 | 0.4812 → 0.4812 | 0.7455 → 0.7455 | 0.6136 → 0.6137 | 0.0143 → 0.0142 | 0.0923 → 0.0923 |
+
+`gi_upsample` and `di_presample` issue no queries. In separate 180-frame Full trials, 8×4 DI
+increased both 4K DI passes by about 0.1 ms each. Unrolling the single GI neighbor, expressing
+the same segment with `tMax = 1`, and adding the skip-closest-hit shader flag to inline visibility
+queries gave no repeatable improvement over first-hit termination alone.
+
 ### 5.3 Specular indirect and reflections
 
 - **`spec_trace`** runs on pixels with `roughness < 0.6` *(calibrate)*:
