@@ -10,6 +10,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <numbers>
 #include <string_view>
 
 namespace kagami::renderer {
@@ -117,6 +118,84 @@ void Renderer::Impl::declareDof(const CameraDesc& camera) {
     pass.read(halved, rg::Access::StorageRead, kCompute);
     pass.read(far, rg::Access::StorageRead, kCompute);
     pass.read(near, rg::Access::StorageRead, kCompute);
+    ids.output = pass.write(ids.output, rg::Access::StorageWrite, kCompute);
+}
+
+void Renderer::Impl::declareMotionBlur(const CameraDesc& camera) {
+    if (camera.shutterAngle <= 0.0F) {
+        return;
+    }
+    constexpr std::uint32_t kTile = 20; // motion_blur.slang
+    const gpu::UInt2 native{nativeExtent.width, nativeExtent.height};
+    const gpu::UInt2 tileExtent{(native.x + kTile - 1U) / kTile, (native.y + kTile - 1U) / kTile};
+    const auto target = [this](gpu::UInt2 extent, rhi::Format format, std::string_view name) {
+        return graph.createTexture(
+            rhi::TextureDesc{.width = extent.x,
+                             .height = extent.y,
+                             .format = format,
+                             .usage = rhi::TextureUsage::Storage,
+                             .category = rhi::MemoryCategory::TransientTargets,
+                             .debugName = name});
+    };
+    ids.motionBlur = {target(native, rhi::Format::Rgba32Float, "motion_blurred"),
+                      target(native, rhi::Format::Rgba16Float, "motion_velocity"),
+                      target(tileExtent, rhi::Format::Rgba16Float, "motion_tiles")};
+    motionBlur = gpu::MotionBlurParams{
+        .frame = frameAddress, .shutter = camera.shutterAngle / (2.0F * std::numbers::pi_v<float>)};
+    // Dispatches `workgroups`; every pass gets every slot, and callbacks read the ids at execution.
+    const auto record = [](Impl& impl, rg::PassContext& c, rhi::PipelineHandle pipeline,
+                           gpu::UInt2 workgroups) {
+        gpu::MotionBlurParams params = impl.motionBlur;
+        params.radiance = storageSlot(c, impl.ids.output);
+        params.blurred = storageSlot(c, impl.ids.motionBlur[0]);
+        params.motion = storageSlot(c, impl.ids.motion);
+        params.position = storageSlot(c, impl.ids.gbuffer[0]);
+        params.velocity = storageSlot(c, impl.ids.motionBlur[1]);
+        params.tiles = storageSlot(c, impl.ids.motionBlur[2]);
+        c.commands().bindPipeline(pipeline);
+        c.commands().pushConstants(params);
+        c.commands().dispatch(workgroups.x, workgroups.y, 1);
+    };
+    const gpu::UInt2 pixelGroups{nativeGroups[0], nativeGroups[1]};
+    auto& [blurred, velocity, tiles] = ids.motionBlur;
+    {
+        auto pass = graph.addPass("motion_prepare", rhi::QueueType::Graphics,
+                                  [this, record, pixelGroups](rg::PassContext& c) {
+                                      record(*this, c, pipelines.motionPrepare, pixelGroups);
+                                  });
+        pass.read(ids.scene, rg::Access::StorageRead, kCompute);
+        pass.read(ids.motion, rg::Access::StorageRead, kCompute);
+        pass.read(ids.gbuffer[0], rg::Access::StorageRead, kCompute);
+        velocity = pass.write(velocity, rg::Access::StorageWrite, kCompute);
+    }
+    {
+        // One kTile x kTile workgroup per tile.
+        auto pass = graph.addPass("motion_tiles", rhi::QueueType::Graphics,
+                                  [this, record, tileExtent](rg::PassContext& c) {
+                                      record(*this, c, pipelines.motionTiles, tileExtent);
+                                  });
+        pass.read(ids.scene, rg::Access::StorageRead, kCompute);
+        pass.read(velocity, rg::Access::StorageRead, kCompute);
+        tiles = pass.write(tiles, rg::Access::StorageWrite, kCompute);
+    }
+    {
+        auto pass = graph.addPass("motion_blur", rhi::QueueType::Graphics,
+                                  [this, record, pixelGroups](rg::PassContext& c) {
+                                      record(*this, c, pipelines.motionBlur, pixelGroups);
+                                  });
+        pass.read(ids.scene, rg::Access::StorageRead, kCompute);
+        pass.read(ids.output, rg::Access::StorageRead, kCompute);
+        pass.read(velocity, rg::Access::StorageRead, kCompute);
+        pass.read(tiles, rg::Access::StorageRead, kCompute);
+        blurred = pass.write(blurred, rg::Access::StorageWrite, kCompute);
+    }
+    auto pass = graph.addPass("motion_resolve", rhi::QueueType::Graphics,
+                              [this, record, pixelGroups](rg::PassContext& c) {
+                                  record(*this, c, pipelines.motionResolve, pixelGroups);
+                              });
+    pass.read(ids.scene, rg::Access::StorageRead, kCompute);
+    pass.read(blurred, rg::Access::StorageRead, kCompute);
+    pass.read(tiles, rg::Access::StorageRead, kCompute);
     ids.output = pass.write(ids.output, rg::Access::StorageWrite, kCompute);
 }
 

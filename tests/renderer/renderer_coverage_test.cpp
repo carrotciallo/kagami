@@ -72,6 +72,10 @@ constexpr auto kPasses = std::to_array<std::string_view>({"upload",
                                                           "dof_tiles",
                                                           "dof_gather",
                                                           "dof_composite",
+                                                          "motion_prepare",
+                                                          "motion_tiles",
+                                                          "motion_blur",
+                                                          "motion_resolve",
                                                           "drt",
                                                           "encode",
                                                           "pick"});
@@ -283,6 +287,15 @@ TEST_CASE("every renderer pass runs: lights, atmosphere, all accumulation modes 
     (void)renderOne(Readback::Display);
     frame.camera.fNumber = 0.0F;
     frame.camera.tiltShift = {0.0F, 0.0F};
+    // Motion blur under a moving instance, after TAAU and without it.
+    frame.camera.shutterAngle = 3.0F;
+    frame.instances = moving;
+    (void)renderOne(Readback::Display);
+    frame.upscaling = renderer::Taau{.renderScale = 0.5F};
+    (void)renderOne(Readback::Display);
+    frame.upscaling = renderer::NoUpscale{};
+    frame.instances = still;
+    frame.camera.shutterAngle = 0.0F;
 
     // Sparse GI rates (gi_upsample): a rate change drops the GI history, the next frame reuses
     // it; the glass ball runs the sparse glass gi_trace, and Quarter also runs through TAAU.
