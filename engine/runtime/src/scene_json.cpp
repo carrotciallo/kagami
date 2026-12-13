@@ -383,8 +383,8 @@ Result<Registry> parseCurrent(yyjson_val const* root) {
             return std::unexpected(read.error());
         }
     }
-    if (auto lights = validateLights(registry); !lights) {
-        return invalid("entities", lights.error().message);
+    if (auto loaded = validateLoaded(registry); !loaded) {
+        return invalid("entities", loaded.error().message);
     }
     return registry;
 }

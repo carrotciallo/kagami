@@ -182,7 +182,9 @@ boundaries: sizes in [1 mm, 10 km], density in [0.01, 1e5] kg/m³, restitution i
 **Tick.** `World::tick()` runs the schedule (§2), then the physics step
 (`runtime/src/physics_sync.cpp`): kinematic bodies move toward their `Transform`; characters
 step in id order with their `CharacterInput`; Jolt steps the bodies once at 1/60 s; dynamic
-bodies and characters write their `Transform` back. Commands map onto physics as follows.
+bodies and characters write their `Transform` back. `Spin` rotates only the `Transform`, so it
+is rejected on static and dynamic bodies and on characters, at spawn, scene load and
+`SetRigidBody`. Commands map onto physics as follows.
 `SpawnEntity` adds the body or character. `RemoveEntity` removes it. `SetTransform` teleports it
 with zero velocity. `SetRigidBody` recreates the body under the same id, keeping position and
 velocities. `SetCharacterInput` sets the input component. Removing or teleporting a body wakes

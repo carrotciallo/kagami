@@ -2,6 +2,7 @@
 // World x Tier 1 physics: write-back, characters, structural rollback, sessions, large worlds.
 #include <kagami/core/jobs.hpp>
 #include <kagami/runtime/replay.hpp>
+#include <kagami/runtime/scene_io.hpp>
 #include <kagami/runtime/world.hpp>
 
 #include <doctest/doctest.h>
@@ -147,6 +148,41 @@ TEST_CASE("kinematic bodies follow their Transform and push dynamic bodies") {
     }
     const Vec3d moved = position(world, ball);
     CHECK(std::hypot(moved.x - 1.5, moved.z - 1.0) > 0.5);
+}
+
+TEST_CASE("Spin is rejected where physics owns the pose") {
+    World world = make();
+    const Spin spin{.axis = {0.0F, 1.0F, 0.0F}, .radiansPerSecond = 1.5707964F};
+    for (const MotionType motion : {MotionType::Static, MotionType::Dynamic}) {
+        const auto spawned = world.apply(
+            SpawnEntity{.name = "spun", .spin = spin, .rigidBody = RigidBody{.motion = motion}});
+        REQUIRE_FALSE(spawned.has_value());
+        CHECK(spawned.error().message.contains("Spin"));
+    }
+    CHECK_FALSE(world.apply(SpawnEntity{.name = "spun", .spin = spin, .character = Character{}})
+                    .has_value());
+
+    // A kinematic spinner may not turn static or dynamic while it keeps its Spin.
+    const RigidBody kinematic{.motion = MotionType::Kinematic, .halfExtents = {3.0F, 0.25F, 0.1F}};
+    const Entity sweeper =
+        spawn(world, SpawnEntity{.name = "sweeper", .spin = spin, .rigidBody = kinematic});
+    RigidBody frozen = kinematic;
+    frozen.motion = MotionType::Static;
+    const auto set = world.apply(SetRigidBody{.entity = sweeper, .body = frozen});
+    REQUIRE_FALSE(set.has_value());
+    CHECK(set.error().message.contains("Spin"));
+    CHECK(world.registry().get<RigidBody>(sweeper)->motion == MotionType::Kinematic);
+
+    Registry scene;
+    const Entity e = scene.create(componentMask<Transform, Spin, RigidBody>());
+    scene.set(e, spin);
+    scene.get<RigidBody>(e)->motion = MotionType::Static;
+    CHECK_FALSE(World::create(scene).has_value());
+    const auto parsed = parseSceneJson(R"({"schema_version": 8, "entities": [{"id": 1,
+        "components": {"Transform": {}, "Spin": {"axis": [0, 1, 0], "radiansPerSecond": 1},
+                       "RigidBody": {"motion": "Static"}}}]})");
+    REQUIRE_FALSE(parsed.has_value());
+    CHECK(parsed.error().message.contains("Spin"));
 }
 
 TEST_CASE("characters walk with CharacterInput and a jump request is consumed once") {

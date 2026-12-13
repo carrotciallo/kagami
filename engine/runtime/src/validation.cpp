@@ -93,9 +93,16 @@ Result<void> validateSun(const Registry& registry, Entity self, const Light& lig
     return {};
 }
 
-Result<void> validateLights(const Registry& registry) {
+Result<void> validateLoaded(const Registry& registry) {
     bool sun = false;
     for (const Entity e : registry.entities()) {
+        if (registry.get<Spin>(e) != nullptr) {
+            if (auto valid =
+                    validateSpinBody(registry.get<RigidBody>(e), registry.get<Character>(e));
+                !valid) {
+                return valid;
+            }
+        }
         const auto* light = registry.get<Light>(e);
         if (light == nullptr) {
             continue;
@@ -106,6 +113,14 @@ Result<void> validateLights(const Registry& registry) {
         if (light->kind == LightKind::Sun && std::exchange(sun, true)) {
             return makeError(ErrorCode::InvalidArgument, "a world holds at most one Sun light");
         }
+    }
+    return {};
+}
+
+Result<void> validateSpinBody(const RigidBody* body, const Character* character) {
+    if ((body != nullptr && body->motion != MotionType::Kinematic) || character != nullptr) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "Spin needs an entity without physics or a kinematic rigid body");
     }
     return {};
 }
