@@ -19,7 +19,7 @@ struct StructSchema {
     std::string_view json;
 };
 
-inline constexpr std::array<StructSchema, 14> kStructSchemas{{
+inline constexpr std::array<StructSchema, 15> kStructSchemas{{
     StructSchema{.name = "Name", .key = "name", .component = true, .resource = false,
                  .json = R"json({"type":"object","description":"Human- and agent-facing label; not unique.","additionalProperties":false,"properties":{"value":{"type":"string","maxLength":63,"description":"UTF-8, at most 63 bytes."}}})json"},
     StructSchema{.name = "Transform", .key = "transform", .component = true, .resource = false,
@@ -48,6 +48,8 @@ inline constexpr std::array<StructSchema, 14> kStructSchemas{{
                  .json = R"json({"type":"object","description":"The viewer.","additionalProperties":false,"properties":{"position":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3,"default":[0,0,0]},"rotation":{"type":"array","items":{"type":"number"},"minItems":4,"maxItems":4,"default":[0,0,0,1]},"verticalFov":{"type":"number","description":"Radians.","default":1},"ev100":{"type":"number","default":0}}})json"},
     StructSchema{.name = "Environment", .key = "environment", .component = false, .resource = true,
                  .json = R"json({"type":"object","description":"Sky: uniform radiance or the physical atmosphere.","additionalProperties":false,"properties":{"radiance":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3,"description":"Uniform mode: linear Rec.2020 nits.","default":[0,0,0]},"mode":{"description":"Environment::mode.","enum":["Uniform","Atmosphere"],"default":"Uniform"}}})json"},
+    StructSchema{.name = "Fog", .key = "fog", .component = false, .resource = true,
+                 .json = R"json({"type":"object","description":"Exponential-height participating medium (docs/rendering.md §3.3, §4.5); density 0 disables it.","additionalProperties":false,"properties":{"density":{"type":"number","description":"Extinction coefficient at world height y = 0, 1/m.","default":0},"heightFalloff":{"type":"number","description":"k in 1/m: extinction is density * exp(-k * y); 0 is homogeneous.","default":0},"albedo":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3,"description":"Single-scattering albedo (scattering / extinction), linear Rec.2020.","default":[1,1,1]},"g":{"type":"number","description":"Henyey-Greenstein anisotropy in (-1, 1).","default":0}}})json"},
 }};
 
 } // namespace kagami::agent_mcp::generated

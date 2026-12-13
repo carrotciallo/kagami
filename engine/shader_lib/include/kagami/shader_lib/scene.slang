@@ -238,6 +238,12 @@ struct FrameConstants
     float2 prevJitter;
     uint2 nativeExtent;
     uint2 prevInternalExtent;
+    float3 fogAlbedo;
+    float fogDensity;
+    float fogHeightFalloff;
+    float fogG;
+    float cameraHeight;
+    uint padding;
 };
 
 struct PickResult

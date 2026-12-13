@@ -19,5 +19,7 @@ namespace kagami::runtime {
 /// Bounds the particle count of one emitter (rate * lifetime).
 inline constexpr float kMaxParticlesPerEmitter = 4096.0F;
 [[nodiscard]] Result<void> validateParticleEmitter(const ParticleEmitter& emitter);
+/// The scene boundary validates resources this way: Fog has no command of its own.
+[[nodiscard]] Result<void> validateFog(const Fog& fog);
 
 } // namespace kagami::runtime

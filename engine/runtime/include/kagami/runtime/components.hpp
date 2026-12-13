@@ -26,7 +26,7 @@
 namespace kagami::runtime {
 
 /// Schema version for runtime records.
-inline constexpr std::uint32_t kSchemaVersion = 6U;
+inline constexpr std::uint32_t kSchemaVersion = 7U;
 
 /// Light::kind; lights emit along their local -Z, rect lights span local X/Y.
 // NOLINTNEXTLINE(performance-enum-size): schema enums are 4-byte fields
@@ -453,6 +453,35 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] Environment
     { const std::uint32_t raw = in.u32(); if (raw >= 2U) { in.fail(); } else { value.mode = static_cast<EnvironmentMode>(raw); } }
 }
 
+/// Exponential-height participating medium (docs/rendering.md §3.3, §4.5); density 0 disables it.
+struct Fog {
+    float density{0.0F}; ///< Extinction coefficient at world height y = 0, 1/m.
+    float heightFalloff{0.0F}; ///< k in 1/m: extinction is density * exp(-k * y); 0 is homogeneous.
+    Vec3 albedo{Vec3{1.0F, 1.0F, 1.0F}}; ///< Single-scattering albedo (scattering / extinction), linear Rec.2020.
+    float g{0.0F}; ///< Henyey-Greenstein anisotropy in (-1, 1).
+};
+
+static_assert(std::is_trivially_copyable_v<Fog> && std::is_standard_layout_v<Fog>);
+static_assert(sizeof(Fog) == 24 && alignof(Fog) == 4);
+static_assert(offsetof(Fog, density) == 0);
+static_assert(offsetof(Fog, heightFalloff) == 4);
+static_assert(offsetof(Fog, albedo) == 8);
+static_assert(offsetof(Fog, g) == 20);
+
+inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const Fog& value) {
+    out.f32(value.density);
+    out.f32(value.heightFalloff);
+    out.f32(value.albedo.x); out.f32(value.albedo.y); out.f32(value.albedo.z);
+    out.f32(value.g);
+}
+
+inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] Fog& value) {
+    value.density = in.f32();
+    value.heightFalloff = in.f32();
+    value.albedo.x = in.f32(); value.albedo.y = in.f32(); value.albedo.z = in.f32();
+    value.g = in.f32();
+}
+
 namespace reflection {
 
 inline constexpr std::array<reflect::EnumValue, 4> kLightKindValues{{
@@ -593,8 +622,16 @@ inline constexpr std::array<reflect::FieldInfo, 2> kEnvironmentFields{{
 }};
 inline constexpr reflect::TypeInfo kEnvironmentInfo{.name = "Environment", .size = 16, .alignment = 4, .fields = kEnvironmentFields};
 
+inline constexpr std::array<reflect::FieldInfo, 4> kFogFields{{
+    {.name = "density", .kind = reflect::FieldKind::Float, .offset = 0, .size = 4, .count = 0},
+    {.name = "heightFalloff", .kind = reflect::FieldKind::Float, .offset = 4, .size = 4, .count = 0},
+    {.name = "albedo", .kind = reflect::FieldKind::Float3, .offset = 8, .size = 12, .count = 0},
+    {.name = "g", .kind = reflect::FieldKind::Float, .offset = 20, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kFogInfo{.name = "Fog", .size = 24, .alignment = 4, .fields = kFogFields};
+
 /// Every struct of engine/runtime/schema/components.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 14> kComponentsTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 15> kComponentsTypes{{
     &kNameInfo,
     &kTransformInfo,
     &kPreviousTransformInfo,
@@ -609,6 +646,7 @@ inline constexpr std::array<const reflect::TypeInfo*, 14> kComponentsTypes{{
     &kParticleEmitterInfo,
     &kCameraInfo,
     &kEnvironmentInfo,
+    &kFogInfo,
 }};
 
 } // namespace reflection
@@ -689,7 +727,7 @@ inline constexpr std::uint32_t kComponentId<ScriptState> = 10;
 template <>
 inline constexpr std::uint32_t kComponentId<ParticleEmitter> = 11;
 
-inline constexpr std::array<reflect::TypeOps, 2> kResources{{
+inline constexpr std::array<reflect::TypeOps, 3> kResources{{
     {.info = &reflection::kCameraInfo,
      .construct = [](void* target) { new (target) Camera{}; },
      .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const Camera*>(value)); },
@@ -698,11 +736,17 @@ inline constexpr std::array<reflect::TypeOps, 2> kResources{{
      .construct = [](void* target) { new (target) Environment{}; },
      .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const Environment*>(value)); },
      .read = [](BinaryReader& in, void* value) { read(in, *static_cast<Environment*>(value)); }},
+    {.info = &reflection::kFogInfo,
+     .construct = [](void* target) { new (target) Fog{}; },
+     .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const Fog*>(value)); },
+     .read = [](BinaryReader& in, void* value) { read(in, *static_cast<Fog*>(value)); }},
 }};
 
 template <>
 inline constexpr std::uint32_t kResourceId<Camera> = 0;
 template <>
 inline constexpr std::uint32_t kResourceId<Environment> = 1;
+template <>
+inline constexpr std::uint32_t kResourceId<Fog> = 2;
 
 } // namespace kagami::runtime

@@ -432,10 +432,16 @@ struct FrameConstants {
     Float2 prevJitter; ///< The previous frame's jitter, internal pixels of prevInternalExtent.
     UInt2 nativeExtent; ///< Output extent after the upscaler; equals extent without one.
     UInt2 prevInternalExtent; ///< The previous frame's extent, for internal histories across a scale change (docs/rendering.md §7.1).
+    Float3 fogAlbedo; ///< Fog single-scattering albedo (docs/rendering.md §3.3).
+    float fogDensity; ///< Fog extinction at world height 0, 1/m; 0 disables the fog.
+    float fogHeightFalloff; ///< Fog extinction is fogDensity * exp(-fogHeightFalloff * world y).
+    float fogG; ///< Fog Henyey-Greenstein anisotropy.
+    float cameraHeight; ///< World y of the camera-relative origin, meters (fog height).
+    std::uint32_t padding;
 };
 
 static_assert(kIsGpuPod<FrameConstants>);
-static_assert(sizeof(FrameConstants) == 496 && alignof(FrameConstants) == 8);
+static_assert(sizeof(FrameConstants) == 528 && alignof(FrameConstants) == 8);
 static_assert(offsetof(FrameConstants, viewProjection) == 0);
 static_assert(offsetof(FrameConstants, prevViewProjection) == 64);
 static_assert(offsetof(FrameConstants, inverseViewProjection) == 128);
@@ -474,6 +480,12 @@ static_assert(offsetof(FrameConstants, jitter) == 464);
 static_assert(offsetof(FrameConstants, prevJitter) == 472);
 static_assert(offsetof(FrameConstants, nativeExtent) == 480);
 static_assert(offsetof(FrameConstants, prevInternalExtent) == 488);
+static_assert(offsetof(FrameConstants, fogAlbedo) == 496);
+static_assert(offsetof(FrameConstants, fogDensity) == 508);
+static_assert(offsetof(FrameConstants, fogHeightFalloff) == 512);
+static_assert(offsetof(FrameConstants, fogG) == 516);
+static_assert(offsetof(FrameConstants, cameraHeight) == 520);
+static_assert(offsetof(FrameConstants, padding) == 524);
 
 /// Output of the pick pass. `position` is camera-relative; the CPU adds the origin in double.
 struct PickResult {
@@ -659,7 +671,7 @@ inline constexpr std::array<reflect::FieldInfo, 4> kCacheSlotFields{{
 }};
 inline constexpr reflect::TypeInfo kCacheSlotInfo{.name = "CacheSlot", .size = 16, .alignment = 4, .fields = kCacheSlotFields};
 
-inline constexpr std::array<reflect::FieldInfo, 38> kFrameConstantsFields{{
+inline constexpr std::array<reflect::FieldInfo, 44> kFrameConstantsFields{{
     {.name = "viewProjection", .kind = reflect::FieldKind::Float4x4, .offset = 0, .size = 64, .count = 0},
     {.name = "prevViewProjection", .kind = reflect::FieldKind::Float4x4, .offset = 64, .size = 64, .count = 0},
     {.name = "inverseViewProjection", .kind = reflect::FieldKind::Float4x4, .offset = 128, .size = 64, .count = 0},
@@ -698,8 +710,14 @@ inline constexpr std::array<reflect::FieldInfo, 38> kFrameConstantsFields{{
     {.name = "prevJitter", .kind = reflect::FieldKind::Float2, .offset = 472, .size = 8, .count = 0},
     {.name = "nativeExtent", .kind = reflect::FieldKind::UInt2, .offset = 480, .size = 8, .count = 0},
     {.name = "prevInternalExtent", .kind = reflect::FieldKind::UInt2, .offset = 488, .size = 8, .count = 0},
+    {.name = "fogAlbedo", .kind = reflect::FieldKind::Float3, .offset = 496, .size = 12, .count = 0},
+    {.name = "fogDensity", .kind = reflect::FieldKind::Float, .offset = 508, .size = 4, .count = 0},
+    {.name = "fogHeightFalloff", .kind = reflect::FieldKind::Float, .offset = 512, .size = 4, .count = 0},
+    {.name = "fogG", .kind = reflect::FieldKind::Float, .offset = 516, .size = 4, .count = 0},
+    {.name = "cameraHeight", .kind = reflect::FieldKind::Float, .offset = 520, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 524, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kFrameConstantsInfo{.name = "FrameConstants", .size = 496, .alignment = 8, .fields = kFrameConstantsFields};
+inline constexpr reflect::TypeInfo kFrameConstantsInfo{.name = "FrameConstants", .size = 528, .alignment = 8, .fields = kFrameConstantsFields};
 
 inline constexpr std::array<reflect::FieldInfo, 6> kPickResultFields{{
     {.name = "hit", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},

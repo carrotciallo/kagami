@@ -56,6 +56,13 @@ constexpr Mat3d kRec2020ToXyz = color::rgbToXyz(color::kRec2020);
     return desc;
 }
 
+[[nodiscard]] renderer::FogDesc fogOf(const Fog& fog) {
+    return renderer::FogDesc{.density = fog.density,
+                             .heightFalloff = fog.heightFalloff,
+                             .albedo = {fog.albedo.x, fog.albedo.y, fog.albedo.z},
+                             .g = fog.g};
+}
+
 [[nodiscard]] renderer::CameraDesc cameraOf(const Camera& camera) {
     return renderer::CameraDesc{.position = camera.position,
                                 .rotation = camera.rotation,
@@ -311,6 +318,7 @@ Result<renderer::FrameDesc> FrameBuilder::build(const World& world, const AssetL
         .lights = lights_,
         .particles = particles_,
         .environment = environmentOf(world.environment()),
+        .fog = fogOf(world.registry().resource<Fog>()),
         .resetHistory = reset,
         .frameIndex = frameIndex_++,
     };
