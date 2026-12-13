@@ -68,8 +68,11 @@ void bloomCompositeMain(uint3 id : SV_DispatchThreadID)
 // the optical axis (the native center; negative s flips it). Ghost k at native position p shows
 // the scene at c + (p - c) / s_k, from level 1 (quarter resolution, already blurred); radiance
 // divided by s_k^2 keeps each ghost's energy, which flareMain takes from the image with
-// lerp(scene, ghosts, intensity). Light whose ghost lands off screen is lost.
+// lerp(scene, ghosts, intensity). Light whose ghost lands off screen is lost, and so is light from
+// the outer kGhostFade of each axis, which fades out: the ghosts that shrink the scene (|s| < 1)
+// would otherwise show its frame as a hard-edged rectangle.
 static const float kGhostScales[4] = { -2.0, -1.0, -0.5, 0.6 };
+static const float kGhostFade = 0.1;
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -89,7 +92,8 @@ void flareMain(uint3 id : SV_DispatchThreadID)
         float2 q = center + (p - center) / s;
         if (all(q >= 0.0) && all(q < extent))
         {
-            ghosts += bilinearClamped(gParams.source, q * 0.25, gParams.sourceExtent).rgb / (s * s);
+            float2 edge = smoothstep(0.0, kGhostFade, min(q, extent - q) / extent);
+            ghosts += bilinearClamped(gParams.source, q * 0.25, gParams.sourceExtent).rgb * (edge.x * edge.y / (s * s));
         }
     }
     float4 scene = gStorageTextures[gParams.added][id.xy];
