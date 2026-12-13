@@ -107,10 +107,14 @@ inline MeshBuffers makeBox() {
 }
 
 struct RendererFixture {
-    std::unique_ptr<rhi::Device> device = createDevice();
-    std::unique_ptr<renderer::Renderer> renderer =
-        value(renderer::Renderer::create(*device, {.shaderDirectory = KAGAMI_SHADER_DIR}),
-              "Renderer::create");
+    explicit RendererFixture(rhi::DeviceDesc desc = {})
+        : device(createDevice(desc)),
+          renderer(
+              value(renderer::Renderer::create(*device, {.shaderDirectory = KAGAMI_SHADER_DIR}),
+                    "Renderer::create")) {}
+
+    std::unique_ptr<rhi::Device> device;
+    std::unique_ptr<renderer::Renderer> renderer;
 
     [[nodiscard]] renderer::MeshId addMesh(const MeshBuffers& mesh) const {
         const runtime::MeshletSet meshlets = runtime::buildMeshlets(mesh.vertices, mesh.indices);
@@ -145,7 +149,6 @@ struct RendererFixture {
         unwrap(device->waitIdle(), "waitIdle");
         requireCleanValidation(*device);
     }
-    RendererFixture() = default;
     RendererFixture(const RendererFixture&) = delete;
     RendererFixture& operator=(const RendererFixture&) = delete;
     RendererFixture(RendererFixture&&) = delete;
