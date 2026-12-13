@@ -73,7 +73,9 @@ Result<void> captureGallery(agent_mcp::Session& session, float ev100, const std:
         return makeError(ErrorCode::Io, "cannot create " + dir + ": " + error.message());
     }
     session.setExtent(kCaptureExtent);
-    session.setUpscaling(renderer::NoUpscale{});
+    // Native-resolution TAA: NoUpscale frames carry no jitter, so they would show no
+    // anti-aliasing. Converge frames ignore upscaling.
+    session.setUpscaling(renderer::Taau{.renderScale = 1.0F});
     const std::filesystem::path base = std::filesystem::path(dir) / scene;
     auto converge = captureOne(session, ev100, base.string() + ".converge",
                                renderer::Accumulation::Converge, convergeFrames);

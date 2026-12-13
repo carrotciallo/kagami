@@ -20,7 +20,7 @@ inline constexpr std::uint32_t kGalleryConvergeFrames = 4096;
 inline constexpr std::uint32_t kGalleryTemporalFrames = 64;
 
 /// Writes `<dir>/<scene>.{converge,temporal64}.{sdr,false_color}.png` and `<dir>/<scene>.json`
-/// (luminance per capture). Renders at kCaptureExtent without upscaling.
+/// (luminance per capture). Renders at kCaptureExtent; Temporal frames use TAA at native scale.
 [[nodiscard]] Result<void> captureGallery(agent_mcp::Session& session, float ev100,
                                           const std::string& dir, std::string_view scene,
                                           std::uint32_t convergeFrames);
