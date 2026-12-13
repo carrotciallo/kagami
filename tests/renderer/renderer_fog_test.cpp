@@ -83,7 +83,7 @@ TEST_CASE("M7 froxel fog: sunlit height fog with light shafts against the refere
     }
     {
         const RendererFixture f(
-            {.shaderDirectory = KAGAMI_SHADER_DIR, .fogGrid = renderer::FogGrid::Medium});
+            {}, {.shaderDirectory = KAGAMI_SHADER_DIR, .fogGrid = renderer::FogGrid::Medium});
         const float flip = fogViewFlip(f, reference);
         MESSAGE("Medium fog view mean FLIP " << flip);
         CHECK(flip <= 0.06F);
@@ -94,7 +94,7 @@ TEST_CASE("M7 froxel fog: pass scheduling and history reset in each grid" *
           doctest::test_suite("gpu-smoke")) {
     for (const auto grid : {renderer::FogGrid::High, renderer::FogGrid::Medium}) {
         CAPTURE(static_cast<int>(grid));
-        const RendererFixture f({.shaderDirectory = KAGAMI_SHADER_DIR, .fogGrid = grid});
+        const RendererFixture f({}, {.shaderDirectory = KAGAMI_SHADER_DIR, .fogGrid = grid});
         const auto camera = cameraAt({0.0, 1.6, 0.0});
         const auto placement = placeAt({0.0, 1.6, -4.0});
         const renderer::InstanceDesc box{.mesh = f.addMesh(makeBox()),

@@ -2,7 +2,7 @@
   "module": "runtime",
   "name": "cooked",
   "namespace": "kagami::runtime::cooked",
-  "version": 3,
+  "version": 4,
   "doc": [
     "Fixed-size records of the cooked asset formats (docs/data_model.md §4). Files are",
     "little-endian: a FileHeader, then format-specific records written with the generated",
@@ -35,7 +35,9 @@
      ]},
     {"name": "AlphaMode", "doc": "glTF alphaMode.", "values": [
       {"name": "Opaque"}, {"name": "Mask", "doc": "Alpha-tested against alphaCutoff."},
-      {"name": "Blend", "doc": "Forward-composited translucency (docs/rendering.md §9)."}]}
+      {"name": "Blend", "doc": "Forward-composited translucency (docs/rendering.md §9)."}]},
+    {"name": "ToonModel", "doc": "Toon shading model (RFC 0003 §3.3).", "values": [
+      {"name": "Generic", "doc": "Half-Lambert ramp with shading shift and toony factor, shade color and rim; the MToon import target."}]}
   ],
   "structs": [
     {"name": "FileHeader", "doc": "First record of .kmesh, .kmodel and manifest.bin.",
@@ -136,6 +138,24 @@
       {"name": "diffuseTransmissionTexture", "type": "guid", "doc": "A: diffuse transmission."},
       {"name": "diffuseTransmissionColorTexture", "type": "guid", "doc": "RGB: diffuse transmission color."}
     ]},
+    {"name": "ToonMaterial", "doc": "Toon parameters of one .kmodel material (RFC 0003 §3.1): imported from VRMC_materials_mtoon 1.0 or set by the model's meta. Colors are linear Rec.709; textures are manifest GUIDs (null = none).",
+     "fields": [
+      {"name": "material", "type": "uint32", "doc": "Index into the model's materials."},
+      {"name": "model", "type": "ToonModel"},
+      {"name": "shadeColor", "type": "float3", "default": [0, 0, 0], "doc": "Color of the shaded side, multiplied by shadeMultiplyTexture."},
+      {"name": "shadingShift", "type": "float", "default": 0, "doc": "Moves the lit/shade boundary, [-1, 1]."},
+      {"name": "shadingToony", "type": "float", "default": 0.9, "doc": "Hardness of the boundary, [0, 1]."},
+      {"name": "shadingShiftTextureScale", "type": "float", "default": 1, "doc": "Scale of shadingShiftTexture's R channel."},
+      {"name": "giEqualization", "type": "float", "default": 0.9, "doc": "Flattens the ambient term toward its mean, [0, 1]."},
+      {"name": "rimColor", "type": "float3", "default": [0, 0, 0], "doc": "Parametric rim color, multiplied by rimMultiplyTexture."},
+      {"name": "rimLightingMix", "type": "float", "default": 1, "doc": "Share of the rim scaled by the lighting, [0, 1]."},
+      {"name": "rimFresnelPower", "type": "float", "default": 5, "doc": "Exponent of the parametric rim, >= 0."},
+      {"name": "rimLift", "type": "float", "default": 0, "doc": "Offset of the parametric rim."},
+      {"name": "shadeMultiplyTexture", "type": "guid", "doc": "RGB: shade color multiplier (sRGB)."},
+      {"name": "shadingShiftTexture", "type": "guid", "doc": "R: shading shift, scaled by shadingShiftTextureScale."},
+      {"name": "rimMultiplyTexture", "type": "guid", "doc": "RGB: rim multiplier (sRGB)."},
+      {"name": "shadowMaskTexture", "type": "guid", "doc": "R: painted shadow, 0 forces the shade color (not part of MToon)."}
+    ]},
     {"name": "Part", "doc": "One mesh of a .kmodel with its material.",
      "fields": [
       {"name": "mesh", "type": "guid"},
@@ -146,7 +166,8 @@
       {"name": "boundsMin", "type": "float3"},
       {"name": "boundsMax", "type": "float3"},
       {"name": "materialCount", "type": "uint32"},
-      {"name": "partCount", "type": "uint32"}
+      {"name": "partCount", "type": "uint32"},
+      {"name": "toonCount", "type": "uint32", "doc": "ToonMaterial records after the parts, sorted by material."}
     ]},
     {"name": "LightProfileHeader", "doc": "Header of a .kies; kLightProfileWidth x kLightProfileHeight R16F values of candela / peak follow, row-major by theta, at cell centers.",
      "fields": [

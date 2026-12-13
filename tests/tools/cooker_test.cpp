@@ -3,6 +3,7 @@
 
 #include "cook_texture.hpp"
 #include "cooker.hpp"
+#include "cooker_fixtures.hpp"
 #include "ingest_gltf.hpp"
 #include "scratch_dir.hpp"
 
@@ -34,6 +35,7 @@
 namespace {
 
 using namespace kagami;
+using namespace kagami::test;
 
 [[nodiscard]] float fromHalf(std::uint16_t half) {
     const std::uint32_t bits = half;
@@ -46,120 +48,6 @@ using namespace kagami;
 }
 
 using TempDir = kagami::test::ScratchDir;
-
-void writeText(const std::filesystem::path& path, std::string_view text) {
-    std::filesystem::create_directories(path.parent_path());
-    REQUIRE(platform::writeFileAtomic(path, std::as_bytes(std::span(text.data(), text.size())))
-                .has_value());
-}
-
-[[nodiscard]] std::vector<std::byte> pngOf(std::uint32_t size) {
-    std::vector<std::uint8_t> rgba(std::size_t{size} * size * 4);
-    for (std::uint32_t y = 0; y < size; ++y) {
-        for (std::uint32_t x = 0; x < size; ++x) {
-            const std::size_t i = ((std::size_t{y} * size) + x) * 4;
-            rgba[i] = static_cast<std::uint8_t>(x * 255 / (size - 1));
-            rgba[i + 1] = static_cast<std::uint8_t>(y * 255 / (size - 1));
-            rgba[i + 2] = 128;
-            rgba[i + 3] = 255;
-        }
-    }
-    std::vector<std::byte> png;
-    const auto sink = [](void* context, void* data, int length) {
-        auto* out = static_cast<std::vector<std::byte>*>(context);
-        const std::span bytes(static_cast<const std::byte*>(data),
-                              static_cast<std::size_t>(length));
-        out->insert(out->end(), bytes.begin(), bytes.end());
-    };
-    const int side = static_cast<int>(size);
-    const int stride = static_cast<int>(size * 4);
-    REQUIRE(stbi_write_png_to_func(sink, &png, side, side, 4, rgba.data(), stride) != 0);
-    return png;
-}
-
-/// A one-triangle GLB with one material and embedded geometry.
-constexpr std::string_view kDefaultMaterial =
-    R"({"pbrMetallicRoughness":{"baseColorFactor":[1,0,0,1],"metallicFactor":0.5,)"
-    R"("roughnessFactor":0.25}})";
-
-/// Three vertices indexed by `indices` (one triangle by default); `material` is the JSON of
-/// materials[0], `extra` adds top-level members. A non-empty `png` becomes textures[0].
-[[nodiscard]] std::vector<std::byte>
-triangleGlb(std::string_view material = kDefaultMaterial, std::string_view extra = {},
-            std::span<const std::uint32_t> indices = std::array<std::uint32_t, 3>{0, 1, 2},
-            std::span<const std::byte> png = {}) {
-    BinaryWriter bin;
-    for (const float v : {0.0F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F, 2.0F, 0.0F}) { // POSITION
-        bin.f32(v);
-    }
-    for (int i = 0; i < 3; ++i) { // NORMAL
-        bin.f32(0.0F);
-        bin.f32(0.0F);
-        bin.f32(1.0F);
-    }
-    for (const std::uint32_t index : indices) {
-        bin.u32(index);
-    }
-    const std::size_t indexBytes = indices.size() * 4;
-    bin.bytes(png);
-    while (bin.size() % 4 != 0) { // GLB chunks are 4-byte aligned.
-        bin.u8(0);
-    }
-    std::string json = R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],)";
-    json += extra;
-    if (!png.empty()) {
-        json += R"("images":[{"bufferView":3,"mimeType":"image/png"}],"textures":[{"source":0}],)";
-    }
-    json += R"("nodes":[{"mesh":0,"translation":[0,1,0]}],)"
-            R"("meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1},)"
-            R"("indices":2,"material":0}]}],"materials":[)";
-    json += material;
-    json += std::format(R"(],"buffers":[{{"byteLength":{}}}],)", bin.size());
-    json += R"("bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},)"
-            R"({"buffer":0,"byteOffset":36,"byteLength":36},)";
-    json += std::format(R"({{"buffer":0,"byteOffset":72,"byteLength":{}}})", indexBytes);
-    if (!png.empty()) {
-        json += std::format(R"(,{{"buffer":0,"byteOffset":{},"byteLength":{}}})", 72 + indexBytes,
-                            png.size());
-    }
-    json += "],";
-    json += R"("accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3",)"
-            R"("min":[0,0,0],"max":[1,2,0]},)"
-            R"({"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},)";
-    json += std::format(R"({{"bufferView":2,"componentType":5125,"count":{},"type":"SCALAR"}}]}})",
-                        indices.size());
-    while (json.size() % 4 != 0) {
-        json.push_back(' ');
-    }
-    BinaryWriter glb;
-    glb.u32(0x46546C67); // "glTF"
-    glb.u32(2);
-    glb.u32(static_cast<std::uint32_t>(12 + 8 + json.size() + 8 + bin.size()));
-    glb.u32(static_cast<std::uint32_t>(json.size()));
-    glb.u32(0x4E4F534A); // "JSON"
-    glb.bytes(std::as_bytes(std::span(json.data(), json.size())));
-    glb.u32(static_cast<std::uint32_t>(bin.size()));
-    glb.u32(0x004E4942); // "BIN\0"
-    glb.bytes(bin.view());
-    return glb.take();
-}
-
-[[nodiscard]] runtime::Manifest readManifestAt(const std::filesystem::path& out) {
-    auto bytes = platform::readFile(out / "manifest.bin");
-    REQUIRE(bytes.has_value());
-    auto manifest = runtime::readManifest(*bytes);
-    REQUIRE(manifest.has_value());
-    return std::move(*manifest);
-}
-
-[[nodiscard]] cooker::CookStats cook(const std::filesystem::path& source,
-                                     const std::filesystem::path& out) {
-    auto cooker = cooker::Cooker::open({.sourceRoot = source, .outDir = out});
-    REQUIRE(cooker.has_value());
-    auto stats = cooker->cookAll();
-    REQUIRE(stats.has_value());
-    return *stats;
-}
 
 } // namespace
 
@@ -771,4 +659,65 @@ TEST_CASE("typos and wrongly typed values in metas and recipes fail the cook") {
     const cooker::CookStats stats = cook(root.path() / "src", root.path() / "out");
     CHECK(stats.failed == 5);
     CHECK(stats.misses == 1);
+}
+
+TEST_CASE("procedural materials take every extended factor and reject out-of-range values") {
+    const ScratchDir root("cooker-procmat");
+    const std::filesystem::path source = root.path() / "src";
+    const std::filesystem::path out = root.path() / "out";
+    const Guid glass = deriveGuid(Guid{}, "glass");
+    writeText(source / "glass.procmesh.json",
+              R"({"shape": "sphere", "material": {"baseColor": [1, 1, 1, 1], "metallic": 0,
+                  "roughness": 0.05, "transmission": 1, "ior": 1.5, "thickness": 0.2,
+                  "attenuationDistance": 0.5, "attenuationColor": [0.9, 0.6, 0.3],
+                  "dispersion": 0.2, "clearcoat": 0.5, "clearcoatRoughness": 0.1,
+                  "sheenColor": [0.2, 0.2, 0.2], "sheenRoughness": 0.4,
+                  "anisotropyStrength": 0.6, "anisotropyRotation": 1.0, "iridescence": 0.3,
+                  "iridescenceIor": 1.3, "iridescenceThicknessMin": 200,
+                  "iridescenceThicknessMax": 500, "diffuseTransmission": 0.25,
+                  "diffuseTransmissionColor": [1, 0.5, 0.5], "specular": 0.8,
+                  "specularColor": [1, 0.9, 0.8], "doubleSided": 1}})");
+    writeText(source / "glass.procmesh.json.meta.json",
+              std::format(R"({{"guid": "{}"}})", toString(glass)));
+    // Each recipe breaks one range.
+    const std::array bad{R"({"metallic": 1.5})",
+                         R"({"baseColor": [1, 1, 1, -0.1]})",
+                         R"({"ior": 0.9})",
+                         R"({"transmission": 2})",
+                         R"({"thickness": -1})",
+                         R"({"iridescenceThicknessMin": 600})",
+                         R"({"doubleSided": 0.5})",
+                         R"({"sheenColor": [2, 0, 0]})",
+                         R"({"emissive": [-1, 0, 0]})",
+                         R"({"clearcoatRoughnes": 0.1})"};
+    for (std::size_t i = 0; i < bad.size(); ++i) {
+        const std::string name = std::format("bad{}", i);
+        writeText(source / (name + ".procmesh.json"),
+                  std::format(R"({{"shape": "panel", "material": {}}})", bad.at(i)));
+        writeText(source / (name + ".procmesh.json.meta.json"),
+                  std::format(R"({{"guid": "{}"}})", toString(deriveGuid(Guid{}, name))));
+    }
+    const cooker::CookStats stats = cook(source, out);
+    CHECK(stats.failed == bad.size());
+    CHECK(stats.misses == 1);
+
+    const runtime::Manifest manifest = readManifestAt(out);
+    const runtime::cooked::ManifestEntry* entry = manifest.find(glass);
+    REQUIRE(entry != nullptr);
+    auto bytes = platform::readFile(out / runtime::Manifest::pathOf(*entry));
+    REQUIRE(bytes.has_value());
+    auto model = runtime::readCookedModel(*bytes);
+    REQUIRE(model.has_value());
+    const runtime::cooked::Material& m = model->materials.front();
+    CHECK(m.transmission == doctest::Approx(1.0F));
+    CHECK(m.ior == doctest::Approx(1.5F));
+    CHECK(m.attenuationColor.y == doctest::Approx(0.6F));
+    CHECK(m.dispersion == doctest::Approx(0.2F));
+    CHECK(m.clearcoat == doctest::Approx(0.5F));
+    CHECK(m.sheenRoughness == doctest::Approx(0.4F));
+    CHECK(m.anisotropyRotation == doctest::Approx(1.0F));
+    CHECK(m.iridescenceThicknessMax == doctest::Approx(500.0F));
+    CHECK(m.diffuseTransmissionColor.y == doctest::Approx(0.5F));
+    CHECK(m.specularColor.z == doctest::Approx(0.8F));
+    CHECK(m.doubleSided == 1U);
 }

@@ -37,7 +37,9 @@ add_library(kagami_cooker STATIC
     cooker/cook_asset.cpp
     cooker/cook_ies.cpp
     cooker/cook_mesh.cpp
+    cooker/cook_procmesh.cpp
     cooker/cook_texture.cpp
+    cooker/cook_toon.cpp
     cooker/ingest_gltf.cpp)
 target_include_directories(kagami_cooker PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/cooker")
 target_link_libraries(kagami_cooker

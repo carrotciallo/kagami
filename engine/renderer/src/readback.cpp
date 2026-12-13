@@ -9,24 +9,45 @@
 #include <array>
 #include <cstdint>
 #include <cstring>
-#include <tuple>
+#include <limits>
 
 namespace kagami::renderer {
 namespace {
 
 constexpr auto kCompute = rg::ShaderStages::Compute;
+constexpr auto kUnusedOffset = std::numeric_limits<std::uint64_t>::max();
 
-[[nodiscard]] ReadbackLayout readbackLayout(platform::Extent extent) {
+struct ReadbackCopy {
+    rg::TextureId FrameIds::* texture;
+    std::uint64_t ReadbackLayout::* offset;
+};
+
+constexpr std::array kReadbackCopies{
+    ReadbackCopy{&FrameIds::output, &ReadbackLayout::radiance},
+    ReadbackCopy{&FrameIds::target, &ReadbackLayout::display},
+    ReadbackCopy{&FrameIds::motion, &ReadbackLayout::motion},
+    ReadbackCopy{&FrameIds::visibility, &ReadbackLayout::visibility},
+    ReadbackCopy{&FrameIds::depth, &ReadbackLayout::depth}};
+
+[[nodiscard]] ReadbackLayout readbackLayout(platform::Extent extent, Readback flags) {
     const std::uint64_t pixels = std::uint64_t{extent.width} * extent.height;
     ReadbackLayout l;
-    l.radiance = 0;
-    l.display = l.radiance + (pixels * 16);
-    // RG32 copies need 8-byte texel alignment even when width * height is odd.
-    l.motion = (l.display + (pixels * 4) + 7) & ~std::uint64_t{7};
-    l.visibility = l.motion + (pixels * 8);
-    l.depth = l.visibility + (pixels * 8);
-    l.pick = l.depth + (pixels * 4);
-    l.size = l.pick + sizeof(gpu::PickResult);
+    const auto reserve = [&](Readback plane, std::uint64_t bytes, std::uint64_t alignment) {
+        if (!has(flags, plane)) {
+            return kUnusedOffset;
+        }
+        const std::uint64_t mask = alignment - 1;
+        const std::uint64_t offset = (l.size + mask) & ~mask;
+        l.size = offset + bytes;
+        return offset;
+    };
+    // Align texture copies to their texel size and the pick address to its shader ABI.
+    l.radiance = reserve(Readback::Radiance, pixels * 16, 16);
+    l.display = reserve(Readback::Display, pixels * 4, 4);
+    l.motion = reserve(Readback::Motion, pixels * 8, 8);
+    l.visibility = reserve(Readback::Visibility, pixels * 8, 8);
+    l.depth = reserve(Readback::Depth, pixels * 4, 4);
+    l.pick = reserve(Readback::Pick, sizeof(gpu::PickResult), alignof(gpu::PickResult));
     return l;
 }
 
@@ -35,9 +56,8 @@ constexpr auto kCompute = rg::ShaderStages::Compute;
 Result<ReadbackLayout> Renderer::Impl::declareReadbacks(const FrameTarget& target,
                                                         FrameSlot& slot) {
     const Readback flags = target.readbacks;
-    const ReadbackLayout layout = readbackLayout(nativeExtent);
+    const ReadbackLayout layout = readbackLayout(nativeExtent, flags);
     if (slot.readbackCapacity < layout.size) {
-        device->destroyBuffer(slot.readback);
         auto buffer = device->createBuffer(
             rhi::BufferDesc{.size = layout.size,
                             .usage = rhi::BufferUsage::TransferDst | rhi::BufferUsage::Storage,
@@ -45,9 +65,13 @@ Result<ReadbackLayout> Renderer::Impl::declareReadbacks(const FrameTarget& targe
                             .category = rhi::MemoryCategory::Staging,
                             .debugName = "readback"});
         if (!buffer) {
-            slot.readbackCapacity = 0;
             return std::unexpected(buffer.error());
         }
+        // A failed submission must never expose a request for the retired buffer.
+        if (readback.valid && &slots[readback.slot] == &slot) {
+            readback.valid = false;
+        }
+        device->destroyBuffer(slot.readback);
         slot.readback = *buffer;
         slot.readbackCapacity = layout.size;
     }
@@ -70,34 +94,21 @@ Result<ReadbackLayout> Renderer::Impl::declareReadbacks(const FrameTarget& targe
         ids.readback = pass.write(ids.readback, rg::Access::StorageWrite, kCompute);
     }
 
-    struct Copy {
-        Readback flag;
-        rg::TextureId texture;
-    };
-    const std::array copies{Copy{Readback::Radiance, ids.output},
-                            Copy{Readback::Display, ids.target}, Copy{Readback::Motion, ids.motion},
-                            Copy{Readback::Visibility, ids.visibility},
-                            Copy{Readback::Depth, ids.depth}};
-    if (std::ranges::any_of(copies, [&](const Copy& c) { return has(flags, c.flag); })) {
+    if (std::ranges::any_of(kReadbackCopies, [&](const ReadbackCopy& copy) {
+            return layout.*copy.offset != kUnusedOffset;
+        })) {
         auto pass =
-            graph.addPass("readback", rhi::QueueType::Graphics, [this, flags](rg::PassContext& c) {
-                const ReadbackLayout offsets = readbackLayout(nativeExtent);
-                const std::array sources{
-                    std::tuple{Readback::Radiance, ids.output, offsets.radiance},
-                    std::tuple{Readback::Display, ids.target, offsets.display},
-                    std::tuple{Readback::Motion, ids.motion, offsets.motion},
-                    std::tuple{Readback::Visibility, ids.visibility, offsets.visibility},
-                    std::tuple{Readback::Depth, ids.depth, offsets.depth}};
-                for (const auto& [flag, texture, offset] : sources) {
-                    if (has(flags, flag)) {
-                        c.commands().copyTextureToBuffer(c.texture(texture), 0,
-                                                         c.buffer(ids.readback), offset);
+            graph.addPass("readback", rhi::QueueType::Graphics, [this, layout](rg::PassContext& c) {
+                for (const auto& [texture, offset] : kReadbackCopies) {
+                    if (layout.*offset != kUnusedOffset) {
+                        c.commands().copyTextureToBuffer(c.texture(ids.*texture), 0,
+                                                         c.buffer(ids.readback), layout.*offset);
                     }
                 }
             });
-        for (const Copy& copy : copies) {
-            if (has(flags, copy.flag)) {
-                pass.read(copy.texture, rg::Access::TransferSrc);
+        for (const auto& [texture, offset] : kReadbackCopies) {
+            if (layout.*offset != kUnusedOffset) {
+                pass.read(ids.*texture, rg::Access::TransferSrc);
             }
         }
         ids.readback = pass.write(ids.readback, rg::Access::TransferDst);
