@@ -1742,8 +1742,8 @@ The second batch covers views 2, 10, 11, 13 and the bloom, flare and tilt-shift 
 - The night view has 1000 low-poly emissive spheres, not analytic lights: camera and mirror
   rays see emissive geometry, and DI samples its triangles. Each sphere's radiance matches a
   30 cd point light of the same 3 cm radius.
-- The spotlight view shows a plain cone, a synthetic IES ring profile grazing the wall and a
-  four-pane gobo.
+- The spotlight view shows, 3 m apart, a plain cone, a synthetic IES profile (a 7° core and a
+  ring at 28°) and a four-pane gobo that also falls on a sphere.
 - `kagami_mirror0 --bloom X --flare X` sets the bloom and flare intensities (default 0, off);
   `gallery_post_bloom` is captured with `--bloom 0.04 --flare 0.002`.
 - Motion blur and particles need a simulated world, but captures render a frozen one.

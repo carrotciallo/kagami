@@ -4,17 +4,17 @@
     "Camera": {
       "position": [
         0.0,
-        1.5,
-        4.5
+        1.6,
+        5.5
       ],
       "rotation": [
-        -0.023058514168464044,
+        -0.01998801238505941,
         -0.0,
         -0.0,
-        0.9997341171153172
+        0.9998002197243681
       ],
-      "verticalFov": 0.8,
-      "ev100": 5.0
+      "verticalFov": 0.9,
+      "ev100": 4.0
     },
     "Environment": {
       "mode": "Uniform",
@@ -88,19 +88,19 @@
       "id": 3,
       "components": {
         "Name": {
-          "value": "spot_plain"
+          "value": "ball"
         },
         "Transform": {
           "position": [
-            -1.8,
-            3.0,
-            0.8
+            3.45,
+            0.35,
+            -1.3
           ],
           "rotation": [
-            -0.2817991524325849,
-            -0.0,
-            -0.0,
-            0.9594734168742127
+            0,
+            0,
+            0,
+            1
           ],
           "scale": [
             1.0,
@@ -108,16 +108,8 @@
             1.0
           ]
         },
-        "Light": {
-          "kind": "Spot",
-          "intensity": 800.0,
-          "color": [
-            1.0,
-            0.97,
-            0.92
-          ],
-          "innerCone": 0.25,
-          "outerCone": 0.4
+        "Model": {
+          "asset": "7e267044-c19b-50d8-963b-a3db7702a03d"
         }
       }
     },
@@ -125,19 +117,19 @@
       "id": 4,
       "components": {
         "Name": {
-          "value": "spot_ies"
+          "value": "spot_plain"
         },
         "Transform": {
           "position": [
-            0.0,
-            2.9,
-            -1.6
+            -3.0,
+            3.0,
+            1.0
           ],
           "rotation": [
-            -0.6760590424833419,
+            -0.26693358189581157,
             -0.0,
             -0.0,
-            0.7368474544140781
+            0.9637149282107609
           ],
           "scale": [
             1.0,
@@ -153,8 +145,8 @@
             0.97,
             0.92
           ],
-          "outerCone": 1.4,
-          "ies": "df51a94a-0291-51ee-84c6-0fbd3639e233"
+          "innerCone": 0.22,
+          "outerCone": 0.32
         }
       }
     },
@@ -162,16 +154,16 @@
       "id": 5,
       "components": {
         "Name": {
-          "value": "spot_gobo"
+          "value": "spot_ies"
         },
         "Transform": {
           "position": [
-            1.8,
-            3.0,
-            0.8
+            0.0,
+            2.4,
+            -0.6
           ],
           "rotation": [
-            -0.2817991524325849,
+            -0.28179915243258485,
             -0.0,
             -0.0,
             0.9594734168742127
@@ -184,14 +176,51 @@
         },
         "Light": {
           "kind": "Spot",
+          "intensity": 300.0,
+          "color": [
+            1.0,
+            0.97,
+            0.92
+          ],
+          "outerCone": 1.3,
+          "ies": "df51a94a-0291-51ee-84c6-0fbd3639e233"
+        }
+      }
+    },
+    {
+      "id": 6,
+      "components": {
+        "Name": {
+          "value": "spot_gobo"
+        },
+        "Transform": {
+          "position": [
+            3.0,
+            3.0,
+            1.0
+          ],
+          "rotation": [
+            -0.26693358189581157,
+            -0.0,
+            -0.0,
+            0.9637149282107609
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Light": {
+          "kind": "Spot",
           "intensity": 800.0,
           "color": [
             1.0,
             0.97,
             0.92
           ],
-          "innerCone": 0.38,
-          "outerCone": 0.4,
+          "innerCone": 0.33,
+          "outerCone": 0.35,
           "gobo": "4b76d61a-c5b1-543a-99d5-e419e00c844e"
         }
       }
