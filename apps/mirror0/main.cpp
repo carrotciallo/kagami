@@ -4,8 +4,9 @@
 //
 //   kagami_mirror0 [--offscreen] [--frames N] [--mcp] [--hdr] [--perf] [--origin-km X]
 //                  [--validation off|core|sync|gpuav] [--quality low|medium|high|ultra]
-//                  [--gi-rate full|checkerboard|quarter] [--memory 8gb|12gb] [--assets DIR]
-//                  [--shaders DIR] [--scene NAME] [--capture DIR]
+//                  [--gi-rate full|checkerboard|quarter] [--fog-grid high|medium]
+//                  [--memory 8gb|12gb] [--assets DIR] [--shaders DIR] [--scene NAME]
+//                  [--capture DIR]
 //
 // --assets names a kagami_cook output holding the "mirror0" scene (default: the build tree's
 // cook of assets/mirror0, made by the kagami_mirror0_assets target). Re-cooking while the viewer
@@ -21,9 +22,8 @@
 // from at most 1920x1080) and fails when the memory budget or, on the RX 7900 XT reference GPU,
 // the frame budget is exceeded.
 //
-// --quality applies a quality tier's settings (docs/rendering.md §12.1; default high). --gi-rate
-// then overrides its ReSTIR GI sampling rate (§5.2.1): one GI path per pixel, per 2 x 1 pixels or
-// per 2 x 2 pixels.
+// --quality applies a quality tier's settings (docs/rendering.md §12.1; default high).
+// Later --gi-rate and --fog-grid options override their corresponding settings.
 //
 // --memory selects the GPU memory budgets: the 8 GB baseline (default) or the 12 GB tier, which
 // native 4K internal resolution needs.
@@ -71,6 +71,7 @@ struct Options {
     double originKm = 0.0;
     rhi::ValidationMode validation = rhi::ValidationMode::Off;
     renderer::GiRate giRate = renderer::GiRate::Full;
+    renderer::FogGrid fogGrid = renderer::FogGrid::High;
     bool memory12Gb = false; ///< --memory 12gb: the 12 GB memory tier instead of the 8 GB baseline.
     std::string assets = KAGAMI_MIRROR0_ASSET_DIR;
     std::string shaders = KAGAMI_SHADER_DIR;
@@ -111,6 +112,16 @@ template <typename T>
     }
     if (text == "quarter") {
         return renderer::GiRate::Quarter;
+    }
+    return std::nullopt;
+}
+
+[[nodiscard]] std::optional<renderer::FogGrid> parseFogGrid(std::string_view text) {
+    if (text == "high") {
+        return renderer::FogGrid::High;
+    }
+    if (text == "medium") {
+        return renderer::FogGrid::Medium;
     }
     return std::nullopt;
 }
@@ -181,14 +192,20 @@ template <typename T>
             valid = mode.has_value();
             options.validation = mode.value_or(rhi::ValidationMode::Off);
         } else if (arg == "--quality") {
-            // A tier's settings; a later --gi-rate overrides its GI rate.
+            // Later flags can override individual settings.
             const auto tier = parseQuality(next);
             valid = tier.has_value();
-            options.giRate = renderer::qualityGiRate(tier.value_or(renderer::QualityTier::High));
+            const auto selected = tier.value_or(renderer::QualityTier::High);
+            options.giRate = renderer::qualityGiRate(selected);
+            options.fogGrid = renderer::qualityFogGrid(selected);
         } else if (arg == "--gi-rate") {
             const auto rate = parseGiRate(next);
             valid = rate.has_value();
             options.giRate = rate.value_or(renderer::GiRate::Full);
+        } else if (arg == "--fog-grid") {
+            const auto grid = parseFogGrid(next);
+            valid = grid.has_value();
+            options.fogGrid = grid.value_or(renderer::FogGrid::High);
         } else if (arg == "--memory") {
             valid = next == "8gb" || next == "12gb";
             options.memory12Gb = next == "12gb";
@@ -238,7 +255,8 @@ struct Viewer {
     if (!device) {
         return std::unexpected(device.error());
     }
-    auto renderer = renderer::Renderer::create(**device, {.shaderDirectory = options.shaders});
+    auto renderer = renderer::Renderer::create(
+        **device, {.shaderDirectory = options.shaders, .fogGrid = options.fogGrid});
     if (!renderer) {
         return std::unexpected(renderer.error());
     }

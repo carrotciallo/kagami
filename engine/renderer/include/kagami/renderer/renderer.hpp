@@ -36,9 +36,13 @@ using MeshId = Handle<MeshTag>;
 using ImageId = Handle<ImageTag>;
 using MaterialId = Handle<MaterialTag>;
 
+/// Screen-plane resolution of the real-time froxel fog volume.
+enum class FogGrid : std::uint8_t { High, Medium };
+
 struct RendererDesc {
     /// Directory holding the compiled shaders/ modules (<name>.spv).
     std::string_view shaderDirectory;
+    FogGrid fogGrid = FogGrid::High; ///< High: 160x90; Medium: 80x45. Both use 64 slices.
 };
 
 /// Triangle list in object space (glTF conventions: counter-clockwise front faces) with its
@@ -234,7 +238,7 @@ enum class GiRate : std::uint8_t { Full, Checkerboard, Quarter };
 
 /// Quality tiers (docs/rendering.md §12.1, RFC 0002 §5.1). Output resolution is native in every
 /// tier; the tiers differ in per-signal sampling rates and budgets. FrameDesc keeps each setting
-/// as its own field, and qualityGiRate gives a tier's choice for applications to apply.
+/// independent from renderer creation settings. Applications can apply the tier defaults below.
 enum class QualityTier : std::uint8_t { Low, Medium, High, Ultra };
 
 [[nodiscard]] constexpr GiRate qualityGiRate(QualityTier tier) noexcept {
@@ -248,6 +252,18 @@ enum class QualityTier : std::uint8_t { Low, Medium, High, Ultra };
         return GiRate::Full;
     }
     return GiRate::Full; // Unreachable: GCC warns without a return after an exhaustive switch.
+}
+
+[[nodiscard]] constexpr FogGrid qualityFogGrid(QualityTier tier) noexcept {
+    switch (tier) {
+    case QualityTier::Low:
+    case QualityTier::Medium:
+        return FogGrid::Medium;
+    case QualityTier::High:
+    case QualityTier::Ultra:
+        return FogGrid::High;
+    }
+    return FogGrid::High; // Unreachable: GCC warns without a return after an exhaustive switch.
 }
 
 /// Internal resolution equals the target extent, without jitter or upscaler.

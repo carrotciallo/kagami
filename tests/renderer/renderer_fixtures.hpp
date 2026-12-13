@@ -107,11 +107,11 @@ inline MeshBuffers makeBox() {
 }
 
 struct RendererFixture {
-    explicit RendererFixture(rhi::DeviceDesc desc = {})
-        : device(createDevice(desc)),
-          renderer(
-              value(renderer::Renderer::create(*device, {.shaderDirectory = KAGAMI_SHADER_DIR}),
-                    "Renderer::create")) {}
+    explicit RendererFixture(
+        rhi::DeviceDesc deviceDesc = {},
+        renderer::RendererDesc rendererDesc = {.shaderDirectory = KAGAMI_SHADER_DIR})
+        : device(createDevice(deviceDesc)),
+          renderer(value(renderer::Renderer::create(*device, rendererDesc), "Renderer::create")) {}
 
     std::unique_ptr<rhi::Device> device;
     std::unique_ptr<renderer::Renderer> renderer;

@@ -442,12 +442,13 @@ sky pixels already include it.
 
 ### 4.5 Froxel volumetric fog (quality-gated)
 
-- **Grid**: 160×90×64 (`kFroxelWidth/Height/Depth`), slices out to 100 m:
+- **Grid**: default High at 160×90×64, or Medium at 80×45×64. Select the grid at renderer
+  creation (`RendererDesc::fogGrid`, or `kagami_mirror0 --fog-grid high|medium`). Both use the
+  same slice distribution out to 100 m:
   `distance(w) = s · ((1 + R/s)^{w/N} − 1)` with `s = 1 m`, `R = 100 m`. Each froxel stores
-  `albedo · L_in` (exposed, Rgba16F) in a ping-pong source volume. The Medium-tier 80×45 grid and
-  skipping froxels beyond the frame's maximum depth are not implemented.
-- **Medium**: the `Fog` resource (density, height falloff, albedo, Henyey–Greenstein `g`). The
-  extinction is the closed form of §3.3 everywhere; only the in-scattering is volumetric.
+  `albedo · L_in` (exposed, Rgba16F) in a ping-pong source volume.
+- **Participating medium**: the `Fog` resource (density, height falloff, albedo, Henyey–Greenstein
+  `g`). The extinction is the closed form of §3.3 everywhere; only the in-scattering is volumetric.
 - **In-scattering** (`fog_inject`, after `cache_resolve`): per froxel per frame, at a jittered
   point, 2 NEE samples from the direct-light sampler with their shadow rays (which include the
   fog's transmittance), plus one phase-sampled ray. That ray takes a free-flight distance in the
@@ -467,9 +468,9 @@ sky pixels already include it.
 - **Converge** frames skip the froxel passes; `reference_pt` traces the fog itself (§3.3).
 - **Cost** (RX 7900 XT, `kagami_mirror0 --perf`, fog 0.03/m): `fog_inject` 0.81 ms,
   `fog_integrate` 0.02 ms, against the +1.0 ms budget of §12.
-- **Gate**: the M7 view (a sunlit pillar casting shafts towards the camera in height fog, albedo
-  0.7) has mean FLIP 0.057 against Converge, ≤ 0.06 required. The same view without fog scores
-  0.025.
+- **Gate**: both grids must score mean FLIP ≤ 0.06 against the same Converge reference. The M7
+  view is a sunlit pillar casting shafts towards the camera in height fog (albedo 0.7). High
+  scored 0.057 in the original evaluation; the same view without fog scored 0.025.
 
 ## 5. Indirect Lighting
 
@@ -1560,7 +1561,7 @@ gate fails is not offered.
 | Setting | Low | Medium | High | Ultra | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | ReSTIR GI rate (§5.2.1) | Quarter | Checkerboard | Full | Full | Built (`qualityGiRate`) |
-| Froxel fog grid (§4.5) | Off | 80×45×64 | 160×90×64 | 160×90×64 | High grid built; Medium grid and Low switch-off not built |
+| Froxel fog grid (§4.5) | 80×45×64 | 80×45×64 | 160×90×64 | 160×90×64 | Low uses the Medium grid until fog switch-off is implemented |
 | Alpha-blended specular (§9.1) | Cache lookup | Cache lookup | One reflection ray | One reflection ray | High path built; no tier switch |
 | Refraction interfaces (§9.2) | 2 | 2 | 8, then a terminal ray | 8, then a terminal ray | High path built; no tier switch |
 | Rough transmission paths (§9.2) | 1 | 1 | 1 | 4 | Ultra not built |

@@ -49,14 +49,16 @@ float3 previousSource(float3 uvw)
 [numthreads(8, 8, 1)]
 void fogInjectMain(uint3 id : SV_DispatchThreadID)
 {
-    if (id.x >= kFroxelWidth || id.y >= kFroxelHeight)
+    uint3 grid;
+    gStorageTextures3D[gParams.source].GetDimensions(grid.x, grid.y, grid.z);
+    if (any(id >= grid))
     {
         return;
     }
     FrameConstants* frame = gParams.frame;
-    Random random = Random(uint2(id.x, id.y + id.z * kFroxelHeight), frame.frameIndex, 11);
+    Random random = Random(uint2(id.x, id.y + id.z * grid.y), frame.frameIndex, 11);
     float3 jitter = float3(random.next2(), random.next());
-    float2 uv = (float2(id.xy) + jitter.xy) / float2(kFroxelWidth, kFroxelHeight);
+    float2 uv = (float2(id.xy) + jitter.xy) / float2(grid.xy);
     float3 direction = cameraRay(frame, uv * float2(frame.extent));
     float3 p = direction * froxelDistance(float(id.z) + jitter.z);
 
@@ -116,17 +118,19 @@ void fogInjectMain(uint3 id : SV_DispatchThreadID)
 [numthreads(8, 8, 1)]
 void fogIntegrateMain(uint3 id : SV_DispatchThreadID)
 {
-    if (id.x >= kFroxelWidth || id.y >= kFroxelHeight)
+    uint3 grid;
+    gStorageTextures3D[gParams.scattering].GetDimensions(grid.x, grid.y, grid.z);
+    if (any(id.xy >= grid.xy))
     {
         return;
     }
     FrameConstants* frame = gParams.frame;
-    float2 uv = (float2(id.xy) + 0.5) / float2(kFroxelWidth, kFroxelHeight);
+    float2 uv = (float2(id.xy) + 0.5) / float2(grid.xy);
     float3 direction = cameraRay(frame, uv * float2(frame.extent));
     float3 inScattered = float3(0.0);
     float transmittance = 1.0;
     float start = 0.0;
-    for (uint slice = 0; slice < kFroxelDepth; ++slice)
+    for (uint slice = 0; slice < grid.z; ++slice)
     {
         float end = froxelDistance(float(slice + 1));
         float segment = fogTransmittance(frame, direction * start, direction, end - start);
