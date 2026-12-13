@@ -207,7 +207,7 @@ scripts (name and source, by name), the physics state bytes, and the action inpu
 
 | Field | Encoding |
 | :--- | :--- |
-| Magic, version | `u32` `KRPL`, `u32` 4 |
+| Magic, version | `u32` `KRPL`, `u32` 5 (older versions are rejected: re-record) |
 | Start tick | `u64` |
 | Start registry | Canonical stream (§2) |
 | Start scripts | `u64` count, then per script: name and source as `u32`-length strings |
