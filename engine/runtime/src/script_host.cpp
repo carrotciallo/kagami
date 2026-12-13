@@ -270,6 +270,20 @@ void ScriptHost::load(std::span<const ScriptSource> scripts) {
     }
 }
 
+void ScriptHost::set(std::string_view name, std::string bytecode) {
+    const auto found =
+        std::ranges::lower_bound(bytecode_, name, {}, &std::pair<std::string, std::string>::first);
+    const bool exists = found != bytecode_.end() && found->first == name;
+    if (bytecode.empty()) {
+        KAGAMI_ASSERT(exists, "unloading a script that is not loaded");
+        bytecode_.erase(found);
+    } else if (exists) {
+        found->second = std::move(bytecode);
+    } else {
+        bytecode_.emplace(found, std::string(name), std::move(bytecode));
+    }
+}
+
 void ScriptHost::run(Registry& registry, std::uint64_t tick, std::vector<ScriptError>& errors) {
     registry_ = &registry;
     tick_ = tick;
@@ -303,9 +317,9 @@ void ScriptHost::run(Registry& registry, std::uint64_t tick, std::vector<ScriptE
 }
 
 std::optional<std::string> ScriptHost::call(Entity entity, std::string_view script) {
-    const auto found =
-        std::ranges::find(bytecode_, script, &std::pair<std::string, std::string>::first);
-    if (found == bytecode_.end()) {
+    const auto found = std::ranges::lower_bound(bytecode_, script, {},
+                                                &std::pair<std::string, std::string>::first);
+    if (found == bytecode_.end() || found->first != script) {
         return std::format("no script named '{}' is loaded", script);
     }
     const int top = lua_gettop(state_);
@@ -531,17 +545,19 @@ Result<CommandResult> World::setScript(const SetScript& command) {
                              std::format("no script named '{}' is loaded", command.name));
         }
         scripts_.erase(found);
-    } else {
-        if (auto compiled = ScriptHost::compile(command.source); !compiled) {
-            return std::unexpected(compiled.error());
-        }
-        if (exists) {
-            found->source = command.source;
-        } else {
-            scripts_.insert(found, ScriptSource{.name = command.name, .source = command.source});
-        }
+        host_->set(command.name, {});
+        return CommandResult{};
     }
-    host_->load(scripts_);
+    auto compiled = ScriptHost::compile(command.source);
+    if (!compiled) {
+        return std::unexpected(compiled.error());
+    }
+    if (exists) {
+        found->source = command.source;
+    } else {
+        scripts_.insert(found, ScriptSource{.name = command.name, .source = command.source});
+    }
+    host_->set(command.name, std::move(*compiled)); // The bytecode validated above.
     return CommandResult{};
 }
 
