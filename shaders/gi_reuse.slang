@@ -3,9 +3,10 @@
 // in a 24 px disk with confidence-weighted pairwise MIS, neighbors whose reconnection Jacobian
 // leaves [1/10, 10] rejected; then gi_shade's final visibility ray from the pixel to the selected
 // hit, so reuse cannot carry light through thin walls. The diffuse lobe, and the specular lobe of
-// pixels at or above the §5.3 roughness cutoff, are added to `indirect`; the reservoir is kept for
-// the next frame's temporal reuse. At sparse rates (§5.2.1) the reuse runs per cell and
-// gi_upsample shades every pixel from the cells around it.
+// pixels at or above the §5.3 roughness cutoff, are added to `indirect`. At full rate the pixel's
+// own temporal reservoir, not the spatial result, is kept for the next frame's temporal reuse. At
+// sparse rates (§5.2.1) the reuse runs per cell and gi_upsample shades every pixel from the cells
+// around it.
 
 import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
@@ -149,8 +150,9 @@ void giReuseMain(uint3 id : SV_DispatchThreadID)
         return;
     }
     Random random = Random(id.xy, frame.frameIndex, 9);
+    GiReservoir own = gParams.reservoirs[index];
     GiReservoir reservoir = spatialReuse<false>(frame, gParams.gbuffer, gParams.reservoirs, uint2(1), 0,
-                                                id.xy, gParams.reservoirs[index], r, random);
+                                                id.xy, own, r, random);
     BsdfValue value = evaluateGi(fogged(frame, reservoir, r), r);
     if (reservoir.weight > 0.0 && any(value.diffuse + value.specular > 0.0) && visibleFrom(frame, r, reservoir))
     {
@@ -158,14 +160,18 @@ void giReuseMain(uint3 id : SV_DispatchThreadID)
         addDiffuse(gParams.signals, id.xy, value.diffuse * reservoir.weight, distance, frame.exposure);
         addSpecular(gParams.signals, id.xy, value.specular * reservoir.weight, distance, frame.exposure);
     }
-    else
+    else if (all(reservoir.position == own.position))
     {
-        // Occluded here: keep the confidence but not the sample.
-        float c = reservoir.confidence;
-        reservoir = emptyGiReservoir();
-        reservoir.confidence = c;
+        // The pixel's own sample is occluded here: keep the confidence but not the sample.
+        float c = own.confidence;
+        own = emptyGiReservoir();
+        own.confidence = c;
     }
-    gParams.history[index] = reservoir;
+    // The history keeps the pixel's own temporal reservoir, not the spatial result. Fed back, a
+    // reused sample hops to another pixel every frame, and along creases, where the hit is
+    // centimetres away and G changes fastest between neighbors, those chains pile up into
+    // fireflies that no amount of accumulation averages out.
+    gParams.history[index] = own;
 }
 
 // --- Sparse rates (§5.2.1) ---

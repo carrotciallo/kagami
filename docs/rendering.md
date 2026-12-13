@@ -558,6 +558,11 @@ Ouyang et al. 2021.
     rejected.
   - Pairwise MIS. Temporal confidence is capped at `c ≤ 30`.
   - Spatial reuse uses 1 neighbor in a 24 px disk (M4b; a second cost 0.73 ms on A4, §12).
+  - At full rate the spatial result is shaded but not fed back: the history keeps each pixel's own
+    temporal reservoir. Fed back, reused samples hop between pixels frame after frame and pile up
+    into fireflies along creases that even a Mean of 2048 frames keeps (M9 gallery, Mirror-0
+    room). A second neighbor would recover the flat-wall noise this costs, for about 0.4 ms on
+    A4. Sparse rates still feed the spatial result back, because `gi_upsample` shades from it.
 - **`gi_shade`**: traces one final visibility ray from the pixel to the selected sample point, so
   that reuse cannot leak light through thin walls. It evaluates the diffuse lobe for
   `diff_radiance`, and the rough-specular term of §5.3.

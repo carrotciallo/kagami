@@ -338,8 +338,10 @@ TEST_CASE("M6 opaque control: jittered shadows and sparse GI preserve surface me
     // DI temporal visibility raised the floor to 0.959. One bounce on a cache miss (§5.1)
     // also lifts the spheres from 0.943-0.949 and the box from 0.905 (#58). Sharper TAAU (§7.1:
     // dn_temporal on the unjittered grid) stopped the lit floor bleeding into the objects: the
-    // rough sphere went from 0.964 to 0.958.
-    constexpr std::array<double, kObjects> kMinimum{0.96, 0.955, 0.96, 0.955, 0.95};
+    // rough sphere went from 0.964 to 0.958. Keeping the spatial GI result out of the temporal
+    // history (§5.2, crease fireflies) took the frosted sphere from 0.970 to 0.960 and the floor
+    // from 0.968 to 0.962 at 64 frames.
+    constexpr std::array<double, kObjects> kMinimum{0.96, 0.955, 0.955, 0.955, 0.95};
     for (std::size_t i = 0; i < kObjects; ++i) {
         CAPTURE(kObjectNames.at(i));
         MESSAGE("opaque mean ratio " << stats.at(i).ratio);
