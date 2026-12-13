@@ -1666,6 +1666,20 @@ Every view is also rendered under SDR, ACES HDR 1000, Matched, AgX and AgX-HDR.
 - Temporal mode at frame 64 after a camera cut;
 - false-color luminance.
 
+**Scenes and capture**: each view is a cooked scene `gallery_<view>` (target `kagami_gallery_assets`,
+cooked into `build/<preset>/assets/gallery`). `kagami_mirror0 --assets <dir> --scene gallery_<view>
+--capture <out>` writes both captures, their false-color images and luminance telemetry at
+1920 × 1080; the Temporal capture uses TAA at native scale. Scenes with transmissive materials
+need `--memory 12gb` until switching between Converge and Temporal stops holding both modes'
+transient targets at once. The first batch covers views 1, 3–9 and the DoF part of 16:
+- The outdoor views share a 1 km floor, the Atmosphere sky and a 100 klx sun at EV100 13.5.
+- Clearcoat and sheen use procedural spheres, because ClearCoatCarPaint and SheenChair need
+  `KHR_texture_transform`.
+- The iridescence view uses a near-black dielectric under an n = 1.8 film and a titanium-like
+  metal under an n = 2.2 film. A silver base or a soap bubble in daylight shows almost no
+  interference color: the base reflectance, or the light transmitted through the bubble,
+  swamps it.
+
 **VLM gate** (Charter §22): a multimodal model checks each set against a fixed checklist:
 - fireflies, ghosting, light leaks, banding;
 - wrong refraction or TIR;

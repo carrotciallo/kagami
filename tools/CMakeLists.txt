@@ -59,4 +59,11 @@ if(NOT CMAKE_CROSSCOMPILING)
             --out "${KAGAMI_MIRROR0_ASSET_DIR}" --search-path "${KAGAMI_SAMPLE_MODEL_DIR}"
         COMMENT "Cooking assets/mirror0"
         VERBATIM)
+    # The optical gallery scenes (docs/rendering.md §15), captured with
+    # kagami_mirror0 --assets <dir> --scene gallery_<view> --capture <out>.
+    add_custom_target(kagami_gallery_assets
+        COMMAND kagami_cook --source "${PROJECT_SOURCE_DIR}/tests/renderer/gallery"
+            --out "${PROJECT_BINARY_DIR}/assets/gallery" --search-path "${KAGAMI_SAMPLE_MODEL_DIR}"
+        COMMENT "Cooking tests/renderer/gallery"
+        VERBATIM)
 endif()

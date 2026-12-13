@@ -1,0 +1,143 @@
+{
+  "schema_version": 2,
+  "resources": {
+    "Camera": {
+      "position": [
+        0.3,
+        0.8,
+        2.2
+      ],
+      "rotation": [
+        -0.07791397000805804,
+        0.06750521940888297,
+        0.005287847426797556,
+        0.994657980061354
+      ],
+      "verticalFov": 0.55,
+      "ev100": 13.0
+    },
+    "Environment": {
+      "mode": "Atmosphere"
+    }
+  },
+  "entities": [
+    {
+      "id": 1,
+      "components": {
+        "Name": {
+          "value": "floor"
+        },
+        "Transform": {
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "40910490-932a-58b0-b856-d341920c2e48"
+        }
+      }
+    },
+    {
+      "id": 2,
+      "components": {
+        "Name": {
+          "value": "DiffuseTransmissionPlant"
+        },
+        "Transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "588744bb-f5c7-5ca4-b387-aa863f180899"
+        }
+      }
+    },
+    {
+      "id": 3,
+      "components": {
+        "Name": {
+          "value": "DiffuseTransmissionTeacup"
+        },
+        "Transform": {
+          "position": [
+            0.7,
+            0.0,
+            0.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            3.0,
+            3.0,
+            3.0
+          ]
+        },
+        "Model": {
+          "asset": "b3b3a4e5-8824-5225-8137-3d74a11348ac"
+        }
+      }
+    },
+    {
+      "id": 4,
+      "components": {
+        "Name": {
+          "value": "sun"
+        },
+        "Transform": {
+          "position": [
+            0,
+            10,
+            0
+          ],
+          "rotation": [
+            -9.578848344392364e-18,
+            0.9876883405951378,
+            0.1564344650402309,
+            6.047846824324981e-17
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Light": {
+          "kind": "Sun",
+          "intensity": 100000.0,
+          "angularRadius": 0.004654
+        }
+      }
+    }
+  ]
+}
