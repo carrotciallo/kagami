@@ -131,9 +131,22 @@ public:
     void run(Registry& registry, JobSystem* jobs, float tickSeconds);
 
 private:
+    struct Task {
+        Schedule* schedule;
+        Registry* registry;
+        CommandBuffer* commands;
+        JobSystem* jobs;
+        std::uint32_t system;
+        float tickSeconds;
+    };
+
     std::vector<SystemDesc> systems_;
     std::vector<std::uint32_t> batchOf_;
     std::vector<std::vector<std::uint32_t>> batches_;
+    // run() scratch, sized by add(): a tick allocates nothing here.
+    std::vector<CommandBuffer> commands_;
+    std::vector<Task> tasks_;
+    std::vector<Job> submitted_;
 };
 
 } // namespace kagami::runtime
