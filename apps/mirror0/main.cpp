@@ -6,7 +6,7 @@
 //                  [--validation off|core|sync|gpuav] [--quality low|medium|high|ultra]
 //                  [--gi-rate full|checkerboard|quarter] [--fog-grid high|medium]
 //                  [--memory 8gb|12gb] [--assets DIR] [--shaders DIR] [--scene NAME]
-//                  [--capture DIR]
+//                  [--bloom X] [--flare X] [--capture DIR]
 //
 // --assets names a kagami_cook output holding the "mirror0" scene (default: the build tree's
 // cook of assets/mirror0, made by the kagami_mirror0_assets target). Re-cooking while the viewer
@@ -24,6 +24,9 @@
 //
 // --quality applies a quality tier's settings (docs/rendering.md §12.1; default high).
 // Later --gi-rate and --fog-grid options override their corresponding settings.
+//
+// --bloom and --flare set the bloom and lens-flare intensities (docs/rendering.md §11; default 0,
+// off), each in [0, 1].
 //
 // --memory selects the GPU memory budgets: the 8 GB baseline (default) or the 12 GB tier, which
 // native 4K internal resolution needs.
@@ -72,6 +75,8 @@ struct Options {
     rhi::ValidationMode validation = rhi::ValidationMode::Off;
     renderer::GiRate giRate = renderer::GiRate::Full;
     renderer::FogGrid fogGrid = renderer::FogGrid::High;
+    float bloom = 0.0F;
+    float flare = 0.0F;
     bool memory12Gb = false; ///< --memory 12gb: the 12 GB memory tier instead of the 8 GB baseline.
     std::string assets = KAGAMI_MIRROR0_ASSET_DIR;
     std::string shaders = KAGAMI_SHADER_DIR;
@@ -159,6 +164,31 @@ template <typename T>
     return nullptr;
 }
 
+/// --memory: whether the value selects the 12 GB tier.
+[[nodiscard]] std::optional<bool> parseMemory(std::string_view text) {
+    if (text == "8gb" || text == "12gb") {
+        return text == "12gb";
+    }
+    return std::nullopt;
+}
+
+/// A post-processing intensity in [0, 1].
+[[nodiscard]] std::optional<float> parseIntensity(std::string_view text) {
+    const auto value = parseNumber<float>(text);
+    return value && *value >= 0.0F && *value <= 1.0F ? value : std::nullopt;
+}
+
+/// The post-processing intensity a numeric option sets, or null.
+[[nodiscard]] float* postOption(Options& options, std::string_view arg) {
+    if (arg == "--bloom") {
+        return &options.bloom;
+    }
+    if (arg == "--flare") {
+        return &options.flare;
+    }
+    return nullptr;
+}
+
 [[nodiscard]] Result<Options> parseOptions(std::span<const char* const> args) {
     Options options;
     for (std::size_t i = 1; i < args.size(); ++i) {
@@ -206,9 +236,14 @@ template <typename T>
             const auto grid = parseFogGrid(next);
             valid = grid.has_value();
             options.fogGrid = grid.value_or(renderer::FogGrid::High);
+        } else if (float* intensity = postOption(options, arg)) {
+            const auto value = parseIntensity(next);
+            valid = value.has_value();
+            *intensity = value.value_or(0.0F);
         } else if (arg == "--memory") {
-            valid = next == "8gb" || next == "12gb";
-            options.memory12Gb = next == "12gb";
+            const auto tier12Gb = parseMemory(next);
+            valid = tier12Gb.has_value();
+            options.memory12Gb = tier12Gb.value_or(false);
         } else if (std::string* text = textOption(options, arg)) {
             *text = next;
         } else {
@@ -332,7 +367,7 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
 }
 
 /// Renders and presents one window frame; false when the window asked to close.
-[[nodiscard]] Result<bool> windowFrame(Viewer& v, renderer::GiRate giRate) {
+[[nodiscard]] Result<bool> windowFrame(Viewer& v, const Options& options) {
     std::vector<platform::WindowEvent> events;
     if (auto polled = v.window->pollEvents(events); !polled) {
         return std::unexpected(polled.error());
@@ -359,7 +394,9 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
         return std::unexpected(frame.error());
     }
     v.fly.apply(v.world.camera(), *frame, platform::monotonicNanoseconds());
-    frame->giRate = giRate;
+    frame->giRate = options.giRate;
+    frame->bloom = options.bloom;
+    frame->flare = options.flare;
     const rhi::SwapchainInfo info = v.device->swapchainInfo(v.swapchain);
     const renderer::FrameTarget target{.swapchain = v.swapchain,
                                        .swapchainImage = (*acquired)->texture,
@@ -388,7 +425,7 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
 [[nodiscard]] Result<bool> renderStep(Viewer& v, agent_mcp::Session& session,
                                       mirror0::PerfRecorder& perf, const Options& options) {
     if (v.window) {
-        return windowFrame(v, options.giRate);
+        return windowFrame(v, options);
     }
     if (auto rendered = session.renderView(renderer::Readback::None, {0, 0},
                                            renderer::Accumulation::Temporal, false);
@@ -409,6 +446,7 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
         return makeError(ErrorCode::InvalidArgument, "--capture takes at most 4096 frames");
     }
     session.setGiRate(options.giRate);
+    session.setPost(options.bloom, options.flare);
     auto captured = mirror0::captureGallery(session, v.world.camera().ev100, options.capture,
                                             options.scene, static_cast<std::uint32_t>(frames));
     if (!captured) {
@@ -439,6 +477,7 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
     }
     mirror0::PerfRecorder perf;
     session.setGiRate(options.giRate);
+    session.setPost(options.bloom, options.flare);
     if (options.perf) {
         session.setExtent(mirror0::kPerfExtent);
         session.setUpscaling(mirror0::kPerfUpscaling);

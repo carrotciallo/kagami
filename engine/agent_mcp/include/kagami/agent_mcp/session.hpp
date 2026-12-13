@@ -105,6 +105,11 @@ public:
     void setUpscaling(const renderer::Upscaling& upscaling) noexcept { upscaling_ = upscaling; }
     /// GI sampling rate of the frames renderView() draws (docs/rendering.md §5.2.1).
     void setGiRate(renderer::GiRate rate) noexcept { giRate_ = rate; }
+    /// Bloom and lens-flare intensities of the frames renderView() draws (docs/rendering.md §11).
+    void setPost(float bloom, float flare) noexcept {
+        bloom_ = bloom;
+        flare_ = flare;
+    }
 
 private:
     struct ToolCall;
@@ -142,6 +147,8 @@ private:
     platform::Extent extent_{960, 540};
     renderer::Upscaling upscaling_ = renderer::NoUpscale{};
     renderer::GiRate giRate_ = renderer::GiRate::Full;
+    float bloom_ = 0.0F;
+    float flare_ = 0.0F;
     std::size_t transactionCommands_ = 0;
     std::chrono::steady_clock::time_point transactionStart_;
 };
