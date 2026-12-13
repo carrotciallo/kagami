@@ -164,6 +164,29 @@ TEST_CASE("a scene holds at most one Sun light at every ingestion boundary") {
     CHECK(runtime::World::create(registry).has_value());
 }
 
+TEST_CASE("scene ingestion applies the spawn rules to every component") {
+    const auto parsed = runtime::parseSceneJson(R"({"schema_version": 8, "resources": {},
+        "entities": [{"id": 1, "components": {"Transform": {}}},
+                     {"id": 2, "components": {"Transform": {},
+                                              "ParticleEmitter": {"lifetime": 0}}}]})");
+    REQUIRE_FALSE(parsed.has_value());
+    CHECK(parsed.error().message.contains("entities[1].components"));
+    CHECK(parsed.error().message.contains("ParticleEmitter"));
+
+    runtime::Registry registry;
+    const runtime::Entity e =
+        registry.create(runtime::componentMask<runtime::Transform, runtime::ParticleEmitter>());
+    registry.get<runtime::ParticleEmitter>(e)->lifetime = 0.0F;
+    const auto cooked = runtime::readCookedScene(runtime::writeCookedScene(registry));
+    REQUIRE(cooked.has_value());
+    const auto world = runtime::World::create(*cooked);
+    REQUIRE_FALSE(world.has_value());
+    CHECK(world.error().message.contains("ParticleEmitter"));
+    const auto restored = runtime::World::create(runtime::Snapshot{.registry = registry});
+    REQUIRE_FALSE(restored.has_value());
+    CHECK(restored.error().message.contains("ParticleEmitter"));
+}
+
 TEST_CASE("v7 Fog resource round-trips and out-of-range fog is rejected") {
     const auto foggy = runtime::parseSceneJson(R"({"schema_version": 7, "resources": {"Fog":
         {"density": 0.05, "heightFalloff": 0.2, "albedo": [0.9, 0.8, 0.7], "g": 0.6}},

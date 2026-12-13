@@ -45,8 +45,10 @@ public:
     /// Luau bytecode of `source`, or the compile error.
     [[nodiscard]] static Result<std::string> compile(std::string_view source);
 
-    /// Replaces the loaded scripts; each source must compile.
+    /// Replaces the loaded scripts (sorted by name); each source must compile.
     void load(std::span<const ScriptSource> scripts);
+    /// Installs one script's compiled bytecode, or unloads the script when `bytecode` is empty.
+    void set(std::string_view name, std::string bytecode);
 
     /// Calls `tick(self)` of every entity with a Script, in entity index order. A handler's
     /// component writes apply when it returns, so later entities see them.
@@ -84,7 +86,7 @@ private:
 
     std::size_t memory_ = 0; ///< Before state_: the allocator counts the state's own blocks.
     lua_State* state_ = nullptr;
-    std::vector<std::pair<std::string, std::string>> bytecode_; ///< By script name.
+    std::vector<std::pair<std::string, std::string>> bytecode_; ///< Sorted by script name.
 
     // The handler call in progress.
     Registry* registry_ = nullptr;

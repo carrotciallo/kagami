@@ -14,6 +14,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <format>
 #include <memory>
 #include <ostream> // MSVC: doctest prints string_view through operator<<.
 #include <span>
@@ -420,6 +421,36 @@ TEST_CASE("SetScript validates names and sources and is journaled") {
     load(world, "x", ""); // Unload.
     CHECK(world.scripts().empty());
     CHECK(world.journal().size() == 2);
+}
+
+TEST_CASE("scripts install, replace and unload one at a time in any name order") {
+    World world = makeWorld();
+    const auto writer = [](int value) {
+        return std::format("function tick(self) kagami.set(self, \"ScriptState\", {{ values = {{ "
+                           "{}, 0, 0, 0, 0, 0, 0, 0 }} }}) end",
+                           value);
+    };
+    for (const auto& [name, value] : {std::pair{"m", 1}, std::pair{"c", 2}, std::pair{"x", 3}}) {
+        load(world, name, writer(value));
+    }
+    const Entity m = spawnScripted(world, "m");
+    const Entity c = spawnScripted(world, "c");
+    const Entity x = spawnScripted(world, "x");
+    world.tick();
+    CHECK(stateOf(world, m).values[0] == 1.0);
+    CHECK(stateOf(world, c).values[0] == 2.0);
+    CHECK(stateOf(world, x).values[0] == 3.0);
+
+    load(world, "c", writer(20));
+    CHECK_FALSE(world.apply(SetScript{.name = "m", .source = "function tick(self"})); // Keeps m.
+    REQUIRE(world.apply(SetScript{.name = "x", .source = ""}));
+    load(world, "a", writer(4)); // Sorts before every loaded name.
+    world.tick();
+    CHECK(stateOf(world, m).values[0] == 1.0);
+    CHECK(stateOf(world, c).values[0] == 20.0);
+    REQUIRE(world.scriptErrors().size() == 1);
+    CHECK(world.scriptErrors()[0].entity == x);
+    CHECK(world.scriptErrors()[0].message.contains("no script named 'x'"));
 }
 
 TEST_CASE("rollback restores scripts and script-driven state; replay reproduces them") {

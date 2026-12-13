@@ -116,6 +116,9 @@ struct Snapshot {
     std::vector<std::byte> physics;    ///< physics::World::saveState().
     std::uint64_t tick = 0;
     ActionState actions;
+    /// Committed transactions when taken: replay skips journal entries numbered up to this, so it
+    /// accepts the whole world journal or only the entries recorded after the snapshot.
+    std::uint64_t transactions = 0;
 };
 
 /// What a command changed, for history resets and MCP replies.
@@ -223,8 +226,9 @@ public:
     /// Interpolated render transform of an entity with a Transform.
     [[nodiscard]] Transform renderTransform(Entity entity) const;
 
-    /// Replays `journal` (entries at or after `start.tick`) for `ticks` ticks from `start`;
-    /// returns the state hash after each. Fails when the start or a command does not apply.
+    /// Replays the entries of `journal` recorded after `start` (Snapshot::transactions) for
+    /// `ticks` ticks from `start`; returns the state hash after each. Fails when the start or a
+    /// command does not apply, or an entry after the snapshot is stamped before its tick.
     [[nodiscard]] static Result<std::vector<std::uint64_t>>
     replay(const Snapshot& start, const std::vector<JournalEntry>& journal, std::uint64_t ticks,
            JobSystem* jobs = nullptr);

@@ -188,6 +188,9 @@ TEST_CASE("a cooked scene's IES profile, gobo and particle texture reach the fra
                 &png, 4, 4, 4, rgba.data(), 16) != 0);
     write("gobo.png", png);
     writeText("gobo.png.meta.json", std::format(R"({{"guid": "{}"}})", toString(gobo)));
+    const Guid spark = deriveGuid(Guid{}, "light-assets-spark"); // Cooked, not in the scene.
+    write("spark.png", png);
+    writeText("spark.png.meta.json", std::format(R"({{"guid": "{}"}})", toString(spark)));
     writeText("scene.scene.json",
               std::format(R"({{"schema_version": 6, "resources": {{}}, "entities": [)"
                           R"({{"id": 1, "components": {{"Transform": {{}}, "Light": {{)"
@@ -198,7 +201,7 @@ TEST_CASE("a cooked scene's IES profile, gobo and particle texture reach the fra
                           toString(profile), toString(gobo), toString(gobo)));
     writeText("scene.scene.json.meta.json", std::format(R"({{"guid": "{}"}})", toString(scene)));
     auto cooker = value(cooker::Cooker::open({.sourceRoot = source, .outDir = out}), "open");
-    CHECK(value(cooker.cookAll(), "cookAll").misses == 3);
+    CHECK(value(cooker.cookAll(), "cookAll").misses == 4);
 
     RendererFixture fixture;
     runtime::AssetLibrary assets = value(runtime::AssetLibrary::open(out), "open");
@@ -283,8 +286,60 @@ TEST_CASE("a cooked scene's IES profile, gobo and particle texture reach the fra
     REQUIRE_FALSE(respawned.empty());
     CHECK(respawned.front().texture == recooked.value_or(renderer::ImageId{}));
     CHECK(value(assets.reload(*fixture.renderer), "reload") == 0);
+
+    // A build that fails on an unresolved particle texture changes no history: once the texture
+    // is resident, the retry still resets for the edit that preceded the failure.
+    unwrap(world.apply(runtime::SpawnEntity{
+               .name = "sparks",
+               .particleEmitter = runtime::ParticleEmitter{.rate = 600.0F, .texture = spark}}),
+           "apply");
+    unwrap(fixture.device->beginFrame(), "beginFrame");
+    CHECK_FALSE(builder.build(world, assets, *fixture.renderer).has_value());
+    const renderer::ImageId sparkImage = value(assets.loadImage(*fixture.renderer, spark), "load");
+    const renderer::FrameDesc retried =
+        value(builder.build(world, assets, *fixture.renderer), "build");
+    CHECK(retried.resetHistory);
+    unwrap(fixture.renderer->renderFrame(retried, {.extent = kExtent}), "renderFrame");
+    const std::vector<renderer::ParticleDesc> sparks = particlesAfter(1);
+    CHECK(std::ranges::any_of(
+        sparks, [&](const renderer::ParticleDesc& p) { return p.texture == sparkImage; }));
     unwrap(fixture.device->waitIdle(), "waitIdle");
     std::filesystem::remove_all(root);
+}
+
+TEST_CASE("rect-light proxy materials are reused across light churn") {
+    RendererFixture fixture;
+    const runtime::AssetLibrary assets;
+    World world{value(World::create(runtime::Registry{}), "World::create")};
+    runtime::FrameBuilder builder =
+        value(runtime::FrameBuilder::create(*fixture.renderer), "FrameBuilder");
+    const runtime::Light rect{.kind = runtime::LightKind::Rect, .intensity = 10.0F};
+    const auto spawnRect = [&] {
+        return value(world.apply(runtime::SpawnEntity{.name = "panel", .light = rect}), "apply")
+            .entity;
+    };
+    const runtime::Entity live = spawnRect(); // Stays for the whole run.
+    std::vector<renderer::MaterialId> proxies;
+    runtime::Entity churned = spawnRect();
+    for (int i = 0; i < 300; ++i) {
+        unwrap(fixture.device->beginFrame(), "beginFrame");
+        const renderer::FrameDesc desc =
+            value(builder.build(world, assets, *fixture.renderer), "build");
+        CHECK(std::ranges::count_if(desc.instances, &renderer::InstanceDesc::lightProxy) == 2);
+        for (const renderer::InstanceDesc& instance : desc.instances) {
+            if (instance.lightProxy && !std::ranges::contains(proxies, instance.material)) {
+                proxies.push_back(instance.material);
+            }
+        }
+        unwrap(fixture.renderer->renderFrame(desc, {.extent = kExtent}), "renderFrame");
+        unwrap(world.apply(runtime::RemoveEntity{.entity = churned}), "apply");
+        churned = spawnRect();
+    }
+    // The live light keeps its material. A build retires removed lights after placing the new
+    // ones, so the churned light alternates between two slots instead of adding one per cycle.
+    CHECK(proxies.size() == 3);
+    CHECK(world.registry().get<runtime::Light>(live) != nullptr);
+    unwrap(fixture.device->waitIdle(), "waitIdle");
 }
 
 TEST_CASE("R-DI: ReSTIR DI on the A4 room against the reference") {
