@@ -217,7 +217,7 @@ scripts (name and source, by name), the physics state bytes, and the action inpu
 | Start scripts | `u64` count, then per script: name and source as `u32`-length strings |
 | Start physics state | `u64` size, then bytes |
 | Start action input | As in the state hash |
-| Journal | `u64` count, then per entry: `u64` tick, `u64` transaction id, `u8` command index, the command's fields in declaration order (`std::optional` as a `u8` flag plus the value) |
+| Journal | Only the entries after the start snapshot. `u64` count, then per entry: `u64` tick, `u64` transaction id, `u8` command index, the command's fields in declaration order (`std::optional` as a `u8` flag plus the value) |
 | Hashes | `u64` count, then one `u64` state hash per tick from the start tick |
 
 The file embeds the Jolt state stream, so it is a same-binary artifact with no compatibility
@@ -227,7 +227,10 @@ checks the saved body and character ids against the rebuilt world before Jolt re
 The Jolt stream itself is trusted input: Jolt's parser is not hardened against crafted data.
 
 **Replay.** `World::replay(start, journal, ticks, jobs)` resumes from the snapshot, applies the
-journal entries of each tick before simulating it, and returns the hash after every tick. Only
+journal entries of each tick before simulating it, and returns the hash after every tick. A
+snapshot records how many transactions were committed when it was taken, and replay skips the
+entries numbered up to that, so the whole world journal and the suffix after the snapshot replay
+alike, even when commands precede and follow the snapshot within one tick. Only
 committed commands are journaled, so a rolled-back transaction leaves no trace in the replay.
 
 **Determinism gate.** `tests/runtime/replay_probe.cpp` records a scripted 10-minute

@@ -357,6 +357,7 @@ Result<World> World::create(const Snapshot& snapshot, JobSystem* jobs) {
     World world(snapshot.registry, snapshot.scripts, std::move(*physics), jobs);
     world.tickIndex_ = snapshot.tick;
     world.actions_ = snapshot.actions;
+    world.transactions_ = snapshot.transactions;
     return world;
 }
 
@@ -367,7 +368,8 @@ Snapshot World::snapshot() const {
                     .scripts = scripts_,
                     .physics = physics.take(),
                     .tick = tickIndex_,
-                    .actions = actions_};
+                    .actions = actions_,
+                    .transactions = transactions_};
 }
 
 std::uint64_t World::stateHash() const {
@@ -510,8 +512,14 @@ Result<std::vector<std::uint64_t>> World::replay(const Snapshot& start,
     }
     std::vector<std::uint64_t> hashes;
     hashes.reserve(ticks);
-    auto next = std::ranges::find_if(
-        journal, [&start](const JournalEntry& entry) { return entry.tick >= start.tick; });
+    auto next = std::ranges::find_if(journal, [&start](const JournalEntry& entry) {
+        return entry.transaction > start.transactions;
+    });
+    if (next != journal.end() && next->tick < start.tick) {
+        return makeError(ErrorCode::InvalidArgument,
+                         std::format("journal entry at tick {} follows a snapshot at tick {}",
+                                     next->tick, start.tick));
+    }
     for (std::uint64_t i = 0; i < ticks; ++i) {
         for (; next != journal.end() && next->tick == world->tickIndex(); ++next) {
             if (auto applied = world->execute(next->command); !applied) {

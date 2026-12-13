@@ -283,6 +283,30 @@ TEST_CASE("a static entity renders its stored transform at every interpolation a
     }
 }
 
+TEST_CASE("replay skips journal entries the snapshot already holds, even within one tick") {
+    auto created = World::create(Registry{});
+    REQUIRE(created.has_value());
+    World world = std::move(*created);
+    REQUIRE(world.apply(SpawnEntity{.name = "before"}).has_value());
+    const Snapshot start = world.snapshot();
+    REQUIRE(world.apply(SpawnEntity{.name = "after"}).has_value()); // Same tick as the snapshot.
+    std::vector<std::uint64_t> live;
+    for (int i = 0; i < 3; ++i) {
+        world.tick();
+        live.push_back(world.stateHash());
+    }
+    REQUIRE(world.journal().size() == 2);
+    const std::vector<std::uint64_t> none;
+    CHECK(World::replay(start, world.journal(), live.size()).value_or(none) == live);
+    const std::vector suffix(world.journal().begin() + 1, world.journal().end());
+    CHECK(World::replay(start, suffix, live.size()).value_or(none) == live);
+    const auto read = readSession(
+        writeSession(Session{.start = start, .journal = world.journal(), .hashes = live}));
+    REQUIRE(read.has_value());
+    CHECK(read->journal.size() == 1);
+    CHECK(World::replay(read->start, read->journal, live.size()).value_or(none) == live);
+}
+
 namespace {
 
 struct TestParticle {

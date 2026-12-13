@@ -2,7 +2,9 @@
 #include <kagami/runtime/replay.hpp>
 
 #include <algorithm>
+#include <iterator>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <utility>
 #include <variant>
@@ -175,8 +177,12 @@ std::vector<std::byte> writeSession(const Session& session) {
     out.u64(session.start.physics.size());
     out.bytes(session.start.physics);
     write(out, session.start.actions);
-    out.u64(session.journal.size());
-    for (const JournalEntry& entry : session.journal) {
+    // Only the entries after the start snapshot: a read session's start counts no transactions.
+    const auto suffix = std::ranges::find_if(session.journal, [&](const JournalEntry& entry) {
+        return entry.transaction > session.start.transactions;
+    });
+    out.u64(static_cast<std::uint64_t>(std::distance(suffix, session.journal.end())));
+    for (const JournalEntry& entry : std::ranges::subrange(suffix, session.journal.end())) {
         out.u64(entry.tick);
         out.u64(entry.transaction);
         write(out, entry.command);
