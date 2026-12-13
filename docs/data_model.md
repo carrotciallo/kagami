@@ -143,8 +143,10 @@ read artifacts by GUID, check each against its manifest size and content hash, a
 (with their cooked meshlets), BC textures (deduplicated by content hash) and materials to the
 renderer. `reload()` is called at the frame boundary: when the manifest's modification time
 changed it re-reads the manifest and re-uploads every resident model whose content hash, or a
-dependency's, changed; the frame builder draws the new parts from the next frame on. Scenes are
-not hot-reloaded. The renderer has no resource removal yet, so replaced GPU resources stay
+dependency's, changed, and every standalone texture (gobos, particle textures) whose content
+hash changed. All uploads finish before any replacement is published, so a failed reload keeps
+the old manifest and bindings; the frame builder draws the new data from the next frame on, and
+a non-zero count invalidates temporal history. Scenes and IES profiles are not hot-reloaded. The renderer has no resource removal yet, so replaced GPU resources stay
 allocated until shutdown, a development-only cost. The engine never links the cooker.
 
 The Mirror-0 runtime glTF path and the hard-coded room setup are removed. The room and plinth
@@ -182,7 +184,9 @@ boundaries: sizes in [1 mm, 10 km], density in [0.01, 1e5] kg/m³, restitution i
 **Tick.** `World::tick()` runs the schedule (§2), then the physics step
 (`runtime/src/physics_sync.cpp`): kinematic bodies move toward their `Transform`; characters
 step in id order with their `CharacterInput`; Jolt steps the bodies once at 1/60 s; dynamic
-bodies and characters write their `Transform` back. Commands map onto physics as follows.
+bodies and characters write their `Transform` back. `Spin` rotates only the `Transform`, so it
+is rejected on static and dynamic bodies and on characters, at spawn, scene load and
+`SetRigidBody`. Commands map onto physics as follows.
 `SpawnEntity` adds the body or character. `RemoveEntity` removes it. `SetTransform` teleports it
 with zero velocity. `SetRigidBody` recreates the body under the same id, keeping position and
 velocities. `SetCharacterInput` sets the input component. Removing or teleporting a body wakes
@@ -207,7 +211,7 @@ scripts (name and source, by name), the physics state bytes, and the action inpu
 
 | Field | Encoding |
 | :--- | :--- |
-| Magic, version | `u32` `KRPL`, `u32` 4 |
+| Magic, version | `u32` `KRPL`, `u32` 5 (older versions are rejected: re-record) |
 | Start tick | `u64` |
 | Start registry | Canonical stream (§2) |
 | Start scripts | `u64` count, then per script: name and source as `u32`-length strings |

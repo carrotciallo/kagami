@@ -81,6 +81,11 @@ constexpr std::size_t kMaxNameBytes = sizeof(Name::value) - 1;
         if (auto valid = validateSpin(*c.spin); !valid) {
             return valid;
         }
+        if (auto valid = validateSpinBody(c.rigidBody ? &*c.rigidBody : nullptr,
+                                          c.character ? &*c.character : nullptr);
+            !valid) {
+            return valid;
+        }
     }
     if (c.particleEmitter) {
         if (auto valid = validateParticleEmitter(*c.particleEmitter); !valid) {
@@ -213,6 +218,11 @@ constexpr std::size_t kMaxNameBytes = sizeof(Name::value) - 1;
     if (auto valid = validateRigidBody(c.body); !valid) {
         return std::unexpected(valid.error());
     }
+    if (registry.get<Spin>(c.entity) != nullptr) {
+        if (auto valid = validateSpinBody(&c.body, nullptr); !valid) {
+            return std::unexpected(valid.error());
+        }
+    }
     *current = c.body;
     replaceBody(physics, c.entity, c.body);
     return CommandResult{.entity = c.entity};
@@ -288,6 +298,9 @@ World::World(Registry registry, std::vector<ScriptSource> scripts, physics::Worl
 }
 
 Result<World> World::create(Registry initial, JobSystem* jobs) {
+    if (auto loaded = validateLoaded(initial); !loaded) {
+        return std::unexpected(loaded.error());
+    }
     for (const Entity entity : initial.entities()) {
         auto* transform = initial.get<Transform>(entity);
         if (transform == nullptr) {
@@ -327,6 +340,9 @@ Result<World> World::create(const Snapshot& snapshot, JobSystem* jobs) {
     }
     if (auto valid = validateActionState(snapshot.actions); !valid) {
         return std::unexpected(valid.error());
+    }
+    if (auto loaded = validateLoaded(snapshot.registry); !loaded) {
+        return std::unexpected(loaded.error());
     }
     auto physics = createPhysics(jobs);
     if (!physics) {

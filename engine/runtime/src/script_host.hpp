@@ -78,6 +78,9 @@ private:
     [[nodiscard]] std::optional<std::string> call(Entity entity, std::string_view script);
     /// The component as this handler sees it (its own pending write, else the registry).
     [[nodiscard]] const std::byte* current(Entity entity, std::uint32_t component) const;
+    /// Whether the Light `bytes` written to `entity` is a Sun while another entity, counting
+    /// this handler's pending writes, already holds one; charges the scan to the budget.
+    [[nodiscard]] bool sunElsewhere(lua_State* state, Entity entity, const std::byte* bytes) const;
 
     std::size_t memory_ = 0; ///< Before state_: the allocator counts the state's own blocks.
     lua_State* state_ = nullptr;

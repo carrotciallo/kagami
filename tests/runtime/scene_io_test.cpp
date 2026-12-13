@@ -5,6 +5,7 @@
 #include <kagami/core/guid.hpp>
 #include <kagami/runtime/components.hpp>
 #include <kagami/runtime/scene_io.hpp>
+#include <kagami/runtime/world.hpp>
 
 #include <doctest/doctest.h>
 
@@ -138,6 +139,29 @@ TEST_CASE("v2 scenes migrate to v8; spot radius, sun disks and the atmosphere ro
     CHECK(sun->angularRadius == 0.004654F);
     CHECK(sky->resource<runtime::Environment>().mode == runtime::EnvironmentMode::Atmosphere);
     CHECK(sky->resource<runtime::Fog>().density == 0.0F);
+}
+
+TEST_CASE("a scene holds at most one Sun light at every ingestion boundary") {
+    const auto twoSuns = runtime::parseSceneJson(R"({"schema_version": 8, "entities": [
+        {"id": 1, "components": {"Light": {"kind": "Sun"}}},
+        {"id": 2, "components": {"Light": {"kind": "Sun"}}}]})");
+    REQUIRE_FALSE(twoSuns.has_value());
+    CHECK(twoSuns.error().message.contains("one Sun"));
+
+    // Cooked bytes are not validated on read; World::create is the runtime boundary.
+    runtime::Registry registry;
+    for (int i = 0; i < 2; ++i) {
+        const runtime::Entity e = registry.create(runtime::componentMask<runtime::Light>());
+        registry.get<runtime::Light>(e)->kind = runtime::LightKind::Sun;
+    }
+    const auto cooked = runtime::readCookedScene(runtime::writeCookedScene(registry));
+    REQUIRE(cooked.has_value());
+    const auto world = runtime::World::create(*cooked);
+    REQUIRE_FALSE(world.has_value());
+    CHECK(world.error().message.contains("one Sun"));
+
+    registry.get<runtime::Light>(*registry.entities().begin())->kind = runtime::LightKind::Spot;
+    CHECK(runtime::World::create(registry).has_value());
 }
 
 TEST_CASE("v7 Fog resource round-trips and out-of-range fog is rejected") {

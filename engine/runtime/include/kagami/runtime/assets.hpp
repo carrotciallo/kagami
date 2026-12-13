@@ -88,13 +88,15 @@ public:
     /// Makes a cooked IES profile resident.
     [[nodiscard]] Result<LightProfileAsset> loadLightProfile(renderer::Renderer& renderer,
                                                              const Guid& guid);
-    /// Makes a cooked texture resident (gobos; materials load theirs with their model).
+    /// Makes a cooked texture resident by GUID (gobos, particles; materials load theirs with
+    /// their model). findImage keeps returning it until reload publishes a changed artifact.
     [[nodiscard]] Result<renderer::ImageId> loadImage(renderer::Renderer& renderer,
                                                       const Guid& guid);
     /// Reads a cooked scene and makes every model, IES profile and gobo it references resident.
     [[nodiscard]] Result<Registry> loadScene(renderer::Renderer& renderer, const Guid& scene);
     /// Frame-boundary hot reload: when the manifest changed on disk, re-uploads each resident
-    /// model whose artifacts changed and returns how many were replaced. Replaced GPU resources
+    /// model and standalone texture whose artifacts changed and returns how many were replaced;
+    /// on failure nothing is replaced. Replaced GPU resources
     /// stay allocated until the renderer is destroyed (a development-only cost).
     [[nodiscard]] Result<std::uint32_t> reload(renderer::Renderer& renderer);
 
@@ -119,6 +121,9 @@ public:
 private:
     [[nodiscard]] Result<std::vector<std::byte>> readArtifact(const cooked::ManifestEntry& entry,
                                                               cooked::AssetType type) const;
+    /// Uploads a texture once per content hash.
+    [[nodiscard]] Result<renderer::ImageId> uploadImage(renderer::Renderer& renderer,
+                                                        const Guid& guid);
     [[nodiscard]] Result<std::vector<renderer::MaterialId>>
     uploadMaterials(renderer::Renderer& renderer, std::span<const cooked::Material> materials);
     [[nodiscard]] Result<AssetPart> uploadPart(renderer::Renderer& renderer,
@@ -140,6 +145,11 @@ private:
     std::map<Hash128, renderer::ImageId> images_; ///< By texture content hash.
     std::map<Hash128, renderer::MeshId> meshes_;  ///< By cooked mesh content hash.
     std::map<Guid, LightProfileAsset> profiles_;
+    struct Texture {
+        Hash128 hash; ///< Content hash of the published artifact.
+        renderer::ImageId image;
+    };
+    std::map<Guid, Texture> textures_; ///< Standalone textures, swapped only by reload.
 };
 
 } // namespace kagami::runtime

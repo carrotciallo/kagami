@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // World command, transaction and replay tests (docs/prototype.md A6, A7).
 #include <kagami/core/jobs.hpp>
+#include <kagami/runtime/replay.hpp>
 #include <kagami/runtime/world.hpp>
 
 #include <doctest/doctest.h>
@@ -209,6 +210,34 @@ TEST_CASE("A7: journal replay reproduces every per-tick state hash") {
         CHECK(World::replay(initial, world.journal(), live.size(), jobs->get()).value_or(none) ==
               live);
     }
+}
+
+// Audit #96 A22: a spawned emitter must survive the session codec, or a replay from disk loses it.
+TEST_CASE("a session file keeps the emitter of a spawned entity") {
+    World world = make(baseScene());
+    Session session{.start = world.snapshot()};
+    SpawnEntity smoke = spotLight();
+    smoke.light.reset();
+    smoke.particleEmitter = runtime::ParticleEmitter{.rate = 45.0F, .opacityStart = 0.5F};
+    spawn(world, smoke);
+    for (int i = 0; i < 3; ++i) {
+        world.tick();
+        session.hashes.push_back(world.stateHash());
+    }
+    session.journal = world.journal();
+    const auto read = readSession(writeSession(session));
+    REQUIRE(read.has_value());
+    REQUIRE(read->journal.size() == 1);
+    const auto* spawned = std::get_if<SpawnEntity>(&read->journal.front().command);
+    REQUIRE(spawned != nullptr);
+    CHECK(spawned->particleEmitter.has_value());
+    const runtime::ParticleEmitter decoded =
+        spawned->particleEmitter.value_or(runtime::ParticleEmitter{});
+    CHECK(decoded.rate == 45.0F);
+    CHECK(decoded.opacityStart == 0.5F);
+    const std::vector<std::uint64_t> none;
+    CHECK(World::replay(read->start, read->journal, session.hashes.size()).value_or(none) ==
+          session.hashes);
 }
 
 TEST_CASE("spin advances by the fixed step and interpolation blends previous and current") {
