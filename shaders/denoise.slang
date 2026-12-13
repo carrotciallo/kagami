@@ -180,11 +180,18 @@ void dnTemporalMain(uint3 id : SV_DispatchThreadID)
     if (p.reset == 0)
     {
         float2 surfacePixel = previousPixel(frame, id.xy, gStorageTextures[p.motion][id.xy].xy);
-        diffuseTaps = historyTaps(frame, p.surfaces, p.guide, current, surfacePixel);
         float3 specularPixel =
             specularPrevPixel(frame, p.surfaces, surfacePixel, p.fastIn, current, specularInput.value.a);
         // Rough or rejected virtual motion falls back to the surface motion: reuse its taps.
         bool shared = all(specularPixel.xy == surfacePixel);
+        // The histories live on the unjittered pixel grid (§7.1): pixel p holds the mean over the
+        // jitter sequence of its samples, so a still camera reads them texel-exact. Following
+        // each frame's jitter instead resamples them bilinearly every frame, which blurred
+        // edges over several pixels under TAAU.
+        float2 unjitter = frame.jitter * float2(frame.prevInternalExtent) / float2(frame.extent) - frame.prevJitter;
+        surfacePixel -= unjitter;
+        specularPixel.xy -= unjitter;
+        diffuseTaps = historyTaps(frame, p.surfaces, p.guide, current, surfacePixel);
         specularTaps = shared ? diffuseTaps : historyTaps(frame, p.surfaces, p.guide, current, specularPixel.xy);
         specularTaps.count = specularPixel.z > 0.0 ? specularTaps.count : 0;
         momentsIn = fetchTaps(p.momentsIn, diffuseTaps);
