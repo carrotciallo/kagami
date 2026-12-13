@@ -116,7 +116,7 @@ ctest --preset msvc-dev
 
 ### GPU Validation, Live Display & Formatting
 
-- **GPU tests**: Without a capable Vulkan 1.4 RT GPU, GPU suites skip cleanly (`exit 77`). Set `KAGAMI_REQUIRE_GPU=1` to treat missing GPU support as a hard failure. GPU suites run under Synchronization Validation (`*.sync`) and, except the image-quality gates (`gpu-quality`), GPU-Assisted Validation (`*.gpuav`), with zero-message enforcement; sanitizer presets run `*.sync` only. GPU tests hold one of two locks, so `ctest -j2` (or higher) runs two at a time; `apps.mirror0.perf` holds both. Mesa's shader cache and the gates' Converge references are cached under the build directory.
+- **GPU tests**: Without a capable Vulkan 1.4 RT GPU, GPU suites skip cleanly (`exit 77`). Set `KAGAMI_REQUIRE_GPU=1` to treat missing GPU support as a hard failure. GPU suites run under Synchronization Validation (`*.sync`) and, except the image-quality gates (`gpu-quality`), GPU-Assisted Validation (`*.gpuav`), with zero-message enforcement; sanitizer presets run `*.sync` only. Set `KAGAMI_GPUAV_SERIAL_PIPELINES=1` to compile one pipeline at a time per GPU-Assisted device. GPU tests hold one of two locks, so `ctest -j2` (or higher) runs two at a time; `apps.mirror0.perf` holds both. Mesa's shader cache and the gates' Converge references are cached under the build directory.
 - **Live Wayland tests**: Headless tests run inside an isolated Weston instance by default. Opt into the active desktop session with:
   ```bash
   ctest --test-dir build/dev -L live --output-on-failure

@@ -128,7 +128,7 @@ Result<void> Device::savePipelineCache() {
 std::unique_lock<std::mutex> Device::Impl::lockPipelineBuild() {
     // Driver compilation of instrumented shaders can use several GiB per pipeline (#44).
     std::unique_lock lock(gpuAssistedPipelineMutex, std::defer_lock);
-    if (desc.validation == ValidationMode::GpuAssisted) {
+    if (serializePipelineBuilds) {
         lock.lock();
     }
     return lock;
