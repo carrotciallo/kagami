@@ -100,6 +100,17 @@ no spills. GI trace went from 256:137K:5 to 3 subgroups with 20 KiB LDS; VGPR co
 does not explain it. DI reuse 240:105K:6 and GI reuse 192:57K:8 are similar. Specular improved
 from 240:170K:3 but costs only 0.82 ms at 4K in this room.
 
+After direction 1 (`edb9311`, 2026-12-13), the table above describes the **extended** material
+variants. The A4 room runs the base variants, which report: DI candidates 144:84K:10, DI reuse
+144:53K:10, GI trace 168:70K:8, specular 168:65K:8, cache update 168:36K:9 and GI reuse
+192:59K:8, none spilling. The extended GI trace is now 256:140K:5 without spills. Spills remain
+only in the glass and translucent variants: GI trace through glass 256:196K:3 (12 spilled
+VGPRs), cache update through glass 256:133K:4 (76), translucent 256:177K:5 (106) and translucent
+resolve 256:180K:4 (142). Pipelines compiled asynchronously in this run, so each stats block was
+matched to its shader by code size (disassembly bytes plus at most 1.8 KB of constants, with no
+ambiguous match). A DI reuse VGPR cut for A4 therefore has no occupancy to win; the remaining
+pressure is in the glass and translucent paths.
+
 ### 3.2 Queries and traversal sensitivity
 
 Queries per **output pixel**, closest + first-hit visibility. Separate counter build: at both
