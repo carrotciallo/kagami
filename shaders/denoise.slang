@@ -7,6 +7,7 @@
 import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
 import "kagami/shader_lib/passes.slang";
+import "common/bsdf.slang";
 import "common/color.slang";
 import "common/denoise.slang";
 import "common/geometry.slang";
@@ -22,18 +23,18 @@ static const float kAntilagSigmas = 2.0;
 // A non-finite input is replaced by 0 and restarts the pixel's history.
 struct PreparedSignal
 {
-    float4 value;   // firefly-clamped rgb, clamped hit distance
+    float4 value;   // finite rgb, clamped hit distance
     bool restart;   // the input was non-finite
-    float2 moments; // 3×3 spatial luminance moments, for pixels whose history is still short
+    float2 moments; // First and second luminance moments of the neighbors, excluding the center
+    float centerWeight;
 };
 
-// The §6.2 prepass, fused into dn_temporal: one 3×3 read of the raw signal gives both the firefly
-// limit (center luminance clamped to mean + 3σ of its finite 8 neighbors) and the spatial moments.
+// Gather spatial evidence from up to eight neighbors. Set the firefly limit after reprojection.
 PreparedSignal prepareSignal(uint texture, int2 pixel, int2 extent)
 {
     PreparedSignal o;
     float4 center = gStorageTextures[texture][uint2(pixel)];
-    o.restart = !all(isfinite(center.rgb));
+    o.restart = !all(isfinite(center));
     float3 x = o.restart ? float3(0.0) : center.rgb;
     float sum = 0.0;
     float sum2 = 0.0;
@@ -57,16 +58,9 @@ PreparedSignal prepareSignal(uint texture, int2 pixel, int2 extent)
             count += 1.0;
         }
     }
-    float l = luminance(x);
-    if (count > 0.0 && l > 0.0)
-    {
-        float mean = sum / count;
-        float limit = mean + kFireflySigmas * sqrt(max(sum2 / count - mean * mean, 0.0));
-        x = l > limit ? x * (limit / l) : x;
-        l = min(l, limit);
-    }
     o.value = float4(x, o.restart ? kMaxHitDistance : clampHitDistance(center.a));
-    o.moments = float2(sum + l, sum2 + l * l) / (count + 1.0);
+    o.moments = float2(sum, sum2) / max(count, 1.0);
+    o.centerWeight = rcp(count + 1.0);
     return o;
 }
 
@@ -85,49 +79,63 @@ struct TemporalOut
 // its (m1, m2). A non-finite input restarts the history: length 0, so the next sample replaces it.
 // `lengthScale` < 1 cuts the history length after an internal-extent change (§7.3).
 TemporalOut temporalSignal(PreparedSignal input, uint slowIn, float2 fastIn, float2 momentsIn, DnTaps taps,
-                           float maxLength, float lengthScale, inout Random random)
+                           float maxLength, float lengthScale, float3 stable, bool sparse, inout Random random)
 {
     float hd = input.value.a;
     float3 x = input.value.rgb;
     float l = luminance(x);
-    float length = 0.0;
-    float3 slow = x;
-    float fast = l;
-    float2 moments = float2(l, l * l);
+    float4 history = float4(0.0);
     if (taps.count > 0 && !input.restart)
     {
-        float4 s = fetchTaps(slowIn, taps);
-        length = s.a * lengthScale;
-        slow = s.rgb;
-        fast = fastIn.x;
-        moments = momentsIn;
+        history = fetchTaps(slowIn, taps);
     }
+    float length = history.a * lengthScale;
+    // An isolated sun sample can be the only nonzero contribution in a 3×3 block. Trust
+    // repeated returns at this pixel even when all eight neighbors happen to be dark.
+    float mean = input.moments.x;
+    float spatialVariance = max(input.moments.y - mean * mean, 0.0);
+    float previousVariance = max(momentsIn.y - momentsIn.x * momentsIn.x, 0.0);
+    float limit = mean + kFireflySigmas * sqrt(spatialVariance);
+    if (sparse && length > 0.0)
+    {
+        limit = max(limit, 10.0 * (max(momentsIn.x, luminance(stable)) + sqrt(previousVariance)));
+    }
+    if (l > limit)
+    {
+        x *= limit / l;
+        l = limit;
+    }
+    // History fix: use the reprojected, spatially reconstructed estimate as a prior until
+    // the raw average has enough samples. Never seed a disocclusion from invalid taps.
+    // Retain a weak recurrent blur after warmup; strong feedback would erase highlights.
+    float fix = sparse ? lerp(0.7, 0.025, saturate(length / 6.0)) : 0.0;
+    float3 slow = lerp(history.rgb, stable, fix);
+    float fast = fastIn.x;
+    float2 moments = momentsIn;
     float newLength = min(length + 1.0, maxLength);
     float a = 1.0 / newLength;
     slow = lerp(slow, x, a);
     fast = lerp(fast, l, 1.0 / min(length + 1.0, kFastMaxLength));
-    float previousVariance = max(moments.y - moments.x * moments.x, 0.0);
-    moments = lerp(moments, float2(l, l * l), a);
-    // Per-sample variance: temporal moments, or the 3×3 spatial estimate while the history is short.
-    float2 m = newLength < kFastMaxLength ? input.moments : moments;
+    float2 sampleMoments = float2(l, l * l);
+    moments = lerp(moments, sampleMoments, a);
+    float2 spatial = lerp(input.moments, sampleMoments, input.centerWeight);
+    float2 m = newLength < kFastMaxLength ? spatial : moments;
     float sampleVariance = max(m.y - m.x * m.x, 0.0);
+    spatialVariance = max(spatial.y - spatial.x * spatial.x, 0.0);
 
-    // Antilag: a slow history more than 2σ away from the fast one is pulled back and shortened,
-    // with σ the deviation of the fast history's mean of up to kFastMaxLength samples. After a
-    // lighting step the temporal moments mix both levels and their variance grows with the step
-    // itself, which would widen the window enough to hide the lag. The per-sample variance is
-    // therefore the least of the updated moments, the moments before this sample (the old level's
-    // noise, which detects a brightening) and the current 3×3 spatial variance (the new level's
-    // noise, which detects a darkening).
-    float spatialVariance = max(input.moments.y - input.moments.x * input.moments.x, 0.0);
+    // Fast EMA alpha=1/3 has variance v/5 for IID inputs. A single dark 3×3 block is
+    // not evidence of a light switch on a glossy lobe: include both temporal estimates
+    // and require spatial corroboration. Keep the original quick response on diffuse.
     float variance = min(min(sampleVariance, previousVariance), spatialVariance);
-    float sigma = sqrt(variance / min(length + 1.0, kFastMaxLength));
+    float threshold = kAntilagSigmas * sqrt(variance / min(length + 1.0, kFastMaxLength));
     float ls = luminance(slow);
-    if (abs(ls - fast) > kAntilagSigmas * sigma)
+    if (sparse)
     {
-        // Rescaled onto the fast history itself: a slow history left at the band edge would carry
-        // a 2σ bias that the restarted 1/n average sheds only harmonically.
-        slow = ls > 0.0 ? slow * (fast / ls) : x;
+        threshold = 3.0 * sqrt(max(previousVariance, sampleVariance) / 5.0 + spatialVariance / 9.0);
+    }
+    if (abs(ls - fast) > threshold && (!sparse || (fast - ls) * (spatial.x - ls) > 0.0))
+    {
+        slow = ls > 0.0 ? min(slow * (fast / ls), float3(kMaxSignal)) : x;
         newLength = min(newLength, kFastMaxLength);
     }
     // f16 storage: stochastic rounding keeps the long exponential average unbiased.
@@ -137,8 +145,7 @@ TemporalOut temporalSignal(PreparedSignal input, uint slowIn, float2 fastIn, flo
     o.slow = float4(slow, input.restart ? 0.0 : newLength);
     o.fast = float2(fast, hd);
     o.moments = float2(moments.x, sqrt(max(moments.y - moments.x * moments.x, 0.0)));
-    // The slow history averages newLength samples: the filter's edge-stopping uses the variance of
-    // that mean.
+    // Approximate standard error; recurrent feedback and reservoir reuse correlate samples.
     o.filtered = float4(slow, sqrt(sampleVariance / newLength));
     return o;
 }
@@ -197,6 +204,8 @@ void dnTemporalMain(uint3 id : SV_DispatchThreadID)
     specularTaps.count = 0;
     float4 momentsIn = float4(0.0);
     float4 fastIn = float4(0.0);
+    float specularMaxLength = 1.0;
+    bool glossy = current.roughness >= kMirrorRoughness && current.roughness < kDnGlossyLimit;
     if (p.reset == 0)
     {
         // The histories live on the unjittered pixel grid (§7.1): pixel p holds the mean over the
@@ -205,15 +214,19 @@ void dnTemporalMain(uint3 id : SV_DispatchThreadID)
         // edges over several pixels under TAAU.
         float2 unjitter = frame.jitter * float2(frame.prevInternalExtent) / float2(frame.extent) - frame.prevJitter;
         float2 surfacePixel = previousPixel(frame, id.xy, gStorageTextures[p.motion][id.xy].xy) - unjitter;
-        float3 specularPixel = specularPrevPixel(frame, p.surfaces, surfacePixel, unjitter, p.fastIn, current,
-                                                 specularInput.value.a);
-        // Rough or rejected virtual motion falls back to the surface motion: reuse its taps.
-        bool shared = all(specularPixel.xy == surfacePixel);
         diffuseTaps = historyTaps(frame, p.surfaces, p.guide, current, surfacePixel);
-        specularTaps = shared ? diffuseTaps : historyTaps(frame, p.surfaces, p.guide, current, specularPixel.xy);
-        specularTaps.count = specularPixel.z > 0.0 ? specularTaps.count : 0;
         momentsIn = fetchMoments(p.momentsIn, diffuseTaps);
         fastIn = fetchTaps(p.fastIn, diffuseTaps);
+        if (glossy && diffuseTaps.count > 0 && !specularInput.restart)
+        {
+            float depth = length(current.position);
+            float f = lerp(reflectionFraction(fastIn.w, depth), reflectionFraction(specularInput.value.a, depth), 0.25);
+            specularInput.value.a = clampHitDistance(depth * f / max(1.0 - f, 1e-6));
+        }
+        float2 specularPixel = specularPrevPixel(frame, p.surfaces, surfacePixel, unjitter, p.fastIn, current,
+                                                 specularInput.value.a, specularMaxLength);
+        bool shared = all(specularPixel == surfacePixel);
+        specularTaps = shared ? diffuseTaps : historyTaps(frame, p.surfaces, p.guide, current, specularPixel);
         if (!shared)
         {
             momentsIn.zw = fetchMoments(p.momentsIn, specularTaps).zw;
@@ -221,18 +234,25 @@ void dnTemporalMain(uint3 id : SV_DispatchThreadID)
         }
     }
     // dn_stabilize's history, reprojected here so the taps are tested once.
-    gStorageTextures[p.stableOut.diffuse][id.xy] =
-        reprojectStable(p.stableIn.diffuse, diffuseTaps, diffuseInput.restart);
-    gStorageTextures[p.stableOut.specular][id.xy] =
-        reprojectStable(p.stableIn.specular, specularTaps, specularInput.restart);
+    float4 diffuseStable = reprojectStable(p.stableIn.diffuse, diffuseTaps, diffuseInput.restart);
+    gStorageTextures[p.stableOut.diffuse][id.xy] = diffuseStable;
+    float4 specularStable = reprojectStable(p.stableIn.specular, specularTaps, specularInput.restart);
+    gStorageTextures[p.stableOut.specular][id.xy] = specularStable;
     Random random = Random(id.xy, frame.frameIndex, 11);
-    float specularMaxLength = lerp(6.0, kDiffuseMaxLength, smoothstep(0.05, 0.5, current.roughness));
     // A dynamic-resolution step changes every pixel's footprint: half the history survives it.
     float lengthScale = all(frame.extent == frame.prevInternalExtent) ? 1.0 : 0.5;
+    // Thin-wall transport samples opposite hemispheres stochastically. Its diffuse
+    // returns can be as sparse as glossy ones; keep ordinary diffuse shadows responsive.
+    uint material = frame.instances[current.instance].material;
+    bool thin = false;
+    if ((frame.materials[material].flags & kMaterialExtension) != 0)
+    {
+        thin = frame.materialExtensions[material].diffuseTransmission > 0.0;
+    }
     TemporalOut d = temporalSignal(diffuseInput, p.slowIn.diffuse, fastIn.xy, momentsIn.xy, diffuseTaps,
-                                   kDiffuseMaxLength, lengthScale, random);
+                                   kDiffuseMaxLength, lengthScale, diffuseStable.rgb, thin, random);
     TemporalOut s = temporalSignal(specularInput, p.slowIn.specular, fastIn.zw, momentsIn.zw, specularTaps,
-                                   specularMaxLength, lengthScale, random);
+                                   specularMaxLength, lengthScale, specularStable.rgb, glossy, random);
     gStorageTextures[p.slowOut.diffuse][id.xy] = d.slow;
     gStorageTextures[p.slowOut.specular][id.xy] = s.slow;
     gStorageTextures[p.fastOut][id.xy] = float4(d.fast, s.fast);

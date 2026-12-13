@@ -264,7 +264,9 @@ DiEval evaluateSample(FrameConstants* frame, DiSample s, DiReceiver r)
     {
         return e;
     }
-    BsdfValue f = evaluateLobes(directLobes(r), r.material.normal, r.v, e.direction);
+    // The sky's reflection in glossy lobes belongs to spec_trace (§4.3).
+    BsdfLobes lobes = s.light == kDiLightSky ? routeSpecular(r.lobes, kSkyGlossyRoughness, 2.0, true) : directLobes(r);
+    BsdfValue f = evaluateLobes(lobes, r.material.normal, r.v, e.direction);
     e.diffuse = f.diffuse * incident;
     e.specular = f.specular * incident;
     e.value = e.diffuse + e.specular;
