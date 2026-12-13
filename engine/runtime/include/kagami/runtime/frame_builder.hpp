@@ -46,9 +46,11 @@ private:
                                         const AssetLibrary& assets, renderer::Renderer& renderer);
     [[nodiscard]] renderer::Placement previousOf(std::uint64_t key,
                                                  const renderer::Placement& current) const;
-    /// Advances every emitter's particles by `dt` seconds and fills particles_.
-    [[nodiscard]] Result<void> addParticles(const World& world, const AssetLibrary& assets,
-                                            float dt);
+    /// Fills emitters_ bindings: every emitter entity with its resolved texture. Runs before
+    /// build changes any history, so a failed build leaves the next one unaffected.
+    [[nodiscard]] Result<void> resolveEmitters(const World& world, const AssetLibrary& assets);
+    /// Advances every resolved emitter's particles by `dt` seconds and fills particles_.
+    void addParticles(const World& world, float dt);
 
     renderer::MeshId panel_;
     std::vector<renderer::InstanceDesc> instances_;
@@ -78,6 +80,7 @@ private:
     };
     /// Per emitter entity (packed handle); cleared whenever the world revision changes.
     std::map<std::uint64_t, EmitterState> emitters_;
+    std::vector<std::pair<Entity, renderer::ImageId>> emitterBindings_;
     std::vector<renderer::ParticleDesc> particles_;
     /// Simulation time of the last build, seconds.
     std::optional<double> particleTime_;

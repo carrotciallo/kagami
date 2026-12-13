@@ -188,6 +188,9 @@ TEST_CASE("a cooked scene's IES profile, gobo and particle texture reach the fra
                 &png, 4, 4, 4, rgba.data(), 16) != 0);
     write("gobo.png", png);
     writeText("gobo.png.meta.json", std::format(R"({{"guid": "{}"}})", toString(gobo)));
+    const Guid spark = deriveGuid(Guid{}, "light-assets-spark"); // Cooked, not in the scene.
+    write("spark.png", png);
+    writeText("spark.png.meta.json", std::format(R"({{"guid": "{}"}})", toString(spark)));
     writeText("scene.scene.json",
               std::format(R"({{"schema_version": 6, "resources": {{}}, "entities": [)"
                           R"({{"id": 1, "components": {{"Transform": {{}}, "Light": {{)"
@@ -198,7 +201,7 @@ TEST_CASE("a cooked scene's IES profile, gobo and particle texture reach the fra
                           toString(profile), toString(gobo), toString(gobo)));
     writeText("scene.scene.json.meta.json", std::format(R"({{"guid": "{}"}})", toString(scene)));
     auto cooker = value(cooker::Cooker::open({.sourceRoot = source, .outDir = out}), "open");
-    CHECK(value(cooker.cookAll(), "cookAll").misses == 3);
+    CHECK(value(cooker.cookAll(), "cookAll").misses == 4);
 
     RendererFixture fixture;
     runtime::AssetLibrary assets = value(runtime::AssetLibrary::open(out), "open");
@@ -283,6 +286,23 @@ TEST_CASE("a cooked scene's IES profile, gobo and particle texture reach the fra
     REQUIRE_FALSE(respawned.empty());
     CHECK(respawned.front().texture == recooked.value_or(renderer::ImageId{}));
     CHECK(value(assets.reload(*fixture.renderer), "reload") == 0);
+
+    // A build that fails on an unresolved particle texture changes no history: once the texture
+    // is resident, the retry still resets for the edit that preceded the failure.
+    unwrap(world.apply(runtime::SpawnEntity{
+               .name = "sparks",
+               .particleEmitter = runtime::ParticleEmitter{.rate = 600.0F, .texture = spark}}),
+           "apply");
+    unwrap(fixture.device->beginFrame(), "beginFrame");
+    CHECK_FALSE(builder.build(world, assets, *fixture.renderer).has_value());
+    const renderer::ImageId sparkImage = value(assets.loadImage(*fixture.renderer, spark), "load");
+    const renderer::FrameDesc retried =
+        value(builder.build(world, assets, *fixture.renderer), "build");
+    CHECK(retried.resetHistory);
+    unwrap(fixture.renderer->renderFrame(retried, {.extent = kExtent}), "renderFrame");
+    const std::vector<renderer::ParticleDesc> sparks = particlesAfter(1);
+    CHECK(std::ranges::any_of(
+        sparks, [&](const renderer::ParticleDesc& p) { return p.texture == sparkImage; }));
     unwrap(fixture.device->waitIdle(), "waitIdle");
     std::filesystem::remove_all(root);
 }

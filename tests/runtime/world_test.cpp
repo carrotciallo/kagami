@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // World command, transaction and replay tests (docs/prototype.md A6, A7).
+#include "particle_step.hpp"
+
 #include <kagami/core/jobs.hpp>
+#include <kagami/core/random.hpp>
 #include <kagami/runtime/replay.hpp>
 #include <kagami/runtime/world.hpp>
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <ostream>
 #include <utility>
@@ -276,6 +281,55 @@ TEST_CASE("a static entity renders its stored transform at every interpolation a
         CHECK(rendered.rotation == stored.rotation);
         CHECK(rendered.scale == stored.scale);
     }
+}
+
+namespace {
+
+struct TestParticle {
+    Vec3d position;
+    Vec3 velocity;
+    float age = 0.0F;
+    float rotation = 0.0F;
+};
+struct TestEmitterState {
+    std::vector<TestParticle> particles;
+    Pcg32 random{1, 0x9E3779B97F4A7C15ULL};
+    double carry = 0.0;
+};
+
+} // namespace
+
+TEST_CASE("particle steps spawn only live births and bound their work") {
+    const auto step = [](ParticleEmitter emitter, float dt, int steps = 1) {
+        TestEmitterState state;
+        const auto budget = static_cast<std::size_t>(std::ceil(emitter.rate * emitter.lifetime));
+        for (int i = 0; i < steps; ++i) {
+            stepEmitter(emitter, Transform{}, dt, state);
+            CHECK(state.particles.size() <= budget);
+            CHECK(state.carry >= 0.0);
+            CHECK(state.carry < 1.0);
+        }
+        for (const TestParticle& p : state.particles) {
+            CHECK(p.age >= 0.0F);
+            CHECK(p.age < emitter.lifetime); // So the opacity ramp age / lifetime stays in [0, 1).
+        }
+        return state;
+    };
+    constexpr float kDt = 1.0F / 60.0F;
+    // dt above the lifetime: of the 10 births due, only those of the last 5 ms are alive.
+    CHECK(step(ParticleEmitter{.rate = 600.0F, .lifetime = 0.005F}, kDt).particles.size() == 3);
+    // dt below and equal to the lifetime: every birth due lives.
+    CHECK(step(ParticleEmitter{.rate = 600.0F, .lifetime = 1.0F}, kDt).particles.size() == 10);
+    CHECK(step(ParticleEmitter{.rate = 600.0F, .lifetime = kDt}, kDt).particles.size() == 10);
+    // Zero dt spawns nothing and carries nothing.
+    const TestEmitterState still = step(ParticleEmitter{.rate = 600.0F, .lifetime = 1.0F}, 0.0F);
+    CHECK(still.particles.empty());
+    CHECK(still.carry == 0.0);
+    // Saturation: the budget holds even when the births due dwarf it.
+    CHECK(step(ParticleEmitter{.rate = 4096.0F, .lifetime = 1.0F}, 0.25F, 8).particles.size() ==
+          4096);
+    const ParticleEmitter burst{.rate = 1.0e9F, .lifetime = 4.0e-6F};
+    CHECK(step(burst, 0.25F).particles.size() >= 3999); // About rate * lifetime = 4000.
 }
 
 } // namespace kagami::runtime
