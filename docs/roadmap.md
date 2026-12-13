@@ -237,6 +237,7 @@ A recorded LLM-driven session (Claude over stdio, `kagami_mirror0 --offscreen --
 - **M7**: the `Fog` resource (density, height falloff, albedo, `g`; schema v7) and the reference path tracer's analytic exponential-height fog are done, gated on Beer–Lambert transmittance and single scattering (taken over from #46). The froxel path (in-scattering with multiple scattering by feedback, temporal blend, front-to-back integration, fog-lit GI and specular segments) passes the fog FLIP gate at 0.057 for 0.82 ms. **Open**: the Medium-tier grid and skipping froxels beyond the maximum depth.
 - **M8**: AgX and peak-aware HDR color math (`core`, #31) and the Wayland `wp-color-management-v1` peak-luminance query (`platform`, #30) have landed. Energy-conserving bloom (#88), lens-flare ghosts (#89) the `Camera` lens and shutter fields (schema v8, #90) and thin-lens DoF with tilt-shift are done. **Open**: scRGB output, DRT presets, AgX in the output pass, auto-exposure, glare, vignette and motion blur.
 - **M9**: not started.
+- **Stylized lighting** ([RFC 0003](rfc/0003-stylized-lighting.md), accepted 2026-12-13): toon remap of ray-traced lighting, outlines and art-directed lights, tested on VRoid's CC0 sample avatars. S0 (DRT presets and looks) follows #80; S1–S5 follow M8 and yield to RFC 0002 where they compete for the denoiser.
 - **Hardware**: M0–M4 pass the split validation suites on Intel Arc B390 (#29). The ANV lighting-time tail after M5 is under investigation (#39). A static-light history bug found there is fixed in #61.
 
 **Exit criteria**
