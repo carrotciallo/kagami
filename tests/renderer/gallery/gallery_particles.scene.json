@@ -1,0 +1,279 @@
+{
+  "schema_version": 8,
+  "resources": {
+    "Camera": {
+      "position": [
+        0.0,
+        0.8,
+        3.4
+      ],
+      "rotation": [
+        -0.04843985050191274,
+        -0.0,
+        -0.0,
+        0.9988261014227413
+      ],
+      "verticalFov": 0.55,
+      "ev100": 9.5
+    },
+    "Environment": {
+      "mode": "Atmosphere"
+    }
+  },
+  "entities": [
+    {
+      "id": 1,
+      "components": {
+        "Name": {
+          "value": "floor"
+        },
+        "Transform": {
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "40910490-932a-58b0-b856-d341920c2e48"
+        }
+      }
+    },
+    {
+      "id": 2,
+      "components": {
+        "Name": {
+          "value": "glass_clear"
+        },
+        "Transform": {
+          "position": [
+            -0.9,
+            0.35,
+            0.2
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "533dcd22-d4fe-5e03-a39e-b138f0b8f51c"
+        }
+      }
+    },
+    {
+      "id": 3,
+      "components": {
+        "Name": {
+          "value": "glass_water"
+        },
+        "Transform": {
+          "position": [
+            0.0,
+            0.35,
+            0.2
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "38210e4c-930f-544d-b789-0ec4db911444"
+        }
+      }
+    },
+    {
+      "id": 4,
+      "components": {
+        "Name": {
+          "value": "glass_frosted"
+        },
+        "Transform": {
+          "position": [
+            0.9,
+            0.35,
+            0.2
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "832d63d6-1b95-548e-933c-cea652ca283a"
+        }
+      }
+    },
+    {
+      "id": 5,
+      "components": {
+        "Name": {
+          "value": "embers"
+        },
+        "Transform": {
+          "position": [
+            -0.45,
+            0.05,
+            -0.3
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "ParticleEmitter": {
+          "rate": 600.0,
+          "lifetime": 1.0,
+          "speed": 1.4,
+          "coneAngle": 0.35,
+          "acceleration": [
+            0.0,
+            -0.8,
+            0.0
+          ],
+          "sizeStart": 0.025,
+          "sizeEnd": 0.01,
+          "colorStart": [
+            1.0,
+            0.6,
+            0.2
+          ],
+          "colorEnd": [
+            0.6,
+            0.1,
+            0.02
+          ],
+          "opacityStart": 1.0,
+          "opacityEnd": 0.0,
+          "emission": [
+            1500.0,
+            450.0,
+            80.0
+          ]
+        }
+      }
+    },
+    {
+      "id": 6,
+      "components": {
+        "Name": {
+          "value": "smoke"
+        },
+        "Transform": {
+          "position": [
+            0.45,
+            0.05,
+            0.7
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "ParticleEmitter": {
+          "rate": 120.0,
+          "lifetime": 1.0,
+          "speed": 0.5,
+          "coneAngle": 0.3,
+          "acceleration": [
+            0.0,
+            0.6,
+            0.0
+          ],
+          "sizeStart": 0.15,
+          "sizeEnd": 0.5,
+          "colorStart": [
+            0.6,
+            0.6,
+            0.62
+          ],
+          "colorEnd": [
+            0.4,
+            0.4,
+            0.42
+          ],
+          "opacityStart": 0.45,
+          "opacityEnd": 0.0
+        }
+      }
+    },
+    {
+      "id": 7,
+      "components": {
+        "Name": {
+          "value": "sun"
+        },
+        "Transform": {
+          "position": [
+            0,
+            10,
+            0
+          ],
+          "rotation": [
+            -0.003030578573736884,
+            -0.984657762021401,
+            -0.01718726516815697,
+            0.17362173020838773
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Light": {
+          "kind": "Sun",
+          "intensity": 100000.0,
+          "angularRadius": 0.004654
+        }
+      }
+    }
+  ]
+}
