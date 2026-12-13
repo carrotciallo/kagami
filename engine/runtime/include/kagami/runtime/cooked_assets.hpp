@@ -47,7 +47,13 @@ struct CookedModel {
     Vec3 boundsMax;
     std::vector<cooked::Material> materials;
     std::vector<cooked::Part> parts; ///< Part::material indexes `materials`.
+    /// Toon parameters (RFC 0003 §3.1), at most one per material, sorted by material.
+    std::vector<cooked::ToonMaterial> toon;
 };
+
+/// Checks the documented ranges of one toon record (cooked::ToonMaterial); the cooker applies it
+/// to imported and overridden values, the reader to every record it loads.
+[[nodiscard]] Result<void> validateToon(const cooked::ToonMaterial& toon);
 
 [[nodiscard]] std::vector<std::byte> writeCookedModel(const CookedModel& model);
 [[nodiscard]] Result<CookedModel> readCookedModel(std::span<const std::byte> bytes);

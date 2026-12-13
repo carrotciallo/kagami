@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <numbers>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace kagami::test {
@@ -69,6 +70,65 @@ struct QuadScene {
 };
 
 } // namespace
+
+TEST_CASE("destroying a renderer retires its frame histories on a surviving device" *
+          doctest::test_suite("gpu-smoke")) {
+    RendererFixture f;
+    f.renderer.reset();
+    unwrap(f.device->waitIdle(), "retire initial renderer");
+    const auto baseline = f.device->memoryStats();
+    const auto camera = cameraAt({0.0, 0.0, 2.0});
+    const auto placement = placeAt({});
+
+    const auto probeDescriptorSlots = [&] {
+        // Hold each allocation so a leaked slot in this range pushes the highest index up.
+        // The probe covers more slots than the small frame below uses at once.
+        std::array<rhi::TextureHandle, 128> probes;
+        std::array<std::uint32_t, 2> highest{};
+        for (auto& probe : probes) {
+            probe = value(f.device->createTexture(
+                              {.width = 1,
+                               .height = 1,
+                               .format = rhi::Format::Rgba16Float,
+                               .usage = rhi::TextureUsage::Sampled | rhi::TextureUsage::Storage}),
+                          "allocate descriptor probe");
+            highest[0] = std::max(highest[0], f.device->sampledIndex(probe));
+            highest[1] = std::max(highest[1], f.device->storageIndex(probe));
+        }
+        for (const auto probe : probes) {
+            f.device->destroyTexture(probe);
+        }
+        unwrap(f.device->waitIdle(), "retire descriptor probes");
+        return highest;
+    };
+    const auto baselineSlots = probeDescriptorSlots();
+
+    for (const bool taau : {false, true}) {
+        CAPTURE(taau);
+        f.renderer =
+            value(renderer::Renderer::create(*f.device, {.shaderDirectory = KAGAMI_SHADER_DIR}),
+                  "recreate renderer");
+        const renderer::InstanceDesc glass{
+            .mesh = f.addMesh(makeQuad()),
+            .material = f.addMaterial({.metallic = 0.0F, .roughness = 0.1F, .transmission = 1.0F}),
+            .current = placement,
+            .previous = placement};
+        renderer::FrameDesc frame{
+            .camera = camera, .previousCamera = camera, .instances = std::span(&glass, 1)};
+        if (taau) {
+            frame.upscaling = renderer::Taau{.renderScale = 0.5F};
+        }
+        (void)f.render(frame, {.extent = kExtent, .readbacks = Readback::Display});
+        f.renderer.reset();
+        unwrap(f.device->waitIdle(), "retire frame histories");
+        const auto current = f.device->memoryStats();
+        for (std::size_t i = 0; i < baseline.categories.size(); ++i) {
+            CAPTURE(i);
+            CHECK(current.categories.at(i).used == baseline.categories.at(i).used);
+        }
+        CHECK(probeDescriptorSlots() == baselineSlots);
+    }
+}
 
 TEST_CASE("failed readback growth preserves the last submitted pixels" *
           doctest::test_suite("gpu-smoke")) {

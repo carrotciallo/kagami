@@ -97,6 +97,18 @@ Renderer::Impl::~Impl() {
         device->destroyBuffer(diHistory[i].buffer);
         device->destroyBuffer(giHistory[i].buffer);
     }
+    for (const auto& set : denoiser) {
+        for (const HistoryTexture& entry : set) {
+            device->destroyTexture(entry.texture);
+        }
+    }
+    for (const auto& set :
+         {&taauHistory, &translucentHistory, &translucentInstances, &translucentAnchors}) {
+        for (const HistoryTexture& entry : *set) {
+            device->destroyTexture(entry.texture);
+        }
+    }
+    device->destroyBuffer(translucentGain.buffer);
     device->destroyBuffer(radianceCache);
     device->destroyBuffer(cacheStaging);
     for (const rhi::BufferHandle buffer : aces) {
