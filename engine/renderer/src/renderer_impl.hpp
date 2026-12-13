@@ -306,8 +306,6 @@ struct FrameIds {
     std::array<std::array<rg::TextureId, 2>, 2> dnScratch;
     rg::TextureId historyIn;
     rg::TextureId historyOut;
-    rg::TextureId distanceIn;
-    rg::TextureId distanceOut;
     rg::BufferId diHistoryIn;   ///< gpu::DiHistory per pixel, previous frame.
     rg::BufferId diHistoryOut;  ///< gpu::DiHistory per pixel, this frame.
     rg::BufferId diTiles;       ///< gpu::DiTileSample[kDiTileCount * kDiTileSize], this frame.
@@ -443,8 +441,7 @@ struct Renderer::Impl {
     std::uint64_t historyLighting = 0;
     std::uint64_t frameLighting = 0;
     platform::Extent historyExtent;
-    std::array<HistoryTexture, 2> history{};  ///< Rgba32Float ping-pong.
-    std::array<HistoryTexture, 2> distance{}; ///< R32Float ping-pong.
+    std::array<HistoryTexture, 2> history{}; ///< Rgba32Float ping-pong.
     std::uint32_t historyParity = 0;
     /// Created by the first Temporal frame; denoiserValid when the previous frame wrote them.
     std::array<std::array<HistoryTexture, kDenoiserTextureCount>, 2> denoiser{};
@@ -525,7 +522,6 @@ struct Renderer::Impl {
     /// (§5.2.1); it advances every frame. The rates are giRate and historyGiRate.
     std::uint32_t giPhase = 0;
     std::uint32_t prevGiPhase = 0;
-    std::uint32_t spatialEnabled = 0;
     std::uint32_t view = gpu::kViewLit;
     gpu::EncodeParams encode{};
     std::array<std::uint32_t, 2> pickPixel{};

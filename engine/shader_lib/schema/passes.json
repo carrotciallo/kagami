@@ -25,21 +25,16 @@
       "doc": "Particles per mesh workgroup of the particle draw (4 vertices and 2 triangles each)."
     },
     {
-      "name": "kAccumulateTemporal",
-      "type": "uint32",
-      "value": 0,
-      "doc": "AccumulateParams::mode"
-    },
-    {
       "name": "kAccumulateConverge",
       "type": "uint32",
-      "value": 1
+      "value": 1,
+      "doc": "AccumulateParams::mode"
     },
     {
       "name": "kAccumulateMean",
       "type": "uint32",
       "value": 2,
-      "doc": "Temporal lighting averaged with an unbiased 1/N mean of a static view, without the spatial filter (gates)."
+      "doc": "The real-time lighting averaged as an unbiased 1/N mean of a static view (gates)."
     },
     {
       "name": "kDiLightSky",
@@ -725,23 +720,14 @@
           "doc": "FrameConstants"
         },
         {
-          "name": "gbuffer",
-          "type": "GBufferSlots"
-        },
-        {
           "name": "signals",
           "type": "SignalSlots",
-          "doc": "Temporal and Mean: the lighting, recomposed here."
+          "doc": "Mean: the lighting, recomposed here."
         },
         {
           "name": "reference",
           "type": "uint32",
           "doc": "Converge: the reference_pt sample (Rgba32Float, complete radiance)."
-        },
-        {
-          "name": "motion",
-          "type": "uint32",
-          "doc": "Rg32Float, pixels."
         },
         {
           "name": "historyIn",
@@ -753,25 +739,12 @@
           "type": "uint32"
         },
         {
-          "name": "distanceIn",
-          "type": "uint32",
-          "doc": "R32Float"
-        },
-        {
-          "name": "distanceOut",
-          "type": "uint32"
-        },
-        {
           "name": "mode",
           "type": "uint32",
           "doc": "kAccumulate*"
         },
         {
           "name": "reset",
-          "type": "uint32"
-        },
-        {
-          "name": "maxSamples",
           "type": "uint32"
         }
       ]
@@ -799,10 +772,6 @@
           "name": "output",
           "type": "uint32",
           "doc": "Rgba32Float pre-DRT scene radiance."
-        },
-        {
-          "name": "enabled",
-          "type": "uint32"
         }
       ]
     },

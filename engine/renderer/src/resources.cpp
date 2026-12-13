@@ -94,7 +94,6 @@ Renderer::Impl::~Impl() {
     }
     for (std::size_t i = 0; i < history.size(); ++i) {
         device->destroyTexture(history[i].texture);
-        device->destroyTexture(distance[i].texture);
         device->destroyBuffer(diHistory[i].buffer);
         device->destroyBuffer(giHistory[i].buffer);
     }
@@ -470,17 +469,12 @@ Result<void> Renderer::Impl::ensureHistory(platform::Extent extent, bool withDen
         return {};
     }
     // The Mean and Converge accumulation history exists only once such a frame is rendered.
-    for (std::size_t i = 0; i < history.size(); ++i) {
-        auto h = createHistory(*device, extent, rhi::Format::Rgba32Float, "history");
-        if (!h) {
-            return std::unexpected(h.error());
+    for (HistoryTexture& h : history) {
+        auto texture = createHistory(*device, extent, rhi::Format::Rgba32Float, "history");
+        if (!texture) {
+            return std::unexpected(texture.error());
         }
-        history[i].texture = *h;
-        auto d = createHistory(*device, extent, rhi::Format::R32Float, "history_distance");
-        if (!d) {
-            return std::unexpected(d.error());
-        }
-        distance[i].texture = *d;
+        h.texture = *texture;
     }
     return {};
 }
@@ -488,11 +482,9 @@ Result<void> Renderer::Impl::ensureHistory(platform::Extent extent, bool withDen
 Result<void> Renderer::Impl::createReservoirHistory(platform::Extent extent) {
     for (std::size_t i = 0; i < history.size(); ++i) {
         device->destroyTexture(history[i].texture);
-        device->destroyTexture(distance[i].texture);
         device->destroyBuffer(diHistory[i].buffer);
         device->destroyBuffer(giHistory[i].buffer);
         history[i] = {};
-        distance[i] = {};
         diHistory[i] = {};
         giHistory[i] = {};
     }
