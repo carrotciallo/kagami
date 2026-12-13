@@ -192,7 +192,7 @@ not predicted savings. The scopes overlap. Re-measure each change against the sa
 | 1 | Material-class split and lean opaque paths | Six tracing passes cost 46.02 ms. Start with the 7.46 ms GI trace regression, 3 subgroups/SIMD and cache spills. Test specialization against the current layered path, not a rollback. | Low if equivalent; furnace, BRDF, R-GI |
 | 8 | Decouple diffuse GI sampling from native output | GI trace + reuse cost 29.25 ms (51 %). Halving both at ideal linear scaling would save 14.63 ms before reconstruction, insufficient alone. Prototype as a tier: `GiRate` Checkerboard and Quarter ([rendering.md §5.2.1](../rendering.md#521-sparse-gi-rates-quality-tier)). Measured at native 4K: frame 38.64 → 32.79 ms (Checkerboard) and 29.19 ms (Quarter), every gate passing with the Full bounds. | Medium; R-GI, D-a to D-c, T |
 | 2 | Audit visibility and ray budgets | [8×4 GI groups](../rendering.md#522-visibility-and-dispatch-cost) vs `d0d21a0`, native TAAU 1.0: Full frame 10.059 → 9.932 ms at 1080p, 38.756 → 38.211 ms at 4K (trace 9.761 → 9.236, reuse 5.565 → 5.487). GI reuse still needs ~1.93 queries/pixel at 4K: MIS and final visibility differ. Keep first-hit termination, current-frame tests and 8×8 DI candidates/reuse. | Low; R-DI, R-GI |
-| 3 | Reciprocal spatial reuse | GI and DI reuse cost 7.79 and 7.07 ms. Only part is reciprocal. Measure pair communication and MIS weights; no transfer of the paper's 1.63×. | Medium; R-DI, R-GI, D-c |
+| 3 | Reciprocal spatial reuse | **Rejected (2026-12-13).** Both reuses use the reconnection shift, so a shift costs no ray; pairing can only share visibility rays. Ablations at native 4K, `cbd04e3`, release, 3 runs each (2 for the bound): `gi_reuse` 5.42 ms; without its MIS visibility ray 3.57 ms, without the final ray 4.01 ms. In a pair A↔B, A's MIS ray (B → A's sample) is the final ray of B only when B selects A's sample. Skipping every such final ray (biased, as a bound) gives 5.30 ms: −0.12 ms, because a wave saves time only when all its lanes skip. `di_reuse` 5.08 ms, 4.19 ms without both MIS rays; its final ray is the shading shadow ray. Neither bound pays for a thread-per-pair restructure. | — |
 | 7 | Denoiser restructure | 7.42 ms total; temporal alone costs 3.19 ms vs 2.73 for all three filters. Test confidence-based early outs after M6 v2. | Medium; D-a to D-c, T |
 | 6 | BVH quality and ray ordering | GI replay is traversal-sensitive, but repeats do not measure incoherence. Inspect SQTT and BVHs before building a proxy hierarchy; no inline SER. | High; R-GI, T |
 | 4 | Cache prefiltering and short-ray key | Quality first. Training + resolve cost ~1.36 ms; no measurement yet of savings from fewer misses. Do not restore the leaky L + 2 fallback. | Medium; thin-wall R-GI |
@@ -216,14 +216,15 @@ table is written into the LLD (§12) once step 1 of the plan has measured the co
    instruction analysis, RRA and a causal diagnosis of the older tail remain open.
 2. **Low-risk items first**: directions 1 and 2, each gated by every existing quality gate. Speed
    never trades a gate silently.
-3. **Prototypes**: start the tier experiment (8) alongside step 2, then 3 and 7. Investigate
+3. **Prototypes**: start the tier experiment (8) alongside step 2, then 7 (3 was measured and
+   rejected). Investigate
    6 before implementation. Keep 4 as quality work, 5 conditional, 9 time-boxed.
 4. **Gate it**: once step 1 lands, add native-resolution frame targets for 1080p and 4K to the
    LLD (§12) next to the A4 gate. Add a 12 GB memory tier so that native 4K fits.
 
 Placement relative to [rendering.md §13](../rendering.md#13-milestones): steps 1 and 2 start now
 and run alongside M7 (fog) and M8 (output and post-processing), which touch different passes.
-Step 3 (directions 3, 4, 7, 8) lands before M9, because M9 freezes the §12 budgets and runs the
+Step 3 (directions 4, 7, 8) lands before M9, because M9 freezes the §12 budgets and runs the
 external audit; budgets and an audit taken before the lighting passes are restructured would
 have to be redone. Direction 9 is a time-boxed spike after M9. Direction 7 waits for the M6 v2
 denoiser to be accepted.
