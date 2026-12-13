@@ -93,6 +93,55 @@ TEST_CASE("script handlers are stateless and keep their state in components") {
     CHECK(world.registry().get<Light>(a)->intensity == doctest::Approx(50.0F));
 }
 
+// Audit #96 A01: the handler loop must visit every live entity, not stop at the next allocation
+// index (the top of the free list after a removal).
+TEST_CASE("scripts keep running on every entity after removals and slot reuse") {
+    auto jobs = JobSystem::create({.workerCount = 2});
+    REQUIRE(jobs.has_value());
+    auto created = World::create(Registry{}, jobs->get());
+    REQUIRE(created.has_value());
+    World world = std::move(*created);
+    load(world, "counter", std::string(kCounter));
+    const Entity a = spawnScripted(world, "counter");
+    const Entity b = spawnScripted(world, "counter");
+    const Entity c = spawnScripted(world, "counter");
+    const Entity d = spawnScripted(world, "counter");
+    world.tick();
+    REQUIRE(world.apply(RemoveEntity{.entity = a}).has_value());
+    REQUIRE(world.apply(RemoveEntity{.entity = c}).has_value());
+    world.tick();
+    CHECK(stateOf(world, b).values[0] == 2.0);
+    CHECK(stateOf(world, d).values[0] == 2.0);
+
+    // A rolled-back removal leaves every script running.
+    REQUIRE(world.begin());
+    REQUIRE(world.apply(RemoveEntity{.entity = b}).has_value());
+    REQUIRE(world.rollback());
+    world.tick();
+    CHECK(stateOf(world, b).values[0] == 3.0);
+    CHECK(stateOf(world, d).values[0] == 3.0);
+
+    // Replay from a snapshot with holes ticks the same entities as the live world.
+    const Snapshot holes = world.snapshot();
+    std::vector<std::uint64_t> live;
+    for (int i = 0; i < 3; ++i) {
+        world.tick();
+        live.push_back(world.stateHash());
+    }
+    const auto replayed = World::replay(holes, {}, live.size(), jobs->get());
+    REQUIRE(replayed.has_value());
+    CHECK(*replayed == live);
+    CHECK(stateOf(world, b).values[0] == 6.0);
+
+    // A new entity reuses a freed slot; all three run.
+    const Entity e = spawnScripted(world, "counter");
+    world.tick();
+    CHECK(world.scriptErrors().empty());
+    CHECK(stateOf(world, b).values[0] == 7.0);
+    CHECK(stateOf(world, d).values[0] == 7.0);
+    CHECK(stateOf(world, e).values[0] == 1.0);
+}
+
 TEST_CASE("the sandbox has no filesystem, network, wall clock or VM introspection") {
     World world = makeWorld();
     load(world, "probe", R"(

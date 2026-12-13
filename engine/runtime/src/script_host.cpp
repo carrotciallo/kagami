@@ -277,9 +277,9 @@ void ScriptHost::load(std::span<const ScriptSource> scripts) {
 void ScriptHost::run(Registry& registry, std::uint64_t tick, std::vector<ScriptError>& errors) {
     registry_ = &registry;
     tick_ = tick;
-    for (std::uint32_t index = 0; index < registry.nextIndex(); ++index) {
-        const Entity entity = registry.entityAt(index);
-        const Script* script = entity.isValid() ? registry.get<Script>(entity) : nullptr;
+    // Handlers write existing components only; nothing creates entities, so the view stays valid.
+    for (const Entity entity : registry.entities()) {
+        const Script* script = registry.get<Script>(entity);
         if (script == nullptr) {
             continue;
         }
