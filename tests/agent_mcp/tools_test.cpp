@@ -263,6 +263,30 @@ TEST_CASE("messages and transactions are bounded") {
     slow.ok("txn_rollback");
 }
 
+TEST_CASE("a layout row never strands its transaction when the time budget has passed") {
+    Room slow(Policy{.maxTransactionTime = std::chrono::seconds{-1}});
+    floorOf(slow);
+    const std::uint64_t a = slow.spawnBox("a", 0.0, 3.0, 0.0, false);
+    const std::uint64_t b = slow.spawnBox("b", 0.0, 3.0, 0.0, false);
+    const std::string row =
+        std::format(R"({{"ids":[{},{}],"start":[-2,0],"direction":[1,0],"spacing":2}})", a, b);
+    // A private transaction ends within the call: the budget across calls does not apply.
+    const std::size_t journaled = slow.world.journal().size();
+    slow.ok("layout_row", row);
+    CHECK_FALSE(slow.world.transactionOpen());
+    CHECK(slow.world.journal().size() == journaled + 2);
+    CHECK(slow.transform(a).position.x == doctest::Approx(-2.0));
+    // An expired caller transaction refuses the row before moving anything and stays open.
+    slow.ok("txn_begin");
+    CHECK(slow.error("layout_row",
+                     std::format(R"({{"ids":[{},{}],"start":[5,0],"direction":[1,0],"spacing":2}})",
+                                 a, b))
+              .contains("time budget"));
+    CHECK(slow.world.transactionOpen());
+    CHECK(slow.transform(a).position.x == doctest::Approx(-2.0));
+    slow.ok("txn_rollback");
+}
+
 TEST_CASE("layout primitives rest entities on supports and refuse interpenetration") {
     Room room;
     const std::uint64_t floor = floorOf(room);
