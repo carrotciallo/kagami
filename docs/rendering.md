@@ -509,8 +509,10 @@ only further bounces from the cache.
 - The M6 opaque control uses the glass view with transmission zero, 64 TAAU frames at scale 1
   (last 16 averaged) against 1024 spp Converge. With §4.2 temporal visibility and the miss
   bounce below, capped means rose from 0.959 to 0.971 on the floor, 0.943–0.949 to
-  0.964/0.972/0.969 on the spheres and 0.905 to 0.962 on the box (#58). Lower bounds in that
-  order are 0.96, 0.955, 0.96, 0.96 and 0.95; all upper bounds remain 1.05.
+  0.964/0.972/0.969 on the spheres and 0.905 to 0.962 on the box (#58). Sharper TAAU (§7.1,
+  `dn_temporal` on the unjittered grid) stopped the lit floor bleeding into them: 0.968, 0.963,
+  0.970, 0.958 and 0.958 in the same order. Lower bounds are 0.96, 0.955, 0.96, 0.955 and 0.95;
+  all upper bounds remain 1.05.
 - Each vertex adds its indirect estimate, as `uint32` fixed point, to a staging accumulation buffer
   (32 MiB) with `InterlockedAdd`.
 - `cache_resolve` folds the staging sums into an EMA capped at 32 samples, clears the staging
@@ -831,6 +833,12 @@ How the jittered and unjittered matrices are used:
 - `visbuffer` rasterizes with the jittered projection.
 - Motion is computed from the *unjittered* current and previous clip positions.
 - `resolve` reconstructs with the jittered `inverseViewProjection`, matching the rasterized pixels.
+- `dn_temporal` keeps the denoiser histories on the *unjittered* internal grid: it reprojects
+  with the motion alone, so each history texel averages its pixel's samples over the jitter
+  sequence and a still camera reads it texel-exact. Following the jitter (sampling the previous
+  frame at its jittered position) resampled the histories bilinearly every frame and blurred
+  edges over 6–8 pixels under TAAU; the #58 glass shadows read 1.33× their reference mean that
+  way, 0.97× now. The ReSTIR reservoirs still follow the jitter (nearest texel).
 - `pick` no longer reads the VisBuffer. It traces an unjittered primary `RayQuery` at native
   `(u, v)`, so it also sees glass and alpha-blended surfaces.
 
@@ -886,12 +894,12 @@ How the jittered and unjittered matrices are used:
 Converge reference. Static views are measured at frame 32; moving views per frame, at p95 ≤ the
 static bound + 0.03.
 
-| Scale | Mean FLIP | M5 measured (static, dolly p95) |
-| ---: | ---: | ---: |
-| 1.0 | ≤ 0.045 | 0.039, 0.057 |
-| 0.75 | ≤ 0.05 | 0.045, 0.063 |
-| 0.67 | ≤ 0.055 | 0.047, 0.066 |
-| 0.5 | ≤ 0.07 | 0.060, 0.085 |
+| Scale | Mean FLIP | M5 measured (static, dolly p95) | 2026-12-13, before / after unjittered `dn_temporal` (§7.1) |
+| ---: | ---: | ---: | ---: |
+| 1.0 | ≤ 0.045 | 0.039, 0.057 | 0.025, 0.043 / 0.023, 0.042 |
+| 0.75 | ≤ 0.05 | 0.045, 0.063 | 0.033, 0.049 / 0.029, 0.047 |
+| 0.67 | ≤ 0.055 | 0.047, 0.066 | 0.035, 0.052 / 0.030, 0.050 |
+| 0.5 | ≤ 0.07 | 0.060, 0.085 | 0.050, 0.071 / 0.044, 0.070 |
 
 The bounds were calibrated in M5. The original 0.03 and 0.04 at scales 1.0 and 0.75 sit below the
 denoiser's own residual on this view (D-a: 0.051 without TAAU).
@@ -1272,7 +1280,8 @@ grow with the sample count.
     - Glass shadows (#58): floor pixels with opaque-control direct-only Converge luminance
       below 0.01 (2085 pixels). Against glass Converge, the NoUpscale capped mean (last 16 of
       64 frames, 1024 spp references) rose from 0.627 to 0.949 with GI continuation; gate
-      [0.93, 1.05]. TAAU blends lit edges into the mask and is not a transport measurement.
+      [0.93, 1.05]. Under TAAU (scale 1) the same gate holds since `dn_temporal` reprojects on
+      the unjittered grid (§7.1); before, the blurred histories bled lit edges into the mask (1.33).
   - Composite (glass sphere, rough glass block, blended panel on a checkered floor; TAAU at scale
     1, static camera): mean FLIP 0.058, gated at 0.065 within the D-c bound. The same view with an
     opaque sphere measures 0.062: the floor's denoised sun-shadow penumbrae set the level, not the

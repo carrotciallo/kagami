@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 namespace kagami::test {
@@ -293,13 +294,11 @@ TEST_CASE("M6 glass view: indirect light reaches the floor in glass shadows") {
     }();
     const GlassView view;
     const auto reference = view.reference(camera);
-    // TAAU bleeds lit pixels into the shadow. Measure the last 16 frames without upscaling.
+    // The last 16 of 64 frames, without upscaling and through TAAU at scale 1.
     constexpr std::uint32_t kTail = 16;
-    const Run run =
-        runRealtime(view, [&](std::uint32_t) { return camera; }, 64, kTail, renderer::NoUpscale{});
     std::vector<std::size_t> pixels;
     std::vector<double> region;
-    for (std::size_t p = 0; p < run.sum.size(); ++p) {
+    for (std::size_t p = 0; p < reference.radiance.size() / 4; ++p) {
         if (mask.visibility[2 * p] == 0 && luminance(mask.radiance, p) < 0.01) {
             pixels.push_back(p);
             region.push_back(luminance(reference.radiance, p));
@@ -309,15 +308,24 @@ TEST_CASE("M6 glass view: indirect light reaches the floor in glass shadows") {
     const auto middle = region.begin() + static_cast<std::ptrdiff_t>(region.size() / 2);
     std::ranges::nth_element(region, middle);
     const double cap = 4.0 * *middle;
-    double truth = 0.0;
-    double realtime = 0.0;
-    for (const std::size_t p : pixels) {
-        truth += std::min(luminance(reference.radiance, p), cap);
-        realtime += std::min(run.sum[p] / kTail, cap);
+    for (const renderer::Upscaling upscaling :
+         {renderer::Upscaling{renderer::NoUpscale{}},
+          renderer::Upscaling{renderer::Taau{.renderScale = 1.0F}}}) {
+        const Run run =
+            runRealtime(view, [&](std::uint32_t) { return camera; }, 64, kTail, upscaling);
+        double truth = 0.0;
+        double realtime = 0.0;
+        for (const std::size_t p : pixels) {
+            truth += std::min(luminance(reference.radiance, p), cap);
+            realtime += std::min(run.sum[p] / kTail, cap);
+        }
+        // TAAU read 1.33 while dn_temporal followed the jitter (§7.1).
+        const bool taau = std::holds_alternative<renderer::Taau>(upscaling);
+        const std::string_view label = taau ? "TAAU" : "NoUpscale";
+        MESSAGE(label << " glass shadow mean ratio " << realtime / truth);
+        CHECK(realtime / truth >= 0.93);
+        CHECK(realtime / truth <= 1.05);
     }
-    MESSAGE("NoUpscale glass shadow mean ratio " << realtime / truth);
-    CHECK(realtime / truth >= 0.93);
-    CHECK(realtime / truth <= 1.05);
 }
 
 TEST_CASE("M6 opaque control: jittered shadows and sparse GI preserve surface means") {
@@ -328,8 +336,10 @@ TEST_CASE("M6 opaque control: jittered shadows and sparse GI preserve surface me
     const Run run = runRealtime(view, [](std::uint32_t) { return glassCamera(); }, kFrames, kTail);
     const auto stats = perObject(reference, run.sum, run.sum2, kTail);
     // DI temporal visibility raised the floor to 0.959. One bounce on a cache miss (§5.1)
-    // also lifts the spheres from 0.943-0.949 and the box from 0.905 (#58).
-    constexpr std::array<double, kObjects> kMinimum{0.96, 0.955, 0.96, 0.96, 0.95};
+    // also lifts the spheres from 0.943-0.949 and the box from 0.905 (#58). Sharper TAAU (§7.1:
+    // dn_temporal on the unjittered grid) stopped the lit floor bleeding into the objects: the
+    // rough sphere went from 0.964 to 0.958.
+    constexpr std::array<double, kObjects> kMinimum{0.96, 0.955, 0.96, 0.955, 0.95};
     for (std::size_t i = 0; i < kObjects; ++i) {
         CAPTURE(kObjectNames.at(i));
         MESSAGE("opaque mean ratio " << stats.at(i).ratio);
