@@ -130,6 +130,36 @@ TEST_CASE("destroying a renderer retires its frame histories on a surviving devi
     }
 }
 
+TEST_CASE("failed readback growth preserves the last submitted pixels" *
+          doctest::test_suite("gpu-smoke")) {
+    auto budgets = rhi::kDefaultMemoryBudgets;
+    budgets.at(static_cast<std::size_t>(rhi::MemoryCategory::Staging)) = 1U << 20U;
+    RendererFixture f({.memoryBudgets = budgets});
+    const QuadScene scene(f, {}, false);
+    const renderer::FrameTarget small{.extent = kExtent, .readbacks = Readback::Display};
+    const auto initial = f.render(scene.frame, small);
+    REQUIRE_FALSE(initial.display.empty());
+    const auto initialSlot = f.device->frameIndex() % rhi::kFramesInFlight;
+
+    // The staging budget rejects these planes on either frame slot, without a driver OOM.
+    const renderer::FrameTarget large{.extent = {256, 256},
+                                      .readbacks = Readback::Radiance | Readback::Display};
+    for (std::uint32_t i = 0; i < rhi::kFramesInFlight; ++i) {
+        CAPTURE(i);
+        unwrap(f.device->beginFrame(), "begin failed readback frame");
+        const auto failed = f.renderer->renderFrame(scene.frame, large);
+        REQUIRE_FALSE(failed.has_value());
+        REQUIRE((failed.error().code == ErrorCode::OutOfMemory));
+        const auto retained = value(f.renderer->readback(), "read the last submitted frame");
+        CHECK(retained.width == initial.width);
+        CHECK(retained.height == initial.height);
+        CHECK(retained.display == initial.display);
+    }
+    CHECK(f.device->frameIndex() % rhi::kFramesInFlight == initialSlot);
+    const auto recovered = f.render(scene.frame, small);
+    CHECK(recovered.display == initial.display);
+}
+
 TEST_CASE("visbuffer writes instance ids and culls back faces") {
     for (const bool thirdFacesCamera : {false, true}) {
         CAPTURE(thirdFacesCamera);

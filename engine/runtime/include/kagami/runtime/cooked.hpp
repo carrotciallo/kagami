@@ -25,7 +25,7 @@
 namespace kagami::runtime::cooked {
 
 /// Schema version for runtime records.
-inline constexpr std::uint32_t kSchemaVersion = 3U;
+inline constexpr std::uint32_t kSchemaVersion = 4U;
 
 /// 'KMNF'.
 inline constexpr std::uint32_t kManifestMagic = 1179536715U;
@@ -56,6 +56,12 @@ enum class AlphaMode : std::uint32_t {
     Opaque = 0,
     Mask = 1, ///< Alpha-tested against alphaCutoff.
     Blend = 2, ///< Forward-composited translucency (docs/rendering.md §9).
+};
+
+/// Toon shading model (RFC 0003 §3.3).
+// NOLINTNEXTLINE(performance-enum-size): schema enums are 4-byte fields
+enum class ToonModel : std::uint32_t {
+    Generic = 0, ///< Half-Lambert ramp with shading shift and toony factor, shade color and rim; the MToon import target.
 };
 
 /// First record of .kmesh, .kmodel and manifest.bin.
@@ -458,6 +464,81 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] Material& v
     value.diffuseTransmissionColorTexture.high = in.u64(); value.diffuseTransmissionColorTexture.low = in.u64();
 }
 
+/// Toon parameters of one .kmodel material (RFC 0003 §3.1): imported from VRMC_materials_mtoon 1.0 or set by the model's meta. Colors are linear Rec.709; textures are manifest GUIDs (null = none).
+struct ToonMaterial {
+    std::uint32_t material{}; ///< Index into the model's materials.
+    ToonModel model{};
+    Vec3 shadeColor{Vec3{0.0F, 0.0F, 0.0F}}; ///< Color of the shaded side, multiplied by shadeMultiplyTexture.
+    float shadingShift{0.0F}; ///< Moves the lit/shade boundary, [-1, 1].
+    float shadingToony{0.9F}; ///< Hardness of the boundary, [0, 1].
+    float shadingShiftTextureScale{1.0F}; ///< Scale of shadingShiftTexture's R channel.
+    float giEqualization{0.9F}; ///< Flattens the ambient term toward its mean, [0, 1].
+    Vec3 rimColor{Vec3{0.0F, 0.0F, 0.0F}}; ///< Parametric rim color, multiplied by rimMultiplyTexture.
+    float rimLightingMix{1.0F}; ///< Share of the rim scaled by the lighting, [0, 1].
+    float rimFresnelPower{5.0F}; ///< Exponent of the parametric rim, >= 0.
+    float rimLift{0.0F}; ///< Offset of the parametric rim.
+    std::uint32_t padding{};
+    Guid shadeMultiplyTexture{}; ///< RGB: shade color multiplier (sRGB).
+    Guid shadingShiftTexture{}; ///< R: shading shift, scaled by shadingShiftTextureScale.
+    Guid rimMultiplyTexture{}; ///< RGB: rim multiplier (sRGB).
+    Guid shadowMaskTexture{}; ///< R: painted shadow, 0 forces the shade color (not part of MToon).
+};
+
+static_assert(std::is_trivially_copyable_v<ToonMaterial> && std::is_standard_layout_v<ToonMaterial>);
+static_assert(sizeof(ToonMaterial) == 128 && alignof(ToonMaterial) == 8);
+static_assert(offsetof(ToonMaterial, material) == 0);
+static_assert(offsetof(ToonMaterial, model) == 4);
+static_assert(offsetof(ToonMaterial, shadeColor) == 8);
+static_assert(offsetof(ToonMaterial, shadingShift) == 20);
+static_assert(offsetof(ToonMaterial, shadingToony) == 24);
+static_assert(offsetof(ToonMaterial, shadingShiftTextureScale) == 28);
+static_assert(offsetof(ToonMaterial, giEqualization) == 32);
+static_assert(offsetof(ToonMaterial, rimColor) == 36);
+static_assert(offsetof(ToonMaterial, rimLightingMix) == 48);
+static_assert(offsetof(ToonMaterial, rimFresnelPower) == 52);
+static_assert(offsetof(ToonMaterial, rimLift) == 56);
+static_assert(offsetof(ToonMaterial, padding) == 60);
+static_assert(offsetof(ToonMaterial, shadeMultiplyTexture) == 64);
+static_assert(offsetof(ToonMaterial, shadingShiftTexture) == 80);
+static_assert(offsetof(ToonMaterial, rimMultiplyTexture) == 96);
+static_assert(offsetof(ToonMaterial, shadowMaskTexture) == 112);
+
+inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const ToonMaterial& value) {
+    out.u32(value.material);
+    out.u32(static_cast<std::uint32_t>(value.model));
+    out.f32(value.shadeColor.x); out.f32(value.shadeColor.y); out.f32(value.shadeColor.z);
+    out.f32(value.shadingShift);
+    out.f32(value.shadingToony);
+    out.f32(value.shadingShiftTextureScale);
+    out.f32(value.giEqualization);
+    out.f32(value.rimColor.x); out.f32(value.rimColor.y); out.f32(value.rimColor.z);
+    out.f32(value.rimLightingMix);
+    out.f32(value.rimFresnelPower);
+    out.f32(value.rimLift);
+    out.u64(value.shadeMultiplyTexture.high); out.u64(value.shadeMultiplyTexture.low);
+    out.u64(value.shadingShiftTexture.high); out.u64(value.shadingShiftTexture.low);
+    out.u64(value.rimMultiplyTexture.high); out.u64(value.rimMultiplyTexture.low);
+    out.u64(value.shadowMaskTexture.high); out.u64(value.shadowMaskTexture.low);
+}
+
+inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] ToonMaterial& value) {
+    value.material = in.u32();
+    { const std::uint32_t raw = in.u32(); if (raw >= 1U) { in.fail(); } else { value.model = static_cast<ToonModel>(raw); } }
+    value.shadeColor.x = in.f32(); value.shadeColor.y = in.f32(); value.shadeColor.z = in.f32();
+    value.shadingShift = in.f32();
+    value.shadingToony = in.f32();
+    value.shadingShiftTextureScale = in.f32();
+    value.giEqualization = in.f32();
+    value.rimColor.x = in.f32(); value.rimColor.y = in.f32(); value.rimColor.z = in.f32();
+    value.rimLightingMix = in.f32();
+    value.rimFresnelPower = in.f32();
+    value.rimLift = in.f32();
+    value.shadeMultiplyTexture.high = in.u64(); value.shadeMultiplyTexture.low = in.u64();
+    value.shadingShiftTexture.high = in.u64(); value.shadingShiftTexture.low = in.u64();
+    value.rimMultiplyTexture.high = in.u64(); value.rimMultiplyTexture.low = in.u64();
+    value.shadowMaskTexture.high = in.u64(); value.shadowMaskTexture.low = in.u64();
+}
+
 /// One mesh of a .kmodel with its material.
 struct Part {
     Guid mesh{};
@@ -487,20 +568,23 @@ struct ModelHeader {
     Vec3 boundsMax{};
     std::uint32_t materialCount{};
     std::uint32_t partCount{};
+    std::uint32_t toonCount{}; ///< ToonMaterial records after the parts, sorted by material.
 };
 
 static_assert(std::is_trivially_copyable_v<ModelHeader> && std::is_standard_layout_v<ModelHeader>);
-static_assert(sizeof(ModelHeader) == 32 && alignof(ModelHeader) == 4);
+static_assert(sizeof(ModelHeader) == 36 && alignof(ModelHeader) == 4);
 static_assert(offsetof(ModelHeader, boundsMin) == 0);
 static_assert(offsetof(ModelHeader, boundsMax) == 12);
 static_assert(offsetof(ModelHeader, materialCount) == 24);
 static_assert(offsetof(ModelHeader, partCount) == 28);
+static_assert(offsetof(ModelHeader, toonCount) == 32);
 
 inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const ModelHeader& value) {
     out.f32(value.boundsMin.x); out.f32(value.boundsMin.y); out.f32(value.boundsMin.z);
     out.f32(value.boundsMax.x); out.f32(value.boundsMax.y); out.f32(value.boundsMax.z);
     out.u32(value.materialCount);
     out.u32(value.partCount);
+    out.u32(value.toonCount);
 }
 
 inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] ModelHeader& value) {
@@ -508,6 +592,7 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] ModelHeader
     value.boundsMax.x = in.f32(); value.boundsMax.y = in.f32(); value.boundsMax.z = in.f32();
     value.materialCount = in.u32();
     value.partCount = in.u32();
+    value.toonCount = in.u32();
 }
 
 /// Header of a .kies; kLightProfileWidth x kLightProfileHeight R16F values of candela / peak follow, row-major by theta, at cell centers.
@@ -548,6 +633,11 @@ inline constexpr std::array<reflect::EnumValue, 3> kAlphaModeValues{{
     {.name = "Blend", .value = 2},
 }};
 inline constexpr reflect::EnumInfo kAlphaModeEnum{.name = "AlphaMode", .values = kAlphaModeValues};
+
+inline constexpr std::array<reflect::EnumValue, 1> kToonModelValues{{
+    {.name = "Generic", .value = 0},
+}};
+inline constexpr reflect::EnumInfo kToonModelEnum{.name = "ToonModel", .values = kToonModelValues};
 
 inline constexpr std::array<reflect::FieldInfo, 2> kFileHeaderFields{{
     {.name = "magic", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},
@@ -654,6 +744,26 @@ inline constexpr std::array<reflect::FieldInfo, 47> kMaterialFields{{
 }};
 inline constexpr reflect::TypeInfo kMaterialInfo{.name = "Material", .size = 432, .alignment = 8, .fields = kMaterialFields};
 
+inline constexpr std::array<reflect::FieldInfo, 16> kToonMaterialFields{{
+    {.name = "material", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},
+    {.name = "model", .kind = reflect::FieldKind::Enum, .offset = 4, .size = 4, .count = 0, .enumInfo = &kToonModelEnum},
+    {.name = "shadeColor", .kind = reflect::FieldKind::Float3, .offset = 8, .size = 12, .count = 0},
+    {.name = "shadingShift", .kind = reflect::FieldKind::Float, .offset = 20, .size = 4, .count = 0},
+    {.name = "shadingToony", .kind = reflect::FieldKind::Float, .offset = 24, .size = 4, .count = 0},
+    {.name = "shadingShiftTextureScale", .kind = reflect::FieldKind::Float, .offset = 28, .size = 4, .count = 0},
+    {.name = "giEqualization", .kind = reflect::FieldKind::Float, .offset = 32, .size = 4, .count = 0},
+    {.name = "rimColor", .kind = reflect::FieldKind::Float3, .offset = 36, .size = 12, .count = 0},
+    {.name = "rimLightingMix", .kind = reflect::FieldKind::Float, .offset = 48, .size = 4, .count = 0},
+    {.name = "rimFresnelPower", .kind = reflect::FieldKind::Float, .offset = 52, .size = 4, .count = 0},
+    {.name = "rimLift", .kind = reflect::FieldKind::Float, .offset = 56, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 60, .size = 4, .count = 0},
+    {.name = "shadeMultiplyTexture", .kind = reflect::FieldKind::Guid, .offset = 64, .size = 16, .count = 0},
+    {.name = "shadingShiftTexture", .kind = reflect::FieldKind::Guid, .offset = 80, .size = 16, .count = 0},
+    {.name = "rimMultiplyTexture", .kind = reflect::FieldKind::Guid, .offset = 96, .size = 16, .count = 0},
+    {.name = "shadowMaskTexture", .kind = reflect::FieldKind::Guid, .offset = 112, .size = 16, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kToonMaterialInfo{.name = "ToonMaterial", .size = 128, .alignment = 8, .fields = kToonMaterialFields};
+
 inline constexpr std::array<reflect::FieldInfo, 3> kPartFields{{
     {.name = "mesh", .kind = reflect::FieldKind::Guid, .offset = 0, .size = 16, .count = 0},
     {.name = "material", .kind = reflect::FieldKind::UInt32, .offset = 16, .size = 4, .count = 0},
@@ -661,13 +771,14 @@ inline constexpr std::array<reflect::FieldInfo, 3> kPartFields{{
 }};
 inline constexpr reflect::TypeInfo kPartInfo{.name = "Part", .size = 24, .alignment = 8, .fields = kPartFields};
 
-inline constexpr std::array<reflect::FieldInfo, 4> kModelHeaderFields{{
+inline constexpr std::array<reflect::FieldInfo, 5> kModelHeaderFields{{
     {.name = "boundsMin", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0},
     {.name = "boundsMax", .kind = reflect::FieldKind::Float3, .offset = 12, .size = 12, .count = 0},
     {.name = "materialCount", .kind = reflect::FieldKind::UInt32, .offset = 24, .size = 4, .count = 0},
     {.name = "partCount", .kind = reflect::FieldKind::UInt32, .offset = 28, .size = 4, .count = 0},
+    {.name = "toonCount", .kind = reflect::FieldKind::UInt32, .offset = 32, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kModelHeaderInfo{.name = "ModelHeader", .size = 32, .alignment = 4, .fields = kModelHeaderFields};
+inline constexpr reflect::TypeInfo kModelHeaderInfo{.name = "ModelHeader", .size = 36, .alignment = 4, .fields = kModelHeaderFields};
 
 inline constexpr std::array<reflect::FieldInfo, 2> kLightProfileHeaderFields{{
     {.name = "peakCandela", .kind = reflect::FieldKind::Float, .offset = 0, .size = 4, .count = 0},
@@ -676,13 +787,14 @@ inline constexpr std::array<reflect::FieldInfo, 2> kLightProfileHeaderFields{{
 inline constexpr reflect::TypeInfo kLightProfileHeaderInfo{.name = "LightProfileHeader", .size = 8, .alignment = 4, .fields = kLightProfileHeaderFields};
 
 /// Every struct of engine/runtime/schema/cooked.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 9> kCookedTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 10> kCookedTypes{{
     &kFileHeaderInfo,
     &kManifestEntryInfo,
     &kMeshHeaderInfo,
     &kClusterInfo,
     &kBlasLodInfo,
     &kMaterialInfo,
+    &kToonMaterialInfo,
     &kPartInfo,
     &kModelHeaderInfo,
     &kLightProfileHeaderInfo,

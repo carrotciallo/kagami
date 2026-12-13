@@ -3,8 +3,10 @@
 
 #include "cook_ies.hpp"
 #include "cook_mesh.hpp"
+#include "cook_toon.hpp"
 #include "cooker.hpp"
 #include "ingest_gltf.hpp"
+#include "json_members.hpp"
 
 #include <kagami/core/binary_io.hpp>
 #include <kagami/core/json.hpp>
@@ -47,91 +49,11 @@ using runtime::cooked::AssetType;
     return doc;
 }
 
-/// Optional members of one hand-written JSON object. Absent members keep their defaults; the
-/// first unknown key or wrongly typed member is kept in `error`, so a typo fails the cook instead
-/// of silently cooking with a default.
-struct Members {
-    const yyjson_val* object;
-    std::string path;
-    std::optional<std::string> error;
-
-    Members(const yyjson_val* json, std::string where,
-            std::initializer_list<std::string_view> allowed)
-        : object(json), path(std::move(where)) {
-        if (object != nullptr && !yyjson_is_obj(object)) {
-            error = std::format("{}: expected an object", path);
-        } else if (auto key = json::unknownKey(object, allowed)) {
-            error = std::format("{}: unknown key '{}'", path, *key);
-        }
-    }
-
-    [[nodiscard]] std::string_view text(const char* key) {
-        const yyjson_val* value = yyjson_obj_get(object, key);
-        if (value != nullptr && !yyjson_is_str(value)) {
-            expected(key, "a string");
-        }
-        return yyjson_is_str(value) ? std::string_view(yyjson_get_str(value), yyjson_get_len(value))
-                                    : std::string_view{};
-    }
-
-    [[nodiscard]] float number(const char* key, float fallback) {
-        return numbers<1>(key, {fallback})[0];
-    }
-
-    /// N > 1 reads an array of N numbers; N == 1 a single number.
-    template <std::size_t N>
-    [[nodiscard]] std::array<float, N> numbers(const char* key, std::array<float, N> fallback) {
-        const yyjson_val* value = yyjson_obj_get(object, key);
-        if (value == nullptr) {
-            return fallback;
-        }
-        if constexpr (N == 1) {
-            if (!yyjson_is_num(value)) {
-                expected(key, "a number");
-                return fallback;
-            }
-            return {static_cast<float>(yyjson_get_num(value))};
-        } else {
-            std::array<float, N> out{};
-            for (std::size_t i = 0; i < N; ++i) {
-                const yyjson_val* element = yyjson_arr_get(value, i);
-                if (!yyjson_is_arr(value) || yyjson_arr_size(value) != N ||
-                    !yyjson_is_num(element)) {
-                    expected(key, std::format("an array of {} numbers", N));
-                    return fallback;
-                }
-                out.at(i) = static_cast<float>(yyjson_get_num(element));
-            }
-            return out;
-        }
-    }
-
-    [[nodiscard]] Vec3 vec3(const char* key, const Vec3& fallback) {
-        const auto v = numbers<3>(key, {fallback.x, fallback.y, fallback.z});
-        return {v[0], v[1], v[2]};
-    }
-
-    /// The recorded error, or success.
-    [[nodiscard]] Result<void> result() const {
-        if (error) {
-            return makeError(ErrorCode::InvalidArgument, *error);
-        }
-        return {};
-    }
-
-private:
-    void expected(const char* key, std::string_view what) {
-        if (!error) {
-            error = std::format("{}.{}: expected {}", path, key, what);
-        }
-    }
-};
-
 enum class SourceKind : std::uint8_t { Gltf, ProcMesh, Texture, Scene, LightProfile };
 
 [[nodiscard]] Result<SourceKind> kindOf(const std::filesystem::path& path) {
     const std::string name = path.filename().string();
-    if (name.ends_with(".glb")) {
+    if (name.ends_with(".glb") || name.ends_with(".vrm")) { // VRM 1.0 files are GLB.
         return SourceKind::Gltf;
     }
     if (name.ends_with(".procmesh.json")) {
@@ -253,12 +175,14 @@ struct Output {
 
 [[nodiscard]] Result<void> cookModel(Output& out, const Guid& guid,
                                      std::vector<runtime::cooked::Material> materials,
-                                     std::vector<IngestedPart> parts) {
+                                     std::vector<IngestedPart> parts,
+                                     std::vector<runtime::cooked::ToonMaterial> toon) {
     constexpr float kInf = std::numeric_limits<float>::infinity();
     runtime::CookedModel model{.boundsMin = Vec3{kInf, kInf, kInf},
                                .boundsMax = Vec3{-kInf, -kInf, -kInf},
                                .materials = std::move(materials),
-                               .parts = {}};
+                               .parts = {},
+                               .toon = std::move(toon)};
     std::vector<Guid> dependencies;
     for (IngestedPart& part : parts) {
         const runtime::CookedMesh mesh =
@@ -294,6 +218,15 @@ struct Output {
             }
         }
     }
+    static_assert(sizeof(runtime::cooked::ToonMaterial) == 128);
+    for (const runtime::cooked::ToonMaterial& t : model.toon) {
+        for (const Guid& texture : {t.shadeMultiplyTexture, t.shadingShiftTexture,
+                                    t.rimMultiplyTexture, t.shadowMaskTexture}) {
+            if (!texture.isNull() && !std::ranges::contains(dependencies, texture)) {
+                dependencies.push_back(texture);
+            }
+        }
+    }
     return out.add(guid, {}, AssetType::Model, runtime::writeCookedModel(model),
                    std::move(dependencies));
 }
@@ -314,7 +247,17 @@ struct Output {
             return added;
         }
     }
-    return cookModel(out, source.guid, std::move(ingested->materials), std::move(ingested->parts));
+    auto meta = parseJson(source.meta, "meta");
+    if (!meta) {
+        return std::unexpected(meta.error());
+    }
+    if (auto applied = applyToonOverrides(yyjson_obj_get(yyjson_doc_get_root(meta->get()), "toon"),
+                                          ingested->materialNames, ingested->toon);
+        !applied) {
+        return applied;
+    }
+    return cookModel(out, source.guid, std::move(ingested->materials), std::move(ingested->parts),
+                     std::move(ingested->toon));
 }
 
 /// `members` read every parameter of `mesh`; fails with the first parameter error.
@@ -416,7 +359,7 @@ struct Output {
                      .material = 0,
                      .guid = deriveGuid(source.guid, "part/0"),
                      .name = "part/0"});
-    return cookModel(out, source.guid, std::move(materials), std::move(parts));
+    return cookModel(out, source.guid, std::move(materials), std::move(parts), {});
 }
 
 [[nodiscard]] Result<void> cookScene(Output& out, const Source& source) {
@@ -458,7 +401,8 @@ Result<Source> loadSource(const CookOptions& options, const std::filesystem::pat
     if (!doc) {
         return std::unexpected(doc.error());
     }
-    Members m(yyjson_doc_get_root(doc->get()), metaPath.string(), {"guid", "role", "source"});
+    Members m(yyjson_doc_get_root(doc->get()), metaPath.string(),
+              {"guid", "role", "source", "toon"});
     const std::optional<Guid> guid = parseGuid(m.text("guid"));
     const std::string_view roleName = m.text("role");
     const std::string_view named = m.text("source");
@@ -484,6 +428,12 @@ Result<Source> loadSource(const CookOptions& options, const std::filesystem::pat
     if (!path) {
         return std::unexpected(path.error());
     }
+    if (yyjson_obj_get(yyjson_doc_get_root(doc->get()), "toon") != nullptr &&
+        kindOf(*path).value_or(SourceKind::Texture) != SourceKind::Gltf) {
+        return makeError(
+            ErrorCode::InvalidArgument,
+            std::format(R"({}: "toon" applies to glTF models only)", metaPath.string()));
+    }
     auto bytes = platform::readFile(*path);
     if (!bytes) {
         return std::unexpected(bytes.error());
@@ -503,6 +453,7 @@ Result<Source> loadSource(const CookOptions& options, const std::filesystem::pat
                   .path = std::move(*path),
                   .role = *role,
                   .bytes = std::move(*bytes),
+                  .meta = std::move(*meta),
                   .key = hash128(keyed.view())};
 }
 
