@@ -37,7 +37,6 @@ Result<ReadbackLayout> Renderer::Impl::declareReadbacks(const FrameTarget& targe
     const Readback flags = target.readbacks;
     const ReadbackLayout layout = readbackLayout(nativeExtent);
     if (slot.readbackCapacity < layout.size) {
-        device->destroyBuffer(slot.readback);
         auto buffer = device->createBuffer(
             rhi::BufferDesc{.size = layout.size,
                             .usage = rhi::BufferUsage::TransferDst | rhi::BufferUsage::Storage,
@@ -45,9 +44,13 @@ Result<ReadbackLayout> Renderer::Impl::declareReadbacks(const FrameTarget& targe
                             .category = rhi::MemoryCategory::Staging,
                             .debugName = "readback"});
         if (!buffer) {
-            slot.readbackCapacity = 0;
             return std::unexpected(buffer.error());
         }
+        // A failed submission must never expose a request for the retired buffer.
+        if (readback.valid && &slots[readback.slot] == &slot) {
+            readback.valid = false;
+        }
+        device->destroyBuffer(slot.readback);
         slot.readback = *buffer;
         slot.readbackCapacity = layout.size;
     }
