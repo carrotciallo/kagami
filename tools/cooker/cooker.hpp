@@ -79,6 +79,7 @@ struct Source {
     std::filesystem::path path; ///< The resolved source file.
     TextureRole role = TextureRole::Color; ///< Textures only.
     std::vector<std::byte> bytes;
+    std::vector<std::byte> meta; ///< The meta's bytes, for settings read only by some kinds.
     Hash128 key; ///< Cache key over the cooker version, the meta and the source bytes.
 };
 
