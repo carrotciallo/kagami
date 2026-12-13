@@ -1,0 +1,172 @@
+{
+  "schema_version": 2,
+  "resources": {
+    "Camera": {
+      "position": [
+        0,
+        0.85,
+        3.0
+      ],
+      "rotation": [
+        -0.07437622984429391,
+        -0.0,
+        -0.0,
+        0.9972302524663744
+      ],
+      "verticalFov": 0.55,
+      "ev100": 13.5
+    },
+    "Environment": {
+      "mode": "Atmosphere"
+    }
+  },
+  "entities": [
+    {
+      "id": 1,
+      "components": {
+        "Name": {
+          "value": "floor"
+        },
+        "Transform": {
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "40910490-932a-58b0-b856-d341920c2e48"
+        }
+      }
+    },
+    {
+      "id": 2,
+      "components": {
+        "Name": {
+          "value": "film_beetle"
+        },
+        "Transform": {
+          "position": [
+            -0.55,
+            0.35,
+            0.3
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "e87f81a4-dc8d-58da-9a09-07e5c84d084b"
+        }
+      }
+    },
+    {
+      "id": 3,
+      "components": {
+        "Name": {
+          "value": "film_titanium"
+        },
+        "Transform": {
+          "position": [
+            0.55,
+            0.35,
+            0.3
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "e87cff34-9a49-58a4-aab7-d6f56f913833"
+        }
+      }
+    },
+    {
+      "id": 4,
+      "components": {
+        "Name": {
+          "value": "IridescenceLamp"
+        },
+        "Transform": {
+          "position": [
+            0.0,
+            0.0,
+            -0.6
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.6,
+            1.6,
+            1.6
+          ]
+        },
+        "Model": {
+          "asset": "b4cea72b-79bf-5f68-8196-380f62006afc"
+        }
+      }
+    },
+    {
+      "id": 5,
+      "components": {
+        "Name": {
+          "value": "sun"
+        },
+        "Transform": {
+          "position": [
+            0,
+            10,
+            0
+          ],
+          "rotation": [
+            -0.07782838788448604,
+            -0.9212198336973718,
+            -0.29045949785608,
+            0.2468401104907439
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Light": {
+          "kind": "Sun",
+          "intensity": 100000.0,
+          "angularRadius": 0.004654
+        }
+      }
+    }
+  ]
+}

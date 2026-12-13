@@ -1,0 +1,25 @@
+{
+  "shape": "sphere",
+  "radius": 0.35,
+  "rings": 64,
+  "segments": 128,
+  "material": {
+    "baseColor": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "metallic": 0,
+    "roughness": 0.0,
+    "transmission": 1.0,
+    "ior": 1.33,
+    "thickness": 0.7,
+    "attenuationDistance": 0.35,
+    "attenuationColor": [
+      0.55,
+      0.85,
+      0.9
+    ]
+  }
+}

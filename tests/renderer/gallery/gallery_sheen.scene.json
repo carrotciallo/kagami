@@ -1,0 +1,201 @@
+{
+  "schema_version": 2,
+  "resources": {
+    "Camera": {
+      "position": [
+        0,
+        0.9,
+        3.8
+      ],
+      "rotation": [
+        -0.07180748261607836,
+        -0.0,
+        -0.0,
+        0.9974185106766074
+      ],
+      "verticalFov": 0.55,
+      "ev100": 13.5
+    },
+    "Environment": {
+      "mode": "Atmosphere"
+    }
+  },
+  "entities": [
+    {
+      "id": 1,
+      "components": {
+        "Name": {
+          "value": "floor"
+        },
+        "Transform": {
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "40910490-932a-58b0-b856-d341920c2e48"
+        }
+      }
+    },
+    {
+      "id": 2,
+      "components": {
+        "Name": {
+          "value": "fabric_plain"
+        },
+        "Transform": {
+          "position": [
+            -1.35,
+            0.35,
+            0.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "e69242ae-cf15-53ab-a36f-b52b59447d3c"
+        }
+      }
+    },
+    {
+      "id": 3,
+      "components": {
+        "Name": {
+          "value": "fabric_velvet"
+        },
+        "Transform": {
+          "position": [
+            -0.45,
+            0.35,
+            0.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "b2a17e66-1d30-5968-b2b3-45060882aa72"
+        }
+      }
+    },
+    {
+      "id": 4,
+      "components": {
+        "Name": {
+          "value": "fabric_satin"
+        },
+        "Transform": {
+          "position": [
+            0.45,
+            0.35,
+            0.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "27f39014-a738-5c10-9efc-9580a20b633e"
+        }
+      }
+    },
+    {
+      "id": 5,
+      "components": {
+        "Name": {
+          "value": "fabric_felt"
+        },
+        "Transform": {
+          "position": [
+            1.35,
+            0.35,
+            0.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "c111fa32-3749-5ab2-bce4-e533055c0fef"
+        }
+      }
+    },
+    {
+      "id": 6,
+      "components": {
+        "Name": {
+          "value": "sun"
+        },
+        "Transform": {
+          "position": [
+            0,
+            10,
+            0
+          ],
+          "rotation": [
+            -0.07782838788448604,
+            -0.9212198336973718,
+            -0.29045949785608,
+            0.2468401104907439
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Light": {
+          "kind": "Sun",
+          "intensity": 100000.0,
+          "angularRadius": 0.004654
+        }
+      }
+    }
+  ]
+}

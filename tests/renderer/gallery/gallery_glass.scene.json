@@ -1,0 +1,201 @@
+{
+  "schema_version": 2,
+  "resources": {
+    "Camera": {
+      "position": [
+        0,
+        0.8,
+        3.4
+      ],
+      "rotation": [
+        -0.06213744155632879,
+        -0.0,
+        -0.0,
+        0.9980676020975903
+      ],
+      "verticalFov": 0.55,
+      "ev100": 13.5
+    },
+    "Environment": {
+      "mode": "Atmosphere"
+    }
+  },
+  "entities": [
+    {
+      "id": 1,
+      "components": {
+        "Name": {
+          "value": "floor"
+        },
+        "Transform": {
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "40910490-932a-58b0-b856-d341920c2e48"
+        }
+      }
+    },
+    {
+      "id": 2,
+      "components": {
+        "Name": {
+          "value": "glass_clear"
+        },
+        "Transform": {
+          "position": [
+            -0.9,
+            0.35,
+            0.2
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "533dcd22-d4fe-5e03-a39e-b138f0b8f51c"
+        }
+      }
+    },
+    {
+      "id": 3,
+      "components": {
+        "Name": {
+          "value": "glass_water"
+        },
+        "Transform": {
+          "position": [
+            0.0,
+            0.35,
+            0.2
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "38210e4c-930f-544d-b789-0ec4db911444"
+        }
+      }
+    },
+    {
+      "id": 4,
+      "components": {
+        "Name": {
+          "value": "glass_frosted"
+        },
+        "Transform": {
+          "position": [
+            0.9,
+            0.35,
+            0.2
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "832d63d6-1b95-548e-933c-cea652ca283a"
+        }
+      }
+    },
+    {
+      "id": 5,
+      "components": {
+        "Name": {
+          "value": "GlassVaseFlowers"
+        },
+        "Transform": {
+          "position": [
+            0.0,
+            0.0,
+            -0.9
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            4.0,
+            4.0,
+            4.0
+          ]
+        },
+        "Model": {
+          "asset": "a361e9e0-7d4b-54c0-b8ec-e80e39a14e0a"
+        }
+      }
+    },
+    {
+      "id": 6,
+      "components": {
+        "Name": {
+          "value": "sun"
+        },
+        "Transform": {
+          "position": [
+            0,
+            10,
+            0
+          ],
+          "rotation": [
+            -0.07782838788448604,
+            -0.9212198336973718,
+            -0.29045949785608,
+            0.2468401104907439
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Light": {
+          "kind": "Sun",
+          "intensity": 100000.0,
+          "angularRadius": 0.004654
+        }
+      }
+    }
+  ]
+}

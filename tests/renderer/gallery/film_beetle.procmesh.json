@@ -1,0 +1,20 @@
+{
+  "shape": "sphere",
+  "radius": 0.35,
+  "rings": 64,
+  "segments": 128,
+  "material": {
+    "baseColor": [
+      0.01,
+      0.01,
+      0.01,
+      1
+    ],
+    "metallic": 0,
+    "roughness": 0.08,
+    "iridescence": 1.0,
+    "iridescenceIor": 1.8,
+    "iridescenceThicknessMin": 100.0,
+    "iridescenceThicknessMax": 380.0
+  }
+}
