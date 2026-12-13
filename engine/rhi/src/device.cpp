@@ -9,7 +9,9 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstdlib>
 #include <format>
+#include <string_view>
 #include <utility>
 
 namespace kagami::rhi {
@@ -26,6 +28,24 @@ constexpr auto kReportedTypes =
     VkDebugUtilsMessageTypeFlagsEXT{VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT} |
     VkDebugUtilsMessageTypeFlagsEXT{VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT} |
     VkDebugUtilsMessageTypeFlagsEXT{VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT};
+
+bool serialGpuAssistedPipelinesRequested() {
+    constexpr auto kName = "KAGAMI_GPUAV_SERIAL_PIPELINES";
+#ifdef _WIN32
+    char* value = nullptr;
+    std::size_t size = 0;
+    if (_dupenv_s(&value, &size, kName) != 0 || value == nullptr) {
+        return false;
+    }
+    const bool requested = std::string_view(value) == "1";
+    std::free(value); // NOLINT(cppcoreguidelines-no-malloc): _dupenv_s allocates with malloc.
+    return requested;
+#else
+    // NOLINTNEXTLINE(concurrency-mt-unsafe): read the startup environment once at device creation.
+    const char* value = std::getenv(kName);
+    return value != nullptr && std::string_view(value) == "1";
+#endif
+}
 
 } // namespace
 
@@ -44,6 +64,8 @@ Device::Impl::~Impl() {
 
 Result<void> Device::Impl::initialize(const DeviceDesc& deviceDesc) {
     desc = deviceDesc;
+    serializePipelineBuilds =
+        desc.validation == ValidationMode::GpuAssisted && serialGpuAssistedPipelinesRequested();
     pipelineCachePath = std::string(deviceDesc.pipelineCachePath);
     desc.pipelineCachePath = pipelineCachePath;
     applicationName = std::string(deviceDesc.applicationName);
@@ -317,6 +339,9 @@ Result<std::unique_ptr<Device>> Device::create(const DeviceDesc& desc) {
     }
     logInfo("rhi: {} ({}), validation {}", impl->adapter.name, impl->adapter.driverInfo,
             toString(desc.validation));
+    if (impl->serializePipelineBuilds) {
+        logInfo("rhi: serial pipeline compilation enabled for GPU-assisted validation");
+    }
     // NOLINTNEXTLINE(cppcoreguidelines-owning-memory): the constructor is private.
     return std::unique_ptr<Device>(new Device(std::move(impl)));
 }

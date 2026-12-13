@@ -372,6 +372,7 @@ struct Device::Impl {
     void refund(MemoryCategory category, std::uint64_t bytes);
 
     // pipelines.cpp
+    [[nodiscard]] std::unique_lock<std::mutex> lockPipelineBuild();
     Result<VkPipeline> buildComputePipeline(const ComputePipelineDesc& desc);
     Result<VkPipeline> buildMeshPipeline(const MeshPipelineDesc& desc);
     Result<void> loadPipelineCache();
@@ -433,6 +434,8 @@ struct Device::Impl {
     VkDescriptorSet bindlessSet = VK_NULL_HANDLE;
     VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
     VkPipelineCache pipelineCache = VK_NULL_HANDLE;
+    bool serializePipelineBuilds = false;
+    std::mutex gpuAssistedPipelineMutex;
     SlotAllocator sampledSlots;
     SlotAllocator storageSlots;
     SlotAllocator sampledSlots3D;
