@@ -248,6 +248,41 @@ TEST_CASE("a cooked scene's IES profile, gobo and particle texture reach the fra
         }
     }
     CHECK(particlesAfter(0).empty());
+
+    // Recooking the texture alone republishes it at the next reload, for the gobo and the
+    // particles alike; until then the old image stays bound.
+    png.clear();
+    const std::array<std::uint8_t, 64> white = [] {
+        std::array<std::uint8_t, 64> texels{};
+        texels.fill(255);
+        return texels;
+    }();
+    REQUIRE(stbi_write_png_to_func(
+                [](void* context, void* data, int length) {
+                    const std::span bytes(static_cast<const std::byte*>(data),
+                                          static_cast<std::size_t>(length));
+                    auto* sink = static_cast<std::vector<std::byte>*>(context);
+                    sink->insert(sink->end(), bytes.begin(), bytes.end());
+                },
+                &png, 4, 4, 4, white.data(), 16) != 0);
+    write("gobo.png", png);
+    cooker = value(cooker::Cooker::open({.sourceRoot = source, .outDir = out}), "reopen");
+    CHECK(value(cooker.cookAll(), "recook").misses >= 1);
+    CHECK(assets.findImage(gobo) == goboImage);
+    CHECK(value(assets.reload(*fixture.renderer), "reload") == 1);
+    const std::optional<renderer::ImageId> recooked = assets.findImage(gobo);
+    REQUIRE(recooked.has_value());
+    CHECK(recooked != goboImage);
+    unwrap(fixture.device->beginFrame(), "beginFrame");
+    const renderer::FrameDesc next =
+        value(builder.build(world, assets, *fixture.renderer), "build");
+    REQUIRE(next.lights.size() == 1);
+    CHECK(next.lights[0].gobo == recooked.value_or(renderer::ImageId{}));
+    unwrap(fixture.renderer->renderFrame(next, {.extent = kExtent}), "renderFrame");
+    const std::vector<renderer::ParticleDesc> respawned = particlesAfter(1);
+    REQUIRE_FALSE(respawned.empty());
+    CHECK(respawned.front().texture == recooked.value_or(renderer::ImageId{}));
+    CHECK(value(assets.reload(*fixture.renderer), "reload") == 0);
     unwrap(fixture.device->waitIdle(), "waitIdle");
     std::filesystem::remove_all(root);
 }

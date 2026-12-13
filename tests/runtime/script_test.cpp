@@ -93,6 +93,55 @@ TEST_CASE("script handlers are stateless and keep their state in components") {
     CHECK(world.registry().get<Light>(a)->intensity == doctest::Approx(50.0F));
 }
 
+// Audit #96 A01: the handler loop must visit every live entity, not stop at the next allocation
+// index (the top of the free list after a removal).
+TEST_CASE("scripts keep running on every entity after removals and slot reuse") {
+    auto jobs = JobSystem::create({.workerCount = 2});
+    REQUIRE(jobs.has_value());
+    auto created = World::create(Registry{}, jobs->get());
+    REQUIRE(created.has_value());
+    World world = std::move(*created);
+    load(world, "counter", std::string(kCounter));
+    const Entity a = spawnScripted(world, "counter");
+    const Entity b = spawnScripted(world, "counter");
+    const Entity c = spawnScripted(world, "counter");
+    const Entity d = spawnScripted(world, "counter");
+    world.tick();
+    REQUIRE(world.apply(RemoveEntity{.entity = a}).has_value());
+    REQUIRE(world.apply(RemoveEntity{.entity = c}).has_value());
+    world.tick();
+    CHECK(stateOf(world, b).values[0] == 2.0);
+    CHECK(stateOf(world, d).values[0] == 2.0);
+
+    // A rolled-back removal leaves every script running.
+    REQUIRE(world.begin());
+    REQUIRE(world.apply(RemoveEntity{.entity = b}).has_value());
+    REQUIRE(world.rollback());
+    world.tick();
+    CHECK(stateOf(world, b).values[0] == 3.0);
+    CHECK(stateOf(world, d).values[0] == 3.0);
+
+    // Replay from a snapshot with holes ticks the same entities as the live world.
+    const Snapshot holes = world.snapshot();
+    std::vector<std::uint64_t> live;
+    for (int i = 0; i < 3; ++i) {
+        world.tick();
+        live.push_back(world.stateHash());
+    }
+    const auto replayed = World::replay(holes, {}, live.size(), jobs->get());
+    REQUIRE(replayed.has_value());
+    CHECK(*replayed == live);
+    CHECK(stateOf(world, b).values[0] == 6.0);
+
+    // A new entity reuses a freed slot; all three run.
+    const Entity e = spawnScripted(world, "counter");
+    world.tick();
+    CHECK(world.scriptErrors().empty());
+    CHECK(stateOf(world, b).values[0] == 7.0);
+    CHECK(stateOf(world, d).values[0] == 7.0);
+    CHECK(stateOf(world, e).values[0] == 1.0);
+}
+
 TEST_CASE("the sandbox has no filesystem, network, wall clock or VM introspection") {
     World world = makeWorld();
     load(world, "probe", R"(
@@ -241,6 +290,73 @@ end
     (void)spawnScripted(world, "usurper");
     world.tick();
     CHECK(world.scriptErrors().empty());
+}
+
+TEST_CASE("the one-Sun rule counts the handler's own pending writes") {
+    // ScriptState.values[1] names the other light; both start as Spot lights.
+    constexpr std::string_view kPromote = R"(
+function tick(self)
+    local other = kagami.get(self, "ScriptState").values[1]
+    if kagami.get(self, "ScriptState").values[2] == 1 then
+        kagami.set(other, "Light", { kind = "Spot" })
+    end
+    kagami.set(self, "Light", { kind = "Sun" })
+    kagami.set(other, "Light", { kind = "Sun" })
+end
+)";
+    const auto run = [&](bool handoff) {
+        World world = makeWorld();
+        load(world, "promote", std::string(kPromote));
+        const auto other = world.apply(SpawnEntity{
+            .name = "other", .light = Light{.kind = handoff ? LightKind::Sun : LightKind::Spot}});
+        REQUIRE(other.has_value());
+        ScriptState state;
+        state.values[0] = static_cast<double>(other->entity.packed());
+        state.values[1] = handoff ? 1.0 : 0.0;
+        const auto self = world.apply(SpawnEntity{.name = "self",
+                                                  .light = Light{.kind = LightKind::Spot},
+                                                  .script = scriptNamed("promote"),
+                                                  .scriptState = state});
+        REQUIRE(self.has_value());
+        world.tick();
+        REQUIRE(world.scriptErrors().size() == 1);
+        CHECK(world.scriptErrors()[0].message.contains("one Sun"));
+        // The failed handler commits nothing.
+        CHECK(world.registry().get<Light>(self->entity)->kind == LightKind::Spot);
+        CHECK(world.registry().get<Light>(other->entity)->kind ==
+              (handoff ? LightKind::Sun : LightKind::Spot));
+    };
+    SUBCASE("two Spot lights promoted together") {
+        run(false);
+    }
+    SUBCASE("a handoff that demotes the old Sun first, then promotes it back") {
+        run(true);
+    }
+}
+
+TEST_CASE("a handler may hand the Sun to another light after demoting the old one") {
+    World world = makeWorld();
+    load(world, "handoff", R"(
+function tick(self)
+    local old = kagami.get(self, "ScriptState").values[1]
+    kagami.set(old, "Light", { kind = "Spot" })
+    kagami.set(self, "Light", { kind = "Sun" })
+end
+)");
+    const auto old =
+        world.apply(SpawnEntity{.name = "old", .light = Light{.kind = LightKind::Sun}});
+    REQUIRE(old.has_value());
+    ScriptState state;
+    state.values[0] = static_cast<double>(old->entity.packed());
+    const auto self = world.apply(SpawnEntity{.name = "self",
+                                              .light = Light{.kind = LightKind::Spot},
+                                              .script = scriptNamed("handoff"),
+                                              .scriptState = state});
+    REQUIRE(self.has_value());
+    world.tick();
+    CHECK(world.scriptErrors().empty());
+    CHECK(world.registry().get<Light>(self->entity)->kind == LightKind::Sun);
+    CHECK(world.registry().get<Light>(old->entity)->kind == LightKind::Spot);
 }
 
 TEST_CASE("Luau String64 rejects an embedded NUL before writing the field") {

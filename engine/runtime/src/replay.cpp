@@ -11,7 +11,7 @@ namespace kagami::runtime {
 namespace {
 
 constexpr std::uint32_t kSessionMagic = 0x4C50524BU; // "KRPL"
-constexpr std::uint32_t kSessionVersion = 4;         // 4: scripts + actions; 3/2: one each
+constexpr std::uint32_t kSessionVersion = 5;         // 5: spawned emitters; 4: scripts + actions
 
 // --- Leaf values (components use their generated serializers) ---------------------------------
 
@@ -60,6 +60,7 @@ void writeFields(BinaryWriter& out, const SpawnEntity& c) {
     write(out, c.character);
     write(out, c.script);
     write(out, c.scriptState);
+    write(out, c.particleEmitter);
     write(out, c.transform);
 }
 void readFields(BinaryReader& in, SpawnEntity& c) {
@@ -71,6 +72,7 @@ void readFields(BinaryReader& in, SpawnEntity& c) {
     read(in, c.character);
     read(in, c.script);
     read(in, c.scriptState);
+    read(in, c.particleEmitter);
     read(in, c.transform);
 }
 void writeFields(BinaryWriter& out, const RemoveEntity& c) {
