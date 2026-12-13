@@ -26,7 +26,7 @@
 namespace kagami::runtime {
 
 /// Schema version for runtime records.
-inline constexpr std::uint32_t kSchemaVersion = 7U;
+inline constexpr std::uint32_t kSchemaVersion = 8U;
 
 /// Light::kind; lights emit along their local -Z, rect lights span local X/Y.
 // NOLINTNEXTLINE(performance-enum-size): schema enums are 4-byte fields
@@ -409,20 +409,40 @@ struct Camera {
     Quat rotation{Quat{0.0F, 0.0F, 0.0F, 1.0F}};
     float verticalFov{1.0F}; ///< Radians.
     float ev100{0.0F};
+    float focalLength{0.05F}; ///< Lens focal length, meters; with verticalFov it sets the sensor height (docs/rendering.md §11).
+    float fNumber{0.0F}; ///< Aperture f-number, 0 or >= 0.5; 0 is a pinhole: no depth of field.
+    float focusDistance{10.0F}; ///< Distance to the focus plane along the view axis, meters.
+    float shutterAngle{0.0F}; ///< Share of the frame period the shutter is open, radians in [0, 2pi]; 0 disables motion blur.
+    std::uint32_t bladeCount{0U}; ///< Aperture blades for bokeh and glare: 0 (round) or 3..16.
+    Vec2 tiltShift{Vec2{0.0F, 0.0F}}; ///< Focus-plane tilt (pitch, yaw), radians, each in (-pi/2, pi/2).
+    std::uint32_t padding{};
 };
 
 static_assert(std::is_trivially_copyable_v<Camera> && std::is_standard_layout_v<Camera>);
-static_assert(sizeof(Camera) == 48 && alignof(Camera) == 8);
+static_assert(sizeof(Camera) == 80 && alignof(Camera) == 8);
 static_assert(offsetof(Camera, position) == 0);
 static_assert(offsetof(Camera, rotation) == 24);
 static_assert(offsetof(Camera, verticalFov) == 40);
 static_assert(offsetof(Camera, ev100) == 44);
+static_assert(offsetof(Camera, focalLength) == 48);
+static_assert(offsetof(Camera, fNumber) == 52);
+static_assert(offsetof(Camera, focusDistance) == 56);
+static_assert(offsetof(Camera, shutterAngle) == 60);
+static_assert(offsetof(Camera, bladeCount) == 64);
+static_assert(offsetof(Camera, tiltShift) == 68);
+static_assert(offsetof(Camera, padding) == 76);
 
 inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const Camera& value) {
     out.f64(value.position.x); out.f64(value.position.y); out.f64(value.position.z);
     out.f32(value.rotation.x); out.f32(value.rotation.y); out.f32(value.rotation.z); out.f32(value.rotation.w);
     out.f32(value.verticalFov);
     out.f32(value.ev100);
+    out.f32(value.focalLength);
+    out.f32(value.fNumber);
+    out.f32(value.focusDistance);
+    out.f32(value.shutterAngle);
+    out.u32(value.bladeCount);
+    out.f32(value.tiltShift.x); out.f32(value.tiltShift.y);
 }
 
 inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] Camera& value) {
@@ -430,6 +450,12 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] Camera& val
     value.rotation.x = in.f32(); value.rotation.y = in.f32(); value.rotation.z = in.f32(); value.rotation.w = in.f32();
     value.verticalFov = in.f32();
     value.ev100 = in.f32();
+    value.focalLength = in.f32();
+    value.fNumber = in.f32();
+    value.focusDistance = in.f32();
+    value.shutterAngle = in.f32();
+    value.bladeCount = in.u32();
+    value.tiltShift.x = in.f32(); value.tiltShift.y = in.f32();
 }
 
 /// Sky: uniform radiance or the physical atmosphere.
@@ -608,13 +634,20 @@ inline constexpr std::array<reflect::FieldInfo, 13> kParticleEmitterFields{{
 }};
 inline constexpr reflect::TypeInfo kParticleEmitterInfo{.name = "ParticleEmitter", .size = 96, .alignment = 8, .fields = kParticleEmitterFields};
 
-inline constexpr std::array<reflect::FieldInfo, 4> kCameraFields{{
+inline constexpr std::array<reflect::FieldInfo, 11> kCameraFields{{
     {.name = "position", .kind = reflect::FieldKind::Double3, .offset = 0, .size = 24, .count = 0},
     {.name = "rotation", .kind = reflect::FieldKind::Quat, .offset = 24, .size = 16, .count = 0},
     {.name = "verticalFov", .kind = reflect::FieldKind::Float, .offset = 40, .size = 4, .count = 0},
     {.name = "ev100", .kind = reflect::FieldKind::Float, .offset = 44, .size = 4, .count = 0},
+    {.name = "focalLength", .kind = reflect::FieldKind::Float, .offset = 48, .size = 4, .count = 0},
+    {.name = "fNumber", .kind = reflect::FieldKind::Float, .offset = 52, .size = 4, .count = 0},
+    {.name = "focusDistance", .kind = reflect::FieldKind::Float, .offset = 56, .size = 4, .count = 0},
+    {.name = "shutterAngle", .kind = reflect::FieldKind::Float, .offset = 60, .size = 4, .count = 0},
+    {.name = "bladeCount", .kind = reflect::FieldKind::UInt32, .offset = 64, .size = 4, .count = 0},
+    {.name = "tiltShift", .kind = reflect::FieldKind::Float2, .offset = 68, .size = 8, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 76, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kCameraInfo{.name = "Camera", .size = 48, .alignment = 8, .fields = kCameraFields};
+inline constexpr reflect::TypeInfo kCameraInfo{.name = "Camera", .size = 80, .alignment = 8, .fields = kCameraFields};
 
 inline constexpr std::array<reflect::FieldInfo, 2> kEnvironmentFields{{
     {.name = "radiance", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0},

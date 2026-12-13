@@ -22,10 +22,6 @@ namespace {
 
 // --- Validation (the command boundary; MCP input arrives here) --------------------------------
 
-[[nodiscard]] bool positive(float value) noexcept {
-    return std::isfinite(value) && value > 0.0F;
-}
-
 [[nodiscard]] Quat nlerp(const Quat& a, Quat b, float t) noexcept {
     // Equal ends return exactly: the blend and renormalization would move the last bits with `t`,
     // and the renderer keys lighting history on a light's bytes.
@@ -199,13 +195,8 @@ constexpr std::size_t kMaxNameBytes = sizeof(Name::value) - 1;
     if (!placement) {
         return std::unexpected(placement.error());
     }
-    constexpr float kMinEv100 = -30.0F;
-    constexpr float kMaxEv100 = 30.0F;
-    const float fov = c.camera.verticalFov;
-    if (!positive(fov) || fov >= kPi || !std::isfinite(c.camera.ev100) ||
-        c.camera.ev100 < kMinEv100 || c.camera.ev100 > kMaxEv100) {
-        return makeError(ErrorCode::InvalidArgument,
-                         "camera needs 0 < fov < pi and EV100 in [-30, 30]");
+    if (auto valid = validateCamera(c.camera); !valid) {
+        return std::unexpected(valid.error());
     }
     auto& camera = registry.resource<Camera>();
     camera = c.camera;

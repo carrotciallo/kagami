@@ -82,7 +82,10 @@ the cooked scene format and the canonical byte stream behind the ECS state hash.
   cooked IES profile and texture, docs/rendering.md §3.4). v6 adds the `ParticleEmitter`
   component (docs/rendering.md §9.3); its texture is a scene dependency like a gobo. v7 adds the
   `Fog` resource (density, height falloff, albedo, `g`; docs/rendering.md §3.3, §4.5), which the
-  scene reader validates; density 0, the default, disables it.
+  scene reader validates; density 0, the default, disables it. v8 adds the `Camera` lens and
+  shutter fields (`focalLength`, `fNumber`, `focusDistance`, `shutterAngle`, `bladeCount`,
+  `tiltShift`; docs/rendering.md §11). The scene reader and `SetCamera` validate the whole camera;
+  the defaults (`fNumber` 0, a pinhole, and `shutterAngle` 0) disable depth of field and motion blur.
 - **Cooked.** A `.kscene` file: magic `KSCN`, the schema version, then the registry's canonical
   stream (§2), so loading restores entity handles, generations and the free list exactly. A
   version mismatch is an error that asks for a re-cook. The runtime loads cooked scenes only.

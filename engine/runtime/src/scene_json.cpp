@@ -353,6 +353,9 @@ Result<Registry> parseCurrent(yyjson_val const* root) {
     if (auto fog = validateFog(registry.resource<Fog>()); !fog) {
         return invalid("resources.Fog", fog.error().message);
     }
+    if (auto camera = validateCamera(registry.resource<Camera>()); !camera) {
+        return invalid("resources.Camera", camera.error().message);
+    }
     yyjson_val const* entities = yyjson_obj_get(root, "entities");
     if (!yyjson_is_arr(entities)) {
         return invalid("entities", "expected an array");

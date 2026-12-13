@@ -201,6 +201,14 @@ struct CameraDesc {
     float verticalFov = 1.0F; ///< Radians.
     float nearPlane = 0.05F;  ///< Meters (infinite reverse-Z, Charter §4).
     float ev100 = 0.0F;
+    // Lens and shutter (docs/rendering.md §11); the defaults disable depth of field and motion
+    // blur.
+    float focalLength = 0.05F;    ///< Meters; with verticalFov it sets the sensor height.
+    float fNumber = 0.0F;         ///< 0 is a pinhole: no depth of field.
+    float focusDistance = 10.0F;  ///< Meters along the view axis.
+    float shutterAngle = 0.0F;    ///< Radians of the frame period, [0, 2pi]; 0: no motion blur.
+    std::uint32_t bladeCount = 0; ///< 0 (round) or 3..16.
+    std::array<float, 2> tiltShift{0.0F, 0.0F}; ///< Focus-plane pitch and yaw, radians.
 };
 
 enum class Accumulation : std::uint8_t {

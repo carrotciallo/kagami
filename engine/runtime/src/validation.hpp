@@ -15,6 +15,8 @@ namespace kagami::runtime {
 /// At most one Sun light per world (docs/rendering.md §3.4): `light`, about to be written to
 /// `self` (invalid for a new entity), may be a Sun only if no other entity holds one.
 [[nodiscard]] Result<void> validateSun(const Registry& registry, Entity self, const Light& light);
+/// The view, lens and shutter ranges, at the scene boundary and SetCamera.
+[[nodiscard]] Result<void> validateCamera(const Camera& camera);
 [[nodiscard]] Result<void> validateSpin(const Spin& spin);
 /// Bounds the particle count of one emitter (rate * lifetime).
 inline constexpr float kMaxParticlesPerEmitter = 4096.0F;
