@@ -238,6 +238,10 @@ add_test(NAME runtime.unit COMMAND kagami_runtime_tests)
 # ctest because a wall-clock threshold would be machine-dependent.
 add_executable(kagami_canonical_bench runtime/canonical_bench.cpp)
 target_link_libraries(kagami_canonical_bench PRIVATE kagami::runtime)
+if(MINGW)
+  # libstdc++ on Windows keeps std::print's terminal support in libstdc++exp.
+  target_link_libraries(kagami_canonical_bench PRIVATE stdc++exp)
+endif()
 kagami_configure_target(kagami_canonical_bench)
 
 # Phase 5b replay gate: record a 10-minute (36000-tick) physics session once, then replay it in
