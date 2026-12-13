@@ -1525,6 +1525,31 @@ interfaces), 6.1 ms with the prepass and compute resolve, 5.5 ms with half-rate 
 the denoise passes, 5.8 ms with the firefly clamp and separate reflection (§9.2). Not gated in `ctest`, whose GPU suites share the GPU across two lanes; a
 glass-heavy scene beside A4 would carry it.
 
+### 12.1 Quality tiers
+
+Output resolution is native in every tier (RFC 0002 §5.1); the tiers trade per-signal sampling
+rates, ray budgets and features. `FrameDesc` keeps each setting as its own field, so tests and
+tools can set one alone; `renderer::QualityTier` names the tiers, and an application applies a
+tier's choices (`qualityGiRate`, `kagami_mirror0 --quality`). The §12 budgets and the A4 gate are
+defined at High. Every tier passes the same quality gates with the same bounds; a setting whose
+gate fails is not offered.
+
+| Setting | Low | Medium | High | Ultra | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| ReSTIR GI rate (§5.2.1) | Quarter | Checkerboard | Full | Full | Built (`qualityGiRate`) |
+| Froxel fog grid (§4.5) | Off | 80×45×64 | 160×90×64 | 160×90×64 | High grid built; Medium grid and Low switch-off not built |
+| Alpha-blended specular (§9.1) | Cache lookup | Cache lookup | One reflection ray | One reflection ray | High path built; no tier switch |
+| Refraction interfaces (§9.2) | 2 | 2 | 8, then a terminal ray | 8, then a terminal ray | High path built; no tier switch |
+| Rough transmission paths (§9.2) | 1 | 1 | 1 | 4 | Ultra not built |
+| Dispersion (§9.2) | — | — | — | 3 paths | Not built |
+| Subsurface scattering (§14) | Lambert | Lambert | On | On | Not built |
+| Lens flare (§10) | — | — | Up to 4 ghosts | Up to 4 ghosts | Not built |
+
+Only the GI rate has a tier switch so far. The other rows record the targets their sections set
+and become switches when their Medium or Ultra paths are built; where a section names only
+Medium, Low takes the Medium value. Measured GI-rate costs are in
+§5.2.1.
+
 ## 13. Milestones
 
 Each milestone ends green on:

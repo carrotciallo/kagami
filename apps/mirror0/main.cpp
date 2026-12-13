@@ -3,8 +3,8 @@
 // optionally driven by an MCP client over stdio.
 //
 //   kagami_mirror0 [--offscreen] [--frames N] [--mcp] [--hdr] [--perf] [--origin-km X]
-//                  [--validation off|core|sync|gpuav] [--gi-rate full|checkerboard|quarter]
-//                  [--assets DIR] [--shaders DIR]
+//                  [--validation off|core|sync|gpuav] [--quality low|medium|high|ultra]
+//                  [--gi-rate full|checkerboard|quarter] [--assets DIR] [--shaders DIR]
 //
 // --assets names a kagami_cook output holding the "mirror0" scene (default: the build tree's
 // cook of assets/mirror0, made by the kagami_mirror0_assets target). Re-cooking while the viewer
@@ -14,8 +14,9 @@
 // from at most 1920x1080) and fails when the memory budget or, on the RX 7900 XT reference GPU,
 // the frame budget is exceeded.
 //
-// --gi-rate selects the ReSTIR GI sampling rate (docs/rendering.md §5.2.1): one GI path per pixel
-// (default), per 2 x 1 pixels or per 2 x 2 pixels.
+// --quality applies a quality tier's settings (docs/rendering.md §12.1; default high). --gi-rate
+// then overrides its ReSTIR GI sampling rate (§5.2.1): one GI path per pixel, per 2 x 1 pixels or
+// per 2 x 2 pixels.
 //
 // With --mcp, stdout carries only JSON-RPC; logs go to stderr. Without a frame limit the viewer
 // runs until the window closes or, offscreen, until stdin reaches end of file.
@@ -100,6 +101,22 @@ template <typename T>
     return std::nullopt;
 }
 
+[[nodiscard]] std::optional<renderer::QualityTier> parseQuality(std::string_view text) {
+    if (text == "low") {
+        return renderer::QualityTier::Low;
+    }
+    if (text == "medium") {
+        return renderer::QualityTier::Medium;
+    }
+    if (text == "high") {
+        return renderer::QualityTier::High;
+    }
+    if (text == "ultra") {
+        return renderer::QualityTier::Ultra;
+    }
+    return std::nullopt;
+}
+
 [[nodiscard]] Result<Options> parseOptions(std::span<const char* const> args) {
     Options options;
     for (std::size_t i = 1; i < args.size(); ++i) {
@@ -132,6 +149,11 @@ template <typename T>
             const auto mode = parseValidation(next);
             valid = mode.has_value();
             options.validation = mode.value_or(rhi::ValidationMode::Off);
+        } else if (arg == "--quality") {
+            // A tier's settings; a later --gi-rate overrides its GI rate.
+            const auto tier = parseQuality(next);
+            valid = tier.has_value();
+            options.giRate = renderer::qualityGiRate(tier.value_or(renderer::QualityTier::High));
         } else if (arg == "--gi-rate") {
             const auto rate = parseGiRate(next);
             valid = rate.has_value();

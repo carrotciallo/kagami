@@ -224,6 +224,24 @@ enum class DebugView : std::uint8_t { Lit, InstanceIds };
 /// noisier indirect term. A change of rate drops the GI history.
 enum class GiRate : std::uint8_t { Full, Checkerboard, Quarter };
 
+/// Quality tiers (docs/rendering.md §12.1, RFC 0002 §5.1). Output resolution is native in every
+/// tier; the tiers differ in per-signal sampling rates and budgets. FrameDesc keeps each setting
+/// as its own field, and qualityGiRate gives a tier's choice for applications to apply.
+enum class QualityTier : std::uint8_t { Low, Medium, High, Ultra };
+
+[[nodiscard]] constexpr GiRate qualityGiRate(QualityTier tier) noexcept {
+    switch (tier) {
+    case QualityTier::Low:
+        return GiRate::Quarter;
+    case QualityTier::Medium:
+        return GiRate::Checkerboard;
+    case QualityTier::High:
+    case QualityTier::Ultra:
+        return GiRate::Full;
+    }
+    return GiRate::Full; // Unreachable: GCC warns without a return after an exhaustive switch.
+}
+
 /// Internal resolution equals the target extent, without jitter or upscaler.
 struct NoUpscale {};
 /// TAAU (docs/rendering.md §7.2): jittered internal frames at `renderScale` per axis, in
