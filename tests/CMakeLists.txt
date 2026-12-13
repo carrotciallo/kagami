@@ -277,6 +277,7 @@ add_test(NAME render_graph.unit COMMAND kagami_render_graph_unit_tests)
 kagami_add_slang_spirv(kagami_rhi_test_shaders SOURCES
     rhi/shaders/mesh_triangle.slang
     rhi/shaders/ray_query.slang
+    rhi/shaders/ray_query_sphere.slang
     rhi/shaders/bindless_sample.slang
     rhi/shaders/buffer_checksum.slang
     rhi/shaders/volume_texture.slang)
@@ -338,6 +339,7 @@ if(NOT CMAKE_CROSSCOMPILING)
     add_executable(kagami_rhi_gpu_tests
         rhi/rhi_gpu_main.cpp
         rhi/rhi_rendering_gpu_test.cpp
+        rhi/rhi_ray_query_sphere_gpu_test.cpp
         rhi/rhi_execution_gpu_test.cpp
         rhi/rhi_resources_gpu_test.cpp
         rhi/rhi_tlas_benchmark_gpu_test.cpp)
