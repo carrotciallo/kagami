@@ -1,0 +1,14 @@
+{
+  "shape": "plane",
+  "size": 200.0,
+  "material": {
+    "baseColor": [
+      0.05,
+      0.05,
+      0.05,
+      1
+    ],
+    "metallic": 0,
+    "roughness": 0.15
+  }
+}

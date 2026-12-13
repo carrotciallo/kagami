@@ -84,6 +84,18 @@ Result<runtime::MeshBuffers> procMesh(const yyjson_val* recipe) {
         const float size = m.number("size", 1.0F);
         return checked(m, runtime::makePlane(size));
     }
+    if (shape == "prism") {
+        Members m(recipe, std::string(shape), {"shape", "material", "side", "length"});
+        const float side = m.number("side", 1.0F);
+        const float length = m.number("length", 1.0F);
+        if (auto valid = m.result(); !valid) {
+            return std::unexpected(valid.error());
+        }
+        if (!std::isfinite(side) || side <= 0.0F || !std::isfinite(length) || length <= 0.0F) {
+            return makeError(ErrorCode::InvalidArgument, "prism requires positive side and length");
+        }
+        return runtime::makePrism(side, length);
+    }
     if (shape == "panel") {
         const Members m(recipe, std::string(shape), {"shape", "material"});
         return checked(m, runtime::makePanel());

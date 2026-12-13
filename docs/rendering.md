@@ -1733,6 +1733,21 @@ transient targets at once. The first batch covers views 1, 3–9 and the DoF par
   interference color: the base reflectance, or the light transmitted through the bubble,
   swamps it.
 
+The second batch covers views 2, 10, 11, 13 and the bloom, flare and tilt-shift parts of 16:
+- The prisms (procmesh `prism`, flint glass with n = 1.62 and dispersion 1.0) stand in front
+  of a checkerboard wall.
+- The fog view is a sunbeam through the window of a closed room, with exponential-height fog
+  (density 0.02 /m, falloff 0.3 /m, g = 0.6). Homogeneous fog (falloff 0) extinguishes the sun
+  and the sky at infinity, so the reference renders black.
+- The night view has 1000 low-poly emissive spheres, not analytic lights: camera and mirror
+  rays see emissive geometry, and DI samples its triangles. Each sphere's radiance matches a
+  30 cd point light of the same 3 cm radius.
+- The spotlight view shows a plain cone, a synthetic IES ring profile grazing the wall and a
+  four-pane gobo.
+- `kagami_mirror0 --bloom X --flare X` sets the bloom and flare intensities (default 0, off);
+  `gallery_post_bloom` is captured with `--bloom 0.04 --flare 0.002`.
+- Motion blur and particles need a simulated world, but captures render a frozen one.
+
 **VLM gate** (Charter §22): a multimodal model checks each set against a fixed checklist:
 - fireflies, ghosting, light leaks, banding;
 - wrong refraction or TIR;

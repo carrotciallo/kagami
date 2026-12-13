@@ -1,0 +1,21 @@
+{
+  "shape": "sphere",
+  "radius": 0.03,
+  "rings": 6,
+  "segments": 8,
+  "material": {
+    "baseColor": [
+      0,
+      0,
+      0,
+      1
+    ],
+    "metallic": 0,
+    "roughness": 1.0,
+    "emissive": [
+      6366.197723675814,
+      10610.32953945969,
+      5835.68124670283
+    ]
+  }
+}

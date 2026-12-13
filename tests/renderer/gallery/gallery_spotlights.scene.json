@@ -1,0 +1,200 @@
+{
+  "schema_version": 8,
+  "resources": {
+    "Camera": {
+      "position": [
+        0.0,
+        1.5,
+        4.5
+      ],
+      "rotation": [
+        -0.023058514168464044,
+        -0.0,
+        -0.0,
+        0.9997341171153172
+      ],
+      "verticalFov": 0.8,
+      "ev100": 5.0
+    },
+    "Environment": {
+      "mode": "Uniform",
+      "radiance": [
+        0.3,
+        0.3,
+        0.35
+      ]
+    }
+  },
+  "entities": [
+    {
+      "id": 1,
+      "components": {
+        "Name": {
+          "value": "floor"
+        },
+        "Transform": {
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "40910490-932a-58b0-b856-d341920c2e48"
+        }
+      }
+    },
+    {
+      "id": 2,
+      "components": {
+        "Name": {
+          "value": "wall"
+        },
+        "Transform": {
+          "position": [
+            0,
+            0,
+            -2.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "c2ec6c84-6fee-5443-b3f0-d98064ffcf54"
+        }
+      }
+    },
+    {
+      "id": 3,
+      "components": {
+        "Name": {
+          "value": "spot_plain"
+        },
+        "Transform": {
+          "position": [
+            -1.8,
+            3.0,
+            0.8
+          ],
+          "rotation": [
+            -0.2817991524325849,
+            -0.0,
+            -0.0,
+            0.9594734168742127
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Light": {
+          "kind": "Spot",
+          "intensity": 800.0,
+          "color": [
+            1.0,
+            0.97,
+            0.92
+          ],
+          "innerCone": 0.25,
+          "outerCone": 0.4
+        }
+      }
+    },
+    {
+      "id": 4,
+      "components": {
+        "Name": {
+          "value": "spot_ies"
+        },
+        "Transform": {
+          "position": [
+            0.0,
+            2.9,
+            -1.6
+          ],
+          "rotation": [
+            -0.6760590424833419,
+            -0.0,
+            -0.0,
+            0.7368474544140781
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Light": {
+          "kind": "Spot",
+          "intensity": 800.0,
+          "color": [
+            1.0,
+            0.97,
+            0.92
+          ],
+          "outerCone": 1.4,
+          "ies": "df51a94a-0291-51ee-84c6-0fbd3639e233"
+        }
+      }
+    },
+    {
+      "id": 5,
+      "components": {
+        "Name": {
+          "value": "spot_gobo"
+        },
+        "Transform": {
+          "position": [
+            1.8,
+            3.0,
+            0.8
+          ],
+          "rotation": [
+            -0.2817991524325849,
+            -0.0,
+            -0.0,
+            0.9594734168742127
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Light": {
+          "kind": "Spot",
+          "intensity": 800.0,
+          "color": [
+            1.0,
+            0.97,
+            0.92
+          ],
+          "innerCone": 0.38,
+          "outerCone": 0.4,
+          "gobo": "4b76d61a-c5b1-543a-99d5-e419e00c844e"
+        }
+      }
+    }
+  ]
+}

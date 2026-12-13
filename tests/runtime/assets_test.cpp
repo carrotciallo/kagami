@@ -41,6 +41,7 @@ TEST_CASE("procedural meshes wind counter-clockwise around their normals") {
     CHECK(frontFacesAgree(makeSphere(1.0F, 8, 16)));
     CHECK(frontFacesAgree(makePlane(2.0F)));
     CHECK(frontFacesAgree(makeRoom({})));
+    CHECK(frontFacesAgree(makePrism(1.0F, 2.0F)));
     const MeshBuffers panel = makePanel();
     CHECK(frontFacesAgree(panel));
     CHECK(panel.vertices.front().normal.z == doctest::Approx(-1.0F));
