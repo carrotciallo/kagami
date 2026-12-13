@@ -8,6 +8,7 @@
 
 #include <format>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <vector>
@@ -124,10 +125,20 @@ Result<void> Device::savePipelineCache() {
     return {};
 }
 
+std::unique_lock<std::mutex> Device::Impl::lockPipelineBuild() {
+    // Driver compilation of instrumented shaders can use several GiB per pipeline (#44).
+    std::unique_lock lock(gpuAssistedPipelineMutex, std::defer_lock);
+    if (desc.validation == ValidationMode::GpuAssisted) {
+        lock.lock();
+    }
+    return lock;
+}
+
 Result<VkPipeline> Device::Impl::buildComputePipeline(const ComputePipelineDesc& pipelineDesc) {
     if (pipelineDesc.compute.spirv.empty()) {
         return makeError(ErrorCode::InvalidArgument, "compute pipeline without SPIR-V");
     }
+    const auto buildLock = lockPipelineBuild();
     const ShaderModule module(device, pipelineDesc.compute.spirv);
     if (module.result() != VK_SUCCESS) {
         return std::unexpected(vk::makeVkError(module.result(), "vkCreateShaderModule"));
@@ -152,6 +163,7 @@ Result<VkPipeline> Device::Impl::buildComputePipeline(const ComputePipelineDesc&
 }
 
 Result<VkPipeline> Device::Impl::buildMeshPipeline(const MeshPipelineDesc& pipelineDesc) {
+    const auto buildLock = lockPipelineBuild();
     if (pipelineDesc.colorFormats.size() > kMaxColorAttachments) {
         return makeError(ErrorCode::InvalidArgument, "too many color attachments");
     }
