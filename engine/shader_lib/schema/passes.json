@@ -1009,6 +1009,88 @@
       ]
     },
     {
+      "name": "DofParams",
+      "gpu": true,
+      "push_constant": true,
+      "doc": "Thin-lens depth of field (shaders/dof.slang, docs/rendering.md §11); one struct for its four passes.",
+      "fields": [
+        {
+          "name": "radiance",
+          "type": "uint32",
+          "doc": "Storage slot of the native scene radiance: read by dof_prepare, read and written by dof_composite."
+        },
+        {
+          "name": "position",
+          "type": "uint32",
+          "doc": "Storage slot of the internal camera-relative position (w: distance, 0 for the sky)."
+        },
+        {
+          "name": "halved",
+          "type": "uint32",
+          "doc": "Storage slot, half resolution: rgb scene radiance, a signed CoC radius in half pixels (negative: near)."
+        },
+        {
+          "name": "coc",
+          "type": "uint32",
+          "doc": "Storage slot, native R32Float: the signed CoC radius in native pixels, the far field eroded by one pixel."
+        },
+        {
+          "name": "tiles",
+          "type": "uint32",
+          "doc": "Storage slot: per 8x8 half-resolution tile, the largest |CoC|."
+        },
+        {
+          "name": "far",
+          "type": "uint32",
+          "doc": "Storage slot, half resolution: the far field (rgb)."
+        },
+        {
+          "name": "near",
+          "type": "uint32",
+          "doc": "Storage slot, half resolution: the near field, premultiplied by its coverage (a)."
+        },
+        {
+          "name": "extent",
+          "type": "uint2",
+          "doc": "Internal extent."
+        },
+        {
+          "name": "nativeExtent",
+          "type": "uint2"
+        },
+        {
+          "name": "halfExtent",
+          "type": "uint2",
+          "doc": "ceil(nativeExtent / 2)."
+        },
+        {
+          "name": "forward",
+          "type": "float3",
+          "doc": "Camera forward, world space."
+        },
+        {
+          "name": "focusNormal",
+          "type": "float3",
+          "doc": "Focus-plane normal: forward tilted by Camera tiltShift."
+        },
+        {
+          "name": "focusDistance",
+          "type": "float",
+          "doc": "Meters from the camera to the focus plane along forward."
+        },
+        {
+          "name": "focalLength",
+          "type": "float",
+          "doc": "Meters."
+        },
+        {
+          "name": "cocScale",
+          "type": "float",
+          "doc": "CoC radius in native pixels = cocScale * (1 - zf / z) / (zf - focalLength)."
+        }
+      ]
+    },
+    {
       "name": "DrtParams",
       "gpu": true,
       "push_constant": true,

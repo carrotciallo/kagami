@@ -4,10 +4,13 @@
 
 #include "renderer_impl.hpp"
 
+#include <kagami/core/math.hpp>
 #include <kagami/shader_lib/passes.hpp>
 
 #include <array>
+#include <cmath>
 #include <cstdint>
+#include <string_view>
 
 namespace kagami::renderer {
 namespace {
@@ -18,7 +21,104 @@ constexpr auto kCompute = rg::ShaderStages::Compute;
     return (size + 7U) / 8U;
 }
 
+[[nodiscard]] gpu::Float3 toGpu(const Vec3& v) {
+    return {v.x, v.y, v.z};
+}
+
 } // namespace
+
+void Renderer::Impl::declareDof(const CameraDesc& camera) {
+    if (camera.fNumber <= 0.0F) {
+        return;
+    }
+    const Vec3 forward = rotate(camera.rotation, Vec3{0.0F, 0.0F, -1.0F});
+    // Tilt-shift: the focus plane's normal is forward turned by the camera-relative yaw and pitch.
+    const Quat tilt = camera.rotation *
+                      quatFromAxisAngle(Vec3{0.0F, 1.0F, 0.0F}, camera.tiltShift[1]) *
+                      quatFromAxisAngle(Vec3{1.0F, 0.0F, 0.0F}, camera.tiltShift[0]);
+    // CoC diameter on the sensor (f / N) * f * (1 - zf / z) / (zf - f), over the sensor height
+    // 2 f tan(fov / 2), times the native height, halved to a radius.
+    const float cocScale = camera.focalLength * static_cast<float>(nativeExtent.height) /
+                           (4.0F * camera.fNumber * std::tan(0.5F * camera.verticalFov));
+    const gpu::UInt2 native{nativeExtent.width, nativeExtent.height};
+    const gpu::UInt2 halfExtent{(native.x + 1U) / 2U, (native.y + 1U) / 2U};
+    const gpu::UInt2 tileExtent{(halfExtent.x + 7U) / 8U, (halfExtent.y + 7U) / 8U};
+    const auto target = [this](gpu::UInt2 extent, rhi::Format format, std::string_view name) {
+        return graph.createTexture(
+            rhi::TextureDesc{.width = extent.x,
+                             .height = extent.y,
+                             .format = format,
+                             .usage = rhi::TextureUsage::Storage,
+                             .category = rhi::MemoryCategory::TransientTargets,
+                             .debugName = name});
+    };
+    ids.dof = {target(halfExtent, rhi::Format::Rgba32Float, "dof_half"),
+               target(tileExtent, rhi::Format::R32Float, "dof_tiles"),
+               target(halfExtent, rhi::Format::Rgba32Float, "dof_far"),
+               target(halfExtent, rhi::Format::Rgba32Float, "dof_near"),
+               target(native, rhi::Format::R32Float, "dof_coc")};
+    dof = gpu::DofParams{.extent = {frameExtent.width, frameExtent.height},
+                         .nativeExtent = native,
+                         .halfExtent = halfExtent,
+                         .forward = toGpu(forward),
+                         .focusNormal = toGpu(rotate(tilt, Vec3{0.0F, 0.0F, -1.0F})),
+                         .focusDistance = camera.focusDistance,
+                         .focalLength = camera.focalLength,
+                         .cocScale = cocScale};
+    // Every pass gets every slot; callbacks read the ids at execution.
+    const auto record = [](Impl& impl, rg::PassContext& c, rhi::PipelineHandle pipeline,
+                           gpu::UInt2 size) {
+        gpu::DofParams params = impl.dof;
+        params.radiance = storageSlot(c, impl.ids.output);
+        params.position = storageSlot(c, impl.ids.gbuffer[0]);
+        params.halved = storageSlot(c, impl.ids.dof[0]);
+        params.tiles = storageSlot(c, impl.ids.dof[1]);
+        params.far = storageSlot(c, impl.ids.dof[2]);
+        params.near = storageSlot(c, impl.ids.dof[3]);
+        params.coc = storageSlot(c, impl.ids.dof[4]);
+        c.commands().bindPipeline(pipeline);
+        c.commands().pushConstants(params);
+        c.commands().dispatch(groupCount(size.x), groupCount(size.y), 1);
+    };
+    auto& [halved, tiles, far, near, coc] = ids.dof;
+    {
+        auto pass = graph.addPass("dof_prepare", rhi::QueueType::Graphics,
+                                  [this, record, halfExtent](rg::PassContext& c) {
+                                      record(*this, c, pipelines.dofPrepare, halfExtent);
+                                  });
+        pass.read(ids.output, rg::Access::StorageRead, kCompute);
+        pass.read(ids.gbuffer[0], rg::Access::StorageRead, kCompute);
+        halved = pass.write(halved, rg::Access::StorageWrite, kCompute);
+        coc = pass.write(coc, rg::Access::StorageWrite, kCompute);
+    }
+    {
+        auto pass = graph.addPass("dof_tiles", rhi::QueueType::Graphics,
+                                  [this, record, tileExtent](rg::PassContext& c) {
+                                      record(*this, c, pipelines.dofTiles, tileExtent);
+                                  });
+        pass.read(halved, rg::Access::StorageRead, kCompute);
+        tiles = pass.write(tiles, rg::Access::StorageWrite, kCompute);
+    }
+    {
+        auto pass = graph.addPass("dof_gather", rhi::QueueType::Graphics,
+                                  [this, record, halfExtent](rg::PassContext& c) {
+                                      record(*this, c, pipelines.dofGather, halfExtent);
+                                  });
+        pass.read(halved, rg::Access::StorageRead, kCompute);
+        pass.read(tiles, rg::Access::StorageRead, kCompute);
+        far = pass.write(far, rg::Access::StorageWrite, kCompute);
+        near = pass.write(near, rg::Access::StorageWrite, kCompute);
+    }
+    auto pass = graph.addPass("dof_composite", rhi::QueueType::Graphics,
+                              [this, record, native](rg::PassContext& c) {
+                                  record(*this, c, pipelines.dofComposite, native);
+                              });
+    pass.read(coc, rg::Access::StorageRead, kCompute);
+    pass.read(halved, rg::Access::StorageRead, kCompute);
+    pass.read(far, rg::Access::StorageRead, kCompute);
+    pass.read(near, rg::Access::StorageRead, kCompute);
+    ids.output = pass.write(ids.output, rg::Access::StorageWrite, kCompute);
+}
 
 void Renderer::Impl::declarePost(float bloom, float flare) {
     if (bloom <= 0.0F && flare <= 0.0F) {

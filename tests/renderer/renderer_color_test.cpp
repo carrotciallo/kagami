@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Output-path tests (docs/prototype.md A5c, A10): ACES 2.0 against OpenColorIO references,
-// neutrality of a white surface under a D65 sun, PQ test-pattern levels, and bloom and flare
-// energy conservation (docs/rendering.md §11).
+// neutrality of a white surface under a D65 sun, PQ test-pattern levels, bloom and flare
+// energy conservation, and depth of field (docs/rendering.md §11).
 
+#include "ldr_flip_rgba.hpp"
 #include "renderer_fixtures.hpp"
 
 #include <doctest/doctest.h>
@@ -12,6 +13,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <vector>
 
 namespace kagami::test {
 namespace {
@@ -94,6 +96,27 @@ constexpr std::array<std::uint32_t, 3> kGridPixels{19, 48, 77};
                                     .accumulation = renderer::Accumulation::Converge};
     return f.render(frame,
                     {.extent = kExtent, .encoding = encoding, .readbacks = Readback::Display});
+}
+
+/// Display bytes of `r` for ldr_flip (RGBA8 words, little-endian).
+[[nodiscard]] std::vector<std::uint8_t> displayBytes(const renderer::FrameReadback& r) {
+    std::vector<std::uint8_t> out;
+    out.reserve(r.display.size() * 4);
+    for (const std::uint32_t word : r.display) {
+        for (unsigned shift = 0; shift < 32U; shift += 8U) {
+            out.push_back(static_cast<std::uint8_t>(word >> shift));
+        }
+    }
+    return out;
+}
+
+/// A camera at the origin looking down -Z through an f/1, 50 mm lens focused at 1 m.
+[[nodiscard]] renderer::CameraDesc lensCamera() {
+    renderer::CameraDesc camera = cameraAt({});
+    camera.ev100 = kUnitExposureEv;
+    camera.fNumber = 1.0F;
+    camera.focusDistance = 1.0F;
+    return camera;
 }
 
 } // namespace
@@ -240,6 +263,101 @@ TEST_CASE("Flare ghosts keep the scene radiance within 1 % and mirror an off-axi
     CHECK(green(plain, 240 - 60, 135) == 0.0F);
     CHECK(green(flared, 240 - 60, 135) > 0.0F);
     CHECK(green(flared, 240 + 60, 135) < green(plain, 240 + 60, 135));
+}
+
+TEST_CASE("DoF: a plane in focus keeps FLIP <= 0.01 against the image without DoF") {
+    constexpr platform::Extent kDofExtent{.width = 480, .height = 270};
+    const RendererFixture f;
+    const renderer::MeshId quad = f.addMesh(makeQuad());
+    const renderer::MaterialId dim = f.addMaterial({.emissive = {0.1F, 0.1F, 0.1F}});
+    const renderer::MaterialId bright = f.addMaterial({.emissive = {0.5F, 0.5F, 0.5F}});
+    std::vector<renderer::InstanceDesc> instances;
+    const renderer::Placement wall = placeAt({0.0, 0.0, -1.0}, {4.0F, 4.0F, 1.0F});
+    instances.push_back({.mesh = quad, .material = dim, .current = wall, .previous = wall});
+    for (int i = -4; i <= 4; ++i) { // 2 cm stripes, 1 mm in front of the wall.
+        const renderer::Placement stripe = placeAt({0.08 * i, 0.0, -0.999}, {0.02F, 0.6F, 1.0F});
+        instances.push_back(
+            {.mesh = quad, .material = bright, .current = stripe, .previous = stripe});
+    }
+    renderer::FrameDesc frame{.camera = cameraAt({}),
+                              .previousCamera = cameraAt({}),
+                              .instances = instances,
+                              .accumulation = renderer::Accumulation::Converge};
+    frame.camera.ev100 = kUnitExposureEv;
+    frame.previousCamera = frame.camera;
+    const renderer::FrameTarget target{.extent = kDofExtent, .readbacks = Readback::Display};
+    const auto sharp = f.render(frame, target);
+    frame.camera = lensCamera();
+    frame.previousCamera = frame.camera;
+    const auto focused = f.render(frame, target);
+    const double flip =
+        meanFlip(displayBytes(sharp), displayBytes(focused), kDofExtent.width, kDofExtent.height);
+    CAPTURE(flip);
+    CHECK(flip <= 0.01);
+}
+
+TEST_CASE("DoF: far and near emitters blur by their CoC; an emitter in focus stays sharp") {
+    constexpr platform::Extent kDofExtent{.width = 480, .height = 270};
+    const RendererFixture f;
+    const renderer::MeshId quad = f.addMesh(makeQuad());
+    const renderer::MaterialId emitter = f.addMaterial({.emissive = {10.0F, 10.0F, 10.0F}});
+    // CoC radius scale 0.05 * 270 / (4 tan 0.5) = 6.2 px: the far emitter at 10 m blurs by 5.9 px,
+    // the near one at 0.3 m by 15 px, the one at 1 m not at all.
+    const std::array placements{placeAt({-0.2, 0.0, -1.0}, {0.1F, 0.1F, 1.0F}),
+                                placeAt({3.0, 0.0, -10.0}, {1.0F, 1.0F, 1.0F}),
+                                placeAt({0.0, 0.06, -0.3}, {0.02F, 0.02F, 1.0F})};
+    std::vector<renderer::InstanceDesc> instances;
+    instances.reserve(placements.size());
+    for (const renderer::Placement& p : placements) {
+        instances.push_back({.mesh = quad, .material = emitter, .current = p, .previous = p});
+    }
+    renderer::FrameDesc frame{.camera = cameraAt({}),
+                              .previousCamera = cameraAt({}),
+                              .instances = instances,
+                              .accumulation = renderer::Accumulation::Converge};
+    const renderer::FrameTarget target{.extent = kDofExtent, .readbacks = Readback::Radiance};
+    const auto sharp = f.render(frame, target);
+    frame.camera = lensCamera();
+    frame.previousCamera = frame.camera;
+    const auto blurred = f.render(frame, target);
+    const auto green = [&](const renderer::FrameReadback& r, std::uint32_t x, std::uint32_t y) {
+        return r.radiance[(((std::size_t{y} * kDofExtent.width) + x) * 4) + 1];
+    };
+
+    // In focus (around x = 191): every pixel of its neighborhood within 1 %.
+    for (std::uint32_t y = 115; y < 155; ++y) {
+        for (std::uint32_t x = 165; x < 215; ++x) {
+            CAPTURE(x);
+            CAPTURE(y);
+            REQUIRE(std::abs(green(blurred, x, y) - green(sharp, x, y)) <=
+                    0.01F * std::max(green(sharp, x, y), 1.0F));
+        }
+    }
+    // Far (x from about 302): 3 px past its right edge, dark when sharp and lit when blurred.
+    std::uint32_t farEdge = 260;
+    while (green(sharp, farEdge + 1, 135) > 0.0F) {
+        ++farEdge;
+    }
+    while (green(sharp, farEdge + 1, 135) == 0.0F && farEdge < 400) {
+        ++farEdge;
+    }
+    while (green(sharp, farEdge + 1, 135) > 0.0F) {
+        ++farEdge;
+    }
+    CAPTURE(farEdge);
+    REQUIRE(farEdge < 400);
+    CHECK(green(sharp, farEdge + 3, 135) == 0.0F);
+    CHECK(green(blurred, farEdge + 3, 135) > 0.0F);
+    // Near (around y = 86): 8 px above its top edge.
+    std::uint32_t nearTop = 0;
+    while (green(sharp, 240, nearTop) == 0.0F && nearTop < 120) {
+        ++nearTop;
+    }
+    CAPTURE(nearTop);
+    REQUIRE(nearTop > 20);
+    REQUIRE(nearTop < 120);
+    CHECK(green(sharp, 240, nearTop - 8) == 0.0F);
+    CHECK(green(blurred, 240, nearTop - 8) > 0.0F);
 }
 
 } // namespace kagami::test
