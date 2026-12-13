@@ -56,7 +56,6 @@ struct AtmosphereResources {
     rhi::TextureHandle aerialScattering;    ///< 3D.
     rhi::TextureHandle aerialTransmittance; ///< 3D.
     rhi::BufferHandle importance;           ///< kSkyImportanceFloats.
-    rhi::SamplerHandle sampler;             ///< Linear, clamp to edge.
     bool lutsWritten = false;               ///< Transmittance and multiple scattering.
     bool skyViewWritten = false;            ///< Sky view and importance map.
     bool aerialWritten = false;
@@ -73,7 +72,6 @@ struct FogResources {
     /// 3D, ping-pong: albedo times in-scattered radiance (exposed); source[parity] is the newest.
     std::array<rhi::TextureHandle, 2> source;
     rhi::TextureHandle scattering; ///< 3D: integrated in-scattering (exposed) and transmittance.
-    rhi::SamplerHandle sampler;    ///< Linear, clamp to edge.
     std::array<bool, 2> sourceWritten{};
     bool scatteringWritten = false;
     std::uint32_t parity = 0;
@@ -229,8 +227,11 @@ struct Pipelines {
     rhi::PipelineHandle aerialPerspective;
     rhi::PipelineHandle fogInject;
     rhi::PipelineHandle fogIntegrate;
+    rhi::PipelineHandle bloomDown;
+    rhi::PipelineHandle bloomUp;
+    rhi::PipelineHandle bloomComposite;
 
-    [[nodiscard]] std::array<rhi::PipelineHandle, 52> all() const {
+    [[nodiscard]] std::array<rhi::PipelineHandle, 55> all() const {
         return {visbuffer,
                 visbufferMasked,
                 translucent,
@@ -282,6 +283,9 @@ struct Pipelines {
                 aerialPerspective,
                 fogInject,
                 fogIntegrate,
+                bloomDown,
+                bloomUp,
+                bloomComposite,
                 taau};
     }
 };
@@ -378,6 +382,7 @@ struct Renderer::Impl {
     /// Set once the first frame has waited for every pipeline build.
     bool pipelinesReady = false;
     rhi::SamplerHandle sampler;
+    rhi::SamplerHandle clampSampler; ///< Linear, clamp to edge: sky LUTs and fog volumes.
     std::array<rhi::BufferHandle, 2> aces{}; ///< AcesParams for Sdr and Hdr10 (host-visible).
     /// BSDF compensation LUTs (docs/rendering.md §3.1), written by the first frame's bsdf_luts
     /// pass.
@@ -631,6 +636,8 @@ private:
     [[nodiscard]] float controlScale(const Taau& taau);
     /// Sets `ids.output`: `ids.radiance`, or in an upscaled frame its TAAU upscale.
     void declareTaau(bool reset);
+    /// Bloom (post.cpp, §11): blends the bloom chain into `ids.output`; 0 declares nothing.
+    void declareBloom(float intensity);
     /// Temporal and Mean (translucent.cpp): forward translucency over `ids.radiance`. Converge
     /// frames have no translucent draws: the reference traces those instances itself.
     void declareTranslucent(bool reset);

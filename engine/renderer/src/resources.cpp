@@ -104,6 +104,7 @@ Renderer::Impl::~Impl() {
     }
     device->destroyBuffer(bsdfLuts);
     device->destroySampler(sampler);
+    device->destroySampler(clampSampler);
     destroyAtmosphere();
     destroyFog();
     for (const rhi::PipelineHandle p : pipelines.all()) {
@@ -242,6 +243,9 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
         ComputeEntry{"translucent_composite", "compositeMain", &pipelines.translucentComposite},
         ComputeEntry{"spatial", "spatialMain", &pipelines.spatial},
         ComputeEntry{"taau", "taauMain", &pipelines.taau},
+        ComputeEntry{"bloom", "bloomDownMain", &pipelines.bloomDown},
+        ComputeEntry{"bloom", "bloomUpMain", &pipelines.bloomUp},
+        ComputeEntry{"bloom", "bloomCompositeMain", &pipelines.bloomComposite},
         ComputeEntry{"output", "drtMain", &pipelines.drt},
         ComputeEntry{"output", "encodeMain", &pipelines.encode},
         ComputeEntry{"pick", "pickMain", &pipelines.pick},

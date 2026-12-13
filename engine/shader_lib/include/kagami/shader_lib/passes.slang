@@ -6,6 +6,7 @@ import "kagami/shader_lib/aces.slang";
 import "kagami/shader_lib/scene.slang";
 
 static const uint kParticlesPerGroup = 32u;
+static const uint kBloomLevels = 6u;
 static const uint kAccumulateConverge = 1u;
 static const uint kAccumulateMean = 2u;
 static const uint kDiLightSky = 4294967294u;
@@ -274,6 +275,16 @@ struct DenoiseStabilizeParams
     DenoisePair filtered;
     DenoisePair stable;
     uint radiance;
+};
+
+struct BloomParams
+{
+    uint source;
+    uint target;
+    uint added;
+    uint2 sourceExtent;
+    uint2 targetExtent;
+    float intensity;
 };
 
 struct DrtParams

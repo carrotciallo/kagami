@@ -25,6 +25,12 @@
       "doc": "Particles per mesh workgroup of the particle draw (4 vertices and 2 triangles each)."
     },
     {
+      "name": "kBloomLevels",
+      "type": "uint32",
+      "value": 6,
+      "doc": "Levels of the bloom chain, from half resolution down (docs/rendering.md §11)."
+    },
+    {
       "name": "kAccumulateConverge",
       "type": "uint32",
       "value": 1,
@@ -963,6 +969,42 @@
           "name": "radiance",
           "type": "uint32",
           "doc": "Rgba32Float pre-DRT scene radiance (written)."
+        }
+      ]
+    },
+    {
+      "name": "BloomParams",
+      "gpu": true,
+      "push_constant": true,
+      "doc": "One step of the bloom chain (shaders/bloom.slang, docs/rendering.md §11).",
+      "fields": [
+        {
+          "name": "source",
+          "type": "uint32",
+          "doc": "Storage slot read: the previous level (down), the next smaller level's sum (up, composite)."
+        },
+        {
+          "name": "target",
+          "type": "uint32",
+          "doc": "Storage slot written."
+        },
+        {
+          "name": "added",
+          "type": "uint32",
+          "doc": "Up: this level's downsample, added to the upsampled source. Composite: the scene radiance."
+        },
+        {
+          "name": "sourceExtent",
+          "type": "uint2"
+        },
+        {
+          "name": "targetExtent",
+          "type": "uint2"
+        },
+        {
+          "name": "intensity",
+          "type": "float",
+          "doc": "Composite: lerp(scene, bloom, intensity)."
         }
       ]
     },

@@ -1424,7 +1424,7 @@ default except exposure, and every effect is quality-gated.
 | Effect | Design |
 | :--- | :--- |
 | Auto-exposure | 128-bin log2 luminance histogram over [−8, +20] EV, center-weighted, ignoring the bottom 50 % and the top 2 %. Exponential adaptation with time constants 0.3 s (brightening) and 1.0 s (darkening). Snaps on `resetHistory`. Manual `ev100` stays the default |
-| Bloom | 6-level down/up chain composited as `lerp(scene, bloom, intensity)` (default 0.04), which conserves energy |
+| Bloom | `FrameDesc::bloom` (0 off; about 0.04 typical). Six f32 levels from half resolution down, each the previous halved and rounded up with a 4×4 `[1 3 3 1]` tent; summed back up as `up_i = down_i + bilinear(up_{i+1})` on the exact 2× grid; composited as `lerp(scene, bilinear(up_0) / 6, intensity)` into the native radiance. Each filter keeps the mean, so the composite conserves energy except what the coarsest levels smear past the border (measurable only on images far below 480×270). Storage loads, no sampler: 6 down, 5 up and 1 composite pass (`post.cpp`), about 0.16 ms at 1440p (RX 7900 XT, `kagami_mirror0 --perf`) |
 | Glare | Aperture-diffraction starburst (blade count from `Camera`) applied to the bloom mips |
 | Flare | Up to 4 ghosts along the optical axis; High and Ultra only |
 | Vignette | Natural `cos⁴` falloff from the field of view, plus an artistic strength; inside `drt` |

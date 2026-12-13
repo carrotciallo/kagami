@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Output-path tests (docs/prototype.md A5c, A10): ACES 2.0 against OpenColorIO references,
-// neutrality of a white surface under a D65 sun, and PQ test-pattern levels.
+// neutrality of a white surface under a D65 sun, PQ test-pattern levels, and bloom energy
+// conservation (docs/rendering.md §11).
 
 #include "renderer_fixtures.hpp"
 
@@ -8,6 +9,7 @@
 
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 
@@ -156,6 +158,49 @@ TEST_CASE("A10: the HDR10 test pattern decodes to 100/203/400/1000 cd/m^2 within
             CHECK(std::abs(pqDecode(code) - kBands[band]) <= 0.02 * kBands[band]);
         }
     }
+}
+
+TEST_CASE("Bloom conserves the mean scene radiance within 1 % and spreads a bright emitter") {
+    // 480x270 runs odd levels (135, 17, 9, 5). Far smaller images lose energy that the coarsest
+    // levels smear past the border.
+    constexpr platform::Extent kBloomExtent{.width = 480, .height = 270};
+    const RendererFixture f;
+    const renderer::MeshId quad = f.addMesh(makeQuad());
+    const renderer::MaterialId emitter =
+        f.addMaterial({.emissive = {1000.0F, 1000.0F, 1000.0F}});
+    const renderer::Placement place = placeAt({}, {0.2F, 0.2F, 1.0F});
+    const std::array instances{renderer::InstanceDesc{
+        .mesh = quad, .material = emitter, .current = place, .previous = place}};
+    const renderer::CameraDesc camera = cameraAt({0.0, 0.0, 3.0});
+    renderer::FrameDesc frame{.camera = camera,
+                              .previousCamera = camera,
+                              .instances = instances,
+                              .accumulation = renderer::Accumulation::Converge};
+    const renderer::FrameTarget target{.extent = kBloomExtent, .readbacks = Readback::Radiance};
+    const auto plain = f.render(frame, target);
+    frame.bloom = 0.5F;
+    const auto bloomed = f.render(frame, target);
+    REQUIRE(plain.radiance.size() == bloomed.radiance.size());
+
+    double plainSum = 0.0;
+    double bloomedSum = 0.0;
+    for (std::size_t i = 0; i < plain.radiance.size(); i += 4) {
+        plainSum += plain.radiance[i + 1];
+        bloomedSum += bloomed.radiance[i + 1];
+    }
+    CAPTURE(plainSum);
+    CAPTURE(bloomedSum);
+    CHECK(plainSum > 0.0);
+    CHECK(std::abs(bloomedSum - plainSum) <= 0.01 * plainSum);
+
+    // The emitter spans about 16 px. 24 px off its edge: black without bloom, lit by its halo with
+    // it; the emitter's center loses energy to the halo.
+    const auto green = [&](const renderer::FrameReadback& r, std::uint32_t x, std::uint32_t y) {
+        return r.radiance[(((std::size_t{y} * kBloomExtent.width) + x) * 4) + 1];
+    };
+    CHECK(green(plain, 240 + 32, 135) == 0.0F);
+    CHECK(green(bloomed, 240 + 32, 135) > 0.0F);
+    CHECK(green(bloomed, 240, 135) < green(plain, 240, 135));
 }
 
 } // namespace kagami::test

@@ -64,6 +64,9 @@ constexpr auto kPasses = std::to_array<std::string_view>({"upload",
                                                           "spatial",
                                                           "reference_pt",
                                                           "taau",
+                                                          "bloom_down",
+                                                          "bloom_up",
+                                                          "bloom_composite",
                                                           "drt",
                                                           "encode",
                                                           "pick"});
@@ -252,13 +255,17 @@ TEST_CASE("every renderer pass runs: lights, atmosphere, all accumulation modes 
     (void)renderOne(Readback::Display);
     frame.view = renderer::DebugView::Lit;
 
-    // TAAU at half resolution (24x16 internal), with a pick through the upscaled frame.
+    // TAAU at half resolution (24x16 internal), with a pick through the upscaled frame; bloom
+    // over the native output, then over the internal radiance of a frame without TAAU.
     frame.upscaling = renderer::Taau{.renderScale = 0.5F};
     (void)renderOne(Readback::None);
+    frame.bloom = 0.04F;
     const auto upscaled = renderOne(Readback::Radiance | Readback::Display | Readback::Pick);
     CHECK(upscaled.radiance.size() == std::size_t{48} * 32 * 4);
     CHECK(upscaled.pick.has_value());
     frame.upscaling = renderer::NoUpscale{};
+    (void)renderOne(Readback::Display);
+    frame.bloom = 0.0F;
 
     // Sparse GI rates (gi_upsample): a rate change drops the GI history, the next frame reuses
     // it; the glass ball runs the sparse glass gi_trace, and Quarter also runs through TAAU.
