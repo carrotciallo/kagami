@@ -106,6 +106,7 @@ Renderer::Impl::~Impl() {
     device->destroyBuffer(bsdfLuts);
     device->destroySampler(sampler);
     destroyAtmosphere();
+    destroyFog();
     for (const rhi::PipelineHandle p : pipelines.all()) {
         device->destroyPipeline(p);
     }
@@ -252,6 +253,8 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
         ComputeEntry{"sky", "skyViewMain", &pipelines.skyView},
         ComputeEntry{"sky", "skyImportanceMain", &pipelines.skyImportance},
         ComputeEntry{"sky", "aerialPerspectiveMain", &pipelines.aerialPerspective},
+        ComputeEntry{"froxel_fog", "fogInjectMain", &pipelines.fogInject},
+        ComputeEntry{"froxel_fog", "fogIntegrateMain", &pipelines.fogIntegrate},
     };
     for (const ComputeEntry& e : entries) {
         auto spirv = loadSpirv(shaderDirectory, e.module);

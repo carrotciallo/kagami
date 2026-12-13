@@ -14,6 +14,7 @@ import "common/signals.slang";
 import "common/bsdf.slang";
 import "common/color.slang";
 import "common/gbuffer.slang";
+import "common/fog.slang";
 import "common/geometry.slang";
 import "common/lighting.slang";
 import "common/random.slang";
@@ -38,7 +39,15 @@ bool visibleFrom(FrameConstants* frame, DiReceiver r, GiReservoir s)
     return distance > 0.0 && segmentClear(frame, origin, toHit / distance, distance, kRayMaskAll);
 }
 
+// The sample as seen from `r`, through the fog between them (misses carry theirs from gi_trace).
+GiReservoir fogged(FrameConstants* frame, GiReservoir s, DiReceiver r)
+{
+    s.radiance = packRgb9e5(fogBetween(frame, r.position, s.position, unpackRgb9e5(s.radiance)));
+    return s;
+}
+
 // The target of `s` at `r` if `from` could have produced it there, else 0.
+
 float shiftedTarget(GiReservoir s, DiReceiver from, DiReceiver r)
 {
     return jacobianInRange(s, from, r) ? giTarget(s, r) : 0.0;
@@ -142,7 +151,7 @@ void giReuseMain(uint3 id : SV_DispatchThreadID)
     Random random = Random(id.xy, frame.frameIndex, 9);
     GiReservoir reservoir = spatialReuse<false>(frame, gParams.gbuffer, gParams.reservoirs, uint2(1), 0,
                                                 id.xy, gParams.reservoirs[index], r, random);
-    BsdfValue value = evaluateGi(reservoir, r);
+    BsdfValue value = evaluateGi(fogged(frame, reservoir, r), r);
     if (reservoir.weight > 0.0 && any(value.diffuse + value.specular > 0.0) && visibleFrom(frame, r, reservoir))
     {
         float distance = length(reservoir.position - r.position);
@@ -268,10 +277,11 @@ void giUpsampleMain(uint3 id : SV_DispatchThreadID)
         GiReservoir s = gSparse.history[c];
         if (s.weight > 0.0 && jacobianInRangeAt(s, there, r.position))
         {
-            BsdfValue v = evaluateGi(s, r);
-            float3 add = (v.diffuse + v.specular) * (w * s.weight);
-            diffuse += v.diffuse * (w * s.weight);
-            specular += v.specular * (w * s.weight);
+            BsdfValue v = evaluateGi(fogged(frame, s, r), r);
+            float sw = w * s.weight;
+            float3 add = (v.diffuse + v.specular) * sw;
+            diffuse += v.diffuse * sw;
+            specular += v.specular * sw;
             if (luminance(add) > strongest)
             {
                 strongest = luminance(add);

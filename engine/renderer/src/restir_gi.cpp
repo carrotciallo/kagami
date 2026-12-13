@@ -72,6 +72,7 @@ void Renderer::Impl::declareGiFull() {
                 c.commands().dispatch(giGroups[0], giGroups[1], 1);
             });
         readShading(pass);
+        readFog(pass);
         pass.read(ids.motion, rg::Access::StorageRead, kCompute);
         pass.read(ids.giHistoryIn, rg::Access::StorageRead, kCompute);
         pass.read(ids.diHistoryIn, rg::Access::StorageRead, kCompute);
@@ -92,6 +93,7 @@ void Renderer::Impl::declareGiFull() {
                 c.commands().dispatch(giGroups[0], giGroups[1], 1);
             });
         readShading(pass);
+        readFog(pass);
         pass.read(ids.giReservoirs, rg::Access::StorageRead, kCompute);
         addToSignals(pass);
         ids.giHistoryOut = pass.write(ids.giHistoryOut, rg::Access::StorageWrite, kCompute);
@@ -136,6 +138,7 @@ void Renderer::Impl::declareGiSparse() {
                                       c.commands().dispatch(cellGroups[0], cellGroups[1], 1);
                                   });
         readShading(pass);
+        readFog(pass);
         pass.read(ids.motion, rg::Access::StorageRead, kCompute);
         pass.read(ids.giHistoryIn, rg::Access::StorageRead, kCompute);
         pass.read(ids.diHistoryIn, rg::Access::StorageRead, kCompute);
@@ -151,6 +154,7 @@ void Renderer::Impl::declareGiSparse() {
                                       c.commands().dispatch(cellGroups[0], cellGroups[1], 1);
                                   });
         readShading(pass);
+        readFog(pass);
         pass.read(ids.giReservoirs, rg::Access::StorageRead, kCompute);
         ids.giHistoryOut = pass.write(ids.giHistoryOut, rg::Access::StorageWrite, kCompute);
     }
@@ -162,6 +166,7 @@ void Renderer::Impl::declareGiSparse() {
                                       c.commands().dispatch(groups[0], groups[1], 1);
                                   });
         readShading(pass);
+        readFog(pass);
         pass.read(ids.giHistoryOut, rg::Access::StorageRead, kCompute);
         pass.read(ids.giMisses, rg::Access::StorageRead, kCompute);
         addToSignals(pass);
@@ -226,6 +231,7 @@ void Renderer::Impl::declareIndirectLighting() {
         ids.radianceCache = pass.write(ids.radianceCache, rg::Access::StorageWrite, kCompute);
         ids.cacheStaging = pass.write(ids.cacheStaging, rg::Access::StorageWrite, kCompute);
     }
+    declareFog();
     if (giRate == GiRate::Full) {
         declareGiFull();
     } else {
@@ -240,6 +246,7 @@ void Renderer::Impl::declareIndirectLighting() {
                 c.commands().dispatch(groups[0], groups[1], 1);
             });
         readShading(pass);
+        readFog(pass);
         ids.radianceCache = pass.write(ids.radianceCache, rg::Access::StorageWrite, kCompute);
         addToSignals(pass);
     }

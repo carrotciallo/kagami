@@ -14,6 +14,7 @@ import "common/atmosphere.slang";
 import "common/bsdf.slang";
 import "common/color.slang";
 import "common/gbuffer.slang";
+import "common/fog.slang";
 import "common/geometry.slang";
 import "common/lights.slang";
 import "common/path.slang";
@@ -93,7 +94,8 @@ void specTraceMain(uint3 id : SV_DispatchThreadID)
     {
         radiance += missRadiance(frame, direction);
     }
-    float3 value = weight * radiance;
+    float3 value = weight * fogAlong(frame, origin, direction,
+                                     found ? length(x.position - origin) : kSkyDistance, radiance);
     if (!all(isfinite(value)))
     {
         return;

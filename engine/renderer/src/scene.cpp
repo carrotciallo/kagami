@@ -473,11 +473,11 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     constants.prevJitter = prevJitter;
     constants.nativeExtent = {nativeExtent.width, nativeExtent.height};
     constants.prevInternalExtent = {prevInternalExtent.width, prevInternalExtent.height};
-    const FogDesc& fog = frame.fog;
-    constants.fogAlbedo = {fog.albedo[0], fog.albedo[1], fog.albedo[2]};
-    constants.fogDensity = fog.density;
-    constants.fogHeightFalloff = fog.heightFalloff;
-    constants.fogG = fog.g;
+    const FogDesc& medium = frame.fog;
+    constants.fogAlbedo = {medium.albedo[0], medium.albedo[1], medium.albedo[2]};
+    constants.fogDensity = medium.density;
+    constants.fogHeightFalloff = medium.heightFalloff;
+    constants.fogG = medium.g;
     constants.cameraHeight = static_cast<float>(origin.y);
     constants.lightCount = static_cast<std::uint32_t>(lights.size());
     constants.tlas = device->accelerationStructureIndex(slot.tlas);
@@ -486,6 +486,12 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
                       (frame.indirectLighting ? gpu::kFrameIndirectLighting : 0U) |
                       (atmosphereMode ? gpu::kFrameAtmosphere : 0U) |
                       (transmissiveInstances ? gpu::kFrameTransmissive : 0U);
+    // docs/rendering.md §4.5: Converge frames trace the fog themselves.
+    if (auto r = prepareFog(medium.density > 0.0F && frame.accumulation != Accumulation::Converge,
+                            frame.resetHistory, constants);
+        !r) {
+        return std::unexpected(r.error());
+    }
     constants.linearSampler = device->samplerIndex(sampler);
     constants.taskCount = static_cast<std::uint32_t>(tasks.size());
 

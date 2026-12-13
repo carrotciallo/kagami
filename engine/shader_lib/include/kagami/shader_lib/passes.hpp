@@ -587,6 +587,24 @@ static_assert(offsetof(TaauParams, maxHistory) == 40);
 static_assert(offsetof(TaauParams, padding) == 44);
 static_assert(sizeof(TaauParams) <= kPushConstantSize);
 
+/// Froxel fog passes (shaders/froxel_fog.slang, docs/rendering.md §4.5).
+struct FogParams {
+    DeviceAddress frame; ///< FrameConstants
+    std::uint32_t source; ///< fog_inject: gStorageTextures3D slot written (fog_integrate reads it).
+    std::uint32_t history; ///< fog_inject: gSampledTextures3D slot of the previous frame's source.
+    std::uint32_t scattering; ///< fog_integrate: gStorageTextures3D slot written.
+    std::uint32_t historyValid; ///< fog_inject: 1 when `history` holds the previous frame's fog.
+};
+
+static_assert(kIsGpuPod<FogParams>);
+static_assert(sizeof(FogParams) == 24 && alignof(FogParams) == 8);
+static_assert(offsetof(FogParams, frame) == 0);
+static_assert(offsetof(FogParams, source) == 8);
+static_assert(offsetof(FogParams, history) == 12);
+static_assert(offsetof(FogParams, scattering) == 16);
+static_assert(offsetof(FogParams, historyValid) == 20);
+static_assert(sizeof(FogParams) <= kPushConstantSize);
+
 /// Physical-sky LUT passes (shaders/sky.slang).
 struct SkyParams {
     DeviceAddress frame; ///< FrameConstants
@@ -1040,6 +1058,15 @@ inline constexpr std::array<reflect::FieldInfo, 11> kTaauParamsFields{{
 }};
 inline constexpr reflect::TypeInfo kTaauParamsInfo{.name = "TaauParams", .size = 48, .alignment = 8, .fields = kTaauParamsFields};
 
+inline constexpr std::array<reflect::FieldInfo, 5> kFogParamsFields{{
+    {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
+    {.name = "source", .kind = reflect::FieldKind::UInt32, .offset = 8, .size = 4, .count = 0},
+    {.name = "history", .kind = reflect::FieldKind::UInt32, .offset = 12, .size = 4, .count = 0},
+    {.name = "scattering", .kind = reflect::FieldKind::UInt32, .offset = 16, .size = 4, .count = 0},
+    {.name = "historyValid", .kind = reflect::FieldKind::UInt32, .offset = 20, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kFogParamsInfo{.name = "FogParams", .size = 24, .alignment = 8, .fields = kFogParamsFields};
+
 inline constexpr std::array<reflect::FieldInfo, 3> kSkyParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
     {.name = "target", .kind = reflect::FieldKind::UInt32, .offset = 8, .size = 4, .count = 0},
@@ -1123,7 +1150,7 @@ inline constexpr std::array<reflect::FieldInfo, 3> kPickParamsFields{{
 inline constexpr reflect::TypeInfo kPickParamsInfo{.name = "PickParams", .size = 24, .alignment = 8, .fields = kPickParamsFields};
 
 /// Every struct of engine/shader_lib/schema/passes.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 39> kPassesTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 40> kPassesTypes{{
     &kVisBufferParamsInfo,
     &kGBufferSlotsInfo,
     &kSignalSlotsInfo,
@@ -1155,6 +1182,7 @@ inline constexpr std::array<const reflect::TypeInfo*, 39> kPassesTypes{{
     &kDenoiseStabilizeParamsInfo,
     &kDrtParamsInfo,
     &kTaauParamsInfo,
+    &kFogParamsInfo,
     &kSkyParamsInfo,
     &kEncodeParamsInfo,
     &kParticleRecordInfo,

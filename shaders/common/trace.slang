@@ -8,6 +8,7 @@
 
 import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
+import "common/fog.slang";
 import "common/geometry.slang";
 import "common/material.slang";
 import "common/microfacet.slang";
@@ -87,14 +88,15 @@ bool segmentClear(FrameConstants* frame, float3 origin, float3 direction, float 
 // Straight-line transmittance of a light sample (§8.3, §9.5), as the reference's shadow rays:
 // opaque and cut-out geometry blocks; a transmissive surface passes base color * transmission *
 // (1 - F), times Beer-Lambert where the ray leaves its volume; alpha-blended surfaces cast no
-// shadows in Phase 7a. Frames without transmissive instances pay one any-hit query.
+// shadows in Phase 7a. Frames without transmissive instances pay one any-hit query. Fog
+// (common/fog.slang) attenuates the whole segment in closed form, inside glass too.
 float3 shadowTransmittance(FrameConstants* frame, float3 origin, float3 direction, float distance)
 {
     if (!segmentClear(frame, origin, direction, distance, kTlasMaskOpaque))
     {
         return float3(0.0);
     }
-    float3 transmittance = float3(1.0);
+    float3 transmittance = float3(fogTransmittance(frame, origin, direction, distance));
     if (!kExtendedMaterials || (frame.flags & kFrameTransmissive) == 0)
     {
         return transmittance;

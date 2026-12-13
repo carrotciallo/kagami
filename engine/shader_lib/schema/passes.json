@@ -1053,6 +1053,19 @@
       ]
     },
     {
+      "name": "FogParams",
+      "gpu": true,
+      "push_constant": true,
+      "doc": "Froxel fog passes (shaders/froxel_fog.slang, docs/rendering.md §4.5).",
+      "fields": [
+        {"name": "frame", "type": "address", "pointee": "FrameConstants", "doc": "FrameConstants"},
+        {"name": "source", "type": "uint32", "doc": "fog_inject: gStorageTextures3D slot written (fog_integrate reads it)."},
+        {"name": "history", "type": "uint32", "doc": "fog_inject: gSampledTextures3D slot of the previous frame's source."},
+        {"name": "scattering", "type": "uint32", "doc": "fog_integrate: gStorageTextures3D slot written."},
+        {"name": "historyValid", "type": "uint32", "doc": "fog_inject: 1 when `history` holds the previous frame's fog."}
+      ]
+    },
+    {
       "name": "SkyParams",
       "gpu": true,
       "push_constant": true,

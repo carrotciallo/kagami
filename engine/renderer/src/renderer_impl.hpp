@@ -68,6 +68,19 @@ struct AtmosphereResources {
     float viewRadius = 0.0F;
 };
 
+/// Froxel fog volumes (fog.cpp, docs/rendering.md §4.5), created by the first froxel-fog frame.
+struct FogResources {
+    /// 3D, ping-pong: albedo times in-scattered radiance (exposed); source[parity] is the newest.
+    std::array<rhi::TextureHandle, 2> source;
+    rhi::TextureHandle scattering; ///< 3D: integrated in-scattering (exposed) and transmittance.
+    rhi::SamplerHandle sampler;    ///< Linear, clamp to edge.
+    std::array<bool, 2> sourceWritten{};
+    bool scatteringWritten = false;
+    std::uint32_t parity = 0;
+    bool historyValid = false; ///< source[parity] holds the previous frame's fog.
+    bool active = false;       ///< This frame runs fog_inject and fog_integrate.
+};
+
 struct ImageResource {
     rhi::TextureHandle texture;
     std::uint32_t sampled = 0;
@@ -214,8 +227,10 @@ struct Pipelines {
     rhi::PipelineHandle skyView;
     rhi::PipelineHandle skyImportance;
     rhi::PipelineHandle aerialPerspective;
+    rhi::PipelineHandle fogInject;
+    rhi::PipelineHandle fogIntegrate;
 
-    [[nodiscard]] std::array<rhi::PipelineHandle, 50> all() const {
+    [[nodiscard]] std::array<rhi::PipelineHandle, 52> all() const {
         return {visbuffer,
                 visbufferMasked,
                 translucent,
@@ -265,6 +280,8 @@ struct Pipelines {
                 skyView,
                 skyImportance,
                 aerialPerspective,
+                fogInject,
+                fogIntegrate,
                 taau};
     }
 };
@@ -335,6 +352,10 @@ struct FrameIds {
     rg::TextureId aerialScattering;
     rg::TextureId aerialTransmittance;
     rg::BufferId skyImportance;
+    // Froxel-fog frames only.
+    rg::TextureId fogHistory; ///< The previous frame's source.
+    rg::TextureId fogSource;
+    rg::TextureId fogScattering;
 };
 
 /// Readback request of the most recent frame that asked for one.
@@ -407,6 +428,7 @@ struct Renderer::Impl {
     std::vector<gpu::ParticleRecord> scratchParticles;
     EmitterTable emitterTable;
     AtmosphereResources atmosphere;
+    FogResources fog;
 
     std::array<FrameSlot, rhi::kFramesInFlight> slots{};
     std::array<HistoryBuffer, 2> diHistory{}; ///< gpu::DiHistory per pixel, ping-pong.
@@ -556,6 +578,18 @@ struct Renderer::Impl {
     /// G-buffer and sky.
     void readShading(rg::PassBuilder& pass) const;
     void finishSky();
+    // Froxel fog (fog.cpp).
+    /// Activates the froxel fog for this frame when `enabled`, creating its volumes on first use,
+    /// and fills its FrameConstants fields and flag; `reset` drops the history.
+    [[nodiscard]] Result<void> prepareFog(bool enabled, bool reset, gpu::FrameConstants& constants);
+    void destroyFog() const;
+    /// fog_inject and fog_integrate; `reset` drops the history.
+    void declareFog();
+    /// Declares the fog reads of a pass that calls applyFroxelFog.
+    void readFog(rg::PassBuilder& pass) const;
+    void finishFog();
+    /// After a frame executes: the new source becomes the history.
+    void commitFog();
     /// Declares the upload and BLAS passes for pending resources and imports every BLAS.
     /// Returns the BLAS versions the TLAS build reads.
     [[nodiscard]] std::vector<rg::AccelerationStructureId> declareUploads();

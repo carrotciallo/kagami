@@ -47,6 +47,8 @@ constexpr auto kPasses = std::to_array<std::string_view>({"upload",
                                                           "cache_update",
                                                           "cache_resolve",
                                                           "spec_trace",
+                                                          "fog_inject",
+                                                          "fog_integrate",
                                                           "translucent_prepass",
                                                           "translucent_resolve",
                                                           "translucent_temporal",
@@ -276,6 +278,22 @@ TEST_CASE("every renderer pass runs: lights, atmosphere, all accumulation modes 
     (void)renderOne(Readback::Radiance);
     frame.upscaling = renderer::NoUpscale{};
     frame.giRate = renderer::GiRate::Full;
+
+    // Froxel fog under the atmosphere: the history frame after a reset, a sparse rate, Mean, and
+    // Converge (reference_pt traces the fog, no froxel passes).
+    frame.environment = {.mode = renderer::EnvironmentMode::Atmosphere};
+    frame.fog = {.density = 0.05F, .heightFalloff = 0.2F, .albedo = {0.8F, 0.8F, 0.8F}, .g = 0.3F};
+    (void)renderOne(Readback::None);
+    (void)renderOne(Readback::Radiance);
+    frame.giRate = renderer::GiRate::Checkerboard;
+    (void)renderOne(Readback::Radiance);
+    frame.giRate = renderer::GiRate::Full;
+    frame.accumulation = Accumulation::Mean;
+    (void)renderOne(Readback::None);
+    frame.accumulation = Accumulation::Converge;
+    (void)renderOne(Readback::Radiance);
+    frame.accumulation = Accumulation::Temporal;
+    frame.fog = {};
 
     // Pass timings lag kFramesInFlight frames: flush them.
     for (std::uint32_t i = 0; i < rhi::kFramesInFlight + 1; ++i) {

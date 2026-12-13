@@ -12,6 +12,7 @@ import "kagami/shader_lib/passes.slang";
 import "common/signals.slang";
 import "common/bsdf.slang";
 import "common/gbuffer.slang";
+import "common/fog.slang";
 import "common/geometry.slang";
 import "common/path.slang";
 import "common/random.slang";
@@ -47,7 +48,7 @@ GiReservoir initialReservoir<let kGlass : bool>(FrameConstants* frame, DiReceive
     if (!traceVertex(frame, receiverOrigin(r, direction), direction, kGiTextureLod, kRayMaskAll, x))
     {
         missed.direction = direction;
-        missed.incident = missRadiance(frame, direction) / pdf;
+        missed.incident = fogAlong(frame, r.position, direction, kSkyDistance, missRadiance(frame, direction)) / pdf;
         return s;
     }
     // Reconnect to the first interface, never through it to the far-side cache cell.
