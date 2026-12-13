@@ -233,15 +233,18 @@ Result<Session> readSession(std::span<const std::byte> bytes) {
     }
     session.journal.reserve(std::min<std::uint64_t>(entries, 4096));
     std::uint64_t previous = session.start.tick;
+    std::uint64_t previousTransaction = session.start.transactions + 1;
     for (std::uint64_t i = 0; i < entries && in.ok(); ++i) {
         JournalEntry& entry = session.journal.emplace_back();
         entry.tick = in.u64();
         entry.transaction = in.u64();
-        // Replay applies entries in order from the start tick; any other order is damage.
-        if (entry.tick < previous) {
+        // Replay applies entries in order from the start tick, and the file holds only the
+        // transactions committed after the start: any other order or number is damage.
+        if (entry.tick < previous || entry.transaction < previousTransaction) {
             in.fail();
         }
         previous = entry.tick;
+        previousTransaction = entry.transaction;
         read(in, entry.command);
     }
     const std::uint64_t hashes = in.u64();
