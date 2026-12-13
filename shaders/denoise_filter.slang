@@ -51,7 +51,8 @@ float normalWeight(float3 n, float3 m, float roughness, bool specular)
 }
 
 // One signal's À-Trous state: whether it filters this iteration, its center value and the
-// luminance edge-stopping scale from the kernel-weighted variance estimate.
+// luminance edge-stopping scale from the kernel-weighted variance estimate. The scratch targets
+// store the standard deviation in w (dn_temporal: variances overflow f16); it is squared here.
 struct AtrousSignal
 {
     bool active;
@@ -67,7 +68,7 @@ AtrousSignal atrousBegin(DnSurface center, uint source, float hd, uint2 pixel, i
     AtrousSignal a;
     a.center = gStorageTextures[source][pixel];
     a.sum = a.center.rgb * kCenterWeight;
-    a.variance = a.center.a * kCenterWeight * kCenterWeight;
+    a.variance = a.center.a * a.center.a * kCenterWeight * kCenterWeight;
     a.weights = kCenterWeight;
     a.luminanceScale = 1.0;
     // §6.1 bypass: mirrors skip spatial filtering.
@@ -82,7 +83,7 @@ void atrousTap(inout AtrousSignal a, float4 tap, float w, float normal)
     float lc = luminance(a.center.rgb);
     float wl = w * normal * exp(-abs(l - lc) / a.luminanceScale);
     a.sum += tap.rgb * wl;
-    a.variance += tap.a * wl * wl;
+    a.variance += tap.a * tap.a * wl * wl;
     a.weights += wl;
 }
 
@@ -92,7 +93,7 @@ float4 atrousEnd(AtrousSignal a)
     {
         return a.center;
     }
-    return float4(a.sum / a.weights, a.variance / (a.weights * a.weights));
+    return float4(a.sum / a.weights, sqrt(a.variance) / a.weights);
 }
 
 // The 3×3 kernel tap offsets of iteration `step` and their B3-spline weights (center excluded).
@@ -126,18 +127,18 @@ void atrousPair(DenoiseAtrousParams p, DnSurface center, uint2 pixel)
         gStorageTextures[p.target.specular][pixel] = s.center;
         return;
     }
-    d.luminanceScale = kLuminanceSigma * sqrt(max(d.center.a, 0.0)) + 1e-4;
-    s.luminanceScale = kLuminanceSigma * sqrt(max(s.center.a, 0.0)) + 1e-4;
+    d.luminanceScale = kLuminanceSigma * d.center.a + 1e-4;
+    s.luminanceScale = kLuminanceSigma * s.center.a + 1e-4;
 
     float depth = length(center.position);
     float invPlaneLimit = 1.0 / (kDnPlaneThreshold * depth);
     if (step >= 2)
     {
         d.sum = d.center.rgb * 0.5;
-        d.variance = d.center.a * 0.25;
+        d.variance = d.center.a * d.center.a * 0.25;
         d.weights = 0.5;
         s.sum = s.center.rgb * 0.5;
-        s.variance = s.center.a * 0.25;
+        s.variance = s.center.a * s.center.a * 0.25;
         s.weights = 0.5;
         [unroll]
         for (int i = 0; i < 4; ++i)
