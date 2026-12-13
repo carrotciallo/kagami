@@ -104,14 +104,15 @@ TEST_CASE("readbacks reserve only the requested planes on each frame slot" *
           doctest::test_suite("gpu-smoke")) {
     const RendererFixture f;
     const QuadScene scene(f, {}, false);
-    constexpr platform::Extent extent{.width = 65, .height = 63};
-    constexpr std::uint64_t pixels = std::uint64_t{extent.width} * extent.height;
-    constexpr std::uint64_t pickBytes = 32; // PickResult ABI.
-    constexpr auto staging = static_cast<std::size_t>(rhi::MemoryCategory::Staging);
-    const auto stagingBytes = [&] { return f.device->memoryStats().categories.at(staging).used; };
+    constexpr platform::Extent kReadbackExtent{.width = 65, .height = 63};
+    constexpr std::uint64_t kPixels = std::uint64_t{kReadbackExtent.width} * kReadbackExtent.height;
+    constexpr std::uint64_t kPickBytes = 32; // PickResult ABI.
+    constexpr auto kStaging = static_cast<std::size_t>(rhi::MemoryCategory::Staging);
+    const auto stagingBytes = [&] { return f.device->memoryStats().categories.at(kStaging).used; };
     for (std::uint32_t i = 0; i < rhi::kFramesInFlight; ++i) {
         unwrap(f.device->beginFrame(), "begin warmup frame");
-        unwrap(f.renderer->renderFrame(scene.frame, {.extent = extent}), "warm up readback slot");
+        unwrap(f.renderer->renderFrame(scene.frame, {.extent = kReadbackExtent}),
+               "warm up readback slot");
     }
     unwrap(f.device->waitIdle(), "drain warmup");
     const auto baseline = stagingBytes();
@@ -129,15 +130,15 @@ TEST_CASE("readbacks reserve only the requested planes on each frame slot" *
         unwrap(f.device->waitIdle(), "retire measurement buffer");
         return bytes;
     };
-    const auto pickCharge = chargedBytes(pickBytes);
+    const auto pickCharge = chargedBytes(kPickBytes);
     // Display is four bytes per pixel. The following RG32 motion plane needs four bytes of padding.
-    const auto combinedCharge = chargedBytes((pixels * 12) + 4 + pickBytes);
+    const auto combinedCharge = chargedBytes((kPixels * 12) + 4 + kPickBytes);
 
     renderer::FrameTarget target{
-        .extent = extent, .readbacks = Readback::Pick, .pickPixel = {44, 31}};
+        .extent = kReadbackExtent, .readbacks = Readback::Pick, .pickPixel = {44, 31}};
     const auto picked = f.render(scene.frame, target);
     REQUIRE(picked.pick.has_value());
-    CHECK(picked.pick->entity == 101);
+    CHECK(picked.pick.value_or(renderer::PickHit{}).entity == 101);
     CHECK(picked.display.empty());
     CHECK(picked.motion.empty());
     CHECK(stagingBytes() - baseline == pickCharge);
@@ -145,9 +146,9 @@ TEST_CASE("readbacks reserve only the requested planes on each frame slot" *
     target.readbacks = Readback::Display | Readback::Motion | Readback::Pick;
     const auto combined = f.render(scene.frame, target);
     REQUIRE(combined.pick.has_value());
-    CHECK(combined.pick->entity == picked.pick->entity);
-    CHECK(combined.display.size() == pixels);
-    CHECK(combined.motion.size() == pixels * 2);
+    CHECK(combined.pick.value_or(renderer::PickHit{}).entity == 101);
+    CHECK(combined.display.size() == kPixels);
+    CHECK(combined.motion.size() == kPixels * 2);
     CHECK(combined.radiance.empty());
     CHECK(stagingBytes() - baseline == pickCharge + combinedCharge);
 
