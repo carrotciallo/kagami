@@ -225,6 +225,8 @@ struct World::Impl {
     /// Part of the saved state: rebuilding the world re-adds every body.
     std::vector<bool> freshBodies;
     std::vector<JPH::Ref<JPH::CharacterVirtual>> characters; ///< By id; null when free.
+    /// step() scratch: index into the moves span per character id (kNoMove when none).
+    std::vector<std::uint32_t> moveOf;
     std::uint32_t characterCount = 0;
 };
 
