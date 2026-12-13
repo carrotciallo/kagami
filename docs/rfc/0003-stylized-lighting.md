@@ -1,248 +1,261 @@
 # RFC 0003 — Stylized Lighting on the Ray-Traced Path
 
-Status: Accepted (D1–D4 as recommended, 2026-12-13) · After Phase 7a M8
-([rendering.md](../rendering.md) §10–§11)
+Status: Accepted, revised 2026-12-13 (D2 changed after the reference study, §7) · After Phase 7a
+M8 ([rendering.md](../rendering.md) §10–§11)
 
 The owner asked whether a ray-traced engine can carry a strong art style, anime (cel-shaded)
 looks in particular, and how Kagami would do it. This RFC answers that question and sets a staged
-plan; the owner accepted the recommended decisions of §6. Nothing here changes code, schema or
-gates yet. A read-only review (GPT-6.3 Astra, 2026-12-13) checked the first draft against the code; its
-findings are folded in and listed in §7.
+plan. Nothing here changes code, schema or gates yet. A read-only review (GPT-6.3 Astra,
+2026-12-13) checked the first draft against the code; a study of a production anime pipeline
+(§2) then replaced the first draft's central mechanism. Both are recorded in §7.
 
 The short answer is yes. Arnold ships a toon shader and RenderMan ships Stylized Looks, both on
-path tracing. A stylized look remaps ray-traced lighting rather than replacing it: visibility,
-shadows, reflections and GI stay ray traced (Charter §10.1). The remap must not leak into the
-physical reference path or the unbiased verification exit of Charter §10.4.
+path tracing. Ray tracing even removes the hardest raster problems of anime rendering: character
+self-shadowing and contact shadows need no shadow maps, bias or cascades. A stylized look changes
+how lighting is *shaded*, not how it is *transported*: visibility, shadows, reflections and GI stay
+ray traced (Charter §10.1). Stylized shading must not leak into the physical reference path or the
+unbiased verification exit of Charter §10.4.
 
-## 1. Where a look comes from
+## 1. Scope and boundary
+
+Kagami is an engine, not a game. It ships **mechanisms and contracts**; a game ships the **look**
+(ramps, SDFs, LUTs, parameters and, later, its own shading functions). Concretely:
+
+- **Engine core** (cannot be a plug-in, because it lives inside ray tracing and denoising): the
+  key-light visibility signal, light groups and linking inside ReSTIR, the character ambient
+  probe, per-instance reference frames, VisBuffer ids for post passes.
+- **Shading-model slot**: a closed, engine-compiled set of toon shading models behind one input
+  contract (§3.2). The set is extended by adding a Slang module to the engine build, not at
+  runtime (Charter: one shader language, no runtime material graphs).
+- **Reference look**: one complete look implemented in the engine (§3.3), so the contract has real
+  users and gates. It is not a promise to reproduce any particular game.
 
 | Layer | Examples | Physical consistency | Kagami status |
 | :--- | :--- | :--- | :--- |
-| L1 Content | Light placement, color temperature, IES, gobos, area sizes, fog, emissives | Kept | Available |
-| L2 Development | Exposure, DRT, grading (CDL, 3D LUT), bloom, flare, DoF, motion blur | Kept (image space, Charter §10.1 b) | Bloom, flare, DoF, motion blur done in M8; DRT presets and looks wait on #80 |
-| L3 Art-directed lights | Light linking, shadow-caster exclusion, per-light multipliers | Bent, reproducible in the reference | Not started |
-| L4 Non-photorealistic shading | Cel ramps, tinted shadows, outlines, stylized highlights | Departs from physics | Not started |
+| L1 Content | Light placement, color temperature, IES, area sizes, fog, emissives | Kept | Available |
+| L2 Development | Exposure, DRT, grading (CDL, 3D LUT), bloom, flare, DoF, motion blur | Kept (image space, Charter §10.1 b) | Bloom, flare, DoF, motion blur done; DRT presets and looks wait on #80 |
+| L3 Art-directed lights | Light linking, per-light response types and multipliers | Bent, reproducible in the reference | Not started |
+| L4 Non-photorealistic shading | Ramps, SDF face shadows, skin LUTs, hair lobes, outlines, rims | Departs from physics | Not started |
 
-L1 and L2 already separate one game's look from another's. Anime looks need L3 and L4.
+## 2. What a production anime pipeline needs
 
-## 2. Anime look: elements and their ray-traced counterparts
+The reference study is a public course that rebuilds a current production anime character
+pipeline (an Endfield-style renderer) element by element and compares it side by side with a full
+implementation; a second write-up covers its anti-aliasing. The findings that shape this RFC:
 
-| Element | Raster practice | Proposed here |
+| Element | How it is computed | Inputs it needs |
 | :--- | :--- | :--- |
-| Two- or three-tone cel shading | Ramp on N·L in the forward shader | Ramp on the denoised diffuse lighting (§3.2); shadows stay ray traced |
-| Tinted shadows | Ramp texture | Ramp carries a shade color (MToon's `shadeColorFactor`) |
-| Clean faces | Edited normals, SDF face-shadow maps | Art normal for shading; caster exclusion (§3.4.2), a separate design |
-| Outlines | Inverted hull | Post pass from the VisBuffer (§3.3) |
-| Hair highlight ring, rim light | Extra textures or passes | Rim term in the toon remap (MToon `rim*`); rim lights through light linking |
-| Painterly background | Hand-painted textures | Unchanged physical path; RT backgrounds with toon characters is a strength of this design |
+| Cel diffuse | Half-Lambert `u = N·L·0.5 + 0.5` looks up a 256×1 ramp; ramp alpha sets the hard edge, ramp RGB tints near it; `lit = min(painted shadow, ramp alpha, shadow)` | **Analytic key-light direction**, a visibility term, painted-shadow mask |
+| Shadow color | Same hue, higher saturation, lower value (not a gray multiply); two dark levels | Base color, parameters |
+| Skin | Shadow color from a 3D color LUT | LUT texture |
+| Face | SDF threshold against the light direction *in the head frame*; mirrored for the other side; mask blends to Half-Lambert at ears and neck | **Head basis** (right, forward, up), SDF, mask |
+| Hair | Dual Kajiya-Kay lobes on a shifted tangent, highlight height driven by the light rather than the camera | Tangent, head basis |
+| Cloth specular | GGX with a specular ramp, metal removes diffuse | Metallic, roughness |
+| Character lights | About 10 lights that affect only the character; two response types: *fill* `lerp(dark·0.5, bright, saturate(N·L))` and *rim* (edge term toward the light's screen direction) | **Light linking**, a per-light response type |
+| Self-shadow | A character-only shadow map (bangs on the forehead, arms on the body); the face takes only a weakened external shadow | Character-only visibility |
+| Ambient | L1 spherical harmonics with the vertical normal component flattened, so ambient varies only horizontally | **A per-character ambient probe** |
+| Depth rim | Post pass: step along the light's screen direction, lit edge where the depth behind is 10–20 cm farther; character pixels only | Depth, character mask |
+| Outlines | Inverted hull with smoothed normals | Mesh data (raster) |
+| Main-light saturation | Brighter parts pushed up to +25 % saturation | — |
+| Stability | Ramp edges box-filtered by the pixel footprint; lobes widened by footprint variance; rim sampled at four points | Screen-space derivatives |
 
-## 3. Proposed design
+Three consequences for Kagami:
 
-### 3.1 Toon material flag and data
+1. **The look is driven by an analytic key light, not by total incoming radiance.** Every term
+   above needs a light *direction*. The first draft's remap of denoised diffuse radiance has no
+   direction, cannot drive a face SDF or hair lobes, and moves its band when lights dim. It is
+   dropped as the main mechanism.
+2. **Shading differs per surface type** (cloth, skin, face, hair, eyes). A single ramp-on-diffuse
+   knob cannot express it; a small set of shading models can.
+3. **Ray tracing replaces the weakest raster pieces**: the character-only shadow map becomes a
+   shadow ray, and the hand-tuned SH becomes a ray-traced probe. The rest maps one to one.
 
-The lighting pipelines are not per material class: `renderer_impl.hpp` holds `base` and
-`extended` lighting variants plus a few glass specializations, and `scene.cpp` picks one family
-for the whole TLAS. A toon look therefore does **not** add a pipeline family. It adds:
+## 3. Design
 
-- a `kMaterialToon` flag and an index into a toon parameter table, both through the generated
-  ABI (Charter §19.2);
-- toon parameters: shade color, shading shift and toony factor (band position and width), rim
-  color, rim power and lift, `indirectWeight` (0..1), outline width and color. These follow the
-  [VRMC_materials_mtoon 1.0](https://github.com/vrm-c/vrm-specification/blob/master/specification/VRMC_materials_mtoon-1.0/README.md)
-  vocabulary, so the cooker can import an MToon subset; Kagami does not promise MToon's full
-  runtime semantics.
+### 3.1 Toon materials
 
-Scope of the first version: **primary-view opaque surfaces only**. Reflections, refraction and
-indirect hits keep the physical material, so a toon character seen in a mirror is physically
-shaded. That difference is a stated limitation, not undefined behavior.
+The lighting pipelines are not per material class (`renderer_impl.hpp` holds `base` and
+`extended` variants plus glass specializations, chosen once per TLAS), so toon adds no pipeline
+family. It adds a `kMaterialToon` flag, a shading-model id and an index into a toon parameter
+table, through the generated ABI (Charter §19.2). Toon textures (ramps, SDF, LUTs, masks) are
+ordinary bindless textures referenced from the table.
 
-Source (**D1**): a manifest-side material override keyed by a stable material GUID (recommended),
-plus an optional MToon import in the cooker. No private glTF extension.
+Source (**D1**): a manifest-side material override keyed by a stable material GUID, plus an
+optional import of the
+[VRMC_materials_mtoon 1.0](https://github.com/vrm-c/vrm-specification/blob/master/specification/VRMC_materials_mtoon-1.0/README.md)
+subset into the generic model. No private glTF extension.
 
-### 3.2 The remap
+Scope of the first version: **primary-view opaque surfaces**. Reflections, refraction and indirect
+hits keep the physical material, so a toon character seen in a mirror is physically shaded; this is
+a stated limitation.
 
-**Input.** The diffuse signal is pre-exposed, demodulated RGB radiance (`signals.slang`), shaped by
-light intensity, color, distance and every light at once. It is not N·L. The remap reads a scalar:
+### 3.2 Toon resolve and its input contract
 
-    l = Y(diffuse / exposure) / keyReference
+A compute pass after the denoiser composes toon pixels; physical pixels pass through untouched,
+and with no toon pixel on screen the pass is not dispatched. It replaces the physical
+remodulation for toon pixels with a shading-model function `shade(ToonInputs) -> radiance` whose
+inputs are fixed:
 
-with Y the Rec.2020 luminance and `keyReference` a per-scene (or per-material) luminance that
-maps to the band center. The output keeps the lit chroma, multiplies by the albedo as remodulation
-does today, and blends toward the shade color below the band:
+| Input | Source | New in the engine |
+| :--- | :--- | :--- |
+| Surface: position, shading and geometric normal, tangent, UV, base color | VisBuffer reconstruction (as the lighting passes do) | No |
+| Material: model id, parameter block, toon textures | Toon parameter table | Yes (§3.1) |
+| Instance frame: head (or root) right, forward, up | Runtime: a node of the instance designated as its frame; written per instance per frame | Yes |
+| Key light: direction, color, intensity | One directional or punctual light marked as the toon key per light group | Yes (§3.4) |
+| Key visibility: 0..1, denoised | One shadow ray toward the key light per toon pixel, denoised as a single channel | Yes |
+| Group lights: position, color, range, cone, response type (fill, rim, physical) | Light linking (§3.4) | Yes |
+| Ambient: L1 SH (12 floats) | Character ambient probe (§3.5) | Yes |
+| Specular environment | The existing ray-traced specular signal for that pixel | No |
+| Footprint: screen-space derivatives of `u` and of normals | Ray-cone or VisBuffer differentials | Partly |
 
-    toon = lerp(shadeColor · albedo, diffuse · albedo, smoothstep(shift − w, shift + w, l))
+Rules:
 
-with toon colors converted Rec.709 → Rec.2020 like other material colors. Because `l` depends on
-light intensity, the band moves when lights dim; a band fixed to geometry needs the analytic key
-light (option C below).
+- **Key-light energy is not counted twice.** The key light is excluded from ReSTIR DI for pixels
+  in its toon group; it is shaded only by the toon model. Non-toon pixels see it as an ordinary
+  light.
+- **Indirect diffuse of toon pixels** is replaced by the ambient probe term; the per-pixel GI
+  signal is not used for them (it is still traced, because neighbors and the cache need it).
+- **Verification paths**: Mean accumulates the unmodified inputs and runs the same `shade` at
+  composition; Converge stays physical. Because `shade` is non-linear, Mean's toon output is
+  compared with Temporal's, not with Converge.
+- **Stability** is part of the contract: models filter ramp lookups by the pixel footprint and
+  widen lobes by footprint variance; the resolve reads denoised visibility, never a raw ray.
 
-**Where.** Temporal frames remap in `denoise_filter.slang` after stabilization, at the existing
-`remodulate` call. The verification paths must stay unbiased: `accumulate.slang` remodulates
-*before* averaging, and `E[ramp(X)] ≠ ramp(E[X])`, so ramping there is wrong. Mean frames
-accumulate the unramped components and apply the remap where they are composed
-(`spatial.slang`); Converge keeps the physical reference untouched.
+The model set is a Slang `switch` over the model id, compiled with the engine. Adding a model means
+adding a module that implements `shade` against the same inputs.
 
-**Direct versus indirect.** The diffuse signal holds DI and GI together. Options (**D2**):
+### 3.3 Reference shading models
 
-- **(A) Remap the sum.** No new memory. GI gradients get banded as well.
-- **(A′) Weight GI at write time.** For toon pixels, multiply GI by `indirectWeight` where it is
-  written (`gi_trace.slang` misses, `gi_reuse.slang` full and sparse paths), then remap the sum.
-  Cheap and keeps one denoised signal; what is left of GI is still banded.
-- **(B) Split direct diffuse into its own signal.** Split at the DI write (`di_reuse.slang`),
-  never by subtraction. The full denoiser state for one more RGB signal is large: input, double-
-  buffered slow and stable histories, two à-trous scratch targets, fast and moments, about
-  **197 MiB at 1440p and 443 MiB at 4K** before aliasing (Rgba16Float is 28.1 / 63.3 MiB per
-  target). `DenoiseTemporalParams` is at 120 of 128 push-constant bytes, so the ABI needs a new
-  layout. A material mask does not save allocated memory, and filtering across the mask mixes
-  signals, so it needs validity masks and neighbor rejection.
-- **(C) Analytic key light.** For one directional key light, evaluate the ramp on N·L times a
-  denoised single-channel visibility, and exclude that light from ordinary DI so it is not counted
-  twice. Bands follow geometry, not intensity. Costs a key-light visibility ray and signal.
+Implemented in order; each is a real user of the contract.
 
-Recommendation after review: start with **A** to validate the look and its stability, measure
-**A′** and **C** against it, and treat **B** as a later option only after RFC 0002's denoiser work
-fixes the budget. A shading flag alone (A, A′) costs nothing when no toon material is on screen.
+1. **Generic** (also the MToon import target): Half-Lambert ramp with shading shift and toony
+   factor, shade color, rim, painted-shadow mask, Half-Lambert fill response for group lights.
+2. **Face**: SDF threshold in the instance frame, mirroring, mask blend to Generic, weakened
+   external shadow (key visibility blended toward 1 by a parameter).
+3. **Hair**: Generic diffuse plus dual Kajiya-Kay lobes on a shifted tangent, footprint-widened.
+4. **Skin**: Generic with a 3D-LUT shadow color.
 
-**Stability.** A hard band on a noisy input flickers at the terminator. The remap reads the
-stabilized signal; the band width `w` has a floor derived from the local signal noise, and the
-terminator gates of §3.5 decide whether that suffices. TAAU is not assumed to fix it.
+Cloth specular (GGX with a ramp) and main-light saturation are parameters of Generic. Eyes, brows
+through hair and other stencil-ordered overlays need a forward pass and are out of scope here.
 
-### 3.3 Outlines
+### 3.4 Light groups and linking (**D3**)
 
-A native-resolution pass after TAAU and before DoF (`frame.cpp` order). The VisBuffer is internal
-and jittered, so the instance-id lookup that the debug view uses does not give a stable edge.
-The pass needs:
+Lights get an optional group set and a response type (physical, toon key, fill, rim). Receivers
+(instances) get a group. One predicate `eligible(receiverGroup, light)` is applied everywhere a
+light reaches a receiver: ReSTIR DI candidate weights, target functions, temporal and spatial reuse
+(reuse across groups is rejected, or the group is stored in history), BSDF candidates, final
+shading, and the reference path tracer's MIS. A first version keeps the global proposal PDFs and
+zeroes ineligible contributions. Linking affects direct light only; bounce light may carry a
+linked-off light's color. A link change invalidates DI history for the affected groups.
 
-- edge reconstruction from instance-id, normal and depth discontinuities, de-jittered (with the
-  frame's jitter) and resolved to native-pixel coverage;
-- a width in native pixels with a stated minimum of one internal pixel, and a dilation radius
-  that grows with the width rather than a fixed 3×3;
-- an occlusion rule for translucency: translucent composition is already done at that point, so
-  outlines either stop at translucent fronts (by depth) or are drawn before composition;
-- for HD-2D sprites, the flipbook reset masks and shadow proxies of Charter §14.2 still apply.
+Fill and rim responses are toon-only: they are evaluated in `shade` for toon receivers (few
+lights, no shadow rays by default) and never enter ReSTIR. Per-light diffuse, specular and indirect
+multipliers apply to physical responses in DI, in GI hits of the light, and in the reference.
 
-### 3.4 Art-directed lights (L3)
+**Caster exclusion** ("the hat does not shadow the face from the key light") is a separate design.
+TLAS masks cannot express it: masks already route opaque, transmissive and alpha-blend geometry
+(`scene.cpp`), and `(instanceMask & rayMask) != 0` is an inclusion test. The toon key-light ray is
+the only ray that needs it first, so the likely form is a caster-group test in that ray's any-hit
+or candidate loop.
 
-#### 3.4.1 Light linking (**D3**)
+### 3.5 Character ambient probe
 
-Per light, an include or exclude set over receiver groups. Filtering candidate generation alone is
-wrong: ReSTIR DI re-evaluates the target function on the current, temporal and spatial receivers,
-and its packed receivers carry no link identity, so neighbors re-introduce forbidden lights; BSDF
-candidates and `reference_pt`'s BSDF-hit path also reach the light. The design therefore defines
-one eligibility predicate `eligible(receiver group, light)` and applies it to candidate weights,
-target functions, temporal and spatial reuse (rejecting reuse across link groups, or storing the
-group in history), final shading and the reference's MIS. A first version keeps the global
-proposal PDFs and zeroes ineligible contributions. Linking affects direct light only; bounce light
-may carry a linked-off light's color (recommended). A link change invalidates DI history for the
-affected groups.
+Per toon instance (or per group), trace 64–256 rays from a point inside the bounding box per frame,
+end them in the radiance cache, project to L1 SH and blend temporally. This is an RT-updated
+world-space cache (Charter §10.1 a). The flattening of the vertical normal component is a
+shading-model parameter, not a probe property.
 
-#### 3.4.2 Shadow-caster exclusion (separate design)
+### 3.6 Screen-space passes
 
-"A character does not shadow its own face from light X" cannot be one TLAS mask bit. Masks are
-already used for opaque, transmissive and alpha-blend routing (`scene.cpp`), and the Vulkan test
-is `(instanceMask & rayMask) != 0`, an inclusion test: an instance that keeps its opaque bit is
-still hit. Eight bits also cannot express arbitrary caster relations. Options: a small set of
-mutually exclusive caster groups on spare mask bits (fast path), or a query variant that rejects
-candidate hits by caster id (general path). Primary, GI and reflection queries keep their
-visibility; the reference implements the same rule. This is its own RFC section when S4 starts.
+Native-resolution passes after TAAU and before DoF (`frame.cpp` order), restricted to toon pixels
+by the VisBuffer instance id and material flag (no stencil needed):
 
-#### 3.4.3 Per-light multipliers
+- **Depth rim**: step along the key light's screen direction, lit edge where the depth behind is
+  10–20 cm farther, four-tap blend; replaces the N·V rim as the main rim.
+- **Outlines**: inverted hulls are raster geometry and do not exist here. Outlines come from
+  instance-id, normal and depth discontinuities, de-jittered with the frame's jitter and resolved
+  to native-pixel coverage; width in native pixels with a minimum of one internal pixel; the
+  dilation radius grows with the width. Outlines stop at translucent fronts by depth. HD-2D sprite
+  rules of Charter §14.2 still apply.
 
-Diffuse, specular and indirect scales per light, applied where the light's contribution is
-accumulated in DI and when a GI path hits the light, and in the reference.
+### 3.7 Gates
 
-### 3.5 Gates
+Physical scenes (no toon material, no group lights) keep every existing gate and golden unchanged;
+byte-identity where output is deterministic. Toon gates use procedural scenes (spheres, a
+head-shaped proxy with an analytic SDF, planes), fixed seeds, warm-up and sample counts, measured
+before and after the denoiser and after TAAU, reusing the protocols of `rendering.md` (R-DI,
+D-a/D-b, T):
 
-Each stage ships its gates. Physical scenes (no toon material, no L3 control) keep every existing
-gate and golden unchanged; byte-identity is required only where output is deterministic. Toon
-gates fix the scene, exposure, seeds, warm-up frames, sample counts and a toon region of interest,
-and are measured before and after the denoiser and after TAAU, reusing the protocols of
-`rendering.md` (R-DI, D-a/D-b, T):
-
-1. **Unbiased exit**: Mean with the remap applied to accumulated components agrees with
-   Temporal within a FLIP bound set at S1; Converge stays physical.
-2. **Terminator**: a static toon sphere at a critical light level does not flicker (band toggles
-   per pixel over N frames ≤ a bound); under a moving sun, the band edge tracks an analytic or
-   high-sample edge with p95 position residual and lag bounds, and no repeated crossings.
-3. **Exposure**: an exposure sweep does not move the band in scene space; SDR and HDR10 DRT
-   outputs keep the bands distinguishable.
-4. **No bleed**: with `indirectWeight` 0, a white toon object beside a saturated wall keeps the
-   chroma of its linear diffuse within a bound (specular excluded).
-5. **Outlines**: width error under a TAAU scale sweep, diagonal lines, thin hair, camera motion
-   and disocclusion; no outline drawn through translucency.
-6. **Light linking**: Converge and the real-time DI agree (R-DI statistics with the denoiser and
-   TAAU off), including at link-group borders and after a link change.
+1. **Model correctness**: with visibility forced to 1 and no ambient, `shade` matches a CPU
+   evaluation of the same model per pixel (Generic, Face with a mirrored light, Hair).
+2. **Key visibility**: the denoised key visibility agrees with a converged per-pixel reference
+   within a bound; shadow edges from a thin occluder stay put under camera motion.
+3. **Terminator stability**: a static toon sphere with the key light at the band shows ≤ N band
+   toggles per pixel over M frames; under a moving light the edge tracks the analytic edge with
+   bounded p95 residual and lag.
+4. **Energy bookkeeping**: with toon materials but a linear ramp and white shade color, a toon
+   sphere matches the physical sphere lit by the key light alone within a bound (no double count).
+5. **Exposure**: an exposure sweep does not move the band in scene space.
+6. **Light linking**: Converge and real-time DI agree (R-DI statistics, denoiser and TAAU off),
+   including at group borders and after a link change.
+7. **Screen-space passes**: outline width error under a TAAU scale sweep, thin lines, motion and
+   disocclusion; no outline through translucency; rim only on outer silhouettes.
 
 ## 4. Plan
 
 | Stage | Content | Depends on | Size |
 | :--- | :--- | :--- | :--- |
 | S0 | DRT presets and looks (CDL + 3D LUT before the DRT) | #80 | Small; already planned in §10.3 |
-| S1 | Toon flag and parameters (manifest override, MToon import), remap option A in Temporal and Mean, test character (§4.1), gates 1–3 | D1 | Medium |
-| S2 | Measure A′ and C against A; adopt one; gate 4 | S1, D2 | Medium |
-| S3 | Outline pass, gate 5 | S1 | Small–medium |
-| S4 | Light linking and per-light multipliers in both paths, gate 6; caster exclusion designed separately | D3 | Medium–large |
-| S5 | Sample scene (toon character on a physical background), docs | S1–S4 | Small |
+| S1 | Toon flag, parameter table, manifest override; toon key light, key-visibility signal and its denoise; toon resolve with the Generic model; Mean path; gates 1–5 | D1 | Medium–large |
+| S2 | Instance frames; Face and Hair models; footprint filtering | S1 | Medium |
+| S3 | Light groups and linking in both paths, fill and rim responses; gate 6 | D3 | Medium–large |
+| S4 | Character ambient probe; Skin model; MToon import | S1 | Medium |
+| S5 | Depth rim and outlines; gate 7 | S1 | Small–medium |
+| S6 | Caster exclusion design and implementation | S3 | Medium |
 
-Option B is not scheduled; it is reconsidered after RFC 0002's denoiser restructuring.
-
-### 4.1 Test character
-
-Toon gates and the S5 scene use VRoid Project's sample avatars, released by pixiv under CC0-1.0
-([VRoid FAQ](https://vroid.pixiv.help/hc/en-us/articles/4402614652569), "CC0 license models":
-AvatarSample_D–G, base and hair samples). The files come from the old-beta exports mirrored on
-[OpenGameArt](https://opengameart.org/content/vroid-studio-cc0-models) (VRM 0.x, `VRM/MToon`
-materials, `KHR_materials_unlit` fallback). Their embedded `meta` uses VRoid Hub's
-all-permissions license URL (redistribution, modification and commercial use allowed, no credit
-required); the FAQ's CC0 statement is the license of record.
-
-| Model | File SHA-256 (`.vrm`) | Size | Triangles | Materials |
-| :--- | :--- | :--- | :--- | :--- |
-| AvatarSample_E (primary) | `aea824cc43a95dd022a57d460ed901534a45fc2ac195f26ffc4d0d5beb0d7911` | 17.9 MB | 26 706 | 16 |
-| AvatarSample_D (second) | `9adf1b44e959d2688d62c2dd558e74315d6aa40e3bf8d281390b7a85dc0df9b7` | 16.9 MB | 34 395 | 17 |
-
-Both exceed the 5 MB in-tree limit, so, like the Mirror-0 glTF samples, they are not committed:
-`cmake/KagamiDependencies.cmake` fetches them by SHA-256 into `build/<preset>/_deps/`, and
-`assets/LICENSES.md` records the source. The first version renders the bind pose (skinning is
-Phase 9a); morph targets are ignored. The cooker reads VRM 0.x `materialProperties` for the MToon
-subset of §3.1, which also exercises the D1 import path.
+**Test content.** No committed character asset: the repository accepts only CC0 or CC-BY-4.0
+content, and no current anime character of that quality and license was found. Gates use
+procedural scenes; the maintainer checks the look on a locally held character model that is never
+committed, fetched in CI or published in renders. A suitable CC0 or CC-BY-4.0 character can be
+added later through the same SHA-256 fetch as the Mirror-0 glTF samples.
 
 ## 5. Cost
 
-All numbers here are hypotheses to measure, not commitments. The 1440p baseline spends 2.652 ms in
-the temporal pass and three à-trous iterations (RFC 0002 §3.1); a +15–25 % denoiser load for
-option B would add about 0.40–0.66 ms there alone, and native 4K has 701.4 MiB of transient
-headroom left (RFC 0002 §3.3), less than B's 443 MiB plus its scratch. Outlines are guessed at
-0.1–0.2 ms at 1440p. Each stage measures no toon, a few characters and a full-screen toon at
-1080p, 1440p and 4K (median, p95, per pass, peak memory). With no toon material on screen, no
-resource is allocated and no pass is dispatched.
+All numbers are hypotheses to measure. Per toon pixel: one shadow ray, one shading evaluation and
+a few group lights. The key-visibility signal is single channel: about 7 MiB per 1440p R16F target,
+with history and scratch on the order of 30–40 MiB, far below a full RGB signal (about 197 MiB at
+1440p). Probes: 64–256 rays per toon instance per frame. Screen-space passes: guessed at
+0.1–0.2 ms each at 1440p. Each stage measures no toon, a few characters and a full-screen toon at
+1080p, 1440p and 4K (median, p95, per pass, peak memory). With no toon pixel on screen, no toon
+resource is allocated and no toon pass is dispatched.
 
-## 6. Decisions (accepted 2026-12-13)
+## 6. Decisions
 
-- **D1**: toon material source is a manifest override plus an optional MToon import; no Kagami
-  glTF extension.
-- **D2**: remap input starts with A; A′ or C is picked by measurement in S2; B is deferred.
-- **D3**: light linking affects direct light only, bounce light is unaffected; caster exclusion
-  gets a separate design.
-- **D4**: a Charter note under §10.1 stating that art-directed remaps of ray-traced lighting are
-  allowed, provided they do not replace RT visibility, do not enter the physical reference path,
-  and keep the unbiased verification exit of §10.4. No relaxation of §10.1 itself.
-- **Priority**: S0 follows #80 at once; S1–S5 after M8, and in any case behind RFC 0002's
-  native-performance work where they compete for the denoiser.
+- **D1** (accepted): manifest override plus optional MToon import; no Kagami glTF extension.
+- **D2** (revised 2026-12-13): toon lighting is shaded from an analytic key light with a ray-traced,
+  denoised visibility signal, a ray-traced ambient probe and group lights, through a closed set of
+  shading models (§3.2–§3.3). The first draft's ramp on denoised diffuse radiance (options A, A′,
+  B) is dropped: it has no light direction, so it cannot drive SDF faces or hair lobes, and its
+  band moves with light intensity.
+- **D3** (accepted): light linking affects direct light only; caster exclusion is a separate
+  design.
+- **D4** (accepted): a Charter note under §10.1 stating that stylized shading of ray-traced
+  lighting is allowed, provided it does not replace RT visibility, does not enter the physical
+  reference path, and keeps the unbiased verification exit of §10.4. No relaxation of §10.1.
+- **Priority**: S0 follows #80; S1 onward after M8, behind RFC 0002 where they compete for the
+  denoiser.
 
-## 7. Review record (2026-12-13)
+## 7. Review record
 
-Read-only review of the first draft against the code; claims spot-checked by the maintainer
-(`accumulate.slang` order, `scene.cpp` mask routing, `reference_pt.slang` mask `0xFF`,
-`renderer_impl.hpp` pipeline families, target sizes). Changes made:
+**Code review of the first draft** (GPT-6.3 Astra, 2026-12-13; claims spot-checked by the
+maintainer). Blockers: the Mean path ramped after averaging; a TLAS mask bit cannot exclude a
+caster; light linking must cover ReSTIR reuse, BSDF candidates and the reference's MIS. Important:
+option B's memory was understated; the ramp input was not N·L; there is no per-material lighting
+pipeline class; outlines needed a de-jittered edge, coverage and a translucency rule; costs are
+hypotheses; gates need a reproducible protocol. All still apply to this revision where relevant.
 
-- Blockers: the Mean path ramped after averaging (§3.2 now remaps accumulated components); a TLAS
-  mask bit cannot exclude a caster (§3.4.2); light linking must cover ReSTIR reuse, BSDF
-  candidates and the reference's MIS (§3.4.1).
-- Important: option B's memory was understated (28.1 MiB per 1440p target, not 15; full denoiser
-  state about 197 / 443 MiB) and its ABI did not fit; the ramp input is not N·L and needed an
-  exposure and color contract; there is no per-material lighting pipeline class; outlines needed
-  a de-jittered edge, coverage and translucency rule; costs are hypotheses; gates need a
-  reproducible protocol per stage.
-- Minor: MToon exists as an ecosystem toon material for glTF/VRM; option C has no ready
-  visibility signal.
+**Reference study** (2026-12-13): a public 16-lesson course rebuilding an Endfield-style character
+pipeline (blog.merci.wiki, "endfield-toon" series) and a write-up of an Endfield-style renderer's
+anti-aliasing (ronaldburns.dev). It showed that production anime shading is per surface type and
+driven by an analytic key light in a character frame (§2), which replaced the first draft's
+mechanism (D2). No code was taken from either source.
