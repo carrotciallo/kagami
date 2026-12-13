@@ -101,7 +101,8 @@ Result<std::vector<std::byte>> AssetLibrary::readArtifact(const cooked::Manifest
     return bytes;
 }
 
-Result<renderer::ImageId> AssetLibrary::loadImage(renderer::Renderer& renderer, const Guid& guid) {
+Result<renderer::ImageId> AssetLibrary::uploadImage(renderer::Renderer& renderer,
+                                                    const Guid& guid) {
     const cooked::ManifestEntry* entry = manifest_.find(guid);
     if (entry == nullptr) {
         return makeError(ErrorCode::NotFound, "texture not in the manifest: " + toString(guid));
@@ -129,13 +130,21 @@ Result<renderer::ImageId> AssetLibrary::loadImage(renderer::Renderer& renderer, 
     return *id;
 }
 
-std::optional<renderer::ImageId> AssetLibrary::findImage(const Guid& guid) const {
-    const cooked::ManifestEntry* entry = manifest_.find(guid);
-    if (entry == nullptr) {
-        return std::nullopt;
+Result<renderer::ImageId> AssetLibrary::loadImage(renderer::Renderer& renderer, const Guid& guid) {
+    if (const auto it = textures_.find(guid); it != textures_.end()) {
+        return it->second.image;
     }
-    const auto it = images_.find(hashOf(*entry));
-    return it != images_.end() ? std::optional(it->second) : std::nullopt;
+    auto id = uploadImage(renderer, guid);
+    if (!id) {
+        return std::unexpected(id.error());
+    }
+    textures_.emplace(guid, Texture{.hash = hashOf(*manifest_.find(guid)), .image = *id});
+    return *id;
+}
+
+std::optional<renderer::ImageId> AssetLibrary::findImage(const Guid& guid) const {
+    const auto it = textures_.find(guid);
+    return it != textures_.end() ? std::optional(it->second.image) : std::nullopt;
 }
 
 Result<LightProfileAsset> AssetLibrary::loadLightProfile(renderer::Renderer& renderer,
@@ -238,7 +247,7 @@ AssetLibrary::uploadMaterials(renderer::Renderer& renderer,
             if (guid.isNull()) {
                 continue;
             }
-            auto id = loadImage(renderer, guid);
+            auto id = uploadImage(renderer, guid);
             if (!id) {
                 return std::unexpected(id.error());
             }
@@ -422,6 +431,20 @@ Result<std::uint32_t> AssetLibrary::reload(renderer::Renderer& renderer) {
     }
     Manifest previousManifest = std::move(manifest_);
     manifest_ = std::move(*manifest);
+    // Stage every replacement first: a failed upload leaves the old manifest and bindings.
+    std::vector<std::pair<Guid, Texture>> textures;
+    for (const auto& [guid, texture] : textures_) {
+        const cooked::ManifestEntry* entry = manifest_.find(guid);
+        if (entry == nullptr || hashOf(*entry) == texture.hash) {
+            continue; // Removed from the cook (kept as is) or unchanged.
+        }
+        auto replacement = uploadImage(renderer, guid);
+        if (!replacement) {
+            manifest_ = std::move(previousManifest);
+            return std::unexpected(replacement.error());
+        }
+        textures.emplace_back(guid, Texture{.hash = hashOf(*entry), .image = *replacement});
+    }
     std::vector<std::pair<std::size_t, Asset>> replacements;
     for (std::size_t i = 0; i < assets_.size(); ++i) {
         const Asset& asset = assets_[i];
@@ -436,7 +459,11 @@ Result<std::uint32_t> AssetLibrary::reload(renderer::Renderer& renderer) {
         }
         replacements.emplace_back(i, std::move(*replacement));
     }
-    const auto reloaded = static_cast<std::uint32_t>(replacements.size());
+    const auto reloaded = static_cast<std::uint32_t>(textures.size() + replacements.size());
+    for (const auto& [guid, texture] : textures) {
+        logInfo("hot reload: {}", Manifest::nameOf(*manifest_.find(guid)));
+        textures_[guid] = texture;
+    }
     for (auto& [index, replacement] : replacements) {
         logInfo("hot reload: {}", assets_[index].name);
         assets_[index] = std::move(replacement);

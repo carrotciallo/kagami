@@ -143,8 +143,10 @@ read artifacts by GUID, check each against its manifest size and content hash, a
 (with their cooked meshlets), BC textures (deduplicated by content hash) and materials to the
 renderer. `reload()` is called at the frame boundary: when the manifest's modification time
 changed it re-reads the manifest and re-uploads every resident model whose content hash, or a
-dependency's, changed; the frame builder draws the new parts from the next frame on. Scenes are
-not hot-reloaded. The renderer has no resource removal yet, so replaced GPU resources stay
+dependency's, changed, and every standalone texture (gobos, particle textures) whose content
+hash changed. All uploads finish before any replacement is published, so a failed reload keeps
+the old manifest and bindings; the frame builder draws the new data from the next frame on, and
+a non-zero count invalidates temporal history. Scenes and IES profiles are not hot-reloaded. The renderer has no resource removal yet, so replaced GPU resources stay
 allocated until shutdown, a development-only cost. The engine never links the cooker.
 
 The Mirror-0 runtime glTF path and the hard-coded room setup are removed. The room and plinth
