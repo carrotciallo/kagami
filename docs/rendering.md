@@ -403,6 +403,14 @@ be off by several times on scattered pixels (M4 finding).
 - `spec_trace` (§5.3) traces the exact reflection and includes emission and sky at the hit, with
   no MIS because no other estimator covers that lobe.
 
+**Glossy sky** (`0.035 ≤ roughness < 0.3`, base or coat lobe): DI evaluates sky samples without
+these lobes, and `spec_trace` adds the sky on a miss of its VNDF ray instead. A sky sample drawn
+by the sky's own radiance rarely lands inside a narrow lobe, so DI's estimate of that reflection
+was the main remaining variance on smooth metals after 256-frame means (gallery_metals). Suns and
+emitters stay with DI: their small solid angle suits light sampling. No MIS is needed, as each
+estimator covers a disjoint part of the integrand. The cutoff must not exceed the spec_trace
+cutoff (§5.3).
+
 **Forward-shaded fragments** (§9) cannot read the screen reservoirs. They run RIS with `M = 4`
 over §4.1, plus one shadow ray.
 
@@ -654,17 +662,20 @@ queries gave no repeatable improvement over first-hit termination alone.
 
 ### 5.3 Specular indirect and reflections
 
-- **`spec_trace`** runs on pixels with `roughness < 0.6` *(calibrate)*:
+- **`spec_trace`** runs on pixels with `roughness < 0.3` (M3 knob 1; the 0.6 of the original plan
+  was re-measured on 2026-12-14 after the glossy denoiser work: 9-scene gallery RMSE 5.80 → 5.60, but
+  spec_trace 0.16 → 0.66 ms, and A4's dynamic resolution fell from 1600×896 to 1520×856):
   - One VNDF-sampled ray (mirror pixels use the exact reflection direction).
   - The hit is shaded with full `bsdf.slang`, NEE (one sample) and the cache.
-  - The first hit adds no emission or sky, except on mirror pixels (§4.3).
+  - The first hit adds no emission, except on mirror pixels; a miss adds the sky on mirror and
+    glossy lobes below `roughness 0.3` only (§4.3).
   - It writes the hit distance.
-- **Rough pixels** (`roughness ≥ 0.6`): specular indirect reuses the GI reservoir's sample, as
+- **Rough pixels** (`roughness ≥ 0.3`): specular indirect reuses the GI reservoir's sample, as
   `f_spec(V, ω_i) · cos θ_i · L_i · W_GI`.
 - **Specular occlusion only** (Charter §10.2): no standalone AO term exists. Short-range ray
   occlusion may guide the denoiser, but never multiplies lighting.
 
-**Rays per pixel** at High, worst case (pixels with `roughness < 0.6`):
+**Rays per pixel** at High, worst case (pixels with `roughness < 0.3`):
 - DI: 3 (BSDF candidate, visibility reuse, final visibility);
 - GI: 3 (trace, NEE at the hit, final visibility);
 - specular: 2 (trace, NEE at the hit);
@@ -733,8 +744,9 @@ moments keep `(m1, σ)` and rebuild `m2 = σ² + m1²` per history tap, so the v
 from cancelling two rounded values.
 
 1. **`dn_prepass`**:
-   - Firefly suppression: clamp each pixel's luminance to `mean + 3σ` of its **8 neighbors**,
-     excluding the center (diffuse and specular separately).
+   - Gather the first and second luminance moments of the **8 neighbors**, excluding the center
+     (diffuse and specular separately). The firefly limit is set in `dn_temporal`, after
+     reprojection (below).
    - Normalize hit distance.
    - Replace NaN or Inf with 0, set history length to 0, and count it for the `non_finite_pixels`
      perception telemetry.
@@ -759,9 +771,29 @@ from cancelling two rounded values.
        to surface motion. The test reads the texel under the unjittered virtual position, the
        grid the history taps use (§7.1). Mirror pixels restart instead (M4): their history at the surface motion
        is the reflection of another point, which ghosts moving reflected objects.
-     - Slow history is capped at `lerp(6, 32, smoothstep(0.05, 0.5, roughness))`.
+     - Slow history is capped by the reflection's parallax against the lobe footprint: mirrors 6;
+       otherwise `lerp(6 + 20·r, 64, 1 / (1 + 4·travel / radius))`, where `travel` is the virtual
+       point's motion in pixels and `radius` the lobe footprint `fraction · r²` projected to
+       pixels, with `fraction = hd / (hd + depth)`. A still camera reaches 64.
+     - Glossy pixels (`0.035 ≤ r < 0.6`) blend the virtual motion in by the agreement of the
+       reflection fraction with the previous frame's (`1 − smoothstep(0.04, 0.2, Δfraction)`)
+       instead of rejecting on the hit distance; mirror pixels keep the strict test. The hit
+       distance that drives the motion is the fraction blended 1:3 with the previous fast one, so
+       one sky miss does not pull a nearby reflection to infinity.
+   - **Firefly limit** (2026-12-14): `mean + 3σ` of the 8 neighbors. On 1-spp glossy (and
+     diffuse-transmission) signals a lone sun return is often the only nonzero sample of its 3×3
+     block, so there the limit is raised to at least `10 · (max(m1, stable) + σ_temporal)` once the
+     pixel has history. The 3×3 limit alone darkened the reflected sunlit floor of
+     gallery_anisotropy from SDR 83 (Converge) to 63; Zirr et al. 2018 describe the same bias.
+   - **History fix** on sparse signals: the slow history starts from the reprojected stabilizer
+     output, weighted `lerp(0.7, 0.025, length / 6)`, so a pixel that has not yet sampled the
+     light does not sit at black.
    - **Antilag**: if `|slow − fast| > 2σ` (luminance), rescale slow onto fast and cut the history
-     length to the fast cap. As built (M4):
+     length to the fast cap. On sparse signals (glossy specular, diffuse transmission) the
+     threshold is `3 · sqrt(max(v_prev, v_sample) / 5 + v_spatial / 9)` (the fast EMA of i.i.d.
+     samples has variance v/5), and the step must agree in sign with the 3×3 mean: the least of
+     three variances below is biased low on heavy-tailed samples and reset the history every few
+     frames. Elsewhere, as built (M4):
      - `σ = sqrt(v / min(length + 1, 3))`, where `v` is the least of the updated temporal variance,
        the variance before this sample, and the current 3×3 spatial variance. After a lighting
        step the temporal moments mix both levels, so their variance grows with the step itself
@@ -775,12 +807,16 @@ from cancelling two rounded values.
    (centre 1/2, arms 1/8) at steps 2 and 4.
    - **Weights**:
      - plane distance;
-     - normal (`pow(n·n', 64)` for diffuse; roughness-lobe overlap for specular);
-     - variance-normalized luminance (`σ_l = 4`), on the centre pixel's variance.
+     - normal (`pow(n·n', 64)` for diffuse; for specular `exp(−‖n − n'‖² / clamp(2α², 6.5e-4,
+       0.031))`, the chord form that keeps f16 normals' small angles);
+     - variance-normalized luminance (`σ_l = 4`), on the centre pixel's variance; for specular
+       the larger of the centre's and the tap's, so a centre that has not yet sampled the light is
+       not stranded at black.
    - **Per-pixel radius limit `r`**:
      - diffuse: the hit distance projected to pixels at the view depth;
      - specular: `hd · tan(lobe half-angle)` projected at the virtual depth `viewDepth + hd`.
-   - Iterations whose step exceeds `r` are skipped.
+   - Iterations whose step exceeds `r` are skipped; specular taps fade out with
+     `saturate(2r / step − 1)` instead of a hard cut.
 4. **`dn_stabilize`**: an output-side temporal blend (α = 0.2) with 3×3 YCoCg clamping. It uses the
    same motion selection as `dn_temporal` (virtual for specular).
 5. **`remodulate`**: computes `diff · diff_albedo + spec · spec_albedo + emission`, then applies

@@ -40,14 +40,14 @@ float filterRadius(DnSurface s, float hd, bool specular)
 
 float normalWeight(float3 n, float3 m, float roughness, bool specular)
 {
-    float c = saturate(dot(n, m));
     if (!specular)
     {
-        return pow(c, kDiffuseNormalPower);
+        return pow(saturate(dot(n, m)), kDiffuseNormalPower);
     }
-    // Roughness-lobe overlap: a lobe of width α tolerates normals within about α of each other.
+    // Dot products of f16 normals lose precision near 1; squared chord length keeps the
+    // small angles that matter on glossy spheres. Allow a one-pixel reconstruction floor.
     float alpha = roughness * roughness;
-    return pow(c, clamp(2.0 / max(alpha * alpha, 1e-6), kDiffuseNormalPower, 4096.0));
+    return exp(-dot(n - m, n - m) / clamp(2.0 * alpha * alpha, 0.00065, 0.03125));
 }
 
 // One signal's À-Trous state: whether it filters this iteration, its center value and the
@@ -58,6 +58,7 @@ struct AtrousSignal
     bool active;
     float4 center;
     float luminanceScale;
+    float support;
     float3 sum;
     float variance;
     float weights;
@@ -72,16 +73,20 @@ AtrousSignal atrousBegin(DnSurface center, uint source, float hd, uint2 pixel, i
     a.weights = kCenterWeight;
     a.luminanceScale = 1.0;
     // §6.1 bypass: mirrors skip spatial filtering.
-    a.active = !(specular && center.roughness < kMirrorRoughness) &&
-               float(step) <= max(filterRadius(center, hd, specular), 1.0);
+    float radius = max(filterRadius(center, hd, specular), 1.0);
+    a.support = specular ? saturate(2.0 * radius / float(step) - 1.0) : 1.0;
+    a.active = specular ? center.roughness >= kMirrorRoughness && a.support > 0.0 : float(step) <= radius;
     return a;
 }
 
-void atrousTap(inout AtrousSignal a, float4 tap, float w, float normal)
+void atrousTap(inout AtrousSignal a, float4 tap, float w, float normal, bool specular)
 {
     float l = luminance(tap.rgb);
     float lc = luminance(a.center.rgb);
-    float wl = w * normal * exp(-abs(l - lc) / a.luminanceScale);
+    // A zero-variance center may simply not have sampled the light yet. In that case
+    // a center-only range test strands it at black, even beside a high-variance estimate.
+    float scale = specular ? max(a.luminanceScale, kLuminanceSigma * tap.a) : a.luminanceScale;
+    float wl = w * normal * a.support * exp(-abs(l - lc) / scale);
     a.sum += tap.rgb * wl;
     a.variance += tap.a * tap.a * wl * wl;
     a.weights += wl;
@@ -111,7 +116,7 @@ void atrousTapUnchecked(inout AtrousSignal a, float4 tap, float w, float3 center
                         float roughness, bool specular)
 {
     float nw = normalWeight(centerNormal, tapNormal, roughness, specular);
-    atrousTap(a, tap, w, nw);
+    atrousTap(a, tap, w, nw, specular);
 }
 
 void atrousPair(DenoiseAtrousParams p, DnSurface center, uint2 pixel)
