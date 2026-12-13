@@ -660,3 +660,64 @@ TEST_CASE("typos and wrongly typed values in metas and recipes fail the cook") {
     CHECK(stats.failed == 5);
     CHECK(stats.misses == 1);
 }
+
+TEST_CASE("procedural materials take every extended factor and reject out-of-range values") {
+    const ScratchDir root("cooker-procmat");
+    const std::filesystem::path source = root.path() / "src";
+    const std::filesystem::path out = root.path() / "out";
+    const Guid glass = deriveGuid(Guid{}, "glass");
+    writeText(source / "glass.procmesh.json",
+              R"({"shape": "sphere", "material": {"baseColor": [1, 1, 1, 1], "metallic": 0,
+                  "roughness": 0.05, "transmission": 1, "ior": 1.5, "thickness": 0.2,
+                  "attenuationDistance": 0.5, "attenuationColor": [0.9, 0.6, 0.3],
+                  "dispersion": 0.2, "clearcoat": 0.5, "clearcoatRoughness": 0.1,
+                  "sheenColor": [0.2, 0.2, 0.2], "sheenRoughness": 0.4,
+                  "anisotropyStrength": 0.6, "anisotropyRotation": 1.0, "iridescence": 0.3,
+                  "iridescenceIor": 1.3, "iridescenceThicknessMin": 200,
+                  "iridescenceThicknessMax": 500, "diffuseTransmission": 0.25,
+                  "diffuseTransmissionColor": [1, 0.5, 0.5], "specular": 0.8,
+                  "specularColor": [1, 0.9, 0.8], "doubleSided": 1}})");
+    writeText(source / "glass.procmesh.json.meta.json",
+              std::format(R"({{"guid": "{}"}})", toString(glass)));
+    // Each recipe breaks one range.
+    const std::array bad{R"({"metallic": 1.5})",
+                         R"({"baseColor": [1, 1, 1, -0.1]})",
+                         R"({"ior": 0.9})",
+                         R"({"transmission": 2})",
+                         R"({"thickness": -1})",
+                         R"({"iridescenceThicknessMin": 600})",
+                         R"({"doubleSided": 0.5})",
+                         R"({"sheenColor": [2, 0, 0]})",
+                         R"({"emissive": [-1, 0, 0]})",
+                         R"({"clearcoatRoughnes": 0.1})"};
+    for (std::size_t i = 0; i < bad.size(); ++i) {
+        const std::string name = std::format("bad{}", i);
+        writeText(source / (name + ".procmesh.json"),
+                  std::format(R"({{"shape": "panel", "material": {}}})", bad.at(i)));
+        writeText(source / (name + ".procmesh.json.meta.json"),
+                  std::format(R"({{"guid": "{}"}})", toString(deriveGuid(Guid{}, name))));
+    }
+    const cooker::CookStats stats = cook(source, out);
+    CHECK(stats.failed == bad.size());
+    CHECK(stats.misses == 1);
+
+    const runtime::Manifest manifest = readManifestAt(out);
+    const runtime::cooked::ManifestEntry* entry = manifest.find(glass);
+    REQUIRE(entry != nullptr);
+    auto bytes = platform::readFile(out / runtime::Manifest::pathOf(*entry));
+    REQUIRE(bytes.has_value());
+    auto model = runtime::readCookedModel(*bytes);
+    REQUIRE(model.has_value());
+    const runtime::cooked::Material& m = model->materials.front();
+    CHECK(m.transmission == doctest::Approx(1.0F));
+    CHECK(m.ior == doctest::Approx(1.5F));
+    CHECK(m.attenuationColor.y == doctest::Approx(0.6F));
+    CHECK(m.dispersion == doctest::Approx(0.2F));
+    CHECK(m.clearcoat == doctest::Approx(0.5F));
+    CHECK(m.sheenRoughness == doctest::Approx(0.4F));
+    CHECK(m.anisotropyRotation == doctest::Approx(1.0F));
+    CHECK(m.iridescenceThicknessMax == doctest::Approx(500.0F));
+    CHECK(m.diffuseTransmissionColor.y == doctest::Approx(0.5F));
+    CHECK(m.specularColor.z == doctest::Approx(0.8F));
+    CHECK(m.doubleSided == 1U);
+}
