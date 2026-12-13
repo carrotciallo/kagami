@@ -68,6 +68,10 @@ constexpr auto kPasses = std::to_array<std::string_view>({"upload",
                                                           "bloom_up",
                                                           "bloom_composite",
                                                           "flare",
+                                                          "dof_prepare",
+                                                          "dof_tiles",
+                                                          "dof_gather",
+                                                          "dof_composite",
                                                           "drt",
                                                           "encode",
                                                           "pick"});
@@ -273,6 +277,12 @@ TEST_CASE("every renderer pass runs: lights, atmosphere, all accumulation modes 
     (void)renderOne(Readback::Display);
     frame.bloom = 0.0F;
     frame.flare = 0.0F;
+    // Depth of field over the native output, with a tilted focus plane.
+    frame.camera.fNumber = 2.0F;
+    frame.camera.tiltShift = {0.1F, -0.1F};
+    (void)renderOne(Readback::Display);
+    frame.camera.fNumber = 0.0F;
+    frame.camera.tiltShift = {0.0F, 0.0F};
 
     // Sparse GI rates (gi_upsample): a rate change drops the GI history, the next frame reuses
     // it; the glass ball runs the sparse glass gi_trace, and Quarter also runs through TAAU.

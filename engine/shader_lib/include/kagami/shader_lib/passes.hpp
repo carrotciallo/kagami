@@ -547,6 +547,44 @@ static_assert(offsetof(BloomParams, targetExtent) == 20);
 static_assert(offsetof(BloomParams, intensity) == 28);
 static_assert(sizeof(BloomParams) <= kPushConstantSize);
 
+/// Thin-lens depth of field (shaders/dof.slang, docs/rendering.md §11); one struct for its four passes.
+struct DofParams {
+    std::uint32_t radiance; ///< Storage slot of the native scene radiance: read by dof_prepare, read and written by dof_composite.
+    std::uint32_t position; ///< Storage slot of the internal camera-relative position (w: distance, 0 for the sky).
+    std::uint32_t halved; ///< Storage slot, half resolution: rgb scene radiance, a signed CoC radius in half pixels (negative: near).
+    std::uint32_t coc; ///< Storage slot, native R32Float: the signed CoC radius in native pixels, the far field eroded by one pixel.
+    std::uint32_t tiles; ///< Storage slot: per 8x8 half-resolution tile, the largest |CoC|.
+    std::uint32_t far; ///< Storage slot, half resolution: the far field (rgb).
+    std::uint32_t near; ///< Storage slot, half resolution: the near field, premultiplied by its coverage (a).
+    UInt2 extent; ///< Internal extent.
+    UInt2 nativeExtent;
+    UInt2 halfExtent; ///< ceil(nativeExtent / 2).
+    Float3 forward; ///< Camera forward, world space.
+    Float3 focusNormal; ///< Focus-plane normal: forward tilted by Camera tiltShift.
+    float focusDistance; ///< Meters from the camera to the focus plane along forward.
+    float focalLength; ///< Meters.
+    float cocScale; ///< CoC radius in native pixels = cocScale * (1 - zf / z) / (zf - focalLength).
+};
+
+static_assert(kIsGpuPod<DofParams>);
+static_assert(sizeof(DofParams) == 88 && alignof(DofParams) == 4);
+static_assert(offsetof(DofParams, radiance) == 0);
+static_assert(offsetof(DofParams, position) == 4);
+static_assert(offsetof(DofParams, halved) == 8);
+static_assert(offsetof(DofParams, coc) == 12);
+static_assert(offsetof(DofParams, tiles) == 16);
+static_assert(offsetof(DofParams, far) == 20);
+static_assert(offsetof(DofParams, near) == 24);
+static_assert(offsetof(DofParams, extent) == 28);
+static_assert(offsetof(DofParams, nativeExtent) == 36);
+static_assert(offsetof(DofParams, halfExtent) == 44);
+static_assert(offsetof(DofParams, forward) == 52);
+static_assert(offsetof(DofParams, focusNormal) == 64);
+static_assert(offsetof(DofParams, focusDistance) == 76);
+static_assert(offsetof(DofParams, focalLength) == 80);
+static_assert(offsetof(DofParams, cocScale) == 84);
+static_assert(sizeof(DofParams) <= kPushConstantSize);
+
 struct DrtParams {
     DeviceAddress frame; ///< FrameConstants
     DeviceAddress aces; ///< AcesParams
@@ -1046,6 +1084,25 @@ inline constexpr std::array<reflect::FieldInfo, 6> kBloomParamsFields{{
 }};
 inline constexpr reflect::TypeInfo kBloomParamsInfo{.name = "BloomParams", .size = 32, .alignment = 4, .fields = kBloomParamsFields};
 
+inline constexpr std::array<reflect::FieldInfo, 15> kDofParamsFields{{
+    {.name = "radiance", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},
+    {.name = "position", .kind = reflect::FieldKind::UInt32, .offset = 4, .size = 4, .count = 0},
+    {.name = "halved", .kind = reflect::FieldKind::UInt32, .offset = 8, .size = 4, .count = 0},
+    {.name = "coc", .kind = reflect::FieldKind::UInt32, .offset = 12, .size = 4, .count = 0},
+    {.name = "tiles", .kind = reflect::FieldKind::UInt32, .offset = 16, .size = 4, .count = 0},
+    {.name = "far", .kind = reflect::FieldKind::UInt32, .offset = 20, .size = 4, .count = 0},
+    {.name = "near", .kind = reflect::FieldKind::UInt32, .offset = 24, .size = 4, .count = 0},
+    {.name = "extent", .kind = reflect::FieldKind::UInt2, .offset = 28, .size = 8, .count = 0},
+    {.name = "nativeExtent", .kind = reflect::FieldKind::UInt2, .offset = 36, .size = 8, .count = 0},
+    {.name = "halfExtent", .kind = reflect::FieldKind::UInt2, .offset = 44, .size = 8, .count = 0},
+    {.name = "forward", .kind = reflect::FieldKind::Float3, .offset = 52, .size = 12, .count = 0},
+    {.name = "focusNormal", .kind = reflect::FieldKind::Float3, .offset = 64, .size = 12, .count = 0},
+    {.name = "focusDistance", .kind = reflect::FieldKind::Float, .offset = 76, .size = 4, .count = 0},
+    {.name = "focalLength", .kind = reflect::FieldKind::Float, .offset = 80, .size = 4, .count = 0},
+    {.name = "cocScale", .kind = reflect::FieldKind::Float, .offset = 84, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kDofParamsInfo{.name = "DofParams", .size = 88, .alignment = 4, .fields = kDofParamsFields};
+
 inline constexpr std::array<reflect::FieldInfo, 6> kDrtParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
     {.name = "aces", .kind = reflect::FieldKind::Address, .offset = 8, .size = 8, .count = 0},
@@ -1163,7 +1220,7 @@ inline constexpr std::array<reflect::FieldInfo, 3> kPickParamsFields{{
 inline constexpr reflect::TypeInfo kPickParamsInfo{.name = "PickParams", .size = 24, .alignment = 8, .fields = kPickParamsFields};
 
 /// Every struct of engine/shader_lib/schema/passes.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 41> kPassesTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 42> kPassesTypes{{
     &kVisBufferParamsInfo,
     &kGBufferSlotsInfo,
     &kSignalSlotsInfo,
@@ -1194,6 +1251,7 @@ inline constexpr std::array<const reflect::TypeInfo*, 41> kPassesTypes{{
     &kDenoiseAtrousParamsInfo,
     &kDenoiseStabilizeParamsInfo,
     &kBloomParamsInfo,
+    &kDofParamsInfo,
     &kDrtParamsInfo,
     &kTaauParamsInfo,
     &kFogParamsInfo,

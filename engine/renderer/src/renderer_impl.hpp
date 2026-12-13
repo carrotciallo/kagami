@@ -231,8 +231,12 @@ struct Pipelines {
     rhi::PipelineHandle bloomUp;
     rhi::PipelineHandle bloomComposite;
     rhi::PipelineHandle flare;
+    rhi::PipelineHandle dofPrepare;
+    rhi::PipelineHandle dofTiles;
+    rhi::PipelineHandle dofGather;
+    rhi::PipelineHandle dofComposite;
 
-    [[nodiscard]] std::array<rhi::PipelineHandle, 56> all() const {
+    [[nodiscard]] std::array<rhi::PipelineHandle, 60> all() const {
         return {visbuffer,
                 visbufferMasked,
                 translucent,
@@ -288,6 +292,10 @@ struct Pipelines {
                 bloomUp,
                 bloomComposite,
                 flare,
+                dofPrepare,
+                dofTiles,
+                dofGather,
+                dofComposite,
                 taau};
     }
 };
@@ -328,6 +336,8 @@ struct FrameIds {
     rg::TextureId output;
     rg::TextureId taauHistoryIn;
     rg::TextureId taauHistoryOut;
+    /// Depth of field (post.cpp): half-resolution source, tiles, far and near fields, native CoC.
+    std::array<rg::TextureId, 5> dof;
     /// Refracting translucent layer and its denoiser (translucent.cpp, §9.2).
     struct Refraction {
         rg::TextureId visibility;
@@ -531,6 +541,7 @@ struct Renderer::Impl {
     std::uint32_t prevGiPhase = 0;
     std::uint32_t view = gpu::kViewLit;
     gpu::EncodeParams encode{};
+    gpu::DofParams dof{}; ///< Slots filled per pass.
     std::array<std::uint32_t, 2> pickPixel{};
 
     ~Impl();
@@ -638,6 +649,8 @@ private:
     [[nodiscard]] float controlScale(const Taau& taau);
     /// Sets `ids.output`: `ids.radiance`, or in an upscaled frame its TAAU upscale.
     void declareTaau(bool reset);
+    /// Thin-lens depth of field (post.cpp, §11) on `ids.output`; fNumber 0 declares nothing.
+    void declareDof(const CameraDesc& camera);
     /// Bloom and flare (post.cpp, §11): blend into `ids.output`; an intensity of 0 skips the
     /// effect.
     void declarePost(float bloom, float flare);

@@ -12,24 +12,9 @@
 
 import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/passes.slang";
+import "common/post.slang";
 
 [[vk::push_constant]] ConstantBuffer<BloomParams> gParams;
-
-float3 load(uint slot, int2 p, uint2 extent)
-{
-    return gStorageTextures[slot][uint2(clamp(p, int2(0), int2(extent) - 1))].rgb;
-}
-
-// Bilinear sample of `slot` at continuous texel coordinate `q` (texel centers at integer + 0.5).
-float3 bilinear(uint slot, float2 q, uint2 extent)
-{
-    float2 t = q - 0.5;
-    int2 base = int2(floor(t));
-    float2 f = t - float2(base);
-    float3 a = lerp(load(slot, base, extent), load(slot, base + int2(1, 0), extent), f.x);
-    float3 b = lerp(load(slot, base + int2(0, 1), extent), load(slot, base + int2(1, 1), extent), f.x);
-    return lerp(a, b, f.y);
-}
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -46,7 +31,7 @@ void bloomDownMain(uint3 id : SV_DispatchThreadID)
     {
         for (int x = 0; x < 4; ++x)
         {
-            sum += kTent[x] * kTent[y] * load(gParams.source, origin + int2(x, y), gParams.sourceExtent);
+            sum += kTent[x] * kTent[y] * loadClamped(gParams.source, origin + int2(x, y), gParams.sourceExtent).rgb;
         }
     }
     gStorageTextures[gParams.target][id.xy] = float4(sum / 64.0, 1.0);
@@ -61,7 +46,7 @@ void bloomUpMain(uint3 id : SV_DispatchThreadID)
         return;
     }
     float2 q = (float2(id.xy) + 0.5) * 0.5;
-    float3 sum = gStorageTextures[gParams.added][id.xy].rgb + bilinear(gParams.source, q, gParams.sourceExtent);
+    float3 sum = gStorageTextures[gParams.added][id.xy].rgb + bilinearClamped(gParams.source, q, gParams.sourceExtent).rgb;
     gStorageTextures[gParams.target][id.xy] = float4(sum, 1.0);
 }
 
@@ -74,7 +59,7 @@ void bloomCompositeMain(uint3 id : SV_DispatchThreadID)
         return;
     }
     float2 q = (float2(id.xy) + 0.5) * 0.5;
-    float3 bloom = bilinear(gParams.source, q, gParams.sourceExtent) / float(kBloomLevels);
+    float3 bloom = bilinearClamped(gParams.source, q, gParams.sourceExtent).rgb / float(kBloomLevels);
     float4 scene = gStorageTextures[gParams.added][id.xy];
     gStorageTextures[gParams.target][id.xy] = float4(lerp(scene.rgb, bloom, gParams.intensity), scene.a);
 }
@@ -104,7 +89,7 @@ void flareMain(uint3 id : SV_DispatchThreadID)
         float2 q = center + (p - center) / s;
         if (all(q >= 0.0) && all(q < extent))
         {
-            ghosts += bilinear(gParams.source, q * 0.25, gParams.sourceExtent) / (s * s);
+            ghosts += bilinearClamped(gParams.source, q * 0.25, gParams.sourceExtent).rgb / (s * s);
         }
     }
     float4 scene = gStorageTextures[gParams.added][id.xy];

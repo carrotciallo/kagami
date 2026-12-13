@@ -287,6 +287,25 @@ struct BloomParams
     float intensity;
 };
 
+struct DofParams
+{
+    uint radiance;
+    uint position;
+    uint halved;
+    uint coc;
+    uint tiles;
+    uint far;
+    uint near;
+    uint2 extent;
+    uint2 nativeExtent;
+    uint2 halfExtent;
+    float3 forward;
+    float3 focusNormal;
+    float focusDistance;
+    float focalLength;
+    float cocScale;
+};
+
 struct DrtParams
 {
     FrameConstants* frame;

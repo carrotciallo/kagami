@@ -1428,7 +1428,7 @@ default except exposure, and every effect is quality-gated.
 | Glare | Aperture-diffraction starburst (blade count from `Camera`) applied to the bloom mips |
 | Flare | `FrameDesc::flare` (0 off; callers enable it on High and Ultra only). Four ghosts through the native center at scales −2, −1, −0.5 and 0.6: ghost k at p shows bloom level 1 at `c + (p − c) / s_k`, divided by `s_k²` so each keeps its energy, and `lerp(scene, mean(ghosts), intensity)` takes that energy from the image. Light whose ghost lands off screen is lost. One `flare` pass before `bloom_up`; flare alone builds only bloom levels 0 and 1, about 0.15 ms at 1440p (RX 7900 XT, `kagami_mirror0 --perf`) |
 | Vignette | Natural `cos⁴` falloff from the field of view, plus an artistic strength; inside `drt` |
-| DoF / tilt-shift | Thin-lens circle of confusion from focal length, f-number and focus distance. Half-resolution gather with near/far separation, using `depth_native`. Tilt-shift tilts the focus plane by `tiltShift` (pitch, yaw) |
+| DoF / tilt-shift | `Camera` `fNumber` > 0 (0, the default, is a pinhole). Thin-lens CoC radius `cocScale · (1 − z_f / z) / (z_f − f)` in native pixels from focal length, f-number, focus distance and `verticalFov` (sensor height), with `z_f` where the pixel's ray meets the focus plane, tilted by `tiltShift`; sky at infinity. Four passes (`dof.slang`, `post.cpp`) before flare and bloom: `dof_prepare` (half resolution; CoC from the internal position, the far field eroded by one pixel against edge halos, radiance of the chosen layer only), `dof_tiles` (8×8 max \|CoC\|), `dof_gather` (48-sample golden spiral over the 3×3-tile radius, at most 16 half pixels; far samples weighted by their CoC capped at the center's, near samples scattered by area into a premultiplied coverage layer) and `dof_composite` (native; bilateral far upsample, sharp below 1 px CoC, near over by coverage). About 0.6 ms at 1440p, f/1.4 (RX 7900 XT, `kagami_mirror0 --perf`) |
 | Motion blur | Tile-max velocity over 20 px tiles, 8 samples, from `motion_native` and the camera shutter angle |
 
 `Camera` (schema v8) and `CameraDesc` carry `focalLength` (meters; with `verticalFov` it sets the
@@ -1439,7 +1439,7 @@ and takes the lens and shutter from the scene.
 
 **Gates**:
 - bloom and flare energy conserved within 1 % (`renderer_color_test.cpp`, 480×270);
-- an in-focus plane under DoF has FLIP ≤ 0.01 against the no-DoF image;
+- an in-focus plane under DoF has FLIP ≤ 0.01 against the no-DoF image, and an in-focus emitter keeps its neighborhood within 1 % while far and near emitters blur (`renderer_color_test.cpp`);
 - a static scene under motion blur is unchanged;
 - auto-exposure converges to within 0.25 EV of the histogram target in 3 time constants;
 - everything else is covered by the gallery (§15).
