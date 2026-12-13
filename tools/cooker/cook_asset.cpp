@@ -225,14 +225,22 @@ struct Output {
             subPath.empty() ? std::string(name) : std::format("{}/{}", name, subPath);
         std::ranges::copy(std::string_view(fullName).substr(0, entry.name.size() - 1),
                           entry.name.begin());
+        // Content-addressed: an existing file is reused only when it holds these bytes, so a
+        // recook repairs a damaged artifact.
+        const std::filesystem::path file = options->outDir / path;
         std::error_code error;
-        if (!std::filesystem::exists(options->outDir / path, error)) {
-            if (error) {
-                return makeError(ErrorCode::Io,
-                                 std::format("cannot inspect {}: {}",
-                                             (options->outDir / path).string(), error.message()));
-            }
-            if (auto written = platform::writeFileAtomic(options->outDir / path, bytes); !written) {
+        const bool present = std::filesystem::exists(file, error);
+        if (error) {
+            return makeError(ErrorCode::Io,
+                             std::format("cannot inspect {}: {}", file.string(), error.message()));
+        }
+        bool reusable = false;
+        if (present) {
+            const auto existing = platform::readFile(file);
+            reusable = existing && std::ranges::equal(*existing, bytes);
+        }
+        if (!reusable) {
+            if (auto written = platform::writeFileAtomic(file, bytes); !written) {
                 return std::unexpected(written.error());
             }
             ++stats->written;

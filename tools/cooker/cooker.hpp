@@ -33,6 +33,9 @@ struct CookOptions {
     std::vector<std::filesystem::path> searchPaths; ///< For meta `source` entries.
     JobSystem* jobs = nullptr;                      ///< Null cooks serially.
     bool deferGarbageCollection = false;            ///< Keep old artifacts for concurrent readers.
+    /// Cache hits also hash their artifacts, catching same-length damage; otherwise a hit checks
+    /// each artifact's size only.
+    bool verifyArtifacts = false;
 };
 
 struct CookStats {

@@ -407,6 +407,62 @@ TEST_CASE("glTF ingest reads the layered-lobe material extensions") {
     CHECK(p.diffuseTransmissionColor.x == doctest::Approx(1.0F));
 }
 
+namespace {
+
+/// A glTF (JSON, embedded buffer) whose mesh 0 is one triangle; `head` supplies the scene,
+/// scenes, nodes and materials members.
+[[nodiscard]] std::vector<std::byte> triangleGltf(std::string_view head) {
+    std::string json = R"({"asset":{"version":"2.0"},)";
+    json += head;
+    json +=
+        R"(,"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1},"indices":2,)"
+        R"("material":0}]}],"buffers":[{"byteLength":84,"uri":"data:application/)"
+        R"(octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAIA/)"
+        R"(AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAEAAAACAAAA"}],)"
+        R"("bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},)"
+        R"({"buffer":0,"byteOffset":36,"byteLength":36},)"
+        R"({"buffer":0,"byteOffset":72,"byteLength":12}],)"
+        R"("accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3",)"
+        R"("min":[0,0,0],"max":[1,2,0]},)"
+        R"({"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},)"
+        R"({"bufferView":2,"componentType":5125,"count":3,"type":"SCALAR"}]})";
+    const std::span bytes = std::as_bytes(std::span(json));
+    return {bytes.begin(), bytes.end()};
+}
+
+} // namespace
+
+TEST_CASE("glTF ingest cooks only the selected scene and never substitutes UV sets") {
+    const Guid model = deriveGuid(Guid{}, "scenes");
+    constexpr std::string_view kNodes = R"("nodes":[{"mesh":0},{"mesh":0,"children":[2]},)"
+                                        R"({"mesh":0}],"materials":[{}])";
+    // The default scene holds node 0; the alternate holds node 1 and its child.
+    const auto chosen = cooker::ingestGltf(
+        triangleGltf(
+            std::format(R"("scene":1,"scenes":[{{"nodes":[0]}},{{"nodes":[1]}}],{})", kNodes)),
+        model);
+    REQUIRE(chosen.has_value());
+    CHECK(chosen->parts.size() == 2);
+    const auto single = cooker::ingestGltf(
+        triangleGltf(std::format(R"("scenes":[{{"nodes":[0]}}],{})", kNodes)), model);
+    REQUIRE(single.has_value());
+    CHECK(single->parts.size() == 1);
+    const auto ambiguous = cooker::ingestGltf(
+        triangleGltf(std::format(R"("scenes":[{{"nodes":[0]}},{{"nodes":[1]}}],{})", kNodes)),
+        model);
+    REQUIRE_FALSE(ambiguous.has_value());
+    CHECK(ambiguous.error().message.contains("default scene"));
+
+    const auto uv1 = cooker::ingestGltf(
+        triangleGltf(R"("scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],)"
+                     R"("images":[{"uri":"data:image/png;base64,"}],"textures":[{"source":0}],)"
+                     R"("materials":[{"pbrMetallicRoughness":{"baseColorTexture":{"index":0,)"
+                     R"("texCoord":1}}}])"),
+        model);
+    REQUIRE_FALSE(uv1.has_value());
+    CHECK(uv1.error().message.contains("TEXCOORD_1"));
+}
+
 TEST_CASE("glTF ingest rejects files that require unsupported extensions") {
     const Guid model = deriveGuid(Guid{}, "required");
     const std::vector<std::byte> glb =
@@ -636,6 +692,49 @@ TEST_CASE("a model depends on the textures of every material slot") {
         REQUIRE(image != nullptr);
         CHECK(Hash128{image->contentHash[0], image->contentHash[1]} != before);
     }
+}
+
+TEST_CASE("damaged artifacts are cooked again") {
+    const TempDir root("cooker-damage");
+    const std::filesystem::path source = root.path() / "source";
+    const std::filesystem::path out = root.path() / "out";
+    const Guid tile = deriveGuid(Guid{}, "damage-tile");
+    std::filesystem::create_directories(source);
+    REQUIRE(platform::writeFileAtomic(source / "tile.png", pngOf(8)).has_value());
+    writeText(source / "tile.png.meta.json", std::format(R"({{"guid": "{}"}})", toString(tile)));
+    REQUIRE(cook(source, out).misses == 1);
+    const runtime::Manifest manifest = readManifestAt(out);
+    const runtime::cooked::ManifestEntry* entry = manifest.find(tile);
+    REQUIRE(entry != nullptr);
+    const std::filesystem::path artifact = out / runtime::Manifest::pathOf(*entry);
+    const auto original = platform::readFile(artifact);
+    REQUIRE(original.has_value());
+    const auto cookWith = [&](bool verify) {
+        auto cooker =
+            cooker::Cooker::open({.sourceRoot = source, .outDir = out, .verifyArtifacts = verify});
+        REQUIRE(cooker.has_value());
+        auto stats = cooker->cookAll();
+        REQUIRE(stats.has_value());
+        return *stats;
+    };
+
+    // A truncated artifact fails the size check of a cache hit; the recook rewrites it.
+    REQUIRE(platform::writeFileAtomic(artifact, std::span(*original).first(original->size() / 2))
+                .has_value());
+    cooker::CookStats stats = cookWith(false);
+    CHECK(stats.misses == 1);
+    CHECK(stats.written == 1);
+    CHECK(platform::readFile(artifact).value_or(std::vector<std::byte>{}) == *original);
+
+    // Same-length damage passes the size check; --verify finds and repairs it.
+    std::vector<std::byte> flipped = *original;
+    flipped.back() ^= std::byte{0xFF};
+    REQUIRE(platform::writeFileAtomic(artifact, flipped).has_value());
+    CHECK(cookWith(false).misses == 0);
+    stats = cookWith(true);
+    CHECK(stats.misses == 1);
+    CHECK(platform::readFile(artifact).value_or(std::vector<std::byte>{}) == *original);
+    CHECK(cookWith(true).misses == 0); // Intact artifacts stay hits.
 }
 
 TEST_CASE("cook errors name the source") {

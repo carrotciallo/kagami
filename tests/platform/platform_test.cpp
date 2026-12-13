@@ -8,6 +8,10 @@
 
 #include <doctest/doctest.h>
 
+#ifdef __linux__
+#include <unistd.h>
+#endif
+
 #include <array>
 #include <chrono>
 #include <cstddef>
@@ -128,6 +132,41 @@ TEST_CASE("file watcher reports changes below its root") {
     }
     std::filesystem::remove_all(root);
 }
+
+#ifdef __linux__
+TEST_CASE("file watcher reports directories it cannot watch") {
+    if (geteuid() == 0) {
+        return; // Root reads any directory: the fault cannot be injected.
+    }
+    const auto root = std::filesystem::temp_directory_path() / "kagami-watch-denied-test";
+    std::filesystem::remove_all(root);
+    std::filesystem::create_directories(root / "locked");
+    const auto lock = [&](bool locked) {
+        std::filesystem::permissions(root / "locked", locked ? std::filesystem::perms::none
+                                                             : std::filesystem::perms::owner_all);
+    };
+    lock(true);
+    CHECK_FALSE(kagami::platform::FileWatcher::create(root).has_value());
+    lock(false);
+    {
+        auto watcher = kagami::platform::FileWatcher::create(root);
+        REQUIRE(watcher.has_value());
+        // A new directory that cannot be watched keeps poll() reporting until it can be.
+        std::filesystem::create_directories(root / "later");
+        std::filesystem::permissions(root / "later", std::filesystem::perms::none);
+        CHECK(changeArrives(*watcher));
+        CHECK(watcher->poll());
+        CHECK(watcher->poll());
+        std::filesystem::permissions(root / "later", std::filesystem::perms::owner_all);
+        CHECK(watcher->poll()); // Retries and now watches it.
+        CHECK_FALSE(watcher->poll());
+        const std::array<std::byte, 1> data{std::byte{1}};
+        REQUIRE(kagami::platform::writeFileAtomic(root / "later" / "c.txt", data).has_value());
+        CHECK(changeArrives(*watcher));
+    }
+    std::filesystem::remove_all(root);
+}
+#endif
 
 TEST_CASE("backend names") {
     CHECK(kagami::platform::toString(kagami::platform::WindowBackend::Wayland) == "wayland");

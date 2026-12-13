@@ -14,6 +14,7 @@
 #include <span>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace kagami::cooker {
 
@@ -161,6 +162,23 @@ public:
     Ingest(const cgltf_data& data, const Guid& model, IngestedModel& out)
         : data_(&data), model_(model), out_(&out) {}
 
+    [[nodiscard]] Result<void> addNode(const cgltf_node& node) {
+        if (node.mesh == nullptr) {
+            return {};
+        }
+        const NodeTransform transform(node);
+        for (const cgltf_primitive& primitive :
+             std::span(node.mesh->primitives, node.mesh->primitives_count)) {
+            if (primitive.type != cgltf_primitive_type_triangles) {
+                continue;
+            }
+            if (auto part = primitivePart(primitive, transform); !part) {
+                return part;
+            }
+        }
+        return {};
+    }
+
     [[nodiscard]] Result<void> run() {
         for (const char* name :
              std::span(data_->extensions_required, data_->extensions_required_count)) {
@@ -169,19 +187,36 @@ public:
                                  std::format("glTF requires unsupported extension {}", name));
             }
         }
-        for (const cgltf_node& node : std::span(data_->nodes, data_->nodes_count)) {
-            if (node.mesh == nullptr) {
+        // The default scene, or the only one; a file with several and no default is ambiguous.
+        const cgltf_scene* scene = data_->scene;
+        if (scene == nullptr && data_->scenes_count > 1) {
+            return makeError(ErrorCode::Unsupported,
+                             "glTF has several scenes and no default scene");
+        }
+        if (scene == nullptr && data_->scenes_count == 1) {
+            scene = data_->scenes;
+        }
+        if (scene == nullptr) {
+            return makeError(ErrorCode::InvalidArgument, "glTF has no scene");
+        }
+        // Nodes reachable from the scene, cooked in node order (part GUIDs follow that order).
+        std::vector<bool> reachable(data_->nodes_count);
+        const std::span roots(scene->nodes, scene->nodes_count);
+        std::vector<const cgltf_node*> pending(roots.begin(), roots.end());
+        while (!pending.empty()) {
+            const cgltf_node* node = pending.back();
+            pending.pop_back();
+            reachable[cgltf_node_index(data_, node)] = true;
+            const std::span children(node->children, node->children_count);
+            pending.insert(pending.end(), children.begin(), children.end());
+        }
+        const std::span nodes(data_->nodes, data_->nodes_count);
+        for (std::size_t i = 0; i < nodes.size(); ++i) {
+            if (!reachable[i]) {
                 continue;
             }
-            const NodeTransform transform(node);
-            for (const cgltf_primitive& primitive :
-                 std::span(node.mesh->primitives, node.mesh->primitives_count)) {
-                if (primitive.type != cgltf_primitive_type_triangles) {
-                    continue;
-                }
-                if (auto part = primitivePart(primitive, transform); !part) {
-                    return part;
-                }
+            if (auto added = addNode(nodes[i]); !added) {
+                return added;
             }
         }
         if (out_->parts.empty()) {
@@ -414,6 +449,12 @@ private:
     [[nodiscard]] Result<Guid> image(const cgltf_texture_view& view, TextureRole role) {
         if (view.texture == nullptr || view.texture->image == nullptr) {
             return Guid{};
+        }
+        if (view.texcoord != 0) { // Meshes cook UV set 0 only; never substitute it.
+            return makeError(ErrorCode::Unsupported,
+                             std::format("glTF texture uses TEXCOORD_{}; only TEXCOORD_0 is "
+                                         "supported",
+                                         view.texcoord));
         }
         const cgltf_image* source = view.texture->image;
         const cgltf_size index = cgltf_image_index(data_, source);
