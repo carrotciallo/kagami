@@ -10,18 +10,24 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <array>
+#include <cstdint>
 #include <span>
+#include <vector>
 
 namespace kagami::test {
 namespace {
 
+using renderer::Accumulation;
 using renderer::Readback;
 
 constexpr platform::Extent kViewExtent{.width = 128, .height = 96};
+constexpr renderer::FogDesc kFog{
+    .density = 0.06F, .heightFalloff = 0.15F, .albedo = {0.7F, 0.7F, 0.7F}, .g = 0.4F};
 
 /// Mean FLIP between Temporal (64 frames) and Converge (512 frames) for the fog view.
-[[nodiscard]] float fogViewFlip(const RendererFixture& f, const renderer::FogDesc& fog) {
+[[nodiscard]] float fogViewFlip(const RendererFixture& f, std::vector<std::uint8_t>& reference) {
     const renderer::MeshId quad = f.addMesh(makeQuad());
     const renderer::MeshId box = f.addMesh(makeBox());
     const renderer::MeshId sphere = f.addMesh(makeSphere(32, 64));
@@ -53,24 +59,78 @@ constexpr platform::Extent kViewExtent{.width = 128, .height = 96};
                               .instances = instances,
                               .lights = std::span(&sun, 1),
                               .environment = {.radiance = {0.3F, 0.3F, 0.3F}},
-                              .fog = fog,
-                              .accumulation = renderer::Accumulation::Converge};
-    const auto reference =
-        displayBytes(f.render(frame, {.extent = kViewExtent, .readbacks = Readback::Display}, 512));
-    frame.accumulation = renderer::Accumulation::Temporal;
-    const auto realtime =
-        displayBytes(f.render(frame, {.extent = kViewExtent, .readbacks = Readback::Display}, 64));
+                              .fog = kFog};
+    const renderer::FrameTarget target{.extent = kViewExtent, .readbacks = Readback::Display};
+    if (reference.empty()) {
+        frame.accumulation = Accumulation::Converge;
+        reference = displayBytes(f.render(frame, target, 512));
+    }
+    frame.accumulation = Accumulation::Temporal;
+    const auto realtime = displayBytes(f.render(frame, target, 64));
     return static_cast<float>(meanFlip(reference, realtime, kViewExtent.width, kViewExtent.height));
 }
 
 } // namespace
 
 TEST_CASE("M7 froxel fog: sunlit height fog with light shafts against the reference") {
-    const RendererFixture f;
-    const float flip = fogViewFlip(
-        f, {.density = 0.06F, .heightFalloff = 0.15F, .albedo = {0.7F, 0.7F, 0.7F}, .g = 0.4F});
-    MESSAGE("fog view mean FLIP " << flip);
-    CHECK(flip <= 0.06F);
+    std::vector<std::uint8_t> reference;
+    {
+        const RendererFixture f;
+        const float flip = fogViewFlip(f, reference);
+        MESSAGE("High fog view mean FLIP " << flip);
+        CHECK(flip <= 0.06F);
+    }
+    {
+        const RendererFixture f(
+            {.shaderDirectory = KAGAMI_SHADER_DIR, .fogGrid = renderer::FogGrid::Medium});
+        const float flip = fogViewFlip(f, reference);
+        MESSAGE("Medium fog view mean FLIP " << flip);
+        CHECK(flip <= 0.06F);
+    }
+}
+
+TEST_CASE("M7 froxel fog: pass scheduling and history reset in each grid" *
+          doctest::test_suite("gpu-smoke")) {
+    for (const auto grid : {renderer::FogGrid::High, renderer::FogGrid::Medium}) {
+        CAPTURE(static_cast<int>(grid));
+        const RendererFixture f({.shaderDirectory = KAGAMI_SHADER_DIR, .fogGrid = grid});
+        const auto camera = cameraAt({0.0, 1.6, 0.0});
+        const auto placement = placeAt({0.0, 1.6, -4.0});
+        const renderer::InstanceDesc box{.mesh = f.addMesh(makeBox()),
+                                         .material = f.addMaterial({}),
+                                         .current = placement,
+                                         .previous = placement};
+        renderer::FrameDesc frame{.camera = camera,
+                                  .previousCamera = camera,
+                                  .instances = std::span(&box, 1),
+                                  .environment = {.radiance = {0.3F, 0.3F, 0.3F}}};
+        const renderer::FrameTarget target{.extent = {80, 45}};
+        // No fog, reset and populate history, reuse it, reset again, then Converge.
+        constexpr std::array expectedFog{false, true, true, true, false};
+        for (std::uint32_t i = 0; i < expectedFog.size() + rhi::kFramesInFlight; ++i) {
+            unwrap(f.device->beginFrame(), "beginFrame");
+            frame.frameIndex = i;
+            frame.fog = i == 0 ? renderer::FogDesc{} : kFog;
+            frame.resetHistory = i == 1 || i == 3;
+            frame.accumulation = i < 4 ? Accumulation::Temporal : Accumulation::Converge;
+            unwrap(f.renderer->renderFrame(frame, target), "renderFrame");
+            if (i < rhi::kFramesInFlight) {
+                continue;
+            }
+            const auto rendered = i - rhi::kFramesInFlight;
+            CAPTURE(rendered);
+            const auto stats = f.renderer->stats();
+            const auto ran = [&stats](std::string_view name) {
+                return std::ranges::any_of(
+                    stats.passes, [name](const rg::PassTiming& pass) { return pass.name == name; });
+            };
+            const bool fogPasses = expectedFog.at(rendered);
+            CHECK(ran("encode"));
+            CHECK(ran("fog_inject") == fogPasses);
+            CHECK(ran("fog_integrate") == fogPasses);
+            CHECK(ran("reference_pt") == (rendered == 4));
+        }
+    }
 }
 
 } // namespace kagami::test

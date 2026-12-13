@@ -4,6 +4,7 @@
 //
 //   kagami_mirror0 [--offscreen] [--frames N] [--mcp] [--hdr] [--perf] [--origin-km X]
 //                  [--validation off|core|sync|gpuav] [--gi-rate full|checkerboard|quarter]
+//                  [--fog-grid high|medium]
 //                  [--assets DIR] [--shaders DIR]
 //
 // --assets names a kagami_cook output holding the "mirror0" scene (default: the build tree's
@@ -59,6 +60,7 @@ struct Options {
     double originKm = 0.0;
     rhi::ValidationMode validation = rhi::ValidationMode::Off;
     renderer::GiRate giRate = renderer::GiRate::Full;
+    renderer::FogGrid fogGrid = renderer::FogGrid::High;
     std::string assets = KAGAMI_MIRROR0_ASSET_DIR;
     std::string shaders = KAGAMI_SHADER_DIR;
 };
@@ -136,6 +138,10 @@ template <typename T>
             const auto rate = parseGiRate(next);
             valid = rate.has_value();
             options.giRate = rate.value_or(renderer::GiRate::Full);
+        } else if (arg == "--fog-grid") {
+            valid = next == "high" || next == "medium";
+            options.fogGrid =
+                next == "medium" ? renderer::FogGrid::Medium : renderer::FogGrid::High;
         } else if (arg == "--assets") {
             options.assets = next;
         } else if (arg == "--shaders") {
@@ -180,7 +186,8 @@ struct Viewer {
     if (!device) {
         return std::unexpected(device.error());
     }
-    auto renderer = renderer::Renderer::create(**device, {.shaderDirectory = options.shaders});
+    auto renderer = renderer::Renderer::create(
+        **device, {.shaderDirectory = options.shaders, .fogGrid = options.fogGrid});
     if (!renderer) {
         return std::unexpected(renderer.error());
     }

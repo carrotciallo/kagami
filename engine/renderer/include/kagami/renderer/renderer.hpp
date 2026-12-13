@@ -36,9 +36,13 @@ using MeshId = Handle<MeshTag>;
 using ImageId = Handle<ImageTag>;
 using MaterialId = Handle<MaterialTag>;
 
+/// Screen-plane resolution of the real-time froxel fog volume.
+enum class FogGrid : std::uint8_t { High, Medium };
+
 struct RendererDesc {
     /// Directory holding the compiled shaders/ modules (<name>.spv).
     std::string_view shaderDirectory;
+    FogGrid fogGrid = FogGrid::High; ///< High: 160x90; Medium: 80x45. Both use 64 slices.
 };
 
 /// Triangle list in object space (glTF conventions: counter-clockwise front faces) with its

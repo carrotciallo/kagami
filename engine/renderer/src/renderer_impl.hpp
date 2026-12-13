@@ -70,6 +70,9 @@ struct AtmosphereResources {
 
 /// Froxel fog volumes (fog.cpp, docs/rendering.md §4.5), created by the first froxel-fog frame.
 struct FogResources {
+    explicit FogResources(FogGrid grid);
+
+    const platform::Extent extent;
     /// 3D, ping-pong: albedo times in-scattered radiance (exposed); source[parity] is the newest.
     std::array<rhi::TextureHandle, 2> source;
     rhi::TextureHandle scattering; ///< 3D: integrated in-scattering (exposed) and transmittance.
@@ -371,7 +374,7 @@ struct ReadbackRequest {
 };
 
 struct Renderer::Impl {
-    explicit Impl(rhi::Device& d) : device(&d), graph(&d) {}
+    Impl(rhi::Device& d, FogGrid fogGrid) : device(&d), graph(&d), fog(fogGrid) {}
 
     rhi::Device* device;
     rg::RenderGraph graph;
