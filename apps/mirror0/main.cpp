@@ -102,6 +102,16 @@ template <typename T>
     return std::nullopt;
 }
 
+[[nodiscard]] std::optional<renderer::FogGrid> parseFogGrid(std::string_view text) {
+    if (text == "high") {
+        return renderer::FogGrid::High;
+    }
+    if (text == "medium") {
+        return renderer::FogGrid::Medium;
+    }
+    return std::nullopt;
+}
+
 [[nodiscard]] Result<Options> parseOptions(std::span<const char* const> args) {
     Options options;
     for (std::size_t i = 1; i < args.size(); ++i) {
@@ -139,9 +149,9 @@ template <typename T>
             valid = rate.has_value();
             options.giRate = rate.value_or(renderer::GiRate::Full);
         } else if (arg == "--fog-grid") {
-            valid = next == "high" || next == "medium";
-            options.fogGrid =
-                next == "medium" ? renderer::FogGrid::Medium : renderer::FogGrid::High;
+            const auto grid = parseFogGrid(next);
+            valid = grid.has_value();
+            options.fogGrid = grid.value_or(renderer::FogGrid::High);
         } else if (arg == "--assets") {
             options.assets = next;
         } else if (arg == "--shaders") {

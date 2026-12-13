@@ -14,6 +14,7 @@
 #include <array>
 #include <cstdint>
 #include <span>
+#include <string_view>
 #include <vector>
 
 namespace kagami::test {
@@ -106,8 +107,8 @@ TEST_CASE("M7 froxel fog: pass scheduling and history reset in each grid" *
                                   .environment = {.radiance = {0.3F, 0.3F, 0.3F}}};
         const renderer::FrameTarget target{.extent = {80, 45}};
         // No fog, reset and populate history, reuse it, reset again, then Converge.
-        constexpr std::array expectedFog{false, true, true, true, false};
-        for (std::uint32_t i = 0; i < expectedFog.size() + rhi::kFramesInFlight; ++i) {
+        constexpr std::array kExpectedFog{false, true, true, true, false};
+        for (std::uint32_t i = 0; i < kExpectedFog.size() + rhi::kFramesInFlight; ++i) {
             unwrap(f.device->beginFrame(), "beginFrame");
             frame.frameIndex = i;
             frame.fog = i == 0 ? renderer::FogDesc{} : kFog;
@@ -124,7 +125,7 @@ TEST_CASE("M7 froxel fog: pass scheduling and history reset in each grid" *
                 return std::ranges::any_of(
                     stats.passes, [name](const rg::PassTiming& pass) { return pass.name == name; });
             };
-            const bool fogPasses = expectedFog.at(rendered);
+            const bool fogPasses = kExpectedFog.at(rendered);
             CHECK(ran("encode"));
             CHECK(ran("fog_inject") == fogPasses);
             CHECK(ran("fog_integrate") == fogPasses);
