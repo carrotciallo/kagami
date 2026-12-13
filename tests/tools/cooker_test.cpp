@@ -3,7 +3,9 @@
 
 #include "cook_texture.hpp"
 #include "cooker.hpp"
+#include "cooker_fixtures.hpp"
 #include "ingest_gltf.hpp"
+#include "scratch_dir.hpp"
 
 #include <kagami/core/binary_io.hpp>
 #include <kagami/core/jobs.hpp>
@@ -33,6 +35,7 @@
 namespace {
 
 using namespace kagami;
+using namespace kagami::test;
 
 [[nodiscard]] float fromHalf(std::uint16_t half) {
     const std::uint32_t bits = half;
@@ -44,128 +47,7 @@ using namespace kagami;
     return std::ldexp(static_cast<float>(mantissa | 0x400U), static_cast<int>(exponent) - 25);
 }
 
-/// A fresh, empty directory under the system temp directory, removed on destruction.
-class TempDir {
-public:
-    explicit TempDir(std::string_view name)
-        : path_(std::filesystem::temp_directory_path() / std::format("kagami-{}", name)) {
-        std::filesystem::remove_all(path_);
-        std::filesystem::create_directories(path_);
-    }
-    TempDir(const TempDir&) = delete;
-    TempDir& operator=(const TempDir&) = delete;
-    TempDir(TempDir&&) = delete;
-    TempDir& operator=(TempDir&&) = delete;
-    ~TempDir() {
-        std::error_code error;
-        std::filesystem::remove_all(path_, error);
-    }
-    [[nodiscard]] const std::filesystem::path& path() const noexcept { return path_; }
-
-private:
-    std::filesystem::path path_;
-};
-
-void writeText(const std::filesystem::path& path, std::string_view text) {
-    std::filesystem::create_directories(path.parent_path());
-    REQUIRE(platform::writeFileAtomic(path, std::as_bytes(std::span(text.data(), text.size())))
-                .has_value());
-}
-
-[[nodiscard]] std::vector<std::byte> pngOf(std::uint32_t size) {
-    std::vector<std::uint8_t> rgba(std::size_t{size} * size * 4);
-    for (std::uint32_t y = 0; y < size; ++y) {
-        for (std::uint32_t x = 0; x < size; ++x) {
-            const std::size_t i = ((std::size_t{y} * size) + x) * 4;
-            rgba[i] = static_cast<std::uint8_t>(x * 255 / (size - 1));
-            rgba[i + 1] = static_cast<std::uint8_t>(y * 255 / (size - 1));
-            rgba[i + 2] = 128;
-            rgba[i + 3] = 255;
-        }
-    }
-    std::vector<std::byte> png;
-    const auto sink = [](void* context, void* data, int length) {
-        auto* out = static_cast<std::vector<std::byte>*>(context);
-        const std::span bytes(static_cast<const std::byte*>(data),
-                              static_cast<std::size_t>(length));
-        out->insert(out->end(), bytes.begin(), bytes.end());
-    };
-    const int side = static_cast<int>(size);
-    const int stride = static_cast<int>(size * 4);
-    REQUIRE(stbi_write_png_to_func(sink, &png, side, side, 4, rgba.data(), stride) != 0);
-    return png;
-}
-
-/// A one-triangle GLB with one material and embedded geometry.
-constexpr std::string_view kDefaultMaterial =
-    R"({"pbrMetallicRoughness":{"baseColorFactor":[1,0,0,1],"metallicFactor":0.5,)"
-    R"("roughnessFactor":0.25}})";
-
-/// Three vertices indexed by `indices` (one triangle by default); `material` is the JSON of
-/// materials[0], `extra` adds top-level members.
-[[nodiscard]] std::vector<std::byte>
-triangleGlb(std::string_view material = kDefaultMaterial, std::string_view extra = {},
-            std::span<const std::uint32_t> indices = std::array<std::uint32_t, 3>{0, 1, 2}) {
-    BinaryWriter bin;
-    for (const float v : {0.0F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F, 2.0F, 0.0F}) { // POSITION
-        bin.f32(v);
-    }
-    for (int i = 0; i < 3; ++i) { // NORMAL
-        bin.f32(0.0F);
-        bin.f32(0.0F);
-        bin.f32(1.0F);
-    }
-    for (const std::uint32_t index : indices) {
-        bin.u32(index);
-    }
-    const std::size_t indexBytes = indices.size() * 4;
-    std::string json = R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],)";
-    json += extra;
-    json += R"("nodes":[{"mesh":0,"translation":[0,1,0]}],)"
-            R"("meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1},)"
-            R"("indices":2,"material":0}]}],"materials":[)";
-    json += material;
-    json += std::format(R"(],"buffers":[{{"byteLength":{}}}],)", 72 + indexBytes);
-    json += R"("bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},)"
-            R"({"buffer":0,"byteOffset":36,"byteLength":36},)";
-    json += std::format(R"({{"buffer":0,"byteOffset":72,"byteLength":{}}}],)", indexBytes);
-    json += R"("accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3",)"
-            R"("min":[0,0,0],"max":[1,2,0]},)"
-            R"({"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},)";
-    json += std::format(R"({{"bufferView":2,"componentType":5125,"count":{},"type":"SCALAR"}}]}})",
-                        indices.size());
-    while (json.size() % 4 != 0) {
-        json.push_back(' ');
-    }
-    BinaryWriter glb;
-    glb.u32(0x46546C67); // "glTF"
-    glb.u32(2);
-    glb.u32(static_cast<std::uint32_t>(12 + 8 + json.size() + 8 + bin.size()));
-    glb.u32(static_cast<std::uint32_t>(json.size()));
-    glb.u32(0x4E4F534A); // "JSON"
-    glb.bytes(std::as_bytes(std::span(json.data(), json.size())));
-    glb.u32(static_cast<std::uint32_t>(bin.size()));
-    glb.u32(0x004E4942); // "BIN\0"
-    glb.bytes(bin.view());
-    return glb.take();
-}
-
-[[nodiscard]] runtime::Manifest readManifestAt(const std::filesystem::path& out) {
-    auto bytes = platform::readFile(out / "manifest.bin");
-    REQUIRE(bytes.has_value());
-    auto manifest = runtime::readManifest(*bytes);
-    REQUIRE(manifest.has_value());
-    return std::move(*manifest);
-}
-
-[[nodiscard]] cooker::CookStats cook(const std::filesystem::path& source,
-                                     const std::filesystem::path& out) {
-    auto cooker = cooker::Cooker::open({.sourceRoot = source, .outDir = out});
-    REQUIRE(cooker.has_value());
-    auto stats = cooker->cookAll();
-    REQUIRE(stats.has_value());
-    return *stats;
-}
+using TempDir = kagami::test::ScratchDir;
 
 } // namespace
 
@@ -394,6 +276,62 @@ TEST_CASE("glTF ingest reads the layered-lobe material extensions") {
     CHECK(p.diffuseTransmissionColor.x == doctest::Approx(1.0F));
 }
 
+namespace {
+
+/// A glTF (JSON, embedded buffer) whose mesh 0 is one triangle; `head` supplies the scene,
+/// scenes, nodes and materials members.
+[[nodiscard]] std::vector<std::byte> triangleGltf(std::string_view head) {
+    std::string json = R"({"asset":{"version":"2.0"},)";
+    json += head;
+    json +=
+        R"(,"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1},"indices":2,)"
+        R"("material":0}]}],"buffers":[{"byteLength":84,"uri":"data:application/)"
+        R"(octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAIA/)"
+        R"(AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAEAAAACAAAA"}],)"
+        R"("bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},)"
+        R"({"buffer":0,"byteOffset":36,"byteLength":36},)"
+        R"({"buffer":0,"byteOffset":72,"byteLength":12}],)"
+        R"("accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3",)"
+        R"("min":[0,0,0],"max":[1,2,0]},)"
+        R"({"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},)"
+        R"({"bufferView":2,"componentType":5125,"count":3,"type":"SCALAR"}]})";
+    const std::span bytes = std::as_bytes(std::span(json));
+    return {bytes.begin(), bytes.end()};
+}
+
+} // namespace
+
+TEST_CASE("glTF ingest cooks only the selected scene and never substitutes UV sets") {
+    const Guid model = deriveGuid(Guid{}, "scenes");
+    constexpr std::string_view kNodes = R"("nodes":[{"mesh":0},{"mesh":0,"children":[2]},)"
+                                        R"({"mesh":0}],"materials":[{}])";
+    // The default scene holds node 0; the alternate holds node 1 and its child.
+    const auto chosen = cooker::ingestGltf(
+        triangleGltf(
+            std::format(R"("scene":1,"scenes":[{{"nodes":[0]}},{{"nodes":[1]}}],{})", kNodes)),
+        model);
+    REQUIRE(chosen.has_value());
+    CHECK(chosen->parts.size() == 2);
+    const auto single = cooker::ingestGltf(
+        triangleGltf(std::format(R"("scenes":[{{"nodes":[0]}}],{})", kNodes)), model);
+    REQUIRE(single.has_value());
+    CHECK(single->parts.size() == 1);
+    const auto ambiguous = cooker::ingestGltf(
+        triangleGltf(std::format(R"("scenes":[{{"nodes":[0]}},{{"nodes":[1]}}],{})", kNodes)),
+        model);
+    REQUIRE_FALSE(ambiguous.has_value());
+    CHECK(ambiguous.error().message.contains("default scene"));
+
+    const auto uv1 = cooker::ingestGltf(
+        triangleGltf(R"("scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],)"
+                     R"("images":[{"uri":"data:image/png;base64,"}],"textures":[{"source":0}],)"
+                     R"("materials":[{"pbrMetallicRoughness":{"baseColorTexture":{"index":0,)"
+                     R"("texCoord":1}}}])"),
+        model);
+    REQUIRE_FALSE(uv1.has_value());
+    CHECK(uv1.error().message.contains("TEXCOORD_1"));
+}
+
 TEST_CASE("glTF ingest rejects files that require unsupported extensions") {
     const Guid model = deriveGuid(Guid{}, "required");
     const std::vector<std::byte> glb =
@@ -533,6 +471,141 @@ TEST_CASE("cooking is incremental and content addressed") {
     CHECK(stats.misses == 2);
 }
 
+TEST_CASE("a model depends on the textures of every material slot") {
+    using runtime::cooked::Material;
+    struct Case {
+        std::string_view name;
+        std::string_view material;
+        std::string_view extensions; ///< extensionsUsed entries.
+        std::vector<Guid Material::*> slots;
+    };
+    const std::array cases{
+        Case{.name = "base-color",
+             .material = R"({"pbrMetallicRoughness":{"baseColorTexture":{"index":0}}})",
+             .slots = {&Material::baseColor}},
+        Case{.name = "clearcoat",
+             .material = R"({"extensions":{"KHR_materials_clearcoat":{"clearcoatFactor":1,)"
+                         R"("clearcoatTexture":{"index":0}}}})",
+             .extensions = R"("KHR_materials_clearcoat")",
+             .slots = {&Material::clearcoatTexture}},
+        Case{.name = "clearcoat-normal",
+             .material = R"({"extensions":{"KHR_materials_clearcoat":{"clearcoatFactor":1,)"
+                         R"("clearcoatNormalTexture":{"index":0}}}})",
+             .extensions = R"("KHR_materials_clearcoat")",
+             .slots = {&Material::clearcoatNormalTexture}},
+        // Two color slots of one image share a texture GUID; the model lists it once.
+        Case{.name = "shared",
+             .material = R"({"extensions":{"KHR_materials_sheen":{"sheenColorFactor":[1,1,1],)"
+                         R"("sheenColorTexture":{"index":0}},"KHR_materials_diffuse_transmission")"
+                         R"(:{"diffuseTransmissionFactor":1,)"
+                         R"("diffuseTransmissionColorTexture":{"index":0}}}})",
+             .extensions = R"("KHR_materials_sheen","KHR_materials_diffuse_transmission")",
+             .slots = {&Material::sheenColorTexture, &Material::diffuseTransmissionColorTexture}},
+    };
+    for (const Case& c : cases) {
+        CAPTURE(c.name);
+        const TempDir root(std::format("cooker-deps-{}", c.name));
+        const std::filesystem::path source = root.path() / "source";
+        const std::filesystem::path out = root.path() / "out";
+        const Guid model = deriveGuid(Guid{}, c.name);
+        const std::string extra = c.extensions.empty()
+                                      ? std::string{}
+                                      : std::format(R"("extensionsUsed":[{}],)", c.extensions);
+        const auto writeModel = [&](std::uint32_t size) {
+            REQUIRE(platform::writeFileAtomic(source / "model.glb",
+                                              triangleGlb(c.material, extra,
+                                                          std::array<std::uint32_t, 3>{0, 1, 2},
+                                                          pngOf(size)))
+                        .has_value());
+        };
+        std::filesystem::create_directories(source);
+        writeModel(4);
+        writeText(source / "model.glb.meta.json",
+                  std::format(R"({{"guid": "{}"}})", toString(model)));
+        REQUIRE(cook(source, out).misses == 1);
+
+        const auto texturesOf = [&](const runtime::Manifest& manifest) {
+            const runtime::cooked::ManifestEntry* entry = manifest.find(model);
+            REQUIRE(entry != nullptr);
+            auto bytes = platform::readFile(out / runtime::Manifest::pathOf(*entry));
+            REQUIRE(bytes.has_value());
+            auto cooked = runtime::readCookedModel(*bytes);
+            REQUIRE(cooked.has_value());
+            std::vector<Guid> textures;
+            for (Guid Material::* const slot : c.slots) {
+                const Guid texture = cooked->materials.front().*slot;
+                REQUIRE_FALSE(texture.isNull());
+                if (!std::ranges::contains(textures, texture)) {
+                    textures.push_back(texture);
+                }
+            }
+            for (const Guid& texture : textures) {
+                CHECK(std::ranges::count(manifest.dependenciesOf(*entry), texture) == 1);
+            }
+            return textures;
+        };
+        runtime::Manifest manifest = readManifestAt(out);
+        const std::vector<Guid> textures = texturesOf(manifest);
+        CHECK(textures.size() == (c.name == "shared" ? 1U : c.slots.size()));
+        const runtime::cooked::ManifestEntry* image = manifest.find(textures.front());
+        REQUIRE(image != nullptr);
+        const Hash128 before{image->contentHash[0], image->contentHash[1]};
+
+        CHECK(cook(source, out).misses == 0); // A no-op recook.
+        // The image GUID stays; its content hash changes, so the model's version changes too.
+        writeModel(8);
+        CHECK(cook(source, out).misses == 1);
+        manifest = readManifestAt(out);
+        CHECK(texturesOf(manifest) == textures);
+        image = manifest.find(textures.front());
+        REQUIRE(image != nullptr);
+        CHECK(Hash128{image->contentHash[0], image->contentHash[1]} != before);
+    }
+}
+
+TEST_CASE("damaged artifacts are cooked again") {
+    const TempDir root("cooker-damage");
+    const std::filesystem::path source = root.path() / "source";
+    const std::filesystem::path out = root.path() / "out";
+    const Guid tile = deriveGuid(Guid{}, "damage-tile");
+    std::filesystem::create_directories(source);
+    REQUIRE(platform::writeFileAtomic(source / "tile.png", pngOf(8)).has_value());
+    writeText(source / "tile.png.meta.json", std::format(R"({{"guid": "{}"}})", toString(tile)));
+    REQUIRE(cook(source, out).misses == 1);
+    const runtime::Manifest manifest = readManifestAt(out);
+    const runtime::cooked::ManifestEntry* entry = manifest.find(tile);
+    REQUIRE(entry != nullptr);
+    const std::filesystem::path artifact = out / runtime::Manifest::pathOf(*entry);
+    const auto original = platform::readFile(artifact);
+    REQUIRE(original.has_value());
+    const auto cookWith = [&](bool verify) {
+        auto cooker =
+            cooker::Cooker::open({.sourceRoot = source, .outDir = out, .verifyArtifacts = verify});
+        REQUIRE(cooker.has_value());
+        auto stats = cooker->cookAll();
+        REQUIRE(stats.has_value());
+        return *stats;
+    };
+
+    // A truncated artifact fails the size check of a cache hit; the recook rewrites it.
+    REQUIRE(platform::writeFileAtomic(artifact, std::span(*original).first(original->size() / 2))
+                .has_value());
+    cooker::CookStats stats = cookWith(false);
+    CHECK(stats.misses == 1);
+    CHECK(stats.written == 1);
+    CHECK(platform::readFile(artifact).value_or(std::vector<std::byte>{}) == *original);
+
+    // Same-length damage passes the size check; --verify finds and repairs it.
+    std::vector<std::byte> flipped = *original;
+    flipped.back() ^= std::byte{0xFF};
+    REQUIRE(platform::writeFileAtomic(artifact, flipped).has_value());
+    CHECK(cookWith(false).misses == 0);
+    stats = cookWith(true);
+    CHECK(stats.misses == 1);
+    CHECK(platform::readFile(artifact).value_or(std::vector<std::byte>{}) == *original);
+    CHECK(cookWith(true).misses == 0); // Intact artifacts stay hits.
+}
+
 TEST_CASE("cook errors name the source") {
     const TempDir root("cooker-errors");
     writeText(root.path() / "src/a.procmesh.json", R"({"shape": "torus"})");
@@ -586,4 +659,65 @@ TEST_CASE("typos and wrongly typed values in metas and recipes fail the cook") {
     const cooker::CookStats stats = cook(root.path() / "src", root.path() / "out");
     CHECK(stats.failed == 5);
     CHECK(stats.misses == 1);
+}
+
+TEST_CASE("procedural materials take every extended factor and reject out-of-range values") {
+    const ScratchDir root("cooker-procmat");
+    const std::filesystem::path source = root.path() / "src";
+    const std::filesystem::path out = root.path() / "out";
+    const Guid glass = deriveGuid(Guid{}, "glass");
+    writeText(source / "glass.procmesh.json",
+              R"({"shape": "sphere", "material": {"baseColor": [1, 1, 1, 1], "metallic": 0,
+                  "roughness": 0.05, "transmission": 1, "ior": 1.5, "thickness": 0.2,
+                  "attenuationDistance": 0.5, "attenuationColor": [0.9, 0.6, 0.3],
+                  "dispersion": 0.2, "clearcoat": 0.5, "clearcoatRoughness": 0.1,
+                  "sheenColor": [0.2, 0.2, 0.2], "sheenRoughness": 0.4,
+                  "anisotropyStrength": 0.6, "anisotropyRotation": 1.0, "iridescence": 0.3,
+                  "iridescenceIor": 1.3, "iridescenceThicknessMin": 200,
+                  "iridescenceThicknessMax": 500, "diffuseTransmission": 0.25,
+                  "diffuseTransmissionColor": [1, 0.5, 0.5], "specular": 0.8,
+                  "specularColor": [1, 0.9, 0.8], "doubleSided": 1}})");
+    writeText(source / "glass.procmesh.json.meta.json",
+              std::format(R"({{"guid": "{}"}})", toString(glass)));
+    // Each recipe breaks one range.
+    const std::array bad{R"({"metallic": 1.5})",
+                         R"({"baseColor": [1, 1, 1, -0.1]})",
+                         R"({"ior": 0.9})",
+                         R"({"transmission": 2})",
+                         R"({"thickness": -1})",
+                         R"({"iridescenceThicknessMin": 600})",
+                         R"({"doubleSided": 0.5})",
+                         R"({"sheenColor": [2, 0, 0]})",
+                         R"({"emissive": [-1, 0, 0]})",
+                         R"({"clearcoatRoughnes": 0.1})"};
+    for (std::size_t i = 0; i < bad.size(); ++i) {
+        const std::string name = std::format("bad{}", i);
+        writeText(source / (name + ".procmesh.json"),
+                  std::format(R"({{"shape": "panel", "material": {}}})", bad.at(i)));
+        writeText(source / (name + ".procmesh.json.meta.json"),
+                  std::format(R"({{"guid": "{}"}})", toString(deriveGuid(Guid{}, name))));
+    }
+    const cooker::CookStats stats = cook(source, out);
+    CHECK(stats.failed == bad.size());
+    CHECK(stats.misses == 1);
+
+    const runtime::Manifest manifest = readManifestAt(out);
+    const runtime::cooked::ManifestEntry* entry = manifest.find(glass);
+    REQUIRE(entry != nullptr);
+    auto bytes = platform::readFile(out / runtime::Manifest::pathOf(*entry));
+    REQUIRE(bytes.has_value());
+    auto model = runtime::readCookedModel(*bytes);
+    REQUIRE(model.has_value());
+    const runtime::cooked::Material& m = model->materials.front();
+    CHECK(m.transmission == doctest::Approx(1.0F));
+    CHECK(m.ior == doctest::Approx(1.5F));
+    CHECK(m.attenuationColor.y == doctest::Approx(0.6F));
+    CHECK(m.dispersion == doctest::Approx(0.2F));
+    CHECK(m.clearcoat == doctest::Approx(0.5F));
+    CHECK(m.sheenRoughness == doctest::Approx(0.4F));
+    CHECK(m.anisotropyRotation == doctest::Approx(1.0F));
+    CHECK(m.iridescenceThicknessMax == doctest::Approx(500.0F));
+    CHECK(m.diffuseTransmissionColor.y == doctest::Approx(0.5F));
+    CHECK(m.specularColor.z == doctest::Approx(0.8F));
+    CHECK(m.doubleSided == 1U);
 }

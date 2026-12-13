@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "ingest_gltf.hpp"
 
+#include "cook_toon.hpp"
+
 #include <kagami/core/math.hpp>
 
 #include <cgltf.h>
@@ -11,9 +13,13 @@
 #include <cstring>
 #include <format>
 #include <map>
+#include <optional>
 #include <span>
+#include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
+#include <vector>
 
 namespace kagami::cooker {
 
@@ -161,6 +167,23 @@ public:
     Ingest(const cgltf_data& data, const Guid& model, IngestedModel& out)
         : data_(&data), model_(model), out_(&out) {}
 
+    [[nodiscard]] Result<void> addNode(const cgltf_node& node) {
+        if (node.mesh == nullptr) {
+            return {};
+        }
+        const NodeTransform transform(node);
+        for (const cgltf_primitive& primitive :
+             std::span(node.mesh->primitives, node.mesh->primitives_count)) {
+            if (primitive.type != cgltf_primitive_type_triangles) {
+                continue;
+            }
+            if (auto part = primitivePart(primitive, transform); !part) {
+                return part;
+            }
+        }
+        return {};
+    }
+
     [[nodiscard]] Result<void> run() {
         for (const char* name :
              std::span(data_->extensions_required, data_->extensions_required_count)) {
@@ -169,19 +192,36 @@ public:
                                  std::format("glTF requires unsupported extension {}", name));
             }
         }
-        for (const cgltf_node& node : std::span(data_->nodes, data_->nodes_count)) {
-            if (node.mesh == nullptr) {
+        // The default scene, or the only one; a file with several and no default is ambiguous.
+        const cgltf_scene* scene = data_->scene;
+        if (scene == nullptr && data_->scenes_count > 1) {
+            return makeError(ErrorCode::Unsupported,
+                             "glTF has several scenes and no default scene");
+        }
+        if (scene == nullptr && data_->scenes_count == 1) {
+            scene = data_->scenes;
+        }
+        if (scene == nullptr) {
+            return makeError(ErrorCode::InvalidArgument, "glTF has no scene");
+        }
+        // Nodes reachable from the scene, cooked in node order (part GUIDs follow that order).
+        std::vector<bool> reachable(data_->nodes_count);
+        const std::span roots(scene->nodes, scene->nodes_count);
+        std::vector<const cgltf_node*> pending(roots.begin(), roots.end());
+        while (!pending.empty()) {
+            const cgltf_node* node = pending.back();
+            pending.pop_back();
+            reachable[cgltf_node_index(data_, node)] = true;
+            const std::span children(node->children, node->children_count);
+            pending.insert(pending.end(), children.begin(), children.end());
+        }
+        const std::span nodes(data_->nodes, data_->nodes_count);
+        for (std::size_t i = 0; i < nodes.size(); ++i) {
+            if (!reachable[i]) {
                 continue;
             }
-            const NodeTransform transform(node);
-            for (const cgltf_primitive& primitive :
-                 std::span(node.mesh->primitives, node.mesh->primitives_count)) {
-                if (primitive.type != cgltf_primitive_type_triangles) {
-                    continue;
-                }
-                if (auto part = primitivePart(primitive, transform); !part) {
-                    return part;
-                }
+            if (auto added = addNode(nodes[i]); !added) {
+                return added;
             }
         }
         if (out_->parts.empty()) {
@@ -272,8 +312,55 @@ private:
         }
         const auto index = static_cast<std::uint32_t>(out_->materials.size());
         out_->materials.push_back(material);
+        out_->materialNames.emplace_back(source != nullptr && source->name != nullptr ? source->name
+                                                                                      : "");
         materials_.emplace(source, index);
+        if (source != nullptr) {
+            if (auto toon = mtoon(*source, index); !toon) {
+                return std::unexpected(toon.error());
+            }
+        }
         return index;
+    }
+
+    /// The material's VRMC_materials_mtoon extension, if any, as a Generic toon record.
+    [[nodiscard]] Result<void> mtoon(const cgltf_material& source, std::uint32_t index) {
+        const std::span extensions(source.extensions, source.extensions_count);
+        const auto extension = std::ranges::find_if(extensions, [](const cgltf_extension& e) {
+            return std::string_view(e.name) == "VRMC_materials_mtoon";
+        });
+        if (extension == extensions.end()) {
+            return {};
+        }
+        auto parsed = parseMToon(extension->data, index);
+        if (!parsed) {
+            return std::unexpected(parsed.error());
+        }
+        runtime::cooked::ToonMaterial& toon = parsed->toon;
+        const std::array<std::tuple<const std::optional<MToonTexture>&, Guid&, TextureRole>, 3>
+            textures{{{parsed->shadeMultiply, toon.shadeMultiplyTexture, TextureRole::Color},
+                      {parsed->shadingShift, toon.shadingShiftTexture, TextureRole::Data},
+                      {parsed->rimMultiply, toon.rimMultiplyTexture, TextureRole::Color}}};
+        for (const auto& [info, guid, role] : textures) {
+            if (!info) {
+                continue;
+            }
+            if (info->index >= data_->textures_count) {
+                return makeError(ErrorCode::InvalidArgument,
+                                 std::format("VRMC_materials_mtoon names texture {} of {}",
+                                             info->index, data_->textures_count));
+            }
+            cgltf_texture_view view{};
+            view.texture = &std::span(data_->textures, data_->textures_count)[info->index];
+            view.texcoord = static_cast<cgltf_int>(info->texcoord);
+            auto texture = image(view, role);
+            if (!texture) {
+                return std::unexpected(texture.error());
+            }
+            guid = *texture;
+        }
+        out_->toon.push_back(toon);
+        return {};
     }
 
     [[nodiscard]] Result<void> fill(const cgltf_material& source,
@@ -414,6 +501,12 @@ private:
     [[nodiscard]] Result<Guid> image(const cgltf_texture_view& view, TextureRole role) {
         if (view.texture == nullptr || view.texture->image == nullptr) {
             return Guid{};
+        }
+        if (view.texcoord != 0) { // Meshes cook UV set 0 only; never substitute it.
+            return makeError(ErrorCode::Unsupported,
+                             std::format("glTF texture uses TEXCOORD_{}; only TEXCOORD_0 is "
+                                         "supported",
+                                         view.texcoord));
         }
         const cgltf_image* source = view.texture->image;
         const cgltf_size index = cgltf_image_index(data_, source);

@@ -74,12 +74,8 @@ template <typename T>
         return check<Transform>(bytes, [](const Transform& t) { return validated(t); });
     }
     if (id == kComponentId<Light>) {
-        return check<Light>(bytes, [&](const Light& l) -> Result<void> {
-            if (auto valid = validateLight(l); !valid) {
-                return valid;
-            }
-            return validateSun(registry, entity, l);
-        });
+        // luaSet checks the one-Sun rule: it needs this handler's pending writes.
+        return check<Light>(bytes, [](const Light& l) { return validateLight(l); });
     }
     if (id == kComponentId<Spin>) {
         return check<Spin>(bytes, [](const Spin& s) { return validateSpin(s); });
@@ -274,12 +270,26 @@ void ScriptHost::load(std::span<const ScriptSource> scripts) {
     }
 }
 
+void ScriptHost::set(std::string_view name, std::string bytecode) {
+    const auto found =
+        std::ranges::lower_bound(bytecode_, name, {}, &std::pair<std::string, std::string>::first);
+    const bool exists = found != bytecode_.end() && found->first == name;
+    if (bytecode.empty()) {
+        KAGAMI_ASSERT(exists, "unloading a script that is not loaded");
+        bytecode_.erase(found);
+    } else if (exists) {
+        found->second = std::move(bytecode);
+    } else {
+        bytecode_.emplace(found, std::string(name), std::move(bytecode));
+    }
+}
+
 void ScriptHost::run(Registry& registry, std::uint64_t tick, std::vector<ScriptError>& errors) {
     registry_ = &registry;
     tick_ = tick;
-    for (std::uint32_t index = 0; index < registry.nextIndex(); ++index) {
-        const Entity entity = registry.entityAt(index);
-        const Script* script = entity.isValid() ? registry.get<Script>(entity) : nullptr;
+    // Handlers write existing components only; nothing creates entities, so the view stays valid.
+    for (const Entity entity : registry.entities()) {
+        const Script* script = registry.get<Script>(entity);
         if (script == nullptr) {
             continue;
         }
@@ -307,9 +317,9 @@ void ScriptHost::run(Registry& registry, std::uint64_t tick, std::vector<ScriptE
 }
 
 std::optional<std::string> ScriptHost::call(Entity entity, std::string_view script) {
-    const auto found =
-        std::ranges::find(bytecode_, script, &std::pair<std::string, std::string>::first);
-    if (found == bytecode_.end()) {
+    const auto found = std::ranges::lower_bound(bytecode_, script, {},
+                                                &std::pair<std::string, std::string>::first);
+    if (found == bytecode_.end() || found->first != script) {
         return std::format("no script named '{}' is loaded", script);
     }
     const int top = lua_gettop(state_);
@@ -435,10 +445,30 @@ int ScriptHost::luaSet(lua_State* state) {
     if (auto valid = validateWrite(*host.registry_, entity, id, bytes.data()); !valid) {
         luaL_error(state, "%s", valid.error().message.c_str());
     }
+    if (id == kComponentId<Light> && host.sunElsewhere(state, entity, bytes.data())) {
+        luaL_error(state, "a world holds at most one Sun light");
+    }
     const std::size_t offset = host.writeBytes_.size();
     std::ranges::copy(std::span(bytes).first(type.size), std::back_inserter(host.writeBytes_));
     host.writes_.push_back(Write{.entity = entity, .component = id, .offset = offset});
     return 0;
+}
+
+bool ScriptHost::sunElsewhere(lua_State* state, Entity entity, const std::byte* bytes) const {
+    const auto isSun = [](const std::byte* light) {
+        Light value;
+        std::memcpy(&value, light, sizeof(Light));
+        return value.kind == LightKind::Sun;
+    };
+    if (!isSun(bytes)) {
+        return false;
+    }
+    // Earlier writes of this handler commit together with this one, so they count.
+    charge(state, std::uint64_t{registry_->slotCount()} * (1 + writes_.size()));
+    return std::ranges::any_of(registry_->entities(), [&](Entity other) {
+        const std::byte* light = other == entity ? nullptr : current(other, kComponentId<Light>);
+        return light != nullptr && isSun(light);
+    });
 }
 
 int ScriptHost::luaRandom(lua_State* state) {
@@ -515,17 +545,19 @@ Result<CommandResult> World::setScript(const SetScript& command) {
                              std::format("no script named '{}' is loaded", command.name));
         }
         scripts_.erase(found);
-    } else {
-        if (auto compiled = ScriptHost::compile(command.source); !compiled) {
-            return std::unexpected(compiled.error());
-        }
-        if (exists) {
-            found->source = command.source;
-        } else {
-            scripts_.insert(found, ScriptSource{.name = command.name, .source = command.source});
-        }
+        host_->set(command.name, {});
+        return CommandResult{};
     }
-    host_->load(scripts_);
+    auto compiled = ScriptHost::compile(command.source);
+    if (!compiled) {
+        return std::unexpected(compiled.error());
+    }
+    if (exists) {
+        found->source = command.source;
+    } else {
+        scripts_.insert(found, ScriptSource{.name = command.name, .source = command.source});
+    }
+    host_->set(command.name, std::move(*compiled)); // The bytecode validated above.
     return CommandResult{};
 }
 

@@ -50,14 +50,25 @@ constexpr DWORD kChanges = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR
     return {};
 }
 
-void scanDirectories(WatchState& state, const std::filesystem::path& root) {
+/// Watches every directory below `root` not yet watched; false when one could not be listed or
+/// watched.
+[[nodiscard]] bool scanDirectories(WatchState& state, const std::filesystem::path& root) {
     std::error_code error;
+    bool complete = true;
     for (auto it = std::filesystem::recursive_directory_iterator(root, error);
          !error && it != std::filesystem::recursive_directory_iterator(); it.increment(error)) {
-        if (it->is_directory(error)) {
-            (void)addDirectory(state, it->path());
+        std::error_code entryError;
+        if (!it->is_directory(entryError)) {
+            complete = complete && !entryError;
+            continue;
+        }
+        if (!addDirectory(state, it->path())) {
+            // Skip the directory, so an unreadable one does not end the walk over its siblings.
+            complete = false;
+            it.disable_recursion_pending();
         }
     }
+    return complete && !error;
 }
 
 void pruneDirectories(WatchState& state) {
@@ -96,13 +107,18 @@ Result<FileWatcher> FileWatcher::create(const std::filesystem::path& root) {
     if (auto added = addDirectory(*state, root); !added) {
         return std::unexpected(added.error());
     }
-    scanDirectories(*state, root);
+    if (!scanDirectories(*state, root)) {
+        close(*state);
+        return makeError(ErrorCode::Platform,
+                         std::format("cannot watch every directory below {}", root.string()));
+    }
     // Store WatchState behind the platform-neutral opaque integer field.
     return FileWatcher(root, reinterpret_cast<std::intptr_t>(state.release()));
 }
 
 FileWatcher::FileWatcher(FileWatcher&& other) noexcept
-    : root_(std::move(other.root_)), handle_(std::exchange(other.handle_, -1)) {}
+    : root_(std::move(other.root_)), handle_(std::exchange(other.handle_, -1)),
+      incomplete_(other.incomplete_) {}
 
 FileWatcher& FileWatcher::operator=(FileWatcher&& other) noexcept {
     if (this == &other) {
@@ -115,6 +131,7 @@ FileWatcher& FileWatcher::operator=(FileWatcher&& other) noexcept {
     }
     root_ = std::move(other.root_);
     handle_ = std::exchange(other.handle_, -1);
+    incomplete_ = other.incomplete_;
     return *this;
 }
 
@@ -141,10 +158,12 @@ bool FileWatcher::poll() {
         }
     }
     pruneDirectories(state);
-    if (changed) {
-        scanDirectories(state, root_);
+    // A directory watched only now may have changed while it was not: report it once more.
+    const bool wasIncomplete = incomplete_;
+    if (changed || incomplete_) {
+        incomplete_ = !scanDirectories(state, root_);
     }
-    return changed;
+    return changed || wasIncomplete || incomplete_;
 }
 
 } // namespace kagami::platform

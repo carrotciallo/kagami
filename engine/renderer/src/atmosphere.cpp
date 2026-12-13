@@ -133,14 +133,6 @@ Result<void> Renderer::Impl::ensureAtmosphere() {
         }
         *lut.out = *texture;
     }
-    auto clampSampler =
-        device->createSampler(rhi::SamplerDesc{.addressU = rhi::AddressMode::ClampToEdge,
-                                               .addressV = rhi::AddressMode::ClampToEdge,
-                                               .addressW = rhi::AddressMode::ClampToEdge});
-    if (!clampSampler) {
-        return std::unexpected(clampSampler.error());
-    }
-    a.sampler = *clampSampler;
     auto importance = device->createBuffer(
         rhi::BufferDesc{.size = std::uint64_t{gpu::kSkyImportanceFloats} * sizeof(float),
                         .usage = rhi::BufferUsage::Storage,
@@ -161,7 +153,6 @@ void Renderer::Impl::destroyAtmosphere() const {
         device->destroyTexture(t);
     }
     device->destroyBuffer(a.importance);
-    device->destroySampler(a.sampler);
 }
 
 double Renderer::Impl::atmosphereViewRadius(const CameraDesc& camera) {
@@ -222,7 +213,7 @@ Result<gpu::SkyRecord> Renderer::Impl::prepareSky(bool enabled,
                           .skyViewLut = device->sampledIndex(a.skyView),
                           .aerialScattering = device->sampledIndex(a.aerialScattering),
                           .aerialTransmittance = device->sampledIndex(a.aerialTransmittance),
-                          .sampler = device->samplerIndex(a.sampler)};
+                          .sampler = device->samplerIndex(clampSampler)};
 }
 
 void Renderer::Impl::declareSky() {

@@ -1,0 +1,184 @@
+// SPDX-License-Identifier: Apache-2.0
+#include "cook_procmesh.hpp"
+
+#include "json_members.hpp"
+
+#include <cmath>
+#include <cstdint>
+#include <format>
+#include <string>
+#include <string_view>
+#include <utility>
+
+namespace kagami::cooker {
+namespace {
+
+/// `members` read every parameter of `mesh`; fails with the first parameter error.
+[[nodiscard]] Result<runtime::MeshBuffers> checked(const Members& members,
+                                                   runtime::MeshBuffers mesh) {
+    if (auto valid = members.result(); !valid) {
+        return std::unexpected(valid.error());
+    }
+    return mesh;
+}
+
+[[nodiscard]] bool unit(float v) {
+    return v >= 0.0F && v <= 1.0F;
+}
+
+[[nodiscard]] bool unitColor(const Vec3& c) {
+    return unit(c.x) && unit(c.y) && unit(c.z);
+}
+
+} // namespace
+
+Result<runtime::MeshBuffers> procMesh(const yyjson_val* recipe) {
+    if (!yyjson_is_obj(recipe)) {
+        return makeError(ErrorCode::InvalidArgument, "recipe: expected an object");
+    }
+    const yyjson_val* shapeValue = yyjson_obj_get(recipe, "shape");
+    const std::string_view shape =
+        yyjson_is_str(shapeValue)
+            ? std::string_view(yyjson_get_str(shapeValue), yyjson_get_len(shapeValue))
+            : std::string_view{};
+    if (shape == "room") {
+        Members m(recipe, std::string(shape),
+                  {"shape", "material", "interior", "wallThickness", "windowSize", "windowSill"});
+        const runtime::RoomDesc defaults{};
+        const auto window =
+            m.numbers<2>("windowSize", {defaults.windowSize.x, defaults.windowSize.y});
+        const runtime::RoomDesc desc{.interior = m.vec3("interior", defaults.interior),
+                                     .wallThickness =
+                                         m.number("wallThickness", defaults.wallThickness),
+                                     .windowSize = {window[0], window[1]},
+                                     .windowSill = m.number("windowSill", defaults.windowSill)};
+        return checked(m, runtime::makeRoom(desc));
+    }
+    if (shape == "box") {
+        Members m(recipe, std::string(shape), {"shape", "material", "min", "max"});
+        runtime::MeshBuffers mesh;
+        runtime::appendBox(mesh, m.vec3("min", {-0.5F, -0.5F, -0.5F}),
+                           m.vec3("max", {0.5F, 0.5F, 0.5F}));
+        return checked(m, std::move(mesh));
+    }
+    if (shape == "sphere") {
+        Members m(recipe, std::string(shape), {"shape", "material", "radius", "rings", "segments"});
+        const float radius = m.number("radius", 0.5F);
+        const float rings = m.number("rings", 16.0F);
+        const float segments = m.number("segments", 32.0F);
+        if (auto valid = m.result(); !valid) {
+            return std::unexpected(valid.error());
+        }
+        if (!std::isfinite(radius) || radius <= 0.0F || !std::isfinite(rings) || rings < 2.0F ||
+            rings > 1024.0F || std::trunc(rings) != rings || !std::isfinite(segments) ||
+            segments < 3.0F || segments > 1024.0F || std::trunc(segments) != segments) {
+            return makeError(
+                ErrorCode::InvalidArgument,
+                "sphere requires positive radius, integer rings 2..1024, and segments 3..1024");
+        }
+        return runtime::makeSphere(radius, static_cast<std::uint32_t>(rings),
+                                   static_cast<std::uint32_t>(segments));
+    }
+    if (shape == "plane") {
+        Members m(recipe, std::string(shape), {"shape", "material", "size"});
+        const float size = m.number("size", 1.0F);
+        return checked(m, runtime::makePlane(size));
+    }
+    if (shape == "panel") {
+        const Members m(recipe, std::string(shape), {"shape", "material"});
+        return checked(m, runtime::makePanel());
+    }
+    return makeError(ErrorCode::InvalidArgument,
+                     std::format("unknown procedural shape '{}'", shape));
+}
+
+Result<runtime::cooked::Material> procMaterial(const yyjson_val* material) {
+    Members m(material, "material",
+              {"baseColor",
+               "emissive",
+               "metallic",
+               "roughness",
+               "doubleSided",
+               "ior",
+               "specular",
+               "specularColor",
+               "transmission",
+               "thickness",
+               "attenuationDistance",
+               "attenuationColor",
+               "dispersion",
+               "clearcoat",
+               "clearcoatRoughness",
+               "sheenColor",
+               "sheenRoughness",
+               "anisotropyStrength",
+               "anisotropyRotation",
+               "iridescence",
+               "iridescenceIor",
+               "iridescenceThicknessMin",
+               "iridescenceThicknessMax",
+               "diffuseTransmission",
+               "diffuseTransmissionColor"});
+    const runtime::cooked::Material d{};
+    const auto color = m.numbers<4>("baseColor", {d.baseColorFactor.x, d.baseColorFactor.y,
+                                                  d.baseColorFactor.z, d.baseColorFactor.w});
+    const float doubleSided = m.number("doubleSided", 0.0F);
+    const runtime::cooked::Material out{
+        .baseColorFactor = {color[0], color[1], color[2], color[3]},
+        .emissive = m.vec3("emissive", d.emissive),
+        .metallic = m.number("metallic", d.metallic),
+        .roughness = m.number("roughness", d.roughness),
+        .specular = m.number("specular", d.specular),
+        .doubleSided = doubleSided != 0.0F ? 1U : 0U,
+        .ior = m.number("ior", d.ior),
+        .specularColor = m.vec3("specularColor", d.specularColor),
+        .transmission = m.number("transmission", d.transmission),
+        .thickness = m.number("thickness", d.thickness),
+        .attenuationDistance = m.number("attenuationDistance", d.attenuationDistance),
+        .attenuationColor = m.vec3("attenuationColor", d.attenuationColor),
+        .dispersion = m.number("dispersion", d.dispersion),
+        .clearcoat = m.number("clearcoat", d.clearcoat),
+        .clearcoatRoughness = m.number("clearcoatRoughness", d.clearcoatRoughness),
+        .sheenColor = m.vec3("sheenColor", d.sheenColor),
+        .sheenRoughness = m.number("sheenRoughness", d.sheenRoughness),
+        .anisotropyStrength = m.number("anisotropyStrength", d.anisotropyStrength),
+        .anisotropyRotation = m.number("anisotropyRotation", d.anisotropyRotation),
+        .iridescence = m.number("iridescence", d.iridescence),
+        .iridescenceIor = m.number("iridescenceIor", d.iridescenceIor),
+        .iridescenceThicknessMin = m.number("iridescenceThicknessMin", d.iridescenceThicknessMin),
+        .iridescenceThicknessMax = m.number("iridescenceThicknessMax", d.iridescenceThicknessMax),
+        .diffuseTransmission = m.number("diffuseTransmission", d.diffuseTransmission),
+        .diffuseTransmissionColor = m.vec3("diffuseTransmissionColor", d.diffuseTransmissionColor),
+    };
+    if (auto valid = m.result(); !valid) {
+        return std::unexpected(valid.error());
+    }
+    const auto finite = [](float v) { return std::isfinite(v); };
+    const Vec3& e = out.emissive;
+    const bool valid =
+        unit(color[0]) && unit(color[1]) && unit(color[2]) && unit(color[3]) && finite(e.x) &&
+        finite(e.y) && finite(e.z) && e.x >= 0.0F && e.y >= 0.0F && e.z >= 0.0F &&
+        unit(out.metallic) && unit(out.roughness) && unit(out.specular) &&
+        (doubleSided == 0.0F || doubleSided == 1.0F) && finite(out.ior) && out.ior >= 1.0F &&
+        unitColor(out.specularColor) && unit(out.transmission) && finite(out.thickness) &&
+        out.thickness >= 0.0F && finite(out.attenuationDistance) &&
+        out.attenuationDistance >= 0.0F && unitColor(out.attenuationColor) &&
+        finite(out.dispersion) && out.dispersion >= 0.0F && unit(out.clearcoat) &&
+        unit(out.clearcoatRoughness) && unitColor(out.sheenColor) && unit(out.sheenRoughness) &&
+        unit(out.anisotropyStrength) && finite(out.anisotropyRotation) && unit(out.iridescence) &&
+        finite(out.iridescenceIor) && out.iridescenceIor >= 1.0F &&
+        finite(out.iridescenceThicknessMin) && out.iridescenceThicknessMin >= 0.0F &&
+        finite(out.iridescenceThicknessMax) &&
+        out.iridescenceThicknessMax >= out.iridescenceThicknessMin &&
+        unit(out.diffuseTransmission) && unitColor(out.diffuseTransmissionColor);
+    if (!valid) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "material: colors and factors in [0, 1], emissive finite and >= 0, "
+                         "doubleSided 0 or 1, ior and iridescenceIor >= 1, thickness, "
+                         "attenuationDistance and dispersion >= 0, and iridescence thickness "
+                         "0 <= min <= max");
+    }
+    return out;
+}
+
+} // namespace kagami::cooker

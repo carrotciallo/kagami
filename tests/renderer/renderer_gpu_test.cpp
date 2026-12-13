@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <numbers>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace kagami::test {
@@ -69,6 +70,152 @@ struct QuadScene {
 };
 
 } // namespace
+
+TEST_CASE("destroying a renderer retires its frame histories on a surviving device" *
+          doctest::test_suite("gpu-smoke")) {
+    RendererFixture f;
+    f.renderer.reset();
+    unwrap(f.device->waitIdle(), "retire initial renderer");
+    const auto baseline = f.device->memoryStats();
+    const auto camera = cameraAt({0.0, 0.0, 2.0});
+    const auto placement = placeAt({});
+
+    const auto probeDescriptorSlots = [&] {
+        // Hold each allocation so a leaked slot in this range pushes the highest index up.
+        // The probe covers more slots than the small frame below uses at once.
+        std::array<rhi::TextureHandle, 128> probes;
+        std::array<std::uint32_t, 2> highest{};
+        for (auto& probe : probes) {
+            probe = value(f.device->createTexture(
+                              {.width = 1,
+                               .height = 1,
+                               .format = rhi::Format::Rgba16Float,
+                               .usage = rhi::TextureUsage::Sampled | rhi::TextureUsage::Storage}),
+                          "allocate descriptor probe");
+            highest[0] = std::max(highest[0], f.device->sampledIndex(probe));
+            highest[1] = std::max(highest[1], f.device->storageIndex(probe));
+        }
+        for (const auto probe : probes) {
+            f.device->destroyTexture(probe);
+        }
+        unwrap(f.device->waitIdle(), "retire descriptor probes");
+        return highest;
+    };
+    const auto baselineSlots = probeDescriptorSlots();
+
+    for (const bool taau : {false, true}) {
+        CAPTURE(taau);
+        f.renderer =
+            value(renderer::Renderer::create(*f.device, {.shaderDirectory = KAGAMI_SHADER_DIR}),
+                  "recreate renderer");
+        const renderer::InstanceDesc glass{
+            .mesh = f.addMesh(makeQuad()),
+            .material = f.addMaterial({.metallic = 0.0F, .roughness = 0.1F, .transmission = 1.0F}),
+            .current = placement,
+            .previous = placement};
+        renderer::FrameDesc frame{
+            .camera = camera, .previousCamera = camera, .instances = std::span(&glass, 1)};
+        if (taau) {
+            frame.upscaling = renderer::Taau{.renderScale = 0.5F};
+        }
+        (void)f.render(frame, {.extent = kExtent, .readbacks = Readback::Display});
+        f.renderer.reset();
+        unwrap(f.device->waitIdle(), "retire frame histories");
+        const auto current = f.device->memoryStats();
+        for (std::size_t i = 0; i < baseline.categories.size(); ++i) {
+            CAPTURE(i);
+            CHECK(current.categories.at(i).used == baseline.categories.at(i).used);
+        }
+        CHECK(probeDescriptorSlots() == baselineSlots);
+    }
+}
+
+TEST_CASE("failed readback growth preserves the last submitted pixels" *
+          doctest::test_suite("gpu-smoke")) {
+    auto budgets = rhi::kDefaultMemoryBudgets;
+    budgets.at(static_cast<std::size_t>(rhi::MemoryCategory::Staging)) = 1U << 20U;
+    RendererFixture f({.memoryBudgets = budgets});
+    const QuadScene scene(f, {}, false);
+    const renderer::FrameTarget small{.extent = kExtent, .readbacks = Readback::Display};
+    const auto initial = f.render(scene.frame, small);
+    REQUIRE_FALSE(initial.display.empty());
+    const auto initialSlot = f.device->frameIndex() % rhi::kFramesInFlight;
+
+    // The staging budget rejects these planes on either frame slot, without a driver OOM.
+    const renderer::FrameTarget large{.extent = {256, 256},
+                                      .readbacks = Readback::Radiance | Readback::Display};
+    for (std::uint32_t i = 0; i < rhi::kFramesInFlight; ++i) {
+        CAPTURE(i);
+        unwrap(f.device->beginFrame(), "begin failed readback frame");
+        const auto failed = f.renderer->renderFrame(scene.frame, large);
+        REQUIRE_FALSE(failed.has_value());
+        REQUIRE((failed.error().code == ErrorCode::OutOfMemory));
+        const auto retained = value(f.renderer->readback(), "read the last submitted frame");
+        CHECK(retained.width == initial.width);
+        CHECK(retained.height == initial.height);
+        CHECK(retained.display == initial.display);
+    }
+    CHECK(f.device->frameIndex() % rhi::kFramesInFlight == initialSlot);
+    const auto recovered = f.render(scene.frame, small);
+    CHECK(recovered.display == initial.display);
+}
+
+TEST_CASE("readbacks reserve only the requested planes on each frame slot" *
+          doctest::test_suite("gpu-smoke")) {
+    const RendererFixture f;
+    const QuadScene scene(f, {}, false);
+    constexpr platform::Extent kReadbackExtent{.width = 65, .height = 63};
+    constexpr std::uint64_t kPixels = std::uint64_t{kReadbackExtent.width} * kReadbackExtent.height;
+    constexpr std::uint64_t kPickBytes = 32; // PickResult ABI.
+    constexpr auto kStaging = static_cast<std::size_t>(rhi::MemoryCategory::Staging);
+    const auto stagingBytes = [&] { return f.device->memoryStats().categories.at(kStaging).used; };
+    for (std::uint32_t i = 0; i < rhi::kFramesInFlight; ++i) {
+        unwrap(f.device->beginFrame(), "begin warmup frame");
+        unwrap(f.renderer->renderFrame(scene.frame, {.extent = kReadbackExtent}),
+               "warm up readback slot");
+    }
+    unwrap(f.device->waitIdle(), "drain warmup");
+    const auto baseline = stagingBytes();
+
+    const auto chargedBytes = [&](std::uint64_t size) {
+        const auto buffer =
+            value(f.device->createBuffer(
+                      {.size = size,
+                       .usage = rhi::BufferUsage::TransferDst | rhi::BufferUsage::Storage,
+                       .location = rhi::MemoryLocation::Readback,
+                       .category = rhi::MemoryCategory::Staging}),
+                  "measure readback allocation charge");
+        const auto bytes = stagingBytes() - baseline;
+        f.device->destroyBuffer(buffer);
+        unwrap(f.device->waitIdle(), "retire measurement buffer");
+        return bytes;
+    };
+    const auto pickCharge = chargedBytes(kPickBytes);
+    // Display is four bytes per pixel. The following RG32 motion plane needs four bytes of padding.
+    const auto combinedCharge = chargedBytes((kPixels * 12) + 4 + kPickBytes);
+
+    renderer::FrameTarget target{
+        .extent = kReadbackExtent, .readbacks = Readback::Pick, .pickPixel = {44, 31}};
+    const auto picked = f.render(scene.frame, target);
+    REQUIRE(picked.pick.has_value());
+    CHECK(picked.pick.value_or(renderer::PickHit{}).entity == 101);
+    CHECK(picked.display.empty());
+    CHECK(picked.motion.empty());
+    CHECK(stagingBytes() - baseline == pickCharge);
+
+    target.readbacks = Readback::Display | Readback::Motion | Readback::Pick;
+    const auto combined = f.render(scene.frame, target);
+    REQUIRE(combined.pick.has_value());
+    CHECK(combined.pick.value_or(renderer::PickHit{}).entity == 101);
+    CHECK(combined.display.size() == kPixels);
+    CHECK(combined.motion.size() == kPixels * 2);
+    CHECK(combined.radiance.empty());
+    CHECK(stagingBytes() - baseline == pickCharge + combinedCharge);
+
+    target.readbacks = Readback::Pick;
+    CHECK(f.render(scene.frame, target).pick.has_value());
+    CHECK(stagingBytes() - baseline == pickCharge + combinedCharge);
+}
 
 TEST_CASE("visbuffer writes instance ids and culls back faces") {
     for (const bool thirdFacesCamera : {false, true}) {

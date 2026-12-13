@@ -20,10 +20,11 @@ namespace kagami::gpu {
 
 /// Particles per mesh workgroup of the particle draw (4 vertices and 2 triangles each).
 inline constexpr std::uint32_t kParticlesPerGroup = 32U;
+/// Levels of the bloom chain, from half resolution down (docs/rendering.md §11).
+inline constexpr std::uint32_t kBloomLevels = 6U;
 /// AccumulateParams::mode
-inline constexpr std::uint32_t kAccumulateTemporal = 0U;
 inline constexpr std::uint32_t kAccumulateConverge = 1U;
-/// Temporal lighting averaged with an unbiased 1/N mean of a static view, without the spatial filter (gates).
+/// The real-time lighting averaged as an unbiased 1/N mean of a static view (gates).
 inline constexpr std::uint32_t kAccumulateMean = 2U;
 /// DiSample::light
 inline constexpr std::uint32_t kDiLightSky = 4294967294U;
@@ -395,35 +396,23 @@ static_assert(sizeof(ReferenceParams) <= kPushConstantSize);
 
 struct AccumulateParams {
     DeviceAddress frame; ///< FrameConstants
-    GBufferSlots gbuffer;
-    SignalSlots signals; ///< Temporal and Mean: the lighting, recomposed here.
+    SignalSlots signals; ///< Mean: the lighting, recomposed here.
     std::uint32_t reference; ///< Converge: the reference_pt sample (Rgba32Float, complete radiance).
-    std::uint32_t motion; ///< Rg32Float, pixels.
     std::uint32_t historyIn; ///< Rgba32Float: rgb radiance, a sample count.
     std::uint32_t historyOut;
-    std::uint32_t distanceIn; ///< R32Float
-    std::uint32_t distanceOut;
     std::uint32_t mode; ///< kAccumulate*
     std::uint32_t reset;
-    std::uint32_t maxSamples;
-    std::uint32_t padding;
 };
 
 static_assert(kIsGpuPod<AccumulateParams>);
-static_assert(sizeof(AccumulateParams) == 88 && alignof(AccumulateParams) == 8);
+static_assert(sizeof(AccumulateParams) == 48 && alignof(AccumulateParams) == 8);
 static_assert(offsetof(AccumulateParams, frame) == 0);
-static_assert(offsetof(AccumulateParams, gbuffer) == 8);
-static_assert(offsetof(AccumulateParams, signals) == 28);
-static_assert(offsetof(AccumulateParams, reference) == 48);
-static_assert(offsetof(AccumulateParams, motion) == 52);
-static_assert(offsetof(AccumulateParams, historyIn) == 56);
-static_assert(offsetof(AccumulateParams, historyOut) == 60);
-static_assert(offsetof(AccumulateParams, distanceIn) == 64);
-static_assert(offsetof(AccumulateParams, distanceOut) == 68);
-static_assert(offsetof(AccumulateParams, mode) == 72);
-static_assert(offsetof(AccumulateParams, reset) == 76);
-static_assert(offsetof(AccumulateParams, maxSamples) == 80);
-static_assert(offsetof(AccumulateParams, padding) == 84);
+static_assert(offsetof(AccumulateParams, signals) == 8);
+static_assert(offsetof(AccumulateParams, reference) == 28);
+static_assert(offsetof(AccumulateParams, historyIn) == 32);
+static_assert(offsetof(AccumulateParams, historyOut) == 36);
+static_assert(offsetof(AccumulateParams, mode) == 40);
+static_assert(offsetof(AccumulateParams, reset) == 44);
 static_assert(sizeof(AccumulateParams) <= kPushConstantSize);
 
 struct SpatialParams {
@@ -431,7 +420,7 @@ struct SpatialParams {
     GBufferSlots gbuffer;
     std::uint32_t history;
     std::uint32_t output; ///< Rgba32Float pre-DRT scene radiance.
-    std::uint32_t enabled;
+    std::uint32_t padding;
 };
 
 static_assert(kIsGpuPod<SpatialParams>);
@@ -440,7 +429,7 @@ static_assert(offsetof(SpatialParams, frame) == 0);
 static_assert(offsetof(SpatialParams, gbuffer) == 8);
 static_assert(offsetof(SpatialParams, history) == 28);
 static_assert(offsetof(SpatialParams, output) == 32);
-static_assert(offsetof(SpatialParams, enabled) == 36);
+static_assert(offsetof(SpatialParams, padding) == 36);
 static_assert(sizeof(SpatialParams) <= kPushConstantSize);
 
 struct DenoisePair {
@@ -537,6 +526,90 @@ static_assert(offsetof(DenoiseStabilizeParams, filtered) == 52);
 static_assert(offsetof(DenoiseStabilizeParams, stable) == 60);
 static_assert(offsetof(DenoiseStabilizeParams, radiance) == 68);
 static_assert(sizeof(DenoiseStabilizeParams) <= kPushConstantSize);
+
+/// One step of the bloom chain, or the flare ghosts (shaders/bloom.slang, docs/rendering.md §11).
+struct BloomParams {
+    std::uint32_t source; ///< Storage slot read: the previous level (down), the next smaller level's sum (up, composite), level 1 (flare).
+    std::uint32_t target; ///< Storage slot written.
+    std::uint32_t added; ///< Up: this level's downsample, added to the upsampled source. Composite and flare: the scene radiance.
+    UInt2 sourceExtent;
+    UInt2 targetExtent;
+    float intensity; ///< Composite: lerp(scene, bloom, intensity). Flare: lerp(scene, ghosts, intensity).
+};
+
+static_assert(kIsGpuPod<BloomParams>);
+static_assert(sizeof(BloomParams) == 32 && alignof(BloomParams) == 4);
+static_assert(offsetof(BloomParams, source) == 0);
+static_assert(offsetof(BloomParams, target) == 4);
+static_assert(offsetof(BloomParams, added) == 8);
+static_assert(offsetof(BloomParams, sourceExtent) == 12);
+static_assert(offsetof(BloomParams, targetExtent) == 20);
+static_assert(offsetof(BloomParams, intensity) == 28);
+static_assert(sizeof(BloomParams) <= kPushConstantSize);
+
+/// Thin-lens depth of field (shaders/dof.slang, docs/rendering.md §11); one struct for its four passes.
+struct DofParams {
+    std::uint32_t radiance; ///< Storage slot of the native scene radiance: read by dof_prepare, read and written by dof_composite.
+    std::uint32_t position; ///< Storage slot of the internal camera-relative position (w: distance, 0 for the sky).
+    std::uint32_t halved; ///< Storage slot, half resolution: rgb scene radiance, a signed CoC radius in half pixels (negative: near).
+    std::uint32_t coc; ///< Storage slot, native R32Float: the signed CoC radius in native pixels, the far field eroded by one pixel.
+    std::uint32_t tiles; ///< Storage slot: per 8x8 half-resolution tile, the largest |CoC|.
+    std::uint32_t far; ///< Storage slot, half resolution: the far field (rgb).
+    std::uint32_t near; ///< Storage slot, half resolution: the near field, premultiplied by its coverage (a).
+    UInt2 extent; ///< Internal extent.
+    UInt2 nativeExtent;
+    UInt2 halfExtent; ///< ceil(nativeExtent / 2).
+    Float3 forward; ///< Camera forward, world space.
+    Float3 focusNormal; ///< Focus-plane normal: forward tilted by Camera tiltShift.
+    float focusDistance; ///< Meters from the camera to the focus plane along forward.
+    float focalLength; ///< Meters.
+    float cocScale; ///< CoC radius in native pixels = cocScale * (1 - zf / z) / (zf - focalLength).
+};
+
+static_assert(kIsGpuPod<DofParams>);
+static_assert(sizeof(DofParams) == 88 && alignof(DofParams) == 4);
+static_assert(offsetof(DofParams, radiance) == 0);
+static_assert(offsetof(DofParams, position) == 4);
+static_assert(offsetof(DofParams, halved) == 8);
+static_assert(offsetof(DofParams, coc) == 12);
+static_assert(offsetof(DofParams, tiles) == 16);
+static_assert(offsetof(DofParams, far) == 20);
+static_assert(offsetof(DofParams, near) == 24);
+static_assert(offsetof(DofParams, extent) == 28);
+static_assert(offsetof(DofParams, nativeExtent) == 36);
+static_assert(offsetof(DofParams, halfExtent) == 44);
+static_assert(offsetof(DofParams, forward) == 52);
+static_assert(offsetof(DofParams, focusNormal) == 64);
+static_assert(offsetof(DofParams, focusDistance) == 76);
+static_assert(offsetof(DofParams, focalLength) == 80);
+static_assert(offsetof(DofParams, cocScale) == 84);
+static_assert(sizeof(DofParams) <= kPushConstantSize);
+
+/// Camera motion blur (shaders/motion_blur.slang, docs/rendering.md §11); one struct for its four passes.
+struct MotionBlurParams {
+    DeviceAddress frame; ///< FrameConstants
+    std::uint32_t radiance; ///< Storage slot of the native scene radiance: read by motion_blur, written by motion_resolve.
+    std::uint32_t blurred; ///< Storage slot, native: motion_blur's result where the neighborhood moves, copied back by motion_resolve.
+    std::uint32_t motion; ///< Storage slot of the internal motion vectors (current to previous, internal pixels).
+    std::uint32_t position; ///< Storage slot of the internal camera-relative position (w: distance, 0 for the sky).
+    std::uint32_t velocity; ///< Storage slot, native Rgba16Float: the blur vector in native pixels (xy) and the inverse view distance (z, 0 for the sky).
+    std::uint32_t tiles; ///< Storage slot: per 20x20 native tile, the longest blur vector (xy).
+    float shutter; ///< Camera shutterAngle / 2pi: the share of the frame's motion the shutter sees.
+    std::uint32_t padding;
+};
+
+static_assert(kIsGpuPod<MotionBlurParams>);
+static_assert(sizeof(MotionBlurParams) == 40 && alignof(MotionBlurParams) == 8);
+static_assert(offsetof(MotionBlurParams, frame) == 0);
+static_assert(offsetof(MotionBlurParams, radiance) == 8);
+static_assert(offsetof(MotionBlurParams, blurred) == 12);
+static_assert(offsetof(MotionBlurParams, motion) == 16);
+static_assert(offsetof(MotionBlurParams, position) == 20);
+static_assert(offsetof(MotionBlurParams, velocity) == 24);
+static_assert(offsetof(MotionBlurParams, tiles) == 28);
+static_assert(offsetof(MotionBlurParams, shutter) == 32);
+static_assert(offsetof(MotionBlurParams, padding) == 36);
+static_assert(sizeof(MotionBlurParams) <= kPushConstantSize);
 
 struct DrtParams {
     DeviceAddress frame; ///< FrameConstants
@@ -957,29 +1030,23 @@ inline constexpr std::array<reflect::FieldInfo, 3> kReferenceParamsFields{{
 }};
 inline constexpr reflect::TypeInfo kReferenceParamsInfo{.name = "ReferenceParams", .size = 16, .alignment = 8, .fields = kReferenceParamsFields};
 
-inline constexpr std::array<reflect::FieldInfo, 13> kAccumulateParamsFields{{
+inline constexpr std::array<reflect::FieldInfo, 7> kAccumulateParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
-    {.name = "gbuffer", .kind = reflect::FieldKind::Struct, .offset = 8, .size = 20, .count = 0, .type = &kGBufferSlotsInfo},
-    {.name = "signals", .kind = reflect::FieldKind::Struct, .offset = 28, .size = 20, .count = 0, .type = &kSignalSlotsInfo},
-    {.name = "reference", .kind = reflect::FieldKind::UInt32, .offset = 48, .size = 4, .count = 0},
-    {.name = "motion", .kind = reflect::FieldKind::UInt32, .offset = 52, .size = 4, .count = 0},
-    {.name = "historyIn", .kind = reflect::FieldKind::UInt32, .offset = 56, .size = 4, .count = 0},
-    {.name = "historyOut", .kind = reflect::FieldKind::UInt32, .offset = 60, .size = 4, .count = 0},
-    {.name = "distanceIn", .kind = reflect::FieldKind::UInt32, .offset = 64, .size = 4, .count = 0},
-    {.name = "distanceOut", .kind = reflect::FieldKind::UInt32, .offset = 68, .size = 4, .count = 0},
-    {.name = "mode", .kind = reflect::FieldKind::UInt32, .offset = 72, .size = 4, .count = 0},
-    {.name = "reset", .kind = reflect::FieldKind::UInt32, .offset = 76, .size = 4, .count = 0},
-    {.name = "maxSamples", .kind = reflect::FieldKind::UInt32, .offset = 80, .size = 4, .count = 0},
-    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 84, .size = 4, .count = 0},
+    {.name = "signals", .kind = reflect::FieldKind::Struct, .offset = 8, .size = 20, .count = 0, .type = &kSignalSlotsInfo},
+    {.name = "reference", .kind = reflect::FieldKind::UInt32, .offset = 28, .size = 4, .count = 0},
+    {.name = "historyIn", .kind = reflect::FieldKind::UInt32, .offset = 32, .size = 4, .count = 0},
+    {.name = "historyOut", .kind = reflect::FieldKind::UInt32, .offset = 36, .size = 4, .count = 0},
+    {.name = "mode", .kind = reflect::FieldKind::UInt32, .offset = 40, .size = 4, .count = 0},
+    {.name = "reset", .kind = reflect::FieldKind::UInt32, .offset = 44, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kAccumulateParamsInfo{.name = "AccumulateParams", .size = 88, .alignment = 8, .fields = kAccumulateParamsFields};
+inline constexpr reflect::TypeInfo kAccumulateParamsInfo{.name = "AccumulateParams", .size = 48, .alignment = 8, .fields = kAccumulateParamsFields};
 
 inline constexpr std::array<reflect::FieldInfo, 5> kSpatialParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
     {.name = "gbuffer", .kind = reflect::FieldKind::Struct, .offset = 8, .size = 20, .count = 0, .type = &kGBufferSlotsInfo},
     {.name = "history", .kind = reflect::FieldKind::UInt32, .offset = 28, .size = 4, .count = 0},
     {.name = "output", .kind = reflect::FieldKind::UInt32, .offset = 32, .size = 4, .count = 0},
-    {.name = "enabled", .kind = reflect::FieldKind::UInt32, .offset = 36, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 36, .size = 4, .count = 0},
 }};
 inline constexpr reflect::TypeInfo kSpatialParamsInfo{.name = "SpatialParams", .size = 40, .alignment = 8, .fields = kSpatialParamsFields};
 
@@ -1032,6 +1099,48 @@ inline constexpr std::array<reflect::FieldInfo, 7> kDenoiseStabilizeParamsFields
     {.name = "radiance", .kind = reflect::FieldKind::UInt32, .offset = 68, .size = 4, .count = 0},
 }};
 inline constexpr reflect::TypeInfo kDenoiseStabilizeParamsInfo{.name = "DenoiseStabilizeParams", .size = 72, .alignment = 8, .fields = kDenoiseStabilizeParamsFields};
+
+inline constexpr std::array<reflect::FieldInfo, 6> kBloomParamsFields{{
+    {.name = "source", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},
+    {.name = "target", .kind = reflect::FieldKind::UInt32, .offset = 4, .size = 4, .count = 0},
+    {.name = "added", .kind = reflect::FieldKind::UInt32, .offset = 8, .size = 4, .count = 0},
+    {.name = "sourceExtent", .kind = reflect::FieldKind::UInt2, .offset = 12, .size = 8, .count = 0},
+    {.name = "targetExtent", .kind = reflect::FieldKind::UInt2, .offset = 20, .size = 8, .count = 0},
+    {.name = "intensity", .kind = reflect::FieldKind::Float, .offset = 28, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kBloomParamsInfo{.name = "BloomParams", .size = 32, .alignment = 4, .fields = kBloomParamsFields};
+
+inline constexpr std::array<reflect::FieldInfo, 15> kDofParamsFields{{
+    {.name = "radiance", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},
+    {.name = "position", .kind = reflect::FieldKind::UInt32, .offset = 4, .size = 4, .count = 0},
+    {.name = "halved", .kind = reflect::FieldKind::UInt32, .offset = 8, .size = 4, .count = 0},
+    {.name = "coc", .kind = reflect::FieldKind::UInt32, .offset = 12, .size = 4, .count = 0},
+    {.name = "tiles", .kind = reflect::FieldKind::UInt32, .offset = 16, .size = 4, .count = 0},
+    {.name = "far", .kind = reflect::FieldKind::UInt32, .offset = 20, .size = 4, .count = 0},
+    {.name = "near", .kind = reflect::FieldKind::UInt32, .offset = 24, .size = 4, .count = 0},
+    {.name = "extent", .kind = reflect::FieldKind::UInt2, .offset = 28, .size = 8, .count = 0},
+    {.name = "nativeExtent", .kind = reflect::FieldKind::UInt2, .offset = 36, .size = 8, .count = 0},
+    {.name = "halfExtent", .kind = reflect::FieldKind::UInt2, .offset = 44, .size = 8, .count = 0},
+    {.name = "forward", .kind = reflect::FieldKind::Float3, .offset = 52, .size = 12, .count = 0},
+    {.name = "focusNormal", .kind = reflect::FieldKind::Float3, .offset = 64, .size = 12, .count = 0},
+    {.name = "focusDistance", .kind = reflect::FieldKind::Float, .offset = 76, .size = 4, .count = 0},
+    {.name = "focalLength", .kind = reflect::FieldKind::Float, .offset = 80, .size = 4, .count = 0},
+    {.name = "cocScale", .kind = reflect::FieldKind::Float, .offset = 84, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kDofParamsInfo{.name = "DofParams", .size = 88, .alignment = 4, .fields = kDofParamsFields};
+
+inline constexpr std::array<reflect::FieldInfo, 9> kMotionBlurParamsFields{{
+    {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
+    {.name = "radiance", .kind = reflect::FieldKind::UInt32, .offset = 8, .size = 4, .count = 0},
+    {.name = "blurred", .kind = reflect::FieldKind::UInt32, .offset = 12, .size = 4, .count = 0},
+    {.name = "motion", .kind = reflect::FieldKind::UInt32, .offset = 16, .size = 4, .count = 0},
+    {.name = "position", .kind = reflect::FieldKind::UInt32, .offset = 20, .size = 4, .count = 0},
+    {.name = "velocity", .kind = reflect::FieldKind::UInt32, .offset = 24, .size = 4, .count = 0},
+    {.name = "tiles", .kind = reflect::FieldKind::UInt32, .offset = 28, .size = 4, .count = 0},
+    {.name = "shutter", .kind = reflect::FieldKind::Float, .offset = 32, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 36, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kMotionBlurParamsInfo{.name = "MotionBlurParams", .size = 40, .alignment = 8, .fields = kMotionBlurParamsFields};
 
 inline constexpr std::array<reflect::FieldInfo, 6> kDrtParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
@@ -1150,7 +1259,7 @@ inline constexpr std::array<reflect::FieldInfo, 3> kPickParamsFields{{
 inline constexpr reflect::TypeInfo kPickParamsInfo{.name = "PickParams", .size = 24, .alignment = 8, .fields = kPickParamsFields};
 
 /// Every struct of engine/shader_lib/schema/passes.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 40> kPassesTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 43> kPassesTypes{{
     &kVisBufferParamsInfo,
     &kGBufferSlotsInfo,
     &kSignalSlotsInfo,
@@ -1180,6 +1289,9 @@ inline constexpr std::array<const reflect::TypeInfo*, 40> kPassesTypes{{
     &kDenoiseTemporalParamsInfo,
     &kDenoiseAtrousParamsInfo,
     &kDenoiseStabilizeParamsInfo,
+    &kBloomParamsInfo,
+    &kDofParamsInfo,
+    &kMotionBlurParamsInfo,
     &kDrtParamsInfo,
     &kTaauParamsInfo,
     &kFogParamsInfo,

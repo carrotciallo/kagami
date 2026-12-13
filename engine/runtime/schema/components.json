@@ -2,7 +2,7 @@
   "module": "runtime",
   "name": "components",
   "namespace": "kagami::runtime",
-  "version": 7,
+  "version": 8,
   "doc": [
     "ECS components and world resources (Charter §19). Units follow Charter §4: meters, radians,",
     "unit quaternions (x, y, z, w), photometric light intensities. Source scenes store these",
@@ -146,7 +146,13 @@
       {"name": "position", "type": "double3", "default": [0, 0, 0]},
       {"name": "rotation", "type": "quat", "default": [0, 0, 0, 1]},
       {"name": "verticalFov", "type": "float", "default": 1, "doc": "Radians."},
-      {"name": "ev100", "type": "float", "default": 0}
+      {"name": "ev100", "type": "float", "default": 0},
+      {"name": "focalLength", "type": "float", "default": 0.05, "doc": "Lens focal length, meters; with verticalFov it sets the sensor height (docs/rendering.md §11)."},
+      {"name": "fNumber", "type": "float", "default": 0, "doc": "Aperture f-number, 0 or >= 0.5; 0 is a pinhole: no depth of field."},
+      {"name": "focusDistance", "type": "float", "default": 10, "doc": "Distance to the focus plane along the view axis, meters."},
+      {"name": "shutterAngle", "type": "float", "default": 0, "doc": "Share of the frame period the shutter is open, radians in [0, 2pi]; 0 disables motion blur."},
+      {"name": "bladeCount", "type": "uint32", "default": 0, "doc": "Aperture blades for bokeh and glare: 0 (round) or 3..16."},
+      {"name": "tiltShift", "type": "float2", "default": [0, 0], "doc": "Focus-plane tilt (pitch, yaw), radians, each in (-pi/2, pi/2)."}
     ]},
     {"name": "Environment", "resource": true, "doc": "Sky: uniform radiance or the physical atmosphere.",
      "fields": [

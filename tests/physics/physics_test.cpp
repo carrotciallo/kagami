@@ -159,6 +159,34 @@ TEST_CASE("restoring a saved state into a rebuilt world reproduces the run") {
     CHECK_FALSE(more.restoreState(saved).has_value());
 }
 
+TEST_CASE("character moves match by id in any order; the first per character wins") {
+    const auto stepped = [](bool shuffled) {
+        physics::World world = makeWorld();
+        REQUIRE(world.addBody(ground({})).has_value());
+        for (const std::uint32_t id : {0U, 1U, 3U, 4U}) { // Id 2 is a hole.
+            physics::CharacterDesc desc;
+            desc.pose.position = {4.0 * id, 0.0, 0.0};
+            REQUIRE(world.addCharacter(desc, physics::CharacterId{id}).has_value());
+        }
+        const auto move = [](std::uint32_t id, float vx) {
+            return physics::CharacterMove{.id = physics::CharacterId{id}, .velocity = {vx, 0, 0}};
+        };
+        // Character 4 has no input; the trailing move of 1 is a duplicate and must not apply.
+        const std::array ordered{move(0, 1.0F), move(1, -1.0F), move(3, 2.0F)};
+        const std::array reordered{move(3, 2.0F), move(1, -1.0F), move(0, 1.0F), move(1, 5.0F)};
+        for (int tick = 0; tick < 30; ++tick) {
+            if (shuffled) {
+                world.step(kDt, reordered);
+            } else {
+                world.step(kDt, ordered);
+            }
+        }
+        CHECK(world.characterPose(physics::CharacterId{4}).position.x == doctest::Approx(16.0));
+        return state(world);
+    };
+    CHECK(stepped(false) == stepped(true));
+}
+
 TEST_CASE("ids are the lowest free slot and explicit ids are honored") {
     physics::World world = makeWorld();
     const physics::BodyDesc box{.pose = {.position = {0.0, 5.0, 0.0}}};

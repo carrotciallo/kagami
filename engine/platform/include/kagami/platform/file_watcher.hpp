@@ -14,7 +14,8 @@ namespace kagami::platform {
 
 class FileWatcher {
 public:
-    /// Watches `root` and every directory below it, including ones created later.
+    /// Watches `root` and every directory below it, including ones created later. Fails when
+    /// any directory below `root` cannot be watched.
     [[nodiscard]] static Result<FileWatcher> create(const std::filesystem::path& root);
 
     FileWatcher(FileWatcher&& other) noexcept;
@@ -23,7 +24,9 @@ public:
     FileWatcher& operator=(const FileWatcher&) = delete;
     ~FileWatcher();
 
-    /// Non-blocking: true when anything below the root changed since the previous call.
+    /// Non-blocking: true when anything below the root changed since the previous call. While a
+    /// directory created later cannot be watched, it keeps returning true (retrying each call),
+    /// so the caller rescans instead of missing its changes.
     [[nodiscard]] bool poll();
 
 private:
@@ -32,6 +35,7 @@ private:
 
     std::filesystem::path root_;
     std::intptr_t handle_ = -1; ///< inotify descriptor or change-notification HANDLE.
+    bool incomplete_ = false;   ///< Some directory below the root is not watched.
 };
 
 } // namespace kagami::platform

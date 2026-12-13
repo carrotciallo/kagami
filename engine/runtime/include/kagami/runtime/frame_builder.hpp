@@ -46,9 +46,11 @@ private:
                                         const AssetLibrary& assets, renderer::Renderer& renderer);
     [[nodiscard]] renderer::Placement previousOf(std::uint64_t key,
                                                  const renderer::Placement& current) const;
-    /// Advances every emitter's particles by `dt` seconds and fills particles_.
-    [[nodiscard]] Result<void> addParticles(const World& world, const AssetLibrary& assets,
-                                            float dt);
+    /// Fills emitters_ bindings: every emitter entity with its resolved texture. Runs before
+    /// build changes any history, so a failed build leaves the next one unaffected.
+    [[nodiscard]] Result<void> resolveEmitters(const World& world, const AssetLibrary& assets);
+    /// Advances every resolved emitter's particles by `dt` seconds and fills particles_.
+    void addParticles(const World& world, float dt);
 
     renderer::MeshId panel_;
     std::vector<renderer::InstanceDesc> instances_;
@@ -60,9 +62,13 @@ private:
     struct ProxyMaterial {
         renderer::MaterialId id;
         std::array<float, 3> emission{};
+        bool seen = false; ///< Used by the build in progress.
     };
     /// One rect-light proxy material per light entity, updated in place when emission changes.
     std::map<std::uint64_t, ProxyMaterial> proxyMaterials_;
+    /// Materials of removed rect lights, reused by the next new ones. Each frame copies the
+    /// material tables, so an update never reaches a frame in flight.
+    std::vector<renderer::MaterialId> freeProxies_;
     std::optional<std::uint64_t> revision_;
     struct Particle {
         Vec3d position;
@@ -78,6 +84,7 @@ private:
     };
     /// Per emitter entity (packed handle); cleared whenever the world revision changes.
     std::map<std::uint64_t, EmitterState> emitters_;
+    std::vector<std::pair<Entity, renderer::ImageId>> emitterBindings_;
     std::vector<renderer::ParticleDesc> particles_;
     /// Simulation time of the last build, seconds.
     std::optional<double> particleTime_;

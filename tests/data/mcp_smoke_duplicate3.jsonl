@@ -1,0 +1,6 @@
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"kagami","version":"0.6.0"}}}
+{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"scene_describe"}]}}
+{"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"{}"}],"structuredContent":{"tick":0}}}
+{"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"{}"}],"structuredContent":{"tick":0}}}
+{"jsonrpc":"2.0","id":4,"result":{"content":[{"type":"text","text":"{}"},{"type":"image","data":"","mimeType":"image/png"}],"structuredContent":{"width":64}}}
+{"jsonrpc":"2.0","id":5,"result":{"content":[{"type":"text","text":"{}"}],"structuredContent":{"hit":true,"entity":4294967296}}}

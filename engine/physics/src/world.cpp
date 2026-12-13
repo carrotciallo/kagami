@@ -205,13 +205,22 @@ void World::teleportCharacter(CharacterId id, const Pose& pose) {
 
 void World::step(float seconds, std::span<const CharacterMove> moves) {
     Impl& w = *impl_;
+    // Index the moves once (the first per character wins), then step characters in id order.
+    constexpr std::uint32_t kNoMove = UINT32_MAX;
+    w.moveOf.assign(w.characters.size(), kNoMove);
+    for (std::uint32_t i = 0; i < moves.size(); ++i) {
+        const std::uint32_t id = moves[i].id.value;
+        if (id < w.moveOf.size() && w.moveOf[id] == kNoMove) {
+            w.moveOf[id] = i;
+        }
+    }
     for (std::uint32_t slot = 0; slot < w.characters.size(); ++slot) {
         if (w.characters[slot] == nullptr) {
             continue;
         }
-        const auto move = std::ranges::find(moves, CharacterId{slot}, &CharacterMove::id);
         w.moveCharacter(*w.characters[slot],
-                        move != moves.end() ? *move : CharacterMove{.id = CharacterId{slot}},
+                        w.moveOf[slot] != kNoMove ? moves[w.moveOf[slot]]
+                                                  : CharacterMove{.id = CharacterId{slot}},
                         seconds);
     }
     JPH::BodyInterface& bodies = w.system.GetBodyInterfaceNoLock();

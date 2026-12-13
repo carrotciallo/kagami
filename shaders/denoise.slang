@@ -70,15 +70,19 @@ PreparedSignal prepareSignal(uint texture, int2 pixel, int2 extent)
     return o;
 }
 
+// Variances are stored as standard deviations: an exposed luminance above ~256 squares past the
+// f16 maximum (65504), and signals reach kMaxSignal. The moments keep the deviation rather than
+// sqrt(m2), so the variance is not recovered by cancelling two rounded values.
 struct TemporalOut
 {
     float4 slow;     // rgb, history length
     float2 fast;     // luminance, hit distance
-    float2 moments;  // m1, m2
-    float4 filtered; // rgb, variance
+    float2 moments;  // m1, sqrt(m2 - m1²)
+    float4 filtered; // rgb, standard deviation
 };
 
-// `fastIn` is the previous fast history's (luminance, hit distance) for this signal.
+// `fastIn` is the previous fast history's (luminance, hit distance) for this signal, `momentsIn`
+// its (m1, m2). A non-finite input restarts the history: length 0, so the next sample replaces it.
 // `lengthScale` < 1 cuts the history length after an internal-extent change (§7.3).
 TemporalOut temporalSignal(PreparedSignal input, uint slowIn, float2 fastIn, float2 momentsIn, DnTaps taps,
                            float maxLength, float lengthScale, inout Random random)
@@ -130,18 +134,34 @@ TemporalOut temporalSignal(PreparedSignal input, uint slowIn, float2 fastIn, flo
     slow = float3(stochasticHalf(slow.r, random.next()), stochasticHalf(slow.g, random.next()),
                   stochasticHalf(slow.b, random.next()));
     TemporalOut o;
-    o.slow = float4(slow, newLength);
+    o.slow = float4(slow, input.restart ? 0.0 : newLength);
     o.fast = float2(fast, hd);
-    o.moments = moments;
+    o.moments = float2(moments.x, sqrt(max(moments.y - moments.x * moments.x, 0.0)));
     // The slow history averages newLength samples: the filter's edge-stopping uses the variance of
     // that mean.
-    o.filtered = float4(slow, sampleVariance / newLength);
+    o.filtered = float4(slow, sqrt(sampleVariance / newLength));
     return o;
 }
 
-float4 reprojectStable(uint stableIn, DnTaps taps)
+float4 reprojectStable(uint stableIn, DnTaps taps, bool restart)
 {
-    return taps.count > 0 ? float4(fetchTaps(stableIn, taps).rgb, 1.0) : float4(0.0);
+    return taps.count > 0 && !restart ? float4(fetchTaps(stableIn, taps).rgb, 1.0) : float4(0.0);
+}
+
+// Both signals' (m1, m2) from the stored (m1, deviation), rebuilt per tap so the bilinear blend
+// averages m2 itself.
+float4 fetchMoments(uint texture, DnTaps t)
+{
+    float4 sum = float4(0.0);
+    for (uint i = 0; i < 4; ++i)
+    {
+        if (t.weight[i] > 0.0)
+        {
+            float4 m = gStorageTextures[texture][t.pixel[i]];
+            sum += float4(m.x, m.y * m.y + m.x * m.x, m.z, m.w * m.w + m.z * m.z) * t.weight[i];
+        }
+    }
+    return sum;
 }
 
 [shader("compute")]
@@ -179,32 +199,32 @@ void dnTemporalMain(uint3 id : SV_DispatchThreadID)
     float4 fastIn = float4(0.0);
     if (p.reset == 0)
     {
-        float2 surfacePixel = previousPixel(frame, id.xy, gStorageTextures[p.motion][id.xy].xy);
-        float3 specularPixel =
-            specularPrevPixel(frame, p.surfaces, surfacePixel, p.fastIn, current, specularInput.value.a);
-        // Rough or rejected virtual motion falls back to the surface motion: reuse its taps.
-        bool shared = all(specularPixel.xy == surfacePixel);
         // The histories live on the unjittered pixel grid (§7.1): pixel p holds the mean over the
         // jitter sequence of its samples, so a still camera reads them texel-exact. Following
         // each frame's jitter instead resamples them bilinearly every frame, which blurred
         // edges over several pixels under TAAU.
         float2 unjitter = frame.jitter * float2(frame.prevInternalExtent) / float2(frame.extent) - frame.prevJitter;
-        surfacePixel -= unjitter;
-        specularPixel.xy -= unjitter;
+        float2 surfacePixel = previousPixel(frame, id.xy, gStorageTextures[p.motion][id.xy].xy) - unjitter;
+        float3 specularPixel = specularPrevPixel(frame, p.surfaces, surfacePixel, unjitter, p.fastIn, current,
+                                                 specularInput.value.a);
+        // Rough or rejected virtual motion falls back to the surface motion: reuse its taps.
+        bool shared = all(specularPixel.xy == surfacePixel);
         diffuseTaps = historyTaps(frame, p.surfaces, p.guide, current, surfacePixel);
         specularTaps = shared ? diffuseTaps : historyTaps(frame, p.surfaces, p.guide, current, specularPixel.xy);
         specularTaps.count = specularPixel.z > 0.0 ? specularTaps.count : 0;
-        momentsIn = fetchTaps(p.momentsIn, diffuseTaps);
+        momentsIn = fetchMoments(p.momentsIn, diffuseTaps);
         fastIn = fetchTaps(p.fastIn, diffuseTaps);
         if (!shared)
         {
-            momentsIn.zw = fetchTaps(p.momentsIn, specularTaps).zw;
+            momentsIn.zw = fetchMoments(p.momentsIn, specularTaps).zw;
             fastIn.zw = fetchTaps(p.fastIn, specularTaps).zw;
         }
     }
     // dn_stabilize's history, reprojected here so the taps are tested once.
-    gStorageTextures[p.stableOut.diffuse][id.xy] = reprojectStable(p.stableIn.diffuse, diffuseTaps);
-    gStorageTextures[p.stableOut.specular][id.xy] = reprojectStable(p.stableIn.specular, specularTaps);
+    gStorageTextures[p.stableOut.diffuse][id.xy] =
+        reprojectStable(p.stableIn.diffuse, diffuseTaps, diffuseInput.restart);
+    gStorageTextures[p.stableOut.specular][id.xy] =
+        reprojectStable(p.stableIn.specular, specularTaps, specularInput.restart);
     Random random = Random(id.xy, frame.frameIndex, 11);
     float specularMaxLength = lerp(6.0, kDiffuseMaxLength, smoothstep(0.05, 0.5, current.roughness));
     // A dynamic-resolution step changes every pixel's footprint: half the history survives it.

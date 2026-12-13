@@ -5,6 +5,7 @@
 #include "mirror0_assets.hpp"
 #include "renderer_fixtures.hpp"
 #include "restir_gate.hpp"
+#include "scratch_dir.hpp"
 
 #include <kagami/core/random.hpp>
 #include <kagami/platform/system.hpp>
@@ -92,9 +93,8 @@ TEST_CASE("Mirror-0 room loads, simulates and renders with motion and picks" *
 }
 
 TEST_CASE("cooked models hot-reload at a frame boundary") {
-    const std::filesystem::path root =
-        std::filesystem::temp_directory_path() / "kagami-hot-reload-test";
-    std::filesystem::remove_all(root);
+    const kagami::test::ScratchDir scratch("hot-reload-test");
+    const std::filesystem::path& root = scratch.path();
     const std::filesystem::path source = root / "source";
     const std::filesystem::path out = root / "out";
     const Guid box = deriveGuid(Guid{}, "hot-reload-box");
@@ -154,13 +154,11 @@ TEST_CASE("cooked models hot-reload at a frame boundary") {
     CHECK(assets.at(index).boundsMax.x == doctest::Approx(1.0F));
     CHECK(frame().pick.value_or(renderer::PickHit{}).hit);
     CHECK(value(assets.reload(*fixture.renderer), "reload") == 0);
-    std::filesystem::remove_all(root);
 }
 
 TEST_CASE("a cooked scene's IES profile, gobo and particle texture reach the frame") {
-    const std::filesystem::path root =
-        std::filesystem::temp_directory_path() / "kagami-light-assets-test";
-    std::filesystem::remove_all(root);
+    const kagami::test::ScratchDir scratch("light-assets-test");
+    const std::filesystem::path& root = scratch.path();
     const std::filesystem::path source = root / "source";
     const std::filesystem::path out = root / "out";
     const auto write = [&source](const std::string& name, std::span<const std::byte> bytes) {
@@ -188,6 +186,9 @@ TEST_CASE("a cooked scene's IES profile, gobo and particle texture reach the fra
                 &png, 4, 4, 4, rgba.data(), 16) != 0);
     write("gobo.png", png);
     writeText("gobo.png.meta.json", std::format(R"({{"guid": "{}"}})", toString(gobo)));
+    const Guid spark = deriveGuid(Guid{}, "light-assets-spark"); // Cooked, not in the scene.
+    write("spark.png", png);
+    writeText("spark.png.meta.json", std::format(R"({{"guid": "{}"}})", toString(spark)));
     writeText("scene.scene.json",
               std::format(R"({{"schema_version": 6, "resources": {{}}, "entities": [)"
                           R"({{"id": 1, "components": {{"Transform": {{}}, "Light": {{)"
@@ -198,7 +199,7 @@ TEST_CASE("a cooked scene's IES profile, gobo and particle texture reach the fra
                           toString(profile), toString(gobo), toString(gobo)));
     writeText("scene.scene.json.meta.json", std::format(R"({{"guid": "{}"}})", toString(scene)));
     auto cooker = value(cooker::Cooker::open({.sourceRoot = source, .outDir = out}), "open");
-    CHECK(value(cooker.cookAll(), "cookAll").misses == 3);
+    CHECK(value(cooker.cookAll(), "cookAll").misses == 4);
 
     RendererFixture fixture;
     runtime::AssetLibrary assets = value(runtime::AssetLibrary::open(out), "open");
@@ -248,8 +249,94 @@ TEST_CASE("a cooked scene's IES profile, gobo and particle texture reach the fra
         }
     }
     CHECK(particlesAfter(0).empty());
+
+    // Recooking the texture alone republishes it at the next reload, for the gobo and the
+    // particles alike; until then the old image stays bound.
+    png.clear();
+    const std::array<std::uint8_t, 64> white = [] {
+        std::array<std::uint8_t, 64> texels{};
+        texels.fill(255);
+        return texels;
+    }();
+    REQUIRE(stbi_write_png_to_func(
+                [](void* context, void* data, int length) {
+                    const std::span bytes(static_cast<const std::byte*>(data),
+                                          static_cast<std::size_t>(length));
+                    auto* sink = static_cast<std::vector<std::byte>*>(context);
+                    sink->insert(sink->end(), bytes.begin(), bytes.end());
+                },
+                &png, 4, 4, 4, white.data(), 16) != 0);
+    write("gobo.png", png);
+    cooker = value(cooker::Cooker::open({.sourceRoot = source, .outDir = out}), "reopen");
+    CHECK(value(cooker.cookAll(), "recook").misses >= 1);
+    CHECK(assets.findImage(gobo) == goboImage);
+    CHECK(value(assets.reload(*fixture.renderer), "reload") == 1);
+    const std::optional<renderer::ImageId> recooked = assets.findImage(gobo);
+    REQUIRE(recooked.has_value());
+    CHECK(recooked != goboImage);
+    unwrap(fixture.device->beginFrame(), "beginFrame");
+    const renderer::FrameDesc next =
+        value(builder.build(world, assets, *fixture.renderer), "build");
+    REQUIRE(next.lights.size() == 1);
+    CHECK(next.lights[0].gobo == recooked.value_or(renderer::ImageId{}));
+    unwrap(fixture.renderer->renderFrame(next, {.extent = kExtent}), "renderFrame");
+    const std::vector<renderer::ParticleDesc> respawned = particlesAfter(1);
+    REQUIRE_FALSE(respawned.empty());
+    CHECK(respawned.front().texture == recooked.value_or(renderer::ImageId{}));
+    CHECK(value(assets.reload(*fixture.renderer), "reload") == 0);
+
+    // A build that fails on an unresolved particle texture changes no history: once the texture
+    // is resident, the retry still resets for the edit that preceded the failure.
+    unwrap(world.apply(runtime::SpawnEntity{
+               .name = "sparks",
+               .particleEmitter = runtime::ParticleEmitter{.rate = 600.0F, .texture = spark}}),
+           "apply");
+    unwrap(fixture.device->beginFrame(), "beginFrame");
+    CHECK_FALSE(builder.build(world, assets, *fixture.renderer).has_value());
+    const renderer::ImageId sparkImage = value(assets.loadImage(*fixture.renderer, spark), "load");
+    const renderer::FrameDesc retried =
+        value(builder.build(world, assets, *fixture.renderer), "build");
+    CHECK(retried.resetHistory);
+    unwrap(fixture.renderer->renderFrame(retried, {.extent = kExtent}), "renderFrame");
+    const std::vector<renderer::ParticleDesc> sparks = particlesAfter(1);
+    CHECK(std::ranges::any_of(
+        sparks, [&](const renderer::ParticleDesc& p) { return p.texture == sparkImage; }));
     unwrap(fixture.device->waitIdle(), "waitIdle");
-    std::filesystem::remove_all(root);
+}
+
+TEST_CASE("rect-light proxy materials are reused across light churn") {
+    RendererFixture fixture;
+    const runtime::AssetLibrary assets;
+    World world{value(World::create(runtime::Registry{}), "World::create")};
+    runtime::FrameBuilder builder =
+        value(runtime::FrameBuilder::create(*fixture.renderer), "FrameBuilder");
+    const runtime::Light rect{.kind = runtime::LightKind::Rect, .intensity = 10.0F};
+    const auto spawnRect = [&] {
+        return value(world.apply(runtime::SpawnEntity{.name = "panel", .light = rect}), "apply")
+            .entity;
+    };
+    const runtime::Entity live = spawnRect(); // Stays for the whole run.
+    std::vector<renderer::MaterialId> proxies;
+    runtime::Entity churned = spawnRect();
+    for (int i = 0; i < 300; ++i) {
+        unwrap(fixture.device->beginFrame(), "beginFrame");
+        const renderer::FrameDesc desc =
+            value(builder.build(world, assets, *fixture.renderer), "build");
+        CHECK(std::ranges::count_if(desc.instances, &renderer::InstanceDesc::lightProxy) == 2);
+        for (const renderer::InstanceDesc& instance : desc.instances) {
+            if (instance.lightProxy && !std::ranges::contains(proxies, instance.material)) {
+                proxies.push_back(instance.material);
+            }
+        }
+        unwrap(fixture.renderer->renderFrame(desc, {.extent = kExtent}), "renderFrame");
+        unwrap(world.apply(runtime::RemoveEntity{.entity = churned}), "apply");
+        churned = spawnRect();
+    }
+    // The live light keeps its material. A build retires removed lights after placing the new
+    // ones, so the churned light alternates between two slots instead of adding one per cycle.
+    CHECK(proxies.size() == 3);
+    CHECK(world.registry().get<runtime::Light>(live) != nullptr);
+    unwrap(fixture.device->waitIdle(), "waitIdle");
 }
 
 TEST_CASE("R-DI: ReSTIR DI on the A4 room against the reference") {

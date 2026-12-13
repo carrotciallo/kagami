@@ -25,7 +25,7 @@
 namespace kagami::cooker {
 
 /// Bump when cooking output changes for unchanged inputs (invalidates every cache entry).
-inline constexpr std::uint32_t kCookerVersion = 2;
+inline constexpr std::uint32_t kCookerVersion = 3; // 3: models list all 16 texture slots.
 
 struct CookOptions {
     std::filesystem::path sourceRoot;
@@ -33,6 +33,9 @@ struct CookOptions {
     std::vector<std::filesystem::path> searchPaths; ///< For meta `source` entries.
     JobSystem* jobs = nullptr;                      ///< Null cooks serially.
     bool deferGarbageCollection = false;            ///< Keep old artifacts for concurrent readers.
+    /// Cache hits also hash their artifacts, catching same-length damage; otherwise a hit checks
+    /// each artifact's size only.
+    bool verifyArtifacts = false;
 };
 
 struct CookStats {
@@ -76,6 +79,7 @@ struct Source {
     std::filesystem::path path; ///< The resolved source file.
     TextureRole role = TextureRole::Color; ///< Textures only.
     std::vector<std::byte> bytes;
+    std::vector<std::byte> meta; ///< The meta's bytes, for settings read only by some kinds.
     Hash128 key; ///< Cache key over the cooker version, the meta and the source bytes.
 };
 

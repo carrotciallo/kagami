@@ -64,6 +64,18 @@ constexpr auto kPasses = std::to_array<std::string_view>({"upload",
                                                           "spatial",
                                                           "reference_pt",
                                                           "taau",
+                                                          "bloom_down",
+                                                          "bloom_up",
+                                                          "bloom_composite",
+                                                          "flare",
+                                                          "dof_prepare",
+                                                          "dof_tiles",
+                                                          "dof_gather",
+                                                          "dof_composite",
+                                                          "motion_prepare",
+                                                          "motion_tiles",
+                                                          "motion_blur",
+                                                          "motion_resolve",
                                                           "drt",
                                                           "encode",
                                                           "pick"});
@@ -252,13 +264,38 @@ TEST_CASE("every renderer pass runs: lights, atmosphere, all accumulation modes 
     (void)renderOne(Readback::Display);
     frame.view = renderer::DebugView::Lit;
 
-    // TAAU at half resolution (24x16 internal), with a pick through the upscaled frame.
+    // TAAU at half resolution (24x16 internal), with a pick through the upscaled frame; bloom
+    // over the native output, then over the internal radiance of a frame without TAAU.
     frame.upscaling = renderer::Taau{.renderScale = 0.5F};
     (void)renderOne(Readback::None);
+    frame.bloom = 0.04F;
     const auto upscaled = renderOne(Readback::Radiance | Readback::Display | Readback::Pick);
     CHECK(upscaled.radiance.size() == std::size_t{48} * 32 * 4);
     CHECK(upscaled.pick.has_value());
     frame.upscaling = renderer::NoUpscale{};
+    (void)renderOne(Readback::Display);
+    frame.bloom = 0.0F;
+    frame.flare = 0.1F; // Flare alone: only bloom levels 0 and 1.
+    (void)renderOne(Readback::Display);
+    frame.bloom = 0.04F; // Both.
+    (void)renderOne(Readback::Display);
+    frame.bloom = 0.0F;
+    frame.flare = 0.0F;
+    // Depth of field over the native output, with a tilted focus plane.
+    frame.camera.fNumber = 2.0F;
+    frame.camera.tiltShift = {0.1F, -0.1F};
+    (void)renderOne(Readback::Display);
+    frame.camera.fNumber = 0.0F;
+    frame.camera.tiltShift = {0.0F, 0.0F};
+    // Motion blur under a moving instance, after TAAU and without it.
+    frame.camera.shutterAngle = 3.0F;
+    frame.instances = moving;
+    (void)renderOne(Readback::Display);
+    frame.upscaling = renderer::Taau{.renderScale = 0.5F};
+    (void)renderOne(Readback::Display);
+    frame.upscaling = renderer::NoUpscale{};
+    frame.instances = still;
+    frame.camera.shutterAngle = 0.0F;
 
     // Sparse GI rates (gi_upsample): a rate change drops the GI history, the next frame reuses
     // it; the glass ball runs the sparse glass gi_trace, and Quarter also runs through TAAU.

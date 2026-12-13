@@ -319,7 +319,6 @@ void Renderer::Impl::commitHistories(Accumulation accumulation) {
     const bool converge = accumulation == Accumulation::Converge;
     const std::uint32_t out = 1 - historyParity;
     history[out].written = history[out].written || !temporal;
-    distance[out].written = distance[out].written || !temporal;
     if (temporal) {
         for (HistoryTexture& h : denoiser.at(out)) {
             h.written = true;
@@ -418,6 +417,9 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     }
     declareTranslucent(frame.resetHistory);
     declareTaau(resetFilters);
+    declareDof(frame.camera);
+    declareMotionBlur(frame.camera);
+    declarePost(frame.bloom, frame.flare);
     declareOutput(frame, target);
     finishSky();
     finishFog();
