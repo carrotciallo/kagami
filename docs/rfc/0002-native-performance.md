@@ -208,7 +208,7 @@ Sampling rates belong to the quality tiers, not to fixed engine constants. Each 
 signal, the rate (full, checkerboard or half), the ray and bounce budget, and the denoiser
 configuration. Output resolution stays native in every tier. Every tier keeps its own quality
 gates against the Converge reference, so a tier's trade-off is measured, not assumed. The tier
-table is written into the LLD (§12) once step 1 of the plan has measured the costs.
+table is [rendering.md §12.1](../rendering.md#121-quality-tiers).
 
 ## 6. Plan
 
