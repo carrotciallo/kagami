@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 
 namespace kagami::runtime {
 namespace {
@@ -124,6 +125,31 @@ Result<void> validateFog(const Fog& fog) {
         return makeError(
             ErrorCode::InvalidArgument,
             "fog needs density >= 0, heightFalloff >= 0, albedo in [0, 1] and |g| < 1");
+    }
+    return {};
+}
+
+Result<void> validateCamera(const Camera& camera) {
+    constexpr float kMaxEv100 = 30.0F;
+    constexpr std::uint32_t kMaxBlades = 16;
+    const auto finite = [](float v) { return std::isfinite(v); };
+    const auto tilt = [](float v) { return std::isfinite(v) && std::abs(v) < 0.5F * kPi; };
+    const bool view = finite(camera.verticalFov) && camera.verticalFov > 0.0F &&
+                      camera.verticalFov < kPi && finite(camera.ev100) &&
+                      std::abs(camera.ev100) <= kMaxEv100;
+    const bool lens =
+        finite(camera.focalLength) && camera.focalLength > 0.0F && finite(camera.fNumber) &&
+        (camera.fNumber == 0.0F || camera.fNumber >= 0.5F) && finite(camera.focusDistance) &&
+        camera.focusDistance > 0.0F && finite(camera.shutterAngle) && camera.shutterAngle >= 0.0F &&
+        camera.shutterAngle <= 2.0F * kPi &&
+        (camera.bladeCount == 0 || (camera.bladeCount >= 3 && camera.bladeCount <= kMaxBlades)) &&
+        tilt(camera.tiltShift.x) && tilt(camera.tiltShift.y);
+    if (!view || !lens) {
+        return makeError(
+            ErrorCode::InvalidArgument,
+            "camera needs 0 < fov < pi, EV100 in [-30, 30], focalLength > 0, fNumber 0 "
+            "or >= 0.5, focusDistance > 0, shutterAngle in [0, 2pi], bladeCount 0 or "
+            "3..16 and |tiltShift| < pi/2");
     }
     return {};
 }

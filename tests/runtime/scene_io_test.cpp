@@ -54,7 +54,7 @@ std::string errorOf(std::string_view json) {
 TEST_CASE("v1 scenes migrate to v3 components and resources") {
     const auto migrated = runtime::migrateSceneJson(kV1Scene);
     REQUIRE(migrated.has_value());
-    CHECK(migrated->find("\"schema_version\": 7") != std::string::npos);
+    CHECK(migrated->find("\"schema_version\": 8") != std::string::npos);
 
     const auto parsed = runtime::parseSceneJson(kV1Scene);
     REQUIRE(parsed.has_value());
@@ -110,12 +110,12 @@ TEST_CASE("source and cooked scenes round-trip to the same state hash") {
     CHECK(restored->stateHash() == edited.stateHash());
 }
 
-TEST_CASE("v2 scenes migrate to v7; spot radius, sun disks and the atmosphere round-trip") {
+TEST_CASE("v2 scenes migrate to v8; spot radius, sun disks and the atmosphere round-trip") {
     constexpr std::string_view kV2Scene = R"({"schema_version": 2, "entities": [{"id": 1,
         "components": {"Light": {"kind": "Spot", "intensity": 100}}}]})";
     const auto migrated = runtime::migrateSceneJson(kV2Scene);
     REQUIRE(migrated.has_value());
-    CHECK(migrated->find("\"schema_version\": 7") != std::string::npos);
+    CHECK(migrated->find("\"schema_version\": 8") != std::string::npos);
     const auto parsed = runtime::parseSceneJson(kV2Scene);
     REQUIRE(parsed.has_value());
     const runtime::Entity entity = *parsed->entities().begin();
@@ -164,9 +164,41 @@ TEST_CASE("v7 Fog resource round-trips and out-of-range fog is rejected") {
     }
 }
 
+TEST_CASE("v8 Camera lens fields default off, round-trip, and reject out-of-range values") {
+    const auto plain = runtime::parseSceneJson(R"({"schema_version": 7, "entities": []})");
+    REQUIRE(plain.has_value());
+    const auto& defaults = plain->resource<runtime::Camera>();
+    CHECK(defaults.fNumber == 0.0F);
+    CHECK(defaults.shutterAngle == 0.0F);
+
+    const auto lens = runtime::parseSceneJson(R"({"schema_version": 8, "resources": {"Camera":
+        {"focalLength": 0.035, "fNumber": 2.8, "focusDistance": 4, "shutterAngle": 3.14159,
+         "bladeCount": 7, "tiltShift": [0.1, -0.05]}}, "entities": []})");
+    REQUIRE(lens.has_value());
+    const auto& camera = lens->resource<runtime::Camera>();
+    CHECK(camera.focalLength == 0.035F);
+    CHECK(camera.fNumber == 2.8F);
+    CHECK(camera.bladeCount == 7);
+    CHECK(camera.tiltShift.y == -0.05F);
+    const auto again = runtime::parseSceneJson(runtime::writeSceneJson(*lens));
+    REQUIRE(again.has_value());
+    CHECK(again->stateHash() == lens->stateHash());
+
+    for (const std::string_view bad :
+         {R"({"focalLength": 0})", R"({"fNumber": 0.2})", R"({"focusDistance": -1})",
+          R"({"shutterAngle": 7})", R"({"bladeCount": 2})", R"({"tiltShift": [1.6, 0]})",
+          R"({"verticalFov": 0})"}) {
+        CAPTURE(bad);
+        CHECK(errorOf(std::format(R"({{"schema_version": 8, "resources": {{"Camera": {}}},
+                                    "entities": []}})",
+                                  bad))
+                  .find("resources.Camera") != std::string::npos);
+    }
+}
+
 TEST_CASE("malformed scenes are rejected with the offending path") {
     CHECK(errorOf("{").find("JSON parse error") != std::string::npos);
-    CHECK(errorOf(R"({"schema_version": 8, "entities": []})").find("schema_version") !=
+    CHECK(errorOf(R"({"schema_version": 9, "entities": []})").find("schema_version") !=
           std::string::npos);
     CHECK(errorOf(R"({"schema_version": 2, "entities": [{"id": 1, "components": {"Bogus": {}}}]})")
               .find("entities[0].components.Bogus") != std::string::npos);

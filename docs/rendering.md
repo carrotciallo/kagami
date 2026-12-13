@@ -1431,8 +1431,11 @@ default except exposure, and every effect is quality-gated.
 | DoF / tilt-shift | Thin-lens circle of confusion from focal length, f-number and focus distance. Half-resolution gather with near/far separation, using `depth_native`. Tilt-shift tilts the focus plane by `tiltShift` (pitch, yaw) |
 | Motion blur | Tile-max velocity over 20 px tiles, 8 samples, from `motion_native` and the camera shutter angle |
 
-`Camera` gains `focalLength`, `fNumber`, `focusDistance`, `shutterAngle`, `bladeCount` and
-`tiltShift`. Their defaults disable DoF and motion blur.
+`Camera` (schema v8) and `CameraDesc` carry `focalLength` (meters; with `verticalFov` it sets the
+sensor height), `fNumber` (0 is a pinhole), `focusDistance` (meters), `shutterAngle` (radians of
+the frame period, 0..2π), `bladeCount` (0 round, or 3..16) and `tiltShift` (focus-plane pitch and
+yaw, radians). Their defaults disable DoF and motion blur. The Mirror-0 fly camera moves the view
+and takes the lens and shutter from the scene.
 
 **Gates**:
 - bloom and flare energy conserved within 1 % (`renderer_color_test.cpp`, 480×270);
@@ -1441,9 +1444,9 @@ default except exposure, and every effect is quality-gated.
 - auto-exposure converges to within 0.25 EV of the histogram target in 3 time constants;
 - everything else is covered by the gallery (§15).
 
-**Schema**: the new `Light`, `Camera` and `Environment` fields, plus the new `Fog`, `Decal` and
-`ParticleEmitter` components, bump `kSchemaVersion` from 2 to 3, with migration tests from v2
-scenes.
+**Schema**: each new field, component or resource bumps `kSchemaVersion` by one with a no-op
+migration and a round-trip test (docs/data_model.md): `ParticleEmitter` v6, `Fog` v7, the `Camera`
+lens and shutter v8; `Decal` follows.
 
 ## 12. Budgets (High, RX 7900 XT, A4 scene, 1080p internal → 1440p)
 

@@ -67,7 +67,13 @@ constexpr Mat3d kRec2020ToXyz = color::rgbToXyz(color::kRec2020);
     return renderer::CameraDesc{.position = camera.position,
                                 .rotation = camera.rotation,
                                 .verticalFov = camera.verticalFov,
-                                .ev100 = camera.ev100};
+                                .ev100 = camera.ev100,
+                                .focalLength = camera.focalLength,
+                                .fNumber = camera.fNumber,
+                                .focusDistance = camera.focusDistance,
+                                .shutterAngle = camera.shutterAngle,
+                                .bladeCount = camera.bladeCount,
+                                .tiltShift = {camera.tiltShift.x, camera.tiltShift.y}};
 }
 
 /// Longest particle step, seconds: a stalled frame does not release a burst.

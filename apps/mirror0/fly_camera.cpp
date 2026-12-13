@@ -105,6 +105,13 @@ void FlyCamera::apply(const runtime::Camera& scene, renderer::FrameDesc& frame,
     lookDelta_ = {0.0, 0.0};
     view_.ev100 += static_cast<float>(evDelta_);
     evDelta_ = 0.0;
+    // The fly camera moves and turns the view; the lens and shutter follow the scene.
+    view_.focalLength = scene.focalLength;
+    view_.fNumber = scene.fNumber;
+    view_.focusDistance = scene.focusDistance;
+    view_.shutterAngle = scene.shutterAngle;
+    view_.bladeCount = scene.bladeCount;
+    view_.tiltShift = {scene.tiltShift.x, scene.tiltShift.y};
     view_.rotation =
         normalize(quatFromAxisAngle(Vec3{0.0F, 1.0F, 0.0F}, static_cast<float>(yaw_)) *
                   quatFromAxisAngle(Vec3{1.0F, 0.0F, 0.0F}, static_cast<float>(pitch_)));
