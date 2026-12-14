@@ -87,6 +87,7 @@ struct Options {
     rhi::ValidationMode validation = rhi::ValidationMode::Off;
     renderer::GiRate giRate = renderer::GiRate::Full;
     renderer::FogGrid fogGrid = renderer::FogGrid::High;
+    bool subsurface = true; ///< Ray-traced SSS (High and Ultra; docs/rendering.md §14).
     float bloom = 0.0F;
     float flare = 0.0F;
     float glare = 0.0F;
@@ -302,6 +303,7 @@ template <typename T>
             const auto selected = tier.value_or(renderer::QualityTier::High);
             options.giRate = renderer::qualityGiRate(selected);
             options.fogGrid = renderer::qualityFogGrid(selected);
+            options.subsurface = selected >= renderer::QualityTier::High;
         } else if (arg == "--gi-rate") {
             const auto rate = parseGiRate(next);
             valid = rate.has_value();
@@ -467,6 +469,7 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
     }
     v.fly.apply(v.world.camera(), *frame, platform::monotonicNanoseconds());
     frame->giRate = options.giRate;
+    frame->subsurface = options.subsurface;
     frame->bloom = options.bloom;
     frame->flare = options.flare;
     frame->glare = options.glare;

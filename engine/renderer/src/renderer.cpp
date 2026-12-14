@@ -88,6 +88,11 @@ namespace {
 
 [[nodiscard]] Result<Renderer::Impl::MaterialGpu> makeMaterial(const Renderer::Impl& impl,
                                                                const MaterialDesc& m) {
+    // NaN fails both comparisons, so it is rejected too.
+    if (!std::ranges::all_of(m.subsurfaceRadius, [](float r) { return r >= 0.0F && r < 1e3F; })) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "material subsurfaceRadius must be finite and non-negative");
+    }
     const auto slot = [&impl](ImageId id) -> Result<std::uint32_t> {
         if (!id.isValid()) {
             return 0U;
@@ -159,18 +164,22 @@ namespace {
         .diffuseTransmissionColor = {m.diffuseTransmissionColor[0], m.diffuseTransmissionColor[1],
                                      m.diffuseTransmissionColor[2]},
         .diffuseTransmissionTexture = diffuseTransmission,
-        .diffuseTransmissionColorTexture = diffuseTransmissionColor};
+        .diffuseTransmissionColorTexture = diffuseTransmissionColor,
+        .subsurfaceRadius = {m.subsurfaceRadius[0], m.subsurfaceRadius[1], m.subsurfaceRadius[2]}};
     const bool layered = m.clearcoat > 0.0F || m.sheenColor != std::array{0.0F, 0.0F, 0.0F} ||
                          m.anisotropyStrength > 0.0F || m.iridescence > 0.0F ||
                          m.diffuseTransmission > 0.0F;
+    const bool subsurface = m.subsurfaceRadius != std::array{0.0F, 0.0F, 0.0F} &&
+                            m.transmission <= 0.0F && m.alphaMode != AlphaMode::Blend;
     const bool hasExtension = m.specularColor != std::array{1.0F, 1.0F, 1.0F} || m.ior != 1.5F ||
-                              m.transmission > 0.0F || m.dispersion > 0.0F || layered;
+                              m.transmission > 0.0F || m.dispersion > 0.0F || layered || subsurface;
     const auto cutoff =
         static_cast<std::uint32_t>(std::lround(std::clamp(m.alphaCutoff, 0.0F, 1.0F) * 65535.0F));
-    const std::uint32_t flags =
-        alphaModeBits(m.alphaMode) | (m.doubleSided ? gpu::kMaterialDoubleSided : 0U) |
-        (hasExtension ? gpu::kMaterialExtension : 0U) |
-        (m.transmission > 0.0F ? gpu::kMaterialTransmission : 0U) | (cutoff << 16U);
+    const std::uint32_t flags = alphaModeBits(m.alphaMode) |
+                                (m.doubleSided ? gpu::kMaterialDoubleSided : 0U) |
+                                (hasExtension ? gpu::kMaterialExtension : 0U) |
+                                (m.transmission > 0.0F ? gpu::kMaterialTransmission : 0U) |
+                                (subsurface ? gpu::kMaterialSubsurface : 0U) | (cutoff << 16U);
     return Renderer::Impl::MaterialGpu{
         .record = {.baseColorFactor = {m.baseColorFactor[0], m.baseColorFactor[1],
                                        m.baseColorFactor[2], m.baseColorFactor[3]},

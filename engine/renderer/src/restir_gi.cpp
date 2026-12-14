@@ -2,7 +2,8 @@
 // Indirect lighting passes (docs/rendering.md §5): cache_update and cache_resolve train the
 // world-space radiance cache; gi_trace (initial samples and temporal reuse) and gi_reuse (spatial
 // reuse and shading) run ReSTIR GI, per pixel or, at a sparse GiRate, per cell with gi_upsample
-// shading every pixel (§5.2.1); spec_trace adds glossy and mirror reflections. The cache
+// shading every pixel (§5.2.1); spec_trace adds glossy and mirror reflections, and subsurface
+// replaces the diffuse light of subsurface pixels (§14). The cache
 // persists across frames, and the final GI reservoirs persist in a ping-pong buffer pair for the
 // next frame's temporal reuse.
 
@@ -248,6 +249,19 @@ void Renderer::Impl::declareIndirectLighting() {
             });
         readShading(pass);
         readFog(pass);
+        ids.radianceCache = pass.write(ids.radianceCache, rg::Access::StorageWrite, kCompute);
+        addToSignals(pass);
+    }
+    if (subsurfacePass) {
+        // §14: replaces the diffuse signal of subsurface pixels once DI and GI have added theirs.
+        auto pass =
+            graph.addPass("subsurface", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
+                c.commands().bindPipeline(pipelines.subsurface);
+                c.commands().pushConstants(gpu::SubsurfaceParams{
+                    .frame = frameAddress, .gbuffer = gbufferSlots(c), .signals = signalSlots(c)});
+                c.commands().dispatch(groups[0], groups[1], 1);
+            });
+        readShading(pass);
         ids.radianceCache = pass.write(ids.radianceCache, rg::Access::StorageWrite, kCompute);
         addToSignals(pass);
     }

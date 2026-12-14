@@ -120,6 +120,9 @@ struct MaterialDesc {
     ImageId iridescenceThicknessImage;     ///< G: film thickness between min and max.
     ImageId diffuseTransmissionImage;      ///< A: diffuse transmission.
     ImageId diffuseTransmissionColorImage; ///< RGB: diffuse transmission color.
+    /// Burley mean free path per channel in meters (docs/rendering.md §14). Nonzero on an opaque,
+    /// non-blended material replaces its diffuse lobe with subsurface scattering.
+    std::array<float, 3> subsurfaceRadius{0.0F, 0.0F, 0.0F};
 };
 
 /// Absolute placement (Charter §4, §6.3): double position, unit quaternion, scale.
@@ -322,6 +325,9 @@ struct FrameDesc {
     std::uint32_t frameIndex = 0; ///< Seeds per-pixel sampling.
     Upscaling upscaling = NoUpscale{};
     GiRate giRate = GiRate::Full; ///< Temporal and Mean frames; Converge frames ignore it.
+    /// Ray-traced subsurface scattering (docs/rendering.md §14) on Temporal and Mean frames; the
+    /// Low and Medium tiers turn it off and keep the Lambert lobe. Converge frames always trace it.
+    bool subsurface = true;
     /// Bloom intensity (docs/rendering.md §11): the share of the energy-conserving bloom image in
     /// the scene radiance before the DRT; 0 disables it, about 0.04 is typical.
     float bloom = 0.0F;

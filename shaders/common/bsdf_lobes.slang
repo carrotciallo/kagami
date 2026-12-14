@@ -131,7 +131,7 @@ BsdfLobes decompose(float* luts, MaterialSample m, float3 v, bool inside)
     b.f90 = opaque > 0.0 ? (m.metallic + opaqueDielectric * f90Dielectric) / opaque : float3(0.0);
     b.compensation = 1.0 + b.f0 * (1.0 / ess - 1.0);
     float3 dielectricDiffuse = opaqueDielectric * saturate(1.0 - eSpecDielectric);
-    b.diffuse = dielectricDiffuse * m.baseColor * (1.0 - m.diffuseTransmission);
+    b.diffuse = m.diffuseLobeOff ? float3(0.0) : dielectricDiffuse * m.baseColor * (1.0 - m.diffuseTransmission);
     b.diffuseTransmission = dielectricDiffuse * m.diffuseTransmissionColor * m.diffuseTransmission;
     b.dielectric = transmission;
     b.deltaDielectric = transmission > 0.0 && baseRoughness(b) < kMirrorRoughness;

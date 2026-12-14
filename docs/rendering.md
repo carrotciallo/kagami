@@ -1099,7 +1099,7 @@ reference ≤ 0.05.
 | 0 | `Opaque` | Opaque and masked instances |
 | 1 | `Transmissive` | Transmissive instances |
 | 2 | `AlphaBlend` | Alpha-blended instances |
-| 3 | `Sss` | SSS instances |
+| 3 | `Subsurface` | Subsurface instances (also `Opaque`); only SSS probes use it alone |
 
 Which bits each ray uses:
 - **Shadow rays**: `Opaque | Transmissive`. Transmissive occluders attenuate (§9.5). Alpha-blended
@@ -1716,7 +1716,7 @@ gate fails is not offered.
 | Refraction interfaces (§9.2) | 2 | 2 | 8, then a terminal ray | 8, then a terminal ray | High path built; no tier switch |
 | Rough transmission paths (§9.2) | 1 | 1 | 1 | 4 | Ultra not built |
 | Dispersion (§9.2) | — | — | — | 3 paths | Not built |
-| Subsurface scattering (§14) | Lambert | Lambert | On | On | Not built |
+| Subsurface scattering (§14) | Lambert | Lambert | On | On | Built (`FrameDesc::subsurface`) |
 | Lens flare (§10) | — | — | Up to 4 ghosts | Up to 4 ghosts | Not built |
 
 Only the GI rate has a tier switch so far. The other rows record the targets their sections set
@@ -1764,20 +1764,53 @@ for regression.
 
 ### SSS (High and Ultra)
 
-Ray-traced disk-projection sampling of a Burley normalized-diffusion profile.
-- **Mean free path**: an RGB value in `MaterialExtension`, set by a cooker material override, and
-  defaulting to `attenuationDistance · attenuationColor`.
-- **Probe rays**:
-  - Up to 2 per pixel, along the local axes.
-  - Traced against the TLAS with mask `Sss` and `RAY_FLAG_FORCE_NON_OPAQUE`, so every candidate
-    enters the loop.
-  - Candidates whose instance is not the shading instance are skipped.
-- **At each probe hit**: one-sample RIS NEE plus a cache lookup. That costs about 2 extra rays per
-  SSS pixel.
-- **Output**: the diffuse signal, with the albedo factor adjusted accordingly.
-- **Lower tiers**: Medium and Low fall back to Lambert.
+Ray-traced disk-projection sampling of a Burley normalized-diffusion profile
+(`shaders/common/subsurface.slang`, shared by the reference and the real-time pass).
+- **Material**: `MaterialDesc::subsurfaceRadius`, the mean free path per channel in meters
+  (`MaterialExtension::subsurfaceRadius`). Nonzero on an opaque, non-blended material sets
+  `kMaterialSubsurface`, and the instance gets TLAS mask bit 3 (`kTlasMaskSubsurface`) on top of
+  `Opaque`. Burley's `d` per channel is the mean free path over the searchlight fit
+  `s = 1.85 − A + 7|A − 0.8|³`, with A the base color. The cooker material override (defaulting to
+  `attenuationDistance · attenuationColor`) is not built yet.
+- **Sampling**:
+  - Pick an axis: the shading normal with probability 1/2, each tangent with 1/4.
+  - Pick a channel uniformly, then sample the radius exactly from the profile: a quarter of it
+    decays over `d`, the rest over `3d`.
+  - The probe is a segment through the disk around x_o along the axis, out to 20 `d` of the widest
+    channel. That radius keeps all but 0.1 % of the profile.
+  - The probe is traced with mask `kTlasMaskSubsurface` and `RAY_FLAG_FORCE_NON_OPAQUE`, and never
+    commits, so every candidate enters the loop. Candidates on other instances are skipped, and
+    one of the N remaining hits is kept uniformly.
+  - The exit point's weight is `N · R(|x_i − x_o|) / pdf`. The pdf sums the area pdf of every
+    axis and channel that could have produced x_i, each times `|n_g · axis|`.
+- **Exit**: light leaves x_i through a unit-albedo Lambert lobe. The diffuse albedo of x_o, the
+  lobe SSS replaces, scales the result.
+- **Reference**: at an SSS vertex the diffuse lobe is chosen with its share of the lobe mixture
+  (`probDiffuse`). The surface BSDF keeps the other lobes (`MaterialSample::diffuseLobeOff`), and
+  their pdfs and weights scale by the remaining share. The SSS branch takes NEE at x_i with MIS
+  against cosine sampling, then continues the path from x_i. Its exit NEE counts as direct light,
+  so it runs even when the path ends at x_o.
+- **Real time**: the `subsurface` pass runs after `spec_trace` on pixels whose material has
+  `kMaterialSubsurface`.
+  - It reads x_o from the G-buffer and the untextured mean free path from the extension, so it
+    needs no material evaluation.
+  - It takes 2 probes per pixel. Each exit gets one §4.1 NEE sample with its interpolated normal,
+    plus the radiance cache divided by x_o's diffuse albedo.
+  - The result replaces the diffuse signal of the pixel, so whatever DI and GI added through the
+    Lambert lobe is discarded. The specular signal stays.
+  - Cost: 0.87 ms at 1080p with every pixel subsurface (RX 7900 XT), about four rays per pixel;
+    `gi_trace` is 1.22 ms on the same frame.
+  - One probe halves the cost, and its Mean (no denoiser) is still within 0.6 % of the reference.
+    The denoised Temporal result, however, reads 20 % dark: the denoiser darkens noisy input
+    (#58). Two probes keep that loss at 4 %.
+- **Limits**: cache training, GI secondary hits and the translucent pass still shade subsurface
+  materials as Lambert. Diffuse transmission on a subsurface material is dropped in real time.
+- **Lower tiers**: `FrameDesc::subsurface` off (Medium and Low) keeps the Lambert lobe.
 
-**Gate**: a thin-slab translucency profile within 5 % of the reference's luminance.
+**Gate** ("M6 subsurface gate"): a 1 cm slab with a red-heavy mean free path (3 / 1.5 / 0.8 cm),
+lit by the sun from behind and then from the front. The real-time mean luminance must be within
+5 % of the reference's. On the RX 7900 XT, lit from behind: 1.208 against 1.258 (−4.0 %), and
+0.015 without SSS. Lit from the front: 1.876 against 1.903 (−1.4 %).
 
 ### Ray-visible decals
 

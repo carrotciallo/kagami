@@ -242,6 +242,7 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
         ComputeEntry{"gi_reuse", "giUpsampleMain", &pipelines.extended.giUpsample},
         ComputeEntry{"spec_trace_base", "specTraceMain", &pipelines.base.specTrace},
         ComputeEntry{"spec_trace", "specTraceMain", &pipelines.extended.specTrace},
+        ComputeEntry{"subsurface", "subsurfaceMain", &pipelines.subsurface},
         ComputeEntry{"denoise", "dnTemporalMain", &pipelines.dnTemporal},
         ComputeEntry{"denoise_filter", "dnAtrousMain", &pipelines.dnAtrous},
         ComputeEntry{"denoise_filter", "dnStabilizeMain", &pipelines.dnStabilize},

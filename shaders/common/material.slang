@@ -39,6 +39,8 @@ struct MaterialSample
     float iridescenceThickness; // Nanometers.
     float diffuseTransmission;  // KHR_materials_diffuse_transmission weight (thin-walled).
     float3 diffuseTransmissionColor; // Linear Rec.2020.
+    float3 subsurfaceRadius; // Burley mean free path in meters, Rec.2020 channels; 0: no SSS (§14).
+    bool diffuseLobeOff;     // Leaves out the Lambert reflection lobe, which SSS replaces (§14).
 };
 
 // glTF defaults for the KHR material extensions a MaterialRecord without kMaterialExtension omits.
@@ -62,6 +64,8 @@ void setExtensionDefaults(inout MaterialSample m)
     m.iridescenceThickness = 0.0;
     m.diffuseTransmission = 0.0;
     m.diffuseTransmissionColor = float3(1.0);
+    m.subsurfaceRadius = float3(0.0);
+    m.diffuseLobeOff = false;
 }
 
 // Samples with explicit gradients (VisBuffer pixels) or, when both are zero, at mip `lod`.
@@ -358,6 +362,10 @@ MaterialSample evaluateMaterial(FrameConstants* frame, Surface s, float lod)
             result.transmission *= sampleTexture(e.transmissionTexture, m.sampler, s, lod).r;
         }
         result.thickness = e.thickness;
+        if ((m.flags & kMaterialSubsurface) != 0)
+        {
+            result.subsurfaceRadius = max(rec709ToRec2020(e.subsurfaceRadius), float3(0.0));
+        }
         if (e.thicknessTexture != 0)
         {
             result.thickness *= sampleTexture(e.thicknessTexture, m.sampler, s, lod).g;

@@ -43,6 +43,7 @@ import "common/lights.slang";
 import "common/material.slang";
 import "common/random.slang";
 import "common/sampling.slang";
+import "common/subsurface.slang";
 import "kagami/shader_lib/passes.slang";
 
 [[vk::push_constant]] ConstantBuffer<ReferenceParams> gParams;
@@ -348,6 +349,18 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
             ++interfaces;
         }
         bool continues = indirectOn && bounces < kMaxBounces && interfaces < kMaxInterfaceEvents;
+        // §14: SSS replaces the diffuse lobe, picked with its share of the lobe mixture. The
+        // surface BSDF below keeps the other lobes and their pdfs scale by the rest.
+        float subsurfaceProbability = 0.0;
+        float3 subsurfaceAlbedo = float3(0.0);
+        if (opaqueVertex && any(m.subsurfaceRadius > 0.0))
+        {
+            BsdfLobes full = decompose(frame.bsdfLuts, m, v, false);
+            subsurfaceProbability = full.probDiffuse;
+            subsurfaceAlbedo = full.diffuse * (full.coatAttenuation * full.sheenView);
+            m.diffuseLobeOff = true;
+        }
+        float surfaceProbability = 1.0 - subsurfaceProbability;
         // No NEE through a caustic segment: its lights belong to the opaque vertex's shadow rays.
         if (lightsOn && !causticSegment)
         {
@@ -368,11 +381,61 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
                     float w = 1.0;
                     if (ls.pdf > 0.0 && continues && !vis.throughTransmissive)
                     {
-                        w = powerHeuristic(ls.pdf, bsdfPdf(frame.bsdfLuts, m, v, ls.direction, inside));
+                        w = powerHeuristic(ls.pdf, surfaceProbability *
+                                                       bsdfPdf(frame.bsdfLuts, m, v, ls.direction, inside));
                     }
                     radiance += throughput * contribution * vis.transmittance * w;
                 }
             }
+        }
+        // The SSS branch runs even when the path ends here: its exit NEE is direct light.
+        if (subsurfaceProbability > 0.0 && random.next() < subsurfaceProbability)
+        {
+            SubsurfaceExit exit;
+            SubsurfaceFrame f = subsurfaceFrame(s.position, m.normal, m.subsurfaceRadius, m.baseColor, hit.instance);
+            if (!sampleSubsurfaceExit(frame, f, random, exit))
+            {
+                break;
+            }
+            throughput *= subsurfaceAlbedo * exit.weight / subsurfaceProbability;
+            Surface x = exit.surface;
+            float3 n = evaluateMaterial(frame, x, 0.0).normal;
+            if (dot(n, x.geometricNormal) <= 0.0)
+            {
+                n = x.geometricNormal;
+            }
+            if (lightsOn)
+            {
+                // NEE through the exit's unit-albedo Lambert lobe, MIS against cosine sampling.
+                uint kind;
+                LightSample ls = sampleEmitters(frame, x.position, float3(random.next(), random.next2()), kind);
+                float cosine = dot(n, ls.direction);
+                if (ls.valid && cosine > 0.0 && dot(ls.direction, x.geometricNormal) > 0.0)
+                {
+                    Visibility vis = shadowRay(frame, offsetRayOrigin(x.position, x.geometricNormal), ls.direction,
+                                               ls.distance, false);
+                    float w = ls.pdf > 0.0 && continues && !vis.throughTransmissive
+                                  ? powerHeuristic(ls.pdf, cosine / kPi)
+                                  : 1.0;
+                    radiance += throughput * ls.value * (cosine / kPi) * vis.transmittance * w;
+                }
+            }
+            if (!continues || !survives(vertex, random, throughput))
+            {
+                break;
+            }
+            float3 next = sampleCosineHemisphere(n, random.next2());
+            if (dot(next, x.geometricNormal) <= 0.0)
+            {
+                next = normalize(next - 2.0 * dot(next, x.geometricNormal) * x.geometricNormal +
+                                 1e-4 * x.geometricNormal);
+            }
+            previousPdf = max(dot(n, next), 0.0) / kPi;
+            previousPosition = x.position;
+            previousUnsampled = false;
+            origin = offsetRayOrigin(x.position, x.geometricNormal);
+            direction = next;
+            continue;
         }
         if (!continues)
         {
@@ -407,14 +470,14 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
             next = normalize(next - 2.0 * dot(next, s.geometricNormal) * s.geometricNormal +
                              1e-4 * s.geometricNormal);
         }
-        throughput *= bs.weight;
+        throughput *= bs.weight / surfaceProbability;
         // Refraction, or a mirror-smooth interface's exact reflection (L S D E), after an opaque
         // vertex: a caustic (§9.5).
         if ((bs.transmitted || bs.delta) && scatteredOpaque)
         {
             causticSegment = true;
         }
-        previousPdf = bs.pdf;
+        previousPdf = bs.pdf * surfaceProbability;
         previousPosition = s.position;
         previousUnsampled = bs.delta || (bs.transmitted && !volume);
 

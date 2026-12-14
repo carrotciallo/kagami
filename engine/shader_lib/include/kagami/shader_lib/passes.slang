@@ -206,6 +206,13 @@ struct SpecTraceParams
     SignalSlots signals;
 };
 
+struct SubsurfaceParams
+{
+    FrameConstants* frame;
+    GBufferSlots gbuffer;
+    SignalSlots signals;
+};
+
 struct ReferenceParams
 {
     FrameConstants* frame;

@@ -222,6 +222,7 @@ struct Pipelines {
     rhi::PipelineHandle cacheUpdateGlass;
     rhi::PipelineHandle giTraceGlass;
     rhi::PipelineHandle giTraceSparseGlass;
+    rhi::PipelineHandle subsurface;
     rhi::PipelineHandle dnTemporal;
     rhi::PipelineHandle dnAtrous;
     rhi::PipelineHandle dnStabilize;
@@ -257,7 +258,7 @@ struct Pipelines {
     rhi::PipelineHandle motionBlur;
     rhi::PipelineHandle motionResolve;
 
-    [[nodiscard]] std::array<rhi::PipelineHandle, 68> all() const {
+    [[nodiscard]] std::array<rhi::PipelineHandle, 69> all() const {
         return {visbuffer,
                 visbufferMasked,
                 translucent,
@@ -269,6 +270,7 @@ struct Pipelines {
                 translucentComposite,
                 particles,
                 resolve,
+                subsurface,
                 diPresample,
                 base.diCandidates,
                 base.diReuse,
@@ -566,6 +568,8 @@ struct Renderer::Impl {
     /// Translucent instances of a real-time frame, back to front, after the VisBuffer buckets.
     std::vector<TranslucentDraw> translucentDraws;
     bool transmissiveInstances = false; ///< Sets gpu::kFrameTransmissive.
+    /// FrameDesc::subsurface and some instance's material has gpu::kMaterialSubsurface (§14).
+    bool subsurfacePass = false;
     /// GI sampling rate of this frame and of the frame that wrote the GI history (§5.2.1).
     GiRate giRate = GiRate::Full;
     GiRate historyGiRate = GiRate::Full;

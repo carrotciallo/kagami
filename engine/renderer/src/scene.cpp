@@ -179,6 +179,8 @@ InstanceRouting routeInstance(std::uint32_t materialFlags) {
     } else if ((materialFlags & gpu::kMaterialTransmission) != 0U) {
         routing.translucent = true;
         routing.tlasMask = gpu::kTlasMaskTransmissive;
+    } else if ((materialFlags & gpu::kMaterialSubsurface) != 0U) {
+        routing.tlasMask |= gpu::kTlasMaskSubsurface;
     }
     if (masked) {
         routing.tlasFlags = rhi::kInstanceForceNoOpaque;
@@ -298,6 +300,7 @@ Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d
     // Secondary rays can hit off-screen instances. Select once over the whole TLAS, not draws.
     lighting =
         (materialFlags & gpu::kMaterialExtension) != 0U ? pipelines.extended : pipelines.base;
+    subsurfacePass = frame.subsurface && (materialFlags & gpu::kMaterialSubsurface) != 0U;
     if (transmissiveInstances) {
         lighting.cacheUpdate = pipelines.cacheUpdateGlass;
         lighting.giTrace = pipelines.giTraceGlass;

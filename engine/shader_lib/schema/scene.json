@@ -37,9 +37,11 @@
     {"name": "kMaterialDoubleSided", "type": "uint32", "bit": 2},
     {"name": "kMaterialExtension", "type": "uint32", "bit": 3, "doc": "materialExtensions[index] holds non-default values."},
     {"name": "kMaterialTransmission", "type": "uint32", "bit": 4, "doc": "transmission > 0: drawn only by the translucent pass (docs/rendering.md §9)."},
+    {"name": "kMaterialSubsurface", "type": "uint32", "bit": 5, "doc": "subsurfaceRadius > 0 on an opaque material: subsurface scattering (docs/rendering.md §14)."},
     {"name": "kTlasMaskOpaque", "type": "uint32", "bit": 0, "doc": "TLAS instance mask bits (docs/rendering.md §8.3): opaque and alpha-cutout instances."},
     {"name": "kTlasMaskTransmissive", "type": "uint32", "bit": 1, "doc": "Instances whose material has kMaterialTransmission."},
     {"name": "kTlasMaskAlphaBlend", "type": "uint32", "bit": 2, "doc": "Alpha-blended instances; they cast no shadows in Phase 7a."},
+    {"name": "kTlasMaskSubsurface", "type": "uint32", "bit": 3, "doc": "Instances whose material has kMaterialSubsurface, on top of kTlasMaskOpaque; subsurface probe rays use it alone."},
     {"name": "kRayMaskShadow", "type": "uint32", "value": 3, "doc": "Instance mask of shadow rays: kTlasMaskOpaque | kTlasMaskTransmissive."},
     {"name": "kRayMaskAll", "type": "uint32", "value": 255, "doc": "Instance mask of primary-equivalent and reflection rays."},
     {"name": "kBsdfLutSize", "type": "uint32", "value": 32, "doc": "BSDF LUT resolution along cos(theta_v) and perceptual roughness."},
@@ -155,7 +157,8 @@
       {"name": "diffuseTransmission", "type": "float", "doc": "KHR_materials_diffuse_transmission diffuseTransmissionFactor."},
       {"name": "diffuseTransmissionColor", "type": "float3"},
       {"name": "diffuseTransmissionTexture", "type": "uint32", "doc": "A: diffuse transmission."},
-      {"name": "diffuseTransmissionColorTexture", "type": "uint32", "doc": "RGB: diffuse transmission color."}
+      {"name": "diffuseTransmissionColorTexture", "type": "uint32", "doc": "RGB: diffuse transmission color."},
+      {"name": "subsurfaceRadius", "type": "float3", "doc": "Burley mean free path per channel in meters, linear Rec.709 order; zero disables subsurface scattering."}
     ]},
     {"name": "LightRecord", "gpu": true, "stride": 92, "fields": [
       {"name": "position", "type": "float3", "doc": "Camera-relative: spot position, rect center."},
