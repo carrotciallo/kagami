@@ -1,6 +1,6 @@
 # Kagami Engine — Architecture Charter
 
-> **Mission**: Build a cross-platform, high-performance, experimental 3D and HD-2D game engine in modern C++—architected from the ground up around hardware ray tracing as the sole lighting truth, end-to-end GPU-driven execution, and LLM/agent-native scene orchestration.
+> **Mission**: Build a cross-platform, high-performance, experimental 3D game engine, with HD-2D as engine v2 scope (§14), in modern C++—architected from the ground up around hardware ray tracing as the sole lighting truth, end-to-end GPU-driven execution, and LLM/agent-native scene orchestration.
 
 This Charter is the authoritative architecture specification. [AGENTS.md](./AGENTS.md) defines the engineering workflow; [docs/roadmap.md](./docs/roadmap.md) defines delivery phases and [docs/prototype.md](./docs/prototype.md) the first vertical-slice prototype.
 
@@ -35,7 +35,7 @@ Third-party libraries named in this Charter are **selected candidates**; each on
 2. **End-to-end GPU-driven, asynchronous execution** through a declarative multi-queue Render Graph (§8, §9).
 3. **Native HDR & wide-gamut color** in a linear Rec.2020 working space (§11).
 4. **Decoupled upscaling, frame generation and UI composition** with zero UI ghosting and low input-to-photon latency (§12, §13).
-5. **First-class 2D & HD-2D**, not a 3D afterthought (§14).
+5. **First-class text & UI** in engine v1; **pure 2D & HD-2D** as engine v2 scope whose guardrails already bind v1 design (§14).
 6. **Deterministic, data-oriented simulation** that can be snapshotted, rolled back and replayed (§4, §6, §15, §19).
 7. **Agent-native control plane**: a transactional MCP interface with HDR-aware, geometric perception so LLMs can build and inspect scenes without GUI automation (§21).
 8. **High verifiability**: static analysis, sanitizers, headless validation-layer testing, deterministic replay and perceptual image regression from day one (§22).
@@ -286,6 +286,8 @@ flowchart TD
 ---
 
 ## 14. 2D, HD-2D, Text & UI
+
+> **Scope (2026-12-15)**: engine v1 delivers §14.3–14.4 (text and UI) in Phase 8. §14.1 pure 2D, §14.2 HD-2D and Box2D (§15) are deferred to engine v2 (docs/roadmap.md). Their guardrails stay binding: v1 rendering, data and replay design must not preclude them.
 
 ### 14.1 Pure 2D
 - Pure 2D content and UI render at pixel-aligned native output resolution *after* 3D denoising and upscaling via a dedicated Quad Batcher and bindless texture atlases, with a dedicated 2D physics and coordinate model (§4, §15).
