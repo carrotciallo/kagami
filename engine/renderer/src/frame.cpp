@@ -480,7 +480,7 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     declareTaau(resetFilters);
     declareDof(frame.camera);
     declareMotionBlur(frame.camera);
-    declarePost(frame.bloom, frame.flare);
+    declarePost(frame);
     declareExposure(frame, slotIndex);
     declareOutput(frame, target, *output);
     finishSky();

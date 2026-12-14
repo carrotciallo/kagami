@@ -555,6 +555,27 @@ static_assert(offsetof(BloomParams, targetExtent) == 20);
 static_assert(offsetof(BloomParams, intensity) == 28);
 static_assert(sizeof(BloomParams) <= kPushConstantSize);
 
+struct GlareParams {
+    std::uint32_t source; ///< Storage slot of the quarter-resolution input of this streak pass.
+    std::uint32_t target; ///< Storage slot of the quarter-resolution output.
+    std::uint32_t accumulate; ///< 1 adds the streak to the target's current value (later lines of the starburst), 0 overwrites it.
+    UInt2 extent; ///< Quarter-resolution extent (bloom level 1).
+    Float2 offset; ///< Tap spacing along the spike line, quarter-resolution texels.
+    float decay; ///< Weight ratio between consecutive taps: the per-texel attenuation to the power of the spacing.
+    float scale; ///< Factor on the normalized streak: 1 / line count on the last pass of a line, else 1.
+};
+
+static_assert(kIsGpuPod<GlareParams>);
+static_assert(sizeof(GlareParams) == 36 && alignof(GlareParams) == 4);
+static_assert(offsetof(GlareParams, source) == 0);
+static_assert(offsetof(GlareParams, target) == 4);
+static_assert(offsetof(GlareParams, accumulate) == 8);
+static_assert(offsetof(GlareParams, extent) == 12);
+static_assert(offsetof(GlareParams, offset) == 20);
+static_assert(offsetof(GlareParams, decay) == 28);
+static_assert(offsetof(GlareParams, scale) == 32);
+static_assert(sizeof(GlareParams) <= kPushConstantSize);
+
 /// Thin-lens depth of field (shaders/dof.slang, docs/rendering.md §11); one struct for its four passes.
 struct DofParams {
     std::uint32_t radiance; ///< Storage slot of the native scene radiance: read by dof_prepare, read and written by dof_composite.
@@ -1139,6 +1160,17 @@ inline constexpr std::array<reflect::FieldInfo, 6> kBloomParamsFields{{
 }};
 inline constexpr reflect::TypeInfo kBloomParamsInfo{.name = "BloomParams", .size = 32, .alignment = 4, .fields = kBloomParamsFields};
 
+inline constexpr std::array<reflect::FieldInfo, 7> kGlareParamsFields{{
+    {.name = "source", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},
+    {.name = "target", .kind = reflect::FieldKind::UInt32, .offset = 4, .size = 4, .count = 0},
+    {.name = "accumulate", .kind = reflect::FieldKind::UInt32, .offset = 8, .size = 4, .count = 0},
+    {.name = "extent", .kind = reflect::FieldKind::UInt2, .offset = 12, .size = 8, .count = 0},
+    {.name = "offset", .kind = reflect::FieldKind::Float2, .offset = 20, .size = 8, .count = 0},
+    {.name = "decay", .kind = reflect::FieldKind::Float, .offset = 28, .size = 4, .count = 0},
+    {.name = "scale", .kind = reflect::FieldKind::Float, .offset = 32, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kGlareParamsInfo{.name = "GlareParams", .size = 36, .alignment = 4, .fields = kGlareParamsFields};
+
 inline constexpr std::array<reflect::FieldInfo, 15> kDofParamsFields{{
     {.name = "radiance", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},
     {.name = "position", .kind = reflect::FieldKind::UInt32, .offset = 4, .size = 4, .count = 0},
@@ -1299,7 +1331,7 @@ inline constexpr std::array<reflect::FieldInfo, 4> kExposureParamsFields{{
 inline constexpr reflect::TypeInfo kExposureParamsInfo{.name = "ExposureParams", .size = 24, .alignment = 8, .fields = kExposureParamsFields};
 
 /// Every struct of engine/shader_lib/schema/passes.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 44> kPassesTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 45> kPassesTypes{{
     &kVisBufferParamsInfo,
     &kGBufferSlotsInfo,
     &kSignalSlotsInfo,
@@ -1330,6 +1362,7 @@ inline constexpr std::array<const reflect::TypeInfo*, 44> kPassesTypes{{
     &kDenoiseAtrousParamsInfo,
     &kDenoiseStabilizeParamsInfo,
     &kBloomParamsInfo,
+    &kGlareParamsInfo,
     &kDofParamsInfo,
     &kMotionBlurParamsInfo,
     &kDrtParamsInfo,
