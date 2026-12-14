@@ -106,6 +106,12 @@ the old set and drains the device, so the replacement needs one set inside the c
 not two. A failed allocation retires the partial set and clears the set's extent, so the next
 frame allocates again at any extent, including the previous one.
 
+An accumulation mode switch needs one mode's targets, like a resize (#119). A Temporal frame
+releases the Mean/Converge history, and a Mean or Converge frame releases the denoiser set;
+neither carries over a switch. When a new graph plan needs a larger transient block, the graph
+releases every frame slot's block that cannot hold it and drains before allocating, so the old
+blocks are not charged next to the new one. Blocks that still fit are kept.
+
 ## 3. Materials, ABI and the Reference Path Tracer
 
 ### 3.1 Material model
