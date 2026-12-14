@@ -39,7 +39,21 @@ void histogramMain(uint3 id : SV_DispatchThreadID, uint index : SV_GroupIndex)
         uint bin = min(uint(t * float(kExposureBins)), kExposureBins - 1);
         float2 ndc = (float2(id.xy) + 0.5) / float2(frame.nativeExtent) * 2.0 - 1.0;
         float weight = lerp(1.0, kCornerWeight, 0.5 * dot(ndc, ndc));
-        InterlockedAdd(gBins[bin], uint(weight * kWeightScale + 0.5));
+        uint count = uint(weight * kWeightScale + 0.5);
+        // Quantize each pixel before summing, preserving the fixed-point histogram exactly.
+        // Flat regions share a bin across a wave and need only one shared-memory atomic.
+        if (WaveActiveAllEqual(bin))
+        {
+            uint total = WaveActiveSum(count);
+            if (WaveIsFirstLane())
+            {
+                InterlockedAdd(gBins[bin], total);
+            }
+        }
+        else
+        {
+            InterlockedAdd(gBins[bin], count);
+        }
     }
     GroupMemoryBarrierWithGroupSync();
     if (index < kExposureBins && gBins[index] != 0)

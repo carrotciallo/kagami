@@ -10,12 +10,18 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
+#include <fstream>
 #include <initializer_list>
+#include <iterator>
+#include <string>
 #include <utility>
+#include <vector>
 
 namespace kagami::test {
 namespace {
@@ -177,6 +183,123 @@ TEST_CASE("Auto-exposure: brightening and darkening steps converge within 0.25 E
     const double darkened = scene.render(scene.bright, frames(1.0) - (frames(1.0) / 2), false);
     CAPTURE(darkened);
     CHECK(std::abs(darkened - bright) <= 0.25);
+}
+
+TEST_CASE("Auto-exposure: weighted histogram matches pixel counts at partial tiles" *
+          doctest::test_suite("gpu-smoke")) {
+    auto device = createDevice();
+    std::ifstream file(std::string(KAGAMI_SHADER_DIR) + "/exposure.spv", std::ios::binary);
+    REQUIRE(file.good());
+    const std::vector<char> bytes((std::istreambuf_iterator<char>(file)),
+                                  std::istreambuf_iterator<char>());
+    REQUIRE(bytes.size() % sizeof(std::uint32_t) == 0);
+    std::vector<std::uint32_t> spirv(bytes.size() / sizeof(std::uint32_t));
+    std::memcpy(spirv.data(), bytes.data(), bytes.size());
+    const auto pipeline =
+        value(device->createComputePipeline({.compute = {spirv, "histogramMain"}}),
+              "create histogram pipeline");
+    for (const platform::Extent extent : {platform::Extent{1, 1}, {17, 19}, {65, 63}, {32, 16}}) {
+        CAPTURE(extent.width);
+        CAPTURE(extent.height);
+        for (const std::uint32_t pattern : {0U, 1U, 2U}) {
+            CAPTURE(pattern);
+            std::array<std::uint32_t, gpu::kExposureBins> expected{};
+            std::vector<std::array<float, 4>> pixels;
+            for (std::uint32_t y = 0; y < extent.height; ++y) {
+                for (std::uint32_t x = 0; x < extent.width; ++x) {
+                    const std::array bins{64U, 32U + ((x + y) % 2) * 64U,
+                                          (x + y * extent.width) % gpu::kExposureBins};
+                    const std::uint32_t bin = bins.at(pattern);
+                    const float ev =
+                        gpu::kExposureMinEv + (static_cast<float>(bin) + 0.5F) *
+                                                  (gpu::kExposureMaxEv - gpu::kExposureMinEv) /
+                                                  static_cast<float>(gpu::kExposureBins);
+                    const float luminance = std::exp2(ev) * 0.125F;
+                    pixels.push_back({luminance, luminance, luminance, 1.0F});
+                    const float nx =
+                        (static_cast<float>(x) + 0.5F) / static_cast<float>(extent.width) * 2.0F -
+                        1.0F;
+                    const float ny =
+                        (static_cast<float>(y) + 0.5F) / static_cast<float>(extent.height) * 2.0F -
+                        1.0F;
+                    const float weight = 1.0F - 0.375F * (nx * nx + ny * ny);
+                    expected.at(bin) += static_cast<std::uint32_t>(weight * 16.0F + 0.5F);
+                }
+            }
+            const auto texture =
+                value(device->createTexture(
+                          {.width = extent.width,
+                           .height = extent.height,
+                           .format = rhi::Format::Rgba32Float,
+                           .usage = rhi::TextureUsage::Storage | rhi::TextureUsage::TransferDst}),
+                      "create histogram input");
+            const auto staging =
+                hostBuffer(*device, pixels.size() * sizeof(pixels[0]), rhi::MemoryLocation::Upload,
+                           rhi::BufferUsage::TransferSrc);
+            upload(*device, staging, std::span<const std::array<float, 4>>(pixels));
+            gpu::FrameConstants constants{};
+            constants.nativeExtent = {extent.width, extent.height};
+            const auto frame = hostBuffer(*device, sizeof(constants), rhi::MemoryLocation::Upload,
+                                          rhi::BufferUsage::Storage);
+            upload(*device, frame, std::span<const gpu::FrameConstants>(&constants, 1));
+            const auto output =
+                hostBuffer(*device, sizeof(expected), rhi::MemoryLocation::Readback,
+                           rhi::BufferUsage::Storage | rhi::BufferUsage::TransferDst);
+            const gpu::ExposureParams params{.frame = device->bufferAddress(frame),
+                                             .histogram = device->bufferAddress(output),
+                                             .radiance = device->storageIndex(texture)};
+            rg::RenderGraph graph(device.get());
+            runFrame(*device, graph, [&](rg::RenderGraph& g) {
+                auto input = g.importTexture(texture, {.name = "histogram input"});
+                const auto src = importBuffer(g, staging, "pixels");
+                const auto scene = importBuffer(g, frame, "constants");
+                auto out = importBuffer(g, output, "bins");
+                {
+                    auto pass = g.addPass(
+                        "upload", rhi::QueueType::Graphics, [src, input](rg::PassContext& c) {
+                            c.commands().copyBufferToTexture(c.buffer(src), 0, c.texture(input));
+                        });
+                    pass.read(src, rg::Access::TransferSrc);
+                    input = pass.write(input, rg::Access::TransferDst);
+                }
+                {
+                    auto pass =
+                        g.addPass("clear", rhi::QueueType::Graphics, [out](rg::PassContext& c) {
+                            c.commands().fillBuffer(c.buffer(out), 0,
+                                                    gpu::kExposureBins * sizeof(std::uint32_t), 0);
+                        });
+                    out = pass.write(out, rg::Access::TransferDst);
+                }
+                {
+                    auto pass = g.addPass("histogram", rhi::QueueType::Graphics,
+                                          [params, pipeline, extent](rg::PassContext& c) {
+                                              c.commands().bindPipeline(pipeline);
+                                              c.commands().pushConstants(params);
+                                              c.commands().dispatch((extent.width + 15) / 16,
+                                                                    (extent.height + 15) / 16, 1);
+                                          });
+                    pass.read(scene, rg::Access::StorageRead, rg::ShaderStages::Compute);
+                    pass.read(input, rg::Access::StorageRead, rg::ShaderStages::Compute);
+                    out = pass.write(out, rg::Access::StorageWrite, rg::ShaderStages::Compute);
+                }
+                exportToHost(g, out);
+                return out;
+            });
+            const auto actual = readback<std::uint32_t>(*device, output);
+            REQUIRE(actual.size() == expected.size());
+            for (std::size_t bin = 0; bin < expected.size(); ++bin) {
+                CAPTURE(bin);
+                CHECK(actual.at(bin) == expected.at(bin));
+            }
+            device->destroyBuffer(output);
+            device->destroyBuffer(frame);
+            device->destroyBuffer(staging);
+            device->destroyTexture(texture);
+        }
+    }
+    device->destroyPipeline(pipeline);
+    unwrap(device->waitIdle(), "retire histogram resources");
+    requireCleanValidation(*device);
 }
 
 } // namespace kagami::test
