@@ -129,14 +129,29 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
     if (!visbuffer) {
         return std::unexpected(visbuffer.error());
     }
+    // Task and mesh stages come from single-entry modules: with several task-payload variables
+    // in one module, NVIDIA's driver hands the mesh stage an empty payload (#148).
+    auto task = loadSpirv(shaderDirectory, "visbuffer_taskMain");
+    if (!task) {
+        return std::unexpected(task.error());
+    }
+    auto meshOpaque = loadSpirv(shaderDirectory, "visbuffer_meshMain");
+    if (!meshOpaque) {
+        return std::unexpected(meshOpaque.error());
+    }
+    auto meshMasked = loadSpirv(shaderDirectory, "visbuffer_meshMaskedMain");
+    if (!meshMasked) {
+        return std::unexpected(meshMasked.error());
+    }
     constexpr std::array kVisFormats{rhi::Format::Rg32Uint, rhi::Format::Rg32Float,
                                      rhi::Format::R8Unorm};
     // Cull mode is dynamic: each draw sets it from its bucket (docs/rendering.md §8.1).
-    const auto createVisBuffer = [&](std::string_view mesh, std::string_view fragment,
+    const auto createVisBuffer = [&](std::span<const std::uint32_t> meshSpirv,
+                                     std::string_view mesh, std::string_view fragment,
                                      std::string_view name) {
         return device->createMeshPipelineAsync(
-            rhi::MeshPipelineDesc{.task = {.spirv = *visbuffer, .entryPoint = "taskMain"},
-                                  .mesh = {.spirv = *visbuffer, .entryPoint = mesh},
+            rhi::MeshPipelineDesc{.task = {.spirv = *task, .entryPoint = "taskMain"},
+                                  .mesh = {.spirv = meshSpirv, .entryPoint = mesh},
                                   .fragment = {.spirv = *visbuffer, .entryPoint = fragment},
                                   .colorFormats = kVisFormats,
                                   .depthFormat = rhi::Format::D32Float,
@@ -145,12 +160,13 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
                                   .depthWrite = true,
                                   .debugName = name});
     };
-    auto opaque = createVisBuffer("meshMain", "fragmentMain", "visbuffer");
+    auto opaque = createVisBuffer(*meshOpaque, "meshMain", "fragmentMain", "visbuffer");
     if (!opaque) {
         return std::unexpected(opaque.error());
     }
     pipelines.visbuffer = *opaque;
-    auto masked = createVisBuffer("meshMaskedMain", "fragmentMaskedMain", "visbuffer_masked");
+    auto masked =
+        createVisBuffer(*meshMasked, "meshMaskedMain", "fragmentMaskedMain", "visbuffer_masked");
     if (!masked) {
         return std::unexpected(masked.error());
     }
@@ -165,8 +181,8 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
     constexpr std::array kTranslucentBlend{rhi::ColorBlend::PremultipliedOver,
                                            rhi::ColorBlend::Max};
     auto translucent = device->createMeshPipelineAsync(rhi::MeshPipelineDesc{
-        .task = {.spirv = *visbuffer, .entryPoint = "taskMain"},
-        .mesh = {.spirv = *visbuffer, .entryPoint = "meshMain"},
+        .task = {.spirv = *task, .entryPoint = "taskMain"},
+        .mesh = {.spirv = *meshOpaque, .entryPoint = "meshMain"},
         .fragment = {.spirv = *translucentSpirv, .entryPoint = "translucentMain"},
         .colorFormats = kTranslucentFormats,
         .colorBlend = kTranslucentBlend,
@@ -182,8 +198,8 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
     // forward pass then tests blended surfaces and particles against.
     constexpr std::array kPrepassFormats{rhi::Format::Rg32Uint, rhi::Format::Rg32Float};
     auto prepass = device->createMeshPipelineAsync(rhi::MeshPipelineDesc{
-        .task = {.spirv = *visbuffer, .entryPoint = "taskMain"},
-        .mesh = {.spirv = *visbuffer, .entryPoint = "meshMain"},
+        .task = {.spirv = *task, .entryPoint = "taskMain"},
+        .mesh = {.spirv = *meshOpaque, .entryPoint = "meshMain"},
         .fragment = {.spirv = *visbuffer, .entryPoint = "fragmentTranslucentMain"},
         .colorFormats = kPrepassFormats,
         .depthFormat = rhi::Format::D32Float,
