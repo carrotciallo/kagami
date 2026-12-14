@@ -20,6 +20,9 @@ static const uint kEncodingPq = 1u;
 static const uint kEncodingScrgb = 2u;
 static const uint kLookAces = 0u;
 static const uint kLookAgx = 1u;
+static const uint kExposureBins = 128u;
+static const float kExposureMinEv = -8.0;
+static const float kExposureMaxEv = 20.0;
 
 struct VisBufferParams
 {
@@ -439,4 +442,12 @@ struct PickParams
     FrameConstants* frame;
     PickResult* result;
     uint2 pixel;
+};
+
+struct ExposureParams
+{
+    FrameConstants* frame;
+    uint* histogram;
+    uint radiance;
+    uint padding;
 };

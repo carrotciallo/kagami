@@ -108,6 +108,9 @@ Renderer::Impl::~Impl() {
     device->destroyBuffer(translucentGain.buffer);
     device->destroyBuffer(radianceCache);
     device->destroyBuffer(cacheStaging);
+    for (const rhi::BufferHandle buffer : autoExposure.histograms) {
+        device->destroyBuffer(buffer);
+    }
     for (const AcesBuffer& entry : aces) {
         device->destroyBuffer(entry.buffer);
     }
@@ -266,6 +269,7 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
         ComputeEntry{"motion_blur", "motionResolveMain", &pipelines.motionResolve},
         ComputeEntry{"output", "drtMain", &pipelines.drt},
         ComputeEntry{"output", "encodeMain", &pipelines.encode},
+        ComputeEntry{"exposure", "histogramMain", &pipelines.exposure},
         ComputeEntry{"pick", "pickMain", &pipelines.pick},
         ComputeEntry{"bsdf_luts", "bsdfLutsMain", &pipelines.bsdfLuts},
         ComputeEntry{"reference_pt", "referenceMain", &pipelines.reference},

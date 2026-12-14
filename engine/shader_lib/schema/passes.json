@@ -102,6 +102,22 @@
       "name": "kLookAgx",
       "type": "uint32",
       "value": 1
+    },
+    {
+      "name": "kExposureBins",
+      "type": "uint32",
+      "value": 128,
+      "doc": "Auto-exposure histogram bins over [kExposureMinEv, kExposureMaxEv] (docs/rendering.md §11)."
+    },
+    {
+      "name": "kExposureMinEv",
+      "type": "float",
+      "value": -8.0
+    },
+    {
+      "name": "kExposureMaxEv",
+      "type": "float",
+      "value": 20.0
     }
   ],
   "structs": [
@@ -1522,6 +1538,34 @@
           "name": "pixel",
           "type": "uint2",
           "doc": "Native (output) pixel."
+        }
+      ]
+    },
+    {
+      "name": "ExposureParams",
+      "gpu": true,
+      "push_constant": true,
+      "fields": [
+        {
+          "name": "frame",
+          "type": "address",
+          "pointee": "FrameConstants",
+          "doc": "FrameConstants"
+        },
+        {
+          "name": "histogram",
+          "type": "address",
+          "pointee": "uint",
+          "doc": "kExposureBins center-weighted pixel counts of EV100 = log2(luminance * 100 / 12.5), 1/16 fixed point, cleared each frame."
+        },
+        {
+          "name": "radiance",
+          "type": "uint32",
+          "doc": "Storage slot of the native linear Rec.2020 radiance (cd/m^2)."
+        },
+        {
+          "name": "padding",
+          "type": "uint32"
         }
       ]
     }

@@ -467,7 +467,7 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     constants.sky = base + layout.sky;
     const auto& environment = frame.environment.radiance;
     constants.environment = {environment[0], environment[1], environment[2]};
-    constants.exposure = 1.0F / (1.2F * std::exp2(frame.camera.ev100));
+    constants.exposure = 1.0F / (1.2F * std::exp2(autoExposure.frameEv100));
     constants.extent = {extent.width, extent.height};
     constants.jitter = jitter;
     constants.prevJitter = prevJitter;
