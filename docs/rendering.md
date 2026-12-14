@@ -1929,13 +1929,26 @@ The second batch covers views 2, 10, 11, 13 and the bloom, flare and tilt-shift 
 - The spotlight view shows, 3 m apart, a plain cone, a synthetic IES profile (a 7° core and a
   ring at 28°) and a four-pane gobo that also falls on a sphere.
 - `kagami_mirror0 --bloom X --flare X --glare X` sets the bloom, flare and glare intensities (default 0, off);
-  `gallery_post_bloom` is captured with `--bloom 0.04 --flare 0.002`.
+  `gallery_post_bloom` is captured with `--bloom 0.04 --flare 0.002`, and again with
+  `--bloom 0.04 --glare 0.05 --vignette 1` for glare (six blades: three spike lines) and
+  vignette.
 - `--animate` runs one simulation tick before each Temporal capture frame; Converge frames
   always see a frozen world. `gallery_particles` (view 15: embers behind and smoke in front of
   the glass spheres, at dusk) needs it, and its Converge reference has no particles, because
   Converge frames do not draw them. Particles behind glass vanish rather than refract, because
   refraction rays do not see particles.
-- Motion blur blurs camera motion only, so it needs a camera path, which captures do not have yet.
+- View 12 is the default Mirror-0 scene (`kagami_mirror0 --capture <out>`). Its Temporal capture
+  shows mottled seams along the wall corners that the Converge reference does not have.
+- `--pan X` yaws the camera about +Y at X rad/s over the Temporal frames (60 per second). The path
+  ends at the scene camera, so the last Temporal frame shares the Converge view while it still
+  moves. `gallery_post_motion` (the bloom scene with a 180° shutter) is captured with
+  `--pan 1 --bloom 0.04` for the motion-blur part of view 16. The Converge reference is the still
+  view, without blur.
+- The pan turns only the rendered view (`Session::setViewTurn`). Moving the camera with a world
+  edit (`SetCamera`) bumps `World::revision()`, which restarts every renderer history, so each
+  panned frame would start from scratch. Under a 1 rad/s pan, the frame-64 RMSE against Converge
+  (SDR gray) is 13.81 on `gallery_post_bloom` and 6.17 on Mirror-0, against 12.63 and 5.71 for
+  the still view.
 
 **VLM gate** (Charter §22): a multimodal model checks each set against a fixed checklist:
 - fireflies, ghosting, light leaks, banding;

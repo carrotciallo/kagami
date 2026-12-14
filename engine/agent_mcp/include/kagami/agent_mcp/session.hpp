@@ -115,6 +115,13 @@ public:
     }
     /// DRT look of the frames renderView() draws (SDR, docs/rendering.md §10.3).
     void setLook(renderer::DrtLook look) noexcept { look_ = look; }
+    /// Turns the view of the frames renderView() draws without editing the world: `current` and
+    /// `previous` pre-multiply the scene camera's rotation for the frame and for its motion
+    /// vectors. A world edit (SetCamera) would restart every renderer history instead.
+    void setViewTurn(Quat current, Quat previous) noexcept {
+        turn_ = current;
+        previousTurn_ = previous;
+    }
 
 private:
     struct ToolCall;
@@ -157,6 +164,8 @@ private:
     float glare_ = 0.0F;
     float vignette_ = 0.0F;
     renderer::DrtLook look_ = renderer::DrtLook::Aces;
+    Quat turn_{0.0F, 0.0F, 0.0F, 1.0F};
+    Quat previousTurn_{0.0F, 0.0F, 0.0F, 1.0F};
     std::size_t transactionCommands_ = 0;
     std::chrono::steady_clock::time_point transactionStart_;
 };
