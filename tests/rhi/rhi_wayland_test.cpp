@@ -57,6 +57,8 @@ public:
     ~SwapchainCleanup() { reset(); }
     SwapchainCleanup(const SwapchainCleanup&) = delete;
     SwapchainCleanup& operator=(const SwapchainCleanup&) = delete;
+    SwapchainCleanup(SwapchainCleanup&&) = delete;
+    SwapchainCleanup& operator=(SwapchainCleanup&&) = delete;
 
     void reset() {
         device_.destroySwapchain(handle_);
