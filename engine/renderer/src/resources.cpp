@@ -111,8 +111,8 @@ Renderer::Impl::~Impl() {
     device->destroyBuffer(translucentGain.buffer);
     device->destroyBuffer(radianceCache);
     device->destroyBuffer(cacheStaging);
-    for (const rhi::BufferHandle buffer : aces) {
-        device->destroyBuffer(buffer);
+    for (const AcesBuffer& entry : aces) {
+        device->destroyBuffer(entry.buffer);
     }
     device->destroyBuffer(bsdfLuts);
     device->destroySampler(sampler);

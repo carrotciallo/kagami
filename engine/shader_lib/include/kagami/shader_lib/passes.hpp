@@ -40,6 +40,9 @@ inline constexpr std::uint32_t kViewInstanceIds = 1U;
 inline constexpr std::uint32_t kEncodingSrgb = 0U;
 inline constexpr std::uint32_t kEncodingPq = 1U;
 inline constexpr std::uint32_t kEncodingScrgb = 2U;
+/// DrtParams::look
+inline constexpr std::uint32_t kLookAces = 0U;
+inline constexpr std::uint32_t kLookAgx = 1U;
 
 struct VisBufferParams {
     DeviceAddress frame; ///< FrameConstants
@@ -619,16 +622,22 @@ struct DrtParams {
     std::uint32_t visibility;
     std::uint32_t hudless; ///< Rgba16Float display-linear cd/m².
     std::uint32_t view; ///< kView*
+    std::uint32_t look; ///< kLook*
+    float vignette; ///< Radiance times cos^(4 vignette) of the angle off the view axis: 0 is off, 1 the natural cos^4 falloff.
+    Float2 tanHalfFov; ///< tan of the horizontal and vertical half fields of view.
 };
 
 static_assert(kIsGpuPod<DrtParams>);
-static_assert(sizeof(DrtParams) == 32 && alignof(DrtParams) == 8);
+static_assert(sizeof(DrtParams) == 48 && alignof(DrtParams) == 8);
 static_assert(offsetof(DrtParams, frame) == 0);
 static_assert(offsetof(DrtParams, aces) == 8);
 static_assert(offsetof(DrtParams, radiance) == 16);
 static_assert(offsetof(DrtParams, visibility) == 20);
 static_assert(offsetof(DrtParams, hudless) == 24);
 static_assert(offsetof(DrtParams, view) == 28);
+static_assert(offsetof(DrtParams, look) == 32);
+static_assert(offsetof(DrtParams, vignette) == 36);
+static_assert(offsetof(DrtParams, tanHalfFov) == 40);
 static_assert(sizeof(DrtParams) <= kPushConstantSize);
 
 /// Temporal anti-aliasing and upscaling, internal to native (docs/rendering.md §7.2; shaders/taau.slang).
@@ -1143,15 +1152,18 @@ inline constexpr std::array<reflect::FieldInfo, 9> kMotionBlurParamsFields{{
 }};
 inline constexpr reflect::TypeInfo kMotionBlurParamsInfo{.name = "MotionBlurParams", .size = 40, .alignment = 8, .fields = kMotionBlurParamsFields};
 
-inline constexpr std::array<reflect::FieldInfo, 6> kDrtParamsFields{{
+inline constexpr std::array<reflect::FieldInfo, 9> kDrtParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
     {.name = "aces", .kind = reflect::FieldKind::Address, .offset = 8, .size = 8, .count = 0},
     {.name = "radiance", .kind = reflect::FieldKind::UInt32, .offset = 16, .size = 4, .count = 0},
     {.name = "visibility", .kind = reflect::FieldKind::UInt32, .offset = 20, .size = 4, .count = 0},
     {.name = "hudless", .kind = reflect::FieldKind::UInt32, .offset = 24, .size = 4, .count = 0},
     {.name = "view", .kind = reflect::FieldKind::UInt32, .offset = 28, .size = 4, .count = 0},
+    {.name = "look", .kind = reflect::FieldKind::UInt32, .offset = 32, .size = 4, .count = 0},
+    {.name = "vignette", .kind = reflect::FieldKind::Float, .offset = 36, .size = 4, .count = 0},
+    {.name = "tanHalfFov", .kind = reflect::FieldKind::Float2, .offset = 40, .size = 8, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kDrtParamsInfo{.name = "DrtParams", .size = 32, .alignment = 8, .fields = kDrtParamsFields};
+inline constexpr reflect::TypeInfo kDrtParamsInfo{.name = "DrtParams", .size = 48, .alignment = 8, .fields = kDrtParamsFields};
 
 inline constexpr std::array<reflect::FieldInfo, 11> kTaauParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},

@@ -105,11 +105,15 @@ public:
     void setUpscaling(const renderer::Upscaling& upscaling) noexcept { upscaling_ = upscaling; }
     /// GI sampling rate of the frames renderView() draws (docs/rendering.md §5.2.1).
     void setGiRate(renderer::GiRate rate) noexcept { giRate_ = rate; }
-    /// Bloom and lens-flare intensities of the frames renderView() draws (docs/rendering.md §11).
-    void setPost(float bloom, float flare) noexcept {
+    /// Bloom, lens-flare and vignette intensities of the frames renderView() draws
+    /// (docs/rendering.md §11).
+    void setPost(float bloom, float flare, float vignette) noexcept {
         bloom_ = bloom;
         flare_ = flare;
+        vignette_ = vignette;
     }
+    /// DRT look of the frames renderView() draws (SDR, docs/rendering.md §10.3).
+    void setLook(renderer::DrtLook look) noexcept { look_ = look; }
 
 private:
     struct ToolCall;
@@ -149,6 +153,8 @@ private:
     renderer::GiRate giRate_ = renderer::GiRate::Full;
     float bloom_ = 0.0F;
     float flare_ = 0.0F;
+    float vignette_ = 0.0F;
+    renderer::DrtLook look_ = renderer::DrtLook::Aces;
     std::size_t transactionCommands_ = 0;
     std::chrono::steady_clock::time_point transactionStart_;
 };

@@ -17,6 +17,7 @@ namespace kagami::color {
 struct Chromaticity {
     double x = 0.0;
     double y = 0.0;
+    bool operator==(const Chromaticity&) const = default;
 };
 
 struct RgbColorSpace {
@@ -24,6 +25,7 @@ struct RgbColorSpace {
     Chromaticity green;
     Chromaticity blue;
     Chromaticity white;
+    bool operator==(const RgbColorSpace&) const = default;
 };
 
 inline constexpr Chromaticity kWhiteD65{0.3127, 0.3290};
@@ -32,6 +34,8 @@ inline constexpr Chromaticity kWhiteAces{0.32168, 0.33767};
 
 /// ITU-R BT.709 / sRGB primaries.
 inline constexpr RgbColorSpace kRec709{{0.640, 0.330}, {0.300, 0.600}, {0.150, 0.060}, kWhiteD65};
+/// P3-D65 (Display P3) primaries: the limiting gamut of the ACES HDR presets.
+inline constexpr RgbColorSpace kP3D65{{0.680, 0.320}, {0.265, 0.690}, {0.150, 0.060}, kWhiteD65};
 /// ITU-R BT.2020 primaries (the engine working space).
 inline constexpr RgbColorSpace kRec2020{{0.708, 0.292}, {0.170, 0.797}, {0.131, 0.046}, kWhiteD65};
 /// ACES AP0 primaries (ACES2065-1).

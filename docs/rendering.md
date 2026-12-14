@@ -1439,10 +1439,18 @@ The ACES 2.0 output transforms come from `aces-core` (Apache-2.0, Charter §11.2
 | :--- | ---: | :--- | :--- |
 | SDR | 100 nits | Rec.709 | sRGB |
 | HDR 500 / 1000 / 2000 / 4000 | as named | P3-D65 | PQ, scRGB |
-| HDR 1000 Rec.2020 | 1000 nits | Rec.2020 | PQ, scRGB. This is the current Mirror-0 preset |
+| HDR 1000 Rec.2020 | 1000 nits | Rec.2020 | PQ, scRGB. The default when `FrameTarget::displayTransform` is unset |
 | Matched | the queried peak, clamped to [400, 4000] nits | the display's `target_primaries` if reported, else P3-D65 | PQ, scRGB |
 
-Each preset is checked against the existing OCIO reference test at 5 test colors.
+`renderer::drtPreset(preset, look, displayPeakNits, displayPrimaries)` builds a
+`DisplayTransform { peakNits, limiting, look }` for `FrameTarget::displayTransform`. An SDR target
+accepts only the SDR transform; HDR peaks must lie in [203, 10000] nits. The renderer creates one
+host-visible `AcesParams` buffer per (peak, limiting primaries, SDR/HDR) on first use
+(`display.cpp`). `kagami_mirror0` takes `--drt` (HDR windows, with Matched fed from
+`Window::displayColorInfo()`) and `--look aces|agx`.
+
+Each P3-D65 preset is checked against PyOpenColorIO 2.6.0 at 5 test colors within one 10-bit PQ
+code (`renderer_color_test.cpp`).
 
 **AgX and AgX-HDR** (§17 Q2) are selectable looks, implemented in-house from the published
 construction:
@@ -1458,6 +1466,11 @@ No third-party AgX code or configuration is copied. Of the candidate references,
 `EaryChow/AgX` carry no license, and Blender's is GPL. A CPU test checks monotonicity, neutral-axis
 neutrality and convergence to the peak without exceeding it. The initial independent
 primary inset/outset parameters adopted in PR #35 remain subject to M8 image calibration.
+
+The `drt` pass ports both looks to `shaders/common/agx.slang`, taking the matrices and the
+mid-grey tangent from `AcesParams`. SDR AgX scales its [0, 1] output to 100 nits and clips to
+Rec.709; AgX-HDR outputs Rec.2020 nits with 203-nit paper white. A GPU test matches the CPU
+functions within one code in 8-bit sRGB and 10-bit PQ. AgX ignores the limiting primaries.
 
 `PaperWhiteNits` stays at 203 for Phase 8.
 
@@ -1486,7 +1499,7 @@ default except exposure, and every effect is quality-gated.
 | Bloom | `FrameDesc::bloom` (0 off; about 0.04 typical). Six f32 levels from half resolution down, each the previous halved and rounded up with a 4×4 `[1 3 3 1]` tent; summed back up as `up_i = down_i + bilinear(up_{i+1})` on the exact 2× grid; composited as `lerp(scene, bilinear(up_0) / 6, intensity)` into the native radiance. Each filter keeps the mean, so the composite conserves energy except what the coarsest levels smear past the border (measurable only on images far below 480×270). Storage loads, no sampler: 6 down, 5 up and 1 composite pass (`post.cpp`), about 0.16 ms at 1440p (RX 7900 XT, `kagami_mirror0 --perf`) |
 | Glare | Aperture-diffraction starburst (blade count from `Camera`) applied to the bloom mips |
 | Flare | `FrameDesc::flare` (0 off; callers enable it on High and Ultra only). Four ghosts through the native center at scales −2, −1, −0.5 and 0.6: ghost k at p shows bloom level 1 at `c + (p − c) / s_k`, divided by `s_k²` so each keeps its energy, and `lerp(scene, mean(ghosts), intensity)` takes that energy from the image. Light whose ghost lands off screen is lost. One `flare` pass before `bloom_up`; flare alone builds only bloom levels 0 and 1, about 0.15 ms at 1440p (RX 7900 XT, `kagami_mirror0 --perf`) |
-| Vignette | Natural `cos⁴` falloff from the field of view, plus an artistic strength; inside `drt` |
+| Vignette | `FrameDesc::vignette` (0 off): the scene radiance times `cos^(4·vignette)` of the angle between the pixel's ray and the view axis, so 1 is the natural `cos⁴` falloff of the field of view; applied in `drt` before the tone scale |
 | DoF / tilt-shift | `Camera` `fNumber` > 0 (0, the default, is a pinhole). Thin-lens CoC radius `cocScale · (1 − z_f / z) / (z_f − f)` in native pixels from focal length, f-number, focus distance and `verticalFov` (sensor height), with `z_f` where the pixel's ray meets the focus plane, tilted by `tiltShift`; sky at infinity. Four passes (`dof.slang`, `post.cpp`) before flare and bloom: `dof_prepare` (half resolution; CoC from the internal position, the far field eroded by one pixel against edge halos, radiance of the chosen layer only), `dof_tiles` (8×8 max \|CoC\|), `dof_gather` (48-sample golden spiral over the 3×3-tile radius, at most 16 half pixels; far samples weighted by their CoC capped at the center's, near samples scattered by area into a premultiplied coverage layer) and `dof_composite` (native; bilateral far upsample, sharp below 1 px CoC, near over by coverage). About 0.6 ms at 1440p, f/1.4 (RX 7900 XT, `kagami_mirror0 --perf`) |
 | Motion blur | `Camera` `shutterAngle` > 0 (radians of the frame period; 0, the default, disables it). Four passes (`motion_blur.slang`, `post.cpp`) after DoF: `motion_prepare` (native blur vector = internal motion × `shutterAngle / 2π`, at most 40 px, the sky reprojecting its view direction; Rgba16Float with the inverse distance), `motion_tiles` (longest vector per 20 px tile, one workgroup each), `motion_blur` (mean of 8 dithered samples along the longest vector of the 3×3 tiles: a sample in front whose motion sweeps over the pixel, or behind and uncovered by the pixel's motion, shows its color, otherwise the pixel's own, which is an energy-preserving box filter for moving objects over a still background) and `motion_resolve` (copies the result back). Both skip pixels whose neighborhood moves under half a pixel, so a static scene is bit-identical. About 0.15 ms at 1440p on a static frame and 0.5 ms when everything moves (RX 7900 XT, `kagami_mirror0 --perf`) |
 
@@ -1497,9 +1510,10 @@ yaw, radians). Their defaults disable DoF and motion blur. The Mirror-0 fly came
 and takes the lens and shutter from the scene.
 
 **Gates**:
-- bloom and flare energy conserved within 1 % (`renderer_color_test.cpp`, 480×270);
-- an in-focus plane under DoF has FLIP ≤ 0.01 against the no-DoF image, and an in-focus emitter keeps its neighborhood within 1 % while far and near emitters blur (`renderer_color_test.cpp`);
-- a static scene under motion blur is unchanged (bit-identical), and a moving emitter smears along its motion only, keeping its energy within 1 % (`renderer_color_test.cpp`);
+- bloom and flare energy conserved within 1 % (`renderer_post_test.cpp`, 480×270);
+- an in-focus plane under DoF has FLIP ≤ 0.01 against the no-DoF image, and an in-focus emitter keeps its neighborhood within 1 % while far and near emitters blur (`renderer_post_test.cpp`);
+- a static scene under motion blur is unchanged (bit-identical), and a moving emitter smears along its motion only, keeping its energy within 1 % (`renderer_post_test.cpp`);
+- a vignetted corner pixel matches the same scene with its emission scaled by `cos⁴` within one PQ code (`renderer_color_test.cpp`);
 - auto-exposure converges to within 0.25 EV of the histogram target in 3 time constants;
 - everything else is covered by the gallery (§15).
 

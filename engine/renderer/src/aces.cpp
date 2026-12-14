@@ -7,6 +7,7 @@
 
 #include "aces.hpp"
 
+#include <kagami/core/agx.hpp>
 #include <kagami/core/color.hpp>
 #include <kagami/core/math.hpp>
 
@@ -634,8 +635,8 @@ gpu::Float3x3 toGpu(const M3& m) {
 
 } // namespace
 
-gpu::AcesParams makeAcesParams(double peakLuminance,
-                               const color::RgbColorSpace& limitingPrimaries) {
+gpu::AcesParams makeAcesParams(double peakLuminance, const color::RgbColorSpace& limitingPrimaries,
+                               const color::RgbColorSpace& encodingPrimaries) {
     Odt p;
     p.peak = peakLuminance;
     p.input = makeJMhParams(color::kAcesAp0);
@@ -701,6 +702,12 @@ gpu::AcesParams makeAcesParams(double peakLuminance,
         out.cusps[i] = {f(cusps[i][0]), f(cusps[i][1]), f(cusps[i][2])};
         out.upperHullGamma[i] = f(gamma[i]);
     }
+    out.limitToEncoding = toGpu(color::rgbToRgb(limitingPrimaries, encodingPrimaries).m);
+    out.workingToEncoding = toGpu(color::rgbToRgb(color::kRec2020, encodingPrimaries).m);
+    out.agxInset = toGpu(color::detail::agxInset().m);
+    out.agxOutset = toGpu(color::detail::agxOutset().m);
+    out.agxMidOutput = f(color::detail::agxMidOutput());
+    out.agxMidSlope = f(color::detail::agxMidSlope());
     return out;
 }
 

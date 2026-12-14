@@ -407,8 +407,15 @@ struct Renderer::Impl {
     /// Set once the first frame has waited for every pipeline build.
     bool pipelinesReady = false;
     rhi::SamplerHandle sampler;
-    rhi::SamplerHandle clampSampler;         ///< Linear, clamp to edge: sky LUTs and fog volumes.
-    std::array<rhi::BufferHandle, 2> aces{}; ///< AcesParams for Sdr and Hdr10 (host-visible).
+    rhi::SamplerHandle clampSampler; ///< Linear, clamp to edge: sky LUTs and fog volumes.
+    /// AcesParams of one display transform and output primaries (host-visible).
+    struct AcesBuffer {
+        float peakNits = 0.0F;
+        color::RgbColorSpace limiting;
+        bool hdr = false;
+        rhi::BufferHandle buffer;
+    };
+    std::vector<AcesBuffer> aces; ///< Created on first use by acesParams().
     /// BSDF compensation LUTs (docs/rendering.md §3.1), written by the first frame's bsdf_luts
     /// pass.
     rhi::BufferHandle bsdfLuts;
@@ -675,7 +682,16 @@ private:
     void declareTranslucent(bool reset);
     void declareRefraction(rg::TextureId& translucent, bool reset);
     void declareBlending(rg::TextureId& translucent);
-    void declareOutput(const FrameDesc& frame, const FrameTarget& target);
+    /// Device address of the AcesParams of `transform` on an SDR or HDR encoding.
+    [[nodiscard]] Result<std::uint64_t> acesParams(const DisplayTransform& transform, bool hdr);
+    struct OutputSetup {
+        DisplayTransform transform;
+        std::uint64_t acesAddress = 0;
+    };
+    /// Validates the target and resolves its display transform and AcesParams.
+    [[nodiscard]] Result<OutputSetup> prepareOutput(const FrameTarget& target);
+    void declareOutput(const FrameDesc& frame, const FrameTarget& target,
+                       const OutputSetup& output);
     /// After a frame executes: marks what it wrote and flips the history parity.
     void commitHistories(Accumulation accumulation);
     [[nodiscard]] Result<ReadbackLayout> declareReadbacks(const FrameTarget& target,
