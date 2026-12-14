@@ -44,6 +44,10 @@ private:
                                         const renderer::Placement& current,
                                         const renderer::Placement& previous,
                                         const AssetLibrary& assets, renderer::Renderer& renderer);
+    /// Appends `decal` at `placement` to decals_, with its material created or updated in place.
+    [[nodiscard]] Result<void> addDecal(Entity entity, const Decal& decal,
+                                        const renderer::Placement& placement,
+                                        const AssetLibrary& assets, renderer::Renderer& renderer);
     [[nodiscard]] renderer::Placement previousOf(std::uint64_t key,
                                                  const renderer::Placement& current) const;
     /// Fills emitters_ bindings: every emitter entity with its resolved texture. Runs before
@@ -66,8 +70,25 @@ private:
     };
     /// One rect-light proxy material per light entity, updated in place when emission changes.
     std::map<std::uint64_t, ProxyMaterial> proxyMaterials_;
-    /// Materials of removed rect lights, reused by the next new ones. Each frame copies the
-    /// material tables, so an update never reaches a frame in flight.
+    /// What a decal material is built from; a change updates the material in place.
+    struct DecalLook {
+        std::array<float, 4> color{};
+        float roughness = 0.0F;
+        float metallic = 0.0F;
+        renderer::ImageId texture;
+        renderer::ImageId normal;
+        bool operator==(const DecalLook&) const = default;
+    };
+    struct DecalMaterial {
+        renderer::MaterialId id;
+        DecalLook look;
+        bool seen = false; ///< Used by the build in progress.
+    };
+    /// One material per decal entity (docs/rendering.md §14).
+    std::map<std::uint64_t, DecalMaterial> decalMaterials_;
+    std::vector<renderer::DecalDesc> decals_;
+    /// Materials of removed rect lights and decals, reused by the next new ones. Each frame
+    /// copies the material tables, so an update never reaches a frame in flight.
     std::vector<renderer::MaterialId> freeProxies_;
     std::optional<std::uint64_t> revision_;
     struct Particle {

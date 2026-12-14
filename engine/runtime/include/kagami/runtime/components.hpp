@@ -26,7 +26,7 @@
 namespace kagami::runtime {
 
 /// Schema version for runtime records.
-inline constexpr std::uint32_t kSchemaVersion = 8U;
+inline constexpr std::uint32_t kSchemaVersion = 9U;
 
 /// Light::kind; lights emit along their local -Z, rect lights span local X/Y.
 // NOLINTNEXTLINE(performance-enum-size): schema enums are 4-byte fields
@@ -403,6 +403,48 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] ParticleEmi
     value.texture.high = in.u64(); value.texture.low = in.u64();
 }
 
+struct Decal {
+    Vec3 color{Vec3{1.0F, 1.0F, 1.0F}}; ///< Base-color factor, linear Rec.709 like glTF, 0..1.
+    float opacity{1.0F}; ///< 0..1, times the texture's alpha.
+    float roughness{0.5F}; ///< Perceptual, 0..1.
+    float metallic{0.0F}; ///< 0..1.
+    float angleFade{1.0F}; ///< Radians from the projection axis up to which the decal is opaque, 0..pi/2; it fades to 0 at pi/2.
+    std::uint32_t padding{};
+    Guid texture{}; ///< Manifest GUID of an sRGB RGBA texture multiplying color and opacity; null is none.
+    Guid normalTexture{}; ///< Manifest GUID of a tangent-space normal map; null is none.
+};
+
+static_assert(std::is_trivially_copyable_v<Decal> && std::is_standard_layout_v<Decal>);
+static_assert(sizeof(Decal) == 64 && alignof(Decal) == 8);
+static_assert(offsetof(Decal, color) == 0);
+static_assert(offsetof(Decal, opacity) == 12);
+static_assert(offsetof(Decal, roughness) == 16);
+static_assert(offsetof(Decal, metallic) == 20);
+static_assert(offsetof(Decal, angleFade) == 24);
+static_assert(offsetof(Decal, padding) == 28);
+static_assert(offsetof(Decal, texture) == 32);
+static_assert(offsetof(Decal, normalTexture) == 48);
+
+inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const Decal& value) {
+    out.f32(value.color.x); out.f32(value.color.y); out.f32(value.color.z);
+    out.f32(value.opacity);
+    out.f32(value.roughness);
+    out.f32(value.metallic);
+    out.f32(value.angleFade);
+    out.u64(value.texture.high); out.u64(value.texture.low);
+    out.u64(value.normalTexture.high); out.u64(value.normalTexture.low);
+}
+
+inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] Decal& value) {
+    value.color.x = in.f32(); value.color.y = in.f32(); value.color.z = in.f32();
+    value.opacity = in.f32();
+    value.roughness = in.f32();
+    value.metallic = in.f32();
+    value.angleFade = in.f32();
+    value.texture.high = in.u64(); value.texture.low = in.u64();
+    value.normalTexture.high = in.u64(); value.normalTexture.low = in.u64();
+}
+
 /// The viewer.
 struct Camera {
     Vec3d position{Vec3d{0.0, 0.0, 0.0}};
@@ -634,6 +676,18 @@ inline constexpr std::array<reflect::FieldInfo, 13> kParticleEmitterFields{{
 }};
 inline constexpr reflect::TypeInfo kParticleEmitterInfo{.name = "ParticleEmitter", .size = 96, .alignment = 8, .fields = kParticleEmitterFields};
 
+inline constexpr std::array<reflect::FieldInfo, 8> kDecalFields{{
+    {.name = "color", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0},
+    {.name = "opacity", .kind = reflect::FieldKind::Float, .offset = 12, .size = 4, .count = 0},
+    {.name = "roughness", .kind = reflect::FieldKind::Float, .offset = 16, .size = 4, .count = 0},
+    {.name = "metallic", .kind = reflect::FieldKind::Float, .offset = 20, .size = 4, .count = 0},
+    {.name = "angleFade", .kind = reflect::FieldKind::Float, .offset = 24, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 28, .size = 4, .count = 0},
+    {.name = "texture", .kind = reflect::FieldKind::Guid, .offset = 32, .size = 16, .count = 0},
+    {.name = "normalTexture", .kind = reflect::FieldKind::Guid, .offset = 48, .size = 16, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kDecalInfo{.name = "Decal", .size = 64, .alignment = 8, .fields = kDecalFields};
+
 inline constexpr std::array<reflect::FieldInfo, 11> kCameraFields{{
     {.name = "position", .kind = reflect::FieldKind::Double3, .offset = 0, .size = 24, .count = 0},
     {.name = "rotation", .kind = reflect::FieldKind::Quat, .offset = 24, .size = 16, .count = 0},
@@ -664,7 +718,7 @@ inline constexpr std::array<reflect::FieldInfo, 4> kFogFields{{
 inline constexpr reflect::TypeInfo kFogInfo{.name = "Fog", .size = 24, .alignment = 4, .fields = kFogFields};
 
 /// Every struct of engine/runtime/schema/components.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 15> kComponentsTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 16> kComponentsTypes{{
     &kNameInfo,
     &kTransformInfo,
     &kPreviousTransformInfo,
@@ -677,6 +731,7 @@ inline constexpr std::array<const reflect::TypeInfo*, 15> kComponentsTypes{{
     &kScriptInfo,
     &kScriptStateInfo,
     &kParticleEmitterInfo,
+    &kDecalInfo,
     &kCameraInfo,
     &kEnvironmentInfo,
     &kFogInfo,
@@ -684,7 +739,7 @@ inline constexpr std::array<const reflect::TypeInfo*, 15> kComponentsTypes{{
 
 } // namespace reflection
 
-inline constexpr std::array<reflect::TypeOps, 12> kComponents{{
+inline constexpr std::array<reflect::TypeOps, 13> kComponents{{
     {.info = &reflection::kNameInfo,
      .construct = [](void* target) { new (target) Name{}; },
      .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const Name*>(value)); },
@@ -733,6 +788,10 @@ inline constexpr std::array<reflect::TypeOps, 12> kComponents{{
      .construct = [](void* target) { new (target) ParticleEmitter{}; },
      .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const ParticleEmitter*>(value)); },
      .read = [](BinaryReader& in, void* value) { read(in, *static_cast<ParticleEmitter*>(value)); }},
+    {.info = &reflection::kDecalInfo,
+     .construct = [](void* target) { new (target) Decal{}; },
+     .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const Decal*>(value)); },
+     .read = [](BinaryReader& in, void* value) { read(in, *static_cast<Decal*>(value)); }},
 }};
 
 template <>
@@ -759,6 +818,8 @@ template <>
 inline constexpr std::uint32_t kComponentId<ScriptState> = 10;
 template <>
 inline constexpr std::uint32_t kComponentId<ParticleEmitter> = 11;
+template <>
+inline constexpr std::uint32_t kComponentId<Decal> = 12;
 
 inline constexpr std::array<reflect::TypeOps, 3> kResources{{
     {.info = &reflection::kCameraInfo,

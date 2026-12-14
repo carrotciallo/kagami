@@ -146,6 +146,7 @@ Result<void> validateEntity(const Registry& registry, Entity entity) {
                              }),
         checkComponent<ParticleEmitter>(registry, entity, "ParticleEmitter",
                                         validateParticleEmitter),
+        checkComponent<Decal>(registry, entity, "Decal", validateDecal),
         checkComponent<Script>(
             registry, entity, "Script",
             [](const Script& script) -> Result<void> {
@@ -191,7 +192,25 @@ Result<void> validateLoaded(const Registry& registry) {
             return makeError(ErrorCode::InvalidArgument, "a world holds at most one Sun light");
         }
     }
+    if (decalCount(registry) > kMaxDecals) {
+        return makeError(ErrorCode::InvalidArgument, "a world holds at most 64 decals");
+    }
     return {};
+}
+
+Result<void> validateNewDecal(const Registry& registry, const Decal& decal) {
+    if (auto valid = validateDecal(decal); !valid) {
+        return valid;
+    }
+    if (decalCount(registry) >= kMaxDecals) {
+        return makeError(ErrorCode::InvalidArgument, "a world holds at most 64 decals");
+    }
+    return {};
+}
+
+std::size_t decalCount(const Registry& registry) {
+    return static_cast<std::size_t>(std::ranges::count_if(
+        registry.entities(), [&](Entity e) { return registry.get<Decal>(e) != nullptr; }));
 }
 
 Result<void> validateSpinBody(const RigidBody* body, const Character* character) {
@@ -221,6 +240,21 @@ Result<void> validateParticleEmitter(const ParticleEmitter& emitter) {
                          "particle emitter needs rate >= 0, lifetime > 0, rate * lifetime <= "
                          "4096, speed >= 0, coneAngle in [0, pi], finite acceleration, positive "
                          "sizes, colors and opacities in [0, 1] and non-negative emission");
+    }
+    return {};
+}
+
+Result<void> validateDecal(const Decal& decal) {
+    const auto unit = [](float v) { return std::isfinite(v) && v >= 0.0F && v <= 1.0F; };
+    const Vec3& c = decal.color;
+    const bool valid = unit(c.x) && unit(c.y) && unit(c.z) && unit(decal.opacity) &&
+                       unit(decal.roughness) && unit(decal.metallic) &&
+                       std::isfinite(decal.angleFade) && decal.angleFade >= 0.0F &&
+                       decal.angleFade <= 0.5F * kPi;
+    if (!valid) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "decal needs color, opacity, roughness and metallic in [0, 1] and "
+                         "angleFade in [0, pi / 2]");
     }
     return {};
 }

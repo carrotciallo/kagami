@@ -86,6 +86,8 @@ the cooked scene format and the canonical byte stream behind the ECS state hash.
   shutter fields (`focalLength`, `fNumber`, `focusDistance`, `shutterAngle`, `bladeCount`,
   `tiltShift`; docs/rendering.md §11). The scene reader and `SetCamera` validate the whole camera;
   the defaults (`fNumber` 0, a pinhole, and `shutterAngle` 0) disable depth of field and motion blur.
+  v9 adds the `Decal` component (color, opacity, roughness, metallic, `angleFade`, `texture`,
+  `normalTexture`; docs/rendering.md §14), at most 64 per world.
 - **Cooked.** A `.kscene` file: magic `KSCN`, the schema version, then the registry's canonical
   stream (§2), so loading restores entity handles, generations and the free list exactly. A
   version mismatch is an error that asks for a re-cook. The runtime loads cooked scenes only.

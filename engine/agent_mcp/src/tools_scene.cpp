@@ -87,6 +87,41 @@ template <typename T, typename Make, typename Apply>
     return idResult(apply(runtime::Command{make(*entity, *merged)}));
 }
 
+/// Parses scene-file component `name` from `value` into `command`.
+[[nodiscard]] Result<void> readComponent(runtime::SpawnEntity& command, std::string_view name,
+                                         yyjson_val* value) {
+    Result<void> read;
+    const auto into = [&read, value](auto& slot, const reflect::TypeInfo& info) {
+        using T = std::remove_cvref_t<decltype(slot)>;
+        auto parsed = readStruct(info, value, T{});
+        read = parsed ? Result<void>{} : std::unexpected(parsed.error());
+        slot = parsed.value_or(T{});
+    };
+    if (name == "Transform") {
+        into(command.transform, runtime::reflection::kTransformInfo);
+    } else if (name == "Light") {
+        into(command.light.emplace(), runtime::reflection::kLightInfo);
+    } else if (name == "Spin") {
+        into(command.spin.emplace(), runtime::reflection::kSpinInfo);
+    } else if (name == "RigidBody") {
+        into(command.rigidBody.emplace(), runtime::reflection::kRigidBodyInfo);
+    } else if (name == "Character") {
+        into(command.character.emplace(), runtime::reflection::kCharacterInfo);
+    } else if (name == "Script") {
+        into(command.script.emplace(), runtime::reflection::kScriptInfo);
+    } else if (name == "ScriptState") {
+        into(command.scriptState.emplace(), runtime::reflection::kScriptStateInfo);
+    } else if (name == "ParticleEmitter") {
+        into(command.particleEmitter.emplace(), runtime::reflection::kParticleEmitterInfo);
+    } else if (name == "Decal") {
+        into(command.decal.emplace(), runtime::reflection::kDecalInfo);
+    } else {
+        return makeError(ErrorCode::InvalidArgument,
+                         std::format("entity_spawn cannot set component {}", name));
+    }
+    return read;
+}
+
 } // namespace
 
 ToolOutput Session::describe() const {
@@ -163,34 +198,7 @@ ToolOutput Session::spawn(const ToolCall& call) {
     yyjson_obj_iter iter = yyjson_obj_iter_with(components);
     while ((key = yyjson_obj_iter_next(&iter)) != nullptr) {
         const std::string_view name(yyjson_get_str(key), yyjson_get_len(key));
-        yyjson_val* value = yyjson_obj_iter_get_val(key);
-        Result<void> read;
-        const auto into = [&read, value](auto& slot, const reflect::TypeInfo& info) {
-            using T = std::remove_cvref_t<decltype(slot)>;
-            auto parsed = readStruct(info, value, T{});
-            read = parsed ? Result<void>{} : std::unexpected(parsed.error());
-            slot = parsed.value_or(T{});
-        };
-        if (name == "Transform") {
-            into(command.transform, runtime::reflection::kTransformInfo);
-        } else if (name == "Light") {
-            into(command.light.emplace(), runtime::reflection::kLightInfo);
-        } else if (name == "Spin") {
-            into(command.spin.emplace(), runtime::reflection::kSpinInfo);
-        } else if (name == "RigidBody") {
-            into(command.rigidBody.emplace(), runtime::reflection::kRigidBodyInfo);
-        } else if (name == "Character") {
-            into(command.character.emplace(), runtime::reflection::kCharacterInfo);
-        } else if (name == "Script") {
-            into(command.script.emplace(), runtime::reflection::kScriptInfo);
-        } else if (name == "ScriptState") {
-            into(command.scriptState.emplace(), runtime::reflection::kScriptStateInfo);
-        } else if (name == "ParticleEmitter") {
-            into(command.particleEmitter.emplace(), runtime::reflection::kParticleEmitterInfo);
-        } else {
-            return toolError(std::format("entity_spawn cannot set component {}", name));
-        }
-        if (!read) {
+        if (auto read = readComponent(command, name, yyjson_obj_iter_get_val(key)); !read) {
             return toolError(read.error().message);
         }
     }

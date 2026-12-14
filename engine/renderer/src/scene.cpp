@@ -320,6 +320,39 @@ Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d
     return {};
 }
 
+// docs/rendering.md §14: each row maps a camera-relative point onto one local axis of the box,
+// divided by its half extent, so the box is [-1, 1]^3.
+Result<void> Renderer::Impl::gatherDecals(const FrameDesc& frame, const Vec3d& origin) {
+    scratchDecals.clear();
+    if (frame.decals.size() > gpu::kMaxDecals) {
+        return makeError(ErrorCode::InvalidArgument, "more than kMaxDecals decals");
+    }
+    for (const DecalDesc& decal : frame.decals) {
+        const Vec3& scale = decal.placement.scale;
+        // Written so NaN fails every test.
+        const bool fade = decal.angleFade >= 0.0F && decal.angleFade <= 0.5F * kPi;
+        if (materials.get(decal.material) == nullptr || !(scale.x > 0.0F) || !(scale.y > 0.0F) ||
+            !(scale.z > 0.0F) || !fade) {
+            return makeError(ErrorCode::InvalidArgument,
+                             "decals need a known material, a positive box and an angle fade in "
+                             "[0, pi / 2]");
+        }
+        const Vec3 center = toCameraRelative(decal.placement.position, origin);
+        const std::array<Vec3, 3> axes{rotate(decal.placement.rotation, {1, 0, 0}),
+                                       rotate(decal.placement.rotation, {0, 1, 0}),
+                                       rotate(decal.placement.rotation, {0, 0, 1})};
+        const std::array<float, 3> half{0.5F * scale.x, 0.5F * scale.y, 0.5F * scale.z};
+        gpu::DecalRecord record{.material = decal.material.index(),
+                                .cosFade = std::cos(decal.angleFade)};
+        for (std::size_t i = 0; i < axes.size(); ++i) {
+            const Vec3 a = axes.at(i) * (1.0F / half.at(i));
+            record.rows.at(i) = {a.x, a.y, a.z, -dot(a, center)};
+        }
+        scratchDecals.push_back(record);
+    }
+    return {};
+}
+
 Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent extent,
                                         std::uint32_t slotIndex) {
     FrameSlot& slot = slots[slotIndex];
@@ -329,6 +362,9 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
         return gathered;
     }
     if (auto gathered = gatherParticles(frame, origin); !gathered) {
+        return gathered;
+    }
+    if (auto gathered = gatherDecals(frame, origin); !gathered) {
         return gathered;
     }
     auto& instances = scratchInstances;
@@ -366,7 +402,7 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     }
 
     // Layout: FrameConstants | instances | meshes | materials | lights | tasks | emitters |
-    // emissive triangles | sky | particles.
+    // emissive triangles | sky | particles | decals.
     SceneLayout layout;
     std::uint64_t offset = alignUp(sizeof(gpu::FrameConstants), kSectionAlignment);
     const auto section = [&](std::uint64_t bytes) {
@@ -385,6 +421,7 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
         section(emitterTable.triangles.size() * sizeof(gpu::EmissiveTriangle));
     layout.sky = section(sizeof(gpu::SkyRecord));
     layout.particles = section(scratchParticles.size() * sizeof(gpu::ParticleRecord));
+    const std::uint64_t decalsAt = section(scratchDecals.size() * sizeof(gpu::DecalRecord));
     layout.size = offset;
 
     if (slot.sceneCapacity < layout.size) {
@@ -470,6 +507,8 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     constants.emitters = base + layout.emitters;
     constants.emissiveTriangles = base + layout.emissiveTriangles;
     constants.sky = base + layout.sky;
+    constants.decals = base + decalsAt;
+    constants.decalCount = static_cast<std::uint32_t>(scratchDecals.size());
     const auto& environment = frame.environment.radiance;
     constants.environment = {environment[0], environment[1], environment[2]};
     constants.exposure = 1.0F / (1.2F * std::exp2(autoExposure.frameEv100));
@@ -517,6 +556,7 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
                  std::span<const gpu::EmissiveTriangle>(emitterTable.triangles));
     writeSection(bytes, layout.sky, std::span<const gpu::SkyRecord>(&*skyData, 1));
     writeSection(bytes, layout.particles, std::span<const gpu::ParticleRecord>(scratchParticles));
+    writeSection(bytes, decalsAt, std::span<const gpu::DecalRecord>(scratchDecals));
     writeSection(device->mappedBytes(slot.instanceStaging), 0,
                  std::span<const rhi::AccelerationStructureInstance>(tlasInstances));
 

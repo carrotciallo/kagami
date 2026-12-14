@@ -1579,7 +1579,7 @@ and takes the lens and shutter from the scene.
 
 **Schema**: each new field, component or resource bumps `kSchemaVersion` by one with a no-op
 migration and a round-trip test (docs/data_model.md): `ParticleEmitter` v6, `Fog` v7, the `Camera`
-lens and shutter v8; `Decal` follows.
+lens and shutter v8, `Decal` v9 (§14).
 
 ## 12. Budgets (High, RX 7900 XT, A4 scene, 1080p internal → 1440p)
 
@@ -1759,13 +1759,30 @@ Ray-traced disk-projection sampling of a Burley normalized-diffusion profile.
 
 ### Ray-visible decals
 
-A `Decal` component: an oriented-box projector, a material reference and an angle fade.
-- Decals are applied inside `bsdf.slang` material evaluation, so stage 4, every ray hit and the
-  reference all see them.
-- 7a uses a flat list capped at 64, with OBB tests. Spatial binning is a Phase 7b item.
+A `Decal` component (schema v9): an oriented-box projector, a material and an angle fade.
+- **Box**: the entity's Transform scales the unit cube [−0.5, 0.5]³ (`renderer::DecalDesc`
+  takes the same `Placement`). The decal projects along local −Z onto the surfaces inside the
+  box, with u along local +X and v along local −Y. `DecalRecord` stores three rows mapping a
+  camera-relative point into [−1, 1]³.
+- **Material**: an ordinary `MaterialRecord`. The frame builder creates one per decal entity and
+  updates it in place, from the component's color, opacity, roughness, metallic, texture and
+  normal texture. Base color, metallic, roughness, the normal map and emission blend over the
+  surface by the decal's base-color alpha times the angle fade. The extended lobes are ignored.
+- **Angle fade**: full opacity up to `angleFade` radians between the surface normal and the
+  projection axis, then linear in cosine down to 0 at 90°. Surfaces facing away are untouched.
+- **Where**: `applyDecals` at the end of `evaluateMaterial` (`common/material.slang`), so the
+  VisBuffer resolve, every ray hit (GI, specular, translucent, fog) and the reference all see
+  decals. Ray hits sample at their `lod`. A VisBuffer pixel takes its decal gradients from its
+  footprint: distance × pixel angle / slant.
+- **List**: flat, at most 64 per frame (`gpu::kMaxDecals`; the runtime rejects a 65th), tested in
+  order against every shaded point. Spatial binning is a Phase 7b item.
 
-**Gate**: a decal seen directly and in a mirror. FLIP ≤ 0.05 against the reference, in both
-places.
+**Gate** (`renderer_decal_test.cpp`):
+- The decal seen directly: FLIP ≤ 0.05 against the reference. Measured 0.038.
+- The decal in a mirror: over the pixels the decal changes in the reference, the radiance ratio
+  with/without the decal matches the reference within 5 %. Measured 3.8–4.3 %.
+- The whole mirror view is not gated. It reads about 0.07–0.09 FLIP with or without the decal,
+  because the real-time mirror shows the reflected scene with the #58 bias.
 
 ## 15. Optical Gallery and VLM Gate
 
