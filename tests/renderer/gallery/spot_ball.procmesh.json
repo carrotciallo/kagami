@@ -1,0 +1,16 @@
+{
+  "shape": "sphere",
+  "radius": 0.35,
+  "rings": 64,
+  "segments": 128,
+  "material": {
+    "baseColor": [
+      0.8,
+      0.8,
+      0.8,
+      1
+    ],
+    "metallic": 0,
+    "roughness": 0.5
+  }
+}

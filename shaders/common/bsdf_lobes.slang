@@ -17,6 +17,11 @@ import "common/sampling.slang";
 // there (alpha ~ 1e-3) is too narrow for f32 sampling: 1 - (n.h)^2 is quantized as coarsely as
 // alpha^2, so f / pdf of a VNDF sample can be off by several times.
 static const float kMirrorRoughness = 0.035;
+// Below this perceptual roughness the sky reflected by a glossy lobe comes from spec_trace's BSDF
+// sample, not from DI (docs/rendering.md §4.3): a sky sample drawn by its own radiance rarely falls
+// inside a narrow lobe, so DI's estimate of that reflection is high-variance. Must not exceed
+// kSpecTraceMaxRoughness, or the lobes between the two would lose their sky reflection.
+static const float kSkyGlossyRoughness = 0.3;
 
 // ---- Material decomposition ----
 

@@ -132,6 +132,8 @@ ctest --preset msvc-dev
   build/release/apps/kagami_mirror0 --perf --frames 400  # A4 timing and memory report at 1080p
   build/release/apps/kagami_mirror0 --quality medium --memory 12gb  # quality tier; 12 GB budgets
   build/release/apps/kagami_mirror0 --capture /tmp/kagami-gallery  # gallery PNGs: Converge 4096 + Temporal 64
+  cmake --build build/dev --target kagami_gallery_assets   # optical gallery scenes (docs/rendering.md §15)
+  build/dev/apps/kagami_mirror0 --assets build/dev/assets/gallery --scene gallery_metals --capture /tmp/kagami-gallery
   ```
 - **Formatting**: CI enforces `clang-format` `23.1.4`:
   ```bash

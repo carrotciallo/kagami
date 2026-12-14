@@ -403,6 +403,14 @@ be off by several times on scattered pixels (M4 finding).
 - `spec_trace` (§5.3) traces the exact reflection and includes emission and sky at the hit, with
   no MIS because no other estimator covers that lobe.
 
+**Glossy sky** (`0.035 ≤ roughness < 0.3`, base or coat lobe): DI evaluates sky samples without
+these lobes, and `spec_trace` adds the sky on a miss of its VNDF ray instead. A sky sample drawn
+by the sky's own radiance rarely lands inside a narrow lobe, so DI's estimate of that reflection
+was the main remaining variance on smooth metals after 256-frame means (gallery_metals). Suns and
+emitters stay with DI: their small solid angle suits light sampling. No MIS is needed, as each
+estimator covers a disjoint part of the integrand. The cutoff must not exceed the spec_trace
+cutoff (§5.3).
+
 **Forward-shaded fragments** (§9) cannot read the screen reservoirs. They run RIS with `M = 4`
 over §4.1, plus one shadow ray.
 
@@ -654,17 +662,20 @@ queries gave no repeatable improvement over first-hit termination alone.
 
 ### 5.3 Specular indirect and reflections
 
-- **`spec_trace`** runs on pixels with `roughness < 0.6` *(calibrate)*:
+- **`spec_trace`** runs on pixels with `roughness < 0.3` (M3 knob 1; the 0.6 of the original plan
+  was re-measured on 2026-12-14 after the glossy denoiser work: 9-scene gallery RMSE 5.80 → 5.60, but
+  spec_trace 0.16 → 0.66 ms, and A4's dynamic resolution fell from 1600×896 to 1520×856):
   - One VNDF-sampled ray (mirror pixels use the exact reflection direction).
   - The hit is shaded with full `bsdf.slang`, NEE (one sample) and the cache.
-  - The first hit adds no emission or sky, except on mirror pixels (§4.3).
+  - The first hit adds no emission, except on mirror pixels; a miss adds the sky on mirror and
+    glossy lobes below `roughness 0.3` only (§4.3).
   - It writes the hit distance.
-- **Rough pixels** (`roughness ≥ 0.6`): specular indirect reuses the GI reservoir's sample, as
+- **Rough pixels** (`roughness ≥ 0.3`): specular indirect reuses the GI reservoir's sample, as
   `f_spec(V, ω_i) · cos θ_i · L_i · W_GI`.
 - **Specular occlusion only** (Charter §10.2): no standalone AO term exists. Short-range ray
   occlusion may guide the denoiser, but never multiplies lighting.
 
-**Rays per pixel** at High, worst case (pixels with `roughness < 0.6`):
+**Rays per pixel** at High, worst case (pixels with `roughness < 0.3`):
 - DI: 3 (BSDF candidate, visibility reuse, final visibility);
 - GI: 3 (trace, NEE at the hit, final visibility);
 - specular: 2 (trace, NEE at the hit);
@@ -733,8 +744,9 @@ moments keep `(m1, σ)` and rebuild `m2 = σ² + m1²` per history tap, so the v
 from cancelling two rounded values.
 
 1. **`dn_prepass`**:
-   - Firefly suppression: clamp each pixel's luminance to `mean + 3σ` of its **8 neighbors**,
-     excluding the center (diffuse and specular separately).
+   - Gather the first and second luminance moments of the **8 neighbors**, excluding the center
+     (diffuse and specular separately). The firefly limit is set in `dn_temporal`, after
+     reprojection (below).
    - Normalize hit distance.
    - Replace NaN or Inf with 0, set history length to 0, and count it for the `non_finite_pixels`
      perception telemetry.
@@ -759,9 +771,30 @@ from cancelling two rounded values.
        to surface motion. The test reads the texel under the unjittered virtual position, the
        grid the history taps use (§7.1). Mirror pixels restart instead (M4): their history at the surface motion
        is the reflection of another point, which ghosts moving reflected objects.
-     - Slow history is capped at `lerp(6, 32, smoothstep(0.05, 0.5, roughness))`.
+     - Slow history is capped by the reflection's parallax against the lobe footprint: mirrors 6;
+       otherwise `lerp(6 + 20·r, 64, 1 / (1 + 4·travel / radius))`, where `travel` is the virtual
+       point's motion in pixels and `radius` the lobe footprint `fraction · r²` projected to
+       pixels, with `fraction = hd / (hd + depth)`. A still camera reaches 64.
+     - Glossy pixels (`0.035 ≤ r < 0.6`) blend the virtual motion in by the agreement of the
+       reflection fraction with the previous frame's (`1 − smoothstep(0.04, 0.2, Δfraction)`)
+       instead of rejecting on the hit distance; mirror pixels keep the strict test. The hit
+       distance that drives the motion is the fraction blended 1:3 with the previous fast one, so
+       one sky miss does not pull a nearby reflection to infinity.
+   - **Firefly limit** (2026-12-14): `mean + 6σ` of the 8 neighbors; 3σ clipped the upper tail
+     of stationary GI samples (1.3–2 SDR levels darker walls in mirror0). On 1-spp glossy (and
+     diffuse-transmission) signals a lone sun return is often the only nonzero sample of its 3×3
+     block, so there the limit is raised to at least `10 · (max(m1, stable) + σ_temporal)` once the
+     pixel has history. The 3×3 limit alone darkened the reflected sunlit floor of
+     gallery_anisotropy from SDR 83 (Converge) to 63; Zirr et al. 2018 describe the same bias.
+   - **History fix** on sparse signals: the slow history starts from the reprojected stabilizer
+     output, weighted `lerp(0.7, 0.025, length / 6)`, so a pixel that has not yet sampled the
+     light does not sit at black.
    - **Antilag**: if `|slow − fast| > 2σ` (luminance), rescale slow onto fast and cut the history
-     length to the fast cap. As built (M4):
+     length to the fast cap. On sparse signals (glossy specular, diffuse transmission) the
+     threshold is `3 · sqrt(max(v_prev, v_sample) / 5 + v_spatial / 9)` (the fast EMA of i.i.d.
+     samples has variance v/5), and the step must agree in sign with the 3×3 mean: the least of
+     three variances below is biased low on heavy-tailed samples and reset the history every few
+     frames. Elsewhere, as built (M4):
      - `σ = sqrt(v / min(length + 1, 3))`, where `v` is the least of the updated temporal variance,
        the variance before this sample, and the current 3×3 spatial variance. After a lighting
        step the temporal moments mix both levels, so their variance grows with the step itself
@@ -769,18 +802,28 @@ from cancelling two rounded values.
        darkening.
      - Slow is rescaled onto fast rather than clamped to the band edge, which left a 2σ bias that
        the restarted average shed only harmonically.
+   - Diffuse hit distance is averaged over the history (finite values only), so one GI ray into
+     the adjacent wall of a crease does not shrink the filter radius for a frame and leave 1 px
+     specks. The filter variance divides the sample variance by `min(length, 12)`, not the
+     length: ReSTIR temporal reuse correlates consecutive frames, and the full divisor switched
+     the wider À-Trous steps off on GI walls.
    - The first and second luminance moments are updated here. Pixels with history length < 3 use
      a 3×3 spatial moment estimate instead, fused into this pass.
 3. **`dn_atrous` ×3** (steps 1, 2, 4): a **3×3** kernel (9 taps) at step 1, then a 5-tap cross
-   (centre 1/2, arms 1/8) at steps 2 and 4.
+   (centre 1/4, arms 3/16; 1/2 and 1/8 kept a quarter of the centre's error per step) at steps 2
+   and 4.
    - **Weights**:
      - plane distance;
-     - normal (`pow(n·n', 64)` for diffuse; roughness-lobe overlap for specular);
-     - variance-normalized luminance (`σ_l = 4`), on the centre pixel's variance.
+     - normal (`pow(n·n', 64)` for diffuse; for specular `exp(−‖n − n'‖² / clamp(2α², 6.5e-4,
+       0.031))`, the chord form that keeps f16 normals' small angles);
+     - variance-normalized luminance (`σ_l = 4`), on the centre pixel's variance; for specular
+       the larger of the centre's and the tap's, so a centre that has not yet sampled the light is
+       not stranded at black.
    - **Per-pixel radius limit `r`**:
      - diffuse: the hit distance projected to pixels at the view depth;
      - specular: `hd · tan(lobe half-angle)` projected at the virtual depth `viewDepth + hd`.
-   - Iterations whose step exceeds `r` are skipped.
+   - Iterations whose step exceeds `r` are skipped; specular taps fade out with
+     `saturate(2r / step − 1)` instead of a hard cut.
 4. **`dn_stabilize`**: an output-side temporal blend (α = 0.2) with 3×3 YCoCg clamping. It uses the
    same motion selection as `dn_temporal` (virtual for specular).
 5. **`remodulate`**: computes `diff · diff_albedo + spec · spec_albedo + emission`, then applies
@@ -851,7 +894,12 @@ How the jittered and unjittered matrices are used:
   sequence and a still camera reads it texel-exact. Following the jitter (sampling the previous
   frame at its jittered position) resampled the histories bilinearly every frame and blurred
   edges over 6–8 pixels under TAAU; the #58 glass shadows read 1.33× their reference mean that
-  way, 0.97× now. The ReSTIR reservoirs still follow the jitter (nearest texel). The translucent
+  way, 0.97× now. The ReSTIR DI and GI temporal reuse reads the same grid (nearest texel,
+  `previousUnjitteredPixel`). Following the jitter, `floor(0.5 + Δjitter)` of Halton(2, 3) is not
+  zero-mean: over 8 phases the nearest texel drifted by (+1, −3) pixels, so on a still camera every
+  GI reservoir marched about 12 pixels diagonally over its 30-frame confidence. That drew diagonal
+  streaks on flat walls and dragged near-crease samples along creases into a feathered fringe
+  (2026-12-14; mirror0 seam band RMSE 7.35 → 4.91 with the §6.2 changes below). The translucent
   denoiser (§9.2) also still follows it: its histories are short (2–4 frames behind smooth
   glass), and the unjittered variant measured no gain (glass view, 2026-12-13: smooth sphere
   0.961 → 0.957 static, its moving error growing by 0.0070 instead of 0.0045). `accumulate`
@@ -1670,6 +1718,35 @@ Every view is also rendered under SDR, ACES HDR 1000, Matched, AgX and AgX-HDR.
 - Converge at 4096 frames;
 - Temporal mode at frame 64 after a camera cut;
 - false-color luminance.
+
+**Scenes and capture**: each view is a cooked scene `gallery_<view>` (target `kagami_gallery_assets`,
+cooked into `build/<preset>/assets/gallery`). `kagami_mirror0 --assets <dir> --scene gallery_<view>
+--capture <out>` writes both captures, their false-color images and luminance telemetry at
+1920 × 1080; the Temporal capture uses TAA at native scale. Scenes with transmissive materials
+need `--memory 12gb` until switching between Converge and Temporal stops holding both modes'
+transient targets at once. The first batch covers views 1, 3–9 and the DoF part of 16:
+- The outdoor views share a 1 km floor, the Atmosphere sky and a 100 klx sun at EV100 13.5.
+- Clearcoat and sheen use procedural spheres, because ClearCoatCarPaint and SheenChair need
+  `KHR_texture_transform`.
+- The iridescence view uses a near-black dielectric under an n = 1.8 film and a titanium-like
+  metal under an n = 2.2 film. A silver base or a soap bubble in daylight shows almost no
+  interference color: the base reflectance, or the light transmitted through the bubble,
+  swamps it.
+
+The second batch covers views 2, 10, 11, 13 and the bloom, flare and tilt-shift parts of 16:
+- The prisms (procmesh `prism`, flint glass with n = 1.62 and dispersion 1.0) stand in front
+  of a checkerboard wall.
+- The fog view is a sunbeam through the window of a closed room, with exponential-height fog
+  (density 0.02 /m, falloff 0.3 /m, g = 0.6). Homogeneous fog (falloff 0) extinguishes the sun
+  and the sky at infinity, so the reference renders black.
+- The night view has 1000 low-poly emissive spheres, not analytic lights: camera and mirror
+  rays see emissive geometry, and DI samples its triangles. Each sphere's radiance matches a
+  30 cd point light of the same 3 cm radius.
+- The spotlight view shows, 3 m apart, a plain cone, a synthetic IES profile (a 7° core and a
+  ring at 28°) and a four-pane gobo that also falls on a sphere.
+- `kagami_mirror0 --bloom X --flare X` sets the bloom and flare intensities (default 0, off);
+  `gallery_post_bloom` is captured with `--bloom 0.04 --flare 0.002`.
+- Motion blur and particles need a simulated world, but captures render a frozen one.
 
 **VLM gate** (Charter §22): a multimodal model checks each set against a fixed checklist:
 - fireflies, ghosting, light leaks, banding;

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <numbers>
 #include <string>
 
 namespace kagami::runtime {
@@ -110,6 +111,39 @@ MeshBuffers makePanel() {
         mesh,
         {{{0.5F, -0.5F, 0.0F}, {-0.5F, -0.5F, 0.0F}, {-0.5F, 0.5F, 0.0F}, {0.5F, 0.5F, 0.0F}}},
         {0.0F, 0.0F, -1.0F}, {-1.0F, 0.0F, 0.0F});
+    return mesh;
+}
+
+MeshBuffers makePrism(float side, float length) {
+    MeshBuffers mesh;
+    const float h = side * 0.5F;
+    const float apex = side * std::numbers::sqrt3_v<float> * 0.5F;
+    const float zf = length * 0.5F;
+    const float zb = -zf;
+    const float c = std::numbers::sqrt3_v<float> * 0.5F;
+    appendQuad(mesh, {{{-h, 0.0F, zb}, {h, 0.0F, zb}, {h, 0.0F, zf}, {-h, 0.0F, zf}}},
+               {0.0F, -1.0F, 0.0F}, {1.0F, 0.0F, 0.0F});
+    appendQuad(mesh, {{{h, 0.0F, zf}, {h, 0.0F, zb}, {0.0F, apex, zb}, {0.0F, apex, zf}}},
+               {c, 0.5F, 0.0F}, {0.0F, 0.0F, -1.0F});
+    appendQuad(mesh, {{{-h, 0.0F, zb}, {-h, 0.0F, zf}, {0.0F, apex, zf}, {0.0F, apex, zb}}},
+               {-c, 0.5F, 0.0F}, {0.0F, 0.0F, 1.0F});
+    // End caps, counter-clockwise seen from outside.
+    for (const float z : {zf, zb}) {
+        const float sign = z > 0.0F ? 1.0F : -1.0F;
+        const auto base = static_cast<std::uint32_t>(mesh.vertices.size());
+        const std::array<gpu::Float3, 3> corners{{{-h, 0.0F, z}, {h, 0.0F, z}, {0.0F, apex, z}}};
+        constexpr std::array<gpu::Float2, 3> kUv{{{0.0F, 1.0F}, {1.0F, 1.0F}, {0.5F, 0.0F}}};
+        for (std::size_t i = 0; i < corners.size(); ++i) {
+            mesh.vertices.push_back(gpu::MeshVertex{.position = corners.at(i),
+                                                    .normal = {0.0F, 0.0F, sign},
+                                                    .tangent = {1.0F, 0.0F, 0.0F, 1.0F},
+                                                    .uv = kUv.at(i)});
+        }
+        for (const std::uint32_t i :
+             sign > 0.0F ? std::array{0U, 1U, 2U} : std::array{0U, 2U, 1U}) {
+            mesh.indices.push_back(base + i);
+        }
+    }
     return mesh;
 }
 

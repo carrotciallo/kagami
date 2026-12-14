@@ -1,0 +1,292 @@
+{
+  "schema_version": 8,
+  "resources": {
+    "Camera": {
+      "position": [
+        0.0,
+        0.45,
+        3.0
+      ],
+      "rotation": [
+        -0.02497660027060654,
+        -0.0,
+        -0.0,
+        0.9996880360587108
+      ],
+      "verticalFov": 0.55,
+      "ev100": 13.5,
+      "fNumber": 1.4,
+      "focusDistance": 3.2,
+      "bladeCount": 6,
+      "focalLength": 0.085
+    },
+    "Environment": {
+      "mode": "Atmosphere"
+    }
+  },
+  "entities": [
+    {
+      "id": 1,
+      "components": {
+        "Name": {
+          "value": "floor"
+        },
+        "Transform": {
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "40910490-932a-58b0-b856-d341920c2e48"
+        }
+      }
+    },
+    {
+      "id": 2,
+      "components": {
+        "Name": {
+          "value": "bokeh_0"
+        },
+        "Transform": {
+          "position": [
+            -0.3,
+            0.2,
+            1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "db834e86-4f88-5332-97f8-b448f6f30394"
+        }
+      }
+    },
+    {
+      "id": 3,
+      "components": {
+        "Name": {
+          "value": "bokeh_1"
+        },
+        "Transform": {
+          "position": [
+            0.3,
+            0.2,
+            0.30000000000000004
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "de441859-406e-57bb-b68a-7b80351e865e"
+        }
+      }
+    },
+    {
+      "id": 4,
+      "components": {
+        "Name": {
+          "value": "bokeh_2"
+        },
+        "Transform": {
+          "position": [
+            -0.3,
+            0.2,
+            -0.8999999999999999
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "0f64272e-5ed4-5411-806d-16f1c3d8fe1d"
+        }
+      }
+    },
+    {
+      "id": 5,
+      "components": {
+        "Name": {
+          "value": "bokeh_3"
+        },
+        "Transform": {
+          "position": [
+            0.3,
+            0.2,
+            -2.0999999999999996
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "26f755d4-338f-549b-92db-ea7673b7ba05"
+        }
+      }
+    },
+    {
+      "id": 6,
+      "components": {
+        "Name": {
+          "value": "bokeh_4"
+        },
+        "Transform": {
+          "position": [
+            -0.3,
+            0.2,
+            -3.3
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "ed9769a1-69a5-5d21-b8bf-3a934370e3b8"
+        }
+      }
+    },
+    {
+      "id": 7,
+      "components": {
+        "Name": {
+          "value": "bokeh_5"
+        },
+        "Transform": {
+          "position": [
+            0.3,
+            0.2,
+            -4.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "db834e86-4f88-5332-97f8-b448f6f30394"
+        }
+      }
+    },
+    {
+      "id": 8,
+      "components": {
+        "Name": {
+          "value": "bokeh_6"
+        },
+        "Transform": {
+          "position": [
+            -0.3,
+            0.2,
+            -5.699999999999999
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "de441859-406e-57bb-b68a-7b80351e865e"
+        }
+      }
+    },
+    {
+      "id": 9,
+      "components": {
+        "Name": {
+          "value": "sun"
+        },
+        "Transform": {
+          "position": [
+            0,
+            10,
+            0
+          ],
+          "rotation": [
+            -0.07782838788448604,
+            -0.9212198336973718,
+            -0.29045949785608,
+            0.2468401104907439
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Light": {
+          "kind": "Sun",
+          "intensity": 100000.0,
+          "angularRadius": 0.004654
+        }
+      }
+    }
+  ]
+}

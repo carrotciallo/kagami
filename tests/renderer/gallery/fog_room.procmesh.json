@@ -1,0 +1,23 @@
+{
+  "shape": "room",
+  "interior": [
+    6.0,
+    3.5,
+    8.0
+  ],
+  "windowSize": [
+    1.6,
+    1.8
+  ],
+  "windowSill": 1.1,
+  "material": {
+    "baseColor": [
+      0.6,
+      0.6,
+      0.6,
+      1
+    ],
+    "metallic": 0,
+    "roughness": 0.8
+  }
+}

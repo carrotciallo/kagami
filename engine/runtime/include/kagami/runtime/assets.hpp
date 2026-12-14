@@ -43,6 +43,9 @@ void appendBox(MeshBuffers& mesh, const Vec3& min, const Vec3& max);
 [[nodiscard]] MeshBuffers makeSphere(float radius, std::uint32_t rings, std::uint32_t segments);
 /// Square in the XZ plane facing +Y, centered at the origin.
 [[nodiscard]] MeshBuffers makePlane(float size);
+/// Equilateral triangular prism standing on the XZ plane: its cross-section in XY has edge `side`
+/// with the apex at +Y, extruded `length` along Z around the origin. Faces are flat-shaded.
+[[nodiscard]] MeshBuffers makePrism(float side, float length);
 /// Unit square in the XY plane facing -Z (rect light proxies scale it to the light size).
 [[nodiscard]] MeshBuffers makePanel();
 

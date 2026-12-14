@@ -1,0 +1,172 @@
+{
+  "schema_version": 8,
+  "resources": {
+    "Camera": {
+      "position": [
+        0,
+        1.2,
+        6.0
+      ],
+      "rotation": [
+        -0.012497071494499126,
+        -0.0,
+        -0.0,
+        0.9999219085528936
+      ],
+      "verticalFov": 0.8,
+      "ev100": 11.0
+    },
+    "Environment": {
+      "mode": "Atmosphere"
+    }
+  },
+  "entities": [
+    {
+      "id": 1,
+      "components": {
+        "Name": {
+          "value": "floor"
+        },
+        "Transform": {
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "40910490-932a-58b0-b856-d341920c2e48"
+        }
+      }
+    },
+    {
+      "id": 2,
+      "components": {
+        "Name": {
+          "value": "sunset_mirror"
+        },
+        "Transform": {
+          "position": [
+            -1.2,
+            0.35,
+            0.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "ca04a6bd-c009-57d0-a374-b4c11efc1f50"
+        }
+      }
+    },
+    {
+      "id": 3,
+      "components": {
+        "Name": {
+          "value": "sunset_white"
+        },
+        "Transform": {
+          "position": [
+            0.0,
+            0.35,
+            0.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "6a9d2898-d5b1-52f8-b0e8-2964dbb377ef"
+        }
+      }
+    },
+    {
+      "id": 4,
+      "components": {
+        "Name": {
+          "value": "sunset_coated"
+        },
+        "Transform": {
+          "position": [
+            1.2,
+            0.35,
+            0.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "adbaaeb8-826f-5dff-b2cd-37a010354c2d"
+        }
+      }
+    },
+    {
+      "id": 5,
+      "components": {
+        "Name": {
+          "value": "sun"
+        },
+        "Transform": {
+          "position": [
+            0,
+            10,
+            0
+          ],
+          "rotation": [
+            -1.0686516840418957e-18,
+            0.9998476951563913,
+            0.01745240643728351,
+            6.122301397540666e-17
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Light": {
+          "kind": "Sun",
+          "intensity": 100000.0,
+          "angularRadius": 0.004654
+        }
+      }
+    }
+  ]
+}

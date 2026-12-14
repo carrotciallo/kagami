@@ -1,0 +1,234 @@
+{
+  "schema_version": 8,
+  "resources": {
+    "Camera": {
+      "position": [
+        0.0,
+        0.8,
+        2.5
+      ],
+      "rotation": [
+        0.0,
+        -0.0,
+        0.0,
+        1.0
+      ],
+      "verticalFov": 0.55,
+      "ev100": 4.0,
+      "bladeCount": 6
+    },
+    "Environment": {
+      "mode": "Uniform",
+      "radiance": [
+        0.05,
+        0.06,
+        0.1
+      ]
+    }
+  },
+  "entities": [
+    {
+      "id": 1,
+      "components": {
+        "Name": {
+          "value": "floor"
+        },
+        "Transform": {
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "40910490-932a-58b0-b856-d341920c2e48"
+        }
+      }
+    },
+    {
+      "id": 2,
+      "components": {
+        "Name": {
+          "value": "post_mirror"
+        },
+        "Transform": {
+          "position": [
+            -0.8,
+            0.25,
+            -0.3
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "75f0bb09-a520-5504-89a0-4a7a38cd49ae"
+        }
+      }
+    },
+    {
+      "id": 3,
+      "components": {
+        "Name": {
+          "value": "post_gold"
+        },
+        "Transform": {
+          "position": [
+            0.0,
+            0.25,
+            -0.3
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "dd136743-2d48-50f5-a2ba-919ea461c9c5"
+        }
+      }
+    },
+    {
+      "id": 4,
+      "components": {
+        "Name": {
+          "value": "post_copper"
+        },
+        "Transform": {
+          "position": [
+            0.8,
+            0.25,
+            -0.3
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "144d66d2-067f-565a-b13c-cafd6e2a7963"
+        }
+      }
+    },
+    {
+      "id": 5,
+      "components": {
+        "Name": {
+          "value": "bulb_warm"
+        },
+        "Transform": {
+          "position": [
+            -0.8,
+            0.9,
+            -1.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "7aab552f-dfe9-5263-a1b7-3149f06fe224"
+        }
+      }
+    },
+    {
+      "id": 6,
+      "components": {
+        "Name": {
+          "value": "bulb_cool"
+        },
+        "Transform": {
+          "position": [
+            0.7,
+            1.3,
+            -2.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "c54a5097-61a7-545b-970b-a29e86926b54"
+        }
+      }
+    },
+    {
+      "id": 7,
+      "components": {
+        "Name": {
+          "value": "bulb_white"
+        },
+        "Transform": {
+          "position": [
+            0.1,
+            0.6,
+            -0.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "d9ee3f93-2085-516b-bc00-5b3ef51e2669"
+        }
+      }
+    }
+  ]
+}

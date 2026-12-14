@@ -1,0 +1,3072 @@
+{
+  "schema_version": 8,
+  "resources": {
+    "Camera": {
+      "position": [
+        0.0,
+        0.55,
+        2.6
+      ],
+      "rotation": [
+        -0.024172338715976543,
+        -0.0,
+        -0.0,
+        0.9997078063319302
+      ],
+      "verticalFov": 0.55,
+      "ev100": 13.5
+    },
+    "Environment": {
+      "mode": "Atmosphere"
+    }
+  },
+  "entities": [
+    {
+      "id": 1,
+      "components": {
+        "Name": {
+          "value": "floor"
+        },
+        "Transform": {
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "40910490-932a-58b0-b856-d341920c2e48"
+        }
+      }
+    },
+    {
+      "id": 2,
+      "components": {
+        "Name": {
+          "value": "wall"
+        },
+        "Transform": {
+          "position": [
+            0,
+            0,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "b1179085-6460-5436-b261-21e02b3f594b"
+        }
+      }
+    },
+    {
+      "id": 3,
+      "components": {
+        "Name": {
+          "value": "prism_roof"
+        },
+        "Transform": {
+          "position": [
+            -0.45,
+            0.0,
+            0.2
+          ],
+          "rotation": [
+            0.0,
+            0.7071067811865475,
+            0.0,
+            0.7071067811865476
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "ac78b37c-5869-5e92-ada9-9252689ce3d7"
+        }
+      }
+    },
+    {
+      "id": 4,
+      "components": {
+        "Name": {
+          "value": "prism_column"
+        },
+        "Transform": {
+          "position": [
+            0.55,
+            0.45,
+            0.0
+          ],
+          "rotation": [
+            0.7071067811865475,
+            0.0,
+            0.0,
+            0.7071067811865476
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "ac78b37c-5869-5e92-ada9-9252689ce3d7"
+        }
+      }
+    },
+    {
+      "id": 5,
+      "components": {
+        "Name": {
+          "value": "tile_0_0"
+        },
+        "Transform": {
+          "position": [
+            -2.0,
+            0.0,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 6,
+      "components": {
+        "Name": {
+          "value": "tile_0_2"
+        },
+        "Transform": {
+          "position": [
+            -1.6,
+            0.0,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 7,
+      "components": {
+        "Name": {
+          "value": "tile_0_4"
+        },
+        "Transform": {
+          "position": [
+            -1.2,
+            0.0,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 8,
+      "components": {
+        "Name": {
+          "value": "tile_0_6"
+        },
+        "Transform": {
+          "position": [
+            -0.7999999999999998,
+            0.0,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 9,
+      "components": {
+        "Name": {
+          "value": "tile_0_8"
+        },
+        "Transform": {
+          "position": [
+            -0.3999999999999999,
+            0.0,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 10,
+      "components": {
+        "Name": {
+          "value": "tile_0_10"
+        },
+        "Transform": {
+          "position": [
+            0.0,
+            0.0,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 11,
+      "components": {
+        "Name": {
+          "value": "tile_0_12"
+        },
+        "Transform": {
+          "position": [
+            0.40000000000000036,
+            0.0,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 12,
+      "components": {
+        "Name": {
+          "value": "tile_0_14"
+        },
+        "Transform": {
+          "position": [
+            0.8000000000000003,
+            0.0,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 13,
+      "components": {
+        "Name": {
+          "value": "tile_0_16"
+        },
+        "Transform": {
+          "position": [
+            1.2000000000000002,
+            0.0,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 14,
+      "components": {
+        "Name": {
+          "value": "tile_0_18"
+        },
+        "Transform": {
+          "position": [
+            1.6,
+            0.0,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 15,
+      "components": {
+        "Name": {
+          "value": "tile_1_1"
+        },
+        "Transform": {
+          "position": [
+            -1.8,
+            0.2,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 16,
+      "components": {
+        "Name": {
+          "value": "tile_1_3"
+        },
+        "Transform": {
+          "position": [
+            -1.4,
+            0.2,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 17,
+      "components": {
+        "Name": {
+          "value": "tile_1_5"
+        },
+        "Transform": {
+          "position": [
+            -1.0,
+            0.2,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 18,
+      "components": {
+        "Name": {
+          "value": "tile_1_7"
+        },
+        "Transform": {
+          "position": [
+            -0.5999999999999999,
+            0.2,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 19,
+      "components": {
+        "Name": {
+          "value": "tile_1_9"
+        },
+        "Transform": {
+          "position": [
+            -0.19999999999999996,
+            0.2,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 20,
+      "components": {
+        "Name": {
+          "value": "tile_1_11"
+        },
+        "Transform": {
+          "position": [
+            0.20000000000000018,
+            0.2,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 21,
+      "components": {
+        "Name": {
+          "value": "tile_1_13"
+        },
+        "Transform": {
+          "position": [
+            0.6000000000000001,
+            0.2,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 22,
+      "components": {
+        "Name": {
+          "value": "tile_1_15"
+        },
+        "Transform": {
+          "position": [
+            1.0,
+            0.2,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 23,
+      "components": {
+        "Name": {
+          "value": "tile_1_17"
+        },
+        "Transform": {
+          "position": [
+            1.4000000000000004,
+            0.2,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 24,
+      "components": {
+        "Name": {
+          "value": "tile_1_19"
+        },
+        "Transform": {
+          "position": [
+            1.8000000000000003,
+            0.2,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 25,
+      "components": {
+        "Name": {
+          "value": "tile_2_0"
+        },
+        "Transform": {
+          "position": [
+            -2.0,
+            0.4,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 26,
+      "components": {
+        "Name": {
+          "value": "tile_2_2"
+        },
+        "Transform": {
+          "position": [
+            -1.6,
+            0.4,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 27,
+      "components": {
+        "Name": {
+          "value": "tile_2_4"
+        },
+        "Transform": {
+          "position": [
+            -1.2,
+            0.4,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 28,
+      "components": {
+        "Name": {
+          "value": "tile_2_6"
+        },
+        "Transform": {
+          "position": [
+            -0.7999999999999998,
+            0.4,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 29,
+      "components": {
+        "Name": {
+          "value": "tile_2_8"
+        },
+        "Transform": {
+          "position": [
+            -0.3999999999999999,
+            0.4,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 30,
+      "components": {
+        "Name": {
+          "value": "tile_2_10"
+        },
+        "Transform": {
+          "position": [
+            0.0,
+            0.4,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 31,
+      "components": {
+        "Name": {
+          "value": "tile_2_12"
+        },
+        "Transform": {
+          "position": [
+            0.40000000000000036,
+            0.4,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 32,
+      "components": {
+        "Name": {
+          "value": "tile_2_14"
+        },
+        "Transform": {
+          "position": [
+            0.8000000000000003,
+            0.4,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 33,
+      "components": {
+        "Name": {
+          "value": "tile_2_16"
+        },
+        "Transform": {
+          "position": [
+            1.2000000000000002,
+            0.4,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 34,
+      "components": {
+        "Name": {
+          "value": "tile_2_18"
+        },
+        "Transform": {
+          "position": [
+            1.6,
+            0.4,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 35,
+      "components": {
+        "Name": {
+          "value": "tile_3_1"
+        },
+        "Transform": {
+          "position": [
+            -1.8,
+            0.6000000000000001,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 36,
+      "components": {
+        "Name": {
+          "value": "tile_3_3"
+        },
+        "Transform": {
+          "position": [
+            -1.4,
+            0.6000000000000001,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 37,
+      "components": {
+        "Name": {
+          "value": "tile_3_5"
+        },
+        "Transform": {
+          "position": [
+            -1.0,
+            0.6000000000000001,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 38,
+      "components": {
+        "Name": {
+          "value": "tile_3_7"
+        },
+        "Transform": {
+          "position": [
+            -0.5999999999999999,
+            0.6000000000000001,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 39,
+      "components": {
+        "Name": {
+          "value": "tile_3_9"
+        },
+        "Transform": {
+          "position": [
+            -0.19999999999999996,
+            0.6000000000000001,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 40,
+      "components": {
+        "Name": {
+          "value": "tile_3_11"
+        },
+        "Transform": {
+          "position": [
+            0.20000000000000018,
+            0.6000000000000001,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 41,
+      "components": {
+        "Name": {
+          "value": "tile_3_13"
+        },
+        "Transform": {
+          "position": [
+            0.6000000000000001,
+            0.6000000000000001,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 42,
+      "components": {
+        "Name": {
+          "value": "tile_3_15"
+        },
+        "Transform": {
+          "position": [
+            1.0,
+            0.6000000000000001,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 43,
+      "components": {
+        "Name": {
+          "value": "tile_3_17"
+        },
+        "Transform": {
+          "position": [
+            1.4000000000000004,
+            0.6000000000000001,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 44,
+      "components": {
+        "Name": {
+          "value": "tile_3_19"
+        },
+        "Transform": {
+          "position": [
+            1.8000000000000003,
+            0.6000000000000001,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 45,
+      "components": {
+        "Name": {
+          "value": "tile_4_0"
+        },
+        "Transform": {
+          "position": [
+            -2.0,
+            0.8,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 46,
+      "components": {
+        "Name": {
+          "value": "tile_4_2"
+        },
+        "Transform": {
+          "position": [
+            -1.6,
+            0.8,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 47,
+      "components": {
+        "Name": {
+          "value": "tile_4_4"
+        },
+        "Transform": {
+          "position": [
+            -1.2,
+            0.8,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 48,
+      "components": {
+        "Name": {
+          "value": "tile_4_6"
+        },
+        "Transform": {
+          "position": [
+            -0.7999999999999998,
+            0.8,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 49,
+      "components": {
+        "Name": {
+          "value": "tile_4_8"
+        },
+        "Transform": {
+          "position": [
+            -0.3999999999999999,
+            0.8,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 50,
+      "components": {
+        "Name": {
+          "value": "tile_4_10"
+        },
+        "Transform": {
+          "position": [
+            0.0,
+            0.8,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 51,
+      "components": {
+        "Name": {
+          "value": "tile_4_12"
+        },
+        "Transform": {
+          "position": [
+            0.40000000000000036,
+            0.8,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 52,
+      "components": {
+        "Name": {
+          "value": "tile_4_14"
+        },
+        "Transform": {
+          "position": [
+            0.8000000000000003,
+            0.8,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 53,
+      "components": {
+        "Name": {
+          "value": "tile_4_16"
+        },
+        "Transform": {
+          "position": [
+            1.2000000000000002,
+            0.8,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 54,
+      "components": {
+        "Name": {
+          "value": "tile_4_18"
+        },
+        "Transform": {
+          "position": [
+            1.6,
+            0.8,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 55,
+      "components": {
+        "Name": {
+          "value": "tile_5_1"
+        },
+        "Transform": {
+          "position": [
+            -1.8,
+            1.0,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 56,
+      "components": {
+        "Name": {
+          "value": "tile_5_3"
+        },
+        "Transform": {
+          "position": [
+            -1.4,
+            1.0,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 57,
+      "components": {
+        "Name": {
+          "value": "tile_5_5"
+        },
+        "Transform": {
+          "position": [
+            -1.0,
+            1.0,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 58,
+      "components": {
+        "Name": {
+          "value": "tile_5_7"
+        },
+        "Transform": {
+          "position": [
+            -0.5999999999999999,
+            1.0,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 59,
+      "components": {
+        "Name": {
+          "value": "tile_5_9"
+        },
+        "Transform": {
+          "position": [
+            -0.19999999999999996,
+            1.0,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 60,
+      "components": {
+        "Name": {
+          "value": "tile_5_11"
+        },
+        "Transform": {
+          "position": [
+            0.20000000000000018,
+            1.0,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 61,
+      "components": {
+        "Name": {
+          "value": "tile_5_13"
+        },
+        "Transform": {
+          "position": [
+            0.6000000000000001,
+            1.0,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 62,
+      "components": {
+        "Name": {
+          "value": "tile_5_15"
+        },
+        "Transform": {
+          "position": [
+            1.0,
+            1.0,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 63,
+      "components": {
+        "Name": {
+          "value": "tile_5_17"
+        },
+        "Transform": {
+          "position": [
+            1.4000000000000004,
+            1.0,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 64,
+      "components": {
+        "Name": {
+          "value": "tile_5_19"
+        },
+        "Transform": {
+          "position": [
+            1.8000000000000003,
+            1.0,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 65,
+      "components": {
+        "Name": {
+          "value": "tile_6_0"
+        },
+        "Transform": {
+          "position": [
+            -2.0,
+            1.2000000000000002,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 66,
+      "components": {
+        "Name": {
+          "value": "tile_6_2"
+        },
+        "Transform": {
+          "position": [
+            -1.6,
+            1.2000000000000002,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 67,
+      "components": {
+        "Name": {
+          "value": "tile_6_4"
+        },
+        "Transform": {
+          "position": [
+            -1.2,
+            1.2000000000000002,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 68,
+      "components": {
+        "Name": {
+          "value": "tile_6_6"
+        },
+        "Transform": {
+          "position": [
+            -0.7999999999999998,
+            1.2000000000000002,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 69,
+      "components": {
+        "Name": {
+          "value": "tile_6_8"
+        },
+        "Transform": {
+          "position": [
+            -0.3999999999999999,
+            1.2000000000000002,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 70,
+      "components": {
+        "Name": {
+          "value": "tile_6_10"
+        },
+        "Transform": {
+          "position": [
+            0.0,
+            1.2000000000000002,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 71,
+      "components": {
+        "Name": {
+          "value": "tile_6_12"
+        },
+        "Transform": {
+          "position": [
+            0.40000000000000036,
+            1.2000000000000002,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 72,
+      "components": {
+        "Name": {
+          "value": "tile_6_14"
+        },
+        "Transform": {
+          "position": [
+            0.8000000000000003,
+            1.2000000000000002,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 73,
+      "components": {
+        "Name": {
+          "value": "tile_6_16"
+        },
+        "Transform": {
+          "position": [
+            1.2000000000000002,
+            1.2000000000000002,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 74,
+      "components": {
+        "Name": {
+          "value": "tile_6_18"
+        },
+        "Transform": {
+          "position": [
+            1.6,
+            1.2000000000000002,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 75,
+      "components": {
+        "Name": {
+          "value": "tile_7_1"
+        },
+        "Transform": {
+          "position": [
+            -1.8,
+            1.4000000000000001,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 76,
+      "components": {
+        "Name": {
+          "value": "tile_7_3"
+        },
+        "Transform": {
+          "position": [
+            -1.4,
+            1.4000000000000001,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 77,
+      "components": {
+        "Name": {
+          "value": "tile_7_5"
+        },
+        "Transform": {
+          "position": [
+            -1.0,
+            1.4000000000000001,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 78,
+      "components": {
+        "Name": {
+          "value": "tile_7_7"
+        },
+        "Transform": {
+          "position": [
+            -0.5999999999999999,
+            1.4000000000000001,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 79,
+      "components": {
+        "Name": {
+          "value": "tile_7_9"
+        },
+        "Transform": {
+          "position": [
+            -0.19999999999999996,
+            1.4000000000000001,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 80,
+      "components": {
+        "Name": {
+          "value": "tile_7_11"
+        },
+        "Transform": {
+          "position": [
+            0.20000000000000018,
+            1.4000000000000001,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 81,
+      "components": {
+        "Name": {
+          "value": "tile_7_13"
+        },
+        "Transform": {
+          "position": [
+            0.6000000000000001,
+            1.4000000000000001,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 82,
+      "components": {
+        "Name": {
+          "value": "tile_7_15"
+        },
+        "Transform": {
+          "position": [
+            1.0,
+            1.4000000000000001,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 83,
+      "components": {
+        "Name": {
+          "value": "tile_7_17"
+        },
+        "Transform": {
+          "position": [
+            1.4000000000000004,
+            1.4000000000000001,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 84,
+      "components": {
+        "Name": {
+          "value": "tile_7_19"
+        },
+        "Transform": {
+          "position": [
+            1.8000000000000003,
+            1.4000000000000001,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 85,
+      "components": {
+        "Name": {
+          "value": "tile_8_0"
+        },
+        "Transform": {
+          "position": [
+            -2.0,
+            1.6,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 86,
+      "components": {
+        "Name": {
+          "value": "tile_8_2"
+        },
+        "Transform": {
+          "position": [
+            -1.6,
+            1.6,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 87,
+      "components": {
+        "Name": {
+          "value": "tile_8_4"
+        },
+        "Transform": {
+          "position": [
+            -1.2,
+            1.6,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 88,
+      "components": {
+        "Name": {
+          "value": "tile_8_6"
+        },
+        "Transform": {
+          "position": [
+            -0.7999999999999998,
+            1.6,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 89,
+      "components": {
+        "Name": {
+          "value": "tile_8_8"
+        },
+        "Transform": {
+          "position": [
+            -0.3999999999999999,
+            1.6,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 90,
+      "components": {
+        "Name": {
+          "value": "tile_8_10"
+        },
+        "Transform": {
+          "position": [
+            0.0,
+            1.6,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 91,
+      "components": {
+        "Name": {
+          "value": "tile_8_12"
+        },
+        "Transform": {
+          "position": [
+            0.40000000000000036,
+            1.6,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 92,
+      "components": {
+        "Name": {
+          "value": "tile_8_14"
+        },
+        "Transform": {
+          "position": [
+            0.8000000000000003,
+            1.6,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 93,
+      "components": {
+        "Name": {
+          "value": "tile_8_16"
+        },
+        "Transform": {
+          "position": [
+            1.2000000000000002,
+            1.6,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 94,
+      "components": {
+        "Name": {
+          "value": "tile_8_18"
+        },
+        "Transform": {
+          "position": [
+            1.6,
+            1.6,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 95,
+      "components": {
+        "Name": {
+          "value": "tile_9_1"
+        },
+        "Transform": {
+          "position": [
+            -1.8,
+            1.8,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 96,
+      "components": {
+        "Name": {
+          "value": "tile_9_3"
+        },
+        "Transform": {
+          "position": [
+            -1.4,
+            1.8,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 97,
+      "components": {
+        "Name": {
+          "value": "tile_9_5"
+        },
+        "Transform": {
+          "position": [
+            -1.0,
+            1.8,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 98,
+      "components": {
+        "Name": {
+          "value": "tile_9_7"
+        },
+        "Transform": {
+          "position": [
+            -0.5999999999999999,
+            1.8,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 99,
+      "components": {
+        "Name": {
+          "value": "tile_9_9"
+        },
+        "Transform": {
+          "position": [
+            -0.19999999999999996,
+            1.8,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 100,
+      "components": {
+        "Name": {
+          "value": "tile_9_11"
+        },
+        "Transform": {
+          "position": [
+            0.20000000000000018,
+            1.8,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 101,
+      "components": {
+        "Name": {
+          "value": "tile_9_13"
+        },
+        "Transform": {
+          "position": [
+            0.6000000000000001,
+            1.8,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 102,
+      "components": {
+        "Name": {
+          "value": "tile_9_15"
+        },
+        "Transform": {
+          "position": [
+            1.0,
+            1.8,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 103,
+      "components": {
+        "Name": {
+          "value": "tile_9_17"
+        },
+        "Transform": {
+          "position": [
+            1.4000000000000004,
+            1.8,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 104,
+      "components": {
+        "Name": {
+          "value": "tile_9_19"
+        },
+        "Transform": {
+          "position": [
+            1.8000000000000003,
+            1.8,
+            -1.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "9f4ae463-e0fa-5dad-b9a6-c6784536abcc"
+        }
+      }
+    },
+    {
+      "id": 105,
+      "components": {
+        "Name": {
+          "value": "sun"
+        },
+        "Transform": {
+          "position": [
+            0,
+            10,
+            0
+          ],
+          "rotation": [
+            -0.3303660895493522,
+            0.24321034680169393,
+            0.08852132690137687,
+            0.9076733711903686
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Light": {
+          "kind": "Sun",
+          "intensity": 100000.0,
+          "angularRadius": 0.004654
+        }
+      }
+    }
+  ]
+}

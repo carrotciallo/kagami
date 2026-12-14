@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Glossy and mirror indirect specular (docs/rendering.md §5.3) on pixels with a lobe below the
 // roughness cutoff, base or clearcoat (§3.1): one VNDF-sampled reflection ray of one of them, whose
-// hit sends back one NEE sample plus vertexIndirect. The first hit adds no emission and a miss no
-// sky, which ReSTIR DI owns, except on mirror lobes (§4.3): DI leaves them out, so the exact
-// reflection collects emitters, sun disks and sky itself, with no MIS. Rougher lobes take their
-// light from the GI sample instead.
+// hit sends back one NEE sample plus vertexIndirect. The first hit adds no emission, which ReSTIR DI
+// owns, except on mirror lobes (§4.3): DI leaves them out, so the exact reflection collects
+// emitters, sun disks and sky itself, with no MIS. A miss adds the sky below kSkyGlossyRoughness,
+// where DI leaves the sky out too, and nothing above it. Rougher lobes take their light from the
+// GI sample instead.
 
 import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
@@ -60,7 +61,8 @@ void specTraceMain(uint3 id : SV_DispatchThreadID)
     bool coat = coatChance >= 1.0 || (coatChance > 0.0 && random.next() < coatChance);
     float chance = coat ? coatChance : 1.0 - coatChance;
     float3 lobeNormal = coat ? lobes.coatNormal : n;
-    bool mirror = (coat ? lobes.coatRoughness : baseRoughness(lobes)) < kMirrorRoughness;
+    float lobeRoughness = coat ? lobes.coatRoughness : baseRoughness(lobes);
+    bool mirror = lobeRoughness < kMirrorRoughness;
     lobes.baseSpecularOn = coat ? 0.0 : 1.0;
     lobes.coatOn = coat ? 1.0 : 0.0;
     lobes.sheenOn = 0.0;
@@ -92,7 +94,9 @@ void specTraceMain(uint3 id : SV_DispatchThreadID)
     }
     else if (!mirror)
     {
-        radiance += missRadiance(frame, direction);
+        // Glossy lobes below kSkyGlossyRoughness take the sky from this ray; DI leaves it out (§4.3).
+        radiance += lobeRoughness < kSkyGlossyRoughness ? environmentRadiance(frame, direction)
+                                                        : missRadiance(frame, direction);
     }
     float3 value = weight * fogAlong(frame, origin, direction,
                                      found ? length(x.position - origin) : kSkyDistance, radiance);

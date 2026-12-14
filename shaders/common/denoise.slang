@@ -15,6 +15,7 @@ static const float kDnPlaneThreshold = 0.01;   // |n_prev · (p − p_prev)| < 0
 static const float kDnCosNormal = 0.906307787; // cos 25°
 static const float kDnCosVirtualNormal = 0.965925826; // cos 15°
 static const float kDnVirtualHitTolerance = 0.1;
+static const float kDnGlossyLimit = 0.6; // End of virtual reprojection and recurrent specular blur.
 
 struct DnSurface
 {
@@ -136,23 +137,42 @@ float2 virtualPrevPixel(FrameConstants* frame, float3 position, float hd)
     return previousRaster(frame, clip.xy / clip.w * 0.5 + 0.5);
 }
 
-// §6.2 specular motion: the virtual point's reprojection for smooth surfaces, blended toward the
-// surface motion with roughness. When the previous specular hit distance (the w channel of
-// `previousHd`) or the normal at the virtual tap disagrees, or the tap is off-screen, glossy pixels
-// fall back to `surfacePixel`. Mirror pixels restart instead (z = 0): their history at the surface
-// motion is the reflection of another point, a ghost of moving reflected objects.
-// `surfacePixel` is already on the unjittered history grid (§7.1); the virtual pixel is moved onto
-// it by `unjitter` before validation, so the validated texel is the one the taps read.
-float3 specularPrevPixel(FrameConstants* frame, DiHistory* surfaces, float2 surfacePixel, float2 unjitter,
-                         uint previousHd, DnSurface current, float hd)
+// Filter parallax rather than metres: a single sky miss (1e4 m) must not drag a nearby
+// reflection to infinity. Keep the stored guide in metres for the other passes.
+float reflectionFraction(float hd, float depth)
 {
-    float wVirtual = 1.0 - smoothstep(0.2, 0.6, current.roughness);
+    return hd / (hd + depth);
+}
+
+// Smooth reflectors use the virtual point. Fade it out with roughness or inconsistent
+// parallax, and budget fewer frames when parallax is large compared to the lobe footprint.
+// Keep the strict mirror rejection: a surface fallback ghosts moving reflected objects.
+float2 specularPrevPixel(FrameConstants* frame, DiHistory* surfaces, float2 surfacePixel, float2 unjitter,
+                         uint previousHd, DnSurface current, float hd, out float maxLength)
+{
+    float r = current.roughness;
+    bool mirror = r < kMirrorRoughness;
+    float depth = length(current.position);
+    float fraction = reflectionFraction(hd, depth);
+    float wVirtual = 1.0 - smoothstep(0.2, kDnGlossyLimit, r);
+    maxLength = 32.0;
     if (wVirtual <= 0.0)
     {
-        return float3(surfacePixel, 1.0);
+        return surfacePixel;
     }
-    float3 rejected = float3(surfacePixel, current.roughness < kMirrorRoughness ? 0.0 : 1.0);
     float2 virtualPixel = virtualPrevPixel(frame, current.position, hd) - unjitter;
+    float2 offset = virtualPixel - surfacePixel;
+    float radius = max(1.0, length(frame.viewProjection[1].xyz) * 0.5 * float(frame.prevInternalExtent.y) *
+                             fraction * r * r);
+    float travel = length(offset);
+    maxLength = mirror ? 6.0 : lerp(6.0 + 20.0 * r, 64.0, rcp(1.0 + 4.0 * travel / radius));
+    // The histories live on the unjittered grid. Avoid a bilinear resample for numerical
+    // subpixel differences; still validate mirror hit changes, even for a static camera.
+    if (!mirror && travel < 0.01)
+    {
+        return surfacePixel;
+    }
+    float2 rejected = mirror ? float2(-1.0) : surfacePixel;
     int2 q = int2(floor(virtualPixel));
     if (any(q < 0) || any(q >= int2(frame.prevInternalExtent)))
     {
@@ -160,11 +180,17 @@ float3 specularPrevPixel(FrameConstants* frame, DiHistory* surfaces, float2 surf
     }
     float hdThere = gStorageTextures[previousHd][uint2(q)].w;
     float3 previousNormal = unpackOctahedral(surfaces[q.y * frame.prevInternalExtent.x + q.x].surface.normal);
-    if (abs(hd - hdThere) > kDnVirtualHitTolerance * hd || dot(previousNormal, current.normal) < kDnCosVirtualNormal)
+    if (dot(previousNormal, current.normal) < kDnCosVirtualNormal)
     {
         return rejected;
     }
-    return float3(lerp(surfacePixel, virtualPixel, wVirtual), 1.0);
+    if (mirror)
+    {
+        return abs(hd - hdThere) > kDnVirtualHitTolerance * hd ? rejected : virtualPixel;
+    }
+    float previousFraction = reflectionFraction(hdThere, depth);
+    float confidence = 1.0 - smoothstep(0.04, 0.20, abs(previousFraction - fraction));
+    return surfacePixel + offset * (wVirtual * confidence);
 }
 
 // Projected size in pixels of a length `size` at view distance `depth`. Row 1 of the view-projection
