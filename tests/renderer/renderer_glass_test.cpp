@@ -261,6 +261,34 @@ template <typename CameraAt>
     return cameraAt({0.0, 0.3, 0.0}, 0.9F);
 }
 
+[[nodiscard]] double resetBrightness(RendererFixture& f, const renderer::FrameDesc& base,
+                                     std::uint32_t target, renderer::Accumulation mode,
+                                     renderer::Upscaling upscaling, double cap,
+                                     platform::Extent extent) {
+    renderer::FrameReadback r;
+    for (std::uint32_t i = 0; i <= target; ++i) {
+        unwrap(f.device->beginFrame(), "beginFrame");
+        renderer::FrameDesc frame = base;
+        frame.accumulation = mode;
+        frame.upscaling = upscaling;
+        frame.frameIndex = i;
+        frame.resetHistory = i == 0;
+        unwrap(f.renderer->renderFrame(
+                   frame, {.extent = extent,
+                           .readbacks = i == target ? Readback::Radiance : Readback::None}),
+               "renderFrame");
+        if (i == target) {
+            r = value(f.renderer->readback(), "readback");
+        }
+    }
+    const std::size_t pixels = r.radiance.size() / 4;
+    double sum = 0.0;
+    for (std::size_t p = 0; p < pixels; ++p) {
+        sum += std::min(luminance(r.radiance, p), cap);
+    }
+    return sum;
+}
+
 } // namespace
 
 TEST_CASE("M6 glass view: real time matches the reference per object, steadily") {
@@ -394,6 +422,77 @@ TEST_CASE("M6 glass view reference: fireflies stay rare and do not grow with sam
     MESSAGE("glass view fireflies at 256 spp " << few << ", at 1024 spp " << many);
     CHECK(many <= few);
     CHECK(std::size_t{many} * 10000 <= std::size_t{kGlassExtent.width} * kGlassExtent.height);
+}
+
+TEST_CASE("M6 opaque room: brightness after a history reset settles on the reference") {
+    RendererFixture f;
+    const renderer::MeshId quad = f.addMesh(makeQuad());
+    const renderer::MaterialId wall = f.addMaterial(
+        {.baseColorFactor = {0.8F, 0.78F, 0.74F, 1.0F}, .metallic = 0.0F, .roughness = 0.9F});
+    const Vec3 x{1.0F, 0.0F, 0.0F};
+    const Vec3 y{0.0F, 1.0F, 0.0F};
+    const std::array placements{
+        placeAt({0.0F, -1.0F, 0.0F}, {2.02F, 2.02F, 1.0F}, quatFromAxisAngle(x, -0.5F * kPi)),
+        placeAt({0.0F, 1.0F, 0.0F}, {2.02F, 2.02F, 1.0F}, quatFromAxisAngle(x, 0.5F * kPi)),
+        placeAt({0.0F, 0.0F, -1.0F}, {2.02F, 2.02F, 1.0F}, {}),
+        placeAt({-1.0F, 0.0F, 0.0F}, {2.02F, 2.02F, 1.0F}, quatFromAxisAngle(y, 0.5F * kPi)),
+        placeAt({1.0F, 0.0F, 0.0F}, {2.02F, 2.02F, 1.0F}, quatFromAxisAngle(y, -0.5F * kPi)),
+        placeAt({0.0F, 0.0F, 1.0F}, {2.02F, 2.02F, 1.0F}, quatFromAxisAngle(y, kPi))};
+    std::vector<renderer::InstanceDesc> instances;
+    instances.reserve(placements.size());
+    for (const renderer::Placement& p : placements) {
+        instances.push_back({.mesh = quad, .material = wall, .current = p, .previous = p});
+    }
+    const std::array lights{renderer::LightDesc{
+        .type = renderer::LightType::Rect,
+        .placement = placeAt({0.0F, 0.99F, 0.0F}, {}, quatFromAxisAngle(x, -0.5F * kPi)),
+        .intensity = 200.0F,
+        .size = {0.5F, 0.5F}}};
+    const renderer::CameraDesc camera = cameraAt({0.0F, 0.0F, 0.55F}, 0.9F);
+    const renderer::FrameDesc base{.camera = camera,
+                                   .previousCamera = camera,
+                                   .instances = instances,
+                                   .lights = lights,
+                                   .environment = {.radiance = {0.05F, 0.06F, 0.08F}}};
+    renderer::FrameDesc refFrame = base;
+    refFrame.accumulation = Accumulation::Converge;
+    const renderer::FrameReadback reference = f.render(
+        refFrame, {.extent = kGlassExtent, .readbacks = Readback::Radiance}, kGlassReferenceFrames);
+    const std::size_t pixels = reference.radiance.size() / 4;
+    std::vector<double> l(pixels);
+    for (std::size_t p = 0; p < pixels; ++p) {
+        l[p] = luminance(reference.radiance, p);
+    }
+    std::vector<double> sorted = l;
+    std::ranges::nth_element(sorted,
+                             sorted.begin() + static_cast<std::ptrdiff_t>(sorted.size() / 2));
+    const double cap = 4.0 * sorted[sorted.size() / 2];
+    double truth = 0.0;
+    for (const double v : l) {
+        truth += std::min(v, cap);
+    }
+    // The first history-reset frames are the cache warm-up; the late frame is after the cache
+    // has filled. Bounds match the existing opaque-control and glass-shadow gates.
+    struct Mode {
+        std::string_view name;
+        renderer::Accumulation accumulation;
+        renderer::Upscaling upscaling;
+    };
+    const std::array modes{
+        Mode{"NoUpscale", Accumulation::Temporal, renderer::Upscaling{renderer::NoUpscale{}}},
+        Mode{"TAAU", Accumulation::Temporal,
+             renderer::Upscaling{renderer::Taau{.renderScale = 1.0F}}},
+        Mode{"Mean", Accumulation::Mean, renderer::Upscaling{renderer::NoUpscale{}}}};
+    for (const std::uint32_t target : {16U, 256U}) {
+        for (const Mode& mode : modes) {
+            const double ratio = resetBrightness(f, base, target, mode.accumulation, mode.upscaling,
+                                                 cap, kGlassExtent) /
+                                 truth;
+            MESSAGE("opaque room " << mode.name << " frame " << target << " ratio " << ratio);
+            CHECK(ratio >= 0.93);
+            CHECK(ratio <= 1.05);
+        }
+    }
 }
 
 } // namespace kagami::test

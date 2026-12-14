@@ -266,7 +266,9 @@ record change, and the cooker then re-cooks everything.
 `reference_pt` is an inline-`RayQuery` megakernel compute pass.
 
 - **Paths**: one path per pixel per frame, starting from a jittered primary ray through the TLAS.
-  Up to 8 bounces, with Russian roulette after bounce 3.
+  Russian roulette from vertex 3 on, with a 64-vertex safety cap (`kMaxBounces`); the roulette
+  ends paths well before the cap, so the reference includes the higher-order bounces that an
+  8-vertex cap dropped (~15% of the p50 in the high-albedo Mirror-0 room, #58).
 - **NEE**: through the §4.1 light sampling, with no reservoir reuse. Finite-solid-angle emitters
   (rect, sphere, triangle, sky, sun cone) are MIS-weighted against BSDF hits with the power
   heuristic. Delta lights take NEE weight 1.
@@ -535,7 +537,8 @@ only further bounces from the cache.
 
 **Update**:
 - `cache_update` starts one training path per 8×8 pixel tile (a random pixel, per frame), with up
-  to 4 bounces.
+  to 4 bounces; on a cache miss its last vertex continues with the same full-path miss
+  continuation as `vertexIndirect` instead of depositing a one-bounce-deep tail.
 - Each estimate is deposited at two levels: the vertex's own level `L` and the 2× coarser
   `min(L + 1, 7)`. A lookup prefers `L` and falls back to `L + 1` on a miss (since 2026-12-10: at
   4×4 tiles without the fallback, 8×8 failed the A4 R-GI gate). A 4× fallback (`L + 2`) raised
@@ -555,8 +558,11 @@ only further bounces from the cache.
 - Instances flagged in `history_reset` reset the cells their training paths touch.
 
 **Lookup**:
-- Real-time paths terminate in the cache at their first secondary vertex (bounce 1), or at the
-  next vertex after a miss bounce (below).
+- Real-time paths terminate in the cache at any secondary vertex with a hit. A miss continues
+  the indirect path — one NEE sample per hit and a stochastic BSDF sample to the next, with the
+  reference's Russian roulette (`vertexIndirect`, capped at 64 vertices) — until a cache hit, a
+  dielectric interface, or the environment. A cold cache therefore renders full paths instead of
+  one bounce deep while training catches up (#58).
 - Footprint jitter (#120): a `spec_trace` reflection can be much narrower than a cell. Its ray
   cone at the hit is `w = spread_px · |p| + (spread_px + 2·Δn + spread_lobe) · t`, where:
   - `spread_px` is the angle of one pixel;
@@ -579,9 +585,20 @@ only further bounces from the cache.
 - A front-facing miss at a secondary vertex now shares the existing glossy ray with diffuse
   transport. Rough dielectrics use one cosine sample and the same specular-to-diffuse scaling
   as a cache hit. Other materials choose by albedo, dividing by the chosen lobe probability.
-  Diffuse transmission samples the back hemisphere in proportion to its albedo. The next hit
-  ends in NEE plus a lookup, never another miss bounce. No new lookup radius or training density.
-  This also covers moving objects entering fresh cells (M4, D-c); back faces remain uncached.
+  Diffuse transmission samples the back hemisphere in proportion to its albedo. A hit adds NEE;
+  a miss continues the path with the same lobe rules and Russian roulette until a hit or a
+  dielectric interface (owned by `followInterfaces`), instead of stopping after one miss bounce
+  (#58). No new lookup radius or training density. This also covers moving objects entering
+  fresh cells (M4, D-c); back faces remain uncached.
+
+**Reset convergence (#58)**: The real-time path used to be one bounce deep on a cache miss, so a
+history reset started dark, while the cache's unbounded fixed point eventually passed the
+8-vertex Converge reference and looked overbright. With the full-path miss continuation above and
+the reference's 64-vertex roulette cap (reference p50 rose 251.9 → 290.8 nits, +15.4%), Mirror-0
+(1920×1080, Converge 2048 frames, p50 ratio) reads: Temporal TAAU 0.825 / 0.968 / 0.966 / 0.959
+and Mean 0.883 / 0.966 / 0.989 / 0.989 at frames 16 / 64 / 256 / 512 (baseline Temporal TAAU
+0.617 / 0.933 / 1.042 / 1.060 against the old reference). The closed high-albedo room gate in
+`renderer_glass_test.cpp` checks frames 16 and 256 against Converge at 0.93–1.05.
 
 **Leak control**: the normal axis in the key, front-face-only lookups, and ray-origin offsetting
 (Charter §9.3).
@@ -903,7 +920,10 @@ in the direct-only opaque reference). With glass restored its TAAU ratio is 1.04
 (NoUpscale 0.985 → 0.976). The frames 49–64 umbra deficit is dominated by cold-start GI and
 radiance-cache warm-up lag: by frames 193–256 Mean rises from 0.874 to 0.970 and TAAU reaches
 1.001 (NoUpscale 0.972). The slightly lower 49–64 umbra after fixing antilag reflects the 32-frame
-EMA no longer being reset to length 3 by noise during warm-up.
+EMA no longer being reset to length 3 by noise during warm-up. After the #58 reset fix (§5.1:
+full-path cache miss continuation and the 64-vertex reference cap), the TAAU frames 49–64 row
+reads 0.993 floor, 0.987 smooth, 0.987 frosted, 0.989 rough and 0.993 box; the table row above
+was measured before that fix.
 
 **Noisy heavy-tailed diffuse ablation (#58, RX 7900 XT, 480×270)**. A uniformly lit matte quad
 with exact unit-mean i.i.d. heavy-tailed multipliers injected into `addDiffuse`, comparing
