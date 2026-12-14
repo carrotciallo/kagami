@@ -25,6 +25,7 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -174,6 +175,51 @@ struct Output {
     }
 };
 
+/// Applies a model meta's "subsurface" object (glTF material name -> {"meanFreePath": [r, g, b]}
+/// in meters, linear Rec.709 order) to `materials` (docs/rendering.md §14). Without
+/// "meanFreePath" it is the material's KHR_materials_volume attenuationDistance * attenuationColor.
+[[nodiscard]] Result<void> applySubsurface(const yyjson_val* overrides,
+                                           std::span<const std::string> names,
+                                           std::vector<runtime::cooked::Material>& materials) {
+    if (overrides == nullptr) {
+        return {};
+    }
+    if (!yyjson_is_obj(overrides)) {
+        return makeError(ErrorCode::InvalidArgument, "subsurface: expected an object");
+    }
+    yyjson_obj_iter iter = yyjson_obj_iter_with(overrides);
+    while (yyjson_val* key = yyjson_obj_iter_next(&iter)) {
+        const std::string name(yyjson_get_str(key), yyjson_get_len(key));
+        const std::string path = std::format("subsurface.{}", name);
+        const auto matches = std::ranges::count(names, name);
+        if (name.empty() || matches != 1) {
+            return makeError(ErrorCode::InvalidArgument,
+                             std::format("{}: {} model materials have this name (need one)", path,
+                                         name.empty() ? 0 : matches));
+        }
+        runtime::cooked::Material& material =
+            materials.at(static_cast<std::size_t>(std::ranges::find(names, name) - names.begin()));
+        const Vec3 volume = material.attenuationColor * material.attenuationDistance;
+        Members m(yyjson_obj_iter_get_val(key), path, {"meanFreePath"});
+        const Vec3 radius = m.vec3("meanFreePath", volume);
+        if (auto valid = m.result(); !valid) {
+            return valid;
+        }
+        const std::array components{radius.x, radius.y, radius.z};
+        // NaN fails the comparison too.
+        if (!std::ranges::all_of(components, [](float r) { return r >= 0.0F && r < 1e3F; }) ||
+            std::ranges::all_of(components, [](float r) { return r == 0.0F; })) {
+            return makeError(ErrorCode::InvalidArgument,
+                             std::format("{}: the mean free path must be finite, non-negative and "
+                                         "nonzero (give meanFreePath or a KHR_materials_volume "
+                                         "attenuationDistance)",
+                                         path));
+        }
+        material.subsurfaceRadius = radius;
+    }
+    return {};
+}
+
 [[nodiscard]] Result<void> cookModel(Output& out, const Guid& guid,
                                      std::vector<runtime::cooked::Material> materials,
                                      std::vector<IngestedPart> parts,
@@ -204,7 +250,7 @@ struct Output {
     }
     // Every texture slot: an embedded image's GUID depends on its model, index and role, not on
     // its bytes, so only the dependency hash notices an edit. Update with cooked::Material.
-    static_assert(sizeof(runtime::cooked::Material) == 432);
+    static_assert(sizeof(runtime::cooked::Material) == 448);
     for (const runtime::cooked::Material& material : model.materials) {
         for (const Guid& texture :
              {material.baseColor, material.normal, material.metalRough, material.emissiveTexture,
@@ -254,6 +300,12 @@ struct Output {
     }
     if (auto applied = applyToonOverrides(yyjson_obj_get(yyjson_doc_get_root(meta->get()), "toon"),
                                           ingested->materialNames, ingested->toon);
+        !applied) {
+        return applied;
+    }
+    if (auto applied =
+            applySubsurface(yyjson_obj_get(yyjson_doc_get_root(meta->get()), "subsurface"),
+                            ingested->materialNames, ingested->materials);
         !applied) {
         return applied;
     }
@@ -331,7 +383,7 @@ Result<Source> loadSource(const CookOptions& options, const std::filesystem::pat
         return std::unexpected(doc.error());
     }
     Members m(yyjson_doc_get_root(doc->get()), metaPath.string(),
-              {"guid", "role", "source", "toon"});
+              {"guid", "role", "source", "toon", "subsurface"});
     const std::optional<Guid> guid = parseGuid(m.text("guid"));
     const std::string_view roleName = m.text("role");
     const std::string_view named = m.text("source");
@@ -357,11 +409,13 @@ Result<Source> loadSource(const CookOptions& options, const std::filesystem::pat
     if (!path) {
         return std::unexpected(path.error());
     }
-    if (yyjson_obj_get(yyjson_doc_get_root(doc->get()), "toon") != nullptr &&
-        kindOf(*path).value_or(SourceKind::Texture) != SourceKind::Gltf) {
-        return makeError(
-            ErrorCode::InvalidArgument,
-            std::format(R"({}: "toon" applies to glTF models only)", metaPath.string()));
+    for (const char* key : {"toon", "subsurface"}) {
+        if (yyjson_obj_get(yyjson_doc_get_root(doc->get()), key) != nullptr &&
+            kindOf(*path).value_or(SourceKind::Texture) != SourceKind::Gltf) {
+            return makeError(
+                ErrorCode::InvalidArgument,
+                std::format(R"({}: "{}" applies to glTF models only)", metaPath.string(), key));
+        }
     }
     auto bytes = platform::readFile(*path);
     if (!bytes) {
