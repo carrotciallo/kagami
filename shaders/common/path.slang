@@ -322,7 +322,8 @@ bool sampleSpecularLobe(BsdfLobes lobes, float3 n, float3 geometric, float3 v, i
 }
 
 // Russian roulette for the miss continuation, matching reference_pt's rule and vertex numbering:
-// the first secondary hit is reference vertex 1, and the path is certain through vertex 2.
+// the G-buffer surface is vertex 0, the first secondary hit vertex 1, and the path is certain
+// through vertex 2. The continuation samples no vertex past kMaxIndirectBounces, a safety cap.
 static const uint kMaxIndirectBounces = 64;
 static const uint kIndirectRouletteBounce = 3;
 
@@ -341,102 +342,129 @@ bool surviveIndirect(uint vertex, inout Random random, inout float3 throughput)
     return true;
 }
 
+// An indirect path past its caller's fixed vertices, which continueIndirect and gatherIndirect
+// extend one vertex at a time. The caller traces each segment: every call site of traceVertex and
+// vertexDirect is a ray query object of its own (tests/renderer/shader_ray_query_test.cpp), so
+// cache_update shares its one call site between training and continuation.
+struct IndirectPath
+{
+    float3 radiance;   // Gathered so far.
+    float3 throughput; // From the start of the continuation to the current vertex.
+    uint vertex;       // Number of the current vertex (surviveIndirect).
+};
+
 // On a cache miss, continue the indirect path instead of stopping at the next vertex: one NEE
 // sample per hit and a stochastic BSDF sample to the next, with the reference path tracer's
 // Russian roulette, until the path reaches a cached cell or ends. A cached rough dielectric
 // estimates both lobes from its diffuse radiance. On a miss use the same approximation with a
 // fresh cosine sample. Smooth surfaces pick one lobe by albedo. A path whose footprint at x is
-// narrower than the cache cells (§5.1) passes the radius `lookupJitter` (meters, 0 otherwise):
-// the lookup moves by a uniform offset in x's tangent disk of that radius, so the error of one
-// cell spreads over noise instead of showing its shape.
+// narrower than the cache cells (§5.1) passes the radius `lookupJitter` (meters, 0 otherwise) for
+// its first vertex: the lookup moves by a uniform offset in x's tangent disk of that radius, so the
+// error of one cell spreads over noise instead of showing its shape.
+// This step handles current vertex x: false ends the path, with path.radiance final; true leaves
+// the next segment's `direction`, out of the back of x when `behind`.
+bool continueIndirect(FrameConstants* frame, PathVertex x, float lookupJitter, inout IndirectPath path,
+                      inout Random random, out float3 direction, out bool behind)
+{
+    direction = x.material.normal;
+    behind = false;
+    float3 radiance = float3(0.0);
+    bool missing = false;
+    if (x.cacheable)
+    {
+        float3 p = x.position;
+        if (lookupJitter > 0.0)
+        {
+            float3 t;
+            float3 b;
+            basis(x.geometric, t, b);
+            float2 u = random.next2();
+            float r = lookupJitter * sqrt(u.x);
+            float phi = 2.0 * kPi * u.y;
+            p += r * (cos(phi) * t + sin(phi) * b);
+        }
+        missing = !cacheLookup(frame, p, x.geometric, radiance);
+    }
+    float3 specular = specularAlbedo(x.lobes, dot(x.material.normal, x.v));
+    float3 diffuse = layeredDiffuse(x.lobes) + layeredTransmission(x.lobes);
+    bool smoothCoat = x.lobes.coat > 0.0 && x.lobes.coatRoughness < kSpecTraceMaxRoughness;
+    bool rough = baseRoughness(x.lobes) >= kSpecTraceMaxRoughness && !smoothCoat &&
+                 all(diffuse > kMinCacheDiffuse);
+    if (rough && !missing)
+    {
+        path.radiance += path.throughput * radiance * (1.0 + specular / diffuse);
+        return false;
+    }
+    float share = rough ? 0.0 : specularShare(specular, x.lobes);
+    float3 weight;
+    if (rough || random.next() >= share)
+    {
+        if (!missing || !any(diffuse > 0.0))
+        {
+            path.radiance += path.throughput * radiance;
+            return false;
+        }
+        float back = diffuseTransmissionShare(x.lobes);
+        behind = back > 0.0 && random.next() < back;
+        direction = behind ? sampleDiffuseDirection(-x.material.normal, -x.geometric, random.next2())
+                           : sampleDiffuseDirection(x.material.normal, x.geometric, random.next2());
+        weight = behind ? layeredTransmission(x.lobes) / back : layeredDiffuse(x.lobes) / (1.0 - back);
+        weight *= rough ? 1.0 + specular / diffuse : float3(1.0 / (1.0 - share));
+    }
+    else
+    {
+        // The cached diffuse light of x counts on both lobes, as before the continuation.
+        path.radiance += path.throughput * radiance;
+        if (!sampleSpecularLobe(x.lobes, x.material.normal, x.geometric, x.v, random, direction, weight))
+        {
+            return false;
+        }
+        weight /= share;
+    }
+    path.throughput *= weight;
+    return surviveIndirect(path.vertex, random, path.throughput);
+}
+
+// The continuation's next hit y, which sends back `direct` (vertexDirect). False ends the path:
+// past vertex kMaxIndirectBounces, or at a dielectric, with its cached diffuse light. Interface
+// transport beyond the first glass surface stays with followInterfaces (gi_trace/spec_trace/
+// cache_update), not this opaque continuation.
+bool gatherIndirect(FrameConstants* frame, PathVertex y, float3 direct, inout IndirectPath path)
+{
+    path.radiance += path.throughput * direct;
+    if (y.lobes.dielectric > 0.0)
+    {
+        float3 cached;
+        if (y.cacheable && cacheLookup(frame, y.position, y.geometric, cached))
+        {
+            path.radiance += path.throughput * cached;
+        }
+        return false;
+    }
+    path.vertex++;
+    return path.vertex <= kMaxIndirectBounces;
+}
+
+// The indirect light first secondary hit x sends back: its cached cell, or on a miss the
+// continuation (continueIndirect).
 float3 vertexIndirect(FrameConstants* frame, PathVertex x, float lod, float lookupJitter, inout Random random)
 {
-    float3 result = float3(0.0);
-    float3 throughput = float3(1.0);
-    bool first = true;
-    uint vertex = 1;
+    IndirectPath path = { float3(0.0), float3(1.0), 1 };
+    float3 direction;
+    bool behind;
     [loop]
-    for (uint step = 0; step < kMaxIndirectBounces; ++step)
+    while (continueIndirect(frame, x, lookupJitter, path, random, direction, behind))
     {
-        float3 radiance = float3(0.0);
-        bool missing = false;
-        if (x.cacheable)
-        {
-            float3 p = x.position;
-            if (first && lookupJitter > 0.0)
-            {
-                float3 t;
-                float3 b;
-                basis(x.geometric, t, b);
-                float2 u = random.next2();
-                float r = lookupJitter * sqrt(u.x);
-                float phi = 2.0 * kPi * u.y;
-                p += r * (cos(phi) * t + sin(phi) * b);
-            }
-            missing = !cacheLookup(frame, p, x.geometric, radiance);
-        }
-        float3 specular = specularAlbedo(x.lobes, dot(x.material.normal, x.v));
-        float3 diffuse = layeredDiffuse(x.lobes) + layeredTransmission(x.lobes);
-        bool smoothCoat = x.lobes.coat > 0.0 && x.lobes.coatRoughness < kSpecTraceMaxRoughness;
-        bool rough = baseRoughness(x.lobes) >= kSpecTraceMaxRoughness && !smoothCoat &&
-                     all(diffuse > kMinCacheDiffuse);
-        if (rough && !missing)
-        {
-            return result + throughput * radiance * (1.0 + specular / diffuse);
-        }
-        float share = rough ? 0.0 : specularShare(specular, x.lobes);
-        float3 direction;
-        float3 weight;
-        bool behind = false;
-        if (rough || random.next() >= share)
-        {
-            if (!missing || !any(diffuse > 0.0))
-            {
-                return result + throughput * radiance;
-            }
-            float back = diffuseTransmissionShare(x.lobes);
-            behind = back > 0.0 && random.next() < back;
-            direction = behind ? sampleDiffuseDirection(-x.material.normal, -x.geometric, random.next2())
-                               : sampleDiffuseDirection(x.material.normal, x.geometric, random.next2());
-            weight = behind ? layeredTransmission(x.lobes) / back : layeredDiffuse(x.lobes) / (1.0 - back);
-            weight *= rough ? 1.0 + specular / diffuse : float3(1.0 / (1.0 - share));
-        }
-        else
-        {
-            if (!sampleSpecularLobe(x.lobes, x.material.normal, x.geometric, x.v, random, direction, weight))
-            {
-                return result + throughput * radiance;
-            }
-            weight /= share;
-            // The cached diffuse light of x counts on both lobes, as before the continuation.
-            result += throughput * radiance;
-        }
-        throughput *= weight;
-        if (!surviveIndirect(vertex, random, throughput))
-        {
-            return result;
-        }
         float3 origin = offsetRayOrigin(x.position, behind ? -x.geometric : x.geometric);
-        PathVertex y;
-        if (!traceVertex(frame, origin, direction, lod, kRayMaskAll, y))
+        if (!traceVertex(frame, origin, direction, lod, kRayMaskAll, x))
         {
-            return result + throughput * missRadiance(frame, direction);
+            return path.radiance + path.throughput * missRadiance(frame, direction);
         }
-        result += throughput * vertexDirect(frame, y, random);
-        if (y.lobes.dielectric > 0.0)
+        if (!gatherIndirect(frame, x, vertexDirect(frame, x, random), path))
         {
-            // Interface transport beyond the first glass surface stays with followInterfaces
-            // (gi_trace/spec_trace/cache_update), not this opaque continuation.
-            float3 cached;
-            if (y.cacheable && cacheLookup(frame, y.position, y.geometric, cached))
-            {
-                result += throughput * cached;
-            }
-            return result;
+            break;
         }
-        x = y;
-        first = false;
-        vertex++;
+        lookupJitter = 0.0;
     }
-    return result;
+    return path.radiance;
 }
