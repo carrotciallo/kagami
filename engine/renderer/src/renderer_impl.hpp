@@ -501,9 +501,9 @@ struct Renderer::Impl {
     HistoryBuffer translucentGain;
     std::uint32_t translucentGainCapacity = 0;
     bool translucentValid = false;
-    bool refracting = false;       ///< This frame has refracting instances (translucent_prepass).
-    float taauMaxHistory = 16.0F;  ///< max(16, phaseCount).
-    gpu::Float2 jitter{};          ///< Internal pixels (gpu::FrameConstants::jitter).
+    bool refracting = false;      ///< This frame has refracting instances (translucent_prepass).
+    float taauMaxHistory = 16.0F; ///< max(16, phaseCount).
+    gpu::Float2 jitter{};         ///< Internal pixels (gpu::FrameConstants::jitter).
     /// The previous frame's jitter and internal extent (commitHistories).
     gpu::Float2 prevJitter{};
     platform::Extent prevInternalExtent;

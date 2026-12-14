@@ -305,9 +305,9 @@ TEST_CASE("A29: radiance cache cells are defined at any camera position" *
     };
     const double reference = meanAt({});
     constexpr double kWrap = 2147483648.0 * 0.025; // Cell 2^31: the former int32 overflow.
-    for (const Vec3d origin : {Vec3d{1.0e8, 0.0, 0.0}, Vec3d{0.0, -1.0e8, 0.0},
-                               Vec3d{0.0, 0.0, 1.0e8}, Vec3d{kWrap, 0.0, 0.0},
-                               Vec3d{0.0, -kWrap, 0.0}}) {
+    for (const Vec3d origin :
+         {Vec3d{1.0e8, 0.0, 0.0}, Vec3d{0.0, -1.0e8, 0.0}, Vec3d{0.0, 0.0, 1.0e8},
+          Vec3d{kWrap, 0.0, 0.0}, Vec3d{0.0, -kWrap, 0.0}}) {
         CAPTURE(origin.x);
         CAPTURE(origin.y);
         CAPTURE(origin.z);
@@ -540,13 +540,11 @@ TEST_CASE("A28: dynamic resolution samples only frames of its operating point") 
     const std::array instances{renderer::InstanceDesc{
         .mesh = quad, .material = gray, .current = place, .previous = place}};
     const renderer::CameraDesc camera = cameraAt({0.0, 0.0, 3.0});
-    renderer::FrameDesc frame{
-        .camera = camera, .previousCamera = camera, .instances = instances};
+    renderer::FrameDesc frame{.camera = camera, .previousCamera = camera, .instances = instances};
     std::uint64_t operatingPoint = 0; // First device frame of the current operating point.
     std::size_t sampled = 0;
     for (std::uint32_t i = 0; i < 60; ++i) {
-        const std::optional<float> budget =
-            i < 20 ? std::nullopt : std::optional<float>{1.0e3F};
+        const std::optional<float> budget = i < 20 ? std::nullopt : std::optional<float>{1.0e3F};
         const platform::Extent native = i < 40 ? platform::Extent{.width = 128, .height = 128}
                                                : platform::Extent{.width = 96, .height = 96};
         frame.upscaling = renderer::Taau{.renderScale = 0.75F, .lightingBudgetMs = budget};

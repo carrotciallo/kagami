@@ -362,11 +362,10 @@ TEST_CASE("A30: a failed frame does not commit its sky inputs" * doctest::test_s
                               quatFromAxisAngle({1.0F, 0.0F, 0.0F}, -1.0F))};
     const auto camera = cameraAt({0.0, 1.0, 0.0});
     const auto frameWith = [&](std::span<const renderer::LightDesc> lights) {
-        return renderer::FrameDesc{
-            .camera = camera,
-            .previousCamera = camera,
-            .lights = lights,
-            .environment = {.mode = renderer::EnvironmentMode::Atmosphere}};
+        return renderer::FrameDesc{.camera = camera,
+                                   .previousCamera = camera,
+                                   .lights = lights,
+                                   .environment = {.mode = renderer::EnvironmentMode::Atmosphere}};
     };
     const renderer::FrameTarget target{.extent = kExtent, .readbacks = Readback::Radiance};
     const auto meanRadiance = [](const renderer::FrameReadback& r) {
