@@ -178,7 +178,7 @@ Exit criteria (draft):
 
 ## 8. Where the game lives
 
-**Recommendation: a separate repository** that consumes Kagami as a pinned dependency. The
+**Decision (2026-12-15): a separate repository** that consumes Kagami as a pinned dependency. The
 engine repository keeps its minimal-assets rule (AGENTS.md §3). Game content (meshes, textures,
 audio) is far larger than `assets/` allows. A separate repository also proves the engine works
 as an external dependency, which Phase 10b's export needs anyway. In the engine repository, only
@@ -212,8 +212,7 @@ the main design risk, so it should run early.
 - **Content scale**: 35 cabinets of art. Mitigations: a shared kit of workshop parts, and MCP for
   layout authoring.
 
-## 11. Open questions for the owner
+## 11. Owner decisions and open questions
 
-1. Separate game repository (recommended, §8) or inside `apps/`?
-2. Art direction: physically based realism (default) or the RFC 0003 stylized look?
-3. Name, once the concept is playable.
+- **Decided 2026-12-15**: the game lives in a separate repository (§8); art direction is physically based realism (no RFC 0003 stylized look).
+- **Open**: the name, once the concept is playable.

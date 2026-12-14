@@ -367,7 +367,7 @@ A recorded LLM-driven session (Claude over stdio, `kagami_mirror0 --offscreen --
 
 ## Phase 11 — Showcase Game
 
-**Goal**: Build a complete, playable game with Kagami Engine that demonstrates all delivered mandatory engine features (Phases 0–10b), is genuinely fun to play, and exports via Phase 10b as standalone finished builds runnable on both Windows and Linux. The design is "Prism Atelier", a diorama light-routing puzzle game with time-loop echoes ([RFC 0004](./rfc/0004-showcase-game.md)). It is planned for a separate repository that consumes the engine (owner to confirm, RFC 0004 §8), and starts with the G0 beam prototype as soon as Phase 9c's physics items land.
+**Goal**: Build a complete, playable game with Kagami Engine that demonstrates all delivered mandatory engine features (Phases 0–10b), is genuinely fun to play, and exports via Phase 10b as standalone finished builds runnable on both Windows and Linux. The design is "Prism Atelier", a diorama light-routing puzzle game with time-loop echoes ([RFC 0004](./rfc/0004-showcase-game.md)). It lives in a separate repository that consumes the engine (RFC 0004 §8), uses a physically based realistic art direction, and starts with the G0 beam prototype as soon as Phase 9c's physics items land.
 
 **Exit criteria**
 - Feature coverage matrix maps every delivered mandatory engine feature (Phases 0–10b, excluding optional Phase T2 and Research Tracks; vendor SDK adapters capability-gated with engine baseline fallback) to a concrete playable moment in the game.
