@@ -1,0 +1,307 @@
+// SPDX-License-Identifier: Apache-2.0
+// Renderer failure paths (#96 A13): every persistent resource set is allocated all or nothing,
+// a failed allocation leaves nothing live, and a retry at the same or the previous extent
+// allocates again instead of importing stale handles.
+
+#include "renderer_fixtures.hpp"
+
+#include <kagami/shader_lib/passes.hpp>
+#include <kagami/shader_lib/scene.hpp>
+
+#include <doctest/doctest.h>
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+
+namespace kagami::test {
+namespace {
+
+using renderer::Readback;
+
+constexpr platform::Extent kExtent{.width = 64, .height = 64};
+
+[[nodiscard]] std::uint64_t used(const rhi::Device& device, rhi::MemoryCategory category) {
+    return device.memoryStats().categories.at(static_cast<std::size_t>(category)).used;
+}
+
+/// Renders one frame that must fail with OutOfMemory, then returns the category's usage once
+/// the device has retired everything the failed frame released.
+[[nodiscard]] std::uint64_t failFrame(rhi::Device& device, renderer::Renderer& r,
+                                      const renderer::FrameDesc& frame,
+                                      const renderer::FrameTarget& target,
+                                      rhi::MemoryCategory category) {
+    unwrap(device.beginFrame(), "begin constrained frame");
+    const auto result = r.renderFrame(frame, target);
+    REQUIRE_FALSE(result.has_value());
+    REQUIRE((result.error().code == ErrorCode::OutOfMemory));
+    unwrap(device.waitIdle(), "retire the failed frame's allocations");
+    return used(device, category);
+}
+
+} // namespace
+
+TEST_CASE("A13: radiance cache creation retries after the staging allocation fails" *
+          doctest::test_suite("gpu-smoke")) {
+    constexpr auto kCategory = rhi::MemoryCategory::TransientTargets;
+    constexpr std::uint64_t kCacheTable = std::uint64_t{gpu::kCacheSlots} * sizeof(gpu::CacheSlot);
+    constexpr std::uint64_t kCacheStaging =
+        std::uint64_t{gpu::kCacheSlots} * sizeof(gpu::CacheStaging);
+    constexpr std::uint64_t kMargin = 8U << 20U;
+    auto budgets = rhi::kDefaultMemoryBudgets;
+    budgets.at(static_cast<std::size_t>(kCategory)) = kCacheTable + kCacheStaging + kMargin;
+    auto device = createDevice({.memoryBudgets = budgets});
+    auto renderer =
+        value(renderer::Renderer::create(*device, {.shaderDirectory = KAGAMI_SHADER_DIR}),
+              "create renderer");
+    const auto pressure =
+        value(device->createBuffer(
+                  {.size = kMargin * 2, .usage = rhi::BufferUsage::Storage, .category = kCategory}),
+              "reserve transient budget");
+    const auto baseline = used(*device, kCategory);
+
+    const auto camera = cameraAt({0.0, 0.0, 2.0});
+    const renderer::FrameDesc frame{.camera = camera, .previousCamera = camera};
+    const renderer::FrameTarget target{.extent = kExtent, .readbacks = Readback::Display};
+    for (std::uint32_t attempt = 0; attempt < 2; ++attempt) {
+        CAPTURE(attempt);
+        CHECK(failFrame(*device, *renderer, frame, target, kCategory) == baseline);
+    }
+
+    device->destroyBuffer(pressure);
+    unwrap(device->waitIdle(), "release transient budget");
+    unwrap(device->beginFrame(), "begin recovery frame");
+    unwrap(renderer->renderFrame(frame, target), "recreate both cache buffers");
+    CHECK_FALSE(value(renderer->readback(), "read recovered frame").display.empty());
+    renderer.reset();
+    unwrap(device->waitIdle(), "retire renderer");
+    requireCleanValidation(*device);
+}
+
+TEST_CASE("A13: accumulation retries after the second history texture fails" *
+          doctest::test_suite("gpu-smoke")) {
+    constexpr auto kCategory = rhi::MemoryCategory::TransientTargets;
+    constexpr std::uint64_t kBudget = 96U << 20U;
+    auto budgets = rhi::kDefaultMemoryBudgets;
+    budgets.at(static_cast<std::size_t>(kCategory)) = kBudget;
+    const RendererFixture f({.memoryBudgets = budgets});
+    const auto camera = cameraAt({0.0, 0.0, 2.0});
+    renderer::FrameDesc frame{.camera = camera, .previousCamera = camera};
+    const renderer::FrameTarget target{.extent = kExtent, .readbacks = Readback::Display};
+    (void)f.render(frame, target);
+    unwrap(f.device->waitIdle(), "finish temporal frame");
+
+    const auto baseline = used(*f.device, kCategory);
+    const auto probe = value(f.device->createTexture({.width = kExtent.width,
+                                                      .height = kExtent.height,
+                                                      .format = rhi::Format::Rgba32Float,
+                                                      .usage = rhi::TextureUsage::Storage,
+                                                      .category = kCategory}),
+                             "measure one accumulation texture");
+    const auto textureBytes = used(*f.device, kCategory) - baseline;
+    f.device->destroyTexture(probe);
+    unwrap(f.device->waitIdle(), "retire accumulation probe");
+    const auto headroom = textureBytes + (textureBytes / 2);
+    REQUIRE(kBudget > baseline + headroom);
+    const auto pressure = value(f.device->createBuffer({.size = kBudget - baseline - headroom,
+                                                        .usage = rhi::BufferUsage::Storage,
+                                                        .category = kCategory}),
+                                "leave room for only one accumulation texture");
+    const auto constrained = used(*f.device, kCategory);
+    REQUIRE(kBudget - constrained >= textureBytes);
+    REQUIRE(kBudget - constrained < 2 * textureBytes);
+
+    frame.accumulation = renderer::Accumulation::Mean;
+    for (std::uint32_t attempt = 0; attempt < 2; ++attempt) {
+        CAPTURE(attempt);
+        CHECK(failFrame(*f.device, *f.renderer, frame, target, kCategory) == constrained);
+    }
+
+    f.device->destroyBuffer(pressure);
+    unwrap(f.device->waitIdle(), "release transient budget");
+    CHECK(f.render(frame, target).display.size() == std::size_t{kExtent.width} * kExtent.height);
+}
+
+TEST_CASE("A13: history sets roll back a partial allocation and retry" *
+          doctest::test_suite("gpu-smoke")) {
+    enum class Group : std::uint8_t { Taau, Fog, Reservoirs, Denoiser, Refraction };
+    auto group = Group::Taau;
+    SUBCASE("TAAU resize") {
+        group = Group::Taau;
+    }
+    SUBCASE("first fog frame") {
+        group = Group::Fog;
+    }
+    SUBCASE("reservoir resize") {
+        group = Group::Reservoirs;
+    }
+    SUBCASE("first denoised frame") {
+        group = Group::Denoiser;
+    }
+    SUBCASE("first refracted frame") {
+        group = Group::Refraction;
+    }
+
+    const bool fog = group == Group::Fog;
+    constexpr std::uint64_t kBudget = 128U << 20U;
+    const auto category =
+        fog ? rhi::MemoryCategory::Textures : rhi::MemoryCategory::TransientTargets;
+    auto budgets = rhi::kDefaultMemoryBudgets;
+    budgets.at(static_cast<std::size_t>(category)) = kBudget;
+    const RendererFixture f({.memoryBudgets = budgets}, {.shaderDirectory = KAGAMI_SHADER_DIR,
+                                                         .fogGrid = renderer::FogGrid::Medium});
+    const auto camera = cameraAt({0.0, 0.0, 2.0});
+    renderer::FrameDesc frame{.camera = camera, .previousCamera = camera};
+    renderer::InstanceDesc instance;
+    renderer::MaterialId glass;
+    switch (group) {
+    case Group::Taau:
+        frame.upscaling = renderer::Taau{.renderScale = 0.5F};
+        break;
+    case Group::Denoiser:
+        frame.accumulation = renderer::Accumulation::Mean;
+        break;
+    case Group::Refraction:
+        instance = {.mesh = f.addMesh(makeQuad()),
+                    .material = f.addMaterial({}),
+                    .current = placeAt({}),
+                    .previous = placeAt({})};
+        glass = f.addMaterial({.metallic = 0.0F, .roughness = 0.1F, .transmission = 1.0F});
+        frame.instances = std::span(&instance, 1);
+        break;
+    case Group::Fog:
+    case Group::Reservoirs:
+        break;
+    }
+    constexpr renderer::FrameTarget kInitial{.extent = kExtent, .readbacks = Readback::Display};
+    const auto initialFrame = frame;
+    // Every frame slot holds its graph block and readback buffer before the budget is pinned.
+    (void)f.render(frame, kInitial, rhi::kFramesInFlight);
+    unwrap(f.device->waitIdle(), "finish warmup");
+
+    const auto baseline = used(*f.device, category);
+    constexpr platform::Extent kLarge{.width = 256, .height = 256};
+    std::uint64_t firstBytes = 0;
+    if (group == Group::Reservoirs) {
+        const auto probe =
+            value(f.device->createBuffer(
+                      {.size = std::uint64_t{kLarge.width} * kLarge.height * sizeof(gpu::DiHistory),
+                       .usage = rhi::BufferUsage::Storage,
+                       .category = category}),
+                  "measure a DI replacement");
+        firstBytes = used(*f.device, category) - baseline;
+        f.device->destroyBuffer(probe);
+    } else {
+        auto extent = group == Group::Taau ? kLarge : kExtent;
+        if (fog) {
+            extent = {gpu::kFroxelWidth / 2, gpu::kFroxelHeight / 2};
+        }
+        auto usage = rhi::TextureUsage::Storage;
+        if (fog || group == Group::Taau) {
+            usage |= rhi::TextureUsage::Sampled;
+        }
+        const auto probe = value(f.device->createTexture({.width = extent.width,
+                                                          .height = extent.height,
+                                                          .depth = fog ? gpu::kFroxelDepth : 1U,
+                                                          .format = group == Group::Refraction
+                                                                        ? rhi::Format::Rgba32Float
+                                                                        : rhi::Format::Rgba16Float,
+                                                          .usage = usage,
+                                                          .category = category}),
+                                 "measure the first replacement texture");
+        firstBytes = used(*f.device, category) - baseline;
+        f.device->destroyTexture(probe);
+    }
+    unwrap(f.device->waitIdle(), "retire the probe");
+    const std::uint64_t fit = fog ? 2U : 1U;
+    const auto headroom = (fit * firstBytes) + (firstBytes / 2);
+    REQUIRE(kBudget > baseline + headroom);
+    const auto pressure = value(f.device->createBuffer({.size = kBudget - baseline - headroom,
+                                                        .usage = rhi::BufferUsage::Storage,
+                                                        .category = category}),
+                                "leave budget for only part of the set");
+    const auto constrained = used(*f.device, category);
+    REQUIRE(kBudget - constrained >= fit * firstBytes);
+    REQUIRE(kBudget - constrained < (fit + 1) * firstBytes);
+
+    auto target = kInitial;
+    switch (group) {
+    case Group::Taau:
+    case Group::Reservoirs:
+        target.extent = kLarge;
+        break;
+    case Group::Fog:
+        frame.fog.density = 0.06F;
+        break;
+    case Group::Denoiser:
+        frame.accumulation = renderer::Accumulation::Temporal;
+        break;
+    case Group::Refraction:
+        instance.material = glass;
+        break;
+    }
+    // A resize retires the old set before it allocates (no two full sets in the budget), so a
+    // failure may leave less than `constrained` live, never more, and a retry never grows it.
+    const auto failed = failFrame(*f.device, *f.renderer, frame, target, category);
+    CHECK(failed <= constrained);
+    CHECK(failFrame(*f.device, *f.renderer, frame, target, category) == failed);
+
+    // Back at the previous extent, the retired set must be allocated again rather than pass the
+    // extent check with stale handles.
+    if (group == Group::Taau || group == Group::Reservoirs) {
+        CHECK(f.render(initialFrame, kInitial).display.size() ==
+              std::size_t{kExtent.width} * kExtent.height);
+    }
+
+    f.device->destroyBuffer(pressure);
+    unwrap(f.device->waitIdle(), "release budget pressure");
+    CHECK(f.render(frame, target).display.size() ==
+          std::size_t{target.extent.width} * target.extent.height);
+}
+
+TEST_CASE("A13: atmosphere LUTs roll back a partial allocation and retry" *
+          doctest::test_suite("gpu-smoke")) {
+    constexpr auto kCategory = rhi::MemoryCategory::Textures;
+    constexpr std::uint64_t kBudget = 64U << 20U;
+    auto budgets = rhi::kDefaultMemoryBudgets;
+    budgets.at(static_cast<std::size_t>(kCategory)) = kBudget;
+    const RendererFixture f({.memoryBudgets = budgets});
+    const auto camera = cameraAt({0.0, 1.0, 0.0});
+    renderer::FrameDesc frame{.camera = camera, .previousCamera = camera};
+    const renderer::FrameTarget target{.extent = kExtent, .readbacks = Readback::Display};
+    (void)f.render(frame, target);
+    unwrap(f.device->waitIdle(), "finish uniform-environment frame");
+
+    // Leave room for the transmittance LUT (the first one created) but not the whole set.
+    const auto baseline = used(*f.device, kCategory);
+    const auto probe = value(
+        f.device->createTexture({.width = gpu::kSkyTransmittanceWidth,
+                                 .height = gpu::kSkyTransmittanceHeight,
+                                 .format = rhi::Format::Rgba16Float,
+                                 .usage = rhi::TextureUsage::Sampled | rhi::TextureUsage::Storage,
+                                 .category = kCategory}),
+        "measure the transmittance LUT");
+    const auto lutBytes = used(*f.device, kCategory) - baseline;
+    f.device->destroyTexture(probe);
+    unwrap(f.device->waitIdle(), "retire the probe");
+    const auto headroom = lutBytes + (lutBytes / 2);
+    REQUIRE(kBudget > baseline + headroom);
+    const auto pressure = value(f.device->createBuffer({.size = kBudget - baseline - headroom,
+                                                        .usage = rhi::BufferUsage::Storage,
+                                                        .category = kCategory}),
+                                "leave budget for part of the atmosphere");
+    const auto constrained = used(*f.device, kCategory);
+
+    frame.environment = {.mode = renderer::EnvironmentMode::Atmosphere};
+    for (std::uint32_t attempt = 0; attempt < 2; ++attempt) {
+        CAPTURE(attempt);
+        CHECK(failFrame(*f.device, *f.renderer, frame, target, kCategory) == constrained);
+    }
+
+    f.device->destroyBuffer(pressure);
+    unwrap(f.device->waitIdle(), "release budget pressure");
+    CHECK(f.render(frame, target).display.size() == std::size_t{kExtent.width} * kExtent.height);
+}
+
+} // namespace kagami::test

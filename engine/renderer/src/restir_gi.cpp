@@ -44,11 +44,12 @@ Result<void> Renderer::Impl::ensureRadianceCache() {
     if (!table) {
         return std::unexpected(table.error());
     }
-    radianceCache = *table;
     auto staging = create(kCacheStagingBytes, "radiance_cache_staging");
     if (!staging) {
+        device->destroyBuffer(*table);
         return std::unexpected(staging.error());
     }
+    radianceCache = *table;
     cacheStaging = *staging;
     cacheWritten = false;
     return {};
