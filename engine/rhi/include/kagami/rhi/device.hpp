@@ -128,6 +128,17 @@ struct InjectedFault {
     std::vector<std::string> details;
 };
 
+/// Where injectSwapchainFault() makes the next swapchain rebuild fail.
+enum class SwapchainFault : std::uint8_t {
+    None,
+    /// vkCreateSwapchainKHR fails after retiring the old chain, as the driver may.
+    CreateChain,
+    /// The second image's view fails: one image is set up.
+    AfterFirstImage,
+    /// The last image's present semaphore fails: every image exists, one semaphore does not.
+    BeforeLastSemaphore,
+};
+
 struct SwapchainDesc {
     platform::NativeWindowHandle window;
     platform::Extent extent;
@@ -365,6 +376,9 @@ public:
     /// returned VK_ERROR_DEVICE_LOST, builds the report from the real breadcrumb buffer and
     /// `fault`, and makes every later fallible call fail with DeviceLost.
     void injectDeviceLost(const InjectedFault& fault);
+    /// Fault injection for tests: the next rebuild of `swapchain` fails at `fault` with
+    /// OutOfMemory, once. The swapchain stays unacquirable until a later rebuild succeeds.
+    void injectSwapchainFault(SwapchainHandle swapchain, SwapchainFault fault);
 
     struct Impl;
 
