@@ -137,6 +137,20 @@ TEST_CASE("commands validate at the boundary and leave state untouched on reject
     const Entity smoke = spawn(world, emitter({.rate = 50.0F, .opacityStart = 0.5F}));
     REQUIRE(world.registry().get<runtime::ParticleEmitter>(smoke) != nullptr);
     CHECK(world.registry().get<runtime::ParticleEmitter>(smoke)->rate == 50.0F);
+
+    // Decals: unit colors and factors, an angle fade up to pi / 2, at most 64 per world.
+    const auto decal = [](runtime::Decal d) {
+        auto c = spotLight();
+        c.light.reset();
+        c.decal = d;
+        return c;
+    };
+    CHECK_FALSE(world.apply(decal({.opacity = 1.5F})).has_value());
+    CHECK_FALSE(world.apply(decal({.angleFade = 2.0F})).has_value());
+    for (int i = 0; i < 64; ++i) {
+        spawn(world, decal({.color = {0.2F, 0.4F, 0.6F}}));
+    }
+    CHECK_FALSE(world.apply(decal({})).has_value());
 }
 
 TEST_CASE("A6: rollback restores the begin snapshot exactly; commit journals the batch") {
@@ -224,6 +238,7 @@ TEST_CASE("a session file keeps the emitter of a spawned entity") {
     SpawnEntity smoke = spotLight();
     smoke.light.reset();
     smoke.particleEmitter = runtime::ParticleEmitter{.rate = 45.0F, .opacityStart = 0.5F};
+    smoke.decal = runtime::Decal{.opacity = 0.25F};
     spawn(world, smoke);
     for (int i = 0; i < 3; ++i) {
         world.tick();
@@ -240,6 +255,7 @@ TEST_CASE("a session file keeps the emitter of a spawned entity") {
         spawned->particleEmitter.value_or(runtime::ParticleEmitter{});
     CHECK(decoded.rate == 45.0F);
     CHECK(decoded.opacityStart == 0.5F);
+    CHECK(spawned->decal.value_or(runtime::Decal{}).opacity == 0.25F);
     const std::vector<std::uint64_t> none;
     CHECK(World::replay(read->start, read->journal, session.hashes.size()).value_or(none) ==
           session.hashes);

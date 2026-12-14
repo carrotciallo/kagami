@@ -480,6 +480,7 @@ struct Renderer::Impl {
     std::vector<gpu::LightRecord> scratchLights;
     /// Particles of a real-time frame, back to front (docs/rendering.md §9.3).
     std::vector<gpu::ParticleRecord> scratchParticles;
+    std::vector<gpu::DecalRecord> scratchDecals;
     /// This frame's graph ids of every BLAS, in meshOrder (declareUploads).
     std::vector<rg::AccelerationStructureId> scratchBlas;
     EmitterTable emitterTable;
@@ -620,6 +621,7 @@ struct Renderer::Impl {
     [[nodiscard]] Result<void> gatherInstances(const FrameDesc& frame, const Vec3d& origin);
     /// translucent.cpp: fills scratchParticles and particleOrder, after gatherInstances.
     [[nodiscard]] Result<void> gatherParticles(const FrameDesc& frame, const Vec3d& origin);
+    [[nodiscard]] Result<void> gatherDecals(const FrameDesc& frame, const Vec3d& origin);
     /// Fills InstanceRecord::emitter, refreshes emitterTable and the selection constants.
     /// `lights` must hold the directional lights first.
     void buildEmitters(std::span<gpu::InstanceRecord> instanceRecords,

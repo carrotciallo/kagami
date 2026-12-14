@@ -149,6 +149,20 @@ struct ParticleDesc {
     ImageId texture; ///< sRGB Rec.709 RGBA multiplying color and emission; null: a soft disk.
 };
 
+/// A projected decal (docs/rendering.md §14), applied wherever its material is evaluated: primary
+/// surfaces, every ray hit and the reference. The box is the unit cube [-0.5, 0.5]^3 scaled by
+/// placement.scale (meters); it projects along its local -Z onto the surfaces inside it, with u
+/// along local +X and v along local -Y.
+struct DecalDesc {
+    Placement placement;
+    /// Base color (alpha: opacity), metallic-roughness, normal and emissive textures and factors;
+    /// the extended glTF lobes are ignored.
+    MaterialId material;
+    /// Radians from the projection axis up to which the decal is opaque; it fades linearly in
+    /// cosine to 0 at pi / 2.
+    float angleFade = 1.0F;
+};
+
 enum class LightType : std::uint8_t { Directional, Spot, Rect };
 
 /// Lights point along their local -Z (Charter §4 forward). Rect lights span local X/Y.
@@ -297,6 +311,7 @@ struct FrameDesc {
     std::span<const LightDesc> lights;
     /// Drawn in Temporal and Mean frames only; Converge frames ignore them.
     std::span<const ParticleDesc> particles;
+    std::span<const DecalDesc> decals; ///< At most gpu::kMaxDecals, applied in order.
     EnvironmentDesc environment;
     FogDesc fog;
     bool directLighting = true;

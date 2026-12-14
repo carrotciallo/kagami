@@ -45,6 +45,7 @@ struct SpawnEntity {
     std::optional<Script> script;       ///< The script need not be loaded yet.
     std::optional<ScriptState> scriptState;
     std::optional<ParticleEmitter> particleEmitter;
+    std::optional<Decal> decal; ///< At most kMaxDecals per world.
     Transform transform;
 };
 struct RemoveEntity {

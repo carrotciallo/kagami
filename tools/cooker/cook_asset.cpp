@@ -306,6 +306,13 @@ struct Output {
                 dependencies.push_back(emitter.texture);
             }
         });
+    registry->each<runtime::Decal>([&dependencies](runtime::Entity, const runtime::Decal& decal) {
+        for (const Guid& guid : {decal.texture, decal.normalTexture}) {
+            if (!guid.isNull()) {
+                dependencies.push_back(guid);
+            }
+        }
+    });
     std::ranges::sort(dependencies);
     dependencies.erase(std::ranges::unique(dependencies).begin(), dependencies.end());
     return out.add(source.guid, {}, AssetType::Scene, runtime::writeCookedScene(*registry),

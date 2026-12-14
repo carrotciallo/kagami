@@ -92,6 +92,11 @@ constexpr std::size_t kMaxNameBytes = sizeof(Name::value) - 1;
             return valid;
         }
     }
+    if (c.decal) {
+        if (auto valid = validateNewDecal(registry, *c.decal); !valid) {
+            return valid;
+        }
+    }
     return {};
 }
 
@@ -138,6 +143,9 @@ constexpr std::size_t kMaxNameBytes = sizeof(Name::value) - 1;
     }
     if (c.particleEmitter) {
         registry.set(entity, *c.particleEmitter);
+    }
+    if (c.decal) {
+        registry.set(entity, *c.decal);
     }
     if (c.rigidBody) {
         registry.set(entity, *c.rigidBody);

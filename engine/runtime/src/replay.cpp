@@ -63,6 +63,7 @@ void writeFields(BinaryWriter& out, const SpawnEntity& c) {
     write(out, c.script);
     write(out, c.scriptState);
     write(out, c.particleEmitter);
+    write(out, c.decal);
     write(out, c.transform);
 }
 void readFields(BinaryReader& in, SpawnEntity& c) {
@@ -75,6 +76,7 @@ void readFields(BinaryReader& in, SpawnEntity& c) {
     read(in, c.script);
     read(in, c.scriptState);
     read(in, c.particleEmitter);
+    read(in, c.decal);
     read(in, c.transform);
 }
 void writeFields(BinaryWriter& out, const RemoveEntity& c) {

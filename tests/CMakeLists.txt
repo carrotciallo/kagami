@@ -416,6 +416,7 @@ if(NOT CMAKE_CROSSCOMPILING)
         renderer/renderer_restir_test.cpp
         renderer/renderer_denoise_test.cpp
         renderer/renderer_specular_test.cpp
+        renderer/renderer_decal_test.cpp
         renderer/renderer_geometry_test.cpp
         renderer/renderer_brdf_test.cpp
         renderer/renderer_translucency_test.cpp

@@ -238,6 +238,82 @@ float3 volumeTransmittance(MaterialSample m, float distance)
     return pow(m.attenuationColor, float3(distance / m.attenuationDistance));
 }
 
+// Decals (docs/rendering.md §14), in list order over the sample: base color, metallic,
+// roughness, normal and emission blend towards the decal material by its base-color alpha times
+// the angle fade. The decal's uv gradients at a VisBuffer pixel (which has surface uv gradients)
+// come from the pixel's footprint on the surface; ray hits use `lod`.
+void applyDecals(FrameConstants* frame, Surface s, float lod, inout MaterialSample result)
+{
+    bool gradients = any(s.uvDdx != 0.0) || any(s.uvDdy != 0.0);
+    for (uint i = 0; i < frame.decalCount; ++i)
+    {
+        DecalRecord d = frame.decals[i];
+        float4 p = float4(s.position, 1.0);
+        float3 local = float3(dot(d.rows[0], p), dot(d.rows[1], p), dot(d.rows[2], p));
+        float3 axis = normalize(d.rows[2].xyz);
+        float facing = dot(s.normal, axis);
+        if (any(abs(local) > 1.0) || facing <= 0.0)
+        {
+            continue;
+        }
+        Surface ds = s;
+        ds.uv = float2(local.x, -local.y) * 0.5 + 0.5;
+        ds.uvDdx = float2(0.0);
+        ds.uvDdy = float2(0.0);
+        if (gradients)
+        {
+            // World size of a pixel at the surface: the angle between neighboring pixel rays,
+            // over the slant of the surface to the view.
+            float2 center = float2(frame.extent) * 0.5;
+            float pixelAngle = length(cameraRay(frame, center + float2(1.0, 0.0)) - cameraRay(frame, center));
+            float distance = length(s.position);
+            float footprint = distance * pixelAngle / max(abs(dot(s.normal, s.position / distance)), 0.1);
+            ds.uvDdx = float2(0.5 * footprint * length(d.rows[0].xyz), 0.0);
+            ds.uvDdy = float2(0.0, 0.5 * footprint * length(d.rows[1].xyz));
+        }
+        MaterialRecord m = frame.materials[d.material];
+        float4 baseColor = m.baseColorFactor;
+        if (m.baseColorTexture != 0)
+        {
+            baseColor *= sampleTexture(m.baseColorTexture, m.sampler, ds, lod);
+        }
+        float alpha = saturate(baseColor.a) * saturate(facing / max(d.cosFade, 1e-4));
+        if (alpha <= 0.0)
+        {
+            continue;
+        }
+        float metallic = m.metallic;
+        float roughness = m.roughness;
+        if (m.metalRoughTexture != 0)
+        {
+            float4 mr = sampleTexture(m.metalRoughTexture, m.sampler, ds, lod);
+            roughness *= mr.g;
+            metallic *= mr.b;
+        }
+        float3 emission = m.emissive;
+        if (m.emissiveTexture != 0 && any(emission != 0.0))
+        {
+            emission *= sampleTexture(m.emissiveTexture, m.sampler, ds, lod).rgb;
+        }
+        result.baseColor = lerp(result.baseColor, max(rec709ToRec2020(baseColor.rgb), float3(0.0)), alpha);
+        result.metallic = lerp(result.metallic, saturate(metallic), alpha);
+        result.roughness = lerp(result.roughness, clamp(roughness, 0.03, 1.0), alpha);
+        result.emission = lerp(result.emission, max(rec709ToRec2020(emission), float3(0.0)), alpha);
+        if (m.normalTexture != 0)
+        {
+            // Tangent frame: u along the decal's +X, v along its -Y, projected onto the surface.
+            float3 t = normalize(d.rows[0].xyz);
+            t = normalize(t - s.normal * dot(t, s.normal));
+            float3 b = cross(s.normal, t);
+            float3 n = sampleTexture(m.normalTexture, m.sampler, ds, lod).xyz * 2.0 - 1.0;
+            n.xy *= m.normalScale;
+            float3 mapped = normalize(t * n.x - b * n.y + s.normal * max(n.z, 1e-4));
+            mapped = dot(mapped, s.geometricNormal) > 0.0 ? mapped : s.normal;
+            result.normal = normalize(lerp(result.normal, mapped, alpha));
+        }
+    }
+}
+
 MaterialSample evaluateMaterial(FrameConstants* frame, Surface s, float lod)
 {
     MaterialRecord m = frame.materials[s.material];
@@ -290,5 +366,6 @@ MaterialSample evaluateMaterial(FrameConstants* frame, Surface s, float lod)
         result.attenuationDistance = e.attenuationDistance;
         evaluateExtendedLobes(result, e, s, m.sampler, lod);
     }
+    applyDecals(frame, s, lod, result);
     return result;
 }

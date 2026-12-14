@@ -55,7 +55,7 @@ std::string errorOf(std::string_view json) {
 TEST_CASE("v1 scenes migrate to v3 components and resources") {
     const auto migrated = runtime::migrateSceneJson(kV1Scene);
     REQUIRE(migrated.has_value());
-    CHECK(migrated->find("\"schema_version\": 8") != std::string::npos);
+    CHECK(migrated->find("\"schema_version\": 9") != std::string::npos);
 
     const auto parsed = runtime::parseSceneJson(kV1Scene);
     REQUIRE(parsed.has_value());
@@ -111,12 +111,12 @@ TEST_CASE("source and cooked scenes round-trip to the same state hash") {
     CHECK(restored->stateHash() == edited.stateHash());
 }
 
-TEST_CASE("v2 scenes migrate to v8; spot radius, sun disks and the atmosphere round-trip") {
+TEST_CASE("v2 scenes migrate to v9; spot radius, sun disks and the atmosphere round-trip") {
     constexpr std::string_view kV2Scene = R"({"schema_version": 2, "entities": [{"id": 1,
         "components": {"Light": {"kind": "Spot", "intensity": 100}}}]})";
     const auto migrated = runtime::migrateSceneJson(kV2Scene);
     REQUIRE(migrated.has_value());
-    CHECK(migrated->find("\"schema_version\": 8") != std::string::npos);
+    CHECK(migrated->find("\"schema_version\": 9") != std::string::npos);
     const auto parsed = runtime::parseSceneJson(kV2Scene);
     REQUIRE(parsed.has_value());
     const runtime::Entity entity = *parsed->entities().begin();
@@ -258,9 +258,40 @@ TEST_CASE("v8 Camera lens fields default off, round-trip, and reject out-of-rang
     }
 }
 
+TEST_CASE("v9 Decal components round-trip and reject out-of-range values and a 65th decal") {
+    const auto scene = runtime::parseSceneJson(R"({"schema_version": 9, "entities": [{"id": 1,
+        "components": {"Transform": {"scale": [0.5, 0.5, 0.2]},
+                       "Decal": {"color": [0.8, 0.1, 0.1], "opacity": 0.7, "angleFade": 0.6}}}]})");
+    REQUIRE(scene.has_value());
+    const auto* decal = scene->get<runtime::Decal>(scene->entityAt(0));
+    REQUIRE(decal != nullptr);
+    CHECK(decal->opacity == 0.7F);
+    CHECK(decal->roughness == 0.5F);
+    CHECK(decal->texture.isNull());
+    const auto again = runtime::parseSceneJson(runtime::writeSceneJson(*scene));
+    REQUIRE(again.has_value());
+    CHECK(again->stateHash() == scene->stateHash());
+
+    for (const std::string_view bad : {R"({"opacity": 1.5})", R"({"color": [2, 0, 0]})",
+                                       R"({"roughness": -0.1})", R"({"angleFade": 2})"}) {
+        CAPTURE(bad);
+        CHECK(errorOf(std::format(R"({{"schema_version": 9, "entities": [{{"id": 1,
+                                    "components": {{"Decal": {}}}}}]}})",
+                                  bad))
+                  .find("Decal") != std::string::npos);
+    }
+    std::string many = R"({"schema_version": 9, "entities": [)";
+    for (int i = 1; i <= 65; ++i) {
+        many +=
+            std::format(R"({}{{"id": {}, "components": {{"Decal": {{}}}}}})", i > 1 ? "," : "", i);
+    }
+    many += "]}";
+    CHECK(errorOf(many).find("64 decals") != std::string::npos);
+}
+
 TEST_CASE("malformed scenes are rejected with the offending path") {
     CHECK(errorOf("{").find("JSON parse error") != std::string::npos);
-    CHECK(errorOf(R"({"schema_version": 9, "entities": []})").find("schema_version") !=
+    CHECK(errorOf(R"({"schema_version": 10, "entities": []})").find("schema_version") !=
           std::string::npos);
     CHECK(errorOf(R"({"schema_version": 2, "entities": [{"id": 1, "components": {"Bogus": {}}}]})")
               .find("entities[0].components.Bogus") != std::string::npos);

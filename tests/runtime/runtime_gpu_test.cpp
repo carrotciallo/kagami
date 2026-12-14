@@ -190,13 +190,15 @@ TEST_CASE("a cooked scene's IES profile, gobo and particle texture reach the fra
     write("spark.png", png);
     writeText("spark.png.meta.json", std::format(R"({{"guid": "{}"}})", toString(spark)));
     writeText("scene.scene.json",
-              std::format(R"({{"schema_version": 6, "resources": {{}}, "entities": [)"
+              std::format(R"({{"schema_version": 9, "resources": {{}}, "entities": [)"
                           R"({{"id": 1, "components": {{"Transform": {{}}, "Light": {{)"
                           R"("kind": "Spot", "intensity": 100, "outerCone": 0.5, )"
                           R"("ies": "{}", "gobo": "{}"}}}}}}, )"
                           R"({{"id": 2, "components": {{"Transform": {{}}, )"
-                          R"("ParticleEmitter": {{"rate": 600, "texture": "{}"}}}}}}]}})",
-                          toString(profile), toString(gobo), toString(gobo)));
+                          R"("ParticleEmitter": {{"rate": 600, "texture": "{}"}}}}}}, )"
+                          R"({{"id": 3, "components": {{"Transform": {{}}, )"
+                          R"("Decal": {{"texture": "{}"}}}}}}]}})",
+                          toString(profile), toString(gobo), toString(gobo), toString(gobo)));
     writeText("scene.scene.json.meta.json", std::format(R"({{"guid": "{}"}})", toString(scene)));
     auto cooker = value(cooker::Cooker::open({.sourceRoot = source, .outDir = out}), "open");
     CHECK(value(cooker.cookAll(), "cookAll").misses == 4);
@@ -220,6 +222,7 @@ TEST_CASE("a cooked scene's IES profile, gobo and particle texture reach the fra
     CHECK(desc.lights[0].profileSolidAngle == resident->solidAngle);
     CHECK(desc.lights[0].gobo == goboImage.value_or(renderer::ImageId{}));
     CHECK(desc.particles.empty()); // No simulation time has passed yet.
+    CHECK(desc.decals.size() == 1);
     unwrap(fixture.renderer->renderFrame(desc, {.extent = kExtent}), "renderFrame");
 
     // Particles follow simulation time: 600/s over one 1/60 s tick, none while time stands still,
@@ -336,6 +339,40 @@ TEST_CASE("rect-light proxy materials are reused across light churn") {
     // ones, so the churned light alternates between two slots instead of adding one per cycle.
     CHECK(proxies.size() == 3);
     CHECK(world.registry().get<runtime::Light>(live) != nullptr);
+    unwrap(fixture.device->waitIdle(), "waitIdle");
+}
+
+TEST_CASE("decal materials follow their component and are reused across decal churn") {
+    RendererFixture fixture;
+    const runtime::AssetLibrary assets;
+    World world{value(World::create(runtime::Registry{}), "World::create")};
+    runtime::FrameBuilder builder =
+        value(runtime::FrameBuilder::create(*fixture.renderer), "FrameBuilder");
+    const auto spawnDecal = [&](float opacity) {
+        return value(world.apply(runtime::SpawnEntity{.name = "decal",
+                                                      .decal = runtime::Decal{.opacity = opacity}}),
+                     "apply")
+            .entity;
+    };
+    spawnDecal(1.0F); // Stays for the whole run.
+    std::vector<renderer::MaterialId> materials;
+    runtime::Entity churned = spawnDecal(0.5F);
+    for (int i = 0; i < 100; ++i) {
+        unwrap(fixture.device->beginFrame(), "beginFrame");
+        const renderer::FrameDesc desc =
+            value(builder.build(world, assets, *fixture.renderer), "build");
+        REQUIRE(desc.decals.size() == 2);
+        for (const renderer::DecalDesc& decal : desc.decals) {
+            if (!std::ranges::contains(materials, decal.material)) {
+                materials.push_back(decal.material);
+            }
+        }
+        unwrap(fixture.renderer->renderFrame(desc, {.extent = kExtent}), "renderFrame");
+        unwrap(world.apply(runtime::RemoveEntity{.entity = churned}), "apply");
+        churned = spawnDecal(0.25F * static_cast<float>(i % 4));
+    }
+    // As for rect-light proxies: the churned decal alternates between two material slots.
+    CHECK(materials.size() == 3);
     unwrap(fixture.device->waitIdle(), "waitIdle");
 }
 

@@ -81,6 +81,23 @@ constexpr Mat3d kRec2020ToXyz = color::rgbToXyz(color::kRec2020);
 /// Longest particle step, seconds: a stalled frame does not release a burst.
 constexpr double kMaxParticleStep = 0.25;
 
+/// Clears the `seen` marks of per-entity materials before a build.
+void unmark(auto& materials) {
+    for (auto& entry : materials) {
+        entry.second.seen = false;
+    }
+}
+
+/// Drops the per-entity materials a successful build did not use, keeping their ids for reuse.
+void recycle(auto& materials, std::vector<renderer::MaterialId>& free) {
+    std::erase_if(materials, [&free](auto& entry) {
+        if (!entry.second.seen) {
+            free.push_back(entry.second.id);
+        }
+        return !entry.second.seen;
+    });
+}
+
 } // namespace
 
 Result<FrameBuilder> FrameBuilder::create(renderer::Renderer& renderer) {
@@ -125,6 +142,61 @@ Result<renderer::MaterialId> FrameBuilder::proxyMaterial(std::uint64_t key, cons
                                 ProxyMaterial{.id = *material, .emission = emission, .seen = true});
     }
     return material;
+}
+
+Result<void> FrameBuilder::addDecal(Entity entity, const Decal& decal,
+                                    const renderer::Placement& placement,
+                                    const AssetLibrary& assets, renderer::Renderer& renderer) {
+    DecalLook look{.color = {decal.color.x, decal.color.y, decal.color.z, decal.opacity},
+                   .roughness = decal.roughness,
+                   .metallic = decal.metallic};
+    for (const auto& [guid, image] :
+         {std::pair{decal.texture, &look.texture}, std::pair{decal.normalTexture, &look.normal}}) {
+        if (guid.isNull()) {
+            continue;
+        }
+        const std::optional<renderer::ImageId> resident = assets.findImage(guid);
+        if (!resident) {
+            return makeError(ErrorCode::NotFound,
+                             "decal references an unknown texture " + toString(guid));
+        }
+        *image = *resident;
+    }
+    const renderer::MaterialDesc desc{.baseColorFactor = look.color,
+                                      .metallic = look.metallic,
+                                      .roughness = look.roughness,
+                                      .baseColor = look.texture,
+                                      .normal = look.normal};
+    renderer::MaterialId id;
+    if (const auto it = decalMaterials_.find(entity.packed()); it != decalMaterials_.end()) {
+        if (it->second.look != look) {
+            if (auto updated = renderer.updateMaterial(it->second.id, desc); !updated) {
+                return std::unexpected(updated.error());
+            }
+            it->second.look = look;
+        }
+        it->second.seen = true;
+        id = it->second.id;
+    } else {
+        Result<renderer::MaterialId> material;
+        if (freeProxies_.empty()) {
+            material = renderer.addMaterial(desc);
+        } else if (auto updated = renderer.updateMaterial(freeProxies_.back(), desc); !updated) {
+            material = std::unexpected(updated.error());
+        } else {
+            material = freeProxies_.back();
+            freeProxies_.pop_back();
+        }
+        if (!material) {
+            return std::unexpected(material.error());
+        }
+        decalMaterials_.emplace(entity.packed(),
+                                DecalMaterial{.id = *material, .look = look, .seen = true});
+        id = *material;
+    }
+    decals_.push_back(
+        renderer::DecalDesc{.placement = placement, .material = id, .angleFade = decal.angleFade});
+    return {};
 }
 
 renderer::Placement FrameBuilder::previousOf(std::uint64_t key,
@@ -248,10 +320,10 @@ Result<renderer::FrameDesc> FrameBuilder::build(const World& world, const AssetL
     instances_.clear();
     lights_.clear();
     next_.clear();
+    decals_.clear();
     // A failed build may have marked proxies; only this build's marks decide what is recycled.
-    for (auto& entry : proxyMaterials_) {
-        entry.second.seen = false;
-    }
+    unmark(proxyMaterials_);
+    unmark(decalMaterials_);
     const Registry& registry = world.registry();
     for (const Entity entity : registry.entities()) {
         if (registry.get<Transform>(entity) == nullptr) {
@@ -260,6 +332,11 @@ Result<renderer::FrameDesc> FrameBuilder::build(const World& world, const AssetL
         const renderer::Placement current = placementOf(world.renderTransform(entity));
         const renderer::Placement previous = previousOf(entity.packed(), current);
         next_.emplace_back(entity.packed(), current);
+        if (const auto* decal = registry.get<Decal>(entity); decal != nullptr) {
+            if (auto added = addDecal(entity, *decal, current, assets, renderer); !added) {
+                return std::unexpected(added.error());
+            }
+        }
         if (const auto* model = registry.get<Model>(entity); model != nullptr) {
             const std::optional<std::uint32_t> asset = assets.find(model->asset);
             if (!asset) {
@@ -286,12 +363,8 @@ Result<renderer::FrameDesc> FrameBuilder::build(const World& world, const AssetL
         return std::unexpected(resolved.error());
     }
     // Nothing below fails: history changes only for a frame that is returned.
-    std::erase_if(proxyMaterials_, [this](auto& entry) {
-        if (!entry.second.seen) {
-            freeProxies_.push_back(entry.second.id);
-        }
-        return !entry.second.seen;
-    });
+    recycle(proxyMaterials_, freeProxies_);
+    recycle(decalMaterials_, freeProxies_);
     std::ranges::sort(next_, {}, &std::pair<std::uint64_t, renderer::Placement>::first);
     std::swap(rendered_, next_);
 
@@ -314,6 +387,7 @@ Result<renderer::FrameDesc> FrameBuilder::build(const World& world, const AssetL
         .instances = instances_,
         .lights = lights_,
         .particles = particles_,
+        .decals = decals_,
         .environment = environmentOf(world.environment()),
         .fog = fogOf(world.registry().resource<Fog>()),
         .resetHistory = reset,

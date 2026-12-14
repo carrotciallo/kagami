@@ -29,6 +29,12 @@ namespace kagami::runtime {
 /// Bounds the particle count of one emitter (rate * lifetime).
 inline constexpr float kMaxParticlesPerEmitter = 4096.0F;
 [[nodiscard]] Result<void> validateParticleEmitter(const ParticleEmitter& emitter);
+/// Decals per world: the renderer's flat list (docs/rendering.md §14).
+inline constexpr std::size_t kMaxDecals = 64;
+[[nodiscard]] Result<void> validateDecal(const Decal& decal);
+[[nodiscard]] std::size_t decalCount(const Registry& registry);
+/// validateDecal plus room for one more decal in `registry`.
+[[nodiscard]] Result<void> validateNewDecal(const Registry& registry, const Decal& decal);
 /// The scene boundary validates resources this way: Fog has no command of its own.
 [[nodiscard]] Result<void> validateFog(const Fog& fog);
 

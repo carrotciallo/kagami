@@ -2,7 +2,7 @@
   "module": "runtime",
   "name": "components",
   "namespace": "kagami::runtime",
-  "version": 8,
+  "version": 9,
   "doc": [
     "ECS components and world resources (Charter §19). Units follow Charter §4: meters, radians,",
     "unit quaternions (x, y, z, w), photometric light intensities. Source scenes store these",
@@ -140,6 +140,20 @@
       {"name": "opacityEnd", "type": "float", "default": 0},
       {"name": "emission", "type": "float3", "default": [0, 0, 0], "doc": "Linear Rec.2020 nits."},
       {"name": "texture", "type": "guid", "doc": "Manifest GUID of a texture multiplying color and emission; null is a soft round disk."}
+    ]},
+    {"name": "Decal", "component": true,
+     "doc": ["A projected decal (docs/rendering.md §14). Its box is the entity's Transform: the unit",
+             "cube [-0.5, 0.5]^3 scaled by Transform.scale (meters), projecting along local -Z onto",
+             "the surfaces inside it (u along local +X, v along local -Y). Primary surfaces, every",
+             "ray hit and the reference see it; at most 64 per world are drawn."],
+     "fields": [
+      {"name": "color", "type": "float3", "default": [1, 1, 1], "doc": "Base-color factor, linear Rec.709 like glTF, 0..1."},
+      {"name": "opacity", "type": "float", "default": 1, "doc": "0..1, times the texture's alpha."},
+      {"name": "roughness", "type": "float", "default": 0.5, "doc": "Perceptual, 0..1."},
+      {"name": "metallic", "type": "float", "default": 0, "doc": "0..1."},
+      {"name": "angleFade", "type": "float", "default": 1, "doc": "Radians from the projection axis up to which the decal is opaque, 0..pi/2; it fades to 0 at pi/2."},
+      {"name": "texture", "type": "guid", "doc": "Manifest GUID of an sRGB RGBA texture multiplying color and opacity; null is none."},
+      {"name": "normalTexture", "type": "guid", "doc": "Manifest GUID of a tangent-space normal map; null is none."}
     ]},
     {"name": "Camera", "resource": true, "doc": "The viewer.",
      "fields": [
