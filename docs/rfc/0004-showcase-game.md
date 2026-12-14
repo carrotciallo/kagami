@@ -1,0 +1,219 @@
+# RFC 0004 — Showcase Game "Prism Atelier" and Phase 9c Gameplay Foundations
+
+Status: Accepted direction, 2026-12-15 · Design for Phase 11 (docs/roadmap.md), engine prerequisites
+in the new Phase 9c
+
+The owner chose a diorama-scale game. Open worlds are deferred, like pure 2D and HD-2D. The
+chosen concept is a light-routing puzzle game (concept A of four) with the time-loop echoes of
+concept C as its late-game mechanic. This RFC records:
+- the game design;
+- the deterministic light model gameplay relies on;
+- the feature coverage the game must reach;
+- the engine work it needs. That work becomes Phase 9c, because a complete engine needs it
+  whatever game is built on top.
+
+"Prism Atelier" is a working title.
+
+## 1. Pillars
+
+1. **Light is the rule, not decoration.** The answer to every puzzle is a path light really takes:
+   reflection, refraction, dispersion, diffuse bounce, shadow. The game could not exist on a
+   raster engine without baked light.
+2. **Every answer is physically plausible.** No magic beams. A player who knows some optics can
+   predict the result, and one who does not learns it by playing.
+3. **Your past selves are real.** Echoes are deterministic replays of the player's earlier loops
+   that act on the same physics world. They are not canned animations.
+4. **A diorama is readable at a glance.** Each level is one cabinet-sized scene seen from an
+   orbiting camera, small enough to understand fully and dense enough to reward a close look.
+
+## 2. Premise
+
+The player is a small artisan who restores a lensmaker's clockwork workshop, one cabinet at a
+time. Each cabinet (level) is a self-contained diorama with a goal, for example:
+- lighting the kiln;
+- waking the glasshouse plants;
+- setting the tower clock running;
+- getting past the night gallery's sentinels.
+
+The tone is quiet and tactile: brass, glass, wax, paper, dust in sunbeams.
+
+## 3. Mechanics
+
+### 3.1 Optics toolkit (objects the player places, rotates or moves)
+
+| Object | Optics | Engine feature on show |
+| :--- | :--- | :--- |
+| Flat and curved mirrors | Specular reflection; curved mirrors focus | RT reflections, smooth specular |
+| Prism | Dispersion splits white light into bands | Ultra dispersion, rough transmission |
+| Lens | Focuses to a hot spot | Refraction, caustic-like highlights |
+| Colored filter glass | Passes one band | Transmission with volume absorption |
+| Frosted pane | Spreads a beam into a soft cone | Rough dielectric, denoiser |
+| Water tank | Bends and attenuates beams | Refraction, Beer-Lambert |
+| Wax and jade blocks | Glow from within when lit (a sensor) | Subsurface scattering |
+| Fog bellows | Makes beams visible while puffing | Froxel fog, volumetric shafts |
+| Shutters, curtains | Cast shadows | RT shadows |
+
+### 3.2 Receivers (what light drives)
+- **Photocells** open doors above an irradiance threshold. Some read only one band (red lock,
+  blue lock).
+- **Heliotropic plants** grow towards light and form bridges. They count indirect light, so
+  "bounce it off the white wall" is a real solution.
+- **Heat valves** need a focused spot (lens or curved mirror) held for a few seconds.
+- **Shadow locks** need darkness: shadow puzzles, the inverse of the others.
+- **Sun dial**: some cabinets have a window and a rotatable time-of-day crank, so the sun's
+  angle is itself a puzzle variable.
+
+### 3.3 Echo loop (from concept C, chapters 4–5)
+- An echo bell starts a loop of fixed length (about 60 s). When the loop ends, the world rewinds
+  to its start state. The player's recorded inputs replay as an echo, a translucent copy of the
+  artisan, while the player acts again alongside it.
+- Up to 4 echoes stack. Echoes act on the real physics world, so a player who moves a mirror an
+  echo relied on breaks that echo's run. The echo flickers and fails: that is part of the puzzle.
+- Built on Charter §19: the loop start is a snapshot, echoes are input journals replayed through
+  the deterministic tick, and a failed echo is detected because its scripted outcome diverges.
+
+### 3.4 Always-on systems
+- **Undo**: rewind the last few seconds at any time (rollback, Charter §19).
+- **Photo album**: optional photo requests ("the rainbow on the cat", "the leaf glowing in
+  backlight"). They show the post stack (DoF, tilt-shift, exposure, glare) and are judged by the
+  deterministic perception metrics of MCP (luminance, coverage), not by a VLM at runtime.
+- **Night cabinets** (chapter 5): clockwork sentinels see by light (the player's irradiance) and
+  hear through RT acoustics (occlusion by doors and curtains, echo in halls). This is the stealth
+  part of concept B.
+
+## 4. Deterministic gameplay optics (the central technical decision)
+
+Gameplay must never read GPU lighting results. They differ across vendors, drivers and denoiser
+history, which would break replay hashes and echoes (Charter §4, §19). Light therefore runs on
+two tracks that must agree:
+
+- **Gameplay track (CPU, deterministic, part of the simulation tick)**:
+  - **Beams**: emitters cast a small fixed set of beam rays through the physics world's ray
+    queries. Each ray carries a spectral weight in 8 bands and a radiant power.
+  - **Interactions** are analytic: mirror reflection, Snell refraction with a per-band index
+    (dispersion), filter absorption, frosted spread into a fixed fan of child rays, and a cap on
+    path depth.
+  - **Receivers** sum the irradiance from the beams that reach them.
+  - **Indirect light**: a coarse, deterministic radiosity on a per-cabinet grid of wall patches
+    (a few hundred patches, solved in fixed-point or fixed-order floating point). This is what
+    makes the bounce-light solutions work.
+  - All of it is fixed-order and contraction-free, like the rest of the simulation.
+- **Visual track (GPU)**: the renderer draws the same scene physically (path-traced reference,
+  ReSTIR, cache). Visible beams in fog and on surfaces come from real light transport, not from
+  the gameplay rays.
+- **Agreement gate**: for every receiver in every shipped cabinet, the gameplay irradiance must
+  agree with the Converge reference irradiance at the receiver within a stated tolerance. Each
+  answer is also checked to hold under a margin. A test enforces this, so a puzzle the eye says is
+  solved is solved. Tolerances are set when the beam model is prototyped (G0).
+
+The optics module is game code, not engine code. The engine supplies deterministic ray and
+shape queries (Phase 9c physics) and the perception metrics.
+
+## 5. Structure and length
+
+Five chapters of 6–8 cabinets each, about 35 levels and 3–5 hours:
+
+| Chapter | Setting | New mechanics | Features introduced |
+| :--- | :--- | :--- | :--- |
+| 1. Morning Workshop | Bench, windows, brass | Mirrors, photocells, sun dial | RT reflections, GI bounce, sky |
+| 2. Glass Garden | Greenhouse | Prisms, filters, frosted panes, plants, wax | Dispersion, transmission, SSS, fog |
+| 3. Clock Tower | Gears and weights | Physics mechanisms, heat valves, lenses | Jolt joints and motors, refraction |
+| 4. Echo Cellar | Wine cellar, water | Echo loops, water tanks | Replay echoes, motion blur, decals |
+| 5. Night Gallery | Museum at night | Sentinels, sound, shadow locks | Many lights (ReSTIR DI), RT acoustics, HDR glare |
+
+The hub is the workshop itself. Restored cabinets light up on its shelves, which also makes a
+natural HDR showcase.
+
+## 6. Feature coverage (Phase 11 exit criterion)
+
+| Engine area | Where the game shows it |
+| :--- | :--- |
+| RT lighting, ReSTIR DI/GI, radiance cache | Every cabinet; chapter 5 light count |
+| Reflections, refraction, dispersion, SSS, translucency | Optics toolkit (§3.1) |
+| Sky, froxel fog | Sun dial cabinets, fog bellows |
+| Denoiser, TAAU, DRS, motion blur, DoF, bloom, glare, auto-exposure | Moving mechanisms, camera, photo album, night lights |
+| HDR10 / scRGB, ACES 2.0 / AgX | Hub shelf, sun through windows |
+| Cluster LOD, streaming (7b) | Hub ↔ cabinet transitions, dense brass detail |
+| Jolt physics, characters, joints, triggers (5b, 9c) | Gears, weights, the artisan, receivers as sensors |
+| Determinism, rollback, replay | Undo, echoes, replay test of a full playthrough |
+| Animation, GPU skinning, root motion, IK (9a, 9c) | Artisan, sentinels, plants |
+| Navigation (9c) | Sentinel patrols |
+| Audio, RT acoustics (9b) | Sentinel hearing, workshop ambience |
+| Text and UI, CJK (8) | Menus, hints, localized UI |
+| MCP, Luau | Levels authored and tested through MCP; puzzle logic in Luau |
+| Export, save/settings (10b) | Shipped Windows and Linux builds, save slots |
+
+## 7. Engine prerequisites: Phase 9c — Gameplay Foundations
+
+A complete engine needs these whatever the game. Each item keeps rollback and replay coverage
+(roadmap rule 6). The physics scope will be refined by the read-only physics audit started on
+2026-12-15.
+
+1. **Physics completion**:
+   - convex-hull and triangle-mesh colliders cooked offline from glTF (and heightfields if the
+     audit recommends them);
+   - sensors and triggers with enter and exit events;
+   - collision layers and filters;
+   - joints: fixed, hinge, slider and distance, with motors and limits;
+   - a physics material table.
+2. **Navigation**: navmeshes cooked offline, with Recast/Detour (Zlib) as the candidate pending
+   the dependency gate. Deterministic path queries and agent steering run in the tick, and
+   navmesh rebuilds happen on committed edits.
+3. **Animation gameplay layer** on 9a: an animation state machine with blending, root motion,
+   animation events, and two-bone and foot IK.
+4. **Camera system**: orbit, follow and diorama cameras with collision, plus scripted shots and a
+   simple sequencer for cutscenes.
+5. **Gameplay framework**:
+   - runtime prefab instantiation from Luau;
+   - level load, unload and transitions with a loading screen;
+   - gameplay events (contacts, triggers, animation events) delivered to Luau;
+   - timers;
+   - game-state hooks for save and load (10b).
+6. **Gameplay audio**: buses, music states and sound events on top of 9b.
+
+Exit criteria (draft):
+- every item has a deterministic replay test and a rollback test;
+- a gray-box sample diorama exercises all six items;
+- MCP tools expose each new component.
+
+## 8. Where the game lives
+
+**Recommendation: a separate repository** that consumes Kagami as a pinned dependency. The
+engine repository keeps its minimal-assets rule (AGENTS.md §3). Game content (meshes, textures,
+audio) is far larger than `assets/` allows. A separate repository also proves the engine works
+as an external dependency, which Phase 10b's export needs anyway. In the engine repository, only
+the gray-box sample of Phase 9c stays.
+
+## 9. Milestones
+
+| Milestone | Content | Gate |
+| :--- | :--- | :--- |
+| G0 Beam prototype | Gameplay optics module, 3 gray-box cabinets of chapter 1 | §4 agreement gate passes; playtest "is routing light fun?" |
+| G1 Vertical slice | Chapter 1 complete with art, artisan, UI, save | Feature rows of §6 that chapter 1 covers; human playtest |
+| G2 Content | Chapters 2–3 | Per-chapter agreement and replay tests |
+| G3 Echoes | Chapter 4 | Echo determinism: 4 echoes × full loop hash-stable over 3 runs |
+| G4 Night | Chapter 5, sentinels | Navigation and acoustics gates |
+| G5 Ship | Polish, localization, export | Phase 11 exit criteria |
+
+G0 can start as soon as Phase 9c's physics items land, because it needs neither 9a nor 9b. It is
+the main design risk, so it should run early.
+
+## 10. Risks
+
+- **Fun risk**: light routing can become fiddly. Mitigations:
+  - generous snapping (15° rotation steps, grid placement);
+  - a live preview of the gameplay beams while the player places an object;
+  - G0 playtesting before any art.
+- **Agreement risk**: the gameplay and visual tracks diverge at edge cases (grazing angles, many
+  bounces). Mitigations: a depth cap, receiver margins, and the agreement gate on every
+  shipped cabinet.
+- **Echo complexity**: stacking echoes multiplies the puzzle state. Cap it at 4 echoes and
+  60 s loops.
+- **Content scale**: 35 cabinets of art. Mitigations: a shared kit of workshop parts, and MCP for
+  layout authoring.
+
+## 11. Open questions for the owner
+
+1. Separate game repository (recommended, §8) or inside `apps/`?
+2. Art direction: physically based realism (default) or the RFC 0003 stylized look?
+3. Name, once the concept is playable.
