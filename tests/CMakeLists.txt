@@ -401,6 +401,7 @@ if(NOT CMAKE_CROSSCOMPILING)
         renderer/renderer_gpu_test.cpp
         renderer/renderer_coverage_test.cpp
         renderer/renderer_color_test.cpp
+        renderer/renderer_post_test.cpp
         renderer/renderer_reference_test.cpp
         renderer/renderer_sky_test.cpp
         renderer/renderer_ies_test.cpp

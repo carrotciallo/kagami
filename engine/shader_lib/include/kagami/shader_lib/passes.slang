@@ -18,6 +18,8 @@ static const uint kViewInstanceIds = 1u;
 static const uint kEncodingSrgb = 0u;
 static const uint kEncodingPq = 1u;
 static const uint kEncodingScrgb = 2u;
+static const uint kLookAces = 0u;
+static const uint kLookAgx = 1u;
 
 struct VisBufferParams
 {
@@ -328,6 +330,9 @@ struct DrtParams
     uint visibility;
     uint hudless;
     uint view;
+    uint look;
+    float vignette;
+    float2 tanHalfFov;
 };
 
 struct TaauParams
