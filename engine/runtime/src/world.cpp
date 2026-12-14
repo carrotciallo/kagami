@@ -38,7 +38,7 @@ namespace {
 
 constexpr std::size_t kMaxNameBytes = sizeof(Name::value) - 1;
 
-[[nodiscard]] Result<void> validatePhysics(const Registry& registry, const SpawnEntity& c) {
+[[nodiscard]] Result<void> validatePhysics(const EntityPhysics& physics, const SpawnEntity& c) {
     if (!c.rigidBody && !c.character) {
         return {};
     }
@@ -55,7 +55,7 @@ constexpr std::size_t kMaxNameBytes = sizeof(Name::value) - 1;
             return valid;
         }
     }
-    return validatePhysicsIndex(registry.nextIndex());
+    return validateRoom(physics, c.character.has_value());
 }
 
 /// The optional components of a spawn, before the registry changes.
@@ -100,7 +100,7 @@ constexpr std::size_t kMaxNameBytes = sizeof(Name::value) - 1;
     return {};
 }
 
-[[nodiscard]] Result<CommandResult> run(Registry& registry, physics::World& physics,
+[[nodiscard]] Result<CommandResult> run(Registry& registry, EntityPhysics& physics,
                                         const SpawnEntity& c) {
     auto transform = validated(c.transform);
     if (!transform) {
@@ -119,7 +119,7 @@ constexpr std::size_t kMaxNameBytes = sizeof(Name::value) - 1;
         return std::unexpected(valid.error());
     }
     // Everything is validated before the registry changes: a failed command leaves no trace.
-    if (auto valid = validatePhysics(registry, c); !valid) {
+    if (auto valid = validatePhysics(physics, c); !valid) {
         return std::unexpected(valid.error());
     }
     const Entity entity = registry.create(componentMask<Name, Transform, PreviousTransform>());
@@ -158,7 +158,7 @@ constexpr std::size_t kMaxNameBytes = sizeof(Name::value) - 1;
     return CommandResult{.entity = entity};
 }
 
-[[nodiscard]] Result<CommandResult> run(Registry& registry, physics::World& physics,
+[[nodiscard]] Result<CommandResult> run(Registry& registry, EntityPhysics& physics,
                                         const RemoveEntity& c) {
     if (!registry.alive(c.entity)) {
         return makeError(ErrorCode::NotFound, "no entity with that id");
@@ -168,7 +168,7 @@ constexpr std::size_t kMaxNameBytes = sizeof(Name::value) - 1;
     return CommandResult{.entity = c.entity};
 }
 
-[[nodiscard]] Result<CommandResult> run(Registry& registry, physics::World& physics,
+[[nodiscard]] Result<CommandResult> run(Registry& registry, EntityPhysics& physics,
                                         const SetTransform& c) {
     auto* current = registry.get<Transform>(c.entity);
     if (current == nullptr) {
@@ -185,7 +185,7 @@ constexpr std::size_t kMaxNameBytes = sizeof(Name::value) - 1;
     return CommandResult{.entity = c.entity};
 }
 
-[[nodiscard]] Result<CommandResult> run(Registry& registry, physics::World& /*physics*/,
+[[nodiscard]] Result<CommandResult> run(Registry& registry, EntityPhysics& /*physics*/,
                                         const SetLight& c) {
     auto* current = registry.get<Light>(c.entity);
     if (current == nullptr) {
@@ -201,7 +201,7 @@ constexpr std::size_t kMaxNameBytes = sizeof(Name::value) - 1;
     return CommandResult{.entity = c.entity};
 }
 
-[[nodiscard]] Result<CommandResult> run(Registry& registry, physics::World& /*physics*/,
+[[nodiscard]] Result<CommandResult> run(Registry& registry, EntityPhysics& /*physics*/,
                                         const SetCamera& c) {
     auto placement =
         validated(Transform{.position = c.camera.position, .rotation = c.camera.rotation});
@@ -217,7 +217,7 @@ constexpr std::size_t kMaxNameBytes = sizeof(Name::value) - 1;
     return CommandResult{};
 }
 
-[[nodiscard]] Result<CommandResult> run(Registry& registry, physics::World& physics,
+[[nodiscard]] Result<CommandResult> run(Registry& registry, EntityPhysics& physics,
                                         const SetRigidBody& c) {
     auto* current = registry.get<RigidBody>(c.entity);
     if (current == nullptr) {
@@ -236,7 +236,7 @@ constexpr std::size_t kMaxNameBytes = sizeof(Name::value) - 1;
     return CommandResult{.entity = c.entity};
 }
 
-[[nodiscard]] Result<CommandResult> run(Registry& registry, physics::World& /*physics*/,
+[[nodiscard]] Result<CommandResult> run(Registry& registry, EntityPhysics& /*physics*/,
                                         const SetCharacterInput& c) {
     if (registry.get<Character>(c.entity) == nullptr) {
         return makeError(ErrorCode::NotFound, "no character entity with that id");
@@ -298,7 +298,7 @@ std::string_view nameOf(const Registry& registry, Entity entity) noexcept {
     return text.substr(0, text.find('\0'));
 }
 
-World::World(Registry registry, std::vector<ScriptSource> scripts, physics::World physics,
+World::World(Registry registry, std::vector<ScriptSource> scripts, EntityPhysics physics,
              JobSystem* jobs)
     : registry_(std::move(registry)), physics_(std::move(physics)), scripts_(std::move(scripts)),
       host_(new ScriptHost), schedule_(simulation()), jobs_(jobs) {
@@ -356,10 +356,7 @@ Result<World> World::create(const Snapshot& snapshot, JobSystem* jobs) {
     if (!physics) {
         return std::unexpected(physics.error());
     }
-    if (auto built = rebuildPhysics(*physics, snapshot.registry); !built) {
-        return std::unexpected(built.error());
-    }
-    if (auto restored = physics->restoreState(snapshot.physics); !restored) {
+    if (auto restored = restorePhysics(*physics, snapshot.registry, snapshot.physics); !restored) {
         return std::unexpected(restored.error());
     }
     World world(snapshot.registry, snapshot.scripts, std::move(*physics), jobs);
@@ -371,7 +368,7 @@ Result<World> World::create(const Snapshot& snapshot, JobSystem* jobs) {
 
 Snapshot World::snapshot() const {
     BinaryWriter physics;
-    physics_.saveState(physics);
+    savePhysics(physics_, physics);
     return Snapshot{.registry = registry_,
                     .scripts = scripts_,
                     .physics = physics.take(),
@@ -388,7 +385,7 @@ std::uint64_t World::stateHash() const {
         state.string(script.name);
         state.string(script.source);
     }
-    physics_.saveState(state);
+    savePhysics(physics_, state);
     write(state, actions_);
     return hash64(state.view());
 }
@@ -455,15 +452,14 @@ Result<void> World::rollback() {
     if (!snapshot_) {
         return makeError(ErrorCode::InvalidArgument, "no open transaction");
     }
-    // Structure from the registry (bodies added, removed or reconfigured since begin), then the
-    // step state. Both come from this world, so neither can fail.
+    // Structure from the registry (bodies added, removed or reconfigured since begin) under the
+    // saved physics ids, then the step state. Both come from this world, so neither can fail.
     registry_ = std::move(snapshot_->registry);
     scripts_ = std::move(snapshot_->scripts);
     host_->load(scripts_);
     actions_ = snapshot_->actions;
-    const bool rebuilt = rebuildPhysics(physics_, registry_).has_value();
-    const bool restored = physics_.restoreState(snapshot_->physics).has_value();
-    KAGAMI_ASSERT(rebuilt && restored, "rollback snapshot does not match its world");
+    const bool restored = restorePhysics(physics_, registry_, snapshot_->physics).has_value();
+    KAGAMI_ASSERT(restored, "rollback snapshot does not match its world");
     snapshot_.reset();
     ++revision_;
     pending_.clear();

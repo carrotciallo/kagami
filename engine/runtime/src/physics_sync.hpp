@@ -1,58 +1,77 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
-// ECS <-> Tier 1 physics (Charter §15, docs/data_model.md §2). RigidBody and Character
-// components are the configuration truth; the physics world holds step state only. A body's or
-// character's physics id is its entity index, so a registry snapshot fully determines the
-// physics topology: rollback rebuilds it from the registry and restores the step state.
+// ECS <-> Tier 1 physics (Charter §15, docs/data_model.md §6). RigidBody and Character
+// components are the configuration truth; the physics world holds step state only. Physics ids
+// are dense and independent of entity indices: a new body or character takes the lowest free
+// id, and EntityPhysics maps entities to them. The mapping is saved with the step state, so a
+// rollback rebuilds the world from the registry under the ids of the original run.
 
+#include <kagami/core/binary_io.hpp>
 #include <kagami/core/error.hpp>
+#include <kagami/core/math.hpp>
 #include <kagami/physics/world.hpp>
 #include <kagami/runtime/ecs.hpp>
+#include <kagami/runtime/world.hpp>
 
 #include <cstdint>
+#include <span>
 #include <string_view>
 #include <vector>
 
 namespace kagami::runtime {
 
-/// Entity indices at or above this cannot carry RigidBody or Character.
-inline constexpr std::uint32_t kMaxPhysicsIndex = 16384;
+/// Capacity of the physics world: bodies and characters, whatever the entity indices.
+inline constexpr std::uint32_t kMaxBodies = 16384;
+inline constexpr std::uint32_t kMaxCharacters = 16384;
 /// A character's capsule would collide with its own entity's body.
 inline constexpr std::string_view kBodyOrCharacter =
     "an entity carries a RigidBody or a Character, not both";
 
-[[nodiscard]] Result<physics::World> createPhysics(JobSystem* jobs);
+[[nodiscard]] Result<EntityPhysics> createPhysics(JobSystem* jobs);
 
 [[nodiscard]] Result<void> validateRigidBody(const RigidBody& body);
 [[nodiscard]] Result<void> validateCharacter(const Character& character);
 [[nodiscard]] Result<void> validateCharacterInput(const CharacterInput& input);
-[[nodiscard]] Result<void> validatePhysicsIndex(std::uint32_t index);
+/// Fails when the world holds no room for another body (or character).
+[[nodiscard]] Result<void> validateRoom(const EntityPhysics& physics, bool character);
+
+/// The body of an entity with a RigidBody, and the character of one with a Character.
+[[nodiscard]] physics::BodyId bodyOf(const EntityPhysics& physics, Entity entity);
+[[nodiscard]] physics::CharacterId characterOf(const EntityPhysics& physics, Entity entity);
 
 /// The collision shape of a RigidBody.
 [[nodiscard]] physics::ShapeDesc shapeOf(const RigidBody& body) noexcept;
-/// Adds the physics body of a validated RigidBody at `transform`, keeping `state`'s velocities.
-void addBody(physics::World& physics, Entity entity, const RigidBody& body,
+/// Adds the physics body of a validated RigidBody at `transform` under the lowest free id,
+/// keeping `state`'s velocities. The world has room (validateRoom()).
+void addBody(EntityPhysics& physics, Entity entity, const RigidBody& body,
              const Transform& transform, const physics::BodyState& state = {});
-void addCharacter(physics::World& physics, Entity entity, const Character& character,
+void addCharacter(EntityPhysics& physics, Entity entity, const Character& character,
                   const Transform& transform);
 
 /// Removes the entity's body and character, if any (call before destroying it).
-void removePhysics(physics::World& physics, const Registry& registry, Entity entity);
+void removePhysics(EntityPhysics& physics, const Registry& registry, Entity entity);
 /// Places the entity's body and character, if any, at `transform` with zero velocity.
-void teleportPhysics(physics::World& physics, const Registry& registry, Entity entity,
+void teleportPhysics(EntityPhysics& physics, const Registry& registry, Entity entity,
                      const Transform& transform);
 /// Replaces the entity's body with a validated `body`, keeping position and velocities.
-void replaceBody(physics::World& physics, Entity entity, const RigidBody& body);
+void replaceBody(EntityPhysics& physics, Entity entity, const RigidBody& body);
 
-/// Clears `physics` and recreates every body and character of `registry` at rest, validating
-/// their components (scene and snapshot input).
-[[nodiscard]] Result<void> rebuildPhysics(physics::World& physics, const Registry& registry);
+/// Clears `physics` and recreates every body and character of `registry` at rest under fresh
+/// ids in entity-index order, validating their components (scene input).
+[[nodiscard]] Result<void> rebuildPhysics(EntityPhysics& physics, const Registry& registry);
+/// The entity physics ids, then the physics step state (Snapshot::physics).
+void savePhysics(const EntityPhysics& physics, BinaryWriter& out);
+/// Clears `physics`, recreates every body and character of `registry` at rest under the ids
+/// saved in `saved` (savePhysics() output), in entity-index order, then restores the step
+/// state. Fails when the components are invalid or the saved ids do not match `registry`.
+[[nodiscard]] Result<void> restorePhysics(EntityPhysics& physics, const Registry& registry,
+                                          std::span<const std::byte> saved);
 
 /// One physics tick: kinematic bodies follow their Transform, characters take CharacterInput
 /// (a jump is consumed), then dynamic bodies and characters write their Transform back.
 /// `moves` is reusable scratch.
-void stepPhysics(physics::World& physics, Registry& registry, float seconds,
+void stepPhysics(EntityPhysics& physics, Registry& registry, float seconds,
                  std::vector<physics::CharacterMove>& moves);
 
 } // namespace kagami::runtime

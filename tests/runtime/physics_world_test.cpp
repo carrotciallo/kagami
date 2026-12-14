@@ -427,4 +427,66 @@ TEST_CASE("spatial queries report entities, including edits of an open transacti
     CHECK_FALSE(world.castRay({3.0, 4.0, 0.0}, {0.0F, -2.0F, 0.0F}, 10.0));
 }
 
+TEST_CASE("physics ids do not depend on entity indices") {
+    // More non-physics entities than the physics world holds bodies.
+    World world = make();
+    for (int i = 0; i < 16400; ++i) {
+        spawn(world, {.name = "marker"});
+    }
+    const Entity floor = spawn(world, ground());
+    const Entity crate = spawn(world, box({0.0, 2.0, 0.0}));
+    for (int tick = 0; tick < 60; ++tick) {
+        world.tick();
+    }
+    CHECK(world.registry().get<Transform>(crate)->position.y < 1.0);
+    const auto hit =
+        world.castRay({0.0, 5.0, 0.0}, {0.0F, -1.0F, 0.0F}, 10.0).value_or(std::nullopt);
+    REQUIRE(hit.has_value());
+    CHECK(hit.value_or(RayHit{}).entity == crate);
+    CHECK(world.overlaps(crate, 0.0F) == std::vector{floor});
+}
+
+TEST_CASE("physics ids survive rollback and replay where they differ from index order") {
+    // `late` reuses the index of a removed marker below `early`, but takes the next physics id,
+    // so physics id order is not entity index order.
+    World world = make();
+    const Entity marker = spawn(world, {.name = "marker"});
+    const Entity floor = spawn(world, ground());
+    const Entity early = spawn(world, box({0.0, 1.0, 0.0}));
+    REQUIRE(world.apply(RemoveEntity{.entity = marker}).has_value());
+    const Entity late = spawn(world, box({0.2, 3.0, 0.0}));
+    REQUIRE(late.index() < early.index());
+    const Entity character = spawn(world, walker({3.0, 0.0, 0.0}));
+    for (int tick = 0; tick < 30; ++tick) {
+        world.tick();
+    }
+    const Snapshot start = world.snapshot();
+
+    // A rolled-back transaction leaves the run as if untouched.
+    REQUIRE(world.begin().has_value());
+    REQUIRE(world.apply(RemoveEntity{.entity = early}).has_value());
+    spawn(world, box({5.0, 1.0, 0.0}));
+    REQUIRE(world.rollback().has_value());
+    const auto resumed = World::create(start);
+    REQUIRE(resumed.has_value());
+    CHECK(world.stateHash() == resumed->stateHash());
+
+    std::vector<std::uint64_t> hashes;
+    for (int tick = 0; tick < 120; ++tick) {
+        if (tick == 10) {
+            REQUIRE(world
+                        .apply(SetCharacterInput{.entity = character,
+                                                 .input = {.velocity = {1.0F, 0.0F, 0.0F}}})
+                        .has_value());
+        }
+        world.tick();
+        hashes.push_back(world.stateHash());
+    }
+    const auto replayed = World::replay(start, world.journal(), hashes.size());
+    REQUIRE(replayed.has_value());
+    CHECK(replayed.value_or(std::vector<std::uint64_t>{}) == hashes);
+    CHECK(world.overlapBox({0.1, 1.5, 0.0}, {}, {2.0F, 2.0F, 2.0F}, 0.0F)
+              .value_or(std::vector<Entity>{}) == std::vector{late, floor, early});
+}
+
 } // namespace kagami::runtime
