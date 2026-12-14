@@ -285,7 +285,8 @@ void translucentTemporalMain(uint3 id : SV_DispatchThreadID)
         if (weightSum > 0.1 && sum.a > 0.0)
         {
             fullFootprint = weightSum > 0.99;
-            history = sum.rgb / (anchor.w < 0.0 ? sum.a : weightSum);
+            // Pre-exposed with the previous frame's exposure.
+            history = sum.rgb / (anchor.w < 0.0 ? sum.a : weightSum) * frame.exposureRatio;
             length = sum.a / weightSum;
         }
     }

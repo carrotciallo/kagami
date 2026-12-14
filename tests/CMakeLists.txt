@@ -220,6 +220,13 @@ target_include_directories(kagami_rhi_unit_tests PRIVATE "${PROJECT_SOURCE_DIR}/
 kagami_configure_target(kagami_rhi_unit_tests)
 add_test(NAME rhi.unit COMMAND kagami_rhi_unit_tests)
 
+# White-box tests of the GPU-free auto-exposure math in engine/renderer/src.
+add_executable(kagami_renderer_unit_tests renderer/renderer_exposure_unit_test.cpp)
+target_link_libraries(kagami_renderer_unit_tests PRIVATE kagami::renderer doctest::doctest_with_main)
+target_include_directories(kagami_renderer_unit_tests PRIVATE "${PROJECT_SOURCE_DIR}/engine/renderer/src")
+kagami_configure_target(kagami_renderer_unit_tests)
+add_test(NAME renderer.unit COMMAND kagami_renderer_unit_tests)
+
 # --- physics -------------------------------------------------------------------------------------
 
 add_executable(kagami_physics_tests physics/physics_test.cpp)
@@ -402,6 +409,7 @@ if(NOT CMAKE_CROSSCOMPILING)
         renderer/renderer_coverage_test.cpp
         renderer/renderer_color_test.cpp
         renderer/renderer_post_test.cpp
+        renderer/renderer_exposure_test.cpp
         renderer/renderer_reference_test.cpp
         renderer/renderer_sky_test.cpp
         renderer/renderer_ies_test.cpp

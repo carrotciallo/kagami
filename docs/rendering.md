@@ -755,6 +755,14 @@ them inside f16 range; writers clamp sums to 6e4. Slow histories are Rgba16F wit
 rounding, because a round-to-nearest f16 exponential average drifts about 1 % dark. The two fast
 histories share one Rgba16F target (luminance and hit distance per signal).
 
+**Exposure changes**: every pre-exposed history (the denoiser's slow, fast, moment and stable
+histories, the translucent temporal history and the froxel fog source) holds the previous frame's
+exposure. `FrameConstants::exposureRatio` (this frame's exposure over the last one's, exactly 1
+when unchanged) rescales each on read: luminances by the ratio, second moments by its square.
+Without it, a Manual EV100 edit or auto-exposure adaptation (§11) shows the old exposure's
+brightness until the history decays (a 2 EV step was 4× off). A gate checks that the frame after a
+2 EV step matches a steady render at the new EV100 within 2 % (`renderer_exposure_test.cpp`).
+
 **History invalidation (M4)**: besides `resetHistory`, a change of any light's world-space
 parameters (a hash of the `LightDesc` fields) drops ReSTIR DI and GI temporal reuse for that frame
 and clears the radiance cache. Without it, stale GI reservoirs and cache cells kept a removed
@@ -1533,7 +1541,7 @@ default except exposure, and every effect is quality-gated.
 
 | Effect | Design |
 | :--- | :--- |
-| Auto-exposure | 128-bin log2 luminance histogram over [−8, +20] EV, center-weighted, ignoring the bottom 50 % and the top 2 %. Exponential adaptation with time constants 0.3 s (brightening) and 1.0 s (darkening). Snaps on `resetHistory`. Manual `ev100` stays the default |
+| Auto-exposure | `CameraDesc::exposure = ExposureMode::Auto` (`Manual`, the default, keeps `ev100` and adds no pass). `exposure_histogram` (`exposure.slang`, after post-processing, before `drt`) bins the native radiance's Rec.2020 luminance as EV100 = log2(L · 100 / K), with the reflected-light meter constant K = 12.5 (ISO 2720), into 128 bins over [−8, +20] EV. Pixels are weighted `lerp(1, 0.25, r²/2)` by their NDC distance r from the center (corners count a quarter). The counts are 1/16 fixed point, accumulated in groupshared memory per 16×16 tile, then copied to the frame slot's host-readable buffer. When the slot comes around (`kFramesInFlight` frames later), the CPU (`exposure.cpp`) takes the mean EV of the bin centers between 50 % and 98 % of the cumulative weight, and adapts toward it over `FrameDesc::deltaSeconds` with time constants 0.3 s (brightening, EV falling) and 1.0 s (darkening). After `resetHistory` it ignores in-flight histograms and snaps to the first new one; until then the frame keeps the previous EV, or `ev100` before the first histogram. `GpuStats::ev100` reports the frame's EV. About 0.04 ms at 1080p and 0.2 ms at 4K (RX 7900 XT, uniform view: worst-case bin contention) |
 | Bloom | `FrameDesc::bloom` (0 off; about 0.04 typical). Six f32 levels from half resolution down, each the previous halved and rounded up with a 4×4 `[1 3 3 1]` tent; summed back up as `up_i = down_i + bilinear(up_{i+1})` on the exact 2× grid; composited as `lerp(scene, bilinear(up_0) / 6, intensity)` into the native radiance. Each filter keeps the mean, so the composite conserves energy except what the coarsest levels smear past the border (measurable only on images far below 480×270). Storage loads, no sampler: 6 down, 5 up and 1 composite pass (`post.cpp`), about 0.16 ms at 1440p (RX 7900 XT, `kagami_mirror0 --perf`) |
 | Glare | Aperture-diffraction starburst (blade count from `Camera`) applied to the bloom mips |
 | Flare | `FrameDesc::flare` (0 off; callers enable it on High and Ultra only). Four ghosts through the native center at scales −2, −1, −0.5 and 0.6: ghost k at p shows bloom level 1 at `c + (p − c) / s_k`, divided by `s_k²` so each keeps its energy, and `lerp(scene, mean(ghosts), intensity)` takes that energy from the image. Light whose ghost lands off screen is lost, and so is light from the outer 10 % of each axis, which fades out smoothly: otherwise the shrinking ghosts (|s| < 1) show the frame as a hard-edged rectangle. One `flare` pass before `bloom_up`; flare alone builds only bloom levels 0 and 1, about 0.15 ms at 1440p (RX 7900 XT, `kagami_mirror0 --perf`) |
@@ -1552,7 +1560,7 @@ and takes the lens and shutter from the scene.
 - an in-focus plane under DoF has FLIP ≤ 0.01 against the no-DoF image, and an in-focus emitter keeps its neighborhood within 1 % while far and near emitters blur (`renderer_post_test.cpp`);
 - a static scene under motion blur is unchanged (bit-identical), and a moving emitter smears along its motion only, keeping its energy within 1 % (`renderer_post_test.cpp`);
 - a vignetted corner pixel matches the same scene with its emission scaled by `cos⁴` within one PQ code (`renderer_color_test.cpp`);
-- auto-exposure converges to within 0.25 EV of the histogram target in 3 time constants;
+- auto-exposure converges to within 0.25 EV of the histogram target in 3 time constants (plus the readback latency) for a brightening and a darkening step, and `resetHistory` snaps to the target after the readback latency (`renderer_exposure_test.cpp`, `gpu-smoke`); the trimmed mean and the adaptation are unit-tested on synthetic bins (`renderer.unit`);
 - everything else is covered by the gallery (§15).
 
 **Schema**: each new field, component or resource bumps `kSchemaVersion` by one with a no-op

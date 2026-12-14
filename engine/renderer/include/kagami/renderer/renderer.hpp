@@ -200,12 +200,22 @@ struct FogDesc {
     float g = 0.0F;                                ///< Henyey-Greenstein anisotropy in (-1, 1).
 };
 
+/// How the frame's exposure is chosen (docs/rendering.md §11).
+enum class ExposureMode : std::uint8_t {
+    Manual, ///< CameraDesc::ev100.
+    /// Histogram auto-exposure: ev100 is only the starting value. The measured EV adapts over
+    /// FrameDesc::deltaSeconds and snaps after resetHistory, both with kFramesInFlight frames of
+    /// readback latency.
+    Auto,
+};
+
 struct CameraDesc {
     Vec3d position;
     Quat rotation;
     float verticalFov = 1.0F; ///< Radians.
     float nearPlane = 0.05F;  ///< Meters (infinite reverse-Z, Charter §4).
     float ev100 = 0.0F;
+    ExposureMode exposure = ExposureMode::Manual;
     // Lens and shutter (docs/rendering.md §11); the defaults disable depth of field and motion
     // blur.
     float focalLength = 0.05F;    ///< Meters; with verticalFov it sets the sensor height.
@@ -306,6 +316,8 @@ struct FrameDesc {
     /// Vignette strength (§11): radiance times cos^(4 vignette) of the angle off the view axis;
     /// 0 disables it, 1 is the natural cos⁴ falloff of the field of view.
     float vignette = 0.0F;
+    /// Seconds since the previous frame: the auto-exposure adaptation step.
+    float deltaSeconds = 0.0F;
 };
 
 /// Readbacks a frame may request (bit flags).
@@ -394,6 +406,7 @@ struct GpuStats {
     rhi::MemoryStats memory;
     std::uint32_t triangles = 0;     ///< Triangles of all submitted instances.
     platform::Extent internalExtent; ///< Internal extent of the last rendered frame.
+    float ev100 = 0.0F; ///< EV100 of the last rendered frame (adapted under ExposureMode::Auto).
     /// Dynamic resolution (docs/rendering.md §7.3): the device frames (rhi::Device::frameIndex())
     /// whose lighting timings are in the controller's open window, oldest first.
     std::vector<std::uint64_t> scaleSampleFrames;

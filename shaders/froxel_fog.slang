@@ -42,7 +42,9 @@ bool previousFroxel(FrameConstants* frame, float3 q, out float3 uvw)
 float3 previousSource(float3 uvw)
 {
     SamplerState s = gSamplers[NonUniformResourceIndex(gParams.frame.fogSampler)];
-    return gSampledTextures3D[NonUniformResourceIndex(gParams.history)].SampleLevel(s, saturate(uvw), 0.0).rgb;
+    // Pre-exposed with the previous frame's exposure.
+    return gSampledTextures3D[NonUniformResourceIndex(gParams.history)].SampleLevel(s, saturate(uvw), 0.0).rgb *
+           gParams.frame.exposureRatio;
 }
 
 [shader("compute")]

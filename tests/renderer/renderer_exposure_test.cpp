@@ -1,0 +1,182 @@
+// SPDX-License-Identifier: Apache-2.0
+// Histogram auto-exposure on the GPU (docs/rendering.md §11): a uniform emitter fills the view,
+// so the trimmed histogram mean is the bin center of its EV100. resetHistory snaps after the
+// readback latency; brightening and darkening steps converge within 0.25 EV in 3 time
+// constants.
+
+#include "renderer_fixtures.hpp"
+
+#include <kagami/shader_lib/passes.hpp>
+
+#include <doctest/doctest.h>
+
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <initializer_list>
+#include <utility>
+
+namespace kagami::test {
+namespace {
+
+constexpr platform::Extent kExtent{.width = 64, .height = 64};
+constexpr float kFrameSeconds = 1.0F / 60.0F;
+
+/// Bin center of a uniform luminance, as shaders/exposure.slang bins it.
+[[nodiscard]] double expectedEv(double luminance) {
+    const double ev = std::log2(luminance * 100.0 / 12.5);
+    const double t = (ev - gpu::kExposureMinEv) / (gpu::kExposureMaxEv - gpu::kExposureMinEv);
+    const double binEv =
+        (gpu::kExposureMaxEv - gpu::kExposureMinEv) / static_cast<double>(gpu::kExposureBins);
+    return gpu::kExposureMinEv + ((std::floor(t * gpu::kExposureBins) + 0.5) * binEv);
+}
+
+/// A view-filling emitter whose luminance the caller picks by material.
+struct ExposureScene {
+    explicit ExposureScene(const RendererFixture& f)
+        : fixture(&f), quad(f.addMesh(makeQuad())),
+          bright(f.addMaterial({.baseColorFactor = {0.0F, 0.0F, 0.0F, 1.0F},
+                                .emissive = {kBright, kBright, kBright},
+                                .metallic = 0.0F})),
+          dark(f.addMaterial({.baseColorFactor = {0.0F, 0.0F, 0.0F, 1.0F},
+                              .emissive = {kDark, kDark, kDark},
+                              .metallic = 0.0F})) {}
+
+    /// Renders `frames` frames of the emitter, resetting history on the first if `reset`;
+    /// returns the EV100 of the last.
+    [[nodiscard]] float render(renderer::MaterialId material, int frames, bool reset) const {
+        const renderer::Placement place = placeAt({}, {20.0F, 20.0F, 1.0F});
+        const std::array instances{renderer::InstanceDesc{
+            .mesh = quad, .material = material, .current = place, .previous = place}};
+        renderer::CameraDesc camera = cameraAt({0.0, 0.0, 3.0});
+        camera.exposure = renderer::ExposureMode::Auto;
+        for (int i = 0; i < frames; ++i) {
+            unwrap(fixture->device->beginFrame(), "beginFrame");
+            unwrap(fixture->renderer->renderFrame({.camera = camera,
+                                                   .previousCamera = camera,
+                                                   .instances = instances,
+                                                   .directLighting = false,
+                                                   .indirectLighting = false,
+                                                   .resetHistory = reset && i == 0,
+                                                   .deltaSeconds = kFrameSeconds},
+                                                  {.extent = kExtent}),
+                   "renderFrame");
+        }
+        return fixture->renderer->stats().ev100;
+    }
+
+    static constexpr float kBright = 1.0F;
+    static constexpr float kDark = 0.07F;
+    const RendererFixture* fixture;
+    renderer::MeshId quad;
+    renderer::MaterialId bright;
+    renderer::MaterialId dark;
+};
+
+/// Mean radiance (absolute, before the DRT) of a sunlit white floor after `steps` runs of
+/// (EV100, frames) in Temporal accumulation, resetting history only on the first frame.
+[[nodiscard]] double litMeanRadiance(const RendererFixture& f,
+                                     std::initializer_list<std::pair<float, int>> steps) {
+    const renderer::MeshId quad = f.addMesh(makeQuad());
+    const renderer::MaterialId white = f.addMaterial({.metallic = 0.0F, .specular = 0.0F});
+    const renderer::Placement place = placeAt({}, {10.0F, 10.0F, 1.0F});
+    const std::array instances{renderer::InstanceDesc{
+        .mesh = quad, .material = white, .current = place, .previous = place}};
+    const std::array lights{
+        renderer::LightDesc{.type = renderer::LightType::Directional, .intensity = 2.0F}};
+    renderer::CameraDesc camera = cameraAt({0.0, 0.0, 3.0});
+    bool first = true;
+    int remaining = 0;
+    for (const auto& [ev100, frames] : steps) {
+        remaining += frames;
+    }
+    for (const auto& [ev100, frames] : steps) {
+        camera.ev100 = ev100;
+        for (int i = 0; i < frames; ++i) {
+            --remaining;
+            unwrap(f.device->beginFrame(), "beginFrame");
+            unwrap(
+                f.renderer->renderFrame({.camera = camera,
+                                         .previousCamera = camera,
+                                         .instances = instances,
+                                         .lights = lights,
+                                         .accumulation = renderer::Accumulation::Temporal,
+                                         .resetHistory = std::exchange(first, false)},
+                                        {.extent = kExtent,
+                                         .readbacks = remaining == 0 ? renderer::Readback::Radiance
+                                                                     : renderer::Readback::None}),
+                "renderFrame");
+        }
+    }
+    const renderer::FrameReadback r = value(f.renderer->readback(), "readback");
+    double sum = 0.0;
+    for (std::size_t i = 0; i < r.radiance.size(); i += 4) {
+        sum += r.radiance[i + 1];
+    }
+    return 4.0 * sum / static_cast<double>(r.radiance.size());
+}
+
+} // namespace
+
+TEST_CASE("Exposure: pre-exposed histories follow an EV100 step without a brightness lag") {
+    // The denoiser, translucent and fog histories store radiance times the frame's exposure; a
+    // 2 EV step multiplies their stored values by 4 relative to the new exposure unless rescaled.
+    double stepped = 0.0;
+    double steady = 0.0;
+    {
+        const RendererFixture f;
+        stepped = litMeanRadiance(f, {{0.0F, 24}, {2.0F, 1}});
+    }
+    {
+        const RendererFixture f;
+        steady = litMeanRadiance(f, {{2.0F, 25}});
+    }
+    CAPTURE(stepped);
+    CAPTURE(steady);
+    REQUIRE(steady > 0.0);
+    CHECK(std::abs((stepped / steady) - 1.0) <= 0.02);
+}
+
+TEST_CASE("Auto-exposure: resetHistory snaps to the histogram target after the readback "
+          "latency" *
+          doctest::test_suite("gpu-smoke")) {
+    const RendererFixture f;
+    const ExposureScene scene(f);
+    // The reset frame and the next hold the camera's EV100 (0) until the histogram arrives.
+    CHECK(scene.render(scene.bright, 2, true) == 0.0F);
+    CHECK(scene.render(scene.bright, 1, false) ==
+          doctest::Approx(expectedEv(ExposureScene::kBright)).epsilon(1e-5));
+    // A cut to the darker emitter snaps again, discarding the bright frames still in flight.
+    CHECK(scene.render(scene.dark, 2, true) ==
+          doctest::Approx(expectedEv(ExposureScene::kBright)).epsilon(1e-5));
+    CHECK(scene.render(scene.dark, 1, false) ==
+          doctest::Approx(expectedEv(ExposureScene::kDark)).epsilon(1e-5));
+}
+
+TEST_CASE("Auto-exposure: brightening and darkening steps converge within 0.25 EV in 3 time "
+          "constants" *
+          doctest::test_suite("gpu-smoke")) {
+    const RendererFixture f;
+    const ExposureScene scene(f);
+    const double bright = expectedEv(ExposureScene::kBright);
+    const double dark = expectedEv(ExposureScene::kDark);
+    CHECK(scene.render(scene.bright, 3, true) == doctest::Approx(bright).epsilon(1e-5));
+    // The scene darkens without a reset: the image brightens with the 0.3 s constant, plus
+    // kFramesInFlight frames of latency.
+    const auto frames = [](double tau) {
+        return static_cast<int>(std::ceil(3.0 * tau / kFrameSeconds)) + 2;
+    };
+    const double brightened = scene.render(scene.dark, frames(0.3), false);
+    CAPTURE(brightened);
+    CHECK(std::abs(brightened - dark) <= 0.25);
+    // Half the brightening time is not enough: the step is still more than 0.25 EV away.
+    const double halfway = scene.render(scene.bright, frames(1.0) / 2, false);
+    CAPTURE(halfway);
+    CHECK(std::abs(halfway - bright) > 0.25);
+    const double darkened = scene.render(scene.bright, frames(1.0) - (frames(1.0) / 2), false);
+    CAPTURE(darkened);
+    CHECK(std::abs(darkened - bright) <= 0.25);
+}
+
+} // namespace kagami::test

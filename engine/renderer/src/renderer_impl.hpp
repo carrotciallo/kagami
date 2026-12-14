@@ -3,6 +3,8 @@
 
 // Private state of kagami::renderer::Renderer, shared by its translation units.
 
+#include "exposure.hpp"
+
 #include <kagami/core/handle.hpp>
 #include <kagami/render_graph/render_graph.hpp>
 #include <kagami/renderer/renderer.hpp>
@@ -225,6 +227,7 @@ struct Pipelines {
     rhi::PipelineHandle taau;
     rhi::PipelineHandle drt;
     rhi::PipelineHandle encode;
+    rhi::PipelineHandle exposure;
     rhi::PipelineHandle pick;
     rhi::PipelineHandle bsdfLuts;
     rhi::PipelineHandle reference;
@@ -248,7 +251,7 @@ struct Pipelines {
     rhi::PipelineHandle motionBlur;
     rhi::PipelineHandle motionResolve;
 
-    [[nodiscard]] std::array<rhi::PipelineHandle, 64> all() const {
+    [[nodiscard]] std::array<rhi::PipelineHandle, 65> all() const {
         return {visbuffer,
                 visbufferMasked,
                 translucent,
@@ -290,6 +293,7 @@ struct Pipelines {
                 spatial,
                 drt,
                 encode,
+                exposure,
                 pick,
                 bsdfLuts,
                 reference,
@@ -420,7 +424,8 @@ struct Renderer::Impl {
         bool hdr = false;
         rhi::BufferHandle buffer;
     };
-    std::vector<AcesBuffer> aces; ///< Created on first use by acesParams().
+    std::vector<AcesBuffer> aces;       ///< Created on first use by acesParams().
+    detail::ExposureState autoExposure; ///< exposure.cpp
     /// BSDF compensation LUTs (docs/rendering.md §3.1), written by the first frame's bsdf_luts
     /// pass.
     rhi::BufferHandle bsdfLuts;
@@ -698,6 +703,10 @@ private:
     void declareTranslucent(bool reset);
     void declareRefraction(rg::TextureId& translucent, bool reset);
     void declareBlending(rg::TextureId& translucent);
+    /// Chooses the frame's EV100 (Manual, or the adapted auto-exposure) before writeScene().
+    void updateExposure(const FrameDesc& frame, std::uint32_t slotIndex);
+    /// Auto-exposure histogram of the final radiance, read back by updateExposure().
+    void declareExposure(const FrameDesc& frame, std::uint32_t slotIndex);
     /// Device address of the AcesParams of `transform` on an SDR or HDR encoding.
     [[nodiscard]] Result<std::uint64_t> acesParams(const DisplayTransform& transform, bool hdr);
     struct OutputSetup {
