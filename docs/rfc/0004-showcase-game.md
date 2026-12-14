@@ -179,12 +179,12 @@ natural HDR showcase.
 ## 7. Engine prerequisites: Phase 9c — Gameplay Foundations
 
 A complete engine needs these whatever the game. Each item keeps rollback and replay coverage
-(roadmap rule 6). The physics scope will be refined by the read-only physics audit started on
-2026-12-15.
+(roadmap rule 6). After the 2026-12-15 physics audit, Tier 1 physics completion became its own
+Phase 8b (after 7b, before 9a and 9b); item 1 below is kept for completeness and is delivered
+there.
 
-1. **Physics completion**:
-   - convex-hull and triangle-mesh colliders cooked offline from glTF (and heightfields if the
-     audit recommends them);
+1. **Physics completion** (Phase 8b):
+   - convex-hull and triangle-mesh colliders cooked offline from glTF;
    - sensors and triggers with enter and exit events;
    - collision layers and filters;
    - joints: fixed, hinge, slider and distance, with motors and limits;
@@ -228,7 +228,7 @@ the gray-box sample of Phase 9c stays.
 | G4 Night | Chapter 5, sentinels | Navigation and acoustics gates |
 | G5 Ship | Polish, localization, export | Phase 11 exit criteria |
 
-G0 can start as soon as Phase 9c's physics items land, because it needs neither 9a nor 9b. It is
+G0 can start as soon as Phase 8b lands, because it needs neither 9a nor 9b. It is
 the main design risk, so it should run early.
 
 ## 10. Risks
