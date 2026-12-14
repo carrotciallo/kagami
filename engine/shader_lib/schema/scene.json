@@ -245,7 +245,7 @@
       {"name": "finiteProbability", "type": "float", "doc": "Light selection: the alias table; the three sum to 1 (or 0 without emitters)."},
       {"name": "prevOriginDelta", "type": "float3", "doc": "Previous camera position minus the current one (docs/rendering.md §7.1), computed in double: rebases previous-frame camera-relative positions."},
       {"name": "radianceCache", "type": "address", "pointee": "CacheSlot", "doc": "CacheSlot[kCacheSlots]."},
-      {"name": "cacheCellX", "type": "int32", "doc": "Radiance cache: the camera's level-0 cell, floor(position / 0.025 m) in double (+-53,000 km)."},
+      {"name": "cacheCellX", "type": "int32", "doc": "Radiance cache: the camera's level-0 cell, floor(position / 0.025 m) in double, modulo 2^32 (bit pattern)."},
       {"name": "cacheCellY", "type": "int32"},
       {"name": "cacheCellZ", "type": "int32"},
       {"name": "cacheRemainder", "type": "float3", "doc": "Camera position minus its level-0 cell corner, meters, in [0, 0.025)."},

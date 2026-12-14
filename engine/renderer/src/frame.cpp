@@ -401,6 +401,7 @@ void Renderer::Impl::commitHistories(Accumulation accumulation) {
         atmosphere.lutsWritten = true;
         atmosphere.skyViewWritten = true;
         atmosphere.aerialWritten = true;
+        atmosphere.written = atmosphere.frame;
     }
     diHistory[out].written = diHistory[out].written || !converge;
     giHistory[out].written = giHistory[out].written || !converge;

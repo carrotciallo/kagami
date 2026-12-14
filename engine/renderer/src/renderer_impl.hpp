@@ -63,10 +63,15 @@ struct AtmosphereResources {
     bool aerialWritten = false;
     bool active = false;       ///< This frame uses the atmosphere.
     bool skyViewDirty = false; ///< This frame rewrites the sky view and importance map.
-    // Inputs of the current sky view.
-    gpu::Float3 sunDirection{};
-    gpu::Float3 sunIlluminance{};
-    float viewRadius = 0.0F;
+    struct Inputs {
+        gpu::Float3 sunDirection{};
+        gpu::Float3 sunIlluminance{};
+        float viewRadius = 0.0F;
+    };
+    /// Inputs of the sky view on the GPU, valid with skyViewWritten. Only a submitted frame
+    /// commits them (#96 A30): a frame that fails after prepareSky leaves the view dirty.
+    Inputs written;
+    Inputs frame; ///< This frame's: `written`, or the new inputs when skyViewDirty.
 };
 
 /// Froxel fog volumes (fog.cpp, docs/rendering.md §4.5), created by the first froxel-fog frame.
@@ -473,6 +478,7 @@ struct Renderer::Impl {
     EmitterTable emitterTable;
     AtmosphereResources atmosphere;
     FogResources fog;
+    std::uint32_t jitterIndex = 0; ///< Halton phase of this frame (TAAU).
 
     std::array<FrameSlot, rhi::kFramesInFlight> slots{};
     std::array<HistoryBuffer, 2> diHistory{}; ///< gpu::DiHistory per pixel, ping-pong.
@@ -511,24 +517,34 @@ struct Renderer::Impl {
     HistoryBuffer translucentGain;
     std::uint32_t translucentGainCapacity = 0;
     bool translucentValid = false;
-    bool refracting = false;       ///< This frame has refracting instances (translucent_prepass).
-    std::uint32_t jitterIndex = 0; ///< Halton phase of this frame.
-    float taauMaxHistory = 16.0F;  ///< max(16, phaseCount).
-    gpu::Float2 jitter{};          ///< Internal pixels (gpu::FrameConstants::jitter).
+    bool refracting = false;      ///< This frame has refracting instances (translucent_prepass).
+    float taauMaxHistory = 16.0F; ///< max(16, phaseCount).
+    gpu::Float2 jitter{};         ///< Internal pixels (gpu::FrameConstants::jitter).
     /// The previous frame's jitter and internal extent (commitHistories).
     gpu::Float2 prevJitter{};
     platform::Extent prevInternalExtent;
-    /// Dynamic resolution (taau.cpp, §7.3): the controller's scale, the nominal scale it serves,
-    /// its integral term (log-scale units), the frames since its last extent change and the
-    /// lighting timings gathered since (at that extent). nominal == 0 when the previous frame did
-    /// not run it.
+    /// Dynamic resolution (taau.cpp, §7.3): the controller's scale and the operating point it
+    /// serves (nominal scale, budget, native extent), its integral term (log-scale units) and the
+    /// lighting timings of its open window. nominal == 0 when the previous frame did not run it.
     struct DynamicResolution {
+        static constexpr std::uint32_t kSamples = 8;
         float scale = 1.0F;
         float nominal = 0.0F;
-        double integral = 0.0;
-        std::uint32_t framesSinceStep = 0;
-        double sumMs = 0.0;
+        float budget = 0.0F;
         std::uint32_t samples = 0;
+        platform::Extent native;
+        double integral = 0.0;
+        double sumMs = 0.0;
+        /// Device frames whose timings are in the window (#96 A28).
+        std::array<std::uint64_t, kSamples> sampleFrames{};
+        /// Internal extent of each recent frame rendered at this operating point, by device
+        /// frame; `frame` is the device frame + 1 (0: none). Timings arrive kFramesInFlight + 1
+        /// frames late and count only when their frame's tag matches the current extent.
+        struct Tag {
+            std::uint64_t frame = 0;
+            platform::Extent extent;
+        };
+        std::array<Tag, rhi::kFramesInFlight + 2> rendered{};
     } dynamicResolution;
 
     FrameIds ids;

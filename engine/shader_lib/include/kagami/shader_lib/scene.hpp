@@ -434,7 +434,7 @@ struct FrameConstants {
     Float3 prevOriginDelta; ///< Previous camera position minus the current one (docs/rendering.md §7.1), computed in double: rebases previous-frame camera-relative positions.
     std::uint32_t padding;
     DeviceAddress radianceCache; ///< CacheSlot[kCacheSlots].
-    std::int32_t cacheCellX; ///< Radiance cache: the camera's level-0 cell, floor(position / 0.025 m) in double (+-53,000 km).
+    std::int32_t cacheCellX; ///< Radiance cache: the camera's level-0 cell, floor(position / 0.025 m) in double, modulo 2^32 (bit pattern).
     std::int32_t cacheCellY;
     std::int32_t cacheCellZ;
     Float3 cacheRemainder; ///< Camera position minus its level-0 cell corner, meters, in [0, 0.025).

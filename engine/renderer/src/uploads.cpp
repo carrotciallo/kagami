@@ -114,10 +114,12 @@ void declarePublish(Renderer::Impl& r, const UploadIds& ids) {
         r.graph.exportBuffer(
             b, rg::ResourceState{.access = rg::Access::StorageRead, .stages = kAllShaders});
     }
+    // Bindless images are sampled from every stage: masked VisBuffer and particles in Fragment,
+    // light profiles and gobos in particle Mesh shading, lighting in Compute (#96 A03).
     for (const rg::TextureId t : ids.textures) {
-        pass.read(t, rg::Access::SampledRead, rg::ShaderStages::Compute);
-        r.graph.exportTexture(t, rg::ResourceState{.access = rg::Access::SampledRead,
-                                                   .stages = rg::ShaderStages::Compute});
+        pass.read(t, rg::Access::SampledRead, kAllShaders);
+        r.graph.exportTexture(
+            t, rg::ResourceState{.access = rg::Access::SampledRead, .stages = kAllShaders});
     }
 }
 

@@ -106,6 +106,12 @@ the old set and drains the device, so the replacement needs one set inside the c
 not two. A failed allocation retires the partial set and clears the set's extent, so the next
 frame allocates again at any extent, including the previous one.
 
+An accumulation mode switch needs one mode's targets, like a resize (#119). A Temporal frame
+releases the Mean/Converge history, and a Mean or Converge frame releases the denoiser set;
+neither carries over a switch. When a new graph plan needs a larger transient block, the graph
+releases every frame slot's block that cannot hold it and drains before allocating, so the old
+blocks are not charged next to the new one. Blocks that still fit are kept.
+
 ## 3. Materials, ABI and the Reference Path Tracer
 
 ### 3.1 Material model
@@ -501,9 +507,13 @@ only further bounces from the cache.
 - Level of detail: `L = clamp(⌊log2(d / 4 m)⌋, 0, 7)`, where `d` is the distance to the camera.
   The cell size is `0.025 m · 2^L`.
 - Integer cell coordinates are world-stable. The CPU passes the camera's integer cell at level 0
-  (`int64×3`) and its sub-cell remainder (`float3`), both derived from the double camera position
-  (Charter §6.3). The GPU computes
-  `cell_L = (camCell0 + floor((p_rel + camRemainder0) / 0.025)) >> L`.
+  and its sub-cell remainder (`float3`), both derived from the double camera position
+  (Charter §6.3). Cells are addressed modulo 2^32 (#96 A29): the CPU reduces `floor(x / 0.025)`
+  to `[0, 2^32)` in double (exact, so defined at every finite position) and passes the bit pattern
+  as `int32×3`. The GPU computes, in `uint` arithmetic (wrapping add, logical shift),
+  `cell_L = (camCell0 + floor((p_rel + camRemainder0) / 0.025)) >> L`, which is the true level-L
+  cell modulo `2^(32 − L)`: no range limit and no seam. Cells `2^32 · 0.025 m` (107,374 km) apart
+  share keys; the camera never sees both, and unused slots are evicted after 64 frames.
 - The key is the hash of `(cell_L, L, normal axis 3 bits)`.
 
 **Storage (no 64-bit atomics)**:
@@ -959,9 +969,13 @@ How the jittered and unjittered matrices are used:
   `prevInternalExtent` (§7.1). The changed footprint costs the denoiser a 50 % history-length cut.
 - **Controller** (`Taau::lightingBudgetMs`; `taau.cpp`):
   - Measures the GPU span of the stage-4 + 5a passes (`di_*`, `gi_*`, `cache_*`, `spec_*`,
-    `dn_*`), published `kFramesInFlight` frames late.
-  - Averages 8 frames rendered at the current extent before deciding, so it steps at most once
-    per 10 frames.
+    `dn_*`). Frame F reads the timings of frame F − 3 (`kFramesInFlight` + 1 back), and
+    `RenderGraph::passTimingsFrame()` names it.
+  - Each sample counts once, and only if the controller rendered its frame at the current extent
+    and operating point (nominal scale, budget, native extent). A new operating point restarts
+    the window, so a resize or enabling the budget never mixes in older timings (#96 A28).
+    `GpuStats::scaleSampleFrames` lists the frames in the open window.
+  - Averages 8 such frames before deciding, so it steps at most once per 10 frames.
   - Holds the span inside [0.9, 1.0] × budget (10 % hysteresis) and aims at 0.95 × budget.
   - PI in log-scale units: error `½ ln(0.95 · budget / measured)` (cost follows scale²), gains
     0.8 and 0.2; the integral resets inside the band and on every extent change.

@@ -35,10 +35,10 @@ constexpr rg::ResourceState kSampled{.access = rg::Access::SampledRead, .stages 
     return std::clamp(static_cast<std::uint32_t>(blocks) * 8U, std::min(8U, native), native);
 }
 
-/// Dynamic resolution (§7.3): timings are published kFramesInFlight frames late. The controller
-/// averages kSamples frames rendered at the current extent before it decides, holds the lighting
-/// time inside [kHysteresis, 1] × budget and aims at kAim × budget.
-constexpr std::uint32_t kSamples = 8;
+/// Dynamic resolution (§7.3): a frame reads the timings of the frame kFramesInFlight + 1 back.
+/// The controller averages DynamicResolution::kSamples frames rendered at the current extent
+/// before it decides, holds the lighting time inside [kHysteresis, 1] × budget and aims at kAim ×
+/// budget.
 constexpr double kHysteresis = 0.9;
 constexpr double kAim = 0.95;
 constexpr double kProportional = 0.8;
@@ -60,12 +60,24 @@ float Renderer::Impl::controlScale(const Taau& taau) {
         state = {};
         return taau.renderScale;
     }
-    if (state.nominal != taau.renderScale) {
-        state = {.scale = taau.renderScale, .nominal = taau.renderScale};
+    // Another operating point restarts the window: no sample of the old one is comparable.
+    if (state.nominal != taau.renderScale || state.budget != *taau.lightingBudgetMs ||
+        state.native != nativeExtent) {
+        state = {.scale = taau.renderScale,
+                 .nominal = taau.renderScale,
+                 .budget = *taau.lightingBudgetMs,
+                 .native = nativeExtent};
     }
-    if (++state.framesSinceStep <= rhi::kFramesInFlight) {
-        return state.scale; // The published timings predate the current extent.
+    // The published timings belong to a frame kFramesInFlight + 1 back. They count once, and
+    // only if this operating point rendered that frame at the current extent (#96 A28).
+    const std::uint64_t producer = graph.passTimingsFrame();
+    DynamicResolution::Tag& tag = state.rendered.at(producer % state.rendered.size());
+    const platform::Extent current{internalSize(nativeExtent.width, state.scale),
+                                   internalSize(nativeExtent.height, state.scale)};
+    if (tag.frame != producer + 1 || tag.extent != current) {
+        return state.scale;
     }
+    tag = {};
     std::uint64_t begin = UINT64_MAX;
     std::uint64_t end = 0;
     // Forward translucency (§9.1) shades at the internal extent too, but runs after other passes:
@@ -82,15 +94,16 @@ float Renderer::Impl::controlScale(const Taau& taau) {
     if (end > begin) {
         state.sumMs +=
             static_cast<double>(end - begin + translucent) * device->timestampPeriod() * 1e-6;
+        state.sampleFrames.at(state.samples) = producer;
         ++state.samples;
     }
-    if (state.samples < kSamples) {
+    if (state.samples < DynamicResolution::kSamples) {
         return state.scale;
     }
     const double ms = state.sumMs / state.samples;
     state.sumMs = 0.0;
     state.samples = 0;
-    const double budget = *taau.lightingBudgetMs;
+    const double budget = state.budget;
     if (ms <= budget && ms >= kHysteresis * budget) {
         state.integral = 0.0;
         return state.scale;
@@ -104,7 +117,6 @@ float Renderer::Impl::controlScale(const Taau& taau) {
     const platform::Extent n = nativeExtent;
     if (internalSize(n.width, scale) != internalSize(n.width, state.scale) ||
         internalSize(n.height, scale) != internalSize(n.height, state.scale)) {
-        state.framesSinceStep = 0;
         state.integral = 0.0;
     }
     state.scale = scale;
@@ -141,6 +153,11 @@ Result<void> Renderer::Impl::beginUpscaling(const FrameDesc& frame,
                        internalSize(target.height, taau.renderScale)};
         const float scale = controlScale(taau);
         frameExtent = {internalSize(target.width, scale), internalSize(target.height, scale)};
+        if (taau.lightingBudgetMs) {
+            const std::uint64_t frameIndex = device->frameIndex();
+            dynamicResolution.rendered.at(frameIndex % dynamicResolution.rendered.size()) = {
+                .frame = frameIndex + 1, .extent = frameExtent};
+        }
         // phaseCount = clamp(8 * (native / internal)^2, 8, 32), the ratio taken over the area.
         const double ratio = (static_cast<double>(target.width) * target.height) /
                              (static_cast<double>(frameExtent.width) * frameExtent.height);

@@ -425,14 +425,18 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     constants.viewProjection = toGpu(vp);
     constants.prevViewProjection = toGpu(viewProjection(frame.previousCamera, origin, aspect));
     constants.prevOriginDelta = toGpu(toCameraRelative(frame.previousCamera.position, origin));
-    // docs/rendering.md §5.1: world-stable cache cells from the double camera position.
+    // docs/rendering.md §5.1: world-stable cache cells from the double camera position, addressed
+    // modulo 2^32 (#96 A29). The reduction is exact in double, so the conversion is defined at
+    // every finite position; the shader adds and shifts in the same modular arithmetic.
     constexpr double kCacheCell = 0.025;
+    constexpr double kCellWrap = 4294967296.0; // 2^32
     const std::array<double, 3> camera{origin.x, origin.y, origin.z};
     std::array<std::int32_t, 3> cell{};
     std::array<float, 3> remainder{};
     for (std::size_t i = 0; i < camera.size(); ++i) {
         const double c = std::floor(camera[i] / kCacheCell);
-        cell[i] = static_cast<std::int32_t>(c);
+        const double wrapped = c - (kCellWrap * std::floor(c / kCellWrap)); // [0, 2^32)
+        cell[i] = static_cast<std::int32_t>(static_cast<std::uint32_t>(wrapped));
         remainder[i] = static_cast<float>(camera[i] - (c * kCacheCell));
     }
     constants.radianceCache = device->bufferAddress(radianceCache);

@@ -265,6 +265,58 @@ TEST_CASE("pick resolves entity and absolute position far from the origin") {
     CHECK(std::abs(upscaled.position.z - pick.position.z) < 1.0e-3);
 }
 
+TEST_CASE("A29: radiance cache cells are defined at any camera position" *
+          doctest::test_suite("gpu-smoke")) {
+    // Level-0 cells are 0.025 m, so a signed 32-bit cell index overflows past ~5.4e7 m. A grey
+    // sphere in front of a grey wall takes its indirect light from the cache; far from the
+    // origin and across the former int32 wrap it must render as it does at the origin.
+    const RendererFixture f;
+    const renderer::MeshId sphere = f.addMesh(makeSphere(24, 48));
+    const renderer::MeshId wall = f.addMesh(makeQuad());
+    const renderer::MaterialId grey = f.addMaterial(
+        {.baseColorFactor = {0.5F, 0.5F, 0.5F, 1.0F}, .metallic = 0.0F, .specular = 0.0F});
+    const auto meanAt = [&](Vec3d origin) {
+        const auto at = [&](double x, double y, double z) {
+            return Vec3d{origin.x + x, origin.y + y, origin.z + z};
+        };
+        const renderer::Placement ball = placeAt(at(0.0, 0.0, 0.0));
+        const renderer::Placement back = placeAt(at(0.0, 0.0, -1.2), {6.0F, 6.0F, 1.0F});
+        const std::array instances{
+            renderer::InstanceDesc{
+                .mesh = sphere, .material = grey, .current = ball, .previous = ball},
+            renderer::InstanceDesc{
+                .mesh = wall, .material = grey, .current = back, .previous = back}};
+        const renderer::CameraDesc camera = cameraAt(at(0.0, 0.0, 3.0));
+        const renderer::FrameDesc frame{.camera = camera,
+                                        .previousCamera = camera,
+                                        .instances = instances,
+                                        .environment = {.radiance = {1.0F, 1.0F, 1.0F}}};
+        const auto r = f.render(frame, {.extent = kExtent, .readbacks = Readback::Radiance}, 32);
+        double sum = 0.0;
+        for (std::uint32_t y = 0; y < kExtent.height; ++y) {
+            for (std::uint32_t x = 0; x < kExtent.width; ++x) {
+                for (const float c : radianceAt(r, x, y)) {
+                    sum += c;
+                }
+            }
+        }
+        REQUIRE(std::isfinite(sum));
+        return sum / (3.0 * kExtent.width * kExtent.height);
+    };
+    const double reference = meanAt({});
+    constexpr double kWrap = 2147483648.0 * 0.025; // Cell 2^31: the former int32 overflow.
+    for (const Vec3d origin :
+         {Vec3d{1.0e8, 0.0, 0.0}, Vec3d{0.0, -1.0e8, 0.0}, Vec3d{0.0, 0.0, 1.0e8},
+          Vec3d{kWrap, 0.0, 0.0}, Vec3d{0.0, -kWrap, 0.0}}) {
+        CAPTURE(origin.x);
+        CAPTURE(origin.y);
+        CAPTURE(origin.z);
+        const double mean = meanAt(origin);
+        MESSAGE("mean " << mean << " at the origin " << reference);
+        CHECK(mean == doctest::Approx(reference).epsilon(0.02));
+    }
+}
+
 TEST_CASE("depth readback preserves Reverse-Z and the nearest surface at odd extents" *
           doctest::test_suite("gpu-smoke")) {
     const RendererFixture f;
@@ -475,6 +527,44 @@ TEST_CASE("dynamic resolution steps between 0.5 and the nominal scale without re
             CHECK(c == doctest::Approx(expected).epsilon(0.02));
         }
     }
+}
+
+TEST_CASE("A28: dynamic resolution samples only frames of its operating point") {
+    // Timings are published kFramesInFlight + 1 frames late. Frames rendered before the budget
+    // was set, or at the previous native extent, must not count toward the new window.
+    const RendererFixture f;
+    const renderer::MeshId quad = f.addMesh(makeQuad());
+    const renderer::MaterialId gray = f.addMaterial(
+        {.baseColorFactor = {0.5F, 0.5F, 0.5F, 1.0F}, .metallic = 0.0F, .specular = 0.0F});
+    const renderer::Placement place = placeAt({}, {10.0F, 10.0F, 1.0F});
+    const std::array instances{renderer::InstanceDesc{
+        .mesh = quad, .material = gray, .current = place, .previous = place}};
+    const renderer::CameraDesc camera = cameraAt({0.0, 0.0, 3.0});
+    renderer::FrameDesc frame{.camera = camera, .previousCamera = camera, .instances = instances};
+    std::uint64_t operatingPoint = 0; // First device frame of the current operating point.
+    std::size_t sampled = 0;
+    for (std::uint32_t i = 0; i < 60; ++i) {
+        const std::optional<float> budget = i < 20 ? std::nullopt : std::optional<float>{1.0e3F};
+        const platform::Extent native = i < 40 ? platform::Extent{.width = 128, .height = 128}
+                                               : platform::Extent{.width = 96, .height = 96};
+        frame.upscaling = renderer::Taau{.renderScale = 0.75F, .lightingBudgetMs = budget};
+        frame.frameIndex = i;
+        frame.resetHistory = i == 0 || i == 40;
+        unwrap(f.device->beginFrame(), "beginFrame");
+        if (i == 20 || i == 40) {
+            operatingPoint = f.device->frameIndex();
+        }
+        unwrap(f.renderer->renderFrame(frame, {.extent = native}), "renderFrame");
+        const renderer::GpuStats stats = f.renderer->stats();
+        CAPTURE(i);
+        for (const std::uint64_t producer : stats.scaleSampleFrames) {
+            CHECK(producer >= operatingPoint);
+        }
+        if (i >= 40) {
+            sampled = std::max(sampled, stats.scaleSampleFrames.size());
+        }
+    }
+    CHECK(sampled > 0);
 }
 
 } // namespace kagami::test

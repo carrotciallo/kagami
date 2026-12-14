@@ -337,6 +337,10 @@ rhi::SyncPoint RenderGraph::Impl::exportSyncPoint(std::uint32_t index, ResourceK
     return batchSignals[r.exportBatch];
 }
 
+std::uint64_t RenderGraph::passTimingsFrame() const noexcept {
+    return impl_->publishedFrame;
+}
+
 std::span<const PassTiming> RenderGraph::passTimings() const noexcept {
     return impl_->timings;
 }
