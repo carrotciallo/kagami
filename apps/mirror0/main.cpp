@@ -8,7 +8,7 @@
 //                  [--memory 8gb|12gb] [--assets DIR] [--shaders DIR] [--scene NAME]
 //                  [--bloom X] [--flare X] [--vignette X] [--look aces|agx]
 //                  [--drt hdr500|hdr1000|hdr2000|hdr4000|hdr1000-rec2020|matched]
-//                  [--capture DIR]
+//                  [--capture DIR [--animate]]
 //
 // --assets names a kagami_cook output holding the "mirror0" scene (default: the build tree's
 // cook of assets/mirror0, made by the kagami_mirror0_assets target). Re-cooking while the viewer
@@ -19,6 +19,8 @@
 // --capture writes the scene's optical gallery captures (docs/rendering.md §15) to DIR and exits:
 // a Converge reference of --frames frames (default 4096) and the Temporal frame 64 frames after a
 // camera cut, each as SDR and false-color PNGs, plus luminance telemetry. Implies --offscreen.
+// With --animate, each Temporal frame runs one simulation tick (particles, moving bodies); the
+// Converge frames always see a frozen world.
 //
 // --perf renders the A4 measurement scene offscreen at 2560x1440 (TAAU with dynamic resolution
 // from at most 1920x1080) and fails when the memory budget or, on the RX 7900 XT reference GPU,
@@ -79,6 +81,7 @@ struct Options {
     bool mcp = false;
     bool hdr = false;
     bool perf = false;        ///< A4 measurement: implies --offscreen.
+    bool animate = false;     ///< --capture: Temporal frames tick the simulation.
     std::uint64_t frames = 0; ///< 0: unlimited (--capture: the Converge frame count).
     double originKm = 0.0;
     rhi::ValidationMode validation = rhi::ValidationMode::Off;
@@ -157,6 +160,23 @@ template <typename T>
         return renderer::QualityTier::Ultra;
     }
     return std::nullopt;
+}
+
+/// The boolean field a valueless option sets, or null.
+[[nodiscard]] bool* flagOption(Options& options, std::string_view arg) {
+    if (arg == "--offscreen") {
+        return &options.offscreen;
+    }
+    if (arg == "--mcp") {
+        return &options.mcp;
+    }
+    if (arg == "--hdr") {
+        return &options.hdr;
+    }
+    if (arg == "--animate") {
+        return &options.animate;
+    }
+    return nullptr;
 }
 
 /// The string field a text-valued option sets, or null.
@@ -246,14 +266,8 @@ template <typename T>
         const std::string_view next = i + 1 < args.size() ? args[i + 1] : std::string_view{};
         bool consumed = true;
         bool valid = true;
-        if (arg == "--offscreen") {
-            options.offscreen = true;
-            consumed = false;
-        } else if (arg == "--mcp") {
-            options.mcp = true;
-            consumed = false;
-        } else if (arg == "--hdr") {
-            options.hdr = true;
+        if (bool* flag = flagOption(options, arg)) {
+            *flag = true;
             consumed = false;
         } else if (arg == "--perf") {
             options.perf = true;
@@ -504,7 +518,8 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
     session.setPost(options.bloom, options.flare, options.vignette);
     session.setLook(options.look);
     auto captured = mirror0::captureGallery(session, v.world.camera().ev100, options.capture,
-                                            options.scene, static_cast<std::uint32_t>(frames));
+                                            options.scene, static_cast<std::uint32_t>(frames),
+                                            options.animate ? &v.world : nullptr);
     if (!captured) {
         return captured;
     }

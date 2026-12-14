@@ -26,12 +26,17 @@ namespace {
 }
 
 /// Renders `frames` frames from a history reset and writes the last one's two PNGs; returns its
-/// luminance telemetry as a JSON object.
+/// luminance telemetry as a JSON object. A non-null `animated` world runs one simulation tick
+/// before each frame.
 [[nodiscard]] Result<std::string> captureOne(agent_mcp::Session& session, float ev100,
                                              const std::filesystem::path& stem,
-                                             renderer::Accumulation mode, std::uint32_t frames) {
+                                             renderer::Accumulation mode, std::uint32_t frames,
+                                             runtime::World* animated) {
     Result<renderer::FrameReadback> frame;
     for (std::uint32_t i = 0; i < frames; ++i) {
+        if (animated != nullptr) {
+            animated->tick();
+        }
         const renderer::Readback readbacks =
             i + 1 == frames ? renderer::Readback::Radiance | renderer::Readback::Display
                             : renderer::Readback::None;
@@ -66,7 +71,8 @@ namespace {
 } // namespace
 
 Result<void> captureGallery(agent_mcp::Session& session, float ev100, const std::string& dir,
-                            std::string_view scene, std::uint32_t convergeFrames) {
+                            std::string_view scene, std::uint32_t convergeFrames,
+                            runtime::World* animated) {
     std::error_code error;
     std::filesystem::create_directories(dir, error);
     if (error) {
@@ -78,13 +84,13 @@ Result<void> captureGallery(agent_mcp::Session& session, float ev100, const std:
     session.setUpscaling(renderer::Taau{.renderScale = 1.0F});
     const std::filesystem::path base = std::filesystem::path(dir) / scene;
     auto converge = captureOne(session, ev100, base.string() + ".converge",
-                               renderer::Accumulation::Converge, convergeFrames);
+                               renderer::Accumulation::Converge, convergeFrames, nullptr);
     if (!converge) {
         return std::unexpected(converge.error());
     }
     // The first Temporal frame resets the history, as a camera cut does.
     auto temporal = captureOne(session, ev100, base.string() + ".temporal64",
-                               renderer::Accumulation::Temporal, kGalleryTemporalFrames);
+                               renderer::Accumulation::Temporal, kGalleryTemporalFrames, animated);
     if (!temporal) {
         return std::unexpected(temporal.error());
     }

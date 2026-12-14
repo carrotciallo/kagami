@@ -7,6 +7,7 @@
 
 #include <kagami/agent_mcp/session.hpp>
 #include <kagami/core/error.hpp>
+#include <kagami/runtime/world.hpp>
 
 #include <cstdint>
 #include <string>
@@ -21,8 +22,10 @@ inline constexpr std::uint32_t kGalleryTemporalFrames = 64;
 
 /// Writes `<dir>/<scene>.{converge,temporal64}.{sdr,false_color}.png` and `<dir>/<scene>.json`
 /// (luminance per capture). Renders at kCaptureExtent; Temporal frames use TAA at native scale.
+/// The Converge frames see a frozen world; with a non-null `animated` world, each Temporal frame
+/// runs one simulation tick first (particles, moving bodies).
 [[nodiscard]] Result<void> captureGallery(agent_mcp::Session& session, float ev100,
                                           const std::string& dir, std::string_view scene,
-                                          std::uint32_t convergeFrames);
+                                          std::uint32_t convergeFrames, runtime::World* animated);
 
 } // namespace kagami::mirror0

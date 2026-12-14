@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Swapchain stress on Wayland (roadmap Phase 2): repeated window create/destroy, swapchain
-// recreation across extent changes and a zero-extent (minimized) frame, clear-and-present, and
-// the HDR10 request falling back to SDR when the surface lacks HDR10_ST2084. ctest runs it on a
-// private headless Weston (tests/support/headless_wayland.sh), never the developer's session.
+// recreation across extent changes and a zero-extent (minimized) frame, clear-and-present, the
+// HDR10 request falling back to SDR when the surface lacks HDR10_ST2084, and injected rebuild
+// failures (#96 A27). ctest runs it on a private headless Weston
+// (tests/support/headless_wayland.sh), never the developer's session.
 //
 // A headless compositor never resizes a window by itself, so resizes are driven by the client
 // extent passed to acquireNextImage(), which is how Wayland surfaces are sized (currentExtent is
@@ -179,6 +180,43 @@ TEST_CASE("an HDR10 request resolves to a supported encoding") {
     }
     device->destroySwapchain(*swapchain);
     window.reset();
+    test::requireCleanValidation(*device);
+}
+
+TEST_CASE("A27: a failed swapchain rebuild stays out of the acquire path") {
+    auto device = test::createDevice(rhi::DeviceDesc{.presentation = true});
+    rg::RenderGraph graph(device.get());
+    auto window = createWindow(256, 256);
+    auto swapchain =
+        device->createSwapchain(rhi::SwapchainDesc{.window = window->nativeHandle(),
+                                                   .extent = {.width = 256, .height = 256},
+                                                   .debugName = "fault_swapchain"});
+    test::unwrap(swapchain, "createSwapchain");
+    platform::Extent extent{.width = 256, .height = 256};
+    CHECK(presentFrame(*device, graph, *window, *swapchain, extent, 0.5F));
+    constexpr std::array kFaults{rhi::SwapchainFault::CreateChain,
+                                 rhi::SwapchainFault::AfterFirstImage,
+                                 rhi::SwapchainFault::BeforeLastSemaphore};
+    for (const rhi::SwapchainFault fault : kFaults) {
+        CAPTURE(static_cast<int>(fault));
+        // A size-only resize: the chain itself is not out of date.
+        extent.width += 32;
+        device->injectSwapchainFault(*swapchain, fault);
+        test::unwrap(device->beginFrame(), "beginFrame");
+        const auto failed = device->acquireNextImage(*swapchain, extent);
+        REQUIRE_FALSE(failed.has_value());
+        CHECK((failed.error().code == kagami::ErrorCode::OutOfMemory));
+        // The caller retries the same extent: it must rebuild rather than acquire from the
+        // partial chain.
+        for (int frame = 0; frame < 3; ++frame) {
+            CHECK(presentFrame(*device, graph, *window, *swapchain, extent, 0.25F));
+        }
+        CHECK(device->swapchainInfo(*swapchain).imageCount >= 2);
+        test::requireCleanValidation(*device);
+    }
+    device->destroySwapchain(*swapchain);
+    window.reset();
+    test::unwrap(device->waitIdle(), "waitIdle");
     test::requireCleanValidation(*device);
 }
 
