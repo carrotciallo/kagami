@@ -1239,7 +1239,9 @@
         {"name": "source", "type": "uint32", "doc": "fog_inject: gStorageTextures3D slot written (fog_integrate reads it)."},
         {"name": "history", "type": "uint32", "doc": "fog_inject: gSampledTextures3D slot of the previous frame's source."},
         {"name": "scattering", "type": "uint32", "doc": "fog_integrate: gStorageTextures3D slot written."},
-        {"name": "historyValid", "type": "uint32", "doc": "fog_inject: 1 when `history` holds the previous frame's fog."}
+        {"name": "historyValid", "type": "uint32", "doc": "fog_inject: 1 when `history` holds the previous frame's fog."},
+        {"name": "tiles", "type": "uint32", "doc": "fog_tiles writes, fog_inject reads: gStorageTextures slot of the farthest surface distance per froxel column (sky: kSkyDistance)."},
+        {"name": "depth", "type": "uint32", "doc": "fog_tiles: gSampledTextures slot of the reverse-Z depth buffer (0 for sky)."}
       ]
     },
     {

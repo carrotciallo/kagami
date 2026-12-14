@@ -236,6 +236,7 @@ struct Pipelines {
     rhi::PipelineHandle skyView;
     rhi::PipelineHandle skyImportance;
     rhi::PipelineHandle aerialPerspective;
+    rhi::PipelineHandle fogTiles;
     rhi::PipelineHandle fogInject;
     rhi::PipelineHandle fogIntegrate;
     rhi::PipelineHandle bloomDown;
@@ -251,7 +252,7 @@ struct Pipelines {
     rhi::PipelineHandle motionBlur;
     rhi::PipelineHandle motionResolve;
 
-    [[nodiscard]] std::array<rhi::PipelineHandle, 65> all() const {
+    [[nodiscard]] std::array<rhi::PipelineHandle, 66> all() const {
         return {visbuffer,
                 visbufferMasked,
                 translucent,
@@ -302,6 +303,7 @@ struct Pipelines {
                 skyView,
                 skyImportance,
                 aerialPerspective,
+                fogTiles,
                 fogInject,
                 fogIntegrate,
                 bloomDown,

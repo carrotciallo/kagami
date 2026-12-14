@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Froxel volumetric fog (docs/rendering.md §4.5): Temporal and Mean frames with an active Fog run
-// fog_inject (in-scattering per froxel, blended into the reprojected history) and fog_integrate
-// (front-to-back accumulation) after the radiance cache update; the GI and specular rays take
-// their segments' in-scattering from the source, and remodulate (dn_stabilize) and spatial apply
-// the integrated volume to surfaces and the sky. Converge frames trace the fog in reference_pt.
+// fog_tiles (the farthest surface per froxel column), fog_inject (in-scattering per froxel, blended
+// into the reprojected history) and fog_integrate (front-to-back accumulation) after the radiance
+// cache update; the GI and specular rays take their segments' in-scattering from the source, and
+// remodulate (dn_stabilize) and spatial apply the integrated volume to surfaces and the sky.
+// Converge frames trace the fog in reference_pt.
 
 #include "history_textures.hpp"
 
@@ -80,20 +81,47 @@ void Renderer::Impl::declareFog() {
     const std::uint32_t groupsX = (fog.extent.width + 7) / 8;
     const std::uint32_t groupsY = (fog.extent.height + 7) / 8;
 
+    rg::TextureId tiles =
+        graph.createTexture(rhi::TextureDesc{.width = fog.extent.width,
+                                             .height = fog.extent.height,
+                                             .format = rhi::Format::R32Float,
+                                             .usage = rhi::TextureUsage::Storage,
+                                             .category = rhi::MemoryCategory::TransientTargets,
+                                             .debugName = "fog_tiles"});
+    auto tilesPass =
+        graph.addPass("fog_tiles", rhi::QueueType::Graphics, [this, tiles](rg::PassContext& c) {
+            c.commands().bindPipeline(pipelines.fogTiles);
+            c.commands().pushConstants(
+                gpu::FogParams{.frame = frameAddress,
+                               .source = 0,
+                               .history = 0,
+                               .scattering = 0,
+                               .historyValid = 0,
+                               .tiles = storageSlot(c, tiles),
+                               .depth = c.device().sampledIndex(c.texture(ids.depth))});
+            c.commands().dispatch(fog.extent.width, fog.extent.height, 1);
+        });
+    tilesPass.read(ids.scene, rg::Access::StorageRead, kCompute);
+    tilesPass.read(ids.depth, rg::Access::SampledRead, kCompute);
+    tiles = tilesPass.write(tiles, rg::Access::StorageWrite, kCompute);
+
     auto inject =
         graph.addPass("fog_inject", rhi::QueueType::Graphics,
-                      [this, historyValid, groupsX, groupsY](rg::PassContext& c) {
+                      [this, tiles, historyValid, groupsX, groupsY](rg::PassContext& c) {
                           c.commands().bindPipeline(pipelines.fogInject);
                           c.commands().pushConstants(gpu::FogParams{
                               .frame = frameAddress,
                               .source = storageSlot(c, ids.fogSource),
                               .history = c.device().sampledIndex(c.texture(ids.fogHistory)),
                               .scattering = 0,
-                              .historyValid = historyValid});
+                              .historyValid = historyValid,
+                              .tiles = storageSlot(c, tiles),
+                              .depth = 0});
                           c.commands().dispatch(groupsX, groupsY, gpu::kFroxelDepth);
                       });
     inject.read(ids.scene, rg::Access::StorageRead, kCompute);
     inject.read(ids.bsdfLuts, rg::Access::StorageRead, kCompute);
+    inject.read(tiles, rg::Access::StorageRead, kCompute);
     inject.read(ids.tlas, rg::Access::AccelerationStructureRead, kCompute);
     inject.read(ids.radianceCache, rg::Access::StorageRead, kCompute);
     readSky(inject);
@@ -110,7 +138,9 @@ void Renderer::Impl::declareFog() {
                                .source = storageSlot(c, ids.fogSource),
                                .history = 0,
                                .scattering = storageSlot(c, ids.fogScattering),
-                               .historyValid = 0});
+                               .historyValid = 0,
+                               .tiles = 0,
+                               .depth = 0});
             c.commands().dispatch(groupsX, groupsY, 1);
         });
     integrate.read(ids.scene, rg::Access::StorageRead, kCompute);

@@ -278,6 +278,7 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
         ComputeEntry{"sky", "skyViewMain", &pipelines.skyView},
         ComputeEntry{"sky", "skyImportanceMain", &pipelines.skyImportance},
         ComputeEntry{"sky", "aerialPerspectiveMain", &pipelines.aerialPerspective},
+        ComputeEntry{"froxel_fog", "fogTilesMain", &pipelines.fogTiles},
         ComputeEntry{"froxel_fog", "fogInjectMain", &pipelines.fogInject},
         ComputeEntry{"froxel_fog", "fogIntegrateMain", &pipelines.fogIntegrate},
     };

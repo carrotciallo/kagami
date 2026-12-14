@@ -171,8 +171,10 @@ void Renderer::Impl::declareGeometry(bool readbackDepth) {
         createTarget(rhi::Format::Rg32Uint, U::ColorAttachment | kReadable, "visibility");
     ids.motion = createTarget(rhi::Format::Rg32Float, U::ColorAttachment | kReadable, "motion");
     ids.reactive = createTarget(rhi::Format::R8Unorm, U::ColorAttachment | U::Storage, "reactive");
-    const rhi::TextureUsage depthUsage =
-        readbackDepth ? (U::DepthAttachment | U::TransferSrc) : U::DepthAttachment;
+    // Sampled: fog_tiles reads it (docs/rendering.md §4.5).
+    const rhi::TextureUsage depthUsage = readbackDepth
+                                             ? (U::DepthAttachment | U::Sampled | U::TransferSrc)
+                                             : (U::DepthAttachment | U::Sampled);
     ids.depth = createTarget(rhi::Format::D32Float, depthUsage, "depth");
     ids.gbuffer = {createTarget(rhi::Format::Rgba32Float, U::Storage, "gbuffer_position"),
                    createTarget(rhi::Format::Rgba16Float, U::Storage, "gbuffer_normal"),
