@@ -727,6 +727,14 @@ them inside f16 range; writers clamp sums to 6e4. Slow histories are Rgba16F wit
 rounding, because a round-to-nearest f16 exponential average drifts about 1 % dark. The two fast
 histories share one Rgba16F target (luminance and hit distance per signal).
 
+**Exposure changes**: every pre-exposed history (the denoiser's slow, fast, moment and stable
+histories, the translucent temporal history and the froxel fog source) holds the previous frame's
+exposure. `FrameConstants::exposureRatio` (this frame's exposure over the last one's, exactly 1
+when unchanged) rescales each on read: luminances by the ratio, second moments by its square.
+Without it, a Manual EV100 edit or auto-exposure adaptation (§11) shows the old exposure's
+brightness until the history decays (a 2 EV step was 4× off). A gate checks that the frame after a
+2 EV step matches a steady render at the new EV100 within 2 % (`renderer_exposure_test.cpp`).
+
 **History invalidation (M4)**: besides `resetHistory`, a change of any light's world-space
 parameters (a hash of the `LightDesc` fields) drops ReSTIR DI and GI temporal reuse for that frame
 and clears the radiance cache. Without it, stale GI reservoirs and cache cells kept a removed

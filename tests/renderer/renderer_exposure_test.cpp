@@ -12,7 +12,10 @@
 
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
+#include <initializer_list>
+#include <utility>
 
 namespace kagami::test {
 namespace {
@@ -71,7 +74,69 @@ struct ExposureScene {
     renderer::MaterialId dark;
 };
 
+/// Mean radiance (absolute, before the DRT) of a sunlit white floor after `steps` runs of
+/// (EV100, frames) in Temporal accumulation, resetting history only on the first frame.
+[[nodiscard]] double litMeanRadiance(const RendererFixture& f,
+                                     std::initializer_list<std::pair<float, int>> steps) {
+    const renderer::MeshId quad = f.addMesh(makeQuad());
+    const renderer::MaterialId white = f.addMaterial({.metallic = 0.0F, .specular = 0.0F});
+    const renderer::Placement place = placeAt({}, {10.0F, 10.0F, 1.0F});
+    const std::array instances{renderer::InstanceDesc{
+        .mesh = quad, .material = white, .current = place, .previous = place}};
+    const std::array lights{
+        renderer::LightDesc{.type = renderer::LightType::Directional, .intensity = 2.0F}};
+    renderer::CameraDesc camera = cameraAt({0.0, 0.0, 3.0});
+    bool first = true;
+    int remaining = 0;
+    for (const auto& [ev100, frames] : steps) {
+        remaining += frames;
+    }
+    for (const auto& [ev100, frames] : steps) {
+        camera.ev100 = ev100;
+        for (int i = 0; i < frames; ++i) {
+            --remaining;
+            unwrap(f.device->beginFrame(), "beginFrame");
+            unwrap(
+                f.renderer->renderFrame({.camera = camera,
+                                         .previousCamera = camera,
+                                         .instances = instances,
+                                         .lights = lights,
+                                         .accumulation = renderer::Accumulation::Temporal,
+                                         .resetHistory = std::exchange(first, false)},
+                                        {.extent = kExtent,
+                                         .readbacks = remaining == 0 ? renderer::Readback::Radiance
+                                                                     : renderer::Readback::None}),
+                "renderFrame");
+        }
+    }
+    const renderer::FrameReadback r = value(f.renderer->readback(), "readback");
+    double sum = 0.0;
+    for (std::size_t i = 0; i < r.radiance.size(); i += 4) {
+        sum += r.radiance[i + 1];
+    }
+    return 4.0 * sum / static_cast<double>(r.radiance.size());
+}
+
 } // namespace
+
+TEST_CASE("Exposure: pre-exposed histories follow an EV100 step without a brightness lag") {
+    // The denoiser, translucent and fog histories store radiance times the frame's exposure; a
+    // 2 EV step multiplies their stored values by 4 relative to the new exposure unless rescaled.
+    double stepped = 0.0;
+    double steady = 0.0;
+    {
+        const RendererFixture f;
+        stepped = litMeanRadiance(f, {{0.0F, 24}, {2.0F, 1}});
+    }
+    {
+        const RendererFixture f;
+        steady = litMeanRadiance(f, {{2.0F, 25}});
+    }
+    CAPTURE(stepped);
+    CAPTURE(steady);
+    REQUIRE(steady > 0.0);
+    CHECK(std::abs((stepped / steady) - 1.0) <= 0.02);
+}
 
 TEST_CASE("Auto-exposure: resetHistory snaps to the histogram target after the readback "
           "latency" *

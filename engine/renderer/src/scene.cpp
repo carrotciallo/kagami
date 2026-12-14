@@ -16,6 +16,7 @@
 #include <functional>
 #include <optional>
 #include <span>
+#include <utility>
 
 namespace kagami::renderer {
 namespace {
@@ -468,6 +469,9 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     const auto& environment = frame.environment.radiance;
     constants.environment = {environment[0], environment[1], environment[2]};
     constants.exposure = 1.0F / (1.2F * std::exp2(autoExposure.frameEv100));
+    // Pre-exposed histories hold the previous frame's exposure (Manual EV100 edits, Auto).
+    const float previous = std::exchange(autoExposure.previousExposure, constants.exposure);
+    constants.exposureRatio = previous > 0.0F ? constants.exposure / previous : 1.0F;
     constants.extent = {extent.width, extent.height};
     constants.jitter = jitter;
     constants.prevJitter = prevJitter;

@@ -36,10 +36,11 @@ struct ExposureState {
     std::array<rhi::BufferHandle, rhi::kFramesInFlight> histograms{};
     /// Reset generation of the frame that wrote each slot's histogram; 0: none pending.
     std::array<std::uint64_t, rhi::kFramesInFlight> written{};
-    std::uint64_t generation = 1; ///< Incremented by resetHistory.
-    std::uint64_t applied = 0;    ///< Generation of the histograms `ev100` follows.
-    std::optional<double> ev100;  ///< Adapted EV100; null until the first histogram.
-    float frameEv100 = 0.0F;      ///< EV100 of the frame being declared.
+    std::uint64_t generation = 1;  ///< Incremented by resetHistory.
+    std::uint64_t applied = 0;     ///< Generation of the histograms `ev100` follows.
+    std::optional<double> ev100;   ///< Adapted EV100; null until the first histogram.
+    float frameEv100 = 0.0F;       ///< EV100 of the frame being declared.
+    float previousExposure = 0.0F; ///< FrameConstants::exposure of the last frame; 0: none.
 };
 
 } // namespace kagami::renderer::detail

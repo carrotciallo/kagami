@@ -220,6 +220,7 @@ struct FrameConstants
     SkyRecord* sky;
     float3 environment;
     float exposure;
+    float exposureRatio;
     uint2 extent;
     uint lightCount;
     uint tlas;
@@ -233,6 +234,7 @@ struct FrameConstants
     float skyProbability;
     float finiteProbability;
     float3 prevOriginDelta;
+    uint padding;
     CacheSlot* radianceCache;
     int cacheCellX;
     int cacheCellY;
