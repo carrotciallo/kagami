@@ -115,9 +115,25 @@ Result<void> Device::Impl::createSwapchainImages(SwapchainRecord& record, VkSurf
                                                  VkExtent2D size, VkImageUsageFlags usage,
                                                  bool storage) {
     std::uint32_t count = 0;
-    vkGetSwapchainImagesKHR(device, record.swapchain, &count, nullptr);
+    if (const VkResult result = vkGetSwapchainImagesKHR(device, record.swapchain, &count, nullptr);
+        result != VK_SUCCESS) {
+        return std::unexpected(fail(result, "vkGetSwapchainImagesKHR(count)"));
+    }
     std::vector<VkImage> images(count);
-    vkGetSwapchainImagesKHR(device, record.swapchain, &count, images.data());
+    // VK_INCOMPLETE is a failure too: the chain's image count cannot change after creation.
+    if (const VkResult result =
+            vkGetSwapchainImagesKHR(device, record.swapchain, &count, images.data());
+        result != VK_SUCCESS) {
+        return std::unexpected(fail(result, "vkGetSwapchainImagesKHR"));
+    }
+    // Takes the injected fault if it fires at `point`.
+    const auto injected = [&](SwapchainFault point) {
+        if (record.fault != point) {
+            return false;
+        }
+        record.fault = SwapchainFault::None;
+        return true;
+    };
     TextureUsage textureUsage = TextureUsage::ColorAttachment | TextureUsage::TransferDst;
     if ((usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0) {
         textureUsage |= TextureUsage::TransferSrc;
@@ -136,6 +152,9 @@ Result<void> Device::Impl::createSwapchainImages(SwapchainRecord& record, VkSurf
             .format = format.format,
             .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
         };
+        if (!record.images.empty() && injected(SwapchainFault::AfterFirstImage)) {
+            return makeError(ErrorCode::OutOfMemory, "injected swapchain fault: image view");
+        }
         if (const VkResult result = vkCreateImageView(device, &viewInfo, nullptr, &texture.view);
             result != VK_SUCCESS) {
             return std::unexpected(fail(result, "vkCreateImageView(swapchain)"));
@@ -155,6 +174,10 @@ Result<void> Device::Impl::createSwapchainImages(SwapchainRecord& record, VkSurf
         }
         record.images.push_back(*handle);
 
+        if (record.images.size() == images.size() &&
+            injected(SwapchainFault::BeforeLastSemaphore)) {
+            return makeError(ErrorCode::OutOfMemory, "injected swapchain fault: present semaphore");
+        }
         VkSemaphore semaphore = VK_NULL_HANDLE;
         const VkSemaphoreCreateInfo semaphoreInfo{.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
         if (const VkResult result = vkCreateSemaphore(device, &semaphoreInfo, nullptr, &semaphore);
@@ -182,7 +205,10 @@ void Device::Impl::releaseSwapchainImages(SwapchainRecord& record) {
 }
 
 Result<bool> Device::Impl::buildSwapchain(SwapchainRecord& record, platform::Extent extent) {
+    // Unacquirable until the chain, its images, their semaphores and the info agree (#96 A27):
+    // every failure below leaves outOfDate set, so the next acquire rebuilds at any extent.
     record.requestedExtent = extent;
+    record.outOfDate = true;
     VkSurfaceCapabilitiesKHR capabilities{.currentTransform =
                                               VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR};
     if (const VkResult result = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(
@@ -258,16 +284,25 @@ Result<bool> Device::Impl::buildSwapchain(SwapchainRecord& record, platform::Ext
         .oldSwapchain = old,
     };
     VkSwapchainKHR swapchain = VK_NULL_HANDLE;
-    if (const VkResult result = vkCreateSwapchainKHR(device, &info, nullptr, &swapchain);
-        result != VK_SUCCESS) {
-        return std::unexpected(fail(result, "vkCreateSwapchainKHR"));
+    VkResult result = vkCreateSwapchainKHR(device, &info, nullptr, &swapchain);
+    if (result == VK_SUCCESS && record.fault == SwapchainFault::CreateChain) {
+        record.fault = SwapchainFault::None;
+        vkDestroySwapchainKHR(device, swapchain, nullptr);
+        swapchain = VK_NULL_HANDLE;
+        result = VK_ERROR_OUT_OF_HOST_MEMORY;
     }
+    // The old chain is retired even when creation fails, and a retired chain cannot be passed as
+    // oldSwapchain again: drop it either way.
     releaseSwapchainImages(record);
     vkDestroySwapchainKHR(device, old, nullptr);
     record.swapchain = swapchain;
+    if (result != VK_SUCCESS) {
+        return std::unexpected(fail(result, "vkCreateSwapchainKHR"));
+    }
     setDebugName(VK_OBJECT_TYPE_SWAPCHAIN_KHR, swapchain, record.debugName);
 
     if (auto created = createSwapchainImages(record, *format, size, usage, storage); !created) {
+        releaseSwapchainImages(record);
         return std::unexpected(created.error());
     }
     count = static_cast<std::uint32_t>(record.images.size());
@@ -363,6 +398,12 @@ SwapchainInfo Device::swapchainInfo(SwapchainHandle handle) const {
     const SwapchainRecord* record = impl_->swapchains.get(handle);
     KAGAMI_ASSERT(record != nullptr, "stale or invalid SwapchainHandle");
     return record->info;
+}
+
+void Device::injectSwapchainFault(SwapchainHandle swapchain, SwapchainFault fault) {
+    SwapchainRecord* record = impl_->swapchains.get(swapchain);
+    KAGAMI_ASSERT(record != nullptr, "stale or invalid SwapchainHandle");
+    record->fault = fault;
 }
 
 Result<std::optional<AcquiredImage>> Device::acquireNextImage(SwapchainHandle handle,
