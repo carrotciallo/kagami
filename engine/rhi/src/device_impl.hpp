@@ -181,6 +181,7 @@ struct SwapchainRecord {
     /// the surface), so rebuilds compare against this, not info.extent.
     platform::Extent requestedExtent;
     std::string debugName;
+    SwapchainFault fault = SwapchainFault::None; ///< injectSwapchainFault(), consumed by a build.
 };
 
 // --- Frames and queues --------------------------------------------------------------------------
