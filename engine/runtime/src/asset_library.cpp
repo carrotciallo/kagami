@@ -224,7 +224,9 @@ AssetLibrary::uploadMaterials(renderer::Renderer& renderer,
             .diffuseTransmission = material.diffuseTransmission,
             .diffuseTransmissionColor = {material.diffuseTransmissionColor.x,
                                          material.diffuseTransmissionColor.y,
-                                         material.diffuseTransmissionColor.z}};
+                                         material.diffuseTransmissionColor.z},
+            .subsurfaceRadius = {material.subsurfaceRadius.x, material.subsurfaceRadius.y,
+                                 material.subsurfaceRadius.z}};
         const std::array textureSlots{
             std::pair{material.baseColor, &desc.baseColor},
             std::pair{material.normal, &desc.normal},

@@ -37,19 +37,6 @@ constexpr std::string_view kMToonUsed = R"("extensionsUsed":["VRMC_materials_mto
                        mtoon.empty() ? "" : std::format(",{}", mtoon));
 }
 
-/// The cooked .kmodel `model` in the cook output `out`.
-[[nodiscard]] runtime::CookedModel cookedModel(const std::filesystem::path& out,
-                                               const Guid& model) {
-    const runtime::Manifest manifest = readManifestAt(out);
-    const runtime::cooked::ManifestEntry* entry = manifest.find(model);
-    REQUIRE(entry != nullptr);
-    auto bytes = platform::readFile(out / runtime::Manifest::pathOf(*entry));
-    REQUIRE(bytes.has_value());
-    auto cooked = runtime::readCookedModel(*bytes);
-    REQUIRE(cooked.has_value());
-    return std::move(*cooked);
-}
-
 } // namespace
 
 TEST_CASE("glTF ingest imports VRMC_materials_mtoon into the Generic toon model") {

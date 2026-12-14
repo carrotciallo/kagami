@@ -1806,8 +1806,9 @@ Ray-traced disk-projection sampling of a Burley normalized-diffusion profile
   (`MaterialExtension::subsurfaceRadius`). Nonzero on an opaque, non-blended material sets
   `kMaterialSubsurface`, and the instance gets TLAS mask bit 3 (`kTlasMaskSubsurface`) on top of
   `Opaque`. Burley's `d` per channel is the mean free path over the searchlight fit
-  `s = 1.85 − A + 7|A − 0.8|³`, with A the base color. The cooker material override (defaulting to
-  `attenuationDistance · attenuationColor`) is not built yet.
+  `s = 1.85 − A + 7|A − 0.8|³`, with A the base color. Cooked models set it through the meta's
+  `"subsurface"` override (docs/data_model.md), which defaults to
+  `attenuationDistance · attenuationColor`.
 - **Sampling**:
   - Pick an axis: the shading normal with probability 1/2, each tangent with 1/4.
   - Pick a channel uniformly, then sample the radius exactly from the profile: a quarter of it
