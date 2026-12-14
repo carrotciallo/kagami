@@ -471,6 +471,56 @@ TEST_CASE("buffers and textures never share a bufferImageGranularity page") {
     CHECK(plan.memoryTypeBits == 0x3);
 }
 
+TEST_CASE("an upload published to every shader stage reaches mesh and fragment consumers") {
+    // The renderer's bindless image publication (#96 A03): images are sampled from Compute,
+    // masked VisBuffer and particle Fragment shaders, and particle Mesh shading (light profiles
+    // and gobos). The transfer-to-sampled barrier must name every one of those stages.
+    constexpr auto kAllShaders = rg::ShaderStages::Task | rg::ShaderStages::Mesh |
+                                 rg::ShaderStages::Fragment | rg::ShaderStages::Compute;
+    const auto published = [](rg::RenderGraph& graph, rg::TextureId image) {
+        auto pass = graph.addPass("publish_uploads", QueueType::Graphics, kNoop);
+        pass.sideEffect();
+        pass.read(image, rg::Access::SampledRead, kAllShaders);
+        graph.exportTexture(image, {.access = rg::Access::SampledRead, .stages = kAllShaders});
+    };
+    rg::RenderGraph graph;
+    auto image =
+        graph.importTexture(rhi::TextureHandle::fromParts(3, 1), rg::ImportDesc{.name = "image"});
+    {
+        auto p = graph.addPass("upload", QueueType::Graphics, kNoop);
+        image = p.write(image, rg::Access::TransferDst);
+    }
+    published(graph, image);
+    compile(graph);
+    {
+        const rg::Plan& plan = graph.plan();
+        const auto toSampled = barriersFor(plan.barriersBefore(plannedPass(plan, 1)), image.index);
+        REQUIRE(toSampled.size() == 1);
+        CHECK((toSampled[0].newLayout == TextureLayout::ShaderReadOnly));
+        for (const auto stage : {PipelineStage::TaskShader, PipelineStage::MeshShader,
+                                 PipelineStage::FragmentShader, PipelineStage::ComputeShader}) {
+            CAPTURE(static_cast<int>(stage));
+            CHECK(hasAny(toSampled[0].dst.stages, stage));
+        }
+        CHECK(hasAny(toSampled[0].dst.access, rhi::Access::ShaderSampledRead));
+    }
+
+    // The next frame: a particle-only pass samples the published image from Mesh and Fragment.
+    graph.reset();
+    const auto next = graph.importTexture(
+        rhi::TextureHandle::fromParts(3, 1),
+        rg::ImportDesc{.state = {.access = rg::Access::SampledRead, .stages = kAllShaders},
+                       .name = "image"});
+    {
+        auto p = graph.addPass("translucent", QueueType::Graphics, kNoop);
+        p.sideEffect();
+        p.read(next, rg::Access::SampledRead, rg::ShaderStages::Mesh | rg::ShaderStages::Fragment);
+    }
+    compile(graph);
+    const rg::Plan& plan = graph.plan();
+    CHECK(barriersFor(plan.barriersBefore(plannedPass(plan, 0)), next.index).empty());
+}
+
 TEST_CASE("pass callbacks are stored inline") {
     int calls = 0;
     int* counter = &calls;

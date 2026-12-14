@@ -36,8 +36,8 @@ private:
 };
 
 bool sameDesc(const rhi::TextureDesc& lhs, const rhi::TextureDesc& rhs) {
-    return lhs.width == rhs.width && lhs.height == rhs.height && lhs.mipLevels == rhs.mipLevels &&
-           lhs.format == rhs.format && lhs.usage == rhs.usage;
+    return lhs.width == rhs.width && lhs.height == rhs.height && lhs.depth == rhs.depth &&
+           lhs.mipLevels == rhs.mipLevels && lhs.format == rhs.format && lhs.usage == rhs.usage;
 }
 
 bool sameDesc(const rhi::BufferDesc& lhs, const rhi::BufferDesc& rhs) {
@@ -207,6 +207,7 @@ void RenderGraph::Impl::publishTimings(SlotCache& slot) {
         return;
     }
     published.assign(slot.timings.begin(), slot.timings.end());
+    publishedFrame = slot.timingFrame;
     for (const TimingRecord& record : published) {
         const std::span<const std::uint64_t> resolved = device->resolvedTimestamps(record.queue);
         // Unavailable queries (an abandoned or failed submission) resolve to 0.
