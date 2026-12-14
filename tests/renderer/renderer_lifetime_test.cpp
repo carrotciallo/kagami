@@ -2,7 +2,7 @@
 // Renderer failure paths (#96 A13): every persistent resource set is allocated all or nothing,
 // a failed allocation leaves nothing live, and a retry at the same or the previous extent
 // allocates again instead of importing stale handles. An accumulation mode switch fits in the
-// larger mode's budget (#119).
+// larger mode's budget (#119), and a failed frame commits no frame state (#96 A30).
 
 #include "renderer_fixtures.hpp"
 
@@ -341,6 +341,70 @@ TEST_CASE("A13: atmosphere LUTs roll back a partial allocation and retry" *
     f.device->destroyBuffer(pressure);
     unwrap(f.device->waitIdle(), "release budget pressure");
     CHECK(f.render(frame, target).display.size() == std::size_t{kExtent.width} * kExtent.height);
+}
+
+TEST_CASE("A30: a failed frame does not commit its sky inputs" * doctest::test_suite("gpu-smoke")) {
+    // A frame that fails after prepareSky must leave the sky view dirty: the retry with the
+    // same sun rewrites it instead of shading with the previous sun's view.
+    constexpr auto kCategory = rhi::MemoryCategory::TransientTargets;
+    constexpr std::uint64_t kBudget = 96U << 20U;
+    constexpr std::uint64_t kHeadroom = 1U << 20U;
+    constexpr platform::Extent kLarge{.width = 512, .height = 512};
+    const auto sun = [](Quat rotation) {
+        return renderer::LightDesc{.type = renderer::LightType::Directional,
+                                   .placement = placeAt({}, {1.0F, 1.0F, 1.0F}, rotation),
+                                   .intensity = 100000.0F,
+                                   .angularRadius = 0.004654F,
+                                   .sun = true};
+    };
+    const std::array sunA{sun(quatFromAxisAngle({1.0F, 0.0F, 0.0F}, -0.5F))};
+    const std::array sunB{sun(quatFromAxisAngle({0.0F, 1.0F, 0.0F}, 1.5F) *
+                              quatFromAxisAngle({1.0F, 0.0F, 0.0F}, -1.0F))};
+    const auto camera = cameraAt({0.0, 1.0, 0.0});
+    const auto frameWith = [&](std::span<const renderer::LightDesc> lights) {
+        return renderer::FrameDesc{
+            .camera = camera,
+            .previousCamera = camera,
+            .lights = lights,
+            .environment = {.mode = renderer::EnvironmentMode::Atmosphere}};
+    };
+    const renderer::FrameTarget target{.extent = kExtent, .readbacks = Readback::Radiance};
+    const auto meanRadiance = [](const renderer::FrameReadback& r) {
+        std::array<double, 3> sum{};
+        for (std::size_t p = 0; p < r.radiance.size() / 4; ++p) {
+            for (std::size_t c = 0; c < 3; ++c) {
+                sum.at(c) += r.radiance[(p * 4) + c];
+            }
+        }
+        return sum;
+    };
+    std::array<double, 3> expected{};
+    {
+        const RendererFixture fresh;
+        expected = meanRadiance(fresh.render(frameWith(sunB), target));
+    }
+
+    auto budgets = rhi::kDefaultMemoryBudgets;
+    budgets.at(static_cast<std::size_t>(kCategory)) = kBudget;
+    const RendererFixture f({.memoryBudgets = budgets});
+    (void)f.render(frameWith(sunA), target, rhi::kFramesInFlight);
+    unwrap(f.device->waitIdle(), "finish the first sun's frames");
+    const auto baseline = used(*f.device, kCategory);
+    REQUIRE(kBudget > baseline + kHeadroom);
+    const auto pressure = value(f.device->createBuffer({.size = kBudget - baseline - kHeadroom,
+                                                        .usage = rhi::BufferUsage::Storage,
+                                                        .category = kCategory}),
+                                "leave no room for a larger frame");
+    (void)failFrame(*f.device, *f.renderer, frameWith(sunB),
+                    {.extent = kLarge, .readbacks = Readback::Radiance}, kCategory);
+    f.device->destroyBuffer(pressure);
+    unwrap(f.device->waitIdle(), "release budget pressure");
+
+    const auto rendered = meanRadiance(f.render(frameWith(sunB), target));
+    for (std::size_t c = 0; c < 3; ++c) {
+        CAPTURE(c);
+        CHECK(rendered.at(c) == doctest::Approx(expected.at(c)).epsilon(1e-3));
+    }
 }
 
 TEST_CASE("#119: an accumulation mode switch needs only the new mode's targets" *
