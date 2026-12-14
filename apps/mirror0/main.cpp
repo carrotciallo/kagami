@@ -6,7 +6,9 @@
 //                  [--validation off|core|sync|gpuav] [--quality low|medium|high|ultra]
 //                  [--gi-rate full|checkerboard|quarter] [--fog-grid high|medium]
 //                  [--memory 8gb|12gb] [--assets DIR] [--shaders DIR] [--scene NAME]
-//                  [--bloom X] [--flare X] [--capture DIR [--animate]]
+//                  [--bloom X] [--flare X] [--vignette X] [--look aces|agx]
+//                  [--drt hdr500|hdr1000|hdr2000|hdr4000|hdr1000-rec2020|matched]
+//                  [--capture DIR [--animate]]
 //
 // --assets names a kagami_cook output holding the "mirror0" scene (default: the build tree's
 // cook of assets/mirror0, made by the kagami_mirror0_assets target). Re-cooking while the viewer
@@ -27,8 +29,12 @@
 // --quality applies a quality tier's settings (docs/rendering.md §12.1; default high).
 // Later --gi-rate and --fog-grid options override their corresponding settings.
 //
-// --bloom and --flare set the bloom and lens-flare intensities (docs/rendering.md §11; default 0,
-// off), each in [0, 1].
+// --bloom, --flare and --vignette set the bloom, lens-flare and vignette intensities
+// (docs/rendering.md §11; default 0, off), each in [0, 1].
+//
+// --look picks the display rendering transform (docs/rendering.md §10.3; default aces); --drt
+// picks the HDR preset of a --hdr window (default hdr1000-rec2020; matched follows the display's
+// reported peak and primaries). SDR output always uses the 100 cd/m^2 Rec.709 transform.
 //
 // --memory selects the GPU memory budgets: the 8 GB baseline (default) or the 12 GB tier, which
 // native 4K internal resolution needs.
@@ -52,6 +58,7 @@
 #include <kagami/runtime/assets.hpp>
 #include <kagami/runtime/frame_builder.hpp>
 
+#include <array>
 #include <charconv>
 #include <cstdint>
 #include <cstdlib>
@@ -60,6 +67,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -80,6 +88,9 @@ struct Options {
     renderer::FogGrid fogGrid = renderer::FogGrid::High;
     float bloom = 0.0F;
     float flare = 0.0F;
+    float vignette = 0.0F;
+    renderer::DrtLook look = renderer::DrtLook::Aces;
+    renderer::DrtPreset drt = renderer::DrtPreset::Hdr1000Rec2020;
     bool memory12Gb = false; ///< --memory 12gb: the 12 GB memory tier instead of the 8 GB baseline.
     std::string assets = KAGAMI_MIRROR0_ASSET_DIR;
     std::string shaders = KAGAMI_SHADER_DIR;
@@ -206,7 +217,51 @@ template <typename T>
     if (arg == "--flare") {
         return &options.flare;
     }
+    if (arg == "--vignette") {
+        return &options.vignette;
+    }
     return nullptr;
+}
+
+/// Parses a --look, --drt or --memory value into `options`: null if `arg` is none of them, else
+/// the value's validity.
+[[nodiscard]] std::optional<bool> choiceOption(Options& options, std::string_view arg,
+                                               std::string_view value) {
+    if (arg == "--memory") {
+        const auto tier12Gb = parseMemory(value);
+        options.memory12Gb = tier12Gb.value_or(false);
+        return tier12Gb.has_value();
+    }
+    using renderer::DrtLook;
+    using renderer::DrtPreset;
+    if (arg == "--look") {
+        constexpr std::array<std::pair<std::string_view, DrtLook>, 2> kLooks{
+            {{"aces", DrtLook::Aces}, {"agx", DrtLook::Agx}}};
+        for (const auto& [name, look] : kLooks) {
+            if (name == value) {
+                options.look = look;
+                return true;
+            }
+        }
+        return false;
+    }
+    if (arg == "--drt") {
+        constexpr std::array<std::pair<std::string_view, DrtPreset>, 6> kPresets{
+            {{"hdr500", DrtPreset::Hdr500},
+             {"hdr1000", DrtPreset::Hdr1000},
+             {"hdr2000", DrtPreset::Hdr2000},
+             {"hdr4000", DrtPreset::Hdr4000},
+             {"hdr1000-rec2020", DrtPreset::Hdr1000Rec2020},
+             {"matched", DrtPreset::Matched}}};
+        for (const auto& [name, preset] : kPresets) {
+            if (name == value) {
+                options.drt = preset;
+                return true;
+            }
+        }
+        return false;
+    }
+    return std::nullopt;
 }
 
 [[nodiscard]] Result<Options> parseOptions(std::span<const char* const> args) {
@@ -254,10 +309,8 @@ template <typename T>
             const auto value = parseIntensity(next);
             valid = value.has_value();
             *intensity = value.value_or(0.0F);
-        } else if (arg == "--memory") {
-            const auto tier12Gb = parseMemory(next);
-            valid = tier12Gb.has_value();
-            options.memory12Gb = tier12Gb.value_or(false);
+        } else if (const auto choice = choiceOption(options, arg, next)) {
+            valid = *choice;
         } else if (std::string* text = textOption(options, arg)) {
             *text = next;
         } else {
@@ -411,11 +464,18 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
     frame->giRate = options.giRate;
     frame->bloom = options.bloom;
     frame->flare = options.flare;
+    frame->vignette = options.vignette;
     const rhi::SwapchainInfo info = v.device->swapchainInfo(v.swapchain);
-    const renderer::FrameTarget target{.swapchain = v.swapchain,
-                                       .swapchainImage = (*acquired)->texture,
-                                       .extent = info.extent,
-                                       .encoding = info.encoding};
+    const platform::DisplayColorInfo display = v.window->displayColorInfo();
+    const renderer::DrtPreset preset =
+        info.encoding == rhi::DisplayEncoding::Sdr ? renderer::DrtPreset::Sdr : options.drt;
+    const renderer::FrameTarget target{
+        .swapchain = v.swapchain,
+        .swapchainImage = (*acquired)->texture,
+        .extent = info.extent,
+        .encoding = info.encoding,
+        .displayTransform =
+            renderer::drtPreset(preset, options.look, display.peakNits, display.primaries)};
     if (auto rendered = v.renderer->renderFrame(*frame, target); !rendered) {
         return std::unexpected(rendered.error());
     }
@@ -460,7 +520,8 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
         return makeError(ErrorCode::InvalidArgument, "--capture takes at most 4096 frames");
     }
     session.setGiRate(options.giRate);
-    session.setPost(options.bloom, options.flare);
+    session.setPost(options.bloom, options.flare, options.vignette);
+    session.setLook(options.look);
     auto captured = mirror0::captureGallery(session, v.world.camera().ev100, options.capture,
                                             options.scene, static_cast<std::uint32_t>(frames),
                                             options.animate ? &v.world : nullptr);
@@ -492,7 +553,8 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
     }
     mirror0::PerfRecorder perf;
     session.setGiRate(options.giRate);
-    session.setPost(options.bloom, options.flare);
+    session.setPost(options.bloom, options.flare, options.vignette);
+    session.setLook(options.look);
     if (options.perf) {
         session.setExtent(mirror0::kPerfExtent);
         session.setUpscaling(mirror0::kPerfUpscaling);

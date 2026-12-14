@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <optional>
+#include <ranges>
 
 namespace kagami::rhi::detail {
 namespace {
@@ -83,6 +84,33 @@ std::string describeMissing(std::string_view adapter, std::span<const Capability
     report += ": missing ";
     report += missing;
     return report;
+}
+
+std::optional<DisplayEncoding> selectEncoding(DisplayEncoding preferred, bool force,
+                                              const EncodingSupport& support) {
+    const auto supported = [&](DisplayEncoding encoding) {
+        switch (encoding) {
+        case DisplayEncoding::Hdr10:
+            return support.hdr10;
+        case DisplayEncoding::Scrgb:
+            return support.scrgb;
+        case DisplayEncoding::Sdr:
+            return support.sdr;
+        }
+        return false;
+    };
+    if (force) {
+        return supported(preferred) ? std::optional(preferred) : std::nullopt;
+    }
+    constexpr std::array kOrder{DisplayEncoding::Hdr10, DisplayEncoding::Scrgb,
+                                DisplayEncoding::Sdr};
+    for (const DisplayEncoding encoding :
+         std::ranges::subrange(std::ranges::find(kOrder, preferred), kOrder.end())) {
+        if (supported(encoding)) {
+            return encoding;
+        }
+    }
+    return std::nullopt;
 }
 
 } // namespace kagami::rhi::detail

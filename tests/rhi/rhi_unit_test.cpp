@@ -140,3 +140,21 @@ TEST_CASE("Bit-flag enums combine and test") {
     CHECK(rhi::isDepthFormat(rhi::Format::D32Float));
     CHECK(rhi::toString(rhi::QueueType::AsyncCompute) == "async_compute");
 }
+
+TEST_CASE("Swapchain encodings fall back along HDR10, scRGB, SDR unless forced") {
+    using rhi::DisplayEncoding;
+    using rhi::detail::EncodingSupport;
+    using rhi::detail::selectEncoding;
+    const EncodingSupport all{.hdr10 = true, .scrgb = true, .sdr = true};
+    const EncodingSupport noHdr10{.hdr10 = false, .scrgb = true, .sdr = true};
+    const EncodingSupport sdrOnly{.hdr10 = false, .scrgb = false, .sdr = true};
+    CHECK((selectEncoding(DisplayEncoding::Hdr10, false, all) == DisplayEncoding::Hdr10));
+    CHECK((selectEncoding(DisplayEncoding::Hdr10, false, noHdr10) == DisplayEncoding::Scrgb));
+    CHECK((selectEncoding(DisplayEncoding::Hdr10, false, sdrOnly) == DisplayEncoding::Sdr));
+    CHECK((selectEncoding(DisplayEncoding::Scrgb, false, all) == DisplayEncoding::Scrgb));
+    CHECK((selectEncoding(DisplayEncoding::Sdr, false, all) == DisplayEncoding::Sdr));
+    CHECK_FALSE(selectEncoding(DisplayEncoding::Hdr10, false, EncodingSupport{}).has_value());
+    CHECK((selectEncoding(DisplayEncoding::Scrgb, true, all) == DisplayEncoding::Scrgb));
+    CHECK_FALSE(selectEncoding(DisplayEncoding::Hdr10, true, noHdr10).has_value());
+    CHECK_FALSE(selectEncoding(DisplayEncoding::Scrgb, true, sdrOnly).has_value());
+}

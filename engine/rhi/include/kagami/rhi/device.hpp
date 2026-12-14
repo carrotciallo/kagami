@@ -142,14 +142,17 @@ enum class SwapchainFault : std::uint8_t {
 struct SwapchainDesc {
     platform::NativeWindowHandle window;
     platform::Extent extent;
+    /// The best encoding to try; selection falls back along HDR10, scRGB, SDR (rendering.md §10.1).
     DisplayEncoding preferredEncoding = DisplayEncoding::Sdr;
+    /// Use preferredEncoding or fail with Unsupported, without falling back.
+    bool forceEncoding = false;
     bool vsync = true;
     std::uint32_t minImageCount = 3;
     std::string_view debugName;
 };
 
 struct SwapchainInfo {
-    /// Hdr10 falls back to Sdr when the surface lacks HDR10_ST2084 (Charter §11.3).
+    /// The encoding selected from SwapchainDesc::preferredEncoding (Charter §11.3).
     DisplayEncoding encoding = DisplayEncoding::Sdr;
     Format format = Format::Undefined;
     platform::Extent extent;

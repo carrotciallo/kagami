@@ -40,4 +40,10 @@ struct AcesParams
     float reachM[kAcesTableSize];
     float3 cusps[kAcesTableSize];
     float upperHullGamma[kAcesTableSize];
+    float3x3 limitToEncoding;
+    float3x3 workingToEncoding;
+    float3x3 agxInset;
+    float3x3 agxOutset;
+    float agxMidOutput;
+    float agxMidSlope;
 };

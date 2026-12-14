@@ -86,6 +86,22 @@
       "name": "kEncodingPq",
       "type": "uint32",
       "value": 1
+    },
+    {
+      "name": "kEncodingScrgb",
+      "type": "uint32",
+      "value": 2
+    },
+    {
+      "name": "kLookAces",
+      "type": "uint32",
+      "value": 0,
+      "doc": "DrtParams::look"
+    },
+    {
+      "name": "kLookAgx",
+      "type": "uint32",
+      "value": 1
     }
   ],
   "structs": [
@@ -1173,7 +1189,10 @@
           "name": "view",
           "type": "uint32",
           "doc": "kView*"
-        }
+        },
+        {"name": "look", "type": "uint32", "doc": "kLook*"},
+        {"name": "vignette", "type": "float", "doc": "Radiance times cos^(4 vignette) of the angle off the view axis: 0 is off, 1 the natural cos^4 falloff."},
+        {"name": "tanHalfFov", "type": "float2", "doc": "tan of the horizontal and vertical half fields of view."}
       ]
     },
     {

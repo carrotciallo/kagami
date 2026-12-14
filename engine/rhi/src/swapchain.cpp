@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "device_impl.hpp"
+#include "queue_selection.hpp"
 
 #include <kagami/core/assert.hpp>
 #include <kagami/core/log.hpp>
@@ -62,9 +63,14 @@ std::optional<VkSurfaceFormatKHR> chooseFormat(std::span<const VkSurfaceFormatKH
         }
         return std::nullopt;
     };
-    if (encoding == DisplayEncoding::Hdr10) {
-        // Only formats rhi::Format can describe.
+    // Only formats rhi::Format can describe.
+    switch (encoding) {
+    case DisplayEncoding::Hdr10:
         return find(VK_FORMAT_A2B10G10R10_UNORM_PACK32, VK_COLOR_SPACE_HDR10_ST2084_EXT);
+    case DisplayEncoding::Scrgb:
+        return find(VK_FORMAT_R16G16B16A16_SFLOAT, VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT);
+    case DisplayEncoding::Sdr:
+        break;
     }
     for (const VkFormat format :
          {VK_FORMAT_A2B10G10R10_UNORM_PACK32, VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM}) {
@@ -224,21 +230,33 @@ Result<bool> Device::Impl::buildSwapchain(SwapchainRecord& record, platform::Ext
     std::vector<VkPresentModeKHR> modes(count);
     vkGetPhysicalDeviceSurfacePresentModesKHR(physicalDevice, record.surface, &count, modes.data());
 
-    DisplayEncoding encoding = record.desc.preferredEncoding;
-    std::optional<VkSurfaceFormatKHR> format;
-    if (encoding == DisplayEncoding::Hdr10 && optional.swapchainColorspace) {
-        format = chooseFormat(formats, DisplayEncoding::Hdr10);
-    }
-    if (!format) {
-        if (encoding == DisplayEncoding::Hdr10) {
-            logInfo("rhi: HDR10 output unavailable on this surface; falling back to SDR");
+    // HDR color spaces need VK_EXT_swapchain_colorspace.
+    const auto offered = [&](DisplayEncoding encoding) -> std::optional<VkSurfaceFormatKHR> {
+        if (encoding != DisplayEncoding::Sdr && !optional.swapchainColorspace) {
+            return std::nullopt;
         }
-        encoding = DisplayEncoding::Sdr;
-        format = chooseFormat(formats, DisplayEncoding::Sdr);
+        return chooseFormat(formats, encoding);
+    };
+    const DisplayEncoding preferred = record.desc.preferredEncoding;
+    const std::optional<DisplayEncoding> selected =
+        detail::selectEncoding(preferred, record.desc.forceEncoding,
+                               {.hdr10 = offered(DisplayEncoding::Hdr10).has_value(),
+                                .scrgb = offered(DisplayEncoding::Scrgb).has_value(),
+                                .sdr = offered(DisplayEncoding::Sdr).has_value()});
+    if (!selected) {
+        return makeError(ErrorCode::Unsupported,
+                         record.desc.forceEncoding
+                             ? std::format("the surface does not offer the forced {} output",
+                                           toString(preferred))
+                             : std::string("the surface offers no supported output format"));
     }
-    if (!format) {
-        return makeError(ErrorCode::Unsupported, "the surface offers no supported output format");
+    if (*selected != preferred) {
+        logInfo("rhi: {} output unavailable on this surface; falling back to {}",
+                toString(preferred), toString(*selected));
     }
+    const DisplayEncoding encoding = *selected;
+    const std::optional<VkSurfaceFormatKHR> format = offered(encoding);
+    KAGAMI_ASSERT(format.has_value(), "selectEncoding returned an encoding the surface lacks");
 
     const VkPresentModeKHR presentMode = choosePresentMode(modes, record.desc.vsync);
 

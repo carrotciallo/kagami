@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <cstdint>
 #include <functional>
 
@@ -28,8 +29,22 @@ constexpr rhi::TextureUsage kReadable = rhi::TextureUsage::Storage | rhi::Textur
         return rhi::Format::Rgba8Unorm;
     case rhi::DisplayEncoding::Hdr10:
         return rhi::Format::A2b10g10r10Unorm;
+    case rhi::DisplayEncoding::Scrgb:
+        return rhi::Format::Rgba16Float;
     }
     return rhi::Format::Undefined;
+}
+
+[[nodiscard]] std::uint32_t encodingConstant(rhi::DisplayEncoding encoding) {
+    switch (encoding) {
+    case rhi::DisplayEncoding::Sdr:
+        return gpu::kEncodingSrgb;
+    case rhi::DisplayEncoding::Hdr10:
+        return gpu::kEncodingPq;
+    case rhi::DisplayEncoding::Scrgb:
+        return gpu::kEncodingScrgb;
+    }
+    return gpu::kEncodingSrgb;
 }
 
 [[nodiscard]] Result<void> validateTarget(const rhi::Device& device, const FrameTarget& target) {
@@ -46,6 +61,23 @@ constexpr rhi::TextureUsage kReadable = rhi::TextureUsage::Storage | rhi::Textur
         return makeError(ErrorCode::InvalidArgument, "display readback needs an offscreen target");
     }
     return {};
+}
+
+/// The target's display transform, or an error if its encoding cannot carry it (§10.3).
+[[nodiscard]] Result<DisplayTransform> displayTransform(const FrameTarget& target) {
+    const bool sdr = target.encoding == rhi::DisplayEncoding::Sdr;
+    const DisplayTransform transform = target.displayTransform.value_or(
+        drtPreset(sdr ? DrtPreset::Sdr : DrtPreset::Hdr1000Rec2020, DrtLook::Aces, 0.0, {}));
+    if (sdr && (transform.peakNits != 100.0F || transform.limiting != color::kRec709)) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "SDR output takes only the 100 cd/m2 Rec.709 display transform");
+    }
+    // AgX-HDR keeps 203 cd/m2 paper white; ACES 2.0 is parameterized up to 10000 cd/m2.
+    if (!sdr && (std::isnan(transform.peakNits) || transform.peakNits < 203.0F ||
+                 transform.peakNits > 10000.0F)) {
+        return makeError(ErrorCode::InvalidArgument, "HDR display peak outside [203, 10000] cd/m2");
+    }
+    return transform;
 }
 
 } // namespace
@@ -264,23 +296,49 @@ void Renderer::Impl::declareLighting(bool reference) {
     declareIndirectLighting();
 }
 
-void Renderer::Impl::declareOutput(const FrameDesc& frame, const FrameTarget& target) {
-    const bool hdr = target.encoding == rhi::DisplayEncoding::Hdr10;
+Result<Renderer::Impl::OutputSetup> Renderer::Impl::prepareOutput(const FrameTarget& target) {
+    if (auto valid = validateTarget(*device, target); !valid) {
+        return std::unexpected(valid.error());
+    }
+    const auto transform = displayTransform(target);
+    if (!transform) {
+        return std::unexpected(transform.error());
+    }
+    const auto params = acesParams(*transform, target.encoding != rhi::DisplayEncoding::Sdr);
+    if (!params) {
+        return std::unexpected(params.error());
+    }
+    return OutputSetup{.transform = *transform, .acesAddress = *params};
+}
+
+void Renderer::Impl::declareOutput(const FrameDesc& frame, const FrameTarget& target,
+                                   const OutputSetup& output) {
     view = frame.view == DebugView::InstanceIds ? gpu::kViewInstanceIds : gpu::kViewLit;
     ids.hudless =
         createNativeTarget(rhi::Format::Rgba16Float, rhi::TextureUsage::Storage, "hudless");
     {
-        const std::uint64_t acesAddress = device->bufferAddress(aces[hdr ? 1 : 0]);
+        const float tanHalfY = std::tan(0.5F * frame.camera.verticalFov);
+        const float aspect =
+            static_cast<float>(nativeExtent.width) / static_cast<float>(nativeExtent.height);
+        const gpu::DrtParams params{.frame = 0,
+                                    .aces = output.acesAddress,
+                                    .radiance = 0,
+                                    .visibility = 0,
+                                    .hudless = 0,
+                                    .view = view,
+                                    .look = output.transform.look == DrtLook::Agx ? gpu::kLookAgx
+                                                                                  : gpu::kLookAces,
+                                    .vignette = frame.vignette,
+                                    .tanHalfFov = {tanHalfY * aspect, tanHalfY}};
         auto pass =
-            graph.addPass("drt", rhi::QueueType::Graphics, [this, acesAddress](rg::PassContext& c) {
+            graph.addPass("drt", rhi::QueueType::Graphics, [this, params](rg::PassContext& c) {
+                gpu::DrtParams p = params;
+                p.frame = frameAddress;
+                p.radiance = storageSlot(c, ids.output);
+                p.visibility = storageSlot(c, ids.visibility);
+                p.hudless = storageSlot(c, ids.hudless);
                 c.commands().bindPipeline(pipelines.drt);
-                c.commands().pushConstants(
-                    gpu::DrtParams{.frame = frameAddress,
-                                   .aces = acesAddress,
-                                   .radiance = storageSlot(c, ids.output),
-                                   .visibility = storageSlot(c, ids.visibility),
-                                   .hudless = storageSlot(c, ids.hudless),
-                                   .view = view});
+                c.commands().pushConstants(p);
                 c.commands().dispatch(nativeGroups[0], nativeGroups[1], 1);
             });
         pass.read(ids.scene, rg::Access::StorageRead, kCompute);
@@ -295,7 +353,7 @@ void Renderer::Impl::declareOutput(const FrameDesc& frame, const FrameTarget& ta
     encode = gpu::EncodeParams{.extent = {nativeExtent.width, nativeExtent.height},
                                .hudless = 0,
                                .target = 0,
-                               .encoding = hdr ? gpu::kEncodingPq : gpu::kEncodingSrgb,
+                               .encoding = encodingConstant(target.encoding),
                                .testPattern = target.testPattern ? 1U : 0U};
     auto pass = graph.addPass("encode", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
         gpu::EncodeParams p = encode;
@@ -360,8 +418,9 @@ void Renderer::Impl::commitHistories(Accumulation accumulation) {
 }
 
 Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarget& target) {
-    if (auto valid = validateTarget(*device, target); !valid) {
-        return valid;
+    const auto output = prepareOutput(target);
+    if (!output) {
+        return std::unexpected(output.error());
     }
     if (auto ready = waitPipelines(); !ready) {
         return ready;
@@ -421,7 +480,7 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     declareDof(frame.camera);
     declareMotionBlur(frame.camera);
     declarePost(frame.bloom, frame.flare);
-    declareOutput(frame, target);
+    declareOutput(frame, target, *output);
     finishSky();
     finishFog();
     const bool wantsReadback = target.readbacks != Readback::None;

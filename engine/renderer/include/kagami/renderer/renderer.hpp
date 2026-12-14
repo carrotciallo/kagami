@@ -9,6 +9,7 @@
 // image, renderFrame(), then rhi::Device::present() when presenting. Resources added with
 // addMesh()/addImage() are uploaded by the next renderFrame().
 
+#include <kagami/core/color.hpp>
 #include <kagami/core/error.hpp>
 #include <kagami/core/handle.hpp>
 #include <kagami/core/math.hpp>
@@ -302,6 +303,9 @@ struct FrameDesc {
     /// Lens-flare ghost intensity (§11): the share of the four ghosts in the scene radiance, which
     /// they take their energy from; 0 disables them. Callers enable it on High and Ultra only.
     float flare = 0.0F;
+    /// Vignette strength (§11): radiance times cos^(4 vignette) of the angle off the view axis;
+    /// 0 disables it, 1 is the natural cos⁴ falloff of the field of view.
+    float vignette = 0.0F;
 };
 
 /// Readbacks a frame may request (bit flags).
@@ -323,6 +327,36 @@ enum class Readback : std::uint8_t {
     return (static_cast<std::uint8_t>(set) & static_cast<std::uint8_t>(bit)) != 0;
 }
 
+/// The display rendering transform's look (docs/rendering.md §10.3).
+enum class DrtLook : std::uint8_t {
+    Aces, ///< ACES 2.0 Output Transform.
+    Agx,  ///< AgX; AgX-HDR (shoulder converging to the peak) on HDR10 and scRGB.
+};
+
+/// DRT preset: display peak and limiting gamut, separate from the encoding (rendering.md §10.3).
+/// SDR encodings take only 100 cd/m² with Rec.709 limiting primaries.
+struct DisplayTransform {
+    float peakNits = 100.0F;
+    color::RgbColorSpace limiting = color::kRec709;
+    DrtLook look = DrtLook::Aces;
+};
+
+/// The presets of rendering.md §10.3.
+enum class DrtPreset : std::uint8_t {
+    Sdr,            ///< 100 cd/m², Rec.709.
+    Hdr500,         ///< P3-D65.
+    Hdr1000,        ///< P3-D65.
+    Hdr2000,        ///< P3-D65.
+    Hdr4000,        ///< P3-D65.
+    Hdr1000Rec2020, ///< The HDR10 and scRGB default.
+    Matched, ///< The queried peak clamped to [400, 4000]; the display's primaries, else P3-D65.
+};
+
+/// `displayPeakNits` and `displayPrimaries` describe the display (Matched only).
+[[nodiscard]] DisplayTransform
+drtPreset(DrtPreset preset, DrtLook look, double displayPeakNits,
+          const std::optional<color::RgbColorSpace>& displayPrimaries);
+
 /// Where a frame goes. Without a swapchain, an offscreen target of `extent` is used.
 struct FrameTarget {
     rhi::SwapchainHandle swapchain;
@@ -332,6 +366,8 @@ struct FrameTarget {
     Readback readbacks = Readback::None;
     std::array<std::uint32_t, 2> pickPixel{0, 0};
     bool testPattern = false; ///< Encode gray bands of 100/203/400/1000 nits instead (A10).
+    /// Null: ACES at the encoding's default, Sdr for SDR and Hdr1000Rec2020 otherwise.
+    std::optional<DisplayTransform> displayTransform;
 };
 
 struct PickHit {
@@ -346,7 +382,7 @@ struct FrameReadback {
     std::uint32_t height = 0;
     rhi::DisplayEncoding encoding = rhi::DisplayEncoding::Sdr;
     std::vector<float> radiance;           ///< RGBA per pixel.
-    std::vector<std::uint32_t> display;    ///< One packed word per pixel.
+    std::vector<std::uint32_t> display;    ///< One packed word per pixel; RGBA16F (two) for scRGB.
     std::vector<float> motion;             ///< RG per pixel.
     std::vector<std::uint32_t> visibility; ///< RG per pixel.
     std::vector<float> depth;              ///< Reverse-Z per pixel, not linear meters.

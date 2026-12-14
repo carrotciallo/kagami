@@ -121,6 +121,34 @@ TEST_CASE("swapchain survives extent changes, minimize and window recreation") {
     test::requireCleanValidation(*device);
 }
 
+TEST_CASE("a forced scRGB swapchain is created where the surface offers it") {
+    auto device = test::createDevice(rhi::DeviceDesc{.presentation = true});
+    rg::RenderGraph graph(device.get());
+    auto window = createWindow(256, 256);
+    auto swapchain =
+        device->createSwapchain(rhi::SwapchainDesc{.window = window->nativeHandle(),
+                                                   .extent = {.width = 256, .height = 256},
+                                                   .preferredEncoding = rhi::DisplayEncoding::Scrgb,
+                                                   .forceEncoding = true});
+    if (!swapchain) {
+        // Skipped: headless Weston and most SDR compositors expose only SRGB_NONLINEAR.
+        CHECK((swapchain.error().code == kagami::ErrorCode::Unsupported));
+        const std::string skipped = "scRGB swapchain skipped: " + swapchain.error().message;
+        MESSAGE(skipped);
+        return;
+    }
+    const rhi::SwapchainInfo info = device->swapchainInfo(*swapchain);
+    CHECK((info.encoding == rhi::DisplayEncoding::Scrgb));
+    CHECK((info.format == rhi::Format::Rgba16Float));
+    for (int frame = 0; frame < 3; ++frame) {
+        CHECK(
+            presentFrame(*device, graph, *window, *swapchain, {.width = 256, .height = 256}, 0.5F));
+    }
+    device->destroySwapchain(*swapchain);
+    test::unwrap(device->waitIdle(), "waitIdle");
+    test::requireCleanValidation(*device);
+}
+
 TEST_CASE("an HDR10 request resolves to a supported encoding") {
     auto device = test::createDevice(rhi::DeviceDesc{.presentation = true});
     rg::RenderGraph graph(device.get());
@@ -136,13 +164,15 @@ TEST_CASE("an HDR10 request resolves to a supported encoding") {
         if (device->optionalFeatures().hdrMetadata) {
             test::unwrap(device->setHdrMetadata(*swapchain, rhi::HdrMetadata{}), "setHdrMetadata");
         }
+    } else if (info.encoding == rhi::DisplayEncoding::Scrgb) {
+        CHECK((info.format == rhi::Format::Rgba16Float));
     } else {
         // Headless Weston exposes only SRGB_NONLINEAR: the request falls back to SDR.
         CHECK((info.format == rhi::Format::A2b10g10r10Unorm ||
                info.format == rhi::Format::Bgra8Unorm || info.format == rhi::Format::Rgba8Unorm));
     }
-    const std::string resolved = std::string("HDR10 request resolved to ") +
-                                 (info.encoding == rhi::DisplayEncoding::Hdr10 ? "HDR10" : "SDR");
+    const std::string resolved =
+        std::string("HDR10 request resolved to ") + std::string(rhi::toString(info.encoding));
     MESSAGE(resolved);
     for (int frame = 0; frame < 3; ++frame) {
         CHECK(

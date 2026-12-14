@@ -57,10 +57,16 @@ struct AcesParams {
     std::array<float, kAcesTableSize> reachM;
     std::array<Float3, kAcesTableSize> cusps; ///< (J, M, hue) of the display gamut cusp.
     std::array<float, kAcesTableSize> upperHullGamma;
+    Float3x3 limitToEncoding; ///< Limiting primaries -> encoding primaries (Rec.709 for SDR, Rec.2020 for HDR10 and scRGB), linear, column vector.
+    Float3x3 workingToEncoding; ///< Linear Rec.2020 -> encoding primaries, column vector (the AgX look).
+    Float3x3 agxInset; ///< AgX inset in linear Rec.2020, column vector (kagami/core/agx.hpp).
+    Float3x3 agxOutset;
+    float agxMidOutput; ///< AgX SDR curve value at mid-grey.
+    float agxMidSlope; ///< Slope of the AgX SDR curve at mid-grey, per unit scene-linear input.
 };
 
 static_assert(kIsGpuPod<AcesParams>);
-static_assert(sizeof(AcesParams) == 7588 && alignof(AcesParams) == 4);
+static_assert(sizeof(AcesParams) == 7740 && alignof(AcesParams) == 4);
 static_assert(offsetof(AcesParams, workingToAp0) == 0);
 static_assert(offsetof(AcesParams, ap0ToAp1) == 36);
 static_assert(offsetof(AcesParams, ap1ToAp0) == 72);
@@ -95,10 +101,16 @@ static_assert(offsetof(AcesParams, hueSearchUpper) == 344);
 static_assert(offsetof(AcesParams, reachM) == 348);
 static_assert(offsetof(AcesParams, cusps) == 1796);
 static_assert(offsetof(AcesParams, upperHullGamma) == 6140);
+static_assert(offsetof(AcesParams, limitToEncoding) == 7588);
+static_assert(offsetof(AcesParams, workingToEncoding) == 7624);
+static_assert(offsetof(AcesParams, agxInset) == 7660);
+static_assert(offsetof(AcesParams, agxOutset) == 7696);
+static_assert(offsetof(AcesParams, agxMidOutput) == 7732);
+static_assert(offsetof(AcesParams, agxMidSlope) == 7736);
 
 namespace reflection {
 
-inline constexpr std::array<reflect::FieldInfo, 34> kAcesParamsFields{{
+inline constexpr std::array<reflect::FieldInfo, 40> kAcesParamsFields{{
     {.name = "workingToAp0", .kind = reflect::FieldKind::Float3x3, .offset = 0, .size = 36, .count = 0},
     {.name = "ap0ToAp1", .kind = reflect::FieldKind::Float3x3, .offset = 36, .size = 36, .count = 0},
     {.name = "ap1ToAp0", .kind = reflect::FieldKind::Float3x3, .offset = 72, .size = 36, .count = 0},
@@ -133,8 +145,14 @@ inline constexpr std::array<reflect::FieldInfo, 34> kAcesParamsFields{{
     {.name = "reachM", .kind = reflect::FieldKind::Float, .offset = 348, .size = 1448, .count = 362},
     {.name = "cusps", .kind = reflect::FieldKind::Float3, .offset = 1796, .size = 4344, .count = 362},
     {.name = "upperHullGamma", .kind = reflect::FieldKind::Float, .offset = 6140, .size = 1448, .count = 362},
+    {.name = "limitToEncoding", .kind = reflect::FieldKind::Float3x3, .offset = 7588, .size = 36, .count = 0},
+    {.name = "workingToEncoding", .kind = reflect::FieldKind::Float3x3, .offset = 7624, .size = 36, .count = 0},
+    {.name = "agxInset", .kind = reflect::FieldKind::Float3x3, .offset = 7660, .size = 36, .count = 0},
+    {.name = "agxOutset", .kind = reflect::FieldKind::Float3x3, .offset = 7696, .size = 36, .count = 0},
+    {.name = "agxMidOutput", .kind = reflect::FieldKind::Float, .offset = 7732, .size = 4, .count = 0},
+    {.name = "agxMidSlope", .kind = reflect::FieldKind::Float, .offset = 7736, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kAcesParamsInfo{.name = "AcesParams", .size = 7588, .alignment = 4, .fields = kAcesParamsFields};
+inline constexpr reflect::TypeInfo kAcesParamsInfo{.name = "AcesParams", .size = 7740, .alignment = 4, .fields = kAcesParamsFields};
 
 /// Every struct of engine/shader_lib/schema/aces.json, in declaration order.
 inline constexpr std::array<const reflect::TypeInfo*, 1> kAcesTypes{{

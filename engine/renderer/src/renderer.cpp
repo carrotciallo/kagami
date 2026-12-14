@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-#include "aces.hpp"
 #include "renderer_impl.hpp"
 
-#include <kagami/core/color.hpp>
 #include <kagami/core/error.hpp>
 #include <kagami/renderer/renderer.hpp>
 
@@ -11,7 +9,6 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
-#include <cstring>
 #include <memory>
 #include <span>
 #include <utility>
@@ -43,22 +40,6 @@ Result<std::unique_ptr<Renderer>> Renderer::create(rhi::Device& device, const Re
     }
     impl->clampSampler = *clampSampler;
 
-    // Display limits of the two outputs (Charter §11.3): SDR 100 cd/m² Rec.709, HDR10
-    // 1000 cd/m² Rec.2020.
-    const std::array<gpu::AcesParams, 2> params{detail::makeAcesParams(100.0, color::kRec709),
-                                                detail::makeAcesParams(1000.0, color::kRec2020)};
-    for (std::size_t i = 0; i < params.size(); ++i) {
-        auto buffer = device.createBuffer(rhi::BufferDesc{.size = sizeof(gpu::AcesParams),
-                                                          .usage = rhi::BufferUsage::Storage,
-                                                          .location = rhi::MemoryLocation::Upload,
-                                                          .category = rhi::MemoryCategory::Staging,
-                                                          .debugName = "aces_params"});
-        if (!buffer) {
-            return std::unexpected(buffer.error());
-        }
-        impl->aces[i] = *buffer;
-        std::memcpy(device.mappedBytes(*buffer).data(), &params[i], sizeof(gpu::AcesParams));
-    }
     auto luts = device.createBuffer(
         rhi::BufferDesc{.size = std::uint64_t{gpu::kBsdfLutFloats} * sizeof(float),
                         .usage = rhi::BufferUsage::Storage,

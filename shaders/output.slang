@@ -1,20 +1,40 @@
 // SPDX-License-Identifier: Apache-2.0
 // Display rendering transform and output encoding (Charter §11.2, §13 stages 6 and 8).
-//   drtMain:    scene radiance (linear Rec.2020 nits) x exposure -> AP0 -> ACES 2.0 Output
-//               Transform -> HUDlessColor: display-referred linear light in the output primaries
-//               (Rec.709 for SDR, Rec.2020 for HDR10), in cd/m^2.
-//   encodeMain: the single output encoding: sRGB (SDR, 100 cd/m^2 white) or ST 2084 PQ (HDR10).
+//   drtMain:    scene radiance (linear Rec.2020 nits) x exposure x vignette -> ACES 2.0 Output
+//               Transform or AgX (docs/rendering.md §10.3) -> HUDlessColor: display-referred
+//               linear light in the output primaries (Rec.709 for SDR, Rec.2020 for HDR10 and
+//               scRGB), in cd/m^2.
+//   encodeMain: the single output encoding: sRGB (SDR, 100 cd/m^2 white), ST 2084 PQ (HDR10) or
+//               scRGB (linear Rec.709, 1.0 per 80 cd/m^2, negative values kept).
 // Mirror-0 has no UI target, so stage 7 composition is the identity (docs/prototype.md §6).
 
 import "kagami/shader_lib/aces.slang";
 import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
 import "common/aces.slang";
+import "common/agx.slang";
 import "common/color.slang";
 import "common/random.slang";
 import "kagami/shader_lib/passes.slang";
 
 [[vk::push_constant]] ConstantBuffer<DrtParams> gDrt;
+
+// ACES 2.0 renders into the limiting primaries; convert to the encoding's primaries.
+float3 acesDisplay(float3 scene, AcesParams* p)
+{
+    float3 limited = max(acesOutputTransformFwd(mul(p.workingToAp0, scene), p), float3(0.0));
+    return mul(p.limitToEncoding, limited) * kAcesRefLuminance;
+}
+
+// AgX renders Rec.2020; SDR scales its [0, 1] range to 100 cd/m^2 and clips to Rec.709.
+float3 agxDisplay(float3 scene, AcesParams* p)
+{
+    if (p.peakLuminance <= kAcesRefLuminance)
+    {
+        return clamp(mul(p.workingToEncoding, agxSdr(scene, p)), 0.0, 1.0) * kAcesRefLuminance;
+    }
+    return mul(p.workingToEncoding, agxHdr(scene, p.peakLuminance, p));
+}
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -40,8 +60,15 @@ void drtMain(uint3 id : SV_DispatchThreadID)
     else
     {
         float3 scene = gStorageTextures[gDrt.radiance][id.xy].rgb * frame.exposure;
-        float3 aces = mul(gDrt.aces.workingToAp0, scene);
-        display = max(acesOutputTransformFwd(aces, gDrt.aces), float3(0.0)) * kAcesRefLuminance;
+        if (gDrt.vignette > 0.0)
+        {
+            // cos^4 of the angle off the view axis, raised to the strength (§11).
+            float2 ndc = (float2(id.xy) + 0.5) / float2(frame.nativeExtent) * 2.0 - 1.0;
+            float2 slope = ndc * gDrt.tanHalfFov;
+            float cosine2 = 1.0 / (1.0 + dot(slope, slope));
+            scene *= pow(cosine2, 2.0 * gDrt.vignette);
+        }
+        display = gDrt.look == kLookAgx ? agxDisplay(scene, gDrt.aces) : acesDisplay(scene, gDrt.aces);
     }
     gStorageTextures[gDrt.hudless][id.xy] = float4(display, 1.0);
 }
@@ -70,6 +97,10 @@ void encodeMain(uint3 id : SV_DispatchThreadID)
     if (gEncode.encoding == kEncodingPq)
     {
         encoded = float3(pqEncode(nits.r), pqEncode(nits.g), pqEncode(nits.b));
+    }
+    else if (gEncode.encoding == kEncodingScrgb)
+    {
+        encoded = mul(kRec2020ToRec709, nits) / 80.0;
     }
     else
     {

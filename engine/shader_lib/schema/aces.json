@@ -171,6 +171,35 @@
           "name": "upperHullGamma",
           "type": "float",
           "count": "kAcesTableSize"
+        },
+        {
+          "name": "limitToEncoding",
+          "type": "float3x3",
+          "doc": "Limiting primaries -> encoding primaries (Rec.709 for SDR, Rec.2020 for HDR10 and scRGB), linear, column vector."
+        },
+        {
+          "name": "workingToEncoding",
+          "type": "float3x3",
+          "doc": "Linear Rec.2020 -> encoding primaries, column vector (the AgX look)."
+        },
+        {
+          "name": "agxInset",
+          "type": "float3x3",
+          "doc": "AgX inset in linear Rec.2020, column vector (kagami/core/agx.hpp)."
+        },
+        {
+          "name": "agxOutset",
+          "type": "float3x3"
+        },
+        {
+          "name": "agxMidOutput",
+          "type": "float",
+          "doc": "AgX SDR curve value at mid-grey."
+        },
+        {
+          "name": "agxMidSlope",
+          "type": "float",
+          "doc": "Slope of the AgX SDR curve at mid-grey, per unit scene-linear input."
         }
       ]
     }

@@ -60,6 +60,7 @@ Result<renderer::FrameReadback> Session::renderView(renderer::Readback readbacks
     desc->giRate = giRate_;
     desc->bloom = bloom_;
     desc->flare = flare_;
+    desc->vignette = vignette_;
     const bool internalReadback = has(readbacks, renderer::Readback::Motion) ||
                                   has(readbacks, renderer::Readback::Visibility) ||
                                   has(readbacks, renderer::Readback::Depth);
@@ -67,10 +68,12 @@ Result<renderer::FrameReadback> Session::renderView(renderer::Readback readbacks
         desc->upscaling = upscaling_;
     }
     desc->resetHistory = desc->resetHistory || forceReset;
-    const renderer::FrameTarget target{.extent = extent_,
-                                       .encoding = rhi::DisplayEncoding::Sdr,
-                                       .readbacks = readbacks,
-                                       .pickPixel = pickPixel};
+    const renderer::FrameTarget target{
+        .extent = extent_,
+        .encoding = rhi::DisplayEncoding::Sdr,
+        .readbacks = readbacks,
+        .pickPixel = pickPixel,
+        .displayTransform = renderer::drtPreset(renderer::DrtPreset::Sdr, look_, 0.0, {})};
     if (auto rendered = targets_.renderer->renderFrame(*desc, target); !rendered) {
         return std::unexpected(rendered.error());
     }
