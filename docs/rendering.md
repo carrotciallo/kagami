@@ -1866,23 +1866,24 @@ Ray-traced disk-projection sampling of a Burley normalized-diffusion profile
   `kMaterialSubsurface`.
   - It reads x_o from the G-buffer and the untextured mean free path from the extension, so it
     needs no material evaluation.
-  - It takes 2 probes per pixel. Each exit gets one §4.1 NEE sample with its interpolated normal,
+  - It takes 1 probe per pixel. Each exit gets one §4.1 NEE sample with its interpolated normal,
     plus the radiance cache divided by x_o's diffuse albedo.
   - The result replaces the diffuse signal of the pixel, so whatever DI and GI added through the
     Lambert lobe is discarded. The specular signal stays.
-  - Cost: 0.87 ms at 1080p with every pixel subsurface (RX 7900 XT), about four rays per pixel;
-    `gi_trace` is 1.22 ms on the same frame.
-  - One probe halves the cost, and its Mean (no denoiser) is still within 0.6 % of the reference.
-    The denoised Temporal result, however, reads 20 % dark: the denoiser darkens noisy input
-    (#58). Two probes keep that loss at 4 %.
+  - Cost: about two rays per pixel. With 2 probes it was 0.87 ms at 1080p with every pixel
+    subsurface (RX 7900 XT; `gi_trace` 1.22 ms on the same frame). On the A4 scene (`kagami_mirror0
+    --perf`, 720p internal) the pass takes 0.075 ms with 1 probe against 0.115 ms with 2.
+  - Two probes used to be needed because the denoiser darkened the noisy one-probe signal by 20 %
+    (#58). Since the heavy-tail fix in `dn_temporal` (#147), the gate below reads the denoised
+    Temporal result within 0.7 % (backlit) and 2.7 % (front) of the reference with 1 probe.
 - **Limits**: cache training, GI secondary hits and the translucent pass still shade subsurface
   materials as Lambert. Diffuse transmission on a subsurface material is dropped in real time.
 - **Lower tiers**: `FrameDesc::subsurface` off (Medium and Low) keeps the Lambert lobe.
 
 **Gate** ("M6 subsurface gate"): a 1 cm slab with a red-heavy mean free path (3 / 1.5 / 0.8 cm),
 lit by the sun from behind and then from the front. The real-time mean luminance must be within
-5 % of the reference's. On the RX 7900 XT, lit from behind: 1.208 against 1.258 (−4.0 %), and
-0.015 without SSS. Lit from the front: 1.876 against 1.903 (−1.4 %).
+5 % of the reference's. On the RX 7900 XT with 1 probe, lit from behind: 1.250 against 1.258
+(−0.7 %), and 0.015 without SSS. Lit from the front: 1.851 against 1.903 (−2.7 %).
 
 ### Ray-visible decals
 
