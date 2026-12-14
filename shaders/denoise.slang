@@ -17,12 +17,15 @@ import "common/signals.slang";
 [[vk::push_constant]] ConstantBuffer<DenoiseTemporalParams> gTemporal;
 
 static const float kFireflySigmas = 6.0;
+static const float kFireflyHistoryScale = 16.0;
 static const float kDiffuseMaxLength = 32.0;
 // ReSTIR temporal reuse correlates consecutive frames (GI confidence cap 30), so a long history holds
 // far fewer independent samples than its length: the filter variance divides by at most this.
 static const float kVarianceMaxLength = 12.0;
 static const float kFastMaxLength = 3.0;
-static const float kAntilagSigmas = 2.0;
+static const float kAntilagSigmas = 3.0;
+static const float kSpatialStepRelMin = 0.15;
+static const float kSpatialStepMaxCv2 = 0.1;
 // A non-finite input is replaced by 0 and restarts the pixel's history.
 struct PreparedSignal
 {
@@ -95,15 +98,16 @@ TemporalOut temporalSignal(PreparedSignal input, uint slowIn, float2 fastIn, flo
         history.rgb *= exposureRatio;
     }
     float length = history.a * lengthScale;
-    // An isolated sun sample can be the only nonzero contribution in a 3×3 block. Trust
-    // repeated returns at this pixel even when all eight neighbors happen to be dark.
+    // Heavy-tailed diffuse (indirect bounces, SSS) and sparse specular returns can be the only
+    // bright sample in a 3×3 block. Once history exists, floor the firefly clamp by temporal
+    // moments and the stabilized mean so legitimate tail samples are not clipped to dark neighbors.
     float mean = input.moments.x;
     float spatialVariance = max(input.moments.y - mean * mean, 0.0);
     float previousVariance = max(momentsIn.y - momentsIn.x * momentsIn.x, 0.0);
     float limit = mean + kFireflySigmas * sqrt(spatialVariance);
-    if (sparse && length > 0.0)
+    if (length > 0.0)
     {
-        limit = max(limit, 10.0 * (max(momentsIn.x, luminance(stable)) + sqrt(previousVariance)));
+        limit = max(limit, kFireflyHistoryScale * (max(momentsIn.x, luminance(stable)) + sqrt(previousVariance)));
     }
     if (l > limit)
     {
@@ -134,17 +138,18 @@ TemporalOut temporalSignal(PreparedSignal input, uint slowIn, float2 fastIn, flo
     float sampleVariance = max(m.y - m.x * m.x, 0.0);
     spatialVariance = max(spatial.y - spatial.x * spatial.x, 0.0);
 
-    // Fast EMA alpha=1/3 has variance v/5 for IID inputs. A single dark 3×3 block is
-    // not evidence of a light switch on a glossy lobe: include both temporal estimates
-    // and require spatial corroboration. Keep the original quick response on diffuse.
-    float variance = min(min(sampleVariance, previousVariance), spatialVariance);
-    float threshold = kAntilagSigmas * sqrt(variance / min(length + 1.0, kFastMaxLength));
+    // Fast EMA alpha=1/3 has variance v/5 for IID inputs. Taking the minimum of temporal and 3×3
+    // spatial variance is biased low on heavy-tailed signals and resets history preferentially on
+    // downward noise excursions: use both temporal estimates and require spatial sign agreement.
+    // On non-sparse signals, a moving shadow leaves temporal variance inflated after the step;
+    // detect a clean step when the 3×3 neighborhood agrees tightly (low spatial CV) and |slow - fast|
+    // exceeds both 3 spatial standard errors and a 15% relative change.
     float ls = luminance(slow);
-    if (sparse)
-    {
-        threshold = 3.0 * sqrt(max(previousVariance, sampleVariance) / 5.0 + spatialVariance / 9.0);
-    }
-    if (abs(ls - fast) > threshold && (!sparse || (fast - ls) * (spatial.x - ls) > 0.0))
+    float threshold = kAntilagSigmas * sqrt(max(previousVariance, sampleVariance) / 5.0 + spatialVariance / 9.0);
+    float spatialThreshold = max(kAntilagSigmas * sqrt(spatialVariance / 5.0), kSpatialStepRelMin * max(ls, fast));
+    bool spatialStep = !sparse && abs(ls - fast) > spatialThreshold &&
+                       spatialVariance < kSpatialStepMaxCv2 * spatial.x * spatial.x;
+    if ((abs(ls - fast) > threshold || spatialStep) && (fast - ls) * (spatial.x - ls) > 0.0)
     {
         slow = ls > 0.0 ? min(slow * (fast / ls), float3(kMaxSignal)) : x;
         newLength = min(newLength, kFastMaxLength);

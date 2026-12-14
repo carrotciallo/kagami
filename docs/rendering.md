@@ -830,27 +830,30 @@ from cancelling two rounded values.
        distance that drives the motion is the fraction blended 1:3 with the previous fast one, so
        one sky miss does not pull a nearby reflection to infinity.
    - **Firefly limit** (2026-12-14): `mean + 6σ` of the 8 neighbors; 3σ clipped the upper tail
-     of stationary GI samples (1.3–2 SDR levels darker walls in mirror0). On 1-spp glossy (and
-     diffuse-transmission) signals a lone sun return is often the only nonzero sample of its 3×3
-     block, so there the limit is raised to at least `10 · (max(m1, stable) + σ_temporal)` once the
-     pixel has history. The 3×3 limit alone darkened the reflected sunlit floor of
-     gallery_anisotropy from SDR 83 (Converge) to 63; Zirr et al. 2018 describe the same bias.
+     of stationary GI samples (1.3–2 SDR levels darker walls in mirror0). Once a pixel has history
+     (`length > 0`), the limit is raised to at least `16 · (max(m1, stable) + σ_temporal)` for
+     every signal (previously `10 · ...` on sparse signals only). Heavy-tailed diffuse signals
+     (indirect bounces, SSS) and 1-spp glossy returns can be the only bright sample in a 3×3
+     block; the 3×3 limit alone darkened the reflected sunlit floor of gallery_anisotropy from
+     SDR 83 (Converge) to 63 (Zirr et al. 2018) and clipped the upper tail of noisy diffuse input.
    - **History fix** on sparse signals: the slow history starts from the reprojected stabilizer
      output, weighted `lerp(0.7, 0.025, length / 6)`, so a pixel that has not yet sampled the
      light does not sit at black.
-   - **Antilag**: if `|slow − fast| > 2σ` (luminance), rescale slow onto fast and cut the history
-     length to the fast cap. On sparse signals (glossy specular, diffuse transmission) the
-     threshold is `3 · sqrt(max(v_prev, v_sample) / 5 + v_spatial / 9)` (the fast EMA of i.i.d.
-     samples has variance v/5), and the step must agree in sign with the 3×3 mean: the least of
-     three variances below is biased low on heavy-tailed samples and reset the history every few
-     frames. Elsewhere, as built (M4):
-     - `σ = sqrt(v / min(length + 1, 3))`, where `v` is the least of the updated temporal variance,
-       the variance before this sample, and the current 3×3 spatial variance. After a lighting
-       step the temporal moments mix both levels, so their variance grows with the step itself
-       and hid the lag; the pre-sample variance detects a brightening, the spatial one a
-       darkening.
-     - Slow is rescaled onto fast rather than clamped to the band edge, which left a 2σ bias that
-       the restarted average shed only harmonically.
+   - **Antilag** (updated 2026-12-14, #58): rescale slow onto fast and cut the history length to
+     the fast cap (3) when `(fast − slow) · (spatial − slow) > 0` and either:
+     - `|slow − fast| > 3 · sqrt(max(v_prev, v_sample) / 5 + v_spatial / 9)` (the fast EMA of
+       i.i.d. samples has variance `v / 5`); or
+     - on non-sparse signals, `|slow − fast| > max(3 · sqrt(v_spatial / 5), 0.15 · max(slow, fast))`
+       with `v_spatial < 0.1 · spatial²` (a spatially tight 3×3 neighborhood where the pixel's own
+       fast history has moved by at least 15 % and 3σ away from `slow`, catching moving shadows
+       after a transition has inflated temporal variance without false-triggering on static shadow
+       edges, smooth gradients, heavy-tailed noise, or zero blocks).
+     Previously, non-sparse diffuse used `2 · sqrt(min(v_sample, v_prev, v_spatial) / min(length + 1, 3))`
+     without spatial sign agreement. On heavy-tailed diffuse inputs, the 9-sample `v_spatial` is
+     biased low and positively correlated with luminance, so antilag fired preferentially on
+     downward fluctuations, cutting history length to 3 every few frames and amplifying both noise
+     and the downstream À-Trous asymmetry. Slow is still rescaled onto fast rather than clamped to
+     the band edge, which left a 2σ bias that the restarted average shed only harmonically.
    - Diffuse hit distance is averaged over the history (finite values only), so one GI ray into
      the adjacent wall of a crease does not shrink the filter radius for a frame and leave 1 px
      specks. The filter variance divides the sample variance by `min(length, 12)`, not the
@@ -882,23 +885,56 @@ from cancelling two rounded values.
 
 **Opaque control (#58, RX 7900 XT, 480×270)**. Ratios to Converge-1024, by reference instance,
 capped at four times its median. Mean bypasses both filters; the 16-frame Mean follows 48
-Temporal warm-up frames. Temporal rows average frames 49–64. TAAU runs at scale 1.
+Temporal warm-up frames. Temporal rows average frames 49–64 (and steady-state frames 193–256).
+TAAU runs at scale 1.
 
 | Path | Floor | Smooth | Frosted | Rough | Box | Floor umbra |
 |---|---:|---:|---:|---:|---:|---:|
-| Mean, last 16 | 0.990 | 0.991 | 0.991 | 0.994 | 0.979 | 0.874 |
+| Mean, frames 49–64 (after 48 warm-up) | 0.990 | 0.991 | 0.991 | 0.994 | 0.979 | 0.874 |
+| Mean, frames 193–256 (after 192 warm-up) | 0.997 | 0.995 | 0.996 | 0.998 | 0.997 | 0.970 |
 | Mean, 1024 | 0.997 | 0.995 | 0.996 | 0.999 | 0.997 | 0.968 |
-| NoUpscale, centre only → bounded tap | 0.982 → 0.984 | 0.985 → 0.985 | 0.983 → 0.984 | 0.989 → 0.990 | 0.969 → 0.971 | 0.839 → 0.844 |
-| TAAU, centre only → bounded tap | 0.980 → 0.982 | 0.976 → 0.977 | 0.977 → 0.977 | 0.978 → 0.978 | 0.962 → 0.964 | 0.841 → 0.847 |
+| NoUpscale 49–64, PR #138 → unified `dn_temporal` | 0.984 → 0.980 | 0.985 → 0.984 | 0.984 → 0.982 | 0.990 → 0.988 | 0.971 → 0.965 | 0.844 → 0.826 |
+| TAAU 49–64, PR #138 → unified `dn_temporal` | 0.982 → 0.978 | 0.977 → 0.975 | 0.977 → 0.976 | 0.978 → 0.976 | 0.964 → 0.957 | 0.847 → 0.831 |
+| NoUpscale 193–256, PR #138 → unified `dn_temporal` | 0.992 → 0.992 | 0.991 → 0.992 | 0.991 → 0.991 | 1.000 → 1.000 | 0.990 → 0.992 | 0.967 → 0.972 |
+| TAAU 193–256, PR #138 → unified `dn_temporal` | 0.992 → 0.993 | 0.987 → 0.987 | 0.988 → 0.988 | 0.994 → 0.994 | 0.986 → 0.987 | 0.994 → 1.001 |
 
 The umbra uses its own median and the glass shadow gate's mask (2085 floor pixels below 0.01
-in the direct-only opaque reference). With glass restored its TAAU ratio is 1.044 → 1.046.
-On the opaque control, replacing f16 denoiser histories with f32 recovered 0.002–0.003 per
-object with TAAU; dropping just the luminance weight in §7.1 recovered less than 0.0003.
-Neither explains the raw umbra deficit. Without GI temporal reuse the last-16 Mean there rose
-from 0.874 to 0.927, but at 1024 frames the difference narrowed to 0.968 vs 0.975. Forcing
-secondary cache lookups to miss lowered the last-16 result to 0.856. The filter change does
-not change cache training, reservoir reuse or the residual bias in indirect light.
+in the direct-only opaque reference). With glass restored its TAAU ratio is 1.046 → 1.043
+(NoUpscale 0.985 → 0.976). The frames 49–64 umbra deficit is dominated by cold-start GI and
+radiance-cache warm-up lag: by frames 193–256 Mean rises from 0.874 to 0.970 and TAAU reaches
+1.001 (NoUpscale 0.972). The slightly lower 49–64 umbra after fixing antilag reflects the 32-frame
+EMA no longer being reset to length 3 by noise during warm-up.
+
+**Noisy heavy-tailed diffuse ablation (#58, RX 7900 XT, 480×270)**. A uniformly lit matte quad
+with exact unit-mean i.i.d. heavy-tailed multipliers injected into `addDiffuse`, comparing
+frames 65–128 of `Accumulation::Temporal` against 256-frame `Accumulation::Mean` (which stays
+unbiased at 0.9621–0.9629 against the noiseless luminance). `Lognormal(1.4)` has CV 2.47;
+`SparseExp(0.25)` draws `Exp(1)/0.25` with probability 0.25 and 0 otherwise (CV 2.65).
+
+| Signal / ablation | NoUpscale / Mean (noise) | TAAU / Mean (noise) |
+|---|---:|---:|
+| `Lognormal(1.4)` 1 spp, baseline | 0.8007 (0.0484) | 0.7949 (0.0311) |
+| — `dn_temporal` firefly clamp off | 0.8759 (0.0588) | 0.8688 (0.0342) |
+| — `dn_temporal` antilag off | 0.8313 (0.0115) | 0.8296 (0.0093) |
+| — `dn_temporal` firefly + antilag off | 0.9760 (0.0159) | 0.9742 (0.0124) |
+| — `dn_atrous` unbounded tap scale (with firefly + antilag off) | 0.9975 (0.0174) | 0.9956 (0.0138) |
+| — `dn_stabilize` clamp off (baseline `dn_temporal`) | 0.8039 (0.0469) | 0.7985 (0.0276) |
+| — TAAU Karis weight / variance clip off (baseline `dn_temporal`) | 0.8007 (0.0484) | 0.7950 / 0.7945 |
+| `Lognormal(1.4)` 1 spp, unified `dn_temporal` | 0.9712 (0.0161) | 0.9687 (0.0125) |
+| `Lognormal(1.4)` 2 spp, baseline → unified `dn_temporal` | 0.8881 → 0.9821 (0.0403 → 0.0124) | 0.8837 → 0.9800 (0.0265 → 0.0096) |
+| `SparseExp(0.25)` 1 spp, baseline → unified `dn_temporal` | 0.6359 → 0.9849 (0.0904 → 0.0210) | 0.6276 → 0.9824 (0.0607 → 0.0163) |
+| `SparseExp(0.25)` 2 spp, baseline → unified `dn_temporal` | 0.8838 → 0.9920 (0.0670 → 0.0144) | 0.8788 → 0.9902 (0.0464 → 0.0113) |
+| `Exp(1)` 1 spp, baseline → unified `dn_temporal` | 0.9953 → 0.9948 (0.0300 → 0.0076) | 0.9930 → 0.9933 (0.0210 → 0.0061) |
+
+The remaining 1–2 % deficit on 1-spp heavy-tailed diffuse sits in the `0.25 · l_c` cap on the
+diffuse À-Trous tap scale (which keeps the glass umbra below 1.05; raising the cap to `0.5 · l_c`
+or `1.5 · 4σ_centre` pushes glass umbra TAAU to 1.051–1.060) plus ~0.2 % f16 rounding in
+`dn_stabilize` and `taau`. On the opaque control, replacing f16 denoiser histories with f32
+recovered 0.002–0.003 per object with TAAU; dropping just the luminance weight in §7.2 recovered
+less than 0.0003. Without GI temporal reuse the last-16 Mean in the umbra rose from 0.874 to
+0.927, narrowing to 0.968 vs 0.975 at 1024 frames. Forcing secondary cache lookups to miss
+lowered the last-16 result to 0.856. The denoiser changes do not alter cache training, reservoir
+reuse or the residual warm-up lag in indirect light.
 
 ### 6.3 Denoiser gates
 
