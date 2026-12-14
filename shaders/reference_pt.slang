@@ -50,8 +50,10 @@ import "kagami/shader_lib/passes.slang";
 
 // Scattering vertices on non-transmissive surfaces. Dielectric interface events (refraction and
 // internal reflection) have their own budget: rough glass traps paths by total internal
-// reflection, and truncating them at 8 would cost the rough-glass furnace several percent.
-static const uint kMaxBounces = 8;
+// reflection, and truncating them at 8 would cost the rough-glass furnace several percent. The
+// 64-vertex bounds are loop safety caps only: Russian roulette from vertex 3 terminates paths far
+// earlier, while an 8-vertex cap truncated high-albedo enclosed rooms by ~15% (#58).
+static const uint kMaxBounces = 64;
 static const uint kMaxInterfaceEvents = 64;
 static const uint kRouletteBounce = 3;
 // Surfaces a single ray segment may pass through (stochastic transparency, cutouts, glass for
