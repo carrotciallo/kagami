@@ -539,7 +539,8 @@ only further bounces from the cache.
   bounce below, capped means rose from 0.959 to 0.971 on the floor, 0.943–0.949 to
   0.964/0.972/0.969 on the spheres and 0.905 to 0.962 on the box (#58). Sharper TAAU (§7.1,
   `dn_temporal` on the unjittered grid) stopped the lit floor bleeding into them: 0.968, 0.963,
-  0.970, 0.958 and 0.958 in the same order. See §6.2 for the current breakdown.
+  0.970, 0.958 and 0.958 in the same order. Lower bounds are 0.96, 0.955, 0.955, 0.955 and 0.95;
+  all upper bounds remain 1.05. See §6.2 for the current breakdown.
 - Each vertex adds its indirect estimate, as `uint32` fixed point, to a staging accumulation buffer
   (32 MiB) with `InterlockedAdd`.
 - `cache_resolve` folds the staging sums into an EMA capped at 32 samples, clears the staging
