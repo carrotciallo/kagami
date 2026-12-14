@@ -32,15 +32,16 @@ This roadmap orders the work defined in [ARCHITECTURE_CHARTER.md](../ARCHITECTUR
 | 8 | Text & UI | 5a, 7a | CJK/RTL text & IME, linear UI composition, retained UI |
 | 9a | Animation & GPU Skinning | 5a, 5b, 7a, 7b | Once-per-frame GPU skinning, motion vectors & BLAS refit without ghosting |
 | 9b | Audio & RT Acoustics | 5a, 5b, 7b | Real-time audio thread, Steam Audio DSP, acoustic rays |
+| 9c | Gameplay Foundations | 5a, 5b, 6, 9a, 9b | Physics completion, navigation, animation state machines, cameras, gameplay framework |
 | 10a | Vendor Adapters & Windows Parity | 6, 7a, 7b, 8, 9a, 9b | Optional FSR/DLSS/XeSS-SR, FG, low-latency; physical Windows RT-GPU parity |
-| 10b | Shipping Export, Save/Settings & Compliance | 5a, 6, 7b, 8, 9a, 9b, 10a | Standalone Windows & Linux packaging, Release stripping, notices/credits, save/settings & pipeline warmup |
+| 10b | Shipping Export, Save/Settings & Compliance | 5a, 6, 7b, 8, 9a, 9b, 9c, 10a | Standalone Windows & Linux packaging, Release stripping, notices/credits, save/settings & pipeline warmup |
 | 11 | Showcase Game | 0–10b | End-to-end proof of all mandatory engine features in a genuinely fun, exportable Windows & Linux game |
 | T2 | Tier 2 GPU Simulation (optional) | 5b, 7b | AVBD / MLS-MPM, benchmark-gated |
 | R | Research Tracks (continuous) | — | Charter §23 items, never blocking |
 
 Pure 2D, HD-2D and Box2D are deferred to engine v2 (see *Engine v2 — Pure 2D, HD-2D & Box2D* below) and are not part of Phases 0–11.
 
-Phases follow the `Depends on` column above; independent phases may overlap only where every listed input is complete. Phase 11 closes after all earlier numbered phases (`0–10b`) are complete.
+Phases follow the `Depends on` column above; independent phases may overlap only where every listed input is complete. Phase 11 closes after all earlier numbered phases (`0–10b`, including 9c) are complete; its G0 prototype may start once 9c's physics items land (RFC 0004 §9).
 
 ---
 
@@ -312,6 +313,26 @@ A recorded LLM-driven session (Claude over stdio, `kagami_mirror0 --offscreen --
 
 ---
 
+## Phase 9c — Gameplay Foundations
+
+**Goal**: The gameplay systems a complete engine needs whatever game is built on it. The scope comes from [RFC 0004](./rfc/0004-showcase-game.md) §7; the physics part will be refined by the 2026-12-15 physics audit.
+
+- Physics completion: cooked convex-hull and triangle-mesh colliders, sensors/triggers with enter/exit events, collision layers and filters, fixed/hinge/slider/distance joints with motors and limits, physics material table.
+- Navigation: cooked navmeshes (Recast/Detour candidate), deterministic path queries and steering in the tick, rebuild on committed edits.
+- Animation gameplay layer on 9a: state machine with blending, root motion, animation events, two-bone/foot IK.
+- Camera system: orbit/follow/diorama cameras with collision; scripted shots and a simple sequencer.
+- Gameplay framework: runtime prefab instantiation from Luau, level load/unload/transitions with a loading screen, gameplay events (contacts, triggers, animation events) to Luau, timers, save/load hooks for 10b.
+- Gameplay audio on 9b: buses, music states, sound events.
+
+**Exit criteria**
+- Every item above has a deterministic replay test and a rollback test (rule 6).
+- A gray-box sample diorama in the engine repository exercises all six areas.
+- MCP tools expose every new component.
+
+**Dependencies to approve**: Recast/Detour (or an alternative chosen by the physics audit).
+
+---
+
 ## Phase 10a — Vendor Adapters & Windows Parity
 
 - Adapters inside `engine/rhi/src/` per Charter §12 per-OS availability: FSR-SR, DLSS-SR/RR via NGX, `VK_NV_low_latency2`, `VK_AMD_anti_lag` on Linux and Windows; FSR-FG (Windows; Linux/Wayland FidelityFX swapchain proxy verified if supported, else listed unverified with exact reason), XeSS-SR (Vulkan, supports AMD/NVIDIA/Intel via DP4a/XMX) and DLSS-FG (Streamline) on Windows. (XeSS-FG and XeLL remain out of scope until Intel ships a Vulkan API; Linux XeSS-SR remains out of scope until Intel ships native Linux `.so` binaries.)
@@ -346,7 +367,7 @@ A recorded LLM-driven session (Claude over stdio, `kagami_mirror0 --offscreen --
 
 ## Phase 11 — Showcase Game
 
-**Goal**: Build a complete, playable game with Kagami Engine that demonstrates all delivered mandatory engine features (Phases 0–10b), is genuinely fun to play, and exports via Phase 10b as standalone finished builds runnable on both Windows and Linux. The specific game design is intentionally left open.
+**Goal**: Build a complete, playable game with Kagami Engine that demonstrates all delivered mandatory engine features (Phases 0–10b), is genuinely fun to play, and exports via Phase 10b as standalone finished builds runnable on both Windows and Linux. The design is "Prism Atelier", a diorama light-routing puzzle game with time-loop echoes ([RFC 0004](./rfc/0004-showcase-game.md)). It lives in a separate repository that consumes the engine (RFC 0004 §8), uses a physically based realistic art direction, and starts with the G0 beam prototype as soon as Phase 9c's physics items land.
 
 **Exit criteria**
 - Feature coverage matrix maps every delivered mandatory engine feature (Phases 0–10b, excluding optional Phase T2 and Research Tracks; vendor SDK adapters capability-gated with engine baseline fallback) to a concrete playable moment in the game.
