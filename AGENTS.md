@@ -166,6 +166,6 @@ Each module under `engine/<module>/` MUST separate public headers from private i
 3. **Credential Hygiene**: Never read, echo, log, hardcode, or commit API keys, tokens (e.g., `GH_TOKEN`), passwords, or private paths.
 4. **Atomic Conventional Commits**:
    - Write concise commit messages in English following Conventional Commits:
-     - `feat(<scope>): ...` | `fix(<scope>): ...` | `refactor(<scope>): ...` | `perf(<scope>): ...` | `test(<scope>): ...` | `build(<scope>): ...` | `ci(<scope>): ...` | `docs(<scope>): ...` | `chore(<scope>): ...`
+     - `feat(<scope>): ...` | `fix(<scope>): ...` | `refactor(<scope>): ...` | `perf(<scope>): ...` | `test(<scope>): ...` | `build(<scope>): ...` | `ci(<scope>): ...` | `docs(<scope>): ...` | `style(<scope>): ...` (formatting only, no behaviour change) | `chore(<scope>): ...`
    - Valid `<scope>` examples: `core`, `platform`, `rhi`, `physics`, `animation`, `audio`, `shader-lib`, `render-graph`, `renderer`, `render-2d`, `runtime`, `mcp`, `shaders`, `tools`, `apps`, `tests`, `cmake`, `deps`, `charter`, `agents`, `repo`.
 5. **Protected History**: Never run `git push --force`, `git reset --hard`, `git checkout -- .`, or rewrite published history without explicit user authorization.

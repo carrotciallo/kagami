@@ -79,12 +79,13 @@ void RenderGraph::Impl::cull() {
             live = live || (use.write && needed[use.resource]);
         }
         plan.livePasses[p] = live;
+        // A dead pass changes nothing: none of its writes is needed (or it would be live), and
+        // its reads need nothing (#96 A19).
+        if (!live) {
+            continue;
+        }
         for (const Use& use : passUses) {
-            if (live) {
-                needed[use.resource] = true;
-            } else if (use.write) {
-                needed[use.resource] = false;
-            }
+            needed[use.resource] = true;
         }
     }
     liveOrder.clear();

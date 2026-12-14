@@ -7,11 +7,13 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <numbers>
 #include <optional>
 #include <span>
+#include <thread>
 #include <vector>
 
 namespace kagami::test {
@@ -128,6 +130,41 @@ TEST_CASE("destroying a renderer retires its frame histories on a surviving devi
         }
         CHECK(probeDescriptorSlots() == baselineSlots);
     }
+}
+
+TEST_CASE("A11: pipeline readiness is polled without rendering" *
+          doctest::test_suite("gpu-smoke")) {
+    // Renderer::create() queues the builds on the job system; pipelinesReady() reports them
+    // without joining, so an application can present something else until they finish.
+    RendererFixture f;
+    f.renderer.reset();
+    unwrap(f.device->waitIdle(), "retire the fixture's renderer");
+    using Clock = std::chrono::steady_clock;
+    const auto created = Clock::now();
+    f.renderer =
+        value(renderer::Renderer::create(*f.device, {.shaderDirectory = KAGAMI_SHADER_DIR}),
+              "create renderer");
+    const auto returned = Clock::now();
+    std::uint32_t polls = 0;
+    while (!value(f.renderer->pipelinesReady(), "poll pipelines")) {
+        ++polls;
+        REQUIRE(Clock::now() - created < std::chrono::minutes(5));
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    const auto ready = Clock::now();
+    const auto camera = cameraAt({0.0, 0.0, 2.0});
+    const auto r = f.render({.camera = camera, .previousCamera = camera},
+                            {.extent = kExtent, .readbacks = Readback::Display});
+    const auto rendered = Clock::now();
+    const auto ms = [](Clock::duration d) {
+        return std::chrono::duration<double, std::milli>(d).count();
+    };
+    MESSAGE("create returned after " << ms(returned - created) << " ms; pipelines ready after "
+                                     << ms(ready - created) << " ms (" << polls
+                                     << " pending polls); first frame and readback "
+                                     << ms(rendered - ready) << " ms");
+    CHECK(r.display.size() == std::size_t{kExtent.width} * kExtent.height);
+    CHECK(value(f.renderer->pipelinesReady(), "poll after rendering"));
 }
 
 TEST_CASE("failed readback growth preserves the last submitted pixels" *

@@ -220,6 +220,10 @@ std::uint32_t Renderer::triangleCount(MeshId mesh) const {
     return resource != nullptr ? resource->triangleCount : 0;
 }
 
+Result<bool> Renderer::pipelinesReady() {
+    return impl_->pollPipelines();
+}
+
 Result<void> Renderer::renderFrame(const FrameDesc& frame, const FrameTarget& target) {
     return impl_->renderFrame(frame, target);
 }

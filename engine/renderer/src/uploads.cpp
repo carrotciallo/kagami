@@ -4,7 +4,6 @@
 
 #include "renderer_impl.hpp"
 
-#include <algorithm>
 #include <cstdint>
 #include <span>
 #include <vector>
@@ -60,15 +59,16 @@ struct UploadIds {
     return ids;
 }
 
-[[nodiscard]] bool isPending(const Renderer::Impl& r, MeshId id) {
-    return std::ranges::find(r.pendingBlas, id) != r.pendingBlas.end();
+/// The meshes whose BLAS this frame builds.
+[[nodiscard]] std::span<const MeshId> pendingBlas(const Renderer::Impl& r) {
+    return std::span(r.meshOrder).subspan(r.builtBlas);
 }
 
 void declareBlasBuilds(Renderer::Impl& r, std::span<const rg::BufferId> buffers,
                        std::span<rg::AccelerationStructureId> structures) {
     const std::uint64_t alignment = r.device->accelerationStructureScratchAlignment();
     std::uint64_t scratchSize = 0;
-    for (const MeshId id : r.pendingBlas) {
+    for (const MeshId id : pendingBlas(r)) {
         const auto sizes = r.device->accelerationStructureSizes(r.meshes.get(id)->blas);
         scratchSize = alignUp(scratchSize + sizes.buildScratch, alignment);
     }
@@ -81,7 +81,7 @@ void declareBlasBuilds(Renderer::Impl& r, std::span<const rg::BufferId> buffers,
         "build_blas", rhi::QueueType::Graphics, [&r, alignment](rg::PassContext& c) {
             const rhi::BufferHandle scratch = c.buffer(r.ids.blasScratch);
             std::uint64_t offset = 0;
-            for (const MeshId id : r.pendingBlas) {
+            for (const MeshId id : pendingBlas(r)) {
                 const MeshResource& mesh = *r.meshes.get(id);
                 c.commands().buildBlas(mesh.blas, std::span(&mesh.triangles, 1),
                                        rhi::BuildMode::Build, scratch, offset);
@@ -93,10 +93,8 @@ void declareBlasBuilds(Renderer::Impl& r, std::span<const rg::BufferId> buffers,
         pass.read(b, rg::Access::AccelerationStructureBuildInput);
     }
     r.ids.blasScratch = pass.write(r.ids.blasScratch, rg::Access::AccelerationStructureScratch);
-    for (std::size_t i = 0; i < r.meshOrder.size(); ++i) {
-        if (isPending(r, r.meshOrder[i])) {
-            structures[i] = pass.write(structures[i], rg::Access::AccelerationStructureWrite);
-        }
+    for (std::size_t i = r.builtBlas; i < structures.size(); ++i) {
+        structures[i] = pass.write(structures[i], rg::Access::AccelerationStructureWrite);
     }
 }
 
@@ -125,24 +123,23 @@ void declarePublish(Renderer::Impl& r, const UploadIds& ids) {
 
 } // namespace
 
-std::vector<rg::AccelerationStructureId> Renderer::Impl::declareUploads() {
+std::span<const rg::AccelerationStructureId> Renderer::Impl::declareUploads() {
     const UploadIds uploads = declareCopies(*this);
     // Every BLAS is read by this frame's TLAS build; new ones are built first.
-    std::vector<rg::AccelerationStructureId> structures;
-    for (const MeshId id : meshOrder) {
+    scratchBlas.clear();
+    for (std::size_t i = 0; i < meshOrder.size(); ++i) {
         const rg::ResourceState state =
-            isPending(*this, id)
-                ? rg::ResourceState{}
-                : rg::ResourceState{.access = rg::Access::AccelerationStructureBuildRead,
-                                    .queue = rhi::QueueType::AsyncCompute};
-        structures.push_back(graph.importAccelerationStructure(
-            meshes.get(id)->blas, rg::ImportDesc{.state = state, .name = "blas"}));
+            i >= builtBlas ? rg::ResourceState{}
+                           : rg::ResourceState{.access = rg::Access::AccelerationStructureBuildRead,
+                                               .queue = rhi::QueueType::AsyncCompute};
+        scratchBlas.push_back(graph.importAccelerationStructure(
+            meshes.get(meshOrder[i])->blas, rg::ImportDesc{.state = state, .name = "blas"}));
     }
-    if (!pendingBlas.empty()) {
-        declareBlasBuilds(*this, uploads.buffers, structures);
+    if (builtBlas < meshOrder.size()) {
+        declareBlasBuilds(*this, uploads.buffers, scratchBlas);
     }
     declarePublish(*this, uploads);
-    return structures;
+    return scratchBlas;
 }
 
 } // namespace kagami::renderer

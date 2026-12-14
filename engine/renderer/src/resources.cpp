@@ -309,6 +309,27 @@ Result<void> Renderer::Impl::waitPipelines() {
     return {};
 }
 
+Result<bool> Renderer::Impl::pollPipelines() {
+    if (pipelinesReady) {
+        return true;
+    }
+    bool pending = false;
+    for (const rhi::PipelineHandle p : pipelines.all()) {
+        switch (device->pipelineStatus(p)) {
+        case rhi::PipelineStatus::Pending:
+            pending = true;
+            break;
+        case rhi::PipelineStatus::Ready:
+            break;
+        case rhi::PipelineStatus::Failed:
+            // Finished: returns the build's error without waiting.
+            return std::unexpected(device->waitPipeline(p).error());
+        }
+    }
+    pipelinesReady = !pending;
+    return pipelinesReady;
+}
+
 Result<MeshId> Renderer::Impl::addMesh(const MeshData& data) {
     const std::size_t indexCount = data.indices.size();
     if (indexCount == 0 || indexCount % 3 != 0 || data.vertices.empty()) {
@@ -421,7 +442,6 @@ Result<MeshId> Renderer::Impl::addMesh(const MeshData& data) {
     }
     meshOrder.push_back(*id);
     pendingBuffers.push_back(PendingBuffer{.staging = *staging, .target = target, .size = size});
-    pendingBlas.push_back(*id);
     return *id;
 }
 
