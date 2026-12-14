@@ -88,6 +88,7 @@ struct Options {
     renderer::GiRate giRate = renderer::GiRate::Full;
     renderer::FogGrid fogGrid = renderer::FogGrid::High;
     bool subsurface = true; ///< Ray-traced SSS (High and Ultra; docs/rendering.md §14).
+    bool ultraTransmission = false; ///< Rough-glass and dispersion paths (Ultra; §9.2).
     float bloom = 0.0F;
     float flare = 0.0F;
     float glare = 0.0F;
@@ -304,6 +305,7 @@ template <typename T>
             options.giRate = renderer::qualityGiRate(selected);
             options.fogGrid = renderer::qualityFogGrid(selected);
             options.subsurface = selected >= renderer::QualityTier::High;
+            options.ultraTransmission = selected == renderer::QualityTier::Ultra;
         } else if (arg == "--gi-rate") {
             const auto rate = parseGiRate(next);
             valid = rate.has_value();
@@ -470,6 +472,7 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
     v.fly.apply(v.world.camera(), *frame, platform::monotonicNanoseconds());
     frame->giRate = options.giRate;
     frame->subsurface = options.subsurface;
+    frame->ultraTransmission = options.ultraTransmission;
     frame->bloom = options.bloom;
     frame->flare = options.flare;
     frame->glare = options.glare;

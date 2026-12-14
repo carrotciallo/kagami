@@ -14,6 +14,7 @@ static const uint kFrameIndirectLighting = 1u << 1;
 static const uint kFrameAtmosphere = 1u << 2;
 static const uint kFrameTransmissive = 1u << 3;
 static const uint kFrameFroxelFog = 1u << 4;
+static const uint kFrameUltraTransmission = 1u << 5;
 static const uint kMaterialAlphaModeMask = 3u;
 static const uint kAlphaModeMask = 1u;
 static const uint kAlphaModeBlend = 2u;

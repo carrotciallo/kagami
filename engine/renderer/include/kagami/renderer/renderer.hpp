@@ -328,6 +328,10 @@ struct FrameDesc {
     /// Ray-traced subsurface scattering (docs/rendering.md §14) on Temporal and Mean frames; the
     /// Low and Medium tiers turn it off and keep the Lambert lobe. Converge frames always trace it.
     bool subsurface = true;
+    /// Ultra tier (docs/rendering.md §9.2): the translucent pass traces 4 refracted paths through
+    /// rough transmission and 3 dispersed paths, one per channel, through dispersive glass.
+    /// Converge frames always disperse.
+    bool ultraTransmission = false;
     /// Bloom intensity (docs/rendering.md §11): the share of the energy-conserving bloom image in
     /// the scene radiance before the DRT; 0 disables it, about 0.04 is typical.
     float bloom = 0.0F;

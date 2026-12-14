@@ -1159,9 +1159,14 @@ The nearest refracting surface of each pixel traces a bounded inline `RayQuery` 
   `σ_a = −ln(attenuationColor) / attenuationDistance` over the traveled distance.
 - **Thin-walled** (`thickness = 0`): the ray refracts without bending or absorption.
 - **Rough transmission**: a VNDF-sampled refraction lobe with §3.1 compensation; 1 path at High,
-  4 at Ultra.
-- **Dispersion** (Ultra only): 3 paths per frame, one per R, G and B wavelength, with IOR derived
-  from `20 / V_d`.
+  4 at Ultra (`FrameDesc::ultraTransmission`), each weighted ¼.
+- **Dispersion** (Ultra only): 3 refracted paths per frame, one per Rec.2020 channel at 630, 532
+  and 467 nm. Each channel's IOR comes from a Cauchy fit `n = A + B / λ²` through `n_d` at 587.56
+  nm with Abbe number `V_d = 20 / dispersion` (F and C lines at 486.13 and 656.27 nm). A path
+  keeps its channel through deeper dispersive interfaces. Without the Ultra flag, dispersive glass
+  refracts with `n_d`. The reference path tracer picks one channel uniformly at the first
+  dispersive hit (throughput × 3 in that channel) and keeps it for the path; its shadow rays still
+  use `n_d` for Fresnel.
 - **Path ends**:
   - a terminal opaque hit gets full `bsdf.slang` shading, one-sample RIS NEE, the cache lookup and
     emission;
@@ -1382,7 +1387,17 @@ grow with the sample count.
     deviations of 0.7–5 % before the firefly clamp, path-roughness guide and separate reflection;
     see the glass-view gates below for the current figures. Half rate measured no loss against
     tracing every pixel.
-- **Not built yet**: rough transmission at 4 paths (Ultra), dispersion and the Medium setting.
+- **Ultra gates** (`renderer_dispersion_test`, a glass ball in front of neutral emissive stripes,
+  128×96):
+  - Dispersion (flint, `n_d` 1.62, `V_d` 20): chroma `(R − B) / (R + G + B)` over 4×4 blocks
+    differs from the Converge reference by 0.0025 at Ultra after 64 frames, against 0.0050 at
+    High (which shows no fringes); the reference's mean chroma is 0.0050 and the Ultra FLIP 0.025.
+    Per pixel, the one-channel-per-path noise doubles the chroma error, so the gate compares blocks.
+  - Rough glass (roughness 0.3, ior 1.5): after 4 frames the ball's mean radiance is within 0.3 %
+    of the reference at both tiers, and its absolute error drops only from 9.9 % to 9.6 %. The
+    temporal/spatial denoiser already removes most of the noise the extra paths avoid; after 64
+    frames the two tiers match. The cost of the Ultra paths is not measured yet.
+- **Not built yet**: the Medium setting.
   Disocclusion of a refracting surface restarts its history at one frame, with no spatial
   fallback beyond the three à-trous steps. In the glass view, the spheres' 16-pixel block means
   deviate from Converge by 2–3.5 % (standard deviation, shading differences included); rough
@@ -1714,8 +1729,8 @@ gate fails is not offered.
 | Froxel fog grid (§4.5) | 80×45×64 | 80×45×64 | 160×90×64 | 160×90×64 | Low uses the Medium grid until fog switch-off is implemented |
 | Alpha-blended specular (§9.1) | Cache lookup | Cache lookup | One reflection ray | One reflection ray | High path built; no tier switch |
 | Refraction interfaces (§9.2) | 2 | 2 | 8, then a terminal ray | 8, then a terminal ray | High path built; no tier switch |
-| Rough transmission paths (§9.2) | 1 | 1 | 1 | 4 | Ultra not built |
-| Dispersion (§9.2) | — | — | — | 3 paths | Not built |
+| Rough transmission paths (§9.2) | 1 | 1 | 1 | 4 | Built (`FrameDesc::ultraTransmission`) |
+| Dispersion (§9.2) | — | — | — | 3 paths | Built (`FrameDesc::ultraTransmission`) |
 | Subsurface scattering (§14) | Lambert | Lambert | On | On | Built (`FrameDesc::subsurface`) |
 | Lens flare (§10) | — | — | Up to 4 ghosts | Up to 4 ghosts | Not built |
 

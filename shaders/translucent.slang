@@ -171,7 +171,7 @@ float4 refractionAnchor(FrameConstants* frame, uint instance, float3 position, b
 
 static const uint kChainSurface = 0;    // x itself; no ray.
 static const uint kChainMirror = 1;     // Mirror lobes trace their exact reflection: one segment.
-static const uint kChainRefraction = 2; // One path through the dielectric interfaces behind x.
+static const uint kChainRefraction = 2; // Paths through the dielectric interfaces behind x.
 
 // Light x sends towards the camera, as three chains of segments. Mirror lobes trace their exact
 // reflection, which collects emitters by hitting them; NEE covers the rest (as ReSTIR DI and
@@ -195,8 +195,16 @@ float3 translucentRadiance(FrameConstants* frame, PathVertex x, inout Random ran
     bool indirect = (frame.flags & kFrameIndirectLighting) != 0;
     float nv = dot(x.material.normal, x.v);
     float3 radiance = float3(0.0);
+    // Ultra (§9.2): dispersive glass takes one refracted path per channel, rough glass four.
+    uint refractionPaths = 1;
+    bool dispersive = false;
+    if ((frame.flags & kFrameUltraTransmission) != 0 && x.lobes.dielectric > 0.0)
+    {
+        dispersive = x.material.dispersion > 0.0;
+        refractionPaths = dispersive ? 3 : (x.lobes.deltaDielectric ? 1 : 4);
+    }
     [loop]
-    for (uint chain = kChainSurface; chain <= kChainRefraction; ++chain)
+    for (uint chain = kChainSurface; chain < kChainRefraction + refractionPaths; ++chain)
     {
         PathVertex v = x;
         float3 base = x.lightProxy ? float3(0.0) : x.material.emission;
@@ -206,6 +214,7 @@ float3 translucentRadiance(FrameConstants* frame, PathVertex x, inout Random ran
         float3 origin = float3(0.0);
         float3 direction = float3(0.0);
         uint segments = 0;
+        uint channel = kAllChannels;
         if (chain == kChainSurface)
         {
             v.lobes = routeSpecular(x.lobes, kMirrorRoughness, 2.0, true);
@@ -230,8 +239,20 @@ float3 translucentRadiance(FrameConstants* frame, PathVertex x, inout Random ran
         }
         else
         {
-            if (!(x.lobes.dielectric > 0.0) ||
-                !sampleRefraction(x.lobes, x.material.normal, x.v, random.next2(), direction, throughput))
+            BsdfLobes lobes = x.lobes;
+            scale = float3(1.0 / float(refractionPaths));
+            if (dispersive)
+            {
+                // One channel per path, refracted with that channel's IOR.
+                channel = chain - kChainRefraction;
+                MaterialSample m = x.material;
+                m.ior = channelIor(m, channel);
+                lobes = decompose(frame.bsdfLuts, m, x.v, false);
+                scale = float3(0.0);
+                scale[channel] = 1.0;
+            }
+            if (!(lobes.dielectric > 0.0) ||
+                !sampleRefraction(lobes, x.material.normal, x.v, random.next2(), direction, throughput))
             {
                 continue;
             }
@@ -251,7 +272,7 @@ float3 translucentRadiance(FrameConstants* frame, PathVertex x, inout Random ran
         for (uint i = 0; i < segments; ++i)
         {
             PathVertex y;
-            bool terminal = chain == kChainRefraction && i == kMaxRefractionInterfaces;
+            bool terminal = chain >= kChainRefraction && i == kMaxRefractionInterfaces;
             uint mask = terminal ? kRayMaskAll & ~kTlasMaskTransmissive : kRayMaskAll;
             bool found = traceVertex(frame, origin, direction, 0.0, mask, y);
             sum += throughput * mirrorEmission(frame, origin, direction, found, y, bsdfPdf);
@@ -263,12 +284,17 @@ float3 translucentRadiance(FrameConstants* frame, PathVertex x, inout Random ran
             {
                 break;
             }
+            if (channel != kAllChannels && y.material.dispersion > 0.0 && y.lobes.dielectric > 0.0)
+            {
+                y.material.ior = channelIor(y.material, channel);
+                y.lobes = decompose(frame.bsdfLuts, y.material, y.v, false);
+            }
             if (anchoring && !(y.lobes.dielectric > 0.0 && y.lobes.deltaDielectric))
             {
                 anchor = refractionAnchor(frame, y.instance, y.position, false);
                 anchoring = false;
             }
-            if (chain == kChainRefraction && !y.frontFace && y.material.thickness > 0.0)
+            if (chain >= kChainRefraction && !y.frontFace && y.material.thickness > 0.0)
             {
                 throughput *= volumeTransmittance(y.material, y.distance);
             }
@@ -322,7 +348,7 @@ float3 translucentRadiance(FrameConstants* frame, PathVertex x, inout Random ran
             sum += throughput * shadeVertex(frame, v, base, vIndirect, random);
         }
         radiance += scale * sum;
-        reflection += chain == kChainRefraction ? float3(0.0) : scale * sum;
+        reflection += chain >= kChainRefraction ? float3(0.0) : scale * sum;
     }
     return radiance;
 }
