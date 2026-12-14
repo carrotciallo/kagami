@@ -1,6 +1,6 @@
 # RFC 0004 — Showcase Game "Prism Atelier" and Phase 9c Gameplay Foundations
 
-Status: Accepted direction, 2026-12-15 · Design for Phase 11 (docs/roadmap.md), engine prerequisites
+Status: Accepted direction, 2026-12-15, revised the same day after an independent design review (§12) · Design for Phase 11 (docs/roadmap.md), engine prerequisites
 in the new Phase 9c
 
 The owner chose a diorama-scale game. Open worlds are deferred, like pure 2D and HD-2D. The
@@ -54,10 +54,13 @@ The tone is quiet and tactile: brass, glass, wax, paper, dust in sunbeams.
 | Shutters, curtains | Cast shadows | RT shadows |
 
 ### 3.2 Receivers (what light drives)
-- **Photocells** open doors above an irradiance threshold. Some read only one band (red lock,
+Receivers judge geometry, not brightness (§4): which beams reach them, in which band, and
+through which surfaces.
+- **Photocells** open doors when enough beams reach them. Some accept only one band (red lock,
   blue lock).
-- **Heliotropic plants** grow towards light and form bridges. They count indirect light, so
-  "bounce it off the white wall" is a real solution.
+- **Heliotropic plants** grow towards light and form bridges. A few cabinets let them count a
+  diffuse bounce off a designated white panel, which is modeled as a beam reflector with a wide
+  fan. Their margins are generous.
 - **Heat valves** need a focused spot (lens or curved mirror) held for a few seconds.
 - **Shadow locks** need darkness: shadow puzzles, the inverse of the others.
 - **Sun dial**: some cabinets have a window and a rotatable time-of-day crank, so the sun's
@@ -77,9 +80,22 @@ The tone is quiet and tactile: brass, glass, wax, paper, dust in sunbeams.
 - **Photo album**: optional photo requests ("the rainbow on the cat", "the leaf glowing in
   backlight"). They show the post stack (DoF, tilt-shift, exposure, glare) and are judged by the
   deterministic perception metrics of MCP (luminance, coverage), not by a VLM at runtime.
-- **Night cabinets** (chapter 5): clockwork sentinels see by light (the player's irradiance) and
+- **Night cabinets** (chapter 5): clockwork sentinels see the player when lamp beams reach the player's witness points and the
+  sentinel has a line of sight to them (§4), and
   hear through RT acoustics (occlusion by doors and curtains, echo in halls). This is the stealth
   part of concept B.
+
+### 3.5 Mirror theatre cabinets (chapter 3, after the independent review)
+A coin-theatre cabinet inside the tower. A fixed seat looks through two windows: one sees the
+stage directly, the other sees it through a 45° wing mirror. The player blocks one set of props
+so that the two windows tell two different stories at once. For example, a brass ball rises as
+the moon in one window and drops into a pocket in the other. Cues are pinned on an eight-beat
+barrel and scrubbed with rollback.
+
+These cabinets show:
+- reflections of objects outside the camera frustum;
+- why TLAS instances are never culled (Charter §1.4);
+- the witness predicates of §4, in their purest form.
 
 ## 4. Deterministic gameplay optics (the central technical decision)
 
@@ -94,17 +110,34 @@ two tracks that must agree:
     (dispersion), filter absorption, frosted spread into a fixed fan of child rays, and a cap on
     path depth.
   - **Receivers** sum the irradiance from the beams that reach them.
-  - **Indirect light**: a coarse, deterministic radiosity on a per-cabinet grid of wall patches
-    (a few hundred patches, solved in fixed-point or fixed-order floating point). This is what
-    makes the bounce-light solutions work.
+  - **Witness predicates**, not irradiance thresholds:
+    - A receiver passes when a stated number of its witness points are reached by beams of the
+      required band, each through the expected surfaces. The test is the first tagged surface
+      a ray hits, not merely whether it was blocked.
+    - A predicate must hold for a stated number of consecutive ticks.
+    - Equal hits are ordered by stable entity id.
+    - Layouts that pass only at grazing angles or inside a guard band are rejected at authoring
+      time.
+  - **Diffuse bounces** take part in judging only through designated bounce panels (§3.2). The
+    general indirect light of the room is visual only.
   - All of it is fixed-order and contraction-free, like the rest of the simulation.
 - **Visual track (GPU)**: the renderer draws the same scene physically (path-traced reference,
   ReSTIR, cache). Visible beams in fog and on surfaces come from real light transport, not from
   the gameplay rays.
-- **Agreement gate**: for every receiver in every shipped cabinet, the gameplay irradiance must
-  agree with the Converge reference irradiance at the receiver within a stated tolerance. Each
-  answer is also checked to hold under a margin. A test enforces this, so a puzzle the eye says is
-  solved is solved. Tolerances are set when the beam model is prototyped (G0).
+- **Agreement gate**: every receiver in every shipped cabinet keeps three recorded cases:
+  - the known solution;
+  - a close miss;
+  - an attempted cheat.
+
+  For each case, the predicate verdict must match what the Converge reference image shows at the
+  witness points, and the hit receivers must be lit within a stated tolerance. A test enforces
+  this, so a puzzle the eye says is solved is solved. Tolerances are set in G0.
+- **Disagreement is a design bug**. When the tracks disagree, the fix goes into the cabinet: a
+  larger part, a moved stop, a corrected proxy, or a dropped puzzle. The verdict is never patched
+  with a GPU sample.
+- **Legibility**: every puzzle must read at the lowest quality tier, in SDR and without
+  accumulation. Strong flare, motion blur, DoF and exposure adaptation are disabled while a
+  receiver is being judged on screen.
 
 The optics module is game code, not engine code. The engine supplies deterministic ray and
 shape queries (Phase 9c physics) and the perception metrics.
@@ -117,7 +150,7 @@ Five chapters of 6–8 cabinets each, about 35 levels and 3–5 hours:
 | :--- | :--- | :--- | :--- |
 | 1. Morning Workshop | Bench, windows, brass | Mirrors, photocells, sun dial | RT reflections, GI bounce, sky |
 | 2. Glass Garden | Greenhouse | Prisms, filters, frosted panes, plants, wax | Dispersion, transmission, SSS, fog |
-| 3. Clock Tower | Gears and weights | Physics mechanisms, heat valves, lenses | Jolt joints and motors, refraction |
+| 3. Clock Tower | Gears, weights, a mirror theatre | Physics mechanisms, heat valves, lenses; the mirror theatre (§3.5) | Jolt joints and motors, refraction, off-screen reflections |
 | 4. Echo Cellar | Wine cellar, water | Echo loops, water tanks | Replay echoes, motion blur, decals |
 | 5. Night Gallery | Museum at night | Sentinels, sound, shadow locks | Many lights (ReSTIR DI), RT acoustics, HDR glare |
 
@@ -188,7 +221,7 @@ the gray-box sample of Phase 9c stays.
 
 | Milestone | Content | Gate |
 | :--- | :--- | :--- |
-| G0 Beam prototype | Gameplay optics module, 3 gray-box cabinets of chapter 1 | §4 agreement gate passes; playtest "is routing light fun?" |
+| G0 Beam prototype | Gameplay optics module, 3 gray-box cabinets of chapter 1 | §4 agreement gate passes on every legal stop combination; zero unexplained disagreements; identical headless replay hashes. Blind playtest with 6 new players: at least 5 explain the mechanism without coaching, at least 4 solve the hardest cabinet within 10 minutes, at least 3 try a second solution voluntarily |
 | G1 Vertical slice | Chapter 1 complete with art, artisan, UI, save | Feature rows of §6 that chapter 1 covers; human playtest |
 | G2 Content | Chapters 2–3 | Per-chapter agreement and replay tests |
 | G3 Echoes | Chapter 4 | Echo determinism: 4 echoes × full loop hash-stable over 3 runs |
@@ -205,8 +238,12 @@ the main design risk, so it should run early.
   - a live preview of the gameplay beams while the player places an object;
   - G0 playtesting before any art.
 - **Agreement risk**: the gameplay and visual tracks diverge at edge cases (grazing angles, many
-  bounces). Mitigations: a depth cap, receiver margins, and the agreement gate on every
-  shipped cabinet.
+  bounces). Mitigations:
+  - geometric witness predicates instead of irradiance thresholds;
+  - a depth cap and guard bands;
+  - the three-case agreement gate on every shipped cabinet.
+- **Quality-dependence risk**: a puzzle only reads at Ultra or after accumulation. Production
+  stops on any such cabinet (§4 legibility).
 - **Echo complexity**: stacking echoes multiplies the puzzle state. Cap it at 4 echoes and
   60 s loops.
 - **Content scale**: 35 cabinets of art. Mitigations: a shared kit of workshop parts, and MCP for
@@ -216,3 +253,21 @@ the main design risk, so it should run early.
 
 - **Decided 2026-12-15**: the game lives in a separate repository (§8); art direction is physically based realism (no RFC 0003 stylized look).
 - **Open**: the name, once the concept is playable.
+
+## 12. Independent design review (GPT-6.3 Astra, 2026-12-15)
+
+The owner asked an independent model to design the showcase game without seeing this RFC. It
+proposed three concepts:
+- a mirror coin-theatre, its pick;
+- a ferry tug parked by reflections;
+- a printing-plate investigation.
+
+Its pick uses ray tracing more narrowly than Prism Atelier: one mirror and one lamp. So the
+concept stays, and this revision adopts four ideas from the review:
+1. geometric witness predicates instead of irradiance thresholds (§4);
+2. the three-case agreement gate, with disagreements treated as design bugs (§4);
+3. legibility at the lowest tier with judging-time post effects disabled (§4);
+4. a G0 gate with explicit blind-playtest numbers (§9).
+
+The mirror theatre itself becomes a cabinet type in chapter 3 (§3.5). The proposal is kept
+outside the repository.
