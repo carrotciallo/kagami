@@ -83,7 +83,7 @@ struct TemporalOut
 // `lengthScale` < 1 cuts the history length after an internal-extent change (§7.3).
 TemporalOut temporalSignal(PreparedSignal input, uint slowIn, float2 fastIn, float2 momentsIn, DnTaps taps,
                            float maxLength, float lengthScale, float3 stable, bool sparse, bool smoothHd,
-                           inout Random random)
+                           float exposureRatio, inout Random random)
 {
     float hd = input.value.a;
     float3 x = input.value.rgb;
@@ -92,6 +92,7 @@ TemporalOut temporalSignal(PreparedSignal input, uint slowIn, float2 fastIn, flo
     if (taps.count > 0 && !input.restart)
     {
         history = fetchTaps(slowIn, taps);
+        history.rgb *= exposureRatio;
     }
     float length = history.a * lengthScale;
     // An isolated sun sample can be the only nonzero contribution in a 3×3 block. Trust
@@ -243,10 +244,14 @@ void dnTemporalMain(uint3 id : SV_DispatchThreadID)
             fastIn.zw = fetchTaps(p.fastIn, specularTaps).zw;
         }
     }
+    // The histories hold the previous frame's pre-exposure: rescale luminances, and m2 by its square.
+    float r = frame.exposureRatio;
+    momentsIn *= float4(r, r * r, r, r * r);
+    fastIn *= float4(r, 1.0, r, 1.0);
     // dn_stabilize's history, reprojected here so the taps are tested once.
-    float4 diffuseStable = reprojectStable(p.stableIn.diffuse, diffuseTaps, diffuseInput.restart);
+    float4 diffuseStable = reprojectStable(p.stableIn.diffuse, diffuseTaps, diffuseInput.restart) * float4(r, r, r, 1.0);
     gStorageTextures[p.stableOut.diffuse][id.xy] = diffuseStable;
-    float4 specularStable = reprojectStable(p.stableIn.specular, specularTaps, specularInput.restart);
+    float4 specularStable = reprojectStable(p.stableIn.specular, specularTaps, specularInput.restart) * float4(r, r, r, 1.0);
     gStorageTextures[p.stableOut.specular][id.xy] = specularStable;
     Random random = Random(id.xy, frame.frameIndex, 11);
     // A dynamic-resolution step changes every pixel's footprint: half the history survives it.
@@ -260,9 +265,9 @@ void dnTemporalMain(uint3 id : SV_DispatchThreadID)
         thin = frame.materialExtensions[material].diffuseTransmission > 0.0;
     }
     TemporalOut d = temporalSignal(diffuseInput, p.slowIn.diffuse, fastIn.xy, momentsIn.xy, diffuseTaps,
-                                   kDiffuseMaxLength, lengthScale, diffuseStable.rgb, thin, true, random);
+                                   kDiffuseMaxLength, lengthScale, diffuseStable.rgb, thin, true, r, random);
     TemporalOut s = temporalSignal(specularInput, p.slowIn.specular, fastIn.zw, momentsIn.zw, specularTaps,
-                                   specularMaxLength, lengthScale, specularStable.rgb, glossy, false, random);
+                                   specularMaxLength, lengthScale, specularStable.rgb, glossy, false, r, random);
     gStorageTextures[p.slowOut.diffuse][id.xy] = d.slow;
     gStorageTextures[p.slowOut.specular][id.xy] = s.slow;
     gStorageTextures[p.fastOut][id.xy] = float4(d.fast, s.fast);

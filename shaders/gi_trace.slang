@@ -64,7 +64,7 @@ GiReservoir initialReservoir<let kGlass : bool>(FrameConstants* frame, DiReceive
     if (shade)
     {
         radiance += throughput * (vertexDirect(frame, x, random) +
-                                  vertexIndirect(frame, x, kGiTextureLod, random));
+                                  vertexIndirect(frame, x, kGiTextureLod, 0.0, random));
     }
     s.radiance = packRgb9e5(radiance);
     float g = geometryTerm(s, r);

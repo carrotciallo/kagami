@@ -433,6 +433,7 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     if (auto r = ensureRadianceCache(); !r) {
         return r;
     }
+    updateExposure(frame, slotIndex);
     if (auto r = writeScene(frame, frameExtent, slotIndex); !r) {
         return r;
     }
@@ -480,6 +481,7 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     declareDof(frame.camera);
     declareMotionBlur(frame.camera);
     declarePost(frame.bloom, frame.flare);
+    declareExposure(frame, slotIndex);
     declareOutput(frame, target, *output);
     finishSky();
     finishFog();

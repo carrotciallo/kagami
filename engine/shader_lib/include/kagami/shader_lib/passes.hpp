@@ -43,6 +43,10 @@ inline constexpr std::uint32_t kEncodingScrgb = 2U;
 /// DrtParams::look
 inline constexpr std::uint32_t kLookAces = 0U;
 inline constexpr std::uint32_t kLookAgx = 1U;
+/// Auto-exposure histogram bins over [kExposureMinEv, kExposureMaxEv] (docs/rendering.md §11).
+inline constexpr std::uint32_t kExposureBins = 128U;
+inline constexpr float kExposureMinEv = -8.0F;
+inline constexpr float kExposureMaxEv = 20.0F;
 
 struct VisBufferParams {
     DeviceAddress frame; ///< FrameConstants
@@ -849,6 +853,21 @@ static_assert(offsetof(PickParams, result) == 8);
 static_assert(offsetof(PickParams, pixel) == 16);
 static_assert(sizeof(PickParams) <= kPushConstantSize);
 
+struct ExposureParams {
+    DeviceAddress frame; ///< FrameConstants
+    DeviceAddress histogram; ///< kExposureBins center-weighted pixel counts of EV100 = log2(luminance * 100 / 12.5), 1/16 fixed point, cleared each frame.
+    std::uint32_t radiance; ///< Storage slot of the native linear Rec.2020 radiance (cd/m^2).
+    std::uint32_t padding;
+};
+
+static_assert(kIsGpuPod<ExposureParams>);
+static_assert(sizeof(ExposureParams) == 24 && alignof(ExposureParams) == 8);
+static_assert(offsetof(ExposureParams, frame) == 0);
+static_assert(offsetof(ExposureParams, histogram) == 8);
+static_assert(offsetof(ExposureParams, radiance) == 16);
+static_assert(offsetof(ExposureParams, padding) == 20);
+static_assert(sizeof(ExposureParams) <= kPushConstantSize);
+
 namespace reflection {
 
 inline constexpr std::array<reflect::FieldInfo, 3> kVisBufferParamsFields{{
@@ -1271,8 +1290,16 @@ inline constexpr std::array<reflect::FieldInfo, 3> kPickParamsFields{{
 }};
 inline constexpr reflect::TypeInfo kPickParamsInfo{.name = "PickParams", .size = 24, .alignment = 8, .fields = kPickParamsFields};
 
+inline constexpr std::array<reflect::FieldInfo, 4> kExposureParamsFields{{
+    {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
+    {.name = "histogram", .kind = reflect::FieldKind::Address, .offset = 8, .size = 8, .count = 0},
+    {.name = "radiance", .kind = reflect::FieldKind::UInt32, .offset = 16, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::UInt32, .offset = 20, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kExposureParamsInfo{.name = "ExposureParams", .size = 24, .alignment = 8, .fields = kExposureParamsFields};
+
 /// Every struct of engine/shader_lib/schema/passes.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 43> kPassesTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 44> kPassesTypes{{
     &kVisBufferParamsInfo,
     &kGBufferSlotsInfo,
     &kSignalSlotsInfo,
@@ -1316,6 +1343,7 @@ inline constexpr std::array<const reflect::TypeInfo*, 43> kPassesTypes{{
     &kTranslucentResolveParamsInfo,
     &kTranslucentDenoiseParamsInfo,
     &kPickParamsInfo,
+    &kExposureParamsInfo,
 }};
 
 } // namespace reflection

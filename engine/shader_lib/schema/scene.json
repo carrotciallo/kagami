@@ -230,6 +230,7 @@
       {"name": "sky", "type": "address", "pointee": "SkyRecord", "doc": "Valid with kFrameAtmosphere."},
       {"name": "environment", "type": "float3", "doc": "Uniform environment radiance, linear Rec.2020 nits."},
       {"name": "exposure", "type": "float", "doc": "1 / (1.2 * 2^EV100)."},
+      {"name": "exposureRatio", "type": "float", "doc": "exposure / the previous frame's exposure (1 when unchanged): rescales pre-exposed histories (denoiser, translucent, fog) to this frame's exposure."},
       {"name": "extent", "type": "uint2", "doc": "Internal (render) extent: every internal target and dispatch (docs/rendering.md §7)."},
       {"name": "lightCount", "type": "uint32"},
       {"name": "tlas", "type": "uint32", "doc": "gAccelerationStructures slot."},

@@ -40,6 +40,17 @@ Result<std::unique_ptr<Renderer>> Renderer::create(rhi::Device& device, const Re
     }
     impl->clampSampler = *clampSampler;
 
+    for (rhi::BufferHandle& histogram : impl->autoExposure.histograms) {
+        auto buffer = device.createBuffer(rhi::BufferDesc{.size = detail::kExposureHistogramBytes,
+                                                          .usage = rhi::BufferUsage::TransferDst,
+                                                          .location = rhi::MemoryLocation::Readback,
+                                                          .category = rhi::MemoryCategory::Staging,
+                                                          .debugName = "exposure_histogram"});
+        if (!buffer) {
+            return std::unexpected(buffer.error());
+        }
+        histogram = *buffer;
+    }
     auto luts = device.createBuffer(
         rhi::BufferDesc{.size = std::uint64_t{gpu::kBsdfLutFloats} * sizeof(float),
                         .usage = rhi::BufferUsage::Storage,
@@ -229,6 +240,7 @@ GpuStats Renderer::stats() const {
                     .memory = impl_->device->memoryStats(),
                     .triangles = impl_->lastTriangles,
                     .internalExtent = impl_->prevInternalExtent,
+                    .ev100 = impl_->autoExposure.frameEv100,
                     .scaleSampleFrames = {samples.begin(), samples.end()}};
 }
 
