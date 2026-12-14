@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Test launcher: runs "$@" against a private headless Weston instance so window tests never
 # touch the developer's desktop session. Exits 77 (ctest skip) when Weston is not installed.
+# The compositor ignores the user's weston.ini and always runs the desktop shell: a kiosk-shell
+# config crashed it on window resize on one host (#79).
 #
 # Environment:
 #   KAGAMI_LIBDECOR_FALLBACK=1  point libdecor at an empty plugin directory so it uses its
@@ -33,6 +35,7 @@ trap cleanup EXIT INT TERM
 chmod 700 "$runtime"
 socket=kagami-test
 XDG_RUNTIME_DIR="$runtime" weston --backend=headless --renderer="${KAGAMI_WESTON_RENDERER:-pixman}" --socket="$socket" \
+    --no-config --shell=desktop \
     --idle-time=0 --log="$runtime/weston.log" &
 weston_pid=$!
 
