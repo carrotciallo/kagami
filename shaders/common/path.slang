@@ -408,6 +408,8 @@ float3 vertexIndirect(FrameConstants* frame, PathVertex x, float lod, float look
                 return result + throughput * radiance;
             }
             weight /= share;
+            // The cached diffuse light of x counts on both lobes, as before the continuation.
+            result += throughput * radiance;
         }
         throughput *= weight;
         if (!surviveIndirect(vertex, random, throughput))

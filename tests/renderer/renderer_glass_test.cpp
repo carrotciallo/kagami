@@ -262,9 +262,9 @@ template <typename CameraAt>
 }
 
 [[nodiscard]] double resetBrightness(RendererFixture& f, const renderer::FrameDesc& base,
-                                  std::uint32_t target, renderer::Accumulation mode,
-                                  renderer::Upscaling upscaling, double cap,
-                                  platform::Extent extent) {
+                                     std::uint32_t target, renderer::Accumulation mode,
+                                     renderer::Upscaling upscaling, double cap,
+                                     platform::Extent extent) {
     renderer::FrameReadback r;
     for (std::uint32_t i = 0; i <= target; ++i) {
         unwrap(f.device->beginFrame(), "beginFrame");
@@ -427,14 +427,12 @@ TEST_CASE("M6 glass view reference: fireflies stay rare and do not grow with sam
 TEST_CASE("M6 opaque room: brightness after a history reset settles on the reference") {
     RendererFixture f;
     const renderer::MeshId quad = f.addMesh(makeQuad());
-    const renderer::MaterialId wall = f.addMaterial({.baseColorFactor = {0.8F, 0.78F, 0.74F, 1.0F},
-                                                     .metallic = 0.0F,
-                                                     .roughness = 0.9F});
+    const renderer::MaterialId wall = f.addMaterial(
+        {.baseColorFactor = {0.8F, 0.78F, 0.74F, 1.0F}, .metallic = 0.0F, .roughness = 0.9F});
     const Vec3 x{1.0F, 0.0F, 0.0F};
     const Vec3 y{0.0F, 1.0F, 0.0F};
     const std::array placements{
-        placeAt({0.0F, -1.0F, 0.0F}, {2.02F, 2.02F, 1.0F},
-                quatFromAxisAngle(x, -0.5F * kPi)),
+        placeAt({0.0F, -1.0F, 0.0F}, {2.02F, 2.02F, 1.0F}, quatFromAxisAngle(x, -0.5F * kPi)),
         placeAt({0.0F, 1.0F, 0.0F}, {2.02F, 2.02F, 1.0F}, quatFromAxisAngle(x, 0.5F * kPi)),
         placeAt({0.0F, 0.0F, -1.0F}, {2.02F, 2.02F, 1.0F}, {}),
         placeAt({-1.0F, 0.0F, 0.0F}, {2.02F, 2.02F, 1.0F}, quatFromAxisAngle(y, 0.5F * kPi)),
@@ -487,10 +485,9 @@ TEST_CASE("M6 opaque room: brightness after a history reset settles on the refer
         Mode{"Mean", Accumulation::Mean, renderer::Upscaling{renderer::NoUpscale{}}}};
     for (const std::uint32_t target : {16U, 256U}) {
         for (const Mode& mode : modes) {
-            const double ratio =
-                resetBrightness(f, base, target, mode.accumulation, mode.upscaling, cap,
-                                kGlassExtent) /
-                truth;
+            const double ratio = resetBrightness(f, base, target, mode.accumulation, mode.upscaling,
+                                                 cap, kGlassExtent) /
+                                 truth;
             MESSAGE("opaque room " << mode.name << " frame " << target << " ratio " << ratio);
             CHECK(ratio >= 0.93);
             CHECK(ratio <= 1.05);

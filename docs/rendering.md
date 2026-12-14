@@ -922,7 +922,7 @@ radiance-cache warm-up lag: by frames 193–256 Mean rises from 0.874 to 0.970 a
 1.001 (NoUpscale 0.972). The slightly lower 49–64 umbra after fixing antilag reflects the 32-frame
 EMA no longer being reset to length 3 by noise during warm-up. After the #58 reset fix (§5.1:
 full-path cache miss continuation and the 64-vertex reference cap), the TAAU frames 49–64 row
-reads 0.990 floor, 0.985 smooth, 0.985 frosted, 0.987 rough and 0.990 box; the table row above
+reads 0.993 floor, 0.987 smooth, 0.987 frosted, 0.989 rough and 0.993 box; the table row above
 was measured before that fix.
 
 **Noisy heavy-tailed diffuse ablation (#58, RX 7900 XT, 480×270)**. A uniformly lit matte quad

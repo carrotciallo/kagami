@@ -112,6 +112,8 @@ void cacheUpdate<let kGlass : bool>(uint3 id)
                     tail = contTail + contThroughput * cached;
                     break;
                 }
+                // The cached diffuse light counts on both lobes (vertexIndirect).
+                contTail += contThroughput * cached;
                 contThroughput *= weight / share;
             }
             if (!surviveIndirect(k, random, contThroughput))
@@ -196,6 +198,7 @@ void cacheUpdate<let kGlass : bool>(uint3 id)
                 float3 cached = float3(0.0);
                 if (x.cacheable && cacheLookup(frame, x.position, x.geometric, cached))
                 {
+                    // The cached diffuse light counts on both lobes (vertexIndirect).
                     contTail += contThroughput * cached;
                 }
                 tail = contTail;
