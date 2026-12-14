@@ -10,6 +10,10 @@ import "kagami/shader_lib/scene.slang";
 [[vk::push_constant]] ConstantBuffer<ExposureParams> gExposure;
 
 static const uint kTile = 16;
+// The native radiance is RGBA32F, 16 B per pixel: reading all of it made this pass bound by
+// memory bandwidth on integrated GPUs (#79). Each thread meters one pixel of a kSparse x kSparse
+// block, at an offset that visits every pixel of the block over kSparse² frames.
+static const uint kSparse = 4;
 // Reflected-light meter calibration K (ISO 2720): EV100 = log2(L * 100 / K).
 static const float kMeterCalibration = 12.5;
 // Weight of a corner pixel relative to the center; the weight falls off with the squared
@@ -24,20 +28,24 @@ groupshared uint gBins[kExposureBins];
 void histogramMain(uint3 id : SV_DispatchThreadID, uint index : SV_GroupIndex)
 {
     FrameConstants* frame = gExposure.frame;
+    uint phase = frame.frameIndex % (kSparse * kSparse);
+    // Alternates rows and columns so consecutive frames sample far-apart offsets.
+    uint2 offset = uint2((phase * 3u) % kSparse, phase / kSparse);
+    uint2 pixel = id.xy * kSparse + offset;
     if (index < kExposureBins)
     {
         gBins[index] = 0;
     }
     GroupMemoryBarrierWithGroupSync();
-    if (all(id.xy < frame.nativeExtent))
+    if (all(pixel < frame.nativeExtent))
     {
-        float3 radiance = gStorageTextures[gExposure.radiance][id.xy].rgb;
+        float3 radiance = gStorageTextures[gExposure.radiance][pixel].rgb;
         float luminance = dot(radiance, float3(0.2627, 0.6780, 0.0593));
         // Black and NaN fall into the lowest bin, which the trimmed mean discards first.
         float ev = luminance > 0.0 ? log2(luminance * 100.0 / kMeterCalibration) : kExposureMinEv;
         float t = saturate((ev - kExposureMinEv) / (kExposureMaxEv - kExposureMinEv));
         uint bin = min(uint(t * float(kExposureBins)), kExposureBins - 1);
-        float2 ndc = (float2(id.xy) + 0.5) / float2(frame.nativeExtent) * 2.0 - 1.0;
+        float2 ndc = (float2(pixel) + 0.5) / float2(frame.nativeExtent) * 2.0 - 1.0;
         float weight = lerp(1.0, kCornerWeight, 0.5 * dot(ndc, ndc));
         InterlockedAdd(gBins[bin], uint(weight * kWeightScale + 0.5));
     }

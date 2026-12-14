@@ -105,9 +105,11 @@ void Renderer::Impl::declareExposure(const FrameDesc& frame, std::uint32_t slotI
                                         .histogram = device->bufferAddress(c.buffer(bins)),
                                         .radiance = storageSlot(c, ids.output),
                                         .padding = 0});
-                constexpr std::uint32_t kTile = 16;
-                c.commands().dispatch((nativeExtent.width + kTile - 1) / kTile,
-                                      (nativeExtent.height + kTile - 1) / kTile, 1);
+                // 16 x 16 threads per group, each metering one pixel of a 4 x 4 block
+                // (shaders/exposure.slang).
+                constexpr std::uint32_t kGroupPixels = 16 * 4;
+                c.commands().dispatch((nativeExtent.width + kGroupPixels - 1) / kGroupPixels,
+                                      (nativeExtent.height + kGroupPixels - 1) / kGroupPixels, 1);
             });
         pass.read(ids.scene, rg::Access::StorageRead, kCompute);
         pass.read(ids.output, rg::Access::StorageRead, kCompute);
