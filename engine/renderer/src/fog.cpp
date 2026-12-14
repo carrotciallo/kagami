@@ -5,7 +5,7 @@
 // their segments' in-scattering from the source, and remodulate (dn_stabilize) and spatial apply
 // the integrated volume to surfaces and the sky. Converge frames trace the fog in reference_pt.
 
-#include "renderer_impl.hpp"
+#include "history_textures.hpp"
 
 #include <kagami/core/error.hpp>
 
@@ -34,29 +34,22 @@ Result<void> Renderer::Impl::prepareFog(bool enabled, bool reset, gpu::FrameCons
         return {};
     }
     if (!fog.scattering.isValid()) {
-        rhi::TextureDesc volume{.width = fog.extent.width,
-                                .height = fog.extent.height,
-                                .depth = gpu::kFroxelDepth,
-                                .format = rhi::Format::Rgba16Float,
-                                .usage = rhi::TextureUsage::Sampled | rhi::TextureUsage::Storage};
-        constexpr std::array<std::string_view, 2> kSourceNames{"fog_source_0", "fog_source_1"};
-        for (std::size_t i = 0; i < fog.source.size(); ++i) {
-            if (fog.source.at(i).isValid()) {
-                continue;
-            }
-            volume.debugName = kSourceNames.at(i);
-            auto texture = device->createTexture(volume);
-            if (!texture) {
-                return std::unexpected(texture.error());
-            }
-            fog.source.at(i) = *texture;
+        constexpr std::array<std::string_view, 3> kNames{"fog_source_0", "fog_source_1",
+                                                         "fog_scattering"};
+        auto volumes = allocateHistoryTextures<3>(*device, [&](std::size_t i) {
+            return rhi::TextureDesc{.width = fog.extent.width,
+                                    .height = fog.extent.height,
+                                    .depth = gpu::kFroxelDepth,
+                                    .format = rhi::Format::Rgba16Float,
+                                    .usage =
+                                        rhi::TextureUsage::Sampled | rhi::TextureUsage::Storage,
+                                    .debugName = kNames.at(i)};
+        });
+        if (!volumes) {
+            return std::unexpected(volumes.error());
         }
-        volume.debugName = "fog_scattering";
-        auto scattering = device->createTexture(volume);
-        if (!scattering) {
-            return std::unexpected(scattering.error());
-        }
-        fog.scattering = *scattering;
+        fog.source = {volumes->at(0).texture, volumes->at(1).texture};
+        fog.scattering = volumes->at(2).texture;
     }
     constants.flags |= gpu::kFrameFroxelFog;
     constants.fogScattering = device->sampledIndex(fog.scattering);

@@ -2,7 +2,7 @@
 // TAAU (docs/rendering.md §7.1–§7.2): internal extent and jitter per frame, and the taau pass
 // that upscales the scene radiance to the native extent.
 
-#include "renderer_impl.hpp"
+#include "history_textures.hpp"
 
 #include <kagami/core/error.hpp>
 
@@ -151,22 +151,26 @@ Result<void> Renderer::Impl::beginUpscaling(const FrameDesc& frame,
         taauMaxHistory = static_cast<float>(std::max(16U, phases));
         if (!taauHistory[0].texture.isValid() || taauExtent.width != target.width ||
             taauExtent.height != target.height) {
-            for (HistoryTexture& h : taauHistory) {
-                device->destroyTexture(h.texture);
-                auto texture = device->createTexture(rhi::TextureDesc{
-                    .width = target.width,
-                    .height = target.height,
-                    .format = rhi::Format::Rgba16Float,
-                    .usage = rhi::TextureUsage::Storage | rhi::TextureUsage::Sampled,
-                    .category = rhi::MemoryCategory::TransientTargets,
-                    .debugName = "taau_history"});
-                if (!texture) {
-                    return std::unexpected(texture.error());
-                }
-                h = {.texture = *texture};
-            }
-            taauExtent = target;
             taauValid = false;
+            taauExtent = {};
+            if (auto drained = drainRetired(*device, retireHistoryTextures(*device, taauHistory));
+                !drained) {
+                return drained;
+            }
+            auto next = allocateHistoryTextures<2>(*device, [&](std::size_t) {
+                return rhi::TextureDesc{.width = target.width,
+                                        .height = target.height,
+                                        .format = rhi::Format::Rgba16Float,
+                                        .usage =
+                                            rhi::TextureUsage::Storage | rhi::TextureUsage::Sampled,
+                                        .category = rhi::MemoryCategory::TransientTargets,
+                                        .debugName = "taau_history"};
+            });
+            if (!next) {
+                return std::unexpected(next.error());
+            }
+            taauHistory = *next;
+            taauExtent = target;
         }
     }
     if (!upscaled) {

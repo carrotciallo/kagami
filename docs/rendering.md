@@ -100,6 +100,12 @@ Native 4K internal resolution needs about 4.9 GiB of targets. The 12 GB memory t
 Phase 7b enforces the 8 GB total under VMA caps. The Mirror-0 Rgba32F `direct`, `incident` and
 `history` targets are removed.
 
+Persistent sets (reservoirs and accumulation history, denoiser, TAAU, refraction histories, fog
+volumes, sky LUTs, radiance cache) are allocated all or nothing (#96 A13). A resize first retires
+the old set and drains the device, so the replacement needs one set inside the category budget,
+not two. A failed allocation retires the partial set and clears the set's extent, so the next
+frame allocates again at any extent, including the previous one.
+
 ## 3. Materials, ABI and the Reference Path Tracer
 
 ### 3.1 Material model

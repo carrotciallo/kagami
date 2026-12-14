@@ -5,7 +5,7 @@
 // Slow, fast and stabilized histories, moments and the instance-id guide persist in a ping-pong
 // texture set; the previous frame's surfaces come from the ReSTIR DI history.
 
-#include "renderer_impl.hpp"
+#include "history_textures.hpp"
 
 #include <array>
 #include <cstdint>
@@ -60,27 +60,30 @@ Result<void> Renderer::Impl::ensureDenoiser(platform::Extent extent) {
         denoiserExtent.height == extent.height) {
         return {};
     }
-    for (auto& set : denoiser) {
-        for (HistoryTexture& h : set) {
-            device->destroyTexture(h.texture);
-            h = {};
-        }
-    }
     denoiserValid = false;
+    denoiserExtent = {};
+    bool retired = false;
     for (auto& set : denoiser) {
-        for (std::size_t i = 0; i < set.size(); ++i) {
-            auto texture = device->createTexture(rhi::TextureDesc{
-                .width = extent.width,
-                .height = extent.height,
-                .format = i == kDnGuide ? rhi::Format::R32Uint : rhi::Format::Rgba16Float,
-                .usage = rhi::TextureUsage::Storage,
-                .category = rhi::MemoryCategory::TransientTargets,
-                .debugName = kTextureNames.at(i)});
-            if (!texture) {
-                return std::unexpected(texture.error());
-            }
-            set.at(i).texture = *texture;
-        }
+        retired = retireHistoryTextures(*device, set) || retired;
+    }
+    if (auto drained = drainRetired(*device, retired); !drained) {
+        return drained;
+    }
+    auto next = allocateHistoryTextures<2 * kDenoiserTextureCount>(*device, [&](std::size_t i) {
+        const auto index = i % kDenoiserTextureCount;
+        return rhi::TextureDesc{.width = extent.width,
+                                .height = extent.height,
+                                .format = index == kDnGuide ? rhi::Format::R32Uint
+                                                            : rhi::Format::Rgba16Float,
+                                .usage = rhi::TextureUsage::Storage,
+                                .category = rhi::MemoryCategory::TransientTargets,
+                                .debugName = kTextureNames.at(index)};
+    });
+    if (!next) {
+        return std::unexpected(next.error());
+    }
+    for (std::size_t i = 0; i < next->size(); ++i) {
+        denoiser.at(i / kDenoiserTextureCount).at(i % kDenoiserTextureCount) = next->at(i);
     }
     denoiserExtent = extent;
     return {};

@@ -126,10 +126,18 @@ Result<void> Renderer::Impl::ensureAtmosphere() {
             {gpu::kAerialPerspectiveSize, gpu::kAerialPerspectiveSize, gpu::kAerialPerspectiveSize},
             "aerial_transmittance"},
     };
+    // All or nothing (#96 A13): a retry after a failure must not overwrite live handles.
+    const auto rollBack = [&](const Error& error) -> Result<void> {
+        for (const Lut& lut : luts) {
+            device->destroyTexture(*lut.out);
+            *lut.out = {};
+        }
+        return std::unexpected(error);
+    };
     for (const Lut& lut : luts) {
         auto texture = createLut(*device, lut.size[0], lut.size[1], lut.size[2], lut.name);
         if (!texture) {
-            return std::unexpected(texture.error());
+            return rollBack(texture.error());
         }
         *lut.out = *texture;
     }
@@ -140,7 +148,7 @@ Result<void> Renderer::Impl::ensureAtmosphere() {
                         .category = rhi::MemoryCategory::Textures,
                         .debugName = "sky_importance"});
     if (!importance) {
-        return std::unexpected(importance.error());
+        return rollBack(importance.error());
     }
     a.importance = *importance;
     return {};
