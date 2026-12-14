@@ -7,7 +7,10 @@
 #include <kagami/core/log.hpp>
 
 #include <algorithm>
+#include <cstdint>
 #include <format>
+#include <span>
+#include <string>
 #include <vector>
 
 namespace kagami::rhi {
@@ -113,6 +116,32 @@ VkExtent2D chooseExtent(const VkSurfaceCapabilitiesKHR& capabilities, platform::
                                  capabilities.maxImageExtent.width),
                       std::clamp(extent.height, capabilities.minImageExtent.height,
                                  capabilities.maxImageExtent.height)};
+}
+
+/// Runs a Vulkan two-call enumeration until the list stops growing between the calls.
+template <typename T, typename Query>
+VkResult enumerate(std::vector<T>& out, Query query) {
+    VkResult result = VK_INCOMPLETE;
+    while (result == VK_INCOMPLETE) {
+        std::uint32_t count = 0;
+        result = query(&count, nullptr);
+        if (result != VK_SUCCESS) {
+            return result;
+        }
+        out.resize(count);
+        result = query(&count, out.data());
+        out.resize(count);
+    }
+    return result;
+}
+
+std::string describeFormats(std::span<const VkSurfaceFormatKHR> formats) {
+    std::string text;
+    for (const VkSurfaceFormatKHR& format : formats) {
+        text += std::format("{}{}/{}", text.empty() ? "" : ", ", static_cast<int>(format.format),
+                            static_cast<int>(format.colorSpace));
+    }
+    return text.empty() ? "none" : text;
 }
 
 } // namespace
@@ -222,13 +251,25 @@ Result<bool> Device::Impl::buildSwapchain(SwapchainRecord& record, platform::Ext
         result != VK_SUCCESS) {
         return std::unexpected(fail(result, "vkGetPhysicalDeviceSurfaceCapabilitiesKHR"));
     }
-    std::uint32_t count = 0;
-    vkGetPhysicalDeviceSurfaceFormatsKHR(physicalDevice, record.surface, &count, nullptr);
-    std::vector<VkSurfaceFormatKHR> formats(count);
-    vkGetPhysicalDeviceSurfaceFormatsKHR(physicalDevice, record.surface, &count, formats.data());
-    vkGetPhysicalDeviceSurfacePresentModesKHR(physicalDevice, record.surface, &count, nullptr);
-    std::vector<VkPresentModeKHR> modes(count);
-    vkGetPhysicalDeviceSurfacePresentModesKHR(physicalDevice, record.surface, &count, modes.data());
+    // An unchecked failure here reads as an empty list and hides the real error (#79).
+    std::vector<VkSurfaceFormatKHR> formats;
+    if (const VkResult result = enumerate(formats,
+                                          [&](std::uint32_t* count, VkSurfaceFormatKHR* data) {
+                                              return vkGetPhysicalDeviceSurfaceFormatsKHR(
+                                                  physicalDevice, record.surface, count, data);
+                                          });
+        result != VK_SUCCESS) {
+        return std::unexpected(fail(result, "vkGetPhysicalDeviceSurfaceFormatsKHR"));
+    }
+    std::vector<VkPresentModeKHR> modes;
+    if (const VkResult result = enumerate(modes,
+                                          [&](std::uint32_t* count, VkPresentModeKHR* data) {
+                                              return vkGetPhysicalDeviceSurfacePresentModesKHR(
+                                                  physicalDevice, record.surface, count, data);
+                                          });
+        result != VK_SUCCESS) {
+        return std::unexpected(fail(result, "vkGetPhysicalDeviceSurfacePresentModesKHR"));
+    }
 
     // HDR color spaces need VK_EXT_swapchain_colorspace.
     const auto offered = [&](DisplayEncoding encoding) -> std::optional<VkSurfaceFormatKHR> {
@@ -248,7 +289,9 @@ Result<bool> Device::Impl::buildSwapchain(SwapchainRecord& record, platform::Ext
                          record.desc.forceEncoding
                              ? std::format("the surface does not offer the forced {} output",
                                            toString(preferred))
-                             : std::string("the surface offers no supported output format"));
+                             : std::format("the surface offers no supported output format "
+                                           "(format/color space pairs offered: {})",
+                                           describeFormats(formats)));
     }
     if (*selected != preferred) {
         logInfo("rhi: {} output unavailable on this surface; falling back to {}",
@@ -323,7 +366,6 @@ Result<bool> Device::Impl::buildSwapchain(SwapchainRecord& record, platform::Ext
         releaseSwapchainImages(record);
         return std::unexpected(created.error());
     }
-    count = static_cast<std::uint32_t>(record.images.size());
     // Storage slots are allocated per image and may run out: report storage only when every
     // image has one.
     const bool storageSlotted =
@@ -334,7 +376,7 @@ Result<bool> Device::Impl::buildSwapchain(SwapchainRecord& record, platform::Ext
     record.info = SwapchainInfo{.encoding = encoding,
                                 .format = vk::fromVk(format->format),
                                 .extent = {size.width, size.height},
-                                .imageCount = count,
+                                .imageCount = static_cast<std::uint32_t>(record.images.size()),
                                 .storageUsage = storageSlotted};
     record.outOfDate = false;
     record.acquired = false;
