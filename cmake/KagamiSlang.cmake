@@ -25,15 +25,19 @@ set(KAGAMI_SLANG_FLAGS
     -matrix-layout-row-major
     -warnings-as-errors all)
 
-# kagami_add_slang_spirv(<target> SOURCES <file.slang>... [INCLUDE_DIRS <dir>...] [LINK <file.slang>])
+# kagami_add_slang_spirv(<target> SOURCES <file.slang>... [INCLUDE_DIRS <dir>...] [LINK <file.slang>]
+#                        [ENTRY <name>])
 # LINK supplies link-time constants and appends the module stem to the output name.
+# ENTRY compiles only that entry point and appends "_<name>" to the output name. NVIDIA's driver
+# (580.82.07) does not pass the task payload to a mesh stage whose module holds several
+# TaskPayloadWorkgroupEXT variables (#148), so task and mesh stages use single-entry modules.
 # Creates <target>, which compiles each source into
 # ${CMAKE_CURRENT_BINARY_DIR}/spirv/<relative dir>/<name>.spv, where <name> drops only the final
 # .slang extension, so rt/cull.slang and vis/cull.slang (or pass.vert.slang and pass.frag.slang)
 # never collide. The output path is the target property KAGAMI_SPIRV_<id>, with <id> the
 # relative path without extension and '/' or '.' replaced by '_'.
 function(kagami_add_slang_spirv target)
-    cmake_parse_arguments(PARSE_ARGV 1 arg "" "LINK" "SOURCES;INCLUDE_DIRS")
+    cmake_parse_arguments(PARSE_ARGV 1 arg "" "LINK;ENTRY" "SOURCES;INCLUDE_DIRS")
     if(NOT arg_SOURCES)
         message(FATAL_ERROR "kagami_add_slang_spirv(${target}): SOURCES is required.")
     endif()
@@ -46,6 +50,11 @@ function(kagami_add_slang_spirv target)
     if(arg_LINK)
         cmake_path(ABSOLUTE_PATH arg_LINK BASE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
         cmake_path(GET arg_LINK STEM LAST_ONLY _variant)
+    endif()
+
+    set(_entry_flags)
+    if(arg_ENTRY)
+        set(_entry_flags -entry "${arg_ENTRY}")
     endif()
 
     set(_outputs)
@@ -63,6 +72,9 @@ function(kagami_add_slang_spirv target)
         if(arg_LINK)
             string(APPEND _name "_${_variant}")
         endif()
+        if(arg_ENTRY)
+            string(APPEND _name "_${arg_ENTRY}")
+        endif()
         string(REGEX REPLACE "[/.]" "_" _id "${_name}")
         if(_id IN_LIST _ids)
             message(FATAL_ERROR "kagami_add_slang_spirv: duplicate shader id '${_id}'.")
@@ -73,8 +85,8 @@ function(kagami_add_slang_spirv target)
         add_custom_command(
             OUTPUT "${_output}"
             COMMAND "${CMAKE_COMMAND}" -E make_directory "${_output_dir}"
-            COMMAND "${KAGAMI_SLANGC}" "${_source_abs}" ${arg_LINK} ${KAGAMI_SLANG_FLAGS}
-                    ${_include_flags}
+            COMMAND "${KAGAMI_SLANGC}" "${_source_abs}" ${arg_LINK} ${_entry_flags}
+                    ${KAGAMI_SLANG_FLAGS} ${_include_flags}
                     -depfile "${_output}.d" -o "${_output}"
             DEPENDS "${_source_abs}" ${arg_LINK} "${KAGAMI_SLANGC}"
             DEPFILE "${_output}.d"

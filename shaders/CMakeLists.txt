@@ -37,5 +37,15 @@ kagami_add_slang_spirv(kagami_shaders
         motion_blur.slang
     INCLUDE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}")
 
-add_dependencies(kagami_shaders kagami_base_lighting)
+# Single-entry task and mesh modules for the mesh-shading pipelines (#148).
+set(_stage_targets)
+foreach(_entry IN ITEMS taskMain meshMain meshMaskedMain)
+    kagami_add_slang_spirv(kagami_visbuffer_${_entry}
+        SOURCES visbuffer.slang
+        ENTRY ${_entry}
+        INCLUDE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}")
+    list(APPEND _stage_targets kagami_visbuffer_${_entry})
+endforeach()
+
+add_dependencies(kagami_shaders kagami_base_lighting ${_stage_targets})
 set(KAGAMI_SHADER_DIR "${CMAKE_CURRENT_BINARY_DIR}/spirv" CACHE INTERNAL "Compiled renderer shaders")
