@@ -1746,7 +1746,12 @@ The second batch covers views 2, 10, 11, 13 and the bloom, flare and tilt-shift 
   ring at 28°) and a four-pane gobo that also falls on a sphere.
 - `kagami_mirror0 --bloom X --flare X` sets the bloom and flare intensities (default 0, off);
   `gallery_post_bloom` is captured with `--bloom 0.04 --flare 0.002`.
-- Motion blur and particles need a simulated world, but captures render a frozen one.
+- `--animate` runs one simulation tick before each Temporal capture frame; Converge frames
+  always see a frozen world. `gallery_particles` (view 15: embers behind and smoke in front of
+  the glass spheres, at dusk) needs it, and its Converge reference has no particles, because
+  Converge frames do not draw them. Particles behind glass vanish rather than refract, because
+  refraction rays do not see particles.
+- Motion blur blurs camera motion only, so it needs a camera path, which captures do not have yet.
 
 **VLM gate** (Charter §22): a multimodal model checks each set against a fixed checklist:
 - fireflies, ghosting, light leaks, banding;
