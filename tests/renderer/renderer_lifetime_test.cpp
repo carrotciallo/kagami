@@ -2,7 +2,7 @@
 // Renderer failure paths (#96 A13): every persistent resource set is allocated all or nothing,
 // a failed allocation leaves nothing live, and a retry at the same or the previous extent
 // allocates again instead of importing stale handles. An accumulation mode switch fits in the
-// larger mode's budget (#119), and a failed frame commits no frame state (#96 A30).
+// larger mode's budget (#119), and a failed frame commits no frame state (#96 A09, A30).
 
 #include "renderer_fixtures.hpp"
 
@@ -438,6 +438,63 @@ TEST_CASE("#119: an accumulation mode switch needs only the new mode's targets" 
         CHECK(f.render(frameIn(mode), target, rhi::kFramesInFlight + 1).display.size() ==
               std::size_t{kSwitchExtent.width} * kSwitchExtent.height);
     }
+}
+
+TEST_CASE("A09: meshes added before a failed frame are built by its retry" *
+          doctest::test_suite("gpu-smoke")) {
+    // The BLAS still to build are the meshOrder suffix past the last submitted frame: a frame
+    // that fails after declaring the builds must leave them pending for the next one.
+    constexpr auto kCategory = rhi::MemoryCategory::TransientTargets;
+    constexpr std::uint64_t kBudget = 96U << 20U;
+    constexpr std::uint64_t kHeadroom = 1U << 20U;
+    constexpr platform::Extent kLarge{.width = 512, .height = 512};
+    auto budgets = rhi::kDefaultMemoryBudgets;
+    budgets.at(static_cast<std::size_t>(kCategory)) = kBudget;
+    const RendererFixture f({.memoryBudgets = budgets});
+    const renderer::MaterialId white = f.addMaterial({.metallic = 0.0F});
+    std::vector<renderer::InstanceDesc> instances;
+    const auto add = [&](double x) {
+        const renderer::Placement place = placeAt({x, 0.0, 0.0}, {0.6F, 0.6F, 1.0F});
+        instances.push_back({.mesh = f.addMesh(makeQuad()),
+                             .material = white,
+                             .current = place,
+                             .previous = place});
+    };
+    const auto camera = cameraAt({0.0, 0.0, 2.0});
+    const auto frame = [&] {
+        return renderer::FrameDesc{
+            .camera = camera, .previousCamera = camera, .instances = instances};
+    };
+    // Pixel columns of quads at x = -0.6, 0 and +0.6 at y = 32 (half-width 1.09 m at 2 m).
+    constexpr std::array<std::uint32_t, 3> kColumns{14, 32, 50};
+    const auto visible = [&](const renderer::FrameReadback& r) {
+        std::vector<std::uint32_t> ids;
+        ids.reserve(instances.size());
+        for (std::size_t i = 0; i < instances.size(); ++i) {
+            ids.push_back(r.visibility[((std::size_t{32} * r.width) + kColumns.at(i)) * 2]);
+        }
+        return ids;
+    };
+    const renderer::FrameTarget target{.extent = kExtent, .readbacks = Readback::Visibility};
+
+    add(-0.6);
+    (void)f.render(frame(), target, rhi::kFramesInFlight);
+    unwrap(f.device->waitIdle(), "finish the first mesh's frames");
+    add(0.0);
+    const auto baseline = used(*f.device, kCategory);
+    REQUIRE(kBudget > baseline + kHeadroom);
+    const auto pressure = value(f.device->createBuffer({.size = kBudget - baseline - kHeadroom,
+                                                        .usage = rhi::BufferUsage::Storage,
+                                                        .category = kCategory}),
+                                "leave no room for a larger frame");
+    (void)failFrame(*f.device, *f.renderer, frame(), {.extent = kLarge}, kCategory);
+    f.device->destroyBuffer(pressure);
+    unwrap(f.device->waitIdle(), "release budget pressure");
+    CHECK(visible(f.render(frame(), target)) == std::vector<std::uint32_t>{0, 1});
+
+    // An incremental upload after the retry builds only the new mesh.
+    add(0.6);
+    CHECK(visible(f.render(frame(), target)) == std::vector<std::uint32_t>{0, 1, 2});
 }
 
 } // namespace kagami::test

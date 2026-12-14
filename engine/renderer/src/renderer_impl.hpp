@@ -121,6 +121,9 @@ inline constexpr std::size_t kDnStableSpecular = 4;
 inline constexpr std::size_t kDnMoments = 5; ///< Rgba16Float: diffuse and specular (m1, m2).
 inline constexpr std::size_t kDnGuide = 6;   ///< R32Uint: instance id.
 inline constexpr std::size_t kDenoiserTextureCount = 7;
+// denoise.cpp binds each diffuse/specular pair by its diffuse slot: the specular one follows it
+// (#96 A20).
+static_assert(kDnSlowSpecular == kDnSlowDiffuse + 1 && kDnStableSpecular == kDnStableDiffuse + 1);
 
 /// VisBuffer draw buckets (docs/rendering.md §8.1, §8.2): pipeline x cull mode. Bucket index is
 /// masked * 2 + doubleSided; the frame issues one drawMeshTasks per non-empty bucket.
@@ -452,7 +455,9 @@ struct Renderer::Impl {
 
     std::vector<PendingBuffer> pendingBuffers;
     std::vector<PendingImage> pendingImages;
-    std::vector<MeshId> pendingBlas;
+    /// meshOrder[builtBlas..] are the meshes whose BLAS no submitted frame has built: addMesh
+    /// appends to meshOrder and a submitted frame builds them all (#96 A09).
+    std::size_t builtBlas = 0;
 
     // Reusable per-frame staging buffers for writeScene() (no per-frame heap churn).
     std::vector<gpu::InstanceRecord> scratchInstances;
@@ -466,6 +471,8 @@ struct Renderer::Impl {
     std::vector<gpu::LightRecord> scratchLights;
     /// Particles of a real-time frame, back to front (docs/rendering.md §9.3).
     std::vector<gpu::ParticleRecord> scratchParticles;
+    /// This frame's graph ids of every BLAS, in meshOrder (declareUploads).
+    std::vector<rg::AccelerationStructureId> scratchBlas;
     EmitterTable emitterTable;
     AtmosphereResources atmosphere;
     FogResources fog;
@@ -591,6 +598,7 @@ struct Renderer::Impl {
     [[nodiscard]] Result<void> createPipelines(std::string_view shaderDirectory);
     /// Waits once for the builds queued by createPipelines(); later calls return immediately.
     [[nodiscard]] Result<void> waitPipelines();
+    [[nodiscard]] Result<bool> pollPipelines();
     [[nodiscard]] Result<MeshId> addMesh(const MeshData& data);
     [[nodiscard]] Result<ImageId> addImage(const ImageData& image);
 
@@ -643,7 +651,7 @@ struct Renderer::Impl {
     void commitFog();
     /// Declares the upload and BLAS passes for pending resources and imports every BLAS.
     /// Returns the BLAS versions the TLAS build reads.
-    [[nodiscard]] std::vector<rg::AccelerationStructureId> declareUploads();
+    [[nodiscard]] std::span<const rg::AccelerationStructureId> declareUploads();
     /// Reservoir histories (recreated on resize), plus the denoiser's textures for a Temporal frame
     /// (`withDenoiser`) or the accumulation history otherwise.
     [[nodiscard]] Result<void> ensureHistory(platform::Extent extent, bool withDenoiser);

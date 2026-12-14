@@ -402,7 +402,10 @@ struct GpuStats {
 class Renderer {
 public:
     /// Queues the pipeline builds on `device`'s job system (rhi::DeviceDesc::jobs; inline without
-    /// one) and returns; the first renderFrame() waits for them.
+    /// one) and returns. Poll pipelinesReady() to present without a stall: a renderFrame() before
+    /// it reports true joins every outstanding build. That startup join is the one exception to
+    /// "a missing pipeline never delays the frame" (Charter §7.5, #96 A11), as every frame may
+    /// use any pass (the lighting, the optional passes a FrameDesc turns on).
     [[nodiscard]] static Result<std::unique_ptr<Renderer>> create(rhi::Device& device,
                                                                   const RendererDesc& desc);
     ~Renderer();
@@ -419,6 +422,8 @@ public:
     /// Triangle count of a mesh (0 for unknown ids).
     [[nodiscard]] std::uint32_t triangleCount(MeshId mesh) const;
 
+    /// Whether every pipeline build has finished, without waiting; the error of a failed build.
+    [[nodiscard]] Result<bool> pipelinesReady();
     /// Declares and executes one frame. Requires a frame opened by rhi::Device::beginFrame().
     [[nodiscard]] Result<void> renderFrame(const FrameDesc& frame, const FrameTarget& target);
     /// Waits for the most recent frame that requested readbacks and returns them.
