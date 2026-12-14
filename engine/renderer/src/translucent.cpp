@@ -365,11 +365,14 @@ void Renderer::Impl::declareBlending(rg::TextureId& translucent) {
         });
     constexpr auto kStages =
         rg::ShaderStages::Task | rg::ShaderStages::Mesh | rg::ShaderStages::Fragment;
+    // Instances shade in Fragment; particles shade their cards in Mesh (particleLight: NEE,
+    // indirect rays into the TLAS, the cache and the sky; #96 A03).
+    constexpr auto kLit = rg::ShaderStages::Mesh | rg::ShaderStages::Fragment;
     pass.read(ids.scene, rg::Access::StorageRead, kStages);
-    pass.read(ids.bsdfLuts, rg::Access::StorageRead, kFragment);
-    pass.read(ids.tlas, rg::Access::AccelerationStructureRead, kFragment);
-    pass.read(ids.radianceCache, rg::Access::StorageRead, kFragment);
-    readSky(pass, kFragment);
+    pass.read(ids.bsdfLuts, rg::Access::StorageRead, kLit);
+    pass.read(ids.tlas, rg::Access::AccelerationStructureRead, kLit);
+    pass.read(ids.radianceCache, rg::Access::StorageRead, kLit);
+    readSky(pass, kLit);
     pass.read(ids.depth, rg::Access::DepthAttachmentRead);
     if (!scratchParticles.empty()) {
         pass.read(ids.gbuffer[0], rg::Access::StorageRead, kFragment);

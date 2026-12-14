@@ -201,20 +201,20 @@ Result<gpu::SkyRecord> Renderer::Impl::prepareSky(bool enabled,
                        static_cast<float>(e[2])};
     }
     const auto radius = static_cast<float>(viewRadius);
-    const bool sameSun = direction.x == a.sunDirection.x && direction.y == a.sunDirection.y &&
-                         direction.z == a.sunDirection.z && illuminance.x == a.sunIlluminance.x &&
-                         illuminance.y == a.sunIlluminance.y && illuminance.z == a.sunIlluminance.z;
+    const AtmosphereResources::Inputs& w = a.written;
+    const bool sameSun = direction.x == w.sunDirection.x && direction.y == w.sunDirection.y &&
+                         direction.z == w.sunDirection.z && illuminance.x == w.sunIlluminance.x &&
+                         illuminance.y == w.sunIlluminance.y && illuminance.z == w.sunIlluminance.z;
     a.skyViewDirty =
-        !a.skyViewWritten || !sameSun || std::abs(radius - a.viewRadius) > kSkyViewAltitudeStep;
-    if (a.skyViewDirty) {
-        a.sunDirection = direction;
-        a.sunIlluminance = illuminance;
-        a.viewRadius = radius;
-    }
+        !a.skyViewWritten || !sameSun || std::abs(radius - w.viewRadius) > kSkyViewAltitudeStep;
+    a.frame = a.skyViewDirty ? AtmosphereResources::Inputs{.sunDirection = direction,
+                                                           .sunIlluminance = illuminance,
+                                                           .viewRadius = radius}
+                             : w;
     return gpu::SkyRecord{.importance = device->bufferAddress(a.importance),
-                          .sunDirection = a.sunDirection,
-                          .viewRadius = a.viewRadius,
-                          .sunIlluminance = a.sunIlluminance,
+                          .sunDirection = a.frame.sunDirection,
+                          .viewRadius = a.frame.viewRadius,
+                          .sunIlluminance = a.frame.sunIlluminance,
                           .aerialDistance = kAerialDistance,
                           .transmittanceLut = device->sampledIndex(a.transmittance),
                           .multiScatteringLut = device->sampledIndex(a.multiScattering),
