@@ -1,0 +1,303 @@
+{
+  "schema_version": 9,
+  "resources": {
+    "Camera": {
+      "position": [
+        0.0,
+        0.32,
+        1.35
+      ],
+      "rotation": [
+        -0.0799146939691727,
+        -0.0,
+        -0.0,
+        0.9968017063026194
+      ],
+      "verticalFov": 0.55,
+      "ev100": 13.0
+    },
+    "Environment": {
+      "mode": "Atmosphere"
+    }
+  },
+  "entities": [
+    {
+      "id": 1,
+      "components": {
+        "Name": {
+          "value": "floor"
+        },
+        "Transform": {
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "Model": {
+          "asset": "40910490-932a-58b0-b856-d341920c2e48"
+        }
+      }
+    },
+    {
+      "id": 2,
+      "components": {
+        "Name": {
+          "value": "wall"
+        },
+        "Transform": {
+          "position": [
+            0,
+            0,
+            -1.2
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "Model": {
+          "asset": "c92c1d55-d904-550f-8d8c-dc88a480e403"
+        }
+      }
+    },
+    {
+      "id": 3,
+      "components": {
+        "Name": {
+          "value": "avocado_0"
+        },
+        "Transform": {
+          "position": [
+            -0.35,
+            0,
+            0.1
+          ],
+          "rotation": [
+            0.0,
+            0.19866933079506122,
+            0.0,
+            0.9800665778412416
+          ],
+          "scale": [
+            5,
+            5,
+            5
+          ]
+        },
+        "Model": {
+          "asset": "60de9324-09cb-5c43-977c-f2c9fd661068"
+        }
+      }
+    },
+    {
+      "id": 4,
+      "components": {
+        "Name": {
+          "value": "avocado_1"
+        },
+        "Transform": {
+          "position": [
+            0.0,
+            0,
+            -0.15
+          ],
+          "rotation": [
+            0.0,
+            0.8414709848078965,
+            0.0,
+            0.5403023058681398
+          ],
+          "scale": [
+            5,
+            5,
+            5
+          ]
+        },
+        "Model": {
+          "asset": "60de9324-09cb-5c43-977c-f2c9fd661068"
+        }
+      }
+    },
+    {
+      "id": 5,
+      "components": {
+        "Name": {
+          "value": "avocado_2"
+        },
+        "Transform": {
+          "position": [
+            0.35,
+            0,
+            0.15
+          ],
+          "rotation": [
+            0.0,
+            0.8873623686333755,
+            0.0,
+            -0.46107269137671275
+          ],
+          "scale": [
+            5,
+            5,
+            5
+          ]
+        },
+        "Model": {
+          "asset": "60de9324-09cb-5c43-977c-f2c9fd661068"
+        }
+      }
+    },
+    {
+      "id": 6,
+      "components": {
+        "Name": {
+          "value": "decal_puddle"
+        },
+        "Transform": {
+          "position": [
+            -0.15,
+            0.0,
+            0.5
+          ],
+          "rotation": [
+            -0.6991667342497077,
+            0.10566871683993563,
+            0.10566871683993562,
+            0.6991667342497078
+          ],
+          "scale": [
+            0.45,
+            0.25,
+            0.1
+          ]
+        },
+        "Decal": {
+          "color": [
+            0.05,
+            0.05,
+            0.06
+          ],
+          "opacity": 0.85,
+          "roughness": 0.05,
+          "angleFade": 1.2
+        }
+      }
+    },
+    {
+      "id": 7,
+      "components": {
+        "Name": {
+          "value": "decal_paint"
+        },
+        "Transform": {
+          "position": [
+            0.32,
+            0.0,
+            0.4
+          ],
+          "rotation": [
+            -0.6851245437674767,
+            -0.17494101728127348,
+            -0.17494101728127345,
+            0.6851245437674768
+          ],
+          "scale": [
+            0.22,
+            0.22,
+            0.1
+          ]
+        },
+        "Decal": {
+          "color": [
+            0.7,
+            0.08,
+            0.05
+          ],
+          "roughness": 0.7,
+          "angleFade": 1.2
+        }
+      }
+    },
+    {
+      "id": 8,
+      "components": {
+        "Name": {
+          "value": "decal_poster"
+        },
+        "Transform": {
+          "position": [
+            -0.45,
+            0.32,
+            -1.2
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            0.5,
+            0.32,
+            0.1
+          ]
+        },
+        "Decal": {
+          "texture": "4b76d61a-c5b1-543a-99d5-e419e00c844e",
+          "roughness": 0.6,
+          "angleFade": 1.2
+        }
+      }
+    },
+    {
+      "id": 9,
+      "components": {
+        "Name": {
+          "value": "sun"
+        },
+        "Transform": {
+          "position": [
+            0,
+            10,
+            0
+          ],
+          "rotation": [
+            -0.3045959197336531,
+            0.8122557859564083,
+            0.0,
+            0.497455388815869
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "Light": {
+          "kind": "Sun",
+          "intensity": 100000.0,
+          "angularRadius": 0.004654
+        }
+      }
+    }
+  ]
+}
