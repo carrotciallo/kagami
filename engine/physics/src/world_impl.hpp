@@ -107,7 +107,7 @@ inline void markUsed(std::vector<bool>& used, std::uint32_t index, bool value) {
 struct World::Impl {
     explicit Impl(const WorldDesc& worldDesc, JobSystem* jobs)
         : desc(worldDesc), broadPhaseLayers(layers::kCount, layers::kCount),
-          objectPairs(layers::kCount), temp(kTempBytes) {
+          objectPairs(layers::kCount) {
         objectPairs.EnableCollision(layers::kMoving, layers::kNonMoving);
         objectPairs.EnableCollision(layers::kMoving, layers::kMoving);
         broadPhaseLayers.MapObjectToBroadPhaseLayer(layers::kNonMoving,
@@ -214,7 +214,11 @@ struct World::Impl {
     JPH::BroadPhaseLayerInterfaceTable broadPhaseLayers;
     JPH::ObjectLayerPairFilterTable objectPairs;
     std::unique_ptr<JPH::ObjectVsBroadPhaseLayerFilterTable> objectVsBroadPhase;
-    JPH::TempAllocatorImpl temp;
+#ifdef JPH_DISABLE_TEMP_ALLOCATOR
+    JPH::TempAllocatorMalloc temp; ///< Sanitizer builds: heap blocks that ASan can check.
+#else
+    JPH::TempAllocatorImpl temp{kTempBytes};
+#endif
     std::unique_ptr<JPH::JobSystem> jobSystem;
     CoreJobSystem* coreJobs = nullptr; ///< jobSystem when stepping on the core job system.
     JPH::PhysicsSystem system;

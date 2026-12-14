@@ -7,6 +7,25 @@
 #include <Jolt/Jolt.h>
 // clang-format on
 
+// Build-flag guards (cmake/KagamiDependencies.cmake): MSVC x64 builds Jolt for AVX2 like the
+// other compilers, and sanitizer builds disable Jolt's allocators so ASan sees every block.
+#if defined(_MSC_VER) && !defined(__clang__) && defined(_M_X64) &&                                 \
+    (!defined(__AVX2__) || !defined(JPH_USE_AVX2))
+#error "MSVC x64 must build Jolt with /arch:AVX2 and JPH_USE_AVX2"
+#endif
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__) // GCC
+#define KAGAMI_JOLT_SANITIZED
+#endif
+#ifdef __has_feature // Clang
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
+#define KAGAMI_JOLT_SANITIZED
+#endif
+#endif
+#if defined(KAGAMI_JOLT_SANITIZED) &&                                                              \
+    (!defined(JPH_DISABLE_TEMP_ALLOCATOR) || !defined(JPH_DISABLE_CUSTOM_ALLOCATOR))
+#error "sanitizer builds must define JPH_DISABLE_TEMP_ALLOCATOR and JPH_DISABLE_CUSTOM_ALLOCATOR"
+#endif
+
 #include <Jolt/Core/Factory.h>
 #include <Jolt/Core/JobSystemSingleThreaded.h>
 #include <Jolt/Core/StreamWrapper.h>
