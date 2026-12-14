@@ -39,6 +39,7 @@ struct MaterialSample
     float iridescenceThickness; // Nanometers.
     float diffuseTransmission;  // KHR_materials_diffuse_transmission weight (thin-walled).
     float3 diffuseTransmissionColor; // Linear Rec.2020.
+    float dispersion;        // KHR_materials_dispersion 20 / V_d; 0: none (§9.2).
     float3 subsurfaceRadius; // Burley mean free path in meters, Rec.2020 channels; 0: no SSS (§14).
     bool diffuseLobeOff;     // Leaves out the Lambert reflection lobe, which SSS replaces (§14).
 };
@@ -64,6 +65,7 @@ void setExtensionDefaults(inout MaterialSample m)
     m.iridescenceThickness = 0.0;
     m.diffuseTransmission = 0.0;
     m.diffuseTransmissionColor = float3(1.0);
+    m.dispersion = 0.0;
     m.subsurfaceRadius = float3(0.0);
     m.diffuseLobeOff = false;
 }
@@ -231,6 +233,26 @@ void evaluateExtendedLobes(inout MaterialSample m, MaterialExtension e, Surface 
     m.diffuseTransmissionColor = saturate(rec709ToRec2020(transmissionColor));
 }
 
+// No dispersed channel: the path carries all three.
+static const uint kAllChannels = 3;
+// Dominant wavelengths of the Rec.2020 primaries, in nanometers.
+static const float3 kChannelWavelengths = float3(630.0, 532.0, 467.0);
+
+// The index of refraction of `m` for one Rec.2020 channel (KHR_materials_dispersion): a Cauchy
+// fit n = A + B / λ² through n_d at 587.56 nm with n_F − n_C = (n_d − 1) / V_d, where
+// V_d = 20 / dispersion. kAllChannels keeps n_d.
+float channelIor(MaterialSample m, uint channel)
+{
+    if (channel == kAllChannels || m.dispersion <= 0.0)
+    {
+        return m.ior;
+    }
+    float b = (m.ior - 1.0) * (m.dispersion / 20.0) / (1.0 / (486.13 * 486.13) - 1.0 / (656.27 * 656.27));
+    float a = m.ior - b / (587.56 * 587.56);
+    float lambda = kChannelWavelengths[channel];
+    return a + b / (lambda * lambda);
+}
+
 // Beer-Lambert transmittance over `distance` inside the volume of `m` (1 when thin-walled or
 // non-absorbing: attenuationDistance 0 encodes +infinity).
 float3 volumeTransmittance(MaterialSample m, float distance)
@@ -362,6 +384,7 @@ MaterialSample evaluateMaterial(FrameConstants* frame, Surface s, float lod)
             result.transmission *= sampleTexture(e.transmissionTexture, m.sampler, s, lod).r;
         }
         result.thickness = e.thickness;
+        result.dispersion = max(e.dispersion, 0.0);
         if ((m.flags & kMaterialSubsurface) != 0)
         {
             result.subsurfaceRadius = max(rec709ToRec2020(e.subsurfaceRadius), float3(0.0));

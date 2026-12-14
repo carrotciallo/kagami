@@ -535,7 +535,8 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     constants.flags = (frame.directLighting ? gpu::kFrameDirectLighting : 0U) |
                       (frame.indirectLighting ? gpu::kFrameIndirectLighting : 0U) |
                       (atmosphereMode ? gpu::kFrameAtmosphere : 0U) |
-                      (transmissiveInstances ? gpu::kFrameTransmissive : 0U);
+                      (transmissiveInstances ? gpu::kFrameTransmissive : 0U) |
+                      (frame.ultraTransmission ? gpu::kFrameUltraTransmission : 0U);
     // docs/rendering.md §4.5: Converge frames trace the fog themselves.
     if (auto r = prepareFog(medium.density > 0.0F && frame.accumulation != Accumulation::Converge,
                             frame.resetHistory, constants);

@@ -225,6 +225,7 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
     bool previousUnsampled = false;   // NEE cannot produce `direction` (delta, thin-walled): weight 1.
     bool scatteredOpaque = false;     // The path has scattered at a non-transmissive surface.
     bool causticSegment = false;      // Refracted or delta-reflected since that opaque vertex: lights are NEE's.
+    uint channel = kAllChannels;      // The one channel a dispersed path carries (§9.2).
 
     uint bounces = 0;    // Vertices on non-transmissive surfaces.
     uint interfaces = 0; // Vertices on dielectric interfaces.
@@ -307,6 +308,19 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
 
         Surface s = hit.surface;
         MaterialSample m = hit.material;
+        if (hit.transmission > 0.0 && m.dispersion > 0.0)
+        {
+            // Dispersion: from its first dispersive interface on, the path carries one channel,
+            // picked uniformly and weighted by 3, and refracts with that channel's IOR.
+            if (channel == kAllChannels)
+            {
+                channel = min(uint(random.next() * 3.0), 2u);
+                float3 only = float3(0.0);
+                only[channel] = 3.0;
+                throughput *= only;
+            }
+            m.ior = channelIor(m, channel);
+        }
         bool volume = hit.transmission > 0.0 && m.thickness > 0.0;
         bool inside = volume && !s.frontFace;
         if (inside)

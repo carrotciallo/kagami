@@ -40,6 +40,8 @@ inline constexpr std::uint32_t kFrameAtmosphere = 1U << 2U;
 inline constexpr std::uint32_t kFrameTransmissive = 1U << 3U;
 /// The froxel fog volume (fogScattering, fogSource) holds this frame's fog (docs/rendering.md §4.5).
 inline constexpr std::uint32_t kFrameFroxelFog = 1U << 4U;
+/// Ultra tier (docs/rendering.md §9.2): the translucent pass traces 4 refracted paths through rough transmission and 3 dispersed ones, one per channel.
+inline constexpr std::uint32_t kFrameUltraTransmission = 1U << 5U;
 /// MaterialRecord::flags bits 0-1: cooked::AlphaMode.
 inline constexpr std::uint32_t kMaterialAlphaModeMask = 3U;
 /// MaterialRecord::flags & kMaterialAlphaModeMask: alpha cutout.
