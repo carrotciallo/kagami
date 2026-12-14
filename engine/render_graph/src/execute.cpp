@@ -108,18 +108,28 @@ Result<void> RenderGraph::Impl::preparePhysical(SlotCache& slot) {
         // Retired through the RHI's deferred destruction: frames in flight keep using them. A
         // block that still fits is kept: the slot's previous frame has completed (beginFrame waits
         // for it), and a second block alive next to the retired one could exceed the category
-        // budget.
-        if (slot.size >= plan.blockBytes && slot.memoryTypeBits == plan.memoryTypeBits) {
+        // budget. A larger block also releases every other slot's block that cannot hold this
+        // plan, so a plan change (an accumulation mode switch) does not charge the new block next
+        // to the old blocks of every frame slot (#119).
+        const auto fits = [&](const SlotCache& s) {
+            return s.size >= plan.blockBytes && s.memoryTypeBits == plan.memoryTypeBits;
+        };
+        if (fits(slot)) {
             releaseEntries(slot);
-            // The new entries can land on the exact device-address ranges of the retired ones;
-            // destroying a retired buffer after its replacement exists would drop the shared
-            // range from GPU-assisted validation's address tracking. Plan changes are rare (mode
-            // switches, resizes), so wait and destroy the retired entries first.
-            if (auto idle = device->waitIdle(); !idle) {
-                return idle;
-            }
         } else {
-            releaseSlot(slot);
+            for (SlotCache& other : slots) {
+                if (!fits(other)) {
+                    releaseSlot(other);
+                }
+            }
+        }
+        // The drain refunds the released blocks before the new one is charged. The new entries
+        // can also land on the exact device-address ranges of the retired ones; destroying a
+        // retired buffer after its replacement exists would drop the shared range from
+        // GPU-assisted validation's address tracking. Plan changes are rare (mode switches,
+        // resizes), so wait and destroy the retired objects first.
+        if (auto idle = device->waitIdle(); !idle) {
+            return idle;
         }
         if (auto created = createPhysical(slot); !created) {
             releaseSlot(slot);

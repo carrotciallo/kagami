@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Renderer failure paths (#96 A13): every persistent resource set is allocated all or nothing,
 // a failed allocation leaves nothing live, and a retry at the same or the previous extent
-// allocates again instead of importing stale handles.
+// allocates again instead of importing stale handles. An accumulation mode switch fits in the
+// larger mode's budget (#119).
 
 #include "renderer_fixtures.hpp"
 
@@ -10,6 +11,7 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -302,6 +304,40 @@ TEST_CASE("A13: atmosphere LUTs roll back a partial allocation and retry" *
     f.device->destroyBuffer(pressure);
     unwrap(f.device->waitIdle(), "release budget pressure");
     CHECK(f.render(frame, target).display.size() == std::size_t{kExtent.width} * kExtent.height);
+}
+
+TEST_CASE("#119: an accumulation mode switch needs only the new mode's targets" *
+          doctest::test_suite("gpu-smoke")) {
+    // Each mode's steady TransientTargets use, measured alone on its own device, bounds the
+    // budget of a device that switches between them: the switch must release the previous
+    // mode's histories and graph blocks before it allocates the new ones.
+    constexpr auto kCategory = rhi::MemoryCategory::TransientTargets;
+    constexpr platform::Extent kSwitchExtent{.width = 256, .height = 256};
+    using renderer::Accumulation;
+    constexpr std::array kModes{Accumulation::Converge, Accumulation::Temporal, Accumulation::Mean,
+                                Accumulation::Temporal, Accumulation::Converge};
+    const auto camera = cameraAt({0.0, 0.0, 2.0});
+    const auto frameIn = [&](Accumulation mode) {
+        return renderer::FrameDesc{
+            .camera = camera, .previousCamera = camera, .accumulation = mode};
+    };
+    const renderer::FrameTarget target{.extent = kSwitchExtent, .readbacks = Readback::Display};
+    std::uint64_t budget = 0;
+    for (const Accumulation mode :
+         {Accumulation::Converge, Accumulation::Temporal, Accumulation::Mean}) {
+        const RendererFixture f;
+        (void)f.render(frameIn(mode), target, rhi::kFramesInFlight + 1);
+        unwrap(f.device->waitIdle(), "finish the single-mode frames");
+        budget = std::max(budget, used(*f.device, kCategory));
+    }
+    auto budgets = rhi::kDefaultMemoryBudgets;
+    budgets.at(static_cast<std::size_t>(kCategory)) = budget;
+    const RendererFixture f({.memoryBudgets = budgets});
+    for (const Accumulation mode : kModes) {
+        CAPTURE(static_cast<int>(mode));
+        CHECK(f.render(frameIn(mode), target, rhi::kFramesInFlight + 1).display.size() ==
+              std::size_t{kSwitchExtent.width} * kSwitchExtent.height);
+    }
 }
 
 } // namespace kagami::test
