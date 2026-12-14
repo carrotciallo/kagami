@@ -16,7 +16,7 @@ import "common/subsurface.slang";
 
 [[vk::push_constant]] ConstantBuffer<SubsurfaceParams> gParams;
 
-static const uint kSubsurfaceProbes = 2;
+static const uint kSubsurfaceProbes = 1;
 // Below this diffuse albedo the cache says too little about the light an exit receives.
 static const float kMinExitAlbedo = 0.02;
 
