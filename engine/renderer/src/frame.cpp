@@ -468,7 +468,7 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
 
     graph.reset();
     ids = {};
-    const std::vector<rg::AccelerationStructureId> blas = declareUploads();
+    const std::span<const rg::AccelerationStructureId> blas = declareUploads();
     declareTlas(blas, slot);
     declareGeometry(has(target.readbacks, Readback::Depth));
     declareSky();
@@ -482,7 +482,7 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     declareTaau(resetFilters);
     declareDof(frame.camera);
     declareMotionBlur(frame.camera);
-    declarePost(frame.bloom, frame.flare);
+    declarePost(frame);
     declareExposure(frame, slotIndex);
     declareOutput(frame, target, *output);
     finishSky();
@@ -509,7 +509,7 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     }
     pendingBuffers.clear();
     pendingImages.clear();
-    pendingBlas.clear();
+    builtBlas = meshOrder.size();
     commitHistories(frame.accumulation);
     commitFog();
     if (wantsReadback) {

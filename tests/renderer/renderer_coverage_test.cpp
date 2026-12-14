@@ -69,6 +69,8 @@ constexpr auto kPasses = std::to_array<std::string_view>({"upload",
                                                           "bloom_up",
                                                           "bloom_composite",
                                                           "flare",
+                                                          "glare_streak",
+                                                          "glare_composite",
                                                           "dof_prepare",
                                                           "dof_tiles",
                                                           "dof_gather",
@@ -282,6 +284,16 @@ TEST_CASE("every renderer pass runs: lights, atmosphere, all accumulation modes 
     (void)renderOne(Readback::Display);
     frame.bloom = 0.0F;
     frame.flare = 0.0F;
+    frame.glare = 0.05F; // Glare alone, five blades: five spike lines.
+    frame.camera.bladeCount = 5;
+    (void)renderOne(Readback::Display);
+    frame.bloom = 0.04F; // With bloom and flare.
+    frame.flare = 0.1F;
+    (void)renderOne(Readback::Display);
+    frame.bloom = 0.0F;
+    frame.flare = 0.0F;
+    frame.glare = 0.0F;
+    frame.camera.bladeCount = 0;
     // Depth of field over the native output, with a tilted focus plane.
     frame.camera.fNumber = 2.0F;
     frame.camera.tiltShift = {0.1F, -0.1F};

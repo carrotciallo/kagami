@@ -1041,6 +1041,48 @@
       ]
     },
     {
+      "name": "GlareParams",
+      "gpu": true,
+      "push_constant": true,
+      "fields": [
+        {
+          "name": "source",
+          "type": "uint32",
+          "doc": "Storage slot of the quarter-resolution input of this streak pass."
+        },
+        {
+          "name": "target",
+          "type": "uint32",
+          "doc": "Storage slot of the quarter-resolution output."
+        },
+        {
+          "name": "accumulate",
+          "type": "uint32",
+          "doc": "1 adds the streak to the target's current value (later lines of the starburst), 0 overwrites it."
+        },
+        {
+          "name": "extent",
+          "type": "uint2",
+          "doc": "Quarter-resolution extent (bloom level 1)."
+        },
+        {
+          "name": "offset",
+          "type": "float2",
+          "doc": "Tap spacing along the spike line, quarter-resolution texels."
+        },
+        {
+          "name": "decay",
+          "type": "float",
+          "doc": "Weight ratio between consecutive taps: the per-texel attenuation to the power of the spacing."
+        },
+        {
+          "name": "scale",
+          "type": "float",
+          "doc": "Factor on the normalized streak: 1 / line count on the last pass of a line, else 1."
+        }
+      ]
+    },
+    {
       "name": "DofParams",
       "gpu": true,
       "push_constant": true,

@@ -293,6 +293,17 @@ struct BloomParams
     float intensity;
 };
 
+struct GlareParams
+{
+    uint source;
+    uint target;
+    uint accumulate;
+    uint2 extent;
+    float2 offset;
+    float decay;
+    float scale;
+};
+
 struct DofParams
 {
     uint radiance;

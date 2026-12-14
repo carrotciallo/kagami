@@ -60,6 +60,7 @@ Result<renderer::FrameReadback> Session::renderView(renderer::Readback readbacks
     desc->giRate = giRate_;
     desc->bloom = bloom_;
     desc->flare = flare_;
+    desc->glare = glare_;
     desc->vignette = vignette_;
     const bool internalReadback = has(readbacks, renderer::Readback::Motion) ||
                                   has(readbacks, renderer::Readback::Visibility) ||

@@ -99,3 +99,58 @@ void flareMain(uint3 id : SV_DispatchThreadID)
     float4 scene = gStorageTextures[gParams.added][id.xy];
     gStorageTextures[gParams.target][id.xy] = float4(lerp(scene.rgb, 0.25 * ghosts, gParams.intensity), scene.a);
 }
+
+// Glare: the aperture-diffraction starburst of a bladed iris. Each straight blade edge diffracts
+// light perpendicular to it, so N blades give N spike lines through every source when N is odd
+// and N / 2 when N is even (opposite edges share a line). Each line is built at quarter resolution
+// (bloom level 1) by a chain of glareStreakMain passes, Kawase-style: every pass blurs along the
+// line with 2 * kGlareTaps + 1 taps whose spacing grows 4x per pass, weighted decay^|k|, so the
+// chain approximates an exponential spike far longer than any single pass. Every pass normalizes
+// its weights, so a line keeps the radiance it starts with (up to the borders); the last pass of
+// each line adds it, scaled by 1 / lines, into the starburst, and glareCompositeMain lerps the
+// scene towards it like bloom and flare.
+[[vk::push_constant]] ConstantBuffer<GlareParams> gGlare;
+
+static const int kGlareTaps = 3;
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void glareStreakMain(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id.xy >= gGlare.extent))
+    {
+        return;
+    }
+    float2 p = float2(id.xy) + 0.5;
+    float3 sum = gStorageTextures[gGlare.source][id.xy].rgb;
+    float weights = 1.0;
+    float w = 1.0;
+    for (int k = 1; k <= kGlareTaps; ++k)
+    {
+        w *= gGlare.decay;
+        float2 step = gGlare.offset * float(k);
+        sum += w * (bilinearClamped(gGlare.source, p + step, gGlare.extent).rgb +
+                    bilinearClamped(gGlare.source, p - step, gGlare.extent).rgb);
+        weights += 2.0 * w;
+    }
+    float3 streak = sum * (gGlare.scale / weights);
+    if (gGlare.accumulate != 0)
+    {
+        streak += gStorageTextures[gGlare.target][id.xy].rgb;
+    }
+    gStorageTextures[gGlare.target][id.xy] = float4(streak, 1.0);
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void glareCompositeMain(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id.xy >= gParams.targetExtent))
+    {
+        return;
+    }
+    float2 q = (float2(id.xy) + 0.5) * 0.25;
+    float3 glare = bilinearClamped(gParams.source, q, gParams.sourceExtent).rgb;
+    float4 scene = gStorageTextures[gParams.added][id.xy];
+    gStorageTextures[gParams.target][id.xy] = float4(lerp(scene.rgb, glare, gParams.intensity), scene.a);
+}
