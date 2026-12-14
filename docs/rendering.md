@@ -548,8 +548,26 @@ only further bounces from the cache.
 - Instances flagged in `history_reset` reset the cells their training paths touch.
 
 **Lookup**:
-- A path terminates in the cache once the ray-cone footprint `spread · t` exceeds the cell size,
-  or at bounce 2, whichever comes first.
+- Real-time paths terminate in the cache at their first secondary vertex (bounce 1), or at the
+  next vertex after a miss bounce (below).
+- Footprint jitter (#120): a `spec_trace` reflection can be much narrower than a cell. Its ray
+  cone at the hit is `w = spread_px · |p| + (spread_px + 2·Δn + spread_lobe) · t`, where:
+  - `spread_px` is the angle of one pixel;
+  - `Δn` is the largest geometric normal change to the right and lower G-buffer neighbours (the
+    receiver's curvature);
+  - `spread_lobe = 1/√pdf` for a sampled glossy lobe, and 0 for a mirror.
+- When `w` is under 6 cells of the hit's level, the lookup moves by a uniform offset in the hit's
+  tangent disk of radius `(6 cells − w) / 2`. Without the jitter, a mirror maps one cell onto many
+  pixels in every frame, and the high-variance cells under the gallery spheres showed as stable
+  square blobs in Mean-256.
+- The threshold was tuned on two measures: blobs in `gallery_metals` Mean-256, and the D-c
+  mirror ghost trail (15 px gate, 14 px without jitter):
+  - 4 cells: 12 px, but soft spots remained;
+  - 6 cells: 13 px, faint mottling only;
+  - 8 cells: smooth, but 16 px.
+- An earlier variant made narrow hits take the miss bounce. That lost the floor → mirror → floor
+  light, because the next vertex reads only the cache's diffuse term: the reflected shadows came
+  out 30 % darker.
 - Lookups are done only on hits whose geometric normal faces the ray.
 - A front-facing miss at a secondary vertex now shares the existing glossy ray with diffuse
   transport. Rough dielectrics use one cosine sample and the same specular-to-diffuse scaling

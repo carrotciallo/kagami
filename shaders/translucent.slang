@@ -151,7 +151,7 @@ float3 shadeVertex(FrameConstants* frame, PathVertex v, float3 base, bool indire
     }
     if (indirect)
     {
-        radiance += vertexIndirect(frame, v, 0.0, random);
+        radiance += vertexIndirect(frame, v, 0.0, 0.0, random);
     }
     return radiance;
 }
