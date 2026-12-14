@@ -19,6 +19,7 @@ import "common/fog.slang";
 import "common/geometry.slang";
 import "common/lights.slang";
 import "common/path.slang";
+import "common/radiance_cache.slang";
 import "common/random.slang";
 import "common/restir_di.slang";
 import "common/restir_gi.slang";
@@ -27,6 +28,32 @@ import "common/sampling.slang";
 [[vk::push_constant]] ConstantBuffer<SpecTraceParams> gParams;
 
 static const float kSpecTextureLod = 0.0;
+static const float kFootprintCells = 6.0;
+
+// The cache lookup jitter for hit x (vertexIndirect), meters: the reflection's ray cone at x, from
+// the pixel cone widened by the receiver's curvature (twice the geometric normal change to the
+// neighbouring pixels) and by the sampled lobe, against kFootprintCells cells of x's level
+// (docs/rendering.md §5.1). A narrower cone reads one cell for many pixels and frames: a mirror
+// shows the cells of a sparsely trained region as stable blobs (#120).
+float lookupJitter(FrameConstants* frame, uint2 pixel, DiReceiver r, PathVertex x, float lobeSpread)
+{
+    float2 center = float2(pixel) + 0.5;
+    float pixelSpread = length(cameraRay(frame, center + float2(1.0, 0.0)) - cameraRay(frame, center));
+    float curvature = 0.0;
+    for (uint axis = 0; axis < 2; ++axis)
+    {
+        uint2 neighbour = min(pixel + uint2(axis == 0 ? 1 : 0, axis), frame.extent - 1);
+        if (gStorageTextures[gParams.gbuffer.position][neighbour].w > 0.0)
+        {
+            float3 n = gStorageTextures[gParams.gbuffer.geometric][neighbour].xyz;
+            curvature = max(curvature, length(n - r.geometric));
+        }
+    }
+    float t = length(x.position - r.position);
+    float width = pixelSpread * length(r.position) + (pixelSpread + 2.0 * curvature + lobeSpread) * t;
+    float cells = kFootprintCells * kCacheCellSize * exp2(float(cacheBaseLevel(x.position)));
+    return 0.5 * max(cells - width, 0.0);
+}
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -68,6 +95,7 @@ void specTraceMain(uint3 id : SV_DispatchThreadID)
     lobes.sheenOn = 0.0;
     float3 direction;
     float3 weight;
+    float lobeSpread = 0.0; // Radians: the cone of the sampled glossy lobe.
     if (mirror)
     {
         direction = reflect(-r.v, lobeNormal);
@@ -79,6 +107,7 @@ void specTraceMain(uint3 id : SV_DispatchThreadID)
                          : reflect(-r.v, sampleBaseNormal(lobes, n, r.v, random.next2()));
         float pdf = coat ? coatReflectionPdf(lobes, r.v, direction) : baseReflectionPdf(lobes, n, r.v, direction);
         weight = pdf > 0.0 ? evaluateLobes(lobes, n, r.v, direction).specular / (pdf * chance) : float3(0.0);
+        lobeSpread = rsqrt(max(pdf, 1e-6));
     }
     if (dot(direction, r.geometric) <= 0.0 || dot(direction, lobeNormal) <= kBsdfMinCos || all(weight <= 0.0))
     {
@@ -90,7 +119,8 @@ void specTraceMain(uint3 id : SV_DispatchThreadID)
     float3 radiance = mirror ? mirrorEmission(frame, origin, direction, found, x, 0.0) : float3(0.0);
     if (found)
     {
-        radiance += vertexDirect(frame, x, random) + vertexIndirect(frame, x, kSpecTextureLod, random);
+        radiance += vertexDirect(frame, x, random) +
+                    vertexIndirect(frame, x, kSpecTextureLod, lookupJitter(frame, id.xy, r, x, lobeSpread), random);
     }
     else if (!mirror)
     {

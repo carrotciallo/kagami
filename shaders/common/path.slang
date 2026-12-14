@@ -323,13 +323,27 @@ bool sampleSpecularLobe(BsdfLobes lobes, float3 n, float3 geometric, float3 v, i
 // On a cache miss, share the one secondary ray between diffuse and glossy transport.
 // A cached rough dielectric estimates both from its diffuse radiance. On a miss use the
 // same approximation with a fresh cosine sample. Smooth surfaces pick one lobe by albedo.
-float3 vertexIndirect(FrameConstants* frame, PathVertex x, float lod, inout Random random)
+// A path whose footprint at x is narrower than the cache cells (§5.1) passes the radius
+// `lookupJitter` (meters, 0 otherwise): the lookup moves by a uniform offset in x's tangent disk
+// of that radius, so the error of one cell spreads over noise instead of showing its shape.
+float3 vertexIndirect(FrameConstants* frame, PathVertex x, float lod, float lookupJitter, inout Random random)
 {
     float3 radiance = float3(0.0);
     bool missing = false;
     if (x.cacheable)
     {
-        missing = !cacheLookup(frame, x.position, x.geometric, radiance);
+        float3 p = x.position;
+        if (lookupJitter > 0.0)
+        {
+            float3 t;
+            float3 b;
+            basis(x.geometric, t, b);
+            float2 u = random.next2();
+            float r = lookupJitter * sqrt(u.x);
+            float phi = 2.0 * kPi * u.y;
+            p += r * (cos(phi) * t + sin(phi) * b);
+        }
+        missing = !cacheLookup(frame, p, x.geometric, radiance);
     }
     float3 specular = specularAlbedo(x.lobes, dot(x.material.normal, x.v));
     float3 diffuse = layeredDiffuse(x.lobes) + layeredTransmission(x.lobes);
