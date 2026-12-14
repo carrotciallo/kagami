@@ -6,7 +6,7 @@
 //                  [--validation off|core|sync|gpuav] [--quality low|medium|high|ultra]
 //                  [--gi-rate full|checkerboard|quarter] [--fog-grid high|medium]
 //                  [--memory 8gb|12gb] [--assets DIR] [--shaders DIR] [--scene NAME]
-//                  [--bloom X] [--flare X] [--vignette X] [--look aces|agx]
+//                  [--bloom X] [--flare X] [--glare X] [--vignette X] [--look aces|agx]
 //                  [--drt hdr500|hdr1000|hdr2000|hdr4000|hdr1000-rec2020|matched]
 //                  [--capture DIR [--animate]]
 //
@@ -29,8 +29,9 @@
 // --quality applies a quality tier's settings (docs/rendering.md §12.1; default high).
 // Later --gi-rate and --fog-grid options override their corresponding settings.
 //
-// --bloom, --flare and --vignette set the bloom, lens-flare and vignette intensities
-// (docs/rendering.md §11; default 0, off), each in [0, 1].
+// --bloom, --flare, --glare and --vignette set the bloom, lens-flare, aperture-glare and vignette
+// intensities (docs/rendering.md §11; default 0, off), each in [0, 1]. Glare needs the scene
+// camera's blade count.
 //
 // --look picks the display rendering transform (docs/rendering.md §10.3; default aces); --drt
 // picks the HDR preset of a --hdr window (default hdr1000-rec2020; matched follows the display's
@@ -88,6 +89,7 @@ struct Options {
     renderer::FogGrid fogGrid = renderer::FogGrid::High;
     float bloom = 0.0F;
     float flare = 0.0F;
+    float glare = 0.0F;
     float vignette = 0.0F;
     renderer::DrtLook look = renderer::DrtLook::Aces;
     renderer::DrtPreset drt = renderer::DrtPreset::Hdr1000Rec2020;
@@ -216,6 +218,9 @@ template <typename T>
     }
     if (arg == "--flare") {
         return &options.flare;
+    }
+    if (arg == "--glare") {
+        return &options.glare;
     }
     if (arg == "--vignette") {
         return &options.vignette;
@@ -464,6 +469,7 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
     frame->giRate = options.giRate;
     frame->bloom = options.bloom;
     frame->flare = options.flare;
+    frame->glare = options.glare;
     frame->vignette = options.vignette;
     const rhi::SwapchainInfo info = v.device->swapchainInfo(v.swapchain);
     const platform::DisplayColorInfo display = v.window->displayColorInfo();
@@ -520,7 +526,7 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
         return makeError(ErrorCode::InvalidArgument, "--capture takes at most 4096 frames");
     }
     session.setGiRate(options.giRate);
-    session.setPost(options.bloom, options.flare, options.vignette);
+    session.setPost(options.bloom, options.flare, options.glare, options.vignette);
     session.setLook(options.look);
     auto captured = mirror0::captureGallery(session, v.world.camera().ev100, options.capture,
                                             options.scene, static_cast<std::uint32_t>(frames),
@@ -553,7 +559,7 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
     }
     mirror0::PerfRecorder perf;
     session.setGiRate(options.giRate);
-    session.setPost(options.bloom, options.flare, options.vignette);
+    session.setPost(options.bloom, options.flare, options.glare, options.vignette);
     session.setLook(options.look);
     if (options.perf) {
         session.setExtent(mirror0::kPerfExtent);

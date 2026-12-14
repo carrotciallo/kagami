@@ -316,6 +316,9 @@ struct FrameDesc {
     /// Vignette strength (§11): radiance times cos^(4 vignette) of the angle off the view axis;
     /// 0 disables it, 1 is the natural cos⁴ falloff of the field of view.
     float vignette = 0.0F;
+    /// Aperture-diffraction starburst intensity (§11; 0 off): spikes from CameraDesc::bladeCount
+    /// (a round aperture, 0 blades, has none).
+    float glare = 0.0F;
     /// Seconds since the previous frame: the auto-exposure adaptation step.
     float deltaSeconds = 0.0F;
 };

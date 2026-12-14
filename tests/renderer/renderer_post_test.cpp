@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// Post-processing tests (docs/rendering.md §11): bloom and flare energy conservation, depth of
-// field and motion blur.
+// Post-processing tests (docs/rendering.md §11): bloom, flare and glare energy conservation,
+// depth of field and motion blur.
 
 #include "ldr_flip_rgba.hpp"
 #include "renderer_fixtures.hpp"
@@ -125,6 +125,55 @@ TEST_CASE("Flare ghosts keep the scene radiance within 1 % and mirror an off-axi
     CHECK(green(plain, 240 - 60, 135) == 0.0F);
     CHECK(green(flared, 240 - 60, 135) > 0.0F);
     CHECK(green(flared, 240 + 60, 135) < green(plain, 240 + 60, 135));
+}
+
+TEST_CASE("Glare keeps the scene radiance within 1 % and spreads spikes along the blade lines") {
+    // Large enough that the 252 px spike tails stay on screen: off-screen spikes lose energy.
+    constexpr platform::Extent kGlareExtent{.width = 960, .height = 540};
+    const RendererFixture f;
+    const renderer::MeshId quad = f.addMesh(makeQuad());
+    const renderer::MaterialId emitter = f.addMaterial({.emissive = {1000.0F, 1000.0F, 1000.0F}});
+    const renderer::Placement place = placeAt({}, {0.1F, 0.1F, 1.0F});
+    const std::array instances{renderer::InstanceDesc{
+        .mesh = quad, .material = emitter, .current = place, .previous = place}};
+    renderer::CameraDesc camera = cameraAt({0.0, 0.0, 3.0});
+    camera.bladeCount = 6; // Three spike lines: 0, 60 and 120 degrees.
+    renderer::FrameDesc frame{.camera = camera,
+                              .previousCamera = camera,
+                              .instances = instances,
+                              .accumulation = renderer::Accumulation::Converge};
+    const renderer::FrameTarget target{.extent = kGlareExtent, .readbacks = Readback::Radiance};
+    const auto plain = f.render(frame, target);
+    frame.glare = 0.5F;
+    const auto glared = f.render(frame, target);
+    REQUIRE(plain.radiance.size() == glared.radiance.size());
+
+    double plainSum = 0.0;
+    double glaredSum = 0.0;
+    for (std::size_t i = 0; i < plain.radiance.size(); i += 4) {
+        plainSum += plain.radiance[i + 1];
+        glaredSum += glared.radiance[i + 1];
+    }
+    CAPTURE(plainSum);
+    CAPTURE(glaredSum);
+    CHECK(plainSum > 0.0);
+    CHECK(std::abs(glaredSum - plainSum) <= 0.01 * plainSum);
+
+    const auto green = [&](const renderer::FrameReadback& r, std::uint32_t x, std::uint32_t y) {
+        return r.radiance[(((std::size_t{y} * kGlareExtent.width) + x) * 4) + 1];
+    };
+    // 96 px from the center: on the 0-degree line, and at 30 degrees, between two lines.
+    const float onLine = green(glared, 480 + 96, 270);
+    const float between = green(glared, 480 + 83, 270 + 48);
+    CAPTURE(onLine);
+    CAPTURE(between);
+    CHECK(green(plain, 480 + 96, 270) == 0.0F);
+    CHECK(onLine > 4.0F * between);
+
+    // A round aperture (0 blades) has no starburst: the glare pass is skipped.
+    frame.camera.bladeCount = 0;
+    const auto round = f.render(frame, target);
+    CHECK((round.radiance == plain.radiance));
 }
 
 TEST_CASE("DoF: a plane in focus keeps FLIP <= 0.01 against the image without DoF") {

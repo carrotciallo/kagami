@@ -259,6 +259,8 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
         ComputeEntry{"bloom", "bloomUpMain", &pipelines.bloomUp},
         ComputeEntry{"bloom", "bloomCompositeMain", &pipelines.bloomComposite},
         ComputeEntry{"bloom", "flareMain", &pipelines.flare},
+        ComputeEntry{"bloom", "glareStreakMain", &pipelines.glareStreak},
+        ComputeEntry{"bloom", "glareCompositeMain", &pipelines.glareComposite},
         ComputeEntry{"dof", "dofPrepareMain", &pipelines.dofPrepare},
         ComputeEntry{"dof", "dofTilesMain", &pipelines.dofTiles},
         ComputeEntry{"dof", "dofGatherMain", &pipelines.dofGather},

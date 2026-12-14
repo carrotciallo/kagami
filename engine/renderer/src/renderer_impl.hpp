@@ -237,6 +237,8 @@ struct Pipelines {
     rhi::PipelineHandle bloomUp;
     rhi::PipelineHandle bloomComposite;
     rhi::PipelineHandle flare;
+    rhi::PipelineHandle glareStreak;
+    rhi::PipelineHandle glareComposite;
     rhi::PipelineHandle dofPrepare;
     rhi::PipelineHandle dofTiles;
     rhi::PipelineHandle dofGather;
@@ -246,7 +248,7 @@ struct Pipelines {
     rhi::PipelineHandle motionBlur;
     rhi::PipelineHandle motionResolve;
 
-    [[nodiscard]] std::array<rhi::PipelineHandle, 65> all() const {
+    [[nodiscard]] std::array<rhi::PipelineHandle, 67> all() const {
         return {visbuffer,
                 visbufferMasked,
                 translucent,
@@ -303,6 +305,8 @@ struct Pipelines {
                 bloomUp,
                 bloomComposite,
                 flare,
+                glareStreak,
+                glareComposite,
                 dofPrepare,
                 dofTiles,
                 dofGather,
@@ -681,7 +685,8 @@ private:
     void declareMotionBlur(const CameraDesc& camera);
     /// Bloom and flare (post.cpp, §11): blend into `ids.output`; an intensity of 0 skips the
     /// effect.
-    void declarePost(float bloom, float flare);
+    void declarePost(const FrameDesc& frame);
+    void declareGlare(rg::TextureId source, gpu::UInt2 extent, std::uint32_t lines, float intensity);
     /// Temporal and Mean (translucent.cpp): forward translucency over `ids.radiance`. Converge
     /// frames have no translucent draws: the reference traces those instances itself.
     void declareTranslucent(bool reset);
