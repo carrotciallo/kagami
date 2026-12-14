@@ -2,9 +2,9 @@
 // Radiance cache training and resolve (docs/rendering.md §5.1).
 // - cache_update: one training path per 8x8 pixel tile, from a random pixel of the tile, with up
 //   to kTrainingBounces bounces, each following the diffuse or the specular lobe in proportion to
-//   their albedos. Each hit takes one NEE sample; the last vertex continues through
-//   vertexIndirect on a cache miss, with the reference path tracer's Russian roulette, so a cold
-//   cache trains on full paths instead of one bounce deep. Every vertex the path left deposits
+//   their albedos. Each hit takes one NEE sample; the last vertex continues as in vertexIndirect
+//   (continueIndirect) on a cache miss, with the reference path tracer's Russian roulette, so a
+//   cold cache trains on full paths instead of one bounce deep. Every vertex the path left deposits
 //   its estimate of the indirect diffuse radiance it sends back, reflected and, for thin-walled
 //   diffuse transmitters, transmitted from behind (§3.1): zero, still counted, when it followed the
 //   specular lobe.
@@ -54,176 +54,94 @@ void cacheUpdate<let kGlass : bool>(uint3 id)
     }
     TrainingVertex path[kTrainingBounces] = {};
     float3 lit[kTrainingBounces] = {}; // Direct light the next vertex sends back.
-    float3 position = g.position;
-    float3 geometric = g.geometricNormal;
-    float3 normal = g.material.normal;
-    float3 v = -normalize(g.position);
-    BsdfLobes lobes = decompose(frame.bsdfLuts, g.material, v, false);
-    bool cacheable = true; // The camera sees front faces or double-sided ones.
-    float3 tail = float3(0.0); // Indirect radiance the last vertex sends back.
+    PathVertex x = (PathVertex)0;
+    x.position = g.position;
+    x.geometric = g.geometricNormal;
+    x.v = -normalize(g.position);
+    x.material = g.material;
+    x.lobes = decompose(frame.bsdfLuts, g.material, x.v, false);
+    x.cacheable = true; // The camera sees front faces or double-sided ones.
+    // Indirect radiance the last training vertex sends back: the continuation from it, or what
+    // ended the path earlier.
+    IndirectPath tail = { float3(0.0), float3(1.0), kTrainingBounces };
     uint count = 0;
-    bool cont = false; // Past kTrainingBounces: full-path continuation on a cache miss.
-    float3 contTail = float3(0.0);
-    float3 contThroughput = float3(1.0);
-    for (uint k = 0; k < kMaxIndirectBounces; ++k)
+    // One loop, so that training and continuation share one traceVertex and one vertexDirect call
+    // site (IndirectPath). gatherIndirect ends the continuation before the loop bound does.
+    for (uint k = 0; k <= kMaxIndirectBounces; ++k)
     {
-        float3 direction = normal;
+        bool training = k < kTrainingBounces;
+        float3 direction;
         bool behind = false;
-        if (cont)
+        if (training)
         {
-            float3 cached = float3(0.0);
-            bool missing = false;
-            if (cacheable)
-            {
-                missing = !cacheLookup(frame, position, geometric, cached);
-            }
-            float3 specular = specularAlbedo(lobes, dot(normal, v));
-            float3 diffuse = layeredDiffuse(lobes) + layeredTransmission(lobes);
-            bool smoothCoat = lobes.coat > 0.0 && lobes.coatRoughness < kSpecTraceMaxRoughness;
-            bool rough = baseRoughness(lobes) >= kSpecTraceMaxRoughness && !smoothCoat &&
-                         all(diffuse > kMinCacheDiffuse);
-            if (rough && !missing)
-            {
-                tail = contTail + contThroughput * cached * (1.0 + specular / diffuse);
-                break;
-            }
-            float share = rough ? 0.0 : specularShare(specular, lobes);
-            if (rough || random.next() >= share)
-            {
-                if (!missing || !any(diffuse > 0.0))
-                {
-                    tail = contTail + contThroughput * cached;
-                    break;
-                }
-                float back = diffuseTransmissionShare(lobes);
-                behind = back > 0.0 && random.next() < back;
-                direction = behind ? sampleDiffuseDirection(-normal, -geometric, random.next2())
-                                   : sampleDiffuseDirection(normal, geometric, random.next2());
-                float3 weight = behind ? layeredTransmission(lobes) / back
-                                       : layeredDiffuse(lobes) / (1.0 - back);
-                weight *= rough ? 1.0 + specular / diffuse : float3(1.0 / (1.0 - share));
-                contThroughput *= weight;
-            }
-            else
-            {
-                float3 weight;
-                if (!sampleSpecularLobe(lobes, normal, geometric, v, random, direction, weight))
-                {
-                    tail = contTail + contThroughput * cached;
-                    break;
-                }
-                // The cached diffuse light counts on both lobes (vertexIndirect).
-                contTail += contThroughput * cached;
-                contThroughput *= weight / share;
-            }
-            if (!surviveIndirect(k, random, contThroughput))
-            {
-                tail = contTail;
-                break;
-            }
-        }
-        else
-        {
-            if (k >= kTrainingBounces)
-            {
-                tail = float3(0.0);
-                break;
-            }
-            float share = specularShare(specularAlbedo(lobes, dot(normal, v)), lobes);
-            path[k].position = position;
-            path[k].geometric = geometric;
-            path[k].cacheable = cacheable;
-            lit[k] = float3(0.0);
+            float share = specularShare(specularAlbedo(x.lobes, dot(x.material.normal, x.v)), x.lobes);
+            path[k].position = x.position;
+            path[k].geometric = x.geometric;
+            path[k].cacheable = x.cacheable;
             path[k].throughput = float3(1.0);
             path[k].diffuse = random.next() >= share;
+            count = k + 1;
             if (path[k].diffuse)
             {
                 // Draws only for diffuse transmitters, so other materials keep their random sequence.
-                float back = diffuseTransmissionShare(lobes);
+                float back = diffuseTransmissionShare(x.lobes);
                 behind = back > 0.0 && random.next() < back;
-                direction = behind ? sampleDiffuseDirection(-normal, -geometric, random.next2())
-                                   : sampleDiffuseDirection(normal, geometric, random.next2());
-                path[k].weight = behind ? layeredTransmission(lobes) / ((1.0 - share) * back)
-                                        : layeredDiffuse(lobes) / ((1.0 - share) * (1.0 - back));
+                direction = behind ? sampleDiffuseDirection(-x.material.normal, -x.geometric, random.next2())
+                                   : sampleDiffuseDirection(x.material.normal, x.geometric, random.next2());
+                path[k].weight = behind ? layeredTransmission(x.lobes) / ((1.0 - share) * back)
+                                        : layeredDiffuse(x.lobes) / ((1.0 - share) * (1.0 - back));
             }
-            else if (sampleSpecularLobe(lobes, normal, geometric, v, random, direction, path[k].weight))
+            else if (sampleSpecularLobe(x.lobes, x.material.normal, x.geometric, x.v, random, direction,
+                                        path[k].weight))
             {
                 path[k].weight /= share;
             }
             else
             {
                 path[k].weight = float3(0.0); // Absorbed; the vertex still deposits its zero.
-                count = k + 1;
                 break;
             }
-            count = k + 1;
         }
-        PathVertex x;
+        else if (!continueIndirect(frame, x, 0.0, tail, random, direction, behind))
+        {
+            break;
+        }
         // A ray out of the back of the G-buffer pixel first undoes its pull towards the camera.
-        float3 origin = behind ? offsetRayOrigin(k == 0 && !cont ? position / (1.0 - kGBufferPullback) : position, -geometric)
-                               : offsetRayOrigin(position, geometric);
+        float3 origin = behind ? offsetRayOrigin(k == 0 ? x.position / (1.0 - kGBufferPullback) : x.position, -x.geometric)
+                               : offsetRayOrigin(x.position, x.geometric);
         if (!traceVertex(frame, origin, direction, kTrainingTextureLod, kRayMaskAll, x))
         {
-            tail = cont ? contTail + (contThroughput * missRadiance(frame, direction))
-                        : missRadiance(frame, direction);
+            tail.radiance += tail.throughput * missRadiance(frame, direction);
             break;
         }
         float3 light = float3(0.0);
-        if (!cont && kGlass && !followInterfaces(frame, kTrainingTextureLod, random, x, light, path[k].throughput))
+        if (kGlass && training && !followInterfaces(frame, kTrainingTextureLod, random, x, light, path[k].throughput))
         {
             lit[k] = light;
             break;
         }
         float3 direct = vertexDirect(frame, x, random);
-        if (!cont)
+        if (training)
         {
             lit[k] = light + path[k].throughput * direct;
             if (!x.cacheable)
             {
-                tail = float3(0.0);
                 break;
             }
-            if (k + 1 == kTrainingBounces)
-            {
-                cont = true;
-                contTail = float3(0.0);
-                contThroughput = float3(1.0);
-            }
         }
-        else
+        else if (!gatherIndirect(frame, x, direct, tail))
         {
-            contTail += contThroughput * direct;
-            if (x.lobes.dielectric > 0.0)
-            {
-                float3 cached = float3(0.0);
-                if (x.cacheable && cacheLookup(frame, x.position, x.geometric, cached))
-                {
-                    // The cached diffuse light counts on both lobes (vertexIndirect).
-                    contTail += contThroughput * cached;
-                }
-                tail = contTail;
-                break;
-            }
-            if (k + 1 == kMaxIndirectBounces)
-            {
-                tail = contTail;
-                break;
-            }
+            break;
         }
-        position = x.position;
-        geometric = x.geometric;
-        normal = x.material.normal;
-        v = x.v;
-        lobes = x.lobes;
-        cacheable = x.cacheable;
     }
+    float3 radiance = tail.radiance;
     for (int k = int(count) - 1; k >= 0; --k)
     {
-        tail = path[k].weight * (lit[k] + path[k].throughput * tail);
+        radiance = path[k].weight * (lit[k] + path[k].throughput * radiance);
         if (path[k].cacheable)
         {
             cacheDeposit(frame, gUpdate.staging, path[k].position, path[k].geometric,
-                         path[k].diffuse ? tail : float3(0.0));
+                         path[k].diffuse ? radiance : float3(0.0));
         }
     }
 }
