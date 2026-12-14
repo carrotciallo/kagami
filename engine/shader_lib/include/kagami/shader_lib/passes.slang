@@ -371,6 +371,8 @@ struct FogParams
     uint history;
     uint scattering;
     uint historyValid;
+    uint tiles;
+    uint depth;
 };
 
 struct SkyParams

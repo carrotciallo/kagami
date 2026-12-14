@@ -7,7 +7,14 @@
 //   (multiple scattering, built up over frames), else the direct and radiance-cache light of the
 //   surface it hits or the uniform environment. The source (albedo times that
 //   radiance, exposed) blends into the reprojected history with weight kFogHistoryAlpha; points
-//   outside the previous frustum or range restart.
+//   outside the previous frustum or range restart. Froxels more than a slice behind the farthest
+//   surface of their 3x3 column neighborhood (fog_tiles) are hidden from the camera but still
+//   feed the GI, specular and multiple-scattering lookups, so instead of being skipped they
+//   update on one frame in kFogHiddenPeriod, at kFogHiddenPeriod times the blend weight (the
+//   same convergence time), and carry the reprojected history otherwise. The phase is per slice,
+//   so whole waves skip.
+// - fog_tiles: per froxel column, the farthest surface distance over its pixels, unprojected from
+//   the depth buffer (a quarter of the G-buffer position's bandwidth; sky: kSkyDistance).
 // - fog_integrate: front to back along each column, the closed-form transmittance of every
 //   slice and the in-scattering sigma_s L (1 - T) / sigma_t = source (1 - T) it adds.
 // Surfaces and the sky sample the result in remodulate (common/fog.slang applyFroxelFog).
@@ -26,6 +33,7 @@ import "common/trace.slang";
 [[vk::push_constant]] ConstantBuffer<FogParams> gParams;
 
 static const float kFogHistoryAlpha = 0.05;
+static const uint kFogHiddenPeriod = 4;
 // Texture mip level at indirect-ray hits: froxels are coarse.
 static const float kFogTextureLod = 4.0;
 
@@ -47,6 +55,22 @@ float3 previousSource(float3 uvw)
            gParams.frame.exposureRatio;
 }
 
+// The farthest surface over the 3x3 columns around `column`: surfaces sample the volume
+// trilinearly, so a neighbor column's surface needs this column's slices up to it.
+float farthestSurface(uint2 column, uint2 grid)
+{
+    float farthest = 0.0;
+    for (int y = -1; y <= 1; ++y)
+    {
+        for (int x = -1; x <= 1; ++x)
+        {
+            uint2 c = uint2(clamp(int2(column) + int2(x, y), int2(0), int2(grid) - 1));
+            farthest = max(farthest, gStorageTextures[gParams.tiles][c].x);
+        }
+    }
+    return farthest;
+}
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void fogInjectMain(uint3 id : SV_DispatchThreadID)
@@ -63,6 +87,19 @@ void fogInjectMain(uint3 id : SV_DispatchThreadID)
     float2 uv = (float2(id.xy) + jitter.xy) / float2(grid.xy);
     float3 direction = cameraRay(frame, uv * float2(frame.extent));
     float3 p = direction * froxelDistance(float(id.z) + jitter.z);
+
+    float3 uvw = float3(0.0);
+    bool reprojected = gParams.historyValid != 0 && previousFroxel(frame, p, uvw);
+    float alpha = kFogHistoryAlpha;
+    if (reprojected && id.z > 0 && froxelDistance(float(id.z) - 1.0) > farthestSurface(id.xy, grid.xy))
+    {
+        if ((id.z + frame.frameIndex) % kFogHiddenPeriod != 0)
+        {
+            gStorageTextures3D[gParams.source][id] = float4(previousSource(uvw), 1.0);
+            return;
+        }
+        alpha *= float(kFogHiddenPeriod);
+    }
 
     float3 incident = float3(0.0);
     if ((frame.flags & kFrameDirectLighting) != 0)
@@ -104,10 +141,9 @@ void fogInjectMain(uint3 id : SV_DispatchThreadID)
     }
     float3 source = frame.fogAlbedo * incident * frame.exposure;
 
-    float3 uvw;
-    if (gParams.historyValid != 0 && previousFroxel(frame, p, uvw))
+    if (reprojected)
     {
-        source = lerp(previousSource(uvw), source, kFogHistoryAlpha);
+        source = lerp(previousSource(uvw), source, alpha);
     }
     if (!all(isfinite(source)))
     {
@@ -141,5 +177,48 @@ void fogIntegrateMain(uint3 id : SV_DispatchThreadID)
         transmittance *= segment;
         gStorageTextures3D[gParams.scattering][uint3(id.xy, slice)] = float4(inScattered, transmittance);
         start = end;
+    }
+}
+
+groupshared uint gTileFarthest;
+
+// One group per froxel column: the farthest surface distance over the pixels whose centers
+// fall in the column (rounded outwards). Distances are non-negative, so their bits order like
+// the floats.
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void fogTilesMain(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID)
+{
+    FrameConstants* frame = gParams.frame;
+    uint2 grid;
+    gStorageTextures[gParams.tiles].GetDimensions(grid.x, grid.y);
+    if (all(local.xy == 0))
+    {
+        gTileFarthest = 0;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    uint2 begin = group.xy * frame.extent / grid;
+    uint2 end = min(((group.xy + 1) * frame.extent + grid - 1) / grid, frame.extent);
+    float farthest = 0.0;
+    for (uint y = begin.y + local.y; y < end.y; y += 8)
+    {
+        for (uint x = begin.x + local.x; x < end.x; x += 8)
+        {
+            float depth = gSampledTextures[NonUniformResourceIndex(gParams.depth)].Load(int3(x, y, 0)).r;
+            float distance = kSkyDistance;
+            if (depth > 0.0)
+            {
+                float2 ndc = (float2(x, y) + 0.5) / float2(frame.extent) * 2.0 - 1.0;
+                float4 q = mul(frame.inverseViewProjection, float4(ndc, depth, 1.0));
+                distance = length(q.xyz / q.w);
+            }
+            farthest = max(farthest, distance);
+        }
+    }
+    InterlockedMax(gTileFarthest, asuint(farthest));
+    GroupMemoryBarrierWithGroupSync();
+    if (all(local.xy == 0))
+    {
+        gStorageTextures[gParams.tiles][group.xy] = float4(asfloat(gTileFarthest), 0.0, 0.0, 0.0);
     }
 }

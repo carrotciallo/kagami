@@ -477,6 +477,12 @@ sky pixels already include it.
   or the environment on a miss.
 - **Temporal blend**: 0.05 against the previous frame's source, reprojected through
   `prevViewProjection`; rejected outside the previous froxel volume and on history resets.
+- **Hidden froxels** (`fog_tiles`, before `fog_inject`): per froxel column, the farthest surface
+  over its pixels, unprojected from the depth buffer (sky: infinite). A froxel more than one slice
+  behind the farthest surface of its 3×3 column neighborhood cannot reach the camera, but GI,
+  specular and multiple-scattering lookups still read it, so it is not skipped: it updates on one
+  frame in 4 (phase per slice, so whole waves skip) at a 0.2 blend, the same convergence time,
+  and carries the reprojected history on the other frames.
 - **Integration** (`fog_integrate`): front to back per froxel column, into in-scattering and
   transmittance at each slice's far end. `dn_stabilize` (Temporal) and `spatial` (Mean) apply it
   to surfaces and the sky. Beyond 100 m the transmittance is the closed form and the
@@ -486,8 +492,9 @@ sky pixels already include it.
   in-scattering in half; points outside the frustum clamp to its edge. The source holds the phase
   function towards the camera, not along the segment, which is the main remaining bias.
 - **Converge** frames skip the froxel passes; `reference_pt` traces the fog itself (§3.3).
-- **Cost** (RX 7900 XT, `kagami_mirror0 --perf`, fog 0.03/m): `fog_inject` 0.81 ms,
-  `fog_integrate` 0.02 ms, against the +1.0 ms budget of §12.
+- **Cost** (RX 7900 XT, `kagami_mirror0 --perf`, fog 0.03/m): `fog_tiles` 0.02 ms, `fog_inject`
+  0.69 ms (0.82 ms without the hidden-froxel rate; in this view hidden froxels cost 0.18 ms at the
+  full rate), `fog_integrate` 0.02 ms, against the +1.0 ms budget of §12.
 - **Gate**: both grids must score mean FLIP ≤ 0.06 against the same Converge reference. The M7
   view is a sunlit pillar casting shafts towards the camera in height fog (albedo 0.7). High
   scored 0.057 in the original evaluation; the same view without fog scored 0.025.
