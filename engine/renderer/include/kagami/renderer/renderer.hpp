@@ -346,7 +346,7 @@ struct FrameReadback {
     std::uint32_t height = 0;
     rhi::DisplayEncoding encoding = rhi::DisplayEncoding::Sdr;
     std::vector<float> radiance;           ///< RGBA per pixel.
-    std::vector<std::uint32_t> display;    ///< One packed word per pixel.
+    std::vector<std::uint32_t> display; ///< One packed word per pixel; RGBA16F (two) for scRGB.
     std::vector<float> motion;             ///< RG per pixel.
     std::vector<std::uint32_t> visibility; ///< RG per pixel.
     std::vector<float> depth;              ///< Reverse-Z per pixel, not linear meters.

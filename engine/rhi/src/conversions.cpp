@@ -54,6 +54,8 @@ std::string_view toString(DisplayEncoding encoding) noexcept {
         return "sdr";
     case DisplayEncoding::Hdr10:
         return "hdr10";
+    case DisplayEncoding::Scrgb:
+        return "scrgb";
     }
     return "unknown";
 }

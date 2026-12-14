@@ -522,9 +522,11 @@ makeInstance(const gpu::Float3x4& transform, std::uint64_t blasAddress,
 
 // --- Presentation -------------------------------------------------------------------------------
 
-/// Output encoding of a swapchain (Charter §11.3). The renderer writes encoded values: sRGB
-/// transfer for Sdr, ST.2084 PQ over Rec.2020 primaries for Hdr10.
-enum class DisplayEncoding : std::uint8_t { Sdr, Hdr10 };
+/// Output encoding of a swapchain (Charter §11.3, docs/rendering.md §10.1). The renderer writes
+/// encoded values: sRGB transfer for Sdr, ST.2084 PQ over Rec.2020 primaries for Hdr10, and
+/// linear Rec.709 at 1.0 per 80 nits, negative values allowed, for Scrgb (FP16,
+/// EXTENDED_SRGB_LINEAR).
+enum class DisplayEncoding : std::uint8_t { Sdr, Hdr10, Scrgb };
 
 [[nodiscard]] std::string_view toString(DisplayEncoding encoding) noexcept;
 

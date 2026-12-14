@@ -184,6 +184,81 @@ TEST_CASE("A10: the HDR10 test pattern decodes to 100/203/400/1000 cd/m^2 within
     }
 }
 
+namespace {
+
+/// An IEEE binary16 value.
+[[nodiscard]] double halfToDouble(std::uint16_t h) {
+    const std::uint32_t bits = h;
+    const auto exponent = static_cast<int>((bits >> 10U) & 0x1FU);
+    const auto mantissa = static_cast<int>(bits & 0x3FFU);
+    const double sign = (bits & 0x8000U) != 0 ? -1.0 : 1.0;
+    if (exponent == 0) {
+        return sign * std::ldexp(mantissa, -24);
+    }
+    return sign * std::ldexp(1024 + mantissa, exponent - 25);
+}
+
+/// Channel c (0..2) of an scRGB (RGBA16F) display pixel.
+[[nodiscard]] double scrgbAt(const renderer::FrameReadback& r, std::uint32_t x, std::uint32_t y,
+                             std::size_t c) {
+    const std::size_t word = (((std::size_t{y} * r.width) + x) * 2) + (c / 2);
+    const auto bits = static_cast<std::uint16_t>(r.display.at(word) >> ((c % 2) * 16));
+    return halfToDouble(bits);
+}
+
+} // namespace
+
+TEST_CASE("scRGB: the test pattern reads back as nits / 80 within 0.5 %" *
+          doctest::test_suite("gpu-smoke")) {
+    const RendererFixture f;
+    const renderer::CameraDesc camera = cameraAt({});
+    const auto r = f.render({.camera = camera, .previousCamera = camera},
+                            {.extent = kExtent,
+                             .encoding = rhi::DisplayEncoding::Scrgb,
+                             .readbacks = Readback::Display,
+                             .testPattern = true});
+    REQUIRE(r.display.size() == std::size_t{kExtent.width} * kExtent.height * 2);
+    constexpr std::array kBands{100.0, 203.0, 400.0, 1000.0};
+    for (std::size_t band = 0; band < kBands.size(); ++band) {
+        const auto x = static_cast<std::uint32_t>((band * kExtent.width / 4) + (kExtent.width / 8));
+        for (std::size_t c = 0; c < 3; ++c) {
+            const double expected = kBands[band] / 80.0;
+            const double value = scrgbAt(r, x, 48, c);
+            CAPTURE(band);
+            CAPTURE(c);
+            CAPTURE(value);
+            CHECK(std::abs(value - expected) <= 0.005 * expected);
+        }
+    }
+}
+
+TEST_CASE("scRGB: a Rec.2020 green outside Rec.709 encodes with negative red and blue" *
+          doctest::test_suite("gpu-smoke")) {
+    const RendererFixture f;
+    const renderer::MeshId quad = f.addMesh(makeQuad());
+    const renderer::MaterialId green = f.addMaterial({.emissive = {0.0F, 0.2F, 0.0F}});
+    const renderer::Placement place = placeAt({}, {4.0F, 4.0F, 1.0F});
+    const std::array instances{renderer::InstanceDesc{
+        .mesh = quad, .material = green, .current = place, .previous = place}};
+    const renderer::CameraDesc camera = cameraAt({0.0, 0.0, 3.0});
+    const auto r = f.render({.camera = camera,
+                             .previousCamera = camera,
+                             .instances = instances,
+                             .accumulation = renderer::Accumulation::Converge},
+                            {.extent = kExtent,
+                             .encoding = rhi::DisplayEncoding::Scrgb,
+                             .readbacks = Readback::Display},
+                            2);
+    const std::uint32_t cx = kExtent.width / 2;
+    const std::uint32_t cy = kExtent.height / 2;
+    CAPTURE(scrgbAt(r, cx, cy, 0));
+    CAPTURE(scrgbAt(r, cx, cy, 1));
+    CAPTURE(scrgbAt(r, cx, cy, 2));
+    CHECK(scrgbAt(r, cx, cy, 1) > 0.01);
+    CHECK(scrgbAt(r, cx, cy, 0) < 0.0);
+    CHECK(scrgbAt(r, cx, cy, 2) < 0.0);
+}
+
 TEST_CASE("Bloom conserves the mean scene radiance within 1 % and spreads a bright emitter") {
     // 480x270 runs odd levels (135, 17, 9, 5). Far smaller images lose energy that the coarsest
     // levels smear past the border.

@@ -3,7 +3,8 @@
 //   drtMain:    scene radiance (linear Rec.2020 nits) x exposure -> AP0 -> ACES 2.0 Output
 //               Transform -> HUDlessColor: display-referred linear light in the output primaries
 //               (Rec.709 for SDR, Rec.2020 for HDR10), in cd/m^2.
-//   encodeMain: the single output encoding: sRGB (SDR, 100 cd/m^2 white) or ST 2084 PQ (HDR10).
+//   encodeMain: the single output encoding: sRGB (SDR, 100 cd/m^2 white), ST 2084 PQ (HDR10) or
+//               scRGB (linear Rec.709, 1.0 per 80 cd/m^2, negative values kept).
 // Mirror-0 has no UI target, so stage 7 composition is the identity (docs/prototype.md §6).
 
 import "kagami/shader_lib/aces.slang";
@@ -70,6 +71,10 @@ void encodeMain(uint3 id : SV_DispatchThreadID)
     if (gEncode.encoding == kEncodingPq)
     {
         encoded = float3(pqEncode(nits.r), pqEncode(nits.g), pqEncode(nits.b));
+    }
+    else if (gEncode.encoding == kEncodingScrgb)
+    {
+        encoded = mul(kRec2020ToRec709, nits) / 80.0;
     }
     else
     {

@@ -17,6 +17,7 @@ static const uint kViewLit = 0u;
 static const uint kViewInstanceIds = 1u;
 static const uint kEncodingSrgb = 0u;
 static const uint kEncodingPq = 1u;
+static const uint kEncodingScrgb = 2u;
 
 struct VisBufferParams
 {

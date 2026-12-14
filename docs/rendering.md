@@ -1390,7 +1390,8 @@ grow with the sample count.
 **scRGB**: `DisplayEncoding` gains `Scrgb`, which is `R16G16B16A16_SFLOAT` with
 `VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT`. `encode` converts linear Rec.2020 to linear Rec.709,
 allowing negative values, and scales by `1/80` per nit. Selection order: HDR10, then scRGB, then
-SDR. An option forces one.
+SDR, starting from `SwapchainDesc::preferredEncoding`; `forceEncoding` takes only that encoding
+or fails with `Unsupported`. Offscreen scRGB targets read back as RGBA16F (two words per pixel).
 
 **DRT output space**: `hudless` is always in the encoding's space:
 - Rec.2020 linear for HDR10 and scRGB;

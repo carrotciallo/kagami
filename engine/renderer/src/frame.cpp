@@ -28,8 +28,22 @@ constexpr rhi::TextureUsage kReadable = rhi::TextureUsage::Storage | rhi::Textur
         return rhi::Format::Rgba8Unorm;
     case rhi::DisplayEncoding::Hdr10:
         return rhi::Format::A2b10g10r10Unorm;
+    case rhi::DisplayEncoding::Scrgb:
+        return rhi::Format::Rgba16Float;
     }
     return rhi::Format::Undefined;
+}
+
+[[nodiscard]] std::uint32_t encodingConstant(rhi::DisplayEncoding encoding) {
+    switch (encoding) {
+    case rhi::DisplayEncoding::Sdr:
+        return gpu::kEncodingSrgb;
+    case rhi::DisplayEncoding::Hdr10:
+        return gpu::kEncodingPq;
+    case rhi::DisplayEncoding::Scrgb:
+        return gpu::kEncodingScrgb;
+    }
+    return gpu::kEncodingSrgb;
 }
 
 [[nodiscard]] Result<void> validateTarget(const rhi::Device& device, const FrameTarget& target) {
@@ -265,7 +279,8 @@ void Renderer::Impl::declareLighting(bool reference) {
 }
 
 void Renderer::Impl::declareOutput(const FrameDesc& frame, const FrameTarget& target) {
-    const bool hdr = target.encoding == rhi::DisplayEncoding::Hdr10;
+    // HDR10 and scRGB both take the DRT output in Rec.2020 (docs/rendering.md §10.1).
+    const bool hdr = target.encoding != rhi::DisplayEncoding::Sdr;
     view = frame.view == DebugView::InstanceIds ? gpu::kViewInstanceIds : gpu::kViewLit;
     ids.hudless =
         createNativeTarget(rhi::Format::Rgba16Float, rhi::TextureUsage::Storage, "hudless");
@@ -295,7 +310,7 @@ void Renderer::Impl::declareOutput(const FrameDesc& frame, const FrameTarget& ta
     encode = gpu::EncodeParams{.extent = {nativeExtent.width, nativeExtent.height},
                                .hudless = 0,
                                .target = 0,
-                               .encoding = hdr ? gpu::kEncodingPq : gpu::kEncodingSrgb,
+                               .encoding = encodingConstant(target.encoding),
                                .testPattern = target.testPattern ? 1U : 0U};
     auto pass = graph.addPass("encode", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
         gpu::EncodeParams p = encode;

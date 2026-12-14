@@ -39,6 +39,7 @@ inline constexpr std::uint32_t kViewInstanceIds = 1U;
 /// EncodeParams::encoding
 inline constexpr std::uint32_t kEncodingSrgb = 0U;
 inline constexpr std::uint32_t kEncodingPq = 1U;
+inline constexpr std::uint32_t kEncodingScrgb = 2U;
 
 struct VisBufferParams {
     DeviceAddress frame; ///< FrameConstants

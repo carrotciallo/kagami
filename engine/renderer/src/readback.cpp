@@ -29,7 +29,13 @@ constexpr std::array kReadbackCopies{
     ReadbackCopy{&FrameIds::visibility, &ReadbackLayout::visibility},
     ReadbackCopy{&FrameIds::depth, &ReadbackLayout::depth}};
 
-[[nodiscard]] ReadbackLayout readbackLayout(platform::Extent extent, Readback flags) {
+/// 32-bit words per display pixel: RGBA16F for scRGB, one packed word otherwise.
+[[nodiscard]] std::size_t displayWords(rhi::DisplayEncoding encoding) {
+    return encoding == rhi::DisplayEncoding::Scrgb ? 2 : 1;
+}
+
+[[nodiscard]] ReadbackLayout readbackLayout(platform::Extent extent, Readback flags,
+                                            rhi::DisplayEncoding encoding) {
     const std::uint64_t pixels = std::uint64_t{extent.width} * extent.height;
     ReadbackLayout l;
     const auto reserve = [&](Readback plane, std::uint64_t bytes, std::uint64_t alignment) {
@@ -43,7 +49,7 @@ constexpr std::array kReadbackCopies{
     };
     // Align texture copies to their texel size and the pick address to its shader ABI.
     l.radiance = reserve(Readback::Radiance, pixels * 16, 16);
-    l.display = reserve(Readback::Display, pixels * 4, 4);
+    l.display = reserve(Readback::Display, pixels * 4 * displayWords(encoding), 4);
     l.motion = reserve(Readback::Motion, pixels * 8, 8);
     l.visibility = reserve(Readback::Visibility, pixels * 8, 8);
     l.depth = reserve(Readback::Depth, pixels * 4, 4);
@@ -56,7 +62,7 @@ constexpr std::array kReadbackCopies{
 Result<ReadbackLayout> Renderer::Impl::declareReadbacks(const FrameTarget& target,
                                                         FrameSlot& slot) {
     const Readback flags = target.readbacks;
-    const ReadbackLayout layout = readbackLayout(nativeExtent, flags);
+    const ReadbackLayout layout = readbackLayout(nativeExtent, flags, target.encoding);
     if (slot.readbackCapacity < layout.size) {
         auto buffer = device->createBuffer(
             rhi::BufferDesc{.size = layout.size,
@@ -139,7 +145,7 @@ Result<FrameReadback> Renderer::Impl::takeReadback() {
         copy(result.radiance, req.layout.radiance, pixels * 4);
     }
     if (has(req.flags, Readback::Display)) {
-        copy(result.display, req.layout.display, pixels);
+        copy(result.display, req.layout.display, pixels * displayWords(req.encoding));
     }
     if (has(req.flags, Readback::Motion)) {
         copy(result.motion, req.layout.motion, pixels * 2);
