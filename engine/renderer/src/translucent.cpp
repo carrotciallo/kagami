@@ -74,10 +74,17 @@ Result<void> Renderer::Impl::ensureTranslucentHistory(platform::Extent extent) {
     if (!growGain && !resizeTextures) {
         return {};
     }
-
-    const std::array sets{&translucentHistory, &translucentInstances, &translucentAnchors};
-    std::array<HistoryTexture, 6> replacement{};
+    translucentValid = false;
     if (resizeTextures) {
+        const std::array sets{&translucentHistory, &translucentInstances, &translucentAnchors};
+        translucentExtent = {};
+        bool retired = false;
+        for (auto* set : sets) {
+            retired = retireHistoryTextures(*device, *set) || retired;
+        }
+        if (auto drained = drainRetired(*device, retired); !drained) {
+            return drained;
+        }
         constexpr std::array kFormats{rhi::Format::Rgba32Float, rhi::Format::R32Uint,
                                       rhi::Format::Rgba32Float};
         constexpr std::array<std::string_view, 3> kNames{
@@ -94,9 +101,14 @@ Result<void> Renderer::Impl::ensureTranslucentHistory(platform::Extent extent) {
         if (!next) {
             return std::unexpected(next.error());
         }
-        replacement = *next;
+        for (std::size_t i = 0; i < sets.size(); ++i) {
+            *sets.at(i) = {next->at(i), next->at(i + sets.size())};
+        }
+        translucentExtent = extent;
     }
     if (growGain) {
+        // The gain buffer is a float per instance: replacing it after its successor exists costs
+        // no meaningful budget, and a failure keeps the complete texture set for the retry.
         const std::uint32_t capacity = std::max(instanceCount * 2, 64U);
         auto buffer =
             device->createBuffer(rhi::BufferDesc{.size = std::uint64_t{capacity} * sizeof(float),
@@ -104,21 +116,12 @@ Result<void> Renderer::Impl::ensureTranslucentHistory(platform::Extent extent) {
                                                  .category = rhi::MemoryCategory::TransientTargets,
                                                  .debugName = "translucent_gain"});
         if (!buffer) {
-            retireHistoryTextures(*device, replacement);
             return std::unexpected(buffer.error());
         }
         device->destroyBuffer(translucentGain.buffer);
         translucentGain = {.buffer = *buffer};
         translucentGainCapacity = capacity;
     }
-    if (resizeTextures) {
-        for (std::size_t i = 0; i < sets.size(); ++i) {
-            retireHistoryTextures(*device, *sets.at(i));
-            *sets.at(i) = {replacement.at(i), replacement.at(i + sets.size())};
-        }
-        translucentExtent = extent;
-    }
-    translucentValid = false;
     return {};
 }
 

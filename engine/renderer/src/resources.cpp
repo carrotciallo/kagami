@@ -59,14 +59,18 @@ constexpr std::uint64_t kSectionAlignment = 16;
                                                .debugName = name});
 }
 
-void retireReservoirs(rhi::Device& device, std::span<const HistoryBuffer> di,
-                      std::span<const HistoryBuffer> gi) {
-    for (const auto& entry : di) {
-        device.destroyBuffer(entry.buffer);
+/// Retires the reservoir buffers and resets their entries. Returns whether any was live.
+bool retireReservoirs(rhi::Device& device, std::span<HistoryBuffer> di,
+                      std::span<HistoryBuffer> gi) {
+    bool live = false;
+    for (const std::span<HistoryBuffer> set : {di, gi}) {
+        for (HistoryBuffer& entry : set) {
+            live = live || entry.buffer.isValid();
+            device.destroyBuffer(entry.buffer);
+            entry = {};
+        }
     }
-    for (const auto& entry : gi) {
-        device.destroyBuffer(entry.buffer);
-    }
+    return live;
 }
 
 } // namespace
@@ -94,10 +98,10 @@ Renderer::Impl::~Impl() {
     }
     retireHistoryTextures(*device, history);
     retireReservoirs(*device, diHistory, giHistory);
-    for (const auto& set : denoiser) {
+    for (auto& set : denoiser) {
         retireHistoryTextures(*device, set);
     }
-    for (const auto* set :
+    for (auto* set :
          {&taauHistory, &translucentHistory, &translucentInstances, &translucentAnchors}) {
         retireHistoryTextures(*device, *set);
     }
@@ -475,71 +479,65 @@ Result<ImageId> Renderer::Impl::addImage(const ImageData& image) {
 }
 
 Result<void> Renderer::Impl::ensureHistory(platform::Extent extent, bool withDenoiser) {
-    const bool resize =
-        historyExtent.width != extent.width || historyExtent.height != extent.height;
-    std::array<HistoryTexture, 2> accumulation{};
-    // Allocate a Mean/Converge pair before replacing the reservoirs that share its extent.
-    if (!withDenoiser && (resize || !history[0].texture.isValid())) {
-        auto next = allocateHistoryTextures<2>(*device, [&](std::size_t) {
-            return rhi::TextureDesc{.width = extent.width,
-                                    .height = extent.height,
-                                    .format = rhi::Format::Rgba32Float,
-                                    .usage = rhi::TextureUsage::Storage,
-                                    .category = rhi::MemoryCategory::TransientTargets,
-                                    .debugName = "history"};
-        });
-        if (!next) {
-            return std::unexpected(next.error());
-        }
-        accumulation = *next;
-    }
-    if (resize) {
+    if (historyExtent.width != extent.width || historyExtent.height != extent.height) {
         if (auto r = createReservoirHistory(extent); !r) {
-            retireHistoryTextures(*device, accumulation);
             return r;
         }
     }
     if (withDenoiser) {
         return ensureDenoiser(extent);
     }
-    if (accumulation[0].texture.isValid()) {
-        history = accumulation;
+    if (history[0].texture.isValid()) {
+        return {};
     }
+    // The Mean and Converge accumulation history exists only once such a frame is rendered.
+    auto next = allocateHistoryTextures<2>(*device, [&](std::size_t) {
+        return rhi::TextureDesc{.width = extent.width,
+                                .height = extent.height,
+                                .format = rhi::Format::Rgba32Float,
+                                .usage = rhi::TextureUsage::Storage,
+                                .category = rhi::MemoryCategory::TransientTargets,
+                                .debugName = "history"};
+    });
+    if (!next) {
+        return std::unexpected(next.error());
+    }
+    history = *next;
     return {};
 }
 
 Result<void> Renderer::Impl::createReservoirHistory(platform::Extent extent) {
+    // The accumulation history shares the extent: it is recreated by the next Mean or Converge
+    // frame. A failure leaves historyExtent empty, so the retry allocates again.
+    diHistoryValid = false;
+    historyExtent = {};
+    const bool retiredTextures = retireHistoryTextures(*device, history);
+    const bool retiredBuffers = retireReservoirs(*device, diHistory, giHistory);
+    if (auto drained = drainRetired(*device, retiredTextures || retiredBuffers); !drained) {
+        return drained;
+    }
     decltype(diHistory) nextDi{};
     decltype(giHistory) nextGi{};
     const std::uint64_t pixels = std::uint64_t{extent.width} * extent.height;
+    const auto create = [&](std::uint64_t bytes, std::string_view name) {
+        return device->createBuffer(
+            rhi::BufferDesc{.size = pixels * bytes,
+                            .usage = rhi::BufferUsage::Storage,
+                            .category = rhi::MemoryCategory::TransientTargets,
+                            .debugName = name});
+    };
     for (std::size_t i = 0; i < nextDi.size(); ++i) {
-        auto di =
-            device->createBuffer(rhi::BufferDesc{.size = pixels * sizeof(gpu::DiHistory),
-                                                 .usage = rhi::BufferUsage::Storage,
-                                                 .category = rhi::MemoryCategory::TransientTargets,
-                                                 .debugName = "di_history"});
-        if (!di) {
+        auto di = create(sizeof(gpu::DiHistory), "di_history");
+        auto gi = create(sizeof(gpu::GiReservoir), "gi_history");
+        nextDi.at(i).buffer = di.value_or(rhi::BufferHandle{});
+        nextGi.at(i).buffer = gi.value_or(rhi::BufferHandle{});
+        if (!di || !gi) {
             retireReservoirs(*device, nextDi, nextGi);
-            return std::unexpected(di.error());
+            return std::unexpected(!di ? di.error() : gi.error());
         }
-        nextDi.at(i).buffer = *di;
-        auto gi =
-            device->createBuffer(rhi::BufferDesc{.size = pixels * sizeof(gpu::GiReservoir),
-                                                 .usage = rhi::BufferUsage::Storage,
-                                                 .category = rhi::MemoryCategory::TransientTargets,
-                                                 .debugName = "gi_history"});
-        if (!gi) {
-            retireReservoirs(*device, nextDi, nextGi);
-            return std::unexpected(gi.error());
-        }
-        nextGi.at(i).buffer = *gi;
     }
-    retireHistoryTextures(*device, history);
-    retireReservoirs(*device, diHistory, giHistory);
-    history = {};
     diHistory = nextDi;
     giHistory = nextGi;
-    diHistoryValid = false;
     historyExtent = extent;
     return {};
 }

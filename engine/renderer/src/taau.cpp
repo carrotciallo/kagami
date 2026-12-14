@@ -151,6 +151,12 @@ Result<void> Renderer::Impl::beginUpscaling(const FrameDesc& frame,
         taauMaxHistory = static_cast<float>(std::max(16U, phases));
         if (!taauHistory[0].texture.isValid() || taauExtent.width != target.width ||
             taauExtent.height != target.height) {
+            taauValid = false;
+            taauExtent = {};
+            if (auto drained = drainRetired(*device, retireHistoryTextures(*device, taauHistory));
+                !drained) {
+                return drained;
+            }
             auto next = allocateHistoryTextures<2>(*device, [&](std::size_t) {
                 return rhi::TextureDesc{.width = target.width,
                                         .height = target.height,
@@ -163,10 +169,8 @@ Result<void> Renderer::Impl::beginUpscaling(const FrameDesc& frame,
             if (!next) {
                 return std::unexpected(next.error());
             }
-            retireHistoryTextures(*device, taauHistory);
             taauHistory = *next;
             taauExtent = target;
-            taauValid = false;
         }
     }
     if (!upscaled) {

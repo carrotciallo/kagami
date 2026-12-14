@@ -60,6 +60,15 @@ Result<void> Renderer::Impl::ensureDenoiser(platform::Extent extent) {
         denoiserExtent.height == extent.height) {
         return {};
     }
+    denoiserValid = false;
+    denoiserExtent = {};
+    bool retired = false;
+    for (auto& set : denoiser) {
+        retired = retireHistoryTextures(*device, set) || retired;
+    }
+    if (auto drained = drainRetired(*device, retired); !drained) {
+        return drained;
+    }
     auto next = allocateHistoryTextures<2 * kDenoiserTextureCount>(*device, [&](std::size_t i) {
         const auto index = i % kDenoiserTextureCount;
         return rhi::TextureDesc{.width = extent.width,
@@ -73,14 +82,9 @@ Result<void> Renderer::Impl::ensureDenoiser(platform::Extent extent) {
     if (!next) {
         return std::unexpected(next.error());
     }
-    for (std::size_t i = 0; i < denoiser.size(); ++i) {
-        auto& set = denoiser.at(i);
-        retireHistoryTextures(*device, set);
-        for (std::size_t j = 0; j < set.size(); ++j) {
-            set.at(j) = next->at((i * kDenoiserTextureCount) + j);
-        }
+    for (std::size_t i = 0; i < next->size(); ++i) {
+        denoiser.at(i / kDenoiserTextureCount).at(i % kDenoiserTextureCount) = next->at(i);
     }
-    denoiserValid = false;
     denoiserExtent = extent;
     return {};
 }
