@@ -8,7 +8,7 @@
 //                  [--memory 8gb|12gb] [--assets DIR] [--shaders DIR] [--scene NAME]
 //                  [--bloom X] [--flare X] [--glare X] [--vignette X] [--look aces|agx]
 //                  [--drt hdr500|hdr1000|hdr2000|hdr4000|hdr1000-rec2020|matched]
-//                  [--capture DIR [--animate]]
+//                  [--capture DIR [--animate] [--pan X]]
 //
 // --assets names a kagami_cook output holding the "mirror0" scene (default: the build tree's
 // cook of assets/mirror0, made by the kagami_mirror0_assets target). Re-cooking while the viewer
@@ -20,7 +20,8 @@
 // a Converge reference of --frames frames (default 4096) and the Temporal frame 64 frames after a
 // camera cut, each as SDR and false-color PNGs, plus luminance telemetry. Implies --offscreen.
 // With --animate, each Temporal frame runs one simulation tick (particles, moving bodies); the
-// Converge frames always see a frozen world.
+// Converge frames always see a frozen world. --pan X yaws the camera at X rad/s over the Temporal
+// frames (at most 2 pi), ending at the scene camera, so the capture shows camera motion blur.
 //
 // --perf renders the A4 measurement scene offscreen at 2560x1440 (TAAU with dynamic resolution
 // from at most 1920x1080) and fails when the memory budget or, on the RX 7900 XT reference GPU,
@@ -61,6 +62,7 @@
 
 #include <array>
 #include <charconv>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <memory>
@@ -82,6 +84,7 @@ struct Options {
     bool hdr = false;
     bool perf = false;        ///< A4 measurement: implies --offscreen.
     bool animate = false;     ///< --capture: Temporal frames tick the simulation.
+    float pan = 0.0F;         ///< --capture: camera yaw rate over the Temporal frames, rad/s.
     std::uint64_t frames = 0; ///< 0: unlimited (--capture: the Converge frame count).
     double originKm = 0.0;
     rhi::ValidationMode validation = rhi::ValidationMode::Off;
@@ -206,6 +209,9 @@ template <typename T>
     return std::nullopt;
 }
 
+/// --pan limit: one turn per second.
+constexpr float kMaxPanRate = 6.2831853F;
+
 /// A post-processing intensity in [0, 1].
 [[nodiscard]] std::optional<float> parseIntensity(std::string_view text) {
     const auto value = parseNumber<float>(text);
@@ -312,6 +318,10 @@ template <typename T>
             const auto grid = parseFogGrid(next);
             valid = grid.has_value();
             options.fogGrid = grid.value_or(renderer::FogGrid::High);
+        } else if (arg == "--pan") {
+            const auto rate = parseNumber<float>(next);
+            valid = rate && std::abs(*rate) <= kMaxPanRate;
+            options.pan = rate.value_or(0.0F);
         } else if (float* intensity = postOption(options, arg)) {
             const auto value = parseIntensity(next);
             valid = value.has_value();
@@ -531,9 +541,9 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
     session.setGiRate(options.giRate);
     session.setPost(options.bloom, options.flare, options.glare, options.vignette);
     session.setLook(options.look);
-    auto captured = mirror0::captureGallery(session, v.world.camera().ev100, options.capture,
-                                            options.scene, static_cast<std::uint32_t>(frames),
-                                            options.animate ? &v.world : nullptr);
+    auto captured = mirror0::captureGallery(session, v.world, options.capture, options.scene,
+                                            static_cast<std::uint32_t>(frames),
+                                            {.animate = options.animate, .panRate = options.pan});
     if (!captured) {
         return captured;
     }

@@ -20,12 +20,19 @@ inline constexpr std::uint32_t kGalleryConvergeFrames = 4096;
 /// The Temporal capture is this many frames after the cut, the cut frame being the first.
 inline constexpr std::uint32_t kGalleryTemporalFrames = 64;
 
+/// What moves during the Temporal capture frames; the Converge frames always see a frozen world.
+struct CaptureMotion {
+    bool animate = false; ///< Each Temporal frame runs one simulation tick first.
+    /// Camera yaw rate about +Y, radians per second at World::kTicksPerSecond frames per second.
+    /// The path ends at the scene camera, so the last Temporal frame shares the Converge view but
+    /// still moves (motion blur).
+    float panRate = 0.0F;
+};
+
 /// Writes `<dir>/<scene>.{converge,temporal64}.{sdr,false_color}.png` and `<dir>/<scene>.json`
 /// (luminance per capture). Renders at kCaptureExtent; Temporal frames use TAA at native scale.
-/// The Converge frames see a frozen world; with a non-null `animated` world, each Temporal frame
-/// runs one simulation tick first (particles, moving bodies).
-[[nodiscard]] Result<void> captureGallery(agent_mcp::Session& session, float ev100,
+[[nodiscard]] Result<void> captureGallery(agent_mcp::Session& session, runtime::World& world,
                                           const std::string& dir, std::string_view scene,
-                                          std::uint32_t convergeFrames, runtime::World* animated);
+                                          std::uint32_t convergeFrames, CaptureMotion motion);
 
 } // namespace kagami::mirror0

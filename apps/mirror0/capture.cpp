@@ -26,17 +26,26 @@ namespace {
 }
 
 /// Renders `frames` frames from a history reset and writes the last one's two PNGs; returns its
-/// luminance telemetry as a JSON object. A non-null `animated` world runs one simulation tick
-/// before each frame.
-[[nodiscard]] Result<std::string> captureOne(agent_mcp::Session& session, float ev100,
+/// luminance telemetry as a JSON object. Moves the world and turns the view as `motion` says;
+/// the pan turns only the rendered view (Session::setViewTurn), so renderer histories survive.
+[[nodiscard]] Result<std::string> captureOne(agent_mcp::Session& session, runtime::World& world,
                                              const std::filesystem::path& stem,
                                              renderer::Accumulation mode, std::uint32_t frames,
-                                             runtime::World* animated) {
+                                             CaptureMotion motion) {
+    // Frame i is (frames - 1 - i) ticks before the scene camera's pose.
+    const auto turn = [&](std::uint32_t i) {
+        const float ticksBefore = static_cast<float>(frames) - static_cast<float>(i + 1);
+        return quatFromAxisAngle(Vec3{0.0F, 1.0F, 0.0F},
+                                 -motion.panRate * ticksBefore /
+                                     static_cast<float>(runtime::World::kTicksPerSecond));
+    };
+    const float ev100 = world.camera().ev100;
     Result<renderer::FrameReadback> frame;
     for (std::uint32_t i = 0; i < frames; ++i) {
-        if (animated != nullptr) {
-            animated->tick();
+        if (motion.animate) {
+            world.tick();
         }
+        session.setViewTurn(turn(i), turn(i == 0 ? 0 : i - 1));
         const renderer::Readback readbacks =
             i + 1 == frames ? renderer::Readback::Radiance | renderer::Readback::Display
                             : renderer::Readback::None;
@@ -45,6 +54,7 @@ namespace {
             return std::unexpected(frame.error());
         }
     }
+    session.setViewTurn(Quat{0.0F, 0.0F, 0.0F, 1.0F}, Quat{0.0F, 0.0F, 0.0F, 1.0F});
     // An SDR display word packs R | G << 8 | B << 16 | A << 24, which is RGBA8 in memory on the
     // little-endian hosts Kagami supports.
     static_assert(std::endian::native == std::endian::little);
@@ -70,9 +80,9 @@ namespace {
 
 } // namespace
 
-Result<void> captureGallery(agent_mcp::Session& session, float ev100, const std::string& dir,
-                            std::string_view scene, std::uint32_t convergeFrames,
-                            runtime::World* animated) {
+Result<void> captureGallery(agent_mcp::Session& session, runtime::World& world,
+                            const std::string& dir, std::string_view scene,
+                            std::uint32_t convergeFrames, CaptureMotion motion) {
     std::error_code error;
     std::filesystem::create_directories(dir, error);
     if (error) {
@@ -83,22 +93,23 @@ Result<void> captureGallery(agent_mcp::Session& session, float ev100, const std:
     // anti-aliasing. Converge frames ignore upscaling.
     session.setUpscaling(renderer::Taau{.renderScale = 1.0F});
     const std::filesystem::path base = std::filesystem::path(dir) / scene;
-    auto converge = captureOne(session, ev100, base.string() + ".converge",
-                               renderer::Accumulation::Converge, convergeFrames, nullptr);
+    auto converge = captureOne(session, world, base.string() + ".converge",
+                               renderer::Accumulation::Converge, convergeFrames, {});
     if (!converge) {
         return std::unexpected(converge.error());
     }
     // The first Temporal frame resets the history, as a camera cut does.
-    auto temporal = captureOne(session, ev100, base.string() + ".temporal64",
-                               renderer::Accumulation::Temporal, kGalleryTemporalFrames, animated);
+    auto temporal = captureOne(session, world, base.string() + ".temporal64",
+                               renderer::Accumulation::Temporal, kGalleryTemporalFrames, motion);
     if (!temporal) {
         return std::unexpected(temporal.error());
     }
-    const std::string json = std::format(
-        R"({{"scene": "{}", "width": {}, "height": {}, "ev100": {}, )"
-        R"("converge": {}, "temporal64": {}}})"
-        "\n",
-        scene, kCaptureExtent.width, kCaptureExtent.height, ev100, *converge, *temporal);
+    const std::string json =
+        std::format(R"({{"scene": "{}", "width": {}, "height": {}, "ev100": {}, )"
+                    R"("converge": {}, "temporal64": {}}})"
+                    "\n",
+                    scene, kCaptureExtent.width, kCaptureExtent.height, world.camera().ev100,
+                    *converge, *temporal);
     if (auto written =
             platform::writeFileAtomic(base.string() + ".json", std::as_bytes(std::span(json)));
         !written) {
