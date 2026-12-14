@@ -58,7 +58,6 @@
 #include <kagami/runtime/assets.hpp>
 #include <kagami/runtime/frame_builder.hpp>
 
-#include <algorithm>
 #include <array>
 #include <charconv>
 #include <cstdint>
@@ -238,10 +237,13 @@ template <typename T>
     if (arg == "--look") {
         constexpr std::array<std::pair<std::string_view, DrtLook>, 2> kLooks{
             {{"aces", DrtLook::Aces}, {"agx", DrtLook::Agx}}};
-        const auto* found =
-            std::ranges::find(kLooks, value, &std::pair<std::string_view, DrtLook>::first);
-        options.look = found != kLooks.end() ? found->second : DrtLook::Aces;
-        return found != kLooks.end();
+        for (const auto& [name, look] : kLooks) {
+            if (name == value) {
+                options.look = look;
+                return true;
+            }
+        }
+        return false;
     }
     if (arg == "--drt") {
         constexpr std::array<std::pair<std::string_view, DrtPreset>, 6> kPresets{
@@ -251,10 +253,13 @@ template <typename T>
              {"hdr4000", DrtPreset::Hdr4000},
              {"hdr1000-rec2020", DrtPreset::Hdr1000Rec2020},
              {"matched", DrtPreset::Matched}}};
-        const auto* found =
-            std::ranges::find(kPresets, value, &std::pair<std::string_view, DrtPreset>::first);
-        options.drt = found != kPresets.end() ? found->second : DrtPreset::Hdr1000Rec2020;
-        return found != kPresets.end();
+        for (const auto& [name, preset] : kPresets) {
+            if (name == value) {
+                options.drt = preset;
+                return true;
+            }
+        }
+        return false;
     }
     return std::nullopt;
 }
