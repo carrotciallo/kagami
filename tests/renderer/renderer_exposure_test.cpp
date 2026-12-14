@@ -207,23 +207,25 @@ TEST_CASE("Auto-exposure: weighted histogram matches pixel counts at partial til
             std::vector<std::array<float, 4>> pixels;
             for (std::uint32_t y = 0; y < extent.height; ++y) {
                 for (std::uint32_t x = 0; x < extent.width; ++x) {
-                    const std::array bins{64U, 32U + ((x + y) % 2) * 64U,
-                                          (x + y * extent.width) % gpu::kExposureBins};
+                    const std::array bins{64U, 32U + (((x + y) % 2) * 64U),
+                                          (x + (y * extent.width)) % gpu::kExposureBins};
                     const std::uint32_t bin = bins.at(pattern);
                     const float ev =
-                        gpu::kExposureMinEv + (static_cast<float>(bin) + 0.5F) *
-                                                  (gpu::kExposureMaxEv - gpu::kExposureMinEv) /
-                                                  static_cast<float>(gpu::kExposureBins);
+                        gpu::kExposureMinEv + (((static_cast<float>(bin) + 0.5F) *
+                                                (gpu::kExposureMaxEv - gpu::kExposureMinEv)) /
+                                               static_cast<float>(gpu::kExposureBins));
                     const float luminance = std::exp2(ev) * 0.125F;
                     pixels.push_back({luminance, luminance, luminance, 1.0F});
                     const float nx =
-                        (static_cast<float>(x) + 0.5F) / static_cast<float>(extent.width) * 2.0F -
+                        (((static_cast<float>(x) + 0.5F) / static_cast<float>(extent.width)) *
+                         2.0F) -
                         1.0F;
                     const float ny =
-                        (static_cast<float>(y) + 0.5F) / static_cast<float>(extent.height) * 2.0F -
+                        (((static_cast<float>(y) + 0.5F) / static_cast<float>(extent.height)) *
+                         2.0F) -
                         1.0F;
-                    const float weight = 1.0F - 0.375F * (nx * nx + ny * ny);
-                    expected.at(bin) += static_cast<std::uint32_t>(weight * 16.0F + 0.5F);
+                    const float weight = 1.0F - (0.375F * ((nx * nx) + (ny * ny)));
+                    expected.at(bin) += static_cast<std::uint32_t>(std::lround(weight * 16.0F));
                 }
             }
             const auto texture =
