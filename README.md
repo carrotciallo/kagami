@@ -5,7 +5,7 @@
 ![C++23](https://img.shields.io/badge/C%2B%2B-23-00599C.svg)
 ![Vulkan 1.4](https://img.shields.io/badge/Vulkan-1.4-AC162C.svg)
 
-An experimental cross-platform 3D and HD-2D game engine written in **C++23** and **Slang**, architected from the ground up around hardware ray tracing as the sole lighting truth, end-to-end GPU-driven execution on **Vulkan 1.4**, native wide-gamut HDR, and an agent-native **MCP** control plane.
+An experimental cross-platform 3D game engine (HD-2D planned for engine v2) written in **C++23** and **Slang**, architected from the ground up around hardware ray tracing as the sole lighting truth, end-to-end GPU-driven execution on **Vulkan 1.4**, native wide-gamut HDR, and an agent-native **MCP** control plane.
 
 > **Early Development**: Kagami is built incrementally against strict automated gates ([docs/roadmap.md](./docs/roadmap.md)). Subsystems through Phase 4 (*Mirror-0*, [go/no-go approved](./docs/rfc/0001-mirror-0-review.md)) are complete. Phases 5a (Schema, ECS & Cooker), 5b (Tier 1 Physics & Deterministic Replay) and 6 (MCP Control Plane v1 & Scripting) are complete. Phase 7a (Lighting Quality, Denoising, TAAU & Full HDR) is in progress: milestones M0–M5 of the [rendering LLD](./docs/rendering.md#13-milestones) are done, through TAAU and dynamic resolution, and M6 has landed extended BRDFs, alpha cutout, translucency, RT refraction with its own denoiser, and particles, and M7 has landed height fog with the froxel volume. M8 has landed bloom, lens flare, thin-lens depth of field with tilt-shift and camera motion blur. Next: the rest of M6 (subsurface scattering, decals), the rest of M7 (Medium-tier fog grid) and the rest of M8 (scRGB, DRT presets, AgX, auto-exposure, glare, vignette).
 
@@ -24,8 +24,9 @@ An experimental cross-platform 3D and HD-2D game engine written in **C++23** and
 | **5b — Tier 1 Physics & Deterministic Replay** | Jolt (double precision, cross-platform deterministic) on the core job system, `CharacterVirtual`, ECS-driven structural rollback, replay sessions with a 10-minute 3-run determinism gate | Done |
 | **6 — MCP Control Plane v1 & Scripting** | Schema-generated, capability-scoped MCP tools, physics-validated semantic layout, luminance perception, sandboxed Luau host, action-mapped input with gamepad backends | Done |
 | **7a — Lighting Quality, Denoising, TAAU & Full HDR** | ReSTIR DI/GI with a world-space radiance cache, specular GI, split-signal denoiser, TAAU & dynamic resolution, extended BRDFs & RT refraction, physical sky & froxel fog, scRGB & AgX | In progress: M0–M5 done (reference path tracer, lights & sky, ReSTIR DI/GI, denoiser, TAAU & dynamic resolution); M6 mostly done (extended BRDFs, alpha cutout, translucency & refraction, particles; SSS and decals open); M7 froxel fog done (Medium-tier grid open); M8 color math, Wayland peak-luminance query, bloom, flare, DoF and motion blur landed (scRGB, DRT presets, AgX output, auto-exposure, glare, vignette open) |
-| **7b–10b — Streaming, HD-2D, Animation, Audio, Export** | Culling, cluster LOD & streaming, Box2D physics, HD-2D & CJK text, GPU skinning, Steam Audio, Windows parity & standalone export | Planned |
+| **7b–10b — Streaming, Text & UI, Animation, Audio, Export** | Culling, cluster LOD & streaming, CJK text & retained UI, GPU skinning, Steam Audio, Windows parity & standalone export | Planned |
 | **11 — Showcase Game** | Complete, genuinely fun game demonstrating all mandatory engine features, exportable as standalone Windows & Linux builds | Planned |
+| **Engine v2 — Pure 2D, HD-2D & Box2D** | Sprites in RT lighting, pure-2D mode, Box2D physics | Deferred (after Phase 11) |
 
 **Hardware verification scope**: GPU suites pass with zero messages under both Khronos Synchronization Validation and GPU-Assisted Validation on an AMD RX 7900 XT (Linux, Mesa RADV 26.2, Vulkan 1.4). On an Intel Arc B390 (Linux, Mesa ANV 26.2.8, Vulkan loader/layer 1.4.363), Phase 7a M0–M4 passed the `dev` split Sync/GPU-AV suites (26 CTest entries across two invocations) and ASan/UBSan Sync suites (15 entries), with zero validation messages ([#29](https://github.com/carrotciallo/kagami/issues/29)). M5 Gate T, TAAU D-b and scale-change checks passed focused Sync validation; the ANV lighting-time tail remains under investigation ([#37](https://github.com/carrotciallo/kagami/issues/37), [#39](https://github.com/carrotciallo/kagami/issues/39)). Instrumented ANV and RADV TSan sweeps found only the documented Mesa-internal reports; prebuilt-driver runs retain whole-library suppressions, which limit visibility into driver-adjacent races ([TSan scope](./docs/tsan-anv.md)). Intel performance is informative; AMD reference deadlines are not enforced on Intel. NVIDIA drivers, physical-display and HDR10 presentation, and native Windows GPU runtime remain unverified.
 
@@ -52,12 +53,12 @@ L5  engine/agent_mcp      [Phase 6]   Schema-generated MCP tools, capability sco
 L4  engine/runtime        [Phase 6]   Archetype ECS, cooked assets, hot reload, physics sync, replay, Luau, actions
  ↓
 L3  engine/renderer       [Phase 7a]  VisBuffer, RT lighting, denoise/upscale, ACES 2.0 HDR, HD-2D
-    engine/render_2d      [planned]   Quad batcher, bindless 2D atlases, MSDF text
+    engine/render_2d      [planned]   UI quad batcher, atlases, MSDF text (sprites: engine v2)
  ↓
 L2  engine/render_graph   [done]      Multi-queue pass graph, barrier derivation, transient aliasing
  ↓
 L1  engine/rhi            [done]      Narrow Vulkan 1.4 backend (BDA/bindless, BLAS/TLAS, HDR swapchain)
-    engine/physics        [done]      Tier 1 CPU physics (Jolt 3D; Box2D v3 2D planned)
+    engine/physics        [done]      Tier 1 CPU physics (Jolt 3D; Box2D v3 2D in engine v2)
     engine/animation      [planned]   CPU pose evaluation (ozz-animation)
     engine/audio          [planned]   Real-time audio thread, Steam Audio DSP
  ↓

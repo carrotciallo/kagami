@@ -29,7 +29,7 @@ This roadmap orders the work defined in [ARCHITECTURE_CHARTER.md](../ARCHITECTUR
 | 6 | MCP Control Plane v1 & Scripting | 5a, 5b | Full agent workflow on the real data model; stateless Luau; action input & gamepads |
 | 7a | Lighting Quality, Denoising, TAAU & Full HDR | 4, 5a | ReSTIR, specular GI/reflections, sky, translucent/particles, denoiser, TAAU, linear post-processing, full HDR |
 | 7b | Culling, Cluster LOD, TLAS Residency & Streaming | 5a, 7a | Two-phase Hi-Z, cluster LOD, TLAS residency tiers, async streaming & 8 GB budget eviction |
-| 8 | 2D, HD-2D, Text & UI | 5a, 5b, 7a | HD-2D temporal/shadow guardrails, CJK/RTL text & IME, linear UI composition, Box2D |
+| 8 | Text & UI | 5a, 7a | CJK/RTL text & IME, linear UI composition, retained UI |
 | 9a | Animation & GPU Skinning | 5a, 5b, 7a, 7b | Once-per-frame GPU skinning, motion vectors & BLAS refit without ghosting |
 | 9b | Audio & RT Acoustics | 5a, 5b, 7b | Real-time audio thread, Steam Audio DSP, acoustic rays |
 | 10a | Vendor Adapters & Windows Parity | 6, 7a, 7b, 8, 9a, 9b | Optional FSR/DLSS/XeSS-SR, FG, low-latency; physical Windows RT-GPU parity |
@@ -37,6 +37,8 @@ This roadmap orders the work defined in [ARCHITECTURE_CHARTER.md](../ARCHITECTUR
 | 11 | Showcase Game | 0–10b | End-to-end proof of all mandatory engine features in a genuinely fun, exportable Windows & Linux game |
 | T2 | Tier 2 GPU Simulation (optional) | 5b, 7b | AVBD / MLS-MPM, benchmark-gated |
 | R | Research Tracks (continuous) | — | Charter §23 items, never blocking |
+
+Pure 2D, HD-2D and Box2D are deferred to engine v2 (see *Engine v2 — Pure 2D, HD-2D & Box2D* below) and are not part of Phases 0–11.
 
 Phases follow the `Depends on` column above; independent phases may overlap only where every listed input is complete. Phase 11 closes after all earlier numbered phases (`0–10b`) are complete.
 
@@ -267,24 +269,21 @@ A recorded LLM-driven session (Claude over stdio, `kagami_mirror0 --offscreen --
 
 ---
 
-## Phase 8 — 2D, HD-2D, Text & UI
+## Phase 8 — Text & UI
 
-**Goal**: First-class 2D and HD-2D.
+**Goal**: The text and UI every 3D game needs. Pure 2D, HD-2D and Box2D are deferred to engine v2
+(below).
 
-- `render_2d` Quad Batcher, bindless atlases, Stage 7/8 linear-light UI composition (`PaperWhiteNits` scaling, premultiplied alpha before single output encode), pure-2D dead-pass culling.
+- `render_2d` Quad Batcher and bindless atlases for UI, Stage 7/8 linear-light UI composition (`PaperWhiteNits` scaling, premultiplied alpha before single output encode).
 - HarfBuzz shaping + SheenBidi + `hb-draw` outlines into msdfgen core (no FreeType); **bundled asset font fallback chains** (avoiding system `fontconfig` for cross-platform shipping consistency and sanitizer hygiene); on-demand MSDF atlas; IME (`text-input-v3`, IMM/TSF).
-- HD-2D sprites in RT lighting: `HistoryResetMask` on flipbook changes (resetting both denoiser and upscaler history per Charter §13 Invariant 6), light-oriented shadow proxies, cooked tight hulls.
-- Box2D v3 (**pinned ≥ v3.2**, where `b2World_GetSnapshot` / `RestoreFromSnapshot` exist as experimental APIs; `userData` is zeroed on snapshot and remapped from ECS); retained UI layer; Dear ImGui debug overlay (dev builds only, stripped from Release builds per Charter §14.4).
+- Retained UI layer; Dear ImGui debug overlay (dev builds only, stripped from Release builds per Charter §14.4).
 
 **Exit criteria**
-- Flipbook test: no temporal smearing through denoiser/TAAU (FLIP vs. reference).
-- Grazing-light test: no 1-px line shadows.
 - Stage 7/8 linear-light UI composition test: premultiplied alpha + `PaperWhiteNits` scaling verified in SDR and HDR10 captures; retained UI layout/input tests pass; symbol/build check confirms Dear ImGui is absent from Release binaries.
-- CJK + RTL shaping and on-demand MSDF atlas render correctly (FLIP); `text-input-v3` preedit/commit verified automatically (headless `sway` + scripted `input-method-v2` when available, or protocol-level mock test + opt-in live Hyprland verification; Windows IMM/TSF verified in Phase 10a); pure-2D mode presents at native refresh with 3D stages culled (graph dump).
-- Rollback/replay gates pass with Box2D state, including structural body add/remove rollback and post-restore stacking stability.
-- **VLM self-verification gate**: multimodal model inspects HD-2D sprite lighting/shadows, flipbook captures, linear-light UI composition, and CJK/RTL MSDF text captures for visual artifacts.
+- CJK + RTL shaping and on-demand MSDF atlas render correctly (FLIP); `text-input-v3` preedit/commit verified automatically (headless `sway` + scripted `input-method-v2` when available, or protocol-level mock test + opt-in live Hyprland verification; Windows IMM/TSF verified in Phase 10a).
+- **VLM self-verification gate**: multimodal model inspects linear-light UI composition and CJK/RTL MSDF text captures for visual artifacts.
 
-**Dependencies to approve**: HarfBuzz, SheenBidi, msdfgen, Box2D (≥ v3.2), Dear ImGui.
+**Dependencies to approve**: HarfBuzz, SheenBidi, msdfgen, Dear ImGui.
 
 ---
 
@@ -350,7 +349,7 @@ A recorded LLM-driven session (Claude over stdio, `kagami_mirror0 --offscreen --
 **Goal**: Build a complete, playable game with Kagami Engine that demonstrates all delivered mandatory engine features (Phases 0–10b), is genuinely fun to play, and exports via Phase 10b as standalone finished builds runnable on both Windows and Linux. The specific game design is intentionally left open.
 
 **Exit criteria**
-- Feature coverage matrix maps every delivered mandatory engine feature (Phases 0–10b, excluding optional Phase T2 and Research Tracks; vendor SDK adapters capability-gated with engine baseline fallback) to a concrete playable moment in the game; pure-2D mode may be demonstrated via a dedicated menu, minigame, or mode.
+- Feature coverage matrix maps every delivered mandatory engine feature (Phases 0–10b, excluding optional Phase T2 and Research Tracks; vendor SDK adapters capability-gated with engine baseline fallback) to a concrete playable moment in the game.
 - Exported via Phase 10b into standalone Windows and Linux release packages and verified running end to end on both platforms outside the source tree and dev toolchain.
 - A recorded deterministic replay playthrough exercises the game end to end, passing zero-warning builds, sanitizers, both Vulkan validation passes (zero messages), the target real-time frame budget, and the **8 GB GPU memory baseline** (enforced via VMA budget).
 - Confirmed genuinely fun and playable through human playtesting, together with consolidated human visual and physical HDR display sign-off (manual review gate).
@@ -365,6 +364,23 @@ AVBD (rigid/cloth/soft) and MLS-MPM behind benchmarks; collider mirror + sparse 
 
 **References** (reviewed 2026-12-07, not adopted):
 - [NeDO — Neural Deformable Optimizer](https://github.com/zhojyu/nedo) (Apache-2.0; CUDA/Warp/PyTorch, so algorithms only, never code). Candidate inputs: its DAT (division-plane step truncation, adapted from NVIDIA Newton) as the penetration-free projection paired with AVBD cloth; its incremental-potential energy terms (stretch, bending, contact, friction, stitching) as a cross-check. The learned optimizer itself is a Research Track item only (Charter §23: mandatory non-neural fallback; training code unreleased).
+
+## Engine v2 — Pure 2D, HD-2D & Box2D (Deferred)
+
+Deferred on 2026-12-15 by the owner: engine v1 concentrates on 3D, and the text and UI that 3D games need stay in Phase 8. This scope is planned after Phase 11 as part of engine v2. Charter §14.1–14.2 still binds it, and v1 work must not close it off. The `HistoryResetMask` path of Charter §13 Invariant 6 stays in the renderer.
+
+- `render_2d` sprites and pure-2D dead-pass culling (Charter §13 Invariant 3).
+- HD-2D sprites in RT lighting: `HistoryResetMask` on flipbook changes (resetting both denoiser and upscaler history per Charter §13 Invariant 6), light-oriented shadow proxies, cooked tight hulls.
+- Box2D v3 (**pinned ≥ v3.2**, where `b2World_GetSnapshot` / `RestoreFromSnapshot` exist as experimental APIs; `userData` is zeroed on snapshot and remapped from ECS).
+
+**Exit criteria** (carried over from the former Phase 8):
+- Flipbook test: no temporal smearing through denoiser/TAAU (FLIP vs. reference).
+- Grazing-light test: no 1-px line shadows.
+- Pure-2D mode presents at native refresh with 3D stages culled (graph dump).
+- Rollback/replay gates pass with Box2D state, including structural body add/remove rollback and post-restore stacking stability.
+- **VLM self-verification gate**: HD-2D sprite lighting/shadows and flipbook captures.
+
+**Dependencies to approve**: Box2D (≥ v3.2).
 
 ## Research Tracks (Continuous)
 

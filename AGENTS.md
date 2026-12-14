@@ -19,7 +19,7 @@ This file defines mandatory architectural, directory, build, verification, and G
    L2: engine/render_graph   (Declarative multi-queue graph, barrier/layout derivation, transient aliasing)
     ↓
    L1: engine/rhi            (Narrow Vulkan 1.4 backend, BDA/bindless, BLAS/TLAS, HDR swapchain, low-latency hooks)
-       engine/physics        (Tier 1 gameplay physics: Jolt 3D, Box2D v3 2D; CPU only)
+       engine/physics        (Tier 1 gameplay physics: Jolt 3D; Box2D v3 2D in engine v2; CPU only)
        engine/animation      (CPU pose evaluation: ozz-animation)
        engine/audio          (Real-time audio thread, mixing, Steam Audio DSP)
     ↓
@@ -36,7 +36,7 @@ This file defines mandatory architectural, directory, build, verification, and G
    - **3D Space**: Right-handed, `+Y` up, `-Z` forward, `+X` right (`1.0 = 1 m`, glTF 2.0 native), Infinite Reverse-Z (`1.0 -> 0.0`, `D32_SFLOAT`).
    - **Color**: Linear `Rec.2020` working space; explicit `Rec.709 -> Rec.2020` primary conversion for sRGB assets; ACES 2.0 primary DRT; never multiply standalone RT-AO atop diffuse GI.
    - **Culling**: Frustum/Hi-Z culling applies *only* to primary `Visibility Buffer` draws—never to world-space `TLAS` instances.
-   - **HD-2D**: Emit `Temporal Reactive Masks` on sprite flipbook transitions; use light-oriented shadow proxies to prevent grazing-angle 1px line shadows; cook tight sprite hulls.
+   - **HD-2D** (engine v2 scope, Charter §14; v1 design must not preclude it): Emit `Temporal Reactive Masks` on sprite flipbook transitions; use light-oriented shadow proxies to prevent grazing-angle 1px line shadows; cook tight sprite hulls.
    - **MCP Transactions**: Commit or roll back scene mutations strictly at deterministic frame boundaries.
 
 ---
