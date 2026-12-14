@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Disk cache for the Converge references of the image-quality gates. A reference is a function of
-// the engine code (static libraries and compiled shaders), the test sources that build the scene,
-// the frame parameters and the driver; all of them key the cached readback, so any change renders
-// it again. The cache lives in the build tree (KAGAMI_REFERENCE_CACHE_DIR); deleting that
-// directory forces fresh references.
+// the engine sources (C++ and Slang), the compiler, the test sources that build the scene, the
+// frame parameters and the driver; all of them key the cached readback, so any change renders it
+// again. Keys hash file contents under paths relative to each input, never absolute paths or build
+// outputs (debug info embeds the build path), so worktrees and build trees of the same sources
+// share entries. The cache directory is KAGAMI_REFERENCE_CACHE_DIR (the build tree by default);
+// deleting it forces fresh references.
 #pragma once
 
 #include "gpu_test_support.hpp"
@@ -43,16 +45,18 @@ public:
         add(text.size());
         bytes_.append(text);
     }
-    void addFile(const std::filesystem::path& path) {
+    /// The file's contents under `name`, a path that does not depend on the checkout location.
+    void addFile(const std::filesystem::path& path, const std::filesystem::path& name) {
         std::ifstream file(path, std::ios::binary);
         REQUIRE_MESSAGE(file.good(), "reference cache input missing: " << path.string());
-        add(path.generic_string());
+        add(name.generic_string());
         add(std::string_view(std::string(std::istreambuf_iterator<char>(file), {})));
     }
-    /// A file, or every regular file below a directory in path order.
+    /// A file under its file name, or every regular file below a directory in path order, each
+    /// under its path relative to that directory.
     void addInput(const std::filesystem::path& path) {
         if (!std::filesystem::is_directory(path)) {
-            addFile(path);
+            addFile(path, path.filename());
             return;
         }
         std::vector<std::filesystem::path> files;
@@ -63,7 +67,7 @@ public:
         }
         std::ranges::sort(files);
         for (const auto& file : files) {
-            addFile(file);
+            addFile(file, file.lexically_relative(path));
         }
     }
     void add(const Vec3d& v) {
@@ -136,11 +140,13 @@ private:
     std::string bytes_;
 };
 
-/// Hash of the engine inputs: KAGAMI_REFERENCE_CACHE_INPUTS lists libraries and directories
-/// (shaders, cooked assets), separated by '|'. Computed once per process.
+/// Hash of the engine inputs: KAGAMI_REFERENCE_CACHE_INPUTS lists source directories (and the
+/// cooked assets some suites load), separated by '|'. Computed once per process.
 inline const std::string& engineInputs() {
     static const std::string hex = [] {
         Key key;
+        // Same sources, other compiler: host-side math may round differently.
+        key.add(std::string_view(__VERSION__));
         std::string_view inputs = KAGAMI_REFERENCE_CACHE_INPUTS;
         while (!inputs.empty()) {
             const std::size_t end = std::min(inputs.find('|'), inputs.size());
@@ -239,7 +245,7 @@ inline renderer::FrameReadback cachedReference(const rhi::Device& device,
                                                const auto& render) {
     reference_cache::Key key;
     key.add(std::string_view(reference_cache::engineInputs()));
-    key.addFile(where.file_name());
+    key.addInput(where.file_name());
     key.add(where.line());
     key.add(std::string_view(device.adapter().name));
     key.add(std::string_view(device.adapter().driverInfo));

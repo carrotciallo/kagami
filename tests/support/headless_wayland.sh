@@ -36,7 +36,7 @@ chmod 700 "$runtime"
 socket=kagami-test
 XDG_RUNTIME_DIR="$runtime" weston --backend=headless --renderer="${KAGAMI_WESTON_RENDERER:-pixman}" --socket="$socket" \
     --no-config --shell=desktop \
-    --idle-time=0 --log="$runtime/weston.log" &
+    --idle-time=0 ${KAGAMI_WESTON_REFRESH_MHZ:+--refresh-rate="$KAGAMI_WESTON_REFRESH_MHZ"} --log="$runtime/weston.log" &
 weston_pid=$!
 
 # Bounded wait for the compositor socket: 100 x 0.1 s.

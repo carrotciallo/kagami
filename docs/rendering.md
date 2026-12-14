@@ -1807,8 +1807,11 @@ cooked-asset fixture. Set `KAGAMI_REQUIRE_GPU=1` when a real GPU pass is require
 along with their other GPU tests.
 
 **Gate resolution**: Converge references render at 480×270 (4096 frames takes about 10–20 s per
-view) and are cached in `build/<preset>/reference-cache/`, keyed by the engine libraries, compiled
-shaders, calling test source, frame parameters and driver (`tests/support/reference_cache.hpp`). Committed goldens under `tests/data/goldens/` stay ≤ 960×540 and are used only
+view) and are cached in `KAGAMI_REFERENCE_CACHE_DIR` (default `build/<preset>/reference-cache/`),
+keyed by the engine and shader sources, the shader build flags and Slang pin, the compiler, the
+calling test source, the frame parameters and the driver (`tests/support/reference_cache.hpp`).
+Keys use paths relative to each input, so build trees and worktrees of the same sources share one
+directory when the variable points there. Committed goldens under `tests/data/goldens/` stay ≤ 960×540 and are used only
 for regression.
 
 ## 14. Quality-Gated SSS and Decals
