@@ -189,7 +189,7 @@ void Renderer::Impl::declareIndirectLighting() {
                               giHistory[1 - historyParity].written, "gi_history_out");
     ids.giReservoirs = ids.diReservoirs; // Sized for both (declareDirectLighting).
     if (clearCache || !cacheWritten) {
-        // A new cache, or a scene, camera or light commit: start from empty slots.
+        // A new cache or a lighting-key change invalidates every cached estimate.
         const bool clearStaging = !cacheWritten;
         auto pass = graph.addPass(
             "cache_clear", rhi::QueueType::Graphics, [this, clearStaging](rg::PassContext& c) {

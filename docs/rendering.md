@@ -551,8 +551,8 @@ only further bounces from the cache.
 - Each vertex adds its indirect estimate, as `uint32` fixed point, to a staging accumulation buffer
   (32 MiB) with `InterlockedAdd`.
 - `cache_resolve` folds the staging sums into an EMA capped at 32 samples, clears the staging
-  buffer, and evicts slots unused for 64 frames.
-- Instances flagged in `history_reset` reset the cells their training paths touch.
+  buffer, and evicts slots unused for 64 frames. A camera/history reset preserves this cache because
+  its cells are world-space; a lighting-key change clears the table before training resumes.
 
 **Lookup**:
 - Real-time paths terminate in the cache at their first secondary vertex (bounce 1), or at the

@@ -453,7 +453,8 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     const bool converge = frame.accumulation == Accumulation::Converge;
     frameLighting = lightingKey(frame.lights, frame.environment);
     const bool sameLighting = frameLighting == historyLighting;
-    clearCache = frame.resetHistory || !sameLighting;
+    // Cache cells are world-space: camera and filter resets preserve trained estimates.
+    clearCache = !sameLighting;
     const bool reuseLighting = diHistoryValid && !clearCache;
     // The shader flags are 32-bit integers.
     diTemporal =

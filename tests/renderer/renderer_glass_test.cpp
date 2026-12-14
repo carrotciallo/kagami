@@ -98,6 +98,16 @@ struct GlassView {
            (0.0593 * radiance[(4 * pixel) + 2]);
 }
 
+[[nodiscard]] double medianLuminance(const renderer::FrameReadback& frame) {
+    std::vector<double> values(frame.radiance.size() / 4);
+    for (std::size_t pixel = 0; pixel < values.size(); ++pixel) {
+        values.at(pixel) = luminance(frame.radiance, pixel);
+    }
+    const auto middle = values.begin() + static_cast<std::ptrdiff_t>(values.size() / 2);
+    std::ranges::nth_element(values, middle);
+    return *middle;
+}
+
 struct ObjectStats {
     /// Mean real-time over mean reference luminance, both capped at 4x the object's reference
     /// median. The cap keeps the sun imaged sub-pixel by smooth glass, which TAAU's 1 / (1 + Y)
@@ -378,6 +388,52 @@ TEST_CASE("M6 glass view: a moving camera keeps the per-object means") {
                                                                  << movingError);
     // Surface motion gave 0.0277; anchor motion alone 0.0140, with tap rejection 0.0047.
     CHECK(movingError - stillError <= 0.02);
+}
+
+TEST_CASE("#58: a camera cut preserves warm world-space radiance cache") {
+    constexpr std::uint32_t kWarmFrames = 64;
+    constexpr std::uint32_t kResetFrames = 256;
+    constexpr std::uint32_t kEarlyFrame = 16;
+    const GlassView view(0.0F);
+    const renderer::CameraDesc camera = glassCamera();
+    const renderer::FrameReadback reference = view.reference(camera);
+    const double referenceMedian = medianLuminance(reference);
+    const auto check = [&](renderer::Upscaling upscaling, std::string_view label) {
+        for (std::uint32_t i = 0; i < kWarmFrames; ++i) {
+            unwrap(view.f.device->beginFrame(), "beginFrame");
+            renderer::FrameDesc frame = view.frame(camera, camera, Accumulation::Temporal);
+            frame.upscaling = upscaling;
+            frame.frameIndex = i;
+            frame.resetHistory = i == 0;
+            unwrap(view.f.renderer->renderFrame(frame, {.extent = kGlassExtent}), "renderFrame");
+        }
+        std::array<double, 2> ratios{};
+        for (std::uint32_t i = 0; i < kResetFrames; ++i) {
+            unwrap(view.f.device->beginFrame(), "beginFrame");
+            renderer::FrameDesc frame = view.frame(camera, camera, Accumulation::Temporal);
+            frame.upscaling = upscaling;
+            frame.frameIndex = kWarmFrames + i;
+            frame.resetHistory = i == 0;
+            const bool sample = i + 1 == kEarlyFrame || i + 1 == kResetFrames;
+            unwrap(view.f.renderer->renderFrame(
+                       frame, {.extent = kGlassExtent,
+                               .readbacks = sample ? Readback::Radiance : Readback::None}),
+                   "renderFrame");
+            if (sample) {
+                const renderer::FrameReadback result = value(view.f.renderer->readback(), "readback");
+                const std::size_t index = i + 1 == kEarlyFrame ? 0 : 1;
+                ratios.at(index) = medianLuminance(result) / referenceMedian;
+            }
+        }
+        MESSAGE(label << " p50 ratio at frame 16: " << ratios.at(0)
+                      << ", frame 256: " << ratios.at(1));
+        CHECK(ratios.at(0) >= 0.98);
+        CHECK(ratios.at(0) <= 1.05);
+        CHECK(ratios.at(1) >= 0.90);
+        CHECK(ratios.at(1) <= 1.05);
+    };
+    check(renderer::NoUpscale{}, "NoUpscale");
+    check(renderer::Taau{.renderScale = 1.0F}, "TAAU");
 }
 
 TEST_CASE("M6 glass view reference: fireflies stay rare and do not grow with samples") {
