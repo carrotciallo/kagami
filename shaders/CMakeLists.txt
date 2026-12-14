@@ -14,6 +14,7 @@ kagami_add_slang_spirv(kagami_shaders
         visbuffer.slang
         resolve.slang
         ${_lighting}
+        subsurface.slang
         di_presample.slang
         denoise.slang
         denoise_filter.slang

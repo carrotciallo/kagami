@@ -389,6 +389,20 @@ static_assert(offsetof(SpecTraceParams, gbuffer) == 8);
 static_assert(offsetof(SpecTraceParams, signals) == 28);
 static_assert(sizeof(SpecTraceParams) <= kPushConstantSize);
 
+/// The real-time subsurface pass (docs/rendering.md §14): replaces the diffuse signal of subsurface pixels.
+struct SubsurfaceParams {
+    DeviceAddress frame; ///< FrameConstants
+    GBufferSlots gbuffer;
+    SignalSlots signals;
+};
+
+static_assert(kIsGpuPod<SubsurfaceParams>);
+static_assert(sizeof(SubsurfaceParams) == 48 && alignof(SubsurfaceParams) == 8);
+static_assert(offsetof(SubsurfaceParams, frame) == 0);
+static_assert(offsetof(SubsurfaceParams, gbuffer) == 8);
+static_assert(offsetof(SubsurfaceParams, signals) == 28);
+static_assert(sizeof(SubsurfaceParams) <= kPushConstantSize);
+
 struct ReferenceParams {
     DeviceAddress frame; ///< FrameConstants
     std::uint32_t radiance; ///< Rgba32Float: one path-traced radiance sample per pixel (docs/rendering.md §3.3).
@@ -1077,6 +1091,13 @@ inline constexpr std::array<reflect::FieldInfo, 3> kSpecTraceParamsFields{{
 }};
 inline constexpr reflect::TypeInfo kSpecTraceParamsInfo{.name = "SpecTraceParams", .size = 48, .alignment = 8, .fields = kSpecTraceParamsFields};
 
+inline constexpr std::array<reflect::FieldInfo, 3> kSubsurfaceParamsFields{{
+    {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
+    {.name = "gbuffer", .kind = reflect::FieldKind::Struct, .offset = 8, .size = 20, .count = 0, .type = &kGBufferSlotsInfo},
+    {.name = "signals", .kind = reflect::FieldKind::Struct, .offset = 28, .size = 20, .count = 0, .type = &kSignalSlotsInfo},
+}};
+inline constexpr reflect::TypeInfo kSubsurfaceParamsInfo{.name = "SubsurfaceParams", .size = 48, .alignment = 8, .fields = kSubsurfaceParamsFields};
+
 inline constexpr std::array<reflect::FieldInfo, 3> kReferenceParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
     {.name = "radiance", .kind = reflect::FieldKind::UInt32, .offset = 8, .size = 4, .count = 0},
@@ -1337,7 +1358,7 @@ inline constexpr std::array<reflect::FieldInfo, 4> kExposureParamsFields{{
 inline constexpr reflect::TypeInfo kExposureParamsInfo{.name = "ExposureParams", .size = 24, .alignment = 8, .fields = kExposureParamsFields};
 
 /// Every struct of engine/shader_lib/schema/passes.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 45> kPassesTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 46> kPassesTypes{{
     &kVisBufferParamsInfo,
     &kGBufferSlotsInfo,
     &kSignalSlotsInfo,
@@ -1360,6 +1381,7 @@ inline constexpr std::array<const reflect::TypeInfo*, 45> kPassesTypes{{
     &kGiMissInfo,
     &kGiSparseParamsInfo,
     &kSpecTraceParamsInfo,
+    &kSubsurfaceParamsInfo,
     &kReferenceParamsInfo,
     &kAccumulateParamsInfo,
     &kSpatialParamsInfo,

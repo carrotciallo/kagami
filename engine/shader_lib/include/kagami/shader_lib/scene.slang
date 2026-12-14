@@ -20,9 +20,11 @@ static const uint kAlphaModeBlend = 2u;
 static const uint kMaterialDoubleSided = 1u << 2;
 static const uint kMaterialExtension = 1u << 3;
 static const uint kMaterialTransmission = 1u << 4;
+static const uint kMaterialSubsurface = 1u << 5;
 static const uint kTlasMaskOpaque = 1u << 0;
 static const uint kTlasMaskTransmissive = 1u << 1;
 static const uint kTlasMaskAlphaBlend = 1u << 2;
+static const uint kTlasMaskSubsurface = 1u << 3;
 static const uint kRayMaskShadow = 3u;
 static const uint kRayMaskAll = 255u;
 static const uint kBsdfLutSize = 32u;
@@ -142,6 +144,7 @@ struct MaterialExtension
     float3 diffuseTransmissionColor;
     uint diffuseTransmissionTexture;
     uint diffuseTransmissionColorTexture;
+    float3 subsurfaceRadius;
 };
 
 struct LightRecord

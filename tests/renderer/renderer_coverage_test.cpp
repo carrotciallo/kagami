@@ -47,6 +47,7 @@ constexpr auto kPasses = std::to_array<std::string_view>({"upload",
                                                           "cache_update",
                                                           "cache_resolve",
                                                           "spec_trace",
+                                                          "subsurface",
                                                           "fog_tiles",
                                                           "fog_inject",
                                                           "fog_integrate",
@@ -134,8 +135,11 @@ TEST_CASE("every renderer pass runs: lights, atmosphere, all accumulation modes 
     const auto ground =
         f.addMaterial({.metallic = 0.0F, .roughness = 0.6F, .baseColor = checker, .normal = bumps});
     const auto mirror = f.addMaterial({.roughness = 0.0F});
-    const auto glossy = f.addMaterial(
-        {.baseColorFactor = {0.1F, 0.1F, 0.1F, 1.0F}, .metallic = 0.0F, .roughness = 0.2F});
+    // Subsurface too, so the real-time subsurface pass runs.
+    const auto glossy = f.addMaterial({.baseColorFactor = {0.1F, 0.1F, 0.1F, 1.0F},
+                                       .metallic = 0.0F,
+                                       .roughness = 0.2F,
+                                       .subsurfaceRadius = {0.02F, 0.01F, 0.005F}});
     const auto glass = f.addMaterial({.metallic = 0.0F, .roughness = 0.1F, .transmission = 1.0F});
     const auto emitter = f.addMaterial(
         {.baseColorFactor = {0.0F, 0.0F, 0.0F, 1.0F}, .emissive = {50.0F, 40.0F, 30.0F}});

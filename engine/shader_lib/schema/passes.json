@@ -729,6 +729,28 @@
       ]
     },
     {
+      "name": "SubsurfaceParams",
+      "gpu": true,
+      "push_constant": true,
+      "doc": "The real-time subsurface pass (docs/rendering.md §14): replaces the diffuse signal of subsurface pixels.",
+      "fields": [
+        {
+          "name": "frame",
+          "type": "address",
+          "pointee": "FrameConstants",
+          "doc": "FrameConstants"
+        },
+        {
+          "name": "gbuffer",
+          "type": "GBufferSlots"
+        },
+        {
+          "name": "signals",
+          "type": "SignalSlots"
+        }
+      ]
+    },
+    {
       "name": "ReferenceParams",
       "gpu": true,
       "push_constant": true,

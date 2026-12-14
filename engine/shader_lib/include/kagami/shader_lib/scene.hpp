@@ -51,12 +51,16 @@ inline constexpr std::uint32_t kMaterialDoubleSided = 1U << 2U;
 inline constexpr std::uint32_t kMaterialExtension = 1U << 3U;
 /// transmission > 0: drawn only by the translucent pass (docs/rendering.md §9).
 inline constexpr std::uint32_t kMaterialTransmission = 1U << 4U;
+/// subsurfaceRadius > 0 on an opaque material: subsurface scattering (docs/rendering.md §14).
+inline constexpr std::uint32_t kMaterialSubsurface = 1U << 5U;
 /// TLAS instance mask bits (docs/rendering.md §8.3): opaque and alpha-cutout instances.
 inline constexpr std::uint32_t kTlasMaskOpaque = 1U << 0U;
 /// Instances whose material has kMaterialTransmission.
 inline constexpr std::uint32_t kTlasMaskTransmissive = 1U << 1U;
 /// Alpha-blended instances; they cast no shadows in Phase 7a.
 inline constexpr std::uint32_t kTlasMaskAlphaBlend = 1U << 2U;
+/// Instances whose material has kMaterialSubsurface, on top of kTlasMaskOpaque; subsurface probe rays use it alone.
+inline constexpr std::uint32_t kTlasMaskSubsurface = 1U << 3U;
 /// Instance mask of shadow rays: kTlasMaskOpaque | kTlasMaskTransmissive.
 inline constexpr std::uint32_t kRayMaskShadow = 3U;
 /// Instance mask of primary-equivalent and reflection rays.
@@ -252,10 +256,11 @@ struct MaterialExtension {
     Float3 diffuseTransmissionColor;
     std::uint32_t diffuseTransmissionTexture; ///< A: diffuse transmission.
     std::uint32_t diffuseTransmissionColorTexture; ///< RGB: diffuse transmission color.
+    Float3 subsurfaceRadius; ///< Burley mean free path per channel in meters, linear Rec.709 order; zero disables subsurface scattering.
 };
 
 static_assert(kIsGpuPod<MaterialExtension>);
-static_assert(sizeof(MaterialExtension) == 160 && alignof(MaterialExtension) == 4);
+static_assert(sizeof(MaterialExtension) == 172 && alignof(MaterialExtension) == 4);
 static_assert(offsetof(MaterialExtension, specularColor) == 0);
 static_assert(offsetof(MaterialExtension, ior) == 12);
 static_assert(offsetof(MaterialExtension, attenuationColor) == 16);
@@ -288,6 +293,7 @@ static_assert(offsetof(MaterialExtension, diffuseTransmission) == 136);
 static_assert(offsetof(MaterialExtension, diffuseTransmissionColor) == 140);
 static_assert(offsetof(MaterialExtension, diffuseTransmissionTexture) == 152);
 static_assert(offsetof(MaterialExtension, diffuseTransmissionColorTexture) == 156);
+static_assert(offsetof(MaterialExtension, subsurfaceRadius) == 160);
 
 struct LightRecord {
     Float3 position; ///< Camera-relative: spot position, rect center.
@@ -609,7 +615,7 @@ inline constexpr std::array<reflect::FieldInfo, 12> kMaterialRecordFields{{
 }};
 inline constexpr reflect::TypeInfo kMaterialRecordInfo{.name = "MaterialRecord", .size = 68, .alignment = 4, .fields = kMaterialRecordFields};
 
-inline constexpr std::array<reflect::FieldInfo, 32> kMaterialExtensionFields{{
+inline constexpr std::array<reflect::FieldInfo, 33> kMaterialExtensionFields{{
     {.name = "specularColor", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0},
     {.name = "ior", .kind = reflect::FieldKind::Float, .offset = 12, .size = 4, .count = 0},
     {.name = "attenuationColor", .kind = reflect::FieldKind::Float3, .offset = 16, .size = 12, .count = 0},
@@ -642,8 +648,9 @@ inline constexpr std::array<reflect::FieldInfo, 32> kMaterialExtensionFields{{
     {.name = "diffuseTransmissionColor", .kind = reflect::FieldKind::Float3, .offset = 140, .size = 12, .count = 0},
     {.name = "diffuseTransmissionTexture", .kind = reflect::FieldKind::UInt32, .offset = 152, .size = 4, .count = 0},
     {.name = "diffuseTransmissionColorTexture", .kind = reflect::FieldKind::UInt32, .offset = 156, .size = 4, .count = 0},
+    {.name = "subsurfaceRadius", .kind = reflect::FieldKind::Float3, .offset = 160, .size = 12, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kMaterialExtensionInfo{.name = "MaterialExtension", .size = 160, .alignment = 4, .fields = kMaterialExtensionFields};
+inline constexpr reflect::TypeInfo kMaterialExtensionInfo{.name = "MaterialExtension", .size = 172, .alignment = 4, .fields = kMaterialExtensionFields};
 
 inline constexpr std::array<reflect::FieldInfo, 13> kLightRecordFields{{
     {.name = "position", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0},
