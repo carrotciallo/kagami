@@ -83,36 +83,7 @@
       "id": 3,
       "components": {
         "Name": {
-          "value": "avocado_0"
-        },
-        "Transform": {
-          "position": [
-            -0.35,
-            0,
-            0.1
-          ],
-          "rotation": [
-            0.0,
-            0.19866933079506122,
-            0.0,
-            0.9800665778412416
-          ],
-          "scale": [
-            5,
-            5,
-            5
-          ]
-        },
-        "Model": {
-          "asset": "60de9324-09cb-5c43-977c-f2c9fd661068"
-        }
-      }
-    },
-    {
-      "id": 4,
-      "components": {
-        "Name": {
-          "value": "avocado_1"
+          "value": "candle"
         },
         "Transform": {
           "position": [
@@ -122,18 +93,47 @@
           ],
           "rotation": [
             0.0,
-            0.8414709848078965,
+            0.24740395925452294,
             0.0,
-            0.5403023058681398
+            0.9689124217106447
           ],
           "scale": [
-            5,
-            5,
-            5
+            1,
+            1,
+            1
           ]
         },
         "Model": {
-          "asset": "60de9324-09cb-5c43-977c-f2c9fd661068"
+          "asset": "a9508979-d5df-5f70-9ec4-1759cf517f82"
+        }
+      }
+    },
+    {
+      "id": 4,
+      "components": {
+        "Name": {
+          "value": "wick"
+        },
+        "Transform": {
+          "position": [
+            0.0,
+            0,
+            -0.15
+          ],
+          "rotation": [
+            0.0,
+            0.24740395925452294,
+            0.0,
+            0.9689124217106447
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "Model": {
+          "asset": "ee6dcc85-05e5-5b56-90a9-4bf9ce159f1a"
         }
       }
     },
@@ -141,33 +141,91 @@
       "id": 5,
       "components": {
         "Name": {
-          "value": "avocado_2"
+          "value": "flame"
         },
         "Transform": {
           "position": [
-            0.35,
-            0,
-            0.15
+            0.0,
+            0.181,
+            -0.15
           ],
           "rotation": [
-            0.0,
-            0.8873623686333755,
-            0.0,
-            -0.46107269137671275
+            0,
+            0,
+            0,
+            1
           ],
           "scale": [
-            5,
-            5,
-            5
+            1,
+            2.2,
+            1
           ]
         },
         "Model": {
-          "asset": "60de9324-09cb-5c43-977c-f2c9fd661068"
+          "asset": "d756e796-3483-554c-9705-0e66bee283aa"
         }
       }
     },
     {
       "id": 6,
+      "components": {
+        "Name": {
+          "value": "jade"
+        },
+        "Transform": {
+          "position": [
+            -0.35,
+            0.03375,
+            0.1
+          ],
+          "rotation": [
+            0.0,
+            0.19866933079506122,
+            0.0,
+            0.9800665778412416
+          ],
+          "scale": [
+            1,
+            0.45,
+            0.8
+          ]
+        },
+        "Model": {
+          "asset": "e3b624aa-af5a-5f00-9aad-ec24a498b9b7"
+        }
+      }
+    },
+    {
+      "id": 7,
+      "components": {
+        "Name": {
+          "value": "marble"
+        },
+        "Transform": {
+          "position": [
+            0.35,
+            0.075,
+            0.15
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "Model": {
+          "asset": "65c33085-2f72-52a0-a14c-ff981defd7f3"
+        }
+      }
+    },
+    {
+      "id": 8,
       "components": {
         "Name": {
           "value": "decal_puddle"
@@ -203,7 +261,7 @@
       }
     },
     {
-      "id": 7,
+      "id": 9,
       "components": {
         "Name": {
           "value": "decal_paint"
@@ -238,7 +296,7 @@
       }
     },
     {
-      "id": 8,
+      "id": 10,
       "components": {
         "Name": {
           "value": "decal_poster"
@@ -269,7 +327,7 @@
       }
     },
     {
-      "id": 9,
+      "id": 11,
       "components": {
         "Name": {
           "value": "sun"

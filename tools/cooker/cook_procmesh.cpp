@@ -130,7 +130,8 @@ Result<runtime::cooked::Material> procMaterial(const yyjson_val* material) {
                "iridescenceThicknessMin",
                "iridescenceThicknessMax",
                "diffuseTransmission",
-               "diffuseTransmissionColor"});
+               "diffuseTransmissionColor",
+               "subsurfaceRadius"});
     const runtime::cooked::Material d{};
     const auto color = m.numbers<4>("baseColor", {d.baseColorFactor.x, d.baseColorFactor.y,
                                                   d.baseColorFactor.z, d.baseColorFactor.w});
@@ -161,6 +162,7 @@ Result<runtime::cooked::Material> procMaterial(const yyjson_val* material) {
         .iridescenceThicknessMax = m.number("iridescenceThicknessMax", d.iridescenceThicknessMax),
         .diffuseTransmission = m.number("diffuseTransmission", d.diffuseTransmission),
         .diffuseTransmissionColor = m.vec3("diffuseTransmissionColor", d.diffuseTransmissionColor),
+        .subsurfaceRadius = m.vec3("subsurfaceRadius", d.subsurfaceRadius),
     };
     if (auto valid = m.result(); !valid) {
         return std::unexpected(valid.error());
@@ -182,13 +184,16 @@ Result<runtime::cooked::Material> procMaterial(const yyjson_val* material) {
         finite(out.iridescenceThicknessMin) && out.iridescenceThicknessMin >= 0.0F &&
         finite(out.iridescenceThicknessMax) &&
         out.iridescenceThicknessMax >= out.iridescenceThicknessMin &&
-        unit(out.diffuseTransmission) && unitColor(out.diffuseTransmissionColor);
+        unit(out.diffuseTransmission) && unitColor(out.diffuseTransmissionColor) &&
+        finite(out.subsurfaceRadius.x) && finite(out.subsurfaceRadius.y) &&
+        finite(out.subsurfaceRadius.z) && out.subsurfaceRadius.x >= 0.0F &&
+        out.subsurfaceRadius.y >= 0.0F && out.subsurfaceRadius.z >= 0.0F;
     if (!valid) {
         return makeError(ErrorCode::InvalidArgument,
                          "material: colors and factors in [0, 1], emissive finite and >= 0, "
                          "doubleSided 0 or 1, ior and iridescenceIor >= 1, thickness, "
-                         "attenuationDistance and dispersion >= 0, and iridescence thickness "
-                         "0 <= min <= max");
+                         "attenuationDistance, dispersion and subsurfaceRadius >= 0, and "
+                         "iridescence thickness 0 <= min <= max");
     }
     return out;
 }

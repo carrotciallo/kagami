@@ -137,7 +137,7 @@
       {"name": "iridescenceThicknessTexture", "type": "guid", "doc": "G: film thickness between min and max."},
       {"name": "diffuseTransmissionTexture", "type": "guid", "doc": "A: diffuse transmission."},
       {"name": "diffuseTransmissionColorTexture", "type": "guid", "doc": "RGB: diffuse transmission color."},
-      {"name": "subsurfaceRadius", "type": "float3", "default": [0, 0, 0], "doc": "Burley mean free path in meters, linear Rec.709 order, from the model meta's \"subsurface\" object; zero disables subsurface scattering (docs/rendering.md §14)."}
+      {"name": "subsurfaceRadius", "type": "float3", "default": [0, 0, 0], "doc": "Burley mean free path in meters, linear Rec.709 order, from the model meta's \"subsurface\" object or a procmesh recipe's \"subsurfaceRadius\"; zero disables subsurface scattering (docs/rendering.md §14)."}
     ]},
     {"name": "ToonMaterial", "doc": "Toon parameters of one .kmodel material (RFC 0003 §3.1): imported from VRMC_materials_mtoon 1.0 or set by the model's meta. Colors are linear Rec.709; textures are manifest GUIDs (null = none).",
      "fields": [

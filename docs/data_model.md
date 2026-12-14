@@ -121,7 +121,9 @@ the cooked scene format and the canonical byte stream behind the ECS state hash.
   `"subsurface": {"Skin": {"meanFreePath": [0.004, 0.002, 0.001]}}`. Without `"meanFreePath"` it
   is the material's `KHR_materials_volume` `attenuationDistance · attenuationColor`. A negative,
   non-finite or all-zero path fails the cook, as do the same name rules as `"toon"`.
-  `"subsurface"` in any other meta is an error.
+  `"subsurface"` in any other meta is an error. A procmesh recipe sets the path directly with the
+  material's `"subsurfaceRadius"` (meters, each channel finite and >= 0; zero, the default,
+  disables subsurface scattering).
 - **Identity.** Sub-assets get GUIDs derived as XXH3-128 of the parent GUID and the sub-asset
   path (`part/<i>`, `image/<i>/<srgb|linear|hdr>`), so they are stable across re-cooks. Each
   manifest entry also carries a debug name: the meta's file stem, `<stem>/<sub-path>` for

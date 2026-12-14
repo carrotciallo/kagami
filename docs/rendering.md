@@ -1843,7 +1843,8 @@ Ray-traced disk-projection sampling of a Burley normalized-diffusion profile
   `Opaque`. Burley's `d` per channel is the mean free path over the searchlight fit
   `s = 1.85 − A + 7|A − 0.8|³`, with A the base color. Cooked models set it through the meta's
   `"subsurface"` override (docs/data_model.md), which defaults to
-  `attenuationDistance · attenuationColor`.
+  `attenuationDistance · attenuationColor`; procmesh recipes set the material's
+  `"subsurfaceRadius"` directly.
 - **Sampling**:
   - Pick an axis: the shading normal with probability 1/2, each tangent with 1/4.
   - Pick a channel uniformly, then sample the radius exactly from the profile: a quarter of it
@@ -1974,12 +1975,13 @@ The second batch covers views 2, 10, 11, 13 and the bloom, flare and tilt-shift 
   refraction rays do not see particles.
 - View 12 is the default Mirror-0 scene (`kagami_mirror0 --capture <out>`). Its Temporal capture
   shows mottled seams along the wall corners that the Converge reference does not have.
-- View 14 (`gallery_sss_decals`) puts three halved avocados (Khronos Avocado, scaled 5×, with a
-  `"subsurface"` mean free path of 4 / 6 / 2 mm) in front of a white wall under a low sun from
-  behind and to the right, so the cut flesh and the thin skin edges glow. Three decals: a glossy
-  dark puddle on the floor that reflects the fruit, a matte red paint patch, and a textured
-  poster on the wall. The Temporal capture's p50 reads 0.987 of the Converge reference; the
-  denoiser leaves faint blotches on the shadowed skin.
+- View 14 (`gallery_sss_decals`) puts three procmesh subsurface objects (`"subsurfaceRadius"`)
+  in front of a white wall under a low sun from behind and to the right: a wax pillar candle
+  (10 / 7 / 4 mm) with an emissive flame, a flattened green jade pebble (3 / 10 / 5 mm) and a
+  white marble sphere (6 / 5 / 4 mm). Three decals: a glossy dark puddle on the floor that
+  reflects the flame, a matte red paint patch, and a textured poster on the wall. The Temporal
+  capture's p50 reads 0.991 of the Converge reference; the denoiser leaves visible blotches on
+  the candle and the marble sphere.
 - `--pan X` yaws the camera about +Y at X rad/s over the Temporal frames (60 per second). The path
   ends at the scene camera, so the last Temporal frame shares the Converge view while it still
   moves. `gallery_post_motion` (the bloom scene with a 180° shutter) is captured with

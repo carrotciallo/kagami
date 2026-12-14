@@ -316,7 +316,7 @@ struct Material {
     Guid iridescenceThicknessTexture{}; ///< G: film thickness between min and max.
     Guid diffuseTransmissionTexture{}; ///< A: diffuse transmission.
     Guid diffuseTransmissionColorTexture{}; ///< RGB: diffuse transmission color.
-    Vec3 subsurfaceRadius{Vec3{0.0F, 0.0F, 0.0F}}; ///< Burley mean free path in meters, linear Rec.709 order, from the model meta's "subsurface" object; zero disables subsurface scattering (docs/rendering.md §14).
+    Vec3 subsurfaceRadius{Vec3{0.0F, 0.0F, 0.0F}}; ///< Burley mean free path in meters, linear Rec.709 order, from the model meta's "subsurface" object or a procmesh recipe's "subsurfaceRadius"; zero disables subsurface scattering (docs/rendering.md §14).
     std::uint32_t padding2{};
 };
 
