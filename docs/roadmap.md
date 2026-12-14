@@ -30,9 +30,10 @@ This roadmap orders the work defined in [ARCHITECTURE_CHARTER.md](../ARCHITECTUR
 | 7a | Lighting Quality, Denoising, TAAU & Full HDR | 4, 5a | ReSTIR, specular GI/reflections, sky, translucent/particles, denoiser, TAAU, linear post-processing, full HDR |
 | 7b | Culling, Cluster LOD, TLAS Residency & Streaming | 5a, 7a | Two-phase Hi-Z, cluster LOD, TLAS residency tiers, async streaming & 8 GB budget eviction |
 | 8 | Text & UI | 5a, 7a | CJK/RTL text & IME, linear UI composition, retained UI |
-| 9a | Animation & GPU Skinning | 5a, 5b, 7a, 7b | Once-per-frame GPU skinning, motion vectors & BLAS refit without ghosting |
-| 9b | Audio & RT Acoustics | 5a, 5b, 7b | Real-time audio thread, Steam Audio DSP, acoustic rays |
-| 9c | Gameplay Foundations | 5a, 5b, 6, 9a, 9b | Physics completion, navigation, animation state machines, cameras, gameplay framework |
+| 8b | Tier 1 Physics Completion | 5a, 5b, 7b | Cooked mesh/convex colliders, layers, materials, deterministic trigger/contact events, joints, CCD |
+| 9a | Animation & GPU Skinning | 5a, 5b, 7a, 7b, 8b | Once-per-frame GPU skinning, motion vectors & BLAS refit without ghosting |
+| 9b | Audio & RT Acoustics | 5a, 5b, 7b, 8b | Real-time audio thread, Steam Audio DSP, acoustic rays |
+| 9c | Gameplay Foundations | 5a, 6, 8b, 9a, 9b | Navigation, animation state machines, cameras, gameplay framework, gameplay audio |
 | 10a | Vendor Adapters & Windows Parity | 6, 7a, 7b, 8, 9a, 9b | Optional FSR/DLSS/XeSS-SR, FG, low-latency; physical Windows RT-GPU parity |
 | 10b | Shipping Export, Save/Settings & Compliance | 5a, 6, 7b, 8, 9a, 9b, 9c, 10a | Standalone Windows & Linux packaging, Release stripping, notices/credits, save/settings & pipeline warmup |
 | 11 | Showcase Game | 0–10b | End-to-end proof of all mandatory engine features in a genuinely fun, exportable Windows & Linux game |
@@ -41,7 +42,7 @@ This roadmap orders the work defined in [ARCHITECTURE_CHARTER.md](../ARCHITECTUR
 
 Pure 2D, HD-2D and Box2D are deferred to engine v2 (see *Engine v2 — Pure 2D, HD-2D & Box2D* below) and are not part of Phases 0–11.
 
-Phases follow the `Depends on` column above; independent phases may overlap only where every listed input is complete. Phase 11 closes after all earlier numbered phases (`0–10b`, including 9c) are complete; its G0 prototype may start once 9c's physics items land (RFC 0004 §9).
+Phases follow the `Depends on` column above; independent phases may overlap only where every listed input is complete. Phase 11 closes after all earlier numbered phases (`0–10b`, including 9c) are complete; its G0 prototype may start once Phase 8b lands (RFC 0004 §9).
 
 ---
 
@@ -288,6 +289,28 @@ A recorded LLM-driven session (Claude over stdio, `kagami_mirror0 --offscreen --
 
 ---
 
+## Phase 8b — Tier 1 Physics Completion
+
+**Goal**: Complete the Tier 1 gameplay physics a 3D game needs, on the pinned Jolt. The scope comes from the 2026-12-15 read-only physics audit (Gemini 4 Carbon), which recommended staying on Jolt v5.7.0 on the CPU and placing this phase after 7b, so cooked collision assets build on 7b's streaming, and before 9a/9b, which need contact events, materials and jointed doors. The audit's correctness fixes (BodyID sequence and character support refresh, waking at the destination, physics ids decoupled from entity indices, MSVC/Ninja SIMD and sanitizer flags for Jolt) land ahead of this phase as a focused fix PR.
+
+- Offline collision cooker: triangle `MeshShape` (per-triangle material indices, internal-edge removal), `ConvexHullShape`, `StaticCompoundShape`, collider local offset/rotation and `ScaledShape`, shared immutable shapes per asset.
+- Collision layers and filters (group + mask), and a physics material table (friction, restitution, a surface tag shared with 9b audio), re-bound after `CharacterVirtual` state restore.
+- Sensors with deterministic enter/stay/exit events and contact impulses, sorted by entity pair after each step; `LinearCast` CCD; damping, gravity factor and allowed DOFs on `RigidBody`.
+- Characters: inner body shape (visible to sensors and moving bodies), character-vs-character collision, shape resize, facing control from `CharacterInput`.
+- Joints: fixed, hinge, slider and distance, with limits and motors, rebuilt in entity-index order on rollback.
+- Queries and bindings: layer-filtered closest/all-hit rays, `castShape` sweeps, allocation-free; budgeted Luau bindings (raycast, sweep, overlap, character state, contacts, impulses) and the matching MCP layout updates.
+
+**Exit criteria**
+- Zero new third-party dependencies; all presets warning-free, ASan/TSan clean with Jolt's temp allocator disabled under sanitizers.
+- Incremental cooking hits the cache for every collider type; degenerate hulls and non-uniformly scaled spheres/capsules are rejected at the boundary; a sphere rolling over a multi-triangle mesh floor shows no internal-edge impulse spikes.
+- Trigger and contact event buffers are identical on 1 and 4 workers and across transaction rollback.
+- A 50 m/s, 0.1 m `LinearCast` sphere does not tunnel through a 0.05 m mesh wall; a motorized hinge door and a slider platform carrying a character match within 1 mm at the origin and at (100 km, 0, −100 km).
+- The 36000-tick replay probe, extended with every new feature and a mid-session (`start.tick > 0`) `.krpl` round trip, matches every per-tick hash across 3 processes (rule 6).
+
+**Stays out of engine v1**: vehicles (unless the Phase 11 design needs them), runtime fracture, automatic convex decomposition (V-HACD/CoACD), Tier 2 for gameplay truth.
+
+---
+
 ## Phase 9a — Animation & GPU Skinning
 
 - Cooker: glTF skins and animation clips. ozz-animation pose evaluation; once-per-frame GPU skinning on async compute feeding VisBuffer, motion vectors, and BLAS refit, with a periodic BLAS rebuild policy to prevent long-term refit BVH quality degradation.
@@ -315,13 +338,12 @@ A recorded LLM-driven session (Claude over stdio, `kagami_mirror0 --offscreen --
 
 ## Phase 9c — Gameplay Foundations
 
-**Goal**: The gameplay systems a complete engine needs whatever game is built on it. The scope comes from [RFC 0004](./rfc/0004-showcase-game.md) §7; the physics part will be refined by the 2026-12-15 physics audit.
+**Goal**: The gameplay systems a complete engine needs whatever game is built on it. The scope comes from [RFC 0004](./rfc/0004-showcase-game.md) §7; Tier 1 physics completion moved to Phase 8b after the 2026-12-15 physics audit.
 
-- Physics completion: cooked convex-hull and triangle-mesh colliders, sensors/triggers with enter/exit events, collision layers and filters, fixed/hinge/slider/distance joints with motors and limits, physics material table.
 - Navigation: cooked navmeshes (Recast/Detour candidate), deterministic path queries and steering in the tick, rebuild on committed edits.
 - Animation gameplay layer on 9a: state machine with blending, root motion, animation events, two-bone/foot IK.
 - Camera system: orbit/follow/diorama cameras with collision; scripted shots and a simple sequencer.
-- Gameplay framework: runtime prefab instantiation from Luau, level load/unload/transitions with a loading screen, gameplay events (contacts, triggers, animation events) to Luau, timers, save/load hooks for 10b.
+- Gameplay framework: per-entity teleports that keep scene-wide temporal history (no global history or particle reset; motion blur skipped for the teleported object), runtime prefab instantiation from Luau, level load/unload/transitions with a loading screen, gameplay events (contacts, triggers, animation events) to Luau, timers, save/load hooks for 10b.
 - Gameplay audio on 9b: buses, music states, sound events.
 
 **Exit criteria**
@@ -329,7 +351,7 @@ A recorded LLM-driven session (Claude over stdio, `kagami_mirror0 --offscreen --
 - A gray-box sample diorama in the engine repository exercises all six areas.
 - MCP tools expose every new component.
 
-**Dependencies to approve**: Recast/Detour (or an alternative chosen by the physics audit).
+**Dependencies to approve**: Recast/Detour.
 
 ---
 
@@ -367,7 +389,7 @@ A recorded LLM-driven session (Claude over stdio, `kagami_mirror0 --offscreen --
 
 ## Phase 11 — Showcase Game
 
-**Goal**: Build a complete, playable game with Kagami Engine that demonstrates all delivered mandatory engine features (Phases 0–10b), is genuinely fun to play, and exports via Phase 10b as standalone finished builds runnable on both Windows and Linux. The design is "Prism Atelier", a diorama light-routing puzzle game with time-loop echoes ([RFC 0004](./rfc/0004-showcase-game.md)). It lives in a separate repository that consumes the engine (RFC 0004 §8), uses a physically based realistic art direction, and starts with the G0 beam prototype as soon as Phase 9c's physics items land.
+**Goal**: Build a complete, playable game with Kagami Engine that demonstrates all delivered mandatory engine features (Phases 0–10b), is genuinely fun to play, and exports via Phase 10b as standalone finished builds runnable on both Windows and Linux. The design is "Prism Atelier", a diorama light-routing puzzle game with time-loop echoes ([RFC 0004](./rfc/0004-showcase-game.md)). It lives in a separate repository that consumes the engine (RFC 0004 §8), uses a physically based realistic art direction, and starts with the G0 beam prototype as soon as Phase 8b lands.
 
 **Exit criteria**
 - Feature coverage matrix maps every delivered mandatory engine feature (Phases 0–10b, excluding optional Phase T2 and Research Tracks; vendor SDK adapters capability-gated with engine baseline fallback) to a concrete playable moment in the game.
@@ -406,6 +428,8 @@ Deferred on 2026-12-15 by the owner: engine v1 concentrates on 3D, and the text 
 ## Research Tracks (Continuous)
 
 Charter §23 items proceed only as isolated experiments with baseline fallbacks and never block a phase.
+
+- **Neural texture compression** (Intel TSNC, MIT, [intel/tsnc](https://github.com/intel/tsnc); Belcour & Benyoub 2025). Evaluate it with the 7b VRAM budget: it claims 2–4× over BCn. Blockers today: the SDK is D3D12/HLSL only (the decode would be re-implemented in Slang), the encoder builds on Windows only, and an MLP decode at every ray hit multiplies its cost under path tracing. The experiment re-implements the decode in Slang and measures the per-hit cost; a hybrid would decode neurally only for primary VisBuffer shading and keep BCn or low-mip proxies for secondary rays.
 
 ---
 
