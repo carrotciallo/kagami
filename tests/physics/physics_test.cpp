@@ -8,7 +8,10 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
+#include <optional>
+#include <span>
 #include <vector>
 
 namespace physics = kagami::physics;
@@ -196,7 +199,11 @@ TEST_CASE("ids are the lowest free slot and explicit ids are honored") {
     CHECK(first->value == 0);
     CHECK(second->value == 1);
     world.removeBody(*first);
-    CHECK(world.addBody(box)->value == 0);
+    const auto reused = world.addBody(box);
+    REQUIRE(reused.has_value());
+    CHECK(reused->value == 0);
+    CHECK(reused->generation == 1); // A stale copy of `first` does not name it.
+    CHECK(*reused != *first);
     CHECK(world.addBody(box, physics::BodyId{7})->value == 7);
     CHECK(world.addBody(box)->value == 2);
     CHECK(world.bodyCount() == 4);
@@ -226,7 +233,8 @@ TEST_CASE("rays and overlaps report bodies in id order, also 100 km from the ori
         REQUIRE((floor && first && other));
 
         const auto down =
-            world.castRay({origin.x, origin.y + 5.0, origin.z}, {0.0F, -1.0F, 0.0F}, 10.0);
+            world.castRay({origin.x, origin.y + 5.0, origin.z}, {0.0F, -1.0F, 0.0F}, 10.0)
+                .value_or(std::nullopt);
         REQUIRE(down.has_value());
         CHECK(down->body == *floor);
         CHECK(down->distance == doctest::Approx(5.0).epsilon(1e-4));
@@ -234,11 +242,15 @@ TEST_CASE("rays and overlaps report bodies in id order, also 100 km from the ori
         CHECK(down->normal.y == doctest::Approx(1.0F));
 
         const auto onCrate =
-            world.castRay({origin.x + 2.0, origin.y + 5.0, origin.z}, {0.0F, -1.0F, 0.0F}, 10.0);
+            world.castRay({origin.x + 2.0, origin.y + 5.0, origin.z}, {0.0F, -1.0F, 0.0F}, 10.0)
+                .value_or(std::nullopt);
         REQUIRE(onCrate.has_value());
         CHECK(onCrate->body == *first);
         CHECK(onCrate->position.y == doctest::Approx(origin.y + 1.0).epsilon(1e-4));
-        CHECK_FALSE(world.castRay({origin.x, origin.y + 5.0, origin.z}, {0.0F, 1.0F, 0.0F}, 10.0));
+        const auto up =
+            world.castRay({origin.x, origin.y + 5.0, origin.z}, {0.0F, 1.0F, 0.0F}, 10.0);
+        REQUIRE(up.has_value());
+        CHECK_FALSE(up->has_value());
 
         // A probe resting on the floor touches it without penetrating beyond the tolerance.
         const physics::ShapeDesc probe{.halfExtents = {0.5F, 0.5F, 0.5F}};
@@ -258,4 +270,206 @@ TEST_CASE("rays and overlaps report bodies in id order, also 100 km from the ori
         CHECK(sunk.value_or(std::vector<physics::BodyId>{}) == std::vector{*floor});
     }
     CHECK_FALSE(makeWorld().overlaps({.halfExtents = {-1.0F, 1.0F, 1.0F}}, {}, 0.0F));
+}
+
+TEST_CASE("rays need a finite origin, a unit direction and a finite non-negative range") {
+    physics::World world = makeWorld();
+    REQUIRE(world.addBody(ground({})).has_value());
+    constexpr kagami::Vec3 kDown{0.0F, -1.0F, 0.0F};
+    constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
+    constexpr double kInf = std::numeric_limits<double>::infinity();
+    CHECK(world.castRay({0.0, 5.0, 0.0}, kDown, 10.0).has_value());
+    CHECK(world.castRay({0.0, 5.0, 0.0}, kDown, 0.0).has_value());
+    CHECK_FALSE(world.castRay({0.0, 5.0, 0.0}, {0.0F, -2.0F, 0.0F}, 10.0));
+    CHECK_FALSE(world.castRay({0.0, 5.0, 0.0}, {}, 10.0));
+    CHECK_FALSE(world.castRay({0.0, 5.0, 0.0}, {0.0F, static_cast<float>(kNaN), 0.0F}, 10.0));
+    CHECK_FALSE(world.castRay({0.0, 5.0, 0.0}, kDown, -1.0));
+    CHECK_FALSE(world.castRay({0.0, 5.0, 0.0}, kDown, kNaN));
+    CHECK_FALSE(world.castRay({0.0, 5.0, 0.0}, kDown, kInf));
+    CHECK_FALSE(world.castRay({kNaN, 5.0, 0.0}, kDown, 10.0));
+}
+
+namespace {
+
+/// A world with a static floor (body 0) and a character standing on it after settling.
+struct Standing {
+    physics::World world = makeWorld();
+    physics::BodyId floor;
+    physics::CharacterId character;
+};
+
+Standing standing() {
+    Standing scene;
+    const auto floor = scene.world.addBody(ground({}));
+    const auto character = scene.world.addCharacter({});
+    REQUIRE((floor && character));
+    scene.floor = *floor;
+    scene.character = *character;
+    for (int tick = 0; tick < 30; ++tick) {
+        scene.world.step(kDt, {});
+    }
+    REQUIRE(std::abs(scene.world.characterPose(scene.character).position.y) < 0.01);
+    return scene;
+}
+
+/// One step in which the character asks to jump; returns its feet afterwards.
+Vec3d jump(Standing& scene) {
+    scene.world.step(kDt,
+                     std::array{physics::CharacterMove{.id = scene.character, .jumpSpeed = 5.0F}});
+    return scene.world.characterPose(scene.character).position;
+}
+
+/// A dynamic box asleep on a static floor (bodies 0 and 1).
+physics::World sleepingBox() {
+    physics::World world = makeWorld();
+    REQUIRE(world.addBody(ground({})).has_value());
+    REQUIRE(world.addBody({.pose = {.position = {0.0, 0.5, 0.0}}}).has_value());
+    for (int tick = 0; tick < 120; ++tick) { // Jolt sleeps bodies resting for 0.5 s.
+        world.step(kDt, {});
+    }
+    return world;
+}
+
+constexpr physics::BodyDesc kWall{.shape = {.halfExtents = {0.5F, 2.0F, 2.0F}},
+                                  .motion = physics::Motion::Static,
+                                  .pose = {.position = {0.7, 2.0, 0.0}}};
+
+} // namespace
+
+TEST_CASE("a character cannot jump off a removed or teleported floor") {
+    SUBCASE("removed") {
+        Standing scene = standing();
+        scene.world.removeBody(scene.floor);
+        CHECK(jump(scene).y < 0.0);
+    }
+    SUBCASE("teleported away") {
+        Standing scene = standing();
+        scene.world.teleport(scene.floor, {.position = {0.0, -100.0, 0.0}});
+        CHECK(jump(scene).y < 0.0);
+    }
+}
+
+TEST_CASE("a body reusing the slot of a character's removed floor does not carry it") {
+    Standing scene = standing();
+    scene.world.removeBody(scene.floor);
+    // Far away and spinning: a character still bound to this slot would take its ground
+    // velocity, the angular velocity times a 1 km lever arm.
+    const auto reused = scene.world.addBody({.motion = physics::Motion::Kinematic,
+                                             .pose = {.position = {1000.0, 0.0, 0.0}},
+                                             .angularVelocity = {0.0F, 1.0F, 0.0F}});
+    REQUIRE(reused.has_value());
+    CHECK(reused.value_or(physics::BodyId{}).value == scene.floor.value);
+    scene.world.step(kDt, {});
+    const Vec3d feet = scene.world.characterPose(scene.character).position;
+    CHECK(std::abs(feet.x) < 1e-3);
+    CHECK(std::abs(feet.z) < 1e-3);
+}
+
+TEST_CASE("a static body placed into a sleeping body wakes it") {
+    const auto pushedOut = [](physics::World& world) {
+        for (int tick = 0; tick < 60; ++tick) {
+            world.step(kDt, {});
+        }
+        return world.bodyState(physics::BodyId{1}).pose.position.x < -0.05;
+    };
+    SUBCASE("added") {
+        physics::World world = sleepingBox();
+        REQUIRE(world.addBody(kWall).has_value());
+        CHECK(pushedOut(world));
+    }
+    SUBCASE("teleported") {
+        physics::World world = sleepingBox();
+        physics::BodyDesc far = kWall;
+        far.pose.position.x = 20.0;
+        const auto wall = world.addBody(far);
+        REQUIRE(wall.has_value());
+        world.step(kDt, {});
+        world.teleport(wall.value_or(physics::BodyId{}), kWall.pose);
+        CHECK(pushedOut(world));
+    }
+}
+
+TEST_CASE("slot generations survive a rebuild, so later ids match the original run") {
+    // Slot 1 is reused twice and slot 2 freed: the generations of live and free slots matter.
+    physics::World world = makeWorld();
+    REQUIRE(world.addBody(ground({})).has_value());
+    const physics::BodyDesc box{.pose = {.position = {0.0, 1.0, 0.0}}};
+    for (int round = 0; round < 2; ++round) {
+        const auto added = world.addBody(box);
+        REQUIRE(added.has_value());
+        world.removeBody(added.value_or(physics::BodyId{}));
+    }
+    const auto kept = world.addBody(box);
+    const auto freed = world.addBody({.pose = {.position = {3.0, 1.0, 0.0}}});
+    REQUIRE((kept && freed));
+    world.removeBody(freed.value_or(physics::BodyId{}));
+    world.step(kDt, {});
+    const std::vector<std::byte> saved = state(world);
+
+    // Rebuild under the same ids (as a rollback does) and restore.
+    physics::World rebuilt = makeWorld();
+    REQUIRE(rebuilt.addBody(ground({})).has_value());
+    REQUIRE(rebuilt.addBody(box, kept.value_or(physics::BodyId{})).has_value());
+    REQUIRE(rebuilt.restoreState(saved).has_value());
+    CHECK(state(rebuilt) == saved);
+    const auto again = world.addBody(box);
+    const auto replayed = rebuilt.addBody(box);
+    REQUIRE((again && replayed));
+    CHECK(again->value == 2);
+    CHECK(again->generation == 1);
+    CHECK(*replayed == *again);
+
+    // A live body under another generation is a different body: rejected before Jolt reads.
+    physics::World stale = makeWorld();
+    REQUIRE(stale.addBody(ground({})).has_value());
+    REQUIRE(stale.addBody(box, physics::BodyId{.value = 1}).has_value());
+    CHECK_FALSE(stale.restoreState(saved).has_value());
+}
+
+namespace {
+
+/// `saved` (a saveState() stream) with its fresh-body ids replaced by `fresh`.
+std::vector<std::byte> withFresh(std::span<const std::byte> saved,
+                                 std::span<const std::uint32_t> fresh) {
+    kagami::BinaryReader in(saved);
+    kagami::BinaryWriter out;
+    for (int list = 0; list < 2; ++list) { // Body and character ids, unchanged.
+        const std::uint32_t count = in.u32();
+        out.u32(count);
+        for (std::uint32_t i = 0; i < count; ++i) {
+            out.u32(in.u32());
+        }
+    }
+    const std::uint32_t count = in.u32();
+    for (std::uint32_t i = 0; i < count; ++i) {
+        static_cast<void>(in.u32());
+    }
+    out.u32(static_cast<std::uint32_t>(fresh.size()));
+    for (const std::uint32_t id : fresh) {
+        out.u32(id);
+    }
+    out.bytes(in.bytes(in.remaining()));
+    REQUIRE(in.ok());
+    return out.take();
+}
+
+} // namespace
+
+TEST_CASE("a body added and removed before a step leaves no trace in the fresh set") {
+    physics::World world = makeWorld();
+    REQUIRE(world.addBody(ground({})).has_value());
+    world.step(kDt, {});
+    const auto transient = world.addBody({.pose = {.position = {0.0, 1.0, 0.0}}});
+    REQUIRE(transient.has_value());
+    world.removeBody(transient.value_or(physics::BodyId{}));
+    const std::vector<std::byte> saved = state(world);
+    CHECK(withFresh(saved, {}) == saved);
+
+    // Restoring checks the fresh ids: live bodies only, below the body capacity.
+    physics::World rebuilt = makeWorld();
+    REQUIRE(rebuilt.addBody(ground({})).has_value());
+    REQUIRE(rebuilt.restoreState(saved).has_value());
+    CHECK_FALSE(rebuilt.restoreState(withFresh(saved, std::array{1U})).has_value());
+    CHECK_FALSE(rebuilt.restoreState(withFresh(saved, std::array{0U, 1U << 22U})).has_value());
+    CHECK(rebuilt.restoreState(withFresh(saved, std::array{0U})).has_value());
 }

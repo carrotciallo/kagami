@@ -12,6 +12,7 @@
 #include <format>
 #include <functional>
 #include <mutex>
+#include <ranges>
 #include <string>
 #include <utility>
 #include <vector>
@@ -81,6 +82,7 @@ Result<BodyId> World::addBody(const BodyDesc& desc, BodyId id) {
         if (!id.isValid()) {
             return makeError(ErrorCode::OutOfMemory, "physics body limit reached");
         }
+        id.generation = w.generationOf(id.value);
     }
     KAGAMI_ASSERT(id.value < w.desc.maxBodies &&
                       (id.value >= w.bodyUsed.size() || !w.bodyUsed[id.value]),
@@ -98,13 +100,20 @@ Result<BodyId> World::addBody(const BodyDesc& desc, BodyId id) {
     settings.mLinearVelocity = toJolt(desc.linearVelocity);
     settings.mAngularVelocity = toJolt(desc.angularVelocity);
     JPH::BodyInterface& bodies = w.system.GetBodyInterfaceNoLock();
-    const JPH::BodyID joltId(id.value, 0);
+    const JPH::BodyID joltId(id.value, id.generation);
     const JPH::Body* body = bodies.CreateBodyWithID(joltId, settings);
     KAGAMI_ASSERT(body != nullptr, "Jolt rejected a free body id");
     bodies.AddBody(joltId, moving ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
     markUsed(w.bodyUsed, id.value, true);
     markUsed(w.freshBodies, id.value, true);
+    if (w.bodyGeneration.size() <= id.value) {
+        w.bodyGeneration.resize(std::size_t{id.value} + 1, 0);
+    }
+    w.bodyGeneration[id.value] = id.generation;
     ++w.bodyCount;
+    if (!moving) {
+        w.wakeAround(w.bounds(joltId)); // Sleeping bodies it overlaps are pushed out.
+    }
     return id;
 }
 
@@ -134,8 +143,12 @@ void World::teleport(BodyId id, const Pose& pose) {
     const JPH::AABox before = w.bounds(joltId);
     bodies.SetPositionAndRotation(joltId, toJolt(pose.position), toJolt(pose.rotation),
                                   JPH::EActivation::Activate);
+    // Sleeping bodies resting on it fall; those it now overlaps (it may be static) are pushed.
     w.wakeAround(before);
+    w.wakeAround(w.bounds(joltId));
     bodies.SetLinearAndAngularVelocity(joltId, JPH::Vec3::sZero(), JPH::Vec3::sZero());
+    // Contacts cached at the old place would warm-start the next step.
+    markUsed(w.freshBodies, id.value, true);
 }
 
 void World::moveKinematic(BodyId id, const Pose& target, float seconds) {
@@ -214,6 +227,7 @@ void World::step(float seconds, std::span<const CharacterMove> moves) {
             w.moveOf[id] = i;
         }
     }
+    w.refreshStaleCharacters();
     for (std::uint32_t slot = 0; slot < w.characters.size(); ++slot) {
         if (w.characters[slot] == nullptr) {
             continue;
@@ -225,8 +239,8 @@ void World::step(float seconds, std::span<const CharacterMove> moves) {
     }
     JPH::BodyInterface& bodies = w.system.GetBodyInterfaceNoLock();
     for (std::uint32_t index = 0; index < w.freshBodies.size(); ++index) {
-        if (w.freshBodies[index] && w.bodyUsed[index]) {
-            bodies.InvalidateContactCache(JPH::BodyID(index, 0));
+        if (w.freshBodies[index]) {
+            bodies.InvalidateContactCache(JPH::BodyID(index, w.bodyGeneration[index]));
         }
     }
     w.freshBodies.clear();
@@ -245,10 +259,11 @@ void World::clear() {
     w.characterCount = 0;
     for (std::uint32_t index = 0; index < w.bodyUsed.size(); ++index) {
         if (w.bodyUsed[index]) {
-            w.destroyBody(BodyId{index});
+            w.destroyBody(BodyId{.value = index, .generation = w.bodyGeneration[index]});
         }
     }
     w.freshBodies.clear();
+    w.bodyGeneration.clear();
 }
 
 void World::saveState(BinaryWriter& out) const {
@@ -266,6 +281,8 @@ void World::saveState(BinaryWriter& out) const {
     Impl::writeIds(out, w.bodyUsed);
     Impl::writeIds(out, w.characterSlots());
     Impl::writeIds(out, w.freshBodies);
+    out.u32(static_cast<std::uint32_t>(w.bodyGeneration.size()));
+    out.bytes(std::as_bytes(std::span(w.bodyGeneration)));
     out.u64(data.size());
     out.bytes(std::as_bytes(std::span(data)));
 }
@@ -276,13 +293,14 @@ Result<void> World::restoreState(std::span<const std::byte> bytes) {
         return makeError(ErrorCode::InvalidArgument, "physics state does not match this world");
     };
     BinaryReader in(bytes);
-    // Reads a count and ids written by writeIds() as a mask; fails unless ids ascend.
-    const auto readIds = [&in] {
+    // Reads a count and ids written by writeIds() as a mask; fails unless ids ascend below
+    // `capacity`.
+    const auto readIds = [&in](std::uint32_t capacity) {
         std::vector<bool> used;
         const std::uint32_t count = in.u32();
         for (std::uint32_t i = 0; i < count && in.ok(); ++i) {
             const std::uint32_t index = in.u32();
-            if (index < used.size() || index >= kMaxIds) {
+            if (index < used.size() || index >= capacity) {
                 in.fail();
                 break;
             }
@@ -290,9 +308,14 @@ Result<void> World::restoreState(std::span<const std::byte> bytes) {
         }
         return used;
     };
-    const std::vector<bool> bodies = readIds();
-    const std::vector<bool> characters = readIds();
-    std::vector<bool> fresh = readIds();
+    const std::vector<bool> bodies = readIds(w.desc.maxBodies);
+    const std::vector<bool> characters = readIds(w.desc.maxCharacters);
+    std::vector<bool> fresh = readIds(w.desc.maxBodies);
+    const std::uint32_t slots = in.u32();
+    if (slots > w.desc.maxBodies) {
+        in.fail();
+    }
+    const std::span<const std::byte> generationBytes = in.bytes(in.ok() ? slots : 0);
     const std::uint64_t size = in.u64();
     const std::span<const std::byte> data = in.bytes(size);
     const auto sameIds = [](const std::vector<bool>& a, const std::vector<bool>& b) {
@@ -303,7 +326,19 @@ Result<void> World::restoreState(std::span<const std::byte> bytes) {
                std::none_of(b.begin() + static_cast<std::ptrdiff_t>(common), b.end(),
                             std::identity{});
     };
-    if (!in.ok() || in.remaining() != 0 || !sameIds(bodies, w.bodyUsed) ||
+    std::vector<std::uint8_t> generations(generationBytes.size());
+    std::ranges::transform(generationBytes, generations.begin(),
+                           [](std::byte b) { return std::to_integer<std::uint8_t>(b); });
+    // Fresh bodies are live, and every live body has the generation Jolt's stream names it by.
+    const bool consistent =
+        fresh.size() <= bodies.size() &&
+        std::ranges::equal(fresh, bodies | std::views::take(fresh.size()),
+                           [](bool isFresh, bool used) { return !isFresh || used; }) &&
+        generations.size() >= bodies.size() &&
+        std::ranges::all_of(std::views::iota(std::size_t{0}, bodies.size()), [&](std::size_t i) {
+            return !bodies[i] || generations[i] == w.generationOf(static_cast<std::uint32_t>(i));
+        });
+    if (!in.ok() || in.remaining() != 0 || !consistent || !sameIds(bodies, w.bodyUsed) ||
         !sameIds(characters, w.characterSlots())) {
         return malformed();
     }
@@ -328,6 +363,7 @@ Result<void> World::restoreState(std::span<const std::byte> bytes) {
         return malformed();
     }
     w.freshBodies = std::move(fresh);
+    w.bodyGeneration = std::move(generations);
     return {};
 }
 

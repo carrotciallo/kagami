@@ -114,7 +114,7 @@ struct ScriptError {
 struct Snapshot {
     Registry registry;
     std::vector<ScriptSource> scripts; ///< Sorted by name.
-    std::vector<std::byte> physics;    ///< physics::World::saveState().
+    std::vector<std::byte> physics;    ///< Entity physics ids, then physics::World::saveState().
     std::uint64_t tick = 0;
     ActionState actions;
     /// Committed transactions when taken: replay skips journal entries numbered up to this, so it
@@ -139,6 +139,15 @@ struct RayHit {
 [[nodiscard]] std::string_view nameOf(const Registry& registry, Entity entity) noexcept;
 /// Moves every entity Transform and the Camera by `offset` (places a scene in the world).
 void translateScene(Registry& registry, const Vec3d& offset);
+
+/// The Tier 1 physics world of a World and the physics ids of its entities. Ids are dense and
+/// independent of entity indices (runtime/src/physics_sync.hpp).
+struct EntityPhysics {
+    physics::World world;
+    std::vector<physics::BodyId> bodyOf;           ///< By entity index; invalid when none.
+    std::vector<physics::CharacterId> characterOf; ///< By entity index; invalid when none.
+    std::vector<Entity> ownerOf;                   ///< By body slot: the entity of the body.
+};
 
 class ScriptHost;
 struct ScriptHostDeleter {
@@ -181,10 +190,11 @@ public:
     // transaction included). Characters are never reported. Results are in index order.
 
     /// The closest body, other than those of the `ignore` entities, hit within `maxDistance`
-    /// meters from `origin` along unit `direction`.
-    [[nodiscard]] std::optional<RayHit> castRay(const Vec3d& origin, const Vec3& direction,
-                                                double maxDistance,
-                                                std::span<const Entity> ignore = {}) const;
+    /// meters from `origin` along unit `direction`. Fails unless `origin` is finite,
+    /// `direction` a unit vector and `maxDistance` finite and non-negative.
+    [[nodiscard]] Result<std::optional<RayHit>> castRay(const Vec3d& origin, const Vec3& direction,
+                                                        double maxDistance,
+                                                        std::span<const Entity> ignore = {}) const;
     /// Entities whose bodies an oriented box penetrates deeper than `tolerance` meters, except
     /// the `ignore` entities. Fails on a degenerate box or a non-unit rotation.
     [[nodiscard]] Result<std::vector<Entity>> overlapBox(const Vec3d& center, const Quat& rotation,
@@ -235,14 +245,14 @@ public:
            JobSystem* jobs = nullptr);
 
 private:
-    World(Registry registry, std::vector<ScriptSource> scripts, physics::World physics,
+    World(Registry registry, std::vector<ScriptSource> scripts, EntityPhysics physics,
           JobSystem* jobs);
 
     [[nodiscard]] Result<CommandResult> execute(const Command& command);
     [[nodiscard]] Result<CommandResult> setScript(const SetScript& command);
 
     Registry registry_;
-    physics::World physics_;
+    EntityPhysics physics_;
     std::vector<physics::CharacterMove> moves_; ///< Per-tick scratch.
     ActionState actions_;
     std::optional<Snapshot> snapshot_;

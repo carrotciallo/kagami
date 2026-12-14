@@ -51,9 +51,12 @@ constexpr float kMinProbeHalfExtent = 0.001F;
                        z + ((lo.z + hi.z) * 0.5)};
     const auto hit = world.castRay(origin, {0.0F, -1.0F, 0.0F}, kRayLength, ignore);
     if (!hit) {
+        return std::unexpected(hit.error());
+    }
+    if (!*hit) {
         return makeError(ErrorCode::NotFound, std::format("no surface below [{}, {}]", x, z));
     }
-    start.position.y = hit->position.y - lo.y + kClearance;
+    start.position.y = (*hit)->position.y - lo.y + kClearance;
     // Boxes probe as themselves; spheres and capsules as their axis-aligned bounds, since a
     // rotated cube around them would reach past their surface.
     const bool round = box.radius > 0.0F;
@@ -384,7 +387,11 @@ ToolOutput Session::raycast(const ToolCall& call) const {
                     static_cast<float>((*direction)[1] / length),
                     static_cast<float>((*direction)[2] / length)};
     const runtime::World& world = *targets_.world;
-    const auto hit = world.castRay({(*origin)[0], (*origin)[1], (*origin)[2]}, unit, maxDistance);
+    const auto cast = world.castRay({(*origin)[0], (*origin)[1], (*origin)[2]}, unit, maxDistance);
+    if (!cast) {
+        return invalid();
+    }
+    const std::optional<runtime::RayHit>& hit = *cast;
     const json::MutDoc doc = json::makeDoc();
     yyjson_mut_doc* d = doc.get();
     yyjson_mut_val* root = yyjson_mut_obj(d);

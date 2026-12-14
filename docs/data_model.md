@@ -190,10 +190,18 @@ cooks them for the viewer; the `assets.mirror0.cook` ctest fixture does so for t
 `CROSS_PLATFORM_DETERMINISTIC`. Jolt stays private: the public `physics::World` takes POD
 descriptors (`BodyDesc`, `CharacterDesc`, `CharacterMove`) and returns `BodyId` / `CharacterId`.
 Ids are chosen by the caller or as the lowest free slot, never by Jolt's allocator, and the
-`CharacterVirtual` id is set explicitly instead of drawn from Jolt's process-global counter. Jolt
-jobs run as core jobs through `CoreJobSystem` (a `JobSystemWithBarrier`), so physics has no
-thread pool of its own. Jolt is compiled with optimization even in Debug presets, and with
-AVX2/BMI/LZCNT/F16C (a CPU requirement; MinGW additionally assembles unaligned vector moves).
+`CharacterVirtual` id is set explicitly instead of drawn from Jolt's process-global counter. A
+`BodyId` is a slot plus an 8-bit generation that advances when the slot is freed; the generation
+is Jolt's `BodyID` sequence number, so an id kept past `removeBody()` never names a later body in
+the slot, in Kagami or inside Jolt. Jolt jobs run as core jobs through `CoreJobSystem` (a
+`JobSystemWithBarrier`), so physics has no thread pool of its own. Jolt is compiled with
+optimization even in Debug presets, and with AVX2/BMI/LZCNT/F16C (a CPU requirement; MinGW
+additionally assembles unaligned vector moves). Jolt's CMake selects the MSVC instruction set
+only under Visual Studio generators, so `KagamiDependencies.cmake` sets `/arch:AVX2` and the
+matching `JPH_USE_*` definitions for MSVC x64 under Ninja. Sanitizer presets define
+`JPH_DISABLE_TEMP_ALLOCATOR` and `JPH_DISABLE_CUSTOM_ALLOCATOR`, so Jolt allocates through
+`malloc` and its temp allocator is `TempAllocatorMalloc`, which ASan can check.
+`engine/physics/src/jolt.hpp` fails the build when either setting is missing.
 
 **Components.** Declared in `components.json`:
 
@@ -203,9 +211,11 @@ AVX2/BMI/LZCNT/F16C (a CPU requirement; MinGW additionally assembles unaligned v
 | `Character` | `radius`, `halfHeight`, `maxSlope` | A `CharacterVirtual` capsule; `Transform.position` is its feet |
 | `CharacterInput` | `velocity`, `jumpSpeed` | Control for the next ticks; a jump is consumed by one tick |
 
-The components are the configuration truth and the physics world holds step state only. An
-entity's physics id is its entity index, so the registry alone determines the physics topology.
-Physics entities need an index below `kMaxPhysicsIndex` (16384) and a `Transform`, and an entity
+The components are the configuration truth and the physics world holds step state only.
+Physics ids do not depend on entity indices. A new body or character takes the lowest free id,
+and `EntityPhysics` (`runtime/src/physics_sync.hpp`) maps entities to their ids and bodies back
+to entities. The world holds at most `kMaxBodies` (16384) bodies and `kMaxCharacters` (16384)
+characters, whatever the entity indices. Physics entities need a `Transform`, and an entity
 carries a `RigidBody` or a `Character`, not both. Values are validated at the command and scene
 boundaries: sizes in [1 mm, 10 km], density in [0.01, 1e5] kg/m³, restitution in [0, 1],
 `0 < maxSlope < pi/2`, finite values, and a finite `Transform` whose rotation is normalized.
@@ -217,30 +227,42 @@ bodies and characters write their `Transform` back. `Spin` rotates only the `Tra
 is rejected on static and dynamic bodies and on characters, at spawn, scene load and
 `SetRigidBody`. Commands map onto physics as follows.
 `SpawnEntity` adds the body or character. `RemoveEntity` removes it. `SetTransform` teleports it
-with zero velocity. `SetRigidBody` recreates the body under the same id, keeping position and
-velocities. `SetCharacterInput` sets the input component. Removing or teleporting a body wakes
-the sleeping bodies around its old place, in id order. A teleported character refreshes its
-contacts and ground state.
+with zero velocity. `SetRigidBody` recreates the body under the lowest free id, keeping position
+and velocities. `SetCharacterInput` sets the input component. Removing a body wakes the sleeping
+bodies around it. Teleporting a body wakes those around its old and its new place and
+invalidates its contact cache. Adding a static body wakes the sleeping bodies it overlaps. All
+wakes go in id order. A teleported character refreshes its contacts and ground state at once.
+Before the next step, so does every character whose ground or contacts name a body that was
+removed, recreated or teleported. Otherwise it would stay grounded on a removed floor, or take
+the velocity of an unrelated body that reused the slot.
 
-**Snapshot and rollback.** `runtime::Snapshot` is the registry (§2), the loaded scripts (§7), Jolt's saved step state
-(`PhysicsSystem::SaveState` with every state section, then each character's state in id order),
-the tick index, and the action input ([input.md §3](./input.md#3-replay)). Jolt's state does not cover bodies added, removed or reconfigured. Rollback
-therefore clears the physics world, recreates every body and character from the snapshot's
-registry under the same ids, and then restores the step state. The result is byte-identical,
-including structural edits made inside the transaction. Jolt keys its contact cache by body id,
-and a recreated body reuses its id, so bodies added since the last step get their contact cache
-invalidated before it. That set is part of the saved state. `World::create(Snapshot)` resumes from a
-snapshot the same way.
+**Snapshot and rollback.** `runtime::Snapshot` is the registry (§2), the loaded scripts (§7),
+the physics state, the tick index, and the action input ([input.md §3](./input.md#3-replay)).
+The physics state is the entity physics ids, then `physics::World::saveState()`. The ids are the
+(entity index, body slot, generation) triples and then the (entity index, character id) pairs,
+in entity-index order. `saveState()` writes the body, character and fresh body ids and the slot
+generations, then Jolt's step state (`PhysicsSystem::SaveState` with every state section, then
+each character's state in id order). Jolt's state does not cover bodies added, removed or
+reconfigured. Rollback therefore clears the physics world and walks the snapshot's registry in
+entity-index order. Each physics entity is recreated under its saved id, so the ids match the
+original run even where they differ from entity-index order. The step state is restored last.
+Restoring the slot generations means ids allocated after the rollback also match. The result is
+byte-identical, including structural edits made inside the transaction. Jolt keys its contact
+cache by body id, so bodies added or teleported since the last step have their contact cache
+invalidated before it. That fresh set is part of the saved state. Restoring rejects saved ids
+that do not match the registry, and it does so before Jolt reads anything. Such ids include
+duplicates, ids beyond capacity, fresh ids that name no body, and a live body under another
+generation. `World::create(Snapshot)` resumes from a snapshot the same way.
 
 **State hash.** `World::stateHash()` is XXH3-64 over the registry's canonical stream, the loaded
-scripts (name and source, by name), the physics state bytes, and the action input (`held`,
+scripts (name and source, by name), the physics state (entity physics ids and step state), and the action input (`held`,
 `pressed`, `released` as `u64`, then 16 `f32` axes).
 
 **Session file.** `runtime::writeSession` / `readSession` (`replay.hpp`), extension `.krpl`:
 
 | Field | Encoding |
 | :--- | :--- |
-| Magic, version | `u32` `KRPL`, `u32` 5 (older versions are rejected: re-record) |
+| Magic, version | `u32` `KRPL`, `u32` 6 (older versions are rejected: re-record) |
 | Start tick | `u64` |
 | Start registry | Canonical stream (§2) |
 | Start scripts | `u64` count, then per script: name and source as `u32`-length strings |
@@ -252,7 +274,8 @@ scripts (name and source, by name), the physics state bytes, and the action inpu
 The file embeds the Jolt state stream, so it is a same-binary artifact with no compatibility
 promise across builds. A version mismatch asks for a re-record. The reader bounds counts by the
 bytes left, and rejects journal ticks that go backwards or precede the start tick. Restoring
-checks the saved body and character ids against the rebuilt world before Jolt reads anything.
+checks the saved physics ids against the registry and the rebuilt world before Jolt reads
+anything.
 The Jolt stream itself is trusted input: Jolt's parser is not hardened against crafted data.
 
 **Replay.** `World::replay(start, journal, ticks, jobs)` resumes from the snapshot, applies the

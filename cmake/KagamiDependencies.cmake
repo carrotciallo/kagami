@@ -428,6 +428,23 @@ else()
 endif()
 FetchContent_MakeAvailable(kagami_jolt)
 set(CMAKE_CXX_FLAGS_DEBUG "${_kagami_debug_flags}")
+if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC" AND CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "x64"
+   AND NOT CMAKE_VS_PLATFORM_NAME)
+    # Jolt selects /arch and its JPH_USE_* definitions from CMAKE_VS_PLATFORM_NAME, which only
+    # Visual Studio generators set: under Ninja MSVC would build Jolt for SSE2. Same instruction
+    # sets as the other x64 compilers. No JPH_USE_FMADD: CROSS_PLATFORM_DETERMINISTIC forbids
+    # it, and MSVC's /fp:precise does not contract into FMA.
+    target_compile_options(Jolt PUBLIC /arch:AVX2)
+    target_compile_definitions(Jolt PUBLIC JPH_USE_AVX2 JPH_USE_AVX JPH_USE_SSE4_1
+                                           JPH_USE_SSE4_2 JPH_USE_LZCNT JPH_USE_TZCNT JPH_USE_F16C)
+endif()
+if(KAGAMI_SANITIZER)
+    # Jolt only disables its allocators for its own ReleaseASAN/ReleaseTSAN configurations.
+    # Sanitizer presets need them off too, or ASan cannot see inside Jolt's slab allocations:
+    # Jolt then allocates through malloc, and engine/physics swaps the temp allocator for
+    # TempAllocatorMalloc.
+    target_compile_definitions(Jolt PUBLIC JPH_DISABLE_TEMP_ALLOCATOR JPH_DISABLE_CUSTOM_ALLOCATOR)
+endif()
 if(MINGW)
     # Jolt builds with AVX2 (public -mavx2), and MinGW GCC spills 32-byte vectors with aligned
     # moves although Win64 only guarantees 16-byte stack alignment (GCC bug 54412): emit

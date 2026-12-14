@@ -10,7 +10,7 @@
 // the same ids (clear(), then addBody()/addCharacter() with explicit ids) and then restore the
 // step-modified state with restoreState(). Configuration that is not step-modified (shape,
 // friction, motion type) is the caller's to rebuild; saveState() covers positions, velocities,
-// sleep state, contact caches and character state.
+// sleep state, contact caches, character state and the body slot generations.
 
 #include <kagami/core/binary_io.hpp>
 #include <kagami/core/error.hpp>
@@ -64,8 +64,11 @@ struct BodyState {
 
 inline constexpr std::uint32_t kInvalidId = 0xFFFFFFFFU;
 
+/// A body slot and its generation. Freeing a slot advances its generation (mod 256), so an id
+/// kept past removeBody() never names a later body in the same slot.
 struct BodyId {
-    std::uint32_t value = kInvalidId;
+    std::uint32_t value = kInvalidId; ///< Slot index.
+    std::uint8_t generation = 0;
     [[nodiscard]] constexpr bool isValid() const noexcept { return value != kInvalidId; }
     friend constexpr auto operator<=>(const BodyId&, const BodyId&) = default;
 };
@@ -116,11 +119,15 @@ public:
     World& operator=(const World&) = delete;
     ~World();
 
-    /// Adds a body under `id`, or under the lowest free id when `id` is invalid.
+    /// Adds a body under `id` (its slot must be free), or under the lowest free slot and that
+    /// slot's current generation when `id` is invalid. A static body wakes the sleeping bodies
+    /// it overlaps.
     [[nodiscard]] Result<BodyId> addBody(const BodyDesc& desc, BodyId id = {});
+    /// Removes a body and wakes the sleeping bodies around it, in id order.
     void removeBody(BodyId id);
     [[nodiscard]] BodyState bodyState(BodyId id) const;
-    /// Places a body and clears its velocities.
+    /// Places a body, clears its velocities and contact cache, and wakes the sleeping bodies
+    /// around its old and new place, in id order.
     void teleport(BodyId id, const Pose& pose);
     /// Drives a kinematic body to `target` over the next step of `seconds`.
     void moveKinematic(BodyId id, const Pose& target, float seconds);
@@ -131,32 +138,35 @@ public:
     void teleportCharacter(CharacterId id, const Pose& pose);
 
     /// One fixed step: every character in id order (with its entry of `moves`, or no input),
-    /// then the bodies.
+    /// then the bodies. Characters touching a body removed or placed since the last step first
+    /// refresh their contacts and ground state.
     void step(float seconds, std::span<const CharacterMove> moves);
 
     // Queries read the state after the last step or edit; characters are not bodies and are
     // never reported.
 
     /// The closest body not in `ignore` hit within `maxDistance` meters from `origin` along
-    /// unit `direction`.
-    [[nodiscard]] std::optional<RayHit> castRay(const Vec3d& origin, const Vec3& direction,
-                                                double maxDistance,
-                                                std::span<const BodyId> ignore = {}) const;
+    /// unit `direction`. Fails unless `origin` is finite, `direction` a unit vector and
+    /// `maxDistance` finite and non-negative.
+    [[nodiscard]] Result<std::optional<RayHit>> castRay(const Vec3d& origin, const Vec3& direction,
+                                                        double maxDistance,
+                                                        std::span<const BodyId> ignore = {}) const;
     /// Bodies whose shapes `shape` at `pose` penetrates deeper than `tolerance` meters, in
     /// ascending id order, excluding `ignore`. Fails when `shape` is invalid.
     [[nodiscard]] Result<std::vector<BodyId>> overlaps(const ShapeDesc& shape, const Pose& pose,
                                                        float tolerance,
                                                        std::span<const BodyId> ignore = {}) const;
 
-    /// Removes every body and character (before a rebuild).
+    /// Removes every body and character and resets the slot generations (before a rebuild).
     void clear();
 
-    /// The body and character ids, then the step-modified state of bodies and characters in id
-    /// order.
+    /// The body, character and fresh (added or placed since the last step) body ids, the body
+    /// slot generations, then the step-modified state of bodies and characters in id order.
     void saveState(BinaryWriter& out) const;
-    /// Fails, before changing anything, when the saved ids differ from this world's. The Jolt
-    /// stream inside is trusted (saveState() output of the same binary): damage to it is
-    /// reported where Jolt notices, possibly after part of the state was restored.
+    /// Fails, before changing anything, when the saved ids or live body generations differ from
+    /// this world's, or the id lists are malformed. The Jolt stream inside is trusted
+    /// (saveState() output of the same binary): damage to it is reported where Jolt notices,
+    /// possibly after part of the state was restored.
     [[nodiscard]] Result<void> restoreState(std::span<const std::byte> bytes);
 
     [[nodiscard]] std::uint32_t bodyCount() const noexcept;

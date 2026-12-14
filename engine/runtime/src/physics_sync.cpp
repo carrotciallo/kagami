@@ -3,10 +3,12 @@
 
 #include <kagami/core/assert.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <format>
 #include <numbers>
 #include <string>
+#include <utility>
 
 namespace kagami::runtime {
 namespace {
@@ -35,12 +37,13 @@ constexpr float kMaxDensity = 1e5F;
            std::abs(lengthSq - 1.0F) <= 1e-5F; // False for NaN.
 }
 
-[[nodiscard]] physics::BodyId bodyId(Entity entity) noexcept {
-    return physics::BodyId{entity.index()};
-}
-
-[[nodiscard]] physics::CharacterId characterId(Entity entity) noexcept {
-    return physics::CharacterId{entity.index()};
+/// Sets the entry of `entity` in a by-entity-index table.
+template <typename Id>
+void setEntry(std::vector<Id>& table, Entity entity, Id id) {
+    if (table.size() <= entity.index()) {
+        table.resize(std::size_t{entity.index()} + 1);
+    }
+    table[entity.index()] = id;
 }
 
 [[nodiscard]] physics::Pose pose(const Transform& transform) noexcept {
@@ -75,9 +78,14 @@ constexpr float kMaxDensity = 1e5F;
 
 } // namespace
 
-Result<physics::World> createPhysics(JobSystem* jobs) {
-    return physics::World::create(
-        {.maxBodies = kMaxPhysicsIndex, .maxCharacters = kMaxPhysicsIndex}, jobs);
+Result<EntityPhysics> createPhysics(JobSystem* jobs) {
+    auto world =
+        physics::World::create({.maxBodies = kMaxBodies, .maxCharacters = kMaxCharacters}, jobs);
+    if (!world) {
+        return std::unexpected(world.error());
+    }
+    return EntityPhysics{
+        .world = std::move(*world), .bodyOf = {}, .characterOf = {}, .ownerOf = {}};
 }
 
 Result<void> validateRigidBody(const RigidBody& body) {
@@ -128,13 +136,28 @@ Result<void> validateCharacterInput(const CharacterInput& input) {
     return {};
 }
 
-Result<void> validatePhysicsIndex(std::uint32_t index) {
-    if (index >= kMaxPhysicsIndex) {
-        return makeError(
-            ErrorCode::OutOfMemory,
-            std::format("physics entities need an entity index below {}", kMaxPhysicsIndex));
+Result<void> validateRoom(const EntityPhysics& physics, bool character) {
+    if (character ? physics.world.characterCount() >= kMaxCharacters
+                  : physics.world.bodyCount() >= kMaxBodies) {
+        return makeError(ErrorCode::OutOfMemory,
+                         std::format("the physics world holds at most {} bodies and {} characters",
+                                     kMaxBodies, kMaxCharacters));
     }
     return {};
+}
+
+physics::BodyId bodyOf(const EntityPhysics& physics, Entity entity) {
+    KAGAMI_ASSERT(entity.index() < physics.bodyOf.size() &&
+                      physics.bodyOf[entity.index()].isValid(),
+                  "entity has no physics body");
+    return physics.bodyOf[entity.index()];
+}
+
+physics::CharacterId characterOf(const EntityPhysics& physics, Entity entity) {
+    KAGAMI_ASSERT(entity.index() < physics.characterOf.size() &&
+                      physics.characterOf[entity.index()].isValid(),
+                  "entity has no physics character");
+    return physics.characterOf[entity.index()];
 }
 
 physics::ShapeDesc shapeOf(const RigidBody& body) noexcept {
@@ -144,8 +167,12 @@ physics::ShapeDesc shapeOf(const RigidBody& body) noexcept {
             .halfHeight = body.halfHeight};
 }
 
-void addBody(physics::World& physics, Entity entity, const RigidBody& body,
-             const Transform& transform, const physics::BodyState& state) {
+namespace {
+
+/// Adds a body under `id` (the lowest free one when invalid) and maps the entity to it. The
+/// components are validated and the id is free.
+void insertBody(EntityPhysics& physics, Entity entity, const RigidBody& body,
+                const Transform& transform, const physics::BodyState& state, physics::BodyId id) {
     const physics::BodyDesc desc{
         .shape = shapeOf(body),
         .motion = motion(body.motion),
@@ -156,43 +183,75 @@ void addBody(physics::World& physics, Entity entity, const RigidBody& body,
         .restitution = body.restitution,
         .density = body.density,
     };
-    // Components are validated at the command and scene boundaries.
-    const bool added = physics.addBody(desc, bodyId(entity)).has_value();
-    KAGAMI_ASSERT(added, "validated rigid body rejected by physics");
+    const auto added = physics.world.addBody(desc, id);
+    KAGAMI_ASSERT(added.has_value(), "validated rigid body rejected by physics");
+    const physics::BodyId slot = added.value_or(physics::BodyId{});
+    setEntry(physics.bodyOf, entity, slot);
+    if (physics.ownerOf.size() <= slot.value) {
+        physics.ownerOf.resize(std::size_t{slot.value} + 1);
+    }
+    physics.ownerOf[slot.value] = entity;
 }
 
-void addCharacter(physics::World& physics, Entity entity, const Character& character,
-                  const Transform& transform) {
+void insertCharacter(EntityPhysics& physics, Entity entity, const Character& character,
+                     const Transform& transform, physics::CharacterId id) {
     const physics::CharacterDesc desc{.radius = character.radius,
                                       .halfHeight = character.halfHeight,
                                       .maxSlope = character.maxSlope,
                                       .pose = pose(transform)};
-    const bool added = physics.addCharacter(desc, characterId(entity)).has_value();
-    KAGAMI_ASSERT(added, "validated character rejected by physics");
+    const auto added = physics.world.addCharacter(desc, id);
+    KAGAMI_ASSERT(added.has_value(), "validated character rejected by physics");
+    setEntry(physics.characterOf, entity, added.value_or(physics::CharacterId{}));
 }
 
-void removePhysics(physics::World& physics, const Registry& registry, Entity entity) {
+void clearPhysics(EntityPhysics& physics) {
+    physics.world.clear();
+    physics.bodyOf.clear();
+    physics.characterOf.clear();
+    physics.ownerOf.clear();
+}
+
+} // namespace
+
+void addBody(EntityPhysics& physics, Entity entity, const RigidBody& body,
+             const Transform& transform, const physics::BodyState& state) {
+    insertBody(physics, entity, body, transform, state, {});
+}
+
+void addCharacter(EntityPhysics& physics, Entity entity, const Character& character,
+                  const Transform& transform) {
+    insertCharacter(physics, entity, character, transform, {});
+}
+
+void removePhysics(EntityPhysics& physics, const Registry& registry, Entity entity) {
     if (registry.get<RigidBody>(entity) != nullptr) {
-        physics.removeBody(bodyId(entity));
+        const physics::BodyId id = bodyOf(physics, entity);
+        physics.world.removeBody(id);
+        physics.bodyOf[entity.index()] = {};
+        physics.ownerOf[id.value] = {};
     }
     if (registry.get<Character>(entity) != nullptr) {
-        physics.removeCharacter(characterId(entity));
+        physics.world.removeCharacter(characterOf(physics, entity));
+        physics.characterOf[entity.index()] = {};
     }
 }
 
-void teleportPhysics(physics::World& physics, const Registry& registry, Entity entity,
+void teleportPhysics(EntityPhysics& physics, const Registry& registry, Entity entity,
                      const Transform& transform) {
     if (registry.get<RigidBody>(entity) != nullptr) {
-        physics.teleport(bodyId(entity), pose(transform));
+        physics.world.teleport(bodyOf(physics, entity), pose(transform));
     }
     if (registry.get<Character>(entity) != nullptr) {
-        physics.teleportCharacter(characterId(entity), pose(transform));
+        physics.world.teleportCharacter(characterOf(physics, entity), pose(transform));
     }
 }
 
-void replaceBody(physics::World& physics, Entity entity, const RigidBody& body) {
-    const physics::BodyState state = physics.bodyState(bodyId(entity));
-    physics.removeBody(bodyId(entity));
+void replaceBody(EntityPhysics& physics, Entity entity, const RigidBody& body) {
+    const physics::BodyId id = bodyOf(physics, entity);
+    const physics::BodyState state = physics.world.bodyState(id);
+    physics.world.removeBody(id);
+    physics.ownerOf[id.value] = {};
+    // The new body takes the lowest free id, which the removal just made room for.
     addBody(physics, entity, body,
             Transform{.position = state.pose.position, .rotation = state.pose.rotation}, state);
 }
@@ -200,7 +259,8 @@ void replaceBody(physics::World& physics, Entity entity, const RigidBody& body) 
 namespace {
 
 /// The components of a physics entity read from a scene or snapshot.
-[[nodiscard]] Result<void> validateEntity(const Registry& registry, Entity entity) {
+[[nodiscard]] Result<void> validateEntity(const EntityPhysics& physics, const Registry& registry,
+                                          Entity entity) {
     const auto* body = registry.get<RigidBody>(entity);
     const auto* character = registry.get<Character>(entity);
     if (body != nullptr && character != nullptr) {
@@ -217,23 +277,55 @@ namespace {
             return valid;
         }
     }
-    if (auto valid = validatePhysicsIndex(entity.index()); !valid) {
-        return valid;
+    if (auto room = validateRoom(physics, character != nullptr); !room) {
+        return room;
     }
     return body != nullptr ? validateRigidBody(*body) : validateCharacter(*character);
 }
 
+/// An entity's id as saved by savePhysics().
+struct SavedId {
+    std::uint32_t entity = 0;
+    std::uint32_t id = 0;
+    std::uint8_t generation = 0; ///< Bodies only.
+};
+
+/// Reads savePhysics() id entries; fails `in` unless entity indices ascend and the ids are
+/// distinct and below `capacity`.
+[[nodiscard]] std::vector<SavedId> readIds(BinaryReader& in, bool bodies, std::uint32_t capacity) {
+    std::vector<SavedId> ids;
+    std::vector<bool> taken;
+    const std::uint32_t count = in.u32();
+    for (std::uint32_t i = 0; i < count && in.ok(); ++i) {
+        SavedId saved{.entity = in.u32(), .id = in.u32()};
+        if (bodies) {
+            saved.generation = in.u8();
+        }
+        if (!in.ok() || (!ids.empty() && saved.entity <= ids.back().entity) ||
+            saved.id >= capacity || (saved.id < taken.size() && taken[saved.id])) {
+            in.fail();
+            break;
+        }
+        if (taken.size() <= saved.id) {
+            taken.resize(std::size_t{saved.id} + 1, false);
+        }
+        taken[saved.id] = true;
+        ids.push_back(saved);
+    }
+    return ids;
+}
+
 } // namespace
 
-Result<void> rebuildPhysics(physics::World& physics, const Registry& registry) {
-    physics.clear();
+Result<void> rebuildPhysics(EntityPhysics& physics, const Registry& registry) {
+    clearPhysics(physics);
     for (const Entity entity : registry.entities()) {
         const auto* body = registry.get<RigidBody>(entity);
         const auto* character = registry.get<Character>(entity);
         if (body == nullptr && character == nullptr) {
             continue;
         }
-        if (auto valid = validateEntity(registry, entity); !valid) {
+        if (auto valid = validateEntity(physics, registry, entity); !valid) {
             return valid;
         }
         const Transform& transform = *registry.get<Transform>(entity);
@@ -246,35 +338,103 @@ Result<void> rebuildPhysics(physics::World& physics, const Registry& registry) {
     return {};
 }
 
-void stepPhysics(physics::World& physics, Registry& registry, float seconds,
+void savePhysics(const EntityPhysics& physics, BinaryWriter& out) {
+    out.u32(physics.world.bodyCount());
+    for (std::uint32_t index = 0; index < physics.bodyOf.size(); ++index) {
+        if (const physics::BodyId id = physics.bodyOf[index]; id.isValid()) {
+            out.u32(index);
+            out.u32(id.value);
+            out.u8(id.generation);
+        }
+    }
+    out.u32(physics.world.characterCount());
+    for (std::uint32_t index = 0; index < physics.characterOf.size(); ++index) {
+        if (const physics::CharacterId id = physics.characterOf[index]; id.isValid()) {
+            out.u32(index);
+            out.u32(id.value);
+        }
+    }
+    physics.world.saveState(out);
+}
+
+Result<void> restorePhysics(EntityPhysics& physics, const Registry& registry,
+                            std::span<const std::byte> saved) {
+    const auto malformed = [] {
+        return makeError(ErrorCode::InvalidArgument,
+                         "physics ids of the snapshot do not match its registry");
+    };
+    BinaryReader in(saved);
+    const std::vector<SavedId> bodies = readIds(in, true, kMaxBodies);
+    const std::vector<SavedId> characters = readIds(in, false, kMaxCharacters);
+    if (!in.ok()) {
+        return malformed();
+    }
+    clearPhysics(physics);
+    // In entity-index order, each physics entity takes the next saved id of its kind.
+    auto nextBody = bodies.begin();
+    auto nextCharacter = characters.begin();
+    for (const Entity entity : registry.entities()) {
+        const auto* body = registry.get<RigidBody>(entity);
+        const auto* character = registry.get<Character>(entity);
+        if (body == nullptr && character == nullptr) {
+            continue;
+        }
+        if (auto valid = validateEntity(physics, registry, entity); !valid) {
+            return valid;
+        }
+        const Transform& transform = *registry.get<Transform>(entity);
+        if (body != nullptr) {
+            if (nextBody == bodies.end() || nextBody->entity != entity.index()) {
+                return malformed();
+            }
+            insertBody(physics, entity, *body, transform, {},
+                       {.value = nextBody->id, .generation = nextBody->generation});
+            ++nextBody;
+        } else {
+            if (nextCharacter == characters.end() || nextCharacter->entity != entity.index()) {
+                return malformed();
+            }
+            insertCharacter(physics, entity, *character, transform,
+                            physics::CharacterId{nextCharacter->id});
+            ++nextCharacter;
+        }
+    }
+    if (nextBody != bodies.end() || nextCharacter != characters.end()) {
+        return malformed();
+    }
+    return physics.world.restoreState(in.bytes(in.remaining()));
+}
+
+void stepPhysics(EntityPhysics& physics, Registry& registry, float seconds,
                  std::vector<physics::CharacterMove>& moves) {
     registry.each<const Transform, const RigidBody>(
         [&](Entity entity, const Transform& transform, const RigidBody& body) {
             if (body.motion == MotionType::Kinematic) {
-                physics.moveKinematic(bodyId(entity), pose(transform), seconds);
+                physics.world.moveKinematic(bodyOf(physics, entity), pose(transform), seconds);
             }
         });
     moves.clear();
-    registry.each<const Character, CharacterInput>([&](Entity entity, const Character&,
-                                                       CharacterInput& input) {
-        moves.push_back(
-            {.id = characterId(entity), .velocity = input.velocity, .jumpSpeed = input.jumpSpeed});
-        input.jumpSpeed = 0.0F;
-    });
+    registry.each<const Character, CharacterInput>(
+        [&](Entity entity, const Character&, CharacterInput& input) {
+            moves.push_back({.id = characterOf(physics, entity),
+                             .velocity = input.velocity,
+                             .jumpSpeed = input.jumpSpeed});
+            input.jumpSpeed = 0.0F;
+        });
 
-    physics.step(seconds, moves);
+    physics.world.step(seconds, moves);
 
     registry.each<Transform, const RigidBody>(
         [&](Entity entity, Transform& transform, const RigidBody& body) {
             if (body.motion == MotionType::Dynamic) {
-                const physics::Pose current = physics.bodyState(bodyId(entity)).pose;
+                const physics::Pose current = physics.world.bodyState(bodyOf(physics, entity)).pose;
                 transform.position = current.position;
                 transform.rotation = current.rotation;
             }
         });
     registry.each<Transform, const Character>(
         [&](Entity entity, Transform& transform, const Character&) {
-            transform.position = physics.characterPose(characterId(entity)).position;
+            transform.position = physics.world.characterPose(characterOf(physics, entity)).position;
         });
 }
 
