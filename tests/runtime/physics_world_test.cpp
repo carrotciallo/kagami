@@ -406,7 +406,8 @@ TEST_CASE("spatial queries report entities, including edits of an open transacti
     const Entity crate = spawn(world, {.name = "crate",
                                        .rigidBody = RigidBody{.motion = MotionType::Static},
                                        .transform = {.position = {3.0, 0.5, 0.0}}});
-    const auto hit = world.castRay({3.0, 4.0, 0.0}, {0.0F, -1.0F, 0.0F}, 10.0);
+    const auto hit =
+        world.castRay({3.0, 4.0, 0.0}, {0.0F, -1.0F, 0.0F}, 10.0).value_or(std::nullopt);
     REQUIRE(hit.has_value());
     const RayHit top = hit.value_or(RayHit{});
     CHECK(top.entity == crate);
@@ -423,6 +424,7 @@ TEST_CASE("spatial queries report entities, including edits of an open transacti
     REQUIRE(world.rollback().has_value());
     CHECK(world.overlaps(crate, 0.01F).empty());
     CHECK_FALSE(world.overlapBox({}, {}, {-1.0F, 1.0F, 1.0F}, 0.0F));
+    CHECK_FALSE(world.castRay({3.0, 4.0, 0.0}, {0.0F, -2.0F, 0.0F}, 10.0));
 }
 
 } // namespace kagami::runtime

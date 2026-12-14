@@ -18,8 +18,6 @@ inline constexpr JPH::uint kMaxBodyPairs = 65536;
 inline constexpr JPH::uint kMaxContactConstraints = 16384;
 inline constexpr JPH::uint kMaxJobs = 2048;
 inline constexpr JPH::uint kMaxBarriers = 8;
-/// Bound on ids read from a saved state (Jolt's body index range).
-inline constexpr std::uint32_t kMaxIds = JPH::BodyID::cMaxBodyIndex + 1;
 inline constexpr std::size_t kTempBytes = std::size_t{16} * 1024 * 1024;
 
 [[nodiscard]] inline JPH::RVec3 toJolt(const Vec3d& v) {
@@ -39,6 +37,9 @@ inline constexpr std::size_t kTempBytes = std::size_t{16} * 1024 * 1024;
 }
 [[nodiscard]] inline Quat fromJolt(JPH::QuatArg q) {
     return {q.GetX(), q.GetY(), q.GetZ(), q.GetW()};
+}
+[[nodiscard]] inline BodyId fromJolt(const JPH::BodyID& id) {
+    return {.value = id.GetIndex(), .generation = id.GetSequenceNumber()};
 }
 
 [[nodiscard]] inline Result<JPH::RefConst<JPH::Shape>>
@@ -128,9 +129,23 @@ struct World::Impl {
         system.SetGravity(toJolt(desc.gravity));
     }
 
+    [[nodiscard]] std::uint8_t generationOf(std::uint32_t slot) const {
+        return slot < bodyGeneration.size() ? bodyGeneration[slot] : std::uint8_t{0};
+    }
+
+    /// Whether `id` names a body of this world (slot in use, current generation).
+    [[nodiscard]] bool live(const JPH::BodyID& id) const {
+        const std::uint32_t slot = id.GetIndex();
+        return slot < bodyUsed.size() && bodyUsed[slot] &&
+               generationOf(slot) == id.GetSequenceNumber();
+    }
+
+    /// Jolt's id of a live body: the slot is the index and the generation Jolt's sequence
+    /// number, so Jolt's own checks (body locks, the contact cache) reject stale ids as well.
     [[nodiscard]] JPH::BodyID bodyId(BodyId id) const {
-        KAGAMI_ASSERT(id.value < bodyUsed.size() && bodyUsed[id.value], "unknown body id");
-        return JPH::BodyID(id.value, 0);
+        const JPH::BodyID joltId(id.value, id.generation);
+        KAGAMI_ASSERT(id.isValid() && live(joltId), "unknown body id");
+        return joltId;
     }
 
     /// Wakes the bodies overlapping `bounds`, in id order (a broadphase query's order depends on
@@ -142,9 +157,8 @@ struct World::Impl {
             system.GetDefaultLayerFilter(layers::kMoving));
         // A lambda, not a member-pointer projection: GCC 14 -O3 reports a false -Warray-bounds
         // when it inlines std::invoke on the member pointer.
-        std::ranges::sort(hits.mHits, [](JPH::BodyID a, JPH::BodyID b) {
-            return a.GetIndexAndSequenceNumber() < b.GetIndexAndSequenceNumber();
-        });
+        std::ranges::sort(hits.mHits,
+                          [](JPH::BodyID a, JPH::BodyID b) { return a.GetIndex() < b.GetIndex(); });
         system.GetBodyInterfaceNoLock().ActivateBodies(hits.mHits.data(),
                                                        static_cast<int>(hits.mHits.size()));
     }
@@ -159,7 +173,33 @@ struct World::Impl {
         bodies.RemoveBody(joltId);
         bodies.DestroyBody(joltId);
         markUsed(bodyUsed, id.value, false);
+        if (id.value < freshBodies.size()) {
+            freshBodies[id.value] = false;
+        }
+        bodyGeneration[id.value] = static_cast<std::uint8_t>(id.generation + 1); // Wraps at 256.
         --bodyCount;
+    }
+
+    /// Refreshes the contacts and ground state of the characters touching a body that was
+    /// removed, recreated or placed since the last step: they would still name it, so a removed
+    /// floor would keep a character grounded and a reused slot would lend it another body's
+    /// velocity.
+    void refreshStaleCharacters() {
+        const auto stale = [this](const JPH::BodyID& body) {
+            return !body.IsInvalid() && (!live(body) || (body.GetIndex() < freshBodies.size() &&
+                                                         freshBodies[body.GetIndex()]));
+        };
+        for (const JPH::Ref<JPH::CharacterVirtual>& character : characters) {
+            if (character == nullptr || (!stale(character->GetGroundBodyID()) &&
+                                         std::ranges::none_of(character->GetActiveContacts(),
+                                                              [&stale](const auto& contact) {
+                                                                  return stale(contact.mBodyB);
+                                                              }))) {
+                continue;
+            }
+            character->RefreshContacts(system.GetDefaultBroadPhaseLayerFilter(layers::kMoving),
+                                       system.GetDefaultLayerFilter(layers::kMoving), {}, {}, temp);
+        }
     }
 
     /// Writes the ids marked in `used`: a count, then the ids in order.
@@ -223,10 +263,13 @@ struct World::Impl {
     CoreJobSystem* coreJobs = nullptr; ///< jobSystem when stepping on the core job system.
     JPH::PhysicsSystem system;
     std::vector<bool> bodyUsed;
+    /// By slot: the generation of the slot's body, or of the next body when free. Part of the
+    /// saved state, so ids allocated after a rollback match the original run.
+    std::vector<std::uint8_t> bodyGeneration;
     std::uint32_t bodyCount = 0;
-    /// Bodies added since the last step. A new body may reuse a removed body's id (and Jolt
-    /// BodyID) in the same frame, so its contact cache is invalidated before the next step.
-    /// Part of the saved state: rebuilding the world re-adds every body.
+    /// Live bodies added or placed since the last step: their contact cache is invalidated and
+    /// the characters touching them refresh before the next step. Part of the saved state:
+    /// rebuilding the world re-adds every body.
     std::vector<bool> freshBodies;
     std::vector<JPH::Ref<JPH::CharacterVirtual>> characters; ///< By id; null when free.
     /// step() scratch: index into the moves span per character id (kNoMove when none).

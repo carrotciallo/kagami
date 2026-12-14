@@ -37,16 +37,20 @@ namespace {
 
 } // namespace
 
-std::optional<RayHit> World::castRay(const Vec3d& origin, const Vec3& direction, double maxDistance,
-                                     std::span<const Entity> ignore) const {
+Result<std::optional<RayHit>> World::castRay(const Vec3d& origin, const Vec3& direction,
+                                             double maxDistance,
+                                             std::span<const Entity> ignore) const {
     const auto hit = physics_.castRay(origin, direction, maxDistance, bodiesOf(registry_, ignore));
     if (!hit) {
-        return std::nullopt;
+        return std::unexpected(hit.error());
     }
-    return RayHit{.entity = registry_.entityAt(hit->body.value),
-                  .position = hit->position,
-                  .normal = hit->normal,
-                  .distance = hit->distance};
+    if (!*hit) {
+        return std::optional<RayHit>{};
+    }
+    return RayHit{.entity = registry_.entityAt((*hit)->body.value),
+                  .position = (*hit)->position,
+                  .normal = (*hit)->normal,
+                  .distance = (*hit)->distance};
 }
 
 Result<std::vector<Entity>> World::overlapBox(const Vec3d& center, const Quat& rotation,

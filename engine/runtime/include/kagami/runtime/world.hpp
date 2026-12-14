@@ -181,10 +181,11 @@ public:
     // transaction included). Characters are never reported. Results are in index order.
 
     /// The closest body, other than those of the `ignore` entities, hit within `maxDistance`
-    /// meters from `origin` along unit `direction`.
-    [[nodiscard]] std::optional<RayHit> castRay(const Vec3d& origin, const Vec3& direction,
-                                                double maxDistance,
-                                                std::span<const Entity> ignore = {}) const;
+    /// meters from `origin` along unit `direction`. Fails unless `origin` is finite,
+    /// `direction` a unit vector and `maxDistance` finite and non-negative.
+    [[nodiscard]] Result<std::optional<RayHit>> castRay(const Vec3d& origin, const Vec3& direction,
+                                                        double maxDistance,
+                                                        std::span<const Entity> ignore = {}) const;
     /// Entities whose bodies an oriented box penetrates deeper than `tolerance` meters, except
     /// the `ignore` entities. Fails on a degenerate box or a non-unit rotation.
     [[nodiscard]] Result<std::vector<Entity>> overlapBox(const Vec3d& center, const Quat& rotation,
