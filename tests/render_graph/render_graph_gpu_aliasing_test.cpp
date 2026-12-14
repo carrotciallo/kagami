@@ -60,7 +60,8 @@ TEST_CASE("aliased transients stay isolated with two frames in flight and reuse 
 
     rg::RenderGraph graph(device.get());
     // Record and submit only; each returned point survives the next graph.reset().
-    const auto submitFrame = [&](std::size_t frame, std::uint64_t& address) {
+    const auto submitFrame = [&](std::size_t frame, std::uint32_t busyIterations,
+                                 std::uint64_t& address) {
         const auto seed = static_cast<std::uint32_t>(frame + 1);
         test::unwrap(device->beginFrame(), "beginFrame");
         graph.reset();
@@ -73,15 +74,15 @@ TEST_CASE("aliased transients stay isolated with two frames in flight and reuse 
             const rg::BufferId first = chain[0];
             // Bounded GPU work lets the host submit frame B before A completes. This
             // reuses the existing overlap shader; it never polls or waits on the GPU.
-            auto pass = g.addPass(
-                "in_flight_work", QueueType::Graphics, [first, busyPipeline](rg::PassContext& c) {
-                    c.commands().bindPipeline(busyPipeline);
-                    c.commands().pushConstants(
-                        BusyLoopParams{.output = c.device().bufferAddress(c.buffer(first)),
-                                       .iterations = 1U << 17U,
-                                       .count = 4096});
-                    c.commands().dispatch(4096 / 64, 1, 1);
-                });
+            auto pass = g.addPass("in_flight_work", QueueType::Graphics,
+                                  [first, busyPipeline, busyIterations](rg::PassContext& c) {
+                                      c.commands().bindPipeline(busyPipeline);
+                                      c.commands().pushConstants(BusyLoopParams{
+                                          .output = c.device().bufferAddress(c.buffer(first)),
+                                          .iterations = busyIterations,
+                                          .count = 4096});
+                                      c.commands().dispatch(4096 / 64, 1, 1);
+                                  });
             chain[0] = pass.write(chain[0], rg::Access::StorageWrite, rg::ShaderStages::Compute);
             pass.sideEffect(); // Keep the workload even though seed overwrites it.
         }
@@ -115,8 +116,11 @@ TEST_CASE("aliased transients stay isolated with two frames in flight and reuse 
     for (std::uint32_t attempt = 0; attempt < kAttempts; ++attempt) {
         std::array<rhi::SyncPoint, kFrames> done{};
         std::array<std::uint64_t, kFrames> addresses{};
+        // A fast GPU can finish frame A before a slow host (e.g. under ASan) submits frame B,
+        // so each retry makes the in-flight work 4x longer.
+        const std::uint32_t busyIterations = 1U << (17U + (2U * attempt));
         for (std::size_t frame = 0; frame < kFrames; ++frame) {
-            done[frame] = submitFrame(frame, addresses[frame]);
+            done[frame] = submitFrame(frame, busyIterations, addresses[frame]);
             if (attempt == 0) {
                 usedAfterFrame[frame] = transientUsed() - baseline;
             }
