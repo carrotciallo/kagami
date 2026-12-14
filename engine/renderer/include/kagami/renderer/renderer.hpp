@@ -407,6 +407,9 @@ struct GpuStats {
     std::uint32_t triangles = 0;     ///< Triangles of all submitted instances.
     platform::Extent internalExtent; ///< Internal extent of the last rendered frame.
     float ev100 = 0.0F; ///< EV100 of the last rendered frame (adapted under ExposureMode::Auto).
+    /// Dynamic resolution (docs/rendering.md §7.3): the device frames (rhi::Device::frameIndex())
+    /// whose lighting timings are in the controller's open window, oldest first.
+    std::vector<std::uint64_t> scaleSampleFrames;
 };
 
 class Renderer {

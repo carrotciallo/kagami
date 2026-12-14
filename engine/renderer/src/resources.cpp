@@ -488,8 +488,23 @@ Result<void> Renderer::Impl::ensureHistory(platform::Extent extent, bool withDen
             return r;
         }
     }
+    // A mode switch releases the other mode's set before the new one is allocated, so it needs
+    // one mode's targets, as a resize does (#119). Neither set carries over a switch: Mean
+    // restarts its average and the denoiser resets after a non-Temporal frame.
     if (withDenoiser) {
+        if (auto drained = drainRetired(*device, retireHistoryTextures(*device, history));
+            !drained) {
+            return drained;
+        }
         return ensureDenoiser(extent);
+    }
+    bool retired = false;
+    for (auto& set : denoiser) {
+        retired = retireHistoryTextures(*device, set) || retired;
+    }
+    denoiserExtent = {};
+    if (auto drained = drainRetired(*device, retired); !drained) {
+        return drained;
     }
     if (history[0].texture.isValid()) {
         return {};

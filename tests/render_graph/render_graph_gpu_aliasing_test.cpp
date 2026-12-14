@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Headless render-graph aliasing and async-overlap GPU tests: transient memory reuse across
-// frames, aliased buffers and textures (including write-only predecessors), and pass timestamps.
+// frames, aliased buffers and textures (including write-only predecessors), pass timestamps, and
+// slot reuse keyed on the full texture description (#96 A26).
 
 #include "render_graph_gpu_common.hpp"
 
@@ -372,5 +373,39 @@ TEST_CASE("async compute overlaps graphics according to pass timestamps") {
         }
     }
     CHECK(overlapped > 0);
+    test::requireCleanValidation(*device);
+}
+
+TEST_CASE("a transient is recreated on its slot when only its depth changes") {
+    // #96 A26: depth selects both the extent and the 2D/3D bindless namespace, so a slot whose
+    // texture differs only in depth must not reuse it. Each frame slot sees 8 -> 4 -> 1 -> 1.
+    auto device = test::createDevice();
+    rg::RenderGraph graph(device.get());
+    static_assert(rhi::kFramesInFlight == 2);
+    constexpr std::array<std::uint32_t, 8> kDepths{8, 8, 4, 4, 1, 1, 1, 1};
+    std::array<rhi::TextureHandle, kDepths.size()> handles{};
+    for (std::size_t f = 0; f < kDepths.size(); ++f) {
+        test::unwrap(device->beginFrame(), "beginFrame");
+        graph.reset();
+        auto volume = graph.createTexture(rhi::TextureDesc{.width = 32,
+                                                           .height = 32,
+                                                           .depth = kDepths[f],
+                                                           .format = rhi::Format::Rgba16Float,
+                                                           .usage = rhi::TextureUsage::Storage,
+                                                           .debugName = "volume"});
+        rhi::TextureHandle* handle = &handles[f];
+        auto pass =
+            graph.addPass("touch", QueueType::Graphics,
+                          [volume, handle](rg::PassContext& c) { *handle = c.texture(volume); });
+        pass.sideEffect();
+        volume = pass.write(volume, rg::Access::StorageWrite, rg::ShaderStages::Compute);
+        test::unwrap(graph.execute(), "execute");
+    }
+    for (std::size_t f = rhi::kFramesInFlight; f < kDepths.size(); ++f) {
+        CAPTURE(f);
+        const bool sameDepth = kDepths[f] == kDepths[f - rhi::kFramesInFlight];
+        CHECK((handles[f] == handles[f - rhi::kFramesInFlight]) == sameDepth);
+    }
+    test::unwrap(device->waitIdle(), "waitIdle");
     test::requireCleanValidation(*device);
 }

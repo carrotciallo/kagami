@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Renderer failure paths (#96 A13): every persistent resource set is allocated all or nothing,
 // a failed allocation leaves nothing live, and a retry at the same or the previous extent
-// allocates again instead of importing stale handles.
+// allocates again instead of importing stale handles. An accumulation mode switch fits in the
+// larger mode's budget (#119), and a failed frame commits no frame state (#96 A30).
 
 #include "renderer_fixtures.hpp"
 
@@ -10,10 +11,12 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <vector>
 
 namespace kagami::test {
 namespace {
@@ -81,46 +84,82 @@ TEST_CASE("A13: radiance cache creation retries after the staging allocation fai
 
 TEST_CASE("A13: accumulation retries after the second history texture fails" *
           doctest::test_suite("gpu-smoke")) {
+    // A Mean resize retires the old reservoirs and accumulation history, drains, allocates the
+    // new reservoirs and then the history pair. The budget leaves room for one history texture.
+    // (A mode switch cannot trigger this any more: since #119 a Mean frame first releases the
+    // denoiser set, which frees more than the pair needs.)
     constexpr auto kCategory = rhi::MemoryCategory::TransientTargets;
     constexpr std::uint64_t kBudget = 96U << 20U;
+    constexpr platform::Extent kResized{.width = 96, .height = 96};
     auto budgets = rhi::kDefaultMemoryBudgets;
     budgets.at(static_cast<std::size_t>(kCategory)) = kBudget;
     const RendererFixture f({.memoryBudgets = budgets});
     const auto camera = cameraAt({0.0, 0.0, 2.0});
-    renderer::FrameDesc frame{.camera = camera, .previousCamera = camera};
-    const renderer::FrameTarget target{.extent = kExtent, .readbacks = Readback::Display};
-    (void)f.render(frame, target);
-    unwrap(f.device->waitIdle(), "finish temporal frame");
+    const renderer::FrameDesc frame{
+        .camera = camera, .previousCamera = camera, .accumulation = renderer::Accumulation::Mean};
+    (void)f.render(frame, {.extent = kExtent, .readbacks = Readback::Display},
+                   rhi::kFramesInFlight);
+    unwrap(f.device->waitIdle(), "finish the mean frames");
 
-    const auto baseline = used(*f.device, kCategory);
-    const auto probe = value(f.device->createTexture({.width = kExtent.width,
-                                                      .height = kExtent.height,
-                                                      .format = rhi::Format::Rgba32Float,
-                                                      .usage = rhi::TextureUsage::Storage,
+    // Measured on this device, so the allocator's sizes and alignment are the renderer's.
+    const auto bytesOf = [&](platform::Extent extent, bool reservoirs) {
+        const auto before = used(*f.device, kCategory);
+        const std::uint64_t pixels = std::uint64_t{extent.width} * extent.height;
+        std::vector<rhi::BufferHandle> buffers;
+        std::vector<rhi::TextureHandle> textures;
+        for (std::uint32_t i = 0; i < 2; ++i) {
+            if (reservoirs) {
+                for (const std::uint64_t bytes :
+                     {sizeof(gpu::DiHistory), sizeof(gpu::GiReservoir)}) {
+                    buffers.push_back(
+                        value(f.device->createBuffer({.size = pixels * bytes,
+                                                      .usage = rhi::BufferUsage::Storage,
                                                       .category = kCategory}),
-                             "measure one accumulation texture");
-    const auto textureBytes = used(*f.device, kCategory) - baseline;
-    f.device->destroyTexture(probe);
-    unwrap(f.device->waitIdle(), "retire accumulation probe");
-    const auto headroom = textureBytes + (textureBytes / 2);
-    REQUIRE(kBudget > baseline + headroom);
-    const auto pressure = value(f.device->createBuffer({.size = kBudget - baseline - headroom,
+                              "probe a reservoir buffer"));
+                }
+            } else {
+                textures.push_back(
+                    value(f.device->createTexture({.width = extent.width,
+                                                   .height = extent.height,
+                                                   .format = rhi::Format::Rgba32Float,
+                                                   .usage = rhi::TextureUsage::Storage,
+                                                   .category = kCategory}),
+                          "probe an accumulation texture"));
+            }
+        }
+        const auto bytes = used(*f.device, kCategory) - before;
+        for (const auto b : buffers) {
+            f.device->destroyBuffer(b);
+        }
+        for (const auto t : textures) {
+            f.device->destroyTexture(t);
+        }
+        unwrap(f.device->waitIdle(), "retire the probes");
+        return bytes;
+    };
+    const auto retired = bytesOf(kExtent, true) + bytesOf(kExtent, false);
+    const auto reservoirs = bytesOf(kResized, true);
+    const auto textureBytes = bytesOf(kResized, false) / 2;
+    // Free after the drain and the new reservoirs: one and a half history textures.
+    const auto baseline = used(*f.device, kCategory);
+    const auto free = reservoirs + textureBytes + (textureBytes / 2) - retired;
+    REQUIRE(reservoirs + textureBytes > retired);
+    REQUIRE(kBudget > baseline + free);
+    const auto pressure = value(f.device->createBuffer({.size = kBudget - baseline - free,
                                                         .usage = rhi::BufferUsage::Storage,
                                                         .category = kCategory}),
                                 "leave room for only one accumulation texture");
     const auto constrained = used(*f.device, kCategory);
-    REQUIRE(kBudget - constrained >= textureBytes);
-    REQUIRE(kBudget - constrained < 2 * textureBytes);
 
-    frame.accumulation = renderer::Accumulation::Mean;
-    for (std::uint32_t attempt = 0; attempt < 2; ++attempt) {
-        CAPTURE(attempt);
-        CHECK(failFrame(*f.device, *f.renderer, frame, target, kCategory) == constrained);
-    }
+    const renderer::FrameTarget resized{.extent = kResized, .readbacks = Readback::Display};
+    const auto failed = failFrame(*f.device, *f.renderer, frame, resized, kCategory);
+    // The old sets are gone and the new reservoirs stay; the partial pair does not.
+    CHECK(failed == constrained - retired + reservoirs);
+    CHECK(failFrame(*f.device, *f.renderer, frame, resized, kCategory) == failed);
 
     f.device->destroyBuffer(pressure);
     unwrap(f.device->waitIdle(), "release transient budget");
-    CHECK(f.render(frame, target).display.size() == std::size_t{kExtent.width} * kExtent.height);
+    CHECK(f.render(frame, resized).display.size() == std::size_t{kResized.width} * kResized.height);
 }
 
 TEST_CASE("A13: history sets roll back a partial allocation and retry" *
@@ -302,6 +341,103 @@ TEST_CASE("A13: atmosphere LUTs roll back a partial allocation and retry" *
     f.device->destroyBuffer(pressure);
     unwrap(f.device->waitIdle(), "release budget pressure");
     CHECK(f.render(frame, target).display.size() == std::size_t{kExtent.width} * kExtent.height);
+}
+
+TEST_CASE("A30: a failed frame does not commit its sky inputs" * doctest::test_suite("gpu-smoke")) {
+    // A frame that fails after prepareSky must leave the sky view dirty: the retry with the
+    // same sun rewrites it instead of shading with the previous sun's view.
+    constexpr auto kCategory = rhi::MemoryCategory::TransientTargets;
+    constexpr std::uint64_t kBudget = 96U << 20U;
+    constexpr std::uint64_t kHeadroom = 1U << 20U;
+    constexpr platform::Extent kLarge{.width = 512, .height = 512};
+    const auto sun = [](Quat rotation) {
+        return renderer::LightDesc{.type = renderer::LightType::Directional,
+                                   .placement = placeAt({}, {1.0F, 1.0F, 1.0F}, rotation),
+                                   .intensity = 100000.0F,
+                                   .angularRadius = 0.004654F,
+                                   .sun = true};
+    };
+    const std::array sunA{sun(quatFromAxisAngle({1.0F, 0.0F, 0.0F}, -0.5F))};
+    const std::array sunB{sun(quatFromAxisAngle({0.0F, 1.0F, 0.0F}, 1.5F) *
+                              quatFromAxisAngle({1.0F, 0.0F, 0.0F}, -1.0F))};
+    const auto camera = cameraAt({0.0, 1.0, 0.0});
+    const auto frameWith = [&](std::span<const renderer::LightDesc> lights) {
+        return renderer::FrameDesc{.camera = camera,
+                                   .previousCamera = camera,
+                                   .lights = lights,
+                                   .environment = {.mode = renderer::EnvironmentMode::Atmosphere}};
+    };
+    const renderer::FrameTarget target{.extent = kExtent, .readbacks = Readback::Radiance};
+    const auto meanRadiance = [](const renderer::FrameReadback& r) {
+        std::array<double, 3> sum{};
+        for (std::size_t p = 0; p < r.radiance.size() / 4; ++p) {
+            for (std::size_t c = 0; c < 3; ++c) {
+                sum.at(c) += r.radiance[(p * 4) + c];
+            }
+        }
+        return sum;
+    };
+    std::array<double, 3> expected{};
+    {
+        const RendererFixture fresh;
+        expected = meanRadiance(fresh.render(frameWith(sunB), target));
+    }
+
+    auto budgets = rhi::kDefaultMemoryBudgets;
+    budgets.at(static_cast<std::size_t>(kCategory)) = kBudget;
+    const RendererFixture f({.memoryBudgets = budgets});
+    (void)f.render(frameWith(sunA), target, rhi::kFramesInFlight);
+    unwrap(f.device->waitIdle(), "finish the first sun's frames");
+    const auto baseline = used(*f.device, kCategory);
+    REQUIRE(kBudget > baseline + kHeadroom);
+    const auto pressure = value(f.device->createBuffer({.size = kBudget - baseline - kHeadroom,
+                                                        .usage = rhi::BufferUsage::Storage,
+                                                        .category = kCategory}),
+                                "leave no room for a larger frame");
+    (void)failFrame(*f.device, *f.renderer, frameWith(sunB),
+                    {.extent = kLarge, .readbacks = Readback::Radiance}, kCategory);
+    f.device->destroyBuffer(pressure);
+    unwrap(f.device->waitIdle(), "release budget pressure");
+
+    const auto rendered = meanRadiance(f.render(frameWith(sunB), target));
+    for (std::size_t c = 0; c < 3; ++c) {
+        CAPTURE(c);
+        CHECK(rendered.at(c) == doctest::Approx(expected.at(c)).epsilon(1e-3));
+    }
+}
+
+TEST_CASE("#119: an accumulation mode switch needs only the new mode's targets" *
+          doctest::test_suite("gpu-smoke")) {
+    // Each mode's steady TransientTargets use, measured alone on its own device, bounds the
+    // budget of a device that switches between them: the switch must release the previous
+    // mode's histories and graph blocks before it allocates the new ones.
+    constexpr auto kCategory = rhi::MemoryCategory::TransientTargets;
+    constexpr platform::Extent kSwitchExtent{.width = 256, .height = 256};
+    using renderer::Accumulation;
+    constexpr std::array kModes{Accumulation::Converge, Accumulation::Temporal, Accumulation::Mean,
+                                Accumulation::Temporal, Accumulation::Converge};
+    const auto camera = cameraAt({0.0, 0.0, 2.0});
+    const auto frameIn = [&](Accumulation mode) {
+        return renderer::FrameDesc{
+            .camera = camera, .previousCamera = camera, .accumulation = mode};
+    };
+    const renderer::FrameTarget target{.extent = kSwitchExtent, .readbacks = Readback::Display};
+    std::uint64_t budget = 0;
+    for (const Accumulation mode :
+         {Accumulation::Converge, Accumulation::Temporal, Accumulation::Mean}) {
+        const RendererFixture f;
+        (void)f.render(frameIn(mode), target, rhi::kFramesInFlight + 1);
+        unwrap(f.device->waitIdle(), "finish the single-mode frames");
+        budget = std::max(budget, used(*f.device, kCategory));
+    }
+    auto budgets = rhi::kDefaultMemoryBudgets;
+    budgets.at(static_cast<std::size_t>(kCategory)) = budget;
+    const RendererFixture f({.memoryBudgets = budgets});
+    for (const Accumulation mode : kModes) {
+        CAPTURE(static_cast<int>(mode));
+        CHECK(f.render(frameIn(mode), target, rhi::kFramesInFlight + 1).display.size() ==
+              std::size_t{kSwitchExtent.width} * kSwitchExtent.height);
+    }
 }
 
 } // namespace kagami::test

@@ -176,6 +176,7 @@ struct RenderGraph::Impl {
     std::vector<rhi::BufferBarrier> bufferScratch;
     std::vector<rhi::TextureBarrier> textureScratch;
     std::vector<TimingRecord> published;
+    std::uint64_t publishedFrame = 0; ///< Frame whose passes `timings` lists.
     std::vector<PassTiming> timings;
 
     std::uint32_t addUse(std::uint32_t pass, std::uint32_t resource, ResourceKind kind,

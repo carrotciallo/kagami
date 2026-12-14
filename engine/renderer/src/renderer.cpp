@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <utility>
 
 namespace kagami::renderer {
@@ -229,11 +230,14 @@ Result<FrameReadback> Renderer::readback() {
 
 GpuStats Renderer::stats() const {
     const auto timings = impl_->graph.passTimings();
+    const auto& resolution = impl_->dynamicResolution;
+    const std::span samples(resolution.sampleFrames.data(), resolution.samples);
     return GpuStats{.passes = {timings.begin(), timings.end()},
                     .memory = impl_->device->memoryStats(),
                     .triangles = impl_->lastTriangles,
                     .internalExtent = impl_->prevInternalExtent,
-                    .ev100 = impl_->autoExposure.frameEv100};
+                    .ev100 = impl_->autoExposure.frameEv100,
+                    .scaleSampleFrames = {samples.begin(), samples.end()}};
 }
 
 } // namespace kagami::renderer

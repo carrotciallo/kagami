@@ -48,15 +48,18 @@ uint cacheBaseLevel(float3 p)
 }
 
 // The key of camera-relative point `p` with geometric normal `n` at explicit LOD `level`.
+// Cells are addressed modulo 2^32 (docs/rendering.md §5.1): the CPU passes the camera's level-0
+// cell reduced to 32 bits, and the wrapping add and logical shift give the level-L cell modulo
+// 2^(32 - L) at any camera position, without a seam where the signed value would wrap.
 CacheKey cacheKeyAtLevel(FrameConstants* frame, float3 p, float3 n, uint level)
 {
-    int3 camera = int3(frame.cacheCellX, frame.cacheCellY, frame.cacheCellZ);
-    int3 cell = (camera + int3(floor((p + frame.cacheRemainder) / kCacheCellSize))) >> level;
+    uint3 camera = uint3(int3(frame.cacheCellX, frame.cacheCellY, frame.cacheCellZ));
+    uint3 cell = (camera + uint3(int3(floor((p + frame.cacheRemainder) / kCacheCellSize)))) >> level;
     uint tag = level | (normalAxis(n) << 3);
     CacheKey k;
-    k.fingerprint = max(pcgHash(uint(cell.x) ^ pcgHash(uint(cell.y) ^ pcgHash(uint(cell.z) ^ pcgHash(tag)))), 1u);
+    k.fingerprint = max(pcgHash(cell.x ^ pcgHash(cell.y ^ pcgHash(cell.z ^ pcgHash(tag)))), 1u);
     // An independent second hash places the probe window.
-    k.slot = pcgHash(uint(cell.z) + pcgHash(uint(cell.x) + pcgHash(uint(cell.y) + pcgHash(tag ^ 0x68E31DA4u))));
+    k.slot = pcgHash(cell.z + pcgHash(cell.x + pcgHash(cell.y + pcgHash(tag ^ 0x68E31DA4u))));
     return k;
 }
 
