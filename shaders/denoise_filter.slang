@@ -50,14 +50,12 @@ float normalWeight(float3 n, float3 m, float roughness, bool specular)
     return exp(-dot(n - m, n - m) / clamp(2.0 * alpha * alpha, 0.00065, 0.03125));
 }
 
-// One signal's À-Trous state: whether it filters this iteration, its center value and the
-// luminance edge-stopping scale from the kernel-weighted variance estimate. The scratch targets
+// One signal's À-Trous state and kernel-weighted variance estimate. The scratch targets
 // store the standard deviation in w (dn_temporal: variances overflow f16); it is squared here.
 struct AtrousSignal
 {
     bool active;
     float4 center;
-    float luminanceScale;
     float support;
     float3 sum;
     float variance;
@@ -71,7 +69,6 @@ AtrousSignal atrousBegin(DnSurface center, uint source, float hd, uint2 pixel, i
     a.sum = a.center.rgb * kCenterWeight;
     a.variance = a.center.a * a.center.a * kCenterWeight * kCenterWeight;
     a.weights = kCenterWeight;
-    a.luminanceScale = 1.0;
     // §6.1 bypass: mirrors skip spatial filtering.
     float radius = max(filterRadius(center, hd, specular), 1.0);
     a.support = specular ? saturate(2.0 * radius / float(step) - 1.0) : 1.0;
@@ -79,13 +76,17 @@ AtrousSignal atrousBegin(DnSurface center, uint source, float hd, uint2 pixel, i
     return a;
 }
 
-void atrousTap(inout AtrousSignal a, float4 tap, float w, float normal, bool specular)
+void atrousTap(inout AtrousSignal a, float4 tap, float w, float3 centerNormal, float3 tapNormal,
+               float roughness, bool specular)
 {
+    float normal = normalWeight(centerNormal, tapNormal, roughness, specular);
     float l = luminance(tap.rgb);
     float lc = luminance(a.center.rgb);
-    // A zero-variance center may simply not have sampled the light yet. In that case
-    // a center-only range test strands it at black, even beside a high-variance estimate.
-    float scale = specular ? max(a.luminanceScale, kLuminanceSigma * tap.a) : a.luminanceScale;
+    // A center-only range test lets a dark pixel pull down a noisy neighbor but
+    // rejects that neighbor in return. Bound the extra diffuse range by the center
+    // luminance: a high-variance penumbra must not wash out the umbra.
+    float tapScale = kLuminanceSigma * tap.a;
+    float scale = max(kLuminanceSigma * a.center.a + 1e-4, specular ? tapScale : min(tapScale, 0.25 * lc));
     float wl = w * normal * a.support * exp(-abs(l - lc) / scale);
     a.sum += tap.rgb * wl;
     a.variance += tap.a * tap.a * wl * wl;
@@ -109,16 +110,7 @@ static const float kTapWeights[8] = { 0.0625, 0.125, 0.0625, 0.125, 0.125, 0.062
 // 5-tap cross kernel for larger steps (step >= 2): centre 1/4, arms 3/16; halves random texture fetches.
 static const int2 kCrossOffsets[4] = { int2(0, -1), int2(-1, 0), int2(1, 0), int2(0, 1) };
 
-// Single-pass À-Trous filter: uses center variance for luminance edge-stopping (dropping the
-// 64-VGPR tap arrays) and avoids data-dependent branches before texture loads so VMEM latency
-// stays hidden across taps. Uses a 5-tap cross kernel for step >= 2.
-void atrousTapUnchecked(inout AtrousSignal a, float4 tap, float w, float3 centerNormal, float3 tapNormal,
-                        float roughness, bool specular)
-{
-    float nw = normalWeight(centerNormal, tapNormal, roughness, specular);
-    atrousTap(a, tap, w, nw, specular);
-}
-
+// Keep taps in registers only until consumed, without a per-pixel array.
 void atrousPair(DenoiseAtrousParams p, DnSurface center, uint2 pixel)
 {
     FrameConstants* frame = p.frame;
@@ -132,8 +124,6 @@ void atrousPair(DenoiseAtrousParams p, DnSurface center, uint2 pixel)
         gStorageTextures[p.target.specular][pixel] = s.center;
         return;
     }
-    d.luminanceScale = kLuminanceSigma * d.center.a + 1e-4;
-    s.luminanceScale = kLuminanceSigma * s.center.a + 1e-4;
 
     float depth = length(center.position);
     float invPlaneLimit = 1.0 / (kDnPlaneThreshold * depth);
@@ -155,11 +145,11 @@ void atrousPair(DenoiseAtrousParams p, DnSurface center, uint2 pixel)
             float w = t.valid ? 0.1875 * exp(-plane * invPlaneLimit) : 0.0;
             if (d.active && w > 0.0)
             {
-                atrousTapUnchecked(d, dt, w, center.normal, t.normal, center.roughness, false);
+                atrousTap(d, dt, w, center.normal, t.normal, center.roughness, false);
             }
             if (s.active && w > 0.0)
             {
-                atrousTapUnchecked(s, st, w, center.normal, t.normal, center.roughness, true);
+                atrousTap(s, st, w, center.normal, t.normal, center.roughness, true);
             }
         }
     }
@@ -181,11 +171,11 @@ void atrousPair(DenoiseAtrousParams p, DnSurface center, uint2 pixel)
             float w = t.valid ? kTapWeights[i] * exp(-plane * invPlaneLimit) : 0.0;
             if (d.active && w > 0.0)
             {
-                atrousTapUnchecked(d, dt, w, center.normal, t.normal, center.roughness, false);
+                atrousTap(d, dt, w, center.normal, t.normal, center.roughness, false);
             }
             if (s.active && w > 0.0)
             {
-                atrousTapUnchecked(s, st, w, center.normal, t.normal, center.roughness, true);
+                atrousTap(s, st, w, center.normal, t.normal, center.roughness, true);
             }
         }
     }

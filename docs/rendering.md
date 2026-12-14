@@ -539,8 +539,7 @@ only further bounces from the cache.
   bounce below, capped means rose from 0.959 to 0.971 on the floor, 0.943–0.949 to
   0.964/0.972/0.969 on the spheres and 0.905 to 0.962 on the box (#58). Sharper TAAU (§7.1,
   `dn_temporal` on the unjittered grid) stopped the lit floor bleeding into them: 0.968, 0.963,
-  0.970, 0.958 and 0.958 in the same order. Lower bounds are 0.96, 0.955, 0.96, 0.955 and 0.95;
-  all upper bounds remain 1.05.
+  0.970, 0.958 and 0.958 in the same order. See §6.2 for the current breakdown.
 - Each vertex adds its indirect estimate, as `uint32` fixed point, to a staging accumulation buffer
   (32 MiB) with `InterlockedAdd`.
 - `cache_resolve` folds the staging sums into an EMA capped at 32 samples, clears the staging
@@ -858,9 +857,11 @@ from cancelling two rounded values.
      - plane distance;
      - normal (`pow(n·n', 64)` for diffuse; for specular `exp(−‖n − n'‖² / clamp(2α², 6.5e-4,
        0.031))`, the chord form that keeps f16 normals' small angles);
-     - variance-normalized luminance (`σ_l = 4`), on the centre pixel's variance; for specular
-       the larger of the centre's and the tap's, so a centre that has not yet sampled the light is
-       not stranded at black.
+     - luminance difference divided by the larger of `4σ_centre + 1e-4` and `4σ_tap`. For diffuse
+       only, cap the **tap** term at a quarter of the centre luminance. A centre-only scale lets
+       a low-variance dark pixel depress a noisy neighbour without accepting light in return.
+       The unrestricted specular rule on diffuse instead washes light across shadow edges: the
+       glass umbra below reaches 1.129 with TAAU (upper bound 1.05).
    - **Per-pixel radius limit `r`**:
      - diffuse: the hit distance projected to pixels at the view depth;
      - specular: `hd · tan(lobe half-angle)` projected at the virtual depth `viewDepth + hd`.
@@ -870,6 +871,26 @@ from cancelling two rounded values.
    same motion selection as `dn_temporal` (virtual for specular).
 5. **`remodulate`**: computes `diff · diff_albedo + spec · spec_albedo + emission`, then applies
    aerial perspective and fog.
+
+**Opaque control (#58, RX 7900 XT, 480×270)**. Ratios to Converge-1024, by reference instance,
+capped at four times its median. Mean bypasses both filters; the 16-frame Mean follows 48
+Temporal warm-up frames. Temporal rows average frames 49–64. TAAU runs at scale 1.
+
+| Path | Floor | Smooth | Frosted | Rough | Box | Floor umbra |
+|---|---:|---:|---:|---:|---:|---:|
+| Mean, last 16 | 0.990 | 0.991 | 0.991 | 0.994 | 0.979 | 0.874 |
+| Mean, 1024 | 0.997 | 0.995 | 0.996 | 0.999 | 0.997 | 0.968 |
+| NoUpscale, centre only → bounded tap | 0.982 → 0.984 | 0.985 → 0.985 | 0.983 → 0.984 | 0.989 → 0.990 | 0.969 → 0.971 | 0.839 → 0.844 |
+| TAAU, centre only → bounded tap | 0.980 → 0.982 | 0.976 → 0.977 | 0.977 → 0.977 | 0.978 → 0.978 | 0.962 → 0.964 | 0.841 → 0.847 |
+
+The umbra uses its own median and the glass shadow gate's mask (2085 floor pixels below 0.01
+in the direct-only opaque reference). With glass restored its TAAU ratio is 1.044 → 1.046.
+On the opaque control, replacing f16 denoiser histories with f32 recovered 0.002–0.003 per
+object with TAAU; dropping just the luminance weight in §7.1 recovered less than 0.0003.
+Neither explains the raw umbra deficit. Without GI temporal reuse the last-16 Mean there rose
+from 0.874 to 0.927, but at 1024 frames the difference narrowed to 0.968 vs 0.975. Forcing
+secondary cache lookups to miss lowered the last-16 result to 0.856. The filter change does
+not change cache training, reservoir reuse or the residual bias in indirect light.
 
 ### 6.3 Denoiser gates
 
