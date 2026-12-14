@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// The model meta's "subsurface" override (docs/rendering.md §14): a mean free path per glTF
-// material name, given explicitly or derived from KHR_materials_volume.
+// The subsurface mean free path (docs/rendering.md §14): a model meta's "subsurface" override per
+// glTF material name, given explicitly or derived from KHR_materials_volume, or a procmesh recipe's
+// "subsurfaceRadius".
 
 #include "cooker_fixtures.hpp"
 #include "scratch_dir.hpp"
@@ -66,4 +67,28 @@ TEST_CASE("meta subsurface overrides set the mean free path per glTF material na
               std::format(R"({{"guid": "{}", "role": "data", "subsurface": {{}}}})",
                           toString(deriveGuid(Guid{}, "subsurface-png"))));
     CHECK(cookWith(R"({"Skin": {}})").failed == 1);
+}
+
+TEST_CASE("a procmesh recipe sets the mean free path with subsurfaceRadius") {
+    const ScratchDir root("cooker-subsurface-procmesh");
+    const std::filesystem::path source = root.path() / "source";
+    const std::filesystem::path out = root.path() / "out";
+    const Guid candle = deriveGuid(Guid{}, "subsurface-candle");
+    std::filesystem::create_directories(source);
+    writeText(source / "candle.procmesh.json.meta.json",
+              std::format(R"({{"guid": "{}"}})", toString(candle)));
+    const auto cookWith = [&](std::string_view radius) {
+        writeText(
+            source / "candle.procmesh.json",
+            std::format(R"({{"shape": "box", "material": {{"subsurfaceRadius": {}}}}})", radius));
+        return cook(source, out);
+    };
+
+    REQUIRE(cookWith("[0.004, 0.002, 0.001]").failed == 0);
+    const Vec3 radius = cookedModel(out, candle).materials.front().subsurfaceRadius;
+    CHECK(radius.x == doctest::Approx(0.004F));
+    CHECK(radius.y == doctest::Approx(0.002F));
+    CHECK(radius.z == doctest::Approx(0.001F));
+
+    CHECK(cookWith("[-0.001, 0, 0]").failed == 1);
 }
