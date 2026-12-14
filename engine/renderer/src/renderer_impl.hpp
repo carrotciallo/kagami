@@ -702,7 +702,8 @@ private:
     /// Bloom and flare (post.cpp, §11): blend into `ids.output`; an intensity of 0 skips the
     /// effect.
     void declarePost(const FrameDesc& frame);
-    void declareGlare(rg::TextureId source, gpu::UInt2 extent, std::uint32_t lines, float intensity);
+    void declareGlare(rg::TextureId source, gpu::UInt2 extent, std::uint32_t lines,
+                      float intensity);
     /// Temporal and Mean (translucent.cpp): forward translucency over `ids.radiance`. Converge
     /// frames have no translucent draws: the reference traces those instances itself.
     void declareTranslucent(bool reset);

@@ -239,36 +239,34 @@ void Renderer::Impl::declareGlare(rg::TextureId source, gpu::UInt2 extent, std::
                 .scale = last ? 1.0F / static_cast<float>(lines) : 1.0F};
             const rg::TextureId input = from;
             const rg::TextureId output = target;
-            auto pass = graph.addPass(
-                "glare_streak", rhi::QueueType::Graphics,
-                [this, input, output, params](rg::PassContext& c) {
-                    gpu::GlareParams bound = params;
-                    bound.source = storageSlot(c, input);
-                    bound.target = storageSlot(c, output);
-                    c.commands().bindPipeline(pipelines.glareStreak);
-                    c.commands().pushConstants(bound);
-                    c.commands().dispatch(groupCount(bound.extent.x), groupCount(bound.extent.y),
-                                          1);
-                });
+            auto pass = graph.addPass("glare_streak", rhi::QueueType::Graphics,
+                                      [this, input, output, params](rg::PassContext& c) {
+                                          gpu::GlareParams bound = params;
+                                          bound.source = storageSlot(c, input);
+                                          bound.target = storageSlot(c, output);
+                                          c.commands().bindPipeline(pipelines.glareStreak);
+                                          c.commands().pushConstants(bound);
+                                          c.commands().dispatch(groupCount(bound.extent.x),
+                                                                groupCount(bound.extent.y), 1);
+                                      });
             pass.read(input, rg::Access::StorageRead, kCompute);
             target = pass.write(output, rg::Access::StorageWrite, kCompute);
             from = target;
         }
     }
-    auto pass = graph.addPass(
-        "glare_composite", rhi::QueueType::Graphics,
-        [this, starburst, extent, intensity](rg::PassContext& c) {
-            const std::uint32_t slot = storageSlot(c, ids.output);
-            c.commands().bindPipeline(pipelines.glareComposite);
-            c.commands().pushConstants(
-                gpu::BloomParams{.source = storageSlot(c, starburst),
-                                 .target = slot,
-                                 .added = slot,
-                                 .sourceExtent = extent,
-                                 .targetExtent = {nativeExtent.width, nativeExtent.height},
-                                 .intensity = intensity});
-            c.commands().dispatch(nativeGroups[0], nativeGroups[1], 1);
-        });
+    auto pass = graph.addPass("glare_composite", rhi::QueueType::Graphics,
+                              [this, starburst, extent, intensity](rg::PassContext& c) {
+                                  const std::uint32_t slot = storageSlot(c, ids.output);
+                                  c.commands().bindPipeline(pipelines.glareComposite);
+                                  c.commands().pushConstants(gpu::BloomParams{
+                                      .source = storageSlot(c, starburst),
+                                      .target = slot,
+                                      .added = slot,
+                                      .sourceExtent = extent,
+                                      .targetExtent = {nativeExtent.width, nativeExtent.height},
+                                      .intensity = intensity});
+                                  c.commands().dispatch(nativeGroups[0], nativeGroups[1], 1);
+                              });
     pass.read(starburst, rg::Access::StorageRead, kCompute);
     ids.output = pass.write(ids.output, rg::Access::StorageWrite, kCompute);
 }
