@@ -87,7 +87,7 @@ struct Options {
     rhi::ValidationMode validation = rhi::ValidationMode::Off;
     renderer::GiRate giRate = renderer::GiRate::Full;
     renderer::FogGrid fogGrid = renderer::FogGrid::High;
-    bool subsurface = true; ///< Ray-traced SSS (High and Ultra; docs/rendering.md §14).
+    bool subsurface = true;         ///< Ray-traced SSS (High and Ultra; docs/rendering.md §14).
     bool ultraTransmission = false; ///< Rough-glass and dispersion paths (Ultra; §9.2).
     float bloom = 0.0F;
     float flare = 0.0F;
