@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The engine denoiser (docs/rendering.md §6) for Temporal frames: dn_temporal (with the prepass
-// fused in), three dn_atrous iterations and dn_stabilize (fused with remodulation), on the diffuse
-// and specular signals together.
+// fused in), five dn_atrous iterations (the last two diffuse only) and dn_stabilize (fused with
+// remodulation), on the diffuse and specular signals together.
 // Slow, fast and stabilized histories, moments and the instance-id guide persist in a ping-pong
 // texture set; the previous frame's surfaces come from the ReSTIR DI history.
 
@@ -21,7 +21,7 @@ namespace {
 
 constexpr auto kCompute = rg::ShaderStages::Compute;
 constexpr rg::ResourceState kComputeRead{.access = rg::Access::StorageRead, .stages = kCompute};
-constexpr std::array<std::uint32_t, 3> kAtrousSteps{1, 2, 4};
+constexpr std::array<std::uint32_t, 5> kAtrousSteps{1, 2, 4, 8, 16};
 
 constexpr std::array<std::string_view, kDenoiserTextureCount> kTextureNames{
     "dn_slow_diffuse",    "dn_slow_specular", "dn_fast", "dn_stable_diffuse",

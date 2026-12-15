@@ -23,6 +23,8 @@ static const float kLuminanceSigma = 4.0;
 static const float kDiffuseNormalPower = 64.0;
 static const float kStabilizeAlpha = 0.2;
 static const float kCenterWeight = 0.25; // B3 3×3 kernel center
+// Steps 8 and 16 widen diffuse only: they would smear glossy reflections of small emitters.
+static const int kSpecularMaxStep = 4;
 
 // Per-pixel radius limit in pixels (§6.2): the hit distance projected at the view depth for
 // diffuse; for specular, the lobe's footprint hd · tan(half-angle) at the virtual depth. The GGX
@@ -72,7 +74,8 @@ AtrousSignal atrousBegin(DnSurface center, uint source, float hd, uint2 pixel, i
     // §6.1 bypass: mirrors skip spatial filtering.
     float radius = max(filterRadius(center, hd, specular), 1.0);
     a.support = specular ? saturate(2.0 * radius / float(step) - 1.0) : 1.0;
-    a.active = specular ? center.roughness >= kMirrorRoughness && a.support > 0.0 : float(step) <= radius;
+    a.active = specular ? center.roughness >= kMirrorRoughness && a.support > 0.0 && step <= kSpecularMaxStep
+                        : float(step) <= radius;
     return a;
 }
 
@@ -127,7 +130,7 @@ void atrousPair(DenoiseAtrousParams p, DnSurface center, uint2 pixel)
 
     float depth = length(center.position);
     float invPlaneLimit = 1.0 / (kDnPlaneThreshold * depth);
-    if (step >= 2)
+    if (step >= 2 && step < 8) // larger steps use 3×3: a cross kernel leaves a visible grid
     {
         [unroll]
         for (int i = 0; i < 4; ++i)
