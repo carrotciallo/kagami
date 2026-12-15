@@ -343,6 +343,9 @@ struct Device::Impl {
     /// Converts a failed call into an error, entering the device-lost state when needed.
     [[nodiscard]] Error fail(VkResult result, std::string_view what);
     [[nodiscard]] std::optional<Error> lostError() const;
+    /// Host wait on several timelines, bounded by DeviceDesc::hangTimeoutNs (frame_submission.cpp).
+    Result<void> waitTimelines(std::span<const VkSemaphore> semaphores,
+                               std::span<const std::uint64_t> values, std::string_view what);
     void refreshCompleted();
     [[nodiscard]] std::array<std::uint64_t, kQueueTypeCount> retireFence() const;
     void retire(RetiredObject object);
@@ -395,7 +398,7 @@ struct Device::Impl {
                          bool end) const;
     void collectBreadcrumbs(DeviceLostReport& report) const;
     void collectFaultInfo(DeviceLostReport& report) const;
-    void enterDeviceLost(const InjectedFault* injected);
+    void enterDeviceLost(DeviceLostCause cause, const InjectedFault* injected);
     [[nodiscard]] FrameState& currentFrame() { return frames[frameIndex % kFramesInFlight]; }
 
     DeviceDesc desc;

@@ -258,12 +258,12 @@ void Device::Impl::collectFaultInfo(DeviceLostReport& report) const {
     }
 }
 
-void Device::Impl::enterDeviceLost(const InjectedFault* injected) {
+void Device::Impl::enterDeviceLost(DeviceLostCause cause, const InjectedFault* injected) {
     if (lostReport) {
         return;
     }
     auto report = std::make_unique<DeviceLostReport>();
-    report->injected = injected != nullptr;
+    report->cause = cause;
     collectBreadcrumbs(*report);
     if (injected != nullptr) {
         report->faultInfoAvailable = true;
@@ -277,7 +277,18 @@ void Device::Impl::enterDeviceLost(const InjectedFault* injected) {
 }
 
 std::string DeviceLostReport::format() const {
-    std::string text = injected ? "device lost (injected)\n" : "device lost\n";
+    std::string text;
+    switch (cause) {
+    case DeviceLostCause::Driver:
+        text = "device lost\n";
+        break;
+    case DeviceLostCause::Injected:
+        text = "device lost (injected)\n";
+        break;
+    case DeviceLostCause::HangTimeout:
+        text = "device lost (GPU hang suspected: a wait exceeded the hang timeout)\n";
+        break;
+    }
     for (const PassBreadcrumb& crumb : lastCompleted) {
         text += std::format("  last completed on {}: frame {} pass '{}'\n", toString(crumb.queue),
                             crumb.frame, crumb.name);
@@ -318,7 +329,7 @@ const DeviceLostReport* Device::deviceLostReport() const noexcept {
 }
 
 void Device::injectDeviceLost(const InjectedFault& fault) {
-    impl_->enterDeviceLost(&fault);
+    impl_->enterDeviceLost(DeviceLostCause::Injected, &fault);
 }
 
 } // namespace kagami::rhi

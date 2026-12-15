@@ -45,6 +45,10 @@ struct DeviceDesc {
     /// VkPipelineCache file: loaded at creation if present, written by savePipelineCache().
     std::string_view pipelineCachePath;
     std::array<std::uint64_t, kMemoryCategoryCount> memoryBudgets = kDefaultMemoryBudgets;
+    /// A GPU wait without a caller timeout that makes no progress for this long is treated as a
+    /// hang and enters device lost. Some drivers never report VK_ERROR_DEVICE_LOST for a hung
+    /// submission, so an unbounded wait would block forever.
+    std::uint64_t hangTimeoutNs = 10'000'000'000;
 };
 
 struct AdapterInfo {
@@ -98,10 +102,15 @@ struct PassBreadcrumb {
     std::string name;
 };
 
+enum class DeviceLostCause : std::uint8_t {
+    Driver,      ///< A Vulkan call returned VK_ERROR_DEVICE_LOST.
+    Injected,    ///< injectDeviceLost().
+    HangTimeout, ///< A wait exceeded DeviceDesc::hangTimeoutNs.
+};
+
 /// Written when the device is lost; also logged at Error level.
 struct DeviceLostReport {
-    /// True when the loss came from injectDeviceLost() rather than the driver.
-    bool injected = false;
+    DeviceLostCause cause = DeviceLostCause::Driver;
     /// Per queue that ran passes: the most recent pass whose end marker landed.
     std::vector<PassBreadcrumb> lastCompleted;
     /// Passes whose begin marker landed but whose end marker did not.
@@ -280,8 +289,9 @@ public:
     [[nodiscard]] std::uint64_t frameIndex() const noexcept;
     Result<CommandList> beginCommandList(QueueType queue);
     Result<SyncPoint> submit(const SubmitDesc& desc);
-    /// Blocks until `point` completes or `timeoutNs` elapses (Timeout error).
-    Result<void> wait(SyncPoint point, std::uint64_t timeoutNs = ~std::uint64_t{0});
+    /// Blocks until `point` completes. With `timeoutNs`, expiry returns a Timeout error. Without
+    /// it, the wait is bounded by DeviceDesc::hangTimeoutNs and expiry enters device lost.
+    Result<void> wait(SyncPoint point, std::optional<std::uint64_t> timeoutNs = std::nullopt);
     /// Drains every queue and retires everything pending. Not for use inside the frame loop.
     Result<void> waitIdle();
 

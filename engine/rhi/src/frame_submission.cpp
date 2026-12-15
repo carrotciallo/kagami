@@ -10,6 +10,9 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <optional>
+#include <span>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -143,15 +146,8 @@ Result<void> Device::beginFrame() {
         semaphores[q] = d.queues[q].timeline;
         values[q] = frame.fence[q];
     }
-    const VkSemaphoreWaitInfo waitInfo{
-        .sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO,
-        .semaphoreCount = static_cast<std::uint32_t>(kQueueTypeCount),
-        .pSemaphores = semaphores.data(),
-        .pValues = values.data(),
-    };
-    if (const VkResult result = vkWaitSemaphores(d.device, &waitInfo, ~std::uint64_t{0});
-        result != VK_SUCCESS) {
-        return std::unexpected(d.fail(result, "vkWaitSemaphores(frame)"));
+    if (auto waited = d.waitTimelines(semaphores, values, "vkWaitSemaphores(frame)"); !waited) {
+        return waited;
     }
     d.refreshCompleted();
     d.collectRetired();
@@ -314,19 +310,52 @@ Result<SyncPoint> Device::submit(const SubmitDesc& desc) {
     return SyncPoint{.queue = desc.queue, .value = value};
 }
 
-Result<void> Device::wait(SyncPoint point, std::uint64_t timeoutNs) {
+Result<void> Device::Impl::waitTimelines(std::span<const VkSemaphore> semaphores,
+                                         std::span<const std::uint64_t> values,
+                                         std::string_view what) {
+    KAGAMI_ASSERT(semaphores.size() == values.size(), "one wait value per timeline");
+    const VkSemaphoreWaitInfo waitInfo{
+        .sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO,
+        .semaphoreCount = static_cast<std::uint32_t>(semaphores.size()),
+        .pSemaphores = semaphores.data(),
+        .pValues = values.data(),
+    };
+    const VkResult result = vkWaitSemaphores(device, &waitInfo, desc.hangTimeoutNs);
+    if (result == VK_TIMEOUT) {
+        // Some drivers leave a hung submission pending without ever returning
+        // VK_ERROR_DEVICE_LOST (#155); report it through the same path.
+        enterDeviceLost(DeviceLostCause::HangTimeout, nullptr);
+        return makeError(ErrorCode::DeviceLost,
+                         "GPU hang suspected: a wait exceeded the hang timeout");
+    }
+    if (result != VK_SUCCESS) {
+        return std::unexpected(fail(result, what));
+    }
+    return {};
+}
+
+Result<void> Device::wait(SyncPoint point, std::optional<std::uint64_t> timeoutNs) {
     Impl& d = *impl_;
     if (auto lost = d.lostError()) {
         return std::unexpected(*lost);
     }
     QueueState& queue = d.queues[static_cast<std::size_t>(point.queue)];
+    if (!timeoutNs) {
+        if (auto waited = d.waitTimelines(std::span(&queue.timeline, 1), std::span(&point.value, 1),
+                                          "vkWaitSemaphores");
+            !waited) {
+            return waited;
+        }
+        queue.completed = std::max(queue.completed, point.value);
+        return {};
+    }
     const VkSemaphoreWaitInfo waitInfo{
         .sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO,
         .semaphoreCount = 1,
         .pSemaphores = &queue.timeline,
         .pValues = &point.value,
     };
-    const VkResult result = vkWaitSemaphores(d.device, &waitInfo, timeoutNs);
+    const VkResult result = vkWaitSemaphores(d.device, &waitInfo, *timeoutNs);
     if (result == VK_TIMEOUT) {
         return makeError(ErrorCode::Timeout, "timeline wait timed out");
     }
@@ -341,6 +370,17 @@ Result<void> Device::waitIdle() {
     Impl& d = *impl_;
     if (auto lost = d.lostError()) {
         return std::unexpected(*lost);
+    }
+    // vkDeviceWaitIdle has no timeout: drain the timelines with the hang bound first, so only
+    // presentation work is left for it.
+    std::array<VkSemaphore, kQueueTypeCount> semaphores{};
+    std::array<std::uint64_t, kQueueTypeCount> values{};
+    for (std::size_t q = 0; q < kQueueTypeCount; ++q) {
+        semaphores[q] = d.queues[q].timeline;
+        values[q] = d.queues[q].submitted;
+    }
+    if (auto waited = d.waitTimelines(semaphores, values, "vkWaitSemaphores(idle)"); !waited) {
+        return waited;
     }
     if (const VkResult result = vkDeviceWaitIdle(d.device); result != VK_SUCCESS) {
         return std::unexpected(d.fail(result, "vkDeviceWaitIdle"));
