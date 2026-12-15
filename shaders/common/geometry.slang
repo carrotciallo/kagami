@@ -125,6 +125,10 @@ float2 previousRaster(FrameConstants* frame, float2 uv)
     return uv * float2(frame.prevInternalExtent) - frame.prevJitter;
 }
 
+// Refraction anchor w of a path that leaves the scene (translucent.slang, refractionAnchor):
+// 2^24 - 1, above any instance + 1 and exact in float.
+static const float kSkyAnchor = 16777215.0;
+
 // Where internal pixel `pixel` was in the previous frame's internal grid, from its unjittered
 // motion (current internal pixels): the sample sits at pixel + 0.5 + jitter.
 float2 previousPixel(FrameConstants* frame, uint2 pixel, float2 motion)

@@ -1523,6 +1523,11 @@ grow with the sample count.
     view: smooth sphere MAE 4.75 → 4.23, bias −1.72 → −1.24; whole view with the reflection
     change above SDR RMSE 3.89 → 3.61. Glass view test: smooth sphere error static
     0.0586 → 0.0573, moving 0.0659 → 0.0617; temporal noise 0.0102 → 0.0091.
+    Refractions of the sky (`kSkyAnchor`) are excluded: the sky lookup carries no noise, and the
+    filter over their Fresnel falloff and total-internal-reflection edges failed the glass
+    furnace (smooth 0.9975, thin-walled 0.9965 against ±0.002) and the TIR gate (light leaked
+    past the critical angle). Without them the furnace reads 0.9986 for both, as before the
+    filter, and the gallery glass view is unchanged (RMSE 3.61).
     - Glass view, 960×540, TAAU, frame 48, static / moving, seeds 0 and 7919 as above. Interior
       seed-pair noise (standard deviation of the difference divided by √2 and the first image's
       mean) and whole-object mean relative to 2048 spp Converge, before → after:
