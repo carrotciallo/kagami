@@ -672,7 +672,14 @@ Ouyang et al. 2021.
   - The same similarity tests as §4.2.
   - Reservoir hit positions are camera-relative and are rebased by `prevOriginDelta` before reuse.
   - Every reuse applies the reconnection Jacobian. Samples with a Jacobian outside [1/10, 10] are
-    rejected.
+    rejected, except in full-rate temporal reuse (#184). There the receiver moves only by a jitter
+    step, so the ratio leaves that range only for hits millimetres away, on the perpendicular
+    surface of a corner. Rejecting them biased the two pixel rows of Mirror-0's ceiling seams
+    bright: +14 % and +20 % in a 64-frame raw mean at frame 512, against 0.0 % and +1.0 % without
+    the bound. A tighter bound made the seams brighter (+48 % at [1/2, 2]), and a per-frame GI
+    without temporal reuse stayed unbiased. Sparse rates keep the bound: their receiver moves
+    within its cell every frame, and without it the R-GI checkerboard luminance error rose from
+    0.0064 to 0.0095.
   - Pairwise MIS. Temporal confidence is capped at `c ≤ 30`, lowered towards `c ≤ 1` in
     proportion to the glossy share `p` of `gi_trace`. A glossy target moves with the view, and an
     old sample confident against a one-sample current reservoir turned each swing of the target
