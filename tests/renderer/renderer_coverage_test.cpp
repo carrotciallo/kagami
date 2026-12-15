@@ -249,9 +249,9 @@ TEST_CASE("every renderer pass runs: lights, atmosphere, all accumulation modes 
     const auto dumped = renderOne(Readback::Denoiser | Readback::Visibility);
     const renderer::DenoiserReadback& dn = dumped.denoiser;
     constexpr std::size_t kPixels = std::size_t{48} * 32;
-    for (const auto* half :
-         {&dn.diffuse, &dn.specular, &dn.diffuseAlbedo, &dn.specularAlbedo, &dn.emission,
-          &dn.normal, &dn.temporalDiffuse, &dn.temporalSpecular, &dn.fast}) {
+    for (const auto* half : {&dn.diffuse, &dn.specular, &dn.diffuseAlbedo, &dn.specularAlbedo,
+                             &dn.emission, &dn.normal, &dn.temporalDiffuse, &dn.temporalSpecular,
+                             &dn.fast, &dn.filteredDiffuse, &dn.filteredSpecular}) {
         CHECK(half->size() == kPixels * 4);
     }
     CHECK(dn.position.size() == kPixels * 4);

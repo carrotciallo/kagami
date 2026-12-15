@@ -11,6 +11,7 @@
 #include <cstring>
 #include <limits>
 #include <numeric>
+#include <span>
 #include <variant>
 
 namespace kagami::renderer {
@@ -31,14 +32,21 @@ constexpr std::array kReadbackCopies{
     ReadbackCopy{&FrameIds::visibility, &ReadbackLayout::visibility},
     ReadbackCopy{&FrameIds::depth, &ReadbackLayout::depth}};
 
-/// Readback::Denoiser texel sizes in buffer order. The 16-byte position plane goes first, so
-/// every plane starts aligned to its texel size.
-constexpr std::array<std::uint64_t, 12> kDenoiserTexelBytes{16, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8};
+/// Readback::Denoiser texel sizes in buffer order: the denoiserTextures(), then the two À-Trous
+/// outputs. The 16-byte position plane goes first, so every plane starts aligned to its texel
+/// size.
+constexpr std::array<std::uint64_t, 14> kDenoiserTexelBytes{16, 8, 8, 8, 8, 8, 8,
+                                                            8,  8, 8, 8, 8, 8, 8};
+constexpr std::size_t kDenoiserInputPlanes = 12;
+constexpr std::uint64_t kDenoiserInputPixelBytes = [] {
+    const auto inputs = std::span(kDenoiserTexelBytes).first<kDenoiserInputPlanes>();
+    return std::accumulate(inputs.begin(), inputs.end(), std::uint64_t{0});
+}();
 constexpr std::uint64_t kDenoiserPixelBytes =
     std::accumulate(kDenoiserTexelBytes.begin(), kDenoiserTexelBytes.end(), std::uint64_t{0});
 
 /// The Readback::Denoiser textures in buffer order, as dn_temporal left them.
-[[nodiscard]] std::array<rg::TextureId, kDenoiserTexelBytes.size()>
+[[nodiscard]] std::array<rg::TextureId, kDenoiserInputPlanes>
 denoiserTextures(const FrameIds& ids) {
     return {ids.gbuffer[0],      ids.signals[0],           ids.signals[1], ids.signals[2],
             ids.signals[3],      ids.signals[4],           ids.gbuffer[1], ids.dnScratch[0][0],
@@ -190,6 +198,23 @@ void Renderer::Impl::declareDenoiserReadback() {
         pass.read(t, rg::Access::TransferSrc);
     }
     ids.denoiserReadback = pass.write(ids.denoiserReadback, rg::Access::TransferDst);
+}
+
+void Renderer::Impl::declareFilteredReadback(std::size_t filtered) {
+    auto pass = graph.addPass(
+        "dn_readback_filtered", rhi::QueueType::Graphics, [this, filtered](rg::PassContext& c) {
+            const std::uint64_t pixels = std::uint64_t{nativeExtent.width} * nativeExtent.height;
+            std::uint64_t offset = pixels * kDenoiserInputPixelBytes;
+            for (const rg::TextureId t : ids.dnScratch.at(filtered)) {
+                c.commands().copyTextureToBuffer(c.texture(t), 0, c.buffer(ids.denoiserReadback),
+                                                 offset);
+                offset += pixels * 8;
+            }
+        });
+    for (const rg::TextureId t : ids.dnScratch.at(filtered)) {
+        pass.read(t, rg::Access::TransferSrc);
+    }
+    ids.denoiserReadback = pass.write(ids.denoiserReadback, rg::Access::TransferDst);
     graph.exportBuffer(ids.denoiserReadback, rg::ResourceState{.access = rg::Access::HostRead});
 }
 
@@ -245,6 +270,8 @@ Result<FrameReadback> Renderer::Impl::takeReadback() {
         }
         next(d.motion, 2);
         next(d.visibility, 2);
+        next(d.filteredDiffuse, 4);
+        next(d.filteredSpecular, 4);
     }
     if (has(req.flags, Readback::Pick)) {
         gpu::PickResult pick{};

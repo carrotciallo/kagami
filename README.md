@@ -151,7 +151,7 @@ ctest --preset msvc-dev
 ├── engine/      # L0–L2 modules, physics, runtime (ECS, assets, replay, scripting), renderer and agent_mcp
 ├── shaders/     # Slang pass and kernel modules
 ├── apps/        # kagami_mirror0 viewer and kagami_render_demo offscreen diagnostics
-├── tools/       # schema generator, offline asset cooker, denoiser dataset scripts (Python + NumPy, optional)
+├── tools/       # schema generator, offline asset cooker, denoiser dataset and training scripts (Python + NumPy, PyTorch for training; optional)
 ├── assets/      # source-format Mirror-0 sample recipes and scene; bundled Noto fonts
 ├── tests/       # Unit, determinism, Slang ABI, layering, Wayland, headless Vulkan validation suites; goldens in tests/data/
 ├── cmake/       # Compiler flags, pinned FetchContent deps, Slang rules, layering/SPDX checks

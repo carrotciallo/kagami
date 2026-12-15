@@ -759,6 +759,8 @@ private:
                                                       platform::Extent extent);
     /// Readback::Denoiser: copies the denoiser's inputs; called right after dn_temporal.
     void declareDenoiserReadback();
+    /// Readback::Denoiser: copies dnScratch[filtered] after the last À-Trous iteration.
+    void declareFilteredReadback(std::size_t filtered);
 };
 
 /// Bindless storage slot of a graph texture.

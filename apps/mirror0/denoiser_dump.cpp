@@ -139,6 +139,8 @@ constexpr std::array kHalfPlanes{
     HalfPlane{&renderer::DenoiserReadback::normal, "normal", {"x", "y", "z", "roughness"}},
     HalfPlane{&renderer::DenoiserReadback::temporalDiffuse, "temporal_diffuse", kRgbSigma},
     HalfPlane{&renderer::DenoiserReadback::temporalSpecular, "temporal_specular", kRgbSigma},
+    HalfPlane{&renderer::DenoiserReadback::filteredDiffuse, "filtered_diffuse", kRgbSigma},
+    HalfPlane{&renderer::DenoiserReadback::filteredSpecular, "filtered_specular", kRgbSigma},
     HalfPlane{&renderer::DenoiserReadback::fast,
               "fast",
               {"diffuse_luminance", "diffuse_hit_distance", "specular_luminance",
