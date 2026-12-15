@@ -608,8 +608,12 @@ and Mean 0.883 / 0.966 / 0.989 / 0.989 at frames 16 / 64 / 256 / 512 (baseline T
 Ouyang et al. 2021.
 
 - **`gi_trace`**:
-  - One cosine-weighted ray per pixel, on every pixel, including rough metals, whose reservoir
-    feeds §5.3.
+  - One ray per pixel, on every pixel, including rough metals, whose reservoir feeds §5.3. Where
+    the base GGX lobe is too rough for spec_trace, the ray is a visible-normal reflection of that
+    lobe with probability `p = A_spec / (A_spec + A_diffuse + A_sheen)` (directional albedo
+    luminances) and cosine-weighted otherwise; its pdf is the one-sample MIS mixture of both.
+    Cosine rays alone rarely land in a glossy lobe: at roughness 0.35 the metals of gallery
+    views 1 and 6 broke into sparkling grain (M9 VLM gate, #168).
   - The hit radiance is NEE at the hit (one §4.1 sample and one shadow ray) plus the cache lookup.
     It includes no emission at the first hit (§4.1).
   - A miss adds only the uniform environment, which DI does not sample.
@@ -623,7 +627,10 @@ Ouyang et al. 2021.
   - Reservoir hit positions are camera-relative and are rebased by `prevOriginDelta` before reuse.
   - Every reuse applies the reconnection Jacobian. Samples with a Jacobian outside [1/10, 10] are
     rejected.
-  - Pairwise MIS. Temporal confidence is capped at `c ≤ 30`.
+  - Pairwise MIS. Temporal confidence is capped at `c ≤ 30`, lowered towards `c ≤ 1` in
+    proportion to the glossy share `p` of `gi_trace`. A glossy target moves with the view, and an
+    old sample confident against a one-sample current reservoir turned each swing of the target
+    ratio into a firefly (gallery view 6 under the Temporal64 camera move, #168).
   - Spatial reuse uses 1 neighbor in a 24 px disk (M4b; a second cost 0.73 ms on A4, §12).
   - At full rate the spatial result is shaded but not fed back: the history keeps each pixel's own
     temporal reservoir. Fed back, reused samples hop between pixels frame after frame and pile up
