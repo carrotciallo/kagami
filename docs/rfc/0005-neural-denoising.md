@@ -111,7 +111,7 @@ capture (Converge, then Temporal64 under TAA at native scale) and also writes de
   scale 1, no dynamic resolution), so the gallery's jittered TAA frames are dumped unchanged.
   The renderer checks this; `Session::renderView` keeps TAAU for it, unlike the internal
   Motion/Visibility/Depth readbacks.
-- The planes go to one buffer shared by the frame slots (216 MiB at 1080p), not to the
+- The planes go to one buffer shared by the frame slots (206 MiB at 1080p), not to the
   per-slot readback buffers. Two per-slot copies would exceed the 512 MiB staging budget. A
   frame's planes must be read before the next frame that requests them, which the capture
   does.
@@ -283,7 +283,43 @@ verified on Colab and later on the A3000, and measured against the same N0 harne
 
 ### 4.6 Baseline, training estimate and local smoke plan
 
-**Baseline** (hand-written denoiser): added with the N0 implementation.
+**Baseline** (hand-written denoiser, `357c2ef` + the N0 dump, RX 7900 XT, RADV Mesa 26.3.1,
+1920×1080, Temporal frame 64 under TAA at scale 1 against Converge 4096, crop seed 1). Flicker
+is over frames 57–64 of the four crops, — for moving views. The reference floor is the SDR
+RMSE between the 2048- and 4096-frame references, so the 4096 reference's own error is about
+0.58 of it. † `target` does not match (`--animate`: frozen world, no particles).
+
+| View | SDR RMSE | rel. MSE | FLIP mean | FLIP p95 | Flicker | Ref. floor |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `gallery_anisotropy` | 5.13 | 0.0086 | 0.0654 | 0.1578 | 0.0011 | 2.47 |
+| `gallery_clearcoat` | 4.58 | 0.0127 | 0.0372 | 0.0853 | 0.0009 | 1.78 |
+| `gallery_fog` | 10.73 | 0.0348 | 0.1401 | 0.2524 | 0.0029 | 3.82 |
+| `gallery_foliage` | 5.90 | 0.0221 | 0.0423 | 0.1581 | 0.0008 | 1.31 |
+| `gallery_glass` | 9.60 | 414.9228 | 0.0569 | 0.2130 | 0.0024 | 1.14 |
+| `gallery_iridescence` | 6.44 | 0.0130 | 0.0445 | 0.1238 | 0.0013 | 2.61 |
+| `gallery_metals` | 5.97 | 0.1326 | 0.0502 | 0.1739 | 0.0012 | 2.71 |
+| `gallery_night` | 16.12 | 0.5178 | 0.0820 | 0.3112 | 0.0074 | 5.46 |
+| `gallery_particles` † | 7.09 | 3.7161 | 0.0784 | 0.3703 | — | 1.19 |
+| `gallery_post_bloom` | 9.99 | 0.0131 | 0.0428 | 0.2039 | 0.0006 | 4.69 |
+| `gallery_post_dof` | 5.28 | 0.0033 | 0.0435 | 0.1389 | 0.0001 | 0.89 |
+| `gallery_post_motion` | 10.72 | 2.5344 | 0.0467 | 0.2379 | — | 4.71 |
+| `gallery_post_tiltshift` | 1.58 | 0.0009 | 0.0384 | 0.0741 | 0.0055 | 0.34 |
+| `gallery_prism` | 4.82 | 0.0121 | 0.0516 | 0.1235 | 0.0015 | 0.76 |
+| `gallery_sheen` | 4.00 | 0.0100 | 0.0324 | 0.0668 | 0.0013 | 0.61 |
+| `gallery_spotlights` | 1.45 | 0.0004 | 0.0135 | 0.0422 | 0.0016 | 1.11 |
+| `gallery_sss_decals` | 3.98 | 0.0045 | 0.0432 | 0.1163 | 0.0015 | 1.55 |
+| `gallery_sunset` | 3.34 | 0.0302 | 0.0303 | 0.1078 | 0.0002 | 1.01 |
+| `mirror0` | 3.84 | 0.0082 | 0.0481 | 0.0913 | 0.0010 | 2.84 |
+
+Readings:
+- `glass`, `particles` and `post_motion` have large relative MSE from pixels the opaque
+  denoiser never sees (refraction, particles drawn after it, motion blur against a still
+  reference); they are outside the opaque subset. `fog`'s mean remodulated `dn_temporal`
+  output is 0.94 of the final output because fog is added after remodulation.
+- In the opaque subset, `night` (16.1, floor 5.5) and `iridescence`, `metals` and `foliage`
+  (5.9–6.4) are the weakest; `spotlights` and `sunset` are near their floors.
+- `verify_dump.py` passes on all 19 views, and the NumPy LDR-FLIP equals the C++ result to
+  nine decimals on each.
 
 **Training estimate** (external review, Gemini 4 Neon, 2026-12-15). On an L4 the MLP is not
 the cost: the differentiable À-Trous and, for N1b, the 8-frame reprojection are memory-bound.
