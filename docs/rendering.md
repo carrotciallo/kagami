@@ -963,9 +963,14 @@ from cancelling two rounded values.
      the wider À-Trous steps off on GI walls.
    - The first and second luminance moments are updated here. Pixels with history length < 3 use
      a 3×3 spatial moment estimate instead, fused into this pass.
-3. **`dn_atrous` ×3** (steps 1, 2, 4): a **3×3** kernel (9 taps) at step 1, then a 5-tap cross
-   (centre 1/4, arms 3/16; 1/2 and 1/8 kept a quarter of the centre's error per step) at steps 2
-   and 4.
+3. **`dn_atrous` ×5** (steps 1, 2, 4, 8, 16): a **3×3** kernel (9 taps) at step 1, then a 5-tap
+   cross (centre 1/4, arms 3/16; 1/2 and 1/8 kept a quarter of the centre's error per step) at
+   steps 2 and 4, then 3×3 again at steps 8 and 16, where a cross leaves a visible grid.
+   - Steps 8 and 16 filter **diffuse only**. They reach ±31 px, against ±7 px before: ReSTIR
+     spatial reuse correlates the diffuse residual over tens of pixels, which shorter steps
+     left as blotches on GI-lit walls. On specular, they smeared the floor reflections of small
+     emitters (gallery_night). SDR RMSE over the seven evaluation views changed between −0.24
+     (Mirror-0 pan) and −0.01, with none worse; the A4 frame stayed within its noise (7.05 ms).
    - **Weights**:
      - plane distance;
      - normal (`pow(n·n', 64)` for diffuse; for specular `exp(−‖n − n'‖² / clamp(2α², 6.5e-4,
