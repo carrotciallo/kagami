@@ -113,6 +113,12 @@ public:
         glare_ = glare;
         vignette_ = vignette;
     }
+    /// Quality-tier transport paths of the frames renderView() draws: ray-traced subsurface
+    /// scattering (docs/rendering.md §14) and Ultra rough transmission and dispersion (§9.2).
+    void setTransport(bool subsurface, bool ultraTransmission) noexcept {
+        subsurface_ = subsurface;
+        ultraTransmission_ = ultraTransmission;
+    }
     /// DRT look of the frames renderView() draws (SDR, docs/rendering.md §10.3).
     void setLook(renderer::DrtLook look) noexcept { look_ = look; }
     /// Turns the view of the frames renderView() draws without editing the world: `current` and
@@ -163,6 +169,8 @@ private:
     float flare_ = 0.0F;
     float glare_ = 0.0F;
     float vignette_ = 0.0F;
+    bool subsurface_ = true;
+    bool ultraTransmission_ = false;
     renderer::DrtLook look_ = renderer::DrtLook::Aces;
     Quat turn_{0.0F, 0.0F, 0.0F, 1.0F};
     Quat previousTurn_{0.0F, 0.0F, 0.0F, 1.0F};
