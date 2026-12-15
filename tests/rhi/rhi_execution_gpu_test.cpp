@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Headless RHI execution GPU tests: transfer-queue upload and pass timings, abandoned command
-// lists, and device-lost fault injection with breadcrumb reports.
+// lists, device-lost fault injection with breadcrumb reports, and the hang timeout.
 
 #include "gpu_test_support.hpp"
 
@@ -170,7 +170,7 @@ TEST_CASE("device-lost fault injection produces a breadcrumb report") {
                                                 .details = {"read-invalid address 0xdead0000"}});
     const rhi::DeviceLostReport* report = device->deviceLostReport();
     REQUIRE(report != nullptr);
-    CHECK(report->injected);
+    CHECK((report->cause == rhi::DeviceLostCause::Injected));
     REQUIRE(report->lastCompleted.size() == 1);
     CHECK((report->lastCompleted[0].queue == QueueType::Graphics));
     CHECK(report->lastCompleted[0].name == "shade");
@@ -187,4 +187,29 @@ TEST_CASE("device-lost fault injection produces a breadcrumb report") {
     const auto created = device->createBuffer(rhi::BufferDesc{.size = 16});
     REQUIRE_FALSE(created.has_value());
     CHECK((created.error().code == kagami::ErrorCode::DeviceLost));
+}
+
+TEST_CASE("a wait that outlives the hang timeout enters device lost") {
+    // A timeline value nothing will signal stands in for a hung submission that the driver never
+    // reports as VK_ERROR_DEVICE_LOST (#155).
+    auto device = test::createDevice(rhi::DeviceDesc{.hangTimeoutNs = 50'000'000});
+    const rhi::SyncPoint never{.queue = QueueType::Graphics, .value = std::uint64_t{1} << 40U};
+
+    const auto bounded = device->wait(never, 1'000'000);
+    REQUIRE_FALSE(bounded.has_value());
+    CHECK((bounded.error().code == kagami::ErrorCode::Timeout));
+    CHECK(device->deviceLostReport() == nullptr);
+
+    const auto waited = device->wait(never);
+    REQUIRE_FALSE(waited.has_value());
+    CHECK((waited.error().code == kagami::ErrorCode::DeviceLost));
+    const rhi::DeviceLostReport* report = device->deviceLostReport();
+    REQUIRE(report != nullptr);
+    CHECK((report->cause == rhi::DeviceLostCause::HangTimeout));
+    CHECK(report->format().find("GPU hang suspected") != std::string::npos);
+    test::requireCleanValidation(*device);
+
+    const auto frame = device->beginFrame();
+    REQUIRE_FALSE(frame.has_value());
+    CHECK((frame.error().code == kagami::ErrorCode::DeviceLost));
 }

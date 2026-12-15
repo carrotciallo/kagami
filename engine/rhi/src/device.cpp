@@ -297,7 +297,7 @@ void Device::Impl::destroy() {
 
 Error Device::Impl::fail(VkResult result, std::string_view what) {
     if (result == VK_ERROR_DEVICE_LOST) {
-        enterDeviceLost(nullptr);
+        enterDeviceLost(DeviceLostCause::Driver, nullptr);
     }
     return vk::makeVkError(result, what);
 }
