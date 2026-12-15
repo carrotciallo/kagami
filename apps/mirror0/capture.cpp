@@ -51,6 +51,7 @@ struct Captured {
     };
     const float ev100 = world.camera().ev100;
     Result<renderer::FrameReadback> frame;
+    std::uint32_t reconstructed = 0;
     for (std::uint32_t i = 0; i < frames; ++i) {
         if (motion.animate) {
             world.tick();
@@ -71,6 +72,7 @@ struct Captured {
         if (!frame) {
             return std::unexpected(frame.error());
         }
+        reconstructed += static_cast<std::uint32_t>(session.rayReconstructionActive());
         if (dumped) {
             if (auto written = dump->write(i + 1, *frame); !written) {
                 return std::unexpected(written.error());
@@ -94,6 +96,9 @@ struct Captured {
         return std::unexpected(written.error());
     }
     const agent_mcp::LuminanceStats stats = agent_mcp::luminanceStats(frame->radiance, ev100);
+    if (mode == renderer::Accumulation::Temporal) {
+        logInfo("RR active: {}/{} temporal frames", reconstructed, frames);
+    }
     return Captured{.telemetry = std::format(
                         R"({{"frames": {}, "p50_nits": {}, "p95_nits": {}, "p99_nits": {}, )"
                         R"("max_nits": {}, "p99_relative": {}, "overdriven": {}, )"
@@ -115,9 +120,6 @@ Result<void> captureGallery(agent_mcp::Session& session, runtime::World& world,
         return makeError(ErrorCode::Io, "cannot create " + dir + ": " + error.message());
     }
     session.setExtent(kCaptureExtent);
-    // Native-resolution TAA: NoUpscale frames carry no jitter, so they would show no
-    // anti-aliasing. Converge frames ignore upscaling.
-    session.setUpscaling(renderer::Taau{.renderScale = 1.0F});
     const std::filesystem::path base = std::filesystem::path(dir) / scene;
     auto converge = captureOne(session, world, base.string() + ".converge",
                                renderer::Accumulation::Converge, convergeFrames, {}, nullptr);

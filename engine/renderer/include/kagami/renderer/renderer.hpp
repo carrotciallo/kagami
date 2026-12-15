@@ -324,7 +324,7 @@ struct FrameDesc {
     DebugView view = DebugView::Lit;
     std::uint32_t frameIndex = 0; ///< Seeds per-pixel sampling.
     Upscaling upscaling = NoUpscale{};
-    /// Request native-resolution RR for opaque Temporal frames without TAAU.
+    /// Request native-resolution RR before translucent composition, without TAAU.
     bool rayReconstruction = false;
     GiRate giRate = GiRate::Full; ///< Temporal and Mean frames; Converge frames ignore it.
     /// Ray-traced subsurface scattering (docs/rendering.md §14) on Temporal and Mean frames; the

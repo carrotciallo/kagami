@@ -239,9 +239,6 @@ Result<void> Renderer::Impl::prepareFrameHistories(const FrameDesc& frame) {
             return r;
         }
     }
-    rrRequested = frame.rayReconstruction && temporal && !upscaled && translucentDraws.empty() &&
-                  scratchParticles.empty() && device->adapter().vendorId == 0x10deU &&
-                  !has(frameReadbacks, Readback::Denoiser);
     if (!rrRequested) {
         rrActive = false;
         return {};
@@ -297,7 +294,7 @@ void Renderer::Impl::declareRayReconstruction(const CameraDesc& camera, bool res
     {
         auto pass = graph.addPass(
             "rr_evaluate", rhi::QueueType::Graphics,
-            [this, color, depth, output, &camera, reset](rg::PassContext& c) {
+            [this, color, depth, motion, output, &camera, reset](rg::PassContext& c) {
                 const Mat4 worldToView = makeViewMatrix(camera.rotation, {});
                 const float aspect =
                     static_cast<float>(frameExtent.width) / static_cast<float>(frameExtent.height);
@@ -309,7 +306,7 @@ void Renderer::Impl::declareRayReconstruction(const CameraDesc& camera, bool res
                      .specularAlbedo = c.texture(ids.signals[3]),
                      .normalRoughness = c.texture(ids.gbuffer[1]),
                      .depth = c.texture(depth),
-                     .motion = c.texture(ids.motion),
+                     .motion = c.texture(motion),
                      .output = c.texture(output),
                      .worldToView = std::bit_cast<std::array<float, 16>>(worldToView),
                      .viewToClip = std::bit_cast<std::array<float, 16>>(projection),

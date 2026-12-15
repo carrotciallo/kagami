@@ -562,6 +562,10 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
     session.setPost(options.bloom, options.flare, options.glare, options.vignette);
     session.setTransport(options.subsurface, options.ultraTransmission);
     session.setLook(options.look);
+    // Native RR replaces the gallery's 1x TAAU; denoiser dumps need the original path.
+    if (!options.rr || dumpSeed || v.device->adapter().vendorId != 0x10deU) {
+        session.setUpscaling(renderer::Taau{.renderScale = 1.0F});
+    }
     auto captured = mirror0::captureGallery(
         session, v.world, options.capture, options.scene, static_cast<std::uint32_t>(frames),
         {.animate = options.animate, .panRate = options.pan}, dumpSeed);

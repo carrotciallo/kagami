@@ -104,6 +104,9 @@ public:
     /// (Motion, Visibility, Depth); every other frame renders at the view extent.
     void setUpscaling(const renderer::Upscaling& upscaling) noexcept { upscaling_ = upscaling; }
     void setRayReconstruction(bool enabled) noexcept { rayReconstruction_ = enabled; }
+    [[nodiscard]] bool rayReconstructionActive() const noexcept {
+        return targets_.renderer->rayReconstructionActive();
+    }
     /// GI sampling rate of the frames renderView() draws (docs/rendering.md §5.2.1).
     void setGiRate(renderer::GiRate rate) noexcept { giRate_ = rate; }
     /// Bloom, lens-flare, glare and vignette intensities of the frames renderView() draws
