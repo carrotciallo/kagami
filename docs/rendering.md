@@ -693,6 +693,13 @@ Ouyang et al. 2021.
     proportion to the glossy share `p` of `gi_trace`. A glossy target moves with the view, and an
     old sample confident against a one-sample current reservoir turned each swing of the target
     ratio into a firefly (gallery view 6 under the Temporal64 camera move, #168).
+  - Boiling filter (ReSTIR GI, Ouyang et al. 2021): after temporal reuse, a reservoir whose
+    contribution `W · p̂` exceeds 256 times the mean of the other reservoirs in its 8×4 group,
+    and 4 in exposed luminance, is dropped. Temporal reuse otherwise handed one extreme sample on
+    for 20–30 frames: on the clearcoat view two reservoirs about 1000 times their neighbors left
+    3-pixel fireflies on the blue sphere, which the denoiser's firefly clamp let in because its
+    history floor rises with each frame it accepts. At 256 the filter only removes such outliers:
+    SDR RMSE stayed within ±0.04 of the unfiltered one (64 cost the anisotropy view 0.10).
   - Spatial reuse uses 1 neighbor in a 24 px disk (M4b; a second cost 0.73 ms on A4, §12). At
     full rate, a disk sample that fails the similarity test is redrawn, up to 4 tries: pixels along
     a crease otherwise lost reuse on about half their frames, where the other surface fills the
