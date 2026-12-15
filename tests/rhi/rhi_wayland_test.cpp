@@ -49,6 +49,27 @@ std::unique_ptr<platform::Window> createWindow(std::uint32_t width, std::uint32_
     return std::move(*window);
 }
 
+// The native surface must outlive the Vulkan swapchain even when a doctest assertion unwinds.
+class SwapchainCleanup {
+public:
+    SwapchainCleanup(rhi::Device& device, rhi::SwapchainHandle handle)
+        : device_(device), handle_(handle) {}
+    ~SwapchainCleanup() { reset(); }
+    SwapchainCleanup(const SwapchainCleanup&) = delete;
+    SwapchainCleanup& operator=(const SwapchainCleanup&) = delete;
+    SwapchainCleanup(SwapchainCleanup&&) = delete;
+    SwapchainCleanup& operator=(SwapchainCleanup&&) = delete;
+
+    void reset() {
+        device_.destroySwapchain(handle_);
+        handle_ = {};
+    }
+
+private:
+    rhi::Device& device_;
+    rhi::SwapchainHandle handle_;
+};
+
 /// Acquires, clears and presents one frame. Returns false for a zero-extent (skipped) frame.
 bool presentFrame(rhi::Device& device, rg::RenderGraph& graph, platform::Window& window,
                   rhi::SwapchainHandle swapchain, platform::Extent extent, float shade) {
@@ -102,6 +123,7 @@ TEST_CASE("swapchain survives extent changes, minimize and window recreation") {
                                                        .extent = {.width = 640, .height = 480},
                                                        .vsync = w % 2 == 0,
                                                        .debugName = "stress_swapchain"});
+        SwapchainCleanup cleanup(*device, swapchain.value_or(rhi::SwapchainHandle{}));
         test::unwrap(swapchain, "createSwapchain");
         CHECK((device->swapchainInfo(*swapchain).encoding == rhi::DisplayEncoding::Sdr));
         int presented = 0;
@@ -113,7 +135,7 @@ TEST_CASE("swapchain survives extent changes, minimize and window recreation") {
             }
         }
         CHECK(presented == kFramesPerExtent * (static_cast<int>(kExtents.size()) - 1));
-        device->destroySwapchain(*swapchain);
+        cleanup.reset();
         window.reset();
         test::requireCleanValidation(*device);
     }
@@ -137,6 +159,7 @@ TEST_CASE("a forced scRGB swapchain is created where the surface offers it") {
         MESSAGE(skipped);
         return;
     }
+    SwapchainCleanup cleanup(*device, *swapchain);
     const rhi::SwapchainInfo info = device->swapchainInfo(*swapchain);
     CHECK((info.encoding == rhi::DisplayEncoding::Scrgb));
     CHECK((info.format == rhi::Format::Rgba16Float));
@@ -144,7 +167,7 @@ TEST_CASE("a forced scRGB swapchain is created where the surface offers it") {
         CHECK(
             presentFrame(*device, graph, *window, *swapchain, {.width = 256, .height = 256}, 0.5F));
     }
-    device->destroySwapchain(*swapchain);
+    cleanup.reset();
     test::unwrap(device->waitIdle(), "waitIdle");
     test::requireCleanValidation(*device);
 }
@@ -158,6 +181,7 @@ TEST_CASE("an HDR10 request resolves to a supported encoding") {
                            .extent = {.width = 256, .height = 256},
                            .preferredEncoding = rhi::DisplayEncoding::Hdr10});
     test::unwrap(swapchain, "createSwapchain");
+    SwapchainCleanup cleanup(*device, *swapchain);
     const rhi::SwapchainInfo info = device->swapchainInfo(*swapchain);
     if (info.encoding == rhi::DisplayEncoding::Hdr10) {
         CHECK((info.format == rhi::Format::A2b10g10r10Unorm));
@@ -178,7 +202,7 @@ TEST_CASE("an HDR10 request resolves to a supported encoding") {
         CHECK(
             presentFrame(*device, graph, *window, *swapchain, {.width = 256, .height = 256}, 0.5F));
     }
-    device->destroySwapchain(*swapchain);
+    cleanup.reset();
     window.reset();
     test::requireCleanValidation(*device);
 }
@@ -192,6 +216,7 @@ TEST_CASE("A27: a failed swapchain rebuild stays out of the acquire path") {
                                                    .extent = {.width = 256, .height = 256},
                                                    .debugName = "fault_swapchain"});
     test::unwrap(swapchain, "createSwapchain");
+    SwapchainCleanup cleanup(*device, *swapchain);
     platform::Extent extent{.width = 256, .height = 256};
     CHECK(presentFrame(*device, graph, *window, *swapchain, extent, 0.5F));
     constexpr std::array kFaults{rhi::SwapchainFault::CreateChain,
@@ -214,7 +239,7 @@ TEST_CASE("A27: a failed swapchain rebuild stays out of the acquire path") {
         CHECK(device->swapchainInfo(*swapchain).imageCount >= 2);
         test::requireCleanValidation(*device);
     }
-    device->destroySwapchain(*swapchain);
+    cleanup.reset();
     window.reset();
     test::unwrap(device->waitIdle(), "waitIdle");
     test::requireCleanValidation(*device);
