@@ -470,7 +470,9 @@ sky pixels already include it.
   `distance(w) = s · ((1 + R/s)^{w/N} − 1)` with `s = 1 m`, `R = 100 m`. Each froxel stores
   its source towards the camera, `albedo · ∫ p L_in` (exposed; alpha: frames in its history),
   and the luminance bands 0 and 1 of `albedo · L_in` from its NEE samples (xyz: band-1 vector,
-  w: band 0), each in a ping-pong Rgba16F volume.
+  w: band 0), each in a ping-pong Rgba16F volume, plus band 0 of the luminance of
+  `albedo · L_in` from its phase-sampled ray (`E[lum / (4π q)]`, the indirect and multiple
+  scattering averaged over directions) in a ping-pong R16F volume (3.7 MB for both at High).
 - **Participating medium**: the `Fog` resource (density, height falloff, albedo, Henyey–Greenstein
   `g`). The extinction is the closed form of §3.3 everywhere; only the in-scattering is volumetric.
 - **In-scattering** (`fog_inject`, after `cache_resolve`): per froxel per frame, at a jittered
@@ -503,10 +505,15 @@ sky pixels already include it.
   feedback reads the source the same way, towards the scattering froxel. The NEE part of `S`
   takes its phase along the segment: the bands are read as an isotropic part plus one light along
   the band-1 vector with the same band 1, exact for a single directional light. The rest (indirect
-  and multiple scattering) keeps its value towards the camera; the color is the camera source's.
-  Turning that rest by its own band 1 was tried and measured worse: its estimate is far noisier
-  and blurs the lobe. That rest is the main remaining bias. In the M7 view lit from behind the
-  camera, High scores 0.148 (0.209 with the source towards the camera everywhere).
+  and multiple scattering) keeps its value towards the camera, but no less than its band 0: the
+  camera direction can miss indirect light that other directions see. The color is the camera
+  source's. In the M7 view lit from behind the camera, High scores 0.125 (Medium 0.126) with
+  that floor, 0.150 without it, and 0.209 with the source towards the camera everywhere; the
+  regular gate stays at 0.058 and gallery view 10 RMSE goes 9.09 → 9.03, at no measurable
+  `fog_inject` cost. Turning the rest by its own band 1 was measured twice: in place of the camera
+  value it is far noisier and blurs the lobe; as a band-1 correction on top of it
+  (`rest + g · b · (u − view)`) it scores 0.145 in that view and fails the gate (0.0607). That
+  rest is the main remaining bias.
 - **Fog-lit surfaces** (`cache_update`, §5.1): each training segment is attenuated by the fog and
   adds the NEE part of the previous frame's froxel source along it, so the cache, and through it
   the fog's own indirect rays and every secondary GI bounce, holds the light that sunlit fog

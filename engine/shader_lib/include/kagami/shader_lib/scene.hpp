@@ -38,7 +38,7 @@ inline constexpr std::uint32_t kFrameIndirectLighting = 1U << 1U;
 inline constexpr std::uint32_t kFrameAtmosphere = 1U << 2U;
 /// Some instance carries kTlasMaskTransmissive: real-time shadow rays run the docs/rendering.md §9.5 attenuation loop.
 inline constexpr std::uint32_t kFrameTransmissive = 1U << 3U;
-/// The froxel fog volume (fogScattering, fogSource, fogSourceDirection) holds this frame's fog (docs/rendering.md §4.5).
+/// The froxel fog volume (fogScattering, fogSource, fogSourceDirection, fogSourceIndirect) holds this frame's fog (docs/rendering.md §4.5).
 inline constexpr std::uint32_t kFrameFroxelFog = 1U << 4U;
 /// Ultra tier (docs/rendering.md §9.2): the translucent pass traces 4 refracted paths through rough transmission and 3 dispersed ones, one per channel.
 inline constexpr std::uint32_t kFrameUltraTransmission = 1U << 5U;
@@ -477,7 +477,7 @@ struct FrameConstants {
     std::uint32_t fogSource; ///< With kFrameFroxelFog: gSampledTextures3D slot, albedo times the in-scattered radiance towards the camera (rgb, exposed) per froxel.
     std::uint32_t fogSampler; ///< With kFrameFroxelFog: linear, clamp-to-edge sampler for the fog volumes.
     std::uint32_t fogSourceDirection; ///< With kFrameFroxelFog: gSampledTextures3D slot, the luminance bands of albedo times the NEE light per froxel (xyz: band 1, w: band 0, exposed), which turn fogSource towards other directions (docs/rendering.md §4.5).
-    std::uint32_t padding;
+    std::uint32_t fogSourceIndirect; ///< With kFrameFroxelFog: gSampledTextures3D slot, the band-0 luminance (r, exposed) of albedo times the indirect and multiply scattered light per froxel, its average over directions (docs/rendering.md §4.5).
 };
 
 static_assert(kIsGpuPod<FrameConstants>);
@@ -532,7 +532,7 @@ static_assert(offsetof(FrameConstants, fogScattering) == 540);
 static_assert(offsetof(FrameConstants, fogSource) == 544);
 static_assert(offsetof(FrameConstants, fogSampler) == 548);
 static_assert(offsetof(FrameConstants, fogSourceDirection) == 552);
-static_assert(offsetof(FrameConstants, padding) == 556);
+static_assert(offsetof(FrameConstants, fogSourceIndirect) == 556);
 
 /// Output of the pick pass. `position` is camera-relative; the CPU adds the origin in double.
 struct PickResult {
@@ -777,7 +777,7 @@ inline constexpr std::array<reflect::FieldInfo, 51> kFrameConstantsFields{{
     {.name = "fogSource", .kind = reflect::FieldKind::UInt32, .offset = 544, .size = 4, .count = 0},
     {.name = "fogSampler", .kind = reflect::FieldKind::UInt32, .offset = 548, .size = 4, .count = 0},
     {.name = "fogSourceDirection", .kind = reflect::FieldKind::UInt32, .offset = 552, .size = 4, .count = 0},
-    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 556, .size = 4, .count = 0},
+    {.name = "fogSourceIndirect", .kind = reflect::FieldKind::UInt32, .offset = 556, .size = 4, .count = 0},
 }};
 inline constexpr reflect::TypeInfo kFrameConstantsInfo{.name = "FrameConstants", .size = 560, .alignment = 8, .fields = kFrameConstantsFields};
 
