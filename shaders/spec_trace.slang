@@ -29,12 +29,15 @@ import "common/sampling.slang";
 
 static const float kSpecTextureLod = 0.0;
 static const float kFootprintCells = 6.0;
+static const float kGlossyFootprintCells = 12.0;
 
 // The cache lookup jitter for hit x (vertexIndirect), meters: the reflection's ray cone at x, from
 // the pixel cone widened by the receiver's curvature (twice the geometric normal change to the
 // neighbouring pixels) and by the sampled lobe, against kFootprintCells cells of x's level
-// (docs/rendering.md §5.1). A narrower cone reads one cell for many pixels and frames: a mirror
-// shows the cells of a sparsely trained region as stable blobs (#120).
+// (kGlossyFootprintCells for a sampled glossy lobe; docs/rendering.md §5.1). A narrower cone
+// reads one cell for many pixels and frames: a mirror shows the cells of a sparsely trained region
+// as stable blobs (#120), and a convex glossy reflector shows their slowly drifting errors, which
+// correlate over several cells, as bright patches (#183).
 float lookupJitter(FrameConstants* frame, uint2 pixel, DiReceiver r, PathVertex x, float lobeSpread)
 {
     float2 center = float2(pixel) + 0.5;
@@ -51,7 +54,8 @@ float lookupJitter(FrameConstants* frame, uint2 pixel, DiReceiver r, PathVertex 
     }
     float t = length(x.position - r.position);
     float width = pixelSpread * length(r.position) + (pixelSpread + 2.0 * curvature + lobeSpread) * t;
-    float cells = kFootprintCells * kCacheCellSize * exp2(float(cacheBaseLevel(x.position)));
+    float cells = (lobeSpread > 0.0 ? kGlossyFootprintCells : kFootprintCells) * kCacheCellSize *
+                  exp2(float(cacheBaseLevel(x.position)));
     return 0.5 * max(cells - width, 0.0);
 }
 
