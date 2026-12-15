@@ -10,6 +10,8 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstdint>
 #include <span>
 #include <string>
@@ -20,6 +22,109 @@ namespace rg = kagami::rg;
 namespace test = kagami::test;
 using rhi::PipelineStage;
 using rhi::QueueType;
+
+TEST_CASE("ray reconstruction reads back a constant HDR field on a required NGX device") {
+    if (test::environmentValue("KAGAMI_REQUIRE_RR") != "1") {
+        return;
+    }
+    auto device = test::createDevice();
+    constexpr std::uint32_t kWidth = 1280;
+    constexpr std::uint32_t kHeight = 720;
+    constexpr std::size_t kPixels = static_cast<std::size_t>(kWidth) * kHeight;
+    constexpr auto kBytes = kPixels * 4 * sizeof(float);
+    const auto upload = test::value(device->createBuffer({.size = kBytes * 6,
+                                                          .usage = rhi::BufferUsage::TransferSrc,
+                                                          .location = rhi::MemoryLocation::Upload}),
+                                    "upload");
+    const auto readback =
+        test::value(device->createBuffer({.size = kBytes,
+                                          .usage = rhi::BufferUsage::TransferDst,
+                                          .location = rhi::MemoryLocation::Readback}),
+                    "readback");
+    using rhi::Format;
+    using Usage = rhi::TextureUsage;
+    using Layout = rhi::TextureLayout;
+    using rhi::Access;
+    constexpr std::array kFormats{Format::Rgba32Float, Format::Rgba32Float, Format::Rgba32Float,
+                                  Format::Rgba32Float, Format::R32Float,    Format::Rg32Float,
+                                  Format::Rgba32Float};
+    std::array<rhi::TextureHandle, 7> textures{};
+    for (std::size_t i = 0; i < textures.size(); ++i) {
+        const auto usage =
+            i == 6 ? Usage::Storage | Usage::TransferSrc : Usage::Sampled | Usage::TransferDst;
+        textures.at(i) = test::value(
+            device->createTexture(
+                {.width = kWidth, .height = kHeight, .format = kFormats.at(i), .usage = usage}),
+            "texture");
+    }
+    std::vector<float> planes(kPixels * 24);
+    for (std::size_t i = 0; i < kPixels; ++i) {
+        for (std::size_t c = 0; c < 3; ++c) {
+            planes.at((i * 4) + c) = 0.2F;
+            planes.at((kPixels * 4) + (i * 4) + c) = 0.5F;
+            planes.at((kPixels * 8) + (i * 4) + c) = 0.04F;
+        }
+        planes.at((kPixels * 12) + (i * 4) + 2) = 1.0F;
+        planes.at((kPixels * 12) + (i * 4) + 3) = 0.4F;
+        planes.at((kPixels * 16) + i) = 2.0F;
+    }
+    test::upload<float>(*device, upload, planes);
+    test::unwrap(device->beginFrame(), "beginFrame");
+    auto list = test::value(device->beginCommandList(QueueType::Graphics), "list");
+    constexpr rhi::StageAccess kWrite{PipelineStage::Copy, Access::TransferWrite};
+    constexpr rhi::StageAccess kSample{PipelineStage::ComputeShader, Access::ShaderSampledRead};
+    constexpr rhi::StageAccess kStorage{PipelineStage::ComputeShader, Access::ShaderStorageWrite};
+    for (std::size_t i = 0; i < 6; ++i) {
+        const auto tex = textures.at(i);
+        list.barrier({}, {},
+                     std::array{rhi::TextureBarrier{
+                         tex, {}, kWrite, Layout::Undefined, Layout::TransferDst}});
+        list.copyBufferToTexture(upload, i * kBytes, tex);
+        list.barrier({}, {},
+                     std::array{rhi::TextureBarrier{tex, kWrite, kSample, Layout::TransferDst,
+                                                    Layout::ShaderReadOnly}});
+    }
+    list.barrier({}, {},
+                 std::array{rhi::TextureBarrier{
+                     textures[6], {}, kStorage, Layout::Undefined, Layout::General}});
+    const rhi::CommandList::RayReconstruction frame{
+        textures[0],
+        textures[1],
+        textures[2],
+        textures[3],
+        textures[4],
+        textures[5],
+        textures[6],
+        {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1},
+        {1, 0, 0, 0, 0, 1.77778F, 0, 0, 0, 0, -1, -1, 0, 0, -0.1F, 0}};
+    REQUIRE(list.tryRayReconstruction(frame));
+    list.barrier({}, {},
+                 std::array{rhi::TextureBarrier{textures[6],
+                                                kStorage,
+                                                {PipelineStage::Copy, Access::TransferRead},
+                                                Layout::General,
+                                                Layout::TransferSrc}});
+    list.copyTextureToBuffer(textures[6], 0, readback, 0);
+    const auto point = test::value(
+        device->submit({.queue = QueueType::Graphics, .commandLists = std::span{&list, 1}}),
+        "submit");
+    test::unwrap(device->wait(point), "wait");
+    const auto result = test::readback<float>(*device, readback);
+    double total = 0.0;
+    for (std::size_t i = 0; i < kPixels; ++i) {
+        total += result.at(i * 4) + result.at((i * 4) + 1) + result.at((i * 4) + 2);
+    }
+    const double mean = total / (3.0 * kPixels);
+    CHECK(std::abs(mean - 0.2) < 0.04);
+    test::unwrap(device->resetRayReconstruction(), "reset");
+    for (const auto texture : textures) {
+        device->destroyTexture(texture);
+    }
+    device->destroyBuffer(upload);
+    device->destroyBuffer(readback);
+    test::unwrap(device->waitIdle(), "waitIdle");
+    test::requireCleanValidation(*device);
+}
 
 TEST_CASE("resetting inactive ray reconstruction preserves frame recording") {
     auto device = test::createDevice();
