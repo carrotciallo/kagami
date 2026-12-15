@@ -151,7 +151,7 @@ ctest --preset msvc-dev
 ├── engine/      # L0–L2 modules, physics, runtime (ECS, assets, replay, scripting), renderer and agent_mcp
 ├── shaders/     # Slang pass and kernel modules
 ├── apps/        # kagami_mirror0 viewer and kagami_render_demo offscreen diagnostics
-├── tools/       # schema generator and offline asset cooker
+├── tools/       # schema generator, offline asset cooker, denoiser dataset scripts (Python + NumPy, optional)
 ├── assets/      # source-format Mirror-0 sample recipes and scene; bundled Noto fonts
 ├── tests/       # Unit, determinism, Slang ABI, layering, Wayland, headless Vulkan validation suites; goldens in tests/data/
 ├── cmake/       # Compiler flags, pinned FetchContent deps, Slang rules, layering/SPDX checks
@@ -170,6 +170,7 @@ ctest --preset msvc-dev
 - [docs/render_graph.md](./docs/render_graph.md) — Declarative Render Graph design
 - [docs/rfc/0001-mirror-0-review.md](./docs/rfc/0001-mirror-0-review.md) — Mirror-0 go/no-go review with measured evidence
 - [docs/rfc/0002-native-performance.md](./docs/rfc/0002-native-performance.md) — Native-resolution performance: measured baseline, 4K targets, literature and plan (draft)
+- [docs/rfc/0005-neural-denoising.md](./docs/rfc/0005-neural-denoising.md) — Learned denoiser research track: cost model, dataset dump, hand-written baseline and gates (draft)
 
 ---
 

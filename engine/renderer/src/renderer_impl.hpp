@@ -344,7 +344,8 @@ struct FrameIds {
     std::array<rg::TextureId, 4> gbuffer; ///< position, normal, geometric, albedo
     /// diffuse, specular, diffuseAlbedo, specularAlbedo, emission (gpu::SignalSlots).
     std::array<rg::TextureId, 5> signals;
-    rg::TextureId direct; ///< Converge: the reference_pt sample.
+    rg::TextureId direct;          ///< Converge: the reference_pt sample.
+    rg::BufferId denoiserReadback; ///< Readback::Denoiser planes (readback.cpp).
     std::array<rg::TextureId, kDenoiserTextureCount> denoiserIn;  ///< Previous frame.
     std::array<rg::TextureId, kDenoiserTextureCount> denoiserOut; ///< This frame.
     /// À-Trous ping-pong: [buffer][diffuse, specular]; dn_temporal writes buffer 0.
@@ -587,6 +588,9 @@ struct Renderer::Impl {
     platform::Extent nativeExtent;         ///< Target extent; frameExtent without upscaling.
     std::array<std::uint32_t, 2> nativeGroups{};
     ReadbackRequest readback;
+    Readback frameReadbacks = Readback::None; ///< The declared frame's FrameTarget::readbacks.
+    rhi::BufferHandle denoiserReadback;       ///< Shared by the frame slots (Readback::Denoiser).
+    std::uint64_t denoiserReadbackCapacity = 0;
 
     // Per-frame push constants, written while declaring and read by pass callbacks.
     gpu::AccumulateParams accumulateMode{};
@@ -735,14 +739,21 @@ private:
         DisplayTransform transform;
         std::uint64_t acesAddress = 0;
     };
-    /// Validates the target and resolves its display transform and AcesParams.
-    [[nodiscard]] Result<OutputSetup> prepareOutput(const FrameTarget& target);
+    /// Validates the target, sizes the denoiser readback and resolves the display transform
+    /// and AcesParams.
+    [[nodiscard]] Result<OutputSetup> prepareOutput(const FrameDesc& frame,
+                                                    const FrameTarget& target);
     void declareOutput(const FrameDesc& frame, const FrameTarget& target,
                        const OutputSetup& output);
     /// After a frame executes: marks what it wrote and flips the history parity.
     void commitHistories(Accumulation accumulation);
     [[nodiscard]] Result<ReadbackLayout> declareReadbacks(const FrameTarget& target,
                                                           FrameSlot& slot);
+    /// Readback::Denoiser: checks the frame and sizes the shared buffer for `extent`.
+    [[nodiscard]] Result<void> ensureDenoiserReadback(const FrameDesc& frame,
+                                                      platform::Extent extent);
+    /// Readback::Denoiser: copies the denoiser's inputs; called right after dn_temporal.
+    void declareDenoiserReadback();
 };
 
 /// Bindless storage slot of a graph texture.

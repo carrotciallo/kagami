@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "capture.hpp"
 
+#include "denoiser_dump.hpp"
+
 #include <kagami/agent_mcp/perception.hpp>
 #include <kagami/core/log.hpp>
 #include <kagami/platform/system.hpp>
@@ -10,7 +12,9 @@
 #include <cstring>
 #include <filesystem>
 #include <format>
+#include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace kagami::mirror0 {
@@ -25,13 +29,19 @@ namespace {
     return platform::writeFileAtomic(path, *png);
 }
 
-/// Renders `frames` frames from a history reset and writes the last one's two PNGs; returns its
-/// luminance telemetry as a JSON object. Moves the world and turns the view as `motion` says;
-/// the pan turns only the rendered view (Session::setViewTurn), so renderer histories survive.
-[[nodiscard]] Result<std::string> captureOne(agent_mcp::Session& session, runtime::World& world,
-                                             const std::filesystem::path& stem,
-                                             renderer::Accumulation mode, std::uint32_t frames,
-                                             CaptureMotion motion) {
+struct Captured {
+    std::string telemetry;        ///< Luminance telemetry of the last frame, a JSON object.
+    renderer::FrameReadback last; ///< The last frame's Radiance and Display readbacks.
+};
+
+/// Renders `frames` frames from a history reset and writes the last one's two PNGs. Moves the
+/// world and turns the view as `motion` says; the pan turns only the rendered view
+/// (Session::setViewTurn), so renderer histories survive. With `dump`, the last kDumpFrames
+/// frames also read back the denoiser inputs and are written to it.
+[[nodiscard]] Result<Captured> captureOne(agent_mcp::Session& session, runtime::World& world,
+                                          const std::filesystem::path& stem,
+                                          renderer::Accumulation mode, std::uint32_t frames,
+                                          CaptureMotion motion, const DenoiserDump* dump) {
     // Frame i is (frames - 1 - i) ticks before the scene camera's pose.
     const auto turn = [&](std::uint32_t i) {
         const float ticksBefore = static_cast<float>(frames) - static_cast<float>(i + 1);
@@ -46,12 +56,21 @@ namespace {
             world.tick();
         }
         session.setViewTurn(turn(i), turn(i == 0 ? 0 : i - 1));
-        const renderer::Readback readbacks =
+        const bool dumped = dump != nullptr && i + kDumpFrames >= frames;
+        renderer::Readback readbacks =
             i + 1 == frames ? renderer::Readback::Radiance | renderer::Readback::Display
                             : renderer::Readback::None;
+        if (dumped) {
+            readbacks = readbacks | renderer::Readback::Radiance | renderer::Readback::Denoiser;
+        }
         frame = session.renderView(readbacks, {0, 0}, mode, i == 0);
         if (!frame) {
             return std::unexpected(frame.error());
+        }
+        if (dumped) {
+            if (auto written = dump->write(i + 1, *frame); !written) {
+                return std::unexpected(written.error());
+            }
         }
     }
     session.setViewTurn(Quat{0.0F, 0.0F, 0.0F, 1.0F}, Quat{0.0F, 0.0F, 0.0F, 1.0F});
@@ -71,18 +90,21 @@ namespace {
         return std::unexpected(written.error());
     }
     const agent_mcp::LuminanceStats stats = agent_mcp::luminanceStats(frame->radiance, ev100);
-    return std::format(R"({{"frames": {}, "p50_nits": {}, "p95_nits": {}, "p99_nits": {}, )"
-                       R"("max_nits": {}, "p99_relative": {}, "overdriven": {}, )"
-                       R"("non_finite_pixels": {}}})",
-                       frames, stats.p50, stats.p95, stats.p99, stats.max, stats.p99Relative,
-                       stats.overdriven, stats.nonFinite);
+    return Captured{.telemetry = std::format(
+                        R"({{"frames": {}, "p50_nits": {}, "p95_nits": {}, "p99_nits": {}, )"
+                        R"("max_nits": {}, "p99_relative": {}, "overdriven": {}, )"
+                        R"("non_finite_pixels": {}}})",
+                        frames, stats.p50, stats.p95, stats.p99, stats.max, stats.p99Relative,
+                        stats.overdriven, stats.nonFinite),
+                    .last = std::move(*frame)};
 }
 
 } // namespace
 
 Result<void> captureGallery(agent_mcp::Session& session, runtime::World& world,
                             const std::string& dir, std::string_view scene,
-                            std::uint32_t convergeFrames, CaptureMotion motion) {
+                            std::uint32_t convergeFrames, CaptureMotion motion,
+                            std::optional<std::uint32_t> denoiserSeed) {
     std::error_code error;
     std::filesystem::create_directories(dir, error);
     if (error) {
@@ -94,13 +116,30 @@ Result<void> captureGallery(agent_mcp::Session& session, runtime::World& world,
     session.setUpscaling(renderer::Taau{.renderScale = 1.0F});
     const std::filesystem::path base = std::filesystem::path(dir) / scene;
     auto converge = captureOne(session, world, base.string() + ".converge",
-                               renderer::Accumulation::Converge, convergeFrames, {});
+                               renderer::Accumulation::Converge, convergeFrames, {}, nullptr);
     if (!converge) {
         return std::unexpected(converge.error());
     }
+    std::optional<DenoiserDump> dump;
+    if (denoiserSeed) {
+        auto created = DenoiserDump::create(DumpView{.dir = base.string() + ".dn",
+                                                     .scene = std::string(scene),
+                                                     .seed = *denoiserSeed,
+                                                     .frames = kGalleryTemporalFrames,
+                                                     .ev100 = world.camera().ev100,
+                                                     .verticalFov = world.camera().verticalFov,
+                                                     .panRate = motion.panRate,
+                                                     .animate = motion.animate},
+                                            std::move(converge->last));
+        if (!created) {
+            return std::unexpected(created.error());
+        }
+        dump.emplace(std::move(*created));
+    }
     // The first Temporal frame resets the history, as a camera cut does.
-    auto temporal = captureOne(session, world, base.string() + ".temporal64",
-                               renderer::Accumulation::Temporal, kGalleryTemporalFrames, motion);
+    auto temporal =
+        captureOne(session, world, base.string() + ".temporal64", renderer::Accumulation::Temporal,
+                   kGalleryTemporalFrames, motion, dump ? &*dump : nullptr);
     if (!temporal) {
         return std::unexpected(temporal.error());
     }
@@ -109,7 +148,7 @@ Result<void> captureGallery(agent_mcp::Session& session, runtime::World& world,
                     R"("converge": {}, "temporal64": {}}})"
                     "\n",
                     scene, kCaptureExtent.width, kCaptureExtent.height, world.camera().ev100,
-                    *converge, *temporal);
+                    converge->telemetry, temporal->telemetry);
     if (auto written =
             platform::writeFileAtomic(base.string() + ".json", std::as_bytes(std::span(json)));
         !written) {

@@ -8,7 +8,7 @@
 //                  [--memory 8gb|12gb] [--assets DIR] [--shaders DIR] [--scene NAME]
 //                  [--bloom X] [--flare X] [--glare X] [--vignette X] [--look aces|agx]
 //                  [--drt hdr500|hdr1000|hdr2000|hdr4000|hdr1000-rec2020|matched]
-//                  [--capture DIR [--animate] [--pan X]]
+//                  [--capture DIR [--animate] [--pan X] [--dump-denoiser SEED]]
 //
 // --assets names a kagami_cook output holding the "mirror0" scene (default: the build tree's
 // cook of assets/mirror0, made by the kagami_mirror0_assets target). Re-cooking while the viewer
@@ -22,6 +22,8 @@
 // With --animate, each Temporal frame runs one simulation tick (particles, moving bodies); the
 // Converge frames always see a frozen world. --pan X yaws the camera at X rad/s over the Temporal
 // frames (at most 2 pi), ending at the scene camera, so the capture shows camera motion blur.
+// --dump-denoiser also writes the denoiser dataset of docs/rfc/0005-neural-denoising.md §4.2
+// to DIR/<scene>.dn/, its crops placed by SEED.
 //
 // --perf renders the A4 measurement scene offscreen at 2560x1440 (TAAU with dynamic resolution
 // from at most 1920x1080) and fails when the memory budget or, on the RX 7900 XT reference GPU,
@@ -102,7 +104,8 @@ struct Options {
     std::string assets = KAGAMI_MIRROR0_ASSET_DIR;
     std::string shaders = KAGAMI_SHADER_DIR;
     std::string scene = "mirror0";
-    std::string capture; ///< Gallery output directory; empty: no capture.
+    std::string capture;  ///< Gallery output directory; empty: no capture.
+    std::string dumpSeed; ///< --capture: the denoiser dump's seed; empty: no dump.
 };
 
 template <typename T>
@@ -198,6 +201,9 @@ template <typename T>
     }
     if (arg == "--capture") {
         return &options.capture;
+    }
+    if (arg == "--dump-denoiser") {
+        return &options.dumpSeed;
     }
     return nullptr;
 }
@@ -541,13 +547,20 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
     if (frames > mirror0::kGalleryConvergeFrames) {
         return makeError(ErrorCode::InvalidArgument, "--capture takes at most 4096 frames");
     }
+    std::optional<std::uint32_t> dumpSeed;
+    if (!options.dumpSeed.empty()) {
+        dumpSeed = parseNumber<std::uint32_t>(options.dumpSeed);
+        if (!dumpSeed) {
+            return makeError(ErrorCode::InvalidArgument, "bad value for --dump-denoiser");
+        }
+    }
     session.setGiRate(options.giRate);
     session.setPost(options.bloom, options.flare, options.glare, options.vignette);
     session.setTransport(options.subsurface, options.ultraTransmission);
     session.setLook(options.look);
-    auto captured = mirror0::captureGallery(session, v.world, options.capture, options.scene,
-                                            static_cast<std::uint32_t>(frames),
-                                            {.animate = options.animate, .panRate = options.pan});
+    auto captured = mirror0::captureGallery(
+        session, v.world, options.capture, options.scene, static_cast<std::uint32_t>(frames),
+        {.animate = options.animate, .panRate = options.pan}, dumpSeed);
     if (!captured) {
         return captured;
     }
@@ -635,6 +648,10 @@ int main(int argc, char** argv) {
     }
     if (options->offscreen && options->frames == 0 && !options->mcp && options->capture.empty()) {
         kagami::logError("--offscreen needs --frames, --mcp or --capture");
+        return 2;
+    }
+    if (!options->dumpSeed.empty() && options->capture.empty()) {
+        kagami::logError("--dump-denoiser needs --capture");
         return 2;
     }
     if (auto result = run(*options); !result) {

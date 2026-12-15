@@ -72,6 +72,8 @@ vk_apidump*.html
 .cache/
 .clangd/
 .ccls-cache/
+__pycache__/
+*.py[co]
 .vscode/
 .idea/
 .vs/
