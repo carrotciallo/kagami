@@ -172,6 +172,8 @@ float4 refractionAnchor(FrameConstants* frame, uint instance, float3 position, b
 static const uint kChainSurface = 0;    // x itself; no ray.
 static const uint kChainMirror = 1;     // Mirror lobes trace their exact reflection: one segment.
 static const uint kChainRefraction = 2; // Paths through the dielectric interfaces behind x.
+// Alpha-blended surfaces one chain may pass through on top of its interfaces.
+static const uint kMaxBlendPasses = 4;
 
 // Light x sends towards the camera, as three chains of segments. Mirror lobes trace their exact
 // reflection, which collects emitters by hitting them; NEE covers the rest (as ReSTIR DI and
@@ -269,10 +271,12 @@ float3 translucentRadiance(FrameConstants* frame, PathVertex x, inout Random ran
         // the image the surface shows, not a stray reflection (that pixel gets none).
         bool anchoring = chain == kChainRefraction;
         float bsdfPdf = 0.0; // Of `direction`, where NEE sampled its lights too (mirrorEmission).
+        uint passes = 0;     // Alpha-blended surfaces passed through, which add segments.
         for (uint i = 0; i < segments; ++i)
         {
             PathVertex y;
-            bool terminal = chain >= kChainRefraction && i == kMaxRefractionInterfaces;
+            uint interfaces = i - passes;
+            bool terminal = chain >= kChainRefraction && interfaces == kMaxRefractionInterfaces;
             uint mask = terminal ? kRayMaskAll & ~kTlasMaskTransmissive : kRayMaskAll;
             bool found = traceVertex(frame, origin, direction, 0.0, mask, y);
             sum += throughput * mirrorEmission(frame, origin, direction, found, y, bsdfPdf);
@@ -283,6 +287,23 @@ float3 translucentRadiance(FrameConstants* frame, PathVertex x, inout Random ran
             if (!found)
             {
                 break;
+            }
+            // Alpha-blended surfaces pass with probability 1 - alpha, as in the reference (§9.1):
+            // shaded as opaque, the alpha vase behind the glass sphere of gallery_glass went dark.
+            // The surface anchors either way, so the history follows one image, not a coin flip.
+            uint record = frame.instances[y.instance].material;
+            if ((frame.materials[record].flags & kMaterialAlphaModeMask) == kAlphaModeBlend &&
+                passes < kMaxBlendPasses && random.next() >= y.material.alpha)
+            {
+                if (anchoring)
+                {
+                    anchor = refractionAnchor(frame, y.instance, y.position, false);
+                    anchoring = false;
+                }
+                ++passes;
+                ++segments;
+                origin = offsetRayOrigin(y.position, -y.geometric);
+                continue;
             }
             if (channel != kAllChannels && y.material.dispersion > 0.0 && y.lobes.dielectric > 0.0)
             {
@@ -331,7 +352,7 @@ float3 translucentRadiance(FrameConstants* frame, PathVertex x, inout Random ran
             throughput *= bs.weight;
             anchoring = anchoring && !(bs.delta && bs.pdf < 0.5);
             // No roulette before the anchor: it would leave pixels without one at random.
-            if (!anchoring && i + 1 >= kRefractionRouletteInterface)
+            if (!anchoring && interfaces + 1 >= kRefractionRouletteInterface)
             {
                 float survive = saturate(max(throughput.x, max(throughput.y, throughput.z)));
                 if (random.next() >= survive)

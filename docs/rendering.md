@@ -1215,6 +1215,11 @@ is undefined; order-independent transparency is out of scope. `reactive = max(α
 
 The nearest refracting surface of each pixel traces a bounded inline `RayQuery` path:
 - **Interfaces**: up to 8 at High, then one terminal ray past transmissive instances; 2 at Medium.
+- **Alpha-blended surfaces** along the refraction and mirror chains pass with probability `1 − α`,
+  as in the reference, up to 4 per chain on top of the interface count. Either way the surface
+  becomes the refraction anchor, so the history follows one image instead of a per-frame choice.
+  Shaded as opaque, the alpha vase behind the glass sphere of `gallery_glass` rendered dark
+  (#168).
 - **First interface**: traces both reflection and refraction. Deeper interfaces pick one
   stochastically by Fresnel.
 - **TIR**: when `sin θ_t > 1`, the path reflects with weight 1.
