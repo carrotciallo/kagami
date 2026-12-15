@@ -440,6 +440,9 @@ struct DenoiserReadback {
     std::vector<float> position;           ///< Camera-relative xyz; w distance (0 = empty).
     std::vector<float> motion;             ///< Surface motion in pixels, RG.
     std::vector<std::uint32_t> visibility; ///< VisBuffer RG: instance, meshlet << 7 | triangle.
+    /// The last À-Trous iteration's output, dn_stabilize's input: rgb, w standard deviation.
+    std::vector<std::uint16_t> filteredDiffuse;
+    std::vector<std::uint16_t> filteredSpecular;
 };
 
 struct FrameReadback {

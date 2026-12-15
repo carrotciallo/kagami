@@ -190,6 +190,9 @@ void Renderer::Impl::declareDenoiser(bool reset) {
         write(pass, ids.dnScratch.at(1 - source));
     }
     constexpr std::size_t kFiltered = kAtrousSteps.size() % 2;
+    if (has(frameReadbacks, Readback::Denoiser)) {
+        declareFilteredReadback(kFiltered);
+    }
     {
         auto pass =
             graph.addPass("dn_stabilize", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
