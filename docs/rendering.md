@@ -76,7 +76,7 @@ nominal scale (High: 0.75 of native). Dynamic resolution only lowers the scale f
 | `history_reset` | R8Uint | `HistoryResetMask`. Written only by `visbuffer`. Resets denoiser and TAAU history |
 | `reactive` | R8Unorm | `ReactiveMask`. Written only by `translucent` (MAX blend). Read only by `taau` |
 | `position` | Rgba32F | Camera-relative. Kept (Charter §6.3); depth reconstruction is a 7b memory item |
-| `normal_roughness` | Rgba16F | Octahedral shading normal, roughness, and the octahedral geometric normal packed as 2× snorm8 in the last channel's bits via `asfloat16` |
+| `normal_roughness` | Rgba16F | Octahedral shading normal, roughness, and the octahedral geometric normal packed as 2× snorm8 in the last channel's bits via `asfloat16`. The roughness is the specular guide of the denoiser and of ray reconstruction. For a coated material it is the smoother of base and coat, kept at or above `kMirrorRoughness` unless the base is a mirror. The guide follows the coat's sharp reflection in the specular signal: with the base roughness, the À-Trous blurred those reflections into crosses and darkened the coated spheres of gallery_clearcoat by 12–19 %. Lighting evaluates coated (extended) materials again from the VisBuffer, so it keeps the base roughness. |
 | `surface_flags` | R16Uint | Mirror, emissive, sky, SSS and decal flags. Never packed into a float channel |
 | `emission` | Rgba16F | Added after remodulation |
 | `diff_albedo`, `spec_albedo` | Rgba16F each | The exact clamped 3-channel demodulation factors (§6.1). Reused verbatim by `remodulate` |
