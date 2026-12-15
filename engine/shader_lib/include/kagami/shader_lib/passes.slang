@@ -380,6 +380,8 @@ struct FogParams
     uint historyValid;
     uint tiles;
     uint depth;
+    uint sourceDirection;
+    uint historyDirection;
 };
 
 struct SkyParams

@@ -1,18 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 // Froxel volumetric fog (docs/rendering.md §4.5), Temporal and Mean frames with an active Fog:
-// - fog_inject: per froxel, at a jittered point of its cell, the in-scattered radiance from two
-//   NEE samples of the shared light selection (common/emitters.slang: directional lights and the
-//   sky in atmosphere mode, then the finite emitters), each with its shadow ray, and one
-//   phase-sampled indirect ray with free flight: the previous frame's source where it scatters
-//   (multiple scattering, built up over frames), else the direct and radiance-cache light of the
-//   surface it hits or the uniform environment. The source (albedo times that
-//   radiance, exposed) blends into the reprojected history with weight kFogHistoryAlpha; points
-//   outside the previous frustum or range restart. Froxels more than a slice behind the farthest
-//   surface of their 3x3 column neighborhood (fog_tiles) are hidden from the camera but still
-//   feed the GI, specular and multiple-scattering lookups, so instead of being skipped they
-//   update on one frame in kFogHiddenPeriod, at kFogHiddenPeriod times the blend weight (the
-//   same convergence time), and carry the reprojected history otherwise. The phase is per slice,
-//   so whole waves skip.
+// - fog_inject: per froxel, at a jittered point of its cell, the in-scattered radiance from two NEE
+//   samples of the shared light selection (common/emitters.slang: directional lights and the sky in
+//   atmosphere mode, then the finite emitters), each with its shadow ray, and one phase-sampled
+//   indirect ray with free flight: the previous frame's source towards this froxel where it
+//   scatters (multiple scattering, built up over frames), else the direct and radiance-cache light
+//   of the surface it hits or the uniform environment. Two sources come out: towards the camera
+//   (albedo times the phase-weighted radiance, exposed), which the camera column integrates, and
+//   the luminance bands 0 and 1 of albedo times the NEE light, which turn its NEE part towards
+//   other directions (common/fog.slang fogSourceToward: GI, specular and multiple-scattering
+//   lookups). Points inside solids move in front of them. Both blend into the reprojected history
+//   with weight 1 / n over its first frames, then kFogHistoryAlpha; points outside the previous
+//   frustum or range restart. Froxels more than a slice behind the farthest surface of their 3x3
+//   column neighborhood (fog_tiles) are hidden from the camera but still feed the GI, specular and
+//   multiple-scattering lookups, so instead of being skipped they update on one frame in
+//   kFogHiddenPeriod, at kFogHiddenPeriod times the blend weight (the same convergence time), and
+//   carry the reprojected history otherwise. The phase is per slice, so whole waves skip.
 // - fog_tiles: per froxel column, the farthest surface distance over its pixels, unprojected from
 //   the depth buffer (a quarter of the G-buffer position's bandwidth; sky: kSkyDistance).
 // - fog_integrate: front to back along each column, the closed-form transmittance of every
@@ -22,17 +25,20 @@
 import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/passes.slang";
 import "kagami/shader_lib/scene.slang";
+import "common/color.slang";
 import "common/emitters.slang";
 import "common/fog.slang";
 import "common/geometry.slang";
 import "common/lights.slang";
 import "common/path.slang";
 import "common/random.slang";
+import "common/sampling.slang";
 import "common/trace.slang";
 
 [[vk::push_constant]] ConstantBuffer<FogParams> gParams;
 
 static const float kFogHistoryAlpha = 0.05;
+static const float kFogHistoryFrames = 32.0; // Age cap of the 1 / n ramp, past 1 / kFogHistoryAlpha.
 static const uint kFogHiddenPeriod = 4;
 // Texture mip level at indirect-ray hits: froxels are coarse.
 static const float kFogTextureLod = 4.0;
@@ -47,12 +53,49 @@ bool previousFroxel(FrameConstants* frame, float3 q, out float3 uvw)
     return clip.w > 0.0 && all(uvw >= 0.0) && all(uvw <= 1.0);
 }
 
-float3 previousSource(float3 uvw)
+// The previous frame's camera source (w: frames accumulated) and luminance bands at `uvw`,
+// rescaled from that frame's exposure.
+void previousSource(float3 uvw, out float4 camera, out float4 bands)
 {
     SamplerState s = gSamplers[NonUniformResourceIndex(gParams.frame.fogSampler)];
-    // Pre-exposed with the previous frame's exposure.
-    return gSampledTextures3D[NonUniformResourceIndex(gParams.history)].SampleLevel(s, saturate(uvw), 0.0).rgb *
-           gParams.frame.exposureRatio;
+    float ratio = gParams.frame.exposureRatio;
+    camera = gSampledTextures3D[NonUniformResourceIndex(gParams.history)].SampleLevel(s, saturate(uvw), 0.0);
+    camera.rgb *= ratio;
+    bands = gSampledTextures3D[NonUniformResourceIndex(gParams.historyDirection)].SampleLevel(s, saturate(uvw), 0.0) *
+            ratio;
+}
+
+// Whether the segment from `p` to the camera, along `towards`, first meets the back face of a
+// one-sided surface; `front` is then just outside that surface. Cut-out texels count as covered.
+bool insideSolid(FrameConstants* frame, float3 p, float3 towards, out float3 front)
+{
+    front = p;
+    RayDesc ray;
+    ray.Origin = p;
+    ray.TMin = 0.0;
+    ray.Direction = towards;
+    ray.TMax = length(p);
+    TraceHit hit;
+    if (!traceClosest(frame, ray, kRayMaskAll, kFogTextureLod, hit))
+    {
+        return false;
+    }
+    InstanceRecord instance = frame.instances[hit.instance];
+    if ((frame.materials[instance.material].flags & kMaterialDoubleSided) != 0)
+    {
+        return false;
+    }
+    MeshRecord mesh = frame.meshes[instance.mesh];
+    uint3 i = primitiveIndices(mesh, hit.primitive);
+    float3 p0 = transformPoint(instance.objectToWorld, mesh.vertices[i.x].position);
+    float3 outward = cross(transformPoint(instance.objectToWorld, mesh.vertices[i.y].position) - p0,
+                           transformPoint(instance.objectToWorld, mesh.vertices[i.z].position) - p0);
+    if (dot(outward, towards) <= 0.0)
+    {
+        return false;
+    }
+    front = offsetRayOrigin(p + towards * hit.distance, normalize(outward));
+    return true;
 }
 
 // The farthest surface over the 3x3 columns around `column`: surfaces sample the volume
@@ -87,7 +130,6 @@ void fogInjectMain(uint3 id : SV_DispatchThreadID)
     float2 uv = (float2(id.xy) + jitter.xy) / float2(grid.xy);
     float3 direction = cameraRay(frame, uv * float2(frame.extent));
     float3 p = direction * froxelDistance(float(id.z) + jitter.z);
-
     float3 uvw = float3(0.0);
     bool reprojected = gParams.historyValid != 0 && previousFroxel(frame, p, uvw);
     float alpha = kFogHistoryAlpha;
@@ -95,13 +137,39 @@ void fogInjectMain(uint3 id : SV_DispatchThreadID)
     {
         if ((id.z + frame.frameIndex) % kFogHiddenPeriod != 0)
         {
-            gStorageTextures3D[gParams.source][id] = float4(previousSource(uvw), 1.0);
+            float4 camera;
+            float4 bands;
+            previousSource(uvw, camera, bands);
+            gStorageTextures3D[gParams.source][id] = camera;
+            gStorageTextures3D[gParams.sourceDirection][id] = bands;
             return;
         }
         alpha *= float(kFogHiddenPeriod);
     }
 
-    float3 incident = float3(0.0);
+    // A point behind this pixel's surface that meets the back face of a one-sided surface on its
+    // way to the camera lies inside a solid or under the ground, in its shadow: it moves in front
+    // of that surface, the air whose light the GI, specular and trilinear lookups next to it
+    // expect. The history stays the cell's own.
+    uint2 pixel = min(uint2(uv * float2(frame.extent)), frame.extent - 1);
+    float depth = gSampledTextures[NonUniformResourceIndex(gParams.depth)].Load(int3(pixel, 0)).r;
+    if (depth > 0.0)
+    {
+        float2 ndc = (float2(pixel) + 0.5) / float2(frame.extent) * 2.0 - 1.0;
+        float4 q = mul(frame.inverseViewProjection, float4(ndc, depth, 1.0));
+        float3 front;
+        if (length(p) > length(q.xyz / q.w) && insideSolid(frame, p, -direction, front))
+        {
+            p = front;
+        }
+    }
+
+    // `camera`: the incident radiance weighted by the phase towards the camera, each sample L / q.
+    // `bands`: the luminance of albedo times the NEE light projected onto bands 0 and 1,
+    // l0 = E[lum / (4 pi q)] and b = E[3 lum w / (4 pi q)], which turn the NEE part of the source
+    // towards other directions (common/fog.slang fogSourceToward).
+    float3 camera = float3(0.0);
+    float4 bands = float4(0.0);
     if ((frame.flags & kFrameDirectLighting) != 0)
     {
         for (uint i = 0; i < 2; ++i)
@@ -110,46 +178,65 @@ void fogInjectMain(uint3 id : SV_DispatchThreadID)
             LightSample ls = sampleEmitters(frame, p, float3(random.next(), random.next2()), kind);
             if (ls.valid)
             {
-                incident += 0.5 * hgPhase(frame.fogG, dot(direction, ls.direction)) * ls.value *
-                            shadowTransmittance(frame, p, ls.direction, ls.distance);
+                float3 estimate = 0.5 * ls.value * shadowTransmittance(frame, p, ls.direction, ls.distance);
+                camera += hgPhase(frame.fogG, dot(direction, ls.direction)) * estimate;
+                bands += luminance(frame.fogAlbedo * estimate) / (4.0 * kPi) * float4(3.0 * ls.direction, 1.0);
             }
         }
     }
     if ((frame.flags & kFrameIndirectLighting) != 0)
     {
-        // Indirect light: one phase-sampled ray (weight 1) with free flight through the fog. A
-        // scattering event before the hit returns the previous frame's source there (outside the
-        // volume, its nearest froxel), so multiple scattering builds up over frames; a surface
-        // returns its NEE and cached indirect radiance, a miss the sky NEE left out.
+        // Indirect light: one phase-sampled ray (weight 1 towards the camera) with free flight
+        // through the fog. A scattering event before the hit returns the previous frame's source
+        // there towards this froxel (outside the volume, its nearest froxel), so multiple
+        // scattering builds up over frames; a surface returns its NEE and cached indirect
+        // radiance, a miss the sky NEE left out.
         float3 l = sampleHg(frame.fogG, direction, random.next2());
         PathVertex x;
         bool found = traceVertex(frame, p, l, kFogTextureLod, kRayMaskAll, x);
         float scatter = fogFreeFlight(frame, p, l, random.next());
+        float3 incident = float3(0.0);
         if (scatter < (found ? x.distance : kSkyDistance))
         {
             if (gParams.historyValid != 0)
             {
-                float3 uvw;
-                previousFroxel(frame, p + l * scatter, uvw);
-                incident += previousSource(uvw) / frame.exposure;
+                float3 there;
+                previousFroxel(frame, p + l * scatter, there);
+                float4 previousCamera;
+                float4 previousBands;
+                previousSource(there, previousCamera, previousBands);
+                incident = fogSourceToward(frame.fogG, previousCamera.rgb, previousBands, normalize(p + l * scatter), l) /
+                           frame.exposure;
             }
         }
         else
         {
-            incident += found ? vertexDirect(frame, x, random) + cachedIndirect(frame, x) : missRadiance(frame, l);
+            incident = found ? vertexDirect(frame, x, random) + cachedIndirect(frame, x) : missRadiance(frame, l);
         }
+        camera += incident;
     }
-    float3 source = frame.fogAlbedo * incident * frame.exposure;
+    float3 source = frame.fogAlbedo * camera * frame.exposure;
+    bands *= frame.exposure;
 
+    // A young history averages its frames: alpha 1 / n until it reaches the steady blend.
+    float frames = 1.0;
     if (reprojected)
     {
-        source = lerp(previousSource(uvw), source, alpha);
+        float4 previousCamera;
+        float4 previousBands;
+        previousSource(uvw, previousCamera, previousBands);
+        frames = min(previousCamera.w + 1.0, kFogHistoryFrames);
+        alpha = max(alpha, 1.0 / frames);
+        source = lerp(previousCamera.rgb, source, alpha);
+        bands = lerp(previousBands, bands, alpha);
     }
-    if (!all(isfinite(source)))
+    if (!all(isfinite(source)) || !all(isfinite(bands)))
     {
         source = float3(0.0);
+        bands = float4(0.0);
     }
-    gStorageTextures3D[gParams.source][id] = float4(source, 1.0);
+    gStorageTextures3D[gParams.source][id] = float4(source, frames);
+    gStorageTextures3D[gParams.sourceDirection][id] = bands;
 }
 
 [shader("compute")]

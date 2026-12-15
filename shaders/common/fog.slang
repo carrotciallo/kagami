@@ -6,6 +6,7 @@
 
 import "kagami/shader_lib/scene.slang";
 import "kagami/shader_lib/bindless.slang";
+import "common/color.slang";
 import "common/sampling.slang";
 
 static const float kNoScatter = 3.0e38;
@@ -132,6 +133,46 @@ float3 applyFroxelFog(FrameConstants* frame, float2 uv, float3 direction, float 
     return radiance * transmittance + inScattered / frame.exposure;
 }
 
+// The NEE part of a froxel's luminance bands (xyz: band-1 vector b, w: band 0 l0) scattered
+// back along a ray of direction `u`: an isotropic part plus a light from direction b with the
+// share f = |b| / (3 l0) that has the same band 1, so a single directional light keeps its exact
+// Henyey-Greenstein lobe.
+float fogNeeToward(float g, float4 bands, float3 u)
+{
+    float length1 = length(bands.xyz);
+    if (bands.w <= 0.0 || length1 <= 0.0)
+    {
+        return max(bands.w, 0.0);
+    }
+    float share = min(length1 / (3.0 * bands.w), 1.0);
+    return bands.w * lerp(1.0, 4.0 * kPi * hgPhase(g, dot(u, bands.xyz) / length1), share);
+}
+
+// The fog source that leaves a froxel back along a ray of direction `u` (§4.5), from its source
+// towards the camera `camera` along `view` and the luminance bands of its NEE light: the NEE
+// part takes its lobe towards u, the rest (indirect and multiple scattering, far smoother in
+// direction) keeps its value towards the camera; the color is the camera source's.
+float3 fogSourceToward(float g, float3 camera, float4 bands, float3 view, float3 u)
+{
+    float l = luminance(camera);
+    if (l <= 0.0)
+    {
+        return float3(0.0);
+    }
+    float rest = max(l - fogNeeToward(g, bands, view), 0.0);
+    return camera * ((rest + fogNeeToward(g, bands, u)) / l);
+}
+
+// The froxel source at the camera-relative point q towards ray direction `u`.
+float3 sampleFogSource(FrameConstants* frame, float3 q, float3 u)
+{
+    SamplerState s = gSamplers[NonUniformResourceIndex(frame.fogSampler)];
+    float3 uvw = froxelUvw(frame, q);
+    float3 camera = gSampledTextures3D[NonUniformResourceIndex(frame.fogSource)].SampleLevel(s, uvw, 0.0).rgb;
+    float4 bands = gSampledTextures3D[NonUniformResourceIndex(frame.fogSourceDirection)].SampleLevel(s, uvw, 0.0);
+    return fogSourceToward(frame.fogG, camera, bands, normalize(q), u);
+}
+
 // Froxel volume coordinates of the camera-relative point q, clamped to the grid; a point behind
 // the camera maps to the screen edge on its side.
 float3 froxelUvw(FrameConstants* frame, float3 q)
@@ -143,8 +184,8 @@ float3 froxelUvw(FrameConstants* frame, float3 q)
 
 // Radiance reaching `origin` from `distance` meters along `direction` (kSkyDistance: the sky)
 // that left the far end as `radiance`: attenuated, plus the fog's in-scattering when the froxel
-// volume is up. The in-scattering takes the froxel source at the point that splits it in half;
-// that source holds the phase function towards the camera, not along this segment.
+// volume is up. The in-scattering takes the froxel source at the point that splits it in half,
+// with the phase function along this segment (sampleFogSource).
 float3 fogAlong(FrameConstants* frame, float3 origin, float3 direction, float distance, float3 radiance)
 {
     float transmittance = fogTransmittance(frame, origin, direction, distance);
@@ -153,8 +194,7 @@ float3 fogAlong(FrameConstants* frame, float3 origin, float3 direction, float di
         return radiance * transmittance;
     }
     float middle = min(fogFreeFlight(frame, origin, direction, 0.5 * (1.0 - transmittance)), distance);
-    float3 source = gSampledTextures3D[NonUniformResourceIndex(frame.fogSource)].SampleLevel(
-        gSamplers[NonUniformResourceIndex(frame.fogSampler)], froxelUvw(frame, origin + direction * middle), 0.0).rgb;
+    float3 source = sampleFogSource(frame, origin + direction * middle, direction);
     return radiance * transmittance + source * (1.0 - transmittance) / frame.exposure;
 }
 

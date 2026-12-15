@@ -38,7 +38,7 @@ inline constexpr std::uint32_t kFrameIndirectLighting = 1U << 1U;
 inline constexpr std::uint32_t kFrameAtmosphere = 1U << 2U;
 /// Some instance carries kTlasMaskTransmissive: real-time shadow rays run the docs/rendering.md §9.5 attenuation loop.
 inline constexpr std::uint32_t kFrameTransmissive = 1U << 3U;
-/// The froxel fog volume (fogScattering, fogSource) holds this frame's fog (docs/rendering.md §4.5).
+/// The froxel fog volume (fogScattering, fogSource, fogSourceDirection) holds this frame's fog (docs/rendering.md §4.5).
 inline constexpr std::uint32_t kFrameFroxelFog = 1U << 4U;
 /// Ultra tier (docs/rendering.md §9.2): the translucent pass traces 4 refracted paths through rough transmission and 3 dispersed ones, one per channel.
 inline constexpr std::uint32_t kFrameUltraTransmission = 1U << 5U;
@@ -472,12 +472,14 @@ struct FrameConstants {
     float fogG; ///< Fog Henyey-Greenstein anisotropy.
     float cameraHeight; ///< World y of the camera-relative origin, meters (fog height).
     std::uint32_t fogScattering; ///< With kFrameFroxelFog: gSampledTextures3D slot, in-scattering (rgb, exposed) and transmittance (a) from the camera to each froxel slice's far end.
-    std::uint32_t fogSource; ///< With kFrameFroxelFog: gSampledTextures3D slot, albedo times in-scattered radiance (rgb, exposed) per froxel.
+    std::uint32_t fogSource; ///< With kFrameFroxelFog: gSampledTextures3D slot, albedo times the in-scattered radiance towards the camera (rgb, exposed) per froxel.
     std::uint32_t fogSampler; ///< With kFrameFroxelFog: linear, clamp-to-edge sampler for the fog volumes.
+    std::uint32_t fogSourceDirection; ///< With kFrameFroxelFog: gSampledTextures3D slot, the luminance bands of albedo times the NEE light per froxel (xyz: band 1, w: band 0, exposed), which turn fogSource towards other directions (docs/rendering.md §4.5).
+    std::uint32_t padding;
 };
 
 static_assert(kIsGpuPod<FrameConstants>);
-static_assert(sizeof(FrameConstants) == 552 && alignof(FrameConstants) == 8);
+static_assert(sizeof(FrameConstants) == 560 && alignof(FrameConstants) == 8);
 static_assert(offsetof(FrameConstants, viewProjection) == 0);
 static_assert(offsetof(FrameConstants, prevViewProjection) == 64);
 static_assert(offsetof(FrameConstants, inverseViewProjection) == 128);
@@ -527,6 +529,8 @@ static_assert(offsetof(FrameConstants, cameraHeight) == 536);
 static_assert(offsetof(FrameConstants, fogScattering) == 540);
 static_assert(offsetof(FrameConstants, fogSource) == 544);
 static_assert(offsetof(FrameConstants, fogSampler) == 548);
+static_assert(offsetof(FrameConstants, fogSourceDirection) == 552);
+static_assert(offsetof(FrameConstants, padding) == 556);
 
 /// Output of the pick pass. `position` is camera-relative; the CPU adds the origin in double.
 struct PickResult {
@@ -720,7 +724,7 @@ inline constexpr std::array<reflect::FieldInfo, 4> kCacheSlotFields{{
 }};
 inline constexpr reflect::TypeInfo kCacheSlotInfo{.name = "CacheSlot", .size = 16, .alignment = 4, .fields = kCacheSlotFields};
 
-inline constexpr std::array<reflect::FieldInfo, 49> kFrameConstantsFields{{
+inline constexpr std::array<reflect::FieldInfo, 51> kFrameConstantsFields{{
     {.name = "viewProjection", .kind = reflect::FieldKind::Float4x4, .offset = 0, .size = 64, .count = 0},
     {.name = "prevViewProjection", .kind = reflect::FieldKind::Float4x4, .offset = 64, .size = 64, .count = 0},
     {.name = "inverseViewProjection", .kind = reflect::FieldKind::Float4x4, .offset = 128, .size = 64, .count = 0},
@@ -770,8 +774,10 @@ inline constexpr std::array<reflect::FieldInfo, 49> kFrameConstantsFields{{
     {.name = "fogScattering", .kind = reflect::FieldKind::UInt32, .offset = 540, .size = 4, .count = 0},
     {.name = "fogSource", .kind = reflect::FieldKind::UInt32, .offset = 544, .size = 4, .count = 0},
     {.name = "fogSampler", .kind = reflect::FieldKind::UInt32, .offset = 548, .size = 4, .count = 0},
+    {.name = "fogSourceDirection", .kind = reflect::FieldKind::UInt32, .offset = 552, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 556, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kFrameConstantsInfo{.name = "FrameConstants", .size = 552, .alignment = 8, .fields = kFrameConstantsFields};
+inline constexpr reflect::TypeInfo kFrameConstantsInfo{.name = "FrameConstants", .size = 560, .alignment = 8, .fields = kFrameConstantsFields};
 
 inline constexpr std::array<reflect::FieldInfo, 6> kPickResultFields{{
     {.name = "hit", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},
