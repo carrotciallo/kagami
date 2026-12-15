@@ -31,7 +31,8 @@ import "common/geometry.slang";
 [[vk::push_constant]] ConstantBuffer<TranslucentDenoiseParams> gParams;
 
 static const float kSmoothHistory = 2.0;
-static const float kTrackedSmoothHistory = 4.0;
+static const float kTrackedSmoothHistory = 8.0;
+static const float kGuessedHistory = 4.0;
 // Anchor search: Gauss-Newton steps over the previous anchors, each at most kAnchorStep pixels;
 // found when the linearized anchor is within kAnchorTolerance pixel footprints of the target.
 static const uint kAnchorIterations = 4;
@@ -253,6 +254,11 @@ void translucentTemporalMain(uint3 id : SV_DispatchThreadID)
         // The foreground instance alone cannot distinguish the two sides of a refracted edge.
         // Reject other destinations, but keep unanchored taps: rare internal reflections must
         // still contribute to the estimate. Renormalize the remaining bilinear weights.
+        // The history lives on the unjittered grid (§7.1), but the surface motion and the tracked
+        // anchors are in the previous frame's jittered samples. Without this shift a still
+        // camera resampled every frame by the jitter delta, which spread a refracted sun over
+        // ±5 pixels.
+        previous -= frame.jitter * float2(frame.prevInternalExtent) / float2(frame.extent) - frame.prevJitter;
         previous -= 0.5;
         int2 base = int2(floor(previous));
         float2 f = previous - float2(base);
@@ -299,9 +305,10 @@ void translucentTemporalMain(uint3 id : SV_DispatchThreadID)
         float cap = lerp(tracked ? kTrackedSmoothHistory : kSmoothHistory, kRoughHistory, rough);
         if (!tracked && anchor.w > 0.0)
         {
-            // Surface motion is only a guess. Keep four frames on a continuous footprint, two
-            // at an edge; even a rough path behind this delta surface must not trail for 32.
-            cap = fullFootprint ? kTrackedSmoothHistory : kSmoothHistory;
+            // Surface motion is only a guess. Keep kGuessedHistory frames on a continuous
+            // footprint, two at an edge; even a rough path behind this delta surface must not
+            // trail for 32.
+            cap = fullFootprint ? kGuessedHistory : kSmoothHistory;
         }
         length = min(length + 1.0, cap);
         filtered = lerp(history, current.rgb, 1.0 / length);
