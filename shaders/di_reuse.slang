@@ -108,9 +108,16 @@ void diReuseMain(uint3 id : SV_DispatchThreadID)
     Random random = Random(id.xy, frame.frameIndex, 3);
     DiReservoir reservoir = spatialReuse(frame, id.xy, gParams.reservoirs[index], r, random);
     DiEval e = evaluateSample(frame, reservoir.sample, r);
-    float3 transmittance = reservoir.weight > 0.0 && any(e.value > 0.0)
-                               ? shadowTransmittance(frame, receiverOrigin(r, e.direction), e.direction, e.distance)
-                               : float3(0.0);
+    float3 transmittance = float3(0.0);
+    if (reservoir.weight > 0.0 && any(e.value > 0.0))
+    {
+        bool moving;
+        transmittance = shadowTransmittance(frame, receiverOrigin(r, e.direction), e.direction, e.distance, moving);
+        if (moving)
+        {
+            markDynamic(gParams.signals, id.xy);
+        }
+    }
     if (any(transmittance > 0.0))
     {
         addDiffuse(gParams.signals, id.xy, e.diffuse * transmittance * reservoir.weight, e.distance, frame.exposure);

@@ -197,7 +197,7 @@
         {
           "name": "emission",
           "type": "uint32",
-          "doc": "Rgba16Float: emission and background radiance * exposure, added after remodulation."
+          "doc": "Rgba16Float: emission and background radiance * exposure, added after remodulation; w = 1 where a ray of this frame's lighting met a moving instance (kInstanceMoving), else 0."
         }
       ]
     },
@@ -882,11 +882,6 @@
           "type": "GBufferSlots"
         },
         {
-          "name": "visibility",
-          "type": "uint32",
-          "doc": "Rg32Uint"
-        },
-        {
           "name": "motion",
           "type": "uint32",
           "doc": "Rg32Float, pixels."
@@ -959,6 +954,49 @@
           "name": "stableOut",
           "type": "DenoisePair",
           "doc": "Written: the previous stabilized output reprojected to this frame, w = 1 with history and 0 without; dn_stabilize completes it in place."
+        },
+        {
+          "name": "dynamic",
+          "type": "uint32",
+          "doc": "R8Unorm: this frame's dynamic-lighting age from dn_dynamic (read)."
+        }
+      ]
+    },
+    {
+      "name": "DenoiseDynamicParams",
+      "gpu": true,
+      "push_constant": true,
+      "fields": [
+        {
+          "name": "frame",
+          "type": "address",
+          "pointee": "FrameConstants",
+          "doc": "FrameConstants"
+        },
+        {
+          "name": "motion",
+          "type": "uint32",
+          "doc": "Rg32Float, pixels."
+        },
+        {
+          "name": "emission",
+          "type": "uint32",
+          "doc": "SignalSlots::emission: w marks lighting that changes through a moving instance (read)."
+        },
+        {
+          "name": "ageIn",
+          "type": "uint32",
+          "doc": "R8Unorm: the previous frame's dynamic-lighting age, 1 when marked and falling to 0 over kDynamicFrames."
+        },
+        {
+          "name": "ageOut",
+          "type": "uint32",
+          "doc": "This frame's dynamic-lighting age (written)."
+        },
+        {
+          "name": "reset",
+          "type": "uint32",
+          "doc": "1 when there is no usable history."
         }
       ]
     },

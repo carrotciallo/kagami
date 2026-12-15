@@ -62,9 +62,10 @@ bool traceClosest(FrameConstants* frame, RayDesc ray, uint mask, float lod, out 
     return true;
 }
 
-// True when nothing among the instances in `mask` blocks the segment from `origin` along
-// `direction` up to `distance`. Cut-out texels are tested at mip 0.
-bool segmentClear(FrameConstants* frame, float3 origin, float3 direction, float distance, uint mask)
+// The instance that blocks the segment from `origin` along `direction` up to `distance` among the
+// instances in `mask` (the first one found), or kInvalidInstance when nothing does. Cut-out texels
+// are tested at mip 0.
+uint segmentBlocker(FrameConstants* frame, float3 origin, float3 direction, float distance, uint mask)
 {
     RayDesc ray;
     ray.Origin = origin;
@@ -82,7 +83,18 @@ bool segmentClear(FrameConstants* frame, float3 origin, float3 direction, float 
             query.CommitNonOpaqueTriangleHit();
         }
     }
-    return query.CommittedStatus() == COMMITTED_NOTHING;
+    return query.CommittedStatus() == COMMITTED_NOTHING ? kInvalidInstance : query.CommittedInstanceID();
+}
+
+bool segmentClear(FrameConstants* frame, float3 origin, float3 direction, float distance, uint mask)
+{
+    return segmentBlocker(frame, origin, direction, distance, mask) == kInvalidInstance;
+}
+
+// Whether `instance` (possibly kInvalidInstance) moved since the previous frame.
+bool movingInstance(FrameConstants* frame, uint instance)
+{
+    return instance != kInvalidInstance && (frame.instances[instance].flags & kInstanceMoving) != 0;
 }
 
 // Straight-line transmittance of a light sample (§8.3, §9.5), as the reference's shadow rays:
@@ -90,9 +102,13 @@ bool segmentClear(FrameConstants* frame, float3 origin, float3 direction, float 
 // (1 - F), times Beer-Lambert where the ray leaves its volume; alpha-blended surfaces cast no
 // shadows in Phase 7a. Frames without transmissive instances pay one any-hit query. Fog
 // (common/fog.slang) attenuates the whole segment in closed form, inside glass too.
-float3 shadowTransmittance(FrameConstants* frame, float3 origin, float3 direction, float distance)
+// `movingBlocker`: an opaque instance that moved since the previous frame blocks the segment.
+float3 shadowTransmittance(FrameConstants* frame, float3 origin, float3 direction, float distance,
+                           out bool movingBlocker)
 {
-    if (!segmentClear(frame, origin, direction, distance, kTlasMaskOpaque))
+    uint blocker = segmentBlocker(frame, origin, direction, distance, kTlasMaskOpaque);
+    movingBlocker = movingInstance(frame, blocker);
+    if (blocker != kInvalidInstance)
     {
         return float3(0.0);
     }
@@ -134,4 +150,10 @@ float3 shadowTransmittance(FrameConstants* frame, float3 origin, float3 directio
         origin = offsetRayOrigin(s.position, -s.geometricNormal);
     }
     return transmittance;
+}
+
+float3 shadowTransmittance(FrameConstants* frame, float3 origin, float3 direction, float distance)
+{
+    bool movingBlocker;
+    return shadowTransmittance(frame, origin, direction, distance, movingBlocker);
 }

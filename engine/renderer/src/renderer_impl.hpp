@@ -128,7 +128,8 @@ inline constexpr std::size_t kDnStableDiffuse = 3; ///< Rgba16Float: stabilized 
 inline constexpr std::size_t kDnStableSpecular = 4;
 inline constexpr std::size_t kDnMoments = 5; ///< Rgba16Float: diffuse and specular (m1, m2).
 inline constexpr std::size_t kDnGuide = 6;   ///< R32Uint: instance id.
-inline constexpr std::size_t kDenoiserTextureCount = 7;
+inline constexpr std::size_t kDnDynamic = 7; ///< R8Unorm: dynamic-lighting age.
+inline constexpr std::size_t kDenoiserTextureCount = 8;
 // denoise.cpp binds each diffuse/specular pair by its diffuse slot: the specular one follows it
 // (#96 A20).
 static_assert(kDnSlowSpecular == kDnSlowDiffuse + 1 && kDnStableSpecular == kDnStableDiffuse + 1);
@@ -230,6 +231,7 @@ struct Pipelines {
     rhi::PipelineHandle giTraceGlass;
     rhi::PipelineHandle giTraceSparseGlass;
     rhi::PipelineHandle subsurface;
+    rhi::PipelineHandle dnDynamic;
     rhi::PipelineHandle dnTemporal;
     rhi::PipelineHandle dnAtrous;
     rhi::PipelineHandle dnStabilize;
@@ -267,7 +269,7 @@ struct Pipelines {
     rhi::PipelineHandle motionBlur;
     rhi::PipelineHandle motionResolve;
 
-    [[nodiscard]] std::array<rhi::PipelineHandle, 71> all() const {
+    [[nodiscard]] std::array<rhi::PipelineHandle, 72> all() const {
         return {visbuffer,
                 visbufferMasked,
                 translucent,
@@ -303,6 +305,7 @@ struct Pipelines {
                 cacheUpdateGlass,
                 giTraceGlass,
                 giTraceSparseGlass,
+                dnDynamic,
                 dnTemporal,
                 dnAtrous,
                 dnStabilize,
@@ -703,7 +706,8 @@ struct Renderer::Impl {
 
     [[nodiscard]] gpu::GBufferSlots gbufferSlots(const rg::PassContext& context) const;
     [[nodiscard]] gpu::SignalSlots signalSlots(const rg::PassContext& context) const;
-    /// A lighting pass adds to the diffuse and specular signals, dividing by the stored albedos.
+    /// A lighting pass adds to the diffuse and specular signals, dividing by the stored albedos,
+    /// and may mark the emission w (markDynamic).
     void addToSignals(rg::PassBuilder& pass);
 
 private:

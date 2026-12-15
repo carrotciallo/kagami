@@ -31,6 +31,9 @@ inline constexpr std::uint32_t kInvalidInstance = 4294967295U;
 /// InstanceRecord::flags: the instance is the visible surface of a light that passes sample
 /// directly, so indirect rays ignore its emission (no double counting).
 inline constexpr std::uint32_t kInstanceLightProxy = 1U << 0U;
+/// InstanceRecord::flags: the transform differs from the previous frame's. Rays that meet the
+/// instance mark the pixel's lighting as changing (SignalSlots::emission w).
+inline constexpr std::uint32_t kInstanceMoving = 1U << 1U;
 /// FrameConstants::flags
 inline constexpr std::uint32_t kFrameDirectLighting = 1U << 0U;
 inline constexpr std::uint32_t kFrameIndirectLighting = 1U << 1U;

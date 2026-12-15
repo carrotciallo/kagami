@@ -32,12 +32,26 @@ static const float kGoldenAngle = 2.39996323;
 // Whether the sample's hit is visible from `r`. Both ends are offset off their surfaces: a sample
 // millimetres from the receiver, which the cos / d^2 of the target favours in corners, is
 // otherwise occluded by the surface it lies on.
-bool visibleFrom(FrameConstants* frame, DiReceiver r, GiReservoir s)
+// `movingBlocker`: an instance that moved since the previous frame hides it.
+bool visibleFrom(FrameConstants* frame, DiReceiver r, GiReservoir s, out bool movingBlocker)
 {
+    movingBlocker = false;
     float3 origin = receiverOrigin(r, s.position - r.position);
     float3 toHit = offsetRayOrigin(s.position, unpackOctahedral(s.normal)) - origin;
     float distance = length(toHit);
-    return distance > 0.0 && segmentClear(frame, origin, toHit / distance, distance, kRayMaskAll);
+    if (distance <= 0.0)
+    {
+        return false;
+    }
+    uint blocker = segmentBlocker(frame, origin, toHit / distance, distance, kRayMaskAll);
+    movingBlocker = movingInstance(frame, blocker);
+    return blocker == kInvalidInstance;
+}
+
+bool visibleFrom(FrameConstants* frame, DiReceiver r, GiReservoir s)
+{
+    bool movingBlocker;
+    return visibleFrom(frame, r, s, movingBlocker);
 }
 
 // The sample as seen from `r`, through the fog between them (misses carry theirs from gi_trace).
@@ -155,7 +169,14 @@ void giReuseMain(uint3 id : SV_DispatchThreadID)
     GiReservoir reservoir = spatialReuse<false>(frame, gParams.gbuffer, gParams.reservoirs, uint2(1), 0,
                                                 id.xy, own, r, random);
     BsdfValue value = evaluateGi(fogged(frame, reservoir, r), r);
-    if (reservoir.weight > 0.0 && any(value.diffuse + value.specular > 0.0) && visibleFrom(frame, r, reservoir))
+    bool moving = false;
+    bool visible = reservoir.weight > 0.0 && any(value.diffuse + value.specular > 0.0) &&
+                   visibleFrom(frame, r, reservoir, moving);
+    if (moving)
+    {
+        markDynamic(gParams.signals, id.xy);
+    }
+    if (visible)
     {
         float distance = length(reservoir.position - r.position);
         addDiffuse(gParams.signals, id.xy, value.diffuse * reservoir.weight, distance, frame.exposure);

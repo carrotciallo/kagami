@@ -9,6 +9,7 @@ static const uint kTaskMeshlets = 32u;
 static const uint kTriangleBits = 7u;
 static const uint kInvalidInstance = 4294967295u;
 static const uint kInstanceLightProxy = 1u << 0;
+static const uint kInstanceMoving = 1u << 1;
 static const uint kFrameDirectLighting = 1u << 0;
 static const uint kFrameIndirectLighting = 1u << 1;
 static const uint kFrameAtmosphere = 1u << 2;
