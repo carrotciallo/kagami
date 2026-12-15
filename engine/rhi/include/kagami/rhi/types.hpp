@@ -399,6 +399,11 @@ struct ShaderStage {
 struct ComputePipelineDesc {
     ShaderStage compute;
     std::string_view debugName;
+    /// Subgroup size the pipeline must run with, with full subgroups, or 0 for the driver's
+    /// choice. A non-zero value is a power of two within the device's subgroup-size range and
+    /// divides the shader's workgroup X dimension. Cooperative-matrix kernels use 32
+    /// (OptionalFeatures::cooperativeMatrix).
+    std::uint32_t requiredSubgroupSize = 0;
 };
 
 enum class CullMode : std::uint8_t { None, Front, Back };

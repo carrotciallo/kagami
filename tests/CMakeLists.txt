@@ -305,6 +305,8 @@ kagami_add_slang_spirv(kagami_rhi_test_shaders SOURCES
     rhi/shaders/bindless_sample.slang
     rhi/shaders/buffer_checksum.slang
     rhi/shaders/volume_texture.slang)
+kagami_add_slang_spirv(kagami_rhi_coop_matrix_shaders SOURCES rhi/shaders/dn_probe.slang
+    CAPABILITIES spvCooperativeMatrixKHR)
 
 # Environment shared by every GPU suite. Implicit layers (overlays, frame generators) are disabled
 # so results do not depend on the host. The loader keeps driver and layer libraries mapped until
@@ -366,13 +368,14 @@ if(NOT CMAKE_CROSSCOMPILING)
         rhi/rhi_ray_query_sphere_gpu_test.cpp
         rhi/rhi_execution_gpu_test.cpp
         rhi/rhi_resources_gpu_test.cpp
-        rhi/rhi_tlas_benchmark_gpu_test.cpp)
+        rhi/rhi_tlas_benchmark_gpu_test.cpp
+        rhi/rhi_coop_matrix_probe_gpu_test.cpp)
     target_link_libraries(kagami_rhi_gpu_tests PRIVATE kagami::render_graph doctest::doctest)
     target_compile_definitions(kagami_rhi_gpu_tests PRIVATE
         KAGAMI_RHI_SPIRV_DIR="${CMAKE_CURRENT_BINARY_DIR}/spirv")
     kagami_configure_target(kagami_rhi_gpu_tests)
     target_include_directories(kagami_rhi_gpu_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
-    add_dependencies(kagami_rhi_gpu_tests kagami_rhi_test_shaders)
+    add_dependencies(kagami_rhi_gpu_tests kagami_rhi_test_shaders kagami_rhi_coop_matrix_shaders)
     foreach(_pass IN LISTS _kagami_validation_passes)
         add_test(NAME rhi.gpu.${_pass} COMMAND kagami_rhi_gpu_tests)
         set_tests_properties(rhi.gpu.${_pass} PROPERTIES

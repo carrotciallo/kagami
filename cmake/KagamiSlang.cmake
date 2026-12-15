@@ -26,18 +26,22 @@ set(KAGAMI_SLANG_FLAGS
     -warnings-as-errors all)
 
 # kagami_add_slang_spirv(<target> SOURCES <file.slang>... [INCLUDE_DIRS <dir>...] [LINK <file.slang>]
-#                        [ENTRY <name>])
+#                        [ENTRY <name>] [CAPABILITIES <atom>...])
 # LINK supplies link-time constants and appends the module stem to the output name.
 # ENTRY compiles only that entry point and appends "_<name>" to the output name. NVIDIA's driver
 # (580.82.07) does not pass the task payload to a mesh stage whose module holds several
 # TaskPayloadWorkgroupEXT variables (#148), so task and mesh stages use single-entry modules.
+# CAPABILITIES widens the profile for these sources only. spvCooperativeMatrixKHR belongs here, not
+# in KAGAMI_SLANG_CAPABILITIES: declaring it makes Slang emit the Vulkan memory model for every
+# module, which changes the SPIR-V of all shaders and needs a device feature the RHI enables only
+# with OptionalFeatures::cooperativeMatrix.
 # Creates <target>, which compiles each source into
 # ${CMAKE_CURRENT_BINARY_DIR}/spirv/<relative dir>/<name>.spv, where <name> drops only the final
 # .slang extension, so rt/cull.slang and vis/cull.slang (or pass.vert.slang and pass.frag.slang)
 # never collide. The output path is the target property KAGAMI_SPIRV_<id>, with <id> the
 # relative path without extension and '/' or '.' replaced by '_'.
 function(kagami_add_slang_spirv target)
-    cmake_parse_arguments(PARSE_ARGV 1 arg "" "LINK;ENTRY" "SOURCES;INCLUDE_DIRS")
+    cmake_parse_arguments(PARSE_ARGV 1 arg "" "LINK;ENTRY" "SOURCES;INCLUDE_DIRS;CAPABILITIES")
     if(NOT arg_SOURCES)
         message(FATAL_ERROR "kagami_add_slang_spirv(${target}): SOURCES is required.")
     endif()
@@ -55,6 +59,12 @@ function(kagami_add_slang_spirv target)
     set(_entry_flags)
     if(arg_ENTRY)
         set(_entry_flags -entry "${arg_ENTRY}")
+    endif()
+
+    set(_capability_flags)
+    if(arg_CAPABILITIES)
+        list(JOIN arg_CAPABILITIES "+" _extra_capabilities)
+        set(_capability_flags -capability "${_extra_capabilities}")
     endif()
 
     set(_outputs)
@@ -86,7 +96,7 @@ function(kagami_add_slang_spirv target)
             OUTPUT "${_output}"
             COMMAND "${CMAKE_COMMAND}" -E make_directory "${_output_dir}"
             COMMAND "${KAGAMI_SLANGC}" "${_source_abs}" ${arg_LINK} ${_entry_flags}
-                    ${KAGAMI_SLANG_FLAGS} ${_include_flags}
+                    ${KAGAMI_SLANG_FLAGS} ${_capability_flags} ${_include_flags}
                     -depfile "${_output}.d" -o "${_output}"
             DEPENDS "${_source_abs}" ${arg_LINK} "${KAGAMI_SLANGC}"
             DEPFILE "${_output}.d"
