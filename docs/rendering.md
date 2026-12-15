@@ -925,6 +925,14 @@ from cancelling two rounded values.
      Mirror specular (roughness < `kMirrorRoughness`) skips the limit: the exact reflection of a
      field of small emitters is a sparse set of deterministic bright pixels on a dark sphere, which
      the limit cut to the neighbors' black (gallery_night, #168).
+     The 3×3 term is capped at `16 · (m1 + σ)` of the neighbors without the brightest one: spatial
+     reuse can give one firefly sample to two adjacent pixels, and each then raised the other's
+     limit past both. On gallery_metals a pair of 60 000 specular samples entered the slow history
+     at 1 879, about 3 000× its neighbors, and the À-Trous spread it into a diamond still visible 32
+     frames later. With the cap it enters at 0.5. Temporal64 RMSE: metals 5.84 → 5.75; night
+     14.22 → 14.59, because the floor reflection of the mirror sphere loses the same kind of rare
+     emitter samples and turns slightly darker with fewer blotches. The other views are unchanged
+     within 0.02.
    - **History fix** on sparse signals: the slow history starts from the reprojected stabilizer
      output, weighted `lerp(0.7, 0.025, length / 6)`, so a pixel that has not yet sampled the
      light does not sit at black.
