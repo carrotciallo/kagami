@@ -724,10 +724,12 @@ struct FogParams {
     std::uint32_t depth; ///< fog_tiles, fog_inject: gSampledTextures slot of the reverse-Z depth buffer (0 for sky).
     std::uint32_t sourceDirection; ///< fog_inject: gStorageTextures3D slot written: the luminance bands of the NEE light (xyz: band 1, w: band 0).
     std::uint32_t historyDirection; ///< fog_inject: gSampledTextures3D slot of the previous frame's NEE bands.
+    std::uint32_t sourceIndirect; ///< fog_inject: gStorageTextures3D slot written: band 0 of the luminance of the indirect and multiply scattered light (r).
+    std::uint32_t historyIndirect; ///< fog_inject: gSampledTextures3D slot of the previous frame's indirect band 0.
 };
 
 static_assert(kIsGpuPod<FogParams>);
-static_assert(sizeof(FogParams) == 40 && alignof(FogParams) == 8);
+static_assert(sizeof(FogParams) == 48 && alignof(FogParams) == 8);
 static_assert(offsetof(FogParams, frame) == 0);
 static_assert(offsetof(FogParams, source) == 8);
 static_assert(offsetof(FogParams, history) == 12);
@@ -737,6 +739,8 @@ static_assert(offsetof(FogParams, tiles) == 24);
 static_assert(offsetof(FogParams, depth) == 28);
 static_assert(offsetof(FogParams, sourceDirection) == 32);
 static_assert(offsetof(FogParams, historyDirection) == 36);
+static_assert(offsetof(FogParams, sourceIndirect) == 40);
+static_assert(offsetof(FogParams, historyIndirect) == 44);
 static_assert(sizeof(FogParams) <= kPushConstantSize);
 
 /// Physical-sky LUT passes (shaders/sky.slang).
@@ -1266,7 +1270,7 @@ inline constexpr std::array<reflect::FieldInfo, 11> kTaauParamsFields{{
 }};
 inline constexpr reflect::TypeInfo kTaauParamsInfo{.name = "TaauParams", .size = 48, .alignment = 8, .fields = kTaauParamsFields};
 
-inline constexpr std::array<reflect::FieldInfo, 9> kFogParamsFields{{
+inline constexpr std::array<reflect::FieldInfo, 11> kFogParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
     {.name = "source", .kind = reflect::FieldKind::UInt32, .offset = 8, .size = 4, .count = 0},
     {.name = "history", .kind = reflect::FieldKind::UInt32, .offset = 12, .size = 4, .count = 0},
@@ -1276,8 +1280,10 @@ inline constexpr std::array<reflect::FieldInfo, 9> kFogParamsFields{{
     {.name = "depth", .kind = reflect::FieldKind::UInt32, .offset = 28, .size = 4, .count = 0},
     {.name = "sourceDirection", .kind = reflect::FieldKind::UInt32, .offset = 32, .size = 4, .count = 0},
     {.name = "historyDirection", .kind = reflect::FieldKind::UInt32, .offset = 36, .size = 4, .count = 0},
+    {.name = "sourceIndirect", .kind = reflect::FieldKind::UInt32, .offset = 40, .size = 4, .count = 0},
+    {.name = "historyIndirect", .kind = reflect::FieldKind::UInt32, .offset = 44, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kFogParamsInfo{.name = "FogParams", .size = 40, .alignment = 8, .fields = kFogParamsFields};
+inline constexpr reflect::TypeInfo kFogParamsInfo{.name = "FogParams", .size = 48, .alignment = 8, .fields = kFogParamsFields};
 
 inline constexpr std::array<reflect::FieldInfo, 3> kSkyParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},

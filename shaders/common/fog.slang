@@ -149,30 +149,38 @@ float fogNeeToward(float g, float4 bands, float3 u)
 }
 
 // The fog source that leaves a froxel back along a ray of direction `u` (§4.5), from its source
-// towards the camera `camera` along `view` and the luminance bands of its NEE light: the NEE
-// part takes its lobe towards u, the rest (indirect and multiple scattering, far smoother in
-// direction) keeps its value towards the camera; the color is the camera source's. `neeOnly`
-// leaves the rest out.
-float3 fogSourceToward(float g, float3 camera, float4 bands, float3 view, float3 u, bool neeOnly = false)
+// towards the camera `camera` along `view`, the luminance bands of its NEE light and the luminance
+// average over directions of its indirect light `indirect`: the NEE part takes its lobe towards u;
+// the rest (indirect and multiple scattering, far smoother in direction) keeps its value towards
+// the camera, but no less than that average: the camera direction can miss indirect light that
+// other directions see (backlit fog). The color is the camera source's. `neeOnly` leaves the rest
+// out.
+float3 fogSourceToward(float g, float3 camera, float4 nee, float indirect, float3 view, float3 u, bool neeOnly)
 {
     float l = luminance(camera);
     if (l <= 0.0)
     {
         return float3(0.0);
     }
-    float rest = neeOnly ? 0.0 : max(l - fogNeeToward(g, bands, view), 0.0);
-    return camera * ((rest + fogNeeToward(g, bands, u)) / l);
+    float rest = neeOnly ? 0.0 : max(l - fogNeeToward(g, nee, view), indirect);
+    return camera * ((rest + fogNeeToward(g, nee, u)) / l);
 }
 
-// The source of the froxel volumes `source` and `bands` at the camera-relative point q towards
-// ray direction `u`.
-float3 sampleFogSource(FrameConstants* frame, uint source, uint bands, float3 q, float3 u, bool neeOnly = false)
+// The source of the froxel volumes `source`, `nee` and `indirect` (kNoFogVolume: the NEE part
+// only) at the camera-relative point q towards ray direction `u`.
+float3 sampleFogSource(FrameConstants* frame, uint source, uint nee, uint indirect, float3 q, float3 u)
 {
     SamplerState s = gSamplers[NonUniformResourceIndex(frame.fogSampler)];
     float3 uvw = froxelUvw(frame, q);
     float3 camera = gSampledTextures3D[NonUniformResourceIndex(source)].SampleLevel(s, uvw, 0.0).rgb;
-    float4 b = gSampledTextures3D[NonUniformResourceIndex(bands)].SampleLevel(s, uvw, 0.0);
-    return fogSourceToward(frame.fogG, camera, b, normalize(q), u, neeOnly);
+    float4 n = gSampledTextures3D[NonUniformResourceIndex(nee)].SampleLevel(s, uvw, 0.0);
+    bool neeOnly = indirect == kNoFogVolume;
+    float i = 0.0;
+    if (!neeOnly)
+    {
+        i = gSampledTextures3D[NonUniformResourceIndex(indirect)].SampleLevel(s, uvw, 0.0).r;
+    }
+    return fogSourceToward(frame.fogG, camera, n, i, normalize(q), u, neeOnly);
 }
 
 // Froxel volume coordinates of the camera-relative point q, clamped to the grid; a point behind
@@ -186,11 +194,11 @@ float3 froxelUvw(FrameConstants* frame, float3 q)
 
 // Radiance reaching `origin` from `distance` meters along `direction` (kSkyDistance: the sky) that
 // left the far end as `radiance`: attenuated, plus the in-scattering of the froxel volumes `source`
-// and `bands` (kNoFogVolume: none), pre-exposed with `exposure`; `neeOnly`: of its NEE part. The
-// in-scattering takes the froxel source at the point that splits it in half, with the phase
-// function along this segment (sampleFogSource).
-float3 fogAlongIn(FrameConstants* frame, uint source, uint bands, float exposure, float3 origin, float3 direction,
-                  float distance, float3 radiance, bool neeOnly = false)
+// (kNoFogVolume: none), `nee` and `indirect` (kNoFogVolume: the NEE part only), pre-exposed with
+// `exposure`. The in-scattering takes the froxel source at the point that splits it in half, with
+// the phase function along this segment (sampleFogSource).
+float3 fogAlongIn(FrameConstants* frame, uint source, uint nee, uint indirect, float exposure, float3 origin,
+                  float3 direction, float distance, float3 radiance)
 {
     float transmittance = fogTransmittance(frame, origin, direction, distance);
     if (source == kNoFogVolume || transmittance >= 1.0)
@@ -198,7 +206,7 @@ float3 fogAlongIn(FrameConstants* frame, uint source, uint bands, float exposure
         return radiance * transmittance;
     }
     float middle = min(fogFreeFlight(frame, origin, direction, 0.5 * (1.0 - transmittance)), distance);
-    float3 inScattered = sampleFogSource(frame, source, bands, origin + direction * middle, direction, neeOnly);
+    float3 inScattered = sampleFogSource(frame, source, nee, indirect, origin + direction * middle, direction);
     return radiance * transmittance + inScattered * (1.0 - transmittance) / exposure;
 }
 
@@ -206,7 +214,8 @@ float3 fogAlongIn(FrameConstants* frame, uint source, uint bands, float exposure
 float3 fogAlong(FrameConstants* frame, float3 origin, float3 direction, float distance, float3 radiance)
 {
     uint source = (frame.flags & kFrameFroxelFog) != 0 ? frame.fogSource : kNoFogVolume;
-    return fogAlongIn(frame, source, frame.fogSourceDirection, frame.exposure, origin, direction, distance, radiance);
+    return fogAlongIn(frame, source, frame.fogSourceDirection, frame.fogSourceIndirect, frame.exposure, origin,
+                      direction, distance, radiance);
 }
 
 // fogAlong between two camera-relative points.

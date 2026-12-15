@@ -384,6 +384,8 @@ struct FogParams
     uint depth;
     uint sourceDirection;
     uint historyDirection;
+    uint sourceIndirect;
+    uint historyIndirect;
 };
 
 struct SkyParams

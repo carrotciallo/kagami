@@ -123,9 +123,9 @@ void cacheUpdate<let kGlass : bool>(uint3 id)
             // frame's froxel volume (this frame's comes after the cache, from fog_inject).
             float reach = found ? x.distance : kSkyDistance;
             path[k].transmittance = fogTransmittance(frame, origin, direction, reach);
-            path[k].inScattered = fogAlongIn(frame, gUpdate.fogSource, gUpdate.fogSourceDirection,
+            path[k].inScattered = fogAlongIn(frame, gUpdate.fogSource, gUpdate.fogSourceDirection, kNoFogVolume,
                                              frame.exposure / frame.exposureRatio, origin, direction, reach,
-                                             float3(0.0), true);
+                                             float3(0.0));
         }
         if (!found)
         {
