@@ -62,6 +62,8 @@ struct FeatureChain {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_KHR};
     VkPhysicalDeviceFaultFeaturesEXT faultExt{
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT};
+    VkPhysicalDeviceCooperativeMatrixFeaturesKHR coopMatrix{
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR};
 
     FeatureChain() = default;
     FeatureChain(const FeatureChain&) = delete;
@@ -70,8 +72,8 @@ struct FeatureChain {
     FeatureChain& operator=(FeatureChain&&) = delete;
     ~FeatureChain() = default;
 
-    /// Links the chain in place; fault structs only when their extension is present.
-    void link(bool khrFault, bool extFault) {
+    /// Links the chain in place; extension structs only when their extension is present.
+    void link(bool khrFault, bool extFault, bool coopMatrixExtension) {
         core.pNext = &v11;
         v11.pNext = &v12;
         v12.pNext = &v13;
@@ -88,9 +90,70 @@ struct FeatureChain {
             *tail = &faultExt;
             tail = &faultExt.pNext;
         }
+        if (coopMatrixExtension) {
+            *tail = &coopMatrix;
+            tail = &coopMatrix.pNext;
+        }
         *tail = nullptr;
     }
+
+    /// Everything OptionalFeatures::cooperativeMatrix stands for (supportsCooperativeMatrix()).
+    void enableCooperativeMatrix() {
+        coopMatrix.cooperativeMatrix = VK_TRUE;
+        v11.storageBuffer16BitAccess = VK_TRUE;
+        v11.uniformAndStorageBuffer16BitAccess = VK_TRUE;
+        v12.shaderFloat16 = VK_TRUE;
+        v12.vulkanMemoryModel = VK_TRUE;
+        v12.vulkanMemoryModelDeviceScope = VK_TRUE;
+        v13.subgroupSizeControl = VK_TRUE;
+        v13.computeFullSubgroups = VK_TRUE;
+    }
 };
+
+/// OptionalFeatures::cooperativeMatrix: the fp16 16×16×16 subgroup shape in compute shaders, a
+/// required subgroup size of 32 and the features the SPIR-V of such kernels declares.
+bool supportsCooperativeMatrix(VkPhysicalDevice physicalDevice, const FeatureChain& f) {
+    constexpr std::uint32_t kSubgroupSize = 32;
+    if (f.coopMatrix.cooperativeMatrix == VK_FALSE || f.v11.storageBuffer16BitAccess == VK_FALSE ||
+        f.v11.uniformAndStorageBuffer16BitAccess == VK_FALSE || f.v12.shaderFloat16 == VK_FALSE ||
+        f.v12.vulkanMemoryModel == VK_FALSE || f.v12.vulkanMemoryModelDeviceScope == VK_FALSE ||
+        f.v13.subgroupSizeControl == VK_FALSE || f.v13.computeFullSubgroups == VK_FALSE) {
+        return false;
+    }
+    VkPhysicalDeviceCooperativeMatrixPropertiesKHR matrix{
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_PROPERTIES_KHR};
+    VkPhysicalDeviceVulkan13Properties v13{
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_PROPERTIES, .pNext = &matrix};
+    VkPhysicalDeviceProperties2 props{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,
+                                      .pNext = &v13};
+    vkGetPhysicalDeviceProperties2(physicalDevice, &props);
+    if ((matrix.cooperativeMatrixSupportedStages & VK_SHADER_STAGE_COMPUTE_BIT) == 0 ||
+        (v13.requiredSubgroupSizeStages & VK_SHADER_STAGE_COMPUTE_BIT) == 0 ||
+        v13.minSubgroupSize > kSubgroupSize || v13.maxSubgroupSize < kSubgroupSize) {
+        return false;
+    }
+    std::uint32_t count = 0;
+    if (vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR == nullptr ||
+        vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR(physicalDevice, &count, nullptr) !=
+            VK_SUCCESS) {
+        return false;
+    }
+    // NOLINTNEXTLINE(bugprone-invalid-enum-default-initialization): filled by the driver.
+    const VkCooperativeMatrixPropertiesKHR blank{
+        .sType = VK_STRUCTURE_TYPE_COOPERATIVE_MATRIX_PROPERTIES_KHR};
+    std::vector<VkCooperativeMatrixPropertiesKHR> shapes(count, blank);
+    if (vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR(physicalDevice, &count, shapes.data()) !=
+        VK_SUCCESS) {
+        return false;
+    }
+    shapes.resize(count);
+    return std::ranges::any_of(shapes, [](const VkCooperativeMatrixPropertiesKHR& s) {
+        constexpr VkComponentTypeKHR kHalf = VK_COMPONENT_TYPE_FLOAT16_KHR;
+        return s.MSize == 16 && s.NSize == 16 && s.KSize == 16 && s.AType == kHalf &&
+               s.BType == kHalf && s.CType == kHalf && s.ResultType == kHalf &&
+               s.saturatingAccumulation == VK_FALSE && s.scope == VK_SCOPE_SUBGROUP_KHR;
+    });
+}
 
 struct LimitsChain {
     VkPhysicalDeviceProperties2 core{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
@@ -242,8 +305,10 @@ Result<void> Device::Impl::selectAdapter() {
         const bool khrFault = vk::hasExtension(extensions, VK_KHR_DEVICE_FAULT_EXTENSION_NAME);
         const bool extFault = vk::hasExtension(extensions, VK_EXT_DEVICE_FAULT_EXTENSION_NAME);
 
+        const bool coopMatrixExtension =
+            vk::hasExtension(extensions, VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME);
         FeatureChain features;
-        features.link(khrFault, extFault);
+        features.link(khrFault, extFault, coopMatrixExtension);
         vkGetPhysicalDeviceFeatures2(candidate, &features.core);
 
         const std::vector<detail::CapabilityCheck> checks =
@@ -282,6 +347,8 @@ Result<void> Device::Impl::selectAdapter() {
         optional.bufferMarkers = vk::hasExtension(extensions, VK_AMD_BUFFER_MARKER_EXTENSION_NAME);
         optional.hdrMetadata =
             desc.presentation && vk::hasExtension(extensions, VK_EXT_HDR_METADATA_EXTENSION_NAME);
+        optional.cooperativeMatrix =
+            coopMatrixExtension && supportsCooperativeMatrix(candidate, features);
     }
     if (physicalDevice == VK_NULL_HANDLE) {
         return makeError(ErrorCode::Unsupported,
@@ -353,10 +420,14 @@ Result<void> Device::Impl::createDevice() {
 
     // Enable exactly what the engine relies on, not everything the device offers.
     FeatureChain enable;
-    enable.link(khrDeviceFault, extDeviceFault);
+    enable.link(khrDeviceFault, extDeviceFault, optional.cooperativeMatrix);
     forEachRequiredFeature(enable, [](const char*, VkBool32& flag) { flag = VK_TRUE; });
     enable.faultKhr.deviceFault = khrDeviceFault ? VK_TRUE : VK_FALSE;
     enable.faultExt.deviceFault = extDeviceFault ? VK_TRUE : VK_FALSE;
+    if (optional.cooperativeMatrix) {
+        extensions.push_back(VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME);
+        enable.enableCooperativeMatrix();
+    }
 
     const VkDeviceCreateInfo createInfo{
         .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,

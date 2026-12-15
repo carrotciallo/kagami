@@ -91,8 +91,8 @@ Measured numbers come first; these estimates only size the search space.
 - **Cooperative-matrix shape.** WMMA multiplies 16×16×16 tiles, so 16 pixels form the M
   dimension and layer widths are multiples of 16. `VK_KHR_cooperative_matrix` loads tiles from
   memory, not from per-thread registers: features are packed into LDS first, which costs LDS
-  traffic and a barrier per layer. The first model is therefore `32 → 16 → 16 → k` (768 MACs per
-  pixel for k = 16).
+  traffic and a barrier per layer. The first model is therefore `32 → 16 → 16`: one hidden
+  layer of 16 and 16 outputs that hold the k ≤ 16 filter parameters, 768 MACs per pixel.
 - **Three À-Trous dispatches.** `dn_atrous` runs once per step (1, 2, 4). Running the network in
   each would triple its cost, and fusing the iterations needs ~40 KiB of LDS (RFC 0002 §3.5).
   The network therefore runs once, at the end of `dn_temporal`, and writes one Rgba8 parameter
@@ -241,8 +241,8 @@ by eye.
   against `target`, on pixels and 2×2 block means; plus a gradient term; plus for N1b a
   temporal term over the 8-frame sequences (Hasselgren et al. 2020). Opaque-subset views only,
   translucent and fogged pixels masked.
-- **Size.** Start at `32 → 16 → 16 → k` (≤ 1,000 MACs per pixel) with fp16 weights. Widen
-  only after N2's measurement.
+- **Size.** `32 → 16 → 16` (768 MACs per pixel) with fp16 weights. The N2 probe (§4.6) rules
+  out a 32-wide hidden layer in this kernel shape.
 - **Infrastructure.**
   - `tools/denoiser_train/`: dataset loader, model, training loop and weight export.
   - Runs from the #151 Colab recipe. The dataset is uploaded as compressed shards and copied to
@@ -252,11 +252,17 @@ by eye.
 
 ### 4.4 N2 — Slang inference and the go/no-go gate
 
-- **Prerequisites.** The RHI does not yet enable cooperative matrices. N2 adds an optional
-  device feature (`VK_KHR_cooperative_matrix` with a 16×16×16 fp16 shape from
-  `vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR`, plus `shaderFloat16`, 16-bit storage and
-  the Vulkan memory model), a required subgroup size of 32 for the probe pipelines, and the
-  matching Slang capability. Without the feature, the hand-written path runs.
+- **Prerequisites** (landed with the probe).
+  - `rhi::OptionalFeatures::cooperativeMatrix`: `VK_KHR_cooperative_matrix` with a 16×16×16
+    fp16 subgroup shape from `vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR`, a required
+    compute subgroup size of 32, `shaderFloat16`, 16-bit storage and the Vulkan memory model at
+    device scope, enabled together.
+  - `rhi::ComputePipelineDesc::requiredSubgroupSize`, with full subgroups.
+  - The Slang capability is per target (`kagami_add_slang_spirv(... CAPABILITIES
+    spvCooperativeMatrixKHR)`), not global. Declaring it switches a module to the Vulkan memory
+    model, which changed the SPIR-V of all 38 engine shaders when tried globally. The network
+    therefore lives in its own module, and the hand-written `dn_temporal` stays unchanged as
+    the fallback. Without the feature, the hand-written path runs.
 - **Throughput probe first.** Before N1 training finishes, a standalone Slang compute kernel
   runs the N1a-shaped MLP on random weights at native 4K on the 7900 XT (§4.6 lists the cases).
   It gives the measured MAC rate that replaces §4.1's estimate. If the probe alone exceeds
@@ -348,6 +354,42 @@ needs per-frame activation checkpointing to stay well inside 24 GB.
    MACs per pixel, alone and fused with a mock À-Trous that reads the real guide planes.
    Green: the fused 768-MAC case adds ≤ 0.7 ms over `dn_atrous`. Yellow: 0.7–1.0 ms, N1a only.
    Red: > 1.0 ms, or no WMMA in the shader; the track stops.
+
+**Probe result** (step 3, 2026-12-15; `tests/rhi/rhi_coop_matrix_probe_gpu_test.cpp`, RX 7900 XT,
+RADV Mesa 26.3.1, release build, 3840×2160, median of 400 frames after 60 warm-up). Each
+8×8 tile is one 64-invocation workgroup of two wave32 subgroups. Weights go to LDS once per
+workgroup, the features are packed into LDS, there is one barrier per layer, and the
+accumulator is fp16.
+
+| Kernel | Reads / writes per pixel | GPU time | VGPRs |
+| :--- | :--- | ---: | ---: |
+| mock À-Trous, step 1 | 5 + 8 × 4 Rgba16F / 2 Rgba16F | 0.833 ms | 96 |
+| MLP alone, 768 MACs (`32 → 16 → 16`) | 5 Rgba16F / 1 Rgba8 | 0.671 ms | 72 |
+| MLP alone, 1,536 MACs (`32 → 32 → 16`) | 5 Rgba16F / 1 Rgba8 | 1.92 ms | 120 |
+| fused, 768 MACs | mock À-Trous + 1 Rgba8 | 0.880 ms | 144 |
+| fused, 1,536 MACs | mock À-Trous + 1 Rgba8 | 2.10 ms | 144 |
+
+- **Gate: green.** The fused 768-MAC case adds **+0.05 ms** over the mock À-Trous, including
+  the Rgba8 parameter write. Two runs agreed within 2 µs. The 1,536-MAC case adds +1.27 ms,
+  which is red on its own.
+- The MLP hides behind memory at 768 MACs but becomes compute-bound at 1,536. The extra
+  768 MACs per pixel cost 1.25 ms, about 10 TFLOP/s or 10 % of the WMMA peak, below §4.1's
+  20–30 % assumption. LDS round trips and barriers, not WMMA issue, are the likely limit.
+  Widening needs a different kernel shape first (weights in registers, fewer LDS round trips).
+- **ISA.** RADV emits `v_wmma_f16_16x16x16_f16` in every MLP kernel: one per tile product,
+  6 for the 768-MAC network and 12 for the 1,536-MAC network. Spilled VGPRs and SGPRs and
+  scratch are 0 everywhere. LDS is 13 KiB per workgroup.
+- **Accuracy.** Over 64×24 pixels, the fp16 outputs match an fp32 CPU reference within a worst
+  relative error of 8.9·10⁻⁴ (768 MACs) and 1.5·10⁻³ (1,536 MACs), against a limit of
+  2·10⁻². The inputs and weights are exact in fp16.
+- **Validation.** Zero messages in the sync and GPU-AV passes (`rhi.gpu.*`) and in a sync run of
+  the 4K case.
+- **Deviations from the plan.**
+  - The guide planes are synthetic: hashed values in the real formats and sizes, not
+    rendered frames. Bandwidth is equal; cache behaviour on real content may differ.
+  - The mock À-Trous is simpler arithmetically than `dn_atrous`.
+  - The first pass after the plane-filling pass pays about 0.2 ms of its write-back, so an
+    untimed settle pass runs first.
 
 ## 5. Risks
 

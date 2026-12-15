@@ -144,9 +144,19 @@ Result<VkPipeline> Device::Impl::buildComputePipeline(const ComputePipelineDesc&
         return std::unexpected(vk::makeVkError(module.result(), "vkCreateShaderModule"));
     }
     const std::string entry(pipelineDesc.compute.entryPoint);
+    const VkPipelineShaderStageRequiredSubgroupSizeCreateInfo subgroupSize{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_REQUIRED_SUBGROUP_SIZE_CREATE_INFO,
+        .requiredSubgroupSize = pipelineDesc.requiredSubgroupSize};
+    const bool fixedSubgroup = pipelineDesc.requiredSubgroupSize != 0;
+    VkPipelineShaderStageCreateFlags stageFlags = 0;
+    if (fixedSubgroup) {
+        stageFlags = VK_PIPELINE_SHADER_STAGE_CREATE_REQUIRE_FULL_SUBGROUPS_BIT;
+    }
     const VkComputePipelineCreateInfo info{
         .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
         .stage = {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+                  .pNext = fixedSubgroup ? &subgroupSize : nullptr,
+                  .flags = stageFlags,
                   .stage = VK_SHADER_STAGE_COMPUTE_BIT,
                   .module = module.get(),
                   .pName = entry.c_str()},
@@ -296,7 +306,8 @@ void runPipelineJob(void* data) {
     } else {
         pipeline = d.buildComputePipeline(
             ComputePipelineDesc{.compute = ShaderStage{job->spirv[0], job->entryPoints[0]},
-                                .debugName = job->debugName});
+                                .debugName = job->debugName,
+                                .requiredSubgroupSize = job->requiredSubgroupSize});
     }
     // The record outlives the job: destroyPipeline() and ~Impl wait for the counter first.
     PipelineRecord* record = d.pipelines.get(job->handle);
@@ -390,6 +401,7 @@ Result<PipelineHandle> Device::createComputePipelineAsync(const ComputePipelineD
     }
     auto job = makeJob(*impl_, desc.debugName);
     copyStage(*job, 0, desc.compute);
+    job->requiredSubgroupSize = desc.requiredSubgroupSize;
     return launch(*impl_, std::move(job), VK_PIPELINE_BIND_POINT_COMPUTE);
 }
 
