@@ -15,6 +15,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -473,6 +474,30 @@ TEST_CASE("D-b: antilag after a light is toggled and moved") {
             CHECK(r.flip30 <= 0.10F);
         }
     }
+}
+
+TEST_CASE("Ray reconstruction: native temporal frames opt in and resume native output") {
+    RendererFixture f;
+    const DetailScene scene = makeDetailScene(f);
+    const renderer::FrameTarget target{.extent = kGateExtent};
+
+    runTemporal(
+        *f.device, *f.renderer, target, 4,
+        [&](std::uint32_t i) {
+            renderer::FrameDesc frame = scene.frame(scene.camera, scene.camera);
+            frame.rayReconstruction = i != 2;
+            return frame;
+        },
+        [](std::uint32_t) { return renderer::Readback::Radiance | renderer::Readback::Display; },
+        [&](std::uint32_t i, const renderer::FrameReadback& r) {
+            CHECK(nonFinite(r) == 0);
+            const bool active = f.renderer->rayReconstructionActive();
+            if (i == 2 || f.device->adapter().vendorId != 0x10deU) {
+                CHECK_FALSE(active);
+            } else if (test::environmentValue("KAGAMI_REQUIRE_RR") == "1") {
+                CHECK(active);
+            }
+        });
 }
 
 TEST_CASE("T: TAAU against the native reference, static and in a dolly") {

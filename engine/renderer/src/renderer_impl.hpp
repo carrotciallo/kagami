@@ -233,6 +233,8 @@ struct Pipelines {
     rhi::PipelineHandle dnTemporal;
     rhi::PipelineHandle dnAtrous;
     rhi::PipelineHandle dnStabilize;
+    rhi::PipelineHandle rrPack;
+    rhi::PipelineHandle rrCompose;
     rhi::PipelineHandle accumulate;
     rhi::PipelineHandle spatial;
     rhi::PipelineHandle taau;
@@ -265,7 +267,7 @@ struct Pipelines {
     rhi::PipelineHandle motionBlur;
     rhi::PipelineHandle motionResolve;
 
-    [[nodiscard]] std::array<rhi::PipelineHandle, 69> all() const {
+    [[nodiscard]] std::array<rhi::PipelineHandle, 71> all() const {
         return {visbuffer,
                 visbufferMasked,
                 translucent,
@@ -304,6 +306,8 @@ struct Pipelines {
                 dnTemporal,
                 dnAtrous,
                 dnStabilize,
+                rrPack,
+                rrCompose,
                 accumulate,
                 spatial,
                 drt,
@@ -438,6 +442,8 @@ struct Renderer::Impl {
     LightingPipelines lighting; ///< Selected for all mesh instances by gatherInstances().
     /// Set once the first frame has waited for every pipeline build.
     bool pipelinesReady = false;
+    bool rrActive = false;
+    bool rrRequested = false;
     rhi::SamplerHandle sampler;
     rhi::SamplerHandle clampSampler; ///< Linear, clamp to edge: sky LUTs and fog volumes.
     /// AcesParams of one display transform and output primaries (host-visible).
@@ -521,6 +527,7 @@ struct Renderer::Impl {
     std::uint32_t historyParity = 0;
     /// Created by the first Temporal frame; denoiserValid when the previous frame wrote them.
     std::array<std::array<HistoryTexture, kDenoiserTextureCount>, 2> denoiser{};
+    platform::Extent rrExtent{};
     platform::Extent denoiserExtent;
     bool denoiserValid = false;
     /// TAAU (taau.cpp): native ping-pong histories, created by the first upscaled frame;
@@ -721,6 +728,8 @@ private:
     [[nodiscard]] Result<void> ensureDenoiser(platform::Extent extent);
     [[nodiscard]] Result<void> ensureTranslucentHistory(platform::Extent extent);
     void declareDenoiser(bool reset);
+    [[nodiscard]] Result<void> prepareFrameHistories(const FrameDesc& frame);
+    void declareRayReconstruction(const CameraDesc& camera, bool reset);
     /// TAAU (taau.cpp): picks this frame's extents and jitter, before writeScene().
     [[nodiscard]] Result<void> beginUpscaling(const FrameDesc& frame,
                                               const FrameTarget& frameTarget);

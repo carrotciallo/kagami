@@ -263,6 +263,8 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
         ComputeEntry{"denoise", "dnTemporalMain", &pipelines.dnTemporal},
         ComputeEntry{"denoise_filter", "dnAtrousMain", &pipelines.dnAtrous},
         ComputeEntry{"denoise_filter", "dnStabilizeMain", &pipelines.dnStabilize},
+        ComputeEntry{"denoise_filter", "rrPackMain", &pipelines.rrPack},
+        ComputeEntry{"denoise_filter", "rrComposeMain", &pipelines.rrCompose},
         ComputeEntry{"accumulate", "accumulateMain", &pipelines.accumulate},
         ComputeEntry{"translucent", "translucentResolveMain", &pipelines.translucentResolve},
         ComputeEntry{"translucent_denoise", "translucentTemporalMain",

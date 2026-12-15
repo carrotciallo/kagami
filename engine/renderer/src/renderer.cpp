@@ -241,6 +241,10 @@ Result<FrameReadback> Renderer::readback() {
     return impl_->takeReadback();
 }
 
+bool Renderer::rayReconstructionActive() const noexcept {
+    return impl_->rrActive;
+}
+
 GpuStats Renderer::stats() const {
     const auto timings = impl_->graph.passTimings();
     const auto& resolution = impl_->dynamicResolution;

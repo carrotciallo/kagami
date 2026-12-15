@@ -7,8 +7,12 @@
 
 #include "history_textures.hpp"
 
+#include <algorithm>
 #include <array>
+#include <bit>
+#include <cmath>
 #include <cstdint>
+#include <functional>
 #include <string_view>
 
 namespace kagami::renderer {
@@ -222,6 +226,123 @@ void Renderer::Impl::declareDenoiser(bool reset) {
         graph.exportTexture(previous.at(i), kComputeRead);
         graph.exportTexture(next.at(i), kComputeRead);
     }
+}
+
+Result<void> Renderer::Impl::prepareFrameHistories(const FrameDesc& frame) {
+    const bool temporal = frame.accumulation == Accumulation::Temporal;
+    if (auto r = ensureHistory(allocExtent, temporal); !r) {
+        return r;
+    }
+    refracting = std::ranges::any_of(translucentDraws, std::not_fn(&TranslucentDraw::blend));
+    if (refracting) {
+        if (auto r = ensureTranslucentHistory(allocExtent); !r) {
+            return r;
+        }
+    }
+    rrRequested = frame.rayReconstruction && temporal && !upscaled && translucentDraws.empty() &&
+                  scratchParticles.empty() && device->adapter().vendorId == 0x10deU &&
+                  !has(frameReadbacks, Readback::Denoiser);
+    if (!rrRequested) {
+        rrActive = false;
+        return {};
+    }
+    if (rrExtent.width != 0 &&
+        (rrExtent.width != frameExtent.width || rrExtent.height != frameExtent.height)) {
+        if (auto result = device->resetRayReconstruction(); !result) {
+            return result;
+        }
+        rrActive = false;
+    }
+    rrExtent = frameExtent;
+    return {};
+}
+
+void Renderer::Impl::declareRayReconstruction(const CameraDesc& camera, bool reset) {
+    if (!rrRequested) {
+        return;
+    }
+    reset = reset || !rrActive || !diHistoryValid;
+    rrActive = false;
+    using Usage = rhi::TextureUsage;
+    using rg::Access;
+    const auto usage = Usage::Storage | Usage::Sampled;
+    auto color = createTarget(rhi::Format::Rgba32Float, usage, "rr_color");
+    auto depth = createTarget(rhi::Format::R32Float, usage, "rr_linear_depth");
+    auto output = createTarget(rhi::Format::Rgba32Float, Usage::Storage, "rr_output");
+    const auto position = ids.gbuffer[0];
+    const auto normal = ids.gbuffer[1];
+    const auto motion = ids.motion;
+    const auto diffuse = ids.signals[2];
+    const auto specular = ids.signals[3];
+    {
+        auto pass =
+            graph.addPass("rr_pack", rhi::QueueType::Graphics,
+                          [this, color, depth, position](rg::PassContext& c) {
+                              c.commands().bindPipeline(pipelines.rrPack);
+                              c.commands().pushConstants(gpu::DenoiseStabilizeParams{
+                                  .frame = frameAddress,
+                                  .gbuffer = {.position = storageSlot(c, position)},
+                                  .signals = signalSlots(c),
+                                  .filtered = {storageSlot(c, color), storageSlot(c, depth)}});
+                              c.commands().dispatch(groups[0], groups[1], 1);
+                          });
+        pass.read(ids.scene, Access::StorageRead, kCompute);
+        pass.read(position, Access::StorageRead, kCompute);
+        for (const auto signal : ids.signals) {
+            pass.read(signal, Access::StorageRead, kCompute);
+        }
+        color = pass.write(color, Access::StorageWrite, kCompute);
+        depth = pass.write(depth, Access::StorageWrite, kCompute);
+    }
+    {
+        auto pass = graph.addPass(
+            "rr_evaluate", rhi::QueueType::Graphics,
+            [this, color, depth, output, &camera, reset](rg::PassContext& c) {
+                const Mat4 worldToView = makeViewMatrix(camera.rotation, {});
+                const float aspect =
+                    static_cast<float>(frameExtent.width) / static_cast<float>(frameExtent.height);
+                const Mat4 projection =
+                    makeInfiniteReverseZPerspective(camera.verticalFov, aspect, camera.nearPlane);
+                rrActive = c.commands().tryRayReconstruction(
+                    {.color = c.texture(color),
+                     .diffuseAlbedo = c.texture(ids.signals[2]),
+                     .specularAlbedo = c.texture(ids.signals[3]),
+                     .normalRoughness = c.texture(ids.gbuffer[1]),
+                     .depth = c.texture(depth),
+                     .motion = c.texture(ids.motion),
+                     .output = c.texture(output),
+                     .worldToView = std::bit_cast<std::array<float, 16>>(worldToView),
+                     .viewToClip = std::bit_cast<std::array<float, 16>>(projection),
+                     .jitterX = jitter.x,
+                     .jitterY = jitter.y,
+                     .preExposure = 1.0F / (1.2F * std::exp2(autoExposure.frameEv100)),
+                     .reset = reset});
+            });
+        for (const auto input : {color, diffuse, specular, normal, depth, motion}) {
+            pass.read(input, Access::SampledRead, kCompute);
+        }
+        output = pass.write(output, Access::StorageWrite, kCompute);
+    }
+    // Keep native radiance for sky pixels and for a failed evaluation.
+    auto pass = graph.addPass(
+        "rr_compose", rhi::QueueType::Graphics, [this, position, output](rg::PassContext& c) {
+            if (!rrActive) {
+                return;
+            }
+            c.commands().bindPipeline(pipelines.rrCompose);
+            c.commands().pushConstants(
+                gpu::DenoiseStabilizeParams{.frame = frameAddress,
+                                            .gbuffer = {.position = storageSlot(c, position)},
+                                            .filtered = {.diffuse = storageSlot(c, output)},
+                                            .radiance = storageSlot(c, ids.radiance)});
+            c.commands().dispatch(groups[0], groups[1], 1);
+        });
+    pass.read(ids.scene, Access::StorageRead, kCompute);
+    pass.read(position, Access::StorageRead, kCompute);
+    pass.read(output, Access::StorageRead, kCompute);
+    readSky(pass);
+    readFog(pass);
+    ids.radiance = pass.write(ids.radiance, Access::StorageWrite, kCompute);
 }
 
 } // namespace kagami::renderer
