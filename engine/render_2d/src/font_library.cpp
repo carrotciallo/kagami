@@ -24,10 +24,10 @@ Result<FontId> FontLibrary::addFont(std::span<const std::byte> data) {
     loaded.data.assign(data.begin(), data.end());
     // HarfBuzz reads the bytes in place; the vector outlives the blob (members are destroyed in
     // reverse order).
-    loaded.blob.reset(hb_blob_create(
-        reinterpret_cast<const char*>(loaded.data.data()), // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast):
-                                                           // byte view of the same buffer
-        static_cast<unsigned int>(loaded.data.size()), HB_MEMORY_MODE_READONLY, nullptr, nullptr));
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): a byte view of the same buffer.
+    const auto* bytes = reinterpret_cast<const char*>(loaded.data.data());
+    loaded.blob.reset(hb_blob_create(bytes, static_cast<unsigned int>(loaded.data.size()),
+                                     HB_MEMORY_MODE_READONLY, nullptr, nullptr));
     loaded.face.reset(hb_face_create(loaded.blob.get(), 0));
     if (hb_face_get_glyph_count(loaded.face.get()) == 0) {
         return makeError(ErrorCode::InvalidArgument, "not an OpenType or TrueType font");

@@ -510,6 +510,8 @@ FetchContent_MakeAvailable(kagami_harfbuzz kagami_sheenbidi kagami_msdfgen)
 add_library(kagami_harfbuzz STATIC "${kagami_harfbuzz_SOURCE_DIR}/src/harfbuzz.cc")
 target_include_directories(kagami_harfbuzz SYSTEM PUBLIC "${kagami_harfbuzz_SOURCE_DIR}/src")
 target_compile_features(kagami_harfbuzz PRIVATE cxx_std_17)
+# The amalgamated unit exceeds MSVC's default object-file section limit (C1128).
+target_compile_options(kagami_harfbuzz PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/bigobj>)
 
 add_library(kagami_sheenbidi STATIC "${kagami_sheenbidi_SOURCE_DIR}/Source/SheenBidi.c")
 target_include_directories(kagami_sheenbidi SYSTEM PUBLIC "${kagami_sheenbidi_SOURCE_DIR}/Headers")
