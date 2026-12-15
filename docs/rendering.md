@@ -617,6 +617,15 @@ only further bounces from the cache.
   - 4 cells: 12 px, but soft spots remained;
   - 6 cells: 13 px, faint mottling only;
   - 8 cells: smooth, but 16 px.
+- Sampled glossy lobes use 12 cells instead (#183). Their cone is already wide, so a convex
+  glossy reflector (the gold sphere in `gallery_metals`, roughness 0.15) took little or no
+  jitter and showed the floor-shadow cells under it as bright patches. The patches are cache
+  variance, not bias: they move between 64-frame windows at frames 512, 1024 and 2048, and they
+  vanish when the hit skips the cache. Cell errors there correlate over 10–20 cm, beyond the
+  6-cell disk. With 12 cells, the low-passed relative error of the reflected shadow drops from a
+  15.7 % to a 7.5 % standard deviation (p95 +24.9 % → +6.9 %) at frame 512, with an unchanged
+  mean. Mirrors keep 6 cells: 12 cells everywhere fails the D-c trail (16 px). `spec_trace`
+  costs +0.01 ms in A4.
 - An earlier variant made narrow hits take the miss bounce. That lost the floor → mirror → floor
   light, because the next vertex reads only the cache's diffuse term: the reflected shadows came
   out 30 % darker.
