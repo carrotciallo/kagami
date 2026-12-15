@@ -14,6 +14,10 @@ import "common/restir_di.slang";
 import "common/sampling.slang";
 
 static const float kGiMaxConfidence = 30.0;
+// Temporal history cap where every initial sample is a glossy one (#168): the glossy target moves
+// with the view, and an old sample confident against a one-sample current reservoir turns each
+// swing of the target ratio into a firefly.
+static const float kGiGlossyMaxConfidence = 1.0;
 // M4b: one neighbor (two cost 0.73 ms more on A4: each needs a visibility ray for the canonical
 // sample's pairwise MIS); pairwise MIS stays unbiased for any count.
 static const uint kGiSpatialNeighbors = 1;
@@ -70,6 +74,20 @@ bool roughSpecular(DiReceiver r)
 BsdfLobes indirectLobes(DiReceiver r)
 {
     return routeSpecular(r.lobes, kSpecTraceMaxRoughness, 2.0, true);
+}
+
+// The share of gi_trace's initial samples drawn from the base GGX lobe of `gi`: its albedo against
+// the diffuse and sheen lobes. Cosine directions rarely land in a glossy lobe.
+float glossyShare(DiReceiver r, BsdfLobes gi)
+{
+    float nv = dot(r.material.normal, r.v);
+    if (gi.baseSpecularOn <= 0.0 || nv <= kBsdfMinCos)
+    {
+        return 0.0;
+    }
+    float glossy = luminance(baseSpecularAlbedo(gi, nv));
+    float rest = luminance(diffuseAlbedo(gi) + sheenAlbedo(gi, nv));
+    return glossy > 0.0 ? glossy / (glossy + rest) : 0.0;
 }
 
 // cos(phi) / d^2 of the sample seen from a receiver at `position`: the solid angle per unit area

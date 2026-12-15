@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // ReSTIR GI initial sample and temporal reuse (docs/rendering.md §5.2). Every pixel traces one
-// cosine-distributed ray; the hit's radiance towards the pixel is one NEE sample plus
+// ray, cosine-distributed or, for a share set by a glossy base lobe's albedo, a visible-normal
+// reflection of that lobe; the hit's radiance towards the pixel is one NEE sample plus
 // vertexIndirect, with no emission (ReSTIR DI owns the emitters, §4.1). A miss is shaded here directly and
 // written to `indirect`; only hits become reservoir samples. The previous frame's reservoir at the
 // reprojected pixel is then combined with confidence-weighted MIS (c <= 30), as in ReSTIR DI.
@@ -25,7 +26,7 @@ import "common/sampling.slang";
 
 static const float kGiTextureLod = 2.0;
 
-// The initial reservoir at `r`: one candidate whose area-measure pdf is the cosine pdf times G.
+// The initial reservoir at `r`: one candidate whose area-measure pdf is the mixture pdf times G.
 // A miss returns its environment light in `missed` instead.
 GiReservoir initialReservoir<let kGlass : bool>(FrameConstants* frame, DiReceiver r,
                                                 inout Random random, out GiMissSample missed)
@@ -35,15 +36,34 @@ GiReservoir initialReservoir<let kGlass : bool>(FrameConstants* frame, DiReceive
     s.confidence = 1.0;
     // A thin diffuse transmitter sends a share of its rays out through its back (§3.1).
     float back = diffuseTransmissionShare(r.lobes);
-    // Draws only for diffuse transmitters, so other materials keep their random sequence.
-    bool behind = back > 0.0 && random.next() < back;
     float3 n = r.material.normal;
-    float3 direction = behind ? sampleDiffuseDirection(-n, -r.geometric, random.next2())
-                              : sampleDiffuseDirection(n, r.geometric, random.next2());
+    // A base GGX lobe too rough for spec_trace takes its light from this sample (§5.3), so it gets
+    // a share of visible-normal samples.
+    BsdfLobes gi = indirectLobes(r);
+    float pGlossy = glossyShare(r, gi);
+    // Draws only where a choice exists, so other materials keep their random sequence.
+    bool specular = pGlossy > 0.0 && random.next() < pGlossy;
+    bool behind = !specular && back > 0.0 && random.next() < back;
+    float3 direction;
+    if (specular)
+    {
+        direction = reflect(-r.v, sampleBaseNormal(gi, n, r.v, random.next2()));
+    }
+    else
+    {
+        direction = behind ? sampleDiffuseDirection(-n, -r.geometric, random.next2())
+                           : sampleDiffuseDirection(n, r.geometric, random.next2());
+    }
     float nl = dot(direction, n);
-    float pdf = (behind ? back * max(-nl, kBsdfMinCos) + (1.0 - back) * max(nl, 0.0)
-                        : (1.0 - back) * max(nl, kBsdfMinCos) + back * max(-nl, 0.0)) /
-                kPi;
+    float cosinePdf = (behind ? back * max(-nl, kBsdfMinCos) + (1.0 - back) * max(nl, 0.0)
+                              : (1.0 - back) * max(nl, kBsdfMinCos) + back * max(-nl, 0.0)) /
+                      kPi;
+    // One-sample MIS over both strategies (Veach 1997): the mixture pdf of `direction`.
+    float pdf = (1.0 - pGlossy) * cosinePdf + pGlossy * baseReflectionPdf(gi, n, r.v, direction);
+    if (pdf <= 0.0 || (!behind && dot(direction, r.geometric) <= 0.0))
+    {
+        return s;
+    }
     PathVertex x;
     if (!traceVertex(frame, receiverOrigin(r, direction), direction, kGiTextureLod, kRayMaskAll, x))
     {
@@ -88,7 +108,8 @@ GiReservoir temporalReuse(FrameConstants* frame, GiReservoir current, DiReceiver
         return current;
     }
     float cCurrent = current.confidence;
-    float cOld = min(old.confidence, kGiMaxConfidence - cCurrent);
+    float maxConfidence = lerp(kGiMaxConfidence, kGiGlossyMaxConfidence, glossyShare(r, indirectLobes(r)));
+    float cOld = min(old.confidence, max(maxConfidence - cCurrent, 0.0));
     float currentHere = giTarget(current, r);
     float currentThere = jacobianInRange(current, r, previous) ? giTarget(current, previous) : 0.0;
     float oldHere = giTarget(old, r);
