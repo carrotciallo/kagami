@@ -18,9 +18,12 @@
 //   layer), a 3x3 a-trous tap set on the same instance weighted by normal similarity and
 //   stopped at path-roughness edges: step 1 on glass whose path is at least kSpatialRoughness
 //   rough, steps 2 and 4 at twice that. Step 4 spaces its taps 6 pixels apart and stops at
-//   refraction luminance edges. It also fills the half-rate pixels (translucent.slang,
-//   kHalfRateRoughness) that have no history yet. The layer holds refraction only; step 4 adds
-//   the resolve's reflection back unfiltered (tracedReflection), so highlights keep their shape.
+//   refraction luminance edges. Smooth refractions with an anchor take all three steps, stopped
+//   where the anchors part (anchorFootprint) and at 4x luminance steps. It also fills the
+//   half-rate pixels (translucent.slang, kHalfRateRoughness) that have no history yet. The layer
+//   holds refraction only; step 4 adds the resolve's reflection back unfiltered
+//   (tracedReflection), so highlights keep their shape. Rough glass anchored on itself is the
+//   exception: the temporal pass takes its reflection in.
 
 import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
@@ -45,6 +48,11 @@ static const float kSmoothReactive = 0.25;
 static const float kSpatialRoughness = 0.1;
 static const float kNormalPower = 32.0;
 static const float kRoughnessEdge = 0.1; // Path roughness difference that stops the filter.
+// Smooth refractions: a tap's anchor may lie kAnchorSpread times the adjacent
+// pixels' anchor distance per pixel of offset. Taps more than 4 times brighter or darker
+// (relative difference 0.6) take no part: a refracted sun would otherwise spread over 5 pixels.
+static const float kAnchorSpread = 2.0;
+static const float kSmoothLuminanceEdge = 0.6;
 // Fireflies (glass the spatial pass filters): a sample keeps at most kFireflyRatio times the
 // brightest traced neighbor on its instance. What it loses goes back as a per-instance gain
 // (translucentGainMain), so the instance keeps its energy without the blots.
@@ -207,6 +215,7 @@ void translucentTemporalMain(uint3 id : SV_DispatchThreadID)
     float4 current = gStorageTextures[gParams.layer][pixel];
     float roughness = gStorageTextures[gParams.guide][pixel].w;
     float rough = roughShare(roughness);
+    float4 anchor = gStorageTextures[gParams.anchorOut][pixel];
     if (current.a > 0.0 && roughness >= kSpatialRoughness)
     {
         float y = luminance(current.rgb);
@@ -215,10 +224,16 @@ void translucentTemporalMain(uint3 id : SV_DispatchThreadID)
         addEnergy(instance, kept, y - kept);
         current.rgb *= y > 0.0 ? kept / y : 0.0;
     }
+    if (current.a > 0.0 && anchor.w < 0.0)
+    {
+        // Rough glass anchors on itself: its reflection is as rough and noisy as its refraction,
+        // and unfiltered it left a band of grain along the frosted sphere's silhouette. Added
+        // after the firefly clamp, whose gain spreads what it removes over the whole instance.
+        current.rgb += gStorageTextures[gParams.reflection][pixel].rgb;
+    }
     // Anchored on the surface itself (w < 0), the surface motion is the image's. Without an anchor
     // (a stray reflection was sampled), a neighbor's on the same surface stands in, offset by the
     // pixel between them.
-    float4 anchor = gStorageTextures[gParams.anchorOut][pixel];
     int2 offset = int2(0);
     for (uint k = 0; k < 9 && anchor.w == 0.0; ++k)
     {
@@ -357,6 +372,24 @@ float3 tracedReflection(uint2 pixel, uint instance, uint2 extent)
     return sum.a > 0.0 ? sum.rgb / sum.a : float3(0.0);
 }
 
+// The anchor distance between adjacent pixels of a smooth refraction at `pixel`: the smaller of
+// the axis neighbors' on the same anchored object, or 0 where it has none.
+float anchorFootprint(int2 pixel, float4 anchor, uint2 extent)
+{
+    float footprint = 1e30;
+    for (uint k = 0; k < 4; ++k)
+    {
+        int2 tap = pixel + int2(k == 0 ? -1 : k == 1 ? 1 : 0, k == 2 ? -1 : k == 3 ? 1 : 0);
+        if (any(tap < 0) || any(tap >= int2(extent)))
+        {
+            continue;
+        }
+        float4 a = gStorageTextures[gParams.anchorOut][tap];
+        footprint = a.w == anchor.w ? min(footprint, length(a.xyz - anchor.xyz)) : footprint;
+    }
+    return footprint < 1e30 ? footprint : 0.0;
+}
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void translucentSpatialMain(uint3 id : SV_DispatchThreadID)
@@ -376,10 +409,17 @@ void translucentSpatialMain(uint3 id : SV_DispatchThreadID)
     uint target = gParams.step == 2 ? gParams.scratch : gParams.layer;
     float4 center = spatialSource(int2(pixel), instance);
     float4 guide = gStorageTextures[gParams.guide][pixel];
-    // The last step adds the reflection back, outside the refraction's wide filter.
-    float4 reflection =
-        gParams.step == 4 ? float4(tracedReflection(pixel, instance, frame.extent), 0.0) : float4(0.0);
-    if (guide.w < kSpatialRoughness * float(min(gParams.step, 2u)))
+    // The last step adds the reflection back, outside the refraction's wide filter, except on
+    // rough glass (anchored on itself), whose reflection the temporal pass took in.
+    float4 anchor = gStorageTextures[gParams.anchorOut][pixel];
+    float4 reflection = gParams.step == 4 && anchor.w >= 0.0
+                            ? float4(tracedReflection(pixel, instance, frame.extent), 0.0)
+                            : float4(0.0);
+    // Smooth glass shows a sharp refraction: filter it only along its anchors.
+    float footprint = guide.w < kSpatialRoughness && anchor.w > 0.0
+                          ? anchorFootprint(int2(pixel), anchor, frame.extent)
+                          : 0.0;
+    if (guide.w < kSpatialRoughness * float(min(gParams.step, 2u)) && footprint <= 0.0)
     {
         gStorageTextures[target][pixel] = center + reflection;
         return;
@@ -409,6 +449,18 @@ void translucentSpatialMain(uint3 id : SV_DispatchThreadID)
             // Path roughness edges: smooth glass keeps its sharp refractions beside rough ones.
             float w = kernel * value.a * pow(saturate(dot(normal, guide.xyz)), kNormalPower) *
                       saturate(1.0 - abs(tapGuide.w - guide.w) / kRoughnessEdge);
+            if (footprint > 0.0)
+            {
+                // Same anchored object, and the anchor about where a continuous image puts it.
+                float4 a = gStorageTextures[gParams.anchorOut][tap];
+                float expected = kAnchorSpread * footprint * float(stride) * length(float2(x, y));
+                float d = length(a.xyz - anchor.xyz);
+                w *= a.w == anchor.w ? exp(-(d * d) / max(expected * expected, 1e-12)) : 0.0;
+                float l0 = luminance(center.rgb);
+                float l1 = luminance(value.rgb);
+                float delta = (l0 - l1) / max(l0 + l1, 1e-5);
+                w *= saturate((kSmoothLuminanceEdge - abs(delta)) * 5.0);
+            }
             // Compare only the prefiltered refractions. Raw sun samples are too
             // noisy to guide the filter, and the reflection stays separate.
             if (gParams.step == 4 && center.a > 0.0)
