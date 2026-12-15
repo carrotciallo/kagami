@@ -40,6 +40,44 @@ float specularGuideRoughness(MaterialSample m)
     return max(min(m.roughness, m.clearcoatRoughness), kMirrorRoughness);
 }
 
+// Previous minus current pixel position of the surface at `pixel` (docs/rendering.md §7.1), from
+// the same ray barycentrics as visBufferSurface. The rasterizer interpolates the previous clip
+// position across the triangle, which on the 1000 m gallery floor was off by up to 0.4 px on a
+// still camera: dn_temporal then resampled its history by that much every frame and blurred
+// static shadow edges over several pixels.
+float2 analyticMotion(FrameConstants* frame, uint2 vis, uint2 pixel, Surface s)
+{
+    InstanceRecord instance = frame.instances[vis.x];
+    MeshRecord mesh = frame.meshes[instance.mesh];
+    uint3 indices = meshletTriangleIndices(mesh, vis.y >> kTriangleBits, vis.y & ((1u << kTriangleBits) - 1u));
+    float3 o0 = mesh.vertices[indices.x].position;
+    float3 p0 = transformPoint(instance.objectToWorld, o0);
+    float2 center = float2(pixel) + 0.5;
+    float3 direction = cameraRay(frame, center);
+    // The ray-plane distance stays exact for vertices far from the camera, where interpolating
+    // them by barycentrics (s.position) cancels.
+    float t = dot(p0, s.geometricNormal) / dot(direction, s.geometricNormal);
+    float3 previous = isfinite(t) ? direction * t : s.position;
+    // The object's own motion is the transform difference: exactly zero for a still object.
+    float3x4 delta = instance.prevObjectToWorld - instance.objectToWorld;
+    if (any(delta[0] != 0.0) || any(delta[1] != 0.0) || any(delta[2] != 0.0))
+    {
+        float3 o1 = mesh.vertices[indices.y].position;
+        float3 o2 = mesh.vertices[indices.z].position;
+        float3 w = rayBarycentrics(float3(0.0), direction, p0, transformPoint(instance.objectToWorld, o1),
+                                   transformPoint(instance.objectToWorld, o2));
+        previous += transformPoint(delta, o0 * w.x + o1 * w.y + o2 * w.z);
+    }
+    float4 prevClip = mul(frame.prevViewProjection, float4(previous, 1.0));
+    if (prevClip.w <= 0.0)
+    {
+        // Behind the previous camera: out of bounds, as visbuffer.slang does.
+        return -center - float2(1.0);
+    }
+    float2 prevPixel = (prevClip.xy / prevClip.w * 0.5 + 0.5) * float2(frame.extent);
+    return prevPixel - (center + frame.jitter);
+}
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void resolveMain(uint3 id : SV_DispatchThreadID)
@@ -62,6 +100,7 @@ void resolveMain(uint3 id : SV_DispatchThreadID)
         return;
     }
     Surface s = visBufferSurface(frame, vis, id.xy);
+    gStorageTextures[gParams.motion][id.xy] = float4(analyticMotion(frame, vis, id.xy, s), 0.0, 0.0);
     MaterialSample m = evaluateMaterial(frame, s, 0.0);
     gStorageTextures[gParams.gbuffer.position][id.xy] = float4(s.position, length(s.position));
     gStorageTextures[gParams.gbuffer.normal][id.xy] = float4(m.normal, specularGuideRoughness(m));

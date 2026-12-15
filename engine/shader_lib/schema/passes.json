@@ -224,6 +224,11 @@
         {
           "name": "signals",
           "type": "SignalSlots"
+        },
+        {
+          "name": "motion",
+          "type": "uint32",
+          "doc": "Rg32Float, pixels: rewritten from the analytic surface (docs/rendering.md §7.1)"
         }
       ]
     },

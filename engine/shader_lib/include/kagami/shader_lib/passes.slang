@@ -55,7 +55,7 @@ struct ResolveParams
     uint visibility;
     GBufferSlots gbuffer;
     SignalSlots signals;
-    uint padding;
+    uint motion;
 };
 
 struct BsdfLutParams

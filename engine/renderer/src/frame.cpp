@@ -267,7 +267,7 @@ void Renderer::Impl::declareLighting(bool reference) {
                                    .visibility = storageSlot(c, ids.visibility),
                                    .gbuffer = gbufferSlots(c),
                                    .signals = signalSlots(c),
-                                   .padding = 0});
+                                   .motion = storageSlot(c, ids.motion)});
             c.commands().dispatch(groups[0], groups[1], 1);
         });
         pass.read(ids.scene, rg::Access::StorageRead, kCompute);
@@ -279,6 +279,8 @@ void Renderer::Impl::declareLighting(bool reference) {
         for (rg::TextureId& t : ids.signals) {
             t = pass.write(t, rg::Access::StorageWrite, kCompute);
         }
+        // Rewrites the rasterized motion of covered pixels (docs/rendering.md §7.1).
+        ids.motion = pass.write(ids.motion, rg::Access::StorageWrite, kCompute);
     }
     if (reference) {
         ids.direct =
