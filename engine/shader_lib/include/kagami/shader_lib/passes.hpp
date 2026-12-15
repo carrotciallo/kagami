@@ -98,7 +98,7 @@ struct ResolveParams {
     std::uint32_t visibility; ///< Rg32Uint
     GBufferSlots gbuffer;
     SignalSlots signals;
-    std::uint32_t padding;
+    std::uint32_t motion; ///< Rg32Float, pixels: rewritten from the analytic surface (docs/rendering.md §7.1)
 };
 
 static_assert(kIsGpuPod<ResolveParams>);
@@ -107,7 +107,7 @@ static_assert(offsetof(ResolveParams, frame) == 0);
 static_assert(offsetof(ResolveParams, visibility) == 8);
 static_assert(offsetof(ResolveParams, gbuffer) == 12);
 static_assert(offsetof(ResolveParams, signals) == 32);
-static_assert(offsetof(ResolveParams, padding) == 52);
+static_assert(offsetof(ResolveParams, motion) == 52);
 static_assert(sizeof(ResolveParams) <= kPushConstantSize);
 
 struct BsdfLutParams {
@@ -951,7 +951,7 @@ inline constexpr std::array<reflect::FieldInfo, 5> kResolveParamsFields{{
     {.name = "visibility", .kind = reflect::FieldKind::UInt32, .offset = 8, .size = 4, .count = 0},
     {.name = "gbuffer", .kind = reflect::FieldKind::Struct, .offset = 12, .size = 20, .count = 0, .type = &kGBufferSlotsInfo},
     {.name = "signals", .kind = reflect::FieldKind::Struct, .offset = 32, .size = 20, .count = 0, .type = &kSignalSlotsInfo},
-    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 52, .size = 4, .count = 0},
+    {.name = "motion", .kind = reflect::FieldKind::UInt32, .offset = 52, .size = 4, .count = 0},
 }};
 inline constexpr reflect::TypeInfo kResolveParamsInfo{.name = "ResolveParams", .size = 56, .alignment = 8, .fields = kResolveParamsFields};
 

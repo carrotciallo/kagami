@@ -1099,7 +1099,17 @@ reuse or the residual warm-up lag in indirect light.
 
 How the jittered and unjittered matrices are used:
 - `visbuffer` rasterizes with the jittered projection.
-- Motion is computed from the *unjittered* current and previous clip positions.
+- Motion is computed from the *unjittered* current and previous clip positions. `resolve`
+  rewrites it for every covered pixel from the analytic surface. The current point comes from
+  the ray-plane distance, and the previous point adds the instance's transform difference, which
+  is exactly zero for a still object. The rasterizer interpolates the previous clip position
+  across the triangle; on the gallery's 1000 m floor that was off by up to 0.4 px with a still
+  camera, so `dn_temporal` resampled its history by that much every frame and blurred static
+  shadow edges over 10–25 px. The analytic motion stays below 0.001 px. Temporal64 RMSE:
+  glass 5.93 → 4.18, clearcoat 4.47 → 2.87, metals 5.75 → 5.42, anisotropy 5.07 → 4.75.
+  Scenes whose old error was only 0.01–0.06 px lose that slight recurrent blur and come out a
+  little noisier: mirror0 3.83 → 3.89, fog 9.04 → 9.38, night 14.59 → 14.72. `resolve` costs
+  about 0.02 ms more on A4.
 - `resolve` reconstructs with the jittered `inverseViewProjection`, matching the rasterized pixels.
 - `dn_temporal` keeps the denoiser histories on the *unjittered* internal grid: it reprojects
   with the motion alone, so each history texel averages its pixel's samples over the jitter
