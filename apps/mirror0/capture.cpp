@@ -31,7 +31,7 @@ namespace {
 
 struct Captured {
     std::string telemetry;        ///< Luminance telemetry of the last frame, a JSON object.
-    renderer::FrameReadback last; ///< The last frame's Radiance and Display readbacks.
+    renderer::FrameReadback last; ///< The last frame's readbacks (Accumulated for Converge).
 };
 
 /// Renders `frames` frames from a history reset and writes the last one's two PNGs. Moves the
@@ -60,6 +60,10 @@ struct Captured {
         renderer::Readback readbacks =
             i + 1 == frames ? renderer::Readback::Radiance | renderer::Readback::Display
                             : renderer::Readback::None;
+        // The denoiser dump's target: Converge radiance before aerial perspective and fog.
+        if (i + 1 == frames && mode == renderer::Accumulation::Converge) {
+            readbacks = readbacks | renderer::Readback::Accumulated;
+        }
         if (dumped) {
             readbacks = readbacks | renderer::Readback::Radiance | renderer::Readback::Denoiser;
         }

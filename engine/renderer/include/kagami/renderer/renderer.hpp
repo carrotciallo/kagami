@@ -361,6 +361,9 @@ enum class Readback : std::uint8_t {
     /// extent equals the output extent only. One buffer serves every frame slot, so read each
     /// frame's planes back before the next frame that requests them.
     Denoiser = 1U << 6U,
+    /// Mean and Converge frames at the output extent: the accumulated radiance before aerial
+    /// perspective, fog and post-processing; linear Rec.2020 nits, RGBA float.
+    Accumulated = 1U << 7U,
 };
 
 [[nodiscard]] constexpr Readback operator|(Readback a, Readback b) noexcept {
@@ -454,6 +457,7 @@ struct FrameReadback {
     std::vector<float> motion;             ///< RG per pixel.
     std::vector<std::uint32_t> visibility; ///< RG per pixel.
     std::vector<float> depth;              ///< Reverse-Z per pixel, not linear meters.
+    std::vector<float> accumulated;        ///< RGBA per pixel.
     std::optional<PickHit> pick;
     DenoiserReadback denoiser;
 };

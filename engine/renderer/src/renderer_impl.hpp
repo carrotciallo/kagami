@@ -189,6 +189,7 @@ struct ReadbackLayout {
     std::uint64_t visibility = 0;
     std::uint64_t depth = 0;
     std::uint64_t pick = 0;
+    std::uint64_t accumulated = 0;
     std::uint64_t size = 0;
 };
 
@@ -754,9 +755,9 @@ private:
     void commitHistories(Accumulation accumulation);
     [[nodiscard]] Result<ReadbackLayout> declareReadbacks(const FrameTarget& target,
                                                           FrameSlot& slot);
-    /// Readback::Denoiser: checks the frame and sizes the shared buffer for `extent`.
-    [[nodiscard]] Result<void> ensureDenoiserReadback(const FrameDesc& frame,
-                                                      platform::Extent extent);
+    /// Checks that the frame can serve its Accumulated and Denoiser readbacks; sizes the shared
+    /// denoiser buffer for `extent`.
+    [[nodiscard]] Result<void> prepareReadbacks(const FrameDesc& frame, platform::Extent extent);
     /// Readback::Denoiser: copies the denoiser's inputs; called right after dn_temporal.
     void declareDenoiserReadback();
     /// Readback::Denoiser: copies dnScratch[filtered] after the last À-Trous iteration.

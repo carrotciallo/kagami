@@ -136,7 +136,8 @@ capture (Converge, then Temporal64 under TAA at native scale) and also writes de
 | `fast` | 4 | fp16 | the fast history: luminance and hit distance per signal; its hit distances set the À-Trous radii |
 | `motion` xy | 2 | fp16 | surface motion in pixels |
 | `output` rgb | 3 | fp16 | the hand-written denoiser's final radiance (after TAA), pre-exposed |
-| `target` rgb | 3 | fp16 | the Converge radiance of the same pose, pre-exposed |
+| `target` rgb | 3 | fp16 | the Converge radiance of the same pose before aerial perspective, froxel fog and post effects (`Readback::Accumulated`), pre-exposed |
+| `target_final` rgb | 3 | fp16 | the same Converge frame's final radiance, which `output` is compared with |
 | `position` xyz + `distance` | 4 | fp32 | camera-relative position G-buffer (distance 0 = empty); f16 steps reach 0.25 m at the gallery's 1 km floor |
 | `instance` | 1 | uint32 | VisBuffer instance id, the guide `dn_temporal` uses for disocclusion |
 | `display_output`, `display_target` rgb | 6 | uint8 | SDR display images, full frames only |
@@ -153,8 +154,11 @@ target cannot be demodulated per signal. Training and evaluation compare remodul
 mismatches remain and are handled by view selection and masks, not by the network:
 
 - Aerial perspective and fog are applied after remodulation (13 of the 18 gallery scenes use
-  the Atmosphere sky). Before N1 training, the Converge capture also reads back its radiance
-  before aerial perspective and post effects, and that becomes `target`.
+  the Atmosphere sky). `target` is therefore Converge's accumulation history
+  (`Readback::Accumulated`), read before `spatial` adds aerial perspective and froxel fog and
+  before every post effect. Sky pixels already carry aerial perspective in both signals.
+  Converge traces height fog inside `reference_pt`, so the fog view's `target` still contains
+  it; that view stays excluded (below).
 - Transmissive and alpha-blended surfaces bypass the opaque denoiser; `reference_pt` traces
   them into `target`. `glass`, `prism`, `particles` and the fog view are excluded from the
   training loss until the translucent pass is in scope (§3).

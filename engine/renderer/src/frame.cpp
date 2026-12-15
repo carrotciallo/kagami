@@ -306,8 +306,8 @@ Result<Renderer::Impl::OutputSetup> Renderer::Impl::prepareOutput(const FrameDes
         return std::unexpected(valid.error());
     }
     frameReadbacks = target.readbacks;
-    if (auto dump = ensureDenoiserReadback(frame, target.extent); !dump) {
-        return std::unexpected(dump.error());
+    if (auto r = prepareReadbacks(frame, target.extent); !r) {
+        return std::unexpected(r.error());
     }
     const auto transform = displayTransform(target);
     if (!transform) {
