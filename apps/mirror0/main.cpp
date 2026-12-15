@@ -543,6 +543,7 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
     }
     session.setGiRate(options.giRate);
     session.setPost(options.bloom, options.flare, options.glare, options.vignette);
+    session.setTransport(options.subsurface, options.ultraTransmission);
     session.setLook(options.look);
     auto captured = mirror0::captureGallery(session, v.world, options.capture, options.scene,
                                             static_cast<std::uint32_t>(frames),
@@ -576,6 +577,7 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
     mirror0::PerfRecorder perf;
     session.setGiRate(options.giRate);
     session.setPost(options.bloom, options.flare, options.glare, options.vignette);
+    session.setTransport(options.subsurface, options.ultraTransmission);
     session.setLook(options.look);
     if (options.perf) {
         session.setExtent(mirror0::kPerfExtent);

@@ -64,6 +64,8 @@ Result<renderer::FrameReadback> Session::renderView(renderer::Readback readbacks
     desc->flare = flare_;
     desc->glare = glare_;
     desc->vignette = vignette_;
+    desc->subsurface = subsurface_;
+    desc->ultraTransmission = ultraTransmission_;
     const bool internalReadback = has(readbacks, renderer::Readback::Motion) ||
                                   has(readbacks, renderer::Readback::Visibility) ||
                                   has(readbacks, renderer::Readback::Depth);
