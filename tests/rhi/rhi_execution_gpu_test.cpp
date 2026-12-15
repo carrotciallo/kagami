@@ -21,6 +21,15 @@ namespace test = kagami::test;
 using rhi::PipelineStage;
 using rhi::QueueType;
 
+TEST_CASE("ray reconstruction rejects invalid exposure before accessing textures") {
+    auto device = test::createDevice();
+    test::unwrap(device->beginFrame(), "beginFrame");
+    auto list = test::value(device->beginCommandList(QueueType::Graphics), "list");
+    rhi::CommandList::RayReconstruction frame{};
+    frame.preExposure = 0.0F;
+    CHECK_FALSE(list.tryRayReconstruction(frame));
+}
+
 TEST_CASE("buffer upload on the transfer queue is visible to the graphics queue") {
     auto device = test::createDevice();
     const auto spirv = test::loadSpirv("rhi/shaders/buffer_checksum");

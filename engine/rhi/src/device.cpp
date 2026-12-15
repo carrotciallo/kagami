@@ -260,6 +260,7 @@ void Device::Impl::destroyLiveObjects() {
 void Device::Impl::destroy() {
     if (device != VK_NULL_HANDLE) {
         vkDeviceWaitIdle(device);
+        releaseNgx();
         destroyLiveObjects();
         for (RetiredObject& object : retired) {
             destroyRetired(object);

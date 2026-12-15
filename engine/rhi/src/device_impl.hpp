@@ -408,6 +408,7 @@ struct Device::Impl {
     VkInstance instance = VK_NULL_HANDLE;
     VkDebugUtilsMessengerEXT messenger = VK_NULL_HANDLE;
     bool debugUtils = false;
+    bool ngxExtensions = false;
     bool validationEnabled = false;
     std::unique_ptr<ValidationSink> validation;
     /// Async pipelines whose build job (and its SPIR-V copies) is still owned by the record.
@@ -418,6 +419,9 @@ struct Device::Impl {
     std::vector<VkSemaphoreSubmitInfo> submitWaits;
 
     VkPhysicalDevice physicalDevice = VK_NULL_HANDLE;
+    struct NgxState;
+    NgxState* ngx = nullptr;
+    void releaseNgx();
     VkPhysicalDeviceProperties2 properties{};
     VkPhysicalDeviceAccelerationStructurePropertiesKHR accelerationProperties{};
     [[nodiscard]] std::uint64_t scratchAlignment() const noexcept {
