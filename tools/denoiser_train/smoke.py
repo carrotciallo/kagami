@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Local N1a smoke test on CPU (docs/rfc/0005-neural-denoising.md §4.6, step 2):
 
-1. gradcheck of atrous.py in float64 on a 16² patch of a full frame that holds sky, a mirror-like
-   surface and a depth edge;
+1. gradcheck of atrous.py in float64, all four controls, on a 16² patch of a full frame that
+   holds sky, a mirror-like surface and a depth edge; and a non-zero gradient on every control of
+   the untrained network;
 2. a 100-step overfit on two crops that starts exactly at the hand-written filter's loss and must
    end at least 5 % lower (RFC 0005 §4.6 records why not 15 %);
 3. the same 100 steps interrupted at 50 and resumed from the checkpoint must land within 1 % of
@@ -54,19 +55,29 @@ def gradcheck(full: Path) -> bool:
                       patch(b.guides.hit_specular), b.guides.pixels_per_unit)
     d = patch(b.diffuse).requires_grad_()
     s = patch(b.specular).requires_grad_()
-    lum = torch.full_like(d[:, :1], 1.2, requires_grad=True)
-    strength = torch.full_like(d[:, :1], 0.8, requires_grad=True)
+    # Interior values of every control, away from the hand-written ones.
+    controls = [torch.full_like(d[:, :1], v, requires_grad=True) for v in (1.2, 0.7, 1.5, 0.8)]
 
-    def f(d, s, lum, strength):
-        return atrous.filter_signals(d, s, g, atrous.Scales(luminance=lum, strength=strength),
-                                     rounding=False)
+    def f(d, s, *c):
+        return atrous.filter_signals(d, s, g, atrous.Scales(*c), rounding=False)
 
     empty = int((g.position[0, 3] <= 0).sum())
     mirror = int((g.normal[0, 3] < atrous.MIRROR_ROUGHNESS).sum())
     print(f"gradcheck patch at ({x}, {y}): {empty} empty, {mirror} mirror pixels")
-    ok = torch.autograd.gradcheck(f, (d, s, lum, strength), eps=1e-6, atol=1e-5, rtol=1e-3,
+    ok = torch.autograd.gradcheck(f, (d, s, *controls), eps=1e-6, atol=1e-5, rtol=1e-3,
                                   raise_exception=False)
     print(f"gradcheck: {'pass' if ok else 'FAIL'}")
+    return ok
+
+
+def live_controls(crops: list[Path]) -> bool:
+    """The untrained network's last layer gets a gradient on every control (a control clamped at
+    its hand-written value would never train)."""
+    net = model.Net()
+    train.loss(net, train.batch([train.load_crop(p) for p in crops])).backward()
+    grads = net.out.bias.grad[: model.CONTROLS].abs()
+    ok = bool((grads > 0).all())
+    print(f"control gradients at init {grads.tolist()}: {'pass' if ok else 'FAIL'}")
     return ok
 
 
@@ -87,9 +98,10 @@ def overfit(crops: list[Path]) -> bool:
     with tempfile.TemporaryDirectory(prefix="kagami-n1a-") as tmp:
         straight = Path(tmp) / "straight.pt"
         resumed = Path(tmp) / "resumed.pt"
-        train.train(crops, straight, 100, 2, 1e-2, every=1e9)
-        train.train(crops, resumed, 50, 2, 1e-2, every=1e9)
-        rest = train.train(crops, resumed, 100, 2, 1e-2, every=1e9)
+        train.train(crops, [], straight, 100, 2, 1e-2, every=1e9)
+        # A run of 100 steps, stopped after 50: the learning-rate schedule spans all 100.
+        train.train(crops, [], resumed, 100, 2, 1e-2, every=1e9, stop=50)
+        rest = train.train(crops, [], resumed, 100, 2, 1e-2, every=1e9)
         final = evaluate(straight)
         again = evaluate(resumed)
     drop = 1.0 - final / hand
@@ -110,6 +122,7 @@ def main() -> int:
     torch.use_deterministic_algorithms(True)
     torch.set_num_threads(8)
     ok = gradcheck(Path(sys.argv[1]))
+    ok &= live_controls([Path(sys.argv[2]), Path(sys.argv[3])])
     ok &= overfit([Path(sys.argv[2]), Path(sys.argv[3])])
     return 0 if ok else 1
 
