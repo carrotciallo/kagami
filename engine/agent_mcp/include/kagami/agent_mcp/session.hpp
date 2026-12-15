@@ -103,6 +103,7 @@ public:
     /// Upscaling of the Temporal frames renderView() draws without internal-resolution readbacks
     /// (Motion, Visibility, Depth); every other frame renders at the view extent.
     void setUpscaling(const renderer::Upscaling& upscaling) noexcept { upscaling_ = upscaling; }
+    void setRayReconstruction(bool enabled) noexcept { rayReconstruction_ = enabled; }
     /// GI sampling rate of the frames renderView() draws (docs/rendering.md §5.2.1).
     void setGiRate(renderer::GiRate rate) noexcept { giRate_ = rate; }
     /// Bloom, lens-flare, glare and vignette intensities of the frames renderView() draws
@@ -169,6 +170,7 @@ private:
     float flare_ = 0.0F;
     float glare_ = 0.0F;
     float vignette_ = 0.0F;
+    bool rayReconstruction_ = false;
     bool subsurface_ = true;
     bool ultraTransmission_ = false;
     renderer::DrtLook look_ = renderer::DrtLook::Aces;

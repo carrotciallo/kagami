@@ -71,6 +71,7 @@ Result<renderer::FrameReadback> Session::renderView(renderer::Readback readbacks
                                   has(readbacks, renderer::Readback::Depth);
     if (accumulation == renderer::Accumulation::Temporal && !internalReadback) {
         desc->upscaling = upscaling_;
+        desc->rayReconstruction = rayReconstruction_;
     }
     desc->resetHistory = desc->resetHistory || forceReset;
     const renderer::FrameTarget target{
