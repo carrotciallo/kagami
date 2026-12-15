@@ -341,6 +341,12 @@ Result<void> Device::Impl::selectAdapter() {
                                       static_cast<const char*>(limits.v12.driverInfo))};
         optional.deviceFault = khrDeviceFault || extDeviceFault;
         optional.memoryBudget = vk::hasExtension(extensions, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+#ifdef KAGAMI_HAS_NGX
+        ngxExtensions = props.vendorID == 0x10de &&
+                        vk::hasExtension(extensions, "VK_NVX_binary_import") &&
+                        vk::hasExtension(extensions, "VK_NVX_image_view_handle") &&
+                        vk::hasExtension(extensions, VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME);
+#endif
         optional.calibratedTimestamps =
             vk::hasExtension(extensions, VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME) &&
             supportsCalibration(candidate);
@@ -397,6 +403,13 @@ Result<void> Device::Impl::createDevice() {
 
     std::vector<const char*> extensions(kRequiredDeviceExtensions.begin(),
                                         kRequiredDeviceExtensions.end());
+#ifdef KAGAMI_HAS_NGX
+    if (ngxExtensions) {
+        extensions.push_back("VK_NVX_binary_import");
+        extensions.push_back("VK_NVX_image_view_handle");
+        extensions.push_back(VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME);
+    }
+#endif
     if (desc.presentation) {
         extensions.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
     }

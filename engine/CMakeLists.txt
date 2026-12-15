@@ -23,6 +23,20 @@ kagami_add_module(NAME shader_lib LAYER 0 DEPS core)
 kagami_add_module(NAME rhi LAYER 1 DEPS core platform shader_lib)
 # Vulkan headers, volk and VMA stay private: only engine/rhi/src may see them (Charter §5).
 target_link_libraries(kagami_rhi PRIVATE kagami_volk kagami_vma)
+
+# External SDK only; the feature runtime must be installed separately.
+set(KAGAMI_NGX_ROOT "" CACHE PATH "Optional NVIDIA DLSS SDK root (Linux x86-64)")
+if(KAGAMI_NGX_ROOT)
+    if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")
+        message(FATAL_ERROR "KAGAMI_NGX_ROOT currently supports Linux x86-64 only")
+    endif()
+    target_include_directories(kagami_rhi SYSTEM PRIVATE "${KAGAMI_NGX_ROOT}/include")
+    target_link_libraries(kagami_rhi PRIVATE "${KAGAMI_NGX_ROOT}/lib/Linux_x86_64/libnvsdk_ngx.a" ${CMAKE_DL_LIBS})
+    set(KAGAMI_NGX_FEATURE_DIR "${KAGAMI_NGX_ROOT}/lib/Linux_x86_64/rel" CACHE PATH
+        "Directory containing the installed NGX ray reconstruction runtime")
+    target_compile_definitions(kagami_rhi PRIVATE KAGAMI_HAS_NGX=1
+        "KAGAMI_NGX_FEATURE_DIR=L\"${KAGAMI_NGX_FEATURE_DIR}\"")
+endif()
 kagami_add_module(NAME physics LAYER 1 DEPS core)
 # Jolt stays private: the public API exposes only kagami ids and POD descriptors.
 target_link_libraries(kagami_physics PRIVATE Jolt)

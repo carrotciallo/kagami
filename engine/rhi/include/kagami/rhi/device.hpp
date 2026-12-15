@@ -225,6 +225,19 @@ public:
     void setCullMode(CullMode mode);
 
     void dispatch(std::uint32_t x, std::uint32_t y, std::uint32_t z);
+
+    /// Native resolution only. Inputs: sampled, shader-read layout. Output: storage, general.
+    /// Packed world normal + roughness, positive view depth, current-to-previous pixel motion.
+    /// One history per device. Record outside rendering; rebind state after vendor commands.
+    struct RayReconstruction {
+        TextureHandle color, diffuseAlbedo, specularAlbedo, normalRoughness, depth, motion, output;
+        std::array<float, 16> worldToView{};
+        std::array<float, 16> viewToClip{};
+        float jitterX = 0, jitterY = 0, preExposure = 1;
+        bool reset = false;
+    };
+    /// False leaves output undefined: callers must run the hand-written path.
+    [[nodiscard]] bool tryRayReconstruction(const RayReconstruction& frame);
     void drawMeshTasks(std::uint32_t x, std::uint32_t y, std::uint32_t z);
 
     void buildBlas(AccelerationStructureHandle blas, std::span<const BlasTriangles> geometries,
@@ -298,6 +311,11 @@ public:
     Result<void> wait(SyncPoint point, std::optional<std::uint64_t> timeoutNs = std::nullopt);
     /// Drains every queue and retires everything pending. Not for use inside the frame loop.
     Result<void> waitIdle();
+
+    /// Call between frames, after submitting all recorded lists, before changing the native
+    /// reconstruction extent. Waits for outstanding device work before retiring the history.
+    /// The next successful evaluation starts with a reset. No-op without an active backend.
+    [[nodiscard]] Result<void> resetRayReconstruction();
 
     // --- Resources ---
 
