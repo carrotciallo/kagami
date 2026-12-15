@@ -53,7 +53,7 @@ L5  engine/agent_mcp      [Phase 6]   Schema-generated MCP tools, capability sco
 L4  engine/runtime        [Phase 6]   Archetype ECS, cooked assets, hot reload, physics sync, replay, Luau, actions
  ↓
 L3  engine/renderer       [Phase 7a]  VisBuffer, RT lighting, denoise/upscale, ACES 2.0 HDR, HD-2D
-    engine/render_2d      [planned]   UI quad batcher, atlases, MSDF text (sprites: engine v2)
+    engine/render_2d      [Phase 8]   Text shaping and on-demand MSDF glyph atlas; UI quad batcher next (sprites: engine v2)
  ↓
 L2  engine/render_graph   [done]      Multi-queue pass graph, barrier derivation, transient aliasing
  ↓
@@ -80,7 +80,7 @@ L0  engine/core           [done]      Arenas, generational handles, job system, 
 | **Linux Packages** | `pkg-config`, `libwayland-dev`, `wayland-protocols`, `libxkbcommon-dev`, `libdecor-0-dev`, `weston` | `weston` is used for private headless Wayland tests; system wayland-protocols < 1.47 uses the pinned MIT 1.47 release for color-management v2, and CPU protocol tests also need `libwayland-server` |
 
 Pinned dependencies fetched automatically by CMake with SHA-256 verification (no manual `slangc` install needed):
-- **Slang** `v2026.22.1`, **Vulkan-Headers** & **volk** `vulkan-sdk-1.4.363.0`, **VMA** `v3.5.0`, **cgltf** `v1.15`, **meshoptimizer** `v1.3` (including `clusterlod.h`), **stb** (pinned commit), **yyjson** `0.13.0`, **xxHash** `v0.8.4`, **Jolt Physics** `v5.7.0`, **Luau** `0.748`, **SDL_GameControllerDB** (pinned commit), AMD **CMP_Core** `V4.6.0` (offline cooker only), **doctest** `v2.5.3`, and optional **Tracy** `v0.15.0` (`profile` preset).
+- **Slang** `v2026.22.1`, **Vulkan-Headers** & **volk** `vulkan-sdk-1.4.363.0`, **VMA** `v3.5.0`, **cgltf** `v1.15`, **meshoptimizer** `v1.3` (including `clusterlod.h`), **stb** (pinned commit), **yyjson** `0.13.0`, **xxHash** `v0.8.4`, **Jolt Physics** `v5.7.0`, **Luau** `0.748`, **HarfBuzz** `15.2.0`, **SheenBidi** `v3.0.0`, **msdfgen** `v1.13.1` (core), **SDL_GameControllerDB** (pinned commit), AMD **CMP_Core** `V4.6.0` (offline cooker only), **doctest** `v2.5.3`, and optional **Tracy** `v0.15.0` (`profile` preset).
 
 ---
 
@@ -152,7 +152,7 @@ ctest --preset msvc-dev
 ├── shaders/     # Slang pass and kernel modules
 ├── apps/        # kagami_mirror0 viewer and kagami_render_demo offscreen diagnostics
 ├── tools/       # schema generator, offline asset cooker, denoiser dataset scripts (Python + NumPy, optional)
-├── assets/      # source-format Mirror-0 sample recipes and scene
+├── assets/      # source-format Mirror-0 sample recipes and scene; bundled Noto fonts
 ├── tests/       # Unit, determinism, Slang ABI, layering, Wayland, headless Vulkan validation suites; goldens in tests/data/
 ├── cmake/       # Compiler flags, pinned FetchContent deps, Slang rules, layering/SPDX checks
 ├── docs/        # Delivery roadmap, Mirror-0 prototype spec, and subsystem designs

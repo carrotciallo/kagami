@@ -228,6 +228,15 @@ target_include_directories(kagami_renderer_unit_tests PRIVATE "${PROJECT_SOURCE_
 kagami_configure_target(kagami_renderer_unit_tests)
 add_test(NAME renderer.unit COMMAND kagami_renderer_unit_tests)
 
+# --- render_2d -----------------------------------------------------------------------------------
+
+add_executable(kagami_render_2d_tests render_2d/text_test.cpp)
+target_link_libraries(kagami_render_2d_tests PRIVATE kagami::render_2d doctest::doctest_with_main)
+target_compile_definitions(kagami_render_2d_tests PRIVATE
+    KAGAMI_FONT_DIR="${PROJECT_SOURCE_DIR}/assets/fonts")
+kagami_configure_target(kagami_render_2d_tests)
+add_test(NAME render_2d.unit COMMAND kagami_render_2d_tests)
+
 # --- physics -------------------------------------------------------------------------------------
 
 add_executable(kagami_physics_tests physics/physics_test.cpp)
