@@ -1127,9 +1127,11 @@ How the jittered and unjittered matrices are used:
   GI reservoir marched about 12 pixels diagonally over its 30-frame confidence. That drew diagonal
   streaks on flat walls and dragged near-crease samples along creases into a feathered fringe
   (2026-12-14; mirror0 seam band RMSE 7.35 → 4.91 with the §6.2 changes below). The translucent
-  denoiser (§9.2) also still follows it: its histories are short (2–4 frames behind smooth
-  glass), and the unjittered variant measured no gain (glass view, 2026-12-13: smooth sphere
-  0.961 → 0.957 static, its moving error growing by 0.0070 instead of 0.0045). `accumulate`
+  denoiser (§9.2) reads its history on the same grid since 2026-12-16: following the jitter
+  spread a refracted sun (one pixel, ~10⁴× its neighbors) over ±5 pixels, and its ring hid one
+  pixel at zero. Gallery glass view: translucent-layer error 0.149 → 0.092, SDR RMSE 4.14 → 3.89.
+  The jitter resample had also blurred noise; the tracked history went from 4 to 8 frames to
+  compensate (glass view test: smooth sphere moving error 0.0629 → 0.0659, static unchanged). `accumulate`
   (Mean and Converge) reads its history per pixel, without reprojection.
 - `pick` no longer reads the VisBuffer. It traces an unjittered primary `RayQuery` at native
   `(u, v)`, so it also sees glass and alpha-blended surfaces.
@@ -1476,7 +1478,7 @@ grow with the sample count.
     surface also reject taps with a different nonzero anchor ID: otherwise sky, floor and box
     bleed across their refracted boundaries even with correct motion. Keep unanchored taps so
     rare internal reflections still contribute. Renormalize above 0.1 surviving weight, else
-    restart. Blend at `1 / historyLength`; a tracked path keeps 4 frames at smooth, rising to 32
+    restart. Blend at `1 / historyLength`; a tracked path keeps 8 frames at smooth, rising to 32
     at roughness 0.3. An untracked positive anchor keeps 4 at any roughness if over 99 % of the
     footprint survives, otherwise 2. Half-rate pixels without a sample keep the history.
     - For surface anchors, interpolate sample sums (RGB times history length) and lengths
