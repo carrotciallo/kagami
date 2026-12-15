@@ -44,7 +44,7 @@ def sdr_rmse(a: np.ndarray, b: np.ndarray) -> float:
 def relative_mse(planes: dict[str, np.ndarray]) -> float:
     """Mean of (x - y)^2 / (y^2 + 1e-2) on pre-exposed luminance."""
     x = kdn.luminance(kdn.stack(planes, "output"))
-    y = kdn.luminance(kdn.stack(planes, "target"))
+    y = kdn.luminance(kdn.stack(planes, "target_final"))
     return float(np.mean((x - y) ** 2 / (y * y + 1e-2)))
 
 
@@ -64,7 +64,7 @@ def flicker(view_dir: Path) -> float | None:
             if previous is not None:
                 deltas.append(np.mean(np.abs(y - previous)))
             previous = y
-            means.append(np.mean(kdn.luminance(kdn.stack(planes, "target"))))
+            means.append(np.mean(kdn.luminance(kdn.stack(planes, "target_final"))))
     return float(np.mean(deltas) / max(np.mean(means), 1e-6)) if deltas else None
 
 

@@ -21,7 +21,13 @@ _DTYPES = {
 }
 
 # Rec.2020 luminance weights: the working space of every radiance plane.
-LUMA_2020 = np.array([0.2627, 0.6780, 0.0593])
+LUMA_2020 = np.array([0.2627002120, 0.6779980715, 0.0593017165])  # as atrous.py
+
+
+def read_header(path: str | Path) -> dict:
+    """The JSON header alone, without reading the planes."""
+    with Path(path).open("rb") as f:
+        return json.loads(f.readline())
 
 
 def read(path: str | Path) -> tuple[dict, dict[str, np.ndarray]]:

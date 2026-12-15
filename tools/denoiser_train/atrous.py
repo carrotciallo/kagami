@@ -40,7 +40,9 @@ class Guides:
     normal: torch.Tensor  # xyz shading normal, w roughness
     hit_diffuse: torch.Tensor  # (B, 1, H, W) fast-history diffuse hit distance
     hit_specular: torch.Tensor
-    pixels_per_unit: float  # projectedPixels scale: 0.5 · height / tan(vertical_fov / 2)
+    # projectedPixels scale, 0.5 · height / tan(vertical_fov / 2): a float, or (B, 1, 1, 1) when
+    # the batch mixes fields of view.
+    pixels_per_unit: torch.Tensor | float
 
 
 @dataclass
@@ -51,7 +53,7 @@ class Scales:
     luminance: torch.Tensor | float = 1.0  # multiplies the luminance sigma (wider when > 1)
     normal: torch.Tensor | float = 1.0  # multiplies the normal power / divides its variance
     plane: torch.Tensor | float = 1.0  # multiplies the plane-distance limit
-    strength: torch.Tensor | float = 1.0  # output = centre + strength · (filtered − centre)
+    center: torch.Tensor | float = 1.0  # multiplies the centre tap's weight (sharper when > 1)
 
 
 def pixels_per_unit(vertical_fov: float, image_height: int) -> float:
@@ -119,11 +121,10 @@ def iteration(
     inv_plane = 1.0 / (PLANE_THRESHOLD * torch.clamp(depth, min=1e-4) * s.plane)
     spec_variance = torch.clamp(2.0 * alpha * alpha, 0.00065, 0.03125) / s.normal
 
+    cw = CENTER_WEIGHT * s.center * torch.ones_like(lum_d)
     acc = {
-        "d": [diffuse[:, :3] * CENTER_WEIGHT, (diffuse[:, 3:4] * CENTER_WEIGHT) ** 2,
-              torch.full_like(lum_d, CENTER_WEIGHT)],
-        "s": [specular[:, :3] * CENTER_WEIGHT, (specular[:, 3:4] * CENTER_WEIGHT) ** 2,
-              torch.full_like(lum_s, CENTER_WEIGHT)],
+        "d": [diffuse[:, :3] * cw, (diffuse[:, 3:4] * cw) ** 2, cw],
+        "s": [specular[:, :3] * cw, (specular[:, 3:4] * cw) ** 2, cw],
     }
     for (ox, oy), base in TAPS_CROSS if step >= 2 else TAPS_3X3:
         dx, dy = ox * step, oy * step
@@ -156,7 +157,6 @@ def iteration(
         # The clamp keeps sqrt differentiable at 0; it rounds to 0 in fp16.
         sigma = torch.sqrt(torch.clamp(variance, min=1e-20))
         filtered = torch.cat((rgb / weights, sigma / weights), dim=1)
-        filtered = center + s.strength * (filtered - center)
         result = torch.where(active & valid, filtered, center)
         out.append(round_half(result) if rounding else result)
     return out[0], out[1]

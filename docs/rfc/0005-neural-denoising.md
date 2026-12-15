@@ -95,8 +95,8 @@ Measured numbers come first; these estimates only size the search space.
   layer of 16 and 16 outputs that hold the k ≤ 16 filter parameters, 768 MACs per pixel.
 - **Three À-Trous dispatches.** `dn_atrous` runs once per step (1, 2, 4). Running the network in
   each would triple its cost, and fusing the iterations needs ~40 KiB of LDS (RFC 0002 §3.5).
-  The network therefore runs once, at the end of `dn_temporal`, and writes one Rgba8 parameter
-  plane that the three iterations read: one 33 MB write and three reads, ~0.2 ms of the budget.
+  The network therefore runs once, at the end of `dn_temporal`, and writes one Rgba8Snorm
+  parameter plane that the three iterations read: one 33 MB write and three reads, ~0.2 ms of the budget.
 
 ### 4.2 N0 — Dataset and evaluation harness (first; useful without any network)
 
@@ -136,7 +136,8 @@ capture (Converge, then Temporal64 under TAA at native scale) and also writes de
 | `fast` | 4 | fp16 | the fast history: luminance and hit distance per signal; its hit distances set the À-Trous radii |
 | `motion` xy | 2 | fp16 | surface motion in pixels |
 | `output` rgb | 3 | fp16 | the hand-written denoiser's final radiance (after TAA), pre-exposed |
-| `target` rgb | 3 | fp16 | the Converge radiance of the same pose, pre-exposed |
+| `target` rgb | 3 | fp16 | the Converge radiance of the same pose before aerial perspective, froxel fog and post effects (`Readback::Accumulated`), pre-exposed |
+| `target_final` rgb | 3 | fp16 | the same Converge frame's final radiance, which `output` is compared with |
 | `position` xyz + `distance` | 4 | fp32 | camera-relative position G-buffer (distance 0 = empty); f16 steps reach 0.25 m at the gallery's 1 km floor |
 | `instance` | 1 | uint32 | VisBuffer instance id, the guide `dn_temporal` uses for disocclusion |
 | `display_output`, `display_target` rgb | 6 | uint8 | SDR display images, full frames only |
@@ -153,8 +154,11 @@ target cannot be demodulated per signal. Training and evaluation compare remodul
 mismatches remain and are handled by view selection and masks, not by the network:
 
 - Aerial perspective and fog are applied after remodulation (13 of the 18 gallery scenes use
-  the Atmosphere sky). Before N1 training, the Converge capture also reads back its radiance
-  before aerial perspective and post effects, and that becomes `target`.
+  the Atmosphere sky). `target` is therefore Converge's accumulation history
+  (`Readback::Accumulated`), read before `spatial` adds aerial perspective and froxel fog and
+  before every post effect. Sky pixels already carry aerial perspective in both signals.
+  Converge traces height fog inside `reference_pt`, so the fog view's `target` still contains
+  it; that view stays excluded (below).
 - Transmissive and alpha-blended surfaces bypass the opaque denoiser; `reference_pt` traces
   them into `target`. `glass`, `prism`, `particles` and the fog view are excluded from the
   training loss until the translucent pass is in scope (§3).
@@ -222,10 +226,13 @@ by eye.
   for filters we already run, so a failure degrades towards the current denoiser and cannot
   hallucinate detail. Two steps:
   - **N1a, spatial.** Input: `dn_temporal`'s output and the guides, exactly as dumped. Output:
-    the four channels of the Rgba8 parameter plane (§4.1), shared by the three iterations:
-    luminance, normal and plane scales (1/16 to 16) and a filter strength (0 to 1, the share of
-    the filtered result over the iteration's input). The last layer starts at zero, so an
-    untrained network is the hand-written filter. The À-Trous filter is reimplemented in
+    the four channels of the Rgba8Snorm parameter plane (§4.1), shared by the three iterations:
+    luminance, normal, plane and centre-weight scales, each `16^t` for `t = tanh(o)`, so 1/16 to
+    16. Training rounds `t` to the snorm8 grid with a straight-through gradient, as the plane
+    stores it; snorm keeps 0 exact, the hand-written value. The last layer starts at zero, so an
+    untrained network is the hand-written filter, and every control has a non-zero gradient
+    there. (A first draft used a filter strength clamped to 0..1 instead of the centre weight;
+    it sat on the clamp at zero output and never trained.) The À-Trous filter is reimplemented in
     PyTorch, differentiable, and matches the engine on dumped frames before training. The temporal pass stays hand-written. N1a addresses spatial artifacts (wall
     mottling, the SSS blotches); the firefly and temporal-confidence problems of §1 live in
     `dn_temporal` and need N1b.
@@ -236,15 +243,37 @@ by eye.
     matrices, jitter and reset flag first.
 - **N1a gate** (offline, before N2 integration): lower relative MSE and FLIP than the
   hand-written À-Trous on every held-out view, and no opaque-subset view worse by more than 2 %.
+  Both sides are remodulated À-Trous outputs, `atrous(net)` against the dumped `filtered_*`,
+  scored against `target` on covered pixels; the hand-written `output` is after `dn_stabilize`,
+  aerial perspective and TAA and is not comparable. A view whose hand-written error is within
+  1.5× of its reference noise floor (`spotlights`, §4.6) passes when it is no worse by more
+  than 2 %, since a lower error there is below what the reference resolves.
+- **Before L4 hours: the constant ablation.** `train.py --model constant` learns four global
+  scales. If it captures most of the MLP's held-out gain, per-pixel prediction is not what
+  helps on this data, and N1a waits for cold-start and moving-camera dumps (N1b's sequences).
+- **Deferred after the pre-training review** (Gemini 4 Neon, 2026-12-15).
+  - Separate diffuse and specular controls (8 instead of 4, a second Rgba8 plane). The
+    per-pixel oracle reaches 26 % with the four shared controls, so their count is not yet the
+    limit; revisit if the trained MLP stalls well below the oracle.
+  - Cold-start (history length 1–16) and moving-camera frames, and a temporal stability term.
+    The dump has only frames 57–64 of static or panning views, so N1a can learn scales that
+    are too wide for young histories. N1b adds those sequences; until then the N2 antilag and
+    disocclusion gates (D-b, D-c) catch it.
   N1b starts only if N1a passes and the N2 probe (§4.4) fits the budget.
 - **Offline metrics.** The engine's SDR images come from the ACES 2.0 output transform, which
   has no Python port. Offline, networks are compared on relative MSE and on FLIP of a fixed
-  proxy (`x / (1 + x)` per channel, sRGB-encoded), applied to the hand-written `output` as well.
+  proxy (`x / (1 + x)` per channel, sRGB-encoded), applied to both sides of the N1a gate.
   The SDR RMSE and FLIP gates are measured in the engine at N2.
 - **Loss.** L1 on tone-mapped remodulated radiance, `max(x, 0) / (1 + max(x, 0))` per channel,
-  against `target`, on pixels and 2×2 block means; plus a gradient term; plus for N1b a
-  temporal term over the 8-frame sequences (Hasselgren et al. 2020). Opaque-subset views only,
-  translucent and fogged pixels masked.
+  against `target`, on covered pixels (empty pixels pass through À-Trous unchanged) and 2×2
+  block means; plus a gradient term over covered pairs; plus for N1b a temporal term over the
+  8-frame sequences (Hasselgren et al. 2020). Opaque-subset views only, now including
+  `post_bloom`, `post_dof` and `post_tiltshift`, whose `target` precedes the post effects.
+- **Sampling.** Each step draws 256² windows from the dumped crops and, half the time, from
+  the full frame, flipped and transposed at random: dn_atrous's taps are symmetric under both,
+  and the inputs use `n·v` rather than world-space normals. AdamW, 200 warmup steps, cosine
+  decay to 5 %, gradient clipping at 1; the held-out score is logged every 500 steps and the
+  best checkpoint kept.
 - **Size.** `32 → 16 → 16` (768 MACs per pixel) with fp16 weights. The N2 probe (§4.6) rules
   out a 32-wide hidden layer in this kernel shape.
 - **Infrastructure.**
@@ -264,12 +293,14 @@ by eye.
   - **Smoke** (§4.6 step 2).
     - gradcheck passes in float64 on a 16² patch with sky, mirror and depth-edge pixels.
     - The untrained network scores exactly the hand-written loss.
-    - 100 steps on two `mirror0` crops end 9.6 % below it.
-    - A run interrupted at 50 steps and resumed lands within 0.02 % of the uninterrupted one.
+    - 100 steps on two `mirror0` crops end 12.3 % below it (9.6 % before the centre weight
+      replaced the dead strength control).
+    - A run interrupted at 50 steps and resumed lands within 0.23 % of the uninterrupted one.
       Multi-threaded CPU runs are not bit-reproducible, so the check allows 1 %.
   - **The 15 % overfit target was lowered to 5 %.**
     - Three parametrizations of the controls (bounds 4× and 16×, tanh and sigmoid) and eight
-      3×3 neighbourhood features all stop at a 9–10 % drop.
+      3×3 neighbourhood features all stop at a 9–10 % drop. All of them still had the dead
+      strength control.
     - Optimizing the four controls per pixel directly reaches 26 %. That is an upper bound
       that fits each pixel to the target, not something a per-pixel network can generalize to.
     - The trained network pushes the luminance and normal scales to their bounds almost

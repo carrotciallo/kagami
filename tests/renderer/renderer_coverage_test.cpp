@@ -257,6 +257,8 @@ TEST_CASE("every renderer pass runs: lights, atmosphere, all accumulation modes 
     CHECK(dn.position.size() == kPixels * 4);
     CHECK(dn.motion.size() == kPixels * 2);
     CHECK(dn.visibility == dumped.visibility);
+    target.readbacks = Readback::Accumulated; // Mean and Converge frames only.
+    CHECK_FALSE(f.renderer->renderFrame(frame, target).has_value());
 
     // A light change (cache clear) and an object moving (motion, disocclusion).
     lights[2].intensity = 900.0F;
@@ -363,7 +365,10 @@ TEST_CASE("every renderer pass runs: lights, atmosphere, all accumulation modes 
     frame.accumulation = Accumulation::Mean;
     (void)renderOne(Readback::None);
     frame.accumulation = Accumulation::Converge;
-    (void)renderOne(Readback::Radiance);
+    // The accumulated readback precedes aerial perspective and fog.
+    const auto converged = renderOne(Readback::Radiance | Readback::Accumulated);
+    CHECK(converged.accumulated.size() == converged.radiance.size());
+    CHECK(converged.accumulated != converged.radiance);
     frame.accumulation = Accumulation::Temporal;
     frame.fog = {};
 

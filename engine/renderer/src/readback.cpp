@@ -30,7 +30,8 @@ constexpr std::array kReadbackCopies{
     ReadbackCopy{&FrameIds::target, &ReadbackLayout::display},
     ReadbackCopy{&FrameIds::motion, &ReadbackLayout::motion},
     ReadbackCopy{&FrameIds::visibility, &ReadbackLayout::visibility},
-    ReadbackCopy{&FrameIds::depth, &ReadbackLayout::depth}};
+    ReadbackCopy{&FrameIds::depth, &ReadbackLayout::depth},
+    ReadbackCopy{&FrameIds::historyOut, &ReadbackLayout::accumulated}};
 
 /// Readback::Denoiser texel sizes in buffer order: the denoiserTextures(), then the two À-Trous
 /// outputs. The 16-byte position plane goes first, so every plane starts aligned to its texel
@@ -77,6 +78,7 @@ denoiserTextures(const FrameIds& ids) {
     l.motion = reserve(Readback::Motion, pixels * 8, 8);
     l.visibility = reserve(Readback::Visibility, pixels * 8, 8);
     l.depth = reserve(Readback::Depth, pixels * 4, 4);
+    l.accumulated = reserve(Readback::Accumulated, pixels * 16, 16);
     l.pick = reserve(Readback::Pick, sizeof(gpu::PickResult), alignof(gpu::PickResult));
     return l;
 }
@@ -124,21 +126,24 @@ Result<ReadbackLayout> Renderer::Impl::declareReadbacks(const FrameTarget& targe
         ids.readback = pass.write(ids.readback, rg::Access::StorageWrite, kCompute);
     }
 
-    if (std::ranges::any_of(kReadbackCopies, [&](const ReadbackCopy& copy) {
-            return layout.*copy.offset != kUnusedOffset;
-        })) {
-        auto pass =
-            graph.addPass("readback", rhi::QueueType::Graphics, [this, layout](rg::PassContext& c) {
-                for (const auto& [texture, offset] : kReadbackCopies) {
-                    if (layout.*offset != kUnusedOffset) {
-                        c.commands().copyTextureToBuffer(c.texture(ids.*texture), 0,
-                                                         c.buffer(ids.readback), layout.*offset);
-                    }
-                }
-            });
-        for (const auto& [texture, offset] : kReadbackCopies) {
-            if (layout.*offset != kUnusedOffset) {
-                pass.read(ids.*texture, rg::Access::TransferSrc);
+    // The callback captures only the copy offsets: ReadbackLayout exceeds the capture budget.
+    std::array<std::uint64_t, kReadbackCopies.size()> offsets{};
+    std::ranges::transform(kReadbackCopies, offsets.begin(),
+                           [&](const ReadbackCopy& copy) { return layout.*copy.offset; });
+    if (std::ranges::any_of(offsets, [](std::uint64_t o) { return o != kUnusedOffset; })) {
+        auto pass = graph.addPass("readback", rhi::QueueType::Graphics,
+                                  [this, offsets](rg::PassContext& c) {
+                                      for (std::size_t i = 0; i < offsets.size(); ++i) {
+                                          if (offsets.at(i) != kUnusedOffset) {
+                                              c.commands().copyTextureToBuffer(
+                                                  c.texture(ids.*kReadbackCopies.at(i).texture), 0,
+                                                  c.buffer(ids.readback), offsets.at(i));
+                                          }
+                                      }
+                                  });
+        for (std::size_t i = 0; i < offsets.size(); ++i) {
+            if (offsets.at(i) != kUnusedOffset) {
+                pass.read(ids.*kReadbackCopies.at(i).texture, rg::Access::TransferSrc);
             }
         }
         ids.readback = pass.write(ids.readback, rg::Access::TransferDst);
@@ -147,14 +152,20 @@ Result<ReadbackLayout> Renderer::Impl::declareReadbacks(const FrameTarget& targe
     return layout;
 }
 
-Result<void> Renderer::Impl::ensureDenoiserReadback(const FrameDesc& frame,
-                                                    platform::Extent extent) {
+Result<void> Renderer::Impl::prepareReadbacks(const FrameDesc& frame, platform::Extent extent) {
+    const auto* taau = std::get_if<Taau>(&frame.upscaling);
+    const bool outputExtent =
+        taau == nullptr || (taau->renderScale == 1.0F && !taau->lightingBudgetMs);
+    const bool temporal = frame.accumulation == Accumulation::Temporal;
+    if (has(frameReadbacks, Readback::Accumulated) && (temporal || !outputExtent)) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "the accumulated readback needs Mean or Converge frames at the output "
+                         "extent");
+    }
     if (!has(frameReadbacks, Readback::Denoiser)) {
         return {};
     }
-    const auto* taau = std::get_if<Taau>(&frame.upscaling);
-    if (frame.accumulation != Accumulation::Temporal ||
-        (taau != nullptr && (taau->renderScale != 1.0F || taau->lightingBudgetMs))) {
+    if (!temporal || !outputExtent) {
         return makeError(ErrorCode::InvalidArgument,
                          "the denoiser readback needs Temporal frames at the output extent");
     }
@@ -250,6 +261,9 @@ Result<FrameReadback> Renderer::Impl::takeReadback() {
     }
     if (has(req.flags, Readback::Depth)) {
         copy(result.depth, req.layout.depth, pixels);
+    }
+    if (has(req.flags, Readback::Accumulated)) {
+        copy(result.accumulated, req.layout.accumulated, pixels * 4);
     }
     if (has(req.flags, Readback::Denoiser)) {
         const std::span<const std::byte> planes = device->mappedBytes(denoiserReadback);

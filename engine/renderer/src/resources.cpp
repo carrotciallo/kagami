@@ -555,7 +555,9 @@ Result<void> Renderer::Impl::ensureHistory(platform::Extent extent, bool withDen
         return rhi::TextureDesc{.width = extent.width,
                                 .height = extent.height,
                                 .format = rhi::Format::Rgba32Float,
-                                .usage = rhi::TextureUsage::Storage,
+                                // TransferSrc: Readback::Accumulated.
+                                .usage =
+                                    rhi::TextureUsage::Storage | rhi::TextureUsage::TransferSrc,
                                 .category = rhi::MemoryCategory::TransientTargets,
                                 .debugName = "history"};
     });

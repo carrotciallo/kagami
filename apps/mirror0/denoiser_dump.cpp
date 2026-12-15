@@ -173,11 +173,15 @@ void addPlanes(Kdn& kdn, const renderer::FrameReadback& temporal,
     const auto exposed = [&](const std::vector<float>& radiance, std::size_t i, std::size_t c) {
         return toHalf(std::min(radiance[(i * 4) + c] * exposure, kMaxSignal));
     };
-    for (const auto& [name, source] : {std::pair{std::string_view{"output"}, &temporal},
-                                       std::pair{std::string_view{"target"}, &converge}}) {
+    // `target` precedes aerial perspective and fog, as the remodulated denoiser output does;
+    // `target_final` is the Converge output that `output` is compared with.
+    for (const auto& [name, radiance] :
+         {std::pair{std::string_view{"output"}, &temporal.radiance},
+          std::pair{std::string_view{"target"}, &converge.accumulated},
+          std::pair{std::string_view{"target_final"}, &converge.radiance}}) {
         for (std::size_t c = 0; c < 3; ++c) {
             kdn.add<std::uint16_t>(std::format("{}.{}", name, kRgb.at(c)),
-                                   [&](std::size_t i) { return exposed(source->radiance, i, c); });
+                                   [&](std::size_t i) { return exposed(*radiance, i, c); });
         }
     }
     if (!display) {
@@ -207,9 +211,9 @@ DenoiserDump::DenoiserDump(DumpView view, renderer::FrameReadback converge)
 
 Result<DenoiserDump> DenoiserDump::create(DumpView view, renderer::FrameReadback converge) {
     if (converge.width < kDumpCropSize || converge.height < kDumpCropSize ||
-        converge.radiance.empty() || converge.display.empty()) {
+        converge.radiance.empty() || converge.accumulated.empty() || converge.display.empty()) {
         return makeError(ErrorCode::InvalidArgument,
-                         "denoiser dump: the Converge capture lacks radiance or display");
+                         "denoiser dump: the Converge capture lacks a radiance or display plane");
     }
     std::error_code error;
     std::filesystem::create_directories(view.dir, error);
