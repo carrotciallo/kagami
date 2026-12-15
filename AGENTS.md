@@ -103,7 +103,7 @@ Each module under `engine/<module>/` MUST separate public headers from private i
    - Use `trash-put` (`trash-cli`) when removing ordinary untracked files; clean allow-listed build caches (`build/`, `.cache/`) explicitly when needed.
 4. **YAGNI & Dependency Gate**:
    - Do not add unrequested subsystems, speculative extension points, or boilerplate config layers.
-   - Introducing any new third-party dependency requires explicit user approval and license verification (permissive licenses only: `MIT`, `Apache-2.0` (incl. `WITH LLVM-exception`), `BSD`, `Zlib`, `BSL-1.0`; content assets: `CC0-1.0` or `CC-BY-4.0` only; **no `GPL` / `AGPL` / `LGPL` code vendored or statically linked**).
+   - Introducing any new third-party dependency requires explicit user approval and license verification (permissive licenses only: `MIT`, `Apache-2.0` (incl. `WITH LLVM-exception`), `BSD`, `Zlib`, `BSL-1.0`; content assets: `CC0-1.0` or `CC-BY-4.0` only, plus `OFL-1.1` for fonts (approved 2026-12-15); **no `GPL` / `AGPL` / `LGPL` code vendored or statically linked**).
    - Dynamically linked OS system libraries (e.g., `glibc`, `libwayland`, `libudev`, Win32) are exempt.
    - Proprietary vendor runtimes (e.g., DLSS/Streamline, XeSS) are allowed only as optional, runtime-loaded, capability-gated adapters whose redistribution terms were checked and approved; the engine must build and pass all tests without them.
 5. **`README.md` Maintenance**:
