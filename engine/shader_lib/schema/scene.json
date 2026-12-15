@@ -26,6 +26,8 @@
      "doc": "VisBuffer x value of pixels no geometry covered."},
     {"name": "kInstanceLightProxy", "type": "uint32", "bit": 0,
      "doc": "InstanceRecord::flags: the instance is the visible surface of a light that passes sample\ndirectly, so indirect rays ignore its emission (no double counting)."},
+    {"name": "kInstanceMoving", "type": "uint32", "bit": 1,
+     "doc": "InstanceRecord::flags: the transform differs from the previous frame's. Rays that meet the\ninstance mark the pixel's lighting as changing (SignalSlots::emission w)."},
     {"name": "kFrameDirectLighting", "type": "uint32", "bit": 0, "doc": "FrameConstants::flags"},
     {"name": "kFrameIndirectLighting", "type": "uint32", "bit": 1},
     {"name": "kFrameAtmosphere", "type": "uint32", "bit": 2, "doc": "The environment is the physical atmosphere of FrameConstants::sky, not the uniform `environment`."},

@@ -265,14 +265,20 @@ Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d
             transmissiveInstances || routing.tlasMask == gpu::kTlasMaskTransmissive;
         const auto index = static_cast<std::uint32_t>(instances.size());
         const gpu::Float3x4 transform = objectToWorld(desc.current, origin);
+        const gpu::Float3x4 previous = objectToWorld(desc.previous, origin);
+        const bool moving = !std::ranges::equal(
+            transform.rows, previous.rows, [](const gpu::Float4& a, const gpu::Float4& b) {
+                return a.x == b.x && a.y == b.y && a.z == b.z && a.w == b.w;
+            });
         instances.push_back(
             gpu::InstanceRecord{.objectToWorld = transform,
-                                .prevObjectToWorld = objectToWorld(desc.previous, origin),
+                                .prevObjectToWorld = previous,
                                 .normalToWorld = normalToWorld(desc.current),
                                 .mesh = desc.mesh.index(),
                                 .material = desc.material.index(),
                                 .entity = desc.entity,
-                                .flags = desc.lightProxy ? gpu::kInstanceLightProxy : 0U});
+                                .flags = (desc.lightProxy ? gpu::kInstanceLightProxy : 0U) |
+                                         (moving ? gpu::kInstanceMoving : 0U)});
         if (forward && routing.translucent) {
             const Vec3 c = mesh->boundsCenter;
             const Vec3 center = rotate(desc.current.rotation,

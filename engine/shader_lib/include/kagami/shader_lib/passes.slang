@@ -252,7 +252,6 @@ struct DenoiseTemporalParams
 {
     FrameConstants* frame;
     GBufferSlots gbuffer;
-    uint visibility;
     uint motion;
     uint guide;
     uint guideOut;
@@ -265,9 +264,23 @@ struct DenoiseTemporalParams
     uint momentsIn;
     uint momentsOut;
     DenoisePair filtered;
+    uint padding0;
     DiHistory* surfaces;
     DenoisePair stableIn;
     DenoisePair stableOut;
+    uint dynamic;
+    uint padding1;
+};
+
+struct DenoiseDynamicParams
+{
+    FrameConstants* frame;
+    uint motion;
+    uint emission;
+    uint ageIn;
+    uint ageOut;
+    uint reset;
+    uint padding;
 };
 
 struct DenoiseAtrousParams

@@ -82,7 +82,7 @@ struct SignalSlots {
     std::uint32_t specular; ///< Rgba16Float: demodulated specular radiance * exposure, w hit distance in m.
     std::uint32_t diffuseAlbedo; ///< Rgba16Float: diffuse demodulation factor, clamped to 1e-3 per channel.
     std::uint32_t specularAlbedo; ///< Rgba16Float: specular demodulation factor, clamped to 1e-3 per channel.
-    std::uint32_t emission; ///< Rgba16Float: emission and background radiance * exposure, added after remodulation.
+    std::uint32_t emission; ///< Rgba16Float: emission and background radiance * exposure, added after remodulation; w = 1 where a ray of this frame's lighting met a moving instance (kInstanceMoving), else 0.
 };
 
 static_assert(kIsGpuPod<SignalSlots>);
@@ -471,7 +471,6 @@ static_assert(offsetof(DenoisePair, specular) == 4);
 struct DenoiseTemporalParams {
     DeviceAddress frame; ///< FrameConstants
     GBufferSlots gbuffer;
-    std::uint32_t visibility; ///< Rg32Uint
     std::uint32_t motion; ///< Rg32Float, pixels.
     std::uint32_t guide; ///< R32Uint: the previous frame's instance ids.
     std::uint32_t guideOut; ///< R32Uint: this frame's instance ids, kept for the next frame's history test (written).
@@ -484,32 +483,58 @@ struct DenoiseTemporalParams {
     std::uint32_t momentsIn; ///< Rgba16Float: diffuse (m1, m2), specular (m1, m2) of the exposed luminance.
     std::uint32_t momentsOut;
     DenoisePair filtered; ///< Written: slow history rgb, w luminance variance, for the first À-Trous iteration.
+    std::uint32_t padding0;
     DeviceAddress surfaces; ///< DiHistory[extent.x * extent.y], previous frame: the surfaces the history was written for (read).
     DenoisePair stableIn; ///< Previous stabilized output (read).
     DenoisePair stableOut; ///< Written: the previous stabilized output reprojected to this frame, w = 1 with history and 0 without; dn_stabilize completes it in place.
+    std::uint32_t dynamic; ///< R8Unorm: this frame's dynamic-lighting age from dn_dynamic (read).
+    std::uint32_t padding1;
 };
 
 static_assert(kIsGpuPod<DenoiseTemporalParams>);
-static_assert(sizeof(DenoiseTemporalParams) == 120 && alignof(DenoiseTemporalParams) == 8);
+static_assert(sizeof(DenoiseTemporalParams) == 128 && alignof(DenoiseTemporalParams) == 8);
 static_assert(offsetof(DenoiseTemporalParams, frame) == 0);
 static_assert(offsetof(DenoiseTemporalParams, gbuffer) == 8);
-static_assert(offsetof(DenoiseTemporalParams, visibility) == 28);
-static_assert(offsetof(DenoiseTemporalParams, motion) == 32);
-static_assert(offsetof(DenoiseTemporalParams, guide) == 36);
-static_assert(offsetof(DenoiseTemporalParams, guideOut) == 40);
-static_assert(offsetof(DenoiseTemporalParams, reset) == 44);
-static_assert(offsetof(DenoiseTemporalParams, input) == 48);
-static_assert(offsetof(DenoiseTemporalParams, slowIn) == 56);
-static_assert(offsetof(DenoiseTemporalParams, slowOut) == 64);
-static_assert(offsetof(DenoiseTemporalParams, fastIn) == 72);
-static_assert(offsetof(DenoiseTemporalParams, fastOut) == 76);
-static_assert(offsetof(DenoiseTemporalParams, momentsIn) == 80);
-static_assert(offsetof(DenoiseTemporalParams, momentsOut) == 84);
-static_assert(offsetof(DenoiseTemporalParams, filtered) == 88);
+static_assert(offsetof(DenoiseTemporalParams, motion) == 28);
+static_assert(offsetof(DenoiseTemporalParams, guide) == 32);
+static_assert(offsetof(DenoiseTemporalParams, guideOut) == 36);
+static_assert(offsetof(DenoiseTemporalParams, reset) == 40);
+static_assert(offsetof(DenoiseTemporalParams, input) == 44);
+static_assert(offsetof(DenoiseTemporalParams, slowIn) == 52);
+static_assert(offsetof(DenoiseTemporalParams, slowOut) == 60);
+static_assert(offsetof(DenoiseTemporalParams, fastIn) == 68);
+static_assert(offsetof(DenoiseTemporalParams, fastOut) == 72);
+static_assert(offsetof(DenoiseTemporalParams, momentsIn) == 76);
+static_assert(offsetof(DenoiseTemporalParams, momentsOut) == 80);
+static_assert(offsetof(DenoiseTemporalParams, filtered) == 84);
+static_assert(offsetof(DenoiseTemporalParams, padding0) == 92);
 static_assert(offsetof(DenoiseTemporalParams, surfaces) == 96);
 static_assert(offsetof(DenoiseTemporalParams, stableIn) == 104);
 static_assert(offsetof(DenoiseTemporalParams, stableOut) == 112);
+static_assert(offsetof(DenoiseTemporalParams, dynamic) == 120);
+static_assert(offsetof(DenoiseTemporalParams, padding1) == 124);
 static_assert(sizeof(DenoiseTemporalParams) <= kPushConstantSize);
+
+struct DenoiseDynamicParams {
+    DeviceAddress frame; ///< FrameConstants
+    std::uint32_t motion; ///< Rg32Float, pixels.
+    std::uint32_t emission; ///< SignalSlots::emission: w marks lighting that changes through a moving instance (read).
+    std::uint32_t ageIn; ///< R8Unorm: the previous frame's dynamic-lighting age, 1 when marked and falling to 0 over kDynamicFrames.
+    std::uint32_t ageOut; ///< This frame's dynamic-lighting age (written).
+    std::uint32_t reset; ///< 1 when there is no usable history.
+    std::uint32_t padding;
+};
+
+static_assert(kIsGpuPod<DenoiseDynamicParams>);
+static_assert(sizeof(DenoiseDynamicParams) == 32 && alignof(DenoiseDynamicParams) == 8);
+static_assert(offsetof(DenoiseDynamicParams, frame) == 0);
+static_assert(offsetof(DenoiseDynamicParams, motion) == 8);
+static_assert(offsetof(DenoiseDynamicParams, emission) == 12);
+static_assert(offsetof(DenoiseDynamicParams, ageIn) == 16);
+static_assert(offsetof(DenoiseDynamicParams, ageOut) == 20);
+static_assert(offsetof(DenoiseDynamicParams, reset) == 24);
+static_assert(offsetof(DenoiseDynamicParams, padding) == 28);
+static_assert(sizeof(DenoiseDynamicParams) <= kPushConstantSize);
 
 struct DenoiseAtrousParams {
     DeviceAddress frame; ///< FrameConstants
@@ -1145,27 +1170,40 @@ inline constexpr std::array<reflect::FieldInfo, 2> kDenoisePairFields{{
 }};
 inline constexpr reflect::TypeInfo kDenoisePairInfo{.name = "DenoisePair", .size = 8, .alignment = 4, .fields = kDenoisePairFields};
 
-inline constexpr std::array<reflect::FieldInfo, 18> kDenoiseTemporalParamsFields{{
+inline constexpr std::array<reflect::FieldInfo, 20> kDenoiseTemporalParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
     {.name = "gbuffer", .kind = reflect::FieldKind::Struct, .offset = 8, .size = 20, .count = 0, .type = &kGBufferSlotsInfo},
-    {.name = "visibility", .kind = reflect::FieldKind::UInt32, .offset = 28, .size = 4, .count = 0},
-    {.name = "motion", .kind = reflect::FieldKind::UInt32, .offset = 32, .size = 4, .count = 0},
-    {.name = "guide", .kind = reflect::FieldKind::UInt32, .offset = 36, .size = 4, .count = 0},
-    {.name = "guideOut", .kind = reflect::FieldKind::UInt32, .offset = 40, .size = 4, .count = 0},
-    {.name = "reset", .kind = reflect::FieldKind::UInt32, .offset = 44, .size = 4, .count = 0},
-    {.name = "input", .kind = reflect::FieldKind::Struct, .offset = 48, .size = 8, .count = 0, .type = &kDenoisePairInfo},
-    {.name = "slowIn", .kind = reflect::FieldKind::Struct, .offset = 56, .size = 8, .count = 0, .type = &kDenoisePairInfo},
-    {.name = "slowOut", .kind = reflect::FieldKind::Struct, .offset = 64, .size = 8, .count = 0, .type = &kDenoisePairInfo},
-    {.name = "fastIn", .kind = reflect::FieldKind::UInt32, .offset = 72, .size = 4, .count = 0},
-    {.name = "fastOut", .kind = reflect::FieldKind::UInt32, .offset = 76, .size = 4, .count = 0},
-    {.name = "momentsIn", .kind = reflect::FieldKind::UInt32, .offset = 80, .size = 4, .count = 0},
-    {.name = "momentsOut", .kind = reflect::FieldKind::UInt32, .offset = 84, .size = 4, .count = 0},
-    {.name = "filtered", .kind = reflect::FieldKind::Struct, .offset = 88, .size = 8, .count = 0, .type = &kDenoisePairInfo},
+    {.name = "motion", .kind = reflect::FieldKind::UInt32, .offset = 28, .size = 4, .count = 0},
+    {.name = "guide", .kind = reflect::FieldKind::UInt32, .offset = 32, .size = 4, .count = 0},
+    {.name = "guideOut", .kind = reflect::FieldKind::UInt32, .offset = 36, .size = 4, .count = 0},
+    {.name = "reset", .kind = reflect::FieldKind::UInt32, .offset = 40, .size = 4, .count = 0},
+    {.name = "input", .kind = reflect::FieldKind::Struct, .offset = 44, .size = 8, .count = 0, .type = &kDenoisePairInfo},
+    {.name = "slowIn", .kind = reflect::FieldKind::Struct, .offset = 52, .size = 8, .count = 0, .type = &kDenoisePairInfo},
+    {.name = "slowOut", .kind = reflect::FieldKind::Struct, .offset = 60, .size = 8, .count = 0, .type = &kDenoisePairInfo},
+    {.name = "fastIn", .kind = reflect::FieldKind::UInt32, .offset = 68, .size = 4, .count = 0},
+    {.name = "fastOut", .kind = reflect::FieldKind::UInt32, .offset = 72, .size = 4, .count = 0},
+    {.name = "momentsIn", .kind = reflect::FieldKind::UInt32, .offset = 76, .size = 4, .count = 0},
+    {.name = "momentsOut", .kind = reflect::FieldKind::UInt32, .offset = 80, .size = 4, .count = 0},
+    {.name = "filtered", .kind = reflect::FieldKind::Struct, .offset = 84, .size = 8, .count = 0, .type = &kDenoisePairInfo},
+    {.name = "padding0", .kind = reflect::FieldKind::Padding, .offset = 92, .size = 4, .count = 0},
     {.name = "surfaces", .kind = reflect::FieldKind::Address, .offset = 96, .size = 8, .count = 0},
     {.name = "stableIn", .kind = reflect::FieldKind::Struct, .offset = 104, .size = 8, .count = 0, .type = &kDenoisePairInfo},
     {.name = "stableOut", .kind = reflect::FieldKind::Struct, .offset = 112, .size = 8, .count = 0, .type = &kDenoisePairInfo},
+    {.name = "dynamic", .kind = reflect::FieldKind::UInt32, .offset = 120, .size = 4, .count = 0},
+    {.name = "padding1", .kind = reflect::FieldKind::Padding, .offset = 124, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kDenoiseTemporalParamsInfo{.name = "DenoiseTemporalParams", .size = 120, .alignment = 8, .fields = kDenoiseTemporalParamsFields};
+inline constexpr reflect::TypeInfo kDenoiseTemporalParamsInfo{.name = "DenoiseTemporalParams", .size = 128, .alignment = 8, .fields = kDenoiseTemporalParamsFields};
+
+inline constexpr std::array<reflect::FieldInfo, 7> kDenoiseDynamicParamsFields{{
+    {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
+    {.name = "motion", .kind = reflect::FieldKind::UInt32, .offset = 8, .size = 4, .count = 0},
+    {.name = "emission", .kind = reflect::FieldKind::UInt32, .offset = 12, .size = 4, .count = 0},
+    {.name = "ageIn", .kind = reflect::FieldKind::UInt32, .offset = 16, .size = 4, .count = 0},
+    {.name = "ageOut", .kind = reflect::FieldKind::UInt32, .offset = 20, .size = 4, .count = 0},
+    {.name = "reset", .kind = reflect::FieldKind::UInt32, .offset = 24, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 28, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kDenoiseDynamicParamsInfo{.name = "DenoiseDynamicParams", .size = 32, .alignment = 8, .fields = kDenoiseDynamicParamsFields};
 
 inline constexpr std::array<reflect::FieldInfo, 7> kDenoiseAtrousParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
@@ -1376,7 +1414,7 @@ inline constexpr std::array<reflect::FieldInfo, 4> kExposureParamsFields{{
 inline constexpr reflect::TypeInfo kExposureParamsInfo{.name = "ExposureParams", .size = 24, .alignment = 8, .fields = kExposureParamsFields};
 
 /// Every struct of engine/shader_lib/schema/passes.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 46> kPassesTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 47> kPassesTypes{{
     &kVisBufferParamsInfo,
     &kGBufferSlotsInfo,
     &kSignalSlotsInfo,
@@ -1405,6 +1443,7 @@ inline constexpr std::array<const reflect::TypeInfo*, 46> kPassesTypes{{
     &kSpatialParamsInfo,
     &kDenoisePairInfo,
     &kDenoiseTemporalParamsInfo,
+    &kDenoiseDynamicParamsInfo,
     &kDenoiseAtrousParamsInfo,
     &kDenoiseStabilizeParamsInfo,
     &kBloomParamsInfo,

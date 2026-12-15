@@ -84,7 +84,7 @@ nominal scale (High: 0.75 of native). Dynamic resolution only lowers the scale f
 | Previous-frame guides | `position`, `normal_roughness`, `visibility` copies | For ReSTIR and denoiser reprojection |
 | DI reservoirs | 16 B/px ×2 | Light id (24 bits), sample uv (2×12 bits unorm), `W` f32, confidence `c` f32 |
 | GI reservoirs | 32 B/px ×2 | Hit position f32×3 (camera-relative), hit normal (octahedral 2×u16), radiance RGB9E5, `W` f32, `c` f16 and age u16 |
-| Denoiser | Per signal: slow and fast history Rgba16F ping-pong, moments Rg16F ping-pong, length R8 ping-pong, one À-Trous scratch, one stabilize history | — |
+| Denoiser | Per signal: slow and fast history Rgba16F ping-pong, moments Rg16F ping-pong, length R8 ping-pong, one À-Trous scratch, one stabilize history; dynamic-lighting age R8 ping-pong | — |
 | TAAU | Native Rgba16F history ping-pong, R8 length | — |
 | Radiance cache | 48 MiB table + 32 MiB accumulation staging (§5.1) | — |
 
@@ -907,8 +907,9 @@ from cancelling two rounded values.
        - the instance id matches;
        - `history_reset` is clear.
      - Weights are renormalized over the valid taps.
-     - Slow history is capped at 32, fast history at 3 (M4: at 4, `0.75⁸ = 0.10` leaves no margin
-       for the D-b 10 %-in-8-frames criterion).
+     - Slow history is capped at 32. The fast history (the antilag reference) averages 6 frames,
+       3 on dynamic pixels (M4: a 4-frame raw-sample average, `0.75⁸ = 0.10`, left no margin for
+       the D-b 10 %-in-8-frames criterion).
    - **Specular**:
      - The virtual point is `x_v = x − V · hitDistance`, where `V` points from the surface toward
        the camera. That puts the point behind the reflector, at `normalize(x) · (‖x‖ + hd)` in
@@ -943,21 +944,37 @@ from cancelling two rounded values.
    - **History fix** on sparse signals: the slow history starts from the reprojected stabilizer
      output, weighted `lerp(0.7, 0.025, length / 6)`, so a pixel that has not yet sampled the
      light does not sit at black.
-   - **Antilag** (updated 2026-12-14, #58): rescale slow onto fast and cut the history length to
-     the fast cap (3) when `(fast − slow) · (spatial − slow) > 0` and either:
-     - `|slow − fast| > 3 · sqrt(max(v_prev, v_sample) / 5 + v_spatial / 9)` (the fast EMA of
-       i.i.d. samples has variance `v / 5`); or
-     - on non-sparse signals, `|slow − fast| > max(3 · sqrt(v_spatial / 5), 0.15 · max(slow, fast))`
-       with `v_spatial < 0.1 · spatial²` (a spatially tight 3×3 neighborhood where the pixel's own
-       fast history has moved by at least 15 % and 3σ away from `slow`, catching moving shadows
-       after a transition has inflated temporal variance without false-triggering on static shadow
-       edges, smooth gradients, heavy-tailed noise, or zero blocks).
-     Previously, non-sparse diffuse used `2 · sqrt(min(v_sample, v_prev, v_spatial) / min(length + 1, 3))`
-     without spatial sign agreement. On heavy-tailed diffuse inputs, the 9-sample `v_spatial` is
-     biased low and positively correlated with luminance, so antilag fired preferentially on
-     downward fluctuations, cutting history length to 3 every few frames and amplifying both noise
-     and the downstream À-Trous asymmetry. Slow is still rescaled onto fast rather than clamped to
-     the band edge, which left a 2σ bias that the restarted average shed only harmonically.
+   - **Antilag** (updated 2026-12-16): a symmetric clamp of the history's luminance, after
+     ReBLUR's fast-history clamp (from a clean-room description of NRD, no NRD code):
+     - The reference is the 3×3 mean of the input luminance, its brightest pixel capped at 3× the
+       mean of the other eight, averaged over 6 frames. A single raw sample of a heavy-tailed signal
+       sits below its mean most frames; one uncapped outlier lifted the reference of its eight
+       neighbors and the clamp pulled their histories up into a cross (night +1.5 levels).
+       Dropping the brightest pixel instead biased the reference low.
+     - The history's luminance is clamped into `reference ± 2 · sqrt(max(v_prev, v_sample) / 6 +
+       v_spatial / 9)` with weight `1 − 1 / (1 + 2 · length)` (a young history is barely
+       clamped), and the rgb follows by the luminance ratio. The length falls towards 3, never
+       below, by `1 / (1 + excursion · length / 12)`, `excursion` the relative distance moved.
+     - **Dynamic pixels**: an instance whose transform changed since the previous frame carries
+       `kInstanceMoving`. A DI shadow ray, a GI ray or a GI reuse visibility ray that it blocks
+       or that hits it marks the pixel (emission w). `dn_dynamic` turns the marks of each 3×3
+       neighborhood into an age that falls from 1 to 0 over 8 frames through the reprojected
+       history. Where the age is above 0 the reference averages 3 frames, the box keeps only
+       the spatial term and a clamp cuts the length to 3: the moving object's shadow and
+       occlusion follow at once. Elsewhere lighting changes only through light edits, which
+       restart the denoiser (M4b), so the wide box holds the correlated ReSTIR swings.
+     - The previous trigger rescaled the history onto a 3-frame average of raw samples and cut it
+       to length 3 when either signal agreed on a step. It fired more often below the mean:
+       mirror0's dn_temporal kept 97.6–98.7 % of the raw mean's energy, now 99.6–100.6 %.
+       Temporal64 SDR RMSE: fog 9.13 → 7.26 (bias −3.16 → −1.00), night 13.28 → 12.97, mirror0
+       3.76 → 3.63, glass 3.89 → 3.83, clearcoat 2.79 → 2.77, metals 5.25 → 5.26, anisotropy
+       4.67 → 4.79, mirror0 pan 3.98 → 4.03. D-c trail seen directly 28 / 27 / 25 px (was 29 /
+       32 / 27); glass shadow TAAU ratio 1.044 (was 1.024, gate 1.05). `dn_dynamic` costs
+       0.04 ms.
+     - Measured without the dynamic marks: one wide box everywhere left a 69 px D-c trail; the
+       spatial box everywhere, or wherever the 3×3 neighborhood is tight, also with a 15–50 %
+       step test, lost the fog and mirror0 gains (fog 8.0–9.2): on the fog room's walls the
+       correlated ReSTIR swings reach those steps.
    - Diffuse hit distance is averaged over the history (finite values only), so one GI ray into
      the adjacent wall of a crease does not shrink the filter radius for a frame and leave 1 px
      specks. The filter variance divides the sample variance by `min(length, 12)`, not the

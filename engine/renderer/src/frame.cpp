@@ -93,6 +93,8 @@ void Renderer::Impl::addToSignals(rg::PassBuilder& pass) {
     pass.read(ids.signals[3], rg::Access::StorageRead, kCompute);
     ids.signals[0] = pass.write(ids.signals[0], rg::Access::StorageWrite, kCompute);
     ids.signals[1] = pass.write(ids.signals[1], rg::Access::StorageWrite, kCompute);
+    // Emission w: rays that met a moving instance mark the pixel (markDynamic, signals.slang).
+    ids.signals[4] = pass.write(ids.signals[4], rg::Access::StorageWrite, kCompute);
 }
 
 gpu::GBufferSlots Renderer::Impl::gbufferSlots(const rg::PassContext& context) const {

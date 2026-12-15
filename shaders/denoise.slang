@@ -15,15 +15,22 @@ import "common/random.slang";
 import "common/signals.slang";
 
 [[vk::push_constant]] ConstantBuffer<DenoiseTemporalParams> gTemporal;
+[[vk::push_constant]] ConstantBuffer<DenoiseDynamicParams> gDynamic;
 
 static const float kDiffuseMaxLength = 32.0;
 // ReSTIR temporal reuse correlates consecutive frames (GI confidence cap 30), so a long history holds
 // far fewer independent samples than its length: the filter variance divides by at most this.
 static const float kVarianceMaxLength = 12.0;
-static const float kFastMaxLength = 3.0;
-static const float kAntilagSigmas = 3.0;
-static const float kSpatialStepRelMin = 0.15;
-static const float kSpatialStepMaxCv2 = 0.1;
+// A history shorter than this takes its variance from the 3×3 neighborhood, and antilag shortens
+// a history down to it, never further.
+static const float kFixLength = 3.0;
+static const float kFastLength = 6.0;
+static const float kAntilagSigmas = 2.0;
+// Relative excursion × history length at which antilag halves the way to kFixLength.
+static const float kAntilagSensitivity = 12.0;
+static const float kOutlierCap = 3.0;
+// Frames a pixel stays dynamic after its last ray that met a moving instance.
+static const float kDynamicFrames = 8.0;
 // A non-finite input is replaced by 0 and restarts the pixel's history.
 struct PreparedSignal
 {
@@ -31,6 +38,7 @@ struct PreparedSignal
     bool restart;   // the input was non-finite
     float2 moments; // First and second luminance moments of the neighbors, excluding the center
     float centerWeight;
+    float brightest; // Largest neighbor luminance
 };
 
 // Gather spatial evidence from up to eight neighbors.
@@ -43,6 +51,7 @@ PreparedSignal prepareSignal(uint texture, int2 pixel, int2 extent)
     float sum = 0.0;
     float sum2 = 0.0;
     float count = 0.0;
+    o.brightest = 0.0;
     for (int dy = -1; dy <= 1; ++dy)
     {
         for (int dx = -1; dx <= 1; ++dx)
@@ -59,6 +68,7 @@ PreparedSignal prepareSignal(uint texture, int2 pixel, int2 extent)
             }
             sum += l;
             sum2 += l * l;
+            o.brightest = max(o.brightest, l);
             count += 1.0;
         }
     }
@@ -82,9 +92,11 @@ struct TemporalOut
 // `fastIn` is the previous fast history's (luminance, hit distance) for this signal, `momentsIn`
 // its (m1, m2). A non-finite input restarts the history: length 0, so the next sample replaces it.
 // `lengthScale` < 1 cuts the history length after an internal-extent change (§7.3).
+// `dynamic`: the pixel's lighting changes through a moving instance (§6.2), so antilag follows its
+// 3×3 neighborhood at once instead of averaging through the slower, unbiased box.
 TemporalOut temporalSignal(PreparedSignal input, uint slowIn, float2 fastIn, float2 momentsIn, DnTaps taps,
                            float maxLength, float lengthScale, float3 stable, bool sparse, bool smoothHd,
-                           float exposureRatio, inout Random random)
+                           bool dynamic, float exposureRatio, inout Random random)
 {
     float hd = input.value.a;
     float3 x = input.value.rgb;
@@ -116,29 +128,42 @@ TemporalOut temporalSignal(PreparedSignal input, uint slowIn, float2 fastIn, flo
         hd = lerp(fastIn.y, hd, a);
     }
     slow = lerp(slow, x, a);
-    fast = lerp(fast, l, 1.0 / min(length + 1.0, kFastMaxLength));
     float2 sampleMoments = float2(l, l * l);
     moments = lerp(moments, sampleMoments, a);
     float2 spatial = lerp(input.moments, sampleMoments, input.centerWeight);
-    float2 m = newLength < kFastMaxLength ? spatial : moments;
+    float2 m = newLength < kFixLength ? spatial : moments;
     float sampleVariance = max(m.y - m.x * m.x, 0.0);
     float spatialVariance = max(spatial.y - spatial.x * spatial.x, 0.0);
+    // The antilag reference is the 3×3 mean averaged over kFastLength frames, not one raw sample:
+    // a raw sample of a heavy-tailed signal sits below the mean most frames.
+    // The brightest of the 3×3 pixels is capped at kOutlierCap times the mean of the others: one
+    // outlier otherwise lifted the reference of all its neighbors and the clamp pulled their
+    // histories up into a cross. Dropping it outright biased the reference low.
+    float n = 1.0 / input.centerWeight;
+    float b = max(input.brightest, l);
+    float others = max(spatial.x * n - b, 0.0) / max(n - 1.0, 1.0);
+    float reference = (others * (n - 1.0) + min(b, kOutlierCap * others)) / n;
+    fast = lerp(fast, reference, 1.0 / min(length + 1.0, dynamic ? kFixLength : kFastLength));
 
-    // Fast EMA alpha=1/3 has variance v/5 for IID inputs. Taking the minimum of temporal and 3×3
-    // spatial variance is biased low on heavy-tailed signals and resets history preferentially on
-    // downward noise excursions: use both temporal estimates and require spatial sign agreement.
-    // On non-sparse signals, a moving shadow leaves temporal variance inflated after the step;
-    // detect a clean step when the 3×3 neighborhood agrees tightly (low spatial CV) and |slow - fast|
-    // exceeds both 3 spatial standard errors and a 15% relative change.
+    // Antilag: clamp the history's luminance symmetrically into a box around the reference and
+    // shorten, never reset, its length by the relative excursion. A one-sided trigger that rescaled
+    // the history to the reference fired more often below the mean and lost up to 2.4 % of the
+    // energy on mirror0 (§6.2). A young history is barely clamped.
     float ls = luminance(slow);
-    float threshold = kAntilagSigmas * sqrt(max(previousVariance, sampleVariance) / 5.0 + spatialVariance / 9.0);
-    float spatialThreshold = max(kAntilagSigmas * sqrt(spatialVariance / 5.0), kSpatialStepRelMin * max(ls, fast));
-    bool spatialStep = !sparse && abs(ls - fast) > spatialThreshold &&
-                       spatialVariance < kSpatialStepMaxCv2 * spatial.x * spatial.x;
-    if ((abs(ls - fast) > threshold || spatialStep) && (fast - ls) * (spatial.x - ls) > 0.0)
+    // The temporal variance stays inflated for a while after a moving shadow passes: dynamic pixels
+    // take the spatial term alone. Elsewhere it holds the correlated ReSTIR swings, which a
+    // spatial box alone mistook for steps on walls (§6.2).
+    float box = kAntilagSigmas *
+                sqrt((dynamic ? 0.0 : max(previousVariance, sampleVariance) / kFastLength) + spatialVariance / 9.0);
+    float clamped = clamp(ls, fast - box, fast + box);
+    float target = lerp(clamped, ls, 1.0 / (1.0 + 2.0 * length));
+    if (target != ls)
     {
-        slow = ls > 0.0 ? min(slow * (fast / ls), float3(kMaxSignal)) : x;
-        newLength = min(newLength, kFastMaxLength);
+        slow = ls > 0.0 ? min(slow * (target / ls), float3(kMaxSignal)) : x;
+        float excursion = abs(ls - clamped) / max(ls, clamped);
+        newLength = dynamic ? min(newLength, kFixLength)
+                            : lerp(min(newLength, kFixLength), newLength,
+                                   1.0 / (1.0 + excursion * length / kAntilagSensitivity));
     }
     // f16 storage: stochastic rounding keeps the long exponential average unbiased.
     slow = float3(stochasticHalf(slow.r, random.next()), stochasticHalf(slow.g, random.next()),
@@ -183,8 +208,8 @@ void dnTemporalMain(uint3 id : SV_DispatchThreadID)
         return;
     }
     DenoiseTemporalParams p = gTemporal;
-    gStorageTexturesUint[p.guideOut][id.xy] = uint4(gStorageTexturesUint[p.visibility][id.xy].x, 0, 0, 0);
-    DnSurface current = currentSurface(p.gbuffer, p.visibility, id.xy);
+    gStorageTexturesUint[p.guideOut][id.xy] = uint4(gStorageTexturesUint[p.gbuffer.visibility][id.xy].x, 0, 0, 0);
+    DnSurface current = currentSurface(p.gbuffer, p.gbuffer.visibility, id.xy);
     if (!current.valid)
     {
         gStorageTextures[p.slowOut.diffuse][id.xy] = float4(0.0);
@@ -255,10 +280,11 @@ void dnTemporalMain(uint3 id : SV_DispatchThreadID)
     {
         thin = frame.materialExtensions[material].diffuseTransmission > 0.0;
     }
+    bool dynamic = gStorageTextures[p.dynamic][id.xy].x > 0.0;
     TemporalOut d = temporalSignal(diffuseInput, p.slowIn.diffuse, fastIn.xy, momentsIn.xy, diffuseTaps,
-                                   kDiffuseMaxLength, lengthScale, diffuseStable.rgb, thin, true, r, random);
+                                   kDiffuseMaxLength, lengthScale, diffuseStable.rgb, thin, true, dynamic, r, random);
     TemporalOut s = temporalSignal(specularInput, p.slowIn.specular, fastIn.zw, momentsIn.zw, specularTaps,
-                                   specularMaxLength, lengthScale, specularStable.rgb, glossy, false, r,
+                                   specularMaxLength, lengthScale, specularStable.rgb, glossy, false, dynamic, r,
                                    random);
     gStorageTextures[p.slowOut.diffuse][id.xy] = d.slow;
     gStorageTextures[p.slowOut.specular][id.xy] = s.slow;
@@ -266,4 +292,39 @@ void dnTemporalMain(uint3 id : SV_DispatchThreadID)
     gStorageTextures[p.momentsOut][id.xy] = float4(d.moments, s.moments);
     gStorageTextures[p.filtered.diffuse][id.xy] = d.filtered;
     gStorageTextures[p.filtered.specular][id.xy] = s.filtered;
+}
+
+// dn_dynamic (§6.2): the dynamic-lighting age, 1 where a ray of this frame met a moving instance
+// in the 3×3 neighborhood (GI rays find it sparsely), otherwise the previous age at the
+// reprojected pixel minus 1 / kDynamicFrames.
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void dnDynamicMain(uint3 id : SV_DispatchThreadID)
+{
+    FrameConstants* frame = gDynamic.frame;
+    if (any(id.xy >= frame.extent))
+    {
+        return;
+    }
+    DenoiseDynamicParams p = gDynamic;
+    int2 extent = int2(frame.extent);
+    float marked = 0.0;
+    for (int dy = -1; dy <= 1; ++dy)
+    {
+        for (int dx = -1; dx <= 1; ++dx)
+        {
+            int2 q = int2(id.xy) + int2(dx, dy);
+            if (all(q >= 0) && all(q < extent))
+            {
+                marked = max(marked, gStorageTextures[p.emission][uint2(q)].a);
+            }
+        }
+    }
+    float age = 0.0;
+    int2 previous = int2(floor(previousUnjitteredPixel(frame, id.xy, gStorageTextures[p.motion][id.xy].xy)));
+    if (p.reset == 0 && all(previous >= 0) && all(previous < int2(frame.prevInternalExtent)))
+    {
+        age = gStorageTextures[p.ageIn][uint2(previous)].x - 1.0 / kDynamicFrames;
+    }
+    gStorageTextures[p.ageOut][id.xy] = float4(marked > 0.0 ? 1.0 : max(age, 0.0), 0.0, 0.0, 0.0);
 }

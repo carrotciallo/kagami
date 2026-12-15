@@ -147,6 +147,8 @@ void Renderer::Impl::declareGiSparse() {
         ids.radianceCache = pass.write(ids.radianceCache, rg::Access::StorageWrite, kCompute);
         ids.giReservoirs = pass.write(ids.giReservoirs, rg::Access::StorageWrite, kCompute);
         ids.giMisses = pass.write(ids.giMisses, rg::Access::StorageWrite, kCompute);
+        // Marks receivers whose ray hit a moving instance (markDynamic).
+        ids.signals[4] = pass.write(ids.signals[4], rg::Access::StorageWrite, kCompute);
     }
     {
         auto pass = graph.addPass("gi_reuse", rhi::QueueType::Graphics,

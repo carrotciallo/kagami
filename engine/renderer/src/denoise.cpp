@@ -24,8 +24,8 @@ constexpr rg::ResourceState kComputeRead{.access = rg::Access::StorageRead, .sta
 constexpr std::array<std::uint32_t, 5> kAtrousSteps{1, 2, 4, 8, 16};
 
 constexpr std::array<std::string_view, kDenoiserTextureCount> kTextureNames{
-    "dn_slow_diffuse",    "dn_slow_specular", "dn_fast", "dn_stable_diffuse",
-    "dn_stable_specular", "dn_moments",       "dn_guide"};
+    "dn_slow_diffuse",    "dn_slow_specular", "dn_fast",  "dn_stable_diffuse",
+    "dn_stable_specular", "dn_moments",       "dn_guide", "dn_dynamic"};
 
 using Pair = std::array<rg::TextureId, 2>; ///< diffuse, specular
 
@@ -75,15 +75,21 @@ Result<void> Renderer::Impl::ensureDenoiser(platform::Extent extent) {
     }
     auto next = allocateHistoryTextures<2 * kDenoiserTextureCount>(*device, [&](std::size_t i) {
         const auto index = i % kDenoiserTextureCount;
-        return rhi::TextureDesc{
-            .width = extent.width,
-            .height = extent.height,
-            .format = index == kDnGuide ? rhi::Format::R32Uint : rhi::Format::Rgba16Float,
-            // Readback::Denoiser copies the fast history.
-            .usage = index == kDnFast ? rhi::TextureUsage::Storage | rhi::TextureUsage::TransferSrc
-                                      : rhi::TextureUsage::Storage,
-            .category = rhi::MemoryCategory::TransientTargets,
-            .debugName = kTextureNames.at(index)};
+        rhi::Format format = rhi::Format::Rgba16Float;
+        if (index == kDnGuide) {
+            format = rhi::Format::R32Uint;
+        } else if (index == kDnDynamic) {
+            format = rhi::Format::R8Unorm;
+        }
+        return rhi::TextureDesc{.width = extent.width,
+                                .height = extent.height,
+                                .format = format,
+                                // Readback::Denoiser copies the fast history.
+                                .usage = index == kDnFast ? rhi::TextureUsage::Storage |
+                                                                rhi::TextureUsage::TransferSrc
+                                                          : rhi::TextureUsage::Storage,
+                                .category = rhi::MemoryCategory::TransientTargets,
+                                .debugName = kTextureNames.at(index)};
     });
     if (!next) {
         return std::unexpected(next.error());
@@ -127,6 +133,26 @@ void Renderer::Impl::declareDenoiser(bool reset) {
     };
 
     {
+        // Dynamic-lighting age (docs/rendering.md §6.2): where rays met moving instances.
+        auto pass = graph.addPass(
+            "dn_dynamic", rhi::QueueType::Graphics, [this, resetFlag](rg::PassContext& c) {
+                c.commands().bindPipeline(pipelines.dnDynamic);
+                c.commands().pushConstants(
+                    gpu::DenoiseDynamicParams{.frame = frameAddress,
+                                              .motion = storageSlot(c, ids.motion),
+                                              .emission = storageSlot(c, ids.signals[4]),
+                                              .ageIn = storageSlot(c, ids.denoiserIn[kDnDynamic]),
+                                              .ageOut = storageSlot(c, ids.denoiserOut[kDnDynamic]),
+                                              .reset = resetFlag});
+                c.commands().dispatch(groups[0], groups[1], 1);
+            });
+        pass.read(ids.scene, rg::Access::StorageRead, kCompute);
+        for (const rg::TextureId t : {ids.motion, ids.signals[4], previous[kDnDynamic]}) {
+            pass.read(t, rg::Access::StorageRead, kCompute);
+        }
+        next[kDnDynamic] = pass.write(next[kDnDynamic], rg::Access::StorageWrite, kCompute);
+    }
+    {
         auto pass = graph.addPass(
             "dn_temporal", rhi::QueueType::Graphics, [this, resetFlag](rg::PassContext& c) {
                 const auto& in = ids.denoiserIn;
@@ -135,7 +161,6 @@ void Renderer::Impl::declareDenoiser(bool reset) {
                 c.commands().pushConstants(gpu::DenoiseTemporalParams{
                     .frame = frameAddress,
                     .gbuffer = gbufferSlots(c),
-                    .visibility = storageSlot(c, ids.visibility),
                     .motion = storageSlot(c, ids.motion),
                     .guide = storageSlot(c, in[kDnGuide]),
                     .guideOut = storageSlot(c, out[kDnGuide]),
@@ -150,12 +175,14 @@ void Renderer::Impl::declareDenoiser(bool reset) {
                     .filtered = pairSlots(c, ids.dnScratch[0]),
                     .surfaces = device->bufferAddress(c.buffer(ids.diHistoryIn)),
                     .stableIn = pairSlots(c, pairAt(in, kDnStableDiffuse)),
-                    .stableOut = pairSlots(c, pairAt(out, kDnStableDiffuse))});
+                    .stableOut = pairSlots(c, pairAt(out, kDnStableDiffuse)),
+                    .dynamic = storageSlot(c, out[kDnDynamic])});
                 c.commands().dispatch(groups[0], groups[1], 1);
             });
         readGuides(pass);
-        for (const rg::TextureId t : {ids.visibility, ids.motion, previous[kDnGuide],
-                                      previous[kDnFast], previous[kDnMoments]}) {
+        for (const rg::TextureId t :
+             {ids.visibility, ids.motion, next[kDnDynamic], previous[kDnGuide], previous[kDnFast],
+              previous[kDnMoments]}) {
             pass.read(t, rg::Access::StorageRead, kCompute);
         }
         read(pass, {ids.signals[0], ids.signals[1]});

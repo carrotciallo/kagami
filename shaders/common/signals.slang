@@ -41,6 +41,14 @@ void addSpecular(SignalSlots s, uint2 pixel, float3 value, float hitDistance, fl
     addSignal(s.specular, s.specularAlbedo, pixel, value, hitDistance, exposure);
 }
 
+// Marks the pixel's lighting as changing through a moving instance (SignalSlots::emission w): the
+// denoiser keeps its histories responsive there (docs/rendering.md §6.2).
+void markDynamic(SignalSlots s, uint2 pixel)
+{
+    float4 e = gStorageTextures[s.emission][pixel];
+    gStorageTextures[s.emission][pixel] = float4(e.rgb, 1.0);
+}
+
 // Remodulated radiance (not exposed back): diffuse * diffuseAlbedo + specular * specularAlbedo +
 // emission, from signal values `diffuse` and `specular`.
 float3 remodulate(SignalSlots s, uint2 pixel, float3 diffuse, float3 specular, float exposure)

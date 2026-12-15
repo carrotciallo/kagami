@@ -23,7 +23,7 @@ void writeSignals(uint2 pixel, float3 diffuseAlbedo, float3 specularAlbedo, floa
     gStorageTextures[s.specular][pixel] = float4(0.0, 0.0, 0.0, kMaxHitDistance);
     gStorageTextures[s.diffuseAlbedo][pixel] = float4(diffuseAlbedo, 1.0);
     gStorageTextures[s.specularAlbedo][pixel] = float4(specularAlbedo, 1.0);
-    gStorageTextures[s.emission][pixel] = float4(emission, 1.0);
+    gStorageTextures[s.emission][pixel] = float4(emission, 0.0);
 }
 
 // Roughness written to the G-buffer as the specular guide of the denoiser and of ray

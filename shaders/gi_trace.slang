@@ -21,6 +21,7 @@ import "common/random.slang";
 import "common/restir_di.slang";
 import "common/restir_gi.slang";
 import "common/sampling.slang";
+import "common/trace.slang";
 
 [[vk::push_constant]] ConstantBuffer<GiTraceParams> gParams;
 [[vk::push_constant]] ConstantBuffer<GiSparseParams> gSparse;
@@ -35,11 +36,13 @@ static const float kBoilingRatio = 256.0;
 static const float kBoilingMinExposed = 4.0;
 
 // The initial reservoir at `r`: one candidate whose area-measure pdf is the mixture pdf times G.
-// A miss returns its environment light in `missed` instead.
+// A miss returns its environment light in `missed` instead. `moving`: the ray hit an instance that
+// moved since the previous frame.
 GiReservoir initialReservoir<let kGlass : bool>(FrameConstants* frame, DiReceiver r,
-                                                inout Random random, out GiMissSample missed)
+                                                inout Random random, out GiMissSample missed, out bool moving)
 {
     missed = noMiss();
+    moving = false;
     GiReservoir s = emptyGiReservoir();
     s.confidence = 1.0;
     // A thin diffuse transmitter sends a share of its rays out through its back (§3.1).
@@ -79,6 +82,7 @@ GiReservoir initialReservoir<let kGlass : bool>(FrameConstants* frame, DiReceive
         missed.incident = fogAlong(frame, r.position, direction, kSkyDistance, missRadiance(frame, direction)) / pdf;
         return s;
     }
+    moving = movingInstance(frame, x.instance);
     // Reconnect to the first interface, never through it to the far-side cache cell.
     s.position = x.position;
     s.normal = packOctahedral(x.geometric);
@@ -165,7 +169,12 @@ void giTrace<let kGlass : bool>(uint3 id)
     }
     Random random = Random(id.xy, frame.frameIndex, 7);
     GiMissSample miss;
-    GiReservoir reservoir = initialReservoir<kGlass>(frame, r, random, miss);
+    bool moving;
+    GiReservoir reservoir = initialReservoir<kGlass>(frame, r, random, miss, moving);
+    if (moving)
+    {
+        markDynamic(gParams.signals, id.xy);
+    }
     BsdfValue missed = evaluateMiss(miss, r);
     addDiffuse(gParams.signals, id.xy, missed.diffuse, kMaxHitDistance, frame.exposure);
     addSpecular(gParams.signals, id.xy, missed.specular, kMaxHitDistance, frame.exposure);
@@ -209,7 +218,12 @@ void giTraceSparse<let kGlass : bool>(uint3 id)
     }
     Random random = Random(pixel, frame.frameIndex, 7);
     GiMissSample miss;
-    GiReservoir reservoir = initialReservoir<kGlass>(frame, r, random, miss);
+    bool moving;
+    GiReservoir reservoir = initialReservoir<kGlass>(frame, r, random, miss, moving);
+    if (moving)
+    {
+        markDynamic(gSparse.signals, pixel);
+    }
     gSparse.misses[index] = packMiss(miss);
     float contribution = -1.0; // W · p̂ of `reservoir` once set
     if (gSparse.temporal != 0)
