@@ -265,8 +265,8 @@ void Renderer::Impl::declareRefraction(rg::TextureId& translucent, bool reset) {
                                       c.commands().dispatch(groups[0], groups[1], 1);
                                   });
         pass.read(ids.scene, rg::Access::StorageRead, kCompute);
-        for (const rg::TextureId t : {r.visibility, r.guide, r.layer, r.historyIn, r.instancesIn,
-                                      r.anchorsIn, r.anchorsOut}) {
+        for (const rg::TextureId t : {r.visibility, r.guide, r.layer, r.reflection, r.historyIn,
+                                      r.instancesIn, r.anchorsIn, r.anchorsOut}) {
             pass.read(t, rg::Access::StorageRead, kCompute);
         }
         // Refracting pixels whose anchor is found take its motion (TAAU reads it too).
@@ -299,6 +299,7 @@ void Renderer::Impl::declareRefraction(rg::TextureId& translucent, bool reset) {
         pass.read(r.visibility, rg::Access::StorageRead, kCompute);
         pass.read(r.guide, rg::Access::StorageRead, kCompute);
         pass.read(r.reflection, rg::Access::StorageRead, kCompute); // Step 4 only; read-only.
+        pass.read(r.anchorsOut, rg::Access::StorageRead, kCompute); // Smooth glass guide.
         if (step == 2) {
             pass.read(r.layer, rg::Access::StorageRead, kCompute);
             r.scratch = pass.write(r.scratch, rg::Access::StorageWrite, kCompute);

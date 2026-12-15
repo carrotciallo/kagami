@@ -1460,6 +1460,12 @@ grow with the sample count.
     spatial step adds the reflection back unfiltered; half-rate pixels take the mean of their four
     edge neighbors, all traced. Filtered with the refraction, the sun's highlight on 0.25-rough
     glass spread into a soft disc and smooth glass showed a filtered blob where none belongs.
+    Rough glass that anchors on itself (anchor w < 0) is the exception since 2026-12-16: its
+    reflection is as noisy as its refraction, and unfiltered it left a band of grain along the
+    frosted sphere's silhouette, where the Fresnel term makes it dominant. The temporal pass adds
+    it to the refraction after the firefly clamp (whose per-instance gain would otherwise spread
+    the clipped highlight over the sphere: bias +1.84 SDR levels). Gallery glass view: frosted
+    sphere MAE 2.62 → 2.10, bias −0.47 → +0.78 (its highlight comes out slightly wider).
   - **Path roughness**: the guide holds the roughest non-delta interface the refracted path
     crossed, the surface's included, and the filters use it in place of the surface's roughness.
     Smooth glass in front of rough glass is as noisy as the rough glass: filtered by its own
@@ -1507,6 +1513,16 @@ grow with the sample count.
     cover ±3 px, so the last can reach ±9 px in total without gaps or extra taps. On that pass
     divide the weight by `1 + 8 d²`, where `d = (Ycenter − Ytap) / max(Ycenter + Ytap, 10⁻⁵)`
     uses prefiltered refraction only. Skip the contrast test when filling an empty center.
+  - **Smooth refractions** (path roughness below 0.1 with a refraction anchor) take all three
+    passes too, since 2026-12-16: an 8-frame history alone left them grainy wherever they show
+    indirect light (the shadowed floor and vase through the smooth sphere). A tap counts only on
+    the same anchored object, weighted by `exp(−(d / e)²)` where `d` is its anchor's distance from
+    the center's and `e` twice the center's adjacent-anchor distance times the offset in pixels,
+    and not at all when its luminance is over 4× brighter or darker (`|Δ| > 0.6`, ramped over
+    0.2): a softer contrast term spread the refracted sun over 5 pixels again. Gallery glass
+    view: smooth sphere MAE 4.75 → 4.23, bias −1.72 → −1.24; whole view with the reflection
+    change above SDR RMSE 3.89 → 3.61. Glass view test: smooth sphere error static
+    0.0586 → 0.0573, moving 0.0659 → 0.0617; temporal noise 0.0102 → 0.0091.
     - Glass view, 960×540, TAAU, frame 48, static / moving, seeds 0 and 7919 as above. Interior
       seed-pair noise (standard deviation of the difference divided by √2 and the first image's
       mean) and whole-object mean relative to 2048 spp Converge, before → after:
