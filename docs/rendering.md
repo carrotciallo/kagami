@@ -693,7 +693,12 @@ Ouyang et al. 2021.
     proportion to the glossy share `p` of `gi_trace`. A glossy target moves with the view, and an
     old sample confident against a one-sample current reservoir turned each swing of the target
     ratio into a firefly (gallery view 6 under the Temporal64 camera move, #168).
-  - Spatial reuse uses 1 neighbor in a 24 px disk (M4b; a second cost 0.73 ms on A4, §12).
+  - Spatial reuse uses 1 neighbor in a 24 px disk (M4b; a second cost 0.73 ms on A4, §12). At
+    full rate, a disk sample that fails the similarity test is redrawn, up to 4 tries: pixels along
+    a crease otherwise lost reuse on about half their frames, where the other surface fills the
+    disk. On Mirror-0's ceiling seams (#184) the redraw cut the F64 output error from 11.4 % to
+    10.8 % (P95 +33 % to +31 %) for +0.04 ms. Sparse rates keep one try; redrawn cells raised the
+    quarter-rate R-GI error from 0.0056 to 0.0100.
   - At full rate the spatial result is shaded but not fed back: the history keeps each pixel's own
     temporal reservoir. Fed back, reused samples hop between pixels frame after frame and pile up
     into fireflies along creases that even a Mean of 2048 frames keeps (M9 gallery, Mirror-0
