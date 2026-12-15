@@ -8,7 +8,7 @@
 //                  [--memory 8gb|12gb] [--assets DIR] [--shaders DIR] [--scene NAME]
 //                  [--bloom X] [--flare X] [--glare X] [--vignette X] [--look aces|agx]
 //                  [--drt hdr500|hdr1000|hdr2000|hdr4000|hdr1000-rec2020|matched]
-//                  [--capture DIR [--animate] [--pan X] [--dump-denoiser SEED]]
+//                  [--rr] [--capture DIR [--animate] [--pan X] [--dump-denoiser SEED]]
 //
 // --assets names a kagami_cook output holding the "mirror0" scene (default: the build tree's
 // cook of assets/mirror0, made by the kagami_mirror0_assets target). Re-cooking while the viewer
@@ -85,6 +85,7 @@ struct Options {
     bool mcp = false;
     bool hdr = false;
     bool perf = false;        ///< A4 measurement: implies --offscreen.
+    bool rr = false;          ///< Request native-resolution ray reconstruction.
     bool animate = false;     ///< --capture: Temporal frames tick the simulation.
     float pan = 0.0F;         ///< --capture: camera yaw rate over the Temporal frames, rad/s.
     std::uint64_t frames = 0; ///< 0: unlimited (--capture: the Converge frame count).
@@ -181,6 +182,9 @@ template <typename T>
     }
     if (arg == "--hdr") {
         return &options.hdr;
+    }
+    if (arg == "--rr") {
+        return &options.rr;
     }
     if (arg == "--animate") {
         return &options.animate;
@@ -558,6 +562,10 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
     session.setPost(options.bloom, options.flare, options.glare, options.vignette);
     session.setTransport(options.subsurface, options.ultraTransmission);
     session.setLook(options.look);
+    // Native RR replaces the gallery's 1x TAAU; denoiser dumps need the original path.
+    if (!options.rr || dumpSeed || v.device->adapter().vendorId != 0x10deU) {
+        session.setUpscaling(renderer::Taau{.renderScale = 1.0F});
+    }
     auto captured = mirror0::captureGallery(
         session, v.world, options.capture, options.scene, static_cast<std::uint32_t>(frames),
         {.animate = options.animate, .panRate = options.pan}, dumpSeed);
@@ -580,6 +588,7 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
                                 .assets = &v.assets,
                                 .builder = &v.builder},
                                policy);
+    session.setRayReconstruction(options.rr);
     if (!options.capture.empty()) {
         return capture(v, session, options);
     }

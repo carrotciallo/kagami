@@ -123,6 +123,17 @@ float Renderer::Impl::controlScale(const Taau& taau) {
     return scale;
 }
 
+void Renderer::Impl::updateJitter(const FrameDesc& frame, Readback readbacks,
+                                  std::uint32_t phases) {
+    rrRequested = frame.rayReconstruction && frame.accumulation == Accumulation::Temporal &&
+                  !upscaled && device->adapter().vendorId == 0x10deU &&
+                  !has(readbacks, Readback::Denoiser);
+    if (upscaled || rrRequested) {
+        jitterIndex = (jitterIndex + 1) % phases;
+        jitter = {halton(jitterIndex + 1, 2) - 0.5F, halton(jitterIndex + 1, 3) - 0.5F};
+    }
+}
+
 Result<void> Renderer::Impl::beginUpscaling(const FrameDesc& frame,
                                             const FrameTarget& frameTarget) {
     const platform::Extent target = frameTarget.extent;
@@ -130,6 +141,7 @@ Result<void> Renderer::Impl::beginUpscaling(const FrameDesc& frame,
     frameExtent = target;
     jitter = {};
     upscaled = std::holds_alternative<Taau>(frame.upscaling);
+    std::uint32_t phases = 8;
     if (upscaled) {
         const Taau& taau = std::get<Taau>(frame.upscaling);
         if (std::isnan(taau.renderScale) || taau.renderScale < kMinScale ||
@@ -161,10 +173,7 @@ Result<void> Renderer::Impl::beginUpscaling(const FrameDesc& frame,
         // phaseCount = clamp(8 * (native / internal)^2, 8, 32), the ratio taken over the area.
         const double ratio = (static_cast<double>(target.width) * target.height) /
                              (static_cast<double>(frameExtent.width) * frameExtent.height);
-        const auto phases =
-            std::clamp(static_cast<std::uint32_t>(std::lround(8.0 * ratio)), 8U, 32U);
-        jitterIndex = (jitterIndex + 1) % phases;
-        jitter = {halton(jitterIndex + 1, 2) - 0.5F, halton(jitterIndex + 1, 3) - 0.5F};
+        phases = std::clamp(static_cast<std::uint32_t>(std::lround(8.0 * ratio)), 8U, 32U);
         taauMaxHistory = static_cast<float>(std::max(16U, phases));
         if (!taauHistory[0].texture.isValid() || taauExtent.width != target.width ||
             taauExtent.height != target.height) {
@@ -199,6 +208,7 @@ Result<void> Renderer::Impl::beginUpscaling(const FrameDesc& frame,
     }
     groups = {(frameExtent.width + 7) / 8, (frameExtent.height + 7) / 8};
     nativeGroups = {(nativeExtent.width + 7) / 8, (nativeExtent.height + 7) / 8};
+    updateJitter(frame, frameTarget.readbacks, phases);
     return {};
 }
 

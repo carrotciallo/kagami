@@ -731,6 +731,7 @@ private:
     [[nodiscard]] Result<void> prepareFrameHistories(const FrameDesc& frame);
     void declareRayReconstruction(const CameraDesc& camera, bool reset);
     /// TAAU (taau.cpp): picks this frame's extents and jitter, before writeScene().
+    void updateJitter(const FrameDesc& frame, Readback readbacks, std::uint32_t phases);
     [[nodiscard]] Result<void> beginUpscaling(const FrameDesc& frame,
                                               const FrameTarget& frameTarget);
     /// Dynamic resolution: this frame's scale from the lighting time of frame N−2.

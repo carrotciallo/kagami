@@ -457,6 +457,11 @@ if(NOT CMAKE_CROSSCOMPILING)
             SKIP_RETURN_CODE 77 LABELS "gpu;gpu-smoke" RESOURCE_LOCK gpu.renderer
             FAIL_REGULAR_EXPRESSION "${_kagami_validation_log_pattern}"
             ENVIRONMENT "KAGAMI_TEST_VALIDATION=${_pass};${_kagami_gpu_test_env}")
+        # The instrumented renderer suite exceeds the 300 s preset on RADV.
+        # Bound the whole suite separately from the device's per-submission watchdog.
+        if(_pass STREQUAL "gpuav")
+            set_tests_properties(renderer.gpu.smoke.gpuav PROPERTIES TIMEOUT 900)
+        endif()
     endforeach()
     # The ASan orbit gate alone takes about a minute. Run it on the shorter lane; the
     # complementary filters keep every non-smoke case in exactly one sync invocation.
