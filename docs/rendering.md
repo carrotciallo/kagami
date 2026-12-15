@@ -885,8 +885,7 @@ still absent, and non-finite pixels are not yet counted in `non_finite_pixels`.
 
 ### 6.2 Passes
 
-As built (M4), the prepass is fused into `dn_temporal` (one 3×3 read gives the firefly limit and
-the spatial moments), the stabilizer's history is reprojected in `dn_temporal` with the same taps,
+As built (M4), the prepass is fused into `dn_temporal` (one 3×3 read gives the spatial moments), the stabilizer's history is reprojected in `dn_temporal` with the same taps,
 and `remodulate` is fused into `dn_stabilize`: three dispatch kinds, five dispatches, both signals
 in each. The moments and filter variances store standard deviations, not squares: exposed signals
 reach `kMaxSignal` (6·10⁴), and their squares above an exposed luminance of 256 overflow f16. The
@@ -895,8 +894,7 @@ from cancelling two rounded values.
 
 1. **`dn_prepass`**:
    - Gather the first and second luminance moments of the **8 neighbors**, excluding the center
-     (diffuse and specular separately). The firefly limit is set in `dn_temporal`, after
-     reprojection (below).
+     (diffuse and specular separately).
    - Normalize hit distance.
    - Replace NaN or Inf with 0, set history length to 0, and count it for the `non_finite_pixels`
      perception telemetry.
@@ -930,24 +928,18 @@ from cancelling two rounded values.
        instead of rejecting on the hit distance; mirror pixels keep the strict test. The hit
        distance that drives the motion is the fraction blended 1:3 with the previous fast one, so
        one sky miss does not pull a nearby reflection to infinity.
-   - **Firefly limit** (2026-12-14): `mean + 6σ` of the 8 neighbors; 3σ clipped the upper tail
-     of stationary GI samples (1.3–2 SDR levels darker walls in mirror0). Once a pixel has history
-     (`length > 0`), the limit is raised to at least `16 · (max(m1, stable) + σ_temporal)` for
-     every signal (previously `10 · ...` on sparse signals only). Heavy-tailed diffuse signals
-     (indirect bounces, SSS) and 1-spp glossy returns can be the only bright sample in a 3×3
-     block; the 3×3 limit alone darkened the reflected sunlit floor of gallery_anisotropy from
-     SDR 83 (Converge) to 63 (Zirr et al. 2018) and clipped the upper tail of noisy diffuse input.
-     Mirror specular (roughness < `kMirrorRoughness`) skips the limit: the exact reflection of a
-     field of small emitters is a sparse set of deterministic bright pixels on a dark sphere, which
-     the limit cut to the neighbors' black (gallery_night, #168).
-     The 3×3 term is capped at `16 · (m1 + σ)` of the neighbors without the brightest one: spatial
-     reuse can give one firefly sample to two adjacent pixels, and each then raised the other's
-     limit past both. On gallery_metals a pair of 60 000 specular samples entered the slow history
-     at 1 879, about 3 000× its neighbors, and the À-Trous spread it into a diamond still visible 32
-     frames later. With the cap it enters at 0.5. Temporal64 RMSE: metals 5.84 → 5.75; night
-     14.22 → 14.59, because the floor reflection of the mirror sphere loses the same kind of rare
-     emitter samples and turns slightly darker with fewer blotches. The other views are unchanged
-     within 0.02.
+   - **No firefly limit** (removed 2026-12-16). It was `min(mean + 6σ, 16 · (m1 + σ))` of the
+     3×3 neighbors (the second term without the brightest), raised once a pixel had history to
+     `16 · (max(m1, stable) + σ_temporal)`. Clipping the tail darkened every view: SDR bias −1.1
+     to −1.7 levels, −3.3 on fog. And the floor rose with the history the limit fed: a GI reservoir
+     that temporal reuse handed on for 20–30 frames at 1000× its neighbors raised the limit about
+     4× per frame (16 → 72 → 263 → 451) until it entered whole. `gi_trace`'s boiling filter
+     (§5.2) now removes such reservoirs at the source. Without the limit, against the boiling
+     filter alone, Temporal64 SDR RMSE fell on every view: night 14.72 → 13.28, metals 5.40 →
+     5.25, fog 9.28 → 9.13, pan 4.11 → 3.98, the rest within 0.04. Bias: night −1.73 → +0.14,
+     metals −1.41 → −1.31, the rest 0.01–0.12 levels closer to zero. Isolated output spikes
+     (above 40 levels over the 5×5 median) did not increase on any view. Before the boiling
+     filter, removing the limit doubled RMSE on anisotropy (4.75 → 9.31).
    - **History fix** on sparse signals: the slow history starts from the reprojected stabilizer
      output, weighted `lerp(0.7, 0.025, length / 6)`, so a pixel that has not yet sampled the
      light does not sit at black.
