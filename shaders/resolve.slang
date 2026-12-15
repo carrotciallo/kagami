@@ -26,6 +26,20 @@ void writeSignals(uint2 pixel, float3 diffuseAlbedo, float3 specularAlbedo, floa
     gStorageTextures[s.emission][pixel] = float4(emission, 1.0);
 }
 
+// Roughness written to the G-buffer as the specular guide of the denoiser and of ray
+// reconstruction. The specular signal of a coated material holds the coat's sharp reflection on top
+// of the base lobe, so the guide takes the smoother of the two; it stays out of the mirror class
+// unless the base is a mirror, because the base lobe's noise still needs the glossy filters.
+// loadGBuffer evaluates coated (extended) materials again, so lighting keeps the base roughness.
+float specularGuideRoughness(MaterialSample m)
+{
+    if (m.clearcoat <= 0.0 || m.roughness < kMirrorRoughness)
+    {
+        return m.roughness;
+    }
+    return max(min(m.roughness, m.clearcoatRoughness), kMirrorRoughness);
+}
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void resolveMain(uint3 id : SV_DispatchThreadID)
@@ -50,7 +64,7 @@ void resolveMain(uint3 id : SV_DispatchThreadID)
     Surface s = visBufferSurface(frame, vis, id.xy);
     MaterialSample m = evaluateMaterial(frame, s, 0.0);
     gStorageTextures[gParams.gbuffer.position][id.xy] = float4(s.position, length(s.position));
-    gStorageTextures[gParams.gbuffer.normal][id.xy] = float4(m.normal, m.roughness);
+    gStorageTextures[gParams.gbuffer.normal][id.xy] = float4(m.normal, specularGuideRoughness(m));
     gStorageTextures[gParams.gbuffer.geometric][id.xy] = float4(s.geometricNormal, m.metallic);
     gStorageTextures[gParams.gbuffer.albedo][id.xy] = float4(m.baseColor, m.specular);
     float3 v = -normalize(s.position);
