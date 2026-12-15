@@ -70,6 +70,9 @@ std::vector<VkLayerSettingEXT> validationSettings(ValidationMode mode) {
     if (mode == ValidationMode::GpuAssisted) {
         // GPU-AV runs alone, as the layer recommends: Core Check is covered by the other modes.
         setting("gpuav_enable", kSettingEnabled);
+        // Allow validation helpers to inline: VVL 1.4.363's DontInline hint can stall
+        // the first graphics submission on NVIDIA 580.82.07. Keep every GPU-AV check.
+        setting("gpuav_debug_disable_dontinline", kSettingEnabled);
         setting("validate_core", kSettingDisabled);
         settings.push_back(
             VkLayerSettingEXT{.pLayerName = kValidationLayer,
