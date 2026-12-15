@@ -668,6 +668,8 @@ struct Renderer::Impl {
     /// and fills its FrameConstants fields and flag; `reset` drops the history.
     [[nodiscard]] Result<void> prepareFog(bool enabled, bool reset, gpu::FrameConstants& constants);
     void destroyFog() const;
+    /// Imports the fog volumes into the graph, before the radiance cache reads the history.
+    void importFog();
     /// fog_inject and fog_integrate; `reset` drops the history.
     void declareFog();
     /// Declares the fog reads of a pass that calls applyFroxelFog.

@@ -479,6 +479,16 @@
           "type": "GBufferSlots"
         },
         {
+          "name": "fogSource",
+          "type": "uint32",
+          "doc": "gSampledTextures3D slot of the previous frame's froxel fog source (docs/rendering.md §4.5), which training segments take their in-scattering from; kNoFogVolume without one."
+        },
+        {
+          "name": "fogSourceDirection",
+          "type": "uint32",
+          "doc": "gSampledTextures3D slot of the previous frame's froxel fog NEE bands, with fogSource."
+        },
+        {
           "name": "staging",
           "type": "address",
           "pointee": "CacheStaging",

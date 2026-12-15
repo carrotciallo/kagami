@@ -68,7 +68,7 @@ void Renderer::Impl::destroyFog() const {
     }
 }
 
-void Renderer::Impl::declareFog() {
+void Renderer::Impl::importFog() {
     if (!fog.active) {
         return;
     }
@@ -84,6 +84,12 @@ void Renderer::Impl::declareFog() {
     ids.fogSourceDirection =
         import(fog.direction[out], fog.sourceWritten[out], "fog_source_direction");
     ids.fogScattering = import(fog.scattering, fog.scatteringWritten, "fog_scattering");
+}
+
+void Renderer::Impl::declareFog() {
+    if (!fog.active) {
+        return;
+    }
     const std::uint32_t historyValid = fog.historyValid ? 1U : 0U;
     const std::uint32_t groupsX = (fog.extent.width + 7) / 8;
     const std::uint32_t groupsY = (fog.extent.height + 7) / 8;

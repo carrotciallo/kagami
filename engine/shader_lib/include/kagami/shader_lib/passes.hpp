@@ -253,16 +253,20 @@ static_assert(offsetof(CacheStaging, count) == 12);
 struct CacheUpdateParams {
     DeviceAddress frame; ///< FrameConstants
     GBufferSlots gbuffer;
+    std::uint32_t fogSource; ///< gSampledTextures3D slot of the previous frame's froxel fog source (docs/rendering.md §4.5), which training segments take their in-scattering from; kNoFogVolume without one.
+    std::uint32_t fogSourceDirection; ///< gSampledTextures3D slot of the previous frame's froxel fog NEE bands, with fogSource.
     std::uint32_t padding;
     DeviceAddress staging; ///< CacheStaging[kCacheSlots] (accumulated).
 };
 
 static_assert(kIsGpuPod<CacheUpdateParams>);
-static_assert(sizeof(CacheUpdateParams) == 40 && alignof(CacheUpdateParams) == 8);
+static_assert(sizeof(CacheUpdateParams) == 48 && alignof(CacheUpdateParams) == 8);
 static_assert(offsetof(CacheUpdateParams, frame) == 0);
 static_assert(offsetof(CacheUpdateParams, gbuffer) == 8);
-static_assert(offsetof(CacheUpdateParams, padding) == 28);
-static_assert(offsetof(CacheUpdateParams, staging) == 32);
+static_assert(offsetof(CacheUpdateParams, fogSource) == 28);
+static_assert(offsetof(CacheUpdateParams, fogSourceDirection) == 32);
+static_assert(offsetof(CacheUpdateParams, padding) == 36);
+static_assert(offsetof(CacheUpdateParams, staging) == 40);
 static_assert(sizeof(CacheUpdateParams) <= kPushConstantSize);
 
 struct CacheResolveParams {
@@ -1022,13 +1026,15 @@ inline constexpr std::array<reflect::FieldInfo, 4> kCacheStagingFields{{
 }};
 inline constexpr reflect::TypeInfo kCacheStagingInfo{.name = "CacheStaging", .size = 16, .alignment = 4, .fields = kCacheStagingFields};
 
-inline constexpr std::array<reflect::FieldInfo, 4> kCacheUpdateParamsFields{{
+inline constexpr std::array<reflect::FieldInfo, 6> kCacheUpdateParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
     {.name = "gbuffer", .kind = reflect::FieldKind::Struct, .offset = 8, .size = 20, .count = 0, .type = &kGBufferSlotsInfo},
-    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 28, .size = 4, .count = 0},
-    {.name = "staging", .kind = reflect::FieldKind::Address, .offset = 32, .size = 8, .count = 0},
+    {.name = "fogSource", .kind = reflect::FieldKind::UInt32, .offset = 28, .size = 4, .count = 0},
+    {.name = "fogSourceDirection", .kind = reflect::FieldKind::UInt32, .offset = 32, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 36, .size = 4, .count = 0},
+    {.name = "staging", .kind = reflect::FieldKind::Address, .offset = 40, .size = 8, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kCacheUpdateParamsInfo{.name = "CacheUpdateParams", .size = 40, .alignment = 8, .fields = kCacheUpdateParamsFields};
+inline constexpr reflect::TypeInfo kCacheUpdateParamsInfo{.name = "CacheUpdateParams", .size = 48, .alignment = 8, .fields = kCacheUpdateParamsFields};
 
 inline constexpr std::array<reflect::FieldInfo, 2> kCacheResolveParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},

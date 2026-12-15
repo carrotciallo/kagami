@@ -203,13 +203,22 @@ void Renderer::Impl::declareIndirectLighting() {
             ids.cacheStaging = pass.write(ids.cacheStaging, rg::Access::TransferDst);
         }
     }
+    importFog();
     {
-        auto pass =
-            graph.addPass("cache_update", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
+        // Training segments take their fog in-scattering from the previous frame's volume: this
+        // frame's comes after the cache (fog_inject reads it).
+        const bool fogHistory = fog.active && fog.historyValid && fog.sourceWritten[fog.parity];
+        auto pass = graph.addPass(
+            "cache_update", rhi::QueueType::Graphics, [this, fogHistory](rg::PassContext& c) {
                 c.commands().bindPipeline(lighting.cacheUpdate);
                 c.commands().pushConstants(gpu::CacheUpdateParams{
                     .frame = frameAddress,
                     .gbuffer = gbufferSlots(c),
+                    .fogSource = fogHistory ? c.device().sampledIndex(c.texture(ids.fogHistory))
+                                            : gpu::kNoFogVolume,
+                    .fogSourceDirection =
+                        fogHistory ? c.device().sampledIndex(c.texture(ids.fogHistoryDirection))
+                                   : gpu::kNoFogVolume,
                     .padding = 0,
                     .staging = device->bufferAddress(c.buffer(ids.cacheStaging))});
                 // One training path per 8x8 tile (backed by 2-level coarse fallback), 8x8 tiles/wg.
@@ -217,6 +226,10 @@ void Renderer::Impl::declareIndirectLighting() {
                                       1);
             });
         readShading(pass);
+        if (fogHistory) {
+            pass.read(ids.fogHistory, rg::Access::SampledRead, kCompute);
+            pass.read(ids.fogHistoryDirection, rg::Access::SampledRead, kCompute);
+        }
         ids.radianceCache = pass.write(ids.radianceCache, rg::Access::StorageWrite, kCompute);
         ids.cacheStaging = pass.write(ids.cacheStaging, rg::Access::StorageWrite, kCompute);
     }

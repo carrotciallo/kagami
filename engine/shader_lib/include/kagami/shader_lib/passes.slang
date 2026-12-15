@@ -137,6 +137,8 @@ struct CacheUpdateParams
 {
     FrameConstants* frame;
     GBufferSlots gbuffer;
+    uint fogSource;
+    uint fogSourceDirection;
     uint padding;
     CacheStaging* staging;
 };

@@ -506,8 +506,16 @@ sky pixels already include it.
   and multiple scattering) keeps its value towards the camera; the color is the camera source's.
   Turning that rest by its own band 1 was tried and measured worse: its estimate is far noisier
   and blurs the lobe. That rest is the main remaining bias. In the M7 view lit from behind the
-  camera, High scores 0.148 (0.209 with the source towards the camera everywhere), and most of
-  the gap is the fog's indirect light seen by GI rays.
+  camera, High scores 0.148 (0.209 with the source towards the camera everywhere).
+- **Fog-lit surfaces** (`cache_update`, §5.1): each training segment is attenuated by the fog and
+  adds the NEE part of the previous frame's froxel source along it, so the cache, and through it
+  the fog's own indirect rays and every secondary GI bounce, holds the light that sunlit fog
+  throws onto surfaces. Decomposing the backlit M7 view against `reference_pt` traced its largest
+  gap to this light (fog → ground → fog), which the cache left out. The rest of the source stays
+  out: through the fog ↔ cache feedback loop its error compounds, and in the gallery fog room
+  (albedo 0.9, white walls) it overshot to RMSE 15.4 at 256 frames. Gallery view 10 RMSE against
+  Converge: Temporal64 10.51 → 9.09, Temporal256 9.69 → 9.07. `cache_update` +0.03 ms. The M7
+  gate cannot show it: at 128×96 the cache trains 192 paths a frame.
 - **Converge** frames skip the froxel passes; `reference_pt` traces the fog itself (§3.3).
 - **Cost** (RX 7900 XT, `kagami_mirror0 --perf`, fog 0.03/m): `fog_tiles` 0.02 ms, `fog_inject`
   0.69 ms (0.82 ms without the hidden-froxel rate; in this view hidden froxels cost 0.18 ms at the
@@ -558,6 +566,8 @@ only further bounces from the cache.
 - Lookups always scan the full window, so evicted slots never break a probe chain.
 
 **Update**:
+- Training segments carry the froxel fog: attenuation and the NEE part of the previous frame's
+  in-scattering (§4.5, fog-lit surfaces).
 - `cache_update` starts one training path per 8×8 pixel tile (a random pixel, per frame), with up
   to 4 bounces; on a cache miss its last vertex continues with the same full-path miss
   continuation as `vertexIndirect` instead of depositing a one-bounce-deep tail.
