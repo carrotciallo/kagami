@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// Denoiser front half (docs/rendering.md §6.2): dn_temporal with the prepass fused in (firefly
-// clamp, hit distance, non-finite guard), slow/fast histories, antilag, luminance moments, and the
+// Denoiser front half (docs/rendering.md §6.2): dn_temporal with the prepass fused in (hit
+// distance, non-finite guard), slow/fast histories, antilag, luminance moments, and the
 // reprojection of dn_stabilize's history. Both signals, diffuse and specular, are processed in one dispatch.
 // Values are the exposed demodulated signals of §6.1.
 
@@ -16,8 +16,6 @@ import "common/signals.slang";
 
 [[vk::push_constant]] ConstantBuffer<DenoiseTemporalParams> gTemporal;
 
-static const float kFireflySigmas = 6.0;
-static const float kFireflyHistoryScale = 16.0;
 static const float kDiffuseMaxLength = 32.0;
 // ReSTIR temporal reuse correlates consecutive frames (GI confidence cap 30), so a long history holds
 // far fewer independent samples than its length: the filter variance divides by at most this.
@@ -32,11 +30,10 @@ struct PreparedSignal
     float4 value;   // finite rgb, clamped hit distance
     bool restart;   // the input was non-finite
     float2 moments; // First and second luminance moments of the neighbors, excluding the center
-    float2 trimmed; // The same without the brightest neighbor, for the firefly limit
     float centerWeight;
 };
 
-// Gather spatial evidence from up to eight neighbors. Set the firefly limit after reprojection.
+// Gather spatial evidence from up to eight neighbors.
 PreparedSignal prepareSignal(uint texture, int2 pixel, int2 extent)
 {
     PreparedSignal o;
@@ -46,8 +43,6 @@ PreparedSignal prepareSignal(uint texture, int2 pixel, int2 extent)
     float sum = 0.0;
     float sum2 = 0.0;
     float count = 0.0;
-    float brightest = -1.0;
-    float2 others = float2(0.0); // Moments of every neighbor but the brightest
     for (int dy = -1; dy <= 1; ++dy)
     {
         for (int dx = -1; dx <= 1; ++dx)
@@ -65,19 +60,10 @@ PreparedSignal prepareSignal(uint texture, int2 pixel, int2 extent)
             sum += l;
             sum2 += l * l;
             count += 1.0;
-            if (brightest >= 0.0)
-            {
-                float lower = min(l, brightest);
-                others += float2(lower, lower * lower);
-            }
-            brightest = max(brightest, l);
         }
     }
     o.value = float4(x, o.restart ? kMaxHitDistance : clampHitDistance(center.a));
     o.moments = float2(sum, sum2) / max(count, 1.0);
-    // Spatial reuse can hand one firefly sample to adjacent pixels: through the brightest neighbor's
-    // moments, a firefly pair would raise its own limit past both values and enter the history.
-    o.trimmed = count > 1.0 ? others / (count - 1.0) : o.moments;
     o.centerWeight = rcp(count + 1.0);
     return o;
 }
@@ -98,7 +84,7 @@ struct TemporalOut
 // `lengthScale` < 1 cuts the history length after an internal-extent change (§7.3).
 TemporalOut temporalSignal(PreparedSignal input, uint slowIn, float2 fastIn, float2 momentsIn, DnTaps taps,
                            float maxLength, float lengthScale, float3 stable, bool sparse, bool smoothHd,
-                           bool clampFireflies, float exposureRatio, inout Random random)
+                           float exposureRatio, inout Random random)
 {
     float hd = input.value.a;
     float3 x = input.value.rgb;
@@ -110,24 +96,10 @@ TemporalOut temporalSignal(PreparedSignal input, uint slowIn, float2 fastIn, flo
         history.rgb *= exposureRatio;
     }
     float length = history.a * lengthScale;
-    // Heavy-tailed diffuse (indirect bounces, SSS) and sparse specular returns can be the only
-    // bright sample in a 3×3 block. Once history exists, floor the firefly clamp by temporal
-    // moments and the stabilized mean so legitimate tail samples are not clipped to dark neighbors.
-    float mean = input.moments.x;
-    float spatialVariance = max(input.moments.y - mean * mean, 0.0);
+    // No firefly clamp: gi_trace's boiling filter removes the persistent outliers at the source
+    // (§5.2). Clamping here darkened every view by up to 1.7 SDR levels and, through a floor that
+    // rose with the history it fed, still let those outliers in (§6.2).
     float previousVariance = max(momentsIn.y - momentsIn.x * momentsIn.x, 0.0);
-    // One neighbor may raise the limit at most kFireflyHistoryScale times above the others' level.
-    float trimmedLevel = input.trimmed.x + sqrt(max(input.trimmed.y - input.trimmed.x * input.trimmed.x, 0.0));
-    float limit = min(mean + kFireflySigmas * sqrt(spatialVariance), kFireflyHistoryScale * trimmedLevel);
-    if (length > 0.0)
-    {
-        limit = max(limit, kFireflyHistoryScale * (max(momentsIn.x, luminance(stable)) + sqrt(previousVariance)));
-    }
-    if (clampFireflies && l > limit)
-    {
-        x *= limit / l;
-        l = limit;
-    }
     // History fix: use the reprojected, spatially reconstructed estimate as a prior until
     // the raw average has enough samples. Never seed a disocclusion from invalid taps.
     // Retain a weak recurrent blur after warmup; strong feedback would erase highlights.
@@ -150,7 +122,7 @@ TemporalOut temporalSignal(PreparedSignal input, uint slowIn, float2 fastIn, flo
     float2 spatial = lerp(input.moments, sampleMoments, input.centerWeight);
     float2 m = newLength < kFastMaxLength ? spatial : moments;
     float sampleVariance = max(m.y - m.x * m.x, 0.0);
-    spatialVariance = max(spatial.y - spatial.x * spatial.x, 0.0);
+    float spatialVariance = max(spatial.y - spatial.x * spatial.x, 0.0);
 
     // Fast EMA alpha=1/3 has variance v/5 for IID inputs. Taking the minimum of temporal and 3×3
     // spatial variance is biased low on heavy-tailed signals and resets history preferentially on
@@ -284,10 +256,10 @@ void dnTemporalMain(uint3 id : SV_DispatchThreadID)
         thin = frame.materialExtensions[material].diffuseTransmission > 0.0;
     }
     TemporalOut d = temporalSignal(diffuseInput, p.slowIn.diffuse, fastIn.xy, momentsIn.xy, diffuseTaps,
-                                   kDiffuseMaxLength, lengthScale, diffuseStable.rgb, thin, true, true, r, random);
+                                   kDiffuseMaxLength, lengthScale, diffuseStable.rgb, thin, true, r, random);
     TemporalOut s = temporalSignal(specularInput, p.slowIn.specular, fastIn.zw, momentsIn.zw, specularTaps,
-                                   specularMaxLength, lengthScale, specularStable.rgb, glossy, false,
-                                   current.roughness >= kMirrorRoughness, r, random);
+                                   specularMaxLength, lengthScale, specularStable.rgb, glossy, false, r,
+                                   random);
     gStorageTextures[p.slowOut.diffuse][id.xy] = d.slow;
     gStorageTextures[p.slowOut.specular][id.xy] = s.slow;
     gStorageTextures[p.fastOut][id.xy] = float4(d.fast, s.fast);
