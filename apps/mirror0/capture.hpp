@@ -10,6 +10,7 @@
 #include <kagami/runtime/world.hpp>
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -31,8 +32,11 @@ struct CaptureMotion {
 
 /// Writes `<dir>/<scene>.{converge,temporal64}.{sdr,false_color}.png` and `<dir>/<scene>.json`
 /// (luminance per capture). Renders at kCaptureExtent; Temporal frames use TAA at native scale.
+/// With `denoiserSeed`, also writes the denoiser dataset dump to `<dir>/<scene>.dn/`
+/// (denoiser_dump.hpp), its crops placed by the seed.
 [[nodiscard]] Result<void> captureGallery(agent_mcp::Session& session, runtime::World& world,
                                           const std::string& dir, std::string_view scene,
-                                          std::uint32_t convergeFrames, CaptureMotion motion);
+                                          std::uint32_t convergeFrames, CaptureMotion motion,
+                                          std::optional<std::uint32_t> denoiserSeed);
 
 } // namespace kagami::mirror0
