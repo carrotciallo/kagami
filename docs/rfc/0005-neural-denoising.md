@@ -1,0 +1,339 @@
+# RFC 0005 — Neural Denoising
+
+Status: Draft · Date: 2026-12-15 · Research track (Charter §23), Phase 7b ([rendering.md](../rendering.md) §6)
+· External review: Gemini 4 Neon, 2026-12-15
+
+The owner put a learned denoiser on the agenda (2026-12-15) and offered a Colab L4 for training.
+This RFC scopes it. It covers what a network should and should not fix, the cost envelope set by
+RFC 0002, a dataset and evaluation harness that comes first, and a staged plan with go/no-go
+gates. The hand-written denoiser stays: it is the non-neural fallback that Charter §23 requires,
+and it remains the test baseline. Nothing here changes a gate yet.
+
+## 1. Motivation
+
+The split-signal denoiser (§6.2) works, but most of its quality now comes from hand-tuned
+heuristics. Each gallery fix moves a threshold that another view depends on:
+
+- **Firefly limit.** It went from `mean + 3σ` to `mean + 6σ`, then gained a history floor of
+  `16 · (max(m1, stable) + σ_temporal)` (2026-12-14). In `gallery_night` it still cut the exact
+  mirror reflection of a field of small emitters to black, because a deterministic bright pixel
+  on a dark sphere looks like a firefly to a 3×3 window (#168). Mirrors now skip the limit, which
+  is another special case.
+- **Temporal confidence and antilag.** In view 06, glossy ReSTIR GI samples turned into
+  fireflies under camera motion until their temporal confidence was capped by lobe shape (#171).
+  The denoiser sees only the result, so it cannot tell signal from noise.
+- **Sparse specular, 1-spp glossy returns, SSS and thin-wall transport** each carry their own
+  `sparse`, `glossy` or `thin` flags with their own constants.
+
+Learned denoisers address this class of problem: they estimate per-pixel filter weights from
+features instead of global thresholds (KPCN, Bako et al. 2017; recurrent autoencoder, Chaitanya
+et al. 2017; neural temporal adaptive sampling and denoising, Hasselgren et al. 2020; neural
+feature affinities, Işık et al. 2021).
+
+What a network does **not** fix: missing samples. In `gallery_night` the floor reflected in a
+mirror was also black at the input, because one NEE sample among a thousand 3 cm emitters almost
+never lands in a 0.15-roughness lobe. That needed MIS on specular continuations (#168), and a
+network would only guess. Sampling fixes stay first. The denoiser is judged on inputs that are
+already unbiased.
+
+## 2. Constraints
+
+- **Signal contract** (Charter §10.4, §13 Invariant 6): demodulated diffuse and specular with
+  hit distances and guide buffers in; remodulation with the same clamped factors out. The
+  unbiased `1/N` bypass for furnace tests and MCP captures is untouched. Mirror, emissive and
+  sky bypasses stay unless the network beats them on the gates.
+- **Native performance** (RFC 0002): at native 4K on the RX 7900 XT the hand-written denoiser
+  costs 7.3 ms of a 38–41 ms frame. It is bound by full-screen reads and writes, not by filter
+  arithmetic (§3.5 there: a copy-only à-trous iteration costs 70 % of a real one). Budget: at
+  most +1 ms at native 4K over the hand-written path, and preferably a net saving. §4.1 turns
+  this into byte and MAC limits.
+- **Hardware.**
+  - RADV on the RX 7900 XT exposes `VK_KHR_cooperative_matrix` (RDNA 3 WMMA, fp16 inputs with
+    fp16 or fp32 accumulators, 16×16×16 tiles). It exposes neither `VK_EXT_cooperative_vector`
+    nor fp8 (vulkaninfo, 2026-12-15).
+  - RDNA 2 has no matrix units, so it falls back to the hand-written denoiser.
+  - NVIDIA is verified on Colab (#151), and a local A3000 is planned.
+- **Charter §23.** The path is optional, sits behind a capability check, and its fallback is
+  always tested. Inference never decides gameplay.
+- **Dependencies.** Offline Python only, under `tools/denoiser_train/`, never linked into the
+  engine and never required by `ctest`:
+  - N0 evaluation: Python 3 standard library and NumPy (BSD-3). No image library: the capture
+    writes raw planes, including the 8-bit display images.
+  - N1 training: PyTorch (BSD-3) on a Colab L4, approved by the owner on 2026-12-15.
+
+  Trained weights are our own output (Apache-2.0), cooked like any other asset, with their
+  training commit and dataset hash recorded.
+
+## 3. Non-goals
+
+- Replacing ReSTIR or the radiance cache, or hiding biased sampling.
+- Joint denoising and super-resolution in the first iteration. TAAU (Stage 5b) stays separate,
+  as do vendor RR adapters (roadmap 7b).
+- Denoising the translucent pass (§9) before the opaque path proves out.
+- A per-pixel `HistoryResetMask` target. The engine does not write one yet (rendering.md §6.1);
+  the dataset carries what the denoiser actually uses instead (§4.2).
+
+## 4. Plan
+
+### 4.1 Cost model
+
+Measured numbers come first; these estimates only size the search space.
+
+- **Bytes.** One full-screen Rgba16F plane at native 4K is 66 MB. At the RX 7900 XT's 800 GB/s
+  (nominal; the copy floor in RFC 0002 §3.5 is consistent with ~650 GB/s sustained), each extra
+  plane read *or* write costs ~0.1 ms. The +1 ms budget therefore allows **8–10 extra
+  full-screen accesses (4–5 write-and-read round trips) in total**, before any arithmetic. The
+  network reads the planes the hand-written passes already read and writes no feature maps:
+  per-pixel layers stay in registers or LDS inside the existing dispatches.
+- **MACs.** RDNA 3 WMMA peaks at about 103 TFLOP/s fp16 on the 7900 XT at boost clock (dense).
+  Assuming 20–30 % of peak from Slang on RADV at sustained clocks (to be measured), 1 ms at 4K
+  (8.3 Mpx) allows roughly **1,000–1,600 MACs per pixel** for the whole network.
+- **Cooperative-matrix shape.** WMMA multiplies 16×16×16 tiles, so 16 pixels form the M
+  dimension and layer widths are multiples of 16. `VK_KHR_cooperative_matrix` loads tiles from
+  memory, not from per-thread registers: features are packed into LDS first, which costs LDS
+  traffic and a barrier per layer. The first model is therefore `32 → 16 → 16 → k` (768 MACs per
+  pixel for k = 16).
+- **Three À-Trous dispatches.** `dn_atrous` runs once per step (1, 2, 4). Running the network in
+  each would triple its cost, and fusing the iterations needs ~40 KiB of LDS (RFC 0002 §3.5).
+  The network therefore runs once, at the end of `dn_temporal`, and writes one Rgba8 parameter
+  plane that the three iterations read: one 33 MB write and three reads, ~0.2 ms of the budget.
+
+### 4.2 N0 — Dataset and evaluation harness (first; useful without any network)
+
+**Capture mode.** `kagami_mirror0 --capture DIR --dump-denoiser SEED` runs the normal gallery
+capture (Converge, then Temporal64 under TAA at native scale) and also writes denoiser dumps to
+`DIR/<scene>.dn/`. The renderer gains one readback flag, `Readback::Denoiser`:
+
+- A `dn_readback` pass copies the planes right after `dn_temporal`, before the first À-Trous
+  iteration overwrites its ping-pong target, so they are exactly what the hand-written filter
+  saw. The render graph orders it by resource versions like any other pass.
+- It needs Temporal accumulation with the internal extent equal to the output extent (TAAU at
+  scale 1, no dynamic resolution), so the gallery's jittered TAA frames are dumped unchanged.
+  The renderer checks this; `Session::renderView` keeps TAAU for it, unlike the internal
+  Motion/Visibility/Depth readbacks.
+- The planes go to one buffer shared by the frame slots (216 MiB at 1080p), not to the
+  per-slot readback buffers. Two per-slot copies would exceed the 512 MiB staging budget. A
+  frame's planes must be read before the next frame that requests them, which the capture
+  does.
+- The copied targets gain `TransferSrc` usage only on frames that request the readback; the
+  persistent fast history always has it.
+- A dumped capture renders the same pixels as an undumped one: the SDR PNGs and luminance
+  telemetry of `mirror0` are byte-identical with and without `--dump-denoiser`.
+
+**Planes.** Planar (one channel after another), at 1920×1080. Radiance-like planes are fp16:
+
+| Plane group | Channels | Type | Source |
+| :--- | ---: | :--- | :--- |
+| `diffuse` rgb + `hit_distance` | 4 | fp16 | demodulated, pre-exposed diffuse signal |
+| `specular` rgb + `hit_distance` | 4 | fp16 | demodulated, pre-exposed specular signal |
+| `diffuse_albedo`, `specular_albedo` rgb | 6 | fp16 | the stored demodulation factors |
+| `emission` rgb | 3 | fp16 | emission and background, added after remodulation |
+| `normal` xyz + `roughness` | 4 | fp16 | shading normal G-buffer |
+| `temporal_diffuse`, `temporal_specular` rgb + `sigma` | 8 | fp16 | `dn_temporal`'s output: the slow history and filter standard deviation that feed À-Trous |
+| `fast` | 4 | fp16 | the fast history: luminance and hit distance per signal; its hit distances set the À-Trous radii |
+| `motion` xy | 2 | fp16 | surface motion in pixels |
+| `output` rgb | 3 | fp16 | the hand-written denoiser's final radiance (after TAA), pre-exposed |
+| `target` rgb | 3 | fp16 | the Converge radiance of the same pose, pre-exposed |
+| `position` xyz + `distance` | 4 | fp32 | camera-relative position G-buffer (distance 0 = empty); f16 steps reach 0.25 m at the gallery's 1 km floor |
+| `instance` | 1 | uint32 | VisBuffer instance id, the guide `dn_temporal` uses for disocclusion |
+| `display_output`, `display_target` rgb | 6 | uint8 | SDR display images, full frames only |
+
+Pre-exposed means nits × `exposure`, with `exposure = 1 / (1.2 · 2^EV100)` as in the engine,
+clamped to 6·10⁴ like the signals. Together with `vertical_fov` in the header, these planes
+reproduce `dn_atrous` (plane distance, normal and luminance weights, radius from `fast`).
+`dn_temporal`'s reprojection additionally needs the per-frame matrices and jitter and a reset
+start; those fields are added with N1b (§4.3), not before.
+
+**Targets.** Converge produces one combined radiance, not a diffuse/specular split, so the
+target cannot be demodulated per signal. Training and evaluation compare remodulated radiance,
+`diffuse' · diffuse_albedo + specular' · specular_albedo + emission`, against `target`. Three
+mismatches remain and are handled by view selection and masks, not by the network:
+
+- Aerial perspective and fog are applied after remodulation (13 of the 18 gallery scenes use
+  the Atmosphere sky). Before N1 training, the Converge capture also reads back its radiance
+  before aerial perspective and post effects, and that becomes `target`.
+- Transmissive and alpha-blended surfaces bypass the opaque denoiser; `reference_pt` traces
+  them into `target`. `glass`, `prism`, `particles` and the fog view are excluded from the
+  training loss until the translucent pass is in scope (§3).
+- DoF, motion blur and post effects blur `target` but not the denoiser input. `post_dof`,
+  `post_tiltshift`, `post_motion` and `post_bloom` are excluded from the training loss.
+- The Temporal frames are jittered single samples per pixel; Converge is box-filtered. The
+  loss compares 2×2 block means as well as pixels, as gate D-a does with 4×4 blocks, so the
+  network is not rewarded for blurring edges towards the box filter.
+
+The remaining **opaque subset** is `mirror0`, `anisotropy`, `clearcoat`, `foliage`,
+`iridescence`, `metals`, `night`, `sheen`, `spotlights`, `sss_decals` and `sunset`.
+
+**File format** (`.kdn`): one line of JSON, space-padded so the planes start at a 64-byte
+boundary, then the raw little-endian planes; plane offsets count from the end of that line.
+The header records the format version, scene, frame index, crop origin and size, seed, EV100,
+exposure, vertical field of view, pan rate, animate flag, whether `target` matches this frame's
+pose, and each plane's name, dtype and offset. `head -1` shows it; NumPy reads it with
+`frombuffer` at the offsets (`tools/denoiser_train/kdn.py`).
+
+**Sampling.**
+- Per view: the last 8 Temporal frames (57–64), 4 crops of 256² at seeded positions that stay
+  fixed across those frames, so each crop is a short sequence for the temporal loss. About
+  6.7 MB per crop and frame, 214 MB per view.
+- One full frame per view at frame 64, for evaluation, about 224 MB.
+- The 19 views (18 `gallery_*` scenes and the Mirror-0 A4 room) give about 8.3 GB per capture.
+  Data lives in the build tree, never in Git; N1 uploads compressed shards.
+- `target` matches only frames rendered at the Converge pose. With `--pan` that is frame 64
+  only, and a fixed crop loses most of its overlap over 8 panned frames; with `--animate`, the
+  Converge frame has a frozen world and no particles. The header says so, and the loader drops
+  those samples from the loss.
+- The seed only places the crops. Every capture renders the same Monte Carlo samples and
+  re-renders Converge, so more data comes from new camera poses, not new seeds.
+
+**Content.**
+- The 19 views (`tools/denoiser_train/capture_views.py` holds each view's flags).
+- Camera paths: the existing Temporal moves, then orbit and dolly variants per view, plus
+  indoor and multi-light scenes beyond the gallery, which is mostly spheres on a sunlit floor.
+- Antilag: moving occluders and continuously animated lights. A discrete light toggle restarts
+  the denoiser history (rendering.md §6.1), so it never exercises antilag.
+- Validation, fixed before any training: `iridescence`, `spotlights` and `clearcoat` are held
+  out whole, and the orbit and dolly variants of `mirror0` are held out while its default pose
+  trains. The room, the night emitters and SSS stay in training because each is the only scene
+  of its kind.
+
+**Metrics** (`tools/denoiser_train/eval_baseline.py`, NumPy only):
+- RMSE of the SDR luma in 8-bit code values (Pillow's `L` weights), continuous with the gallery
+  numbers in rendering.md §5.3 and the M9 notes;
+- relative MSE on pre-exposed radiance luminance, `(x − y)² / (y² + 10⁻²)`;
+- LDR-FLIP mean and p95 on the SDR display images, using a NumPy port of
+  `tests/support/ldr_flip.cpp` (`ldr_flip.py`) that matches `kagami_render_demo_compare` to
+  nine decimals;
+- temporal stability on static views: mean absolute frame-to-frame luminance change of `output`
+  over the dumped crop sequences, relative to the target's mean luminance;
+- the reference noise floor: SDR RMSE between the 2048- and 4096-frame Converge references.
+
+`verify_dump.py` checks a dump (headers, sizes, finiteness, value ranges, crops against the
+full frame, FLIP parity). The baseline table for the hand-written denoiser is in §4.6; every
+later stage must beat it, and it also gates future hand-written changes, which today are judged
+by eye.
+
+### 4.3 N1 — Model, trained offline (Colab L4)
+
+- **Shape.** Kernel prediction inside the existing pass structure, not an image-to-image U-Net.
+  A per-pixel MLP over the guide features the passes already read predicts filter parameters
+  for filters we already run, so a failure degrades towards the current denoiser and cannot
+  hallucinate detail. Two steps:
+  - **N1a, spatial.** Input: `dn_temporal`'s output and the guides, exactly as dumped. Output:
+    the À-Trous edge-stopping scales (luminance, normal, plane) and a blend between the learned
+    and hand-written weights, for all three iterations at once (§4.1). The À-Trous filter is
+    reimplemented in PyTorch, differentiable, and matches the engine on dumped frames before
+    training. The temporal pass stays hand-written. N1a addresses spatial artifacts (wall
+    mottling, the SSS blotches); the firefly and temporal-confidence problems of §1 live in
+    `dn_temporal` and need N1b.
+  - **N1b, temporal.** The network also predicts the temporal blend factor that replaces the
+    firefly limit, antilag and history-fix heuristics. This needs reprojection in PyTorch
+    (masked bilinear taps with the engine's surface checks, virtual motion for specular) and
+    sequences that start from a reset as well as warm ones, so the dump gains the per-frame
+    matrices, jitter and reset flag first.
+- **N1a gate** (offline, before N2 integration): lower relative MSE and FLIP than the
+  hand-written À-Trous on every held-out view, and no opaque-subset view worse by more than 2 %.
+  N1b starts only if N1a passes and the N2 probe (§4.4) fits the budget.
+- **Offline metrics.** The engine's SDR images come from the ACES 2.0 output transform, which
+  has no Python port. Offline, networks are compared on relative MSE and on FLIP of a fixed
+  proxy (`x / (1 + x)` per channel, sRGB-encoded), applied to the hand-written `output` as well.
+  The SDR RMSE and FLIP gates are measured in the engine at N2.
+- **Loss.** L1 on tone-mapped remodulated radiance, `max(x, 0) / (1 + max(x, 0))` per channel,
+  against `target`, on pixels and 2×2 block means; plus a gradient term; plus for N1b a
+  temporal term over the 8-frame sequences (Hasselgren et al. 2020). Opaque-subset views only,
+  translucent and fogged pixels masked.
+- **Size.** Start at `32 → 16 → 16 → k` (≤ 1,000 MACs per pixel) with fp16 weights. Widen
+  only after N2's measurement.
+- **Infrastructure.**
+  - `tools/denoiser_train/`: dataset loader, model, training loop and weight export.
+  - Runs from the #151 Colab recipe. The dataset is uploaded as compressed shards and copied to
+    the runtime's local disk once per session.
+  - Checkpoints (model, optimizer, step, RNG states, commit, dataset hash) go to Drive every
+    ~15 minutes with an atomic rename, and every run resumes from the latest one.
+
+### 4.4 N2 — Slang inference and the go/no-go gate
+
+- **Prerequisites.** The RHI does not yet enable cooperative matrices. N2 adds an optional
+  device feature (`VK_KHR_cooperative_matrix` with a 16×16×16 fp16 shape from
+  `vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR`, plus `shaderFloat16`, 16-bit storage and
+  the Vulkan memory model), a required subgroup size of 32 for the probe pipelines, and the
+  matching Slang capability. Without the feature, the hand-written path runs.
+- **Throughput probe first.** Before N1 training finishes, a standalone Slang compute kernel
+  runs the N1a-shaped MLP on random weights at native 4K on the 7900 XT (§4.6 lists the cases).
+  It gives the measured MAC rate that replaces §4.1's estimate. If the probe alone exceeds
+  1 ms, the track stops before integration.
+- **Kernels.** Inference at the end of `dn_temporal` (§4.1), fp16 weights in a cooked asset.
+- **Tests.**
+  - Slang inference matches the PyTorch export on fixed inputs within tolerance (GPU suite).
+  - The furnace and `1/N` bypass tests run unchanged.
+  - Sync and GPU-AV validation pass with zero messages.
+- **Go/no-go, measured before any polishing.** All must hold, otherwise the track closes with
+  its numbers recorded:
+  - at most +1 ms over the hand-written denoiser at native 4K on the RX 7900 XT;
+  - lower Temporal64 SDR RMSE and FLIP than the hand-written denoiser on every held-out view and
+    on at least 9 of the 11 opaque-subset views;
+  - no gallery view worse by more than 2 % on either metric;
+  - temporal stability no worse than the hand-written denoiser on the static views;
+  - the denoiser gates D-a, D-b and D-c and the TAAU gates pass with the network enabled,
+    with their bounds unchanged.
+
+### 4.5 N3 — Vendor reconstruction (roadmap 7b, unchanged)
+
+DLSS Ray Reconstruction via NGX as an optional `engine/rhi/src/` adapter on NVIDIA. It is
+verified on Colab and later on the A3000, and measured against the same N0 harness.
+
+### 4.6 Baseline, training estimate and local smoke plan
+
+**Baseline** (hand-written denoiser): added with the N0 implementation.
+
+**Training estimate** (external review, Gemini 4 Neon, 2026-12-15). On an L4 the MLP is not
+the cost: the differentiable À-Trous and, for N1b, the 8-frame reprojection are memory-bound.
+
+| Stage | Batch | Step (`torch.compile` / eager) | Steps | One run | Track, with ablations |
+| :--- | :--- | ---: | ---: | ---: | ---: |
+| N1a | 16 × 256² | 30 / 85 ms | 10k–30k | 5–45 min | 1–4 GPU-h |
+| N1b | 4 × 8 × 256² | 170 / 380 ms | 15k–40k | 0.7–4.5 h | 3–14 GPU-h |
+
+Total about 4–18 L4 GPU-hours; one run fits a Colab session with 15-minute checkpoints. N1b
+needs per-frame activation checkpointing to stay well inside 24 GB.
+
+**Local smoke plan** (RX 7900 XT, before paying for L4 time):
+1. Dumps: capture with sync and GPU-AV validation (zero messages), then `verify_dump.py` with
+   FLIP parity on every view.
+2. Training code: a CPU-only PyTorch in a `/tmp/kagami-*` virtualenv (no ROCm needed);
+   `gradcheck` of the À-Trous and reprojection on a 16² patch with sky, mirror and depth
+   edges; a 100-step overfit on two crops that starts at the hand-written result, loses ≥ 15 %,
+   and resumes from a checkpoint to the same loss; then 50 steps of the Colab notebook on a free
+   runtime to check data staging and resume.
+3. Probe: WMMA must appear in the RADV shader statistics with no VGPR spills; GPU output within
+   2·10⁻² of an fp32 CPU reference; then 400 frames at native 4K (60 warm-up) for 768 and 1,536
+   MACs per pixel, alone and fused with a mock À-Trous that reads the real guide planes.
+   Green: the fused 768-MAC case adds ≤ 0.7 ms over `dn_atrous`. Yellow: 0.7–1.0 ms, N1a only.
+   Red: > 1.0 ms, or no WMMA in the shader; the track stops.
+
+## 5. Risks
+
+- **Domain gap.** The gallery is small and synthetic, and most of it is spheres on a sunlit
+  floor. Mitigations: held-out views and poses, the Mirror-0 room, camera-path augmentation,
+  extra indoor scenes, and later Prism Atelier content (RFC 0004).
+- **Reference noise.** Converge at 4096 frames still holds noise on caustic and night-emitter
+  paths. N0 reports the 2048-versus-4096 floor per view (§4.6); a view whose floor exceeds the
+  baseline's error is excluded from the gate.
+- **Target alignment.** Aerial perspective, translucency, post effects and jitter separate the
+  denoiser's output from `target` (§4.2). Excluded views and masks keep them out of the loss;
+  a remaining mismatch shows as a floor the network cannot beat on every view.
+- **Temporal instability.** Per-frame weights can flicker. The temporal loss term and the
+  stability metric in N0 are the guard.
+- **Bandwidth.** Extra feature planes cost more than the arithmetic (RFC 0002 §3.5). The model
+  reads only planes the denoiser already reads and writes one compact parameter plane.
+- **RDNA 3 throughput.** WMMA fp16 is the only matrix path on the reference GPU, and the LDS
+  staging that `VK_KHR_cooperative_matrix` needs may dominate. If the N2 probe misses the
+  budget, the track stops at N1 with an offline result, and DLSS RR remains the NVIDIA option.
+
+## 6. Open questions
+
+- Whether the temporal-blend network replaces `dn_stabilize`'s YCoCg clamp as well, or only
+  `dn_temporal`'s heuristics.
+- Whether glossy reflections need virtual-motion features as network input or keep the current
+  motion selection.
+- How weights version with shader changes: retrain on every input-signal change, or freeze
+  the signal contract per weight release.
