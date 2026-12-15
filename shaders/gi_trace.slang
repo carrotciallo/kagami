@@ -94,16 +94,20 @@ GiReservoir initialReservoir<let kGlass : bool>(FrameConstants* frame, DiReceive
 }
 
 // Temporal reuse: combines `current` with the previous frame's reservoir `old`, resampled for
-// receiver `previous`.
+// receiver `previous`. With `bounded` (sparse rates, whose receiver moves within its cell every
+// frame) shifts whose Jacobian leaves [1/10, 10] are rejected, as in spatial reuse. At full rate
+// the receiver moves by a jitter step, so the ratio leaves that range only for hits millimetres
+// from it, in corners, and rejecting those biased the seam pixels bright (+14 % to +20 % at
+// Mirror-0's ceiling seams, #184, §5.2).
 GiReservoir temporalReuse(FrameConstants* frame, GiReservoir current, DiReceiver r, GiReservoir old,
-                          DiReceiver previous, inout Random random)
+                          DiReceiver previous, bool bounded, inout Random random)
 {
     if (!similarSurfaces(r, previous) || old.confidence <= 0.0)
     {
         return current;
     }
     old.position += frame.prevOriginDelta;
-    if (old.weight > 0.0 && !jacobianInRange(old, previous, r))
+    if (bounded && old.weight > 0.0 && !jacobianInRange(old, previous, r))
     {
         return current;
     }
@@ -111,7 +115,7 @@ GiReservoir temporalReuse(FrameConstants* frame, GiReservoir current, DiReceiver
     float maxConfidence = lerp(kGiMaxConfidence, kGiGlossyMaxConfidence, glossyShare(r, indirectLobes(r)));
     float cOld = min(old.confidence, max(maxConfidence - cCurrent, 0.0));
     float currentHere = giTarget(current, r);
-    float currentThere = jacobianInRange(current, r, previous) ? giTarget(current, previous) : 0.0;
+    float currentThere = !bounded || jacobianInRange(current, r, previous) ? giTarget(current, previous) : 0.0;
     float oldHere = giTarget(old, r);
     float oldThere = giTarget(old, previous);
     float mCurrent = cCurrent * currentHere / max(cCurrent * currentHere + cOld * currentThere, 1e-30);
@@ -150,7 +154,7 @@ void giTrace<let kGlass : bool>(uint3 id)
         {
             uint p = uint(previous.y) * frame.prevInternalExtent.x + uint(previous.x);
             DiReceiver there = unpackSurface(frame.bsdfLuts, gParams.surfaces[p].surface, frame.prevOriginDelta);
-            reservoir = temporalReuse(frame, reservoir, r, gParams.history[p], there, random);
+            reservoir = temporalReuse(frame, reservoir, r, gParams.history[p], there, false, random);
         }
     }
     gParams.reservoirs[index] = reservoir;
@@ -190,7 +194,7 @@ void giTraceSparse<let kGlass : bool>(uint3 id)
             uint c = cell.y * sparseCells(frame.prevInternalExtent, gSparse.block).x + cell.x;
             uint surface = at.y * frame.prevInternalExtent.x + at.x;
             DiReceiver there = unpackSurface(frame.bsdfLuts, gSparse.surfaces[surface].surface, frame.prevOriginDelta);
-            reservoir = temporalReuse(frame, reservoir, r, gSparse.history[c], there, random);
+            reservoir = temporalReuse(frame, reservoir, r, gSparse.history[c], there, true, random);
         }
     }
     gSparse.reservoirs[index] = reservoir;
