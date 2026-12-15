@@ -25,3 +25,19 @@ the same way and never committed:
 | IridescenceLamp | CC-BY-4.0 | Eric Chadwick |
 
 Licenses as recorded in each model's `metadata.json` in KhronosGroup/glTF-Sample-Assets.
+
+## Fonts
+
+Bundled fonts for text shaping and the MSDF glyph atlas (Charter §14.3, Phase 8). The Noto fonts
+carry no Reserved Font Names. The SIL Open Font License 1.1 text is in `fonts/OFL.txt`.
+
+| Path | Source | License |
+| --- | --- | --- |
+| `fonts/NotoSans-Regular.ttf` | notofonts/notofonts.github.io `fonts/NotoSans/hinted/ttf/` at `6970362` | OFL-1.1 |
+| `fonts/NotoSansArabic-Regular.ttf` | same repository and commit, `fonts/NotoSansArabic/hinted/ttf/` | OFL-1.1 |
+| `fonts/NotoSansHebrew-Regular.ttf` | same repository and commit, `fonts/NotoSansHebrew/hinted/ttf/` | OFL-1.1 |
+| `fonts/NotoSansSC-Regular.otf` | notofonts/noto-cjk release `Sans2.004`, `Sans/SubsetOTF/SC/NotoSansSC-Regular.otf`, subset (below) | OFL-1.1 |
+
+`NotoSansSC-Regular.otf` is subset with fontTools `pyftsubset --layout-features='*'` to printable
+ASCII plus GB2312 rows 1–9 (punctuation, kana, Greek, Cyrillic) and level 1 (3755 hanzi): 4532
+characters, 1.17 MB instead of 8.3 MB, below the in-tree binary limit.
