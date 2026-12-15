@@ -160,7 +160,6 @@ float3 shadeVertex(FrameConstants* frame, PathVertex v, float3 base, bool indire
 // space of `instance`, which moves with it, and the instance + 1, negated with `self`.
 // normalToWorld is the inverse transpose of objectToWorld's 3x3. A path that leaves the scene
 // anchors on its direction (kSkyAnchor), which the camera's translation does not move.
-static const float kSkyAnchor = 16777215.0; // 2^24 - 1: above any instance + 1, exact in float.
 float4 refractionAnchor(FrameConstants* frame, uint instance, float3 position, bool self)
 {
     InstanceRecord record = frame.instances[instance];

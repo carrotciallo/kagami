@@ -415,8 +415,10 @@ void translucentSpatialMain(uint3 id : SV_DispatchThreadID)
     float4 reflection = gParams.step == 4 && anchor.w >= 0.0
                             ? float4(tracedReflection(pixel, instance, frame.extent), 0.0)
                             : float4(0.0);
-    // Smooth glass shows a sharp refraction: filter it only along its anchors.
-    float footprint = guide.w < kSpatialRoughness && anchor.w > 0.0
+    // Smooth glass shows a sharp refraction: filter it only along its anchors. A refraction of the
+    // sky carries no noise to filter; a filter over its Fresnel falloff and total-internal-
+    // reflection edges only blurred the image (the glass furnace and TIR gates).
+    float footprint = guide.w < kSpatialRoughness && anchor.w > 0.0 && anchor.w != kSkyAnchor
                           ? anchorFootprint(int2(pixel), anchor, frame.extent)
                           : 0.0;
     if (guide.w < kSpatialRoughness * float(min(gParams.step, 2u)) && footprint <= 0.0)
