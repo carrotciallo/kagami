@@ -96,6 +96,8 @@ inline constexpr std::uint32_t kFroxelWidth = 160U;
 inline constexpr std::uint32_t kFroxelHeight = 90U;
 /// Froxel fog grid: slices along the view ray.
 inline constexpr std::uint32_t kFroxelDepth = 64U;
+/// A fog volume slot that is absent (CacheUpdateParams.fogSource).
+inline constexpr std::uint32_t kNoFogVolume = 4294967295U;
 /// World-space radiance cache slots (docs/rendering.md §5.1): 2^21.
 inline constexpr std::uint32_t kCacheSlots = 2097152U;
 

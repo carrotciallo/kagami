@@ -62,6 +62,7 @@
     {"name": "kFroxelWidth", "type": "uint32", "value": 160, "doc": "Froxel fog grid (docs/rendering.md §4.5): screen tiles across."},
     {"name": "kFroxelHeight", "type": "uint32", "value": 90, "doc": "Froxel fog grid: screen tiles down."},
     {"name": "kFroxelDepth", "type": "uint32", "value": 64, "doc": "Froxel fog grid: slices along the view ray."},
+    {"name": "kNoFogVolume", "type": "uint32", "value": 4294967295, "doc": "A fog volume slot that is absent (CacheUpdateParams.fogSource)."},
     {"name": "kCacheSlots", "type": "uint32", "value": 2097152, "doc": "World-space radiance cache slots (docs/rendering.md \u00a75.1): 2^21."}
   ],
   "enums": [

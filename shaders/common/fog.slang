@@ -151,26 +151,28 @@ float fogNeeToward(float g, float4 bands, float3 u)
 // The fog source that leaves a froxel back along a ray of direction `u` (§4.5), from its source
 // towards the camera `camera` along `view` and the luminance bands of its NEE light: the NEE
 // part takes its lobe towards u, the rest (indirect and multiple scattering, far smoother in
-// direction) keeps its value towards the camera; the color is the camera source's.
-float3 fogSourceToward(float g, float3 camera, float4 bands, float3 view, float3 u)
+// direction) keeps its value towards the camera; the color is the camera source's. `neeOnly`
+// leaves the rest out.
+float3 fogSourceToward(float g, float3 camera, float4 bands, float3 view, float3 u, bool neeOnly = false)
 {
     float l = luminance(camera);
     if (l <= 0.0)
     {
         return float3(0.0);
     }
-    float rest = max(l - fogNeeToward(g, bands, view), 0.0);
+    float rest = neeOnly ? 0.0 : max(l - fogNeeToward(g, bands, view), 0.0);
     return camera * ((rest + fogNeeToward(g, bands, u)) / l);
 }
 
-// The froxel source at the camera-relative point q towards ray direction `u`.
-float3 sampleFogSource(FrameConstants* frame, float3 q, float3 u)
+// The source of the froxel volumes `source` and `bands` at the camera-relative point q towards
+// ray direction `u`.
+float3 sampleFogSource(FrameConstants* frame, uint source, uint bands, float3 q, float3 u, bool neeOnly = false)
 {
     SamplerState s = gSamplers[NonUniformResourceIndex(frame.fogSampler)];
     float3 uvw = froxelUvw(frame, q);
-    float3 camera = gSampledTextures3D[NonUniformResourceIndex(frame.fogSource)].SampleLevel(s, uvw, 0.0).rgb;
-    float4 bands = gSampledTextures3D[NonUniformResourceIndex(frame.fogSourceDirection)].SampleLevel(s, uvw, 0.0);
-    return fogSourceToward(frame.fogG, camera, bands, normalize(q), u);
+    float3 camera = gSampledTextures3D[NonUniformResourceIndex(source)].SampleLevel(s, uvw, 0.0).rgb;
+    float4 b = gSampledTextures3D[NonUniformResourceIndex(bands)].SampleLevel(s, uvw, 0.0);
+    return fogSourceToward(frame.fogG, camera, b, normalize(q), u, neeOnly);
 }
 
 // Froxel volume coordinates of the camera-relative point q, clamped to the grid; a point behind
@@ -182,20 +184,29 @@ float3 froxelUvw(FrameConstants* frame, float3 q)
     return saturate(float3(ndc * 0.5 + 0.5, froxelSlice(length(q)) / float(kFroxelDepth)));
 }
 
-// Radiance reaching `origin` from `distance` meters along `direction` (kSkyDistance: the sky)
-// that left the far end as `radiance`: attenuated, plus the fog's in-scattering when the froxel
-// volume is up. The in-scattering takes the froxel source at the point that splits it in half,
-// with the phase function along this segment (sampleFogSource).
-float3 fogAlong(FrameConstants* frame, float3 origin, float3 direction, float distance, float3 radiance)
+// Radiance reaching `origin` from `distance` meters along `direction` (kSkyDistance: the sky) that
+// left the far end as `radiance`: attenuated, plus the in-scattering of the froxel volumes `source`
+// and `bands` (kNoFogVolume: none), pre-exposed with `exposure`; `neeOnly`: of its NEE part. The
+// in-scattering takes the froxel source at the point that splits it in half, with the phase
+// function along this segment (sampleFogSource).
+float3 fogAlongIn(FrameConstants* frame, uint source, uint bands, float exposure, float3 origin, float3 direction,
+                  float distance, float3 radiance, bool neeOnly = false)
 {
     float transmittance = fogTransmittance(frame, origin, direction, distance);
-    if ((frame.flags & kFrameFroxelFog) == 0 || transmittance >= 1.0)
+    if (source == kNoFogVolume || transmittance >= 1.0)
     {
         return radiance * transmittance;
     }
     float middle = min(fogFreeFlight(frame, origin, direction, 0.5 * (1.0 - transmittance)), distance);
-    float3 source = sampleFogSource(frame, origin + direction * middle, direction);
-    return radiance * transmittance + source * (1.0 - transmittance) / frame.exposure;
+    float3 inScattered = sampleFogSource(frame, source, bands, origin + direction * middle, direction, neeOnly);
+    return radiance * transmittance + inScattered * (1.0 - transmittance) / exposure;
+}
+
+// fogAlongIn with this frame's froxel volume when it is up.
+float3 fogAlong(FrameConstants* frame, float3 origin, float3 direction, float distance, float3 radiance)
+{
+    uint source = (frame.flags & kFrameFroxelFog) != 0 ? frame.fogSource : kNoFogVolume;
+    return fogAlongIn(frame, source, frame.fogSourceDirection, frame.exposure, origin, direction, distance, radiance);
 }
 
 // fogAlong between two camera-relative points.

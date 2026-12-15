@@ -7,7 +7,8 @@
 //   cold cache trains on full paths instead of one bounce deep. Every vertex the path left deposits
 //   its estimate of the indirect diffuse radiance it sends back, reflected and, for thin-walled
 //   diffuse transmitters, transmitted from behind (§3.1): zero, still counted, when it followed the
-//   specular lobe.
+//   specular lobe. Training segments carry the froxel fog (§4.5): its attenuation and the NEE
+//   part of the previous frame's in-scattering.
 // - cache_resolve: one thread per slot folds the staging sums into an EMA capped at
 //   kCacheMaxSamples, clears them, and evicts slots unused for kCacheEvictFrames frames.
 
@@ -16,6 +17,7 @@ import "kagami/shader_lib/scene.slang";
 import "kagami/shader_lib/passes.slang";
 import "common/bsdf.slang";
 import "common/color.slang";
+import "common/fog.slang";
 import "common/gbuffer.slang";
 import "common/material.slang";
 import "common/geometry.slang";
@@ -32,6 +34,8 @@ struct TrainingVertex
     float3 geometric;
     float3 weight;  // Path throughput of the lobe followed, divided by its selection probability.
     float3 throughput; // Interfaces crossed after this bounce, not part of the far cell's deposit.
+    float transmittance;  // The fog's along the segment to the next vertex.
+    float3 inScattered;   // The fog's light along that segment.
     bool diffuse;   // The lobe followed was a diffuse one, reflection or transmission.
     bool cacheable;
 };
@@ -80,6 +84,8 @@ void cacheUpdate<let kGlass : bool>(uint3 id)
             path[k].geometric = x.geometric;
             path[k].cacheable = x.cacheable;
             path[k].throughput = float3(1.0);
+            path[k].transmittance = 1.0;
+            path[k].inScattered = float3(0.0);
             path[k].diffuse = random.next() >= share;
             count = k + 1;
             if (path[k].diffuse)
@@ -110,7 +116,18 @@ void cacheUpdate<let kGlass : bool>(uint3 id)
         // A ray out of the back of the G-buffer pixel first undoes its pull towards the camera.
         float3 origin = behind ? offsetRayOrigin(k == 0 ? x.position / (1.0 - kGBufferPullback) : x.position, -x.geometric)
                                : offsetRayOrigin(x.position, x.geometric);
-        if (!traceVertex(frame, origin, direction, kTrainingTextureLod, kRayMaskAll, x))
+        bool found = traceVertex(frame, origin, direction, kTrainingTextureLod, kRayMaskAll, x);
+        if (training)
+        {
+            // The fog along the segment: its attenuation, and the in-scattering of the previous
+            // frame's froxel volume (this frame's comes after the cache, from fog_inject).
+            float reach = found ? x.distance : kSkyDistance;
+            path[k].transmittance = fogTransmittance(frame, origin, direction, reach);
+            path[k].inScattered = fogAlongIn(frame, gUpdate.fogSource, gUpdate.fogSourceDirection,
+                                             frame.exposure / frame.exposureRatio, origin, direction, reach,
+                                             float3(0.0), true);
+        }
+        if (!found)
         {
             tail.radiance += tail.throughput * missRadiance(frame, direction);
             break;
@@ -138,7 +155,8 @@ void cacheUpdate<let kGlass : bool>(uint3 id)
     float3 radiance = tail.radiance;
     for (int k = int(count) - 1; k >= 0; --k)
     {
-        radiance = path[k].weight * (lit[k] + path[k].throughput * radiance);
+        radiance = path[k].weight * (path[k].transmittance * (lit[k] + path[k].throughput * radiance) +
+                                     path[k].inScattered);
         if (path[k].cacheable)
         {
             cacheDeposit(frame, gUpdate.staging, path[k].position, path[k].geometric,
