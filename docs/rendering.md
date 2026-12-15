@@ -694,12 +694,15 @@ Ouyang et al. 2021.
     old sample confident against a one-sample current reservoir turned each swing of the target
     ratio into a firefly (gallery view 6 under the Temporal64 camera move, #168).
   - Boiling filter (ReSTIR GI, Ouyang et al. 2021): after temporal reuse, a reservoir whose
-    contribution `W · p̂` exceeds 256 times the mean of the other reservoirs in its 8×4 group,
+    contribution `W · p̂` exceeds 256 times the mean of the other reservoirs in its subgroup,
     and 4 in exposed luminance, is dropped. Temporal reuse otherwise handed one extreme sample on
     for 20–30 frames: on the clearcoat view two reservoirs about 1000 times their neighbors left
     3-pixel fireflies on the blue sphere, which the denoiser's firefly clamp let in because its
     history floor rises with each frame it accepts. At 256 the filter only removes such outliers:
     SDR RMSE stayed within ±0.04 of the unfiltered one (64 cost the anisotropy view 0.10).
+    The reduction uses subgroup ballot and arithmetic, which the RHI requires in compute: a
+    groupshared one cost `gi_trace` 0.23 ms on A4 (RADV keeps ray-query traversal stacks in LDS),
+    the subgroup one 0.01 ms.
   - Spatial reuse uses 1 neighbor in a 24 px disk (M4b; a second cost 0.73 ms on A4, §12). At
     full rate, a disk sample that fails the similarity test is redrawn, up to 4 tries: pixels along
     a crease otherwise lost reuse on about half their frames, where the other surface fills the
