@@ -512,3 +512,33 @@ float3 sampleCoatDirection(BsdfLobes b, float3 v, float2 u)
     float3 hLocal = sampleVndf(toLocal(v, t, bt, nc), b.coatAlpha, u);
     return reflect(-v, t * hLocal.x + bt * hLocal.y + nc * hLocal.z);
 }
+
+// ---- The specular-lobe mixture of continuation rays (path.slang sampleSpecularLobe) ----
+
+// `lobes` with near-mirror lobes widened to alpha 2e-3, where the pdf is still finite.
+BsdfLobes widenedSpecular(BsdfLobes lobes)
+{
+    BsdfLobes b = lobes;
+    b.alpha = max(b.alpha, 2e-3);
+    b.alphaT = max(b.alphaT, 2e-3);
+    b.alphaB = max(b.alphaB, 2e-3);
+    b.coatAlpha = max(b.coatAlpha, 2e-3);
+    return b;
+}
+
+// Pick probabilities of the switched-on base GGX, coat and sheen lobes of widened `b`, each in
+// proportion to its albedo; all zero when none reflects.
+float3 specularLobePicks(BsdfLobes b, float nv)
+{
+    float3 w = float3(b.baseSpecularOn * luminance(baseSpecularAlbedo(b, nv)),
+                      b.coat > 0.0 ? b.coatOn * coatAlbedo(b) : 0.0, b.sheenOn * luminance(sheenAlbedo(b, nv)));
+    float total = w.x + w.y + w.z;
+    return total > 0.0 ? w / total : float3(0.0);
+}
+
+// Solid-angle pdf of `l` under the mixture: picks (base, coat, sheen) as specularLobePicks.
+float specularLobePdf(BsdfLobes b, float3 picks, float3 n, float3 v, float3 l)
+{
+    return picks.x * baseReflectionPdf(b, n, v, l) + picks.y * coatReflectionPdf(b, v, l) +
+           picks.z * max(dot(n, l), 0.0) / kPi;
+}

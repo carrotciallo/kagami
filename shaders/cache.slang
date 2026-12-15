@@ -72,6 +72,7 @@ void cacheUpdate<let kGlass : bool>(uint3 id)
         bool training = k < kTrainingBounces;
         float3 direction;
         bool behind = false;
+        float specularPdf; // Unused: cache_update collects no emission along its rays.
         if (training)
         {
             float share = specularShare(specularAlbedo(x.lobes, dot(x.material.normal, x.v)), x.lobes);
@@ -92,7 +93,7 @@ void cacheUpdate<let kGlass : bool>(uint3 id)
                                         : layeredDiffuse(x.lobes) / ((1.0 - share) * (1.0 - back));
             }
             else if (sampleSpecularLobe(x.lobes, x.material.normal, x.geometric, x.v, random, direction,
-                                        path[k].weight))
+                                        path[k].weight, specularPdf))
             {
                 path[k].weight /= share;
             }
@@ -102,7 +103,7 @@ void cacheUpdate<let kGlass : bool>(uint3 id)
                 break;
             }
         }
-        else if (!continueIndirect(frame, x, 0.0, tail, random, direction, behind))
+        else if (!continueIndirect(frame, x, 0.0, tail, random, direction, behind, specularPdf))
         {
             break;
         }

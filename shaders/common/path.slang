@@ -41,6 +41,7 @@ struct PathVertex
     bool lightProxy;
     bool frontFace; // The ray arrived on the outward side (Surface::frontFace).
     uint instance;  // traceVertex hits only.
+    uint primitive; // traceVertex hits only.
 };
 
 // Closest hit along the ray among the TLAS instances in `mask`, cut-out texels skipped; false on
@@ -77,6 +78,7 @@ bool traceVertex(FrameConstants* frame, float3 origin, float3 direction, float l
     x.lightProxy = (s.flags & kInstanceLightProxy) != 0;
     x.frontFace = s.frontFace;
     x.instance = hit.instance;
+    x.primitive = hit.primitive;
     return true;
 }
 
@@ -138,14 +140,16 @@ float3 mirrorEmission(FrameConstants* frame, float3 origin, float3 direction, bo
 }
 
 // Direct light x sends back along the ray: one NEE sample, or, with direct lighting off, its own
-// emission.
-float3 vertexDirect(FrameConstants* frame, PathVertex x, inout Random random)
+// emission. `continued`: vertexIndirect continues from x and collects the emissive triangles its
+// specular ray hits, so NEE shares those with it by MIS (§4.1).
+float3 vertexDirect(FrameConstants* frame, PathVertex x, inout Random random, bool continued = false)
 {
     if (!directLightingOn(frame))
     {
         return x.lightProxy ? float3(0.0) : x.material.emission;
     }
-    return sampleDirect(frame, x.position, x.geometric, x.material.normal, x.v, x.lobes, random);
+    return sampleDirect(frame, x.position, x.geometric, x.material.normal, x.v, x.lobes, random, false,
+                        continued ? continuationSpecularShare(x) : 0.0);
 }
 
 // Interfaces the refracted path crosses (§9.2). From kRefractionRouletteInterface on, Russian
@@ -263,43 +267,34 @@ float specularShare(float3 specularAlbedo, BsdfLobes lobes)
 }
 
 // One sample of the specular lobes of `lobes` switched on (base GGX, coat, sheen), each picked in
-// proportion to its albedo: direction `l` and weight f_spec * cos / pdf over the mixture. The pick
-// draws a number only when several lobes are on, so materials without layers keep their random
-// sequence. False when the sample leaves the surface. Near-mirror lobes are widened to alpha 2e-3,
-// where the pdf is still finite.
+// proportion to its albedo: direction `l`, its solid-angle `pdf` over the mixture and weight
+// f_spec * cos / pdf. The pick draws a number only when several lobes are on, so materials without
+// layers keep their random sequence. False when the sample leaves the surface. Near-mirror lobes
+// are widened (widenedSpecular), where the pdf is still finite.
 bool sampleSpecularLobe(BsdfLobes lobes, float3 n, float3 geometric, float3 v, inout Random random, out float3 l,
-                        out float3 weight)
+                        out float3 weight, out float pdf)
 {
     l = n;
     weight = float3(0.0);
+    pdf = 0.0;
     float2 u = random.next2();
     float nv = dot(n, v);
     if (nv <= kBsdfMinCos)
     {
         return false;
     }
-    BsdfLobes b = lobes;
-    b.alpha = max(b.alpha, 2e-3);
-    b.alphaT = max(b.alphaT, 2e-3);
-    b.alphaB = max(b.alphaB, 2e-3);
-    b.coatAlpha = max(b.coatAlpha, 2e-3);
-    float wBase = b.baseSpecularOn * luminance(baseSpecularAlbedo(b, nv));
-    float wCoat = b.coat > 0.0 ? b.coatOn * coatAlbedo(b) : 0.0;
-    float wSheen = b.sheenOn * luminance(sheenAlbedo(b, nv));
-    float total = wBase + wCoat + wSheen;
-    if (!(total > 0.0))
+    BsdfLobes b = widenedSpecular(lobes);
+    float3 picks = specularLobePicks(b, nv);
+    if (all(picks <= 0.0))
     {
         return false;
     }
-    float pBase = wBase / total;
-    float pCoat = wCoat / total;
-    float pSheen = wSheen / total;
-    float pick = pBase < 1.0 ? random.next() : 1.0;
-    if (pick < pCoat)
+    float pick = picks.x < 1.0 ? random.next() : 1.0;
+    if (pick < picks.y)
     {
         l = sampleCoatDirection(b, v, u);
     }
-    else if (pick < pCoat + pSheen)
+    else if (pick < picks.y + picks.z)
     {
         l = sampleCosineHemisphere(n, u);
     }
@@ -307,12 +302,11 @@ bool sampleSpecularLobe(BsdfLobes lobes, float3 n, float3 geometric, float3 v, i
     {
         l = reflect(-v, sampleBaseNormal(b, n, v, u));
     }
-    float nl = dot(l, n);
-    if (dot(l, geometric) <= 0.0 || nl <= kBsdfMinCos)
+    if (dot(l, geometric) <= 0.0 || dot(l, n) <= kBsdfMinCos)
     {
         return false;
     }
-    float pdf = pBase * baseReflectionPdf(b, n, v, l) + pCoat * coatReflectionPdf(b, v, l) + pSheen * nl / kPi;
+    pdf = specularLobePdf(b, picks, n, v, l);
     if (!(pdf > 0.0))
     {
         return false;
@@ -353,6 +347,23 @@ struct IndirectPath
     uint vertex;       // Number of the current vertex (surviveIndirect).
 };
 
+// Whether x's specular light comes from its cache cell instead of a continuation ray: no lobe is
+// smooth enough for spec_trace and the diffuse albedo carries the cell's light.
+bool cacheHoldsSpecular(BsdfLobes lobes, float3 diffuse)
+{
+    bool smoothCoat = lobes.coat > 0.0 && lobes.coatRoughness < kSpecTraceMaxRoughness;
+    return baseRoughness(lobes) >= kSpecTraceMaxRoughness && !smoothCoat && all(diffuse > kMinCacheDiffuse);
+}
+
+// The probability that continueIndirect at x samples its specular lobes.
+float continuationSpecularShare(PathVertex x)
+{
+    float3 diffuse = layeredDiffuse(x.lobes) + layeredTransmission(x.lobes);
+    return cacheHoldsSpecular(x.lobes, diffuse)
+               ? 0.0
+               : specularShare(specularAlbedo(x.lobes, dot(x.material.normal, x.v)), x.lobes);
+}
+
 // On a cache miss, continue the indirect path instead of stopping at the next vertex: one NEE
 // sample per hit and a stochastic BSDF sample to the next, with the reference path tracer's
 // Russian roulette, until the path reaches a cached cell or ends. A cached rough dielectric
@@ -364,10 +375,11 @@ struct IndirectPath
 // This step handles current vertex x: false ends the path, with path.radiance final; true leaves
 // the next segment's `direction`, out of the back of x when `behind`.
 bool continueIndirect(FrameConstants* frame, PathVertex x, float lookupJitter, inout IndirectPath path,
-                      inout Random random, out float3 direction, out bool behind)
+                      inout Random random, out float3 direction, out bool behind, out float specularPdf)
 {
     direction = x.material.normal;
     behind = false;
+    specularPdf = 0.0;
     float3 radiance = float3(0.0);
     bool missing = false;
     if (x.cacheable)
@@ -387,9 +399,7 @@ bool continueIndirect(FrameConstants* frame, PathVertex x, float lookupJitter, i
     }
     float3 specular = specularAlbedo(x.lobes, dot(x.material.normal, x.v));
     float3 diffuse = layeredDiffuse(x.lobes) + layeredTransmission(x.lobes);
-    bool smoothCoat = x.lobes.coat > 0.0 && x.lobes.coatRoughness < kSpecTraceMaxRoughness;
-    bool rough = baseRoughness(x.lobes) >= kSpecTraceMaxRoughness && !smoothCoat &&
-                 all(diffuse > kMinCacheDiffuse);
+    bool rough = cacheHoldsSpecular(x.lobes, diffuse);
     if (rough && !missing)
     {
         path.radiance += path.throughput * radiance * (1.0 + specular / diffuse);
@@ -415,11 +425,13 @@ bool continueIndirect(FrameConstants* frame, PathVertex x, float lookupJitter, i
     {
         // The cached diffuse light of x counts on both lobes, as before the continuation.
         path.radiance += path.throughput * radiance;
-        if (!sampleSpecularLobe(x.lobes, x.material.normal, x.geometric, x.v, random, direction, weight))
+        float pdf;
+        if (!sampleSpecularLobe(x.lobes, x.material.normal, x.geometric, x.v, random, direction, weight, pdf))
         {
             return false;
         }
         weight /= share;
+        specularPdf = share * pdf;
     }
     path.throughput *= weight;
     return surviveIndirect(path.vertex, random, path.throughput);
@@ -446,21 +458,35 @@ bool gatherIndirect(FrameConstants* frame, PathVertex y, float3 direct, inout In
 }
 
 // The indirect light first secondary hit x sends back: its cached cell, or on a miss the
-// continuation (continueIndirect).
-float3 vertexIndirect(FrameConstants* frame, PathVertex x, float lod, float lookupJitter, inout Random random)
+// continuation (continueIndirect). With `emitters`, a specular continuation ray collects the
+// emissive triangles it hits, by MIS with the NEE of the vertex it leaves; the caller then took
+// x's own NEE as vertexDirect(x, continued). Smooth lobes find the emitters they reflect this way
+// at once, where one NEE sample among many small emitters almost never does (#168).
+float3 vertexIndirect(FrameConstants* frame, PathVertex x, float lod, float lookupJitter, inout Random random,
+                      bool emitters = false)
 {
+    emitters = emitters && directLightingOn(frame);
     IndirectPath path = { float3(0.0), float3(1.0), 1 };
     float3 direction;
     bool behind;
+    float specularPdf;
     [loop]
-    while (continueIndirect(frame, x, lookupJitter, path, random, direction, behind))
+    while (continueIndirect(frame, x, lookupJitter, path, random, direction, behind, specularPdf))
     {
+        float3 from = x.position;
         float3 origin = offsetRayOrigin(x.position, behind ? -x.geometric : x.geometric);
         if (!traceVertex(frame, origin, direction, lod, kRayMaskAll, x))
         {
             return path.radiance + path.throughput * missRadiance(frame, direction);
         }
-        if (!gatherIndirect(frame, x, vertexDirect(frame, x, random), path))
+        if (emitters && specularPdf > 0.0 && x.cacheable && !x.lightProxy && isEmitterInstance(frame, x.instance))
+        {
+            float lightPdf = emissiveHitPdf(frame, x.instance, x.primitive, from, x.position);
+            path.radiance += path.throughput * x.material.emission * powerHeuristic(specularPdf, lightPdf);
+        }
+        // gatherIndirect continues from x unless it is glass or the last vertex.
+        bool continues = emitters && x.lobes.dielectric <= 0.0 && path.vertex < kMaxIndirectBounces;
+        if (!gatherIndirect(frame, x, vertexDirect(frame, x, random, continues), path))
         {
             break;
         }

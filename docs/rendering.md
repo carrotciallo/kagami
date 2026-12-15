@@ -590,6 +590,13 @@ only further bounces from the cache.
   dielectric interface (owned by `followInterfaces`), instead of stopping after one miss bounce
   (#58). No new lookup radius or training density. This also covers moving objects entering
   fresh cells (M4, D-c); back faces remain uncached.
+- Emissive triangles along specular continuations (#168): in `spec_trace` and `gi_trace`, a
+  continuation ray that samples a vertex's specular lobes adds the emission of the emissive
+  triangle it hits, and that vertex's NEE weights the specular part of its triangle samples by the
+  power heuristic against `share · pdf_spec` (`continuationSpecularShare`). Analytic lights, the
+  sky and diffuse continuations keep NEE weight 1. One NEE sample among a thousand 3 cm emitters
+  almost never lands in a 0.15-roughness floor's lobe, so the floor a mirror sphere reflects in
+  `gallery_night` stayed black in Temporal.
 
 **Reset convergence (#58)**: The real-time path used to be one bounce deep on a cache miss, so a
 history reset started dark, while the cache's unbounded fixed point eventually passed the
@@ -860,6 +867,9 @@ from cancelling two rounded values.
      (indirect bounces, SSS) and 1-spp glossy returns can be the only bright sample in a 3×3
      block; the 3×3 limit alone darkened the reflected sunlit floor of gallery_anisotropy from
      SDR 83 (Converge) to 63 (Zirr et al. 2018) and clipped the upper tail of noisy diffuse input.
+     Mirror specular (roughness < `kMirrorRoughness`) skips the limit: the exact reflection of a
+     field of small emitters is a sparse set of deterministic bright pixels on a dark sphere, which
+     the limit cut to the neighbors' black (gallery_night, #168).
    - **History fix** on sparse signals: the slow history starts from the reprojected stabilizer
      output, weighted `lerp(0.7, 0.025, length / 6)`, so a pixel that has not yet sampled the
      light does not sit at black.
