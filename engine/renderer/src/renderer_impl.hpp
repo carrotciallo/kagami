@@ -79,8 +79,11 @@ struct FogResources {
     explicit FogResources(FogGrid grid);
 
     platform::Extent extent; ///< Selected at renderer creation.
-    /// 3D, ping-pong: albedo times in-scattered radiance (exposed); source[parity] is the newest.
+    /// 3D, ping-pong: albedo times the in-scattered radiance towards the camera (exposed; alpha:
+    /// history frames); source[parity] is the newest.
     std::array<rhi::TextureHandle, 2> source;
+    /// 3D, ping-pong with `source`: the luminance bands 0 and 1 of albedo times the NEE light.
+    std::array<rhi::TextureHandle, 2> direction;
     rhi::TextureHandle scattering; ///< 3D: integrated in-scattering (exposed) and transmittance.
     std::array<bool, 2> sourceWritten{};
     bool scatteringWritten = false;
@@ -402,6 +405,8 @@ struct FrameIds {
     // Froxel-fog frames only.
     rg::TextureId fogHistory; ///< The previous frame's source.
     rg::TextureId fogSource;
+    rg::TextureId fogHistoryDirection; ///< The previous frame's NEE bands.
+    rg::TextureId fogSourceDirection;
     rg::TextureId fogScattering;
 };
 

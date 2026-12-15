@@ -35,9 +35,9 @@ Result<void> Renderer::Impl::prepareFog(bool enabled, bool reset, gpu::FrameCons
         return {};
     }
     if (!fog.scattering.isValid()) {
-        constexpr std::array<std::string_view, 3> kNames{"fog_source_0", "fog_source_1",
-                                                         "fog_scattering"};
-        auto volumes = allocateHistoryTextures<3>(*device, [&](std::size_t i) {
+        constexpr std::array<std::string_view, 5> kNames{
+            "fog_source_0", "fog_source_1", "fog_direction_0", "fog_direction_1", "fog_scattering"};
+        auto volumes = allocateHistoryTextures<5>(*device, [&](std::size_t i) {
             return rhi::TextureDesc{.width = fog.extent.width,
                                     .height = fog.extent.height,
                                     .depth = gpu::kFroxelDepth,
@@ -50,17 +50,20 @@ Result<void> Renderer::Impl::prepareFog(bool enabled, bool reset, gpu::FrameCons
             return std::unexpected(volumes.error());
         }
         fog.source = {volumes->at(0).texture, volumes->at(1).texture};
-        fog.scattering = volumes->at(2).texture;
+        fog.direction = {volumes->at(2).texture, volumes->at(3).texture};
+        fog.scattering = volumes->at(4).texture;
     }
     constants.flags |= gpu::kFrameFroxelFog;
     constants.fogScattering = device->sampledIndex(fog.scattering);
     constants.fogSource = device->sampledIndex(fog.source[1 - fog.parity]);
+    constants.fogSourceDirection = device->sampledIndex(fog.direction[1 - fog.parity]);
     constants.fogSampler = device->samplerIndex(clampSampler);
     return {};
 }
 
 void Renderer::Impl::destroyFog() const {
-    for (const rhi::TextureHandle t : {fog.source[0], fog.source[1], fog.scattering}) {
+    for (const rhi::TextureHandle t :
+         {fog.source[0], fog.source[1], fog.direction[0], fog.direction[1], fog.scattering}) {
         device->destroyTexture(t);
     }
 }
@@ -76,6 +79,10 @@ void Renderer::Impl::declareFog() {
     };
     ids.fogHistory = import(fog.source[fog.parity], fog.sourceWritten[fog.parity], "fog_history");
     ids.fogSource = import(fog.source[out], fog.sourceWritten[out], "fog_source");
+    ids.fogHistoryDirection =
+        import(fog.direction[fog.parity], fog.sourceWritten[fog.parity], "fog_history_direction");
+    ids.fogSourceDirection =
+        import(fog.direction[out], fog.sourceWritten[out], "fog_source_direction");
     ids.fogScattering = import(fog.scattering, fog.scatteringWritten, "fog_scattering");
     const std::uint32_t historyValid = fog.historyValid ? 1U : 0U;
     const std::uint32_t groupsX = (fog.extent.width + 7) / 8;
@@ -98,37 +105,45 @@ void Renderer::Impl::declareFog() {
                                .scattering = 0,
                                .historyValid = 0,
                                .tiles = storageSlot(c, tiles),
-                               .depth = c.device().sampledIndex(c.texture(ids.depth))});
+                               .depth = c.device().sampledIndex(c.texture(ids.depth)),
+                               .sourceDirection = 0,
+                               .historyDirection = 0});
             c.commands().dispatch(fog.extent.width, fog.extent.height, 1);
         });
     tilesPass.read(ids.scene, rg::Access::StorageRead, kCompute);
     tilesPass.read(ids.depth, rg::Access::SampledRead, kCompute);
     tiles = tilesPass.write(tiles, rg::Access::StorageWrite, kCompute);
 
-    auto inject =
-        graph.addPass("fog_inject", rhi::QueueType::Graphics,
-                      [this, tiles, historyValid, groupsX, groupsY](rg::PassContext& c) {
-                          c.commands().bindPipeline(pipelines.fogInject);
-                          c.commands().pushConstants(gpu::FogParams{
-                              .frame = frameAddress,
-                              .source = storageSlot(c, ids.fogSource),
-                              .history = c.device().sampledIndex(c.texture(ids.fogHistory)),
-                              .scattering = 0,
-                              .historyValid = historyValid,
-                              .tiles = storageSlot(c, tiles),
-                              .depth = 0});
-                          c.commands().dispatch(groupsX, groupsY, gpu::kFroxelDepth);
-                      });
+    auto inject = graph.addPass(
+        "fog_inject", rhi::QueueType::Graphics,
+        [this, tiles, historyValid, groupsX, groupsY](rg::PassContext& c) {
+            c.commands().bindPipeline(pipelines.fogInject);
+            c.commands().pushConstants(gpu::FogParams{
+                .frame = frameAddress,
+                .source = storageSlot(c, ids.fogSource),
+                .history = c.device().sampledIndex(c.texture(ids.fogHistory)),
+                .scattering = 0,
+                .historyValid = historyValid,
+                .tiles = storageSlot(c, tiles),
+                .depth = c.device().sampledIndex(c.texture(ids.depth)),
+                .sourceDirection = storageSlot(c, ids.fogSourceDirection),
+                .historyDirection = c.device().sampledIndex(c.texture(ids.fogHistoryDirection))});
+            c.commands().dispatch(groupsX, groupsY, gpu::kFroxelDepth);
+        });
     inject.read(ids.scene, rg::Access::StorageRead, kCompute);
     inject.read(ids.bsdfLuts, rg::Access::StorageRead, kCompute);
     inject.read(tiles, rg::Access::StorageRead, kCompute);
+    inject.read(ids.depth, rg::Access::SampledRead, kCompute);
     inject.read(ids.tlas, rg::Access::AccelerationStructureRead, kCompute);
     inject.read(ids.radianceCache, rg::Access::StorageRead, kCompute);
     readSky(inject);
     if (fog.sourceWritten[fog.parity]) {
         inject.read(ids.fogHistory, rg::Access::SampledRead, kCompute);
+        inject.read(ids.fogHistoryDirection, rg::Access::SampledRead, kCompute);
     }
     ids.fogSource = inject.write(ids.fogSource, rg::Access::StorageWrite, kCompute);
+    ids.fogSourceDirection =
+        inject.write(ids.fogSourceDirection, rg::Access::StorageWrite, kCompute);
 
     auto integrate = graph.addPass(
         "fog_integrate", rhi::QueueType::Graphics, [this, groupsX, groupsY](rg::PassContext& c) {
@@ -140,7 +155,9 @@ void Renderer::Impl::declareFog() {
                                .scattering = storageSlot(c, ids.fogScattering),
                                .historyValid = 0,
                                .tiles = 0,
-                               .depth = 0});
+                               .depth = 0,
+                               .sourceDirection = 0,
+                               .historyDirection = 0});
             c.commands().dispatch(groupsX, groupsY, 1);
         });
     integrate.read(ids.scene, rg::Access::StorageRead, kCompute);
@@ -153,6 +170,7 @@ void Renderer::Impl::readFog(rg::PassBuilder& pass) const {
         return;
     }
     pass.read(ids.fogSource, rg::Access::SampledRead, kCompute);
+    pass.read(ids.fogSourceDirection, rg::Access::SampledRead, kCompute);
     pass.read(ids.fogScattering, rg::Access::SampledRead, kCompute);
 }
 
@@ -161,9 +179,11 @@ void Renderer::Impl::finishFog() {
         return;
     }
     graph.exportTexture(ids.fogSource, kSampled);
+    graph.exportTexture(ids.fogSourceDirection, kSampled);
     graph.exportTexture(ids.fogScattering, kSampled);
     if (fog.sourceWritten[fog.parity]) {
         graph.exportTexture(ids.fogHistory, kSampled);
+        graph.exportTexture(ids.fogHistoryDirection, kSampled);
     }
 }
 

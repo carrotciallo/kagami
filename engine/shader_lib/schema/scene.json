@@ -30,7 +30,7 @@
     {"name": "kFrameIndirectLighting", "type": "uint32", "bit": 1},
     {"name": "kFrameAtmosphere", "type": "uint32", "bit": 2, "doc": "The environment is the physical atmosphere of FrameConstants::sky, not the uniform `environment`."},
     {"name": "kFrameTransmissive", "type": "uint32", "bit": 3, "doc": "Some instance carries kTlasMaskTransmissive: real-time shadow rays run the docs/rendering.md §9.5 attenuation loop."},
-    {"name": "kFrameFroxelFog", "type": "uint32", "bit": 4, "doc": "The froxel fog volume (fogScattering, fogSource) holds this frame's fog (docs/rendering.md §4.5)."},
+    {"name": "kFrameFroxelFog", "type": "uint32", "bit": 4, "doc": "The froxel fog volume (fogScattering, fogSource, fogSourceDirection) holds this frame's fog (docs/rendering.md §4.5)."},
     {"name": "kFrameUltraTransmission", "type": "uint32", "bit": 5, "doc": "Ultra tier (docs/rendering.md §9.2): the translucent pass traces 4 refracted paths through rough transmission and 3 dispersed ones, one per channel."},
     {"name": "kMaterialAlphaModeMask", "type": "uint32", "value": 3, "doc": "MaterialRecord::flags bits 0-1: cooked::AlphaMode."},
     {"name": "kAlphaModeMask", "type": "uint32", "value": 1, "doc": "MaterialRecord::flags & kMaterialAlphaModeMask: alpha cutout."},
@@ -274,8 +274,9 @@
       {"name": "fogG", "type": "float", "doc": "Fog Henyey-Greenstein anisotropy."},
       {"name": "cameraHeight", "type": "float", "doc": "World y of the camera-relative origin, meters (fog height)."},
       {"name": "fogScattering", "type": "uint32", "doc": "With kFrameFroxelFog: gSampledTextures3D slot, in-scattering (rgb, exposed) and transmittance (a) from the camera to each froxel slice's far end."},
-      {"name": "fogSource", "type": "uint32", "doc": "With kFrameFroxelFog: gSampledTextures3D slot, albedo times in-scattered radiance (rgb, exposed) per froxel."},
-      {"name": "fogSampler", "type": "uint32", "doc": "With kFrameFroxelFog: linear, clamp-to-edge sampler for the fog volumes."}
+      {"name": "fogSource", "type": "uint32", "doc": "With kFrameFroxelFog: gSampledTextures3D slot, albedo times the in-scattered radiance towards the camera (rgb, exposed) per froxel."},
+      {"name": "fogSampler", "type": "uint32", "doc": "With kFrameFroxelFog: linear, clamp-to-edge sampler for the fog volumes."},
+      {"name": "fogSourceDirection", "type": "uint32", "doc": "With kFrameFroxelFog: gSampledTextures3D slot, the luminance bands of albedo times the NEE light per froxel (xyz: band 1, w: band 0, exposed), which turn fogSource towards other directions (docs/rendering.md §4.5)."}
     ]},
     {"name": "PickResult", "gpu": true, "stride": 32,
      "doc": "Output of the pick pass. `position` is camera-relative; the CPU adds the origin in double.",

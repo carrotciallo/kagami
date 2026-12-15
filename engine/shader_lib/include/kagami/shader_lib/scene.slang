@@ -265,6 +265,8 @@ struct FrameConstants
     uint fogScattering;
     uint fogSource;
     uint fogSampler;
+    uint fogSourceDirection;
+    uint padding;
 };
 
 struct PickResult

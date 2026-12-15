@@ -468,7 +468,9 @@ sky pixels already include it.
   creation (`RendererDesc::fogGrid`, or `kagami_mirror0 --fog-grid high|medium`). Both use the
   same slice distribution out to 100 m:
   `distance(w) = s · ((1 + R/s)^{w/N} − 1)` with `s = 1 m`, `R = 100 m`. Each froxel stores
-  `albedo · L_in` (exposed, Rgba16F) in a ping-pong source volume.
+  its source towards the camera, `albedo · ∫ p L_in` (exposed; alpha: frames in its history),
+  and the luminance bands 0 and 1 of `albedo · L_in` from its NEE samples (xyz: band-1 vector,
+  w: band 0), each in a ping-pong Rgba16F volume.
 - **Participating medium**: the `Fog` resource (density, height falloff, albedo, Henyey–Greenstein
   `g`). The extinction is the closed form of §3.3 everywhere; only the in-scattering is volumetric.
 - **In-scattering** (`fog_inject`, after `cache_resolve`): per froxel per frame, at a jittered
@@ -476,9 +478,15 @@ sky pixels already include it.
   fog's transmittance), plus one phase-sampled ray. That ray takes a free-flight distance in the
   medium: if it scatters before its hit, it reads the previous frame's source there (multiple
   scattering through feedback); otherwise it takes the hit's direct light plus the radiance cache,
-  or the environment on a miss.
-- **Temporal blend**: 0.05 against the previous frame's source, reprojected through
-  `prevViewProjection`; rejected outside the previous froxel volume and on history resets.
+  or the environment on a miss. A point behind its pixel's surface whose segment to the camera
+  first meets the back face of a one-sided surface is inside a solid or under the ground, in its
+  shadow: it moves just outside that surface, so lookups beside the surface (trilinear, or
+  clamped to the frustum edge) read lit air. Without this, the shadowed cells darkened the GI
+  lookups next to the ground.
+- **Temporal blend**: `max(1/n, 0.05)` against the previous frame's source, `n` the frames in the
+  history (a young history averages its frames, which speeds up the multiple-scattering
+  build-up), reprojected through `prevViewProjection`; rejected outside the previous froxel
+  volume and on history resets.
 - **Hidden froxels** (`fog_tiles`, before `fog_inject`): per froxel column, the farthest surface
   over its pixels, unprojected from the depth buffer (sky: infinite). A froxel more than one slice
   behind the farthest surface of its 3×3 column neighborhood cannot reach the camera, but GI,
@@ -491,15 +499,29 @@ sky pixels already include it.
   in-scattering continues with the last slice's source. This is the only path for god rays.
 - **Lit by the fog**: GI hits and misses, and specular-trace segments, add the segment's
   in-scattering `(1 − T) · S`. `S` is the froxel source at the point that splits the segment's
-  in-scattering in half; points outside the frustum clamp to its edge. The source holds the phase
-  function towards the camera, not along the segment, which is the main remaining bias.
+  in-scattering in half; points outside the frustum clamp to its edge. Multiple-scattering
+  feedback reads the source the same way, towards the scattering froxel. The NEE part of `S`
+  takes its phase along the segment: the bands are read as an isotropic part plus one light along
+  the band-1 vector with the same band 1, exact for a single directional light. The rest (indirect
+  and multiple scattering) keeps its value towards the camera; the color is the camera source's.
+  Turning that rest by its own band 1 was tried and measured worse: its estimate is far noisier
+  and blurs the lobe. That rest is the main remaining bias. In the M7 view lit from behind the
+  camera, High scores 0.148 (0.209 with the source towards the camera everywhere), and most of
+  the gap is the fog's indirect light seen by GI rays.
 - **Converge** frames skip the froxel passes; `reference_pt` traces the fog itself (§3.3).
 - **Cost** (RX 7900 XT, `kagami_mirror0 --perf`, fog 0.03/m): `fog_tiles` 0.02 ms, `fog_inject`
   0.69 ms (0.82 ms without the hidden-froxel rate; in this view hidden froxels cost 0.18 ms at the
-  full rate), `fog_integrate` 0.02 ms, against the +1.0 ms budget of §12.
+  full rate), `fog_integrate` 0.02 ms, against the +1.0 ms budget of §12. In the gallery fog room
+  (`--scene gallery_fog`) `fog_inject` costs 0.76 ms: 0.48 ms before the bands and the inside test,
+  which add 0.12 ms and 0.17 ms. Limiting the inside test to points within a slice of the surface
+  saves 0.15 ms but fails the gate (0.067).
 - **Gate**: both grids must score mean FLIP ≤ 0.06 against the same Converge reference. The M7
   view is a sunlit pillar casting shafts towards the camera in height fog (albedo 0.7). High
-  scored 0.057 in the original evaluation; the same view without fog scored 0.025.
+  scored 0.057 in the original evaluation and 0.058 with the directional source (Medium 0.059).
+  The same view without fog scored 0.025. The old 0.057 came from errors that cancelled: the
+  source towards the camera overstates the multiple scattering (+16 %) and the GI in-scattering
+  when the sun faces the camera, which hid the dark cells under the ground and a slow
+  multiple-scattering build-up.
 
 ## 5. Indirect Lighting
 
