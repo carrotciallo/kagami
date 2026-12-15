@@ -324,6 +324,8 @@ struct FrameDesc {
     DebugView view = DebugView::Lit;
     std::uint32_t frameIndex = 0; ///< Seeds per-pixel sampling.
     Upscaling upscaling = NoUpscale{};
+    /// Request native-resolution RR for opaque Temporal frames without TAAU.
+    bool rayReconstruction = false;
     GiRate giRate = GiRate::Full; ///< Temporal and Mean frames; Converge frames ignore it.
     /// Ray-traced subsurface scattering (docs/rendering.md §14) on Temporal and Mean frames; the
     /// Low and Medium tiers turn it off and keep the Lambert lobe. Converge frames always trace it.
@@ -504,6 +506,8 @@ public:
     [[nodiscard]] Result<FrameReadback> readback();
     /// Pass timings (published kFramesInFlight frames late) and memory of the last frame.
     [[nodiscard]] GpuStats stats() const;
+    /// True when the latest frame used vendor reconstruction instead of the native result.
+    [[nodiscard]] bool rayReconstructionActive() const noexcept;
 
     struct Impl;
 

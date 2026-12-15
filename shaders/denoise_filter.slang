@@ -244,6 +244,55 @@ float4 stabilizeSignal(uint filtered, float4 history, float hd, uint2 pixel)
     return float4(max(lerp(clamped, current, kStabilizeAlpha), float3(0.0)), hd);
 }
 
+float3 composeDenoised(FrameConstants* frame, uint2 pixel, float distance, float3 radiance)
+{
+    float2 uv = (float2(pixel) + 0.5) / float2(frame.extent);
+    if (distance > 0.0 && (frame.flags & kFrameAtmosphere) != 0)
+    {
+        radiance = applyAerialPerspective(frame.sky, uv, distance, radiance);
+    }
+    float3 direction = cameraRay(frame, float2(pixel) + 0.5);
+    radiance = applyFroxelFog(frame, uv, direction, distance > 0.0 ? distance : kSkyDistance, radiance);
+    return radiance;
+}
+
+// Reuse the stabilization bindings: filtered holds the packed color and linear depth.
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void rrPackMain(uint3 id : SV_DispatchThreadID)
+{
+    DenoiseStabilizeParams p = gStabilize;
+    if (any(id.xy >= p.frame.extent))
+    {
+        return;
+    }
+    float3 diffuse = gStorageTextures[p.signals.diffuse][id.xy].rgb;
+    float3 specular = gStorageTextures[p.signals.specular][id.xy].rgb;
+    float3 color = remodulate(p.signals, id.xy, diffuse, specular, 1.0);
+    float4 position = gStorageTextures[p.gbuffer.position][id.xy];
+    float depth = position.w > 0.0 ? mul(p.frame.viewProjection, float4(position.xyz, 1.0)).w : 1e5;
+    gStorageTextures[p.filtered.diffuse][id.xy] = float4(color, 1.0);
+    gStorageTextures[p.filtered.specular][id.xy] = float4(depth, 0.0, 0.0, 0.0);
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void rrComposeMain(uint3 id : SV_DispatchThreadID)
+{
+    DenoiseStabilizeParams p = gStabilize;
+    if (any(id.xy >= p.frame.extent))
+    {
+        return;
+    }
+    float distance = gStorageTextures[p.gbuffer.position][id.xy].w;
+    if (distance > 0.0)
+    {
+        float3 color = gStorageTextures[p.filtered.diffuse][id.xy].rgb / p.frame.exposure;
+        gStorageTextures[p.radiance][id.xy] =
+            float4(composeDenoised(p.frame, id.xy, distance, color), 1.0);
+    }
+}
+
 // dn_stabilize, then remodulation: the stabilized signals times their demodulation factors, plus
 // emission, aerial perspective and the froxel fog.
 [shader("compute")]
@@ -265,12 +314,6 @@ void dnStabilizeMain(uint3 id : SV_DispatchThreadID)
     gStorageTextures[p.stable.specular][id.xy] = specular;
     float3 radiance = remodulate(p.signals, id.xy, diffuse.rgb, specular.rgb, frame.exposure);
     float distance = gStorageTextures[p.gbuffer.position][id.xy].w;
-    float2 uv = (float2(id.xy) + 0.5) / float2(frame.extent);
-    if (distance > 0.0 && (frame.flags & kFrameAtmosphere) != 0)
-    {
-        radiance = applyAerialPerspective(frame.sky, uv, distance, radiance);
-    }
-    float3 direction = cameraRay(frame, float2(id.xy) + 0.5);
-    radiance = applyFroxelFog(frame, uv, direction, distance > 0.0 ? distance : kSkyDistance, radiance);
+    radiance = composeDenoised(frame, id.xy, distance, radiance);
     gStorageTextures[p.radiance][id.xy] = float4(radiance, 1.0);
 }

@@ -169,7 +169,8 @@ void Renderer::Impl::declareGeometry(bool readbackDepth) {
     using U = rhi::TextureUsage;
     ids.visibility =
         createTarget(rhi::Format::Rg32Uint, U::ColorAttachment | kReadable, "visibility");
-    ids.motion = createTarget(rhi::Format::Rg32Float, U::ColorAttachment | kReadable, "motion");
+    ids.motion =
+        createTarget(rhi::Format::Rg32Float, U::ColorAttachment | kReadable | U::Sampled, "motion");
     ids.reactive = createTarget(rhi::Format::R8Unorm, U::ColorAttachment | U::Storage, "reactive");
     // Sampled: fog_tiles reads it (docs/rendering.md §4.5).
     // Readback::Denoiser copies the signals and the position and normal G-buffers (readback.cpp).
@@ -179,13 +180,13 @@ void Renderer::Impl::declareGeometry(bool readbackDepth) {
                                              : (U::DepthAttachment | U::Sampled);
     ids.depth = createTarget(rhi::Format::D32Float, depthUsage, "depth");
     ids.gbuffer = {createTarget(rhi::Format::Rgba32Float, dn, "gbuffer_position"),
-                   createTarget(rhi::Format::Rgba16Float, dn, "gbuffer_normal"),
+                   createTarget(rhi::Format::Rgba16Float, dn | U::Sampled, "gbuffer_normal"),
                    createTarget(rhi::Format::Rgba16Float, U::Storage, "gbuffer_geometric"),
                    createTarget(rhi::Format::Rgba16Float, U::Storage, "gbuffer_albedo")};
     ids.signals = {createTarget(rhi::Format::Rgba16Float, dn, "diff_radiance"),
                    createTarget(rhi::Format::Rgba16Float, dn, "spec_radiance"),
-                   createTarget(rhi::Format::Rgba16Float, dn, "diff_albedo"),
-                   createTarget(rhi::Format::Rgba16Float, dn, "spec_albedo"),
+                   createTarget(rhi::Format::Rgba16Float, dn | U::Sampled, "diff_albedo"),
+                   createTarget(rhi::Format::Rgba16Float, dn | U::Sampled, "spec_albedo"),
                    createTarget(rhi::Format::Rgba16Float, dn, "emission")};
     ids.radiance = createTarget(rhi::Format::Rgba32Float, kReadable, "radiance");
 
@@ -446,17 +447,10 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     if (auto r = writeScene(frame, frameExtent, slotIndex); !r) {
         return r;
     }
+    if (auto result = prepareFrameHistories(frame); !result) {
+        return result;
+    }
     const bool temporal = frame.accumulation == Accumulation::Temporal;
-    if (auto r = ensureHistory(allocExtent, temporal); !r) {
-        return r;
-    }
-    refracting = std::ranges::any_of(translucentDraws, std::not_fn(&TranslucentDraw::blend));
-    if (refracting) {
-        if (auto r = ensureTranslucentHistory(allocExtent); !r) {
-            return r;
-        }
-    }
-
     const bool converge = frame.accumulation == Accumulation::Converge;
     frameLighting = lightingKey(frame.lights, frame.environment);
     const bool sameLighting = frameLighting == historyLighting;
@@ -482,6 +476,7 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     declareLighting(converge); // declareIndirectLighting declares the fog passes.
     if (temporal) {
         declareDenoiser(resetFilters || !denoiserValid || !diHistoryValid);
+        declareRayReconstruction(frame.camera, resetFilters);
     } else {
         declareAccumulation(frame);
     }
@@ -504,6 +499,7 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
         pendingLayout = *layout;
     }
     if (auto r = graph.execute(); !r) {
+        rrActive = false;
         return r;
     }
 
