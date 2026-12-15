@@ -22,6 +22,9 @@ static const float kGiGlossyMaxConfidence = 1.0;
 // sample's pairwise MIS); pairwise MIS stays unbiased for any count.
 static const uint kGiSpatialNeighbors = 1;
 static const float kGiSpatialRadius = 24.0;
+// Full-rate disk samples drawn until one passes the similarity test (#184, §5.2): along a crease
+// the other surface fills half the disk. Neighbor choice depends only on geometry, so MIS holds.
+static const uint kGiSpatialTries = 4;
 static const float kGiMaxJacobian = 10.0;
 
 // --- RGB9E5 ---

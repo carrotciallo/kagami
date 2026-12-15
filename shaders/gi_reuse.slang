@@ -67,9 +67,10 @@ GiReservoir spatialReuse<let kSparse : bool>(FrameConstants* frame, GBufferSlots
     uint count = 0;
     float total = canonical.confidence;
     float rotation = random.next() * 2.0 * kPi;
-    for (uint k = 0; k < kGiSpatialNeighbors; ++k)
+    uint tries = kSparse ? kGiSpatialNeighbors : kGiSpatialTries;
+    for (uint k = 0; k < tries && count < kGiSpatialNeighbors; ++k)
     {
-        float radius = kGiSpatialRadius * sqrt((float(k) + random.next()) / float(kGiSpatialNeighbors));
+        float radius = kGiSpatialRadius * sqrt((float(count) + random.next()) / float(kGiSpatialNeighbors));
         float angle = rotation + float(k) * kGoldenAngle;
         int2 p = int2(pixel) + int2(round(radius * float2(cos(angle), sin(angle))));
         if (any(p < 0) || any(p >= int2(frame.extent)))
