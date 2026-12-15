@@ -172,19 +172,21 @@ void Renderer::Impl::declareGeometry(bool readbackDepth) {
     ids.motion = createTarget(rhi::Format::Rg32Float, U::ColorAttachment | kReadable, "motion");
     ids.reactive = createTarget(rhi::Format::R8Unorm, U::ColorAttachment | U::Storage, "reactive");
     // Sampled: fog_tiles reads it (docs/rendering.md §4.5).
+    // Readback::Denoiser copies the signals and the position and normal G-buffers (readback.cpp).
+    const rhi::TextureUsage dn = has(frameReadbacks, Readback::Denoiser) ? kReadable : U::Storage;
     const rhi::TextureUsage depthUsage = readbackDepth
                                              ? (U::DepthAttachment | U::Sampled | U::TransferSrc)
                                              : (U::DepthAttachment | U::Sampled);
     ids.depth = createTarget(rhi::Format::D32Float, depthUsage, "depth");
-    ids.gbuffer = {createTarget(rhi::Format::Rgba32Float, U::Storage, "gbuffer_position"),
-                   createTarget(rhi::Format::Rgba16Float, U::Storage, "gbuffer_normal"),
+    ids.gbuffer = {createTarget(rhi::Format::Rgba32Float, dn, "gbuffer_position"),
+                   createTarget(rhi::Format::Rgba16Float, dn, "gbuffer_normal"),
                    createTarget(rhi::Format::Rgba16Float, U::Storage, "gbuffer_geometric"),
                    createTarget(rhi::Format::Rgba16Float, U::Storage, "gbuffer_albedo")};
-    ids.signals = {createTarget(rhi::Format::Rgba16Float, U::Storage, "diff_radiance"),
-                   createTarget(rhi::Format::Rgba16Float, U::Storage, "spec_radiance"),
-                   createTarget(rhi::Format::Rgba16Float, U::Storage, "diff_albedo"),
-                   createTarget(rhi::Format::Rgba16Float, U::Storage, "spec_albedo"),
-                   createTarget(rhi::Format::Rgba16Float, U::Storage, "emission")};
+    ids.signals = {createTarget(rhi::Format::Rgba16Float, dn, "diff_radiance"),
+                   createTarget(rhi::Format::Rgba16Float, dn, "spec_radiance"),
+                   createTarget(rhi::Format::Rgba16Float, dn, "diff_albedo"),
+                   createTarget(rhi::Format::Rgba16Float, dn, "spec_albedo"),
+                   createTarget(rhi::Format::Rgba16Float, dn, "emission")};
     ids.radiance = createTarget(rhi::Format::Rgba32Float, kReadable, "radiance");
 
     auto pass = graph.addPass("visbuffer", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
@@ -298,9 +300,14 @@ void Renderer::Impl::declareLighting(bool reference) {
     declareIndirectLighting();
 }
 
-Result<Renderer::Impl::OutputSetup> Renderer::Impl::prepareOutput(const FrameTarget& target) {
+Result<Renderer::Impl::OutputSetup> Renderer::Impl::prepareOutput(const FrameDesc& frame,
+                                                                  const FrameTarget& target) {
     if (auto valid = validateTarget(*device, target); !valid) {
         return std::unexpected(valid.error());
+    }
+    frameReadbacks = target.readbacks;
+    if (auto dump = ensureDenoiserReadback(frame, target.extent); !dump) {
+        return std::unexpected(dump.error());
     }
     const auto transform = displayTransform(target);
     if (!transform) {
@@ -420,7 +427,7 @@ void Renderer::Impl::commitHistories(Accumulation accumulation) {
 }
 
 Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarget& target) {
-    const auto output = prepareOutput(target);
+    const auto output = prepareOutput(frame, target);
     if (!output) {
         return std::unexpected(output.error());
     }

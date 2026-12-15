@@ -71,13 +71,15 @@ Result<void> Renderer::Impl::ensureDenoiser(platform::Extent extent) {
     }
     auto next = allocateHistoryTextures<2 * kDenoiserTextureCount>(*device, [&](std::size_t i) {
         const auto index = i % kDenoiserTextureCount;
-        return rhi::TextureDesc{.width = extent.width,
-                                .height = extent.height,
-                                .format = index == kDnGuide ? rhi::Format::R32Uint
-                                                            : rhi::Format::Rgba16Float,
-                                .usage = rhi::TextureUsage::Storage,
-                                .category = rhi::MemoryCategory::TransientTargets,
-                                .debugName = kTextureNames.at(index)};
+        return rhi::TextureDesc{
+            .width = extent.width,
+            .height = extent.height,
+            .format = index == kDnGuide ? rhi::Format::R32Uint : rhi::Format::Rgba16Float,
+            // Readback::Denoiser copies the fast history.
+            .usage = index == kDnFast ? rhi::TextureUsage::Storage | rhi::TextureUsage::TransferSrc
+                                      : rhi::TextureUsage::Storage,
+            .category = rhi::MemoryCategory::TransientTargets,
+            .debugName = kTextureNames.at(index)};
     });
     if (!next) {
         return std::unexpected(next.error());
@@ -101,9 +103,14 @@ void Renderer::Impl::declareDenoiser(bool reset) {
         previous.at(i) = import(denoiser.at(historyParity).at(i));
         next.at(i) = import(denoiser.at(1 - historyParity).at(i));
     }
+    // Readback::Denoiser copies dn_temporal's output from the first pair.
+    const rhi::TextureUsage usage =
+        has(frameReadbacks, Readback::Denoiser)
+            ? rhi::TextureUsage::Storage | rhi::TextureUsage::TransferSrc
+            : rhi::TextureUsage::Storage;
     const auto createPair = [&](std::string_view diffuse, std::string_view specular) {
-        return Pair{createTarget(rhi::Format::Rgba16Float, rhi::TextureUsage::Storage, diffuse),
-                    createTarget(rhi::Format::Rgba16Float, rhi::TextureUsage::Storage, specular)};
+        return Pair{createTarget(rhi::Format::Rgba16Float, usage, diffuse),
+                    createTarget(rhi::Format::Rgba16Float, usage, specular)};
     };
     ids.dnScratch = {createPair("dn_atrous_a_diffuse", "dn_atrous_a_specular"),
                      createPair("dn_atrous_b_diffuse", "dn_atrous_b_specular")};
@@ -157,6 +164,9 @@ void Renderer::Impl::declareDenoiser(bool reset) {
         next[kDnFast] = pass.write(next[kDnFast], rg::Access::StorageWrite, kCompute);
         next[kDnMoments] = pass.write(next[kDnMoments], rg::Access::StorageWrite, kCompute);
         write(pass, ids.dnScratch[0]);
+    }
+    if (has(frameReadbacks, Readback::Denoiser)) {
+        declareDenoiserReadback();
     }
     for (std::size_t i = 0; i < kAtrousSteps.size(); ++i) {
         const std::size_t source = i % 2;

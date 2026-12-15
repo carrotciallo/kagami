@@ -96,6 +96,7 @@ Renderer::Impl::~Impl() {
         device->destroyBuffer(slot.instanceBuffer);
         device->destroyAccelerationStructure(slot.tlas);
     }
+    device->destroyBuffer(denoiserReadback);
     retireHistoryTextures(*device, history);
     retireReservoirs(*device, diHistory, giHistory);
     for (auto& set : denoiser) {

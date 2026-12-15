@@ -244,6 +244,20 @@ TEST_CASE("every renderer pass runs: lights, atmosphere, all accumulation modes 
     CHECK(lit.radiance.size() == std::size_t{48} * 32 * 4);
     CHECK(lit.pick.has_value());
 
+    // The denoiser dump (docs/rfc/0005-neural-denoising.md §4.2), next to a VisBuffer readback
+    // of the same frame.
+    const auto dumped = renderOne(Readback::Denoiser | Readback::Visibility);
+    const renderer::DenoiserReadback& dn = dumped.denoiser;
+    constexpr std::size_t kPixels = std::size_t{48} * 32;
+    for (const auto* half :
+         {&dn.diffuse, &dn.specular, &dn.diffuseAlbedo, &dn.specularAlbedo, &dn.emission,
+          &dn.normal, &dn.temporalDiffuse, &dn.temporalSpecular, &dn.fast}) {
+        CHECK(half->size() == kPixels * 4);
+    }
+    CHECK(dn.position.size() == kPixels * 4);
+    CHECK(dn.motion.size() == kPixels * 2);
+    CHECK(dn.visibility == dumped.visibility);
+
     // A light change (cache clear) and an object moving (motion, disocclusion).
     lights[2].intensity = 900.0F;
     frame.instances = moving;
@@ -275,6 +289,8 @@ TEST_CASE("every renderer pass runs: lights, atmosphere, all accumulation modes 
     // over the native output, then over the internal radiance of a frame without TAAU.
     frame.upscaling = renderer::Taau{.renderScale = 0.5F};
     (void)renderOne(Readback::None);
+    target.readbacks = Readback::Denoiser; // Needs the internal extent to equal the output's.
+    CHECK_FALSE(f.renderer->renderFrame(frame, target).has_value());
     frame.bloom = 0.04F;
     const auto upscaled = renderOne(Readback::Radiance | Readback::Display | Readback::Pick);
     CHECK(upscaled.radiance.size() == std::size_t{48} * 32 * 4);
@@ -329,6 +345,8 @@ TEST_CASE("every renderer pass runs: lights, atmosphere, all accumulation modes 
     frame.accumulation = Accumulation::Temporal;
     frame.upscaling = renderer::Taau{.renderScale = 0.5F};
     (void)renderOne(Readback::None);
+    target.readbacks = Readback::Denoiser; // Needs the internal extent to equal the output's.
+    CHECK_FALSE(f.renderer->renderFrame(frame, target).has_value());
     (void)renderOne(Readback::Radiance);
     frame.upscaling = renderer::NoUpscale{};
     frame.giRate = renderer::GiRate::Full;

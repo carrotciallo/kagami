@@ -357,6 +357,10 @@ enum class Readback : std::uint8_t {
     Visibility = 1U << 3U, ///< VisBuffer (instance, meshlet << 7 | triangle), RG uint.
     Pick = 1U << 4U,
     Depth = 1U << 5U, ///< D32 infinite Reverse-Z: near = 1, background = 0.
+    /// DenoiserReadback (docs/rfc/0005-neural-denoising.md §4.2): Temporal frames whose internal
+    /// extent equals the output extent only. One buffer serves every frame slot, so read each
+    /// frame's planes back before the next frame that requests them.
+    Denoiser = 1U << 6U,
 };
 
 [[nodiscard]] constexpr Readback operator|(Readback a, Readback b) noexcept {
@@ -417,6 +421,27 @@ struct PickHit {
     Vec3d position; ///< Absolute world position (camera origin added in double).
 };
 
+/// The denoiser's inputs as dn_temporal saw them, copied right after it (docs/rendering.md §6).
+/// Each plane holds one texel per pixel in row order; halves are IEEE f16 bit patterns, RGBA.
+/// Readback::Denoiser fills it; other frames leave it empty.
+struct DenoiserReadback {
+    std::vector<std::uint16_t> diffuse;        ///< Demodulated, pre-exposed; w hit distance (m).
+    std::vector<std::uint16_t> specular;       ///< Demodulated, pre-exposed; w hit distance (m).
+    std::vector<std::uint16_t> diffuseAlbedo;  ///< Diffuse demodulation factor.
+    std::vector<std::uint16_t> specularAlbedo; ///< Specular demodulation factor.
+    std::vector<std::uint16_t> emission;       ///< Pre-exposed, added after remodulation.
+    std::vector<std::uint16_t> normal;         ///< Shading normal; w roughness.
+    /// dn_temporal's output, the first À-Trous input: rgb, w filter standard deviation.
+    std::vector<std::uint16_t> temporalDiffuse;
+    std::vector<std::uint16_t> temporalSpecular;
+    /// dn_temporal's fast history: diffuse luminance and hit distance, then specular; the hit
+    /// distances set the À-Trous radii.
+    std::vector<std::uint16_t> fast;
+    std::vector<float> position;           ///< Camera-relative xyz; w distance (0 = empty).
+    std::vector<float> motion;             ///< Surface motion in pixels, RG.
+    std::vector<std::uint32_t> visibility; ///< VisBuffer RG: instance, meshlet << 7 | triangle.
+};
+
 struct FrameReadback {
     std::uint32_t width = 0;
     std::uint32_t height = 0;
@@ -427,6 +452,7 @@ struct FrameReadback {
     std::vector<std::uint32_t> visibility; ///< RG per pixel.
     std::vector<float> depth;              ///< Reverse-Z per pixel, not linear meters.
     std::optional<PickHit> pick;
+    DenoiserReadback denoiser;
 };
 
 struct GpuStats {
