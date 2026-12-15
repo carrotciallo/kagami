@@ -32,6 +32,7 @@ struct PreparedSignal
     float4 value;   // finite rgb, clamped hit distance
     bool restart;   // the input was non-finite
     float2 moments; // First and second luminance moments of the neighbors, excluding the center
+    float2 trimmed; // The same without the brightest neighbor, for the firefly limit
     float centerWeight;
 };
 
@@ -45,6 +46,8 @@ PreparedSignal prepareSignal(uint texture, int2 pixel, int2 extent)
     float sum = 0.0;
     float sum2 = 0.0;
     float count = 0.0;
+    float brightest = -1.0;
+    float2 others = float2(0.0); // Moments of every neighbor but the brightest
     for (int dy = -1; dy <= 1; ++dy)
     {
         for (int dx = -1; dx <= 1; ++dx)
@@ -62,10 +65,19 @@ PreparedSignal prepareSignal(uint texture, int2 pixel, int2 extent)
             sum += l;
             sum2 += l * l;
             count += 1.0;
+            if (brightest >= 0.0)
+            {
+                float lower = min(l, brightest);
+                others += float2(lower, lower * lower);
+            }
+            brightest = max(brightest, l);
         }
     }
     o.value = float4(x, o.restart ? kMaxHitDistance : clampHitDistance(center.a));
     o.moments = float2(sum, sum2) / max(count, 1.0);
+    // Spatial reuse can hand one firefly sample to adjacent pixels: through the brightest neighbor's
+    // moments, a firefly pair would raise its own limit past both values and enter the history.
+    o.trimmed = count > 1.0 ? others / (count - 1.0) : o.moments;
     o.centerWeight = rcp(count + 1.0);
     return o;
 }
@@ -104,7 +116,9 @@ TemporalOut temporalSignal(PreparedSignal input, uint slowIn, float2 fastIn, flo
     float mean = input.moments.x;
     float spatialVariance = max(input.moments.y - mean * mean, 0.0);
     float previousVariance = max(momentsIn.y - momentsIn.x * momentsIn.x, 0.0);
-    float limit = mean + kFireflySigmas * sqrt(spatialVariance);
+    // One neighbor may raise the limit at most kFireflyHistoryScale times above the others' level.
+    float trimmedLevel = input.trimmed.x + sqrt(max(input.trimmed.y - input.trimmed.x * input.trimmed.x, 0.0));
+    float limit = min(mean + kFireflySigmas * sqrt(spatialVariance), kFireflyHistoryScale * trimmedLevel);
     if (length > 0.0)
     {
         limit = max(limit, kFireflyHistoryScale * (max(momentsIn.x, luminance(stable)) + sqrt(previousVariance)));
