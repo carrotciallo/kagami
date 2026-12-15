@@ -21,6 +21,16 @@ namespace test = kagami::test;
 using rhi::PipelineStage;
 using rhi::QueueType;
 
+TEST_CASE("resetting inactive ray reconstruction preserves frame recording") {
+    auto device = test::createDevice();
+    test::unwrap(device->resetRayReconstruction(), "resetRayReconstruction");
+    test::unwrap(device->beginFrame(), "beginFrame");
+    auto list = test::value(device->beginCommandList(QueueType::Graphics), "list");
+    rhi::CommandList::RayReconstruction frame{};
+    frame.preExposure = -1.0F;
+    CHECK_FALSE(list.tryRayReconstruction(frame));
+}
+
 TEST_CASE("ray reconstruction rejects invalid exposure before accessing textures") {
     auto device = test::createDevice();
     test::unwrap(device->beginFrame(), "beginFrame");

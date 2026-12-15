@@ -38,6 +38,17 @@ void Device::Impl::releaseNgx() {
 #endif
 }
 
+Result<void> Device::resetRayReconstruction() {
+    if (impl_->ngx == nullptr) {
+        return {};
+    }
+    if (auto idle = waitIdle(); !idle) {
+        return idle;
+    }
+    impl_->releaseNgx();
+    return {};
+}
+
 bool CommandList::tryRayReconstruction(const RayReconstruction& frame) {
     const auto& s = detail::openCommandList(state_, frame_);
     KAGAMI_ASSERT(!s.inRendering, "tryRayReconstruction() inside dynamic rendering");

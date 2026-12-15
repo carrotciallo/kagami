@@ -312,6 +312,11 @@ public:
     /// Drains every queue and retires everything pending. Not for use inside the frame loop.
     Result<void> waitIdle();
 
+    /// Call between frames, after submitting all recorded lists, before changing the native
+    /// reconstruction extent. Waits for outstanding device work before retiring the history.
+    /// The next successful evaluation starts with a reset. No-op without an active backend.
+    [[nodiscard]] Result<void> resetRayReconstruction();
+
     // --- Resources ---
 
     Result<BufferHandle> createBuffer(const BufferDesc& desc);
