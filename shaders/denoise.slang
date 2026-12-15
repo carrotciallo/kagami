@@ -86,7 +86,7 @@ struct TemporalOut
 // `lengthScale` < 1 cuts the history length after an internal-extent change (§7.3).
 TemporalOut temporalSignal(PreparedSignal input, uint slowIn, float2 fastIn, float2 momentsIn, DnTaps taps,
                            float maxLength, float lengthScale, float3 stable, bool sparse, bool smoothHd,
-                           float exposureRatio, inout Random random)
+                           bool clampFireflies, float exposureRatio, inout Random random)
 {
     float hd = input.value.a;
     float3 x = input.value.rgb;
@@ -109,7 +109,7 @@ TemporalOut temporalSignal(PreparedSignal input, uint slowIn, float2 fastIn, flo
     {
         limit = max(limit, kFireflyHistoryScale * (max(momentsIn.x, luminance(stable)) + sqrt(previousVariance)));
     }
-    if (l > limit)
+    if (clampFireflies && l > limit)
     {
         x *= limit / l;
         l = limit;
@@ -270,9 +270,10 @@ void dnTemporalMain(uint3 id : SV_DispatchThreadID)
         thin = frame.materialExtensions[material].diffuseTransmission > 0.0;
     }
     TemporalOut d = temporalSignal(diffuseInput, p.slowIn.diffuse, fastIn.xy, momentsIn.xy, diffuseTaps,
-                                   kDiffuseMaxLength, lengthScale, diffuseStable.rgb, thin, true, r, random);
+                                   kDiffuseMaxLength, lengthScale, diffuseStable.rgb, thin, true, true, r, random);
     TemporalOut s = temporalSignal(specularInput, p.slowIn.specular, fastIn.zw, momentsIn.zw, specularTaps,
-                                   specularMaxLength, lengthScale, specularStable.rgb, glossy, false, r, random);
+                                   specularMaxLength, lengthScale, specularStable.rgb, glossy, false,
+                                   current.roughness >= kMirrorRoughness, r, random);
     gStorageTextures[p.slowOut.diffuse][id.xy] = d.slow;
     gStorageTextures[p.slowOut.specular][id.xy] = s.slow;
     gStorageTextures[p.fastOut][id.xy] = float4(d.fast, s.fast);
