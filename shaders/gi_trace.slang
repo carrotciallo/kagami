@@ -4,7 +4,8 @@
 // reflection of that lobe; the hit's radiance towards the pixel is one NEE sample plus
 // vertexIndirect, with no emission (ReSTIR DI owns the emitters, §4.1). A miss is shaded here directly and
 // written to `indirect`; only hits become reservoir samples. The previous frame's reservoir at the
-// reprojected pixel is then combined with confidence-weighted MIS (c <= 30), as in ReSTIR DI.
+// reprojected pixel is then combined with confidence-weighted MIS (c <= 30), as in ReSTIR DI,
+// and a boiling filter drops reservoirs far above the rest of their subgroup.
 // The sparse entry points (§5.2.1) run the same estimator on one pixel per cell.
 
 import "kagami/shader_lib/bindless.slang";
@@ -25,6 +26,13 @@ import "common/sampling.slang";
 [[vk::push_constant]] ConstantBuffer<GiSparseParams> gSparse;
 
 static const float kGiTextureLod = 2.0;
+// Boiling filter (ReSTIR GI, Ouyang et al. 2021): a reservoir whose contribution exceeds
+// kBoilingRatio times the mean of the other reservoirs in its subgroup, and kBoilingMinExposed in
+// exposed luminance, is dropped. Temporal reuse otherwise hands one extreme sample on for 20–30
+// frames: on the clearcoat view a reservoir 1000 times its neighbors' kept a 3-pixel firefly
+// through the denoiser, whose clamp floor follows the history it feeds.
+static const float kBoilingRatio = 256.0;
+static const float kBoilingMinExposed = 4.0;
 
 // The initial reservoir at `r`: one candidate whose area-measure pdf is the mixture pdf times G.
 // A miss returns its environment light in `missed` instead.
@@ -98,10 +106,11 @@ GiReservoir initialReservoir<let kGlass : bool>(FrameConstants* frame, DiReceive
 // frame) shifts whose Jacobian leaves [1/10, 10] are rejected, as in spatial reuse. At full rate
 // the receiver moves by a jitter step, so the ratio leaves that range only for hits millimetres
 // from it, in corners, and rejecting those biased the seam pixels bright (+14 % to +20 % at
-// Mirror-0's ceiling seams, #184, §5.2).
+// Mirror-0's ceiling seams, #184, §5.2). `contribution` is the result's W · p̂ at `r`.
 GiReservoir temporalReuse(FrameConstants* frame, GiReservoir current, DiReceiver r, GiReservoir old,
-                          DiReceiver previous, bool bounded, inout Random random)
+                          DiReceiver previous, bool bounded, inout Random random, out float contribution)
 {
+    contribution = current.weight * giTarget(current, r);
     if (!similarSurfaces(r, previous) || old.confidence <= 0.0)
     {
         return current;
@@ -114,7 +123,7 @@ GiReservoir temporalReuse(FrameConstants* frame, GiReservoir current, DiReceiver
     float cCurrent = current.confidence;
     float maxConfidence = lerp(kGiMaxConfidence, kGiGlossyMaxConfidence, glossyShare(r, indirectLobes(r)));
     float cOld = min(old.confidence, max(maxConfidence - cCurrent, 0.0));
-    float currentHere = giTarget(current, r);
+    float currentHere = current.weight > 0.0 ? contribution / current.weight : giTarget(current, r);
     float currentThere = !bounded || jacobianInRange(current, r, previous) ? giTarget(current, previous) : 0.0;
     float oldHere = giTarget(old, r);
     float oldThere = giTarget(old, previous);
@@ -124,7 +133,20 @@ GiReservoir temporalReuse(FrameConstants* frame, GiReservoir current, DiReceiver
     GiStream stream = GiStream();
     stream.add(current, mCurrent * currentHere * current.weight, currentHere, cCurrent, random.next());
     stream.add(old, mOld * oldHere * old.weight, oldHere, cOld, random.next());
-    return stream.finish();
+    GiReservoir result = stream.finish();
+    contribution = result.weight > 0.0 ? stream.weightSum : 0.0;
+    return result;
+}
+
+// `s` unchanged, or empty when it boils against the rest of its subgroup; `c` is its W · p̂.
+// A subgroup reduction, not groupshared memory: on RADV the group's LDS allocation cost gi_trace
+// 0.23 ms (A4), as its ray queries keep their traversal stacks there.
+GiReservoir suppressBoiling(FrameConstants* frame, GiReservoir s, float c)
+{
+    float n = float(WaveActiveCountBits(true)) - 1.0;
+    float others = WaveActiveSum(c) - c;
+    bool boils = n > 0.0 && c > kBoilingRatio * others / n && c * frame.exposure > kBoilingMinExposed;
+    return boils ? emptyGiReservoir() : s;
 }
 
 void giTrace<let kGlass : bool>(uint3 id)
@@ -147,6 +169,7 @@ void giTrace<let kGlass : bool>(uint3 id)
     BsdfValue missed = evaluateMiss(miss, r);
     addDiffuse(gParams.signals, id.xy, missed.diffuse, kMaxHitDistance, frame.exposure);
     addSpecular(gParams.signals, id.xy, missed.specular, kMaxHitDistance, frame.exposure);
+    float contribution = -1.0; // W · p̂ of `reservoir` once set
     if (gParams.temporal != 0)
     {
         float2 previous = previousUnjitteredPixel(frame, id.xy, gStorageTextures[gParams.motion][id.xy].xy);
@@ -154,10 +177,14 @@ void giTrace<let kGlass : bool>(uint3 id)
         {
             uint p = uint(previous.y) * frame.prevInternalExtent.x + uint(previous.x);
             DiReceiver there = unpackSurface(frame.bsdfLuts, gParams.surfaces[p].surface, frame.prevOriginDelta);
-            reservoir = temporalReuse(frame, reservoir, r, gParams.history[p], there, false, random);
+            reservoir = temporalReuse(frame, reservoir, r, gParams.history[p], there, false, random, contribution);
         }
     }
-    gParams.reservoirs[index] = reservoir;
+    if (contribution < 0.0)
+    {
+        contribution = reservoir.weight * giTarget(reservoir, r);
+    }
+    gParams.reservoirs[index] = suppressBoiling(frame, reservoir, contribution);
 }
 
 // Sparse rates (§5.2.1): the same estimator at one receiver per cell of `p.block` pixels. A miss
@@ -184,6 +211,7 @@ void giTraceSparse<let kGlass : bool>(uint3 id)
     GiMissSample miss;
     GiReservoir reservoir = initialReservoir<kGlass>(frame, r, random, miss);
     gSparse.misses[index] = packMiss(miss);
+    float contribution = -1.0; // W · p̂ of `reservoir` once set
     if (gSparse.temporal != 0)
     {
         float2 previous = previousUnjitteredPixel(frame, pixel, gStorageTextures[gSparse.motion][pixel].xy);
@@ -194,10 +222,14 @@ void giTraceSparse<let kGlass : bool>(uint3 id)
             uint c = cell.y * sparseCells(frame.prevInternalExtent, gSparse.block).x + cell.x;
             uint surface = at.y * frame.prevInternalExtent.x + at.x;
             DiReceiver there = unpackSurface(frame.bsdfLuts, gSparse.surfaces[surface].surface, frame.prevOriginDelta);
-            reservoir = temporalReuse(frame, reservoir, r, gSparse.history[c], there, true, random);
+            reservoir = temporalReuse(frame, reservoir, r, gSparse.history[c], there, true, random, contribution);
         }
     }
-    gSparse.reservoirs[index] = reservoir;
+    if (contribution < 0.0)
+    {
+        contribution = reservoir.weight * giTarget(reservoir, r);
+    }
+    gSparse.reservoirs[index] = suppressBoiling(frame, reservoir, contribution);
 }
 
 // Keep interface tracing out of the opaque kernel's register footprint and its SPIR-V (§3.1, §12).

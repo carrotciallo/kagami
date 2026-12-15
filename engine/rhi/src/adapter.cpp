@@ -157,6 +157,8 @@ bool supportsCooperativeMatrix(VkPhysicalDevice physicalDevice, const FeatureCha
 
 struct LimitsChain {
     VkPhysicalDeviceProperties2 core{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+    VkPhysicalDeviceVulkan11Properties v11{
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_PROPERTIES};
     // NOLINTNEXTLINE(bugprone-invalid-enum-default-initialization): filled by the driver.
     VkPhysicalDeviceVulkan12Properties v12{
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES};
@@ -234,7 +236,9 @@ profileChecks(const LimitsChain& limits, const FeatureChain& features,
     });
     const auto& l = limits.v12;
     const auto& core = props.limits;
-    const std::array<detail::CapabilityCheck, 8> limitChecks{{
+    constexpr VkSubgroupFeatureFlags kSubgroupOps =
+        VK_SUBGROUP_FEATURE_BALLOT_BIT | VK_SUBGROUP_FEATURE_ARITHMETIC_BIT;
+    const std::array<detail::CapabilityCheck, 9> limitChecks{{
         {"maxPushConstantsSize >= 128", core.maxPushConstantsSize >= gpu::kPushConstantSize},
         {"maxSamplerAnisotropy >= 16", core.maxSamplerAnisotropy >= 16.0F},
         {"maxDescriptorSetUpdateAfterBindSampledImages",
@@ -260,6 +264,10 @@ profileChecks(const LimitsChain& limits, const FeatureChain& features,
              gpu::kMaxSampledTextures + gpu::kMaxSamplers + (2 * gpu::kMaxStorageTextures) +
                  (2 * gpu::kMaxTextures3D) + gpu::kMaxAccelerationStructures},
         {"timestampComputeAndGraphics", core.timestampComputeAndGraphics != VK_FALSE},
+        // gi_trace's boiling filter reduces over the subgroup (docs/rendering.md §5.2).
+        {"compute subgroup ballot + arithmetic",
+         (limits.v11.subgroupSupportedStages & VK_SHADER_STAGE_COMPUTE_BIT) != 0 &&
+             (limits.v11.subgroupSupportedOperations & kSubgroupOps) == kSubgroupOps},
     }};
     checks.insert(checks.end(), limitChecks.begin(), limitChecks.end());
     return checks;
@@ -292,7 +300,8 @@ Result<void> Device::Impl::selectAdapter() {
     int bestScore = -1;
     for (VkPhysicalDevice candidate : candidates) {
         LimitsChain limits;
-        limits.core.pNext = &limits.v12;
+        limits.core.pNext = &limits.v11;
+        limits.v11.pNext = &limits.v12;
         limits.v12.pNext = &limits.acceleration;
         vkGetPhysicalDeviceProperties2(candidate, &limits.core);
         const VkPhysicalDeviceProperties& props = limits.core.properties;

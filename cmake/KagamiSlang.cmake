@@ -11,7 +11,8 @@
 # Texture2D method set, so they are needed even when a shader only calls SampleLevel().
 set(KAGAMI_SLANG_CAPABILITIES
     spvRayQueryKHR spvMeshShadingEXT spvDerivativeControl spvImageQuery spvImageGatherExtended
-    spvSparseResidency spvMinLod spvFragmentFullyCoveredEXT SPV_GOOGLE_user_type)
+    spvSparseResidency spvMinLod spvFragmentFullyCoveredEXT SPV_GOOGLE_user_type
+    subgroup_basic subgroup_ballot subgroup_arithmetic)
 list(JOIN KAGAMI_SLANG_CAPABILITIES "+" _kagami_slang_capabilities)
 
 # -fvk-use-entrypoint-name keeps source entry-point names; otherwise a single-entry module is
