@@ -794,3 +794,9 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_test(NAME platform.async_reader.pread COMMAND kagami_async_reader_tests)
     set_tests_properties(platform.async_reader.pread PROPERTIES ENVIRONMENT "KAGAMI_IO=pread")
 endif()
+
+# The Win32 IME regression replaces only the private composition-string reader.
+if(TARGET kagami_win32_window_tests)
+    target_include_directories(kagami_win32_window_tests PRIVATE
+        "${PROJECT_SOURCE_DIR}/engine/platform/src")
+endif()

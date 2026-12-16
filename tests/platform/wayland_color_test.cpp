@@ -5,6 +5,7 @@
 #include <doctest/doctest.h>
 #include <sys/eventfd.h>
 #include <sys/socket.h>
+#include <text-input-unstable-v3-server-protocol.h>
 #include <unistd.h>
 #include <wayland-client.h>
 #include <wayland-server.h>
@@ -15,6 +16,7 @@
 #include <array>
 #include <atomic>
 #include <cstdlib>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <thread>
@@ -32,7 +34,18 @@ void ignoreUint(wl_client* /*client*/, wl_resource* /*resource*/, std::uint32_t 
 // A private socket pair keeps this test independent of the desktop, Weston and a GPU.
 class Compositor {
 public:
-    Compositor(std::uint32_t version, Description description)
+    enum class ImeAction : std::uint8_t { None, Enter, Leave, Batch, StaleDone, MatchedDone };
+    struct ImeState {
+        std::string text;
+        std::array<std::int32_t, 4> rect{};
+        std::int32_t caret = 0;
+        std::uint32_t commits = 0;
+        std::uint32_t enables = 0;
+        std::uint32_t disables = 0;
+        std::uint32_t purpose = 0;
+    };
+
+    Compositor(std::uint32_t version, Description description, bool textInput = false)
         : display_(wl_display_create()), version_(version), description_(description) {
         REQUIRE(display_ != nullptr);
         std::array<int, 2> sockets{};
@@ -47,10 +60,16 @@ public:
         const auto socket = std::to_string(sockets[1]);
         // NOLINTNEXTLINE(concurrency-mt-unsafe): server thread starts below; it never reads env
         REQUIRE(setenv("WAYLAND_SOCKET", socket.c_str(), 1) == 0);
-        addGlobal(&wl_compositor_interface, 4, &compositorInterface());
+        addGlobal(&wl_compositor_interface, textInput ? 6 : 4, &compositorInterface());
         addGlobal(&xdg_wm_base_interface, 1, &shellInterface());
         addGlobal(&zxdg_decoration_manager_v1_interface, 1, &decorationManagerInterface());
-        addGlobal(&wp_color_manager_v1_interface, static_cast<int>(version), &managerInterface());
+        if (textInput) {
+            addGlobal(&wl_seat_interface, 7, &seatInterface());
+            addGlobal(&zwp_text_input_manager_v3_interface, 1, &textInputManagerInterface());
+        } else {
+            addGlobal(&wp_color_manager_v1_interface, static_cast<int>(version),
+                      &managerInterface());
+        }
         wake_ = eventfd(0, EFD_CLOEXEC);
         REQUIRE(wake_ >= 0);
         wakeSource_ = wl_event_loop_add_fd(wl_display_get_event_loop(display_), wake_,
@@ -81,6 +100,15 @@ public:
     Compositor& operator=(Compositor&&) = delete;
 
     void changePreferred() { signal(); }
+    void sendIme(ImeAction action) {
+        imeAction_.store(action);
+        signal();
+        imeAction_.wait(action);
+    }
+    [[nodiscard]] ImeState imeState() const {
+        const std::scoped_lock lock(imeMutex_);
+        return imeState_;
+    }
     [[nodiscard]] unsigned queries() const { return queries_.load(); }
     [[nodiscard]] unsigned parametricQueries() const { return parametricQueries_.load(); }
     [[nodiscard]] unsigned informationQueries() const { return informationQueries_.load(); }
@@ -100,6 +128,10 @@ private:
         REQUIRE(read(fd, &value, sizeof(value)) == static_cast<ssize_t>(sizeof(value)));
         if (server.stop_) {
             wl_display_terminate(server.display_);
+        } else if (const auto action = server.imeAction_.load(); action != ImeAction::None) {
+            server.handleImeAction(action);
+            server.imeAction_.store(ImeAction::None);
+            server.imeAction_.notify_one();
         } else {
             server.changed_ = true;
             if (server.version_ >= 2) {
@@ -150,13 +182,109 @@ private:
                     struct wl_surface_interface surface{};
                     surface.destroy = destroy;
                     surface.commit = [](wl_client*, wl_resource*) {};
+                    surface.set_buffer_scale = [](wl_client*, wl_resource*, std::int32_t) {};
                     return surface;
                 }();
-                owner(parent).resource(client, &wl_surface_interface, id, &surfaceInterface, 4);
+                auto& server = owner(parent);
+                const int version = wl_resource_get_version(parent);
+                server.surface_ =
+                    server.resource(client, &wl_surface_interface, id, &surfaceInterface, version);
+                if (version >= WL_SURFACE_PREFERRED_BUFFER_SCALE_SINCE_VERSION) {
+                    wl_surface_send_preferred_buffer_scale(server.surface_, 2);
+                }
             };
             return value;
         }();
         return interface;
+    }
+    void handleImeAction(ImeAction action) {
+        switch (action) {
+        case ImeAction::Enter:
+            zwp_text_input_v3_send_enter(ime_, surface_);
+            break;
+        case ImeAction::Leave:
+            zwp_text_input_v3_send_leave(ime_, surface_);
+            break;
+        case ImeAction::Batch:
+            // Wire ordering is intentionally different from the order required at done.
+            zwp_text_input_v3_send_preedit_string(ime_, "候", 0, 3);
+            zwp_text_input_v3_send_commit_string(ime_, "中文输入");
+            zwp_text_input_v3_send_delete_surrounding_text(ime_, 3, 3);
+            break;
+        case ImeAction::StaleDone:
+            zwp_text_input_v3_send_done(ime_, imeState_.commits - 1);
+            break;
+        case ImeAction::MatchedDone:
+            zwp_text_input_v3_send_done(ime_, imeState_.commits);
+            break;
+        case ImeAction::None:
+            break;
+        }
+        wl_display_flush_clients(display_);
+    }
+    static const struct wl_seat_interface& seatInterface() {
+        static const auto interface = [] {
+            struct wl_seat_interface seat{};
+            seat.release = destroy;
+            return seat;
+        }();
+        return interface;
+    }
+    static const struct zwp_text_input_manager_v3_interface& textInputManagerInterface() {
+        static const struct zwp_text_input_manager_v3_interface kManager{
+            .destroy = destroy,
+            .get_text_input =
+                [](wl_client* client, wl_resource* parent, std::uint32_t id, wl_resource*) {
+                    static const struct zwp_text_input_v3_interface kTextInput{
+                        .destroy = destroy,
+                        .enable =
+                            [](wl_client*, wl_resource* r) {
+                                auto& server = owner(r);
+                                const std::scoped_lock lock(server.imeMutex_);
+                                ++server.imeState_.enables;
+                            },
+                        .disable =
+                            [](wl_client*, wl_resource* r) {
+                                auto& server = owner(r);
+                                const std::scoped_lock lock(server.imeMutex_);
+                                ++server.imeState_.disables;
+                            },
+                        .set_surrounding_text =
+                            [](wl_client*, wl_resource* r, const char* text, std::int32_t cursor,
+                               std::int32_t anchor) {
+                                auto& server = owner(r);
+                                const std::scoped_lock lock(server.imeMutex_);
+                                CHECK(cursor == anchor);
+                                server.imeState_.text = text;
+                                server.imeState_.caret = cursor;
+                            },
+                        .set_text_change_cause = ignoreUint,
+                        .set_content_type =
+                            [](wl_client*, wl_resource* r, std::uint32_t, std::uint32_t purpose) {
+                                auto& server = owner(r);
+                                const std::scoped_lock lock(server.imeMutex_);
+                                server.imeState_.purpose = purpose;
+                            },
+                        .set_cursor_rectangle =
+                            [](wl_client*, wl_resource* r, std::int32_t x, std::int32_t y,
+                               std::int32_t w, std::int32_t h) {
+                                auto& server = owner(r);
+                                const std::scoped_lock lock(server.imeMutex_);
+                                server.imeState_.rect = {x, y, w, h};
+                            },
+                        .commit =
+                            [](wl_client*, wl_resource* r) {
+                                auto& server = owner(r);
+                                const std::scoped_lock lock(server.imeMutex_);
+                                ++server.imeState_.commits;
+                            },
+                    };
+                    auto& server = owner(parent);
+                    server.ime_ =
+                        server.resource(client, &zwp_text_input_v3_interface, id, &kTextInput);
+                },
+        };
+        return kManager;
     }
     static const struct xdg_wm_base_interface& shellInterface() {
         static const auto interface = [] {
@@ -320,7 +448,12 @@ private:
     wl_resource* feedback_ = nullptr;
     wl_resource* pendingDescription_ = nullptr;
     wl_event_source* wakeSource_ = nullptr;
-    std::array<Global, 4> globals_{};
+    wl_resource* surface_ = nullptr;
+    wl_resource* ime_ = nullptr;
+    std::atomic<ImeAction> imeAction_ = ImeAction::None;
+    mutable std::mutex imeMutex_;
+    ImeState imeState_;
+    std::array<Global, 5> globals_{};
     std::size_t globalCount_ = 0;
     std::optional<std::string> previousSocket_;
     std::thread thread_;
@@ -435,4 +568,106 @@ TEST_CASE("Wayland failed refresh retains the last good display information") {
         }));
         CHECK(compositor.forbiddenRequests() == 0);
     }
+}
+
+TEST_CASE("Wayland text input batches events and resumes output only at the matching serial") {
+    using namespace kagami::platform;
+    using Action = Compositor::ImeAction;
+    Compositor compositor(1, Description::Parametric, true);
+    auto window = WaylandWindow::create({});
+    REQUIRE(window.has_value());
+    drain(**window);
+    CHECK((*window)->contentScale() == 2.0);
+
+    TextInputState state{.enabled = true,
+                         .cursorRect = {12, 16, 8, 20},
+                         .purpose = TextInputPurpose::Number,
+                         .surroundingText = {},
+                         .caret = 3000};
+    for (int i = 0; i < 2000; ++i) {
+        state.surroundingText += "字";
+    }
+    (*window)->setTextInput(state);
+    drain(**window);
+    CHECK(compositor.imeState().commits == 0);
+
+    compositor.sendIme(Action::Enter);
+    drain(**window);
+    const auto initial = compositor.imeState();
+    CHECK(initial.enables == 1);
+    CHECK(initial.commits == 1);
+    CHECK(initial.purpose == ZWP_TEXT_INPUT_V3_CONTENT_PURPOSE_NUMBER);
+    CHECK((initial.rect == std::array<std::int32_t, 4>{6, 8, 4, 10}));
+    CHECK(initial.text.size() == 3999);
+    CHECK(initial.text.starts_with("字"));
+    CHECK(initial.text.ends_with("字"));
+    CHECK(initial.caret == 1998);
+
+    std::vector<WindowEvent> events;
+    const auto pollIme = [&] {
+        drain(**window);
+        events.clear();
+        REQUIRE((*window)->pollEvents(events).has_value());
+        std::vector<TextInputEvent> result;
+        for (const auto& event : events) {
+            if (const auto* text = std::get_if<TextInputEvent>(&event.payload)) {
+                result.push_back(*text);
+            }
+        }
+        return result;
+    };
+    compositor.sendIme(Action::Batch);
+    CHECK(pollIme().empty());
+
+    compositor.sendIme(Action::StaleDone);
+    const auto edits = pollIme();
+    REQUIRE(edits.size() == 3);
+    const auto* deletion = std::get_if<DeleteSurrounding>(&edits[0].change);
+    REQUIRE(deletion != nullptr);
+    CHECK(deletion->beforeBytes == 3);
+    CHECK(deletion->afterBytes == 3);
+    const auto* commit = std::get_if<Commit>(&edits[1].change);
+    REQUIRE(commit != nullptr);
+    CHECK(commit->utf8 == "中文输入");
+    const auto* preedit = std::get_if<Preedit>(&edits[2].change);
+    REQUIRE(preedit != nullptr);
+    CHECK(preedit->utf8 == "候");
+    CHECK(preedit->cursorBegin == 0);
+    CHECK(preedit->cursorEnd == 3);
+
+    state.cursorRect.x = 20;
+    (*window)->setTextInput(state);
+    state.cursorRect.x = 24;
+    (*window)->setTextInput(state);
+    drain(**window);
+    CHECK(compositor.imeState().commits == 1);
+    compositor.sendIme(Action::MatchedDone);
+    const auto cleared = pollIme();
+    REQUIRE(cleared.size() == 1);
+    const auto* empty = std::get_if<Preedit>(&cleared[0].change);
+    REQUIRE(empty != nullptr);
+    CHECK(empty->utf8.empty());
+    CHECK(empty->cursorBegin == -1);
+    CHECK(empty->cursorEnd == -1);
+    CHECK(compositor.imeState().commits == 2);
+    CHECK(compositor.imeState().rect[0] == 12);
+
+    state.purpose = TextInputPurpose::Password;
+    (*window)->setTextInput(state);
+    drain(**window);
+    CHECK(compositor.imeState().commits == 3);
+    CHECK(compositor.imeState().text.empty());
+    compositor.sendIme(Action::Leave);
+    drain(**window);
+    CHECK(compositor.imeState().disables == 1);
+    CHECK(compositor.imeState().commits == 4);
+
+    compositor.sendIme(Action::Enter);
+    drain(**window);
+    CHECK(compositor.imeState().enables == 2);
+    state.enabled = false;
+    (*window)->setTextInput(state);
+    drain(**window);
+    CHECK(compositor.imeState().disables == 2);
+    CHECK(compositor.imeState().commits == 6);
 }

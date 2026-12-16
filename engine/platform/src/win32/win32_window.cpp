@@ -3,27 +3,22 @@
 // deltas with a clipped, hidden cursor for pointer lock. Build-verified in hosted CI; runtime
 // behaviour is unverified until a Windows test machine exists (roadmap Phase 1).
 
-#include "backends.hpp"
-
-#include <kagami/platform/system.hpp>
-
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
 // Wide-character Win32 API throughout; also makes resource macros such as IDC_ARROW LPCWSTR.
 #ifndef UNICODE
 #define UNICODE
 #endif
-#include <windows.h>
+#include "backends.hpp"
+#include "win32_ime.hpp"
+
+#include <kagami/platform/system.hpp>
+
 #include <windowsx.h>
 
 #include <algorithm>
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace kagami::platform::detail {
@@ -32,6 +27,7 @@ namespace {
 
 constexpr wchar_t kWindowClass[] = L"KagamiWindow";
 constexpr double kBaseDpi = 96.0;
+CompositionStringReader compositionReader = &ImmGetCompositionStringW;
 
 std::wstring widen(std::string_view text) {
     if (text.empty()) {
@@ -43,6 +39,42 @@ std::wstring widen(std::string_view text) {
     MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), result.data(),
                         length);
     return result;
+}
+
+std::string narrow(std::wstring_view text) {
+    if (text.empty()) {
+        return {};
+    }
+    const auto count = static_cast<int>(text.size());
+    const int bytes =
+        WideCharToMultiByte(CP_UTF8, 0, text.data(), count, nullptr, 0, nullptr, nullptr);
+    std::string utf8(static_cast<std::size_t>(bytes), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, text.data(), count, utf8.data(), bytes, nullptr, nullptr);
+    return utf8;
+}
+
+std::optional<std::wstring> readComposition(HIMC context, DWORD index) {
+    const LONG bytes = compositionReader(context, index, nullptr, 0);
+    if (bytes < 0 || bytes % static_cast<LONG>(sizeof(wchar_t)) != 0) {
+        return std::nullopt;
+    }
+    std::wstring result(static_cast<std::size_t>(bytes) / sizeof(wchar_t), L'\0');
+    if (bytes > 0 &&
+        compositionReader(context, index, result.data(), static_cast<DWORD>(bytes)) != bytes) {
+        return std::nullopt;
+    }
+    return result;
+}
+
+std::int32_t utf8Cursor(std::wstring_view text, LONG position) {
+    if (position < 0) {
+        return -1;
+    }
+    auto index = std::min(text.size(), static_cast<std::size_t>(position));
+    if (index > 0 && index < text.size() && text[index] >= 0xDC00 && text[index] <= 0xDFFF) {
+        --index; // Windows reports UTF-16 code units; do not split the surrogate pair.
+    }
+    return static_cast<std::int32_t>(narrow(text.substr(0, index)).size());
 }
 
 /// Encodes one Unicode code point as UTF-8.
@@ -101,6 +133,7 @@ public:
                             instance, window.get()) == nullptr) {
             return makeError(ErrorCode::Platform, "CreateWindowExW failed");
         }
+        ImmAssociateContextEx(window->hwnd_, nullptr, 0);
         ShowWindow(window->hwnd_, SW_SHOW);
         window->updateClientSize();
         return std::unique_ptr<Window>(std::move(window));
@@ -137,6 +170,34 @@ public:
             .backend = WindowBackend::Win32, .display = instance_, .surface = hwnd_};
     }
     [[nodiscard]] WindowBackend backend() const override { return WindowBackend::Win32; }
+
+    void setTextInput(const TextInputState& state) override {
+        if (state.enabled != textInputEnabled_) {
+            textInputEnabled_ = state.enabled;
+            ImmAssociateContextEx(hwnd_, nullptr, textInputEnabled_ ? IACE_DEFAULT : 0U);
+            if (!textInputEnabled_ && std::exchange(composing_, false)) {
+                push(TextInputEvent{Preedit{}});
+            }
+        }
+        if (!textInputEnabled_) {
+            return;
+        }
+        const HIMC context = ImmGetContext(hwnd_);
+        if (context != nullptr) {
+            const auto& rect = state.cursorRect;
+            COMPOSITIONFORM composition{};
+            composition.dwStyle = CFS_POINT;
+            composition.ptCurrentPos = {rect.x, rect.y};
+            ImmSetCompositionWindow(context, &composition);
+
+            CANDIDATEFORM candidate{};
+            candidate.dwStyle = CFS_EXCLUDE;
+            candidate.ptCurrentPos = {rect.x, rect.y};
+            candidate.rcArea = {rect.x, rect.y, rect.x + rect.width, rect.y + rect.height};
+            ImmSetCandidateWindow(context, &candidate);
+            ImmReleaseContext(hwnd_, context);
+        }
+    }
 
     /// Matches the Wayland semantics: the request persists, while the lock is only active
     /// (cursor hidden and clipped, PointerLockEvent{true}) while the window has focus.
@@ -246,8 +307,26 @@ private:
             // Let Alt+F4 and other system keys keep their default behaviour.
             return std::nullopt;
         }
+        case WM_IME_STARTCOMPOSITION:
+            composing_ = textInputEnabled_;
+            return 0;
+        case WM_IME_COMPOSITION:
+            if (textInputEnabled_) {
+                onImeComposition(lParam);
+            }
+            // DefWindowProcW would forward the result as WM_IME_CHAR/WM_CHAR.
+            return 0;
+        case WM_IME_ENDCOMPOSITION:
+            if (std::exchange(composing_, false)) {
+                push(TextInputEvent{Preedit{}});
+            }
+            return 0;
+        case WM_IME_CHAR:
+            return 0;
         case WM_CHAR:
-            onChar(static_cast<wchar_t>(wParam));
+            if (!composing_) {
+                onChar(static_cast<wchar_t>(wParam));
+            }
             return 0;
         case WM_MOUSEMOVE:
             if (!locked_) {
@@ -285,6 +364,29 @@ private:
             return std::nullopt;
         default:
             return std::nullopt;
+        }
+    }
+
+    void onImeComposition(LPARAM flags) {
+        composing_ = true;
+        const HIMC context = ImmGetContext(hwnd_);
+        // A test reader can supply strings under Wine without an active IME context.
+        if (context != nullptr || compositionReader != &ImmGetCompositionStringW) {
+            if ((flags & GCS_RESULTSTR) != 0) {
+                if (const auto result = readComposition(context, GCS_RESULTSTR)) {
+                    push(TextInputEvent{Commit{narrow(*result)}});
+                }
+            }
+            if ((flags & GCS_COMPSTR) != 0) {
+                if (const auto preedit = readComposition(context, GCS_COMPSTR)) {
+                    const auto offset =
+                        utf8Cursor(*preedit, compositionReader(context, GCS_CURSORPOS, nullptr, 0));
+                    push(TextInputEvent{Preedit{narrow(*preedit), offset, offset}});
+                }
+            }
+        }
+        if (context != nullptr) {
+            ImmReleaseContext(hwnd_, context);
         }
     }
 
@@ -387,7 +489,7 @@ private:
     }
 
     void push(WindowEventPayload payload) {
-        pending_.push_back(WindowEvent{monotonicNanoseconds(), payload});
+        pending_.push_back(WindowEvent{monotonicNanoseconds(), std::move(payload)});
     }
 
     HINSTANCE instance_ = nullptr;
@@ -396,11 +498,17 @@ private:
     double scale_ = 1.0;
     bool lockRequested_ = false;
     bool locked_ = false;
+    bool textInputEnabled_ = false;
+    bool composing_ = false;
     wchar_t highSurrogate_ = 0;
     std::vector<WindowEvent> pending_;
 };
 
 } // namespace
+
+CompositionStringReader setCompositionStringReaderForTest(CompositionStringReader reader) {
+    return std::exchange(compositionReader, reader);
+}
 
 Result<std::unique_ptr<Window>> createWin32Window(const WindowDesc& desc) {
     return Win32Window::create(desc);

@@ -17,6 +17,8 @@ if(UNIX)
     include(KagamiLinuxPlatform)
     kagami_link_linux_platform(kagami_platform)
     target_link_libraries(kagami_platform PRIVATE kagami_liburing)
+elseif(WIN32)
+    target_link_libraries(kagami_platform PRIVATE imm32)
 endif()
 kagami_add_module(NAME shader_lib LAYER 0 DEPS core)
 
