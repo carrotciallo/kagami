@@ -28,6 +28,10 @@ Result<void> Renderer::Impl::gatherParticles(const FrameDesc& frame, const Vec3d
     if (frame.accumulation == Accumulation::Converge || frame.particles.empty()) {
         return {};
     }
+    // One particle draw: its mesh group count must stay within one drawMeshTasks() call.
+    if (frame.particles.size() > std::size_t{rhi::kMaxMeshTaskGroupsX} * gpu::kParticlesPerGroup) {
+        return makeError(ErrorCode::InvalidArgument, "too many particles for one frame");
+    }
     scratchParticles.reserve(frame.particles.size());
     Vec3 centroid{0.0F, 0.0F, 0.0F};
     for (const ParticleDesc& particle : frame.particles) {

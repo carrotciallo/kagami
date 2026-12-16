@@ -203,22 +203,18 @@ void Renderer::Impl::declareGeometry(bool readbackDepth) {
                                                        .depth = &depthAttachment,
                                                        .width = frameExtent.width,
                                                        .height = frameExtent.height});
-        // One draw per non-empty bucket (docs/rendering.md §8.1, §8.2): opaque then alpha
-        // cutout, each back-face culled for single-sided and unculled for double-sided
-        // instances.
-        // instance_cull fills each bucket's draw slot (cull.cpp); empty buckets are skipped.
-        for (std::size_t bucket = 0; bucket < kVisBuckets; ++bucket) {
-            const std::uint32_t first = taskOffsets[bucket];
-            if (taskOffsets[bucket + 1] == first) {
-                continue;
-            }
-            const bool masked = bucket >= visBucket(true, false);
-            const bool doubleSided = (bucket % 2U) != 0U;
+        // Draws by bucket (docs/rendering.md §8.1, §8.2): opaque then alpha cutout, each
+        // back-face culled for single-sided and unculled for double-sided instances.
+        // instance_cull fills each draw slot (cull.cpp); empty buckets have no draws.
+        for (std::size_t slot = 0; slot < visDraws.size(); ++slot) {
+            const VisDraw draw = visDraws[slot];
+            const bool masked = draw.bucket >= visBucket(true, false);
+            const bool doubleSided = (draw.bucket % 2U) != 0U;
             c.commands().bindPipeline(masked ? pipelines.visbufferMasked : pipelines.visbuffer);
             c.commands().setCullMode(doubleSided ? rhi::CullMode::None : rhi::CullMode::Back);
             c.commands().pushConstants(
-                gpu::VisBufferParams{.frame = frameAddress, .taskBase = first});
-            drawCullSlot(c, static_cast<std::uint32_t>(bucket));
+                gpu::VisBufferParams{.frame = frameAddress, .taskBase = draw.taskBase});
+            drawCullSlot(c, static_cast<std::uint32_t>(slot));
         }
         c.commands().endRendering();
     });

@@ -146,8 +146,11 @@ draw count 1) into the scene buffer; `cull_reset` copies the slots into the fram
 device-local `drawSlots` buffer, and `instance_cull` adds each visible instance's item count to
 its slot's group count with one atomic, writing its items from the slot's `taskBase` into the
 separate `tasks` buffer (one resource per access in a pass: `IndirectRead` and Task
-`StorageRead`). Slots 0–3 are the VisBuffer buckets; each translucent draw has its own slot, so
-the back-to-front order survives the culling. `MeshRecord` carries the object-space bounding
+`StorageRead`). The VisBuffer slots come first, bucket by bucket: `VK_EXT_mesh_shader` only
+guarantees 65535 groups in X per draw (#216), so a bucket is split into chunks of instances whose
+total item count stays within that, one slot and draw each (an `addMesh` cap keeps one instance
+within a draw). Each translucent draw has its own slot after them, so the back-to-front order
+survives the culling. `MeshRecord` carries the object-space bounding
 sphere (AABB center, farthest vertex). Item order inside a bucket follows the atomics; on
 Mirror-0 and the gallery's glass, foliage and particle views, Converge captures are
 bit-identical to B0, and Temporal captures differ only within B0's own run-to-run spread. The

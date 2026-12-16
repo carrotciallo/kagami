@@ -386,6 +386,11 @@ Result<MeshId> Renderer::Impl::addMesh(const MeshData& data) {
         return makeError(ErrorCode::InvalidArgument,
                          "mesh meshlets are missing or out of range: " + std::string(data.name));
     }
+    // An instance's task items go to one indirect draw (#216).
+    if (data.meshlets.size() > std::size_t{rhi::kMaxMeshTaskGroupsX} * gpu::kTaskMeshlets) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "mesh has too many meshlets for one draw: " + std::string(data.name));
+    }
 
     // One buffer: vertices | indices | meshlets | meshlet vertices | meshlet triangles.
     const std::array<std::span<const std::byte>, 5> sections{

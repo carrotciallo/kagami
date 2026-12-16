@@ -265,7 +265,9 @@ Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d
     for (auto& bucket : bucketItems) {
         bucket.clear();
     }
-    std::array<std::uint32_t, kVisBuckets> bucketTasks{};
+    for (auto& chunks : scratchBucketChunks) {
+        chunks.clear();
+    }
     tlasInstances.clear();
     translucentDraws.clear();
     transmissiveInstances = false;
@@ -319,9 +321,15 @@ Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d
                                 .blend = routing.tlasMask == gpu::kTlasMaskAlphaBlend,
                                 .distance2 = (p.x * p.x) + (p.y * p.y) + (p.z * p.z)});
         } else {
+            // A chunk's worst case must fit one draw (addMesh caps a single mesh).
+            const std::uint32_t tasks = taskItems(mesh->meshletCount);
+            auto& chunks = scratchBucketChunks[routing.bucket];
+            if (chunks.empty() || chunks.back() + tasks > rhi::kMaxMeshTaskGroupsX) {
+                chunks.push_back(0);
+            }
+            chunks.back() += tasks;
             bucketItems[routing.bucket].push_back(gpu::CullItem{
-                .instance = index, .slot = static_cast<std::uint32_t>(routing.bucket)});
-            bucketTasks[routing.bucket] += taskItems(mesh->meshletCount);
+                .instance = index, .slot = static_cast<std::uint32_t>(chunks.size() - 1)});
         }
         tlasInstances.push_back(rhi::makeInstance(transform,
                                                   device->accelerationStructureAddress(mesh->blas),
@@ -337,32 +345,41 @@ Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d
         lighting.giTrace = pipelines.giTraceGlass;
         lighting.giTraceSparse = pipelines.giTraceSparseGlass;
     }
-    // docs/geometry.md §4.1: instance_cull appends each bucket's visible instances from its base.
+    layoutCullItems();
+    return {};
+}
+
+void Renderer::Impl::layoutCullItems() {
+    auto& items = scratchCullItems;
+    // docs/geometry.md §4.1: instance_cull appends each chunk's visible instances from its base.
     std::uint32_t taskEnd = 0;
+    visDraws.clear();
     for (std::size_t b = 0; b < kVisBuckets; ++b) {
-        taskOffsets[b] = taskEnd;
-        for (gpu::CullItem item : bucketItems[b]) {
-            item.taskBase = taskEnd;
+        const auto firstSlot = static_cast<std::uint32_t>(visDraws.size());
+        for (const std::uint32_t tasks : scratchBucketChunks[b]) {
+            visDraws.push_back(VisDraw{.bucket = b, .taskBase = taskEnd});
+            taskEnd += tasks;
+        }
+        for (gpu::CullItem item : scratchBucketItems[b]) {
+            item.slot += firstSlot;
+            item.taskBase = visDraws[item.slot].taskBase;
             items.push_back(item);
         }
-        taskEnd += bucketTasks[b];
     }
-    taskOffsets[kVisBuckets] = taskEnd;
     // §9.1: back to front by bounds center; ties keep submission order. Each draw has its own
     // slot, so culling keeps the order.
     std::ranges::stable_sort(translucentDraws, std::ranges::greater{}, &TranslucentDraw::distance2);
     for (std::size_t i = 0; i < translucentDraws.size(); ++i) {
         TranslucentDraw& draw = translucentDraws[i];
         draw.taskBase = taskEnd;
-        draw.slot = static_cast<std::uint32_t>(kVisBuckets + i);
+        draw.slot = static_cast<std::uint32_t>(visDraws.size() + i);
         items.push_back(
             gpu::CullItem{.instance = draw.instance, .slot = draw.slot, .taskBase = draw.taskBase});
         taskEnd += taskItems(draw.meshletCount);
     }
     cullItemCount = static_cast<std::uint32_t>(items.size());
-    drawSlotCount = static_cast<std::uint32_t>(kVisBuckets + translucentDraws.size());
+    drawSlotCount = static_cast<std::uint32_t>(visDraws.size() + translucentDraws.size());
     taskCapacity = taskEnd;
-    return {};
 }
 
 // docs/rendering.md §14: each row maps a camera-relative point onto one local axis of the box,
@@ -484,13 +501,13 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
         !r) {
         return r;
     }
-    if (auto r = reserveBuffer(slot.drawSlots, slot.drawSlotsCapacity,
-                               rhi::BufferDesc{.size = drawSlotCount * sizeof(gpu::DrawSlot),
-                                               .usage = rhi::BufferUsage::Storage |
-                                                        rhi::BufferUsage::Indirect |
-                                                        rhi::BufferUsage::TransferDst,
-                                               .category = rhi::MemoryCategory::Geometry,
-                                               .debugName = "draw_slots"});
+    if (auto r = reserveBuffer(
+            slot.drawSlots, slot.drawSlotsCapacity,
+            rhi::BufferDesc{.size = std::max(drawSlotCount, 1U) * sizeof(gpu::DrawSlot),
+                            .usage = rhi::BufferUsage::Storage | rhi::BufferUsage::Indirect |
+                                     rhi::BufferUsage::TransferDst,
+                            .category = rhi::MemoryCategory::Geometry,
+                            .debugName = "draw_slots"});
         !r) {
         return r;
     }

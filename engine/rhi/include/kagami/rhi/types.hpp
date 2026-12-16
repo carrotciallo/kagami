@@ -73,6 +73,10 @@ using MemoryBlockHandle = Handle<MemoryBlockTag>;
 /// Frames the CPU may record ahead of GPU completion (Charter §6.1).
 inline constexpr std::uint32_t kFramesInFlight = 2;
 
+/// X task-group count per drawMeshTasks() call: the VK_EXT_mesh_shader guaranteed minimum of
+/// maxTaskWorkGroupCount[0]. Larger ranges split into several draws (#216).
+inline constexpr std::uint32_t kMaxMeshTaskGroupsX = 65535;
+
 /// Logical queues (Charter §7.2). Several logical queues may share one physical queue family.
 enum class QueueType : std::uint8_t { Graphics, AsyncCompute, Transfer };
 inline constexpr std::size_t kQueueTypeCount = 3;

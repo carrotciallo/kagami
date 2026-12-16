@@ -339,6 +339,7 @@ void CommandList::dispatch(std::uint32_t x, std::uint32_t y, std::uint32_t z) {
 void CommandList::drawMeshTasks(std::uint32_t x, std::uint32_t y, std::uint32_t z) {
     const detail::CommandListState& s = detail::openCommandList(state_, frame_);
     KAGAMI_ASSERT(s.inRendering, "drawMeshTasks() outside dynamic rendering");
+    KAGAMI_ASSERT(x <= kMaxMeshTaskGroupsX, "drawMeshTasks() X above kMaxMeshTaskGroupsX");
     vkCmdDrawMeshTasksEXT(s.commandBuffer, x, y, z);
 }
 
