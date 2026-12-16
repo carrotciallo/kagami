@@ -27,13 +27,13 @@ struct MeshBuffers {
     std::vector<std::uint32_t> indices;
 };
 
-/// Unit quad in the XY plane facing +Z (counter-clockwise seen from +Z).
-inline MeshBuffers makeQuad() {
+/// Quad of side `size` centred in the XY plane, facing +Z (counter-clockwise seen from +Z).
+inline MeshBuffers makeQuad(float size = 1.0F) {
     MeshBuffers m;
     const std::array<std::array<float, 2>, 4> corners{
         {{-0.5F, -0.5F}, {0.5F, -0.5F}, {0.5F, 0.5F}, {-0.5F, 0.5F}}};
     for (const auto& c : corners) {
-        m.vertices.push_back(gpu::MeshVertex{.position = {c[0], c[1], 0.0F},
+        m.vertices.push_back(gpu::MeshVertex{.position = {c[0] * size, c[1] * size, 0.0F},
                                              .normal = {0.0F, 0.0F, 1.0F},
                                              .tangent = {1.0F, 0.0F, 0.0F, 1.0F},
                                              .uv = {c[0] + 0.5F, 0.5F - c[1]}});
