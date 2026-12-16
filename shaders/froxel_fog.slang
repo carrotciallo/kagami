@@ -19,7 +19,10 @@
 // - fog_tiles: per froxel column, the farthest surface distance over its pixels, unprojected from
 //   the depth buffer (a quarter of the G-buffer position's bandwidth; sky: kSkyDistance).
 // - fog_integrate: front to back along each column, the closed-form transmittance of every
-//   slice and the in-scattering sigma_s L (1 - T) / sigma_t = source (1 - T) it adds.
+//   slice and the in-scattering sigma_s L (1 - T) / sigma_t = source (1 - T) it adds, with the
+//   source filtered over the 5x5 columns around it within the slice (binomial weights): a
+//   froxel's history still carries per-frame noise at its alpha, which surfaces showed as
+//   froxel-sized blotches.
 // Surfaces and the sky sample the result in remodulate (common/fog.slang applyFroxelFog).
 
 import "kagami/shader_lib/bindless.slang";
@@ -40,6 +43,8 @@ import "common/trace.slang";
 static const float kFogHistoryAlpha = 0.05;
 static const float kFogHistoryFrames = 32.0; // Age cap of the 1 / n ramp, past 1 / kFogHistoryAlpha.
 static const uint kFogHiddenPeriod = 4;
+// Binomial weights of fog_integrate's source filter.
+static const float kSourceFilter[5] = { 1.0 / 16.0, 4.0 / 16.0, 6.0 / 16.0, 4.0 / 16.0, 1.0 / 16.0 };
 // Texture mip level at indirect-ray hits: froxels are coarse.
 static const float kFogTextureLod = 4.0;
 
@@ -272,7 +277,16 @@ void fogIntegrateMain(uint3 id : SV_DispatchThreadID)
     {
         float end = froxelDistance(float(slice + 1));
         float segment = fogTransmittance(frame, direction * start, direction, end - start);
-        float3 source = gStorageTextures3D[gParams.source][uint3(id.xy, slice)].rgb;
+        float3 source = float3(0.0);
+        for (int y = -2; y <= 2; ++y)
+        {
+            for (int x = -2; x <= 2; ++x)
+            {
+                uint2 c = uint2(clamp(int2(id.xy) + int2(x, y), int2(0), int2(grid.xy) - 1));
+                source += kSourceFilter[x + 2] * kSourceFilter[y + 2] *
+                          gStorageTextures3D[gParams.source][uint3(c, slice)].rgb;
+            }
+        }
         inScattered += transmittance * source * (1.0 - segment);
         transmittance *= segment;
         gStorageTextures3D[gParams.scattering][uint3(id.xy, slice)] = float4(inScattered, transmittance);
