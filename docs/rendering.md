@@ -489,9 +489,11 @@ sky pixels already include it.
   slice is redrawn between the slice start and the surface: the camera only integrates that part
   of the slice, and behind a wall the rest is other air (outdoors, in sunlight, behind the
   gallery fog room's walls).
-- **Temporal blend**: `max(1/n, 0.05)` against the previous frame's source, `n` the frames in the
-  history (a young history averages its frames, which speeds up the multiple-scattering
-  build-up), reprojected through `prevViewProjection` from the middle of the cell's slice (along
+- **Temporal blend**: `max(4/(n+3), 0.05)`, with `n` the number of updates in the history, capped
+  at 80. Early samples lack bounces that arrive through the fog and the radiance cache. Counting
+  the previous `n−1` updates at a quarter of their weight gives the newest sample weight 1 on
+  reset and reaches the same steady blend at update 77 (17 for hidden cells at 0.2). The source
+  is reprojected through `prevViewProjection` from the middle of the cell's slice (along
   the jittered ray); rejected outside the previous froxel volume and on history resets. Read at
   the jittered depth, the trilinear history blended in the next slice. Behind a wall that slice is
   other air, and in the gallery fog room the sunlit air outside leaked into the wall cells' history
@@ -539,7 +541,7 @@ sky pixels already include it.
   |---|---|---|---|
   | band-1 lobe | 4.35 / +0.07 | 0.100 / 0.101 | – |
   | scaled up to the camera value, at most 1.5× | 5.42 / +2.88 | 0.065 / 0.067 | – |
-  | scaled up to the camera value, at most 2× (current) | 5.67 / +3.23 | 0.056 / 0.057 | 0.118 |
+  | scaled up to the camera value, at most 2× (before the warm-up change) | 5.67 / +3.23 | 0.056 / 0.057 | 0.118 |
   | scaled up to the camera value, uncapped | 5.93 / +3.57 | 0.058 / 0.059 | – |
 
   The camera value overstates the rest in every other direction: the gallery fog room (closed,
@@ -562,6 +564,19 @@ sky pixels already include it.
   without the rest in the cache. Taking it in brings view 10 Temporal256 from 8.13 to 5.67
   (bias −5.7 → +3.2) at no measurable cost. The M7 gate cannot show it: at 128×96 the cache
   trains 192 paths a frame.
+- **Warm-up after a reset** (#168): in gallery view 10, changing only the old `1/n` ramp to
+  `4/(n+3)` brought Temporal64 from RMSE 6.74 to 5.16 but raised Temporal256 from 5.67 to 6.40.
+  Giving the cache history a quarter weight too scored 4.36 / 7.37. The cache keeps its original
+  EMA. Instead, both feedback paths (multiple scattering and cache training) narrow the camera
+  peak: they multiply only the excess of the capped scale above 1 by
+  `(HG(|g|, view·u) / HG(|g|, 1))²`. This keeps the correction along the view without spreading
+  it uniformly through successive bounces. GI and specular lookups keep the full correction.
+
+  Against the shared 4096-frame Converge reference, Temporal64 now scores 5.94 (bias −3.79
+  instead of −4.84 SDR levels), Temporal256 5.04 (+2.30 instead of +3.23), with left / back wall
+  blotches unchanged at 0.48 / 0.57. M7 High / Medium score 0.05542 / 0.05602 and backlit High
+  0.10857. Two 600-frame gallery fog runs on the RX 7900 XT measured `fog_inject` at 0.785 /
+  0.790 ms, `cache_update` at 0.266 / 0.267 ms and GPU frame span at 6.845 / 6.944 ms.
 - **Converge** frames skip the froxel passes; `reference_pt` traces the fog itself (§3.3).
 - **Cost** (RX 7900 XT, `kagami_mirror0 --perf`, fog 0.03/m): `fog_tiles` 0.02 ms, `fog_inject`
   0.69 ms (0.82 ms without the hidden-froxel rate; in this view hidden froxels cost 0.18 ms at the
@@ -612,8 +627,8 @@ only further bounces from the cache.
 - Lookups always scan the full window, so evicted slots never break a probe chain.
 
 **Update**:
-- Training segments carry the froxel fog: attenuation and the NEE part of the previous frame's
-  in-scattering (§4.5, fog-lit surfaces).
+- Training segments carry the froxel fog: attenuation and the previous frame's direct and
+  indirect in-scattering (§4.5, fog-lit surfaces and warm-up).
 - `cache_update` starts one training path per 8×8 pixel tile (a random pixel, per frame), with up
   to 4 bounces; on a cache miss its last vertex continues with the same full-path miss
   continuation as `vertexIndirect` instead of depositing a one-bounce-deep tail.

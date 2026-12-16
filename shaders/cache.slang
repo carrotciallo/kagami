@@ -125,7 +125,7 @@ void cacheUpdate<let kGlass : bool>(uint3 id)
             path[k].transmittance = fogTransmittance(frame, origin, direction, reach);
             path[k].inScattered =
                 fogAlongIn(frame, gUpdate.fogSource, gUpdate.fogSourceDirection, gUpdate.fogSourceIndirect,
-                           frame.exposure / frame.exposureRatio, origin, direction, reach, float3(0.0));
+                           frame.exposure / frame.exposureRatio, origin, direction, reach, float3(0.0), true);
         }
         if (!found)
         {
