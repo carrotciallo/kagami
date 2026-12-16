@@ -778,3 +778,9 @@ foreach(_case IN ITEMS "missing4|request 4: 0 responses" "duplicate3|request 3: 
     set_tests_properties(tests.mcp_smoke_check.${_file}_exit${_exit} PROPERTIES
         PASS_REGULAR_EXPRESSION "${_expected}")
 endforeach()
+
+# The Win32 IME regression replaces only the private composition-string reader.
+if(TARGET kagami_win32_window_tests)
+    target_include_directories(kagami_win32_window_tests PRIVATE
+        "${PROJECT_SOURCE_DIR}/engine/platform/src")
+endif()

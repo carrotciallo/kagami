@@ -61,6 +61,23 @@ struct DisplayColorInfo {
     DisplayColorSource source = DisplayColorSource::Default;
 };
 
+enum class TextInputPurpose : std::uint8_t { Normal, Password, Number };
+
+struct TextInputRect {
+    std::int32_t x = 0;
+    std::int32_t y = 0;
+    std::int32_t width = 0;
+    std::int32_t height = 0;
+};
+
+struct TextInputState {
+    bool enabled = false;
+    TextInputRect cursorRect; ///< Framebuffer pixels.
+    TextInputPurpose purpose = TextInputPurpose::Normal;
+    std::string surroundingText;
+    std::uint32_t caret = 0; ///< Byte offset in surroundingText.
+};
+
 class Window {
 public:
     [[nodiscard]] static Result<std::unique_ptr<Window>> create(const WindowDesc& desc);
@@ -82,6 +99,8 @@ public:
     [[nodiscard]] virtual NativeWindowHandle nativeHandle() const = 0;
     [[nodiscard]] virtual WindowBackend backend() const = 0;
     [[nodiscard]] virtual DisplayColorInfo displayColorInfo() const { return {}; }
+
+    virtual void setTextInput(const TextInputState& state) = 0;
 
     /// Requests relative-mouse mode: the cursor is hidden and confined, and motion arrives as
     /// MouseDeltaEvent. The compositor may grant or revoke the lock later (PointerLockEvent).

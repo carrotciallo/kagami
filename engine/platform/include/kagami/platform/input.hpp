@@ -9,6 +9,7 @@
 
 #include <array>
 #include <cstdint>
+#include <string>
 #include <variant>
 
 namespace kagami::platform {
@@ -130,6 +131,26 @@ struct TextEvent {
 };
 
 /// Absolute pointer position in framebuffer pixels.
+/// Text input changes use UTF-8 byte offsets. A preedit cursor of -1 is hidden.
+struct Preedit {
+    std::string utf8;
+    std::int32_t cursorBegin = -1;
+    std::int32_t cursorEnd = -1;
+};
+
+struct Commit {
+    std::string utf8;
+};
+
+struct DeleteSurrounding {
+    std::uint32_t beforeBytes = 0;
+    std::uint32_t afterBytes = 0;
+};
+
+struct TextInputEvent {
+    std::variant<Preedit, Commit, DeleteSurrounding> change;
+};
+
 struct MouseMoveEvent {
     double x = 0.0;
     double y = 0.0;
@@ -160,8 +181,8 @@ struct PointerLockEvent {
 struct DisplayColorChanged {};
 
 using WindowEventPayload =
-    std::variant<CloseRequestedEvent, ResizeEvent, FocusEvent, KeyEvent, TextEvent, MouseMoveEvent,
-                 MouseDeltaEvent, MouseButtonEvent, ScrollEvent, PointerLockEvent,
+    std::variant<CloseRequestedEvent, ResizeEvent, FocusEvent, KeyEvent, TextEvent, TextInputEvent,
+                 MouseMoveEvent, MouseDeltaEvent, MouseButtonEvent, ScrollEvent, PointerLockEvent,
                  DisplayColorChanged>;
 
 struct WindowEvent {

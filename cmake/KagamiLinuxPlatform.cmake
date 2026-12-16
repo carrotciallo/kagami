@@ -50,6 +50,7 @@ set(_kagami_wayland_protocols
     unstable/relative-pointer/relative-pointer-unstable-v1.xml
     unstable/pointer-constraints/pointer-constraints-unstable-v1.xml
     unstable/input-timestamps/input-timestamps-unstable-v1.xml
+    unstable/text-input/text-input-unstable-v3.xml
     staging/cursor-shape/cursor-shape-v1.xml
     ${_kagami_tablet_xml})
 
@@ -80,7 +81,7 @@ foreach(_xml IN LISTS _kagami_wayland_protocols)
         COMMENT "wayland-scanner: ${_name}"
         VERBATIM)
     list(APPEND _kagami_protocol_sources "${_code}" "${_header}")
-    if(KAGAMI_BUILD_TESTS AND _name MATCHES "^(color-management-v1|xdg-shell|xdg-decoration-unstable-v1)$")
+    if(KAGAMI_BUILD_TESTS AND _name MATCHES "^(color-management-v1|xdg-shell|xdg-decoration-unstable-v1|text-input-unstable-v3)$")
         add_custom_command(
             OUTPUT "${_server_header}"
             COMMAND "${_kagami_wayland_scanner}" server-header "${_xml_abs}" "${_server_header}"

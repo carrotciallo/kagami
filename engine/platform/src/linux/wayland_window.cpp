@@ -13,6 +13,7 @@
 #include <pointer-constraints-unstable-v1-client-protocol.h>
 #include <poll.h>
 #include <relative-pointer-unstable-v1-client-protocol.h>
+#include <text-input-unstable-v3-client-protocol.h>
 #include <viewporter-client-protocol.h>
 #include <wayland-client.h>
 #include <xdg-decoration-unstable-v1-client-protocol.h>
@@ -24,6 +25,7 @@
 #include <cstdlib>
 #include <string_view>
 #include <system_error>
+#include <utility>
 
 namespace kagami::platform::detail {
 namespace {
@@ -164,6 +166,11 @@ void WaylandWindow::bindGlobal(wl_registry* registry, std::uint32_t name, const 
         };
         seat_ = static_cast<wl_seat*>(bind(&wl_seat_interface, 7));
         wl_seat_add_listener(seat_, &kSeatListener, this);
+        createTextInput();
+    } else if (iface == zwp_text_input_manager_v3_interface.name) {
+        textInputManager_ =
+            static_cast<zwp_text_input_manager_v3*>(bind(&zwp_text_input_manager_v3_interface, 1));
+        createTextInput();
     } else if (iface == zxdg_decoration_manager_v1_interface.name) {
         decorationManager_ = static_cast<zxdg_decoration_manager_v1*>(
             bind(&zxdg_decoration_manager_v1_interface, 1));
@@ -215,6 +222,8 @@ void WaylandWindow::applyScale(double scale) {
         return;
     }
     scale_ = scale;
+    textInputDirty_ = true;
+    syncTextInput();
     if (configured_) {
         const Extent extent = framebufferExtent();
         push(ResizeEvent{extent.width, extent.height, scale_});
@@ -231,11 +240,11 @@ NativeWindowHandle WaylandWindow::nativeHandle() const {
 }
 
 void WaylandWindow::push(WindowEventPayload payload) {
-    pushAt(monotonicNanoseconds(), payload);
+    pushAt(monotonicNanoseconds(), std::move(payload));
 }
 
 void WaylandWindow::pushAt(std::uint64_t timestamp, WindowEventPayload payload) {
-    pending_.push_back(WindowEvent{timestamp, payload});
+    pending_.push_back(WindowEvent{timestamp, std::move(payload)});
 }
 
 std::uint64_t WaylandWindow::takeTimestamp(std::uint64_t& pendingTimestamp) noexcept {
@@ -294,6 +303,7 @@ Result<void> WaylandWindow::pollEvents(std::vector<WindowEvent>& out) {
 
 WaylandWindow::~WaylandWindow() {
     destroyDisplayColor();
+    destroyTextInput();
     destroyInput();
     destroyDecorations();
     destroyIf(fractionalScale_, wp_fractional_scale_v1_destroy);
