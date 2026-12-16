@@ -382,10 +382,14 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     const auto& tasks = scratchTasks;
     const auto& tlasInstances = scratchTlasInstances;
     auto& meshRecords = scratchMeshes;
-    meshRecords.clear();
-    meshRecords.reserve(meshOrder.size());
+    // Removed meshes leave index holes, which no instance names.
+    std::uint32_t meshSlots = 0;
     for (const MeshId id : meshOrder) {
-        meshRecords.push_back(meshes.get(id)->record);
+        meshSlots = std::max(meshSlots, id.index() + 1);
+    }
+    meshRecords.assign(meshSlots, gpu::MeshRecord{});
+    for (const MeshId id : meshOrder) {
+        meshRecords[id.index()] = meshes.get(id)->record;
     }
     auto& materialRecords = scratchMaterials;
     auto& materialExtensions = scratchMaterialExtensions;
