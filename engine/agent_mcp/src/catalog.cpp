@@ -84,9 +84,12 @@ constexpr std::string_view kPoint =
          "Entities whose physics bodies an oriented box penetrates deeper than 1 cm.", ""},
         {"view_capture", Capability::Perception, Handler::Capture,
          "Render the view. Returns an SDR PNG, a false-color luminance PNG (bands relative to "
-         "the camera exposure) and scene luminance percentiles in nits. accumulate_frames > 1 "
-         "averages that many frames (1/N, simulation paused); p99_relative above 32 flags "
-         "over-driven highlights. max is informational only.",
+         "the camera exposure) and scene luminance percentiles in nits. The default "
+         "(accumulate_frames 1) is the real-time image players see. accumulate_frames > 1 "
+         "averages that many frames of the reference path tracer (1/N, simulation paused, no "
+         "denoiser): ground truth, but grainy below about 256 frames, so judge image quality "
+         "from the default or from 256+. p99_relative above 32 flags over-driven highlights. "
+         "max is informational only.",
          ""},
         {"script_load", Capability::SceneEdit, Handler::LoadScript,
          "Load, hot-reload or (empty source) unload a Luau script that Script components name. "

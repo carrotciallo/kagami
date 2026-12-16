@@ -130,7 +130,11 @@ edit. That is enough to replay a session (data_model.md §6).
 - scene-luminance percentiles in nits, and `non_finite_pixels`, the count of +Inf or NaN
   pixels. Those rank above every finite pixel, as false color paints them over-driven.
 
-`accumulate_frames > 1` averages frames while the simulation is paused. `p99_relative` above 32
+The default, `accumulate_frames` 1, is the real-time image players see. `accumulate_frames > 1`
+averages frames of the reference path tracer (rendering.md §3.3) while the simulation is paused,
+with no denoiser. That is ground truth, but it stays grainy below about 256 frames: a 2-frame
+capture of dense geometry shows pixel-scale black speckle that the real-time image does not have
+(#216). Judge image quality from the default or from 256 frames or more. `p99_relative` above 32
 flags over-driven highlights, such as an emissive far too bright for the exposure. An emitter
 covering under 1 % of the view does not move p99: frame it closely to check it (A9 finding,
 still open).
