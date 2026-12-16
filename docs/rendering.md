@@ -272,6 +272,13 @@ record change, and the cooker then re-cooks everything.
 - **NEE**: through the §4.1 light sampling, with no reservoir reuse. Finite-solid-angle emitters
   (rect, sphere, triangle, sky, sun cone) are MIS-weighted against BSDF hits with the power
   heuristic. Delta lights take NEE weight 1.
+- **Uniform environment**: without the atmosphere, each opaque vertex also casts one shadow ray
+  cosine-distributed about its shading normal, MIS-weighted against BSDF misses with the power
+  heuristic. Directions below the facet are mirrored as BSDF reflections are, and glass blocks the
+  ray, so light through glass stays the BSDF path's. It counts as indirect light, as the misses
+  did. In dense geometry most 2-spp vertices otherwise got no sky sample: on a packed Stress-7b
+  courtyard it cut the 2-frame error by 30 % and the black pixels from 6.5 % to 2.9 % (#216).
+  Lambertian surfaces stay exact per sample, as the white furnace checks.
 - **Alpha-blended surfaces**: stochastic transparency, which passes through with probability
   `1 − α`. This is the unbiased counterpart of blending.
 - **Refractive surfaces**: full interfaces, with the same caustics rule as §9.5.
