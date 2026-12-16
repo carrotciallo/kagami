@@ -2,7 +2,9 @@
 #include "cook_procmesh.hpp"
 
 #include "json_members.hpp"
+#include "terrain_mesh.hpp"
 
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <format>
@@ -28,6 +30,37 @@ namespace {
 
 [[nodiscard]] bool unitColor(const Vec3& c) {
     return unit(c.x) && unit(c.y) && unit(c.z);
+}
+
+[[nodiscard]] Result<runtime::MeshBuffers> denseMesh(const yyjson_val* recipe,
+                                                     std::string_view shape) {
+    constexpr std::array kShapes{
+        std::pair{"rock", TerrainShape::Rock},
+        std::pair{"column", TerrainShape::Column},
+        std::pair{"arch", TerrainShape::Arch},
+        std::pair{"terrain", TerrainShape::Terrain},
+    };
+    for (const auto& [name, kind] : kShapes) {
+        if (shape != name) {
+            continue;
+        }
+        const bool isRock = kind == TerrainShape::Rock;
+        Members m(recipe, std::string(shape), {"shape", "material", "density", "seed"});
+        const float density = m.number("density", isRock ? 4.0F : 32.0F);
+        const float seed = m.number("seed", 1.0F);
+        if (auto valid = m.result(); !valid) {
+            return std::unexpected(valid.error());
+        }
+        if (!std::isfinite(density) || !std::isfinite(seed) || density < (isRock ? 0.0F : 4.0F) ||
+            density > (isRock ? 7.0F : 547.0F) || std::trunc(density) != density || seed < 0.0F ||
+            seed > 16777215.0F || std::trunc(seed) != seed) {
+            return makeError(ErrorCode::InvalidArgument, "invalid procedural mesh density or seed");
+        }
+        return makeTerrainMesh(kind, static_cast<std::uint32_t>(density),
+                               static_cast<std::uint32_t>(seed));
+    }
+    return makeError(ErrorCode::InvalidArgument,
+                     std::format("unknown procedural shape '{}'", shape));
 }
 
 } // namespace
@@ -100,8 +133,7 @@ Result<runtime::MeshBuffers> procMesh(const yyjson_val* recipe) {
         const Members m(recipe, std::string(shape), {"shape", "material"});
         return checked(m, runtime::makePanel());
     }
-    return makeError(ErrorCode::InvalidArgument,
-                     std::format("unknown procedural shape '{}'", shape));
+    return denseMesh(recipe, shape);
 }
 
 Result<runtime::cooked::Material> procMaterial(const yyjson_val* material) {
