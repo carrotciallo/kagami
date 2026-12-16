@@ -157,15 +157,18 @@ void appendLineItem(const Context& ctx, TextLayoutLine& line, const CachedItem& 
         (item.end == cached.item.end || item.end == visible.end)) {
         auto glyphs = std::span(cached.glyphs);
         if (item.begin != cached.item.begin || item.end != cached.item.end) {
-            // Clusters are monotone in visual order even when RTL makes them decrease.
-            while (!glyphs.empty() && (glyphs.front().glyph.cluster < item.begin ||
-                                       glyphs.front().glyph.cluster >= item.end)) {
-                glyphs = glyphs.subspan(1);
-            }
-            while (!glyphs.empty() && (glyphs.back().glyph.cluster < item.begin ||
-                                       glyphs.back().glyph.cluster >= item.end)) {
-                glyphs = glyphs.first(glyphs.size() - 1);
-            }
+            // Clusters are visually monotone; keep long wrapped items cheap to slice.
+            const bool rtl = (item.level & 1U) != 0;
+            const auto key = [rtl](const detail::ItemGlyph& glyph) {
+                return rtl ? -static_cast<std::int64_t>(glyph.glyph.cluster)
+                           : static_cast<std::int64_t>(glyph.glyph.cluster);
+            };
+            const auto begin = static_cast<std::int64_t>(item.begin);
+            const auto end = static_cast<std::int64_t>(item.end);
+            const auto first = std::ranges::lower_bound(glyphs, rtl ? 1 - end : begin, {}, key);
+            const auto last =
+                std::ranges::lower_bound(first, glyphs.end(), rtl ? 1 - begin : end, {}, key);
+            glyphs = std::span(first, last);
         }
         appendItem(ctx, line, item, glyphs);
         return;
@@ -411,6 +414,9 @@ std::optional<TextCaret> TextLayout::caretAt(std::uint32_t byteOffset,
                                              CaretAffinity affinity) const {
     std::optional<TextCaret> other;
     for (std::size_t line = 0; line < lines.size(); ++line) {
+        if (byteOffset < lines[line].beginByte || byteOffset > lines[line].endByte) {
+            continue;
+        }
         for (const auto& stop : lines[line].carets) {
             if (stop.byteOffset == byteOffset) {
                 const TextCaret caret{.line = line, .stop = stop};

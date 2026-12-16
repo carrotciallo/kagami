@@ -89,7 +89,7 @@ struct TextStyleRun {
     std::uint32_t beginByte = 0;
     std::uint32_t endByte = 0;
     TextStyle style;
-    std::span<const FontId> fallback{};
+    std::span<const FontId> fallback;
 };
 
 struct LayoutGlyph {
@@ -125,6 +125,7 @@ struct TextLayout {
     std::vector<TextLayoutLine> lines;
 
     /// Closest visual stop; coordinates are relative to the layout's top-left.
+    /// Equal-distance stops are resolved by visual order.
     [[nodiscard]] TextCaret hitTest(float x, float y) const;
     /// Returns nullopt for a byte inside a grapheme. Prefers the requested affinity.
     [[nodiscard]] std::optional<TextCaret>

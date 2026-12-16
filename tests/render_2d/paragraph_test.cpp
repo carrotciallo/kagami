@@ -48,6 +48,16 @@ const Fonts& fonts() {
     return instance;
 }
 
+r2d::TextCaret requireCaret(const r2d::TextLayout& layout, std::uint32_t byte,
+                            r2d::CaretAffinity affinity = r2d::CaretAffinity::Downstream) {
+    const auto found = layout.caretAt(byte, affinity);
+    if (found.has_value()) {
+        return *found;
+    }
+    FAIL("missing caret at byte " << byte);
+    return {};
+}
+
 } // namespace
 
 TEST_CASE("Chinese kinsoku keeps closing punctuation with the preceding character") {
@@ -107,18 +117,15 @@ TEST_CASE("Caret hit testing round trips and keeps wrap affinity") {
     const auto result = fonts().layout("cat dog", 35.0F);
     REQUIRE(result.lines.size() == 2);
     REQUIRE(result.lines[0].endByte == 4);
-    const auto upstream = result.caretAt(4, r2d::CaretAffinity::Upstream);
-    const auto downstream = result.caretAt(4);
-    REQUIRE(upstream.has_value());
-    REQUIRE(downstream.has_value());
-    CHECK(upstream->line == 0);
-    CHECK(downstream->line == 1);
+    const auto upstream = requireCaret(result, 4, r2d::CaretAffinity::Upstream);
+    const auto downstream = requireCaret(result, 4);
+    CHECK(upstream.line == 0);
+    CHECK(downstream.line == 1);
     for (const auto byte : {0U, 1U, 2U, 3U, 4U, 5U, 6U, 7U}) {
-        const auto caret = result.caretAt(byte);
-        REQUIRE(caret.has_value());
-        const auto hit = result.hitTest(caret->stop.x, result.lines[caret->line].baselineY);
+        const auto caret = requireCaret(result, byte);
+        const auto hit = result.hitTest(caret.stop.x, result.lines[caret.line].baselineY);
         CHECK(hit.stop.byteOffset == byte);
-        CHECK(hit.line == caret->line);
+        CHECK(hit.line == caret.line);
     }
 }
 
