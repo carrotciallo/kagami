@@ -800,3 +800,20 @@ if(TARGET kagami_win32_window_tests)
     target_include_directories(kagami_win32_window_tests PRIVATE
         "${PROJECT_SOURCE_DIR}/engine/platform/src")
 endif()
+
+# Paragraph layout is CPU-only. Run upstream Unicode conformance using its exact pinned data.
+add_executable(kagami_paragraph_tests render_2d/paragraph_test.cpp)
+target_link_libraries(kagami_paragraph_tests PRIVATE kagami::render_2d doctest::doctest_with_main)
+target_compile_definitions(kagami_paragraph_tests PRIVATE
+    KAGAMI_FONT_DIR="${PROJECT_SOURCE_DIR}/assets/fonts")
+kagami_configure_target(kagami_paragraph_tests)
+add_test(NAME render_2d.paragraph COMMAND kagami_paragraph_tests)
+
+# The upstream test driver also references word-break APIs, which the engine does not link.
+add_executable(kagami_libunibreak_conformance
+    "${KAGAMI_LIBUNIBREAK_DIR}/tests.c" "${KAGAMI_LIBUNIBREAK_DIR}/wordbreak.c")
+target_link_libraries(kagami_libunibreak_conformance PRIVATE kagami_libunibreak)
+add_test(NAME render_2d.line_break_conformance COMMAND kagami_libunibreak_conformance l LineBreakTest.txt)
+add_test(NAME render_2d.grapheme_break_conformance COMMAND kagami_libunibreak_conformance g GraphemeBreakTest.txt)
+set_tests_properties(render_2d.line_break_conformance render_2d.grapheme_break_conformance
+    PROPERTIES WORKING_DIRECTORY "${KAGAMI_LIBUNIBREAK_DIR}")

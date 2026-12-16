@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// One line of text: UTF-8 validation, bidi runs (SheenBidi), script runs, per-character font
-// fallback, then one HarfBuzz call per (bidi run x script run x font run) segment.
+// Shared logical text itemization and HarfBuzz shaping; visual single-line API.
+
+#include "shaping.hpp"
 
 #include "font_library.hpp"
 
@@ -12,6 +13,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -21,15 +23,14 @@
 #include <vector>
 
 namespace kagami::render_2d {
-namespace {
-
-struct Codepoint {
-    std::uint32_t offset = 0; ///< Byte offset in the text.
-    char32_t value = 0;
-};
+namespace detail {
 
 // Decodes UTF-8, rejecting overlong forms, surrogates and values above U+10FFFF.
 std::optional<std::vector<Codepoint>> decodeUtf8(std::string_view text) {
+    // HarfBuzz accepts source lengths in int even on 64-bit hosts.
+    if (text.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+        return std::nullopt;
+    }
     std::vector<Codepoint> out;
     out.reserve(text.size());
     std::size_t i = 0;
@@ -75,6 +76,8 @@ std::optional<std::vector<Codepoint>> decodeUtf8(std::string_view text) {
     return out;
 }
 
+namespace {
+
 // Characters that render as part of the character before them.
 bool attachesToPrevious(char32_t c) {
     if (c == 0x200C || c == 0x200D || (c >= 0xFE00 && c <= 0xFE0F) ||
@@ -86,28 +89,6 @@ bool attachesToPrevious(char32_t c) {
     return category == HB_UNICODE_GENERAL_CATEGORY_NON_SPACING_MARK ||
            category == HB_UNICODE_GENERAL_CATEGORY_SPACING_MARK ||
            category == HB_UNICODE_GENERAL_CATEGORY_ENCLOSING_MARK;
-}
-
-// The font of every codepoint: the first in `fallback` with a glyph, else the previous
-// character's font, else the first font (.notdef).
-std::vector<FontId> chooseFonts(const FontLibrary& fonts, std::span<const FontId> fallback,
-                                std::span<const Codepoint> codepoints) {
-    std::vector<FontId> chosen(codepoints.size(), fallback.front());
-    for (std::size_t i = 0; i < codepoints.size(); ++i) {
-        const char32_t c = codepoints[i].value;
-        if (i > 0 && attachesToPrevious(c)) {
-            chosen[i] = chosen[i - 1];
-            continue;
-        }
-        const auto found =
-            std::ranges::find_if(fallback, [&](FontId f) { return fonts.hasGlyph(f, c); });
-        if (found != fallback.end()) {
-            chosen[i] = *found;
-        } else if (i > 0) {
-            chosen[i] = chosen[i - 1];
-        }
-    }
-    return chosen;
 }
 
 struct ScriptRun {
@@ -131,122 +112,162 @@ std::vector<ScriptRun> scriptRuns(const SBCodepointSequence& sequence) {
     return runs;
 }
 
-struct Segment {
-    std::uint32_t offset = 0;
-    std::uint32_t end = 0;
-    FontId font{};
-    hb_script_t script = HB_SCRIPT_COMMON;
-};
-
-// Splits the bidi run [offset, end) where the script or the font changes, in logical order.
-std::vector<Segment> splitRun(std::uint32_t offset, std::uint32_t end,
-                              std::span<const Codepoint> codepoints, std::span<const FontId> chosen,
-                              std::span<const ScriptRun> scripts) {
-    std::vector<Segment> segments;
-    std::size_t script = 0;
-    for (std::size_t i = 0; i < codepoints.size(); ++i) {
-        const std::uint32_t at = codepoints[i].offset;
-        if (at < offset || at >= end) {
-            continue;
-        }
-        while (script + 1 < scripts.size() && scripts[script].end <= at) {
-            ++script;
-        }
-        const hb_script_t s = scripts.empty() ? HB_SCRIPT_COMMON : scripts[script].script;
-        if (segments.empty() || segments.back().font != chosen[i] || segments.back().script != s) {
-            if (!segments.empty()) {
-                segments.back().end = at;
-            }
-            segments.push_back(Segment{.offset = at, .end = end, .font = chosen[i], .script = s});
-        }
+FontId chooseFont(const FontLibrary& fonts, std::span<const FontId> fallback, char32_t cp,
+                  std::optional<FontId> previous) {
+    if (previous && attachesToPrevious(cp)) {
+        return *previous;
     }
-    return segments;
+    const auto found =
+        std::ranges::find_if(fallback, [&](FontId f) { return fonts.hasGlyph(f, cp); });
+    return found != fallback.end() ? *found : previous.value_or(fallback.front());
 }
 
-struct SbDeleter {
-    void operator()(SBAlgorithmRef p) const noexcept { SBAlgorithmRelease(p); }
-    void operator()(SBParagraphRef p) const noexcept { SBParagraphRelease(p); }
-    void operator()(SBLineRef p) const noexcept { SBLineRelease(p); }
-};
+std::size_t styleAt(std::span<const TextStyleRun> styles, std::uint32_t byte) {
+    const auto it = std::ranges::upper_bound(styles, byte, {}, &TextStyleRun::endByte);
+    return it != styles.end() && it->beginByte <= byte
+               ? static_cast<std::size_t>(it - styles.begin()) + 1
+               : 0;
+}
 
-struct HbBufferDeleter {
-    void operator()(hb_buffer_t* buffer) const noexcept { hb_buffer_destroy(buffer); }
-};
+bool sameItem(const TextItem& a, const TextItem& b) {
+    return a.font == b.font && a.script == b.script && a.level == b.level &&
+           a.styleIndex == b.styleIndex;
+}
 
 } // namespace
+
+std::vector<TextItem> itemize(const FontLibrary& fonts, std::span<const FontId> fallback,
+                              std::span<const TextStyleRun> styles, TextStyle baseStyle,
+                              std::span<const Codepoint> codepoints,
+                              const SBCodepointSequence& sequence, SBParagraphRef paragraph) {
+    const auto begin = static_cast<std::uint32_t>(SBParagraphGetOffset(paragraph));
+    const auto end = begin + static_cast<std::uint32_t>(SBParagraphGetLength(paragraph));
+    const std::span levels(SBParagraphGetLevelsPtr(paragraph), end - begin);
+    const auto source =
+        std::string_view(static_cast<const char*>(sequence.stringBuffer), sequence.stringLength);
+    const auto paragraphText = source.substr(begin, end - begin);
+    const SBCodepointSequence paragraphSequence{.stringEncoding = SBStringEncodingUTF8,
+                                                .stringBuffer = paragraphText.data(),
+                                                .stringLength = paragraphText.size()};
+    const std::vector<ScriptRun> scripts = scriptRuns(paragraphSequence);
+    std::size_t script = 0;
+    std::vector<TextItem> items;
+    const auto first = std::ranges::lower_bound(codepoints, begin, {}, &Codepoint::offset);
+    for (auto it = first; it != codepoints.end() && it->offset < end; ++it) {
+        const std::uint32_t at = it->offset;
+        while (script + 1 < scripts.size() && scripts[script].end <= at - begin) {
+            ++script;
+        }
+        const std::size_t index = styleAt(styles, at);
+        const TextStyleRun* style = index != 0 ? &styles[index - 1] : nullptr;
+        const auto chain =
+            style != nullptr && !style->fallback.empty() ? style->fallback : fallback;
+        const auto previous = !items.empty() && items.back().styleIndex == index
+                                  ? std::optional(items.back().font)
+                                  : std::nullopt;
+        const TextItem next{.begin = at,
+                            .end = end,
+                            .font = chooseFont(fonts, chain, it->value, previous),
+                            .script = scripts.empty() ? HB_SCRIPT_COMMON : scripts[script].script,
+                            .level = levels[at - begin],
+                            .style = style != nullptr ? style->style : baseStyle,
+                            .styleIndex = index};
+        if (!items.empty()) {
+            if (sameItem(items.back(), next)) {
+                continue;
+            }
+            items.back().end = at;
+        }
+        items.push_back(next);
+    }
+    return items;
+}
+
+std::vector<ItemGlyph> shapeItem(const FontLibrary& fonts, const TextItem& item,
+                                 std::string_view text, std::uint32_t contextBegin,
+                                 std::uint32_t contextEnd, hb_buffer_t* buffer) {
+    const LoadedFont& font = fonts.impl().font(item.font);
+    const float scale = item.style.pixelSize / static_cast<float>(font.unitsPerEm);
+    hb_buffer_clear_contents(buffer);
+    const auto context = text.substr(contextBegin, contextEnd - contextBegin);
+    hb_buffer_add_utf8(buffer, context.data(), static_cast<int>(context.size()),
+                       item.begin - contextBegin, static_cast<int>(item.end - item.begin));
+    hb_buffer_set_direction(buffer, (item.level & 1U) != 0 ? HB_DIRECTION_RTL : HB_DIRECTION_LTR);
+    hb_buffer_set_script(buffer, item.script);
+    hb_buffer_guess_segment_properties(buffer);
+    hb_shape(font.font.get(), buffer, nullptr, 0);
+
+    unsigned int count = 0;
+    const hb_glyph_info_t* infoData = hb_buffer_get_glyph_infos(buffer, &count);
+    const std::span infos(infoData, count);
+    const std::span positions(hb_buffer_get_glyph_positions(buffer, nullptr), count);
+    std::vector<ItemGlyph> glyphs;
+    glyphs.reserve(count);
+    for (std::size_t index = 0; index < infos.size(); ++index) {
+        glyphs.push_back(ItemGlyph{
+            .glyph = ShapedGlyph{.font = item.font,
+                                 .glyph = infos[index].codepoint,
+                                 .cluster = contextBegin + infos[index].cluster,
+                                 .x = static_cast<float>(positions[index].x_offset) * scale,
+                                 .y = -static_cast<float>(positions[index].y_offset) * scale,
+                                 .advance = static_cast<float>(positions[index].x_advance) * scale},
+            .unsafeToBreak = (hb_glyph_info_get_glyph_flags(&infos[index]) &
+                              HB_GLYPH_FLAG_UNSAFE_TO_BREAK) != 0});
+    }
+    return glyphs;
+}
+
+} // namespace detail
 
 Result<ShapedLine> shapeLine(const FontLibrary& fonts, std::span<const FontId> fallback,
                              std::string_view text, float pixelSize) {
     KAGAMI_ASSERT(!fallback.empty(), "shapeLine needs at least one font");
     ShapedLine line;
     line.metrics = fonts.metrics(fallback.front(), pixelSize);
-    const auto codepoints = decodeUtf8(text);
+    const auto codepoints = detail::decodeUtf8(text);
     if (!codepoints) {
-        return makeError(ErrorCode::InvalidArgument, "text is not valid UTF-8");
+        return makeError(ErrorCode::InvalidArgument, "text is not valid UTF-8 or is too large");
     }
     if (codepoints->empty()) {
         return line;
     }
-    const std::vector<FontId> chosen = chooseFonts(fonts, fallback, *codepoints);
-
     const SBCodepointSequence sequence{.stringEncoding = SBStringEncodingUTF8,
                                        .stringBuffer = text.data(),
                                        .stringLength = text.size()};
-    const std::unique_ptr<std::remove_pointer_t<SBAlgorithmRef>, SbDeleter> algorithm(
-        SBAlgorithmCreate(&sequence));
-    const std::unique_ptr<std::remove_pointer_t<SBParagraphRef>, SbDeleter> paragraph(
+    const detail::BidiAlgorithm algorithm(SBAlgorithmCreate(&sequence));
+    const detail::BidiParagraph paragraph(
         SBAlgorithmCreateParagraph(algorithm.get(), 0, text.size(), SBLevelDefaultLTR));
     if (SBParagraphGetLength(paragraph.get()) != text.size()) {
         return makeError(ErrorCode::InvalidArgument, "shapeLine takes one line: the text has a "
                                                      "paragraph separator");
     }
-    const std::unique_ptr<std::remove_pointer_t<SBLineRef>, SbDeleter> bidiLine(
-        SBParagraphCreateLine(paragraph.get(), 0, text.size()));
-    const std::vector<ScriptRun> scripts = scriptRuns(sequence);
-
-    const std::unique_ptr<hb_buffer_t, HbBufferDeleter> buffer(hb_buffer_create());
-    float pen = 0.0F;
+    const auto items = detail::itemize(fonts, fallback, {}, TextStyle{.pixelSize = pixelSize},
+                                       *codepoints, sequence, paragraph.get());
+    const detail::BidiLine bidiLine(SBParagraphCreateLine(paragraph.get(), 0, text.size()));
+    const detail::ShapingBuffer buffer(hb_buffer_create());
     const std::span runs(SBLineGetRunsPtr(bidiLine.get()), SBLineGetRunCount(bidiLine.get()));
-    for (const SBRun& run : runs) { // Visual order.
-        const bool rtl = (run.level & 1U) != 0;
-        std::vector<Segment> segments = splitRun(
-            static_cast<std::uint32_t>(run.offset),
-            static_cast<std::uint32_t>(run.offset + run.length), *codepoints, chosen, scripts);
-        if (rtl) {
-            std::ranges::reverse(segments);
-        }
-        for (const Segment& segment : segments) {
-            const LoadedFont& font = fonts.impl().font(segment.font);
-            const float scale = pixelSize / static_cast<float>(font.unitsPerEm);
-            hb_buffer_clear_contents(buffer.get());
-            // The whole text is context, so shaping across segment edges stays correct.
-            hb_buffer_add_utf8(buffer.get(), text.data(), static_cast<int>(text.size()),
-                               segment.offset, static_cast<int>(segment.end - segment.offset));
-            hb_buffer_set_direction(buffer.get(), rtl ? HB_DIRECTION_RTL : HB_DIRECTION_LTR);
-            hb_buffer_set_script(buffer.get(), segment.script);
-            hb_buffer_guess_segment_properties(buffer.get());
-            hb_shape(font.font.get(), buffer.get(), nullptr, 0);
-
-            // Separate statements: argument evaluation order is unspecified, so `count` must be
-            // set by the call before it sizes the span.
-            unsigned int count = 0;
-            const hb_glyph_info_t* infoData = hb_buffer_get_glyph_infos(buffer.get(), &count);
-            const std::span infos(infoData, count);
-            const std::span positions(hb_buffer_get_glyph_positions(buffer.get(), nullptr), count);
-            for (std::size_t g = 0; g < infos.size(); ++g) {
-                const float advance = static_cast<float>(positions[g].x_advance) * scale;
-                line.glyphs.push_back(
-                    ShapedGlyph{.font = segment.font,
-                                .glyph = infos[g].codepoint,
-                                .cluster = infos[g].cluster,
-                                .x = pen + (static_cast<float>(positions[g].x_offset) * scale),
-                                .y = -static_cast<float>(positions[g].y_offset) * scale,
-                                .advance = advance});
-                pen += advance;
+    for (const SBRun& run : runs) {
+        const auto append = [&](const detail::TextItem& source) {
+            if (source.end <= run.offset || source.begin >= run.offset + run.length) {
+                return;
             }
+            auto item = source;
+            item.begin = std::max(item.begin, static_cast<std::uint32_t>(run.offset));
+            item.end = std::min(item.end, static_cast<std::uint32_t>(run.offset + run.length));
+            item.level = run.level;
+            for (auto& shaped : detail::shapeItem(
+                     fonts, item, text, 0, static_cast<std::uint32_t>(text.size()), buffer.get())) {
+                shaped.glyph.x += line.width;
+                line.width += shaped.glyph.advance;
+                line.glyphs.push_back(shaped.glyph);
+            }
+        };
+        if ((run.level & 1U) != 0) {
+            std::ranges::for_each(items | std::views::reverse, append);
+        } else {
+            std::ranges::for_each(items, append);
         }
     }
-    line.width = pen;
     return line;
 }
 

@@ -505,7 +505,21 @@ FetchContent_Declare(kagami_msdfgen
     URL_HASH SHA256=ad381b09ef61af235690ea96eefafd01fd35f5163bcb6ad73db7904997675b71
     DOWNLOAD_EXTRACT_TIMESTAMP ON
     SOURCE_SUBDIR _kagami_sources_only)
-FetchContent_MakeAvailable(kagami_harfbuzz kagami_sheenbidi kagami_msdfgen)
+# libunibreak 8.0.1 (zlib): UAX #14 and #29, approved 2026-12-16 (docs/ui.md §4.3).
+FetchContent_Declare(kagami_libunibreak
+    URL "https://codeload.github.com/adah1972/libunibreak/tar.gz/refs/tags/libunibreak_8_0_1"
+    URL_HASH SHA256=96e9074daf1f45ae9ddf461b5a9801991a6fe8b2025ea786486e0e023c34a2c5
+    DOWNLOAD_NAME "libunibreak-8.0.1.tar.gz"
+    DOWNLOAD_EXTRACT_TIMESTAMP ON
+    SOURCE_SUBDIR _kagami_sources_only)
+FetchContent_MakeAvailable(kagami_harfbuzz kagami_sheenbidi kagami_msdfgen kagami_libunibreak)
+
+set(KAGAMI_LIBUNIBREAK_DIR "${kagami_libunibreak_SOURCE_DIR}/src")
+set(_kagami_unibreak_sources unibreakbase.c unibreakdef.c linebreak.c linebreakdata.c
+    linebreakdef.c eastasianwidthdef.c emojidef.c graphemebreak.c)
+list(TRANSFORM _kagami_unibreak_sources PREPEND "${KAGAMI_LIBUNIBREAK_DIR}/")
+add_library(kagami_libunibreak STATIC ${_kagami_unibreak_sources})
+target_include_directories(kagami_libunibreak SYSTEM PUBLIC "${KAGAMI_LIBUNIBREAK_DIR}")
 
 add_library(kagami_harfbuzz STATIC "${kagami_harfbuzz_SOURCE_DIR}/src/harfbuzz.cc")
 target_include_directories(kagami_harfbuzz SYSTEM PUBLIC "${kagami_harfbuzz_SOURCE_DIR}/src")
