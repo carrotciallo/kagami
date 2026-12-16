@@ -480,7 +480,7 @@ struct FrameConstants {
     std::uint32_t fogSource; ///< With kFrameFroxelFog: gSampledTextures3D slot, albedo times the in-scattered radiance towards the camera (rgb, exposed) per froxel.
     std::uint32_t fogSampler; ///< With kFrameFroxelFog: linear, clamp-to-edge sampler for the fog volumes.
     std::uint32_t fogSourceDirection; ///< With kFrameFroxelFog: gSampledTextures3D slot, the luminance bands of albedo times the NEE light per froxel (xyz: band 1, w: band 0, exposed), which turn fogSource towards other directions (docs/rendering.md §4.5).
-    std::uint32_t fogSourceIndirect; ///< With kFrameFroxelFog: gSampledTextures3D slot, the band-0 luminance (r, exposed) of albedo times the indirect and multiply scattered light per froxel, its average over directions (docs/rendering.md §4.5).
+    std::uint32_t fogSourceIndirect; ///< With kFrameFroxelFog: gSampledTextures3D slot, the luminance bands of albedo times the indirect and multiply scattered light per froxel (xyz: band 1, w: band 0, exposed) (docs/rendering.md §4.5).
 };
 
 static_assert(kIsGpuPod<FrameConstants>);

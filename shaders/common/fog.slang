@@ -149,20 +149,30 @@ float fogNeeToward(float g, float4 bands, float3 u)
 }
 
 // The fog source that leaves a froxel back along a ray of direction `u` (§4.5), from its source
-// towards the camera `camera` along `view`, the luminance bands of its NEE light and the luminance
-// average over directions of its indirect light `indirect`: the NEE part takes its lobe towards u;
-// the rest (indirect and multiple scattering, far smoother in direction) keeps its value towards
-// the camera, but no less than that average: the camera direction can miss indirect light that
-// other directions see (backlit fog). The color is the camera source's. `neeOnly` leaves the rest
-// out.
-float3 fogSourceToward(float g, float3 camera, float4 nee, float indirect, float3 view, float3 u, bool neeOnly)
+// towards the camera `camera` along `view` and the luminance bands (xyz: band-1 vector b, w: band 0
+// l0) of its NEE light `nee` and of its indirect light `indirect`: the NEE part takes its lobe
+// towards u (fogNeeToward); the rest (indirect and multiple scattering) is the band-1 lobe
+// l0 + g b.u of the phase function. Band 1 flattens a forward peak, so where the exact rest
+// towards the camera exceeds the lobe's value along `view`, the lobe scales up to meet it. The
+// color is the camera source's. `neeOnly` leaves the rest out.
+float3 fogSourceToward(float g, float3 camera, float4 nee, float4 indirect, float3 view, float3 u, bool neeOnly)
 {
     float l = luminance(camera);
     if (l <= 0.0)
     {
         return float3(0.0);
     }
-    float rest = neeOnly ? 0.0 : max(l - fogNeeToward(g, nee, view), indirect);
+    float rest = 0.0;
+    if (!neeOnly)
+    {
+        rest = max(indirect.w + g * dot(indirect.xyz, u), 0.0);
+        float atView = indirect.w + g * dot(indirect.xyz, view);
+        float cameraRest = l - fogNeeToward(g, nee, view);
+        if (atView > 0.0 && cameraRest > atView)
+        {
+            rest *= cameraRest / atView;
+        }
+    }
     return camera * ((rest + fogNeeToward(g, nee, u)) / l);
 }
 
@@ -175,10 +185,10 @@ float3 sampleFogSource(FrameConstants* frame, uint source, uint nee, uint indire
     float3 camera = gSampledTextures3D[NonUniformResourceIndex(source)].SampleLevel(s, uvw, 0.0).rgb;
     float4 n = gSampledTextures3D[NonUniformResourceIndex(nee)].SampleLevel(s, uvw, 0.0);
     bool neeOnly = indirect == kNoFogVolume;
-    float i = 0.0;
+    float4 i = float4(0.0);
     if (!neeOnly)
     {
-        i = gSampledTextures3D[NonUniformResourceIndex(indirect)].SampleLevel(s, uvw, 0.0).r;
+        i = gSampledTextures3D[NonUniformResourceIndex(indirect)].SampleLevel(s, uvw, 0.0);
     }
     return fogSourceToward(frame.fogG, camera, n, i, normalize(q), u, neeOnly);
 }
