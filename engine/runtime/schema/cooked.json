@@ -2,7 +2,7 @@
   "module": "runtime",
   "name": "cooked",
   "namespace": "kagami::runtime::cooked",
-  "version": 5,
+  "version": 6,
   "doc": [
     "Fixed-size records of the cooked asset formats (docs/data_model.md §4). Files are",
     "little-endian: a FileHeader, then format-specific records written with the generated",
@@ -21,6 +21,7 @@
     {"name": "kMeshMagic", "type": "uint32", "value": 1213418827, "doc": "'KMSH'."},
     {"name": "kModelMagic", "type": "uint32", "value": 1146047819, "doc": "'KMOD'."},
     {"name": "kLightProfileMagic", "type": "uint32", "value": 1397049675, "doc": "'KIES'."},
+    {"name": "kMaxClusterLevels", "type": "uint32", "value": 24, "doc": "Deepest cluster LOD hierarchy a .kmesh holds; the cooker rejects deeper meshes."},
     {"name": "kLightProfileWidth", "type": "uint32", "value": 64, "doc": "Horizontal (phi) entries of a cooked IES profile, over [0, 2pi)."},
     {"name": "kLightProfileHeight", "type": "uint32", "value": 128, "doc": "Vertical (theta) entries of a cooked IES profile, over [0, pi]."}
   ],
@@ -57,38 +58,42 @@
       {"name": "path", "type": "string64", "doc": "Relative to the manifest directory, '/'-separated."},
       {"name": "name", "type": "string64", "doc": "Debug name: the source file stem, '<stem>/<sub-asset>' for sub-assets."}
     ]},
-    {"name": "MeshHeader", "doc": "Counts of the arrays that follow in a .kmesh.",
+    {"name": "MeshHeader",
+     "doc": "Counts of the arrays that follow in a .kmesh, and its two pages (docs/geometry.md §3.3). Cluster and BLAS LOD records come first; then the coarse page (vertices, meshlet vertices and triangles, BLAS LOD indices below the coarse counts), then the fine page (the rest, and the LOD0 index list).",
      "fields": [
       {"name": "boundsMin", "type": "float3"},
       {"name": "boundsMax", "type": "float3"},
       {"name": "vertexCount", "type": "uint32"},
-      {"name": "indexCount", "type": "uint32", "doc": "LOD0 triangle list."},
-      {"name": "meshletCount", "type": "uint32"},
+      {"name": "coarseVertexCount", "type": "uint32", "doc": "Vertices [0, coarseVertexCount) are the only ones coarse-page data references."},
+      {"name": "indexCount", "type": "uint32", "doc": "LOD0 triangle list (BLAS LOD0), in the fine page."},
+      {"name": "clusterCount", "type": "uint32", "doc": "One Cluster and one gpu::Meshlet record each, sorted by level."},
+      {"name": "levelBegin", "type": "uint32", "count": 25, "doc": "First cluster of each level; levelBegin[kMaxClusterLevels] = clusterCount."},
       {"name": "meshletVertexCount", "type": "uint32"},
+      {"name": "coarseMeshletVertexCount", "type": "uint32"},
       {"name": "meshletTriangleCount", "type": "uint32", "doc": "Packed u8x3 triangles, one uint32 each."},
-      {"name": "clusterCount", "type": "uint32"},
-      {"name": "clusterIndexCount", "type": "uint32"},
+      {"name": "coarseMeshletTriangleCount", "type": "uint32", "doc": "A cluster is in the coarse page iff its triangleOffset is below this."},
       {"name": "blasLodCount", "type": "uint32"},
-      {"name": "blasLodIndexCount", "type": "uint32"}
+      {"name": "blasLodIndexCount", "type": "uint32"},
+      {"name": "coarseBlasLodIndexCount", "type": "uint32"},
+      {"name": "pageOffset", "type": "uint64", "count": 2, "doc": "File offset of the coarse and the fine page."},
+      {"name": "pageSize", "type": "uint64", "count": 2, "doc": "Bytes of the coarse and the fine page."}
     ]},
     {"name": "Cluster",
-     "doc": "One cluster of the continuous LOD hierarchy (meshoptimizer clusterlod): rendered when its own error is acceptable and its parent's is not.",
+     "doc": "LOD data of one cluster of the continuous LOD hierarchy (meshoptimizer clusterlod); the gpu::Meshlet with the same index holds its triangles, culling sphere and normal cone. Rendered when its own error is acceptable and its parent's is not.",
      "fields": [
-      {"name": "center", "type": "float3", "doc": "Bounds sphere of the cluster's group, object space."},
+      {"name": "center", "type": "float3", "doc": "Bounds sphere of the group this cluster was simplified from (its own sphere at level 0), object space."},
       {"name": "radius", "type": "float"},
-      {"name": "error", "type": "float", "doc": "Object-space simplification error of this cluster's group."},
+      {"name": "error", "type": "float", "doc": "Object-space simplification error of that group; 0 at level 0."},
       {"name": "parentCenter", "type": "float3"},
       {"name": "parentRadius", "type": "float"},
-      {"name": "parentError", "type": "float", "doc": "Error of the group this cluster was simplified into; FLT_MAX at the root."},
-      {"name": "level", "type": "uint32", "doc": "0 = original geometry."},
-      {"name": "indexOffset", "type": "uint32", "doc": "Into the cluster index list."},
-      {"name": "indexCount", "type": "uint32"}
+      {"name": "parentError", "type": "float", "doc": "Error of the group this cluster was simplified into; FLT_MAX for a terminal cluster."},
+      {"name": "level", "type": "uint32", "doc": "0 = original geometry."}
     ]},
-    {"name": "BlasLod", "doc": "One reduced triangle list for ray tracing (LOD0 is the mesh's own index list).",
+    {"name": "BlasLod", "doc": "One reduced triangle list for ray tracing; BLAS LOD0 is the mesh's own index list, records hold LOD1 to LOD3.",
      "fields": [
       {"name": "indexOffset", "type": "uint32", "doc": "Into the BLAS LOD index list."},
       {"name": "indexCount", "type": "uint32"},
-      {"name": "error", "type": "float", "doc": "Relative simplification error (meshopt_simplify)."}
+      {"name": "error", "type": "float", "doc": "Absolute object-space error (meshopt_simplify error times meshopt_simplifyScale)."}
     ]},
     {"name": "Material", "doc": "glTF metallic-roughness material of a .kmodel; textures are manifest GUIDs (null = none).",
      "fields": [

@@ -7,6 +7,8 @@
 #include <algorithm>
 #include <array>
 #include <cfloat>
+#include <cmath>
+#include <format>
 #include <limits>
 #include <span>
 
@@ -14,39 +16,32 @@ namespace kagami::cooker {
 namespace {
 
 using runtime::CookedMesh;
+using runtime::cooked::Cluster;
 
 constexpr std::size_t kStride = sizeof(gpu::MeshVertex);
-/// BLAS LOD targets as fractions of the LOD0 triangle count.
-constexpr std::array<float, 2> kBlasLodRatios{0.5F, 0.25F};
+/// BLAS LOD1-LOD3 targets as fractions of the LOD0 triangle count (docs/geometry.md §3.2).
+constexpr std::array<float, 3> kBlasLodRatios{0.5F, 0.25F, 0.125F};
+/// BLAS LODs from this index on go to the coarse page.
+constexpr std::size_t kCoarseBlasLod = 1;
 /// Relative error bound of a BLAS LOD (fraction of the mesh extent).
 constexpr float kBlasLodMaxError = 0.02F;
+/// Relative tolerance of the DAG bounds checks (rounding in the merged spheres).
+constexpr float kBoundsEpsilon = 1e-5F;
+constexpr std::uint32_t kUnmapped = std::numeric_limits<std::uint32_t>::max();
 
 [[nodiscard]] const float* positions(const std::vector<gpu::MeshVertex>& vertices) {
     return &vertices[0].position.x;
 }
 
-void appendBlasLods(CookedMesh& mesh) {
-    std::vector<std::uint32_t> lod(mesh.indices.size());
-    for (const float ratio : kBlasLodRatios) {
-        const auto target =
-            static_cast<std::size_t>(static_cast<float>(mesh.indices.size()) * ratio) / 3 * 3;
-        float error = 0.0F;
-        const std::size_t count =
-            meshopt_simplify(lod.data(), mesh.indices.data(), mesh.indices.size(),
-                             positions(mesh.vertices), mesh.vertices.size(), kStride,
-                             std::max<std::size_t>(target, 3), kBlasLodMaxError, 0, &error);
-        mesh.blasLods.push_back(runtime::cooked::BlasLod{
-            .indexOffset = static_cast<std::uint32_t>(mesh.blasLodIndices.size()),
-            .indexCount = static_cast<std::uint32_t>(count),
-            .error = error});
-        mesh.blasLodIndices.insert(mesh.blasLodIndices.end(), lod.begin(),
-                                   lod.begin() + static_cast<std::ptrdiff_t>(count));
-    }
-}
+/// One clodBuild cluster before page assignment; `indices` index the mesh vertices.
+struct RawCluster {
+    Cluster lod;
+    std::vector<std::uint32_t> indices;
+};
 
 /// clodBuild output: groups arrive in order; each cluster records the group it refines.
 struct ClusterSink {
-    CookedMesh* mesh;
+    std::vector<RawCluster>* out;
     std::vector<clodBounds> groups;
 
     int operator()(const clodGroup& group, const clodCluster* clusters, std::size_t count) {
@@ -59,32 +54,35 @@ struct ClusterSink {
                                  .radius = cluster.bounds.radius,
                                  .error = 0.0F}
                     : groups[static_cast<std::size_t>(cluster.refined)];
-            mesh->clusters.push_back(runtime::cooked::Cluster{
-                .center = {own.center[0], own.center[1], own.center[2]},
-                .radius = own.radius,
-                .error = own.error,
-                .parentCenter = {group.simplified.center[0], group.simplified.center[1],
-                                 group.simplified.center[2]},
-                .parentRadius = group.simplified.radius,
-                .parentError = group.simplified.error,
-                .level = static_cast<std::uint32_t>(group.depth),
-                .indexOffset = static_cast<std::uint32_t>(mesh->clusterIndices.size()),
-                .indexCount = static_cast<std::uint32_t>(cluster.index_count),
-            });
             const std::span<const unsigned int> indices(cluster.indices, cluster.index_count);
-            mesh->clusterIndices.insert(mesh->clusterIndices.end(), indices.begin(), indices.end());
+            out->push_back(RawCluster{
+                .lod =
+                    Cluster{.center = {own.center[0], own.center[1], own.center[2]},
+                            .radius = own.radius,
+                            .error = own.error,
+                            .parentCenter = {group.simplified.center[0], group.simplified.center[1],
+                                             group.simplified.center[2]},
+                            .parentRadius = group.simplified.radius,
+                            .parentError = group.simplified.error,
+                            .level = static_cast<std::uint32_t>(group.depth)},
+                .indices = {indices.begin(), indices.end()}});
         }
         groups.push_back(group.simplified);
         return static_cast<int>(groups.size() - 1);
     }
 };
 
-void appendClusterLod(CookedMesh& mesh) {
-    const clodConfig config = clodDefaultConfig(gpu::kMeshletMaxTriangles);
-    const clodMesh source{.indices = mesh.indices.data(),
-                          .index_count = mesh.indices.size(),
-                          .vertex_count = mesh.vertices.size(),
-                          .vertex_positions = positions(mesh.vertices),
+[[nodiscard]] std::vector<RawCluster> buildClusters(const std::vector<gpu::MeshVertex>& vertices,
+                                                    const std::vector<std::uint32_t>& indices) {
+    clodConfig config = clodDefaultConfig(gpu::kMeshletMaxTriangles);
+    config.max_vertices = gpu::kMeshletMaxVertices;
+    // Level 1 rotates triangles for compressibility. The VisBuffer resolve interpolates in the
+    // stored vertex order, so keep the source order: LOD0 then shades exactly as before B1.
+    config.optimize_clusters_level = 0;
+    const clodMesh source{.indices = indices.data(),
+                          .index_count = indices.size(),
+                          .vertex_count = vertices.size(),
+                          .vertex_positions = positions(vertices),
                           .vertex_positions_stride = kStride,
                           .vertex_attributes = nullptr,
                           .vertex_attributes_stride = 0,
@@ -92,16 +90,230 @@ void appendClusterLod(CookedMesh& mesh) {
                           .attribute_weights = nullptr,
                           .attribute_count = 0,
                           .attribute_protect_mask = 0};
-    ClusterSink sink{.mesh = &mesh, .groups = {}};
+    std::vector<RawCluster> clusters;
+    ClusterSink sink{.out = &clusters, .groups = {}};
     clodBuild(config, source,
-              [&sink](clodGroup group, const clodCluster* clusters, std::size_t count) {
-                  return sink(group, clusters, count);
+              [&sink](clodGroup group, const clodCluster* emitted, std::size_t count) {
+                  return sink(group, emitted, count);
               });
+    std::ranges::stable_sort(clusters, {}, [](const RawCluster& c) { return c.lod.level; });
+    return clusters;
+}
+
+/// The DAG properties cluster LOD selection relies on (docs/geometry.md §3.1).
+[[nodiscard]] Result<void> checkDag(std::span<const RawCluster> clusters) {
+    if (const std::uint32_t depth = clusters.back().lod.level + 1;
+        depth > runtime::cooked::kMaxClusterLevels) {
+        std::size_t triangles = 0;
+        for (const RawCluster& c : clusters) {
+            triangles += c.lod.level == 0 ? c.indices.size() / 3 : 0;
+        }
+        return makeError(ErrorCode::Unsupported,
+                         std::format("cluster LOD hierarchy of {} triangles has {} levels; at "
+                                     "most {} are supported",
+                                     triangles, depth, runtime::cooked::kMaxClusterLevels));
+    }
+    for (const RawCluster& raw : clusters) {
+        const Cluster& c = raw.lod;
+        const float dx = c.parentCenter.x - c.center.x;
+        const float dy = c.parentCenter.y - c.center.y;
+        const float dz = c.parentCenter.z - c.center.z;
+        const float scale = c.parentRadius + std::abs(c.parentCenter.x) +
+                            std::abs(c.parentCenter.y) + std::abs(c.parentCenter.z);
+        const float reach = std::sqrt((dx * dx) + (dy * dy) + (dz * dz)) + c.radius;
+        if (!(c.parentError >= c.error) || reach > c.parentRadius + (kBoundsEpsilon * scale)) {
+            return makeError(ErrorCode::InvalidArgument,
+                             std::format("cluster LOD DAG not monotonic at level {}: error {} -> "
+                                         "{}, sphere reach {} > parent radius {}",
+                                         c.level, c.error, c.parentError, reach, c.parentRadius));
+        }
+    }
+    return {};
+}
+
+/// The lowest level whose clusters hold at most 1/8 of the LOD0 triangles (`Lc`), or one past
+/// the deepest level when none does.
+[[nodiscard]] std::uint32_t coarseLevel(std::span<const RawCluster> clusters,
+                                        std::size_t lod0Indices) {
+    std::array<std::size_t, runtime::cooked::kMaxClusterLevels> levelIndices{};
+    for (const RawCluster& c : clusters) {
+        levelIndices[c.lod.level] += c.indices.size();
+    }
+    for (std::uint32_t level = 0; level < levelIndices.size(); ++level) {
+        if (levelIndices[level] > 0 && levelIndices[level] * 8 <= lod0Indices) {
+            return level;
+        }
+    }
+    return runtime::cooked::kMaxClusterLevels;
+}
+
+/// Coarse-page clusters (docs/geometry.md §3.3): levels from `lc` on, and terminal clusters.
+[[nodiscard]] bool isCoarse(const RawCluster& c, std::uint32_t lc) {
+    return c.lod.level >= lc || c.lod.parentError == FLT_MAX;
+}
+
+/// Index lists of BLAS LOD1-LOD3 with their absolute errors.
+using BlasLods = std::array<std::pair<std::vector<std::uint32_t>, float>, kBlasLodRatios.size()>;
+
+[[nodiscard]] BlasLods simplifyBlasLods(const std::vector<gpu::MeshVertex>& vertices,
+                                        const std::vector<std::uint32_t>& indices) {
+    const float scale = meshopt_simplifyScale(positions(vertices), vertices.size(), kStride);
+    BlasLods lods;
+    for (std::size_t i = 0; i < kBlasLodRatios.size(); ++i) {
+        std::vector<std::uint32_t> lod(indices.size());
+        const auto target =
+            static_cast<std::size_t>(static_cast<float>(indices.size()) * kBlasLodRatios[i]) / 3 *
+            3;
+        float error = 0.0F;
+        lod.resize(meshopt_simplify(lod.data(), indices.data(), indices.size(), positions(vertices),
+                                    vertices.size(), kStride, std::max<std::size_t>(target, 3),
+                                    kBlasLodMaxError, 0, &error));
+        lods[i] = {std::move(lod), error * scale};
+    }
+    return lods;
+}
+
+/// Appends one cluster to the meshlet streams: local vertex list, u8x3 triangles, culling
+/// sphere and normal cone. `local` maps mesh vertices to cluster-local ones (kUnmapped outside).
+[[nodiscard]] gpu::Meshlet appendMeshlet(runtime::MeshletSet& set, const CookedMesh& mesh,
+                                         std::span<const std::uint32_t> indices,
+                                         std::vector<std::uint32_t>& local) {
+    const auto vertexOffset = static_cast<std::uint32_t>(set.vertices.size());
+    std::vector<std::uint8_t> triangles(indices.size());
+    for (std::size_t i = 0; i < indices.size(); ++i) {
+        std::uint32_t& slot = local[indices[i]];
+        if (slot == kUnmapped) {
+            slot = static_cast<std::uint32_t>(set.vertices.size()) - vertexOffset;
+            set.vertices.push_back(indices[i]);
+        }
+        triangles[i] = static_cast<std::uint8_t>(slot);
+    }
+    const std::span<std::uint32_t> meshletVertices = std::span(set.vertices).subspan(vertexOffset);
+    for (const std::uint32_t v : meshletVertices) {
+        local[v] = kUnmapped;
+    }
+    const std::size_t triangleCount = indices.size() / 3;
+    meshopt_optimizeMeshlet(meshletVertices.data(), triangles.data(), triangleCount,
+                            meshletVertices.size());
+    const meshopt_Bounds b =
+        meshopt_computeMeshletBounds(meshletVertices.data(), triangles.data(), triangleCount,
+                                     positions(mesh.vertices), mesh.vertices.size(), kStride);
+    const auto triangleOffset = static_cast<std::uint32_t>(set.triangles.size());
+    for (std::size_t t = 0; t < triangleCount; ++t) {
+        set.triangles.push_back(std::uint32_t{triangles[3 * t]} |
+                                (std::uint32_t{triangles[(3 * t) + 1]} << 8U) |
+                                (std::uint32_t{triangles[(3 * t) + 2]} << 16U));
+    }
+    return gpu::Meshlet{.center = {b.center[0], b.center[1], b.center[2]},
+                        .radius = b.radius,
+                        .coneApex = {b.cone_apex[0], b.cone_apex[1], b.cone_apex[2]},
+                        .coneCutoff = b.cone_cutoff,
+                        .coneAxis = {b.cone_axis[0], b.cone_axis[1], b.cone_axis[2]},
+                        .vertexOffset = vertexOffset,
+                        .triangleOffset = triangleOffset,
+                        .vertexCount = static_cast<std::uint32_t>(meshletVertices.size()),
+                        .triangleCount = static_cast<std::uint32_t>(triangleCount),
+                        .padding = 0};
+}
+
+/// Moves the vertices `coarse` marks to the front (stable) and remaps every index list.
+void reorderVertices(CookedMesh& mesh, const std::vector<bool>& coarse,
+                     std::span<std::vector<std::uint32_t>* const> lists) {
+    std::vector<std::uint32_t> remap(mesh.vertices.size());
+    std::vector<gpu::MeshVertex> vertices;
+    vertices.reserve(mesh.vertices.size());
+    for (const bool first : {true, false}) {
+        for (std::size_t v = 0; v < mesh.vertices.size(); ++v) {
+            if (coarse[v] == first) {
+                remap[v] = static_cast<std::uint32_t>(vertices.size());
+                vertices.push_back(mesh.vertices[v]);
+            }
+        }
+    }
+    mesh.vertices = std::move(vertices);
+    mesh.coarseVertexCount = static_cast<std::uint32_t>(std::ranges::count(coarse, true));
+    for (std::vector<std::uint32_t>* list : lists) {
+        for (std::uint32_t& index : *list) {
+            index = remap[index];
+        }
+    }
+}
+
+/// Marks the vertices coarse-page data references: coarse clusters and BLAS LOD2-LOD3.
+[[nodiscard]] std::vector<bool> coarseVertices(std::size_t vertexCount,
+                                               std::span<const RawCluster> clusters,
+                                               const BlasLods& blas, MeshPages pages,
+                                               std::uint32_t lc) {
+    std::vector<bool> coarse(vertexCount, pages == MeshPages::Single);
+    for (const RawCluster& c : clusters) {
+        if (isCoarse(c, lc)) {
+            for (const std::uint32_t v : c.indices) {
+                coarse[v] = true;
+            }
+        }
+    }
+    for (std::size_t i = kCoarseBlasLod; i < blas.size(); ++i) {
+        for (const std::uint32_t v : blas[i].first) {
+            coarse[v] = true;
+        }
+    }
+    return coarse;
+}
+
+/// Cluster records, meshlet streams (coarse clusters first) and level ranges.
+void appendClusters(CookedMesh& mesh, std::span<const RawCluster> clusters, std::uint32_t lc) {
+    mesh.clusters.resize(clusters.size());
+    mesh.meshlets.meshlets.resize(clusters.size());
+    std::vector<std::uint32_t> local(mesh.vertices.size(), kUnmapped);
+    for (const bool coarse : {true, false}) {
+        for (std::size_t i = 0; i < clusters.size(); ++i) {
+            if (isCoarse(clusters[i], lc) == coarse) {
+                mesh.clusters[i] = clusters[i].lod;
+                mesh.meshlets.meshlets[i] =
+                    appendMeshlet(mesh.meshlets, mesh, clusters[i].indices, local);
+            }
+        }
+        if (coarse) {
+            mesh.coarseMeshletVertexCount =
+                static_cast<std::uint32_t>(mesh.meshlets.vertices.size());
+            mesh.coarseMeshletTriangleCount =
+                static_cast<std::uint32_t>(mesh.meshlets.triangles.size());
+        }
+    }
+    std::size_t i = 0;
+    for (std::uint32_t level = 0; level <= runtime::cooked::kMaxClusterLevels; ++level) {
+        while (i < clusters.size() && clusters[i].lod.level < level) {
+            ++i;
+        }
+        mesh.levelBegin[level] = static_cast<std::uint32_t>(i);
+    }
+}
+
+/// BLAS LOD records in LOD order; their indices with the coarse LODs first.
+void appendBlasLods(CookedMesh& mesh, const BlasLods& blas, MeshPages pages) {
+    mesh.blasLods.resize(blas.size());
+    for (const bool coarse : {true, false}) {
+        for (std::size_t i = 0; i < blas.size(); ++i) {
+            if ((i >= kCoarseBlasLod || pages == MeshPages::Single) != coarse) {
+                continue;
+            }
+            mesh.blasLods[i] = runtime::cooked::BlasLod{
+                .indexOffset = static_cast<std::uint32_t>(mesh.blasLodIndices.size()),
+                .indexCount = static_cast<std::uint32_t>(blas[i].first.size()),
+                .error = blas[i].second};
+            mesh.blasLodIndices.insert(mesh.blasLodIndices.end(), blas[i].first.begin(),
+                                       blas[i].first.end());
+        }
+        if (coarse) {
+            mesh.coarseBlasLodIndexCount = static_cast<std::uint32_t>(mesh.blasLodIndices.size());
+        }
+    }
 }
 
 } // namespace
 
-CookedMesh cookMesh(std::vector<gpu::MeshVertex> vertices, std::vector<std::uint32_t> indices) {
+Result<CookedMesh> cookMesh(std::vector<gpu::MeshVertex> vertices,
+                            std::vector<std::uint32_t> indices, MeshPages pages) {
     // Vertex cache order, then fetch order (remaps vertices in place).
     meshopt_optimizeVertexCache(indices.data(), indices.data(), indices.size(), vertices.size());
     const std::size_t unique = meshopt_optimizeVertexFetch(
@@ -120,9 +332,26 @@ CookedMesh cookMesh(std::vector<gpu::MeshVertex> vertices, std::vector<std::uint
     }
     mesh.vertices = std::move(vertices);
     mesh.indices = std::move(indices);
-    mesh.meshlets = runtime::buildMeshlets(mesh.vertices, mesh.indices);
-    appendClusterLod(mesh);
-    appendBlasLods(mesh);
+
+    std::vector<RawCluster> clusters = buildClusters(mesh.vertices, mesh.indices);
+    if (auto checked = checkDag(clusters); !checked) {
+        return std::unexpected(checked.error());
+    }
+    auto blas = simplifyBlasLods(mesh.vertices, mesh.indices);
+
+    // Pages (docs/geometry.md §3.3); a single-page mesh keeps everything coarse.
+    const std::uint32_t lc =
+        pages == MeshPages::Single ? 0 : coarseLevel(clusters, mesh.indices.size());
+    std::vector<std::vector<std::uint32_t>*> lists{&mesh.indices};
+    for (RawCluster& c : clusters) {
+        lists.push_back(&c.indices);
+    }
+    for (auto& lod : blas) {
+        lists.push_back(&lod.first);
+    }
+    reorderVertices(mesh, coarseVertices(mesh.vertices.size(), clusters, blas, pages, lc), lists);
+    appendClusters(mesh, clusters, lc);
+    appendBlasLods(mesh, blas, pages);
     return mesh;
 }
 

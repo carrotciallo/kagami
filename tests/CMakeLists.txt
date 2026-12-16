@@ -91,6 +91,7 @@ add_test(NAME schemac.unit COMMAND kagami_schemac_tests)
 # --- asset cooker --------------------------------------------------------------------------------
 
 add_executable(kagami_cooker_tests tools/cooker_test.cpp tools/cook_ies_test.cpp tools/cook_toon_test.cpp
+    tools/cook_mesh_test.cpp
     tools/cook_subsurface_test.cpp)
 target_include_directories(kagami_cooker_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
 # CMP_Core decodes blocks for the error bounds; stb writes the PNG fixture.

@@ -25,7 +25,7 @@
 namespace kagami::runtime::cooked {
 
 /// Schema version for runtime records.
-inline constexpr std::uint32_t kSchemaVersion = 5U;
+inline constexpr std::uint32_t kSchemaVersion = 6U;
 
 /// 'KMNF'.
 inline constexpr std::uint32_t kManifestMagic = 1179536715U;
@@ -35,6 +35,8 @@ inline constexpr std::uint32_t kMeshMagic = 1213418827U;
 inline constexpr std::uint32_t kModelMagic = 1146047819U;
 /// 'KIES'.
 inline constexpr std::uint32_t kLightProfileMagic = 1397049675U;
+/// Deepest cluster LOD hierarchy a .kmesh holds; the cooker rejects deeper meshes.
+inline constexpr std::uint32_t kMaxClusterLevels = 24U;
 /// Horizontal (phi) entries of a cooked IES profile, over [0, 2pi).
 inline constexpr std::uint32_t kLightProfileWidth = 64U;
 /// Vertical (theta) entries of a cooked IES profile, over [0, pi].
@@ -136,78 +138,108 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] ManifestEnt
     { const std::span<const std::byte> bytes = in.bytes(64); if (bytes.size() == 64) { std::memcpy(value.name.data(), bytes.data(), 64); value.name[63] = '\0'; } }
 }
 
-/// Counts of the arrays that follow in a .kmesh.
+/// Counts of the arrays that follow in a .kmesh, and its two pages (docs/geometry.md §3.3). Cluster and BLAS LOD records come first; then the coarse page (vertices, meshlet vertices and triangles, BLAS LOD indices below the coarse counts), then the fine page (the rest, and the LOD0 index list).
 struct MeshHeader {
     Vec3 boundsMin{};
     Vec3 boundsMax{};
     std::uint32_t vertexCount{};
-    std::uint32_t indexCount{}; ///< LOD0 triangle list.
-    std::uint32_t meshletCount{};
+    std::uint32_t coarseVertexCount{}; ///< Vertices [0, coarseVertexCount) are the only ones coarse-page data references.
+    std::uint32_t indexCount{}; ///< LOD0 triangle list (BLAS LOD0), in the fine page.
+    std::uint32_t clusterCount{}; ///< One Cluster and one gpu::Meshlet record each, sorted by level.
+    std::array<std::uint32_t, 25> levelBegin{}; ///< First cluster of each level; levelBegin[kMaxClusterLevels] = clusterCount.
     std::uint32_t meshletVertexCount{};
+    std::uint32_t coarseMeshletVertexCount{};
     std::uint32_t meshletTriangleCount{}; ///< Packed u8x3 triangles, one uint32 each.
-    std::uint32_t clusterCount{};
-    std::uint32_t clusterIndexCount{};
+    std::uint32_t coarseMeshletTriangleCount{}; ///< A cluster is in the coarse page iff its triangleOffset is below this.
     std::uint32_t blasLodCount{};
     std::uint32_t blasLodIndexCount{};
+    std::uint32_t coarseBlasLodIndexCount{};
+    std::array<std::uint64_t, 2> pageOffset{}; ///< File offset of the coarse and the fine page.
+    std::array<std::uint64_t, 2> pageSize{}; ///< Bytes of the coarse and the fine page.
 };
 
 static_assert(std::is_trivially_copyable_v<MeshHeader> && std::is_standard_layout_v<MeshHeader>);
-static_assert(sizeof(MeshHeader) == 60 && alignof(MeshHeader) == 4);
+static_assert(sizeof(MeshHeader) == 200 && alignof(MeshHeader) == 8);
 static_assert(offsetof(MeshHeader, boundsMin) == 0);
 static_assert(offsetof(MeshHeader, boundsMax) == 12);
 static_assert(offsetof(MeshHeader, vertexCount) == 24);
-static_assert(offsetof(MeshHeader, indexCount) == 28);
-static_assert(offsetof(MeshHeader, meshletCount) == 32);
-static_assert(offsetof(MeshHeader, meshletVertexCount) == 36);
-static_assert(offsetof(MeshHeader, meshletTriangleCount) == 40);
-static_assert(offsetof(MeshHeader, clusterCount) == 44);
-static_assert(offsetof(MeshHeader, clusterIndexCount) == 48);
-static_assert(offsetof(MeshHeader, blasLodCount) == 52);
-static_assert(offsetof(MeshHeader, blasLodIndexCount) == 56);
+static_assert(offsetof(MeshHeader, coarseVertexCount) == 28);
+static_assert(offsetof(MeshHeader, indexCount) == 32);
+static_assert(offsetof(MeshHeader, clusterCount) == 36);
+static_assert(offsetof(MeshHeader, levelBegin) == 40);
+static_assert(offsetof(MeshHeader, meshletVertexCount) == 140);
+static_assert(offsetof(MeshHeader, coarseMeshletVertexCount) == 144);
+static_assert(offsetof(MeshHeader, meshletTriangleCount) == 148);
+static_assert(offsetof(MeshHeader, coarseMeshletTriangleCount) == 152);
+static_assert(offsetof(MeshHeader, blasLodCount) == 156);
+static_assert(offsetof(MeshHeader, blasLodIndexCount) == 160);
+static_assert(offsetof(MeshHeader, coarseBlasLodIndexCount) == 164);
+static_assert(offsetof(MeshHeader, pageOffset) == 168);
+static_assert(offsetof(MeshHeader, pageSize) == 184);
 
 inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const MeshHeader& value) {
     out.f32(value.boundsMin.x); out.f32(value.boundsMin.y); out.f32(value.boundsMin.z);
     out.f32(value.boundsMax.x); out.f32(value.boundsMax.y); out.f32(value.boundsMax.z);
     out.u32(value.vertexCount);
+    out.u32(value.coarseVertexCount);
     out.u32(value.indexCount);
-    out.u32(value.meshletCount);
-    out.u32(value.meshletVertexCount);
-    out.u32(value.meshletTriangleCount);
     out.u32(value.clusterCount);
-    out.u32(value.clusterIndexCount);
+    for (const auto& element : value.levelBegin) {
+        out.u32(element);
+    }
+    out.u32(value.meshletVertexCount);
+    out.u32(value.coarseMeshletVertexCount);
+    out.u32(value.meshletTriangleCount);
+    out.u32(value.coarseMeshletTriangleCount);
     out.u32(value.blasLodCount);
     out.u32(value.blasLodIndexCount);
+    out.u32(value.coarseBlasLodIndexCount);
+    for (const auto& element : value.pageOffset) {
+        out.u64(element);
+    }
+    for (const auto& element : value.pageSize) {
+        out.u64(element);
+    }
 }
 
 inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] MeshHeader& value) {
     value.boundsMin.x = in.f32(); value.boundsMin.y = in.f32(); value.boundsMin.z = in.f32();
     value.boundsMax.x = in.f32(); value.boundsMax.y = in.f32(); value.boundsMax.z = in.f32();
     value.vertexCount = in.u32();
+    value.coarseVertexCount = in.u32();
     value.indexCount = in.u32();
-    value.meshletCount = in.u32();
-    value.meshletVertexCount = in.u32();
-    value.meshletTriangleCount = in.u32();
     value.clusterCount = in.u32();
-    value.clusterIndexCount = in.u32();
+    for (auto& element : value.levelBegin) {
+        element = in.u32();
+    }
+    value.meshletVertexCount = in.u32();
+    value.coarseMeshletVertexCount = in.u32();
+    value.meshletTriangleCount = in.u32();
+    value.coarseMeshletTriangleCount = in.u32();
     value.blasLodCount = in.u32();
     value.blasLodIndexCount = in.u32();
+    value.coarseBlasLodIndexCount = in.u32();
+    for (auto& element : value.pageOffset) {
+        element = in.u64();
+    }
+    for (auto& element : value.pageSize) {
+        element = in.u64();
+    }
 }
 
-/// One cluster of the continuous LOD hierarchy (meshoptimizer clusterlod): rendered when its own error is acceptable and its parent's is not.
+/// LOD data of one cluster of the continuous LOD hierarchy (meshoptimizer clusterlod); the gpu::Meshlet with the same index holds its triangles, culling sphere and normal cone. Rendered when its own error is acceptable and its parent's is not.
 struct Cluster {
-    Vec3 center{}; ///< Bounds sphere of the cluster's group, object space.
+    Vec3 center{}; ///< Bounds sphere of the group this cluster was simplified from (its own sphere at level 0), object space.
     float radius{};
-    float error{}; ///< Object-space simplification error of this cluster's group.
+    float error{}; ///< Object-space simplification error of that group; 0 at level 0.
     Vec3 parentCenter{};
     float parentRadius{};
-    float parentError{}; ///< Error of the group this cluster was simplified into; FLT_MAX at the root.
+    float parentError{}; ///< Error of the group this cluster was simplified into; FLT_MAX for a terminal cluster.
     std::uint32_t level{}; ///< 0 = original geometry.
-    std::uint32_t indexOffset{}; ///< Into the cluster index list.
-    std::uint32_t indexCount{};
 };
 
 static_assert(std::is_trivially_copyable_v<Cluster> && std::is_standard_layout_v<Cluster>);
-static_assert(sizeof(Cluster) == 52 && alignof(Cluster) == 4);
+static_assert(sizeof(Cluster) == 44 && alignof(Cluster) == 4);
 static_assert(offsetof(Cluster, center) == 0);
 static_assert(offsetof(Cluster, radius) == 12);
 static_assert(offsetof(Cluster, error) == 16);
@@ -215,8 +247,6 @@ static_assert(offsetof(Cluster, parentCenter) == 20);
 static_assert(offsetof(Cluster, parentRadius) == 32);
 static_assert(offsetof(Cluster, parentError) == 36);
 static_assert(offsetof(Cluster, level) == 40);
-static_assert(offsetof(Cluster, indexOffset) == 44);
-static_assert(offsetof(Cluster, indexCount) == 48);
 
 inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const Cluster& value) {
     out.f32(value.center.x); out.f32(value.center.y); out.f32(value.center.z);
@@ -226,8 +256,6 @@ inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const Clu
     out.f32(value.parentRadius);
     out.f32(value.parentError);
     out.u32(value.level);
-    out.u32(value.indexOffset);
-    out.u32(value.indexCount);
 }
 
 inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] Cluster& value) {
@@ -238,15 +266,13 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] Cluster& va
     value.parentRadius = in.f32();
     value.parentError = in.f32();
     value.level = in.u32();
-    value.indexOffset = in.u32();
-    value.indexCount = in.u32();
 }
 
-/// One reduced triangle list for ray tracing (LOD0 is the mesh's own index list).
+/// One reduced triangle list for ray tracing; BLAS LOD0 is the mesh's own index list, records hold LOD1 to LOD3.
 struct BlasLod {
     std::uint32_t indexOffset{}; ///< Into the BLAS LOD index list.
     std::uint32_t indexCount{};
-    float error{}; ///< Relative simplification error (meshopt_simplify).
+    float error{}; ///< Absolute object-space error (meshopt_simplify error times meshopt_simplifyScale).
 };
 
 static_assert(std::is_trivially_copyable_v<BlasLod> && std::is_standard_layout_v<BlasLod>);
@@ -664,22 +690,27 @@ inline constexpr std::array<reflect::FieldInfo, 9> kManifestEntryFields{{
 }};
 inline constexpr reflect::TypeInfo kManifestEntryInfo{.name = "ManifestEntry", .size = 184, .alignment = 8, .fields = kManifestEntryFields};
 
-inline constexpr std::array<reflect::FieldInfo, 11> kMeshHeaderFields{{
+inline constexpr std::array<reflect::FieldInfo, 16> kMeshHeaderFields{{
     {.name = "boundsMin", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0},
     {.name = "boundsMax", .kind = reflect::FieldKind::Float3, .offset = 12, .size = 12, .count = 0},
     {.name = "vertexCount", .kind = reflect::FieldKind::UInt32, .offset = 24, .size = 4, .count = 0},
-    {.name = "indexCount", .kind = reflect::FieldKind::UInt32, .offset = 28, .size = 4, .count = 0},
-    {.name = "meshletCount", .kind = reflect::FieldKind::UInt32, .offset = 32, .size = 4, .count = 0},
-    {.name = "meshletVertexCount", .kind = reflect::FieldKind::UInt32, .offset = 36, .size = 4, .count = 0},
-    {.name = "meshletTriangleCount", .kind = reflect::FieldKind::UInt32, .offset = 40, .size = 4, .count = 0},
-    {.name = "clusterCount", .kind = reflect::FieldKind::UInt32, .offset = 44, .size = 4, .count = 0},
-    {.name = "clusterIndexCount", .kind = reflect::FieldKind::UInt32, .offset = 48, .size = 4, .count = 0},
-    {.name = "blasLodCount", .kind = reflect::FieldKind::UInt32, .offset = 52, .size = 4, .count = 0},
-    {.name = "blasLodIndexCount", .kind = reflect::FieldKind::UInt32, .offset = 56, .size = 4, .count = 0},
+    {.name = "coarseVertexCount", .kind = reflect::FieldKind::UInt32, .offset = 28, .size = 4, .count = 0},
+    {.name = "indexCount", .kind = reflect::FieldKind::UInt32, .offset = 32, .size = 4, .count = 0},
+    {.name = "clusterCount", .kind = reflect::FieldKind::UInt32, .offset = 36, .size = 4, .count = 0},
+    {.name = "levelBegin", .kind = reflect::FieldKind::UInt32, .offset = 40, .size = 100, .count = 25},
+    {.name = "meshletVertexCount", .kind = reflect::FieldKind::UInt32, .offset = 140, .size = 4, .count = 0},
+    {.name = "coarseMeshletVertexCount", .kind = reflect::FieldKind::UInt32, .offset = 144, .size = 4, .count = 0},
+    {.name = "meshletTriangleCount", .kind = reflect::FieldKind::UInt32, .offset = 148, .size = 4, .count = 0},
+    {.name = "coarseMeshletTriangleCount", .kind = reflect::FieldKind::UInt32, .offset = 152, .size = 4, .count = 0},
+    {.name = "blasLodCount", .kind = reflect::FieldKind::UInt32, .offset = 156, .size = 4, .count = 0},
+    {.name = "blasLodIndexCount", .kind = reflect::FieldKind::UInt32, .offset = 160, .size = 4, .count = 0},
+    {.name = "coarseBlasLodIndexCount", .kind = reflect::FieldKind::UInt32, .offset = 164, .size = 4, .count = 0},
+    {.name = "pageOffset", .kind = reflect::FieldKind::UInt64, .offset = 168, .size = 16, .count = 2},
+    {.name = "pageSize", .kind = reflect::FieldKind::UInt64, .offset = 184, .size = 16, .count = 2},
 }};
-inline constexpr reflect::TypeInfo kMeshHeaderInfo{.name = "MeshHeader", .size = 60, .alignment = 4, .fields = kMeshHeaderFields};
+inline constexpr reflect::TypeInfo kMeshHeaderInfo{.name = "MeshHeader", .size = 200, .alignment = 8, .fields = kMeshHeaderFields};
 
-inline constexpr std::array<reflect::FieldInfo, 9> kClusterFields{{
+inline constexpr std::array<reflect::FieldInfo, 7> kClusterFields{{
     {.name = "center", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0},
     {.name = "radius", .kind = reflect::FieldKind::Float, .offset = 12, .size = 4, .count = 0},
     {.name = "error", .kind = reflect::FieldKind::Float, .offset = 16, .size = 4, .count = 0},
@@ -687,10 +718,8 @@ inline constexpr std::array<reflect::FieldInfo, 9> kClusterFields{{
     {.name = "parentRadius", .kind = reflect::FieldKind::Float, .offset = 32, .size = 4, .count = 0},
     {.name = "parentError", .kind = reflect::FieldKind::Float, .offset = 36, .size = 4, .count = 0},
     {.name = "level", .kind = reflect::FieldKind::UInt32, .offset = 40, .size = 4, .count = 0},
-    {.name = "indexOffset", .kind = reflect::FieldKind::UInt32, .offset = 44, .size = 4, .count = 0},
-    {.name = "indexCount", .kind = reflect::FieldKind::UInt32, .offset = 48, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kClusterInfo{.name = "Cluster", .size = 52, .alignment = 4, .fields = kClusterFields};
+inline constexpr reflect::TypeInfo kClusterInfo{.name = "Cluster", .size = 44, .alignment = 4, .fields = kClusterFields};
 
 inline constexpr std::array<reflect::FieldInfo, 3> kBlasLodFields{{
     {.name = "indexOffset", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},
