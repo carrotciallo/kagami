@@ -482,10 +482,10 @@ struct Renderer::Impl {
     struct MaterialGpu {
         gpu::MaterialRecord record;
         gpu::MaterialExtension extension;
+        std::array<ImageId, 16> images; ///< Sampled images, so removeImage can refuse them.
     };
     HandlePool<MaterialGpu, MaterialTag> materials{4096};
-    /// Insertion order; handles are never freed, so MeshRecord/MaterialRecord arrays are
-    /// indexed by Handle::index().
+    /// Live meshes in insertion order; uploaded mesh and material arrays use Handle::index().
     std::vector<MeshId> meshOrder;
     std::uint32_t materialCount = 0;
 

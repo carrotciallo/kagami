@@ -3,6 +3,7 @@
 // a failed allocation leaves nothing live, and a retry at the same or the previous extent
 // allocates again instead of importing stale handles. An accumulation mode switch fits in the
 // larger mode's budget (#119), and a failed frame commits no frame state (#96 A09, A30).
+// Meshes and images can be removed, built or still pending (Phase 7b B0).
 
 #include "renderer_fixtures.hpp"
 
@@ -41,6 +42,12 @@ constexpr platform::Extent kExtent{.width = 64, .height = 64};
     REQUIRE((result.error().code == ErrorCode::OutOfMemory));
     unwrap(device.waitIdle(), "retire the failed frame's allocations");
     return used(device, category);
+}
+
+/// The error code of a call that must fail.
+[[nodiscard]] ErrorCode failure(const Result<void>& result) {
+    REQUIRE_FALSE(result.has_value());
+    return result.error().code;
 }
 
 } // namespace
@@ -495,6 +502,83 @@ TEST_CASE("A09: meshes added before a failed frame are built by its retry" *
     // An incremental upload after the retry builds only the new mesh.
     add(0.6);
     CHECK(visible(f.render(frame(), target)) == std::vector<std::uint32_t>{0, 1, 2});
+}
+
+TEST_CASE("B0: removed meshes leave holes the scene upload keeps by handle index" *
+          doctest::test_suite("gpu-smoke")) {
+    const RendererFixture f;
+    const renderer::MaterialId white = f.addMaterial({.metallic = 0.0F});
+    MeshBuffers small = makeQuad();
+    for (gpu::MeshVertex& v : small.vertices) {
+        v.position = {v.position.x * 0.25F, v.position.y * 0.25F, 0.0F};
+    }
+    const auto instance = [&](renderer::MeshId mesh, double x) {
+        const renderer::Placement place = placeAt({x, 0.0, 0.0}, {0.6F, 0.6F, 1.0F});
+        return renderer::InstanceDesc{
+            .mesh = mesh, .material = white, .current = place, .previous = place};
+    };
+    const auto camera = cameraAt({0.0, 0.0, 2.0});
+    const renderer::FrameTarget target{.extent = kExtent, .readbacks = Readback::Visibility};
+    // Pixel columns at y = 32: quad centers at x = -0.6, 0 and +0.6 (half-width 1.09 m at 2 m),
+    // and 5 px right of the center ones, inside a full quad (8.8 px half-width) but outside a
+    // quarter-size one (2.2 px).
+    const auto visible = [&](std::span<const renderer::InstanceDesc> instances) {
+        const auto r =
+            f.render({.camera = camera, .previousCamera = camera, .instances = instances}, target);
+        std::vector<std::uint32_t> ids;
+        for (const std::uint32_t x : {14U, 32U, 37U, 50U, 55U}) {
+            ids.push_back(r.visibility[((std::size_t{32} * r.width) + x) * 2]);
+        }
+        return ids;
+    };
+    constexpr std::uint32_t kNone = gpu::kInvalidInstance;
+
+    const renderer::MeshId a = f.addMesh(makeQuad());
+    const renderer::MeshId b = f.addMesh(makeQuad());
+    const renderer::MeshId c = f.addMesh(small);
+    const std::array first{instance(a, -0.6), instance(b, 0.0), instance(c, 0.6)};
+    CHECK(visible(first) == std::vector<std::uint32_t>{0, 1, 1, 2, kNone});
+
+    // Remove a built mesh, then add and remove one whose upload and BLAS build are pending.
+    unwrap(f.renderer->removeMesh(b), "remove a built mesh");
+    unwrap(f.renderer->removeMesh(f.addMesh(makeQuad())), "remove a pending mesh");
+    CHECK((failure(f.renderer->removeMesh(b)) == ErrorCode::NotFound));
+    // `d` takes a freed index while `c` keeps its own: with records packed in insertion order,
+    // `c` would draw `d`'s full quad and `d` would draw `c`'s small one.
+    const renderer::MeshId d = f.addMesh(makeQuad());
+    const std::array second{instance(a, -0.6), instance(c, 0.6), instance(d, 0.0)};
+    CHECK(visible(second) == std::vector<std::uint32_t>{0, 2, 2, 1, kNone});
+
+    const std::array stale{instance(b, 0.0)};
+    unwrap(f.device->beginFrame(), "begin a frame naming a removed mesh");
+    const auto failed = f.renderer->renderFrame(
+        {.camera = camera, .previousCamera = camera, .instances = stale}, target);
+    CHECK((failure(failed) == ErrorCode::InvalidArgument));
+}
+
+TEST_CASE("B0: an image is removable once no material samples it" *
+          doctest::test_suite("gpu-smoke")) {
+    const RendererFixture f;
+    const std::vector<std::byte> texel{std::byte{255}, std::byte{255}, std::byte{255},
+                                       std::byte{255}};
+    const std::vector<std::vector<std::byte>> mips{texel};
+    const auto addImage = [&] {
+        return value(f.renderer->addImage(
+                         {.width = 1, .height = 1, .format = rhi::Format::Rgba8Srgb, .mips = mips}),
+                     "addImage");
+    };
+    const renderer::ImageId image = addImage();
+    const renderer::MaterialId material = f.addMaterial({.baseColor = image});
+    CHECK((failure(f.renderer->removeImage(image)) == ErrorCode::InvalidArgument));
+    unwrap(f.renderer->updateMaterial(material, {}), "drop the image from the material");
+    unwrap(f.renderer->removeImage(image), "remove an image no material samples");
+    CHECK((failure(f.renderer->removeImage(image)) == ErrorCode::NotFound));
+
+    // An image removed before its upload ran drops the upload; the next frame still renders.
+    unwrap(f.renderer->removeImage(addImage()), "remove a pending image");
+    const auto camera = cameraAt({0.0, 0.0, 2.0});
+    (void)f.render({.camera = camera, .previousCamera = camera},
+                   {.extent = kExtent, .readbacks = Readback::Display});
 }
 
 } // namespace kagami::test

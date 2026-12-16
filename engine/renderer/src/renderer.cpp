@@ -194,7 +194,8 @@ namespace {
                    .sampler = impl.device->samplerIndex(impl.sampler),
                    .specular = m.specular,
                    .flags = flags},
-        .extension = extension};
+        .extension = extension,
+        .images = images};
 }
 
 } // namespace
@@ -221,6 +222,52 @@ Result<void> Renderer::updateMaterial(MaterialId id, const MaterialDesc& m) {
         return std::unexpected(material.error());
     }
     *existing = *material;
+    return {};
+}
+
+Result<void> Renderer::removeMesh(MeshId id) {
+    Impl& r = *impl_;
+    const MeshResource* mesh = r.meshes.get(id);
+    if (mesh == nullptr) {
+        return makeError(ErrorCode::NotFound, "unknown mesh");
+    }
+    const auto position = std::ranges::find(r.meshOrder, id);
+    // The BLAS still to build are the suffix past builtBlas; keep that split.
+    if (std::cmp_less(position - r.meshOrder.begin(), r.builtBlas)) {
+        --r.builtBlas;
+    }
+    r.meshOrder.erase(position);
+    const auto upload = std::ranges::find(r.pendingBuffers, mesh->buffer, &PendingBuffer::target);
+    if (upload != r.pendingBuffers.end()) {
+        r.device->destroyBuffer(upload->staging);
+        r.pendingBuffers.erase(upload);
+    }
+    r.device->destroyAccelerationStructure(mesh->blas);
+    r.device->destroyBuffer(mesh->buffer);
+    r.meshes.remove(id);
+    return {};
+}
+
+Result<void> Renderer::removeImage(ImageId id) {
+    Impl& r = *impl_;
+    const ImageResource* image = r.images.get(id);
+    if (image == nullptr) {
+        return makeError(ErrorCode::NotFound, "unknown image");
+    }
+    bool sampled = false;
+    r.materials.forEach([&](MaterialId, const Impl::MaterialGpu& m) {
+        sampled = sampled || std::ranges::contains(m.images, id);
+    });
+    if (sampled) {
+        return makeError(ErrorCode::InvalidArgument, "a material still samples the image");
+    }
+    const auto upload = std::ranges::find(r.pendingImages, image->texture, &PendingImage::target);
+    if (upload != r.pendingImages.end()) {
+        r.device->destroyBuffer(upload->staging);
+        r.pendingImages.erase(upload);
+    }
+    r.device->destroyTexture(image->texture);
+    r.images.remove(id);
     return {};
 }
 
