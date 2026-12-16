@@ -11,7 +11,7 @@
 //   light and of albedo times the indirect light, which turn it towards other directions
 //   (common/fog.slang fogSourceToward: GI, specular and multiple-scattering lookups). Points
 //   behind their pixel's surface in its slice, or inside solids, move in front of them. All
-//   blend into the history reprojected from the cell center, with weight 1 / n
+//   blend into the history reprojected from the cell center, with weight 4 / (n + 3)
 //   over its first frames, then kFogHistoryAlpha; points outside the previous frustum or range
 //   restart. Froxels more than a slice behind the farthest surface of their 3x3 column
 //   neighborhood (fog_tiles) are hidden from the camera but still feed the GI, specular and
@@ -43,7 +43,7 @@ import "common/trace.slang";
 [[vk::push_constant]] ConstantBuffer<FogParams> gParams;
 
 static const float kFogHistoryAlpha = 0.05;
-static const float kFogHistoryFrames = 32.0; // Age cap of the 1 / n ramp, past 1 / kFogHistoryAlpha.
+static const float kFogHistoryFrames = 80.0; // Past the ramp to kFogHistoryAlpha at update 77.
 static const uint kFogHiddenPeriod = 4;
 // Binomial weights of fog_integrate's source filter.
 static const float kSourceFilter[5] = { 1.0 / 16.0, 4.0 / 16.0, 6.0 / 16.0, 4.0 / 16.0, 1.0 / 16.0 };
@@ -235,7 +235,7 @@ void fogInjectMain(uint3 id : SV_DispatchThreadID)
                 float4 previousIndirect;
                 previousSource(there, previousCamera, previousNee, previousIndirect);
                 incident = fogSourceToward(frame.fogG, previousCamera.rgb, previousNee, previousIndirect,
-                                           normalize(p + l * scatter), l, false) /
+                                           normalize(p + l * scatter), l, true) /
                            frame.exposure;
             }
         }
@@ -250,7 +250,8 @@ void fogInjectMain(uint3 id : SV_DispatchThreadID)
     nee *= frame.exposure;
     indirect *= frame.exposure;
 
-    // A young history averages its frames: alpha 1 / n until it reaches the steady blend.
+    // Early samples lack the bounces that feed back through the fog and the cache. Give the
+    // accumulated history a quarter of its usual weight until the steady blend takes over.
     float frames = 1.0;
     if (reprojected)
     {
@@ -259,7 +260,7 @@ void fogInjectMain(uint3 id : SV_DispatchThreadID)
         float4 previousIndirect;
         previousSource(uvw, previousCamera, previousNee, previousIndirect);
         frames = min(previousCamera.w + 1.0, kFogHistoryFrames);
-        alpha = max(alpha, 1.0 / frames);
+        alpha = max(alpha, 4.0 / (frames + 3.0));
         source = lerp(previousCamera.rgb, source, alpha);
         nee = lerp(previousNee, nee, alpha);
         indirect = lerp(previousIndirect, indirect, alpha);
