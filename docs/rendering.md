@@ -497,7 +497,13 @@ sky pixels already include it.
   frame in 4 (phase per slice, so whole waves skip) at a 0.2 blend, the same convergence time,
   and carries the reprojected history on the other frames.
 - **Integration** (`fog_integrate`): front to back per froxel column, into in-scattering and
-  transmittance at each slice's far end. `dn_stabilize` (Temporal) and `spatial` (Mean) apply it
+  transmittance at each slice's far end. Each slice's source is filtered over the 5×5 columns
+  around it (binomial weights). The blended history still carries per-frame noise at its alpha,
+  and in the gallery fog room it showed on the walls as froxel-sized blotches. It is independent
+  of the per-froxel sample count (16 NEE samples or 8 indirect rays changed nothing), so it is
+  filtered rather than sampled away. The wall blotches (band-pass 3–24 px of Temporal256 minus
+  Converge) drop from 0.83 / 1.21 to 0.57 / 0.66 SDR levels on the left / back wall (0.40 / 0.46
+  without fog scattering). The M7 gate moves from 0.054 to 0.055, and the pass gains 0.015 ms. `dn_stabilize` (Temporal) and `spatial` (Mean) apply it
   to surfaces and the sky. Beyond 100 m the transmittance is the closed form and the
   in-scattering continues with the last slice's source. This is the only path for god rays.
 - **Lit by the fog**: GI hits and misses, and specular-trace segments, add the segment's
