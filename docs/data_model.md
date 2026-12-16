@@ -153,10 +153,15 @@ the cooked scene format and the canonical byte stream behind the ECS state hash.
   outputs in the manifest. Two sources producing one GUID abort the publish. Files in `data/`
   that the new manifest no longer references are deleted.
 - **Outputs.**
-  - `.kmesh`: LOD0 vertices and indices (vertex cache and fetch optimized); meshlets
-    (`gpu::Meshlet`, meshoptimizer); the cluster LOD hierarchy (meshoptimizer `clusterlod.h`:
-    clusters with own and parent bounds and error, by level); and BLAS LOD index sets at ½ and ¼
-    triangles.
+  - `.kmesh` (docs/geometry.md §3): vertices and the LOD0 index list (vertex cache and fetch
+    optimized); the cluster LOD hierarchy (meshoptimizer `clusterlod.h`), one `cooked::Cluster`
+    (own and parent bounds and error) and one `gpu::Meshlet` (≤ 64 vertices, ≤ 124 triangles,
+    culling sphere and normal cone) per cluster, sorted by level with `levelBegin` ranges; BLAS
+    LOD1–LOD3 index sets at ½, ¼ and ⅛ triangles with absolute errors. The streams split into a
+    coarse page (coarse levels, terminal clusters, BLAS LOD2–LOD3, and the vertices they use,
+    first) and a fine page; the header records each page's byte range. Meshes of emissive
+    materials keep everything but the LOD0 index list in the coarse page. Until cluster LOD
+    selection (geometry.md §4.3) the renderer draws the level-0 clusters.
   - `.ktx2`: BC7 (sRGB for color, UNORM otherwise) or BC6H (HDR), full mip chain built in linear
     space, encoded with CMP_Core. The KTX2 container is written and read in-house (no
     supercompression).

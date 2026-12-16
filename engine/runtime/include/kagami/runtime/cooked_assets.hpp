@@ -10,6 +10,7 @@
 #include <kagami/runtime/cooked.hpp>
 #include <kagami/shader_lib/scene.hpp>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -27,17 +28,29 @@ struct MeshletSet {
 [[nodiscard]] MeshletSet buildMeshlets(std::span<const gpu::MeshVertex> vertices,
                                        std::span<const std::uint32_t> indices);
 
+/// A .kmesh (docs/geometry.md §3): the cluster LOD hierarchy, BLAS LODs and their two pages.
+/// Every stream holds its coarse-page elements first (the `coarse*` counts), then the fine page's.
+/// Coarse-page data references only coarse vertices.
 struct CookedMesh {
     Vec3 boundsMin;
     Vec3 boundsMax;
     std::vector<gpu::MeshVertex> vertices;
-    std::vector<std::uint32_t> indices; ///< LOD0 triangle list.
-    MeshletSet meshlets;
+    std::vector<std::uint32_t> indices; ///< LOD0 triangle list (BLAS LOD0), fine page.
+    /// Sorted by level; clusters[i] is drawn as meshlets.meshlets[i].
     std::vector<cooked::Cluster> clusters;
-    std::vector<std::uint32_t> clusterIndices;
-    std::vector<cooked::BlasLod> blasLods;
+    MeshletSet meshlets;
+    /// First cluster of each level; the last entry is the cluster count.
+    std::array<std::uint32_t, cooked::kMaxClusterLevels + 1> levelBegin{};
+    std::vector<cooked::BlasLod> blasLods; ///< BLAS LOD1 to LOD3.
     std::vector<std::uint32_t> blasLodIndices;
+    std::uint32_t coarseVertexCount = 0;
+    std::uint32_t coarseMeshletVertexCount = 0;
+    std::uint32_t coarseMeshletTriangleCount = 0;
+    std::uint32_t coarseBlasLodIndexCount = 0;
 };
+
+/// The level-0 clusters as a self-contained meshlet set: the LOD0 geometry the renderer draws.
+[[nodiscard]] MeshletSet lod0Meshlets(const CookedMesh& mesh);
 
 [[nodiscard]] std::vector<std::byte> writeCookedMesh(const CookedMesh& mesh);
 [[nodiscard]] Result<CookedMesh> readCookedMesh(std::span<const std::byte> bytes);

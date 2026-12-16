@@ -304,7 +304,12 @@ Result<std::uint64_t> cookModels(Output& out, const Scale& scale, Guid sceneId, 
         auto input = makeTerrainMesh(shape, shape == TerrainShape::Rock ? scale.rockDepth : grid,
                                      geometry.nextU32());
         triangles += input.indices.size() / 3;
-        const auto mesh = cookMesh(std::move(input.vertices), std::move(input.indices));
+        auto cooked = cookMesh(std::move(input.vertices), std::move(input.indices),
+                               i == kLampMesh ? MeshPages::Single : MeshPages::Split);
+        if (!cooked) {
+            return std::unexpected(cooked.error());
+        }
+        const runtime::CookedMesh& mesh = *cooked;
         if (auto added =
                 out.add(meshId, AssetType::Mesh, "kmesh", name, runtime::writeCookedMesh(mesh));
             !added) {

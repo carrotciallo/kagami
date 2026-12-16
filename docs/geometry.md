@@ -82,8 +82,11 @@ ClusterRecord (64 B)
   uint   level;
 ```
 
-Clusters are sorted by level. `MeshRecord` gains `levelBegin[kMaxLevels + 1]` (`kMaxLevels` = 16;
-the cooker fails a mesh whose DAG is deeper) so a level's clusters are one contiguous range.
+Clusters are sorted by level. `MeshRecord` gains `levelBegin[kMaxLevels + 1]`
+(`cooked::kMaxClusterLevels` = 24; the cooker fails a mesh whose DAG is deeper) so a level's
+clusters are one contiguous range. The limit was 16 until B1: a 1.27 M-triangle foliage mesh of
+the Gensokyo W22 pilot built 17 levels, because clusters that stop simplifying add levels beyond
+the ideal log2 halving.
 
 The DAG's error is monotonic (`clodBuild` accumulates group error), which §4.3 relies on. For
 every cluster, the cooker asserts `parentError >= error` and that the parent sphere contains the

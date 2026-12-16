@@ -232,8 +232,16 @@ struct Output {
                                .toon = std::move(toon)};
     std::vector<Guid> dependencies;
     for (IngestedPart& part : parts) {
-        const runtime::CookedMesh mesh =
-            cookMesh(std::move(part.vertices), std::move(part.indices));
+        const runtime::cooked::Material& material = model.materials[part.material];
+        const bool emits = !material.emissiveTexture.isNull() || material.emissive.x > 0.0F ||
+                           material.emissive.y > 0.0F || material.emissive.z > 0.0F;
+        auto cooked = cookMesh(std::move(part.vertices), std::move(part.indices),
+                               emits ? MeshPages::Single : MeshPages::Split);
+        if (!cooked) {
+            return std::unexpected(Error{cooked.error().code,
+                                         std::format("{}: {}", part.name, cooked.error().message)});
+        }
+        const runtime::CookedMesh& mesh = *cooked;
         model.boundsMin = {std::min(model.boundsMin.x, mesh.boundsMin.x),
                            std::min(model.boundsMin.y, mesh.boundsMin.y),
                            std::min(model.boundsMin.z, mesh.boundsMin.z)};

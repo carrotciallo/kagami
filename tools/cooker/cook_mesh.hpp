@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
-// Mesh cooking (docs/data_model.md §4): vertex cache/fetch optimization, meshlets, the cluster
-// LOD hierarchy (meshoptimizer clusterlod) and BLAS LOD index sets at 1/2 and 1/4 triangles.
+// Mesh cooking (docs/data_model.md §4, docs/geometry.md §3): vertex cache/fetch optimization, the
+// cluster LOD hierarchy (meshoptimizer clusterlod) as meshlets, BLAS LOD1-LOD3 index sets at 1/2,
+// 1/4 and 1/8 triangles, and the coarse/fine page split.
 
+#include <kagami/core/error.hpp>
 #include <kagami/runtime/cooked_assets.hpp>
 
 #include <cstdint>
@@ -11,8 +13,14 @@
 
 namespace kagami::cooker {
 
-/// `indices` is a non-empty triangle list into `vertices`.
-[[nodiscard]] runtime::CookedMesh cookMesh(std::vector<gpu::MeshVertex> vertices,
-                                           std::vector<std::uint32_t> indices);
+/// Split: coarse and fine page (streamable). Single: everything in the coarse page except the
+/// LOD0 index list, for meshes that stay fully resident (emitters, docs/geometry.md §3.2).
+enum class MeshPages : std::uint8_t { Split, Single };
+
+/// `indices` is a non-empty triangle list into `vertices`. Fails when the cluster DAG is deeper
+/// than cooked::kMaxClusterLevels or breaks error/bounds monotonicity.
+[[nodiscard]] Result<runtime::CookedMesh> cookMesh(std::vector<gpu::MeshVertex> vertices,
+                                                   std::vector<std::uint32_t> indices,
+                                                   MeshPages pages);
 
 } // namespace kagami::cooker

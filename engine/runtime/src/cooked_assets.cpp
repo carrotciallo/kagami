@@ -6,10 +6,12 @@
 #include <meshoptimizer.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <format>
 #include <ranges>
+#include <span>
 #include <type_traits>
 
 namespace kagami::runtime {
@@ -17,22 +19,34 @@ namespace {
 
 /// Raw little-endian array (GPU structs and index lists).
 template <typename T>
-void writeArray(BinaryWriter& out, const std::vector<T>& values) {
+void writeArray(BinaryWriter& out, std::span<const T> values) {
     static_assert(std::is_trivially_copyable_v<T>);
-    out.bytes(std::as_bytes(std::span(values)));
+    out.bytes(std::as_bytes(values));
 }
 
+/// Appends `count` raw elements to `values`.
 template <typename T>
-bool readArray(BinaryReader& in, std::uint32_t count, std::vector<T>& values) {
+bool readArray(BinaryReader& in, std::size_t count, std::vector<T>& values) {
     static_assert(std::is_trivially_copyable_v<T>);
-    if (std::size_t{count} > in.remaining() / sizeof(T)) {
+    if (count > in.remaining() / sizeof(T)) {
         in.fail();
         return false;
     }
-    const std::span<const std::byte> bytes = in.bytes(std::size_t{count} * sizeof(T));
-    values.resize(count);
-    std::memcpy(values.data(), bytes.data(), bytes.size());
+    const std::span<const std::byte> bytes = in.bytes(count * sizeof(T));
+    if (bytes.empty()) {
+        return in.ok(); // memcpy must not see the null data() of an empty vector
+    }
+    const std::size_t first = values.size();
+    values.resize(first + count);
+    std::memcpy(std::span(values).subspan(first).data(), bytes.data(), bytes.size());
     return in.ok();
+}
+
+/// The first `coarse` elements of `values` (the coarse page), or the rest.
+template <typename T>
+std::span<const T> page(const std::vector<T>& values, std::uint32_t coarse, bool fine) {
+    const std::span<const T> all(values);
+    return fine ? all.subspan(coarse) : all.first(coarse);
 }
 
 /// Schema records through the generated serializers; `info` is T's reflection table.
@@ -50,48 +64,81 @@ bool readRecords(BinaryReader& in, std::uint32_t count, const reflect::TypeInfo&
     return in.ok();
 }
 
+bool inRange(std::uint32_t offset, std::uint32_t count, std::size_t size) {
+    return std::size_t{offset} + count <= size;
+}
+
+bool indicesBelow(std::span<const std::uint32_t> indices, std::uint32_t limit) {
+    return std::ranges::all_of(indices, [limit](std::uint32_t i) { return i < limit; });
+}
+
+/// Meshlet `m` lies inside the given stream prefix (coarse) or suffix (fine), its local
+/// triangles index its own vertices, and its vertices are below `vertexLimit`.
+bool meshletValid(const CookedMesh& mesh, const gpu::Meshlet& m, bool coarse) {
+    const MeshletSet& set = mesh.meshlets;
+    const std::uint32_t vertexBegin = coarse ? 0 : mesh.coarseMeshletVertexCount;
+    const std::size_t vertexEnd = coarse ? mesh.coarseMeshletVertexCount : set.vertices.size();
+    const std::uint32_t triangleBegin = coarse ? 0 : mesh.coarseMeshletTriangleCount;
+    const std::size_t triangleEnd = coarse ? mesh.coarseMeshletTriangleCount : set.triangles.size();
+    if (m.vertexCount == 0 || m.triangleCount == 0 || m.vertexCount > gpu::kMeshletMaxVertices ||
+        m.triangleCount > gpu::kMeshletMaxTriangles || m.vertexOffset < vertexBegin ||
+        !inRange(m.vertexOffset, m.vertexCount, vertexEnd) || m.triangleOffset < triangleBegin ||
+        !inRange(m.triangleOffset, m.triangleCount, triangleEnd)) {
+        return false;
+    }
+    const auto vertexLimit =
+        coarse ? mesh.coarseVertexCount : static_cast<std::uint32_t>(mesh.vertices.size());
+    if (!indicesBelow(std::span(set.vertices).subspan(m.vertexOffset, m.vertexCount),
+                      vertexLimit)) {
+        return false;
+    }
+    return std::ranges::all_of(std::span(set.triangles).subspan(m.triangleOffset, m.triangleCount),
+                               [&](std::uint32_t packed) {
+                                   return (packed & 0xffU) < m.vertexCount &&
+                                          ((packed >> 8U) & 0xffU) < m.vertexCount &&
+                                          ((packed >> 16U) & 0xffU) < m.vertexCount;
+                               });
+}
+
+bool levelsValid(const CookedMesh& mesh) {
+    const auto& begin = mesh.levelBegin;
+    if (begin.front() != 0 || begin.back() != mesh.clusters.size() ||
+        !std::ranges::is_sorted(begin)) {
+        return false;
+    }
+    for (std::uint32_t level = 0; level < cooked::kMaxClusterLevels; ++level) {
+        for (std::uint32_t i = begin[level]; i < begin[level + 1]; ++i) {
+            if (mesh.clusters[i].level != level) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 bool rangesValid(const CookedMesh& mesh) {
     const auto vertexCount = static_cast<std::uint32_t>(mesh.vertices.size());
-    const auto inRange = [](std::uint32_t offset, std::uint32_t count, std::size_t size) {
-        return std::size_t{offset} + count <= size;
-    };
-    const auto indicesValid = [vertexCount](const std::vector<std::uint32_t>& indices) {
-        return indices.size() % 3 == 0 &&
-               std::ranges::all_of(indices,
-                                   [vertexCount](std::uint32_t i) { return i < vertexCount; });
-    };
-    return !mesh.meshlets.meshlets.empty() && indicesValid(mesh.indices) && !mesh.indices.empty() &&
-           indicesValid(mesh.clusterIndices) && indicesValid(mesh.blasLodIndices) &&
-           std::ranges::all_of(mesh.meshlets.vertices,
-                               [vertexCount](std::uint32_t i) { return i < vertexCount; }) &&
-           std::ranges::all_of(
-               mesh.meshlets.meshlets,
-               [&](const gpu::Meshlet& m) {
-                   if (m.vertexCount > gpu::kMeshletMaxVertices ||
-                       m.triangleCount > gpu::kMeshletMaxTriangles ||
-                       !inRange(m.vertexOffset, m.vertexCount, mesh.meshlets.vertices.size()) ||
-                       !inRange(m.triangleOffset, m.triangleCount,
-                                mesh.meshlets.triangles.size())) {
-                       return false;
-                   }
-                   for (std::uint32_t t = 0; t < m.triangleCount; ++t) {
-                       const std::uint32_t packed = mesh.meshlets.triangles[m.triangleOffset + t];
-                       if ((packed & 0xffU) >= m.vertexCount ||
-                           ((packed >> 8U) & 0xffU) >= m.vertexCount ||
-                           ((packed >> 16U) & 0xffU) >= m.vertexCount) {
-                           return false;
-                       }
-                   }
-                   return true;
-               }) &&
-           std::ranges::all_of(mesh.clusters,
-                               [&](const cooked::Cluster& c) {
-                                   return c.indexCount % 3 == 0 &&
-                                          inRange(c.indexOffset, c.indexCount,
-                                                  mesh.clusterIndices.size());
+    const MeshletSet& set = mesh.meshlets;
+    const bool counts = mesh.coarseVertexCount <= vertexCount &&
+                        mesh.coarseMeshletVertexCount <= set.vertices.size() &&
+                        mesh.coarseMeshletTriangleCount <= set.triangles.size() &&
+                        mesh.coarseBlasLodIndexCount <= mesh.blasLodIndices.size() &&
+                        !set.meshlets.empty() && mesh.clusters.size() == set.meshlets.size() &&
+                        !mesh.indices.empty() && mesh.indices.size() % 3 == 0 &&
+                        indicesBelow(mesh.indices, vertexCount);
+    if (!counts || !levelsValid(mesh)) {
+        return false;
+    }
+    const std::span<const std::uint32_t> blas(mesh.blasLodIndices);
+    return indicesBelow(blas.first(mesh.coarseBlasLodIndexCount), mesh.coarseVertexCount) &&
+           indicesBelow(blas.subspan(mesh.coarseBlasLodIndexCount), vertexCount) &&
+           std::ranges::all_of(set.meshlets,
+                               [&](const gpu::Meshlet& m) {
+                                   return meshletValid(
+                                       mesh, m, m.triangleOffset < mesh.coarseMeshletTriangleCount);
                                }) &&
            std::ranges::all_of(mesh.blasLods, [&](const cooked::BlasLod& l) {
-               return l.indexCount % 3 == 0 &&
+               return l.indexCount % 3 == 0 && l.indexCount > 0 &&
                       inRange(l.indexOffset, l.indexCount, mesh.blasLodIndices.size());
            });
 }
@@ -149,37 +196,75 @@ MeshletSet buildMeshlets(std::span<const gpu::MeshVertex> vertices,
     return out;
 }
 
+MeshletSet lod0Meshlets(const CookedMesh& mesh) {
+    MeshletSet out;
+    for (std::uint32_t i = 0; i < mesh.levelBegin[1]; ++i) {
+        gpu::Meshlet m = mesh.meshlets.meshlets[i];
+        const auto vertices =
+            std::span(mesh.meshlets.vertices).subspan(m.vertexOffset, m.vertexCount);
+        const auto triangles =
+            std::span(mesh.meshlets.triangles).subspan(m.triangleOffset, m.triangleCount);
+        m.vertexOffset = static_cast<std::uint32_t>(out.vertices.size());
+        m.triangleOffset = static_cast<std::uint32_t>(out.triangles.size());
+        out.vertices.insert(out.vertices.end(), vertices.begin(), vertices.end());
+        out.triangles.insert(out.triangles.end(), triangles.begin(), triangles.end());
+        out.meshlets.push_back(m);
+    }
+    return out;
+}
+
 std::vector<std::byte> writeCookedMesh(const CookedMesh& mesh) {
-    BinaryWriter out;
-    cooked::write(
-        out, cooked::FileHeader{.magic = cooked::kMeshMagic, .version = cooked::kSchemaVersion});
     const auto count = [](const auto& values) { return static_cast<std::uint32_t>(values.size()); };
-    cooked::write(out, cooked::MeshHeader{
-                           .boundsMin = mesh.boundsMin,
-                           .boundsMax = mesh.boundsMax,
-                           .vertexCount = count(mesh.vertices),
-                           .indexCount = count(mesh.indices),
-                           .meshletCount = count(mesh.meshlets.meshlets),
-                           .meshletVertexCount = count(mesh.meshlets.vertices),
-                           .meshletTriangleCount = count(mesh.meshlets.triangles),
-                           .clusterCount = count(mesh.clusters),
-                           .clusterIndexCount = count(mesh.clusterIndices),
-                           .blasLodCount = count(mesh.blasLods),
-                           .blasLodIndexCount = count(mesh.blasLodIndices),
-                       });
-    writeArray(out, mesh.vertices);
-    writeArray(out, mesh.indices);
-    writeArray(out, mesh.meshlets.meshlets);
-    writeArray(out, mesh.meshlets.vertices);
-    writeArray(out, mesh.meshlets.triangles);
-    for (const cooked::Cluster& cluster : mesh.clusters) {
-        cooked::write(out, cluster);
+    std::array<std::vector<std::byte>, 2> pages;
+    for (const bool fine : {false, true}) {
+        BinaryWriter out;
+        writeArray(out, page(mesh.vertices, mesh.coarseVertexCount, fine));
+        writeArray(out, page(mesh.meshlets.vertices, mesh.coarseMeshletVertexCount, fine));
+        writeArray(out, page(mesh.meshlets.triangles, mesh.coarseMeshletTriangleCount, fine));
+        if (fine) {
+            writeArray(out, std::span<const std::uint32_t>(mesh.indices));
+        }
+        writeArray(out, page(mesh.blasLodIndices, mesh.coarseBlasLodIndexCount, fine));
+        pages[fine ? 1 : 0] = out.take();
     }
-    writeArray(out, mesh.clusterIndices);
-    for (const cooked::BlasLod& lod : mesh.blasLods) {
-        cooked::write(out, lod);
-    }
-    writeArray(out, mesh.blasLodIndices);
+    cooked::MeshHeader header{
+        .boundsMin = mesh.boundsMin,
+        .boundsMax = mesh.boundsMax,
+        .vertexCount = count(mesh.vertices),
+        .coarseVertexCount = mesh.coarseVertexCount,
+        .indexCount = count(mesh.indices),
+        .clusterCount = count(mesh.clusters),
+        .levelBegin = mesh.levelBegin,
+        .meshletVertexCount = count(mesh.meshlets.vertices),
+        .coarseMeshletVertexCount = mesh.coarseMeshletVertexCount,
+        .meshletTriangleCount = count(mesh.meshlets.triangles),
+        .coarseMeshletTriangleCount = mesh.coarseMeshletTriangleCount,
+        .blasLodCount = count(mesh.blasLods),
+        .blasLodIndexCount = count(mesh.blasLodIndices),
+        .coarseBlasLodIndexCount = mesh.coarseBlasLodIndexCount,
+        .pageOffset = {},
+        .pageSize = {pages[0].size(), pages[1].size()},
+    };
+    // The records before the pages have a fixed size, so the first pass only measures them.
+    const auto records = [&] {
+        BinaryWriter out;
+        cooked::write(out, cooked::FileHeader{.magic = cooked::kMeshMagic,
+                                              .version = cooked::kSchemaVersion});
+        cooked::write(out, header);
+        for (const cooked::Cluster& cluster : mesh.clusters) {
+            cooked::write(out, cluster);
+        }
+        writeArray(out, std::span<const gpu::Meshlet>(mesh.meshlets.meshlets));
+        for (const cooked::BlasLod& lod : mesh.blasLods) {
+            cooked::write(out, lod);
+        }
+        return out;
+    };
+    const std::uint64_t prefix = records().take().size();
+    header.pageOffset = {prefix, prefix + pages[0].size()};
+    BinaryWriter out = records();
+    out.bytes(pages[0]);
+    out.bytes(pages[1]);
     return out.take();
 }
 
@@ -191,19 +276,43 @@ Result<CookedMesh> readCookedMesh(std::span<const std::byte> bytes) {
         return makeError(ErrorCode::InvalidArgument,
                          "not a .kmesh of this cooker version (re-cook the source)");
     }
-    cooked::MeshHeader header;
-    cooked::read(in, header);
-    CookedMesh mesh{.boundsMin = header.boundsMin, .boundsMax = header.boundsMax};
+    cooked::MeshHeader h;
+    cooked::read(in, h);
+    CookedMesh mesh{.boundsMin = h.boundsMin,
+                    .boundsMax = h.boundsMax,
+                    .levelBegin = h.levelBegin,
+                    .coarseVertexCount = h.coarseVertexCount,
+                    .coarseMeshletVertexCount = h.coarseMeshletVertexCount,
+                    .coarseMeshletTriangleCount = h.coarseMeshletTriangleCount,
+                    .coarseBlasLodIndexCount = h.coarseBlasLodIndexCount};
+    const auto at = [&](std::uint64_t offset) {
+        return in.ok() && bytes.size() - in.remaining() == offset;
+    };
+    const auto fine = [](std::uint32_t total, std::uint32_t coarse) {
+        return std::size_t{total} - std::min(coarse, total);
+    };
+    const bool coarseCounts = h.coarseVertexCount <= h.vertexCount &&
+                              h.coarseMeshletVertexCount <= h.meshletVertexCount &&
+                              h.coarseMeshletTriangleCount <= h.meshletTriangleCount &&
+                              h.coarseBlasLodIndexCount <= h.blasLodIndexCount;
     const bool read =
-        readArray(in, header.vertexCount, mesh.vertices) &&
-        readArray(in, header.indexCount, mesh.indices) &&
-        readArray(in, header.meshletCount, mesh.meshlets.meshlets) &&
-        readArray(in, header.meshletVertexCount, mesh.meshlets.vertices) &&
-        readArray(in, header.meshletTriangleCount, mesh.meshlets.triangles) &&
-        readRecords(in, header.clusterCount, cooked::reflection::kClusterInfo, mesh.clusters) &&
-        readArray(in, header.clusterIndexCount, mesh.clusterIndices) &&
-        readRecords(in, header.blasLodCount, cooked::reflection::kBlasLodInfo, mesh.blasLods) &&
-        readArray(in, header.blasLodIndexCount, mesh.blasLodIndices);
+        coarseCounts &&
+        readRecords(in, h.clusterCount, cooked::reflection::kClusterInfo, mesh.clusters) &&
+        readArray(in, h.clusterCount, mesh.meshlets.meshlets) &&
+        readRecords(in, h.blasLodCount, cooked::reflection::kBlasLodInfo, mesh.blasLods) &&
+        at(h.pageOffset[0]) && readArray(in, h.coarseVertexCount, mesh.vertices) &&
+        readArray(in, h.coarseMeshletVertexCount, mesh.meshlets.vertices) &&
+        readArray(in, h.coarseMeshletTriangleCount, mesh.meshlets.triangles) &&
+        readArray(in, h.coarseBlasLodIndexCount, mesh.blasLodIndices) &&
+        at(h.pageOffset[0] + h.pageSize[0]) && at(h.pageOffset[1]) &&
+        readArray(in, fine(h.vertexCount, h.coarseVertexCount), mesh.vertices) &&
+        readArray(in, fine(h.meshletVertexCount, h.coarseMeshletVertexCount),
+                  mesh.meshlets.vertices) &&
+        readArray(in, fine(h.meshletTriangleCount, h.coarseMeshletTriangleCount),
+                  mesh.meshlets.triangles) &&
+        readArray(in, h.indexCount, mesh.indices) &&
+        readArray(in, fine(h.blasLodIndexCount, h.coarseBlasLodIndexCount), mesh.blasLodIndices) &&
+        at(h.pageOffset[1] + h.pageSize[1]);
     if (!read || in.remaining() != 0 || !rangesValid(mesh)) {
         return makeError(ErrorCode::InvalidArgument, "corrupt .kmesh");
     }

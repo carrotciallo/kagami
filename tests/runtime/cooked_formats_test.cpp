@@ -11,7 +11,9 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
+#include <limits>
 #include <vector>
 
 namespace runtime = kagami::runtime;
@@ -61,29 +63,45 @@ TEST_CASE("KTX2 round-trips a BC7 mip chain and rejects malformed files") {
     CHECK_FALSE(runtime::readKtx2(tooManyLevels).has_value());
 }
 
-TEST_CASE(".kmesh round-trips and validates its index ranges") {
+TEST_CASE(".kmesh round-trips and validates its index and page ranges") {
     const runtime::MeshBuffers sphere = runtime::makeSphere(1.0F, 12, 24);
     runtime::CookedMesh mesh{.boundsMin = {-1.0F, -1.0F, -1.0F}, .boundsMax = {1.0F, 1.0F, 1.0F}};
     mesh.vertices = sphere.vertices;
     mesh.indices = sphere.indices;
+    // Every meshlet is a terminal level-0 cluster in the fine page; the first triangle's
+    // vertices and one BLAS LOD are coarse.
     mesh.meshlets = runtime::buildMeshlets(mesh.vertices, mesh.indices);
-    mesh.clusters.push_back(cooked::Cluster{.radius = 1.0F, .indexOffset = 0, .indexCount = 6});
-    mesh.clusterIndices.assign(mesh.indices.begin(), mesh.indices.begin() + 6);
+    REQUIRE(mesh.meshlets.meshlets.size() > 1);
+    const auto clusterCount = static_cast<std::uint32_t>(mesh.meshlets.meshlets.size());
+    mesh.clusters.assign(clusterCount,
+                         cooked::Cluster{.radius = 1.0F,
+                                         .parentRadius = 1.0F,
+                                         .parentError = std::numeric_limits<float>::max()});
+    mesh.levelBegin.fill(clusterCount);
+    mesh.levelBegin[0] = 0;
+    mesh.coarseVertexCount = 1 + std::max({mesh.indices[0], mesh.indices[1], mesh.indices[2]});
     mesh.blasLods.push_back(cooked::BlasLod{.indexOffset = 0, .indexCount = 3, .error = 0.1F});
     mesh.blasLodIndices.assign(mesh.indices.begin(), mesh.indices.begin() + 3);
-    REQUIRE(mesh.meshlets.meshlets.size() > 1);
+    mesh.coarseBlasLodIndexCount = 3;
 
     const std::vector<std::byte> bytes = runtime::writeCookedMesh(mesh);
     const auto read = runtime::readCookedMesh(bytes);
     REQUIRE(read.has_value());
     CHECK(runtime::writeCookedMesh(*read) == bytes);
     CHECK(read->meshlets.triangles == mesh.meshlets.triangles);
+    CHECK(runtime::lod0Meshlets(*read).triangles == mesh.meshlets.triangles);
 
     runtime::CookedMesh broken = mesh;
     broken.blasLods[0].indexCount = 6; // past the BLAS LOD index list
     CHECK_FALSE(runtime::readCookedMesh(runtime::writeCookedMesh(broken)).has_value());
     broken = mesh;
     broken.indices[0] = static_cast<std::uint32_t>(mesh.vertices.size());
+    CHECK_FALSE(runtime::readCookedMesh(runtime::writeCookedMesh(broken)).has_value());
+    broken = mesh;
+    broken.coarseVertexCount = 1; // the coarse BLAS LOD references a fine vertex
+    CHECK_FALSE(runtime::readCookedMesh(runtime::writeCookedMesh(broken)).has_value());
+    broken = mesh;
+    broken.clusters.back().level = 1; // outside its levelBegin range
     CHECK_FALSE(runtime::readCookedMesh(runtime::writeCookedMesh(broken)).has_value());
     CHECK_FALSE(runtime::readCookedMesh(std::span(bytes).first(bytes.size() / 2)).has_value());
 }
