@@ -918,6 +918,9 @@ queries gave no repeatable improvement over first-hit termination alone.
 - specular: 2 (trace, NEE at the hit);
 - cache training: about 0.5.
 
+Mirror pixels (§5.3) skip DI but take 9 specular rays: the trace and 8 NEE samples at the hit
+(#218).
+
 That totals about **8.5 rays/pixel**. Mirror-0 traced about 4 rays/pixel in the 1.24 ms
 `indirect` pass, about 6.7 G rays/s including shading. That puts the raw tracing of §5 at roughly
 2.6 ms, which is inside the §12 budget.
@@ -1940,9 +1943,10 @@ lens and shutter v8, `Decal` v9 (§14).
 | TAAU + exposure + bloom + DRT + encode, at 1440p | ≤ 1.3 ms. RFC 0001 allows ≤ 1.5 ms including Phase 8 UI |
 | Froxel fog, when enabled | +1.0 ms, outside the reference budget |
 
-Budgets are asserted from GPU timestamps by a `renderer.gpu.budget` test. Like the existing A4
-frame-budget gate, it fails only on the reference GPU (`0x1002:0x744C`); other GPUs report their
-numbers.
+The per-stage budgets are reported from GPU timestamps (`kagami_mirror0 --perf`), not asserted
+one by one: the planned `renderer.gpu.budget` test was replaced by the frame-level gates
+`apps.mirror0.perf` (A4 frame and memory budget) and `runtime.gpu.perf` (the §7.3 controller).
+Both fail only on the reference GPU (`0x1002:0x744C`); other GPUs report their numbers.
 
 If M2 or M3 measures over budget, these knobs apply in order:
 1. the §5.3 roughness cutoff;
@@ -2040,9 +2044,9 @@ gate fails is not offered.
 | Rough transmission paths (§9.2) | 1 | 1 | 1 | 4 | Built (`FrameDesc::ultraTransmission`) |
 | Dispersion (§9.2) | — | — | — | 3 paths | Built (`FrameDesc::ultraTransmission`) |
 | Subsurface scattering (§14) | Lambert | Lambert | On | On | Built (`FrameDesc::subsurface`) |
-| Lens flare (§10) | — | — | Up to 4 ghosts | Up to 4 ghosts | Not built |
+| Lens flare (§10) | — | — | Up to 4 ghosts | Up to 4 ghosts | High path built (#89); no tier switch |
 
-Only the GI rate has a tier switch so far. The other rows record the targets their sections set
+The GI rate, the fog grid, rough transmission, dispersion and subsurface scattering follow the tier (`kagami_mirror0 --quality`). The other rows record the targets their sections set
 and become switches when their Medium or Ultra paths are built; where a section names only
 Medium, Low takes the Medium value. Measured GI-rate costs are in
 §5.2.1.
@@ -2067,7 +2071,7 @@ Each milestone ends green on:
 | M6 | Extended BRDFs, double-sided, alpha cutout, translucency, refraction, particles, SSS, decals | Extended-BRDF furnace. FLIP ≤ 0.05 against the reference for each extended-BRDF view (clearcoat, sheen, anisotropy, iridescence, backlit foliage). §8.2, §9.4, §14 gates |
 | M7 | Froxel fog | Fog FLIP ≤ 0.06 against the reference |
 | M8 | scRGB, peak-luminance query, DRT presets, AgX, post-processing | §10.4, §10.3 AgX test, §11 gates |
-| M9 | Optical gallery, VLM gate, budget test, external audit, docs | VLM gate. §12 budgets |
+| M9 | Optical gallery, VLM gate, external audit, docs | VLM gate. §12 budgets via `apps.mirror0.perf` and `runtime.gpu.perf` |
 
 **Running renderer tests** (the labels include the renderer and runtime groups):
 `ctest --preset dev -L '^gpu-smoke$' --output-on-failure` selects depth/visibility readback and a cooked-room frame smoke test;
@@ -2256,6 +2260,7 @@ Any defect fails the milestone. The transcript and verdicts are recorded in the 
 
 **Known limitations accepted at the Phase 7a close** (owner decision 2026-12-16). The gate does
 not fail on these. They stay open as issues:
+- View 14 (`gallery_sss_decals`): denoiser blotches on the candle and the marble sphere.
 - #58: in the M6 glass view, opaque surfaces read 4–9 % under Converge. Most of the gap is
   indirect light in the glass shadows. It is a luminance offset, not a visible defect.
 - #184: short bright dashes along Mirror-0's ceiling–wall creases (§5.2).
