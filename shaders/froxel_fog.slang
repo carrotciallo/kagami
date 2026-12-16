@@ -11,7 +11,7 @@
 //   light and of albedo times the indirect light, which turn it towards other directions
 //   (common/fog.slang fogSourceToward: GI, specular and multiple-scattering lookups). Points
 //   behind their pixel's surface in its slice, or inside solids, move in front of them. All
-//   blend into the history reprojected from the middle of the cell's slice, with weight 1 / n
+//   blend into the history reprojected from the cell center, with weight 1 / n
 //   over its first frames, then kFogHistoryAlpha; points outside the previous frustum or range
 //   restart. Froxels more than a slice behind the farthest surface of their 3x3 column
 //   neighborhood (fog_tiles) are hidden from the camera but still feed the GI, specular and
@@ -22,7 +22,7 @@
 //   the depth buffer (a quarter of the G-buffer position's bandwidth; sky: kSkyDistance).
 // - fog_integrate: front to back along each column, the closed-form transmittance of every
 //   slice and the in-scattering sigma_s L (1 - T) / sigma_t = source (1 - T) it adds, with the
-//   source filtered over the 5x5 columns around it within the slice (binomial weights): a
+//   source filtered over the 5x5 columns around it within the slice (contrast-gated binomial weights): a
 //   froxel's history still carries per-frame noise at its alpha, which surfaces showed as
 //   froxel-sized blotches.
 // Surfaces and the sky sample the result in remodulate (common/fog.slang applyFroxelFog).
@@ -140,10 +140,13 @@ void fogInjectMain(uint3 id : SV_DispatchThreadID)
     float3 direction = cameraRay(frame, uv * float2(frame.extent));
     float3 p = direction * froxelDistance(float(id.z) + jitter.z);
     float3 uvw = float3(0.0);
-    // The history is read at the middle of the slice: at the jittered depth, the trilinear read
-    // would blend in the next slice, behind a wall the air outside it.
+    // Jitter the lighting sample, not the history lookup. Even a still camera would otherwise
+    // mix neighboring columns at each blend and spread sunlight into shadow. Centering the
+    // depth also keeps the next slice (potentially behind a wall) out of the history.
+    float2 centerUv = (float2(id.xy) + 0.5) / float2(grid.xy);
+    float3 centerRay = cameraRay(frame, centerUv * float2(frame.extent));
     bool reprojected = gParams.historyValid != 0 &&
-                       previousFroxel(frame, direction * froxelDistance(float(id.z) + 0.5), uvw);
+                       previousFroxel(frame, centerRay * froxelDistance(float(id.z) + 0.5), uvw);
     float alpha = kFogHistoryAlpha;
     if (reprojected && id.z > 0 && froxelDistance(float(id.z) - 1.0) > farthestSurface(id.xy, grid.xy))
     {
@@ -292,16 +295,24 @@ void fogIntegrateMain(uint3 id : SV_DispatchThreadID)
     {
         float end = froxelDistance(float(slice + 1));
         float segment = fogTransmittance(frame, direction * start, direction, end - start);
+        float center = luminance(gStorageTextures3D[gParams.source][uint3(id.xy, slice)].rgb);
+        float weight = 0.0;
         float3 source = float3(0.0);
         for (int y = -2; y <= 2; ++y)
         {
             for (int x = -2; x <= 2; ++x)
             {
                 uint2 c = uint2(clamp(int2(id.xy) + int2(x, y), int2(0), int2(grid.xy) - 1));
-                source += kSourceFilter[x + 2] * kSourceFilter[y + 2] *
-                          gStorageTextures3D[gParams.source][uint3(c, slice)].rgb;
+                // Reject taps across shaft edges. The center always survives, even at zero.
+                float3 tap = gStorageTextures3D[gParams.source][uint3(c, slice)].rgb;
+                float value = luminance(tap);
+                float w = kSourceFilter[x + 2] * kSourceFilter[y + 2];
+                w = max(center, value) > 5.0 * min(center, value) ? 0.0 : w;
+                source += w * tap;
+                weight += w;
             }
         }
+        source /= weight;
         inScattered += transmittance * source * (1.0 - segment);
         transmittance *= segment;
         gStorageTextures3D[gParams.scattering][uint3(id.xy, slice)] = float4(inScattered, transmittance);
