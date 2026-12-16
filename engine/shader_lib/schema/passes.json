@@ -1361,8 +1361,8 @@
         {"name": "depth", "type": "uint32", "doc": "fog_tiles, fog_inject: gSampledTextures slot of the reverse-Z depth buffer (0 for sky)."},
         {"name": "sourceDirection", "type": "uint32", "doc": "fog_inject: gStorageTextures3D slot written: the luminance bands of the NEE light (xyz: band 1, w: band 0)."},
         {"name": "historyDirection", "type": "uint32", "doc": "fog_inject: gSampledTextures3D slot of the previous frame's NEE bands."},
-        {"name": "sourceIndirect", "type": "uint32", "doc": "fog_inject: gStorageTextures3D slot written: band 0 of the luminance of the indirect and multiply scattered light (r)."},
-        {"name": "historyIndirect", "type": "uint32", "doc": "fog_inject: gSampledTextures3D slot of the previous frame's indirect band 0."}
+        {"name": "sourceIndirect", "type": "uint32", "doc": "fog_inject: gStorageTextures3D slot written: the luminance bands of the indirect and multiply scattered light (xyz: band 1, w: band 0)."},
+        {"name": "historyIndirect", "type": "uint32", "doc": "fog_inject: gSampledTextures3D slot of the previous frame's indirect bands."}
       ]
     },
     {

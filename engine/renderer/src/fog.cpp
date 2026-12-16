@@ -39,13 +39,13 @@ Result<void> Renderer::Impl::prepareFog(bool enabled, bool reset, gpu::FrameCons
             "fog_source_0",   "fog_source_1",   "fog_direction_0", "fog_direction_1",
             "fog_indirect_0", "fog_indirect_1", "fog_scattering"};
         auto volumes = allocateHistoryTextures<7>(*device, [&](std::size_t i) {
-            return rhi::TextureDesc{
-                .width = fog.extent.width,
-                .height = fog.extent.height,
-                .depth = gpu::kFroxelDepth,
-                .format = i == 4 || i == 5 ? rhi::Format::R16Float : rhi::Format::Rgba16Float,
-                .usage = rhi::TextureUsage::Sampled | rhi::TextureUsage::Storage,
-                .debugName = kNames.at(i)};
+            return rhi::TextureDesc{.width = fog.extent.width,
+                                    .height = fog.extent.height,
+                                    .depth = gpu::kFroxelDepth,
+                                    .format = rhi::Format::Rgba16Float,
+                                    .usage =
+                                        rhi::TextureUsage::Sampled | rhi::TextureUsage::Storage,
+                                    .debugName = kNames.at(i)};
         });
         if (!volumes) {
             return std::unexpected(volumes.error());

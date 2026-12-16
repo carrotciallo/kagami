@@ -470,14 +470,15 @@ sky pixels already include it.
   `distance(w) = s · ((1 + R/s)^{w/N} − 1)` with `s = 1 m`, `R = 100 m`. Each froxel stores
   its source towards the camera, `albedo · ∫ p L_in` (exposed; alpha: frames in its history),
   and the luminance bands 0 and 1 of `albedo · L_in` from its NEE samples (xyz: band-1 vector,
-  w: band 0), each in a ping-pong Rgba16F volume, plus band 0 of the luminance of
-  `albedo · L_in` from its phase-sampled ray (`E[lum / (4π q)]`, the indirect and multiple
-  scattering averaged over directions) in a ping-pong R16F volume (3.7 MB for both at High).
+  w: band 0) and from its indirect ray (the indirect and multiple scattering), each in a
+  ping-pong Rgba16F volume (the indirect bands: 14.7 MB for both at High).
 - **Participating medium**: the `Fog` resource (density, height falloff, albedo, Henyey–Greenstein
   `g`). The extinction is the closed form of §3.3 everywhere; only the in-scattering is volumetric.
 - **In-scattering** (`fog_inject`, after `cache_resolve`): per froxel per frame, at a jittered
   point, 2 NEE samples from the direct-light sampler with their shadow rays (which include the
-  fog's transmittance), plus one phase-sampled ray. That ray takes a free-flight distance in the
+  fog's transmittance), plus one indirect ray, drawn half from the phase function towards the
+  camera and half uniformly (one-sample MIS: the camera source and the bands both keep weights
+  of at most 2; the phase alone gave the bands weights up to 6.4 backwards at g = 0.6). That ray takes a free-flight distance in the
   medium: if it scatters before its hit, it reads the previous frame's source there (multiple
   scattering through feedback); otherwise it takes the hit's direct light plus the radiance cache,
   or the environment on a miss. A point behind its pixel's surface whose segment to the camera
@@ -505,15 +506,25 @@ sky pixels already include it.
   feedback reads the source the same way, towards the scattering froxel. The NEE part of `S`
   takes its phase along the segment: the bands are read as an isotropic part plus one light along
   the band-1 vector with the same band 1, exact for a single directional light. The rest (indirect
-  and multiple scattering) keeps its value towards the camera, but no less than its band 0: the
-  camera direction can miss indirect light that other directions see. The color is the camera
-  source's. In the M7 view lit from behind the camera, High scores 0.125 (Medium 0.126) with
-  that floor, 0.150 without it, and 0.209 with the source towards the camera everywhere; the
-  regular gate stays at 0.058 and gallery view 10 RMSE goes 9.09 → 9.03, at no measurable
-  `fog_inject` cost. Turning the rest by its own band 1 was measured twice: in place of the camera
-  value it is far noisier and blurs the lobe; as a band-1 correction on top of it
-  (`rest + g · b · (u − view)`) it scores 0.145 in that view and fails the gate (0.0607). That
-  rest is the main remaining bias.
+  and multiple scattering) is its band-1 lobe `l0 + g · b · u`. Band 1 flattens a forward peak
+  (multiple scattering of a sun the camera faces), so where the exact rest towards the camera
+  exceeds the lobe's value along the view, the whole lobe scales up to it; it never scales down.
+  The color is the camera source's. Measured against Converge (gallery view 10 at Temporal256,
+  M7 gate High / Medium, M7 lit from behind the camera, High):
+
+  | rest read by the lookups | view 10 RMSE / bias | M7 gate | M7 backlit |
+  |---|---|---|---|
+  | towards the camera, at least band 0 (before) | 9.33 / +4.85 | 0.054 / 0.055 | 0.125 |
+  | band-1 lobe | 7.20 / +1.03 | 0.101 / 0.103 | 0.122 |
+  | band-1 lobe, scaled up to the camera value | 8.22 / +3.07 | 0.057 / 0.058 | 0.120 |
+
+  The camera value overstates the rest in every other direction: the gallery fog room (closed,
+  albedo 0.9) shows it as scattered light 5.4 SDR levels too bright on walls and ceiling. The
+  plain lobe fixes that but loses the M7 forward peak, which compounds through the
+  multiple-scattering feedback (−4.3 levels, not warm-up: 256 frames gain 0.6). Lobes with the
+  peak of a single light (the NEE model) or of one more phase convolution measured no better;
+  a residual lobe around the view (`(cameraRest − lobe(view)) · (1 + u·view) / 2`) scores
+  view 10 8.00 but leaves the gate 0.0014 from its limit.
 - **Fog-lit surfaces** (`cache_update`, §5.1): each training segment is attenuated by the fog and
   adds the NEE part of the previous frame's froxel source along it, so the cache, and through it
   the fog's own indirect rays and every secondary GI bounce, holds the light that sunlit fog

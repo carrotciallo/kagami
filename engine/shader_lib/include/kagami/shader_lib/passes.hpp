@@ -749,8 +749,8 @@ struct FogParams {
     std::uint32_t depth; ///< fog_tiles, fog_inject: gSampledTextures slot of the reverse-Z depth buffer (0 for sky).
     std::uint32_t sourceDirection; ///< fog_inject: gStorageTextures3D slot written: the luminance bands of the NEE light (xyz: band 1, w: band 0).
     std::uint32_t historyDirection; ///< fog_inject: gSampledTextures3D slot of the previous frame's NEE bands.
-    std::uint32_t sourceIndirect; ///< fog_inject: gStorageTextures3D slot written: band 0 of the luminance of the indirect and multiply scattered light (r).
-    std::uint32_t historyIndirect; ///< fog_inject: gSampledTextures3D slot of the previous frame's indirect band 0.
+    std::uint32_t sourceIndirect; ///< fog_inject: gStorageTextures3D slot written: the luminance bands of the indirect and multiply scattered light (xyz: band 1, w: band 0).
+    std::uint32_t historyIndirect; ///< fog_inject: gSampledTextures3D slot of the previous frame's indirect bands.
 };
 
 static_assert(kIsGpuPod<FogParams>);
