@@ -84,8 +84,8 @@ struct FogResources {
     std::array<rhi::TextureHandle, 2> source;
     /// 3D, ping-pong with `source`: the luminance bands 0 and 1 of albedo times the NEE light.
     std::array<rhi::TextureHandle, 2> direction;
-    /// 3D R16F, ping-pong with `source`: band 0 of the luminance of albedo times the indirect and
-    /// multiply scattered light.
+    /// 3D Rgba16Float, ping-pong with `source`: the luminance bands 0 and 1 of albedo times the
+    /// indirect and multiply scattered light.
     std::array<rhi::TextureHandle, 2> indirect;
     rhi::TextureHandle scattering; ///< 3D: integrated in-scattering (exposed) and transmittance.
     std::array<bool, 2> sourceWritten{};
