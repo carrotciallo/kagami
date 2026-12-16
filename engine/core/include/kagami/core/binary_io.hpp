@@ -42,12 +42,14 @@ private:
     void raw(T value) {
         append(std::bit_cast<std::array<std::byte, sizeof(T)>>(value));
     }
-    // resize + copy rather than vector::insert: GCC 14 at -O3 reports a false
-    // -Wstringop-overflow on the inlined range-insert growth path.
+    // Grow explicitly, then insert within capacity: GCC 14 at -O3 reports false
+    // -Wstringop-overflow / -Warray-bounds on the inlined growth paths of both
+    // vector::insert and vector::resize, depending on the caller.
     void append(std::span<const std::byte> data) {
-        const std::size_t offset = bytes_.size();
-        bytes_.resize(offset + data.size());
-        std::ranges::copy(data, bytes_.begin() + static_cast<std::ptrdiff_t>(offset));
+        if (bytes_.capacity() - bytes_.size() < data.size()) {
+            bytes_.reserve(std::max(2 * bytes_.capacity(), bytes_.size() + data.size()));
+        }
+        bytes_.insert(bytes_.end(), data.begin(), data.end());
     }
 
     std::vector<std::byte> bytes_;
