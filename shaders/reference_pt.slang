@@ -20,9 +20,14 @@
 //   both. Mirror-smooth interfaces (below kMirrorRoughness) are exact deltas that NEE cannot
 //   sample, and their reflection after an opaque vertex is a caustic too (L S D E). Thin-walled
 //   transmission undoes the bend, so NEE leaves it to BSDF hits (weight 1).
-//   The uniform environment and the ground below the atmosphere's horizon have no NEE, so BSDF
-//   samples always collect them; so do emissive surfaces NEE leaves out (blended, cut-out,
-//   transmissive). The camera sees directional disks (suns) directly.
+//   The ground below the atmosphere's horizon has no NEE, so BSDF samples always collect it; so
+//   do emissive surfaces NEE leaves out (blended, cut-out, transmissive). The camera sees
+//   directional disks (suns) directly.
+// - the uniform environment (no atmosphere) takes one cosine-sampled shadow ray per opaque vertex
+//   about the shading normal, MIS-weighted against BSDF misses; glass blocks it, so light through
+//   glass stays the BSDF path's. It is indirect light: it runs with indirect lighting, as the
+//   misses did, whatever the direct-lighting flag (#216: at 2 spp, dense geometry left most
+//   opaque vertices with no sky sample at all).
 // Light proxies (kInstanceLightProxy) show their emission to the camera only; deeper vertices
 // see the analytic rect instead.
 // Fog (FrameConstants fog*): an exponential-height medium with grey extinction outside dielectric
@@ -225,6 +230,7 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
     float previousPdf = 0.0;          // BSDF pdf of `direction`, for MIS of emitter hits.
     float3 previousPosition = float3(0.0); // The vertex `direction` leaves, where NEE sampled.
     bool previousUnsampled = false;   // NEE cannot produce `direction` (delta, thin-walled): weight 1.
+    float previousNeePdf = 0.0;       // Environment NEE pdf of the sampled `direction`; 0 if none ran.
     bool scatteredOpaque = false;     // The path has scattered at a non-transmissive surface.
     bool causticSegment = false;      // Refracted or delta-reflected since that opaque vertex: lights are NEE's.
     uint channel = kAllChannels;      // The one channel a dispersed path carries (§9.2).
@@ -286,6 +292,7 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
             previousPdf = hgPhase(frame.fogG, dot(direction, next));
             previousPosition = p;
             previousUnsampled = false;
+            previousNeePdf = 0.0;
             origin = p;
             direction = next;
             continue;
@@ -303,6 +310,10 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
                 // NEE samples the sky too: MIS, and nothing through a caustic segment.
                 float w = previousUnsampled ? 1.0 : powerHeuristic(previousPdf, skyPdf);
                 environment *= causticSegment ? 0.0 : w;
+            }
+            else if (!previousUnsampled && previousNeePdf > 0.0)
+            {
+                environment *= powerHeuristic(previousPdf, previousNeePdf);
             }
             radiance += throughput * environment;
             break;
@@ -404,6 +415,30 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
                 }
             }
         }
+        bool environmentNee = indirectOn && opaqueVertex && (frame.flags & kFrameAtmosphere) == 0 &&
+                              any(frame.environment > 0.0);
+        if (environmentNee)
+        {
+            // About the shading normal, like the BSDF's diffuse lobe: for a Lambertian surface both
+            // strategies then share one pdf, and each unoccluded sample stays exact. Directions
+            // below the facet are mirrored across it, as BSDF reflections are below, and both
+            // strategies weigh the unmirrored direction.
+            float3 l = sampleCosineHemisphere(m.normal, random.next2());
+            float pdf = dot(m.normal, l) / kPi;
+            BsdfValue f = evaluateBsdf(frame.bsdfLuts, m, v, l, inside);
+            float3 contribution = f.diffuse + f.specular;
+            if (pdf > 0.0 && any(contribution > 0.0))
+            {
+                float3 traced = dot(l, s.geometricNormal) > 0.0
+                                    ? l
+                                    : normalize(l - 2.0 * dot(l, s.geometricNormal) * s.geometricNormal +
+                                                1e-4 * s.geometricNormal);
+                Visibility vis = shadowRay(frame, offsetRayOrigin(s.position, s.geometricNormal), traced, 1e30, true);
+                float w = continues ? powerHeuristic(pdf, surfaceProbability * bsdfPdf(frame.bsdfLuts, m, v, l, inside))
+                                    : 1.0;
+                radiance += throughput * contribution * frame.environment * vis.transmittance * (w / pdf);
+            }
+        }
         // The SSS branch runs even when the path ends here: its exit NEE is direct light.
         if (subsurfaceProbability > 0.0 && random.next() < subsurfaceProbability)
         {
@@ -449,6 +484,7 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
             previousPdf = max(dot(n, next), 0.0) / kPi;
             previousPosition = x.position;
             previousUnsampled = false;
+            previousNeePdf = 0.0;
             origin = offsetRayOrigin(x.position, x.geometricNormal);
             direction = next;
             continue;
@@ -459,6 +495,9 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
         }
 
         BsdfSample bs = sampleBsdf(frame.bsdfLuts, m, v, float3(random.next(), random.next2()), inside);
+        previousNeePdf = environmentNee && !bs.transmitted && !bs.diffuseTransmitted
+                             ? max(dot(m.normal, bs.direction), 0.0) / kPi
+                             : 0.0;
         if (bs.pdf <= 0.0 || all(bs.weight <= 0.0))
         {
             break;

@@ -102,11 +102,18 @@ void resolveMain(uint3 id : SV_DispatchThreadID)
     Surface s = visBufferSurface(frame, vis, id.xy);
     gStorageTextures[gParams.motion][id.xy] = float4(analyticMotion(frame, vis, id.xy, s), 0.0, 0.0);
     MaterialSample m = evaluateMaterial(frame, s, 0.0);
+    float3 v = -normalize(s.position);
+    if (dot(m.normal, v) <= kBsdfMinCos)
+    {
+        // A normal map tilted away from a grazing viewer leaves no lobe facing the camera, so every
+        // real-time signal would come out zero; shade with the facet, as reference_pt and path
+        // vertices do (#216).
+        m.normal = s.geometricNormal;
+    }
     gStorageTextures[gParams.gbuffer.position][id.xy] = float4(s.position, length(s.position));
     gStorageTextures[gParams.gbuffer.normal][id.xy] = float4(m.normal, specularGuideRoughness(m));
     gStorageTextures[gParams.gbuffer.geometric][id.xy] = float4(s.geometricNormal, m.metallic);
     gStorageTextures[gParams.gbuffer.albedo][id.xy] = float4(m.baseColor, m.specular);
-    float3 v = -normalize(s.position);
     BsdfLobes lobes = decompose(frame.bsdfLuts, m, v, false);
     writeSignals(id.xy, max(diffuseAlbedo(lobes), float3(1e-3)), max(specularAlbedo(lobes, dot(m.normal, v)), float3(1e-3)),
                  m.emission * frame.exposure);

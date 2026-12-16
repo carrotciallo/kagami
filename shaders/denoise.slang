@@ -41,8 +41,10 @@ struct PreparedSignal
     float brightest; // Largest neighbor luminance
 };
 
-// Gather spatial evidence from up to eight neighbors.
-PreparedSignal prepareSignal(uint texture, int2 pixel, int2 extent)
+// Gather spatial evidence from up to eight neighbors on the center's instance (`visibility`
+// texture): a 1-2 px fence wire otherwise took the floor behind it as its antilag reference, and
+// the clamp pulled the wire's history to the floor's brightness (#216).
+PreparedSignal prepareSignal(uint texture, uint visibility, int2 pixel, int2 extent)
 {
     PreparedSignal o;
     float4 center = gStorageTextures[texture][uint2(pixel)];
@@ -57,7 +59,8 @@ PreparedSignal prepareSignal(uint texture, int2 pixel, int2 extent)
         for (int dx = -1; dx <= 1; ++dx)
         {
             int2 q = pixel + int2(dx, dy);
-            if ((dx == 0 && dy == 0) || any(q < 0) || any(q >= extent))
+            if ((dx == 0 && dy == 0) || any(q < 0) || any(q >= extent) ||
+                gStorageTexturesUint[visibility][uint2(q)].x != gStorageTexturesUint[visibility][uint2(pixel)].x)
             {
                 continue;
             }
@@ -84,7 +87,14 @@ PreparedSignal prepareSignal(uint texture, int2 pixel, int2 extent)
 // on its own few samples (#184). The raw moments and brightest neighbor stay unblurred for
 // antilag. A restarted (non-finite) center is 0 and stays unblurred. Blurring specular too cost
 // 0.07 SDR RMSE on the clearcoat and glass views.
-void preBlur(DenoiseTemporalParams p, DnSurface surface, uint2 pixel, float age, inout PreparedSignal d)
+// With a history, a tap also needs a history mean near the center's, within the noise of such a
+// mean plus 2 %: a sun shadow edge separates two noise-free means and keeps its sharpness, while
+// noisy GI stays inside the tolerance (#216: blurring across them washed out hard shadows in the
+// alpha cutout gate and lifted glass umbrae). Comparing means, not raw samples, keeps
+// heavy-tailed taps from being rejected one-sidedly. `history` is the center's reprojected history
+// luminance and `moments` its raw-sample moments, both in this frame's exposure; history 0: none.
+void preBlur(DenoiseTemporalParams p, DnSurface surface, uint2 pixel, float age, float history, float2 moments,
+             inout PreparedSignal d)
 {
     if (d.restart || surface.roughness < kMirrorRoughness)
     {
@@ -96,6 +106,14 @@ void preBlur(DenoiseTemporalParams p, DnSurface surface, uint2 pixel, float age,
     float radius = min(lerp(5.0, 2.5, saturate(age / 16.0)), max(1.5, scale * d.value.a));
     float3 sum = d.value.rgb;
     float weight = 1.0;
+    // Two history means differ by noise of the order of the deviation over the root of the
+    // independent samples behind them (kVarianceMaxLength). A new history compares raw samples
+    // instead, within the 3x3 neighbors' deviation: its one frame soon carries little weight.
+    float samples = clamp(age, 1.0, kVarianceMaxLength);
+    float center = luminance(d.value.rgb);
+    float tolerance = history > 0.0
+                          ? sqrt(max(moments.y - moments.x * moments.x, 0.0) / samples) + 0.02 * history + 1e-6
+                          : sqrt(max(d.moments.y - d.moments.x * d.moments.x, 0.0)) + 0.1 * d.moments.x + 1e-6;
     // A per-pixel, per-frame rotation turns the fixed pattern into noise the history averages out.
     Random random = Random(pixel, frame.frameIndex, 37);
     float angle = random.next() * 6.2831853;
@@ -129,6 +147,23 @@ void preBlur(DenoiseTemporalParams p, DnSurface surface, uint2 pixel, float age,
         }
         float plane = abs(dot(n, t.position - surface.position));
         float w = exp(-plane / (0.002 * depth)) * pow(saturate(dot(n, t.normal)), 64.0);
+        if (history <= 0.0)
+        {
+            w *= exp(-abs(luminance(x) - center) / tolerance);
+        }
+        else
+        {
+            float2 previous = previousUnjitteredPixel(frame, uint2(q), gStorageTextures[p.motion][uint2(q)].xy);
+            int2 h = int2(floor(previous));
+            if (all(h >= 0) && all(h < int2(frame.prevInternalExtent)))
+            {
+                float4 tap = gStorageTextures[p.slowIn.diffuse][uint2(h)];
+                if (tap.a > 0.0)
+                {
+                    w *= exp(-abs(luminance(tap.rgb) * frame.exposureRatio - history) / tolerance);
+                }
+            }
+        }
         sum += w * x;
         weight += w;
     }
@@ -199,7 +234,8 @@ TemporalOut temporalSignal(PreparedSignal input, uint slowIn, float2 fastIn, flo
     float n = 1.0 / input.centerWeight;
     float b = max(input.brightest, l);
     float others = max(spatial.x * n - b, 0.0) / max(n - 1.0, 1.0);
-    float reference = (others * (n - 1.0) + min(b, kOutlierCap * others)) / n;
+    // A pixel with no neighbor on its surface is its own reference.
+    float reference = n > 1.0 ? (others * (n - 1.0) + min(b, kOutlierCap * others)) / n : l;
     fast = lerp(fast, reference, 1.0 / min(length + 1.0, dynamic ? kFixLength : kFastLength));
 
     // Antilag: clamp the history's luminance symmetrically into a box around the reference and
@@ -280,8 +316,8 @@ void dnTemporalMain(uint3 id : SV_DispatchThreadID)
         return;
     }
     int2 extent = int2(frame.extent);
-    PreparedSignal diffuseInput = prepareSignal(p.input.diffuse, int2(id.xy), extent);
-    PreparedSignal specularInput = prepareSignal(p.input.specular, int2(id.xy), extent);
+    PreparedSignal diffuseInput = prepareSignal(p.input.diffuse, p.gbuffer.visibility, int2(id.xy), extent);
+    PreparedSignal specularInput = prepareSignal(p.input.specular, p.gbuffer.visibility, int2(id.xy), extent);
     DnTaps diffuseTaps;
     DnTaps specularTaps;
     diffuseTaps.count = 0;
@@ -317,12 +353,13 @@ void dnTemporalMain(uint3 id : SV_DispatchThreadID)
             fastIn.zw = fetchTaps(p.fastIn, specularTaps).zw;
         }
     }
-    float age = diffuseTaps.count > 0 ? fetchTaps(p.slowIn.diffuse, diffuseTaps).a : 0.0;
-    preBlur(p, current, id.xy, age, diffuseInput);
+    float4 diffuseHistory = diffuseTaps.count > 0 ? fetchTaps(p.slowIn.diffuse, diffuseTaps) : float4(0.0);
     // The histories hold the previous frame's pre-exposure: rescale luminances, and m2 by its square.
     float r = frame.exposureRatio;
     momentsIn *= float4(r, r * r, r, r * r);
     fastIn *= float4(r, 1.0, r, 1.0);
+    float guide = diffuseHistory.a > 0.0 ? luminance(diffuseHistory.rgb) * r : 0.0;
+    preBlur(p, current, id.xy, diffuseHistory.a, guide, momentsIn.xy, diffuseInput);
     // dn_stabilize's history, reprojected here so the taps are tested once.
     float4 diffuseStable = reprojectStable(p.stableIn.diffuse, diffuseTaps, diffuseInput.restart) * float4(r, r, r, 1.0);
     gStorageTextures[p.stableOut.diffuse][id.xy] = diffuseStable;
