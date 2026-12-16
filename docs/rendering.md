@@ -890,7 +890,12 @@ queries gave no repeatable improvement over first-hit termination alone.
   was re-measured on 2026-12-14 after the glossy denoiser work: 9-scene gallery RMSE 5.80 → 5.60, but
   spec_trace 0.16 → 0.66 ms, and A4's dynamic resolution fell from 1600×896 to 1520×856):
   - One VNDF-sampled ray (mirror pixels use the exact reflection direction).
-  - The hit is shaded with full `bsdf.slang`, NEE (one sample) and the cache.
+  - The hit is shaded with full `bsdf.slang`, NEE and the cache. Glossy hits take one NEE sample.
+    Mirror hits take 8 and average them: mirrors skip spatial filtering (§6.1), so the light
+    selection of a single sample (sun, sky or emitter) stayed as grain after 64 frames. In
+    `gallery_sunset` the mirror's floor reflection went from SDR RMSE 17.2 to 12.4 against
+    Converge (16 samples: 12.3) for `spec_trace` 0.188 → 0.214 ms on A4. The rest is a darker,
+    blotchy cache term at the hits.
   - The first hit adds no emission, except on mirror pixels; a miss adds the sky on mirror and
     glossy lobes below `roughness 0.3` only (§4.3).
   - It writes the hit distance.

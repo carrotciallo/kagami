@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Glossy and mirror indirect specular (docs/rendering.md §5.3) on pixels with a lobe below the
 // roughness cutoff, base or clearcoat (§3.1): one VNDF-sampled reflection ray of one of them, whose
-// hit sends back one NEE sample plus vertexIndirect. The first hit adds no emission, which ReSTIR DI
-// owns, except on mirror lobes (§4.3): DI leaves them out, so the exact reflection collects
-// emitters, sun disks and sky itself, with no MIS. A miss adds the sky below kSkyGlossyRoughness,
-// where DI leaves the sky out too, and nothing above it. Rougher lobes take their light from the
-// GI sample instead.
+// hit sends back one NEE sample (kMirrorNeeSamples on mirror lobes) plus vertexIndirect. The first
+// hit adds no emission, which ReSTIR DI owns, except on mirror lobes (§4.3): DI leaves them out, so
+// the exact reflection collects emitters, sun disks and sky itself, with no MIS. A miss adds the
+// sky below kSkyGlossyRoughness, where DI leaves the sky out too, and nothing above it. Rougher
+// lobes take their light from the GI sample instead.
 
 import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
@@ -30,6 +30,7 @@ import "common/sampling.slang";
 static const float kSpecTextureLod = 0.0;
 static const float kFootprintCells = 6.0;
 static const float kGlossyFootprintCells = 12.0;
+static const uint kMirrorNeeSamples = 8; // 16 gains 0.1 SDR RMSE on gallery_sunset's mirror
 
 // The cache lookup jitter for hit x (vertexIndirect), meters: the reflection's ray cone at x, from
 // the pixel cone widened by the receiver's curvature (twice the geometric normal change to the
@@ -123,7 +124,15 @@ void specTraceMain(uint3 id : SV_DispatchThreadID)
     float3 radiance = mirror ? mirrorEmission(frame, origin, direction, found, x, 0.0) : float3(0.0);
     if (found)
     {
-        radiance += vertexDirect(frame, x, random, true) +
+        // Mirrors skip spatial filtering (§6.1), so the light selection of a single NEE sample
+        // (sun, sky or emitter) shows as grain in the reflection; average kMirrorNeeSamples.
+        uint samples = mirror ? kMirrorNeeSamples : 1;
+        float3 direct = float3(0.0);
+        for (uint k = 0; k < samples; ++k)
+        {
+            direct += vertexDirect(frame, x, random, true);
+        }
+        radiance += direct / float(samples) +
                     vertexIndirect(frame, x, kSpecTextureLod, lookupJitter(frame, id.xy, r, x, lobeSpread), random, true);
     }
     else if (!mirror)
