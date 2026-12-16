@@ -1,6 +1,6 @@
 # Kagami Engine — Delivery Roadmap
 
-Status: active · Last updated: 2026-12-12 · Revision 4 (Phase 4 Go approved; adds RT optics extensions & multimodal VLM self-verification gates)
+Status: active · Last updated: 2026-12-16 · Revision 4 (Phase 4 Go approved; adds RT optics extensions & multimodal VLM self-verification gates)
 
 This roadmap orders the work defined in [ARCHITECTURE_CHARTER.md](../ARCHITECTURE_CHARTER.md) into phases with measurable exit criteria. It is risk-driven: the earliest phases prove the assumptions the rest of the Charter depends on, and Phase 4 ([prototype.md](./prototype.md)) is an explicit go/no-go gate on the architecture itself.
 
@@ -238,10 +238,9 @@ A recorded LLM-driven session (Claude over stdio, `kagami_mirror0 --offscreen --
 **Progress (2026-12-13)**: milestones follow [rendering.md §13](./rendering.md#13-milestones).
 - **Done and merged**: M0 (`reference_pt`, BSDF compensation LUTs, in-house LDR-FLIP), M1 (lights, IES, gobos, physical sky and aerial perspective), M2 (ReSTIR DI), M3 (radiance cache, ReSTIR GI, specular trace), M4 (split-signal denoiser), M4b (lighting performance audit and fixes), and M5 (TAAU and dynamic resolution, with the A4 frame back under 8 ms).
 - **M6, mostly done**: extended BRDFs (clearcoat, sheen, anisotropy, iridescence, thin-walled transmission), double-sided and alpha-cutout geometry, the forward translucent pass with RT refraction, TIR and volume absorption, and particles. Rough glass got interface NEE with MIS, exact delta dielectrics, Russian roulette with a terminal ray, a compute resolve, and its own temporal/spatial denoiser with refraction-anchor reprojection (#50, #60). Ray-visible decals (schema v9, §14) and ray-traced subsurface scattering (§14, set per material by the model meta's `"subsurface"` override, cooked schema v5) are done. Ultra-tier rough transmission (4 paths) and dispersion (one path per channel) are built behind `FrameDesc::ultraTransmission` (§9.2). **Open**: in the glass view, opaque surfaces still read 4–10 % under Converge, and the glass shadows miss part of their transmitted indirect light (#58).
-- **M7**: the `Fog` resource (density, height falloff, albedo, `g`; schema v7) and the reference path tracer's analytic exponential-height fog are done, gated on Beer–Lambert transmittance and single scattering (taken over from #46). The froxel path (in-scattering with multiple scattering by feedback, temporal blend, front-to-back integration, fog-lit GI and specular segments) passes the fog FLIP gate at 0.057 for 0.82 ms. The Medium-tier grid (80×45×64, `RendererDesc::fogGrid`, `--fog-grid`) landed in #82 at FLIP 0.059 against the 0.06 limit, cutting froxel injection by about 73% on the B390. Froxels behind the farthest surface of their column update at a quarter rate instead of being skipped, because GI and specular lookups still read them (`fog_inject` 0.82 → 0.69 ms on the Mirror-0 perf view).
+- **M7, done**: the `Fog` resource (density, height falloff, albedo, `g`; schema v7) and the reference path tracer's analytic exponential-height fog are done, gated on Beer–Lambert transmittance and single scattering (taken over from #46). The froxel path (in-scattering with multiple scattering by feedback, temporal blend, front-to-back integration, fog-lit GI and specular segments) passes the fog FLIP gate at 0.057 for 0.82 ms. The Medium-tier grid (80×45×64, `RendererDesc::fogGrid`, `--fog-grid`) landed in #82 at FLIP 0.059 against the 0.06 limit, cutting froxel injection by about 73% on the B390. Froxels behind the farthest surface of their column update at a quarter rate instead of being skipped, because GI and specular lookups still read them (`fog_inject` 0.82 → 0.69 ms on the Mirror-0 perf view). The gallery fog room (#168 view 10) was brought to Temporal256 RMSE 4.71 against Converge by #202, #208, #209, #214 and #215 (froxel rest lobes, column filter, history leak, shaft edge, warm-up); #217 added the Ultra grid (320×180×64).
 - **M8, done**: AgX and peak-aware HDR color math (`core`, #31) and the Wayland `wp-color-management-v1` peak-luminance query (`platform`, #30) have landed. Energy-conserving bloom (#88), lens-flare ghosts (#89), the `Camera` lens and shutter fields (schema v8, #90), thin-lens DoF with tilt-shift (#91), camera motion blur, scRGB output with the DRT presets, AgX in the output pass and vignette (#126), histogram auto-exposure (#132) and aperture glare (#134) are done. Verification on ANV (B390) is tracked in #79.
-- **M9, in progress**: gallery capture mode (#114) and scenes for views 1–11, 13–15 and the DoF, tilt-shift, bloom and flare parts of 16 (#118, #123, particles with `--animate`). Motion blur is captured with a camera pan (`--pan`, `gallery_post_motion`). Glare and vignette are captured on the bloom scene. View 12 is the default Mirror-0 scene; view 14 (SSS and decals) is `gallery_sss_decals`. **Open**: the VLM gate.
-- **Stylized lighting** ([RFC 0003](rfc/0003-stylized-lighting.md), accepted 2026-12-13): toon shading models driven by an analytic key light with ray-traced visibility, light groups, a ray-traced character ambient probe, depth rim and outlines. S0 (DRT presets and looks) follows #80; S1–S5 follow M8 and yield to RFC 0002 where they compete for the denoiser. The S1 data side is done (#110): toon parameters per `.kmodel` material (cooked schema v4), imported from `VRMC_materials_mtoon` 1.0 or set by a model meta's `"toon"` overrides.
+- **M9, done**: gallery capture mode (#114) and scenes for views 1–11, 13–15 and the DoF, tilt-shift, bloom and flare parts of 16 (#118, #123, particles with `--animate`). Motion blur is captured with a camera pan (`--pan`, `gallery_post_motion`). Glare and vignette are captured on the bloom scene. View 12 is the default Mirror-0 scene; view 14 (SSS and decals) is `gallery_sss_decals`. The VLM gate passed on 2026-12-16 (see the outcome below).
 - **Hardware**: M0–M4 pass the split validation suites on Intel Arc B390 (#29). The ANV lighting-time tail after M5 is under investigation (#39). A static-light history bug found there is fixed in #61.
 
 **Exit criteria**
@@ -250,6 +249,14 @@ A recorded LLM-driven session (Claude over stdio, `kagami_mirror0 --offscreen --
 - TAAU & dynamic resolution: automated FLIP comparison across multiple internal render scales against native reference within threshold.
 - scRGB output and Wayland `wp-color-management-v1` peak-luminance query verified via automated test/protocol checks (physical HDR visual sign-off consolidated in Phase 11); KDE/GNOME Wayland HDR and Windows `IDXGIOutput6` listed as unverified until tested there.
 - **VLM self-verification gate**: multimodal model inspects high-sample SDR + false-color captures of the Phase 7a optical test gallery (reflections, glass/TIR, extended materials, atmosphere/fog, HDR tone mapping) and confirms zero visible lighting/denoising/refraction defects.
+
+**Outcome (2026-12-16 — complete)**: M0–M9 are merged. Every exit criterion maps to an automated gate: the furnace and analytic tests, the FLIP suite, D-a/D-b/D-c, R-GI, the TAAU static and dolly gates, the M7 fog gate, the scRGB and peak-luminance protocol tests, and the A4 budget (8 ms on the RX 7900 XT). The VLM gate ran twice. The first run (2026-12-15, 13c31ea) filed #168: anisotropy grain, night mirrors, glass behind glass, fog walls. Those were fixed by #171, #172, #174, #191 and the fog series #202–#217. The rerun (2026-12-16, 638b45a) covered 19 views × {ACES, AgX} at High, plus the prism and fog views at Ultra: 42 captures, all exit 0, 0 non-finite pixels, each reviewed side by side against its Converge reference. The rerun found grainy mirror reflections in `gallery_sunset`, which predate the first run. The cause was the single NEE sample at mirror hits; #218 fixed it with 8 samples. Accepted as known limitations (owner decision 2026-12-16; [rendering.md §15](./rendering.md#15-optical-gallery-and-vlm-gate)):
+- #184, bright dots at Mirror-0 creases; an NRD-style denoiser front end is in progress;
+- #219, low-frequency mottling on the anisotropic spheres and a darker cache term at mirror hits;
+- #58, the 4–9 % opaque offset in the glass view;
+- #163 and #154, NVIDIA-only and moved to Phase 10a.
+
+**Unverified**: the HDR presets in the VLM gate (offscreen capture is SDR only; physical HDR sign-off is in Phase 11), KDE/GNOME Wayland HDR, Windows `IDXGIOutput6`, and the ANV verification of M8 (#79). RFC 0003 toon shading and RFC 0005's learned denoiser moved out of 7a.
 
 ---
 
@@ -315,6 +322,12 @@ UAX #14 line breaking.
 - The 36000-tick replay probe, extended with every new feature and a mid-session (`start.tick > 0`) `.krpl` round trip, matches every per-tick hash across 3 processes (rule 6).
 
 **Stays out of engine v1**: vehicles (unless the Phase 11 design needs them), runtime fracture, automatic convex decomposition (V-HACD/CoACD), Tier 2 for gameplay truth.
+
+---
+
+## Stylized Lighting — RFC 0003 (after Phase 8, before 9a)
+
+Moved out of Phase 7a at its close (owner decision 2026-12-16). [RFC 0003](rfc/0003-stylized-lighting.md), accepted 2026-12-13, covers toon shading models driven by an analytic key light with ray-traced visibility, light groups, a ray-traced character ambient probe, depth rim and outlines. S0 (DRT presets and looks) follows #80. S1–S5 yield to RFC 0002 where they compete for the denoiser. The S1 data side is done (#110): toon parameters per `.kmodel` material (cooked schema v4), imported from `VRMC_materials_mtoon` 1.0 or set by a model meta's `"toon"` overrides. The renderer side starts after Phase 8 and lands before Phase 9a's skinned characters.
 
 ---
 
@@ -436,6 +449,7 @@ Deferred on 2026-12-15 by the owner: engine v1 concentrates on 3D, and the text 
 
 Charter §23 items proceed only as isolated experiments with baseline fallbacks and never block a phase.
 
+- **Learned denoiser** ([RFC 0005](rfc/0005-neural-denoising.md)). It was moved out of Phase 7a at its close. The hand-written split-signal denoiser stays as the baseline and fallback. A learned model ships only if its real-time inference costs at most 1 ms more than the hand-written denoiser at native 4K on the RX 7900 XT.
 - **Neural texture compression** (Intel TSNC, MIT, [intel/tsnc](https://github.com/intel/tsnc); Belcour & Benyoub 2025). Evaluate it with the 7b VRAM budget: it claims 2–4× over BCn. Blockers today: the SDK is D3D12/HLSL only (the decode would be re-implemented in Slang), the encoder builds on Windows only, and an MLP decode at every ray hit multiplies its cost under path tracing. The experiment re-implements the decode in Slang and measures the per-hit cost; a hybrid would decode neurally only for primary VisBuffer shading and keep BCn or low-mip proxies for secondary rays.
 
 ---

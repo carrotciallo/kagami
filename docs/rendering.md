@@ -791,6 +791,14 @@ Ouyang et al. 2021.
     disk. On Mirror-0's ceiling seams (#184) the redraw cut the F64 output error from 11.4 % to
     10.8 % (P95 +33 % to +31 %) for +0.04 ms. Sparse rates keep one try; redrawn cells raised the
     quarter-rate R-GI error from 0.0056 to 0.0100.
+  - Known limitation (#184, accepted at the Phase 7a close): short bright dashes remain along
+    ceiling–wall creases. Their source is input variance: crease pixels see bimodal hits, the
+    adjacent surface a few centimetres away against the far room. Drawing a second initial
+    candidate where the previous sample lay within 10 cm cut the seam P95 from +9.5 % to +6.5 %
+    (SDR) in one noise realization, but cost `gi_trace` 0.25 ms on A4 and left the dashes visible,
+    so it was not merged. The P95 depends on the realization (+4.3 % to +5.4 % on main across four
+    seeds), so seam comparisons average four. Taps along the crease in the first À-Trous iteration
+    changed nothing at matched seeds: what remains are isolated dots a few pixels off the crease.
   - At full rate the spatial result is shaded but not fed back: the history keeps each pixel's own
     temporal reservoir. Fed back, reused samples hop between pixels frame after frame and pile up
     into fireflies along creases that even a Mean of 2048 frames keeps (M9 gallery, Mirror-0
@@ -2049,7 +2057,7 @@ Each milestone ends green on:
 
 | M | Content | Gates closed |
 | :--- | :--- | :--- |
-| M0 | Deferred Phase 6 GPU re-run. FLIP harness: PR #7's in-house LDR-FLIP replaces the fetched NVlabs header in `tests/support/flip_compare.cpp`; taken over if PR #7 has not moved by 2026-12-16. RHI prerequisites (§8.3) and async pipelines (#4). Material ABI v2, cooker, `bsdf.slang` with all compensation LUTs. `reference_pt` | Furnace: dielectric, conductor and rough glass at every roughness, within 2 %. Analytic sphere, rect and directional lights within 2 % |
+| M0 | Deferred Phase 6 GPU re-run. FLIP harness: PR #7's in-house LDR-FLIP (`tests/support/ldr_flip.cpp`) replaced the fetched NVlabs header (merged 3f0c19d). RHI prerequisites (§8.3) and async pipelines (#4). Material ABI v2, cooker, `bsdf.slang` with all compensation LUTs. `reference_pt` | Furnace: dielectric, conductor and rough glass at every roughness, within 2 %. Analytic sphere, rect and directional lights within 2 % |
 | M1 | Emissive triangles, sphere radius, IES, gobos, light selection, physical sky and sun, aerial perspective | IES candela within 2 % at 16 angles. IES and gobo FLIP views ≤ 0.04. Sky radiance within 3 % of a ray-marched integration. Aerial perspective on distant geometry within 3 % |
 | M2 | ReSTIR DI | R-DI |
 | M3 | Radiance cache, ReSTIR GI, specular trace | R-GI |
@@ -2245,6 +2253,18 @@ The second batch covers views 2, 10, 11, 13 and the bloom, flare and tilt-shift 
 - HDR clipping, tone-mapping hue shifts.
 
 Any defect fails the milestone. The transcript and verdicts are recorded in the roadmap outcome.
+
+**Known limitations accepted at the Phase 7a close** (owner decision 2026-12-16). The gate does
+not fail on these. They stay open as issues:
+- #58: in the M6 glass view, opaque surfaces read 4–9 % under Converge. Most of the gap is
+  indirect light in the glass shadows. It is a luminance offset, not a visible defect.
+- #184: short bright dashes along Mirror-0's ceiling–wall creases (§5.2).
+- #219: low-frequency mottling on the anisotropic spheres (view 6) and a darker, blotchy
+  radiance-cache term at mirror hits (`gallery_sunset`).
+- #163, #154: NVIDIA-only (Converge darker than on RADV; GPU-AV hang on the task/mesh pipeline).
+  These belong to Phase 10a hardware parity.
+- HDR presets: offscreen capture is SDR only, so the HDR DRT presets are checked by the §10 tests
+  but not by the VLM gate. Physical HDR sign-off is in Phase 11.
 
 ## 16. Risks
 
