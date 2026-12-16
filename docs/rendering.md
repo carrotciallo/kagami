@@ -1369,7 +1369,8 @@ reference ≤ 0.05.
 
 **As built (M6, part 1)**:
 - The VisBuffer draws up to four buckets of the task list, opaque or masked pipeline times back-face
-  or no culling. `VisBufferParams::taskBase` selects the bucket, and `writeScene` groups the tasks.
+  or no culling. `VisBufferParams::taskBase` selects the bucket; `instance_cull` fills the buckets
+  and their indirect group counts (docs/geometry.md §4.1).
 - `shaders/common/trace.slang` holds the shared loops: `traceClosest` for path vertices, BSDF
   candidates and the pick, and `segmentClear` for shadow and reuse visibility. The reference path
   tracer keeps `RAY_FLAG_FORCE_OPAQUE` and its own pass-through loop.
@@ -1522,7 +1523,8 @@ grow with the sample count.
 
 **As built (M6, part 3: translucency and refraction)**:
 - **Routing**: in Temporal and Mean frames, `alphaMode = Blend` and transmissive instances skip the
-  VisBuffer buckets. Each becomes one `drawMeshTasks` over its own task range, sorted back to front
+  VisBuffer buckets. Each becomes one indirect mesh draw over its own task range and draw slot
+  (docs/geometry.md §4.1), sorted back to front
   by the camera distance of its bounds center. Converge frames keep them in the VisBuffer, which
   keeps readbacks the same for every material; the reference traces them itself.
 - **Passes**: a Rgba16Float transient target holds premultiplied exposed radiance.

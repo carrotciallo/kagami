@@ -31,6 +31,15 @@ struct VisBufferParams
     uint padding;
 };
 
+struct InstanceCullParams
+{
+    FrameConstants* frame;
+    CullItem* items;
+    DrawSlot* slots;
+    uint itemCount;
+    uint padding;
+};
+
 struct GBufferSlots
 {
     uint position;

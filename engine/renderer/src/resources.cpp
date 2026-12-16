@@ -91,6 +91,8 @@ Renderer::Impl::~Impl() {
         [this](ImageId, ImageResource& image) { device->destroyTexture(image.texture); });
     for (const FrameSlot& slot : slots) {
         device->destroyBuffer(slot.scene);
+        device->destroyBuffer(slot.drawSlots);
+        device->destroyBuffer(slot.tasks);
         device->destroyBuffer(slot.readback);
         device->destroyBuffer(slot.instanceStaging);
         device->destroyBuffer(slot.instanceBuffer);
@@ -301,6 +303,7 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
         ComputeEntry{"sky", "skyViewMain", &pipelines.skyView},
         ComputeEntry{"sky", "skyImportanceMain", &pipelines.skyImportance},
         ComputeEntry{"sky", "aerialPerspectiveMain", &pipelines.aerialPerspective},
+        ComputeEntry{"instance_cull", "instanceCullMain", &pipelines.instanceCull},
         ComputeEntry{"froxel_fog", "fogTilesMain", &pipelines.fogTiles},
         ComputeEntry{"froxel_fog", "fogInjectMain", &pipelines.fogInject},
         ComputeEntry{"froxel_fog", "fogIntegrateMain", &pipelines.fogIntegrate},
@@ -409,6 +412,13 @@ Result<MeshId> Renderer::Impl::addMesh(const MeshData& data) {
               std::max(hi.z, v.position.z)};
     }
     mesh.boundsCenter = {0.5F * (lo.x + hi.x), 0.5F * (lo.y + hi.y), 0.5F * (lo.z + hi.z)};
+    // instance_cull's sphere: around the AABB center, through the farthest vertex.
+    float radius2 = 0.0F;
+    for (const Vec3& p : mesh.positions) {
+        const Vec3 d{p.x - mesh.boundsCenter.x, p.y - mesh.boundsCenter.y,
+                     p.z - mesh.boundsCenter.z};
+        radius2 = std::max(radius2, (d.x * d.x) + (d.y * d.y) + (d.z * d.z));
+    }
     mesh.indices.assign(data.indices.begin(), data.indices.end());
     auto buffer = device->createBuffer(
         rhi::BufferDesc{.size = size,
@@ -433,13 +443,16 @@ Result<MeshId> Renderer::Impl::addMesh(const MeshData& data) {
     const std::uint64_t base = device->bufferAddress(mesh.buffer);
     mesh.triangleCount = static_cast<std::uint32_t>(indexCount / 3);
     mesh.meshletCount = static_cast<std::uint32_t>(data.meshlets.size());
-    mesh.record = gpu::MeshRecord{.vertices = base + offsets[0],
-                                  .indices = base + offsets[1],
-                                  .meshlets = base + offsets[2],
-                                  .meshletVertices = base + offsets[3],
-                                  .meshletTriangles = base + offsets[4],
-                                  .meshletCount = mesh.meshletCount,
-                                  .triangleCount = mesh.triangleCount};
+    mesh.record = gpu::MeshRecord{
+        .vertices = base + offsets[0],
+        .indices = base + offsets[1],
+        .meshlets = base + offsets[2],
+        .meshletVertices = base + offsets[3],
+        .meshletTriangles = base + offsets[4],
+        .meshletCount = mesh.meshletCount,
+        .triangleCount = mesh.triangleCount,
+        .boundsCenter = {mesh.boundsCenter.x, mesh.boundsCenter.y, mesh.boundsCenter.z},
+        .boundsRadius = std::sqrt(radius2)};
     mesh.triangles =
         rhi::BlasTriangles{.vertexBuffer = mesh.buffer,
                            .vertexOffset = offsets[0],
