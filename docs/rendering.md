@@ -1017,6 +1017,19 @@ from cancelling two rounded values.
      from 6.05 to 5.45 SDR levels; clearcoat and glass rose 0.05–0.07; dn_temporal +0.05 ms.
      Pre-blurring specular as well cost 0.07 on those two views. A per-tap firefly cap
      changed nothing (the reference keeps the outlier cap).
+     A tap also needs a value close to the center's (#216): with a history, its reprojected
+     history luminance within `σ / sqrt(min(length, 12)) + 0.02 · mean` of the center's
+     (`exp(−Δ / tolerance)`), σ the center's per-sample deviation; a new history compares raw
+     samples within the 3×3 deviation plus 10 %. Unguided, the blur crossed sun shadow edges
+     before accumulation: the alpha cutout gate's shadows washed out (FLIP 0.061) and glass
+     umbrae read 1.065 / 1.139 (NoUpscale / TAAU) of the reference. Comparing history means
+     rather than raw samples keeps heavy-tailed taps from being rejected one-sidedly.
+     The guide costs part of the gain above (4 seeds each, unguided / guided / no pre-blur):
+     gallery_fog RMSE 5.48 / 5.75 / 6.08, mirror0 crease mean bias −0.45 / −1.48 / −1.24 %
+     (crease P95 +6.17 / +4.61 / +4.89 %). The unguided crease gain came from mixing the dark
+     crease pixel with brighter neighbors, the same mixing that crosses shadow edges; looser
+     guides (slack up to 0.5, hard cut-offs, hit-distance classes) did not recover it without
+     failing the two gates. #184 stays open for the crease bias.
    - **Diffuse**: reproject with surface motion.
      - A bilinear tap is valid if:
        - the plane distance `|n_prev · (p − p_prev)| < 0.01 · depth` (positions rebased by
@@ -1064,9 +1077,11 @@ from cancelling two rounded values.
      light does not sit at black.
    - **Antilag** (updated 2026-12-16): a symmetric clamp of the history's luminance, after
      ReBLUR's fast-history clamp (from a clean-room description of NRD, no NRD code):
-     - The reference is the 3×3 mean of the input luminance, its brightest pixel capped at 3× the
-       mean of the other eight, averaged over 6 frames. A single raw sample of a heavy-tailed signal
-       sits below its mean most frames; one uncapped outlier lifted the reference of its eight
+     - The reference is the 3×3 mean of the input luminance over the neighbors on the center's
+       instance (#216: a 1–2 px fence wire took the floor behind it as its reference, and the
+       clamp washed the wire out; a pixel with no such neighbor is its own reference), its
+       brightest pixel capped at 3× the mean of the others, averaged over 6 frames. A single raw
+       sample of a heavy-tailed signal sits below its mean most frames; one uncapped outlier lifted the reference of its eight
        neighbors and the clamp pulled their histories up into a cross (night +1.5 levels).
        Dropping the brightest pixel instead biased the reference low.
      - The history's luminance is clamped into `reference ± 2 · sqrt(max(v_prev, v_sample) / 6 +
