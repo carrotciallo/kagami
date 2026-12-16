@@ -159,12 +159,13 @@ void Renderer::Impl::declareRefraction(rg::TextureId& translucent, bool reset) {
                                                               : rhi::CullMode::Back);
                     c.commands().pushConstants(
                         gpu::VisBufferParams{.frame = frameAddress, .taskBase = draw.taskBase});
-                    c.commands().drawMeshTasks(draw.taskCount, 1, 1);
+                    drawCullSlot(c, draw.slot);
                 }
                 c.commands().endRendering();
             });
         pass.read(ids.scene, rg::Access::StorageRead,
                   rg::ShaderStages::Task | rg::ShaderStages::Mesh | rg::ShaderStages::Fragment);
+        readCull(pass);
         r.visibility = pass.write(r.visibility, rg::Access::ColorAttachmentWrite);
         ids.motion = pass.write(ids.motion, rg::Access::ColorAttachmentWrite);
         ids.depth = pass.write(ids.depth, rg::Access::DepthAttachmentWrite);
@@ -346,7 +347,7 @@ void Renderer::Impl::declareBlending(rg::TextureId& translucent) {
                                                               : rhi::CullMode::Back);
                     c.commands().pushConstants(
                         gpu::VisBufferParams{.frame = frameAddress, .taskBase = draw.taskBase});
-                    c.commands().drawMeshTasks(draw.taskCount, 1, 1);
+                    drawCullSlot(c, draw.slot);
                 }
             };
             drawInstances(0, particleOrder);
@@ -370,6 +371,7 @@ void Renderer::Impl::declareBlending(rg::TextureId& translucent) {
     // indirect rays into the TLAS, the cache and the sky; #96 A03).
     constexpr auto kLit = rg::ShaderStages::Mesh | rg::ShaderStages::Fragment;
     pass.read(ids.scene, rg::Access::StorageRead, kStages);
+    readCull(pass);
     pass.read(ids.bsdfLuts, rg::Access::StorageRead, kLit);
     pass.read(ids.tlas, rg::Access::AccelerationStructureRead, kLit);
     pass.read(ids.radianceCache, rg::Access::StorageRead, kLit);
