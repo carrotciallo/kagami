@@ -495,7 +495,8 @@ sky pixels already include it.
   shadow: it moves just outside that surface, so lookups beside the surface (trilinear, or
   clamped to the frustum edge) read lit air. Without this, the shadowed cells darkened the GI
   lookups next to the ground. A point behind its pixel's surface but still in the surface's
-  slice is redrawn between the slice start and the surface: the camera only integrates that part
+  slice is redrawn between the slice start and the surface (its depth jitter, known to lie past
+  the surface, renormalized): the camera only integrates that part
   of the slice, and behind a wall the rest is other air (outdoors, in sunlight, behind the
   gallery fog room's walls).
 - **Temporal blend**: `max(4/(n+3), 0.05)`, with `n` the number of updates in the history, capped
@@ -503,7 +504,11 @@ sky pixels already include it.
   the previous `n−1` updates at a quarter of their weight gives the newest sample weight 1 on
   reset and reaches the same steady blend at update 77 (17 for hidden cells at 0.2). The source
   is reprojected through `prevViewProjection` from the center of the froxel; rejected outside
-  the previous froxel volume and on history resets. Only the lighting sample is jittered.
+  the previous froxel volume and on history resets. Only the lighting sample is jittered. The
+  volumes lie on the unjittered screen grid: inject and integrate cast `cameraRay(uv·extent −
+  jitter)`, and lookups shift a pixel's `uv` by `+jitter/extent`, so the TAA jitter does not move
+  the cells between frames against the unjittered `prevViewProjection`. Stores clamp to
+  `kMaxSignal` (the luminance bands scale uniformly, keeping their direction).
   Reprojecting along the jittered ray mixed neighboring columns on every frame, even with a
   stationary camera, spreading the shaft into shadow. Read at
   the jittered depth, the trilinear history blended in the next slice. Behind a wall that slice is

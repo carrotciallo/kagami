@@ -104,6 +104,20 @@ float froxelSlice(float distance)
     return float(kFroxelDepth) * log(1.0 + distance / kFroxelScale) / log(1.0 + kFroxelRange / kFroxelScale);
 }
 
+// The froxel volumes lie on the unjittered screen grid (rays cameraRay(uv * extent - jitter)), so
+// their history reprojects without the TAA jitter. A pixel at `uv` samples the unjittered point
+// uv + jitter / extent (FrameConstants::jitter).
+float2 froxelScreenUv(FrameConstants* frame, float2 uv)
+{
+    return uv + frame.jitter / float2(frame.extent);
+}
+
+// Unit direction from the camera to the camera-relative point q; zero at the camera itself.
+float3 froxelView(float3 q)
+{
+    return q * rsqrt(max(dot(q, q), 1e-12));
+}
+
 // Fog between the camera and a surface `distance` meters away along `direction` (kSkyDistance for
 // the sky) at screen position `uv`: the radiance (nits) times the transmittance, plus the
 // in-scattering. Texel s of fogScattering integrates to the end of slice s (w = s + 1); nearer
@@ -115,6 +129,7 @@ float3 applyFroxelFog(FrameConstants* frame, float2 uv, float3 direction, float 
     {
         return radiance;
     }
+    uv = froxelScreenUv(frame, uv);
     SamplerState s = gSamplers[NonUniformResourceIndex(frame.fogSampler)];
     float w = froxelSlice(min(distance, kFroxelRange));
     float4 fog = gSampledTextures3D[NonUniformResourceIndex(frame.fogScattering)].SampleLevel(
@@ -196,7 +211,7 @@ float3 sampleFogSource(FrameConstants* frame, uint source, uint nee, uint indire
     float3 camera = gSampledTextures3D[NonUniformResourceIndex(source)].SampleLevel(s, uvw, 0.0).rgb;
     float4 n = gSampledTextures3D[NonUniformResourceIndex(nee)].SampleLevel(s, uvw, 0.0);
     float4 i = gSampledTextures3D[NonUniformResourceIndex(indirect)].SampleLevel(s, uvw, 0.0);
-    return fogSourceToward(frame.fogG, camera, n, i, normalize(q), u, training);
+    return fogSourceToward(frame.fogG, camera, n, i, froxelView(q), u, training);
 }
 
 // Froxel volume coordinates of the camera-relative point q, clamped to the grid; a point behind
@@ -205,7 +220,7 @@ float3 froxelUvw(FrameConstants* frame, float3 q)
 {
     float4 clip = mul(frame.viewProjection, float4(q, 1.0));
     float2 ndc = clip.w > 0.0 ? clip.xy / clip.w : clip.xy * 1e6;
-    return saturate(float3(ndc * 0.5 + 0.5, froxelSlice(length(q)) / float(kFroxelDepth)));
+    return saturate(float3(froxelScreenUv(frame, ndc * 0.5 + 0.5), froxelSlice(length(q)) / float(kFroxelDepth)));
 }
 
 // Radiance reaching `origin` from `distance` meters along `direction` (kSkyDistance: the sky) that
