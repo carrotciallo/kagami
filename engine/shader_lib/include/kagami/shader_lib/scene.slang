@@ -83,6 +83,8 @@ struct MeshRecord
     uint* meshletTriangles;
     uint meshletCount;
     uint triangleCount;
+    float3 boundsCenter;
+    float boundsRadius;
 };
 
 struct InstanceRecord
@@ -178,6 +180,21 @@ struct TaskItem
 {
     uint instance;
     uint meshletBase;
+};
+
+struct CullItem
+{
+    uint instance;
+    uint slot;
+    uint taskBase;
+};
+
+struct DrawSlot
+{
+    uint groupCountX;
+    uint groupCountY;
+    uint groupCountZ;
+    uint drawCount;
 };
 
 struct EmissiveTriangle

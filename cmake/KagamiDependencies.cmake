@@ -549,3 +549,39 @@ add_library(kagami_msdfgen STATIC ${_kagami_msdfgen_sources})
 target_include_directories(kagami_msdfgen SYSTEM PUBLIC "${kagami_msdfgen_SOURCE_DIR}"
                                                          "${_kagami_generated}/msdfgen")
 target_compile_features(kagami_msdfgen PRIVATE cxx_std_17)
+
+# liburing 2.15 (MIT option), released 2026-06-29 and approved for Phase 7b.
+# Only the C library units below are compiled. The configure script probes libc headers and
+# generates compatibility headers. Upstream test and example targets are excluded.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    FetchContent_Declare(kagami_liburing
+        URL "https://codeload.github.com/axboe/liburing/tar.gz/refs/tags/liburing-2.15"
+        URL_HASH SHA256=8d052f2622dcb3678cbaee5ff582a87572672a6c0a56533cdda5b65cb636120a
+        DOWNLOAD_EXTRACT_TIMESTAMP ON
+        SOURCE_SUBDIR _kagami_sources_only)
+    FetchContent_MakeAvailable(kagami_liburing)
+    set(_kagami_uring_dir "${kagami_liburing_BINARY_DIR}/configured")
+    file(MAKE_DIRECTORY "${_kagami_uring_dir}")
+    file(COPY "${kagami_liburing_SOURCE_DIR}/src" "${kagami_liburing_SOURCE_DIR}/configure"
+         "${kagami_liburing_SOURCE_DIR}/Makefile.common"
+         "${kagami_liburing_SOURCE_DIR}/liburing.spec" DESTINATION "${_kagami_uring_dir}")
+    execute_process(
+        COMMAND sh ./configure --use-libc "--cc=${CMAKE_C_COMPILER}" "--cxx=${CMAKE_CXX_COMPILER}"
+        WORKING_DIRECTORY "${_kagami_uring_dir}"
+        OUTPUT_VARIABLE _kagami_uring_config
+        ERROR_VARIABLE _kagami_uring_config_error
+        RESULT_VARIABLE _kagami_uring_result)
+    if(NOT _kagami_uring_result EQUAL 0)
+        message(FATAL_ERROR "liburing configure failed:\n${_kagami_uring_config}\n${_kagami_uring_config_error}")
+    endif()
+    add_library(kagami_liburing STATIC
+        "${_kagami_uring_dir}/src/setup.c"
+        "${_kagami_uring_dir}/src/queue.c"
+        "${_kagami_uring_dir}/src/register.c"
+        "${_kagami_uring_dir}/src/syscall.c"
+        "${_kagami_uring_dir}/src/version.c")
+    target_include_directories(kagami_liburing SYSTEM PUBLIC "${_kagami_uring_dir}/src/include")
+    target_compile_definitions(kagami_liburing PRIVATE
+        LIBURING_INTERNAL _GNU_SOURCE _LARGEFILE_SOURCE _FILE_OFFSET_BITS=64)
+    target_compile_options(kagami_liburing PRIVATE -include "${_kagami_uring_dir}/config-host.h")
+endif()

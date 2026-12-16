@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Win32 window backend against a real window. Native Windows runs this directly; the
 // mingw-cross preset runs it under Wine on a private headless Wayland compositor.
+#include "win32/win32_ime.hpp"
+
 #include <kagami/platform/input.hpp>
 #include <kagami/platform/window.hpp>
 
@@ -16,6 +18,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstring>
 #include <memory>
 #include <string_view>
 #include <utility>
@@ -92,4 +95,77 @@ TEST_CASE("Win32 pointer lock request and release leave the cursor free") {
     CHECK(clip.top <= desktop.top);
     CHECK(clip.right >= desktop.right);
     CHECK(clip.bottom >= desktop.bottom);
+}
+
+namespace {
+
+LONG WINAPI mockComposition(HIMC, DWORD index, LPVOID destination, DWORD capacity) {
+    if (index == GCS_CURSORPOS) {
+        return 3; // CJK + one UTF-16 surrogate pair = 7 UTF-8 bytes.
+    }
+    const std::wstring_view text = index == GCS_RESULTSTR ? L"中文输入" : L"候🦊補";
+    const auto bytes = static_cast<DWORD>(text.size() * sizeof(wchar_t));
+    if (destination != nullptr && capacity >= bytes) {
+        std::memcpy(destination, text.data(), bytes);
+    }
+    return static_cast<LONG>(bytes);
+}
+
+struct MockImeReader {
+    MockImeReader()
+        : old(kagami::platform::detail::setCompositionStringReaderForTest(mockComposition)) {}
+    ~MockImeReader() { kagami::platform::detail::setCompositionStringReaderForTest(old); }
+    MockImeReader(const MockImeReader&) = delete;
+    MockImeReader& operator=(const MockImeReader&) = delete;
+    MockImeReader(MockImeReader&&) = delete;
+    MockImeReader& operator=(MockImeReader&&) = delete;
+    kagami::platform::detail::CompositionStringReader old;
+};
+
+} // namespace
+
+TEST_CASE("Win32 IME commits once and reports preedit cursors as UTF-8 bytes") {
+    using namespace kagami::platform;
+    const MockImeReader reader;
+    auto window = makeWindow("kagami win32 IME test");
+    TextInputState state;
+    state.enabled = true;
+    state.cursorRect = {12, 16, 8, 20};
+    window->setTextInput(state);
+    const auto hwnd = static_cast<HWND>(window->nativeHandle().surface);
+    CHECK(SendMessageW(hwnd, WM_IME_STARTCOMPOSITION, 0, 0) == 0);
+    CHECK(SendMessageW(hwnd, WM_IME_COMPOSITION, 0, GCS_RESULTSTR | GCS_COMPSTR) == 0);
+    CHECK(SendMessageW(hwnd, WM_IME_CHAR, L'中', 0) == 0);
+    CHECK(SendMessageW(hwnd, WM_IME_ENDCOMPOSITION, 0, 0) == 0);
+
+    std::vector<WindowEvent> events;
+    REQUIRE(window->pollEvents(events).has_value());
+    std::vector<TextInputEvent> changes;
+    for (const auto& event : events) {
+        CHECK_FALSE(std::holds_alternative<TextEvent>(event.payload));
+        if (const auto* change = std::get_if<TextInputEvent>(&event.payload)) {
+            changes.push_back(*change);
+        }
+    }
+    REQUIRE(changes.size() == 3);
+    const auto* result = std::get_if<Commit>(&changes[0].change);
+    REQUIRE(result != nullptr);
+    CHECK(result->utf8 == "中文输入");
+    const auto* preedit = std::get_if<Preedit>(&changes[1].change);
+    REQUIRE(preedit != nullptr);
+    CHECK(preedit->utf8 == "候🦊補");
+    CHECK(preedit->cursorBegin == 7);
+    CHECK(preedit->cursorEnd == 7);
+    const auto* cleared = std::get_if<Preedit>(&changes[2].change);
+    REQUIRE(cleared != nullptr);
+    CHECK(cleared->utf8.empty());
+    CHECK(cleared->cursorBegin == -1);
+
+    events.clear();
+    CHECK(SendMessageW(hwnd, WM_CHAR, L'a', 0) == 0);
+    REQUIRE(window->pollEvents(events).has_value());
+    CHECK(std::ranges::count_if(events, [](const auto& event) {
+              const auto* text = std::get_if<TextEvent>(&event.payload);
+              return text != nullptr && text->utf8[0] == 'a';
+          }) == 1);
 }

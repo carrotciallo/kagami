@@ -35,6 +35,8 @@ struct zwp_input_timestamps_manager_v1;
 struct zwp_input_timestamps_v1;
 struct wp_cursor_shape_manager_v1;
 struct wp_cursor_shape_device_v1;
+struct zwp_text_input_manager_v3;
+struct zwp_text_input_v3;
 struct xkb_context;
 struct xkb_keymap;
 struct xkb_state;
@@ -70,6 +72,7 @@ public:
     [[nodiscard]] NativeWindowHandle nativeHandle() const override;
     [[nodiscard]] WindowBackend backend() const override { return WindowBackend::Wayland; }
     [[nodiscard]] DisplayColorInfo displayColorInfo() const override { return displayColor_; }
+    void setTextInput(const TextInputState& state) override;
     Result<void> setPointerLocked(bool locked) override;
     [[nodiscard]] bool pointerLocked() const override { return pointerLocked_; }
 
@@ -99,6 +102,10 @@ private:
     void onLibdecorConfigure(libdecor_frame* frame, libdecor_configuration* configuration);
     void destroyDecorations() noexcept;
     void destroyInput() noexcept;
+    void createTextInput();
+    void destroyTextInput() noexcept;
+    void syncTextInput();
+    void onTextInputDone(std::uint32_t serial);
     void bindColorManager(wl_registry* registry, std::uint32_t name, std::uint32_t version);
     void createColorFeedback();
     void queryDisplayColor();
@@ -144,6 +151,22 @@ private:
     zwp_pointer_constraints_v1* pointerConstraints_ = nullptr;
     zwp_input_timestamps_manager_v1* timestampsManager_ = nullptr;
     wp_cursor_shape_manager_v1* cursorShapeManager_ = nullptr;
+
+    zwp_text_input_manager_v3* textInputManager_ = nullptr;
+    zwp_text_input_v3* textInput_ = nullptr;
+    TextInputState textInputState_;
+    struct TextInputBatch {
+        std::optional<DeleteSurrounding> deletion;
+        std::optional<Commit> commit;
+        Preedit preedit;
+    };
+    TextInputBatch textInputBatch_;
+    std::uint32_t textInputSerial_ = 0;
+    bool textInputEntered_ = false;
+    bool textInputActive_ = false;
+    bool textInputBlocked_ = false;
+    bool textInputDirty_ = false;
+    bool textInputHasPreedit_ = false;
 
     wl_surface* surface_ = nullptr;
     wp_color_manager_v1* colorManager_ = nullptr;

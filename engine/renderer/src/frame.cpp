@@ -206,10 +206,10 @@ void Renderer::Impl::declareGeometry(bool readbackDepth) {
         // One draw per non-empty bucket (docs/rendering.md §8.1, §8.2): opaque then alpha
         // cutout, each back-face culled for single-sided and unculled for double-sided
         // instances.
+        // instance_cull fills each bucket's draw slot (cull.cpp); empty buckets are skipped.
         for (std::size_t bucket = 0; bucket < kVisBuckets; ++bucket) {
             const std::uint32_t first = taskOffsets[bucket];
-            const std::uint32_t count = taskOffsets[bucket + 1] - first;
-            if (count == 0) {
+            if (taskOffsets[bucket + 1] == first) {
                 continue;
             }
             const bool masked = bucket >= visBucket(true, false);
@@ -218,12 +218,13 @@ void Renderer::Impl::declareGeometry(bool readbackDepth) {
             c.commands().setCullMode(doubleSided ? rhi::CullMode::None : rhi::CullMode::Back);
             c.commands().pushConstants(
                 gpu::VisBufferParams{.frame = frameAddress, .taskBase = first});
-            c.commands().drawMeshTasks(count, 1, 1);
+            drawCullSlot(c, static_cast<std::uint32_t>(bucket));
         }
         c.commands().endRendering();
     });
     pass.read(ids.scene, rg::Access::StorageRead,
               rg::ShaderStages::Task | rg::ShaderStages::Mesh | rg::ShaderStages::Fragment);
+    readCull(pass);
     ids.visibility = pass.write(ids.visibility, rg::Access::ColorAttachmentWrite);
     ids.motion = pass.write(ids.motion, rg::Access::ColorAttachmentWrite);
     ids.reactive = pass.write(ids.reactive, rg::Access::ColorAttachmentWrite);
@@ -475,6 +476,7 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     ids = {};
     const std::span<const rg::AccelerationStructureId> blas = declareUploads();
     declareTlas(blas, slot);
+    declareInstanceCull(slot);
     declareGeometry(has(target.readbacks, Readback::Depth));
     declareSky();
     declareLighting(converge); // declareIndirectLighting declares the fog passes.

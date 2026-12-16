@@ -495,7 +495,8 @@ sky pixels already include it.
   shadow: it moves just outside that surface, so lookups beside the surface (trilinear, or
   clamped to the frustum edge) read lit air. Without this, the shadowed cells darkened the GI
   lookups next to the ground. A point behind its pixel's surface but still in the surface's
-  slice is redrawn between the slice start and the surface: the camera only integrates that part
+  slice is redrawn between the slice start and the surface (its depth jitter, known to lie past
+  the surface, renormalized): the camera only integrates that part
   of the slice, and behind a wall the rest is other air (outdoors, in sunlight, behind the
   gallery fog room's walls).
 - **Temporal blend**: `max(4/(n+3), 0.05)`, with `n` the number of updates in the history, capped
@@ -503,7 +504,11 @@ sky pixels already include it.
   the previous `n−1` updates at a quarter of their weight gives the newest sample weight 1 on
   reset and reaches the same steady blend at update 77 (17 for hidden cells at 0.2). The source
   is reprojected through `prevViewProjection` from the center of the froxel; rejected outside
-  the previous froxel volume and on history resets. Only the lighting sample is jittered.
+  the previous froxel volume and on history resets. Only the lighting sample is jittered. The
+  volumes lie on the unjittered screen grid: inject and integrate cast `cameraRay(uv·extent −
+  jitter)`, and lookups shift a pixel's `uv` by `+jitter/extent`, so the TAA jitter does not move
+  the cells between frames against the unjittered `prevViewProjection`. Stores clamp to
+  `kMaxSignal` (the luminance bands scale uniformly, keeping their direction).
   Reprojecting along the jittered ray mixed neighboring columns on every frame, even with a
   stationary camera, spreading the shaft into shadow. Read at
   the jittered depth, the trilinear history blended in the next slice. Behind a wall that slice is
@@ -791,6 +796,14 @@ Ouyang et al. 2021.
     disk. On Mirror-0's ceiling seams (#184) the redraw cut the F64 output error from 11.4 % to
     10.8 % (P95 +33 % to +31 %) for +0.04 ms. Sparse rates keep one try; redrawn cells raised the
     quarter-rate R-GI error from 0.0056 to 0.0100.
+  - Known limitation (#184, accepted at the Phase 7a close): short bright dashes remain along
+    ceiling–wall creases. Their source is input variance: crease pixels see bimodal hits, the
+    adjacent surface a few centimetres away against the far room. Drawing a second initial
+    candidate where the previous sample lay within 10 cm cut the seam P95 from +9.5 % to +6.5 %
+    (SDR) in one noise realization, but cost `gi_trace` 0.25 ms on A4 and left the dashes visible,
+    so it was not merged. The P95 depends on the realization (+4.3 % to +5.4 % on main across four
+    seeds), so seam comparisons average four. Taps along the crease in the first À-Trous iteration
+    changed nothing at matched seeds: what remains are isolated dots a few pixels off the crease.
   - At full rate the spatial result is shaded but not fed back: the history keeps each pixel's own
     temporal reservoir. Fed back, reused samples hop between pixels frame after frame and pile up
     into fireflies along creases that even a Mean of 2048 frames keeps (M9 gallery, Mirror-0
@@ -909,6 +922,9 @@ queries gave no repeatable improvement over first-hit termination alone.
 - GI: 3 (trace, NEE at the hit, final visibility);
 - specular: 2 (trace, NEE at the hit);
 - cache training: about 0.5.
+
+Mirror pixels (§5.3) skip DI but take 9 specular rays: the trace and 8 NEE samples at the hit
+(#218).
 
 That totals about **8.5 rays/pixel**. Mirror-0 traced about 4 rays/pixel in the 1.24 ms
 `indirect` pass, about 6.7 G rays/s including shading. That puts the raw tracing of §5 at roughly
@@ -1353,7 +1369,8 @@ reference ≤ 0.05.
 
 **As built (M6, part 1)**:
 - The VisBuffer draws up to four buckets of the task list, opaque or masked pipeline times back-face
-  or no culling. `VisBufferParams::taskBase` selects the bucket, and `writeScene` groups the tasks.
+  or no culling. `VisBufferParams::taskBase` selects the bucket; `instance_cull` fills the buckets
+  and their indirect group counts (docs/geometry.md §4.1).
 - `shaders/common/trace.slang` holds the shared loops: `traceClosest` for path vertices, BSDF
   candidates and the pick, and `segmentClear` for shadow and reuse visibility. The reference path
   tracer keeps `RAY_FLAG_FORCE_OPAQUE` and its own pass-through loop.
@@ -1506,7 +1523,8 @@ grow with the sample count.
 
 **As built (M6, part 3: translucency and refraction)**:
 - **Routing**: in Temporal and Mean frames, `alphaMode = Blend` and transmissive instances skip the
-  VisBuffer buckets. Each becomes one `drawMeshTasks` over its own task range, sorted back to front
+  VisBuffer buckets. Each becomes one indirect mesh draw over its own task range and draw slot
+  (docs/geometry.md §4.1), sorted back to front
   by the camera distance of its bounds center. Converge frames keep them in the VisBuffer, which
   keeps readbacks the same for every material; the reference traces them itself.
 - **Passes**: a Rgba16Float transient target holds premultiplied exposed radiance.
@@ -1932,9 +1950,10 @@ lens and shutter v8, `Decal` v9 (§14).
 | TAAU + exposure + bloom + DRT + encode, at 1440p | ≤ 1.3 ms. RFC 0001 allows ≤ 1.5 ms including Phase 8 UI |
 | Froxel fog, when enabled | +1.0 ms, outside the reference budget |
 
-Budgets are asserted from GPU timestamps by a `renderer.gpu.budget` test. Like the existing A4
-frame-budget gate, it fails only on the reference GPU (`0x1002:0x744C`); other GPUs report their
-numbers.
+The per-stage budgets are reported from GPU timestamps (`kagami_mirror0 --perf`), not asserted
+one by one: the planned `renderer.gpu.budget` test was replaced by the frame-level gates
+`apps.mirror0.perf` (A4 frame and memory budget) and `runtime.gpu.perf` (the §7.3 controller).
+Both fail only on the reference GPU (`0x1002:0x744C`); other GPUs report their numbers.
 
 If M2 or M3 measures over budget, these knobs apply in order:
 1. the §5.3 roughness cutoff;
@@ -2032,9 +2051,9 @@ gate fails is not offered.
 | Rough transmission paths (§9.2) | 1 | 1 | 1 | 4 | Built (`FrameDesc::ultraTransmission`) |
 | Dispersion (§9.2) | — | — | — | 3 paths | Built (`FrameDesc::ultraTransmission`) |
 | Subsurface scattering (§14) | Lambert | Lambert | On | On | Built (`FrameDesc::subsurface`) |
-| Lens flare (§10) | — | — | Up to 4 ghosts | Up to 4 ghosts | Not built |
+| Lens flare (§10) | — | — | Up to 4 ghosts | Up to 4 ghosts | High path built (#89); no tier switch |
 
-Only the GI rate has a tier switch so far. The other rows record the targets their sections set
+The GI rate, the fog grid, rough transmission, dispersion and subsurface scattering follow the tier (`kagami_mirror0 --quality`). The other rows record the targets their sections set
 and become switches when their Medium or Ultra paths are built; where a section names only
 Medium, Low takes the Medium value. Measured GI-rate costs are in
 §5.2.1.
@@ -2049,7 +2068,7 @@ Each milestone ends green on:
 
 | M | Content | Gates closed |
 | :--- | :--- | :--- |
-| M0 | Deferred Phase 6 GPU re-run. FLIP harness: PR #7's in-house LDR-FLIP replaces the fetched NVlabs header in `tests/support/flip_compare.cpp`; taken over if PR #7 has not moved by 2026-12-16. RHI prerequisites (§8.3) and async pipelines (#4). Material ABI v2, cooker, `bsdf.slang` with all compensation LUTs. `reference_pt` | Furnace: dielectric, conductor and rough glass at every roughness, within 2 %. Analytic sphere, rect and directional lights within 2 % |
+| M0 | Deferred Phase 6 GPU re-run. FLIP harness: PR #7's in-house LDR-FLIP (`tests/support/ldr_flip.cpp`) replaced the fetched NVlabs header (merged 3f0c19d). RHI prerequisites (§8.3) and async pipelines (#4). Material ABI v2, cooker, `bsdf.slang` with all compensation LUTs. `reference_pt` | Furnace: dielectric, conductor and rough glass at every roughness, within 2 %. Analytic sphere, rect and directional lights within 2 % |
 | M1 | Emissive triangles, sphere radius, IES, gobos, light selection, physical sky and sun, aerial perspective | IES candela within 2 % at 16 angles. IES and gobo FLIP views ≤ 0.04. Sky radiance within 3 % of a ray-marched integration. Aerial perspective on distant geometry within 3 % |
 | M2 | ReSTIR DI | R-DI |
 | M3 | Radiance cache, ReSTIR GI, specular trace | R-GI |
@@ -2059,7 +2078,7 @@ Each milestone ends green on:
 | M6 | Extended BRDFs, double-sided, alpha cutout, translucency, refraction, particles, SSS, decals | Extended-BRDF furnace. FLIP ≤ 0.05 against the reference for each extended-BRDF view (clearcoat, sheen, anisotropy, iridescence, backlit foliage). §8.2, §9.4, §14 gates |
 | M7 | Froxel fog | Fog FLIP ≤ 0.06 against the reference |
 | M8 | scRGB, peak-luminance query, DRT presets, AgX, post-processing | §10.4, §10.3 AgX test, §11 gates |
-| M9 | Optical gallery, VLM gate, budget test, external audit, docs | VLM gate. §12 budgets |
+| M9 | Optical gallery, VLM gate, external audit, docs | VLM gate. §12 budgets via `apps.mirror0.perf` and `runtime.gpu.perf` |
 
 **Running renderer tests** (the labels include the renderer and runtime groups):
 `ctest --preset dev -L '^gpu-smoke$' --output-on-failure` selects depth/visibility readback and a cooked-room frame smoke test;
@@ -2245,6 +2264,19 @@ The second batch covers views 2, 10, 11, 13 and the bloom, flare and tilt-shift 
 - HDR clipping, tone-mapping hue shifts.
 
 Any defect fails the milestone. The transcript and verdicts are recorded in the roadmap outcome.
+
+**Known limitations accepted at the Phase 7a close** (owner decision 2026-12-16). The gate does
+not fail on these. They stay open as issues:
+- View 14 (`gallery_sss_decals`): denoiser blotches on the candle and the marble sphere.
+- #58: in the M6 glass view, opaque surfaces read 4–9 % under Converge. Most of the gap is
+  indirect light in the glass shadows. It is a luminance offset, not a visible defect.
+- #184: short bright dashes along Mirror-0's ceiling–wall creases (§5.2).
+- #219: low-frequency mottling on the anisotropic spheres (view 6) and a darker, blotchy
+  radiance-cache term at mirror hits (`gallery_sunset`).
+- #163, #154: NVIDIA-only (Converge darker than on RADV; GPU-AV hang on the task/mesh pipeline).
+  These belong to Phase 10a hardware parity.
+- HDR presets: offscreen capture is SDR only, so the HDR DRT presets are checked by the §10 tests
+  but not by the VLM gate. Physical HDR sign-off is in Phase 11.
 
 ## 16. Risks
 

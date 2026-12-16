@@ -5,9 +5,16 @@
 ![C++23](https://img.shields.io/badge/C%2B%2B-23-00599C.svg)
 ![Vulkan 1.4](https://img.shields.io/badge/Vulkan-1.4-AC162C.svg)
 
-An experimental cross-platform 3D game engine (HD-2D planned for engine v2) written in **C++23** and **Slang**, architected from the ground up around hardware ray tracing as the sole lighting truth, end-to-end GPU-driven execution on **Vulkan 1.4**, native wide-gamut HDR, and an agent-native **MCP** control plane.
+An experimental cross-platform 3D game engine (HD-2D planned for engine v2) written in **C++23** and **Slang**, built from the ground up around hardware ray tracing as the sole lighting truth, end-to-end GPU-driven execution on **Vulkan 1.4**, native wide-gamut HDR, and an agent-native **MCP** control plane.
 
-> **Early Development**: Kagami is built incrementally against strict automated gates ([docs/roadmap.md](./docs/roadmap.md)). Subsystems through Phase 4 (*Mirror-0*, [go/no-go approved](./docs/rfc/0001-mirror-0-review.md)) are complete. Phases 5a (Schema, ECS & Cooker), 5b (Tier 1 Physics & Deterministic Replay) and 6 (MCP Control Plane v1 & Scripting) are complete. Phase 7a (Lighting Quality, Denoising, TAAU & Full HDR) is in progress: milestones M0–M5 of the [rendering LLD](./docs/rendering.md#13-milestones) are done, through TAAU and dynamic resolution, and M6 has landed extended BRDFs, alpha cutout, translucency, RT refraction with its own denoiser, and particles, and M7 has landed height fog with the froxel volume. M8 has landed bloom, lens flare, thin-lens depth of field with tilt-shift and camera motion blur. Next: the rest of M6 (subsurface scattering, decals), the rest of M7 (Medium-tier fog grid) and the rest of M8 (scRGB, DRT presets, AgX, auto-exposure, glare, vignette).
+> **Early Development**: Kagami is built incrementally against strict automated gates ([docs/roadmap.md](./docs/roadmap.md)). Phases 0–7a are complete (through [Mirror-0](./docs/rfc/0001-mirror-0-review.md), physics & deterministic replay, MCP v1 & Luau scripting, and full RT lighting / denoising / TAAU / HDR). **Phase 7b** (two-phase occlusion culling, cluster LOD, TLAS residency, and streaming; [docs/geometry.md](./docs/geometry.md)) is now in progress.
+
+### Current Capabilities
+
+- **Ray-traced Vulkan 1.4 renderer**: Mesh-shaded Visibility Buffer, ReSTIR DI/GI with a world-space radiance cache, specular GI, split-signal denoising, TAAU & dynamic resolution, extended BRDFs & RT refraction, physical sky, froxel fog (up to Ultra grid), and linear `Rec.2020` HDR (ACES 2.0 / AgX / scRGB / HDR10).
+- **Deterministic simulation & scripting**: Schema-driven archetype ECS, offline asset cooker with hot reload, double-precision cross-platform deterministic Jolt 3D physics with structural rollback and replay, sandboxed Luau scripting, and action-mapped input with gamepad backends.
+- **Agent-native MCP control plane**: Schema-generated, capability-scoped JSON-RPC tools over stdio, frame-boundary scene transactions, physics-validated semantic layout, and luminance perception.
+- **Text & 2D foundation (Phase 8 in progress)**: HarfBuzz + SheenBidi text shaping and an on-demand MSDF glyph atlas in `engine/render_2d`.
 
 ---
 
@@ -20,15 +27,25 @@ An experimental cross-platform 3D game engine (HD-2D planned for engine v2) writ
 | **2 — RHI** | Narrow Vulkan 1.4 backend (`RayQuery`, mesh shaders, bindless/BDA, BLAS/TLAS, VMA budgets, 2 frames in flight, swapchain, fault breadcrumbs) | Done |
 | **3 — Render Graph** | Declarative multi-queue pass graph, automatic `synchronization2` barriers & queue-family transfers, transient aliasing, Tracy CPU/GPU zones | Done |
 | **4 — Prototype "Mirror-0"** | Mesh-shaded Visibility Buffer, inline `RayQuery` direct + 1-bounce diffuse GI, ACES 2.0 SDR/HDR10, minimal runtime & stdio MCP server | Done (Go approved) |
-| **5a — Schema, ECS & Cooker** | Schema-driven ECS, offline cooker, cooked asset formats, manifest-based runtime loading and model hot reload | Implementation, audit remediation and hosted CI complete |
-| **5b — Tier 1 Physics & Deterministic Replay** | Jolt (double precision, cross-platform deterministic) on the core job system, `CharacterVirtual`, ECS-driven structural rollback, replay sessions with a 10-minute 3-run determinism gate | Done |
-| **6 — MCP Control Plane v1 & Scripting** | Schema-generated, capability-scoped MCP tools, physics-validated semantic layout, luminance perception, sandboxed Luau host, action-mapped input with gamepad backends | Done |
-| **7a — Lighting Quality, Denoising, TAAU & Full HDR** | ReSTIR DI/GI with a world-space radiance cache, specular GI, split-signal denoiser, TAAU & dynamic resolution, extended BRDFs & RT refraction, physical sky & froxel fog, scRGB & AgX | In progress: M0–M5 done (reference path tracer, lights & sky, ReSTIR DI/GI, denoiser, TAAU & dynamic resolution); M6 mostly done (extended BRDFs, alpha cutout, translucency & refraction, particles, decals, subsurface scattering, Ultra transmission & dispersion); M7 froxel fog done; M8 done (color math, peak-luminance query, bloom, flare, DoF, motion blur, scRGB, DRT presets, AgX, auto-exposure, glare, vignette); M9 optical gallery in progress (VLM gate open) |
-| **7b–10b — Streaming, Text & UI, Animation, Audio, Export** | Culling, cluster LOD & streaming, CJK text & retained UI, GPU skinning, Steam Audio, gameplay foundations (physics completion, navigation, cameras), Windows parity & standalone export | Planned |
-| **11 — Showcase Game** | "Prism Atelier" ([RFC 0004](./docs/rfc/0004-showcase-game.md)): a diorama light-routing puzzle game with time-loop echoes, demonstrating all mandatory engine features, exportable as standalone Windows & Linux builds | Planned |
-| **Engine v2 — Pure 2D, HD-2D & Box2D** | Sprites in RT lighting, pure-2D mode, Box2D physics | Deferred (after Phase 11) |
+| **5a — Schema, ECS & Cooker** | Schema-driven ECS, offline cooker, cooked asset formats, manifest-based runtime loading, and model hot reload | Done |
+| **5b — Tier 1 Physics & Replay** | Jolt (double precision, cross-platform deterministic) on the core job system, `CharacterVirtual`, ECS-driven structural rollback, 10-minute 3-run determinism gate | Done |
+| **6 — MCP v1 & Scripting** | Schema-generated capability-scoped MCP tools, physics-validated semantic layout, luminance perception, sandboxed Luau host, action-mapped input & gamepads | Done |
+| **7a — Lighting, Denoise, TAAU & HDR** | ReSTIR DI/GI + radiance cache, specular GI, split-signal denoiser, TAAU & dynamic resolution, extended BRDFs & refraction, physical sky & froxel fog, scRGB & AgX, optical gallery VLM gate ([M0–M9](./docs/rendering.md#13-milestones)) | Done (2026-12-16; limitations in [roadmap](./docs/roadmap.md)) |
+| **7b — Culling, Cluster LOD & Streaming** | Two-phase occlusion culling, cluster LOD, TLAS residency, async asset streaming ([docs/geometry.md](./docs/geometry.md)) | In progress (B0 RHI/renderer prerequisites landed; Stress-7b & baseline pending) |
+| **8–10b — UI, Animation, Audio, Export** | CJK text & retained UI, GPU skinning, Steam Audio, gameplay foundations, Windows parity & standalone export | Planned |
+| **11 — Showcase Game** | "Prism Atelier" ([RFC 0004](./docs/rfc/0004-showcase-game.md)): diorama light-routing puzzle game with time-loop echoes, exportable as standalone Windows & Linux builds | Planned |
+| **Engine v2 — 2D, HD-2D & Box2D** | Sprites in RT lighting, pure-2D mode, Box2D physics | Deferred (after Phase 11) |
 
-**Hardware verification scope**: GPU suites pass with zero messages under both Khronos Synchronization Validation and GPU-Assisted Validation on an AMD RX 7900 XT (Linux, Mesa RADV 26.2, Vulkan 1.4). On an Intel Arc B390 (Linux, Mesa ANV 26.2.8, Vulkan loader/layer 1.4.363), Phase 7a M0–M4 passed the `dev` split Sync/GPU-AV suites (26 CTest entries across two invocations) and ASan/UBSan Sync suites (15 entries), with zero validation messages ([#29](https://github.com/carrotciallo/kagami/issues/29)). M5 Gate T, TAAU D-b and scale-change checks passed focused Sync validation; the ANV lighting-time tail remains under investigation ([#37](https://github.com/carrotciallo/kagami/issues/37), [#39](https://github.com/carrotciallo/kagami/issues/39)). Instrumented ANV and RADV TSan sweeps found only the documented Mesa-internal reports; prebuilt-driver runs retain whole-library suppressions, which limit visibility into driver-adjacent races ([TSan scope](./docs/tsan-anv.md)). Intel performance is informative; AMD reference deadlines are not enforced on Intel. On an NVIDIA L4 (Linux, driver 580.82.07, headless container), the `release` Sync GPU suites pass with zero validation messages (13 CTest entries); GPU-AV on the visbuffer task/mesh pipeline hangs there ([#154](https://github.com/carrotciallo/kagami/issues/154)), and window/present tests could not run because the container has no NVIDIA Wayland present support. Physical-display and HDR10 presentation, NVIDIA presentation, and native Windows GPU runtime remain unverified.
+### Hardware Verification Matrix
+
+| GPU / Platform | Driver | Sync Validation | GPU-AV | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| **AMD RX 7900 XT** (Linux) | Mesa RADV 26.2 (Vulkan 1.4) | Pass (0 messages) | Pass (0 messages) | Primary reference GPU; full GPU & quality gates run here |
+| **Intel Arc B390** (Linux) | Mesa ANV 26.2.8 (loader/layer 1.4.363) | Pass through M7 (Dev + ASan/UBSan) | Pass through M4 + M7 Wayland | M8+ additions not yet rerun on ANV; performance informative only |
+| **NVIDIA L4** (Linux, headless container) | 580.82.07 | Pass (`release`, 13 CTest entries, 0 messages) | Blocked ([#154](https://github.com/carrotciallo/kagami/issues/154)) | GPU-AV hangs on visbuffer task/mesh pipeline; no Wayland present in container |
+
+- **TSan scope**: Instrumented ANV and RADV TSan sweeps found only documented Mesa-internal reports; prebuilt-driver runs retain whole-library suppressions ([docs/tsan-anv.md](./docs/tsan-anv.md)).
+- **Unverified scope**: Physical-display and HDR10 presentation, NVIDIA window presentation, and native Windows GPU runtime remain unverified.
 
 ---
 
@@ -39,7 +56,7 @@ An experimental cross-platform 3D game engine (HD-2D planned for engine v2) writ
 - **Hard RHI encapsulation** — `<vulkan/vulkan.h>` and vendor SDK headers never leave `engine/rhi/src/`; upper layers see only strongly typed generational `Handle<T>` values and POD descriptors.
 - **Strict acyclic layering** — enforced by an automated include-graph check in CI (`repo.layering`).
 - **Native HDR & standardized coordinates** — linear `Rec.2020` working space, ACES 2.0 DRT, right-handed `+Y`-up / `-Z`-forward (`1.0 = 1 m`), Infinite Reverse-Z (`D32_SFLOAT`).
-- **Explicit non-goals**: no pre-RT legacy GPUs, no OpenGL, no legacy `VkRenderPass`/`VkDescriptorSet` churn, and no X11 support (Wayland-only on Linux for native HDR).
+- **Explicit non-goals** — no pre-RT legacy GPUs, no OpenGL, no legacy `VkRenderPass`/`VkDescriptorSet` churn, and no X11 support (Wayland-only on Linux for native HDR).
 
 ---
 
@@ -48,23 +65,23 @@ An experimental cross-platform 3D game engine (HD-2D planned for engine v2) writ
 Dependencies flow strictly top-to-bottom. Same-layer edges are forbidden except `platform -> core` and `shader_lib -> core`.
 
 ```text
-L5  engine/agent_mcp      [Phase 6]   Schema-generated MCP tools, capability scoping, semantic layout, perception
+L5  engine/agent_mcp      [done]         Schema-generated MCP tools, capability scoping, semantic layout, perception
  ↓
-L4  engine/runtime        [Phase 6]   Archetype ECS, cooked assets, hot reload, physics sync, replay, Luau, actions
+L4  engine/runtime        [done]         Archetype ECS, cooked assets, hot reload, physics sync, replay, Luau, actions
  ↓
-L3  engine/renderer       [Phase 7a]  VisBuffer, RT lighting, denoise/upscale, ACES 2.0 HDR, HD-2D
-    engine/render_2d      [Phase 8]   Text shaping and on-demand MSDF glyph atlas; UI quad batcher next (sprites: engine v2)
+L3  engine/renderer       [done]         VisBuffer, RT lighting, denoise/TAAU, HDR (Phase 7b LOD/culling in progress; HD-2D in v2)
+    engine/render_2d      [in progress]  Text shaping and on-demand MSDF glyph atlas; UI quad batcher next (sprites in v2)
  ↓
-L2  engine/render_graph   [done]      Multi-queue pass graph, barrier derivation, transient aliasing
+L2  engine/render_graph   [done]         Multi-queue pass graph, barrier derivation, transient aliasing
  ↓
-L1  engine/rhi            [done]      Narrow Vulkan 1.4 backend (BDA/bindless, BLAS/TLAS, HDR swapchain)
-    engine/physics        [done]      Tier 1 CPU physics (Jolt 3D; Box2D v3 2D in engine v2)
-    engine/animation      [planned]   CPU pose evaluation (ozz-animation)
-    engine/audio          [planned]   Real-time audio thread, Steam Audio DSP
+L1  engine/rhi            [done]         Narrow Vulkan 1.4 backend (BDA/bindless, BLAS/TLAS, HDR swapchain)
+    engine/physics        [done]         Tier 1 CPU physics (Jolt 3D; Box2D v3 2D in engine v2)
+    engine/animation      [planned]      CPU pose evaluation (ozz-animation)
+    engine/audio          [planned]      Real-time audio thread, Steam Audio DSP
  ↓
-L0  engine/core           [done]      Arenas, generational handles, job system, math/color, PRNG/clock
-    engine/platform       [done]      Win32, Wayland, input, gamepads, filesystem
-    engine/shader_lib     [done]      Header-only C++23 / Slang scalar-layout ABI structs
+L0  engine/core           [done]         Arenas, generational handles, job system, math/color, PRNG/clock
+    engine/platform       [done]         Win32, Wayland, input, gamepads, filesystem
+    engine/shader_lib     [done]         Header-only C++23 / Slang scalar-layout ABI structs
 ```
 
 ---
@@ -74,110 +91,155 @@ L0  engine/core           [done]      Arenas, generational handles, job system, 
 | Component | Minimum | Notes |
 | :--- | :--- | :--- |
 | **Compiler** | GCC 14 · Clang 19 · MSVC 19.44 (VS 2022 17.14) | C++23 (`CMAKE_CXX_EXTENSIONS OFF`), `-Werror` / `/WX` |
-| **Build Tools** | CMake ≥ 3.30, Ninja | Out-of-source builds via `CMakePresets.json` |
-| **CPU** | x86-64 with AVX2, BMI, LZCNT and F16C | Jolt Physics is built with these instruction sets |
+| **Build Tools** | CMake ≥ 3.30, Ninja | Out-of-source builds via [CMakePresets.json](./CMakePresets.json) |
+| **CPU** | x86-64 with AVX2, BMI, LZCNT, and F16C | Required by Jolt Physics |
 | **Vulkan Runtime** | Vulkan 1.4 driver + RT & mesh shader extensions | Hardware-RT GPU with ≥ 8 GB VRAM for GPU tests; loader & Khronos validation layers ≥ `1.4.357` |
-| **Linux Packages** | `pkg-config`, `libwayland-dev`, `wayland-protocols`, `libxkbcommon-dev`, `libdecor-0-dev`, `weston` | `weston` is used for private headless Wayland tests; system wayland-protocols < 1.47 uses the pinned MIT 1.47 release for color-management v2, and CPU protocol tests also need `libwayland-server` |
+| **Linux Packages** | `pkg-config`, `libwayland-dev`, `wayland-protocols`, `libxkbcommon-dev`, `libdecor-0-dev`, `weston` | `weston` runs private headless Wayland tests; system `wayland-protocols` < 1.47 falls back to the pinned 1.47 release for color-management v2; CPU protocol tests also need `libwayland-server` |
 
-Pinned dependencies fetched automatically by CMake with SHA-256 verification (no manual `slangc` install needed):
-- **Slang** `v2026.22.1`, **Vulkan-Headers** & **volk** `vulkan-sdk-1.4.363.0`, **VMA** `v3.5.0`, **cgltf** `v1.15`, **meshoptimizer** `v1.3` (including `clusterlod.h`), **stb** (pinned commit), **yyjson** `0.13.0`, **xxHash** `v0.8.4`, **Jolt Physics** `v5.7.0`, **Luau** `0.748`, **HarfBuzz** `15.2.0`, **SheenBidi** `v3.0.0`, **msdfgen** `v1.13.1` (core), **SDL_GameControllerDB** (pinned commit), AMD **CMP_Core** `V4.6.0` (offline cooker only), **doctest** `v2.5.3`, and optional **Tracy** `v0.15.0` (`profile` preset).
+<details>
+<summary><strong>Pinned third-party dependencies</strong> (fetched automatically by CMake with SHA-256 verification; no manual <code>slangc</code> install needed)</summary>
+
+- **Graphics & Shaders**: Slang `v2026.22.1`, Vulkan-Headers & volk `vulkan-sdk-1.4.363.0`, VMA `v3.5.0`, wayland-protocols `1.47` (fallback)
+- **Geometry & Assets**: cgltf `v1.15`, meshoptimizer `v1.3` (including `clusterlod.h`), stb (pinned commit), yyjson `0.13.0`, xxHash `v0.8.4`, AMD CMP_Core `V4.6.0` (offline cooker only)
+- **Simulation, Input & Scripting**: Jolt Physics `v5.7.0`, Luau `0.748`, SDL_GameControllerDB (pinned commit)
+- **Text & UI**: HarfBuzz `15.2.0`, SheenBidi `v3.0.0`, msdfgen `v1.13.1` (core)
+- **Testing & Profiling**: doctest `v2.5.3`, optional Tracy `v0.15.0` (`profile` preset)
+
+</details>
 
 ---
 
 ## Quickstart
 
-### Linux
+### Build & Test
 
+**Linux** (Clang Debug + `clang-tidy`):
 ```bash
-# Configure, build (Clang Debug + clang-tidy), and run tests
 cmake --preset dev
 cmake --build --preset dev
 ctest --preset dev
 ```
 
-Other Linux presets in [CMakePresets.json](./CMakePresets.json):
-
-| Preset | Purpose |
-| :--- | :--- |
-| `dev` | Clang Debug + `clang-tidy` |
-| `asan` | Clang Debug + ASan + UBSan |
-| `tsan` | Clang RelWithDebInfo + TSan |
-| `gcc-dev` | GCC Debug |
-| `release` | Clang Release |
-| `profile` | Clang RelWithDebInfo + Tracy |
-| `mingw-cross` | MinGW-w64 cross-compile from Linux |
-
-### Windows (VS Developer Prompt)
-
+**Windows** (Visual Studio Developer Prompt):
 ```powershell
 cmake --preset msvc-dev
 cmake --build --preset msvc-dev
 ctest --preset msvc-dev
 ```
 
-### GPU Validation, Live Display & Formatting
+All presets in [CMakePresets.json](./CMakePresets.json):
 
-- **GPU tests**: Without a capable Vulkan 1.4 RT GPU, GPU suites skip cleanly (`exit 77`). Set `KAGAMI_REQUIRE_GPU=1` to treat missing GPU support as a hard failure. GPU suites run under Synchronization Validation (`*.sync`) and, except the image-quality gates (`gpu-quality`), GPU-Assisted Validation (`*.gpuav`), with zero-message enforcement; sanitizer presets run `*.sync` only. Set `KAGAMI_GPUAV_SERIAL_PIPELINES=1` to compile one pipeline at a time per GPU-Assisted device. GPU tests hold one of two locks, so `ctest -j2` (or higher) runs two at a time; `apps.mirror0.perf` holds both. Mesa's shader cache and the gates' Converge references are cached under the build directory.
-- **Live Wayland tests**: Headless tests run inside an isolated Weston instance by default. Opt into the active desktop session with:
+| Preset | Platform | Purpose |
+| :--- | :--- | :--- |
+| `dev` | Linux | Clang Debug + `clang-tidy` |
+| `asan` | Linux | Clang Debug + ASan + UBSan |
+| `tsan` | Linux | Clang RelWithDebInfo + TSan |
+| `gcc-dev` | Linux | GCC Debug |
+| `release` | Linux | Clang Release |
+| `profile` | Linux | Clang RelWithDebInfo + Tracy |
+| `mingw-cross` | Linux | MinGW-w64 cross-compile (tests run under Wine) |
+| `msvc-dev` | Windows | MSVC Debug |
+
+### Mirror-0 Viewer & MCP Server
+
+Sample glTF models are fetched automatically at configure time (SHA-256 pinned):
+
+```bash
+# Cook Mirror-0 assets (also built automatically with the viewer target)
+cmake --build build/dev --target kagami_mirror0_assets
+
+# Interactive window (add --hdr for HDR10)
+build/dev/apps/kagami_mirror0
+
+# Offscreen JSON-RPC MCP server on stdin/stdout
+build/dev/apps/kagami_mirror0 --offscreen --mcp
+```
+
+### Asset Cooking, Benchmarks & Gallery Capture
+
+```bash
+# Watch and hot-reload cooked assets
+build/dev/tools/kagami_cook --source assets/mirror0 --out build/dev/assets/mirror0 \
+  --search-path build/dev/_deps/kagami_sample_models --watch
+build/dev/apps/kagami_mirror0 --assets build/dev/assets/mirror0
+
+# A4 timing & memory report (1440p output, internal <= 1080p) and quality/memory tiers
+build/release/apps/kagami_mirror0 --perf --frames 400
+build/release/apps/kagami_mirror0 --quality medium --memory 12gb
+
+# Capture Converge 4096 + Temporal 64 gallery PNGs (docs/rendering.md §15)
+build/release/apps/kagami_mirror0 --capture /tmp/kagami-gallery
+cmake --build build/dev --target kagami_gallery_assets
+build/dev/apps/kagami_mirror0 --assets build/dev/assets/gallery --scene gallery_metals --capture /tmp/kagami-gallery
+```
+
+### GPU Validation, Wayland & Diagnostics
+
+- **GPU tests**: Skip cleanly (`exit 77`) when no capable Vulkan 1.4 RT GPU is present; set `KAGAMI_REQUIRE_GPU=1` to fail instead.
+- **Validation passes**: GPU suites run under Synchronization Validation (`*.sync`) and, except image-quality gates (`gpu-quality`), GPU-Assisted Validation (`*.gpuav`) with zero-message enforcement. Sanitizer presets run `*.sync` only.
+- **Parallelism & caches**: GPU tests acquire one of two locks (`ctest -j2` runs two concurrently; `apps.mirror0.perf` holds both). Set `KAGAMI_GPUAV_SERIAL_PIPELINES=1` to serialize pipeline compilation under GPU-AV. Mesa shader caches and Converge references are stored under `build/`.
+- **Live Wayland tests**: Headless tests run in an isolated Weston instance by default. Opt into the active desktop session with:
   ```bash
   ctest --test-dir build/dev -L live --output-on-failure
   ```
-- **Mirror-0 viewer**: sample glTF models are fetched at configure time (SHA-256 pinned). Run the viewer in a window, offscreen, or as an MCP stdio server:
-  ```bash
-  cmake --build build/dev --target kagami_mirror0_assets # cook assets/mirror0 (also built with viewer)
-  build/dev/apps/kagami_mirror0                       # window (add --hdr for HDR10)
-  build/dev/apps/kagami_mirror0 --offscreen --mcp     # JSON-RPC MCP server on stdin/stdout
-  build/dev/tools/kagami_cook --source assets/mirror0 --out build/dev/assets/mirror0 --search-path build/dev/_deps/kagami_sample_models --watch
-  # Override the viewer cook output with --assets <directory>
-  build/dev/apps/kagami_mirror0 --assets build/dev/assets/mirror0
-  build/release/apps/kagami_mirror0 --perf --frames 400  # A4 timing and memory report at 1080p
-  build/release/apps/kagami_mirror0 --quality medium --memory 12gb  # quality tier; 12 GB budgets
-  build/release/apps/kagami_mirror0 --capture /tmp/kagami-gallery  # gallery PNGs: Converge 4096 + Temporal 64
-  cmake --build build/dev --target kagami_gallery_assets   # optical gallery scenes (docs/rendering.md §15)
-  build/dev/apps/kagami_mirror0 --assets build/dev/assets/gallery --scene gallery_metals --capture /tmp/kagami-gallery
-  ```
-- **Formatting**: CI enforces `clang-format` `23.1.4`:
-  ```bash
-  git ls-files '*.hpp' '*.cpp' '*.h' '*.c' | xargs clang-format --dry-run --Werror
-  ```
-- **Offscreen diagnostic demo**: `build/dev/apps/kagami_render_demo --validation sync` renders one fixed glTF model and exports SDR color, entity IDs, Reverse-Z depth and matching per-pass timings to a new temporary directory. See [docs/render_demo.md](./docs/render_demo.md) for formats and GPU-assisted validation.
+- **Offscreen diagnostic demo**: `build/dev/apps/kagami_render_demo --validation sync` renders a fixed glTF model and exports SDR color, entity IDs, Reverse-Z depth, and per-pass timings to a new temporary directory (details in [docs/render_demo.md](./docs/render_demo.md)).
+
+### Formatting
+
+CI enforces `clang-format` `23.1.4`:
+
+```bash
+git ls-files '*.hpp' '*.cpp' '*.h' '*.c' | xargs clang-format --dry-run --Werror
+```
 
 ---
 
-## Repository Layout & Docs
+## Repository Layout & Documentation
 
 ```text
 .
-├── engine/      # L0–L2 modules, physics, runtime (ECS, assets, replay, scripting), renderer and agent_mcp
-├── shaders/     # Slang pass and kernel modules
+├── engine/      # L0–L5 modules: core, platform, shader_lib, rhi, physics, render_graph, renderer, render_2d, runtime, agent_mcp
+├── shaders/     # Unified Slang (.slang) pass and kernel modules
 ├── apps/        # kagami_mirror0 viewer and kagami_render_demo offscreen diagnostics
-├── tools/       # schema generator, offline asset cooker, denoiser dataset and training scripts (Python + NumPy, PyTorch for training; optional)
-├── assets/      # source-format Mirror-0 sample recipes and scene; bundled Noto fonts
-├── tests/       # Unit, determinism, Slang ABI, layering, Wayland, headless Vulkan validation suites; goldens in tests/data/
+├── tools/       # Schema generator (schemac), offline cooker, optional Python denoiser training scripts
+├── assets/      # Source-format Mirror-0 sample recipes & scene; bundled Noto fonts
+├── tests/       # Unit, determinism, Slang ABI, layering, Wayland, and headless Vulkan validation suites (goldens in tests/data/)
 ├── cmake/       # Compiler flags, pinned FetchContent deps, Slang rules, layering/SPDX checks
-├── docs/        # Delivery roadmap, Mirror-0 prototype spec, and subsystem designs
+├── docs/        # Roadmap, subsystem LLDs, RFCs, and diagnostics guides
 └── .github/     # Hosted CI workflows (Linux Clang/GCC + Windows MSVC + clang-format)
 ```
+
+### Governance & Roadmap
 
 - [ARCHITECTURE_CHARTER.md](./ARCHITECTURE_CHARTER.md) — Authoritative architecture specification and conventions
 - [AGENTS.md](./AGENTS.md) — Engineering governance, code-shape rules, and verification requirements
 - [docs/roadmap.md](./docs/roadmap.md) — Phased delivery plan, exit criteria, and recorded outcomes
+
+### Subsystem Designs (LLDs)
+
 - [docs/prototype.md](./docs/prototype.md) — Phase 4 *Mirror-0* vertical-slice architecture gate
-- [docs/data_model.md](./docs/data_model.md) — Phase 5a schema, cooker and runtime asset design; Phase 5b physics and replay; Luau scripting
-- [docs/mcp.md](./docs/mcp.md) — Phase 6 MCP control plane: tools, capabilities, semantic layout, perception
-- [docs/rendering.md](./docs/rendering.md) — Phase 7a rendering LLD: ReSTIR, radiance cache, denoiser, TAAU, HDR and their gates
-- [docs/geometry.md](./docs/geometry.md) — Phase 7b LLD: Hi-Z culling, cluster LOD, TLAS residency, streaming and memory budgets
-- [docs/ui.md](./docs/ui.md) — Phase 8 LLD: linear-light UI composition, MSDF text and layout, IME, retained UI, debug overlay
-- [docs/input.md](./docs/input.md) — Action-mapped input, gamepad backends and the replay input stream
 - [docs/render_graph.md](./docs/render_graph.md) — Declarative Render Graph design
+- [docs/data_model.md](./docs/data_model.md) — Phase 5a schema, cooker & runtime assets; Phase 5b physics & replay; Luau scripting
+- [docs/input.md](./docs/input.md) — Action-mapped input, gamepad backends, and replay input stream
+- [docs/mcp.md](./docs/mcp.md) — Phase 6 MCP control plane: tools, capabilities, semantic layout, perception
+- [docs/rendering.md](./docs/rendering.md) — Phase 7a rendering LLD: ReSTIR, radiance cache, denoiser, TAAU, HDR, and gates
+- [docs/geometry.md](./docs/geometry.md) — Phase 7b LLD: Hi-Z culling, cluster LOD, TLAS residency, streaming, and memory budgets
+- [docs/ui.md](./docs/ui.md) — Phase 8 LLD: linear-light UI composition, MSDF text & layout, IME, retained UI, debug overlay
+
+### RFCs & Diagnostics
+
 - [docs/rfc/0001-mirror-0-review.md](./docs/rfc/0001-mirror-0-review.md) — Mirror-0 go/no-go review with measured evidence
-- [docs/rfc/0002-native-performance.md](./docs/rfc/0002-native-performance.md) — Native-resolution performance: measured baseline, 4K targets, literature and plan (draft)
-- [docs/rfc/0005-neural-denoising.md](./docs/rfc/0005-neural-denoising.md) — Learned denoiser research track: cost model, dataset dump, hand-written baseline and gates (draft)
+- [docs/rfc/0002-native-performance.md](./docs/rfc/0002-native-performance.md) — Native-resolution performance: baseline, 4K targets, and plan (draft)
+- [docs/rfc/0003-stylized-lighting.md](./docs/rfc/0003-stylized-lighting.md) — Stylized lighting on the ray-traced path (accepted)
+- [docs/rfc/0004-showcase-game.md](./docs/rfc/0004-showcase-game.md) — Showcase game "Prism Atelier" & Phase 9c gameplay foundations (accepted)
+- [docs/rfc/0005-neural-denoising.md](./docs/rfc/0005-neural-denoising.md) — Learned denoiser research track: cost model, dataset, baseline, and gates (draft)
+- [docs/render_demo.md](./docs/render_demo.md) — Offscreen diagnostic demo formats and validation usage
+- [docs/tsan-anv.md](./docs/tsan-anv.md) — TSan validation scope and driver-suppression notes
 
 ---
 
 ## License
 
-The optional Wayland protocol XML pin is wayland-protocols 1.47 (MIT), fetched from the official release artifact with SHA-256 verification; its `COPYING` and per-protocol notices remain in the fetched source. AgX CPU math retains the Godot MIT sigmoid attribution in its header.
-
 Licensed under the [Apache License, Version 2.0](./LICENSE). Every source file carries an `SPDX-License-Identifier: Apache-2.0` header.
+
+Third-party notices: the optional Wayland protocol XML pin is `wayland-protocols` 1.47 (MIT), fetched from the official release artifact with SHA-256 verification (`COPYING` and per-protocol notices remain in the fetched source); AgX CPU math retains the Godot MIT sigmoid attribution in its header; sample content and bundled fonts are documented in [assets/LICENSES.md](./assets/LICENSES.md).

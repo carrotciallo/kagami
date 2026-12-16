@@ -2,7 +2,8 @@
 // M6 geometry features (docs/rendering.md §8): alpha cutout in the VisBuffer, in ray queries
 // (pick and the real-time path's shadow rays) and against the reference; double-sided
 // materials drawn without back-face culling. The §8.2 gate: a foliage card and a chain-link
-// fence, in raster and in their shadows, at FLIP <= 0.05 against the reference.
+// fence, in raster and in their shadows, at FLIP <= 0.05 against the reference. 7b B1: GPU
+// instance culling (docs/geometry.md §4.1) leaves the VisBuffer unchanged.
 
 #include "ldr_flip_rgba.hpp"
 #include "renderer_fixtures.hpp"
@@ -15,6 +16,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <numbers>
+#include <span>
 #include <vector>
 
 namespace kagami::test {
@@ -78,6 +80,55 @@ constexpr platform::Extent kExtent{.width = 64, .height = 64};
 }
 
 } // namespace
+
+TEST_CASE("B1: instance_cull keeps instances that reach into the frustum, and only those draw") {
+    // Camera at z = 3 with a 1 rad vertical field of view: the frustum's half width at z = 0 is
+    // 3 tan(0.5) = 1.64 m. Opaque and alpha-blended instances in view, one sphere whose center
+    // lies outside the right plane but whose radius reaches in, a non-uniformly scaled strip
+    // wider than the view, then instances outside (right, behind the camera, above, and an
+    // alpha-blended one on the left). The off-frustum ones come last, so the in-view ones keep
+    // their indices, and the VisBuffer must match the frame without them bit for bit.
+    const RendererFixture f;
+    const renderer::MeshId sphere = f.addMesh(makeSphere(16, 32));
+    const renderer::MeshId quad = f.addMesh(makeQuad());
+    const renderer::MaterialId grey = f.addMaterial(
+        {.baseColorFactor = {0.5F, 0.5F, 0.5F, 1.0F}, .metallic = 0.0F, .roughness = 0.8F});
+    const renderer::MaterialId blend = f.addMaterial({.baseColorFactor = {0.2F, 0.4F, 0.8F, 0.5F},
+                                                      .metallic = 0.0F,
+                                                      .roughness = 0.5F,
+                                                      .alphaMode = renderer::AlphaMode::Blend});
+    const auto instance = [](renderer::MeshId mesh, renderer::MaterialId material,
+                             renderer::Placement at) {
+        return renderer::InstanceDesc{
+            .mesh = mesh, .material = material, .current = at, .previous = at};
+    };
+    const std::array instances{
+        instance(sphere, grey, placeAt({0.0, 0.0, 0.0}, {0.5F, 0.5F, 0.5F})),
+        instance(sphere, grey, placeAt({1.9, 0.0, 0.0}, {0.5F, 0.5F, 0.5F})),
+        instance(quad, grey, placeAt({0.0, -1.2, 0.0}, {6.0F, 0.4F, 1.0F})),
+        instance(quad, blend, placeAt({-0.9, 0.9, 0.5}, {0.5F, 0.5F, 1.0F})),
+        instance(sphere, grey, placeAt({5.0, 0.0, 0.0}, {0.5F, 0.5F, 0.5F})),
+        instance(sphere, grey, placeAt({0.0, 0.0, 6.0}, {0.5F, 0.5F, 0.5F})),
+        instance(sphere, grey, placeAt({0.0, 4.0, 0.0}, {0.5F, 0.5F, 0.5F})),
+        instance(sphere, blend, placeAt({-6.0, 0.0, 0.0}, {0.5F, 0.5F, 0.5F})),
+    };
+    constexpr std::size_t kInView = 4;
+    const renderer::CameraDesc camera = cameraAt({0.0, 0.0, 3.0});
+    renderer::FrameDesc frame{.camera = camera,
+                              .previousCamera = camera,
+                              .instances = instances,
+                              .environment = {.radiance = {1.0F, 1.0F, 1.0F}}};
+    const renderer::FrameTarget target{.extent = kExtent, .readbacks = Readback::Visibility};
+    const auto all = f.render(frame, target);
+    CHECK(instanceAt(all, 32, 32) == 0);
+    CHECK(instanceAt(all, 62, 32) == 1); // sphere 1 spans x 1.4 .. 1.64 m: pixels 59 .. 63
+    CHECK(instanceAt(all, 1, 55) == 2);  // the strip at y = -1.2 m: pixel row 55
+    CHECK(instanceAt(all, 62, 55) == 2);
+
+    frame.instances = std::span(instances).first(kInView);
+    const auto inView = f.render(frame, target);
+    CHECK(all.visibility == inView.visibility);
+}
 
 TEST_CASE("M6 alpha cutout: the VisBuffer and the pick see through cut-out texels") {
     // A 1 m checker card 2 m in front of the camera over an opaque plane: cut-out cells show

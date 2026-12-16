@@ -232,6 +232,7 @@ void WaylandWindow::onKey(std::uint32_t key, bool pressed) {
 
 void WaylandWindow::emitKey(std::uint64_t timestamp, std::uint32_t key, bool pressed) {
     pending_.push_back(WindowEvent{timestamp, KeyEvent{keyCodeFromEvdev(key), key, pressed}});
+    // Only keys not consumed by the compositor/IME reach wl_keyboard.
     if (!pressed || xkbState_ == nullptr) {
         return;
     }
