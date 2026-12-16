@@ -538,7 +538,7 @@ target_compile_features(kagami_msdfgen PRIVATE cxx_std_17)
 
 # liburing 2.15 (MIT option), released 2026-06-29 and approved for Phase 7b.
 # Only the C library units below are compiled. The configure script probes libc headers and
-# generates compatibility headers. Neither upstream make nor its GPL tests/examples are used.
+# generates compatibility headers. Upstream test and example targets are excluded.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     FetchContent_Declare(kagami_liburing
         URL "https://codeload.github.com/axboe/liburing/tar.gz/refs/tags/liburing-2.15"

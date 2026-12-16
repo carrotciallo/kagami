@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "../async_reader_impl.hpp"
+#include "async_reader_impl.hpp"
 
 #include <kagami/core/assert.hpp>
 
