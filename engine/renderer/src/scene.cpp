@@ -245,6 +245,7 @@ Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d
     tlasInstances.clear();
     translucentDraws.clear();
     transmissiveInstances = false;
+    movingInstances = false;
     std::uint32_t materialFlags = 0;
     instances.reserve(frame.instances.size());
     tlasInstances.reserve(frame.instances.size());
@@ -270,6 +271,7 @@ Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d
             transform.rows, previous.rows, [](const gpu::Float4& a, const gpu::Float4& b) {
                 return a.x == b.x && a.y == b.y && a.z == b.z && a.w == b.w;
             });
+        movingInstances |= moving;
         instances.push_back(
             gpu::InstanceRecord{.objectToWorld = transform,
                                 .prevObjectToWorld = previous,

@@ -970,7 +970,9 @@ from cancelling two rounded values.
        3.76 → 3.63, glass 3.89 → 3.83, clearcoat 2.79 → 2.77, metals 5.25 → 5.26, anisotropy
        4.67 → 4.79, mirror0 pan 3.98 → 4.03. D-c trail seen directly 28 / 27 / 25 px (was 29 /
        32 / 27); glass shadow TAAU ratio 1.044 (was 1.024, gate 1.05). `dn_dynamic` costs
-       0.04 ms.
+       0.04 ms and is skipped 10 frames after the last moving instance or reset, when both age
+       textures hold 0. Its 3×3 mark gather costs 0.005 ms of that; fused into `dn_temporal`
+       the pass cost +0.045 ms there, so it stays separate.
      - Measured without the dynamic marks: one wide box everywhere left a 69 px D-c trail; the
        spatial box everywhere, or wherever the 3×3 neighborhood is tight, also with a 15–50 %
        step test, lost the fog and mirror0 gains (fog 8.0–9.2): on the fog room's walls the

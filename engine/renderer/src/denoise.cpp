@@ -22,6 +22,10 @@ namespace {
 constexpr auto kCompute = rg::ShaderStages::Compute;
 constexpr rg::ResourceState kComputeRead{.access = rg::Access::StorageRead, .stages = kCompute};
 constexpr std::array<std::uint32_t, 5> kAtrousSteps{1, 2, 4, 8, 16};
+// Without moving instances no ray marks a pixel and dn_dynamic only decays the ages, which reach
+// 0 within kDynamicFrames (denoise.slang, 8) frames; one more writes the other ping-pong texture.
+// After that both hold 0 and dn_dynamic is skipped.
+constexpr std::uint32_t kDynamicQuietFrames = 10;
 
 constexpr std::array<std::string_view, kDenoiserTextureCount> kTextureNames{
     "dn_slow_diffuse",    "dn_slow_specular", "dn_fast",  "dn_stable_diffuse",
@@ -132,7 +136,9 @@ void Renderer::Impl::declareDenoiser(bool reset) {
         }
     };
 
-    {
+    framesSinceMoving =
+        reset || movingInstances ? 0 : std::min(framesSinceMoving + 1, kDynamicQuietFrames);
+    if (framesSinceMoving < kDynamicQuietFrames) {
         // Dynamic-lighting age (docs/rendering.md §6.2): where rays met moving instances.
         auto pass = graph.addPass(
             "dn_dynamic", rhi::QueueType::Graphics, [this, resetFlag](rg::PassContext& c) {
