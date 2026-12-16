@@ -38,12 +38,13 @@ using ImageId = Handle<ImageTag>;
 using MaterialId = Handle<MaterialTag>;
 
 /// Screen-plane resolution of the real-time froxel fog volume.
-enum class FogGrid : std::uint8_t { High, Medium };
+enum class FogGrid : std::uint8_t { High, Medium, Ultra };
 
 struct RendererDesc {
     /// Directory holding the compiled shaders/ modules (<name>.spv).
     std::string_view shaderDirectory;
-    FogGrid fogGrid = FogGrid::High; ///< High: 160x90; Medium: 80x45. Both use 64 slices.
+    FogGrid fogGrid =
+        FogGrid::High; ///< High: 160x90; Medium: 80x45; Ultra: 320x180. All use 64 slices.
 };
 
 /// Triangle list in object space (glTF conventions: counter-clockwise front faces) with its
@@ -288,8 +289,9 @@ enum class QualityTier : std::uint8_t { Low, Medium, High, Ultra };
     case QualityTier::Medium:
         return FogGrid::Medium;
     case QualityTier::High:
-    case QualityTier::Ultra:
         return FogGrid::High;
+    case QualityTier::Ultra:
+        return FogGrid::Ultra;
     }
     return FogGrid::High; // Unreachable: GCC warns without a return after an exhaustive switch.
 }
