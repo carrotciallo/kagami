@@ -981,6 +981,14 @@ from cancelling two rounded values.
    - Replace NaN or Inf with 0, set history length to 0, and count it for the `non_finite_pixels`
      perception telemetry.
 2. **`dn_temporal`**:
+   - **Diffuse pre-blur** (before accumulation, as in NRD's pre-pass): four golden-angle taps
+     in the tangent plane, rotated per pixel and frame, radius 5 px for a new history down to
+     2.5 px after 16 frames and limited by the hit distance; plane distance `< 0.002 · depth`
+     and `(n·n')⁶⁴` weights. Moments and antilag keep the raw 3×3 statistics. On mirror0 it
+     lifted the #184 crease mean bias from −1.24 % to −0.44 % and gallery_fog's 4-seed RMSE
+     from 6.05 to 5.45 SDR levels; clearcoat and glass rose 0.05–0.07; dn_temporal +0.05 ms.
+     Pre-blurring specular as well cost 0.07 on those two views. A per-tap firefly cap
+     changed nothing (the reference keeps the outlier cap).
    - **Diffuse**: reproject with surface motion.
      - A bilinear tap is valid if:
        - the plane distance `|n_prev · (p − p_prev)| < 0.01 · depth` (positions rebased by
