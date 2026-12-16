@@ -23,6 +23,11 @@ namespace {
 
 constexpr std::uint64_t kSectionAlignment = 64;
 constexpr std::uint32_t kMinTlasInstances = 64;
+
+// Task items covering `meshlets` meshlets, kTaskMeshlets each.
+[[nodiscard]] constexpr std::uint32_t taskItems(std::uint32_t meshlets) {
+    return (meshlets + gpu::kTaskMeshlets - 1) / gpu::kTaskMeshlets;
+}
 /// Rec.2020 luminance weights (Y row of the RGB -> XYZ matrix).
 constexpr std::array kRec2020Luminance{0.2627002120F, 0.6779980715F, 0.0593017165F};
 
@@ -232,16 +237,35 @@ Result<void> Renderer::Impl::growTlas(FrameSlot& slot, std::uint32_t capacity) c
     return {};
 }
 
+Result<void> Renderer::Impl::reserveBuffer(rhi::BufferHandle& buffer, std::uint64_t& capacity,
+                                           rhi::BufferDesc desc) const {
+    if (capacity >= desc.size) {
+        return {};
+    }
+    desc.size = std::max(desc.size, capacity * 2);
+    device->destroyBuffer(buffer);
+    auto created = device->createBuffer(desc);
+    if (!created) {
+        buffer = {};
+        capacity = 0;
+        return std::unexpected(created.error());
+    }
+    buffer = *created;
+    capacity = desc.size;
+    return {};
+}
+
 Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d& origin) {
     auto& instances = scratchInstances;
-    auto& tasks = scratchTasks;
-    auto& bucketTasks = scratchBucketTasks;
+    auto& items = scratchCullItems;
+    auto& bucketItems = scratchBucketItems;
     auto& tlasInstances = scratchTlasInstances;
     instances.clear();
-    tasks.clear();
-    for (auto& bucket : bucketTasks) {
+    items.clear();
+    for (auto& bucket : bucketItems) {
         bucket.clear();
     }
+    std::array<std::uint32_t, kVisBuckets> bucketTasks{};
     tlasInstances.clear();
     translucentDraws.clear();
     transmissiveInstances = false;
@@ -295,10 +319,9 @@ Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d
                                 .blend = routing.tlasMask == gpu::kTlasMaskAlphaBlend,
                                 .distance2 = (p.x * p.x) + (p.y * p.y) + (p.z * p.z)});
         } else {
-            auto& bucket = bucketTasks[routing.bucket];
-            for (std::uint32_t base = 0; base < mesh->meshletCount; base += gpu::kTaskMeshlets) {
-                bucket.push_back(gpu::TaskItem{.instance = index, .meshletBase = base});
-            }
+            bucketItems[routing.bucket].push_back(gpu::CullItem{
+                .instance = index, .slot = static_cast<std::uint32_t>(routing.bucket)});
+            bucketTasks[routing.bucket] += taskItems(mesh->meshletCount);
         }
         tlasInstances.push_back(rhi::makeInstance(transform,
                                                   device->accelerationStructureAddress(mesh->blas),
@@ -314,20 +337,31 @@ Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d
         lighting.giTrace = pipelines.giTraceGlass;
         lighting.giTraceSparse = pipelines.giTraceSparseGlass;
     }
+    // docs/geometry.md §4.1: instance_cull appends each bucket's visible instances from its base.
+    std::uint32_t taskEnd = 0;
     for (std::size_t b = 0; b < kVisBuckets; ++b) {
-        taskOffsets[b] = static_cast<std::uint32_t>(tasks.size());
-        tasks.insert(tasks.end(), bucketTasks[b].begin(), bucketTasks[b].end());
-    }
-    taskOffsets[kVisBuckets] = static_cast<std::uint32_t>(tasks.size());
-    // §9.1: back to front by bounds center; ties keep submission order.
-    std::ranges::stable_sort(translucentDraws, std::ranges::greater{}, &TranslucentDraw::distance2);
-    for (TranslucentDraw& draw : translucentDraws) {
-        draw.taskBase = static_cast<std::uint32_t>(tasks.size());
-        for (std::uint32_t base = 0; base < draw.meshletCount; base += gpu::kTaskMeshlets) {
-            tasks.push_back(gpu::TaskItem{.instance = draw.instance, .meshletBase = base});
+        taskOffsets[b] = taskEnd;
+        for (gpu::CullItem item : bucketItems[b]) {
+            item.taskBase = taskEnd;
+            items.push_back(item);
         }
-        draw.taskCount = static_cast<std::uint32_t>(tasks.size()) - draw.taskBase;
+        taskEnd += bucketTasks[b];
     }
+    taskOffsets[kVisBuckets] = taskEnd;
+    // §9.1: back to front by bounds center; ties keep submission order. Each draw has its own
+    // slot, so culling keeps the order.
+    std::ranges::stable_sort(translucentDraws, std::ranges::greater{}, &TranslucentDraw::distance2);
+    for (std::size_t i = 0; i < translucentDraws.size(); ++i) {
+        TranslucentDraw& draw = translucentDraws[i];
+        draw.taskBase = taskEnd;
+        draw.slot = static_cast<std::uint32_t>(kVisBuckets + i);
+        items.push_back(
+            gpu::CullItem{.instance = draw.instance, .slot = draw.slot, .taskBase = draw.taskBase});
+        taskEnd += taskItems(draw.meshletCount);
+    }
+    cullItemCount = static_cast<std::uint32_t>(items.size());
+    drawSlotCount = static_cast<std::uint32_t>(kVisBuckets + translucentDraws.size());
+    taskCapacity = taskEnd;
     return {};
 }
 
@@ -379,13 +413,16 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
         return gathered;
     }
     auto& instances = scratchInstances;
-    const auto& tasks = scratchTasks;
     const auto& tlasInstances = scratchTlasInstances;
     auto& meshRecords = scratchMeshes;
-    meshRecords.clear();
-    meshRecords.reserve(meshOrder.size());
+    // Removed meshes leave index holes, which no instance names.
+    std::uint32_t meshSlots = 0;
     for (const MeshId id : meshOrder) {
-        meshRecords.push_back(meshes.get(id)->record);
+        meshSlots = std::max(meshSlots, id.index() + 1);
+    }
+    meshRecords.assign(meshSlots, gpu::MeshRecord{});
+    for (const MeshId id : meshOrder) {
+        meshRecords[id.index()] = meshes.get(id)->record;
     }
     auto& materialRecords = scratchMaterials;
     auto& materialExtensions = scratchMaterialExtensions;
@@ -426,7 +463,8 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     layout.materials = section(materialRecords.size() * sizeof(gpu::MaterialRecord));
     layout.materialExtensions = section(materialExtensions.size() * sizeof(gpu::MaterialExtension));
     layout.lights = section(lights.size() * sizeof(gpu::LightRecord));
-    layout.tasks = section(tasks.size() * sizeof(gpu::TaskItem));
+    layout.cullItems = section(std::uint64_t{cullItemCount} * sizeof(gpu::CullItem));
+    layout.drawSlots = section(std::uint64_t{drawSlotCount} * sizeof(gpu::DrawSlot));
     layout.emitters = section(emitterTable.entries.size() * sizeof(gpu::AliasEntry));
     layout.emissiveTriangles =
         section(emitterTable.triangles.size() * sizeof(gpu::EmissiveTriangle));
@@ -435,20 +473,35 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     const std::uint64_t decalsAt = section(scratchDecals.size() * sizeof(gpu::DecalRecord));
     layout.size = offset;
 
-    if (slot.sceneCapacity < layout.size) {
-        device->destroyBuffer(slot.scene);
-        const std::uint64_t capacity = std::max(layout.size, slot.sceneCapacity * 2);
-        auto buffer = device->createBuffer(rhi::BufferDesc{.size = capacity,
-                                                           .usage = rhi::BufferUsage::Storage,
-                                                           .location = rhi::MemoryLocation::Upload,
-                                                           .category = rhi::MemoryCategory::Staging,
-                                                           .debugName = "scene"});
-        if (!buffer) {
-            slot.sceneCapacity = 0;
-            return std::unexpected(buffer.error());
-        }
-        slot.scene = *buffer;
-        slot.sceneCapacity = capacity;
+    if (auto r = reserveBuffer(
+            slot.scene, slot.sceneCapacity,
+            rhi::BufferDesc{.size = layout.size,
+                            // TransferSrc: cull_reset copies the draw slots.
+                            .usage = rhi::BufferUsage::Storage | rhi::BufferUsage::TransferSrc,
+                            .location = rhi::MemoryLocation::Upload,
+                            .category = rhi::MemoryCategory::Staging,
+                            .debugName = "scene"});
+        !r) {
+        return r;
+    }
+    if (auto r = reserveBuffer(slot.drawSlots, slot.drawSlotsCapacity,
+                               rhi::BufferDesc{.size = drawSlotCount * sizeof(gpu::DrawSlot),
+                                               .usage = rhi::BufferUsage::Storage |
+                                                        rhi::BufferUsage::Indirect |
+                                                        rhi::BufferUsage::TransferDst,
+                                               .category = rhi::MemoryCategory::Geometry,
+                                               .debugName = "draw_slots"});
+        !r) {
+        return r;
+    }
+    if (auto r = reserveBuffer(
+            slot.tasks, slot.tasksCapacity,
+            rhi::BufferDesc{.size = std::max(taskCapacity, 1U) * sizeof(gpu::TaskItem),
+                            .usage = rhi::BufferUsage::Storage,
+                            .category = rhi::MemoryCategory::Geometry,
+                            .debugName = "tasks"});
+        !r) {
+        return r;
     }
     const auto instanceCount32 = static_cast<std::uint32_t>(instances.size());
     if (slot.tlasCapacity < std::max(instanceCount32, 1U)) {
@@ -514,7 +567,7 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     constants.materialExtensions = base + layout.materialExtensions;
     constants.bsdfLuts = device->bufferAddress(bsdfLuts);
     constants.lights = base + layout.lights;
-    constants.tasks = base + layout.tasks;
+    constants.tasks = device->bufferAddress(slot.tasks);
     constants.emitters = base + layout.emitters;
     constants.emissiveTriangles = base + layout.emissiveTriangles;
     constants.sky = base + layout.sky;
@@ -552,7 +605,7 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
         return std::unexpected(r.error());
     }
     constants.linearSampler = device->samplerIndex(sampler);
-    constants.taskCount = static_cast<std::uint32_t>(tasks.size());
+    constants.taskCount = taskCapacity;
 
     const std::span<std::byte> bytes = device->mappedBytes(slot.scene);
     std::memcpy(bytes.data(), &constants, sizeof(constants));
@@ -562,7 +615,11 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     writeSection(bytes, layout.materialExtensions,
                  std::span<const gpu::MaterialExtension>(materialExtensions));
     writeSection(bytes, layout.lights, std::span<const gpu::LightRecord>(lights));
-    writeSection(bytes, layout.tasks, std::span<const gpu::TaskItem>(tasks));
+    writeSection(bytes, layout.cullItems, std::span<const gpu::CullItem>(scratchCullItems));
+    scratchDrawSlots.assign(
+        drawSlotCount,
+        gpu::DrawSlot{.groupCountX = 0, .groupCountY = 1, .groupCountZ = 1, .drawCount = 1});
+    writeSection(bytes, layout.drawSlots, std::span<const gpu::DrawSlot>(scratchDrawSlots));
     writeSection(bytes, layout.emitters, std::span<const gpu::AliasEntry>(emitterTable.entries));
     writeSection(bytes, layout.emissiveTriangles,
                  std::span<const gpu::EmissiveTriangle>(emitterTable.triangles));
@@ -573,7 +630,6 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
                  std::span<const rhi::AccelerationStructureInstance>(tlasInstances));
 
     scene = layout;
-    taskCount = constants.taskCount;
     instanceCount = instanceCount32;
     frameAddress = base;
     return {};

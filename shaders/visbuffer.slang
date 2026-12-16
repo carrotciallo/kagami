@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// Mesh-shaded Visibility Buffer (Charter §9.1). Task workgroups cull up to kTaskMeshlets meshlets
+// Mesh-shaded Visibility Buffer (Charter §9.1). instance_cull.slang fills the task list and the
+// indirect group counts. Task workgroups cull up to kTaskMeshlets meshlets
 // of one instance against the view frustum and, for single-sided materials, their normal cones;
 // mesh workgroups emit one meshlet each. The fragment stage writes (instance, meshlet <<
 // kTriangleBits | triangle), Reverse-Z depth (fixed function), motion vectors in pixels and the
@@ -29,17 +30,9 @@ groupshared uint gVisibleCount;
 bool meshletVisible(FrameConstants* frame, InstanceRecord instance, Meshlet meshlet, bool doubleSided)
 {
     float3x4 m = instance.objectToWorld;
-    float3 center = transformPoint(m, meshlet.center);
-    float scale = sqrt(max(max(dot(m._m00_m10_m20, m._m00_m10_m20), dot(m._m01_m11_m21, m._m01_m11_m21)),
-                           dot(m._m02_m12_m22, m._m02_m12_m22)));
-    float radius = meshlet.radius * scale;
-    for (uint i = 0; i < 5; ++i)
+    if (!sphereInFrustum(frame, transformPoint(m, meshlet.center), meshlet.radius * maxScale(m)))
     {
-        float4 plane = frame.frustumPlanes[i];
-        if (dot(plane.xyz, center) + plane.w < -radius)
-        {
-            return false;
-        }
+        return false;
     }
     // Backface cone (meshopt_computeMeshletBounds); the camera is at the origin. A cutoff of 1
     // marks a cone too wide to cull. Double-sided meshlets show their back faces.

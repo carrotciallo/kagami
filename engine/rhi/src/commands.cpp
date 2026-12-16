@@ -201,6 +201,24 @@ void CommandList::copyTextureToBuffer(TextureHandle src, std::uint32_t mip, Buff
                            s.device->buffer(dst).buffer, 1, &region);
 }
 
+void CommandList::copyTexture(TextureHandle src, std::uint32_t srcMip, TextureHandle dst,
+                              std::uint32_t dstMip) {
+    const detail::CommandListState& s = detail::openCommandList(state_, frame_);
+    const TextureRecord& from = s.device->texture(src);
+    const TextureRecord& to = s.device->texture(dst);
+    const VkBufferImageCopy source = textureRegion(from, 0, srcMip);
+    const VkBufferImageCopy target = textureRegion(to, 0, dstMip);
+    KAGAMI_ASSERT(from.format == to.format, "copyTexture() between different formats");
+    KAGAMI_ASSERT(source.imageExtent.width == target.imageExtent.width &&
+                      source.imageExtent.height == target.imageExtent.height,
+                  "copyTexture() between mips of different extents");
+    const VkImageCopy region{.srcSubresource = source.imageSubresource,
+                             .dstSubresource = target.imageSubresource,
+                             .extent = source.imageExtent};
+    vkCmdCopyImage(s.commandBuffer, from.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, to.image,
+                   VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+}
+
 void CommandList::fillBuffer(BufferHandle buffer, std::uint64_t offset, std::uint64_t size,
                              std::uint32_t value) {
     const detail::CommandListState& s = detail::openCommandList(state_, frame_);
@@ -322,6 +340,22 @@ void CommandList::drawMeshTasks(std::uint32_t x, std::uint32_t y, std::uint32_t 
     const detail::CommandListState& s = detail::openCommandList(state_, frame_);
     KAGAMI_ASSERT(s.inRendering, "drawMeshTasks() outside dynamic rendering");
     vkCmdDrawMeshTasksEXT(s.commandBuffer, x, y, z);
+}
+
+void CommandList::dispatchIndirect(BufferHandle args, std::uint64_t offset) {
+    const detail::CommandListState& s = detail::openCommandList(state_, frame_);
+    KAGAMI_ASSERT(!s.inRendering, "dispatchIndirect() inside dynamic rendering");
+    vkCmdDispatchIndirect(s.commandBuffer, s.device->buffer(args).buffer, offset);
+}
+
+void CommandList::drawMeshTasksIndirectCount(BufferHandle args, std::uint64_t offset,
+                                             BufferHandle count, std::uint64_t countOffset,
+                                             std::uint32_t maxDraws) {
+    const detail::CommandListState& s = detail::openCommandList(state_, frame_);
+    KAGAMI_ASSERT(s.inRendering, "drawMeshTasksIndirectCount() outside dynamic rendering");
+    vkCmdDrawMeshTasksIndirectCountEXT(s.commandBuffer, s.device->buffer(args).buffer, offset,
+                                       s.device->buffer(count).buffer, countOffset, maxDraws,
+                                       sizeof(VkDrawMeshTasksIndirectCommandEXT));
 }
 
 void CommandList::beginPass(std::string_view name) {

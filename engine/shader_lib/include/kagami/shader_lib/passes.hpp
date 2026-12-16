@@ -61,6 +61,23 @@ static_assert(offsetof(VisBufferParams, taskBase) == 8);
 static_assert(offsetof(VisBufferParams, padding) == 12);
 static_assert(sizeof(VisBufferParams) <= kPushConstantSize);
 
+struct InstanceCullParams {
+    DeviceAddress frame; ///< FrameConstants
+    DeviceAddress items; ///< CullItem[itemCount]
+    DeviceAddress slots; ///< DrawSlot[], reset to zero groups before the pass.
+    std::uint32_t itemCount;
+    std::uint32_t padding;
+};
+
+static_assert(kIsGpuPod<InstanceCullParams>);
+static_assert(sizeof(InstanceCullParams) == 32 && alignof(InstanceCullParams) == 8);
+static_assert(offsetof(InstanceCullParams, frame) == 0);
+static_assert(offsetof(InstanceCullParams, items) == 8);
+static_assert(offsetof(InstanceCullParams, slots) == 16);
+static_assert(offsetof(InstanceCullParams, itemCount) == 24);
+static_assert(offsetof(InstanceCullParams, padding) == 28);
+static_assert(sizeof(InstanceCullParams) <= kPushConstantSize);
+
 struct GBufferSlots {
     std::uint32_t position; ///< Rgba32Float: camera-relative xyz, w distance (0 = empty).
     std::uint32_t normal; ///< Rgba16Float: shading normal, w roughness.
@@ -255,7 +272,7 @@ struct CacheUpdateParams {
     GBufferSlots gbuffer;
     std::uint32_t fogSource; ///< gSampledTextures3D slot of the previous frame's froxel fog source (docs/rendering.md §4.5), which training segments take their in-scattering from; kNoFogVolume without one.
     std::uint32_t fogSourceDirection; ///< gSampledTextures3D slot of the previous frame's froxel fog NEE bands, with fogSource.
-    std::uint32_t padding;
+    std::uint32_t fogSourceIndirect; ///< gSampledTextures3D slot of the previous frame's froxel fog indirect bands, with fogSource.
     DeviceAddress staging; ///< CacheStaging[kCacheSlots] (accumulated).
 };
 
@@ -265,7 +282,7 @@ static_assert(offsetof(CacheUpdateParams, frame) == 0);
 static_assert(offsetof(CacheUpdateParams, gbuffer) == 8);
 static_assert(offsetof(CacheUpdateParams, fogSource) == 28);
 static_assert(offsetof(CacheUpdateParams, fogSourceDirection) == 32);
-static_assert(offsetof(CacheUpdateParams, padding) == 36);
+static_assert(offsetof(CacheUpdateParams, fogSourceIndirect) == 36);
 static_assert(offsetof(CacheUpdateParams, staging) == 40);
 static_assert(sizeof(CacheUpdateParams) <= kPushConstantSize);
 
@@ -953,6 +970,15 @@ inline constexpr std::array<reflect::FieldInfo, 3> kVisBufferParamsFields{{
 }};
 inline constexpr reflect::TypeInfo kVisBufferParamsInfo{.name = "VisBufferParams", .size = 16, .alignment = 8, .fields = kVisBufferParamsFields};
 
+inline constexpr std::array<reflect::FieldInfo, 5> kInstanceCullParamsFields{{
+    {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
+    {.name = "items", .kind = reflect::FieldKind::Address, .offset = 8, .size = 8, .count = 0},
+    {.name = "slots", .kind = reflect::FieldKind::Address, .offset = 16, .size = 8, .count = 0},
+    {.name = "itemCount", .kind = reflect::FieldKind::UInt32, .offset = 24, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 28, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kInstanceCullParamsInfo{.name = "InstanceCullParams", .size = 32, .alignment = 8, .fields = kInstanceCullParamsFields};
+
 inline constexpr std::array<reflect::FieldInfo, 5> kGBufferSlotsFields{{
     {.name = "position", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},
     {.name = "normal", .kind = reflect::FieldKind::UInt32, .offset = 4, .size = 4, .count = 0},
@@ -1060,7 +1086,7 @@ inline constexpr std::array<reflect::FieldInfo, 6> kCacheUpdateParamsFields{{
     {.name = "gbuffer", .kind = reflect::FieldKind::Struct, .offset = 8, .size = 20, .count = 0, .type = &kGBufferSlotsInfo},
     {.name = "fogSource", .kind = reflect::FieldKind::UInt32, .offset = 28, .size = 4, .count = 0},
     {.name = "fogSourceDirection", .kind = reflect::FieldKind::UInt32, .offset = 32, .size = 4, .count = 0},
-    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 36, .size = 4, .count = 0},
+    {.name = "fogSourceIndirect", .kind = reflect::FieldKind::UInt32, .offset = 36, .size = 4, .count = 0},
     {.name = "staging", .kind = reflect::FieldKind::Address, .offset = 40, .size = 8, .count = 0},
 }};
 inline constexpr reflect::TypeInfo kCacheUpdateParamsInfo{.name = "CacheUpdateParams", .size = 48, .alignment = 8, .fields = kCacheUpdateParamsFields};
@@ -1414,8 +1440,9 @@ inline constexpr std::array<reflect::FieldInfo, 4> kExposureParamsFields{{
 inline constexpr reflect::TypeInfo kExposureParamsInfo{.name = "ExposureParams", .size = 24, .alignment = 8, .fields = kExposureParamsFields};
 
 /// Every struct of engine/shader_lib/schema/passes.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 47> kPassesTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 48> kPassesTypes{{
     &kVisBufferParamsInfo,
+    &kInstanceCullParamsInfo,
     &kGBufferSlotsInfo,
     &kSignalSlotsInfo,
     &kResolveParamsInfo,

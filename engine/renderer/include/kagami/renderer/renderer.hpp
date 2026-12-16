@@ -38,12 +38,13 @@ using ImageId = Handle<ImageTag>;
 using MaterialId = Handle<MaterialTag>;
 
 /// Screen-plane resolution of the real-time froxel fog volume.
-enum class FogGrid : std::uint8_t { High, Medium };
+enum class FogGrid : std::uint8_t { High, Medium, Ultra };
 
 struct RendererDesc {
     /// Directory holding the compiled shaders/ modules (<name>.spv).
     std::string_view shaderDirectory;
-    FogGrid fogGrid = FogGrid::High; ///< High: 160x90; Medium: 80x45. Both use 64 slices.
+    FogGrid fogGrid =
+        FogGrid::High; ///< High: 160x90; Medium: 80x45; Ultra: 320x180. All use 64 slices.
 };
 
 /// Triangle list in object space (glTF conventions: counter-clockwise front faces) with its
@@ -288,8 +289,9 @@ enum class QualityTier : std::uint8_t { Low, Medium, High, Ultra };
     case QualityTier::Medium:
         return FogGrid::Medium;
     case QualityTier::High:
-    case QualityTier::Ultra:
         return FogGrid::High;
+    case QualityTier::Ultra:
+        return FogGrid::Ultra;
     }
     return FogGrid::High; // Unreachable: GCC warns without a return after an exhaustive switch.
 }
@@ -494,6 +496,12 @@ public:
     [[nodiscard]] Result<MeshId> addMesh(const MeshData& mesh);
     [[nodiscard]] Result<ImageId> addImage(const ImageData& image);
     [[nodiscard]] Result<MaterialId> addMaterial(const MaterialDesc& material);
+    /// Releases the mesh's GPU memory once the frames in flight are done with it. Instances
+    /// that still name it fail the next frame. NotFound for unknown ids.
+    [[nodiscard]] Result<void> removeMesh(MeshId id);
+    /// Like removeMesh; InvalidArgument while a material still samples the image. Lights that
+    /// still name it fail the next frame.
+    [[nodiscard]] Result<void> removeImage(ImageId id);
     [[nodiscard]] Result<void> updateMaterial(MaterialId id, const MaterialDesc& material);
     /// Triangle count of a mesh (0 for unknown ids).
     [[nodiscard]] std::uint32_t triangleCount(MeshId mesh) const;

@@ -48,7 +48,8 @@ VkAccelerationStructureGeometryKHR instanceGeometry(VkDeviceAddress instances) {
 Result<AccelerationStructureHandle>
 createStructure(Device::Impl& d, AccelerationStructureRecord record,
                 std::span<const VkAccelerationStructureGeometryKHR> geometries,
-                std::span<const std::uint32_t> maxPrimitives, std::string_view debugName) {
+                std::span<const std::uint32_t> maxPrimitives, std::string_view debugName,
+                std::uint64_t storageSize = 0) {
     if (auto lost = d.lostError()) {
         return std::unexpected(*lost);
     }
@@ -66,6 +67,10 @@ createStructure(Device::Impl& d, AccelerationStructureRecord record,
     vkGetAccelerationStructureBuildSizesKHR(d.device,
                                             VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR,
                                             &buildInfo, maxPrimitives.data(), &sizes);
+    // A compacted copy needs only its queried size; scratch sizes still describe later updates.
+    if (storageSize != 0) {
+        sizes.accelerationStructureSize = storageSize;
+    }
     record.sizes = AccelerationStructureSizes{.storage = sizes.accelerationStructureSize,
                                               .buildScratch = sizes.buildScratchSize,
                                               .updateScratch = sizes.updateScratchSize};
@@ -109,6 +114,16 @@ createStructure(Device::Impl& d, AccelerationStructureRecord record,
     record.address = vkGetAccelerationStructureDeviceAddressKHR(d.device, &addressInfo);
     d.setDebugName(VK_OBJECT_TYPE_ACCELERATION_STRUCTURE_KHR, record.structure, debugName);
 
+    if (hasAny(record.flags, AccelerationStructureFlags::AllowCompaction)) {
+        const auto query = d.allocateCompactionQuery();
+        if (!query) {
+            vkDestroyAccelerationStructureKHR(d.device, record.structure, nullptr);
+            releaseStorage();
+            return std::unexpected(query.error());
+        }
+        record.compactionQuery = *query;
+    }
+
     // Only top-level structures are traced, so only they occupy bindless slots.
     if (record.topLevel) {
         const auto slot = d.accelerationSlots.allocate();
@@ -137,9 +152,11 @@ createStructure(Device::Impl& d, AccelerationStructureRecord record,
 
     VkAccelerationStructureKHR structure = record.structure;
     const std::uint32_t slot = record.slot;
+    const std::uint32_t query = record.compactionQuery;
     auto handle = d.accelerationStructures.emplace(std::move(record));
     if (!handle) {
         d.accelerationSlots.release(slot);
+        d.compactionSlots.release(query);
         vkDestroyAccelerationStructureKHR(d.device, structure, nullptr);
         releaseStorage();
     }
@@ -148,10 +165,36 @@ createStructure(Device::Impl& d, AccelerationStructureRecord record,
 
 } // namespace
 
+Result<std::uint32_t> Device::Impl::allocateCompactionQuery() {
+    if (compactionQueries == VK_NULL_HANDLE) {
+        const VkQueryPoolCreateInfo info{
+            .sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO,
+            .queryType = VK_QUERY_TYPE_ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR,
+            .queryCount = kMaxCompactionQueries,
+        };
+        if (const VkResult result = vkCreateQueryPool(device, &info, nullptr, &compactionQueries);
+            result != VK_SUCCESS) {
+            return std::unexpected(fail(result, "vkCreateQueryPool"));
+        }
+    }
+    const auto slot = compactionSlots.allocate();
+    if (!slot) {
+        return makeError(ErrorCode::OutOfMemory, "no free compacted-size query");
+    }
+    // Unavailable until writeCompactedSize() runs; a released slot's last write has retired.
+    vkResetQueryPool(device, compactionQueries, *slot, 1);
+    return *slot;
+}
+
 Result<AccelerationStructureHandle> Device::createBlas(const BlasDesc& desc) {
     Impl& d = *impl_;
     if (desc.geometries.empty()) {
         return makeError(ErrorCode::InvalidArgument, "a BLAS needs at least one geometry");
+    }
+    if (hasAny(desc.flags, AccelerationStructureFlags::AllowCompaction) &&
+        !hasAny(desc.flags, AccelerationStructureFlags::PreferFastTrace)) {
+        // Not a Vulkan rule: compaction only pays for structures kept and traced for a while.
+        return makeError(ErrorCode::InvalidArgument, "compactable BLASes are PreferFastTrace");
     }
     AccelerationStructureRecord record{.topLevel = false, .flags = desc.flags};
     std::vector<VkAccelerationStructureGeometryKHR> geometries;
@@ -188,6 +231,47 @@ Result<AccelerationStructureHandle> Device::createTlas(const TlasDesc& desc) {
     return createStructure(*impl_, std::move(record), geometries, maxPrimitives, desc.debugName);
 }
 
+Result<AccelerationStructureHandle> Device::createCompactedBlas(AccelerationStructureHandle source,
+                                                                std::uint64_t compactedSize,
+                                                                std::string_view debugName) {
+    Impl& d = *impl_;
+    const AccelerationStructureRecord* from = d.accelerationStructures.get(source);
+    KAGAMI_ASSERT(from != nullptr && !from->topLevel &&
+                      hasAny(from->flags, AccelerationStructureFlags::AllowCompaction),
+                  "createCompactedBlas() needs a live AllowCompaction BLAS");
+    KAGAMI_ASSERT(compactedSize != 0 && compactedSize <= from->sizes.storage,
+                  "compacted size must come from compactedSize()");
+    AccelerationStructureRecord record{.topLevel = false,
+                                       .flags = from->flags &
+                                                (AccelerationStructureFlags::AllowUpdate |
+                                                 AccelerationStructureFlags::PreferFastTrace |
+                                                 AccelerationStructureFlags::PreferFastBuild),
+                                       .geometries = from->geometries};
+    std::vector<VkAccelerationStructureGeometryKHR> geometries;
+    std::vector<std::uint32_t> maxPrimitives;
+    for (const BlasGeometryShape& shape : record.geometries) {
+        geometries.push_back(triangleGeometry(shape, 0, 0, 0, true));
+        maxPrimitives.push_back(shape.maxTriangles);
+    }
+    return createStructure(d, std::move(record), geometries, maxPrimitives, debugName,
+                           compactedSize);
+}
+
+std::optional<std::uint64_t> Device::compactedSize(AccelerationStructureHandle blas) const {
+    const Impl& d = *impl_;
+    const AccelerationStructureRecord* record = d.accelerationStructures.get(blas);
+    KAGAMI_ASSERT(record != nullptr && record->compactionQuery != 0,
+                  "compactedSize() needs a live AllowCompaction BLAS");
+    std::array<std::uint64_t, 2> result{}; // size, availability
+    const VkResult status = vkGetQueryPoolResults(
+        d.device, d.compactionQueries, record->compactionQuery, 1, sizeof(result), result.data(),
+        sizeof(result), VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
+    if ((status != VK_SUCCESS && status != VK_NOT_READY) || result[1] == 0) {
+        return std::nullopt;
+    }
+    return result[0];
+}
+
 void Device::destroyAccelerationStructure(AccelerationStructureHandle handle) {
     Impl& d = *impl_;
     const AccelerationStructureRecord* record = d.accelerationStructures.get(handle);
@@ -197,7 +281,8 @@ void Device::destroyAccelerationStructure(AccelerationStructureHandle handle) {
     const BufferHandle storage = record->storage;
     d.retire(RetiredObject{
         .payload = RetiredAccelerationStructure{.structure = record->structure,
-                                                .slot = record->topLevel ? record->slot : 0U}});
+                                                .slot = record->topLevel ? record->slot : 0U,
+                                                .compactionQuery = record->compactionQuery}});
     d.accelerationStructures.remove(handle);
     // Retired after the structure, so it outlives it.
     destroyBuffer(storage);
@@ -312,6 +397,35 @@ void CommandList::buildTlas(AccelerationStructureHandle tlas, BufferHandle insta
     const VkAccelerationStructureBuildRangeInfoKHR range{.primitiveCount = instanceCount};
     const VkAccelerationStructureBuildRangeInfoKHR* rangePointer = &range;
     vkCmdBuildAccelerationStructuresKHR(s.commandBuffer, 1, &info, &rangePointer);
+}
+
+void CommandList::writeCompactedSize(AccelerationStructureHandle blas) {
+    const detail::CommandListState& s = detail::openCommandList(state_, frame_);
+    const Device::Impl& d = *s.device;
+    const AccelerationStructureRecord* record = d.accelerationStructures.get(blas);
+    KAGAMI_ASSERT(record != nullptr && record->compactionQuery != 0,
+                  "writeCompactedSize() needs a live AllowCompaction BLAS");
+    vkCmdResetQueryPool(s.commandBuffer, d.compactionQueries, record->compactionQuery, 1);
+    vkCmdWriteAccelerationStructuresPropertiesKHR(
+        s.commandBuffer, 1, &record->structure,
+        VK_QUERY_TYPE_ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR, d.compactionQueries,
+        record->compactionQuery);
+}
+
+void CommandList::compactBlas(AccelerationStructureHandle source,
+                              AccelerationStructureHandle compacted) {
+    const detail::CommandListState& s = detail::openCommandList(state_, frame_);
+    const Device::Impl& d = *s.device;
+    const AccelerationStructureRecord* from = d.accelerationStructures.get(source);
+    const AccelerationStructureRecord* to = d.accelerationStructures.get(compacted);
+    KAGAMI_ASSERT(from != nullptr && to != nullptr, "compactBlas() needs two live structures");
+    const VkCopyAccelerationStructureInfoKHR info{
+        .sType = VK_STRUCTURE_TYPE_COPY_ACCELERATION_STRUCTURE_INFO_KHR,
+        .src = from->structure,
+        .dst = to->structure,
+        .mode = VK_COPY_ACCELERATION_STRUCTURE_MODE_COMPACT_KHR,
+    };
+    vkCmdCopyAccelerationStructureKHR(s.commandBuffer, &info);
 }
 
 } // namespace kagami::rhi

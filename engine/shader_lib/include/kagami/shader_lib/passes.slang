@@ -31,6 +31,15 @@ struct VisBufferParams
     uint padding;
 };
 
+struct InstanceCullParams
+{
+    FrameConstants* frame;
+    CullItem* items;
+    DrawSlot* slots;
+    uint itemCount;
+    uint padding;
+};
+
 struct GBufferSlots
 {
     uint position;
@@ -139,7 +148,7 @@ struct CacheUpdateParams
     GBufferSlots gbuffer;
     uint fogSource;
     uint fogSourceDirection;
-    uint padding;
+    uint fogSourceIndirect;
     CacheStaging* staging;
 };
 

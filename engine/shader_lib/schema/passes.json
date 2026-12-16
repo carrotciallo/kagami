@@ -140,6 +140,35 @@
       ]
     },
     {
+      "name": "InstanceCullParams",
+      "gpu": true,
+      "push_constant": true,
+      "fields": [
+        {
+          "name": "frame",
+          "type": "address",
+          "pointee": "FrameConstants",
+          "doc": "FrameConstants"
+        },
+        {
+          "name": "items",
+          "type": "address",
+          "pointee": "CullItem",
+          "doc": "CullItem[itemCount]"
+        },
+        {
+          "name": "slots",
+          "type": "address",
+          "pointee": "DrawSlot",
+          "doc": "DrawSlot[], reset to zero groups before the pass."
+        },
+        {
+          "name": "itemCount",
+          "type": "uint32"
+        }
+      ]
+    },
+    {
       "name": "GBufferSlots",
       "gpu": true,
       "fields": [
@@ -492,6 +521,11 @@
           "name": "fogSourceDirection",
           "type": "uint32",
           "doc": "gSampledTextures3D slot of the previous frame's froxel fog NEE bands, with fogSource."
+        },
+        {
+          "name": "fogSourceIndirect",
+          "type": "uint32",
+          "doc": "gSampledTextures3D slot of the previous frame's froxel fog indirect bands, with fogSource."
         },
         {
           "name": "staging",

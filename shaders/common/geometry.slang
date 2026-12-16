@@ -9,6 +9,28 @@ float3 transformPoint(float3x4 m, float3 p)
     return mul(m, float4(p, 1.0));
 }
 
+// Largest axis scale of m's 3x3: scales object-space radii to world space.
+float maxScale(float3x4 m)
+{
+    return sqrt(max(max(dot(m._m00_m10_m20, m._m00_m10_m20), dot(m._m01_m11_m21, m._m01_m11_m21)),
+                    dot(m._m02_m12_m22, m._m02_m12_m22)));
+}
+
+// Whether the camera-relative sphere meets the five frustum planes (no far plane: infinite
+// Reverse-Z).
+bool sphereInFrustum(FrameConstants* frame, float3 center, float radius)
+{
+    for (uint i = 0; i < 5; ++i)
+    {
+        float4 plane = frame.frustumPlanes[i];
+        if (dot(plane.xyz, center) + plane.w < -radius)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
 float3 transformDirection(float3x4 m, float3 v)
 {
     return mul(m, float4(v, 0.0));

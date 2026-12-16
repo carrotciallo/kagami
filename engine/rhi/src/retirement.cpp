@@ -191,6 +191,7 @@ void Device::Impl::destroyRetired(RetiredObject& object) {
             static_assert(std::is_same_v<T, RetiredAccelerationStructure>);
             vkDestroyAccelerationStructureKHR(device, item.structure, nullptr);
             accelerationSlots.release(item.slot);
+            compactionSlots.release(item.compactionQuery);
         }
     };
     const bool destroyed = [&]<std::size_t... I>(std::index_sequence<I...>) noexcept {

@@ -10,7 +10,8 @@
 //   which the camera column integrates, and the luminance bands 0 and 1 of albedo times the NEE
 //   light and of albedo times the indirect light, which turn it towards other directions
 //   (common/fog.slang fogSourceToward: GI, specular and multiple-scattering lookups). Points
-//   inside solids move in front of them. All blend into the reprojected history with weight 1 / n
+//   behind their pixel's surface in its slice, or inside solids, move in front of them. All
+//   blend into the history reprojected from the cell center, with weight 4 / (n + 3)
 //   over its first frames, then kFogHistoryAlpha; points outside the previous frustum or range
 //   restart. Froxels more than a slice behind the farthest surface of their 3x3 column
 //   neighborhood (fog_tiles) are hidden from the camera but still feed the GI, specular and
@@ -21,7 +22,7 @@
 //   the depth buffer (a quarter of the G-buffer position's bandwidth; sky: kSkyDistance).
 // - fog_integrate: front to back along each column, the closed-form transmittance of every
 //   slice and the in-scattering sigma_s L (1 - T) / sigma_t = source (1 - T) it adds, with the
-//   source filtered over the 5x5 columns around it within the slice (binomial weights): a
+//   source filtered over the 5x5 columns around it within the slice (contrast-gated binomial weights): a
 //   froxel's history still carries per-frame noise at its alpha, which surfaces showed as
 //   froxel-sized blotches.
 // Surfaces and the sky sample the result in remodulate (common/fog.slang applyFroxelFog).
@@ -37,12 +38,13 @@ import "common/lights.slang";
 import "common/path.slang";
 import "common/random.slang";
 import "common/sampling.slang";
+import "common/signals.slang";
 import "common/trace.slang";
 
 [[vk::push_constant]] ConstantBuffer<FogParams> gParams;
 
 static const float kFogHistoryAlpha = 0.05;
-static const float kFogHistoryFrames = 32.0; // Age cap of the 1 / n ramp, past 1 / kFogHistoryAlpha.
+static const float kFogHistoryFrames = 80.0; // Past the ramp to kFogHistoryAlpha at update 77.
 static const uint kFogHiddenPeriod = 4;
 // Binomial weights of fog_integrate's source filter.
 static const float kSourceFilter[5] = { 1.0 / 16.0, 4.0 / 16.0, 6.0 / 16.0, 4.0 / 16.0, 1.0 / 16.0 };
@@ -57,6 +59,14 @@ bool previousFroxel(FrameConstants* frame, float3 q, out float3 uvw)
     uvw = float3(clip.xy / max(clip.w, 1e-6) * 0.5 + 0.5,
                  froxelSlice(length(q - frame.prevOriginDelta)) / float(kFroxelDepth));
     return clip.w > 0.0 && all(uvw >= 0.0) && all(uvw <= 1.0);
+}
+
+// `bands` (luminance bands, signed band 1) scaled uniformly to fit the Rgba16Float volumes: a
+// mis-exposed spike saturates with its direction kept instead of turning infinite.
+float4 clampBands(float4 bands)
+{
+    float largest = max(max(abs(bands.x), abs(bands.y)), max(abs(bands.z), abs(bands.w)));
+    return largest > kMaxSignal ? bands * (kMaxSignal / largest) : bands;
 }
 
 // The previous frame's camera source (w: frames accumulated), NEE and indirect luminance bands at
@@ -135,11 +145,18 @@ void fogInjectMain(uint3 id : SV_DispatchThreadID)
     FrameConstants* frame = gParams.frame;
     Random random = Random(uint2(id.x, id.y + id.z * grid.y), frame.frameIndex, 11);
     float3 jitter = float3(random.next2(), random.next());
-    float2 uv = (float2(id.xy) + jitter.xy) / float2(grid.xy);
-    float3 direction = cameraRay(frame, uv * float2(frame.extent));
+    // Unjittered screen position (froxelScreenUv): the TAA jitter must not move the cells.
+    float2 screen = (float2(id.xy) + jitter.xy) / float2(grid.xy) * float2(frame.extent);
+    float3 direction = cameraRay(frame, screen - frame.jitter);
     float3 p = direction * froxelDistance(float(id.z) + jitter.z);
     float3 uvw = float3(0.0);
-    bool reprojected = gParams.historyValid != 0 && previousFroxel(frame, p, uvw);
+    // Jitter the lighting sample, not the history lookup. Even a still camera would otherwise
+    // mix neighboring columns at each blend and spread sunlight into shadow. Centering the
+    // depth also keeps the next slice (potentially behind a wall) out of the history.
+    float2 centerUv = (float2(id.xy) + 0.5) / float2(grid.xy);
+    float3 centerRay = cameraRay(frame, centerUv * float2(frame.extent) - frame.jitter);
+    bool reprojected = gParams.historyValid != 0 &&
+                       previousFroxel(frame, centerRay * froxelDistance(float(id.z) + 0.5), uvw);
     float alpha = kFogHistoryAlpha;
     if (reprojected && id.z > 0 && froxelDistance(float(id.z) - 1.0) > farthestSurface(id.xy, grid.xy))
     {
@@ -149,9 +166,9 @@ void fogInjectMain(uint3 id : SV_DispatchThreadID)
             float4 nee;
             float4 indirect;
             previousSource(uvw, camera, nee, indirect);
-            gStorageTextures3D[gParams.source][id] = camera;
-            gStorageTextures3D[gParams.sourceDirection][id] = nee;
-            gStorageTextures3D[gParams.sourceIndirect][id] = indirect;
+            gStorageTextures3D[gParams.source][id] = float4(min(camera.rgb, float3(kMaxSignal)), camera.w);
+            gStorageTextures3D[gParams.sourceDirection][id] = clampBands(nee);
+            gStorageTextures3D[gParams.sourceIndirect][id] = clampBands(indirect);
             return;
         }
         alpha *= float(kFogHiddenPeriod);
@@ -161,14 +178,25 @@ void fogInjectMain(uint3 id : SV_DispatchThreadID)
     // way to the camera lies inside a solid or under the ground, in its shadow: it moves in front
     // of that surface, the air whose light the GI, specular and trilinear lookups next to it
     // expect. The history stays the cell's own.
-    uint2 pixel = min(uint2(uv * float2(frame.extent)), frame.extent - 1);
+    // The pixel whose (jittered) sample is nearest: pixel p samples p + 0.5 + jitter.
+    uint2 pixel = min(uint2(max(screen - frame.jitter, 0.0)), frame.extent - 1);
     float depth = gSampledTextures[NonUniformResourceIndex(gParams.depth)].Load(int3(pixel, 0)).r;
     if (depth > 0.0)
     {
         float2 ndc = (float2(pixel) + 0.5) / float2(frame.extent) * 2.0 - 1.0;
         float4 q = mul(frame.inverseViewProjection, float4(ndc, depth, 1.0));
+        float surface = length(q.xyz / q.w);
+        float surfaceSlice = froxelSlice(surface);
         float3 front;
-        if (length(p) > length(q.xyz / q.w) && insideSolid(frame, p, -direction, front))
+        if (length(p) > surface && surfaceSlice > float(id.z))
+        {
+            // Here jitter.z lies in (f, 1) for the surface's fraction f of the slice: renormalized,
+            // it spreads the point uniformly over (0, f), in front of the surface.
+            float f = surfaceSlice - float(id.z);
+            float u = (jitter.z - f) / max(1.0 - f, 1e-6);
+            p = direction * froxelDistance(float(id.z) + u * f);
+        }
+        else if (length(p) > surface && insideSolid(frame, p, -direction, front))
         {
             p = front;
         }
@@ -222,7 +250,7 @@ void fogInjectMain(uint3 id : SV_DispatchThreadID)
                 float4 previousIndirect;
                 previousSource(there, previousCamera, previousNee, previousIndirect);
                 incident = fogSourceToward(frame.fogG, previousCamera.rgb, previousNee, previousIndirect,
-                                           normalize(p + l * scatter), l, false) /
+                                           froxelView(p + l * scatter), l, true) /
                            frame.exposure;
             }
         }
@@ -237,7 +265,8 @@ void fogInjectMain(uint3 id : SV_DispatchThreadID)
     nee *= frame.exposure;
     indirect *= frame.exposure;
 
-    // A young history averages its frames: alpha 1 / n until it reaches the steady blend.
+    // Early samples lack the bounces that feed back through the fog and the cache. Give the
+    // accumulated history a quarter of its usual weight until the steady blend takes over.
     float frames = 1.0;
     if (reprojected)
     {
@@ -246,7 +275,7 @@ void fogInjectMain(uint3 id : SV_DispatchThreadID)
         float4 previousIndirect;
         previousSource(uvw, previousCamera, previousNee, previousIndirect);
         frames = min(previousCamera.w + 1.0, kFogHistoryFrames);
-        alpha = max(alpha, 1.0 / frames);
+        alpha = max(alpha, 4.0 / (frames + 3.0));
         source = lerp(previousCamera.rgb, source, alpha);
         nee = lerp(previousNee, nee, alpha);
         indirect = lerp(previousIndirect, indirect, alpha);
@@ -257,9 +286,9 @@ void fogInjectMain(uint3 id : SV_DispatchThreadID)
         nee = float4(0.0);
         indirect = float4(0.0);
     }
-    gStorageTextures3D[gParams.source][id] = float4(source, frames);
-    gStorageTextures3D[gParams.sourceDirection][id] = nee;
-    gStorageTextures3D[gParams.sourceIndirect][id] = indirect;
+    gStorageTextures3D[gParams.source][id] = float4(min(source, float3(kMaxSignal)), frames);
+    gStorageTextures3D[gParams.sourceDirection][id] = clampBands(nee);
+    gStorageTextures3D[gParams.sourceIndirect][id] = clampBands(indirect);
 }
 
 [shader("compute")]
@@ -274,7 +303,7 @@ void fogIntegrateMain(uint3 id : SV_DispatchThreadID)
     }
     FrameConstants* frame = gParams.frame;
     float2 uv = (float2(id.xy) + 0.5) / float2(grid.xy);
-    float3 direction = cameraRay(frame, uv * float2(frame.extent));
+    float3 direction = cameraRay(frame, uv * float2(frame.extent) - frame.jitter);
     float3 inScattered = float3(0.0);
     float transmittance = 1.0;
     float start = 0.0;
@@ -282,19 +311,29 @@ void fogIntegrateMain(uint3 id : SV_DispatchThreadID)
     {
         float end = froxelDistance(float(slice + 1));
         float segment = fogTransmittance(frame, direction * start, direction, end - start);
+        // Non-negative, so the center tap always keeps its weight and `weight` stays above zero.
+        float center = max(luminance(gStorageTextures3D[gParams.source][uint3(id.xy, slice)].rgb), 0.0);
+        float weight = 0.0;
         float3 source = float3(0.0);
         for (int y = -2; y <= 2; ++y)
         {
             for (int x = -2; x <= 2; ++x)
             {
                 uint2 c = uint2(clamp(int2(id.xy) + int2(x, y), int2(0), int2(grid.xy) - 1));
-                source += kSourceFilter[x + 2] * kSourceFilter[y + 2] *
-                          gStorageTextures3D[gParams.source][uint3(c, slice)].rgb;
+                // Reject taps across shaft edges. The center always survives, even at zero.
+                float3 tap = gStorageTextures3D[gParams.source][uint3(c, slice)].rgb;
+                float value = max(luminance(tap), 0.0);
+                float w = kSourceFilter[x + 2] * kSourceFilter[y + 2];
+                w = max(center, value) > 5.0 * min(center, value) ? 0.0 : w;
+                source += w * tap;
+                weight += w;
             }
         }
+        source /= weight;
         inScattered += transmittance * source * (1.0 - segment);
         transmittance *= segment;
-        gStorageTextures3D[gParams.scattering][uint3(id.xy, slice)] = float4(inScattered, transmittance);
+        gStorageTextures3D[gParams.scattering][uint3(id.xy, slice)] =
+            float4(min(inScattered, float3(kMaxSignal)), transmittance);
         start = end;
     }
 }

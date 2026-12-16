@@ -464,32 +464,58 @@ sky pixels already include it.
 
 ### 4.5 Froxel volumetric fog (quality-gated)
 
-- **Grid**: default High at 160×90×64, or Medium at 80×45×64. Select the grid at renderer
-  creation (`RendererDesc::fogGrid`, or `kagami_mirror0 --fog-grid high|medium`). Both use the
-  same slice distribution out to 100 m:
+- **Grid**: default High at 160×90×64, Medium at 80×45×64, or Ultra at 320×180×64. Select the
+  grid at renderer creation (`RendererDesc::fogGrid`, or `kagami_mirror0 --fog-grid
+  ultra|high|medium`). All use the same slice distribution out to 100 m:
   `distance(w) = s · ((1 + R/s)^{w/N} − 1)` with `s = 1 m`, `R = 100 m`. Each froxel stores
   its source towards the camera, `albedo · ∫ p L_in` (exposed; alpha: frames in its history),
   and the luminance bands 0 and 1 of `albedo · L_in` from its NEE samples (xyz: band-1 vector,
   w: band 0) and from its indirect ray (the indirect and multiple scattering), each in a
   ping-pong Rgba16F volume (the indirect bands: 14.7 MB for both at High).
+  Ultra quarters the screen footprint of a froxel, which mainly sharpens shaft edges. In the
+  gallery fog room (Temporal256 against the 4096-frame Converge reference) it scores RMSE 4.59
+  (+1.87) against High's 4.71 (+2.01); the shaft's left edge drops from +9.8 to +6.9 SDR levels,
+  with the wall blotches unchanged (0.47 / 0.56). Temporal64 is unchanged (6.03 against 6.01).
+  It costs `fog_inject` 2.62 ms (High 0.78 ms), `fog_integrate` 0.14 ms (0.06 ms) and 157 MiB
+  more texture memory (210 MiB in that scene) on the RX 7900 XT; the M7 gate scores 0.0543 and
+  backlit 0.107. Doubling the slices to 128 changed the edge by 0.3 levels and was dropped;
+  without the source filter the Ultra edge reaches +5.0, the rest of the gap being the froxel
+  footprint itself.
 - **Participating medium**: the `Fog` resource (density, height falloff, albedo, Henyey–Greenstein
   `g`). The extinction is the closed form of §3.3 everywhere; only the in-scattering is volumetric.
 - **In-scattering** (`fog_inject`, after `cache_resolve`): per froxel per frame, at a jittered
   point, 2 NEE samples from the direct-light sampler with their shadow rays (which include the
   fog's transmittance), plus one indirect ray, drawn half from the phase function towards the
   camera and half uniformly (one-sample MIS: the camera source and the bands both keep weights
-  of at most 2; the phase alone gave the bands weights up to 6.4 backwards at g = 0.6). That ray takes a free-flight distance in the
-  medium: if it scatters before its hit, it reads the previous frame's source there (multiple
+  of at most 2; the phase alone gave the bands weights up to 6.4 backwards at g = 0.6). That ray
+  takes a free-flight distance in the medium: if it scatters before its hit, it reads the previous frame's source there (multiple
   scattering through feedback); otherwise it takes the hit's direct light plus the radiance cache,
   or the environment on a miss. A point behind its pixel's surface whose segment to the camera
   first meets the back face of a one-sided surface is inside a solid or under the ground, in its
   shadow: it moves just outside that surface, so lookups beside the surface (trilinear, or
   clamped to the frustum edge) read lit air. Without this, the shadowed cells darkened the GI
-  lookups next to the ground.
-- **Temporal blend**: `max(1/n, 0.05)` against the previous frame's source, `n` the frames in the
-  history (a young history averages its frames, which speeds up the multiple-scattering
-  build-up), reprojected through `prevViewProjection`; rejected outside the previous froxel
-  volume and on history resets.
+  lookups next to the ground. A point behind its pixel's surface but still in the surface's
+  slice is redrawn between the slice start and the surface (its depth jitter, known to lie past
+  the surface, renormalized): the camera only integrates that part
+  of the slice, and behind a wall the rest is other air (outdoors, in sunlight, behind the
+  gallery fog room's walls).
+- **Temporal blend**: `max(4/(n+3), 0.05)`, with `n` the number of updates in the history, capped
+  at 80. Early samples lack bounces that arrive through the fog and the radiance cache. Counting
+  the previous `n−1` updates at a quarter of their weight gives the newest sample weight 1 on
+  reset and reaches the same steady blend at update 77 (17 for hidden cells at 0.2). The source
+  is reprojected through `prevViewProjection` from the center of the froxel; rejected outside
+  the previous froxel volume and on history resets. Only the lighting sample is jittered. The
+  volumes lie on the unjittered screen grid: inject and integrate cast `cameraRay(uv·extent −
+  jitter)`, and lookups shift a pixel's `uv` by `+jitter/extent`, so the TAA jitter does not move
+  the cells between frames against the unjittered `prevViewProjection`. Stores clamp to
+  `kMaxSignal` (the luminance bands scale uniformly, keeping their direction).
+  Reprojecting along the jittered ray mixed neighboring columns on every frame, even with a
+  stationary camera, spreading the shaft into shadow. Read at
+  the jittered depth, the trilinear history blended in the next slice. Behind a wall that slice is
+  other air, and in the gallery fog room the sunlit air outside leaked into the wall cells' history
+  at 95 % a frame. It was the "+10 left of the shaft" and the bright creases. Decomposed against
+  `reference_pt` (camera-segment scattering only, sun NEE only), the camera column left of the
+  shaft carried 14 to 18 SDR levels of sunlight that the reference does not have.
 - **Hidden froxels** (`fog_tiles`, before `fog_inject`): per froxel column, the farthest surface
   over its pixels, unprojected from the depth buffer (sky: infinite). A froxel more than one slice
   behind the farthest surface of its 3×3 column neighborhood cannot reach the camera, but GI,
@@ -497,15 +523,29 @@ sky pixels already include it.
   frame in 4 (phase per slice, so whole waves skip) at a 0.2 blend, the same convergence time,
   and carries the reprojected history on the other frames.
 - **Integration** (`fog_integrate`): front to back per froxel column, into in-scattering and
-  transmittance at each slice's far end. Each slice's source is filtered over the 5×5 columns
-  around it (binomial weights). The blended history still carries per-frame noise at its alpha,
-  and in the gallery fog room it showed on the walls as froxel-sized blotches. It is independent
-  of the per-froxel sample count (16 NEE samples or 8 indirect rays changed nothing), so it is
-  filtered rather than sampled away. The wall blotches (band-pass 3–24 px of Temporal256 minus
-  Converge) drop from 0.83 / 1.21 to 0.57 / 0.66 SDR levels on the left / back wall (0.40 / 0.46
-  without fog scattering). The M7 gate moves from 0.054 to 0.055, and the pass gains 0.015 ms. `dn_stabilize` (Temporal) and `spatial` (Mean) apply it
+  transmittance at each slice's far end. `dn_stabilize` (Temporal) and `spatial` (Mean) apply it
   to surfaces and the sky. Beyond 100 m the transmittance is the closed form and the
   in-scattering continues with the last slice's source. This is the only path for god rays.
+  A 5×5 binomial filter suppresses froxel-sized blotches on walls. Within each slice, discard
+  taps whose camera-source luminance differs from the center by more than a factor of five,
+  then renormalize. This keeps the filter from spreading bright shafts across shadow edges.
+  A tighter 3:1 cutoff raised the back-wall blotch score to 0.60. No extra volume is needed.
+
+  Gallery view 10 at 1920×1080, Temporal256 minus Converge4096 in SDR levels. The edge is
+  the 16×16 mean at (x=940, y=600); wall scores are the 3–24 px band-pass standard deviations.
+
+  | history ray / filter | edge | RMSE | left / back wall |
+  |---|---:|---:|---:|
+  | jittered / binomial | +22.3 | 5.67 | 0.48 / 0.57 |
+  | jittered / none | +19.8 | 5.61 | 0.49 / 0.65 |
+  | centered / binomial | +16.1 | 5.49 | 0.47 / 0.55 |
+  | centered / none | +8.6 | 5.45 | 0.52 / 0.88 |
+  | centered / 5:1 binomial | +11.2 | 5.45 | 0.47 / 0.55 |
+
+  At Temporal64 the edge improves from +15.5 to +2.4, but whole-frame RMSE rises from
+  6.74 to 6.88. At Temporal256 the point at (x=700, y=600) moves from +5.1 to +4.5.
+  M7 mean FLIP is 0.05509 / 0.05505 (High / Medium), 0.11534 backlit (High). On the
+  RX 7900 XT, `fog_integrate` moves from 0.036 to 0.060 ms.
 - **Lit by the fog**: GI hits and misses, and specular-trace segments, add the segment's
   in-scattering `(1 − T) · S`. `S` is the froxel source at the point that splits the segment's
   in-scattering in half; points outside the frustum clamp to its edge. Multiple-scattering
@@ -514,8 +554,8 @@ sky pixels already include it.
   the band-1 vector with the same band 1, exact for a single directional light. The rest (indirect
   and multiple scattering) is its band-1 lobe `l0 + g · b · u`. Band 1 flattens a forward peak
   (multiple scattering of a sun the camera faces), so where the exact rest towards the camera
-  exceeds the lobe's value along the view, the whole lobe scales up to it; it never scales down.
-  The color is the camera source's. Measured against Converge (gallery view 10 at Temporal256,
+  exceeds the lobe's value along the view, the whole lobe scales up towards it, by at most 2; it
+  never scales down. The color is the camera source's. Measured against Converge (gallery view 10 at Temporal256,
   M7 gate High / Medium, M7 lit from behind the camera, High):
 
   | rest read by the lookups | view 10 RMSE / bias | M7 gate | M7 backlit |
@@ -524,22 +564,52 @@ sky pixels already include it.
   | band-1 lobe | 7.20 / +1.03 | 0.101 / 0.103 | 0.122 |
   | band-1 lobe, scaled up to the camera value | 8.22 / +3.07 | 0.057 / 0.058 | 0.120 |
 
+  After the depth history fix and the rest in the cache (below), before centering the history
+  ray and gating the 5×5 filter:
+
+  | rest read by the lookups | view 10 RMSE / bias | M7 gate | M7 backlit |
+  |---|---|---|---|
+  | band-1 lobe | 4.35 / +0.07 | 0.100 / 0.101 | – |
+  | scaled up to the camera value, at most 1.5× | 5.42 / +2.88 | 0.065 / 0.067 | – |
+  | scaled up to the camera value, at most 2× (before the warm-up change) | 5.67 / +3.23 | 0.056 / 0.057 | 0.118 |
+  | scaled up to the camera value, uncapped | 5.93 / +3.57 | 0.058 / 0.059 | – |
+
   The camera value overstates the rest in every other direction: the gallery fog room (closed,
   albedo 0.9) shows it as scattered light 5.4 SDR levels too bright on walls and ceiling. The
   plain lobe fixes that but loses the M7 forward peak, which compounds through the
   multiple-scattering feedback (−4.3 levels, not warm-up: 256 frames gain 0.6). Lobes with the
   peak of a single light (the NEE model) or of one more phase convolution measured no better;
   a residual lobe around the view (`(cameraRest − lobe(view)) · (1 + u·view) / 2`) scores
-  view 10 8.00 but leaves the gate 0.0014 from its limit.
+  view 10 8.00 but leaves the gate 0.0014 from its limit. With the leak gone, the plain lobe is
+  close to the reference in the gallery room and the camera-value scaling is what keeps the M7
+  forward peak: the two views still pull apart, and the cap at 2 is the compromise.
 - **Fog-lit surfaces** (`cache_update`, §5.1): each training segment is attenuated by the fog and
-  adds the NEE part of the previous frame's froxel source along it, so the cache, and through it
-  the fog's own indirect rays and every secondary GI bounce, holds the light that sunlit fog
+  adds the previous frame's froxel source along it, so the cache, and through it the fog's own
+  indirect rays and every secondary GI bounce, holds the light that sunlit fog
   throws onto surfaces. Decomposing the backlit M7 view against `reference_pt` traced its largest
-  gap to this light (fog → ground → fog), which the cache left out. The rest of the source stays
-  out: through the fog ↔ cache feedback loop its error compounds, and in the gallery fog room
-  (albedo 0.9, white walls) it overshot to RMSE 15.4 at 256 frames. Gallery view 10 RMSE against
-  Converge: Temporal64 10.51 → 9.09, Temporal256 9.69 → 9.07. `cache_update` +0.03 ms. The M7
-  gate cannot show it: at 128×96 the cache trains 192 paths a frame.
+  gap to this light (fog → ground → fog), which the cache left out. The NEE part came first
+  (Temporal64 10.51 → 9.09, `cache_update` +0.03 ms). The rest (indirect and multiple scattering)
+  overshot to RMSE 15.4 through the fog ↔ cache loop when it was measured with the history leak
+  above. With the leak fixed, the surfaces of the gallery room were 10 SDR levels too dark
+  without the rest in the cache. Taking it in brings view 10 Temporal256 from 8.13 to 5.67
+  (bias −5.7 → +3.2) at no measurable cost. The M7 gate cannot show it: at 128×96 the cache
+  trains 192 paths a frame.
+- **Warm-up after a reset** (#168): in gallery view 10, changing only the old `1/n` ramp to
+  `4/(n+3)` brought Temporal64 from RMSE 6.74 to 5.16 but raised Temporal256 from 5.67 to 6.40.
+  Giving the cache history a quarter weight too scored 4.36 / 7.37. The cache keeps its original
+  EMA. Instead, both feedback paths (multiple scattering and cache training) narrow the camera
+  peak: they multiply only the excess of the capped scale above 1 by
+  `(HG(|g|, view·u) / HG(|g|, 1))²`. This keeps the correction along the view without spreading
+  it uniformly through successive bounces. GI and specular lookups keep the full correction.
+
+  Against the shared 4096-frame Converge reference, Temporal64 now scores 5.94 (bias −3.79
+  instead of −4.84 SDR levels), Temporal256 5.04 (+2.30 instead of +3.23), with left / back wall
+  blotches unchanged at 0.48 / 0.57. M7 High / Medium score 0.05542 / 0.05602 and backlit High
+  0.10857. Two 600-frame gallery fog runs on the RX 7900 XT measured `fog_inject` at 0.785 /
+  0.790 ms, `cache_update` at 0.266 / 0.267 ms and GPU frame span at 6.845 / 6.944 ms.
+  Together with the centered history and the contrast-gated source filter, Temporal64 scores
+  6.01 (bias −4.01), Temporal256 4.71 (+2.01) with the shaft's left edge at +9.8, left / back
+  blotches 0.47 / 0.54, M7 High / Medium 0.0547 / 0.0546 and backlit High 0.1066.
 - **Converge** frames skip the froxel passes; `reference_pt` traces the fog itself (§3.3).
 - **Cost** (RX 7900 XT, `kagami_mirror0 --perf`, fog 0.03/m): `fog_tiles` 0.02 ms, `fog_inject`
   0.69 ms (0.82 ms without the hidden-froxel rate; in this view hidden froxels cost 0.18 ms at the
@@ -590,8 +660,8 @@ only further bounces from the cache.
 - Lookups always scan the full window, so evicted slots never break a probe chain.
 
 **Update**:
-- Training segments carry the froxel fog: attenuation and the NEE part of the previous frame's
-  in-scattering (§4.5, fog-lit surfaces).
+- Training segments carry the froxel fog: attenuation and the previous frame's direct and
+  indirect in-scattering (§4.5, fog-lit surfaces and warm-up).
 - `cache_update` starts one training path per 8×8 pixel tile (a random pixel, per frame), with up
   to 4 bounces; on a cache miss its last vertex continues with the same full-path miss
   continuation as `vertexIndirect` instead of depositing a one-bounce-deep tail.
@@ -726,6 +796,14 @@ Ouyang et al. 2021.
     disk. On Mirror-0's ceiling seams (#184) the redraw cut the F64 output error from 11.4 % to
     10.8 % (P95 +33 % to +31 %) for +0.04 ms. Sparse rates keep one try; redrawn cells raised the
     quarter-rate R-GI error from 0.0056 to 0.0100.
+  - Known limitation (#184, accepted at the Phase 7a close): short bright dashes remain along
+    ceiling–wall creases. Their source is input variance: crease pixels see bimodal hits, the
+    adjacent surface a few centimetres away against the far room. Drawing a second initial
+    candidate where the previous sample lay within 10 cm cut the seam P95 from +9.5 % to +6.5 %
+    (SDR) in one noise realization, but cost `gi_trace` 0.25 ms on A4 and left the dashes visible,
+    so it was not merged. The P95 depends on the realization (+4.3 % to +5.4 % on main across four
+    seeds), so seam comparisons average four. Taps along the crease in the first À-Trous iteration
+    changed nothing at matched seeds: what remains are isolated dots a few pixels off the crease.
   - At full rate the spatial result is shaded but not fed back: the history keeps each pixel's own
     temporal reservoir. Fed back, reused samples hop between pixels frame after frame and pile up
     into fireflies along creases that even a Mean of 2048 frames keeps (M9 gallery, Mirror-0
@@ -825,7 +903,12 @@ queries gave no repeatable improvement over first-hit termination alone.
   was re-measured on 2026-12-14 after the glossy denoiser work: 9-scene gallery RMSE 5.80 → 5.60, but
   spec_trace 0.16 → 0.66 ms, and A4's dynamic resolution fell from 1600×896 to 1520×856):
   - One VNDF-sampled ray (mirror pixels use the exact reflection direction).
-  - The hit is shaded with full `bsdf.slang`, NEE (one sample) and the cache.
+  - The hit is shaded with full `bsdf.slang`, NEE and the cache. Glossy hits take one NEE sample.
+    Mirror hits take 8 and average them: mirrors skip spatial filtering (§6.1), so the light
+    selection of a single sample (sun, sky or emitter) stayed as grain after 64 frames. In
+    `gallery_sunset` the mirror's floor reflection went from SDR RMSE 17.2 to 12.4 against
+    Converge (16 samples: 12.3) for `spec_trace` 0.188 → 0.214 ms on A4. The rest is a darker,
+    blotchy cache term at the hits.
   - The first hit adds no emission, except on mirror pixels; a miss adds the sky on mirror and
     glossy lobes below `roughness 0.3` only (§4.3).
   - It writes the hit distance.
@@ -839,6 +922,9 @@ queries gave no repeatable improvement over first-hit termination alone.
 - GI: 3 (trace, NEE at the hit, final visibility);
 - specular: 2 (trace, NEE at the hit);
 - cache training: about 0.5.
+
+Mirror pixels (§5.3) skip DI but take 9 specular rays: the trace and 8 NEE samples at the hit
+(#218).
 
 That totals about **8.5 rays/pixel**. Mirror-0 traced about 4 rays/pixel in the 1.24 ms
 `indirect` pass, about 6.7 G rays/s including shading. That puts the raw tracing of §5 at roughly
@@ -916,6 +1002,14 @@ from cancelling two rounded values.
    - Replace NaN or Inf with 0, set history length to 0, and count it for the `non_finite_pixels`
      perception telemetry.
 2. **`dn_temporal`**:
+   - **Diffuse pre-blur** (before accumulation, as in NRD's pre-pass): four golden-angle taps
+     in the tangent plane, rotated per pixel and frame, radius 5 px for a new history down to
+     2.5 px after 16 frames and limited by the hit distance; plane distance `< 0.002 · depth`
+     and `(n·n')⁶⁴` weights. Moments and antilag keep the raw 3×3 statistics. On mirror0 it
+     lifted the #184 crease mean bias from −1.24 % to −0.44 % and gallery_fog's 4-seed RMSE
+     from 6.05 to 5.45 SDR levels; clearcoat and glass rose 0.05–0.07; dn_temporal +0.05 ms.
+     Pre-blurring specular as well cost 0.07 on those two views. A per-tap firefly cap
+     changed nothing (the reference keeps the outlier cap).
    - **Diffuse**: reproject with surface motion.
      - A bilinear tap is valid if:
        - the plane distance `|n_prev · (p − p_prev)| < 0.01 · depth` (positions rebased by
@@ -1275,7 +1369,8 @@ reference ≤ 0.05.
 
 **As built (M6, part 1)**:
 - The VisBuffer draws up to four buckets of the task list, opaque or masked pipeline times back-face
-  or no culling. `VisBufferParams::taskBase` selects the bucket, and `writeScene` groups the tasks.
+  or no culling. `VisBufferParams::taskBase` selects the bucket; `instance_cull` fills the buckets
+  and their indirect group counts (docs/geometry.md §4.1).
 - `shaders/common/trace.slang` holds the shared loops: `traceClosest` for path vertices, BSDF
   candidates and the pick, and `segmentClear` for shadow and reuse visibility. The reference path
   tracer keeps `RAY_FLAG_FORCE_OPAQUE` and its own pass-through loop.
@@ -1428,7 +1523,8 @@ grow with the sample count.
 
 **As built (M6, part 3: translucency and refraction)**:
 - **Routing**: in Temporal and Mean frames, `alphaMode = Blend` and transmissive instances skip the
-  VisBuffer buckets. Each becomes one `drawMeshTasks` over its own task range, sorted back to front
+  VisBuffer buckets. Each becomes one indirect mesh draw over its own task range and draw slot
+  (docs/geometry.md §4.1), sorted back to front
   by the camera distance of its bounds center. Converge frames keep them in the VisBuffer, which
   keeps readbacks the same for every material; the reference traces them itself.
 - **Passes**: a Rgba16Float transient target holds premultiplied exposed radiance.
@@ -1854,9 +1950,10 @@ lens and shutter v8, `Decal` v9 (§14).
 | TAAU + exposure + bloom + DRT + encode, at 1440p | ≤ 1.3 ms. RFC 0001 allows ≤ 1.5 ms including Phase 8 UI |
 | Froxel fog, when enabled | +1.0 ms, outside the reference budget |
 
-Budgets are asserted from GPU timestamps by a `renderer.gpu.budget` test. Like the existing A4
-frame-budget gate, it fails only on the reference GPU (`0x1002:0x744C`); other GPUs report their
-numbers.
+The per-stage budgets are reported from GPU timestamps (`kagami_mirror0 --perf`), not asserted
+one by one: the planned `renderer.gpu.budget` test was replaced by the frame-level gates
+`apps.mirror0.perf` (A4 frame and memory budget) and `runtime.gpu.perf` (the §7.3 controller).
+Both fail only on the reference GPU (`0x1002:0x744C`); other GPUs report their numbers.
 
 If M2 or M3 measures over budget, these knobs apply in order:
 1. the §5.3 roughness cutoff;
@@ -1948,15 +2045,15 @@ gate fails is not offered.
 | Setting | Low | Medium | High | Ultra | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | ReSTIR GI rate (§5.2.1) | Quarter | Checkerboard | Full | Full | Built (`qualityGiRate`) |
-| Froxel fog grid (§4.5) | 80×45×64 | 80×45×64 | 160×90×64 | 160×90×64 | Low uses the Medium grid until fog switch-off is implemented |
+| Froxel fog grid (§4.5) | 80×45×64 | 80×45×64 | 160×90×64 | 320×180×64 | Built (`qualityFogGrid`); Low uses the Medium grid until fog switch-off is implemented |
 | Alpha-blended specular (§9.1) | Cache lookup | Cache lookup | One reflection ray | One reflection ray | High path built; no tier switch |
 | Refraction interfaces (§9.2) | 2 | 2 | 8, then a terminal ray | 8, then a terminal ray | High path built; no tier switch |
 | Rough transmission paths (§9.2) | 1 | 1 | 1 | 4 | Built (`FrameDesc::ultraTransmission`) |
 | Dispersion (§9.2) | — | — | — | 3 paths | Built (`FrameDesc::ultraTransmission`) |
 | Subsurface scattering (§14) | Lambert | Lambert | On | On | Built (`FrameDesc::subsurface`) |
-| Lens flare (§10) | — | — | Up to 4 ghosts | Up to 4 ghosts | Not built |
+| Lens flare (§10) | — | — | Up to 4 ghosts | Up to 4 ghosts | High path built (#89); no tier switch |
 
-Only the GI rate has a tier switch so far. The other rows record the targets their sections set
+The GI rate, the fog grid, rough transmission, dispersion and subsurface scattering follow the tier (`kagami_mirror0 --quality`). The other rows record the targets their sections set
 and become switches when their Medium or Ultra paths are built; where a section names only
 Medium, Low takes the Medium value. Measured GI-rate costs are in
 §5.2.1.
@@ -1971,7 +2068,7 @@ Each milestone ends green on:
 
 | M | Content | Gates closed |
 | :--- | :--- | :--- |
-| M0 | Deferred Phase 6 GPU re-run. FLIP harness: PR #7's in-house LDR-FLIP replaces the fetched NVlabs header in `tests/support/flip_compare.cpp`; taken over if PR #7 has not moved by 2026-12-16. RHI prerequisites (§8.3) and async pipelines (#4). Material ABI v2, cooker, `bsdf.slang` with all compensation LUTs. `reference_pt` | Furnace: dielectric, conductor and rough glass at every roughness, within 2 %. Analytic sphere, rect and directional lights within 2 % |
+| M0 | Deferred Phase 6 GPU re-run. FLIP harness: PR #7's in-house LDR-FLIP (`tests/support/ldr_flip.cpp`) replaced the fetched NVlabs header (merged 3f0c19d). RHI prerequisites (§8.3) and async pipelines (#4). Material ABI v2, cooker, `bsdf.slang` with all compensation LUTs. `reference_pt` | Furnace: dielectric, conductor and rough glass at every roughness, within 2 %. Analytic sphere, rect and directional lights within 2 % |
 | M1 | Emissive triangles, sphere radius, IES, gobos, light selection, physical sky and sun, aerial perspective | IES candela within 2 % at 16 angles. IES and gobo FLIP views ≤ 0.04. Sky radiance within 3 % of a ray-marched integration. Aerial perspective on distant geometry within 3 % |
 | M2 | ReSTIR DI | R-DI |
 | M3 | Radiance cache, ReSTIR GI, specular trace | R-GI |
@@ -1981,7 +2078,7 @@ Each milestone ends green on:
 | M6 | Extended BRDFs, double-sided, alpha cutout, translucency, refraction, particles, SSS, decals | Extended-BRDF furnace. FLIP ≤ 0.05 against the reference for each extended-BRDF view (clearcoat, sheen, anisotropy, iridescence, backlit foliage). §8.2, §9.4, §14 gates |
 | M7 | Froxel fog | Fog FLIP ≤ 0.06 against the reference |
 | M8 | scRGB, peak-luminance query, DRT presets, AgX, post-processing | §10.4, §10.3 AgX test, §11 gates |
-| M9 | Optical gallery, VLM gate, budget test, external audit, docs | VLM gate. §12 budgets |
+| M9 | Optical gallery, VLM gate, external audit, docs | VLM gate. §12 budgets via `apps.mirror0.perf` and `runtime.gpu.perf` |
 
 **Running renderer tests** (the labels include the renderer and runtime groups):
 `ctest --preset dev -L '^gpu-smoke$' --output-on-failure` selects depth/visibility readback and a cooked-room frame smoke test;
@@ -2167,6 +2264,19 @@ The second batch covers views 2, 10, 11, 13 and the bloom, flare and tilt-shift 
 - HDR clipping, tone-mapping hue shifts.
 
 Any defect fails the milestone. The transcript and verdicts are recorded in the roadmap outcome.
+
+**Known limitations accepted at the Phase 7a close** (owner decision 2026-12-16). The gate does
+not fail on these. They stay open as issues:
+- View 14 (`gallery_sss_decals`): denoiser blotches on the candle and the marble sphere.
+- #58: in the M6 glass view, opaque surfaces read 4–9 % under Converge. Most of the gap is
+  indirect light in the glass shadows. It is a luminance offset, not a visible defect.
+- #184: short bright dashes along Mirror-0's ceiling–wall creases (§5.2).
+- #219: low-frequency mottling on the anisotropic spheres (view 6) and a darker, blotchy
+  radiance-cache term at mirror hits (`gallery_sunset`).
+- #163, #154: NVIDIA-only (Converge darker than on RADV; GPU-AV hang on the task/mesh pipeline).
+  These belong to Phase 10a hardware parity.
+- HDR presets: offscreen capture is SDR only, so the HDR DRT presets are checked by the §10 tests
+  but not by the VLM gate. Physical HDR sign-off is in Phase 11.
 
 ## 16. Risks
 

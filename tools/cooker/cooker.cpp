@@ -4,6 +4,8 @@
 
 #include "cooker.hpp"
 
+#include "stress7b.hpp"
+
 #include <kagami/core/binary_io.hpp>
 #include <kagami/core/log.hpp>
 #include <kagami/platform/system.hpp>
@@ -193,6 +195,14 @@ void collectGarbage(const std::filesystem::path& outDir, const runtime::Manifest
     return in.ok() && in.remaining() == 0 ? records : std::map<std::string, CookRecord>{};
 }
 
+[[nodiscard]] Result<CookRecord> cookRecipe(const CookOptions& options, const Source& source,
+                                            CookStats& stats) {
+    if (source.path.filename().string().ends_with(".stress7b.json")) {
+        return cookStress7b(options, source, stats);
+    }
+    return cookSource(options, source, stats);
+}
+
 } // namespace
 
 Result<Cooker> Cooker::open(CookOptions options) {
@@ -242,7 +252,7 @@ Result<CookStats> Cooker::cookAll() {
                 continue;
             }
         }
-        auto record = cookSource(options_, *source, stats);
+        auto record = cookRecipe(options_, *source, stats);
         if (!record) {
             logError("cook {}", record.error().message);
             keepPrevious();

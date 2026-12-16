@@ -139,6 +139,20 @@ A compute pass `instance_cull` runs one thread per instance. For a visible insta
 The four buckets are drawn with `drawMeshTasksIndirectCount`. The CPU task list in `scene.cpp` is
 removed. The translucent prepass uses the same instance cull on its own instance list.
 
+**As built (B1, frustum part)**: step 2 waits for the cooked DAG; until then a visible instance
+appends `TaskItem{instance, meshletBase}` for all of its LOD0 meshlets. The CPU writes one
+`CullItem{instance, slot, taskBase}` per instance and a `DrawSlot` template per draw (zero groups,
+draw count 1) into the scene buffer; `cull_reset` copies the slots into the frame slot's
+device-local `drawSlots` buffer, and `instance_cull` adds each visible instance's item count to
+its slot's group count with one atomic, writing its items from the slot's `taskBase` into the
+separate `tasks` buffer (one resource per access in a pass: `IndirectRead` and Task
+`StorageRead`). Slots 0–3 are the VisBuffer buckets; each translucent draw has its own slot, so
+the back-to-front order survives the culling. `MeshRecord` carries the object-space bounding
+sphere (AABB center, farthest vertex). Item order inside a bucket follows the atomics; on
+Mirror-0 and the gallery's glass, foliage and particle views, Converge captures are
+bit-identical to B0, and Temporal captures differ only within B0's own run-to-run spread. The
+two passes take 0.004 ms on A4.
+
 ### 4.2 Two-phase Hi-Z occlusion
 
 Two-phase culling with persistent visibility bits, in the form zeux's niagara uses:
@@ -359,8 +373,10 @@ The KTX2 level index gives each mip's byte range.
 // Registration takes a layout instead of bytes. Resident parts are provided as they arrive.
 Result<MeshId>  addMesh(const MeshLayout& layout, std::span<const std::byte> coarsePage);
 Result<ImageId> addImage(const ImageLayout& layout, std::span<const std::byte> mipTail);
-void removeMesh(MeshId id);     // deferred destruction through retirement
-void removeImage(ImageId id);
+// Deferred destruction through retirement (landed in B0). NotFound for unknown ids;
+// removeImage fails with InvalidArgument while a material still samples the image.
+Result<void> removeMesh(MeshId id);
+Result<void> removeImage(ImageId id);
 
 // Per frame, after renderFrame: what the renderer wants loaded, highest priority first.
 std::span<const ResidencyRequest> residencyRequests() const;
@@ -409,16 +425,18 @@ G-budget is the Phase 7b exit gate. Like the A4 gate, it fails only on the refer
 ## 10. RHI Prerequisites
 
 - `drawMeshTasksIndirectCount` and `dispatchIndirect`. The count variant needs the Vulkan 1.2
-  `drawIndirectCount` feature, which `adapter.cpp` neither checks nor enables today; it becomes a
-  required feature (all baseline vendors expose it) and Charter §1's feature list gains it.
-  Indirect and count buffers are declared to the render graph as `Access::IndirectRead`.
-- BLAS compaction: an `AllowCompaction` build flag, a compacted-size query pool read back per
-  frame slot, `copyAccelerationStructure(Compact)`, and charging the compacted size to the
-  AccelerationStructures category. The render graph gains acceleration-structure copies; today
-  `TransferSrc`/`TransferDst` assert that the resource is not an acceleration structure.
+  `drawIndirectCount` feature, now a required feature (all baseline vendors expose it; Charter
+  §1). Indirect and count buffers are declared to the render graph as `Access::IndirectRead`.
+- BLAS compaction: an `AllowCompaction` build flag (with `PreferFastTrace`) gives the BLAS its own
+  compacted-size query. `CommandList::writeCompactedSize` records it after the build,
+  `Device::compactedSize` reads it on the host once the frame retired, `createCompactedBlas`
+  allocates the smaller structure and charges its size to the AccelerationStructures category,
+  and `CommandList::compactBlas` copies into it. Copies and queries run in the acceleration
+  structure build stage, so the graph's `AccelerationStructureBuildRead` (source) and
+  `AccelerationStructureWrite` (target) accesses order them; the graph needs no copy access.
 - `copyTexture` between images, per mip, so streaming can resize an image.
-- Budget queries per category before allocating (`memoryStats` exists; a `fits(category, bytes)`
-  helper avoids a failed allocation round trip).
+- Budget checks use `memoryStats()` (used and budget per category) before allocating; an
+  allocation that still fails is handled as in §6.1.
 
 ## 11. Risks
 
@@ -436,7 +454,7 @@ G-budget is the Phase 7b exit gate. Like the A4 gate, it fails only on the refer
 | Milestone | Content | Gates |
 | :--- | :--- | :--- |
 | B0 | RHI prerequisites (§10); Stress-7b generator and `procmesh` shapes; mesh/image remove API; baseline measurement of Stress-7b with today's code | budget baseline recorded |
-| B1 | Cooker: one cluster set, `ClusterRecord`, BLAS LOD errors, pages (schema bump); GPU `instance_cull` with indirect draws (frustum only, parity with today) | VisBuffer identical to B0 at LOD0 |
+| B1 | Cooker: one cluster set, `ClusterRecord`, BLAS LOD errors, pages (schema bump); GPU `instance_cull` with indirect draws (frustum only, parity with today; landed ahead of the cooker part) | VisBuffer identical to B0 at LOD0 |
 | B2 | Two-phase Hi-Z | G-cull |
 | B3 | Cluster LOD selection; raster/RT offset rule | G-lod, G-selfhit |
 | B4 | TLAS residency tiers, BLAS LODs, compaction, TLAS build tuning | G-rotate |

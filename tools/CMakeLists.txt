@@ -67,3 +67,13 @@ if(NOT CMAKE_CROSSCOMPILING)
         COMMENT "Cooking tests/renderer/gallery"
         VERBATIM)
 endif()
+
+target_sources(kagami_cooker PRIVATE cooker/terrain_mesh.cpp cooker/stress7b.cpp)
+
+if(NOT CMAKE_CROSSCOMPILING)
+    add_custom_target(kagami_stress7b_assets
+        COMMAND kagami_cook --source "${PROJECT_SOURCE_DIR}/tests/renderer/stress7b"
+            --out "${PROJECT_BINARY_DIR}/assets/stress7b"
+        COMMENT "Cooking the full Stress-7b courtyard"
+        VERBATIM)
+endif()

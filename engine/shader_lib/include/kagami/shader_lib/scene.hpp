@@ -161,10 +161,12 @@ struct MeshRecord {
     DeviceAddress meshletTriangles; ///< uint[]: i0 | i1 << 8 | i2 << 16 per triangle.
     std::uint32_t meshletCount;
     std::uint32_t triangleCount;
+    Float3 boundsCenter; ///< Object-space bounding sphere around every vertex (instance_cull).
+    float boundsRadius;
 };
 
 static_assert(kIsGpuPod<MeshRecord>);
-static_assert(sizeof(MeshRecord) == 48 && alignof(MeshRecord) == 8);
+static_assert(sizeof(MeshRecord) == 64 && alignof(MeshRecord) == 8);
 static_assert(offsetof(MeshRecord, vertices) == 0);
 static_assert(offsetof(MeshRecord, indices) == 8);
 static_assert(offsetof(MeshRecord, meshlets) == 16);
@@ -172,6 +174,8 @@ static_assert(offsetof(MeshRecord, meshletVertices) == 24);
 static_assert(offsetof(MeshRecord, meshletTriangles) == 32);
 static_assert(offsetof(MeshRecord, meshletCount) == 40);
 static_assert(offsetof(MeshRecord, triangleCount) == 44);
+static_assert(offsetof(MeshRecord, boundsCenter) == 48);
+static_assert(offsetof(MeshRecord, boundsRadius) == 60);
 
 struct InstanceRecord {
     Float3x4 objectToWorld; ///< To camera-relative world space.
@@ -357,6 +361,36 @@ static_assert(kIsGpuPod<TaskItem>);
 static_assert(sizeof(TaskItem) == 8 && alignof(TaskItem) == 4);
 static_assert(offsetof(TaskItem, instance) == 0);
 static_assert(offsetof(TaskItem, meshletBase) == 4);
+
+/// One instance that instance_cull tests (docs/geometry.md §4.1): when its bounding sphere meets the
+/// frustum, it appends its task items to draw slot `slot`, whose task items start at TaskItem `taskBase`.
+struct CullItem {
+    std::uint32_t instance;
+    std::uint32_t slot;
+    std::uint32_t taskBase;
+};
+
+static_assert(kIsGpuPod<CullItem>);
+static_assert(sizeof(CullItem) == 12 && alignof(CullItem) == 4);
+static_assert(offsetof(CullItem, instance) == 0);
+static_assert(offsetof(CullItem, slot) == 4);
+static_assert(offsetof(CullItem, taskBase) == 8);
+
+/// VkDrawMeshTasksIndirectCommandEXT followed by its draw count (always 1): one indirect mesh draw
+/// whose group count instance_cull accumulates.
+struct DrawSlot {
+    std::uint32_t groupCountX;
+    std::uint32_t groupCountY;
+    std::uint32_t groupCountZ;
+    std::uint32_t drawCount;
+};
+
+static_assert(kIsGpuPod<DrawSlot>);
+static_assert(sizeof(DrawSlot) == 16 && alignof(DrawSlot) == 4);
+static_assert(offsetof(DrawSlot, groupCountX) == 0);
+static_assert(offsetof(DrawSlot, groupCountY) == 4);
+static_assert(offsetof(DrawSlot, groupCountZ) == 8);
+static_assert(offsetof(DrawSlot, drawCount) == 12);
 
 /// A triangle of an emissive instance that NEE samples (docs/rendering.md §3.4).
 struct EmissiveTriangle {
@@ -587,7 +621,7 @@ inline constexpr std::array<reflect::FieldInfo, 10> kMeshletFields{{
 }};
 inline constexpr reflect::TypeInfo kMeshletInfo{.name = "Meshlet", .size = 64, .alignment = 4, .fields = kMeshletFields};
 
-inline constexpr std::array<reflect::FieldInfo, 7> kMeshRecordFields{{
+inline constexpr std::array<reflect::FieldInfo, 9> kMeshRecordFields{{
     {.name = "vertices", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
     {.name = "indices", .kind = reflect::FieldKind::Address, .offset = 8, .size = 8, .count = 0},
     {.name = "meshlets", .kind = reflect::FieldKind::Address, .offset = 16, .size = 8, .count = 0},
@@ -595,8 +629,10 @@ inline constexpr std::array<reflect::FieldInfo, 7> kMeshRecordFields{{
     {.name = "meshletTriangles", .kind = reflect::FieldKind::Address, .offset = 32, .size = 8, .count = 0},
     {.name = "meshletCount", .kind = reflect::FieldKind::UInt32, .offset = 40, .size = 4, .count = 0},
     {.name = "triangleCount", .kind = reflect::FieldKind::UInt32, .offset = 44, .size = 4, .count = 0},
+    {.name = "boundsCenter", .kind = reflect::FieldKind::Float3, .offset = 48, .size = 12, .count = 0},
+    {.name = "boundsRadius", .kind = reflect::FieldKind::Float, .offset = 60, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kMeshRecordInfo{.name = "MeshRecord", .size = 48, .alignment = 8, .fields = kMeshRecordFields};
+inline constexpr reflect::TypeInfo kMeshRecordInfo{.name = "MeshRecord", .size = 64, .alignment = 8, .fields = kMeshRecordFields};
 
 inline constexpr std::array<reflect::FieldInfo, 8> kInstanceRecordFields{{
     {.name = "objectToWorld", .kind = reflect::FieldKind::Float3x4, .offset = 0, .size = 48, .count = 0},
@@ -692,6 +728,21 @@ inline constexpr std::array<reflect::FieldInfo, 2> kTaskItemFields{{
     {.name = "meshletBase", .kind = reflect::FieldKind::UInt32, .offset = 4, .size = 4, .count = 0},
 }};
 inline constexpr reflect::TypeInfo kTaskItemInfo{.name = "TaskItem", .size = 8, .alignment = 4, .fields = kTaskItemFields};
+
+inline constexpr std::array<reflect::FieldInfo, 3> kCullItemFields{{
+    {.name = "instance", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},
+    {.name = "slot", .kind = reflect::FieldKind::UInt32, .offset = 4, .size = 4, .count = 0},
+    {.name = "taskBase", .kind = reflect::FieldKind::UInt32, .offset = 8, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kCullItemInfo{.name = "CullItem", .size = 12, .alignment = 4, .fields = kCullItemFields};
+
+inline constexpr std::array<reflect::FieldInfo, 4> kDrawSlotFields{{
+    {.name = "groupCountX", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},
+    {.name = "groupCountY", .kind = reflect::FieldKind::UInt32, .offset = 4, .size = 4, .count = 0},
+    {.name = "groupCountZ", .kind = reflect::FieldKind::UInt32, .offset = 8, .size = 4, .count = 0},
+    {.name = "drawCount", .kind = reflect::FieldKind::UInt32, .offset = 12, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kDrawSlotInfo{.name = "DrawSlot", .size = 16, .alignment = 4, .fields = kDrawSlotFields};
 
 inline constexpr std::array<reflect::FieldInfo, 2> kEmissiveTriangleFields{{
     {.name = "instance", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},
@@ -795,7 +846,7 @@ inline constexpr std::array<reflect::FieldInfo, 6> kPickResultFields{{
 inline constexpr reflect::TypeInfo kPickResultInfo{.name = "PickResult", .size = 32, .alignment = 4, .fields = kPickResultFields};
 
 /// Every struct of engine/shader_lib/schema/scene.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 15> kSceneTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 17> kSceneTypes{{
     &kMeshVertexInfo,
     &kMeshletInfo,
     &kMeshRecordInfo,
@@ -805,6 +856,8 @@ inline constexpr std::array<const reflect::TypeInfo*, 15> kSceneTypes{{
     &kLightRecordInfo,
     &kDecalRecordInfo,
     &kTaskItemInfo,
+    &kCullItemInfo,
+    &kDrawSlotInfo,
     &kEmissiveTriangleInfo,
     &kAliasEntryInfo,
     &kSkyRecordInfo,

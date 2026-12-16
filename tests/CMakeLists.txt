@@ -304,7 +304,8 @@ kagami_add_slang_spirv(kagami_rhi_test_shaders SOURCES
     rhi/shaders/ray_query_sphere.slang
     rhi/shaders/bindless_sample.slang
     rhi/shaders/buffer_checksum.slang
-    rhi/shaders/volume_texture.slang)
+    rhi/shaders/volume_texture.slang
+    rhi/shaders/indirect.slang)
 kagami_add_slang_spirv(kagami_rhi_coop_matrix_shaders SOURCES rhi/shaders/dn_probe.slang
     CAPABILITIES spvCooperativeMatrixKHR)
 
@@ -368,6 +369,7 @@ if(NOT CMAKE_CROSSCOMPILING)
         rhi/rhi_ray_query_sphere_gpu_test.cpp
         rhi/rhi_execution_gpu_test.cpp
         rhi/rhi_resources_gpu_test.cpp
+        rhi/rhi_commands_gpu_test.cpp
         rhi/rhi_tlas_benchmark_gpu_test.cpp
         rhi/rhi_coop_matrix_probe_gpu_test.cpp)
     target_link_libraries(kagami_rhi_gpu_tests PRIVATE kagami::render_graph doctest::doctest)
@@ -776,6 +778,12 @@ foreach(_case IN ITEMS "missing4|request 4: 0 responses" "duplicate3|request 3: 
     set_tests_properties(tests.mcp_smoke_check.${_file}_exit${_exit} PROPERTIES
         PASS_REGULAR_EXPRESSION "${_expected}")
 endforeach()
+
+add_executable(kagami_stress7b_tests tools/stress7b_test.cpp)
+target_link_libraries(kagami_stress7b_tests PRIVATE kagami_cooker doctest::doctest_with_main)
+target_include_directories(kagami_stress7b_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
+kagami_configure_target(kagami_stress7b_tests)
+add_test(NAME tools.stress7b COMMAND kagami_stress7b_tests)
 
 add_executable(kagami_async_reader_tests platform/async_reader_test.cpp)
 target_link_libraries(kagami_async_reader_tests PRIVATE kagami::platform doctest::doctest_with_main)
