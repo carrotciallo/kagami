@@ -256,4 +256,71 @@ TEST_CASE("M6 extended-BRDF gate: each layered lobe at FLIP <= 0.05 against the 
     }
 }
 
+TEST_CASE("Normal map tilted away from a grazing camera shades with the facet (#216)") {
+    // Two floor tiles under a uniform sky, seen at 5-15 degrees elevation, with normal maps
+    // tilted 60 degrees along +bitangent and -bitangent: one turns away from the camera. The
+    // real-time G-buffer shaded such a normal with no lobe facing the viewer and went black;
+    // like the reference, it must fall back to the facet.
+    const RendererFixture f;
+    const renderer::MeshId quad = f.addMesh(makeQuad());
+    const auto tilted = [&](float sign) {
+        const auto y = static_cast<std::uint8_t>(std::lround(127.5F + (sign * 0.866F * 127.5F)));
+        const std::vector<std::byte> texel{std::byte{128}, std::byte{y}, std::byte{191},
+                                           std::byte{255}};
+        const std::vector<std::vector<std::byte>> mips{texel};
+        return f.addMaterial(
+            {.baseColorFactor = {0.5F, 0.5F, 0.5F, 1.0F},
+             .metallic = 0.0F,
+             .roughness = 0.9F,
+             .normal = value(f.renderer->addImage({.width = 1,
+                                                   .height = 1,
+                                                   .format = rhi::Format::Rgba8Unorm,
+                                                   .mips = mips,
+                                                   .name = "tilted"}),
+                             "addImage")});
+    };
+    const Quat up = quatFromAxisAngle({1.0F, 0.0F, 0.0F}, -0.5F * kPi);
+    const renderer::Placement left = placeAt({-5.0, 0.0, -8.0}, {10.0F, 20.0F, 1.0F}, up);
+    const renderer::Placement right = placeAt({5.0, 0.0, -8.0}, {10.0F, 20.0F, 1.0F}, up);
+    const std::array instances{
+        renderer::InstanceDesc{
+            .mesh = quad, .material = tilted(1.0F), .current = left, .previous = left},
+        renderer::InstanceDesc{
+            .mesh = quad, .material = tilted(-1.0F), .current = right, .previous = right}};
+    const renderer::CameraDesc camera = cameraAt({0.0, 0.5, 1.0});
+    renderer::FrameDesc frame{.camera = camera,
+                              .previousCamera = camera,
+                              .instances = instances,
+                              .environment = {.radiance = {1.0F, 1.0F, 1.0F}}};
+    const auto means = [&](const renderer::FrameReadback& r) {
+        std::array<double, 2> sum{};
+        std::array<std::uint32_t, 2> count{};
+        for (std::size_t p = 0; p < std::size_t{kViewExtent.width} * kViewExtent.height; ++p) {
+            const std::uint32_t instance = r.visibility[p * 2];
+            if (instance > 1) {
+                continue;
+            }
+            const std::size_t i = p * 4;
+            sum[instance] += (double{r.radiance[i]} + r.radiance[i + 1] + r.radiance[i + 2]) / 3.0;
+            ++count[instance];
+        }
+        REQUIRE(count[0] > 500);
+        REQUIRE(count[1] > 500);
+        return std::array{sum[0] / count[0], sum[1] / count[1]};
+    };
+    const renderer::FrameTarget target{.extent = kViewExtent,
+                                       .readbacks = Readback::Radiance | Readback::Visibility};
+    frame.accumulation = renderer::Accumulation::Converge;
+    const auto reference = means(f.render(frame, target, 128));
+    frame.accumulation = renderer::Accumulation::Temporal;
+    const auto realtime = means(f.render(frame, target, 16));
+    for (std::size_t tile = 0; tile < 2; ++tile) {
+        CAPTURE(tile);
+        MESSAGE("tile " << tile << ": reference " << reference[tile] << ", real time "
+                        << realtime[tile]);
+        CHECK(realtime[tile] >= 0.8 * reference[tile]);
+        CHECK(realtime[tile] <= 1.25 * reference[tile]);
+    }
+}
+
 } // namespace kagami::test
