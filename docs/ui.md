@@ -1,6 +1,6 @@
 # Phase 8 LLD — Text & UI
 
-Status: **draft for owner sign-off** · 2026-12-16 · Charter §11, §13 (stages 7–8, Invariants 2–4),
+Status: **final (owner sign-off 2026-12-16)** · 2026-12-16 · Charter §11, §13 (stages 7–8, Invariants 2–4),
 §14.3–§14.4, §21.2 · roadmap Phase 8
 
 This document fixes the design, gates and milestones of Phase 8. Thresholds marked *(calibrate)*
@@ -348,9 +348,9 @@ U0 touches only `encodeMain` and `FrameTarget` in the renderer, so it can land w
 works on Stage 3. U2 (platform) can run in parallel with U1. U4's draw path can too, but its
 ImGui text-input hookup follows U2.
 
-## 10. Decisions Taken in This Draft
+## 10. Decisions
 
-Recorded for the owner's sign-off. Each can be reversed before its milestone starts.
+Signed off by the owner on 2026-12-16. Each can still be reversed before its milestone starts.
 1. `renderer` and `render_2d` meet through a `render_graph` recorder callback in one frame graph
    (§2.1).
 2. UI is authored in sRGB and composited in linear light with a luminance-based coverage remap

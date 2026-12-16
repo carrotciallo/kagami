@@ -166,8 +166,8 @@ ctest --preset msvc-dev
 - [docs/data_model.md](./docs/data_model.md) — Phase 5a schema, cooker and runtime asset design; Phase 5b physics and replay; Luau scripting
 - [docs/mcp.md](./docs/mcp.md) — Phase 6 MCP control plane: tools, capabilities, semantic layout, perception
 - [docs/rendering.md](./docs/rendering.md) — Phase 7a rendering LLD: ReSTIR, radiance cache, denoiser, TAAU, HDR and their gates
-- [docs/geometry.md](./docs/geometry.md) — Phase 7b LLD: Hi-Z culling, cluster LOD, TLAS residency, streaming and memory budgets (draft)
-- [docs/ui.md](./docs/ui.md) — Phase 8 LLD: linear-light UI composition, MSDF text and layout, IME, retained UI, debug overlay (draft)
+- [docs/geometry.md](./docs/geometry.md) — Phase 7b LLD: Hi-Z culling, cluster LOD, TLAS residency, streaming and memory budgets
+- [docs/ui.md](./docs/ui.md) — Phase 8 LLD: linear-light UI composition, MSDF text and layout, IME, retained UI, debug overlay
 - [docs/input.md](./docs/input.md) — Action-mapped input, gamepad backends and the replay input stream
 - [docs/render_graph.md](./docs/render_graph.md) — Declarative Render Graph design
 - [docs/rfc/0001-mirror-0-review.md](./docs/rfc/0001-mirror-0-review.md) — Mirror-0 go/no-go review with measured evidence

@@ -257,7 +257,7 @@ A recorded LLM-driven session (Claude over stdio, `kagami_mirror0 --offscreen --
 
 **Goal**: Scale geometry, acceleration structures, and GPU memory cleanly to the 8 GB baseline.
 
-**Design**: [geometry.md](./geometry.md) (draft, awaiting owner sign-off; milestones B0–B6).
+**Design**: [geometry.md](./geometry.md) (owner sign-off 2026-12-16; milestones B0–B6).
 
 - Two-phase Hi-Z occlusion culling; runtime GPU cluster-LOD selection; raster/BLAS LOD ray-origin offset verification (Charter §9.3).
 - TLAS residency tiers and BLAS LODs (Charter §9.2); async BLAS refit/TLAS build tuned with timestamps.
@@ -278,7 +278,7 @@ A recorded LLM-driven session (Claude over stdio, `kagami_mirror0 --offscreen --
 **Goal**: The text and UI every 3D game needs. Pure 2D, HD-2D and Box2D are deferred to engine v2
 (below).
 
-**Design**: [ui.md](./ui.md) (draft, awaiting owner sign-off; milestones U0–U5).
+**Design**: [ui.md](./ui.md) (owner sign-off 2026-12-16; milestones U0–U5).
 
 - `render_2d` Quad Batcher and bindless atlases for UI, Stage 7/8 linear-light UI composition (`PaperWhiteNits` scaling, premultiplied alpha before single output encode).
 - HarfBuzz shaping + SheenBidi + `hb-draw` outlines into msdfgen core (no FreeType); **bundled asset font fallback chains** (avoiding system `fontconfig` for cross-platform shipping consistency and sanitizer hygiene); on-demand MSDF atlas; IME (`text-input-v3`, IMM/TSF).

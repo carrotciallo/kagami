@@ -1,6 +1,6 @@
 # Phase 7b LLD — Culling, Cluster LOD, TLAS Residency & Streaming
 
-Status: **draft for owner sign-off** · 2026-12-16 · Charter §6.4, §7.3–§7.4, §8.2, §9, §13, §20 ·
+Status: **final (owner sign-off 2026-12-16)** · 2026-12-16 · Charter §6.4, §7.3–§7.4, §8.2, §9, §13, §20 ·
 roadmap Phase 7b
 
 This document fixes the design, data formats, gates and milestones of Phase 7b. Thresholds marked
@@ -448,9 +448,9 @@ classification and compaction may start after B1, but G-rotate's FLIP bound is c
 B3: without the §4.4 offset, BLAS LODs self-intersect. The platform part of B5 (`AsyncReader`) may start at B0, and its renderer part follows
 B1.
 
-## 13. Decisions Taken in This Draft
+## 13. Decisions
 
-Recorded for the owner's sign-off. Each can be reversed before its milestone starts.
+Signed off by the owner on 2026-12-16. Each can still be reversed before its milestone starts.
 1. Texture streaming reallocates per-mip images, not sparse residency (§6.3).
 2. A flat per-level cluster list, not a cluster BVH (§4.3, §11).
 3. Two pages per mesh, vertices included, not fine-grained cluster paging (§3.3).
