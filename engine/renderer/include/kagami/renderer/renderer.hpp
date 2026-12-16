@@ -494,6 +494,12 @@ public:
     [[nodiscard]] Result<MeshId> addMesh(const MeshData& mesh);
     [[nodiscard]] Result<ImageId> addImage(const ImageData& image);
     [[nodiscard]] Result<MaterialId> addMaterial(const MaterialDesc& material);
+    /// Releases the mesh's GPU memory once the frames in flight are done with it. Instances
+    /// that still name it fail the next frame. NotFound for unknown ids.
+    [[nodiscard]] Result<void> removeMesh(MeshId id);
+    /// Like removeMesh; InvalidArgument while a material still samples the image. Lights that
+    /// still name it fail the next frame.
+    [[nodiscard]] Result<void> removeImage(ImageId id);
     [[nodiscard]] Result<void> updateMaterial(MaterialId id, const MaterialDesc& material);
     /// Triangle count of a mesh (0 for unknown ids).
     [[nodiscard]] std::uint32_t triangleCount(MeshId mesh) const;

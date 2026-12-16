@@ -359,8 +359,10 @@ The KTX2 level index gives each mip's byte range.
 // Registration takes a layout instead of bytes. Resident parts are provided as they arrive.
 Result<MeshId>  addMesh(const MeshLayout& layout, std::span<const std::byte> coarsePage);
 Result<ImageId> addImage(const ImageLayout& layout, std::span<const std::byte> mipTail);
-void removeMesh(MeshId id);     // deferred destruction through retirement
-void removeImage(ImageId id);
+// Deferred destruction through retirement (landed in B0). NotFound for unknown ids;
+// removeImage fails with InvalidArgument while a material still samples the image.
+Result<void> removeMesh(MeshId id);
+Result<void> removeImage(ImageId id);
 
 // Per frame, after renderFrame: what the renderer wants loaded, highest priority first.
 std::span<const ResidencyRequest> residencyRequests() const;
