@@ -304,7 +304,8 @@ kagami_add_slang_spirv(kagami_rhi_test_shaders SOURCES
     rhi/shaders/ray_query_sphere.slang
     rhi/shaders/bindless_sample.slang
     rhi/shaders/buffer_checksum.slang
-    rhi/shaders/volume_texture.slang)
+    rhi/shaders/volume_texture.slang
+    rhi/shaders/indirect.slang)
 kagami_add_slang_spirv(kagami_rhi_coop_matrix_shaders SOURCES rhi/shaders/dn_probe.slang
     CAPABILITIES spvCooperativeMatrixKHR)
 
@@ -368,6 +369,7 @@ if(NOT CMAKE_CROSSCOMPILING)
         rhi/rhi_ray_query_sphere_gpu_test.cpp
         rhi/rhi_execution_gpu_test.cpp
         rhi/rhi_resources_gpu_test.cpp
+        rhi/rhi_commands_gpu_test.cpp
         rhi/rhi_tlas_benchmark_gpu_test.cpp
         rhi/rhi_coop_matrix_probe_gpu_test.cpp)
     target_link_libraries(kagami_rhi_gpu_tests PRIVATE kagami::render_graph doctest::doctest)

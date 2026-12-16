@@ -409,16 +409,18 @@ G-budget is the Phase 7b exit gate. Like the A4 gate, it fails only on the refer
 ## 10. RHI Prerequisites
 
 - `drawMeshTasksIndirectCount` and `dispatchIndirect`. The count variant needs the Vulkan 1.2
-  `drawIndirectCount` feature, which `adapter.cpp` neither checks nor enables today; it becomes a
-  required feature (all baseline vendors expose it) and Charter §1's feature list gains it.
-  Indirect and count buffers are declared to the render graph as `Access::IndirectRead`.
-- BLAS compaction: an `AllowCompaction` build flag, a compacted-size query pool read back per
-  frame slot, `copyAccelerationStructure(Compact)`, and charging the compacted size to the
-  AccelerationStructures category. The render graph gains acceleration-structure copies; today
-  `TransferSrc`/`TransferDst` assert that the resource is not an acceleration structure.
+  `drawIndirectCount` feature, now a required feature (all baseline vendors expose it; Charter
+  §1). Indirect and count buffers are declared to the render graph as `Access::IndirectRead`.
+- BLAS compaction: an `AllowCompaction` build flag (with `PreferFastTrace`) gives the BLAS its own
+  compacted-size query. `CommandList::writeCompactedSize` records it after the build,
+  `Device::compactedSize` reads it on the host once the frame retired, `createCompactedBlas`
+  allocates the smaller structure and charges its size to the AccelerationStructures category,
+  and `CommandList::compactBlas` copies into it. Copies and queries run in the acceleration
+  structure build stage, so the graph's `AccelerationStructureBuildRead` (source) and
+  `AccelerationStructureWrite` (target) accesses order them; the graph needs no copy access.
 - `copyTexture` between images, per mip, so streaming can resize an image.
-- Budget queries per category before allocating (`memoryStats` exists; a `fits(category, bytes)`
-  helper avoids a failed allocation round trip).
+- Budget checks use `memoryStats()` (used and budget per category) before allocating; an
+  allocation that still fails is handled as in §6.1.
 
 ## 11. Risks
 

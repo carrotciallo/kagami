@@ -364,6 +364,9 @@ VkBuildAccelerationStructureFlagsKHR toVk(AccelerationStructureFlags flags) noex
     if (hasAny(flags, AccelerationStructureFlags::PreferFastBuild)) {
         result |= VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR;
     }
+    if (hasAny(flags, AccelerationStructureFlags::AllowCompaction)) {
+        result |= VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_COMPACTION_BIT_KHR;
+    }
     return result;
 }
 

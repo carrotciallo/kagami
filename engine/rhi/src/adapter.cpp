@@ -199,6 +199,8 @@ void forEachRequiredFeature(Chain& f, const Fn& fn) {
     fn("shaderStorageImageArrayNonUniformIndexing",
        f.v12.shaderStorageImageArrayNonUniformIndexing);
     fn("scalarBlockLayout", f.v12.scalarBlockLayout);
+    // GPU-built VisBuffer draw lists (docs/geometry.md §4.1): vkCmdDrawMeshTasksIndirectCountEXT.
+    fn("drawIndirectCount", f.v12.drawIndirectCount);
     fn("timelineSemaphore", f.v12.timelineSemaphore);
     fn("hostQueryReset", f.v12.hostQueryReset);
     fn("synchronization2", f.v13.synchronization2);

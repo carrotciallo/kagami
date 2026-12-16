@@ -163,6 +163,8 @@ struct AccelerationStructureRecord {
     AccelerationStructureSizes sizes;
     std::uint32_t maxInstances = 0;
     std::vector<BlasGeometryShape> geometries;
+    /// Query in Impl::compactionQueries for AllowCompaction BLASes; 0 = none.
+    std::uint32_t compactionQuery = 0;
 };
 
 struct SwapchainRecord {
@@ -190,6 +192,8 @@ struct SwapchainRecord {
 inline constexpr std::uint32_t kMaxPassesPerQueueFrame = 256;
 inline constexpr std::uint32_t kMaxTimestampsPerQueueFrame = 256;
 inline constexpr std::size_t kMaxPassNameLength = 47;
+/// Live AllowCompaction BLASes at once (one compacted-size query each; slot 0 unused).
+inline constexpr std::uint32_t kMaxCompactionQueries = 4096;
 
 namespace detail {
 
@@ -289,6 +293,7 @@ struct RetiredPipeline {
 struct RetiredAccelerationStructure {
     VkAccelerationStructureKHR structure = VK_NULL_HANDLE;
     std::uint32_t slot = 0;
+    std::uint32_t compactionQuery = 0;
 };
 
 using RetiredPayload = std::variant<RetiredBuffer, RetiredTexture, RetiredMemoryBlock,
@@ -424,6 +429,8 @@ struct Device::Impl {
     void releaseNgx();
     VkPhysicalDeviceProperties2 properties{};
     VkPhysicalDeviceAccelerationStructurePropertiesKHR accelerationProperties{};
+    /// A compacted-size query slot, creating the pool on first use (acceleration.cpp).
+    [[nodiscard]] Result<std::uint32_t> allocateCompactionQuery();
     [[nodiscard]] std::uint64_t scratchAlignment() const noexcept {
         return std::max<std::uint64_t>(
             1, accelerationProperties.minAccelerationStructureScratchOffsetAlignment);
@@ -451,6 +458,9 @@ struct Device::Impl {
     SlotAllocator storageSlots3D;
     SlotAllocator samplerSlots;
     SlotAllocator accelerationSlots;
+    /// Compacted-size queries, one per live AllowCompaction BLAS; created on first use.
+    VkQueryPool compactionQueries = VK_NULL_HANDLE;
+    SlotAllocator compactionSlots;
 
     std::array<FrameState, kFramesInFlight> frames{};
     std::uint64_t frameIndex = 0;

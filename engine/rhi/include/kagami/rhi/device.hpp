@@ -204,6 +204,10 @@ public:
     /// Copies one mip level (layout TransferSrc) into tightly packed texels.
     void copyTextureToBuffer(TextureHandle src, std::uint32_t mip, BufferHandle dst,
                              std::uint64_t dstOffset);
+    /// Copies mip `srcMip` (layout TransferSrc) into mip `dstMip` (layout TransferDst) of another
+    /// texture of the same format; both levels must have the same extent.
+    void copyTexture(TextureHandle src, std::uint32_t srcMip, TextureHandle dst,
+                     std::uint32_t dstMip);
     void fillBuffer(BufferHandle buffer, std::uint64_t offset, std::uint64_t size,
                     std::uint32_t value);
 
@@ -225,6 +229,8 @@ public:
     void setCullMode(CullMode mode);
 
     void dispatch(std::uint32_t x, std::uint32_t y, std::uint32_t z);
+    /// Reads three uint32 group counts at `offset` (Indirect usage, Access::IndirectRead).
+    void dispatchIndirect(BufferHandle args, std::uint64_t offset);
 
     /// Native resolution only. Inputs: sampled, shader-read layout. Output: storage, general.
     /// Packed world normal + roughness, positive view depth, current-to-previous pixel motion.
@@ -239,12 +245,23 @@ public:
     /// False leaves output undefined: callers must run the hand-written path.
     [[nodiscard]] bool tryRayReconstruction(const RayReconstruction& frame);
     void drawMeshTasks(std::uint32_t x, std::uint32_t y, std::uint32_t z);
+    /// Issues min(count, maxDraws) draws. Each record is three uint32 task-group counts, packed
+    /// back to back from `offset`; the count is a uint32 at `countOffset`. Both buffers need
+    /// Indirect usage and Access::IndirectRead.
+    void drawMeshTasksIndirectCount(BufferHandle args, std::uint64_t offset, BufferHandle count,
+                                    std::uint64_t countOffset, std::uint32_t maxDraws);
 
     void buildBlas(AccelerationStructureHandle blas, std::span<const BlasTriangles> geometries,
                    BuildMode mode, BufferHandle scratch, std::uint64_t scratchOffset);
     void buildTlas(AccelerationStructureHandle tlas, BufferHandle instances,
                    std::uint64_t instancesOffset, std::uint32_t instanceCount, BuildMode mode,
                    BufferHandle scratch, std::uint64_t scratchOffset);
+    /// Records the compacted size of an AllowCompaction BLAS after its build (render graph:
+    /// Access::AccelerationStructureBuildRead on the BLAS). Read it with Device::compactedSize().
+    void writeCompactedSize(AccelerationStructureHandle blas);
+    /// Copies `source` into `compacted` (Device::createCompactedBlas). Render graph:
+    /// AccelerationStructureBuildRead on the source, AccelerationStructureWrite on the target.
+    void compactBlas(AccelerationStructureHandle source, AccelerationStructureHandle compacted);
 
     /// Brackets a pass with a debug label and GPU breadcrumbs. Passes do not nest and must not
     /// span beginRendering()/endRendering().
@@ -372,6 +389,15 @@ public:
 
     Result<AccelerationStructureHandle> createBlas(const BlasDesc& desc);
     Result<AccelerationStructureHandle> createTlas(const TlasDesc& desc);
+    /// An empty BLAS of `compactedSize` bytes with the source's geometry layout and flags (minus
+    /// AllowCompaction), to receive CommandList::compactBlas(source, result).
+    Result<AccelerationStructureHandle> createCompactedBlas(AccelerationStructureHandle source,
+                                                            std::uint64_t compactedSize,
+                                                            std::string_view debugName = {});
+    /// The size CommandList::writeCompactedSize() recorded, once the GPU has written it;
+    /// nullopt before that.
+    [[nodiscard]] std::optional<std::uint64_t>
+    compactedSize(AccelerationStructureHandle blas) const;
     void destroyAccelerationStructure(AccelerationStructureHandle handle);
     [[nodiscard]] AccelerationStructureSizes
     accelerationStructureSizes(AccelerationStructureHandle handle) const;

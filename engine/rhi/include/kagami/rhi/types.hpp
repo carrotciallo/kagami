@@ -471,6 +471,10 @@ enum class AccelerationStructureFlags : std::uint8_t {
     AllowUpdate = 1U << 0U,
     PreferFastTrace = 1U << 1U,
     PreferFastBuild = 1U << 2U,
+    /// BLAS only, with PreferFastTrace: the structure can report its compacted size and be copied
+    /// into a smaller BLAS (CommandList::writeCompactedSize, Device::createCompactedBlas,
+    /// CommandList::compactBlas).
+    AllowCompaction = 1U << 3U,
 };
 template <>
 struct EnableBitmask<AccelerationStructureFlags> : std::true_type {};
