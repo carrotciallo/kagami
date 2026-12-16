@@ -776,3 +776,9 @@ foreach(_case IN ITEMS "missing4|request 4: 0 responses" "duplicate3|request 3: 
     set_tests_properties(tests.mcp_smoke_check.${_file}_exit${_exit} PROPERTIES
         PASS_REGULAR_EXPRESSION "${_expected}")
 endforeach()
+
+add_executable(kagami_stress7b_tests tools/stress7b_test.cpp)
+target_link_libraries(kagami_stress7b_tests PRIVATE kagami_cooker doctest::doctest_with_main)
+target_include_directories(kagami_stress7b_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
+kagami_configure_target(kagami_stress7b_tests)
+add_test(NAME tools.stress7b COMMAND kagami_stress7b_tests)
