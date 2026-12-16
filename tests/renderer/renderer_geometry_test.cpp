@@ -130,6 +130,33 @@ TEST_CASE("B1: instance_cull keeps instances that reach into the frustum, and on
     CHECK(all.visibility == inView.visibility);
 }
 
+TEST_CASE("B1: a bucket past the mesh-task group limit splits into draws (#216)") {
+    // kMaxMeshTaskGroupsX + 1 visible one-meshlet quads in the opaque bucket: one indirect draw
+    // would exceed VK_EXT_mesh_shader's guaranteed X group count. RADV drops such a draw and
+    // GPU-AV reports nothing, so only the image catches it. The first quad sits apart on the
+    // left; the rest stack at the center, the last one nearest, so the last chunk's slot and
+    // task base decide the center pixel.
+    const RendererFixture f;
+    const renderer::MeshId quad = f.addMesh(makeQuad());
+    const renderer::MaterialId grey = f.addMaterial(
+        {.baseColorFactor = {0.5F, 0.5F, 0.5F, 1.0F}, .metallic = 0.0F, .roughness = 0.8F});
+    constexpr std::uint32_t kCount = rhi::kMaxMeshTaskGroupsX + 1;
+    std::vector<renderer::InstanceDesc> instances;
+    instances.reserve(kCount);
+    for (std::uint32_t i = 0; i < kCount; ++i) {
+        const renderer::Placement at = i == 0 ? placeAt({-1.0, 0.0, 0.0}, {0.3F, 0.3F, 1.0F})
+                                              : placeAt({0.0, 0.0, i * 1e-5}, {0.5F, 0.5F, 1.0F});
+        instances.push_back(
+            renderer::InstanceDesc{.mesh = quad, .material = grey, .current = at, .previous = at});
+    }
+    const renderer::CameraDesc camera = cameraAt({0.0, 0.0, 3.0});
+    const renderer::FrameDesc frame{
+        .camera = camera, .previousCamera = camera, .instances = instances};
+    const auto r = f.render(frame, {.extent = kExtent, .readbacks = Readback::Visibility});
+    CHECK(instanceAt(r, 12, 32) == 0); // the left quad spans x -1.15 .. -0.85 m: pixels 10 .. 15
+    CHECK(instanceAt(r, 32, 32) == kCount - 1);
+}
+
 TEST_CASE("M6 alpha cutout: the VisBuffer and the pick see through cut-out texels") {
     // A 1 m checker card 2 m in front of the camera over an opaque plane: cut-out cells show
     // the plane (instance 1), opaque cells the card (instance 0).

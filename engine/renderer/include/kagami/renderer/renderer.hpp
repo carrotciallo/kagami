@@ -314,7 +314,8 @@ struct FrameDesc {
     CameraDesc previousCamera;
     std::span<const InstanceDesc> instances;
     std::span<const LightDesc> lights;
-    /// Drawn in Temporal and Mean frames only; Converge frames ignore them.
+    /// Drawn in Temporal and Mean frames only; Converge frames ignore them. At most
+    /// rhi::kMaxMeshTaskGroupsX * gpu::kParticlesPerGroup.
     std::span<const ParticleDesc> particles;
     std::span<const DecalDesc> decals; ///< At most gpu::kMaxDecals, applied in order.
     EnvironmentDesc environment;

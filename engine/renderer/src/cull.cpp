@@ -16,6 +16,9 @@ void Renderer::Impl::declareInstanceCull(const FrameSlot& slot) {
     {
         auto pass =
             graph.addPass("cull_reset", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
+                if (drawSlotCount == 0) { // a frame without instances: no zero-size copy
+                    return;
+                }
                 c.commands().copyBuffer(c.buffer(ids.scene), scene.drawSlots,
                                         c.buffer(ids.drawSlots), 0,
                                         std::uint64_t{drawSlotCount} * sizeof(gpu::DrawSlot));

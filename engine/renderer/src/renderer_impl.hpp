@@ -327,9 +327,12 @@ struct Renderer::Impl {
 
     // Reusable per-frame staging buffers for writeScene() (no per-frame heap churn).
     std::vector<gpu::InstanceRecord> scratchInstances;
-    /// Cull items per VisBuffer bucket; concatenated into scratchCullItems in bucket order (with
-    /// the bucket's taskBase), followed by the translucent draws.
+    /// Cull items per VisBuffer bucket, their slot the bucket-local chunk; concatenated into
+    /// scratchCullItems in bucket order (with the chunk's slot and taskBase), followed by the
+    /// translucent draws.
     std::array<std::vector<gpu::CullItem>, kVisBuckets> scratchBucketItems;
+    /// Worst-case task items per chunk of each bucket, each at most rhi::kMaxMeshTaskGroupsX.
+    std::array<std::vector<std::uint32_t>, kVisBuckets> scratchBucketChunks;
     std::vector<gpu::CullItem> scratchCullItems;
     std::vector<gpu::DrawSlot> scratchDrawSlots;
     std::vector<rhi::AccelerationStructureInstance> scratchTlasInstances;
@@ -417,11 +420,11 @@ struct Renderer::Impl {
 
     FrameIds ids;
     SceneLayout scene;
-    /// First FrameConstants::tasks entry of each VisBuffer bucket; bucket b (DrawSlot b) has room
-    /// for [taskOffsets[b], taskOffsets[b + 1]), which instance_cull fills from the start.
-    std::array<std::uint32_t, kVisBuckets + 1> taskOffsets{};
+    /// VisBuffer draws in bucket order, DrawSlot i for visDraws[i]; instance_cull fills each
+    /// from its taskBase.
+    std::vector<VisDraw> visDraws;
     std::uint32_t cullItemCount = 0;
-    std::uint32_t drawSlotCount = 0; ///< kVisBuckets plus one per translucent draw.
+    std::uint32_t drawSlotCount = 0; ///< visDraws plus one per translucent draw.
     std::uint32_t taskCapacity = 0;  ///< TaskItems the frame's cull items can append.
     /// Translucent instances of a real-time frame, back to front, after the VisBuffer buckets.
     std::vector<TranslucentDraw> translucentDraws;
@@ -488,9 +491,12 @@ struct Renderer::Impl {
                                              rhi::BufferDesc desc) const;
     [[nodiscard]] Result<void> writeScene(const FrameDesc& frame, platform::Extent extent,
                                           std::uint32_t slot);
-    /// Fills scratchInstances, scratchCullItems (bucket by bucket, with taskOffsets) and
+    /// Fills scratchInstances, scratchCullItems (bucket by bucket, with visDraws) and
     /// scratchTlasInstances from the frame's instances, and counts lastTriangles.
     [[nodiscard]] Result<void> gatherInstances(const FrameDesc& frame, const Vec3d& origin);
+    /// Appends the bucket chunks' and translucent draws' cull items to scratchCullItems with
+    /// their slots and task bases; sets visDraws, drawSlotCount and taskCapacity.
+    void layoutCullItems();
     /// translucent.cpp: fills scratchParticles and particleOrder, after gatherInstances.
     [[nodiscard]] Result<void> gatherParticles(const FrameDesc& frame, const Vec3d& origin);
     [[nodiscard]] Result<void> gatherDecals(const FrameDesc& frame, const Vec3d& origin);
