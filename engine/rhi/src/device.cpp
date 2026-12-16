@@ -55,8 +55,9 @@ Device::Impl::Impl()
     : sampledSlots(gpu::kMaxSampledTextures), storageSlots(gpu::kMaxStorageTextures),
       sampledSlots3D(gpu::kMaxTextures3D), storageSlots3D(gpu::kMaxTextures3D),
       samplerSlots(gpu::kMaxSamplers), accelerationSlots(gpu::kMaxAccelerationStructures),
-      buffers(16384), textures(16384), samplers(gpu::kMaxSamplers), pipelines(4096),
-      accelerationStructures(4096), swapchains(16), memoryBlocks(256) {}
+      compactionSlots(kMaxCompactionQueries), buffers(16384), textures(16384),
+      samplers(gpu::kMaxSamplers), pipelines(4096), accelerationStructures(4096), swapchains(16),
+      memoryBlocks(256) {}
 
 Device::Impl::~Impl() {
     destroy();
@@ -275,6 +276,7 @@ void Device::Impl::destroy() {
         for (const QueueState& queue : queues) {
             vkDestroySemaphore(device, queue.timeline, nullptr);
         }
+        vkDestroyQueryPool(device, compactionQueries, nullptr);
         vkDestroyPipelineCache(device, pipelineCache, nullptr);
         vkDestroyPipelineLayout(device, pipelineLayout, nullptr);
         vkDestroyDescriptorPool(device, bindlessPool, nullptr);
