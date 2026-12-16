@@ -127,7 +127,7 @@ bool tracePath(FrameConstants* frame, float3 origin, float3 direction, inout Ran
             return true;
         }
         traveled = hit.distance;
-        origin = offsetRayOrigin(hit.surface.position, -hit.surface.geometricNormal);
+        origin = leaveSurface(hit.surface, -hit.surface.geometricNormal);
     }
     return false;
 }
@@ -184,7 +184,7 @@ Visibility shadowRay(FrameConstants* frame, float3 origin, float3 direction, flo
             r.transmittance *= fogTransmittance(frame, origin, direction, hit.distance);
         }
         remaining -= hit.distance;
-        origin = offsetRayOrigin(hit.surface.position, -hit.surface.geometricNormal);
+        origin = leaveSurface(hit.surface, -hit.surface.geometricNormal);
     }
     r.transmittance = float3(0.0);
     return r;
@@ -396,7 +396,7 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
             // Light from behind the surface reaches a diffuse transmitter (§3.1) and, refracted, a
             // dielectric volume's interface, unless an opaque vertex came first (a caustic).
             bool behind = dot(ls.direction, s.geometricNormal) <= 0.0;
-            float3 shadowOrigin = offsetRayOrigin(s.position, behind ? -s.geometricNormal : s.geometricNormal);
+            float3 shadowOrigin = leaveSurface(s, behind ? -s.geometricNormal : s.geometricNormal);
             bool refracts = volume && !scatteredOpaque;
             if (ls.valid && (!behind || m.diffuseTransmission > 0.0 || refracts))
             {
@@ -433,7 +433,7 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
                                     ? l
                                     : normalize(l - 2.0 * dot(l, s.geometricNormal) * s.geometricNormal +
                                                 1e-4 * s.geometricNormal);
-                Visibility vis = shadowRay(frame, offsetRayOrigin(s.position, s.geometricNormal), traced, 1e30, true);
+                Visibility vis = shadowRay(frame, leaveSurface(s, s.geometricNormal), traced, 1e30, true);
                 float w = continues ? powerHeuristic(pdf, surfaceProbability * bsdfPdf(frame.bsdfLuts, m, v, l, inside))
                                     : 1.0;
                 radiance += throughput * contribution * frame.environment * vis.transmittance * (w / pdf);
@@ -463,7 +463,7 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
                 float cosine = dot(n, ls.direction);
                 if (ls.valid && cosine > 0.0 && dot(ls.direction, x.geometricNormal) > 0.0)
                 {
-                    Visibility vis = shadowRay(frame, offsetRayOrigin(x.position, x.geometricNormal), ls.direction,
+                    Visibility vis = shadowRay(frame, leaveSurface(x, x.geometricNormal), ls.direction,
                                                ls.distance, false);
                     float w = ls.pdf > 0.0 && continues && !vis.throughTransmissive
                                   ? powerHeuristic(ls.pdf, cosine / kPi)
@@ -485,7 +485,7 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
             previousPosition = x.position;
             previousUnsampled = false;
             previousNeePdf = 0.0;
-            origin = offsetRayOrigin(x.position, x.geometricNormal);
+            origin = leaveSurface(x, x.geometricNormal);
             direction = next;
             continue;
         }
@@ -541,7 +541,7 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
             break;
         }
         bool leavesBack = bs.transmitted || bs.diffuseTransmitted;
-        origin = offsetRayOrigin(s.position, leavesBack ? -s.geometricNormal : s.geometricNormal);
+        origin = leaveSurface(s, leavesBack ? -s.geometricNormal : s.geometricNormal);
         direction = next;
     }
     // A non-finite sample would poison the 1/N mean of every later frame.

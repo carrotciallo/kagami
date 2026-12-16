@@ -87,6 +87,7 @@ struct Surface
     uint entity;
     uint flags;
     bool frontFace;         // The ray hit the counter-clockwise (outward) side (docs/rendering.md §8.3).
+    float vertexScale;      // Largest |coordinate| of the triangle's camera-relative vertices.
 };
 
 // Interpolates triangle `indices` of `instance` at barycentrics `w`. `incoming` is the direction
@@ -105,6 +106,8 @@ Surface interpolateSurface(FrameConstants* frame, uint instanceIndex, uint3 indi
 
     Surface s;
     s.position = p0 * w.x + p1 * w.y + p2 * w.z;
+    float3 extent = max(abs(p0), max(abs(p1), abs(p2)));
+    s.vertexScale = max(extent.x, max(extent.y, extent.z));
     float3 geometric = normalize(cross(p1 - p0, p2 - p0));
     float3 normal = v0.normal * w.x + v1.normal * w.y + v2.normal * w.z;
     normal = normalize(mul(instance.normalToWorld, normal));
@@ -203,4 +206,15 @@ float3 offsetRayOrigin(float3 p, float3 n)
     return float3(abs(p.x) < origin ? p.x + floatScale * n.x : pi.x,
                   abs(p.y) < origin ? p.y + floatScale * n.y : pi.y,
                   abs(p.z) < origin ? p.z + floatScale * n.z : pi.z);
+}
+
+// offsetRayOrigin from `s`, pushed a further kSelfHitUlps float32 ulps of the triangle's largest
+// vertex coordinate along `n`. Hardware triangle tests round at the scale of the vertices, not of
+// the hit point, so a ray leaving a large triangle can hit it again past the offset above: shadow
+// rays from the gallery's 1 km floor did on NVIDIA (#163). The real-time path's G-buffer pullback
+// already covers this.
+float3 leaveSurface(Surface s, float3 n)
+{
+    const float kSelfHitUlps = 16.0;
+    return offsetRayOrigin(s.position, n) + n * (s.vertexScale * kSelfHitUlps / 8388608.0);
 }

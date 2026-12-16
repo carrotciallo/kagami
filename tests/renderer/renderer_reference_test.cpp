@@ -113,6 +113,12 @@ struct EmissivePanel {
     }
 };
 
+/// The lit plane: one quad `size` wide, seen straight down from `height` above its centre.
+struct PlaneView {
+    float size = 20.0F;
+    double height = 3.0;
+};
+
 /// Renders a Lambertian plane (albedo 0.5) under `lights` and `panels` and checks 8x8-pixel block
 /// means against `irradiance(x, y)` * albedo / pi.
 template <typename Irradiance>
@@ -120,16 +126,16 @@ void checkLitPlane(std::span<const renderer::LightDesc> lights,
                    std::span<const EmissivePanel> panels, std::uint32_t frames,
                    Irradiance irradiance,
                    renderer::Accumulation accumulation = renderer::Accumulation::Converge,
-                   double tolerance = kTolerance) {
+                   double tolerance = kTolerance, PlaneView view = {}) {
     constexpr float kAlbedo = 0.5F;
-    constexpr double kCamera = 3.0;
     const RendererFixture f;
+    const renderer::MeshId plane = f.addMesh(makeQuad(view.size));
     const renderer::MeshId quad = f.addMesh(makeQuad());
     const renderer::MaterialId gray = f.addMaterial(
         {.baseColorFactor = {kAlbedo, kAlbedo, kAlbedo, 1.0F}, .metallic = 0.0F, .specular = 0.0F});
-    const renderer::Placement place = placeAt({}, {20.0F, 20.0F, 1.0F});
+    const renderer::Placement place = placeAt({});
     std::vector instances{renderer::InstanceDesc{
-        .mesh = quad, .material = gray, .current = place, .previous = place}};
+        .mesh = plane, .material = gray, .current = place, .previous = place}};
     for (const EmissivePanel& panel : panels) {
         const renderer::MaterialId emissive =
             f.addMaterial({.baseColorFactor = {0.0F, 0.0F, 0.0F, 1.0F},
@@ -141,7 +147,7 @@ void checkLitPlane(std::span<const renderer::LightDesc> lights,
                                                quatFromAxisAngle({1.0F, 0.0F, 0.0F}, kPi));
         instances.push_back({.mesh = quad, .material = emissive, .current = at, .previous = at});
     }
-    const renderer::CameraDesc camera = cameraAt({0.0, 0.0, kCamera});
+    const renderer::CameraDesc camera = cameraAt({0.0, 0.0, view.height});
     const renderer::FrameDesc frame{.camera = camera,
                                     .previousCamera = camera,
                                     .instances = instances,
@@ -154,7 +160,7 @@ void checkLitPlane(std::span<const renderer::LightDesc> lights,
         for (std::uint32_t y = by; y < by + 8; ++y) {
             for (std::uint32_t x = bx; x < bx + 8; ++x) {
                 rendered += meanRadiance(r, (std::size_t{y} * kExtent.width) + x);
-                const auto [px, py] = planePoint(x, y, kCamera);
+                const auto [px, py] = planePoint(x, y, view.height);
                 expected += kAlbedo / std::numbers::pi * irradiance(px, py);
             }
         }
@@ -254,6 +260,21 @@ TEST_CASE("M0 analytic lights: directional, sphere and rect on a Lambertian plan
         checkLitPlane(std::span(&light, 1), {}, 16, [](double, double) {
             return kIlluminance * std::cos(0.25 * std::numbers::pi);
         });
+    }
+    SUBCASE("directional on a 1 km plane seen from 0.9 m") {
+        // Shadow rays leaving a large triangle must not hit it again: hardware hit tests round at
+        // the scale of its vertices, beyond the hit point's offset, which a low camera keeps small
+        // in camera-relative space (#163, NVIDIA).
+        constexpr float kIlluminance = 10.0F;
+        const renderer::LightDesc light{
+            .type = renderer::LightType::Directional,
+            .placement =
+                placeAt({}, {1.0F, 1.0F, 1.0F}, quatFromAxisAngle({1.0F, 0.0F, 0.0F}, 0.25F * kPi)),
+            .intensity = kIlluminance};
+        checkLitPlane(
+            std::span(&light, 1), {}, 16,
+            [](double, double) { return kIlluminance * std::cos(0.25 * std::numbers::pi); },
+            renderer::Accumulation::Converge, kTolerance, {.size = 1000.0F, .height = 0.9});
     }
     SUBCASE("sphere") {
         // Wholly above the plane's horizon, a uniform sphere irradiates like a point of the same
