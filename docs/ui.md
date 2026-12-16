@@ -1,0 +1,363 @@
+# Phase 8 LLD — Text & UI
+
+Status: **final (owner sign-off 2026-12-16)** · 2026-12-16 · Charter §11, §13 (stages 7–8, Invariants 2–4),
+§14.3–§14.4, §21.2 · roadmap Phase 8
+
+This document fixes the design, gates and milestones of Phase 8. Thresholds marked *(calibrate)*
+are set from the first measurement of the milestone that builds them and then frozen here.
+
+## 1. Scope and Starting Point
+
+**In scope**: everything listed under roadmap Phase 8.
+
+**Out of scope**:
+- Pure 2D, HD-2D sprites and Box2D (engine v2). §14.1–§14.2 guardrails still bind: §2.3 keeps
+  the pure-2D dead-pass path open.
+- Color emoji (COLR/CBDT/SVG glyphs). MSDF is monochrome; emoji render as their outline glyph or
+  as tofu.
+- Vertical CJK layout, ruby and text along paths.
+- Windows TSF and hardware IME verification (Phase 10a). §5.3 builds IMM32 and runs it under
+  `mingw-cross`.
+- Settings, save and pause menus, which are content for Phase 10b. Phase 8 builds the widgets
+  they use.
+- Additional locales' fonts (Japanese, Korean). The fallback chain takes them as assets later.
+
+**Starting point** (main at 80398e3):
+
+| Today | Replaced by |
+| :--- | :--- |
+| `render_2d` is CPU only: `FontLibrary`, `shapeLine` (SheenBidi + HarfBuzz, per-character fallback), `GlyphAtlas` (msdfgen into shelf-packed RGBA8 pages with dirty regions) | GPU quad batcher, atlas upload, paragraph layout (§3, §4) |
+| Bundled Noto Sans, Arabic, Hebrew, SC (GB2312 level 1 subset) | Unchanged; the chain order becomes data (§4.4) |
+| `encodeMain` composites nothing: "Mirror-0 has no UI target" (`output.slang`) | Stage 7 `UIColorAndAlpha` composited in linear light before the single encode (§2) |
+| `PaperWhiteNits` fixed at 203 (rendering.md §10.3) | A `FrameTarget` field, 203 by default (§2.2) |
+| `TextEvent` carries ≤ 4 bytes of committed UTF-8; no preedit | `text-input-v3` / IMM32 preedit and commit events (§5) |
+| No retained UI, no debug overlay | Retained UI layer (§6) and a Dear ImGui overlay in dev builds (§7) |
+| The RHI draws only mesh tasks (`drawMeshTasks`) | Unchanged: UI and ImGui geometry are emitted by mesh shaders (§3.2) |
+
+## 2. Frame Integration (Stages 7 and 8)
+
+### 2.1 Ownership across siblings
+
+`renderer` and `render_2d` are L3 siblings and must not include each other (Charter §5). They meet
+through `render_graph` (L2), which both already use:
+
+```cpp
+// renderer.hpp
+struct OverlayRecorder {             // Stage 7, recorded into the renderer's frame graph.
+    // Returns `target` after its last write, or `target` unchanged when nothing was drawn.
+    rg::TextureId (*record)(void* context, rg::RenderGraph& graph, rg::TextureId target,
+                            platform::Extent extent);
+    void* context = nullptr;
+};
+struct FrameTarget {
+    ...
+    std::optional<OverlayRecorder> overlay;   // null: no UI, the composite is skipped
+    float paperWhiteNits = 203.0F;
+    bool scene3d = true;                      // false: menu-only frame (§2.3)
+};
+```
+
+The renderer creates `UIColorAndAlpha` (RGBA16F, native extent) and calls `record`. `render_2d`
+adds its passes to the same graph, so barriers come from the graph and stay correct. The first UI
+pass clears the target. `record` returns the target's new version, which `encodeMain` reads,
+because the graph rejects reads of stale versions. If the returned id equals the one passed in,
+nothing was drawn, and the renderer skips the composite and the target is culled as dead. The application (`apps/` or `runtime`) owns both objects and connects them. A plain
+function pointer and context are enough for the single caller, so no interface type is added
+(AGENTS.md §4.6).
+
+### 2.2 Linear-light composite (Charter §13 Invariant 4)
+
+UI content is authored in sRGB (Rec.709). Stage 7 writes **premultiplied linear Rec.709, where
+1.0 is paper white**. Stage 8 (`encodeMain`):
+
+```text
+ui     = UIColorAndAlpha(p)                               // premultiplied, 1.0 = paper white
+uiNits = toOutputPrimaries(ui.rgb) * paperWhiteNits       // Rec.709 → Rec.2020 for HDR10/scRGB
+out    = uiNits + HUDless(p) * (1 - ui.a)                 // cd/m², linear
+encode(out)                                               // sRGB, PQ or scRGB, exactly once
+```
+
+For SDR output the renderer ignores `FrameTarget::paperWhiteNits` and uses the encoding's
+100 cd/m² white, so UI 1.0 maps to code value 255. The 203 cd/m² default applies to HDR10 and
+scRGB only. Blending onto encoded values does not occur anywhere.
+
+**Linear-blend text weight**: blending anti-aliased glyph coverage in linear light makes dark text
+on light backgrounds look thin and light text on dark backgrounds look bold. The text shader
+remaps coverage continuously by the text color's linear luminance `Y`:
+
+```text
+a' = lerp(1 − (1 − a)^g, a^g, Y)        g = 1.6 (calibrate)
+```
+
+Dark text (`Y = 0`) gets more coverage, light text (`Y = 1`) less, and `a' = a` at the ends `a = 0`
+and `a = 1`. `g` is fitted in U1 so that remapped linear blending matches the stem weight of
+sRGB-space blending. Only coverage changes; colors still blend linearly.
+
+### 2.3 Menu-only frames
+
+With `scene3d = false`, the renderer declares no stage 2–6 passes. Graph dead-pass culling then
+removes them, and `encodeMain` composites the UI over a clear `HUDless` of zero. Title and loading
+screens use this. Pure-2D gameplay (engine v2) follows the same path, which keeps Invariant 3
+open. The first 3D frame after menu-only frames sets `FrameDesc::resetHistory`, the same path a
+camera cut uses, so no stale temporal history is reprojected.
+
+### 2.4 Frame generation
+
+Invariant 2 already holds: UI never enters `HUDless`. Phase 10a's FG adapter receives `HUDless`
+and `UIColorAndAlpha` separately.
+
+## 3. Quad Batcher (`render_2d`)
+
+### 3.1 Data
+
+One `UiQuad` per primitive (shader_lib, scalar layout, `static_assert` + reflection check):
+
+```text
+UiQuad (48 B)
+  float2 position; float2 size;        // pixels, top-left origin (Charter §4 screen space)
+  float2 uv0; float2 uv1;              // atlas or image rect
+  uint   color;                        // sRGB RGBA8, straight alpha; converted in the shader
+  uint   texture;                      // bindless index, or kNoTexture
+  uint   kindClip;                     // kind | clip index << 8
+  float  param;                        // kind-specific, see below
+```
+
+| Kind | `param` |
+| :--- | :--- |
+| `solid` | unused |
+| `image` | unused |
+| `rounded` | corner radius; a negative value draws only a border of width `-param` |
+| `msdf` | MSDF pixel range in screen pixels |
+| `sdf` | outline or shadow: edge offset in pixels (the A-channel true SDF) |
+
+One quad has one color. A bordered rounded box is two quads (fill, then border), and outlined or
+shadowed text is drawn as its `sdf` quads first, then its `msdf` quads, so no quad needs a second
+color. Gradients are not a primitive; they come from images.
+
+Quads are drawn in submission order (painter's algorithm), so there is no depth. Clip rectangles
+live in a per-frame array, and the pixel shader discards outside them with analytic coverage on
+fractional edges. Rounded rectangles use an exact SDF.
+
+### 3.2 Pass
+
+`ui_quads` is one mesh-shader draw per frame. Each workgroup takes 32 quads and emits 128
+vertices and 64 triangles, so the RHI gains no vertex-input draw. Quads come from a per-frame
+upload ring by buffer device address. All textures are bindless, so the whole UI is one draw
+unless it exceeds the ring. The ring holds 65,536 quads *(calibrate)*, and more quads than that
+split into further draws. Dear ImGui's triangle lists (§7) use a second mesh shader in the same
+pass with 42 triangles per workgroup.
+
+### 3.3 Images
+
+UI images are `render_2d` textures created through `rhi` and registered in the global bindless
+set. Color images are sRGB formats, data images UNORM (Charter §11.1). They are loaded through the
+existing KTX2 path and kept fully resident; Phase 7b streaming does not apply to them.
+
+### 3.4 RHI prerequisites
+
+- `copyBufferToTextureRegion(buffer, offset, texture, mip, x, y, width, height)` for atlas dirty
+  rectangles.
+
+Nothing else: UI and ImGui draw with mesh shaders, which the RHI already supports.
+
+## 4. Text
+
+### 4.1 Rendering
+
+- **Atlas**: `GlyphAtlas` pages are 2048² RGBA8 (MSDF in RGB, true SDF in A for outlines and
+  shadows). `renderGlyphMsdf` switches from `msdfgen::generateMSDF` with `A = 255` to
+  `generateMTSDF`. Each frame's dirty regions are uploaded through staging. That needs a sub-rect
+  buffer-to-texture copy in the RHI (§3.4); today's `copyBufferToTexture` copies whole mips, which
+  would move 16 MiB per page update. Glyphs are generated at a 32 px em with a 4 px range and
+  drawn at any size. With up to 8 pages
+  *(calibrate)*, a full atlas evicts the page with the oldest last-use frame and re-renders its
+  live glyphs on demand. Glyph generation runs on the job system, and a glyph that is not ready
+  draws the frame after it is.
+- **Small sizes**: below 12 px, MSDF edges blur. The 12 px CJK case in G-text decides whether a
+  second 16 px-em generation is needed for small sizes. That is a data change, not a new path.
+- **Effects**: outline and drop shadow come from the A-channel SDF, drawn as `sdf` quads under
+  the glyph (§3.1).
+
+### 4.2 Paragraph layout
+
+`layoutParagraph(fonts, styleRuns, text, maxWidth, align) -> TextLayout` follows UAX #9 and
+UAX #14 in this order:
+1. SheenBidi resolves the paragraph's embedding levels in logical order.
+2. Itemize by level, script, font fallback and style run, then shape each item with HarfBuzz. This
+   reuses `shapeLine`'s internals, which become a logical-order step.
+3. Break at UAX #14 opportunities (§4.3) so that each line fits `maxWidth`. A word longer than the
+   line breaks at grapheme boundaries (UAX #29, also from libunibreak). Where a break falls at a
+   glyph HarfBuzz flags `HB_GLYPH_FLAG_UNSAFE_TO_BREAK`, the text on both sides of the break is
+   shaped again as separate runs, so Arabic joining and ligatures are correct at line ends.
+4. Reorder each line visually (UAX #9 rules L1–L2) and position it with start, end or center
+   alignment. Start and end follow the paragraph direction.
+5. Optionally truncate the last line with an ellipsis glyph in the line's direction.
+
+`TextLayout` keeps, per glyph, the source byte cluster and the caret positions. Hit testing,
+selection and the IME cursor rectangle (§5) read them. The style runs are color, font chain, size
+and underline; a markup language is not part of Phase 8.
+
+### 4.3 Line breaking
+
+UAX #14 line breaking uses **libunibreak** (zlib license, in the AGENTS.md §3.4 allow-list;
+approved by the owner 2026-12-16). It is small, has no dependencies, and ships `LineBreakTest.txt`
+conformance tests. U1 pins a release at least two weeks old with SHA-256 in
+`cmake/KagamiDependencies.cmake` and records the license check. Thai, Lao and Khmer need dictionary
+breaking, which libunibreak does not provide, so those scripts stay out of scope.
+
+### 4.4 Fonts and fallback
+
+Fallback chains are data: a JSON list of font asset GUIDs per locale. The default chain is Noto
+Sans → Arabic → Hebrew → SC. Fonts are cooked assets addressed by GUID, so no system font lookup
+happens (no `fontconfig`). Adding a locale means adding a font asset (OFL-1.1, recorded in
+`assets/LICENSES.md`) and one chain entry.
+
+## 5. IME (`platform`)
+
+### 5.1 Events and state
+
+`WindowEventPayload` gains a `TextInputEvent` variant. Commit text has no 4-byte limit, so the
+event holds a short string. Text input is rare, so the allocation is acceptable.
+
+```cpp
+struct TextInputEvent {
+    std::variant<Preedit, Commit, DeleteSurrounding> change;
+};
+struct Preedit { std::string utf8; std::int32_t cursorBegin, cursorEnd; };  // -1: hide cursor
+struct Commit { std::string utf8; };
+struct DeleteSurrounding { std::uint32_t beforeBytes, afterBytes; };
+```
+
+`Window::setTextInput(const TextInputState&)` enables or disables input and sends the cursor
+rectangle, the content purpose (normal, password, number) and the surrounding text. The cursor
+rectangle is in framebuffer pixels, like `MouseMoveEvent`; each backend converts it (Wayland
+divides by the content scale to surface-local logical pixels, Win32 uses client pixels as is).
+Preedit cursor offsets and `DeleteSurrounding` counts are UTF-8 bytes on every platform. The
+focused text field (§6) calls `setTextInput` whenever focus, the caret or the contents change.
+`TextEvent` stays for plain key text while no IME is active.
+
+### 5.2 Wayland (`text-input-unstable-v3`)
+
+`text-input-unstable-v3.xml` ships in every wayland-protocols release the build accepts (≥ 1.32);
+`cmake/KagamiLinuxPlatform.cmake` adds it to the generated client headers, and the server header
+for the mock compositor. Then
+- get one `zwp_text_input_v3` per `wl_seat`;
+- send `enable` only between the text input's `enter` and `leave` for our surface, and only while
+  a text field has focus; send `disable` on `leave` or focus loss;
+- send `set_surrounding_text` (clamped to 4,000 bytes around the caret, on UTF-8 boundaries),
+  `set_content_type` and `set_cursor_rectangle`, then `commit`, counting commits;
+- buffer `preedit_string`, `commit_string` and `delete_surrounding_text` until `done(serial)`, then
+  apply them in the protocol's order: delete, commit, preedit. A `done` without a
+  `preedit_string` clears the preedit. The protocol says a `done` whose serial differs from the
+  commit count is still applied as normal. What the mismatch changes is the outgoing side: state
+  changes made meanwhile (surrounding text, content type, cursor rectangle) are held and sent in
+  one `commit` after the next `done` with a matching serial. `DeleteSurrounding` offsets are
+  clamped to the field's current contents.
+
+### 5.3 Win32 (IMM32)
+
+- `WM_IME_STARTCOMPOSITION`: start; returns 0 so no system composition window opens.
+- `WM_IME_COMPOSITION`: `GCS_RESULTSTR` → Commit, then `GCS_COMPSTR` → Preedit, with
+  `GCS_CURSORPOS` converted from UTF-16 code units to UTF-8 bytes. The handler returns 0 without
+  calling `DefWindowProcW`. Otherwise the result string also arrives as `WM_CHAR`, and every
+  committed character would be inserted twice.
+- `WM_IME_ENDCOMPOSITION`: an empty Preedit.
+- `ImmSetCompositionWindow` and `ImmSetCandidateWindow` place the candidate window from the
+  cursor rectangle.
+
+The message handler reads composition strings through one function pointer that defaults to
+`ImmGetCompositionStringW`. Tests under Wine, which has no active IME, replace it and send the
+`WM_IME_*` messages directly. TSF is Phase 10a.
+
+## 6. Retained UI
+
+### 6.1 Split across layers
+
+| Layer | Content |
+| :--- | :--- |
+| `render_2d` (L3) | node tree, styles, layout, hit testing, focus and navigation, drawing into the batcher; emits a UI event queue. Gains `platform` (L0) in its `DEPS` for window events and `setTextInput` |
+| `runtime` (L4) | loads UI documents (JSON, schema-validated like scenes), binds node properties to ECS and script values, turns UI events into actions or script calls, locale string tables |
+| `agent_mcp` (L5) | `ui_describe` (node ids, roles, text, rects, focus) and `ui_activate` (activate a node by id) for agent-driven tests, in the spirit of Charter §21.2 |
+
+### 6.2 Nodes and layout
+
+Node kinds: `box`, `text`, `image`, `button`, `toggle`, `slider`, `text_field`, `list` (virtualized
+rows) and `scroll`. Layout is an in-house flexbox subset: row or column, padding, gap,
+main/cross alignment, `grow`, min/max size and absolute overlay. It runs once per dirty subtree.
+Units are logical pixels times the window's content scale (`ResizeEvent::scale`). Snapping to
+whole pixels happens after scaling, so 1 px borders stay sharp.
+
+### 6.3 Input
+
+- **Pointer**: hit test in reverse paint order; hover, press and release with capture.
+- **Keyboard**: one focused node. Tab and Shift+Tab move in document order. Text fields consume
+  text and IME events (§5).
+- **Gamepad**: spatial navigation picks the nearest focusable node in the pressed direction,
+  weighted by alignment. A node may name explicit neighbors.
+- UI input is routed before gameplay actions. A consumed event does not reach the `ActionMapper`.
+
+### 6.4 Determinism and replay
+
+The UI is not part of simulation state. A UI interaction enters the journal as the action or
+command it produces at the tick boundary, never as pointer coordinates. Replay therefore does not
+depend on layout, resolution or fonts. The existing input-replay tests gain a UI-driven case.
+
+## 7. Dear ImGui Debug Overlay
+
+- Pinned Dear ImGui 1.93.1 (MIT, approved 2026-12-15), private to a `kagami_debug_overlay`
+  target. The CMake option `KAGAMI_DEBUG_OVERLAY` defaults to ON unless `CMAKE_BUILD_TYPE` is
+  `Release`, so every non-release preset (dev, gcc-dev, asan, tsan, msvc-dev, mingw-cross,
+  profile) builds it without editing `CMakePresets.json`. With it OFF, the target, its sources and
+  the ImGui sources are not compiled.
+- The backend lives in `engine/render_2d/src/debug_overlay/`. `kagami_add_module` globs `src/`
+  recursively, so it excludes that directory the same way it excludes `src/win32/` and
+  `src/linux/`, and the overlay target adds it back. The backend sends ImGui's draw lists to the
+  §3.2 triangle mesh shader in Stage 7, maps platform events to ImGui IO, and uses `setTextInput`
+  for ImGui text fields.
+- Apps guard overlay use with `#if KAGAMI_DEBUG_OVERLAY`. Public headers contain no ImGui types.
+- First users: Mirror-0 frame stats and the Phase 7b residency counters.
+
+## 8. Gates
+
+All GPU gates run under Sync and GPU-AV validation with zero messages. Window and IME tests run on
+a private headless compositor, never the live desktop.
+
+| Gate | Test | Pass |
+| :--- | :--- | :--- |
+| G-compose | UI test card (solid colors, a gray ramp image, 25/50/75% alpha, white at alpha 1) over a 3D frame, SDR, HDR10 and scRGB readbacks | matches a CPU linear-light composite within 1 code value (8-bit SDR, 10-bit PQ) or 1e-3 (scRGB); white at alpha 1 decodes to `paperWhiteNits` ± 1 %; blending encoded values fails the test by construction |
+| G-text | Latin 12/16/32 px, CJK 12/14/24 px, Arabic, Hebrew, mixed-direction paragraphs | geometry: without the coverage remap, FLIP ≤ 0.05 *(calibrate)* against a CPU 16×16-supersampled rasterization of the `hb-draw` outlines, blended linearly; weight: with the remap, mean stem coverage within 5 % of the same reference blended in sRGB space |
+| G-layout | paragraph layout and UAX #14 | `LineBreakTest.txt` passes; bidi line reorder cases; caret and hit-test round trips |
+| G-ime | mock compositor with `zwp_text_input_manager_v3` sending preedit, commit and delete sequences; headless sway with a scripted `input-method-v2` client when available; IMM32 under Wine with injected `WM_IME_*` messages (§5.3) | field contents and caret match the expected sequence; cursor rectangle and surrounding text are sent; the live Hyprland check is opt-in |
+| G-ui | layout, hit testing, focus, gamepad navigation, MCP `ui_describe`/`ui_activate`, replay | unit tests pass; a UI-driven replay matches its recorded hashes |
+| G-strip | release build | a CTest in release builds scans every built executable and library with a CMake script (`file(STRINGS)`), so it runs on Linux and MSVC alike: no `ImGui` or `imgui` strings |
+| G-budget | 5,000 quads and 2,000 glyphs at 1440p | stages 7+8 ≤ 0.2 ms on RX 7900 XT *(calibrate)*, inside rendering.md §12's 1.3 ms post line plus RFC 0001's 1.5 ms ceiling |
+| VLM | UI composition and CJK/RTL text captures in SDR, plus false-color HDR captures | no visible artifacts |
+
+## 9. Milestones
+
+| Milestone | Content | Gates |
+| :--- | :--- | :--- |
+| U0 | `OverlayRecorder`, `UIColorAndAlpha`, linear composite, `paperWhiteNits`, menu-only frames; quad batcher with solid, image and rounded kinds | G-compose |
+| U1 | Atlas upload, MSDF quads, coverage remap, paragraph layout, libunibreak line breaking | G-text, G-layout |
+| U2 | `TextInputEvent`, Wayland `text-input-v3`, Win32 IMM32, mock compositor support; `text_field` | G-ime |
+| U3 | Retained UI tree, layout, input routing, gamepad navigation; runtime documents, bindings, string tables; MCP `ui_describe`/`ui_activate` | G-ui |
+| U4 | Dear ImGui overlay and the release strip check | G-strip |
+| U5 | Budget, VLM gate, external audit, docs, README | G-budget, VLM |
+
+U0 touches only `encodeMain` and `FrameTarget` in the renderer, so it can land while Phase 7b
+works on Stage 3. U2 (platform) can run in parallel with U1. U4's draw path can too, but its
+ImGui text-input hookup follows U2.
+
+## 10. Decisions
+
+Signed off by the owner on 2026-12-16. Each can still be reversed before its milestone starts.
+1. `renderer` and `render_2d` meet through a `render_graph` recorder callback in one frame graph
+   (§2.1).
+2. UI is authored in sRGB and composited in linear light with a luminance-based coverage remap
+   for text weight (§2.2).
+3. Mesh shaders draw UI and ImGui geometry. The RHI gains no vertex-input draw (§3.2).
+4. Layout is an in-house flexbox subset, with no Yoga dependency (§6.2).
+5. UI interactions enter replay as the actions they produce (§6.4).
+6. IMM32 on Windows in Phase 8, TSF in Phase 10a (§5.3).
+
+**Dependency**: libunibreak (zlib) for UAX #14 line breaking, approved by the owner 2026-12-16 (§4.3).
