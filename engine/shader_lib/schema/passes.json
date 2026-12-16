@@ -494,6 +494,11 @@
           "doc": "gSampledTextures3D slot of the previous frame's froxel fog NEE bands, with fogSource."
         },
         {
+          "name": "fogSourceIndirect",
+          "type": "uint32",
+          "doc": "gSampledTextures3D slot of the previous frame's froxel fog indirect bands, with fogSource."
+        },
+        {
           "name": "staging",
           "type": "address",
           "pointee": "CacheStaging",

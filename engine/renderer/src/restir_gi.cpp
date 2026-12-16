@@ -221,7 +221,9 @@ void Renderer::Impl::declareIndirectLighting() {
                     .fogSourceDirection =
                         fogHistory ? c.device().sampledIndex(c.texture(ids.fogHistoryDirection))
                                    : gpu::kNoFogVolume,
-                    .padding = 0,
+                    .fogSourceIndirect =
+                        fogHistory ? c.device().sampledIndex(c.texture(ids.fogHistoryIndirect))
+                                   : gpu::kNoFogVolume,
                     .staging = device->bufferAddress(c.buffer(ids.cacheStaging))});
                 // One training path per 8x8 tile (backed by 2-level coarse fallback), 8x8 tiles/wg.
                 c.commands().dispatch((frameExtent.width + 63) / 64, (frameExtent.height + 63) / 64,
@@ -231,6 +233,7 @@ void Renderer::Impl::declareIndirectLighting() {
         if (fogHistory) {
             pass.read(ids.fogHistory, rg::Access::SampledRead, kCompute);
             pass.read(ids.fogHistoryDirection, rg::Access::SampledRead, kCompute);
+            pass.read(ids.fogHistoryIndirect, rg::Access::SampledRead, kCompute);
         }
         ids.radianceCache = pass.write(ids.radianceCache, rg::Access::StorageWrite, kCompute);
         ids.cacheStaging = pass.write(ids.cacheStaging, rg::Access::StorageWrite, kCompute);

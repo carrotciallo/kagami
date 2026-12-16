@@ -478,18 +478,26 @@ sky pixels already include it.
   point, 2 NEE samples from the direct-light sampler with their shadow rays (which include the
   fog's transmittance), plus one indirect ray, drawn half from the phase function towards the
   camera and half uniformly (one-sample MIS: the camera source and the bands both keep weights
-  of at most 2; the phase alone gave the bands weights up to 6.4 backwards at g = 0.6). That ray takes a free-flight distance in the
-  medium: if it scatters before its hit, it reads the previous frame's source there (multiple
+  of at most 2; the phase alone gave the bands weights up to 6.4 backwards at g = 0.6). That ray
+  takes a free-flight distance in the medium: if it scatters before its hit, it reads the previous frame's source there (multiple
   scattering through feedback); otherwise it takes the hit's direct light plus the radiance cache,
   or the environment on a miss. A point behind its pixel's surface whose segment to the camera
   first meets the back face of a one-sided surface is inside a solid or under the ground, in its
   shadow: it moves just outside that surface, so lookups beside the surface (trilinear, or
   clamped to the frustum edge) read lit air. Without this, the shadowed cells darkened the GI
-  lookups next to the ground.
+  lookups next to the ground. A point behind its pixel's surface but still in the surface's
+  slice is redrawn between the slice start and the surface: the camera only integrates that part
+  of the slice, and behind a wall the rest is other air (outdoors, in sunlight, behind the
+  gallery fog room's walls).
 - **Temporal blend**: `max(1/n, 0.05)` against the previous frame's source, `n` the frames in the
   history (a young history averages its frames, which speeds up the multiple-scattering
-  build-up), reprojected through `prevViewProjection`; rejected outside the previous froxel
-  volume and on history resets.
+  build-up), reprojected through `prevViewProjection` from the middle of the cell's slice (along
+  the jittered ray); rejected outside the previous froxel volume and on history resets. Read at
+  the jittered depth, the trilinear history blended in the next slice. Behind a wall that slice is
+  other air, and in the gallery fog room the sunlit air outside leaked into the wall cells' history
+  at 95 % a frame. It was the "+10 left of the shaft" and the bright creases. Decomposed against
+  `reference_pt` (camera-segment scattering only, sun NEE only), the camera column left of the
+  shaft carried 14 to 18 SDR levels of sunlight that the reference does not have.
 - **Hidden froxels** (`fog_tiles`, before `fog_inject`): per froxel column, the farthest surface
   over its pixels, unprojected from the depth buffer (sky: infinite). A froxel more than one slice
   behind the farthest surface of its 3×3 column neighborhood cannot reach the camera, but GI,
@@ -497,15 +505,16 @@ sky pixels already include it.
   frame in 4 (phase per slice, so whole waves skip) at a 0.2 blend, the same convergence time,
   and carries the reprojected history on the other frames.
 - **Integration** (`fog_integrate`): front to back per froxel column, into in-scattering and
-  transmittance at each slice's far end. Each slice's source is filtered over the 5×5 columns
+  transmittance at each slice's far end. `dn_stabilize` (Temporal) and `spatial` (Mean) apply it
+  to surfaces and the sky. Beyond 100 m the transmittance is the closed form and the
+  in-scattering continues with the last slice's source. This is the only path for god rays.
+  Each slice's source is filtered over the 5×5 columns
   around it (binomial weights). The blended history still carries per-frame noise at its alpha,
   and in the gallery fog room it showed on the walls as froxel-sized blotches. It is independent
   of the per-froxel sample count (16 NEE samples or 8 indirect rays changed nothing), so it is
   filtered rather than sampled away. The wall blotches (band-pass 3–24 px of Temporal256 minus
   Converge) drop from 0.83 / 1.21 to 0.57 / 0.66 SDR levels on the left / back wall (0.40 / 0.46
-  without fog scattering). The M7 gate moves from 0.054 to 0.055, and the pass gains 0.015 ms. `dn_stabilize` (Temporal) and `spatial` (Mean) apply it
-  to surfaces and the sky. Beyond 100 m the transmittance is the closed form and the
-  in-scattering continues with the last slice's source. This is the only path for god rays.
+  without fog scattering). The M7 gate moves from 0.054 to 0.055, and the pass gains 0.015 ms.
 - **Lit by the fog**: GI hits and misses, and specular-trace segments, add the segment's
   in-scattering `(1 − T) · S`. `S` is the froxel source at the point that splits the segment's
   in-scattering in half; points outside the frustum clamp to its edge. Multiple-scattering
@@ -514,8 +523,8 @@ sky pixels already include it.
   the band-1 vector with the same band 1, exact for a single directional light. The rest (indirect
   and multiple scattering) is its band-1 lobe `l0 + g · b · u`. Band 1 flattens a forward peak
   (multiple scattering of a sun the camera faces), so where the exact rest towards the camera
-  exceeds the lobe's value along the view, the whole lobe scales up to it; it never scales down.
-  The color is the camera source's. Measured against Converge (gallery view 10 at Temporal256,
+  exceeds the lobe's value along the view, the whole lobe scales up towards it, by at most 2; it
+  never scales down. The color is the camera source's. Measured against Converge (gallery view 10 at Temporal256,
   M7 gate High / Medium, M7 lit from behind the camera, High):
 
   | rest read by the lookups | view 10 RMSE / bias | M7 gate | M7 backlit |
@@ -524,22 +533,35 @@ sky pixels already include it.
   | band-1 lobe | 7.20 / +1.03 | 0.101 / 0.103 | 0.122 |
   | band-1 lobe, scaled up to the camera value | 8.22 / +3.07 | 0.057 / 0.058 | 0.120 |
 
+  After the history leak fix and the rest in the cache (below), with the 5×5 integration filter:
+
+  | rest read by the lookups | view 10 RMSE / bias | M7 gate | M7 backlit |
+  |---|---|---|---|
+  | band-1 lobe | 4.35 / +0.07 | 0.100 / 0.101 | – |
+  | scaled up to the camera value, at most 1.5× | 5.42 / +2.88 | 0.065 / 0.067 | – |
+  | scaled up to the camera value, at most 2× (current) | 5.67 / +3.23 | 0.056 / 0.057 | 0.118 |
+  | scaled up to the camera value, uncapped | 5.93 / +3.57 | 0.058 / 0.059 | – |
+
   The camera value overstates the rest in every other direction: the gallery fog room (closed,
   albedo 0.9) shows it as scattered light 5.4 SDR levels too bright on walls and ceiling. The
   plain lobe fixes that but loses the M7 forward peak, which compounds through the
   multiple-scattering feedback (−4.3 levels, not warm-up: 256 frames gain 0.6). Lobes with the
   peak of a single light (the NEE model) or of one more phase convolution measured no better;
   a residual lobe around the view (`(cameraRest − lobe(view)) · (1 + u·view) / 2`) scores
-  view 10 8.00 but leaves the gate 0.0014 from its limit.
+  view 10 8.00 but leaves the gate 0.0014 from its limit. With the leak gone, the plain lobe is
+  close to the reference in the gallery room and the camera-value scaling is what keeps the M7
+  forward peak: the two views still pull apart, and the cap at 2 is the compromise.
 - **Fog-lit surfaces** (`cache_update`, §5.1): each training segment is attenuated by the fog and
-  adds the NEE part of the previous frame's froxel source along it, so the cache, and through it
-  the fog's own indirect rays and every secondary GI bounce, holds the light that sunlit fog
+  adds the previous frame's froxel source along it, so the cache, and through it the fog's own
+  indirect rays and every secondary GI bounce, holds the light that sunlit fog
   throws onto surfaces. Decomposing the backlit M7 view against `reference_pt` traced its largest
-  gap to this light (fog → ground → fog), which the cache left out. The rest of the source stays
-  out: through the fog ↔ cache feedback loop its error compounds, and in the gallery fog room
-  (albedo 0.9, white walls) it overshot to RMSE 15.4 at 256 frames. Gallery view 10 RMSE against
-  Converge: Temporal64 10.51 → 9.09, Temporal256 9.69 → 9.07. `cache_update` +0.03 ms. The M7
-  gate cannot show it: at 128×96 the cache trains 192 paths a frame.
+  gap to this light (fog → ground → fog), which the cache left out. The NEE part came first
+  (Temporal64 10.51 → 9.09, `cache_update` +0.03 ms). The rest (indirect and multiple scattering)
+  overshot to RMSE 15.4 through the fog ↔ cache loop when it was measured with the history leak
+  above. With the leak fixed, the surfaces of the gallery room were 10 SDR levels too dark
+  without the rest in the cache. Taking it in brings view 10 Temporal256 from 8.13 to 5.67
+  (bias −5.7 → +3.2) at no measurable cost. The M7 gate cannot show it: at 128×96 the cache
+  trains 192 paths a frame.
 - **Converge** frames skip the froxel passes; `reference_pt` traces the fog itself (§3.3).
 - **Cost** (RX 7900 XT, `kagami_mirror0 --perf`, fog 0.03/m): `fog_tiles` 0.02 ms, `fog_inject`
   0.69 ms (0.82 ms without the hidden-froxel rate; in this view hidden froxels cost 0.18 ms at the
