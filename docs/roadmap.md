@@ -257,6 +257,8 @@ A recorded LLM-driven session (Claude over stdio, `kagami_mirror0 --offscreen --
 
 **Goal**: Scale geometry, acceleration structures, and GPU memory cleanly to the 8 GB baseline.
 
+**Design**: [geometry.md](./geometry.md) (draft, awaiting owner sign-off; milestones B0–B6).
+
 - Two-phase Hi-Z occlusion culling; runtime GPU cluster-LOD selection; raster/BLAS LOD ray-origin offset verification (Charter §9.3).
 - TLAS residency tiers and BLAS LODs (Charter §9.2); async BLAS refit/TLAS build tuned with timestamps.
 - Streaming v1: `io_uring` (via `liburing` under its MIT option, or raw syscalls) / `IoRing`, VisBuffer-driven texture residency feedback, VMA per-category budgets and eviction.
@@ -267,7 +269,7 @@ A recorded LLM-driven session (Claude over stdio, `kagami_mirror0 --offscreen --
 - Camera-rotation test shows no shadow/reflection popping from TLAS residency changes (automated FLIP over a rotation path).
 - Streaming eviction under an artificially lowered VMA budget: completes without OOM and residency falls back within budget.
 
-**Dependencies to approve**: `liburing` (MIT option) if used.
+**Dependencies**: approved 2026-12-15 — `liburing` (MIT option; only the library sources are built).
 
 ---
 
@@ -275,6 +277,8 @@ A recorded LLM-driven session (Claude over stdio, `kagami_mirror0 --offscreen --
 
 **Goal**: The text and UI every 3D game needs. Pure 2D, HD-2D and Box2D are deferred to engine v2
 (below).
+
+**Design**: [ui.md](./ui.md) (draft, awaiting owner sign-off; milestones U0–U5).
 
 - `render_2d` Quad Batcher and bindless atlases for UI, Stage 7/8 linear-light UI composition (`PaperWhiteNits` scaling, premultiplied alpha before single output encode).
 - HarfBuzz shaping + SheenBidi + `hb-draw` outlines into msdfgen core (no FreeType); **bundled asset font fallback chains** (avoiding system `fontconfig` for cross-platform shipping consistency and sanitizer hygiene); on-demand MSDF atlas; IME (`text-input-v3`, IMM/TSF).
@@ -285,7 +289,8 @@ A recorded LLM-driven session (Claude over stdio, `kagami_mirror0 --offscreen --
 - CJK + RTL shaping and on-demand MSDF atlas render correctly (FLIP); `text-input-v3` preedit/commit verified automatically (headless `sway` + scripted `input-method-v2` when available, or protocol-level mock test + opt-in live Hyprland verification; Windows IMM/TSF verified in Phase 10a).
 - **VLM self-verification gate**: multimodal model inspects linear-light UI composition and CJK/RTL MSDF text captures for visual artifacts.
 
-**Dependencies**: approved 2026-12-15 — HarfBuzz `15.2.0` (Old MIT), SheenBidi `v3.0.0` (Apache-2.0), msdfgen `v1.13.1` core (MIT), Dear ImGui (MIT), and SIL OFL-1.1 for bundled fonts (AGENTS.md §3.4).
+**Dependencies**: approved 2026-12-15 — HarfBuzz `15.2.0` (Old MIT), SheenBidi `v3.0.0` (Apache-2.0), msdfgen `v1.13.1` core (MIT), Dear ImGui (MIT), and SIL OFL-1.1 for bundled fonts (AGENTS.md §3.4); libunibreak (zlib) approved 2026-12-16 for
+UAX #14 line breaking.
 
 **Progress (2026-12-15)**: text shaping and the glyph atlas are in `engine/render_2d`, CPU side. `shapeLine` splits one UTF-8 line into SheenBidi bidi runs, script runs and per-character font-fallback runs and shapes each with HarfBuzz into positioned glyphs in visual order. `GlyphAtlas` renders glyphs on demand from their `hb-draw` outlines with msdfgen into a shelf-packed RGBA8 page and reports dirty regions for upload. Bundled fonts: Noto Sans, Noto Sans Arabic, Noto Sans Hebrew, and Noto Sans SC subset to GB2312 level 1 (`assets/fonts`). Unit tests cover Latin, CJK fallback, Arabic joining and RTL order, mixed-direction lines, combining marks, invalid UTF-8, MSDF inside/outside and atlas packing. **Next**: the quad batcher and atlas upload, Stage 7/8 UI composition, line breaking, IME, retained UI, the Dear ImGui overlay.
 
