@@ -78,6 +78,63 @@ PreparedSignal prepareSignal(uint texture, int2 pixel, int2 extent)
     return o;
 }
 
+// Pre-accumulation blur of the diffuse signal (§6.2): four rotated tangent-plane taps on the same
+// surface, radius 5 px for a new history down to 2.5 px after 16 frames, limited by the hit
+// distance. Less variance enters the history, so a pixel next to a crease no longer converges low
+// on its own few samples (#184). The raw moments and brightest neighbor stay unblurred for
+// antilag. A restarted (non-finite) center is 0 and stays unblurred. Blurring specular too cost
+// 0.07 SDR RMSE on the clearcoat and glass views.
+void preBlur(DenoiseTemporalParams p, DnSurface surface, uint2 pixel, float age, inout PreparedSignal d)
+{
+    if (d.restart || surface.roughness < kMirrorRoughness)
+    {
+        return;
+    }
+    FrameConstants* frame = p.frame;
+    float depth = length(surface.position);
+    float scale = projectedPixels(frame, 1.0, depth);
+    float radius = min(lerp(5.0, 2.5, saturate(age / 16.0)), max(1.5, scale * d.value.a));
+    float3 sum = d.value.rgb;
+    float weight = 1.0;
+    // A per-pixel, per-frame rotation turns the fixed pattern into noise the history averages out.
+    Random random = Random(pixel, frame.frameIndex, 37);
+    float angle = random.next() * 6.2831853;
+    float2 direction = float2(cos(angle), sin(angle));
+    // Taps lie in the tangent plane, so a grazing surface is not blurred along its depth.
+    float3 n = surface.normal;
+    float3 tangent = normalize(cross(abs(n.z) < 0.9 ? float3(0, 0, 1) : float3(0, 1, 0), n));
+    float3 bitangent = cross(n, tangent);
+    for (int i = 0; i < 4; ++i)
+    {
+        float2 offset = direction * (radius * sqrt((float(i) + 0.5) * 0.25));
+        // Golden-angle step (137.5°).
+        direction = -0.73736888 * direction + 0.67549029 * float2(-direction.y, direction.x);
+        float3 point = surface.position + (tangent * offset.x + bitangent * offset.y) / scale;
+        float4 clip = mul(frame.viewProjection, float4(point, 1.0));
+        if (clip.w <= 0.0)
+        {
+            continue;
+        }
+        // viewProjection includes the jitter: pixel p's surface projects to p + 0.5.
+        int2 q = int2(floor((clip.xy / clip.w * 0.5 + 0.5) * float2(frame.extent)));
+        if (any(q < 0) || any(q >= int2(frame.extent)) || all(q == int2(pixel)))
+        {
+            continue;
+        }
+        DnSurface t = currentGeometry(p.gbuffer, uint2(q));
+        float3 x = gStorageTextures[p.input.diffuse][uint2(q)].rgb;
+        if (!t.valid || !all(isfinite(x)))
+        {
+            continue;
+        }
+        float plane = abs(dot(n, t.position - surface.position));
+        float w = exp(-plane / (0.002 * depth)) * pow(saturate(dot(n, t.normal)), 64.0);
+        sum += w * x;
+        weight += w;
+    }
+    d.value.rgb = sum / weight;
+}
+
 // Variances are stored as standard deviations: an exposed luminance above ~256 squares past the
 // f16 maximum (65504), and signals reach kMaxSignal. The moments keep the deviation rather than
 // sqrt(m2), so the variance is not recovered by cancelling two rounded values.
@@ -260,6 +317,8 @@ void dnTemporalMain(uint3 id : SV_DispatchThreadID)
             fastIn.zw = fetchTaps(p.fastIn, specularTaps).zw;
         }
     }
+    float age = diffuseTaps.count > 0 ? fetchTaps(p.slowIn.diffuse, diffuseTaps).a : 0.0;
+    preBlur(p, current, id.xy, age, diffuseInput);
     // The histories hold the previous frame's pre-exposure: rescale luminances, and m2 by its square.
     float r = frame.exposureRatio;
     momentsIn *= float4(r, r * r, r, r * r);
