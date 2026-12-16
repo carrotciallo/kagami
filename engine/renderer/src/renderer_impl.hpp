@@ -447,6 +447,8 @@ struct Renderer::Impl {
     bool pipelinesReady = false;
     bool rrActive = false;
     bool rrRequested = false;
+    /// Temporal frames since the last moving instance or denoiser reset (dn_dynamic, denoise.cpp).
+    std::uint32_t framesSinceMoving = 0;
     rhi::SamplerHandle sampler;
     rhi::SamplerHandle clampSampler; ///< Linear, clamp to edge: sky LUTs and fog volumes.
     /// AcesParams of one display transform and output primaries (host-visible).
@@ -590,6 +592,7 @@ struct Renderer::Impl {
     /// Translucent instances of a real-time frame, back to front, after the VisBuffer buckets.
     std::vector<TranslucentDraw> translucentDraws;
     bool transmissiveInstances = false; ///< Sets gpu::kFrameTransmissive.
+    bool movingInstances = false;       ///< Some instance carries gpu::kInstanceMoving.
     /// FrameDesc::subsurface and some instance's material has gpu::kMaterialSubsurface (§14).
     bool subsurfacePass = false;
     /// GI sampling rate of this frame and of the frame that wrote the GI history (§5.2.1).
