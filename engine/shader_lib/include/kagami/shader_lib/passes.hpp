@@ -255,7 +255,7 @@ struct CacheUpdateParams {
     GBufferSlots gbuffer;
     std::uint32_t fogSource; ///< gSampledTextures3D slot of the previous frame's froxel fog source (docs/rendering.md §4.5), which training segments take their in-scattering from; kNoFogVolume without one.
     std::uint32_t fogSourceDirection; ///< gSampledTextures3D slot of the previous frame's froxel fog NEE bands, with fogSource.
-    std::uint32_t padding;
+    std::uint32_t fogSourceIndirect; ///< gSampledTextures3D slot of the previous frame's froxel fog indirect bands, with fogSource.
     DeviceAddress staging; ///< CacheStaging[kCacheSlots] (accumulated).
 };
 
@@ -265,7 +265,7 @@ static_assert(offsetof(CacheUpdateParams, frame) == 0);
 static_assert(offsetof(CacheUpdateParams, gbuffer) == 8);
 static_assert(offsetof(CacheUpdateParams, fogSource) == 28);
 static_assert(offsetof(CacheUpdateParams, fogSourceDirection) == 32);
-static_assert(offsetof(CacheUpdateParams, padding) == 36);
+static_assert(offsetof(CacheUpdateParams, fogSourceIndirect) == 36);
 static_assert(offsetof(CacheUpdateParams, staging) == 40);
 static_assert(sizeof(CacheUpdateParams) <= kPushConstantSize);
 
@@ -1060,7 +1060,7 @@ inline constexpr std::array<reflect::FieldInfo, 6> kCacheUpdateParamsFields{{
     {.name = "gbuffer", .kind = reflect::FieldKind::Struct, .offset = 8, .size = 20, .count = 0, .type = &kGBufferSlotsInfo},
     {.name = "fogSource", .kind = reflect::FieldKind::UInt32, .offset = 28, .size = 4, .count = 0},
     {.name = "fogSourceDirection", .kind = reflect::FieldKind::UInt32, .offset = 32, .size = 4, .count = 0},
-    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 36, .size = 4, .count = 0},
+    {.name = "fogSourceIndirect", .kind = reflect::FieldKind::UInt32, .offset = 36, .size = 4, .count = 0},
     {.name = "staging", .kind = reflect::FieldKind::Address, .offset = 40, .size = 8, .count = 0},
 }};
 inline constexpr reflect::TypeInfo kCacheUpdateParamsInfo{.name = "CacheUpdateParams", .size = 48, .alignment = 8, .fields = kCacheUpdateParamsFields};

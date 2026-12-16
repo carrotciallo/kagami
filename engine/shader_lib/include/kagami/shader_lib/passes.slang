@@ -139,7 +139,7 @@ struct CacheUpdateParams
     GBufferSlots gbuffer;
     uint fogSource;
     uint fogSourceDirection;
-    uint padding;
+    uint fogSourceIndirect;
     CacheStaging* staging;
 };
 

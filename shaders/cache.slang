@@ -7,8 +7,8 @@
 //   cold cache trains on full paths instead of one bounce deep. Every vertex the path left deposits
 //   its estimate of the indirect diffuse radiance it sends back, reflected and, for thin-walled
 //   diffuse transmitters, transmitted from behind (§3.1): zero, still counted, when it followed the
-//   specular lobe. Training segments carry the froxel fog (§4.5): its attenuation and the NEE
-//   part of the previous frame's in-scattering.
+//   specular lobe. Training segments carry the froxel fog (§4.5): its attenuation and the
+//   previous frame's in-scattering.
 // - cache_resolve: one thread per slot folds the staging sums into an EMA capped at
 //   kCacheMaxSamples, clears them, and evicts slots unused for kCacheEvictFrames frames.
 
@@ -123,9 +123,9 @@ void cacheUpdate<let kGlass : bool>(uint3 id)
             // frame's froxel volume (this frame's comes after the cache, from fog_inject).
             float reach = found ? x.distance : kSkyDistance;
             path[k].transmittance = fogTransmittance(frame, origin, direction, reach);
-            path[k].inScattered = fogAlongIn(frame, gUpdate.fogSource, gUpdate.fogSourceDirection, kNoFogVolume,
-                                             frame.exposure / frame.exposureRatio, origin, direction, reach,
-                                             float3(0.0));
+            path[k].inScattered =
+                fogAlongIn(frame, gUpdate.fogSource, gUpdate.fogSourceDirection, gUpdate.fogSourceIndirect,
+                           frame.exposure / frame.exposureRatio, origin, direction, reach, float3(0.0));
         }
         if (!found)
         {

@@ -148,13 +148,18 @@ float fogNeeToward(float g, float4 bands, float3 u)
     return bands.w * lerp(1.0, 4.0 * kPi * hgPhase(g, dot(u, bands.xyz) / length1), share);
 }
 
+// Largest factor fogSourceToward scales the rest lobe by to meet the camera value. Without a cap
+// the gallery fog room's rest overshoots (Temporal256 RMSE 5.93 against 5.67); 1.5 fails the M7
+// gate (0.065).
+static const float kFogRestMaxScale = 2.0;
+
 // The fog source that leaves a froxel back along a ray of direction `u` (§4.5), from its source
 // towards the camera `camera` along `view` and the luminance bands (xyz: band-1 vector b, w: band 0
 // l0) of its NEE light `nee` and of its indirect light `indirect`: the NEE part takes its lobe
 // towards u (fogNeeToward); the rest (indirect and multiple scattering) is the band-1 lobe
 // l0 + g b.u of the phase function. Band 1 flattens a forward peak, so where the exact rest
-// towards the camera exceeds the lobe's value along `view`, the lobe scales up to meet it. The
-// color is the camera source's. `neeOnly` leaves the rest out.
+// towards the camera exceeds the lobe's value along `view`, the lobe scales up towards it, by at
+// most kFogRestMaxScale. The color is the camera source's. `neeOnly` leaves the rest out.
 float3 fogSourceToward(float g, float3 camera, float4 nee, float4 indirect, float3 view, float3 u, bool neeOnly)
 {
     float l = luminance(camera);
@@ -170,7 +175,7 @@ float3 fogSourceToward(float g, float3 camera, float4 nee, float4 indirect, floa
         float cameraRest = l - fogNeeToward(g, nee, view);
         if (atView > 0.0 && cameraRest > atView)
         {
-            rest *= cameraRest / atView;
+            rest *= min(cameraRest / atView, kFogRestMaxScale);
         }
     }
     return camera * ((rest + fogNeeToward(g, nee, u)) / l);

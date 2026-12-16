@@ -10,7 +10,8 @@
 //   which the camera column integrates, and the luminance bands 0 and 1 of albedo times the NEE
 //   light and of albedo times the indirect light, which turn it towards other directions
 //   (common/fog.slang fogSourceToward: GI, specular and multiple-scattering lookups). Points
-//   inside solids move in front of them. All blend into the reprojected history with weight 1 / n
+//   behind their pixel's surface in its slice, or inside solids, move in front of them. All
+//   blend into the history reprojected from the middle of the cell's slice, with weight 1 / n
 //   over its first frames, then kFogHistoryAlpha; points outside the previous frustum or range
 //   restart. Froxels more than a slice behind the farthest surface of their 3x3 column
 //   neighborhood (fog_tiles) are hidden from the camera but still feed the GI, specular and
@@ -139,7 +140,10 @@ void fogInjectMain(uint3 id : SV_DispatchThreadID)
     float3 direction = cameraRay(frame, uv * float2(frame.extent));
     float3 p = direction * froxelDistance(float(id.z) + jitter.z);
     float3 uvw = float3(0.0);
-    bool reprojected = gParams.historyValid != 0 && previousFroxel(frame, p, uvw);
+    // The history is read at the middle of the slice: at the jittered depth, the trilinear read
+    // would blend in the next slice, behind a wall the air outside it.
+    bool reprojected = gParams.historyValid != 0 &&
+                       previousFroxel(frame, direction * froxelDistance(float(id.z) + 0.5), uvw);
     float alpha = kFogHistoryAlpha;
     if (reprojected && id.z > 0 && froxelDistance(float(id.z) - 1.0) > farthestSurface(id.xy, grid.xy))
     {
@@ -167,8 +171,14 @@ void fogInjectMain(uint3 id : SV_DispatchThreadID)
     {
         float2 ndc = (float2(pixel) + 0.5) / float2(frame.extent) * 2.0 - 1.0;
         float4 q = mul(frame.inverseViewProjection, float4(ndc, depth, 1.0));
+        float surface = length(q.xyz / q.w);
+        float surfaceSlice = froxelSlice(surface);
         float3 front;
-        if (length(p) > length(q.xyz / q.w) && insideSolid(frame, p, -direction, front))
+        if (length(p) > surface && surfaceSlice > float(id.z))
+        {
+            p = direction * froxelDistance(float(id.z) + jitter.z * (surfaceSlice - float(id.z)));
+        }
+        else if (length(p) > surface && insideSolid(frame, p, -direction, front))
         {
             p = front;
         }
