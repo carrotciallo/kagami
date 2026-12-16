@@ -491,8 +491,10 @@ sky pixels already include it.
   gallery fog room's walls).
 - **Temporal blend**: `max(1/n, 0.05)` against the previous frame's source, `n` the frames in the
   history (a young history averages its frames, which speeds up the multiple-scattering
-  build-up), reprojected through `prevViewProjection` from the middle of the cell's slice (along
-  the jittered ray); rejected outside the previous froxel volume and on history resets. Read at
+  build-up), reprojected through `prevViewProjection` from the center of the froxel;
+  rejected outside the previous froxel volume and on history resets. Only the lighting sample
+  is jittered. Reprojecting along the jittered ray mixed neighboring columns on every frame,
+  even with a stationary camera, spreading the shaft into shadow. Read at
   the jittered depth, the trilinear history blended in the next slice. Behind a wall that slice is
   other air, and in the gallery fog room the sunlit air outside leaked into the wall cells' history
   at 95 % a frame. It was the "+10 left of the shaft" and the bright creases. Decomposed against
@@ -508,13 +510,26 @@ sky pixels already include it.
   transmittance at each slice's far end. `dn_stabilize` (Temporal) and `spatial` (Mean) apply it
   to surfaces and the sky. Beyond 100 m the transmittance is the closed form and the
   in-scattering continues with the last slice's source. This is the only path for god rays.
-  Each slice's source is filtered over the 5×5 columns
-  around it (binomial weights). The blended history still carries per-frame noise at its alpha,
-  and in the gallery fog room it showed on the walls as froxel-sized blotches. It is independent
-  of the per-froxel sample count (16 NEE samples or 8 indirect rays changed nothing), so it is
-  filtered rather than sampled away. The wall blotches (band-pass 3–24 px of Temporal256 minus
-  Converge) drop from 0.83 / 1.21 to 0.57 / 0.66 SDR levels on the left / back wall (0.40 / 0.46
-  without fog scattering). The M7 gate moves from 0.054 to 0.055, and the pass gains 0.015 ms.
+  A 5×5 binomial filter suppresses froxel-sized blotches on walls. Within each slice, discard
+  taps whose camera-source luminance differs from the center by more than a factor of five,
+  then renormalize. This keeps the filter from spreading bright shafts across shadow edges.
+  A tighter 3:1 cutoff raised the back-wall blotch score to 0.60. No extra volume is needed.
+
+  Gallery view 10 at 1920×1080, Temporal256 minus Converge4096 in SDR levels. The edge is
+  the 16×16 mean at (x=940, y=600); wall scores are the 3–24 px band-pass standard deviations.
+
+  | history ray / filter | edge | RMSE | left / back wall |
+  |---|---:|---:|---:|
+  | jittered / binomial | +22.3 | 5.67 | 0.48 / 0.57 |
+  | jittered / none | +19.8 | 5.61 | 0.49 / 0.65 |
+  | centered / binomial | +16.1 | 5.49 | 0.47 / 0.55 |
+  | centered / none | +8.6 | 5.45 | 0.52 / 0.88 |
+  | centered / 5:1 binomial | +11.2 | 5.45 | 0.47 / 0.55 |
+
+  At Temporal64 the edge improves from +15.5 to +2.4, but whole-frame RMSE rises from
+  6.74 to 6.88. At Temporal256 the point at (x=700, y=600) moves from +5.1 to +4.5.
+  M7 mean FLIP is 0.05509 / 0.05505 (High / Medium), 0.11534 backlit (High). On the
+  RX 7900 XT, `fog_integrate` moves from 0.036 to 0.060 ms.
 - **Lit by the fog**: GI hits and misses, and specular-trace segments, add the segment's
   in-scattering `(1 − T) · S`. `S` is the froxel source at the point that splits the segment's
   in-scattering in half; points outside the frustum clamp to its edge. Multiple-scattering
@@ -533,13 +548,14 @@ sky pixels already include it.
   | band-1 lobe | 7.20 / +1.03 | 0.101 / 0.103 | 0.122 |
   | band-1 lobe, scaled up to the camera value | 8.22 / +3.07 | 0.057 / 0.058 | 0.120 |
 
-  After the history leak fix and the rest in the cache (below), with the 5×5 integration filter:
+  After the depth history fix and the rest in the cache (below), before centering the history
+  ray and gating the 5×5 filter:
 
   | rest read by the lookups | view 10 RMSE / bias | M7 gate | M7 backlit |
   |---|---|---|---|
   | band-1 lobe | 4.35 / +0.07 | 0.100 / 0.101 | – |
   | scaled up to the camera value, at most 1.5× | 5.42 / +2.88 | 0.065 / 0.067 | – |
-  | scaled up to the camera value, at most 2× (current) | 5.67 / +3.23 | 0.056 / 0.057 | 0.118 |
+  | scaled up to the camera value, at most 2× | 5.67 / +3.23 | 0.056 / 0.057 | 0.118 |
   | scaled up to the camera value, uncapped | 5.93 / +3.57 | 0.058 / 0.059 | – |
 
   The camera value overstates the rest in every other direction: the gallery fog room (closed,
