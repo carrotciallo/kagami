@@ -21,12 +21,21 @@ namespace {
 constexpr auto kCompute = rg::ShaderStages::Compute;
 constexpr rg::ResourceState kSampled{.access = rg::Access::SampledRead, .stages = kCompute};
 
+constexpr platform::Extent gridExtent(FogGrid grid) {
+    switch (grid) {
+    case FogGrid::Medium:
+        return {gpu::kFroxelWidth / 2, gpu::kFroxelHeight / 2};
+    case FogGrid::High:
+        return {gpu::kFroxelWidth, gpu::kFroxelHeight};
+    case FogGrid::Ultra:
+        return {gpu::kFroxelWidth * 2, gpu::kFroxelHeight * 2};
+    }
+    return {gpu::kFroxelWidth, gpu::kFroxelHeight}; // Unreachable: GCC warns without a return.
+}
+
 } // namespace
 
-FogResources::FogResources(FogGrid grid)
-    : extent(grid == FogGrid::Medium
-                 ? platform::Extent{gpu::kFroxelWidth / 2, gpu::kFroxelHeight / 2}
-                 : platform::Extent{gpu::kFroxelWidth, gpu::kFroxelHeight}) {}
+FogResources::FogResources(FogGrid grid) : extent(gridExtent(grid)) {}
 
 Result<void> Renderer::Impl::prepareFog(bool enabled, bool reset, gpu::FrameConstants& constants) {
     fog.active = enabled;

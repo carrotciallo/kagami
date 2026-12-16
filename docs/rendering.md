@@ -464,14 +464,23 @@ sky pixels already include it.
 
 ### 4.5 Froxel volumetric fog (quality-gated)
 
-- **Grid**: default High at 160×90×64, or Medium at 80×45×64. Select the grid at renderer
-  creation (`RendererDesc::fogGrid`, or `kagami_mirror0 --fog-grid high|medium`). Both use the
-  same slice distribution out to 100 m:
+- **Grid**: default High at 160×90×64, Medium at 80×45×64, or Ultra at 320×180×64. Select the
+  grid at renderer creation (`RendererDesc::fogGrid`, or `kagami_mirror0 --fog-grid
+  ultra|high|medium`). All use the same slice distribution out to 100 m:
   `distance(w) = s · ((1 + R/s)^{w/N} − 1)` with `s = 1 m`, `R = 100 m`. Each froxel stores
   its source towards the camera, `albedo · ∫ p L_in` (exposed; alpha: frames in its history),
   and the luminance bands 0 and 1 of `albedo · L_in` from its NEE samples (xyz: band-1 vector,
   w: band 0) and from its indirect ray (the indirect and multiple scattering), each in a
   ping-pong Rgba16F volume (the indirect bands: 14.7 MB for both at High).
+  Ultra quarters the screen footprint of a froxel, which mainly sharpens shaft edges. In the
+  gallery fog room (Temporal256 against the 4096-frame Converge reference) it scores RMSE 4.59
+  (+1.87) against High's 4.71 (+2.01); the shaft's left edge drops from +9.8 to +6.9 SDR levels,
+  with the wall blotches unchanged (0.47 / 0.56). Temporal64 is unchanged (6.03 against 6.01).
+  It costs `fog_inject` 2.62 ms (High 0.78 ms), `fog_integrate` 0.14 ms (0.06 ms) and 157 MiB
+  more texture memory (210 MiB in that scene) on the RX 7900 XT; the M7 gate scores 0.0543 and
+  backlit 0.107. Doubling the slices to 128 changed the edge by 0.3 levels and was dropped;
+  without the source filter the Ultra edge reaches +5.0, the rest of the gap being the froxel
+  footprint itself.
 - **Participating medium**: the `Fog` resource (density, height falloff, albedo, Henyey–Greenstein
   `g`). The extinction is the closed form of §3.3 everywhere; only the in-scattering is volumetric.
 - **In-scattering** (`fog_inject`, after `cache_resolve`): per froxel per frame, at a jittered
@@ -2004,7 +2013,7 @@ gate fails is not offered.
 | Setting | Low | Medium | High | Ultra | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | ReSTIR GI rate (§5.2.1) | Quarter | Checkerboard | Full | Full | Built (`qualityGiRate`) |
-| Froxel fog grid (§4.5) | 80×45×64 | 80×45×64 | 160×90×64 | 160×90×64 | Low uses the Medium grid until fog switch-off is implemented |
+| Froxel fog grid (§4.5) | 80×45×64 | 80×45×64 | 160×90×64 | 320×180×64 | Built (`qualityFogGrid`); Low uses the Medium grid until fog switch-off is implemented |
 | Alpha-blended specular (§9.1) | Cache lookup | Cache lookup | One reflection ray | One reflection ray | High path built; no tier switch |
 | Refraction interfaces (§9.2) | 2 | 2 | 8, then a terminal ray | 8, then a terminal ray | High path built; no tier switch |
 | Rough transmission paths (§9.2) | 1 | 1 | 1 | 4 | Built (`FrameDesc::ultraTransmission`) |

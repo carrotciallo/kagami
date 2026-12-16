@@ -4,7 +4,7 @@
 //
 //   kagami_mirror0 [--offscreen] [--frames N] [--mcp] [--hdr] [--perf] [--origin-km X]
 //                  [--validation off|core|sync|gpuav] [--quality low|medium|high|ultra]
-//                  [--gi-rate full|checkerboard|quarter] [--fog-grid high|medium]
+//                  [--gi-rate full|checkerboard|quarter] [--fog-grid ultra|high|medium]
 //                  [--memory 8gb|12gb] [--assets DIR] [--shaders DIR] [--scene NAME]
 //                  [--bloom X] [--flare X] [--glare X] [--vignette X] [--look aces|agx]
 //                  [--drt hdr500|hdr1000|hdr2000|hdr4000|hdr1000-rec2020|matched]
@@ -152,6 +152,9 @@ template <typename T>
     }
     if (text == "medium") {
         return renderer::FogGrid::Medium;
+    }
+    if (text == "ultra") {
+        return renderer::FogGrid::Ultra;
     }
     return std::nullopt;
 }
