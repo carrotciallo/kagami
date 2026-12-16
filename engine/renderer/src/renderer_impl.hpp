@@ -4,6 +4,7 @@
 // Private state of kagami::renderer::Renderer, shared by its translation units.
 
 #include "exposure.hpp"
+#include "renderer_resources.hpp"
 
 #include <kagami/core/handle.hpp>
 #include <kagami/render_graph/render_graph.hpp>
@@ -22,181 +23,6 @@
 
 namespace kagami::renderer {
 
-/// A mesh: one device buffer holding vertices, indices and meshlet data, plus its BLAS.
-struct MeshResource {
-    rhi::BufferHandle buffer;
-    rhi::AccelerationStructureHandle blas;
-    gpu::MeshRecord record{};
-    rhi::BlasTriangles triangles;
-    std::uint32_t meshletCount = 0;
-    std::uint32_t triangleCount = 0;
-    Vec3 boundsCenter; ///< Object-space AABB center: the back-to-front key of translucents.
-    std::string name;
-    /// Object-space positions and triangle list, kept for emissive-triangle power (emitters.cpp).
-    std::vector<Vec3> positions;
-    std::vector<std::uint32_t> indices;
-};
-
-/// Light selection tables (emitters.cpp), cached across frames while the emitter set is stable.
-struct EmitterTable {
-    std::vector<gpu::AliasEntry> entries; ///< lights, then emissive triangles.
-    std::vector<gpu::EmissiveTriangle> triangles;
-    double power = 0.0; ///< Total power of the finite emitters.
-    std::uint64_t key = 0;
-    /// Incremented by every rebuild: light ids, and so ReSTIR DI reservoirs, do not survive one.
-    std::uint64_t rebuilds = 0;
-    bool valid = false;
-    std::vector<std::byte> keyScratch;
-    std::vector<float> weightScratch;
-};
-
-/// Physical-sky LUTs (atmosphere.cpp), created by the first atmosphere frame.
-struct AtmosphereResources {
-    rhi::TextureHandle transmittance;
-    rhi::TextureHandle multiScattering;
-    rhi::TextureHandle skyView;
-    rhi::TextureHandle aerialScattering;    ///< 3D.
-    rhi::TextureHandle aerialTransmittance; ///< 3D.
-    rhi::BufferHandle importance;           ///< kSkyImportanceFloats.
-    bool lutsWritten = false;               ///< Transmittance and multiple scattering.
-    bool skyViewWritten = false;            ///< Sky view and importance map.
-    bool aerialWritten = false;
-    bool active = false;       ///< This frame uses the atmosphere.
-    bool skyViewDirty = false; ///< This frame rewrites the sky view and importance map.
-    struct Inputs {
-        gpu::Float3 sunDirection{};
-        gpu::Float3 sunIlluminance{};
-        float viewRadius = 0.0F;
-    };
-    /// Inputs of the sky view on the GPU, valid with skyViewWritten. Only a submitted frame
-    /// commits them (#96 A30): a frame that fails after prepareSky leaves the view dirty.
-    Inputs written;
-    Inputs frame; ///< This frame's: `written`, or the new inputs when skyViewDirty.
-};
-
-/// Froxel fog volumes (fog.cpp, docs/rendering.md §4.5), created by the first froxel-fog frame.
-struct FogResources {
-    explicit FogResources(FogGrid grid);
-
-    platform::Extent extent; ///< Selected at renderer creation.
-    /// 3D, ping-pong: albedo times the in-scattered radiance towards the camera (exposed; alpha:
-    /// history frames); source[parity] is the newest.
-    std::array<rhi::TextureHandle, 2> source;
-    /// 3D, ping-pong with `source`: the luminance bands 0 and 1 of albedo times the NEE light.
-    std::array<rhi::TextureHandle, 2> direction;
-    /// 3D R16F, ping-pong with `source`: band 0 of the luminance of albedo times the indirect and
-    /// multiply scattered light.
-    std::array<rhi::TextureHandle, 2> indirect;
-    rhi::TextureHandle scattering; ///< 3D: integrated in-scattering (exposed) and transmittance.
-    std::array<bool, 2> sourceWritten{};
-    bool scatteringWritten = false;
-    std::uint32_t parity = 0;
-    bool historyValid = false; ///< source[parity] holds the previous frame's fog.
-    bool active = false;       ///< This frame runs fog_inject and fog_integrate.
-};
-
-struct ImageResource {
-    rhi::TextureHandle texture;
-    std::uint32_t sampled = 0;
-};
-
-/// Host data waiting for the next frame's upload pass.
-struct PendingBuffer {
-    rhi::BufferHandle staging;
-    rhi::BufferHandle target;
-    std::uint64_t size = 0;
-};
-
-struct PendingImage {
-    rhi::BufferHandle staging;
-    rhi::TextureHandle target;
-    std::vector<std::uint64_t> mipOffsets;
-};
-
-/// Persistent texture with the graph state of its last use.
-struct HistoryTexture {
-    rhi::TextureHandle texture;
-    bool written = false;
-};
-
-/// Persistent denoiser textures (docs/rendering.md §6.2), one set per ping-pong parity.
-inline constexpr std::size_t kDnSlowDiffuse = 0; ///< Rgba16Float: rgb, history length.
-inline constexpr std::size_t kDnSlowSpecular = 1;
-/// Rgba16Float: diffuse (luminance, hit distance), specular (luminance, hit distance).
-inline constexpr std::size_t kDnFast = 2;
-inline constexpr std::size_t kDnStableDiffuse = 3; ///< Rgba16Float: stabilized rgb, hit distance.
-inline constexpr std::size_t kDnStableSpecular = 4;
-inline constexpr std::size_t kDnMoments = 5; ///< Rgba16Float: diffuse and specular (m1, m2).
-inline constexpr std::size_t kDnGuide = 6;   ///< R32Uint: instance id.
-inline constexpr std::size_t kDnDynamic = 7; ///< R8Unorm: dynamic-lighting age.
-inline constexpr std::size_t kDenoiserTextureCount = 8;
-// denoise.cpp binds each diffuse/specular pair by its diffuse slot: the specular one follows it
-// (#96 A20).
-static_assert(kDnSlowSpecular == kDnSlowDiffuse + 1 && kDnStableSpecular == kDnStableDiffuse + 1);
-
-/// VisBuffer draw buckets (docs/rendering.md §8.1, §8.2): pipeline x cull mode. Bucket index is
-/// masked * 2 + doubleSided; the frame issues one drawMeshTasks per non-empty bucket.
-inline constexpr std::size_t kVisBuckets = 4;
-[[nodiscard]] constexpr std::size_t visBucket(bool masked, bool doubleSided) noexcept {
-    return (masked ? 2U : 0U) + (doubleSided ? 1U : 0U);
-}
-
-/// One instance of the translucent pass (docs/rendering.md §9): a drawMeshTasks over its own range
-/// of FrameConstants::tasks, issued back to front.
-struct TranslucentDraw {
-    std::uint32_t instance = 0;
-    std::uint32_t meshletCount = 0;
-    std::uint32_t taskBase = 0;
-    std::uint32_t taskCount = 0;
-    bool doubleSided = false;
-    bool blend = false;     ///< Alpha-blended: drawn forward; otherwise it refracts (prepass).
-    float distance2 = 0.0F; ///< Squared camera distance of the bounds center.
-};
-
-struct HistoryBuffer {
-    rhi::BufferHandle buffer;
-    bool written = false;
-};
-
-/// Host-visible per-frame-slot buffers (Charter §6.1: one set per frame in flight).
-struct FrameSlot {
-    rhi::BufferHandle scene; ///< FrameConstants, records, task items, TLAS instances.
-    std::uint64_t sceneCapacity = 0;
-    rhi::AccelerationStructureHandle tlas;
-    rhi::BufferHandle instanceStaging; ///< Host-written TLAS instances.
-    rhi::BufferHandle instanceBuffer;  ///< Device copy built from (logical transfer queue).
-    std::uint32_t tlasCapacity = 0;
-    rhi::BufferHandle readback; ///< Radiance, display, motion, visibility, depth, pick.
-    std::uint64_t readbackCapacity = 0;
-};
-
-/// Byte offsets inside FrameSlot::scene for the frame being declared.
-struct SceneLayout {
-    std::uint64_t instances = 0;
-    std::uint64_t meshes = 0;
-    std::uint64_t materials = 0;
-    std::uint64_t materialExtensions = 0;
-    std::uint64_t lights = 0;
-    std::uint64_t tasks = 0;
-    std::uint64_t emitters = 0;
-    std::uint64_t emissiveTriangles = 0;
-    std::uint64_t sky = 0;
-    std::uint64_t particles = 0;
-    std::uint64_t size = 0;
-};
-
-/// Byte offsets inside FrameSlot::readback.
-struct ReadbackLayout {
-    std::uint64_t radiance = 0;
-    std::uint64_t display = 0;
-    std::uint64_t motion = 0;
-    std::uint64_t visibility = 0;
-    std::uint64_t depth = 0;
-    std::uint64_t pick = 0;
-    std::uint64_t accumulated = 0;
-    std::uint64_t size = 0;
-};
-
 struct LightingPipelines {
     rhi::PipelineHandle diCandidates;
     rhi::PipelineHandle diReuse;
@@ -213,6 +39,7 @@ struct LightingPipelines {
 struct Pipelines {
     rhi::PipelineHandle visbuffer;
     rhi::PipelineHandle visbufferMasked; ///< Alpha-cutout instances (docs/rendering.md §8.2).
+    rhi::PipelineHandle instanceCull;    ///< Task list and indirect counts (docs/geometry.md §4.1).
     rhi::PipelineHandle translucent;     ///< Forward translucency (docs/rendering.md §9.1).
     /// Nearest refracting surface per pixel, shaded by translucentResolve (docs/rendering.md §9.2).
     rhi::PipelineHandle translucentPrepass;
@@ -269,9 +96,10 @@ struct Pipelines {
     rhi::PipelineHandle motionBlur;
     rhi::PipelineHandle motionResolve;
 
-    [[nodiscard]] std::array<rhi::PipelineHandle, 72> all() const {
+    [[nodiscard]] std::array<rhi::PipelineHandle, 73> all() const {
         return {visbuffer,
                 visbufferMasked,
+                instanceCull,
                 translucent,
                 translucentPrepass,
                 translucentResolve,
@@ -348,6 +176,8 @@ struct Pipelines {
 /// Graph ids of the frame being declared; pass callbacks capture `Impl*` and read them here.
 struct FrameIds {
     rg::BufferId scene;
+    rg::BufferId drawSlots; ///< FrameSlot::drawSlots (cull.cpp).
+    rg::BufferId tasks;     ///< FrameSlot::tasks (cull.cpp).
     rg::BufferId bsdfLuts;
     rg::BufferId instances; ///< TLAS instances on the device.
     rg::AccelerationStructureId tlas;
@@ -497,9 +327,11 @@ struct Renderer::Impl {
 
     // Reusable per-frame staging buffers for writeScene() (no per-frame heap churn).
     std::vector<gpu::InstanceRecord> scratchInstances;
-    /// One task list per VisBuffer bucket, concatenated into the scene buffer in that order.
-    std::array<std::vector<gpu::TaskItem>, kVisBuckets> scratchBucketTasks;
-    std::vector<gpu::TaskItem> scratchTasks;
+    /// Cull items per VisBuffer bucket; concatenated into scratchCullItems in bucket order (with
+    /// the bucket's taskBase), followed by the translucent draws.
+    std::array<std::vector<gpu::CullItem>, kVisBuckets> scratchBucketItems;
+    std::vector<gpu::CullItem> scratchCullItems;
+    std::vector<gpu::DrawSlot> scratchDrawSlots;
     std::vector<rhi::AccelerationStructureInstance> scratchTlasInstances;
     std::vector<gpu::MeshRecord> scratchMeshes;
     std::vector<gpu::MaterialRecord> scratchMaterials;
@@ -585,10 +417,12 @@ struct Renderer::Impl {
 
     FrameIds ids;
     SceneLayout scene;
-    std::uint32_t taskCount = 0;
-    /// First FrameConstants::tasks entry of each VisBuffer bucket; bucket b spans
-    /// [taskOffsets[b], taskOffsets[b + 1]).
+    /// First FrameConstants::tasks entry of each VisBuffer bucket; bucket b (DrawSlot b) has room
+    /// for [taskOffsets[b], taskOffsets[b + 1]), which instance_cull fills from the start.
     std::array<std::uint32_t, kVisBuckets + 1> taskOffsets{};
+    std::uint32_t cullItemCount = 0;
+    std::uint32_t drawSlotCount = 0; ///< kVisBuckets plus one per translucent draw.
+    std::uint32_t taskCapacity = 0;  ///< TaskItems the frame's cull items can append.
     /// Translucent instances of a real-time frame, back to front, after the VisBuffer buckets.
     std::vector<TranslucentDraw> translucentDraws;
     bool transmissiveInstances = false; ///< Sets gpu::kFrameTransmissive.
@@ -646,11 +480,15 @@ struct Renderer::Impl {
     [[nodiscard]] Result<MeshId> addMesh(const MeshData& data);
     [[nodiscard]] Result<ImageId> addImage(const ImageData& image);
 
-    /// Writes the slot's scene buffer (growing it) and fills `scene`, taskCount, frameAddress.
+    /// Writes the slot's scene buffer (growing it and the cull buffer) and fills `scene`,
+    /// frameAddress.
     [[nodiscard]] Result<void> growTlas(FrameSlot& slot, std::uint32_t capacity) const;
+    /// Recreates `buffer` when `capacity` is below desc.size, at least doubling it.
+    [[nodiscard]] Result<void> reserveBuffer(rhi::BufferHandle& buffer, std::uint64_t& capacity,
+                                             rhi::BufferDesc desc) const;
     [[nodiscard]] Result<void> writeScene(const FrameDesc& frame, platform::Extent extent,
                                           std::uint32_t slot);
-    /// Fills scratchInstances, scratchTasks (bucket by bucket, with taskOffsets) and
+    /// Fills scratchInstances, scratchCullItems (bucket by bucket, with taskOffsets) and
     /// scratchTlasInstances from the frame's instances, and counts lastTriangles.
     [[nodiscard]] Result<void> gatherInstances(const FrameDesc& frame, const Vec3d& origin);
     /// translucent.cpp: fills scratchParticles and particleOrder, after gatherInstances.
@@ -720,6 +558,11 @@ private:
     [[nodiscard]] rg::TextureId createNativeTarget(rhi::Format format, rhi::TextureUsage usage,
                                                    std::string_view name);
     void declareTlas(std::span<const rg::AccelerationStructureId> blas, const FrameSlot& slot);
+    /// instance_cull (cull.cpp): resets the draw slots and appends the visible task items.
+    void declareInstanceCull(const FrameSlot& slot);
+    /// The indirect mesh draw of DrawSlot `slot` (cull.cpp); the pass declares readCull.
+    void drawCullSlot(rg::PassContext& c, std::uint32_t slot) const;
+    void readCull(rg::PassBuilder& pass) const;
     void declareGeometry(bool readbackDepth);
     /// Temporal and Mean: ReSTIR DI and indirect passes. Converge: the reference path tracer.
     void declareLighting(bool reference);

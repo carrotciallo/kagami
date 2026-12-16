@@ -101,7 +101,9 @@
       {"name": "meshletVertices", "type": "address", "pointee": "uint", "doc": "uint[]: mesh vertex index per meshlet vertex."},
       {"name": "meshletTriangles", "type": "address", "pointee": "uint", "doc": "uint[]: i0 | i1 << 8 | i2 << 16 per triangle."},
       {"name": "meshletCount", "type": "uint32"},
-      {"name": "triangleCount", "type": "uint32"}
+      {"name": "triangleCount", "type": "uint32"},
+      {"name": "boundsCenter", "type": "float3", "doc": "Object-space bounding sphere around every vertex (instance_cull)."},
+      {"name": "boundsRadius", "type": "float"}
     ]},
     {"name": "InstanceRecord", "gpu": true, "fields": [
       {"name": "objectToWorld", "type": "float3x4", "doc": "To camera-relative world space."},
@@ -191,6 +193,21 @@
      "fields": [
       {"name": "instance", "type": "uint32"},
       {"name": "meshletBase", "type": "uint32"}
+    ]},
+    {"name": "CullItem", "gpu": true,
+     "doc": "One instance that instance_cull tests (docs/geometry.md §4.1): when its bounding sphere meets the\nfrustum, it appends its task items to draw slot `slot`, whose task items start at TaskItem `taskBase`.",
+     "fields": [
+      {"name": "instance", "type": "uint32"},
+      {"name": "slot", "type": "uint32"},
+      {"name": "taskBase", "type": "uint32"}
+    ]},
+    {"name": "DrawSlot", "gpu": true,
+     "doc": "VkDrawMeshTasksIndirectCommandEXT followed by its draw count (always 1): one indirect mesh draw\nwhose group count instance_cull accumulates.",
+     "fields": [
+      {"name": "groupCountX", "type": "uint32"},
+      {"name": "groupCountY", "type": "uint32"},
+      {"name": "groupCountZ", "type": "uint32"},
+      {"name": "drawCount", "type": "uint32"}
     ]},
     {"name": "EmissiveTriangle", "gpu": true,
      "doc": "A triangle of an emissive instance that NEE samples (docs/rendering.md §3.4).",

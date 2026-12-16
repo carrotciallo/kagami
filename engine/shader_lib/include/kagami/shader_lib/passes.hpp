@@ -61,6 +61,23 @@ static_assert(offsetof(VisBufferParams, taskBase) == 8);
 static_assert(offsetof(VisBufferParams, padding) == 12);
 static_assert(sizeof(VisBufferParams) <= kPushConstantSize);
 
+struct InstanceCullParams {
+    DeviceAddress frame; ///< FrameConstants
+    DeviceAddress items; ///< CullItem[itemCount]
+    DeviceAddress slots; ///< DrawSlot[], reset to zero groups before the pass.
+    std::uint32_t itemCount;
+    std::uint32_t padding;
+};
+
+static_assert(kIsGpuPod<InstanceCullParams>);
+static_assert(sizeof(InstanceCullParams) == 32 && alignof(InstanceCullParams) == 8);
+static_assert(offsetof(InstanceCullParams, frame) == 0);
+static_assert(offsetof(InstanceCullParams, items) == 8);
+static_assert(offsetof(InstanceCullParams, slots) == 16);
+static_assert(offsetof(InstanceCullParams, itemCount) == 24);
+static_assert(offsetof(InstanceCullParams, padding) == 28);
+static_assert(sizeof(InstanceCullParams) <= kPushConstantSize);
+
 struct GBufferSlots {
     std::uint32_t position; ///< Rgba32Float: camera-relative xyz, w distance (0 = empty).
     std::uint32_t normal; ///< Rgba16Float: shading normal, w roughness.
@@ -953,6 +970,15 @@ inline constexpr std::array<reflect::FieldInfo, 3> kVisBufferParamsFields{{
 }};
 inline constexpr reflect::TypeInfo kVisBufferParamsInfo{.name = "VisBufferParams", .size = 16, .alignment = 8, .fields = kVisBufferParamsFields};
 
+inline constexpr std::array<reflect::FieldInfo, 5> kInstanceCullParamsFields{{
+    {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
+    {.name = "items", .kind = reflect::FieldKind::Address, .offset = 8, .size = 8, .count = 0},
+    {.name = "slots", .kind = reflect::FieldKind::Address, .offset = 16, .size = 8, .count = 0},
+    {.name = "itemCount", .kind = reflect::FieldKind::UInt32, .offset = 24, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 28, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kInstanceCullParamsInfo{.name = "InstanceCullParams", .size = 32, .alignment = 8, .fields = kInstanceCullParamsFields};
+
 inline constexpr std::array<reflect::FieldInfo, 5> kGBufferSlotsFields{{
     {.name = "position", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},
     {.name = "normal", .kind = reflect::FieldKind::UInt32, .offset = 4, .size = 4, .count = 0},
@@ -1414,8 +1440,9 @@ inline constexpr std::array<reflect::FieldInfo, 4> kExposureParamsFields{{
 inline constexpr reflect::TypeInfo kExposureParamsInfo{.name = "ExposureParams", .size = 24, .alignment = 8, .fields = kExposureParamsFields};
 
 /// Every struct of engine/shader_lib/schema/passes.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 47> kPassesTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 48> kPassesTypes{{
     &kVisBufferParamsInfo,
+    &kInstanceCullParamsInfo,
     &kGBufferSlotsInfo,
     &kSignalSlotsInfo,
     &kResolveParamsInfo,

@@ -779,6 +779,22 @@ foreach(_case IN ITEMS "missing4|request 4: 0 responses" "duplicate3|request 3: 
         PASS_REGULAR_EXPRESSION "${_expected}")
 endforeach()
 
+add_executable(kagami_stress7b_tests tools/stress7b_test.cpp)
+target_link_libraries(kagami_stress7b_tests PRIVATE kagami_cooker doctest::doctest_with_main)
+target_include_directories(kagami_stress7b_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
+kagami_configure_target(kagami_stress7b_tests)
+add_test(NAME tools.stress7b COMMAND kagami_stress7b_tests)
+
+add_executable(kagami_async_reader_tests platform/async_reader_test.cpp)
+target_link_libraries(kagami_async_reader_tests PRIVATE kagami::platform doctest::doctest_with_main)
+target_include_directories(kagami_async_reader_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
+kagami_configure_target(kagami_async_reader_tests)
+add_test(NAME platform.async_reader COMMAND kagami_async_reader_tests)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_test(NAME platform.async_reader.pread COMMAND kagami_async_reader_tests)
+    set_tests_properties(platform.async_reader.pread PROPERTIES ENVIRONMENT "KAGAMI_IO=pread")
+endif()
+
 # The Win32 IME regression replaces only the private composition-string reader.
 if(TARGET kagami_win32_window_tests)
     target_include_directories(kagami_win32_window_tests PRIVATE

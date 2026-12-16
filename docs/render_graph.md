@@ -134,7 +134,7 @@ not a test gate (Charter §22).
 ## Tests
 
 `tests/render_graph/render_graph_unit_test.cpp` (CPU plan) and
-`tests/render_graph/render_graph_gpu_test.cpp` (`render_graph.gpu.{sync,gpuav}`, plus
+`tests/render_graph/render_graph_gpu_{sync,aliasing}_test.cpp` (`render_graph.gpu.{sync,gpuav}`, plus
 `.transfer_queue` variants with `RADV_PERFTEST=transfer_queue`). The Phase 2 suites in
 `tests/rhi/` record through the graph as well.
 
