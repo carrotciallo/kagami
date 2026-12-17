@@ -242,6 +242,12 @@ Result<void> Renderer::removeMesh(MeshId id) {
         r.device->destroyBuffer(upload->staging);
         r.pendingBuffers.erase(upload);
     }
+    // A compaction declared by a failed frame still holds the uncompacted source.
+    const auto compaction = std::ranges::find(r.compactions, id, &Renderer::Impl::Compaction::mesh);
+    if (compaction != r.compactions.end()) {
+        r.device->destroyAccelerationStructure(compaction->source);
+        r.compactions.erase(compaction);
+    }
     r.device->destroyAccelerationStructure(mesh->blas);
     r.device->destroyBuffer(mesh->buffer);
     r.meshes.remove(id);

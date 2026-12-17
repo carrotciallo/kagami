@@ -7,7 +7,9 @@
 #include <kagami/core/error.hpp>
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -111,6 +113,42 @@ void declareBlasBuilds(Renderer::Impl& r, std::span<const rg::BufferId> buffers,
     for (std::size_t i = r.builtBlas; i < structures.size(); ++i) {
         structures[i] = pass.write(structures[i], rg::Access::AccelerationStructureWrite);
     }
+    // docs/geometry.md §5.2: the compacted size, read on the host frames later.
+    auto query =
+        r.graph.addPass("query_blas_sizes", rhi::QueueType::Graphics, [&r](rg::PassContext& c) {
+            for (const MeshId id : pendingBlas(r)) {
+                c.commands().writeCompactedSize(r.meshes.get(id)->blas);
+            }
+        });
+    query.sideEffect(); // the host reads the result
+    for (std::size_t i = r.builtBlas; i < structures.size(); ++i) {
+        query.read(structures[i], rg::Access::AccelerationStructureBuildRead);
+    }
+}
+
+/// Copies each source BLAS of this frame's compactions into the compacted one the mesh now holds.
+void declareCompactions(Renderer::Impl& r, std::span<rg::AccelerationStructureId> structures) {
+    auto pass = r.graph.addPass("compact_blas", rhi::QueueType::Graphics, [&r](rg::PassContext& c) {
+        for (const auto& [source, target] : r.scratchCompactCopies) {
+            c.commands().compactBlas(c.accelerationStructure(source),
+                                     c.accelerationStructure(target));
+        }
+    });
+    r.scratchCompactCopies.clear();
+    for (const Renderer::Impl::Compaction& compaction : r.compactions) {
+        // The size readback proves its Graphics build finished; the TLAS builds since then only
+        // read it, so the copy (a read on Graphics) needs no wait on them.
+        const rg::AccelerationStructureId source = r.graph.importAccelerationStructure(
+            compaction.source,
+            rg::ImportDesc{.state = {.access = rg::Access::AccelerationStructureBuildRead,
+                                     .queue = rhi::QueueType::Graphics},
+                           .name = "blas_source"});
+        pass.read(source, rg::Access::AccelerationStructureBuildRead);
+        rg::AccelerationStructureId& target = structures[static_cast<std::size_t>(
+            std::ranges::find(r.meshOrder, compaction.mesh) - r.meshOrder.begin())];
+        r.scratchCompactCopies.emplace_back(source, target);
+        target = pass.write(target, rg::Access::AccelerationStructureWrite);
+    }
 }
 
 /// Orders the uploads before every later shader read of this and following frames: shaders
@@ -186,20 +224,53 @@ Result<void> Renderer::Impl::flushUploads() {
     return device->waitIdle();
 }
 
+void Renderer::Impl::beginCompaction() {
+    // A compacted copy coexists with its source until the frame retires the source, so a full
+    // budget defers the rest of the queue to a later frame rather than dropping it.
+    bool full = false;
+    std::erase_if(compactQueue, [this, &full](MeshId id) {
+        MeshResource* mesh = meshes.get(id);
+        if (mesh == nullptr) {
+            return true; // removed
+        }
+        if (full) {
+            return false;
+        }
+        const std::optional<std::uint64_t> size = device->compactedSize(mesh->blas);
+        if (!size) {
+            return false;
+        }
+        auto compacted = device->createCompactedBlas(mesh->blas, *size, mesh->name);
+        if (!compacted) {
+            full = true;
+            return false;
+        }
+        compactions.push_back(Compaction{.mesh = id, .source = mesh->blas});
+        mesh->blas = *compacted;
+        return true;
+    });
+}
+
 std::span<const rg::AccelerationStructureId> Renderer::Impl::declareUploads() {
     const UploadIds uploads = declareCopies(*this);
     // Every BLAS is read by this frame's TLAS build; new ones are built first.
     scratchBlas.clear();
     for (std::size_t i = 0; i < meshOrder.size(); ++i) {
+        // New and freshly compacted structures hold nothing yet.
+        const bool empty =
+            i >= builtBlas || std::ranges::contains(compactions, meshOrder[i], &Compaction::mesh);
         const rg::ResourceState state =
-            i >= builtBlas ? rg::ResourceState{}
-                           : rg::ResourceState{.access = rg::Access::AccelerationStructureBuildRead,
-                                               .queue = rhi::QueueType::AsyncCompute};
+            empty ? rg::ResourceState{}
+                  : rg::ResourceState{.access = rg::Access::AccelerationStructureBuildRead,
+                                      .queue = rhi::QueueType::AsyncCompute};
         scratchBlas.push_back(graph.importAccelerationStructure(
             meshes.get(meshOrder[i])->blas, rg::ImportDesc{.state = state, .name = "blas"}));
     }
     if (builtBlas < meshOrder.size()) {
         declareBlasBuilds(*this, uploads.buffers, scratchBlas);
+    }
+    if (!compactions.empty()) {
+        declareCompactions(*this, scratchBlas);
     }
     declarePublish(*this, uploads);
     return scratchBlas;

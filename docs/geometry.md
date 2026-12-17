@@ -352,8 +352,11 @@ the job system and its target is ≤ 0.3 ms CPU for 20k instances *(calibrate)*.
   tracked per slot against that slot's last build. Timestamp data decides; the switch is not made
   without it.
 - **BLAS**: built at stream-in on async compute with `AllowCompaction`, then compacted once the
-  compacted-size query result is read back, two frames later (§10). B4 measures the compaction
-  saving, which RADV typically puts near 50%. BLAS builds are budgeted to ≤ 0.5 ms per
+  compacted-size query result is read back, two frames later (§10). Measured in B4 on RADV
+  (RX 7900 XT, Mesa 26.3): Stress-7b's 41 BLAS shrink from 1812 MiB to 1203 MiB (−34%), and the
+  AccelerationStructures category settles at 1222 MiB from 1832 MiB. A compacted copy coexists
+  with its source until the frame that filled it retires, so when the category budget is full
+  the remaining compactions wait for a later frame. BLAS builds are budgeted to ≤ 0.5 ms per
   frame *(calibrate)*. Builds beyond that queue for the next frame, and the instance keeps its
   current resident LOD in the meantime.
 
