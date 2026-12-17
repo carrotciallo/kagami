@@ -196,6 +196,21 @@ MeshletSet buildMeshlets(std::span<const gpu::MeshVertex> vertices,
     return out;
 }
 
+std::vector<gpu::ClusterLod> clusterLods(const CookedMesh& mesh) {
+    std::vector<gpu::ClusterLod> out;
+    out.reserve(mesh.clusters.size());
+    for (const cooked::Cluster& c : mesh.clusters) {
+        out.push_back(
+            gpu::ClusterLod{.center = {c.center.x, c.center.y, c.center.z},
+                            .radius = c.radius,
+                            .parentCenter = {c.parentCenter.x, c.parentCenter.y, c.parentCenter.z},
+                            .parentRadius = c.parentRadius,
+                            .error = c.error,
+                            .parentError = c.parentError});
+    }
+    return out;
+}
+
 MeshletSet lod0Meshlets(const CookedMesh& mesh) {
     MeshletSet out;
     for (std::uint32_t i = 0; i < mesh.levelBegin[1]; ++i) {

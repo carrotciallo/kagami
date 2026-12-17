@@ -362,6 +362,46 @@ Result<bool> Renderer::Impl::pollPipelines() {
     return pipelinesReady;
 }
 
+namespace {
+
+struct LodLevels {
+    std::vector<gpu::LodLevel> levels;
+    float radius = 0.0F;
+};
+
+/// instance_cull's level range (docs/geometry.md §4.1): per non-empty level the error bounds, and
+/// a sphere around `center` holding every cluster's own and parent group sphere.
+[[nodiscard]] LodLevels lodLevels(const MeshData& data, Vec3 center) {
+    LodLevels out;
+    const auto reach = [&](gpu::Float3 c, float r) {
+        const float dx = c.x - center.x;
+        const float dy = c.y - center.y;
+        const float dz = c.z - center.z;
+        return std::sqrt((dx * dx) + (dy * dy) + (dz * dz)) + r;
+    };
+    for (std::size_t level = 0; level + 1 < data.levelBegin.size(); ++level) {
+        const std::uint32_t first = data.levelBegin[level];
+        const std::uint32_t end = data.levelBegin[level + 1];
+        if (first == end) {
+            continue;
+        }
+        gpu::LodLevel l{.first = first,
+                        .count = end - first,
+                        .minError = std::numeric_limits<float>::max(),
+                        .maxParentError = 0.0F};
+        for (const gpu::ClusterLod& c : data.clusterLods.subspan(first, end - first)) {
+            l.minError = std::min(l.minError, c.error);
+            l.maxParentError = std::max(l.maxParentError, c.parentError);
+            out.radius = std::max(
+                {out.radius, reach(c.center, c.radius), reach(c.parentCenter, c.parentRadius)});
+        }
+        out.levels.push_back(l);
+    }
+    return out;
+}
+
+} // namespace
+
 Result<MeshId> Renderer::Impl::addMesh(const MeshData& data) {
     const std::size_t indexCount = data.indices.size();
     if (indexCount == 0 || indexCount % 3 != 0 || data.vertices.empty()) {
@@ -391,21 +431,20 @@ Result<MeshId> Renderer::Impl::addMesh(const MeshData& data) {
         return makeError(ErrorCode::InvalidArgument,
                          "mesh meshlets are missing or out of range: " + std::string(data.name));
     }
+    const bool lodValid =
+        data.clusterLods.empty()
+            ? data.levelBegin.empty()
+            : data.clusterLods.size() == data.meshlets.size() && data.levelBegin.size() >= 2 &&
+                  data.levelBegin.front() == 0 && data.levelBegin.back() == data.meshlets.size() &&
+                  std::ranges::is_sorted(data.levelBegin) && data.levelBegin[1] != 0;
+    if (!lodValid) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "mesh cluster LODs do not match its meshlets: " + std::string(data.name));
+    }
     // An instance's task items go to one indirect draw (#216).
     if (data.meshlets.size() > std::size_t{rhi::kMaxMeshTaskGroupsX} * gpu::kTaskMeshlets) {
         return makeError(ErrorCode::InvalidArgument,
                          "mesh has too many meshlets for one draw: " + std::string(data.name));
-    }
-
-    // One buffer: vertices | indices | meshlets | meshlet vertices | meshlet triangles.
-    const std::array<std::span<const std::byte>, 5> sections{
-        std::as_bytes(data.vertices), std::as_bytes(data.indices), std::as_bytes(data.meshlets),
-        std::as_bytes(data.meshletVertices), std::as_bytes(data.meshletTriangles)};
-    std::array<std::uint64_t, 5> offsets{};
-    std::uint64_t size = 0;
-    for (std::size_t i = 0; i < sections.size(); ++i) {
-        offsets[i] = size;
-        size = alignUp(size + sections[i].size(), kSectionAlignment);
     }
 
     MeshResource mesh;
@@ -430,6 +469,21 @@ Result<MeshId> Renderer::Impl::addMesh(const MeshData& data) {
         radius2 = std::max(radius2, (d.x * d.x) + (d.y * d.y) + (d.z * d.z));
     }
     mesh.indices.assign(data.indices.begin(), data.indices.end());
+    const LodLevels lod = lodLevels(data, mesh.boundsCenter);
+    // One buffer: vertices | indices | meshlets | meshlet vertices | meshlet triangles | cluster
+    // LODs | LOD levels.
+    const std::array<std::span<const std::byte>, 7> sections{
+        std::as_bytes(data.vertices),         std::as_bytes(data.indices),
+        std::as_bytes(data.meshlets),         std::as_bytes(data.meshletVertices),
+        std::as_bytes(data.meshletTriangles), std::as_bytes(data.clusterLods),
+        std::as_bytes(std::span(lod.levels))};
+    std::array<std::uint64_t, 7> offsets{};
+    std::uint64_t size = 0;
+    for (std::size_t i = 0; i < sections.size(); ++i) {
+        offsets[i] = size;
+        size = alignUp(size + sections[i].size(), kSectionAlignment);
+    }
+
     auto buffer = device->createBuffer(
         rhi::BufferDesc{.size = size,
                         .usage = rhi::BufferUsage::Storage | rhi::BufferUsage::TransferDst |
@@ -447,7 +501,8 @@ Result<MeshId> Renderer::Impl::addMesh(const MeshData& data) {
     }
     const std::span<std::byte> mapped = device->mappedBytes(*staging);
     for (std::size_t i = 0; i < sections.size(); ++i) {
-        std::memcpy(mapped.subspan(offsets[i]).data(), sections[i].data(), sections[i].size());
+        // The LOD sections of a mesh without clusters are empty (null data).
+        std::ranges::copy(sections[i], mapped.subspan(offsets[i]).begin());
     }
 
     const std::uint64_t base = device->bufferAddress(mesh.buffer);
@@ -462,7 +517,12 @@ Result<MeshId> Renderer::Impl::addMesh(const MeshData& data) {
         .meshletCount = mesh.meshletCount,
         .triangleCount = mesh.triangleCount,
         .boundsCenter = {mesh.boundsCenter.x, mesh.boundsCenter.y, mesh.boundsCenter.z},
-        .boundsRadius = std::sqrt(radius2)};
+        .boundsRadius = std::sqrt(radius2),
+        .clusterLods = data.clusterLods.empty() ? 0 : base + offsets[5],
+        .level0Meshlets = data.clusterLods.empty() ? mesh.meshletCount : data.levelBegin[1],
+        .lodLevels = lod.levels.empty() ? 0 : base + offsets[6],
+        .lodLevelCount = static_cast<std::uint32_t>(lod.levels.size()),
+        .lodRadius = lod.radius};
     mesh.triangles =
         rhi::BlasTriangles{.vertexBuffer = mesh.buffer,
                            .vertexOffset = offsets[0],

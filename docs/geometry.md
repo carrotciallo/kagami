@@ -79,6 +79,12 @@ measured against it, never hidden from it.
   `visbuffer` 12.2 ms plus `visbuffer_late` 11.0 ms (51.2 ms in one pass before); `hiz_tiles`,
   `hiz_top` and both `instance_cull` passes total 0.1 ms. Geometry memory grows by 101 MiB:
   per-phase task lists of 16-byte task items, and the visibility words. The remaining raster cost is LOD0 meshlets of distant geometry (B3).
+- **After B3** (same limits and path, τ = 1 px): GPU frame span median 43.0 ms, p95 48.0 ms.
+  `visbuffer` 2.1 ms plus `visbuffer_late` 1.9 ms. The lighting passes measured slower than after
+  B2 (`gi_trace` 17.3 ms instead of 12.1, `di_candidates` 6.0 instead of 5.0, and `di_presample`,
+  which traces no rays, 0.30 instead of 0.15). Both runs are CPU-bound, with a completion interval
+  of about 134 ms, so the GPU idles most of each frame. Lower DPM clocks are the likely cause, but
+  this was not verified with fixed clocks.
 
 ## 3. Geometry Data (Cooker, schema bump)
 
@@ -285,6 +291,30 @@ their far end when that end is also a LOD surface.
 nearest distance. The offset therefore stays below the scale the denoiser already blurs. Contact
 shadows within `e` are lost at LOD > 0, which is the accepted cost. Gate G-selfhit (§9) bounds
 it.
+
+**As built (B3, raster part)**:
+- **Mesh data**: `MeshData` carries every cluster level with a `gpu::ClusterLod` per meshlet and
+  the cooked `levelBegin`. `MeshRecord` adds `level0Meshlets` and a `LodLevel` per non-empty level
+  (meshlet range, smallest error, largest parent error), plus `lodRadius`, a sphere around
+  `boundsCenter` that holds every cluster's own and parent group sphere.
+- **Level range** (§4.1 step 2): `instance_cull` keeps the levels whose smallest error can pass
+  at the instance's farthest distance and whose largest parent error can fail at its nearest. It
+  emits task items over that range, starting at a multiple of `kTaskMeshlets` so that each item
+  still owns one visibility word. Without the range, task shaders tested about twice the LOD0
+  cluster count in both phases, and Stress-7b's VisBuffer took 37 ms instead of 23 ms.
+- **Threshold**: `FrameDesc::lodPixels` is τ (default 1 px; 0 draws level 0). Converge frames
+  and the translucent prepass always draw level 0.
+- **Offset**: `resolve` writes `e` to the R16F `gbuffer_lod_offset` target.
+  - `loadGBuffer` pushes the position `e` along the geometric normal, the camera's side.
+  - Rays out of the back (`receiverOrigin`, the cache's first vertex) start `e` behind the
+    surface instead.
+  - Previous-frame surfaces carry `e = 0`.
+  - `e` is **twice** the cluster error. meshoptimizer derives the error from area-weighted
+    quadrics, which falls short of the farthest point. On the B3 test sphere, 1x left 41 of 1116
+    sunlit pixels self-shadowed, and 1.5x was the smallest factor that left none.
+  - Shadow rays toward a LOD surface need no `tMax` cut: that surface's G-buffer position is
+    already pushed out.
+- **Not yet built**: the streaming clamp (B5) and BLAS LOD errors in `e` (B4).
 
 ## 5. TLAS Residency (Charter §9.2)
 

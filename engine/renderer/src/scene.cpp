@@ -357,7 +357,7 @@ Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d
         lighting.giTraceSparseGlass = pipelines.giTraceSparseGlass;
     }
     layoutCullItems();
-    return assignVisibility(frame);
+    return prepareCulling(frame);
 }
 
 void Renderer::Impl::layoutCullItems() {

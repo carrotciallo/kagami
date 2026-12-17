@@ -57,6 +57,7 @@ void Renderer::Impl::declareInstanceCull(const FrameSlot& slot) {
                 .itemCount = cullItemCount,
                 .slotOffset = 0,
                 .taskOffset = 0,
+                .lodScale = lodScale,
                 .occlusion =
                     occlusionParams(c, occlusion.active ? gpu::kCullPhase1 : gpu::kCullFrustum)});
             c.commands().dispatch((cullItemCount + 63) / 64, 1, 1);

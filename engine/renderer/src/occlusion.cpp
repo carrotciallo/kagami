@@ -9,6 +9,7 @@
 #include <kagami/core/assert.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -45,7 +46,13 @@ struct HizLayout {
 
 } // namespace
 
-Result<void> Renderer::Impl::assignVisibility(const FrameDesc& frame) {
+Result<void> Renderer::Impl::prepareCulling(const FrameDesc& frame) {
+    // docs/geometry.md §4.3: pixels per meter at 1 m over the threshold. The reference draws
+    // level 0, the geometry its rays see.
+    const bool lod = frame.lodPixels > 0.0F && frame.accumulation != Accumulation::Converge;
+    lodScale = lod ? static_cast<float>(frameExtent.height) /
+                         (2.0F * std::tan(0.5F * frame.camera.verticalFov) * frame.lodPixels)
+                   : 0.0F;
     OcclusionState& o = occlusion;
     o.active = frame.occlusionCulling && visCullItems != 0;
     // Compaction: once most allocated words belong to instances gone since, start a fresh table.
@@ -197,6 +204,7 @@ void Renderer::Impl::declareOcclusionPhase2() {
                                             .itemCount = visCullItems,
                                             .slotOffset = drawSlotCount,
                                             .taskOffset = taskCapacity,
+                                            .lodScale = lodScale,
                                             .occlusion = occlusionParams(c, gpu::kCullPhase2)});
                 c.commands().dispatch((visCullItems + 63) / 64, 1, 1);
             });

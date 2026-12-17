@@ -60,7 +60,6 @@ void Renderer::Impl::declareDirectLighting() {
                     .gbuffer = gbufferSlots(c),
                     .motion = storageSlot(c, ids.motion),
                     .temporal = diTemporal,
-                    .padding = 0,
                     .history = device->bufferAddress(c.buffer(ids.diHistoryIn)),
                     .reservoirs = device->bufferAddress(c.buffer(ids.diReservoirs)),
                     .tiles = device->bufferAddress(c.buffer(ids.diTiles))});

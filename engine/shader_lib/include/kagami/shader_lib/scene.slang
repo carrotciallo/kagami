@@ -75,6 +75,24 @@ struct Meshlet
     uint padding;
 };
 
+struct ClusterLod
+{
+    float3 center;
+    float radius;
+    float3 parentCenter;
+    float parentRadius;
+    float error;
+    float parentError;
+};
+
+struct LodLevel
+{
+    uint first;
+    uint count;
+    float minError;
+    float maxParentError;
+};
+
 struct MeshRecord
 {
     MeshVertex* vertices;
@@ -86,6 +104,12 @@ struct MeshRecord
     uint triangleCount;
     float3 boundsCenter;
     float boundsRadius;
+    ClusterLod* clusterLods;
+    uint level0Meshlets;
+    uint padding;
+    LodLevel* lodLevels;
+    uint lodLevelCount;
+    float lodRadius;
 };
 
 struct InstanceRecord

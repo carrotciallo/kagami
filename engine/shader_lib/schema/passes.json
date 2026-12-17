@@ -207,6 +207,11 @@
           "doc": "Counter of the meshlets this draw emits (GpuStats::drawnMeshlets); null: not counted."
         },
         {
+          "name": "lodScale",
+          "type": "float",
+          "doc": "Cluster LOD selection (docs/geometry.md §4.3): pixels per meter at 1 m divided by the threshold in pixels, so an error e at distance d passes when e * lodScale <= d. 0 draws level 0 only."
+        },
+        {
           "name": "occlusion",
           "type": "OcclusionParams"
         }
@@ -248,6 +253,11 @@
           "name": "taskOffset",
           "type": "uint32",
           "doc": "Added to CullItem::taskBase: phase 2 writes its own range of the task list."
+        },
+        {
+          "name": "lodScale",
+          "type": "float",
+          "doc": "VisBufferParams::lodScale of the VisBuffer draws; kNoVisibility items use 0."
         },
         {
           "name": "occlusion",
@@ -309,6 +319,11 @@
           "name": "albedo",
           "type": "uint32",
           "doc": "Rgba16Float: base color (Rec.2020), w specular."
+        },
+        {
+          "name": "lodOffset",
+          "type": "uint32",
+          "doc": "R16Float: world-space distance the rasterized cluster may lie from the ray-traced surface (docs/geometry.md §4.4)."
         },
         {
           "name": "visibility",

@@ -55,6 +55,12 @@ struct MeshData {
     std::span<const gpu::Meshlet> meshlets;
     std::span<const std::uint32_t> meshletVertices;  ///< Mesh vertex index per meshlet vertex.
     std::span<const std::uint32_t> meshletTriangles; ///< u8x3 local triangles, one per uint32.
+    /// Cluster LOD hierarchy (docs/geometry.md §3.1): one record per meshlet, meshlets sorted by
+    /// level. Empty: every meshlet is level 0.
+    std::span<const gpu::ClusterLod> clusterLods;
+    /// With clusterLods: the first meshlet of each level, then the meshlet count (trailing
+    /// entries of unused levels repeat it, as cooked::MeshHeader::levelBegin does).
+    std::span<const std::uint32_t> levelBegin;
     std::string_view name;
 };
 
@@ -340,6 +346,10 @@ struct FrameDesc {
     /// Two-phase Hi-Z occlusion culling of the VisBuffer draws (docs/geometry.md §4.2). It never
     /// changes the image; off draws every frustum-visible meshlet in one pass.
     bool occlusionCulling = true;
+    /// Cluster LOD threshold in internal pixels (docs/geometry.md §4.3): the VisBuffer draws the
+    /// coarsest clusters whose error projects to at most this. 0 draws level 0. Converge frames
+    /// and the translucent prepass always draw level 0.
+    float lodPixels = 1.0F;
     /// Bloom intensity (docs/rendering.md §11): the share of the energy-conserving bloom image in
     /// the scene radiance before the DRT; 0 disables it, about 0.04 is typical.
     float bloom = 0.0F;

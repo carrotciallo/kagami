@@ -14,8 +14,19 @@ struct GBufferPixel
     bool valid;
     float3 position;
     float3 geometricNormal;
+    // docs/geometry.md §4.4: the rasterized cluster may lie this far (world units) from the
+    // surface the BLAS holds; `position` is pushed that far along geometricNormal, the camera's
+    // side, so rays leaving the front start outside both.
+    float lodOffset;
     MaterialSample material;
 };
+
+// Position from which rays leave the back of a G-buffer pixel: the pull towards the camera undone
+// and the LOD offset moved to the back side.
+float3 gbufferBackPosition(float3 position, float3 geometric, float lodOffset)
+{
+    return (position - lodOffset * geometric) / (1.0 - kGBufferPullback) - lodOffset * geometric;
+}
 
 GBufferPixel loadGBuffer(FrameConstants* frame, GBufferSlots slots, uint2 pixel)
 {
@@ -29,7 +40,8 @@ GBufferPixel loadGBuffer(FrameConstants* frame, GBufferSlots slots, uint2 pixel)
     // exact pixel centre, so at a crease the visible point can lie micrometres behind the surface
     // meeting it there, and every ray leaving it starts occluded. Pulling it towards the camera by
     // kGBufferPullback of its distance puts it back in front.
-    g.position = position.xyz * (1.0 - kGBufferPullback);
+    g.lodOffset = gStorageTextures[slots.lodOffset][pixel].x;
+    g.position = position.xyz * (1.0 - kGBufferPullback) + g.lodOffset * geometric.xyz;
     g.geometricNormal = geometric.xyz;
     g.material.baseColor = albedo.rgb;
     g.material.alpha = 1.0;

@@ -113,8 +113,8 @@ void cacheUpdate<let kGlass : bool>(uint3 id)
         {
             break;
         }
-        // A ray out of the back of the G-buffer pixel first undoes its pull towards the camera.
-        float3 origin = behind ? offsetRayOrigin(k == 0 ? x.position / (1.0 - kGBufferPullback) : x.position, -x.geometric)
+        // A ray out of the back of the G-buffer pixel starts behind it.
+        float3 origin = behind ? offsetRayOrigin(k == 0 ? gbufferBackPosition(x.position, x.geometric, g.lodOffset) : x.position, -x.geometric)
                                : offsetRayOrigin(x.position, x.geometric);
         bool found = traceVertex(frame, origin, direction, kTrainingTextureLod, kRayMaskAll, x);
         if (training)

@@ -100,7 +100,7 @@ void Renderer::Impl::addToSignals(rg::PassBuilder& pass) {
 gpu::GBufferSlots Renderer::Impl::gbufferSlots(const rg::PassContext& context) const {
     return {storageSlot(context, ids.gbuffer[0]), storageSlot(context, ids.gbuffer[1]),
             storageSlot(context, ids.gbuffer[2]), storageSlot(context, ids.gbuffer[3]),
-            storageSlot(context, ids.visibility)};
+            storageSlot(context, ids.gbuffer[4]), storageSlot(context, ids.visibility)};
 }
 
 rg::TextureId Renderer::Impl::createTarget(rhi::Format format, rhi::TextureUsage usage,
@@ -202,7 +202,8 @@ void Renderer::Impl::declareGeometry(bool readbackDepth) {
     ids.gbuffer = {createTarget(rhi::Format::Rgba32Float, dn, "gbuffer_position"),
                    createTarget(rhi::Format::Rgba16Float, dn | U::Sampled, "gbuffer_normal"),
                    createTarget(rhi::Format::Rgba16Float, U::Storage, "gbuffer_geometric"),
-                   createTarget(rhi::Format::Rgba16Float, U::Storage, "gbuffer_albedo")};
+                   createTarget(rhi::Format::Rgba16Float, U::Storage, "gbuffer_albedo"),
+                   createTarget(rhi::Format::R16Float, U::Storage, "gbuffer_lod_offset")};
     ids.signals = {createTarget(rhi::Format::Rgba16Float, dn, "diff_radiance"),
                    createTarget(rhi::Format::Rgba16Float, dn, "spec_radiance"),
                    createTarget(rhi::Format::Rgba16Float, dn | U::Sampled, "diff_albedo"),
@@ -250,6 +251,7 @@ void Renderer::Impl::declareVisBuffer(std::string_view name, std::uint32_t phase
             c.commands().pushConstants(gpu::VisBufferParams{.frame = frameAddress,
                                                             .taskBase = taskOffset + draw.taskBase,
                                                             .drawnMeshlets = counter,
+                                                            .lodScale = lodScale,
                                                             .occlusion = cull});
             drawCullSlot(c, slotOffset + static_cast<std::uint32_t>(slot));
         }

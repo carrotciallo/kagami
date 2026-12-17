@@ -196,7 +196,7 @@ struct FrameIds {
     rg::TextureId depth;
     rg::TextureId motion;
     rg::TextureId reactive;
-    std::array<rg::TextureId, 4> gbuffer; ///< position, normal, geometric, albedo
+    std::array<rg::TextureId, 5> gbuffer; ///< position, normal, geometric, albedo, lodOffset
     /// diffuse, specular, diffuseAlbedo, specularAlbedo, emission (gpu::SignalSlots).
     std::array<rg::TextureId, 5> signals;
     rg::TextureId direct;          ///< Converge: the reference_pt sample.
@@ -442,6 +442,7 @@ struct Renderer::Impl {
     std::uint32_t visCullItems = 0;
     std::uint32_t drawSlotCount = 0; ///< visDraws plus one per translucent draw.
     std::uint32_t taskCapacity = 0;  ///< TaskItems the frame's cull items can append.
+    float lodScale = 0.0F;           ///< VisBufferParams::lodScale of the VisBuffer draws.
     /// Phase 2's draw slots follow the drawSlotCount phase-1 ones, its task items the
     /// taskCapacity phase-1 ones.
     OcclusionState occlusion;
@@ -595,9 +596,9 @@ private:
     [[nodiscard]] gpu::OcclusionParams occlusionParams(rg::PassContext& c,
                                                        std::uint32_t phase) const;
     // Two-phase occlusion culling (occlusion.cpp, docs/geometry.md §4.2).
-    /// End of gatherInstances: sets the VisBuffer cull items' visibility words and
+    /// End of gatherInstances: sets lodScale, the VisBuffer cull items' visibility words and
     /// occlusion.active, and grows the visibility buffer.
-    [[nodiscard]] Result<void> assignVisibility(const FrameDesc& frame);
+    [[nodiscard]] Result<void> prepareCulling(const FrameDesc& frame);
     /// Reads the drawn-meshlet count `slot` recorded kFramesInFlight frames ago, creating its
     /// host-visible buffer on first use.
     [[nodiscard]] Result<void> beginCullStats(FrameSlot& slot);

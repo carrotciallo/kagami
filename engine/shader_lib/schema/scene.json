@@ -96,6 +96,24 @@
       {"name": "vertexCount", "type": "uint32"},
       {"name": "triangleCount", "type": "uint32"}
     ]},
+    {"name": "ClusterLod", "gpu": true,
+     "doc": "LOD test data of one cluster (docs/geometry.md §4.3), parallel to MeshRecord::meshlets: drawn when its\nown error projects to at most the LOD threshold and its parent's to more. Object space.",
+     "fields": [
+      {"name": "center", "type": "float3", "doc": "Bounds of the group the cluster was simplified from."},
+      {"name": "radius", "type": "float"},
+      {"name": "parentCenter", "type": "float3", "doc": "Bounds of the group it was simplified into."},
+      {"name": "parentRadius", "type": "float"},
+      {"name": "error", "type": "float", "doc": "Simplification error; 0 at level 0."},
+      {"name": "parentError", "type": "float", "doc": "FLT_MAX for a terminal cluster."}
+    ]},
+    {"name": "LodLevel", "gpu": true,
+     "doc": "One level of a mesh's cluster hierarchy, for instance_cull's level range (docs/geometry.md §4.1).",
+     "fields": [
+      {"name": "first", "type": "uint32", "doc": "First meshlet of the level."},
+      {"name": "count", "type": "uint32"},
+      {"name": "minError", "type": "float", "doc": "Smallest ClusterLod::error of the level."},
+      {"name": "maxParentError", "type": "float", "doc": "Largest ClusterLod::parentError of the level."}
+    ]},
     {"name": "MeshRecord", "gpu": true, "fields": [
       {"name": "vertices", "type": "address", "pointee": "MeshVertex", "doc": "MeshVertex[]"},
       {"name": "indices", "type": "address", "pointee": "uint", "doc": "uint[3 * triangleCount], the BLAS index order."},
@@ -105,7 +123,12 @@
       {"name": "meshletCount", "type": "uint32"},
       {"name": "triangleCount", "type": "uint32"},
       {"name": "boundsCenter", "type": "float3", "doc": "Object-space bounding sphere around every vertex (instance_cull)."},
-      {"name": "boundsRadius", "type": "float"}
+      {"name": "boundsRadius", "type": "float"},
+      {"name": "clusterLods", "type": "address", "pointee": "ClusterLod", "doc": "ClusterLod[meshletCount], meshlets sorted by level; null: every meshlet is level 0."},
+      {"name": "level0Meshlets", "type": "uint32", "doc": "Meshlets [0, level0Meshlets) are level 0, the LOD0 geometry."},
+      {"name": "lodLevels", "type": "address", "pointee": "LodLevel", "doc": "LodLevel[lodLevelCount]; null with clusterLods."},
+      {"name": "lodLevelCount", "type": "uint32"},
+      {"name": "lodRadius", "type": "float", "doc": "Radius around boundsCenter containing every ClusterLod sphere and parent sphere."}
     ]},
     {"name": "InstanceRecord", "gpu": true, "fields": [
       {"name": "objectToWorld", "type": "float3x4", "doc": "To camera-relative world space."},
