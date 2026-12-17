@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <kagami/render_2d/ui.hpp>
+
+#include <doctest/doctest.h>
+
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+
+namespace ui = kagami::render_2d;
+namespace p = kagami::platform;
+
+namespace {
+
+ui::UiNodeDesc box(std::string name, float width, float height, ui::UiKind kind) {
+    return {.kind = kind, .id = std::move(name), .width = width, .height = height};
+}
+
+ui::UiNodeDesc overlay(std::string name, ui::UiRect rect, ui::UiKind kind) {
+    return {.kind = kind, .id = std::move(name), .style = {.absolute = rect}};
+}
+
+ui::FontId font(ui::FontLibrary& fonts) {
+    std::ifstream file(std::filesystem::path(KAGAMI_FONT_DIR) / "NotoSansSC-Regular.otf",
+                       std::ios::binary);
+    REQUIRE(file.good());
+    const std::vector<char> bytes{std::istreambuf_iterator<char>(file), {}};
+    return fonts.addFont(std::as_bytes(std::span(bytes))).value();
+}
+
+} // namespace
+
+TEST_CASE("UI tree keeps stable ids, clears input on removal and skips clean subtrees") {
+    const ui::FontLibrary fonts;
+    ui::UiTree tree(fonts, {}, 12);
+    const auto root = tree.add({}, {.id = "root"}).value();
+    const auto first = tree.add(root, box("first", 40, 20, ui::UiKind::Button)).value();
+    const auto second = tree.add(root, box("second", 40, 20, ui::UiKind::Button)).value();
+    CHECK_FALSE(tree.add(root, box("first", 40, 20, ui::UiKind::Button)));
+    const p::ResizeEvent viewport{120, 120, 1.5};
+    tree.layout(viewport);
+    CHECK(tree.lastLayoutVisits() == 3);
+    tree.layout(viewport);
+    CHECK(tree.lastLayoutVisits() == 0);
+    CHECK(tree.setStyle(first, {.minWidth = 24}));
+    tree.layout(viewport);
+    CHECK(tree.lastLayoutVisits() == 2);
+
+    tree.route(p::MouseMoveEvent{10, 10});
+    CHECK(tree.route(p::MouseButtonEvent{p::MouseButton::Left, true}));
+    CHECK(tree.focused() == first);
+    CHECK(tree.captured() == first);
+    CHECK(tree.remove(first));
+    CHECK_FALSE(tree.focused().isValid());
+    CHECK_FALSE(tree.captured().isValid());
+    CHECK_FALSE(tree.hovered().isValid());
+    CHECK(tree.describe(first) == nullptr);
+    CHECK(tree.find("second") == second);
+    const auto replacement = tree.add(root, box("first", 40, 20, ui::UiKind::Button)).value();
+    CHECK(replacement != first);
+    CHECK(replacement.index() == first.index());
+}
+
+TEST_CASE("UI router consumes pointer capture, Tab and directional focus in stable order") {
+    const ui::FontLibrary fonts;
+    ui::UiTree tree(fonts, {}, 12);
+    const auto root = tree.add({}, {.id = "root"}).value();
+    const auto a = tree.add(root, overlay("a", {0, 0, 30, 30}, ui::UiKind::Toggle)).value();
+    const auto b = tree.add(root, overlay("b", {12, 8, 25, 25}, ui::UiKind::Button)).value();
+    const auto c = tree.add(root, overlay("c", {80, 5, 20, 20}, ui::UiKind::Slider)).value();
+    const auto d = tree.add(root, overlay("d", {10, 48, 22, 24}, ui::UiKind::Button)).value();
+    tree.layout({120, 100, 1});
+    CHECK(tree.hitTest(20, 16) == b);
+    CHECK(tree.route(p::KeyEvent{.key = p::KeyCode::Tab, .pressed = true}));
+    CHECK(tree.focused() == a);
+    CHECK(tree.gamepad(p::GamepadButton::DpadDown));
+    CHECK(tree.focused() == b);
+    CHECK(tree.gamepad(p::GamepadButton::DpadDown));
+    CHECK(tree.focused() == d);
+    CHECK(tree.setNeighbor(d, ui::UiNav::Right, c));
+    CHECK(tree.gamepad(p::GamepadButton::DpadRight));
+    CHECK(tree.focused() == c);
+    tree.route(p::KeyEvent{.key = p::KeyCode::LeftShift, .pressed = true});
+    CHECK(tree.route(p::KeyEvent{.key = p::KeyCode::Tab, .pressed = true}));
+    CHECK(tree.focused() == b);
+
+    tree.takeEvents().clear();
+    tree.route(p::MouseMoveEvent{85, 12});
+    CHECK(tree.route(p::MouseButtonEvent{p::MouseButton::Left, true}));
+    CHECK(tree.captured() == c);
+    CHECK(tree.route(p::MouseMoveEvent{119, 60}));
+    CHECK(tree.route(p::MouseButtonEvent{p::MouseButton::Left, false}));
+    CHECK_FALSE(tree.captured().isValid());
+    REQUIRE(tree.describe(c));
+    CHECK(tree.describe(c)->value == 1.0F);
+    const auto events = tree.takeEvents();
+    REQUIRE_FALSE(events.empty());
+    CHECK(events.back().kind == ui::UiEventKind::ValueChanged);
+    CHECK(events.back().id == "c");
+}
+
+TEST_CASE("UI tree virtualizes list rows and clips hit testing at the viewport") {
+    const ui::FontLibrary fonts;
+    ui::UiTree tree(fonts, {}, 110);
+    const auto root =
+        tree.add({}, {.kind = ui::UiKind::List, .id = "list", .rowHeight = 12}).value();
+    std::vector<ui::UiNodeId> rows;
+    rows.reserve(100);
+    for (int i = 0; i < 100; ++i) {
+        rows.push_back(tree.add(root, box(std::to_string(i), 50, 12, ui::UiKind::Button)).value());
+    }
+    tree.layout({100, 48, 1});
+    CHECK(tree.lastLayoutVisits() < 12);
+    CHECK(tree.hitTest(5, 6) == rows.front());
+    CHECK_FALSE(tree.hitTest(5, 50).isValid());
+    CHECK_FALSE(tree.rect(rows[80]));
+    CHECK(tree.setScroll(root, 80 * 12));
+    tree.layout({100, 48, 1});
+    CHECK(tree.lastLayoutVisits() < 12);
+    CHECK(tree.hitTest(5, 6) == rows[80]);
+    CHECK_FALSE(tree.rect(rows.front()));
+}
+
+TEST_CASE("UI tree hands framebuffer caret state to its caller and commits CJK once") {
+    ui::FontLibrary fonts;
+    const std::array chain{font(fonts)};
+    ui::UiTree tree(fonts, chain, 6);
+    const auto root = tree.add({}, {.id = "root"}).value();
+    const auto field =
+        tree.add(root, overlay("field", {12, 8, 90, 35}, ui::UiKind::TextField)).value();
+    tree.layout({180, 150, 1.5});
+    REQUIRE(tree.route(p::KeyEvent{.key = p::KeyCode::Tab, .pressed = true}));
+    CHECK(tree.focused() == field);
+    const auto initialResult = tree.takeTextInputState();
+    REQUIRE(initialResult.has_value());
+    const auto initial = initialResult.value_or(p::TextInputState{});
+    CHECK(initial.enabled);
+    CHECK(initial.cursorRect.x == 18);
+    CHECK(initial.cursorRect.y == 12);
+    CHECK(initial.cursorRect.height > 16);
+    CHECK(tree.route(p::TextInputEvent{p::Preedit{"你", 3, 3}}));
+    CHECK(tree.describe(field)->text.empty());
+    CHECK(tree.route(p::TextEvent{{'x', '\0'}}));
+    CHECK(tree.route(p::TextInputEvent{p::Commit{"你"}}));
+    CHECK(tree.describe(field)->text == "你");
+    const auto stateResult = tree.takeTextInputState();
+    REQUIRE(stateResult.has_value());
+    const auto state = stateResult.value_or(p::TextInputState{});
+    CHECK(state.surroundingText == "你");
+    CHECK(state.caret == 3);
+    CHECK(tree.route(p::TextInputEvent{p::DeleteSurrounding{3, 0}}));
+    CHECK(tree.describe(field)->text.empty());
+    tree.route(p::FocusEvent{false});
+    const auto disabledResult = tree.takeTextInputState();
+    REQUIRE(disabledResult.has_value());
+    const auto disabled = disabledResult.value_or(p::TextInputState{});
+    CHECK_FALSE(disabled.enabled);
+}
