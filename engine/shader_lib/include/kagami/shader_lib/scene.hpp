@@ -24,6 +24,8 @@ inline constexpr std::uint32_t kMeshletMaxVertices = 64U;
 inline constexpr std::uint32_t kMeshletMaxTriangles = 124U;
 /// Meshlets one task workgroup culls; also the task workgroup size.
 inline constexpr std::uint32_t kTaskMeshlets = 32U;
+/// BLAS LOD0 (the full index list) to LOD3 (docs/geometry.md §3.2).
+inline constexpr std::uint32_t kBlasLods = 4U;
 /// VisBuffer payload: y = (meshlet << kTriangleBits) | triangle within the meshlet.
 inline constexpr std::uint32_t kTriangleBits = 7U;
 /// CullItem::visibility of an instance outside the two-phase occlusion cull (docs/geometry.md §4.2):
@@ -193,7 +195,6 @@ static_assert(offsetof(LodLevel, maxParentError) == 12);
 
 struct MeshRecord {
     DeviceAddress vertices; ///< MeshVertex[]
-    DeviceAddress indices; ///< uint[3 * triangleCount], the BLAS index order.
     DeviceAddress meshlets; ///< Meshlet[]
     DeviceAddress meshletVertices; ///< uint[]: mesh vertex index per meshlet vertex.
     DeviceAddress meshletTriangles; ///< uint[]: i0 | i1 << 8 | i2 << 16 per triangle.
@@ -207,25 +208,28 @@ struct MeshRecord {
     DeviceAddress lodLevels; ///< LodLevel[lodLevelCount]; null with clusterLods.
     std::uint32_t lodLevelCount;
     float lodRadius; ///< Radius around boundsCenter containing every ClusterLod sphere and parent sphere.
+    std::array<DeviceAddress, kBlasLods> blasIndices; ///< uint[] triangle list of each BLAS LOD (docs/geometry.md §3.2), in BLAS primitive order; [0] is LOD0 (3 * triangleCount indices). Entries past the mesh's last LOD repeat LOD0.
+    std::array<float, kBlasLods> blasErrors; ///< Absolute object-space error of each BLAS LOD; [0] is 0.
 };
 
 static_assert(kIsGpuPod<MeshRecord>);
-static_assert(sizeof(MeshRecord) == 96 && alignof(MeshRecord) == 8);
+static_assert(sizeof(MeshRecord) == 136 && alignof(MeshRecord) == 8);
 static_assert(offsetof(MeshRecord, vertices) == 0);
-static_assert(offsetof(MeshRecord, indices) == 8);
-static_assert(offsetof(MeshRecord, meshlets) == 16);
-static_assert(offsetof(MeshRecord, meshletVertices) == 24);
-static_assert(offsetof(MeshRecord, meshletTriangles) == 32);
-static_assert(offsetof(MeshRecord, meshletCount) == 40);
-static_assert(offsetof(MeshRecord, triangleCount) == 44);
-static_assert(offsetof(MeshRecord, boundsCenter) == 48);
-static_assert(offsetof(MeshRecord, boundsRadius) == 60);
-static_assert(offsetof(MeshRecord, clusterLods) == 64);
-static_assert(offsetof(MeshRecord, level0Meshlets) == 72);
-static_assert(offsetof(MeshRecord, padding) == 76);
-static_assert(offsetof(MeshRecord, lodLevels) == 80);
-static_assert(offsetof(MeshRecord, lodLevelCount) == 88);
-static_assert(offsetof(MeshRecord, lodRadius) == 92);
+static_assert(offsetof(MeshRecord, meshlets) == 8);
+static_assert(offsetof(MeshRecord, meshletVertices) == 16);
+static_assert(offsetof(MeshRecord, meshletTriangles) == 24);
+static_assert(offsetof(MeshRecord, meshletCount) == 32);
+static_assert(offsetof(MeshRecord, triangleCount) == 36);
+static_assert(offsetof(MeshRecord, boundsCenter) == 40);
+static_assert(offsetof(MeshRecord, boundsRadius) == 52);
+static_assert(offsetof(MeshRecord, clusterLods) == 56);
+static_assert(offsetof(MeshRecord, level0Meshlets) == 64);
+static_assert(offsetof(MeshRecord, padding) == 68);
+static_assert(offsetof(MeshRecord, lodLevels) == 72);
+static_assert(offsetof(MeshRecord, lodLevelCount) == 80);
+static_assert(offsetof(MeshRecord, lodRadius) == 84);
+static_assert(offsetof(MeshRecord, blasIndices) == 88);
+static_assert(offsetof(MeshRecord, blasErrors) == 120);
 
 struct InstanceRecord {
     Float3x4 objectToWorld; ///< To camera-relative world space.
@@ -236,10 +240,11 @@ struct InstanceRecord {
     std::uint32_t entity;
     std::uint32_t flags; ///< kInstance* bits.
     std::uint32_t emitter; ///< First EmissiveTriangle of the instance (alias entry lightCount + emitter + primitive), or kInvalidInstance.
+    std::uint32_t blasLod; ///< BLAS LOD its TLAS instance uses (docs/geometry.md §5.1); its rays hit MeshRecord::blasIndices[blasLod].
 };
 
 static_assert(kIsGpuPod<InstanceRecord>);
-static_assert(sizeof(InstanceRecord) == 152 && alignof(InstanceRecord) == 4);
+static_assert(sizeof(InstanceRecord) == 156 && alignof(InstanceRecord) == 4);
 static_assert(offsetof(InstanceRecord, objectToWorld) == 0);
 static_assert(offsetof(InstanceRecord, prevObjectToWorld) == 48);
 static_assert(offsetof(InstanceRecord, normalToWorld) == 96);
@@ -248,6 +253,7 @@ static_assert(offsetof(InstanceRecord, material) == 136);
 static_assert(offsetof(InstanceRecord, entity) == 140);
 static_assert(offsetof(InstanceRecord, flags) == 144);
 static_assert(offsetof(InstanceRecord, emitter) == 148);
+static_assert(offsetof(InstanceRecord, blasLod) == 152);
 
 /// glTF metallic-roughness. Factors are linear Rec.709 like the glTF source; passes convert to
 /// Rec.2020 after multiplying with the sampled texel (Charter §11.1). Texture slots of 0 are
@@ -699,26 +705,27 @@ inline constexpr std::array<reflect::FieldInfo, 4> kLodLevelFields{{
 }};
 inline constexpr reflect::TypeInfo kLodLevelInfo{.name = "LodLevel", .size = 16, .alignment = 4, .fields = kLodLevelFields};
 
-inline constexpr std::array<reflect::FieldInfo, 15> kMeshRecordFields{{
+inline constexpr std::array<reflect::FieldInfo, 16> kMeshRecordFields{{
     {.name = "vertices", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
-    {.name = "indices", .kind = reflect::FieldKind::Address, .offset = 8, .size = 8, .count = 0},
-    {.name = "meshlets", .kind = reflect::FieldKind::Address, .offset = 16, .size = 8, .count = 0},
-    {.name = "meshletVertices", .kind = reflect::FieldKind::Address, .offset = 24, .size = 8, .count = 0},
-    {.name = "meshletTriangles", .kind = reflect::FieldKind::Address, .offset = 32, .size = 8, .count = 0},
-    {.name = "meshletCount", .kind = reflect::FieldKind::UInt32, .offset = 40, .size = 4, .count = 0},
-    {.name = "triangleCount", .kind = reflect::FieldKind::UInt32, .offset = 44, .size = 4, .count = 0},
-    {.name = "boundsCenter", .kind = reflect::FieldKind::Float3, .offset = 48, .size = 12, .count = 0},
-    {.name = "boundsRadius", .kind = reflect::FieldKind::Float, .offset = 60, .size = 4, .count = 0},
-    {.name = "clusterLods", .kind = reflect::FieldKind::Address, .offset = 64, .size = 8, .count = 0},
-    {.name = "level0Meshlets", .kind = reflect::FieldKind::UInt32, .offset = 72, .size = 4, .count = 0},
-    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 76, .size = 4, .count = 0},
-    {.name = "lodLevels", .kind = reflect::FieldKind::Address, .offset = 80, .size = 8, .count = 0},
-    {.name = "lodLevelCount", .kind = reflect::FieldKind::UInt32, .offset = 88, .size = 4, .count = 0},
-    {.name = "lodRadius", .kind = reflect::FieldKind::Float, .offset = 92, .size = 4, .count = 0},
+    {.name = "meshlets", .kind = reflect::FieldKind::Address, .offset = 8, .size = 8, .count = 0},
+    {.name = "meshletVertices", .kind = reflect::FieldKind::Address, .offset = 16, .size = 8, .count = 0},
+    {.name = "meshletTriangles", .kind = reflect::FieldKind::Address, .offset = 24, .size = 8, .count = 0},
+    {.name = "meshletCount", .kind = reflect::FieldKind::UInt32, .offset = 32, .size = 4, .count = 0},
+    {.name = "triangleCount", .kind = reflect::FieldKind::UInt32, .offset = 36, .size = 4, .count = 0},
+    {.name = "boundsCenter", .kind = reflect::FieldKind::Float3, .offset = 40, .size = 12, .count = 0},
+    {.name = "boundsRadius", .kind = reflect::FieldKind::Float, .offset = 52, .size = 4, .count = 0},
+    {.name = "clusterLods", .kind = reflect::FieldKind::Address, .offset = 56, .size = 8, .count = 0},
+    {.name = "level0Meshlets", .kind = reflect::FieldKind::UInt32, .offset = 64, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 68, .size = 4, .count = 0},
+    {.name = "lodLevels", .kind = reflect::FieldKind::Address, .offset = 72, .size = 8, .count = 0},
+    {.name = "lodLevelCount", .kind = reflect::FieldKind::UInt32, .offset = 80, .size = 4, .count = 0},
+    {.name = "lodRadius", .kind = reflect::FieldKind::Float, .offset = 84, .size = 4, .count = 0},
+    {.name = "blasIndices", .kind = reflect::FieldKind::Address, .offset = 88, .size = 32, .count = 4},
+    {.name = "blasErrors", .kind = reflect::FieldKind::Float, .offset = 120, .size = 16, .count = 4},
 }};
-inline constexpr reflect::TypeInfo kMeshRecordInfo{.name = "MeshRecord", .size = 96, .alignment = 8, .fields = kMeshRecordFields};
+inline constexpr reflect::TypeInfo kMeshRecordInfo{.name = "MeshRecord", .size = 136, .alignment = 8, .fields = kMeshRecordFields};
 
-inline constexpr std::array<reflect::FieldInfo, 8> kInstanceRecordFields{{
+inline constexpr std::array<reflect::FieldInfo, 9> kInstanceRecordFields{{
     {.name = "objectToWorld", .kind = reflect::FieldKind::Float3x4, .offset = 0, .size = 48, .count = 0},
     {.name = "prevObjectToWorld", .kind = reflect::FieldKind::Float3x4, .offset = 48, .size = 48, .count = 0},
     {.name = "normalToWorld", .kind = reflect::FieldKind::Float3x3, .offset = 96, .size = 36, .count = 0},
@@ -727,8 +734,9 @@ inline constexpr std::array<reflect::FieldInfo, 8> kInstanceRecordFields{{
     {.name = "entity", .kind = reflect::FieldKind::UInt32, .offset = 140, .size = 4, .count = 0},
     {.name = "flags", .kind = reflect::FieldKind::UInt32, .offset = 144, .size = 4, .count = 0},
     {.name = "emitter", .kind = reflect::FieldKind::UInt32, .offset = 148, .size = 4, .count = 0},
+    {.name = "blasLod", .kind = reflect::FieldKind::UInt32, .offset = 152, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kInstanceRecordInfo{.name = "InstanceRecord", .size = 152, .alignment = 4, .fields = kInstanceRecordFields};
+inline constexpr reflect::TypeInfo kInstanceRecordInfo{.name = "InstanceRecord", .size = 156, .alignment = 4, .fields = kInstanceRecordFields};
 
 inline constexpr std::array<reflect::FieldInfo, 12> kMaterialRecordFields{{
     {.name = "baseColorFactor", .kind = reflect::FieldKind::Float4, .offset = 0, .size = 16, .count = 0},

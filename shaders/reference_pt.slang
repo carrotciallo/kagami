@@ -96,10 +96,11 @@ bool traceHit(FrameConstants* frame, float3 origin, float3 direction, float maxD
     }
     uint instance = query.CommittedInstanceID();
     float2 b = query.CommittedTriangleBarycentrics();
-    MeshRecord mesh = frame.meshes[frame.instances[instance].mesh];
+    InstanceRecord record = frame.instances[instance];
+    MeshRecord mesh = frame.meshes[record.mesh];
     hit.instance = instance;
     hit.primitive = query.CommittedPrimitiveIndex();
-    uint3 indices = primitiveIndices(mesh, hit.primitive);
+    uint3 indices = primitiveIndices(mesh, record.blasLod, hit.primitive);
     hit.distance = traveled + query.CommittedRayT();
     hit.surface = interpolateSurface(frame, instance, indices, float3(1.0 - b.x - b.y, b.x, b.y), direction);
     hit.material = evaluateMaterial(frame, hit.surface, 0.0);

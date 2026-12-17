@@ -2,7 +2,8 @@
 // 7b B3: cluster LOD selection (docs/geometry.md §4.3) and the raster/RT offset (§4.4). A cooked
 // sphere at 1 px against level 0: fewer meshlets, no cracks in its silhouette, and no self-shadow
 // on its sunlit side, where the coarse raster surface meets the LOD0 BLAS. Gate G-selfhit (§9)
-// repeats the self-shadow check on a Stress-7b rock at 8 px against the direct-light shadow mask.
+// repeats the self-shadow check on a Stress-7b rock at 8 px against the direct-light shadow mask,
+// over the LOD0 BLAS and over BLAS LOD3 (B4).
 
 #include "cook_mesh.hpp"
 #include "renderer_fixtures.hpp"
@@ -28,6 +29,7 @@ constexpr platform::Extent kExtent{.width = 128, .height = 128};
     const runtime::CookedMesh cooked =
         value(cooker::cookMesh(mesh.vertices, mesh.indices, cooker::MeshPages::Split), "cookMesh");
     const std::vector<gpu::ClusterLod> lods = runtime::clusterLods(cooked);
+    const std::vector<renderer::BlasLodData> blasLods = runtime::blasLods(cooked);
     return value(f.renderer->addMesh({.vertices = cooked.vertices,
                                       .indices = cooked.indices,
                                       .meshlets = cooked.meshlets.meshlets,
@@ -35,6 +37,7 @@ constexpr platform::Extent kExtent{.width = 128, .height = 128};
                                       .meshletTriangles = cooked.meshlets.triangles,
                                       .clusterLods = lods,
                                       .levelBegin = cooked.levelBegin,
+                                      .blasLods = blasLods,
                                       .name = "cooked_sphere"}),
                  "addMesh");
 }
@@ -90,7 +93,8 @@ TEST_CASE("B3: cluster LOD draws fewer meshlets without cracks or self-shadow") 
                               .instances = instances,
                               .lights = lights,
                               .indirectLighting = false,
-                              .lodPixels = 0.0F};
+                              .lodPixels = 0.0F,
+                              .rtLodPixels = 0.0F};
     const renderer::FrameTarget target{.extent = kExtent,
                                        .readbacks = Readback::Visibility | Readback::Radiance};
     constexpr std::uint32_t kFrames = 16;
@@ -129,13 +133,13 @@ TEST_CASE("B3: cluster LOD draws fewer meshlets without cracks or self-shadow") 
     CHECK(shadowed == 0);
 }
 
-TEST_CASE("G-selfhit: a rock drawn at 8 px does not shadow its sunlit side") {
-    // docs/geometry.md §9, raster half: raster at tau = 8 px over the LOD0 BLAS (the BLAS LOD3
-    // half waits for B4). A Stress-7b rock (displaced icosphere, depth 6, 82 k triangles) is
-    // curved everywhere, so every coarse level has a non-zero error. It spans about 190 of
-    // 256 px. The sun shines from behind the camera; pixels inside the level-0 silhouette eroded
-    // by 1 px that are lit at level 0 must stay lit at 8 px. Concave pockets that level 0 already
-    // shadows are not counted.
+TEST_CASE("G-selfhit: a rock drawn at 8 px and traced at BLAS LOD3 keeps its sunlit side lit") {
+    // docs/geometry.md §9: raster at tau = 8 px, first over the LOD0 BLAS, then over BLAS LOD3. A
+    // Stress-7b rock (displaced icosphere, depth 6, 82 k triangles) is curved everywhere, so every
+    // coarse level has a non-zero error. It spans about 190 of 256 px. The sun shines from behind
+    // the camera; pixels inside the level-0 silhouette eroded by 1 px that are lit at level 0
+    // over the LOD0 BLAS must stay lit. Concave pockets that level 0 already shadows are not
+    // counted.
     constexpr platform::Extent kRockExtent{.width = 256, .height = 256};
     const RendererFixture f;
     runtime::MeshBuffers rock = cooker::makeTerrainMesh(cooker::TerrainShape::Rock, 6, 7);
@@ -154,21 +158,14 @@ TEST_CASE("G-selfhit: a rock drawn at 8 px does not shadow its sunlit side") {
                               .instances = instances,
                               .lights = lights,
                               .indirectLighting = false,
-                              .lodPixels = 0.0F};
+                              .lodPixels = 0.0F,
+                              .rtLodPixels = 0.0F};
     const renderer::FrameTarget target{.extent = kRockExtent,
                                        .readbacks = Readback::Visibility | Readback::Denoiser};
     constexpr std::uint32_t kFrames = 16;
     const auto level0 = f.render(frame, target, kFrames);
     const std::uint32_t level0Meshlets = f.renderer->stats().drawnMeshlets;
-    frame.lodPixels = 8.0F;
-    const auto lod = f.render(frame, target, kFrames);
-    const std::uint32_t lodMeshlets = f.renderer->stats().drawnMeshlets;
-    CAPTURE(level0Meshlets);
-    CAPTURE(lodMeshlets);
-    CHECK(8 * lodMeshlets < level0Meshlets);
-
     const std::vector<double> before = sunMask(level0);
-    const std::vector<double> after = sunMask(lod);
     std::vector<double> lit;
     for (const double m : before) {
         if (m >= 0.0) {
@@ -178,25 +175,39 @@ TEST_CASE("G-selfhit: a rock drawn at 8 px does not shadow its sunlit side") {
     REQUIRE(lit.size() > 1000);
     std::ranges::nth_element(lit, lit.begin() + static_cast<std::ptrdiff_t>(lit.size() / 2));
     const double sun = lit[lit.size() / 2];
-    std::uint32_t judged = 0;
-    std::uint32_t shadowed = 0;
-    for (std::size_t y = 1; y + 1 < kRockExtent.height; ++y) {
-        for (std::size_t x = 1; x + 1 < kRockExtent.width; ++x) {
-            const std::size_t p = (y * kRockExtent.width) + x;
-            if (!covered(level0, x, y) || !covered(level0, x - 1, y) ||
-                !covered(level0, x + 1, y) || !covered(level0, x, y - 1) ||
-                !covered(level0, x, y + 1) || !covered(lod, x, y) || before[p] < 0.5 * sun ||
-                after[p] < 0.0) {
-                continue;
-            }
-            ++judged;
-            shadowed += after[p] < 0.5 * sun ? 1U : 0U;
-        }
-    }
     CAPTURE(sun);
-    CAPTURE(judged);
-    CHECK(judged > 10000);
-    CHECK(shadowed == 0);
+
+    frame.lodPixels = 8.0F;
+    for (const float rtLodPixels : {0.0F, 1.0e6F}) { // LOD0, then the coarsest BLAS LOD
+        CAPTURE(rtLodPixels);
+        frame.rtLodPixels = rtLodPixels;
+        const auto lod = f.render(frame, target, kFrames);
+        const renderer::GpuStats stats = f.renderer->stats();
+        CAPTURE(level0Meshlets);
+        CAPTURE(stats.drawnMeshlets);
+        CHECK(8 * stats.drawnMeshlets < level0Meshlets);
+        CHECK(stats.blasLods ==
+              std::vector<std::uint8_t>{static_cast<std::uint8_t>(rtLodPixels > 0.0F ? 3 : 0)});
+        const std::vector<double> after = sunMask(lod);
+        std::uint32_t judged = 0;
+        std::uint32_t shadowed = 0;
+        for (std::size_t y = 1; y + 1 < kRockExtent.height; ++y) {
+            for (std::size_t x = 1; x + 1 < kRockExtent.width; ++x) {
+                const std::size_t p = (y * kRockExtent.width) + x;
+                if (!covered(level0, x, y) || !covered(level0, x - 1, y) ||
+                    !covered(level0, x + 1, y) || !covered(level0, x, y - 1) ||
+                    !covered(level0, x, y + 1) || !covered(lod, x, y) || before[p] < 0.5 * sun ||
+                    after[p] < 0.0) {
+                    continue;
+                }
+                ++judged;
+                shadowed += after[p] < 0.5 * sun ? 1U : 0U;
+            }
+        }
+        CAPTURE(judged);
+        CHECK(judged > 10000);
+        CHECK(shadowed == 0);
+    }
 }
 
 } // namespace kagami::test

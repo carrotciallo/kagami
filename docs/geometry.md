@@ -134,6 +134,12 @@ addresses), and `InstanceRecord` gains `blasLod`, written each frame by §5. Hit
 **Emitters**: `EmissiveTriangle` records index LOD0 primitives, so an instance with emitters
 always uses BLAS LOD0 (it is pinned, §5.1).
 
+**As built (B4)**: `MeshRecord::indices` is gone; `blasIndices[0]` is the LOD0 list, and
+`blasErrors[j]` the LOD's error, raised to at least the previous LOD's so that errors never
+shrink with the LOD. `renderer::MeshData::blasLods` carries LOD1–LOD3
+(`runtime::blasLods(CookedMesh)`); their index lists share the mesh buffer, and their BLAS are
+created on first use (§5.1). `primitiveIndices(mesh, blasLod, primitive)` takes the LOD.
+
 ### 3.3 Pages
 
 A mesh's cooked data splits into two pages:
@@ -320,7 +326,9 @@ it.
     every DI candidate was dropped. That, not a ray hit, was the G-selfhit failure in #253
     (6 px at τ = 8, more with a larger factor). With `v` fixed, 2x and 4x leave no shadowed
     pixel on the rock and 1x leaves 702, so 2x stays.
-- **Not yet built**: the streaming clamp (B5) and BLAS LOD errors in `e` (B4).
+- **BLAS LODs (B4)**: `e = 2 · s · (clusterError_k + blasError_j)`, the same 2x on both
+  errors. G-selfhit checks the rock at τ = 8 over BLAS LOD3 as well as over LOD0.
+- **Not yet built**: the streaming clamp (B5).
 
 ## 5. TLAS Residency (Charter §9.2)
 
@@ -347,6 +355,23 @@ occlusion never enter it, so rotating the camera in place cannot change the TLAS
 
 `InstanceRecord::blasLod` and the TLAS instance list are written from the result. The work runs on
 the job system and its target is ≤ 0.3 ms CPU for 20k instances *(calibrate)*.
+
+**As built (B4, `residency.cpp`)**:
+- `FrameDesc::rtLodPixels` is τ_rt (default 2 px; 0 keeps every instance at LOD0 in the TLAS)
+  and `rtDropAngle` is Ω_min (default 1/2048 rad). Converge frames always trace LOD0. `projScale`
+  uses the allocated internal extent, so dynamic resolution never changes a tier.
+- The pass runs inline in `gatherInstances`; the job-system split waits for the B4 timing.
+- Tier state lives per `FrameDesc::instances` index and restarts when the entity or mesh at that
+  index changes. A new instance takes its tier at once.
+- Refining and re-entering never wait; the 30-frame hold applies to coarsening and dropping only,
+  so a surface coming closer never traces a coarser LOD than τ_rt allows.
+- Pinned: light proxies, materials with any emission, transmissive and subsurface materials, and
+  `r ≥ 16 m`. `kInstanceRtPinned` has no scene source yet and is not built.
+- A coarser LOD's BLAS is created on first use and built in that frame, before the TLAS, within
+  2^18 triangles per frame *(calibrate against the 0.5 ms budget)*; past that budget, or when the
+  AccelerationStructures budget is full, the instance keeps its LOD. B4 never destroys a LOD;
+  eviction is B5's.
+- `GpuStats::blasLods` reports each instance's LOD, or `kNotInTlas`.
 
 ### 5.2 TLAS and BLAS builds
 

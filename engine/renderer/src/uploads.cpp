@@ -76,17 +76,17 @@ struct UploadIds {
     return ids;
 }
 
-/// The meshes whose BLAS this frame builds.
-[[nodiscard]] std::span<const MeshId> pendingBlas(const Renderer::Impl& r) {
-    return std::span(r.meshOrder).subspan(r.builtBlas);
+[[nodiscard]] BlasLevel& blasLevel(Renderer::Impl& r, Renderer::Impl::BlasRef ref) {
+    return r.meshes.get(ref.mesh)->blas.at(ref.lod);
 }
 
+/// Builds the pending BLAS (Renderer::Impl::pendingBlas) and queries their compacted sizes.
 void declareBlasBuilds(Renderer::Impl& r, std::span<const rg::BufferId> buffers,
                        std::span<rg::AccelerationStructureId> structures) {
     const std::uint64_t alignment = r.device->accelerationStructureScratchAlignment();
     std::uint64_t scratchSize = 0;
-    for (const MeshId id : pendingBlas(r)) {
-        const auto sizes = r.device->accelerationStructureSizes(r.meshes.get(id)->blas);
+    for (const Renderer::Impl::BlasRef ref : r.pendingBlas) {
+        const auto sizes = r.device->accelerationStructureSizes(blasLevel(r, ref).handle);
         scratchSize = alignUp(scratchSize + sizes.buildScratch, alignment);
     }
     r.ids.blasScratch = r.graph.createBuffer(
@@ -98,11 +98,11 @@ void declareBlasBuilds(Renderer::Impl& r, std::span<const rg::BufferId> buffers,
         "build_blas", rhi::QueueType::Graphics, [&r, alignment](rg::PassContext& c) {
             const rhi::BufferHandle scratch = c.buffer(r.ids.blasScratch);
             std::uint64_t offset = 0;
-            for (const MeshId id : pendingBlas(r)) {
-                const MeshResource& mesh = *r.meshes.get(id);
-                c.commands().buildBlas(mesh.blas, std::span(&mesh.triangles, 1),
+            for (const Renderer::Impl::BlasRef ref : r.pendingBlas) {
+                const BlasLevel& level = blasLevel(r, ref);
+                c.commands().buildBlas(level.handle, std::span(&level.triangles, 1),
                                        rhi::BuildMode::Build, scratch, offset);
-                const auto sizes = r.device->accelerationStructureSizes(mesh.blas);
+                const auto sizes = r.device->accelerationStructureSizes(level.handle);
                 offset = alignUp(offset + sizes.buildScratch, alignment);
             }
         });
@@ -110,19 +110,21 @@ void declareBlasBuilds(Renderer::Impl& r, std::span<const rg::BufferId> buffers,
         pass.read(b, rg::Access::AccelerationStructureBuildInput);
     }
     r.ids.blasScratch = pass.write(r.ids.blasScratch, rg::Access::AccelerationStructureScratch);
-    for (std::size_t i = r.builtBlas; i < structures.size(); ++i) {
-        structures[i] = pass.write(structures[i], rg::Access::AccelerationStructureWrite);
+    for (const Renderer::Impl::BlasRef ref : r.pendingBlas) {
+        rg::AccelerationStructureId& id = structures[blasLevel(r, ref).graphIndex];
+        id = pass.write(id, rg::Access::AccelerationStructureWrite);
     }
     // docs/geometry.md §5.2: the compacted size, read on the host frames later.
     auto query =
         r.graph.addPass("query_blas_sizes", rhi::QueueType::Graphics, [&r](rg::PassContext& c) {
-            for (const MeshId id : pendingBlas(r)) {
-                c.commands().writeCompactedSize(r.meshes.get(id)->blas);
+            for (const Renderer::Impl::BlasRef ref : r.pendingBlas) {
+                c.commands().writeCompactedSize(blasLevel(r, ref).handle);
             }
         });
     query.sideEffect(); // the host reads the result
-    for (std::size_t i = r.builtBlas; i < structures.size(); ++i) {
-        query.read(structures[i], rg::Access::AccelerationStructureBuildRead);
+    for (const Renderer::Impl::BlasRef ref : r.pendingBlas) {
+        query.read(structures[blasLevel(r, ref).graphIndex],
+                   rg::Access::AccelerationStructureBuildRead);
     }
 }
 
@@ -144,8 +146,7 @@ void declareCompactions(Renderer::Impl& r, std::span<rg::AccelerationStructureId
                                      .queue = rhi::QueueType::Graphics},
                            .name = "blas_source"});
         pass.read(source, rg::Access::AccelerationStructureBuildRead);
-        rg::AccelerationStructureId& target = structures[static_cast<std::size_t>(
-            std::ranges::find(r.meshOrder, compaction.mesh) - r.meshOrder.begin())];
+        rg::AccelerationStructureId& target = structures[blasLevel(r, compaction.blas).graphIndex];
         r.scratchCompactCopies.emplace_back(source, target);
         target = pass.write(target, rg::Access::AccelerationStructureWrite);
     }
@@ -228,45 +229,52 @@ void Renderer::Impl::beginCompaction() {
     // A compacted copy coexists with its source until the frame retires the source, so a full
     // budget defers the rest of the queue to a later frame rather than dropping it.
     bool full = false;
-    std::erase_if(compactQueue, [this, &full](MeshId id) {
-        MeshResource* mesh = meshes.get(id);
+    std::erase_if(compactQueue, [this, &full](BlasRef ref) {
+        MeshResource* mesh = meshes.get(ref.mesh);
         if (mesh == nullptr) {
             return true; // removed
         }
         if (full) {
             return false;
         }
-        const std::optional<std::uint64_t> size = device->compactedSize(mesh->blas);
+        BlasLevel& level = mesh->blas.at(ref.lod);
+        const std::optional<std::uint64_t> size = device->compactedSize(level.handle);
         if (!size) {
             return false;
         }
-        auto compacted = device->createCompactedBlas(mesh->blas, *size, mesh->name);
+        auto compacted = device->createCompactedBlas(level.handle, *size, mesh->name);
         if (!compacted) {
             full = true;
             return false;
         }
-        compactions.push_back(Compaction{.mesh = id, .source = mesh->blas});
-        mesh->blas = *compacted;
+        compactions.push_back(Compaction{.blas = ref, .source = level.handle});
+        level.handle = *compacted;
+        level.state = BlasState::Compacting;
         return true;
     });
 }
 
 std::span<const rg::AccelerationStructureId> Renderer::Impl::declareUploads() {
     const UploadIds uploads = declareCopies(*this);
-    // Every BLAS is read by this frame's TLAS build; new ones are built first.
+    // Every BLAS is read by this frame's TLAS build; pending ones are built and compacted ones
+    // filled first.
     scratchBlas.clear();
-    for (std::size_t i = 0; i < meshOrder.size(); ++i) {
-        // New and freshly compacted structures hold nothing yet.
-        const bool empty =
-            i >= builtBlas || std::ranges::contains(compactions, meshOrder[i], &Compaction::mesh);
-        const rg::ResourceState state =
-            empty ? rg::ResourceState{}
-                  : rg::ResourceState{.access = rg::Access::AccelerationStructureBuildRead,
-                                      .queue = rhi::QueueType::AsyncCompute};
-        scratchBlas.push_back(graph.importAccelerationStructure(
-            meshes.get(meshOrder[i])->blas, rg::ImportDesc{.state = state, .name = "blas"}));
+    for (const MeshId id : meshOrder) {
+        for (BlasLevel& level : meshes.get(id)->blas) {
+            if (level.state == BlasState::Absent) {
+                continue;
+            }
+            const rg::ResourceState state =
+                level.state == BlasState::Built
+                    ? rg::ResourceState{.access = rg::Access::AccelerationStructureBuildRead,
+                                        .queue = rhi::QueueType::AsyncCompute}
+                    : rg::ResourceState{}; // nothing to keep yet
+            level.graphIndex = static_cast<std::uint32_t>(scratchBlas.size());
+            scratchBlas.push_back(graph.importAccelerationStructure(
+                level.handle, rg::ImportDesc{.state = state, .name = "blas"}));
+        }
     }
-    if (builtBlas < meshOrder.size()) {
+    if (!pendingBlas.empty()) {
         declareBlasBuilds(*this, uploads.buffers, scratchBlas);
     }
     if (!compactions.empty()) {
@@ -274,6 +282,20 @@ std::span<const rg::AccelerationStructureId> Renderer::Impl::declareUploads() {
     }
     declarePublish(*this, uploads);
     return scratchBlas;
+}
+
+/// After a submitted frame: its builds and compactions hold their structures from now on.
+void Renderer::Impl::commitBlas() {
+    for (const BlasRef ref : pendingBlas) {
+        meshes.get(ref.mesh)->blas.at(ref.lod).state = BlasState::Built;
+    }
+    compactQueue.insert(compactQueue.end(), pendingBlas.begin(), pendingBlas.end());
+    pendingBlas.clear();
+    for (const Compaction& compaction : compactions) {
+        meshes.get(compaction.blas.mesh)->blas.at(compaction.blas.lod).state = BlasState::Built;
+        device->destroyAccelerationStructure(compaction.source);
+    }
+    compactions.clear();
 }
 
 } // namespace kagami::renderer

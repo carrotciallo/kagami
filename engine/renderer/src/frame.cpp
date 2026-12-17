@@ -16,7 +16,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
-#include <iterator>
 
 namespace kagami::renderer {
 namespace {
@@ -131,7 +130,7 @@ void Renderer::Impl::declareTlas(std::span<const rg::AccelerationStructureId> bl
     // rebuilt on async compute; the graph derives ownership transfers and cross-queue waits.
     ids.scene = graph.importBuffer(slot.scene, rg::ImportDesc{.name = "scene"});
     const std::uint64_t instanceBytes =
-        std::uint64_t{std::max(instanceCount, 1U)} * sizeof(rhi::AccelerationStructureInstance);
+        std::uint64_t{std::max(tlasInstanceCount, 1U)} * sizeof(rhi::AccelerationStructureInstance);
     {
         const rg::BufferId staging =
             graph.importBuffer(slot.instanceStaging, rg::ImportDesc{.name = "tlas_staging"});
@@ -166,11 +165,11 @@ void Renderer::Impl::declareTlas(std::span<const rg::AccelerationStructureId> bl
         "build_tlas", rhi::QueueType::AsyncCompute,
         [this, transmissiveScratch](rg::PassContext& c) {
             c.commands().buildTlas(c.accelerationStructure(ids.tlas), c.buffer(ids.instances), 0,
-                                   instanceCount, rhi::BuildMode::Build, c.buffer(ids.tlasScratch),
-                                   0);
+                                   tlasInstanceCount, rhi::BuildMode::Build,
+                                   c.buffer(ids.tlasScratch), 0);
             c.commands().buildTlas(
                 c.accelerationStructure(ids.tlasTransmissive), c.buffer(ids.instances),
-                std::uint64_t{instanceCount - transmissiveInstances} *
+                std::uint64_t{tlasInstanceCount - transmissiveInstances} *
                     sizeof(rhi::AccelerationStructureInstance),
                 transmissiveInstances, rhi::BuildMode::Build, c.buffer(transmissiveScratch), 0);
         });
@@ -570,15 +569,7 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     }
     pendingBuffers.clear();
     pendingImages.clear();
-    // Only submitted builds wrote their compacted-size queries.
-    compactQueue.insert(compactQueue.end(),
-                        std::next(meshOrder.begin(), static_cast<std::ptrdiff_t>(builtBlas)),
-                        meshOrder.end());
-    builtBlas = meshOrder.size();
-    for (const Compaction& compaction : compactions) {
-        device->destroyAccelerationStructure(compaction.source);
-    }
-    compactions.clear();
+    commitBlas();
     slot.cullStatsWritten = true;
     occlusion.cleared = occlusion.cleared || occlusion.active;
     commitHistories(frame.accumulation);

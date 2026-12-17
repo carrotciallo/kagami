@@ -47,11 +47,12 @@ uint3 meshletTriangleIndices(MeshRecord mesh, uint meshlet, uint triangle)
                  mesh.meshletVertices[m.vertexOffset + local.z]);
 }
 
-// Mesh vertex indices of BLAS primitive `primitive` (ray-query hits).
-uint3 primitiveIndices(MeshRecord mesh, uint primitive)
+// Mesh vertex indices of primitive `primitive` of BLAS LOD `blasLod` (ray-query hits:
+// InstanceRecord::blasLod; docs/geometry.md §3.2).
+uint3 primitiveIndices(MeshRecord mesh, uint blasLod, uint primitive)
 {
-    return uint3(mesh.indices[3 * primitive], mesh.indices[3 * primitive + 1],
-                 mesh.indices[3 * primitive + 2]);
+    uint* indices = mesh.blasIndices[blasLod];
+    return uint3(indices[3 * primitive], indices[3 * primitive + 1], indices[3 * primitive + 2]);
 }
 
 // Barycentrics (w0, w1, w2) where the line origin + t * direction meets the triangle's plane.

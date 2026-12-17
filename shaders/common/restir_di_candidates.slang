@@ -177,8 +177,9 @@ DiSample traceBsdfCandidate(FrameConstants* frame, DiReceiver r, float3 u, out f
         }
         float2 b = closest.barycentrics;
         uint primitive = closest.primitive;
-        MeshRecord mesh = frame.meshes[frame.instances[instance].mesh];
-        Surface hitSurface = interpolateSurface(frame, instance, primitiveIndices(mesh, primitive),
+        InstanceRecord record = frame.instances[instance];
+        MeshRecord mesh = frame.meshes[record.mesh];
+        Surface hitSurface = interpolateSurface(frame, instance, primitiveIndices(mesh, record.blasLod, primitive),
                                                 float3(1.0 - b.x - b.y, b.x, b.y), d);
         float3 emitted = surfaceEmission(frame, hitSurface, evaluateMaterial(frame, hitSurface, 0.0));
         if (all(emitted <= 0.0))

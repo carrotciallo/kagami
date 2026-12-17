@@ -41,7 +41,9 @@ constexpr platform::Extent kExtent{.width = 1920, .height = 1080};
 constexpr std::size_t kViews = 5;
 
 /// Stress-7b does not fit the 8 GB tier until B4/B5 and #251: geometry, textures and acceleration
-/// structures exceed it, and the emitter table takes 1.15 GB of Staging per frame slot.
+/// structures exceed it, and the emitter table takes 1.15 GB of Staging per frame slot. The load
+/// queues 5.3 GB of staging (with the B4 BLAS LOD index lists) that the first frame still holds
+/// when it adds the emitter table; #237 flushes a load only once Staging is full.
 [[nodiscard]] rhi::DeviceDesc stressDevice() {
     auto budgets = rhi::k12GbMemoryBudgets;
     const auto set = [&budgets](rhi::MemoryCategory category, std::uint64_t mib) {
@@ -50,7 +52,7 @@ constexpr std::size_t kViews = 5;
     set(rhi::MemoryCategory::Geometry, 4096);
     set(rhi::MemoryCategory::Textures, 4096);
     set(rhi::MemoryCategory::AccelerationStructures, 2048);
-    set(rhi::MemoryCategory::Staging, 6144);
+    set(rhi::MemoryCategory::Staging, 7168);
     return {.memoryBudgets = budgets};
 }
 

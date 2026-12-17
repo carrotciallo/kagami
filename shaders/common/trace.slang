@@ -29,7 +29,7 @@ bool cutoutCovered(FrameConstants* frame, uint instance, uint primitive, float2 
 {
     InstanceRecord record = frame.instances[instance];
     MeshRecord mesh = frame.meshes[record.mesh];
-    uint3 i = primitiveIndices(mesh, primitive);
+    uint3 i = primitiveIndices(mesh, record.blasLod, primitive);
     float2 uv = mesh.vertices[i.x].uv * (1.0 - b.x - b.y) + mesh.vertices[i.y].uv * b.x +
                 mesh.vertices[i.z].uv * b.y;
     MaterialRecord m = frame.materials[record.material];
@@ -158,8 +158,9 @@ float3 shadowTransmittance(FrameConstants* frame, float3 origin, float3 directio
         uint instance = query.CommittedInstanceID();
         float hitDistance = query.CommittedRayT();
         float2 b = query.CommittedTriangleBarycentrics();
-        MeshRecord mesh = frame.meshes[frame.instances[instance].mesh];
-        uint3 indices = primitiveIndices(mesh, query.CommittedPrimitiveIndex());
+        InstanceRecord record = frame.instances[instance];
+        MeshRecord mesh = frame.meshes[record.mesh];
+        uint3 indices = primitiveIndices(mesh, record.blasLod, query.CommittedPrimitiveIndex());
         Surface s = interpolateSurface(frame, instance, indices, float3(1.0 - b.x - b.y, b.x, b.y), direction);
         MaterialSample m = evaluateMaterial(frame, s, 0.0);
         bool exiting = !s.frontFace && m.thickness > 0.0;

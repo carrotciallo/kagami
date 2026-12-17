@@ -78,7 +78,11 @@ Renderer::Impl::~Impl() {
         device->destroyAccelerationStructure(compaction.source);
     }
     meshes.forEach([this](MeshId, MeshResource& mesh) {
-        device->destroyAccelerationStructure(mesh.blas);
+        for (const BlasLevel& level : mesh.blas) {
+            if (level.state != BlasState::Absent) {
+                device->destroyAccelerationStructure(level.handle);
+            }
+        }
         device->destroyBuffer(mesh.buffer);
     });
     images.forEach(
@@ -395,6 +399,53 @@ struct LodLevels {
     return out;
 }
 
+[[nodiscard]] bool blasLodsValid(const MeshData& data) {
+    return data.blasLods.size() < gpu::kBlasLods &&
+           std::ranges::all_of(
+               data.blasLods,
+               [&](const BlasLodData& l) {
+                   return !l.indices.empty() && l.indices.size() % 3 == 0 &&
+                          std::isfinite(l.error) && l.error >= 0.0F &&
+                          std::ranges::all_of(
+                              l.indices, [&](std::uint32_t i) { return i < data.vertices.size(); });
+               });
+}
+
+/// Buffer sections of addMesh; the BLAS LOD1.. index lists come last.
+constexpr std::size_t kBlasSection = 7;
+using MeshOffsets = std::array<std::uint64_t, kBlasSection + gpu::kBlasLods - 1>;
+
+/// docs/geometry.md §3.2: LOD0 is the full list; coarser LODs never report a smaller error,
+/// which the TLAS residency's coarsest-passing search relies on. Entries past the last LOD
+/// repeat LOD0 (no instance selects them).
+void setBlasLevels(MeshResource& mesh, const MeshData& data, std::uint64_t base,
+                   const MeshOffsets& offsets) {
+    mesh.blasLodCount = static_cast<std::uint32_t>(data.blasLods.size() + 1);
+    float error = 0.0F;
+    for (std::uint32_t j = 0; j < gpu::kBlasLods; ++j) {
+        const bool own = j > 0 && j < mesh.blasLodCount;
+        const std::uint64_t indexOffset = own ? offsets.at(kBlasSection + j - 1) : offsets[1];
+        if (own) {
+            error = std::max(error, data.blasLods[j - 1].error);
+        }
+        mesh.record.blasIndices.at(j) = base + indexOffset;
+        mesh.record.blasErrors.at(j) = own ? error : 0.0F;
+        mesh.blas.at(j) =
+            BlasLevel{.triangles =
+                          rhi::BlasTriangles{
+                              .vertexBuffer = mesh.buffer,
+                              .vertexOffset = offsets[0],
+                              .vertexCount = static_cast<std::uint32_t>(data.vertices.size()),
+                              .vertexStride = sizeof(gpu::MeshVertex),
+                              .indexBuffer = mesh.buffer,
+                              .indexOffset = indexOffset,
+                              .triangleCount = own ? static_cast<std::uint32_t>(
+                                                         data.blasLods[j - 1].indices.size() / 3)
+                                                   : mesh.triangleCount},
+                      .error = mesh.record.blasErrors.at(j)};
+    }
+}
+
 } // namespace
 
 Result<MeshId> Renderer::Impl::addMesh(const MeshData& data) {
@@ -436,6 +487,10 @@ Result<MeshId> Renderer::Impl::addMesh(const MeshData& data) {
         return makeError(ErrorCode::InvalidArgument,
                          "mesh cluster LODs do not match its meshlets: " + std::string(data.name));
     }
+    if (!blasLodsValid(data)) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "mesh BLAS LODs are invalid: " + std::string(data.name));
+    }
     // An instance's task items go to one indirect draw (#216).
     if (data.meshlets.size() > std::size_t{rhi::kMaxMeshTaskGroupsX} * gpu::kTaskMeshlets) {
         return makeError(ErrorCode::InvalidArgument,
@@ -466,13 +521,16 @@ Result<MeshId> Renderer::Impl::addMesh(const MeshData& data) {
     mesh.indices.assign(data.indices.begin(), data.indices.end());
     const LodLevels lod = lodLevels(data, mesh.boundsCenter);
     // One buffer: vertices | indices | meshlets | meshlet vertices | meshlet triangles | cluster
-    // LODs | LOD levels.
-    const std::array<std::span<const std::byte>, 7> sections{
+    // LODs | LOD levels | BLAS LOD1.. index lists.
+    std::array<std::span<const std::byte>, std::tuple_size_v<MeshOffsets>> sections{
         std::as_bytes(data.vertices),         std::as_bytes(data.indices),
         std::as_bytes(data.meshlets),         std::as_bytes(data.meshletVertices),
         std::as_bytes(data.meshletTriangles), std::as_bytes(data.clusterLods),
         std::as_bytes(std::span(lod.levels))};
-    std::array<std::uint64_t, 7> offsets{};
+    for (std::size_t j = 0; j < data.blasLods.size(); ++j) {
+        sections.at(kBlasSection + j) = std::as_bytes(data.blasLods[j].indices);
+    }
+    MeshOffsets offsets{};
     std::uint64_t size = 0;
     for (std::size_t i = 0; i < sections.size(); ++i) {
         offsets[i] = size;
@@ -505,7 +563,6 @@ Result<MeshId> Renderer::Impl::addMesh(const MeshData& data) {
     mesh.meshletCount = static_cast<std::uint32_t>(data.meshlets.size());
     mesh.record = gpu::MeshRecord{
         .vertices = base + offsets[0],
-        .indices = base + offsets[1],
         .meshlets = base + offsets[2],
         .meshletVertices = base + offsets[3],
         .meshletTriangles = base + offsets[4],
@@ -518,34 +575,23 @@ Result<MeshId> Renderer::Impl::addMesh(const MeshData& data) {
         .lodLevels = lod.levels.empty() ? 0 : base + offsets[6],
         .lodLevelCount = static_cast<std::uint32_t>(lod.levels.size()),
         .lodRadius = lod.radius};
-    mesh.triangles =
-        rhi::BlasTriangles{.vertexBuffer = mesh.buffer,
-                           .vertexOffset = offsets[0],
-                           .vertexCount = static_cast<std::uint32_t>(data.vertices.size()),
-                           .vertexStride = sizeof(gpu::MeshVertex),
-                           .indexBuffer = mesh.buffer,
-                           .indexOffset = offsets[1],
-                           .triangleCount = mesh.triangleCount};
-    auto blas =
-        device->createBlas(rhi::BlasDesc{.geometries = std::span(&mesh.triangles, 1),
-                                         .flags = rhi::AccelerationStructureFlags::PreferFastTrace |
-                                                  rhi::AccelerationStructureFlags::AllowCompaction,
-                                         .debugName = mesh.name});
-    if (!blas) {
+    setBlasLevels(mesh, data, base, offsets);
+    if (auto blas = createBlas(mesh, 0); !blas) {
         device->destroyBuffer(*staging);
         device->destroyBuffer(mesh.buffer);
         return std::unexpected(blas.error());
     }
-    mesh.blas = *blas;
+    const rhi::AccelerationStructureHandle blas = mesh.blas[0].handle;
     const rhi::BufferHandle target = mesh.buffer;
     auto id = meshes.emplace(std::move(mesh));
     if (!id) {
-        device->destroyAccelerationStructure(*blas);
+        device->destroyAccelerationStructure(blas);
         device->destroyBuffer(*staging);
         device->destroyBuffer(target);
         return std::unexpected(id.error());
     }
     meshOrder.push_back(*id);
+    pendingBlas.push_back(BlasRef{.mesh = *id});
     pendingBuffers.push_back(PendingBuffer{.staging = *staging, .target = target, .size = size});
     return *id;
 }

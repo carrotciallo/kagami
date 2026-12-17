@@ -47,6 +47,12 @@ struct RendererDesc {
         FogGrid::High; ///< High: 160x90; Medium: 80x45; Ultra: 320x180. All use 64 slices.
 };
 
+/// A reduced triangle list for ray tracing (docs/geometry.md §3.2), indexing MeshData::vertices.
+struct BlasLodData {
+    std::span<const std::uint32_t> indices;
+    float error = 0.0F; ///< Absolute object-space distance from the full mesh, meters.
+};
+
 /// Triangle list in object space (glTF conventions: counter-clockwise front faces) with its
 /// prebuilt meshlets (runtime::buildMeshlets; cooked meshes carry them).
 struct MeshData {
@@ -61,6 +67,9 @@ struct MeshData {
     /// With clusterLods: the first meshlet of each level, then the meshlet count (trailing
     /// entries of unused levels repeat it, as cooked::MeshHeader::levelBegin does).
     std::span<const std::uint32_t> levelBegin;
+    /// BLAS LOD1 onwards, at most gpu::kBlasLods - 1, each coarser than the one before. Their
+    /// BLAS are built on first use by the TLAS residency (docs/geometry.md §5.1).
+    std::span<const BlasLodData> blasLods;
     std::string_view name;
 };
 
@@ -350,6 +359,13 @@ struct FrameDesc {
     /// coarsest clusters whose error projects to at most this. 0 draws level 0. Converge frames
     /// and the translucent prepass always draw level 0.
     float lodPixels = 1.0F;
+    /// TLAS residency (docs/geometry.md §5.1): each instance's rays hit the coarsest BLAS LOD whose
+    /// error projects to at most this many internal pixels at the instance's nearest distance, and
+    /// instances whose bounding sphere subtends less than `rtDropAngle` radians leave the TLAS.
+    /// Both depend on distance only, never on view direction. 0 keeps every instance at BLAS LOD0;
+    /// Converge frames always do.
+    float rtLodPixels = 2.0F;
+    float rtDropAngle = 1.0F / 2048.0F; ///< 0 keeps every instance in the TLAS.
     /// Bloom intensity (docs/rendering.md §11): the share of the energy-conserving bloom image in
     /// the scene radiance before the DRT; 0 disables it, about 0.04 is typical.
     float bloom = 0.0F;
@@ -480,12 +496,17 @@ struct FrameReadback {
     DenoiserReadback denoiser;
 };
 
+inline constexpr std::uint8_t kNotInTlas = 0xFF;
+
 struct GpuStats {
     std::vector<rg::PassTiming> passes; ///< Device ticks; see rhi::Device::timestampPeriod().
     rhi::MemoryStats memory;
     std::uint32_t triangles = 0; ///< Triangles of all submitted instances.
     /// VisBuffer meshlets drawn (both occlusion phases), published kFramesInFlight frames late.
     std::uint32_t drawnMeshlets = 0;
+    /// TLAS residency of the last frame (docs/geometry.md §5.1), per FrameDesc::instances entry:
+    /// the BLAS LOD its rays hit, or kNotInTlas.
+    std::vector<std::uint8_t> blasLods;
     platform::Extent internalExtent; ///< Internal extent of the last rendered frame.
     float ev100 = 0.0F; ///< EV100 of the last rendered frame (adapted under ExposureMode::Auto).
     /// Dynamic resolution (docs/rendering.md §7.3): the device frames (rhi::Device::frameIndex())
