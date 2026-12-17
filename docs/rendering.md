@@ -1619,8 +1619,11 @@ grow with the sample count.
   up to 4 transmissive hits, applying `baseColor · transmission · (1 − metallic) · (1 − F)` and
   Beer–Lambert on exit, tracing `tlasTransmissive` (§8.3). DI candidates, DI reuse
   (`visibleTargetPdf`) and shading use it. In the W22 pilot at 1280×720 the transmissive TLAS took
-  the frame from 78.5 to 72.3 ms; compiling the walk out entirely gives 60.9 ms, as the inlined
-  walk still costs occupancy. Rejected: an opaque-only `visibleTargetPdf` (69.8 ms) counts samples
+  the frame from 78.5 to 72.3 ms. The opaque ray and the walk then share one `TraceRayInline` in
+  a single loop (step 0 opaque any-hit on the full TLAS, later steps on `tlasTransmissive`): RADV
+  inlines a whole traversal loop at every call site, so two per inlined use cost occupancy. That
+  gave 67.9 ms; compiling the walk out entirely gives 60.9 ms. A lighter material evaluation in
+  the walk, or a forced-opaque walk query, each saved only about 1 ms. Rejected: an opaque-only `visibleTargetPdf` (69.8 ms) counts samples
   as visible where a straight shadow ray leaving glass meets total internal reflection, which
   darkened the floor in the glass view's shadows to 0.84 of the reference (gate 0.93). The DI
   BSDF candidate ray now intersects only opaque geometry, like a shadow ray, so its pdf in the

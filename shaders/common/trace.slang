@@ -37,11 +37,11 @@ bool cutoutCovered(FrameConstants* frame, uint instance, uint primitive, float2 
 }
 
 // Closest hit among the instances in `mask`; false on a miss.
-bool traceClosest(FrameConstants* frame, uint tlas, RayDesc ray, uint mask, float lod, out TraceHit hit)
+bool traceClosest(FrameConstants* frame, RayDesc ray, uint mask, float lod, out TraceHit hit)
 {
     hit = (TraceHit)0;
     RayQuery<RAY_FLAG_NONE> query;
-    query.TraceRayInline(gAccelerationStructures[NonUniformResourceIndex(tlas)], RAY_FLAG_NONE, mask, ray);
+    query.TraceRayInline(gAccelerationStructures[NonUniformResourceIndex(frame.tlas)], RAY_FLAG_NONE, mask, ray);
     while (query.Proceed())
     {
         if (query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
@@ -60,11 +60,6 @@ bool traceClosest(FrameConstants* frame, uint tlas, RayDesc ray, uint mask, floa
     hit.barycentrics = query.CommittedTriangleBarycentrics();
     hit.distance = query.CommittedRayT();
     return true;
-}
-
-bool traceClosest(FrameConstants* frame, RayDesc ray, uint mask, float lod, out TraceHit hit)
-{
-    return traceClosest(frame, frame.tlas, ray, mask, lod, hit);
 }
 
 // The instance that blocks the segment from `origin` along `direction` up to `distance` among the
@@ -111,47 +106,74 @@ bool movingInstance(FrameConstants* frame, uint instance)
 float3 shadowTransmittance(FrameConstants* frame, float3 origin, float3 direction, float distance,
                            out bool movingBlocker)
 {
-    uint blocker = segmentBlocker(frame, origin, direction, distance, kTlasMaskOpaque);
-    movingBlocker = movingInstance(frame, blocker);
-    if (blocker != kInvalidInstance)
-    {
-        return float3(0.0);
-    }
-    float3 transmittance = float3(fogTransmittance(frame, origin, direction, distance));
-    if (!kExtendedMaterials || (frame.flags & kFrameTransmissive) == 0)
-    {
-        return transmittance;
-    }
+    movingBlocker = false;
+    float3 transmittance = float3(1.0);
     float remaining = distance;
-    for (uint i = 0; i < kMaxShadowInterfaces; ++i)
+    bool walk = kExtendedMaterials && (frame.flags & kFrameTransmissive) != 0;
+    // Step 0 is the opaque any-hit ray on the full TLAS; later steps walk tlasTransmissive. One
+    // TraceRayInline serves both: RADV inlines a whole traversal loop at every call site, and two
+    // of them at each of this function's inlined uses cost occupancy (docs/rendering.md §9.5).
+    [loop]
+    for (uint i = 0; i <= kMaxShadowInterfaces; ++i)
     {
+        bool opaque = i == 0;
         RayDesc ray;
         ray.Origin = origin;
         ray.Direction = direction;
         ray.TMin = 0.0;
         ray.TMax = remaining;
-        TraceHit hit;
-        if (!traceClosest(frame, frame.tlasTransmissive, ray, kTlasMaskTransmissive, 0.0, hit))
+        uint tlas = opaque ? frame.tlas : frame.tlasTransmissive;
+        RayQuery<RAY_FLAG_NONE> query;
+        query.TraceRayInline(gAccelerationStructures[NonUniformResourceIndex(tlas)],
+                             opaque ? RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH : RAY_FLAG_NONE,
+                             opaque ? kTlasMaskOpaque : kTlasMaskTransmissive, ray);
+        while (query.Proceed())
+        {
+            if (query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
+                cutoutCovered(frame, query.CandidateInstanceID(), query.CandidatePrimitiveIndex(),
+                              query.CandidateTriangleBarycentrics(), 0.0))
+            {
+                query.CommitNonOpaqueTriangleHit();
+            }
+        }
+        bool hit = query.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+        if (opaque)
+        {
+            if (hit)
+            {
+                movingBlocker = movingInstance(frame, query.CommittedInstanceID());
+                return float3(0.0);
+            }
+            transmittance = float3(fogTransmittance(frame, origin, direction, distance));
+            if (!walk)
+            {
+                return transmittance;
+            }
+            continue;
+        }
+        if (!hit)
         {
             return transmittance;
         }
-        MeshRecord mesh = frame.meshes[frame.instances[hit.instance].mesh];
-        float2 b = hit.barycentrics;
-        Surface s = interpolateSurface(frame, hit.instance, primitiveIndices(mesh, hit.primitive),
-                                       float3(1.0 - b.x - b.y, b.x, b.y), direction);
+        uint instance = query.CommittedInstanceID();
+        float hitDistance = query.CommittedRayT();
+        float2 b = query.CommittedTriangleBarycentrics();
+        MeshRecord mesh = frame.meshes[frame.instances[instance].mesh];
+        uint3 indices = primitiveIndices(mesh, query.CommittedPrimitiveIndex());
+        Surface s = interpolateSurface(frame, instance, indices, float3(1.0 - b.x - b.y, b.x, b.y), direction);
         MaterialSample m = evaluateMaterial(frame, s, 0.0);
         bool exiting = !s.frontFace && m.thickness > 0.0;
         float fresnel = fresnelDielectric(abs(dot(direction, m.normal)), exiting ? 1.0 / m.ior : m.ior);
         transmittance *= m.baseColor * (m.transmission * (1.0 - m.metallic) * (1.0 - fresnel));
         if (exiting)
         {
-            transmittance *= volumeTransmittance(m, hit.distance);
+            transmittance *= volumeTransmittance(m, hitDistance);
         }
         if (all(transmittance <= 0.0))
         {
             return transmittance;
         }
-        remaining -= hit.distance;
+        remaining -= hitDistance;
         origin = offsetRayOrigin(s.position, -s.geometricNormal);
     }
     return transmittance;
