@@ -1,0 +1,383 @@
+// SPDX-License-Identifier: Apache-2.0
+#include "ui_internal.hpp"
+
+#include <algorithm>
+#include <limits>
+
+namespace kagami::render_2d {
+
+bool uiContains(UiRect rect, float x, float y) {
+    return x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height;
+}
+
+bool uiFocusable(UiKind kind) {
+    return kind == UiKind::Button || kind == UiKind::Toggle || kind == UiKind::Slider ||
+           kind == UiKind::TextField;
+}
+
+void UiTree::Impl::emit(UiEventKind kind, const UiNodeRecord& node, UiValue value) {
+    events.push_back(UiEvent{kind, node.desc.id, std::move(value)});
+}
+
+void UiTree::Impl::setFocus(UiNodeId id) {
+    if (id == focus) {
+        return;
+    }
+    if (auto* old = nodes.get(focus)) {
+        if (old->field) {
+            old->field->clearPreedit();
+            textStateDirty = true;
+        }
+        emit(UiEventKind::FocusChanged, *old, false);
+    }
+    focus = id;
+    if (const auto* next = nodes.get(focus)) {
+        textStateDirty = textStateDirty || next->field.has_value();
+        emit(UiEventKind::FocusChanged, *next, true);
+    }
+}
+
+UiNodeId UiTree::Impl::hit(UiNodeId id, float x, float y) const {
+    struct Visit {
+        UiNodeId id;
+        bool childrenVisited = false;
+    };
+    std::vector pending{Visit{id}};
+    while (!pending.empty()) {
+        const auto entry = pending.back();
+        pending.pop_back();
+        const auto* node = nodes.get(entry.id);
+        if (node == nullptr || !uiContains(node->clip, x, y)) {
+            continue;
+        }
+        if (entry.childrenVisited) {
+            if (uiContains(node->pixels, x, y)) {
+                return entry.id;
+            }
+            continue;
+        }
+        pending.push_back(Visit{entry.id, true});
+        for (const auto child : node->laidOut) {
+            pending.push_back(Visit{child});
+        }
+    }
+    return {};
+}
+
+UiNodeId UiTree::hitTest(float x, float y) const {
+    return impl_->hit(impl_->root, x, y);
+}
+
+void UiTree::Impl::focusables(UiNodeId id, std::vector<UiNodeId>& candidates) const {
+    std::vector pending{id};
+    while (!pending.empty()) {
+        const auto current = pending.back();
+        pending.pop_back();
+        const auto* node = nodes.get(current);
+        if (node == nullptr) {
+            continue;
+        }
+        const auto visible = intersectUiRects(node->pixels, node->clip);
+        if (uiFocusable(node->desc.kind) && visible.width > 0.0F && visible.height > 0.0F) {
+            candidates.push_back(current);
+        }
+        pending.insert(pending.end(), node->laidOut.rbegin(), node->laidOut.rend());
+    }
+}
+
+bool UiTree::Impl::tab(bool backwards) {
+    std::vector<UiNodeId> candidates;
+    focusables(root, candidates);
+    if (candidates.empty()) {
+        return false;
+    }
+    const auto position = std::ranges::find(candidates, focus);
+    if (backwards) {
+        setFocus(position == candidates.begin() || position == candidates.end()
+                     ? candidates.back()
+                     : *std::prev(position));
+    } else {
+        setFocus(position == candidates.end() || std::next(position) == candidates.end()
+                     ? candidates.front()
+                     : *std::next(position));
+    }
+    return true;
+}
+
+bool UiTree::Impl::navigate(UiNav direction) {
+    const auto* from = nodes.get(focus);
+    if (from == nullptr) {
+        return tab(false);
+    }
+    std::vector<UiNodeId> candidates;
+    focusables(root, candidates);
+    const auto explicitNext = from->neighbors[static_cast<std::size_t>(direction)];
+    if (std::ranges::find(candidates, explicitNext) != candidates.end()) {
+        setFocus(explicitNext);
+        return true;
+    }
+    const bool horizontal = direction == UiNav::Left || direction == UiNav::Right;
+    const bool negative = direction == UiNav::Left || direction == UiNav::Up;
+    UiNodeId nearest;
+    float best = std::numeric_limits<float>::infinity();
+    for (const auto id : candidates) {
+        if (id == focus) {
+            continue;
+        }
+        const auto to = nodes.get(id)->pixels;
+        const auto a = from->pixels;
+        const float dx = (to.x + (to.width * 0.5F)) - (a.x + (a.width * 0.5F));
+        const float dy = (to.y + (to.height * 0.5F)) - (a.y + (a.height * 0.5F));
+        const float primary = (negative ? -1.0F : 1.0F) * (horizontal ? dx : dy);
+        const float cross = horizontal ? dy : dx;
+        // Weight cross-axis displacement so slightly further aligned nodes win.
+        const float score = (primary * primary) + (4.0F * cross * cross);
+        if (primary > 0.0F && score < best) {
+            best = score;
+            nearest = id;
+        }
+    }
+    if (nearest.isValid()) {
+        setFocus(nearest);
+    }
+    return true;
+}
+
+bool UiTree::Impl::activate(UiNodeId id) {
+    auto* node = nodes.get(id);
+    if (node == nullptr) {
+        return false;
+    }
+    switch (node->desc.kind) {
+    case UiKind::Button:
+        emit(UiEventKind::Activate, *node);
+        return true;
+    case UiKind::Toggle: {
+        const bool on = node->desc.value == 0.0F;
+        node->desc.value = static_cast<float>(on);
+        emit(UiEventKind::ValueChanged, *node, on);
+        return true;
+    }
+    case UiKind::TextField:
+        emit(UiEventKind::Submit, *node, node->desc.text);
+        return true;
+    default:
+        return false;
+    }
+}
+
+void UiTree::Impl::slide(UiNodeRecord& node) {
+    const auto box = node.pixels;
+    if (box.width > 0.0F) {
+        const float value = std::clamp((mouseX - box.x) / box.width, 0.0F, 1.0F);
+        if (value != node.desc.value) {
+            node.desc.value = value;
+            emit(UiEventKind::ValueChanged, node, value);
+        }
+    }
+}
+
+bool UiTree::Impl::button(const platform::MouseButtonEvent& data) {
+    if (data.button != platform::MouseButton::Left) {
+        return false;
+    }
+    auto id = hit(root, mouseX, mouseY);
+    auto* node = nodes.get(id);
+    while (node != nullptr && !uiFocusable(node->desc.kind)) {
+        id = node->parent;
+        node = nodes.get(id);
+    }
+    if (!data.pressed) {
+        const auto previous = std::exchange(capture, {});
+        if (previous == id && node != nullptr && !node->field) {
+            activate(previous);
+        }
+        return previous.isValid();
+    }
+    if (node == nullptr) {
+        setFocus({});
+        return false;
+    }
+    capture = id;
+    setFocus(id);
+    if (node->desc.kind == UiKind::Slider) {
+        slide(*node);
+    } else if (node->field && node->paragraph) {
+        const float inset = node->desc.style.padding * static_cast<float>(viewport.scale);
+        node->field->placeCaret(*node->paragraph, mouseX - node->pixels.x - inset,
+                                mouseY - node->pixels.y - inset);
+        textStateDirty = true;
+    }
+    return true;
+}
+
+bool UiTree::Impl::wheel(const platform::ScrollEvent& data) {
+    auto id = hit(root, mouseX, mouseY);
+    while (auto* node = nodes.get(id)) {
+        if (node->desc.kind == UiKind::Scroll || node->desc.kind == UiKind::List) {
+            constexpr float kWheelStep = 32.0F;
+            const float next =
+                std::clamp(node->scroll - (static_cast<float>(data.dy) * kWheelStep), 0.0F,
+                           std::max(0.0F, node->contentHeight - node->logical.height));
+            if (next != node->scroll) {
+                node->scroll = next;
+                dirty(id);
+                return true;
+            }
+        }
+        id = node->parent;
+    }
+    return false;
+}
+
+bool UiTree::Impl::key(const platform::KeyEvent& data) {
+    using platform::KeyCode;
+    if (data.key == KeyCode::LeftShift || data.key == KeyCode::RightShift) {
+        (data.key == KeyCode::LeftShift ? leftShift : rightShift) = data.pressed;
+        return false;
+    }
+    if (data.key == KeyCode::Tab) {
+        return !data.pressed ? focus.isValid() : tab(leftShift || rightShift);
+    }
+    auto* node = nodes.get(focus);
+    if (node == nullptr) {
+        return false;
+    }
+    if (node->field) {
+        return fieldKey(*node, *node->field, data);
+    }
+    if (node->desc.kind == UiKind::Slider &&
+        (data.key == KeyCode::Left || data.key == KeyCode::Right)) {
+        constexpr float kStep = 0.05F;
+        const float value =
+            std::clamp(node->desc.value + (data.key == KeyCode::Left ? -kStep : kStep), 0.0F, 1.0F);
+        if (data.pressed && node->desc.value != value) {
+            node->desc.value = value;
+            emit(UiEventKind::ValueChanged, *node, value);
+        }
+        return true;
+    }
+    if ((node->desc.kind == UiKind::Button || node->desc.kind == UiKind::Toggle) &&
+        (data.key == KeyCode::Enter || data.key == KeyCode::Space)) {
+        return !data.pressed || activate(focus);
+    }
+    return false;
+}
+
+bool UiTree::Impl::fieldKey(UiNodeRecord& node, UiTextField& field,
+                            const platform::KeyEvent& data) {
+    using platform::KeyCode;
+    if (data.key == KeyCode::Enter) {
+        return !data.pressed || !field.preedit().utf8.empty() || activate(focus);
+    }
+    if (!data.pressed) {
+        switch (data.key) {
+        case KeyCode::Left:
+        case KeyCode::Right:
+        case KeyCode::Up:
+        case KeyCode::Down:
+        case KeyCode::Home:
+        case KeyCode::End:
+        case KeyCode::Backspace:
+        case KeyCode::Delete:
+            return true;
+        default:
+            return false;
+        }
+    }
+    if (!node.paragraph) {
+        refreshText(node);
+    }
+    const TextLayout empty;
+    if (!field.key(data.key, node.paragraph ? *node.paragraph : empty)) {
+        return false;
+    }
+    fieldEdited(node, field);
+    return true;
+}
+
+void UiTree::Impl::fieldEdited(UiNodeRecord& node, const UiTextField& field) {
+    if (node.desc.text != field.text()) {
+        node.desc.text = field.text();
+        dirty(focus);
+        refreshText(node);
+        emit(UiEventKind::ValueChanged, node, node.desc.text);
+    }
+    textStateDirty = true;
+}
+
+bool UiTree::route(const platform::WindowEventPayload& event) {
+    using namespace platform;
+    if (const auto* resize = std::get_if<ResizeEvent>(&event)) {
+        layout(*resize);
+        return false;
+    }
+    if (const auto* focusEvent = std::get_if<FocusEvent>(&event)) {
+        if (!focusEvent->focused) {
+            impl_->setFocus({});
+            impl_->capture = {};
+            impl_->hover = {};
+            impl_->leftShift = false;
+            impl_->rightShift = false;
+        }
+        return false;
+    }
+    if (const auto* move = std::get_if<MouseMoveEvent>(&event)) {
+        impl_->mouseX = static_cast<float>(move->x);
+        impl_->mouseY = static_cast<float>(move->y);
+        impl_->hover = hitTest(impl_->mouseX, impl_->mouseY);
+        if (auto* node = impl_->nodes.get(impl_->capture);
+            node != nullptr && node->desc.kind == UiKind::Slider) {
+            impl_->slide(*node);
+        }
+        return impl_->capture.isValid();
+    }
+    if (const auto* data = std::get_if<MouseButtonEvent>(&event)) {
+        return impl_->button(*data);
+    }
+    if (const auto* data = std::get_if<ScrollEvent>(&event)) {
+        return impl_->wheel(*data);
+    }
+    if (const auto* data = std::get_if<KeyEvent>(&event)) {
+        return impl_->key(*data);
+    }
+    auto* node = impl_->nodes.get(impl_->focus);
+    if (node == nullptr || !node->field) {
+        return false;
+    }
+    if (!node->paragraph) {
+        impl_->refreshText(*node);
+    }
+    const TextLayout empty;
+    const auto& text = node->paragraph ? *node->paragraph : empty;
+    bool handled = false;
+    if (const auto* ime = std::get_if<TextInputEvent>(&event)) {
+        handled = node->field->apply(*ime, text);
+    } else if (const auto* plain = std::get_if<TextEvent>(&event)) {
+        handled = node->field->apply(*plain, text);
+    }
+    if (handled) {
+        impl_->fieldEdited(*node, *node->field);
+    }
+    return handled;
+}
+
+bool UiTree::gamepad(platform::GamepadButton button) {
+    using platform::GamepadButton;
+    switch (button) {
+    case GamepadButton::DpadLeft:
+        return impl_->navigate(UiNav::Left);
+    case GamepadButton::DpadRight:
+        return impl_->navigate(UiNav::Right);
+    case GamepadButton::DpadUp:
+        return impl_->navigate(UiNav::Up);
+    case GamepadButton::DpadDown:
+        return impl_->navigate(UiNav::Down);
+    case GamepadButton::South:
+        return impl_->activate(impl_->focus);
+    default:
+        return false;
+    }
+}
+
+} // namespace kagami::render_2d

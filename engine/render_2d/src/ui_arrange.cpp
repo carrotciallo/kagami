@@ -1,0 +1,210 @@
+// SPDX-License-Identifier: Apache-2.0
+#include "ui_internal.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+namespace kagami::render_2d {
+namespace {
+
+float textHeight(const TextLayout& paragraph) {
+    if (paragraph.lines.empty()) {
+        return 0.0F;
+    }
+    const auto& line = paragraph.lines.back();
+    return line.baselineY + line.metrics.descent;
+}
+
+} // namespace
+
+std::optional<TextLayout> UiTree::Impl::shape(const UiNodeRecord& node, float widthPx) const {
+    if (fallback.empty()) {
+        return std::nullopt;
+    }
+    const auto scale = static_cast<float>(viewport.scale);
+    std::vector<TextStyleRun> runs;
+    const auto size = static_cast<std::uint32_t>(node.desc.text.size());
+    // Supply scaled styles for gaps as well as overrides (paragraph defaults to 16 px).
+    const auto add = [&](std::uint32_t begin, std::uint32_t end, TextStyle style,
+                         std::span<const FontId> chain) {
+        if (begin < end) {
+            style.pixelSize *= scale;
+            runs.push_back(TextStyleRun{begin, end, style, chain});
+        }
+    };
+    std::uint32_t begin = 0;
+    if (!node.field) {
+        for (const auto& run : node.desc.textRuns) {
+            if (run.end <= size) {
+                add(begin, run.begin, TextStyle{}, {});
+                add(run.begin, run.end, run.style, run.fallback);
+                begin = run.end;
+            }
+        }
+    }
+    add(begin, size, TextStyle{}, {});
+    auto result = layoutParagraph(*fonts, fallback, runs, node.desc.text, std::max(1.0F, widthPx),
+                                  node.desc.textAlign);
+    if (!result) {
+        return std::nullopt;
+    }
+    if (size == 0 && !result->lines.empty()) {
+        auto& line = result->lines.front();
+        const float defaultSize = TextStyle{}.pixelSize;
+        line.metrics = fonts->metrics(fallback.front(), defaultSize * scale);
+        line.baselineY = line.metrics.ascent;
+    }
+    return std::move(*result);
+}
+
+void UiTree::Impl::refreshText(UiNodeRecord& node) const {
+    const float inset = node.desc.style.padding * static_cast<float>(viewport.scale);
+    node.paragraph = shape(node, node.pixels.width - (inset * 2.0F));
+}
+
+void UiTree::Impl::visitLayout(UiNodeId id, UiRect logical, UiRect clip, bool rescale) {
+    std::vector pending{Placement{id, logical, clip}};
+    while (!pending.empty()) {
+        const auto entry = pending.back();
+        pending.pop_back();
+        arrange(entry, rescale, pending);
+    }
+}
+
+void UiTree::Impl::arrange(Placement entry, bool rescale, std::vector<Placement>& pending) {
+    auto& node = *nodes.get(entry.id);
+    if (!rescale && !node.dirty && node.logical == entry.logical && node.clip == entry.clip) {
+        return;
+    }
+    ++visits;
+    node.logical = entry.logical;
+    node.pixels = snapUiRect(entry.logical, static_cast<float>(viewport.scale));
+    node.clip = entry.clip;
+    node.dirty = false;
+    node.laidOut.clear();
+    const auto kind = node.desc.kind;
+    if (kind == UiKind::Text || node.field) {
+        refreshText(node);
+        textStateDirty = textStateDirty || (entry.id == focus && node.field.has_value());
+    }
+    node.contentHeight = entry.logical.height;
+    if (node.children.empty()) {
+        return;
+    }
+    if (kind == UiKind::List) {
+        placeList(node, intersectUiRects(node.clip, node.pixels), pending);
+    } else {
+        const auto clip =
+            kind == UiKind::Scroll ? intersectUiRects(node.clip, node.pixels) : node.clip;
+        placeFlow(node, clip, pending);
+    }
+}
+
+void UiTree::Impl::placeList(UiNodeRecord& node, UiRect childClip,
+                             std::vector<Placement>& pending) {
+    const auto logical = node.logical;
+    const float rowHeight = std::max(1.0F, node.desc.rowHeight);
+    const float inset = node.desc.style.padding;
+    const float viewportHeight = std::max(0.0F, logical.height - (inset * 2.0F));
+    node.contentHeight = (static_cast<float>(node.children.size()) * rowHeight) + (inset * 2.0F);
+    node.scroll = std::min(node.scroll, std::max(0.0F, node.contentHeight - logical.height));
+    const auto visible =
+        visibleUiRows(node.children.size(), rowHeight, node.scroll, viewportHeight);
+    for (std::size_t i = visible.begin; i < visible.end; ++i) {
+        const auto child = node.children[i];
+        const float rowTop = static_cast<float>(i) * rowHeight;
+        const UiRect box{logical.x + inset, logical.y + inset + rowTop - node.scroll,
+                         std::max(0.0F, logical.width - (inset * 2.0F)), rowHeight};
+        node.laidOut.push_back(child);
+        pending.push_back(Placement{child, box, childClip});
+    }
+}
+
+UiLayoutChild UiTree::Impl::measure(const UiNodeRecord& node, float innerWidth) const {
+    const auto& desc = node.desc;
+    UiLayoutChild size{desc.style, desc.width, desc.height};
+    if ((desc.kind != UiKind::Text && !node.field) || (size.width > 0.0F && size.height > 0.0F)) {
+        return size;
+    }
+    const auto scale = static_cast<float>(viewport.scale);
+    const float inset = desc.style.padding * 2.0F;
+    const float width = std::min(size.width > 0.0F ? size.width : innerWidth, desc.style.maxWidth);
+    if (const auto text = shape(node, (width - inset) * scale)) {
+        if (size.width == 0.0F) {
+            for (const auto& line : text->lines) {
+                size.width = std::max(size.width, line.width / scale);
+            }
+            size.width += inset;
+        }
+        if (size.height == 0.0F) {
+            size.height = (textHeight(*text) / scale) + inset;
+        }
+    }
+    return size;
+}
+
+void UiTree::Impl::placeFlow(UiNodeRecord& node, UiRect childClip,
+                             std::vector<Placement>& pending) {
+    auto flow = node.desc.style;
+    const auto logical = node.logical;
+    const bool scrollable = node.desc.kind == UiKind::Scroll;
+    const float innerWidth = std::max(0.0F, logical.width - (flow.padding * 2.0F));
+    std::vector<UiLayoutChild> children;
+    children.reserve(node.children.size());
+    for (const auto child : node.children) {
+        children.push_back(measure(*nodes.get(child), innerWidth));
+    }
+    if (scrollable) {
+        flow.direction = UiDirection::Column;
+        flow.mainAlign = UiAlign::Start;
+    }
+    const auto rects = layoutUiChildren(logical, flow, children);
+    if (scrollable) {
+        for (const auto& child : rects) {
+            node.contentHeight =
+                std::max(node.contentHeight, child.y + child.height - logical.y + flow.padding);
+        }
+        node.scroll = std::min(node.scroll, node.contentHeight - logical.height);
+    }
+    for (std::size_t i = 0; i < rects.size(); ++i) {
+        auto position = rects[i];
+        if (scrollable) {
+            position.y -= node.scroll;
+        }
+        const auto child = node.children[i];
+        node.laidOut.push_back(child);
+        pending.push_back(Placement{child, position, childClip});
+    }
+}
+
+void UiTree::layout(platform::ResizeEvent viewport) {
+    const bool rescale = viewport.scale != impl_->viewport.scale;
+    impl_->viewport = viewport;
+    impl_->visits = 0;
+    if (!impl_->root.isValid()) {
+        return;
+    }
+    const auto width = static_cast<float>(viewport.width);
+    const auto height = static_cast<float>(viewport.height);
+    const auto scale = static_cast<float>(viewport.scale);
+    impl_->visitLayout(impl_->root, {0, 0, width / scale, height / scale}, {0, 0, width, height},
+                       rescale);
+}
+
+std::optional<UiRect> UiTree::rect(UiNodeId id) const {
+    const auto* node = impl_->nodes.get(id);
+    if (node == nullptr || node->pixels.width <= 0.0F || node->pixels.height <= 0.0F) {
+        return std::nullopt;
+    }
+    for (auto child = id; child != impl_->root;) {
+        const auto* current = impl_->nodes.get(child);
+        const auto* parent = impl_->nodes.get(current->parent);
+        if (std::ranges::find(parent->laidOut, child) == parent->laidOut.end()) {
+            return std::nullopt;
+        }
+        child = current->parent;
+    }
+    return node->pixels;
+}
+
+} // namespace kagami::render_2d

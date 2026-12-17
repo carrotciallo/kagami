@@ -1,0 +1,207 @@
+// SPDX-License-Identifier: Apache-2.0
+#include "ui_internal.hpp"
+
+#include <kagami/core/error.hpp>
+
+#include <algorithm>
+#include <utility>
+
+namespace kagami::render_2d {
+
+UiTree::Impl::Impl(const FontLibrary& fontLibrary, std::span<const FontId> chain,
+                   std::uint32_t capacity)
+    : fonts(&fontLibrary), fallback(chain.begin(), chain.end()), nodes(capacity) {}
+
+UiTree::UiTree(const FontLibrary& fonts, std::span<const FontId> fallback, std::uint32_t capacity)
+    : impl_(std::make_unique<Impl>(fonts, fallback, capacity)) {}
+
+UiTree::~UiTree() = default;
+UiTree::UiTree(UiTree&&) noexcept = default;
+UiTree& UiTree::operator=(UiTree&&) noexcept = default;
+
+Result<UiNodeId> UiTree::add(UiNodeId parent, UiNodeDesc desc) {
+    if (desc.id.empty() || impl_->ids.contains(desc.id)) {
+        return makeError(ErrorCode::InvalidArgument, "UI node id must be nonempty and unique");
+    }
+    auto* parentNode = impl_->nodes.get(parent);
+    if ((parent.isValid() && parentNode == nullptr) ||
+        (!parent.isValid() && impl_->root.isValid())) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "UI node needs a live parent or an empty tree");
+    }
+    UiNodeRecord node{.desc = std::move(desc), .parent = parent};
+    if (node.desc.kind == UiKind::TextField) {
+        node.field.emplace(node.desc.text, node.desc.purpose);
+    }
+    auto id = impl_->nodes.emplace(std::move(node));
+    if (!id) {
+        return id;
+    }
+    impl_->ids.emplace(impl_->nodes.get(*id)->desc.id, *id);
+    if (parentNode != nullptr) {
+        parentNode->children.push_back(*id);
+        impl_->dirty(parent);
+    } else {
+        impl_->root = *id;
+    }
+    return id;
+}
+
+void UiTree::Impl::dirty(UiNodeId id) {
+    while (auto* node = nodes.get(id)) {
+        node->dirty = true;
+        id = node->parent;
+    }
+}
+
+void UiTree::Impl::erase(UiNodeId id) {
+    std::vector pending{id};
+    while (!pending.empty()) {
+        const auto current = pending.back();
+        pending.pop_back();
+        const auto& node = *nodes.get(current);
+        pending.insert(pending.end(), node.children.begin(), node.children.end());
+        if (focus == current) {
+            setFocus({});
+        }
+        if (hover == current) {
+            hover = {};
+        }
+        if (capture == current) {
+            capture = {};
+        }
+        ids.erase(node.desc.id);
+        nodes.remove(current);
+    }
+}
+
+bool UiTree::remove(UiNodeId id) {
+    const auto* node = impl_->nodes.get(id);
+    if (node == nullptr) {
+        return false;
+    }
+    const auto parent = node->parent;
+    if (auto* p = impl_->nodes.get(parent)) {
+        std::erase(p->children, id);
+        std::erase(p->laidOut, id);
+        impl_->dirty(parent);
+    } else {
+        impl_->root = {};
+    }
+    impl_->erase(id);
+    return true;
+}
+
+UiNodeId UiTree::find(std::string_view id) const {
+    const auto it = impl_->ids.find(std::string(id));
+    return it == impl_->ids.end() ? UiNodeId{} : it->second;
+}
+
+const UiNodeDesc* UiTree::describe(UiNodeId id) const {
+    const auto* node = impl_->nodes.get(id);
+    return node == nullptr ? nullptr : &node->desc;
+}
+
+bool UiTree::setStyle(UiNodeId id, const UiStyle& style) {
+    auto* node = impl_->nodes.get(id);
+    if (node == nullptr) {
+        return false;
+    }
+    node->desc.style = style;
+    impl_->dirty(id);
+    return true;
+}
+
+bool UiTree::setText(UiNodeId id, std::string text) {
+    auto* node = impl_->nodes.get(id);
+    if (node == nullptr) {
+        return false;
+    }
+    if (node->desc.text != text) {
+        node->desc.text = std::move(text);
+        if (node->field) {
+            node->field->setText(node->desc.text);
+            impl_->refreshText(*node);
+        }
+        impl_->dirty(id);
+        if (id == impl_->focus) {
+            impl_->textStateDirty = true;
+        }
+    }
+    return true;
+}
+
+bool UiTree::setValue(UiNodeId id, float value) {
+    auto* node = impl_->nodes.get(id);
+    if (node == nullptr ||
+        (node->desc.kind != UiKind::Slider && node->desc.kind != UiKind::Toggle)) {
+        return false;
+    }
+    node->desc.value = node->desc.kind == UiKind::Toggle ? static_cast<float>(value != 0.0F)
+                                                         : std::clamp(value, 0.0F, 1.0F);
+    return true;
+}
+
+bool UiTree::setScroll(UiNodeId id, float logicalOffset) {
+    auto* node = impl_->nodes.get(id);
+    if (node == nullptr || (node->desc.kind != UiKind::Scroll && node->desc.kind != UiKind::List)) {
+        return false;
+    }
+    node->scroll = std::max(0.0F, logicalOffset);
+    impl_->dirty(id);
+    return true;
+}
+
+bool UiTree::setNeighbor(UiNodeId id, UiNav direction, UiNodeId neighbor) {
+    auto* node = impl_->nodes.get(id);
+    if (node == nullptr) {
+        return false;
+    }
+    node->neighbors[static_cast<std::size_t>(direction)] = neighbor;
+    return true;
+}
+
+const TextLayout* UiTree::textLayout(UiNodeId id) const {
+    const auto* node = impl_->nodes.get(id);
+    return node != nullptr && node->paragraph ? &*node->paragraph : nullptr;
+}
+
+const platform::Preedit* UiTree::preedit(UiNodeId id) const {
+    const auto* node = impl_->nodes.get(id);
+    return node != nullptr && node->field ? &node->field->preedit() : nullptr;
+}
+
+UiNodeId UiTree::focused() const {
+    return impl_->focus;
+}
+UiNodeId UiTree::hovered() const {
+    return impl_->hover;
+}
+UiNodeId UiTree::captured() const {
+    return impl_->capture;
+}
+std::size_t UiTree::lastLayoutVisits() const {
+    return impl_->visits;
+}
+
+std::vector<UiEvent> UiTree::takeEvents() {
+    return std::exchange(impl_->events, {});
+}
+
+std::optional<platform::TextInputState> UiTree::takeTextInputState() {
+    if (!std::exchange(impl_->textStateDirty, false)) {
+        return std::nullopt;
+    }
+    if (auto* node = impl_->nodes.get(impl_->focus); node != nullptr && node->field) {
+        if (node->dirty || !node->paragraph) {
+            impl_->refreshText(*node);
+        }
+        const TextLayout empty;
+        const float inset = node->desc.style.padding * static_cast<float>(impl_->viewport.scale);
+        return node->field->state(node->paragraph ? *node->paragraph : empty,
+                                  node->pixels.x + inset, node->pixels.y + inset);
+    }
+    return platform::TextInputState{};
+}
+
+} // namespace kagami::render_2d

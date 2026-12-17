@@ -818,3 +818,11 @@ add_test(NAME render_2d.line_break_conformance COMMAND kagami_libunibreak_confor
 add_test(NAME render_2d.grapheme_break_conformance COMMAND kagami_libunibreak_conformance g GraphemeBreakTest.txt)
 set_tests_properties(render_2d.line_break_conformance render_2d.grapheme_break_conformance
     PROPERTIES WORKING_DIRECTORY "${KAGAMI_LIBUNIBREAK_DIR}")
+
+# Retained UI is tested without a window or renderer.
+add_executable(kagami_ui_tests render_2d/ui_layout_test.cpp render_2d/ui_text_field_test.cpp
+    render_2d/ui_tree_test.cpp)
+target_link_libraries(kagami_ui_tests PRIVATE kagami::render_2d doctest::doctest_with_main)
+target_compile_definitions(kagami_ui_tests PRIVATE KAGAMI_FONT_DIR="${PROJECT_SOURCE_DIR}/assets/fonts")
+kagami_configure_target(kagami_ui_tests)
+add_test(NAME render_2d.ui COMMAND kagami_ui_tests)
