@@ -826,3 +826,9 @@ target_link_libraries(kagami_ui_tests PRIVATE kagami::render_2d doctest::doctest
 target_compile_definitions(kagami_ui_tests PRIVATE KAGAMI_FONT_DIR="${PROJECT_SOURCE_DIR}/assets/fonts")
 kagami_configure_target(kagami_ui_tests)
 add_test(NAME render_2d.ui COMMAND kagami_ui_tests)
+
+add_executable(kagami_ui_runtime_tests runtime/ui_document_test.cpp runtime/ui_runtime_test.cpp)
+target_link_libraries(kagami_ui_runtime_tests PRIVATE kagami::runtime doctest::doctest_with_main)
+kagami_configure_target(kagami_ui_runtime_tests)
+add_test(NAME runtime.ui COMMAND kagami_ui_runtime_tests "--test-suite-exclude=ui-replay")
+add_test(NAME runtime.input_replay.ui COMMAND kagami_ui_runtime_tests "--test-suite=ui-replay")

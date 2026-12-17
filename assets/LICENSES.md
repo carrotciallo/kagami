@@ -41,3 +41,9 @@ carry no Reserved Font Names. The SIL Open Font License 1.1 text is in `fonts/OF
 `NotoSansSC-Regular.otf` is subset with fontTools `pyftsubset --layout-features='*'` to printable
 ASCII plus GB2312 rows 1–9 (punctuation, kana, Greek, Cyrillic) and level 1 (3755 hanzi): 4532
 characters, 1.17 MB instead of 8.3 MB, below the in-tree binary limit.
+
+## Retained UI samples
+
+| Path | Source | License |
+| --- | --- | --- |
+| `ui/training.ui.json` | Authored for Kagami (retained UI document) | CC0-1.0 |
