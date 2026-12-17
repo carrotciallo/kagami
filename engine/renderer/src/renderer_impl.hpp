@@ -19,6 +19,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace kagami::renderer {
@@ -337,6 +338,19 @@ struct Renderer::Impl {
     /// meshOrder[builtBlas..] are the meshes whose BLAS no submitted frame has built: addMesh
     /// appends to meshOrder and a submitted frame builds them all (#96 A09).
     std::size_t builtBlas = 0;
+    /// docs/geometry.md §5.2: meshes whose BLAS was built with AllowCompaction and whose compacted
+    /// size the GPU has not reported yet.
+    std::vector<MeshId> compactQueue;
+    /// This frame's compactions (beginCompaction): the mesh already holds the compacted BLAS,
+    /// which compact_blas fills from `source`; `source` is destroyed once the frame executed.
+    struct Compaction {
+        MeshId mesh;
+        rhi::AccelerationStructureHandle source;
+    };
+    std::vector<Compaction> compactions;
+    /// compact_blas copies: (source, compacted) graph ids, in compactions order.
+    std::vector<std::pair<rg::AccelerationStructureId, rg::AccelerationStructureId>>
+        scratchCompactCopies;
 
     // Reusable per-frame staging buffers for writeScene() (no per-frame heap churn).
     std::vector<gpu::InstanceRecord> scratchInstances;
@@ -571,6 +585,9 @@ struct Renderer::Impl {
     /// Executes an upload-only graph in a frame of its own and waits for it: queued copies
     /// complete and their staging is released. Mesh BLAS builds stay queued for the next frame.
     [[nodiscard]] Result<void> flushUploads();
+    /// Swaps each queued mesh whose compacted size is known to a compacted BLAS, before
+    /// writeScene() addresses the BLAS in TLAS instances.
+    void beginCompaction();
     /// Declares the upload and BLAS passes for pending resources and imports every BLAS.
     /// Returns the BLAS versions the TLAS build reads.
     [[nodiscard]] std::span<const rg::AccelerationStructureId> declareUploads();

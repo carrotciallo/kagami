@@ -74,6 +74,9 @@ Renderer::Impl::~Impl() {
     for (const PendingImage& p : pendingImages) {
         device->destroyBuffer(p.staging);
     }
+    for (const Compaction& compaction : compactions) {
+        device->destroyAccelerationStructure(compaction.source);
+    }
     meshes.forEach([this](MeshId, MeshResource& mesh) {
         device->destroyAccelerationStructure(mesh.blas);
         device->destroyBuffer(mesh.buffer);
@@ -523,8 +526,11 @@ Result<MeshId> Renderer::Impl::addMesh(const MeshData& data) {
                            .indexBuffer = mesh.buffer,
                            .indexOffset = offsets[1],
                            .triangleCount = mesh.triangleCount};
-    auto blas = device->createBlas(
-        rhi::BlasDesc{.geometries = std::span(&mesh.triangles, 1), .debugName = mesh.name});
+    auto blas =
+        device->createBlas(rhi::BlasDesc{.geometries = std::span(&mesh.triangles, 1),
+                                         .flags = rhi::AccelerationStructureFlags::PreferFastTrace |
+                                                  rhi::AccelerationStructureFlags::AllowCompaction,
+                                         .debugName = mesh.name});
     if (!blas) {
         device->destroyBuffer(*staging);
         device->destroyBuffer(mesh.buffer);

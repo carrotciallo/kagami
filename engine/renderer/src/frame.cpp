@@ -13,8 +13,10 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <iterator>
 
 namespace kagami::renderer {
 namespace {
@@ -497,6 +499,7 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     if (auto r = beginCullStats(slot); !r) {
         return r;
     }
+    beginCompaction();
     if (auto r = writeScene(frame, frameExtent, slotIndex); !r) {
         return r;
     }
@@ -567,7 +570,15 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     }
     pendingBuffers.clear();
     pendingImages.clear();
+    // Only submitted builds wrote their compacted-size queries.
+    compactQueue.insert(compactQueue.end(),
+                        std::next(meshOrder.begin(), static_cast<std::ptrdiff_t>(builtBlas)),
+                        meshOrder.end());
     builtBlas = meshOrder.size();
+    for (const Compaction& compaction : compactions) {
+        device->destroyAccelerationStructure(compaction.source);
+    }
+    compactions.clear();
     slot.cullStatsWritten = true;
     occlusion.cleared = occlusion.cleared || occlusion.active;
     commitHistories(frame.accumulation);
