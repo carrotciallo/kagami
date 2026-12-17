@@ -150,11 +150,27 @@ void Renderer::Impl::declareTlas(std::span<const rg::AccelerationStructureId> bl
                         .usage = rhi::BufferUsage::AccelerationStructureScratch,
                         .category = rhi::MemoryCategory::AccelerationStructures,
                         .debugName = "tlas_scratch"});
-    auto pass =
-        graph.addPass("build_tlas", rhi::QueueType::AsyncCompute, [this](rg::PassContext& c) {
+    // Shadow-ray transmittance walks (docs/rendering.md §8.3) trace the transmissive instances
+    // alone: in the full TLAS a query that hits none still visits every instance node along the
+    // ray.
+    ids.tlasTransmissive = graph.importAccelerationStructure(
+        slot.tlasTransmissive, rg::ImportDesc{.name = "tlas_transmissive"});
+    rg::BufferId transmissiveScratch = graph.createBuffer(rhi::BufferDesc{
+        .size = device->accelerationStructureSizes(slot.tlasTransmissive).buildScratch,
+        .usage = rhi::BufferUsage::AccelerationStructureScratch,
+        .category = rhi::MemoryCategory::AccelerationStructures,
+        .debugName = "tlas_transmissive_scratch"});
+    auto pass = graph.addPass(
+        "build_tlas", rhi::QueueType::AsyncCompute,
+        [this, transmissiveScratch](rg::PassContext& c) {
             c.commands().buildTlas(c.accelerationStructure(ids.tlas), c.buffer(ids.instances), 0,
                                    instanceCount, rhi::BuildMode::Build, c.buffer(ids.tlasScratch),
                                    0);
+            c.commands().buildTlas(
+                c.accelerationStructure(ids.tlasTransmissive), c.buffer(ids.instances),
+                std::uint64_t{instanceCount - transmissiveInstances} *
+                    sizeof(rhi::AccelerationStructureInstance),
+                transmissiveInstances, rhi::BuildMode::Build, c.buffer(transmissiveScratch), 0);
         });
     for (const rg::AccelerationStructureId id : blas) {
         pass.read(id, rg::Access::AccelerationStructureBuildRead);
@@ -165,6 +181,8 @@ void Renderer::Impl::declareTlas(std::span<const rg::AccelerationStructureId> bl
     pass.read(ids.instances, rg::Access::AccelerationStructureBuildInput);
     ids.tlasScratch = pass.write(ids.tlasScratch, rg::Access::AccelerationStructureScratch);
     ids.tlas = pass.write(ids.tlas, rg::Access::AccelerationStructureWrite);
+    transmissiveScratch = pass.write(transmissiveScratch, rg::Access::AccelerationStructureScratch);
+    ids.tlasTransmissive = pass.write(ids.tlasTransmissive, rg::Access::AccelerationStructureWrite);
 }
 
 void Renderer::Impl::declareGeometry(bool readbackDepth) {
@@ -231,6 +249,7 @@ void Renderer::Impl::readShading(rg::PassBuilder& pass) const {
     pass.read(ids.scene, rg::Access::StorageRead, kCompute);
     pass.read(ids.bsdfLuts, rg::Access::StorageRead, kCompute);
     pass.read(ids.tlas, rg::Access::AccelerationStructureRead, kCompute);
+    pass.read(ids.tlasTransmissive, rg::Access::AccelerationStructureRead, kCompute);
     for (const rg::TextureId t : ids.gbuffer) {
         pass.read(t, rg::Access::StorageRead, kCompute);
     }
@@ -294,6 +313,7 @@ void Renderer::Impl::declareLighting(bool reference) {
         pass.read(ids.scene, rg::Access::StorageRead, kCompute);
         pass.read(ids.bsdfLuts, rg::Access::StorageRead, kCompute);
         pass.read(ids.tlas, rg::Access::AccelerationStructureRead, kCompute);
+        pass.read(ids.tlasTransmissive, rg::Access::AccelerationStructureRead, kCompute);
         readSky(pass);
         ids.direct = pass.write(ids.direct, rg::Access::StorageWrite, kCompute);
         return;

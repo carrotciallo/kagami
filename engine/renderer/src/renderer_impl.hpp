@@ -184,6 +184,7 @@ struct FrameIds {
     rg::BufferId bsdfLuts;
     rg::BufferId instances; ///< TLAS instances on the device.
     rg::AccelerationStructureId tlas;
+    rg::AccelerationStructureId tlasTransmissive;
     rg::TextureId visibility;
     rg::TextureId depth;
     rg::TextureId motion;
@@ -341,6 +342,7 @@ struct Renderer::Impl {
     std::vector<gpu::CullItem> scratchCullItems;
     std::vector<gpu::DrawSlot> scratchDrawSlots;
     std::vector<rhi::AccelerationStructureInstance> scratchTlasInstances;
+    std::vector<rhi::AccelerationStructureInstance> scratchTransmissiveTlasInstances;
     std::vector<gpu::MeshRecord> scratchMeshes;
     std::vector<gpu::MaterialRecord> scratchMaterials;
     std::vector<gpu::MaterialExtension> scratchMaterialExtensions;
@@ -433,8 +435,10 @@ struct Renderer::Impl {
     std::uint32_t taskCapacity = 0;  ///< TaskItems the frame's cull items can append.
     /// Translucent instances of a real-time frame, back to front, after the VisBuffer buckets.
     std::vector<TranslucentDraw> translucentDraws;
-    bool transmissiveInstances = false; ///< Sets gpu::kFrameTransmissive.
-    bool movingInstances = false;       ///< Some instance carries gpu::kInstanceMoving.
+    /// The last ones in scratchTlasInstances, which tlasTransmissive also holds; nonzero sets
+    /// gpu::kFrameTransmissive.
+    std::uint32_t transmissiveInstances = 0;
+    bool movingInstances = false; ///< Some instance carries gpu::kInstanceMoving.
     /// FrameDesc::subsurface and some instance's material has gpu::kMaterialSubsurface (§14).
     bool subsurfacePass = false;
     /// GI sampling rate of this frame and of the frame that wrote the GI history (§5.2.1).

@@ -162,6 +162,7 @@ void Renderer::Impl::declareFog() {
     inject.read(tiles, rg::Access::StorageRead, kCompute);
     inject.read(ids.depth, rg::Access::SampledRead, kCompute);
     inject.read(ids.tlas, rg::Access::AccelerationStructureRead, kCompute);
+    inject.read(ids.tlasTransmissive, rg::Access::AccelerationStructureRead, kCompute);
     inject.read(ids.radianceCache, rg::Access::StorageRead, kCompute);
     readSky(inject);
     if (fog.sourceWritten[fog.parity]) {

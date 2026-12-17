@@ -205,6 +205,7 @@ void writeSection(std::span<std::byte> bytes, std::uint64_t offset, std::span<co
 
 Result<void> Renderer::Impl::growTlas(FrameSlot& slot, std::uint32_t capacity) const {
     device->destroyAccelerationStructure(slot.tlas);
+    device->destroyAccelerationStructure(slot.tlasTransmissive);
     device->destroyBuffer(slot.instanceStaging);
     device->destroyBuffer(slot.instanceBuffer);
     slot.tlasCapacity = 0;
@@ -233,6 +234,13 @@ Result<void> Renderer::Impl::growTlas(FrameSlot& slot, std::uint32_t capacity) c
         return std::unexpected(tlas.error());
     }
     slot.tlas = *tlas;
+    // Sized like tlas: it holds a subset of the same instances.
+    auto transmissive = device->createTlas(
+        rhi::TlasDesc{.maxInstances = capacity, .debugName = "tlas_transmissive"});
+    if (!transmissive) {
+        return std::unexpected(transmissive.error());
+    }
+    slot.tlasTransmissive = *transmissive;
     slot.tlasCapacity = capacity;
     return {};
 }
@@ -260,6 +268,7 @@ Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d
     auto& items = scratchCullItems;
     auto& bucketItems = scratchBucketItems;
     auto& tlasInstances = scratchTlasInstances;
+    auto& transmissiveTlas = scratchTransmissiveTlasInstances;
     instances.clear();
     items.clear();
     for (auto& bucket : bucketItems) {
@@ -269,8 +278,8 @@ Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d
         chunks.clear();
     }
     tlasInstances.clear();
+    transmissiveTlas.clear();
     translucentDraws.clear();
-    transmissiveInstances = false;
     movingInstances = false;
     std::uint32_t materialFlags = 0;
     instances.reserve(frame.instances.size());
@@ -288,8 +297,6 @@ Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d
         }
         materialFlags |= material->record.flags;
         const InstanceRouting routing = routeInstance(material->record.flags);
-        transmissiveInstances =
-            transmissiveInstances || routing.tlasMask == gpu::kTlasMaskTransmissive;
         const auto index = static_cast<std::uint32_t>(instances.size());
         const gpu::Float3x4 transform = objectToWorld(desc.current, origin);
         const gpu::Float3x4 previous = objectToWorld(desc.previous, origin);
@@ -331,16 +338,20 @@ Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d
             bucketItems[routing.bucket].push_back(gpu::CullItem{
                 .instance = index, .slot = static_cast<std::uint32_t>(chunks.size() - 1)});
         }
-        tlasInstances.push_back(rhi::makeInstance(transform,
-                                                  device->accelerationStructureAddress(mesh->blas),
-                                                  index, routing.tlasMask, routing.tlasFlags));
+        // Transmissive instances go last, so that tlasTransmissive builds from that range.
+        (routing.tlasMask == gpu::kTlasMaskTransmissive ? transmissiveTlas : tlasInstances)
+            .push_back(rhi::makeInstance(transform,
+                                         device->accelerationStructureAddress(mesh->blas), index,
+                                         routing.tlasMask, routing.tlasFlags));
         lastTriangles += mesh->triangleCount;
     }
+    transmissiveInstances = static_cast<std::uint32_t>(transmissiveTlas.size());
+    tlasInstances.insert(tlasInstances.end(), transmissiveTlas.begin(), transmissiveTlas.end());
     // Secondary rays can hit off-screen instances. Select once over the whole TLAS, not draws.
     lighting =
         (materialFlags & gpu::kMaterialExtension) != 0U ? pipelines.extended : pipelines.base;
     subsurfacePass = frame.subsurface && (materialFlags & gpu::kMaterialSubsurface) != 0U;
-    if (transmissiveInstances) {
+    if (transmissiveInstances != 0) {
         lighting.cacheUpdate = pipelines.cacheUpdateGlass;
         lighting.giTraceGlass = pipelines.giTraceGlass;
         lighting.giTraceSparseGlass = pipelines.giTraceSparseGlass;
@@ -609,11 +620,12 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     constants.cameraHeight = static_cast<float>(origin.y);
     constants.lightCount = static_cast<std::uint32_t>(lights.size());
     constants.tlas = device->accelerationStructureIndex(slot.tlas);
+    constants.tlasTransmissive = device->accelerationStructureIndex(slot.tlasTransmissive);
     constants.frameIndex = frame.frameIndex;
     constants.flags = (frame.directLighting ? gpu::kFrameDirectLighting : 0U) |
                       (frame.indirectLighting ? gpu::kFrameIndirectLighting : 0U) |
                       (atmosphereMode ? gpu::kFrameAtmosphere : 0U) |
-                      (transmissiveInstances ? gpu::kFrameTransmissive : 0U) |
+                      (transmissiveInstances != 0 ? gpu::kFrameTransmissive : 0U) |
                       (frame.ultraTransmission ? gpu::kFrameUltraTransmission : 0U);
     // docs/rendering.md §4.5: Converge frames trace the fog themselves.
     if (auto r = prepareFog(medium.density > 0.0F && frame.accumulation != Accumulation::Converge,

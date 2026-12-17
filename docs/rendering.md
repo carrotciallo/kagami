@@ -45,7 +45,7 @@ follow Charter §13.
 | # | Pass | Resolution | Main outputs |
 | :--- | :--- | :--- | :--- |
 | 2a | `upload`, `upload_instances` | — | Instance, material, light and emissive-triangle buffers |
-| 2c | `build_tlas` (async compute) | — | TLAS: full rebuild until Phase 7b; instance masks per §8.3 |
+| 2c | `build_tlas` (async compute) | — | TLAS and the transmissive-only TLAS (§8.3): full rebuild until Phase 7b; instance masks per §8.3 |
 | 2c | `sky_luts` (async compute) | LUT | Sky LUTs and the sky importance map, per their dirty triggers (§4.4) |
 | 3 | `visbuffer` | internal | `visibility`, `depth`, `motion`, `history_reset`. Opaque and masked materials only (§8) |
 | 3 | `resolve` | internal | Guide buffers and `emission` (§2.1) |
@@ -1430,6 +1430,11 @@ Which bits each ray uses:
 - **Shadow rays**: `Opaque | Transmissive`. Transmissive occluders attenuate (§9.5). Alpha-blended
   surfaces and particles cast no shadows in 7a, which is documented, and the reference does the
   same.
+- **Transmissive TLAS**: `build_tlas` also builds `tlasTransmissive` from the transmissive
+  instances alone. The TLAS instance array puts them last, so it builds from that tail of the same
+  buffer; instance IDs stay the scene's. A query that hits nothing still visits every instance node
+  along the ray, and the mask is tested only at those nodes; the W22 pilot has 3474 instances, 84
+  of them transmissive (§9.5).
 - **Primary-equivalent and reflection rays**: all bits.
 
 Ray hits return the raw front-face flag. `geometry.slang` flips the normal only for double-sided
@@ -1612,7 +1617,15 @@ grow with the sample count.
 - **Shadows (§9.5)**: `shadowTransmittance` replaces `unoccluded`. It tests opaque occluders with
   one any-hit ray. When the frame has transmissive instances (`kFrameTransmissive`), it then walks
   up to 4 transmissive hits, applying `baseColor · transmission · (1 − metallic) · (1 − F)` and
-  Beer–Lambert on exit. DI candidates, DI reuse (`visibleTargetPdf`) and shading use it. The DI
+  Beer–Lambert on exit, tracing `tlasTransmissive` (§8.3). DI candidates, DI reuse
+  (`visibleTargetPdf`) and shading use it. In the W22 pilot at 1280×720 the transmissive TLAS took
+  the frame from 78.5 to 72.3 ms. The opaque ray and the walk then share one `TraceRayInline` in
+  a single loop (step 0 opaque any-hit on the full TLAS, later steps on `tlasTransmissive`): RADV
+  inlines a whole traversal loop at every call site, so two per inlined use cost occupancy. That
+  gave 67.9 ms; compiling the walk out entirely gives 60.9 ms. A lighter material evaluation in
+  the walk, or a forced-opaque walk query, each saved only about 1 ms. Rejected: an opaque-only `visibleTargetPdf` (69.8 ms) counts samples
+  as visible where a straight shadow ray leaving glass meets total internal reflection, which
+  darkened the floor in the glass view's shadows to 0.84 of the reference (gate 0.93). The DI
   BSDF candidate ray now intersects only opaque geometry, like a shadow ray, so its pdf in the
   light candidates' mixture also holds for lights behind glass and blended surfaces.
 - **Denoise** (`translucent_denoise.slang`): TAAU alone gave refracting pixels about 5 effective
