@@ -164,6 +164,11 @@ struct HistoryBuffer {
 struct FrameSlot {
     rhi::BufferHandle scene; ///< FrameConstants, records, cull items, TLAS instances.
     std::uint64_t sceneCapacity = 0;
+    /// Host-written alias table and emissive triangles. Rewritten only when the slot holds an
+    /// older rebuild than EmitterTable::rebuilds: it can reach a gigabyte.
+    rhi::BufferHandle emitters;
+    std::uint64_t emittersCapacity = 0;
+    std::uint64_t emittersRebuild = 0;
     rhi::AccelerationStructureHandle tlas;
     /// Built from the transmissive tail of the instances (docs/rendering.md §8.3).
     rhi::AccelerationStructureHandle tlasTransmissive;
@@ -218,8 +223,6 @@ struct SceneLayout {
     std::uint64_t cullItems = 0; ///< CullItem[cullItemCount]
     std::uint64_t drawSlots =
         0; ///< DrawSlot[drawSlotCount] at zero groups, for FrameSlot::drawSlots.
-    std::uint64_t emitters = 0;
-    std::uint64_t emissiveTriangles = 0;
     std::uint64_t sky = 0;
     std::uint64_t particles = 0;
     std::uint64_t size = 0;

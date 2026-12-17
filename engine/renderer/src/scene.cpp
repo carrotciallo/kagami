@@ -201,6 +201,27 @@ void writeSection(std::span<std::byte> bytes, std::uint64_t offset, std::span<co
     std::memcpy(bytes.subspan(offset).data(), data.data(), data.size_bytes());
 }
 
+void writeCacheCell(const Vec3d& origin, gpu::FrameConstants& constants) {
+    // docs/rendering.md §5.1: world-stable cache cells from the double camera position, addressed
+    // modulo 2^32 (#96 A29). The reduction is exact in double, so the conversion is defined at
+    // every finite position; the shader adds and shifts in the same modular arithmetic.
+    constexpr double kCacheCell = 0.025;
+    constexpr double kCellWrap = 4294967296.0; // 2^32
+    const std::array<double, 3> camera{origin.x, origin.y, origin.z};
+    std::array<std::int32_t, 3> cell{};
+    std::array<float, 3> remainder{};
+    for (std::size_t i = 0; i < camera.size(); ++i) {
+        const double c = std::floor(camera[i] / kCacheCell);
+        const double wrapped = c - (kCellWrap * std::floor(c / kCellWrap)); // [0, 2^32)
+        cell[i] = static_cast<std::int32_t>(static_cast<std::uint32_t>(wrapped));
+        remainder[i] = static_cast<float>(camera[i] - (c * kCacheCell));
+    }
+    constants.cacheCellX = cell[0];
+    constants.cacheCellY = cell[1];
+    constants.cacheCellZ = cell[2];
+    constants.cacheRemainder = {remainder[0], remainder[1], remainder[2]};
+}
+
 } // namespace
 
 Result<void> Renderer::Impl::growTlas(FrameSlot& slot, std::uint32_t capacity) const {
@@ -260,6 +281,36 @@ Result<void> Renderer::Impl::reserveBuffer(rhi::BufferHandle& buffer, std::uint6
     }
     buffer = *created;
     capacity = desc.size;
+    return {};
+}
+
+Result<void> Renderer::Impl::writeEmitters(FrameSlot& slot, gpu::FrameConstants& constants) const {
+    const std::uint64_t entryBytes =
+        alignUp(std::max<std::uint64_t>(emitterTable.entries.size() * sizeof(gpu::AliasEntry), 1),
+                kSectionAlignment);
+    const rhi::BufferHandle previousEmitters = slot.emitters;
+    if (auto r = reserveBuffer(
+            slot.emitters, slot.emittersCapacity,
+            rhi::BufferDesc{.size = entryBytes +
+                                    std::max<std::uint64_t>(emitterTable.triangles.size() *
+                                                                sizeof(gpu::EmissiveTriangle),
+                                                            1),
+                            .usage = rhi::BufferUsage::Storage,
+                            .location = rhi::MemoryLocation::Upload,
+                            .category = rhi::MemoryCategory::Staging,
+                            .debugName = "emitters"});
+        !r) {
+        return r;
+    }
+    if (slot.emitters != previousEmitters || slot.emittersRebuild != emitterTable.rebuilds) {
+        const std::span<std::byte> emitterBytes = device->mappedBytes(slot.emitters);
+        writeSection(emitterBytes, 0, std::span<const gpu::AliasEntry>(emitterTable.entries));
+        writeSection(emitterBytes, entryBytes,
+                     std::span<const gpu::EmissiveTriangle>(emitterTable.triangles));
+        slot.emittersRebuild = emitterTable.rebuilds;
+    }
+    constants.emitters = device->bufferAddress(slot.emitters);
+    constants.emissiveTriangles = constants.emitters + entryBytes;
     return {};
 }
 
@@ -480,8 +531,8 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
         return std::unexpected(skyData.error());
     }
 
-    // Layout: FrameConstants | instances | meshes | materials | lights | tasks | emitters |
-    // emissive triangles | sky | particles | decals.
+    // Layout: FrameConstants | instances | meshes | materials | lights | tasks | sky |
+    // particles | decals. The emitter table has a buffer of its own (FrameSlot::emitters).
     SceneLayout layout;
     std::uint64_t offset = alignUp(sizeof(gpu::FrameConstants), kSectionAlignment);
     const auto section = [&](std::uint64_t bytes) {
@@ -496,9 +547,6 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     layout.lights = section(lights.size() * sizeof(gpu::LightRecord));
     layout.cullItems = section(std::uint64_t{cullItemCount} * sizeof(gpu::CullItem));
     layout.drawSlots = section(std::uint64_t{drawSlotCount} * sizeof(gpu::DrawSlot));
-    layout.emitters = section(emitterTable.entries.size() * sizeof(gpu::AliasEntry));
-    layout.emissiveTriangles =
-        section(emitterTable.triangles.size() * sizeof(gpu::EmissiveTriangle));
     layout.sky = section(sizeof(gpu::SkyRecord));
     layout.particles = section(scratchParticles.size() * sizeof(gpu::ParticleRecord));
     const std::uint64_t decalsAt = section(scratchDecals.size() * sizeof(gpu::DecalRecord));
@@ -561,25 +609,8 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     constants.viewProjection = toGpu(vp);
     constants.prevViewProjection = toGpu(viewProjection(frame.previousCamera, origin, aspect));
     constants.prevOriginDelta = toGpu(toCameraRelative(frame.previousCamera.position, origin));
-    // docs/rendering.md §5.1: world-stable cache cells from the double camera position, addressed
-    // modulo 2^32 (#96 A29). The reduction is exact in double, so the conversion is defined at
-    // every finite position; the shader adds and shifts in the same modular arithmetic.
-    constexpr double kCacheCell = 0.025;
-    constexpr double kCellWrap = 4294967296.0; // 2^32
-    const std::array<double, 3> camera{origin.x, origin.y, origin.z};
-    std::array<std::int32_t, 3> cell{};
-    std::array<float, 3> remainder{};
-    for (std::size_t i = 0; i < camera.size(); ++i) {
-        const double c = std::floor(camera[i] / kCacheCell);
-        const double wrapped = c - (kCellWrap * std::floor(c / kCellWrap)); // [0, 2^32)
-        cell[i] = static_cast<std::int32_t>(static_cast<std::uint32_t>(wrapped));
-        remainder[i] = static_cast<float>(camera[i] - (c * kCacheCell));
-    }
+    writeCacheCell(origin, constants);
     constants.radianceCache = device->bufferAddress(radianceCache);
-    constants.cacheCellX = cell[0];
-    constants.cacheCellY = cell[1];
-    constants.cacheCellZ = cell[2];
-    constants.cacheRemainder = {remainder[0], remainder[1], remainder[2]};
     constants.inverseViewProjection = toGpu(inverseViewProjection(frame.camera, aspect) * unshift);
     // Gribb-Hartmann planes for Vulkan clip space: -w <= x, y <= w and z <= w (reverse-Z near).
     const auto& m = vp.rows;
@@ -603,8 +634,9 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     constants.bsdfLuts = device->bufferAddress(bsdfLuts);
     constants.lights = base + layout.lights;
     constants.tasks = device->bufferAddress(slot.tasks);
-    constants.emitters = base + layout.emitters;
-    constants.emissiveTriangles = base + layout.emissiveTriangles;
+    if (auto r = writeEmitters(slot, constants); !r) {
+        return r;
+    }
     constants.sky = base + layout.sky;
     constants.decals = base + decalsAt;
     constants.decalCount = static_cast<std::uint32_t>(scratchDecals.size());
@@ -656,9 +688,6 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
         drawSlotCount,
         gpu::DrawSlot{.groupCountX = 0, .groupCountY = 1, .groupCountZ = 1, .drawCount = 1});
     writeSection(bytes, layout.drawSlots, std::span<const gpu::DrawSlot>(scratchDrawSlots));
-    writeSection(bytes, layout.emitters, std::span<const gpu::AliasEntry>(emitterTable.entries));
-    writeSection(bytes, layout.emissiveTriangles,
-                 std::span<const gpu::EmissiveTriangle>(emitterTable.triangles));
     writeSection(bytes, layout.sky, std::span<const gpu::SkyRecord>(&*skyData, 1));
     writeSection(bytes, layout.particles, std::span<const gpu::ParticleRecord>(scratchParticles));
     writeSection(bytes, decalsAt, std::span<const gpu::DecalRecord>(scratchDecals));

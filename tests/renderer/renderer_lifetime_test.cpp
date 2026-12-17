@@ -581,4 +581,61 @@ TEST_CASE("B0: an image is removable once no material samples it" *
                    {.extent = kExtent, .readbacks = Readback::Display});
 }
 
+TEST_CASE("Both frame slots take a rebuilt emitter table" * doctest::test_suite("gpu-smoke")) {
+    // Each frame slot keeps its own copy of the emitter table and rewrites it only when it holds
+    // an older rebuild. Moving the emission from the left panel to the right one rebuilds the
+    // table; a slot that kept the old copy would aim next-event estimation at the dark panel.
+    const RendererFixture f;
+    const renderer::MaterialId gray = f.addMaterial(
+        {.baseColorFactor = {0.5F, 0.5F, 0.5F, 1.0F}, .metallic = 0.0F, .specular = 0.0F});
+    const renderer::MaterialId lit = f.addMaterial({.baseColorFactor = {0.0F, 0.0F, 0.0F, 1.0F},
+                                                    .emissive = {50.0F, 50.0F, 50.0F},
+                                                    .metallic = 0.0F,
+                                                    .specular = 0.0F});
+    const renderer::MaterialId dark = f.addMaterial(
+        {.baseColorFactor = {0.0F, 0.0F, 0.0F, 1.0F}, .metallic = 0.0F, .specular = 0.0F});
+    const renderer::MeshId plane = f.addMesh(makeQuad(6.0F));
+    const renderer::MeshId quad = f.addMesh(makeQuad());
+    const renderer::Placement floor = placeAt({});
+    const auto panel = [&](double x, renderer::MaterialId material) {
+        const renderer::Placement at =
+            placeAt({x, 0.0, 1.0}, {0.5F, 0.5F, 1.0F}, quatFromAxisAngle({1.0F, 0.0F, 0.0F}, kPi));
+        return renderer::InstanceDesc{
+            .mesh = quad, .material = material, .current = at, .previous = at};
+    };
+    const auto camera = cameraAt({0.0, 0.0, 3.0});
+    // Mean irradiance of the left and right halves of the floor, one sample per pixel.
+    const auto halves = [&](renderer::MaterialId left, renderer::MaterialId right) {
+        const std::array instances{
+            renderer::InstanceDesc{
+                .mesh = plane, .material = gray, .current = floor, .previous = floor},
+            panel(-1.0, left), panel(1.0, right)};
+        const auto r = f.render({.camera = camera,
+                                 .previousCamera = camera,
+                                 .instances = instances,
+                                 .accumulation = renderer::Accumulation::Mean},
+                                {.extent = kExtent, .readbacks = Readback::Radiance});
+        std::array<double, 2> sum{};
+        for (std::uint32_t y = 16; y < 48; ++y) {
+            for (std::uint32_t x = 4; x < 60; ++x) {
+                if (x >= 28 && x < 36) {
+                    continue;
+                }
+                sum.at(x < 32 ? 0 : 1) += r.radiance[((std::size_t{y} * r.width) + x) * 4];
+            }
+        }
+        return sum;
+    };
+    for (std::uint32_t i = 0; i < rhi::kFramesInFlight; ++i) {
+        const auto before = halves(lit, dark);
+        CHECK(before[0] > 4.0 * before[1]);
+    }
+    std::array<std::array<double, 2>, rhi::kFramesInFlight> after{};
+    for (auto& slot : after) {
+        slot = halves(dark, lit);
+        CHECK(slot[1] > 4.0 * slot[0]);
+    }
+    CHECK(after[0][1] == doctest::Approx(after[1][1]).epsilon(0.2));
+}
+
 } // namespace kagami::test

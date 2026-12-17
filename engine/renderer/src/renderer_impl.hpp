@@ -511,6 +511,8 @@ struct Renderer::Impl {
     /// Recreates `buffer` when `capacity` is below desc.size, at least doubling it.
     [[nodiscard]] Result<void> reserveBuffer(rhi::BufferHandle& buffer, std::uint64_t& capacity,
                                              rhi::BufferDesc desc) const;
+    /// Points `constants` at the slot's emitter table copy, rewriting it after a rebuild.
+    [[nodiscard]] Result<void> writeEmitters(FrameSlot& slot, gpu::FrameConstants& constants) const;
     [[nodiscard]] Result<void> writeScene(const FrameDesc& frame, platform::Extent extent,
                                           std::uint32_t slot);
     /// Fills scratchInstances, scratchCullItems (bucket by bucket, with visDraws) and
