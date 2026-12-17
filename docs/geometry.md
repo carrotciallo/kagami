@@ -314,6 +314,12 @@ it.
     sunlit pixels self-shadowed, and 1.5x was the smallest factor that left none.
   - Shadow rays toward a LOD surface need no `tMax` cut: that surface's G-buffer position is
     already pushed out.
+  - The push moves ray origins only. The view direction `v` still comes from the rasterized
+    point: at grazing view the push turns `v` by up to `e` / distance, which put it below
+    shading normals that `resolve` had kept facing the camera, so the BSDF returned zero and
+    every DI candidate was dropped. That, not a ray hit, was the G-selfhit failure in #253
+    (6 px at τ = 8, more with a larger factor). With `v` fixed, 2x and 4x leave no shadowed
+    pixel on the rock and 1x leaves 702, so 2x stays.
 - **Not yet built**: the streaming clamp (B5) and BLAS LOD errors in `e` (B4).
 
 ## 5. TLAS Residency (Charter §9.2)

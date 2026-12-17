@@ -125,16 +125,24 @@ struct SceneFixture : RendererFixture {
 
 /// G-cull for one view: occlusion off and on, from a reset and once phase 1 has last frame's
 /// visibility words. Bit-identical VisBuffer and depth, fewer meshlets drawn.
-void checkCull(SceneFixture& f, const renderer::CameraDesc& view) {
+///
+/// GpuStats::drawnMeshlets after the last frame is that of frame kFrames - 1 - kFramesInFlight.
+/// In the fixture's first run with occlusion on, frame 1 still drew every meshlet (Stress-7b view
+/// 0: 42077 both ways, #253), so the count comes from frame kFramesInFlight + 1.
+void checkCull(SceneFixture& f, const renderer::CameraDesc& view, bool occludes) {
     constexpr auto kReadbacks = Readback::Visibility | Readback::Depth;
-    constexpr std::uint32_t kFrames = rhi::kFramesInFlight + 2;
+    constexpr std::uint32_t kFrames = (2 * rhi::kFramesInFlight) + 2;
     const auto off = f.render(view, kReadbacks, kFrames, false, 1.0F);
     const std::uint32_t drawnOff = f.renderer->stats().drawnMeshlets;
     const auto on = f.render(view, kReadbacks, kFrames, true, 1.0F);
     const std::uint32_t drawnOn = f.renderer->stats().drawnMeshlets;
     CAPTURE(drawnOff);
     CAPTURE(drawnOn);
-    WARN(drawnOn < drawnOff); // #253: equal in Stress-7b view 0 and in A4.
+    if (occludes) {
+        CHECK(drawnOn < drawnOff);
+    } else {
+        CHECK(drawnOn <= drawnOff);
+    }
     CHECK(on.visibility == off.visibility);
     CHECK(on.depth == off.depth);
 }
@@ -155,18 +163,22 @@ TEST_CASE("G-cull: Stress-7b views match with occlusion culling on and off" *
     const auto views = stressViews(*dir);
     for (std::size_t v = 0; v < views.size(); ++v) {
         CAPTURE(v);
-        checkCull(f, views[v]);
+        checkCull(f, views[v], true);
     }
 }
 
 TEST_CASE("G-cull: the A4 room view matches with occlusion culling on and off" *
           doctest::test_suite("stress")) {
+    // At 1 px the room draws only 45 meshlets and occlusion culls none of them, also once phase 1
+    // has words (#253). This view requires only that no more are drawn.
     SceneFixture f({}, loadRoom);
     const runtime::Camera& room = f.world.camera();
-    checkCull(f, {.position = room.position,
-                  .rotation = room.rotation,
-                  .verticalFov = room.verticalFov,
-                  .ev100 = room.ev100});
+    checkCull(f,
+              {.position = room.position,
+               .rotation = room.rotation,
+               .verticalFov = room.verticalFov,
+               .ev100 = room.ev100},
+              false);
 }
 
 TEST_CASE("G-lod: Stress-7b views at 1 px match level 0 without cracks" *
@@ -205,7 +217,10 @@ TEST_CASE("G-lod: Stress-7b views at 1 px match level 0 without cracks" *
         MESSAGE("view " << v << " mean FLIP " << flip << ", " << cracks << " cracks in " << inside
                         << " px");
         CHECK(flip <= kFlip);
-        WARN(cracks == 0); // #253: up to 32 px; 21 of 54 at least 2 px inside the coverage.
+        // #253: up to 32 px. Not DAG cracks: the cut is watertight and matches a CPU replay. At
+        // these pixels the coarse surface of a single-sided Column or Arch at grazing view faces
+        // away and is culled.
+        WARN(cracks == 0);
     }
 }
 

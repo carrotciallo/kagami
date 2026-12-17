@@ -61,7 +61,7 @@ void cacheUpdate<let kGlass : bool>(uint3 id)
     PathVertex x = (PathVertex)0;
     x.position = g.position;
     x.geometric = g.geometricNormal;
-    x.v = -normalize(g.position);
+    x.v = g.v;
     x.material = g.material;
     x.lobes = decompose(frame.bsdfLuts, g.material, x.v, false);
     x.cacheable = true; // The camera sees front faces or double-sided ones.

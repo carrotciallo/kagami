@@ -196,7 +196,7 @@ TEST_CASE("G-selfhit: a rock drawn at 8 px does not shadow its sunlit side") {
     CAPTURE(sun);
     CAPTURE(judged);
     CHECK(judged > 10000);
-    WARN(shadowed == 0); // #253: 6 px at 8 px, 1 px at 2 and 4 px.
+    CHECK(shadowed == 0);
 }
 
 } // namespace kagami::test
