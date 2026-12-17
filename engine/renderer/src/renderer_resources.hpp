@@ -17,12 +17,29 @@
 
 namespace kagami::renderer {
 
-/// A mesh: one device buffer holding vertices, indices and meshlet data, plus its BLAS.
+/// Lifetime of one BLAS LOD of a mesh (docs/geometry.md §5.2).
+enum class BlasState : std::uint8_t {
+    Absent,     ///< Not created: LOD1+ until the TLAS residency first wants it.
+    Pending,    ///< Created; the next submitted frame builds it.
+    Built,      ///< Built and readable by the TLAS build.
+    Compacting, ///< `handle` is the compacted copy that this frame's compact_blas fills.
+};
+
+struct BlasLevel {
+    rhi::AccelerationStructureHandle handle;
+    rhi::BlasTriangles triangles;
+    float error = 0.0F; ///< Absolute object-space error (MeshRecord::blasErrors).
+    BlasState state = BlasState::Absent;
+    std::uint32_t graphIndex = 0; ///< This frame's Renderer::Impl::scratchBlas entry.
+};
+
+/// A mesh: one device buffer holding vertices, indices, meshlet data and BLAS LOD index lists,
+/// plus a BLAS per LOD.
 struct MeshResource {
     rhi::BufferHandle buffer;
-    rhi::AccelerationStructureHandle blas;
+    std::array<BlasLevel, gpu::kBlasLods> blas;
+    std::uint32_t blasLodCount = 1;
     gpu::MeshRecord record{};
-    rhi::BlasTriangles triangles;
     std::uint32_t meshletCount = 0;
     std::uint32_t triangleCount = 0;
     Vec3 boundsCenter; ///< Object-space AABB center: the back-to-front key of translucents.

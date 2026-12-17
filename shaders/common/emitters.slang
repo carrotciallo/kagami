@@ -48,7 +48,7 @@ EmitterTriangle loadEmitterTriangle(FrameConstants* frame, uint instance, uint p
     InstanceRecord record = frame.instances[instance];
     MeshRecord mesh = frame.meshes[record.mesh];
     EmitterTriangle t;
-    t.indices = primitiveIndices(mesh, primitive);
+    t.indices = primitiveIndices(mesh, 0, primitive); // EmissiveTriangle indexes LOD0
     t.p0 = transformPoint(record.objectToWorld, mesh.vertices[t.indices.x].position);
     t.p1 = transformPoint(record.objectToWorld, mesh.vertices[t.indices.y].position);
     t.p2 = transformPoint(record.objectToWorld, mesh.vertices[t.indices.z].position);

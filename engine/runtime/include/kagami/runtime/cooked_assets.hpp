@@ -7,6 +7,7 @@
 
 #include <kagami/core/error.hpp>
 #include <kagami/core/math.hpp>
+#include <kagami/renderer/renderer.hpp>
 #include <kagami/runtime/cooked.hpp>
 #include <kagami/shader_lib/scene.hpp>
 
@@ -53,6 +54,8 @@ struct CookedMesh {
 [[nodiscard]] MeshletSet lod0Meshlets(const CookedMesh& mesh);
 /// The renderer's LOD record of each cluster (renderer::MeshData::clusterLods).
 [[nodiscard]] std::vector<gpu::ClusterLod> clusterLods(const CookedMesh& mesh);
+/// BLAS LOD1 onwards (renderer::MeshData::blasLods), viewing `mesh.blasLodIndices`.
+[[nodiscard]] std::vector<renderer::BlasLodData> blasLods(const CookedMesh& mesh);
 
 [[nodiscard]] std::vector<std::byte> writeCookedMesh(const CookedMesh& mesh);
 [[nodiscard]] Result<CookedMesh> readCookedMesh(std::span<const std::byte> bytes);

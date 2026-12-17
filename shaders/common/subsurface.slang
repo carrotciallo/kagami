@@ -145,8 +145,9 @@ bool sampleSubsurfaceExit(FrameConstants* frame, SubsurfaceFrame f, inout Random
     {
         return false;
     }
-    MeshRecord mesh = frame.meshes[frame.instances[f.instance].mesh];
-    uint3 indices = primitiveIndices(mesh, primitive);
+    InstanceRecord record = frame.instances[f.instance];
+    MeshRecord mesh = frame.meshes[record.mesh];
+    uint3 indices = primitiveIndices(mesh, record.blasLod, primitive);
     float3 w = float3(1.0 - barycentrics.x - barycentrics.y, barycentrics.x, barycentrics.y);
     Surface s = interpolateSurface(frame, f.instance, indices, w, ray.Direction);
     if (!s.frontFace)

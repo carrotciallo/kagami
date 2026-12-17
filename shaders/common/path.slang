@@ -60,8 +60,9 @@ bool traceVertex(FrameConstants* frame, float3 origin, float3 direction, float l
         return false;
     }
     float2 b = hit.barycentrics;
-    MeshRecord mesh = frame.meshes[frame.instances[hit.instance].mesh];
-    uint3 indices = primitiveIndices(mesh, hit.primitive);
+    InstanceRecord record = frame.instances[hit.instance];
+    MeshRecord mesh = frame.meshes[record.mesh];
+    uint3 indices = primitiveIndices(mesh, record.blasLod, hit.primitive);
     Surface s = interpolateSurface(frame, hit.instance, indices, float3(1.0 - b.x - b.y, b.x, b.y), direction);
     x.position = s.position;
     x.geometric = s.geometricNormal;

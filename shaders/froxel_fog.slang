@@ -104,7 +104,7 @@ bool insideSolid(FrameConstants* frame, float3 p, float3 towards, out float3 fro
         return false;
     }
     MeshRecord mesh = frame.meshes[instance.mesh];
-    uint3 i = primitiveIndices(mesh, hit.primitive);
+    uint3 i = primitiveIndices(mesh, instance.blasLod, hit.primitive);
     float3 p0 = transformPoint(instance.objectToWorld, mesh.vertices[i.x].position);
     float3 outward = cross(transformPoint(instance.objectToWorld, mesh.vertices[i.y].position) - p0,
                            transformPoint(instance.objectToWorld, mesh.vertices[i.z].position) - p0);

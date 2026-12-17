@@ -115,16 +115,17 @@ void resolveMain(uint3 id : SV_DispatchThreadID)
     gStorageTextures[gParams.gbuffer.normal][id.xy] = float4(m.normal, specularGuideRoughness(m));
     gStorageTextures[gParams.gbuffer.geometric][id.xy] = float4(s.geometricNormal, m.metallic);
     gStorageTextures[gParams.gbuffer.albedo][id.xy] = float4(m.baseColor, m.specular);
-    // docs/geometry.md §4.4: a cluster above level 0 lies near its error from the LOD0 surface
-    // the BLAS holds (BLAS LODs add theirs in B4). meshoptimizer derives the error from area-
-    // weighted quadrics, which falls short of the farthest point: on the B3 test sphere 1.5x the
-    // error was the least that kept its sunlit side free of self-shadow.
+    // docs/geometry.md §4.4: the raster cluster and the BLAS LOD the instance's rays hit each lie
+    // near their error from the LOD0 surface, possibly on opposite sides. meshoptimizer derives
+    // both errors from area-weighted quadrics, which fall short of the farthest point: on the B3
+    // test sphere 1.5x the cluster error was the least that kept its sunlit side free of
+    // self-shadow.
     static const float kLodOffsetScale = 2.0;
     InstanceRecord instance = frame.instances[vis.x];
     MeshRecord mesh = frame.meshes[instance.mesh];
-    float lodOffset = mesh.clusterLods == nullptr ? 0.0
-                                                  : kLodOffsetScale * mesh.clusterLods[vis.y >> kTriangleBits].error *
-                                                        maxScale(instance.objectToWorld);
+    float clusterError = mesh.clusterLods == nullptr ? 0.0 : mesh.clusterLods[vis.y >> kTriangleBits].error;
+    float lodOffset = kLodOffsetScale * (clusterError + mesh.blasErrors[instance.blasLod]) *
+                      maxScale(instance.objectToWorld);
     gStorageTextures[gParams.gbuffer.lodOffset][id.xy] = float4(lodOffset, 0.0, 0.0, 0.0);
     BsdfLobes lobes = decompose(frame.bsdfLuts, m, v, false);
     writeSignals(id.xy, max(diffuseAlbedo(lobes), float3(1e-3)), max(specularAlbedo(lobes, dot(m.normal, v)), float3(1e-3)),

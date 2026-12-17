@@ -15,6 +15,7 @@
 #include <string>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 namespace kagami::runtime {
 namespace {
@@ -285,6 +286,8 @@ Result<AssetPart> AssetLibrary::uploadPart(renderer::Renderer& renderer, const c
         }
         // Every cluster level; the VisBuffer selects the cut (docs/geometry.md §4.3).
         const std::vector<gpu::ClusterLod> lods = clusterLods(*mesh);
+        // BLAS LOD1..3 (docs/geometry.md §3.2); the renderer builds each on first use.
+        const std::vector<renderer::BlasLodData> blas = blasLods(*mesh);
         auto added =
             renderer.addMesh(renderer::MeshData{.vertices = mesh->vertices,
                                                 .indices = mesh->indices,
@@ -293,6 +296,7 @@ Result<AssetPart> AssetLibrary::uploadPart(renderer::Renderer& renderer, const c
                                                 .meshletTriangles = mesh->meshlets.triangles,
                                                 .clusterLods = lods,
                                                 .levelBegin = mesh->levelBegin,
+                                                .blasLods = blas,
                                                 .name = Manifest::nameOf(*entry)});
         if (!added) {
             return std::unexpected(added.error());

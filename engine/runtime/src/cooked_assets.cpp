@@ -196,6 +196,17 @@ MeshletSet buildMeshlets(std::span<const gpu::MeshVertex> vertices,
     return out;
 }
 
+std::vector<renderer::BlasLodData> blasLods(const CookedMesh& mesh) {
+    std::vector<renderer::BlasLodData> out;
+    out.reserve(mesh.blasLods.size());
+    for (const cooked::BlasLod& lod : mesh.blasLods) {
+        out.push_back(renderer::BlasLodData{
+            .indices = std::span(mesh.blasLodIndices).subspan(lod.indexOffset, lod.indexCount),
+            .error = lod.error});
+    }
+    return out;
+}
+
 std::vector<gpu::ClusterLod> clusterLods(const CookedMesh& mesh) {
     std::vector<gpu::ClusterLod> out;
     out.reserve(mesh.clusters.size());

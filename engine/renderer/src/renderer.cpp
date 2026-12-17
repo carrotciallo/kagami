@@ -231,24 +231,26 @@ Result<void> Renderer::removeMesh(MeshId id) {
     if (mesh == nullptr) {
         return makeError(ErrorCode::NotFound, "unknown mesh");
     }
-    const auto position = std::ranges::find(r.meshOrder, id);
-    // The BLAS still to build are the suffix past builtBlas; keep that split.
-    if (std::cmp_less(position - r.meshOrder.begin(), r.builtBlas)) {
-        --r.builtBlas;
-    }
-    r.meshOrder.erase(position);
+    std::erase(r.meshOrder, id);
+    std::erase_if(r.pendingBlas, [id](const Renderer::Impl::BlasRef& b) { return b.mesh == id; });
     const auto upload = std::ranges::find(r.pendingBuffers, mesh->buffer, &PendingBuffer::target);
     if (upload != r.pendingBuffers.end()) {
         r.device->destroyBuffer(upload->staging);
         r.pendingBuffers.erase(upload);
     }
     // A compaction declared by a failed frame still holds the uncompacted source.
-    const auto compaction = std::ranges::find(r.compactions, id, &Renderer::Impl::Compaction::mesh);
-    if (compaction != r.compactions.end()) {
-        r.device->destroyAccelerationStructure(compaction->source);
-        r.compactions.erase(compaction);
+    std::erase_if(r.compactions, [&r, id](const Renderer::Impl::Compaction& c) {
+        if (c.blas.mesh != id) {
+            return false;
+        }
+        r.device->destroyAccelerationStructure(c.source);
+        return true;
+    });
+    for (const BlasLevel& level : mesh->blas) {
+        if (level.state != BlasState::Absent) {
+            r.device->destroyAccelerationStructure(level.handle);
+        }
     }
-    r.device->destroyAccelerationStructure(mesh->blas);
     r.device->destroyBuffer(mesh->buffer);
     r.meshes.remove(id);
     return {};
@@ -302,10 +304,16 @@ GpuStats Renderer::stats() const {
     const auto timings = impl_->graph.passTimings();
     const auto& resolution = impl_->dynamicResolution;
     const std::span samples(resolution.sampleFrames.data(), resolution.samples);
+    std::vector<std::uint8_t> blasLods;
+    blasLods.reserve(impl_->instanceCount);
+    for (const Impl::RtTier& tier : std::span(impl_->rtTiers).first(impl_->instanceCount)) {
+        blasLods.push_back(tier.resident ? static_cast<std::uint8_t>(tier.lod) : kNotInTlas);
+    }
     return GpuStats{.passes = {timings.begin(), timings.end()},
                     .memory = impl_->device->memoryStats(),
                     .triangles = impl_->lastTriangles,
                     .drawnMeshlets = impl_->occlusion.drawnMeshlets,
+                    .blasLods = std::move(blasLods),
                     .internalExtent = impl_->prevInternalExtent,
                     .ev100 = impl_->autoExposure.frameEv100,
                     .scaleSampleFrames = {samples.begin(), samples.end()}};

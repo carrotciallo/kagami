@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-// 7b B4: BLAS compaction (docs/geometry.md §5.2). Every BLAS is built with AllowCompaction and
-// replaced by its compacted copy once the size query reads back: acceleration-structure memory
-// drops and a ray-traced shadow renders the same before and after the swap.
+// 7b B4: BLAS compaction (docs/geometry.md §5.2) and TLAS residency (§5.1). Every BLAS is built
+// with AllowCompaction and replaced by its compacted copy once the size query reads back:
+// acceleration-structure memory drops and a ray-traced shadow renders the same before and after
+// the swap. Each instance traces the coarsest BLAS LOD its distance allows, with pinned instances
+// at LOD0, tiny ones out of the TLAS, and hysteresis on coarsening.
 
+#include "cook_mesh.hpp"
 #include "renderer_fixtures.hpp"
 
 #include <doctest/doctest.h>
@@ -12,6 +15,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <numbers>
+#include <vector>
 
 namespace kagami::test {
 namespace {
@@ -19,6 +23,43 @@ namespace {
 using renderer::Readback;
 
 constexpr platform::Extent kExtent{.width = 64, .height = 64};
+constexpr double kFov = 1.0; // cameraAt's vertical field of view
+
+/// A cooked unit sphere (radius 1 m) with its cluster and BLAS LODs.
+struct CookedSphere {
+    renderer::MeshId mesh;
+    std::vector<float> blasErrors; ///< LOD1..
+};
+
+[[nodiscard]] CookedSphere addCookedSphere(const RendererFixture& f) {
+    const MeshBuffers sphere = makeSphere(64, 128);
+    const runtime::CookedMesh cooked = value(
+        cooker::cookMesh(sphere.vertices, sphere.indices, cooker::MeshPages::Split), "cookMesh");
+    const std::vector<gpu::ClusterLod> lods = runtime::clusterLods(cooked);
+    const std::vector<renderer::BlasLodData> blasLods = runtime::blasLods(cooked);
+    CookedSphere out{.mesh =
+                         value(f.renderer->addMesh({.vertices = cooked.vertices,
+                                                    .indices = cooked.indices,
+                                                    .meshlets = cooked.meshlets.meshlets,
+                                                    .meshletVertices = cooked.meshlets.vertices,
+                                                    .meshletTriangles = cooked.meshlets.triangles,
+                                                    .clusterLods = lods,
+                                                    .levelBegin = cooked.levelBegin,
+                                                    .blasLods = blasLods,
+                                                    .name = "cooked_sphere"}),
+                               "addMesh")};
+    for (const renderer::BlasLodData& lod : blasLods) {
+        out.blasErrors.push_back(lod.error);
+    }
+    return out;
+}
+
+/// Distance from the camera to the sphere's center at which BLAS LOD error `error` projects to
+/// `pixels / tau_rt` of the threshold (docs/geometry.md §5.1), for a sphere of radius `radius`.
+[[nodiscard]] double switchDistance(float error, double radius, double pixels) {
+    const double lodScale = kExtent.height / (2.0 * std::tan(0.5 * kFov) * 2.0); // tau_rt = 2 px
+    return radius + (pixels * error * lodScale);
+}
 
 [[nodiscard]] std::uint64_t asUsed(const rhi::Device& device) {
     return device.memoryStats()
@@ -79,6 +120,75 @@ TEST_CASE("B4: compacted BLAS free memory and trace the same shadow") {
     }
     CHECK(luminanceAt(after, 50, kRow) ==
           doctest::Approx(luminanceAt(before, 50, kRow)).epsilon(0.05));
+}
+
+TEST_CASE("B4: TLAS residency picks BLAS LODs by distance, pins and drops") {
+    const RendererFixture f;
+    const CookedSphere sphere = addCookedSphere(f);
+    REQUIRE(sphere.blasErrors.size() == 3);
+    const renderer::MaterialId gray = f.addMaterial({.metallic = 0.0F});
+    const renderer::MaterialId glowing = f.addMaterial({.emissive = {1.0F, 1.0F, 1.0F}});
+    // Half the distance where LOD3 passes: some finer LOD; 200 m: LOD3.
+    const double near = switchDistance(sphere.blasErrors[2], 1.0, 0.5);
+    const auto instance = [&](double z, float scale, renderer::MaterialId material) {
+        const renderer::Placement at = placeAt({0.0, 0.0, -z}, {scale, scale, scale});
+        return renderer::InstanceDesc{
+            .mesh = sphere.mesh, .material = material, .current = at, .previous = at};
+    };
+    const std::array instances{
+        instance(near, 1.0F, gray),     instance(200.0, 1.0F, gray),
+        instance(200.0, 1.0F, glowing), // an emitter: pinned
+        instance(200.0, 0.01F, gray),   // 1 cm radius at 200 m: below 1/2048 rad
+        instance(400.0, 20.0F, gray),   // 20 m radius: pinned
+    };
+    const renderer::CameraDesc camera = cameraAt({});
+    renderer::FrameDesc frame{.camera = camera, .previousCamera = camera, .instances = instances};
+    const renderer::FrameTarget target{.extent = kExtent, .readbacks = Readback::Depth};
+    (void)f.render(frame, target, 2);
+    const std::vector<std::uint8_t> lods = f.renderer->stats().blasLods;
+    REQUIRE(lods.size() == instances.size());
+    CAPTURE(near);
+    CHECK(lods[0] < 3);
+    CHECK(lods[1] == 3);
+    CHECK(lods[2] == 0);
+    CHECK(lods[3] == renderer::kNotInTlas);
+    CHECK(lods[4] == 0);
+
+    frame.rtLodPixels = 0.0F; // residency off: LOD0 everywhere
+    (void)f.render(frame, target, 2);
+    CHECK(f.renderer->stats().blasLods == std::vector<std::uint8_t>(instances.size(), 0));
+}
+
+TEST_CASE("B4: TLAS residency refines at once and coarsens after its hold") {
+    const RendererFixture f;
+    const CookedSphere sphere = addCookedSphere(f);
+    REQUIRE(sphere.blasErrors.size() == 3);
+    const renderer::MaterialId gray = f.addMaterial({.metallic = 0.0F});
+    std::array<renderer::InstanceDesc, 1> instances{};
+    const renderer::CameraDesc camera = cameraAt({});
+    const renderer::FrameTarget target{.extent = kExtent, .readbacks = Readback::Depth};
+    const auto lodAt = [&](double pixels) {
+        const double z = switchDistance(sphere.blasErrors[2], 1.0, pixels);
+        const renderer::Placement at = placeAt({0.0, 0.0, -z});
+        instances[0] = {.mesh = sphere.mesh, .material = gray, .current = at, .previous = at};
+        (void)f.render({.camera = camera, .previousCamera = camera, .instances = instances},
+                       target);
+        return f.renderer->stats().blasLods.at(0);
+    };
+    CHECK(lodAt(1.3) == 3); // a new instance takes its tier at once
+    CHECK(lodAt(0.9) < 3);  // refining never waits
+    // Coarsening past the 1.15x margin waits 30 frames.
+    std::uint32_t frames = 1;
+    while (lodAt(1.3) < 3) {
+        ++frames;
+        REQUIRE(frames <= 40);
+    }
+    CHECK(frames == 30);
+    // Inside the margin it never coarsens.
+    CHECK(lodAt(0.9) < 3);
+    for (std::uint32_t i = 0; i < 40; ++i) {
+        CHECK(lodAt(1.1) < 3);
+    }
 }
 
 } // namespace

@@ -20,6 +20,8 @@
     {"name": "kMeshletMaxTriangles", "type": "uint32", "value": 124},
     {"name": "kTaskMeshlets", "type": "uint32", "value": 32,
      "doc": "Meshlets one task workgroup culls; also the task workgroup size."},
+    {"name": "kBlasLods", "type": "uint32", "value": 4,
+     "doc": "BLAS LOD0 (the full index list) to LOD3 (docs/geometry.md §3.2)."},
     {"name": "kTriangleBits", "type": "uint32", "value": 7,
      "doc": "VisBuffer payload: y = (meshlet << kTriangleBits) | triangle within the meshlet."},
     {"name": "kNoVisibility", "type": "uint32", "value": 4294967295,
@@ -116,7 +118,6 @@
     ]},
     {"name": "MeshRecord", "gpu": true, "fields": [
       {"name": "vertices", "type": "address", "pointee": "MeshVertex", "doc": "MeshVertex[]"},
-      {"name": "indices", "type": "address", "pointee": "uint", "doc": "uint[3 * triangleCount], the BLAS index order."},
       {"name": "meshlets", "type": "address", "pointee": "Meshlet", "doc": "Meshlet[]"},
       {"name": "meshletVertices", "type": "address", "pointee": "uint", "doc": "uint[]: mesh vertex index per meshlet vertex."},
       {"name": "meshletTriangles", "type": "address", "pointee": "uint", "doc": "uint[]: i0 | i1 << 8 | i2 << 16 per triangle."},
@@ -128,7 +129,9 @@
       {"name": "level0Meshlets", "type": "uint32", "doc": "Meshlets [0, level0Meshlets) are level 0, the LOD0 geometry."},
       {"name": "lodLevels", "type": "address", "pointee": "LodLevel", "doc": "LodLevel[lodLevelCount]; null with clusterLods."},
       {"name": "lodLevelCount", "type": "uint32"},
-      {"name": "lodRadius", "type": "float", "doc": "Radius around boundsCenter containing every ClusterLod sphere and parent sphere."}
+      {"name": "lodRadius", "type": "float", "doc": "Radius around boundsCenter containing every ClusterLod sphere and parent sphere."},
+      {"name": "blasIndices", "type": "address", "pointee": "uint", "count": "kBlasLods", "doc": "uint[] triangle list of each BLAS LOD (docs/geometry.md §3.2), in BLAS primitive order; [0] is LOD0 (3 * triangleCount indices). Entries past the mesh's last LOD repeat LOD0."},
+      {"name": "blasErrors", "type": "float", "count": "kBlasLods", "doc": "Absolute object-space error of each BLAS LOD; [0] is 0."}
     ]},
     {"name": "InstanceRecord", "gpu": true, "fields": [
       {"name": "objectToWorld", "type": "float3x4", "doc": "To camera-relative world space."},
@@ -138,7 +141,8 @@
       {"name": "material", "type": "uint32"},
       {"name": "entity", "type": "uint32"},
       {"name": "flags", "type": "uint32", "doc": "kInstance* bits."},
-      {"name": "emitter", "type": "uint32", "doc": "First EmissiveTriangle of the instance (alias entry lightCount + emitter + primitive), or kInvalidInstance."}
+      {"name": "emitter", "type": "uint32", "doc": "First EmissiveTriangle of the instance (alias entry lightCount + emitter + primitive), or kInvalidInstance."},
+      {"name": "blasLod", "type": "uint32", "doc": "BLAS LOD its TLAS instance uses (docs/geometry.md §5.1); its rays hit MeshRecord::blasIndices[blasLod]."}
     ]},
     {"name": "MaterialRecord", "gpu": true,
      "doc": "glTF metallic-roughness. Factors are linear Rec.709 like the glTF source; passes convert to\nRec.2020 after multiplying with the sampled texel (Charter §11.1). Texture slots of 0 are\nabsent.",

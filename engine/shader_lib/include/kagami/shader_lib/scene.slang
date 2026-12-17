@@ -6,6 +6,7 @@ static const uint kMaxDecals = 64u;
 static const uint kMeshletMaxVertices = 64u;
 static const uint kMeshletMaxTriangles = 124u;
 static const uint kTaskMeshlets = 32u;
+static const uint kBlasLods = 4u;
 static const uint kTriangleBits = 7u;
 static const uint kNoVisibility = 4294967295u;
 static const uint kInvalidInstance = 4294967295u;
@@ -96,7 +97,6 @@ struct LodLevel
 struct MeshRecord
 {
     MeshVertex* vertices;
-    uint* indices;
     Meshlet* meshlets;
     uint* meshletVertices;
     uint* meshletTriangles;
@@ -110,6 +110,8 @@ struct MeshRecord
     LodLevel* lodLevels;
     uint lodLevelCount;
     float lodRadius;
+    uint* blasIndices[kBlasLods];
+    float blasErrors[kBlasLods];
 };
 
 struct InstanceRecord
@@ -122,6 +124,7 @@ struct InstanceRecord
     uint entity;
     uint flags;
     uint emitter;
+    uint blasLod;
 };
 
 struct MaterialRecord

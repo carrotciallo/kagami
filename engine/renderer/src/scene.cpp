@@ -222,6 +222,31 @@ void writeCacheCell(const Vec3d& origin, gpu::FrameConstants& constants) {
     constants.cacheRemainder = {remainder[0], remainder[1], remainder[2]};
 }
 
+[[nodiscard]] bool sameTransform(const gpu::Float3x4& a, const gpu::Float3x4& b) {
+    return std::ranges::equal(a.rows, b.rows, [](const gpu::Float4& x, const gpu::Float4& y) {
+        return x.x == y.x && x.y == y.y && x.z == y.z && x.w == y.w;
+    });
+}
+
+/// Adds `tasks` task items to the last chunk of a bucket, or to a new one when they would overflow
+/// one draw (addMesh caps a single mesh), and returns the chunk.
+[[nodiscard]] std::uint32_t addToChunk(std::vector<std::uint32_t>& chunks, std::uint32_t tasks) {
+    if (chunks.empty() || chunks.back() + tasks > rhi::kMaxMeshTaskGroupsX) {
+        chunks.push_back(0);
+    }
+    chunks.back() += tasks;
+    return static_cast<std::uint32_t>(chunks.size() - 1);
+}
+
+/// docs/geometry.md §5.1: instances whose rays stay on BLAS LOD0. Emitters (EmissiveTriangle
+/// indexes LOD0), and materials whose own rays must find their own back faces.
+[[nodiscard]] bool rtPinned(const InstanceDesc& desc, const gpu::MaterialRecord& m,
+                            const InstanceRouting& routing) {
+    return desc.lightProxy || m.emissive.x > 0.0F || m.emissive.y > 0.0F || m.emissive.z > 0.0F ||
+           routing.tlasMask == gpu::kTlasMaskTransmissive ||
+           (m.flags & gpu::kMaterialSubsurface) != 0U;
+}
+
 } // namespace
 
 Result<void> Renderer::Impl::growTlas(FrameSlot& slot, std::uint32_t capacity) const {
@@ -339,8 +364,9 @@ Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d
     // The reference traces translucents itself; keeping them in its VisBuffer keeps readbacks
     // (visibility, depth) the same for every material.
     const bool forward = frame.accumulation != Accumulation::Converge;
+    RtView rt = rtView(frame);
     for (const InstanceDesc& desc : frame.instances) {
-        const MeshResource* mesh = meshes.get(desc.mesh);
+        MeshResource* mesh = meshes.get(desc.mesh);
         const MaterialGpu* material = materials.get(desc.material);
         if (mesh == nullptr || material == nullptr) {
             return makeError(ErrorCode::InvalidArgument,
@@ -351,11 +377,10 @@ Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d
         const auto index = static_cast<std::uint32_t>(instances.size());
         const gpu::Float3x4 transform = objectToWorld(desc.current, origin);
         const gpu::Float3x4 previous = objectToWorld(desc.previous, origin);
-        const bool moving = !std::ranges::equal(
-            transform.rows, previous.rows, [](const gpu::Float4& a, const gpu::Float4& b) {
-                return a.x == b.x && a.y == b.y && a.z == b.z && a.w == b.w;
-            });
+        const bool moving = !sameTransform(transform, previous);
         movingInstances |= moving;
+        const std::optional<std::uint32_t> blasLod = traceLod(
+            instances.size(), desc, *mesh, rtPinned(desc, material->record, routing), rt, origin);
         instances.push_back(
             gpu::InstanceRecord{.objectToWorld = transform,
                                 .prevObjectToWorld = previous,
@@ -364,7 +389,8 @@ Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d
                                 .material = desc.material.index(),
                                 .entity = desc.entity,
                                 .flags = (desc.lightProxy ? gpu::kInstanceLightProxy : 0U) |
-                                         (moving ? gpu::kInstanceMoving : 0U)});
+                                         (moving ? gpu::kInstanceMoving : 0U),
+                                .blasLod = blasLod.value_or(0)});
         if (forward && routing.translucent) {
             const Vec3 c = mesh->boundsCenter;
             const Vec3 center = rotate(desc.current.rotation,
@@ -379,21 +405,18 @@ Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d
                                 .blend = routing.tlasMask == gpu::kTlasMaskAlphaBlend,
                                 .distance2 = (p.x * p.x) + (p.y * p.y) + (p.z * p.z)});
         } else {
-            // A chunk's worst case must fit one draw (addMesh caps a single mesh).
-            const std::uint32_t tasks = taskItems(mesh->meshletCount);
-            auto& chunks = scratchBucketChunks[routing.bucket];
-            if (chunks.empty() || chunks.back() + tasks > rhi::kMaxMeshTaskGroupsX) {
-                chunks.push_back(0);
-            }
-            chunks.back() += tasks;
-            bucketItems[routing.bucket].push_back(gpu::CullItem{
-                .instance = index, .slot = static_cast<std::uint32_t>(chunks.size() - 1)});
+            bucketItems[routing.bucket].push_back(
+                gpu::CullItem{.instance = index,
+                              .slot = addToChunk(scratchBucketChunks[routing.bucket],
+                                                 taskItems(mesh->meshletCount))});
         }
         // Transmissive instances go last, so that tlasTransmissive builds from that range.
-        (routing.tlasMask == gpu::kTlasMaskTransmissive ? transmissiveTlas : tlasInstances)
-            .push_back(rhi::makeInstance(transform,
-                                         device->accelerationStructureAddress(mesh->blas), index,
-                                         routing.tlasMask, routing.tlasFlags));
+        if (blasLod) {
+            (routing.tlasMask == gpu::kTlasMaskTransmissive ? transmissiveTlas : tlasInstances)
+                .push_back(rhi::makeInstance(
+                    transform, device->accelerationStructureAddress(mesh->blas.at(*blasLod).handle),
+                    index, routing.tlasMask, routing.tlasFlags));
+        }
         lastTriangles += mesh->triangleCount;
     }
     transmissiveInstances = static_cast<std::uint32_t>(transmissiveTlas.size());
@@ -696,6 +719,7 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
 
     scene = layout;
     instanceCount = instanceCount32;
+    tlasInstanceCount = static_cast<std::uint32_t>(tlasInstances.size());
     frameAddress = base;
     return {};
 }

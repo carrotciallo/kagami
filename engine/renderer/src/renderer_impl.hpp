@@ -335,19 +335,34 @@ struct Renderer::Impl {
 
     std::vector<PendingBuffer> pendingBuffers;
     std::vector<PendingImage> pendingImages;
-    /// meshOrder[builtBlas..] are the meshes whose BLAS no submitted frame has built: addMesh
-    /// appends to meshOrder and a submitted frame builds them all (#96 A09).
-    std::size_t builtBlas = 0;
-    /// docs/geometry.md §5.2: meshes whose BLAS was built with AllowCompaction and whose compacted
-    /// size the GPU has not reported yet.
-    std::vector<MeshId> compactQueue;
+    /// One BLAS LOD of a mesh.
+    struct BlasRef {
+        MeshId mesh;
+        std::uint32_t lod = 0;
+        friend bool operator==(const BlasRef&, const BlasRef&) = default;
+    };
+    /// BlasState::Pending structures in creation order: addMesh queues LOD0 and the TLAS
+    /// residency queues coarser LODs on first use. A submitted frame builds them all (#96 A09).
+    std::vector<BlasRef> pendingBlas;
+    /// docs/geometry.md §5.2: built structures whose compacted size the GPU has not reported yet.
+    std::vector<BlasRef> compactQueue;
     /// This frame's compactions (beginCompaction): the mesh already holds the compacted BLAS,
     /// which compact_blas fills from `source`; `source` is destroyed once the frame executed.
     struct Compaction {
-        MeshId mesh;
+        BlasRef blas;
         rhi::AccelerationStructureHandle source;
     };
     std::vector<Compaction> compactions;
+    /// TLAS residency of frame.instances[i] (docs/geometry.md §5.1), kept while the instance at
+    /// that index keeps its entity and mesh.
+    struct RtTier {
+        std::uint64_t key =
+            ~std::uint64_t{0}; ///< entity << 32 | mesh index; none matches the default.
+        std::uint32_t lod = 0;
+        bool resident = true;
+        std::uint32_t held = 0; ///< Frames since the tier last changed.
+    };
+    std::vector<RtTier> rtTiers;
     /// compact_blas copies: (source, compacted) graph ids, in compactions order.
     std::vector<std::pair<rg::AccelerationStructureId, rg::AccelerationStructureId>>
         scratchCompactCopies;
@@ -371,7 +386,7 @@ struct Renderer::Impl {
     /// Particles of a real-time frame, back to front (docs/rendering.md §9.3).
     std::vector<gpu::ParticleRecord> scratchParticles;
     std::vector<gpu::DecalRecord> scratchDecals;
-    /// This frame's graph ids of every BLAS, in meshOrder (declareUploads).
+    /// This frame's graph ids of every created BLAS (BlasLevel::graphIndex; declareUploads).
     std::vector<rg::AccelerationStructureId> scratchBlas;
     EmitterTable emitterTable;
     AtmosphereResources atmosphere;
@@ -475,6 +490,7 @@ struct Renderer::Impl {
     /// among the instances like one more instance.
     std::size_t particleOrder = 0;
     std::uint32_t instanceCount = 0;
+    std::uint32_t tlasInstanceCount = 0; ///< Instances in the TLAS (docs/geometry.md §5.1).
     std::uint32_t lastTriangles = 0;
     std::uint64_t frameAddress = 0;
     platform::Extent frameExtent; ///< Internal extent.
@@ -588,6 +604,26 @@ struct Renderer::Impl {
     /// Swaps each queued mesh whose compacted size is known to a compacted BLAS, before
     /// writeScene() addresses the BLAS in TLAS instances.
     void beginCompaction();
+    /// After a submitted frame: pending BLAS become Built and queue for compaction; compaction
+    /// sources are destroyed.
+    void commitBlas();
+    /// residency.cpp (docs/geometry.md §5.1). `lodScale` is pixels per meter at 1 m over τ_rt;
+    /// 0 keeps every instance at LOD0 in the TLAS. `budget` counts down the BLAS LOD triangles
+    /// this frame may still create.
+    struct RtView {
+        float lodScale = 0.0F;
+        float nearPlane = 0.0F;
+        float dropAngle = 0.0F;
+        std::uint64_t budget = 0;
+    };
+    [[nodiscard]] RtView rtView(const FrameDesc& frame) const;
+    /// The BLAS LOD frame.instances[index] traces this frame, or nullopt when it leaves the
+    /// TLAS. Creates and queues a coarser LOD's BLAS on first use, within `rt.budget`.
+    [[nodiscard]] std::optional<std::uint32_t> traceLod(std::size_t index, const InstanceDesc& desc,
+                                                        MeshResource& mesh, bool pinned, RtView& rt,
+                                                        const Vec3d& origin);
+    /// Creates BLAS LOD `lod` of `mesh` (BlasState::Pending); the caller queues it.
+    [[nodiscard]] Result<void> createBlas(MeshResource& mesh, std::uint32_t lod) const;
     /// Declares the upload and BLAS passes for pending resources and imports every BLAS.
     /// Returns the BLAS versions the TLAS build reads.
     [[nodiscard]] std::span<const rg::AccelerationStructureId> declareUploads();
