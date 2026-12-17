@@ -581,6 +581,71 @@ TEST_CASE("B0: an image is removable once no material samples it" *
                    {.extent = kExtent, .readbacks = Readback::Display});
 }
 
+TEST_CASE("#237: a bulk load larger than the staging budget flushes its uploads" *
+          doctest::test_suite("gpu-smoke")) {
+    // Four 1 MiB images under a budget that holds two pending uploads: the third add flushes
+    // the queued copies (mesh `a` among them, whose BLAS build waits for the next frame).
+    constexpr auto kCategory = rhi::MemoryCategory::Staging;
+    constexpr std::uint32_t kSize = 512;
+    constexpr std::uint64_t kImageBytes = std::uint64_t{kSize} * kSize * 4;
+    std::uint64_t baseline = 0;
+    {
+        const RendererFixture probe;
+        const auto camera = cameraAt({0.0, 0.0, 2.0});
+        (void)probe.render({.camera = camera, .previousCamera = camera},
+                           {.extent = kExtent, .readbacks = Readback::Radiance});
+        unwrap(probe.device->waitIdle(), "retire the probe frame");
+        baseline = used(*probe.device, kCategory);
+    }
+    auto budgets = rhi::kDefaultMemoryBudgets;
+    budgets.at(static_cast<std::size_t>(kCategory)) = baseline + (kImageBytes * 5 / 2);
+    const RendererFixture f({.memoryBudgets = budgets});
+
+    const auto solid = [&](std::byte r, std::byte g) {
+        std::vector<std::byte> texels(kImageBytes);
+        for (std::size_t i = 0; i < texels.size(); i += 4) {
+            texels[i] = r;
+            texels[i + 1] = g;
+            texels[i + 2] = std::byte{0};
+            texels[i + 3] = std::byte{255};
+        }
+        const std::vector<std::vector<std::byte>> mips{std::move(texels)};
+        return value(
+            f.renderer->addImage(
+                {.width = kSize, .height = kSize, .format = rhi::Format::Rgba8Srgb, .mips = mips}),
+            "addImage");
+    };
+    const renderer::MeshId a = f.addMesh(makeQuad());
+    const renderer::ImageId red = solid(std::byte{255}, std::byte{0});
+    (void)solid(std::byte{0}, std::byte{0});
+    const renderer::ImageId green = solid(std::byte{0}, std::byte{255}); // flushes a, red
+    (void)solid(std::byte{0}, std::byte{0});                             // flushes green
+    const renderer::MeshId b = f.addMesh(makeQuad());
+
+    const auto instance = [&](renderer::MeshId mesh, renderer::ImageId image, double x) {
+        const renderer::Placement place = placeAt({x, 0.0, 0.0}, {0.8F, 0.8F, 1.0F});
+        return renderer::InstanceDesc{.mesh = mesh,
+                                      .material = f.addMaterial({.baseColor = image}),
+                                      .current = place,
+                                      .previous = place};
+    };
+    const std::array instances{instance(a, red, -0.6), instance(b, green, 0.6)};
+    const auto camera = cameraAt({0.0, 0.0, 2.0});
+    const auto r =
+        f.render({.camera = camera,
+                  .previousCamera = camera,
+                  .instances = instances,
+                  .environment = {.radiance = {1.0F, 1.0F, 1.0F}}},
+                 {.extent = kExtent, .readbacks = Readback::Radiance | Readback::Visibility});
+    CHECK(used(*f.device, kCategory) <= budgets.at(static_cast<std::size_t>(kCategory)));
+    // Quad centers at x = -0.6 and +0.6 m are pixel columns 14 and 50 of row 32.
+    const auto pixel = [&](std::uint32_t x) { return (std::size_t{32} * r.width) + x; };
+    CHECK(r.visibility[pixel(14) * 2] == 0);
+    CHECK(r.visibility[pixel(50) * 2] == 1);
+    CHECK(r.radiance[(pixel(14) * 4) + 0] > 4.0F * r.radiance[(pixel(14) * 4) + 1]);
+    CHECK(r.radiance[(pixel(50) * 4) + 1] > 4.0F * r.radiance[(pixel(50) * 4) + 0]);
+}
+
 TEST_CASE("Both frame slots take a rebuilt emitter table" * doctest::test_suite("gpu-smoke")) {
     // Each frame slot keeps its own copy of the emitter table and rewrites it only when it holds
     // an older rebuild. Moving the emission from the left panel to the right one rebuilds the

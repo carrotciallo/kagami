@@ -50,15 +50,6 @@ constexpr std::uint64_t kSectionAlignment = 16;
     return words;
 }
 
-[[nodiscard]] Result<rhi::BufferHandle> createStaging(rhi::Device& device, std::uint64_t size,
-                                                      std::string_view name) {
-    return device.createBuffer(rhi::BufferDesc{.size = size,
-                                               .usage = rhi::BufferUsage::TransferSrc,
-                                               .location = rhi::MemoryLocation::Upload,
-                                               .category = rhi::MemoryCategory::Staging,
-                                               .debugName = name});
-}
-
 /// Retires the reservoir buffers and resets their entries. Returns whether any was live.
 bool retireReservoirs(rhi::Device& device, std::span<HistoryBuffer> di,
                       std::span<HistoryBuffer> gi) {
@@ -495,7 +486,7 @@ Result<MeshId> Renderer::Impl::addMesh(const MeshData& data) {
         return std::unexpected(buffer.error());
     }
     mesh.buffer = *buffer;
-    auto staging = createStaging(*device, size, "mesh_staging");
+    auto staging = createStaging(size, "mesh_staging");
     if (!staging) {
         device->destroyBuffer(mesh.buffer);
         return std::unexpected(staging.error());
@@ -587,7 +578,7 @@ Result<ImageId> Renderer::Impl::addImage(const ImageData& image) {
     if (!texture) {
         return std::unexpected(texture.error());
     }
-    auto staging = createStaging(*device, size, "image_staging");
+    auto staging = createStaging(size, "image_staging");
     if (!staging) {
         device->destroyTexture(*texture);
         return std::unexpected(staging.error());

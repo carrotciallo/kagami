@@ -564,6 +564,13 @@ struct Renderer::Impl {
     void finishFog();
     /// After a frame executes: the new source becomes the history.
     void commitFog();
+    /// A Staging buffer for an upload. When the budget is exhausted, flushes the queued uploads
+    /// and retries once.
+    [[nodiscard]] Result<rhi::BufferHandle> createStaging(std::uint64_t size,
+                                                          std::string_view name);
+    /// Executes an upload-only graph in a frame of its own and waits for it: queued copies
+    /// complete and their staging is released. Mesh BLAS builds stay queued for the next frame.
+    [[nodiscard]] Result<void> flushUploads();
     /// Declares the upload and BLAS passes for pending resources and imports every BLAS.
     /// Returns the BLAS versions the TLAS build reads.
     [[nodiscard]] std::span<const rg::AccelerationStructureId> declareUploads();
