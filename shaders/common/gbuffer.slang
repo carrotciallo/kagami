@@ -18,6 +18,10 @@ struct GBufferPixel
     // surface the BLAS holds; `position` is pushed that far along geometricNormal, the camera's
     // side, so rays leaving the front start outside both.
     float lodOffset;
+    // Towards the camera from the rasterized point. Not from `position`: at grazing view the push
+    // turns the view direction by up to lodOffset / distance, enough to put it below a shading
+    // normal that resolve kept facing the camera, and the BSDF would then return zero (#253).
+    float3 v;
     MaterialSample material;
 };
 
@@ -42,6 +46,7 @@ GBufferPixel loadGBuffer(FrameConstants* frame, GBufferSlots slots, uint2 pixel)
     // kGBufferPullback of its distance puts it back in front.
     g.lodOffset = gStorageTextures[slots.lodOffset][pixel].x;
     g.position = position.xyz * (1.0 - kGBufferPullback) + g.lodOffset * geometric.xyz;
+    g.v = -normalize(position.xyz);
     g.geometricNormal = geometric.xyz;
     g.material.baseColor = albedo.rgb;
     g.material.alpha = 1.0;

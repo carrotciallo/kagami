@@ -76,7 +76,7 @@ DiReceiver receiverFromGBuffer(float* luts, GBufferPixel g)
     r.position = g.position;
     r.geometric = g.geometricNormal;
     r.lodOffset = g.lodOffset;
-    r.v = -normalize(g.position);
+    r.v = g.v;
     r.material = g.material;
     r.lobes = decompose(luts, r.material, r.v, false);
     return r;

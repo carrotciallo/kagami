@@ -314,6 +314,12 @@ it.
     sunlit pixels self-shadowed, and 1.5x was the smallest factor that left none.
   - Shadow rays toward a LOD surface need no `tMax` cut: that surface's G-buffer position is
     already pushed out.
+  - The push moves ray origins only. The view direction `v` still comes from the rasterized
+    point: at grazing view the push turns `v` by up to `e` / distance, which put it below
+    shading normals that `resolve` had kept facing the camera, so the BSDF returned zero and
+    every DI candidate was dropped. That, not a ray hit, was the G-selfhit failure in #253
+    (6 px at τ = 8, more with a larger factor). With `v` fixed, 2x and 4x leave no shadowed
+    pixel on the rock and 1x leaves 702, so 2x stays.
 - **Not yet built**: the streaming clamp (B5) and BLAS LOD errors in `e` (B4).
 
 ## 5. TLAS Residency (Charter §9.2)
@@ -501,7 +507,7 @@ also run under TSan (AGENTS.md §4.3).
 | Gate | Test | Pass |
 | :--- | :--- | :--- |
 | G-cull | A4 and five Stress-7b views, occlusion on vs. off | VisBuffer bit-identical; culled cluster count > 0 in every view; Converge-free FLIP = 0 |
-| G-lod | Stress-7b views at τ = 1 px vs. forced LOD0 (internal 1080p, 256-frame Temporal) | FLIP ≤ 0.02 *(calibrate)*; no crack: a closed `rock` mesh in front of the sky leaves zero sky pixels inside its LOD0 silhouette eroded by 1 px |
+| G-lod | Stress-7b views at τ = 1 px vs. forced LOD0 (internal 1080p, 256-frame Temporal) | FLIP ≤ 0.02 *(calibrate)*; no crack: a pixel inside the LOD0 coverage eroded by 1 px that the τ render leaves empty must be covered, front or back face, by its instance's cut replayed on the CPU, and that replay must contain every cluster the render shows. Empty but covered pixels are folds and are reported, not failed: at grazing view a single-sided coarse surface can face away within its error and be culled (#253) |
 | G-selfhit | a lit, unoccluded `rock` (curved, so its LODs have non-zero error) in two mismatches: raster LOD0 with BLAS LOD3, and raster at τ = 8 px with BLAS LOD0 | the DI shadow mask on the rock's sun-facing side has zero shadowed pixels in both; FLIP against matched LODs ≤ 0.03 *(calibrate)* |
 | G-rotate | `spin` at three positions | TLAS instance set and every `blasLod` identical on all frames (exact); FLIP per frame vs. residency off ≤ 0.02 *(calibrate)* |
 | G-evict | `walk` with Geometry and Textures budgets at 256 MiB each | no failed allocation; resident ≤ budget every frame; no texture below its mip tail; FLIP vs. unlimited reported, not gated |

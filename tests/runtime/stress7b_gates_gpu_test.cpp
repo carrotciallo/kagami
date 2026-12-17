@@ -10,17 +10,23 @@
 #include "renderer_fixtures.hpp"
 
 #include <kagami/platform/system.hpp>
+#include <kagami/runtime/cooked_assets.hpp>
 #include <kagami/runtime/frame_builder.hpp>
 #include <kagami/runtime/scene_io.hpp>
 #include <kagami/runtime/world.hpp>
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -125,22 +131,187 @@ struct SceneFixture : RendererFixture {
 
 /// G-cull for one view: occlusion off and on, from a reset and once phase 1 has last frame's
 /// visibility words. Bit-identical VisBuffer and depth, fewer meshlets drawn.
-void checkCull(SceneFixture& f, const renderer::CameraDesc& view) {
+///
+/// GpuStats::drawnMeshlets after the last frame is that of frame kFrames - 1 - kFramesInFlight.
+/// In the fixture's first run with occlusion on, frame 1 still drew every meshlet (Stress-7b view
+/// 0: 42077 both ways, #253), so the count comes from frame kFramesInFlight + 1.
+void checkCull(SceneFixture& f, const renderer::CameraDesc& view, bool occludes) {
     constexpr auto kReadbacks = Readback::Visibility | Readback::Depth;
-    constexpr std::uint32_t kFrames = rhi::kFramesInFlight + 2;
+    constexpr std::uint32_t kFrames = (2 * rhi::kFramesInFlight) + 2;
     const auto off = f.render(view, kReadbacks, kFrames, false, 1.0F);
     const std::uint32_t drawnOff = f.renderer->stats().drawnMeshlets;
     const auto on = f.render(view, kReadbacks, kFrames, true, 1.0F);
     const std::uint32_t drawnOn = f.renderer->stats().drawnMeshlets;
     CAPTURE(drawnOff);
     CAPTURE(drawnOn);
-    WARN(drawnOn < drawnOff); // #253: equal in Stress-7b view 0 and in A4.
+    if (occludes) {
+        CHECK(drawnOn < drawnOff);
+    } else {
+        CHECK(drawnOn <= drawnOff);
+    }
     CHECK(on.visibility == off.visibility);
     CHECK(on.depth == off.depth);
 }
 
 [[nodiscard]] bool covered(const renderer::FrameReadback& r, std::size_t x, std::size_t y) {
     return r.visibility[((y * r.width) + x) * 2] != gpu::kInvalidInstance;
+}
+
+/// The cooked mesh behind renderer mesh `id`, read again from the cook.
+[[nodiscard]] runtime::CookedMesh cookedMesh(const std::filesystem::path& dir,
+                                             const runtime::AssetLibrary& assets,
+                                             renderer::MeshId id) {
+    const auto read = [&](const Guid& guid) {
+        const runtime::cooked::ManifestEntry* entry = assets.manifest().find(guid);
+        REQUIRE(entry != nullptr);
+        return value(platform::readFile(dir / std::string(entry->path.data())), "readFile");
+    };
+    for (const runtime::Asset& asset : assets.assets()) {
+        for (std::size_t p = 0; p < asset.parts.size(); ++p) {
+            if (asset.parts[p].mesh != id) {
+                continue;
+            }
+            const auto model = value(runtime::readCookedModel(read(asset.guid)), "readCookedModel");
+            return value(runtime::readCookedMesh(read(model.parts[p].mesh)), "readCookedMesh");
+        }
+    }
+    FAIL("mesh not in the asset library");
+    return {};
+}
+
+/// One instance's cluster cut at τ, replayed on the CPU as the task shader selects it
+/// (visbuffer.slang clusterSelected), with its triangles in camera-relative world space.
+struct CutReplay {
+    std::set<std::uint32_t> clusters;
+    std::vector<std::array<Vec3, 3>> triangles;
+};
+
+[[nodiscard]] CutReplay replayCut(const runtime::CookedMesh& mesh,
+                                  const renderer::InstanceDesc& instance,
+                                  const renderer::CameraDesc& view, float lodPixels) {
+    const renderer::Placement& at = instance.current;
+    const Vec3 origin = toCameraRelative(at.position, view.position);
+    const auto toView = [&](const Vec3& p) {
+        return rotate(at.rotation, Vec3{p.x * at.scale.x, p.y * at.scale.y, p.z * at.scale.z}) +
+               origin;
+    };
+    const float scale =
+        std::max({std::abs(at.scale.x), std::abs(at.scale.y), std::abs(at.scale.z)});
+    const float k = static_cast<float>(kExtent.height) /
+                    (2.0F * std::tan(0.5F * view.verticalFov) * lodPixels) * scale;
+    const auto distance = [&](const Vec3& center, float radius) {
+        return std::max(length(toView(center)) - (radius * scale), view.nearPlane);
+    };
+    CutReplay cut;
+    for (std::uint32_t i = 0; i < mesh.clusters.size(); ++i) {
+        const runtime::cooked::Cluster& c = mesh.clusters[i];
+        if (c.error * k > distance(c.center, c.radius) ||
+            c.parentError * k <= distance(c.parentCenter, c.parentRadius)) {
+            continue;
+        }
+        cut.clusters.insert(i);
+        const gpu::Meshlet& m = mesh.meshlets.meshlets[i];
+        for (std::uint32_t t = 0; t < m.triangleCount; ++t) {
+            const std::uint32_t packed = mesh.meshlets.triangles[m.triangleOffset + t];
+            std::array<Vec3, 3> triangle;
+            for (std::uint32_t e = 0; e < 3; ++e) {
+                const std::uint32_t local = (packed >> (8U * e)) & 0xffU;
+                const gpu::Float3 p =
+                    mesh.vertices[mesh.meshlets.vertices[m.vertexOffset + local]].position;
+                triangle.at(e) = toView({p.x, p.y, p.z});
+            }
+            cut.triangles.push_back(triangle);
+        }
+    }
+    return cut;
+}
+
+/// Whether any triangle of `cut`, front- or back-facing, covers pixel (x, y): rays through its
+/// centre and four points ±0.25 px around it, which also span the Temporal jitter.
+[[nodiscard]] bool cutCovers(const CutReplay& cut, const renderer::CameraDesc& view, std::size_t x,
+                             std::size_t y) {
+    constexpr std::array<std::array<float, 2>, 5> kOffsets{
+        {{0.5F, 0.5F}, {0.25F, 0.25F}, {0.75F, 0.25F}, {0.25F, 0.75F}, {0.75F, 0.75F}}};
+    constexpr float kSlack = -1e-5F; // barycentric slack, so rays along shared edges hit
+    const float h = std::tan(0.5F * view.verticalFov);
+    const float aspect = static_cast<float>(kExtent.width) / static_cast<float>(kExtent.height);
+    for (const auto& [ox, oy] : kOffsets) {
+        const Vec3 d =
+            rotate(view.rotation,
+                   Vec3{((2.0F * (static_cast<float>(x) + ox) / static_cast<float>(kExtent.width)) -
+                         1.0F) *
+                            h * aspect,
+                        (1.0F - (2.0F * (static_cast<float>(y) + oy) /
+                                 static_cast<float>(kExtent.height))) *
+                            h,
+                        -1.0F});
+        for (const auto& [a, b, c] : cut.triangles) {
+            // Möller-Trumbore from the camera at the origin, both faces.
+            const Vec3 e1 = b - a;
+            const Vec3 e2 = c - a;
+            const Vec3 pv = cross(d, e2);
+            const float det = dot(e1, pv);
+            if (det == 0.0F) {
+                continue;
+            }
+            const Vec3 tv = -a;
+            const float u = dot(tv, pv) / det;
+            const Vec3 qv = cross(tv, e1);
+            const float v = dot(d, qv) / det;
+            if (u >= kSlack && v >= kSlack && u + v <= 1.0F - kSlack && dot(e2, qv) / det > 0.0F) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+struct CrackCount {
+    std::uint32_t inside = 0; ///< Pixels inside the level-0 coverage eroded by 1 px.
+    std::uint32_t folds = 0;  ///< Of those, empty at 1 px but covered by the replayed cut.
+    std::uint32_t cracks = 0; ///< Empty at 1 px and not covered by the replayed cut.
+};
+
+/// G-lod's crack test for one view (docs/geometry.md §9).
+[[nodiscard]] CrackCount
+countCracks(const std::filesystem::path& dir, const runtime::AssetLibrary& assets,
+            const renderer::FrameDesc& frame, const renderer::CameraDesc& view,
+            const renderer::FrameReadback& level0, const renderer::FrameReadback& lod) {
+    CrackCount count;
+    std::map<std::uint32_t, CutReplay> cuts;
+    for (std::size_t y = 1; y + 1 < kExtent.height; ++y) {
+        for (std::size_t x = 1; x + 1 < kExtent.width; ++x) {
+            if (!covered(level0, x, y) || !covered(level0, x - 1, y) ||
+                !covered(level0, x + 1, y) || !covered(level0, x, y - 1) ||
+                !covered(level0, x, y + 1)) {
+                continue;
+            }
+            ++count.inside;
+            if (covered(lod, x, y)) {
+                continue;
+            }
+            const std::uint32_t instance = level0.visibility[((y * kExtent.width) + x) * 2];
+            auto [cut, added] = cuts.try_emplace(instance);
+            if (added) {
+                const renderer::InstanceDesc& desc = frame.instances[instance];
+                cut->second = replayCut(cookedMesh(dir, assets, desc.mesh), desc, view, 1.0F);
+            }
+            const bool fold = cutCovers(cut->second, view, x, y);
+            count.folds += fold ? 1U : 0U;
+            count.cracks += fold ? 0U : 1U;
+        }
+    }
+    // The replay is only evidence if it is the GPU's cut: every cluster the 1 px render shows of a
+    // replayed instance is in it.
+    for (std::size_t p = 0; p < lod.visibility.size(); p += 2) {
+        const auto cut = cuts.find(lod.visibility[p]);
+        if (cut != cuts.end()) {
+            const std::uint32_t cluster = lod.visibility[p + 1] >> gpu::kTriangleBits;
+            CAPTURE(cluster);
+            REQUIRE(cut->second.clusters.contains(cluster));
+        }
+    }
+    return count;
 }
 
 } // namespace
@@ -155,25 +326,31 @@ TEST_CASE("G-cull: Stress-7b views match with occlusion culling on and off" *
     const auto views = stressViews(*dir);
     for (std::size_t v = 0; v < views.size(); ++v) {
         CAPTURE(v);
-        checkCull(f, views[v]);
+        checkCull(f, views[v], true);
     }
 }
 
 TEST_CASE("G-cull: the A4 room view matches with occlusion culling on and off" *
           doctest::test_suite("stress")) {
+    // At 1 px the room draws only 45 meshlets and occlusion culls none of them, also once phase 1
+    // has words (#253). This view requires only that no more are drawn.
     SceneFixture f({}, loadRoom);
     const runtime::Camera& room = f.world.camera();
-    checkCull(f, {.position = room.position,
-                  .rotation = room.rotation,
-                  .verticalFov = room.verticalFov,
-                  .ev100 = room.ev100});
+    checkCull(f,
+              {.position = room.position,
+               .rotation = room.rotation,
+               .verticalFov = room.verticalFov,
+               .ev100 = room.ev100},
+              false);
 }
 
 TEST_CASE("G-lod: Stress-7b views at 1 px match level 0 without cracks" *
           doctest::test_suite("stress")) {
     // docs/geometry.md §9: 256 Temporal frames at 1080p, mean LDR-FLIP <= 0.02 (to calibrate).
-    // Crack test, over every view rather than one rock: a pixel inside the level-0 coverage
-    // eroded by 1 px is covered at 1 px too, so no sky shows through.
+    // Crack test, over every view rather than one rock: a pixel inside the level-0 coverage eroded
+    // by 1 px that the 1 px render leaves empty is a crack unless the instance's cut, replayed on
+    // the CPU, covers it. A covered one is a fold: at grazing view the coarse surface of a
+    // single-sided mesh faces away there and is culled, within the error the cut accepts (#253).
     constexpr double kFlip = 0.02;
     constexpr std::uint32_t kFrames = 256;
     const auto dir = stressCook();
@@ -182,6 +359,8 @@ TEST_CASE("G-lod: Stress-7b views at 1 px match level 0 without cracks" *
     }
     SceneFixture f(stressDevice(), loadStress);
     const auto views = stressViews(*dir);
+    const renderer::FrameDesc frame =
+        value(f.builder.build(f.world, f.assets, *f.renderer), "build");
     constexpr auto kReadbacks = Readback::Display | Readback::Visibility;
     for (std::size_t v = 0; v < views.size(); ++v) {
         CAPTURE(v);
@@ -189,23 +368,11 @@ TEST_CASE("G-lod: Stress-7b views at 1 px match level 0 without cracks" *
         const auto lod = f.render(views[v], kReadbacks, kFrames, true, 1.0F);
         const double flip =
             meanFlip(displayBytes(level0), displayBytes(lod), kExtent.width, kExtent.height);
-        std::uint32_t inside = 0;
-        std::uint32_t cracks = 0;
-        for (std::size_t y = 1; y + 1 < kExtent.height; ++y) {
-            for (std::size_t x = 1; x + 1 < kExtent.width; ++x) {
-                if (!covered(level0, x, y) || !covered(level0, x - 1, y) ||
-                    !covered(level0, x + 1, y) || !covered(level0, x, y - 1) ||
-                    !covered(level0, x, y + 1)) {
-                    continue;
-                }
-                ++inside;
-                cracks += covered(lod, x, y) ? 0U : 1U;
-            }
-        }
-        MESSAGE("view " << v << " mean FLIP " << flip << ", " << cracks << " cracks in " << inside
-                        << " px");
+        const CrackCount count = countCracks(*dir, f.assets, frame, views[v], level0, lod);
+        MESSAGE("view " << v << " mean FLIP " << flip << ", " << count.folds << " folds and "
+                        << count.cracks << " cracks in " << count.inside << " px");
         CHECK(flip <= kFlip);
-        WARN(cracks == 0); // #253: up to 32 px; 21 of 54 at least 2 px inside the coverage.
+        CHECK(count.cracks == 0);
     }
 }
 
