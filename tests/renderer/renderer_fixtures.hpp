@@ -155,6 +155,18 @@ struct RendererFixture {
     RendererFixture& operator=(RendererFixture&&) = delete;
 };
 
+/// An IEEE binary16 value.
+[[nodiscard]] inline double halfToDouble(std::uint16_t h) {
+    const std::uint32_t bits = h;
+    const auto exponent = static_cast<int>((bits >> 10U) & 0x1FU);
+    const auto mantissa = static_cast<int>(bits & 0x3FFU);
+    const double sign = (bits & 0x8000U) != 0 ? -1.0 : 1.0;
+    if (exponent == 0) {
+        return sign * std::ldexp(mantissa, -24);
+    }
+    return sign * std::ldexp(1024 + mantissa, exponent - 25);
+}
+
 /// Camera at `position` looking down -Z.
 inline renderer::CameraDesc cameraAt(Vec3d position, float verticalFov = 1.0F) {
     return renderer::CameraDesc{.position = position, .verticalFov = verticalFov};

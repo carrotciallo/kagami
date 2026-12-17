@@ -542,6 +542,31 @@ if(NOT CMAKE_CROSSCOMPILING)
             ENVIRONMENT "KAGAMI_TEST_VALIDATION=off;${_kagami_gpu_test_env}")
     endif()
 
+    # Phase 7b view gates on the cooked Stress-7b scene (docs/geometry.md §9). The cook is not in
+    # ALL (kagami_stress7b_assets); without it the cases pass with a message. Sync validation only:
+    # the scene takes about 11 GiB, which GPU-AV's instrumentation does not leave room for.
+    add_executable(kagami_stress7b_gpu_tests
+        rhi/rhi_gpu_main.cpp runtime/stress7b_gates_gpu_test.cpp)
+    target_link_libraries(kagami_stress7b_gpu_tests PRIVATE
+        kagami::runtime kagami_ldr_flip doctest::doctest)
+    target_compile_definitions(kagami_stress7b_gpu_tests PRIVATE
+        KAGAMI_RHI_SPIRV_DIR="${CMAKE_CURRENT_BINARY_DIR}/spirv"
+        KAGAMI_SHADER_DIR="${KAGAMI_SHADER_DIR}"
+        ${_kagami_mirror0_definitions}
+        ${_kagami_reference_cache_definitions}
+        KAGAMI_REFERENCE_CACHE_INPUTS="${_kagami_reference_inputs}"
+        KAGAMI_STRESS7B_ASSET_DIR="${PROJECT_BINARY_DIR}/assets/stress7b")
+    kagami_configure_target(kagami_stress7b_gpu_tests)
+    target_include_directories(kagami_stress7b_gpu_tests PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/support" "${CMAKE_CURRENT_SOURCE_DIR}/renderer")
+    add_dependencies(kagami_stress7b_gpu_tests kagami_shaders)
+    add_test(NAME stress7b.gpu.gates.sync COMMAND kagami_stress7b_gpu_tests)
+    set_tests_properties(stress7b.gpu.gates.sync PROPERTIES
+        SKIP_RETURN_CODE 77 LABELS "gpu;stress" RESOURCE_LOCK "gpu.renderer;gpu.other" TIMEOUT 3600
+        FIXTURES_REQUIRED mirror0_assets
+        FAIL_REGULAR_EXPRESSION "${_kagami_validation_log_pattern}"
+        ENVIRONMENT "KAGAMI_TEST_VALIDATION=sync;${_kagami_gpu_test_env}")
+
     # MCP suite: tools, transactions and perception against the rendered room.
     add_executable(kagami_agent_mcp_gpu_tests
         rhi/rhi_gpu_main.cpp
