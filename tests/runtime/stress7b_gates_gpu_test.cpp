@@ -27,6 +27,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -129,6 +130,27 @@ struct SceneFixture : RendererFixture {
                          .ev100 = cuts[v].ev100});
     }
     return views;
+}
+
+/// The `spin` camera path: kSpins loops of kSpinFrames frames, 360 degrees in place each.
+constexpr std::size_t kSpins = 3;
+constexpr std::size_t kSpinFrames = 240;
+
+[[nodiscard]] std::vector<renderer::CameraDesc> spinPath(const std::filesystem::path& dir) {
+    const auto bytes = value(platform::readFile(dir / "stress7b.cameras.json"), "cameras");
+    std::string text(bytes.size(), '\0');
+    std::memcpy(text.data(), bytes.data(), bytes.size());
+    const auto frames = value(runtime::readCameraPath(text, "spin"), "spin path");
+    REQUIRE(frames.size() == kSpins * kSpinFrames);
+    std::vector<renderer::CameraDesc> cameras;
+    cameras.reserve(frames.size());
+    for (const runtime::Camera& c : frames) {
+        cameras.push_back({.position = c.position,
+                           .rotation = c.rotation,
+                           .verticalFov = c.verticalFov,
+                           .ev100 = c.ev100});
+    }
+    return cameras;
 }
 
 /// G-cull for one view: occlusion off and on, from a reset and once phase 1 has last frame's
@@ -375,6 +397,130 @@ TEST_CASE("G-lod: Stress-7b views at 1 px match level 0 without cracks" *
                         << count.cracks << " cracks in " << count.inside << " px");
         CHECK(flip <= kFlip);
         CHECK(count.cracks == 0);
+    }
+}
+
+namespace {
+
+/// One G-rotate spin: the displays sampled every `flipEvery` frames, and with residency on the
+/// frames whose TLAS residency differs from the one after the warm-up.
+struct SpinRun {
+    std::vector<std::vector<std::uint8_t>> displays;
+    std::vector<std::uint8_t> tiers; ///< GpuStats::blasLods after the warm-up.
+    std::uint32_t changed = 0;
+    double tlasMs = 0.0;        ///< Mean build_tlas time over the spin.
+    std::vector<double> blasMs; ///< build_blas times (the warm-up's BLAS LOD builds).
+    std::uint64_t asBytes = 0;  ///< AccelerationStructures memory after the spin.
+};
+
+/// Pass `name` of the frame `stats` times, milliseconds, or nullopt when it did not run.
+[[nodiscard]] std::optional<double> passMs(const renderer::GpuStats& stats, std::string_view name,
+                                           double nsPerTick) {
+    const auto pass = std::ranges::find(stats.passes, name, &rg::PassTiming::name);
+    if (pass == stats.passes.end()) {
+        return std::nullopt;
+    }
+    return static_cast<double>(pass->end - pass->begin) * nsPerTick * 1e-6;
+}
+
+[[nodiscard]] SpinRun runSpin(SceneFixture& f, renderer::FrameDesc frame,
+                              std::span<const renderer::CameraDesc> cameras, std::uint32_t warmup,
+                              std::size_t flipEvery) {
+    const double nsPerTick = f.device->timestampPeriod();
+    SpinRun run;
+    std::uint32_t timed = 0;
+    for (std::uint32_t i = 0; i < warmup + cameras.size(); ++i) {
+        const std::size_t k = i < warmup ? 0 : i - warmup;
+        const bool sampled = i >= warmup && k % flipEvery == 0;
+        unwrap(f.device->beginFrame(), "beginFrame");
+        frame.camera = cameras[k];
+        frame.previousCamera = cameras[k == 0 ? 0 : k - 1];
+        frame.frameIndex = i;
+        frame.resetHistory = i == 0;
+        unwrap(f.renderer->renderFrame(
+                   frame,
+                   {.extent = kExtent, .readbacks = sampled ? Readback::Display : Readback::None}),
+               "renderFrame");
+        if (sampled) {
+            run.displays.push_back(displayBytes(value(f.renderer->readback(), "readback")));
+        }
+        const renderer::GpuStats stats = f.renderer->stats();
+        if (const auto ms = passMs(stats, "build_blas", nsPerTick)) {
+            run.blasMs.push_back(*ms);
+        }
+        if (i + 1 < warmup) {
+            continue;
+        }
+        if (i + 1 == warmup) {
+            run.tiers = stats.blasLods;
+            continue;
+        }
+        run.changed += stats.blasLods == run.tiers ? 0U : 1U;
+        if (const auto ms = passMs(stats, "build_tlas", nsPerTick)) {
+            run.tlasMs += *ms;
+            ++timed;
+        }
+    }
+    run.tlasMs /= std::max(timed, 1U);
+    run.asBytes = f.renderer->stats()
+                      .memory.categories
+                      .at(static_cast<std::size_t>(rhi::MemoryCategory::AccelerationStructures))
+                      .used;
+    return run;
+}
+
+} // namespace
+
+TEST_CASE("G-rotate: Stress-7b spins keep their TLAS and match residency off" *
+          doctest::test_suite("stress")) {
+    // docs/geometry.md §9: residency depends on distance only, so a camera turning in place
+    // keeps every instance's BLAS LOD and TLAS membership, exactly, on every frame. Each spin
+    // starts after kWarmup frames at its first pose, which create the wanted BLAS LODs within
+    // the per-frame build budget and run out the 30-frame hold. FLIP against residency off
+    // (rtLodPixels = 0: LOD0, nothing dropped) is sampled every kFlipEvery frames.
+    constexpr double kFlip = 0.02;
+    constexpr std::uint32_t kWarmup = 64;
+    constexpr std::size_t kFlipEvery = 40;
+    const auto dir = stressCook();
+    if (!dir) {
+        return;
+    }
+    SceneFixture f(stressDevice(), loadStress);
+    const std::vector<renderer::CameraDesc> path = spinPath(*dir);
+    // The first build_blas builds every LOD0 BLAS of the load; later ones build BLAS LODs within
+    // the per-frame triangle budget.
+    bool loadBuild = true;
+    renderer::FrameDesc frame = value(f.builder.build(f.world, f.assets, *f.renderer), "build");
+    for (std::size_t s = 0; s < kSpins; ++s) {
+        CAPTURE(s);
+        const auto cameras = std::span(path).subspan(s * kSpinFrames, kSpinFrames);
+        frame.rtLodPixels = 2.0F;
+        const SpinRun on = runSpin(f, frame, cameras, kWarmup, kFlipEvery);
+        frame.rtLodPixels = 0.0F;
+        const SpinRun off = runSpin(f, frame, cameras, kWarmup, kFlipEvery);
+        double blasMs = 0.0;
+        for (const double ms :
+             std::span(on.blasMs).subspan(loadBuild && !on.blasMs.empty() ? 1 : 0)) {
+            blasMs = std::max(blasMs, ms);
+        }
+        loadBuild = false;
+        std::array<std::size_t, gpu::kBlasLods + 1> tiers{}; // LOD0-3, then dropped
+        for (const std::uint8_t lod : on.tiers) {
+            ++tiers.at(lod == renderer::kNotInTlas ? gpu::kBlasLods : lod);
+        }
+        REQUIRE(on.displays.size() == off.displays.size());
+        double worst = 0.0;
+        for (std::size_t i = 0; i < on.displays.size(); ++i) {
+            worst = std::max(
+                worst, meanFlip(off.displays[i], on.displays[i], kExtent.width, kExtent.height));
+        }
+        MESSAGE("spin " << s << ": LOD0-3 " << tiers[0] << " / " << tiers[1] << " / " << tiers[2]
+                        << " / " << tiers[3] << ", dropped " << tiers[4] << "; build_tlas "
+                        << on.tlasMs << " ms on, " << off.tlasMs << " ms off; longest build_blas "
+                        << blasMs << " ms over " << on.blasMs.size() << " builds; AS "
+                        << (on.asBytes >> 20U) << " MiB; worst FLIP " << worst);
+        CHECK(on.changed == 0);
+        CHECK(worst <= kFlip);
     }
 }
 

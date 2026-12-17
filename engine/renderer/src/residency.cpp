@@ -25,8 +25,10 @@ constexpr std::uint32_t kMinHold = 30;
 /// in the TLAS *(calibrate)*.
 constexpr float kPinnedRadius = 16.0F;
 /// Triangles of BLAS LODs created (and so built) per frame; more requests wait for later frames
-/// and their instances keep their current LOD *(calibrate against the 0.5 ms build budget)*.
-constexpr std::uint64_t kBlasLodTrianglesPerFrame = std::uint64_t{1} << 18U;
+/// and their instances keep their current LOD. RADV builds about 27 k triangles per ms
+/// (PreferFastTrace, RX 7900 XT), so this is the 0.5 ms budget (docs/geometry.md §5.2). The first
+/// request of a frame is always created, so one LOD larger than the budget still builds.
+constexpr std::uint64_t kBlasLodTrianglesPerFrame = std::uint64_t{1} << 14U;
 
 [[nodiscard]] float maxScale(const Vec3& s) {
     return std::max({std::abs(s.x), std::abs(s.y), std::abs(s.z)});

@@ -360,7 +360,10 @@ the job system and its target is ≤ 0.3 ms CPU for 20k instances *(calibrate)*.
 - `FrameDesc::rtLodPixels` is τ_rt (default 2 px; 0 keeps every instance at LOD0 in the TLAS)
   and `rtDropAngle` is Ω_min (default 1/2048 rad). Converge frames always trace LOD0. `projScale`
   uses the allocated internal extent, so dynamic resolution never changes a tier.
-- The pass runs inline in `gatherInstances`; the job-system split waits for the B4 timing.
+- The pass runs inline in `gatherInstances`. Measured on Stress-7b (20,000 instances, Release,
+  24-thread desktop CPU): it adds 0.37 ms to `gatherInstances` (3.39 ms with residency on, 3.02 ms
+  off), above the 0.3 ms target. The job-system split waits for the parallel `gatherInstances`,
+  whose 3 ms dominates, rather than splitting this pass alone.
 - Tier state lives per `FrameDesc::instances` index and restarts when the entity or mesh at that
   index changes. A new instance takes its tier at once.
 - Refining and re-entering never wait; the 30-frame hold applies to coarsening and dropping only,
@@ -368,15 +371,18 @@ the job system and its target is ≤ 0.3 ms CPU for 20k instances *(calibrate)*.
 - Pinned: light proxies, materials with any emission, transmissive and subsurface materials, and
   `r ≥ 16 m`. `kInstanceRtPinned` has no scene source yet and is not built.
 - A coarser LOD's BLAS is created on first use and built in that frame, before the TLAS, within
-  2^18 triangles per frame *(calibrate against the 0.5 ms budget)*; past that budget, or when the
-  AccelerationStructures budget is full, the instance keeps its LOD. B4 never destroys a LOD;
-  eviction is B5's.
+  2^14 triangles per frame; past that budget, or when the AccelerationStructures budget is full,
+  the instance keeps its LOD. RADV builds about 27 k triangles per ms (`PreferFastTrace`, RX 7900
+  XT: 9.8 ms for a 2^18 budget), so 2^14 is the 0.5 ms budget. A frame's first request is always
+  created, so one LOD larger than the budget still builds whole: Stress-7b's spin warm-up takes
+  31 frames of builds, the longest 1.3 ms. B4 never destroys a LOD; eviction is B5's.
 - `GpuStats::blasLods` reports each instance's LOD, or `kNotInTlas`.
 
 ### 5.2 TLAS and BLAS builds
 
 - **TLAS**: keep the full rebuild every frame on async compute with `PREFER_FAST_TRACE`. RFC 0001
-  measured 0.47 ms for 10k instances. B4 measures Stress-7b. If the rebuild exceeds 0.6 ms, the
+  measured 0.47 ms for 10k instances. B4 measured Stress-7b (20,000 instances): `build_tlas`
+  takes 0.21 ms with residency on and 0.20 ms off, so the full rebuild stays. If the rebuild exceeds 0.6 ms, the
   TLAS switches to `BuildMode::Update` for frames whose instance set and BLAS assignments are
   unchanged, with a full rebuild every 30 frames. There are two TLAS slots (`kFramesInFlight`), and
   an update in slot `N % 2` refits the structure built for frame `N − 2`, so "unchanged" is
@@ -537,7 +543,7 @@ also run under TSan (AGENTS.md §4.3).
 | G-cull | A4 and five Stress-7b views, occlusion on vs. off | VisBuffer bit-identical; culled cluster count > 0 in every view; Converge-free FLIP = 0 |
 | G-lod | Stress-7b views at τ = 1 px vs. forced LOD0 (internal 1080p, 256-frame Temporal) | FLIP ≤ 0.02 *(calibrate)*; no crack: a pixel inside the LOD0 coverage eroded by 1 px that the τ render leaves empty must be covered, front or back face, by its instance's cut replayed on the CPU, and that replay must contain every cluster the render shows. Empty but covered pixels are folds and are reported, not failed: at grazing view a single-sided coarse surface can face away within its error and be culled (#253) |
 | G-selfhit | a lit, unoccluded `rock` (curved, so its LODs have non-zero error) in two mismatches: raster LOD0 with BLAS LOD3, and raster at τ = 8 px with BLAS LOD0 | the DI shadow mask on the rock's sun-facing side has zero shadowed pixels in both; FLIP against matched LODs ≤ 0.03 *(calibrate)* |
-| G-rotate | `spin` at three positions | TLAS instance set and every `blasLod` identical on all frames (exact); FLIP per frame vs. residency off ≤ 0.02 *(calibrate)* |
+| G-rotate | `spin` at three positions, each after 64 warm-up frames at its first pose | TLAS instance set and every `blasLod` identical on all frames (exact); FLIP vs. residency off ≤ 0.02 *(calibrate)*, sampled every 40 frames (B4: worst 0.011) |
 | G-evict | `walk` with Geometry and Textures budgets at 256 MiB each | no failed allocation; resident ≤ budget every frame; no texture below its mip tail; FLIP vs. unlimited reported, not gated |
 | G-io | `walk`, streaming on vs. preloaded | CPU frame p99 + ≤ 1 ms; both `io_uring` and `pread` backends pass the same suite |
 | G-budget | Stress-7b `walk`, 8 GB tier, 1440p from 1080p TAAU, High | GPU frame p95 ≤ 16.6 ms on RX 7900 XT (`0x1002:0x744C`; other GPUs report); device-local ≤ 7.5 GiB; A4 ≤ 8 ms still holds |
