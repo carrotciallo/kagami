@@ -82,6 +82,7 @@ Renderer::Impl::~Impl() {
         [this](ImageId, ImageResource& image) { device->destroyTexture(image.texture); });
     for (const FrameSlot& slot : slots) {
         device->destroyBuffer(slot.scene);
+        device->destroyBuffer(slot.emitters);
         device->destroyBuffer(slot.drawSlots);
         device->destroyBuffer(slot.tasks);
         device->destroyBuffer(slot.cullStats);

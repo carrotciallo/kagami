@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+#include <kagami/render_2d/ui.hpp>
+#include <kagami/runtime/ui_values.hpp>
+
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace kagami::runtime {
+
+struct UiDocumentNode {
+    render_2d::UiNodeDesc desc;
+    std::string textKey;
+    std::array<std::string, 4> neighbors;
+    std::vector<UiDocumentNode> children;
+};
+
+enum class UiBindingProperty : std::uint8_t { Text, Value };
+
+struct UiBinding {
+    std::string node;
+    UiBindingProperty property{};
+    UiBindingSource source{};
+    std::string key;    ///< Component.field for ECS, a registered name for Luau.
+    std::string entity; ///< Entity name used by the ECS resolver.
+};
+
+enum class UiDispatchKind : std::uint8_t { Action, Script };
+
+struct UiDispatch {
+    std::string node;
+    render_2d::UiEventKind event{};
+    UiDispatchKind kind{};
+    std::string target;
+};
+
+using UiStringTable = std::map<std::string, std::string, std::less<>>;
+
+struct UiDocument {
+    UiDocumentNode root;
+    std::string defaultLocale;
+    std::map<std::string, UiStringTable, std::less<>> locales;
+    std::vector<UiBinding> bindings;
+    std::vector<UiDispatch> dispatch;
+};
+
+/// Validates the entire document and its internal references without mutating a live UI tree.
+[[nodiscard]] Result<UiDocument> parseUiDocument(std::string_view source);
+
+} // namespace kagami::runtime

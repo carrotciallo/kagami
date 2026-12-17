@@ -1,0 +1,212 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <kagami/core/jobs.hpp>
+#include <kagami/runtime/replay.hpp>
+#include <kagami/runtime/ui_runtime.hpp>
+
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <cstring>
+#include <string>
+#include <utility>
+
+namespace kagami::runtime {
+namespace {
+
+constexpr std::string_view kMenu = R"({
+  "defaultLocale":"en",
+  "locales":{
+    "en":{"start":"Play","hint":"Choose"},
+    "zh":{"start":"Start in Chinese"}
+  },
+  "root":{"kind":"box","id":"root","children":[
+    {"kind":"button","id":"go","textKey":"start","height":20},
+    {"kind":"slider","id":"speed","height":20},
+    {"kind":"slider","id":"scriptValue","height":20},
+    {"kind":"text","id":"label"},
+    {"kind":"text","id":"hint","textKey":"hint"},
+    {"kind":"text","id":"missing","textKey":"not.translated"}
+  ]},
+  "bindings":[
+    {"node":"speed","property":"value","source":"ecs","entity":"menu","key":"Spin.radiansPerSecond"},
+    {"node":"scriptValue","property":"value","source":"luau","entity":"menu","key":"1"},
+    {"node":"label","property":"text","source":"ecs","entity":"menu","key":"Name.value"}
+  ],
+  "dispatch":[
+    {"node":"go","event":"activate","action":"start"},
+    {"node":"go","event":"activate","script":"menu.confirm"}
+  ]
+})";
+
+ActionMapper makeMapper() {
+    auto map = ActionMap::create({
+        {.name = "start", .kind = ActionKind::Button},
+        {.name = "fire",
+         .kind = ActionKind::Button,
+         .bindings = {MouseButtonBinding{platform::MouseButton::Left}}},
+    });
+    REQUIRE(map.has_value());
+    return ActionMapper(std::move(*map));
+}
+
+World makeWorld(JobSystem* jobs = nullptr) {
+    auto world = World::create(Registry{}, jobs);
+    REQUIRE(world.has_value());
+    const auto loaded = world->apply(SetScript{.name = "test_menu", .source = R"(
+function tick(self) end
+function confirm(self)
+    local s = kagami.get(self, "ScriptState")
+    s.values[2] = s.values[2] + 1
+    kagami.set(self, "ScriptState", s)
+end
+)"});
+    REQUIRE(loaded.has_value());
+    Script script{};
+    std::memcpy(script.name.data(), "test_menu", sizeof("test_menu"));
+    const auto spawned = world->apply(SpawnEntity{
+        .name = "menu",
+        .spin = Spin{.radiansPerSecond = 0.25F},
+        .script = script,
+        .scriptState = ScriptState{},
+    });
+    REQUIRE(spawned.has_value());
+    return std::move(*world);
+}
+
+void click(UiRuntime& ui, ActionMapper& mapper, std::string_view node, std::uint64_t at) {
+    const auto rect = ui.tree().rect(ui.tree().find(node));
+    REQUIRE(rect.has_value());
+    const auto bounds = rect.value_or(render_2d::UiRect{});
+    ui.push(mapper,
+            platform::WindowEvent{at, platform::MouseMoveEvent{bounds.x + (bounds.width / 2.0),
+                                                               bounds.y + (bounds.height / 2.0)}});
+    CHECK(ui.push(mapper, platform::WindowEvent{at + 1, platform::MouseButtonEvent{
+                                                            platform::MouseButton::Left, true}}));
+    CHECK(ui.push(mapper, platform::WindowEvent{at + 2, platform::MouseButtonEvent{
+                                                            platform::MouseButton::Left, false}}));
+}
+
+Session recordUi(platform::ResizeEvent viewport, JobSystem* jobs) {
+    auto world = makeWorld(jobs);
+    auto mapper = makeMapper();
+    const render_2d::FontLibrary fonts;
+    auto ui = UiRuntime::load(kMenu, fonts, {}, mapper.map());
+    REQUIRE(ui.has_value());
+    REQUIRE(ui->syncBindings(world).has_value());
+    ui->push(mapper, platform::WindowEvent{1, viewport});
+    Session session{.start = world.snapshot()};
+    const auto journalStart = world.journal().size();
+    click(*ui, mapper, "go", 12);
+    click(*ui, mapper, "speed", 22);
+    click(*ui, mapper, "scriptValue", 32);
+    for (const std::uint64_t end : {10U, 20U, 30U, 40U, 50U}) {
+        const auto input = ui->applyInput(world, mapper, end);
+        INFO((input ? std::string{} : input.error().message));
+        REQUIRE(input.has_value());
+        CHECK_FALSE(pressed(world.actions(), mapper.map().slot(1)));
+        CHECK_FALSE(held(world.actions(), mapper.map().slot(1)));
+        CHECK(pressed(world.actions(), mapper.map().slot(0)) == (end == 20U));
+        world.tick();
+        session.hashes.push_back(world.stateHash());
+    }
+    for (std::size_t i = journalStart; i < world.journal().size(); ++i) {
+        session.journal.push_back(world.journal()[i]);
+    }
+    REQUIRE(world.readUiValue(UiBindingSource::Ecs, "menu", "Spin.radiansPerSecond").has_value());
+    CHECK(std::get<float>(
+              *world.readUiValue(UiBindingSource::Ecs, "menu", "Spin.radiansPerSecond")) == 0.5F);
+    CHECK(std::get<float>(*world.readUiValue(UiBindingSource::Luau, "menu", "1")) == 0.5F);
+    CHECK(std::get<float>(*world.readUiValue(UiBindingSource::Luau, "menu", "2")) == 1.0F);
+    return session;
+}
+
+} // namespace
+
+TEST_CASE("UI model refresh and locale changes only affect display") {
+    auto world = makeWorld();
+    auto mapper = makeMapper();
+    const render_2d::FontLibrary fonts;
+    auto ui = UiRuntime::load(kMenu, fonts, {}, mapper.map());
+    REQUIRE(ui.has_value());
+    const auto get = [&](std::string_view id) { return ui->tree().describe(ui->tree().find(id)); };
+    REQUIRE(ui->syncBindings(world).has_value());
+    CHECK(get("speed")->value == 0.25F);
+    CHECK(get("label")->text == "menu");
+    CHECK(get("go")->text == "Play");
+    ui->setLocale("zh");
+    CHECK(get("go")->text == "Start in Chinese");
+    CHECK(get("hint")->text == "Choose");
+    CHECK(get("missing")->text == "not.translated");
+    ui->setLocale("unavailable");
+    CHECK(get("go")->text == "Play");
+    REQUIRE(world.writeUiValue(UiBindingSource::Ecs, "menu", "Spin.radiansPerSecond", 0.75F)
+                .has_value());
+    REQUIRE(ui->syncBindings(world).has_value());
+    CHECK(get("speed")->value == 0.75F);
+    const auto journalSize = world.journal().size();
+    REQUIRE(ui->applyInput(world, mapper, 10).has_value());
+    CHECK(world.journal().size() == journalSize);
+}
+
+TEST_CASE("UI rejects an unresolved action name before creating a tree") {
+    const render_2d::FontLibrary fonts;
+    const auto map = ActionMap::create({});
+    REQUIRE(map.has_value());
+    const auto ui = UiRuntime::load(kMenu, fonts, {}, *map);
+    REQUIRE_FALSE(ui.has_value());
+    CHECK(ui.error().message.starts_with("$.dispatch[0]"));
+}
+
+TEST_CASE("UI handler failure keeps the other dispatches and the sampled action state") {
+    constexpr std::string_view kBroken = R"({
+  "defaultLocale":"en",
+  "locales":{"en":{}},
+  "root":{"kind":"box","id":"root","children":[
+    {"kind":"button","id":"go","height":20}
+  ]},
+  "dispatch":[
+    {"node":"go","event":"activate","script":"menu.missing"},
+    {"node":"go","event":"activate","action":"start"}
+  ]
+})";
+    auto world = makeWorld();
+    auto mapper = makeMapper();
+    const render_2d::FontLibrary fonts;
+    auto ui = UiRuntime::load(kBroken, fonts, {}, mapper.map());
+    REQUIRE(ui.has_value());
+    ui->push(mapper, platform::WindowEvent{1, platform::ResizeEvent{320, 240, 1.0}});
+    click(*ui, mapper, "go", 12);
+    const auto input = ui->applyInput(world, mapper, 20);
+    CHECK_FALSE(input.has_value());
+    CHECK(pressed(world.actions(), mapper.map().slot(0)));
+}
+
+TEST_CASE("UI commands and replay hashes match across sizes and scales" *
+          doctest::test_suite("ui-replay")) {
+    const auto jobs = JobSystem::create({.workerCount = 2});
+    REQUIRE(jobs.has_value());
+    const auto small = recordUi({320, 240, 1.0}, jobs->get());
+    const auto large = recordUi({800, 600, 1.5}, jobs->get());
+    CHECK(small.hashes == large.hashes);
+    const auto bytes = writeSession(small);
+    CHECK(bytes == writeSession(large));
+    const auto decoded = readSession(bytes);
+    REQUIRE(decoded.has_value());
+    CHECK(std::ranges::count_if(decoded->journal, [](const auto& entry) {
+              return std::holds_alternative<CallUiScript>(entry.command);
+          }) == 1);
+    CHECK(std::ranges::count_if(decoded->journal, [](const auto& entry) {
+              return std::holds_alternative<SetUiValue>(entry.command);
+          }) == 2);
+    CHECK(std::ranges::count_if(decoded->journal, [](const auto& entry) {
+              return std::holds_alternative<SetActionState>(entry.command);
+          }) == 2);
+    for (int i = 0; i < 3; ++i) {
+        const auto hashes =
+            World::replay(decoded->start, decoded->journal, decoded->hashes.size(), jobs->get());
+        REQUIRE(hashes.has_value());
+        CHECK(*hashes == decoded->hashes);
+    }
+}
+
+} // namespace kagami::runtime

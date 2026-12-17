@@ -13,7 +13,7 @@ namespace kagami::runtime {
 namespace {
 
 constexpr std::uint32_t kSessionMagic = 0x4C50524BU; // "KRPL"
-constexpr std::uint32_t kSessionVersion = 6; // 6: physics ids; 5: spawned emitters; 4: scripts
+constexpr std::uint32_t kSessionVersion = 7;         // 7: UI commands; 6: physics ids
 
 // --- Leaf values (components use their generated serializers) ---------------------------------
 
@@ -137,6 +137,63 @@ void writeFields(BinaryWriter& out, const SetScript& c) {
 void readFields(BinaryReader& in, SetScript& c) {
     c.name = std::string(in.string());
     c.source = std::string(in.string());
+}
+
+void writeFields(BinaryWriter& out, const SetUiValue& command) {
+    write(out, command.entity);
+    out.u8(static_cast<std::uint8_t>(command.source));
+    out.string(command.key);
+    out.u8(static_cast<std::uint8_t>(command.value.index()));
+    if (const auto* flag = std::get_if<bool>(&command.value)) {
+        out.u8(*flag ? 1U : 0U);
+    } else if (const auto* number = std::get_if<float>(&command.value)) {
+        out.f32(*number);
+    } else if (const auto* text = std::get_if<std::string>(&command.value)) {
+        out.string(*text);
+    }
+}
+
+void readFields(BinaryReader& in, SetUiValue& command) {
+    read(in, command.entity);
+    const auto source = in.u8();
+    if (source > static_cast<std::uint8_t>(UiBindingSource::Luau)) {
+        in.fail();
+        return;
+    }
+    command.source = static_cast<UiBindingSource>(source);
+    command.key = in.string();
+    switch (in.u8()) {
+    case 0:
+        command.value = std::monostate{};
+        break;
+    case 1: {
+        const auto flag = in.u8();
+        if (flag > 1U) {
+            in.fail();
+        }
+        command.value = flag != 0;
+        break;
+    }
+    case 2:
+        command.value = in.f32();
+        break;
+    case 3:
+        command.value = std::string(in.string());
+        break;
+    default:
+        in.fail();
+        break;
+    }
+}
+
+void writeFields(BinaryWriter& out, const CallUiScript& command) {
+    write(out, command.entity);
+    out.string(command.function);
+}
+
+void readFields(BinaryReader& in, CallUiScript& command) {
+    read(in, command.entity);
+    command.function = in.string();
 }
 
 void write(BinaryWriter& out, const Command& command) {

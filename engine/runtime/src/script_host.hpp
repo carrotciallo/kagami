@@ -54,6 +54,12 @@ public:
     /// component writes apply when it returns, so later entities see them.
     void run(Registry& registry, std::uint64_t tick, std::vector<ScriptError>& errors);
 
+    [[nodiscard]] static Result<UiValue> readUiValue(const Registry& registry, Entity entity,
+                                                     UiBindingSource source, std::string_view key);
+    [[nodiscard]] static Result<void> writeUiValue(Registry& registry, const SetUiValue& command);
+    [[nodiscard]] Result<void> invoke(Registry& registry, std::uint64_t tick,
+                                      const CallUiScript& command);
+
 private:
     struct Write {
         Entity entity;
@@ -77,7 +83,10 @@ private:
     static void charge(lua_State* state, std::uint64_t steps);
 
     /// Runs one handler; the error message when it failed.
-    [[nodiscard]] std::optional<std::string> call(Entity entity, std::string_view script);
+    [[nodiscard]] std::optional<std::string> call(Entity entity, std::string_view script,
+                                                  const char* handler);
+    void beginHandler(Entity entity);
+    void commitHandler(Registry& registry) const;
     /// The component as this handler sees it (its own pending write, else the registry).
     [[nodiscard]] const std::byte* current(Entity entity, std::uint32_t component) const;
     /// Whether the Light `bytes` written to `entity` is a Sun while another entity, counting
