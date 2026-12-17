@@ -198,18 +198,6 @@ TEST_CASE("A10: the HDR10 test pattern decodes to 100/203/400/1000 cd/m^2 within
 
 namespace {
 
-/// An IEEE binary16 value.
-[[nodiscard]] double halfToDouble(std::uint16_t h) {
-    const std::uint32_t bits = h;
-    const auto exponent = static_cast<int>((bits >> 10U) & 0x1FU);
-    const auto mantissa = static_cast<int>(bits & 0x3FFU);
-    const double sign = (bits & 0x8000U) != 0 ? -1.0 : 1.0;
-    if (exponent == 0) {
-        return sign * std::ldexp(mantissa, -24);
-    }
-    return sign * std::ldexp(1024 + mantissa, exponent - 25);
-}
-
 /// Channel c (0..2) of an scRGB (RGBA16F) display pixel.
 [[nodiscard]] double scrgbAt(const renderer::FrameReadback& r, std::uint32_t x, std::uint32_t y,
                              std::size_t c) {
