@@ -58,6 +58,23 @@ measured against it, never hidden from it.
 - **Frame budget** (RFC 0001 ratification): 1440p output, 1080p internal with TAAU, High tier,
   ≤ 16.6 ms on the RX 7900 XT, on Stress-7b `walk`, under the 8 GB budget tier (`kDefaultMemoryBudgets`).
   Device-local usage reported by `VK_EXT_memory_budget` stays ≤ 7.5 GiB.
+- **Measurement**: `kagami_mirror0 --perf --camera-path walk --frames 2060 --assets <cook>
+  --scene stress7b` replays the path in a loop under these conditions (fixed 1080p internal, no
+  dynamic resolution) and reports the GPU frame span (p95 gated), the completion interval, the
+  per-pass medians and the memory categories; the first 60 frames are warm-up. The view moves
+  through `Session::setViewPose`, not a world edit, so renderer histories survive.
+- **B0 baseline** (2026-12-17, main `3054639`, RX 7900 XT, Mesa 26.3.2; cook 3.9 GB, 11.98 M
+  unique triangles):
+  - Under the 8 GB tier, loading fails at the 512 MiB staging budget (#237).
+  - With temporarily raised limits (12 GB tier; geometry and textures 4 GiB, acceleration
+    structures 2 GiB, staging 6 GiB; local build only): GPU frame span median 78.3 ms, p95
+    82.4 ms; completion interval median 131.8 ms; 1.63 G triangles submitted per frame.
+  - Passes: `visbuffer` 51.2 ms (no occlusion culling or LOD yet: B2, B3), `gi_trace` 11.6,
+    `gi_reuse` 4.2, `di_candidates` 3.4, `di_reuse` 2.5, `dn_temporal` 0.9, `cache_update` 0.8,
+    `build_tlas` 0.4 ms.
+  - Memory: textures 3225 MiB, acceleration structures 1832, transient targets 2747, staging 2300
+    (still allocated at the end of the run), geometry 526; 10.6 GiB in categories, 11.5 GiB
+    device-local.
 
 ## 3. Geometry Data (Cooker, schema bump)
 

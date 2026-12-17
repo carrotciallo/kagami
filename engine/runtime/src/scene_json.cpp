@@ -437,6 +437,40 @@ Result<void> readStructJson(const reflect::TypeInfo& type, std::string_view json
                       std::string(type.name));
 }
 
+Result<std::vector<Camera>> readCameraPath(std::string_view json, std::string_view name) {
+    const auto doc = json::read(json);
+    if (!doc) {
+        return std::unexpected(doc.error());
+    }
+    const std::string path(name);
+    yyjson_val const* cameras =
+        yyjson_obj_getn(yyjson_doc_get_root(doc->get()), name.data(), name.size());
+    if (!yyjson_is_arr(cameras) || yyjson_arr_size(cameras) == 0) {
+        return invalid(path, "no such camera path");
+    }
+    std::vector<Camera> result;
+    const auto read = [&](yyjson_val const* value) -> Result<void> {
+        Camera camera;
+        auto r = readStruct(reflection::kCameraInfo, value,
+                            std::as_writable_bytes(std::span(&camera, 1)), IdMap{},
+                            std::format("{}[{}]", path, result.size()));
+        if (r) {
+            result.push_back(camera);
+        }
+        return r;
+    };
+    for (std::size_t i = 0; i < yyjson_arr_size(cameras); ++i) {
+        yyjson_val const* entry = yyjson_arr_get(cameras, i);
+        const bool group = yyjson_is_arr(entry);
+        for (std::size_t j = 0; j < (group ? yyjson_arr_size(entry) : 1); ++j) {
+            if (auto r = read(group ? yyjson_arr_get(entry, j) : entry); !r) {
+                return std::unexpected(r.error());
+            }
+        }
+    }
+    return result;
+}
+
 std::vector<std::byte> writeCookedScene(const Registry& registry) {
     BinaryWriter out;
     out.u32(kCookedSceneMagic);

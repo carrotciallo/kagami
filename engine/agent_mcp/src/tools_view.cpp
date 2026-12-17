@@ -56,8 +56,14 @@ Result<renderer::FrameReadback> Session::renderView(renderer::Readback readbacks
     if (!desc) {
         return std::unexpected(desc.error());
     }
-    desc->camera.rotation = normalize(turn_ * desc->camera.rotation);
-    desc->previousCamera.rotation = normalize(previousTurn_ * desc->previousCamera.rotation);
+    if (pose_) {
+        desc->camera.position = pose_->position;
+        desc->camera.rotation = pose_->rotation;
+    }
+    if (previousPose_) {
+        desc->previousCamera.position = previousPose_->position;
+        desc->previousCamera.rotation = previousPose_->rotation;
+    }
     desc->accumulation = accumulation;
     desc->giRate = giRate_;
     desc->bloom = bloom_;

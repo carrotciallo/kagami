@@ -52,7 +52,7 @@ int main(int argc, char** argv) {
         adapter.vendorId = 0x1002;
         adapter.deviceId = 0x744C;
     }
-    const auto result = recorder.report(stats, adapter);
+    const auto result = recorder.report(stats, adapter, kagami::mirror0::kA4Gate);
     if (!result) {
         kagami::logError("{}", result.error().message);
     }
