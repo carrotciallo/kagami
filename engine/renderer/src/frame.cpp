@@ -522,7 +522,7 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
 
     graph.reset();
     ids = {};
-    const std::span<const rg::AccelerationStructureId> blas = declareUploads();
+    const std::span<const rg::AccelerationStructureId> blas = declareUploads(graph);
     declareTlas(blas, slot);
     declareInstanceCull(slot);
     declareGeometry(has(target.readbacks, Readback::Depth));
@@ -558,16 +558,7 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
         return r;
     }
 
-    // Uploads are resident: retire their staging memory (destroy waits for this frame's work).
-    for (const PendingBuffer& p : pendingBuffers) {
-        device->destroyBuffer(p.staging);
-    }
-    for (const PendingImage& p : pendingImages) {
-        device->destroyBuffer(p.staging);
-    }
-    pendingBuffers.clear();
-    pendingImages.clear();
-    builtBlas = meshOrder.size();
+    retireUploads();
     slot.cullStatsWritten = true;
     occlusion.cleared = occlusion.cleared || occlusion.active;
     commitHistories(frame.accumulation);

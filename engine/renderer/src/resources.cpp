@@ -50,15 +50,6 @@ constexpr std::uint64_t kSectionAlignment = 16;
     return words;
 }
 
-[[nodiscard]] Result<rhi::BufferHandle> createStaging(rhi::Device& device, std::uint64_t size,
-                                                      std::string_view name) {
-    return device.createBuffer(rhi::BufferDesc{.size = size,
-                                               .usage = rhi::BufferUsage::TransferSrc,
-                                               .location = rhi::MemoryLocation::Upload,
-                                               .category = rhi::MemoryCategory::Staging,
-                                               .debugName = name});
-}
-
 /// Retires the reservoir buffers and resets their entries. Returns whether any was live.
 bool retireReservoirs(rhi::Device& device, std::span<HistoryBuffer> di,
                       std::span<HistoryBuffer> gi) {
@@ -402,7 +393,7 @@ struct LodLevels {
 
 } // namespace
 
-Result<MeshId> Renderer::Impl::addMesh(const MeshData& data) {
+Result<MeshId> Renderer::Impl::addMesh(const MeshData& data, UploadMode mode) {
     const std::size_t indexCount = data.indices.size();
     if (indexCount == 0 || indexCount % 3 != 0 || data.vertices.empty()) {
         return makeError(ErrorCode::InvalidArgument,
@@ -494,7 +485,7 @@ Result<MeshId> Renderer::Impl::addMesh(const MeshData& data) {
         return std::unexpected(buffer.error());
     }
     mesh.buffer = *buffer;
-    auto staging = createStaging(*device, size, "mesh_staging");
+    auto staging = stageUpload(size, "mesh_staging", mode);
     if (!staging) {
         device->destroyBuffer(mesh.buffer);
         return std::unexpected(staging.error());
@@ -552,7 +543,7 @@ Result<MeshId> Renderer::Impl::addMesh(const MeshData& data) {
     return *id;
 }
 
-Result<ImageId> Renderer::Impl::addImage(const ImageData& image) {
+Result<ImageId> Renderer::Impl::addImage(const ImageData& image, UploadMode mode) {
     const auto maxMips =
         static_cast<std::size_t>(std::bit_width(std::max(image.width, image.height)));
     if (image.width == 0 || image.height == 0 || image.mips.empty() ||
@@ -586,7 +577,7 @@ Result<ImageId> Renderer::Impl::addImage(const ImageData& image) {
     if (!texture) {
         return std::unexpected(texture.error());
     }
-    auto staging = createStaging(*device, size, "image_staging");
+    auto staging = stageUpload(size, "image_staging", mode);
     if (!staging) {
         device->destroyTexture(*texture);
         return std::unexpected(staging.error());

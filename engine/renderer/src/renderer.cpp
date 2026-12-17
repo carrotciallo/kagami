@@ -64,12 +64,12 @@ Result<std::unique_ptr<Renderer>> Renderer::create(rhi::Device& device, const Re
     return std::unique_ptr<Renderer>(new Renderer(std::move(impl)));
 }
 
-Result<MeshId> Renderer::addMesh(const MeshData& mesh) {
-    return impl_->addMesh(mesh);
+Result<MeshId> Renderer::addMesh(const MeshData& mesh, UploadMode mode) {
+    return impl_->addMesh(mesh, mode);
 }
 
-Result<ImageId> Renderer::addImage(const ImageData& image) {
-    return impl_->addImage(image);
+Result<ImageId> Renderer::addImage(const ImageData& image, UploadMode mode) {
+    return impl_->addImage(image, mode);
 }
 
 namespace {

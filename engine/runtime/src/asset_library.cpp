@@ -101,8 +101,8 @@ Result<std::vector<std::byte>> AssetLibrary::readArtifact(const cooked::Manifest
     return bytes;
 }
 
-Result<renderer::ImageId> AssetLibrary::uploadImage(renderer::Renderer& renderer,
-                                                    const Guid& guid) {
+Result<renderer::ImageId> AssetLibrary::uploadImage(renderer::Renderer& renderer, const Guid& guid,
+                                                    renderer::UploadMode mode) {
     const cooked::ManifestEntry* entry = manifest_.find(guid);
     if (entry == nullptr) {
         return makeError(ErrorCode::NotFound, "texture not in the manifest: " + toString(guid));
@@ -122,7 +122,8 @@ Result<renderer::ImageId> AssetLibrary::uploadImage(renderer::Renderer& renderer
                                                     .height = texture->height,
                                                     .format = formatOf(texture->format),
                                                     .mips = texture->levels,
-                                                    .name = Manifest::nameOf(*entry)});
+                                                    .name = Manifest::nameOf(*entry)},
+                                mode);
     if (!id) {
         return std::unexpected(id.error());
     }
@@ -130,11 +131,12 @@ Result<renderer::ImageId> AssetLibrary::uploadImage(renderer::Renderer& renderer
     return *id;
 }
 
-Result<renderer::ImageId> AssetLibrary::loadImage(renderer::Renderer& renderer, const Guid& guid) {
+Result<renderer::ImageId> AssetLibrary::loadImage(renderer::Renderer& renderer, const Guid& guid,
+                                                  renderer::UploadMode mode) {
     if (const auto it = textures_.find(guid); it != textures_.end()) {
         return it->second.image;
     }
-    auto id = uploadImage(renderer, guid);
+    auto id = uploadImage(renderer, guid, mode);
     if (!id) {
         return std::unexpected(id.error());
     }
@@ -148,7 +150,8 @@ std::optional<renderer::ImageId> AssetLibrary::findImage(const Guid& guid) const
 }
 
 Result<LightProfileAsset> AssetLibrary::loadLightProfile(renderer::Renderer& renderer,
-                                                         const Guid& guid) {
+                                                         const Guid& guid,
+                                                         renderer::UploadMode mode) {
     if (const auto it = profiles_.find(guid); it != profiles_.end()) {
         return it->second;
     }
@@ -169,7 +172,8 @@ Result<LightProfileAsset> AssetLibrary::loadLightProfile(renderer::Renderer& ren
                                                     .height = cooked::kLightProfileHeight,
                                                     .format = rhi::Format::R16Float,
                                                     .mips = mips,
-                                                    .name = Manifest::nameOf(*entry)});
+                                                    .name = Manifest::nameOf(*entry)},
+                                mode);
     if (!id) {
         return std::unexpected(id.error());
     }
@@ -186,7 +190,8 @@ const LightProfileAsset* AssetLibrary::findLightProfile(const Guid& guid) const 
 
 Result<std::vector<renderer::MaterialId>>
 AssetLibrary::uploadMaterials(renderer::Renderer& renderer,
-                              std::span<const cooked::Material> materials) {
+                              std::span<const cooked::Material> materials,
+                              renderer::UploadMode mode) {
     std::vector<renderer::MaterialId> uploaded;
     uploaded.reserve(materials.size());
     for (const cooked::Material& material : materials) {
@@ -249,7 +254,7 @@ AssetLibrary::uploadMaterials(renderer::Renderer& renderer,
             if (guid.isNull()) {
                 continue;
             }
-            auto id = uploadImage(renderer, guid);
+            auto id = uploadImage(renderer, guid, mode);
             if (!id) {
                 return std::unexpected(id.error());
             }
@@ -266,7 +271,7 @@ AssetLibrary::uploadMaterials(renderer::Renderer& renderer,
 
 Result<AssetPart> AssetLibrary::uploadPart(renderer::Renderer& renderer, const cooked::Part& part,
                                            std::span<const renderer::MaterialId> materials,
-                                           std::string_view modelName) {
+                                           std::string_view modelName, renderer::UploadMode mode) {
     const cooked::ManifestEntry* entry = manifest_.find(part.mesh);
     if (entry == nullptr || part.material >= materials.size()) {
         return makeError(ErrorCode::InvalidArgument,
@@ -293,7 +298,8 @@ Result<AssetPart> AssetLibrary::uploadPart(renderer::Renderer& renderer, const c
                                                 .meshletTriangles = mesh->meshlets.triangles,
                                                 .clusterLods = lods,
                                                 .levelBegin = mesh->levelBegin,
-                                                .name = Manifest::nameOf(*entry)});
+                                                .name = Manifest::nameOf(*entry)},
+                             mode);
         if (!added) {
             return std::unexpected(added.error());
         }
@@ -302,8 +308,8 @@ Result<AssetPart> AssetLibrary::uploadPart(renderer::Renderer& renderer, const c
     return AssetPart{.mesh = meshId->second, .material = materials[part.material]};
 }
 
-Result<Asset> AssetLibrary::upload(renderer::Renderer& renderer,
-                                   const cooked::ManifestEntry& model) {
+Result<Asset> AssetLibrary::upload(renderer::Renderer& renderer, const cooked::ManifestEntry& model,
+                                   renderer::UploadMode mode) {
     auto bytes = readArtifact(model, cooked::AssetType::Model);
     if (!bytes) {
         return std::unexpected(bytes.error());
@@ -312,7 +318,7 @@ Result<Asset> AssetLibrary::upload(renderer::Renderer& renderer,
     if (!cooked) {
         return std::unexpected(cooked.error());
     }
-    auto materials = uploadMaterials(renderer, cooked->materials);
+    auto materials = uploadMaterials(renderer, cooked->materials, mode);
     if (!materials) {
         return std::unexpected(materials.error());
     }
@@ -324,7 +330,7 @@ Result<Asset> AssetLibrary::upload(renderer::Renderer& renderer,
                 .version = versionOf(model)};
     asset.parts.reserve(cooked->parts.size());
     for (const cooked::Part& part : cooked->parts) {
-        auto uploaded = uploadPart(renderer, part, *materials, asset.name);
+        auto uploaded = uploadPart(renderer, part, *materials, asset.name, mode);
         if (!uploaded) {
             return std::unexpected(uploaded.error());
         }
@@ -345,7 +351,8 @@ Hash128 AssetLibrary::versionOf(const cooked::ManifestEntry& model) const {
     return hash128(hashes.view());
 }
 
-Result<std::uint32_t> AssetLibrary::load(renderer::Renderer& renderer, const Guid& model) {
+Result<std::uint32_t> AssetLibrary::load(renderer::Renderer& renderer, const Guid& model,
+                                         renderer::UploadMode mode) {
     if (const auto index = find(model)) {
         return *index;
     }
@@ -353,7 +360,7 @@ Result<std::uint32_t> AssetLibrary::load(renderer::Renderer& renderer, const Gui
     if (entry == nullptr) {
         return makeError(ErrorCode::NotFound, "model not in the manifest: " + toString(model));
     }
-    auto asset = upload(renderer, *entry);
+    auto asset = upload(renderer, *entry, mode);
     if (!asset) {
         return std::unexpected(asset.error());
     }
@@ -389,13 +396,16 @@ Result<Registry> AssetLibrary::loadScene(renderer::Renderer& renderer, const Gui
         Result<void> loaded;
         switch (dependency->type) {
         case cooked::AssetType::Model:
-            loaded = load(renderer, guid).transform([](std::uint32_t) {});
+            loaded =
+                load(renderer, guid, renderer::UploadMode::Bulk).transform([](std::uint32_t) {});
             break;
         case cooked::AssetType::LightProfile:
-            loaded = loadLightProfile(renderer, guid).transform([](const LightProfileAsset&) {});
+            loaded = loadLightProfile(renderer, guid, renderer::UploadMode::Bulk)
+                         .transform([](const LightProfileAsset&) {});
             break;
         case cooked::AssetType::Texture:
-            loaded = loadImage(renderer, guid).transform([](renderer::ImageId) {});
+            loaded = loadImage(renderer, guid, renderer::UploadMode::Bulk)
+                         .transform([](renderer::ImageId) {});
             break;
         case cooked::AssetType::Mesh:
         case cooked::AssetType::Scene:
@@ -444,7 +454,7 @@ Result<std::uint32_t> AssetLibrary::reload(renderer::Renderer& renderer) {
         if (entry == nullptr || hashOf(*entry) == texture.hash) {
             continue; // Removed from the cook (kept as is) or unchanged.
         }
-        auto replacement = uploadImage(renderer, guid);
+        auto replacement = uploadImage(renderer, guid, renderer::UploadMode::Deferred);
         if (!replacement) {
             manifest_ = std::move(previousManifest);
             return std::unexpected(replacement.error());

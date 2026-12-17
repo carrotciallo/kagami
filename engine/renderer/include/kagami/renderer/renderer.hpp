@@ -493,6 +493,9 @@ struct GpuStats {
     std::vector<std::uint64_t> scaleSampleFrames;
 };
 
+/// Bulk is for synchronous scene loading between frames, before any command lists are recorded.
+enum class UploadMode : std::uint8_t { Deferred, Bulk };
+
 class Renderer {
 public:
     /// Queues the pipeline builds on `device`'s job system (rhi::DeviceDesc::jobs; inline without
@@ -508,9 +511,11 @@ public:
     Renderer(Renderer&&) = delete;
     Renderer& operator=(Renderer&&) = delete;
 
-    /// Builds meshlets and GPU buffers; the BLAS is built on the next frame.
-    [[nodiscard]] Result<MeshId> addMesh(const MeshData& mesh);
-    [[nodiscard]] Result<ImageId> addImage(const ImageData& image);
+    /// Bulk can submit and wait for a batch when staging fills; otherwise uploads are deferred.
+    [[nodiscard]] Result<MeshId> addMesh(const MeshData& mesh,
+                                         UploadMode mode = UploadMode::Deferred);
+    [[nodiscard]] Result<ImageId> addImage(const ImageData& image,
+                                           UploadMode mode = UploadMode::Deferred);
     [[nodiscard]] Result<MaterialId> addMaterial(const MaterialDesc& material);
     /// Releases the mesh's GPU memory once the frames in flight are done with it. Instances
     /// that still name it fail the next frame. NotFound for unknown ids.

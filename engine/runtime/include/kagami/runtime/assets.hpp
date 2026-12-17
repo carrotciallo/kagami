@@ -87,15 +87,19 @@ public:
     [[nodiscard]] static Result<AssetLibrary> open(std::filesystem::path directory);
 
     /// Makes a cooked model resident (meshes, textures, materials) and returns its index.
-    [[nodiscard]] Result<std::uint32_t> load(renderer::Renderer& renderer, const Guid& model);
+    [[nodiscard]] Result<std::uint32_t>
+    load(renderer::Renderer& renderer, const Guid& model,
+         renderer::UploadMode mode = renderer::UploadMode::Deferred);
     /// Makes a cooked IES profile resident.
-    [[nodiscard]] Result<LightProfileAsset> loadLightProfile(renderer::Renderer& renderer,
-                                                             const Guid& guid);
+    [[nodiscard]] Result<LightProfileAsset>
+    loadLightProfile(renderer::Renderer& renderer, const Guid& guid,
+                     renderer::UploadMode mode = renderer::UploadMode::Deferred);
     /// Makes a cooked texture resident by GUID (gobos, particles; materials load theirs with
     /// their model). findImage keeps returning it until reload publishes a changed artifact.
-    [[nodiscard]] Result<renderer::ImageId> loadImage(renderer::Renderer& renderer,
-                                                      const Guid& guid);
-    /// Reads a cooked scene and makes every model, IES profile and gobo it references resident.
+    [[nodiscard]] Result<renderer::ImageId>
+    loadImage(renderer::Renderer& renderer, const Guid& guid,
+              renderer::UploadMode mode = renderer::UploadMode::Deferred);
+    /// Loads a cooked scene between frames, batching uploads if staging fills.
     [[nodiscard]] Result<Registry> loadScene(renderer::Renderer& renderer, const Guid& scene);
     /// Frame-boundary hot reload: when the manifest changed on disk, re-uploads each resident
     /// model and standalone texture whose artifacts changed and returns how many were replaced;
@@ -125,16 +129,19 @@ private:
     [[nodiscard]] Result<std::vector<std::byte>> readArtifact(const cooked::ManifestEntry& entry,
                                                               cooked::AssetType type) const;
     /// Uploads a texture once per content hash.
-    [[nodiscard]] Result<renderer::ImageId> uploadImage(renderer::Renderer& renderer,
-                                                        const Guid& guid);
+    [[nodiscard]] Result<renderer::ImageId>
+    uploadImage(renderer::Renderer& renderer, const Guid& guid, renderer::UploadMode mode);
     [[nodiscard]] Result<std::vector<renderer::MaterialId>>
-    uploadMaterials(renderer::Renderer& renderer, std::span<const cooked::Material> materials);
+    uploadMaterials(renderer::Renderer& renderer, std::span<const cooked::Material> materials,
+                    renderer::UploadMode mode);
     [[nodiscard]] Result<AssetPart> uploadPart(renderer::Renderer& renderer,
                                                const cooked::Part& part,
                                                std::span<const renderer::MaterialId> materials,
-                                               std::string_view modelName);
+                                               std::string_view modelName,
+                                               renderer::UploadMode mode);
     [[nodiscard]] Result<Asset> upload(renderer::Renderer& renderer,
-                                       const cooked::ManifestEntry& model);
+                                       const cooked::ManifestEntry& model,
+                                       renderer::UploadMode mode = renderer::UploadMode::Deferred);
     [[nodiscard]] Hash128 versionOf(const cooked::ManifestEntry& model) const;
     /// Makes `asset` resident and indexes it by GUID (the first asset with a GUID wins).
     std::uint32_t append(Asset asset);

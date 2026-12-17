@@ -249,7 +249,6 @@ struct FrameIds {
     rg::TextureId target;
     rg::BufferId readback;
     rg::BufferId tlasScratch;
-    rg::BufferId blasScratch;
     // Atmosphere frames only.
     rg::TextureId skyTransmittance;
     rg::TextureId skyMultiScattering;
@@ -502,8 +501,12 @@ struct Renderer::Impl {
     /// Waits once for the builds queued by createPipelines(); later calls return immediately.
     [[nodiscard]] Result<void> waitPipelines();
     [[nodiscard]] Result<bool> pollPipelines();
-    [[nodiscard]] Result<MeshId> addMesh(const MeshData& data);
-    [[nodiscard]] Result<ImageId> addImage(const ImageData& image);
+    [[nodiscard]] Result<MeshId> addMesh(const MeshData& data, UploadMode mode);
+    [[nodiscard]] Result<ImageId> addImage(const ImageData& image, UploadMode mode);
+    [[nodiscard]] Result<rhi::BufferHandle> stageUpload(std::uint64_t size, std::string_view name,
+                                                        UploadMode mode);
+    [[nodiscard]] Result<void> flushUploads();
+    void retireUploads();
 
     /// Writes the slot's scene buffer (growing it and the cull buffer) and fills `scene`,
     /// frameAddress.
@@ -564,7 +567,8 @@ struct Renderer::Impl {
     void commitFog();
     /// Declares the upload and BLAS passes for pending resources and imports every BLAS.
     /// Returns the BLAS versions the TLAS build reads.
-    [[nodiscard]] std::span<const rg::AccelerationStructureId> declareUploads();
+    [[nodiscard]] std::span<const rg::AccelerationStructureId>
+    declareUploads(rg::RenderGraph& uploadsGraph);
     /// Reservoir histories (recreated on resize), plus the denoiser's textures for a Temporal frame
     /// (`withDenoiser`) or the accumulation history otherwise.
     [[nodiscard]] Result<void> ensureHistory(platform::Extent extent, bool withDenoiser);

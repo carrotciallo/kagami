@@ -556,6 +556,65 @@ TEST_CASE("B0: removed meshes leave holes the scene upload keeps by handle index
     CHECK((failure(failed) == ErrorCode::InvalidArgument));
 }
 
+TEST_CASE("#237: bulk uploads reuse the default staging budget and publish meshes and mips" *
+          doctest::test_suite("gpu-smoke")) {
+    const RendererFixture f;
+    constexpr auto kStaging = rhi::MemoryCategory::Staging;
+    constexpr std::uint64_t kBudget = std::uint64_t{512} << 20U;
+    constexpr auto kBulk = renderer::UploadMode::Bulk;
+    const auto image = [&](std::byte r, std::byte g) {
+        const std::vector<std::byte> pixel{r, g, std::byte{0}, std::byte{255}};
+        const std::vector<std::vector<std::byte>> mips{
+            {r, g, std::byte{0}, std::byte{255}, r, g, std::byte{0}, std::byte{255}, r, g,
+             std::byte{0}, std::byte{255}, r, g, std::byte{0}, std::byte{255}},
+            pixel};
+        return value(
+            f.renderer->addImage(
+                {.width = 2, .height = 2, .format = rhi::Format::Rgba8Srgb, .mips = mips}, kBulk),
+            "stage a two-mip texture");
+    };
+    const auto firstMesh = f.addMesh(makeQuad());
+    const auto red = image(std::byte{255}, std::byte{0});
+    CHECK(f.device->frameIndex() == 0); // The small load still uses the normal frame path.
+
+    constexpr std::uint32_t kSize = 4096;
+    const std::vector<std::vector<std::byte>> large{
+        std::vector<std::byte>(std::size_t{kSize} * kSize * 4)};
+    // Nine 64 MiB images plus the mesh and two mip chains exceed the unmodified staging tier.
+    for (std::uint32_t i = 0; i < 9; ++i) {
+        (void)value(
+            f.renderer->addImage(
+                {.width = kSize, .height = kSize, .format = rhi::Format::Rgba8Srgb, .mips = large},
+                kBulk),
+            "stage a large texture");
+        CHECK(used(*f.device, kStaging) <= kBudget);
+    }
+    REQUIRE(f.device->frameIndex() == 1);
+    const auto lastMesh = f.addMesh(makeQuad());
+    const auto green = image(std::byte{0}, std::byte{255});
+    const auto instance = [&](renderer::MeshId mesh, renderer::ImageId tex, double x) {
+        const auto material = f.addMaterial({.emissive = {1.0F, 1.0F, 1.0F}, .emissiveImage = tex});
+        const auto placement = placeAt({x, 0.0, 0.0}, {0.35F, 0.35F, 1.0F});
+        return renderer::InstanceDesc{
+            .mesh = mesh, .material = material, .current = placement, .previous = placement};
+    };
+    const std::array instances{instance(firstMesh, red, -0.6), instance(lastMesh, green, 0.6)};
+    const auto camera = cameraAt({0.0, 0.0, 2.0});
+    const auto frame = f.render({.camera = camera,
+                                 .previousCamera = camera,
+                                 .instances = instances,
+                                 .accumulation = renderer::Accumulation::Converge},
+                                {.extent = kExtent, .readbacks = Readback::Radiance});
+    const std::size_t left = (32 * std::size_t{kExtent.width} + 14) * 4;
+    const std::size_t right = (32 * std::size_t{kExtent.width} + 50) * 4;
+    REQUIRE(frame.radiance.size() > right + 1);
+    CHECK(frame.radiance[left] > frame.radiance[left + 1] * 2.0F);
+    CHECK(frame.radiance[right + 1] > frame.radiance[right] * 2.0F);
+    unwrap(f.device->waitIdle(), "retire the last batch");
+    // The small persistent radiance readback is also charged to Staging.
+    CHECK(used(*f.device, kStaging) < (1U << 20U));
+}
+
 TEST_CASE("B0: an image is removable once no material samples it" *
           doctest::test_suite("gpu-smoke")) {
     const RendererFixture f;
