@@ -632,6 +632,18 @@
           "type": "address",
           "pointee": "GiReservoir",
           "doc": "GiReservoir[extent.x * extent.y]: initial plus temporal reservoirs (written)."
+        },
+        {
+          "name": "glassArgs",
+          "type": "address",
+          "pointee": "uint",
+          "doc": "uint[3]: the gi_trace_glass dispatch, one 64-thread group per 64 queued pixels (gi_trace counts groups; reset to {0, 1, 1})."
+        },
+        {
+          "name": "glassQueue",
+          "type": "address",
+          "pointee": "uint",
+          "doc": "uint[1 + extent.x * extent.y]: the count, then x | y << 16 of each pixel whose GI ray hit a dielectric; gi_trace appends, gi_trace_glass shades them (reset to count 0)."
         }
       ]
     },
@@ -753,6 +765,18 @@
           "type": "address",
           "pointee": "GiMiss",
           "doc": "GiMiss per cell (written by gi_trace, read by gi_upsample)."
+        },
+        {
+          "name": "glassArgs",
+          "type": "address",
+          "pointee": "uint",
+          "doc": "uint[3]: the gi_trace_glass dispatch over queued cells, as GiTraceParams::glassArgs."
+        },
+        {
+          "name": "glassQueue",
+          "type": "address",
+          "pointee": "uint",
+          "doc": "uint[1 + cells]: the count, then x | y << 16 of each cell whose GI ray hit a dielectric, as GiTraceParams::glassQueue."
         }
       ]
     },

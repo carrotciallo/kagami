@@ -131,7 +131,8 @@ DI candidates and reuse, GI trace and reuse, cache update and specular trace use
 sources linked with `common/base.slang`. Its link-time constant removes extension loads, layered
 lobes and transmissive shadows before pipeline creation. Base textures, normal mapping, alpha
 cutout and double-sided geometry still work. Otherwise all six passes use the full model; GI
-trace and cache update keep separate glass entries for transmissive instances. The base variants
+trace and cache update keep separate glass entries for transmissive instances; GI trace runs
+its glass entry only on the pixels whose ray hits a dielectric (§5.2). The base variants
 cost six extra pipelines, not one per feature combination. Reference shading is always full.
 
 The glass choice must be a compile-time value (a generic `bool`), not a runtime argument.
@@ -767,10 +768,19 @@ Ouyang et al. 2021.
     It includes no emission at the first hit (§4.1).
   - A miss adds only the uniform environment, which DI does not sample.
   - In scenes with transmissive instances a separate entry point runs the same estimator with
-    interface continuation (§9.5). Reconnect at the first hit, not at the refracted endpoint:
-    the final visibility ray must stop at the near interface. Training follows the same chain
-    between opaque bounces, scaling the returning light only on the near side. Neither the
-    view-dependent chain nor its attenuation is deposited in the far-side cell.
+    interface continuation (§9.5). The opaque entry still runs on every pixel (or sparse cell):
+    when its ray hits a dielectric it appends the pixel to a queue and stops, and `gi_trace_glass`
+    dispatches the glass entry indirectly over the queue. It traces the same ray again from the
+    same random sequence. The glass entry needs 256 VGPRs with spills and runs 3 subgroups per
+    SIMD where the opaque one runs 8, so a frame-wide glass dispatch cost every pixel. On the
+    Gensokyo W22 pilot (7.4 M triangles, glass and water in view, 720p internal, RX 7900 XT,
+    RADV) the split took full-rate `gi_trace` from 43.4 ms to 28.7 + 1.7 ms and the frame from
+    91.4 to 78.5 ms; checkerboard from 66.1 to 60.0 ms. The boiling filter now compares queued
+    pixels with each other rather than with their screen neighbors. Reconnect at the first hit,
+    not at the refracted endpoint: the final visibility ray must stop at the near interface.
+    Training follows the same chain between opaque bounces, scaling the returning light only on
+    the near side. Neither the view-dependent chain nor its attenuation is deposited in the
+    far-side cell.
 - **Temporal and spatial reuse**:
   - The same similarity tests as §4.2.
   - Reservoir hit positions are camera-relative and are rebased by `prevOriginDelta` before reuse.

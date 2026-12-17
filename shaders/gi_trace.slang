@@ -27,6 +27,7 @@ import "common/trace.slang";
 [[vk::push_constant]] ConstantBuffer<GiSparseParams> gSparse;
 
 static const float kGiTextureLod = 2.0;
+static const uint kGlassGroupSize = 64; // gi_trace_glass threads per group (GiTraceParams::glassArgs).
 // Boiling filter (ReSTIR GI, Ouyang et al. 2021): a reservoir whose contribution exceeds
 // kBoilingRatio times the mean of the other reservoirs in its subgroup, and kBoilingMinExposed in
 // exposed luminance, is dropped. Temporal reuse otherwise hands one extreme sample on for 20–30
@@ -37,12 +38,14 @@ static const float kBoilingMinExposed = 4.0;
 
 // The initial reservoir at `r`: one candidate whose area-measure pdf is the mixture pdf times G.
 // A miss returns its environment light in `missed` instead. `moving`: the ray hit an instance that
-// moved since the previous frame.
-GiReservoir initialReservoir<let kGlass : bool>(FrameConstants* frame, DiReceiver r,
-                                                inout Random random, out GiMissSample missed, out bool moving)
+// moved since the previous frame. The opaque kernel stops at a dielectric hit and sets `deferred`:
+// gi_trace_glass traces the same ray again (same random sequence) and follows it.
+GiReservoir initialReservoir<let kGlass : bool>(FrameConstants* frame, DiReceiver r, inout Random random,
+                                                out GiMissSample missed, out bool moving, out bool deferred)
 {
     missed = noMiss();
     moving = false;
+    deferred = false;
     GiReservoir s = emptyGiReservoir();
     s.confidence = 1.0;
     // A thin diffuse transmitter sends a share of its rays out through its back (§3.1).
@@ -80,6 +83,11 @@ GiReservoir initialReservoir<let kGlass : bool>(FrameConstants* frame, DiReceive
     {
         missed.direction = direction;
         missed.incident = fogAlong(frame, r.position, direction, kSkyDistance, missRadiance(frame, direction)) / pdf;
+        return s;
+    }
+    if (!kGlass && x.lobes.dielectric > 0.0)
+    {
+        deferred = true;
         return s;
     }
     moving = movingInstance(frame, x.instance);
@@ -153,35 +161,52 @@ GiReservoir suppressBoiling(FrameConstants* frame, GiReservoir s, float c)
     return boils ? emptyGiReservoir() : s;
 }
 
-void giTrace<let kGlass : bool>(uint3 id)
+// Appends `at` (a pixel or a sparse cell) to the gi_trace_glass queue, adding a dispatch group
+// for every kGlassGroupSize entries.
+void enqueueGlass(uint* args, uint* queue, uint2 at)
+{
+    uint slot;
+    InterlockedAdd(queue[0], 1u, slot);
+    if (slot % kGlassGroupSize == 0)
+    {
+        InterlockedAdd(args[0], 1u);
+    }
+    queue[1 + slot] = at.x | (at.y << 16);
+}
+
+// Full rate. The opaque kernel runs on every pixel and queues those whose ray hits a dielectric;
+// gi_trace_glass runs the glass kernel on the queue alone, so only they pay its registers (§5.2).
+void giTrace<let kGlass : bool>(uint2 pixel)
 {
     FrameConstants* frame = gParams.frame;
-    if (any(id.xy >= frame.extent))
-    {
-        return;
-    }
-    uint index = id.y * frame.extent.x + id.x;
-    DiReceiver r = receiverFromGBuffer(frame.bsdfLuts, loadGBuffer(frame, gParams.gbuffer, id.xy));
+    uint index = pixel.y * frame.extent.x + pixel.x;
+    DiReceiver r = receiverFromGBuffer(frame.bsdfLuts, loadGBuffer(frame, gParams.gbuffer, pixel));
     if (!r.valid || (frame.flags & kFrameIndirectLighting) == 0)
     {
         gParams.reservoirs[index] = emptyGiReservoir();
         return;
     }
-    Random random = Random(id.xy, frame.frameIndex, 7);
+    Random random = Random(pixel, frame.frameIndex, 7);
     GiMissSample miss;
     bool moving;
-    GiReservoir reservoir = initialReservoir<kGlass>(frame, r, random, miss, moving);
+    bool deferred;
+    GiReservoir reservoir = initialReservoir<kGlass>(frame, r, random, miss, moving, deferred);
+    if (deferred)
+    {
+        enqueueGlass(gParams.glassArgs, gParams.glassQueue, pixel);
+        return;
+    }
     if (moving)
     {
-        markDynamic(gParams.signals, id.xy);
+        markDynamic(gParams.signals, pixel);
     }
     BsdfValue missed = evaluateMiss(miss, r);
-    addDiffuse(gParams.signals, id.xy, missed.diffuse, kMaxHitDistance, frame.exposure);
-    addSpecular(gParams.signals, id.xy, missed.specular, kMaxHitDistance, frame.exposure);
+    addDiffuse(gParams.signals, pixel, missed.diffuse, kMaxHitDistance, frame.exposure);
+    addSpecular(gParams.signals, pixel, missed.specular, kMaxHitDistance, frame.exposure);
     float contribution = -1.0; // W · p̂ of `reservoir` once set
     if (gParams.temporal != 0)
     {
-        float2 previous = previousUnjitteredPixel(frame, id.xy, gStorageTextures[gParams.motion][id.xy].xy);
+        float2 previous = previousUnjitteredPixel(frame, pixel, gStorageTextures[gParams.motion][pixel].xy);
         if (all(previous >= 0.0) && all(previous < float2(frame.prevInternalExtent)))
         {
             uint p = uint(previous.y) * frame.prevInternalExtent.x + uint(previous.x);
@@ -199,16 +224,12 @@ void giTrace<let kGlass : bool>(uint3 id)
 // Sparse rates (§5.2.1): the same estimator at one receiver per cell of `p.block` pixels. A miss
 // is kept for gi_upsample instead of being shaded here, and temporal reuse reads the previous
 // frame's reservoir of the cell the receiver reprojects into, resampled for that cell's receiver.
-void giTraceSparse<let kGlass : bool>(uint3 id)
+void giTraceSparse<let kGlass : bool>(uint2 cell)
 {
     FrameConstants* frame = gSparse.frame;
     uint2 cells = sparseCells(frame.extent, gSparse.block);
-    if (any(id.xy >= cells))
-    {
-        return;
-    }
-    uint index = id.y * cells.x + id.x;
-    uint2 pixel = sparsePixel(id.xy, gSparse.block, gSparse.phase, frame.extent);
+    uint index = cell.y * cells.x + cell.x;
+    uint2 pixel = sparsePixel(cell, gSparse.block, gSparse.phase, frame.extent);
     DiReceiver r = receiverFromGBuffer(frame.bsdfLuts, loadGBuffer(frame, gSparse.gbuffer, pixel));
     if (!r.valid || (frame.flags & kFrameIndirectLighting) == 0)
     {
@@ -219,7 +240,13 @@ void giTraceSparse<let kGlass : bool>(uint3 id)
     Random random = Random(pixel, frame.frameIndex, 7);
     GiMissSample miss;
     bool moving;
-    GiReservoir reservoir = initialReservoir<kGlass>(frame, r, random, miss, moving);
+    bool deferred;
+    GiReservoir reservoir = initialReservoir<kGlass>(frame, r, random, miss, moving, deferred);
+    if (deferred)
+    {
+        enqueueGlass(gSparse.glassArgs, gSparse.glassQueue, cell);
+        return;
+    }
     if (moving)
     {
         markDynamic(gSparse.signals, pixel);
@@ -253,26 +280,40 @@ void giTraceSparse<let kGlass : bool>(uint3 id)
 [numthreads(8, 4, 1)]
 void giTraceMain(uint3 id : SV_DispatchThreadID)
 {
-    giTrace<false>(id);
+    if (all(id.xy < gParams.frame.extent))
+    {
+        giTrace<false>(id.xy);
+    }
 }
 
 [shader("compute")]
-[numthreads(8, 4, 1)]
+[numthreads(kGlassGroupSize, 1, 1)]
 void giTraceGlassMain(uint3 id : SV_DispatchThreadID)
 {
-    giTrace<true>(id);
+    if (id.x < gParams.glassQueue[0])
+    {
+        uint packed = gParams.glassQueue[1 + id.x];
+        giTrace<true>(uint2(packed & 0xFFFFu, packed >> 16));
+    }
 }
 
 [shader("compute")]
 [numthreads(8, 4, 1)]
 void giTraceSparseMain(uint3 id : SV_DispatchThreadID)
 {
-    giTraceSparse<false>(id);
+    if (all(id.xy < sparseCells(gSparse.frame.extent, gSparse.block)))
+    {
+        giTraceSparse<false>(id.xy);
+    }
 }
 
 [shader("compute")]
-[numthreads(8, 4, 1)]
+[numthreads(kGlassGroupSize, 1, 1)]
 void giTraceSparseGlassMain(uint3 id : SV_DispatchThreadID)
 {
-    giTraceSparse<true>(id);
+    if (id.x < gSparse.glassQueue[0])
+    {
+        uint packed = gSparse.glassQueue[1 + id.x];
+        giTraceSparse<true>(uint2(packed & 0xFFFFu, packed >> 16));
+    }
 }
