@@ -436,6 +436,7 @@ if(NOT CMAKE_CROSSCOMPILING)
         renderer/renderer_subsurface_test.cpp
         renderer/renderer_dispersion_test.cpp
         renderer/renderer_geometry_test.cpp
+        renderer/renderer_lod_test.cpp
         renderer/renderer_brdf_test.cpp
         renderer/renderer_translucency_test.cpp
         renderer/renderer_glass_test.cpp

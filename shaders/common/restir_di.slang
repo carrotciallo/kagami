@@ -63,6 +63,7 @@ struct DiReceiver
     bool valid;
     float3 position;
     float3 geometric;
+    float lodOffset; // GBufferPixel::lodOffset; 0 for previous-frame surfaces.
     float3 v;
     MaterialSample material;
     BsdfLobes lobes; // decompose(material, v), shared by every sample evaluated here.
@@ -74,6 +75,7 @@ DiReceiver receiverFromGBuffer(float* luts, GBufferPixel g)
     r.valid = g.valid;
     r.position = g.position;
     r.geometric = g.geometricNormal;
+    r.lodOffset = g.lodOffset;
     r.v = -normalize(g.position);
     r.material = g.material;
     r.lobes = decompose(luts, r.material, r.v, false);
@@ -109,19 +111,20 @@ DiReceiver unpackSurface(float* luts, DiSurface s, float3 originDelta)
     setExtensionDefaults(r.material);
     r.material.emission = float3(0.0);
     r.geometric = r.material.normal;
+    r.lodOffset = 0.0;
     r.lobes = decompose(luts, r.material, r.v, false);
     return r;
 }
 
 // Origin of a ray from `r` towards `direction`: off the side of the surface it leaves through. A ray
-// into the back hemisphere (diffuse transmission) first undoes the G-buffer pull towards the camera.
+// into the back hemisphere (diffuse transmission) starts behind the G-buffer pixel instead.
 float3 receiverOrigin(DiReceiver r, float3 direction)
 {
     if (dot(direction, r.geometric) >= 0.0)
     {
         return offsetRayOrigin(r.position, r.geometric);
     }
-    return offsetRayOrigin(r.position / (1.0 - kGBufferPullback), -r.geometric);
+    return offsetRayOrigin(gbufferBackPosition(r.position, r.geometric, r.lodOffset), -r.geometric);
 }
 
 // The lobes DI shades at `r`: every lobe except mirror ones, whose reflections spec_trace traces (§4.3).

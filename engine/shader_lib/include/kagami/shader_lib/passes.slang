@@ -42,8 +42,10 @@ struct VisBufferParams
 {
     FrameConstants* frame;
     uint taskBase;
-    uint padding;
+    uint padding0;
     uint* drawnMeshlets;
+    float lodScale;
+    uint padding1;
     OcclusionParams occlusion;
 };
 
@@ -55,7 +57,7 @@ struct InstanceCullParams
     uint itemCount;
     uint slotOffset;
     uint taskOffset;
-    uint padding;
+    float lodScale;
     OcclusionParams occlusion;
 };
 
@@ -74,6 +76,7 @@ struct GBufferSlots
     uint normal;
     uint geometric;
     uint albedo;
+    uint lodOffset;
     uint visibility;
 };
 
@@ -93,6 +96,7 @@ struct ResolveParams
     GBufferSlots gbuffer;
     SignalSlots signals;
     uint motion;
+    uint padding;
 };
 
 struct BsdfLutParams
@@ -141,7 +145,6 @@ struct DiCandidatesParams
     GBufferSlots gbuffer;
     uint motion;
     uint temporal;
-    uint padding;
     DiHistory* history;
     DiReservoir* reservoirs;
     DiTileSample* tiles;
@@ -158,6 +161,7 @@ struct DiReuseParams
     FrameConstants* frame;
     GBufferSlots gbuffer;
     SignalSlots signals;
+    uint padding;
     DiReservoir* reservoirs;
     DiHistory* history;
 };
@@ -177,6 +181,7 @@ struct CacheUpdateParams
     uint fogSource;
     uint fogSourceDirection;
     uint fogSourceIndirect;
+    uint padding;
     CacheStaging* staging;
 };
 
@@ -202,6 +207,7 @@ struct GiTraceParams
     SignalSlots signals;
     uint motion;
     uint temporal;
+    uint padding;
     GiReservoir* history;
     DiHistory* surfaces;
     GiReservoir* reservoirs;
@@ -214,6 +220,7 @@ struct GiReuseParams
     FrameConstants* frame;
     GBufferSlots gbuffer;
     SignalSlots signals;
+    uint padding;
     GiReservoir* reservoirs;
     GiReservoir* history;
 };
@@ -234,6 +241,7 @@ struct GiSparseParams
     uint2 block;
     uint phase;
     uint prevPhase;
+    uint padding;
     GiReservoir* history;
     DiHistory* surfaces;
     GiReservoir* reservoirs;
@@ -247,6 +255,7 @@ struct SpecTraceParams
     FrameConstants* frame;
     GBufferSlots gbuffer;
     SignalSlots signals;
+    uint padding;
 };
 
 struct SubsurfaceParams
@@ -254,6 +263,7 @@ struct SubsurfaceParams
     FrameConstants* frame;
     GBufferSlots gbuffer;
     SignalSlots signals;
+    uint padding;
 };
 
 struct ReferenceParams
@@ -280,7 +290,6 @@ struct SpatialParams
     GBufferSlots gbuffer;
     uint history;
     uint output;
-    uint padding;
 };
 
 struct DenoisePair
@@ -305,12 +314,11 @@ struct DenoiseTemporalParams
     uint momentsIn;
     uint momentsOut;
     DenoisePair filtered;
-    uint padding0;
     DiHistory* surfaces;
     DenoisePair stableIn;
     DenoisePair stableOut;
     uint dynamic;
-    uint padding1;
+    uint padding;
 };
 
 struct DenoiseDynamicParams
@@ -332,7 +340,6 @@ struct DenoiseAtrousParams
     DenoisePair source;
     DenoisePair target;
     uint step;
-    uint padding;
 };
 
 struct DenoiseStabilizeParams
@@ -344,6 +351,7 @@ struct DenoiseStabilizeParams
     DenoisePair filtered;
     DenoisePair stable;
     uint radiance;
+    uint padding;
 };
 
 struct BloomParams

@@ -49,8 +49,10 @@ struct CookedMesh {
     std::uint32_t coarseBlasLodIndexCount = 0;
 };
 
-/// The level-0 clusters as a self-contained meshlet set: the LOD0 geometry the renderer draws.
+/// The level-0 clusters as a self-contained meshlet set: the LOD0 geometry.
 [[nodiscard]] MeshletSet lod0Meshlets(const CookedMesh& mesh);
+/// The renderer's LOD record of each cluster (renderer::MeshData::clusterLods).
+[[nodiscard]] std::vector<gpu::ClusterLod> clusterLods(const CookedMesh& mesh);
 
 [[nodiscard]] std::vector<std::byte> writeCookedMesh(const CookedMesh& mesh);
 [[nodiscard]] Result<CookedMesh> readCookedMesh(std::span<const std::byte> bytes);

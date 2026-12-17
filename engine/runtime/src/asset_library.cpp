@@ -283,14 +283,17 @@ Result<AssetPart> AssetLibrary::uploadPart(renderer::Renderer& renderer, const c
         if (!mesh) {
             return std::unexpected(mesh.error());
         }
-        // Until cluster LOD selection (docs/geometry.md §4.3), the VisBuffer draws level 0.
-        const MeshletSet lod0 = lod0Meshlets(*mesh);
-        auto added = renderer.addMesh(renderer::MeshData{.vertices = mesh->vertices,
-                                                         .indices = mesh->indices,
-                                                         .meshlets = lod0.meshlets,
-                                                         .meshletVertices = lod0.vertices,
-                                                         .meshletTriangles = lod0.triangles,
-                                                         .name = Manifest::nameOf(*entry)});
+        // Every cluster level; the VisBuffer selects the cut (docs/geometry.md §4.3).
+        const std::vector<gpu::ClusterLod> lods = clusterLods(*mesh);
+        auto added =
+            renderer.addMesh(renderer::MeshData{.vertices = mesh->vertices,
+                                                .indices = mesh->indices,
+                                                .meshlets = mesh->meshlets.meshlets,
+                                                .meshletVertices = mesh->meshlets.vertices,
+                                                .meshletTriangles = mesh->meshlets.triangles,
+                                                .clusterLods = lods,
+                                                .levelBegin = mesh->levelBegin,
+                                                .name = Manifest::nameOf(*entry)});
         if (!added) {
             return std::unexpected(added.error());
         }

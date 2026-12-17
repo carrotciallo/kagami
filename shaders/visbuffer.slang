@@ -31,6 +31,28 @@ groupshared Payload gPayload;
 groupshared uint gVisibleCount;
 groupshared uint gVisibleBits;
 
+// Cluster LOD selection (docs/geometry.md §4.3): a cluster draws when its own error projects to at
+// most the threshold and its parent's to more. Both tests use the group bounds the cluster shares
+// with its siblings, so the cut has no cracks; errors are monotonic up the DAG, so exactly one
+// cluster over each part of the surface passes. lodScale 0 keeps level 0.
+bool clusterSelected(FrameConstants* frame, MeshRecord mesh, uint index, float3x4 m, float scale)
+{
+    if (mesh.clusterLods == nullptr)
+    {
+        return true;
+    }
+    if (gParams.lodScale == 0.0)
+    {
+        return index < mesh.level0Meshlets;
+    }
+    ClusterLod c = mesh.clusterLods[index];
+    float zNear = -frame.frustumPlanes[4].w;
+    float k = gParams.lodScale * scale;
+    float own = max(length(transformPoint(m, c.center)) - c.radius * scale, zNear);
+    float parent = max(length(transformPoint(m, c.parentCenter)) - c.parentRadius * scale, zNear);
+    return c.error * k <= own && c.parentError * k > parent;
+}
+
 bool meshletVisible(FrameConstants* frame, InstanceRecord instance, Meshlet meshlet, bool doubleSided,
                     bool testOcclusion)
 {
@@ -82,6 +104,7 @@ void taskMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     uint word = phase == kCullFrustum ? 0 : gParams.occlusion.visibility[item.visibility];
     uint meshlet = item.meshletBase + lane;
     bool visible = meshlet < mesh.meshletCount && (phase != kCullPhase1 || (word & bit) != 0) &&
+                   clusterSelected(frame, mesh, meshlet, instance.objectToWorld, maxScale(instance.objectToWorld)) &&
                    meshletVisible(frame, instance, mesh.meshlets[meshlet], doubleSided, phase == kCullPhase2);
     bool draw = visible;
     if (phase == kCullPhase2)
