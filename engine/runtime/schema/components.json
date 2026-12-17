@@ -2,7 +2,7 @@
   "module": "runtime",
   "name": "components",
   "namespace": "kagami::runtime",
-  "version": 9,
+  "version": 10,
   "doc": [
     "ECS components and world resources (Charter §19). Units follow Charter §4: meters, radians,",
     "unit quaternions (x, y, z, w), photometric light intensities. Source scenes store these",
@@ -26,6 +26,11 @@
        {"name": "Spot", "doc": "intensity in cd; outerCone >= pi makes it a point light."},
        {"name": "Rect", "doc": "intensity in nits; one-sided."},
        {"name": "Sun", "doc": "A directional light that also lights the atmosphere; intensity in lx at the top of the atmosphere. At most one per world."}
+     ]},
+    {"name": "CameraVisibility", "doc": "Light::camera: whether primary rays see a rect light's surface.",
+     "values": [
+       {"name": "Visible", "doc": "The camera sees the emitting quad."},
+       {"name": "Hidden", "doc": "The camera sees through it; reflections, indirect rays and direct lighting still do (Cycles' per-light camera ray visibility)."}
      ]},
     {"name": "EnvironmentMode", "doc": "Environment::mode.",
      "values": [
@@ -76,6 +81,7 @@
       {"name": "size", "type": "float2", "default": [1, 1], "doc": "Rect width and height, meters."},
       {"name": "radius", "type": "float", "default": 0, "doc": "Spot: emitting sphere radius in meters; 0 is a point. Surface radiance is intensity / (pi radius^2)."},
       {"name": "angularRadius", "type": "float", "default": 0, "doc": "Directional and sun: angular radius of the limb-darkened disk in radians (the sun: 0.004654); 0 is a delta light."},
+      {"name": "camera", "type": "CameraVisibility", "default": "Visible", "doc": "Rect: whether primary rays see its quad; other kinds ignore it."},
       {"name": "ies", "type": "guid", "doc": "Spot: manifest GUID of a cooked IES profile scaling intensity, which stays the peak candela; null is none."},
       {"name": "gobo", "type": "guid", "doc": "Spot with outerCone below pi/2: manifest GUID of a texture projected across the outer cone; null is none."}
     ]},

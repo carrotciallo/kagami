@@ -318,7 +318,9 @@ MCP `accumulate_frames` uses this mode.
 
 **Emissive meshes**: at upload, every triangle of an instance whose material has non-zero emission
 becomes an `EmissiveTriangle` record (instance, primitive, flux weight). Rect-light proxy instances
-(`kInstanceLightProxy`) are excluded, because the rect light samples them analytically.
+(`kInstanceLightProxy`) are excluded, because the rect light samples them analytically. A rect light
+with `camera = Hidden` gets no proxy instance at all: primary rays see through it, and every other
+ray still finds the analytic rect.
 
 ### 3.5 IES profiles
 
@@ -1956,7 +1958,7 @@ and takes the lens and shutter from the scene.
 
 **Schema**: each new field, component or resource bumps `kSchemaVersion` by one with a no-op
 migration and a round-trip test (docs/data_model.md): `ParticleEmitter` v6, `Fog` v7, the `Camera`
-lens and shutter v8, `Decal` v9 (§14).
+lens and shutter v8, `Decal` v9 (§14), Light `camera` v10.
 
 ## 12. Budgets (High, RX 7900 XT, A4 scene, 1080p internal → 1440p)
 

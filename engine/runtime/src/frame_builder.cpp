@@ -241,7 +241,8 @@ Result<void> FrameBuilder::addLight(Entity entity, const Light& light,
                                           .gobo = gobo,
                                           .angularRadius = light.angularRadius,
                                           .sun = light.kind == LightKind::Sun});
-    if (light.kind != LightKind::Rect) {
+    // A hidden rect keeps its analytic light; only the camera-visible quad goes.
+    if (light.kind != LightKind::Rect || light.camera == CameraVisibility::Hidden) {
         return {};
     }
     auto material = proxyMaterial(entity.packed(), light, renderer);

@@ -26,7 +26,7 @@
 namespace kagami::runtime {
 
 /// Schema version for runtime records.
-inline constexpr std::uint32_t kSchemaVersion = 9U;
+inline constexpr std::uint32_t kSchemaVersion = 10U;
 
 /// Light::kind; lights emit along their local -Z, rect lights span local X/Y.
 // NOLINTNEXTLINE(performance-enum-size): schema enums are 4-byte fields
@@ -35,6 +35,13 @@ enum class LightKind : std::uint32_t {
     Spot = 1, ///< intensity in cd; outerCone >= pi makes it a point light.
     Rect = 2, ///< intensity in nits; one-sided.
     Sun = 3, ///< A directional light that also lights the atmosphere; intensity in lx at the top of the atmosphere. At most one per world.
+};
+
+/// Light::camera: whether primary rays see a rect light's surface.
+// NOLINTNEXTLINE(performance-enum-size): schema enums are 4-byte fields
+enum class CameraVisibility : std::uint32_t {
+    Visible = 0, ///< The camera sees the emitting quad.
+    Hidden = 1, ///< The camera sees through it; reflections, indirect rays and direct lighting still do (Cycles' per-light camera ray visibility).
 };
 
 /// Environment::mode.
@@ -147,7 +154,7 @@ struct Light {
     Vec2 size{Vec2{1.0F, 1.0F}}; ///< Rect width and height, meters.
     float radius{0.0F}; ///< Spot: emitting sphere radius in meters; 0 is a point. Surface radiance is intensity / (pi radius^2).
     float angularRadius{0.0F}; ///< Directional and sun: angular radius of the limb-darkened disk in radians (the sun: 0.004654); 0 is a delta light.
-    std::uint32_t padding{};
+    CameraVisibility camera{CameraVisibility::Visible}; ///< Rect: whether primary rays see its quad; other kinds ignore it.
     Guid ies{}; ///< Spot: manifest GUID of a cooked IES profile scaling intensity, which stays the peak candela; null is none.
     Guid gobo{}; ///< Spot with outerCone below pi/2: manifest GUID of a texture projected across the outer cone; null is none.
 };
@@ -162,7 +169,7 @@ static_assert(offsetof(Light, outerCone) == 24);
 static_assert(offsetof(Light, size) == 28);
 static_assert(offsetof(Light, radius) == 36);
 static_assert(offsetof(Light, angularRadius) == 40);
-static_assert(offsetof(Light, padding) == 44);
+static_assert(offsetof(Light, camera) == 44);
 static_assert(offsetof(Light, ies) == 48);
 static_assert(offsetof(Light, gobo) == 64);
 
@@ -175,6 +182,7 @@ inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const Lig
     out.f32(value.size.x); out.f32(value.size.y);
     out.f32(value.radius);
     out.f32(value.angularRadius);
+    out.u32(static_cast<std::uint32_t>(value.camera));
     out.u64(value.ies.high); out.u64(value.ies.low);
     out.u64(value.gobo.high); out.u64(value.gobo.low);
 }
@@ -188,6 +196,7 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] Light& valu
     value.size.x = in.f32(); value.size.y = in.f32();
     value.radius = in.f32();
     value.angularRadius = in.f32();
+    { const std::uint32_t raw = in.u32(); if (raw >= 2U) { in.fail(); } else { value.camera = static_cast<CameraVisibility>(raw); } }
     value.ies.high = in.u64(); value.ies.low = in.u64();
     value.gobo.high = in.u64(); value.gobo.low = in.u64();
 }
@@ -560,6 +569,12 @@ inline constexpr std::array<reflect::EnumValue, 4> kLightKindValues{{
 }};
 inline constexpr reflect::EnumInfo kLightKindEnum{.name = "LightKind", .values = kLightKindValues};
 
+inline constexpr std::array<reflect::EnumValue, 2> kCameraVisibilityValues{{
+    {.name = "Visible", .value = 0},
+    {.name = "Hidden", .value = 1},
+}};
+inline constexpr reflect::EnumInfo kCameraVisibilityEnum{.name = "CameraVisibility", .values = kCameraVisibilityValues};
+
 inline constexpr std::array<reflect::EnumValue, 2> kEnvironmentModeValues{{
     {.name = "Uniform", .value = 0},
     {.name = "Atmosphere", .value = 1},
@@ -612,7 +627,7 @@ inline constexpr std::array<reflect::FieldInfo, 11> kLightFields{{
     {.name = "size", .kind = reflect::FieldKind::Float2, .offset = 28, .size = 8, .count = 0},
     {.name = "radius", .kind = reflect::FieldKind::Float, .offset = 36, .size = 4, .count = 0},
     {.name = "angularRadius", .kind = reflect::FieldKind::Float, .offset = 40, .size = 4, .count = 0},
-    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 44, .size = 4, .count = 0},
+    {.name = "camera", .kind = reflect::FieldKind::Enum, .offset = 44, .size = 4, .count = 0, .enumInfo = &kCameraVisibilityEnum},
     {.name = "ies", .kind = reflect::FieldKind::Guid, .offset = 48, .size = 16, .count = 0},
     {.name = "gobo", .kind = reflect::FieldKind::Guid, .offset = 64, .size = 16, .count = 0},
 }};
