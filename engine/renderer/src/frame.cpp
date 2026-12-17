@@ -210,35 +210,62 @@ void Renderer::Impl::declareGeometry(bool readbackDepth) {
                    createTarget(rhi::Format::Rgba16Float, dn, "emission")};
     ids.radiance = createTarget(rhi::Format::Rgba32Float, kReadable, "radiance");
 
-    auto pass = graph.addPass("visbuffer", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
+    declareVisBuffer("visbuffer", occlusion.active ? gpu::kCullPhase1 : gpu::kCullFrustum);
+    if (occlusion.active) {
+        declareOcclusionPhase2();
+    }
+}
+
+void Renderer::Impl::declareVisBuffer(std::string_view name, std::uint32_t phase) {
+    auto pass = graph.addPass(name, rhi::QueueType::Graphics, [this, phase](rg::PassContext& c) {
+        // Phase 2 of the occlusion cull adds to phase 1's targets (docs/geometry.md §4.2).
+        const rhi::LoadOp load = phase == gpu::kCullPhase2 ? rhi::LoadOp::Load : rhi::LoadOp::Clear;
         const auto invalid = std::bit_cast<float>(gpu::kInvalidInstance);
-        const std::array colors{rhi::ColorAttachment{.texture = c.texture(ids.visibility),
-                                                     .clearColor = {invalid, invalid, 0.0F, 0.0F}},
-                                rhi::ColorAttachment{.texture = c.texture(ids.motion)},
-                                rhi::ColorAttachment{.texture = c.texture(ids.reactive)}};
-        const rhi::DepthAttachment depthAttachment{.texture = c.texture(ids.depth)};
+        const std::array colors{
+            rhi::ColorAttachment{.texture = c.texture(ids.visibility),
+                                 .load = load,
+                                 .clearColor = {invalid, invalid, 0.0F, 0.0F}},
+            rhi::ColorAttachment{.texture = c.texture(ids.motion), .load = load},
+            rhi::ColorAttachment{.texture = c.texture(ids.reactive), .load = load}};
+        const rhi::DepthAttachment depthAttachment{.texture = c.texture(ids.depth), .load = load};
         c.commands().beginRendering(rhi::RenderingDesc{.colors = colors,
                                                        .depth = &depthAttachment,
                                                        .width = frameExtent.width,
                                                        .height = frameExtent.height});
         // Draws by bucket (docs/rendering.md §8.1, §8.2): opaque then alpha cutout, each
         // back-face culled for single-sided and unculled for double-sided instances.
-        // instance_cull fills each draw slot (cull.cpp); empty buckets have no draws.
+        // instance_cull fills each draw slot (cull.cpp); empty buckets have no draws. Phase 2
+        // draws its own copy of the slots and task items.
+        const bool late = phase == gpu::kCullPhase2;
+        const std::uint32_t slotOffset = late ? drawSlotCount : 0;
+        const std::uint32_t taskOffset = late ? taskCapacity : 0;
+        const gpu::OcclusionParams cull = occlusionParams(c, phase);
+        const gpu::DeviceAddress counter = device->bufferAddress(c.buffer(ids.drawnMeshlets));
         for (std::size_t slot = 0; slot < visDraws.size(); ++slot) {
             const VisDraw draw = visDraws[slot];
             const bool masked = draw.bucket >= visBucket(true, false);
             const bool doubleSided = (draw.bucket % 2U) != 0U;
             c.commands().bindPipeline(masked ? pipelines.visbufferMasked : pipelines.visbuffer);
             c.commands().setCullMode(doubleSided ? rhi::CullMode::None : rhi::CullMode::Back);
-            c.commands().pushConstants(
-                gpu::VisBufferParams{.frame = frameAddress, .taskBase = draw.taskBase});
-            drawCullSlot(c, static_cast<std::uint32_t>(slot));
+            c.commands().pushConstants(gpu::VisBufferParams{.frame = frameAddress,
+                                                            .taskBase = taskOffset + draw.taskBase,
+                                                            .drawnMeshlets = counter,
+                                                            .occlusion = cull});
+            drawCullSlot(c, slotOffset + static_cast<std::uint32_t>(slot));
         }
         c.commands().endRendering();
     });
+    constexpr auto kTask = rg::ShaderStages::Task;
     pass.read(ids.scene, rg::Access::StorageRead,
-              rg::ShaderStages::Task | rg::ShaderStages::Mesh | rg::ShaderStages::Fragment);
+              kTask | rg::ShaderStages::Mesh | rg::ShaderStages::Fragment);
     readCull(pass);
+    if (phase == gpu::kCullPhase1) {
+        pass.read(ids.visibilityWords, rg::Access::StorageRead, kTask);
+    } else if (phase == gpu::kCullPhase2) {
+        pass.read(ids.hiz, rg::Access::StorageRead, kTask);
+        ids.visibilityWords = pass.write(ids.visibilityWords, rg::Access::StorageWrite, kTask);
+    }
+    ids.drawnMeshlets = pass.write(ids.drawnMeshlets, rg::Access::StorageWrite, kTask);
     ids.visibility = pass.write(ids.visibility, rg::Access::ColorAttachmentWrite);
     ids.motion = pass.write(ids.motion, rg::Access::ColorAttachmentWrite);
     ids.reactive = pass.write(ids.reactive, rg::Access::ColorAttachmentWrite);
@@ -465,6 +492,9 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
         return r;
     }
     updateExposure(frame, slotIndex);
+    if (auto r = beginCullStats(slot); !r) {
+        return r;
+    }
     if (auto r = writeScene(frame, frameExtent, slotIndex); !r) {
         return r;
     }
@@ -494,6 +524,7 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     declareTlas(blas, slot);
     declareInstanceCull(slot);
     declareGeometry(has(target.readbacks, Readback::Depth));
+    declareCullStats(slot);
     declareSky();
     declareLighting(converge); // declareIndirectLighting declares the fog passes.
     if (temporal) {
@@ -535,6 +566,8 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     pendingBuffers.clear();
     pendingImages.clear();
     builtBlas = meshOrder.size();
+    slot.cullStatsWritten = true;
+    occlusion.cleared = occlusion.cleared || occlusion.active;
     commitHistories(frame.accumulation);
     commitFog();
     if (wantsReadback) {

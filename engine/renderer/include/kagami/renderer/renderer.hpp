@@ -337,6 +337,9 @@ struct FrameDesc {
     /// rough transmission and 3 dispersed paths, one per channel, through dispersive glass.
     /// Converge frames always disperse.
     bool ultraTransmission = false;
+    /// Two-phase Hi-Z occlusion culling of the VisBuffer draws (docs/geometry.md §4.2). It never
+    /// changes the image; off draws every frustum-visible meshlet in one pass.
+    bool occlusionCulling = true;
     /// Bloom intensity (docs/rendering.md §11): the share of the energy-conserving bloom image in
     /// the scene radiance before the DRT; 0 disables it, about 0.04 is typical.
     float bloom = 0.0F;
@@ -470,7 +473,9 @@ struct FrameReadback {
 struct GpuStats {
     std::vector<rg::PassTiming> passes; ///< Device ticks; see rhi::Device::timestampPeriod().
     rhi::MemoryStats memory;
-    std::uint32_t triangles = 0;     ///< Triangles of all submitted instances.
+    std::uint32_t triangles = 0; ///< Triangles of all submitted instances.
+    /// VisBuffer meshlets drawn (both occlusion phases), published kFramesInFlight frames late.
+    std::uint32_t drawnMeshlets = 0;
     platform::Extent internalExtent; ///< Internal extent of the last rendered frame.
     float ev100 = 0.0F; ///< EV100 of the last rendered frame (adapted under ExposureMode::Auto).
     /// Dynamic resolution (docs/rendering.md §7.3): the device frames (rhi::Device::frameIndex())

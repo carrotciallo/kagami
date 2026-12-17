@@ -93,6 +93,7 @@ Renderer::Impl::~Impl() {
         device->destroyBuffer(slot.scene);
         device->destroyBuffer(slot.drawSlots);
         device->destroyBuffer(slot.tasks);
+        device->destroyBuffer(slot.cullStats);
         device->destroyBuffer(slot.readback);
         device->destroyBuffer(slot.instanceStaging);
         device->destroyBuffer(slot.instanceBuffer);
@@ -112,6 +113,7 @@ Renderer::Impl::~Impl() {
     device->destroyBuffer(translucentGain.buffer);
     device->destroyBuffer(radianceCache);
     device->destroyBuffer(cacheStaging);
+    device->destroyBuffer(occlusion.visibility);
     for (const rhi::BufferHandle buffer : autoExposure.histograms) {
         device->destroyBuffer(buffer);
     }
@@ -305,6 +307,8 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
         ComputeEntry{"sky", "skyImportanceMain", &pipelines.skyImportance},
         ComputeEntry{"sky", "aerialPerspectiveMain", &pipelines.aerialPerspective},
         ComputeEntry{"instance_cull", "instanceCullMain", &pipelines.instanceCull},
+        ComputeEntry{"hiz", "hizTilesMain", &pipelines.hizTiles},
+        ComputeEntry{"hiz", "hizTopMain", &pipelines.hizTop},
         ComputeEntry{"froxel_fog", "fogTilesMain", &pipelines.fogTiles},
         ComputeEntry{"froxel_fog", "fogInjectMain", &pipelines.fogInject},
         ComputeEntry{"froxel_fog", "fogIntegrateMain", &pipelines.fogIntegrate},

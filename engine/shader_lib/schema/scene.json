@@ -22,6 +22,8 @@
      "doc": "Meshlets one task workgroup culls; also the task workgroup size."},
     {"name": "kTriangleBits", "type": "uint32", "value": 7,
      "doc": "VisBuffer payload: y = (meshlet << kTriangleBits) | triangle within the meshlet."},
+    {"name": "kNoVisibility", "type": "uint32", "value": 4294967295,
+     "doc": "CullItem::visibility of an instance outside the two-phase occlusion cull (docs/geometry.md §4.2):\na translucent prepass draw, culled against the frustum only."},
     {"name": "kInvalidInstance", "type": "uint32", "value": 4294967295,
      "doc": "VisBuffer x value of pixels no geometry covered."},
     {"name": "kInstanceLightProxy", "type": "uint32", "bit": 0,
@@ -192,14 +194,17 @@
      "doc": "One task workgroup: up to kTaskMeshlets meshlets of one instance from `meshletBase`.",
      "fields": [
       {"name": "instance", "type": "uint32"},
-      {"name": "meshletBase", "type": "uint32"}
+      {"name": "meshletBase", "type": "uint32"},
+      {"name": "visibility", "type": "uint32", "doc": "Visibility word of these meshlets, one bit each (docs/geometry.md §4.2); unused outside the occlusion cull."},
+      {"name": "drawn", "type": "uint32", "doc": "Phase 2: 1 when phase 1 drew the instance, so the set bits of `visibility` were drawn then."}
     ]},
     {"name": "CullItem", "gpu": true,
      "doc": "One instance that instance_cull tests (docs/geometry.md §4.1): when its bounding sphere meets the\nfrustum, it appends its task items to draw slot `slot`, whose task items start at TaskItem `taskBase`.",
      "fields": [
       {"name": "instance", "type": "uint32"},
       {"name": "slot", "type": "uint32"},
-      {"name": "taskBase", "type": "uint32"}
+      {"name": "taskBase", "type": "uint32"},
+      {"name": "visibility", "type": "uint32", "doc": "Visibility word of the instance (docs/geometry.md §4.2); the words of its meshlet bits follow. kNoVisibility outside the occlusion cull."}
     ]},
     {"name": "DrawSlot", "gpu": true,
      "doc": "VkDrawMeshTasksIndirectCommandEXT followed by its draw count (always 1): one indirect mesh draw\nwhose group count instance_cull accumulates.",

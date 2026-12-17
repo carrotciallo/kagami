@@ -357,7 +357,7 @@ Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d
         lighting.giTraceSparseGlass = pipelines.giTraceSparseGlass;
     }
     layoutCullItems();
-    return {};
+    return assignVisibility(frame);
 }
 
 void Renderer::Impl::layoutCullItems() {
@@ -377,6 +377,7 @@ void Renderer::Impl::layoutCullItems() {
             items.push_back(item);
         }
     }
+    visCullItems = static_cast<std::uint32_t>(items.size());
     // §9.1: back to front by bounds center; ties keep submission order. Each draw has its own
     // slot, so culling keeps the order.
     std::ranges::stable_sort(translucentDraws, std::ranges::greater{}, &TranslucentDraw::distance2);
@@ -384,8 +385,10 @@ void Renderer::Impl::layoutCullItems() {
         TranslucentDraw& draw = translucentDraws[i];
         draw.taskBase = taskEnd;
         draw.slot = static_cast<std::uint32_t>(visDraws.size() + i);
-        items.push_back(
-            gpu::CullItem{.instance = draw.instance, .slot = draw.slot, .taskBase = draw.taskBase});
+        items.push_back(gpu::CullItem{.instance = draw.instance,
+                                      .slot = draw.slot,
+                                      .taskBase = draw.taskBase,
+                                      .visibility = gpu::kNoVisibility});
         taskEnd += taskItems(draw.meshletCount);
     }
     cullItemCount = static_cast<std::uint32_t>(items.size());
@@ -514,23 +517,27 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     }
     if (auto r = reserveBuffer(
             slot.drawSlots, slot.drawSlotsCapacity,
-            rhi::BufferDesc{.size = std::max(drawSlotCount, 1U) * sizeof(gpu::DrawSlot),
-                            .usage = rhi::BufferUsage::Storage | rhi::BufferUsage::Indirect |
-                                     rhi::BufferUsage::TransferDst,
-                            .category = rhi::MemoryCategory::Geometry,
-                            .debugName = "draw_slots"});
+            // Phase 2 of the occlusion cull redraws the VisBuffer slots (occlusion.cpp).
+            rhi::BufferDesc{
+                .size = std::max(drawSlotCount + static_cast<std::uint32_t>(visDraws.size()), 1U) *
+                        sizeof(gpu::DrawSlot),
+                .usage = rhi::BufferUsage::Storage | rhi::BufferUsage::Indirect |
+                         rhi::BufferUsage::TransferDst,
+                .category = rhi::MemoryCategory::Geometry,
+                .debugName = "draw_slots"});
         !r) {
         return r;
     }
     if (auto r = reserveBuffer(
             slot.tasks, slot.tasksCapacity,
-            rhi::BufferDesc{.size = std::max(taskCapacity, 1U) * sizeof(gpu::TaskItem),
+            rhi::BufferDesc{.size = std::max(taskCapacity * 2, 1U) * sizeof(gpu::TaskItem),
                             .usage = rhi::BufferUsage::Storage,
                             .category = rhi::MemoryCategory::Geometry,
                             .debugName = "tasks"});
         !r) {
         return r;
     }
+
     const auto instanceCount32 = static_cast<std::uint32_t>(instances.size());
     if (slot.tlasCapacity < std::max(instanceCount32, 1U)) {
         if (auto r = growTlas(

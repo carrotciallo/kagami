@@ -13,6 +13,7 @@ kagami_add_slang_spirv(kagami_shaders
     SOURCES
         visbuffer.slang
         instance_cull.slang
+        hiz.slang
         resolve.slang
         ${_lighting}
         subsurface.slang

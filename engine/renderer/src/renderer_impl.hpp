@@ -43,6 +43,8 @@ struct Pipelines {
     rhi::PipelineHandle visbuffer;
     rhi::PipelineHandle visbufferMasked; ///< Alpha-cutout instances (docs/rendering.md §8.2).
     rhi::PipelineHandle instanceCull;    ///< Task list and indirect counts (docs/geometry.md §4.1).
+    rhi::PipelineHandle hizTiles;        ///< Hi-Z levels 0 to 5 (docs/geometry.md §4.2).
+    rhi::PipelineHandle hizTop;          ///< Hi-Z levels 6 and up.
     rhi::PipelineHandle translucent;     ///< Forward translucency (docs/rendering.md §9.1).
     /// Nearest refracting surface per pixel, shaded by translucentResolve (docs/rendering.md §9.2).
     rhi::PipelineHandle translucentPrepass;
@@ -99,10 +101,12 @@ struct Pipelines {
     rhi::PipelineHandle motionBlur;
     rhi::PipelineHandle motionResolve;
 
-    [[nodiscard]] std::array<rhi::PipelineHandle, 73> all() const {
+    [[nodiscard]] std::array<rhi::PipelineHandle, 75> all() const {
         return {visbuffer,
                 visbufferMasked,
                 instanceCull,
+                hizTiles,
+                hizTop,
                 translucent,
                 translucentPrepass,
                 translucentResolve,
@@ -179,8 +183,11 @@ struct Pipelines {
 /// Graph ids of the frame being declared; pass callbacks capture `Impl*` and read them here.
 struct FrameIds {
     rg::BufferId scene;
-    rg::BufferId drawSlots; ///< FrameSlot::drawSlots (cull.cpp).
-    rg::BufferId tasks;     ///< FrameSlot::tasks (cull.cpp).
+    rg::BufferId drawSlots;       ///< FrameSlot::drawSlots (cull.cpp).
+    rg::BufferId tasks;           ///< FrameSlot::tasks (cull.cpp).
+    rg::BufferId visibilityWords; ///< OcclusionState::visibility (occlusion.cpp).
+    rg::BufferId hiz;             ///< Hi-Z pyramid of the phase-1 depth.
+    rg::BufferId drawnMeshlets;   ///< Counter the VisBuffer task shader adds to.
     rg::BufferId bsdfLuts;
     rg::BufferId instances; ///< TLAS instances on the device.
     rg::AccelerationStructureId tlas;
@@ -431,8 +438,13 @@ struct Renderer::Impl {
     /// from its taskBase.
     std::vector<VisDraw> visDraws;
     std::uint32_t cullItemCount = 0;
+    /// The VisBuffer draws' cull items, first in scratchCullItems; phase 2 tests only these.
+    std::uint32_t visCullItems = 0;
     std::uint32_t drawSlotCount = 0; ///< visDraws plus one per translucent draw.
     std::uint32_t taskCapacity = 0;  ///< TaskItems the frame's cull items can append.
+    /// Phase 2's draw slots follow the drawSlotCount phase-1 ones, its task items the
+    /// taskCapacity phase-1 ones.
+    OcclusionState occlusion;
     /// Translucent instances of a real-time frame, back to front, after the VisBuffer buckets.
     std::vector<TranslucentDraw> translucentDraws;
     /// The last ones in scratchTlasInstances, which tlasTransmissive also holds; nonzero sets
@@ -578,6 +590,23 @@ private:
     /// The indirect mesh draw of DrawSlot `slot` (cull.cpp); the pass declares readCull.
     void drawCullSlot(rg::PassContext& c, std::uint32_t slot) const;
     void readCull(rg::PassBuilder& pass) const;
+    /// The VisBuffer pass of one cull phase (frame.cpp); `phase` is a gpu::kCull* value.
+    void declareVisBuffer(std::string_view name, std::uint32_t phase);
+    [[nodiscard]] gpu::OcclusionParams occlusionParams(rg::PassContext& c,
+                                                       std::uint32_t phase) const;
+    // Two-phase occlusion culling (occlusion.cpp, docs/geometry.md §4.2).
+    /// End of gatherInstances: sets the VisBuffer cull items' visibility words and
+    /// occlusion.active, and grows the visibility buffer.
+    [[nodiscard]] Result<void> assignVisibility(const FrameDesc& frame);
+    /// Reads the drawn-meshlet count `slot` recorded kFramesInFlight frames ago, creating its
+    /// host-visible buffer on first use.
+    [[nodiscard]] Result<void> beginCullStats(FrameSlot& slot);
+    /// Imports or clears the visibility words (with the phase-1 cull).
+    void declareVisibility();
+    /// Hi-Z build, phase-2 instance_cull and the phase-2 VisBuffer draws.
+    void declareOcclusionPhase2();
+    /// Copies the drawn-meshlet counter into the slot's host-visible buffer.
+    void declareCullStats(FrameSlot& slot);
     void declareGeometry(bool readbackDepth);
     /// Temporal and Mean: ReSTIR DI and indirect passes. Converge: the reference path tracer.
     void declareLighting(bool reference);

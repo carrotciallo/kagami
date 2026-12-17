@@ -18,6 +18,16 @@
 
 namespace kagami::gpu {
 
+/// OcclusionParams::phase: frustum and cone culling only, no visibility words (occlusion off, translucent prepass).
+inline constexpr std::uint32_t kCullFrustum = 0U;
+/// Draw what was visible last frame (docs/geometry.md §4.2).
+inline constexpr std::uint32_t kCullPhase1 = 1U;
+/// Test everything against the Hi-Z, rewrite the visibility words, draw what phase 1 missed.
+inline constexpr std::uint32_t kCullPhase2 = 2U;
+/// Hi-Z level-0 texels per hiz_tiles workgroup side; the workgroup also writes levels 1 to 5.
+inline constexpr std::uint32_t kHizTile = 32U;
+/// Largest level-5 side hiz_top reduces in one workgroup: internal extents up to 4096 pixels.
+inline constexpr std::uint32_t kHizTopTexels = 64U;
 /// Particles per mesh workgroup of the particle draw (4 vertices and 2 triangles each).
 inline constexpr std::uint32_t kParticlesPerGroup = 32U;
 /// Levels of the bloom chain, from half resolution down (docs/rendering.md §11).
@@ -48,17 +58,38 @@ inline constexpr std::uint32_t kExposureBins = 128U;
 inline constexpr float kExposureMinEv = -8.0F;
 inline constexpr float kExposureMaxEv = 20.0F;
 
+/// Two-phase occlusion culling (docs/geometry.md §4.2), shared by instance_cull and the VisBuffer task shader.
+struct OcclusionParams {
+    DeviceAddress visibility; ///< Persistent visibility words: per instance one word (0 or 1), then one bit per meshlet.
+    DeviceAddress hiz; ///< Hi-Z pyramid of the phase-1 depth, levels packed from 0 (hiz.slang).
+    UInt2 hizExtent; ///< Level 0 extent: the depth extent halved, rounded up.
+    std::uint32_t hizLevels;
+    std::uint32_t phase; ///< kCullFrustum, kCullPhase1 or kCullPhase2.
+};
+
+static_assert(kIsGpuPod<OcclusionParams>);
+static_assert(sizeof(OcclusionParams) == 32 && alignof(OcclusionParams) == 8);
+static_assert(offsetof(OcclusionParams, visibility) == 0);
+static_assert(offsetof(OcclusionParams, hiz) == 8);
+static_assert(offsetof(OcclusionParams, hizExtent) == 16);
+static_assert(offsetof(OcclusionParams, hizLevels) == 24);
+static_assert(offsetof(OcclusionParams, phase) == 28);
+
 struct VisBufferParams {
     DeviceAddress frame; ///< FrameConstants
     std::uint32_t taskBase; ///< First FrameConstants::tasks entry of this draw; task workgroup i reads tasks[taskBase + i].
     std::uint32_t padding;
+    DeviceAddress drawnMeshlets; ///< Counter of the meshlets this draw emits (GpuStats::drawnMeshlets); null: not counted.
+    OcclusionParams occlusion;
 };
 
 static_assert(kIsGpuPod<VisBufferParams>);
-static_assert(sizeof(VisBufferParams) == 16 && alignof(VisBufferParams) == 8);
+static_assert(sizeof(VisBufferParams) == 56 && alignof(VisBufferParams) == 8);
 static_assert(offsetof(VisBufferParams, frame) == 0);
 static_assert(offsetof(VisBufferParams, taskBase) == 8);
 static_assert(offsetof(VisBufferParams, padding) == 12);
+static_assert(offsetof(VisBufferParams, drawnMeshlets) == 16);
+static_assert(offsetof(VisBufferParams, occlusion) == 24);
 static_assert(sizeof(VisBufferParams) <= kPushConstantSize);
 
 struct InstanceCullParams {
@@ -66,17 +97,41 @@ struct InstanceCullParams {
     DeviceAddress items; ///< CullItem[itemCount]
     DeviceAddress slots; ///< DrawSlot[], reset to zero groups before the pass.
     std::uint32_t itemCount;
+    std::uint32_t slotOffset; ///< Added to CullItem::slot: phase 2 fills its own copy of the draw slots.
+    std::uint32_t taskOffset; ///< Added to CullItem::taskBase: phase 2 writes its own range of the task list.
     std::uint32_t padding;
+    OcclusionParams occlusion;
 };
 
 static_assert(kIsGpuPod<InstanceCullParams>);
-static_assert(sizeof(InstanceCullParams) == 32 && alignof(InstanceCullParams) == 8);
+static_assert(sizeof(InstanceCullParams) == 72 && alignof(InstanceCullParams) == 8);
 static_assert(offsetof(InstanceCullParams, frame) == 0);
 static_assert(offsetof(InstanceCullParams, items) == 8);
 static_assert(offsetof(InstanceCullParams, slots) == 16);
 static_assert(offsetof(InstanceCullParams, itemCount) == 24);
-static_assert(offsetof(InstanceCullParams, padding) == 28);
+static_assert(offsetof(InstanceCullParams, slotOffset) == 28);
+static_assert(offsetof(InstanceCullParams, taskOffset) == 32);
+static_assert(offsetof(InstanceCullParams, padding) == 36);
+static_assert(offsetof(InstanceCullParams, occlusion) == 40);
 static_assert(sizeof(InstanceCullParams) <= kPushConstantSize);
+
+/// hiz_tiles and hiz_top (hiz.slang).
+struct HizParams {
+    DeviceAddress hiz;
+    std::uint32_t depth; ///< gSampledTextures slot of the D32 depth.
+    UInt2 extent; ///< Depth extent.
+    UInt2 hizExtent;
+    std::uint32_t hizLevels;
+};
+
+static_assert(kIsGpuPod<HizParams>);
+static_assert(sizeof(HizParams) == 32 && alignof(HizParams) == 8);
+static_assert(offsetof(HizParams, hiz) == 0);
+static_assert(offsetof(HizParams, depth) == 8);
+static_assert(offsetof(HizParams, extent) == 12);
+static_assert(offsetof(HizParams, hizExtent) == 20);
+static_assert(offsetof(HizParams, hizLevels) == 28);
+static_assert(sizeof(HizParams) <= kPushConstantSize);
 
 struct GBufferSlots {
     std::uint32_t position; ///< Rgba32Float: camera-relative xyz, w distance (0 = empty).
@@ -971,21 +1026,44 @@ static_assert(sizeof(ExposureParams) <= kPushConstantSize);
 
 namespace reflection {
 
-inline constexpr std::array<reflect::FieldInfo, 3> kVisBufferParamsFields{{
+inline constexpr std::array<reflect::FieldInfo, 5> kOcclusionParamsFields{{
+    {.name = "visibility", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
+    {.name = "hiz", .kind = reflect::FieldKind::Address, .offset = 8, .size = 8, .count = 0},
+    {.name = "hizExtent", .kind = reflect::FieldKind::UInt2, .offset = 16, .size = 8, .count = 0},
+    {.name = "hizLevels", .kind = reflect::FieldKind::UInt32, .offset = 24, .size = 4, .count = 0},
+    {.name = "phase", .kind = reflect::FieldKind::UInt32, .offset = 28, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kOcclusionParamsInfo{.name = "OcclusionParams", .size = 32, .alignment = 8, .fields = kOcclusionParamsFields};
+
+inline constexpr std::array<reflect::FieldInfo, 5> kVisBufferParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
     {.name = "taskBase", .kind = reflect::FieldKind::UInt32, .offset = 8, .size = 4, .count = 0},
     {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 12, .size = 4, .count = 0},
+    {.name = "drawnMeshlets", .kind = reflect::FieldKind::Address, .offset = 16, .size = 8, .count = 0},
+    {.name = "occlusion", .kind = reflect::FieldKind::Struct, .offset = 24, .size = 32, .count = 0, .type = &kOcclusionParamsInfo},
 }};
-inline constexpr reflect::TypeInfo kVisBufferParamsInfo{.name = "VisBufferParams", .size = 16, .alignment = 8, .fields = kVisBufferParamsFields};
+inline constexpr reflect::TypeInfo kVisBufferParamsInfo{.name = "VisBufferParams", .size = 56, .alignment = 8, .fields = kVisBufferParamsFields};
 
-inline constexpr std::array<reflect::FieldInfo, 5> kInstanceCullParamsFields{{
+inline constexpr std::array<reflect::FieldInfo, 8> kInstanceCullParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
     {.name = "items", .kind = reflect::FieldKind::Address, .offset = 8, .size = 8, .count = 0},
     {.name = "slots", .kind = reflect::FieldKind::Address, .offset = 16, .size = 8, .count = 0},
     {.name = "itemCount", .kind = reflect::FieldKind::UInt32, .offset = 24, .size = 4, .count = 0},
-    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 28, .size = 4, .count = 0},
+    {.name = "slotOffset", .kind = reflect::FieldKind::UInt32, .offset = 28, .size = 4, .count = 0},
+    {.name = "taskOffset", .kind = reflect::FieldKind::UInt32, .offset = 32, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 36, .size = 4, .count = 0},
+    {.name = "occlusion", .kind = reflect::FieldKind::Struct, .offset = 40, .size = 32, .count = 0, .type = &kOcclusionParamsInfo},
 }};
-inline constexpr reflect::TypeInfo kInstanceCullParamsInfo{.name = "InstanceCullParams", .size = 32, .alignment = 8, .fields = kInstanceCullParamsFields};
+inline constexpr reflect::TypeInfo kInstanceCullParamsInfo{.name = "InstanceCullParams", .size = 72, .alignment = 8, .fields = kInstanceCullParamsFields};
+
+inline constexpr std::array<reflect::FieldInfo, 5> kHizParamsFields{{
+    {.name = "hiz", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
+    {.name = "depth", .kind = reflect::FieldKind::UInt32, .offset = 8, .size = 4, .count = 0},
+    {.name = "extent", .kind = reflect::FieldKind::UInt2, .offset = 12, .size = 8, .count = 0},
+    {.name = "hizExtent", .kind = reflect::FieldKind::UInt2, .offset = 20, .size = 8, .count = 0},
+    {.name = "hizLevels", .kind = reflect::FieldKind::UInt32, .offset = 28, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kHizParamsInfo{.name = "HizParams", .size = 32, .alignment = 8, .fields = kHizParamsFields};
 
 inline constexpr std::array<reflect::FieldInfo, 5> kGBufferSlotsFields{{
     {.name = "position", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},
@@ -1452,9 +1530,11 @@ inline constexpr std::array<reflect::FieldInfo, 4> kExposureParamsFields{{
 inline constexpr reflect::TypeInfo kExposureParamsInfo{.name = "ExposureParams", .size = 24, .alignment = 8, .fields = kExposureParamsFields};
 
 /// Every struct of engine/shader_lib/schema/passes.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 48> kPassesTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 50> kPassesTypes{{
+    &kOcclusionParamsInfo,
     &kVisBufferParamsInfo,
     &kInstanceCullParamsInfo,
+    &kHizParamsInfo,
     &kGBufferSlotsInfo,
     &kSignalSlotsInfo,
     &kResolveParamsInfo,

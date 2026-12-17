@@ -299,6 +299,7 @@ GpuStats Renderer::stats() const {
     return GpuStats{.passes = {timings.begin(), timings.end()},
                     .memory = impl_->device->memoryStats(),
                     .triangles = impl_->lastTriangles,
+                    .drawnMeshlets = impl_->occlusion.drawnMeshlets,
                     .internalExtent = impl_->prevInternalExtent,
                     .ev100 = impl_->autoExposure.frameEv100,
                     .scaleSampleFrames = {samples.begin(), samples.end()}};

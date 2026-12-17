@@ -157,6 +157,67 @@ TEST_CASE("B1: a bucket past the mesh-task group limit splits into draws (#216)"
     CHECK(instanceAt(r, 32, 32) == kCount - 1);
 }
 
+TEST_CASE("B2: occlusion culling skips hidden meshlets and leaves the VisBuffer unchanged") {
+    // docs/geometry.md §4.2, gate G-cull. A 6 m wall at z = 0 hides a 4 x 4 grid of spheres at
+    // z = -1; one sphere stands in front of it and one beyond its right edge. Each camera renders
+    // with occlusion on and off: the VisBuffer and depth match bit for bit, on the first frame
+    // (visibility words from the previous camera or none) and once phase 1 has last frame's
+    // words. The second camera, off to the right, sees past the wall's edge.
+    const RendererFixture f;
+    const renderer::MeshId sphere = f.addMesh(makeSphere(16, 32));
+    const renderer::MeshId quad = f.addMesh(makeQuad());
+    const renderer::MaterialId grey = f.addMaterial(
+        {.baseColorFactor = {0.5F, 0.5F, 0.5F, 1.0F}, .metallic = 0.0F, .roughness = 0.8F});
+    const auto instance = [](renderer::MeshId mesh, renderer::MaterialId material,
+                             renderer::Placement at) {
+        return renderer::InstanceDesc{
+            .mesh = mesh, .material = material, .current = at, .previous = at};
+    };
+    std::vector<renderer::InstanceDesc> instances{
+        instance(quad, grey, placeAt({0.0, 0.0, 0.0}, {6.0F, 6.0F, 1.0F})),
+        instance(sphere, grey, placeAt({0.0, 0.0, 1.0}, {0.3F, 0.3F, 0.3F})),
+        instance(sphere, grey, placeAt({3.4, 0.0, -1.0}, {0.3F, 0.3F, 0.3F})),
+    };
+    for (int y = 0; y < 4; ++y) {
+        for (int x = 0; x < 4; ++x) {
+            instances.push_back(
+                instance(sphere, grey,
+                         placeAt({-1.2 + (0.8 * x), -1.2 + (0.8 * y), -1.0}, {0.3F, 0.3F, 0.3F})));
+        }
+    }
+    const renderer::FrameTarget target{.extent = kExtent,
+                                       .readbacks = Readback::Visibility | Readback::Depth};
+    constexpr std::uint32_t kFrames = rhi::kFramesInFlight + 2;
+    for (const renderer::CameraDesc& camera :
+         {cameraAt({0.0, 0.0, 3.0}), cameraAt({2.5, 0.5, 2.0})}) {
+        CAPTURE(camera.position.x);
+        renderer::FrameDesc frame{.camera = camera,
+                                  .previousCamera = camera,
+                                  .instances = instances,
+                                  .environment = {.radiance = {1.0F, 1.0F, 1.0F}},
+                                  .occlusionCulling = false};
+        const auto off = f.render(frame, target, kFrames);
+        // Published kFramesInFlight frames late: the second frame's count.
+        const std::uint32_t drawnOff = f.renderer->stats().drawnMeshlets;
+        frame.occlusionCulling = true;
+        const auto first = f.render(frame, target);
+        CHECK(first.visibility == off.visibility);
+        CHECK(first.depth == off.depth);
+        const auto settled = f.render(frame, target, kFrames);
+        CHECK(settled.visibility == off.visibility);
+        CHECK(settled.depth == off.depth);
+        const std::uint32_t drawnOn = f.renderer->stats().drawnMeshlets;
+        CHECK(drawnOn > 0);
+        CHECK(drawnOn < drawnOff);
+    }
+    // The second camera sees the sphere beyond the edge.
+    CHECK(instanceAt(f.render({.camera = cameraAt({2.5, 0.5, 2.0}),
+                               .previousCamera = cameraAt({2.5, 0.5, 2.0}),
+                               .instances = instances},
+                              target),
+                     50, 42) == 2);
+}
+
 TEST_CASE("M6 alpha cutout: the VisBuffer and the pick see through cut-out texels") {
     // A 1 m checker card 2 m in front of the camera over an opaque plane: cut-out cells show
     // the plane (instance 1), opaque cells the card (instance 0).
