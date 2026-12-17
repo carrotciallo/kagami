@@ -141,9 +141,8 @@ bool UiTextField::apply(const platform::TextInputEvent& event, const TextLayout&
 
 bool UiTextField::apply(const platform::TextEvent& event, const TextLayout& /*layout*/) {
     if (preedit_.utf8.empty()) {
-        const auto* const end = std::ranges::find(event.utf8, '\0');
-        insert(std::string_view(event.utf8.data(),
-                                static_cast<std::size_t>(end - event.utf8.begin())));
+        const std::string_view utf8(event.utf8.data(), event.utf8.size());
+        insert(utf8.substr(0, utf8.find('\0')));
     }
     return true;
 }
