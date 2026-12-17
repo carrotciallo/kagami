@@ -307,7 +307,7 @@ TEST_CASE("a cooked scene's IES profile, gobo and particle texture reach the fra
     unwrap(fixture.device->waitIdle(), "waitIdle");
 }
 
-TEST_CASE("rect-light proxy materials are reused across light churn") {
+TEST_CASE("rect-light proxy materials are reused across light churn; hidden rects get none") {
     RendererFixture fixture;
     const runtime::AssetLibrary assets;
     World world{value(World::create(runtime::Registry{}), "World::create")};
@@ -319,6 +319,10 @@ TEST_CASE("rect-light proxy materials are reused across light churn") {
             .entity;
     };
     const runtime::Entity live = spawnRect(); // Stays for the whole run.
+    // A camera-hidden rect lights the scene but never gets a proxy.
+    runtime::Light hidden = rect;
+    hidden.camera = runtime::CameraVisibility::Hidden;
+    unwrap(world.apply(runtime::SpawnEntity{.name = "hidden", .light = hidden}), "apply");
     std::vector<renderer::MaterialId> proxies;
     runtime::Entity churned = spawnRect();
     for (int i = 0; i < 300; ++i) {
@@ -326,6 +330,7 @@ TEST_CASE("rect-light proxy materials are reused across light churn") {
         const renderer::FrameDesc desc =
             value(builder.build(world, assets, *fixture.renderer), "build");
         CHECK(std::ranges::count_if(desc.instances, &renderer::InstanceDesc::lightProxy) == 2);
+        CHECK(desc.lights.size() == 3);
         for (const renderer::InstanceDesc& instance : desc.instances) {
             if (instance.lightProxy && !std::ranges::contains(proxies, instance.material)) {
                 proxies.push_back(instance.material);
