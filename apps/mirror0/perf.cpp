@@ -3,19 +3,18 @@
 
 #include <kagami/core/assert.hpp>
 #include <kagami/core/log.hpp>
+#include <kagami/platform/system.hpp>
+#include <kagami/runtime/scene_io.hpp>
 
 #include <algorithm>
+#include <format>
 #include <limits>
+#include <string>
 
 namespace kagami::mirror0 {
 namespace {
 
 constexpr std::uint32_t kWarmupFrames = 60;
-constexpr std::uint32_t kMinTriangles = 1'500'000;
-// The docs/prototype.md A4 line, held since Phase 7a M5 by dynamic resolution (docs/rendering.md
-// §7.3, §12).
-constexpr double kFrameBudgetMs = 8.0;
-constexpr double kMemoryBudgetBytes = 2.0 * 1024.0 * 1024.0 * 1024.0;
 constexpr double kMiB = 1024.0 * 1024.0;
 // The frame budget is defined on the RDNA 3 reference GPU (docs/prototype.md A4): Navi 31,
 // RX 7900 XT / XTX. Other adapters report their timings without gating on them.
@@ -29,6 +28,23 @@ constexpr std::uint32_t kReferenceDeviceId = 0x744C;
 }
 
 } // namespace
+
+Result<std::vector<runtime::Camera>> loadCameraPath(const std::filesystem::path& file,
+                                                    std::string_view name, const Vec3d& origin) {
+    auto bytes = platform::readFile(file);
+    if (!bytes) {
+        return std::unexpected(bytes.error());
+    }
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): UTF-8 bytes viewed as chars.
+    const std::string_view text(reinterpret_cast<const char*>(bytes->data()), bytes->size());
+    auto cameras = runtime::readCameraPath(text, name);
+    if (cameras) {
+        for (runtime::Camera& camera : *cameras) {
+            camera.position = camera.position + origin;
+        }
+    }
+    return cameras;
+}
 
 Result<void> addPerfField(renderer::Renderer& renderer, runtime::AssetLibrary& assets,
                           runtime::Registry& scene, const Vec3d& origin) {
@@ -71,8 +87,8 @@ void PerfRecorder::record(const renderer::GpuStats& stats, double timestampPerio
     timestampPeriodNs_ = timestampPeriodNs;
 }
 
-Result<void> PerfRecorder::report(const renderer::GpuStats& last,
-                                  const rhi::AdapterInfo& adapter) const {
+Result<void> PerfRecorder::report(const renderer::GpuStats& last, const rhi::AdapterInfo& adapter,
+                                  const PerfGate& gate) const {
     if (frames_.empty()) {
         return makeError(ErrorCode::Internal, "no timed frames recorded");
     }
@@ -95,16 +111,18 @@ Result<void> PerfRecorder::report(const renderer::GpuStats& last,
     }
     const double median = percentile(spans, 0.5);
     const double p95 = percentile(spans, 0.95);
-    logInfo("A4 perf: {} frames at {}x{} (last internal {}x{}), {} triangles submitted",
+    logInfo("{} perf: {} frames at {}x{} (last internal {}x{}), {} triangles submitted", gate.name,
             frames_.size(), kPerfExtent.width, kPerfExtent.height, last.internalExtent.width,
             last.internalExtent.height, last.triangles);
-    logInfo("A4 GPU frame span: median {:.3f} ms, p95 {:.3f} ms (budget {} ms)", median, p95,
-            kFrameBudgetMs);
+    logInfo("{} GPU frame span: median {:.3f} ms, p95 {:.3f} ms (budget {} ms at p{:.0f})",
+            gate.name, median, p95, gate.frameBudgetMs, gate.framePercentile * 100.0);
     if (completions.empty()) {
-        logInfo("A4 GPU completion interval: unavailable (need two adjacent timed frames)");
+        logInfo("{} GPU completion interval: unavailable (need two adjacent timed frames)",
+                gate.name);
     } else {
-        logInfo("A4 GPU completion interval: median {:.3f} ms, p95 {:.3f} ms ({} intervals)",
-                percentile(completions, 0.5), percentile(completions, 0.95), completions.size());
+        logInfo("{} GPU completion interval: median {:.3f} ms, p95 {:.3f} ms ({} intervals)",
+                gate.name, percentile(completions, 0.5), percentile(completions, 0.95),
+                completions.size());
     }
     for (const auto& [name, samples] : passMs_) {
         logInfo("  pass {:<18} median {:.3f} ms", name, percentile(samples, 0.5));
@@ -116,18 +134,20 @@ Result<void> PerfRecorder::report(const renderer::GpuStats& last,
         logInfo("  memory {:<24} {:.1f} MiB", rhi::toString(static_cast<rhi::MemoryCategory>(c)),
                 used / kMiB);
     }
-    logInfo("A4 memory: {:.1f} MiB in categories, {:.1f} MiB device-local reported by the driver",
-            total / kMiB, static_cast<double>(last.memory.deviceLocalUsage) / kMiB);
-    if (last.triangles < kMinTriangles || total > kMemoryBudgetBytes ||
-        static_cast<double>(last.memory.deviceLocalUsage) > kMemoryBudgetBytes) {
-        return makeError(ErrorCode::Internal, "A4 budget exceeded");
+    logInfo("{} memory: {:.1f} MiB in categories, {:.1f} MiB device-local reported by the driver",
+            gate.name, total / kMiB, static_cast<double>(last.memory.deviceLocalUsage) / kMiB);
+    const std::string exceeded = std::format("{} gate exceeded", gate.name);
+    if (last.triangles < gate.minTriangles || total > gate.memoryBudgetBytes ||
+        static_cast<double>(last.memory.deviceLocalUsage) > gate.memoryBudgetBytes) {
+        return makeError(ErrorCode::Internal, exceeded);
     }
     if (adapter.vendorId != kReferenceVendorId || adapter.deviceId != kReferenceDeviceId) {
-        logInfo("A4 frame budget not gated: '{}' is not the reference GPU", adapter.name);
+        logInfo("{} frame budget not gated: '{}' is not the reference GPU", gate.name,
+                adapter.name);
         return {};
     }
-    if (median > kFrameBudgetMs) {
-        return makeError(ErrorCode::Internal, "A4 budget exceeded");
+    if (percentile(spans, gate.framePercentile) > gate.frameBudgetMs) {
+        return makeError(ErrorCode::Internal, exceeded);
     }
     return {};
 }

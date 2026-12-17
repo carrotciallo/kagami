@@ -36,7 +36,7 @@ struct Captured {
 
 /// Renders `frames` frames from a history reset and writes the last one's two PNGs. Moves the
 /// world and turns the view as `motion` says; the pan turns only the rendered view
-/// (Session::setViewTurn), so renderer histories survive. With `dump`, the last kDumpFrames
+/// (Session::setViewPose), so renderer histories survive. With `dump`, the last kDumpFrames
 /// frames also read back the denoiser inputs and are written to it.
 [[nodiscard]] Result<Captured> captureOne(agent_mcp::Session& session, runtime::World& world,
                                           const std::filesystem::path& stem,
@@ -45,9 +45,11 @@ struct Captured {
     // Frame i is (frames - 1 - i) ticks before the scene camera's pose.
     const auto turn = [&](std::uint32_t i) {
         const float ticksBefore = static_cast<float>(frames) - static_cast<float>(i + 1);
-        return quatFromAxisAngle(Vec3{0.0F, 1.0F, 0.0F},
-                                 -motion.panRate * ticksBefore /
-                                     static_cast<float>(runtime::World::kTicksPerSecond));
+        const Quat yaw = quatFromAxisAngle(Vec3{0.0F, 1.0F, 0.0F},
+                                           -motion.panRate * ticksBefore /
+                                               static_cast<float>(runtime::World::kTicksPerSecond));
+        return agent_mcp::Session::ViewPose{.position = world.camera().position,
+                                            .rotation = normalize(yaw * world.camera().rotation)};
     };
     const float ev100 = world.camera().ev100;
     Result<renderer::FrameReadback> frame;
@@ -56,7 +58,7 @@ struct Captured {
         if (motion.animate) {
             world.tick();
         }
-        session.setViewTurn(turn(i), turn(i == 0 ? 0 : i - 1));
+        session.setViewPose(turn(i), turn(i == 0 ? 0 : i - 1));
         const bool dumped = dump != nullptr && i + kDumpFrames >= frames;
         renderer::Readback readbacks =
             i + 1 == frames ? renderer::Readback::Radiance | renderer::Readback::Display
@@ -79,7 +81,7 @@ struct Captured {
             }
         }
     }
-    session.setViewTurn(Quat{0.0F, 0.0F, 0.0F, 1.0F}, Quat{0.0F, 0.0F, 0.0F, 1.0F});
+    session.setViewPose(std::nullopt, std::nullopt);
     // An SDR display word packs R | G << 8 | B << 16 | A << 24, which is RGBA8 in memory on the
     // little-endian hosts Kagami supports.
     static_assert(std::endian::native == std::endian::little);

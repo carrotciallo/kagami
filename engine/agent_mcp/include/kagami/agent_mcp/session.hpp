@@ -125,12 +125,18 @@ public:
     }
     /// DRT look of the frames renderView() draws (SDR, docs/rendering.md §10.3).
     void setLook(renderer::DrtLook look) noexcept { look_ = look; }
-    /// Turns the view of the frames renderView() draws without editing the world: `current` and
-    /// `previous` pre-multiply the scene camera's rotation for the frame and for its motion
-    /// vectors. A world edit (SetCamera) would restart every renderer history instead.
-    void setViewTurn(Quat current, Quat previous) noexcept {
-        turn_ = current;
-        previousTurn_ = previous;
+    /// A camera position and rotation for the frames renderView() draws.
+    struct ViewPose {
+        Vec3d position;
+        Quat rotation;
+    };
+    /// Moves the view of the frames renderView() draws without editing the world: `current` and
+    /// `previous` replace the scene camera's pose for the frame and for its motion vectors
+    /// (nullopt: the scene camera's). A world edit (SetCamera) would restart every renderer
+    /// history instead.
+    void setViewPose(std::optional<ViewPose> current, std::optional<ViewPose> previous) noexcept {
+        pose_ = current;
+        previousPose_ = previous;
     }
 
 private:
@@ -177,8 +183,8 @@ private:
     bool subsurface_ = true;
     bool ultraTransmission_ = false;
     renderer::DrtLook look_ = renderer::DrtLook::Aces;
-    Quat turn_{0.0F, 0.0F, 0.0F, 1.0F};
-    Quat previousTurn_{0.0F, 0.0F, 0.0F, 1.0F};
+    std::optional<ViewPose> pose_;
+    std::optional<ViewPose> previousPose_;
     std::size_t transactionCommands_ = 0;
     std::chrono::steady_clock::time_point transactionStart_;
 };

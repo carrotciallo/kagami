@@ -167,6 +167,11 @@ build/dev/apps/kagami_mirror0 --assets build/dev/assets/mirror0
 build/release/apps/kagami_mirror0 --perf --frames 400
 build/release/apps/kagami_mirror0 --quality medium --memory 12gb
 
+# Stress-7b G-budget report: replay the walk camera path (docs/geometry.md §2)
+cmake --build build/release --target kagami_stress7b_assets
+build/release/apps/kagami_mirror0 --perf --frames 2060 --camera-path walk \
+  --assets build/release/assets/stress7b --scene stress7b
+
 # Capture Converge 4096 + Temporal 64 gallery PNGs (docs/rendering.md §15)
 build/release/apps/kagami_mirror0 --capture /tmp/kagami-gallery
 cmake --build build/dev --target kagami_gallery_assets

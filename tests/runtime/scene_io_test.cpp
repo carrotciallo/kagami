@@ -305,6 +305,30 @@ TEST_CASE("v10 Light camera visibility round-trips and rejects unknown names") {
               .find("camera") != std::string::npos);
 }
 
+TEST_CASE("camera paths read plain and grouped camera lists in order") {
+    constexpr std::string_view kJson = R"({
+        "walk": [{"position": [1, 2, 3]}, {"position": [4, 5, 6], "verticalFov": 0.5}],
+        "spin": [[{"position": [1, 0, 0]}], [{"position": [2, 0, 0]}, {"position": [3, 0, 0]}]],
+        "empty": [],
+        "bad": [{"position": [1, 2, 3], "zoom": 2}]
+    })";
+    const auto walk = runtime::readCameraPath(kJson, "walk");
+    REQUIRE(walk.has_value());
+    REQUIRE(walk->size() == 2);
+    CHECK(walk->at(1).position.y == 5.0);
+    CHECK(walk->at(1).verticalFov == 0.5F);
+    CHECK(walk->at(0).verticalFov == runtime::Camera{}.verticalFov);
+    const auto spin = runtime::readCameraPath(kJson, "spin");
+    REQUIRE(spin.has_value());
+    REQUIRE(spin->size() == 3);
+    CHECK(spin->at(2).position.x == 3.0);
+    CHECK_FALSE(runtime::readCameraPath(kJson, "teleport").has_value());
+    CHECK_FALSE(runtime::readCameraPath(kJson, "empty").has_value());
+    const auto bad = runtime::readCameraPath(kJson, "bad");
+    REQUIRE_FALSE(bad.has_value());
+    CHECK(bad.error().message.find("bad[0].zoom") != std::string::npos);
+}
+
 TEST_CASE("malformed scenes are rejected with the offending path") {
     CHECK(errorOf("{").find("JSON parse error") != std::string::npos);
     CHECK(errorOf(R"({"schema_version": 11, "entities": []})").find("schema_version") !=

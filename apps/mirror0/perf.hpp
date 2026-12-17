@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
-// A4 performance and memory measurement (docs/prototype.md §4): a dense sphere field in front
-// of the room camera, per-pass GPU timestamps and the per-category memory breakdown.
+// Performance and memory measurement: A4 (docs/prototype.md §4), a dense sphere field in front
+// of the room camera, and G-budget (docs/geometry.md §2), a camera path replayed through a scene;
+// per-pass GPU timestamps and the per-category memory breakdown.
 
 #include <kagami/core/error.hpp>
 #include <kagami/renderer/renderer.hpp>
@@ -10,8 +11,10 @@
 #include <kagami/runtime/assets.hpp>
 #include <kagami/runtime/world.hpp>
 
+#include <filesystem>
 #include <map>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace kagami::mirror0 {
@@ -21,6 +24,30 @@ namespace kagami::mirror0 {
 inline constexpr platform::Extent kPerfExtent{.width = 2560, .height = 1440};
 inline const renderer::Upscaling kPerfUpscaling =
     renderer::Taau{.renderScale = 0.75F, .lightingBudgetMs = 6.5F};
+/// G-budget (docs/geometry.md §2): the same output from a fixed 1920x1080 internal resolution.
+inline const renderer::Upscaling kPathUpscaling = renderer::Taau{.renderScale = 0.75F};
+
+/// The budgets PerfRecorder::report() checks.
+struct PerfGate {
+    std::string_view name;
+    double frameBudgetMs = 0.0;
+    double framePercentile = 0.5; ///< Of the GPU frame spans the frame budget applies to.
+    double memoryBudgetBytes = 0.0;
+    std::uint32_t minTriangles = 0;
+};
+inline constexpr PerfGate kA4Gate{.name = "A4",
+                                  .frameBudgetMs = 8.0,
+                                  .framePercentile = 0.5,
+                                  .memoryBudgetBytes = 2.0 * 1024.0 * 1024.0 * 1024.0,
+                                  .minTriangles = 1'500'000};
+inline constexpr PerfGate kGBudgetGate{.name = "G-budget",
+                                       .frameBudgetMs = 16.6,
+                                       .framePercentile = 0.95,
+                                       .memoryBudgetBytes = 7.5 * 1024.0 * 1024.0 * 1024.0};
+
+/// Path `name` of `file` (runtime::readCameraPath), moved by `origin`.
+[[nodiscard]] Result<std::vector<runtime::Camera>>
+loadCameraPath(const std::filesystem::path& file, std::string_view name, const Vec3d& origin);
 
 /// Adds 24 spheres of 65,536 triangles each (1.57 M) inside the default camera's frustum.
 [[nodiscard]] Result<void> addPerfField(renderer::Renderer& renderer, runtime::AssetLibrary& assets,
@@ -31,10 +58,10 @@ public:
     /// Called once per rendered frame, with its published timings; ignores the first 60 calls.
     /// Missing timings break the sequence used to measure consecutive frame completions.
     void record(const renderer::GpuStats& stats, double timestampPeriodNs);
-    /// Logs the report; fails when the A4 budgets are exceeded. The 2 GB memory budget applies on
+    /// Logs the report; fails when `gate`'s budgets are exceeded. The memory budget applies on
     /// every adapter, the frame budget only on the reference GPU.
     [[nodiscard]] Result<void> report(const renderer::GpuStats& last,
-                                      const rhi::AdapterInfo& adapter) const;
+                                      const rhi::AdapterInfo& adapter, const PerfGate& gate) const;
 
 private:
     struct FrameSample {

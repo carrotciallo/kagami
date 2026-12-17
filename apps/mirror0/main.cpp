@@ -2,7 +2,8 @@
 // Mirror-0 viewer (docs/prototype.md): the test room in a window (SDR or HDR10) or offscreen,
 // optionally driven by an MCP client over stdio.
 //
-//   kagami_mirror0 [--offscreen] [--frames N] [--mcp] [--hdr] [--perf] [--origin-km X]
+//   kagami_mirror0 [--offscreen] [--frames N] [--mcp] [--hdr] [--perf [--camera-path NAME]]
+//                  [--origin-km X]
 //                  [--validation off|core|sync|gpuav] [--quality low|medium|high|ultra]
 //                  [--gi-rate full|checkerboard|quarter] [--fog-grid ultra|high|medium]
 //                  [--memory 8gb|12gb] [--assets DIR] [--shaders DIR] [--scene NAME]
@@ -27,7 +28,9 @@
 //
 // --perf renders the A4 measurement scene offscreen at 2560x1440 (TAAU with dynamic resolution
 // from at most 1920x1080) and fails when the memory budget or, on the RX 7900 XT reference GPU,
-// the frame budget is exceeded.
+// the frame budget is exceeded. With --camera-path, it measures G-budget instead
+// (docs/geometry.md §2): the scene as cooked, without the sphere field, from a fixed 1920x1080
+// internal resolution, while the view replays path NAME of DIR/<scene>.cameras.json in a loop.
 //
 // --quality applies a quality tier's settings (docs/rendering.md §12.1; default high).
 // Later --gi-rate and --fog-grid options override their corresponding settings.
@@ -67,6 +70,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <span>
@@ -105,8 +109,9 @@ struct Options {
     std::string assets = KAGAMI_MIRROR0_ASSET_DIR;
     std::string shaders = KAGAMI_SHADER_DIR;
     std::string scene = "mirror0";
-    std::string capture;  ///< Gallery output directory; empty: no capture.
-    std::string dumpSeed; ///< --capture: the denoiser dump's seed; empty: no dump.
+    std::string capture;    ///< Gallery output directory; empty: no capture.
+    std::string dumpSeed;   ///< --capture: the denoiser dump's seed; empty: no dump.
+    std::string cameraPath; ///< --perf: the camera path replayed for G-budget; empty: A4.
 };
 
 template <typename T>
@@ -208,6 +213,9 @@ template <typename T>
     }
     if (arg == "--capture") {
         return &options.capture;
+    }
+    if (arg == "--camera-path") {
+        return &options.cameraPath;
     }
     if (arg == "--dump-denoiser") {
         return &options.dumpSeed;
@@ -412,7 +420,7 @@ struct Viewer {
     }
     const Vec3d origin{options.originKm * 1000.0, 0.0, 0.0};
     runtime::translateScene(*scene, origin);
-    if (options.perf) {
+    if (options.perf && options.cameraPath.empty()) {
         if (auto added = mirror0::addPerfField(**renderer, *assets, *scene, origin); !added) {
             return std::unexpected(added.error());
         }
@@ -578,6 +586,38 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
     return v.device->waitIdle();
 }
 
+/// --perf: the measurement's extent and upscaling. Returns the cameras of the --camera-path
+/// path, moved like the scene; empty without one.
+[[nodiscard]] Result<std::vector<runtime::Camera>> setUpPerf(agent_mcp::Session& session,
+                                                             const Options& options) {
+    if (!options.perf) {
+        return std::vector<runtime::Camera>{};
+    }
+    session.setExtent(mirror0::kPerfExtent);
+    if (options.cameraPath.empty()) {
+        session.setUpscaling(mirror0::kPerfUpscaling);
+        return std::vector<runtime::Camera>{};
+    }
+    session.setUpscaling(mirror0::kPathUpscaling);
+    return mirror0::loadCameraPath(std::filesystem::path(options.assets) /
+                                       (options.scene + ".cameras.json"),
+                                   options.cameraPath, Vec3d{options.originKm * 1000.0, 0.0, 0.0});
+}
+
+/// Points the view at frame `frame` of a looping camera path (none when `path` is empty).
+void replay(agent_mcp::Session& session, std::span<const runtime::Camera> path,
+            std::uint64_t frame) {
+    if (path.empty()) {
+        return;
+    }
+    const auto pose = [&](std::uint64_t i) {
+        const runtime::Camera& camera = path[i % path.size()];
+        return agent_mcp::Session::ViewPose{.position = camera.position,
+                                            .rotation = camera.rotation};
+    };
+    session.setViewPose(pose(frame), pose(frame == 0 ? 0 : frame - 1));
+}
+
 [[nodiscard]] Result<void> run(const Options& options) {
     auto viewer = setUp(options);
     if (!viewer) {
@@ -604,10 +644,11 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
     session.setPost(options.bloom, options.flare, options.glare, options.vignette);
     session.setTransport(options.subsurface, options.ultraTransmission);
     session.setLook(options.look);
-    if (options.perf) {
-        session.setExtent(mirror0::kPerfExtent);
-        session.setUpscaling(mirror0::kPerfUpscaling);
+    auto loaded = setUpPerf(session, options);
+    if (!loaded) {
+        return std::unexpected(loaded.error());
     }
+    const std::vector<runtime::Camera> path = std::move(*loaded);
     std::uint64_t last = platform::monotonicNanoseconds();
     const bool idleOffscreenMcp = options.offscreen && options.mcp && options.frames == 0;
     for (std::uint64_t frame = 0; options.frames == 0 || frame < options.frames; ++frame) {
@@ -634,6 +675,7 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
         const std::uint64_t now = platform::monotonicNanoseconds();
         v.world.advance(now - last);
         last = now;
+        replay(session, path, frame);
         const auto cont = renderStep(v, session, perf, options);
         if (!cont) {
             return std::unexpected(cont.error());
@@ -645,7 +687,8 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
     if (auto idle = v.device->waitIdle(); !idle || !options.perf) {
         return idle;
     }
-    return perf.report(v.renderer->stats(), v.device->adapter());
+    return perf.report(v.renderer->stats(), v.device->adapter(),
+                       path.empty() ? mirror0::kA4Gate : mirror0::kGBudgetGate);
 }
 
 } // namespace
@@ -660,6 +703,10 @@ int main(int argc, char** argv) {
     }
     if (options->offscreen && options->frames == 0 && !options->mcp && options->capture.empty()) {
         kagami::logError("--offscreen needs --frames, --mcp or --capture");
+        return 2;
+    }
+    if (!options->cameraPath.empty() && !options->perf) {
+        kagami::logError("--camera-path needs --perf");
         return 2;
     }
     if (!options->dumpSeed.empty() && options->capture.empty()) {

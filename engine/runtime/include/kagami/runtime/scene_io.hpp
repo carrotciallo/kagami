@@ -9,6 +9,7 @@
 
 #include <kagami/core/error.hpp>
 #include <kagami/core/reflection.hpp>
+#include <kagami/runtime/components.hpp>
 #include <kagami/runtime/ecs.hpp>
 
 #include <cstddef>
@@ -34,6 +35,11 @@ namespace kagami::runtime {
 /// The struct `type` stored in `bytes` as a scene-file JSON object (entity fields as 0).
 [[nodiscard]] std::string writeStructJson(const reflect::TypeInfo& type,
                                           std::span<const std::byte> bytes);
+/// Path `name` of a camera-path file (docs/geometry.md §2): an object of named paths, each an
+/// array of Camera objects in scene-file form, or an array of such arrays, which are concatenated
+/// in order. Fields a camera leaves out keep their Camera defaults.
+[[nodiscard]] Result<std::vector<Camera>> readCameraPath(std::string_view json,
+                                                         std::string_view name);
 /// Upgrades a source scene document to kSchemaVersion in place (scene_migrations.cpp).
 /// `json` is the whole document; returns the migrated document text.
 [[nodiscard]] Result<std::string> migrateSceneJson(std::string_view json);
