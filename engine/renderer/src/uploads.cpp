@@ -4,8 +4,12 @@
 
 #include "renderer_impl.hpp"
 
+#include <kagami/core/error.hpp>
+
+#include <algorithm>
 #include <cstdint>
 #include <span>
+#include <string_view>
 #include <vector>
 
 namespace kagami::renderer {
@@ -29,7 +33,15 @@ struct UploadIds {
         return ids;
     }
     std::vector<rg::BufferId> stagings;
+    std::vector<rg::BufferId> copied;
     for (const PendingBuffer& p : r.pendingBuffers) {
+        if (!p.staging.isValid()) {
+            // Copied by flushUploads(); only its BLAS build and publish remain.
+            copied.push_back(r.graph.importBuffer(
+                p.target,
+                rg::ImportDesc{.state = {.access = rg::Access::TransferDst}, .name = "mesh"}));
+            continue;
+        }
         stagings.push_back(r.graph.importBuffer(p.staging, rg::ImportDesc{.name = "staging"}));
         ids.buffers.push_back(r.graph.importBuffer(p.target, rg::ImportDesc{.name = "mesh"}));
     }
@@ -39,7 +51,9 @@ struct UploadIds {
     }
     auto pass = r.graph.addPass("upload", rhi::QueueType::Graphics, [&r](rg::PassContext& c) {
         for (const PendingBuffer& p : r.pendingBuffers) {
-            c.commands().copyBuffer(p.staging, 0, p.target, 0, p.size);
+            if (p.staging.isValid()) {
+                c.commands().copyBuffer(p.staging, 0, p.target, 0, p.size);
+            }
         }
         for (const PendingImage& p : r.pendingImages) {
             for (std::uint32_t mip = 0; mip < p.mipOffsets.size(); ++mip) {
@@ -56,6 +70,7 @@ struct UploadIds {
     for (rg::TextureId& t : ids.textures) {
         t = pass.write(t, rg::Access::TransferDst);
     }
+    ids.buffers.insert(ids.buffers.end(), copied.begin(), copied.end());
     return ids;
 }
 
@@ -122,6 +137,54 @@ void declarePublish(Renderer::Impl& r, const UploadIds& ids) {
 }
 
 } // namespace
+
+Result<rhi::BufferHandle> Renderer::Impl::createStaging(std::uint64_t size, std::string_view name) {
+    const rhi::BufferDesc desc{.size = size,
+                               .usage = rhi::BufferUsage::TransferSrc,
+                               .location = rhi::MemoryLocation::Upload,
+                               .category = rhi::MemoryCategory::Staging,
+                               .debugName = name};
+    auto staging = device->createBuffer(desc);
+    // A bulk load (scene load before the first frame) can queue more than the Staging budget
+    // (#237): upload what is queued, release its staging and try once more.
+    const bool queued =
+        !pendingImages.empty() || std::ranges::any_of(pendingBuffers, [](const PendingBuffer& p) {
+            return p.staging.isValid();
+        });
+    if (staging || staging.error().code != ErrorCode::OutOfMemory || !queued) {
+        return staging;
+    }
+    if (auto flushed = flushUploads(); !flushed) {
+        return std::unexpected(flushed.error());
+    }
+    return device->createBuffer(desc);
+}
+
+Result<void> Renderer::Impl::flushUploads() {
+    // The upload graph needs a frame of its own: a graph executes once per device frame.
+    if (auto begun = device->beginFrame(); !begun) {
+        return begun;
+    }
+    graph.reset();
+    ids = {};
+    const UploadIds uploads = declareCopies(*this);
+    // Mesh buffers stay unpublished: the next frame's BLAS build and publish import them as
+    // copy destinations. Images are complete once published.
+    declarePublish(*this, UploadIds{.textures = uploads.textures});
+    if (auto executed = graph.execute(); !executed) {
+        return executed;
+    }
+    for (PendingBuffer& p : pendingBuffers) {
+        device->destroyBuffer(p.staging);
+        p.staging = {};
+    }
+    for (const PendingImage& p : pendingImages) {
+        device->destroyBuffer(p.staging);
+    }
+    pendingImages.clear();
+    // Retires the staging buffers, which returns their budget.
+    return device->waitIdle();
+}
 
 std::span<const rg::AccelerationStructureId> Renderer::Impl::declareUploads() {
     const UploadIds uploads = declareCopies(*this);

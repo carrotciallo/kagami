@@ -97,7 +97,7 @@ struct ImageResource {
 
 /// Host data waiting for the next frame's upload pass.
 struct PendingBuffer {
-    rhi::BufferHandle staging;
+    rhi::BufferHandle staging; ///< Invalid once flushUploads() copied it; the BLAS build remains.
     rhi::BufferHandle target;
     std::uint64_t size = 0;
 };
