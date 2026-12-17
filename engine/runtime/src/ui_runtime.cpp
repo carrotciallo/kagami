@@ -1,0 +1,249 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <kagami/core/assert.hpp>
+#include <kagami/core/log.hpp>
+#include <kagami/runtime/ui_runtime.hpp>
+#include <kagami/runtime/world.hpp>
+
+#include <algorithm>
+#include <format>
+#include <iterator>
+#include <utility>
+
+namespace kagami::runtime {
+namespace {
+
+using namespace render_2d;
+
+struct NodeRef {
+    const UiDocumentNode* node;
+    std::size_t parent; ///< Index in level order. The root's parent is unused.
+    std::string path;
+};
+
+std::vector<NodeRef> flatten(const UiDocumentNode& root) {
+    std::vector<NodeRef> nodes{{&root, 0, "$.root"}};
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        const auto* node = nodes[i].node;
+        for (std::size_t j = 0; j < node->children.size(); ++j) {
+            auto path = std::format("{}.children[{}]", nodes[i].path, j);
+            nodes.push_back({&node->children[j], i, std::move(path)});
+        }
+    }
+    return nodes;
+}
+
+const std::string* lookup(const std::map<std::string, UiStringTable, std::less<>>& locales,
+                          std::string_view locale, const std::string& key) {
+    const auto table = locales.find(locale);
+    if (table == locales.end()) {
+        return nullptr;
+    }
+    const auto entry = table->second.find(key);
+    return entry == table->second.end() ? nullptr : &entry->second;
+}
+
+void pulse(ActionState& state, ActionSlot slot) {
+    const std::uint64_t bit = std::uint64_t{1} << slot.index;
+    state.pressed |= bit;
+    state.released |= bit & ~state.held;
+}
+
+} // namespace
+
+UiRuntime::UiRuntime(UiDocument document, render_2d::UiTree tree)
+    : defaultLocale_(std::move(document.defaultLocale)), locales_(std::move(document.locales)),
+      bindings_(std::move(document.bindings)), dispatch_(std::move(document.dispatch)),
+      tree_(std::move(tree)) {}
+
+Result<UiRuntime> UiRuntime::load(std::string_view json, const render_2d::FontLibrary& fonts,
+                                  std::span<const render_2d::FontId> fallback,
+                                  const ActionMap& actions) {
+    auto document = parseUiDocument(json);
+    if (!document) {
+        return std::unexpected(document.error());
+    }
+    for (std::size_t i = 0; i < document->dispatch.size(); ++i) {
+        const auto& item = document->dispatch[i];
+        if (item.kind == UiDispatchKind::Action) {
+            const auto action = actions.find(item.target);
+            if (!action || actions.slot(*action).kind != ActionKind::Button) {
+                return makeError(ErrorCode::InvalidArgument,
+                                 std::format("$.dispatch[{}].action: unknown button action '{}'", i,
+                                             item.target));
+            }
+        }
+    }
+    const auto nodes = flatten(document->root);
+    render_2d::UiTree tree(fonts, fallback, static_cast<std::uint32_t>(nodes.size()));
+    std::vector<render_2d::UiNodeId> ids;
+    ids.reserve(nodes.size());
+    for (const auto& ref : nodes) {
+        const auto id =
+            tree.add(ids.empty() ? render_2d::UiNodeId{} : ids[ref.parent], ref.node->desc);
+        if (!id) {
+            return makeError(id.error().code, std::format("{}: {}", ref.path, id.error().message));
+        }
+        ids.push_back(*id);
+    }
+
+    std::vector<std::pair<render_2d::UiNodeId, std::string>> localized;
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        const auto& node = *nodes[i].node;
+        if (!node.textKey.empty()) {
+            localized.emplace_back(ids[i], node.textKey);
+        }
+        for (std::size_t j = 0; j < node.neighbors.size(); ++j) {
+            if (!node.neighbors.at(j).empty()) {
+                tree.setNeighbor(ids[i], static_cast<render_2d::UiNav>(j),
+                                 tree.find(node.neighbors.at(j)));
+            }
+        }
+    }
+    UiRuntime ui(std::move(*document), std::move(tree));
+    ui.localized_ = std::move(localized);
+    ui.setLocale(ui.defaultLocale_);
+    return ui;
+}
+
+void UiRuntime::setLocale(std::string_view locale) {
+    for (const auto& [id, key] : localized_) {
+        const auto* text = lookup(locales_, locale, key);
+        if (text == nullptr) {
+            text = lookup(locales_, defaultLocale_, key);
+            if (missingKeys_.insert(key).second) {
+                logWarn("UI locale '{}': missing string '{}'", locale, key);
+            }
+        }
+        tree_.setText(id, text == nullptr ? key : *text);
+    }
+}
+
+Result<void> UiRuntime::syncBindings(const World& world) {
+    for (const auto& binding : bindings_) {
+        const auto value = world.readUiValue(binding.source, binding.entity, binding.key);
+        if (!value) {
+            return std::unexpected(value.error());
+        }
+        const auto id = tree_.find(binding.node);
+        if (binding.property == UiBindingProperty::Text) {
+            if (const auto* text = std::get_if<std::string>(&*value)) {
+                tree_.setText(id, *text);
+                continue;
+            }
+        } else if (const auto* number = std::get_if<float>(&*value)) {
+            tree_.setValue(id, *number);
+            continue;
+        } else if (const auto* flag = std::get_if<bool>(&*value)) {
+            tree_.setValue(id, static_cast<float>(*flag));
+            continue;
+        }
+        return makeError(ErrorCode::InvalidArgument,
+                         std::format("UI binding '{}': value type does not fit node '{}'",
+                                     binding.key, binding.node));
+    }
+    return {};
+}
+
+std::optional<platform::TextInputState> UiRuntime::takeTextInputState() {
+    return tree_.takeTextInputState();
+}
+
+void UiRuntime::collect(std::uint64_t timestampNs) {
+    for (auto& event : tree_.takeEvents()) {
+        pending_.push_back({timestampNs, std::move(event)});
+    }
+}
+
+bool UiRuntime::push(ActionMapper& mapper, const platform::WindowEvent& event) {
+    const bool consumed = tree_.route(event.payload);
+    collect(event.timestampNs);
+    if (!consumed) {
+        mapper.push(event);
+    }
+    return consumed;
+}
+
+bool UiRuntime::push(ActionMapper& mapper, const platform::GamepadEvent& event) {
+    bool consumed = false;
+    if (const auto* button = std::get_if<platform::GamepadButtonEvent>(&event.payload)) {
+        const auto key = std::pair(button->id, button->button);
+        if (button->pressed) {
+            consumed = tree_.gamepad(button->button);
+            if (consumed) {
+                consumedPadButtons_.insert(key);
+            }
+        } else {
+            consumed = consumedPadButtons_.erase(key) != 0;
+        }
+    } else if (const auto* disconnected =
+                   std::get_if<platform::GamepadDisconnectedEvent>(&event.payload)) {
+        std::erase_if(consumedPadButtons_,
+                      [&](const auto& key) { return key.first == disconnected->id; });
+    }
+    collect(event.timestampNs);
+    if (!consumed) {
+        mapper.push(event);
+    }
+    return consumed;
+}
+
+Result<void> UiRuntime::writeBinding(World& world, const render_2d::UiEvent& event) const {
+    const auto property = std::holds_alternative<std::string>(event.value)
+                              ? UiBindingProperty::Text
+                              : UiBindingProperty::Value;
+    for (const auto& binding : bindings_) {
+        if (binding.node == event.id && binding.property == property) {
+            return world.writeUiValue(binding.source, binding.entity, binding.key, event.value);
+        }
+    }
+    return {};
+}
+
+Result<void> UiRuntime::dispatchEvent(World& world, const ActionMap& map,
+                                      const render_2d::UiEvent& event, ActionState& actions) const {
+    Result<void> first;
+    for (const auto& dispatch : dispatch_) {
+        if (dispatch.node != event.id || dispatch.event != event.kind) {
+            continue;
+        }
+        if (dispatch.kind == UiDispatchKind::Script) {
+            if (auto result = world.callUiScript(dispatch.target); !result && first) {
+                first = std::move(result);
+            }
+            continue;
+        }
+        const auto action = map.find(dispatch.target);
+        KAGAMI_ASSERT(action.has_value(), "applyInput uses the action map load() validated");
+        pulse(actions, map.slot(*action));
+    }
+    return first;
+}
+
+Result<void> UiRuntime::applyInput(World& world, ActionMapper& mapper, std::uint64_t tickEndNs) {
+    auto state = mapper.sample(tickEndNs);
+    std::ranges::stable_sort(pending_, {}, &Pending::timestampNs);
+    const auto end = std::ranges::lower_bound(pending_, tickEndNs, {}, &Pending::timestampNs);
+    const std::vector<Pending> due(std::make_move_iterator(pending_.begin()),
+                                   std::make_move_iterator(end));
+    pending_.erase(pending_.begin(), end);
+    // A failing UI command (read-only field, Luau error) must not drop the other due events or
+    // the sampled gameplay action edges; report the first failure after applying the rest.
+    Result<void> first;
+    const auto keep = [&first](Result<void> result) {
+        if (!result && first) {
+            first = std::move(result);
+        }
+    };
+    for (const auto& input : due) {
+        if (input.event.kind == render_2d::UiEventKind::ValueChanged) {
+            keep(writeBinding(world, input.event));
+        }
+        keep(dispatchEvent(world, mapper.map(), input.event, state));
+    }
+    if (state != world.actions()) {
+        keep(world.apply(SetActionState{state}).transform([](const CommandResult&) {}));
+    }
+    return first;
+}
+
+} // namespace kagami::runtime

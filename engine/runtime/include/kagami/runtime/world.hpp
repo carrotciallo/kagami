@@ -21,6 +21,7 @@
 #include <kagami/runtime/actions.hpp>
 #include <kagami/runtime/ecs.hpp>
 #include <kagami/runtime/schedule.hpp>
+#include <kagami/runtime/ui_values.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -83,8 +84,21 @@ struct SetScript {
 struct SetActionState {
     ActionState state;
 };
-using Command = std::variant<SpawnEntity, RemoveEntity, SetTransform, SetLight, SetCamera,
-                             SetRigidBody, SetCharacterInput, SetActionState, SetScript>;
+/// Persistent UI binding edit; the journal stores the resolved entity rather than UI data.
+struct SetUiValue {
+    Entity entity;
+    UiBindingSource source = UiBindingSource::Ecs;
+    std::string key;
+    UiValue value;
+};
+/// Invoke a named handler from the script attached to entity, in the normal sandbox.
+struct CallUiScript {
+    Entity entity;
+    std::string function;
+};
+using Command =
+    std::variant<SpawnEntity, RemoveEntity, SetTransform, SetLight, SetCamera, SetRigidBody,
+                 SetCharacterInput, SetActionState, SetScript, SetUiValue, CallUiScript>;
 
 struct JournalEntry {
     std::uint64_t tick = 0; ///< Applied before simulating this tick.
@@ -178,6 +192,15 @@ public:
     /// Applies a command now (call at a frame boundary). Outside a transaction it is committed
     /// to the journal immediately as a single-command transaction.
     [[nodiscard]] Result<CommandResult> apply(const Command& command);
+
+    /// ECS keys name scalar fields (e.g. Spin.radiansPerSecond); Luau keys name one-based
+    /// numeric ScriptState slots on the named script entity (e.g. "1").
+    [[nodiscard]] Result<UiValue> readUiValue(UiBindingSource source, std::string_view entity,
+                                              std::string_view key) const;
+    [[nodiscard]] Result<void> writeUiValue(UiBindingSource source, std::string_view entity,
+                                            std::string_view key, const UiValue& value);
+    /// Dispatch a journaled call at the tick boundary. Target: entity.function.
+    [[nodiscard]] Result<void> callUiScript(std::string_view target);
 
     /// Transactions: edits apply live (visible in following frames) while simulation ticks
     /// pause; commit journals them at the current tick, rollback restores the begin snapshot.

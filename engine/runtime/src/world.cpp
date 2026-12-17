@@ -401,6 +401,14 @@ Result<CommandResult> World::execute(const Command& command) {
                 return CommandResult{};
             } else if constexpr (std::is_same_v<C, SetScript>) {
                 return setScript(c);
+            } else if constexpr (std::is_same_v<C, SetUiValue>) {
+                return ScriptHost::writeUiValue(registry_, c).transform([&] {
+                    return CommandResult{.entity = c.entity};
+                });
+            } else if constexpr (std::is_same_v<C, CallUiScript>) {
+                return host_->invoke(registry_, tickIndex_, c).transform([&] {
+                    return CommandResult{.entity = c.entity};
+                });
             } else {
                 return run(registry_, physics_, c);
             }

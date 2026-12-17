@@ -1,0 +1,23 @@
+{
+    "defaultLocale": "en",
+    "locales": {
+        "en": {"menu.title": "Training room"},
+        "zh": {"menu.title": "训练室"}
+    },
+    "root": {
+        "kind": "box",
+        "id": "menu",
+        "style": {"direction": "column", "padding": 16, "gap": 8},
+        "children": [
+            {"kind": "text", "id": "title", "textKey": "menu.title"},
+            {"kind": "button", "id": "start", "text": "Start", "width": 100, "height": 36},
+            {"kind": "slider", "id": "intensity", "width": 100, "height": 24, "value": 0.5}
+        ]
+    },
+    "bindings": [
+        {"node": "intensity", "property": "value", "source": "ecs", "entity": "lamp", "key": "Light.intensity"}
+    ],
+    "dispatch": [
+        {"node": "start", "event": "activate", "action": "start_game"}
+    ]
+}
