@@ -26,6 +26,9 @@ inline constexpr std::uint32_t kMeshletMaxTriangles = 124U;
 inline constexpr std::uint32_t kTaskMeshlets = 32U;
 /// VisBuffer payload: y = (meshlet << kTriangleBits) | triangle within the meshlet.
 inline constexpr std::uint32_t kTriangleBits = 7U;
+/// CullItem::visibility of an instance outside the two-phase occlusion cull (docs/geometry.md §4.2):
+/// a translucent prepass draw, culled against the frustum only.
+inline constexpr std::uint32_t kNoVisibility = 4294967295U;
 /// VisBuffer x value of pixels no geometry covered.
 inline constexpr std::uint32_t kInvalidInstance = 4294967295U;
 /// InstanceRecord::flags: the instance is the visible surface of a light that passes sample
@@ -355,12 +358,16 @@ static_assert(offsetof(DecalRecord, cosFade) == 52);
 struct TaskItem {
     std::uint32_t instance;
     std::uint32_t meshletBase;
+    std::uint32_t visibility; ///< Visibility word of these meshlets, one bit each (docs/geometry.md §4.2); unused outside the occlusion cull.
+    std::uint32_t drawn; ///< Phase 2: 1 when phase 1 drew the instance, so the set bits of `visibility` were drawn then.
 };
 
 static_assert(kIsGpuPod<TaskItem>);
-static_assert(sizeof(TaskItem) == 8 && alignof(TaskItem) == 4);
+static_assert(sizeof(TaskItem) == 16 && alignof(TaskItem) == 4);
 static_assert(offsetof(TaskItem, instance) == 0);
 static_assert(offsetof(TaskItem, meshletBase) == 4);
+static_assert(offsetof(TaskItem, visibility) == 8);
+static_assert(offsetof(TaskItem, drawn) == 12);
 
 /// One instance that instance_cull tests (docs/geometry.md §4.1): when its bounding sphere meets the
 /// frustum, it appends its task items to draw slot `slot`, whose task items start at TaskItem `taskBase`.
@@ -368,13 +375,15 @@ struct CullItem {
     std::uint32_t instance;
     std::uint32_t slot;
     std::uint32_t taskBase;
+    std::uint32_t visibility; ///< Visibility word of the instance (docs/geometry.md §4.2); the words of its meshlet bits follow. kNoVisibility outside the occlusion cull.
 };
 
 static_assert(kIsGpuPod<CullItem>);
-static_assert(sizeof(CullItem) == 12 && alignof(CullItem) == 4);
+static_assert(sizeof(CullItem) == 16 && alignof(CullItem) == 4);
 static_assert(offsetof(CullItem, instance) == 0);
 static_assert(offsetof(CullItem, slot) == 4);
 static_assert(offsetof(CullItem, taskBase) == 8);
+static_assert(offsetof(CullItem, visibility) == 12);
 
 /// VkDrawMeshTasksIndirectCommandEXT followed by its draw count (always 1): one indirect mesh draw
 /// whose group count instance_cull accumulates.
@@ -727,18 +736,21 @@ inline constexpr std::array<reflect::FieldInfo, 3> kDecalRecordFields{{
 }};
 inline constexpr reflect::TypeInfo kDecalRecordInfo{.name = "DecalRecord", .size = 56, .alignment = 4, .fields = kDecalRecordFields};
 
-inline constexpr std::array<reflect::FieldInfo, 2> kTaskItemFields{{
+inline constexpr std::array<reflect::FieldInfo, 4> kTaskItemFields{{
     {.name = "instance", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},
     {.name = "meshletBase", .kind = reflect::FieldKind::UInt32, .offset = 4, .size = 4, .count = 0},
+    {.name = "visibility", .kind = reflect::FieldKind::UInt32, .offset = 8, .size = 4, .count = 0},
+    {.name = "drawn", .kind = reflect::FieldKind::UInt32, .offset = 12, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kTaskItemInfo{.name = "TaskItem", .size = 8, .alignment = 4, .fields = kTaskItemFields};
+inline constexpr reflect::TypeInfo kTaskItemInfo{.name = "TaskItem", .size = 16, .alignment = 4, .fields = kTaskItemFields};
 
-inline constexpr std::array<reflect::FieldInfo, 3> kCullItemFields{{
+inline constexpr std::array<reflect::FieldInfo, 4> kCullItemFields{{
     {.name = "instance", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},
     {.name = "slot", .kind = reflect::FieldKind::UInt32, .offset = 4, .size = 4, .count = 0},
     {.name = "taskBase", .kind = reflect::FieldKind::UInt32, .offset = 8, .size = 4, .count = 0},
+    {.name = "visibility", .kind = reflect::FieldKind::UInt32, .offset = 12, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kCullItemInfo{.name = "CullItem", .size = 12, .alignment = 4, .fields = kCullItemFields};
+inline constexpr reflect::TypeInfo kCullItemInfo{.name = "CullItem", .size = 16, .alignment = 4, .fields = kCullItemFields};
 
 inline constexpr std::array<reflect::FieldInfo, 4> kDrawSlotFields{{
     {.name = "groupCountX", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},

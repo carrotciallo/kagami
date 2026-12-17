@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace kagami::renderer {
@@ -174,8 +175,37 @@ struct FrameSlot {
     std::uint64_t drawSlotsCapacity = 0;
     rhi::BufferHandle tasks;
     std::uint64_t tasksCapacity = 0;
+    /// Host-visible copy of the frame's drawn VisBuffer meshlet count (GpuStats::drawnMeshlets).
+    rhi::BufferHandle cullStats;
+    bool cullStatsWritten = false;
     rhi::BufferHandle readback; ///< Radiance, display, motion, visibility, depth, pick.
     std::uint64_t readbackCapacity = 0;
+};
+
+/// A VisBuffer instance's visibility words (docs/geometry.md §4.2): `base` holds the instance
+/// bit, the next `words - 1` one bit per meshlet.
+struct VisibilityRange {
+    std::uint32_t base = 0;
+    std::uint32_t words = 0;
+};
+
+/// Two-phase occlusion culling state that persists across frames (occlusion.cpp).
+struct OcclusionState {
+    rhi::BufferHandle visibility; ///< Device-local words, zero-filled when (re)created.
+    std::uint32_t capacity = 0;   ///< Words.
+    /// A frame zero-filled it after (re)creation; frames export it for a compute read.
+    bool cleared = false;
+    /// The frame being declared runs both phases (FrameDesc::occlusionCulling and VisBuffer
+    /// draws); otherwise one frustum-culled pass.
+    bool active = false;
+    /// Ranges keyed by entity << 32 | occurrence, where occurrence counts the entity's
+    /// preceding adjacent instances. A range never moves; freed ones are reclaimed by
+    /// compaction, which starts a fresh table (the words are then cleared).
+    std::unordered_map<std::uint64_t, VisibilityRange> ranges;
+    std::uint32_t end = 0;                  ///< Bump allocation end, words.
+    std::uint32_t frameWords = 0;           ///< Words of the current frame's instances.
+    std::uint32_t drawnMeshlets = 0;        ///< GpuStats::drawnMeshlets.
+    std::vector<std::uint32_t> occurrences; ///< Per frame instance (assignVisibility scratch).
 };
 
 /// Byte offsets inside FrameSlot::scene for the frame being declared.

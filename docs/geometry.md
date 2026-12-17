@@ -75,6 +75,10 @@ measured against it, never hidden from it.
   - Memory: textures 3225 MiB, acceleration structures 1832, transient targets 2747, staging 2300
     (still allocated at the end of the run), geometry 526; 10.6 GiB in categories, 11.5 GiB
     device-local.
+- **After B2** (2026-12-17, same limits and path): GPU frame span median 54.8 ms, p95 72.0 ms.
+  `visbuffer` 12.2 ms plus `visbuffer_late` 11.0 ms (51.2 ms in one pass before); `hiz_tiles`,
+  `hiz_top` and both `instance_cull` passes total 0.1 ms. Geometry memory grows by 101 MiB:
+  per-phase task lists of 16-byte task items, and the visibility words. The remaining raster cost is LOD0 meshlets of distant geometry (B3).
 
 ## 3. Geometry Data (Cooker, schema bump)
 
@@ -209,6 +213,37 @@ Phase 2 then draws the scene, at the cost of a full second pass and with no visu
 
 Frustum culling and Hi-Z apply to the VisBuffer stream only. They never touch TLAS residency
 (Charter §9.2).
+
+**As built (B2, on the B1 meshlets)**: until the DAG lands, "clusters" are an instance's LOD0
+meshlets, and `FrameDesc::occlusionCulling` (default on) selects the two phases.
+
+- **Visibility words** (`occlusion.cpp`): a persistent device buffer holds, per VisBuffer
+  instance, one instance word (0 or 1) followed by one word per task item, a bit per meshlet.
+  - Ranges are keyed by entity and by the instance's position among its entity's adjacent
+    instances. A range keeps its place while the key and the meshlet count stay the same; new
+    keys bump-allocate.
+  - Once the allocation exceeds twice the live words plus 64 Ki words, the table starts over
+    and the buffer is cleared.
+  - Any word contents are correct, because phase 2 draws whatever phase 1 missed. A remap only
+    costs one frame of phase-2 drawing.
+- **Hi-Z** (`shaders/hiz.slang`): a packed R32F buffer rather than a mip-mapped texture.
+  - Level 0 halves the internal extent, rounded up; each further level halves again, down to
+    1 x 1. Texel footprints are aligned powers of two, and reads past an edge clamp, so every
+    texel is the exact minimum of its pixels.
+  - `hiz_tiles` writes levels 0–5 of a 32 x 32 level-0 tile per workgroup. `hiz_top` reduces
+    level 5 to the rest in one workgroup, which caps internal extents at 4096 pixels.
+- **Test** (`shaders/common/occlusion.slang`): the bounding sphere's world-axis box is projected
+  with the jittered view-projection, so it matches the rasterized depth. A box that reaches the
+  near plane is visible.
+- **Passes**:
+  - Phase 2 runs `instance_cull_late` over the VisBuffer cull items only, with its own copy of
+    the draw slots and its own range of task items. Translucent prepass items stay
+    frustum-culled in phase 1.
+  - A phase-2 task item carries `drawn`, the instance word phase 1 saw. A meshlet is skipped as
+    already drawn only when `drawn` and its old bit are both set.
+  - `visbuffer_late` loads the phase-1 attachments.
+  - `GpuStats::drawnMeshlets` counts the meshlets both phases emit, published
+    `kFramesInFlight` frames late.
 
 ### 4.3 Cluster LOD selection
 

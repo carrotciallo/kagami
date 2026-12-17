@@ -19,6 +19,36 @@
   },
   "constants": [
     {
+      "name": "kCullFrustum",
+      "type": "uint32",
+      "value": 0,
+      "doc": "OcclusionParams::phase: frustum and cone culling only, no visibility words (occlusion off, translucent prepass)."
+    },
+    {
+      "name": "kCullPhase1",
+      "type": "uint32",
+      "value": 1,
+      "doc": "Draw what was visible last frame (docs/geometry.md §4.2)."
+    },
+    {
+      "name": "kCullPhase2",
+      "type": "uint32",
+      "value": 2,
+      "doc": "Test everything against the Hi-Z, rewrite the visibility words, draw what phase 1 missed."
+    },
+    {
+      "name": "kHizTile",
+      "type": "uint32",
+      "value": 32,
+      "doc": "Hi-Z level-0 texels per hiz_tiles workgroup side; the workgroup also writes levels 1 to 5."
+    },
+    {
+      "name": "kHizTopTexels",
+      "type": "uint32",
+      "value": 64,
+      "doc": "Largest level-5 side hiz_top reduces in one workgroup: internal extents up to 4096 pixels."
+    },
+    {
       "name": "kParticlesPerGroup",
       "type": "uint32",
       "value": 32,
@@ -122,6 +152,39 @@
   ],
   "structs": [
     {
+      "name": "OcclusionParams",
+      "gpu": true,
+      "doc": "Two-phase occlusion culling (docs/geometry.md §4.2), shared by instance_cull and the VisBuffer task shader.",
+      "fields": [
+        {
+          "name": "visibility",
+          "type": "address",
+          "pointee": "uint",
+          "doc": "Persistent visibility words: per instance one word (0 or 1), then one bit per meshlet."
+        },
+        {
+          "name": "hiz",
+          "type": "address",
+          "pointee": "float",
+          "doc": "Hi-Z pyramid of the phase-1 depth, levels packed from 0 (hiz.slang)."
+        },
+        {
+          "name": "hizExtent",
+          "type": "uint2",
+          "doc": "Level 0 extent: the depth extent halved, rounded up."
+        },
+        {
+          "name": "hizLevels",
+          "type": "uint32"
+        },
+        {
+          "name": "phase",
+          "type": "uint32",
+          "doc": "kCullFrustum, kCullPhase1 or kCullPhase2."
+        }
+      ]
+    },
+    {
       "name": "VisBufferParams",
       "gpu": true,
       "push_constant": true,
@@ -136,6 +199,16 @@
           "name": "taskBase",
           "type": "uint32",
           "doc": "First FrameConstants::tasks entry of this draw; task workgroup i reads tasks[taskBase + i]."
+        },
+        {
+          "name": "drawnMeshlets",
+          "type": "address",
+          "pointee": "uint",
+          "doc": "Counter of the meshlets this draw emits (GpuStats::drawnMeshlets); null: not counted."
+        },
+        {
+          "name": "occlusion",
+          "type": "OcclusionParams"
         }
       ]
     },
@@ -164,6 +237,51 @@
         },
         {
           "name": "itemCount",
+          "type": "uint32"
+        },
+        {
+          "name": "slotOffset",
+          "type": "uint32",
+          "doc": "Added to CullItem::slot: phase 2 fills its own copy of the draw slots."
+        },
+        {
+          "name": "taskOffset",
+          "type": "uint32",
+          "doc": "Added to CullItem::taskBase: phase 2 writes its own range of the task list."
+        },
+        {
+          "name": "occlusion",
+          "type": "OcclusionParams"
+        }
+      ]
+    },
+    {
+      "name": "HizParams",
+      "gpu": true,
+      "push_constant": true,
+      "doc": "hiz_tiles and hiz_top (hiz.slang).",
+      "fields": [
+        {
+          "name": "hiz",
+          "type": "address",
+          "pointee": "float"
+        },
+        {
+          "name": "depth",
+          "type": "uint32",
+          "doc": "gSampledTextures slot of the D32 depth."
+        },
+        {
+          "name": "extent",
+          "type": "uint2",
+          "doc": "Depth extent."
+        },
+        {
+          "name": "hizExtent",
+          "type": "uint2"
+        },
+        {
+          "name": "hizLevels",
           "type": "uint32"
         }
       ]

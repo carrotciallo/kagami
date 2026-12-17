@@ -7,6 +7,7 @@ static const uint kMeshletMaxVertices = 64u;
 static const uint kMeshletMaxTriangles = 124u;
 static const uint kTaskMeshlets = 32u;
 static const uint kTriangleBits = 7u;
+static const uint kNoVisibility = 4294967295u;
 static const uint kInvalidInstance = 4294967295u;
 static const uint kInstanceLightProxy = 1u << 0;
 static const uint kInstanceMoving = 1u << 1;
@@ -180,6 +181,8 @@ struct TaskItem
 {
     uint instance;
     uint meshletBase;
+    uint visibility;
+    uint drawn;
 };
 
 struct CullItem
@@ -187,6 +190,7 @@ struct CullItem
     uint instance;
     uint slot;
     uint taskBase;
+    uint visibility;
 };
 
 struct DrawSlot

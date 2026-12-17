@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Mesh-shaded Visibility Buffer (Charter §9.1). instance_cull.slang fills the task list and the
 // indirect group counts. Task workgroups cull up to kTaskMeshlets meshlets
-// of one instance against the view frustum and, for single-sided materials, their normal cones;
-// mesh workgroups emit one meshlet each. The fragment stage writes (instance, meshlet <<
+// of one instance against the view frustum and, for single-sided materials, their normal cones,
+// and in the two-phase occlusion cull (docs/geometry.md §4.2) against last frame's visibility
+// bits (phase 1) or the Hi-Z (phase 2, which rewrites the bits); mesh workgroups emit one
+// meshlet each. The fragment stage writes (instance, meshlet <<
 // kTriangleBits | triangle), Reverse-Z depth (fixed function), motion vectors in pixels and the
 // reactive mask. Two pipelines share the module (docs/rendering.md §8.1, §8.2): opaque
 // instances use meshMain / fragmentMain; alpha-cutout instances use meshMaskedMain /
@@ -14,6 +16,7 @@
 import "kagami/shader_lib/scene.slang";
 import "common/geometry.slang";
 import "common/material.slang";
+import "common/occlusion.slang";
 import "kagami/shader_lib/passes.slang";
 
 [[vk::push_constant]] ConstantBuffer<VisBufferParams> gParams;
@@ -26,11 +29,15 @@ struct Payload
 
 groupshared Payload gPayload;
 groupshared uint gVisibleCount;
+groupshared uint gVisibleBits;
 
-bool meshletVisible(FrameConstants* frame, InstanceRecord instance, Meshlet meshlet, bool doubleSided)
+bool meshletVisible(FrameConstants* frame, InstanceRecord instance, Meshlet meshlet, bool doubleSided,
+                    bool testOcclusion)
 {
     float3x4 m = instance.objectToWorld;
-    if (!sphereInFrustum(frame, transformPoint(m, meshlet.center), meshlet.radius * maxScale(m)))
+    float3 center = transformPoint(m, meshlet.center);
+    float radius = meshlet.radius * maxScale(m);
+    if (!sphereInFrustum(frame, center, radius))
     {
         return false;
     }
@@ -49,7 +56,7 @@ bool meshletVisible(FrameConstants* frame, InstanceRecord instance, Meshlet mesh
             }
         }
     }
-    return true;
+    return !testOcclusion || !sphereOccluded(frame, gParams.occlusion, center, radius);
 }
 
 [shader("amplification")]
@@ -64,18 +71,43 @@ void taskMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     if (lane == 0)
     {
         gVisibleCount = 0;
+        gVisibleBits = 0;
         gPayload.instance = item.instance;
     }
     GroupMemoryBarrierWithGroupSync();
 
+    // kTaskMeshlets == 32: one visibility word per task item, one bit per lane.
+    uint phase = gParams.occlusion.phase;
+    uint bit = 1u << lane;
+    uint word = phase == kCullFrustum ? 0 : gParams.occlusion.visibility[item.visibility];
     uint meshlet = item.meshletBase + lane;
-    if (meshlet < mesh.meshletCount && meshletVisible(frame, instance, mesh.meshlets[meshlet], doubleSided))
+    bool visible = meshlet < mesh.meshletCount && (phase != kCullPhase1 || (word & bit) != 0) &&
+                   meshletVisible(frame, instance, mesh.meshlets[meshlet], doubleSided, phase == kCullPhase2);
+    bool draw = visible;
+    if (phase == kCullPhase2)
+    {
+        // Phase 1 drew the meshlets whose bit was set if it drew the instance.
+        draw = visible && !(item.drawn != 0 && (word & bit) != 0);
+        if (visible)
+        {
+            InterlockedOr(gVisibleBits, bit);
+        }
+    }
+    if (draw)
     {
         uint slot;
         InterlockedAdd(gVisibleCount, 1u, slot);
         gPayload.meshlets[slot] = meshlet;
     }
     GroupMemoryBarrierWithGroupSync();
+    if (lane == 0 && phase == kCullPhase2)
+    {
+        gParams.occlusion.visibility[item.visibility] = gVisibleBits;
+    }
+    if (lane == 0 && gVisibleCount != 0 && gParams.drawnMeshlets != nullptr)
+    {
+        InterlockedAdd(*gParams.drawnMeshlets, gVisibleCount);
+    }
     DispatchMesh(gVisibleCount, 1, 1, gPayload);
 }
 

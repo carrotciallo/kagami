@@ -5,6 +5,11 @@
 import "kagami/shader_lib/aces.slang";
 import "kagami/shader_lib/scene.slang";
 
+static const uint kCullFrustum = 0u;
+static const uint kCullPhase1 = 1u;
+static const uint kCullPhase2 = 2u;
+static const uint kHizTile = 32u;
+static const uint kHizTopTexels = 64u;
 static const uint kParticlesPerGroup = 32u;
 static const uint kBloomLevels = 6u;
 static const uint kAccumulateConverge = 1u;
@@ -24,11 +29,22 @@ static const uint kExposureBins = 128u;
 static const float kExposureMinEv = -8.0;
 static const float kExposureMaxEv = 20.0;
 
+struct OcclusionParams
+{
+    uint* visibility;
+    float* hiz;
+    uint2 hizExtent;
+    uint hizLevels;
+    uint phase;
+};
+
 struct VisBufferParams
 {
     FrameConstants* frame;
     uint taskBase;
     uint padding;
+    uint* drawnMeshlets;
+    OcclusionParams occlusion;
 };
 
 struct InstanceCullParams
@@ -37,7 +53,19 @@ struct InstanceCullParams
     CullItem* items;
     DrawSlot* slots;
     uint itemCount;
+    uint slotOffset;
+    uint taskOffset;
     uint padding;
+    OcclusionParams occlusion;
+};
+
+struct HizParams
+{
+    float* hiz;
+    uint depth;
+    uint2 extent;
+    uint2 hizExtent;
+    uint hizLevels;
 };
 
 struct GBufferSlots
