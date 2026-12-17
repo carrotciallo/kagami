@@ -257,6 +257,7 @@ struct FrameConstants
     uint lightCount;
     uint decalCount;
     uint tlas;
+    uint tlasTransmissive;
     uint frameIndex;
     uint flags;
     uint linearSampler;
@@ -267,6 +268,7 @@ struct FrameConstants
     float skyProbability;
     float finiteProbability;
     float3 prevOriginDelta;
+    uint padding;
     CacheSlot* radianceCache;
     int cacheCellX;
     int cacheCellY;

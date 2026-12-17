@@ -201,6 +201,7 @@ void Renderer::Impl::declareRefraction(rg::TextureId& translucent, bool reset) {
         pass.read(ids.scene, rg::Access::StorageRead, kCompute);
         pass.read(ids.bsdfLuts, rg::Access::StorageRead, kCompute);
         pass.read(ids.tlas, rg::Access::AccelerationStructureRead, kCompute);
+        pass.read(ids.tlasTransmissive, rg::Access::AccelerationStructureRead, kCompute);
         pass.read(ids.radianceCache, rg::Access::StorageRead, kCompute);
         readSky(pass, kCompute);
         pass.read(r.visibility, rg::Access::StorageRead, kCompute);
@@ -378,6 +379,7 @@ void Renderer::Impl::declareBlending(rg::TextureId& translucent) {
     readCull(pass);
     pass.read(ids.bsdfLuts, rg::Access::StorageRead, kLit);
     pass.read(ids.tlas, rg::Access::AccelerationStructureRead, kLit);
+    pass.read(ids.tlasTransmissive, rg::Access::AccelerationStructureRead, kLit);
     pass.read(ids.radianceCache, rg::Access::StorageRead, kLit);
     readSky(pass, kLit);
     pass.read(ids.depth, rg::Access::DepthAttachmentRead);

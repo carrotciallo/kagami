@@ -269,6 +269,7 @@
       {"name": "lightCount", "type": "uint32"},
       {"name": "decalCount", "type": "uint32", "doc": "At most kMaxDecals."},
       {"name": "tlas", "type": "uint32", "doc": "gAccelerationStructures slot."},
+      {"name": "tlasTransmissive", "type": "uint32", "doc": "gAccelerationStructures slot: only the kTlasMaskTransmissive instances, for shadow-ray transmittance walks (docs/rendering.md §8.3)."},
       {"name": "frameIndex", "type": "uint32"},
       {"name": "flags", "type": "uint32"},
       {"name": "linearSampler", "type": "uint32"},

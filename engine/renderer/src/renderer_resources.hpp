@@ -164,6 +164,8 @@ struct FrameSlot {
     rhi::BufferHandle scene; ///< FrameConstants, records, cull items, TLAS instances.
     std::uint64_t sceneCapacity = 0;
     rhi::AccelerationStructureHandle tlas;
+    /// Built from the transmissive tail of the instances (docs/rendering.md §8.3).
+    rhi::AccelerationStructureHandle tlasTransmissive;
     rhi::BufferHandle instanceStaging; ///< Host-written TLAS instances.
     rhi::BufferHandle instanceBuffer;  ///< Device copy built from (logical transfer queue).
     std::uint32_t tlasCapacity = 0;

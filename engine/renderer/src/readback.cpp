@@ -123,6 +123,7 @@ Result<ReadbackLayout> Renderer::Impl::declareReadbacks(const FrameTarget& targe
             });
         pass.read(ids.scene, rg::Access::StorageRead, kCompute);
         pass.read(ids.tlas, rg::Access::AccelerationStructureRead, kCompute);
+        pass.read(ids.tlasTransmissive, rg::Access::AccelerationStructureRead, kCompute);
         ids.readback = pass.write(ids.readback, rg::Access::StorageWrite, kCompute);
     }
 

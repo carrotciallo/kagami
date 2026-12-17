@@ -37,11 +37,11 @@ bool cutoutCovered(FrameConstants* frame, uint instance, uint primitive, float2 
 }
 
 // Closest hit among the instances in `mask`; false on a miss.
-bool traceClosest(FrameConstants* frame, RayDesc ray, uint mask, float lod, out TraceHit hit)
+bool traceClosest(FrameConstants* frame, uint tlas, RayDesc ray, uint mask, float lod, out TraceHit hit)
 {
     hit = (TraceHit)0;
     RayQuery<RAY_FLAG_NONE> query;
-    query.TraceRayInline(gAccelerationStructures[NonUniformResourceIndex(frame.tlas)], RAY_FLAG_NONE, mask, ray);
+    query.TraceRayInline(gAccelerationStructures[NonUniformResourceIndex(tlas)], RAY_FLAG_NONE, mask, ray);
     while (query.Proceed())
     {
         if (query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
@@ -60,6 +60,11 @@ bool traceClosest(FrameConstants* frame, RayDesc ray, uint mask, float lod, out 
     hit.barycentrics = query.CommittedTriangleBarycentrics();
     hit.distance = query.CommittedRayT();
     return true;
+}
+
+bool traceClosest(FrameConstants* frame, RayDesc ray, uint mask, float lod, out TraceHit hit)
+{
+    return traceClosest(frame, frame.tlas, ray, mask, lod, hit);
 }
 
 // The instance that blocks the segment from `origin` along `direction` up to `distance` among the
@@ -126,7 +131,7 @@ float3 shadowTransmittance(FrameConstants* frame, float3 origin, float3 directio
         ray.TMin = 0.0;
         ray.TMax = remaining;
         TraceHit hit;
-        if (!traceClosest(frame, ray, kTlasMaskTransmissive, 0.0, hit))
+        if (!traceClosest(frame, frame.tlasTransmissive, ray, kTlasMaskTransmissive, 0.0, hit))
         {
             return transmittance;
         }
