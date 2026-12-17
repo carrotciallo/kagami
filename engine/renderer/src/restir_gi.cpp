@@ -56,23 +56,53 @@ Result<void> Renderer::Impl::ensureRadianceCache() {
     return {};
 }
 
+// The gi_trace_glass queue of `entries` pixels or cells, reset to no entries and no groups.
+void Renderer::Impl::declareGlassQueue(std::uint64_t entries) {
+    ids.giGlassArgs = graph.createBuffer(
+        rhi::BufferDesc{.size = 3 * sizeof(std::uint32_t),
+                        .usage = rhi::BufferUsage::Storage | rhi::BufferUsage::Indirect |
+                                 rhi::BufferUsage::TransferDst,
+                        .category = rhi::MemoryCategory::TransientTargets,
+                        .debugName = "gi_glass_args"});
+    ids.giGlassQueue = graph.createBuffer(
+        rhi::BufferDesc{.size = (1 + entries) * sizeof(std::uint32_t),
+                        .usage = rhi::BufferUsage::Storage | rhi::BufferUsage::TransferDst,
+                        .category = rhi::MemoryCategory::TransientTargets,
+                        .debugName = "gi_glass_queue"});
+    auto pass =
+        graph.addPass("gi_glass_reset", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
+            c.commands().fillBuffer(c.buffer(ids.giGlassArgs), 0, sizeof(std::uint32_t), 0);
+            c.commands().fillBuffer(c.buffer(ids.giGlassArgs), sizeof(std::uint32_t),
+                                    2 * sizeof(std::uint32_t), 1);
+            c.commands().fillBuffer(c.buffer(ids.giGlassQueue), 0, sizeof(std::uint32_t), 0);
+        });
+    ids.giGlassArgs = pass.write(ids.giGlassArgs, rg::Access::TransferDst);
+    ids.giGlassQueue = pass.write(ids.giGlassQueue, rg::Access::TransferDst);
+}
+
+// With transmissive instances, gi_trace runs the opaque kernel and queues the pixels whose ray
+// hits a dielectric; gi_trace_glass follows those through the interfaces (§5.2). The glass
+// kernel's registers would otherwise cost every pixel of the frame.
 void Renderer::Impl::declareGiFull() {
     const auto giGroups = giDispatch(frameExtent.width, frameExtent.height);
-    {
-        auto pass = graph.addPass(
-            "gi_trace", rhi::QueueType::Graphics, [this, giGroups](rg::PassContext& c) {
-                c.commands().bindPipeline(lighting.giTrace);
-                c.commands().pushConstants(gpu::GiTraceParams{
-                    .frame = frameAddress,
-                    .gbuffer = gbufferSlots(c),
-                    .signals = signalSlots(c),
-                    .motion = storageSlot(c, ids.motion),
-                    .temporal = giTemporal,
-                    .history = device->bufferAddress(c.buffer(ids.giHistoryIn)),
-                    .surfaces = device->bufferAddress(c.buffer(ids.diHistoryIn)),
-                    .reservoirs = device->bufferAddress(c.buffer(ids.giReservoirs))});
-                c.commands().dispatch(giGroups[0], giGroups[1], 1);
-            });
+    const bool glass = lighting.giTraceGlass.isValid();
+    if (glass) {
+        declareGlassQueue(std::uint64_t{allocExtent.width} * allocExtent.height);
+    }
+    const auto params = [this, glass](rg::PassContext& c) {
+        return gpu::GiTraceParams{
+            .frame = frameAddress,
+            .gbuffer = gbufferSlots(c),
+            .signals = signalSlots(c),
+            .motion = storageSlot(c, ids.motion),
+            .temporal = giTemporal,
+            .history = device->bufferAddress(c.buffer(ids.giHistoryIn)),
+            .surfaces = device->bufferAddress(c.buffer(ids.diHistoryIn)),
+            .reservoirs = device->bufferAddress(c.buffer(ids.giReservoirs)),
+            .glassArgs = glass ? device->bufferAddress(c.buffer(ids.giGlassArgs)) : 0,
+            .glassQueue = glass ? device->bufferAddress(c.buffer(ids.giGlassQueue)) : 0};
+    };
+    const auto declareTrace = [&](rg::PassBuilder& pass) {
         readShading(pass);
         readFog(pass);
         pass.read(ids.motion, rg::Access::StorageRead, kCompute);
@@ -81,6 +111,30 @@ void Renderer::Impl::declareGiFull() {
         ids.radianceCache = pass.write(ids.radianceCache, rg::Access::StorageWrite, kCompute);
         ids.giReservoirs = pass.write(ids.giReservoirs, rg::Access::StorageWrite, kCompute);
         addToSignals(pass);
+    };
+    {
+        auto pass = graph.addPass("gi_trace", rhi::QueueType::Graphics,
+                                  [this, giGroups, params](rg::PassContext& c) {
+                                      c.commands().bindPipeline(lighting.giTrace);
+                                      c.commands().pushConstants(params(c));
+                                      c.commands().dispatch(giGroups[0], giGroups[1], 1);
+                                  });
+        declareTrace(pass);
+        if (glass) {
+            ids.giGlassArgs = pass.write(ids.giGlassArgs, rg::Access::StorageWrite, kCompute);
+            ids.giGlassQueue = pass.write(ids.giGlassQueue, rg::Access::StorageWrite, kCompute);
+        }
+    }
+    if (glass) {
+        auto pass = graph.addPass("gi_trace_glass", rhi::QueueType::Graphics,
+                                  [this, params](rg::PassContext& c) {
+                                      c.commands().bindPipeline(lighting.giTraceGlass);
+                                      c.commands().pushConstants(params(c));
+                                      c.commands().dispatchIndirect(c.buffer(ids.giGlassArgs), 0);
+                                  });
+        declareTrace(pass);
+        pass.read(ids.giGlassArgs, rg::Access::IndirectRead);
+        pass.read(ids.giGlassQueue, rg::Access::StorageRead, kCompute);
     }
     {
         auto pass = graph.addPass(
@@ -118,27 +172,30 @@ void Renderer::Impl::declareGiSparse() {
                         .debugName = "gi_misses"});
     const std::array<std::uint32_t, 2> cells = cellsOf(frameExtent);
     const auto cellGroups = giDispatch(cells[0], cells[1]);
-    const auto params = [this, block](rg::PassContext& c, rg::BufferId reservoirHistory) {
-        return gpu::GiSparseParams{.frame = frameAddress,
-                                   .gbuffer = gbufferSlots(c),
-                                   .signals = signalSlots(c),
-                                   .motion = storageSlot(c, ids.motion),
-                                   .temporal = giTemporal,
-                                   .block = block,
-                                   .phase = giPhase,
-                                   .prevPhase = prevGiPhase,
-                                   .history = device->bufferAddress(c.buffer(reservoirHistory)),
-                                   .surfaces = device->bufferAddress(c.buffer(ids.diHistoryIn)),
-                                   .reservoirs = device->bufferAddress(c.buffer(ids.giReservoirs)),
-                                   .misses = device->bufferAddress(c.buffer(ids.giMisses))};
+    const bool glass = lighting.giTraceGlass.isValid();
+    if (glass) {
+        declareGlassQueue(std::uint64_t{allocCells[0]} * allocCells[1]);
+    }
+    // `queue`: the gi_trace passes, which use the glass queue.
+    const auto params = [this, block](rg::PassContext& c, rg::BufferId reservoirHistory,
+                                      bool queue) {
+        return gpu::GiSparseParams{
+            .frame = frameAddress,
+            .gbuffer = gbufferSlots(c),
+            .signals = signalSlots(c),
+            .motion = storageSlot(c, ids.motion),
+            .temporal = giTemporal,
+            .block = block,
+            .phase = giPhase,
+            .prevPhase = prevGiPhase,
+            .history = device->bufferAddress(c.buffer(reservoirHistory)),
+            .surfaces = device->bufferAddress(c.buffer(ids.diHistoryIn)),
+            .reservoirs = device->bufferAddress(c.buffer(ids.giReservoirs)),
+            .misses = device->bufferAddress(c.buffer(ids.giMisses)),
+            .glassArgs = queue ? device->bufferAddress(c.buffer(ids.giGlassArgs)) : 0,
+            .glassQueue = queue ? device->bufferAddress(c.buffer(ids.giGlassQueue)) : 0};
     };
-    {
-        auto pass = graph.addPass("gi_trace", rhi::QueueType::Graphics,
-                                  [this, params, cellGroups](rg::PassContext& c) {
-                                      c.commands().bindPipeline(lighting.giTraceSparse);
-                                      c.commands().pushConstants(params(c, ids.giHistoryIn));
-                                      c.commands().dispatch(cellGroups[0], cellGroups[1], 1);
-                                  });
+    const auto declareTrace = [&](rg::PassBuilder& pass) {
         readShading(pass);
         readFog(pass);
         pass.read(ids.motion, rg::Access::StorageRead, kCompute);
@@ -149,26 +206,50 @@ void Renderer::Impl::declareGiSparse() {
         ids.giMisses = pass.write(ids.giMisses, rg::Access::StorageWrite, kCompute);
         // Marks receivers whose ray hit a moving instance (markDynamic).
         ids.signals[4] = pass.write(ids.signals[4], rg::Access::StorageWrite, kCompute);
-    }
+    };
     {
-        auto pass = graph.addPass("gi_reuse", rhi::QueueType::Graphics,
-                                  [this, params, cellGroups](rg::PassContext& c) {
-                                      c.commands().bindPipeline(lighting.giReuseSparse);
-                                      c.commands().pushConstants(params(c, ids.giHistoryOut));
+        auto pass = graph.addPass("gi_trace", rhi::QueueType::Graphics,
+                                  [this, params, cellGroups, glass](rg::PassContext& c) {
+                                      c.commands().bindPipeline(lighting.giTraceSparse);
+                                      c.commands().pushConstants(params(c, ids.giHistoryIn, glass));
                                       c.commands().dispatch(cellGroups[0], cellGroups[1], 1);
                                   });
+        declareTrace(pass);
+        if (glass) {
+            ids.giGlassArgs = pass.write(ids.giGlassArgs, rg::Access::StorageWrite, kCompute);
+            ids.giGlassQueue = pass.write(ids.giGlassQueue, rg::Access::StorageWrite, kCompute);
+        }
+    }
+    if (glass) {
+        auto pass = graph.addPass("gi_trace_glass", rhi::QueueType::Graphics,
+                                  [this, params](rg::PassContext& c) {
+                                      c.commands().bindPipeline(lighting.giTraceSparseGlass);
+                                      c.commands().pushConstants(params(c, ids.giHistoryIn, true));
+                                      c.commands().dispatchIndirect(c.buffer(ids.giGlassArgs), 0);
+                                  });
+        declareTrace(pass);
+        pass.read(ids.giGlassArgs, rg::Access::IndirectRead);
+        pass.read(ids.giGlassQueue, rg::Access::StorageRead, kCompute);
+    }
+    {
+        auto pass = graph.addPass(
+            "gi_reuse", rhi::QueueType::Graphics, [this, params, cellGroups](rg::PassContext& c) {
+                c.commands().bindPipeline(lighting.giReuseSparse);
+                c.commands().pushConstants(params(c, ids.giHistoryOut, false));
+                c.commands().dispatch(cellGroups[0], cellGroups[1], 1);
+            });
         readShading(pass);
         readFog(pass);
         pass.read(ids.giReservoirs, rg::Access::StorageRead, kCompute);
         ids.giHistoryOut = pass.write(ids.giHistoryOut, rg::Access::StorageWrite, kCompute);
     }
     {
-        auto pass = graph.addPass("gi_upsample", rhi::QueueType::Graphics,
-                                  [this, params](rg::PassContext& c) {
-                                      c.commands().bindPipeline(lighting.giUpsample);
-                                      c.commands().pushConstants(params(c, ids.giHistoryOut));
-                                      c.commands().dispatch(groups[0], groups[1], 1);
-                                  });
+        auto pass = graph.addPass(
+            "gi_upsample", rhi::QueueType::Graphics, [this, params](rg::PassContext& c) {
+                c.commands().bindPipeline(lighting.giUpsample);
+                c.commands().pushConstants(params(c, ids.giHistoryOut, false));
+                c.commands().dispatch(groups[0], groups[1], 1);
+            });
         readShading(pass);
         readFog(pass);
         pass.read(ids.giHistoryOut, rg::Access::StorageRead, kCompute);

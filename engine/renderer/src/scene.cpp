@@ -342,8 +342,8 @@ Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d
     subsurfacePass = frame.subsurface && (materialFlags & gpu::kMaterialSubsurface) != 0U;
     if (transmissiveInstances) {
         lighting.cacheUpdate = pipelines.cacheUpdateGlass;
-        lighting.giTrace = pipelines.giTraceGlass;
-        lighting.giTraceSparse = pipelines.giTraceSparseGlass;
+        lighting.giTraceGlass = pipelines.giTraceGlass;
+        lighting.giTraceSparseGlass = pipelines.giTraceSparseGlass;
     }
     layoutCullItems();
     return {};

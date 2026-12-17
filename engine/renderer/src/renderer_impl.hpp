@@ -28,6 +28,9 @@ struct LightingPipelines {
     rhi::PipelineHandle diReuse;
     rhi::PipelineHandle cacheUpdate;
     rhi::PipelineHandle giTrace;
+    /// Frames with transmissive instances: gi_trace_glass over the pixels gi_trace queued.
+    rhi::PipelineHandle giTraceGlass;
+    rhi::PipelineHandle giTraceSparseGlass; ///< The same over queued sparse cells.
     rhi::PipelineHandle giReuse;
     rhi::PipelineHandle specTrace;
     /// GiRate::Checkerboard and Quarter (docs/rendering.md §5.2.1).
@@ -204,6 +207,8 @@ struct FrameIds {
     rg::BufferId giHistoryOut;  ///< gpu::GiReservoir per pixel (per cell), this frame.
     rg::BufferId giReservoirs;  ///< gpu::GiReservoir per pixel (per cell): initial plus temporal.
     rg::BufferId giMisses;      ///< gpu::GiMiss per cell (sparse GiRate only).
+    rg::BufferId giGlassArgs;   ///< gi_trace_glass dispatch (GiTraceParams::glassArgs).
+    rg::BufferId giGlassQueue;  ///< Pixels for gi_trace_glass (GiTraceParams::glassQueue).
     rg::BufferId radianceCache; ///< gpu::CacheSlot[kCacheSlots].
     rg::BufferId cacheStaging;  ///< gpu::CacheStaging[kCacheSlots].
     rg::TextureId radiance;     ///< Internal scene radiance.
@@ -578,6 +583,7 @@ private:
     void declareIndirectLighting();
     void declareGiFull();   ///< gi_trace and gi_reuse per pixel (GiRate::Full).
     void declareGiSparse(); ///< gi_trace, gi_reuse and gi_upsample (§5.2.1).
+    void declareGlassQueue(std::uint64_t entries); ///< gi_trace_glass queue of pixels or cells.
     /// Mean and Converge: 1/N history and the Mirror-0 spatial pass, writing `ids.radiance`.
     void declareAccumulation(const FrameDesc& frame);
     /// Temporal (denoise.cpp): the engine denoiser and remodulate, writing `ids.radiance`.

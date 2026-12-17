@@ -177,6 +177,8 @@ struct GiTraceParams
     GiReservoir* history;
     DiHistory* surfaces;
     GiReservoir* reservoirs;
+    uint* glassArgs;
+    uint* glassQueue;
 };
 
 struct GiReuseParams
@@ -208,6 +210,8 @@ struct GiSparseParams
     DiHistory* surfaces;
     GiReservoir* reservoirs;
     GiMiss* misses;
+    uint* glassArgs;
+    uint* glassQueue;
 };
 
 struct SpecTraceParams
