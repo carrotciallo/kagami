@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <kagami/core/assert.hpp>
 #include <kagami/core/log.hpp>
 #include <kagami/runtime/ui_runtime.hpp>
 #include <kagami/runtime/world.hpp>
@@ -200,24 +201,22 @@ Result<void> UiRuntime::writeBinding(World& world, const render_2d::UiEvent& eve
 
 Result<void> UiRuntime::dispatchEvent(World& world, const ActionMap& map,
                                       const render_2d::UiEvent& event, ActionState& actions) const {
+    Result<void> first;
     for (const auto& dispatch : dispatch_) {
         if (dispatch.node != event.id || dispatch.event != event.kind) {
             continue;
         }
         if (dispatch.kind == UiDispatchKind::Script) {
-            if (auto result = world.callUiScript(dispatch.target); !result) {
-                return result;
+            if (auto result = world.callUiScript(dispatch.target); !result && first) {
+                first = std::move(result);
             }
             continue;
         }
         const auto action = map.find(dispatch.target);
-        if (!action || map.slot(*action).kind != ActionKind::Button) {
-            return makeError(ErrorCode::InvalidArgument,
-                             std::format("unknown UI button action '{}'", dispatch.target));
-        }
+        KAGAMI_ASSERT(action.has_value(), "applyInput uses the action map load() validated");
         pulse(actions, map.slot(*action));
     }
-    return {};
+    return first;
 }
 
 Result<void> UiRuntime::applyInput(World& world, ActionMapper& mapper, std::uint64_t tickEndNs) {
@@ -227,22 +226,24 @@ Result<void> UiRuntime::applyInput(World& world, ActionMapper& mapper, std::uint
     const std::vector<Pending> due(std::make_move_iterator(pending_.begin()),
                                    std::make_move_iterator(end));
     pending_.erase(pending_.begin(), end);
+    // A failing UI command (read-only field, Luau error) must not drop the other due events or
+    // the sampled gameplay action edges; report the first failure after applying the rest.
+    Result<void> first;
+    const auto keep = [&first](Result<void> result) {
+        if (!result && first) {
+            first = std::move(result);
+        }
+    };
     for (const auto& input : due) {
         if (input.event.kind == render_2d::UiEventKind::ValueChanged) {
-            if (auto result = writeBinding(world, input.event); !result) {
-                return result;
-            }
+            keep(writeBinding(world, input.event));
         }
-        if (auto result = dispatchEvent(world, mapper.map(), input.event, state); !result) {
-            return result;
-        }
+        keep(dispatchEvent(world, mapper.map(), input.event, state));
     }
     if (state != world.actions()) {
-        if (const auto result = world.apply(SetActionState{state}); !result) {
-            return std::unexpected(result.error());
-        }
+        keep(world.apply(SetActionState{state}).transform([](const CommandResult&) {}));
     }
-    return {};
+    return first;
 }
 
 } // namespace kagami::runtime

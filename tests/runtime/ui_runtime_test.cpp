@@ -157,6 +157,30 @@ TEST_CASE("UI rejects an unresolved action name before creating a tree") {
     CHECK(ui.error().message.starts_with("$.dispatch[0]"));
 }
 
+TEST_CASE("UI handler failure keeps the other dispatches and the sampled action state") {
+    constexpr std::string_view kBroken = R"({
+  "defaultLocale":"en",
+  "locales":{"en":{}},
+  "root":{"kind":"box","id":"root","children":[
+    {"kind":"button","id":"go","height":20}
+  ]},
+  "dispatch":[
+    {"node":"go","event":"activate","script":"menu.missing"},
+    {"node":"go","event":"activate","action":"start"}
+  ]
+})";
+    auto world = makeWorld();
+    auto mapper = makeMapper();
+    const render_2d::FontLibrary fonts;
+    auto ui = UiRuntime::load(kBroken, fonts, {}, mapper.map());
+    REQUIRE(ui.has_value());
+    ui->push(mapper, platform::WindowEvent{1, platform::ResizeEvent{320, 240, 1.0}});
+    click(*ui, mapper, "go", 12);
+    const auto input = ui->applyInput(world, mapper, 20);
+    CHECK_FALSE(input.has_value());
+    CHECK(pressed(world.actions(), mapper.map().slot(0)));
+}
+
 TEST_CASE("UI commands and replay hashes match across sizes and scales" *
           doctest::test_suite("ui-replay")) {
     const auto jobs = JobSystem::create({.workerCount = 2});

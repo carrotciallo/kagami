@@ -591,8 +591,8 @@ Result<UiValue> ScriptHost::readUiValue(const Registry& registry, Entity entity,
             return makeError(ErrorCode::NotFound, "UI entity has no Script and ScriptState");
         }
         const double value = state->values[*slot];
-        if (std::abs(value) > std::numeric_limits<float>::max()) {
-            return makeError(ErrorCode::InvalidArgument, "Luau UI value exceeds float range");
+        if (!(std::abs(value) <= std::numeric_limits<float>::max())) {
+            return makeError(ErrorCode::InvalidArgument, "Luau UI value is not a finite float");
         }
         return UiValue{static_cast<float>(value)};
     }
