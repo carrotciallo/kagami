@@ -550,6 +550,27 @@ also run under TSan (AGENTS.md §4.3).
 
 G-budget is the Phase 7b exit gate. Like the A4 gate, it fails only on the reference GPU.
 
+### Optional kernel cache reclaim after local GPU tests
+
+On a dedicated Linux development machine, the driver can keep unused GPU pages in a
+kernel pool after a test has destroyed its Vulkan device. To request kernel-cache
+reclaim after the test command exits:
+
+```sh
+sudo -v
+tests/support/run_local_gpu_test.sh --reclaim-kernel-caches -- \
+  build/dev/tests/kagami_stress7b_gpu_tests --test-case='G-rotate*'
+```
+
+This is an opt-in local workaround, not a renderer resource-lifetime fix. It runs
+the test without elevating it, then requests `vm.drop_caches=2` once on Linux.
+That operation is system-wide, may reclaim caches unrelated to the GPU, and may
+not release every unused GPU page. Compare `GPUReclaim` and `MemAvailable` in
+`/proc/meminfo` before and after, where supported. Regular CTest and CI do not use
+the wrapper. It does not prompt at the end: if sudo authorization is unavailable
+or has expired, the wrapper reports that reclaim failed and retains any test
+failure status.
+
 ## 10. RHI Prerequisites
 
 - `drawMeshTasksIndirectCount` and `dispatchIndirect`. The count variant needs the Vulkan 1.2
