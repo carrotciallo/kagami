@@ -154,3 +154,30 @@ The review document must answer each with measured evidence:
 5. What is the measured MCP commit-to-visible latency in frames (target ≤ 2), and how many `accumulate_frames` does a usable capture need?
 6. Could the agent in A9 succeed from perception output alone? Which perception data was missing or misleading?
 7. Which Charter sections need amendment, and which roadmap phases change order as a result?
+
+### Deterministic camera sequence
+
+Run a sample two-shot, 1080p SDR sequence from the repository root:
+
+```sh
+kagami_mirror0 --sequence tests/fixtures/camera-sequence.json --out capture
+kagami_mirror0 --sequence tests/fixtures/camera-sequence.json --benchmark
+```
+
+Sequence JSON version 1 has `version: 1`, optional `fps` (24 by default), and
+`shots`, an ordered nonempty array of objects with nonempty `frames` arrays.
+Each camera frame supplies `position` (meters), `rotation` (unit xyzw quaternion),
+`verticalFov` and `shutterAngle` (radians), `focalLength` and `focusDistance`
+(meters), `fNumber` (0 for a pinhole), and `ev100` (manual exposure). Optional
+`bladeCount` and `tiltShift` use the scene Camera units. The app validates the
+entire track before initializing Vulkan. Each record drives exactly one rendered
+frame, with simulation held fixed. At the start of each shot the previous view
+equals the current view and temporal history resets.
+
+Export writes `000001.png`, etc., and `timings.csv` to a new or empty directory.
+CSV times are authored times (`(frame - 1) / fps`), not wall time. GPU spans are
+assigned by device submission frame and missing observations have blank cells.
+Benchmark mode uses the same track without any pixel readback or PNG encoding.
+It reports GPU span p50/p95 separately from export throughput. Use
+`python3 tests/support/mirror0_sequence.py PATH_TO_BINARY` for CPU-side CLI
+validation, and add `--gpu` for the Mirror-0 capture/history smoke.

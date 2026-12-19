@@ -2,7 +2,7 @@
 # Runnable executables (AGENTS.md §2).
 
 add_executable(kagami_mirror0 mirror0/main.cpp mirror0/capture.cpp mirror0/denoiser_dump.cpp
-    mirror0/fly_camera.cpp mirror0/perf.cpp)
+    mirror0/fly_camera.cpp mirror0/perf.cpp mirror0/sequence.cpp)
 target_link_libraries(kagami_mirror0 PRIVATE kagami::agent_mcp)
 target_compile_definitions(kagami_mirror0 PRIVATE
     KAGAMI_SHADER_DIR="${KAGAMI_SHADER_DIR}"

@@ -319,4 +319,25 @@ GpuStats Renderer::stats() const {
                     .scaleSampleFrames = {samples.begin(), samples.end()}};
 }
 
+std::optional<Renderer::FrameSpan> Renderer::frameSpan() const noexcept {
+    const auto passes = impl_->graph.passTimings();
+    if (passes.empty()) {
+        return std::nullopt;
+    }
+    auto earliest = passes.front().begin;
+    auto latest = passes.front().end;
+    for (const auto& p : passes) {
+        earliest = std::min(earliest, p.begin);
+        latest = std::max(latest, p.end);
+    }
+    if (latest < earliest) {
+        return std::nullopt;
+    }
+    return FrameSpan{impl_->graph.passTimingsFrame(), latest - earliest};
+}
+
+void Renderer::collectFrameTimings() {
+    impl_->graph.collectFrameTimings();
+}
+
 } // namespace kagami::renderer

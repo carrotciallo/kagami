@@ -334,6 +334,8 @@ public:
     /// Pass timings of the frame recycled by the last beginFrame() (kFramesInFlight frames
     /// before the current one), in submission order.
     [[nodiscard]] std::span<const PassTiming> passTimings() const noexcept;
+    /// Publish the retired slot after beginFrame(), without executing a new graph.
+    void collectFrameTimings();
     /// The device frame (rhi::Device::frameIndex()) whose passes passTimings() lists. Callers
     /// that pair timings with their own per-frame state match on it.
     [[nodiscard]] std::uint64_t passTimingsFrame() const noexcept;
