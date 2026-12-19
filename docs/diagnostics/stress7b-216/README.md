@@ -14,7 +14,7 @@ RGB-to-L conversion. Pixel-wise RMSE against the 256-frame image is
 The decrease supports undersampling as the dominant source of the broad
 speckling. A few dark marks remain visible at similar locations near the
 foreground column in higher accumulations; the images do not identify
-their cause. A matched flat-material control has not been run.
+their cause. The flat-material control below narrows the source.
 
 ![Latest-main full-scene 2-frame Low Converge repeat](main-low-2-sdr.png)
 
@@ -30,3 +30,25 @@ No renderer or default-budget change is part of this evidence branch. The
 recorded [stock 8 GB attempt](default-8gb-vulkan.log) on `a1888db` failed
 before its first frame: 1,042,634,816 + 37,748,928 > 1,073,741,824 bytes for
 acceleration structures. This is not stock-tier acceptance or a driver A/B.
+
+## Flat-material control
+
+One 256-frame Converge capture at `aee085c`, Low, on the same B390 / Mesa
+ANV 26.3.2 with the same 960 × 540 camera and EV100 10. In a local cooked
+asset copy, 200 stone model materials were made uniform (constant albedo,
+roughness, and metallic; no base-color, normal, or metal/rough maps).
+The scene, mesh files, and lamp model/emission were unchanged. This was
+a material-only asset change, not an engine patch; it used the same
+temporary diagnostic caps. The capture exited 0 with no core validation
+warnings/errors in the [raw log](flat-control-vulkan.log).
+[Full flat render](flat-control-256-sdr.png) · [telemetry](flat-control-telemetry.json).
+
+![Original and flat materials, with a matched upper-column crop](flat-control-comparison.png)
+
+The original material pattern is gone, but rows of small dark marks near
+the top of the foreground column remain at matching positions. The removed
+texture maps are not necessary to reproduce these marks. This does not
+establish whether geometry, visibility/shading, or another sampling effect
+is responsible; it is not grounds to close #216. A targeted next test would
+inspect primary hit/normal and shadow visibility at the marked pixels,
+rather than repeat the full accumulation series.
