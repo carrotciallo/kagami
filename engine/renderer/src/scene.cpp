@@ -313,17 +313,19 @@ Result<void> Renderer::Impl::writeEmitters(FrameSlot& slot, gpu::FrameConstants&
     const std::uint64_t entryBytes =
         alignUp(std::max<std::uint64_t>(emitterTable.entries.size() * sizeof(gpu::AliasEntry), 1),
                 kSectionAlignment);
+    const std::uint64_t meshOffset =
+        entryBytes + alignUp(std::max<std::uint64_t>(
+                                 emitterTable.triangles.size() * sizeof(gpu::EmissiveTriangle), 1),
+                             kSectionAlignment);
     const rhi::BufferHandle previousEmitters = slot.emitters;
-    if (auto r = reserveBuffer(
-            slot.emitters, slot.emittersCapacity,
-            rhi::BufferDesc{.size = entryBytes +
-                                    std::max<std::uint64_t>(emitterTable.triangles.size() *
-                                                                sizeof(gpu::EmissiveTriangle),
-                                                            1),
-                            .usage = rhi::BufferUsage::Storage,
-                            .location = rhi::MemoryLocation::Upload,
-                            .category = rhi::MemoryCategory::Staging,
-                            .debugName = "emitters"});
+    if (auto r =
+            reserveBuffer(slot.emitters, slot.emittersCapacity,
+                          rhi::BufferDesc{.size = meshOffset + emitterTable.meshEntries.size() *
+                                                                   sizeof(gpu::AliasEntry),
+                                          .usage = rhi::BufferUsage::Storage,
+                                          .location = rhi::MemoryLocation::Upload,
+                                          .category = rhi::MemoryCategory::Staging,
+                                          .debugName = "emitters"});
         !r) {
         return r;
     }
@@ -332,10 +334,15 @@ Result<void> Renderer::Impl::writeEmitters(FrameSlot& slot, gpu::FrameConstants&
         writeSection(emitterBytes, 0, std::span<const gpu::AliasEntry>(emitterTable.entries));
         writeSection(emitterBytes, entryBytes,
                      std::span<const gpu::EmissiveTriangle>(emitterTable.triangles));
+        if (emitterTable.twoLevel) {
+            writeSection(emitterBytes, meshOffset,
+                         std::span<const gpu::AliasEntry>(emitterTable.meshEntries));
+        }
         slot.emittersRebuild = emitterTable.rebuilds;
     }
     constants.emitters = device->bufferAddress(slot.emitters);
     constants.emissiveTriangles = constants.emitters + entryBytes;
+    constants.meshEmitters = emitterTable.twoLevel ? constants.emitters + meshOffset : 0;
     return {};
 }
 

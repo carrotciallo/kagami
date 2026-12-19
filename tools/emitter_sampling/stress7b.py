@@ -19,7 +19,7 @@ def read_triangles(path):
     points = [struct.unpack_from('<fff', data, offset + i * 48)
               for offset, count in [(page0, coarse), (page1, vertices - coarse)]
               for i in range(count)]
-    offset = page1 + (vertices - coarse)*48 + (mv-cmv)*4 + (mt-cmt)
+    offset = page1 + (vertices - coarse)*48 + (mv-cmv)*4 + 4*(mt-cmt)
     normals = []
     for a, b, c in struct.iter_unpack('<III', memoryview(data)[offset:offset+indices*4]):
         v = [points[b][k]-points[a][k] for k in range(3)]
@@ -32,8 +32,13 @@ def read_triangles(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('mesh', type=Path, help='manifest entry stress7b/mesh/10')
+    parser.add_argument('--dump-normals', type=Path, help='optional packed area vectors for flat_build.cpp')
     args = parser.parse_args()
     mesh = read_triangles(args.mesh)
+    if args.dump_normals:
+        with args.dump_normals.open('wb') as output:
+            for normal in mesh:
+                output.write(struct.pack('<fff', *normal))
     count = 400
     # Cooker stress7b.cpp: all 400 lamps share a model, scale, and emission.
     # Their yaw does not affect area. Therefore the flat instance marginal is

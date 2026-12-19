@@ -11,6 +11,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -33,6 +34,12 @@ struct BlasLevel {
     std::uint32_t graphIndex = 0; ///< This frame's Renderer::Impl::scratchBlas entry.
 };
 
+struct MeshEmitterWeights {
+    std::vector<gpu::AliasEntry> entries;
+    double area = 0.0;
+    std::array<double, 6> moment{};
+};
+
 /// A mesh: one device buffer holding vertices, indices, meshlet data and BLAS LOD index lists,
 /// plus a BLAS per LOD.
 struct MeshResource {
@@ -45,13 +52,16 @@ struct MeshResource {
     Vec3 boundsCenter; ///< Object-space AABB center: the back-to-front key of translucents.
     std::string name;
     /// Object-space positions and triangle list, kept for emissive-triangle power (emitters.cpp).
+    std::optional<MeshEmitterWeights> emitterWeights;
     std::vector<Vec3> positions;
     std::vector<std::uint32_t> indices;
 };
 
 /// Light selection tables (emitters.cpp), cached across frames while the emitter set is stable.
 struct EmitterTable {
-    std::vector<gpu::AliasEntry> entries; ///< lights, then emissive triangles.
+    std::vector<gpu::AliasEntry> entries;     ///< lights, then emissive triangles or instances.
+    std::vector<gpu::AliasEntry> meshEntries; ///< Shared per-mesh triangles in two-level mode.
+    bool twoLevel = false;
     std::vector<gpu::EmissiveTriangle> triangles;
     double power = 0.0; ///< Total power of the finite emitters.
     std::uint64_t key = 0;

@@ -28,6 +28,24 @@ class Alias:
         return i if rng.random() < self.threshold[i] else self.alias[i]
 
 
+
+def check_alias_residual():
+    # Each nonempty outer alias interval maps back to [0,1). Compose interval
+    # lengths analytically to check the same residual policy used by Slang.
+    outer = Alias([1, 2, 0, 7])
+    inner = Alias([0, 5, 3, 2])
+    joint = [[0.0] * len(inner.pdf) for _ in outer.pdf]
+    for slot, t in enumerate(outer.threshold):
+        for emitter, length in ((slot, t), (outer.alias[slot], 1 - t)):
+            if not length:
+                continue
+            for col, threshold in enumerate(inner.threshold):
+                per_bin = length / (len(outer.pdf) * len(inner.pdf))
+                joint[emitter][col] += per_bin * threshold
+                joint[emitter][inner.alias[col]] += per_bin * (1 - threshold)
+    assert all(math.isclose(mass, outer.pdf[i] * inner.pdf[j], abs_tol=1e-15)
+               for i, row in enumerate(joint) for j, mass in enumerate(row))
+
 def world_areas(mesh, scale):
     x, y, z = scale
     return [math.sqrt((a*y*z)**2 + (b*x*z)**2 + (c*x*y)**2) for a, b, c in mesh]
@@ -116,6 +134,7 @@ def main():
     args = parser.parse_args()
     if args.draws <= 0:
         parser.error('--draws must be positive')
+    check_alias_residual()
     rng = random.Random(251)
     for label, mesh_count, triangles, count in [('small proxy', 2, 384, 4),
                                                 ('repeated-mesh proxy', 20, 2000, 400)]:

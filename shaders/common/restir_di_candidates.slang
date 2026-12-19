@@ -33,9 +33,7 @@ uint selectEmitter(FrameConstants* frame, float pick)
     {
         return kDiLightNone;
     }
-    float y = saturate(pick / frame.finiteProbability) * float(frame.emitterCount);
-    uint index = min(uint(y), frame.emitterCount - 1);
-    return y - float(index) >= frame.emitters[index].threshold ? frame.emitters[index].alias : index;
+    return selectFiniteEmitter(frame, pick);
 }
 
 // A uniformly distributed point on the emissive triangle `index`, with its area pdf (selection
@@ -43,7 +41,8 @@ uint selectEmitter(FrameConstants* frame, float pick)
 DiSample presampleTriangle(FrameConstants* frame, uint index, float2 u, out float pdf)
 {
     pdf = 0.0;
-    EmissiveTriangle record = frame.emissiveTriangles[index - frame.lightCount];
+    float selection;
+    EmissiveTriangle record = resolveEmitterTriangle(frame, index, selection);
     EmitterTriangle t = loadEmitterTriangle(frame, record.instance, record.primitive);
     float3 edges = cross(t.p1 - t.p0, t.p2 - t.p0);
     float twiceArea = length(edges);
@@ -66,7 +65,7 @@ DiSample presampleTriangle(FrameConstants* frame, uint index, float2 u, out floa
     s.point = t.p0 * w.x + t.p1 * w.y + t.p2 * w.z;
     s.normal = packOctahedral(n);
     s.radiance = emitted;
-    pdf = frame.finiteProbability * frame.emitters[index].pdf * 2.0 / twiceArea;
+    pdf = selection * 2.0 / twiceArea;
     return s;
 }
 

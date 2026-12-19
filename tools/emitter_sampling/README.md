@@ -69,8 +69,26 @@ opaque emissive parts were BoomBox (6,036 triangles), Lantern (872, 1,248,
 3,274), and WaterBottle (4,510), with uniform scale on each model. Other models
 in this bundle had zero material emissive factor. Using the cooked areas and
 scene scales in the same comparison, the mesh-only payload was 318,800 → 191,420
-bytes, exact TV zero, Python flat build 8.79 ms, hierarchical cold 10.21 ms,
-and warm 0.004 ms. This scene has no reuse across those five parts, so expect
+bytes, exact TV zero, Python flat build 6.68 ms, hierarchical cold 7.62 ms,
+and warm 0.006 ms. This scene has no reuse across those five parts, so expect
 less gain and an extra sampling lookup after integration. The timings exclude
 the scene's unchanged analytic Spot and Rect finite lights, as well as the
 separately sampled directional light. GPU time and quality remain unmeasured.
+
+
+A separate C++ full flat build used 60,060,800 records, matching the Vose work
+and buffers but starting from precomputed object-space area vectors. Time was
+1,048 ms (236 ms weights/records and 813 ms alias), peak RSS ~2.02 GiB. Run from
+a scratch directory after adding `--dump-normals bench-normals.bin` to the cooked
+Stress-7b command, then compile `flat_build.cpp` with `c++ -O3 -std=c++20`. This
+does not time the full renderer or GPU upload. The hierarchy timings above are
+from Python and should not be compared as a C++ speedup.
+
+The experimental runtime switch is `kagami_mirror0 --two-level-emitters`;
+the default remains flat. The preview retains frame-slot upload buffers
+and does not claim the final device-local residency, warm instance-only
+renderer rebuild, 8 GB scene load, or GPU acceptance gates.
+
+Existing M1/R-DI quality assertions can exercise the alternate path without
+changing their scene or tolerances by running the corresponding cases of
+`kagami_renderer_gpu_tests` with `KAGAMI_TEST_TWO_LEVEL_EMITTERS=1`.

@@ -165,7 +165,8 @@ DiReservoir emptyReservoir()
 // Whether the emissive triangle with alias-table index `light` emits from both sides.
 bool doubleSidedTriangle(FrameConstants* frame, uint light)
 {
-    uint instance = frame.emissiveTriangles[light - frame.lightCount].instance;
+    float selection;
+    uint instance = resolveEmitterTriangle(frame, light, selection).instance;
     return (frame.materials[frame.instances[instance].material].flags & kMaterialDoubleSided) != 0;
 }
 
@@ -339,8 +340,8 @@ float lightSamplePdf(FrameConstants* frame, DiSample s, float3 x)
     if (s.light >= frame.lightCount)
     {
         // Presampled uniformly by area (restir_di_candidates.slang): already in the sample's measure.
-        float selection = frame.finiteProbability * frame.emitters[s.light].pdf;
-        EmissiveTriangle record = frame.emissiveTriangles[s.light - frame.lightCount];
+        float selection;
+        EmissiveTriangle record = resolveEmitterTriangle(frame, s.light, selection);
         EmitterTriangle t = loadEmitterTriangle(frame, record.instance, record.primitive);
         return selection * 2.0 / length(cross(t.p1 - t.p0, t.p2 - t.p0));
     }
