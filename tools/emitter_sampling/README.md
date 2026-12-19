@@ -61,3 +61,16 @@ alias or a correctly remapped conditional uniform from the chosen outer
 alias interval (with empty/end intervals handled); do not reuse the outer
 choice or either barycentric uniform as the inner draw without remapping.
 Update both sample generation and reverse PDF on BSDF hits together.
+
+## Actual Mirror-0 mesh emitters
+
+Checked the schema-6 cooked Mirror-0 bundle and scene transforms. The five
+opaque emissive parts were BoomBox (6,036 triangles), Lantern (872, 1,248,
+3,274), and WaterBottle (4,510), with uniform scale on each model. Other models
+in this bundle had zero material emissive factor. Using the cooked areas and
+scene scales in the same comparison, the mesh-only payload was 318,800 → 191,420
+bytes, exact TV zero, Python flat build 8.79 ms, hierarchical cold 10.21 ms,
+and warm 0.004 ms. This scene has no reuse across those five parts, so expect
+less gain and an extra sampling lookup after integration. The timings exclude
+the scene's unchanged analytic Spot and Rect finite lights, as well as the
+separately sampled directional light. GPU time and quality remain unmeasured.
