@@ -53,7 +53,7 @@ Exact joint TV 0.00560420; emission-only per-draw relative variance 0.00039109.
 On the same Fedora host, Python took 51.20 ms for the **one-lamp** flat
 conditional, 69.54 ms for hierarchical cold build, and 0.098 ms for a warm
 instance-only rebuild. These are not full flat rebuild or renderer timings.
-The run used about 89 MiB peak CPU RSS. Actual Mirror-0 and GPU gates remain.
+The run used about 89 MiB peak CPU RSS. GPU integration and gates remain.
 
 The current shader uses one uniform for finite alias selection and two for
 barycentrics. Integration needs another independent uniform for the inner
