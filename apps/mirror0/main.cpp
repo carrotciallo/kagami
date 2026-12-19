@@ -10,6 +10,7 @@
 //                  [--bloom X] [--flare X] [--glare X] [--vignette X] [--look aces|agx]
 //                  [--drt hdr500|hdr1000|hdr2000|hdr4000|hdr1000-rec2020|matched]
 //                  [--rr] [--capture DIR [--animate] [--pan X] [--dump-denoiser SEED]]
+//                  [--sequence TRACK.json (--out DIR | --benchmark)]
 //
 // --assets names a kagami_cook output holding the "mirror0" scene (default: the build tree's
 // cook of assets/mirror0, made by the kagami_mirror0_assets target). Re-cooking while the viewer
@@ -52,6 +53,7 @@
 #include "capture.hpp"
 #include "fly_camera.hpp"
 #include "perf.hpp"
+#include "sequence.hpp"
 
 #include <kagami/agent_mcp/session.hpp>
 #include <kagami/agent_mcp/stdio.hpp>
@@ -109,8 +111,11 @@ struct Options {
     std::string assets = KAGAMI_MIRROR0_ASSET_DIR;
     std::string shaders = KAGAMI_SHADER_DIR;
     std::string scene = "mirror0";
-    std::string capture;    ///< Gallery output directory; empty: no capture.
-    std::string dumpSeed;   ///< --capture: the denoiser dump's seed; empty: no dump.
+    std::string capture;  ///< Gallery output directory; empty: no capture.
+    std::string dumpSeed; ///< --capture: the denoiser dump's seed; empty: no dump.
+    std::string sequence;
+    std::string sequenceOutput;
+    bool benchmark = false;
     std::string cameraPath; ///< --perf: the camera path replayed for G-budget; empty: A4.
 };
 
@@ -214,6 +219,12 @@ template <typename T>
     if (arg == "--capture") {
         return &options.capture;
     }
+    if (arg == "--sequence") {
+        return &options.sequence;
+    }
+    if (arg == "--out") {
+        return &options.sequenceOutput;
+    }
     if (arg == "--camera-path") {
         return &options.cameraPath;
     }
@@ -308,6 +319,9 @@ constexpr float kMaxPanRate = 6.2831853F;
         if (bool* flag = flagOption(options, arg)) {
             *flag = true;
             consumed = false;
+        } else if (arg == "--benchmark") {
+            options.benchmark = true;
+            consumed = false;
         } else if (arg == "--perf") {
             options.perf = true;
             options.offscreen = true;
@@ -362,6 +376,21 @@ constexpr float kMaxPanRate = 6.2831853F;
         i += consumed ? 1 : 0;
     }
     options.offscreen = options.offscreen || !options.capture.empty();
+    if (options.sequence.empty()) {
+        if (options.benchmark || !options.sequenceOutput.empty()) {
+            return makeError(ErrorCode::InvalidArgument,
+                             "--out and --benchmark require --sequence");
+        }
+    } else {
+        if (options.benchmark == !options.sequenceOutput.empty() || options.mcp || options.perf ||
+            !options.capture.empty() || options.frames != 0 || options.hdr || options.animate ||
+            options.pan != 0.0F || !options.cameraPath.empty()) {
+            return makeError(ErrorCode::InvalidArgument,
+                             "--sequence requires exactly one of --out or --benchmark, and no "
+                             "other playback mode");
+        }
+        options.offscreen = true;
+    }
     return options;
 }
 
@@ -619,6 +648,19 @@ void replay(agent_mcp::Session& session, std::span<const runtime::Camera> path,
 }
 
 [[nodiscard]] Result<void> run(const Options& options) {
+    std::optional<mirror0::Sequence> sequence;
+    if (!options.sequence.empty()) {
+        auto loadedSequence = mirror0::loadSequence(options.sequence);
+        if (!loadedSequence) {
+            return std::unexpected(loadedSequence.error());
+        }
+        sequence = std::move(*loadedSequence);
+        if (!options.benchmark) {
+            if (auto prepared = mirror0::prepareSequenceOutput(options.sequenceOutput); !prepared) {
+                return prepared;
+            }
+        }
+    }
     auto viewer = setUp(options);
     if (!viewer) {
         return std::unexpected(viewer.error());
@@ -644,6 +686,10 @@ void replay(agent_mcp::Session& session, std::span<const runtime::Camera> path,
     session.setPost(options.bloom, options.flare, options.glare, options.vignette);
     session.setTransport(options.subsurface, options.ultraTransmission);
     session.setLook(options.look);
+    if (sequence) {
+        return mirror0::playSequence(*sequence, options.sequenceOutput, session, *v.renderer,
+                                     *v.device);
+    }
     auto loaded = setUpPerf(session, options);
     if (!loaded) {
         return std::unexpected(loaded.error());
@@ -701,8 +747,9 @@ int main(int argc, char** argv) {
         kagami::logError("{}", options.error().message);
         return 2;
     }
-    if (options->offscreen && options->frames == 0 && !options->mcp && options->capture.empty()) {
-        kagami::logError("--offscreen needs --frames, --mcp or --capture");
+    if (options->offscreen && options->frames == 0 && !options->mcp && options->capture.empty() &&
+        options->sequence.empty()) {
+        kagami::logError("--offscreen needs --frames, --mcp, --capture or --sequence");
         return 2;
     }
     if (!options->cameraPath.empty() && !options->perf) {
