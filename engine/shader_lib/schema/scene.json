@@ -292,6 +292,7 @@
       {"name": "tasks", "type": "address", "pointee": "TaskItem", "doc": "TaskItem[]"},
       {"name": "emitters", "type": "address", "pointee": "AliasEntry", "doc": "AliasEntry[emitterCount]"},
       {"name": "emissiveTriangles", "type": "address", "pointee": "EmissiveTriangle", "doc": "EmissiveTriangle[emitterCount - lightCount]"},
+      {"name": "meshEmitters", "type": "address", "pointee": "AliasEntry", "doc": "Shared conditional alias entries; null in flat mode."},
       {"name": "sky", "type": "address", "pointee": "SkyRecord", "doc": "Valid with kFrameAtmosphere."},
       {"name": "decals", "type": "address", "pointee": "DecalRecord", "doc": "DecalRecord[decalCount], applied in list order (later on top)."},
       {"name": "environment", "type": "float3", "doc": "Uniform environment radiance, linear Rec.2020 nits."},

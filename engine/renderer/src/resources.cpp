@@ -71,6 +71,7 @@ Renderer::Impl::~Impl() {
     for (const PendingBuffer& p : pendingBuffers) {
         device->destroyBuffer(p.staging);
     }
+    device->destroyBuffer(emitterTable.meshTable);
     for (const PendingImage& p : pendingImages) {
         device->destroyBuffer(p.staging);
     }

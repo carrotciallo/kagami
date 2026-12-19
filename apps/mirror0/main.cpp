@@ -88,6 +88,7 @@ struct Options {
     bool offscreen = false;
     bool mcp = false;
     bool hdr = false;
+    bool twoLevelEmitters = false;
     bool perf = false;        ///< A4 measurement: implies --offscreen.
     bool rr = false;          ///< Request native-resolution ray reconstruction.
     bool animate = false;     ///< --capture: Temporal frames tick the simulation.
@@ -182,6 +183,9 @@ template <typename T>
 
 /// The boolean field a valueless option sets, or null.
 [[nodiscard]] bool* flagOption(Options& options, std::string_view arg) {
+    if (arg == "--two-level-emitters") {
+        return &options.twoLevelEmitters;
+    }
     if (arg == "--offscreen") {
         return &options.offscreen;
     }
@@ -397,8 +401,10 @@ struct Viewer {
     if (!device) {
         return std::unexpected(device.error());
     }
-    auto renderer = renderer::Renderer::create(
-        **device, {.shaderDirectory = options.shaders, .fogGrid = options.fogGrid});
+    auto renderer =
+        renderer::Renderer::create(**device, {.shaderDirectory = options.shaders,
+                                              .fogGrid = options.fogGrid,
+                                              .twoLevelEmitters = options.twoLevelEmitters});
     if (!renderer) {
         return std::unexpected(renderer.error());
     }

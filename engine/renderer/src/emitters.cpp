@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstdint>
 #include <span>
+#include <unordered_map>
 #include <vector>
 
 namespace kagami::renderer {
@@ -90,6 +91,48 @@ void buildAliasTable(std::span<const float> weights, double total,
     }
 }
 
+MeshEmitterWeights makeMeshWeights(const MeshResource& mesh) {
+    MeshEmitterWeights result;
+    std::vector<float> areas;
+    areas.reserve(mesh.triangleCount);
+    for (std::uint32_t t = 0; t < mesh.triangleCount; ++t) {
+        const Vec3& p0 = mesh.positions[mesh.indices[3 * t]];
+        const Vec3& p1 = mesh.positions[mesh.indices[(3 * t) + 1]];
+        const Vec3& p2 = mesh.positions[mesh.indices[(3 * t) + 2]];
+        const Vec3 a = cross(p1 - p0, p2 - p0) * 0.5F;
+        const float area = length(a);
+        areas.push_back(area);
+        result.area += area;
+        if (area > 0.0F) {
+            result.moment[0] += static_cast<double>(a.x) * a.x / area;
+            result.moment[1] += static_cast<double>(a.y) * a.y / area;
+            result.moment[2] += static_cast<double>(a.z) * a.z / area;
+            result.moment[3] += static_cast<double>(a.x) * a.y / area;
+            result.moment[4] += static_cast<double>(a.x) * a.z / area;
+            result.moment[5] += static_cast<double>(a.y) * a.z / area;
+        }
+    }
+    if (result.area > 0.0) {
+        buildAliasTable(areas, result.area, result.entries);
+    } else {
+        result.entries.resize(mesh.triangleCount);
+    }
+    return result;
+}
+
+float approximateWorldArea(const MeshEmitterWeights& mesh, const gpu::Float3x4& transform) {
+    const Vec3 x = linearPart(transform, {1, 0, 0});
+    const Vec3 y = linearPart(transform, {0, 1, 0});
+    const Vec3 z = linearPart(transform, {0, 0, 1});
+    const Vec3 cx = cross(y, z);
+    const Vec3 cy = cross(z, x);
+    const Vec3 cz = cross(x, y);
+    const auto& m = mesh.moment;
+    const double moment = m[0] * dot(cx, cx) + m[1] * dot(cy, cy) + m[2] * dot(cz, cz) +
+                          2.0 * (m[3] * dot(cx, cy) + m[4] * dot(cx, cz) + m[5] * dot(cy, cz));
+    return static_cast<float>(std::sqrt(std::max(mesh.area * moment, 0.0)));
+}
+
 } // namespace
 
 void Renderer::Impl::rebuildEmitterTable(std::span<const gpu::InstanceRecord> instanceRecords,
@@ -102,7 +145,12 @@ void Renderer::Impl::rebuildEmitterTable(std::span<const gpu::InstanceRecord> in
     weights.clear();
     auto& triangles = emitterTable.triangles;
     triangles.clear();
-    triangles.reserve(triangleCount);
+    std::unordered_map<std::uint32_t, std::uint32_t> shared;
+    std::vector<MeshId> roster;
+    std::uint32_t meshEntries = 0;
+    if (!emitterTable.twoLevel) {
+        triangles.reserve(triangleCount);
+    }
     double total = 0.0;
     for (const gpu::LightRecord& light : lights) {
         weights.push_back(lightPower(light));
@@ -113,10 +161,26 @@ void Renderer::Impl::rebuildEmitterTable(std::span<const gpu::InstanceRecord> in
         if (record.emitter == gpu::kInvalidInstance) {
             continue;
         }
-        const MeshResource& mesh = *meshes.get(instanceDescs[i].mesh);
+        MeshResource& mesh = *meshes.get(instanceDescs[i].mesh);
         const gpu::MaterialRecord& material = materials.get(instanceDescs[i].material)->record;
         const float sides = (material.flags & gpu::kMaterialDoubleSided) != 0 ? 2.0F : 1.0F;
         const float radiance = emitterLuminance(material) * sides * kPi;
+        if (emitterTable.twoLevel) {
+            if (!mesh.emitterWeights) {
+                mesh.emitterWeights = makeMeshWeights(mesh);
+            }
+            const auto [it, inserted] = shared.try_emplace(record.mesh, meshEntries);
+            if (inserted) {
+                roster.push_back(instanceDescs[i].mesh);
+                meshEntries += mesh.triangleCount;
+            }
+            triangles.push_back(gpu::EmissiveTriangle{.instance = static_cast<std::uint32_t>(i),
+                                                      .primitive = it->second});
+            weights.push_back(radiance *
+                              approximateWorldArea(*mesh.emitterWeights, record.objectToWorld));
+            total += weights.back();
+            continue;
+        }
         for (std::uint32_t t = 0; t < mesh.triangleCount; ++t) {
             const Vec3& p0 = mesh.positions[mesh.indices[(3 * t) + 0]];
             const Vec3& p1 = mesh.positions[mesh.indices[(3 * t) + 1]];
@@ -128,6 +192,17 @@ void Renderer::Impl::rebuildEmitterTable(std::span<const gpu::InstanceRecord> in
             weights.push_back(radiance * 0.5F * length(cross(e1, e2)));
             total += weights.back();
         }
+    }
+    if (roster != emitterTable.meshRoster) {
+        emitterTable.meshRoster = std::move(roster);
+        emitterTable.meshEntries.clear();
+        emitterTable.meshEntries.reserve(meshEntries);
+        for (const MeshId id : emitterTable.meshRoster) {
+            const auto& entries = meshes.get(id)->emitterWeights->entries;
+            emitterTable.meshEntries.insert(emitterTable.meshEntries.end(), entries.begin(),
+                                            entries.end());
+        }
+        emitterTable.meshTableDirty = true;
     }
     emitterTable.power = total;
     if (total > 0.0) {
