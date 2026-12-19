@@ -114,6 +114,8 @@ MeshEmitterWeights makeMeshWeights(const MeshResource& mesh) {
     }
     if (result.area > 0.0) {
         buildAliasTable(areas, result.area, result.entries);
+    } else {
+        result.entries.resize(mesh.triangleCount);
     }
     return result;
 }
@@ -143,8 +145,9 @@ void Renderer::Impl::rebuildEmitterTable(std::span<const gpu::InstanceRecord> in
     weights.clear();
     auto& triangles = emitterTable.triangles;
     triangles.clear();
-    emitterTable.meshEntries.clear();
     std::unordered_map<std::uint32_t, std::uint32_t> shared;
+    std::vector<MeshId> roster;
+    std::uint32_t meshEntries = 0;
     if (!emitterTable.twoLevel) {
         triangles.reserve(triangleCount);
     }
@@ -166,12 +169,10 @@ void Renderer::Impl::rebuildEmitterTable(std::span<const gpu::InstanceRecord> in
             if (!mesh.emitterWeights) {
                 mesh.emitterWeights = makeMeshWeights(mesh);
             }
-            const auto [it, inserted] = shared.try_emplace(
-                record.mesh, static_cast<std::uint32_t>(emitterTable.meshEntries.size()));
+            const auto [it, inserted] = shared.try_emplace(record.mesh, meshEntries);
             if (inserted) {
-                const auto& entries = mesh.emitterWeights->entries;
-                emitterTable.meshEntries.insert(emitterTable.meshEntries.end(), entries.begin(),
-                                                entries.end());
+                roster.push_back(instanceDescs[i].mesh);
+                meshEntries += mesh.triangleCount;
             }
             triangles.push_back(gpu::EmissiveTriangle{.instance = static_cast<std::uint32_t>(i),
                                                       .primitive = it->second});
@@ -191,6 +192,17 @@ void Renderer::Impl::rebuildEmitterTable(std::span<const gpu::InstanceRecord> in
             weights.push_back(radiance * 0.5F * length(cross(e1, e2)));
             total += weights.back();
         }
+    }
+    if (roster != emitterTable.meshRoster) {
+        emitterTable.meshRoster = std::move(roster);
+        emitterTable.meshEntries.clear();
+        emitterTable.meshEntries.reserve(meshEntries);
+        for (const MeshId id : emitterTable.meshRoster) {
+            const auto& entries = meshes.get(id)->emitterWeights->entries;
+            emitterTable.meshEntries.insert(emitterTable.meshEntries.end(), entries.begin(),
+                                            entries.end());
+        }
+        emitterTable.meshTableDirty = true;
     }
     emitterTable.power = total;
     if (total > 0.0) {

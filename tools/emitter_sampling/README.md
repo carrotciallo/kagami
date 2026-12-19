@@ -85,9 +85,12 @@ does not time the full renderer or GPU upload. The hierarchy timings above are
 from Python and should not be compared as a C++ speedup.
 
 The experimental runtime switch is `kagami_mirror0 --two-level-emitters`;
-the default remains flat. The preview retains frame-slot upload buffers
-and does not claim the final device-local residency, warm instance-only
-renderer rebuild, 8 GB scene load, or GPU acceptance gates.
+the default remains flat. The nested mesh conditionals are stored in one
+persistent device-local buffer, uploaded through the existing upload/publish
+passes only when the ordered unique emissive mesh roster changes. The
+outer alias and instance registry remain frame-slot uploads; transforms
+or material intensity rebuild only those arrays. This does not establish
+that the complete scene fits the stock 8 GB budget.
 
 Existing M1/R-DI quality assertions can exercise the alternate path without
 changing their scene or tolerances by running the corresponding cases of

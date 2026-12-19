@@ -25,8 +25,9 @@ constexpr auto kAllShaders = rg::ShaderStages::Task | rg::ShaderStages::Mesh |
 }
 
 struct UploadIds {
-    std::vector<rg::BufferId> buffers;   ///< Parallel to Impl::pendingBuffers.
-    std::vector<rg::TextureId> textures; ///< Parallel to Impl::pendingImages.
+    std::vector<rg::BufferId> buffers;     ///< All copied buffers, for publication.
+    std::vector<rg::BufferId> blasBuffers; ///< Only geometry inputs read by BLAS builds.
+    std::vector<rg::TextureId> textures;   ///< Parallel to Impl::pendingImages.
 };
 
 [[nodiscard]] UploadIds declareCopies(Renderer::Impl& r) {
@@ -72,7 +73,16 @@ struct UploadIds {
     for (rg::TextureId& t : ids.textures) {
         t = pass.write(t, rg::Access::TransferDst);
     }
+    std::size_t queuedIndex = 0;
+    std::size_t copiedIndex = ids.buffers.size();
     ids.buffers.insert(ids.buffers.end(), copied.begin(), copied.end());
+    for (const PendingBuffer& buffer : r.pendingBuffers) {
+        const rg::BufferId id =
+            ids.buffers[buffer.staging.isValid() ? queuedIndex++ : copiedIndex++];
+        if (buffer.blasInput) {
+            ids.blasBuffers.push_back(id);
+        }
+    }
     return ids;
 }
 
@@ -275,7 +285,7 @@ std::span<const rg::AccelerationStructureId> Renderer::Impl::declareUploads() {
         }
     }
     if (!pendingBlas.empty()) {
-        declareBlasBuilds(*this, uploads.buffers, scratchBlas);
+        declareBlasBuilds(*this, uploads.blasBuffers, scratchBlas);
     }
     if (!compactions.empty()) {
         declareCompactions(*this, scratchBlas);

@@ -61,6 +61,9 @@ struct MeshResource {
 struct EmitterTable {
     std::vector<gpu::AliasEntry> entries;     ///< lights, then emissive triangles or instances.
     std::vector<gpu::AliasEntry> meshEntries; ///< Shared per-mesh triangles in two-level mode.
+    std::vector<MeshId> meshRoster;
+    rhi::BufferHandle meshTable;
+    bool meshTableDirty = false;
     bool twoLevel = false;
     std::vector<gpu::EmissiveTriangle> triangles;
     double power = 0.0; ///< Total power of the finite emitters.
@@ -124,9 +127,10 @@ struct ImageResource {
 
 /// Host data waiting for the next frame's upload pass.
 struct PendingBuffer {
-    rhi::BufferHandle staging; ///< Invalid once flushUploads() copied it; the BLAS build remains.
+    rhi::BufferHandle staging; ///< Invalid once flushUploads() copied it; publish remains.
     rhi::BufferHandle target;
     std::uint64_t size = 0;
+    bool blasInput = true;
 };
 
 struct PendingImage {
