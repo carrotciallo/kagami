@@ -37,3 +37,27 @@ Before renderer integration, validate the proposal against cooked scene inputs.
 Then compare Stress-7b walk staging, CPU rebuild, GPU frame-span and completion
 interval, plus Mirror-0 GPU cost and the R-DI/M1 quality gates. No GPU behavior
 or defaults are changed here.
+
+## Actual full Stress-7b emissive mesh
+
+Run `python3 tools/emitter_sampling/stress7b.py COOKED_MESH` with the schema-6 mesh
+whose manifest entry is `stress7b/mesh/10`. The full fixture has 400 instances
+of that same lamp, all with the same emission and scale (0.25, 0.34, 0.25)
+and varying yaw. Rotation preserves area, so comparing one exact conditional
+gives the joint TV for all 400 identical instance marginals; no 60-million-entry
+CPU allocation is necessary for the distribution comparison.
+
+Measured 150,152 triangles/lamp, 60,060,800 in the flat table. Estimated packed
+bytes: 1,201,216,000 flat per slot and 1,813,024 hierarchical (99.85% smaller).
+Exact joint TV 0.00560420; emission-only per-draw relative variance 0.00039109.
+On the same Fedora host, Python took 51.20 ms for the **one-lamp** flat
+conditional, 69.54 ms for hierarchical cold build, and 0.098 ms for a warm
+instance-only rebuild. These are not full flat rebuild or renderer timings.
+The run used about 89 MiB peak CPU RSS. Actual Mirror-0 and GPU gates remain.
+
+The current shader uses one uniform for finite alias selection and two for
+barycentrics. Integration needs another independent uniform for the inner
+alias or a correctly remapped conditional uniform from the chosen outer
+alias interval (with empty/end intervals handled); do not reuse the outer
+choice or either barycentric uniform as the inner draw without remapping.
+Update both sample generation and reverse PDF on BSDF hits together.
