@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "../../apps/mirror0/sequence.hpp"
+#include "sequence.hpp"
 
 #include <doctest/doctest.h>
 

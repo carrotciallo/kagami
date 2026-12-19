@@ -187,6 +187,9 @@ template <typename T>
 
 /// The boolean field a valueless option sets, or null.
 [[nodiscard]] bool* flagOption(Options& options, std::string_view arg) {
+    if (arg == "--benchmark") {
+        return &options.benchmark;
+    }
     if (arg == "--offscreen") {
         return &options.offscreen;
     }
@@ -309,6 +312,25 @@ constexpr float kMaxPanRate = 6.2831853F;
     return std::nullopt;
 }
 
+[[nodiscard]] Result<Options> validatePlayback(Options options) {
+    if (options.sequence.empty()) {
+        if (options.benchmark || !options.sequenceOutput.empty()) {
+            return makeError(ErrorCode::InvalidArgument,
+                             "--out and --benchmark require --sequence");
+        }
+    } else {
+        if (options.benchmark == !options.sequenceOutput.empty() || options.mcp || options.perf ||
+            !options.capture.empty() || options.frames != 0 || options.hdr || options.animate ||
+            options.pan != 0.0F || !options.cameraPath.empty()) {
+            return makeError(ErrorCode::InvalidArgument,
+                             "--sequence requires exactly one of --out or --benchmark, and no "
+                             "other playback mode");
+        }
+        options.offscreen = true;
+    }
+    return options;
+}
+
 [[nodiscard]] Result<Options> parseOptions(std::span<const char* const> args) {
     Options options;
     for (std::size_t i = 1; i < args.size(); ++i) {
@@ -318,9 +340,6 @@ constexpr float kMaxPanRate = 6.2831853F;
         bool valid = true;
         if (bool* flag = flagOption(options, arg)) {
             *flag = true;
-            consumed = false;
-        } else if (arg == "--benchmark") {
-            options.benchmark = true;
             consumed = false;
         } else if (arg == "--perf") {
             options.perf = true;
@@ -376,22 +395,7 @@ constexpr float kMaxPanRate = 6.2831853F;
         i += consumed ? 1 : 0;
     }
     options.offscreen = options.offscreen || !options.capture.empty();
-    if (options.sequence.empty()) {
-        if (options.benchmark || !options.sequenceOutput.empty()) {
-            return makeError(ErrorCode::InvalidArgument,
-                             "--out and --benchmark require --sequence");
-        }
-    } else {
-        if (options.benchmark == !options.sequenceOutput.empty() || options.mcp || options.perf ||
-            !options.capture.empty() || options.frames != 0 || options.hdr || options.animate ||
-            options.pan != 0.0F || !options.cameraPath.empty()) {
-            return makeError(ErrorCode::InvalidArgument,
-                             "--sequence requires exactly one of --out or --benchmark, and no "
-                             "other playback mode");
-        }
-        options.offscreen = true;
-    }
-    return options;
+    return validatePlayback(std::move(options));
 }
 
 struct Viewer {
@@ -647,49 +651,26 @@ void replay(agent_mcp::Session& session, std::span<const runtime::Camera> path,
     session.setViewPose(pose(frame), pose(frame == 0 ? 0 : frame - 1));
 }
 
-[[nodiscard]] Result<void> run(const Options& options) {
-    std::optional<mirror0::Sequence> sequence;
-    if (!options.sequence.empty()) {
-        auto loadedSequence = mirror0::loadSequence(options.sequence);
-        if (!loadedSequence) {
-            return std::unexpected(loadedSequence.error());
-        }
-        sequence = std::move(*loadedSequence);
-        if (!options.benchmark) {
-            if (auto prepared = mirror0::prepareSequenceOutput(options.sequenceOutput); !prepared) {
-                return prepared;
-            }
+[[nodiscard]] Result<mirror0::Sequence> prepareSequence(const Options& options) {
+    if (options.sequence.empty()) {
+        return mirror0::Sequence{};
+    }
+    auto sequence = mirror0::loadSequence(options.sequence);
+    if (sequence && !options.benchmark) {
+        if (auto prepared = mirror0::prepareSequenceOutput(options.sequenceOutput); !prepared) {
+            return std::unexpected(prepared.error());
         }
     }
-    auto viewer = setUp(options);
-    if (!viewer) {
-        return std::unexpected(viewer.error());
-    }
-    Viewer& v = **viewer;
-    const agent_mcp::Policy policy{};
-    agent_mcp::Session session({.device = v.device.get(),
-                                .renderer = v.renderer.get(),
-                                .world = &v.world,
-                                .assets = &v.assets,
-                                .builder = &v.builder},
-                               policy);
-    session.setRayReconstruction(options.rr);
-    if (!options.capture.empty()) {
-        return capture(v, session, options);
-    }
+    return sequence;
+}
+
+[[nodiscard]] Result<void> runLoop(Viewer& v, agent_mcp::Session& session,
+                                   const agent_mcp::Policy& policy, const Options& options) {
     std::optional<agent_mcp::StdioTransport> transport;
     if (options.mcp) {
         transport.emplace(policy.maxMessageBytes);
     }
     mirror0::PerfRecorder perf;
-    session.setGiRate(options.giRate);
-    session.setPost(options.bloom, options.flare, options.glare, options.vignette);
-    session.setTransport(options.subsurface, options.ultraTransmission);
-    session.setLook(options.look);
-    if (sequence) {
-        return mirror0::playSequence(*sequence, options.sequenceOutput, session, *v.renderer,
-                                     *v.device);
-    }
     auto loaded = setUpPerf(session, options);
     if (!loaded) {
         return std::unexpected(loaded.error());
@@ -735,6 +716,38 @@ void replay(agent_mcp::Session& session, std::span<const runtime::Camera> path,
     }
     return perf.report(v.renderer->stats(), v.device->adapter(),
                        path.empty() ? mirror0::kA4Gate : mirror0::kGBudgetGate);
+}
+
+[[nodiscard]] Result<void> run(const Options& options) {
+    auto sequence = prepareSequence(options);
+    if (!sequence) {
+        return std::unexpected(sequence.error());
+    }
+    auto viewer = setUp(options);
+    if (!viewer) {
+        return std::unexpected(viewer.error());
+    }
+    Viewer& v = **viewer;
+    const agent_mcp::Policy policy{};
+    agent_mcp::Session session({.device = v.device.get(),
+                                .renderer = v.renderer.get(),
+                                .world = &v.world,
+                                .assets = &v.assets,
+                                .builder = &v.builder},
+                               policy);
+    session.setRayReconstruction(options.rr);
+    if (!options.capture.empty()) {
+        return capture(v, session, options);
+    }
+    session.setGiRate(options.giRate);
+    session.setPost(options.bloom, options.flare, options.glare, options.vignette);
+    session.setTransport(options.subsurface, options.ultraTransmission);
+    session.setLook(options.look);
+    if (!options.sequence.empty()) {
+        return mirror0::playSequence(*sequence, options.sequenceOutput, session, *v.renderer,
+                                     *v.device);
+    }
+    return runLoop(v, session, policy, options);
 }
 
 } // namespace
