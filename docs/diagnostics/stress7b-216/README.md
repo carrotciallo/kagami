@@ -3,7 +3,7 @@
 Full 20,000-instance Stress-7b cooked v6 bundle, stock scene camera at tick 0,
 Intel Arc B390 (PTL), Mesa ANV 26.3.2, Vulkan core validation, 960 × 540 SDR,
 EV100 10, Mirror-0 `view_capture` in Converge mode. Original accumulation
-series from `a1888db` used the app default quality. The single repeat used
+series from `a1888db` used the app default quality (`high`). The single repeat used
 `--quality low` on main `aee085c` with the same assets and capture parameters.
 
 ![Same shaded crop at 2, 16, 64, and 256 frames](accumulation-crops.png)
@@ -21,8 +21,9 @@ their cause. The flat-material control below narrows the source.
 The repeat exited 0; its PNG is byte-identical to the earlier 2-frame PNG
 (SHA-256 `1e5c33d32657365dcb9614d33c07e23001308c39adaf7d0d3f2092bafee46423`). The raw [series](original-series-vulkan.log)
 and [repeat](main-low-vulkan.log) logs report core validation and emit no
-warnings/errors. This is not GPU-assisted validation. Capture telemetry is
-preserved in [JSON](capture-telemetry.json).
+warnings/errors. This is not GPU-assisted validation. Capture telemetry is preserved in [JSON](capture-telemetry.json); note that
+`p95`, `p99`, and `max` all saturate at `1621.18` nits in the 16/64/256-frame
+captures (and `p95`/`p99` do at 2 frames).
 
 Both successful full captures used an isolated **local diagnostic** app
 build with Geometry/Textures/AS/Transient/Staging limits of 2/4/3/4/7 GiB.
@@ -42,6 +43,8 @@ a material-only asset change, not an engine patch; it used the same
 temporary diagnostic caps. The capture exited 0 with no core validation
 warnings/errors in the [raw log](flat-control-vulkan.log).
 [Full flat render](flat-control-256-sdr.png) · [telemetry](flat-control-telemetry.json).
+Replacing the stone textures raised median luminance (`p50`) from `122.04` to
+`343.32` nits (~2.8× brighter overall).
 
 ![Original and flat materials, with a matched upper-column crop](flat-control-comparison.png)
 
