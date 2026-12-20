@@ -215,29 +215,58 @@ EmissiveTriangle resolveEmitterTriangle(FrameConstants* frame, uint id, out floa
     return emitter;
 }
 
-uint selectFiniteEmitter(FrameConstants* frame, float x)
+struct SelectedEmitter
 {
+    uint id;                   // Logical light or emissive-triangle alias ID.
+    EmissiveTriangle triangle; // (instance, primitive) when id >= frame.lightCount.
+    float selection;           // Full finite selection probability when id >= frame.lightCount.
+};
+
+SelectedEmitter selectFiniteEmitter(FrameConstants* frame, float x)
+{
+    SelectedEmitter result;
+    result.triangle.instance = 0;
+    result.triangle.primitive = 0;
+    result.selection = 0.0;
+
     float y = saturate(x / frame.finiteProbability) * float(frame.emitterCount);
     uint index = min(uint(y), frame.emitterCount - 1);
     AliasEntry entry = frame.emitters[index];
-    float f = min(y - float(index), 0.99999994);
+    float f = clamp(y - float(index), 0.0, 0.99999994);
     bool keep = f < entry.threshold;
     index = keep ? index : entry.alias;
-    if (frame.meshEmitters == nullptr || index < frame.lightCount)
-        return index;
+    result.id = index;
+    if (index < frame.lightCount)
+    {
+        return result;
+    }
+    if (frame.meshEmitters == nullptr)
+    {
+        result.triangle = frame.emissiveTriangles[index - frame.lightCount];
+        result.selection = frame.finiteProbability * frame.emitters[index].pdf;
+        return result;
+    }
 
     // Each alias interval is uniform conditional on the returned emitter; remap the
     // residual to select a mesh triangle without consuming the barycentric uniforms.
+    // saturate() guards rounding near threshold 0/1; note that the alias branch loses
+    // fp32 mantissa precision when threshold is very close to 1.
+    float outerPdf = frame.emitters[index].pdf;
     float residual = keep ? f / entry.threshold
                           : (f - entry.threshold) / (1.0 - entry.threshold);
     EmissiveTriangle emitter = frame.emissiveTriangles[index - frame.lightCount];
     InstanceRecord instance = frame.instances[emitter.instance];
     uint count = frame.meshes[instance.mesh].triangleCount;
-    float z = min(residual, 0.99999994) * float(count);
+    float z = min(saturate(residual), 0.99999994) * float(count);
     uint inner = min(uint(z), count - 1);
     AliasEntry conditional = frame.meshEmitters[emitter.primitive + inner];
     uint primitive = z - float(inner) < conditional.threshold ? inner : conditional.alias;
-    return frame.lightCount + instance.emitter + primitive;
+    result.id = frame.lightCount + instance.emitter + primitive;
+    result.triangle.instance = emitter.instance;
+    result.triangle.primitive = primitive;
+    result.selection = frame.finiteProbability * outerPdf *
+                       frame.meshEmitters[emitter.primitive + primitive].pdf;
+    return result;
 }
 
 // Selection probability of lights[index].
@@ -308,15 +337,14 @@ LightSample sampleEmitters(FrameConstants* frame, float3 p, float3 u, out uint k
         {
             return none;
         }
-        index = selectFiniteEmitter(frame, x);
+        SelectedEmitter picked = selectFiniteEmitter(frame, x);
+        index = picked.id;
         if (index >= frame.lightCount)
         {
             kind = kEmitterTriangle;
-            float selection;
-            EmissiveTriangle emitter = resolveEmitterTriangle(frame, index, selection);
-            LightSample ls = sampleEmissiveTriangle(frame, emitter, p, u.yz);
-            ls.value /= selection;
-            ls.pdf *= selection;
+            LightSample ls = sampleEmissiveTriangle(frame, picked.triangle, p, u.yz);
+            ls.value /= picked.selection;
+            ls.pdf *= picked.selection;
             return ls;
         }
     }

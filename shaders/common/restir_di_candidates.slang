@@ -16,34 +16,39 @@ import "common/trace.slang";
 
 // §4.1 emitter selection: a lights[] index, an alias-table index (>= lightCount) of an emissive
 // triangle, kDiLightSky, or kDiLightNone when nothing can be selected.
-uint selectEmitter(FrameConstants* frame, float pick)
+SelectedEmitter selectEmitter(FrameConstants* frame, float pick)
 {
+    SelectedEmitter none;
+    none.triangle.instance = 0;
+    none.triangle.primitive = 0;
+    none.selection = 0.0;
     if (pick < frame.directionalProbability)
     {
-        return min(uint(pick / frame.directionalProbability * float(frame.directionalCount)),
-                   frame.directionalCount - 1);
+        none.id = min(uint(pick / frame.directionalProbability * float(frame.directionalCount)),
+                      frame.directionalCount - 1);
+        return none;
     }
     pick -= frame.directionalProbability;
     if (pick < frame.skyProbability)
     {
-        return kDiLightSky;
+        none.id = kDiLightSky;
+        return none;
     }
     pick -= frame.skyProbability;
     if (frame.finiteProbability <= 0.0 || frame.emitterCount == 0)
     {
-        return kDiLightNone;
+        none.id = kDiLightNone;
+        return none;
     }
     return selectFiniteEmitter(frame, pick);
 }
 
-// A uniformly distributed point on the emissive triangle `index`, with its area pdf (selection
+// A uniformly distributed point on the selected emissive triangle, with its area pdf (selection
 // included). Area sampling needs no receiver, so the whole sample is presampled once per tile.
-DiSample presampleTriangle(FrameConstants* frame, uint index, float2 u, out float pdf)
+DiSample presampleTriangle(FrameConstants* frame, SelectedEmitter picked, float2 u, out float pdf)
 {
     pdf = 0.0;
-    float selection;
-    EmissiveTriangle record = resolveEmitterTriangle(frame, index, selection);
-    EmitterTriangle t = loadEmitterTriangle(frame, record.instance, record.primitive);
+    EmitterTriangle t = loadEmitterTriangle(frame, picked.triangle.instance, picked.triangle.primitive);
     float3 edges = cross(t.p1 - t.p0, t.p2 - t.p0);
     float twiceArea = length(edges);
     if (!(twiceArea > 0.0))
@@ -61,11 +66,11 @@ DiSample presampleTriangle(FrameConstants* frame, uint index, float2 u, out floa
         return noSample();
     }
     DiSample s;
-    s.light = index;
+    s.light = picked.id;
     s.point = t.p0 * w.x + t.p1 * w.y + t.p2 * w.z;
     s.normal = packOctahedral(n);
     s.radiance = emitted;
-    pdf = selection * 2.0 / twiceArea;
+    pdf = picked.selection * 2.0 / twiceArea;
     return s;
 }
 
@@ -76,24 +81,24 @@ DiTileSample presampleLight(FrameConstants* frame, float3 u)
     DiTileSample t;
     t.sample = noSample();
     t.pdf = 0.0;
-    uint index = selectEmitter(frame, u.x);
-    if (index == kDiLightNone)
+    SelectedEmitter picked = selectEmitter(frame, u.x);
+    if (picked.id == kDiLightNone)
     {
         return t;
     }
-    if (index == kDiLightSky)
+    if (picked.id == kDiLightSky)
     {
         t.sample.light = kDiLightSky;
         t.sample.point = sampleSkyDirection(frame.sky, u.yz);
         t.pdf = lightSamplePdf(frame, t.sample, float3(0.0));
         return t;
     }
-    if (index >= frame.lightCount)
+    if (picked.id >= frame.lightCount)
     {
-        t.sample = presampleTriangle(frame, index, u.yz, t.pdf);
+        t.sample = presampleTriangle(frame, picked, u.yz, t.pdf);
         return t;
     }
-    t.sample.light = index;
+    t.sample.light = picked.id;
     return t;
 }
 

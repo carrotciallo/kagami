@@ -242,12 +242,13 @@ void Renderer::Impl::buildEmitters(std::span<gpu::InstanceRecord> instanceRecord
         gpu::InstanceRecord& record = instanceRecords[i];
         record.emitter = gpu::kInvalidInstance;
         const MaterialGpu* material = materials.get(instanceDescs[i].material);
+        const std::uint32_t meshTriangles = meshes.get(instanceDescs[i].mesh)->triangleCount;
         if ((record.flags & gpu::kInstanceLightProxy) != 0 ||
-            emitterLuminance(material->record) <= 0.0F) {
+            emitterLuminance(material->record) <= 0.0F || meshTriangles == 0) {
             continue;
         }
         record.emitter = triangleCount;
-        triangleCount += meshes.get(instanceDescs[i].mesh)->triangleCount;
+        triangleCount += meshTriangles;
         add(i);
         add(record.mesh);
         add(material->record.emissive);
