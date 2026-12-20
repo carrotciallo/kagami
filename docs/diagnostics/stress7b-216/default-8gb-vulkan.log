@@ -1,0 +1,2 @@
+[64666.883] info  rhi: Intel(R) Arc(tm) B390 (PTL) (Intel open-source Mesa driver Mesa 26.3.2), validation core
+[64668.929] error memory budget 'acceleration_structures' exceeded: 1042634816 + 37748928 > 1073741824 bytes

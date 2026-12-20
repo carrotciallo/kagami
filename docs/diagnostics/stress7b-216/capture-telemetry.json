@@ -1,0 +1,261 @@
+{
+  "a1888db_full_series": {
+    "16": {
+      "ev100": 10.0,
+      "false_color_legend": [
+        {
+          "color": "#100060",
+          "label": "below -6 stops"
+        },
+        {
+          "color": "#0040ff",
+          "label": "-6 to -3 stops"
+        },
+        {
+          "color": "#00c0c0",
+          "label": "-3 to -1 stops"
+        },
+        {
+          "color": "#808080",
+          "label": "-1 to +1 stops (mid grey)"
+        },
+        {
+          "color": "#00c000",
+          "label": "+1 stop to diffuse white"
+        },
+        {
+          "color": "#e6e600",
+          "label": "diffuse white to +2 stops over white"
+        },
+        {
+          "color": "#ff8000",
+          "label": "+2 to +5 stops over white"
+        },
+        {
+          "color": "#ff0000",
+          "label": "over-driven"
+        }
+      ],
+      "frames": 16,
+      "height": 540,
+      "images": "[0] SDR display (ACES 2.0, 100 nits), [1] false color",
+      "luminance_nits": {
+        "max": 1621.180644185691,
+        "p50": 121.97997309072693,
+        "p95": 1621.180644185691,
+        "p99": 1621.180644185691
+      },
+      "non_finite_pixels": 0,
+      "overdriven": false,
+      "p99_relative": 1.3193201856979908,
+      "tick": 0,
+      "width": 960
+    },
+    "2": {
+      "ev100": 10.0,
+      "false_color_legend": [
+        {
+          "color": "#100060",
+          "label": "below -6 stops"
+        },
+        {
+          "color": "#0040ff",
+          "label": "-6 to -3 stops"
+        },
+        {
+          "color": "#00c0c0",
+          "label": "-3 to -1 stops"
+        },
+        {
+          "color": "#808080",
+          "label": "-1 to +1 stops (mid grey)"
+        },
+        {
+          "color": "#00c000",
+          "label": "+1 stop to diffuse white"
+        },
+        {
+          "color": "#e6e600",
+          "label": "diffuse white to +2 stops over white"
+        },
+        {
+          "color": "#ff8000",
+          "label": "+2 to +5 stops over white"
+        },
+        {
+          "color": "#ff0000",
+          "label": "over-driven"
+        }
+      ],
+      "frames": 2,
+      "height": 540,
+      "images": "[0] SDR display (ACES 2.0, 100 nits), [1] false color",
+      "luminance_nits": {
+        "max": 1968.6105391302103,
+        "p50": 122.1554976161323,
+        "p95": 1621.180644185691,
+        "p99": 1621.180644185691
+      },
+      "non_finite_pixels": 0,
+      "overdriven": false,
+      "p99_relative": 1.3193201856979908,
+      "tick": 0,
+      "width": 960
+    },
+    "256": {
+      "ev100": 10.0,
+      "false_color_legend": [
+        {
+          "color": "#100060",
+          "label": "below -6 stops"
+        },
+        {
+          "color": "#0040ff",
+          "label": "-6 to -3 stops"
+        },
+        {
+          "color": "#00c0c0",
+          "label": "-3 to -1 stops"
+        },
+        {
+          "color": "#808080",
+          "label": "-1 to +1 stops (mid grey)"
+        },
+        {
+          "color": "#00c000",
+          "label": "+1 stop to diffuse white"
+        },
+        {
+          "color": "#e6e600",
+          "label": "diffuse white to +2 stops over white"
+        },
+        {
+          "color": "#ff8000",
+          "label": "+2 to +5 stops over white"
+        },
+        {
+          "color": "#ff0000",
+          "label": "over-driven"
+        }
+      ],
+      "frames": 256,
+      "height": 540,
+      "images": "[0] SDR display (ACES 2.0, 100 nits), [1] false color",
+      "luminance_nits": {
+        "max": 1621.180644185691,
+        "p50": 122.04279825594675,
+        "p95": 1621.180644185691,
+        "p99": 1621.180644185691
+      },
+      "non_finite_pixels": 0,
+      "overdriven": false,
+      "p99_relative": 1.3193201856979908,
+      "tick": 0,
+      "width": 960
+    },
+    "64": {
+      "ev100": 10.0,
+      "false_color_legend": [
+        {
+          "color": "#100060",
+          "label": "below -6 stops"
+        },
+        {
+          "color": "#0040ff",
+          "label": "-6 to -3 stops"
+        },
+        {
+          "color": "#00c0c0",
+          "label": "-3 to -1 stops"
+        },
+        {
+          "color": "#808080",
+          "label": "-1 to +1 stops (mid grey)"
+        },
+        {
+          "color": "#00c000",
+          "label": "+1 stop to diffuse white"
+        },
+        {
+          "color": "#e6e600",
+          "label": "diffuse white to +2 stops over white"
+        },
+        {
+          "color": "#ff8000",
+          "label": "+2 to +5 stops over white"
+        },
+        {
+          "color": "#ff0000",
+          "label": "over-driven"
+        }
+      ],
+      "frames": 64,
+      "height": 540,
+      "images": "[0] SDR display (ACES 2.0, 100 nits), [1] false color",
+      "luminance_nits": {
+        "max": 1621.180644185691,
+        "p50": 122.08897305623093,
+        "p95": 1621.180644185691,
+        "p99": 1621.180644185691
+      },
+      "non_finite_pixels": 0,
+      "overdriven": false,
+      "p99_relative": 1.3193201856979908,
+      "tick": 0,
+      "width": 960
+    }
+  },
+  "aee085c_low_repeat": {
+    "2": {
+      "ev100": 10.0,
+      "false_color_legend": [
+        {
+          "color": "#100060",
+          "label": "below -6 stops"
+        },
+        {
+          "color": "#0040ff",
+          "label": "-6 to -3 stops"
+        },
+        {
+          "color": "#00c0c0",
+          "label": "-3 to -1 stops"
+        },
+        {
+          "color": "#808080",
+          "label": "-1 to +1 stops (mid grey)"
+        },
+        {
+          "color": "#00c000",
+          "label": "+1 stop to diffuse white"
+        },
+        {
+          "color": "#e6e600",
+          "label": "diffuse white to +2 stops over white"
+        },
+        {
+          "color": "#ff8000",
+          "label": "+2 to +5 stops over white"
+        },
+        {
+          "color": "#ff0000",
+          "label": "over-driven"
+        }
+      ],
+      "frames": 2,
+      "height": 540,
+      "images": "[0] SDR display (ACES 2.0, 100 nits), [1] false color",
+      "luminance_nits": {
+        "max": 1968.6105391302103,
+        "p50": 122.1554976161323,
+        "p95": 1621.180644185691,
+        "p99": 1621.180644185691
+      },
+      "non_finite_pixels": 0,
+      "overdriven": false,
+      "p99_relative": 1.3193201856979908,
+      "tick": 0,
+      "width": 960
+    }
+  }
+}

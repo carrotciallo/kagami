@@ -341,6 +341,11 @@ std::uint64_t RenderGraph::passTimingsFrame() const noexcept {
     return impl_->publishedFrame;
 }
 
+void RenderGraph::collectFrameTimings() {
+    auto& d = *impl_;
+    d.publishTimings(d.slots[d.device->frameIndex() % rhi::kFramesInFlight]);
+}
+
 std::span<const PassTiming> RenderGraph::passTimings() const noexcept {
     return impl_->timings;
 }

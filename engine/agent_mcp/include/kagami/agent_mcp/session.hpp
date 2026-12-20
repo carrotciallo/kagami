@@ -125,6 +125,12 @@ public:
     }
     /// DRT look of the frames renderView() draws (SDR, docs/rendering.md §10.3).
     void setLook(renderer::DrtLook look) noexcept { look_ = look; }
+    /// Overrides both full cameras for temporal sequence playback without editing the world.
+    void setViewCameras(const renderer::CameraDesc& current,
+                        const renderer::CameraDesc& previous) noexcept {
+        viewCameras_ = std::array{current, previous};
+    }
+
     /// A camera position and rotation for the frames renderView() draws.
     struct ViewPose {
         Vec3d position;
@@ -135,6 +141,7 @@ public:
     /// (nullopt: the scene camera's). A world edit (SetCamera) would restart every renderer
     /// history instead.
     void setViewPose(std::optional<ViewPose> current, std::optional<ViewPose> previous) noexcept {
+        viewCameras_.reset();
         pose_ = current;
         previousPose_ = previous;
     }
@@ -183,6 +190,7 @@ private:
     bool subsurface_ = true;
     bool ultraTransmission_ = false;
     renderer::DrtLook look_ = renderer::DrtLook::Aces;
+    std::optional<std::array<renderer::CameraDesc, 2>> viewCameras_;
     std::optional<ViewPose> pose_;
     std::optional<ViewPose> previousPose_;
     std::size_t transactionCommands_ = 0;

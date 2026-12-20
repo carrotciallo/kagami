@@ -64,6 +64,10 @@ Result<renderer::FrameReadback> Session::renderView(renderer::Readback readbacks
         desc->previousCamera.position = previousPose_->position;
         desc->previousCamera.rotation = previousPose_->rotation;
     }
+    if (viewCameras_) {
+        desc->camera = (*viewCameras_)[0];
+        desc->previousCamera = (*viewCameras_)[1];
+    }
     desc->accumulation = accumulation;
     desc->giRate = giRate_;
     desc->bloom = bloom_;
