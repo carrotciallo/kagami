@@ -45,6 +45,7 @@ struct RendererDesc {
     std::string_view shaderDirectory;
     FogGrid fogGrid =
         FogGrid::High; ///< High: 160x90; Medium: 80x45; Ultra: 320x180. All use 64 slices.
+    bool twoLevelEmitters = false; ///< Opt-in mesh-shared emitter sampling.
 };
 
 /// A reduced triangle list for ray tracing (docs/geometry.md §3.2), indexing MeshData::vertices.

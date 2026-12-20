@@ -109,7 +109,9 @@ inline MeshBuffers makeBox() {
 struct RendererFixture {
     explicit RendererFixture(
         rhi::DeviceDesc deviceDesc = {},
-        renderer::RendererDesc rendererDesc = {.shaderDirectory = KAGAMI_SHADER_DIR})
+        renderer::RendererDesc rendererDesc =
+            {.shaderDirectory = KAGAMI_SHADER_DIR,
+             .twoLevelEmitters = environmentValue("KAGAMI_TEST_TWO_LEVEL_EMITTERS") == "1"})
         : device(createDevice(deviceDesc)),
           renderer(value(renderer::Renderer::create(*device, rendererDesc), "Renderer::create")) {}
 

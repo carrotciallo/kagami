@@ -20,6 +20,7 @@ Renderer::~Renderer() = default;
 
 Result<std::unique_ptr<Renderer>> Renderer::create(rhi::Device& device, const RendererDesc& desc) {
     auto impl = std::make_unique<Impl>(device, desc.fogGrid);
+    impl->emitterTable.twoLevel = desc.twoLevelEmitters;
     // Builds run on the device's job system while the caller uploads the scene; the first frame
     // waits for all of them, since Mirror-0 has no fallback to show while a pass is pending
     // (docs/rfc/0001-mirror-0-review.md).

@@ -279,6 +279,7 @@ struct FrameConstants
     TaskItem* tasks;
     AliasEntry* emitters;
     EmissiveTriangle* emissiveTriangles;
+    AliasEntry* meshEmitters;
     SkyRecord* sky;
     DecalRecord* decals;
     float3 environment;
