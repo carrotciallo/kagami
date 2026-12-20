@@ -46,4 +46,36 @@ TEST_CASE("Sequence rejects invalid later cameras rather than using a partial tr
     REQUIRE_FALSE(result.has_value());
     CHECK(result.error().message.find("shots[1].frames[0].position") != std::string::npos);
 }
+
+TEST_CASE("Sequence rejects out-of-range fps and camera fields") {
+    const auto make = [](std::string_view fps, std::string_view frame) {
+        return std::format(R"({{"version":1,"fps":{},"shots":[{{"frames":[{}]}}]}})", fps, frame);
+    };
+    CHECK_FALSE(kagami::mirror0::parseSequence(make("0", kFirst)).has_value());
+    CHECK_FALSE(kagami::mirror0::parseSequence(make("1001", kFirst)).has_value());
+    CHECK_FALSE(
+        kagami::mirror0::parseSequence(
+            make(
+                "24",
+                R"({"position":[0,0,0],"rotation":[0,0,0,2],"verticalFov":1,"focalLength":0.05,"focusDistance":4,"fNumber":0,"shutterAngle":0,"ev100":7})"))
+            .has_value());
+    CHECK_FALSE(
+        kagami::mirror0::parseSequence(
+            make(
+                "24",
+                R"({"position":[0,0,0],"rotation":[0,0,0,1],"verticalFov":1,"focalLength":0.05,"focusDistance":4,"fNumber":0.25,"shutterAngle":0,"ev100":7})"))
+            .has_value());
+    CHECK_FALSE(
+        kagami::mirror0::parseSequence(
+            make(
+                "24",
+                R"({"position":[0,0,0],"rotation":[0,0,0,1],"verticalFov":1,"focalLength":0.05,"focusDistance":4,"fNumber":0,"shutterAngle":0,"ev100":7,"bladeCount":2})"))
+            .has_value());
+    CHECK_FALSE(
+        kagami::mirror0::parseSequence(
+            make(
+                "24",
+                R"({"position":[0,0,0],"rotation":[0,0,0,1],"verticalFov":1,"focalLength":0.05,"focusDistance":4,"fNumber":0,"shutterAngle":0,"ev100":7,"tiltShift":[2,0]})"))
+            .has_value());
+}
 } // namespace

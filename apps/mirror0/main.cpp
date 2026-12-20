@@ -107,6 +107,7 @@ struct Options {
     float vignette = 0.0F;
     renderer::DrtLook look = renderer::DrtLook::Aces;
     renderer::DrtPreset drt = renderer::DrtPreset::Hdr1000Rec2020;
+    bool drtSet = false;
     bool memory12Gb = false; ///< --memory 12gb: the 12 GB memory tier instead of the 8 GB baseline.
     std::string assets = KAGAMI_MIRROR0_ASSET_DIR;
     std::string shaders = KAGAMI_SHADER_DIR;
@@ -304,6 +305,7 @@ constexpr float kMaxPanRate = 6.2831853F;
         for (const auto& [name, preset] : kPresets) {
             if (name == value) {
                 options.drt = preset;
+                options.drtSet = true;
                 return true;
             }
         }
@@ -321,10 +323,11 @@ constexpr float kMaxPanRate = 6.2831853F;
     } else {
         if (options.benchmark == !options.sequenceOutput.empty() || options.mcp || options.perf ||
             !options.capture.empty() || options.frames != 0 || options.hdr || options.animate ||
-            options.pan != 0.0F || !options.cameraPath.empty()) {
+            options.pan != 0.0F || !options.cameraPath.empty() || !options.dumpSeed.empty() ||
+            options.drtSet) {
             return makeError(ErrorCode::InvalidArgument,
                              "--sequence requires exactly one of --out or --benchmark, and no "
-                             "other playback mode");
+                             "other playback or capture option");
         }
         options.offscreen = true;
     }

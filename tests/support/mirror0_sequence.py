@@ -41,6 +41,11 @@ def main():
             broken.write_text(json.dumps(value))
             result = run(broken, "--benchmark", "--assets", "/path-that-does-not-exist")
             assert result.returncode and message in result.stderr, result.stderr
+        for extra in ("--drt", "hdr1000-rec2020"), ("--dump-denoiser", "1"):
+            result = run(track, "--benchmark", *extra, "--assets", "/path-that-does-not-exist")
+            assert result.returncode and "other playback or capture option" in result.stderr, (
+                result.stderr
+            )
         occupied = root / "occupied"
         occupied.mkdir()
         (occupied / "keep").write_text("untouched")
@@ -78,7 +83,7 @@ def main():
 
         # Same pose/sample index as the continuous fourth frame; add a cut so
         # that it cannot use the third frame's history.
-        alt = original
+        alt = json.loads(track.read_text())
         alt["shots"].append({"frames": [alt["shots"][1]["frames"].pop()]})
         cut.write_text(json.dumps(alt))
         third = root / "reset-four"

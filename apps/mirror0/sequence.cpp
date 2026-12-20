@@ -168,8 +168,10 @@ Result<void> reportTimings(std::span<const std::optional<double>> times, double 
         }
         const auto seconds =
             std::chrono::duration<double>(std::chrono::steady_clock::now() - start);
+        const double rate =
+            seconds.count() > 0.0 ? static_cast<double>(times.size()) / seconds.count() : 0.0;
         logInfo("sequence export: {} frames in {:.3f} s ({:.2f} frames/s)", times.size(),
-                seconds.count(), static_cast<double>(times.size()) / seconds.count());
+                seconds.count(), rate);
     }
     std::ranges::sort(valid);
     logInfo("sequence timings: {} of {} frames missing", times.size() - valid.size(), times.size());
@@ -278,6 +280,7 @@ Result<void> playSequence(const Sequence& sequence, const std::filesystem::path&
         }
         collect();
     }
+    // Leaves the last beginFrame() unsubmitted; callers exit after waitIdle().
     for (std::size_t i = 0; i < rhi::kFramesInFlight; ++i) {
         if (auto begun = device.beginFrame(); !begun) {
             return std::unexpected(begun.error());
