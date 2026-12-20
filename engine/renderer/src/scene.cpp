@@ -343,13 +343,15 @@ Result<void> Renderer::Impl::uploadEmitterMeshes() {
         next = *target;
     }
     // A failed frame can leave the prior table queued, but not yet submitted.
-    const auto prior =
-        std::ranges::find(pendingBuffers, emitterTable.meshTable, &PendingBuffer::target);
-    if (prior != pendingBuffers.end()) {
-        device->destroyBuffer(prior->staging);
-        pendingBuffers.erase(prior);
+    if (emitterTable.meshTable.isValid()) {
+        const auto prior =
+            std::ranges::find(pendingBuffers, emitterTable.meshTable, &PendingBuffer::target);
+        if (prior != pendingBuffers.end()) {
+            device->destroyBuffer(prior->staging);
+            pendingBuffers.erase(prior);
+        }
+        device->destroyBuffer(emitterTable.meshTable);
     }
-    device->destroyBuffer(emitterTable.meshTable);
     emitterTable.meshTable = next;
     emitterTable.meshTableDirty = false;
     return {};

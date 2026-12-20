@@ -538,7 +538,7 @@ struct FrameConstants {
     DeviceAddress lights; ///< LightRecord[]
     DeviceAddress tasks; ///< TaskItem[]
     DeviceAddress emitters; ///< AliasEntry[emitterCount]
-    DeviceAddress emissiveTriangles; ///< EmissiveTriangle[emitterCount - lightCount]
+    DeviceAddress emissiveTriangles; ///< EmissiveTriangle[emitterCount - lightCount]; in two-level mode holds (instance, meshEmitters offset) per emissive instance.
     DeviceAddress meshEmitters; ///< Shared conditional alias entries; null in flat mode.
     DeviceAddress sky; ///< Valid with kFrameAtmosphere.
     DeviceAddress decals; ///< DecalRecord[decalCount], applied in list order (later on top).
@@ -554,7 +554,7 @@ struct FrameConstants {
     std::uint32_t flags;
     std::uint32_t linearSampler;
     std::uint32_t taskCount;
-    std::uint32_t emitterCount; ///< Alias-table entries: lightCount plus the emissive triangles.
+    std::uint32_t emitterCount; ///< Alias-table entries: lightCount plus emissive triangles (flat) or emissive instances (two-level).
     std::uint32_t directionalCount; ///< lights[0, directionalCount) are the directional lights.
     float directionalProbability; ///< Light selection (docs/rendering.md §4.1): one directional light, uniformly.
     float skyProbability; ///< Light selection: the sky.

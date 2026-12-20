@@ -21,6 +21,7 @@ int main() {
     constexpr std::uint32_t m = 150152, n = m * 400;
     std::vector<Vec> normals(m);
     std::ifstream input("bench-normals.bin", std::ios::binary);
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): read packed POD float triples.
     if (!input.read(reinterpret_cast<char*>(normals.data()), m * sizeof(Vec)))
         return 1;
     const auto start = std::chrono::steady_clock::now();

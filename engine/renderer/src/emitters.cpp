@@ -6,6 +6,7 @@
 
 #include "renderer_impl.hpp"
 
+#include <kagami/core/assert.hpp>
 #include <kagami/core/hash.hpp>
 #include <kagami/core/math.hpp>
 
@@ -96,9 +97,10 @@ MeshEmitterWeights makeMeshWeights(const MeshResource& mesh) {
     std::vector<float> areas;
     areas.reserve(mesh.triangleCount);
     for (std::uint32_t t = 0; t < mesh.triangleCount; ++t) {
-        const Vec3& p0 = mesh.positions[mesh.indices[3 * t]];
-        const Vec3& p1 = mesh.positions[mesh.indices[(3 * t) + 1]];
-        const Vec3& p2 = mesh.positions[mesh.indices[(3 * t) + 2]];
+        const std::size_t base = static_cast<std::size_t>(t) * 3U;
+        const Vec3& p0 = mesh.positions[mesh.indices[base]];
+        const Vec3& p1 = mesh.positions[mesh.indices[base + 1]];
+        const Vec3& p2 = mesh.positions[mesh.indices[base + 2]];
         const Vec3 a = cross(p1 - p0, p2 - p0) * 0.5F;
         const float area = length(a);
         areas.push_back(area);
@@ -128,8 +130,9 @@ float approximateWorldArea(const MeshEmitterWeights& mesh, const gpu::Float3x4& 
     const Vec3 cy = cross(z, x);
     const Vec3 cz = cross(x, y);
     const auto& m = mesh.moment;
-    const double moment = m[0] * dot(cx, cx) + m[1] * dot(cy, cy) + m[2] * dot(cz, cz) +
-                          2.0 * (m[3] * dot(cx, cy) + m[4] * dot(cx, cz) + m[5] * dot(cy, cz));
+    const double moment =
+        (m[0] * dot(cx, cx)) + (m[1] * dot(cy, cy)) + (m[2] * dot(cz, cz)) +
+        (2.0 * ((m[3] * dot(cx, cy)) + (m[4] * dot(cx, cz)) + (m[5] * dot(cy, cz))));
     return static_cast<float>(std::sqrt(std::max(mesh.area * moment, 0.0)));
 }
 
@@ -198,7 +201,9 @@ void Renderer::Impl::rebuildEmitterTable(std::span<const gpu::InstanceRecord> in
         emitterTable.meshEntries.clear();
         emitterTable.meshEntries.reserve(meshEntries);
         for (const MeshId id : emitterTable.meshRoster) {
-            const auto& entries = meshes.get(id)->emitterWeights->entries;
+            const auto& cached = meshes.get(id)->emitterWeights;
+            KAGAMI_ASSERT(cached.has_value(), "emissive mesh missing cached weights");
+            const auto& entries = cached->entries;
             emitterTable.meshEntries.insert(emitterTable.meshEntries.end(), entries.begin(),
                                             entries.end());
         }
