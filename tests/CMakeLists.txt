@@ -859,3 +859,12 @@ target_link_libraries(kagami_ui_runtime_tests PRIVATE kagami::runtime doctest::d
 kagami_configure_target(kagami_ui_runtime_tests)
 add_test(NAME runtime.ui COMMAND kagami_ui_runtime_tests "--test-suite-exclude=ui-replay")
 add_test(NAME runtime.input_replay.ui COMMAND kagami_ui_runtime_tests "--test-suite=ui-replay")
+
+# Camera tracks are validated before creating a device.
+add_executable(kagami_mirror0_sequence_tests runtime/mirror0_sequence_test.cpp
+    ../apps/mirror0/sequence.cpp)
+target_link_libraries(kagami_mirror0_sequence_tests PRIVATE kagami::agent_mcp
+    doctest::doctest_with_main)
+target_include_directories(kagami_mirror0_sequence_tests PRIVATE "${PROJECT_SOURCE_DIR}/apps/mirror0")
+kagami_configure_target(kagami_mirror0_sequence_tests)
+add_test(NAME apps.mirror0.sequence COMMAND kagami_mirror0_sequence_tests)

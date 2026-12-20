@@ -1,0 +1,90 @@
+{
+  "version": 1,
+  "fps": 24,
+  "shots": [
+    {
+      "frames": [
+        {
+          "position": [
+            0.0,
+            1.6,
+            3.6
+          ],
+          "rotation": [
+            -0.059964005,
+            0,
+            0,
+            0.99820054
+          ],
+          "verticalFov": 1.0,
+          "focalLength": 0.05,
+          "focusDistance": 4.0,
+          "fNumber": 0,
+          "shutterAngle": 0,
+          "ev100": 7.0
+        },
+        {
+          "position": [
+            0.0,
+            1.6,
+            3.6
+          ],
+          "rotation": [
+            -0.059964005,
+            0,
+            0,
+            0.99820054
+          ],
+          "verticalFov": 1.0,
+          "focalLength": 0.05,
+          "focusDistance": 4.0,
+          "fNumber": 0,
+          "shutterAngle": 0,
+          "ev100": 7.0
+        }
+      ]
+    },
+    {
+      "frames": [
+        {
+          "position": [
+            1.4,
+            1.4,
+            2.8
+          ],
+          "rotation": [
+            -0.059964005,
+            0,
+            0,
+            0.99820054
+          ],
+          "verticalFov": 0.78,
+          "focalLength": 0.065,
+          "focusDistance": 3.2,
+          "fNumber": 0,
+          "shutterAngle": 1.57,
+          "ev100": 7.0
+        },
+        {
+          "position": [
+            1.35,
+            1.42,
+            2.78
+          ],
+          "rotation": [
+            -0.059964005,
+            0,
+            0,
+            0.99820054
+          ],
+          "verticalFov": 0.78,
+          "focalLength": 0.065,
+          "focusDistance": 3.4,
+          "fNumber": 0,
+          "shutterAngle": 1.57,
+          "ev100": 7.0
+        }
+      ]
+    }
+  ]
+}

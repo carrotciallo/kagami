@@ -551,6 +551,13 @@ public:
     [[nodiscard]] Result<FrameReadback> readback();
     /// Pass timings (published kFramesInFlight frames late) and memory of the last frame.
     [[nodiscard]] GpuStats stats() const;
+    struct FrameSpan {
+        std::uint64_t frame;
+        std::uint64_t ticks;
+    };
+    [[nodiscard]] std::optional<FrameSpan> frameSpan() const noexcept;
+    /// Publish timings after an empty device beginFrame(), for sequence tail frames.
+    void collectFrameTimings();
     /// True when the latest frame used vendor reconstruction instead of the native result.
     [[nodiscard]] bool rayReconstructionActive() const noexcept;
 
