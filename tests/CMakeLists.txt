@@ -454,12 +454,14 @@ if(NOT CMAKE_CROSSCOMPILING)
         renderer/renderer_lifetime_test.cpp
         renderer/renderer_streaming_test.cpp
         renderer/renderer_page_streaming_test.cpp
-        renderer/renderer_ui_test.cpp)
+        renderer/renderer_ui_test.cpp
+        renderer/renderer_text_test.cpp)
     # kagami::runtime only for buildMeshlets (the renderer uploads prebuilt meshlets);
     # kagami_cooker for the IES cooker that feeds the profile gates.
     target_link_libraries(kagami_renderer_gpu_tests PRIVATE kagami::renderer kagami::render_2d kagami::runtime
-        kagami_cooker kagami_ldr_flip doctest::doctest)
+        kagami_cooker kagami_ldr_flip kagami_glyph_raster doctest::doctest)
     target_compile_definitions(kagami_renderer_gpu_tests PRIVATE
+        KAGAMI_FONT_DIR="${PROJECT_SOURCE_DIR}/assets/fonts"
         KAGAMI_RHI_SPIRV_DIR="${CMAKE_CURRENT_BINARY_DIR}/spirv"
         KAGAMI_SHADER_DIR="${KAGAMI_SHADER_DIR}"
         ${_kagami_reference_cache_definitions}
@@ -779,6 +781,12 @@ kagami_configure_target(kagami_ldr_flip)
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU" AND NOT MSVC)
     target_compile_options(kagami_ldr_flip PRIVATE "$<$<CONFIG:Debug>:-O2>")
 endif()
+
+# Supersampled reference text for G-text, straight from the HarfBuzz outlines.
+add_library(kagami_glyph_raster STATIC support/glyph_raster.cpp)
+target_include_directories(kagami_glyph_raster PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/support")
+target_link_libraries(kagami_glyph_raster PUBLIC kagami::render_2d PRIVATE kagami_harfbuzz)
+kagami_configure_target(kagami_glyph_raster)
 
 add_executable(kagami_ldr_flip_tests renderer/ldr_flip_test.cpp)
 target_link_libraries(kagami_ldr_flip_tests PRIVATE kagami_ldr_flip doctest::doctest_with_main)

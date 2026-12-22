@@ -36,6 +36,7 @@ Result<FontId> FontLibrary::addFont(std::span<const std::byte> data) {
     loaded.font.reset(hb_font_create(loaded.face.get()));
     const auto upem = static_cast<int>(loaded.unitsPerEm);
     hb_font_set_scale(loaded.font.get(), upem, upem);
+    hb_font_make_immutable(loaded.font.get()); // Shared by the glyph jobs.
     impl_->fonts.push_back(std::move(loaded));
     return static_cast<FontId>(impl_->fonts.size() - 1);
 }

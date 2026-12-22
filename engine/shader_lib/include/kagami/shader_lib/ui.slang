@@ -6,6 +6,10 @@ static const uint kUiQuadsPerGroup = 32u;
 static const uint kUiSolid = 0u;
 static const uint kUiImage = 1u;
 static const uint kUiRounded = 2u;
+static const uint kUiMsdf = 3u;
+static const uint kUiSdf = 4u;
+static const float kUiGlyphRange = 12.0;
+static const float kUiTextGamma = 2.2;
 
 struct UiClip
 {

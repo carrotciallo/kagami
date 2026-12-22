@@ -229,6 +229,73 @@ TEST_CASE("copyTexture copies one mip level into another texture") {
     test::requireCleanValidation(*device);
 }
 
+TEST_CASE("copyBufferToTextureRegion writes its rectangle and keeps the other texels") {
+    auto device = test::createDevice();
+    constexpr std::uint32_t kSize = 8;
+    constexpr std::uint32_t kX = 3;
+    constexpr std::uint32_t kY = 2;
+    constexpr std::uint32_t kWidth = 4;
+    constexpr std::uint32_t kHeight = 5;
+    constexpr std::size_t kPageTexels = std::size_t{kSize} * kSize;
+    // The whole texture, then the rectangle.
+    std::vector<std::uint32_t> texels(kPageTexels + (std::size_t{kWidth} * kHeight));
+    for (std::size_t i = 0; i < texels.size(); ++i) {
+        texels[i] = static_cast<std::uint32_t>(i) * 0x01030507U;
+    }
+    const auto staging = test::hostBuffer(*device, texels.size() * 4, rhi::MemoryLocation::Upload,
+                                          rhi::BufferUsage::TransferSrc, "region_staging");
+    test::upload(*device, staging, std::span<const std::uint32_t>(texels));
+    const auto result = test::hostBuffer(*device, kPageTexels * 4, rhi::MemoryLocation::Readback,
+                                         rhi::BufferUsage::TransferDst, "region_result");
+
+    rg::RenderGraph graph(device.get());
+    test::runFrame(*device, graph, [&](rg::RenderGraph& g) {
+        const auto stagingId = test::importBuffer(g, staging, "region_staging");
+        auto out = test::importBuffer(g, result, "region_result");
+        using U = rhi::TextureUsage;
+        auto texture =
+            g.createTexture(rhi::TextureDesc{.width = kSize,
+                                             .height = kSize,
+                                             .format = rhi::Format::Rgba8Unorm,
+                                             .usage = U::Sampled | U::TransferSrc | U::TransferDst,
+                                             .debugName = "region_texture"});
+        for (const bool region : {false, true}) {
+            auto pass = g.addPass(region ? "region" : "whole", QueueType::Graphics,
+                                  [stagingId, texture, region](rg::PassContext& c) {
+                                      if (region) {
+                                          c.commands().copyBufferToTextureRegion(
+                                              c.buffer(stagingId), kPageTexels * 4,
+                                              c.texture(texture), 0, kX, kY, kWidth, kHeight);
+                                      } else {
+                                          c.commands().copyBufferToTexture(c.buffer(stagingId), 0,
+                                                                           c.texture(texture));
+                                      }
+                                  });
+            pass.read(stagingId, rg::Access::TransferSrc);
+            texture = pass.write(texture, rg::Access::TransferDst);
+        }
+        auto pass = g.addPass("readback", QueueType::Graphics, [texture, out](rg::PassContext& c) {
+            c.commands().copyTextureToBuffer(c.texture(texture), 0, c.buffer(out), 0);
+        });
+        pass.read(texture, rg::Access::TransferSrc);
+        out = pass.write(out, rg::Access::TransferDst);
+        test::exportToHost(g, out);
+        return out;
+    });
+
+    std::vector<std::uint32_t> expected(texels.begin(), texels.begin() + kPageTexels);
+    for (std::uint32_t y = 0; y < kHeight; ++y) {
+        for (std::uint32_t x = 0; x < kWidth; ++x) {
+            expected[(std::size_t{kY + y} * kSize) + kX + x] =
+                texels[kPageTexels + (std::size_t{y} * kWidth) + x];
+        }
+    }
+    CHECK(std::ranges::equal(test::readback<std::uint32_t>(*device, result), expected));
+
+    test::unwrap(device->waitIdle(), "waitIdle");
+    test::requireCleanValidation(*device);
+}
+
 TEST_CASE("a compacted BLAS traces exactly like its source") {
     auto device = test::createDevice();
     const auto spirv = test::loadSpirv("rhi/shaders/ray_query");

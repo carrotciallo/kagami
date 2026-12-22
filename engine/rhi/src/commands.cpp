@@ -192,6 +192,21 @@ void CommandList::copyBufferToTexture(BufferHandle src, std::uint64_t srcOffset,
                            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
 }
 
+void CommandList::copyBufferToTextureRegion(BufferHandle src, std::uint64_t srcOffset,
+                                            TextureHandle dst, std::uint32_t mip, std::uint32_t x,
+                                            std::uint32_t y, std::uint32_t width,
+                                            std::uint32_t height) {
+    const detail::CommandListState& s = detail::openCommandList(state_, frame_);
+    const TextureRecord& texture = s.device->texture(dst);
+    VkBufferImageCopy region = textureRegion(texture, srcOffset, mip);
+    KAGAMI_ASSERT(x + width <= region.imageExtent.width && y + height <= region.imageExtent.height,
+                  "copy region outside the mip level");
+    region.imageOffset = {static_cast<std::int32_t>(x), static_cast<std::int32_t>(y), 0};
+    region.imageExtent = {width, height, 1};
+    vkCmdCopyBufferToImage(s.commandBuffer, s.device->buffer(src).buffer, texture.image,
+                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+}
+
 void CommandList::copyTextureToBuffer(TextureHandle src, std::uint32_t mip, BufferHandle dst,
                                       std::uint64_t dstOffset) {
     const detail::CommandListState& s = detail::openCommandList(state_, frame_);
