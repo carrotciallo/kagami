@@ -360,11 +360,11 @@ struct NoUpscale {};
 /// TAAU (docs/rendering.md §7.2): jittered internal frames at `renderScale` per axis, in
 /// [0.5, 1], rounded to a multiple of 8 px, upscaled to the target extent. Temporal accumulation
 /// only; internal-resolution readbacks (Motion, Visibility, Depth) are unavailable.
-/// With `lightingBudgetMs`, dynamic resolution (§7.3) lowers the scale from `renderScale` (the
-/// nominal, allocated scale) down to 0.5 to hold the lighting passes' GPU time to the budget.
+/// With `frameBudgetMs`, dynamic resolution (§7.3) lowers the scale from `renderScale` (the
+/// nominal, allocated scale) down to 0.5 to hold the frame's GPU time to the budget.
 struct Taau {
     float renderScale = 1.0F;
-    std::optional<float> lightingBudgetMs;
+    std::optional<float> frameBudgetMs;
 };
 using Upscaling = std::variant<NoUpscale, Taau>;
 
@@ -559,7 +559,7 @@ struct GpuStats {
     /// the BLAS LOD its rays hit, or kNotInTlas.
     std::vector<std::uint8_t> blasLods;
     /// Streamed resources of one category (docs/geometry.md §6), as of the last frame. A part is
-    /// a mip level or a fine page.
+    /// a mip level, a fine page or a BLAS LOD (which is built, not uploaded).
     struct Residency {
         std::uint64_t residentBytes = 0; ///< Allocated now.
         std::uint64_t wantedBytes = 0;   ///< With every wanted part.
@@ -569,12 +569,13 @@ struct GpuStats {
         /// Promotions deferred because an allocation failed despite the budget check (§6.1).
         std::uint32_t failedAllocations = 0;
     };
-    Residency textures;              ///< Streamed images (§6.3).
-    Residency geometry;              ///< Meshes with a fine page (§6.2).
-    platform::Extent internalExtent; ///< Internal extent of the last rendered frame.
+    Residency textures;               ///< Streamed images (§6.3).
+    Residency geometry;               ///< Meshes with a fine page (§6.2).
+    Residency accelerationStructures; ///< BLAS LODs besides each mesh's always resident one (§5.2).
+    platform::Extent internalExtent;  ///< Internal extent of the last rendered frame.
     float ev100 = 0.0F; ///< EV100 of the last rendered frame (adapted under ExposureMode::Auto).
     /// Dynamic resolution (docs/rendering.md §7.3): the device frames (rhi::Device::frameIndex())
-    /// whose lighting timings are in the controller's open window, oldest first.
+    /// whose timings are in the controller's open window, oldest first.
     std::vector<std::uint64_t> scaleSampleFrames;
 };
 

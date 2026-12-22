@@ -344,7 +344,14 @@ struct Renderer::Impl {
     /// BlasState::Pending structures in creation order: addMesh queues LOD0 and the TLAS
     /// residency queues coarser LODs on first use. A submitted frame builds them all (#96 A09).
     std::vector<BlasRef> pendingBlas;
-    rhi::BufferHandle blasScratch; ///< Of this frame's builds, if not a transient (uploads.cpp).
+    /// Shared by the builds of every frame (uploads.cpp). Reused rather than replaced per frame:
+    /// retired buffers would come and go in the budget that the residency fits BLAS into.
+    struct BlasScratch {
+        rhi::BufferHandle buffer;
+        std::uint64_t bytes = 0;
+        std::uint64_t need = 0; ///< The most any BLAS LOD added so far builds with.
+        bool used = false;      ///< A submitted frame built with it.
+    } blasScratch;
     /// docs/geometry.md §5.2: built structures whose compacted size the GPU has not reported yet.
     std::vector<BlasRef> compactQueue;
     /// This frame's compactions (beginCompaction): the mesh already holds the compacted BLAS,
@@ -378,6 +385,7 @@ struct Renderer::Impl {
     std::vector<ResidencyState::FitItem> scratchFitItems;    ///< updateStreaming
     std::vector<ResidencyState::FitItem> scratchFitRequests; ///< updateStreaming
     std::vector<ResidencyState::PageItem> scratchPageItems;  ///< updateMeshStreaming
+    std::vector<ResidencyState::BlasItem> scratchBlasItems;  ///< updateBlasResidency
     std::vector<std::uint8_t> scratchStaleImages;            ///< updateStreaming
     /// Particles of a real-time frame, back to front (docs/rendering.md §9.3).
     std::vector<gpu::ParticleRecord> scratchParticles;
@@ -434,7 +442,7 @@ struct Renderer::Impl {
     platform::Extent prevInternalExtent;
     /// Dynamic resolution (taau.cpp, §7.3): the controller's scale and the operating point it
     /// serves (nominal scale, budget, native extent), its integral term (log-scale units) and the
-    /// lighting timings of its open window. nominal == 0 when the previous frame did not run it.
+    /// frame timings of its open window. nominal == 0 when the previous frame did not run it.
     struct DynamicResolution {
         static constexpr std::uint32_t kSamples = 8;
         float scale = 1.0F;
@@ -637,6 +645,11 @@ struct Renderer::Impl {
         std::uint64_t budget = 0;
     };
     [[nodiscard]] RtView rtView(const FrameDesc& frame) const;
+    /// Fits the BLAS LODs into the AccelerationStructures budget, from the needs traceLod() noted
+    /// last frame, and destroys those outside the fit. Runs before writeScene().
+    void updateBlasResidency();
+    /// Destroys a BLAS LOD that no pending build or compaction uses.
+    void dropBlas(MeshId id, MeshResource& mesh, std::uint32_t lod);
     /// The BLAS LOD frame.instances[index] traces this frame, or nullopt when it leaves the
     /// TLAS. Creates and queues a missing LOD's BLAS on first use, within `rt.budget`. Notes
     /// whether the instance needs the mesh's fine page; `level0`: the raster draws level 0.
@@ -644,11 +657,14 @@ struct Renderer::Impl {
                                                         MeshResource& mesh, bool pinned,
                                                         bool level0, RtView& rt,
                                                         const Vec3d& origin);
+    /// Whether BLAS LOD `lod` of `mesh` exists, creating it within `rt.budget` when the
+    /// AccelerationStructures budget holds it.
+    [[nodiscard]] bool provideBlas(MeshId id, MeshResource& mesh, std::uint32_t lod, RtView& rt);
     /// Creates BLAS LOD `lod` of `mesh` (BlasState::Pending); the caller queues it.
     [[nodiscard]] Result<void> createBlas(MeshResource& mesh, std::uint32_t lod) const;
     /// Declares the upload and BLAS passes for pending resources and imports every BLAS.
     /// Returns the BLAS versions the TLAS build reads.
-    [[nodiscard]] std::span<const rg::AccelerationStructureId> declareUploads();
+    [[nodiscard]] Result<std::span<const rg::AccelerationStructureId>> declareUploads();
     /// Reservoir histories (recreated on resize), plus the denoiser's textures for a Temporal frame
     /// (`withDenoiser`) or the accumulation history otherwise.
     [[nodiscard]] Result<void> ensureHistory(platform::Extent extent, bool withDenoiser);
@@ -699,6 +715,7 @@ private:
     void declareDirectLighting();
     /// Radiance cache, GI and specular rays (indirect.cpp): add to `ids.signals`.
     void declareIndirectLighting();
+    [[nodiscard]] bool giDeposits() const;
     void declareGiFull();                          ///< gi_trace per pixel (GiRate::Full).
     void declareGiSparse();                        ///< gi_trace per cell and gi_upsample (§5.2.1).
     void declareGlassQueue(std::uint64_t entries); ///< gi_trace_glass queue of pixels or cells.

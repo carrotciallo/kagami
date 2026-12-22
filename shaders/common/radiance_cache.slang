@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // World-space radiance cache (docs/rendering.md §5.1, Charter §10.1(a)): the indirect diffuse
 // reflected radiance of world-stable cells, keyed by level of detail and normal axis, in an
-// open-addressed table of kCacheSlots slots. Training paths (shaders/cache.slang) add to a staging
-// buffer that cache_resolve folds into the table; GI and specular rays terminate in it.
+// open-addressed table of kCacheSlots slots. Training paths (shaders/cache.slang) and GI paths
+// that miss the table (common/path.slang) add to a staging buffer that cache_resolve folds into it; GI
+// and specular rays terminate in it.
 
 import "kagami/shader_lib/scene.slang";
 import "kagami/shader_lib/passes.slang";
@@ -15,6 +16,9 @@ static const uint kCacheMaxLevel = 7;
 static const uint kCacheProbeWindow = 8;
 static const uint kCacheMaxSamples = 32;
 static const uint kCacheEvictFrames = 64;
+// A new cell whose probe window is full takes the window's slot unused for longest, if no frame
+// used it for this long.
+static const uint kCacheStealFrames = 2;
 // Staging sums are exposed radiance (nits times exposure) in 16.16 fixed point; one deposit is
 // clamped to kCacheMaxExposed per channel so that sums stay far from 2^32.
 static const float kCacheFixedScale = 65536.0;
@@ -119,34 +123,75 @@ bool cacheLookup(FrameConstants* frame, float3 p, float3 n, out float3 radiance)
     return false;
 }
 
+void cacheDepositAt(CacheStaging* staging, uint index, uint3 fixed)
+{
+    InterlockedAdd(staging[index].red, fixed.x);
+    InterlockedAdd(staging[index].green, fixed.y);
+    InterlockedAdd(staging[index].blue, fixed.z);
+    InterlockedAdd(staging[index].count, 1u);
+}
+
 void cacheDepositKey(FrameConstants* frame, CacheStaging* staging, CacheKey k, uint3 fixed)
 {
+    uint oldest = 0;
+    uint age = 0;
     for (uint i = 0; i < kCacheProbeWindow; ++i)
     {
         uint index = cacheIndex(k, i);
         uint previous;
         InterlockedCompareExchange(frame.radianceCache[index].fingerprint, 0u, k.fingerprint, previous);
-        if (previous != 0u && previous != k.fingerprint)
+        if (previous == 0u || previous == k.fingerprint)
         {
-            continue;
+            // Not stolen before cache_resolve has folded in this deposit.
+            if (frame.radianceCache[index].lastUsed != frame.frameIndex)
+            {
+                frame.radianceCache[index].lastUsed = frame.frameIndex;
+            }
+            cacheDepositAt(staging, index, fixed);
+            return;
         }
-        InterlockedAdd(staging[index].red, fixed.x);
-        InterlockedAdd(staging[index].green, fixed.y);
-        InterlockedAdd(staging[index].blue, fixed.z);
-        InterlockedAdd(staging[index].count, 1u);
+        uint unused = frame.frameIndex - frame.radianceCache[index].lastUsed;
+        if (unused > age)
+        {
+            oldest = index;
+            age = unused;
+        }
+    }
+    // A fast camera meets new cells faster than cache_resolve evicts old ones (Stress-7b): without
+    // this the window stays full and every hit in the new cell continues its path.
+    if (age < kCacheStealFrames)
+    {
         return;
+    }
+    uint owner = frame.radianceCache[oldest].fingerprint;
+    uint previous;
+    // Emptied before it changes hands, so that no lookup of the new cell finds the old radiance.
+    frame.radianceCache[oldest].radianceB = 0u;
+    InterlockedCompareExchange(frame.radianceCache[oldest].fingerprint, owner, k.fingerprint, previous);
+    if (previous == owner || previous == k.fingerprint)
+    {
+        frame.radianceCache[oldest].lastUsed = frame.frameIndex;
+        cacheDepositAt(staging, oldest, fixed);
     }
 }
 
-// Adds one training estimate of the indirect diffuse radiance at (p, n) to both fine LOD L and
-// coarse fallback LOD min(L + 1, 7).
-void cacheDeposit(FrameConstants* frame, CacheStaging* staging, float3 p, float3 n, float3 radiance)
+// The exposure of the staging sums cache_resolve folds in: the previous frame's, whose gi_trace
+// deposited after its cache_resolve.
+float cacheStagingExposure(FrameConstants* frame)
+{
+    return frame.exposure / frame.exposureRatio;
+}
+
+// Adds one estimate of the indirect diffuse radiance at (p, n), exposed with `exposure`, to both fine
+// LOD L and coarse fallback LOD min(L + 1, 7). Before cache_resolve in the frame, `exposure` is
+// cacheStagingExposure(); after it, the frame's own.
+void cacheDeposit(FrameConstants* frame, CacheStaging* staging, float exposure, float3 p, float3 n, float3 radiance)
 {
     if (!all(isfinite(radiance)))
     {
         return;
     }
-    uint3 fixed = uint3(clamp(radiance * frame.exposure, 0.0, kCacheMaxExposed) * kCacheFixedScale + 0.5);
+    uint3 fixed = uint3(clamp(radiance * exposure, 0.0, kCacheMaxExposed) * kCacheFixedScale + 0.5);
     uint fineLevel = cacheBaseLevel(p);
     cacheDepositKey(frame, staging, cacheKeyAtLevel(frame, p, n, fineLevel), fixed);
     uint coarseLevel = min(fineLevel + 1u, kCacheMaxLevel);

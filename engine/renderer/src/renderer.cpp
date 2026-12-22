@@ -359,6 +359,7 @@ GpuStats Renderer::stats() const {
                     .blasLods = std::move(blasLods),
                     .textures = impl_->streaming.textures,
                     .geometry = impl_->streaming.geometry,
+                    .accelerationStructures = impl_->streaming.accelerationStructures,
                     .internalExtent = impl_->prevInternalExtent,
                     .ev100 = impl_->autoExposure.frameEv100,
                     .scaleSampleFrames = {samples.begin(), samples.end()}};

@@ -10,6 +10,7 @@
 
 import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
+import "kagami/shader_lib/passes.slang";
 import "common/atmosphere.slang";
 import "common/bsdf.slang";
 import "common/color.slang";
@@ -346,6 +347,8 @@ struct IndirectPath
     float3 radiance;   // Gathered so far.
     float3 throughput; // From the start of the continuation to the current vertex.
     uint vertex;       // Number of the current vertex (surviveIndirect).
+    bool missed;       // The start found no cell in the cache: the path estimates it.
+    float3 cellShare;  // Of `radiance`: what the start's cell would hold (cacheDeposit).
 };
 
 // Whether x's specular light comes from its cache cell instead of a continuation ray: no lobe is
@@ -398,6 +401,10 @@ bool continueIndirect(FrameConstants* frame, PathVertex x, float lookupJitter, i
         }
         missing = !cacheLookup(frame, p, x.geometric, radiance);
     }
+    if (path.vertex == 1)
+    {
+        path.missed = missing;
+    }
     float3 specular = specularAlbedo(x.lobes, dot(x.material.normal, x.v));
     float3 diffuse = layeredDiffuse(x.lobes) + layeredTransmission(x.lobes);
     bool rough = cacheHoldsSpecular(x.lobes, diffuse);
@@ -421,6 +428,10 @@ bool continueIndirect(FrameConstants* frame, PathVertex x, float lookupJitter, i
                            : sampleDiffuseDirection(x.material.normal, x.geometric, random.next2());
         weight = behind ? layeredTransmission(x.lobes) / back : layeredDiffuse(x.lobes) / (1.0 - back);
         weight *= rough ? 1.0 + specular / diffuse : float3(1.0 / (1.0 - share));
+        if (path.vertex == 1)
+        {
+            path.cellShare = rough ? 1.0 / (1.0 + specular / diffuse) : float3(1.0);
+        }
     }
     else
     {
@@ -462,12 +473,15 @@ bool gatherIndirect(FrameConstants* frame, PathVertex y, float3 direct, inout In
 // continuation (continueIndirect). With `emitters`, a specular continuation ray collects the
 // emissive triangles it hits, by MIS with the NEE of the vertex it leaves; the caller then took
 // x's own NEE as vertexDirect(x, continued). Smooth lobes find the emitters they reflect this way
-// at once, where one NEE sample among many small emitters almost never does (#168).
+// at once, where one NEE sample among many small emitters almost never does (#168). With `staging`, a
+// missed cell learns what the continuation found, from the next cache_resolve on.
 float3 vertexIndirect(FrameConstants* frame, PathVertex x, float lod, float lookupJitter, inout Random random,
-                      bool emitters = false)
+                      bool emitters = false, CacheStaging* staging = nullptr)
 {
     emitters = emitters && directLightingOn(frame);
-    IndirectPath path = { float3(0.0), float3(1.0), 1 };
+    IndirectPath path = { float3(0.0), float3(1.0), 1, false, float3(0.0) };
+    float3 start = x.position;
+    float3 startNormal = x.geometric;
     float3 direction;
     bool behind;
     float specularPdf;
@@ -478,7 +492,8 @@ float3 vertexIndirect(FrameConstants* frame, PathVertex x, float lod, float look
         float3 origin = offsetRayOrigin(x.position, behind ? -x.geometric : x.geometric);
         if (!traceVertex(frame, origin, direction, lod, kRayMaskAll, x))
         {
-            return path.radiance + path.throughput * missRadiance(frame, direction);
+            path.radiance += path.throughput * missRadiance(frame, direction);
+            break;
         }
         if (emitters && specularPdf > 0.0 && x.cacheable && !x.lightProxy && isEmitterInstance(frame, x.instance))
         {
@@ -492,6 +507,10 @@ float3 vertexIndirect(FrameConstants* frame, PathVertex x, float lod, float look
             break;
         }
         lookupJitter = 0.0;
+    }
+    if (staging != nullptr && path.missed)
+    {
+        cacheDeposit(frame, staging, frame.exposure, start, startNormal, path.radiance * path.cellShare);
     }
     return path.radiance;
 }

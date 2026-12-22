@@ -523,8 +523,11 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
 
     graph.reset();
     ids = {};
-    const std::span<const rg::AccelerationStructureId> blas = declareUploads();
-    declareTlas(blas, slot);
+    const auto blas = declareUploads();
+    if (!blas) {
+        return std::unexpected(blas.error());
+    }
+    declareTlas(*blas, slot);
     declareInstanceCull(slot);
     declareTextureFeedback();
     declareGeometry(has(target.readbacks, Readback::Depth));

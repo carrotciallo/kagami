@@ -268,8 +268,10 @@ void Renderer::Impl::updateStreaming(const FrameDesc& frame, std::uint32_t slotI
     st.textures = {};
     st.geometry = {};
     st.frameStaging = 0;
+    st.accelerationStructures = {};
     st.requests.clear();
     updateMeshStreaming(frame.accumulation == Accumulation::Converge);
+    updateBlasResidency();
     const std::uint64_t now = device->frameIndex();
     if (std::exchange(st.feedbackWritten.at(slotIndex), false)) {
         readFeedback(*this, device->mappedBytes(st.feedback.at(slotIndex)), now);

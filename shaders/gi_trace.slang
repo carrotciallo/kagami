@@ -52,7 +52,7 @@ struct GiRay
 // opaque kernel stops at a dielectric hit and sets `deferred`: gi_trace_glass traces the same ray
 // again (same random sequence) and follows it.
 GiRay traceGi<let kGlass : bool>(FrameConstants* frame, DiReceiver r, BsdfLobes gi, float pGlossy,
-                                 inout Random random)
+                                 CacheStaging* staging, inout Random random)
 {
     GiRay ray = {};
     // A thin diffuse transmitter sends a share of its rays out through its back (§3.1).
@@ -108,7 +108,7 @@ GiRay traceGi<let kGlass : bool>(FrameConstants* frame, DiReceiver r, BsdfLobes 
     if (shade)
     {
         ray.radiance += throughput * (vertexDirect(frame, x, random, true) +
-                                      vertexIndirect(frame, x, kGiTextureLod, 0.0, random, true));
+                                      vertexIndirect(frame, x, kGiTextureLod, 0.0, random, true, staging));
     }
     // Of the light a hit sends back, only the sun's image in a glossy surface exceeds the cap: at one
     // ray per pixel such caustics are fireflies.
@@ -171,7 +171,7 @@ void giTrace<let kGlass : bool>(uint2 pixel)
     Random random = Random(pixel, frame.frameIndex, 7);
     BsdfLobes gi = indirectLobes(r);
     float pGlossy = glossyShare(r, gi);
-    GiRay ray = traceGi<kGlass>(frame, r, gi, pGlossy, random);
+    GiRay ray = traceGi<kGlass>(frame, r, gi, pGlossy, gParams.cacheStaging, random);
     if (ray.deferred)
     {
         enqueueGlass(gParams.glassArgs, gParams.glassQueue, pixel);
@@ -204,7 +204,7 @@ void giTraceSparse<let kGlass : bool>(uint2 cell)
     Random random = Random(pixel, frame.frameIndex, 7);
     BsdfLobes gi = indirectLobes(r);
     float pGlossy = glossyShare(r, gi);
-    GiRay ray = traceGi<kGlass>(frame, r, gi, pGlossy, random);
+    GiRay ray = traceGi<kGlass>(frame, r, gi, pGlossy, gSparse.cacheStaging, random);
     if (ray.deferred)
     {
         enqueueGlass(gSparse.glassArgs, gSparse.glassQueue, cell);

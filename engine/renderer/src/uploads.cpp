@@ -138,54 +138,90 @@ void importSources(Renderer::Impl& r, const PendingBuffer& p, std::vector<rg::Bu
     return r.meshes.get(ref.mesh)->blas.at(ref.lod);
 }
 
-/// The scratch of this frame's BLAS builds. As a transient it would change the graph's memory
-/// plan, and a new plan waits for the GPU (RenderGraph::Impl::preparePhysical), so the LOD builds
-/// of a running scene get a buffer of their own. A scene load builds far more at once and may wait.
-[[nodiscard]] rg::BufferId declareBlasScratch(Renderer::Impl& r, std::uint64_t size) {
-    constexpr std::uint64_t kMaxOwnBytes = std::uint64_t{64} << 20U;
-    const rhi::BufferDesc desc{.size = size,
-                               .usage = rhi::BufferUsage::AccelerationStructureScratch,
-                               .category = rhi::MemoryCategory::AccelerationStructures,
-                               .debugName = "blas_scratch"};
-    r.device->destroyBuffer(std::exchange(r.blasScratch, {})); // of a frame that failed
-    if (size <= kMaxOwnBytes) {
-        if (const auto own = r.device->createBuffer(desc)) {
-            r.blasScratch = *own;
-            return r.graph.importBuffer(*own, rg::ImportDesc{.name = "blas_scratch"});
-        }
+/// The least BLAS build scratch: small builds up to this run in parallel.
+constexpr std::uint64_t kMinBlasScratch = std::uint64_t{16} << 20U;
+
+/// Grows Impl::blasScratch to what the largest BLAS LOD needs. It is not a graph transient: that
+/// would change the graph's memory plan, and a new plan waits for the GPU
+/// (RenderGraph::Impl::preparePhysical).
+[[nodiscard]] Result<void> ensureBlasScratch(Renderer::Impl& r) {
+    const std::uint64_t need = std::max(r.blasScratch.need, kMinBlasScratch);
+    if (r.blasScratch.bytes >= need) {
+        return {};
     }
-    return r.graph.createBuffer(desc);
+    const auto scratch = r.device->createBuffer(
+        rhi::BufferDesc{.size = need,
+                        .usage = rhi::BufferUsage::AccelerationStructureScratch,
+                        .category = rhi::MemoryCategory::AccelerationStructures,
+                        .debugName = "blas_scratch"});
+    if (!scratch) {
+        return std::unexpected(scratch.error());
+    }
+    r.device->destroyBuffer(std::exchange(r.blasScratch.buffer, *scratch));
+    r.blasScratch.bytes = need;
+    r.blasScratch.used = false;
+    return {};
+}
+
+/// Splits Impl::pendingBlas into batches (end indices) that fit Impl::blasScratch, which they
+/// reuse one after another.
+[[nodiscard]] std::vector<std::size_t> blasBatches(Renderer::Impl& r) {
+    const std::uint64_t alignment = r.device->accelerationStructureScratchAlignment();
+    std::vector<std::size_t> ends;
+    std::uint64_t batch = 0;
+    for (std::size_t i = 0; i < r.pendingBlas.size(); ++i) {
+        const std::uint64_t bytes =
+            alignUp(r.device->accelerationStructureSizes(blasLevel(r, r.pendingBlas[i]).handle)
+                        .buildScratch,
+                    alignment);
+        if (batch != 0 && batch + bytes > r.blasScratch.bytes) {
+            ends.push_back(i);
+            batch = 0;
+        }
+        batch += bytes;
+    }
+    ends.push_back(r.pendingBlas.size());
+    return ends;
 }
 
 /// Builds the pending BLAS (Renderer::Impl::pendingBlas) and queries their compacted sizes.
-void declareBlasBuilds(Renderer::Impl& r, std::span<const rg::BufferId> buffers,
-                       std::span<rg::AccelerationStructureId> structures) {
-    const std::uint64_t alignment = r.device->accelerationStructureScratchAlignment();
-    std::uint64_t scratchSize = 0;
-    for (const Renderer::Impl::BlasRef ref : r.pendingBlas) {
-        const auto sizes = r.device->accelerationStructureSizes(blasLevel(r, ref).handle);
-        scratchSize = alignUp(scratchSize + sizes.buildScratch, alignment);
+[[nodiscard]] Result<void> declareBlasBuilds(Renderer::Impl& r,
+                                             std::span<const rg::BufferId> buffers,
+                                             std::span<rg::AccelerationStructureId> structures) {
+    if (auto ready = ensureBlasScratch(r); !ready) {
+        return ready;
     }
-    r.ids.blasScratch = declareBlasScratch(r, scratchSize);
-    auto pass = r.graph.addPass(
-        "build_blas", rhi::QueueType::Graphics, [&r, alignment](rg::PassContext& c) {
-            const rhi::BufferHandle scratch = c.buffer(r.ids.blasScratch);
-            std::uint64_t offset = 0;
-            for (const Renderer::Impl::BlasRef ref : r.pendingBlas) {
-                const BlasLevel& level = blasLevel(r, ref);
-                c.commands().buildBlas(level.handle, std::span(&level.triangles, 1),
-                                       rhi::BuildMode::Build, scratch, offset);
-                const auto sizes = r.device->accelerationStructureSizes(level.handle);
-                offset = alignUp(offset + sizes.buildScratch, alignment);
-            }
-        });
-    for (const rg::BufferId b : buffers) {
-        pass.read(b, rg::Access::AccelerationStructureBuildInput);
-    }
-    r.ids.blasScratch = pass.write(r.ids.blasScratch, rg::Access::AccelerationStructureScratch);
-    for (const Renderer::Impl::BlasRef ref : r.pendingBlas) {
-        rg::AccelerationStructureId& id = structures[blasLevel(r, ref).graphIndex];
-        id = pass.write(id, rg::Access::AccelerationStructureWrite);
+    r.ids.blasScratch = r.graph.importBuffer(
+        r.blasScratch.buffer,
+        rg::ImportDesc{
+            .state = r.blasScratch.used
+                         ? rg::ResourceState{.access = rg::Access::AccelerationStructureScratch}
+                         : rg::ResourceState{},
+            .name = "blas_scratch"});
+    std::size_t begin = 0;
+    for (const std::size_t end : blasBatches(r)) {
+        auto pass = r.graph.addPass(
+            "build_blas", rhi::QueueType::Graphics, [&r, begin, end](rg::PassContext& c) {
+                const rhi::BufferHandle scratch = c.buffer(r.ids.blasScratch);
+                const std::uint64_t alignment = r.device->accelerationStructureScratchAlignment();
+                std::uint64_t offset = 0;
+                for (std::size_t i = begin; i < end; ++i) {
+                    const BlasLevel& level = blasLevel(r, r.pendingBlas[i]);
+                    c.commands().buildBlas(level.handle, std::span(&level.triangles, 1),
+                                           rhi::BuildMode::Build, scratch, offset);
+                    const auto sizes = r.device->accelerationStructureSizes(level.handle);
+                    offset = alignUp(offset + sizes.buildScratch, alignment);
+                }
+            });
+        for (const rg::BufferId b : buffers) {
+            pass.read(b, rg::Access::AccelerationStructureBuildInput);
+        }
+        r.ids.blasScratch = pass.write(r.ids.blasScratch, rg::Access::AccelerationStructureScratch);
+        for (std::size_t i = begin; i < end; ++i) {
+            rg::AccelerationStructureId& id = structures[blasLevel(r, r.pendingBlas[i]).graphIndex];
+            id = pass.write(id, rg::Access::AccelerationStructureWrite);
+        }
+        begin = end;
     }
     // docs/geometry.md §5.2: the compacted size, read on the host frames later.
     auto query =
@@ -199,6 +235,7 @@ void declareBlasBuilds(Renderer::Impl& r, std::span<const rg::BufferId> buffers,
         query.read(structures[blasLevel(r, ref).graphIndex],
                    rg::Access::AccelerationStructureBuildRead);
     }
+    return {};
 }
 
 /// Copies each source BLAS of this frame's compactions into the compacted one the mesh now holds.
@@ -349,13 +386,15 @@ void Renderer::Impl::beginCompaction() {
             return false;
         }
         compactions.push_back(Compaction{.blas = ref, .source = level.handle});
+        streaming.retiringBlas.emplace_back(device->frameIndex(), level.bytes);
         level.handle = *compacted;
+        level.bytes = *size;
         level.state = BlasState::Compacting;
         return true;
     });
 }
 
-std::span<const rg::AccelerationStructureId> Renderer::Impl::declareUploads() {
+Result<std::span<const rg::AccelerationStructureId>> Renderer::Impl::declareUploads() {
     const UploadIds uploads = declareCopies(*this);
     // Every BLAS is read by this frame's TLAS build; pending ones are built and compacted ones
     // filled first.
@@ -376,7 +415,9 @@ std::span<const rg::AccelerationStructureId> Renderer::Impl::declareUploads() {
         }
     }
     if (!pendingBlas.empty()) {
-        declareBlasBuilds(*this, uploads.blasBuffers, scratchBlas);
+        if (auto declared = declareBlasBuilds(*this, uploads.blasBuffers, scratchBlas); !declared) {
+            return std::unexpected(declared.error());
+        }
     }
     if (!compactions.empty()) {
         declareCompactions(*this, scratchBlas);
@@ -387,12 +428,12 @@ std::span<const rg::AccelerationStructureId> Renderer::Impl::declareUploads() {
 
 /// After a submitted frame: its builds and compactions hold their structures from now on.
 void Renderer::Impl::commitBlas() {
+    blasScratch.used = blasScratch.used || !pendingBlas.empty();
     for (const BlasRef ref : pendingBlas) {
         meshes.get(ref.mesh)->blas.at(ref.lod).state = BlasState::Built;
     }
     compactQueue.insert(compactQueue.end(), pendingBlas.begin(), pendingBlas.end());
     pendingBlas.clear();
-    device->destroyBuffer(std::exchange(blasScratch, {}));
     for (const Compaction& compaction : compactions) {
         meshes.get(compaction.blas.mesh)->blas.at(compaction.blas.lod).state = BlasState::Built;
         device->destroyAccelerationStructure(compaction.source);

@@ -110,7 +110,9 @@ set(_kagami_completion_overlap "median 15[.]000 ms, p95 15[.]000 ms \\(2 interva
 set(_kagami_completion_gap "median 15[.]000 ms, p95 15[.]000 ms \\(1 intervals\\)")
 set(_kagami_completion_single "unavailable \\(need two adjacent timed frames\\)")
 set(_kagami_completion_reference "median 4[.]000 ms, p95 4[.]000 ms \\(1 intervals\\)")
-foreach(_case IN ITEMS overlap gap single reference)
+set(_kagami_completion_slow "${_kagami_completion_single}")
+set(_kagami_completion_floor "${_kagami_completion_single}")
+foreach(_case IN ITEMS overlap gap single reference slow floor)
     add_test(NAME apps.mirror0.perf_report.${_case} COMMAND kagami_mirror0_perf_tests ${_case})
     set_tests_properties(apps.mirror0.perf_report.${_case} PROPERTIES PASS_REGULAR_EXPRESSION
         "A4 GPU frame span: median 30[.]000 ms, p95 30[.]000 ms.*A4 GPU completion interval: ${_kagami_completion_${_case}}"
@@ -681,7 +683,7 @@ if(UNIX)
         SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu.other FIXTURES_REQUIRED mirror0_assets
         FAIL_REGULAR_EXPRESSION "${_kagami_validation_log_pattern}"
         ENVIRONMENT "${_kagami_gpu_test_env}")
-    # A4 budgets on the development GPU (RDNA 3); timings are meaningless under sanitizers.
+    # A4 budgets; timings are meaningless under sanitizers.
     if(NOT KAGAMI_SANITIZER)
         add_test(NAME apps.mirror0.perf
             COMMAND sh -c "\"$1\" --probe-only && exec \"$2\" --perf --frames 400" sh

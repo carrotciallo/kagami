@@ -164,12 +164,13 @@ DiReservoir emptyReservoir()
     return r;
 }
 
-// Whether the emissive triangle with alias-table index `light` emits from both sides.
-bool doubleSidedTriangle(FrameConstants* frame, uint light)
+// DiSample::normal of an emissive triangle of `instance`: the octahedral front normal `n`, whose
+// lowest bit says that the triangle emits from both sides. Evaluating a sample then needs no search
+// for its instance (resolveEmitterTriangle).
+uint packEmitterNormal(FrameConstants* frame, uint instance, float3 n)
 {
-    float selection;
-    uint instance = resolveEmitterTriangle(frame, light, selection).instance;
-    return (frame.materials[frame.instances[instance].material].flags & kMaterialDoubleSided) != 0;
+    bool doubleSided = (frame.materials[frame.instances[instance].material].flags & kMaterialDoubleSided) != 0;
+    return (packOctahedral(n) & ~1u) | (doubleSided ? 1u : 0u);
 }
 
 // True when `point` is a position (moves with the camera origin) rather than a direction.
@@ -241,7 +242,7 @@ DiEval evaluateSample(FrameConstants* frame, DiSample s, DiReceiver r)
         if (s.light >= frame.lightCount)
         {
             float cosLight = dot(unpackOctahedral(s.normal), -e.direction);
-            cosLight = doubleSidedTriangle(frame, s.light) ? abs(cosLight) : cosLight;
+            cosLight = (s.normal & 1u) != 0 ? abs(cosLight) : cosLight;
             incident = cosLight > 0.0 ? s.radiance * (cosLight / d2) : float3(0.0);
         }
         else

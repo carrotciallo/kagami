@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // TLAS residency (docs/geometry.md §5.1): per instance, the BLAS LOD its rays hit, or its absence
-// from the TLAS, from its distance and size alone. BLAS LODs beyond the mesh's first are created on
-// first use.
+// from the TLAS, from its distance and size alone. BLAS LODs besides the mesh's base one are
+// created on first use and stay while the AccelerationStructures budget holds them, the angularly
+// largest first (§5.2).
 
 #include "renderer_impl.hpp"
 
@@ -31,6 +32,12 @@ constexpr float kPinnedRadius = 16.0F;
 /// (PreferFastTrace, RX 7900 XT), so this is the 0.5 ms budget (docs/geometry.md §5.2). The first
 /// request of a frame is always created, so one LOD larger than the budget still builds.
 constexpr std::uint64_t kBlasLodTrianglesPerFrame = std::uint64_t{1} << 14U;
+/// An existing BLAS LOD yields only to one this much more urgent, so that two of about equal
+/// priority do not take turns.
+constexpr float kKeepBias = 1.25F;
+/// Per frame without a need, the priority of a BLAS LOD falls by this factor: a tenth after 2 s
+/// at 60 Hz.
+constexpr float kPriorityDecay = 0.98F;
 
 [[nodiscard]] float maxScale(const Vec3& s) {
     return std::max({std::abs(s.x), std::abs(s.y), std::abs(s.z)});
@@ -76,6 +83,55 @@ constexpr std::uint64_t kBlasLodTrianglesPerFrame = std::uint64_t{1} << 14U;
         KAGAMI_ASSERT(lod < mesh.blasLodCount, "a mesh without a BLAS");
     }
     return lod;
+}
+
+/// Turns the needs noted since the last fit into priorities and lists, in scratchBlasItems, the
+/// LODs that exist or are wanted, besides the base one. Returns the bytes of those being built or
+/// compacted, which stay this frame.
+[[nodiscard]] std::uint64_t collectBlas(Renderer::Impl& r, MeshId id, MeshResource& mesh) {
+    GpuStats::Residency& stats = r.streaming.accelerationStructures;
+    std::uint64_t busy = 0;
+    for (std::uint32_t lod = 0; lod < mesh.blasLodCount; ++lod) {
+        if (lod == mesh.baseBlas()) {
+            continue;
+        }
+        BlasLevel& level = mesh.blas[lod];
+        const float need = std::exchange(level.need, 0.0F);
+        const bool wanted = need > 0.0F;
+        level.priority = wanted ? need : level.priority * kPriorityDecay;
+        level.fit = false;
+        const bool exists = level.state != BlasState::Absent;
+        stats.residentBytes += exists ? level.bytes : 0;
+        stats.wantedBytes += wanted ? level.bytes : 0;
+        stats.missing += wanted && !exists ? 1U : 0U;
+        if (exists && level.state != BlasState::Built) {
+            level.fit = true;
+            busy += level.bytes;
+        } else if ((exists || wanted) && lod >= mesh.finestBlas()) {
+            r.scratchBlasItems.push_back(
+                {.mesh = id, .lod = lod, .priority = level.priority * (exists ? kKeepBias : 1.0F)});
+        }
+    }
+    return busy;
+}
+
+/// Marks the most urgent of scratchBlasItems that fit into `room`. Returns what they leave of it.
+[[nodiscard]] std::uint64_t fitBlas(Renderer::Impl& r, std::uint64_t room) {
+    std::ranges::stable_sort(r.scratchBlasItems, std::ranges::greater{},
+                             &ResidencyState::BlasItem::priority);
+    for (const ResidencyState::BlasItem& item : r.scratchBlasItems) {
+        MeshResource& mesh = *r.meshes.get(item.mesh);
+        // A LOD of the fine page that does not fit passes its place to the next coarser one.
+        for (std::uint32_t j = item.lod; j < std::max(item.lod + 1, mesh.baseBlas()); ++j) {
+            BlasLevel& level = mesh.blas[j];
+            if (level.fit || level.bytes <= room) {
+                room -= level.fit ? 0 : level.bytes;
+                level.fit = true;
+                break;
+            }
+        }
+    }
+    return room;
 }
 
 } // namespace
@@ -144,12 +200,10 @@ std::optional<std::uint32_t> Renderer::Impl::traceLod(std::size_t index, const I
         }
     }
     lod = std::max(lod, mesh.finestBlas());
-    if (mesh.blas[lod].state == BlasState::Absent && rt.budget > 0) {
-        // Created now, built by this frame before its TLAS.
-        rt.budget -= std::min<std::uint64_t>(rt.budget, mesh.blas[lod].triangles.triangleCount);
-        if (createBlas(mesh, lod)) {
-            pendingBlas.push_back(BlasRef{.mesh = desc.mesh, .lod = lod});
-        }
+    mesh.blas[lod].need = std::max(mesh.blas[lod].need, angle);
+    // Without room for it, the next coarser one of the fine page.
+    for (std::uint32_t j = lod; !provideBlas(desc.mesh, mesh, j, rt) && j + 1 < mesh.baseBlas();) {
+        ++j;
     }
     lod = existingLod(mesh, lod, tier.lod);
     if (lod != tier.lod) {
@@ -163,13 +217,64 @@ std::optional<std::uint32_t> Renderer::Impl::traceLod(std::size_t index, const I
     return tier.resident ? std::optional(tier.lod) : std::nullopt;
 }
 
+bool Renderer::Impl::provideBlas(MeshId id, MeshResource& mesh, std::uint32_t lod, RtView& rt) {
+    const BlasLevel& level = mesh.blas[lod];
+    if (level.state != BlasState::Absent) {
+        return true;
+    }
+    if (rt.budget == 0 || (!level.fit && level.bytes > streaming.blasRoom)) {
+        return false;
+    }
+    // Created now, built by this frame before its TLAS.
+    rt.budget -= std::min<std::uint64_t>(rt.budget, level.triangles.triangleCount);
+    if (!createBlas(mesh, lod)) {
+        // §6.1: full until retired structures are refunded, or the driver is out of memory.
+        ++streaming.accelerationStructures.failedAllocations;
+        return false;
+    }
+    if (!level.fit) {
+        streaming.blasRoom -= level.bytes;
+    }
+    pendingBlas.push_back(BlasRef{.mesh = id, .lod = lod});
+    return true;
+}
+
+void Renderer::Impl::updateBlasResidency() {
+    std::vector<ResidencyState::BlasItem>& items = scratchBlasItems;
+    items.clear();
+    std::uint64_t busy = 0;
+    for (const MeshId id : meshOrder) {
+        busy += collectBlas(*this, id, *meshes.get(id));
+    }
+    GpuStats::Residency& stats = streaming.accelerationStructures;
+    const std::uint64_t room = streamingRoom(*device, rhi::MemoryCategory::AccelerationStructures,
+                                             streaming.retiringBlas, stats.residentBytes);
+    streaming.blasRoom = fitBlas(*this, room - std::min(room, busy));
+    for (const ResidencyState::BlasItem& item : items) {
+        MeshResource& mesh = *meshes.get(item.mesh);
+        const BlasLevel& level = mesh.blas[item.lod];
+        if (!level.fit && level.state != BlasState::Absent) {
+            dropBlas(item.mesh, mesh, item.lod);
+            ++stats.evicted;
+        }
+    }
+}
+
+void Renderer::Impl::dropBlas(MeshId id, MeshResource& mesh, std::uint32_t lod) {
+    BlasLevel& level = mesh.blas[lod];
+    if (level.state == BlasState::Absent) {
+        return;
+    }
+    KAGAMI_ASSERT(level.state == BlasState::Built, "a BLAS in use by this frame's builds");
+    std::erase(compactQueue, BlasRef{.mesh = id, .lod = lod});
+    device->destroyAccelerationStructure(std::exchange(level.handle, {}));
+    streaming.retiringBlas.emplace_back(device->frameIndex(), level.bytes);
+    level.state = BlasState::Absent;
+}
+
 Result<void> Renderer::Impl::createBlas(MeshResource& mesh, std::uint32_t lod) const {
     BlasLevel& level = mesh.blas[lod];
-    auto blas =
-        device->createBlas(rhi::BlasDesc{.geometries = std::span(&level.triangles, 1),
-                                         .flags = rhi::AccelerationStructureFlags::PreferFastTrace |
-                                                  rhi::AccelerationStructureFlags::AllowCompaction,
-                                         .debugName = mesh.name});
+    auto blas = device->createBlas(blasDesc(level, mesh.name));
     if (!blas) {
         return std::unexpected(blas.error());
     }

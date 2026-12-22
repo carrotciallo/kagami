@@ -3,7 +3,8 @@
 // B5): a mesh added with its coarse page alone draws a closed coarser cut over BLAS LOD2, asks for
 // its fine page while an instance needs it, and once the test loads the page renders exactly what
 // the whole mesh renders. The Geometry budget keeps the page of the nearer mesh, a page nobody
-// needed for the hold is dropped with its BLAS LODs, and a read can outlive its mesh.
+// needed for the hold is dropped with its BLAS LODs, and a read can outlive its mesh. The
+// AccelerationStructures budget keeps the finest BLAS LOD of the nearer mesh (§5.2, B6).
 
 #include "cook_mesh.hpp"
 #include "renderer_fixtures.hpp"
@@ -124,10 +125,8 @@ std::vector<renderer::MeshId> serve(const RendererFixture& f, const CookedSphere
     return served;
 }
 
-[[nodiscard]] std::uint64_t geometryUsed(const rhi::Device& device) {
-    return device.memoryStats()
-        .categories.at(static_cast<std::size_t>(rhi::MemoryCategory::Geometry))
-        .used;
+[[nodiscard]] std::uint64_t usedBytes(const rhi::Device& device, rhi::MemoryCategory category) {
+    return device.memoryStats().categories.at(static_cast<std::size_t>(category)).used;
 }
 
 struct Coverage {
@@ -239,7 +238,7 @@ TEST_CASE("B5: the Geometry budget keeps the fine page of the nearer mesh" *
             served.insert(served.end(), now.begin(), now.end());
             const renderer::GpuStats stats = f.renderer->stats();
             evicted += stats.geometry.evicted;
-            CHECK(geometryUsed(*f.device) <= budget);
+            CHECK(usedBytes(*f.device, rhi::MemoryCategory::Geometry) <= budget);
             CHECK(stats.geometry.failedAllocations == 0);
         }
         const renderer::GpuStats stats = f.renderer->stats();
@@ -252,6 +251,56 @@ TEST_CASE("B5: the Geometry budget keeps the fine page of the nearer mesh" *
     CHECK(evicted == 0);
     CHECK(run(1) == std::vector{meshes[1]});
     CHECK(evicted == 1);
+}
+
+TEST_CASE("B6: the AccelerationStructures budget keeps BLAS LOD0 of the nearer mesh" *
+          doctest::test_suite("gpu-streaming")) {
+    const CookedSphere sphere = cookSphere();
+    constexpr auto kCategory = rhi::MemoryCategory::AccelerationStructures;
+    // Two spheres that both want LOD0 in the TLAS, rendered until builds and compactions settle.
+    const auto run = [&](const RendererFixture& f, const std::array<renderer::MeshId, 2>& meshes,
+                         renderer::MaterialId grey, std::size_t nearer, std::uint64_t budget) {
+        const std::array instances{instanceAt(meshes.at(nearer), grey, {-1.1, 0.0, 0.0}, 1),
+                                   instanceAt(meshes.at(1 - nearer), grey, {1.1, 0.0, -2.0}, 2)};
+        renderer::FrameDesc frame = frameOf(instances, 3.0);
+        frame.rtLodPixels = 0.0F;
+        std::uint32_t evicted = 0;
+        for (std::uint32_t i = 0; i < 40; ++i) {
+            unwrap(f.device->beginFrame(), "beginFrame");
+            frame.frameIndex = i;
+            frame.resetHistory = i == 0;
+            unwrap(f.renderer->renderFrame(frame, {.extent = kExtent}), "renderFrame");
+            (void)serve(f, sphere);
+            evicted += f.renderer->stats().accelerationStructures.evicted;
+            CHECK(usedBytes(*f.device, kCategory) <= budget);
+        }
+        return evicted;
+    };
+    auto budgets = rhi::kDefaultMemoryBudgets;
+    std::uint64_t& budget = budgets.at(static_cast<std::size_t>(kCategory));
+    {
+        const RendererFixture f({.memoryBudgets = budgets});
+        const std::array meshes{addSphere(f, sphere, true), addSphere(f, sphere, true)};
+        CHECK(run(f, meshes, addGrey(f), 0, budget) == 0);
+        const renderer::GpuStats stats = f.renderer->stats();
+        CHECK(stats.accelerationStructures.missing == 0);
+        REQUIRE(stats.blasLods == std::vector<std::uint8_t>{0, 0});
+        // Both LOD0 are resident. After the headroom (1/8), leave room for one and most of an
+        // uncompacted LOD1.
+        const std::uint64_t lod0 = stats.accelerationStructures.residentBytes / 2;
+        budget = (usedBytes(*f.device, kCategory) - (lod0 / 16)) * 8 / 7;
+    }
+    const RendererFixture f({.memoryBudgets = budgets});
+    const renderer::MaterialId grey = addGrey(f);
+    const std::array meshes{addSphere(f, sphere, true), addSphere(f, sphere, true)};
+    for (const std::size_t nearer : {std::size_t{0}, std::size_t{1}}) {
+        CAPTURE(nearer);
+        const std::uint32_t evicted = run(f, meshes, grey, nearer, budget);
+        CHECK((evicted > 0) == (nearer == 1));
+        const renderer::GpuStats stats = f.renderer->stats();
+        CHECK(stats.accelerationStructures.missing == 1);
+        CHECK(stats.blasLods == std::vector<std::uint8_t>{0, 1});
+    }
 }
 
 TEST_CASE("B5: a fine page nobody needs is dropped after the hold" *

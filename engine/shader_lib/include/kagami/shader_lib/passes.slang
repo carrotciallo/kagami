@@ -206,6 +206,7 @@ struct GiTraceParams
     FrameConstants* frame;
     GBufferSlots gbuffer;
     SignalSlots signals;
+    CacheStaging* cacheStaging;
     uint* glassArgs;
     uint* glassQueue;
 };
@@ -219,6 +220,7 @@ struct GiSparseParams
     uint phase;
     uint padding;
     GiSample* samples;
+    CacheStaging* cacheStaging;
     uint* glassArgs;
     uint* glassQueue;
 };

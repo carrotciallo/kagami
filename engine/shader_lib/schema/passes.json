@@ -750,6 +750,12 @@
           "type": "SignalSlots"
         },
         {
+          "name": "cacheStaging",
+          "type": "address",
+          "pointee": "CacheStaging",
+          "doc": "CacheUpdateParams::staging: gi_trace adds the estimates of the cells it found missing."
+        },
+        {
           "name": "glassArgs",
           "type": "address",
           "pointee": "uint",
@@ -798,6 +804,12 @@
           "type": "address",
           "pointee": "GiSample",
           "doc": "GiSample per cell (written by gi_trace, read by gi_upsample)."
+        },
+        {
+          "name": "cacheStaging",
+          "type": "address",
+          "pointee": "CacheStaging",
+          "doc": "CacheUpdateParams::staging: gi_trace adds the estimates of the cells it found missing."
         },
         {
           "name": "glassArgs",

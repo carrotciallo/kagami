@@ -388,6 +388,8 @@ public:
     // --- Acceleration structures ---
 
     Result<AccelerationStructureHandle> createBlas(const BlasDesc& desc);
+    /// The sizes createBlas(desc) would report, without creating anything.
+    [[nodiscard]] Result<AccelerationStructureSizes> blasSizes(const BlasDesc& desc) const;
     Result<AccelerationStructureHandle> createTlas(const TlasDesc& desc);
     /// An empty BLAS of `compactedSize` bytes with the source's geometry layout and flags (minus
     /// AllowCompaction), to receive CommandList::compactBlas(source, result).

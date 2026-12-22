@@ -174,14 +174,8 @@ void Renderer::Impl::resizeMesh(MeshId id, MeshResource& mesh, MeshPaging& page,
         streaming.geometry.uploadedBytes += page.pageBytes;
     } else {
         // Rays need BLAS LOD0 and LOD1's index lists at their hits, so both go with the page.
-        std::erase_if(compactQueue, [id](const BlasRef& ref) {
-            return ref.mesh == id && ref.lod < kFineBlasLods;
-        });
-        for (BlasLevel& level : std::span(mesh.blas).first(kFineBlasLods)) {
-            if (level.state != BlasState::Absent) {
-                device->destroyAccelerationStructure(std::exchange(level.handle, {}));
-                level.state = BlasState::Absent;
-            }
+        for (std::uint32_t lod = 0; lod < kFineBlasLods; ++lod) {
+            dropBlas(id, mesh, lod);
         }
         ++streaming.geometry.evicted;
     }
