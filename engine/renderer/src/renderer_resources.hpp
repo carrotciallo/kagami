@@ -150,13 +150,12 @@ struct MeshResource {
 
 /// Light selection tables (emitters.cpp), cached across frames while the emitter set is stable.
 struct EmitterTable {
-    std::vector<gpu::AliasEntry> entries;     ///< lights, then emissive triangles or instances.
-    std::vector<gpu::AliasEntry> meshEntries; ///< Shared per-mesh triangles in two-level mode.
+    std::vector<gpu::AliasEntry> entries;     ///< lights, then `instances`.
+    std::vector<gpu::AliasEntry> meshEntries; ///< The tables of `meshRoster`'s meshes.
     std::vector<MeshId> meshRoster;
     rhi::BufferHandle meshTable;
     bool meshTableDirty = false;
-    bool twoLevel = false;
-    std::vector<gpu::EmissiveTriangle> triangles;
+    std::vector<gpu::EmissiveInstance> instances;
     double power = 0.0; ///< Total power of the finite emitters.
     /// How many equal lights and emissive instances would spread the power as evenly.
     double effectiveCount = 0.0;

@@ -93,7 +93,6 @@ struct Options {
     bool offscreen = false;
     bool mcp = false;
     bool hdr = false;
-    bool twoLevelEmitters = false;
     bool perf = false;        ///< A4 measurement: implies --offscreen.
     bool fixedScale = false;  ///< --perf: no dynamic resolution, to compare costs.
     bool rr = false;          ///< Request native-resolution ray reconstruction.
@@ -200,9 +199,6 @@ template <typename T>
 [[nodiscard]] bool* flagOption(Options& options, std::string_view arg) {
     if (arg == "--fixed-scale") {
         return &options.fixedScale;
-    }
-    if (arg == "--two-level-emitters") {
-        return &options.twoLevelEmitters;
     }
     if (arg == "--benchmark") {
         return &options.benchmark;
@@ -449,10 +445,8 @@ struct Viewer {
     if (!device) {
         return std::unexpected(device.error());
     }
-    auto renderer =
-        renderer::Renderer::create(**device, {.shaderDirectory = options.shaders,
-                                              .fogGrid = options.fogGrid,
-                                              .twoLevelEmitters = options.twoLevelEmitters});
+    auto renderer = renderer::Renderer::create(
+        **device, {.shaderDirectory = options.shaders, .fogGrid = options.fogGrid});
     if (!renderer) {
         return std::unexpected(renderer.error());
     }

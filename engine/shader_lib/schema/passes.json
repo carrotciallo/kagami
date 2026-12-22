@@ -421,7 +421,7 @@
         {
           "name": "light",
           "type": "uint32",
-          "doc": "lights[] index, alias-table index of an emissive triangle (>= FrameConstants::lightCount), kDiLightSky, or kDiLightNone."
+          "doc": "lights[] index, lightCount plus the number of an emissive triangle (InstanceRecord::emitter + primitive), kDiLightSky, or kDiLightNone."
         },
         {
           "name": "point",

@@ -203,7 +203,7 @@ static_assert(sizeof(BsdfLutParams) <= kPushConstantSize);
 
 /// One ReSTIR DI light sample (docs/rendering.md §4.2): an emitter and a point on it, shared by every pixel that reuses it.
 struct DiSample {
-    std::uint32_t light; ///< lights[] index, alias-table index of an emissive triangle (>= FrameConstants::lightCount), kDiLightSky, or kDiLightNone.
+    std::uint32_t light; ///< lights[] index, lightCount plus the number of an emissive triangle (InstanceRecord::emitter + primitive), kDiLightSky, or kDiLightNone.
     Float3 point; ///< Finite emitters: camera-relative position on the emitter. Directional lights and the sky: unit direction towards the emitter.
     Float3 radiance; ///< Emissive triangles: emitted radiance (textured emission, so stored rather than re-evaluated).
     std::uint32_t normal; ///< Emissive triangles: octahedral (2 x snorm16) normal of the counter-clockwise (front) side; double-sided materials also emit from the back.

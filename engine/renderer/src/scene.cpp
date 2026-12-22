@@ -266,7 +266,7 @@ void writeCacheCell(const Vec3d& origin, gpu::FrameConstants& constants) {
     return {};
 }
 
-/// docs/geometry.md §5.1: instances whose rays stay on BLAS LOD0. Emitters (EmissiveTriangle
+/// docs/geometry.md §5.1: instances whose rays stay on BLAS LOD0. Emitters (EmissiveInstance
 /// indexes LOD0), and materials whose own rays must find their own back faces.
 [[nodiscard]] bool rtPinned(const InstanceDesc& desc, const gpu::MaterialRecord& m,
                             const InstanceRouting& routing) {
@@ -347,8 +347,8 @@ Result<void> Renderer::Impl::writeEmitters(FrameSlot& slot, gpu::FrameConstants&
     if (auto r = reserveBuffer(
             slot.emitters, slot.emittersCapacity,
             rhi::BufferDesc{.size = entryBytes +
-                                    std::max<std::uint64_t>(emitterTable.triangles.size() *
-                                                                sizeof(gpu::EmissiveTriangle),
+                                    std::max<std::uint64_t>(emitterTable.instances.size() *
+                                                                sizeof(gpu::EmissiveInstance),
                                                             1),
                             .usage = rhi::BufferUsage::Storage,
                             .location = rhi::MemoryLocation::Upload,
@@ -361,11 +361,11 @@ Result<void> Renderer::Impl::writeEmitters(FrameSlot& slot, gpu::FrameConstants&
         const std::span<std::byte> emitterBytes = device->mappedBytes(slot.emitters);
         writeSection(emitterBytes, 0, std::span<const gpu::AliasEntry>(emitterTable.entries));
         writeSection(emitterBytes, entryBytes,
-                     std::span<const gpu::EmissiveTriangle>(emitterTable.triangles));
+                     std::span<const gpu::EmissiveInstance>(emitterTable.instances));
         slot.emittersRebuild = emitterTable.rebuilds;
     }
     constants.emitters = device->bufferAddress(slot.emitters);
-    constants.emissiveTriangles = constants.emitters + entryBytes;
+    constants.emissiveInstances = constants.emitters + entryBytes;
     constants.meshEmitters =
         emitterTable.meshTable.isValid() ? device->bufferAddress(emitterTable.meshTable) : 0;
     return {};

@@ -564,7 +564,7 @@ struct Renderer::Impl {
                        gpu::FrameConstants& constants);
     void rebuildEmitterTable(std::span<const gpu::InstanceRecord> instanceRecords,
                              std::span<const InstanceDesc> instanceDescs,
-                             std::span<const gpu::LightRecord> lights, std::uint32_t triangleCount);
+                             std::span<const gpu::LightRecord> lights);
     // Physical sky (atmosphere.cpp).
     [[nodiscard]] Result<void> ensureAtmosphere();
     void destroyAtmosphere() const;
