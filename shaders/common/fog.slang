@@ -112,12 +112,6 @@ float2 froxelScreenUv(FrameConstants* frame, float2 uv)
     return uv + frame.jitter / float2(frame.extent);
 }
 
-// Unit direction from the camera to the camera-relative point q; zero at the camera itself.
-float3 froxelView(float3 q)
-{
-    return q * rsqrt(max(dot(q, q), 1e-12));
-}
-
 // Fog between the camera and a surface `distance` meters away along `direction` (kSkyDistance for
 // the sky) at screen position `uv`: the radiance (nits) times the transmittance, plus the
 // in-scattering. Texel s of fogScattering integrates to the end of slice s (w = s + 1); nearer
@@ -163,55 +157,41 @@ float fogNeeToward(float g, float4 bands, float3 u)
     return bands.w * lerp(1.0, 4.0 * kPi * hgPhase(g, dot(u, bands.xyz) / length1), share);
 }
 
-// Largest factor fogSourceToward scales the rest lobe by to meet the camera value. Without a cap
-// the gallery fog room's rest overshoots (Temporal256 RMSE 5.93 against 5.67); 1.5 fails the M7
-// gate (0.065).
-static const float kFogRestMaxScale = 2.0;
+// The rest of a froxel's luminance bands (xyz: band-1 vector b, w: band 0 l0), its indirect and
+// multiply scattered light, scattered back along a ray of direction `u`. The light is read as a
+// Henyey-Greenstein lobe around b with its own mean cosine |b| / (3 l0); the phase function
+// convolves it to another such lobe whose asymmetry is the product of both. A forward peak keeps
+// its higher bands that way, and nearly even light stays nearly even.
+float fogRestToward(float g, float4 bands, float3 u)
+{
+    float length1 = length(bands.xyz);
+    if (bands.w <= 0.0 || length1 <= 0.0)
+    {
+        return max(bands.w, 0.0);
+    }
+    float meanCosine = min(length1 / (3.0 * bands.w), 1.0);
+    return bands.w * 4.0 * kPi * hgPhase(g * meanCosine, dot(u, bands.xyz) / length1);
+}
 
-// The fog source that leaves a froxel back along a ray of direction `u` (§4.5), from its source
-// towards the camera `camera` along `view` and the luminance bands (xyz: band-1 vector b, w: band 0
-// l0) of its NEE light `nee` and of its indirect light `indirect`: the NEE part takes its lobe
-// towards u (fogNeeToward); the rest (indirect and multiple scattering) is the band-1 lobe
-// l0 + g b.u of the phase function. Band 1 flattens a forward peak, so where the exact rest
-// towards the camera exceeds the lobe's value along `view`, the lobe scales up towards it, by at
-// most kFogRestMaxScale. The color is the camera source's. Feedback paths localize the peak.
-float3 fogSourceToward(float g, float3 camera, float4 nee, float4 indirect, float3 view, float3 u, bool feedback)
+// The fog source that leaves a froxel back along a ray of direction `u` (§4.5): the lobes of its
+// NEE light `nee` and of its indirect light `indirect`, in the color of its source towards the
+// camera `camera`.
+float3 fogSourceToward(float g, float3 camera, float4 nee, float4 indirect, float3 u)
 {
     float l = luminance(camera);
-    if (l <= 0.0)
-    {
-        return float3(0.0);
-    }
-    float rest = max(indirect.w + g * dot(indirect.xyz, u), 0.0);
-    float atView = indirect.w + g * dot(indirect.xyz, view);
-    float cameraRest = l - fogNeeToward(g, nee, view);
-    if (atView > 0.0 && cameraRest > atView)
-    {
-        float scale = min(cameraRest / atView, kFogRestMaxScale);
-        if (feedback)
-        {
-            // Repeated scattering and diffuse deposits spread the peak into every direction.
-            // Taper just the excess by the squared normalized HG lobe around the view.
-            float a = abs(g);
-            float d = (1.0 - a) * (1.0 - a);
-            float ratio = d / (d + 2.0 * a * max(1.0 - dot(view, u), 0.0));
-            scale = lerp(1.0, scale, ratio * ratio * ratio);
-        }
-        rest *= scale;
-    }
-    return camera * ((rest + fogNeeToward(g, nee, u)) / l);
+    return l > 0.0 ? camera * ((fogRestToward(g, indirect, u) + fogNeeToward(g, nee, u)) / l) : float3(0.0);
 }
 
 // The source of the froxel volumes `source`, `nee` and `indirect`
 // at the camera-relative point q towards ray direction `u`.
-float3 sampleFogSource(FrameConstants* frame, uint source, uint nee, uint indirect, float3 q, float3 u, bool training)
+float3 sampleFogSource(FrameConstants* frame, uint source, uint nee, uint indirect, float3 q, float3 u)
 {
     SamplerState s = gSamplers[NonUniformResourceIndex(frame.fogSampler)];
     float3 uvw = froxelUvw(frame, q);
     float3 camera = gSampledTextures3D[NonUniformResourceIndex(source)].SampleLevel(s, uvw, 0.0).rgb;
     float4 n = gSampledTextures3D[NonUniformResourceIndex(nee)].SampleLevel(s, uvw, 0.0);
     float4 i = gSampledTextures3D[NonUniformResourceIndex(indirect)].SampleLevel(s, uvw, 0.0);
-    return fogSourceToward(frame.fogG, camera, n, i, froxelView(q), u, training);
+    return fogSourceToward(frame.fogG, camera, n, i, u);
 }
 
 // Froxel volume coordinates of the camera-relative point q, clamped to the grid; a point behind
@@ -225,35 +205,35 @@ float3 froxelUvw(FrameConstants* frame, float3 q)
 
 // Radiance reaching `origin` from `distance` meters along `direction` (kSkyDistance: the sky) that
 // left the far end as `radiance`: attenuated, plus the in-scattering of the froxel volumes `source`
-// (kNoFogVolume: none), `nee` and `indirect`, pre-exposed with
-// `exposure`. The in-scattering takes the froxel source at the point that splits it in half, with
-// the phase function along this segment (sampleFogSource).
+// (kNoFogVolume: none), `nee` and `indirect`, pre-exposed with `exposure`. The in-scattering takes
+// the source at one point, the quantile `at` in [0, 1) of the free flights that end on the segment,
+// with the phase function along it. A uniform `at` makes that unbiased; 0.5 always reads the middle
+// of the in-scattering, which is free of noise but overlit a closed room with a light shaft by 2 %.
 float3 fogAlongIn(FrameConstants* frame, uint source, uint nee, uint indirect, float exposure, float3 origin,
-                  float3 direction, float distance, float3 radiance, bool training)
+                  float3 direction, float distance, float3 radiance, float at)
 {
     float transmittance = fogTransmittance(frame, origin, direction, distance);
     if (source == kNoFogVolume || transmittance >= 1.0)
     {
         return radiance * transmittance;
     }
-    float middle = min(fogFreeFlight(frame, origin, direction, 0.5 * (1.0 - transmittance)), distance);
-    float3 inScattered =
-        sampleFogSource(frame, source, nee, indirect, origin + direction * middle, direction, training);
+    float flight = min(fogFreeFlight(frame, origin, direction, at * (1.0 - transmittance)), distance);
+    float3 inScattered = sampleFogSource(frame, source, nee, indirect, origin + direction * flight, direction);
     return radiance * transmittance + inScattered * (1.0 - transmittance) / exposure;
 }
 
 // fogAlongIn with this frame's froxel volume when it is up.
-float3 fogAlong(FrameConstants* frame, float3 origin, float3 direction, float distance, float3 radiance)
+float3 fogAlong(FrameConstants* frame, float3 origin, float3 direction, float distance, float3 radiance, float at)
 {
     uint source = (frame.flags & kFrameFroxelFog) != 0 ? frame.fogSource : kNoFogVolume;
     return fogAlongIn(frame, source, frame.fogSourceDirection, frame.fogSourceIndirect, frame.exposure, origin,
-                      direction, distance, radiance, false);
+                      direction, distance, radiance, at);
 }
 
 // fogAlong between two camera-relative points.
-float3 fogBetween(FrameConstants* frame, float3 from, float3 to, float3 radiance)
+float3 fogBetween(FrameConstants* frame, float3 from, float3 to, float3 radiance, float at)
 {
     float3 d = to - from;
     float distance = length(d);
-    return distance > 0.0 ? fogAlong(frame, from, d / distance, distance, radiance) : radiance;
+    return distance > 0.0 ? fogAlong(frame, from, d / distance, distance, radiance, at) : radiance;
 }

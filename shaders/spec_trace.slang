@@ -142,7 +142,8 @@ void specTraceMain(uint3 id : SV_DispatchThreadID)
                                                         : missRadiance(frame, direction);
     }
     float3 value = weight * fogAlong(frame, origin, direction,
-                                     found ? length(x.position - origin) : kSkyDistance, radiance);
+                                     found ? length(x.position - origin) : kSkyDistance, radiance,
+                                     mirror ? 0.5 : random.next()); // Mirrors skip spatial filtering.
     if (!all(isfinite(value)))
     {
         return;

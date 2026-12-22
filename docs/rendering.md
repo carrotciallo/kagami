@@ -389,20 +389,41 @@ Bitterli et al. 2020, in the GRIS formulation (Lin et al. 2022; Wyman et al. 202
    - Target function `p̂`: the luminance of the unshadowed contribution.
    - The initial confidence weight is `c = 1`.
 2. **Visibility reuse**: one shadow ray on the winner, skipped when the winner is the BSDF
-   candidate, whose ray was already traced. An occluded winner sets `W = 0` and keeps `c`.
-3. **Temporal reuse**:
-   - It costs 2.1 ms at a fixed 1080p internal size: 0.5 ms for the visibility ray below, and
-     1.5 ms in `di_reuse`, whose neighbor rays are skipped for empty reservoirs and reuse leaves
-     few empty. A4 did not show it until 2026-12-22: the turning BoomBox rebuilt the alias table
-     every frame, which dropped the reservoirs.
-   - A room needs it even with three lights. The target function ignores visibility, so indoors
-     the occluded sun takes nearly every candidate and the lamps that do light the pixel are drawn
-     rarely, at a high weight. Without reuse the A4 room of the R-DI gate scores p95 0.326 (limit
-     0.15), and a room lit through a slit has an SDR RMSE of 16×16 block means of 6.6 instead of
-     2.8 at frame 16.
-   - Reusing only where the denoiser's previous record of the pixel is noisy
-     (`σ > k · mean`, k 0.25–1) was rejected: it saved at most 0.1 ms, and as the choice depends
-     on the samples it biased the result (metals at frame 64: 2.5 → 10.3).
+   candidate, whose ray was already traced. If no winner is visible, `W = 0` and `c` is kept.
+   - Directional lights, the sky and the finite emitters have a winner each (2026-12-22), and the
+     visible ones are resampled into one. `p̂` ignores visibility, so with a single winner the sun
+     took nearly every pixel of a room it does not reach, and the lamps that light the room came as
+     rare samples of high weight. Only reuse over many frames hid that.
+3. **Temporal reuse**. This step and the next run only with more than 128 effective emitters
+   (2026-12-22):
+   - The count is `(Σ power)² / Σ power²` over finite lights and emissive instances: how many equal
+     ones would spread the power as evenly. The sun and the sky have their own winners and do not
+     count, and neither do the triangles of one instance, so many separate lamps merged into one
+     mesh count as one.
+   - Below that, the 8 candidates already find the lights that matter, and both steps are
+     skipped: `di_reuse` only shades. SDR RMSE of 16×16 block means at 1080p:
+
+     | View | Reuse | Frame 1 | Frame 4 | Frame 16 | Frame 64 |
+     |---|---|---:|---:|---:|---:|
+     | Room lit through a slit | one winner, reuse | 9.12 | 6.69 | 2.85 | 1.61 |
+     | | on | 6.16 | 3.70 | 2.31 | 1.51 |
+     | | off | 6.17 | 3.68 | 2.27 | 1.50 |
+     | `gallery_night`, nearest 16 lamps | on | 2.56 | 1.44 | 0.89 | 0.77 |
+     | | off | 2.60 | 1.47 | 0.89 | 0.76 |
+     | nearest 64 | on | 4.68 | 3.10 | 1.93 | 1.41 |
+     | | off | 5.09 | 3.18 | 1.92 | 1.40 |
+     | nearest 256 | on | 8.51 | 5.89 | 3.93 | 2.78 |
+     | | off | 10.24 | 6.07 | 3.91 | 3.02 |
+     | all 1000 | on | 12.21 | 8.54 | 5.87 | 3.97 |
+     | | off | 15.33 | 9.16 | 6.40 | 5.15 |
+
+     With 1000 lamps and a strafing camera, reuse scores 6.6 and none 8.2. The A4 room of the R-DI
+     gate reads p95 0.032 without reuse. With one winner it was 0.083 with reuse and 0.326 without.
+   - A4 at a fixed 1080p internal size (`--perf --fixed-scale`): 9.2 ms without reuse and 12.2 ms
+     with it; 11.8 ms with one winner and reuse. The rays of the other winners cost 0.3 ms.
+   - Reusing only where the denoiser's previous record of the pixel is noisy (`σ > k · mean`,
+     k 0.25–1) was rejected: as the choice depends on the samples, it biased the result (metals at
+     frame 64: 2.5 → 10.3).
    - Reproject with surface motion; previous positions are rebased by `prevOriginDelta` (§7.1).
    - Valid if `|Δdepth| / depth < 0.1`, `n·n' > 0.9`, and `history_reset` is clear.
    - Confidence is capped at `c ≤ 20`, and at `c ≤ 2` where the previous frame's dynamic age
@@ -523,17 +544,19 @@ sky pixels already include it.
   fog's transmittance), plus one indirect ray, drawn half from the phase function towards the
   camera and half uniformly (one-sample MIS: the camera source and the bands both keep weights
   of at most 2; the phase alone gave the bands weights up to 6.4 backwards at g = 0.6). That ray
-  takes a free-flight distance in the medium: if it scatters before its hit, it reads the previous frame's source there (multiple
-  scattering through feedback); otherwise it takes the hit's direct light plus the radiance cache,
-  or the environment on a miss. A point behind its pixel's surface whose segment to the camera
-  first meets the back face of a one-sided surface is inside a solid or under the ground, in its
-  shadow: it moves just outside that surface, so lookups beside the surface (trilinear, or
-  clamped to the frustum edge) read lit air. Without this, the shadowed cells darkened the GI
-  lookups next to the ground. A point behind its pixel's surface but still in the surface's
-  slice is redrawn between the slice start and the surface (its depth jitter, known to lie past
-  the surface, renormalized): the camera only integrates that part
-  of the slice, and behind a wall the rest is other air (outdoors, in sunlight, behind the
-  gallery fog room's walls).
+  takes a free-flight distance in the medium. If it scatters before its hit, it reads the previous
+  frame's source there (multiple scattering through feedback). Otherwise it takes the hit's direct
+  light plus its indirect light (`vertexIndirect`, §5.1, a full path where the cache does not know
+  the cell), or the environment on a miss. A froxel with at most 16 updates in its history follows
+  the ray through up to 7 scattering events instead, each with one NEE sample, because the source
+  it would read does not hold that light yet. A point behind its pixel's surface whose segment to
+  the camera first meets the back face of a one-sided surface is inside a solid or under the
+  ground, in its shadow: it moves just outside that surface, so lookups beside the surface
+  (trilinear, or clamped to the frustum edge) read lit air. Without this, the shadowed cells
+  darkened the GI lookups next to the ground. A point behind its pixel's surface but still in the
+  surface's slice is redrawn between the slice start and the surface (its depth jitter, known to
+  lie past the surface, renormalized): the camera only integrates that part of the slice, and
+  behind a wall the rest is other air (outdoors, in sunlight, behind the gallery fog room's walls).
 - **Temporal blend**: `max(4/(n+3), 0.05)`, with `n` the number of updates in the history, capped
   at 80. Early samples lack bounces that arrive through the fog and the radiance cache. Counting
   the previous `n−1` updates at a quarter of their weight gives the newest sample weight 1 on
@@ -582,69 +605,39 @@ sky pixels already include it.
   M7 mean FLIP is 0.05509 / 0.05505 (High / Medium), 0.11534 backlit (High). On the
   RX 7900 XT, `fog_integrate` moves from 0.036 to 0.060 ms.
 - **Lit by the fog**: GI hits and misses, and specular-trace segments, add the segment's
-  in-scattering `(1 − T) · S`. `S` is the froxel source at the point that splits the segment's
-  in-scattering in half; points outside the frustum clamp to its edge. Multiple-scattering
-  feedback reads the source the same way, towards the scattering froxel. The NEE part of `S`
-  takes its phase along the segment: the bands are read as an isotropic part plus one light along
-  the band-1 vector with the same band 1, exact for a single directional light. The rest (indirect
-  and multiple scattering) is its band-1 lobe `l0 + g · b · u`. Band 1 flattens a forward peak
-  (multiple scattering of a sun the camera faces), so where the exact rest towards the camera
-  exceeds the lobe's value along the view, the whole lobe scales up towards it, by at most 2; it
-  never scales down. The color is the camera source's. Measured against Converge (gallery view 10 at Temporal256,
-  M7 gate High / Medium, M7 lit from behind the camera, High):
-
-  | rest read by the lookups | view 10 RMSE / bias | M7 gate | M7 backlit |
-  |---|---|---|---|
-  | towards the camera, at least band 0 (before) | 9.33 / +4.85 | 0.054 / 0.055 | 0.125 |
-  | band-1 lobe | 7.20 / +1.03 | 0.101 / 0.103 | 0.122 |
-  | band-1 lobe, scaled up to the camera value | 8.22 / +3.07 | 0.057 / 0.058 | 0.120 |
-
-  After the depth history fix and the rest in the cache (below), before centering the history
-  ray and gating the 5×5 filter:
-
-  | rest read by the lookups | view 10 RMSE / bias | M7 gate | M7 backlit |
-  |---|---|---|---|
-  | band-1 lobe | 4.35 / +0.07 | 0.100 / 0.101 | – |
-  | scaled up to the camera value, at most 1.5× | 5.42 / +2.88 | 0.065 / 0.067 | – |
-  | scaled up to the camera value, at most 2× (before the warm-up change) | 5.67 / +3.23 | 0.056 / 0.057 | 0.118 |
-  | scaled up to the camera value, uncapped | 5.93 / +3.57 | 0.058 / 0.059 | – |
-
-  The camera value overstates the rest in every other direction: the gallery fog room (closed,
-  albedo 0.9) shows it as scattered light 5.4 SDR levels too bright on walls and ceiling. The
-  plain lobe fixes that but loses the M7 forward peak, which compounds through the
-  multiple-scattering feedback (−4.3 levels, not warm-up: 256 frames gain 0.6). Lobes with the
-  peak of a single light (the NEE model) or of one more phase convolution measured no better;
-  a residual lobe around the view (`(cameraRest − lobe(view)) · (1 + u·view) / 2`) scores
-  view 10 8.00 but leaves the gate 0.0014 from its limit. With the leak gone, the plain lobe is
-  close to the reference in the gallery room and the camera-value scaling is what keeps the M7
-  forward peak: the two views still pull apart, and the cap at 2 is the compromise.
+  in-scattering `(1 − T) · S`. `S` is the froxel source at a random free-flight distance on the
+  segment; points outside the frustum clamp to its edge. Mirrors take the median distance instead,
+  as nothing filters their noise. Multiple-scattering feedback and cache training read the source
+  the same way. The bands give it its direction, in the color of the camera source:
+  - The NEE part takes its phase along the segment: an isotropic part plus one light along the
+    band-1 vector with the same band 1, exact for a single directional light.
+  - The rest (indirect and multiple scattering) is a Henyey–Greenstein lobe around its band-1
+    vector `b` with the mean cosine `c = |b| / (3 l0)`. The phase function convolves it to a lobe
+    of asymmetry `g · c`.
 - **Fog-lit surfaces** (`cache_update`, §5.1): each training segment is attenuated by the fog and
   adds the previous frame's froxel source along it, so the cache, and through it the fog's own
-  indirect rays and every secondary GI bounce, holds the light that sunlit fog
-  throws onto surfaces. Decomposing the backlit M7 view against `reference_pt` traced its largest
-  gap to this light (fog → ground → fog), which the cache left out. The NEE part came first
-  (Temporal64 10.51 → 9.09, `cache_update` +0.03 ms). The rest (indirect and multiple scattering)
-  overshot to RMSE 15.4 through the fog ↔ cache loop when it was measured with the history leak
-  above. With the leak fixed, the surfaces of the gallery room were 10 SDR levels too dark
-  without the rest in the cache. Taking it in brings view 10 Temporal256 from 8.13 to 5.67
-  (bias −5.7 → +3.2) at no measurable cost. The M7 gate cannot show it: at 128×96 the cache
-  trains 192 paths a frame.
-- **Warm-up after a reset** (#168): in gallery view 10, changing only the old `1/n` ramp to
-  `4/(n+3)` brought Temporal64 from RMSE 6.74 to 5.16 but raised Temporal256 from 5.67 to 6.40.
-  Giving the cache history a quarter weight too scored 4.36 / 7.37. The cache keeps its original
-  EMA. Instead, both feedback paths (multiple scattering and cache training) narrow the camera
-  peak: they multiply only the excess of the capped scale above 1 by
-  `(HG(|g|, view·u) / HG(|g|, 1))²`. This keeps the correction along the view without spreading
-  it uniformly through successive bounces. GI and specular lookups keep the full correction.
+  indirect rays and every secondary GI bounce, holds the light that sunlit fog throws onto
+  surfaces. Without it the surfaces of the gallery room were 10 SDR levels too dark.
+- **Bias and warm-up (2026-12-22)**: the gallery fog room converged too bright. Three errors had
+  partly cancelled:
+  - A fog ray that ended on a surface whose cell the cache did not hold returned no indirect
+    light. It now continues the path.
+  - That loss was masked by scaling the rest up to its value towards the camera, by at most 2,
+    in every direction. The rest was the plain band-1 lobe `l0 + g · b · u`, which flattens a
+    forward peak (0.10 at the M7 gate). The lobe above keeps the peak, so nothing is scaled.
+  - Always reading the median free flight overlit a closed room with a light shaft by 2 %.
 
-  Against the shared 4096-frame Converge reference, Temporal64 now scores 5.94 (bias −3.79
-  instead of −4.84 SDR levels), Temporal256 5.04 (+2.30 instead of +3.23), with left / back wall
-  blotches unchanged at 0.48 / 0.57. M7 High / Medium score 0.05542 / 0.05602 and backlit High
-  0.10857. Two 600-frame gallery fog runs on the RX 7900 XT measured `fog_inject` at 0.785 /
-  0.790 ms, `cache_update` at 0.266 / 0.267 ms and GPU frame span at 6.845 / 6.944 ms.
-  Together with the centered history and the contrast-gated source filter, Temporal64 scores
-  6.01 (bias −4.01), Temporal256 4.71 (+2.01) with the shaft's left edge at +9.8, left / back
-  blotches 0.47 / 0.54, M7 High / Medium 0.0547 / 0.0546 and backlit High 0.1066.
+  The fog and the cache also feed each other, so both keep early samples that lack bounces. While
+  the fog is active, `cache_resolve` gives new samples 4 times the weight of old ones, as the
+  froxel history does. Gallery view 10 at 1920×1080, SDR RMSE of 16×16 block means against
+  Converge, and the bias:
+
+  | | Frame 4 | Frame 16 | Frame 64 | Frame 512 | Bias at 512 |
+  |---|---:|---:|---:|---:|---:|
+  | before | 13.5 | 7.07 | 2.82 | 4.38 | +3.78 |
+  | after | 6.8 | 2.27 | 1.09 | 1.29 | +0.31 |
+
+  The M7 gate went from 0.055 to 0.023.
 - **Converge** frames skip the froxel passes; `reference_pt` traces the fog itself (§3.3).
 - **Cost** (RX 7900 XT, `kagami_mirror0 --perf`, fog 0.03/m): `fog_tiles` 0.02 ms, `fog_inject`
   0.69 ms (0.82 ms without the hidden-froxel rate; in this view hidden froxels cost 0.18 ms at the
@@ -652,13 +645,11 @@ sky pixels already include it.
   (`--scene gallery_fog`) `fog_inject` costs 0.76 ms: 0.48 ms before the bands and the inside test,
   which add 0.12 ms and 0.17 ms. Limiting the inside test to points within a slice of the surface
   saves 0.15 ms but fails the gate (0.067).
-- **Gate**: both grids must score mean FLIP ≤ 0.06 against the same Converge reference. The M7
-  view is a sunlit pillar casting shafts towards the camera in height fog (albedo 0.7). High
-  scored 0.057 in the original evaluation and 0.058 with the directional source (Medium 0.059).
-  The same view without fog scored 0.025. The old 0.057 came from errors that cancelled: the
-  source towards the camera overstates the multiple scattering (+16 %) and the GI in-scattering
-  when the sun faces the camera, which hid the dark cells under the ground and a slow
-  multiple-scattering build-up.
+  With full paths on cache misses (2026-12-22) `fog_inject` went from 0.81 to 0.95 ms there.
+- **Gate**: every grid must score mean FLIP ≤ 0.03 against the same Converge reference (0.06 until
+  2026-12-22). The M7 view is a sunlit pillar casting shafts towards the camera in height fog
+  (albedo 0.7). High, Medium and Ultra score 0.0226, 0.0241 and 0.0230; the same view without fog
+  scores 0.025.
 
 ## 5. Indirect Lighting
 
@@ -697,14 +688,18 @@ only further bounces from the cache.
 **Update**:
 - Training segments carry the froxel fog: attenuation and the previous frame's direct and
   indirect in-scattering (§4.5, fog-lit surfaces and warm-up).
-- `cache_update` starts one training path per 8×8 pixel tile (a random pixel, per frame), with up
-  to 4 bounces; on a cache miss its last vertex continues with the same full-path miss
-  continuation as `vertexIndirect` instead of depositing a one-bounce-deep tail.
-- Each estimate is deposited at two levels: the vertex's own level `L` and the 2× coarser
-  `min(L + 1, 7)`. A lookup prefers `L` and falls back to `L + 1` on a miss (since 2026-12-10: at
-  4×4 tiles without the fallback, 8×8 failed the A4 R-GI gate). A 4× fallback (`L + 2`) raised
-  the box in the M6 opaque control (#58) from 0.905 to 0.939, but leaked light in the A4 room:
-  R-GI p95 0.224 and FLIP 0.069, over the 0.20 and 0.06 gates (0.180 and 0.045 with `L + 1`).
+- `cache_update` starts one training path per 8×8 pixel tile (a random pixel, per frame), or per
+  4×4 tile for the first 8 frames after the cache was emptied, with up to 4 bounces; on a cache
+  miss its last vertex continues with the same full-path miss continuation as `vertexIndirect`
+  instead of depositing a one-bounce-deep tail. A light that changes every frame empties the cache
+  every frame and gets no denser training.
+- Each estimate is deposited at four levels, the vertex's own `L` to `L + 3` (2026-12-22; before,
+  `L` and `L + 1`). A lookup takes the fine cell once it holds 16 samples. Until then it fills up
+  with the samples of the next coarser cells. After a reset a cell holds about one sample, and
+  every ray that ends in it repeats that sample's error, over more pixels than the denoiser can
+  average: these were the cloudy blotches of the first frames. Reading `L + 2` on a miss alone
+  used to leak light in the A4 room (R-GI p95 0.224 over the 0.20 gate); a settled cell now
+  stands alone, so thin walls keep their fine cells.
 - The M6 opaque control uses the glass view with transmission zero, 64 TAAU frames at scale 1
   (last 16 averaged) against 1024 spp Converge. With §4.2 temporal visibility and the miss
   bounce below, capped means rose from 0.959 to 0.971 on the floor, 0.943–0.949 to
@@ -713,7 +708,11 @@ only further bounces from the cache.
   0.970, 0.958 and 0.958 in the same order. Lower bounds are 0.96, 0.955, 0.955, 0.955 and 0.95;
   all upper bounds remain 1.05. See §6.2 for the current breakdown.
 - Each vertex adds its indirect estimate, as `uint32` fixed point, to a staging accumulation buffer
-  (32 MiB) with `InterlockedAdd`.
+  (32 MiB) with `InterlockedAdd`. The estimate is capped at 1023 times the exposed white, and a
+  cell takes 512 deposits a frame, so its sums fit. The cap was 64 until 2026-12-22. In a room lit
+  through one narrow slit the patch of sun is above that, and the room lost 10 % of its light
+  (now 0.991 of the reference at frame 128, RMSE of 120 px blocks 6.49 → 0.72). A test case
+  (`renderer_cache_test.cpp`) holds such a room within 4 %.
 - `cache_resolve` folds the staging sums into an EMA capped at 32 samples, clears the staging
   buffer, and evicts slots unused for 64 frames.
 - **GI paths train too** (Phase 7b B6): a `gi_trace` path whose first hit misses the cache traces the
@@ -937,7 +936,7 @@ tests.
   occlusion may guide the denoiser, but never multiplies lighting.
 
 **Rays per pixel** at High, worst case (pixels with `roughness < 0.3`):
-- DI: 3 (BSDF candidate, visibility reuse, final visibility);
+- DI: up to 5 (BSDF candidate, one visibility ray per group of emitters present, final visibility);
 - GI: 2 (trace, NEE at the hit);
 - specular: 2 (trace, NEE at the hit);
 - cache training: about 0.5.
@@ -945,7 +944,7 @@ tests.
 Mirror pixels (§5.3) skip DI but take 9 specular rays: the trace and 8 NEE samples at the hit
 (#218).
 
-That totals about **7.5 rays/pixel**. Mirror-0 traced about 4 rays/pixel in the 1.24 ms
+That totals about **7.5 rays/pixel** with one group of emitters, 9.5 with a sun, a sky and lamps. Mirror-0 traced about 4 rays/pixel in the 1.24 ms
 `indirect` pass, about 6.7 G rays/s including shading. That puts the raw tracing of §5 at roughly
 2.6 ms, which is inside the §12 budget.
 
@@ -1071,9 +1070,12 @@ from cancelling two rounded values.
        3 on dynamic pixels (M4: a 4-frame raw-sample average, `0.75⁸ = 0.10`, left no margin for
        the D-b 10 %-in-8-frames criterion).
    - **Specular**:
-     - The virtual point is `x_v = x − V · hitDistance`, where `V` points from the surface toward
-       the camera. That puts the point behind the reflector, at `normalize(x) · (‖x‖ + hd)` in
-       camera-relative space. It is reprojected with `prevViewProjection`.
+     - The virtual point is `x_v = x − V · image`, where `V` points from the surface toward the
+       camera. That puts the point behind the reflector, at `normalize(x) · (‖x‖ + image)` in
+       camera-relative space. It is reprojected with `prevViewProjection`. On a flat surface
+       `image` is the hit distance. A convex surface shows the point nearer, by the mirror equation
+       `1 / image = 1 / hd + 2κ`, with `κ` the mean turn of the normal towards the four direct
+       neighbors (2026-12-22). Taken as flat, a sphere smeared every light along the motion.
      - Surface and virtual motion are blended by
        `w_virtual = 1 − smoothstep(0.2, 0.6, roughness)`.
      - A virtual tap is rejected if `|hd − hd'| / hd > 0.1` or `n·n' < cos 15°`; it then falls back
@@ -1081,9 +1083,14 @@ from cancelling two rounded values.
        grid the history taps use (§7.1). Mirror pixels restart instead (M4): their history at the surface motion
        is the reflection of another point, which ghosts moving reflected objects.
      - Slow history is capped by the reflection's parallax against the lobe footprint: mirrors 6;
-       otherwise `lerp(6 + 20·r, 64, 1 / (1 + 4·travel / radius))`, where `travel` is the virtual
-       point's motion in pixels and `radius` the lobe footprint `fraction · r²` projected to
-       pixels, with `fraction = hd / (hd + depth)`. A still camera reaches 64.
+       otherwise `clamp(0.5 · radius / travel, 4, 64)`, the frames in which the virtual point
+       drifts half a footprint against the surface. `travel` is its motion in pixels and `radius`
+       the lobe footprint `fraction · r²` projected to pixels, with
+       `fraction = image / (image + depth)`. A still camera reaches 64. Lights at several distances
+       share a pixel and move at different speeds. The earlier cap,
+       `lerp(6 + 20·r, 64, 1 / (1 + 4·travel / radius))`, still allowed about 43 frames there and
+       smeared the lamps of `gallery_night` under a strafing camera (2026-12-22: SDR RMSE of 4×4
+       block means 18.0 → 10.3, of 16×16 means 14.7 → 6.5).
      - Glossy pixels (`0.035 ≤ r < 0.6`) blend the virtual motion in by the agreement of the
        reflection fraction with the previous frame's (`1 − smoothstep(0.04, 0.2, Δfraction)`)
        instead of rejecting on the hit distance; mirror pixels keep the strict test. The hit
@@ -1156,13 +1163,17 @@ from cancelling two rounded values.
      views by at most 0.02.
    - The first and second luminance moments are updated here. Pixels with history length < 3 use
      a 3×3 spatial moment estimate instead, fused into this pass.
-3. **`dn_atrous` ×5** (steps 1, 2, 4, 8, 16): a **3×3** kernel (9 taps) at step 1, then a 5-tap
-   cross (centre 1/4, arms 3/16; 1/2 and 1/8 kept a quarter of the centre's error per step) at
-   steps 2 and 4, then 3×3 again at steps 8 and 16, where a cross leaves a visible grid.
-   - Steps 8 and 16 filter **diffuse only**. They reach ±31 px, against ±7 px before: shorter steps
-     left the low frequencies of the diffuse residual as blotches on GI-lit walls. On specular, they smeared the floor reflections of small
-     emitters (gallery_night). SDR RMSE over the seven evaluation views changed between −0.24
-     (Mirror-0 pan) and −0.01, with none worse; the A4 frame stayed within its noise (7.05 ms).
+3. **`dn_atrous` ×5** (steps 1, 2, 4, 8, 16), each a **3×3** kernel (9 taps).
+   - Steps 2 and 4 were 5-tap crosses until 2026-12-22. A bright outlier came out as a cross of its
+     own, and many of them as a grid over the walls. The 3×3 kernels cost the A4 frame
+     0.1 ms; block errors stay the same.
+   - Steps 8 and 16 filter diffuse, and specular from roughness 0.3 on. They reach ±31 px, against
+     ±7 px before: shorter steps left the low frequencies of the residual as blotches on GI-lit
+     surfaces. Rough specular comes from the same GI ray and is as noisy (2026-12-22: the side of a
+     plinth that faces a sun patch, roughness 0.6, was covered in spots; the deviation of its
+     filtered specular at frame 4 fell from 0.195 to 0.076 in a slit-lit room, 0.188 → 0.121 in
+     Mirror-0; +0.2 ms). On smoother surfaces the wide steps smeared the floor reflections of small
+     emitters (gallery_night).
    - **Weights**:
      - plane distance;
      - normal (`pow(n·n', 64)` for diffuse; for specular `exp(−‖n − n'‖² / clamp(2α², 6.5e-4,
@@ -1177,7 +1188,8 @@ from cancelling two rounded values.
      its neighbours took a small share, and it kept less than the rest. Together with an asymmetric
      cap this darkened a new history by 16 % (mirror0, frame 1: temporal 0.968, filtered 0.816 of the
      reference's energy; now 0.968 and 0.967). The pre-blur returns rejected weight the same way.
-   - **New histories**: the diffuse and direct deviations are widened by `lerp(4, 1, length / 12)`.
+   - **New histories**: the deviations are widened by `lerp(4, 1, length / 32)`, for the
+     specular signal by `lerp(4, 1, length / 12)`, as its history stays short under parallax.
    - **Per-pixel radius limit `r`**:
      - diffuse: the hit distance projected to pixels at the view depth;
      - specular: `hd · tan(lobe half-angle)` projected at the virtual depth `viewDepth + hd`.
@@ -1200,8 +1212,19 @@ split, the energy-conserving filter, the removed stabilizer and a GI confidence 
 | clearcoat | 3.80 → 3.00 | 3.94 → 2.17 | 2.02 → 1.54 | 1.16 → 1.14 | 1.09 → 1.11 |
 | glass | 4.90 → 4.84 | 4.28 → 3.50 | 3.00 → 2.85 | 2.69 → 2.71 | 2.72 → 2.74 |
 
-The late fog frames settle above the reference: the radiance cache's fog bias (+2.6 % linear energy
-at frame 512) is no longer hidden by the filter's own darkening.
+The late fog frames settled above the reference; §4.5 has the cause and the fix.
+
+**Blotches of the first frames (2026-12-22)**. What was left at frame 4 was not filter noise. With a
+trained cache and only the filters restarted, frame 4 of Mirror-0 was already at 1.50, against 2.37
+with an empty cache. The denser training and the blend over four levels of §5.1 close most of that
+gap, and the wider specular filter of new histories helps the metals. SDR RMSE of 16×16 block means:
+
+| View | Frame 1 | Frame 4 | Frame 16 | Frame 64 |
+|---|---:|---:|---:|---:|
+| Mirror-0 | 4.00 → 2.4 | 2.37 → 1.6 | 1.63 → 1.3 | 1.11 |
+
+After all changes of 2026-12-22 A4 takes 9.5 ms at a fixed 1080p internal size, against 11.8 ms
+before the DI changes of §4.2.
 
 Cost at a fixed 1080p internal size (§5.2.2): the frame went from 11.39 to 11.70 ms, and to 9.69 ms
 without GI reuse. The denoiser is 2.63 ms of it: dn_temporal 1.10, dn_atrous 3 × 0.30,
@@ -2191,7 +2214,7 @@ Each milestone ends green on:
 | M4b | Performance audit of the M2–M4 lighting passes (external review), then the fixes it finds, before dynamic resolution. Also the M4 quality follow-ups: moving-occluder lag (D-b moved, D-c ghost trails, §6.3) | §12 per-stage budgets re-measured; R-DI, R-GI, D-a, D-b, D-c still pass, D-b and D-c bounds tightened toward the LLD targets |
 | M5 | Jitter, TAAU, dynamic resolution, pick by ray | T; D-b re-run with TAAU |
 | M6 | Extended BRDFs, double-sided, alpha cutout, translucency, refraction, particles, SSS, decals | Extended-BRDF furnace. FLIP ≤ 0.05 against the reference for each extended-BRDF view (clearcoat, sheen, anisotropy, iridescence, backlit foliage). §8.2, §9.4, §14 gates |
-| M7 | Froxel fog | Fog FLIP ≤ 0.06 against the reference |
+| M7 | Froxel fog | Fog FLIP ≤ 0.03 against the reference (0.06 until 2026-12-22) |
 | M8 | scRGB, peak-luminance query, DRT presets, AgX, post-processing | §10.4, §10.3 AgX test, §11 gates |
 | M9 | Optical gallery, VLM gate, external audit, docs | VLM gate. §12 budgets via `apps.mirror0.perf` and `runtime.gpu.perf` |
 

@@ -21,6 +21,8 @@ namespace {
 
 constexpr auto kCompute = rg::ShaderStages::Compute;
 constexpr rg::ResourceState kComputeRead{.access = rg::Access::StorageRead, .stages = kCompute};
+// Effective emitter count above which ReSTIR DI reuses reservoirs over time and space (§4.2).
+constexpr double kDiReuseEmitters = 128.0;
 constexpr rhi::TextureUsage kReadable = rhi::TextureUsage::Storage | rhi::TextureUsage::TransferSrc;
 
 } // namespace
@@ -381,7 +383,8 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     clearCache = clearCache || frame.resetHistory || !sameLighting;
     const bool reuseLighting = diHistoryValid && !frame.resetHistory && sameLighting;
     // The shader flags are 32-bit integers.
-    diTemporal = static_cast<std::uint32_t>(reuseLighting && emitterTable.key == diHistoryEmitters);
+    diSpatial = static_cast<std::uint32_t>(emitterTable.effectiveCount > kDiReuseEmitters);
+    diTemporal = reuseLighting && emitterTable.key == diHistoryEmitters ? diSpatial : 0;
     giRate = frame.giRate;
     // Restart both filters on a discrete lighting step (D-b). Keeping TAAU's old output
     // reintroduces the lag even if the denoiser restarts. Preserve both for animated lights.

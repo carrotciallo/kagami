@@ -95,19 +95,6 @@ float3 missRadiance(FrameConstants* frame, float3 direction)
     return directLightingOn(frame) && frame.skyProbability > 0.0 ? float3(0.0) : environmentRadiance(frame, direction);
 }
 
-// The indirect diffuse radiance x reflects, from the radiance cache.
-float3 cachedIndirect(FrameConstants* frame, PathVertex x)
-{
-    float3 radiance;
-    if (x.cacheable && cacheLookup(frame, x.position, x.geometric, radiance))
-    {
-        return radiance;
-    }
-    // Unknown: a back face or a cell no training path has reached. The environment is no estimate
-    // for it (indoors it is occluded), so the path ends dark until the cache learns the cell.
-    return float3(0.0);
-}
-
 // Light along a mirror (or refracted) segment: area lights in front of the hit, the emission of
 // the surface hit, or on a miss the environment with its sun disks. `bsdfPdf` is the solid-angle
 // pdf of `direction` when NEE at `origin` sampled the lights and the sky too: those then take the

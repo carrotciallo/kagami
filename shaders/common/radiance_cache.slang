@@ -15,14 +15,19 @@ static const float kCacheLodDistance = 4.0; // Level L covers distances from 4 m
 static const uint kCacheMaxLevel = 7;
 static const uint kCacheProbeWindow = 8;
 static const uint kCacheMaxSamples = 32;
+static const uint kCacheLevels = 4; // A deposit reaches its cell and the three next coarser ones.
+static const uint kCacheYoungSamples = 16;
 static const uint kCacheEvictFrames = 64;
 // A new cell whose probe window is full takes the window's slot unused for longest, if no frame
 // used it for this long.
 static const uint kCacheStealFrames = 2;
-// Staging sums are exposed radiance (nits times exposure) in 16.16 fixed point; one deposit is
-// clamped to kCacheMaxExposed per channel so that sums stay far from 2^32.
-static const float kCacheFixedScale = 65536.0;
-static const float kCacheMaxExposed = 64.0;
+// Staging sums are exposed radiance (nits times exposure) in 19.13 fixed point. A cell takes
+// kCacheMaxDeposits deposits of up to kCacheMaxExposed per channel a frame, so its sums stay below
+// 2^32. The cap has to stay far above the display range: the sun patch of a narrow window is most of
+// the light in its room, and a cap of 64 lost 10 % of it (docs/rendering.md §5.1).
+static const float kCacheFixedScale = 8192.0;
+static const float kCacheMaxExposed = 1023.0;
+static const uint kCacheMaxDeposits = 512;
 
 struct CacheKey
 {
@@ -59,7 +64,7 @@ CacheKey cacheKeyAtLevel(FrameConstants* frame, float3 p, float3 n, uint level)
 {
     uint3 camera = uint3(int3(frame.cacheCellX, frame.cacheCellY, frame.cacheCellZ));
     uint3 cell = (camera + uint3(int3(floor((p + frame.cacheRemainder) / kCacheCellSize)))) >> level;
-    uint tag = level | (normalAxis(n) << 3);
+    uint tag = level | (normalAxis(n) << 4); // Levels reach kCacheMaxLevel + kCacheLevels - 1 < 16.
     CacheKey k;
     k.fingerprint = max(pcgHash(cell.x ^ pcgHash(cell.y ^ pcgHash(cell.z ^ pcgHash(tag)))), 1u);
     // An independent second hash places the probe window.
@@ -82,7 +87,8 @@ uint slotCount(CacheSlot s)
     return s.radianceB >> 16;
 }
 
-bool cacheLookupKey(FrameConstants* frame, CacheKey k, out float3 radiance)
+// The samples behind the cell `k` (0: unknown) and its mean radiance.
+uint cacheLookupKey(FrameConstants* frame, CacheKey k, out float3 radiance)
 {
     // The whole window is scanned: eviction leaves holes, so an empty slot ends nothing.
     for (uint i = 0; i < kCacheProbeWindow; ++i)
@@ -97,38 +103,43 @@ bool cacheLookupKey(FrameConstants* frame, CacheKey k, out float3 radiance)
                 frame.radianceCache[index].lastUsed = frame.frameIndex;
             }
             radiance = slotRadiance(s);
-            return true;
+            return slotCount(s);
         }
     }
     radiance = float3(0.0);
-    return false;
+    return 0;
 }
 
-// The cached indirect diffuse radiance at (p, n): prefers fine LOD L (preserves thin-wall
-// boundaries), falling back to 2x coarser LOD min(L + 1, 7) on sparse misses.
+// The cached indirect diffuse radiance at (p, n): the fine cell once it holds kCacheYoungSamples,
+// as only fine cells keep thin-wall boundaries. A younger cell is mostly noise that every ray
+// ending in it repeats, so the coarser cells around it make up for the missing samples.
 bool cacheLookup(FrameConstants* frame, float3 p, float3 n, out float3 radiance)
 {
-    uint fineLevel = cacheBaseLevel(p);
-    if (cacheLookupKey(frame, cacheKeyAtLevel(frame, p, n, fineLevel), radiance))
+    uint base = cacheBaseLevel(p);
+    float3 sum = float3(0.0);
+    uint samples = 0;
+    for (uint i = 0; i < kCacheLevels && samples < kCacheYoungSamples; ++i)
     {
-        return true;
+        float3 mean;
+        uint count = min(cacheLookupKey(frame, cacheKeyAtLevel(frame, p, n, base + i), mean),
+                         kCacheYoungSamples - samples);
+        sum += mean * float(count);
+        samples += count;
     }
-    uint coarseLevel = min(fineLevel + 1u, kCacheMaxLevel);
-    if (coarseLevel != fineLevel &&
-        cacheLookupKey(frame, cacheKeyAtLevel(frame, p, n, coarseLevel), radiance))
-    {
-        return true;
-    }
-    radiance = float3(0.0);
-    return false;
+    radiance = sum / float(max(samples, 1u));
+    return samples > 0;
 }
 
 void cacheDepositAt(CacheStaging* staging, uint index, uint3 fixed)
 {
-    InterlockedAdd(staging[index].red, fixed.x);
-    InterlockedAdd(staging[index].green, fixed.y);
-    InterlockedAdd(staging[index].blue, fixed.z);
-    InterlockedAdd(staging[index].count, 1u);
+    uint deposits;
+    InterlockedAdd(staging[index].count, 1u, deposits);
+    if (deposits < kCacheMaxDeposits)
+    {
+        InterlockedAdd(staging[index].red, fixed.x);
+        InterlockedAdd(staging[index].green, fixed.y);
+        InterlockedAdd(staging[index].blue, fixed.z);
+    }
 }
 
 void cacheDepositKey(FrameConstants* frame, CacheStaging* staging, CacheKey k, uint3 fixed)
@@ -179,8 +190,8 @@ void cacheDepositKey(FrameConstants* frame, CacheStaging* staging, CacheKey k, u
     cacheDepositAt(staging, oldest, fixed);
 }
 
-// Adds one estimate of the indirect diffuse radiance at (p, n), exposed with `exposure`, to both fine
-// LOD L and coarse fallback LOD min(L + 1, 7). Before cache_resolve in the frame, `exposure` is
+// Adds one estimate of the indirect diffuse radiance at (p, n), exposed with `exposure`, to its cell
+// and the kCacheLevels - 1 next coarser ones. Before cache_resolve in the frame, `exposure` is
 // CacheUpdateParams::stagingExposure; after it, the frame's own.
 void cacheDeposit(FrameConstants* frame, CacheStaging* staging, float exposure, float3 p, float3 n, float3 radiance)
 {
@@ -189,11 +200,9 @@ void cacheDeposit(FrameConstants* frame, CacheStaging* staging, float exposure, 
         return;
     }
     uint3 fixed = uint3(clamp(radiance * exposure, 0.0, kCacheMaxExposed) * kCacheFixedScale + 0.5);
-    uint fineLevel = cacheBaseLevel(p);
-    cacheDepositKey(frame, staging, cacheKeyAtLevel(frame, p, n, fineLevel), fixed);
-    uint coarseLevel = min(fineLevel + 1u, kCacheMaxLevel);
-    if (coarseLevel != fineLevel)
+    uint base = cacheBaseLevel(p);
+    for (uint i = 0; i < kCacheLevels; ++i)
     {
-        cacheDepositKey(frame, staging, cacheKeyAtLevel(frame, p, n, coarseLevel), fixed);
+        cacheDepositKey(frame, staging, cacheKeyAtLevel(frame, p, n, base + i), fixed);
     }
 }

@@ -144,28 +144,60 @@ float reflectionFraction(float hd, float depth)
     return hd / (hd + depth);
 }
 
+// Distance behind the surface at `pixel` of the image of a point `hd` away from it. A flat mirror
+// shows it at `hd`, a convex one nearer, by the mirror equation 1 / image = 1 / hd + 2 * curvature:
+// taken as flat, a sphere smeared every light it reflects along the camera's motion. The curvature
+// is the mean over the direct neighbors of how fast the normal turns towards them. Concave surfaces
+// count as flat, as their image can lie anywhere up to infinity.
+float imageDistance(FrameConstants* frame, GBufferSlots gbuffer, uint2 pixel, DnSurface current, float hd)
+{
+    static const int2 kNeighbors[4] = { int2(-1, 0), int2(1, 0), int2(0, -1), int2(0, 1) };
+    float curvature = 0.0;
+    float count = 0.0;
+    for (uint i = 0; i < 4; ++i)
+    {
+        int2 q = int2(pixel) + kNeighbors[i];
+        if (any(q < 0) || any(q >= int2(frame.extent)))
+        {
+            continue;
+        }
+        DnSurface t = currentGeometry(gbuffer, uint2(q));
+        float3 d = t.position - current.position;
+        if (t.valid && dot(d, d) > 0.0 && dot(t.normal, current.normal) > kDnCosNormal)
+        {
+            curvature += dot(t.normal - current.normal, d) / dot(d, d);
+            count += 1.0;
+        }
+    }
+    return hd / (1.0 + 2.0 * max(curvature / max(count, 1.0), 0.0) * hd);
+}
+
 // Smooth reflectors use the virtual point. Fade it out with roughness or inconsistent
-// parallax, and budget fewer frames when parallax is large compared to the lobe footprint.
+// parallax. The history is as long as its image may take to drift half the lobe's footprint against
+// the surface: lights at several distances share a pixel and move at different speeds, so a longer
+// one smears them along the motion (docs/rendering.md §6.2).
 // Keep the strict mirror rejection: a surface fallback ghosts moving reflected objects.
-float2 specularPrevPixel(FrameConstants* frame, DiHistory* surfaces, float2 surfacePixel, float2 unjitter,
-                         uint previousHd, DnSurface current, float hd, out float maxLength)
+float2 specularPrevPixel(FrameConstants* frame, GBufferSlots gbuffer, uint2 pixel, DiHistory* surfaces,
+                         float2 surfacePixel, float2 unjitter, uint previousHd, DnSurface current, float hd,
+                         out float maxLength)
 {
     float r = current.roughness;
     bool mirror = r < kMirrorRoughness;
     float depth = length(current.position);
-    float fraction = reflectionFraction(hd, depth);
+    float image = imageDistance(frame, gbuffer, pixel, current, hd);
+    float fraction = reflectionFraction(image, depth);
     float wVirtual = 1.0 - smoothstep(0.2, kDnGlossyLimit, r);
     maxLength = 32.0;
     if (wVirtual <= 0.0)
     {
         return surfacePixel;
     }
-    float2 virtualPixel = virtualPrevPixel(frame, current.position, hd) - unjitter;
+    float2 virtualPixel = virtualPrevPixel(frame, current.position, image) - unjitter;
     float2 offset = virtualPixel - surfacePixel;
     float radius = max(1.0, length(frame.viewProjection[1].xyz) * 0.5 * float(frame.prevInternalExtent.y) *
                              fraction * r * r);
     float travel = length(offset);
-    maxLength = mirror ? 6.0 : lerp(6.0 + 20.0 * r, 64.0, rcp(1.0 + 4.0 * travel / radius));
+    maxLength = mirror ? 6.0 : clamp(0.5 * radius / max(travel, 1e-3), 4.0, 64.0);
     // The histories live on the unjittered grid. Avoid a bilinear resample for numerical
     // subpixel differences; still validate mirror hit changes, even for a static camera.
     if (!mirror && travel < 0.01)
@@ -189,7 +221,7 @@ float2 specularPrevPixel(FrameConstants* frame, DiHistory* surfaces, float2 surf
         return abs(hd - hdThere) > kDnVirtualHitTolerance * hd ? rejected : virtualPixel;
     }
     float previousFraction = reflectionFraction(hdThere, depth);
-    float confidence = 1.0 - smoothstep(0.04, 0.20, abs(previousFraction - fraction));
+    float confidence = 1.0 - smoothstep(0.04, 0.20, abs(previousFraction - reflectionFraction(hd, depth)));
     return surfacePixel + offset * (wVirtual * confidence);
 }
 

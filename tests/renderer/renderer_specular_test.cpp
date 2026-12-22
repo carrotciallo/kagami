@@ -2,7 +2,8 @@
 // Denoiser gate D-c (docs/rendering.md §6.3): specular stability under a 120-frame camera orbit
 // with a mirror (r = 0), r = 0.15 and r = 0.5 panels, a curved metal sphere and a moving object
 // they reflect. Animated views are compared per frame: 8 sampled frame pairs (k, k + 1), each
-// against Converge at 1024 frames of that frame's static scene.
+// against Converge at 1024 frames of that frame's static scene. A second case strafes past the
+// reflections of many small lamps at different distances.
 
 #include "denoise_gate.hpp"
 #include "renderer_fixtures.hpp"
@@ -375,6 +376,71 @@ TEST_CASE("D-c: specular stability under a camera orbit") {
         CHECK(m.trail <= 15.0);
         CHECK(m.directTrail <= 50.0);
     }
+}
+
+TEST_CASE("D-c: reflections of many lamps stay sharp under a strafe") {
+    const RendererFixture f;
+    const renderer::MaterialId floorMaterial = f.addMaterial(
+        {.baseColorFactor = {0.05F, 0.05F, 0.05F, 1.0F}, .metallic = 0.0F, .roughness = 0.15F});
+    const renderer::MaterialId mirror = f.addMaterial(
+        {.baseColorFactor = {0.95F, 0.95F, 0.95F, 1.0F}, .metallic = 1.0F, .roughness = 0.0F});
+    const renderer::Placement floor = placeAt({0.0, 0.0, -8.0}, {24.0F, 24.0F, 1.0F},
+                                              quatFromAxisAngle({1.0F, 0.0F, 0.0F}, -0.5F * kPi));
+    const renderer::Placement ball = placeAt({0.0, 0.6, -3.5}, {0.6F, 0.6F, 0.6F});
+    const std::array instances{renderer::InstanceDesc{.mesh = f.addMesh(makeQuad()),
+                                                      .material = floorMaterial,
+                                                      .current = floor,
+                                                      .previous = floor},
+                               renderer::InstanceDesc{.mesh = f.addMesh(makeSphere(32, 64)),
+                                                      .material = mirror,
+                                                      .current = ball,
+                                                      .previous = ball}};
+    std::vector<renderer::LightDesc> lamps;
+    for (std::uint32_t i = 0; i < 48; ++i) {
+        // A 7-wide lattice, its rows shifted so that the lamps do not line up.
+        const double row = std::floor(i / 7.0);
+        const double column = (i % 7) + (0.37 * std::fmod(row * 1.7, 2.0));
+        lamps.push_back({.type = renderer::LightType::Spot,
+                         .placement = placeAt(
+                             {(column - 3.2) * 1.1, 0.5 + (0.35 * (i % 5)), -4.5 - (1.2 * row)}),
+                         .intensity = 2.0F,
+                         .radius = 0.06F});
+    }
+    // 1 m/s at 60 Hz.
+    const auto sceneAt = [&](std::uint32_t i, std::uint32_t previous) {
+        const auto at = [](std::uint32_t k) {
+            renderer::CameraDesc camera =
+                cameraAt({-0.4 + (static_cast<double>(k) / 60.0), 1.4, 0.0});
+            camera.rotation = quatFromAxisAngle({1.0F, 0.0F, 0.0F}, -0.2F);
+            return camera;
+        };
+        return renderer::FrameDesc{.camera = at(i),
+                                   .previousCamera = at(previous),
+                                   .instances = instances,
+                                   .lights = lamps,
+                                   .environment = {.radiance = {0.0F, 0.0F, 0.0F}}};
+    };
+    constexpr std::uint32_t kLast = 47;
+    const renderer::FrameTarget target{.extent = kGateExtent,
+                                       .readbacks = renderer::Readback::Display |
+                                                    renderer::Readback::Visibility};
+    const renderer::FrameReadback reference =
+        renderConverge(*f.device, *f.renderer, sceneAt(kLast, kLast), target, kReferenceFrames);
+    renderer::FrameReadback realtime;
+    runTemporal(
+        *f.device, *f.renderer, target, kLast + 1,
+        [&](std::uint32_t i) { return sceneAt(i, i == 0 ? 0 : i - 1); },
+        [&](std::uint32_t i) { return i == kLast ? target.readbacks : renderer::Readback::None; },
+        [&](std::uint32_t, const renderer::FrameReadback& r) { realtime = r; });
+    const std::vector<float> flip = flipMap(displayBytes(reference), displayBytes(realtime),
+                                            kGateExtent.width, kGateExtent.height);
+    const std::vector<double> error(flip.begin(), flip.end());
+    const double onFloor = maskedMean(error, instanceMask(realtime, 0));
+    const double onBall = maskedMean(error, instanceMask(realtime, 1));
+    MESSAGE("D-c lamps: FLIP on the glossy floor " << onFloor << ", on the mirror ball " << onBall);
+    CHECK(onFloor <=
+          0.11); // Measured 0.099 and 0.094; 0.119 and 0.193 with a long, flat-mirror history.
+    CHECK(onBall <= 0.15);
 }
 
 } // namespace kagami::test

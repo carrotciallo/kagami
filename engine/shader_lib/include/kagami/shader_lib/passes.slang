@@ -164,6 +164,8 @@ struct DiReuseParams
     FrameConstants* frame;
     GBufferSlots gbuffer;
     SignalSlots signals;
+    uint spatial;
+    uint padding;
     DiReservoir* reservoirs;
     DiHistory* history;
 };
@@ -183,10 +185,10 @@ struct CacheUpdateParams
     uint fogSource;
     uint fogSourceDirection;
     uint fogSourceIndirect;
-    uint padding0;
+    uint tile;
     CacheStaging* staging;
     float stagingExposure;
-    uint padding1;
+    uint padding;
 };
 
 struct CacheResolveParams

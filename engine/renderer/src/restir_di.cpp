@@ -83,6 +83,7 @@ void Renderer::Impl::declareDirectLighting() {
                 gpu::DiReuseParams{.frame = frameAddress,
                                    .gbuffer = gbufferSlots(c),
                                    .signals = signalSlots(c),
+                                   .spatial = diSpatial,
                                    .reservoirs = device->bufferAddress(c.buffer(ids.diReservoirs)),
                                    .history = device->bufferAddress(c.buffer(ids.diHistoryOut))});
             c.commands().dispatch(groups[0], groups[1], 1);

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // M7 gate of the froxel fog (docs/rendering.md §4.5, §13): a sunlit height-fog view with a pillar
 // casting light shafts towards the camera, rendered by the real-time path (Temporal) and by the
-// reference path tracer (Converge). Mean FLIP must stay within 0.06 (0.057 on RADV; the same view
+// reference path tracer (Converge). Mean FLIP must stay within 0.03 (0.024 on RADV; the same view
 // without fog scores 0.025).
 
 #include "denoise_gate.hpp"
@@ -79,21 +79,21 @@ TEST_CASE("M7 froxel fog: sunlit height fog with light shafts against the refere
         const RendererFixture f;
         const float flip = fogViewFlip(f, reference);
         MESSAGE("High fog view mean FLIP " << flip);
-        CHECK(flip <= 0.06F);
+        CHECK(flip <= 0.03F);
     }
     {
         const RendererFixture f(
             {}, {.shaderDirectory = KAGAMI_SHADER_DIR, .fogGrid = renderer::FogGrid::Medium});
         const float flip = fogViewFlip(f, reference);
         MESSAGE("Medium fog view mean FLIP " << flip);
-        CHECK(flip <= 0.06F);
+        CHECK(flip <= 0.03F);
     }
     {
         const RendererFixture f(
             {}, {.shaderDirectory = KAGAMI_SHADER_DIR, .fogGrid = renderer::FogGrid::Ultra});
         const float flip = fogViewFlip(f, reference);
         MESSAGE("Ultra fog view mean FLIP " << flip);
-        CHECK(flip <= 0.06F);
+        CHECK(flip <= 0.03F);
     }
 }
 

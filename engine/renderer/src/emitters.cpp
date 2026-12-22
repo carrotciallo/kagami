@@ -201,6 +201,11 @@ void Renderer::Impl::rebuildEmitterTable(std::span<const gpu::InstanceRecord> in
         emitterTable.meshTableDirty = true;
     }
     emitterTable.power = total;
+    double squares = 0.0;
+    for (const float w : weights) {
+        squares += double{w} * w;
+    }
+    emitterTable.effectiveCount = squares > 0.0 ? total * total / squares : 0.0;
     if (total > 0.0) {
         buildAliasTable(weights, total, emitterTable.entries);
     } else {

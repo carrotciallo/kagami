@@ -92,8 +92,7 @@ float3 risDirect(FrameConstants* frame, float3 p, float3 n, inout Random random)
 }
 
 // One indirect estimate: a cosine-distributed ray from a random face, whose pdf cancels the card's
-// BSDF and cosine to exactly the radiance it returns. Hits return their NEE sample plus the cache,
-// as an uncached path vertex does (common/path.slang).
+// BSDF and cosine to exactly the radiance it returns.
 float3 indirect(FrameConstants* frame, float3 p, float3 n, inout Random random)
 {
     float3 side = random.next() < 0.5 ? n : -n;
@@ -103,7 +102,7 @@ float3 indirect(FrameConstants* frame, float3 p, float3 n, inout Random random)
     {
         return missRadiance(frame, direction);
     }
-    return vertexDirect(frame, y, random) + cachedIndirect(frame, y);
+    return vertexDirect(frame, y, random) + vertexIndirect(frame, y, 0.0, 0.0, random);
 }
 
 float3 particleLight(FrameConstants* frame, float3 p, float3 n, uint index)
