@@ -156,11 +156,9 @@ void Renderer::Impl::rebuildEmitterTable(std::span<const gpu::InstanceRecord> in
         triangles.reserve(triangleCount);
     }
     double total = 0.0;
-    double squares = 0.0; // Of each light's and each emissive instance's power.
     for (const gpu::LightRecord& light : lights) {
         weights.push_back(lightPower(light));
         total += weights.back();
-        squares += double{weights.back()} * weights.back();
     }
     for (std::size_t i = 0; i < instanceRecords.size(); ++i) {
         const gpu::InstanceRecord& record = instanceRecords[i];
@@ -185,10 +183,8 @@ void Renderer::Impl::rebuildEmitterTable(std::span<const gpu::InstanceRecord> in
             weights.push_back(radiance *
                               approximateWorldArea(*mesh.emitterWeights, record.objectToWorld));
             total += weights.back();
-            squares += double{weights.back()} * weights.back();
             continue;
         }
-        double power = 0.0;
         for (std::uint32_t t = 0; t < mesh.triangleCount; ++t) {
             const Vec3& p0 = mesh.positions[mesh.indices[(3 * t) + 0]];
             const Vec3& p1 = mesh.positions[mesh.indices[(3 * t) + 1]];
@@ -198,10 +194,8 @@ void Renderer::Impl::rebuildEmitterTable(std::span<const gpu::InstanceRecord> in
             triangles.push_back(
                 gpu::EmissiveTriangle{.instance = static_cast<std::uint32_t>(i), .primitive = t});
             weights.push_back(radiance * 0.5F * length(cross(e1, e2)));
-            power += weights.back();
+            total += weights.back();
         }
-        total += power;
-        squares += power * power;
     }
     if (roster != emitterTable.meshRoster) {
         emitterTable.meshRoster = std::move(roster);
@@ -217,7 +211,6 @@ void Renderer::Impl::rebuildEmitterTable(std::span<const gpu::InstanceRecord> in
         emitterTable.meshTableDirty = true;
     }
     emitterTable.power = total;
-    emitterTable.effectiveCount = squares > 0.0 ? total * total / squares : 0.0;
     if (total > 0.0) {
         buildAliasTable(weights, total, emitterTable.entries);
     } else {
