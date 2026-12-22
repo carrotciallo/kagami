@@ -144,6 +144,7 @@ bool DebugOverlay::push(const platform::WindowEventPayload& event) {
                     impl_->keys.reset();
                 }
                 io.AddFocusEvent(data.focused);
+                return false;
             } else if constexpr (std::is_same_v<T, platform::KeyEvent>) {
                 impl_->key(data);
                 return data.pressed && io.WantCaptureKeyboard;
@@ -158,6 +159,7 @@ bool DebugOverlay::push(const platform::WindowEventPayload& event) {
                 return io.WantTextInput;
             } else if constexpr (std::is_same_v<T, platform::MouseMoveEvent>) {
                 io.AddMousePosEvent(static_cast<float>(data.x), static_cast<float>(data.y));
+                return false;
             } else if constexpr (std::is_same_v<T, platform::MouseButtonEvent>) {
                 if (const int button = mouseButton(data.button); button >= 0) {
                     io.AddMouseButtonEvent(button, data.pressed);
@@ -166,8 +168,9 @@ bool DebugOverlay::push(const platform::WindowEventPayload& event) {
             } else if constexpr (std::is_same_v<T, platform::ScrollEvent>) {
                 io.AddMouseWheelEvent(static_cast<float>(data.dx), static_cast<float>(data.dy));
                 return io.WantCaptureMouse;
+            } else {
+                return false;
             }
-            return false;
         },
         event);
 }
