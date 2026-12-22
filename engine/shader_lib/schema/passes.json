@@ -396,6 +396,12 @@
           "name": "motion",
           "type": "uint32",
           "doc": "Rg32Float, pixels: rewritten from the analytic surface (docs/rendering.md §7.1)"
+        },
+        {
+          "name": "feedback",
+          "type": "address",
+          "pointee": "uint",
+          "doc": "Texture feedback (docs/geometry.md \u00a76.3): one word per sampled slot, minimized; null while no image streams."
         }
       ]
     },
@@ -1610,6 +1616,12 @@
           "name": "anchor",
           "type": "uint32",
           "doc": "Storage slot of this frame's refraction anchors (Rgba32Float): object-space position of the first non-delta vertex the pixel shows and its instance + 1, positive behind a delta surface and negative for the refracting surface itself, 0 for none; written at every pixel."
+        },
+        {
+          "name": "feedback",
+          "type": "address",
+          "pointee": "uint",
+          "doc": "Texture feedback (docs/geometry.md \u00a76.3): one word per sampled slot, minimized; null while no image streams."
         }
       ]
     },

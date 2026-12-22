@@ -185,6 +185,9 @@ struct FrameIds {
     rg::BufferId visibilityWords; ///< OcclusionState::visibility (occlusion.cpp).
     rg::BufferId hiz;             ///< Hi-Z pyramid of the phase-1 depth.
     rg::BufferId drawnMeshlets;   ///< Counter the VisBuffer task shader adds to.
+    /// Finest mip per sampled slot that resolve and translucent ask for (streaming.cpp); invalid
+    /// while no streamed image exists.
+    rg::BufferId textureFeedback;
     rg::BufferId bsdfLuts;
     rg::BufferId instances; ///< TLAS instances on the device.
     rg::AccelerationStructureId tlas;
@@ -322,6 +325,7 @@ struct Renderer::Impl {
         gpu::MaterialRecord record;
         gpu::MaterialExtension extension;
         std::array<ImageId, 16> images; ///< Sampled images, so removeImage can refuse them.
+        MaterialDesc desc; ///< Rebuilds the record when a streamed image moves to a new slot.
     };
     HandlePool<MaterialGpu, MaterialTag> materials{4096};
     /// Live meshes in insertion order; uploaded mesh and material arrays use Handle::index().
@@ -330,6 +334,7 @@ struct Renderer::Impl {
 
     std::vector<PendingBuffer> pendingBuffers;
     std::vector<PendingImage> pendingImages;
+    TextureStreaming streaming;
     /// One BLAS LOD of a mesh.
     struct BlasRef {
         MeshId mesh;
@@ -339,6 +344,7 @@ struct Renderer::Impl {
     /// BlasState::Pending structures in creation order: addMesh queues LOD0 and the TLAS
     /// residency queues coarser LODs on first use. A submitted frame builds them all (#96 A09).
     std::vector<BlasRef> pendingBlas;
+    rhi::BufferHandle blasScratch; ///< Of this frame's builds, if not a transient (uploads.cpp).
     /// docs/geometry.md §5.2: built structures whose compacted size the GPU has not reported yet.
     std::vector<BlasRef> compactQueue;
     /// This frame's compactions (beginCompaction): the mesh already holds the compacted BLAS,
@@ -378,6 +384,9 @@ struct Renderer::Impl {
     std::vector<gpu::MaterialRecord> scratchMaterials;
     std::vector<gpu::MaterialExtension> scratchMaterialExtensions;
     std::vector<gpu::LightRecord> scratchLights;
+    std::vector<TextureStreaming::FitItem> scratchFitItems;    ///< updateStreaming
+    std::vector<TextureStreaming::FitItem> scratchFitRequests; ///< updateStreaming
+    std::vector<std::uint8_t> scratchStaleImages;              ///< updateStreaming
     /// Particles of a real-time frame, back to front (docs/rendering.md §9.3).
     std::vector<gpu::ParticleRecord> scratchParticles;
     std::vector<gpu::DecalRecord> scratchDecals;
@@ -596,6 +605,29 @@ struct Renderer::Impl {
     /// After a submitted frame: pending BLAS become Built and queue for compaction; compaction
     /// sources are destroyed.
     void commitBlas();
+    /// Releases a queued image upload's staging and the image a resize replaces.
+    void releasePendingImage(const PendingImage& pending);
+    /// Releases every queued upload: after the frame that ran them, or unused with the renderer.
+    void releaseUploads();
+    /// streaming.cpp (docs/geometry.md §6.3): reads the slot's texture feedback, fits the wanted
+    /// levels of streamed images into the Textures budget, resizes images whose levels arrived
+    /// or must go, and refreshes the residency requests. Runs before writeScene().
+    void updateStreaming(const FrameDesc& frame, std::uint32_t slotIndex);
+    /// The feedback buffer's clear, before resolve.
+    void declareTextureFeedback();
+    /// Its copy to the frame slot's host buffer, after the last pass that writes it.
+    [[nodiscard]] Result<void> declareTextureFeedbackReadback(std::uint32_t slotIndex);
+    [[nodiscard]] Result<std::span<std::byte>> stagingFor(const ResidencyRequest& request);
+    void commitResidency(const ResidencyRequest& request, bool filled);
+    /// Replaces a streamed image's texture with one whose mip 0 is full-chain level `top`
+    /// (streaming.cpp): kept levels are copied, staged ones uploaded.
+    void resizeImage(ImageId id, ImageResource& image, std::uint32_t top);
+    /// resolve and translucent_resolve: the feedback buffer's address (0 when off), and its
+    /// declaration on their pass.
+    [[nodiscard]] std::uint64_t textureFeedbackAddress(const rg::PassContext& context) const;
+    void writeTextureFeedback(rg::PassBuilder& pass);
+    /// Registers a new sampled slot of `image` for feedback.
+    void ownSlot(ImageId image, const ImageResource& resource);
     /// residency.cpp (docs/geometry.md §5.1). `lodScale` is pixels per meter at 1 m over τ_rt;
     /// 0 keeps every instance at LOD0 in the TLAS. `budget` counts down the BLAS LOD triangles
     /// this frame may still create.
@@ -728,6 +760,10 @@ private:
     /// Readback::Denoiser: copies dnScratch[filtered] after the last À-Trous iteration.
     void declareFilteredReadback(std::size_t filtered);
 };
+
+/// A material's GPU record from its description (renderer.cpp); errors for unknown images.
+[[nodiscard]] Result<Renderer::Impl::MaterialGpu> makeMaterial(const Renderer::Impl& impl,
+                                                               const MaterialDesc& m);
 
 /// Bindless storage slot of a graph texture.
 /// Hash of everything about `lights` and `environment` that affects lighting, in world space.

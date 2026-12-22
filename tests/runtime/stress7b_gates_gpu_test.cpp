@@ -8,6 +8,7 @@
 #include "ldr_flip_rgba.hpp"
 #include "mirror0_assets.hpp"
 #include "renderer_fixtures.hpp"
+#include "stress7b_fixture.hpp"
 
 #include <kagami/platform/system.hpp>
 #include <kagami/runtime/cooked_assets.hpp>
@@ -38,77 +39,8 @@ namespace {
 using renderer::Readback;
 using runtime::Registry;
 
-constexpr platform::Extent kExtent{.width = 1920, .height = 1080};
+constexpr platform::Extent kExtent = kStressExtent;
 constexpr std::size_t kViews = 5;
-
-/// Stress-7b does not fit the 8 GB tier until B4/B5 and #251: geometry, textures and acceleration
-/// structures exceed it, and the emitter table takes 1.15 GB of Staging per frame slot. The load
-/// queues 5.3 GB of staging (with the B4 BLAS LOD index lists) that the first frame still holds
-/// when it adds the emitter table; #237 flushes a load only once Staging is full.
-[[nodiscard]] rhi::DeviceDesc stressDevice() {
-    auto budgets = rhi::k12GbMemoryBudgets;
-    const auto set = [&budgets](rhi::MemoryCategory category, std::uint64_t mib) {
-        budgets.at(static_cast<std::size_t>(category)) = mib << 20U;
-    };
-    set(rhi::MemoryCategory::Geometry, 4096);
-    set(rhi::MemoryCategory::Textures, 4096);
-    set(rhi::MemoryCategory::AccelerationStructures, 2048);
-    set(rhi::MemoryCategory::Staging, 7168);
-    return {.memoryBudgets = budgets};
-}
-
-/// Loads a cooked scene into the fixture's renderer and asset library.
-using SceneLoader = Registry (*)(renderer::Renderer&, runtime::AssetLibrary&);
-
-/// A loaded world rendered through the FrameBuilder from fixed views.
-struct SceneFixture : RendererFixture {
-    runtime::AssetLibrary assets;
-    runtime::World world;
-    runtime::FrameBuilder builder;
-
-    SceneFixture(rhi::DeviceDesc desc, SceneLoader load)
-        : RendererFixture(desc),
-          world(value(runtime::World::create(load(*renderer, assets)), "World::create")),
-          builder(value(runtime::FrameBuilder::create(*renderer), "FrameBuilder")) {}
-
-    /// Renders `frames` frames from a history reset at `view`; readbacks on the last one.
-    [[nodiscard]] renderer::FrameReadback render(const renderer::CameraDesc& view,
-                                                 Readback readbacks, std::uint32_t frames,
-                                                 bool occlusion, float lodPixels) {
-        for (std::uint32_t i = 0; i < frames; ++i) {
-            unwrap(device->beginFrame(), "beginFrame");
-            renderer::FrameDesc frame = value(builder.build(world, assets, *renderer), "build");
-            frame.camera = view;
-            frame.previousCamera = view;
-            frame.frameIndex = i;
-            frame.resetHistory = i == 0;
-            frame.occlusionCulling = occlusion;
-            frame.lodPixels = lodPixels;
-            unwrap(renderer->renderFrame(
-                       frame, {.extent = kExtent,
-                               .readbacks = i + 1 == frames ? readbacks : Readback::None}),
-                   "renderFrame");
-        }
-        return value(renderer->readback(), "readback");
-    }
-};
-
-/// The Stress-7b cook, or nullopt with a message when it was not built.
-[[nodiscard]] std::optional<std::filesystem::path> stressCook() {
-    std::filesystem::path dir = KAGAMI_STRESS7B_ASSET_DIR;
-    if (!std::filesystem::exists(dir / "manifest.bin")) {
-        MESSAGE("Stress-7b is not cooked; build kagami_stress7b_assets to run this gate");
-        return std::nullopt;
-    }
-    return dir;
-}
-
-[[nodiscard]] Registry loadStress(renderer::Renderer& renderer, runtime::AssetLibrary& assets) {
-    assets = value(runtime::AssetLibrary::open(KAGAMI_STRESS7B_ASSET_DIR), "AssetLibrary::open");
-    const runtime::cooked::ManifestEntry* entry = assets.manifest().findByName("stress7b");
-    REQUIRE(entry != nullptr);
-    return value(assets.loadScene(renderer, entry->guid), "loadScene");
-}
 
 [[nodiscard]] Registry loadRoom(renderer::Renderer& renderer, runtime::AssetLibrary& assets) {
     return loadMirror0(renderer, assets);
@@ -116,19 +48,9 @@ struct SceneFixture : RendererFixture {
 
 /// The first kViews cuts of the `teleport` camera path.
 [[nodiscard]] std::vector<renderer::CameraDesc> stressViews(const std::filesystem::path& dir) {
-    const auto bytes = value(platform::readFile(dir / "stress7b.cameras.json"), "cameras");
-    std::string text(bytes.size(), '\0');
-    std::memcpy(text.data(), bytes.data(), bytes.size());
-    const auto cuts = value(runtime::readCameraPath(text, "teleport"), "teleport path");
-    REQUIRE(cuts.size() >= kViews);
-    std::vector<renderer::CameraDesc> views;
-    views.reserve(kViews);
-    for (std::size_t v = 0; v < kViews; ++v) {
-        views.push_back({.position = cuts[v].position,
-                         .rotation = cuts[v].rotation,
-                         .verticalFov = cuts[v].verticalFov,
-                         .ev100 = cuts[v].ev100});
-    }
+    std::vector<renderer::CameraDesc> views = cameraPath(dir, "teleport");
+    REQUIRE(views.size() >= kViews);
+    views.resize(kViews);
     return views;
 }
 
@@ -137,19 +59,8 @@ constexpr std::size_t kSpins = 3;
 constexpr std::size_t kSpinFrames = 240;
 
 [[nodiscard]] std::vector<renderer::CameraDesc> spinPath(const std::filesystem::path& dir) {
-    const auto bytes = value(platform::readFile(dir / "stress7b.cameras.json"), "cameras");
-    std::string text(bytes.size(), '\0');
-    std::memcpy(text.data(), bytes.data(), bytes.size());
-    const auto frames = value(runtime::readCameraPath(text, "spin"), "spin path");
-    REQUIRE(frames.size() == kSpins * kSpinFrames);
-    std::vector<renderer::CameraDesc> cameras;
-    cameras.reserve(frames.size());
-    for (const runtime::Camera& c : frames) {
-        cameras.push_back({.position = c.position,
-                           .rotation = c.rotation,
-                           .verticalFov = c.verticalFov,
-                           .ev100 = c.ev100});
-    }
+    std::vector<renderer::CameraDesc> cameras = cameraPath(dir, "spin");
+    REQUIRE(cameras.size() == kSpins * kSpinFrames);
     return cameras;
 }
 

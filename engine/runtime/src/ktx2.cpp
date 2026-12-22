@@ -141,20 +141,20 @@ std::vector<std::byte> writeKtx2(const Ktx2Image& image) {
     return out.take();
 }
 
-Result<Ktx2Image> readKtx2(std::span<const std::byte> bytes) {
+Result<Ktx2Layout> readKtx2Layout(std::span<const std::byte> header, std::uint64_t fileSize) {
     const auto invalid = [](std::string_view what) {
         return makeError(ErrorCode::InvalidArgument, std::format("KTX2: {}", what));
     };
-    BinaryReader in(bytes);
+    BinaryReader in(header);
     const std::span<const std::byte> identifier = in.bytes(kIdentifier.size());
     if (!in.ok() || !std::ranges::equal(identifier, std::as_bytes(std::span(kIdentifier)))) {
         return invalid("not a KTX 2.0 file");
     }
     const std::uint32_t vkFormat = in.u32();
     (void)in.u32(); // typeSize
-    Ktx2Image image;
-    image.width = in.u32();
-    image.height = in.u32();
+    Ktx2Layout layout;
+    layout.width = in.u32();
+    layout.height = in.u32();
     const std::uint32_t depth = in.u32();
     const std::uint32_t layers = in.u32();
     const std::uint32_t faces = in.u32();
@@ -169,10 +169,10 @@ Result<Ktx2Image> readKtx2(std::span<const std::byte> bytes) {
     if (!in.ok() || !format) {
         return invalid("unsupported vkFormat");
     }
-    image.format = *format;
+    layout.format = *format;
     const auto maxLevels =
-        static_cast<std::uint32_t>(std::bit_width(std::max(image.width, image.height)));
-    if (image.width == 0 || image.height == 0 || depth != 0 || layers != 0 || faces != 1 ||
+        static_cast<std::uint32_t>(std::bit_width(std::max(layout.width, layout.height)));
+    if (layout.width == 0 || layout.height == 0 || depth != 0 || layers != 0 || faces != 1 ||
         supercompression != 0 || levelCount == 0 || levelCount > maxLevels) {
         return invalid("only 2D, single-face, uncompressed mip chains are supported");
     }
@@ -180,11 +180,23 @@ Result<Ktx2Image> readKtx2(std::span<const std::byte> bytes) {
         const std::uint64_t offset = in.u64();
         const std::uint64_t length = in.u64();
         (void)in.u64();
-        if (!in.ok() || length != ktx2LevelBytes(image.width, image.height, level) ||
-            offset > bytes.size() || length > bytes.size() - offset) {
+        if (!in.ok() || length != ktx2LevelBytes(layout.width, layout.height, level) ||
+            offset > fileSize || length > fileSize - offset) {
             return invalid(std::format("level {} is out of bounds or mis-sized", level));
         }
-        const auto data = bytes.subspan(offset, length);
+        layout.levels.push_back(Ktx2Level{.offset = offset, .length = length});
+    }
+    return layout;
+}
+
+Result<Ktx2Image> readKtx2(std::span<const std::byte> bytes) {
+    auto layout = readKtx2Layout(bytes, bytes.size());
+    if (!layout) {
+        return std::unexpected(layout.error());
+    }
+    Ktx2Image image{.format = layout->format, .width = layout->width, .height = layout->height};
+    for (const Ktx2Level& level : layout->levels) {
+        const auto data = bytes.subspan(level.offset, level.length);
         image.levels.emplace_back(data.begin(), data.end());
     }
     return image;

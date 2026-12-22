@@ -395,7 +395,9 @@ the job system and its target is ≤ 0.3 ms CPU for 20k instances *(calibrate)*.
   with its source until the frame that filled it retires, so when the category budget is full
   the remaining compactions wait for a later frame. BLAS builds are budgeted to ≤ 0.5 ms per
   frame *(calibrate)*. Builds beyond that queue for the next frame, and the instance keeps its
-  current resident LOD in the meantime.
+  current resident LOD in the meantime. Up to 64 MiB of build scratch is a buffer of its own (B5):
+  as a graph transient it changed the transient memory plan, and the wait for the GPU that follows
+  such a change stalled the CPU for a whole frame at every LOD build.
 
 ## 6. Memory and Streaming (Charter §7.4, §20)
 
@@ -409,10 +411,12 @@ AccelerationStructures. TransientTargets and Staging keep fixed sizing.
   that exists today.
 - **Retirement lag**: a destroyed resource refunds its category only when `collectRetired()` runs,
   `kFramesInFlight` frames later, and replacing a texture with a smaller one allocates the new
-  image before the old one retires. The manager therefore fits the wanted set into
-  `budget − headroom − pendingRetirement`. `pendingRetirement` counts bytes destroyed but not yet
-  refunded. `headroom` is 64 MiB or 1/8 of the budget, whichever is smaller *(calibrate)*, and it
-  holds the largest single replacement.
+  image before the old one retires. The manager fits the wanted set into `budget − headroom`,
+  less what the category holds besides streamed items. `headroom` is 64 MiB or 1/8 of the budget,
+  whichever is smaller *(calibrate)*, and it holds the largest single replacement. Bytes destroyed
+  but not yet refunded do not shrink the fit: with them subtracted, as first planned, every
+  replacement evicted further levels, whose images retired in turn (G-evict, §9). A replacement
+  waits while the bytes in use, retiring ones included, leave no room for it.
 - Before allocating, the manager checks that the bytes fit (§10). If an allocation still fails,
   for example because the driver is out of memory despite the budget, the manager defers that
   promotion and keeps the current residency. The failure is reported as a `kagami::Error` in the
@@ -463,6 +467,32 @@ removed (§7.2) drops both pages.
   mip's texel count, weighted by how often the texture appeared in feedback.
 - **Converge and readbacks**: Converge mode wants every mip of every texture, and the residency
   test waits for full residency before capturing. Quality gates do not change.
+
+**As built (B5, textures)**:
+- **Opt-in**: `AssetLibrary::enableStreaming()` streams the material textures of models loaded
+  afterwards. Standalone textures (gobos, particles) and IES profiles stay whole, and so does
+  every texture without it, which keeps the quality gates deterministic. `ImageData::mipLevels`
+  greater than the number of given levels marks a streamed image; `addImage` rejects one whose
+  given levels miss part of the tail.
+- **Feedback** is relative to the resident image, not to `textureInfo`: the shader writes
+  `floor(log2(footprint in resident texels)) + 16` per slot, and the CPU adds the `top` level
+  the slot had when it was assigned. A new slot per resize makes the slot name its `(image,
+  top)` pair, so no per-slot buffer is needed. The ray-cone LOD that would read `droppedMips`
+  does not exist yet; it adds the buffer when it lands. Each wave folds its writes to one
+  `atomicMin` when its lanes share a slot.
+- **Requests** are single levels (`ResidencyRequest{image, mip, bytes}`), ordered coarsest
+  missing level relative to the wanted one first, then by feedback frequency (a hit count
+  decayed by 7/8 per frame). When the wanted set exceeds the budget, the fit uses the same
+  order, with a resident level counted as one level further from its target so that textures at
+  about equal distance do not take turns. An image grows as far as its filled
+  levels reach, so it sharpens level by level. `stagingFor` creates one Staging buffer per
+  request rather than carving a ring: the copy retires it like any upload. It refuses with
+  `OutOfMemory` once 32 reads are in flight or 64 MiB went out this frame.
+- **Removal**: a read in flight outlives `removeImage`; its staging goes when the runtime
+  commits it. The runtime must commit every request it took.
+- **Integrity**: streamed levels are read alone, so the manifest's content hash cannot be
+  checked; the file size is, and the KTX2 level index is validated against it.
+- **Not yet built**: geometry pages (§6.2) and the streaming clamp (§4.3).
 
 ### 6.4 Async I/O (`platform`)
 
@@ -519,6 +549,11 @@ commits completed reads. The renderer never sees file paths, and `platform` neve
 types. Today's synchronous load stays for tests and tools as a helper that issues all requests and
 waits.
 
+As built for textures (B5): `addImage` keeps `ImageData`, whose `mipLevels` names the full chain
+while `mips` holds the given smallest levels; `stagingFor` returns the host span, and
+`commitResidency(request, filled)` takes whether the read succeeded. `GpuStats::textures` holds
+the texture counters.
+
 `GpuStats` gains per-category residency counters (wanted, resident, evicted this frame, bytes
 uploaded), plus the culled instance and cluster counts per phase.
 
@@ -547,6 +582,17 @@ also run under TSan (AGENTS.md §4.3).
 | G-evict | `walk` with Geometry and Textures budgets at 256 MiB each | no failed allocation; resident ≤ budget every frame; no texture below its mip tail; FLIP vs. unlimited reported, not gated |
 | G-io | `walk`, streaming on vs. preloaded | CPU frame p99 + ≤ 1 ms; both `io_uring` and `pread` backends pass the same suite |
 | G-budget | Stress-7b `walk`, 8 GB tier, 1440p from 1080p TAAU, High | GPU frame p95 ≤ 16.6 ms on RX 7900 XT (`0x1002:0x744C`; other GPUs report); device-local ≤ 7.5 GiB; A4 ≤ 8 ms still holds |
+
+**G-evict and G-io for textures** (B5, 2026-12-22, NVIDIA L4, driver 580.82; G-evict bounds
+Textures only until geometry pages stream):
+- G-evict under synchronization validation: Textures peak 244 of 256 MiB (3201 MiB preloaded), no
+  failed allocation, 2.5 GiB uploaded, 6,775 levels evicted, worst FLIP 0.036 (not gated). Before
+  the fit left retiring images out and favored resident levels, it uploaded 15.1 GiB and evicted
+  22,434 levels at FLIP 0.032.
+- G-io (Release build, no validation, because it bounds CPU time): CPU frame p99 10.7 ms streaming
+  and 10.1 ms preloaded, p50 9.3 and 8.8 ms; 9.8 GiB uploaded over the 2,000 frames. The
+  machine's container forbids `io_uring`, so this is the `pread` backend; `io_uring` has passed
+  only the `AsyncReader` tests, not this gate.
 
 G-budget is the Phase 7b exit gate. Like the A4 gate, it fails only on the reference GPU.
 
