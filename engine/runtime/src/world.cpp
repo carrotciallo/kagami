@@ -429,7 +429,7 @@ Snapshot World::snapshot() const {
                     .scripts = scripts_,
                     .physics = physics.take(),
                     .assets = physics_.collision != nullptr
-                                  ? physics_.collision->versions(registry_)
+                                  ? physics_.collision->versions(registry_, contacts())
                                   : std::vector<AssetVersion>{},
                     .tick = tickIndex_,
                     .actions = actions_,

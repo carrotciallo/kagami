@@ -43,8 +43,8 @@ entity, never in the order Jolt's threads produced them.
 | :--- | :--- | :--- |
 | `role` | `Solid` \| `Sensor` | A sensor reports contacts and pushes nothing |
 | `sweep` | `Discrete` \| `Linear` | `Linear` is Jolt's `LinearCast` CCD; dynamic solid bodies only |
-| `linearDamping`, `angularDamping` | `float`, 0.05 | 1/s, ≥ 0 |
-| `gravityFactor` | `float`, 1 | Finite; may be negative |
+| `linearDamping`, `angularDamping` | `float`, 0.05 | 1/s, in [0, 1000] |
+| `gravityFactor` | `float`, 1 | In [−1000, 1000] |
 | `lockedAxes` | `uint32`, 0 | Bits 0–2 lock translation along world X, Y, Z; bits 3–5 lock rotation. All six is an error: use `Static` |
 | `groups`, `collidesWith` | `uint32`, 1 and 0x7FFF | §2.2 |
 | `reportContacts` | `uint32`, 0 | 1: contacts of this solid body are reported (§4). Sensors always report |
@@ -56,6 +56,11 @@ entity, never in the order Jolt's threads produced them.
 `offset` and `offsetRotation` also apply to primitives. `Transform` stays the entity's origin, whatever the
 center of mass. Fields that a motion type cannot use are errors, not silently ignored: `Linear`,
 `lockedAxes` and a `Dynamic` sensor (a trigger volume is `Static` or `Kinematic`).
+
+**Ranges.** Jolt's broad phase uses single precision and gives up at 1e15 m, so values from outside are
+bounded where they enter: positions, world anchors and query origins and lengths by 1e9 m
+(`physics::kMaxCoordinate`), offsets and local anchors by 10 km, friction by 1,000, character speeds by
+1,000 m/s, joint limits and motor targets by 1e6, motor limits by 1e15.
 
 ### 2.2 Collision groups
 
@@ -126,7 +131,8 @@ rejected asset fails that command or scene load.
 **Colliders are not hot-reloaded into a running world**: swapping a shape between two ticks would be an
 edit outside the journal. A changed collider applies when the scene is loaded again.
 
-A snapshot lists the GUID and content hash of every collider and material its registry names. Restoring
+A snapshot lists the GUID and content hash of every collider and material its registry names, and of the
+materials in the contact events of the last step, whose bodies may be gone; restoring it loads those. Restoring
 against other content fails before Jolt reads anything, so a stale `.krpl` reports the asset instead of a
 diverging hash. An asset that only a later journaled command names is not in that list; if it changed, the
 replay reports a diverging hash.
@@ -182,8 +188,9 @@ their estimates: each one assumes that it stops the bodies alone, so a sum would
 Jolt drops the contacts of a body when it falls asleep. Forwarding its callbacks would report `Exit` for
 a crate resting on a pressure plate. Kagami therefore keeps the touching pairs itself:
 
-1. During the step, the listener appends (pair, sub-shapes, depth, point, normal, impulse) to one buffer
-   under a mutex; the work before that needs no lock, and pairs that do not report never reach it.
+1. During the step, the listener appends (pair, sub-shapes, depth, point, normal, impulse) to one
+   buffer without a lock; pairs that do not report never reach it. The buffer keeps its largest size, and
+   contacts beyond that wait in a second one under a mutex until the end of the step.
    Solid surfaces count as touching when they are within 1 mm, or will be within the step at their
    velocities before the solver. The second case is the impact itself: Jolt stops a body at the
    surface in the step in which it would arrive, so one step later its speed is gone. Resting crates
@@ -372,8 +379,8 @@ CPU only; every preset builds without warnings, and ASan and TSan run with Jolt'
 | P-character | sensors, moving bodies, two characters meeting, crouching under a beam, facing | enter and exit events arrive; characters do not interpenetrate more than 2 cm; the capsule grows only once there is room |
 | P-joint | a motorized hinge door and a slider platform carrying a character, 600 ticks | within 1 mm at the origin and at (100 km, 0, −100 km); limits hold within 1e-2 rad or m; removing any joint leaves the others bit-identical to a rebuild |
 | P-query | rays, sweeps and overlaps against brute force; a counting allocator | same hits in the same order, also after a rollback; no allocation |
-| P-replay | the 36,000-tick probe with every feature of this phase, and a session that starts at `tick > 0` through `.krpl` | every per-tick hash equal in 3 processes |
-| P-perf | 1,000 dynamic boxes on a cooked mesh, 100 characters, events on | step time reported; events add at most 10 % *(calibrate)* |
+| P-replay | the 36,000-tick probe with every feature of this phase (6,000 ticks under sanitizers and in MSVC Debug builds), and its last tenth as a session that starts at `tick > 0`, both through `.krpl` | every per-tick hash equal in 3 processes; the probe fails when a part of its scene stays idle |
+| P-perf | 1,000 dynamic boxes on a cooked mesh, 100 characters, events on | `kagami_physics_bench`, run by hand on a release build: step time reported; events for every body add at most 10 % and do not change the simulation. Measured on a 24-thread desktop, 1,917 pairs per step: 1.52 ms with 4 workers and 9 % more with events, 3.4 to 4.0 ms and 7 % without workers |
 
 ## 10. Milestones
 

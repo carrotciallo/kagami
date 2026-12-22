@@ -115,8 +115,14 @@ std::string_view CollisionLibrary::surfaceName(const Guid& guid) const noexcept 
     return {name.data(), strnlen(name.data(), name.size())};
 }
 
-std::vector<AssetVersion> CollisionLibrary::versions(const Registry& registry) const {
+std::vector<AssetVersion>
+CollisionLibrary::versions(const Registry& registry,
+                           std::span<const physics::ContactEvent> contacts) const {
     std::vector<Guid> guids;
+    for (const physics::ContactEvent& event : contacts) {
+        guids.push_back(event.materialA);
+        guids.push_back(event.materialB);
+    }
     for (const Entity entity : registry.entities()) {
         const auto* body = registry.get<RigidBody>(entity);
         if (body == nullptr) {

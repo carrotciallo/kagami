@@ -15,6 +15,7 @@
 #include <kagami/runtime/ecs.hpp>
 #include <kagami/runtime/world.hpp>
 
+#include <cmath>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -22,6 +23,12 @@
 #include <vector>
 
 namespace kagami::runtime {
+
+/// Whether physics can place something at `v`.
+[[nodiscard]] inline bool inWorld(const Vec3d& v) noexcept {
+    const auto within = [](double x) { return std::abs(x) <= physics::kMaxCoordinate; };
+    return within(v.x) && within(v.y) && within(v.z); // False for NaN.
+}
 
 /// Capacity of the physics world: bodies, among them one per character, and characters, whatever
 /// the entity indices.

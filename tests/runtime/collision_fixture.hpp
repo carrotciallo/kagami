@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
-// A cook output that holds colliders and physics materials, written without the cooker.
+// A cook output that holds colliders and physics materials, written without the cooker. Aborts when
+// it cannot be written.
 
+#include <kagami/core/assert.hpp>
 #include <kagami/core/hash.hpp>
 #include <kagami/physics/collider.hpp>
 #include <kagami/platform/system.hpp>
 #include <kagami/runtime/collision_library.hpp>
 #include <kagami/runtime/cooked_collision.hpp>
 #include <kagami/runtime/manifest.hpp>
-
-#include <doctest/doctest.h>
 
 #include <algorithm>
 #include <array>
@@ -32,6 +32,7 @@ inline constexpr Guid kRubber{.high = 2,
                               .low = 2}; ///< Friction 1, restitution 0.5, surface "rubber".
 inline constexpr Guid kIceSheet{.high = 1, .low = 3};  ///< kSheet with kIce in its slot.
 inline constexpr Guid kDangling{.high = 1, .low = 4};  ///< A hull whose material is missing.
+inline constexpr Guid kDumbbell{.high = 1, .low = 5};  ///< Two unit cubes, 1 m apart, along X.
 inline constexpr Guid kNoPhysics{.high = 9, .low = 9}; ///< Not in the manifest.
 
 class CollisionAssets {
@@ -56,6 +57,9 @@ public:
             runtime::writeCookedCollider({.materials = {kIce}, .stream = sheet}), kIce);
         add(kDangling, AssetType::Collider,
             runtime::writeCookedCollider({.materials = {kNoPhysics}, .stream = hull}));
+        add(kDumbbell, AssetType::Collider,
+            runtime::writeCookedCollider({.materials = {kRubber}, .stream = dumbbellStream()}),
+            kRubber);
         add(kIce, AssetType::PhysicsMaterial, material(iceFriction, 0.0F, {"ice"}));
         add(kRubber, AssetType::PhysicsMaterial, material(1.0F, 0.5F, {"rubber"}));
         write("manifest.bin", runtime::writeManifest(manifest_));
@@ -64,19 +68,32 @@ public:
     /// Worlds keep a pointer to the library, so it gets a stable address.
     [[nodiscard]] std::unique_ptr<runtime::CollisionLibrary> open() const {
         auto library = runtime::CollisionLibrary::open(directory_);
-        REQUIRE(library.has_value());
+        KAGAMI_ASSERT(library.has_value(), "fixture library does not open");
         return std::make_unique<runtime::CollisionLibrary>(std::move(*library));
     }
 
 private:
-    static std::vector<std::byte> hullStream() {
+    /// A box from x = `from` to `to`, 1 m wide and high.
+    static physics::HullSource hull(float from, float to) {
         physics::HullSource box;
         for (std::uint32_t i = 0; i < 8; ++i) {
-            box.points.push_back({(i & 1U) != 0 ? 1.0F : -1.0F, (i & 2U) != 0 ? 0.5F : -0.5F,
+            box.points.push_back({(i & 1U) != 0 ? to : from, (i & 2U) != 0 ? 0.5F : -0.5F,
                                   (i & 4U) != 0 ? 0.5F : -0.5F});
         }
+        return box;
+    }
+
+    static std::vector<std::byte> dumbbellStream() {
+        const std::array cubes{hull(-1.5F, -0.5F), hull(0.5F, 1.5F)};
+        auto cooked = physics::cookHullCollider(cubes, 1);
+        KAGAMI_ASSERT(cooked.has_value(), "fixture collider does not cook");
+        return std::move(cooked->stream);
+    }
+
+    static std::vector<std::byte> hullStream() {
+        const physics::HullSource box = hull(-1.0F, 1.0F);
         auto cooked = physics::cookHullCollider(std::span(&box, 1), 1);
-        REQUIRE(cooked.has_value());
+        KAGAMI_ASSERT(cooked.has_value(), "fixture collider does not cook");
         return std::move(cooked->stream);
     }
 
@@ -88,7 +105,7 @@ private:
         constexpr std::array<std::uint32_t, 6> kIndices{0, 1, 2, 0, 2, 3};
         constexpr std::array<std::uint32_t, 2> kSlots{0, 0};
         auto cooked = physics::cookMeshCollider(kCorners, kIndices, kSlots, 1);
-        REQUIRE(cooked.has_value());
+        KAGAMI_ASSERT(cooked.has_value(), "fixture collider does not cook");
         return std::move(cooked->stream);
     }
 
@@ -112,7 +129,8 @@ private:
     }
 
     void write(const std::string& name, std::span<const std::byte> bytes) const {
-        REQUIRE(platform::writeFileAtomic(directory_ / name, bytes).has_value());
+        KAGAMI_ASSERT(platform::writeFileAtomic(directory_ / name, bytes).has_value(),
+                      "fixture asset cannot be written");
     }
 
     std::filesystem::path directory_;

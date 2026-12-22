@@ -16,13 +16,12 @@ constexpr double kMaxAnchor = 1e4;
 /// Lengths of axes and normals, Hz and damping ratios.
 constexpr float kMinDirection = 1e-3F;
 constexpr float kMaxFactor = 1e3F;
+/// Limits (m) and targets (m, rad, or those per second), and N or N m.
+constexpr double kMaxTravel = 1e6;
+constexpr double kMaxEffort = 1e15;
 
 [[nodiscard]] bool within(double value, double limit) noexcept {
     return std::abs(value) <= limit; // False for NaN.
-}
-
-[[nodiscard]] bool finite(const Vec3d& v) noexcept {
-    return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
 }
 
 [[nodiscard]] bool nearby(const Vec3d& v) noexcept {
@@ -44,8 +43,8 @@ constexpr float kMaxFactor = 1e3F;
 [[nodiscard]] Result<void> validateLimits(const Joint& joint) {
     const float min = joint.limitMin;
     const float max = joint.limitMax;
-    if (!std::isfinite(min) || !std::isfinite(max)) {
-        return makeError(ErrorCode::InvalidArgument, "joint limits must be finite");
+    if (!within(min, kMaxTravel) || !within(max, kMaxTravel)) {
+        return makeError(ErrorCode::InvalidArgument, "joint limits must be within 1e6");
     }
     switch (joint.kind) {
     case JointKind::Fixed:
@@ -76,11 +75,13 @@ constexpr float kMaxFactor = 1e3F;
 }
 
 [[nodiscard]] Result<void> validateMotor(const Joint& joint) {
-    if (!std::isfinite(joint.motorTarget) || !(joint.motorLimit >= 0.0F) ||
-        !std::isfinite(joint.motorLimit) || !factor(joint.frequency) || !factor(joint.damping)) {
-        return makeError(ErrorCode::InvalidArgument,
-                         "joint needs a finite motorTarget, motorLimit >= 0, and frequency and "
-                         "damping in [0, 1000]");
+    if (!within(joint.motorTarget, kMaxTravel) || !(joint.motorLimit >= 0.0F) ||
+        !within(joint.motorLimit, kMaxEffort) || !factor(joint.frequency) ||
+        !factor(joint.damping)) {
+        return makeError(
+            ErrorCode::InvalidArgument,
+            "joint needs a motorTarget within 1e6, motorLimit in [0, 1e15], and frequency and "
+            "damping in [0, 1000]");
     }
     if (joint.motor == JointMotor::Off) {
         return {};
@@ -166,9 +167,10 @@ void syncJoint(EntityPhysics& physics, const Registry& registry, Entity entity,
 
 Result<void> validateJoint(const Joint& joint) {
     if (!nearby(joint.anchorA) ||
-        !(joint.b.isValid() ? nearby(joint.anchorB) : finite(joint.anchorB))) {
+        !(joint.b.isValid() ? nearby(joint.anchorB) : inWorld(joint.anchorB))) {
         return makeError(ErrorCode::InvalidArgument,
-                         "joint anchors must be finite and within 10 km of their entity");
+                         "joint anchors must be within 10 km of their entity, or within 1e9 m in "
+                         "world space");
     }
     if (!frame(joint.axisA, joint.normalA) || !frame(joint.axisB, joint.normalB)) {
         return makeError(ErrorCode::InvalidArgument,

@@ -52,8 +52,8 @@ TEST_CASE("a filter narrows geometric queries") {
     CHECK(inside.contains("walker"));
     CHECK_FALSE(inside.contains("floor"));
     CHECK_FALSE(inside.contains("zone"));
-    for (const std::string_view bad :
-         {R"({"groups":32768})", R"({"sensors":1})", R"({"ignore":"crate"})", "[]"}) {
+    for (const std::string_view bad : {R"({"groups":32768})", R"({"sensors":1})",
+                                       R"({"ignore":"crate"})", R"({"sensor":true})", "[]"}) {
         CHECK(
             room.error("query_raycast",
                        std::format(R"({{"origin":[0,9,0],"direction":[0,-1,0],"filter":{}}})", bad))
@@ -87,6 +87,10 @@ TEST_CASE("query_sweep moves a shape and names the surface it meets") {
               .contains("Box, Sphere and Capsule"));
     CHECK(room.error("query_sweep", R"({"origin":[0,1,0],"displacement":[0,1,0]})")
               .contains("RigidBody"));
+    CHECK(room.error("query_sweep", R"({"shape":{},"origin":[0,1,0],"displacement":[1e100,0,0]})")
+              .contains("up to 1e9 m"));
+    CHECK(room.error("query_raycast", R"({"origin":[1e100,0,0],"direction":[0,1,0]})")
+              .contains("within 1e9 m"));
     CHECK(room.error("query_sweep", R"({"shape":{"shape":"Box"},"origin":[0,1,0]})")
               .contains("displacement"));
 }
@@ -186,6 +190,20 @@ TEST_CASE("a joint names its entities by id or name and is placed in the world")
                                  R"("joint_frame":{{"anchor":[0,0,0],"axis":[0,0,0]}}}})",
                                  door))
               .contains("non-zero axis"));
+    CHECK(room.error("entity_spawn", std::format(R"({{"components":{{"Joint":{{"a":{}}}}},)"
+                                                 R"("joint_frame":{{"anchor":[1e100,0,0]}}}})",
+                                                 door))
+              .contains("within 1e9 m"));
+
+    // Single precision has steps of 8 mm at 100 km.
+    const std::uint64_t far = spawned(room, R"({"name":"far","components":{"Transform":)"
+                                            R"({"position":[100000,1,0]},"RigidBody":{}}})");
+    const std::uint64_t pin =
+        spawned(room, std::format(R"({{"components":{{"Joint":{{"a":{}}}}},)"
+                                  R"("joint_frame":{{"anchor":[100000.003,1,0]}}}})",
+                                  far));
+    CHECK(jointOf(room, pin).anchorB.x == 100000.003);
+    CHECK(jointOf(room, pin).anchorA.x == doctest::Approx(0.003));
 }
 
 } // namespace

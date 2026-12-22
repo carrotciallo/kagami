@@ -7,7 +7,7 @@
 
 An experimental cross-platform 3D game engine (HD-2D planned for engine v2) written in **C++23** and **Slang**, built from the ground up around hardware ray tracing as the sole lighting truth, end-to-end GPU-driven execution on **Vulkan 1.4**, native wide-gamut HDR, and an agent-native **MCP** control plane.
 
-> **Early Development**: Kagami is built incrementally against strict automated gates ([docs/roadmap.md](./docs/roadmap.md)). Phases 0–8 are complete (through [Mirror-0](./docs/rfc/0001-mirror-0-review.md), physics & deterministic replay, MCP v1 & Luau scripting, full RT lighting / denoising / TAAU / HDR, [geometry scaling & streaming](./docs/geometry.md), and [text & UI](./docs/ui.md)). **Phase 8b** (Tier 1 physics completion) is in progress.
+> **Early Development**: Kagami is built incrementally against strict automated gates ([docs/roadmap.md](./docs/roadmap.md)). Phases 0–8b are complete (through [Mirror-0](./docs/rfc/0001-mirror-0-review.md), physics & deterministic replay, MCP v1 & Luau scripting, full RT lighting / denoising / TAAU / HDR, [geometry scaling & streaming](./docs/geometry.md), [text & UI](./docs/ui.md), and [physics completion](./docs/physics.md)). Next: stylized lighting ([RFC 0003](./docs/rfc/0003-stylized-lighting.md)), then **Phase 9a** (animation & GPU skinning).
 
 ### Current Capabilities
 
@@ -32,7 +32,9 @@ An experimental cross-platform 3D game engine (HD-2D planned for engine v2) writ
 | **6 — MCP v1 & Scripting** | Schema-generated capability-scoped MCP tools, physics-validated semantic layout, luminance perception, sandboxed Luau host, action-mapped input & gamepads | Done |
 | **7a — Lighting, Denoise, TAAU & HDR** | ReSTIR DI, ray-traced GI + radiance cache, specular GI, split-signal denoiser, TAAU & dynamic resolution, extended BRDFs & refraction, physical sky & froxel fog, scRGB & AgX, optical gallery VLM gate ([M0–M9](./docs/rendering.md#13-milestones)) | Done (2026-12-16; limitations in [roadmap](./docs/roadmap.md)) |
 | **7b — Culling, Cluster LOD & Streaming** | Two-phase occlusion culling, cluster LOD, TLAS residency, async asset streaming ([docs/geometry.md](./docs/geometry.md)) | Complete (Stress-7b, GPU instance culling, two-phase Hi-Z occlusion, cluster LOD with the raster/RT offset, BLAS compaction, BLAS LODs and distance-only TLAS residency, texture-mip and geometry-page streaming, frame and memory budgets of the 8 GB tier) |
-| **8–10b — UI, Animation, Audio, Export** | CJK text & retained UI, GPU skinning, Steam Audio, gameplay foundations, Windows parity & standalone export | Planned |
+| **8 — Text & UI** | Linear-light UI composition, MSDF text with CJK & RTL shaping, IME, retained UI, debug overlay ([docs/ui.md](./docs/ui.md)) | Done |
+| **8b — Tier 1 Physics Completion** | Cooked mesh, hull & compound colliders, physics materials, collision groups, contact events, joints, sweeps & queries for Luau and MCP ([docs/physics.md](./docs/physics.md)) | Done |
+| **9a–10b — Animation, Audio, Export** | GPU skinning, Steam Audio, gameplay foundations, Windows parity & standalone export | Planned |
 | **11 — Showcase Game** | "Prism Atelier" ([RFC 0004](./docs/rfc/0004-showcase-game.md)): diorama light-routing puzzle game with time-loop echoes, exportable as standalone Windows & Linux builds | Planned |
 | **Engine v2 — 2D, HD-2D & Box2D** | Sprites in RT lighting, pure-2D mode, Box2D physics | Deferred (after Phase 11) |
 

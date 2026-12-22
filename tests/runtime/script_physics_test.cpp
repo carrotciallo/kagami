@@ -182,6 +182,9 @@ TEST_CASE("physics functions refuse what they cannot use") {
     fails("kagami.raycast({0, 0, 0}, {0, 0, 0}, 1)", "must not be zero");
     fails("kagami.raycast({0, 0, 0}, {0, 1, 0}, -1)", "non-negative");
     fails("kagami.raycast({0, 0, 0}, {0, 1, 0}, 1, { sensor = true })", "a query filter has");
+    fails("kagami.raycast({0, 0, 0}, {0, 1, 0}, 1, { groups = 32768 })", "groups must be");
+    fails("kagami.raycast({0, 0, 0}, {0, 1, 0}, 1, { groups = 1.5 })", "groups must be");
+    fails("kagami.raycast({0, 0, 0}, {0, 1, 0}, 1e100)", "up to 1e9 m");
     fails("kagami.raycast({0, 0, 0}, {0, 1, 0}, 1, 5)", "a query filter is a table");
     fails("kagami.sweep({ shape = 'Collider' }, {0, 0, 0}, {0, 1, 0})", "Box, Sphere and Capsule");
     fails("kagami.overlap({ radius = 0, shape = 'Sphere' }, {0, 0, 0})", "shape sizes");

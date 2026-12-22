@@ -11,6 +11,7 @@
 #include <kagami/core/guid.hpp>
 #include <kagami/physics/world.hpp>
 
+#include <atomic>
 #include <cstdint>
 #include <mutex>
 #include <span>
@@ -55,8 +56,8 @@ public:
 
     void clear() noexcept { events_.clear(); }
     void write(BinaryWriter& out) const;
-    /// Fails `in` unless the events are those of a write().
-    [[nodiscard]] static std::vector<ContactEvent> read(BinaryReader& in);
+    /// Fails `in` unless the events are those of a write() in a world of `maxBodies`.
+    [[nodiscard]] static std::vector<ContactEvent> read(BinaryReader& in, std::uint32_t maxBodies);
     void restore(std::vector<ContactEvent>&& events) noexcept { events_ = std::move(events); }
 
     // Called by Jolt during the step, from several threads. The callbacks of one pair are
@@ -82,7 +83,12 @@ private:
         float depth = 0.0F;
         std::uint32_t subShapeA = 0;
         std::uint32_t subShapeB = 0;
-        std::uint32_t order = 0;
+    };
+    /// Of records_[record]. Sorted in place of the records, which are large.
+    struct Key {
+        std::uint64_t a = 0;
+        std::uint64_t b = 0;
+        std::uint32_t record = 0;
     };
 
     void record(const JPH::Body& body1, const JPH::Body& body2,
@@ -92,7 +98,7 @@ private:
     /// so that a < b.
     void identify(Record& entry, const JPH::Body& body1, const JPH::SubShapeID& subShape1,
                   const JPH::Body& body2, const JPH::SubShapeID& subShape2) const;
-    void add(Record& entry);
+    void add(const Record& entry);
     [[nodiscard]] bool touched(std::uint64_t a, std::uint64_t b) const;
 
     std::vector<ContactBody> bodies_; ///< By slot.
@@ -103,8 +109,13 @@ private:
     std::vector<bool> asleep_; ///< By event: neither body was active when the step began.
     std::vector<ContactEvent> next_;
     float seconds_ = 0.0F;
-    std::mutex mutex_; ///< Guards records_ during the step.
+    /// How many contacts this step recorded. They are the first ones of records_, which only grows;
+    /// those that did not fit wait in overflow_, with their index, for the end of the step.
+    std::atomic<std::uint32_t> recorded_ = 0;
     std::vector<Record> records_;
+    std::mutex mutex_; ///< Guards overflow_ during the step.
+    std::vector<std::pair<std::uint32_t, Record>> overflow_;
+    std::vector<Key> keys_; ///< Scratch of endStep().
 };
 
 } // namespace kagami::physics

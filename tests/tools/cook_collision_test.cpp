@@ -209,6 +209,27 @@ TEST_CASE("a procmesh takes a collider, and a scene depends on what its bodies n
     CHECK((*loaded)->boundsMax().y == doctest::Approx(0.5F).epsilon(0.01));
 }
 
+namespace {
+
+/// Whether the source of `meta` under `root` fails to cook with an error that names `source`.
+bool failsNaming(const std::filesystem::path& root, std::string_view meta,
+                 std::string_view source) {
+    if (cook(root / "source", root / "out").failed != 1) {
+        return false;
+    }
+    const cooker::CookOptions options{.sourceRoot = root / "source", .outDir = root / "out"};
+    cooker::CookStats stats;
+    const auto cooked =
+        cooker::loadSource(options, root / "source" / meta).and_then([&](const cooker::Source& s) {
+            return cooker::cookSource(options, s, stats);
+        });
+    INFO((cooked ? std::string("no error") : cooked.error().message));
+    CHECK((!cooked && cooked.error().message.contains(source)));
+    return true;
+}
+
+} // namespace
+
 TEST_CASE("bad collision settings and physics materials fail the cook") {
     const std::string wood = toString(kWood);
     const std::array collisions{
@@ -225,26 +246,27 @@ TEST_CASE("bad collision settings and physics materials fail the cook") {
         CAPTURE(collision);
         const ScratchDir root("cook-collision");
         writeModel(root.path() / "source", collision);
-        CHECK(cook(root.path() / "source", root.path() / "out").failed == 1);
+        CHECK(failsNaming(root.path(), "crate.glb.meta.json", "crate"));
     }
     // A flat node has no hull.
     const ScratchDir flat("cook-collision");
     writeModel(flat.path() / "source", R"({"mode":"hull"})",
                R"({"name":"flat","mesh":0,"scale":[1,0.0001,1]})", 1);
-    CHECK(cook(flat.path() / "source", flat.path() / "out").failed == 1);
+    CHECK(failsNaming(flat.path(), "crate.glb.meta.json", "crate"));
 
     for (const std::string_view material :
          {R"({"friction":-1})", R"({"restitution":1.5})", R"({"bounce":1})", R"({"surface":1})",
+          R"({"friction":1e4})",
           R"({"surface":"0123456789012345678901234567890123456789012345678901234567890123"})"}) {
         CAPTURE(material);
         const ScratchDir root("cook-collision");
         writePhysicsMaterial(root.path() / "source", material);
-        CHECK(cook(root.path() / "source", root.path() / "out").failed == 1);
+        CHECK(failsNaming(root.path(), "wood.physmat.json.meta.json", "wood"));
     }
     // Neither a physics material nor a texture has a shape.
     const ScratchDir misplaced("cook-collision");
     writeText(misplaced.path() / "source/wood.physmat.json", "{}");
     writeText(misplaced.path() / "source/wood.physmat.json.meta.json",
               std::format(R"({{"guid":"{}","collision":{{"mode":"mesh"}}}})", wood));
-    CHECK(cook(misplaced.path() / "source", misplaced.path() / "out").failed == 1);
+    CHECK(failsNaming(misplaced.path(), "wood.physmat.json.meta.json", "wood"));
 }

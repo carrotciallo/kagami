@@ -19,10 +19,6 @@
 namespace kagami::runtime {
 namespace {
 
-[[nodiscard]] bool finite(double value) noexcept {
-    return std::isfinite(value);
-}
-
 [[nodiscard]] bool positive(float value) noexcept {
     return std::isfinite(value) && value > 0.0F;
 }
@@ -45,8 +41,8 @@ Result<Transform> validated(const Transform& transform) {
     const Vec3d& p = transform.position;
     const Quat& q = transform.rotation;
     const Vec3& s = transform.scale;
-    if (!finite(p.x) || !finite(p.y) || !finite(p.z)) {
-        return makeError(ErrorCode::InvalidArgument, "transform position must be finite");
+    if (!inWorld(p)) {
+        return makeError(ErrorCode::InvalidArgument, "transform position must be within 1e9 m");
     }
     const float qLength = std::sqrt((q.x * q.x) + (q.y * q.y) + (q.z * q.z) + (q.w * q.w));
     if (!std::isfinite(qLength) || std::abs(qLength - 1.0F) > 1e-2F) {

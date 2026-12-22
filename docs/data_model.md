@@ -340,11 +340,13 @@ committed commands are journaled, so a rolled-back transaction leaves no trace i
 
 **Determinism gate.** `tests/runtime/replay_probe.cpp` records a scripted 10-minute
 (36000-tick) session with debris, a kinematic sweeper, a Luau-driven kinematic paddle (§7),
-four walking characters, and periodic
-reconfiguration, teleports, and committed and rolled-back structural edits. The
-`runtime.replay.determinism` test replays it in three processes on four workers. Every
-per-tick hash must match the recording, and the three digests must be identical (same binary,
-same machine, Charter §4).
+four walking characters, and periodic reconfiguration, teleports, and committed and rolled-back
+structural edits. `tests/runtime/replay_course.hpp` adds cooked colliders and materials, a sensor
+that throws bodies back, a swept bullet, script-driven joints, a rider, and characters that query
+the world. The `runtime.replay.determinism` test replays the session, and one of its last tenth
+that starts from a snapshot, in three processes on four workers. Every per-tick hash must match
+the recording, and the three digests must be identical (same binary, same machine, Charter §4).
+Sanitizer builds run 6000 ticks.
 
 **Large worlds.** Positions are `double` in both the ECS and Jolt (Charter §6.3), so physics
 needs no origin rebasing. A test runs the same well-conditioned scene at the origin and at

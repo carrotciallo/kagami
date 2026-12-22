@@ -24,8 +24,16 @@ namespace kagami::physics {
 
 namespace {
 
-[[nodiscard]] bool isFinite(const Vec3d& v) {
-    return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+[[nodiscard]] bool inRange(double value) {
+    return std::abs(value) <= kMaxCoordinate; // False for NaN.
+}
+
+[[nodiscard]] bool inRange(const Vec3d& v) {
+    return inRange(v.x) && inRange(v.y) && inRange(v.z);
+}
+
+[[nodiscard]] bool inRange(const Vec3& v) {
+    return inRange(v.x) && inRange(v.y) && inRange(v.z);
 }
 
 [[nodiscard]] bool isUnit(float lengthSq) {
@@ -33,15 +41,14 @@ namespace {
 }
 
 [[nodiscard]] bool isSize(float value) {
-    return std::isfinite(value) && value > 0.0F;
+    return value > 0.0F && inRange(value);
 }
 
 [[nodiscard]] Result<void> checkShape(const ShapeDesc& shape, const Pose& pose) {
-    if (!isFinite(pose.position) || !isUnit(toJolt(pose.rotation).LengthSq()) ||
-        !std::isfinite(toJolt(shape.offset).LengthSq()) ||
-        !isUnit(toJolt(shape.rotation).LengthSq())) {
+    if (!inRange(pose.position) || !isUnit(toJolt(pose.rotation).LengthSq()) ||
+        !inRange(shape.offset) || !isUnit(toJolt(shape.rotation).LengthSq())) {
         return makeError(ErrorCode::InvalidArgument,
-                         "a query shape needs a finite position and a unit rotation");
+                         "a query shape needs a position within 1e9 m and a unit rotation");
     }
     const auto valid = [&] {
         switch (shape.type) {
@@ -61,9 +68,10 @@ namespace {
         return false;
     };
     if (!valid()) {
-        return makeError(ErrorCode::InvalidArgument,
-                         "a query shape needs positive finite sizes, and a collider a scale that "
-                         "it supports");
+        return makeError(
+            ErrorCode::InvalidArgument,
+            "a query shape needs positive sizes up to 1e9 m, and a collider a scale that "
+            "it supports");
     }
     return {};
 }
@@ -217,11 +225,11 @@ template <class Cast>
                                             const Vec3& direction, double maxDistance,
                                             const QueryFilter& filter, Want want,
                                             std::span<QueryHit> hits) {
-    if (!isFinite(origin) || !isUnit(toJolt(direction).LengthSq()) ||
-        !std::isfinite(static_cast<float>(maxDistance)) || maxDistance < 0.0) {
+    if (!inRange(origin) || !isUnit(toJolt(direction).LengthSq()) || !inRange(maxDistance) ||
+        maxDistance < 0.0) {
         return makeError(ErrorCode::InvalidArgument,
-                         "a ray needs a finite origin, a unit direction and a finite "
-                         "non-negative maximum distance");
+                         "a ray needs an origin within 1e9 m, a unit direction and a non-negative "
+                         "maximum distance up to 1e9 m");
     }
     const JPH::RRayCast ray(toJolt(origin), toJolt(direction) * static_cast<float>(maxDistance));
     JPH::RayCastSettings settings;
@@ -262,12 +270,12 @@ template <class Cast>
     if (auto checked = checkShape(shape, start); !checked) {
         return std::unexpected(checked.error());
     }
+    if (shape.type == ShapeType::Collider || !inRange(displacement)) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "a sweep needs a box, sphere or capsule and a displacement up to 1e9 m");
+    }
     const JPH::Vec3 way = toJolt(displacement);
     const float length = way.Length();
-    if (shape.type == ShapeType::Collider || !std::isfinite(length)) {
-        return makeError(ErrorCode::InvalidArgument,
-                         "a sweep needs a box, sphere or capsule and a finite displacement");
-    }
     const QueryShape moving(shape, start);
     const JPH::RShapeCast sweep(moving.shape(), moving.scale(), moving.centerOfMass(), way);
     const JPH::RVec3 base = moving.centerOfMass().GetTranslation();
@@ -390,6 +398,9 @@ Result<std::uint32_t> World::overlapShape(const ShapeDesc& shape, const Pose& po
                                           std::span<std::uint64_t> users) const {
     if (auto checked = checkShape(shape, pose); !checked) {
         return std::unexpected(checked.error());
+    }
+    if (tolerance < 0.0F || !inRange(tolerance)) {
+        return makeError(ErrorCode::InvalidArgument, "an overlap needs a tolerance >= 0");
     }
     const QueryShape placed(shape, pose);
     const bool isMesh = placed.shape()->MustBeStatic();
