@@ -55,6 +55,14 @@ kagami_add_module(NAME render_2d LAYER 3 DEPS core platform rhi render_graph sha
 # The text stack stays private: the public API exposes only font ids, glyph indices and pixels.
 target_link_libraries(kagami_render_2d PRIVATE kagami_harfbuzz kagami_sheenbidi kagami_msdfgen
     kagami_libunibreak)
+if(KAGAMI_DEBUG_OVERLAY)
+    # Not part of render_2d, so only what links it carries Dear ImGui (docs/ui.md §7).
+    file(GLOB _overlay_sources CONFIGURE_DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/render_2d/src/debug_overlay/*.cpp")
+    add_library(kagami_debug_overlay STATIC ${_overlay_sources})
+    target_link_libraries(kagami_debug_overlay PUBLIC kagami::render_2d PRIVATE kagami_imgui)
+    kagami_configure_target(kagami_debug_overlay)
+endif()
 
 # Layer 4
 kagami_add_module(NAME runtime LAYER 4

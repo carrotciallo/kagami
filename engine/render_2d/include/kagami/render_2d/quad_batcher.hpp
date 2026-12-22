@@ -7,6 +7,7 @@
 
 #include <kagami/core/error.hpp>
 #include <kagami/platform/window.hpp>
+#include <kagami/render_2d/frame_uploads.hpp>
 #include <kagami/render_2d/glyph_atlas.hpp>
 #include <kagami/render_2d/text.hpp>
 #include <kagami/render_2d/ui_layout.hpp>
@@ -14,7 +15,6 @@
 #include <kagami/rhi/device.hpp>
 #include <kagami/shader_lib/ui.hpp>
 
-#include <array>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -62,20 +62,15 @@ public:
                                                platform::Extent extent);
 
 private:
-    QuadBatcher(rhi::Device& device, GlyphAtlas* glyphs) : device_(&device), glyphs_(glyphs) {}
+    QuadBatcher(rhi::Device& device, GlyphAtlas* glyphs)
+        : device_(&device), glyphs_(glyphs), uploads_(device, "ui_quads") {}
     void add(const UiRect& rect, gpu::UiQuad quad, std::uint32_t kind);
     void addGlyph(const LayoutGlyph& glyph, float x, float baseline, gpu::UiQuad quad,
                   std::uint32_t kind);
     void addUnderlines(const TextLayoutLine& line, float x, float baseline);
-    [[nodiscard]] Result<void> reserve(std::uint64_t size);
     [[nodiscard]] Result<void> createPages();
     [[nodiscard]] std::vector<rg::TextureId>
     uploadGlyphs(rg::RenderGraph& graph, rg::BufferId buffer, std::uint64_t offset);
-
-    struct FrameBuffer {
-        rhi::BufferHandle buffer; ///< The clip rectangles, the quads, then new glyph images.
-        std::uint64_t capacity = 0;
-    };
 
     struct Page {
         rhi::TextureHandle texture;
@@ -92,7 +87,7 @@ private:
     GlyphAtlas* glyphs_;
     rhi::PipelineHandle pipeline_;
     rhi::SamplerHandle sampler_;
-    std::array<FrameBuffer, rhi::kFramesInFlight> frames_;
+    FrameUploads uploads_; ///< The clip rectangles, the quads, then new glyph images.
     std::vector<gpu::UiClip> clips_;
     std::vector<gpu::UiQuad> quads_; ///< Glyph quads hold their page in `texture`.
     std::vector<Page> pages_;        ///< Parallel to the atlas pages.

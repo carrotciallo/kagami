@@ -13,6 +13,12 @@ endif()
 option(KAGAMI_BUILD_TESTS "Build Kagami tests" ON)
 option(KAGAMI_ENABLE_CLANG_TIDY "Run clang-tidy on Kagami targets while compiling" OFF)
 option(KAGAMI_ENABLE_TRACY "Build the Tracy profiler client into the engine (profile preset)" OFF)
+# Dear ImGui never ships (Charter §14.4), so release builds leave it out.
+set(_kagami_overlay_default ON)
+if(CMAKE_BUILD_TYPE STREQUAL "Release")
+    set(_kagami_overlay_default OFF)
+endif()
+option(KAGAMI_DEBUG_OVERLAY "Build the Dear ImGui debug overlay" ${_kagami_overlay_default})
 set(KAGAMI_SANITIZER "" CACHE STRING
     "Sanitizers for all targets: empty, 'address;undefined' or 'thread'")
 

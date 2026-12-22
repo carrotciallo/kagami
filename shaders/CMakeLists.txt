@@ -2,6 +2,11 @@
 # Renderer pass modules (Charter §7.5): compiled offline with the pinned Slang compiler into
 # ${CMAKE_CURRENT_BINARY_DIR}/spirv, which callers pass to kagami::renderer::RendererDesc.
 
+set(_overlay)
+if(KAGAMI_DEBUG_OVERLAY)
+    set(_overlay ui_triangles.slang)
+endif()
+
 # Only the six BSDF-heavy passes get a second material class (docs/rendering.md §3.1).
 set(_lighting di_candidates.slang di_reuse.slang cache.slang gi_trace.slang gi_upsample.slang spec_trace.slang)
 kagami_add_slang_spirv(kagami_base_lighting
@@ -38,6 +43,7 @@ kagami_add_slang_spirv(kagami_shaders
         dof.slang
         motion_blur.slang
         ui_quads.slang
+        ${_overlay}
     INCLUDE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}")
 
 # Single-entry task and mesh modules for the mesh-shading pipelines (#148).

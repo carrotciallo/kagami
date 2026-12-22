@@ -6,7 +6,12 @@ add_executable(kagami_mirror0 mirror0/main.cpp mirror0/capture.cpp mirror0/denoi
 target_link_libraries(kagami_mirror0 PRIVATE kagami::agent_mcp)
 target_compile_definitions(kagami_mirror0 PRIVATE
     KAGAMI_SHADER_DIR="${KAGAMI_SHADER_DIR}"
-    KAGAMI_MIRROR0_ASSET_DIR="${KAGAMI_MIRROR0_ASSET_DIR}")
+    KAGAMI_MIRROR0_ASSET_DIR="${KAGAMI_MIRROR0_ASSET_DIR}"
+    KAGAMI_DEBUG_OVERLAY=$<BOOL:${KAGAMI_DEBUG_OVERLAY}>)
+if(KAGAMI_DEBUG_OVERLAY)
+    target_sources(kagami_mirror0 PRIVATE mirror0/debug_panel.cpp)
+    target_link_libraries(kagami_mirror0 PRIVATE kagami_debug_overlay)
+endif()
 kagami_configure_target(kagami_mirror0)
 add_dependencies(kagami_mirror0 kagami_shaders)
 if(TARGET kagami_mirror0_assets)

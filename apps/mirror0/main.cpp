@@ -54,6 +54,9 @@
 // runs until the window closes or, offscreen, until stdin reaches end of file.
 
 #include "capture.hpp"
+#if KAGAMI_DEBUG_OVERLAY
+#include "debug_panel.hpp"
+#endif
 #include "fly_camera.hpp"
 #include "perf.hpp"
 #include "sequence.hpp"
@@ -426,6 +429,9 @@ struct Viewer {
     runtime::FrameBuilder builder;
     rhi::SwapchainHandle swapchain;
     mirror0::FlyCamera fly;
+#if KAGAMI_DEBUG_OVERLAY
+    std::unique_ptr<mirror0::DebugPanel> panel; ///< Of the window.
+#endif
 };
 
 [[nodiscard]] Result<void> attachWindow(Viewer& v, const Options& options);
@@ -515,6 +521,14 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
         return std::unexpected(swapchain.error());
     }
     v.swapchain = *swapchain;
+#if KAGAMI_DEBUG_OVERLAY
+    auto panel = mirror0::DebugPanel::create(*v.device, options.shaders);
+    if (!panel) {
+        return std::unexpected(panel.error());
+    }
+    v.panel = std::move(*panel);
+    logInfo("mirror0: F3 shows the debug panel");
+#endif
     logInfo("mirror0 controls: hold right mouse to look, W/A/S/D/Q/E move, Shift faster, "
             "wheel adjusts EV100, R returns to the scene camera");
     if (v.device->swapchainInfo(v.swapchain).encoding == rhi::DisplayEncoding::Hdr10) {
@@ -536,6 +550,11 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
         if (std::holds_alternative<platform::CloseRequestedEvent>(event.payload)) {
             return false;
         }
+#if KAGAMI_DEBUG_OVERLAY
+        if (v.panel->handle(event)) {
+            continue;
+        }
+#endif
         v.fly.handle(event);
     }
     if (auto begun = v.device->beginFrame(); !begun) {
@@ -565,16 +584,27 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
     const platform::DisplayColorInfo display = v.window->displayColorInfo();
     const renderer::DrtPreset preset =
         info.encoding == rhi::DisplayEncoding::Sdr ? renderer::DrtPreset::Sdr : options.drt;
-    const renderer::FrameTarget target{
-        .swapchain = v.swapchain,
-        .swapchainImage = (*acquired)->texture,
-        .extent = info.extent,
-        .encoding = info.encoding,
-        .displayTransform =
-            renderer::drtPreset(preset, options.look, display.peakNits, display.primaries)};
+    renderer::FrameTarget target{.swapchain = v.swapchain,
+                                 .swapchainImage = (*acquired)->texture,
+                                 .extent = info.extent,
+                                 .encoding = info.encoding,
+                                 .displayTransform = renderer::drtPreset(
+                                     preset, options.look, display.peakNits, display.primaries)};
+#if KAGAMI_DEBUG_OVERLAY
+    target.overlay = v.panel->build(v.renderer->stats(), v.device->timestampPeriod(),
+                                    {.width = info.extent.width,
+                                     .height = info.extent.height,
+                                     .scale = v.window->contentScale()},
+                                    platform::monotonicNanoseconds());
+#endif
     if (auto rendered = v.renderer->renderFrame(*frame, target); !rendered) {
         return std::unexpected(rendered.error());
     }
+#if KAGAMI_DEBUG_OVERLAY
+    if (const auto text = v.panel->takeTextInputState()) {
+        v.window->setTextInput(*text);
+    }
+#endif
     if (auto presented = v.device->present(v.swapchain); !presented) {
         return std::unexpected(presented.error());
     }
