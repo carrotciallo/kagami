@@ -107,21 +107,49 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: needs.changes.outputs.code == 'true'
+      - name: List toolchain packages
+        id: packages
+        if: needs.changes.outputs.code == 'true'
+        # The .deb files a job needs follow from the runner image, which already holds the rest.
+        run: |
+          list='ninja-build pkg-config libwayland-dev wayland-protocols libxkbcommon-dev
+            libdecor-0-dev libudev-dev weston ccache ${{ matrix.packages }}'
+          echo "list=$(echo $list)" >> "$GITHUB_OUTPUT"
+          echo "key=apt-$ImageOS-$ImageVersion-$(echo $list | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+      - name: Restore toolchain packages
+        id: apt-cache
+        if: needs.changes.outputs.code == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/kagami-apt
+          key: ${{ steps.packages.outputs.key }}
       - name: Install toolchain
         if: needs.changes.outputs.code == 'true'
-        # The runner's regional mirror has stalled for the whole job budget; fail this step early
-        # instead. Short timeouts turn a stalled connection into an error, on which the image's
-        # mirror+file source list moves on to its next mirror.
+        # A cache hit installs without the network. Otherwise the runner's regional mirror, which has
+        # stalled or slowed to a crawl for the whole job budget, gets 3 minutes before the image's
+        # next mirror takes over; finished downloads are kept.
         timeout-minutes: 15
+        env:
+          PACKAGES: ${{ steps.packages.outputs.list }}
+          CACHE_HIT: ${{ steps.apt-cache.outputs.cache-hit }}
         run: |
-          grep -rh '^URIs:' /etc/apt/sources.list.d/ || true
-          cat /etc/apt/apt-mirrors.txt 2>/dev/null || true
+          debs="$HOME/.cache/kagami-apt"
+          if [ "$CACHE_HIT" = true ]; then
+            sudo apt-get install -y --no-install-recommends "$debs"/*.deb && exit 0
+            echo '::warning::Cached toolchain packages did not install; downloading them.'
+          fi
           printf '%s\n' 'Acquire::Retries "3";' 'Acquire::http::Timeout "15";' 'Acquire::Languages "none";' \
             | sudo tee /etc/apt/apt.conf.d/99kagami-ci
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ninja-build pkg-config \
-            libwayland-dev wayland-protocols libxkbcommon-dev libdecor-0-dev libudev-dev weston \
-            ccache ${{ matrix.packages }}
+          download='apt-get update && apt-get install -y --no-install-recommends --download-only'
+          sudo apt-get clean
+          if ! sudo timeout 180 sh -c "$download $PACKAGES"; then
+            echo '::warning::The regional package mirror is too slow; using the next one.'
+            sudo sed -i '/azure/d' /etc/apt/apt-mirrors.txt
+            sudo sh -c "$download $PACKAGES"
+          fi
+          mkdir -p "$debs"
+          cp /var/cache/apt/archives/*.deb "$debs"
+          sudo apt-get install -y --no-install-recommends $PACKAGES
       - name: Install clang-tidy
         if: needs.changes.outputs.code == 'true' && matrix.tidy
         run: pipx install "clang-tidy==${KAGAMI_CLANG_TIDY_VERSION}"
