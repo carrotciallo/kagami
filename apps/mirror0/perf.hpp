@@ -41,7 +41,7 @@ inline constexpr std::uint32_t kNavi31 = 0x744C; ///< RX 7900 XT / XTX.
 struct PerfGate {
     std::string_view name;
     double frameBudgetMs = 0.0;
-    double framePercentile = 0.5; ///< Of the GPU frame spans the frame budget applies to.
+    double framePercentile = 0.5; ///< Of the GPU frame times the frame budget applies to.
     float controllerMs = 0.0F;    ///< Taau::frameBudgetMs: the budget less spread and queue gaps.
     double memoryBudgetBytes = 0.0;
     std::uint32_t minTriangles = 0;

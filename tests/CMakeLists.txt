@@ -109,13 +109,19 @@ kagami_configure_target(kagami_mirror0_perf_tests)
 set(_kagami_completion_overlap "median 15[.]000 ms, p95 15[.]000 ms \\(2 intervals\\)")
 set(_kagami_completion_gap "median 15[.]000 ms, p95 15[.]000 ms \\(1 intervals\\)")
 set(_kagami_completion_single "unavailable \\(need two adjacent timed frames\\)")
-set(_kagami_completion_reference "median 4[.]000 ms, p95 4[.]000 ms \\(1 intervals\\)")
+set(_kagami_completion_reference "median 4[.]000 ms, p95 4[.]000 ms \\(2 intervals\\)")
 set(_kagami_completion_slow "${_kagami_completion_single}")
 set(_kagami_completion_floor "${_kagami_completion_single}")
 foreach(_case IN ITEMS overlap gap single reference slow floor)
+    set(_time 30) # The frame time leaves out what overlaps the previous frame.
+    if(_case STREQUAL "overlap")
+        set(_time 15)
+    elseif(_case STREQUAL "reference")
+        set(_time 4)
+    endif()
     add_test(NAME apps.mirror0.perf_report.${_case} COMMAND kagami_mirror0_perf_tests ${_case})
     set_tests_properties(apps.mirror0.perf_report.${_case} PROPERTIES PASS_REGULAR_EXPRESSION
-        "A4 GPU frame span: median 30[.]000 ms, p95 30[.]000 ms.*A4 GPU completion interval: ${_kagami_completion_${_case}}"
+        "A4 GPU frame time: median ${_time}[.]000 ms, p95 ${_time}[.]000 ms.*A4 GPU frame span: median 30[.]000 ms, p95 30[.]000 ms.*A4 GPU completion interval: ${_kagami_completion_${_case}}"
         # PASS_REGULAR_EXPRESSION ignores exit codes; preserve budget and sanitizer failures.
         FAIL_REGULAR_EXPRESSION
         "unexpected A4 budget result;AddressSanitizer;UndefinedBehaviorSanitizer;runtime error:;ThreadSanitizer")

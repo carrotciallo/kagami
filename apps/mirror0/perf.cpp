@@ -99,15 +99,18 @@ Result<void> PerfRecorder::report(const renderer::GpuStats& last, const rhi::Ada
     }
     // Completion statistics are derived once at report time, without another per-frame vector.
     std::vector<double> spans;
+    std::vector<double> times; // The spans less their overlap with the previous frame.
     std::vector<double> completions;
     std::vector<double> scales;
     spans.reserve(frames_.size());
+    times.reserve(frames_.size());
     scales.reserve(frames_.size());
     double meanScale = 0.0;
     completions.reserve(frames_.size() - 1);
     for (std::size_t i = 0; i < frames_.size(); ++i) {
         const FrameSample& frame = frames_[i];
         spans.push_back(frame.spanMs);
+        times.push_back(frame.spanMs);
         scales.push_back(frame.scale);
         meanScale += frame.scale / static_cast<double>(frames_.size());
         if (i == 0 || frame.sequence != frames_[i - 1].sequence + 1) {
@@ -118,14 +121,16 @@ Result<void> PerfRecorder::report(const renderer::GpuStats& last, const rhi::Ada
         KAGAMI_ASSERT(frame.end > previous, "A4 frame completion timestamps must advance");
         completions.push_back(static_cast<double>(frame.end - previous) * timestampPeriodNs_ *
                               1e-6);
+        times.back() = std::min(times.back(), completions.back());
     }
-    const double median = percentile(spans, 0.5);
-    const double p95 = percentile(spans, 0.95);
     logInfo("{} perf: {} frames at {}x{} (last internal {}x{}), {} triangles submitted", gate.name,
             frames_.size(), kPerfExtent.width, kPerfExtent.height, last.internalExtent.width,
             last.internalExtent.height, last.triangles);
-    logInfo("{} GPU frame span: median {:.3f} ms, p95 {:.3f} ms (budget {} ms at p{:.0f})",
-            gate.name, median, p95, gate.frameBudgetMs, gate.framePercentile * 100.0);
+    logInfo("{} GPU frame time: median {:.3f} ms, p95 {:.3f} ms (budget {} ms at p{:.0f})",
+            gate.name, percentile(times, 0.5), percentile(times, 0.95), gate.frameBudgetMs,
+            gate.framePercentile * 100.0);
+    logInfo("{} GPU frame span: median {:.3f} ms, p95 {:.3f} ms", gate.name, percentile(spans, 0.5),
+            percentile(spans, 0.95));
     logInfo("{} render scale: mean {:.3f}, p5 {:.3f}", gate.name, meanScale,
             percentile(scales, 0.05));
     if (completions.empty()) {
@@ -157,7 +162,7 @@ Result<void> PerfRecorder::report(const renderer::GpuStats& last, const rhi::Ada
         logInfo("{} frame budget not gated: fixed render scale", gate.name);
         return {};
     }
-    const bool held = percentile(spans, gate.framePercentile) <= gate.frameBudgetMs;
+    const bool held = percentile(times, gate.framePercentile) <= gate.frameBudgetMs;
     const auto floor = std::ranges::find_if(gate.floors, [&adapter](const ScaleFloor& f) {
         return f.vendorId == adapter.vendorId && f.deviceId == adapter.deviceId;
     });
@@ -167,11 +172,12 @@ Result<void> PerfRecorder::report(const renderer::GpuStats& last, const rhi::Ada
                                                  : makeError(ErrorCode::Internal, exceeded);
     }
     // Out of reach: enough frames keep the budget without those that had no scale left to give.
-    const auto late = std::ranges::count_if(frames_, [&gate](const FrameSample& f) {
-        return f.scale > kMinScale && f.spanMs > gate.frameBudgetMs;
-    });
+    std::size_t late = 0;
+    for (std::size_t i = 0; i < times.size(); ++i) {
+        late += scales[i] > kMinScale && times[i] > gate.frameBudgetMs ? 1U : 0U;
+    }
     if (!held && static_cast<double>(late) <=
-                     (1.0 - gate.framePercentile) * static_cast<double>(frames_.size())) {
+                     (1.0 - gate.framePercentile) * static_cast<double>(times.size())) {
         logInfo("{} frame budget out of reach of '{}', even at render scale {}", gate.name,
                 adapter.name, kMinScale);
         return {};

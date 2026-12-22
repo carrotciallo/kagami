@@ -58,11 +58,11 @@ measured against it, never hidden from it.
 - **Frame budget** (RFC 0001 ratification, restated in B6 so that it binds no single GPU): 1440p
   output, High tier, Stress-7b `walk` with streaming, under the 8 GB budget tier
   (`kDefaultMemoryBudgets`). TAAU's dynamic resolution (rendering.md §7.3), at most 1080p internal,
-  holds the GPU frame span at p95 ≤ 16.6 ms **on every GPU**; what differs between GPUs is the
+  holds the GPU frame time (prototype.md §4) at p95 ≤ 16.6 ms **on every GPU**; what differs between GPUs is the
   internal scale it takes. The peaks of the memory categories and of the device-local usage reported
   by `VK_EXT_memory_budget` stay ≤ 7.5 GiB.
 - **Measurement**: `kagami_mirror0 --perf --camera-path walk --frames 2060 --assets <cook>
-  --scene stress7b` replays the path in a loop under these conditions and reports the GPU frame span,
+  --scene stress7b` replays the path in a loop under these conditions and reports the GPU frame time,
   the render scale, the completion interval, the per-pass medians and the memory categories; the
   first 60 frames are warm-up. `--fixed-scale` holds 1080p internal instead, for comparing costs, and
   gates memory only. The view moves through `Session::setViewPose`, not a world edit, so renderer

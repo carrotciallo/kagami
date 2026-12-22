@@ -1417,7 +1417,7 @@ How the jittered and unjittered matrices are used:
     0.8 and 0.2; the integral resets inside the band and on every extent change. The part of the
     frame that does not scale makes a step fall short, and the next window closes the rest.
   - The budget is the caller's. It leaves room for the spread of the frames and for the gaps between
-    the queue's passes, which the frame span of the gates counts: A4 uses 7.7 ms for a median of
+    the queue's passes, which the frame time of the gates counts: A4 uses 7.7 ms for a median of
     8 ms, G-budget (geometry.md §9) 14.25 ms for a p95 of 16.6 ms.
 - **Fixed scales**: `Taau` without a budget, as quality presets.
 
