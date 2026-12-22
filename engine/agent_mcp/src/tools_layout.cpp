@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Semantic layout primitives validated by Tier 1 physics queries, and geometric queries
-// (Charter §21.2, docs/mcp.md §3).
+// Semantic layout primitives validated by Tier 1 physics queries (Charter §21.2, docs/mcp.md §3).
 #include "tools.hpp"
 
 #include <kagami/core/assert.hpp>
@@ -43,19 +42,17 @@ constexpr float kMinProbeHalfExtent = 0.001F;
                                               std::span<const runtime::Entity> placed,
                                               const LocalBox& box, runtime::Transform start,
                                               double x, double z) {
-    std::vector<runtime::Entity> ignore(placed.begin(), placed.end());
-    for (const runtime::Entity other : world.registry().entities()) {
-        if (world.registry().get<runtime::Character>(other) != nullptr) {
-            ignore.push_back(other);
-        }
-    }
+    std::vector<std::uint64_t> ignore;
+    ignore.reserve(placed.size());
+    std::ranges::transform(placed, std::back_inserter(ignore), &runtime::Entity::packed);
+    const physics::QueryFilter filter{.characters = false, .ignore = ignore};
     start.position.x = x;
     start.position.z = z;
     const auto [lo, hi] = worldBounds(box, {.rotation = start.rotation});
     // Probe below the middle of the bounds, which need not be the entity origin.
     const Vec3d origin{x + ((lo.x + hi.x) * 0.5), start.position.y + hi.y + kRayLift,
                        z + ((lo.z + hi.z) * 0.5)};
-    const auto hit = world.castRay(origin, {0.0F, -1.0F, 0.0F}, kRayLength, ignore);
+    const auto hit = world.physicsWorld().castRay(origin, {0.0F, -1.0F, 0.0F}, kRayLength, filter);
     if (!hit) {
         return std::unexpected(hit.error());
     }
@@ -77,9 +74,10 @@ constexpr float kMinProbeHalfExtent = 0.001F;
                             : box.halfExtents;
     const Vec3 probe{std::max(half.x, kMinProbeHalfExtent), std::max(half.y, kMinProbeHalfExtent),
                      std::max(half.z, kMinProbeHalfExtent)};
-    const auto blocking =
-        world.overlapBox(center, round ? Quat{} : normalize(start.rotation * box.rotation), probe,
-                         kPenetrationTolerance, ignore);
+    const auto blocking = world.overlapShape(
+        {.halfExtents = probe},
+        {.position = center, .rotation = round ? Quat{} : normalize(start.rotation * box.rotation)},
+        kPenetrationTolerance, filter);
     if (!blocking) {
         return std::unexpected(blocking.error());
     }
@@ -386,86 +384,6 @@ ToolOutput Session::placeRow(const ToolCall& call) {
     }
     yyjson_mut_val* root = yyjson_mut_obj(doc.get());
     yyjson_mut_obj_add_val(doc.get(), root, "placed", placedList);
-    return toolResult(doc.get(), root);
-}
-
-ToolOutput Session::raycast(const ToolCall& call) const {
-    const auto origin = json::numbers<3>(call.args, "origin");
-    const auto direction = json::numbers<3>(call.args, "direction");
-    const double maxDistance = json::number(call.args, "max_distance").value_or(1000.0);
-    const auto invalid = [] {
-        return toolError("query_raycast needs origin [x, y, z], a non-zero direction [x, y, z] "
-                         "and max_distance in (0, 1e6] meters");
-    };
-    if (!origin || !direction || maxDistance <= 0.0 || maxDistance > 1e6) {
-        return invalid();
-    }
-    const double length = std::hypot((*direction)[0], (*direction)[1], (*direction)[2]);
-    if (length < 1e-9 || !std::isfinite(length)) {
-        return invalid();
-    }
-    const Vec3 unit{static_cast<float>((*direction)[0] / length),
-                    static_cast<float>((*direction)[1] / length),
-                    static_cast<float>((*direction)[2] / length)};
-    const runtime::World& world = *targets_.world;
-    const auto cast = world.castRay({(*origin)[0], (*origin)[1], (*origin)[2]}, unit, maxDistance);
-    if (!cast) {
-        return invalid();
-    }
-    const std::optional<runtime::RayHit>& hit = *cast;
-    const json::MutDoc doc = json::makeDoc();
-    yyjson_mut_doc* d = doc.get();
-    yyjson_mut_val* root = yyjson_mut_obj(d);
-    yyjson_mut_obj_add_bool(d, root, "hit", hit.has_value());
-    if (hit) {
-        yyjson_mut_obj_add_uint(d, root, "id", hit->entity.packed());
-        const std::string_view name = runtime::nameOf(world.registry(), hit->entity);
-        yyjson_mut_obj_add_strncpy(d, root, "name", name.data(), name.size());
-        yyjson_mut_obj_add_val(d, root, "position", json::vec3(d, hit->position));
-        yyjson_mut_obj_add_val(d, root, "normal", json::vec3(d, hit->normal));
-        yyjson_mut_obj_add_real(d, root, "distance", hit->distance);
-    }
-    return toolResult(d, root);
-}
-
-ToolOutput Session::overlap(const ToolCall& call) const {
-    const auto center = json::numbers<3>(call.args, "center");
-    const auto half = json::numbers<3>(call.args, "half_extents");
-    const auto inRange = [](double h) { return h > 0.0 && h <= 1e5; };
-    if (!center || !half || !std::ranges::all_of(*half, inRange)) {
-        return toolError("query_overlap needs center [x, y, z] and half_extents [x, y, z] in "
-                         "(0, 1e5] meters");
-    }
-    Quat rotation{};
-    if (yyjson_obj_get(call.args, "rotation") != nullptr) {
-        const auto q = json::numbers<4>(call.args, "rotation");
-        const double norm =
-            q ? std::hypot(std::hypot((*q)[0], (*q)[1]), std::hypot((*q)[2], (*q)[3])) : 0.0;
-        if (!q || norm < 1e-6 || !std::isfinite(norm)) {
-            return toolError("rotation must be a non-zero quaternion [x, y, z, w]");
-        }
-        rotation = Quat{static_cast<float>((*q)[0] / norm), static_cast<float>((*q)[1] / norm),
-                        static_cast<float>((*q)[2] / norm), static_cast<float>((*q)[3] / norm)};
-    }
-    const runtime::World& world = *targets_.world;
-    const auto found =
-        world.overlapBox({(*center)[0], (*center)[1], (*center)[2]}, rotation,
-                         {static_cast<float>((*half)[0]), static_cast<float>((*half)[1]),
-                          static_cast<float>((*half)[2])},
-                         0.01F);
-    if (!found) {
-        return toolError(found.error().message);
-    }
-    const json::MutDoc doc = json::makeDoc();
-    yyjson_mut_val* root = yyjson_mut_obj(doc.get());
-    yyjson_mut_val* list = yyjson_mut_arr(doc.get());
-    for (const runtime::Entity entity : *found) {
-        yyjson_mut_val* item = yyjson_mut_arr_add_obj(doc.get(), list);
-        yyjson_mut_obj_add_uint(doc.get(), item, "id", entity.packed());
-        const std::string_view name = runtime::nameOf(world.registry(), entity);
-        yyjson_mut_obj_add_strncpy(doc.get(), item, "name", name.data(), name.size());
-    }
-    yyjson_mut_obj_add_val(doc.get(), root, "entities", list);
     return toolResult(doc.get(), root);
 }
 

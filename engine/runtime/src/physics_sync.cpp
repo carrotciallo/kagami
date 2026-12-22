@@ -117,6 +117,17 @@ void setEntry(std::vector<Id>& table, Entity entity, Id id) {
     return physics::ShapeType::Box;
 }
 
+[[nodiscard]] physics::ShapeDesc shapeOf(const RigidBody& body, const physics::Collider* collider) {
+    return {.type = shape(body.shape),
+            .halfExtents = body.halfExtents,
+            .radius = body.radius,
+            .halfHeight = body.halfHeight,
+            .collider = collider,
+            .scale = body.shapeScale,
+            .offset = body.offset,
+            .rotation = normalize(body.offsetRotation)};
+}
+
 /// RigidBody::shapeScale.
 constexpr float kMinScale = 1e-3F;
 constexpr float kMaxScale = 1e3F;
@@ -296,17 +307,18 @@ physics::CharacterId characterOf(const EntityPhysics& physics, Entity entity) {
     return physics.characterOf[entity.index()];
 }
 
+Result<physics::ShapeDesc> queryShape(const RigidBody& body) {
+    if (body.shape == ShapeKind::Collider) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "queries take the shapes Box, Sphere and Capsule");
+    }
+    return validateRigidBody(body).transform([&] { return shapeOf(body, nullptr); });
+}
+
 physics::ShapeDesc shapeOf(const EntityPhysics& physics, const RigidBody& body) {
-    return {.type = shape(body.shape),
-            .halfExtents = body.halfExtents,
-            .radius = body.radius,
-            .halfHeight = body.halfHeight,
-            .collider = body.shape == ShapeKind::Collider
-                            ? physics.collision->findCollider(body.collider)
-                            : nullptr,
-            .scale = body.shapeScale,
-            .offset = body.offset,
-            .rotation = normalize(body.offsetRotation)};
+    return shapeOf(body, body.shape == ShapeKind::Collider
+                             ? physics.collision->findCollider(body.collider)
+                             : nullptr);
 }
 
 namespace {
@@ -358,16 +370,19 @@ void insertBody(EntityPhysics& physics, Entity entity, const RigidBody& body,
     mapBody(physics, entity, added.value_or(physics::BodyId{}));
 }
 
+[[nodiscard]] physics::CharacterDesc descOf(Entity entity, const Character& character) {
+    return {.radius = character.radius,
+            .halfHeight = character.halfHeight,
+            .maxSlope = character.maxSlope,
+            .collision = {.groups = character.groups, .collidesWith = character.collidesWith},
+            .user = entity.packed(),
+            .reportContacts = character.reportContacts != 0};
+}
+
 void insertCharacter(EntityPhysics& physics, Entity entity, const Character& character,
                      const Transform& transform, physics::CharacterId id, physics::BodyId body) {
-    const physics::CharacterDesc desc{
-        .radius = character.radius,
-        .halfHeight = character.halfHeight,
-        .maxSlope = character.maxSlope,
-        .collision = {.groups = character.groups, .collidesWith = character.collidesWith},
-        .pose = pose(transform),
-        .user = entity.packed(),
-        .reportContacts = character.reportContacts != 0};
+    physics::CharacterDesc desc = descOf(entity, character);
+    desc.pose = pose(transform);
     const auto added = physics.world.addCharacter(desc, id, body);
     KAGAMI_ASSERT(added.has_value(), "validated character rejected by physics");
     const physics::CharacterId characterId = added.value_or(physics::CharacterId{});
@@ -431,6 +446,13 @@ void replaceBody(EntityPhysics& physics, Entity entity, const RigidBody& body) {
     // The new body takes the lowest free id, which the removal just made room for.
     addBody(physics, entity, body,
             Transform{.position = state.pose.position, .rotation = state.pose.rotation}, state);
+}
+
+void replaceCharacter(EntityPhysics& physics, Entity entity, const Character& character) {
+    const physics::CharacterId id = characterOf(physics, entity);
+    physics.ownerOf[bodyOf(physics, entity).value] = {};
+    physics.world.replaceCharacter(id, descOf(entity, character));
+    mapBody(physics, entity, physics.world.characterBody(id));
 }
 
 namespace {

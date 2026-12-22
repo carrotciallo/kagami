@@ -25,10 +25,11 @@
 
 namespace kagami::test {
 
-inline constexpr Guid kHull{.high = 1, .low = 1};      ///< A 2 x 1 x 1 m box about its origin.
-inline constexpr Guid kSheet{.high = 1, .low = 2};     ///< A 20 x 20 m mesh square facing +Y.
-inline constexpr Guid kIce{.high = 2, .low = 1};       ///< Friction 0.
-inline constexpr Guid kRubber{.high = 2, .low = 2};    ///< Friction 1, restitution 0.5.
+inline constexpr Guid kHull{.high = 1, .low = 1};  ///< A 2 x 1 x 1 m box about its origin.
+inline constexpr Guid kSheet{.high = 1, .low = 2}; ///< A 20 x 20 m mesh square facing +Y.
+inline constexpr Guid kIce{.high = 2, .low = 1};   ///< Friction 0, surface "ice".
+inline constexpr Guid kRubber{.high = 2,
+                              .low = 2}; ///< Friction 1, restitution 0.5, surface "rubber".
 inline constexpr Guid kIceSheet{.high = 1, .low = 3};  ///< kSheet with kIce in its slot.
 inline constexpr Guid kDangling{.high = 1, .low = 4};  ///< A hull whose material is missing.
 inline constexpr Guid kNoPhysics{.high = 9, .low = 9}; ///< Not in the manifest.
@@ -41,9 +42,10 @@ public:
         using runtime::cooked::AssetType;
         const std::vector<std::byte> hull = hullStream();
         const std::vector<std::byte> sheet = sheetStream();
-        const auto material = [](float friction, float restitution) {
+        const auto material = [](float friction, float restitution,
+                                 const std::array<char, 64>& surface) {
             return runtime::writeCookedPhysicsMaterial(
-                {.friction = friction, .restitution = restitution});
+                {.friction = friction, .restitution = restitution, .surface = surface});
         };
         // In GUID order.
         add(kHull, AssetType::Collider,
@@ -54,8 +56,8 @@ public:
             runtime::writeCookedCollider({.materials = {kIce}, .stream = sheet}), kIce);
         add(kDangling, AssetType::Collider,
             runtime::writeCookedCollider({.materials = {kNoPhysics}, .stream = hull}));
-        add(kIce, AssetType::PhysicsMaterial, material(iceFriction, 0.0F));
-        add(kRubber, AssetType::PhysicsMaterial, material(1.0F, 0.5F));
+        add(kIce, AssetType::PhysicsMaterial, material(iceFriction, 0.0F, {"ice"}));
+        add(kRubber, AssetType::PhysicsMaterial, material(1.0F, 0.5F, {"rubber"}));
         write("manifest.bin", runtime::writeManifest(manifest_));
     }
 

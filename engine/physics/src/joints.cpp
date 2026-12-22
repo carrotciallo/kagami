@@ -309,6 +309,9 @@ void World::setJoint(JointId id, const JointDesc& desc) {
         w.createJoint(desc, id);
         return;
     }
+    if (joint->desc == desc) {
+        return;
+    }
     if (sameButMotor(joint->desc, desc)) {
         joint->desc = desc;
         setMotor(*joint);

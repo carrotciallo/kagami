@@ -61,6 +61,10 @@ readId(yyjson_val const* args, const runtime::Registry& registry, const char* ke
     return entityOf(yyjson_obj_get(args, key), registry);
 }
 
+/// The live entity that an integer JSON value (its id) or string (its unique name) names.
+[[nodiscard]] Result<runtime::Entity> entityNamed(yyjson_val const* value,
+                                                  const runtime::Registry& registry);
+
 /// `base` with the fields given in `value` (scene-file form of struct `info`) replaced.
 template <typename T>
 [[nodiscard]] Result<T> readStruct(const reflect::TypeInfo& info, yyjson_val const* value, T base) {
@@ -75,6 +79,14 @@ template <typename T>
     }
     return base;
 }
+
+/// readStruct() for a Joint, whose entities may be given by id or name (tools_physics.cpp).
+[[nodiscard]] Result<runtime::Joint> readJoint(const runtime::Registry& registry,
+                                               yyjson_val const* value, const runtime::Joint& base);
+/// Gives `joint` the frames that hold its entities where they are now, from `frame`: {"anchor",
+/// "axis", "normal"} in world space.
+[[nodiscard]] Result<void> placeJoint(const runtime::Registry& registry, yyjson_val* frame,
+                                      runtime::Joint& joint);
 
 /// An entity's extent: a box in its local frame (scale applied, its Transform's rotation not).
 struct LocalBox {

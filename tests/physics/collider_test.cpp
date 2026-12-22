@@ -109,7 +109,7 @@ void run(physics::World& world, int ticks) {
 std::optional<double> heightAt(const physics::World& world, double x, double z) {
     const auto hit = world.castRay({x, 100.0, z}, {0.0F, -1.0F, 0.0F}, 200.0);
     REQUIRE(hit.has_value());
-    return hit->transform([](const physics::RayHit& h) { return h.position.y; });
+    return hit->transform([](const physics::QueryHit& h) { return h.position.y; });
 }
 
 } // namespace
@@ -341,13 +341,15 @@ TEST_CASE("a compound collides with each of its hulls and spins about their comm
         physics::HullSource{.points = boxPoints({-1.0F, 0.0F, 0.0F}, {0.25F, 0.25F, 0.25F})},
         physics::HullSource{.points = boxPoints({1.0F, 0.0F, 0.0F}, {0.25F, 0.25F, 0.5F})}};
     const physics::Collider dumbbell = hulls(sources);
+    constexpr std::uint64_t kDumbbell = 1;
     physics::World world = makeWorld();
     add(world, {.shape = {.halfExtents = {20.0F, 0.5F, 20.0F}},
                 .motion = physics::Motion::Static,
                 .pose = {.position = {0.0, -0.5, 0.0}}});
     const auto id =
         add(world, {.shape = {.type = physics::ShapeType::Collider, .collider = &dumbbell},
-                    .pose = {.position = {0.0, 1.0, 0.0}}});
+                    .pose = {.position = {0.0, 1.0, 0.0}},
+                    .user = kDumbbell});
     run(world, 180);
     const physics::Pose pose = world.bodyState(id).pose;
     CHECK(pose.position.y == doctest::Approx(0.25).epsilon(0.05));
@@ -359,9 +361,11 @@ TEST_CASE("a compound collides with each of its hulls and spins about their comm
     const physics::Collider sheet = load(cook(grid(4.0F, 2)));
     physics::BodyDesc other = still(sheet);
     other.pose.position = {0.0, 0.15, 0.0};
-    const auto mesh = add(world, other);
-    const auto found =
-        world.overlaps(other.shape, {.position = {0.0, 0.15, 0.0}}, 1e-3F, std::array{mesh});
-    REQUIRE(found.has_value());
-    CHECK(*found == std::vector{id});
+    other.user = 2;
+    add(world, other);
+    std::array<std::uint64_t, 2> found{};
+    const auto total = world.overlapShape(other.shape, {.position = {0.0, 0.15, 0.0}}, 1e-3F,
+                                          {.ignore = std::array{other.user}}, found);
+    CHECK(total.value_or(0) == 1);
+    CHECK(found[0] == kDumbbell);
 }

@@ -48,10 +48,10 @@ physics::BodyDesc ball(const Vec3d& position) {
 }
 
 /// The height of a ray's hit; the test ends without one.
-double hitHeight(const kagami::Result<std::optional<physics::RayHit>>& hit) {
+double hitHeight(const kagami::Result<std::optional<physics::QueryHit>>& hit) {
     REQUIRE(hit.has_value());
     REQUIRE(hit->has_value());
-    return hit->value_or(physics::RayHit{}).position.y;
+    return hit->value_or(physics::QueryHit{}).position.y;
 }
 
 double height(const physics::World& world, physics::BodyId id) {
@@ -108,9 +108,7 @@ TEST_CASE("sensors stop nothing and queries skip them") {
     const auto body = add(world, ball({0.0, 4.0, 0.0}));
     const auto hit = world.castRay({1.0, 5.0, 0.0}, {0.0F, -1.0F, 0.0F}, 10.0);
     CHECK(hitHeight(hit) == doctest::Approx(0.0));
-    const auto overlaps = world.overlaps({}, {.position = {1.0, 2.0, 0.0}}, 0.0F);
-    REQUIRE(overlaps.has_value());
-    CHECK(overlaps->empty());
+    CHECK(world.overlapShape({}, {.position = {1.0, 2.0, 0.0}}, 0.0F, {}, {}).value_or(1) == 0);
     run(world, 120);
     CHECK(height(world, body) == doctest::Approx(0.25).epsilon(0.1));
 }

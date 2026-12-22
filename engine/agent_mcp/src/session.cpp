@@ -231,8 +231,12 @@ ToolOutput Session::callTool(std::string_view name, std::string_view argumentsJs
         return placeRow(call);
     case Handler::Raycast:
         return raycast(call);
+    case Handler::Sweep:
+        return sweep(call);
     case Handler::Overlap:
         return overlap(call);
+    case Handler::Contacts:
+        return contacts(call);
     case Handler::Capture:
         return capture(call);
     case Handler::LoadScript:

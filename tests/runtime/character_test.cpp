@@ -125,15 +125,18 @@ TEST_CASE("a character crouches, turns and stands up through CharacterInput") {
 TEST_CASE("queries report characters, and the physics ids survive their removal") {
     Course course = makeCourse();
     World& world = course.world;
-    const auto below = [&world](std::span<const Entity> ignore) {
-        const auto hit = world.castRay({0.0, 5.0, 0.0}, {0.0F, -1.0F, 0.0F}, 10.0, ignore);
+    const auto below = [&world](const kagami::physics::QueryFilter& filter) {
+        const auto hit =
+            world.physicsWorld().castRay({0.0, 5.0, 0.0}, {0.0F, -1.0F, 0.0F}, 10.0, filter);
         REQUIRE((hit.has_value() && hit->has_value()));
-        return hit->value_or(RayHit{}).entity;
+        return entityFromPacked(hit->value_or(kagami::physics::QueryHit{}).user);
     };
     CHECK(below({}) == course.character);
-    CHECK(below(std::array{course.character}) == course.floor);
-    CHECK(world.overlapBox({0.0, 1.0, 0.0}, {}, {0.1F, 0.1F, 0.1F}, 0.01F)
-              .value_or(std::vector<Entity>{}) == std::vector{course.character});
+    CHECK(below({.characters = false}) == course.floor);
+    CHECK(
+        world
+            .overlapShape({.halfExtents = {0.1F, 0.1F, 0.1F}}, {.position = {0.0, 1.0, 0.0}}, 0.01F)
+            .value_or(std::vector<Entity>{}) == std::vector{course.character});
 
     REQUIRE(world.begin().has_value());
     REQUIRE(world.apply(RemoveEntity{.entity = course.character}).has_value());

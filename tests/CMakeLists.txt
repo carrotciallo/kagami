@@ -267,9 +267,12 @@ add_test(NAME render_2d.unit COMMAND kagami_render_2d_tests)
 
 add_executable(kagami_physics_tests physics/physics_test.cpp physics/body_options_test.cpp
     physics/character_test.cpp physics/contact_test.cpp
-    physics/joint_test.cpp
+    physics/joint_test.cpp physics/query_test.cpp
     physics/collider_test.cpp)
 target_link_libraries(kagami_physics_tests PRIVATE kagami::physics doctest::doctest_with_main)
+if(NOT KAGAMI_SANITIZER)
+  target_compile_definitions(kagami_physics_tests PRIVATE KAGAMI_COUNT_ALLOCATIONS)
+endif()
 kagami_configure_target(kagami_physics_tests)
 add_test(NAME physics.unit COMMAND kagami_physics_tests)
 
@@ -314,7 +317,8 @@ set_tests_properties(runtime.replay.determinism PROPERTIES FIXTURES_REQUIRED rep
 # --- agent_mcp -----------------------------------------------------------------------------------
 
 add_executable(kagami_agent_mcp_tests agent_mcp/perception_test.cpp agent_mcp/stdio_test.cpp
-                                       agent_mcp/tools_test.cpp agent_mcp/ui_tools_test.cpp)
+                                       agent_mcp/tools_test.cpp agent_mcp/ui_tools_test.cpp
+                                       agent_mcp/physics_tools_test.cpp)
 target_link_libraries(kagami_agent_mcp_tests PRIVATE
     kagami::agent_mcp kagami_stb doctest::doctest_with_main)
 target_include_directories(kagami_agent_mcp_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support"
@@ -803,7 +807,7 @@ if(UNIX)
 endif()
 
 # Phase 6 Luau host.
-target_sources(kagami_runtime_tests PRIVATE runtime/script_test.cpp)
+target_sources(kagami_runtime_tests PRIVATE runtime/script_test.cpp runtime/script_physics_test.cpp)
 target_include_directories(kagami_runtime_tests PRIVATE "${PROJECT_SOURCE_DIR}/engine/runtime/src")
 target_link_libraries(kagami_runtime_tests PRIVATE Luau.VM)
 

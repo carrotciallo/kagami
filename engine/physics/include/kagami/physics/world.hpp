@@ -221,12 +221,23 @@ struct ContactEvent {
     friend bool operator==(const ContactEvent&, const ContactEvent&) = default;
 };
 
-/// Closest body surface along a ray.
-struct RayHit {
+/// The bodies that a query sees.
+struct QueryFilter {
+    std::uint32_t groups = kAllGroups;     ///< Only bodies in one of these groups.
+    bool sensors = false;                  ///< Also sensors.
+    bool characters = true;                ///< Also the bodies of characters.
+    std::span<const std::uint64_t> ignore; ///< Not the bodies of these BodyDesc::user.
+};
+
+/// Where a ray or a moving shape meets a body.
+struct QueryHit {
     BodyId body;
+    std::uint64_t user = 0; ///< BodyDesc::user of the body.
     Vec3d position;
-    Vec3 normal; ///< Outward unit surface normal at the hit.
-    double distance = 0.0;
+    Vec3 normal;           ///< Unit, out of the body.
+    double distance = 0.0; ///< Along the ray or displacement, m; 0 when it starts inside.
+    Guid material;         ///< Surface::material there, or null.
+    friend bool operator==(const QueryHit&, const QueryHit&) = default;
 };
 
 struct WorldDesc {
@@ -258,9 +269,13 @@ public:
     void teleport(BodyId id, const Pose& pose);
     /// Drives a kinematic body to `target` over the next step of `seconds`.
     void moveKinematic(BodyId id, const Pose& target, float seconds);
+    /// Pushes a dynamic body by `impulse` (N·s) at the world position `point`, or at its center of
+    /// mass, and wakes it.
+    void addImpulse(BodyId id, const Vec3& impulse, const std::optional<Vec3d>& point = {});
 
-    /// Adds the joint named `id`, or gives it a new description, and wakes its bodies. The solver
-    /// keeps what it learned of a joint when only motor fields change.
+    /// Adds the joint named `id`, or gives it a new description, and wakes its bodies; does
+    /// nothing when the description is the same. The solver keeps what it learned of a joint when
+    /// only motor fields change.
     void setJoint(JointId id, const JointDesc& desc);
     /// Removes the joint named `id`, if there is one, and wakes its bodies.
     void removeJoint(JointId id);
@@ -269,6 +284,10 @@ public:
     /// invalid.
     [[nodiscard]] Result<CharacterId> addCharacter(const CharacterDesc& desc, CharacterId id = {},
                                                    BodyId body = {});
+    /// Gives a character another description. It keeps its place, velocity and, if a move asked for
+    /// another height than that of its description, that height; `pose` is ignored. Its body gets
+    /// another id.
+    void replaceCharacter(CharacterId id, const CharacterDesc& desc);
     /// Like removeBody() for the character and its body.
     void removeCharacter(CharacterId id);
     [[nodiscard]] Pose characterPose(CharacterId id) const;
@@ -289,21 +308,40 @@ public:
     /// not change them. Valid until the next step(), clear() or restoreState().
     [[nodiscard]] std::span<const ContactEvent> contacts() const noexcept;
 
-    // Queries read the state after the last step or edit. They report the bodies of characters,
-    // and never sensors.
+    // Queries read the state after the last step or edit and allocate nothing. Their results depend
+    // on that state only, not on how the world came to it. A hit counts once per body: the nearest,
+    // of equally near ones the first part of the shape. Both sides of a mesh are hit.
 
-    /// The closest body not in `ignore` hit within `maxDistance` meters from `origin` along
-    /// unit `direction`. Fails unless `origin` is finite, `direction` a unit vector and
-    /// `maxDistance` finite and non-negative.
-    [[nodiscard]] Result<std::optional<RayHit>> castRay(const Vec3d& origin, const Vec3& direction,
-                                                        double maxDistance,
-                                                        std::span<const BodyId> ignore = {}) const;
-    /// Bodies whose shapes `shape` at `pose` penetrates deeper than `tolerance` meters, in
-    /// ascending id order, excluding `ignore`. Two triangle meshes never overlap: they have no
-    /// inside. Fails when `shape` is invalid.
-    [[nodiscard]] Result<std::vector<BodyId>> overlaps(const ShapeDesc& shape, const Pose& pose,
-                                                       float tolerance,
-                                                       std::span<const BodyId> ignore = {}) const;
+    /// The nearest body within `maxDistance` meters from `origin` along unit `direction`; of
+    /// equally near ones that with the lowest user. Fails unless `origin` is finite, `direction` a
+    /// unit vector and `maxDistance` finite and non-negative.
+    [[nodiscard]] Result<std::optional<QueryHit>> castRay(const Vec3d& origin,
+                                                          const Vec3& direction, double maxDistance,
+                                                          const QueryFilter& filter = {}) const;
+    /// All bodies along the ray, sorted by distance, then user. Writes the first ones that fit in
+    /// `hits` and returns how many there are.
+    [[nodiscard]] Result<std::uint32_t> castRayAll(const Vec3d& origin, const Vec3& direction,
+                                                   double maxDistance, const QueryFilter& filter,
+                                                   std::span<QueryHit> hits) const;
+    /// The nearest body that `shape` meets on the way from `start` along `displacement`, as in
+    /// castRay(). Fails for a Collider shape, sizes that are not positive and finite, a rotation
+    /// that is not a unit quaternion, or values that are not finite.
+    [[nodiscard]] Result<std::optional<QueryHit>> castShape(const ShapeDesc& shape,
+                                                            const Pose& start,
+                                                            const Vec3& displacement,
+                                                            const QueryFilter& filter = {}) const;
+    /// Like castRayAll().
+    [[nodiscard]] Result<std::uint32_t> castShapeAll(const ShapeDesc& shape, const Pose& start,
+                                                     const Vec3& displacement,
+                                                     const QueryFilter& filter,
+                                                     std::span<QueryHit> hits) const;
+    /// The bodies whose shapes `shape` at `pose` penetrates deeper than `tolerance` meters. Writes
+    /// the lowest of their users that fit in `users`, in ascending order, and returns how many
+    /// there are. Two triangle meshes never overlap: they have no inside. Fails like castShape(),
+    /// but takes colliders.
+    [[nodiscard]] Result<std::uint32_t> overlapShape(const ShapeDesc& shape, const Pose& pose,
+                                                     float tolerance, const QueryFilter& filter,
+                                                     std::span<std::uint64_t> users) const;
 
     /// Removes every body, joint and character and resets the slot generations (before a rebuild).
     void clear();

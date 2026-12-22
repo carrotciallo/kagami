@@ -28,6 +28,21 @@ namespace kagami::runtime {
 /// 1-63 bytes of [A-Za-z0-9_.-].
 [[nodiscard]] bool validScriptName(std::string_view name) noexcept;
 
+/// Component id of a schema component name, or kNoTypeId.
+[[nodiscard]] std::uint32_t componentNamed(std::string_view name) noexcept;
+/// Every component fits.
+inline constexpr std::size_t kMaxComponentBytes = 160;
+/// Scripts and UI bindings may write these components (when the entity has them).
+[[nodiscard]] bool writable(std::uint32_t id) noexcept;
+/// Validates (and normalizes) a write of component `id`, which `entity` has, held in `bytes`.
+[[nodiscard]] Result<void> validateWrite(const Registry& registry, Entity entity, std::uint32_t id,
+                                         std::byte* bytes);
+
+class ScriptHost;
+[[nodiscard]] ScriptHost& hostOf(lua_State* state);
+/// The entity a script argument names; raises a Luau error when it is not an entity id.
+[[nodiscard]] Entity entityArgument(lua_State* state, int index);
+
 class ScriptHost {
 public:
     /// Interrupt safepoints (calls, returns and loop back edges) one handler call may reach.
@@ -52,19 +67,26 @@ public:
 
     /// Calls `tick(self)` of every entity with a Script, in entity index order. A handler's
     /// component writes apply when it returns, so later entities see them.
-    void run(Registry& registry, std::uint64_t tick, std::vector<ScriptError>& errors);
+    void run(Registry& registry, EntityPhysics& physics, std::uint64_t tick,
+             std::vector<ScriptError>& errors);
 
     [[nodiscard]] static Result<UiValue> readUiValue(const Registry& registry, Entity entity,
                                                      UiBindingSource source, std::string_view key);
-    [[nodiscard]] static Result<void> writeUiValue(Registry& registry, const SetUiValue& command);
-    [[nodiscard]] Result<void> invoke(Registry& registry, std::uint64_t tick,
-                                      const CallUiScript& command);
+    [[nodiscard]] static Result<void> writeUiValue(Registry& registry, EntityPhysics& physics,
+                                                   const SetUiValue& command);
+    [[nodiscard]] Result<void> invoke(Registry& registry, EntityPhysics& physics,
+                                      std::uint64_t tick, const CallUiScript& command);
 
 private:
     struct Write {
         Entity entity;
         std::uint32_t component = 0;
         std::size_t offset = 0; ///< Into writeBytes_.
+    };
+    struct Impulse {
+        Entity entity;
+        Vec3 impulse;
+        std::optional<Vec3d> point;
     };
 
     static void* allocate(void* host, void* block, std::size_t oldSize, std::size_t newSize);
@@ -73,6 +95,13 @@ private:
     static int luaSet(lua_State* state);
     static int luaRandom(lua_State* state);
     static int luaTick(lua_State* state);
+    // script_physics.cpp
+    static int luaRaycast(lua_State* state);
+    static int luaSweep(lua_State* state);
+    static int luaOverlap(lua_State* state);
+    static int luaContacts(lua_State* state);
+    static int luaCharacter(lua_State* state);
+    static int luaImpulse(lua_State* state);
     // Sandbox wrappers around library functions (the original is upvalue 1).
     static int luaToString(lua_State* state);
     static int luaFormat(lua_State* state);
@@ -81,12 +110,17 @@ private:
 
     /// Adds `steps` safepoints to the handler's instruction budget; raises a Luau error past it.
     static void charge(lua_State* state, std::uint64_t steps);
+    /// Charges a query over all bodies that costs `weight` times a ray.
+    void chargeQuery(lua_State* state, std::uint64_t weight) const;
+    /// Sets field `surface` of the table on top to the surface name of a physics material, if any.
+    void setSurface(lua_State* state, const Guid& material) const;
+    void pushHit(lua_State* state, const Result<std::optional<physics::QueryHit>>& hit) const;
 
     /// Runs one handler; the error message when it failed.
     [[nodiscard]] std::optional<std::string> call(Entity entity, std::string_view script,
                                                   const char* handler);
     void beginHandler(Entity entity);
-    void commitHandler(Registry& registry) const;
+    void commitHandler(Registry& registry, EntityPhysics& physics) const;
     /// The component as this handler sees it (its own pending write, else the registry).
     [[nodiscard]] const std::byte* current(Entity entity, std::uint32_t component) const;
     /// Whether the Light `bytes` written to `entity` is a Sun while another entity, counting
@@ -99,11 +133,13 @@ private:
 
     // The handler call in progress.
     Registry* registry_ = nullptr;
+    const EntityPhysics* physics_ = nullptr;
     std::uint64_t tick_ = 0;
     std::uint64_t steps_ = 0;
     Pcg32 random_{0, 0};
     std::vector<Write> writes_;
     std::vector<std::byte> writeBytes_;
+    std::vector<Impulse> impulses_;
 };
 
 } // namespace kagami::runtime

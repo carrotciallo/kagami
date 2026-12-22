@@ -93,7 +93,7 @@ Count run(physics::World& world, int ticks, const physics::CharacterMove& move,
 double heightAt(const physics::World& world, double x) {
     const auto hit = world.castRay({x, 10.0, 0.0}, {0.0F, -1.0F, 0.0F}, 20.0);
     REQUIRE((hit.has_value() && hit->has_value()));
-    return hit->value_or(physics::RayHit{}).position.y;
+    return hit->value_or(physics::QueryHit{}).position.y;
 }
 
 std::vector<std::byte> state(const physics::World& world) {
@@ -136,10 +136,15 @@ TEST_CASE("P-character: bodies and queries meet a character") {
     const physics::CharacterId id = add(world, walker(0.0));
     run(world, 10, {.id = id}, 0);
     CHECK(heightAt(world, 0.0) == doctest::Approx(1.8).epsilon(0.02));
-    const auto found =
-        world.overlaps({.halfExtents = {0.2F, 0.2F, 0.2F}}, {.position = {0.0, 1.0, 0.0}}, 0.01F);
-    REQUIRE(found.has_value());
-    CHECK(*found == std::vector{world.characterBody(id)});
+    std::array<std::uint64_t, 4> found{};
+    const auto total = world.overlapShape({.halfExtents = {0.2F, 0.2F, 0.2F}},
+                                          {.position = {0.0, 1.0, 0.0}}, 0.01F, {}, found);
+    CHECK(total.value_or(0) == 1);
+    CHECK(found[0] == kWalker);
+    CHECK(world
+              .overlapShape({.halfExtents = {0.2F, 0.2F, 0.2F}}, {.position = {0.0, 1.0, 0.0}},
+                            0.01F, {.characters = false}, {})
+              .value_or(1) == 0);
 
     // A ball does not fly through it, and the event belongs to the pair.
     const physics::BodyId ball =

@@ -13,7 +13,7 @@ namespace kagami::runtime {
 namespace {
 
 constexpr std::uint32_t kSessionMagic = 0x4C50524BU; // "KRPL"
-constexpr std::uint32_t kSessionVersion = 12;        // 12: joints; 11: character bodies
+constexpr std::uint32_t kSessionVersion = 13;        // 13: SetCharacter; 12: joints
 
 // --- Leaf values (components use their generated serializers) ---------------------------------
 
@@ -205,6 +205,15 @@ void writeFields(BinaryWriter& out, const SetJoint& c) {
 void readFields(BinaryReader& in, SetJoint& c) {
     read(in, c.entity);
     read(in, c.joint);
+}
+
+void writeFields(BinaryWriter& out, const SetCharacter& c) {
+    write(out, c.entity);
+    write(out, c.character);
+}
+void readFields(BinaryReader& in, SetCharacter& c) {
+    read(in, c.entity);
+    read(in, c.character);
 }
 
 void write(BinaryWriter& out, const Command& command) {

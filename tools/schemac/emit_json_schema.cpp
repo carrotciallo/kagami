@@ -111,8 +111,16 @@ yyjson_mut_val* elementSchema(Builder& b, const Field& field, bool inlined) {
     case FieldKind::Int32:
         return b.type("integer");
     case FieldKind::UInt32:
-    case FieldKind::UInt64:
+    case FieldKind::UInt64: {
+        yyjson_mut_val* out = b.type("integer");
+        b.setUint(out, "minimum", 0);
+        return out;
+    }
     case FieldKind::Entity: {
+        if (inlined) { // A tool argument; scene files hold ids only.
+            return b.parse(R"({"type":["integer","string"],"minimum":0,)"
+                           R"("description":"Entity id or unique name; 0 is none"})");
+        }
         yyjson_mut_val* out = b.type("integer");
         b.setUint(out, "minimum", 0);
         return out;

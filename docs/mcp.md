@@ -37,11 +37,12 @@ described by hand. Dotted names (`txn.begin`) are accepted as aliases of the und
 | :--- | :--- | :--- |
 | `scene_describe`, `entity_get` | Perception | Entities in scene-file form, assets with bounds, camera, environment, world bounds |
 | `txn_begin`, `txn_commit`, `txn_rollback` | SceneEdit | Transactions (§5) |
-| `entity_spawn`, `entity_remove` | SceneEdit | Spawn from scene-file components (`Transform`, `Light`, `Spin`, `RigidBody`, `Character`, `Script`, `ScriptState`, `ParticleEmitter`, `Decal`) and an optional asset |
-| `transform_set`, `light_set`, `rigid_body_set`, `character_input_set`, `camera_set` | SceneEdit | Generated from the schema: overwrite only the given fields of `value`, keep the rest |
+| `entity_spawn`, `entity_remove` | SceneEdit | Spawn from scene-file components (`Transform`, `Light`, `Spin`, `RigidBody`, `Character`, `Joint`, `Script`, `ScriptState`, `ParticleEmitter`, `Decal`) and an optional asset; `joint_frame` places a joint by a world-space anchor |
+| `transform_set`, `light_set`, `rigid_body_set`, `character_set`, `character_input_set`, `joint_set`, `camera_set` | SceneEdit | Generated from the schema: overwrite only the given fields of `value`, keep the rest |
 | `camera_look_at` | SceneEdit | Aim the camera at a point |
 | `layout_place_on`, `layout_next_to`, `layout_row` | SceneEdit | Semantic layout (§3) |
-| `query_raycast`, `query_overlap` | Perception | Physics queries over the current bodies |
+| `query_raycast`, `query_sweep`, `query_overlap` | Perception | Physics queries over the current bodies, with a filter for groups, sensors, characters and ignored entities ([physics.md §7](./physics.md#7-queries-and-bindings)) |
+| `physics_contacts` | Perception | Contact events of the last tick, of one entity or all |
 | `view_capture`, `view_pick` | Perception | Rendered views with luminance telemetry, and picks at absolute `double` positions |
 | `script_load` | SceneEdit | Load, hot-reload or unload a Luau script (data_model.md §7) |
 | `ui_describe` | Perception | The live UI: nodes with kind, text, value, visibility and rectangle ([ui.md](./ui.md) §6.6) |
@@ -56,7 +57,7 @@ unit of their kind: lx for directional lights, cd for spot lights, nits for rect
 ## 3. Semantic layout
 
 The layout tools place an entity by its extent and validate the result with Tier 1 physics
-queries (`World::castRay`, `World::overlapBox`) before applying it:
+queries (`castRay`, `overlapShape`; characters do not count, since they move) before applying it:
 
 - **Extent.** The extent of a `RigidBody` is its shape; `Transform.scale` does not apply. A
   `Model` without a body uses its asset bounds times `scale`. Spheres and capsules keep tight

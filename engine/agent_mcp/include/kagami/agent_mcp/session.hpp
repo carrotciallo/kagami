@@ -164,14 +164,17 @@ private:
     [[nodiscard]] ToolOutput setStruct(std::string_view structName, const ToolCall& call);
     [[nodiscard]] ToolOutput lookAt(const ToolCall& call);
     [[nodiscard]] ToolOutput saveScene(const ToolCall& call) const;
-    // Layout and geometric queries (tools_layout.cpp).
+    // Layout (tools_layout.cpp).
     [[nodiscard]] ToolOutput place(runtime::Entity entity,
                                    const Result<runtime::Transform>& placed);
     [[nodiscard]] ToolOutput placeOn(const ToolCall& call);
     [[nodiscard]] ToolOutput placeNextTo(const ToolCall& call);
     [[nodiscard]] ToolOutput placeRow(const ToolCall& call);
+    // Geometric queries and contacts (tools_physics.cpp).
     [[nodiscard]] ToolOutput raycast(const ToolCall& call) const;
+    [[nodiscard]] ToolOutput sweep(const ToolCall& call) const;
     [[nodiscard]] ToolOutput overlap(const ToolCall& call) const;
+    [[nodiscard]] ToolOutput contacts(const ToolCall& call) const;
     // UI (tools_ui.cpp).
     [[nodiscard]] ToolOutput describeUi() const;
     [[nodiscard]] ToolOutput activateUi(const ToolCall& call) const;

@@ -17,6 +17,7 @@
 #include <filesystem>
 #include <map>
 #include <span>
+#include <string_view>
 #include <vector>
 
 namespace kagami::runtime {
@@ -38,6 +39,9 @@ public:
     [[nodiscard]] Result<const cooked::PhysicsMaterial*> material(const Guid& guid);
     /// The resident collider `guid`, or null.
     [[nodiscard]] const physics::Collider* findCollider(const Guid& guid) const noexcept;
+
+    /// The surface name of the resident material `guid`, or an empty view.
+    [[nodiscard]] std::string_view surfaceName(const Guid& guid) const noexcept;
 
     /// Every collider and material that the bodies of `registry` use, sorted by GUID.
     [[nodiscard]] std::vector<AssetVersion> versions(const Registry& registry) const;

@@ -424,11 +424,10 @@ TEST_CASE("spatial queries report entities, including edits of an open transacti
     const Entity crate = spawn(world, {.name = "crate",
                                        .rigidBody = RigidBody{.motion = MotionType::Static},
                                        .transform = {.position = {3.0, 0.5, 0.0}}});
-    const auto hit =
-        world.castRay({3.0, 4.0, 0.0}, {0.0F, -1.0F, 0.0F}, 10.0).value_or(std::nullopt);
-    REQUIRE(hit.has_value());
-    const RayHit top = hit.value_or(RayHit{});
-    CHECK(top.entity == crate);
+    const auto hit = world.physicsWorld().castRay({3.0, 4.0, 0.0}, {0.0F, -1.0F, 0.0F}, 10.0);
+    REQUIRE((hit.has_value() && hit->has_value()));
+    const kagami::physics::QueryHit top = hit->value_or(kagami::physics::QueryHit{});
+    CHECK(top.user == crate.packed());
     CHECK(top.position.y == doctest::Approx(1.0).epsilon(1e-4));
     CHECK(world.overlaps(crate, 0.01F).empty());
 
@@ -437,12 +436,12 @@ TEST_CASE("spatial queries report entities, including edits of an open transacti
                 .has_value());
     CHECK(world.overlaps(crate, 0.01F) == std::vector{floor});
     const auto box =
-        world.overlapBox({3.0, 0.3, 0.0}, {}, {0.4F, 0.4F, 0.4F}, 0.01F, std::array{crate});
+        world.overlapShape({.halfExtents = {0.4F, 0.4F, 0.4F}}, {.position = {3.0, 0.3, 0.0}},
+                           0.01F, {.ignore = std::array{crate.packed()}});
     CHECK(box.value_or(std::vector{crate}) == std::vector{floor});
     REQUIRE(world.rollback().has_value());
     CHECK(world.overlaps(crate, 0.01F).empty());
-    CHECK_FALSE(world.overlapBox({}, {}, {-1.0F, 1.0F, 1.0F}, 0.0F));
-    CHECK_FALSE(world.castRay({3.0, 4.0, 0.0}, {0.0F, -2.0F, 0.0F}, 10.0));
+    CHECK_FALSE(world.overlapShape({.halfExtents = {-1.0F, 1.0F, 1.0F}}, {}, 0.0F));
 }
 
 TEST_CASE("physics ids do not depend on entity indices") {
@@ -457,10 +456,9 @@ TEST_CASE("physics ids do not depend on entity indices") {
         world.tick();
     }
     CHECK(world.registry().get<Transform>(crate)->position.y < 1.0);
-    const auto hit =
-        world.castRay({0.0, 5.0, 0.0}, {0.0F, -1.0F, 0.0F}, 10.0).value_or(std::nullopt);
-    REQUIRE(hit.has_value());
-    CHECK(hit.value_or(RayHit{}).entity == crate);
+    const auto hit = world.physicsWorld().castRay({0.0, 5.0, 0.0}, {0.0F, -1.0F, 0.0F}, 10.0);
+    REQUIRE((hit.has_value() && hit->has_value()));
+    CHECK(hit->value_or(kagami::physics::QueryHit{}).user == crate.packed());
     CHECK(world.overlaps(crate, 0.0F) == std::vector{floor});
 }
 
@@ -503,8 +501,9 @@ TEST_CASE("physics ids survive rollback and replay where they differ from index 
     const auto replayed = World::replay(start, world.journal(), hashes.size());
     REQUIRE(replayed.has_value());
     CHECK(replayed.value_or(std::vector<std::uint64_t>{}) == hashes);
-    CHECK(world.overlapBox({0.1, 1.5, 0.0}, {}, {2.0F, 2.0F, 2.0F}, 0.0F)
-              .value_or(std::vector<Entity>{}) == std::vector{late, floor, early});
+    CHECK(
+        world.overlapShape({.halfExtents = {2.0F, 2.0F, 2.0F}}, {.position = {0.1, 1.5, 0.0}}, 0.0F)
+            .value_or(std::vector<Entity>{}) == std::vector{floor, early, late});
 }
 
 } // namespace kagami::runtime

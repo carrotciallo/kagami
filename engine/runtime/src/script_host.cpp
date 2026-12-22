@@ -28,26 +28,6 @@
 namespace kagami::runtime {
 namespace {
 
-[[nodiscard]] ScriptHost& hostOf(lua_State* state) {
-    return *static_cast<ScriptHost*>(lua_callbacks(state)->userdata);
-}
-
-/// Component id of a schema component name, or kNoTypeId.
-[[nodiscard]] std::uint32_t componentNamed(std::string_view name) noexcept {
-    for (std::uint32_t id = 0; id < kComponentCount; ++id) {
-        if (kComponents[id].info->name == name) {
-            return id;
-        }
-    }
-    return kNoTypeId;
-}
-
-/// Scripts may write these components (when the entity has them).
-[[nodiscard]] bool writable(std::uint32_t id) noexcept {
-    return id == kComponentId<Transform> || id == kComponentId<Light> || id == kComponentId<Spin> ||
-           id == kComponentId<CharacterInput> || id == kComponentId<ScriptState>;
-}
-
 /// Validates (and normalizes) a script write of component `id` held in `bytes`.
 template <typename T>
 [[nodiscard]] Result<void> check(std::byte* bytes, auto&& validate) {
@@ -63,44 +43,18 @@ template <typename T>
     return {};
 }
 
-[[nodiscard]] Result<void> validateWrite(const Registry& registry, Entity entity, std::uint32_t id,
-                                         std::byte* bytes) {
-    if (id == kComponentId<Transform>) {
-        const auto* body = registry.get<RigidBody>(entity);
-        if ((body != nullptr && body->motion != MotionType::Kinematic) ||
-            registry.get<Character>(entity) != nullptr) {
-            return makeError(ErrorCode::InvalidArgument,
-                             "scripts move only kinematic bodies and entities without physics");
-        }
-        return check<Transform>(bytes, [](const Transform& t) { return validated(t); });
-    }
-    if (id == kComponentId<Light>) {
-        // luaSet checks the one-Sun rule: it needs this handler's pending writes.
-        return check<Light>(bytes, [](const Light& l) { return validateLight(l); });
-    }
-    if (id == kComponentId<Spin>) {
-        return check<Spin>(bytes, [](const Spin& s) { return validateSpin(s); });
-    }
-    if (id == kComponentId<CharacterInput>) {
-        return check<CharacterInput>(
-            bytes, [](const CharacterInput& i) { return validateCharacterInput(i); });
-    }
-    KAGAMI_ASSERT(id == kComponentId<ScriptState>, "validateWrite of a non-writable component");
-    return check<ScriptState>(bytes, [](const ScriptState& s) -> Result<void> {
-        if (!std::ranges::all_of(s.values, [](double v) { return std::isfinite(v); })) {
-            return makeError(ErrorCode::InvalidArgument, "ScriptState values must be finite");
-        }
-        return {};
-    });
-}
-
-/// The entity a script argument names; raises a Luau error when it is not an entity id.
-[[nodiscard]] Entity entityArgument(lua_State* state, int index) {
-    const double id = luaL_checknumber(state, index);
-    if (id < 0.0 || id >= 0x1p53 || std::trunc(id) != id) { // NaN fails the last test.
-        luaL_error(state, "entity ids are non-negative integers");
-    }
-    return entityFromPacked(static_cast<std::uint64_t>(id));
+/// Whether `next` is `joint` but for its motor and spring.
+[[nodiscard]] bool sameButMotor(Joint joint, const Joint& next) {
+    joint.motor = next.motor;
+    joint.motorTarget = next.motorTarget;
+    joint.motorLimit = next.motorLimit;
+    joint.frequency = next.frequency;
+    joint.damping = next.damping;
+    BinaryWriter a;
+    BinaryWriter b;
+    write(a, joint);
+    write(b, next);
+    return std::ranges::equal(a.view(), b.view());
 }
 
 [[nodiscard]] std::uint32_t componentArgument(lua_State* state, int index) {
@@ -111,51 +65,6 @@ template <typename T>
     }
     return id;
 }
-
-struct ComponentField {
-    std::uint32_t component;
-    const reflect::FieldInfo* field;
-};
-
-[[nodiscard]] Result<ComponentField> uiField(std::string_view key) {
-    const auto dot = key.find('.');
-    const auto id = componentNamed(key.substr(0, dot));
-    if (dot != std::string_view::npos && id != kNoTypeId) {
-        const auto fields = kComponents[id].info->fields;
-        const auto found =
-            std::ranges::find(fields, key.substr(dot + 1), &reflect::FieldInfo::name);
-        if (found != fields.end() && found->count == 0) {
-            return ComponentField{.component = id, .field = std::addressof(*found)};
-        }
-    }
-    return makeError(ErrorCode::NotFound, std::format("no scalar ECS field named '{}'", key));
-}
-
-[[nodiscard]] Result<std::size_t> scriptSlot(std::string_view key) {
-    if (key.size() != 1 || key.front() < '1' || key.front() > '8') {
-        return makeError(ErrorCode::InvalidArgument, "Luau UI binding requires a slot from 1 to 8");
-    }
-    return static_cast<std::size_t>(key.front() - '1');
-}
-
-[[nodiscard]] Result<Entity> uiEntity(const Registry& registry, std::string_view name) {
-    Entity result;
-    for (const Entity entity : registry.entities()) {
-        if (!name.empty() && nameOf(registry, entity) == name) {
-            if (registry.alive(result)) {
-                return makeError(ErrorCode::InvalidArgument,
-                                 std::format("ambiguous UI entity '{}'", name));
-            }
-            result = entity;
-        }
-    }
-    if (!registry.alive(result)) {
-        return makeError(ErrorCode::NotFound, std::format("no UI entity named '{}'", name));
-    }
-    return result;
-}
-
-constexpr std::size_t kMaxComponentBytes = 160;
 
 /// Byte comparisons the plain-search wrappers charge as one safepoint.
 constexpr std::uint64_t kComparesPerStep = 1024;
@@ -217,6 +126,74 @@ void wrap(lua_State* state, const char* table, const char* name, lua_CFunction w
 
 } // namespace
 
+std::uint32_t componentNamed(std::string_view name) noexcept {
+    for (std::uint32_t id = 0; id < kComponentCount; ++id) {
+        if (kComponents[id].info->name == name) {
+            return id;
+        }
+    }
+    return kNoTypeId;
+}
+
+bool writable(std::uint32_t id) noexcept {
+    return id == kComponentId<Transform> || id == kComponentId<Light> || id == kComponentId<Spin> ||
+           id == kComponentId<CharacterInput> || id == kComponentId<ScriptState> ||
+           id == kComponentId<Joint>;
+}
+
+Result<void> validateWrite(const Registry& registry, Entity entity, std::uint32_t id,
+                           std::byte* bytes) {
+    if (id == kComponentId<Transform>) {
+        const auto* body = registry.get<RigidBody>(entity);
+        if ((body != nullptr && body->motion != MotionType::Kinematic) ||
+            registry.get<Character>(entity) != nullptr) {
+            return makeError(ErrorCode::InvalidArgument,
+                             "scripts move only kinematic bodies and entities without physics");
+        }
+        return check<Transform>(bytes, [](const Transform& t) { return validated(t); });
+    }
+    if (id == kComponentId<Light>) {
+        // luaSet checks the one-Sun rule: it needs this handler's pending writes.
+        return check<Light>(bytes, [](const Light& l) { return validateLight(l); });
+    }
+    if (id == kComponentId<Spin>) {
+        return check<Spin>(bytes, [](const Spin& s) { return validateSpin(s); });
+    }
+    if (id == kComponentId<CharacterInput>) {
+        return check<CharacterInput>(
+            bytes, [](const CharacterInput& i) { return validateCharacterInput(i); });
+    }
+    if (id == kComponentId<Joint>) {
+        return check<Joint>(bytes, [&](const Joint& joint) -> Result<void> {
+            if (!sameButMotor(*registry.get<Joint>(entity), joint)) {
+                return makeError(ErrorCode::InvalidArgument,
+                                 "scripts change only motor, motorTarget, motorLimit, frequency "
+                                 "and damping of a Joint");
+            }
+            return validateJoint(joint);
+        });
+    }
+    KAGAMI_ASSERT(id == kComponentId<ScriptState>, "validateWrite of a non-writable component");
+    return check<ScriptState>(bytes, [](const ScriptState& s) -> Result<void> {
+        if (!std::ranges::all_of(s.values, [](double v) { return std::isfinite(v); })) {
+            return makeError(ErrorCode::InvalidArgument, "ScriptState values must be finite");
+        }
+        return {};
+    });
+}
+
+ScriptHost& hostOf(lua_State* state) {
+    return *static_cast<ScriptHost*>(lua_callbacks(state)->userdata);
+}
+
+Entity entityArgument(lua_State* state, int index) {
+    const double id = luaL_checknumber(state, index);
+    if (id < 0.0 || id >= 0x1p53 || std::trunc(id) != id) { // NaN fails the last test.
+        luaL_error(state, "entity ids are non-negative integers");
+    }
+    return entityFromPacked(static_cast<std::uint64_t>(id));
+}
+
 bool validScriptName(std::string_view name) noexcept {
     return !name.empty() && name.size() <= 63 && std::ranges::all_of(name, [](char c) {
         return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
@@ -262,15 +239,23 @@ ScriptHost::ScriptHost() : state_(lua_newstate(&ScriptHost::allocate, this)) {
     wrap(state_, LUA_STRLIBNAME, "find", &ScriptHost::luaFind);
     wrap(state_, LUA_STRLIBNAME, "split", &ScriptHost::luaSplit);
 
-    lua_createtable(state_, 0, 5);
-    lua_pushcfunction(state_, &ScriptHost::luaGet, "get");
-    lua_setfield(state_, -2, "get");
-    lua_pushcfunction(state_, &ScriptHost::luaSet, "set");
-    lua_setfield(state_, -2, "set");
-    lua_pushcfunction(state_, &ScriptHost::luaRandom, "random");
-    lua_setfield(state_, -2, "random");
-    lua_pushcfunction(state_, &ScriptHost::luaTick, "tick");
-    lua_setfield(state_, -2, "tick");
+    constexpr std::array<std::pair<const char*, lua_CFunction>, 10> kFunctions{{
+        {"get", &ScriptHost::luaGet},
+        {"set", &ScriptHost::luaSet},
+        {"random", &ScriptHost::luaRandom},
+        {"tick", &ScriptHost::luaTick},
+        {"raycast", &ScriptHost::luaRaycast},
+        {"sweep", &ScriptHost::luaSweep},
+        {"overlap", &ScriptHost::luaOverlap},
+        {"contacts", &ScriptHost::luaContacts},
+        {"character", &ScriptHost::luaCharacter},
+        {"impulse", &ScriptHost::luaImpulse},
+    }};
+    lua_createtable(state_, 0, static_cast<int>(kFunctions.size()) + 1);
+    for (const auto& [name, function] : kFunctions) {
+        lua_pushcfunction(state_, function, name);
+        lua_setfield(state_, -2, name);
+    }
     lua_pushnumber(state_, 1.0 / World::kTicksPerSecond);
     lua_setfield(state_, -2, "dt");
     lua_setglobal(state_, "kagami");
@@ -328,8 +313,10 @@ void ScriptHost::set(std::string_view name, std::string bytecode) {
     }
 }
 
-void ScriptHost::run(Registry& registry, std::uint64_t tick, std::vector<ScriptError>& errors) {
+void ScriptHost::run(Registry& registry, EntityPhysics& physics, std::uint64_t tick,
+                     std::vector<ScriptError>& errors) {
     registry_ = &registry;
+    physics_ = &physics;
     tick_ = tick;
     // Handlers write existing components only; nothing creates entities, so the view stays valid.
     for (const Entity entity : registry.entities()) {
@@ -347,24 +334,32 @@ void ScriptHost::run(Registry& registry, std::uint64_t tick, std::vector<ScriptE
             errors.push_back(ScriptError{.tick = tick, .entity = entity, .message = *error});
             continue;
         }
-        commitHandler(registry);
+        commitHandler(registry, physics);
     }
     registry_ = nullptr;
+    physics_ = nullptr;
 }
 
 void ScriptHost::beginHandler(Entity entity) {
     writes_.clear();
     writeBytes_.clear();
+    impulses_.clear();
     steps_ = 0;
     std::uint64_t seed = tick_ ^ (entity.packed() * 0x9E3779B97F4A7C15ULL);
     random_ = Pcg32(splitMix64(seed), entity.packed());
 }
 
-void ScriptHost::commitHandler(Registry& registry) const {
+void ScriptHost::commitHandler(Registry& registry, EntityPhysics& physics) const {
     for (const Write& write : writes_) {
         std::memcpy(registry.component(write.entity, write.component),
                     std::span(writeBytes_).subspan(write.offset).data(),
                     kComponents[write.component].info->size);
+        if (write.component == kComponentId<Joint>) {
+            syncJoint(physics, registry, write.entity);
+        }
+    }
+    for (const Impulse& push : impulses_) {
+        physics.world.addImpulse(bodyOf(physics, push.entity), push.impulse, push.point);
     }
 }
 
@@ -577,151 +572,6 @@ int ScriptHost::luaSplit(lua_State* state) {
     }
     charge(state, searchSteps(haystack, needle));
     return forward(state);
-}
-
-Result<UiValue> ScriptHost::readUiValue(const Registry& registry, Entity entity,
-                                        UiBindingSource source, std::string_view key) {
-    if (source == UiBindingSource::Luau) {
-        const auto slot = scriptSlot(key);
-        if (!slot) {
-            return std::unexpected(slot.error());
-        }
-        const auto* state = registry.get<ScriptState>(entity);
-        if (state == nullptr || registry.get<Script>(entity) == nullptr) {
-            return makeError(ErrorCode::NotFound, "UI entity has no Script and ScriptState");
-        }
-        const double value = state->values[*slot];
-        if (!(std::abs(value) <= std::numeric_limits<float>::max())) {
-            return makeError(ErrorCode::InvalidArgument, "Luau UI value is not a finite float");
-        }
-        return UiValue{static_cast<float>(value)};
-    }
-    const auto member = uiField(key);
-    if (!member) {
-        return std::unexpected(member.error());
-    }
-    const auto* component =
-        static_cast<const std::byte*>(registry.component(entity, member->component));
-    if (component == nullptr) {
-        return makeError(ErrorCode::NotFound, std::format("UI entity has no field '{}'", key));
-    }
-    const auto bytes = std::span(component, kComponents[member->component].info->size)
-                           .subspan(member->field->offset, member->field->size);
-    if (member->field->kind == reflect::FieldKind::Float) {
-        float value = 0.0F;
-        std::memcpy(&value, bytes.data(), sizeof(value));
-        return UiValue{value};
-    }
-    if (member->field->kind == reflect::FieldKind::String64) {
-        std::string chars(bytes.size(), '\0');
-        std::memcpy(chars.data(), bytes.data(), bytes.size());
-        chars.resize(strnlen(chars.data(), chars.size()));
-        return UiValue{std::move(chars)};
-    }
-    return makeError(ErrorCode::Unsupported, std::format("unsupported UI field type '{}'", key));
-}
-
-Result<void> ScriptHost::writeUiValue(Registry& registry, const SetUiValue& command) {
-    float value = 0.0F;
-    if (const auto* numeric = std::get_if<float>(&command.value);
-        numeric != nullptr && std::isfinite(*numeric)) {
-        value = *numeric;
-    } else if (const auto* flag = std::get_if<bool>(&command.value)) {
-        value = *flag ? 1.0F : 0.0F;
-    } else {
-        return makeError(ErrorCode::InvalidArgument,
-                         "writable UI fields require a finite number or toggle");
-    }
-    if (command.source == UiBindingSource::Luau) {
-        const auto slot = scriptSlot(command.key);
-        if (!slot) {
-            return std::unexpected(slot.error());
-        }
-        auto* state = registry.get<ScriptState>(command.entity);
-        if (state == nullptr || registry.get<Script>(command.entity) == nullptr) {
-            return makeError(ErrorCode::NotFound, "UI entity has no Script and ScriptState");
-        }
-        state->values[*slot] = static_cast<double>(value);
-        return {};
-    }
-    const auto member = uiField(command.key);
-    if (!member) {
-        return std::unexpected(member.error());
-    }
-    if (member->field->kind != reflect::FieldKind::Float || !writable(member->component)) {
-        return makeError(ErrorCode::Unsupported,
-                         std::format("UI field '{}' is read-only", command.key));
-    }
-    void* component = registry.component(command.entity, member->component);
-    if (component == nullptr) {
-        return makeError(ErrorCode::NotFound,
-                         std::format("UI entity has no field '{}'", command.key));
-    }
-    const auto size = kComponents[member->component].info->size;
-    std::array<std::byte, kMaxComponentBytes> bytes{};
-    std::memcpy(bytes.data(), component, size);
-    std::memcpy(std::span(bytes).subspan(member->field->offset).data(), &value, sizeof(value));
-    if (auto valid = validateWrite(registry, command.entity, member->component, bytes.data());
-        !valid) {
-        return std::unexpected(valid.error());
-    }
-    std::memcpy(component, bytes.data(), size);
-    return {};
-}
-
-Result<void> ScriptHost::invoke(Registry& registry, std::uint64_t tick,
-                                const CallUiScript& command) {
-    const auto* script = registry.get<Script>(command.entity);
-    if (script == nullptr) {
-        return makeError(ErrorCode::NotFound, "UI handler entity has no Script");
-    }
-    if (!validScriptName(command.function)) {
-        return makeError(ErrorCode::InvalidArgument, "invalid UI handler name");
-    }
-    const std::string_view name(script->name.data(),
-                                strnlen(script->name.data(), script->name.size()));
-    registry_ = &registry;
-    tick_ = tick;
-    beginHandler(command.entity);
-    auto error = call(command.entity, name, command.function.c_str());
-    registry_ = nullptr;
-    if (error) {
-        return makeError(ErrorCode::InvalidArgument, std::move(*error));
-    }
-    commitHandler(registry);
-    return {};
-}
-
-// --- World script commands ----------------------------------------------------------------
-
-Result<UiValue> World::readUiValue(UiBindingSource source, std::string_view entity,
-                                   std::string_view key) const {
-    return uiEntity(registry_, entity).and_then([&](Entity resolved) {
-        return ScriptHost::readUiValue(registry_, resolved, source, key);
-    });
-}
-
-Result<void> World::writeUiValue(UiBindingSource source, std::string_view entity,
-                                 std::string_view key, const UiValue& value) {
-    return uiEntity(registry_, entity).and_then([&](Entity resolved) {
-        return apply(SetUiValue{.entity = resolved,
-                                .source = source,
-                                .key = std::string(key),
-                                .value = value})
-            .transform([](const CommandResult&) {});
-    });
-}
-
-Result<void> World::callUiScript(std::string_view target) {
-    const auto dot = target.rfind('.');
-    if (dot == std::string_view::npos) {
-        return makeError(ErrorCode::InvalidArgument, "UI handler target must be entity.function");
-    }
-    return uiEntity(registry_, target.substr(0, dot)).and_then([&](Entity resolved) {
-        return apply(CallUiScript{.entity = resolved,
-                                  .function = std::string(target.substr(dot + 1))})
-            .transform([](const CommandResult&) {});
-    });
 }
 
 Result<CommandResult> World::setScript(const SetScript& command) {
