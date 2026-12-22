@@ -34,6 +34,8 @@ struct ScaleFloor {
 };
 inline constexpr std::uint32_t kAmd = 0x1002;
 inline constexpr std::uint32_t kNavi31 = 0x744C; ///< RX 7900 XT / XTX.
+inline constexpr std::uint32_t kNvidia = 0x10DE;
+inline constexpr std::uint32_t kL4 = 0x27B8;
 
 /// The budgets PerfRecorder::report() checks. Dynamic resolution holds the frame budget on every
 /// adapter, so an adapter's speed shows in the render scale it needs. `floors` records that scale,
@@ -59,7 +61,8 @@ inline constexpr PerfGate kA4Gate{.name = "A4",
                                   .floors = kA4Floors};
 /// docs/geometry.md §2.
 inline constexpr std::array kGBudgetFloors{
-    ScaleFloor{.vendorId = kAmd, .deviceId = kNavi31, .scale = 0.60}};
+    ScaleFloor{.vendorId = kAmd, .deviceId = kNavi31, .scale = 0.60},
+    ScaleFloor{.vendorId = kNvidia, .deviceId = kL4, .scale = 0.50}}; // the least there is
 inline constexpr PerfGate kGBudgetGate{.name = "G-budget",
                                        .frameBudgetMs = 16.6,
                                        .framePercentile = 0.95,

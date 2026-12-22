@@ -96,6 +96,8 @@ measured against it, never hidden from it.
   | Before B6, fixed 1080p | 23.6 ms | 28.1 ms | 0.75 |
   | After B6, fixed 1080p | 17.4 ms | 20.5 ms | 0.75 |
   | After B6, dynamic resolution (G-budget) | 14.1 ms | 16.2 ms | mean 0.658, p5 0.609 |
+  | NVIDIA L4 (580.82), fixed 1080p | 25.7 ms | 29.8 ms | 0.75 |
+  | NVIDIA L4, dynamic resolution (G-budget) | 13.7 ms | 15.7 ms | mean 0.517, p5 0.5 |
 
   - Fixed 1080p misses 16.6 ms on this GPU by 24 % at p95. What remains is the cost of tracing:
     `gi_trace` 5.3 ms, `di_candidates` 2.5, `di_reuse` 2.45. Dynamic resolution closes the gap.
@@ -667,14 +669,16 @@ G-budget is the Phase 7b exit gate. Until B6 it named one GPU, and every other o
 It now tests what the engine promises everywhere, and `apps/mirror0/perf.hpp` holds both gates:
 - **Frame time and memory** are gated on every GPU. The controller's target sits below the budget
   (14.25 ms for G-budget), because its 8-frame window follows a moving camera late.
-- **Render scale** is where a slower renderer shows, now that the frame time is held. GPUs that were
-  measured have a floor for the mean scale (`ScaleFloor`, by vendor and device ID), about 10 % below
-  the measurement. A new GPU is added by running the gate on it and recording its floor.
+- **Render scale** is where a slower renderer shows, now that the frame time is held. GPUs that
+  were measured have a floor for the mean scale (`ScaleFloor`, by vendor and device ID), about 10 %
+  below the measurement; the L4 has the minimum itself. A new GPU is added by running the gate on
+  it and recording its floor.
 - A GPU without a floor is too slow for the scene if it misses the frame budget only through frames
   at the minimum scale of 0.5. The gate says so and does not fail.
 - The A4 gate works the same way, at frame p50 ≤ 8 ms and 2 GiB. B6 measured p50 7.8 ms at a mean
-  scale of 0.60 on the RX 7900 XT, with ReSTIR DI reusing reservoirs over time in every scene
-  (rendering.md §4.2); at a fixed 1080p, A4 takes 11.6 ms.
+  scale of 0.60 on the RX 7900 XT, and 10.1 ms at the minimum scale on an NVIDIA L4, out of its
+  reach, with ReSTIR DI reusing reservoirs over time in every scene (rendering.md §4.2); at a fixed
+  1080p, A4 takes 11.6 ms.
 
 ### Optional kernel cache reclaim after local GPU tests
 
