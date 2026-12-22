@@ -168,6 +168,12 @@ using BlasLods = std::array<std::pair<std::vector<std::uint32_t>, float>, kBlasL
         lod.resize(meshopt_simplify(lod.data(), indices.data(), indices.size(), positions(vertices),
                                     vertices.size(), kStride, std::max<std::size_t>(target, 3),
                                     kBlasLodMaxError, 0, &error));
+        // A part thinner than the error bound collapses to nothing: keep the next finer list, so
+        // that the mesh stays in the TLAS at every LOD.
+        if (lod.empty()) {
+            lods[i] = i == 0 ? BlasLods::value_type{indices, 0.0F} : lods[i - 1];
+            continue;
+        }
         lods[i] = {std::move(lod), error * scale};
     }
     return lods;

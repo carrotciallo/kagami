@@ -150,7 +150,9 @@ BLAS LODs become LOD1–LOD3 at triangle ratios 0.5, 0.25 and 0.125. Each stores
 object-space error, `meshopt_simplify`'s relative result error times `meshopt_simplifyScale`,
 instead of the fixed relative bound. LOD0 is the full index list. `MeshRecord` gains `blasIndices[4]` (device
 addresses), and `InstanceRecord` gains `blasLod`, written each frame by §5. Hit fetch reads
-`mesh.blasIndices[instance.blasLod]`, one extra load per hit.
+`mesh.blasIndices[instance.blasLod]`, one extra load per hit. A part thinner than the error
+bound can simplify to nothing; such a LOD repeats the next finer list, since a `.kmesh` never holds
+an empty one.
 
 **Emitters**: the per-mesh emitter tables (rendering.md §4.1) index LOD0 primitives, so an instance
 with emitters always uses BLAS LOD0 (it is pinned, §5.1).
