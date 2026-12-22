@@ -7,11 +7,14 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <limits>
 #include <span>
+#include <utility>
+#include <vector>
 
 namespace kagami::render_2d {
 namespace {
@@ -22,17 +25,20 @@ constexpr std::size_t kMaxQuads =
     std::size_t{rhi::kMaxMeshTaskGroupsX} * std::size_t{gpu::kUiQuadsPerGroup};
 constexpr std::size_t kMaxClips = std::size_t{1} << 24U; // UiQuad::kindClip bits 8-31
 constexpr float kUnbounded = std::numeric_limits<float>::max();
+/// Between frames, a glyph page waits for the fragment shader to read it.
+constexpr rg::ResourceState kPageRead{.access = rg::Access::SampledRead,
+                                      .stages = rg::ShaderStages::Fragment};
 constexpr gpu::UiClip kNoClip{.min = {-kUnbounded, -kUnbounded}, .max = {kUnbounded, kUnbounded}};
 
 } // namespace
 
-Result<std::unique_ptr<QuadBatcher>> QuadBatcher::create(rhi::Device& device,
-                                                         std::string_view shaderDirectory) {
+Result<std::unique_ptr<QuadBatcher>>
+QuadBatcher::create(rhi::Device& device, std::string_view shaderDirectory, GlyphAtlas* glyphs) {
     const auto spirv = rhi::loadSpirv(shaderDirectory, "ui_quads");
     if (!spirv) {
         return std::unexpected(spirv.error());
     }
-    std::unique_ptr<QuadBatcher> batcher(new QuadBatcher(device));
+    std::unique_ptr<QuadBatcher> batcher(new QuadBatcher(device, glyphs));
     constexpr std::array kFormats{kTargetFormat};
     constexpr std::array kBlend{rhi::ColorBlend::PremultipliedOver};
     auto pipeline = device.createMeshPipeline(
@@ -61,6 +67,9 @@ QuadBatcher::~QuadBatcher() {
     for (const FrameBuffer& frame : frames_) {
         device_->destroyBuffer(frame.buffer);
     }
+    for (const Page& page : pages_) {
+        device_->destroyTexture(page.texture);
+    }
     device_->destroySampler(sampler_);
     device_->destroyPipeline(pipeline_);
 }
@@ -69,6 +78,9 @@ void QuadBatcher::clear() {
     quads_.clear();
     clips_.assign(1, kNoClip);
     clip_ = 0;
+    if (glyphs_ != nullptr) {
+        glyphs_->beginFrame();
+    }
 }
 
 void QuadBatcher::setClip(const std::optional<UiRect>& rect) {
@@ -110,40 +122,191 @@ void QuadBatcher::image(const UiRect& rect, rhi::TextureHandle texture, const Ui
         gpu::kUiImage);
 }
 
+void QuadBatcher::addGlyph(const LayoutGlyph& glyph, float x, float baseline, gpu::UiQuad quad,
+                           std::uint32_t kind) {
+    const AtlasGlyph* entry = glyphs_->find(glyph.glyph.font, glyph.glyph.glyph);
+    if (entry == nullptr || entry->rect.width == 0) {
+        return;
+    }
+    const float scale = glyph.style.pixelSize / glyphs_->desc().emSize;
+    const auto pageSize = static_cast<float>(glyphs_->desc().pageSize);
+    const gpu::Float2 texel{static_cast<float>(entry->rect.x), static_cast<float>(entry->rect.y)};
+    const gpu::Float2 size{static_cast<float>(entry->rect.width),
+                           static_cast<float>(entry->rect.height)};
+    // From the first to the last texel center.
+    quad.uv0 = {(texel.x + 0.5F) / pageSize, (texel.y + 0.5F) / pageSize};
+    quad.uv1 = {(texel.x + size.x - 0.5F) / pageSize, (texel.y + size.y - 0.5F) / pageSize};
+    quad.texture = entry->page;
+    add({x + glyph.glyph.x + ((entry->left + 0.5F) * scale),
+         baseline + glyph.glyph.y + ((entry->top + 0.5F) * scale), (size.x - 1.0F) * scale,
+         (size.y - 1.0F) * scale},
+        quad, kind);
+}
+
+void QuadBatcher::addUnderlines(const TextLayoutLine& line, float x, float baseline) {
+    const std::span<const LayoutGlyph> glyphs = line.glyphs;
+    for (std::size_t i = 0; i < glyphs.size();) {
+        const TextStyle style = glyphs[i].style;
+        std::size_t end = i + 1;
+        // One quad per run of a style, so neighboring glyphs leave no seam.
+        while (end < glyphs.size() && glyphs[end].style.underline == style.underline &&
+               glyphs[end].style.color == style.color &&
+               glyphs[end].style.pixelSize == style.pixelSize) {
+            ++end;
+        }
+        if (style.underline) {
+            const ShapedGlyph& last = glyphs[end - 1].glyph;
+            const float left = glyphs[i].glyph.x;
+            const float thickness = std::max(std::round(style.pixelSize / 16.0F), 1.0F);
+            solid({x + left, baseline + std::ceil(style.pixelSize * 0.1F),
+                   last.x + last.advance - left, thickness},
+                  style.color);
+        }
+        i = end;
+    }
+}
+
+void QuadBatcher::text(const TextLayout& layout, float x, float y) {
+    KAGAMI_ASSERT(glyphs_ != nullptr, "text needs a glyph atlas");
+    for (const TextLayoutLine& line : layout.lines) {
+        const float baseline = std::round(y + line.baselineY);
+        addUnderlines(line, x, baseline);
+        for (const LayoutGlyph& glyph : line.glyphs) {
+            addGlyph(glyph, x, baseline, {.color = glyph.style.color}, gpu::kUiMsdf);
+        }
+    }
+}
+
+void QuadBatcher::textOutline(const TextLayout& layout, float x, float y, std::uint32_t color,
+                              float width) {
+    KAGAMI_ASSERT(glyphs_ != nullptr, "text needs a glyph atlas");
+    for (const TextLayoutLine& line : layout.lines) {
+        const float baseline = std::round(y + line.baselineY);
+        for (const LayoutGlyph& glyph : line.glyphs) {
+            addGlyph(glyph, x, baseline, {.color = color, .param = width}, gpu::kUiSdf);
+        }
+    }
+}
+
+Result<void> QuadBatcher::reserve(std::uint64_t size) {
+    FrameBuffer& frame = frames_.at(device_->frameIndex() % frames_.size());
+    if (frame.capacity >= size) {
+        return {};
+    }
+    const std::uint64_t capacity = std::bit_ceil(std::max(size, kMinBufferBytes));
+    auto buffer = device_->createBuffer(
+        rhi::BufferDesc{.size = capacity,
+                        .usage = rhi::BufferUsage::Storage | rhi::BufferUsage::TransferSrc,
+                        .location = rhi::MemoryLocation::Upload,
+                        .category = rhi::MemoryCategory::Staging,
+                        .debugName = "ui_quads"});
+    if (!buffer) {
+        return std::unexpected(buffer.error());
+    }
+    device_->destroyBuffer(frame.buffer);
+    frame = {.buffer = *buffer, .capacity = capacity};
+    return {};
+}
+
+Result<void> QuadBatcher::createPages() {
+    while (glyphs_ != nullptr && pages_.size() < glyphs_->pageCount()) {
+        auto texture = device_->createTexture(
+            rhi::TextureDesc{.width = glyphs_->desc().pageSize,
+                             .height = glyphs_->desc().pageSize,
+                             .format = rhi::Format::Rgba8Unorm,
+                             .usage = rhi::TextureUsage::Sampled | rhi::TextureUsage::TransferDst,
+                             .debugName = "ui_glyph_page"});
+        if (!texture) {
+            return std::unexpected(texture.error());
+        }
+        pages_.push_back({.texture = *texture});
+    }
+    return {};
+}
+
+std::vector<rg::TextureId> QuadBatcher::uploadGlyphs(rg::RenderGraph& graph, rg::BufferId buffer,
+                                                     std::uint64_t offset) {
+    std::vector<rg::TextureId> targets(pages_.size());
+    copies_.clear();
+    for (const AtlasUpload& upload : glyphs_->uploads()) {
+        rg::TextureId& target = targets[upload.page];
+        if (!target.isValid()) {
+            Page& page = pages_[upload.page];
+            target = graph.importTexture(
+                page.texture,
+                {.state = page.written ? kPageRead : rg::ResourceState{}, .name = "ui_glyph_page"});
+            page.written = true;
+        }
+        copies_.push_back({.offset = offset, .target = target, .rect = upload.rect});
+        offset += upload.rgba.size();
+    }
+    glyphs_->clearUploads();
+    auto pass = graph.addPass(
+        "ui_glyph_upload", rhi::QueueType::Graphics, [this, buffer](rg::PassContext& c) {
+            for (const Copy& copy : copies_) {
+                c.commands().copyBufferToTextureRegion(
+                    c.buffer(buffer), copy.offset, c.texture(copy.target), 0, copy.rect.x,
+                    copy.rect.y, copy.rect.width, copy.rect.height);
+            }
+        });
+    pass.read(buffer, rg::Access::TransferSrc);
+    std::erase_if(targets, [](rg::TextureId id) { return !id.isValid(); });
+    for (rg::TextureId& target : targets) {
+        target = pass.write(target, rg::Access::TransferDst);
+    }
+    return targets;
+}
+
 Result<rg::TextureId> QuadBatcher::record(rg::RenderGraph& graph, rg::TextureId target,
                                           platform::Extent extent) {
     if (quads_.empty()) {
         return target;
     }
-    const auto clips = std::as_bytes(std::span(clips_));
-    const auto quads = std::as_bytes(std::span(quads_));
-    FrameBuffer& frame = frames_.at(device_->frameIndex() % frames_.size());
-    if (const std::uint64_t size = clips.size() + quads.size(); frame.capacity < size) {
-        const std::uint64_t capacity = std::bit_ceil(std::max(size, kMinBufferBytes));
-        auto buffer =
-            device_->createBuffer(rhi::BufferDesc{.size = capacity,
-                                                  .usage = rhi::BufferUsage::Storage,
-                                                  .location = rhi::MemoryLocation::Upload,
-                                                  .category = rhi::MemoryCategory::Staging,
-                                                  .debugName = "ui_quads"});
-        if (!buffer) {
-            return std::unexpected(buffer.error());
-        }
-        device_->destroyBuffer(frame.buffer);
-        frame = {.buffer = *buffer, .capacity = capacity};
+    std::span<const AtlasUpload> uploads;
+    if (glyphs_ != nullptr) {
+        uploads = glyphs_->uploads();
     }
-    const std::span<std::byte> mapped = device_->mappedBytes(frame.buffer);
-    std::ranges::copy(clips, mapped.begin());
-    std::ranges::copy(quads, mapped.subspan(clips.size()).begin());
+    const auto clips = std::as_bytes(std::span(clips_));
+    const std::uint64_t quadBytes = quads_.size() * sizeof(gpu::UiQuad);
+    std::uint64_t size = clips.size() + quadBytes;
+    for (const AtlasUpload& upload : uploads) {
+        size += upload.rgba.size();
+    }
+    if (const auto reserved = reserve(size); !reserved) {
+        return std::unexpected(reserved.error());
+    }
+    if (const auto created = createPages(); !created) {
+        return std::unexpected(created.error());
+    }
+    const rhi::BufferHandle frameBuffer = frames_.at(device_->frameIndex() % frames_.size()).buffer;
+    std::span<std::byte> mapped = device_->mappedBytes(frameBuffer);
+    const auto append = [&mapped](std::span<const std::byte> bytes) {
+        std::ranges::copy(bytes, mapped.begin());
+        mapped = mapped.subspan(bytes.size());
+    };
+    append(clips);
+    for (gpu::UiQuad quad : quads_) {
+        const std::uint32_t kind = quad.kindClip & 0xFFU;
+        if (kind == gpu::kUiMsdf || kind == gpu::kUiSdf) {
+            quad.texture = device_->sampledIndex(pages_[quad.texture].texture);
+        }
+        append(std::as_bytes(std::span(&quad, 1)));
+    }
+    for (const AtlasUpload& upload : uploads) {
+        append(std::as_bytes(std::span(upload.rgba)));
+    }
 
-    const std::uint64_t address = device_->bufferAddress(frame.buffer);
+    const std::uint64_t address = device_->bufferAddress(frameBuffer);
     const gpu::UiParams params{.quads = address + clips.size(),
                                .clips = address,
                                .extent = {extent.width, extent.height},
                                .quadCount = static_cast<std::uint32_t>(quads_.size()),
                                .sampler = device_->samplerIndex(sampler_)};
-    const rg::BufferId buffer =
-        graph.importBuffer(frame.buffer, rg::ImportDesc{.name = "ui_quads"});
+    const rg::BufferId buffer = graph.importBuffer(frameBuffer, rg::ImportDesc{.name = "ui_quads"});
+    std::vector<rg::TextureId> uploaded;
+    if (!uploads.empty()) {
+        uploaded = uploadGlyphs(graph, buffer, clips.size() + quadBytes);
+    }
     auto pass = graph.addPass(
         "ui_quads", rhi::QueueType::Graphics, [this, params, target](rg::PassContext& c) {
             const std::array colors{rhi::ColorAttachment{.texture = c.texture(target)}};
@@ -156,6 +319,10 @@ Result<rg::TextureId> QuadBatcher::record(rg::RenderGraph& graph, rg::TextureId 
             c.commands().endRendering();
         });
     pass.read(buffer, rg::Access::StorageRead, rg::ShaderStages::Mesh | rg::ShaderStages::Fragment);
+    for (const rg::TextureId page : uploaded) {
+        pass.read(page, rg::Access::SampledRead, rg::ShaderStages::Fragment);
+        graph.exportTexture(page, kPageRead);
+    }
     return pass.write(target, rg::Access::ColorAttachmentWrite);
 }
 

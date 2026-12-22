@@ -202,6 +202,10 @@ public:
     /// Copies tightly packed texels into one mip level (layout TransferDst).
     void copyBufferToTexture(BufferHandle src, std::uint64_t srcOffset, TextureHandle dst,
                              std::uint32_t mip = 0);
+    /// Copies tightly packed texels into a rectangle of one mip level (layout TransferDst).
+    void copyBufferToTextureRegion(BufferHandle src, std::uint64_t srcOffset, TextureHandle dst,
+                                   std::uint32_t mip, std::uint32_t x, std::uint32_t y,
+                                   std::uint32_t width, std::uint32_t height);
     /// Copies one mip level (layout TransferSrc) into tightly packed texels.
     void copyTextureToBuffer(TextureHandle src, std::uint32_t mip, BufferHandle dst,
                              std::uint64_t dstOffset);

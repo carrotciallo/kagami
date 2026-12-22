@@ -86,12 +86,12 @@ on light backgrounds look thin and light text on dark backgrounds look bold. The
 remaps coverage continuously by the text color's linear luminance `Y`:
 
 ```text
-a' = lerp(1 − (1 − a)^g, a^g, Y)        g = 1.6 (calibrate)
+a' = lerp(1 − (1 − a)^g, a^g, Y)        g = 2.2
 ```
 
 Dark text (`Y = 0`) gets more coverage, light text (`Y = 1`) less, and `a' = a` at the ends `a = 0`
-and `a = 1`. `g` is fitted in U1 so that remapped linear blending matches the stem weight of
-sRGB-space blending. Only coverage changes; colors still blend linearly.
+and `a = 1`. With `g = 2.2`, remapped linear blending has the stem weight of sRGB-space blending
+within 1.3 % for black and white text (G-text). Only coverage changes; colors still blend linearly.
 
 ### 2.3 Menu-only frames
 
@@ -128,7 +128,7 @@ UiQuad (48 B)
 | `solid` | unused |
 | `image` | unused |
 | `rounded` | border width inside the edge; 0 fills the shape |
-| `msdf` | MSDF pixel range in screen pixels |
+| `msdf` | unused; the shader derives the distance range from the quad's texel density |
 | `sdf` | outline or shadow: edge offset in pixels (the A-channel true SDF) |
 
 One quad has one color. A bordered rounded box is two quads (fill, then border), and outlined or
@@ -155,8 +155,8 @@ existing KTX2 path and kept fully resident; Phase 7b streaming does not apply to
 
 ### 3.4 RHI prerequisites
 
-- `copyBufferToTextureRegion(buffer, offset, texture, mip, x, y, width, height)` for atlas dirty
-  rectangles.
+- `copyBufferToTextureRegion(buffer, offset, texture, mip, x, y, width, height)` for new glyph
+  images.
 
 Nothing else: UI and ImGui draw with mesh shaders, which the RHI already supports.
 
@@ -165,18 +165,20 @@ Nothing else: UI and ImGui draw with mesh shaders, which the RHI already support
 ### 4.1 Rendering
 
 - **Atlas**: `GlyphAtlas` pages are 2048² RGBA8 (MSDF in RGB, true SDF in A for outlines and
-  shadows). `renderGlyphMsdf` switches from `msdfgen::generateMSDF` with `A = 255` to
-  `generateMTSDF`. Each frame's dirty regions are uploaded through staging. That needs a sub-rect
-  buffer-to-texture copy in the RHI (§3.4); today's `copyBufferToTexture` copies whole mips, which
-  would move 16 MiB per page update. Glyphs are generated at a 32 px em with a 4 px range and
-  drawn at any size. With up to 8 pages
-  *(calibrate)*, a full atlas evicts the page with the oldest last-use frame and re-renders its
-  live glyphs on demand. Glyph generation runs on the job system, and a glyph that is not ready
-  draws the frame after it is.
-- **Small sizes**: below 12 px, MSDF edges blur. The 12 px CJK case in G-text decides whether a
-  second 16 px-em generation is needed for small sizes. That is a data change, not a new path.
+  shadows), made by `msdfgen::generateMTSDF` at a 48 px em with a 12 px range and drawn at any size.
+  Signs come from msdfgen's nonzero-fill scanline pass, because TrueType and CFF contours wind in
+  opposite directions. The first lookup of a glyph starts a job; the glyph draws from the UI frame
+  after the job is done. Finished images are packed at the start of a UI frame, at most 4 MiB per
+  frame, and copied into their page by a `ui_glyph_upload` pass before `ui_quads`. With 8 pages full,
+  the least recently used one is emptied, but never one the previous UI frame drew from: its glyphs
+  would flicker, so the new ones wait instead. `waitForGlyphs()` completes the text for captures.
+- **Coverage**: four field samples per pixel, half a pixel apart. One sample overestimates strokes
+  thinner than a pixel; its RMS error on 12–16 px text is 2.4 to 3.4 times as large.
+- **Small sizes**: the 12 px CJK case of G-text passes from the same images, so there is no second
+  generation for small sizes. Its error comes from dense characters: a 32 px em gives an ink FLIP of
+  0.066, 48 px 0.055 and 64 px 0.051.
 - **Effects**: outline and drop shadow come from the A-channel SDF, drawn as `sdf` quads under
-  the glyph (§3.1).
+  the glyph (§3.1). The field limits an outline to about a ninth of the pixel size.
 
 ### 4.2 Paragraph layout
 
@@ -325,7 +327,7 @@ a private headless compositor, never the live desktop.
 | Gate | Test | Pass |
 | :--- | :--- | :--- |
 | G-compose | UI test card (solid colors, a gray ramp image, 25/50/75% alpha, white at alpha 1) over a 3D frame, SDR, HDR10 and scRGB readbacks | matches a CPU linear-light composite within 1 code value (8-bit SDR, 10-bit PQ) or 1e-3 of one plus the brightest input (scRGB; 3e-3 for sRGB image pixels, the sampler's decode precision); white at alpha 1 decodes to `paperWhiteNits` ± 1 %; blending encoded values fails the test by construction |
-| G-text | Latin 12/16/32 px, CJK 12/14/24 px, Arabic, Hebrew, mixed-direction paragraphs | geometry: without the coverage remap, FLIP ≤ 0.05 *(calibrate)* against a CPU 16×16-supersampled rasterization of the `hb-draw` outlines, blended linearly; weight: with the remap, mean stem coverage within 5 % of the same reference blended in sRGB space |
+| G-text | Latin 12/16/32 px, CJK 12/14/24 px (dense characters included), Arabic, Hebrew, mixed-direction paragraphs, white on black and black on white | against a CPU 16×16-supersampled rasterization of the `hb-draw` outlines: geometry, with the coverage remap inverted and blended linearly: mean FLIP over the inked pixels ≤ 0.06 (measured 0.015–0.055); weight, with the remap: mean stem coverage within 5 % of the reference blended in sRGB space (measured within 1.3 %) |
 | G-layout | paragraph layout and UAX #14 | `LineBreakTest.txt` passes; bidi line reorder cases; caret and hit-test round trips |
 | G-ime | mock compositor with `zwp_text_input_manager_v3` sending preedit, commit and delete sequences; headless sway with a scripted `input-method-v2` client when available; IMM32 under Wine with injected `WM_IME_*` messages (§5.3) | field contents and caret match the expected sequence; cursor rectangle and surrounding text are sent; the live Hyprland check is opt-in |
 | G-ui | layout, hit testing, focus, gamepad navigation, MCP `ui_describe`/`ui_activate`, replay | unit tests pass; a UI-driven replay matches its recorded hashes |

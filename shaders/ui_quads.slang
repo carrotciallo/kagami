@@ -59,6 +59,36 @@ float roundedBoxDistance(float2 p, float2 extent, float radius)
     return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
 }
 
+// Coverage of a glyph quad at `p`, before clipping: the mean of four samples a half pixel apart, as
+// one distance overestimates strokes thinner than a pixel. The quad ends at texel centers, so
+// filtering never reads a neighboring glyph.
+float glyphCoverage(UiQuad quad, uint kind, float2 p, float luminance)
+{
+    Texture2D page = gSampledTextures[NonUniformResourceIndex(quad.texture)];
+    SamplerState sampler = gSamplers[gParams.sampler];
+    uint2 pageSize;
+    page.GetDimensions(pageSize.x, pageSize.y);
+    float2 scale = (quad.uv1 - quad.uv0) / quad.size;
+    float range = kUiGlyphRange / (scale.x * float(pageSize.x)); // In framebuffer pixels.
+    float a = 0.0;
+    for (uint i = 0; i < 4; ++i)
+    {
+        float2 offset = float2(i & 1, i >> 1) * 0.5 - 0.25;
+        float2 uv = quad.uv0 + clamp(p + offset - quad.position, float2(0.0), quad.size) * scale;
+        float4 field = page.SampleLevel(sampler, uv, 0.0);
+        float median = max(min(field.r, field.g), min(max(field.r, field.g), field.b));
+        float distance = ((kind == kUiSdf ? field.a : median) - 0.5) * range + (kind == kUiSdf ? quad.param : 0.0);
+        a += saturate(distance * 2.0 + 0.5) * 0.25; // An edge ramp half a pixel wide.
+    }
+    if (kind == kUiSdf)
+    {
+        return a;
+    }
+    // Dark text gains and light text loses coverage, which gives linear blending the stem weight of
+    // blending encoded values (docs/ui.md §2.2).
+    return lerp(1.0 - pow(1.0 - a, kUiTextGamma), pow(a, kUiTextGamma), luminance);
+}
+
 [shader("fragment")]
 float4 uiFragmentMain(VertexOut input) : SV_Target0
 {
@@ -80,6 +110,11 @@ float4 uiFragmentMain(VertexOut input) : SV_Target0
             coverage -= saturate(0.5 - distance - quad.param);
         }
         coverage *= boxCoverage(p, clip.min, clip.max);
+    }
+    else if (kind == kUiMsdf || kind == kUiSdf)
+    {
+        float luminance = dot(color.rgb, float3(0.2126, 0.7152, 0.0722));
+        coverage = glyphCoverage(quad, kind, p, luminance) * boxCoverage(p, clip.min, clip.max);
     }
     else
     {

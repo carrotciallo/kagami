@@ -7,6 +7,8 @@
 
 #include <kagami/core/error.hpp>
 #include <kagami/platform/window.hpp>
+#include <kagami/render_2d/glyph_atlas.hpp>
+#include <kagami/render_2d/text.hpp>
 #include <kagami/render_2d/ui_layout.hpp>
 #include <kagami/render_graph/render_graph.hpp>
 #include <kagami/rhi/device.hpp>
@@ -23,16 +25,17 @@ namespace kagami::render_2d {
 
 class QuadBatcher {
 public:
-    /// `shaderDirectory` holds the compiled shaders/ modules; the device outlives the batcher.
+    /// `shaderDirectory` holds the compiled shaders/ modules. text() needs `glyphs`, which serves
+    /// this batcher alone. The device and the atlas outlive the batcher.
     [[nodiscard]] static Result<std::unique_ptr<QuadBatcher>>
-    create(rhi::Device& device, std::string_view shaderDirectory);
+    create(rhi::Device& device, std::string_view shaderDirectory, GlyphAtlas* glyphs = nullptr);
     ~QuadBatcher();
     QuadBatcher(const QuadBatcher&) = delete;
     QuadBatcher& operator=(const QuadBatcher&) = delete;
     QuadBatcher(QuadBatcher&&) = delete;
     QuadBatcher& operator=(QuadBatcher&&) = delete;
 
-    /// Starts a new UI frame: drops every quad and the clip rectangle.
+    /// Starts a new UI frame: drops every quad and the clip rectangle, and packs finished glyphs.
     void clear();
     /// Clips the quads added from now on; nullopt ends clipping.
     void setClip(const std::optional<UiRect>& rect);
@@ -44,6 +47,14 @@ public:
     void image(const UiRect& rect, rhi::TextureHandle texture, const UiRect& uv = {0, 0, 1, 1},
                std::uint32_t color = 0xFFFFFFFFU);
 
+    /// Text with its layout box's top-left corner at (x, y); baselines snap to whole pixels. Glyphs
+    /// still being rendered are left out and appear in a later frame.
+    void text(const TextLayout& layout, float x, float y);
+    /// The glyph shapes in one color, their edges moved outward by `width` pixels: the outline or,
+    /// shifted, the shadow to draw before text(). The atlas limits the width to about
+    /// pixelSize / 9 - 0.5 pixels.
+    void textOutline(const TextLayout& layout, float x, float y, std::uint32_t color, float width);
+
     /// Declares the pass that clears `target` (UIColorAndAlpha, RGBA16F) and draws the quads.
     /// Returns the target's new version, or `target` when there is nothing to draw. Call at most
     /// once per device frame.
@@ -51,21 +62,42 @@ public:
                                                platform::Extent extent);
 
 private:
-    explicit QuadBatcher(rhi::Device& device) : device_(&device) {}
+    QuadBatcher(rhi::Device& device, GlyphAtlas* glyphs) : device_(&device), glyphs_(glyphs) {}
     void add(const UiRect& rect, gpu::UiQuad quad, std::uint32_t kind);
+    void addGlyph(const LayoutGlyph& glyph, float x, float baseline, gpu::UiQuad quad,
+                  std::uint32_t kind);
+    void addUnderlines(const TextLayoutLine& line, float x, float baseline);
+    [[nodiscard]] Result<void> reserve(std::uint64_t size);
+    [[nodiscard]] Result<void> createPages();
+    [[nodiscard]] std::vector<rg::TextureId>
+    uploadGlyphs(rg::RenderGraph& graph, rg::BufferId buffer, std::uint64_t offset);
 
     struct FrameBuffer {
-        rhi::BufferHandle buffer; ///< The clip rectangles, then the quads.
+        rhi::BufferHandle buffer; ///< The clip rectangles, the quads, then new glyph images.
         std::uint64_t capacity = 0;
     };
 
+    struct Page {
+        rhi::TextureHandle texture;
+        bool written = false; ///< In the shader-read layout.
+    };
+    /// A glyph image on its way from the frame buffer to its page.
+    struct Copy {
+        std::uint64_t offset = 0;
+        rg::TextureId target;
+        AtlasRect rect;
+    };
+
     rhi::Device* device_;
+    GlyphAtlas* glyphs_;
     rhi::PipelineHandle pipeline_;
     rhi::SamplerHandle sampler_;
     std::array<FrameBuffer, rhi::kFramesInFlight> frames_;
     std::vector<gpu::UiClip> clips_;
-    std::vector<gpu::UiQuad> quads_;
-    std::uint32_t clip_ = 0; ///< Index in clips_; entry 0 clips nothing.
+    std::vector<gpu::UiQuad> quads_; ///< Glyph quads hold their page in `texture`.
+    std::vector<Page> pages_;        ///< Parallel to the atlas pages.
+    std::vector<Copy> copies_;       ///< Of the recorded frame's upload pass.
+    std::uint32_t clip_ = 0;         ///< Index in clips_; entry 0 clips nothing.
 };
 
 } // namespace kagami::render_2d

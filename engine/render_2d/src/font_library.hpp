@@ -9,6 +9,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <memory>
 #include <vector>
 
@@ -34,7 +35,8 @@ struct LoadedFont {
 };
 
 struct FontLibrary::Impl {
-    std::vector<LoadedFont> fonts;
+    /// A deque, so glyph jobs keep their font while another one is added.
+    std::deque<LoadedFont> fonts;
 
     [[nodiscard]] const LoadedFont& font(FontId id) const;
 };

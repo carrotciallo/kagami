@@ -35,6 +35,30 @@
       "name": "kUiRounded",
       "type": "uint32",
       "value": 2
+    },
+    {
+      "name": "kUiMsdf",
+      "type": "uint32",
+      "value": 3,
+      "doc": "A glyph: the median of the atlas page's RGB distances."
+    },
+    {
+      "name": "kUiSdf",
+      "type": "uint32",
+      "value": 4,
+      "doc": "A glyph outline or shadow: the true distance in the page's alpha."
+    },
+    {
+      "name": "kUiGlyphRange",
+      "type": "float",
+      "value": 12.0,
+      "doc": "Distance the glyph fields span, in atlas texels: half inside, half outside the outline."
+    },
+    {
+      "name": "kUiTextGamma",
+      "type": "float",
+      "value": 2.2,
+      "doc": "Exponent of the text weight remap (docs/ui.md §2.2)."
     }
   ],
   "structs": [
@@ -67,12 +91,12 @@
         {
           "name": "uv0",
           "type": "float2",
-          "doc": "Image: texture coordinate of the top-left corner. Rounded: x is the corner radius."
+          "doc": "Image, glyph: texture coordinate of the top-left corner. Rounded: x is the corner radius."
         },
         {
           "name": "uv1",
           "type": "float2",
-          "doc": "Image: texture coordinate of the bottom-right corner."
+          "doc": "Image, glyph: texture coordinate of the bottom-right corner."
         },
         {
           "name": "color",
@@ -82,7 +106,7 @@
         {
           "name": "texture",
           "type": "uint32",
-          "doc": "gSampledTextures slot of an image."
+          "doc": "gSampledTextures slot of an image or a glyph's atlas page."
         },
         {
           "name": "kindClip",
@@ -92,7 +116,7 @@
         {
           "name": "param",
           "type": "float",
-          "doc": "Rounded: border width, drawn inside the edge; 0 fills the shape."
+          "doc": "Rounded: border width, drawn inside the edge; 0 fills the shape. Sdf: pixels the edge moves outward."
         }
       ]
     },

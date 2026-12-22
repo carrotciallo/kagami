@@ -22,6 +22,14 @@ inline constexpr std::uint32_t kUiQuadsPerGroup = 32U;
 inline constexpr std::uint32_t kUiSolid = 0U;
 inline constexpr std::uint32_t kUiImage = 1U;
 inline constexpr std::uint32_t kUiRounded = 2U;
+/// A glyph: the median of the atlas page's RGB distances.
+inline constexpr std::uint32_t kUiMsdf = 3U;
+/// A glyph outline or shadow: the true distance in the page's alpha.
+inline constexpr std::uint32_t kUiSdf = 4U;
+/// Distance the glyph fields span, in atlas texels: half inside, half outside the outline.
+inline constexpr float kUiGlyphRange = 12.0F;
+/// Exponent of the text weight remap (docs/ui.md §2.2).
+inline constexpr float kUiTextGamma = 2.2F;
 
 struct UiClip {
     Float2 min;
@@ -36,12 +44,12 @@ static_assert(offsetof(UiClip, max) == 8);
 struct UiQuad {
     Float2 position;
     Float2 size;
-    Float2 uv0; ///< Image: texture coordinate of the top-left corner. Rounded: x is the corner radius.
-    Float2 uv1; ///< Image: texture coordinate of the bottom-right corner.
+    Float2 uv0; ///< Image, glyph: texture coordinate of the top-left corner. Rounded: x is the corner radius.
+    Float2 uv1; ///< Image, glyph: texture coordinate of the bottom-right corner.
     std::uint32_t color; ///< sRGB 0xRRGGBBAA, straight alpha; multiplies an image.
-    std::uint32_t texture; ///< gSampledTextures slot of an image.
+    std::uint32_t texture; ///< gSampledTextures slot of an image or a glyph's atlas page.
     std::uint32_t kindClip; ///< kUi* kind | index into UiParams::clips << 8.
-    float param; ///< Rounded: border width, drawn inside the edge; 0 fills the shape.
+    float param; ///< Rounded: border width, drawn inside the edge; 0 fills the shape. Sdf: pixels the edge moves outward.
 };
 
 static_assert(kIsGpuPod<UiQuad>);
