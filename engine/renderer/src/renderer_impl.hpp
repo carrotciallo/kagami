@@ -311,7 +311,9 @@ struct Renderer::Impl {
     bool bsdfLutsWritten = false;
     bool diHistoryValid = false;
     bool cacheWritten = false; ///< The radiance cache buffers hold zeroed or trained contents.
-    bool clearCache = false;   ///< This frame empties the radiance cache.
+    /// The radiance cache restarts at the next frame that uses it: this one, or the first after
+    /// Converge frames.
+    bool clearCache = false;
     /// The last rendered frame changed the lighting (see historyLighting). A change after a steady
     /// frame (a light switched or moved once) also restarts the denoiser histories; an animated
     /// light, which changes every frame, keeps them, or its pixels would never accumulate.
@@ -516,6 +518,8 @@ struct Renderer::Impl {
     std::uint32_t diTemporal = 0;
     /// Rotating receiver phase of the sparse GI rates (§5.2.1); it advances every frame.
     std::uint32_t giPhase = 0;
+    /// FrameConstants::exposure of what the last gi_trace left in cacheStaging; 0: nothing.
+    float cacheStagedExposure = 0.0F;
     std::uint32_t view = gpu::kViewLit;
     gpu::EncodeParams encode{};
     gpu::DofParams dof{};               ///< Slots filled per pass.
@@ -661,6 +665,9 @@ struct Renderer::Impl {
                                                         MeshResource& mesh, bool pinned,
                                                         bool level0, RtView& rt,
                                                         const Vec3d& origin);
+    /// Notes that an instance of angular size `angle` in the TLAS wants BLAS LOD `lod`, and
+    /// provides it or a coarser one.
+    void wantBlas(MeshId id, MeshResource& mesh, std::uint32_t lod, float angle, RtView& rt);
     /// Whether BLAS LOD `lod` of `mesh` exists, creating it within `rt.budget` when the
     /// AccelerationStructures budget holds it.
     [[nodiscard]] bool provideBlas(MeshId id, MeshResource& mesh, std::uint32_t lod, RtView& rt);

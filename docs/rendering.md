@@ -727,8 +727,8 @@ only further bounces from the cache.
   buffer, and evicts slots unused for 64 frames.
 - **GI paths train too** (Phase 7b B6): a `gi_trace` path whose first hit misses the cache traces the
   whole continuation anyway, so it deposits the estimate for that cell. It runs after `cache_resolve`,
-  so the next frame folds it in, and staging sums therefore carry the previous frame's exposure
-  (`cacheStagingExposure`). Scenes with fog skip these deposits: GI paths past the first hit do not
+  so the next frame folds it in, and that frame's training deposits use the same, previous exposure
+  (`CacheUpdateParams::stagingExposure`). Scenes with fog skip these deposits: GI paths past the first hit do not
   carry the fog that training paths do.
 - **Replacement**: a deposit whose probe window is full takes the window's least recently used slot
   if nothing used it for 2 frames. On Stress-7b's `walk` the camera meets new cells faster than the

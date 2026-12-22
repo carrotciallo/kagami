@@ -249,7 +249,7 @@ void Renderer::Impl::buildEmitters(std::span<gpu::InstanceRecord> instanceRecord
         record.emitter = triangleCount;
         triangleCount += meshTriangles;
         add(i);
-        add(record.mesh);
+        add(instanceDescs[i].mesh.packed()); // not the index alone, which a new mesh reuses
         add(material->record.emissive);
         add(material->record.flags);
         for (const gpu::Float4& row : record.objectToWorld.rows) {

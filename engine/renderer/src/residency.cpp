@@ -200,10 +200,8 @@ std::optional<std::uint32_t> Renderer::Impl::traceLod(std::size_t index, const I
         }
     }
     lod = std::max(lod, mesh.finestBlas());
-    mesh.blas[lod].need = std::max(mesh.blas[lod].need, angle);
-    // Without room for it, the next coarser one of the fine page.
-    for (std::uint32_t j = lod; !provideBlas(desc.mesh, mesh, j, rt) && j + 1 < mesh.baseBlas();) {
-        ++j;
+    if (resident) {
+        wantBlas(desc.mesh, mesh, lod, angle, rt);
     }
     lod = existingLod(mesh, lod, tier.lod);
     if (lod != tier.lod) {
@@ -217,18 +215,27 @@ std::optional<std::uint32_t> Renderer::Impl::traceLod(std::size_t index, const I
     return tier.resident ? std::optional(tier.lod) : std::nullopt;
 }
 
+void Renderer::Impl::wantBlas(MeshId id, MeshResource& mesh, std::uint32_t lod, float angle,
+                              RtView& rt) {
+    mesh.blas[lod].need = std::max(mesh.blas[lod].need, angle);
+    // Without room for it, the next coarser one of the fine page.
+    while (!provideBlas(id, mesh, lod, rt) && lod + 1 < mesh.baseBlas()) {
+        ++lod;
+    }
+}
+
 bool Renderer::Impl::provideBlas(MeshId id, MeshResource& mesh, std::uint32_t lod, RtView& rt) {
     const BlasLevel& level = mesh.blas[lod];
     if (level.state != BlasState::Absent) {
         return true;
     }
-    if (rt.budget == 0 || (!level.fit && level.bytes > streaming.blasRoom)) {
-        return false;
+    if (rt.budget == 0 || (!level.fit && level.bytes > streaming.blasRoom) ||
+        !replacementFits(*device, rhi::MemoryCategory::AccelerationStructures, level.bytes)) {
+        return false; // the last until retired structures are refunded (§6.1)
     }
     // Created now, built by this frame before its TLAS.
     rt.budget -= std::min<std::uint64_t>(rt.budget, level.triangles.triangleCount);
     if (!createBlas(mesh, lod)) {
-        // §6.1: full until retired structures are refunded, or the driver is out of memory.
         ++streaming.accelerationStructures.failedAllocations;
         return false;
     }
@@ -269,6 +276,7 @@ void Renderer::Impl::dropBlas(MeshId id, MeshResource& mesh, std::uint32_t lod) 
     std::erase(compactQueue, BlasRef{.mesh = id, .lod = lod});
     device->destroyAccelerationStructure(std::exchange(level.handle, {}));
     streaming.retiringBlas.emplace_back(device->frameIndex(), level.bytes);
+    level.bytes = level.buildBytes;
     level.state = BlasState::Absent;
 }
 

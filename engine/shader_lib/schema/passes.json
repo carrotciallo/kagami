@@ -681,6 +681,11 @@
           "type": "address",
           "pointee": "CacheStaging",
           "doc": "CacheStaging[kCacheSlots] (accumulated)."
+        },
+        {
+          "name": "stagingExposure",
+          "type": "float",
+          "doc": "Exposure of the sums in `staging`: the previous frame's, whose gi_trace deposits they start from, or without any this frame's."
         }
       ]
     },
@@ -700,6 +705,11 @@
           "type": "address",
           "pointee": "CacheStaging",
           "doc": "CacheStaging[kCacheSlots] (folded in, then cleared)."
+        },
+        {
+          "name": "stagingExposure",
+          "type": "float",
+          "doc": "CacheUpdateParams::stagingExposure"
         }
       ]
     },

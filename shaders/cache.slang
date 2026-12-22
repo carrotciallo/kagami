@@ -125,7 +125,7 @@ void cacheUpdate<let kGlass : bool>(uint3 id)
             path[k].transmittance = fogTransmittance(frame, origin, direction, reach);
             path[k].inScattered =
                 fogAlongIn(frame, gUpdate.fogSource, gUpdate.fogSourceDirection, gUpdate.fogSourceIndirect,
-                           cacheStagingExposure(frame), origin, direction, reach, float3(0.0), true);
+                           frame.exposure / frame.exposureRatio, origin, direction, reach, float3(0.0), true);
         }
         if (!found)
         {
@@ -159,7 +159,7 @@ void cacheUpdate<let kGlass : bool>(uint3 id)
                                      path[k].inScattered);
         if (path[k].cacheable)
         {
-            cacheDeposit(frame, gUpdate.staging, cacheStagingExposure(frame), path[k].position, path[k].geometric,
+            cacheDeposit(frame, gUpdate.staging, gUpdate.stagingExposure, path[k].position, path[k].geometric,
                          path[k].diffuse ? radiance : float3(0.0));
         }
     }
@@ -200,7 +200,7 @@ void cacheResolveMain(uint3 id : SV_DispatchThreadID)
         return;
     }
     float n = float(staging.count);
-    float3 mean = float3(staging.red, staging.green, staging.blue) / (kCacheFixedScale * cacheStagingExposure(frame) * n);
+    float3 mean = float3(staging.red, staging.green, staging.blue) / (kCacheFixedScale * gResolve.stagingExposure * n);
     float previous = float(slotCount(s));
     float alpha = max(n / (previous + n), 1.0 / float(kCacheMaxSamples));
     float3 radiance = lerp(slotRadiance(s), mean, alpha);

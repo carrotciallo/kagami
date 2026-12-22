@@ -183,14 +183,18 @@ struct CacheUpdateParams
     uint fogSource;
     uint fogSourceDirection;
     uint fogSourceIndirect;
-    uint padding;
+    uint padding0;
     CacheStaging* staging;
+    float stagingExposure;
+    uint padding1;
 };
 
 struct CacheResolveParams
 {
     FrameConstants* frame;
     CacheStaging* staging;
+    float stagingExposure;
+    uint padding;
 };
 
 struct GiSample

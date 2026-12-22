@@ -37,6 +37,7 @@ struct BlasLevel {
     /// TLAS residency (residency.cpp, docs/geometry.md §5.2). Storage: of the build, or once
     /// known of the compacted copy.
     std::uint64_t bytes = 0;
+    std::uint64_t buildBytes = 0; ///< `bytes` until compacted.
     /// Largest angular size of the instances that wanted this LOD since the last fit; 0: none did.
     float need = 0.0F;
     float priority = 0.0F; ///< The last need, decaying from then on.

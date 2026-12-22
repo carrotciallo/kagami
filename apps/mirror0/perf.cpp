@@ -166,7 +166,12 @@ Result<void> PerfRecorder::report(const renderer::GpuStats& last, const rhi::Ada
         return held && meanScale >= floor->scale ? Result<void>{}
                                                  : makeError(ErrorCode::Internal, exceeded);
     }
-    if (!held && percentile(scales, 0.5) <= kMinScale) {
+    // Out of reach: enough frames keep the budget without those that had no scale left to give.
+    const auto late = std::ranges::count_if(frames_, [&gate](const FrameSample& f) {
+        return f.scale > kMinScale && f.spanMs > gate.frameBudgetMs;
+    });
+    if (!held && static_cast<double>(late) <=
+                     (1.0 - gate.framePercentile) * static_cast<double>(frames_.size())) {
         logInfo("{} frame budget out of reach of '{}', even at render scale {}", gate.name,
                 adapter.name, kMinScale);
         return {};

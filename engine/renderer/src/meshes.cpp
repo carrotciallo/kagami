@@ -314,6 +314,7 @@ namespace {
             return std::unexpected(sizes.error());
         }
         mesh.blas.at(j).bytes = sizes->storage;
+        mesh.blas.at(j).buildBytes = sizes->storage;
         r.blasScratch.need = std::max(r.blasScratch.need, sizes->buildScratch);
     }
     return {};

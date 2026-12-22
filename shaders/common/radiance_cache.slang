@@ -134,6 +134,7 @@ void cacheDepositAt(CacheStaging* staging, uint index, uint3 fixed)
 void cacheDepositKey(FrameConstants* frame, CacheStaging* staging, CacheKey k, uint3 fixed)
 {
     uint oldest = 0;
+    uint lastUsed = 0;
     uint age = 0;
     for (uint i = 0; i < kCacheProbeWindow; ++i)
     {
@@ -150,11 +151,12 @@ void cacheDepositKey(FrameConstants* frame, CacheStaging* staging, CacheKey k, u
             cacheDepositAt(staging, index, fixed);
             return;
         }
-        uint unused = frame.frameIndex - frame.radianceCache[index].lastUsed;
-        if (unused > age)
+        uint used = frame.radianceCache[index].lastUsed;
+        if (frame.frameIndex - used > age)
         {
             oldest = index;
-            age = unused;
+            lastUsed = used;
+            age = frame.frameIndex - used;
         }
     }
     // A fast camera meets new cells faster than cache_resolve evicts old ones (Stress-7b): without
@@ -163,28 +165,23 @@ void cacheDepositKey(FrameConstants* frame, CacheStaging* staging, CacheKey k, u
     {
         return;
     }
-    uint owner = frame.radianceCache[oldest].fingerprint;
-    uint previous;
+    // One thread takes the slot: the others, and one whose slot was used meanwhile, lose this deposit.
+    uint claimed;
+    InterlockedCompareExchange(frame.radianceCache[oldest].lastUsed, lastUsed, frame.frameIndex, claimed);
+    if (claimed != lastUsed)
+    {
+        return;
+    }
     // Emptied before it changes hands, so that no lookup of the new cell finds the old radiance.
     frame.radianceCache[oldest].radianceB = 0u;
-    InterlockedCompareExchange(frame.radianceCache[oldest].fingerprint, owner, k.fingerprint, previous);
-    if (previous == owner || previous == k.fingerprint)
-    {
-        frame.radianceCache[oldest].lastUsed = frame.frameIndex;
-        cacheDepositAt(staging, oldest, fixed);
-    }
-}
-
-// The exposure of the staging sums cache_resolve folds in: the previous frame's, whose gi_trace
-// deposited after its cache_resolve.
-float cacheStagingExposure(FrameConstants* frame)
-{
-    return frame.exposure / frame.exposureRatio;
+    uint previous;
+    InterlockedExchange(frame.radianceCache[oldest].fingerprint, k.fingerprint, previous);
+    cacheDepositAt(staging, oldest, fixed);
 }
 
 // Adds one estimate of the indirect diffuse radiance at (p, n), exposed with `exposure`, to both fine
 // LOD L and coarse fallback LOD min(L + 1, 7). Before cache_resolve in the frame, `exposure` is
-// cacheStagingExposure(); after it, the frame's own.
+// CacheUpdateParams::stagingExposure; after it, the frame's own.
 void cacheDeposit(FrameConstants* frame, CacheStaging* staging, float exposure, float3 p, float3 n, float3 radiance)
 {
     if (!all(isfinite(radiance)))

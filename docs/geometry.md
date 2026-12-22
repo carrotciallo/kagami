@@ -95,14 +95,14 @@ measured against it, never hidden from it.
   | :--- | ---: | ---: | ---: |
   | Before B6, fixed 1080p | 23.6 ms | 28.1 ms | 0.75 |
   | After B6, fixed 1080p | 17.4 ms | 20.5 ms | 0.75 |
-  | After B6, dynamic resolution (G-budget) | 14.1 ms | 16.25 ms | mean 0.655, p5 0.606 |
+  | After B6, dynamic resolution (G-budget) | 14.1 ms | 16.2 ms | mean 0.658, p5 0.609 |
 
   - Fixed 1080p misses 16.6 ms on this GPU by 24 % at p95. What remains is the cost of tracing:
     `gi_trace` 5.3 ms, `di_candidates` 2.5, `di_reuse` 2.45. Dynamic resolution closes the gap.
   - The shader cost fell through radiance cache reuse of cells the camera has just reached, Russian
     roulette on dark NEE samples, and ReSTIR DI samples that carry their emitter's double-sidedness
     (rendering.md §4.2, §5.1).
-  - Memory peaks: 4.64 GiB in categories, 5.57 GiB device-local. Acceleration structures 1279.9 of
+  - Memory peaks: 4.55 GiB in categories, 5.44 GiB device-local. Acceleration structures 1279 of
     1280 MiB, geometry 941 of 1280, textures 1127 of 3072, transient targets 1298, staging 101.
 
 ## 3. Geometry Data (Cooker, schema bump)
@@ -413,7 +413,8 @@ the job system and its target is ≤ 0.3 ms CPU for 20k instances *(calibrate)*.
   an update in slot `N % 2` refits the structure built for frame `N − 2`, so "unchanged" is
   tracked per slot against that slot's last build. Timestamp data decides; the switch is not made
   without it.
-- **BLAS**: built at stream-in on async compute with `AllowCompaction`, then compacted once the
+- **BLAS**: built at stream-in on the graphics queue, as the copies are (§6.1), with
+  `AllowCompaction`, then compacted once the
   compacted-size query result is read back, two frames later (§10). Measured in B4 on RADV
   (RX 7900 XT, Mesa 26.3): Stress-7b's 41 BLAS shrink from 1812 MiB to 1203 MiB (−34%), and the
   AccelerationStructures category settles at 1222 MiB from 1832 MiB. A compacted copy coexists
@@ -432,8 +433,8 @@ the job system and its target is ≤ 0.3 ms CPU for 20k instances *(calibrate)*.
   coarser one, and its instances trace the finest LOD that exists. Rank and need use no view
   direction, so a turning camera still changes nothing (G-rotate).
   - The 8 GB and 12 GB tiers moved 256 MiB from Geometry to AccelerationStructures (1280 MiB each).
-    Under a 2 GiB budget, Stress-7b's `spin` peaks at 1380 MiB. At 1280 MiB, 0.6 wanted LODs are
-    missing on average over the walk, and 478 are evicted.
+    Under a 2 GiB budget, Stress-7b's `spin` peaks at 1380 MiB. At 1280 MiB the walk
+    evicts LODs, and now and then a wanted one waits for room.
 
 ## 6. Memory and Streaming (Charter §7.4, §20)
 
@@ -669,8 +670,8 @@ It now tests what the engine promises everywhere, and `apps/mirror0/perf.hpp` ho
 - **Render scale** is where a slower renderer shows, now that the frame time is held. GPUs that were
   measured have a floor for the mean scale (`ScaleFloor`, by vendor and device ID), about 10 % below
   the measurement. A new GPU is added by running the gate on it and recording its floor.
-- A GPU without a floor that misses the frame budget with its scale at the minimum of 0.5 is too slow
-  for the scene. The gate says so and does not fail.
+- A GPU without a floor is too slow for the scene if it misses the frame budget only through frames
+  at the minimum scale of 0.5. The gate says so and does not fail.
 - The A4 gate works the same way, at frame p50 ≤ 8 ms and 2 GiB.
 
 ### Optional kernel cache reclaim after local GPU tests
