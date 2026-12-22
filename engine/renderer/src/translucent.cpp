@@ -195,7 +195,8 @@ void Renderer::Impl::declareRefraction(rg::TextureId& translucent, bool reset) {
                                                   .translucent = storageSlot(c, t.layer),
                                                   .guide = storageSlot(c, t.guide),
                                                   .reflection = storageSlot(c, t.reflection),
-                                                  .anchor = storageSlot(c, t.anchorsOut)});
+                                                  .anchor = storageSlot(c, t.anchorsOut),
+                                                  .feedback = textureFeedbackAddress(c)});
                 c.commands().dispatch(groups[0], groups[1], 1);
             });
         pass.read(ids.scene, rg::Access::StorageRead, kCompute);
@@ -209,6 +210,7 @@ void Renderer::Impl::declareRefraction(rg::TextureId& translucent, bool reset) {
         r.guide = pass.write(r.guide, rg::Access::StorageWrite, kCompute);
         r.reflection = pass.write(r.reflection, rg::Access::StorageWrite, kCompute);
         r.anchorsOut = pass.write(r.anchorsOut, rg::Access::StorageWrite, kCompute);
+        writeTextureFeedback(pass);
     }
 
     r.historyIn = import(translucentHistory.at(historyParity), "translucent_history");

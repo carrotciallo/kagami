@@ -12,6 +12,7 @@
 #include <optional>
 #include <span>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace kagami::renderer {
@@ -29,6 +30,33 @@ struct UploadIds {
     std::vector<rg::BufferId> blasBuffers; ///< Only geometry inputs read by BLAS builds.
     std::vector<rg::TextureId> textures;   ///< Parallel to Impl::pendingImages.
 };
+
+void recordImageCopies(rhi::CommandList& commands, const PendingImage& p) {
+    for (const PendingImage::Upload& upload : p.uploads) {
+        commands.copyBufferToTexture(upload.staging, upload.offset, p.target, upload.mip);
+    }
+    for (std::uint32_t i = 0; i < p.keptMips; ++i) {
+        commands.copyTexture(p.source, p.sourceMip + i, p.target, p.targetMip + i);
+    }
+}
+
+/// Imports the staging, target and resize source of every queued image upload.
+void importImages(Renderer::Impl& r, std::vector<rg::BufferId>& stagings,
+                  std::vector<rg::TextureId>& targets, std::vector<rg::TextureId>& sources) {
+    for (const PendingImage& p : r.pendingImages) {
+        for (const rhi::BufferHandle staging : p.stagings) {
+            stagings.push_back(r.graph.importBuffer(staging, rg::ImportDesc{.name = "staging"}));
+        }
+        targets.push_back(r.graph.importTexture(p.target, rg::ImportDesc{.name = "image"}));
+        if (p.source.isValid()) {
+            // Published by an earlier frame (declarePublish).
+            sources.push_back(r.graph.importTexture(
+                p.source,
+                rg::ImportDesc{.state = {.access = rg::Access::SampledRead, .stages = kAllShaders},
+                               .name = "image_source"}));
+        }
+    }
+}
 
 [[nodiscard]] UploadIds declareCopies(Renderer::Impl& r) {
     UploadIds ids;
@@ -48,10 +76,8 @@ struct UploadIds {
         stagings.push_back(r.graph.importBuffer(p.staging, rg::ImportDesc{.name = "staging"}));
         ids.buffers.push_back(r.graph.importBuffer(p.target, rg::ImportDesc{.name = "mesh"}));
     }
-    for (const PendingImage& p : r.pendingImages) {
-        stagings.push_back(r.graph.importBuffer(p.staging, rg::ImportDesc{.name = "staging"}));
-        ids.textures.push_back(r.graph.importTexture(p.target, rg::ImportDesc{.name = "image"}));
-    }
+    std::vector<rg::TextureId> sources;
+    importImages(r, stagings, ids.textures, sources);
     auto pass = r.graph.addPass("upload", rhi::QueueType::Graphics, [&r](rg::PassContext& c) {
         for (const PendingBuffer& p : r.pendingBuffers) {
             if (p.staging.isValid()) {
@@ -59,13 +85,14 @@ struct UploadIds {
             }
         }
         for (const PendingImage& p : r.pendingImages) {
-            for (std::uint32_t mip = 0; mip < p.mipOffsets.size(); ++mip) {
-                c.commands().copyBufferToTexture(p.staging, p.mipOffsets[mip], p.target, mip);
-            }
+            recordImageCopies(c.commands(), p);
         }
     });
     for (const rg::BufferId staging : stagings) {
         pass.read(staging, rg::Access::TransferSrc);
+    }
+    for (const rg::TextureId source : sources) {
+        pass.read(source, rg::Access::TransferSrc);
     }
     for (rg::BufferId& b : ids.buffers) {
         b = pass.write(b, rg::Access::TransferDst);
@@ -90,6 +117,25 @@ struct UploadIds {
     return r.meshes.get(ref.mesh)->blas.at(ref.lod);
 }
 
+/// The scratch of this frame's BLAS builds. As a transient it would change the graph's memory
+/// plan, and a new plan waits for the GPU (RenderGraph::Impl::preparePhysical), so the LOD builds
+/// of a running scene get a buffer of their own. A scene load builds far more at once and may wait.
+[[nodiscard]] rg::BufferId declareBlasScratch(Renderer::Impl& r, std::uint64_t size) {
+    constexpr std::uint64_t kMaxOwnBytes = std::uint64_t{64} << 20U;
+    const rhi::BufferDesc desc{.size = size,
+                               .usage = rhi::BufferUsage::AccelerationStructureScratch,
+                               .category = rhi::MemoryCategory::AccelerationStructures,
+                               .debugName = "blas_scratch"};
+    r.device->destroyBuffer(std::exchange(r.blasScratch, {})); // of a frame that failed
+    if (size <= kMaxOwnBytes) {
+        if (const auto own = r.device->createBuffer(desc)) {
+            r.blasScratch = *own;
+            return r.graph.importBuffer(*own, rg::ImportDesc{.name = "blas_scratch"});
+        }
+    }
+    return r.graph.createBuffer(desc);
+}
+
 /// Builds the pending BLAS (Renderer::Impl::pendingBlas) and queries their compacted sizes.
 void declareBlasBuilds(Renderer::Impl& r, std::span<const rg::BufferId> buffers,
                        std::span<rg::AccelerationStructureId> structures) {
@@ -99,11 +145,7 @@ void declareBlasBuilds(Renderer::Impl& r, std::span<const rg::BufferId> buffers,
         const auto sizes = r.device->accelerationStructureSizes(blasLevel(r, ref).handle);
         scratchSize = alignUp(scratchSize + sizes.buildScratch, alignment);
     }
-    r.ids.blasScratch = r.graph.createBuffer(
-        rhi::BufferDesc{.size = scratchSize,
-                        .usage = rhi::BufferUsage::AccelerationStructureScratch,
-                        .category = rhi::MemoryCategory::AccelerationStructures,
-                        .debugName = "blas_scratch"});
+    r.ids.blasScratch = declareBlasScratch(r, scratchSize);
     auto pass = r.graph.addPass(
         "build_blas", rhi::QueueType::Graphics, [&r, alignment](rg::PassContext& c) {
             const rhi::BufferHandle scratch = c.buffer(r.ids.blasScratch);
@@ -228,11 +270,32 @@ Result<void> Renderer::Impl::flushUploads() {
         p.staging = {};
     }
     for (const PendingImage& p : pendingImages) {
-        device->destroyBuffer(p.staging);
+        releasePendingImage(p);
     }
     pendingImages.clear();
     // Retires the staging buffers, which returns their budget.
     return device->waitIdle();
+}
+
+void Renderer::Impl::releaseUploads() {
+    for (const PendingBuffer& p : pendingBuffers) {
+        device->destroyBuffer(p.staging);
+    }
+    for (const PendingImage& p : pendingImages) {
+        releasePendingImage(p);
+    }
+    pendingBuffers.clear();
+    pendingImages.clear();
+}
+
+void Renderer::Impl::releasePendingImage(const PendingImage& pending) {
+    for (const rhi::BufferHandle staging : pending.stagings) {
+        device->destroyBuffer(staging);
+    }
+    device->destroyTexture(pending.source);
+    if (ImageResource* image = images.get(pending.image)) {
+        image->uploadPending = false;
+    }
 }
 
 void Renderer::Impl::beginCompaction() {
@@ -301,6 +364,7 @@ void Renderer::Impl::commitBlas() {
     }
     compactQueue.insert(compactQueue.end(), pendingBlas.begin(), pendingBlas.end());
     pendingBlas.clear();
+    device->destroyBuffer(std::exchange(blasScratch, {}));
     for (const Compaction& compaction : compactions) {
         meshes.get(compaction.blas.mesh)->blas.at(compaction.blas.lod).state = BlasState::Built;
         device->destroyAccelerationStructure(compaction.source);

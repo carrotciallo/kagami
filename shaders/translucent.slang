@@ -418,7 +418,9 @@ void translucentResolveMain(uint3 id : SV_DispatchThreadID)
         gStorageTextures[gResolve.anchor][pixel] = float4(0.0);
         return;
     }
-    PathVertex x = primaryVertex(frame, visBufferSurface(frame, vis, pixel));
+    Surface surface = visBufferSurface(frame, vis, pixel);
+    writeTextureFeedback(frame, gResolve.feedback, surface, pixel);
+    PathVertex x = primaryVertex(frame, surface);
     float roughness = baseRoughness(x.lobes);
     // Rough glass shows its own surface: the anchor is x, which the surface motion tracks.
     float4 selfAnchor = refractionAnchor(frame, vis.x, x.position, true);

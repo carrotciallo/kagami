@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Cooked asset loading through the manifest, and frame-boundary hot reload.
+#include "texture_format.hpp"
+
 #include <kagami/core/binary_io.hpp>
 #include <kagami/core/log.hpp>
 #include <kagami/platform/system.hpp>
@@ -19,19 +21,6 @@
 
 namespace kagami::runtime {
 namespace {
-
-[[nodiscard]] rhi::Format formatOf(TextureFormat format) {
-    switch (format) {
-    case TextureFormat::Bc7Unorm:
-        return rhi::Format::Bc7Unorm;
-    case TextureFormat::Bc7Srgb:
-        return rhi::Format::Bc7Srgb;
-    case TextureFormat::Bc6hUfloat:
-        return rhi::Format::Bc6hUfloat;
-    }
-    KAGAMI_ASSERT(false, "unknown texture format");
-    return rhi::Format::Bc7Srgb;
-}
 
 [[nodiscard]] Hash128 hashOf(const cooked::ManifestEntry& entry) {
     return {.high = entry.contentHash[0], .low = entry.contentHash[1]};
@@ -102,14 +91,22 @@ Result<std::vector<std::byte>> AssetLibrary::readArtifact(const cooked::Manifest
     return bytes;
 }
 
-Result<renderer::ImageId> AssetLibrary::uploadImage(renderer::Renderer& renderer,
-                                                    const Guid& guid) {
+Result<renderer::ImageId> AssetLibrary::uploadImage(renderer::Renderer& renderer, const Guid& guid,
+                                                    bool stream) {
     const cooked::ManifestEntry* entry = manifest_.find(guid);
     if (entry == nullptr) {
         return makeError(ErrorCode::NotFound, "texture not in the manifest: " + toString(guid));
     }
     if (const auto it = images_.find(hashOf(*entry)); it != images_.end()) {
         return it->second;
+    }
+    if (stream && reader_) {
+        auto id = streamImage(renderer, *reader_, *entry);
+        if (!id) {
+            return std::unexpected(id.error());
+        }
+        images_.emplace(hashOf(*entry), *id);
+        return *id;
     }
     auto bytes = readArtifact(*entry, cooked::AssetType::Texture);
     if (!bytes) {
@@ -135,7 +132,7 @@ Result<renderer::ImageId> AssetLibrary::loadImage(renderer::Renderer& renderer, 
     if (const auto it = textures_.find(guid); it != textures_.end()) {
         return it->second.image;
     }
-    auto id = uploadImage(renderer, guid);
+    auto id = uploadImage(renderer, guid, false);
     if (!id) {
         return std::unexpected(id.error());
     }
@@ -250,7 +247,7 @@ AssetLibrary::uploadMaterials(renderer::Renderer& renderer,
             if (guid.isNull()) {
                 continue;
             }
-            auto id = uploadImage(renderer, guid);
+            auto id = uploadImage(renderer, guid, true);
             if (!id) {
                 return std::unexpected(id.error());
             }
@@ -448,7 +445,7 @@ Result<std::uint32_t> AssetLibrary::reload(renderer::Renderer& renderer) {
         if (entry == nullptr || hashOf(*entry) == texture.hash) {
             continue; // Removed from the cook (kept as is) or unchanged.
         }
-        auto replacement = uploadImage(renderer, guid);
+        auto replacement = uploadImage(renderer, guid, false);
         if (!replacement) {
             manifest_ = std::move(previousManifest);
             return std::unexpected(replacement.error());

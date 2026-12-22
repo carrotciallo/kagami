@@ -279,7 +279,7 @@ A recorded LLM-driven session (Claude over stdio, `kagami_mirror0 --offscreen --
 
 **Dependencies**: approved 2026-12-15 — `liburing` (MIT option; only the library sources are built).
 
-**Progress (2026-12-22)**: B0–B4 are merged (instance culling, two-phase Hi-Z, cluster LOD, BLAS compaction and LODs, TLAS residency). Next is B5 (streaming); its `AsyncReader` platform part is in (#213). Two blockers for the B6 budget gate: Stress-7b needs about 1.2 GiB of acceleration structures against the 1 GiB cap of the 8 GB tier, and its flat emitter table exceeds the staging budget (#251; two-level prototype behind `--two-level-emitters`, #262).
+**Progress (2026-12-22)**: B0–B4 are merged (instance culling, two-phase Hi-Z, cluster LOD, BLAS compaction and LODs, TLAS residency). B5 (streaming) is in progress: texture mips stream through `AsyncReader` (#213) within the Textures budget, and geometry pages are next. Two blockers for the B6 budget gate: Stress-7b needs about 1.2 GiB of acceleration structures against the 1 GiB cap of the 8 GB tier, and its flat emitter table exceeds the staging budget (#251; two-level prototype behind `--two-level-emitters`, #262).
 
 ---
 

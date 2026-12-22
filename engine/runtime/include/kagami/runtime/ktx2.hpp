@@ -36,4 +36,22 @@ struct Ktx2Image {
 /// Accepts only what writeKtx2 produces (formats above, 2D, no supercompression).
 [[nodiscard]] Result<Ktx2Image> readKtx2(std::span<const std::byte> bytes);
 
+/// Where each level lies in a KTX2 file, for reading levels on their own (texture streaming).
+struct Ktx2Level {
+    std::uint64_t offset = 0;
+    std::uint64_t length = 0;
+};
+struct Ktx2Layout {
+    TextureFormat format = TextureFormat::Bc7Unorm;
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    std::vector<Ktx2Level> levels; ///< Largest first.
+};
+/// Header and level index bytes of the longest chain (16384 x 16384, 15 levels).
+inline constexpr std::size_t kKtx2HeaderBytes = 80 + (15 * 24);
+/// Parses the first bytes of a file of `fileSize` bytes, as readKtx2 does; every level must lie
+/// inside the file.
+[[nodiscard]] Result<Ktx2Layout> readKtx2Layout(std::span<const std::byte> header,
+                                                std::uint64_t fileSize);
+
 } // namespace kagami::runtime

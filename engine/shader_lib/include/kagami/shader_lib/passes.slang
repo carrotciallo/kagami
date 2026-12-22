@@ -97,6 +97,7 @@ struct ResolveParams
     GBufferSlots gbuffer;
     SignalSlots signals;
     uint motion;
+    uint* feedback;
 };
 
 struct BsdfLutParams
@@ -495,6 +496,7 @@ struct TranslucentResolveParams
     uint reflection;
     uint anchor;
     uint padding;
+    uint* feedback;
 };
 
 struct TranslucentDenoiseParams

@@ -179,15 +179,17 @@ struct ResolveParams {
     GBufferSlots gbuffer;
     SignalSlots signals;
     std::uint32_t motion; ///< Rg32Float, pixels: rewritten from the analytic surface (docs/rendering.md §7.1)
+    DeviceAddress feedback; ///< Texture feedback (docs/geometry.md §6.3): one word per sampled slot, minimized; null while no image streams.
 };
 
 static_assert(kIsGpuPod<ResolveParams>);
-static_assert(sizeof(ResolveParams) == 64 && alignof(ResolveParams) == 8);
+static_assert(sizeof(ResolveParams) == 72 && alignof(ResolveParams) == 8);
 static_assert(offsetof(ResolveParams, frame) == 0);
 static_assert(offsetof(ResolveParams, visibility) == 8);
 static_assert(offsetof(ResolveParams, gbuffer) == 12);
 static_assert(offsetof(ResolveParams, signals) == 36);
 static_assert(offsetof(ResolveParams, motion) == 60);
+static_assert(offsetof(ResolveParams, feedback) == 64);
 static_assert(sizeof(ResolveParams) <= kPushConstantSize);
 
 struct BsdfLutParams {
@@ -943,10 +945,11 @@ struct TranslucentResolveParams {
     std::uint32_t reflection; ///< Storage slot of the reflection off the refracting surface and the chains it splits into, in exposed radiance; written at every pixel and added back after the denoiser, unfiltered.
     std::uint32_t anchor; ///< Storage slot of this frame's refraction anchors (Rgba32Float): object-space position of the first non-delta vertex the pixel shows and its instance + 1, positive behind a delta surface and negative for the refracting surface itself, 0 for none; written at every pixel.
     std::uint32_t padding;
+    DeviceAddress feedback; ///< Texture feedback (docs/geometry.md §6.3): one word per sampled slot, minimized; null while no image streams.
 };
 
 static_assert(kIsGpuPod<TranslucentResolveParams>);
-static_assert(sizeof(TranslucentResolveParams) == 32 && alignof(TranslucentResolveParams) == 8);
+static_assert(sizeof(TranslucentResolveParams) == 40 && alignof(TranslucentResolveParams) == 8);
 static_assert(offsetof(TranslucentResolveParams, frame) == 0);
 static_assert(offsetof(TranslucentResolveParams, visibility) == 8);
 static_assert(offsetof(TranslucentResolveParams, translucent) == 12);
@@ -954,6 +957,7 @@ static_assert(offsetof(TranslucentResolveParams, guide) == 16);
 static_assert(offsetof(TranslucentResolveParams, reflection) == 20);
 static_assert(offsetof(TranslucentResolveParams, anchor) == 24);
 static_assert(offsetof(TranslucentResolveParams, padding) == 28);
+static_assert(offsetof(TranslucentResolveParams, feedback) == 32);
 static_assert(sizeof(TranslucentResolveParams) <= kPushConstantSize);
 
 /// Temporal and spatial filtering of the refracting translucent layer (shaders/translucent_denoise.slang, docs/rendering.md §9.2).
@@ -1093,14 +1097,15 @@ inline constexpr std::array<reflect::FieldInfo, 6> kSignalSlotsFields{{
 }};
 inline constexpr reflect::TypeInfo kSignalSlotsInfo{.name = "SignalSlots", .size = 24, .alignment = 4, .fields = kSignalSlotsFields};
 
-inline constexpr std::array<reflect::FieldInfo, 5> kResolveParamsFields{{
+inline constexpr std::array<reflect::FieldInfo, 6> kResolveParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
     {.name = "visibility", .kind = reflect::FieldKind::UInt32, .offset = 8, .size = 4, .count = 0},
     {.name = "gbuffer", .kind = reflect::FieldKind::Struct, .offset = 12, .size = 24, .count = 0, .type = &kGBufferSlotsInfo},
     {.name = "signals", .kind = reflect::FieldKind::Struct, .offset = 36, .size = 24, .count = 0, .type = &kSignalSlotsInfo},
     {.name = "motion", .kind = reflect::FieldKind::UInt32, .offset = 60, .size = 4, .count = 0},
+    {.name = "feedback", .kind = reflect::FieldKind::Address, .offset = 64, .size = 8, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kResolveParamsInfo{.name = "ResolveParams", .size = 64, .alignment = 8, .fields = kResolveParamsFields};
+inline constexpr reflect::TypeInfo kResolveParamsInfo{.name = "ResolveParams", .size = 72, .alignment = 8, .fields = kResolveParamsFields};
 
 inline constexpr std::array<reflect::FieldInfo, 1> kBsdfLutParamsFields{{
     {.name = "luts", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
@@ -1489,7 +1494,7 @@ inline constexpr std::array<reflect::FieldInfo, 3> kTranslucentCompositeParamsFi
 }};
 inline constexpr reflect::TypeInfo kTranslucentCompositeParamsInfo{.name = "TranslucentCompositeParams", .size = 16, .alignment = 8, .fields = kTranslucentCompositeParamsFields};
 
-inline constexpr std::array<reflect::FieldInfo, 7> kTranslucentResolveParamsFields{{
+inline constexpr std::array<reflect::FieldInfo, 8> kTranslucentResolveParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
     {.name = "visibility", .kind = reflect::FieldKind::UInt32, .offset = 8, .size = 4, .count = 0},
     {.name = "translucent", .kind = reflect::FieldKind::UInt32, .offset = 12, .size = 4, .count = 0},
@@ -1497,8 +1502,9 @@ inline constexpr std::array<reflect::FieldInfo, 7> kTranslucentResolveParamsFiel
     {.name = "reflection", .kind = reflect::FieldKind::UInt32, .offset = 20, .size = 4, .count = 0},
     {.name = "anchor", .kind = reflect::FieldKind::UInt32, .offset = 24, .size = 4, .count = 0},
     {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 28, .size = 4, .count = 0},
+    {.name = "feedback", .kind = reflect::FieldKind::Address, .offset = 32, .size = 8, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kTranslucentResolveParamsInfo{.name = "TranslucentResolveParams", .size = 32, .alignment = 8, .fields = kTranslucentResolveParamsFields};
+inline constexpr reflect::TypeInfo kTranslucentResolveParamsInfo{.name = "TranslucentResolveParams", .size = 40, .alignment = 8, .fields = kTranslucentResolveParamsFields};
 
 inline constexpr std::array<reflect::FieldInfo, 19> kTranslucentDenoiseParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
