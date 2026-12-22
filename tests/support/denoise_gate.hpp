@@ -90,11 +90,12 @@ inline void
 runTemporal(rhi::Device& device, renderer::Renderer& r, renderer::FrameTarget target,
             std::uint32_t frames, const std::function<renderer::FrameDesc(std::uint32_t)>& sceneAt,
             const std::function<renderer::Readback(std::uint32_t)>& readbacksAt,
-            const std::function<void(std::uint32_t, const renderer::FrameReadback&)>& onReadback) {
+            const std::function<void(std::uint32_t, const renderer::FrameReadback&)>& onReadback,
+            std::uint32_t firstFrameIndex = 0) {
     for (std::uint32_t i = 0; i < frames; ++i) {
         unwrap(device.beginFrame(), "beginFrame");
         renderer::FrameDesc frame = sceneAt(i);
-        frame.frameIndex = i;
+        frame.frameIndex = firstFrameIndex + i;
         frame.resetHistory = i == 0;
         frame.accumulation = renderer::Accumulation::Temporal;
         target.readbacks = readbacksAt(i);
