@@ -83,9 +83,11 @@ Result<Planes> opponentPlanes(const Image& image, std::size_t count) {
                                                            const std::uint8_t>;
                     const double value =
                         static_cast<double>(samples[(i * 3) + c]) / (kBytes ? 255.0 : 1.0);
-                    if (!kBytes && (!std::isfinite(value) || value < 0.0 || value > 1.0)) {
-                        return makeError(ErrorCode::InvalidArgument,
-                                         "FLIP: float RGB must be finite and in [0, 1]");
+                    if constexpr (!kBytes) {
+                        if (!std::isfinite(value) || value < 0.0 || value > 1.0) {
+                            return makeError(ErrorCode::InvalidArgument,
+                                             "FLIP: float RGB must be finite and in [0, 1]");
+                        }
                     }
                     rgb[c] = linearize(value, image.encoding);
                 }

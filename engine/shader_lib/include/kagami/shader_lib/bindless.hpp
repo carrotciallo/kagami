@@ -30,7 +30,9 @@ inline constexpr std::uint32_t kBindingStorageTextures3D = 6;
 inline constexpr std::uint32_t kMaxSampledTextures = 16384;
 inline constexpr std::uint32_t kMaxSamplers = 256;
 inline constexpr std::uint32_t kMaxStorageTextures = 4096;
-inline constexpr std::uint32_t kMaxAccelerationStructures = 1024;
+/// Only top-level structures take slots: two per frame in flight, plus retiring ones while they
+/// grow. Intel's Windows driver reports an update-after-bind limit of 16 (issue #231).
+inline constexpr std::uint32_t kMaxAccelerationStructures = 16;
 /// Capacity of each 3D array.
 inline constexpr std::uint32_t kMaxTextures3D = 256;
 
