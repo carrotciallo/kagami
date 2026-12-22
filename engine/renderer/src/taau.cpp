@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <variant>
 
@@ -45,6 +46,15 @@ constexpr double kProportional = 0.8;
 constexpr double kIntegral = 0.2;
 constexpr double kIntegralLimit = 1.0;
 constexpr float kMinScale = 0.5F;
+
+/// Readbacks at the internal extent, which upscaled frames do not offer.
+constexpr Readback kInternalReadbacks = Readback::Motion | Readback::Visibility | Readback::Depth;
+
+/// Whether FitMemory may lower the scale of this frame: only frames that TAAU can render.
+[[nodiscard]] bool fitScales(const FrameDesc& frame, const FrameTarget& target) {
+    return frame.accumulation == Accumulation::Temporal && !frame.rayReconstruction &&
+           !has(target.readbacks, kInternalReadbacks | Readback::Denoiser);
+}
 
 /// Device ticks the graphics queue spent on a frame's passes. Not the span from the first pass to
 /// the last: async work may start while the queue still runs the previous frame.
@@ -129,16 +139,64 @@ void Renderer::Impl::updateJitter(const FrameDesc& frame, Readback readbacks,
     }
 }
 
+std::optional<Taau> Renderer::Impl::resolveUpscaling(const FrameDesc& frame,
+                                                     const FrameTarget& target) {
+    if (const auto* taau = std::get_if<Taau>(&frame.upscaling)) {
+        return *taau;
+    }
+    if (std::holds_alternative<NoUpscale>(frame.upscaling) || !fitScales(frame, target)) {
+        return std::nullopt;
+    }
+    if (fitExtent != target.extent) {
+        fitExtent = target.extent;
+        fitSteps = kNativeFitSteps;
+    }
+    if (fitSteps == kNativeFitSteps) {
+        return std::nullopt;
+    }
+    return Taau{.renderScale = static_cast<float>(fitSteps) / static_cast<float>(kNativeFitSteps)};
+}
+
+bool Renderer::Impl::lowerFitScale(const FrameDesc& frame, const FrameTarget& target) {
+    if (!std::holds_alternative<FitMemory>(frame.upscaling) || !fitScales(frame, target) ||
+        fitSteps == kNativeFitSteps / 2) {
+        return false;
+    }
+    --fitSteps;
+    return true;
+}
+
+Result<void> Renderer::Impl::ensureTaauHistory() {
+    if (taauHistory[0].texture.isValid()) {
+        return {};
+    }
+    taauValid = false;
+    auto next = allocateHistoryTextures<2>(*device, [&](std::size_t) {
+        return rhi::TextureDesc{.width = nativeExtent.width,
+                                .height = nativeExtent.height,
+                                .format = rhi::Format::Rgba16Float,
+                                .usage = rhi::TextureUsage::Storage | rhi::TextureUsage::Sampled,
+                                .category = rhi::MemoryCategory::TransientTargets,
+                                .debugName = "taau_history"};
+    });
+    if (!next) {
+        return std::unexpected(next.error());
+    }
+    taauHistory = *next;
+    return {};
+}
+
 Result<void> Renderer::Impl::beginUpscaling(const FrameDesc& frame,
                                             const FrameTarget& frameTarget) {
     const platform::Extent target = frameTarget.extent;
     nativeExtent = target;
     frameExtent = target;
     jitter = {};
-    upscaled = std::holds_alternative<Taau>(frame.upscaling);
+    const std::optional<Taau> upscaling = resolveUpscaling(frame, frameTarget);
+    upscaled = upscaling.has_value();
     std::uint32_t phases = 8;
     if (upscaled) {
-        const Taau& taau = std::get<Taau>(frame.upscaling);
+        const Taau& taau = *upscaling;
         if (std::isnan(taau.renderScale) || taau.renderScale < kMinScale ||
             taau.renderScale > 1.0F) {
             return makeError(ErrorCode::InvalidArgument, "TAAU render scale must be in [0.5, 1]");
@@ -150,9 +208,7 @@ Result<void> Renderer::Impl::beginUpscaling(const FrameDesc& frame,
         if (frame.accumulation != Accumulation::Temporal) {
             return makeError(ErrorCode::InvalidArgument, "TAAU needs Temporal accumulation");
         }
-        const Readback internal = Readback::Motion | Readback::Visibility | Readback::Depth;
-        if ((static_cast<std::uint8_t>(frameTarget.readbacks) &
-             static_cast<std::uint8_t>(internal)) != 0) {
+        if (has(frameTarget.readbacks, kInternalReadbacks)) {
             return makeError(ErrorCode::InvalidArgument,
                              "internal-resolution readbacks need NoUpscale");
         }
@@ -170,29 +226,6 @@ Result<void> Renderer::Impl::beginUpscaling(const FrameDesc& frame,
                              (static_cast<double>(frameExtent.width) * frameExtent.height);
         phases = std::clamp(static_cast<std::uint32_t>(std::lround(8.0 * ratio)), 8U, 32U);
         taauMaxHistory = static_cast<float>(std::max(16U, phases));
-        if (!taauHistory[0].texture.isValid() || taauExtent.width != target.width ||
-            taauExtent.height != target.height) {
-            taauValid = false;
-            taauExtent = {};
-            if (auto drained = drainRetired(*device, retireHistoryTextures(*device, taauHistory));
-                !drained) {
-                return drained;
-            }
-            auto next = allocateHistoryTextures<2>(*device, [&](std::size_t) {
-                return rhi::TextureDesc{.width = target.width,
-                                        .height = target.height,
-                                        .format = rhi::Format::Rgba16Float,
-                                        .usage =
-                                            rhi::TextureUsage::Storage | rhi::TextureUsage::Sampled,
-                                        .category = rhi::MemoryCategory::TransientTargets,
-                                        .debugName = "taau_history"};
-            });
-            if (!next) {
-                return std::unexpected(next.error());
-            }
-            taauHistory = *next;
-            taauExtent = target;
-        }
     }
     if (!upscaled) {
         dynamicResolution = {};

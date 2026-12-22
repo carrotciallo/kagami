@@ -102,7 +102,9 @@ never share a granularity page.
 
 The physical resources are cached: if the next frame produces the same layout (descriptor,
 offset, block size) for a slot, they are reused; otherwise the old ones are retired through the
-RHI's deferred destruction. Aliasing savings (sum of sizes vs. block size) are reported per
+RHI's deferred destruction. A plan that needs new blocks allocates those of every slot at once, so
+a budget too small for them fails `execute()` before anything is submitted. `releaseTransients()`
+retires all blocks for a caller about to allocate other memory of the category. Aliasing savings (sum of sizes vs. block size) are reported per
 compile.
 
 RHI additions: memory requirements for a `TextureDesc` / `BufferDesc`, memory blocks

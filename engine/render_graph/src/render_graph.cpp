@@ -200,6 +200,12 @@ void RenderGraph::reset() {
     d.compiled = false;
 }
 
+void RenderGraph::releaseTransients() {
+    for (SlotCache& slot : impl_->slots) {
+        impl_->releaseSlot(slot);
+    }
+}
+
 std::uint32_t RenderGraph::Impl::addResource(Resource resource) {
     resources.push_back(resource);
     return static_cast<std::uint32_t>(resources.size() - 1);

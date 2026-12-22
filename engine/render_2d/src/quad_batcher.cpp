@@ -215,23 +215,25 @@ std::vector<rg::TextureId> QuadBatcher::uploadGlyphs(rg::RenderGraph& graph, rg:
     for (const AtlasUpload& upload : glyphs_->uploads()) {
         rg::TextureId& target = targets[upload.page];
         if (!target.isValid()) {
-            Page& page = pages_[upload.page];
+            const Page& page = pages_[upload.page];
             target = graph.importTexture(
                 page.texture,
                 {.state = page.written ? kPageRead : rg::ResourceState{}, .name = "ui_glyph_page"});
-            page.written = true;
         }
-        copies_.push_back({.offset = offset, .target = target, .rect = upload.rect});
+        copies_.push_back(
+            {.offset = offset, .page = upload.page, .target = target, .rect = upload.rect});
         offset += upload.rgba.size();
     }
-    glyphs_->clearUploads();
     auto pass = graph.addPass(
         "ui_glyph_upload", rhi::QueueType::Graphics, [this, buffer](rg::PassContext& c) {
             for (const Copy& copy : copies_) {
                 c.commands().copyBufferToTextureRegion(
                     c.buffer(buffer), copy.offset, c.texture(copy.target), 0, copy.rect.x,
                     copy.rect.y, copy.rect.width, copy.rect.height);
+                pages_[copy.page].written = true;
             }
+            // Only now: a frame that fails before this pass records declares the uploads again.
+            glyphs_->clearUploads();
         });
     pass.read(buffer, rg::Access::TransferSrc);
     std::erase_if(targets, [](rg::TextureId id) { return !id.isValid(); });

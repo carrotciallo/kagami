@@ -100,10 +100,12 @@ Phase 7b enforces the 8 GB total under VMA caps. The Mirror-0 Rgba32F `direct`, 
 `history` targets are removed.
 
 Persistent sets (reservoirs and accumulation history, denoiser, TAAU, refraction histories, fog
-volumes, sky LUTs, radiance cache) are allocated all or nothing (#96 A13). A resize first retires
-the old set and drains the device, so the replacement needs one set inside the category budget,
-not two. A failed allocation retires the partial set and clears the set's extent, so the next
-frame allocates again at any extent, including the previous one.
+volumes, sky LUTs, radiance cache) are allocated all or nothing (#96 A13). When the native or the
+allocated internal extent changes, the renderer first retires everything of the old extents, the
+graph's transient blocks included, and drains the device once (`releaseExtentTargets`, #278). A
+resize then needs one extent's targets inside the category budget, not the new histories next to
+the old blocks. A failed allocation retires the partial set, so the next frame allocates again at
+any extent, including the previous one.
 
 An accumulation mode switch needs one mode's targets, like a resize (#119). A Temporal frame
 releases the Mean/Converge history, and a Mean or Converge frame releases the denoiser set;
@@ -1495,6 +1497,16 @@ How the jittered and unjittered matrices are used:
     the queue's passes, which the frame time of the gates counts: A4 uses 7.7 ms for a median of
     8 ms, G-budget (geometry.md §9) 14.25 ms for a p95 of 16.6 ms.
 - **Fixed scales**: `Taau` without a budget, as quality presets.
+- **Fit to memory** (`FitMemory`; #278), which the Mirror-0 window uses: native resolution without
+  TAAU while its targets fit the `TransientTargets` budget, else TAAU at the highest scale that
+  does, in steps of 1/16 down to 0.5.
+  - The renderer finds the scale by trying. A frame that runs out of memory has submitted nothing
+    yet, because the graph allocates the blocks of every frame slot before the first submission; it
+    is declared again at the next scale.
+  - A new target extent starts again at native resolution. At the same extent the scale only
+    falls.
+  - The Mirror-0 scene at Low and the 8 GB tier: 2048×1152 is native, 2304×1296 renders at 0.875,
+    2560×1536 at 0.75 and 3840×2160 at 0.5.
 
 **Gate T**: static views, and a moving 60-frame dolly, at each scale below, against a native
 Converge reference. Static views are measured at frame 32; moving views per frame, at p95 ≤ the

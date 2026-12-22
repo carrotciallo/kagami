@@ -27,7 +27,9 @@ struct TextFixture : BundledFonts {
     std::unique_ptr<render_2d::GlyphAtlas> atlas;
     std::unique_ptr<render_2d::QuadBatcher> batcher;
 
-    explicit TextFixture(const render_2d::GlyphAtlasDesc& desc = {}) {
+    explicit TextFixture(const render_2d::GlyphAtlasDesc& desc = {},
+                         const rhi::DeviceDesc& deviceDesc = {})
+        : f(deviceDesc) {
         atlas = std::make_unique<render_2d::GlyphAtlas>(fonts, *jobs, desc);
         batcher = value(render_2d::QuadBatcher::create(*f.device, KAGAMI_SHADER_DIR, atlas.get()),
                         "QuadBatcher::create");

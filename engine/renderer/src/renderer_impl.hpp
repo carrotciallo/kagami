@@ -262,22 +262,30 @@ struct Renderer::Impl {
     /// lightKey() of every light of the same two frames: which ones LightRecord::changed marks.
     std::vector<std::uint64_t> historyLightKeys;
     std::vector<std::uint64_t> frameLightKeys;
-    platform::Extent historyExtent;
+    /// Extents the graph blocks and every extent-dependent history below were allocated for.
+    /// releaseExtentTargets() retires them together when a frame needs others.
+    struct TargetExtents {
+        platform::Extent internal;
+        platform::Extent native;
+        bool operator==(const TargetExtents&) const = default;
+    } targetExtents;
     std::array<HistoryTexture, 2> history{}; ///< Rgba32Float ping-pong.
     std::uint32_t historyParity = 0;
     /// Created by the first Temporal frame; denoiserValid when the previous frame wrote them.
     std::array<std::array<HistoryTexture, kDenoiserTextureCount>, 2> denoiser{};
     platform::Extent rrExtent{};
-    platform::Extent denoiserExtent;
-    bool denoiserValid = false;
     /// Of the denoiser, up to kDenoiserWarmFrames.
     std::uint32_t framesSinceReset = kDenoiserWarmFrames;
     /// TAAU (taau.cpp): native ping-pong histories, created by the first upscaled frame;
     /// taauValid when the previous frame wrote taauHistory[historyParity].
     bool taauValid = false;
-    bool upscaled = false; ///< This frame runs TAAU.
+    bool denoiserValid = false; ///< The previous frame wrote the denoiser's histories.
+    bool upscaled = false;      ///< This frame runs TAAU.
     std::array<HistoryTexture, 2> taauHistory{};
-    platform::Extent taauExtent;
+    /// FitMemory: the render scale in sixteenths, 16 for native without TAAU, and the target extent
+    /// it was found for.
+    std::uint32_t fitSteps = kNativeFitSteps;
+    platform::Extent fitExtent;
     /// Translucent denoiser (translucent.cpp, §9.2): ping-pong history (Rgba32Float: rgb, history
     /// length), refracting instance per pixel (R32Uint) and refraction anchor per pixel
     /// (Rgba32Float, TranslucentResolveParams::anchor), created by the first frame with a
@@ -285,7 +293,6 @@ struct Renderer::Impl {
     std::array<HistoryTexture, 2> translucentHistory{};
     std::array<HistoryTexture, 2> translucentInstances{};
     std::array<HistoryTexture, 2> translucentAnchors{};
-    platform::Extent translucentExtent;
     /// Per instance (float), for translucentGainCapacity instances; valid with translucentValid.
     HistoryBuffer translucentGain;
     std::uint32_t translucentGainCapacity = 0;
@@ -530,8 +537,11 @@ struct Renderer::Impl {
     /// Declares the upload and BLAS passes for pending resources and imports every BLAS.
     /// Returns the BLAS versions the TLAS build reads.
     [[nodiscard]] Result<std::span<const rg::AccelerationStructureId>> declareUploads();
-    /// Reservoir histories (recreated on resize), plus the denoiser's textures for a Temporal frame
-    /// (`withDenoiser`) or the accumulation history otherwise.
+    /// Retires the graph's transients and every history of targetExtents, and drains them, before
+    /// anything is allocated for the new extents: a resize then needs one extent's targets (#278).
+    [[nodiscard]] Result<void> releaseExtentTargets();
+    /// Reservoir histories, plus the denoiser's textures for a Temporal frame (`withDenoiser`) or
+    /// the accumulation history otherwise.
     [[nodiscard]] Result<void> ensureHistory(platform::Extent extent, bool withDenoiser);
     [[nodiscard]] Result<void> createReservoirHistory(platform::Extent extent);
     [[nodiscard]] Result<void> ensureRadianceCache();
@@ -599,6 +609,12 @@ private:
     void readGuides(rg::PassBuilder& pass) const;
     [[nodiscard]] Result<void> prepareFrameHistories(const FrameDesc& frame);
     void declareRayReconstruction(const CameraDesc& camera, bool reset);
+    [[nodiscard]] Result<void> ensureTaauHistory();
+    /// The TAAU setting of this frame, or null for native resolution without it.
+    [[nodiscard]] std::optional<Taau> resolveUpscaling(const FrameDesc& frame,
+                                                       const FrameTarget& target);
+    /// After an OutOfMemory frame: whether FitMemory has a lower scale to retry at, now selected.
+    [[nodiscard]] bool lowerFitScale(const FrameDesc& frame, const FrameTarget& target);
     /// TAAU (taau.cpp): picks this frame's extents and jitter, before writeScene().
     void updateJitter(const FrameDesc& frame, Readback readbacks, std::uint32_t phases);
     [[nodiscard]] Result<void> beginUpscaling(const FrameDesc& frame,
@@ -631,6 +647,10 @@ private:
         DisplayTransform transform;
         std::uint64_t acesAddress = 0;
     };
+    /// Allocates, declares and submits the frame at the extents beginUpscaling() picked. A failure
+    /// before the submission leaves nothing that a second call in the same device frame repeats.
+    [[nodiscard]] Result<void> drawFrame(const FrameDesc& frame, const FrameTarget& target,
+                                         const OutputSetup& output, std::uint32_t slotIndex);
     /// Validates the target, sizes the denoiser readback and resolves the display transform
     /// and AcesParams.
     [[nodiscard]] Result<OutputSetup> prepareOutput(const FrameDesc& frame,

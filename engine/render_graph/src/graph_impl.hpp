@@ -209,6 +209,9 @@ struct RenderGraph::Impl {
     // execute() steps (execute.cpp).
     Result<void> preparePhysical(SlotCache& slot);
     [[nodiscard]] bool cacheMatches(const SlotCache& slot) const;
+    /// Allocates a block for every slot without one: the plan of one frame is normally that of the
+    /// next, so a budget that cannot hold them all fails now, before anything is submitted.
+    Result<void> createBlocks();
     Result<void> createPhysical(SlotCache& slot);
     /// Retires the slot's placed resources and keeps its memory block.
     void releaseEntries(SlotCache& slot) const;

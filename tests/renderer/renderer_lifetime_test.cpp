@@ -44,6 +44,31 @@ constexpr platform::Extent kExtent{.width = 64, .height = 64};
     return used(device, category);
 }
 
+/// The TransientTargets bytes that survive a resize: everything but the graph blocks and the
+/// histories of the target's extent, which a resize releases before it allocates (#278). Measured
+/// on an idle renderer that has not rendered yet, by failing a frame at `extent`, whose first
+/// history must need more than 4 MiB.
+[[nodiscard]] std::uint64_t persistentBytes(const RendererFixture& f,
+                                            const renderer::FrameDesc& frame,
+                                            platform::Extent extent, std::uint64_t budget) {
+    constexpr auto kCategory = rhi::MemoryCategory::TransientTargets;
+    constexpr std::uint64_t kCache =
+        (std::uint64_t{gpu::kCacheSlots} * (sizeof(gpu::CacheSlot) + sizeof(gpu::CacheStaging))) +
+        (std::uint64_t{gpu::kLightMixCells} * sizeof(std::uint32_t));
+    constexpr std::uint64_t kMargin = 4U << 20U;
+    const auto before = used(*f.device, kCategory);
+    const auto pressure = value(f.device->createBuffer({.size = budget - before - kCache - kMargin,
+                                                        .usage = rhi::BufferUsage::Storage,
+                                                        .category = kCategory}),
+                                "leave room for the radiance cache only");
+    const auto pressureBytes = used(*f.device, kCategory) - before;
+    const auto failed = failFrame(*f.device, *f.renderer, frame,
+                                  {.extent = extent, .readbacks = Readback::Display}, kCategory);
+    f.device->destroyBuffer(pressure);
+    unwrap(f.device->waitIdle(), "release the probe's pressure");
+    return failed - pressureBytes;
+}
+
 /// The error code of a call that must fail.
 [[nodiscard]] ErrorCode failure(const Result<void>& result) {
     REQUIRE_FALSE(result.has_value());
@@ -60,7 +85,7 @@ TEST_CASE("A13: radiance cache creation retries after the staging allocation fai
         (std::uint64_t{gpu::kLightMixCells} * sizeof(std::uint32_t));
     constexpr std::uint64_t kCacheStaging =
         std::uint64_t{gpu::kCacheSlots} * sizeof(gpu::CacheStaging);
-    constexpr std::uint64_t kMargin = 8U << 20U;
+    constexpr std::uint64_t kMargin = 16U << 20U; // The targets of a 64x64 frame fit in it.
     auto budgets = rhi::kDefaultMemoryBudgets;
     budgets.at(static_cast<std::size_t>(kCategory)) = kCacheTable + kCacheStaging + kMargin;
     auto device = createDevice({.memoryBudgets = budgets});
@@ -93,19 +118,20 @@ TEST_CASE("A13: radiance cache creation retries after the staging allocation fai
 
 TEST_CASE("A13: accumulation retries after the second history texture fails" *
           doctest::test_suite("gpu-smoke")) {
-    // A Mean resize retires the old reservoirs and accumulation history, drains, allocates the
-    // new reservoirs and then the history pair. The budget leaves room for one history texture.
+    // A Mean resize retires the old targets, drains, allocates the new reservoirs and then the
+    // history pair. The budget leaves room for one history texture.
     // (A mode switch cannot trigger this any more: since #119 a Mean frame first releases the
     // denoiser set, which frees more than the pair needs.)
     constexpr auto kCategory = rhi::MemoryCategory::TransientTargets;
-    constexpr std::uint64_t kBudget = 96U << 20U;
-    constexpr platform::Extent kResized{.width = 96, .height = 96};
+    constexpr std::uint64_t kBudget = 192U << 20U;
+    constexpr platform::Extent kResized{.width = 512, .height = 512};
     auto budgets = rhi::kDefaultMemoryBudgets;
     budgets.at(static_cast<std::size_t>(kCategory)) = kBudget;
     const RendererFixture f({.memoryBudgets = budgets});
     const auto camera = cameraAt({0.0, 0.0, 2.0});
     const renderer::FrameDesc frame{
         .camera = camera, .previousCamera = camera, .accumulation = renderer::Accumulation::Mean};
+    const auto persistent = persistentBytes(f, frame, kResized, kBudget);
     (void)f.render(frame, {.extent = kExtent, .readbacks = Readback::Display},
                    rhi::kFramesInFlight);
     unwrap(f.device->waitIdle(), "finish the mean frames");
@@ -143,24 +169,23 @@ TEST_CASE("A13: accumulation retries after the second history texture fails" *
         unwrap(f.device->waitIdle(), "retire the probes");
         return bytes;
     };
-    const auto retired = bytesOf(kExtent, true) + bytesOf(kExtent, false);
     const auto reservoirs = bytesOf(kResized, true);
     const auto textureBytes = bytesOf(kResized, false) / 2;
     // Free after the drain and the new reservoirs: one and a half history textures.
     const auto baseline = used(*f.device, kCategory);
-    const auto free = reservoirs + textureBytes + (textureBytes / 2) - retired;
-    REQUIRE(reservoirs + textureBytes > retired);
-    REQUIRE(kBudget > baseline + free);
-    const auto pressure = value(f.device->createBuffer({.size = kBudget - baseline - free,
+    const auto free = reservoirs + textureBytes + (textureBytes / 2);
+    REQUIRE(persistent + free > baseline);
+    REQUIRE(kBudget > persistent + free);
+    const auto pressure = value(f.device->createBuffer({.size = kBudget - persistent - free,
                                                         .usage = rhi::BufferUsage::Storage,
                                                         .category = kCategory}),
                                 "leave room for only one accumulation texture");
-    const auto constrained = used(*f.device, kCategory);
+    const auto pressureBytes = used(*f.device, kCategory) - baseline;
 
     const renderer::FrameTarget resized{.extent = kResized, .readbacks = Readback::Display};
     const auto failed = failFrame(*f.device, *f.renderer, frame, resized, kCategory);
-    // The old sets are gone and the new reservoirs stay; the partial pair does not.
-    CHECK(failed == constrained - retired + reservoirs);
+    // The old targets are gone and the new reservoirs stay; the partial pair does not.
+    CHECK(failed == persistent + pressureBytes + reservoirs);
     CHECK(failFrame(*f.device, *f.renderer, frame, resized, kCategory) == failed);
 
     f.device->destroyBuffer(pressure);
@@ -189,7 +214,8 @@ TEST_CASE("A13: history sets roll back a partial allocation and retry" *
     }
 
     const bool fog = group == Group::Fog;
-    constexpr std::uint64_t kBudget = 128U << 20U;
+    const bool resize = group == Group::Taau || group == Group::Reservoirs;
+    constexpr std::uint64_t kBudget = 768U << 20U;
     const auto category =
         fog ? rhi::MemoryCategory::Textures : rhi::MemoryCategory::TransientTargets;
     auto budgets = rhi::kDefaultMemoryBudgets;
@@ -221,12 +247,13 @@ TEST_CASE("A13: history sets roll back a partial allocation and retry" *
     }
     constexpr renderer::FrameTarget kInitial{.extent = kExtent, .readbacks = Readback::Display};
     const auto initialFrame = frame;
+    constexpr platform::Extent kLarge{.width = 1024, .height = 1024};
+    const auto persistent = resize ? persistentBytes(f, frame, kLarge, kBudget) : 0;
     // Every frame slot holds its graph block and readback buffer before the budget is pinned.
     (void)f.render(frame, kInitial, rhi::kFramesInFlight);
     unwrap(f.device->waitIdle(), "finish warmup");
 
     const auto baseline = used(*f.device, category);
-    constexpr platform::Extent kLarge{.width = 256, .height = 256};
     std::uint64_t firstBytes = 0;
     if (group == Group::Reservoirs) {
         const auto probe =
@@ -261,14 +288,18 @@ TEST_CASE("A13: history sets roll back a partial allocation and retry" *
     unwrap(f.device->waitIdle(), "retire the probe");
     const std::uint64_t fit = fog ? 2U : 1U;
     const auto headroom = (fit * firstBytes) + (firstBytes / 2);
-    REQUIRE(kBudget > baseline + headroom);
-    const auto pressure = value(f.device->createBuffer({.size = kBudget - baseline - headroom,
+    // What the failing frame allocates next to.
+    const auto kept = resize ? persistent : baseline;
+    REQUIRE(kept + headroom >= baseline);
+    REQUIRE(kBudget > kept + headroom);
+    const auto pressure = value(f.device->createBuffer({.size = kBudget - kept - headroom,
                                                         .usage = rhi::BufferUsage::Storage,
                                                         .category = category}),
                                 "leave budget for only part of the set");
     const auto constrained = used(*f.device, category);
-    REQUIRE(kBudget - constrained >= fit * firstBytes);
-    REQUIRE(kBudget - constrained < (fit + 1) * firstBytes);
+    const auto free = kBudget - kept - (constrained - baseline);
+    REQUIRE(free >= fit * firstBytes);
+    REQUIRE(free < (fit + 1) * firstBytes);
 
     auto target = kInitial;
     switch (group) {
@@ -294,7 +325,7 @@ TEST_CASE("A13: history sets roll back a partial allocation and retry" *
 
     // Back at the previous extent, the retired set must be allocated again rather than pass the
     // extent check with stale handles.
-    if (group == Group::Taau || group == Group::Reservoirs) {
+    if (resize) {
         CHECK(f.render(initialFrame, kInitial).display.size() ==
               std::size_t{kExtent.width} * kExtent.height);
     }

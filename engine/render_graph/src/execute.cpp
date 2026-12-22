@@ -5,12 +5,14 @@
 #include "graph_impl.hpp"
 
 #include <kagami/core/assert.hpp>
+#include <kagami/core/error.hpp>
 #include <kagami/core/profile.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cstring>
 #include <type_traits>
+#include <utility>
 
 namespace kagami::rg {
 
@@ -131,8 +133,12 @@ Result<void> RenderGraph::Impl::preparePhysical(SlotCache& slot) {
         if (auto idle = device->waitIdle(); !idle) {
             return idle;
         }
-        if (auto created = createPhysical(slot); !created) {
-            releaseSlot(slot);
+        auto created = createBlocks();
+        if (created) {
+            created = createPhysical(slot);
+        }
+        if (!created) {
+            std::ranges::for_each(slots, [&](SlotCache& s) { releaseSlot(s); });
             return created;
         }
     }
@@ -153,11 +159,14 @@ Result<void> RenderGraph::Impl::preparePhysical(SlotCache& slot) {
     return {};
 }
 
-Result<void> RenderGraph::Impl::createPhysical(SlotCache& slot) {
+Result<void> RenderGraph::Impl::createBlocks() {
     if (plan.transients.empty()) {
         return {};
     }
-    if (!slot.block.isValid()) {
+    for (SlotCache& slot : slots) {
+        if (slot.block.isValid()) {
+            continue;
+        }
         auto block = device->createMemoryBlock(
             rhi::MemoryBlockDesc{.size = plan.blockBytes,
                                  .memoryTypeBits = plan.memoryTypeBits,
@@ -170,6 +179,10 @@ Result<void> RenderGraph::Impl::createPhysical(SlotCache& slot) {
         slot.size = plan.blockBytes;
         slot.memoryTypeBits = plan.memoryTypeBits;
     }
+    return {};
+}
+
+Result<void> RenderGraph::Impl::createPhysical(SlotCache& slot) {
     for (const TransientPlacement& placement : plan.transients) {
         const Resource& r = resources[placement.resource];
         const rhi::MemoryPlacement where{.block = slot.block, .offset = placement.offset};
@@ -333,7 +346,13 @@ Result<void> RenderGraph::execute() {
     for (std::uint32_t b = 0; b < d.plan.batches.size(); ++b) {
         auto signal = d.submitBatch(*this, slot, b);
         if (!signal) {
-            return std::unexpected(signal.error());
+            // Earlier batches may already run, so the frame cannot be retried like one whose
+            // allocations failed: do not report that error's code.
+            Error error = signal.error();
+            if (error.code == ErrorCode::OutOfMemory) {
+                error.code = ErrorCode::Internal;
+            }
+            return std::unexpected(std::move(error));
         }
         d.batchSignals.push_back(*signal);
     }

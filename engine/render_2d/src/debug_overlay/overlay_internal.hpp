@@ -33,6 +33,7 @@ struct DebugOverlay::Impl {
     struct Copy {
         std::uint64_t offset = 0;
         rg::TextureId target;
+        ImTextureData* source = nullptr;
         ImTextureRect rect{};
     };
 

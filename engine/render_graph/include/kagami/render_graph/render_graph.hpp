@@ -286,6 +286,9 @@ public:
 
     /// Starts a new frame declaration; keeps container capacity and cached transients.
     void reset();
+    /// Retires the cached transients of every frame slot, for a caller that is about to allocate
+    /// other memory of their category (a resize). Device::waitIdle() then refunds them.
+    void releaseTransients();
 
     /// Transient resources live for this frame only and may share memory. Names and descriptor
     /// strings must stay valid until execute() returns.

@@ -21,9 +21,9 @@ inline bool retireHistoryTextures(rhi::Device& device, std::span<HistoryTexture>
     return live;
 }
 
-/// Lets the old set's retirement complete before its replacement is charged. A resize then
-/// needs one set inside the category budget, not two (#96 A13, #119). Replacements happen on
-/// resizes and mode switches only, so the drain does not reach the steady state.
+/// Lets the old set's retirement complete before the other mode's set is charged: an accumulation
+/// mode switch then needs one set inside the category budget, not two (#119). Resizes go through
+/// Renderer::Impl::releaseExtentTargets().
 [[nodiscard]] inline Result<void> drainRetired(rhi::Device& device, bool retired) {
     if (!retired) {
         return {};

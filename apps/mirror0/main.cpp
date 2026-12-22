@@ -573,6 +573,7 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
         return std::unexpected(frame.error());
     }
     v.fly.apply(v.world.camera(), *frame, platform::monotonicNanoseconds());
+    frame->upscaling = renderer::FitMemory{};
     frame->giRate = options.giRate;
     frame->subsurface = options.subsurface;
     frame->ultraTransmission = options.ultraTransmission;
