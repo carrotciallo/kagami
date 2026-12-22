@@ -3,6 +3,7 @@
 
 // Menu-only frames with text: the bundled fonts, a glyph atlas and a quad batcher.
 
+#include "bundled_fonts.hpp"
 #include "renderer_fixtures.hpp"
 
 #include <kagami/core/jobs.hpp>
@@ -12,11 +13,7 @@
 #include <doctest/doctest.h>
 
 #include <array>
-#include <cstddef>
 #include <cstdint>
-#include <filesystem>
-#include <fstream>
-#include <iterator>
 #include <memory>
 #include <span>
 #include <string>
@@ -24,25 +21,13 @@
 
 namespace kagami::test {
 
-struct TextFixture {
+struct TextFixture : BundledFonts {
     RendererFixture f;
-    std::vector<std::vector<std::byte>> fontFiles;
-    render_2d::FontLibrary fonts;
-    std::vector<render_2d::FontId> chain;
     std::unique_ptr<JobSystem> jobs = value(JobSystem::create({}), "JobSystem::create");
     std::unique_ptr<render_2d::GlyphAtlas> atlas;
     std::unique_ptr<render_2d::QuadBatcher> batcher;
 
     explicit TextFixture(const render_2d::GlyphAtlasDesc& desc = {}) {
-        for (const char* name : {"NotoSans-Regular.ttf", "NotoSansArabic-Regular.ttf",
-                                 "NotoSansHebrew-Regular.ttf", "NotoSansSC-Regular.otf"}) {
-            std::ifstream file(std::filesystem::path(KAGAMI_FONT_DIR) / name, std::ios::binary);
-            REQUIRE_MESSAGE(file.good(), "missing font " << name);
-            const std::vector<char> chars{std::istreambuf_iterator<char>(file), {}};
-            const auto bytes = std::as_bytes(std::span(chars));
-            fontFiles.emplace_back(bytes.begin(), bytes.end());
-            chain.push_back(value(fonts.addFont(fontFiles.back()), "addFont"));
-        }
         atlas = std::make_unique<render_2d::GlyphAtlas>(fonts, *jobs, desc);
         batcher = value(render_2d::QuadBatcher::create(*f.device, KAGAMI_SHADER_DIR, atlas.get()),
                         "QuadBatcher::create");

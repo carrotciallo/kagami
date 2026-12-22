@@ -1,0 +1,516 @@
+{
+  "defaultLocale": "en",
+  "locales": {
+    "en": {
+      "title": "Settings",
+      "subtitle": "Changes apply immediately",
+      "music": "Music volume",
+      "effects": "Effects volume",
+      "hdr": "HDR output",
+      "motion": "Motion blur",
+      "name": "Player name",
+      "secret": "Online password",
+      "back": "Back",
+      "apply": "Apply",
+      "save": "Saved game",
+      "body": "The lantern hums as the glass bends its light across the floor. Rotate the prism until all three colors meet, then hold still: the room remembers.",
+      "mixed": "Version 2.4 (build 1187) supports العربية, עברית and 简体中文 in one line."
+    },
+    "zh": {
+      "title": "设置",
+      "subtitle": "更改立即生效",
+      "music": "音乐音量",
+      "effects": "音效音量",
+      "hdr": "HDR 输出",
+      "motion": "动态模糊",
+      "name": "玩家名称",
+      "secret": "在线密码",
+      "back": "返回",
+      "apply": "应用",
+      "save": "存档",
+      "body": "灯笼轻声作响，玻璃把光线折到地面上。转动棱镜，直到三种颜色重合，然后保持不动：房间会记住这一切。",
+      "mixed": "版本 2.4（1187 号构建）在同一行支持 English、العربية 和 עברית。"
+    },
+    "ar": {
+      "title": "الإعدادات",
+      "subtitle": "تُطبَّق التغييرات فورًا",
+      "music": "مستوى الموسيقى",
+      "effects": "مستوى المؤثرات",
+      "hdr": "إخراج HDR",
+      "motion": "ضبابية الحركة",
+      "name": "اسم اللاعب",
+      "secret": "كلمة المرور",
+      "back": "رجوع",
+      "apply": "تطبيق",
+      "save": "لعبة محفوظة",
+      "body": "يهمس الفانوس بينما يثني الزجاج ضوءه على الأرض. أدر المنشور حتى تلتقي الألوان الثلاثة، ثم اثبت: الغرفة تتذكر.",
+      "mixed": "الإصدار 2.4 (البنية 1187) يدعم English و简体中文 وעברית في سطر واحد."
+    },
+    "he": {
+      "title": "הגדרות",
+      "subtitle": "השינויים חלים מיד",
+      "music": "עוצמת המוזיקה",
+      "effects": "עוצמת האפקטים",
+      "hdr": "פלט HDR",
+      "motion": "טשטוש תנועה",
+      "name": "שם השחקן",
+      "secret": "סיסמה",
+      "back": "חזרה",
+      "apply": "החלה",
+      "save": "משחק שמור",
+      "body": "הפנס מזמזם כשהזכוכית מכופפת את אורו על הרצפה. סובבו את המנסרה עד ששלושת הצבעים ייפגשו, ואז עמדו במקום: החדר זוכר.",
+      "mixed": "גרסה 2.4 (מבנה 1187) תומכת ב-English, العربية ו-简体中文 בשורה אחת."
+    }
+  },
+  "root": {
+    "kind": "box",
+    "id": "root",
+    "children": [
+      {
+        "kind": "box",
+        "id": "settings",
+        "style": {
+          "padding": 24,
+          "gap": 14,
+          "absolute": {
+            "x": 48,
+            "y": 48,
+            "width": 500,
+            "height": 624
+          }
+        },
+        "paint": {
+          "fill": "#101820D8",
+          "radius": 14,
+          "border": "#5B7A96",
+          "borderWidth": 1
+        },
+        "children": [
+          {
+            "kind": "text",
+            "id": "title",
+            "textKey": "title",
+            "textSize": 34,
+            "textColor": "#E8EEF4"
+          },
+          {
+            "kind": "text",
+            "id": "subtitle",
+            "textKey": "subtitle",
+            "textSize": 14,
+            "textColor": "#9FB2C4"
+          },
+          {
+            "kind": "box",
+            "id": "music.row",
+            "style": {
+              "direction": "row",
+              "gap": 16,
+              "crossAlign": "center"
+            },
+            "children": [
+              {
+                "kind": "text",
+                "id": "music.label",
+                "textKey": "music",
+                "textSize": 18,
+                "textColor": "#E8EEF4",
+                "style": {
+                  "grow": 1
+                }
+              },
+              {
+                "kind": "slider",
+                "id": "music",
+                "width": 200,
+                "height": 22,
+                "value": 0.7,
+                "paint": {
+                  "accent": "#3FA7FF"
+                }
+              }
+            ]
+          },
+          {
+            "kind": "box",
+            "id": "effects.row",
+            "style": {
+              "direction": "row",
+              "gap": 16,
+              "crossAlign": "center"
+            },
+            "children": [
+              {
+                "kind": "text",
+                "id": "effects.label",
+                "textKey": "effects",
+                "textSize": 18,
+                "textColor": "#E8EEF4",
+                "style": {
+                  "grow": 1
+                }
+              },
+              {
+                "kind": "slider",
+                "id": "effects",
+                "width": 200,
+                "height": 22,
+                "value": 0.25,
+                "paint": {
+                  "accent": "#3FA7FF"
+                }
+              }
+            ]
+          },
+          {
+            "kind": "box",
+            "id": "hdr.row",
+            "style": {
+              "direction": "row",
+              "gap": 16,
+              "crossAlign": "center"
+            },
+            "children": [
+              {
+                "kind": "text",
+                "id": "hdr.label",
+                "textKey": "hdr",
+                "textSize": 18,
+                "textColor": "#E8EEF4",
+                "style": {
+                  "grow": 1
+                }
+              },
+              {
+                "kind": "toggle",
+                "id": "hdr",
+                "width": 48,
+                "height": 26,
+                "value": 1,
+                "paint": {
+                  "accent": "#3FA7FF"
+                }
+              }
+            ]
+          },
+          {
+            "kind": "box",
+            "id": "motion.row",
+            "style": {
+              "direction": "row",
+              "gap": 16,
+              "crossAlign": "center"
+            },
+            "children": [
+              {
+                "kind": "text",
+                "id": "motion.label",
+                "textKey": "motion",
+                "textSize": 18,
+                "textColor": "#E8EEF4",
+                "style": {
+                  "grow": 1
+                }
+              },
+              {
+                "kind": "toggle",
+                "id": "motion",
+                "width": 48,
+                "height": 26,
+                "value": 0,
+                "paint": {
+                  "accent": "#3FA7FF"
+                }
+              }
+            ]
+          },
+          {
+            "kind": "box",
+            "id": "name.row",
+            "style": {
+              "direction": "row",
+              "gap": 16,
+              "crossAlign": "center"
+            },
+            "children": [
+              {
+                "kind": "text",
+                "id": "name.label",
+                "textKey": "name",
+                "textSize": 18,
+                "textColor": "#E8EEF4",
+                "style": {
+                  "grow": 1
+                }
+              },
+              {
+                "kind": "text_field",
+                "id": "name",
+                "width": 200,
+                "height": 34,
+                "text": "Prism 棱镜",
+                "style": {
+                  "padding": 5
+                }
+              }
+            ]
+          },
+          {
+            "kind": "box",
+            "id": "secret.row",
+            "style": {
+              "direction": "row",
+              "gap": 16,
+              "crossAlign": "center"
+            },
+            "children": [
+              {
+                "kind": "text",
+                "id": "secret.label",
+                "textKey": "secret",
+                "textSize": 18,
+                "textColor": "#E8EEF4",
+                "style": {
+                  "grow": 1
+                }
+              },
+              {
+                "kind": "text_field",
+                "id": "secret",
+                "width": 200,
+                "height": 34,
+                "purpose": "password",
+                "text": "lantern",
+                "style": {
+                  "padding": 5
+                }
+              }
+            ]
+          },
+          {
+            "kind": "list",
+            "id": "saves",
+            "height": 64,
+            "rowHeight": 32,
+            "style": {
+              "grow": 1
+            },
+            "paint": {
+              "fill": "#0A1016C0",
+              "radius": 6
+            },
+            "children": [
+              {
+                "kind": "text",
+                "id": "save0",
+                "textKey": "save",
+                "textSize": 16,
+                "textColor": "#E8EEF4",
+                "style": {
+                  "padding": 5
+                }
+              },
+              {
+                "kind": "text",
+                "id": "save1",
+                "textKey": "save",
+                "textSize": 16,
+                "textColor": "#E8EEF4",
+                "style": {
+                  "padding": 5
+                }
+              },
+              {
+                "kind": "text",
+                "id": "save2",
+                "textKey": "save",
+                "textSize": 16,
+                "textColor": "#E8EEF4",
+                "style": {
+                  "padding": 5
+                }
+              },
+              {
+                "kind": "text",
+                "id": "save3",
+                "textKey": "save",
+                "textSize": 16,
+                "textColor": "#E8EEF4",
+                "style": {
+                  "padding": 5
+                }
+              },
+              {
+                "kind": "text",
+                "id": "save4",
+                "textKey": "save",
+                "textSize": 16,
+                "textColor": "#E8EEF4",
+                "style": {
+                  "padding": 5
+                }
+              },
+              {
+                "kind": "text",
+                "id": "save5",
+                "textKey": "save",
+                "textSize": 16,
+                "textColor": "#E8EEF4",
+                "style": {
+                  "padding": 5
+                }
+              },
+              {
+                "kind": "text",
+                "id": "save6",
+                "textKey": "save",
+                "textSize": 16,
+                "textColor": "#E8EEF4",
+                "style": {
+                  "padding": 5
+                }
+              },
+              {
+                "kind": "text",
+                "id": "save7",
+                "textKey": "save",
+                "textSize": 16,
+                "textColor": "#E8EEF4",
+                "style": {
+                  "padding": 5
+                }
+              }
+            ]
+          },
+          {
+            "kind": "box",
+            "id": "actions",
+            "style": {
+              "direction": "row",
+              "gap": 16,
+              "mainAlign": "end"
+            },
+            "children": [
+              {
+                "kind": "button",
+                "id": "back",
+                "textKey": "back",
+                "width": 120,
+                "height": 40,
+                "textSize": 18
+              },
+              {
+                "kind": "button",
+                "id": "apply",
+                "textKey": "apply",
+                "width": 120,
+                "height": 40,
+                "textSize": 18,
+                "textColor": "#FFFFFF",
+                "paint": {
+                  "fill": "#1F6FC0"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": "box",
+        "id": "dark",
+        "style": {
+          "padding": 20,
+          "gap": 8,
+          "absolute": {
+            "x": 580,
+            "y": 48,
+            "width": 628,
+            "height": 304
+          }
+        },
+        "paint": {
+          "fill": "#0B0F14F0",
+          "radius": 14
+        },
+        "children": [
+          {
+            "kind": "text",
+            "id": "dark.mixed",
+            "textKey": "mixed",
+            "textSize": 18,
+            "textColor": "#FFFFFF"
+          },
+          {
+            "kind": "text",
+            "id": "dark.12",
+            "textKey": "body",
+            "textSize": 12,
+            "textColor": "#FFFFFF"
+          },
+          {
+            "kind": "text",
+            "id": "dark.16",
+            "textKey": "body",
+            "textSize": 16,
+            "textColor": "#FFFFFF"
+          },
+          {
+            "kind": "text",
+            "id": "dark.24",
+            "textKey": "body",
+            "textSize": 20,
+            "textColor": "#FFFFFF"
+          }
+        ]
+      },
+      {
+        "kind": "box",
+        "id": "light",
+        "style": {
+          "padding": 20,
+          "gap": 8,
+          "absolute": {
+            "x": 580,
+            "y": 368,
+            "width": 628,
+            "height": 304
+          }
+        },
+        "paint": {
+          "fill": "#F4F1EAFF",
+          "radius": 14
+        },
+        "children": [
+          {
+            "kind": "text",
+            "id": "light.mixed",
+            "textKey": "mixed",
+            "textSize": 18,
+            "textColor": "#101010"
+          },
+          {
+            "kind": "text",
+            "id": "light.12",
+            "textKey": "body",
+            "textSize": 12,
+            "textColor": "#101010"
+          },
+          {
+            "kind": "text",
+            "id": "light.16",
+            "textKey": "body",
+            "textSize": 16,
+            "textColor": "#101010"
+          },
+          {
+            "kind": "text",
+            "id": "light.24",
+            "textKey": "body",
+            "textSize": 20,
+            "textColor": "#101010"
+          }
+        ]
+      }
+    ]
+  }
+}

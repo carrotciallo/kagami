@@ -285,7 +285,10 @@ The message handler reads composition strings through one function pointer that 
 
 Node kinds: `box`, `text`, `image`, `button`, `toggle`, `slider`, `text_field`, `list` (virtualized
 rows) and `scroll`. Layout is an in-house flexbox subset: row or column, padding, gap,
-main/cross alignment, `grow`, min/max size and absolute overlay. It runs once per dirty subtree.
+main/cross alignment, `grow`, min/max size and absolute overlay. It runs once per dirty subtree. A node
+without a width or height takes that of its text or of its children in flow; `list` and `scroll` nodes
+need a size, `grow` or stretching. Right-to-left locales align their text to the right, but rows are not
+mirrored.
 Units are logical pixels times the window's content scale (`ResizeEvent::scale`). Snapping to
 whole pixels happens after scaling, so 1 px borders stay sharp.
 
@@ -379,8 +382,8 @@ a private headless compositor, never the live desktop.
 | G-ime | mock compositor with `zwp_text_input_manager_v3` sending preedit, commit and delete sequences; headless sway with a scripted `input-method-v2` client when available; IMM32 under Wine with injected `WM_IME_*` messages (§5.3) | field contents and caret match the expected sequence; cursor rectangle and surrounding text are sent; the live Hyprland check is opt-in |
 | G-ui | layout, hit testing, focus, gamepad navigation, MCP `ui_describe`/`ui_activate`, replay | unit tests pass; a UI-driven replay matches its recorded hashes |
 | G-strip | release build | a CTest in release builds scans every built executable and library with a CMake script (`file(STRINGS)`), so it runs on Linux and MSVC alike: no `ImGui` or `imgui` strings. Other builds run it on the apps, where it must find ImGui |
-| G-budget | 5,000 quads and 2,000 glyphs at 1440p | stages 7+8 ≤ 0.2 ms on RX 7900 XT *(calibrate)*, inside rendering.md §12's 1.3 ms post line plus RFC 0001's 1.5 ms ceiling |
-| VLM | UI composition and CJK/RTL text captures in SDR, plus false-color HDR captures | no visible artifacts |
+| G-budget | `renderer.gpu.perf`: 5,000 rounded quads that cover the frame once and 2,000 glyphs at 24 px, over a lit frame at 1440p, without validation | median GPU time of stages 7+8 ≤ 0.15 ms on RX 7900 XT (measured 0.099: 0.065 for stage 7, 0.034 for stage 8, which takes 0.021 without UI), inside rendering.md §12's 1.3 ms post line plus RFC 0001's 1.5 ms ceiling. Other GPUs report their time until they have a limit |
+| VLM | `ui_gallery_gpu_test.cpp` (opt-in): a settings screen and text specimens over the Mirror-0 room in English, Chinese, Arabic and Hebrew at content scale 1.5, in SDR and as false color of the HDR10 output | no visible artifacts. Passed 2026-12-22, after the first captures showed that boxes ignored the size of their content (§6.2) |
 
 ## 9. Milestones
 
