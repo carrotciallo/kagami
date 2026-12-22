@@ -6,7 +6,6 @@
 
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -20,7 +19,6 @@ namespace kagami::render_2d {
 namespace {
 
 constexpr rhi::Format kTargetFormat = rhi::Format::Rgba16Float;
-constexpr std::uint64_t kMinBufferBytes = std::uint64_t{64} << 10U;
 constexpr std::size_t kMaxQuads =
     std::size_t{rhi::kMaxMeshTaskGroupsX} * std::size_t{gpu::kUiQuadsPerGroup};
 constexpr std::size_t kMaxClips = std::size_t{1} << 24U; // UiQuad::kindClip bits 8-31
@@ -64,9 +62,6 @@ QuadBatcher::create(rhi::Device& device, std::string_view shaderDirectory, Glyph
 }
 
 QuadBatcher::~QuadBatcher() {
-    for (const FrameBuffer& frame : frames_) {
-        device_->destroyBuffer(frame.buffer);
-    }
     for (const Page& page : pages_) {
         device_->destroyTexture(page.texture);
     }
@@ -188,26 +183,6 @@ void QuadBatcher::textOutline(const TextLayout& layout, float x, float y, std::u
     }
 }
 
-Result<void> QuadBatcher::reserve(std::uint64_t size) {
-    FrameBuffer& frame = frames_.at(device_->frameIndex() % frames_.size());
-    if (frame.capacity >= size) {
-        return {};
-    }
-    const std::uint64_t capacity = std::bit_ceil(std::max(size, kMinBufferBytes));
-    auto buffer = device_->createBuffer(
-        rhi::BufferDesc{.size = capacity,
-                        .usage = rhi::BufferUsage::Storage | rhi::BufferUsage::TransferSrc,
-                        .location = rhi::MemoryLocation::Upload,
-                        .category = rhi::MemoryCategory::Staging,
-                        .debugName = "ui_quads"});
-    if (!buffer) {
-        return std::unexpected(buffer.error());
-    }
-    device_->destroyBuffer(frame.buffer);
-    frame = {.buffer = *buffer, .capacity = capacity};
-    return {};
-}
-
 Result<void> QuadBatcher::createPages() {
     while (glyphs_ != nullptr && pages_.size() < glyphs_->pageCount()) {
         auto texture = device_->createTexture(
@@ -272,13 +247,14 @@ Result<rg::TextureId> QuadBatcher::record(rg::RenderGraph& graph, rg::TextureId 
     for (const AtlasUpload& upload : uploads) {
         size += upload.rgba.size();
     }
-    if (const auto reserved = reserve(size); !reserved) {
+    const auto reserved = uploads_.reserve(size);
+    if (!reserved) {
         return std::unexpected(reserved.error());
     }
     if (const auto created = createPages(); !created) {
         return std::unexpected(created.error());
     }
-    const rhi::BufferHandle frameBuffer = frames_.at(device_->frameIndex() % frames_.size()).buffer;
+    const rhi::BufferHandle frameBuffer = *reserved;
     std::span<std::byte> mapped = device_->mappedBytes(frameBuffer);
     const auto append = [&mapped](std::span<const std::byte> bytes) {
         std::ranges::copy(bytes, mapped.begin());

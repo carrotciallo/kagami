@@ -3,6 +3,7 @@
 // Scalar layout, row-major matrices; the C++ mirror is the .hpp of the same name.
 
 static const uint kUiQuadsPerGroup = 32u;
+static const uint kUiTrianglesPerGroup = 42u;
 static const uint kUiSolid = 0u;
 static const uint kUiImage = 1u;
 static const uint kUiRounded = 2u;
@@ -36,4 +37,23 @@ struct UiParams
     uint2 extent;
     uint quadCount;
     uint sampler;
+};
+
+struct UiVertex
+{
+    float2 position;
+    float2 uv;
+    uint color;
+};
+
+struct UiTriangleParams
+{
+    UiVertex* vertices;
+    uint* indices;
+    UiClip clip;
+    uint2 extent;
+    uint triangleCount;
+    uint texture;
+    uint sampler;
+    uint padding;
 };

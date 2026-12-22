@@ -144,8 +144,8 @@ fractional edges. Rounded rectangles use an exact SDF.
 `ui_quads` is one mesh-shader draw per frame. Each workgroup takes 32 quads and emits 128
 vertices and 64 triangles, so the RHI gains no vertex-input draw. Quads and clip rectangles come from
 one upload buffer per frame in flight by buffer device address; it grows to the largest frame. All
-textures are bindless, so the whole UI is one draw (up to 2,097,120 quads, the mesh-workgroup limit). Dear ImGui's triangle lists (§7) use a second mesh shader in the same
-pass with 42 triangles per workgroup.
+textures are bindless, so the whole UI is one draw (up to 2,097,120 quads, the mesh-workgroup limit). Dear
+ImGui's triangle lists (§7) use a second mesh shader in a pass of their own.
 
 ### 3.3 Images
 
@@ -350,11 +350,21 @@ application does so yet; the tests do.
   the ImGui sources are not compiled.
 - The backend lives in `engine/render_2d/src/debug_overlay/`. `kagami_add_module` globs `src/`
   recursively, so it excludes that directory the same way it excludes `src/win32/` and
-  `src/linux/`, and the overlay target adds it back. The backend sends ImGui's draw lists to the
-  §3.2 triangle mesh shader in Stage 7, maps platform events to ImGui IO, and uses `setTextInput`
-  for ImGui text fields.
-- Apps guard overlay use with `#if KAGAMI_DEBUG_OVERLAY`. Public headers contain no ImGui types.
-- First users: Mirror-0 frame stats and the Phase 7b residency counters.
+  `src/linux/`, and the overlay target adds it back.
+- **Drawing**: `DebugOverlay::record()` adds a Stage 7 pass that clears `UIColorAndAlpha` or keeps the
+  UI already in it. `ui_triangles` is one mesh draw per ImGui draw command, with 42 triangles per
+  workgroup; the fragment shader discards outside the command's clip rectangle. Colors are decoded
+  from sRGB and blended in linear light like the UI, without the text weight remap, so overlay text
+  looks slightly bolder than in other ImGui applications. The font atlas is created, updated and
+  destroyed as ImGui asks, so a new content scale re-renders its glyphs.
+- **Input**: `push()` maps platform events to ImGui and reports the presses, scrolls and text its
+  windows take. Releases and pointer motion always pass on to the application, so nothing stays
+  held. ImGui text fields go through `setTextInput`; they show no preedit, only committed text.
+- **Interface**: the public header contains no ImGui types. It offers the widgets its users need:
+  windows, sections, text, two-column tables, line graphs and a text field. ImGui's files, shell
+  commands and demo windows are compiled out.
+- Apps guard overlay use with `#if KAGAMI_DEBUG_OVERLAY`. The first user is Mirror-0: in a window, F3
+  shows frame times, GPU passes (with a name filter), memory and the Phase 7b residency counters.
 
 ## 8. Gates
 
@@ -368,7 +378,7 @@ a private headless compositor, never the live desktop.
 | G-layout | paragraph layout and UAX #14 | `LineBreakTest.txt` passes; bidi line reorder cases; caret and hit-test round trips |
 | G-ime | mock compositor with `zwp_text_input_manager_v3` sending preedit, commit and delete sequences; headless sway with a scripted `input-method-v2` client when available; IMM32 under Wine with injected `WM_IME_*` messages (§5.3) | field contents and caret match the expected sequence; cursor rectangle and surrounding text are sent; the live Hyprland check is opt-in |
 | G-ui | layout, hit testing, focus, gamepad navigation, MCP `ui_describe`/`ui_activate`, replay | unit tests pass; a UI-driven replay matches its recorded hashes |
-| G-strip | release build | a CTest in release builds scans every built executable and library with a CMake script (`file(STRINGS)`), so it runs on Linux and MSVC alike: no `ImGui` or `imgui` strings |
+| G-strip | release build | a CTest in release builds scans every built executable and library with a CMake script (`file(STRINGS)`), so it runs on Linux and MSVC alike: no `ImGui` or `imgui` strings. Other builds run it on the apps, where it must find ImGui |
 | G-budget | 5,000 quads and 2,000 glyphs at 1440p | stages 7+8 ≤ 0.2 ms on RX 7900 XT *(calibrate)*, inside rendering.md §12's 1.3 ms post line plus RFC 0001's 1.5 ms ceiling |
 | VLM | UI composition and CJK/RTL text captures in SDR, plus false-color HDR captures | no visible artifacts |
 

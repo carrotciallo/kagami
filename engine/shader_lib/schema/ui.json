@@ -3,7 +3,8 @@
   "name": "ui",
   "namespace": "kagami::gpu",
   "doc": [
-    "Quads of the UI batcher (docs/ui.md §3) and the push constants of shaders/ui_quads.slang.",
+    "Quads of the UI batcher (docs/ui.md §3) and triangles of the debug overlay (§7), with the push",
+    "constants of shaders/ui_quads.slang and shaders/ui_triangles.slang.",
     "Positions are framebuffer pixels from the top-left corner."
   ],
   "cpp_includes": [
@@ -19,6 +20,12 @@
       "type": "uint32",
       "value": 32,
       "doc": "Quads one mesh workgroup emits (128 vertices, 64 triangles)."
+    },
+    {
+      "name": "kUiTrianglesPerGroup",
+      "type": "uint32",
+      "value": 42,
+      "doc": "Triangles one mesh workgroup emits (126 vertices)."
     },
     {
       "name": "kUiSolid",
@@ -142,6 +149,64 @@
         {
           "name": "quadCount",
           "type": "uint32"
+        },
+        {
+          "name": "sampler",
+          "type": "uint32"
+        }
+      ]
+    },
+    {
+      "name": "UiVertex",
+      "gpu": true,
+      "fields": [
+        {
+          "name": "position",
+          "type": "float2"
+        },
+        {
+          "name": "uv",
+          "type": "float2"
+        },
+        {
+          "name": "color",
+          "type": "uint32",
+          "doc": "sRGB with straight alpha, red in the low byte; multiplies the texture."
+        }
+      ]
+    },
+    {
+      "name": "UiTriangleParams",
+      "gpu": true,
+      "push_constant": true,
+      "fields": [
+        {
+          "name": "vertices",
+          "type": "address",
+          "pointee": "UiVertex"
+        },
+        {
+          "name": "indices",
+          "type": "address",
+          "pointee": "uint",
+          "doc": "Three per triangle."
+        },
+        {
+          "name": "clip",
+          "type": "UiClip"
+        },
+        {
+          "name": "extent",
+          "type": "uint2"
+        },
+        {
+          "name": "triangleCount",
+          "type": "uint32"
+        },
+        {
+          "name": "texture",
+          "type": "uint32",
+          "doc": "gSampledTextures slot."
         },
         {
           "name": "sampler",

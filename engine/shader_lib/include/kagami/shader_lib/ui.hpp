@@ -3,7 +3,8 @@
 // clang-format off
 #pragma once
 
-// Quads of the UI batcher (docs/ui.md §3) and the push constants of shaders/ui_quads.slang.
+// Quads of the UI batcher (docs/ui.md §3) and triangles of the debug overlay (§7), with the push
+// constants of shaders/ui_quads.slang and shaders/ui_triangles.slang.
 // Positions are framebuffer pixels from the top-left corner.
 
 #include <kagami/core/reflection.hpp>
@@ -18,6 +19,8 @@ namespace kagami::gpu {
 
 /// Quads one mesh workgroup emits (128 vertices, 64 triangles).
 inline constexpr std::uint32_t kUiQuadsPerGroup = 32U;
+/// Triangles one mesh workgroup emits (126 vertices).
+inline constexpr std::uint32_t kUiTrianglesPerGroup = 42U;
 /// Quad kinds, UiQuad::kindClip bits 0-7.
 inline constexpr std::uint32_t kUiSolid = 0U;
 inline constexpr std::uint32_t kUiImage = 1U;
@@ -80,6 +83,41 @@ static_assert(offsetof(UiParams, quadCount) == 24);
 static_assert(offsetof(UiParams, sampler) == 28);
 static_assert(sizeof(UiParams) <= kPushConstantSize);
 
+struct UiVertex {
+    Float2 position;
+    Float2 uv;
+    std::uint32_t color; ///< sRGB with straight alpha, red in the low byte; multiplies the texture.
+};
+
+static_assert(kIsGpuPod<UiVertex>);
+static_assert(sizeof(UiVertex) == 20 && alignof(UiVertex) == 4);
+static_assert(offsetof(UiVertex, position) == 0);
+static_assert(offsetof(UiVertex, uv) == 8);
+static_assert(offsetof(UiVertex, color) == 16);
+
+struct UiTriangleParams {
+    DeviceAddress vertices;
+    DeviceAddress indices; ///< Three per triangle.
+    UiClip clip;
+    UInt2 extent;
+    std::uint32_t triangleCount;
+    std::uint32_t texture; ///< gSampledTextures slot.
+    std::uint32_t sampler;
+    std::uint32_t padding;
+};
+
+static_assert(kIsGpuPod<UiTriangleParams>);
+static_assert(sizeof(UiTriangleParams) == 56 && alignof(UiTriangleParams) == 8);
+static_assert(offsetof(UiTriangleParams, vertices) == 0);
+static_assert(offsetof(UiTriangleParams, indices) == 8);
+static_assert(offsetof(UiTriangleParams, clip) == 16);
+static_assert(offsetof(UiTriangleParams, extent) == 32);
+static_assert(offsetof(UiTriangleParams, triangleCount) == 40);
+static_assert(offsetof(UiTriangleParams, texture) == 44);
+static_assert(offsetof(UiTriangleParams, sampler) == 48);
+static_assert(offsetof(UiTriangleParams, padding) == 52);
+static_assert(sizeof(UiTriangleParams) <= kPushConstantSize);
+
 namespace reflection {
 
 inline constexpr std::array<reflect::FieldInfo, 2> kUiClipFields{{
@@ -109,11 +147,32 @@ inline constexpr std::array<reflect::FieldInfo, 5> kUiParamsFields{{
 }};
 inline constexpr reflect::TypeInfo kUiParamsInfo{.name = "UiParams", .size = 32, .alignment = 8, .fields = kUiParamsFields};
 
+inline constexpr std::array<reflect::FieldInfo, 3> kUiVertexFields{{
+    {.name = "position", .kind = reflect::FieldKind::Float2, .offset = 0, .size = 8, .count = 0},
+    {.name = "uv", .kind = reflect::FieldKind::Float2, .offset = 8, .size = 8, .count = 0},
+    {.name = "color", .kind = reflect::FieldKind::UInt32, .offset = 16, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kUiVertexInfo{.name = "UiVertex", .size = 20, .alignment = 4, .fields = kUiVertexFields};
+
+inline constexpr std::array<reflect::FieldInfo, 8> kUiTriangleParamsFields{{
+    {.name = "vertices", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
+    {.name = "indices", .kind = reflect::FieldKind::Address, .offset = 8, .size = 8, .count = 0},
+    {.name = "clip", .kind = reflect::FieldKind::Struct, .offset = 16, .size = 16, .count = 0, .type = &kUiClipInfo},
+    {.name = "extent", .kind = reflect::FieldKind::UInt2, .offset = 32, .size = 8, .count = 0},
+    {.name = "triangleCount", .kind = reflect::FieldKind::UInt32, .offset = 40, .size = 4, .count = 0},
+    {.name = "texture", .kind = reflect::FieldKind::UInt32, .offset = 44, .size = 4, .count = 0},
+    {.name = "sampler", .kind = reflect::FieldKind::UInt32, .offset = 48, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 52, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kUiTriangleParamsInfo{.name = "UiTriangleParams", .size = 56, .alignment = 8, .fields = kUiTriangleParamsFields};
+
 /// Every struct of engine/shader_lib/schema/ui.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 3> kUiTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 5> kUiTypes{{
     &kUiClipInfo,
     &kUiQuadInfo,
     &kUiParamsInfo,
+    &kUiVertexInfo,
+    &kUiTriangleParamsInfo,
 }};
 
 } // namespace reflection

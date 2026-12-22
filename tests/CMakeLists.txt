@@ -13,6 +13,20 @@ add_test(NAME repo.spdx
     COMMAND "${CMAKE_COMMAND}" -DKAGAMI_ROOT=${PROJECT_SOURCE_DIR}
             -P "${PROJECT_SOURCE_DIR}/cmake/KagamiCheckSpdx.cmake")
 
+# G-strip (docs/ui.md §8): release builds contain no Dear ImGui. The other builds link it into the
+# viewer, which shows that the check would find it.
+set(_strip_check "${CMAKE_COMMAND}" -DKAGAMI_REQUIRED=$<TARGET_FILE:kagami_mirror0>)
+set(_strip_script "${PROJECT_SOURCE_DIR}/cmake/KagamiCheckStrip.cmake")
+if(KAGAMI_DEBUG_OVERLAY)
+    add_test(NAME repo.strip.detects
+        COMMAND ${_strip_check} -DKAGAMI_BINARY_DIR=${PROJECT_BINARY_DIR}/apps -P "${_strip_script}")
+    set_tests_properties(repo.strip.detects PROPERTIES
+        PASS_REGULAR_EXPRESSION "Strip check found Dear ImGui in:")
+else()
+    add_test(NAME repo.strip
+        COMMAND ${_strip_check} -DKAGAMI_BINARY_DIR=${PROJECT_BINARY_DIR} -P "${_strip_script}")
+endif()
+
 set(_kagami_module_map "${PROJECT_BINARY_DIR}/kagami_module_map.cmake")
 set(_kagami_layering_script "${PROJECT_SOURCE_DIR}/cmake/KagamiCheckLayering.cmake")
 
@@ -467,6 +481,10 @@ if(NOT CMAKE_CROSSCOMPILING)
         KAGAMI_SHADER_DIR="${KAGAMI_SHADER_DIR}"
         ${_kagami_reference_cache_definitions}
         KAGAMI_REFERENCE_CACHE_INPUTS="${_kagami_reference_inputs}")
+    if(KAGAMI_DEBUG_OVERLAY)
+        target_sources(kagami_renderer_gpu_tests PRIVATE renderer/renderer_debug_overlay_test.cpp)
+        target_link_libraries(kagami_renderer_gpu_tests PRIVATE kagami_debug_overlay)
+    endif()
     kagami_configure_target(kagami_renderer_gpu_tests)
     target_include_directories(kagami_renderer_gpu_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
     add_dependencies(kagami_renderer_gpu_tests kagami_shaders)

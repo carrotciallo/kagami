@@ -585,3 +585,30 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         LIBURING_INTERNAL _GNU_SOURCE _LARGEFILE_SOURCE _FILE_OFFSET_BITS=64)
     target_compile_options(kagami_liburing PRIVATE -include "${_kagami_uring_dir}/config-host.h")
 endif()
+
+# Dear ImGui 1.93.1 (MIT), released 2026-11-26, approved 2026-12-15: the debug overlay only.
+if(KAGAMI_DEBUG_OVERLAY)
+    FetchContent_Declare(kagami_imgui
+        URL "https://github.com/ocornut/imgui/archive/refs/tags/v1.93.1.tar.gz"
+        URL_HASH SHA256=ab054563b427b32d3096a1bd975813d355aaabecfeb537f13cfda9d1dedfe2af
+        DOWNLOAD_EXTRACT_TIMESTAMP ON
+        SOURCE_SUBDIR _kagami_sources_only)
+    FetchContent_MakeAvailable(kagami_imgui)
+    set(_kagami_imgui_dir "${kagami_imgui_SOURCE_DIR}")
+    add_library(kagami_imgui STATIC
+        "${_kagami_imgui_dir}/imgui.cpp"
+        "${_kagami_imgui_dir}/imgui_demo.cpp" # The style editor imgui.cpp refers to; empty here.
+        "${_kagami_imgui_dir}/imgui_draw.cpp"
+        "${_kagami_imgui_dir}/imgui_tables.cpp"
+        "${_kagami_imgui_dir}/imgui_widgets.cpp")
+    target_include_directories(kagami_imgui SYSTEM PUBLIC "${_kagami_imgui_dir}")
+    target_compile_features(kagami_imgui PRIVATE cxx_std_17)
+    # No shell, files or system input method; 32-bit indices, as the overlay's shader reads them.
+    target_compile_definitions(kagami_imgui PUBLIC
+        "ImDrawIdx=unsigned int"
+        IMGUI_DISABLE_OBSOLETE_FUNCTIONS
+        IMGUI_DISABLE_DEMO_WINDOWS
+        IMGUI_DISABLE_DEFAULT_SHELL_FUNCTIONS
+        IMGUI_DISABLE_FILE_FUNCTIONS
+        IMGUI_DISABLE_WIN32_FUNCTIONS)
+endif()

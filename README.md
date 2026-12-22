@@ -102,7 +102,7 @@ L0  engine/core           [done]         Arenas, generational handles, job syste
 - **Graphics & Shaders**: Slang `v2026.22.1`, Vulkan-Headers & volk `vulkan-sdk-1.4.363.0`, VMA `v3.5.0`, wayland-protocols `1.47` (fallback)
 - **Geometry & Assets**: cgltf `v1.15`, meshoptimizer `v1.3` (including `clusterlod.h`), stb (pinned commit), yyjson `0.13.0`, xxHash `v0.8.4`, AMD CMP_Core `V4.6.0` (offline cooker only)
 - **Simulation, Input & Scripting**: Jolt Physics `v5.7.0`, Luau `0.748`, SDL_GameControllerDB (pinned commit)
-- **Text & UI**: HarfBuzz `15.2.0`, SheenBidi `v3.0.0`, msdfgen `v1.13.1` (core)
+- **Text & UI**: HarfBuzz `15.2.0`, SheenBidi `v3.0.0`, msdfgen `v1.13.1` (core), Dear ImGui `v1.93.1` (debug overlay, not in release builds)
 - **Testing & Profiling**: doctest `v2.5.3`, optional Tracy `v0.15.0` (`profile` preset)
 
 </details>
@@ -148,7 +148,7 @@ Sample glTF models are fetched automatically at configure time (SHA-256 pinned):
 # Cook Mirror-0 assets (also built automatically with the viewer target)
 cmake --build build/dev --target kagami_mirror0_assets
 
-# Interactive window (add --hdr for HDR10)
+# Interactive window (add --hdr for HDR10; F3 shows frame, pass and memory statistics)
 build/dev/apps/kagami_mirror0
 
 # Offscreen JSON-RPC MCP server on stdin/stdout

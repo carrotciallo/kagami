@@ -12,6 +12,7 @@ set_property(GLOBAL PROPERTY KAGAMI_MODULES "")
 # Creates kagami::<name>: a static library when engine/<name>/src contains .cpp files, otherwise
 # an interface library. Public headers live in engine/<name>/include/kagami/<name>/.
 # OS-specific sources live in src/linux/ or src/win32/ and are compiled only on that OS.
+# src/debug_overlay/ belongs to the optional kagami_debug_overlay target (engine/CMakeLists.txt).
 function(kagami_add_module)
     cmake_parse_arguments(PARSE_ARGV 0 arg "" "NAME;LAYER" "DEPS")
     if(NOT arg_NAME OR arg_LAYER STREQUAL "")
@@ -40,6 +41,7 @@ function(kagami_add_module)
     set(_dir "${CMAKE_CURRENT_SOURCE_DIR}/${arg_NAME}")
     set(_target kagami_${arg_NAME})
     file(GLOB_RECURSE _sources CONFIGURE_DEPENDS "${_dir}/src/*.cpp")
+    list(FILTER _sources EXCLUDE REGEX "/src/debug_overlay/")
     if(WIN32)
         list(FILTER _sources EXCLUDE REGEX "/src/linux/")
     else()
