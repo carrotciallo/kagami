@@ -38,7 +38,13 @@ namespace {
 
 constexpr std::size_t kMaxNameBytes = sizeof(Name::value) - 1;
 
-[[nodiscard]] Result<void> validatePhysics(const EntityPhysics& physics, const SpawnEntity& c) {
+[[nodiscard]] Result<void> validatePhysics(const Registry& registry, const EntityPhysics& physics,
+                                           const SpawnEntity& c) {
+    if (c.joint) {
+        if (auto valid = validateNewJoint(registry, *c.joint); !valid) {
+            return valid;
+        }
+    }
     if (!c.rigidBody && !c.character) {
         return {};
     }
@@ -119,7 +125,7 @@ constexpr std::size_t kMaxNameBytes = sizeof(Name::value) - 1;
         return std::unexpected(valid.error());
     }
     // Everything is validated before the registry changes: a failed command leaves no trace.
-    if (auto valid = validatePhysics(physics, c); !valid) {
+    if (auto valid = validatePhysics(registry, physics, c); !valid) {
         return std::unexpected(valid.error());
     }
     const Entity entity = registry.create(componentMask<Name, Transform, PreviousTransform>());
@@ -155,6 +161,10 @@ constexpr std::size_t kMaxNameBytes = sizeof(Name::value) - 1;
         registry.set(entity, *c.character);
         addCharacter(physics, entity, *c.character, *transform);
     }
+    if (c.joint) {
+        registry.set(entity, *c.joint);
+        syncJoint(physics, registry, entity);
+    }
     return CommandResult{.entity = entity};
 }
 
@@ -164,6 +174,7 @@ constexpr std::size_t kMaxNameBytes = sizeof(Name::value) - 1;
         return makeError(ErrorCode::NotFound, "no entity with that id");
     }
     removePhysics(physics, registry, c.entity);
+    detachJoints(registry, c.entity);
     registry.destroy(c.entity);
     return CommandResult{.entity = c.entity};
 }
@@ -233,6 +244,7 @@ constexpr std::size_t kMaxNameBytes = sizeof(Name::value) - 1;
     }
     *current = c.body;
     replaceBody(physics, c.entity, c.body);
+    syncJointsOf(physics, registry, c.entity);
     return CommandResult{.entity = c.entity};
 }
 
@@ -245,6 +257,20 @@ constexpr std::size_t kMaxNameBytes = sizeof(Name::value) - 1;
         return std::unexpected(valid.error());
     }
     registry.set(c.entity, c.input);
+    return CommandResult{.entity = c.entity};
+}
+
+[[nodiscard]] Result<CommandResult> run(Registry& registry, EntityPhysics& physics,
+                                        const SetJoint& c) {
+    auto* current = registry.get<Joint>(c.entity);
+    if (current == nullptr) {
+        return makeError(ErrorCode::NotFound, "no joint entity with that id");
+    }
+    if (auto valid = validateNewJoint(registry, c.joint); !valid) {
+        return std::unexpected(valid.error());
+    }
+    *current = c.joint;
+    syncJoint(physics, registry, c.entity);
     return CommandResult{.entity = c.entity};
 }
 
@@ -285,6 +311,11 @@ Schedule simulation() {
 void translateScene(Registry& registry, const Vec3d& offset) {
     registry.each<Transform>([&offset](Entity, Transform& transform) {
         transform.position = transform.position + offset;
+    });
+    registry.each<Joint>([&offset](Entity, Joint& joint) {
+        if (!joint.b.isValid()) { // anchorB is in world space.
+            joint.anchorB = joint.anchorB + offset;
+        }
     });
     registry.resource<Camera>().position = registry.resource<Camera>().position + offset;
 }

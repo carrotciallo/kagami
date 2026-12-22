@@ -126,6 +126,13 @@ struct Character {
     [[nodiscard]] JPH::ObjectLayer layer() const { return layers::make(desc.collision, true); }
 };
 
+struct Joint {
+    JointId id;
+    JointDesc desc;
+    JPH::Ref<JPH::TwoBodyConstraint> constraint; ///< From body b, or `anchor`, to body a.
+    JPH::Body* anchor = nullptr;                 ///< Stands for the world; else null.
+};
+
 /// Lets a character carry what falls on it. A crate comes to rest on the inner body, inside the
 /// controller's padding; Jolt would push the controller out, down into the floor, where no
 /// movement satisfies both.
@@ -266,6 +273,26 @@ struct World::Impl {
     void restoreSizes(std::span<const float> halfHeights);
     [[nodiscard]] bool restoreCharacters(JPH::StateRecorderImpl& recorder);
 
+    // joints.cpp
+
+    /// The joint named `id`, or the end of `joints`.
+    [[nodiscard]] std::vector<Joint>::iterator findJoint(JointId id);
+    void createJoint(const JointDesc& jointDesc, JointId id);
+    /// Destroys the constraint of `joint`, which stays in `joints`.
+    void releaseJoint(Joint& joint);
+    /// Destroys a joint and wakes its bodies. Returns the next one.
+    std::vector<Joint>::iterator eraseJoint(std::vector<Joint>::iterator joint);
+    void removeJointsOf(BodyId body);
+    /// Drops the impulses that the joints of a body placed elsewhere applied last.
+    void coolJointsOf(BodyId body);
+    /// Wakes the dynamic bodies of `joint`.
+    void wakeJoint(const Joint& joint);
+    /// Bodies do not fall asleep while a motor moves them.
+    void wakeDriven();
+    /// The joint ids, and whether they are those of this world.
+    void writeJoints(BinaryWriter& out) const;
+    [[nodiscard]] bool readJoints(BinaryReader& in) const;
+
     /// Writes the ids marked in `used`: a count, then the ids in order.
     static void writeIds(BinaryWriter& out, const std::vector<bool>& used) {
         out.u32(static_cast<std::uint32_t>(std::ranges::count(used, true)));
@@ -306,6 +333,7 @@ struct World::Impl {
     /// the characters touching them refresh before the next step. Part of the saved state:
     /// rebuilding the world re-adds every body.
     std::vector<bool> freshBodies;
+    std::vector<Joint> joints; ///< Sorted by id.
     HeadLoad headLoad;
     std::vector<Character> characters; ///< By id.
     /// step() scratch: index into the moves span per character id (kNoMove when none).

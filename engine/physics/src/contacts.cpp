@@ -103,6 +103,28 @@ bool Contacts::touched(std::uint64_t a, std::uint64_t b) const {
     return it != events_.end() && pairOf(*it) == std::pair(a, b) && it->phase != ContactPhase::Exit;
 }
 
+void Contacts::forbid(std::uint32_t slotA, std::uint32_t slotB) {
+    const std::pair<std::uint32_t, std::uint32_t> pair = std::minmax(slotA, slotB);
+    forbidden_.insert(std::ranges::upper_bound(forbidden_, pair), pair);
+}
+
+void Contacts::allow(std::uint32_t slotA, std::uint32_t slotB) {
+    const std::pair<std::uint32_t, std::uint32_t> pair = std::minmax(slotA, slotB);
+    const auto it = std::ranges::lower_bound(forbidden_, pair);
+    KAGAMI_ASSERT(it != forbidden_.end() && *it == pair, "the pair was not forbidden");
+    forbidden_.erase(it);
+}
+
+JPH::ValidateResult Contacts::OnContactValidate(const JPH::Body& body1, const JPH::Body& body2,
+                                                JPH::RVec3Arg /*baseOffset*/,
+                                                const JPH::CollideShapeResult& /*result*/) {
+    const std::pair<std::uint32_t, std::uint32_t> pair =
+        std::minmax(body1.GetID().GetIndex(), body2.GetID().GetIndex());
+    return std::ranges::binary_search(forbidden_, pair)
+               ? JPH::ValidateResult::RejectAllContactsForThisBodyPair
+               : JPH::ValidateResult::AcceptAllContactsForThisBodyPair;
+}
+
 Guid Contacts::materialAt(const JPH::Body& body, const JPH::SubShapeID& subShape) const {
     const std::optional<Surface> surface = slotSurface(body, subShape);
     return surface ? surface->material : bodies_[body.GetID().GetIndex()].material;

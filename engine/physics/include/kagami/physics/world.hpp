@@ -7,10 +7,11 @@
 // Determinism and rollback: bodies and characters are addressed by ids that this module
 // allocates deterministically (the lowest free index, never Jolt's own allocator), so the
 // caller can store them in its snapshot, rebuild an identical world from that snapshot with
-// the same ids (clear(), then addBody()/addCharacter() with explicit ids) and then restore the
-// step-modified state with restoreState(). Configuration that is not step-modified (shape,
-// friction, motion type) is the caller's to rebuild; saveState() covers positions, velocities,
-// sleep state, contact caches, character state and the body slot generations.
+// the same ids (clear(), then addBody()/addCharacter()/setJoint() with explicit ids) and then
+// restore the step-modified state with restoreState(). Configuration that is not step-modified
+// (shape, friction, motion type, joint descriptions) is the caller's to rebuild; saveState() covers
+// positions, velocities, sleep state, contact caches, joint impulses, character state and the body
+// slot generations.
 
 #include <kagami/core/binary_io.hpp>
 #include <kagami/core/error.hpp>
@@ -37,6 +38,10 @@ enum class ShapeType : std::uint8_t { Box, Sphere, Capsule, Collider };
 enum class Role : std::uint8_t { Solid, Sensor };
 /// Linear sweeps the body along its motion, so that it cannot pass through thin geometry.
 enum class Sweep : std::uint8_t { Discrete, Linear };
+/// Fixed: no relative motion. Hinge: turns about the axis. Slider: moves along it. Distance: the
+/// anchors stay within the limits of each other.
+enum class JointKind : std::uint8_t { Fixed, Hinge, Slider, Distance };
+enum class JointMotor : std::uint8_t { Off, Velocity, Position };
 
 inline constexpr std::uint32_t kAllGroups = 0x7FFFU;
 
@@ -108,6 +113,44 @@ struct CharacterId {
     std::uint32_t value = kInvalidId;
     [[nodiscard]] constexpr bool isValid() const noexcept { return value != kInvalidId; }
     friend constexpr auto operator<=>(const CharacterId&, const CharacterId&) = default;
+};
+
+/// Names a joint. The caller chooses it: joints are solved, saved and rebuilt in the order of their
+/// ids, whatever order they were added in.
+struct JointId {
+    std::uint32_t value = kInvalidId;
+    [[nodiscard]] constexpr bool isValid() const noexcept { return value != kInvalidId; }
+    friend constexpr auto operator<=>(const JointId&, const JointId&) = default;
+};
+
+/// Where a joint holds a body, in the frame of BodyDesc::pose, or in world space without a body.
+struct JointFrame {
+    Vec3d anchor;
+    Vec3 axis{0.0F, 1.0F, 0.0F};   ///< Of the hinge or slider; not zero.
+    Vec3 normal{1.0F, 0.0F, 0.0F}; ///< Not parallel to `axis`: the two normals meet at angle 0.
+    friend bool operator==(const JointFrame&, const JointFrame&) = default;
+};
+
+/// Holds body `a` to body `b`, or to the world when `b` is invalid. At least one body is dynamic.
+/// Angles and positions are those of `a` as seen from `b`, 0 where the frames meet.
+struct JointDesc {
+    JointKind kind = JointKind::Fixed;
+    BodyId a;
+    BodyId b;
+    JointFrame frameA;
+    JointFrame frameB;
+    /// Radians within ±π (hinge) or meters. A hinge or slider with min > max is free, else
+    /// min <= 0 <= max and min < max. A distance joint needs 0 <= min <= max.
+    float limitMin = 1.0F;
+    float limitMax = 0.0F;
+    JointMotor motor = JointMotor::Off; ///< Hinge and slider only.
+    float motorTarget = 0.0F;           ///< rad/s or m/s; rad or m, clamped to the limits.
+    float motorLimit = 0.0F;            ///< The largest torque (N·m) or force (N) of the motor.
+    /// Of the spring of the position motor (> 0) and of the limits of a distance joint (0: rigid).
+    float frequency = 0.0F; ///< Hz.
+    float damping = 1.0F;   ///< Ratio; 1 is critical.
+    bool collideConnected = false;
+    friend bool operator==(const JointDesc&, const JointDesc&) = default;
 };
 
 /// Kinematic capsule character (Jolt CharacterVirtual). `position` is the capsule's feet. It has a
@@ -207,7 +250,7 @@ public:
     /// slot's current generation when `id` is invalid. A static body wakes the sleeping bodies
     /// it overlaps.
     [[nodiscard]] Result<BodyId> addBody(const BodyDesc& desc, BodyId id = {});
-    /// Removes a body and wakes the sleeping bodies around it, in id order.
+    /// Removes a body and its joints, and wakes the sleeping bodies around it, in id order.
     void removeBody(BodyId id);
     [[nodiscard]] BodyState bodyState(BodyId id) const;
     /// Places a body, clears its velocities and contact cache, and wakes the sleeping bodies
@@ -215,6 +258,12 @@ public:
     void teleport(BodyId id, const Pose& pose);
     /// Drives a kinematic body to `target` over the next step of `seconds`.
     void moveKinematic(BodyId id, const Pose& target, float seconds);
+
+    /// Adds the joint named `id`, or gives it a new description, and wakes its bodies. The solver
+    /// keeps what it learned of a joint when only motor fields change.
+    void setJoint(JointId id, const JointDesc& desc);
+    /// Removes the joint named `id`, if there is one, and wakes its bodies.
+    void removeJoint(JointId id);
 
     /// Adds a character under `id` and its body under `body`, or under the lowest free ones when
     /// invalid.
@@ -256,12 +305,12 @@ public:
                                                        float tolerance,
                                                        std::span<const BodyId> ignore = {}) const;
 
-    /// Removes every body and character and resets the slot generations (before a rebuild).
+    /// Removes every body, joint and character and resets the slot generations (before a rebuild).
     void clear();
 
     /// The body ids, the character ids and their capsule sizes, the fresh (added or placed since
-    /// the last step) body ids, the body slot generations, the contact events, then the
-    /// step-modified state of bodies and characters in id order.
+    /// the last step) body ids, the body slot generations, the contact events, the joint
+    /// ids, then the step-modified state of bodies, joints and characters in id order.
     void saveState(BinaryWriter& out) const;
     /// Fails, before changing anything, when the saved ids or live body generations differ from
     /// this world's, or the id lists are malformed. The Jolt stream inside is trusted
@@ -272,6 +321,7 @@ public:
     /// Includes the bodies of characters.
     [[nodiscard]] std::uint32_t bodyCount() const noexcept;
     [[nodiscard]] std::uint32_t characterCount() const noexcept;
+    [[nodiscard]] std::uint32_t jointCount() const noexcept;
 
     struct Impl;
 

@@ -95,7 +95,8 @@ the cooked scene format and the canonical byte stream behind the ECS state hash.
   `RigidBody` members `material`, `collider` and `shapeScale` and the shape `Collider`
   ([physics.md §3](./physics.md#3-cooked-collision)). v13 adds `RigidBody` `reportContacts`
   ([physics.md §4](./physics.md#4-contact-events)). v14 adds `Character` `reportContacts` and
-  `CharacterInput` `facing` and `halfHeight` ([physics.md §5](./physics.md#5-characters)).
+  `CharacterInput` `facing` and `halfHeight` ([physics.md §5](./physics.md#5-characters)). v15 adds
+  the `Joint` component ([physics.md §6](./physics.md#6-joints)), whose `a` and `b` are scene ids.
 - **Cooked.** A `.kscene` file: magic `KSCN`, the schema version, then the registry's canonical
   stream (§2), so loading restores entity handles, generations and the free list exactly. A
   version mismatch is an error that asks for a re-cook. The runtime loads cooked scenes only.
@@ -226,7 +227,7 @@ cooks them for the viewer; the `assets.mirror0.cook` ctest fixture does so for t
 
 **Module.** `engine/physics` wraps Jolt v5.7.0 built with `DOUBLE_PRECISION` and
 `CROSS_PLATFORM_DETERMINISTIC`. Jolt stays private: the public `physics::World` takes POD
-descriptors (`BodyDesc`, `CharacterDesc`, `CharacterMove`) and returns `BodyId` / `CharacterId`.
+descriptors (`BodyDesc`, `CharacterDesc`, `CharacterMove`, `JointDesc`) and returns `BodyId` / `CharacterId`.
 Ids are chosen by the caller or as the lowest free slot, never by Jolt's allocator, and the
 `CharacterVirtual` id is set explicitly instead of drawn from Jolt's process-global counter. A
 `BodyId` is a slot plus an 8-bit generation that advances when the slot is freed; the generation
@@ -248,6 +249,7 @@ matching `JPH_USE_*` definitions for MSVC x64 under Ninja. Sanitizer presets def
 | `RigidBody` | `motion` (`Static`/`Kinematic`/`Dynamic`), `shape` (`Box`/`Sphere`/`Capsule`/`Collider`), `halfExtents`, `radius`, `halfHeight`, `friction`, `restitution`, `density`, `offset`, `offsetRotation`, `groups`, `collidesWith`, `role` (`Solid`/`Sensor`), `sweep` (`Discrete`/`Linear`), `linearDamping`, `angularDamping`, `gravityFactor`, `lockedAxes`, `material`, `collider`, `shapeScale`, `reportContacts` | A body at the entity `Transform`; `scale` does not apply. The options are described in [physics.md §2](./physics.md#2-bodies) |
 | `Character` | `radius`, `halfHeight`, `maxSlope`, `groups`, `collidesWith`, `reportContacts` | A `CharacterVirtual` capsule with a kinematic body ([physics.md §5](./physics.md#5-characters)); `Transform.position` is its feet |
 | `CharacterInput` | `velocity`, `jumpSpeed`, `facing`, `halfHeight` | Control for the next ticks; a jump is consumed by one tick |
+| `Joint` | `a`, `b`, `anchorA`, `anchorB`, `axisA`, `normalA`, `axisB`, `normalB`, `kind` (`Fixed`/`Hinge`/`Slider`/`Distance`), `limitMin`, `limitMax`, `motor` (`Off`/`Velocity`/`Position`), `motorTarget`, `motorLimit`, `frequency`, `damping`, `collideConnected` | Holds entity `a` to entity `b` or to the world ([physics.md §6](./physics.md#6-joints)); its physics id is its entity index |
 
 The components are the configuration truth and the physics world holds step state only.
 Physics ids do not depend on entity indices. A new body or character takes the lowest free id,
@@ -272,7 +274,8 @@ is rejected on static and dynamic bodies and on characters, at spawn, scene load
 `SetRigidBody`. Commands map onto physics as follows.
 `SpawnEntity` adds the body or character. `RemoveEntity` removes it. `SetTransform` teleports it
 with zero velocity. `SetRigidBody` recreates the body under the lowest free id, keeping position
-and velocities. `SetCharacterInput` sets the input component. Removing a body wakes the sleeping
+and velocities, and updates the joints that name it. `SetJoint` replaces a joint. `SetCharacterInput`
+sets the input component. Removing a body wakes the sleeping
 bodies around it. Teleporting a body wakes those around its old and its new place and
 invalidates its contact cache. Adding a static body wakes the sleeping bodies it overlaps. All
 wakes go in id order, to the bodies whose own bounds overlap or lie within 2 cm, Jolt's speculative
@@ -290,11 +293,11 @@ The physics state is the entity physics ids, then `physics::World::saveState()`.
 (entity index, body slot, generation) triples, characters included, and then the (entity index,
 character id) pairs, in entity-index order. `saveState()` writes the body ids, the character ids
 and their capsule sizes, the fresh body ids and the slot generations, the contact events of the
-last step, then Jolt's step state (`PhysicsSystem::SaveState` with every state section, then each
-character's state in id order). Jolt's state does not cover bodies added, removed or
+last step, the joint ids, then Jolt's step state (`PhysicsSystem::SaveState` without its constraint
+section, then the state of each joint and of each character in id order). Jolt's state does not cover bodies added, removed or
 reconfigured. Rollback therefore clears the physics world and walks the snapshot's registry in
 entity-index order. Each physics entity is recreated under its saved id, so the ids match the
-original run even where they differ from entity-index order. The step state is restored last.
+original run even where they differ from entity-index order. The joints follow once all bodies exist. The step state is restored last.
 Restoring the slot generations means ids allocated after the rollback also match. The result is
 byte-identical, including structural edits made inside the transaction. Jolt keys its contact
 cache by body id, so bodies added or teleported since the last step have their contact cache
@@ -311,7 +314,7 @@ scripts (name and source, by name), the physics state (entity physics ids and st
 
 | Field | Encoding |
 | :--- | :--- |
-| Magic, version | `u32` `KRPL`, `u32` 10 (older versions are rejected: re-record) |
+| Magic, version | `u32` `KRPL`, `u32` 12 (older versions are rejected: re-record) |
 | Start tick | `u64` |
 | Start registry | Canonical stream (§2) |
 | Start scripts | `u64` count, then per script: name and source as `u32`-length strings |

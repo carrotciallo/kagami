@@ -147,6 +147,15 @@ Result<void> validateEntity(const Registry& registry, Entity entity) {
         checkComponent<ParticleEmitter>(registry, entity, "ParticleEmitter",
                                         validateParticleEmitter),
         checkComponent<Decal>(registry, entity, "Decal", validateDecal),
+        checkComponent<Joint>(
+            registry, entity, "Joint",
+            [&](const Joint& joint) -> Result<void> {
+                const auto known = [&](Entity e) { return !e.isValid() || registry.alive(e); };
+                if (!known(joint.a) || !known(joint.b)) {
+                    return makeError(ErrorCode::InvalidArgument, "names an unknown entity");
+                }
+                return validateJoint(joint);
+            }),
         checkComponent<Script>(
             registry, entity, "Script",
             [](const Script& script) -> Result<void> {

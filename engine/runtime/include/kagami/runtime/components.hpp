@@ -26,7 +26,7 @@
 namespace kagami::runtime {
 
 /// Schema version for runtime records.
-inline constexpr std::uint32_t kSchemaVersion = 14U;
+inline constexpr std::uint32_t kSchemaVersion = 15U;
 
 /// Light::kind; lights emit along their local -Z, rect lights span local X/Y.
 // NOLINTNEXTLINE(performance-enum-size): schema enums are 4-byte fields
@@ -80,6 +80,23 @@ enum class BodyRole : std::uint32_t {
 enum class SweepMode : std::uint32_t {
     Discrete = 0, ///< Tested where each step ends; a fast small body can pass through thin geometry.
     Linear = 1, ///< Swept along its motion; Dynamic Solid bodies.
+};
+
+/// Joint::kind.
+// NOLINTNEXTLINE(performance-enum-size): schema enums are 4-byte fields
+enum class JointKind : std::uint32_t {
+    Fixed = 0, ///< No relative motion.
+    Hinge = 1, ///< Turns about the axis.
+    Slider = 2, ///< Moves along the axis without turning.
+    Distance = 3, ///< Keeps the anchors limitMin to limitMax apart.
+};
+
+/// Joint::motor.
+// NOLINTNEXTLINE(performance-enum-size): schema enums are 4-byte fields
+enum class JointMotor : std::uint32_t {
+    Off = 0,
+    Velocity = 1, ///< Turns or moves at motorTarget.
+    Position = 2, ///< A spring pulls to motorTarget.
 };
 
 /// Human- and agent-facing label; not unique.
@@ -547,6 +564,88 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] Decal& valu
     value.normalTexture.high = in.u64(); value.normalTexture.low = in.u64();
 }
 
+struct Joint {
+    Entity a;
+    Entity b;
+    Vec3d anchorA{Vec3d{0.0, 0.0, 0.0}}; ///< In the entity frame of `a`, meters; Transform.scale does not apply.
+    Vec3d anchorB{Vec3d{0.0, 0.0, 0.0}}; ///< In the entity frame of `b`, or in world space without it.
+    Vec3 axisA{Vec3{0.0F, 1.0F, 0.0F}}; ///< Of the hinge or slider, in the entity frame of `a`; not zero.
+    Vec3 normalA{Vec3{1.0F, 0.0F, 0.0F}}; ///< Not parallel to axisA; the angle is 0 where the normals agree.
+    Vec3 axisB{Vec3{0.0F, 1.0F, 0.0F}}; ///< Like anchorB.
+    Vec3 normalB{Vec3{1.0F, 0.0F, 0.0F}}; ///< Like anchorB.
+    JointKind kind{JointKind::Fixed};
+    float limitMin{1.0F}; ///< Radians within +-pi (hinge) or meters. Hinge and slider: free when limitMin > limitMax, else limitMin <= 0 <= limitMax and not equal. Distance: 0 <= limitMin <= limitMax.
+    float limitMax{0.0F};
+    JointMotor motor{JointMotor::Off}; ///< Hinge and slider.
+    float motorTarget{0.0F}; ///< rad/s or m/s; rad or m, clamped to the limits.
+    float motorLimit{1000.0F}; ///< Largest torque (N m) or force (N) of the motor.
+    float frequency{0.0F}; ///< Hz, of the spring of the position motor (> 0) and of the limits of a distance joint (0 is rigid).
+    float damping{1.0F}; ///< Damping ratio of that spring; 1 is critical.
+    std::uint32_t collideConnected{0U}; ///< 0: the two bodies do not collide; 1: they may.
+    std::uint32_t padding{};
+};
+
+static_assert(std::is_trivially_copyable_v<Joint> && std::is_standard_layout_v<Joint>);
+static_assert(sizeof(Joint) == 152 && alignof(Joint) == 8);
+static_assert(offsetof(Joint, a) == 0);
+static_assert(offsetof(Joint, b) == 8);
+static_assert(offsetof(Joint, anchorA) == 16);
+static_assert(offsetof(Joint, anchorB) == 40);
+static_assert(offsetof(Joint, axisA) == 64);
+static_assert(offsetof(Joint, normalA) == 76);
+static_assert(offsetof(Joint, axisB) == 88);
+static_assert(offsetof(Joint, normalB) == 100);
+static_assert(offsetof(Joint, kind) == 112);
+static_assert(offsetof(Joint, limitMin) == 116);
+static_assert(offsetof(Joint, limitMax) == 120);
+static_assert(offsetof(Joint, motor) == 124);
+static_assert(offsetof(Joint, motorTarget) == 128);
+static_assert(offsetof(Joint, motorLimit) == 132);
+static_assert(offsetof(Joint, frequency) == 136);
+static_assert(offsetof(Joint, damping) == 140);
+static_assert(offsetof(Joint, collideConnected) == 144);
+static_assert(offsetof(Joint, padding) == 148);
+
+inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const Joint& value) {
+    out.u64(value.a.packed());
+    out.u64(value.b.packed());
+    out.f64(value.anchorA.x); out.f64(value.anchorA.y); out.f64(value.anchorA.z);
+    out.f64(value.anchorB.x); out.f64(value.anchorB.y); out.f64(value.anchorB.z);
+    out.f32(value.axisA.x); out.f32(value.axisA.y); out.f32(value.axisA.z);
+    out.f32(value.normalA.x); out.f32(value.normalA.y); out.f32(value.normalA.z);
+    out.f32(value.axisB.x); out.f32(value.axisB.y); out.f32(value.axisB.z);
+    out.f32(value.normalB.x); out.f32(value.normalB.y); out.f32(value.normalB.z);
+    out.u32(static_cast<std::uint32_t>(value.kind));
+    out.f32(value.limitMin);
+    out.f32(value.limitMax);
+    out.u32(static_cast<std::uint32_t>(value.motor));
+    out.f32(value.motorTarget);
+    out.f32(value.motorLimit);
+    out.f32(value.frequency);
+    out.f32(value.damping);
+    out.u32(value.collideConnected);
+}
+
+inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] Joint& value) {
+    value.a = entityFromPacked(in.u64());
+    value.b = entityFromPacked(in.u64());
+    value.anchorA.x = in.f64(); value.anchorA.y = in.f64(); value.anchorA.z = in.f64();
+    value.anchorB.x = in.f64(); value.anchorB.y = in.f64(); value.anchorB.z = in.f64();
+    value.axisA.x = in.f32(); value.axisA.y = in.f32(); value.axisA.z = in.f32();
+    value.normalA.x = in.f32(); value.normalA.y = in.f32(); value.normalA.z = in.f32();
+    value.axisB.x = in.f32(); value.axisB.y = in.f32(); value.axisB.z = in.f32();
+    value.normalB.x = in.f32(); value.normalB.y = in.f32(); value.normalB.z = in.f32();
+    { const std::uint32_t raw = in.u32(); if (raw >= 4U) { in.fail(); } else { value.kind = static_cast<JointKind>(raw); } }
+    value.limitMin = in.f32();
+    value.limitMax = in.f32();
+    { const std::uint32_t raw = in.u32(); if (raw >= 3U) { in.fail(); } else { value.motor = static_cast<JointMotor>(raw); } }
+    value.motorTarget = in.f32();
+    value.motorLimit = in.f32();
+    value.frequency = in.f32();
+    value.damping = in.f32();
+    value.collideConnected = in.u32();
+}
+
 /// The viewer.
 struct Camera {
     Vec3d position{Vec3d{0.0, 0.0, 0.0}};
@@ -701,6 +800,21 @@ inline constexpr std::array<reflect::EnumValue, 2> kSweepModeValues{{
 }};
 inline constexpr reflect::EnumInfo kSweepModeEnum{.name = "SweepMode", .values = kSweepModeValues};
 
+inline constexpr std::array<reflect::EnumValue, 4> kJointKindValues{{
+    {.name = "Fixed", .value = 0},
+    {.name = "Hinge", .value = 1},
+    {.name = "Slider", .value = 2},
+    {.name = "Distance", .value = 3},
+}};
+inline constexpr reflect::EnumInfo kJointKindEnum{.name = "JointKind", .values = kJointKindValues};
+
+inline constexpr std::array<reflect::EnumValue, 3> kJointMotorValues{{
+    {.name = "Off", .value = 0},
+    {.name = "Velocity", .value = 1},
+    {.name = "Position", .value = 2},
+}};
+inline constexpr reflect::EnumInfo kJointMotorEnum{.name = "JointMotor", .values = kJointMotorValues};
+
 inline constexpr std::array<reflect::FieldInfo, 1> kNameFields{{
     {.name = "value", .kind = reflect::FieldKind::String64, .offset = 0, .size = 64, .count = 0},
 }};
@@ -829,6 +943,28 @@ inline constexpr std::array<reflect::FieldInfo, 8> kDecalFields{{
 }};
 inline constexpr reflect::TypeInfo kDecalInfo{.name = "Decal", .size = 64, .alignment = 8, .fields = kDecalFields};
 
+inline constexpr std::array<reflect::FieldInfo, 18> kJointFields{{
+    {.name = "a", .kind = reflect::FieldKind::Entity, .offset = 0, .size = 8, .count = 0},
+    {.name = "b", .kind = reflect::FieldKind::Entity, .offset = 8, .size = 8, .count = 0},
+    {.name = "anchorA", .kind = reflect::FieldKind::Double3, .offset = 16, .size = 24, .count = 0},
+    {.name = "anchorB", .kind = reflect::FieldKind::Double3, .offset = 40, .size = 24, .count = 0},
+    {.name = "axisA", .kind = reflect::FieldKind::Float3, .offset = 64, .size = 12, .count = 0},
+    {.name = "normalA", .kind = reflect::FieldKind::Float3, .offset = 76, .size = 12, .count = 0},
+    {.name = "axisB", .kind = reflect::FieldKind::Float3, .offset = 88, .size = 12, .count = 0},
+    {.name = "normalB", .kind = reflect::FieldKind::Float3, .offset = 100, .size = 12, .count = 0},
+    {.name = "kind", .kind = reflect::FieldKind::Enum, .offset = 112, .size = 4, .count = 0, .enumInfo = &kJointKindEnum},
+    {.name = "limitMin", .kind = reflect::FieldKind::Float, .offset = 116, .size = 4, .count = 0},
+    {.name = "limitMax", .kind = reflect::FieldKind::Float, .offset = 120, .size = 4, .count = 0},
+    {.name = "motor", .kind = reflect::FieldKind::Enum, .offset = 124, .size = 4, .count = 0, .enumInfo = &kJointMotorEnum},
+    {.name = "motorTarget", .kind = reflect::FieldKind::Float, .offset = 128, .size = 4, .count = 0},
+    {.name = "motorLimit", .kind = reflect::FieldKind::Float, .offset = 132, .size = 4, .count = 0},
+    {.name = "frequency", .kind = reflect::FieldKind::Float, .offset = 136, .size = 4, .count = 0},
+    {.name = "damping", .kind = reflect::FieldKind::Float, .offset = 140, .size = 4, .count = 0},
+    {.name = "collideConnected", .kind = reflect::FieldKind::UInt32, .offset = 144, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 148, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kJointInfo{.name = "Joint", .size = 152, .alignment = 8, .fields = kJointFields};
+
 inline constexpr std::array<reflect::FieldInfo, 11> kCameraFields{{
     {.name = "position", .kind = reflect::FieldKind::Double3, .offset = 0, .size = 24, .count = 0},
     {.name = "rotation", .kind = reflect::FieldKind::Quat, .offset = 24, .size = 16, .count = 0},
@@ -859,7 +995,7 @@ inline constexpr std::array<reflect::FieldInfo, 4> kFogFields{{
 inline constexpr reflect::TypeInfo kFogInfo{.name = "Fog", .size = 24, .alignment = 4, .fields = kFogFields};
 
 /// Every struct of engine/runtime/schema/components.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 16> kComponentsTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 17> kComponentsTypes{{
     &kNameInfo,
     &kTransformInfo,
     &kPreviousTransformInfo,
@@ -873,6 +1009,7 @@ inline constexpr std::array<const reflect::TypeInfo*, 16> kComponentsTypes{{
     &kScriptStateInfo,
     &kParticleEmitterInfo,
     &kDecalInfo,
+    &kJointInfo,
     &kCameraInfo,
     &kEnvironmentInfo,
     &kFogInfo,
@@ -880,7 +1017,7 @@ inline constexpr std::array<const reflect::TypeInfo*, 16> kComponentsTypes{{
 
 } // namespace reflection
 
-inline constexpr std::array<reflect::TypeOps, 13> kComponents{{
+inline constexpr std::array<reflect::TypeOps, 14> kComponents{{
     {.info = &reflection::kNameInfo,
      .construct = [](void* target) { new (target) Name{}; },
      .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const Name*>(value)); },
@@ -933,6 +1070,10 @@ inline constexpr std::array<reflect::TypeOps, 13> kComponents{{
      .construct = [](void* target) { new (target) Decal{}; },
      .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const Decal*>(value)); },
      .read = [](BinaryReader& in, void* value) { read(in, *static_cast<Decal*>(value)); }},
+    {.info = &reflection::kJointInfo,
+     .construct = [](void* target) { new (target) Joint{}; },
+     .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const Joint*>(value)); },
+     .read = [](BinaryReader& in, void* value) { read(in, *static_cast<Joint*>(value)); }},
 }};
 
 template <>
@@ -961,6 +1102,8 @@ template <>
 inline constexpr std::uint32_t kComponentId<ParticleEmitter> = 11;
 template <>
 inline constexpr std::uint32_t kComponentId<Decal> = 12;
+template <>
+inline constexpr std::uint32_t kComponentId<Joint> = 13;
 
 inline constexpr std::array<reflect::TypeOps, 3> kResources{{
     {.info = &reflection::kCameraInfo,

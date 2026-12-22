@@ -48,6 +48,7 @@ struct SpawnEntity {
     std::optional<ScriptState> scriptState;
     std::optional<ParticleEmitter> particleEmitter;
     std::optional<Decal> decal; ///< At most kMaxDecals per world.
+    std::optional<Joint> joint; ///< Between entities that exist already.
     Transform transform;
 };
 struct RemoveEntity {
@@ -74,6 +75,11 @@ struct SetCharacterInput {
     Entity entity;
     CharacterInput input;
 };
+/// Replaces a joint. Its solver state survives a change of motor fields only.
+struct SetJoint {
+    Entity entity;
+    Joint joint;
+};
 /// Loads, replaces (hot reload at the frame boundary) or, with an empty source, unloads a
 /// Luau script that Script components name. Fails when the source does not compile.
 struct SetScript {
@@ -99,7 +105,7 @@ struct CallUiScript {
 };
 using Command =
     std::variant<SpawnEntity, RemoveEntity, SetTransform, SetLight, SetCamera, SetRigidBody,
-                 SetCharacterInput, SetActionState, SetScript, SetUiValue, CallUiScript>;
+                 SetCharacterInput, SetActionState, SetScript, SetUiValue, CallUiScript, SetJoint>;
 
 struct JournalEntry {
     std::uint64_t tick = 0; ///< Applied before simulating this tick.
@@ -165,7 +171,8 @@ struct CharacterState {
 
 /// The name of an entity, or an empty view.
 [[nodiscard]] std::string_view nameOf(const Registry& registry, Entity entity) noexcept;
-/// Moves every entity Transform and the Camera by `offset` (places a scene in the world).
+/// Moves every entity Transform, joint to the world and the Camera by `offset` (places a scene in
+/// the world).
 void translateScene(Registry& registry, const Vec3d& offset);
 
 /// The Tier 1 physics world of a World and the physics ids of its entities. Ids are dense and
