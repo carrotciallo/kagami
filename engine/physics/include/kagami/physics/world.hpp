@@ -31,13 +31,28 @@ namespace kagami::physics {
 
 enum class Motion : std::uint8_t { Static, Kinematic, Dynamic };
 enum class ShapeType : std::uint8_t { Box, Sphere, Capsule };
+/// A Sensor reports contacts and pushes nothing.
+enum class Role : std::uint8_t { Solid, Sensor };
+/// Linear sweeps the body along its motion, so that it cannot pass through thin geometry.
+enum class Sweep : std::uint8_t { Discrete, Linear };
 
-/// Collision shape in meters, centered on the body origin. Capsules are Y-aligned.
+inline constexpr std::uint32_t kAllGroups = 0x7FFFU;
+
+/// Two bodies collide when each one's `groups` intersect the other's `collidesWith`. Only bits of
+/// kAllGroups.
+struct CollisionGroups {
+    std::uint32_t groups = 1;
+    std::uint32_t collidesWith = kAllGroups;
+};
+
+/// Collision shape in meters, centered on `offset` in the body frame. Capsules are Y-aligned.
 struct ShapeDesc {
     ShapeType type = ShapeType::Box;
     Vec3 halfExtents{0.5F, 0.5F, 0.5F}; ///< Box.
     float radius = 0.5F;                ///< Sphere and capsule.
     float halfHeight = 0.5F;            ///< Capsule: half length of the cylinder part.
+    Vec3 offset;
+    Quat rotation; ///< Unit; turns the shape in the body frame.
 };
 
 struct Pose {
@@ -54,6 +69,14 @@ struct BodyDesc {
     float friction = 0.5F;
     float restitution = 0.0F;
     float density = 1000.0F; ///< kg/m³; dynamic bodies only.
+    CollisionGroups collision;
+    Role role = Role::Solid;       ///< A Sensor is static or kinematic.
+    Sweep sweep = Sweep::Discrete; ///< Linear: dynamic solid bodies only.
+    float linearDamping = 0.05F;   ///< 1/s; dynamic bodies only, like the rest.
+    float angularDamping = 0.05F;
+    float gravityFactor = 1.0F;
+    /// Bits 0-2 lock translation along world X, Y and Z, bits 3-5 rotation about them. Not all.
+    std::uint32_t lockedAxes = 0;
 };
 
 struct BodyState {
@@ -84,6 +107,7 @@ struct CharacterDesc {
     float radius = 0.3F;
     float halfHeight = 0.6F;
     float maxSlope = 0.7853982F; ///< Radians (45°).
+    CollisionGroups collision;
     Pose pose;
 };
 
@@ -143,7 +167,7 @@ public:
     void step(float seconds, std::span<const CharacterMove> moves);
 
     // Queries read the state after the last step or edit; characters are not bodies and are
-    // never reported.
+    // never reported, nor are sensors.
 
     /// The closest body not in `ignore` hit within `maxDistance` meters from `origin` along
     /// unit `direction`. Fails unless `origin` is finite, `direction` a unit vector and

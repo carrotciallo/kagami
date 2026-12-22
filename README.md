@@ -229,6 +229,7 @@ git ls-files '*.hpp' '*.cpp' '*.h' '*.c' | xargs clang-format --dry-run --Werror
 - [docs/mcp.md](./docs/mcp.md) — Phase 6 MCP control plane: tools, capabilities, semantic layout, perception
 - [docs/rendering.md](./docs/rendering.md) — Phase 7a rendering LLD: ReSTIR, radiance cache, denoiser, TAAU, HDR, and gates
 - [docs/geometry.md](./docs/geometry.md) — Phase 7b LLD: Hi-Z culling, cluster LOD, TLAS residency, streaming, and memory budgets
+- [docs/physics.md](./docs/physics.md) — Phase 8b LLD: collision groups, cooked colliders, contact events, joints, queries
 - [docs/ui.md](./docs/ui.md) — Phase 8 LLD: linear-light UI composition, MSDF text & layout, IME, retained UI, debug overlay
 
 ### RFCs & Diagnostics

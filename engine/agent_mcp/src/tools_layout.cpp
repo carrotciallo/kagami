@@ -71,8 +71,9 @@ constexpr float kMinProbeHalfExtent = 0.001F;
                             : box.halfExtents;
     const Vec3 probe{std::max(half.x, kMinProbeHalfExtent), std::max(half.y, kMinProbeHalfExtent),
                      std::max(half.z, kMinProbeHalfExtent)};
-    const auto blocking = world.overlapBox(center, round ? Quat{} : start.rotation, probe,
-                                           kPenetrationTolerance, ignore);
+    const auto blocking =
+        world.overlapBox(center, round ? Quat{} : normalize(start.rotation * box.rotation), probe,
+                         kPenetrationTolerance, ignore);
     if (!blocking) {
         return std::unexpected(blocking.error());
     }
@@ -192,13 +193,18 @@ std::optional<LocalBox> localBox(const runtime::Registry& registry, runtime::Ent
         // Physics shapes ignore Transform::scale.
         switch (body->shape) {
         case runtime::ShapeKind::Box:
-            return LocalBox{.halfExtents = body->halfExtents};
+            return LocalBox{.center = body->offset,
+                            .halfExtents = body->halfExtents,
+                            .rotation = body->offsetRotation};
         case runtime::ShapeKind::Sphere:
-            return LocalBox{.halfExtents = {body->radius, body->radius, body->radius},
+            return LocalBox{.center = body->offset,
+                            .halfExtents = {body->radius, body->radius, body->radius},
                             .radius = body->radius};
         case runtime::ShapeKind::Capsule:
             return LocalBox{
+                .center = body->offset,
                 .halfExtents = {body->radius, body->halfHeight + body->radius, body->radius},
+                .rotation = body->offsetRotation,
                 .radius = body->radius};
         }
     }
@@ -216,10 +222,10 @@ std::optional<LocalBox> localBox(const runtime::Registry& registry, runtime::Ent
 }
 
 std::pair<Vec3d, Vec3d> worldBounds(const LocalBox& box, const runtime::Transform& transform) {
+    const Vec3d center = transform.position + toVec3d(rotate(transform.rotation, box.center));
+    const Quat rotation = transform.rotation * box.rotation;
     if (box.radius > 0.0F) {
-        const Vec3d center = transform.position + toVec3d(rotate(transform.rotation, box.center));
-        const Vec3 axis =
-            rotate(transform.rotation, Vec3{0.0F, box.halfExtents.y - box.radius, 0.0F});
+        const Vec3 axis = rotate(rotation, Vec3{0.0F, box.halfExtents.y - box.radius, 0.0F});
         const Vec3d extent{std::abs(axis.x) + box.radius, std::abs(axis.y) + box.radius,
                            std::abs(axis.z) + box.radius};
         return {center - extent, center + extent};
@@ -229,10 +235,9 @@ std::pair<Vec3d, Vec3d> worldBounds(const LocalBox& box, const runtime::Transfor
     Vec3d hi{-lo.x, -lo.y, -lo.z};
     for (std::uint32_t corner = 0; corner < 8; ++corner) {
         const Vec3 h = box.halfExtents;
-        const Vec3 local{box.center.x + ((corner & 1U) != 0 ? h.x : -h.x),
-                         box.center.y + ((corner & 2U) != 0 ? h.y : -h.y),
-                         box.center.z + ((corner & 4U) != 0 ? h.z : -h.z)};
-        const Vec3d p = transform.position + toVec3d(rotate(transform.rotation, local));
+        const Vec3 local{(corner & 1U) != 0 ? h.x : -h.x, (corner & 2U) != 0 ? h.y : -h.y,
+                         (corner & 4U) != 0 ? h.z : -h.z};
+        const Vec3d p = center + toVec3d(rotate(rotation, local));
         lo = Vec3d{std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)};
         hi = Vec3d{std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)};
     }

@@ -325,6 +325,10 @@ UAX #14 line breaking.
 
 **Goal**: Complete the Tier 1 gameplay physics a 3D game needs, on the pinned Jolt. The scope comes from the 2026-12-15 read-only physics audit (Gemini 4 Carbon), which recommended staying on Jolt v5.7.0 on the CPU and placing this phase after 7b, so cooked collision assets build on 7b's streaming, and before 9a/9b, which need contact events, materials and jointed doors. The audit's correctness fixes (BodyID sequence and character support refresh, waking at the destination, physics ids decoupled from entity indices, MSVC/Ninja SIMD and sanitizer flags for Jolt) land ahead of this phase as a focused fix PR.
 
+**Design**: [physics.md](./physics.md) (milestones P0–P6).
+
+**Progress (2026-12-22)**: P0 is in: 15 collision groups with masks for bodies and characters, and per-body role (sensors without events yet), linear sweep, damping, gravity factor, locked axes and shape offset.
+
 - Offline collision cooker: triangle `MeshShape` (per-triangle material indices, internal-edge removal), `ConvexHullShape`, `StaticCompoundShape`, collider local offset/rotation and `ScaledShape`, shared immutable shapes per asset.
 - Collision layers and filters (group + mask), and a physics material table (friction, restitution, a surface tag shared with 9b audio), re-bound after `CharacterVirtual` state restore.
 - Sensors with deterministic enter/stay/exit events and contact impulses, sorted by entity pair after each step; `LinearCast` CCD; damping, gravity factor and allowed DOFs on `RigidBody`.

@@ -94,11 +94,21 @@ Result<BodyId> World::addBody(const BodyDesc& desc, BodyId id) {
     const bool moving = desc.motion != Motion::Static;
     JPH::BodyCreationSettings settings(*shape, toJolt(desc.pose.position),
                                        toJolt(desc.pose.rotation), toJolt(desc.motion),
-                                       moving ? layers::kMoving : layers::kNonMoving);
+                                       layers::make(desc.collision, moving));
     settings.mFriction = desc.friction;
     settings.mRestitution = desc.restitution;
     settings.mLinearVelocity = toJolt(desc.linearVelocity);
     settings.mAngularVelocity = toJolt(desc.angularVelocity);
+    settings.mLinearDamping = desc.linearDamping;
+    settings.mAngularDamping = desc.angularDamping;
+    settings.mGravityFactor = desc.gravityFactor;
+    settings.mAllowedDOFs = static_cast<JPH::EAllowedDOFs>(
+        ~desc.lockedAxes & static_cast<std::uint32_t>(JPH::EAllowedDOFs::All));
+    settings.mMotionQuality = desc.sweep == Sweep::Linear ? JPH::EMotionQuality::LinearCast
+                                                          : JPH::EMotionQuality::Discrete;
+    settings.mIsSensor = desc.role == Role::Sensor;
+    // An active sensor also sees sleeping bodies.
+    settings.mAllowSleeping = !settings.mIsSensor;
     JPH::BodyInterface& bodies = w.system.GetBodyInterfaceNoLock();
     const JPH::BodyID joltId(id.value, id.generation);
     const JPH::Body* body = bodies.CreateBodyWithID(joltId, settings);
@@ -184,10 +194,12 @@ Result<CharacterId> World::addCharacter(const CharacterDesc& desc, CharacterId i
     settings->mID = JPH::CharacterID(id.value);
     if (w.characters.size() <= id.value) {
         w.characters.resize(std::size_t{id.value} + 1);
+        w.characterLayers.resize(w.characters.size());
     }
     // NOLINTNEXTLINE(cppcoreguidelines-owning-memory): the intrusive Ref owns it.
     w.characters[id.value] = new JPH::CharacterVirtual(settings, toJolt(desc.pose.position),
                                                        toJolt(desc.pose.rotation), &w.system);
+    w.characterLayers[id.value] = layers::make(desc.collision, true);
     ++w.characterCount;
     return id;
 }
@@ -212,8 +224,7 @@ void World::teleportCharacter(CharacterId id, const Pose& pose) {
     character.SetRotation(toJolt(pose.rotation));
     character.SetLinearVelocity(JPH::Vec3::sZero());
     // Contacts and ground state of the old place would carry over (ground velocity, jumps).
-    character.RefreshContacts(w.system.GetDefaultBroadPhaseLayerFilter(layers::kMoving),
-                              w.system.GetDefaultLayerFilter(layers::kMoving), {}, {}, w.temp);
+    w.refreshContacts(character);
 }
 
 void World::step(float seconds, std::span<const CharacterMove> moves) {
@@ -256,6 +267,7 @@ void World::step(float seconds, std::span<const CharacterMove> moves) {
 void World::clear() {
     Impl& w = *impl_;
     w.characters.clear();
+    w.characterLayers.clear();
     w.characterCount = 0;
     for (std::uint32_t index = 0; index < w.bodyUsed.size(); ++index) {
         if (w.bodyUsed[index]) {

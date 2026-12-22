@@ -403,6 +403,15 @@ TEST_CASE("layout rows ignore their members, stay atomic and bound rotated round
     room.ok("layout_place_on", std::format(R"({{"id":{}}})", ball));
     CHECK(room.transform(ball).position.y == doctest::Approx(0.501).epsilon(1e-4));
 
+    // A shape offset from its entity rests on its own bottom.
+    const std::uint64_t raised = Room::number(
+        room.ok(
+            "entity_spawn",
+            R"({"name":"raised","components":{"Transform":{"position":[-5,4,-5]},"RigidBody":{"motion":"Static","halfExtents":[0.5,0.25,0.5],"offset":[0,0.75,0],"offsetRotation":[0,0,0.7071068,0.7071068]}}})"),
+        "id");
+    room.ok("layout_place_on", std::format(R"({{"id":{}}})", raised));
+    CHECK(room.transform(raised).position.y == doctest::Approx(0.001 - 0.25).epsilon(1e-4));
+
     // Degenerate query input is refused instead of reaching the physics engine.
     CHECK(room.error("query_overlap",
                      R"({"center":[0,0,0],"half_extents":[1,1,1],"rotation":[0,0,0,0]})")

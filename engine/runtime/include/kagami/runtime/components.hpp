@@ -26,7 +26,7 @@
 namespace kagami::runtime {
 
 /// Schema version for runtime records.
-inline constexpr std::uint32_t kSchemaVersion = 10U;
+inline constexpr std::uint32_t kSchemaVersion = 11U;
 
 /// Light::kind; lights emit along their local -Z, rect lights span local X/Y.
 // NOLINTNEXTLINE(performance-enum-size): schema enums are 4-byte fields
@@ -59,12 +59,26 @@ enum class MotionType : std::uint32_t {
     Dynamic = 2, ///< Simulated; the simulation writes its Transform.
 };
 
-/// RigidBody::shape; centered on the entity origin.
+/// RigidBody::shape; centered on RigidBody::offset.
 // NOLINTNEXTLINE(performance-enum-size): schema enums are 4-byte fields
 enum class ShapeKind : std::uint32_t {
     Box = 0, ///< halfExtents.
     Sphere = 1, ///< radius.
     Capsule = 2, ///< Y-aligned; radius and halfHeight (half the cylinder length).
+};
+
+/// RigidBody::role.
+// NOLINTNEXTLINE(performance-enum-size): schema enums are 4-byte fields
+enum class BodyRole : std::uint32_t {
+    Solid = 0, ///< Collides.
+    Sensor = 1, ///< Reports contacts and pushes nothing; Static or Kinematic.
+};
+
+/// RigidBody::sweep.
+// NOLINTNEXTLINE(performance-enum-size): schema enums are 4-byte fields
+enum class SweepMode : std::uint32_t {
+    Discrete = 0, ///< Tested where each step ends; a fast small body can pass through thin geometry.
+    Linear = 1, ///< Swept along its motion; Dynamic Solid bodies.
 };
 
 /// Human- and agent-facing label; not unique.
@@ -231,10 +245,20 @@ struct RigidBody {
     float friction{0.5F};
     float restitution{0.0F}; ///< 0..1.
     float density{1000.0F}; ///< kg/m^3; dynamic bodies.
+    Vec3 offset{Vec3{0.0F, 0.0F, 0.0F}}; ///< Center of the shape in the entity frame, meters.
+    Quat offsetRotation{Quat{0.0F, 0.0F, 0.0F, 1.0F}}; ///< Rotation of the shape in the entity frame.
+    std::uint32_t groups{1U}; ///< Collision groups, bits 0..14.
+    std::uint32_t collidesWith{32767U}; ///< Groups this body collides with, bits 0..14.
+    BodyRole role{BodyRole::Solid};
+    SweepMode sweep{SweepMode::Discrete};
+    float linearDamping{0.05F}; ///< 1/s; dynamic bodies.
+    float angularDamping{0.05F}; ///< 1/s; dynamic bodies.
+    float gravityFactor{1.0F}; ///< Times gravity; dynamic bodies.
+    std::uint32_t lockedAxes{0U}; ///< Dynamic bodies: bits 0..2 lock translation along world X, Y, Z, bits 3..5 rotation about them; not all six.
 };
 
 static_assert(std::is_trivially_copyable_v<RigidBody> && std::is_standard_layout_v<RigidBody>);
-static_assert(sizeof(RigidBody) == 40 && alignof(RigidBody) == 4);
+static_assert(sizeof(RigidBody) == 100 && alignof(RigidBody) == 4);
 static_assert(offsetof(RigidBody, motion) == 0);
 static_assert(offsetof(RigidBody, shape) == 4);
 static_assert(offsetof(RigidBody, halfExtents) == 8);
@@ -243,6 +267,16 @@ static_assert(offsetof(RigidBody, halfHeight) == 24);
 static_assert(offsetof(RigidBody, friction) == 28);
 static_assert(offsetof(RigidBody, restitution) == 32);
 static_assert(offsetof(RigidBody, density) == 36);
+static_assert(offsetof(RigidBody, offset) == 40);
+static_assert(offsetof(RigidBody, offsetRotation) == 52);
+static_assert(offsetof(RigidBody, groups) == 68);
+static_assert(offsetof(RigidBody, collidesWith) == 72);
+static_assert(offsetof(RigidBody, role) == 76);
+static_assert(offsetof(RigidBody, sweep) == 80);
+static_assert(offsetof(RigidBody, linearDamping) == 84);
+static_assert(offsetof(RigidBody, angularDamping) == 88);
+static_assert(offsetof(RigidBody, gravityFactor) == 92);
+static_assert(offsetof(RigidBody, lockedAxes) == 96);
 
 inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const RigidBody& value) {
     out.u32(static_cast<std::uint32_t>(value.motion));
@@ -253,6 +287,16 @@ inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const Rig
     out.f32(value.friction);
     out.f32(value.restitution);
     out.f32(value.density);
+    out.f32(value.offset.x); out.f32(value.offset.y); out.f32(value.offset.z);
+    out.f32(value.offsetRotation.x); out.f32(value.offsetRotation.y); out.f32(value.offsetRotation.z); out.f32(value.offsetRotation.w);
+    out.u32(value.groups);
+    out.u32(value.collidesWith);
+    out.u32(static_cast<std::uint32_t>(value.role));
+    out.u32(static_cast<std::uint32_t>(value.sweep));
+    out.f32(value.linearDamping);
+    out.f32(value.angularDamping);
+    out.f32(value.gravityFactor);
+    out.u32(value.lockedAxes);
 }
 
 inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] RigidBody& value) {
@@ -264,30 +308,48 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] RigidBody& 
     value.friction = in.f32();
     value.restitution = in.f32();
     value.density = in.f32();
+    value.offset.x = in.f32(); value.offset.y = in.f32(); value.offset.z = in.f32();
+    value.offsetRotation.x = in.f32(); value.offsetRotation.y = in.f32(); value.offsetRotation.z = in.f32(); value.offsetRotation.w = in.f32();
+    value.groups = in.u32();
+    value.collidesWith = in.u32();
+    { const std::uint32_t raw = in.u32(); if (raw >= 2U) { in.fail(); } else { value.role = static_cast<BodyRole>(raw); } }
+    { const std::uint32_t raw = in.u32(); if (raw >= 2U) { in.fail(); } else { value.sweep = static_cast<SweepMode>(raw); } }
+    value.linearDamping = in.f32();
+    value.angularDamping = in.f32();
+    value.gravityFactor = in.f32();
+    value.lockedAxes = in.u32();
 }
 
 struct Character {
     float radius{0.3F}; ///< Meters.
     float halfHeight{0.6F}; ///< Half the cylinder length, meters.
     float maxSlope{0.7853982F}; ///< Walkable slope, radians.
+    std::uint32_t groups{1U}; ///< Collision groups, bits 0..14.
+    std::uint32_t collidesWith{32767U}; ///< Groups the character collides with, bits 0..14.
 };
 
 static_assert(std::is_trivially_copyable_v<Character> && std::is_standard_layout_v<Character>);
-static_assert(sizeof(Character) == 12 && alignof(Character) == 4);
+static_assert(sizeof(Character) == 20 && alignof(Character) == 4);
 static_assert(offsetof(Character, radius) == 0);
 static_assert(offsetof(Character, halfHeight) == 4);
 static_assert(offsetof(Character, maxSlope) == 8);
+static_assert(offsetof(Character, groups) == 12);
+static_assert(offsetof(Character, collidesWith) == 16);
 
 inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const Character& value) {
     out.f32(value.radius);
     out.f32(value.halfHeight);
     out.f32(value.maxSlope);
+    out.u32(value.groups);
+    out.u32(value.collidesWith);
 }
 
 inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] Character& value) {
     value.radius = in.f32();
     value.halfHeight = in.f32();
     value.maxSlope = in.f32();
+    value.groups = in.u32();
+    value.collidesWith = in.u32();
 }
 
 /// Control of a Character for the next ticks.
@@ -595,6 +657,18 @@ inline constexpr std::array<reflect::EnumValue, 3> kShapeKindValues{{
 }};
 inline constexpr reflect::EnumInfo kShapeKindEnum{.name = "ShapeKind", .values = kShapeKindValues};
 
+inline constexpr std::array<reflect::EnumValue, 2> kBodyRoleValues{{
+    {.name = "Solid", .value = 0},
+    {.name = "Sensor", .value = 1},
+}};
+inline constexpr reflect::EnumInfo kBodyRoleEnum{.name = "BodyRole", .values = kBodyRoleValues};
+
+inline constexpr std::array<reflect::EnumValue, 2> kSweepModeValues{{
+    {.name = "Discrete", .value = 0},
+    {.name = "Linear", .value = 1},
+}};
+inline constexpr reflect::EnumInfo kSweepModeEnum{.name = "SweepMode", .values = kSweepModeValues};
+
 inline constexpr std::array<reflect::FieldInfo, 1> kNameFields{{
     {.name = "value", .kind = reflect::FieldKind::String64, .offset = 0, .size = 64, .count = 0},
 }};
@@ -639,7 +713,7 @@ inline constexpr std::array<reflect::FieldInfo, 2> kSpinFields{{
 }};
 inline constexpr reflect::TypeInfo kSpinInfo{.name = "Spin", .size = 16, .alignment = 4, .fields = kSpinFields};
 
-inline constexpr std::array<reflect::FieldInfo, 8> kRigidBodyFields{{
+inline constexpr std::array<reflect::FieldInfo, 18> kRigidBodyFields{{
     {.name = "motion", .kind = reflect::FieldKind::Enum, .offset = 0, .size = 4, .count = 0, .enumInfo = &kMotionTypeEnum},
     {.name = "shape", .kind = reflect::FieldKind::Enum, .offset = 4, .size = 4, .count = 0, .enumInfo = &kShapeKindEnum},
     {.name = "halfExtents", .kind = reflect::FieldKind::Float3, .offset = 8, .size = 12, .count = 0},
@@ -648,15 +722,27 @@ inline constexpr std::array<reflect::FieldInfo, 8> kRigidBodyFields{{
     {.name = "friction", .kind = reflect::FieldKind::Float, .offset = 28, .size = 4, .count = 0},
     {.name = "restitution", .kind = reflect::FieldKind::Float, .offset = 32, .size = 4, .count = 0},
     {.name = "density", .kind = reflect::FieldKind::Float, .offset = 36, .size = 4, .count = 0},
+    {.name = "offset", .kind = reflect::FieldKind::Float3, .offset = 40, .size = 12, .count = 0},
+    {.name = "offsetRotation", .kind = reflect::FieldKind::Quat, .offset = 52, .size = 16, .count = 0},
+    {.name = "groups", .kind = reflect::FieldKind::UInt32, .offset = 68, .size = 4, .count = 0},
+    {.name = "collidesWith", .kind = reflect::FieldKind::UInt32, .offset = 72, .size = 4, .count = 0},
+    {.name = "role", .kind = reflect::FieldKind::Enum, .offset = 76, .size = 4, .count = 0, .enumInfo = &kBodyRoleEnum},
+    {.name = "sweep", .kind = reflect::FieldKind::Enum, .offset = 80, .size = 4, .count = 0, .enumInfo = &kSweepModeEnum},
+    {.name = "linearDamping", .kind = reflect::FieldKind::Float, .offset = 84, .size = 4, .count = 0},
+    {.name = "angularDamping", .kind = reflect::FieldKind::Float, .offset = 88, .size = 4, .count = 0},
+    {.name = "gravityFactor", .kind = reflect::FieldKind::Float, .offset = 92, .size = 4, .count = 0},
+    {.name = "lockedAxes", .kind = reflect::FieldKind::UInt32, .offset = 96, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kRigidBodyInfo{.name = "RigidBody", .size = 40, .alignment = 4, .fields = kRigidBodyFields};
+inline constexpr reflect::TypeInfo kRigidBodyInfo{.name = "RigidBody", .size = 100, .alignment = 4, .fields = kRigidBodyFields};
 
-inline constexpr std::array<reflect::FieldInfo, 3> kCharacterFields{{
+inline constexpr std::array<reflect::FieldInfo, 5> kCharacterFields{{
     {.name = "radius", .kind = reflect::FieldKind::Float, .offset = 0, .size = 4, .count = 0},
     {.name = "halfHeight", .kind = reflect::FieldKind::Float, .offset = 4, .size = 4, .count = 0},
     {.name = "maxSlope", .kind = reflect::FieldKind::Float, .offset = 8, .size = 4, .count = 0},
+    {.name = "groups", .kind = reflect::FieldKind::UInt32, .offset = 12, .size = 4, .count = 0},
+    {.name = "collidesWith", .kind = reflect::FieldKind::UInt32, .offset = 16, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kCharacterInfo{.name = "Character", .size = 12, .alignment = 4, .fields = kCharacterFields};
+inline constexpr reflect::TypeInfo kCharacterInfo{.name = "Character", .size = 20, .alignment = 4, .fields = kCharacterFields};
 
 inline constexpr std::array<reflect::FieldInfo, 2> kCharacterInputFields{{
     {.name = "velocity", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0},

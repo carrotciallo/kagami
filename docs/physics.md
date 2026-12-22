@@ -1,0 +1,341 @@
+# Phase 8b LLD — Tier 1 Physics Completion
+
+Status: **final** (scope signed off in the roadmap; details decided by the maintainer's agent, owner review open) · 2026-12-22 · Charter §4, §15, §19, §21 · roadmap Phase 8b
+
+This document fixes the design, data formats, gates and milestones of Phase 8b. It extends
+[data_model.md §6](./data_model.md#6-physics-and-replay), which stays the reference for ids, rollback
+and replay. Thresholds marked *(calibrate)* are set from the first measurement of the milestone that
+builds them and then frozen here.
+
+## 1. Scope and Starting Point
+
+**In scope**: everything listed under roadmap Phase 8b, on the pinned Jolt v5.7.0, with no new
+dependency.
+
+**Out of scope**: vehicles, fracture, soft bodies, automatic convex decomposition, breakable joints,
+height fields, streaming of colliders by distance, Tier 2 GPU simulation, and Luau event *callbacks*
+(Phase 9c; 8b lets scripts read the events of the last step).
+
+**Starting point** (main at c806964):
+
+| Today | Replaced by |
+| :--- | :--- |
+| Box, sphere and capsule centered on the entity | Also cooked mesh, hull and compound colliders, with offset, rotation and scale (§3) |
+| Two fixed layers, moving and non-moving | 15 groups and a mask per body (§2.2) |
+| Friction and restitution per body | Also a material asset, per triangle on meshes, with a surface tag (§3.4) |
+| No contact information leaves Jolt | Sorted enter, stay and exit events in the simulation state (§4) |
+| Characters are invisible to bodies, sensors and each other | Inner bodies (§5) |
+| No joints | Fixed, hinge, slider and distance joints (§6) |
+| One closest-hit ray and a box overlap that allocate | Filtered rays, sweeps and overlaps into caller memory, also from Luau (§7) |
+
+**Invariants kept from Phase 5b.** Components are the configuration truth; the physics world holds
+step state only. Every id is chosen by Kagami. Rebuilding from a snapshot gives the bytes of the
+original run. Jolt types stay private to `engine/physics/src`. Results that leave a step are sorted by
+entity, never in the order Jolt's threads produced them.
+
+## 2. Bodies
+
+### 2.1 Fields
+
+`RigidBody` gains these fields. Every default reproduces today's behavior.
+
+| Field | Type, default | Meaning |
+| :--- | :--- | :--- |
+| `role` | `Solid` \| `Sensor` | A sensor reports contacts and pushes nothing |
+| `sweep` | `Discrete` \| `Linear` | `Linear` is Jolt's `LinearCast` CCD; dynamic solid bodies only |
+| `linearDamping`, `angularDamping` | `float`, 0.05 | 1/s, ≥ 0 |
+| `gravityFactor` | `float`, 1 | Finite; may be negative |
+| `lockedAxes` | `uint32`, 0 | Bits 0–2 lock translation along world X, Y, Z; bits 3–5 lock rotation. All six is an error: use `Static` |
+| `groups`, `collidesWith` | `uint32`, 1 and 0x7FFF | §2.2 |
+| `reportContacts` | `uint32`, 0 | 1: contacts of this solid body are reported (§4). Sensors always report |
+| `material` | `guid`, null | §3.4; null uses `friction` and `restitution` |
+| `collider` | `guid`, null | The cooked collider of `ShapeKind::Collider` (§3) |
+| `offset`, `offsetRotation` | `float3`, `quat` | The shape's place in the entity frame |
+| `shapeScale` | `float3`, 1 | Scale of a cooked collider. `Transform.scale` still does not apply |
+
+`offset` and `offsetRotation` also apply to primitives. `Transform` stays the entity's origin, whatever the
+center of mass. Fields that a motion type cannot use are errors, not silently ignored: `Linear`,
+`lockedAxes` and a `Dynamic` sensor (a trigger volume is `Static` or `Kinematic`).
+
+### 2.2 Collision groups
+
+Two bodies collide iff `(a.groups & b.collidesWith) != 0 && (b.groups & a.collidesWith) != 0`. There are 15
+groups. Characters carry the same two fields, and queries take a mask that is tested against `groups`.
+
+Jolt's `ObjectLayer` is built with 32 bits (`JPH_OBJECT_LAYER_BITS=32`): 15 bits of groups, 15 of the
+mask and one *moving* bit that selects the broad-phase tree. Kagami supplies the three filter classes;
+they are pure functions of the two layers, so no table has to be saved. Group names are content and stay
+out of the engine until an application needs them.
+
+### 2.3 Contacts with internal edges
+
+Cooked meshes store which edges are active (Jolt, 5° threshold), and bodies with a mesh collider set
+`mEnhancedInternalEdgeRemoval`, which covers both bodies of a pair. Primitive-only pairs do not pay for it.
+
+## 3. Cooked Collision
+
+### 3.1 Authoring
+
+A `.glb` or `.procmesh.json` meta may carry a `"collision"` object:
+
+```json
+"collision": {
+  "mode": "mesh",
+  "nodes": "COL_",
+  "materials": { "Floor": "<GUID of a .physmat.json>" }
+}
+```
+
+- `mode`: `mesh` (triangles), `hull` (one convex hull) or `compound` (one hull per glTF node).
+- `nodes`: optional name prefix. Only matching nodes make the collider, and the render model skips them.
+  Without it, the collider is made from the render geometry.
+- `materials`: glTF material name to physics material. The name rules are those of `"toon"`. A hull takes
+  one material; a compound takes one per hull.
+
+The collider is a sub-asset, `collision`, of the source, so its GUID is derived and stable. A source with
+`"collision"` still produces its model. Entities reference the collider explicitly in `RigidBody`.
+
+### 3.2 Format
+
+`.kcol` is a `FileHeader`, then a `cooked::ColliderHeader` {kind, triangle, hull and material-slot counts,
+bounds, Jolt format tag, stream size}, the material-slot GUIDs, then Jolt's binary shape stream
+(`Shape::SaveWithChildren`).
+
+**Why Jolt's stream and not neutral triangles.** The mesh tree, active edges and hull faces are the
+expensive and failure-prone part, and cooking exists to do that work offline. The cost is that a collider
+belongs to one Jolt version. The format tag covers the Jolt version and the options that change the
+layout, it enters the cook key, and the loader rejects any other tag with a message that asks for a
+re-cook. Jolt's reader is not hardened, so a file is parsed only after its content hash matched the
+manifest. Tier 2 can still read triangles back through the shape interface.
+
+Jolt stays private: `physics::cookCollider(const ColliderSource&)` returns the bytes and `tools/cooker`
+links `kagami::physics`. The build is single-threaded per source and must be byte-identical across runs.
+
+**Rejected while cooking**: non-finite vertices; no triangle left after removing degenerate ones; a hull
+whose points are coplanar or thinner than 1 mm; a hull source above 65,536 points (a hull itself holds
+at most 256 vertices, and the cooker reports the hull's error against its source points); more than 32
+material slots in one mesh (Jolt's limit).
+
+### 3.3 Loading and lifetime
+
+`runtime::CollisionLibrary` maps GUIDs to immutable shapes and materials, one per asset, shared by every
+body and every `World`. It opens a manifest and needs no renderer. A command or scene that names an asset
+loads it synchronously if it is not resident, so the result never depends on I/O timing. A missing or
+rejected asset fails that command or scene load.
+
+`World::create` takes the library; null is a library without assets. The library must outlive the world.
+**Colliders are not hot-reloaded into a running world**: swapping a shape between two ticks would be an
+edit outside the journal. A changed collider applies when the scene is loaded again.
+
+A snapshot lists the GUID and content hash of every collider and material its registry names. Restoring
+against other content fails before Jolt reads anything, so a stale `.krpl` reports the asset instead of a
+diverging hash.
+
+**Scale.** `shapeScale` wraps the shape in a `ScaledShape` with the entity's offset. Rejected at the
+boundary: a zero, negative or non-finite component, a component outside [1e-3, 1e3], and any scale the
+shape does not support (`Shape::IsValidScale`), such as a compound that would shear. Primitives take no
+scale: a sphere has a radius. Mesh colliders are for static and kinematic bodies; `Dynamic` with a mesh,
+or a mesh as a `Sensor` on a moving body, is an error.
+
+### 3.4 Materials
+
+`<name>.physmat.json` holds `friction`, `restitution` and `surface` (a name of at most 63 bytes, for
+9b's impact and footstep sounds), and cooks to `.kphysmat`. A collider's slots and `RigidBody::material`
+name it by GUID; the values are read at load, not baked into the shape.
+
+For a contact, the material is the sub-shape's slot, else the body's `material`, else the body's own
+`friction` and `restitution`. Combination stays Jolt's default: the geometric mean of the frictions and
+the larger restitution, now per sub-shape through the combine functions.
+
+Jolt does not restore material pointers inside a `CharacterVirtual`. Kagami never reads those pointers:
+surfaces are always looked up from the body and sub-shape id, so there is nothing to re-bind.
+
+## 4. Contact Events
+
+### 4.1 Contract
+
+After each step the world exposes one buffer of `ContactEvent`s:
+
+| Field | Meaning |
+| :--- | :--- |
+| `a`, `b` | Entities, `a` before `b` in entity order |
+| `phase` | `Enter`, `Stay` or `Exit` |
+| `sensor` | Whether either body is a sensor |
+| `point`, `normal` | World space at the deepest contact, normal from `a` to `b`; zero for `Exit` |
+| `impulse` | N·s along the normal, estimated; `Enter` of solid pairs only |
+| `surfaceA`, `surfaceB` | Materials at that contact |
+
+A pair is reported when either body is a sensor or has `reportContacts`. One pair gives one event per
+step, however many sub-shapes touch. The buffer is sorted by (`a`, `b`).
+
+The impulse is Jolt's `EstimateCollisionResponse` on the velocities before the solver runs, because Jolt
+does not report solved impulses. It ignores other contacts of the bodies, so it suits sounds and damage
+thresholds, not force measurement.
+
+### 4.2 Touching is state
+
+Jolt drops the contacts of a body when it falls asleep. Forwarding its callbacks would report `Exit` for
+a crate resting on a pressure plate. Kagami therefore keeps the touching pairs itself:
+
+1. During the step, the listener appends (pair, sub-shapes, depth, point, normal, impulse) to a buffer
+   per thread.
+   Speculative contacts, whose surfaces are still more than 1 mm *(calibrate)* apart, do not count.
+2. After the step the buffers are merged and sorted by pair, then sub-shapes. The deepest contact
+   represents the pair, and impulses are summed in sorted order, so neither depends on the worker count.
+3. A pair touches if the step reported it, or if it touched before and neither body was active at the
+   start or the end of the step.
+4. Comparing with the previous buffer gives the phases. A pair whose entity or body is gone exits once.
+   The body carries its entity as user data, so replacing a body (`SetRigidBody`) keeps its pairs.
+
+The buffer is part of the physics state: scripts read it in the next tick (§7.2), and the next step needs
+it for the phases. It is saved, hashed and restored like the rest.
+
+Memory: the buffer holds at most 65,536 pairs, Jolt's own pair limit. Static-against-static pairs never
+report; a `Static` sensor sees moving bodies and characters.
+
+## 5. Characters
+
+- **Inner body.** Each character gets a kinematic capsule body with its groups and mask, in a body slot
+  that Kagami allocates and saves like any other. Bodies, sensors and queries see it.
+- **Character against character.** Characters collide with each other's inner bodies, in id order, using
+  the positions of the current step. This uses the broad phase, unlike Jolt's
+  `CharacterVsCharacterCollisionSimple`, which tests all pairs. A character blocks another and does not
+  push it.
+- **Contacts.** Ground and wall contacts of characters come from `CharacterVirtual` after its update,
+  because a kinematic body reports nothing against static ones. They enter the merge of §4.2 like others.
+  `Character::reportContacts` enables them.
+- **Resize.** `CharacterInput::halfHeight` requests a capsule (0: the `Character`'s own). The change
+  happens at the feet and only if the new capsule fits; otherwise the character keeps its size and tries
+  again each tick, so standing up under a table waits for room. The current size is step state.
+- **Facing.** `CharacterInput::facing` is a horizontal direction; a nonzero one sets the yaw of the
+  `Transform` on that tick. Turning speed belongs to the controller above.
+- **Queries of state.** `World::characterState(entity)`: ground state, ground entity, normal, surface,
+  velocity and current half height.
+
+## 6. Joints
+
+### 6.1 Component
+
+`Joint` is a component of its own entity, so a body can have any number of joints.
+
+| Field | Meaning |
+| :--- | :--- |
+| `kind` | `Fixed`, `Hinge`, `Slider`, `Distance` |
+| `a`, `b` | Entities with a `RigidBody`; `b` null attaches to the world |
+| `anchorA`, `axisA`, `normalA`; `anchorB`, `axisB`, `normalB` | The joint frame in each body's entity space (world space for a null `b`) |
+| `limitMin`, `limitMax` | Radians (hinge, within ±π) or meters; `min > max` is free. A distance joint needs `0 <= min <= max` |
+| `motor` | `Off`, `Velocity`, `Position` (hinge and slider) |
+| `motorTarget`, `motorLimit` | rad/s, m/s, rad or m; maximum torque (N·m) or force (N) |
+| `frequency`, `damping` | Spring of the position motor and of a distance joint's limits; 0 Hz is rigid |
+| `collideConnected` | 0: the two bodies do not collide |
+
+Both frames are stored in local space, so a joint does not depend on where its bodies were when it was
+created. Spawning may instead give one world-space anchor and axis; the command derives the local frames
+once and the journal stores those.
+
+A constraint exists exactly while both entities live and have bodies. Removing a body removes the
+constraint and leaves the `Joint` inert; giving the entity a body again restores it. Joints between two
+non-dynamic bodies are rejected.
+
+### 6.2 Determinism
+
+Jolt orders constraints by priority and then by their index in the manager, which changes when another
+constraint is removed. A rebuild in entity order would then solve in a different order. Therefore each
+constraint takes its joint's entity index as a unique `mConstraintPriority`, and Kagami saves each
+constraint's state itself, in entity order, instead of through `EStateRecorderState::Constraints`.
+
+`collideConnected` is a sorted set of body pairs that the contact validation rejects. Jolt caches its
+decision per pair, so adding or removing a joint marks both bodies fresh (data_model.md §6).
+
+Changing a joint wakes its bodies. A motor with a nonzero target keeps them awake.
+
+## 7. Queries and Bindings
+
+### 7.1 Engine
+
+`castRay`, `castShape` and `overlapShape` write to a caller's span and allocate nothing. A `QueryFilter`
+holds the group mask, whether sensors count (default no) and the entities to ignore.
+
+- Closest form: one hit. All-hits form: sorted by distance, then entity, then sub-shape, one hit per
+  entity. When the span is too small the nearest hits are kept and the total is returned.
+- Hits carry entity, position, normal, distance and surface.
+- `castShape` takes a primitive or a character's capsule, a start pose and a displacement. A shape that
+  starts inside another reports distance 0.
+- Ties are broken by entity, so results do not depend on the broad-phase tree, which a rollback does not
+  reproduce.
+
+Characters are now reported as well. Callers that relied on their absence (MCP layout validation) mask
+them out through the filter.
+
+### 7.2 Luau
+
+| Function | Meaning |
+| :--- | :--- |
+| `kagami.raycast(origin, direction, distance, filter?)` | Closest hit or `nil` |
+| `kagami.sweep(shape, origin, displacement, filter?)` | Closest hit or `nil` |
+| `kagami.overlap(shape, position, filter?)` | Up to 64 entity ids, in order |
+| `kagami.contacts(id)` | This entity's events of the last step |
+| `kagami.character(id)` | §5 state, or `nil` |
+| `kagami.impulse(id, impulse, point?)` | Buffered like other writes; applied before the step of this tick |
+
+`kagami.set` accepts `Joint` motor fields and `CharacterInput`. Queries see the bodies as the last step
+left them. Each query is charged against the safepoint budget by the work it did (bodies and hits visited),
+with a fixed floor *(calibrate)*, so a script cannot stall a tick with rays.
+
+### 7.3 MCP
+
+Schema-generated tools follow the components: `joint_set`, `character_set`, the new `rigid_body_set`
+fields, and spawning with a collider or joint. `query_raycast` and `query_overlap` gain the filter;
+`query_sweep` and `physics_contacts` are new. Entity fields of a joint are given by name or id like other
+entity arguments. Layout tools use a cooked collider's bounds as the extent of its entity.
+
+## 8. Formats and Versions
+
+- `components.json`: each milestone that adds fields bumps the version once; the migrations only fill
+  defaults.
+- `cooked.json`: `AssetType::Collider` and `AssetType::PhysicsMaterial`, with P1.
+- `.krpl`: a new version with P0 (bodies), P2 (events), P3 (inner bodies) and P4 (constraints). Old
+  sessions ask for a re-record, as before.
+
+## 9. Gates
+
+CPU only; every preset builds without warnings, and ASan and TSan run with Jolt's allocators disabled.
+
+| Gate | Test | Pass |
+| :--- | :--- | :--- |
+| P-cook | every collider kind, cooked twice and re-cooked | byte-identical; the second run hits the cache for all; each rejected input of §3.2–§3.3 fails with a message naming its source |
+| P-edge | a sphere (r 0.25 m) and a box roll and slide at 5 m/s over a flat floor of 2 × 64 × 64 triangles | vertical velocity stays below 1e-3 m/s *(calibrate)*, and matches a single box floor |
+| P-ccd | a 0.1 m sphere at 50 m/s against a 0.05 m mesh wall, 64 offsets and angles | no tunnelling with `Linear`; the same scene tunnels with `Discrete` |
+| P-events | crates, sensors, sleepers, teleports, removals, compound and mesh contacts | event buffers identical on 0, 1 and 4 workers and across rollback; no `Exit` when a body falls asleep; exactly one `Exit` for a removed one |
+| P-character | sensors, moving bodies, two characters meeting, crouching under a beam, facing | enter and exit events arrive; characters do not interpenetrate more than 2 cm; the capsule grows only once there is room |
+| P-joint | a motorized hinge door and a slider platform carrying a character, 600 ticks | within 1 mm at the origin and at (100 km, 0, −100 km); limits hold within 1e-2 rad or m; removing any joint leaves the others bit-identical to a rebuild |
+| P-query | rays, sweeps and overlaps against brute force; a counting allocator | same hits in the same order, also after a rollback; no allocation |
+| P-replay | the 36,000-tick probe with every feature of this phase, and a session that starts at `tick > 0` through `.krpl` | every per-tick hash equal in 3 processes |
+| P-perf | 1,000 dynamic boxes on a cooked mesh, 100 characters, events on | step time reported; events add at most 10 % *(calibrate)* |
+
+## 10. Milestones
+
+| Milestone | Content | Gates |
+| :--- | :--- | :--- |
+| P0 | Collision groups, `RigidBody` fields without assets (role, CCD, damping, gravity, locked axes, offset) | P-ccd against a primitive wall |
+| P1 | Collider and material cooking, `CollisionLibrary`, mesh, hull and compound bodies, scale | P-cook, P-edge, P-ccd |
+| P2 | Contact events | P-events |
+| P3 | Characters | P-character |
+| P4 | Joints | P-joint |
+| P5 | Queries, Luau, MCP | P-query |
+| P6 | Extended replay probe, P-perf, external audit, docs | P-replay, P-perf |
+
+The order is serial: every milestone changes the saved state, and P2 needs P1's sub-shapes. One branch and
+one pull request per milestone.
+
+## 11. Risks
+
+| Risk | Mitigation |
+| :--- | :--- |
+| Jolt's shape stream changes with an upgrade | Format tag in the header and in the cook key (§3.2) |
+| Contact callbacks on many threads leak ordering into the state | Merge by sorted keys, sums in sorted order; P-events compares worker counts |
+| Reporting many resting contacts costs time | Reporting is opt-in per body; P-perf |
+| Inner bodies change existing scenes: dynamic bodies now collide with characters | Intended, and called out in the changelog of P3; `collidesWith` switches it off |
+| 15 groups are too few | One 64-bit layer type is not available in Jolt; revisit with a table-based layer if content needs more |
+| The state grows with the event buffer | Only reported pairs are saved |
+| `world.cpp`, `physics_sync.cpp` and `script_host.cpp` are near the file-size limit | New files: `shapes.cpp`, `contacts.cpp`, `characters.cpp`, `joints.cpp` in `physics`; `script_physics.cpp` in `runtime` |
