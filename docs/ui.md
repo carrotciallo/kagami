@@ -193,7 +193,8 @@ UAX #14 in this order:
    shaped again as separate runs, so Arabic joining and ligatures are correct at line ends.
 4. Reorder each line visually (UAX #9 rules L1–L2) and position it with start, end or center
    alignment. Start and end follow the paragraph direction.
-5. Optionally truncate the last line with an ellipsis glyph in the line's direction.
+5. Not built: truncating the last line with an ellipsis glyph in the line's direction. No UI needs it
+   yet; it comes with the first application UI (Phase 9c).
 
 `TextLayout` keeps, per glyph, the source byte cluster and the caret positions. Hit testing,
 selection and the IME cursor rectangle (§5) read them. The style runs are color, font chain, size
@@ -209,10 +210,14 @@ breaking, which libunibreak does not provide, so those scripts stay out of scope
 
 ### 4.4 Fonts and fallback
 
-Fallback chains are data: a JSON list of font asset GUIDs per locale. The default chain is Noto
-Sans → Arabic → Hebrew → SC. Fonts are cooked assets addressed by GUID, so no system font lookup
-happens (no `fontconfig`). Adding a locale means adding a font asset (OFL-1.1, recorded in
-`assets/LICENSES.md`) and one chain entry.
+A fallback chain is an ordered list of `FontId`s that the caller passes to layout and to `UiTree`. The
+caller loads the font files from `assets/fonts` itself, in the order Noto Sans → Arabic → Hebrew → SC;
+no system font lookup happens (no `fontconfig`). Adding a locale means adding a font file (OFL-1.1,
+recorded in `assets/LICENSES.md`) and one chain entry.
+
+Not built: fonts as cooked assets addressed by GUID, and chains per locale as JSON data. No
+application loads a UI document yet, so nothing would use them; they come with the first one (Phase
+9c).
 
 ## 5. IME (`platform`)
 
@@ -235,7 +240,10 @@ rectangle, the content purpose (normal, password, number) and the surrounding te
 rectangle is in framebuffer pixels, like `MouseMoveEvent`; each backend converts it (Wayland
 divides by the content scale to surface-local logical pixels, Win32 uses client pixels as is).
 Preedit cursor offsets and `DeleteSurrounding` counts are UTF-8 bytes on every platform. The
-focused text field (§6) calls `setTextInput` whenever focus, the caret or the contents change.
+focused text field (§6) calls `setTextInput` whenever focus, the caret or the contents change. The
+Wayland window commits only a changed state and reports an empty preedit only to end a composition,
+so an input method that answers every commit cannot start a loop. On Win32 a password field has no
+input method; its characters arrive as `TextEvent`.
 `TextEvent` stays for plain key text while no IME is active.
 
 ### 5.2 Wayland (`text-input-unstable-v3`)
@@ -287,7 +295,8 @@ Node kinds: `box`, `text`, `image`, `button`, `toggle`, `slider`, `text_field`, 
 rows) and `scroll`. Layout is an in-house flexbox subset: row or column, padding, gap,
 main/cross alignment, `grow`, min/max size and absolute overlay. It runs once per dirty subtree. A node
 without a width or height takes that of its text or of its children in flow; `list` and `scroll` nodes
-need a size, `grow` or stretching. Right-to-left locales align their text to the right, but rows are not
+need a size, `grow` or stretching. Children do not shrink below their size, so a long text in a row
+pushes its siblings out. Right-to-left locales align their text to the right, but rows are not
 mirrored.
 Units are logical pixels times the window's content scale (`ResizeEvent::scale`). Snapping to
 whole pixels happens after scaling, so 1 px borders stay sharp.
@@ -296,10 +305,12 @@ whole pixels happens after scaling, so 1 px borders stay sharp.
 
 - **Pointer**: hit test in reverse paint order; hover, press and release with capture.
 - **Keyboard**: one focused node. Tab and Shift+Tab move in document order. Text fields consume
-  text and IME events (§5).
+  text and IME events (§5) and, while focused, every key except Escape and F1–F12.
 - **Gamepad**: spatial navigation picks the nearest focusable node in the pressed direction,
   weighted by alignment. A node may name explicit neighbors.
 - UI input is routed before gameplay actions. A consumed event does not reach the `ActionMapper`.
+  A release follows its press: it is consumed only if the press was, so a key held before a field took
+  the focus still releases in gameplay.
 
 ### 6.4 Determinism and replay
 
@@ -337,7 +348,7 @@ application does so yet; the tests do.
 - **`ui_activate`** (SceneEdit) focuses a node and presses it, as gamepad South would: it clicks a
   button, flips a toggle or submits a text field. It refuses any other kind, and any node outside its
   clip rectangles. It does not test whether another node covers it. Sliders, typing and scrolling
-  have no tool.
+  have no tool. It fails inside an open transaction, whose rollback could not undo the input.
 - **Timing**: the events join the queue of player input, behind what is already pending, and apply in
   `UiRuntime::applyInput()` at the next tick boundary. The journal holds the resulting action or
   command (§6.4), so a session driven by `ui_activate` replays without the UI.
@@ -379,7 +390,7 @@ a private headless compositor, never the live desktop.
 | G-compose | UI test card (solid colors, a gray ramp image, 25/50/75% alpha, white at alpha 1) over a 3D frame, SDR, HDR10 and scRGB readbacks | matches a CPU linear-light composite within 1 code value (8-bit SDR, 10-bit PQ) or 1e-3 of one plus the brightest input (scRGB; 3e-3 for sRGB image pixels, the sampler's decode precision); white at alpha 1 decodes to `paperWhiteNits` ± 1 %; blending encoded values fails the test by construction |
 | G-text | Latin 12/16/32 px, CJK 12/14/24 px (dense characters included), Arabic, Hebrew, mixed-direction paragraphs, white on black and black on white | against a CPU 16×16-supersampled rasterization of the `hb-draw` outlines: geometry, with the coverage remap inverted and blended linearly: mean FLIP over the inked pixels ≤ 0.06 (measured 0.015–0.055); weight, with the remap: mean stem coverage within 5 % of the reference blended in sRGB space (measured within 1.3 %) |
 | G-layout | paragraph layout and UAX #14 | `LineBreakTest.txt` passes; bidi line reorder cases; caret and hit-test round trips |
-| G-ime | mock compositor with `zwp_text_input_manager_v3` sending preedit, commit and delete sequences; headless sway with a scripted `input-method-v2` client when available; IMM32 under Wine with injected `WM_IME_*` messages (§5.3) | field contents and caret match the expected sequence; cursor rectangle and surrounding text are sent; the live Hyprland check is opt-in |
+| G-ime | mock compositor with `zwp_text_input_manager_v3` sending preedit, commit and delete sequences to a window whose frame loop feeds a `text_field`; IMM32 under Wine with injected `WM_IME_*` messages (§5.3) | field contents and caret match the expected sequence; cursor rectangle and surrounding text are sent; commits stop once the text settles. The live Hyprland check is opt-in and was not run |
 | G-ui | layout, hit testing, focus, gamepad navigation, MCP `ui_describe`/`ui_activate`, replay | unit tests pass; a UI-driven replay matches its recorded hashes |
 | G-strip | release build | a CTest in release builds scans every built executable and library with a CMake script (`file(STRINGS)`), so it runs on Linux and MSVC alike: no `ImGui` or `imgui` strings. Other builds run it on the apps, where it must find ImGui |
 | G-budget | `renderer.gpu.perf`: 5,000 rounded quads that cover the frame once and 2,000 glyphs at 24 px, over a lit frame at 1440p, without validation | median GPU time of stages 7+8 ≤ 0.15 ms on RX 7900 XT (measured 0.099: 0.065 for stage 7, 0.034 for stage 8, which takes 0.021 without UI), inside rendering.md §12's 1.3 ms post line plus RFC 0001's 1.5 ms ceiling. Other GPUs report their time until they have a limit |
