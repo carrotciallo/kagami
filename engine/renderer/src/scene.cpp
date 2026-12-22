@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <cstring>
 #include <functional>
+#include <iterator>
 #include <optional>
 #include <span>
 #include <utility>
@@ -118,28 +119,36 @@ constexpr std::array kRec2020Luminance{0.2627002120F, 0.6779980715F, 0.059301716
     return r;
 }
 
+/// Sets the image slots of `record`; false when `light` does not allow its images.
+[[nodiscard]] bool attachImages(const LightDesc& light,
+                                const HandlePool<ImageResource, ImageTag>& images,
+                                gpu::LightRecord& record) {
+    const auto slot = [&images](ImageId id, std::uint32_t& out) {
+        const ImageResource* image = id.isValid() ? images.get(id) : nullptr;
+        out = image != nullptr ? image->sampled : 0U;
+        return !id.isValid() || image != nullptr;
+    };
+    const bool spot = light.type == LightType::Spot;
+    const bool attached = light.profile.isValid() || light.gobo.isValid();
+    return (!attached || spot) && (!light.profile.isValid() || light.profileSolidAngle > 0.0F) &&
+           (!light.gobo.isValid() || light.outerConeAngle < 0.5F * kPi) &&
+           slot(light.profile, record.profile) && slot(light.gobo, record.gobo);
+}
+
 /// Fills `lights`, directional lights first (light selection picks them by index,
 /// docs/rendering.md §4.1), and returns the sun's record before any atmospheric attenuation.
-/// A positive `viewRadius` (km) attenuates the sun by the atmosphere seen from there.
+/// A positive `viewRadius` (km) attenuates the sun by the atmosphere seen from there. `keys` and
+/// `previousKeys` are the lightKey()s of this and the previous frame's lights.
 [[nodiscard]] Result<std::optional<gpu::LightRecord>>
 buildLights(const FrameDesc& frame, const Vec3d& origin, double viewRadius,
-            const HandlePool<ImageResource, ImageTag>& images,
-            std::vector<gpu::LightRecord>& lights) {
+            const HandlePool<ImageResource, ImageTag>& images, std::span<const std::uint64_t> keys,
+            std::span<const std::uint64_t> previousKeys, std::vector<gpu::LightRecord>& lights) {
     lights.clear();
     lights.reserve(frame.lights.size());
     std::optional<gpu::LightRecord> sun;
     for (const LightDesc& light : frame.lights) {
         gpu::LightRecord record = lightRecord(light, origin);
-        const auto slot = [&images](ImageId id, std::uint32_t& out) {
-            const ImageResource* image = id.isValid() ? images.get(id) : nullptr;
-            out = image != nullptr ? image->sampled : 0U;
-            return !id.isValid() || image != nullptr;
-        };
-        const bool spot = light.type == LightType::Spot;
-        const bool attached = light.profile.isValid() || light.gobo.isValid();
-        if ((attached && !spot) || (light.profile.isValid() && !(light.profileSolidAngle > 0.0F)) ||
-            (light.gobo.isValid() && !(light.outerConeAngle < 0.5F * kPi)) ||
-            !slot(light.profile, record.profile) || !slot(light.gobo, record.gobo)) {
+        if (!attachImages(light, images, record)) {
             return makeError(ErrorCode::InvalidArgument,
                              "IES profiles and gobos need a spot light, a known image, a positive "
                              "profile solid angle and, for gobos, an outer cone below 90 degrees");
@@ -154,6 +163,8 @@ buildLights(const FrameDesc& frame, const Vec3d& origin, double viewRadius,
                 Renderer::Impl::attenuateSun(record, viewRadius);
             }
         }
+        const std::size_t i = lights.size();
+        record.changed = i >= previousKeys.size() || keys[i] != previousKeys[i] ? 1U : 0U;
         lights.push_back(record);
     }
     std::ranges::stable_partition(lights, [](const gpu::LightRecord& l) {
@@ -325,57 +336,6 @@ Result<void> Renderer::Impl::reserveBuffer(rhi::BufferHandle& buffer, std::uint6
     return {};
 }
 
-Result<void> Renderer::Impl::uploadEmitterMeshes() {
-    if (!emitterTable.meshTableDirty) {
-        return {};
-    }
-    rhi::BufferHandle next{};
-    const std::span<const gpu::AliasEntry> entries(emitterTable.meshEntries);
-    if (!entries.empty()) {
-        const std::uint64_t size = entries.size_bytes();
-        auto target = device->createBuffer(
-            rhi::BufferDesc{.size = size,
-                            .usage = rhi::BufferUsage::Storage | rhi::BufferUsage::TransferDst,
-                            .location = rhi::MemoryLocation::Device,
-                            .category = rhi::MemoryCategory::Geometry,
-                            .debugName = "emitter_mesh_table"});
-        if (!target) {
-            return std::unexpected(target.error());
-        }
-        // Already in a frame: do not use createStaging(), whose OOM fallback starts a frame.
-        auto staging =
-            device->createBuffer(rhi::BufferDesc{.size = size,
-                                                 .usage = rhi::BufferUsage::TransferSrc,
-                                                 .location = rhi::MemoryLocation::Upload,
-                                                 .category = rhi::MemoryCategory::Staging,
-                                                 .debugName = "emitter_mesh_table_staging"});
-        if (!staging) {
-            device->destroyBuffer(*target);
-            return std::unexpected(staging.error());
-        }
-        writeSection(device->mappedBytes(*staging), 0, entries);
-        pendingBuffers.push_back(
-            PendingBuffer{.staging = *staging,
-                          .target = *target,
-                          .regions = {PendingBuffer::Region{.from = *staging, .size = size}},
-                          .blasInput = false});
-        next = *target;
-    }
-    // A failed frame can leave the prior table queued, but not yet submitted.
-    if (emitterTable.meshTable.isValid()) {
-        const auto prior =
-            std::ranges::find(pendingBuffers, emitterTable.meshTable, &PendingBuffer::target);
-        if (prior != pendingBuffers.end()) {
-            releasePendingBuffer(*prior);
-            pendingBuffers.erase(prior);
-        }
-        device->destroyBuffer(emitterTable.meshTable);
-    }
-    emitterTable.meshTable = next;
-    emitterTable.meshTableDirty = false;
-    return {};
-}
-
 Result<void> Renderer::Impl::writeEmitters(FrameSlot& slot, gpu::FrameConstants& constants) {
     if (auto uploaded = uploadEmitterMeshes(); !uploaded) {
         return uploaded;
@@ -428,7 +388,7 @@ Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d
     tlasInstances.clear();
     transmissiveTlas.clear();
     translucentDraws.clear();
-    movingInstances = false;
+    dynamicLighting = false;
     std::uint32_t materialFlags = 0;
     instances.reserve(frame.instances.size());
     tlasInstances.reserve(frame.instances.size());
@@ -449,7 +409,7 @@ Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d
         const gpu::Float3x4 transform = objectToWorld(desc.current, origin);
         const gpu::Float3x4 previous = objectToWorld(desc.previous, origin);
         const bool moving = !sameTransform(transform, previous);
-        movingInstances |= moving;
+        dynamicLighting |= moving;
         const std::optional<std::uint32_t> blasLod =
             traceLod(instances.size(), desc, *mesh, rtPinned(desc, material->record, routing),
                      forward && routing.translucent, rt, origin);
@@ -612,8 +572,10 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     const bool atmosphereMode = frame.environment.mode == EnvironmentMode::Atmosphere;
     const double viewRadius = atmosphereViewRadius(frame.camera);
     auto& lights = scratchLights;
-    const auto built =
-        buildLights(frame, origin, atmosphereMode ? viewRadius : 0.0, images, lights);
+    frameLightKeys.clear();
+    std::ranges::transform(frame.lights, std::back_inserter(frameLightKeys), lightKey);
+    const auto built = buildLights(frame, origin, atmosphereMode ? viewRadius : 0.0, images,
+                                   frameLightKeys, historyLightKeys, lights);
     if (!built) {
         return std::unexpected(built.error());
     }

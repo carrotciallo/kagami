@@ -38,7 +38,7 @@ static const float kAntilagSigmas = 2.0;
 // Relative excursion × history length at which antilag halves the way to kFixLength.
 static const float kAntilagSensitivity = 12.0;
 static const float kOutlierCap = 3.0;
-// Frames a pixel stays dynamic after its last ray that met a moving instance.
+// Frames a pixel stays dynamic after its last ray that met a moving instance or changed emitter.
 static const float kDynamicFrames = 8.0;
 // A non-finite input is replaced by 0 and restarts the pixel's history.
 struct PreparedSignal
@@ -423,7 +423,7 @@ void dnTemporalMain(uint3 id : SV_DispatchThreadID)
 }
 
 // dn_dynamic (§6.2): the dynamic-lighting age, 1 where a ray of this frame met a moving instance
-// in the 3×3 neighborhood (GI rays find it sparsely), otherwise the previous age at the
+// or a changed emitter in the 3×3 neighborhood (GI rays find them sparsely), otherwise the previous age at the
 // reprojected pixel minus 1 / kDynamicFrames.
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -454,5 +454,6 @@ void dnDynamicMain(uint3 id : SV_DispatchThreadID)
     {
         age = gStorageTextures[p.ageIn][uint2(previous)].x - 1.0 / kDynamicFrames;
     }
-    gStorageTextures[p.ageOut][id.xy] = float4(marked > 0.0 ? 1.0 : max(age, 0.0), 0.0, 0.0, 0.0);
+    // A restarted filter holds no light from before the motion.
+    gStorageTextures[p.ageOut][id.xy] = float4(marked > 0.0 && p.reset == 0 ? 1.0 : max(age, 0.0), 0.0, 0.0, 0.0);
 }

@@ -383,7 +383,28 @@ Bitterli et al. 2020, in the GRIS formulation (Lin et al. 2022; Wyman et al. 202
    - The initial confidence weight is `c = 1`.
 2. **Visibility reuse**: one shadow ray on the winner, skipped when the winner is the BSDF
    candidate, whose ray was already traced. An occluded winner sets `W = 0` and keeps `c`.
-3. **Temporal reuse**:
+3. **Temporal reuse**, only with more than 128 effective emitters (updated 2026-12-22):
+   - The count is `(Σ power)² / Σ power²` over finite lights and emissive instances: how many equal
+     ones would spread the power as evenly. The sun and the sky have fixed probabilities (§4.1)
+     and do not count, and neither do the triangles of one instance, so many separate lamps
+     merged into one mesh count as one.
+   - Below that, 8 candidates already find the lights that matter, and reuse only correlates
+     frames, as for GI (§5.2). SDR RMSE of 8×8 block means on `gallery_night` with its nearest N
+     lamps, with reuse → without:
+
+     | Lamps | Frame 4 | Frame 16 | Frame 64 |
+     |---:|---:|---:|---:|
+     | 4 | 1.09 → 1.09 | 0.83 → 0.83 | 0.55 → 0.55 |
+     | 16 | 2.18 → 2.16 | 1.44 → 1.44 | 1.12 → 1.12 |
+     | 64 | 4.55 → 4.29 | 2.85 → 2.76 | 1.99 → 1.99 |
+     | 256 | 8.55 → 7.46 | 5.07 → 4.82 | 3.42 → 3.61 |
+     | 1000 | 12.69 → 10.88 | 7.80 → 7.52 | 5.02 → 6.06 |
+
+     With 1000 lamps and a strafing camera it is 15.9 → 18.8 at frame 80.
+   - Reuse costs 2.1 ms at a fixed 1080p internal size: 0.5 ms for the visibility ray below, and
+     1.5 ms in `di_reuse`, whose neighbor rays are skipped for empty reservoirs and reuse leaves
+     few empty. A4 did not show it: until this change the turning BoomBox rebuilt the alias table
+     every frame, which dropped the reservoirs.
    - Reproject with surface motion; previous positions are rebased by `prevOriginDelta` (§7.1).
    - Valid if `|Δdepth| / depth < 0.1`, `n·n' > 0.9`, and `history_reset` is clear.
    - Confidence is capped at `c ≤ 20`, and at `c ≤ 2` where the previous frame's dynamic age
@@ -395,8 +416,11 @@ Bitterli et al. 2020, in the GRIS formulation (Lin et al. 2022; Wyman et al. 202
      Jitter moves even a static camera's samples across shadow edges. Giving the previous
      reservoir weight for a sample it could not see darkened the lit side. In the M6 opaque
      control (#58), this ray raised the TAAU floor's direct-only ratio from 0.958 to 0.997.
-   - Temporal reservoirs are invalidated whenever the alias table is rebuilt, because light ids
-     are not stable across rebuilds.
+   - Reservoirs are dropped when the list of emitters changes, which renumbers the light ids.
+     A new orientation or scale of an emissive instance rebuilds the alias table but keeps them.
+   - A sample on a moving instance keeps its barycentrics and moves with its triangle
+     (`followEmitter`); the previous receiver still weighs it where it was. A sample left behind
+     lit the room from the emitter's old position.
 4. **Spatial reuse**: one pass with 2 neighbors in a 30 px disk (per-frame rotated), using the same
    similarity test and confidence-weighted **pairwise MIS** (`O(K)` target evaluations).
    - Each reservoir holds only samples visible from its own pixel, so the canonical sample's pairwise
@@ -977,13 +1001,15 @@ brightness until the history decays (a 2 EV step was 4× off). A gate checks tha
 parameters (a hash of the `LightDesc` fields) drops ReSTIR DI temporal reuse for that frame
 and clears the radiance cache. Without it, stale reservoirs and cache cells kept a removed
 light's contribution far beyond the D-b window. Animated lights therefore lose temporal reuse
-while they move; a finer-grained invalidation is a later refinement. Since M4b a discrete change
-(a frame whose lights differ from the previous frame's, after a frame where they did not) also
-restarts the denoiser histories, and since M6 (#58) the TAAU history too. A light that changes
-every frame keeps them. The 32-frame diffuse history otherwise held the old lighting for most
-of the D-b window; resetting only the denoiser left 0.101 of the moved-light step at frame 8
-with TAAU at 0.75, versus 0.043 resetting both. The `history_reset` target is
-still absent, and non-finite pixels are not yet counted in `non_finite_pixels`.
+while they move; a finer-grained invalidation is a later refinement. `LightRecord::changed`
+marks the lights that differ from the previous frame's, so the pixels they light become dynamic
+(§6.2). Since M4b a discrete change (a frame whose lights differ from the previous frame's,
+after a frame where they did not) also restarts the denoiser histories, and since M6 (#58) the
+TAAU history too. A light that changes every frame keeps them. The 32-frame diffuse history
+otherwise held the old lighting for most of the D-b window; resetting only the denoiser left
+0.101 of the moved-light step at frame 8 with TAAU at 0.75, versus 0.043 resetting both. The
+`history_reset` target is still absent, and non-finite pixels are not yet counted in
+`non_finite_pixels`.
 
 ### 6.2 Passes
 
@@ -1081,7 +1107,8 @@ from cancelling two rounded values.
        below, by `1 / (1 + excursion · length / 12)`, `excursion` the relative distance moved.
      - **Dynamic pixels**: an instance whose transform changed since the previous frame carries
        `kInstanceMoving`. A DI shadow ray or a GI ray that it blocks
-       or that hits it marks the pixel (emission w). `dn_dynamic` turns the marks of each 3×3
+       or that hits it marks the pixel (emission w), and so does a DI sample on a moving
+       emissive instance or a changed light (2026-12-22). `dn_dynamic` turns the marks of each 3×3
        neighborhood into an age that falls from 1 to 0 over 8 frames through the reprojected
        history. Where the age is above 0:
        - *Direct* light follows this frame's 3×3 mean alone, without sparing young histories, and
@@ -1106,9 +1133,9 @@ from cancelling two rounded values.
        3.76 → 3.63, glass 3.89 → 3.83, clearcoat 2.79 → 2.77, metals 5.25 → 5.26, anisotropy
        4.67 → 4.79, mirror0 pan 3.98 → 4.03. D-c trail seen directly 28 / 27 / 25 px (was 29 /
        32 / 27); glass shadow TAAU ratio 1.044 (was 1.024, gate 1.05). `dn_dynamic` costs
-       0.04 ms and is skipped 10 frames after the last moving instance or reset, when both age
-       textures hold 0. Its 3×3 mark gather costs 0.005 ms of that; fused into `dn_temporal`
-       the pass cost +0.045 ms there, so it stays separate.
+       0.04 ms and is skipped 10 frames after the last moving instance, changed light or reset,
+       when both age textures hold 0. Its 3×3 mark gather costs 0.005 ms of that; fused into
+       `dn_temporal` the pass cost +0.045 ms there, so it stays separate.
      - Measured without the dynamic marks: one wide box everywhere left a 69 px D-c trail; the
        spatial box everywhere, or wherever the 3×3 neighborhood is tight, also with a 15–50 %
        step test, lost the fog and mirror0 gains (fog 8.0–9.2): on the fog room's walls the
@@ -1249,7 +1276,7 @@ reuse or the residual warm-up lag in indirect light.
 | Gate | Scene | Pass criteria *(calibrate)* |
 | :--- | :--- | :--- |
 | **D-a** Demodulation fidelity | High-frequency albedo checker, detailed normal map, conductor and dielectric spheres, clearcoat on black paint | Frame 32 at 1 spp: mean FLIP ≤ 0.08. Laplacian-energy ratio to the reference over textured regions within [0.90, 1.15] |
-| **D-b** Antilag | Light toggled on and off, and moved by 1 m | Mean luminance error in the affected region ≤ 10 % of the step within 8 frames. FLIP ≤ 0.10 by frame 30 |
+| **D-b** Antilag | Light toggled on and off, and moved by 1 m; a light, a lamp and 144 lamps that keep moving | Mean luminance error in the affected region ≤ 10 % of the step within 8 frames. FLIP ≤ 0.10 by frame 30. Moving: ≤ 25 % of the image 16 frames earlier remains |
 | **D-c** Specular stability | Mirror (`r = 0`), `r = 0.15`, `r = 0.5`, a curved sphere, and a moving reflected object, under a 120-frame orbit | Per-frame FLIP p95 ≤ 0.10. Flicker (mean absolute frame-to-frame luminance delta) ≤ 1.5× the reference's. Mirror case FLIP ≤ 0.03. Ghost trail ≤ 2 px at 10 % contrast |
 
 **As built and calibrated (M4, 2026-12-10)** in `tests/renderer/renderer_denoise_test.cpp` and
@@ -1266,6 +1293,9 @@ reuse or the residual warm-up lag in indirect light.
   on a discrete lighting change (§6.1): off 0.002, on 0.03, moved 0.07; FLIP at frame 30 ≤ 0.036.
   The bound is the LLD's 0.10 in all three cases. The moved case's residual sits on the glossy
   metal sphere's specular and the contact shadow, where ReSTIR confidence rebuilds.
+  Emitters that keep moving at 1.5 m/s (2026-12-22): the error projected on the change over 16
+  frames is 0.11 for a light, 0.14 for a lamp and 0.17 for 144 lamps. Before the renderer marked
+  the pixels they light it was 1.41, 0.82 and 0.67: the light pool and the shadows trailed.
 - **D-c**: p95 FLIP 0.037, flicker 0.68× the reference. Mirror FLIP is 0.055, against 0.050
   for the real-time lighting without the denoiser (a 256-frame Mean of the same frames): the
   estimator, the reference's residual noise and its anti-aliasing already exceed 0.03. The bound
