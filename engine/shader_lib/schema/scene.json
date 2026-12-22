@@ -106,7 +106,7 @@
       {"name": "radius", "type": "float"},
       {"name": "parentCenter", "type": "float3", "doc": "Bounds of the group it was simplified into."},
       {"name": "parentRadius", "type": "float"},
-      {"name": "error", "type": "float", "doc": "Simplification error; 0 at level 0."},
+      {"name": "error", "type": "float", "doc": "Simplification error; 0 at level 0. Negative: the streaming clamp always passes this test, and the magnitude is the error."},
       {"name": "parentError", "type": "float", "doc": "FLT_MAX for a terminal cluster."}
     ]},
     {"name": "LodLevel", "gpu": true,
@@ -127,7 +127,7 @@
       {"name": "boundsCenter", "type": "float3", "doc": "Object-space bounding sphere around every vertex (instance_cull)."},
       {"name": "boundsRadius", "type": "float"},
       {"name": "clusterLods", "type": "address", "pointee": "ClusterLod", "doc": "ClusterLod[meshletCount], meshlets sorted by level; null: every meshlet is level 0."},
-      {"name": "level0Meshlets", "type": "uint32", "doc": "Meshlets [0, level0Meshlets) are level 0, the LOD0 geometry."},
+      {"name": "level0Meshlets", "type": "uint32", "doc": "Meshlets [0, level0Meshlets) hold the finest cut: level 0, or without the fine page the clamped coarse clusters (error < 0) among them."},
       {"name": "lodLevels", "type": "address", "pointee": "LodLevel", "doc": "LodLevel[lodLevelCount]; null with clusterLods."},
       {"name": "lodLevelCount", "type": "uint32"},
       {"name": "lodRadius", "type": "float", "doc": "Radius around boundsCenter containing every ClusterLod sphere and parent sphere."},

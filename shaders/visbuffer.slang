@@ -34,7 +34,9 @@ groupshared uint gVisibleBits;
 // Cluster LOD selection (docs/geometry.md §4.3): a cluster draws when its own error projects to at
 // most the threshold and its parent's to more. Both tests use the group bounds the cluster shares
 // with its siblings, so the cut has no cracks; errors are monotonic up the DAG, so exactly one
-// cluster over each part of the surface passes. lodScale 0 keeps level 0.
+// cluster over each part of the surface passes. lodScale 0 keeps level 0. Without the fine page
+// (docs/geometry.md §4.3, streaming clamp) the records make fine clusters fail and the finest
+// coarse ones pass their own test: errors of FLT_MAX and below 0.
 bool clusterSelected(FrameConstants* frame, MeshRecord mesh, uint index, float3x4 m, float scale)
 {
     if (mesh.clusterLods == nullptr)
@@ -43,7 +45,7 @@ bool clusterSelected(FrameConstants* frame, MeshRecord mesh, uint index, float3x
     }
     if (gParams.lodScale == 0.0)
     {
-        return index < mesh.level0Meshlets;
+        return index < mesh.level0Meshlets && mesh.clusterLods[index].error <= 0.0;
     }
     ClusterLod c = mesh.clusterLods[index];
     float zNear = -frame.frustumPlanes[4].w;

@@ -152,9 +152,8 @@ A mesh's cooked data splits into two pages:
 
 Vertices split the same way. The cooker reorders `MeshVertex[]` so that vertices referenced by
 the coarse page come first, `[0, coarseVertexCount)`, followed by vertices only the fine page
-uses. Each page owns its own vertex buffer. `MeshRecord` gets one vertex address per page, and
-cluster and index data select the page by index range. Coarse data never references fine
-vertices.
+uses. Coarse data never references fine vertices, so a buffer that ends after the coarse
+vertices is complete for the coarse page (§6.2, as built).
 
 `KMesh` records each page's byte range so one read fetches one page. Emissive meshes are cooked
 with a single page: they are always fully resident.
@@ -328,7 +327,14 @@ it.
     pixel on the rock and 1x leaves 702, so 2x stays.
 - **BLAS LODs (B4)**: `e = 2 · s · (clusterError_k + blasError_j)`, the same 2x on both
   errors. G-selfhit checks the rock at τ = 8 over BLAS LOD3 as well as over LOD0.
-- **Not yet built**: the streaming clamp (B5).
+- **Streaming clamp (B5)**: the coarse page carries its own copy of the cluster and level records,
+  which `MeshRecord` names while the fine page is absent, so the shaders have no streaming branch.
+  - A fine cluster has error `FLT_MAX` and parent error 0 there, so it never passes.
+  - A coarse cluster up to `Lc` has its error **negated**, so its own test always passes while
+    `resolve` still reads the magnitude for the ray offset (§4.4).
+  - `level0Meshlets` ends at `Lc`. With `lodScale` 0 (Converge, the translucent prepass), a cluster
+    below it draws when its error is ≤ 0, which is level 0 for a whole mesh and the clamped
+    clusters for a coarse one.
 
 ## 5. TLAS Residency (Charter §9.2)
 
@@ -435,6 +441,28 @@ instance's §4.1 level range or §5.1 BLAS LOD needs it. Its priority is the lar
 of any instance that needs it. Eviction drops fine pages first. A mesh whose last instance is
 removed (§7.2) drops both pages.
 
+**As built (B5, `mesh_streaming.cpp`)**:
+- **One buffer, not one per page**: a mesh with its fine page has every stream contiguous, as a
+  whole mesh does, so vertex and index fetches never select a page (§3.3 planned a second vertex
+  address in `MeshRecord`). Gaining or dropping the page moves the mesh to a new buffer: the coarse
+  part of each stream is copied on the GPU, the fine part comes from staging, and the old buffer
+  retires. This is the same scheme as the texture resize (§6.3). The cost is a short-lived second
+  copy of the coarse page.
+- **Need** is noted per instance in `traceLod`, on the CPU: some fine cluster's parent error can
+  project above τ at the instance's nearest distance, or its BLAS LOD is 0 or 1. It ignores the
+  frustum, as §5.1 does, so turning the camera loads nothing. It reaches the fit one frame later.
+- **Fit**: needed pages by angular size, then pages nobody needed for less than 120 frames. A
+  resident page counts 1.25 times its size, so that two similar meshes do not take turns. Pages
+  outside the fit go at once. Retiring buffers are treated as in §6.1.
+- **BLAS**: a streamed mesh registers with BLAS LOD2, its floor. LOD0 and LOD1 are created on first
+  use like any other LOD (§5.1) and are destroyed with the page, since hits fetch their index
+  lists. Pinned instances wait at LOD2 too until their page arrives.
+- **Whole meshes**: a mesh cooked with a single page is never streamed, and `renderFrame` rejects
+  an emissive material on a streamed mesh, whose emitter table would need the LOD0 triangles.
+- **Integrity**: `AssetLibrary` reads and validates a mesh file whole at registration, because
+  its indices address GPU memory, and then uploads only the coarse page. Loading is therefore as
+  slow as before; only memory streams.
+
 ### 6.3 Texture mips
 
 - **Layout**: each texture always keeps its mip tail resident, the levels of 128 × 128 and
@@ -480,7 +508,7 @@ removed (§7.2) drops both pages.
   top)` pair, so no per-slot buffer is needed. The ray-cone LOD that would read `droppedMips`
   does not exist yet; it adds the buffer when it lands. Each wave folds its writes to one
   `atomicMin` when its lanes share a slot.
-- **Requests** are single levels (`ResidencyRequest{image, mip, bytes}`), ordered coarsest
+- **Requests** are single levels (`ImageMip{image, mip, bytes}`), ordered coarsest
   missing level relative to the wanted one first, then by feedback frequency (a hit count
   decayed by 7/8 per frame). When the wanted set exceeds the budget, the fit uses the same
   order, with a resident level counted as one level further from its target so that textures at
@@ -492,7 +520,6 @@ removed (§7.2) drops both pages.
   commits it. The runtime must commit every request it took.
 - **Integrity**: streamed levels are read alone, so the manifest's content hash cannot be
   checked; the file size is, and the KTX2 level index is validated against it.
-- **Not yet built**: geometry pages (§6.2) and the streaming clamp (§4.3).
 
 ### 6.4 Async I/O (`platform`)
 
@@ -549,10 +576,12 @@ commits completed reads. The renderer never sees file paths, and `platform` neve
 types. Today's synchronous load stays for tests and tools as a helper that issues all requests and
 waits.
 
-As built for textures (B5): `addImage` keeps `ImageData`, whose `mipLevels` names the full chain
+As built (B5): `ResidencyRequest` is `std::variant<MeshPage, ImageMip>`, fine pages listed first.
+`addMesh` keeps `MeshData`, whose `finePage` gives the stream lengths of a page that streams while
+the other fields hold the coarse page. `addImage` keeps `ImageData`, whose `mipLevels` names the full chain
 while `mips` holds the given smallest levels; `stagingFor` returns the host span, and
-`commitResidency(request, filled)` takes whether the read succeeded. `GpuStats::textures` holds
-the texture counters.
+`commitResidency(request, filled)` takes whether the read succeeded. `GpuStats::textures` and
+`GpuStats::geometry` hold the counters.
 
 `GpuStats` gains per-category residency counters (wanted, resident, evicted this frame, bytes
 uploaded), plus the culled instance and cluster counts per phase.
@@ -579,20 +608,28 @@ also run under TSan (AGENTS.md §4.3).
 | G-lod | Stress-7b views at τ = 1 px vs. forced LOD0 (internal 1080p, 256-frame Temporal) | FLIP ≤ 0.02 *(calibrate)*; no crack: a pixel inside the LOD0 coverage eroded by 1 px that the τ render leaves empty must be covered, front or back face, by its instance's cut replayed on the CPU, and that replay must contain every cluster the render shows. Empty but covered pixels are folds and are reported, not failed: at grazing view a single-sided coarse surface can face away within its error and be culled (#253) |
 | G-selfhit | a lit, unoccluded `rock` (curved, so its LODs have non-zero error) in two mismatches: raster LOD0 with BLAS LOD3, and raster at τ = 8 px with BLAS LOD0 | the DI shadow mask on the rock's sun-facing side has zero shadowed pixels in both; FLIP against matched LODs ≤ 0.03 *(calibrate)* |
 | G-rotate | `spin` at three positions, each after 64 warm-up frames at its first pose | TLAS instance set and every `blasLod` identical on all frames (exact); FLIP vs. residency off ≤ 0.02 *(calibrate)*, sampled every 40 frames (B4: worst 0.011) |
-| G-evict | `walk` with Geometry and Textures budgets at 256 MiB each | no failed allocation; resident ≤ budget every frame; no texture below its mip tail; FLIP vs. unlimited reported, not gated |
+| G-evict | `walk` with Textures at 256 MiB and Geometry at 640 MiB (planned as 256; see below) | no failed allocation; resident ≤ budget every frame; no texture below its mip tail, no mesh without its coarse page; FLIP vs. unlimited reported, not gated |
 | G-io | `walk`, streaming on vs. preloaded | CPU frame p99 + ≤ 1 ms; both `io_uring` and `pread` backends pass the same suite |
 | G-budget | Stress-7b `walk`, 8 GB tier, 1440p from 1080p TAAU, High | GPU frame p95 ≤ 16.6 ms on RX 7900 XT (`0x1002:0x744C`; other GPUs report); device-local ≤ 7.5 GiB; A4 ≤ 8 ms still holds |
 
-**G-evict and G-io for textures** (B5, 2026-12-22, NVIDIA L4, driver 580.82; G-evict bounds
-Textures only until geometry pages stream):
-- G-evict under synchronization validation: Textures peak 244 of 256 MiB (3201 MiB preloaded), no
-  failed allocation, 2.5 GiB uploaded, 6,775 levels evicted, worst FLIP 0.036 (not gated). Before
-  the fit left retiring images out and favored resident levels, it uploaded 15.1 GiB and evicted
-  22,434 levels at FLIP 0.032.
-- G-io (Release build, no validation, because it bounds CPU time): CPU frame p99 10.7 ms streaming
-  and 10.1 ms preloaded, p50 9.3 and 8.8 ms; 9.8 GiB uploaded over the 2,000 frames. The
-  machine's container forbids `io_uring`, so this is the `pread` backend; `io_uring` has passed
-  only the `AsyncReader` tests, not this gate.
+G-evict's Geometry budget cannot be 256 MiB: the preloaded walk peaks at 993 MiB, of which only the
+fine pages (515 MiB) stream, so about 480 MiB always stay. The 40 coarse pages are 173 MiB of that
+(a quarter of all pages, not the eighth of the triangles that `Lc` aims at, because BLAS LOD2–LOD3
+and the vertices come on top) and the meshlet and cluster records 37 MiB. The rest is mostly the
+per-frame task lists and visibility words, sized for every cluster of 20,000 instances. 640 MiB
+leaves room for a few of the 40 fine pages.
+
+**G-evict and G-io, as measured** (B5, 2026-12-22, NVIDIA L4, driver 580.82):
+- G-evict under synchronization validation, no failed allocation, worst FLIP 0.036 (not gated):
+  - Textures peak 238 of 256 MiB (3201 MiB preloaded), 2.5 GiB uploaded, 6,772 levels evicted.
+    Before the fit left retiring images out and favored resident levels, it uploaded 15.1 GiB and
+    evicted 22,434 levels at FLIP 0.032.
+  - Geometry peak 598 of 640 MiB (993 MiB preloaded), 2.8 GiB uploaded, 219 pages evicted, at
+    most 17 wanted pages missing at once.
+- G-io (Release build, no validation, because it bounds CPU time): CPU frame p99 10.9 ms streaming
+  and 10.0 ms preloaded, p50 9.3 and 8.6 ms; 9.8 GiB of textures and 1.6 GiB of mesh pages
+  uploaded over the 2,000 frames. The machine's container forbids `io_uring`, so this is the
+  `pread` backend; `io_uring` has passed only the `AsyncReader` tests, not this gate.
 
 G-budget is the Phase 7b exit gate. Like the A4 gate, it fails only on the reference GPU.
 

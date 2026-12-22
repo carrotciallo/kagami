@@ -310,7 +310,8 @@ Result<CookedMesh> readCookedMesh(std::span<const std::byte> bytes) {
                     .coarseVertexCount = h.coarseVertexCount,
                     .coarseMeshletVertexCount = h.coarseMeshletVertexCount,
                     .coarseMeshletTriangleCount = h.coarseMeshletTriangleCount,
-                    .coarseBlasLodIndexCount = h.coarseBlasLodIndexCount};
+                    .coarseBlasLodIndexCount = h.coarseBlasLodIndexCount,
+                    .finePageOffset = h.pageOffset[1]};
     const auto at = [&](std::uint64_t offset) {
         return in.ok() && bytes.size() - in.remaining() == offset;
     };

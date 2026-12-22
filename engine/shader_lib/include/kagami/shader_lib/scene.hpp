@@ -167,7 +167,7 @@ struct ClusterLod {
     float radius;
     Float3 parentCenter; ///< Bounds of the group it was simplified into.
     float parentRadius;
-    float error; ///< Simplification error; 0 at level 0.
+    float error; ///< Simplification error; 0 at level 0. Negative: the streaming clamp always passes this test, and the magnitude is the error.
     float parentError; ///< FLT_MAX for a terminal cluster.
 };
 
@@ -205,7 +205,7 @@ struct MeshRecord {
     Float3 boundsCenter; ///< Object-space bounding sphere around every vertex (instance_cull).
     float boundsRadius;
     DeviceAddress clusterLods; ///< ClusterLod[meshletCount], meshlets sorted by level; null: every meshlet is level 0.
-    std::uint32_t level0Meshlets; ///< Meshlets [0, level0Meshlets) are level 0, the LOD0 geometry.
+    std::uint32_t level0Meshlets; ///< Meshlets [0, level0Meshlets) hold the finest cut: level 0, or without the fine page the clamped coarse clusters (error < 0) among them.
     std::uint32_t padding;
     DeviceAddress lodLevels; ///< LodLevel[lodLevelCount]; null with clusterLods.
     std::uint32_t lodLevelCount;
