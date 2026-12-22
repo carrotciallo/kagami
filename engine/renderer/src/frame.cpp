@@ -22,6 +22,8 @@ namespace {
 
 constexpr auto kCompute = rg::ShaderStages::Compute;
 constexpr rg::ResourceState kComputeRead{.access = rg::Access::StorageRead, .stages = kCompute};
+// Effective emitter count above which ReSTIR DI reuses reservoirs over time (§4.2).
+constexpr double kDiTemporalEmitters = 128.0;
 constexpr rhi::TextureUsage kReadable = rhi::TextureUsage::Storage | rhi::TextureUsage::TransferSrc;
 
 [[nodiscard]] rhi::Format displayFormat(rhi::DisplayEncoding encoding) {
@@ -468,9 +470,10 @@ void Renderer::Impl::commitHistories(Accumulation accumulation) {
     diHistory[out].written = diHistory[out].written || !converge;
     cacheWritten = cacheWritten || !converge;
     diHistoryValid = !converge;
-    diHistoryRebuilds = emitterTable.rebuilds;
+    diHistoryEmitters = emitterTable.key;
     lightingChanged = frameLighting != historyLighting;
     historyLighting = frameLighting;
+    historyLightKeys.swap(frameLightKeys);
     lastAccumulation = accumulation;
     ++giPhase;
     historyParity = out;
@@ -505,13 +508,15 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     }
     const bool temporal = frame.accumulation == Accumulation::Temporal;
     const bool converge = frame.accumulation == Accumulation::Converge;
-    frameLighting = lightingKey(frame.lights, frame.environment);
+    frameLighting = lightingKey(frameLightKeys, frame.environment);
     const bool sameLighting = frameLighting == historyLighting;
+    dynamicLighting |= !sameLighting;
     clearCache = frame.resetHistory || !sameLighting;
     const bool reuseLighting = diHistoryValid && !clearCache;
     // The shader flags are 32-bit integers.
     diTemporal =
-        static_cast<std::uint32_t>(reuseLighting && emitterTable.rebuilds == diHistoryRebuilds);
+        static_cast<std::uint32_t>(reuseLighting && emitterTable.key == diHistoryEmitters &&
+                                   emitterTable.effectiveCount > kDiTemporalEmitters);
     giRate = frame.giRate;
     // Restart both filters on a discrete lighting step (D-b). Keeping TAAU's old output
     // reintroduces the lag even if the denoiser restarts. Preserve both for animated lights.

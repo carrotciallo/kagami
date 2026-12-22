@@ -196,7 +196,7 @@
       {"name": "diffuseTransmissionColorTexture", "type": "uint32", "doc": "RGB: diffuse transmission color."},
       {"name": "subsurfaceRadius", "type": "float3", "doc": "Burley mean free path per channel in meters, linear Rec.709 order; zero disables subsurface scattering."}
     ]},
-    {"name": "LightRecord", "gpu": true, "stride": 92, "fields": [
+    {"name": "LightRecord", "gpu": true, "stride": 96, "fields": [
       {"name": "position", "type": "float3", "doc": "Camera-relative: spot position, rect center."},
       {"name": "type", "type": "uint32", "doc": "LightType"},
       {"name": "direction", "type": "float3", "doc": "Unit vector (see LightType)."},
@@ -209,7 +209,8 @@
       {"name": "radius", "type": "float", "doc": "Spot: emitting sphere radius in meters; directional: disk angular radius in radians; 0 is a delta light (docs/rendering.md §3.4)."},
       {"name": "profile", "type": "uint32", "doc": "Spot: sampled slot of an R16F IES profile (candela / peak, kLightProfileWidth x kLightProfileHeight, rows by theta from the axis); 0 is none."},
       {"name": "gobo", "type": "uint32", "doc": "Spot: sampled slot of a gobo image (sRGB Rec.709) spanning the outer cone; 0 is none."},
-      {"name": "solidAngle", "type": "float", "doc": "Spot: emission solid angle for light selection, intensity * solidAngle is its power (cone or IES integral)."}
+      {"name": "solidAngle", "type": "float", "doc": "Spot: emission solid angle for light selection, intensity * solidAngle is its power (cone or IES integral)."},
+      {"name": "changed", "type": "uint32", "doc": "1 when any property differs from the previous frame's light at this index (docs/rendering.md §6.2)."}
     ]},
     {"name": "DecalRecord", "gpu": true,
      "doc": "A projected decal (docs/rendering.md §14). rows map a camera-relative point to the decal box [-1, 1]^3; the decal projects along its local -Z, so rows[2].xyz points back towards the projector.",

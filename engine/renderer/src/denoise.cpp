@@ -146,7 +146,7 @@ void Renderer::Impl::declareDenoiser(bool reset) {
     };
 
     framesSinceMoving =
-        reset || movingInstances ? 0 : std::min(framesSinceMoving + 1, kDynamicQuietFrames);
+        reset || dynamicLighting ? 0 : std::min(framesSinceMoving + 1, kDynamicQuietFrames);
     if (framesSinceMoving < kDynamicQuietFrames) {
         // Dynamic-lighting age (docs/rendering.md §6.2): where rays met moving instances.
         auto pass = graph.addPass(
