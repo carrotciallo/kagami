@@ -103,7 +103,7 @@ measured against it, never hidden from it.
     roulette on dark NEE samples, and ReSTIR DI samples that carry their emitter's double-sidedness
     (rendering.md §4.2, §5.1).
   - Memory peaks: 4.55 GiB in categories, 5.44 GiB device-local. Acceleration structures 1279 of
-    1280 MiB, geometry 941 of 1280, textures 1127 of 3072, transient targets 1298, staging 101.
+    1280 MiB, geometry 941 of 1280, textures 1052 of 3072, transient targets 1298, staging 91.
 
 ## 3. Geometry Data (Cooker, schema bump)
 
