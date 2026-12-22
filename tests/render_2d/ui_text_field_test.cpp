@@ -81,6 +81,18 @@ TEST_CASE("UI text backspace leaves no fragment of a multi-codepoint grapheme") 
     CHECK(field.text() == "x");
 }
 
+TEST_CASE("UI text deletes one character at a time before its first layout") {
+    ui::UiTextField field("a你好");
+    CHECK(field.key(p::KeyCode::Backspace, {}));
+    CHECK(field.text() == "a你");
+    CHECK(field.key(p::KeyCode::Delete, {}));
+    CHECK(field.text() == "a你");
+    CHECK(field.key(p::KeyCode::Backspace, {}));
+    CHECK(field.key(p::KeyCode::Backspace, {}));
+    CHECK(field.key(p::KeyCode::Backspace, {}));
+    CHECK(field.text().empty());
+}
+
 TEST_CASE("UI text follows visual caret order in a mixed direction line") {
     ui::UiTextField field("ABC אבג");
     const auto shaped = layout(field.text());

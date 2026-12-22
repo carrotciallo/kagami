@@ -106,6 +106,9 @@ GlyphMsdf renderGlyph(const LoadedFont& font, std::uint32_t glyph, float emSize)
     // Corners sharper than 3 radians keep distinct channels (msdfgen's recommended threshold).
     msdfgen::edgeColoringSimple(outline.shape, 3.0);
     const msdfgen::Shape::Bounds bounds = outline.shape.getBounds();
+    if (bounds.l > bounds.r) {
+        return out; // Contours without edges.
+    }
 
     const double scale = static_cast<double>(emSize) / font.unitsPerEm;
     constexpr double kRange = gpu::kUiGlyphRange;

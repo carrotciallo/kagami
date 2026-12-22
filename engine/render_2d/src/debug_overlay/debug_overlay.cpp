@@ -181,6 +181,7 @@ std::optional<platform::TextInputState> DebugOverlay::takeTextInputState() {
 }
 
 void DebugOverlay::begin(platform::ResizeEvent viewport, float seconds) {
+    KAGAMI_ASSERT(viewport.scale > 0.0, "content scale must be positive");
     impl_->bind();
     if (viewport.scale != impl_->scale) {
         impl_->scale = viewport.scale;

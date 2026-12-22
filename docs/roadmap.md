@@ -302,13 +302,22 @@ A recorded LLM-driven session (Claude over stdio, `kagami_mirror0 --offscreen --
 **Dependencies**: approved 2026-12-15 — HarfBuzz `15.2.0` (Old MIT), SheenBidi `v3.0.0` (Apache-2.0), msdfgen `v1.13.1` core (MIT), Dear ImGui `1.93.1` (MIT), and SIL OFL-1.1 for bundled fonts (AGENTS.md §3.4); libunibreak (zlib) approved 2026-12-16 for
 UAX #14 line breaking.
 
-**Progress (2026-12-22)**: U0 to U4 are in.
+**Progress (2026-12-22)**: U0 to U5 are done.
 - **Composition (U0)**: the `render_2d` quad batcher draws solid, image and rounded quads into `UIColorAndAlpha`; `encodeMain` composites it in linear light (G-compose passes in SDR, HDR10 and scRGB); menu-only frames skip the 3D passes.
 - **Text (U1)**: `shapeLine` splits UTF-8 into SheenBidi bidi runs, script runs and font-fallback runs and shapes them with HarfBuzz. Paragraph layout adds libunibreak line breaking (#222). `GlyphAtlas` renders glyphs on demand from `hb-draw` outlines with msdfgen on the job system into up to 8 shelf-packed RGBA8 pages with least-recently-used eviction; the quad batcher uploads them and draws text, outlines, shadows and underlines. G-text passes: ink FLIP ≤ 0.06 and stem weight within 5 % of supersampled outlines, for Latin, CJK, Arabic, Hebrew and mixed text from 12 px. Bundled fonts: Noto Sans, Noto Sans Arabic, Noto Sans Hebrew, and Noto Sans SC subset to GB2312 level 1 (`assets/fonts`).
 - **IME (U2)**: preedit and commit on Wayland (`text-input-v3`) and Win32 (IMM32) (#221), text fields (#240).
 - **Retained UI (U3)**: UI tree, layout, input routing (#240) and drawing in `render_2d`, with preedit, caret and masked passwords in text fields; UI documents, bindings, string tables and UI-driven replay in `runtime` (#244); MCP `ui_describe` and `ui_activate` in `agent_mcp`.
 - **Debug overlay (U4)**: Dear ImGui `1.93.1` behind `render_2d::DebugOverlay`, built only outside release builds; Mirror-0 shows frame, pass, memory and streaming statistics on F3. G-strip scans every release program and library for ImGui.
-- **Next**: U5 (budget, VLM gate, audit).
+- **Close-out (U5)**: the budget gate, the VLM gate and the external audit.
+
+**Outcome (2026-12-22 — complete)**: every gate of [ui.md §8](./ui.md#8-gates) passes.
+- G-budget measures 0.099 ms for stages 7 and 8 at 1440p on the RX 7900 XT, against a limit of 0.15 ms.
+- The VLM gate reviewed a settings screen and text specimens in English, Chinese, Arabic and Hebrew, in SDR and as false color of the HDR10 output. The first captures showed that boxes ignored the size of their content; after the fix no visible artifacts remain.
+- The external audit found four serious defects, all fixed with regression tests: an endless commit loop with some Wayland input methods, typed keys that also reached gameplay, list rows that kept an old content scale, and password fields that used the Windows input method. Its smaller findings are fixed as well.
+
+**Deferred to Phase 9c**, where the first application UI needs them: fonts as cooked assets with per-locale fallback chains as data (callers load `assets/fonts` themselves today), and ellipsis truncation.
+
+**Unverified**: live input methods on Hyprland (the mock compositor drives the real window and text field), native Windows IME (IMM32 runs under Wine with injected messages; Phase 10a), and the UI on a physical HDR display (Phase 11).
 
 ---
 
@@ -374,6 +383,7 @@ Moved out of Phase 7a at its close (owner decision 2026-12-16). [RFC 0003](rfc/0
 - Camera system: orbit/follow/diorama cameras with collision; scripted shots and a simple sequencer.
 - Gameplay framework: per-entity teleports that keep scene-wide temporal history (no global history or particle reset; motion blur skipped for the teleported object), runtime prefab instantiation from Luau, level load/unload/transitions with a loading screen, gameplay events (contacts, triggers, animation events) to Luau, timers, save/load hooks for 10b.
 - Gameplay audio on 9b: buses, music states, sound events.
+- First application UI: fonts as cooked assets with per-locale fallback chains as data, KTX2 images for UI documents, and ellipsis truncation (deferred from Phase 8).
 
 **Exit criteria**
 - Every item above has a deterministic replay test and a rollback test (rule 6).

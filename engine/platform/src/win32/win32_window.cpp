@@ -172,14 +172,16 @@ public:
     [[nodiscard]] WindowBackend backend() const override { return WindowBackend::Win32; }
 
     void setTextInput(const TextInputState& state) override {
-        if (state.enabled != textInputEnabled_) {
-            textInputEnabled_ = state.enabled;
-            ImmAssociateContextEx(hwnd_, nullptr, textInputEnabled_ ? IACE_DEFAULT : 0U);
-            if (!textInputEnabled_ && std::exchange(composing_, false)) {
+        // Passwords arrive through WM_CHAR and never pass an input method.
+        const bool ime = state.enabled && state.purpose != TextInputPurpose::Password;
+        if (ime != imeActive_) {
+            imeActive_ = ime;
+            ImmAssociateContextEx(hwnd_, nullptr, imeActive_ ? IACE_DEFAULT : 0U);
+            if (!imeActive_ && std::exchange(composing_, false)) {
                 push(TextInputEvent{Preedit{}});
             }
         }
-        if (!textInputEnabled_) {
+        if (!imeActive_) {
             return;
         }
         const HIMC context = ImmGetContext(hwnd_);
@@ -308,10 +310,10 @@ private:
             return std::nullopt;
         }
         case WM_IME_STARTCOMPOSITION:
-            composing_ = textInputEnabled_;
+            composing_ = imeActive_;
             return 0;
         case WM_IME_COMPOSITION:
-            if (textInputEnabled_) {
+            if (imeActive_) {
                 onImeComposition(lParam);
             }
             // DefWindowProcW would forward the result as WM_IME_CHAR/WM_CHAR.
@@ -498,7 +500,7 @@ private:
     double scale_ = 1.0;
     bool lockRequested_ = false;
     bool locked_ = false;
-    bool textInputEnabled_ = false;
+    bool imeActive_ = false;
     bool composing_ = false;
     wchar_t highSurrogate_ = 0;
     std::vector<WindowEvent> pending_;

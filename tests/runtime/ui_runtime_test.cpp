@@ -209,4 +209,56 @@ TEST_CASE("UI commands and replay hashes match across sizes and scales" *
     }
 }
 
+TEST_CASE("Typing in a text field stays from gameplay, and held keys still release") {
+    constexpr std::string_view kForm = R"({
+  "defaultLocale":"en",
+  "locales":{"en":{}},
+  "root":{"kind":"box","id":"root","children":[
+    {"kind":"text_field","id":"name","width":100,"height":20},
+    {"kind":"button","id":"ok","width":100,"height":20}
+  ]}
+})";
+    using platform::KeyCode;
+    auto world = makeWorld();
+    auto map =
+        ActionMap::create({{.name = "forward",
+                            .kind = ActionKind::Button,
+                            .bindings = {KeyBinding{KeyCode::W}, KeyBinding{KeyCode::LeftShift}}}});
+    REQUIRE(map.has_value());
+    ActionMapper mapper(std::move(*map));
+    const render_2d::FontLibrary fonts;
+    auto ui = UiRuntime::load(kForm, fonts, {}, mapper.map());
+    REQUIRE(ui.has_value());
+    std::uint64_t now = 1;
+    ui->push(mapper, platform::WindowEvent{now, platform::ResizeEvent{320, 240, 1.0}});
+    const auto key = [&](KeyCode code, bool down) {
+        return ui->push(
+            mapper, platform::WindowEvent{++now, platform::KeyEvent{.key = code, .pressed = down}});
+    };
+    const auto forward = [&] {
+        now += 10;
+        REQUIRE(ui->applyInput(world, mapper, now).has_value());
+        return held(world.actions(), mapper.map().slot(0));
+    };
+
+    CHECK_FALSE(key(KeyCode::W, true));
+    CHECK(forward());
+    click(*ui, mapper, "name", now + 1);
+    now += 10;
+    CHECK_FALSE(key(KeyCode::W, false)); // Pressed before the field had the focus.
+    CHECK_FALSE(forward());
+
+    CHECK(key(KeyCode::W, true));
+    CHECK(key(KeyCode::LeftShift, true));
+    CHECK_FALSE(forward());
+    CHECK(key(KeyCode::LeftShift, false));
+    CHECK_FALSE(key(KeyCode::Escape, true));
+    CHECK_FALSE(key(KeyCode::F3, true));
+    click(*ui, mapper, "ok", now + 1);
+    now += 10;
+    CHECK(key(KeyCode::W, false)); // Its press went to the field.
+    CHECK_FALSE(key(KeyCode::W, true));
+    CHECK(forward());
+}
+
 } // namespace kagami::runtime

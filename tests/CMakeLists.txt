@@ -184,10 +184,13 @@ add_test(NAME platform.unit COMMAND kagami_platform_tests)
 
 if(UNIX)
     add_executable(kagami_wayland_color_tests platform/wayland_color_test.cpp)
-    target_link_libraries(kagami_wayland_color_tests PRIVATE kagami::platform
+    # render_2d for the input method round trip through a UI text field.
+    target_link_libraries(kagami_wayland_color_tests PRIVATE kagami::platform kagami::render_2d
         doctest::doctest_with_main kagami_wayland_protocols PkgConfig::KAGAMI_WAYLAND_SERVER)
     target_include_directories(kagami_wayland_color_tests PRIVATE
         "${PROJECT_SOURCE_DIR}/engine/platform/src")
+    target_compile_definitions(kagami_wayland_color_tests PRIVATE
+        KAGAMI_FONT_DIR="${PROJECT_SOURCE_DIR}/assets/fonts")
     kagami_configure_target(kagami_wayland_color_tests)
     add_test(NAME platform.wayland.color COMMAND kagami_wayland_color_tests)
     set_tests_properties(platform.wayland.color PROPERTIES TIMEOUT 10)
@@ -470,7 +473,8 @@ if(NOT CMAKE_CROSSCOMPILING)
         renderer/renderer_page_streaming_test.cpp
         renderer/renderer_ui_test.cpp
         renderer/renderer_text_test.cpp
-        renderer/renderer_ui_tree_test.cpp)
+        renderer/renderer_ui_tree_test.cpp
+        renderer/renderer_ui_budget_test.cpp)
     # kagami::runtime only for buildMeshlets (the renderer uploads prebuilt meshlets);
     # kagami_cooker for the IES cooker that feeds the profile gates.
     target_link_libraries(kagami_renderer_gpu_tests PRIVATE kagami::renderer kagami::render_2d kagami::runtime
@@ -509,17 +513,25 @@ if(NOT CMAKE_CROSSCOMPILING)
         set(_orbit_file "*renderer_specular_test.cpp")
         set(_quality_filter "--source-file-exclude=${_orbit_file}")
         add_test(NAME renderer.gpu.quality.orbit.sync COMMAND kagami_renderer_gpu_tests
-            "--test-suite-exclude=gpu-smoke" "--source-file=${_orbit_file}")
+            "--test-suite-exclude=gpu-smoke,gpu-perf" "--source-file=${_orbit_file}")
         list(APPEND _quality_tests renderer.gpu.quality.orbit.sync)
         set_tests_properties(renderer.gpu.quality.orbit.sync PROPERTIES RESOURCE_LOCK gpu.other)
     endif()
     add_test(NAME renderer.gpu.quality.sync
-        COMMAND kagami_renderer_gpu_tests "--test-suite-exclude=gpu-smoke" ${_quality_filter})
+        COMMAND kagami_renderer_gpu_tests "--test-suite-exclude=gpu-smoke,gpu-perf" ${_quality_filter})
     set_tests_properties(renderer.gpu.quality.sync PROPERTIES RESOURCE_LOCK gpu.renderer)
     set_tests_properties(${_quality_tests} PROPERTIES
         SKIP_RETURN_CODE 77 LABELS "gpu;gpu-quality" TIMEOUT 1800
         FAIL_REGULAR_EXPRESSION "${_kagami_validation_log_pattern}"
         ENVIRONMENT "KAGAMI_TEST_VALIDATION=sync;${_kagami_gpu_test_env}")
+
+    # G-budget (docs/ui.md §8) measures GPU time, so it runs like runtime.gpu.perf below.
+    if(NOT KAGAMI_SANITIZER)
+        add_test(NAME renderer.gpu.perf COMMAND kagami_renderer_gpu_tests "--test-suite=gpu-perf")
+        set_tests_properties(renderer.gpu.perf PROPERTIES
+            SKIP_RETURN_CODE 77 LABELS "gpu;perf" RESOURCE_LOCK "gpu.renderer;gpu.other"
+            ENVIRONMENT "KAGAMI_TEST_VALIDATION=off;${_kagami_gpu_test_env}")
+    endif()
 
     # Cooks assets/mirror0 for the suites that load the room (FIXTURES_REQUIRED mirror0_assets).
     # Hosts without a usable device skip it like the GPU suites: hosted CI never pays for a cold
@@ -619,13 +631,16 @@ if(NOT CMAKE_CROSSCOMPILING)
     add_executable(kagami_agent_mcp_gpu_tests
         rhi/rhi_gpu_main.cpp
         agent_mcp/mcp_gpu_test.cpp
-        agent_mcp/mcp_long_gpu_test.cpp)
+        agent_mcp/mcp_long_gpu_test.cpp
+        agent_mcp/ui_gallery_gpu_test.cpp)
     target_link_libraries(kagami_agent_mcp_gpu_tests PRIVATE
         kagami::agent_mcp kagami_stb kagami_ldr_flip doctest::doctest)
     target_compile_definitions(kagami_agent_mcp_gpu_tests PRIVATE
         KAGAMI_RHI_SPIRV_DIR="${CMAKE_CURRENT_BINARY_DIR}/spirv"
         KAGAMI_SHADER_DIR="${KAGAMI_SHADER_DIR}"
         ${_kagami_mirror0_definitions}
+        KAGAMI_FONT_DIR="${PROJECT_SOURCE_DIR}/assets/fonts"
+        KAGAMI_UI_GALLERY_DOCUMENT="${CMAKE_CURRENT_SOURCE_DIR}/data/ui_gallery.ui.json"
         KAGAMI_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/goldens")
     kagami_configure_target(kagami_agent_mcp_gpu_tests)
     target_include_directories(kagami_agent_mcp_gpu_tests PRIVATE

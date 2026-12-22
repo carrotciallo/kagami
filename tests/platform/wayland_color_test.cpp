@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "linux/wayland_window.hpp"
 
+#include <kagami/render_2d/ui.hpp>
+
 #include <color-management-v1-server-protocol.h>
 #include <doctest/doctest.h>
 #include <sys/eventfd.h>
@@ -16,10 +18,15 @@
 #include <array>
 #include <atomic>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace {
 using kagami::platform::detail::WaylandWindow;
@@ -670,4 +677,65 @@ TEST_CASE("Wayland text input batches events and resumes output only at the matc
     drain(**window);
     CHECK(compositor.imeState().disables == 2);
     CHECK(compositor.imeState().commits == 6);
+}
+
+TEST_CASE("Wayland input method edits a UI text field and settles") {
+    using namespace kagami::platform;
+    using kagami::render_2d::UiKind;
+    using Action = Compositor::ImeAction;
+    Compositor compositor(1, Description::Parametric, true);
+    auto window = WaylandWindow::create({});
+    REQUIRE(window.has_value());
+    drain(**window);
+
+    std::ifstream file(std::filesystem::path(KAGAMI_FONT_DIR) / "NotoSansSC-Regular.otf",
+                       std::ios::binary);
+    const std::vector<char> bytes{std::istreambuf_iterator<char>(file), {}};
+    kagami::render_2d::FontLibrary fonts;
+    const std::array chain{fonts.addFont(std::as_bytes(std::span(bytes))).value()};
+    kagami::render_2d::UiTree tree(fonts, chain, 4);
+    const auto root = tree.add({}, {.id = "root"}).value();
+    const auto field =
+        tree.add(root, {.kind = UiKind::TextField, .id = "name", .width = 300, .height = 40})
+            .value();
+    tree.layout({1280, 960, 2.0});
+    CHECK(tree.route(KeyEvent{.key = KeyCode::Tab, .pressed = true}));
+    CHECK(tree.route(TextInputEvent{Commit{"你好"}}));
+
+    // The frame loop of an app: events to the tree, then its text state back to the window.
+    const auto frame = [&] {
+        drain(**window);
+        std::vector<WindowEvent> events;
+        REQUIRE((*window)->pollEvents(events).has_value());
+        for (const auto& event : events) {
+            tree.route(event.payload);
+        }
+        tree.layout({1280, 960, 2.0});
+        if (const auto state = tree.takeTextInputState()) {
+            (*window)->setTextInput(*state);
+        }
+        drain(**window);
+    };
+    compositor.sendIme(Action::Enter);
+    frame();
+    CHECK(compositor.imeState().text == "你好");
+    CHECK(compositor.imeState().caret == 6);
+
+    compositor.sendIme(Action::Batch);
+    compositor.sendIme(Action::MatchedDone);
+    frame();
+    CHECK(tree.describe(field)->text == "你中文输入");
+    CHECK(compositor.imeState().text == "你中文输入"); // Without the preedit.
+    CHECK(compositor.imeState().caret == 15);
+    compositor.sendIme(Action::MatchedDone); // Ends the composition.
+    frame();
+
+    // An input method that answers every commit with an empty `done` must not get another commit.
+    const auto settled = compositor.imeState().commits;
+    for (int i = 0; i < 4; ++i) {
+        compositor.sendIme(Action::MatchedDone);
+        frame();
+    }
+    CHECK(compositor.imeState().commits == settled);
+    CHECK(tree.describe(field)->text == "你中文输入");
 }

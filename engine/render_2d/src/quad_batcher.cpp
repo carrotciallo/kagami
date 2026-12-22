@@ -90,6 +90,10 @@ void QuadBatcher::setClip(const std::optional<UiRect>& rect) {
 }
 
 void QuadBatcher::add(const UiRect& rect, gpu::UiQuad quad, std::uint32_t kind) {
+    // The shader touches every pixel a quad reaches into, so an empty one would still draw.
+    if (rect.width <= 0.0F || rect.height <= 0.0F) {
+        return;
+    }
     KAGAMI_ASSERT(quads_.size() < kMaxQuads, "too many UI quads for one draw");
     quad.position = {rect.x, rect.y};
     quad.size = {rect.width, rect.height};
@@ -150,11 +154,16 @@ void QuadBatcher::addUnderlines(const TextLayoutLine& line, float x, float basel
             ++end;
         }
         if (style.underline) {
-            const ShapedGlyph& last = glyphs[end - 1].glyph;
-            const float left = glyphs[i].glyph.x;
+            // Marks sit at an offset from the pen, so the outer glyphs need not be the first and
+            // last.
+            float left = glyphs[i].glyph.x;
+            float right = left;
+            for (const LayoutGlyph& glyph : glyphs.subspan(i, end - i)) {
+                left = std::min(left, glyph.glyph.x);
+                right = std::max(right, glyph.glyph.x + glyph.glyph.advance);
+            }
             const float thickness = std::max(std::round(style.pixelSize / 16.0F), 1.0F);
-            solid({x + left, baseline + std::ceil(style.pixelSize * 0.1F),
-                   last.x + last.advance - left, thickness},
+            solid({x + left, baseline + std::ceil(style.pixelSize * 0.1F), right - left, thickness},
                   style.color);
         }
         i = end;

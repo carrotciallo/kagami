@@ -47,6 +47,9 @@ constexpr rhi::TextureUsage kReadable = rhi::TextureUsage::Storage | rhi::Textur
     if (!(target.paperWhiteNits > 0.0F) || target.paperWhiteNits > 10000.0F) {
         return makeError(ErrorCode::InvalidArgument, "paper white outside (0, 10000] cd/m2");
     }
+    if (target.overlay && target.overlay->record == nullptr) {
+        return makeError(ErrorCode::InvalidArgument, "overlay without a recorder");
+    }
     if (!target.swapchain.isValid()) {
         return {};
     }

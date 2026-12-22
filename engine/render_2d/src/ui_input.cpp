@@ -244,7 +244,8 @@ bool UiTree::Impl::key(const platform::KeyEvent& data) {
     using platform::KeyCode;
     if (data.key == KeyCode::LeftShift || data.key == KeyCode::RightShift) {
         (data.key == KeyCode::LeftShift ? leftShift : rightShift) = data.pressed;
-        return false;
+        const auto* focused = nodes.get(focus);
+        return focused != nullptr && focused->field.has_value();
     }
     if (data.key == KeyCode::Tab) {
         return !data.pressed ? focus.isValid() : tab(leftShift || rightShift);
@@ -280,29 +281,20 @@ bool UiTree::Impl::fieldKey(UiNodeRecord& node, UiTextField& field,
     if (data.key == KeyCode::Enter) {
         return !data.pressed || !field.preedit().utf8.empty() || activate(focus);
     }
+    // Typing must not reach gameplay; the keys below never type.
+    if (data.key == KeyCode::Escape || (data.key >= KeyCode::F1 && data.key <= KeyCode::F12)) {
+        return false;
+    }
     if (!data.pressed) {
-        switch (data.key) {
-        case KeyCode::Left:
-        case KeyCode::Right:
-        case KeyCode::Up:
-        case KeyCode::Down:
-        case KeyCode::Home:
-        case KeyCode::End:
-        case KeyCode::Backspace:
-        case KeyCode::Delete:
-            return true;
-        default:
-            return false;
-        }
+        return true;
     }
     if (!node.paragraph) {
         refreshText(node);
     }
     const TextLayout empty;
-    if (!field.key(data.key, node.paragraph ? *node.paragraph : empty)) {
-        return false;
+    if (field.key(data.key, node.paragraph ? *node.paragraph : empty)) {
+        fieldEdited(node, field);
     }
-    fieldEdited(node, field);
     return true;
 }
 

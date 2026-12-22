@@ -39,7 +39,9 @@ struct DebugOverlay::Impl {
     /// Makes this overlay's context the one ImGui calls use.
     void bind() const { ImGui::SetCurrentContext(context); }
     [[nodiscard]] Result<void> createPipeline(std::string_view shaderDirectory);
-    /// Creates and destroys textures as `data` asks; returns the pixel bytes to upload.
+    /// Destroys the textures ImGui no longer needs.
+    void releaseTextures(const ImDrawData& data);
+    /// Creates the textures `data` asks for; returns the pixel bytes to upload.
     [[nodiscard]] Result<std::uint64_t> updateTextures(const ImDrawData& data);
     void writeGeometry(const ImDrawData& data, std::span<std::byte> mapped, std::uint64_t address,
                        platform::Extent extent);

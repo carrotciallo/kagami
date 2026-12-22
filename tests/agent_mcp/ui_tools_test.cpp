@@ -152,6 +152,9 @@ TEST_CASE("ui_activate acts at the next tick, once, and refuses what a player ca
     CHECK(menu.call("ui_activate", R"({"id":"speed"})", true).contains("not a button"));
     CHECK(menu.call("ui_activate", R"({"id":"row3"})", true).contains("not visible"));
     CHECK(menu.call("ui_activate", "{}", true).contains("needs the id"));
+    menu.call("txn_begin", "{}");
+    CHECK(menu.call("ui_activate", R"({"id":"go"})", true).contains("roll back first"));
+    menu.call("txn_rollback", "{}");
     CHECK_FALSE(menu.call("sim_step", R"({"ticks":1})").contains("ui_error"));
     menu.call("ui_activate", R"({"id":"broken"})");
     CHECK(menu.call("sim_step", R"({"ticks":1})").contains("ui_error"));

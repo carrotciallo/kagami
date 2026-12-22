@@ -54,8 +54,8 @@ Result<void> readString(Value val, const std::string& path, std::string& out,
         return invalid(path, "expected string");
     }
     const auto text = stringView(val);
-    if (nonempty && (text.empty() || text.contains('\0'))) {
-        return invalid(path, "expected a nonempty name without NUL");
+    if (text.contains('\0') || (nonempty && text.empty())) {
+        return invalid(path, nonempty ? "expected a nonempty name without NUL" : "contains NUL");
     }
     out = text;
     return {};

@@ -121,6 +121,31 @@ TEST_CASE("UI tree virtualizes list rows and clips hit testing at the viewport")
     CHECK_FALSE(tree.rect(rows.front()));
 }
 
+TEST_CASE("UI list rows out of view follow a scale change when they return") {
+    const ui::FontLibrary fonts;
+    ui::UiTree tree(fonts, {}, 110);
+    const auto root = tree.add({}, {.id = "root"}).value();
+    // Larger than the window at both scales, so neither the clip nor the logical rows change.
+    const auto list = tree.add(root, {.kind = ui::UiKind::List,
+                                      .id = "list",
+                                      .style = {.absolute = ui::UiRect{0, 0, 200, 200}},
+                                      .rowHeight = 12})
+                          .value();
+    const auto row = tree.add(list, box("0", 50, 12, ui::UiKind::Button)).value();
+    for (int i = 1; i < 100; ++i) {
+        REQUIRE(tree.add(list, box(std::to_string(i), 50, 12, ui::UiKind::Button)));
+    }
+    const auto height = [&] { return tree.rect(row).value_or(ui::UiRect{}).height; };
+    tree.layout({100, 100, 1});
+    CHECK(height() == 12);
+    CHECK(tree.setScroll(list, 80 * 12));
+    tree.layout({100, 100, 1});
+    tree.layout({100, 100, 2});
+    CHECK(tree.setScroll(list, 0));
+    tree.layout({100, 100, 2});
+    CHECK(height() == 24);
+}
+
 TEST_CASE("UI tree hands framebuffer caret state to its caller and commits CJK once") {
     ui::FontLibrary fonts;
     const std::array chain{font(fonts)};
@@ -188,6 +213,35 @@ TEST_CASE("UI text sizes to one line at any scale, and buttons center their labe
             CHECK(tree.textLayout(id)->lines.size() == 1);
         }
     }
+}
+
+TEST_CASE("UI boxes without a size take the size of their content") {
+    const ui::FontLibrary fonts;
+    ui::UiTree tree(fonts, {}, 12);
+    const auto root =
+        tree.add({}, {.id = "root", .style = {.gap = 5, .crossAlign = ui::UiAlign::Start}}).value();
+    const auto row =
+        tree.add(root, {.id = "row",
+                        .style = {.padding = 4, .gap = 10, .direction = ui::UiDirection::Row}})
+            .value();
+    const auto column = tree.add(row, {.id = "column", .style = {.gap = 2}}).value();
+    const auto top = tree.add(column, box("top", 30, 20, ui::UiKind::Button)).value();
+    REQUIRE(tree.add(column, box("bottom", 40, 6, ui::UiKind::Button)));
+    REQUIRE(tree.add(row, box("knob", 50, 10, ui::UiKind::Toggle)));
+    REQUIRE(tree.add(row, overlay("badge", {0, 0, 500, 500}, ui::UiKind::Box)));
+    const auto below = tree.add(root, box("below", 10, 10, ui::UiKind::Button)).value();
+
+    const p::ResizeEvent viewport{400, 300, 1.0};
+    tree.layout(viewport);
+    CHECK(tree.rect(row) == ui::UiRect{0, 0, 108, 36}); // 40 + 10 + 50 by 20 + 2 + 6, padded.
+    CHECK(tree.rect(column) == ui::UiRect{4, 4, 40, 28});
+    CHECK(tree.rect(below) == ui::UiRect{0, 41, 10, 10});
+
+    // A change deep inside moves what follows its ancestors.
+    CHECK(tree.setStyle(top, {.minHeight = 32}));
+    tree.layout(viewport);
+    CHECK(tree.rect(row) == ui::UiRect{0, 0, 108, 48});
+    CHECK(tree.rect(below) == ui::UiRect{0, 53, 10, 10});
 }
 
 TEST_CASE("UI text fields scroll to keep the caret inside their box") {

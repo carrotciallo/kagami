@@ -7,14 +7,14 @@
 
 An experimental cross-platform 3D game engine (HD-2D planned for engine v2) written in **C++23** and **Slang**, built from the ground up around hardware ray tracing as the sole lighting truth, end-to-end GPU-driven execution on **Vulkan 1.4**, native wide-gamut HDR, and an agent-native **MCP** control plane.
 
-> **Early Development**: Kagami is built incrementally against strict automated gates ([docs/roadmap.md](./docs/roadmap.md)). Phases 0–7b are complete (through [Mirror-0](./docs/rfc/0001-mirror-0-review.md), physics & deterministic replay, MCP v1 & Luau scripting, full RT lighting / denoising / TAAU / HDR, and [geometry scaling & streaming](./docs/geometry.md)). **Phase 8** (text & UI; [docs/ui.md](./docs/ui.md)) is in progress.
+> **Early Development**: Kagami is built incrementally against strict automated gates ([docs/roadmap.md](./docs/roadmap.md)). Phases 0–8 are complete (through [Mirror-0](./docs/rfc/0001-mirror-0-review.md), physics & deterministic replay, MCP v1 & Luau scripting, full RT lighting / denoising / TAAU / HDR, [geometry scaling & streaming](./docs/geometry.md), and [text & UI](./docs/ui.md)). **Phase 8b** (Tier 1 physics completion) is next.
 
 ### Current Capabilities
 
 - **Ray-traced Vulkan 1.4 renderer**: Mesh-shaded Visibility Buffer, ReSTIR DI, path-traced GI with a world-space radiance cache, specular GI, split-signal denoising, TAAU & dynamic resolution, extended BRDFs & RT refraction, physical sky, froxel fog (up to Ultra grid), and linear `Rec.2020` HDR (ACES 2.0 / AgX / scRGB / HDR10).
 - **Deterministic simulation & scripting**: Schema-driven archetype ECS, offline asset cooker with hot reload, double-precision cross-platform deterministic Jolt 3D physics with structural rollback and replay, sandboxed Luau scripting, and action-mapped input with gamepad backends.
 - **Agent-native MCP control plane**: Schema-generated, capability-scoped JSON-RPC tools over stdio, frame-boundary scene transactions, physics-validated semantic layout, and luminance perception.
-- **Text & 2D foundation (Phase 8 in progress)**: HarfBuzz + SheenBidi text shaping, on-demand MSDF glyphs and a mesh-shaded quad batcher in `engine/render_2d`, plus a retained UI tree (layout, input, IME text fields, drawing); the UI is composited in linear light before the single output encoding.
+- **Text & UI**: HarfBuzz + SheenBidi text shaping, on-demand MSDF glyphs and a mesh-shaded quad batcher in `engine/render_2d`, plus a retained UI tree (layout, input, IME text fields, drawing); the UI is composited in linear light before the single output encoding.
 
 ---
 
@@ -70,7 +70,7 @@ L5  engine/agent_mcp      [done]         Schema-generated MCP tools, capability 
 L4  engine/runtime        [done]         Archetype ECS, cooked assets, hot reload, physics sync, replay, Luau, actions
  ↓
 L3  engine/renderer       [done]         VisBuffer, RT lighting, denoise/TAAU, HDR, cluster LOD, culling & streaming (HD-2D in v2)
-    engine/render_2d      [in progress]  Text shaping, on-demand MSDF glyph atlas, retained UI tree, UI quad batcher (sprites in v2)
+    engine/render_2d      [done]         Text shaping, on-demand MSDF glyph atlas, retained UI tree, UI quad batcher (sprites in v2)
  ↓
 L2  engine/render_graph   [done]         Multi-queue pass graph, barrier derivation, transient aliasing
  ↓
@@ -102,7 +102,7 @@ L0  engine/core           [done]         Arenas, generational handles, job syste
 - **Graphics & Shaders**: Slang `v2026.22.1`, Vulkan-Headers & volk `vulkan-sdk-1.4.363.0`, VMA `v3.5.0`, wayland-protocols `1.47` (fallback)
 - **Geometry & Assets**: cgltf `v1.15`, meshoptimizer `v1.3` (including `clusterlod.h`), stb (pinned commit), yyjson `0.13.0`, xxHash `v0.8.4`, AMD CMP_Core `V4.6.0` (offline cooker only)
 - **Simulation, Input & Scripting**: Jolt Physics `v5.7.0`, Luau `0.748`, SDL_GameControllerDB (pinned commit)
-- **Text & UI**: HarfBuzz `15.2.0`, SheenBidi `v3.0.0`, msdfgen `v1.13.1` (core), Dear ImGui `v1.93.1` (debug overlay, not in release builds)
+- **Text & UI**: HarfBuzz `15.2.0`, SheenBidi `v3.0.0`, libunibreak `8.0.1`, msdfgen `v1.13.1` (core), Dear ImGui `v1.93.1` (debug overlay, not in release builds)
 - **Testing & Profiling**: doctest `v2.5.3`, optional Tracy `v0.15.0` (`profile` preset)
 
 </details>
