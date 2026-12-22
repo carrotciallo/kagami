@@ -72,23 +72,13 @@ Result<void> Renderer::Impl::gatherParticles(const FrameDesc& frame, const Vec3d
 
 Result<void> Renderer::Impl::ensureTranslucentHistory(platform::Extent extent) {
     const bool growGain = translucentGainCapacity < std::max(instanceCount, 1U);
-    const bool resizeTextures = !translucentHistory[0].texture.isValid() ||
-                                translucentExtent.width != extent.width ||
-                                translucentExtent.height != extent.height;
-    if (!growGain && !resizeTextures) {
+    const bool createTextures = !translucentHistory[0].texture.isValid();
+    if (!growGain && !createTextures) {
         return {};
     }
     translucentValid = false;
-    if (resizeTextures) {
+    if (createTextures) {
         const std::array sets{&translucentHistory, &translucentInstances, &translucentAnchors};
-        translucentExtent = {};
-        bool retired = false;
-        for (auto* set : sets) {
-            retired = retireHistoryTextures(*device, *set) || retired;
-        }
-        if (auto drained = drainRetired(*device, retired); !drained) {
-            return drained;
-        }
         constexpr std::array kFormats{rhi::Format::Rgba32Float, rhi::Format::R32Uint,
                                       rhi::Format::Rgba32Float};
         constexpr std::array<std::string_view, 3> kNames{
@@ -108,7 +98,6 @@ Result<void> Renderer::Impl::ensureTranslucentHistory(platform::Extent extent) {
         for (std::size_t i = 0; i < sets.size(); ++i) {
             *sets.at(i) = {next->at(i), next->at(i + sets.size())};
         }
-        translucentExtent = extent;
     }
     if (growGain) {
         // The gain buffer is a float per instance: replacing it after its successor exists costs

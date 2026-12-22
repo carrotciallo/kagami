@@ -79,6 +79,7 @@ private:
     /// A glyph image on its way from the frame buffer to its page.
     struct Copy {
         std::uint64_t offset = 0;
+        std::uint32_t page = 0;
         rg::TextureId target;
         AtlasRect rect;
     };

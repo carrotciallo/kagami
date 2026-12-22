@@ -158,10 +158,10 @@ TEST_CASE("aliased transients stay isolated with two frames in flight and reuse 
                         plan.transientBytes, plan.blockBytes,
                         100.0 * static_cast<double>(plan.transientBytes - plan.blockBytes) /
                             static_cast<double>(plan.transientBytes)));
-    // One block per frame slot; the third frame reuses slot 0 without new allocations.
-    CHECK(usedAfterFrame[0] > 0);
-    CHECK(usedAfterFrame[1] == 2 * usedAfterFrame[0]);
-    CHECK(usedAfterFrame[2] == usedAfterFrame[1]);
+    // The first frame allocates one block per frame slot, and later frames only reuse them.
+    CHECK(usedAfterFrame[0] >= rhi::kFramesInFlight * plan.blockBytes);
+    CHECK(usedAfterFrame[1] == usedAfterFrame[0]);
+    CHECK(usedAfterFrame[2] == usedAfterFrame[0]);
     test::unwrap(device->waitIdle(), "waitIdle");
     test::requireCleanValidation(*device);
 }

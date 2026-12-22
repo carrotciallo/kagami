@@ -7,6 +7,7 @@
 #include "renderer_impl.hpp"
 
 #include <kagami/core/error.hpp>
+#include <kagami/core/log.hpp>
 
 #include <algorithm>
 #include <array>
@@ -14,7 +15,10 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <functional>
+#include <string>
+#include <utility>
 
 namespace kagami::renderer {
 namespace {
@@ -356,7 +360,6 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
         return ready;
     }
     const auto slotIndex = static_cast<std::uint32_t>(device->frameIndex() % rhi::kFramesInFlight);
-    FrameSlot& slot = slots[slotIndex];
     if (auto r = beginUpscaling(frame, target); !r) {
         return r;
     }
@@ -364,11 +367,44 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
         return r;
     }
     updateExposure(frame, slotIndex);
-    if (auto r = beginCullStats(slot); !r) {
+    if (auto r = beginCullStats(slots[slotIndex]); !r) {
         return r;
     }
     beginCompaction();
     updateStreaming(frame, slotIndex);
+    const float previousExposure = autoExposure.previousExposure;
+    auto drawn = drawFrame(frame, target, *output, slotIndex);
+    std::string overrun;
+    while (!drawn && drawn.error().code == ErrorCode::OutOfMemory && lowerFitScale(frame, target)) {
+        overrun = std::move(drawn.error().message);
+        autoExposure.previousExposure = previousExposure;
+        if (auto r = beginUpscaling(frame, target); !r) {
+            return r;
+        }
+        drawn = drawFrame(frame, target, *output, slotIndex);
+    }
+    if (!drawn) {
+        return makeError(drawn.error().code,
+                         std::format("frame {}x{} (internal {}x{}): {}", target.extent.width,
+                                     target.extent.height, allocExtent.width, allocExtent.height,
+                                     drawn.error().message));
+    }
+    if (!overrun.empty()) {
+        logInfo("{}x{} renders at {}x{} with TAAU: {}", target.extent.width, target.extent.height,
+                allocExtent.width, allocExtent.height, overrun);
+    }
+    releaseUploads(); // resident now; destroy waits for this frame's work
+    commitBlas();
+    slots[slotIndex].cullStatsWritten = true;
+    occlusion.cleared = occlusion.cleared || occlusion.active;
+    commitHistories(frame.accumulation);
+    commitFog();
+    return {};
+}
+
+Result<void> Renderer::Impl::drawFrame(const FrameDesc& frame, const FrameTarget& target,
+                                       const OutputSetup& output, std::uint32_t slotIndex) {
+    FrameSlot& slot = slots[slotIndex];
     if (auto r = writeScene(frame, frameExtent, slotIndex); !r) {
         return r;
     }
@@ -426,7 +462,7 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     declareMotionBlur(frame.camera);
     declarePost(frame);
     declareExposure(frame, slotIndex);
-    declareDrt(frame, *output);
+    declareDrt(frame, output);
     if (auto r = declareEncode(target); !r) {
         return r;
     }
@@ -436,13 +472,6 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
         rrActive = false;
         return r;
     }
-
-    releaseUploads(); // resident now; destroy waits for this frame's work
-    commitBlas();
-    slot.cullStatsWritten = true;
-    occlusion.cleared = occlusion.cleared || occlusion.active;
-    commitHistories(frame.accumulation);
-    commitFog();
     return {};
 }
 

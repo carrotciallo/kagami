@@ -441,14 +441,33 @@ Result<ImageId> Renderer::Impl::addImage(const ImageData& image) {
     return *id;
 }
 
+Result<void> Renderer::Impl::releaseExtentTargets() {
+    graph.releaseTransients();
+    retireHistoryTextures(*device, history);
+    retireReservoirs(*device, diHistory);
+    for (auto& set : denoiser) {
+        retireHistoryTextures(*device, set);
+    }
+    for (auto* set :
+         {&taauHistory, &translucentHistory, &translucentInstances, &translucentAnchors}) {
+        retireHistoryTextures(*device, *set);
+    }
+    diHistoryValid = false;
+    denoiserValid = false;
+    taauValid = false;
+    translucentValid = false;
+    targetExtents = {.internal = allocExtent, .native = nativeExtent};
+    return device->waitIdle();
+}
+
 Result<void> Renderer::Impl::ensureHistory(platform::Extent extent, bool withDenoiser) {
-    if (historyExtent.width != extent.width || historyExtent.height != extent.height) {
+    if (!diHistory[0].buffer.isValid()) {
         if (auto r = createReservoirHistory(extent); !r) {
             return r;
         }
     }
     // A mode switch releases the other mode's set before the new one is allocated, so it needs
-    // one mode's targets, as a resize does (#119). Neither set carries over a switch: Mean
+    // one mode's targets (#119). Neither set carries over a switch: Mean
     // restarts its average and the denoiser resets after a non-Temporal frame.
     if (withDenoiser) {
         if (auto drained = drainRetired(*device, retireHistoryTextures(*device, history));
@@ -461,7 +480,6 @@ Result<void> Renderer::Impl::ensureHistory(platform::Extent extent, bool withDen
     for (auto& set : denoiser) {
         retired = retireHistoryTextures(*device, set) || retired;
     }
-    denoiserExtent = {};
     if (auto drained = drainRetired(*device, retired); !drained) {
         return drained;
     }
@@ -487,15 +505,7 @@ Result<void> Renderer::Impl::ensureHistory(platform::Extent extent, bool withDen
 }
 
 Result<void> Renderer::Impl::createReservoirHistory(platform::Extent extent) {
-    // The accumulation history shares the extent: it is recreated by the next Mean or Converge
-    // frame. A failure leaves historyExtent empty, so the retry allocates again.
     diHistoryValid = false;
-    historyExtent = {};
-    const bool retiredTextures = retireHistoryTextures(*device, history);
-    const bool retiredBuffers = retireReservoirs(*device, diHistory);
-    if (auto drained = drainRetired(*device, retiredTextures || retiredBuffers); !drained) {
-        return drained;
-    }
     decltype(diHistory) next{};
     for (HistoryBuffer& entry : next) {
         auto buffer = device->createBuffer(rhi::BufferDesc{
@@ -510,7 +520,6 @@ Result<void> Renderer::Impl::createReservoirHistory(platform::Extent extent) {
         entry.buffer = *buffer;
     }
     diHistory = next;
-    historyExtent = extent;
     return {};
 }
 

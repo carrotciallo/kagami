@@ -78,19 +78,10 @@ void write(rg::PassBuilder& pass, std::span<rg::TextureId> textures) {
 } // namespace
 
 Result<void> Renderer::Impl::ensureDenoiser(platform::Extent extent) {
-    if (denoiser[0][0].texture.isValid() && denoiserExtent.width == extent.width &&
-        denoiserExtent.height == extent.height) {
+    if (denoiser[0][0].texture.isValid()) {
         return {};
     }
     denoiserValid = false;
-    denoiserExtent = {};
-    bool retired = false;
-    for (auto& set : denoiser) {
-        retired = retireHistoryTextures(*device, set) || retired;
-    }
-    if (auto drained = drainRetired(*device, retired); !drained) {
-        return drained;
-    }
     auto next = allocateHistoryTextures<2 * kDenoiserTextureCount>(*device, [&](std::size_t i) {
         const auto index = i % kDenoiserTextureCount;
         rhi::Format format = rhi::Format::Rgba16Float;
@@ -115,7 +106,6 @@ Result<void> Renderer::Impl::ensureDenoiser(platform::Extent extent) {
     for (std::size_t i = 0; i < next->size(); ++i) {
         denoiser.at(i / kDenoiserTextureCount).at(i % kDenoiserTextureCount) = next->at(i);
     }
-    denoiserExtent = extent;
     return {};
 }
 
@@ -298,6 +288,16 @@ void Renderer::Impl::declareDenoiser(bool reset) {
 
 Result<void> Renderer::Impl::prepareFrameHistories(const FrameDesc& frame) {
     const bool temporal = frame.accumulation == Accumulation::Temporal;
+    if (targetExtents != TargetExtents{.internal = allocExtent, .native = nativeExtent}) {
+        if (auto r = releaseExtentTargets(); !r) {
+            return r;
+        }
+    }
+    if (upscaled) {
+        if (auto r = ensureTaauHistory(); !r) {
+            return r;
+        }
+    }
     if (auto r = ensureHistory(allocExtent, temporal); !r) {
         return r;
     }

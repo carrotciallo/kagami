@@ -164,10 +164,10 @@ std::vector<rg::TextureId> DebugOverlay::Impl::uploadTextures(const ImDrawData& 
         texture.current = graph.importTexture(
             texture.handle, {.state = texture.written ? kSampled : rg::ResourceState{},
                              .name = "debug_overlay_atlas"});
-        texture.written = true;
         uploaded.push_back(&texture);
         for (const ImTextureRect& rect : rects) {
-            copies.push_back({.offset = offset, .target = texture.current, .rect = rect});
+            copies.push_back(
+                {.offset = offset, .target = texture.current, .source = source, .rect = rect});
             const std::size_t rowBytes = std::size_t{rect.w} * sizeof(std::uint32_t);
             for (int row = 0; row < int{rect.h}; ++row) {
                 std::memcpy(mapped.subspan(offset, rowBytes).data(),
@@ -175,7 +175,6 @@ std::vector<rg::TextureId> DebugOverlay::Impl::uploadTextures(const ImDrawData& 
                 offset += rowBytes;
             }
         }
-        source->SetStatus(ImTextureStatus_OK);
     }
     if (uploaded.empty()) {
         return {};
@@ -186,6 +185,9 @@ std::vector<rg::TextureId> DebugOverlay::Impl::uploadTextures(const ImDrawData& 
                 c.commands().copyBufferToTextureRegion(c.buffer(buffer), copy.offset,
                                                        c.texture(copy.target), 0, copy.rect.x,
                                                        copy.rect.y, copy.rect.w, copy.rect.h);
+                // Only now: a frame that fails before this pass records declares them again.
+                textures.at(copy.source->UniqueID).written = true;
+                copy.source->SetStatus(ImTextureStatus_OK);
             }
         });
     pass.read(buffer, rg::Access::TransferSrc);
