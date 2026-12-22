@@ -205,21 +205,36 @@ moving bodies and characters.
 ## 5. Characters
 
 - **Inner body.** Each character gets a kinematic capsule body with its groups and mask, in a body slot
-  that Kagami allocates and saves like any other. Bodies, sensors and queries see it.
+  that Kagami allocates and saves like any other. Bodies, sensors and queries see it. The MCP placement
+  tools look past characters, which walk on. Jolt places this body without a velocity, so a crate can
+  fall asleep on a character's head; a character that moves, shrinks, teleports or goes therefore wakes
+  the bodies around its old place.
+- **Loads.** What falls on a character rests on its inner body, 2 cm inside the padding that
+  `CharacterVirtual` keeps around itself. Jolt would push the character out of it, down into the floor,
+  and no movement satisfies both: a character with a crate on its head could not walk. Dynamic bodies
+  that press from above therefore do not push a character. It walks away under them, and a jump throws
+  only light ones. From the side, a dynamic body still pushes a character along, as Jolt does.
 - **Character against character.** Characters collide with each other's inner bodies, in id order, using
   the positions of the current step. This uses the broad phase, unlike Jolt's
   `CharacterVsCharacterCollisionSimple`, which tests all pairs. A character blocks another and does not
   push it.
 - **Contacts.** Ground and wall contacts of characters come from `CharacterVirtual` after its update,
   because a kinematic body reports nothing against static ones. They enter the merge of §4.2 like others.
-  `Character::reportContacts` enables them.
+  `Character::reportContacts` enables them. A surface counts as touched when Jolt's controller collided
+  with it, and the depth is measured from the padding. The impulse of an `Enter` stops the character,
+  taken as 70 kg (Jolt's default mass), at the velocity it asked for.
 - **Resize.** `CharacterInput::halfHeight` requests a capsule (0: the `Character`'s own). The change
   happens at the feet and only if the new capsule fits; otherwise the character keeps its size and tries
-  again each tick, so standing up under a table waits for room. The current size is step state.
+  again each tick, so standing up under a table waits for room. A smaller capsule lies inside the larger
+  one and always fits. The current size is step state: a rollback recreates the capsule at the saved size
+  before Jolt restores its own state.
 - **Facing.** `CharacterInput::facing` is a horizontal direction; a nonzero one sets the yaw of the
-  `Transform` on that tick. Turning speed belongs to the controller above.
+  `Transform` on that tick and stands the character upright. Turning speed belongs to the controller
+  above. The rotation comes from half-angle formulas, so it needs no trigonometric function, whose
+  result could differ between platforms.
 - **Queries of state.** `World::characterState(entity)`: ground state, ground entity, normal, surface,
-  velocity and current half height.
+  velocity and current half height. The velocity is what the tick tried to move at. The surface is looked
+  up from the ground body and sub-shape, because Jolt does not save the material pointer.
 
 ## 6. Joints
 

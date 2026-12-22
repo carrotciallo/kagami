@@ -292,6 +292,18 @@ TEST_CASE("a layout row never strands its transaction when the time budget has p
     slow.ok("txn_rollback");
 }
 
+TEST_CASE("layout primitives look past characters, which queries report") {
+    Room room;
+    floorOf(room);
+    const std::uint64_t crate = room.spawnBox("crate", 0.0, 5.0, 0.0, false);
+    room.ok("entity_spawn",
+            R"({"name":"walker","components":{"Transform":{"position":[0,0,0]},"Character":{}}})");
+    CHECK(room.ok("query_raycast", R"({"origin":[0,3,0],"direction":[0,-1,0]})")
+              .contains("\"name\":\"walker\""));
+    room.ok("layout_place_on", std::format(R"({{"id":{}}})", crate));
+    CHECK(room.transform(crate).position.y == doctest::Approx(0.501).epsilon(1e-4));
+}
+
 TEST_CASE("layout primitives rest entities on supports and refuse interpenetration") {
     Room room;
     const std::uint64_t floor = floorOf(room);

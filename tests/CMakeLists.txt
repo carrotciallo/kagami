@@ -266,7 +266,7 @@ add_test(NAME render_2d.unit COMMAND kagami_render_2d_tests)
 # --- physics -------------------------------------------------------------------------------------
 
 add_executable(kagami_physics_tests physics/physics_test.cpp physics/body_options_test.cpp
-    physics/contact_test.cpp
+    physics/character_test.cpp physics/contact_test.cpp
     physics/collider_test.cpp)
 target_link_libraries(kagami_physics_tests PRIVATE kagami::physics doctest::doctest_with_main)
 kagami_configure_target(kagami_physics_tests)
@@ -276,7 +276,7 @@ add_test(NAME physics.unit COMMAND kagami_physics_tests)
 
 add_executable(kagami_runtime_tests runtime/world_test.cpp runtime/assets_test.cpp runtime/ecs_test.cpp
     runtime/scene_io_test.cpp runtime/cooked_formats_test.cpp runtime/physics_world_test.cpp
-    runtime/collision_test.cpp)
+    runtime/character_test.cpp runtime/collision_test.cpp)
 target_include_directories(kagami_runtime_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
 target_link_libraries(kagami_runtime_tests PRIVATE kagami::runtime doctest::doctest_with_main)
 kagami_configure_target(kagami_runtime_tests)

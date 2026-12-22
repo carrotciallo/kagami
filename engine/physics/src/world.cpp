@@ -110,11 +110,10 @@ World::~World() {
 Result<BodyId> World::addBody(const BodyDesc& desc, BodyId id) {
     Impl& w = *impl_;
     if (!id.isValid()) {
-        id.value = lowestFree(w.bodyUsed, w.desc.maxBodies);
+        id = w.freeBody();
         if (!id.isValid()) {
             return makeError(ErrorCode::OutOfMemory, "physics body limit reached");
         }
-        id.generation = w.generationOf(id.value);
     }
     KAGAMI_ASSERT(id.value < w.desc.maxBodies &&
                       (id.value >= w.bodyUsed.size() || !w.bodyUsed[id.value]),
@@ -153,16 +152,8 @@ Result<BodyId> World::addBody(const BodyDesc& desc, BodyId id) {
     const JPH::Body* body = bodies.CreateBodyWithID(joltId, settings);
     KAGAMI_ASSERT(body != nullptr, "Jolt rejected a free body id");
     bodies.AddBody(joltId, moving ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
-    markUsed(w.bodyUsed, id.value, true);
-    markUsed(w.freshBodies, id.value, true);
-    if (w.bodyGeneration.size() <= id.value) {
-        w.bodyGeneration.resize(std::size_t{id.value} + 1, 0);
-    }
-    w.bodyGeneration[id.value] = id.generation;
-    ++w.bodyCount;
-    w.contacts.setBody(
-        id.value,
-        {.user = desc.user, .material = desc.surface.material, .reports = desc.reportContacts});
+    w.takeSlot(
+        id, {.user = desc.user, .material = desc.surface.material, .reports = desc.reportContacts});
     if (!moving) {
         w.wakeAround(w.bounds(joltId)); // Sleeping bodies it overlaps are pushed out.
     }
@@ -209,66 +200,6 @@ void World::moveKinematic(BodyId id, const Pose& target, float seconds) {
                                                     toJolt(target.rotation), seconds);
 }
 
-Result<CharacterId> World::addCharacter(const CharacterDesc& desc, CharacterId id) {
-    Impl& w = *impl_;
-    if (!id.isValid()) {
-        id.value = lowestFree(w.characterSlots(), w.desc.maxCharacters);
-        if (!id.isValid()) {
-            return makeError(ErrorCode::OutOfMemory, "physics character limit reached");
-        }
-    }
-    KAGAMI_ASSERT(id.value < w.desc.maxCharacters &&
-                      (id.value >= w.characters.size() || w.characters[id.value] == nullptr),
-                  "character id is out of range or in use");
-    // The decorator holds its inner settings by reference count, so they live on the heap.
-    const JPH::Ref<JPH::CapsuleShapeSettings> capsule =
-        new JPH::CapsuleShapeSettings(desc.halfHeight, desc.radius);
-    const JPH::RotatedTranslatedShapeSettings feetAtOrigin(
-        JPH::Vec3(0.0F, desc.halfHeight + desc.radius, 0.0F), JPH::Quat::sIdentity(), capsule);
-    const auto shape = shapeOrError(feetAtOrigin.Create());
-    if (!shape) {
-        return std::unexpected(shape.error());
-    }
-    const JPH::Ref<JPH::CharacterVirtualSettings> settings = new JPH::CharacterVirtualSettings();
-    settings->mShape = *shape;
-    settings->mMaxSlopeAngle = desc.maxSlope;
-    // Deterministic id: Jolt's default draws from a process-global counter.
-    settings->mID = JPH::CharacterID(id.value);
-    if (w.characters.size() <= id.value) {
-        w.characters.resize(std::size_t{id.value} + 1);
-        w.characterLayers.resize(w.characters.size());
-    }
-    // NOLINTNEXTLINE(cppcoreguidelines-owning-memory): the intrusive Ref owns it.
-    w.characters[id.value] = new JPH::CharacterVirtual(settings, toJolt(desc.pose.position),
-                                                       toJolt(desc.pose.rotation), &w.system);
-    w.characterLayers[id.value] = layers::make(desc.collision, true);
-    ++w.characterCount;
-    return id;
-}
-
-void World::removeCharacter(CharacterId id) {
-    Impl& w = *impl_;
-    static_cast<void>(w.character(id));
-    w.characters[id.value] = nullptr;
-    --w.characterCount;
-}
-
-Pose World::characterPose(CharacterId id) const {
-    const JPH::CharacterVirtual& character = impl_->character(id);
-    return Pose{.position = fromJolt(character.GetPosition()),
-                .rotation = fromJolt(character.GetRotation())};
-}
-
-void World::teleportCharacter(CharacterId id, const Pose& pose) {
-    Impl& w = *impl_;
-    JPH::CharacterVirtual& character = w.character(id);
-    character.SetPosition(toJolt(pose.position));
-    character.SetRotation(toJolt(pose.rotation));
-    character.SetLinearVelocity(JPH::Vec3::sZero());
-    // Contacts and ground state of the old place would carry over (ground velocity, jumps).
-    w.refreshContacts(character);
-}
-
 void World::step(float seconds, std::span<const CharacterMove> moves) {
     Impl& w = *impl_;
     // Index the moves once (the first per character wins), then step characters in id order.
@@ -281,14 +212,14 @@ void World::step(float seconds, std::span<const CharacterMove> moves) {
         }
     }
     w.refreshStaleCharacters();
+    w.contacts.beginStep(w.system, seconds);
     for (std::uint32_t slot = 0; slot < w.characters.size(); ++slot) {
-        if (w.characters[slot] == nullptr) {
-            continue;
+        if (w.characters[slot].controller != nullptr) {
+            w.moveCharacter(w.characters[slot],
+                            w.moveOf[slot] != kNoMove ? moves[w.moveOf[slot]]
+                                                      : CharacterMove{.id = CharacterId{slot}},
+                            seconds);
         }
-        w.moveCharacter(*w.characters[slot],
-                        w.moveOf[slot] != kNoMove ? moves[w.moveOf[slot]]
-                                                  : CharacterMove{.id = CharacterId{slot}},
-                        seconds);
     }
     JPH::BodyInterface& bodies = w.system.GetBodyInterfaceNoLock();
     for (std::uint32_t index = 0; index < w.freshBodies.size(); ++index) {
@@ -297,7 +228,6 @@ void World::step(float seconds, std::span<const CharacterMove> moves) {
         }
     }
     w.freshBodies.clear();
-    w.contacts.beginStep(w.system, seconds);
     const JPH::EPhysicsUpdateError error = w.system.Update(seconds, 1, &w.temp, w.jobSystem.get());
     KAGAMI_ASSERT(error == JPH::EPhysicsUpdateError::None,
                   "physics step overflowed a preallocated limit");
@@ -314,9 +244,12 @@ std::span<const ContactEvent> World::contacts() const noexcept {
 
 void World::clear() {
     Impl& w = *impl_;
+    for (Character& character : w.characters) {
+        if (character.controller != nullptr) {
+            w.releaseCharacter(character);
+        }
+    }
     w.characters.clear();
-    w.characterLayers.clear();
-    w.characterCount = 0;
     for (std::uint32_t index = 0; index < w.bodyUsed.size(); ++index) {
         if (w.bodyUsed[index]) {
             w.destroyBody(BodyId{.value = index, .generation = w.bodyGeneration[index]});
@@ -332,15 +265,15 @@ void World::saveState(BinaryWriter& out) const {
     JPH::StateRecorderImpl recorder;
     w.system.SaveState(recorder, JPH::EStateRecorderState::All);
     for (std::uint32_t slot = 0; slot < w.characters.size(); ++slot) {
-        if (w.characters[slot] != nullptr) {
+        if (w.characters[slot].controller != nullptr) {
             recorder.Write(slot);
-            w.characters[slot]->SaveState(recorder);
+            w.characters[slot].controller->SaveState(recorder);
         }
     }
     const std::string data = recorder.GetData();
     // Topology first: restoreState() checks it before Jolt sees the stream.
     Impl::writeIds(out, w.bodyUsed);
-    Impl::writeIds(out, w.characterSlots());
+    w.writeCharacters(out);
     Impl::writeIds(out, w.freshBodies);
     out.u32(static_cast<std::uint32_t>(w.bodyGeneration.size()));
     out.bytes(std::as_bytes(std::span(w.bodyGeneration)));
@@ -372,6 +305,8 @@ Result<void> World::restoreState(std::span<const std::byte> bytes) {
     };
     const std::vector<bool> bodies = readIds(w.desc.maxBodies);
     const std::vector<bool> characters = readIds(w.desc.maxCharacters);
+    const std::vector<float> halfHeights =
+        Impl::readHalfHeights(in, static_cast<std::size_t>(std::ranges::count(characters, true)));
     std::vector<bool> fresh = readIds(w.desc.maxBodies);
     const std::uint32_t slots = in.u32();
     if (slots > w.desc.maxBodies) {
@@ -405,24 +340,11 @@ Result<void> World::restoreState(std::span<const std::byte> bytes) {
         !sameIds(characters, w.characterSlots())) {
         return malformed();
     }
+    w.restoreSizes(halfHeights);
     JPH::StateRecorderImpl recorder;
     recorder.WriteBytes(data.data(), data.size());
     recorder.Rewind();
-    if (!w.system.RestoreState(recorder)) {
-        return malformed();
-    }
-    for (std::uint32_t slot = 0; slot < w.characters.size(); ++slot) {
-        if (w.characters[slot] == nullptr) {
-            continue;
-        }
-        std::uint32_t recorded = kInvalidId;
-        recorder.Read(recorded);
-        if (recorder.IsFailed() || recorded != slot) {
-            return malformed();
-        }
-        w.characters[slot]->RestoreState(recorder);
-    }
-    if (recorder.IsFailed()) {
+    if (!w.system.RestoreState(recorder) || !w.restoreCharacters(recorder)) {
         return malformed();
     }
     w.freshBodies = std::move(fresh);

@@ -55,7 +55,7 @@ std::string errorOf(std::string_view json) {
 TEST_CASE("v1 scenes migrate to v3 components and resources") {
     const auto migrated = runtime::migrateSceneJson(kV1Scene);
     REQUIRE(migrated.has_value());
-    CHECK(migrated->find("\"schema_version\": 13") != std::string::npos);
+    CHECK(migrated->find("\"schema_version\": 14") != std::string::npos);
 
     const auto parsed = runtime::parseSceneJson(kV1Scene);
     REQUIRE(parsed.has_value());
@@ -111,12 +111,12 @@ TEST_CASE("source and cooked scenes round-trip to the same state hash") {
     CHECK(restored->stateHash() == edited.stateHash());
 }
 
-TEST_CASE("v2 scenes migrate to v13; spot radius, sun disks and the atmosphere round-trip") {
+TEST_CASE("v2 scenes migrate to v14; spot radius, sun disks and the atmosphere round-trip") {
     constexpr std::string_view kV2Scene = R"({"schema_version": 2, "entities": [{"id": 1,
         "components": {"Light": {"kind": "Spot", "intensity": 100}}}]})";
     const auto migrated = runtime::migrateSceneJson(kV2Scene);
     REQUIRE(migrated.has_value());
-    CHECK(migrated->find("\"schema_version\": 13") != std::string::npos);
+    CHECK(migrated->find("\"schema_version\": 14") != std::string::npos);
     const auto parsed = runtime::parseSceneJson(kV2Scene);
     REQUIRE(parsed.has_value());
     const runtime::Entity entity = *parsed->entities().begin();
@@ -331,7 +331,7 @@ TEST_CASE("camera paths read plain and grouped camera lists in order") {
 
 TEST_CASE("malformed scenes are rejected with the offending path") {
     CHECK(errorOf("{").find("JSON parse error") != std::string::npos);
-    CHECK(errorOf(R"({"schema_version": 14, "entities": []})").find("schema_version") !=
+    CHECK(errorOf(R"({"schema_version": 15, "entities": []})").find("schema_version") !=
           std::string::npos);
     CHECK(errorOf(R"({"schema_version": 2, "entities": [{"id": 1, "components": {"Bogus": {}}}]})")
               .find("entities[0].components.Bogus") != std::string::npos);

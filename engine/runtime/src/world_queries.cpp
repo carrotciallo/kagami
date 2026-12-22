@@ -26,12 +26,13 @@ namespace {
     return out;
 }
 
-/// The bodies of those `entities` that have a RigidBody.
+/// The bodies of those `entities` that have a RigidBody or a Character.
 [[nodiscard]] std::vector<physics::BodyId>
 bodiesOf(const Registry& registry, const EntityPhysics& physics, std::span<const Entity> entities) {
     std::vector<physics::BodyId> bodies;
     for (const Entity entity : entities) {
-        if (registry.get<RigidBody>(entity) != nullptr) {
+        if (registry.get<RigidBody>(entity) != nullptr ||
+            registry.get<Character>(entity) != nullptr) {
             bodies.push_back(runtime::bodyOf(physics, entity));
         }
     }
@@ -68,6 +69,22 @@ Result<std::vector<Entity>> World::overlapBox(const Vec3d& center, const Quat& r
         return std::unexpected(std::move(bodies.error()));
     }
     return entitiesOf(physics_, *bodies);
+}
+
+std::optional<CharacterState> World::characterState(Entity entity) const {
+    if (registry_.get<Character>(entity) == nullptr) {
+        return std::nullopt;
+    }
+    const physics::CharacterState state =
+        physics_.world.characterState(characterOf(physics_, entity));
+    return CharacterState{.velocity = state.velocity,
+                          .halfHeight = state.halfHeight,
+                          .ground = state.ground,
+                          .groundEntity = state.groundBody.isValid()
+                                              ? physics_.ownerOf[state.groundBody.value]
+                                              : Entity{},
+                          .groundNormal = state.groundNormal,
+                          .groundMaterial = state.groundMaterial};
 }
 
 std::vector<Entity> World::overlaps(Entity entity, float tolerance) const {

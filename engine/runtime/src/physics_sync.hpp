@@ -22,7 +22,8 @@
 
 namespace kagami::runtime {
 
-/// Capacity of the physics world: bodies and characters, whatever the entity indices.
+/// Capacity of the physics world: bodies, among them one per character, and characters, whatever
+/// the entity indices.
 inline constexpr std::uint32_t kMaxBodies = 16384;
 inline constexpr std::uint32_t kMaxCharacters = 16384;
 /// A character's capsule would collide with its own entity's body.
@@ -36,10 +37,10 @@ inline constexpr std::string_view kBodyOrCharacter =
 [[nodiscard]] Result<void> loadRigidBody(const EntityPhysics& physics, const RigidBody& body);
 [[nodiscard]] Result<void> validateCharacter(const Character& character);
 [[nodiscard]] Result<void> validateCharacterInput(const CharacterInput& input);
-/// Fails when the world holds no room for another body (or character).
+/// Fails when the world holds no room for another body (or character, which takes both).
 [[nodiscard]] Result<void> validateRoom(const EntityPhysics& physics, bool character);
 
-/// The body of an entity with a RigidBody, and the character of one with a Character.
+/// The body of an entity with a RigidBody or a Character, and the character of the latter.
 [[nodiscard]] physics::BodyId bodyOf(const EntityPhysics& physics, Entity entity);
 [[nodiscard]] physics::CharacterId characterOf(const EntityPhysics& physics, Entity entity);
 

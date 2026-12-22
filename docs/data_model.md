@@ -94,7 +94,8 @@ the cooked scene format and the canonical byte stream behind the ECS state hash.
   [physics.md §2](./physics.md#2-bodies); their defaults keep the behavior of v10. v12 adds the
   `RigidBody` members `material`, `collider` and `shapeScale` and the shape `Collider`
   ([physics.md §3](./physics.md#3-cooked-collision)). v13 adds `RigidBody` `reportContacts`
-  ([physics.md §4](./physics.md#4-contact-events)).
+  ([physics.md §4](./physics.md#4-contact-events)). v14 adds `Character` `reportContacts` and
+  `CharacterInput` `facing` and `halfHeight` ([physics.md §5](./physics.md#5-characters)).
 - **Cooked.** A `.kscene` file: magic `KSCN`, the schema version, then the registry's canonical
   stream (§2), so loading restores entity handles, generations and the free list exactly. A
   version mismatch is an error that asks for a re-cook. The runtime loads cooked scenes only.
@@ -245,14 +246,14 @@ matching `JPH_USE_*` definitions for MSVC x64 under Ninja. Sanitizer presets def
 | Component | Fields | Meaning |
 | :--- | :--- | :--- |
 | `RigidBody` | `motion` (`Static`/`Kinematic`/`Dynamic`), `shape` (`Box`/`Sphere`/`Capsule`/`Collider`), `halfExtents`, `radius`, `halfHeight`, `friction`, `restitution`, `density`, `offset`, `offsetRotation`, `groups`, `collidesWith`, `role` (`Solid`/`Sensor`), `sweep` (`Discrete`/`Linear`), `linearDamping`, `angularDamping`, `gravityFactor`, `lockedAxes`, `material`, `collider`, `shapeScale`, `reportContacts` | A body at the entity `Transform`; `scale` does not apply. The options are described in [physics.md §2](./physics.md#2-bodies) |
-| `Character` | `radius`, `halfHeight`, `maxSlope`, `groups`, `collidesWith` | A `CharacterVirtual` capsule; `Transform.position` is its feet |
-| `CharacterInput` | `velocity`, `jumpSpeed` | Control for the next ticks; a jump is consumed by one tick |
+| `Character` | `radius`, `halfHeight`, `maxSlope`, `groups`, `collidesWith`, `reportContacts` | A `CharacterVirtual` capsule with a kinematic body ([physics.md §5](./physics.md#5-characters)); `Transform.position` is its feet |
+| `CharacterInput` | `velocity`, `jumpSpeed`, `facing`, `halfHeight` | Control for the next ticks; a jump is consumed by one tick |
 
 The components are the configuration truth and the physics world holds step state only.
 Physics ids do not depend on entity indices. A new body or character takes the lowest free id,
 and `EntityPhysics` (`runtime/src/physics_sync.hpp`) maps entities to their ids and bodies back
-to entities. The world holds at most `kMaxBodies` (16384) bodies and `kMaxCharacters` (16384)
-characters, whatever the entity indices. Physics entities need a `Transform`, and an entity
+to entities. The world holds at most `kMaxBodies` (16384) bodies, one of them for each character, and
+`kMaxCharacters` (16384) characters, whatever the entity indices. Physics entities need a `Transform`, and an entity
 carries a `RigidBody` or a `Character`, not both. Values are validated at the command and scene
 boundaries: sizes in [1 mm, 10 km], density in [0.01, 1e5] kg/m³, restitution in [0, 1],
 `0 < maxSlope < pi/2`, collision groups in 15 bits, only options that the motion type can use,
@@ -286,11 +287,11 @@ the physics state, the GUID and content hash of every collider and physics mater
 name, the tick index, and the action input ([input.md §3](./input.md#3-replay)). Resuming with
 other content for one of those assets is an error.
 The physics state is the entity physics ids, then `physics::World::saveState()`. The ids are the
-(entity index, body slot, generation) triples and then the (entity index, character id) pairs,
-in entity-index order. `saveState()` writes the body, character and fresh body ids and the slot
-generations, the contact events of the last step, then Jolt's step state
-(`PhysicsSystem::SaveState` with every state section, then each character's state in id order).
-Jolt's state does not cover bodies added, removed or
+(entity index, body slot, generation) triples, characters included, and then the (entity index,
+character id) pairs, in entity-index order. `saveState()` writes the body ids, the character ids
+and their capsule sizes, the fresh body ids and the slot generations, the contact events of the
+last step, then Jolt's step state (`PhysicsSystem::SaveState` with every state section, then each
+character's state in id order). Jolt's state does not cover bodies added, removed or
 reconfigured. Rollback therefore clears the physics world and walks the snapshot's registry in
 entity-index order. Each physics entity is recreated under its saved id, so the ids match the
 original run even where they differ from entity-index order. The step state is restored last.

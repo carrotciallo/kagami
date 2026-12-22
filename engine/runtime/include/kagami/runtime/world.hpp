@@ -145,12 +145,22 @@ struct CommandResult {
     Entity entity; ///< Spawned / affected entity (invalid for camera edits).
 };
 
-/// Closest RigidBody surface along a ray.
+/// Closest surface of a RigidBody or Character along a ray.
 struct RayHit {
     Entity entity;
     Vec3d position;
     Vec3 normal; ///< Outward unit surface normal.
     double distance = 0.0;
+};
+
+/// What a Character stands on and does, after the last tick.
+struct CharacterState {
+    Vec3 velocity;           ///< What the tick tried to move at, gravity included, even if blocked.
+    float halfHeight = 0.0F; ///< Of its capsule now; see CharacterInput::halfHeight.
+    physics::GroundState ground = physics::GroundState::InAir;
+    Entity groundEntity; ///< What it touches below; invalid when nothing, or since removed.
+    Vec3 groundNormal;   ///< Unit, or zero without a ground.
+    Guid groundMaterial; ///< The physics material there, or null.
 };
 
 /// The name of an entity, or an empty view.
@@ -163,7 +173,7 @@ void translateScene(Registry& registry, const Vec3d& offset);
 struct EntityPhysics {
     physics::World world;
     CollisionLibrary* collision = nullptr;         ///< Null: bodies cannot name cooked assets.
-    std::vector<physics::BodyId> bodyOf;           ///< By entity index; invalid when none.
+    std::vector<physics::BodyId> bodyOf;           ///< By entity index, with characters.
     std::vector<physics::CharacterId> characterOf; ///< By entity index; invalid when none.
     std::vector<Entity> ownerOf;                   ///< By body slot: the entity of the body.
 };
@@ -219,8 +229,8 @@ public:
     [[nodiscard]] Result<void> rollback();
     [[nodiscard]] bool transactionOpen() const noexcept { return snapshot_.has_value(); }
 
-    // Spatial queries over the RigidBody shapes as last applied (live edits of an open
-    // transaction included). Characters are never reported. Results are in index order.
+    // Spatial queries over the RigidBody shapes and Character capsules as last applied (live edits
+    // of an open transaction included), without sensors. Results are in index order.
 
     /// The contact events of the last tick, sorted by entity pair (docs/physics.md §4).
     /// entityFromPacked() gives the entities of `a` and `b`; after an Exit they may be gone.
@@ -243,6 +253,9 @@ public:
     /// Entities whose bodies the RigidBody of `entity` penetrates deeper than `tolerance`
     /// meters; empty when it has none.
     [[nodiscard]] std::vector<Entity> overlaps(Entity entity, float tolerance) const;
+
+    /// None when `entity` has no Character.
+    [[nodiscard]] std::optional<CharacterState> characterState(Entity entity) const;
 
     /// Pauses ticks independent of transactions (accumulating captures).
     void setPaused(bool paused) noexcept { paused_ = paused; }

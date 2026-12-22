@@ -252,22 +252,29 @@ Result<void> validateCharacter(const Character& character) {
                          std::format("character needs sizes in [{}, {}] m and 0 < maxSlope < pi/2",
                                      kMinSize, kMaxSize));
     }
+    if (character.reportContacts > 1) {
+        return makeError(ErrorCode::InvalidArgument, "reportContacts is 0 or 1");
+    }
     return validateGroups(character.groups, character.collidesWith);
 }
 
 Result<void> validateCharacterInput(const CharacterInput& input) {
-    const Vec3& v = input.velocity;
-    if (!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z) ||
-        !std::isfinite(input.jumpSpeed) || input.jumpSpeed < 0.0F) {
+    if (!finite(input.velocity) || !finite(input.facing) || !std::isfinite(input.jumpSpeed) ||
+        input.jumpSpeed < 0.0F) {
         return makeError(ErrorCode::InvalidArgument,
-                         "character input needs a finite velocity and jumpSpeed >= 0");
+                         "character input needs a finite velocity and facing and jumpSpeed >= 0");
+    }
+    if (input.halfHeight != 0.0F && !size(input.halfHeight)) {
+        return makeError(
+            ErrorCode::InvalidArgument,
+            std::format("character input needs halfHeight 0 or in [{}, {}] m", kMinSize, kMaxSize));
     }
     return {};
 }
 
 Result<void> validateRoom(const EntityPhysics& physics, bool character) {
-    if (character ? physics.world.characterCount() >= kMaxCharacters
-                  : physics.world.bodyCount() >= kMaxBodies) {
+    if (physics.world.bodyCount() >= kMaxBodies || // A character has a body too.
+        (character && physics.world.characterCount() >= kMaxCharacters)) {
         return makeError(ErrorCode::OutOfMemory,
                          std::format("the physics world holds at most {} bodies and {} characters",
                                      kMaxBodies, kMaxCharacters));
@@ -304,6 +311,15 @@ physics::ShapeDesc shapeOf(const EntityPhysics& physics, const RigidBody& body) 
 
 namespace {
 
+/// Maps the entity to its body and back.
+void mapBody(EntityPhysics& physics, Entity entity, physics::BodyId body) {
+    setEntry(physics.bodyOf, entity, body);
+    if (physics.ownerOf.size() <= body.value) {
+        physics.ownerOf.resize(std::size_t{body.value} + 1);
+    }
+    physics.ownerOf[body.value] = entity;
+}
+
 /// Adds a body under `id` (the lowest free one when invalid) and maps the entity to it. The
 /// components are validated and the id is free.
 void insertBody(EntityPhysics& physics, Entity entity, const RigidBody& body,
@@ -339,25 +355,24 @@ void insertBody(EntityPhysics& physics, Entity entity, const RigidBody& body,
     };
     const auto added = physics.world.addBody(desc, id);
     KAGAMI_ASSERT(added.has_value(), "validated rigid body rejected by physics");
-    const physics::BodyId slot = added.value_or(physics::BodyId{});
-    setEntry(physics.bodyOf, entity, slot);
-    if (physics.ownerOf.size() <= slot.value) {
-        physics.ownerOf.resize(std::size_t{slot.value} + 1);
-    }
-    physics.ownerOf[slot.value] = entity;
+    mapBody(physics, entity, added.value_or(physics::BodyId{}));
 }
 
 void insertCharacter(EntityPhysics& physics, Entity entity, const Character& character,
-                     const Transform& transform, physics::CharacterId id) {
+                     const Transform& transform, physics::CharacterId id, physics::BodyId body) {
     const physics::CharacterDesc desc{
         .radius = character.radius,
         .halfHeight = character.halfHeight,
         .maxSlope = character.maxSlope,
         .collision = {.groups = character.groups, .collidesWith = character.collidesWith},
-        .pose = pose(transform)};
-    const auto added = physics.world.addCharacter(desc, id);
+        .pose = pose(transform),
+        .user = entity.packed(),
+        .reportContacts = character.reportContacts != 0};
+    const auto added = physics.world.addCharacter(desc, id, body);
     KAGAMI_ASSERT(added.has_value(), "validated character rejected by physics");
-    setEntry(physics.characterOf, entity, added.value_or(physics::CharacterId{}));
+    const physics::CharacterId characterId = added.value_or(physics::CharacterId{});
+    setEntry(physics.characterOf, entity, characterId);
+    mapBody(physics, entity, physics.world.characterBody(characterId));
 }
 
 void clearPhysics(EntityPhysics& physics) {
@@ -376,20 +391,23 @@ void addBody(EntityPhysics& physics, Entity entity, const RigidBody& body,
 
 void addCharacter(EntityPhysics& physics, Entity entity, const Character& character,
                   const Transform& transform) {
-    insertCharacter(physics, entity, character, transform, {});
+    insertCharacter(physics, entity, character, transform, {}, {});
 }
 
 void removePhysics(EntityPhysics& physics, const Registry& registry, Entity entity) {
-    if (registry.get<RigidBody>(entity) != nullptr) {
-        const physics::BodyId id = bodyOf(physics, entity);
-        physics.world.removeBody(id);
-        physics.bodyOf[entity.index()] = {};
-        physics.ownerOf[id.value] = {};
+    const bool character = registry.get<Character>(entity) != nullptr;
+    if (!character && registry.get<RigidBody>(entity) == nullptr) {
+        return;
     }
-    if (registry.get<Character>(entity) != nullptr) {
+    const physics::BodyId id = bodyOf(physics, entity);
+    if (character) {
         physics.world.removeCharacter(characterOf(physics, entity));
         physics.characterOf[entity.index()] = {};
+    } else {
+        physics.world.removeBody(id);
     }
+    physics.bodyOf[entity.index()] = {};
+    physics.ownerOf[id.value] = {};
 }
 
 void teleportPhysics(EntityPhysics& physics, const Registry& registry, Entity entity,
@@ -526,7 +544,8 @@ Result<void> restorePhysics(EntityPhysics& physics, const Registry& registry,
         return malformed();
     }
     clearPhysics(physics);
-    // In entity-index order, each physics entity takes the next saved id of its kind.
+    // In entity-index order, each physics entity takes the next saved body, and each character
+    // also the next saved character id.
     auto nextBody = bodies.begin();
     auto nextCharacter = characters.begin();
     for (const Entity entity : registry.entities()) {
@@ -539,19 +558,19 @@ Result<void> restorePhysics(EntityPhysics& physics, const Registry& registry,
             return valid;
         }
         const Transform& transform = *registry.get<Transform>(entity);
+        if (nextBody == bodies.end() || nextBody->entity != entity.index()) {
+            return malformed();
+        }
+        const physics::BodyId bodyId{.value = nextBody->id, .generation = nextBody->generation};
+        ++nextBody;
         if (body != nullptr) {
-            if (nextBody == bodies.end() || nextBody->entity != entity.index()) {
-                return malformed();
-            }
-            insertBody(physics, entity, *body, transform, {},
-                       {.value = nextBody->id, .generation = nextBody->generation});
-            ++nextBody;
+            insertBody(physics, entity, *body, transform, {}, bodyId);
         } else {
             if (nextCharacter == characters.end() || nextCharacter->entity != entity.index()) {
                 return malformed();
             }
             insertCharacter(physics, entity, *character, transform,
-                            physics::CharacterId{nextCharacter->id});
+                            physics::CharacterId{nextCharacter->id}, bodyId);
             ++nextCharacter;
         }
     }
@@ -574,7 +593,9 @@ void stepPhysics(EntityPhysics& physics, Registry& registry, float seconds,
         [&](Entity entity, const Character&, CharacterInput& input) {
             moves.push_back({.id = characterOf(physics, entity),
                              .velocity = input.velocity,
-                             .jumpSpeed = input.jumpSpeed});
+                             .jumpSpeed = input.jumpSpeed,
+                             .facing = input.facing,
+                             .halfHeight = input.halfHeight});
             input.jumpSpeed = 0.0F;
         });
 
@@ -590,7 +611,9 @@ void stepPhysics(EntityPhysics& physics, Registry& registry, float seconds,
         });
     registry.each<Transform, const Character>(
         [&](Entity entity, Transform& transform, const Character&) {
-            transform.position = physics.world.characterPose(characterOf(physics, entity)).position;
+            const physics::Pose current = physics.world.characterPose(characterOf(physics, entity));
+            transform.position = current.position;
+            transform.rotation = current.rotation;
         });
 }
 

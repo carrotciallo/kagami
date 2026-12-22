@@ -37,12 +37,18 @@ constexpr double kRayLength = 100000.0;
 constexpr float kMinProbeHalfExtent = 0.001F;
 
 /// The transform at which `box` (rotation of `start`) of `entity` rests on the first body below
-/// its top at (x, z), ignoring the bodies of `ignore` (which include `entity`); an error when
-/// nothing is below or the placement penetrates another body.
+/// its top at (x, z), ignoring the bodies of `placed` (which include `entity`) and characters,
+/// which walk on; an error when nothing is below or the placement penetrates another body.
 [[nodiscard]] Result<runtime::Transform> rest(const runtime::World& world, runtime::Entity entity,
-                                              std::span<const runtime::Entity> ignore,
+                                              std::span<const runtime::Entity> placed,
                                               const LocalBox& box, runtime::Transform start,
                                               double x, double z) {
+    std::vector<runtime::Entity> ignore(placed.begin(), placed.end());
+    for (const runtime::Entity other : world.registry().entities()) {
+        if (world.registry().get<runtime::Character>(other) != nullptr) {
+            ignore.push_back(other);
+        }
+    }
     start.position.x = x;
     start.position.z = z;
     const auto [lo, hi] = worldBounds(box, {.rotation = start.rotation});
