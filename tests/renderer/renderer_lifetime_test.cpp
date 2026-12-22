@@ -116,14 +116,11 @@ TEST_CASE("A13: accumulation retries after the second history texture fails" *
         std::vector<rhi::TextureHandle> textures;
         for (std::uint32_t i = 0; i < 2; ++i) {
             if (reservoirs) {
-                for (const std::uint64_t bytes :
-                     {sizeof(gpu::DiHistory), sizeof(gpu::GiReservoir)}) {
-                    buffers.push_back(
-                        value(f.device->createBuffer({.size = pixels * bytes,
-                                                      .usage = rhi::BufferUsage::Storage,
-                                                      .category = kCategory}),
-                              "probe a reservoir buffer"));
-                }
+                buffers.push_back(
+                    value(f.device->createBuffer({.size = pixels * sizeof(gpu::DiHistory),
+                                                  .usage = rhi::BufferUsage::Storage,
+                                                  .category = kCategory}),
+                          "probe a reservoir buffer"));
             } else {
                 textures.push_back(
                     value(f.device->createTexture({.width = extent.width,

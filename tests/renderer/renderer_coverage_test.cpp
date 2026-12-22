@@ -43,7 +43,6 @@ constexpr auto kPasses = std::to_array<std::string_view>({"upload",
                                                           "di_candidates",
                                                           "di_reuse",
                                                           "gi_trace",
-                                                          "gi_reuse",
                                                           "gi_upsample",
                                                           "cache_clear",
                                                           "cache_update",
@@ -349,8 +348,8 @@ TEST_CASE("every renderer pass runs: lights, atmosphere, all accumulation modes 
     frame.instances = still;
     frame.camera.shutterAngle = 0.0F;
 
-    // Sparse GI rates (gi_upsample): a rate change drops the GI history, the next frame reuses
-    // it; the glass ball runs the sparse glass gi_trace, and Quarter also runs through TAAU.
+    // Sparse GI rates (gi_upsample): the glass ball runs the sparse glass gi_trace, and Quarter
+    // also runs through TAAU.
     frame.giRate = renderer::GiRate::Checkerboard;
     (void)renderOne(Readback::None);
     (void)renderOne(Readback::Radiance);

@@ -1,25 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
-// ReSTIR GI initial sample and temporal reuse (docs/rendering.md §5.2). Every pixel traces one
-// ray, cosine-distributed or, for a share set by a glossy base lobe's albedo, a visible-normal
-// reflection of that lobe; the hit's radiance towards the pixel is one NEE sample plus
-// vertexIndirect, with no emission (ReSTIR DI owns the emitters, §4.1). A miss is shaded here directly and
-// written to `indirect`; only hits become reservoir samples. The previous frame's reservoir at the
-// reprojected pixel is then combined with confidence-weighted MIS (c <= 30), as in ReSTIR DI,
-// and a boiling filter drops reservoirs far above the rest of their subgroup.
-// The sparse entry points (§5.2.1) run the same estimator on one pixel per cell.
+// Indirect light (docs/rendering.md §5.2): every pixel traces one ray, cosine-distributed or, for a
+// share set by a glossy base lobe's albedo, a visible-normal reflection of that lobe; the hit's
+// radiance towards the pixel is one NEE sample plus vertexIndirect, with no emission (ReSTIR DI
+// owns the emitters, §4.1). The radiance cache ends the path and the denoiser accumulates it; no
+// sample is reused across frames or pixels.
+// The sparse entry points (§5.2.1) run the same estimator on one pixel per cell and leave the
+// shading to gi_upsample.
 
 import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
 import "kagami/shader_lib/passes.slang";
 import "common/signals.slang";
 import "common/bsdf.slang";
+import "common/color.slang";
 import "common/gbuffer.slang";
 import "common/fog.slang";
 import "common/geometry.slang";
+import "common/indirect.slang";
 import "common/path.slang";
 import "common/random.slang";
 import "common/restir_di.slang";
-import "common/restir_gi.slang";
 import "common/sampling.slang";
 import "common/trace.slang";
 
@@ -28,33 +28,36 @@ import "common/trace.slang";
 
 static const float kGiTextureLod = 2.0;
 static const uint kGlassGroupSize = 64; // gi_trace_glass threads per group (GiTraceParams::glassArgs).
-// Boiling filter (ReSTIR GI, Ouyang et al. 2021): a reservoir whose contribution exceeds
-// kBoilingRatio times the mean of the other reservoirs in its subgroup, and kBoilingMinExposed in
-// exposed luminance, is dropped. Temporal reuse otherwise hands one extreme sample on for 20–30
-// frames: on the clearcoat view a reservoir 1000 times its neighbors' kept a 3-pixel firefly
-// through the denoiser, whose clamp floor follows the history it feeds.
-static const float kBoilingRatio = 256.0;
-static const float kBoilingMinExposed = 4.0;
+// Firefly filter of mostly glossy receivers: a sample whose reflected light exceeds kFireflyRatio
+// times the mean of the other glossy receivers in its subgroup, and kFireflyMinExposed in exposed
+// luminance, is dropped. Diffuse receivers keep every sample: their outliers carry energy the
+// denoiser spreads, and dropping them darkened narrow gaps by 6 %.
+static const float kFireflyGlossyShare = 0.5;
+static const float kFireflyRatio = 256.0;
+static const float kFireflyMinExposed = 4.0;
 
-// The initial reservoir at `r`: one candidate whose area-measure pdf is the mixture pdf times G.
-// A miss returns its environment light in `missed` instead. `moving`: the ray hit an instance that
-// moved since the previous frame. The opaque kernel stops at a dielectric hit and sets `deferred`:
-// gi_trace_glass traces the same ray again (same random sequence) and follows it.
-GiReservoir initialReservoir<let kGlass : bool>(FrameConstants* frame, DiReceiver r, inout Random random,
-                                                out GiMissSample missed, out bool moving, out bool deferred)
+struct GiRay
 {
-    missed = noMiss();
-    moving = false;
-    deferred = false;
-    GiReservoir s = emptyGiReservoir();
-    s.confidence = 1.0;
+    float3 direction;
+    float pdf;       // Solid angle, of the mixture over both strategies; 0: no ray, no light.
+    bool hit;        // False: the ray left the scene.
+    float3 position; // Of the hit, camera-relative.
+    float3 normal;   // Geometric normal of the hit, on the side the ray arrived from.
+    float3 radiance; // From the hit, before the fog in front of it; of a miss, fog included.
+    bool moving;     // The ray hit an instance that moved since the previous frame.
+    bool deferred;   // Opaque kernel only: the ray hit a dielectric, gi_trace_glass follows it.
+};
+
+// The GI ray of `r`, over the lobes `gi` with a share `pGlossy` of visible-normal samples. The
+// opaque kernel stops at a dielectric hit and sets `deferred`: gi_trace_glass traces the same ray
+// again (same random sequence) and follows it.
+GiRay traceGi<let kGlass : bool>(FrameConstants* frame, DiReceiver r, BsdfLobes gi, float pGlossy,
+                                 inout Random random)
+{
+    GiRay ray = {};
     // A thin diffuse transmitter sends a share of its rays out through its back (§3.1).
     float back = diffuseTransmissionShare(r.lobes);
     float3 n = r.material.normal;
-    // A base GGX lobe too rough for spec_trace takes its light from this sample (§5.3), so it gets
-    // a share of visible-normal samples.
-    BsdfLobes gi = indirectLobes(r);
-    float pGlossy = glossyShare(r, gi);
     // Draws only where a choice exists, so other materials keep their random sequence.
     bool specular = pGlossy > 0.0 && random.next() < pGlossy;
     bool behind = !specular && back > 0.0 && random.next() < back;
@@ -76,89 +79,70 @@ GiReservoir initialReservoir<let kGlass : bool>(FrameConstants* frame, DiReceive
     float pdf = (1.0 - pGlossy) * cosinePdf + pGlossy * baseReflectionPdf(gi, n, r.v, direction);
     if (pdf <= 0.0 || (!behind && dot(direction, r.geometric) <= 0.0))
     {
-        return s;
+        return ray;
     }
+    ray.direction = direction;
+    ray.pdf = pdf;
     PathVertex x;
     if (!traceVertex(frame, receiverOrigin(r, direction), direction, kGiTextureLod, kRayMaskAll, x))
     {
-        missed.direction = direction;
-        missed.incident = fogAlong(frame, r.position, direction, kSkyDistance, missRadiance(frame, direction)) / pdf;
-        return s;
+        ray.radiance = fogAlong(frame, r.position, direction, kSkyDistance, missRadiance(frame, direction));
+        return ray;
     }
     if (!kGlass && x.lobes.dielectric > 0.0)
     {
-        deferred = true;
-        return s;
+        ray.deferred = true;
+        return ray;
     }
-    moving = movingInstance(frame, x.instance);
-    // Reconnect to the first interface, never through it to the far-side cache cell.
-    s.position = x.position;
-    s.normal = packOctahedral(x.geometric);
-    float3 radiance = float3(0.0);
+    ray.hit = true;
+    ray.moving = movingInstance(frame, x.instance);
+    // The first interface, never a vertex through it.
+    ray.position = x.position;
+    ray.normal = x.geometric;
     float3 throughput = float3(1.0);
     bool shade = true;
     if (kGlass && x.lobes.dielectric > 0.0)
     {
-        shade = followInterfaces(frame, kGiTextureLod, random, x, radiance, throughput);
+        shade = followInterfaces(frame, kGiTextureLod, random, x, ray.radiance, throughput);
     }
     if (shade)
     {
-        radiance += throughput * (vertexDirect(frame, x, random, true) +
-                                  vertexIndirect(frame, x, kGiTextureLod, 0.0, random, true));
+        ray.radiance += throughput * (vertexDirect(frame, x, random, true) +
+                                      vertexIndirect(frame, x, kGiTextureLod, 0.0, random, true));
     }
-    s.radiance = packRgb9e5(radiance);
-    float g = geometryTerm(s, r);
-    s.weight = g > 0.0 && giTarget(s, r) > 0.0 ? 1.0 / (pdf * g) : 0.0;
-    s.weight = select(s.weight > 0.0 && !isinf(s.weight), s.weight, 0.0);
-    return s;
+    // Of the light a hit sends back, only the sun's image in a glossy surface exceeds the cap: at one
+    // ray per pixel such caustics are fireflies.
+    ray.radiance = min(ray.radiance, float3(kGiMaxRadiance));
+    return ray;
 }
 
-// Temporal reuse: combines `current` with the previous frame's reservoir `old`, resampled for
-// receiver `previous`. With `bounded` (sparse rates, whose receiver moves within its cell every
-// frame) shifts whose Jacobian leaves [1/10, 10] are rejected, as in spatial reuse. At full rate
-// the receiver moves by a jitter step, so the ratio leaves that range only for hits millimetres
-// from it, in corners, and rejecting those biased the seam pixels bright (+14 % to +20 % at
-// Mirror-0's ceiling seams, #184, §5.2). `contribution` is the result's W · p̂ at `r`.
-GiReservoir temporalReuse(FrameConstants* frame, GiReservoir current, DiReceiver r, GiReservoir old,
-                          DiReceiver previous, bool bounded, inout Random random, out float contribution)
+// The light `ray` brings to `r`, reflected by its lobes `gi`; zero for a firefly.
+// The filter is a subgroup reduction, not groupshared memory: on RADV the group's LDS allocation
+// cost gi_trace 0.23 ms (A4), as its ray queries keep their traversal stacks there.
+BsdfValue reflectGi(FrameConstants* frame, DiReceiver r, BsdfLobes gi, float pGlossy, GiRay ray)
 {
-    contribution = current.weight * giTarget(current, r);
-    if (!similarSurfaces(r, previous) || old.confidence <= 0.0)
+    BsdfValue v;
+    v.diffuse = float3(0.0);
+    v.specular = float3(0.0);
+    if (ray.pdf > 0.0)
     {
-        return current;
+        float3 radiance = ray.hit ? fogBetween(frame, r.position, ray.position, ray.radiance) : ray.radiance;
+        BsdfValue f = evaluateLobes(gi, r.material.normal, r.v, ray.direction);
+        v.diffuse = f.diffuse * radiance / ray.pdf;
+        v.specular = f.specular * radiance / ray.pdf;
     }
-    old.position += frame.prevOriginDelta;
-    if (bounded && old.weight > 0.0 && !jacobianInRange(old, previous, r))
+    if (pGlossy > kFireflyGlossyShare)
     {
-        return current;
+        float c = ray.hit ? luminance(v.diffuse + v.specular) : 0.0;
+        float n = float(WaveActiveCountBits(true)) - 1.0;
+        float others = WaveActiveSum(c) - c;
+        if (n > 0.0 && c > kFireflyRatio * others / n && c * frame.exposure > kFireflyMinExposed)
+        {
+            v.diffuse = float3(0.0);
+            v.specular = float3(0.0);
+        }
     }
-    float cCurrent = current.confidence;
-    float maxConfidence = lerp(kGiMaxConfidence, kGiGlossyMaxConfidence, glossyShare(r, indirectLobes(r)));
-    float cOld = min(old.confidence, max(maxConfidence - cCurrent, 0.0));
-    float currentHere = current.weight > 0.0 ? contribution / current.weight : giTarget(current, r);
-    float currentThere = !bounded || jacobianInRange(current, r, previous) ? giTarget(current, previous) : 0.0;
-    float oldHere = giTarget(old, r);
-    float oldThere = giTarget(old, previous);
-    float mCurrent = cCurrent * currentHere / max(cCurrent * currentHere + cOld * currentThere, 1e-30);
-    float mOld = cOld * oldThere / max(cCurrent * oldHere + cOld * oldThere, 1e-30);
-
-    GiStream stream = GiStream();
-    stream.add(current, mCurrent * currentHere * current.weight, currentHere, cCurrent, random.next());
-    stream.add(old, mOld * oldHere * old.weight, oldHere, cOld, random.next());
-    GiReservoir result = stream.finish();
-    contribution = result.weight > 0.0 ? stream.weightSum : 0.0;
-    return result;
-}
-
-// `s` unchanged, or empty when it boils against the rest of its subgroup; `c` is its W · p̂.
-// A subgroup reduction, not groupshared memory: on RADV the group's LDS allocation cost gi_trace
-// 0.23 ms (A4), as its ray queries keep their traversal stacks there.
-GiReservoir suppressBoiling(FrameConstants* frame, GiReservoir s, float c)
-{
-    float n = float(WaveActiveCountBits(true)) - 1.0;
-    float others = WaveActiveSum(c) - c;
-    bool boils = n > 0.0 && c > kBoilingRatio * others / n && c * frame.exposure > kBoilingMinExposed;
-    return boils ? emptyGiReservoir() : s;
+    return v;
 }
 
 // Appends `at` (a pixel or a sparse cell) to the gi_trace_glass queue, adding a dispatch group
@@ -179,98 +163,71 @@ void enqueueGlass(uint* args, uint* queue, uint2 at)
 void giTrace<let kGlass : bool>(uint2 pixel)
 {
     FrameConstants* frame = gParams.frame;
-    uint index = pixel.y * frame.extent.x + pixel.x;
     DiReceiver r = receiverFromGBuffer(frame.bsdfLuts, loadGBuffer(frame, gParams.gbuffer, pixel));
     if (!r.valid || (frame.flags & kFrameIndirectLighting) == 0)
     {
-        gParams.reservoirs[index] = emptyGiReservoir();
         return;
     }
     Random random = Random(pixel, frame.frameIndex, 7);
-    GiMissSample miss;
-    bool moving;
-    bool deferred;
-    GiReservoir reservoir = initialReservoir<kGlass>(frame, r, random, miss, moving, deferred);
-    if (deferred)
+    BsdfLobes gi = indirectLobes(r);
+    float pGlossy = glossyShare(r, gi);
+    GiRay ray = traceGi<kGlass>(frame, r, gi, pGlossy, random);
+    if (ray.deferred)
     {
         enqueueGlass(gParams.glassArgs, gParams.glassQueue, pixel);
         return;
     }
-    if (moving)
+    if (ray.moving)
     {
         markDynamic(gParams.signals, pixel);
     }
-    BsdfValue missed = evaluateMiss(miss, r);
-    addDiffuse(gParams.signals, pixel, missed.diffuse, kMaxHitDistance, frame.exposure);
-    addSpecular(gParams.signals, pixel, missed.specular, kMaxHitDistance, frame.exposure);
-    float contribution = -1.0; // W · p̂ of `reservoir` once set
-    if (gParams.temporal != 0)
-    {
-        float2 previous = previousUnjitteredPixel(frame, pixel, gStorageTextures[gParams.motion][pixel].xy);
-        if (all(previous >= 0.0) && all(previous < float2(frame.prevInternalExtent)))
-        {
-            uint p = uint(previous.y) * frame.prevInternalExtent.x + uint(previous.x);
-            DiReceiver there = unpackSurface(frame.bsdfLuts, gParams.surfaces[p].surface, frame.prevOriginDelta);
-            reservoir = temporalReuse(frame, reservoir, r, gParams.history[p], there, false, random, contribution);
-        }
-    }
-    if (contribution < 0.0)
-    {
-        contribution = reservoir.weight * giTarget(reservoir, r);
-    }
-    gParams.reservoirs[index] = suppressBoiling(frame, reservoir, contribution);
+    BsdfValue value = reflectGi(frame, r, gi, pGlossy, ray);
+    float distance = ray.hit ? length(ray.position - r.position) : kMaxHitDistance;
+    addDiffuse(gParams.signals, pixel, value.diffuse, distance, frame.exposure);
+    addSpecular(gParams.signals, pixel, value.specular, distance, frame.exposure);
 }
 
-// Sparse rates (§5.2.1): the same estimator at one receiver per cell of `p.block` pixels. A miss
-// is kept for gi_upsample instead of being shaded here, and temporal reuse reads the previous
-// frame's reservoir of the cell the receiver reprojects into, resampled for that cell's receiver.
+// Sparse rates (§5.2.1): the same ray at one receiver per cell of `block` pixels, kept for
+// gi_upsample instead of being shaded here.
 void giTraceSparse<let kGlass : bool>(uint2 cell)
 {
     FrameConstants* frame = gSparse.frame;
-    uint2 cells = sparseCells(frame.extent, gSparse.block);
-    uint index = cell.y * cells.x + cell.x;
+    uint index = cell.y * sparseCells(frame.extent, gSparse.block).x + cell.x;
     uint2 pixel = sparsePixel(cell, gSparse.block, gSparse.phase, frame.extent);
     DiReceiver r = receiverFromGBuffer(frame.bsdfLuts, loadGBuffer(frame, gSparse.gbuffer, pixel));
+    GiSample s = {};
     if (!r.valid || (frame.flags & kFrameIndirectLighting) == 0)
     {
-        gSparse.reservoirs[index] = emptyGiReservoir();
-        gSparse.misses[index] = packMiss(noMiss());
+        gSparse.samples[index] = s;
         return;
     }
     Random random = Random(pixel, frame.frameIndex, 7);
-    GiMissSample miss;
-    bool moving;
-    bool deferred;
-    GiReservoir reservoir = initialReservoir<kGlass>(frame, r, random, miss, moving, deferred);
-    if (deferred)
+    BsdfLobes gi = indirectLobes(r);
+    float pGlossy = glossyShare(r, gi);
+    GiRay ray = traceGi<kGlass>(frame, r, gi, pGlossy, random);
+    if (ray.deferred)
     {
         enqueueGlass(gSparse.glassArgs, gSparse.glassQueue, cell);
         return;
     }
-    if (moving)
+    if (ray.moving)
     {
         markDynamic(gSparse.signals, pixel);
     }
-    gSparse.misses[index] = packMiss(miss);
-    float contribution = -1.0; // W · p̂ of `reservoir` once set
-    if (gSparse.temporal != 0)
+    BsdfValue value = reflectGi(frame, r, gi, pGlossy, ray);
+    if (any(value.diffuse + value.specular > 0.0))
     {
-        float2 previous = previousUnjitteredPixel(frame, pixel, gStorageTextures[gSparse.motion][pixel].xy);
-        if (all(previous >= 0.0) && all(previous < float2(frame.prevInternalExtent)))
+        float g = ray.hit ? geometryTerm(ray.position, ray.normal, r.position) : 0.0;
+        s.position = ray.hit ? ray.position : ray.direction;
+        s.normal = packOctahedral(ray.normal);
+        s.radiance = packGiRadiance(ray.hit ? ray.radiance : ray.radiance / ray.pdf);
+        s.weight = g > 0.0 ? 1.0 / (ray.pdf * g) : 0.0;
+        if (ray.hit && (s.weight <= 0.0 || isinf(s.weight)))
         {
-            uint2 cell = uint2(previous) / gSparse.block;
-            uint2 at = sparsePixel(cell, gSparse.block, gSparse.prevPhase, frame.prevInternalExtent);
-            uint c = cell.y * sparseCells(frame.prevInternalExtent, gSparse.block).x + cell.x;
-            uint surface = at.y * frame.prevInternalExtent.x + at.x;
-            DiReceiver there = unpackSurface(frame.bsdfLuts, gSparse.surfaces[surface].surface, frame.prevOriginDelta);
-            reservoir = temporalReuse(frame, reservoir, r, gSparse.history[c], there, true, random, contribution);
+            s = {};
         }
     }
-    if (contribution < 0.0)
-    {
-        contribution = reservoir.weight * giTarget(reservoir, r);
-    }
-    gSparse.reservoirs[index] = suppressBoiling(frame, reservoir, contribution);
+    gSparse.samples[index] = s;
 }
 
 // Keep interface tracing out of the opaque kernel's register footprint and its SPIR-V (§3.1, §12).

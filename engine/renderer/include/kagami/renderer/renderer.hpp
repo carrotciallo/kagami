@@ -287,11 +287,11 @@ enum class Accumulation : std::uint8_t {
 
 enum class DebugView : std::uint8_t { Lit, InstanceIds };
 
-/// Sampling rate of ReSTIR GI (docs/rendering.md §5.2.1): one GI path per pixel, or one per
-/// 2 x 1 or 2 x 2 cell of internal pixels at a pixel that rotates every frame, which gi_upsample
-/// then reconnects at every pixel of the neighborhood. A quality tier (RFC 0002 direction 8):
-/// Checkerboard and Quarter cut the GI trace and reuse cost to about 1/2 and 1/4 for a softer,
-/// noisier indirect term. A change of rate drops the GI history.
+/// Sampling rate of GI (docs/rendering.md §5.2.1): one GI path per pixel, or one per 2 x 1 or
+/// 2 x 2 cell of internal pixels at a pixel that rotates every frame, which gi_upsample then
+/// reconnects at every pixel of the neighborhood. A quality tier (RFC 0002 direction 8):
+/// Checkerboard and Quarter cut the GI trace cost to about 1/2 and 1/4 for a softer, noisier
+/// indirect term.
 enum class GiRate : std::uint8_t { Full, Checkerboard, Quarter };
 
 /// Quality tiers (docs/rendering.md §12.1, RFC 0002 §5.1). Output resolution is native in every

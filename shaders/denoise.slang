@@ -22,9 +22,6 @@ static const float kDiffuseMaxLength = 32.0;
 // is enough: clamping such pixels to their 3x3 neighborhood cost them 3.4 % of their energy, as
 // GI rays that meet the instance mark much of a room.
 static const float kDynamicDiffuseLength = 8.0;
-// ReSTIR temporal reuse correlates consecutive frames (GI confidence cap 30), so a long history holds
-// far fewer independent samples than its length: the filter variance divides by at most this.
-static const float kVarianceMaxLength = 12.0;
 // A history shorter than this takes its variance from the 3×3 neighborhood, and antilag shortens
 // a history down to it, never further.
 static const float kFixLength = 3.0;
@@ -34,7 +31,7 @@ static const float kFixLength = 3.0;
 static const float kAntilagYoung = 2.0;
 static const float kAntilagMature = 12.0;
 // Range-weight widening of a new diffuse or direct history for dn_atrous, down to 1 at
-// kVarianceMaxLength: until samples add up, the filter is all that hides their noise.
+// kDiffuseMaxLength: until samples add up, the filter is all that hides their noise.
 static const float kYoungWiden = 4.0;
 static const float kFastLength = 6.0;
 static const float kAntilagSigmas = 2.0;
@@ -119,9 +116,9 @@ void preBlur(DenoiseTemporalParams p, DnSurface surface, uint2 pixel, float age,
     float3 sum = d.value.rgb;
     float weight = 1.0;
     // Two history means differ by noise of the order of the deviation over the root of the
-    // independent samples behind them (kVarianceMaxLength). A new history compares raw samples
-    // instead, within the 3x3 neighbors' deviation: its one frame soon carries little weight.
-    float samples = clamp(age, 1.0, kVarianceMaxLength);
+    // samples behind them. A new history compares raw samples instead, within the 3x3 neighbors'
+    // deviation: its one frame soon carries little weight.
+    float samples = max(age, 1.0);
     float center = luminance(d.value.rgb);
     float tolerance = history > 0.0
                           ? sqrt(max(moments.y - moments.x * moments.x, 0.0) / samples) + 0.02 * history + 1e-6
@@ -222,9 +219,9 @@ TemporalOut temporalSignal(int signal, PreparedSignal input, uint slowIn, float2
         history.rgb *= exposureRatio;
     }
     float length = history.a * lengthScale;
-    // No firefly clamp: gi_trace's boiling filter removes the persistent outliers at the source
-    // (§5.2). Clamping here darkened every view by up to 1.7 SDR levels and, through a floor that
-    // rose with the history it fed, still let those outliers in (§6.2).
+    // No firefly clamp: gi_trace caps and filters the outliers at the source (§5.2). Clamping here
+    // darkened every view by up to 1.7 SDR levels and, through a floor that rose with the history
+    // it fed, still let those outliers in (§6.2).
     float previousVariance = max(momentsIn.y - momentsIn.x * momentsIn.x, 0.0);
     float fast = fastIn.x;
     float2 moments = momentsIn;
@@ -300,9 +297,9 @@ TemporalOut temporalSignal(int signal, PreparedSignal input, uint slowIn, float2
     o.slow = float4(slow, input.restart ? 0.0 : newLength);
     o.fast = float2(fast, hd);
     o.moments = float2(moments.x, sqrt(max(moments.y - moments.x * moments.x, 0.0)));
-    // Approximate standard error; recurrent feedback and reservoir reuse correlate samples.
-    float widen = signal != kSpecular ? lerp(kYoungWiden, 1.0, saturate(newLength / kVarianceMaxLength)) : 1.0;
-    o.filtered = float4(slow, widen * sqrt(sampleVariance / min(newLength, kVarianceMaxLength)));
+    // Approximate standard error: DI reservoir reuse correlates samples.
+    float widen = signal != kSpecular ? lerp(kYoungWiden, 1.0, saturate(newLength / kDiffuseMaxLength)) : 1.0;
+    o.filtered = float4(slow, widen * sqrt(sampleVariance / newLength));
     return o;
 }
 

@@ -51,15 +51,12 @@ constexpr std::uint64_t kSectionAlignment = 16;
 }
 
 /// Retires the reservoir buffers and resets their entries. Returns whether any was live.
-bool retireReservoirs(rhi::Device& device, std::span<HistoryBuffer> di,
-                      std::span<HistoryBuffer> gi) {
+bool retireReservoirs(rhi::Device& device, std::span<HistoryBuffer> di) {
     bool live = false;
-    for (const std::span<HistoryBuffer> set : {di, gi}) {
-        for (HistoryBuffer& entry : set) {
-            live = live || entry.buffer.isValid();
-            device.destroyBuffer(entry.buffer);
-            entry = {};
-        }
+    for (HistoryBuffer& entry : di) {
+        live = live || entry.buffer.isValid();
+        device.destroyBuffer(entry.buffer);
+        entry = {};
     }
     return live;
 }
@@ -108,7 +105,7 @@ Renderer::Impl::~Impl() {
     }
     device->destroyBuffer(denoiserReadback);
     retireHistoryTextures(*device, history);
-    retireReservoirs(*device, diHistory, giHistory);
+    retireReservoirs(*device, diHistory);
     for (auto& set : denoiser) {
         retireHistoryTextures(*device, set);
     }
@@ -259,15 +256,11 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
         ComputeEntry{"gi_trace_base", "giTraceMain", &pipelines.base.giTrace},
         ComputeEntry{"gi_trace", "giTraceMain", &pipelines.extended.giTrace},
         ComputeEntry{"gi_trace", "giTraceGlassMain", &pipelines.giTraceGlass},
-        ComputeEntry{"gi_reuse_base", "giReuseMain", &pipelines.base.giReuse},
-        ComputeEntry{"gi_reuse", "giReuseMain", &pipelines.extended.giReuse},
         ComputeEntry{"gi_trace_base", "giTraceSparseMain", &pipelines.base.giTraceSparse},
         ComputeEntry{"gi_trace", "giTraceSparseMain", &pipelines.extended.giTraceSparse},
         ComputeEntry{"gi_trace", "giTraceSparseGlassMain", &pipelines.giTraceSparseGlass},
-        ComputeEntry{"gi_reuse_base", "giReuseSparseMain", &pipelines.base.giReuseSparse},
-        ComputeEntry{"gi_reuse", "giReuseSparseMain", &pipelines.extended.giReuseSparse},
-        ComputeEntry{"gi_reuse_base", "giUpsampleMain", &pipelines.base.giUpsample},
-        ComputeEntry{"gi_reuse", "giUpsampleMain", &pipelines.extended.giUpsample},
+        ComputeEntry{"gi_upsample_base", "giUpsampleMain", &pipelines.base.giUpsample},
+        ComputeEntry{"gi_upsample", "giUpsampleMain", &pipelines.extended.giUpsample},
         ComputeEntry{"spec_trace_base", "specTraceMain", &pipelines.base.specTrace},
         ComputeEntry{"spec_trace", "specTraceMain", &pipelines.extended.specTrace},
         ComputeEntry{"subsurface", "subsurfaceMain", &pipelines.subsurface},
@@ -752,32 +745,24 @@ Result<void> Renderer::Impl::createReservoirHistory(platform::Extent extent) {
     diHistoryValid = false;
     historyExtent = {};
     const bool retiredTextures = retireHistoryTextures(*device, history);
-    const bool retiredBuffers = retireReservoirs(*device, diHistory, giHistory);
+    const bool retiredBuffers = retireReservoirs(*device, diHistory);
     if (auto drained = drainRetired(*device, retiredTextures || retiredBuffers); !drained) {
         return drained;
     }
-    decltype(diHistory) nextDi{};
-    decltype(giHistory) nextGi{};
-    const std::uint64_t pixels = std::uint64_t{extent.width} * extent.height;
-    const auto create = [&](std::uint64_t bytes, std::string_view name) {
-        return device->createBuffer(
-            rhi::BufferDesc{.size = pixels * bytes,
-                            .usage = rhi::BufferUsage::Storage,
-                            .category = rhi::MemoryCategory::TransientTargets,
-                            .debugName = name});
-    };
-    for (std::size_t i = 0; i < nextDi.size(); ++i) {
-        auto di = create(sizeof(gpu::DiHistory), "di_history");
-        auto gi = create(sizeof(gpu::GiReservoir), "gi_history");
-        nextDi.at(i).buffer = di.value_or(rhi::BufferHandle{});
-        nextGi.at(i).buffer = gi.value_or(rhi::BufferHandle{});
-        if (!di || !gi) {
-            retireReservoirs(*device, nextDi, nextGi);
-            return std::unexpected(!di ? di.error() : gi.error());
+    decltype(diHistory) next{};
+    for (HistoryBuffer& entry : next) {
+        auto buffer = device->createBuffer(rhi::BufferDesc{
+            .size = std::uint64_t{extent.width} * extent.height * sizeof(gpu::DiHistory),
+            .usage = rhi::BufferUsage::Storage,
+            .category = rhi::MemoryCategory::TransientTargets,
+            .debugName = "di_history"});
+        if (!buffer) {
+            retireReservoirs(*device, next);
+            return std::unexpected(buffer.error());
         }
+        entry.buffer = *buffer;
     }
-    diHistory = nextDi;
-    giHistory = nextGi;
+    diHistory = next;
     historyExtent = extent;
     return {};
 }

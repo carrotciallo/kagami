@@ -22,7 +22,7 @@ import "common/path.slang";
 import "common/radiance_cache.slang";
 import "common/random.slang";
 import "common/restir_di.slang";
-import "common/restir_gi.slang";
+import "common/indirect.slang";
 import "common/sampling.slang";
 
 [[vk::push_constant]] ConstantBuffer<SpecTraceParams> gParams;
