@@ -60,6 +60,11 @@ float lookupJitter(FrameConstants* frame, uint2 pixel, DiReceiver r, PathVertex 
     return 0.5 * max(cells - width, 0.0);
 }
 
+bool showsMirror(BsdfLobes lobes)
+{
+    return baseRoughness(lobes) < kMirrorRoughness || (lobes.coat > 0.0 && lobes.coatRoughness < kMirrorRoughness);
+}
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void specTraceMain(uint3 id : SV_DispatchThreadID)
@@ -140,6 +145,10 @@ void specTraceMain(uint3 id : SV_DispatchThreadID)
         // Glossy lobes below kSkyGlossyRoughness take the sky from this ray; DI leaves it out (§4.3).
         radiance += lobeRoughness < kSkyGlossyRoughness ? environmentRadiance(frame, direction)
                                                         : missRadiance(frame, direction);
+    }
+    if (found && !mirror && showsMirror(x.lobes))
+    {
+        markSignal(gParams.signals, id.xy, kSignalMirrored);
     }
     float3 value = weight * fogAlong(frame, origin, direction,
                                      found ? length(x.position - origin) : kSkyDistance, radiance,

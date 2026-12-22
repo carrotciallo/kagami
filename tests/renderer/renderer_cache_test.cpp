@@ -41,7 +41,7 @@ namespace {
 
 struct PatchRoom {
     double ratio; ///< Mean radiance over the reference's, frames 97 to 128.
-    double early; ///< blockError of the fourth frame.
+    double early; ///< blockError of the fourth frame, mean of kStarts random sequences.
 };
 
 /// With `sun`, a directional light outside that never reaches the room.
@@ -89,25 +89,32 @@ struct PatchRoom {
         radianceLuminance(renderConverge(*f.device, *f.renderer, frame, target, 4096));
     constexpr std::uint32_t kFrames = 128;
     constexpr std::uint32_t kTail = 32;
-    constexpr std::uint32_t kEarly = 3; // The fourth frame.
     double sum = 0.0;
-    double earlyError = 0.0;
     runTemporal(
         *f.device, *f.renderer, target, kFrames, [&](std::uint32_t) { return frame; },
         [&](std::uint32_t i) {
-            return i == kEarly || i >= kFrames - kTail ? renderer::Readback::Radiance
-                                                       : renderer::Readback::None;
+            return i >= kFrames - kTail ? renderer::Readback::Radiance : renderer::Readback::None;
         },
-        [&](std::uint32_t i, const renderer::FrameReadback& r) {
-            const std::vector<double> frameLight = radianceLuminance(r);
-            if (i == kEarly) {
-                earlyError = blockError(frameLight, truth);
-                return;
-            }
-            for (const double l : frameLight) {
+        [&](std::uint32_t, const renderer::FrameReadback& r) {
+            for (const double l : radianceLuminance(r)) {
                 sum += l / kTail;
             }
         });
+    // The error of one start varies by a third with its random sequence.
+    constexpr std::uint32_t kStarts = 8;
+    constexpr std::uint32_t kEarly = 4;
+    double earlyError = 0.0;
+    for (std::uint32_t start = 1; start <= kStarts; ++start) {
+        runTemporal(
+            *f.device, *f.renderer, target, kEarly, [&](std::uint32_t) { return frame; },
+            [&](std::uint32_t i) {
+                return i == kEarly - 1 ? renderer::Readback::Radiance : renderer::Readback::None;
+            },
+            [&](std::uint32_t, const renderer::FrameReadback& r) {
+                earlyError += blockError(radianceLuminance(r), truth) / kStarts;
+            },
+            start * kFrames);
+    }
     double reference = 0.0;
     for (const double l : truth) {
         reference += l;
@@ -122,20 +129,20 @@ TEST_CASE("R-GI: a small bright patch lights its room in full") {
     MESSAGE("patch-lit room: mean ratio " << room.ratio << ", early block error " << room.early);
     CHECK(room.ratio >= 0.96);
     CHECK(room.ratio <= 1.04);
-    // 0.086 on RADV; 0.133 without the widest À-Trous steps of the first frames.
-    CHECK(room.early <= 0.11);
+    // 0.112 on RADV; 0.135 without the widest À-Trous steps of the first frames.
+    CHECK(room.early <= 0.122);
 }
 
 TEST_CASE("R-GI: NEE learns to leave out a sun that does not reach the room") {
-    // The learned selection races on the GPU, so runs differ: early errors of 0.10 to 0.15 on RADV,
-    // and 0.175 with the frame-wide selection. The cache holds few samples of the patch, so the
-    // mean wanders by some 5 % between random sequences.
+    // The learned selection races on the GPU, so runs differ: early errors of 0.117 to 0.121 on
+    // RADV, and 0.143 with the frame-wide selection. The cache holds few samples of the patch, so
+    // the mean of the one long run wanders by some 5 %.
     const PatchRoom room = renderPatchRoom(true);
     MESSAGE("patch-lit room with a sun: mean ratio " << room.ratio << ", early block error "
                                                      << room.early);
     CHECK(room.ratio >= 0.9);
     CHECK(room.ratio <= 1.1);
-    CHECK(room.early <= 0.17);
+    CHECK(room.early <= 0.13);
 }
 
 } // namespace kagami::test

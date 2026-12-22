@@ -32,13 +32,12 @@ static_assert((kSteadySteps - kNarrowSteps) % 2 == 0);
 static_assert((kAtrousSteps.size() - kSteadySteps) % 2 == 0);
 // The steps past kSteadySteps run only after the filters restart, when one GI ray per pixel leaves
 // blotches wider than the others reach. They act fully for kWarmFrames, then fade out until
-// kWarmFadeFrames, so that no blotch returns at once.
+// kDenoiserWarmFrames, so that no blotch returns at once.
 constexpr std::uint32_t kWarmFrames = 16;
-constexpr std::uint32_t kWarmFadeFrames = 64;
-// Wide steps up to kSteadySteps also take the specular light of smooth surfaces while its relative
-// deviation exceeds kSmoothNoise. Not in the first kSmoothWarmFrames: every pixel is that noisy
-// then, and the reflections of small lamps would smear into each other.
-constexpr float kSmoothNoise = 0.85F;
+// Wide steps up to kSteadySteps also take the specular light of smooth surfaces that reflect a
+// mirror while its relative deviation exceeds kSmoothNoise. Not in the first kSmoothWarmFrames:
+// every pixel is that noisy then, and the reflections of small lamps would smear into each other.
+constexpr float kSmoothNoise = 0.5F;
 constexpr std::uint32_t kSmoothWarmFrames = 4;
 // Without moving instances no ray marks a pixel and dn_dynamic only decays the ages, which reach
 // 0 within kDynamicFrames (denoise.slang, 8) frames; one more writes the other ping-pong texture.
@@ -140,12 +139,11 @@ void Renderer::Impl::readGuides(rg::PassBuilder& pass) const {
     }
 }
 
-void Renderer::Impl::declareAtrous(bool reset) {
-    framesSinceReset = reset ? 0 : std::min(framesSinceReset + 1, kWarmFadeFrames);
+void Renderer::Impl::declareAtrous() {
     const std::size_t steps =
-        framesSinceReset < kWarmFadeFrames ? kAtrousSteps.size() : kSteadySteps;
-    const float warm = std::min(static_cast<float>(kWarmFadeFrames - framesSinceReset) /
-                                    static_cast<float>(kWarmFadeFrames - kWarmFrames),
+        framesSinceReset < kDenoiserWarmFrames ? kAtrousSteps.size() : kSteadySteps;
+    const float warm = std::min(static_cast<float>(kDenoiserWarmFrames - framesSinceReset) /
+                                    static_cast<float>(kDenoiserWarmFrames - kWarmFrames),
                                 1.0F);
     for (std::size_t i = 0; i < steps; ++i) {
         const std::size_t source = i % 2;
@@ -172,11 +170,15 @@ void Renderer::Impl::declareAtrous(bool reset) {
                                              .target = bind(ids.dnScratch.at(1 - source)),
                                              .step = step,
                                              .strength = strength,
-                                             .smoothNoise = smoothNoise});
+                                             .smoothNoise = smoothNoise,
+                                             .emission = storageSlot(c, ids.signals[4])});
                 c.commands().dispatch(groups[0], groups[1], 1);
             });
         readGuides(pass);
         pass.read(ids.denoiserOut[kDnFast], rg::Access::StorageRead, kCompute);
+        if (wide) {
+            pass.read(ids.signals[4], rg::Access::StorageRead, kCompute);
+        }
         const std::size_t signals = wide ? 2 : 3;
         read(pass, std::span(ids.dnScratch.at(source)).first(signals));
         write(pass, std::span(ids.dnScratch.at(1 - source)).first(signals));
@@ -262,7 +264,7 @@ void Renderer::Impl::declareDenoiser(bool reset) {
     if (has(frameReadbacks, Readback::Denoiser)) {
         declareDenoiserReadback();
     }
-    declareAtrous(reset);
+    declareAtrous();
     constexpr std::size_t kFiltered = kSteadySteps % 2;
     if (has(frameReadbacks, Readback::Denoiser)) {
         declareFilteredReadback(kFiltered);

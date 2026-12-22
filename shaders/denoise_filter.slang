@@ -101,12 +101,16 @@ void atrousTap(inout AtrousSignal a, float4 tap, float w, float3 centerNormal, f
 }
 
 // How far a pixel's specular light takes part in the wide steps. Smooth surfaces keep the shape of
-// what they reflect, unless noise hides it: a glossy floor that sees the lamps through a mirror ball
-// finds one so rarely that the narrow steps leave dots.
-float wideShare(DnSurface s, float4 value, float smoothNoise)
+// what they reflect, except of mirrors where noise hides it: a glossy floor that sees the lamps
+// through a mirror ball finds one so rarely that the narrow steps leave dots.
+float wideShare(DenoiseAtrousParams p, DnSurface s, uint2 pixel, float4 value)
 {
-    float noise = value.a / max(luminance(value.rgb), 1e-6);
-    return s.roughness >= kWideMinRoughness ? 1.0 : saturate(4.0 * (noise - smoothNoise));
+    if (s.roughness >= kWideMinRoughness)
+    {
+        return 1.0;
+    }
+    float share = saturate(4.0 * (value.a / max(luminance(value.rgb), 1e-6) - p.smoothNoise));
+    return share > 0.0 && signalMarked(p.emission, pixel, kSignalMirrored) ? share : 0.0;
 }
 
 float4 atrousEnd(AtrousSignal a, float strength)
@@ -150,7 +154,7 @@ void atrousPixel<let kWide : bool>(DenoiseAtrousParams p, uint2 pixel)
         s = atrousBegin(center, p.source.specular, fast.w, pixel, step, true);
         if (kWide)
         {
-            s.support = wideShare(center, s.center, p.smoothNoise);
+            s.support = wideShare(p, center, pixel, s.center);
             s.active = s.support > 0.0;
         }
         s.active = s.active && center.valid;
@@ -191,7 +195,7 @@ void atrousPixel<let kWide : bool>(DenoiseAtrousParams p, uint2 pixel)
             {
                 float4 tap = gStorageTextures[p.source.specular][q];
                 // Both sides' shares, so that the exchange stays symmetric.
-                float share = kWide ? wideShare(t, tap, p.smoothNoise) : 1.0;
+                float share = kWide ? wideShare(p, t, q, tap) : 1.0;
                 atrousTap(s, tap, w * share, center.normal, t.normal, center.roughness, true);
             }
         }

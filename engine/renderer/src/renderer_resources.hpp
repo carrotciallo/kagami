@@ -366,6 +366,8 @@ inline constexpr std::size_t kDnDirect = 5;  ///< Rgba16Float: direct (luminance
 inline constexpr std::size_t kDnGuide = 6;   ///< R32Uint: instance id.
 inline constexpr std::size_t kDnDynamic = 7; ///< R8Unorm: dynamic-lighting age.
 inline constexpr std::size_t kDenoiserTextureCount = 8;
+/// Frames after a reset of the denoiser in which it and the GI rays do extra work (§6.2).
+inline constexpr std::uint32_t kDenoiserWarmFrames = 64;
 
 /// VisBuffer draw buckets (docs/rendering.md §8.1, §8.2): pipeline x cull mode. Bucket index is
 /// masked * 2 + doubleSided; the frame issues one drawMeshTasks per non-empty bucket.

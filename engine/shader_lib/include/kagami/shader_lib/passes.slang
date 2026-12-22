@@ -215,6 +215,8 @@ struct GiTraceParams
     CacheStaging* cacheStaging;
     uint* glassArgs;
     uint* glassQueue;
+    uint ray;
+    float share;
 };
 
 struct GiSparseParams
@@ -323,6 +325,8 @@ struct DenoiseAtrousParams
     uint step;
     float strength;
     float smoothNoise;
+    uint emission;
+    uint padding;
 };
 
 struct DenoiseComposeParams

@@ -160,7 +160,7 @@ struct SignalSlots {
     std::uint32_t specular; ///< Rgba16Float: demodulated specular radiance * exposure, w hit distance in m.
     std::uint32_t diffuseAlbedo; ///< Rgba16Float: diffuse demodulation factor, clamped to 1e-3 per channel.
     std::uint32_t specularAlbedo; ///< Rgba16Float: specular demodulation factor, clamped to 1e-3 per channel.
-    std::uint32_t emission; ///< Rgba16Float: emission and background radiance * exposure, added after remodulation; w = 1 where a ray of this frame's lighting met a moving instance (kInstanceMoving) or DI sampled a moving or changed emitter, else 0.
+    std::uint32_t emission; ///< Rgba16Float: emission and background radiance * exposure, added after remodulation; w holds the marks of common/signals.slang: a ray of this frame's lighting met a moving instance (kInstanceMoving) or DI sampled a moving or changed emitter; a glossy reflection shows a mirror.
     std::uint32_t direct; ///< Rgba16Float: direct lighting of the diffuse and rough specular lobes * exposure, over the sum of both demodulation factors (docs/rendering.md §6.1).
 };
 
@@ -400,16 +400,20 @@ struct GiTraceParams {
     DeviceAddress cacheStaging; ///< CacheUpdateParams::staging: gi_trace adds the estimates of the cells it found missing.
     DeviceAddress glassArgs; ///< uint[3]: the gi_trace_glass dispatch, one 64-thread group per 64 queued pixels (gi_trace counts groups; reset to {0, 1, 1}).
     DeviceAddress glassQueue; ///< uint[1 + extent.x * extent.y]: the count, then x | y << 16 of each pixel whose GI ray hit a dielectric; gi_trace appends, gi_trace_glass shades them (reset to count 0).
+    std::uint32_t ray; ///< Index of this ray among the frame's 1 / share rays of each pixel.
+    float share; ///< Weight of the ray's light.
 };
 
 static_assert(kIsGpuPod<GiTraceParams>);
-static_assert(sizeof(GiTraceParams) == 80 && alignof(GiTraceParams) == 8);
+static_assert(sizeof(GiTraceParams) == 88 && alignof(GiTraceParams) == 8);
 static_assert(offsetof(GiTraceParams, frame) == 0);
 static_assert(offsetof(GiTraceParams, gbuffer) == 8);
 static_assert(offsetof(GiTraceParams, signals) == 32);
 static_assert(offsetof(GiTraceParams, cacheStaging) == 56);
 static_assert(offsetof(GiTraceParams, glassArgs) == 64);
 static_assert(offsetof(GiTraceParams, glassQueue) == 72);
+static_assert(offsetof(GiTraceParams, ray) == 80);
+static_assert(offsetof(GiTraceParams, share) == 84);
 static_assert(sizeof(GiTraceParams) <= kPushConstantSize);
 
 /// The sparse GI passes (docs/rendering.md §5.2.1): gi_trace at one GI receiver per `block` of pixels, then gi_upsample at every pixel.
@@ -604,11 +608,13 @@ struct DenoiseAtrousParams {
     DenoiseSignals target; ///< rgb, w variance (written).
     std::uint32_t step; ///< Tap spacing in pixels.
     float strength; ///< Share of the filtered result, 0 to 1.
-    float smoothNoise; ///< Wide steps: relative deviation from which the specular light of smooth surfaces takes part.
+    float smoothNoise; ///< Wide steps: relative deviation from which the specular light of smooth surfaces that reflect a mirror takes part.
+    std::uint32_t emission; ///< SignalSlots::emission (read, wide steps): kSignalMirrored marks.
+    std::uint32_t padding;
 };
 
 static_assert(kIsGpuPod<DenoiseAtrousParams>);
-static_assert(sizeof(DenoiseAtrousParams) == 72 && alignof(DenoiseAtrousParams) == 8);
+static_assert(sizeof(DenoiseAtrousParams) == 80 && alignof(DenoiseAtrousParams) == 8);
 static_assert(offsetof(DenoiseAtrousParams, frame) == 0);
 static_assert(offsetof(DenoiseAtrousParams, gbuffer) == 8);
 static_assert(offsetof(DenoiseAtrousParams, fast) == 32);
@@ -617,6 +623,8 @@ static_assert(offsetof(DenoiseAtrousParams, target) == 48);
 static_assert(offsetof(DenoiseAtrousParams, step) == 60);
 static_assert(offsetof(DenoiseAtrousParams, strength) == 64);
 static_assert(offsetof(DenoiseAtrousParams, smoothNoise) == 68);
+static_assert(offsetof(DenoiseAtrousParams, emission) == 72);
+static_assert(offsetof(DenoiseAtrousParams, padding) == 76);
 static_assert(sizeof(DenoiseAtrousParams) <= kPushConstantSize);
 
 struct DenoiseComposeParams {
@@ -1188,15 +1196,17 @@ inline constexpr std::array<reflect::FieldInfo, 4> kGiSampleFields{{
 }};
 inline constexpr reflect::TypeInfo kGiSampleInfo{.name = "GiSample", .size = 24, .alignment = 4, .fields = kGiSampleFields};
 
-inline constexpr std::array<reflect::FieldInfo, 6> kGiTraceParamsFields{{
+inline constexpr std::array<reflect::FieldInfo, 8> kGiTraceParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
     {.name = "gbuffer", .kind = reflect::FieldKind::Struct, .offset = 8, .size = 24, .count = 0, .type = &kGBufferSlotsInfo},
     {.name = "signals", .kind = reflect::FieldKind::Struct, .offset = 32, .size = 24, .count = 0, .type = &kSignalSlotsInfo},
     {.name = "cacheStaging", .kind = reflect::FieldKind::Address, .offset = 56, .size = 8, .count = 0},
     {.name = "glassArgs", .kind = reflect::FieldKind::Address, .offset = 64, .size = 8, .count = 0},
     {.name = "glassQueue", .kind = reflect::FieldKind::Address, .offset = 72, .size = 8, .count = 0},
+    {.name = "ray", .kind = reflect::FieldKind::UInt32, .offset = 80, .size = 4, .count = 0},
+    {.name = "share", .kind = reflect::FieldKind::Float, .offset = 84, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kGiTraceParamsInfo{.name = "GiTraceParams", .size = 80, .alignment = 8, .fields = kGiTraceParamsFields};
+inline constexpr reflect::TypeInfo kGiTraceParamsInfo{.name = "GiTraceParams", .size = 88, .alignment = 8, .fields = kGiTraceParamsFields};
 
 inline constexpr std::array<reflect::FieldInfo, 10> kGiSparseParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
@@ -1294,7 +1304,7 @@ inline constexpr std::array<reflect::FieldInfo, 7> kDenoiseDynamicParamsFields{{
 }};
 inline constexpr reflect::TypeInfo kDenoiseDynamicParamsInfo{.name = "DenoiseDynamicParams", .size = 32, .alignment = 8, .fields = kDenoiseDynamicParamsFields};
 
-inline constexpr std::array<reflect::FieldInfo, 8> kDenoiseAtrousParamsFields{{
+inline constexpr std::array<reflect::FieldInfo, 10> kDenoiseAtrousParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
     {.name = "gbuffer", .kind = reflect::FieldKind::Struct, .offset = 8, .size = 24, .count = 0, .type = &kGBufferSlotsInfo},
     {.name = "fast", .kind = reflect::FieldKind::UInt32, .offset = 32, .size = 4, .count = 0},
@@ -1303,8 +1313,10 @@ inline constexpr std::array<reflect::FieldInfo, 8> kDenoiseAtrousParamsFields{{
     {.name = "step", .kind = reflect::FieldKind::UInt32, .offset = 60, .size = 4, .count = 0},
     {.name = "strength", .kind = reflect::FieldKind::Float, .offset = 64, .size = 4, .count = 0},
     {.name = "smoothNoise", .kind = reflect::FieldKind::Float, .offset = 68, .size = 4, .count = 0},
+    {.name = "emission", .kind = reflect::FieldKind::UInt32, .offset = 72, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 76, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kDenoiseAtrousParamsInfo{.name = "DenoiseAtrousParams", .size = 72, .alignment = 8, .fields = kDenoiseAtrousParamsFields};
+inline constexpr reflect::TypeInfo kDenoiseAtrousParamsInfo{.name = "DenoiseAtrousParams", .size = 80, .alignment = 8, .fields = kDenoiseAtrousParamsFields};
 
 inline constexpr std::array<reflect::FieldInfo, 5> kDenoiseComposeParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},

@@ -359,7 +359,7 @@
         {
           "name": "emission",
           "type": "uint32",
-          "doc": "Rgba16Float: emission and background radiance * exposure, added after remodulation; w = 1 where a ray of this frame's lighting met a moving instance (kInstanceMoving) or DI sampled a moving or changed emitter, else 0."
+          "doc": "Rgba16Float: emission and background radiance * exposure, added after remodulation; w holds the marks of common/signals.slang: a ray of this frame's lighting met a moving instance (kInstanceMoving) or DI sampled a moving or changed emitter; a glossy reflection shows a mirror."
         },
         {
           "name": "direct",
@@ -786,6 +786,16 @@
           "type": "address",
           "pointee": "uint",
           "doc": "uint[1 + extent.x * extent.y]: the count, then x | y << 16 of each pixel whose GI ray hit a dielectric; gi_trace appends, gi_trace_glass shades them (reset to count 0)."
+        },
+        {
+          "name": "ray",
+          "type": "uint32",
+          "doc": "Index of this ray among the frame's 1 / share rays of each pixel."
+        },
+        {
+          "name": "share",
+          "type": "float",
+          "doc": "Weight of the ray's light."
         }
       ]
     },
@@ -1170,7 +1180,12 @@
         {
           "name": "smoothNoise",
           "type": "float",
-          "doc": "Wide steps: relative deviation from which the specular light of smooth surfaces takes part."
+          "doc": "Wide steps: relative deviation from which the specular light of smooth surfaces that reflect a mirror takes part."
+        },
+        {
+          "name": "emission",
+          "type": "uint32",
+          "doc": "SignalSlots::emission (read, wide steps): kSignalMirrored marks."
         }
       ]
     },
