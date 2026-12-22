@@ -6,14 +6,21 @@
 #include <kagami/platform/input.hpp>
 #include <kagami/render_2d/ui_layout.hpp>
 #include <kagami/render_2d/ui_text_field.hpp>
+#include <kagami/rhi/types.hpp>
 
 #include <array>
+#include <cstdint>
+#include <functional>
+#include <map>
 #include <memory>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <vector>
 
 namespace kagami::render_2d {
+
+class QuadBatcher;
 
 using UiNodeId = Handle<struct UiNodeTag>;
 enum class UiKind : std::uint8_t {
@@ -36,15 +43,30 @@ struct UiTextRun {
     std::vector<FontId> fallback;
 };
 
+/// Overrides of a kind's built-in look. Colors are sRGB 0xRRGGBBAA, lengths logical pixels.
+struct UiPaint {
+    std::optional<std::uint32_t> fill;
+    std::optional<std::uint32_t> border;
+    std::optional<std::uint32_t> accent; ///< "On" part of a toggle or slider; ring of the focus.
+    std::optional<float> radius;
+    std::optional<float> borderWidth;
+};
+
+/// Textures of the image nodes by UiNodeDesc::image, as QuadBatcher::image() takes them.
+using UiImages = std::map<std::string, rhi::TextureHandle, std::less<>>;
+
 struct UiNodeDesc {
     UiKind kind = UiKind::Box;
     std::string id;
     UiStyle style;
     float width = 0.0F; ///< Preferred logical width; zero lets layout measure text.
     float height = 0.0F;
-    std::string text;
+    std::string text;    ///< Of text nodes, text fields and buttons.
+    TextStyle textStyle; ///< Outside textRuns, which text fields ignore.
     std::vector<UiTextRun> textRuns;
-    TextAlign textAlign = TextAlign::Start;
+    TextAlign textAlign = TextAlign::Start; ///< Button labels are always centered.
+    UiPaint paint;
+    std::string image; ///< Key in UiImages.
     platform::TextInputPurpose purpose = platform::TextInputPurpose::Normal;
     float value = 0.0F;      ///< Toggle 0/1, slider normalized to [0,1].
     float rowHeight = 24.0F; ///< Logical height of fixed list rows.
@@ -84,12 +106,17 @@ public:
     void layout(platform::ResizeEvent viewport);
     [[nodiscard]] std::optional<UiRect> rect(UiNodeId id) const;
     [[nodiscard]] UiNodeId hitTest(float x, float y) const;
+    /// Of a text field: the layout of UiTextField::display().
     [[nodiscard]] const TextLayout* textLayout(UiNodeId id) const;
     [[nodiscard]] const platform::Preedit* preedit(UiNodeId id) const;
     [[nodiscard]] UiNodeId focused() const;
     [[nodiscard]] UiNodeId hovered() const;
     [[nodiscard]] UiNodeId captured() const;
     [[nodiscard]] std::size_t lastLayoutVisits() const;
+
+    /// Adds the tree's quads to `batcher` in paint order, from the last layout(). An image missing
+    /// from `images` shows as magenta.
+    void draw(QuadBatcher& batcher, const UiImages& images = {}) const;
 
     /// True if gameplay must not receive this event. Gamepad commands are press edges.
     bool route(const platform::WindowEventPayload& event);

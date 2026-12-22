@@ -5,9 +5,8 @@
 #include <cmath>
 
 namespace kagami::render_2d {
-namespace {
 
-float textHeight(const TextLayout& paragraph) {
+float uiTextHeight(const TextLayout& paragraph) {
     if (paragraph.lines.empty()) {
         return 0.0F;
     }
@@ -15,15 +14,18 @@ float textHeight(const TextLayout& paragraph) {
     return line.baselineY + line.metrics.descent;
 }
 
-} // namespace
+bool uiShowsText(const UiNodeDesc& desc) {
+    return desc.kind == UiKind::Text || desc.kind == UiKind::TextField ||
+           (desc.kind == UiKind::Button && !desc.text.empty());
+}
 
 std::optional<TextLayout> UiTree::Impl::shape(const UiNodeRecord& node, float widthPx) const {
     if (fallback.empty()) {
         return std::nullopt;
     }
     const auto scale = static_cast<float>(viewport.scale);
+    const TextStyle base = node.desc.textStyle;
     std::vector<TextStyleRun> runs;
-    const auto size = static_cast<std::uint32_t>(node.desc.text.size());
     // Supply scaled styles for gaps as well as overrides (paragraph defaults to 16 px).
     const auto add = [&](std::uint32_t begin, std::uint32_t end, TextStyle style,
                          std::span<const FontId> chain) {
@@ -32,26 +34,37 @@ std::optional<TextLayout> UiTree::Impl::shape(const UiNodeRecord& node, float wi
             runs.push_back(TextStyleRun{begin, end, style, chain});
         }
     };
+    std::string text;
     std::uint32_t begin = 0;
-    if (!node.field) {
+    if (node.field) {
+        UiFieldDisplay shown = node.field->display();
+        TextStyle preedit = base;
+        preedit.underline = true;
+        add(0, shown.preeditBegin, base, {});
+        add(shown.preeditBegin, shown.preeditEnd, preedit, {});
+        begin = shown.preeditEnd;
+        text = std::move(shown.text);
+    } else {
+        text = node.desc.text;
         for (const auto& run : node.desc.textRuns) {
-            if (run.end <= size) {
-                add(begin, run.begin, TextStyle{}, {});
+            if (run.end <= text.size()) {
+                add(begin, run.begin, base, {});
                 add(run.begin, run.end, run.style, run.fallback);
                 begin = run.end;
             }
         }
     }
-    add(begin, size, TextStyle{}, {});
-    auto result = layoutParagraph(*fonts, fallback, runs, node.desc.text, std::max(1.0F, widthPx),
-                                  node.desc.textAlign);
+    const auto size = static_cast<std::uint32_t>(text.size());
+    add(begin, size, base, {});
+    auto result =
+        layoutParagraph(*fonts, fallback, runs, text, std::max(1.0F, widthPx),
+                        node.desc.kind == UiKind::Button ? TextAlign::Center : node.desc.textAlign);
     if (!result) {
         return std::nullopt;
     }
     if (size == 0 && !result->lines.empty()) {
         auto& line = result->lines.front();
-        const float defaultSize = TextStyle{}.pixelSize;
-        line.metrics = fonts->metrics(fallback.front(), defaultSize * scale);
+        line.metrics = fonts->metrics(fallback.front(), base.pixelSize * scale);
         line.baselineY = line.metrics.ascent;
     }
     return std::move(*result);
@@ -60,6 +73,31 @@ std::optional<TextLayout> UiTree::Impl::shape(const UiNodeRecord& node, float wi
 void UiTree::Impl::refreshText(UiNodeRecord& node) const {
     const float inset = node.desc.style.padding * static_cast<float>(viewport.scale);
     node.paragraph = shape(node, node.pixels.width - (inset * 2.0F));
+    revealCaret(node);
+}
+
+void UiTree::Impl::revealCaret(UiNodeRecord& node) const {
+    if (!node.field || !node.paragraph) {
+        return;
+    }
+    const float inset = node.desc.style.padding * static_cast<float>(viewport.scale);
+    const float visible = std::max(0.0F, node.pixels.height - (inset * 2.0F));
+    const auto caret = node.field->caretRect(*node.paragraph, 0.0F, 0.0F);
+    const auto top = static_cast<float>(caret.y);
+    const auto height = static_cast<float>(caret.height);
+    const float end = std::max(0.0F, std::ceil(uiTextHeight(*node.paragraph)) - visible);
+    // The top of a line taller than the box wins over its bottom.
+    node.textScroll = std::min(std::max(node.textScroll, top + height - visible), top);
+    node.textScroll = std::clamp(node.textScroll, 0.0F, end);
+}
+
+UiTree::Impl::Origin UiTree::Impl::textOrigin(const UiNodeRecord& node) const {
+    const float inset = node.desc.style.padding * static_cast<float>(viewport.scale);
+    if (node.desc.kind == UiKind::Button && node.paragraph) {
+        return {node.pixels.x + inset,
+                node.pixels.y + ((node.pixels.height - uiTextHeight(*node.paragraph)) / 2.0F)};
+    }
+    return {node.pixels.x + inset, node.pixels.y + inset - node.textScroll};
 }
 
 void UiTree::Impl::visitLayout(UiNodeId id, UiRect logical, UiRect clip, bool rescale) {
@@ -83,9 +121,11 @@ void UiTree::Impl::arrange(Placement entry, bool rescale, std::vector<Placement>
     node.dirty = false;
     node.laidOut.clear();
     const auto kind = node.desc.kind;
-    if (kind == UiKind::Text || node.field) {
+    if (uiShowsText(node.desc)) {
         refreshText(node);
         textStateDirty = textStateDirty || (entry.id == focus && node.field.has_value());
+    } else {
+        node.paragraph.reset();
     }
     node.contentHeight = entry.logical.height;
     if (node.children.empty()) {
@@ -123,7 +163,7 @@ void UiTree::Impl::placeList(UiNodeRecord& node, UiRect childClip,
 UiLayoutChild UiTree::Impl::measure(const UiNodeRecord& node, float innerWidth) const {
     const auto& desc = node.desc;
     UiLayoutChild size{desc.style, desc.width, desc.height};
-    if ((desc.kind != UiKind::Text && !node.field) || (size.width > 0.0F && size.height > 0.0F)) {
+    if (!uiShowsText(desc) || (size.width > 0.0F && size.height > 0.0F)) {
         return size;
     }
     const auto scale = static_cast<float>(viewport.scale);
@@ -132,12 +172,13 @@ UiLayoutChild UiTree::Impl::measure(const UiNodeRecord& node, float innerWidth) 
     if (const auto text = shape(node, (width - inset) * scale)) {
         if (size.width == 0.0F) {
             for (const auto& line : text->lines) {
-                size.width = std::max(size.width, line.width / scale);
+                size.width = std::max(size.width, line.width);
             }
-            size.width += inset;
+            // Snapping both edges can take almost a pixel, which must not wrap the text again.
+            size.width = ((std::ceil(size.width) + 1.0F) / scale) + inset;
         }
         if (size.height == 0.0F) {
-            size.height = (textHeight(*text) / scale) + inset;
+            size.height = (uiTextHeight(*text) / scale) + inset;
         }
     }
     return size;

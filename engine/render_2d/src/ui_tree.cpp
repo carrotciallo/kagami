@@ -197,9 +197,8 @@ std::optional<platform::TextInputState> UiTree::takeTextInputState() {
             impl_->refreshText(*node);
         }
         const TextLayout empty;
-        const float inset = node->desc.style.padding * static_cast<float>(impl_->viewport.scale);
-        return node->field->state(node->paragraph ? *node->paragraph : empty,
-                                  node->pixels.x + inset, node->pixels.y + inset);
+        const auto origin = impl_->textOrigin(*node);
+        return node->field->state(node->paragraph ? *node->paragraph : empty, origin.x, origin.y);
     }
     return platform::TextInputState{};
 }

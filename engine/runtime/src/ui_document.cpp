@@ -112,6 +112,80 @@ Result<void> array(Value val, const std::string& path, F read) {
     return {};
 }
 
+/// "#RRGGBB" or "#RRGGBBAA", sRGB.
+Result<void> color(Value val, const std::string& path, std::uint32_t& out) {
+    constexpr std::string_view kDigits = "0123456789abcdef";
+    const std::string_view text = yyjson_is_str(val) ? stringView(val) : std::string_view{};
+    bool valid = (text.size() == 7 || text.size() == 9) && text.front() == '#';
+    std::uint32_t digits = 0;
+    for (const char c : text.substr(valid ? 1 : 0)) {
+        const auto digit = kDigits.find(c >= 'A' && c <= 'F' ? static_cast<char>(c + 32) : c);
+        valid = valid && digit != std::string_view::npos;
+        digits = (digits << 4U) | static_cast<std::uint32_t>(digit & 0xFU);
+    }
+    if (!valid) {
+        return invalid(path, "expected a color like #RRGGBB or #RRGGBBAA");
+    }
+    out = text.size() == 7 ? (digits << 8U) | 0xFFU : digits;
+    return {};
+}
+
+Result<void> paint(Value val, const std::string& path, UiPaint& out) {
+    if (auto r = object(val, path, {"fill", "border", "accent", "radius", "borderWidth"}); !r) {
+        return r;
+    }
+    const std::array<std::pair<const char*, std::optional<std::uint32_t>*>, 3> colors{
+        {{"fill", &out.fill}, {"border", &out.border}, {"accent", &out.accent}}};
+    for (const auto& [name, target] : colors) {
+        if (auto r = optional(val, path, name,
+                              [target](Value item, const std::string& at) {
+                                  return color(item, at, target->emplace());
+                              });
+            !r) {
+            return r;
+        }
+    }
+    const std::array<std::pair<const char*, std::optional<float>*>, 2> lengths{
+        {{"radius", &out.radius}, {"borderWidth", &out.borderWidth}}};
+    for (const auto& [name, target] : lengths) {
+        if (auto r = optional(val, path, name,
+                              [target](Value item, const std::string& at) {
+                                  return number(item, at, target->emplace());
+                              });
+            !r) {
+            return r;
+        }
+    }
+    return {};
+}
+
+/// The parts of a node that only change how it looks, and the text size.
+Result<void> readLook(Value val, const std::string& path, UiNodeDesc& desc) {
+    if (auto r = optional(
+            val, path, "paint",
+            [&desc](Value field, const std::string& at) { return paint(field, at, desc.paint); });
+        !r) {
+        return r;
+    }
+    if (auto r = optional(val, path, "textColor",
+                          [&desc](Value field, const std::string& at) {
+                              return color(field, at, desc.textStyle.color);
+                          });
+        !r) {
+        return r;
+    }
+    if (auto r = optional(val, path, "textSize",
+                          [&desc](Value field, const std::string& at) {
+                              return number(field, at, desc.textStyle.pixelSize, 1.0F, 1024.0F);
+                          });
+        !r) {
+        return r;
+    }
+    return optional(val, path, "image", [&desc](Value field, const std::string& at) {
+        return readString(field, at, desc.image);
+    });
+}
+
 Result<void> absoluteStyle(Value item, const std::string& path, UiStyle& out) {
     if (auto r = object(item, path, {"x", "y", "width", "height"}); !r) {
         return r;
@@ -195,7 +269,8 @@ using Nodes = std::map<std::string, NodeMeta, std::less<>>;
 Result<void> readNode(Value val, const std::string& path, UiDocumentNode& out, Nodes& ids) {
     if (auto r = object(val, path,
                         {"kind", "id", "style", "width", "height", "text", "textKey", "textAlign",
-                         "purpose", "value", "rowHeight", "neighbors", "children"});
+                         "purpose", "value", "rowHeight", "neighbors", "children", "paint",
+                         "textColor", "textSize", "image"});
         !r) {
         return r;
     }
@@ -241,6 +316,9 @@ Result<void> readNode(Value val, const std::string& path, UiDocumentNode& out, N
                                              {"end", TextAlign::End}});
                           });
         !r) {
+        return r;
+    }
+    if (auto r = readLook(val, path, desc); !r) {
         return r;
     }
     if (auto r = optional(val, path, "purpose",

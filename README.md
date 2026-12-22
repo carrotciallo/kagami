@@ -14,7 +14,7 @@ An experimental cross-platform 3D game engine (HD-2D planned for engine v2) writ
 - **Ray-traced Vulkan 1.4 renderer**: Mesh-shaded Visibility Buffer, ReSTIR DI, path-traced GI with a world-space radiance cache, specular GI, split-signal denoising, TAAU & dynamic resolution, extended BRDFs & RT refraction, physical sky, froxel fog (up to Ultra grid), and linear `Rec.2020` HDR (ACES 2.0 / AgX / scRGB / HDR10).
 - **Deterministic simulation & scripting**: Schema-driven archetype ECS, offline asset cooker with hot reload, double-precision cross-platform deterministic Jolt 3D physics with structural rollback and replay, sandboxed Luau scripting, and action-mapped input with gamepad backends.
 - **Agent-native MCP control plane**: Schema-generated, capability-scoped JSON-RPC tools over stdio, frame-boundary scene transactions, physics-validated semantic layout, and luminance perception.
-- **Text & 2D foundation (Phase 8 in progress)**: HarfBuzz + SheenBidi text shaping, on-demand MSDF glyphs and a mesh-shaded quad batcher in `engine/render_2d`; the UI is composited in linear light before the single output encoding.
+- **Text & 2D foundation (Phase 8 in progress)**: HarfBuzz + SheenBidi text shaping, on-demand MSDF glyphs and a mesh-shaded quad batcher in `engine/render_2d`, plus a retained UI tree (layout, input, IME text fields, drawing); the UI is composited in linear light before the single output encoding.
 
 ---
 
