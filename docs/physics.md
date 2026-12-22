@@ -161,40 +161,46 @@ After each step the world exposes one buffer of `ContactEvent`s:
 
 | Field | Meaning |
 | :--- | :--- |
-| `a`, `b` | Entities, `a` before `b` in entity order |
+| `a`, `b` | Entities as packed handles, `a` < `b` |
+| `bodyA`, `bodyB` | Their bodies when they last touched |
 | `phase` | `Enter`, `Stay` or `Exit` |
 | `sensor` | Whether either body is a sensor |
-| `point`, `normal` | World space at the deepest contact, normal from `a` to `b`; zero for `Exit` |
+| `point`, `normal` | World space, of the deepest contact: the center of its area, and the normal from `a` to `b`; zero for `Exit` |
 | `impulse` | N·s along the normal, estimated; `Enter` of solid pairs only |
-| `surfaceA`, `surfaceB` | Materials at that contact |
+| `materialA`, `materialB` | GUIDs of the physics materials at that contact, or null; `CollisionLibrary` gives their surface names |
 
 A pair is reported when either body is a sensor or has `reportContacts`. One pair gives one event per
 step, however many sub-shapes touch. The buffer is sorted by (`a`, `b`).
 
 The impulse is Jolt's `EstimateCollisionResponse` on the velocities before the solver runs, because Jolt
 does not report solved impulses. It ignores other contacts of the bodies, so it suits sounds and damage
-thresholds, not force measurement.
+thresholds, not force measurement. When several parts of a pair hit at once, the event has the largest of
+their estimates: each one assumes that it stops the bodies alone, so a sum would exceed the momentum.
 
 ### 4.2 Touching is state
 
 Jolt drops the contacts of a body when it falls asleep. Forwarding its callbacks would report `Exit` for
 a crate resting on a pressure plate. Kagami therefore keeps the touching pairs itself:
 
-1. During the step, the listener appends (pair, sub-shapes, depth, point, normal, impulse) to a buffer
-   per thread.
-   Speculative contacts, whose surfaces are still more than 1 mm *(calibrate)* apart, do not count.
-2. After the step the buffers are merged and sorted by pair, then sub-shapes. The deepest contact
-   represents the pair, and impulses are summed in sorted order, so neither depends on the worker count.
+1. During the step, the listener appends (pair, sub-shapes, depth, point, normal, impulse) to one buffer
+   under a mutex; the work before that needs no lock, and pairs that do not report never reach it.
+   Solid surfaces count as touching when they are within 1 mm, or will be within the step at their
+   velocities before the solver. The second case is the impact itself: Jolt stops a body at the
+   surface in the step in which it would arrive, so one step later its speed is gone. Resting crates
+   keep a gap below 1e-7 m, so 1 mm is far from their noise. A sensor has no solver and
+   counts overlap only.
+2. After the step the buffer is sorted by pair, then depth, then sub-shapes. The first contact
+   represents the pair, so the result does not depend on the worker count.
 3. A pair touches if the step reported it, or if it touched before and neither body was active at the
    start or the end of the step.
 4. Comparing with the previous buffer gives the phases. A pair whose entity or body is gone exits once.
-   The body carries its entity as user data, so replacing a body (`SetRigidBody`) keeps its pairs.
+   `BodyDesc::user` holds the entity, so replacing a body (`SetRigidBody`) keeps its pairs.
 
 The buffer is part of the physics state: scripts read it in the next tick (§7.2), and the next step needs
 it for the phases. It is saved, hashed and restored like the rest.
 
-Memory: the buffer holds at most 65,536 pairs, Jolt's own pair limit. Static-against-static pairs never
-report; a `Static` sensor sees moving bodies and characters.
+`World::contacts()` returns the buffer. Static-against-static pairs never report; a `Static` sensor sees
+moving bodies and characters.
 
 ## 5. Characters
 

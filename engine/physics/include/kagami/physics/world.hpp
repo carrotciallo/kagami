@@ -14,7 +14,9 @@
 
 #include <kagami/core/binary_io.hpp>
 #include <kagami/core/error.hpp>
+#include <kagami/core/guid.hpp>
 #include <kagami/core/math.hpp>
+#include <kagami/physics/collider.hpp>
 
 #include <compare>
 #include <cstdint>
@@ -28,8 +30,6 @@ class JobSystem;
 } // namespace kagami
 
 namespace kagami::physics {
-
-class Collider;
 
 enum class Motion : std::uint8_t { Static, Kinematic, Dynamic };
 enum class ShapeType : std::uint8_t { Box, Sphere, Capsule, Collider };
@@ -71,8 +71,7 @@ struct BodyDesc {
     Pose pose;
     Vec3 linearVelocity;
     Vec3 angularVelocity;
-    float friction = 0.5F;
-    float restitution = 0.0F;
+    Surface surface;
     float density = 1000.0F; ///< kg/m³; dynamic bodies only.
     CollisionGroups collision;
     Role role = Role::Solid;       ///< A Sensor is static or kinematic.
@@ -82,6 +81,10 @@ struct BodyDesc {
     float gravityFactor = 1.0F;
     /// Bits 0-2 lock translation along world X, Y and Z, bits 3-5 rotation about them. Not all.
     std::uint32_t lockedAxes = 0;
+    /// Contact events of this body name it by `user`, which is unique among the bodies of a world.
+    /// A sensor always reports its contacts; a solid body does when `reportContacts` is set.
+    std::uint64_t user = 0;
+    bool reportContacts = false;
 };
 
 struct BodyState {
@@ -121,6 +124,29 @@ struct CharacterMove {
     CharacterId id;
     Vec3 velocity;
     float jumpSpeed = 0.0F;
+};
+
+/// Enter: the pair did not touch in the step before. Stay: it still touches. Exit: it no longer
+/// does, or one of its bodies was removed.
+enum class ContactPhase : std::uint8_t { Enter, Stay, Exit };
+
+/// The contact of two bodies in one step, however many of their parts touch.
+struct ContactEvent {
+    std::uint64_t a = 0; ///< BodyDesc::user, a < b.
+    std::uint64_t b = 0;
+    BodyId bodyA; ///< The bodies when they last touched.
+    BodyId bodyB;
+    ContactPhase phase = ContactPhase::Enter;
+    bool sensor = false; ///< Either body is a sensor.
+    // Of the deepest contact; zero and null for Exit.
+    Vec3d point; ///< Center of the contact area.
+    Vec3 normal; ///< Unit, from a to b.
+    /// Enter of solid bodies: the impact along `normal`, N·s, estimated as if no other contact
+    /// acted on the bodies. Good for sounds and damage thresholds, not for measuring forces.
+    float impulse = 0.0F;
+    Guid materialA; ///< Surface::material at the contact.
+    Guid materialB;
+    friend bool operator==(const ContactEvent&, const ContactEvent&) = default;
 };
 
 /// Closest body surface along a ray.
@@ -171,6 +197,11 @@ public:
     /// refresh their contacts and ground state.
     void step(float seconds, std::span<const CharacterMove> moves);
 
+    /// The contacts of the last step between pairs with a sensor or a body that reports contacts,
+    /// sorted by (a, b). A pair that fell asleep touching keeps touching. Edits since the step do
+    /// not change them. Valid until the next step(), clear() or restoreState().
+    [[nodiscard]] std::span<const ContactEvent> contacts() const noexcept;
+
     // Queries read the state after the last step or edit; characters are not bodies and are
     // never reported, nor are sensors.
 
@@ -191,7 +222,8 @@ public:
     void clear();
 
     /// The body, character and fresh (added or placed since the last step) body ids, the body
-    /// slot generations, then the step-modified state of bodies and characters in id order.
+    /// slot generations, the contact events, then the step-modified state of bodies and characters
+    /// in id order.
     void saveState(BinaryWriter& out) const;
     /// Fails, before changing anything, when the saved ids or live body generations differ from
     /// this world's, or the id lists are malformed. The Jolt stream inside is trusted

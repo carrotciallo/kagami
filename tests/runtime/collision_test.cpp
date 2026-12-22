@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Cooked colliders and physics materials in a World: loading, limits, rollback, snapshots and
-// sessions (docs/physics.md §3).
+// sessions (docs/physics.md §3); contact events by entity (§4).
 #include "collision_fixture.hpp"
 #include "scratch_dir.hpp"
 
@@ -218,6 +218,55 @@ TEST_CASE("rollback and sessions restore worlds with cooked colliders exactly") 
     REQUIRE_FALSE(stale.has_value());
     CHECK(stale.error().message.contains(toString(kIce)));
     CHECK(stale.error().message.contains("changed since the snapshot"));
+}
+
+TEST_CASE("contact events name entities and their materials, and roll back with the world") {
+    const ScratchDir dir("collision");
+    const auto library = CollisionAssets(dir.path()).open();
+    World world = make(library.get());
+    const Entity ground = spawn(world, bodyOf(kIceSheet, MotionType::Static), {});
+    RigidBody hull = bodyOf(kHull);
+    hull.material = kRubber;
+    hull.reportContacts = 1;
+    const Entity box = spawn(world, hull, {0.0, 1.0, 0.0});
+    const auto event = [&] {
+        REQUIRE(world.contacts().size() == 1);
+        const physics::ContactEvent only = world.contacts().front();
+        CHECK(entityFromPacked(only.a) == ground);
+        CHECK(entityFromPacked(only.b) == box);
+        return only;
+    };
+    while (world.contacts().empty()) {
+        world.tick();
+    }
+    CHECK(event().phase == physics::ContactPhase::Enter);
+    CHECK(event().impulse > 0.0F);
+    CHECK(event().materialA == kIce);
+    CHECK(event().materialB == kRubber);
+    run(world, 200);
+
+    const std::uint64_t before = world.stateHash();
+    const physics::ContactEvent resting = event();
+    REQUIRE(world.begin());
+    REQUIRE(world.apply(RemoveEntity{.entity = ground}));
+    REQUIRE(world.rollback());
+    CHECK(world.stateHash() == before);
+    CHECK(event() == resting);
+
+    // An edited body is the same entity, so the pair goes on.
+    hull.material = Guid{};
+    REQUIRE(world.apply(SetRigidBody{.entity = box, .body = hull}));
+    world.tick();
+    CHECK(event().phase == physics::ContactPhase::Stay);
+    CHECK(event().materialB == Guid{});
+    REQUIRE(world.apply(RemoveEntity{.entity = box}));
+    world.tick();
+    CHECK(event().phase == physics::ContactPhase::Exit);
+    world.tick();
+    CHECK(world.contacts().empty());
+
+    hull.reportContacts = 2;
+    CHECK(errorOf(world, hull).contains("reportContacts"));
 }
 
 TEST_CASE("cooked colliders and materials round-trip and reject other versions") {

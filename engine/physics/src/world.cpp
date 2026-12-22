@@ -45,14 +45,8 @@ bool assertFailed(const char* expression, const char* message, const char* file,
 
 /// The surface a contact touches at `subShape`.
 [[nodiscard]] Surface surfaceAt(const JPH::Body& body, const JPH::SubShapeID& subShape) {
-    const JPH::PhysicsMaterial* material = body.GetShape()->GetMaterial(subShape);
-    if (material == JPH::PhysicsMaterial::sDefault.GetPtr()) {
-        return {.friction = body.GetFriction(), .restitution = body.GetRestitution()};
-    }
-    // Every other material comes from Collider::load().
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-static-cast-downcast): no RTTI in engine code.
-    return static_cast<const SurfaceMaterial*>(material)->surface.value_or(
-        Surface{.friction = body.GetFriction(), .restitution = body.GetRestitution()});
+    return slotSurface(body, subShape)
+        .value_or(Surface{.friction = body.GetFriction(), .restitution = body.GetRestitution()});
 }
 
 /// Jolt's default combinations, per sub-shape: the geometric mean of the frictions and the larger
@@ -136,8 +130,8 @@ Result<BodyId> World::addBody(const BodyDesc& desc, BodyId id) {
     JPH::BodyCreationSettings settings(*shape, toJolt(desc.pose.position),
                                        toJolt(desc.pose.rotation), toJolt(desc.motion),
                                        layers::make(desc.collision, moving));
-    settings.mFriction = desc.friction;
-    settings.mRestitution = desc.restitution;
+    settings.mFriction = desc.surface.friction;
+    settings.mRestitution = desc.surface.restitution;
     settings.mLinearVelocity = toJolt(desc.linearVelocity);
     settings.mAngularVelocity = toJolt(desc.angularVelocity);
     settings.mLinearDamping = desc.linearDamping;
@@ -166,6 +160,9 @@ Result<BodyId> World::addBody(const BodyDesc& desc, BodyId id) {
     }
     w.bodyGeneration[id.value] = id.generation;
     ++w.bodyCount;
+    w.contacts.setBody(
+        id.value,
+        {.user = desc.user, .material = desc.surface.material, .reports = desc.reportContacts});
     if (!moving) {
         w.wakeAround(w.bounds(joltId)); // Sleeping bodies it overlaps are pushed out.
     }
@@ -300,6 +297,7 @@ void World::step(float seconds, std::span<const CharacterMove> moves) {
         }
     }
     w.freshBodies.clear();
+    w.contacts.beginStep(w.system, seconds);
     const JPH::EPhysicsUpdateError error = w.system.Update(seconds, 1, &w.temp, w.jobSystem.get());
     KAGAMI_ASSERT(error == JPH::EPhysicsUpdateError::None,
                   "physics step overflowed a preallocated limit");
@@ -307,6 +305,11 @@ void World::step(float seconds, std::span<const CharacterMove> moves) {
         // Core jobs still reference finished Jolt jobs; release them before the next step.
         w.coreJobs->drain();
     }
+    w.contacts.endStep(w.system);
+}
+
+std::span<const ContactEvent> World::contacts() const noexcept {
+    return impl_->contacts.events();
 }
 
 void World::clear() {
@@ -321,6 +324,7 @@ void World::clear() {
     }
     w.freshBodies.clear();
     w.bodyGeneration.clear();
+    w.contacts.clear();
 }
 
 void World::saveState(BinaryWriter& out) const {
@@ -340,6 +344,7 @@ void World::saveState(BinaryWriter& out) const {
     Impl::writeIds(out, w.freshBodies);
     out.u32(static_cast<std::uint32_t>(w.bodyGeneration.size()));
     out.bytes(std::as_bytes(std::span(w.bodyGeneration)));
+    w.contacts.write(out);
     out.u64(data.size());
     out.bytes(std::as_bytes(std::span(data)));
 }
@@ -373,6 +378,7 @@ Result<void> World::restoreState(std::span<const std::byte> bytes) {
         in.fail();
     }
     const std::span<const std::byte> generationBytes = in.bytes(in.ok() ? slots : 0);
+    std::vector<ContactEvent> contacts = Contacts::read(in);
     const std::uint64_t size = in.u64();
     const std::span<const std::byte> data = in.bytes(size);
     const auto sameIds = [](const std::vector<bool>& a, const std::vector<bool>& b) {
@@ -421,6 +427,7 @@ Result<void> World::restoreState(std::span<const std::byte> bytes) {
     }
     w.freshBodies = std::move(fresh);
     w.bodyGeneration = std::move(generations);
+    w.contacts.restore(std::move(contacts));
     return {};
 }
 

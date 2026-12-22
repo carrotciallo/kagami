@@ -1,0 +1,261 @@
+// SPDX-License-Identifier: Apache-2.0
+#include "contacts.hpp"
+
+#include "world_impl.hpp"
+
+#include <kagami/core/assert.hpp>
+
+#include <algorithm>
+#include <optional>
+#include <tuple>
+#include <utility>
+
+namespace kagami::physics {
+namespace {
+
+/// Surfaces this close touch. It absorbs the noise of a resting contact.
+constexpr float kTouchDistance = 1e-3F;
+
+[[nodiscard]] auto pairOf(const ContactEvent& event) {
+    return std::pair(event.a, event.b);
+}
+
+/// Whether both bodies of `event` still exist and sleep (or are static).
+[[nodiscard]] bool inactive(const JPH::PhysicsSystem& system, const ContactEvent& event) {
+    const auto rests = [&system](BodyId id) {
+        const JPH::Body* body =
+            system.GetBodyLockInterfaceNoLock().TryGetBody(JPH::BodyID(id.value, id.generation));
+        return body != nullptr && !body->IsActive();
+    };
+    return rests(event.bodyA) && rests(event.bodyB);
+}
+
+/// Whether the surfaces of `manifold` meet: they are within kTouchDistance, or come that close in
+/// `seconds` at the present velocities. Jolt stops an approaching body at the surface within the
+/// step, so its impact is only visible here, before the solver runs.
+[[nodiscard]] bool touches(const JPH::Body& body1, const JPH::Body& body2,
+                           const JPH::ContactManifold& manifold, float seconds) {
+    if (manifold.mPenetrationDepth >= -kTouchDistance) {
+        return true;
+    }
+    const JPH::Vec3 normal = manifold.mWorldSpaceNormal;
+    for (JPH::uint i = 0; i < manifold.mRelativeContactPointsOn1.size(); ++i) {
+        const float gap =
+            (manifold.mRelativeContactPointsOn2[i] - manifold.mRelativeContactPointsOn1[i])
+                .Dot(normal);
+        const float closing = (body1.GetPointVelocity(manifold.GetWorldSpaceContactPointOn1(i)) -
+                               body2.GetPointVelocity(manifold.GetWorldSpaceContactPointOn2(i)))
+                                  .Dot(normal);
+        if (gap - (closing * seconds) <= kTouchDistance) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// The center of the contact area, halfway between the surfaces.
+[[nodiscard]] Vec3d centerOf(const JPH::ContactManifold& manifold) {
+    JPH::Vec3 sum = JPH::Vec3::sZero();
+    const JPH::uint count = manifold.mRelativeContactPointsOn1.size();
+    for (JPH::uint i = 0; i < count; ++i) {
+        sum += manifold.mRelativeContactPointsOn1[i] + manifold.mRelativeContactPointsOn2[i];
+    }
+    return fromJolt(manifold.mBaseOffset + (sum / (2.0F * static_cast<float>(count))));
+}
+
+[[nodiscard]] float impulseOf(const JPH::Body& body1, const JPH::Body& body2,
+                              const JPH::ContactManifold& manifold,
+                              const JPH::ContactSettings& settings) {
+    JPH::CollisionEstimationResult result;
+    JPH::EstimateCollisionResponse(body1, body2, manifold, result, settings);
+    float sum = 0.0F;
+    for (const float impulse : result.mContactImpulse) {
+        sum += impulse;
+    }
+    return sum;
+}
+
+} // namespace
+
+void Contacts::setBody(std::uint32_t slot, const ContactBody& body) {
+    if (bodies_.size() <= slot) {
+        bodies_.resize(std::size_t{slot} + 1);
+    }
+    bodies_[slot] = body;
+}
+
+bool Contacts::touched(std::uint64_t a, std::uint64_t b) const {
+    const auto it = std::ranges::lower_bound(events_, std::pair(a, b), {}, pairOf);
+    return it != events_.end() && pairOf(*it) == std::pair(a, b) && it->phase != ContactPhase::Exit;
+}
+
+void Contacts::record(const JPH::Body& body1, const JPH::Body& body2,
+                      const JPH::ContactManifold& manifold, const JPH::ContactSettings& settings) {
+    const ContactBody& first = bodies_[body1.GetID().GetIndex()];
+    const ContactBody& second = bodies_[body2.GetID().GetIndex()];
+    const bool sensor = settings.mIsSensor;
+    if (!(sensor || first.reports || second.reports) ||
+        !touches(body1, body2, manifold, sensor ? 0.0F : seconds_)) {
+        return;
+    }
+    KAGAMI_ASSERT(first.user != second.user, "bodies that report contacts need distinct users");
+    const auto materialAt = [](const JPH::Body& body, const JPH::SubShapeID& subShape,
+                               const ContactBody& info) {
+        const std::optional<Surface> surface = slotSurface(body, subShape);
+        return surface ? surface->material : info.material;
+    };
+    Record entry{.event = {.a = first.user,
+                           .b = second.user,
+                           .bodyA = fromJolt(body1.GetID()),
+                           .bodyB = fromJolt(body2.GetID()),
+                           .sensor = sensor,
+                           .point = centerOf(manifold),
+                           .normal = fromJolt(manifold.mWorldSpaceNormal),
+                           .materialA = materialAt(body1, manifold.mSubShapeID1, first),
+                           .materialB = materialAt(body2, manifold.mSubShapeID2, second)},
+                 .depth = manifold.mPenetrationDepth,
+                 .subShapeA = manifold.mSubShapeID1.GetValue(),
+                 .subShapeB = manifold.mSubShapeID2.GetValue()};
+    ContactEvent& event = entry.event;
+    if (event.a > event.b) {
+        std::swap(event.a, event.b);
+        std::swap(event.bodyA, event.bodyB);
+        std::swap(event.materialA, event.materialB);
+        std::swap(entry.subShapeA, entry.subShapeB);
+        event.normal = -event.normal;
+    }
+    if (!sensor && !touched(event.a, event.b)) {
+        event.impulse = impulseOf(body1, body2, manifold, settings);
+    }
+    const std::scoped_lock lock(mutex_);
+    entry.order = static_cast<std::uint32_t>(records_.size());
+    records_.push_back(entry);
+}
+
+void Contacts::beginStep(const JPH::PhysicsSystem& system, float seconds) {
+    seconds_ = seconds;
+    records_.clear();
+    asleep_.resize(events_.size());
+    std::ranges::transform(events_, asleep_.begin(), [&system](const ContactEvent& event) {
+        return event.phase != ContactPhase::Exit && inactive(system, event);
+    });
+}
+
+void Contacts::endStep(const JPH::PhysicsSystem& system) {
+    // The deepest manifold first within each pair. `order` depends on the threads only between
+    // pairs, which the first two keys separate.
+    std::ranges::sort(records_, {}, [](const Record& r) {
+        return std::tuple(r.event.a, r.event.b, -r.depth, r.subShapeA, r.subShapeB, r.order);
+    });
+    next_.clear();
+    std::size_t old = 0; // Of events_.
+    // Adds the event of a pair that touched before and was not recorded in this step.
+    const auto settle = [&](std::size_t index) {
+        const ContactEvent& before = events_[index];
+        if (before.phase == ContactPhase::Exit) {
+            return;
+        }
+        // Jolt reports nothing for a pair at rest, so it keeps touching.
+        if (asleep_[index] && inactive(system, before)) {
+            next_.push_back(before);
+            next_.back().phase = ContactPhase::Stay;
+            next_.back().impulse = 0.0F;
+            return;
+        }
+        next_.push_back({.a = before.a,
+                         .b = before.b,
+                         .bodyA = before.bodyA,
+                         .bodyB = before.bodyB,
+                         .phase = ContactPhase::Exit,
+                         .sensor = before.sensor});
+    };
+    for (auto record = records_.begin(); record != records_.end();) {
+        ContactEvent event = record->event;
+        for (; old < events_.size() && pairOf(events_[old]) < pairOf(event); ++old) {
+            settle(old);
+        }
+        if (old < events_.size() && pairOf(events_[old]) == pairOf(event)) {
+            event.phase =
+                events_[old].phase == ContactPhase::Exit ? ContactPhase::Enter : ContactPhase::Stay;
+            ++old;
+        }
+        for (; record != records_.end() && pairOf(record->event) == pairOf(event); ++record) {
+            event.impulse = std::max(event.impulse, record->event.impulse);
+        }
+        next_.push_back(event);
+    }
+    for (; old < events_.size(); ++old) {
+        settle(old);
+    }
+    std::swap(events_, next_);
+}
+
+void Contacts::write(BinaryWriter& out) const {
+    const auto writeGuid = [&out](const Guid& guid) {
+        out.u64(guid.high);
+        out.u64(guid.low);
+    };
+    const auto writeBody = [&out](BodyId id) {
+        out.u32(id.value);
+        out.u8(id.generation);
+    };
+    out.u32(static_cast<std::uint32_t>(events_.size()));
+    for (const ContactEvent& event : events_) {
+        out.u64(event.a);
+        out.u64(event.b);
+        writeBody(event.bodyA);
+        writeBody(event.bodyB);
+        out.u8(static_cast<std::uint8_t>(event.phase));
+        out.u8(event.sensor ? 1 : 0);
+        out.f64(event.point.x);
+        out.f64(event.point.y);
+        out.f64(event.point.z);
+        out.f32(event.normal.x);
+        out.f32(event.normal.y);
+        out.f32(event.normal.z);
+        out.f32(event.impulse);
+        writeGuid(event.materialA);
+        writeGuid(event.materialB);
+    }
+}
+
+std::vector<ContactEvent> Contacts::read(BinaryReader& in) {
+    const auto readGuid = [&in] {
+        const std::uint64_t high = in.u64();
+        return Guid{.high = high, .low = in.u64()};
+    };
+    const auto readBody = [&in] {
+        const std::uint32_t value = in.u32();
+        return BodyId{.value = value, .generation = in.u8()};
+    };
+    std::vector<ContactEvent> events;
+    const std::uint32_t count = in.u32();
+    for (std::uint32_t i = 0; i < count && in.ok(); ++i) {
+        ContactEvent event;
+        event.a = in.u64();
+        event.b = in.u64();
+        event.bodyA = readBody();
+        event.bodyB = readBody();
+        const std::uint8_t phase = in.u8();
+        event.phase = static_cast<ContactPhase>(phase);
+        event.sensor = in.u8() != 0;
+        event.point.x = in.f64();
+        event.point.y = in.f64();
+        event.point.z = in.f64();
+        event.normal.x = in.f32();
+        event.normal.y = in.f32();
+        event.normal.z = in.f32();
+        event.impulse = in.f32();
+        event.materialA = readGuid();
+        event.materialB = readGuid();
+        if (event.a >= event.b || phase > static_cast<std::uint8_t>(ContactPhase::Exit) ||
+            (!events.empty() && pairOf(events.back()) >= pairOf(event))) {
+            in.fail();
+            break;
+        }
+        events.push_back(event);
+    }
+    return events;
+}
+
+} // namespace kagami::physics

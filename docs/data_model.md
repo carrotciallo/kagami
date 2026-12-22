@@ -93,7 +93,8 @@ the cooked scene format and the canonical byte stream behind the ECS state hash.
   (docs/rendering.md §3.4). v11 adds the `RigidBody` and `Character` options of
   [physics.md §2](./physics.md#2-bodies); their defaults keep the behavior of v10. v12 adds the
   `RigidBody` members `material`, `collider` and `shapeScale` and the shape `Collider`
-  ([physics.md §3](./physics.md#3-cooked-collision)).
+  ([physics.md §3](./physics.md#3-cooked-collision)). v13 adds `RigidBody` `reportContacts`
+  ([physics.md §4](./physics.md#4-contact-events)).
 - **Cooked.** A `.kscene` file: magic `KSCN`, the schema version, then the registry's canonical
   stream (§2), so loading restores entity handles, generations and the free list exactly. A
   version mismatch is an error that asks for a re-cook. The runtime loads cooked scenes only.
@@ -243,7 +244,7 @@ matching `JPH_USE_*` definitions for MSVC x64 under Ninja. Sanitizer presets def
 
 | Component | Fields | Meaning |
 | :--- | :--- | :--- |
-| `RigidBody` | `motion` (`Static`/`Kinematic`/`Dynamic`), `shape` (`Box`/`Sphere`/`Capsule`/`Collider`), `halfExtents`, `radius`, `halfHeight`, `friction`, `restitution`, `density`, `offset`, `offsetRotation`, `groups`, `collidesWith`, `role` (`Solid`/`Sensor`), `sweep` (`Discrete`/`Linear`), `linearDamping`, `angularDamping`, `gravityFactor`, `lockedAxes`, `material`, `collider`, `shapeScale` | A body at the entity `Transform`; `scale` does not apply. The options are described in [physics.md §2](./physics.md#2-bodies) |
+| `RigidBody` | `motion` (`Static`/`Kinematic`/`Dynamic`), `shape` (`Box`/`Sphere`/`Capsule`/`Collider`), `halfExtents`, `radius`, `halfHeight`, `friction`, `restitution`, `density`, `offset`, `offsetRotation`, `groups`, `collidesWith`, `role` (`Solid`/`Sensor`), `sweep` (`Discrete`/`Linear`), `linearDamping`, `angularDamping`, `gravityFactor`, `lockedAxes`, `material`, `collider`, `shapeScale`, `reportContacts` | A body at the entity `Transform`; `scale` does not apply. The options are described in [physics.md §2](./physics.md#2-bodies) |
 | `Character` | `radius`, `halfHeight`, `maxSlope`, `groups`, `collidesWith` | A `CharacterVirtual` capsule; `Transform.position` is its feet |
 | `CharacterInput` | `velocity`, `jumpSpeed` | Control for the next ticks; a jump is consumed by one tick |
 
@@ -273,8 +274,9 @@ with zero velocity. `SetRigidBody` recreates the body under the lowest free id, 
 and velocities. `SetCharacterInput` sets the input component. Removing a body wakes the sleeping
 bodies around it. Teleporting a body wakes those around its old and its new place and
 invalidates its contact cache. Adding a static body wakes the sleeping bodies it overlaps. All
-wakes go in id order, to the bodies whose own bounds overlap (the broad phase may have widened
-its copies, which a rebuild would not reproduce). A teleported character refreshes its contacts
+wakes go in id order, to the bodies whose own bounds overlap or lie within 2 cm, Jolt's speculative
+contact distance (the broad phase may have widened its copies, which a rebuild would not
+reproduce). A teleported character refreshes its contacts
 and ground state at once. Before the next step, so does every character whose ground or contacts
 name a body that was removed, recreated or teleported. Otherwise it would stay grounded on a
 removed floor, or take the velocity of an unrelated body that reused the slot.
@@ -286,8 +288,9 @@ other content for one of those assets is an error.
 The physics state is the entity physics ids, then `physics::World::saveState()`. The ids are the
 (entity index, body slot, generation) triples and then the (entity index, character id) pairs,
 in entity-index order. `saveState()` writes the body, character and fresh body ids and the slot
-generations, then Jolt's step state (`PhysicsSystem::SaveState` with every state section, then
-each character's state in id order). Jolt's state does not cover bodies added, removed or
+generations, the contact events of the last step, then Jolt's step state
+(`PhysicsSystem::SaveState` with every state section, then each character's state in id order).
+Jolt's state does not cover bodies added, removed or
 reconfigured. Rollback therefore clears the physics world and walks the snapshot's registry in
 entity-index order. Each physics entity is recreated under its saved id, so the ids match the
 original run even where they differ from entity-index order. The step state is restored last.
@@ -307,7 +310,7 @@ scripts (name and source, by name), the physics state (entity physics ids and st
 
 | Field | Encoding |
 | :--- | :--- |
-| Magic, version | `u32` `KRPL`, `u32` 9 (older versions are rejected: re-record) |
+| Magic, version | `u32` `KRPL`, `u32` 10 (older versions are rejected: re-record) |
 | Start tick | `u64` |
 | Start registry | Canonical stream (§2) |
 | Start scripts | `u64` count, then per script: name and source as `u32`-length strings |

@@ -222,6 +222,13 @@ public:
     // Spatial queries over the RigidBody shapes as last applied (live edits of an open
     // transaction included). Characters are never reported. Results are in index order.
 
+    /// The contact events of the last tick, sorted by entity pair (docs/physics.md §4).
+    /// entityFromPacked() gives the entities of `a` and `b`; after an Exit they may be gone.
+    /// Valid until the next tick or rollback.
+    [[nodiscard]] std::span<const physics::ContactEvent> contacts() const noexcept {
+        return physics_.world.contacts();
+    }
+
     /// The closest body, other than those of the `ignore` entities, hit within `maxDistance`
     /// meters from `origin` along unit `direction`. Fails unless `origin` is finite,
     /// `direction` a unit vector and `maxDistance` finite and non-negative.

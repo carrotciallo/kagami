@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 // World::Impl, Collider::Impl and the Jolt conversions shared by the sources of this module.
+#include "contacts.hpp"
 #include "job_adapter.hpp"
 #include "jolt.hpp"
 #include "layers.hpp"
@@ -66,6 +67,18 @@ public:
     std::optional<Surface> surface;
 };
 
+/// The surface of the material slot at `subShape`, or none: the body's own surface applies.
+[[nodiscard]] inline std::optional<Surface> slotSurface(const JPH::Body& body,
+                                                        const JPH::SubShapeID& subShape) {
+    const JPH::PhysicsMaterial* material = body.GetShape()->GetMaterial(subShape);
+    if (material == JPH::PhysicsMaterial::sDefault.GetPtr()) {
+        return std::nullopt;
+    }
+    // Every other material comes from Collider::load().
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-static-cast-downcast): no RTTI in engine code.
+    return static_cast<const SurfaceMaterial*>(material)->surface;
+}
+
 struct Collider::Impl {
     JPH::RefConst<JPH::Shape> shape;
 };
@@ -114,6 +127,7 @@ struct World::Impl {
         system.Init(desc.maxBodies, 0, kMaxBodyPairs, kMaxContactConstraints, trees, treeFilter,
                     pairFilter);
         system.SetGravity(toJolt(desc.gravity));
+        system.SetContactListener(&contacts);
     }
 
     [[nodiscard]] std::uint8_t generationOf(std::uint32_t slot) const {
@@ -135,10 +149,14 @@ struct World::Impl {
         return joltId;
     }
 
-    /// Wakes the bodies overlapping `bounds`, in id order. A broadphase query's order depends on
-    /// the tree layout, and it tests boxes that the tree may have widened since they were last
-    /// fitted; a rebuild after rollback reproduces neither, so the bodies' own bounds decide.
-    void wakeAround(const JPH::AABox& bounds) {
+    /// Wakes the bodies in or just outside `bounds`, in id order: Jolt stops bodies up to the
+    /// speculative contact distance apart, so one may rest a hair above another. A broadphase
+    /// query's order depends on the tree layout, and it tests boxes that the tree may have widened
+    /// since they were last fitted; a rebuild after rollback reproduces neither, so the bodies' own
+    /// bounds decide.
+    void wakeAround(JPH::AABox bounds) {
+        bounds.ExpandBy(
+            JPH::Vec3::sReplicate(system.GetPhysicsSettings().mSpeculativeContactDistance));
         JPH::AllHitCollisionCollector<JPH::CollideShapeBodyCollector> hits;
         system.GetBroadPhaseQuery().CollideAABox(bounds, hits);
         const auto stale = std::ranges::remove_if(
@@ -267,6 +285,7 @@ struct World::Impl {
     /// saved state, so ids allocated after a rollback match the original run.
     std::vector<std::uint8_t> bodyGeneration;
     std::uint32_t bodyCount = 0;
+    Contacts contacts;
     /// Live bodies added or placed since the last step: their contact cache is invalidated and
     /// the characters touching them refresh before the next step. Part of the saved state:
     /// rebuilding the world re-adds every body.

@@ -89,7 +89,8 @@ Result<const physics::Collider*> CollisionLibrary::collider(const Guid& guid) {
             return named(**entry, surface.error());
         }
         slots.emplace_back(physics::Surface{.friction = (*surface)->friction,
-                                            .restitution = (*surface)->restitution});
+                                            .restitution = (*surface)->restitution,
+                                            .material = name});
     }
     auto loaded = physics::Collider::load(cooked->stream, slots);
     if (!loaded) {

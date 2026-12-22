@@ -266,6 +266,7 @@ add_test(NAME render_2d.unit COMMAND kagami_render_2d_tests)
 # --- physics -------------------------------------------------------------------------------------
 
 add_executable(kagami_physics_tests physics/physics_test.cpp physics/body_options_test.cpp
+    physics/contact_test.cpp
     physics/collider_test.cpp)
 target_link_libraries(kagami_physics_tests PRIVATE kagami::physics doctest::doctest_with_main)
 kagami_configure_target(kagami_physics_tests)
