@@ -344,7 +344,7 @@ UAX #14 line breaking.
 - The 36000-tick replay probe, extended with every new feature and a mid-session (`start.tick > 0`) `.krpl` round trip, matches every per-tick hash across 3 processes (rule 6).
 
 **Outcome (2026-12-23 — complete)**: every gate of [physics.md §9](./physics.md#9-gates) passes, with no new dependency.
-- P-replay covers every feature of the phase in 36,000 ticks and resumes from a snapshot at tick 32,400; sanitizer builds run 6,000 ticks.
+- P-replay covers every feature of the phase in 36,000 ticks and resumes from a snapshot at tick 32,400; sanitizer and MSVC Debug builds run 6,000 ticks.
 - P-perf: 1,000 dynamic boxes on a cooked mesh and 100 characters take 1.5 ms per step with 4 workers; events for every body add 9 %. The first measurement was 17 %; recording contacts without a lock fixed it.
 - The external audit found no critical defect. Fixed with regression tests: a resumed snapshot lost the surface names of contacts whose bodies were gone; extreme positions, speeds, factors and query arguments could reach Jolt's broad phase as infinities; MCP rounded world anchors of joints to single precision (3 mm at 100 km). Its smaller findings are fixed as well.
 

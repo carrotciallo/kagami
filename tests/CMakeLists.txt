@@ -309,13 +309,14 @@ kagami_configure_target(kagami_canonical_bench)
 # Replay gate (Phase 5b; P-replay of docs/physics.md §9): record a 10-minute (36000-tick) physics
 # session once, then replay it and its last tenth in three processes on the job system; each must
 # match the recorded per-tick hashes and print the same digests. Sanitizer builds, up to 60 times
-# slower, run 6000 ticks, which still hold every kind of edit.
+# slower, and MSVC Debug builds, which record only 170 ticks a second on a hosted runner, run 6000
+# ticks, which still hold every kind of edit.
 add_executable(kagami_replay_probe runtime/replay_probe.cpp)
 target_link_libraries(kagami_replay_probe PRIVATE kagami::runtime)
 kagami_configure_target(kagami_replay_probe)
 set(_kagami_session "${CMAKE_CURRENT_BINARY_DIR}/replay_session.krpl")
 set(_kagami_replay_ticks 36000)
-if(KAGAMI_SANITIZER)
+if(KAGAMI_SANITIZER OR (MSVC AND CMAKE_BUILD_TYPE STREQUAL "Debug"))
   set(_kagami_replay_ticks 6000)
 endif()
 add_test(NAME runtime.replay.record

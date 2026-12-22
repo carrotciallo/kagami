@@ -379,7 +379,7 @@ CPU only; every preset builds without warnings, and ASan and TSan run with Jolt'
 | P-character | sensors, moving bodies, two characters meeting, crouching under a beam, facing | enter and exit events arrive; characters do not interpenetrate more than 2 cm; the capsule grows only once there is room |
 | P-joint | a motorized hinge door and a slider platform carrying a character, 600 ticks | within 1 mm at the origin and at (100 km, 0, −100 km); limits hold within 1e-2 rad or m; removing any joint leaves the others bit-identical to a rebuild |
 | P-query | rays, sweeps and overlaps against brute force; a counting allocator | same hits in the same order, also after a rollback; no allocation |
-| P-replay | the 36,000-tick probe with every feature of this phase (6,000 ticks under sanitizers), and its last tenth as a session that starts at `tick > 0`, both through `.krpl` | every per-tick hash equal in 3 processes; the probe fails when a part of its scene stays idle |
+| P-replay | the 36,000-tick probe with every feature of this phase (6,000 ticks under sanitizers and in MSVC Debug builds), and its last tenth as a session that starts at `tick > 0`, both through `.krpl` | every per-tick hash equal in 3 processes; the probe fails when a part of its scene stays idle |
 | P-perf | 1,000 dynamic boxes on a cooked mesh, 100 characters, events on | `kagami_physics_bench`, run by hand on a release build: step time reported; events for every body add at most 10 % and do not change the simulation. Measured on a 24-thread desktop, 1,917 pairs per step: 1.52 ms with 4 workers and 9 % more with events, 3.4 to 4.0 ms and 7 % without workers |
 
 ## 10. Milestones
