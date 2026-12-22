@@ -834,19 +834,23 @@ static_assert(sizeof(SkyParams) <= kPushConstantSize);
 
 struct EncodeParams {
     UInt2 extent;
-    std::uint32_t hudless;
+    std::uint32_t hudless; ///< 0: black (menu-only frame).
     std::uint32_t target;
     std::uint32_t encoding; ///< kEncoding*
     std::uint32_t testPattern; ///< Nonzero: gray bands of 100/203/400/1000 cd/m².
+    std::uint32_t ui; ///< UIColorAndAlpha, premultiplied linear Rec.709 with 1.0 = paper white; 0: nothing to composite.
+    float paperWhiteNits;
 };
 
 static_assert(kIsGpuPod<EncodeParams>);
-static_assert(sizeof(EncodeParams) == 24 && alignof(EncodeParams) == 4);
+static_assert(sizeof(EncodeParams) == 32 && alignof(EncodeParams) == 4);
 static_assert(offsetof(EncodeParams, extent) == 0);
 static_assert(offsetof(EncodeParams, hudless) == 8);
 static_assert(offsetof(EncodeParams, target) == 12);
 static_assert(offsetof(EncodeParams, encoding) == 16);
 static_assert(offsetof(EncodeParams, testPattern) == 20);
+static_assert(offsetof(EncodeParams, ui) == 24);
+static_assert(offsetof(EncodeParams, paperWhiteNits) == 28);
 static_assert(sizeof(EncodeParams) <= kPushConstantSize);
 
 /// One camera-facing billboard of the particle draw (docs/rendering.md §9.3), sorted back to front.
@@ -1402,14 +1406,16 @@ inline constexpr std::array<reflect::FieldInfo, 3> kSkyParamsFields{{
 }};
 inline constexpr reflect::TypeInfo kSkyParamsInfo{.name = "SkyParams", .size = 16, .alignment = 8, .fields = kSkyParamsFields};
 
-inline constexpr std::array<reflect::FieldInfo, 5> kEncodeParamsFields{{
+inline constexpr std::array<reflect::FieldInfo, 7> kEncodeParamsFields{{
     {.name = "extent", .kind = reflect::FieldKind::UInt2, .offset = 0, .size = 8, .count = 0},
     {.name = "hudless", .kind = reflect::FieldKind::UInt32, .offset = 8, .size = 4, .count = 0},
     {.name = "target", .kind = reflect::FieldKind::UInt32, .offset = 12, .size = 4, .count = 0},
     {.name = "encoding", .kind = reflect::FieldKind::UInt32, .offset = 16, .size = 4, .count = 0},
     {.name = "testPattern", .kind = reflect::FieldKind::UInt32, .offset = 20, .size = 4, .count = 0},
+    {.name = "ui", .kind = reflect::FieldKind::UInt32, .offset = 24, .size = 4, .count = 0},
+    {.name = "paperWhiteNits", .kind = reflect::FieldKind::Float, .offset = 28, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kEncodeParamsInfo{.name = "EncodeParams", .size = 24, .alignment = 4, .fields = kEncodeParamsFields};
+inline constexpr reflect::TypeInfo kEncodeParamsInfo{.name = "EncodeParams", .size = 32, .alignment = 4, .fields = kEncodeParamsFields};
 
 inline constexpr std::array<reflect::FieldInfo, 6> kParticleRecordFields{{
     {.name = "position", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0},

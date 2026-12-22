@@ -7,14 +7,14 @@
 
 An experimental cross-platform 3D game engine (HD-2D planned for engine v2) written in **C++23** and **Slang**, built from the ground up around hardware ray tracing as the sole lighting truth, end-to-end GPU-driven execution on **Vulkan 1.4**, native wide-gamut HDR, and an agent-native **MCP** control plane.
 
-> **Early Development**: Kagami is built incrementally against strict automated gates ([docs/roadmap.md](./docs/roadmap.md)). Phases 0–7b are complete (through [Mirror-0](./docs/rfc/0001-mirror-0-review.md), physics & deterministic replay, MCP v1 & Luau scripting, full RT lighting / denoising / TAAU / HDR, and [geometry scaling & streaming](./docs/geometry.md)). **Phase 8** (text & UI; [docs/ui.md](./docs/ui.md)) is next.
+> **Early Development**: Kagami is built incrementally against strict automated gates ([docs/roadmap.md](./docs/roadmap.md)). Phases 0–7b are complete (through [Mirror-0](./docs/rfc/0001-mirror-0-review.md), physics & deterministic replay, MCP v1 & Luau scripting, full RT lighting / denoising / TAAU / HDR, and [geometry scaling & streaming](./docs/geometry.md)). **Phase 8** (text & UI; [docs/ui.md](./docs/ui.md)) is in progress.
 
 ### Current Capabilities
 
 - **Ray-traced Vulkan 1.4 renderer**: Mesh-shaded Visibility Buffer, ReSTIR DI, path-traced GI with a world-space radiance cache, specular GI, split-signal denoising, TAAU & dynamic resolution, extended BRDFs & RT refraction, physical sky, froxel fog (up to Ultra grid), and linear `Rec.2020` HDR (ACES 2.0 / AgX / scRGB / HDR10).
 - **Deterministic simulation & scripting**: Schema-driven archetype ECS, offline asset cooker with hot reload, double-precision cross-platform deterministic Jolt 3D physics with structural rollback and replay, sandboxed Luau scripting, and action-mapped input with gamepad backends.
 - **Agent-native MCP control plane**: Schema-generated, capability-scoped JSON-RPC tools over stdio, frame-boundary scene transactions, physics-validated semantic layout, and luminance perception.
-- **Text & 2D foundation (Phase 8 in progress)**: HarfBuzz + SheenBidi text shaping and an on-demand MSDF glyph atlas in `engine/render_2d`.
+- **Text & 2D foundation (Phase 8 in progress)**: HarfBuzz + SheenBidi text shaping, an on-demand MSDF glyph atlas and a mesh-shaded quad batcher in `engine/render_2d`; the UI is composited in linear light before the single output encoding.
 
 ---
 
@@ -70,7 +70,7 @@ L5  engine/agent_mcp      [done]         Schema-generated MCP tools, capability 
 L4  engine/runtime        [done]         Archetype ECS, cooked assets, hot reload, physics sync, replay, Luau, actions
  ↓
 L3  engine/renderer       [done]         VisBuffer, RT lighting, denoise/TAAU, HDR, cluster LOD, culling & streaming (HD-2D in v2)
-    engine/render_2d      [in progress]  Text shaping and on-demand MSDF glyph atlas; UI quad batcher next (sprites in v2)
+    engine/render_2d      [in progress]  Text shaping, on-demand MSDF glyph atlas, retained UI tree, UI quad batcher (sprites in v2)
  ↓
 L2  engine/render_graph   [done]         Multi-queue pass graph, barrier derivation, transient aliasing
  ↓

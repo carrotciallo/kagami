@@ -481,6 +481,17 @@ enum class DrtPreset : std::uint8_t {
 drtPreset(DrtPreset preset, DrtLook look, double displayPeakNits,
           const std::optional<color::RgbColorSpace>& displayPrimaries);
 
+/// Charter §13 stage 7 (docs/ui.md §2.1): records the UI into the frame graph. The renderer and
+/// render_2d are siblings, so the application connects them.
+struct OverlayRecorder {
+    /// `target` is UIColorAndAlpha, an RGBA16F color attachment of `extent` pixels with undefined
+    /// contents: the first pass clears it. Write premultiplied linear Rec.709, 1.0 = paper white.
+    /// Returns the target after its last write, or `target` itself when nothing was drawn.
+    Result<rg::TextureId> (*record)(void* context, rg::RenderGraph& graph, rg::TextureId target,
+                                    platform::Extent extent) = nullptr;
+    void* context = nullptr;
+};
+
 /// Where a frame goes. Without a swapchain, an offscreen target of `extent` is used.
 struct FrameTarget {
     rhi::SwapchainHandle swapchain;
@@ -492,6 +503,13 @@ struct FrameTarget {
     bool testPattern = false; ///< Encode gray bands of 100/203/400/1000 nits instead (A10).
     /// Null: ACES at the encoding's default, Sdr for SDR and Hdr1000Rec2020 otherwise.
     std::optional<DisplayTransform> displayTransform;
+    /// Composited over the scene in linear light before the encoding; null: no UI.
+    std::optional<OverlayRecorder> overlay;
+    /// Luminance of UI white on HDR10 and scRGB, cd/m². SDR UI white is code value 255.
+    float paperWhiteNits = 203.0F;
+    /// False: a menu-only frame, the overlay on black (docs/ui.md §2.3). FrameDesc is ignored, only
+    /// Readback::Display is available, and the next 3D frame resets its history.
+    bool scene3d = true;
 };
 
 struct PickHit {

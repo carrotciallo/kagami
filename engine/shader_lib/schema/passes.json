@@ -1494,7 +1494,8 @@
         },
         {
           "name": "hudless",
-          "type": "uint32"
+          "type": "uint32",
+          "doc": "0: black (menu-only frame)."
         },
         {
           "name": "target",
@@ -1509,6 +1510,15 @@
           "name": "testPattern",
           "type": "uint32",
           "doc": "Nonzero: gray bands of 100/203/400/1000 cd/m²."
+        },
+        {
+          "name": "ui",
+          "type": "uint32",
+          "doc": "UIColorAndAlpha, premultiplied linear Rec.709 with 1.0 = paper white; 0: nothing to composite."
+        },
+        {
+          "name": "paperWhiteNits",
+          "type": "float"
         }
       ]
     },

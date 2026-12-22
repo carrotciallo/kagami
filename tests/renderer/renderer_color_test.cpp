@@ -49,28 +49,6 @@ constexpr std::array<AcesReference, 9> kAcesReferences{{
     {{16.0F, 8.0F, 4.0F}, {251, 242, 236}, {719, 705, 688}},
 }};
 
-[[nodiscard]] std::array<int, 3> displayCode(const renderer::FrameReadback& r, std::uint32_t x,
-                                             std::uint32_t y) {
-    const std::uint32_t word = r.display[(std::size_t{y} * r.width) + x];
-    if (r.encoding == rhi::DisplayEncoding::Hdr10) {
-        return {static_cast<int>(word & 0x3FFU), static_cast<int>((word >> 10U) & 0x3FFU),
-                static_cast<int>((word >> 20U) & 0x3FFU)};
-    }
-    return {static_cast<int>(word & 0xFFU), static_cast<int>((word >> 8U) & 0xFFU),
-            static_cast<int>((word >> 16U) & 0xFFU)};
-}
-
-/// ST.2084 EOTF: 10-bit code -> cd/m^2.
-[[nodiscard]] double pqDecode(int code) {
-    constexpr double kM1 = 2610.0 / 16384.0;
-    constexpr double kM2 = 2523.0 / 4096.0 * 128.0;
-    constexpr double kC1 = 3424.0 / 4096.0;
-    constexpr double kC2 = 2413.0 / 4096.0 * 32.0;
-    constexpr double kC3 = 2392.0 / 4096.0 * 32.0;
-    const double e = std::pow(static_cast<double>(code) / 1023.0, 1.0 / kM2);
-    return 10000.0 * std::pow(std::max(e - kC1, 0.0) / (kC2 - (kC3 * e)), 1.0 / kM1);
-}
-
 /// Pixel centers of a 3x3 grid of 0.8 m quads at x, y in {-1, 0, 1}, seen from 3 m away.
 constexpr std::array<std::uint32_t, 3> kGridPixels{19, 48, 77};
 
@@ -112,24 +90,6 @@ struct GridOptions {
                             .encoding = options.encoding,
                             .readbacks = Readback::Display,
                             .displayTransform = options.transform});
-}
-
-/// ST.2084 inverse EOTF: cd/m^2 -> 10-bit code.
-[[nodiscard]] int pqEncode(double nits) {
-    constexpr double kM1 = 2610.0 / 16384.0;
-    constexpr double kM2 = 2523.0 / 4096.0 * 128.0;
-    constexpr double kC1 = 3424.0 / 4096.0;
-    constexpr double kC2 = 2413.0 / 4096.0 * 32.0;
-    constexpr double kC3 = 2392.0 / 4096.0 * 32.0;
-    const double y = std::pow(std::max(nits, 0.0) / 10000.0, kM1);
-    return static_cast<int>(
-        std::lround(1023.0 * std::pow((kC1 + (kC2 * y)) / (1.0 + (kC3 * y)), kM2)));
-}
-
-[[nodiscard]] int srgbEncode(double linear) {
-    const double v = std::clamp(linear, 0.0, 1.0);
-    const double encoded = v <= 0.0031308 ? 12.92 * v : (1.055 * std::pow(v, 1.0 / 2.4)) - 0.055;
-    return static_cast<int>(std::lround(255.0 * encoded));
 }
 
 } // namespace
@@ -195,18 +155,6 @@ TEST_CASE("A10: the HDR10 test pattern decodes to 100/203/400/1000 cd/m^2 within
         }
     }
 }
-
-namespace {
-
-/// Channel c (0..2) of an scRGB (RGBA16F) display pixel.
-[[nodiscard]] double scrgbAt(const renderer::FrameReadback& r, std::uint32_t x, std::uint32_t y,
-                             std::size_t c) {
-    const std::size_t word = (((std::size_t{y} * r.width) + x) * 2) + (c / 2);
-    const auto bits = static_cast<std::uint16_t>(r.display.at(word) >> ((c % 2) * 16));
-    return halfToDouble(bits);
-}
-
-} // namespace
 
 TEST_CASE("scRGB: the test pattern reads back as nits / 80 within 0.5 %" *
           doctest::test_suite("gpu-smoke")) {

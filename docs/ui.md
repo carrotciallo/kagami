@@ -45,8 +45,8 @@ through `render_graph` (L2), which both already use:
 // renderer.hpp
 struct OverlayRecorder {             // Stage 7, recorded into the renderer's frame graph.
     // Returns `target` after its last write, or `target` unchanged when nothing was drawn.
-    rg::TextureId (*record)(void* context, rg::RenderGraph& graph, rg::TextureId target,
-                            platform::Extent extent);
+    Result<rg::TextureId> (*record)(void* context, rg::RenderGraph& graph, rg::TextureId target,
+                                    platform::Extent extent);
     void* context = nullptr;
 };
 struct FrameTarget {
@@ -95,11 +95,12 @@ sRGB-space blending. Only coverage changes; colors still blend linearly.
 
 ### 2.3 Menu-only frames
 
-With `scene3d = false`, the renderer declares no stage 2–6 passes. Graph dead-pass culling then
-removes them, and `encodeMain` composites the UI over a clear `HUDless` of zero. Title and loading
-screens use this. Pure-2D gameplay (engine v2) follows the same path, which keeps Invariant 3
-open. The first 3D frame after menu-only frames sets `FrameDesc::resetHistory`, the same path a
-camera cut uses, so no stale temporal history is reprojected.
+With `scene3d = false`, the renderer declares no stage 2–6 passes, and `encodeMain` composites the
+UI over black. Only the encode pipeline has to be built, so a loading screen can show while the 3D
+pipelines still compile. Title and loading screens use this. Pure-2D gameplay (engine v2) follows the
+same path, which keeps Invariant 3 open. The renderer treats the first 3D frame after menu-only
+frames as if `FrameDesc::resetHistory` were set, the same path a camera cut uses, so no stale
+temporal history is reprojected.
 
 ### 2.4 Frame generation
 
@@ -115,9 +116,9 @@ One `UiQuad` per primitive (shader_lib, scalar layout, `static_assert` + reflect
 ```text
 UiQuad (48 B)
   float2 position; float2 size;        // pixels, top-left origin (Charter §4 screen space)
-  float2 uv0; float2 uv1;              // atlas or image rect
-  uint   color;                        // sRGB RGBA8, straight alpha; converted in the shader
-  uint   texture;                      // bindless index, or kNoTexture
+  float2 uv0; float2 uv1;              // atlas or image rect; rounded: uv0.x = corner radius
+  uint   color;                        // sRGB 0xRRGGBBAA, straight alpha; converted in the shader
+  uint   texture;                      // bindless index of an image or atlas page
   uint   kindClip;                     // kind | clip index << 8
   float  param;                        // kind-specific, see below
 ```
@@ -126,7 +127,7 @@ UiQuad (48 B)
 | :--- | :--- |
 | `solid` | unused |
 | `image` | unused |
-| `rounded` | corner radius; a negative value draws only a border of width `-param` |
+| `rounded` | border width inside the edge; 0 fills the shape |
 | `msdf` | MSDF pixel range in screen pixels |
 | `sdf` | outline or shadow: edge offset in pixels (the A-channel true SDF) |
 
@@ -141,10 +142,9 @@ fractional edges. Rounded rectangles use an exact SDF.
 ### 3.2 Pass
 
 `ui_quads` is one mesh-shader draw per frame. Each workgroup takes 32 quads and emits 128
-vertices and 64 triangles, so the RHI gains no vertex-input draw. Quads come from a per-frame
-upload ring by buffer device address. All textures are bindless, so the whole UI is one draw
-unless it exceeds the ring. The ring holds 65,536 quads *(calibrate)*, and more quads than that
-split into further draws. Dear ImGui's triangle lists (§7) use a second mesh shader in the same
+vertices and 64 triangles, so the RHI gains no vertex-input draw. Quads and clip rectangles come from
+one upload buffer per frame in flight by buffer device address; it grows to the largest frame. All
+textures are bindless, so the whole UI is one draw (up to 2,097,120 quads, the mesh-workgroup limit). Dear ImGui's triangle lists (§7) use a second mesh shader in the same
 pass with 42 triangles per workgroup.
 
 ### 3.3 Images
@@ -324,7 +324,7 @@ a private headless compositor, never the live desktop.
 
 | Gate | Test | Pass |
 | :--- | :--- | :--- |
-| G-compose | UI test card (solid colors, a gray ramp image, 25/50/75% alpha, white at alpha 1) over a 3D frame, SDR, HDR10 and scRGB readbacks | matches a CPU linear-light composite within 1 code value (8-bit SDR, 10-bit PQ) or 1e-3 (scRGB); white at alpha 1 decodes to `paperWhiteNits` ± 1 %; blending encoded values fails the test by construction |
+| G-compose | UI test card (solid colors, a gray ramp image, 25/50/75% alpha, white at alpha 1) over a 3D frame, SDR, HDR10 and scRGB readbacks | matches a CPU linear-light composite within 1 code value (8-bit SDR, 10-bit PQ) or 1e-3 of one plus the brightest input (scRGB; 3e-3 for sRGB image pixels, the sampler's decode precision); white at alpha 1 decodes to `paperWhiteNits` ± 1 %; blending encoded values fails the test by construction |
 | G-text | Latin 12/16/32 px, CJK 12/14/24 px, Arabic, Hebrew, mixed-direction paragraphs | geometry: without the coverage remap, FLIP ≤ 0.05 *(calibrate)* against a CPU 16×16-supersampled rasterization of the `hb-draw` outlines, blended linearly; weight: with the remap, mean stem coverage within 5 % of the same reference blended in sRGB space |
 | G-layout | paragraph layout and UAX #14 | `LineBreakTest.txt` passes; bidi line reorder cases; caret and hit-test round trips |
 | G-ime | mock compositor with `zwp_text_input_manager_v3` sending preedit, commit and delete sequences; headless sway with a scripted `input-method-v2` client when available; IMM32 under Wine with injected `WM_IME_*` messages (§5.3) | field contents and caret match the expected sequence; cursor rectangle and surrounding text are sent; the live Hyprland check is opt-in |

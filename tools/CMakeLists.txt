@@ -19,6 +19,7 @@ set(KAGAMI_SCHEMAS
     engine/shader_lib/schema/aces.json
     engine/shader_lib/schema/scene.json
     engine/shader_lib/schema/passes.json
+    engine/shader_lib/schema/ui.json
     engine/runtime/schema/components.json
     engine/runtime/schema/cooked.json
     CACHE INTERNAL "Schema files, relative to the source root")
