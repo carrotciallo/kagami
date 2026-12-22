@@ -225,7 +225,7 @@ DiSample followEmitter(FrameConstants* frame, DiSample s)
     float b2 = dot(cross(e1, d), n) * scale;
     s.point = t.p0 + (t.p1 - t.p0) * b1 + (t.p2 - t.p0) * b2;
     float side = dot(unpackOctahedral(s.normal), n) < 0.0 ? -1.0 : 1.0;
-    s.normal = packOctahedral(side * normalize(cross(t.p1 - t.p0, t.p2 - t.p0)));
+    s.normal = packEmitterNormal(frame, record.instance, side * normalize(cross(t.p1 - t.p0, t.p2 - t.p0)));
     return s;
 }
 
