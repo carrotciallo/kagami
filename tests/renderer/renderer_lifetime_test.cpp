@@ -702,4 +702,31 @@ TEST_CASE("Both frame slots take a rebuilt emitter table" * doctest::test_suite(
     CHECK(after[0][1] == doctest::Approx(after[1][1]).epsilon(0.2));
 }
 
+TEST_CASE("#231: TLAS growth on every frame fits the acceleration-structure slots" *
+          doctest::test_suite("gpu-smoke")) {
+    // The slot array is as small as the lowest driver limit, and a replaced TLAS holds its slot
+    // until the GPU has finished with it. Doubling the instance count each frame, without waiting
+    // in between, replaces both structures of a frame slot as often as growth can.
+    constexpr std::size_t kMaxInstances = 16384;
+    const RendererFixture f;
+    const renderer::Placement at = placeAt({});
+    const std::vector<renderer::InstanceDesc> instances(
+        kMaxInstances, renderer::InstanceDesc{.mesh = f.addMesh(makeQuad()),
+                                              .material = f.addMaterial({}),
+                                              .current = at,
+                                              .previous = at});
+    const auto camera = cameraAt({0.0, 0.0, 2.0});
+    for (std::size_t count = 1; count <= kMaxInstances; count *= 2) {
+        CAPTURE(count);
+        unwrap(f.device->beginFrame(), "beginFrame");
+        unwrap(f.renderer->renderFrame({.camera = camera,
+                                        .previousCamera = camera,
+                                        .instances = std::span(instances).first(count)},
+                                       {.extent = kExtent}),
+               "renderFrame");
+    }
+    unwrap(f.device->waitIdle(), "finish the growth frames");
+    requireCleanValidation(*f.device);
+}
+
 } // namespace kagami::test
