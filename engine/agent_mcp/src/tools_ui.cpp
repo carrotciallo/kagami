@@ -97,6 +97,9 @@ ToolOutput Session::activateUi(const ToolCall& call) const {
     if (!id) {
         return toolError("ui_activate needs the id of a node");
     }
+    if (targets_.world->transactionOpen()) {
+        return toolError("a rollback could not undo UI input; commit or roll back first");
+    }
     if (auto activated = targets_.ui->activate(*id); !activated) {
         return toolError(activated.error().message);
     }

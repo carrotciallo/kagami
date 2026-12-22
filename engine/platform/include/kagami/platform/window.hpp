@@ -68,6 +68,7 @@ struct TextInputRect {
     std::int32_t y = 0;
     std::int32_t width = 0;
     std::int32_t height = 0;
+    friend bool operator==(const TextInputRect&, const TextInputRect&) = default;
 };
 
 struct TextInputState {
@@ -76,6 +77,7 @@ struct TextInputState {
     TextInputPurpose purpose = TextInputPurpose::Normal;
     std::string surroundingText;
     std::uint32_t caret = 0; ///< Byte offset in surroundingText.
+    friend bool operator==(const TextInputState&, const TextInputState&) = default;
 };
 
 class Window {

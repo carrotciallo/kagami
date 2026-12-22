@@ -74,18 +74,25 @@ Result<void> DebugOverlay::Impl::createPipeline(std::string_view shaderDirectory
     return {};
 }
 
+void DebugOverlay::Impl::releaseTextures(const ImDrawData& data) {
+    for (ImTextureData* texture : *data.Textures) {
+        if (texture->Status != ImTextureStatus_WantDestroy) {
+            continue;
+        }
+        if (const auto it = textures.find(texture->UniqueID); it != textures.end()) {
+            device->destroyTexture(it->second.handle);
+            textures.erase(it);
+        }
+        texture->SetTexID(ImTextureID_Invalid);
+        texture->SetStatus(ImTextureStatus_Destroyed);
+    }
+}
+
 Result<std::uint64_t> DebugOverlay::Impl::updateTextures(const ImDrawData& data) {
     std::uint64_t bytes = 0;
     for (ImTextureData* texture : *data.Textures) {
         KAGAMI_ASSERT(texture->Format == ImTextureFormat_RGBA32, "unexpected texture format");
-        if (texture->Status == ImTextureStatus_WantDestroy) {
-            const auto it = textures.find(texture->UniqueID);
-            KAGAMI_ASSERT(it != textures.end(), "destroying an unknown texture");
-            device->destroyTexture(it->second.handle);
-            textures.erase(it);
-            texture->SetTexID(ImTextureID_Invalid);
-            texture->SetStatus(ImTextureStatus_Destroyed);
-        } else if (texture->Status == ImTextureStatus_WantCreate) {
+        if (texture->Status == ImTextureStatus_WantCreate) {
             auto created = device->createTexture(rhi::TextureDesc{
                 .width = static_cast<std::uint32_t>(texture->Width),
                 .height = static_cast<std::uint32_t>(texture->Height),
@@ -195,6 +202,7 @@ Result<rg::TextureId> DebugOverlay::record(rg::RenderGraph& graph, rg::TextureId
     impl_->bind();
     ImGui::Render();
     const ImDrawData& data = *ImGui::GetDrawData();
+    impl_->releaseTextures(data); // Also when nothing shows.
     if (data.TotalIdxCount == 0) {
         return target;
     }

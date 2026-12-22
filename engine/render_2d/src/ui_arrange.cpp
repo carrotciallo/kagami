@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "ui_internal.hpp"
 
+#include <kagami/core/assert.hpp>
+
 #include <algorithm>
 #include <cmath>
 #include <ranges>
@@ -101,18 +103,19 @@ UiTree::Impl::Origin UiTree::Impl::textOrigin(const UiNodeRecord& node) const {
     return {node.pixels.x + inset, node.pixels.y + inset - node.textScroll};
 }
 
-void UiTree::Impl::visitLayout(UiNodeId id, UiRect logical, UiRect clip, bool rescale) {
+void UiTree::Impl::visitLayout(UiNodeId id, UiRect logical, UiRect clip) {
     std::vector pending{Placement{id, logical, clip}};
     while (!pending.empty()) {
         const auto entry = pending.back();
         pending.pop_back();
-        arrange(entry, rescale, pending);
+        arrange(entry, pending);
     }
 }
 
-void UiTree::Impl::arrange(Placement entry, bool rescale, std::vector<Placement>& pending) {
+void UiTree::Impl::arrange(Placement entry, std::vector<Placement>& pending) {
     auto& node = *nodes.get(entry.id);
-    if (!rescale && !node.dirty && node.logical == entry.logical && node.clip == entry.clip) {
+    if (node.laidOutScale == viewport.scale && !node.dirty && node.logical == entry.logical &&
+        node.clip == entry.clip) {
         return;
     }
     ++visits;
@@ -120,6 +123,7 @@ void UiTree::Impl::arrange(Placement entry, bool rescale, std::vector<Placement>
     node.pixels = snapUiRect(entry.logical, static_cast<float>(viewport.scale));
     node.clip = entry.clip;
     node.dirty = false;
+    node.laidOutScale = viewport.scale;
     node.laidOut.clear();
     const auto kind = node.desc.kind;
     if (uiShowsText(node.desc)) {
@@ -293,7 +297,7 @@ void UiTree::Impl::placeFlow(UiNodeRecord& node, UiRect childClip,
 }
 
 void UiTree::layout(platform::ResizeEvent viewport) {
-    const bool rescale = viewport.scale != impl_->viewport.scale;
+    KAGAMI_ASSERT(viewport.scale > 0.0, "content scale must be positive");
     impl_->viewport = viewport;
     impl_->visits = 0;
     if (!impl_->root.isValid()) {
@@ -302,8 +306,7 @@ void UiTree::layout(platform::ResizeEvent viewport) {
     const auto width = static_cast<float>(viewport.width);
     const auto height = static_cast<float>(viewport.height);
     const auto scale = static_cast<float>(viewport.scale);
-    impl_->visitLayout(impl_->root, {0, 0, width / scale, height / scale}, {0, 0, width, height},
-                       rescale);
+    impl_->visitLayout(impl_->root, {0, 0, width / scale, height / scale}, {0, 0, width, height});
 }
 
 std::optional<UiRect> UiTree::rect(UiNodeId id) const {

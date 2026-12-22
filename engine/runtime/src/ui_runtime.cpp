@@ -155,7 +155,16 @@ void UiRuntime::collect(std::uint64_t timestampNs) {
 }
 
 bool UiRuntime::push(ActionMapper& mapper, const platform::WindowEvent& event) {
-    const bool consumed = tree_.route(event.payload);
+    bool consumed = tree_.route(event.payload);
+    if (const auto* key = std::get_if<platform::KeyEvent>(&event.payload)) {
+        if (!key->pressed) {
+            consumed = consumedKeys_.erase(key->key) != 0;
+        } else if (consumed) {
+            consumedKeys_.insert(key->key);
+        } else {
+            consumedKeys_.erase(key->key);
+        }
+    }
     collect(event.timestampNs);
     if (!consumed) {
         mapper.push(event);

@@ -314,6 +314,8 @@ TEST_CASE("UI quads: fractional edges, clips and rounded corners cover their exa
     batcher->clear();
     batcher->solid({10.25F, 20.5F, 30.5F, 0.4F}, kWhite); // Thinner than a pixel.
     batcher->solid({10.3F, 40.7F, 20.6F, 17.9F}, kWhite);
+    batcher->solid({60.5F, 10.0F, 0.0F, 20.0F}, kWhite); // Empty: nothing shows.
+    batcher->rounded({70.5F, 50.5F, 0.0F, 0.0F}, 4.0F, kWhite);
     CHECK(area() == doctest::Approx((30.5 * 0.4) + (20.6 * 17.9)).epsilon(1e-3));
 
     batcher->clear();
@@ -406,6 +408,11 @@ TEST_CASE("Menu-only frames reject scene readbacks and unusable paper white") {
                     .has_value());
     CHECK_FALSE(
         f.renderer->renderFrame({}, {.extent = kExtent, .paperWhiteNits = 0.0F, .scene3d = false})
+            .has_value());
+    CHECK_FALSE(
+        f.renderer
+            ->renderFrame(
+                {}, {.extent = kExtent, .overlay = renderer::OverlayRecorder{}, .scene3d = false})
             .has_value());
 }
 

@@ -28,6 +28,7 @@ struct UiNodeRecord {
         UiLayoutChild size;
     };
     Measured measured;
+    double laidOutScale = 0.0; ///< Content scale of `pixels` and `paragraph`.
     bool dirty = true;
 };
 
@@ -61,8 +62,8 @@ struct UiTree::Impl {
         UiRect clip;
     };
 
-    void visitLayout(UiNodeId id, UiRect logical, UiRect clip, bool rescale);
-    void arrange(Placement entry, bool rescale, std::vector<Placement>& pending);
+    void visitLayout(UiNodeId id, UiRect logical, UiRect clip);
+    void arrange(Placement entry, std::vector<Placement>& pending);
     static void placeList(UiNodeRecord& node, UiRect childClip, std::vector<Placement>& pending);
     void placeFlow(UiNodeRecord& node, UiRect childClip, std::vector<Placement>& pending);
     /// The logical size a node asks for with `available` width: its own, or else that of its text

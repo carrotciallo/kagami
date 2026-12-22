@@ -25,6 +25,24 @@ struct ByteRange {
     std::uint32_t end;
 };
 
+std::uint32_t previousCharacter(std::string_view text, std::uint32_t at) {
+    at -= std::min(at, 1U);
+    while (at > 0 && continuation(text[at])) {
+        --at;
+    }
+    return at;
+}
+
+std::uint32_t nextCharacter(std::string_view text, std::uint32_t at) {
+    const auto size = static_cast<std::uint32_t>(text.size());
+    at = std::min(at + 1, size);
+    while (at < size && continuation(text[at])) {
+        ++at;
+    }
+    return at;
+}
+
+/// The caret stops around `caret`.
 ByteRange adjacent(const TextLayout& layout, std::uint32_t caret, std::uint32_t length) {
     ByteRange range{0, length};
     for (const auto& line : layout.lines) {
@@ -196,9 +214,13 @@ bool UiTextField::key(platform::KeyCode key, const TextLayout& layout) {
     using platform::KeyCode;
     if (key == KeyCode::Backspace || key == KeyCode::Delete) {
         if (preedit_.utf8.empty()) {
-            const auto range = adjacent(layout, toDisplay(caret_), shownSize(text_));
-            const auto begin = key == KeyCode::Backspace ? fromDisplay(range.begin) : caret_;
-            const auto end = key == KeyCode::Delete ? fromDisplay(range.end) : caret_;
+            auto range = ByteRange{previousCharacter(text_, caret_), nextCharacter(text_, caret_)};
+            if (!layout.lines.empty()) {
+                const auto shown = adjacent(layout, toDisplay(caret_), shownSize(text_));
+                range = {fromDisplay(shown.begin), fromDisplay(shown.end)};
+            }
+            const auto begin = key == KeyCode::Backspace ? range.begin : caret_;
+            const auto end = key == KeyCode::Delete ? range.end : caret_;
             text_.erase(begin, end - begin);
             caret_ = begin;
             affinity_ = CaretAffinity::Downstream;

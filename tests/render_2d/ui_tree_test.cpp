@@ -121,6 +121,31 @@ TEST_CASE("UI tree virtualizes list rows and clips hit testing at the viewport")
     CHECK_FALSE(tree.rect(rows.front()));
 }
 
+TEST_CASE("UI list rows out of view follow a scale change when they return") {
+    const ui::FontLibrary fonts;
+    ui::UiTree tree(fonts, {}, 110);
+    const auto root = tree.add({}, {.id = "root"}).value();
+    // Larger than the window at both scales, so neither the clip nor the logical rows change.
+    const auto list = tree.add(root, {.kind = ui::UiKind::List,
+                                      .id = "list",
+                                      .style = {.absolute = ui::UiRect{0, 0, 200, 200}},
+                                      .rowHeight = 12})
+                          .value();
+    const auto row = tree.add(list, box("0", 50, 12, ui::UiKind::Button)).value();
+    for (int i = 1; i < 100; ++i) {
+        REQUIRE(tree.add(list, box(std::to_string(i), 50, 12, ui::UiKind::Button)));
+    }
+    const auto height = [&] { return tree.rect(row).value_or(ui::UiRect{}).height; };
+    tree.layout({100, 100, 1});
+    CHECK(height() == 12);
+    CHECK(tree.setScroll(list, 80 * 12));
+    tree.layout({100, 100, 1});
+    tree.layout({100, 100, 2});
+    CHECK(tree.setScroll(list, 0));
+    tree.layout({100, 100, 2});
+    CHECK(height() == 24);
+}
+
 TEST_CASE("UI tree hands framebuffer caret state to its caller and commits CJK once") {
     ui::FontLibrary fonts;
     const std::array chain{font(fonts)};

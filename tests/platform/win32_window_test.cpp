@@ -169,3 +169,28 @@ TEST_CASE("Win32 IME commits once and reports preedit cursors as UTF-8 bytes") {
               return text != nullptr && text->utf8[0] == 'a';
           }) == 1);
 }
+
+TEST_CASE("Win32 password fields take typed characters and no composition") {
+    using namespace kagami::platform;
+    const MockImeReader reader;
+    auto window = makeWindow("kagami win32 password test");
+    window->setTextInput({.enabled = true,
+                          .cursorRect = {},
+                          .purpose = TextInputPurpose::Password,
+                          .surroundingText = {},
+                          .caret = 0});
+    const auto hwnd = static_cast<HWND>(window->nativeHandle().surface);
+    CHECK(SendMessageW(hwnd, WM_IME_STARTCOMPOSITION, 0, 0) == 0);
+    CHECK(SendMessageW(hwnd, WM_IME_COMPOSITION, 0, GCS_RESULTSTR | GCS_COMPSTR) == 0);
+    CHECK(SendMessageW(hwnd, WM_IME_ENDCOMPOSITION, 0, 0) == 0);
+    CHECK(SendMessageW(hwnd, WM_CHAR, L'a', 0) == 0);
+
+    std::vector<WindowEvent> events;
+    REQUIRE(window->pollEvents(events).has_value());
+    CHECK(std::ranges::none_of(events, [](const auto& event) {
+        return std::holds_alternative<TextInputEvent>(event.payload);
+    }));
+    CHECK(std::ranges::count_if(events, [](const auto& event) {
+              return std::holds_alternative<TextEvent>(event.payload);
+          }) == 1);
+}

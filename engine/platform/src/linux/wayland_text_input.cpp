@@ -103,6 +103,11 @@ void WaylandWindow::destroyTextInput() noexcept {
 }
 
 void WaylandWindow::setTextInput(const TextInputState& state) {
+    // An unchanged commit could make an input method answer with a `done` whose event leads here
+    // again.
+    if (state == textInputState_) {
+        return;
+    }
     textInputState_ = state;
     textInputDirty_ = true;
     syncTextInput();
@@ -183,8 +188,10 @@ void WaylandWindow::onTextInputDone(std::uint32_t serial) {
     if (batch.commit) {
         push(TextInputEvent{std::move(*batch.commit)});
     }
-    textInputHasPreedit_ = !batch.preedit.utf8.empty();
-    push(TextInputEvent{std::move(batch.preedit)});
+    const bool hasPreedit = !batch.preedit.utf8.empty();
+    if (std::exchange(textInputHasPreedit_, hasPreedit) || hasPreedit) {
+        push(TextInputEvent{std::move(batch.preedit)});
+    }
     syncTextInput();
 }
 

@@ -59,6 +59,8 @@ private:
     render_2d::UiTree tree_;
     std::set<std::string> missingKeys_;
     std::vector<Pending> pending_;
+    /// Presses the UI took: their releases stay from gameplay too, and no others.
+    std::set<platform::KeyCode> consumedKeys_;
     std::set<std::pair<std::uint32_t, platform::GamepadButton>> consumedPadButtons_;
 };
 
