@@ -38,7 +38,7 @@ void Renderer::Impl::addToSignals(rg::PassBuilder& pass) {
     pass.read(ids.signals[3], rg::Access::StorageRead, kCompute);
     ids.signals[0] = pass.write(ids.signals[0], rg::Access::StorageWrite, kCompute);
     ids.signals[1] = pass.write(ids.signals[1], rg::Access::StorageWrite, kCompute);
-    // Emission w: rays that met a moving instance mark the pixel (markDynamic, signals.slang).
+    // Emission w: rays that met a moving instance mark the pixel (markSignal, signals.slang).
     ids.signals[4] = pass.write(ids.signals[4], rg::Access::StorageWrite, kCompute);
 }
 
@@ -404,12 +404,15 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     declareCullStats(slot);
     declareSky();
     dynamicAgeValid = false;
+    const bool resetDenoiser = resetFilters || !denoiserValid || !diHistoryValid;
+    framesSinceReset =
+        temporal && resetDenoiser ? 0 : std::min(framesSinceReset + 1, kDenoiserWarmFrames);
     if (temporal) {
         importDenoiser();
     }
     declareLighting(converge); // declareIndirectLighting declares the fog passes.
     if (temporal) {
-        declareDenoiser(resetFilters || !denoiserValid || !diHistoryValid);
+        declareDenoiser(resetDenoiser);
         declareRayReconstruction(frame.camera, resetFilters);
     } else {
         declareAccumulation(frame);

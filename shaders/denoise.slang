@@ -447,7 +447,7 @@ void dnDynamicMain(uint3 id : SV_DispatchThreadID)
             int2 q = int2(id.xy) + int2(dx, dy);
             if (all(q >= 0) && all(q < extent))
             {
-                marked = max(marked, gStorageTextures[p.emission][uint2(q)].a);
+                marked = max(marked, signalMarked(p.emission, uint2(q), kSignalDynamic) ? 1.0 : 0.0);
             }
         }
     }

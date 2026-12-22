@@ -49,12 +49,19 @@ void addDirect(SignalSlots s, uint2 pixel, float3 value, float exposure)
     gStorageTextures[s.direct][pixel] = float4(min(value * exposure / albedo, float3(kMaxSignal)), 0.0);
 }
 
-// Marks the pixel's lighting as changing through a moving instance (SignalSlots::emission w): the
-// denoiser keeps its histories responsive there (docs/rendering.md §6.2).
-void markDynamic(SignalSlots s, uint2 pixel)
+// Marks for the denoiser (docs/rendering.md §6.2), a bit set in SignalSlots::emission w.
+static const uint kSignalDynamic = 1;  // A ray met a moving instance: histories stay responsive.
+static const uint kSignalMirrored = 2; // A glossy reflection shows a mirror, whose own image is noisy.
+
+void markSignal(SignalSlots s, uint2 pixel, uint mark)
 {
     float4 e = gStorageTextures[s.emission][pixel];
-    gStorageTextures[s.emission][pixel] = float4(e.rgb, 1.0);
+    gStorageTextures[s.emission][pixel] = float4(e.rgb, float(uint(e.a) | mark));
+}
+
+bool signalMarked(uint emission, uint2 pixel, uint mark)
+{
+    return (uint(gStorageTextures[emission][pixel].a) & mark) != 0;
 }
 
 // Remodulated radiance (not exposed back): diffuse * diffuseAlbedo + specular * specularAlbedo +

@@ -30,6 +30,11 @@ constexpr std::uint32_t kTrainingTile = 8;
 constexpr std::uint32_t kColdTrainingTile = 4;
 constexpr std::uint32_t kColdCacheFrames = 8;
 
+// The first kWarmGiFrames frames after a denoiser reset trace kWarmGiRays rays per pixel instead of
+// one (GiRate::Full): the filter has no history yet to average.
+constexpr std::uint32_t kWarmGiRays = 2;
+constexpr std::uint32_t kWarmGiFrames = 4;
+
 // gi_trace launches 8x4 threads, over pixels or sparse cells.
 constexpr std::array<std::uint32_t, 2> giDispatch(std::uint32_t width, std::uint32_t height) {
     return {(width + 7) / 8, (height + 3) / 4};
@@ -77,12 +82,13 @@ void Renderer::Impl::declareGlassQueue(std::uint64_t entries) {
                         .category = rhi::MemoryCategory::TransientTargets,
                         .debugName = "gi_glass_queue"});
     auto pass =
-        graph.addPass("gi_glass_reset", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
-            c.commands().fillBuffer(c.buffer(ids.giGlassArgs), 0, sizeof(std::uint32_t), 0);
-            c.commands().fillBuffer(c.buffer(ids.giGlassArgs), sizeof(std::uint32_t),
-                                    2 * sizeof(std::uint32_t), 1);
-            c.commands().fillBuffer(c.buffer(ids.giGlassQueue), 0, sizeof(std::uint32_t), 0);
-        });
+        graph.addPass("gi_glass_reset", rhi::QueueType::Graphics,
+                      [args = ids.giGlassArgs, queue = ids.giGlassQueue](rg::PassContext& c) {
+                          c.commands().fillBuffer(c.buffer(args), 0, sizeof(std::uint32_t), 0);
+                          c.commands().fillBuffer(c.buffer(args), sizeof(std::uint32_t),
+                                                  2 * sizeof(std::uint32_t), 1);
+                          c.commands().fillBuffer(c.buffer(queue), 0, sizeof(std::uint32_t), 0);
+                      });
     ids.giGlassArgs = pass.write(ids.giGlassArgs, rg::Access::TransferDst);
     ids.giGlassQueue = pass.write(ids.giGlassQueue, rg::Access::TransferDst);
 }
@@ -96,20 +102,24 @@ bool Renderer::Impl::giDeposits() const {
 // With transmissive instances, gi_trace runs the opaque kernel and queues the pixels whose ray
 // hits a dielectric; gi_trace_glass follows those through the interfaces (§5.2). The glass
 // kernel's registers would otherwise cost every pixel of the frame.
-void Renderer::Impl::declareGiFull() {
+void Renderer::Impl::declareGiRay(std::uint32_t ray, std::uint32_t rays) {
     const auto giGroups = giDispatch(frameExtent.width, frameExtent.height);
     const bool glass = lighting.giTraceGlass.isValid();
     if (glass) {
         declareGlassQueue(std::uint64_t{allocExtent.width} * allocExtent.height);
     }
-    const auto params = [this, glass](rg::PassContext& c) {
+    // By value: every ray of the frame has its own queue.
+    const auto params = [this, glass, ray, rays, args = ids.giGlassArgs,
+                         queue = ids.giGlassQueue](rg::PassContext& c) {
         return gpu::GiTraceParams{
             .frame = frameAddress,
             .gbuffer = gbufferSlots(c),
             .signals = signalSlots(c),
             .cacheStaging = giDeposits() ? device->bufferAddress(c.buffer(ids.cacheStaging)) : 0,
-            .glassArgs = glass ? device->bufferAddress(c.buffer(ids.giGlassArgs)) : 0,
-            .glassQueue = glass ? device->bufferAddress(c.buffer(ids.giGlassQueue)) : 0};
+            .glassArgs = glass ? device->bufferAddress(c.buffer(args)) : 0,
+            .glassQueue = glass ? device->bufferAddress(c.buffer(queue)) : 0,
+            .ray = ray,
+            .share = 1.0F / static_cast<float>(rays)};
     };
     const auto declareTrace = [&](rg::PassBuilder& pass) {
         readShading(pass);
@@ -133,14 +143,21 @@ void Renderer::Impl::declareGiFull() {
     }
     if (glass) {
         auto pass = graph.addPass("gi_trace_glass", rhi::QueueType::Graphics,
-                                  [this, params](rg::PassContext& c) {
+                                  [this, params, args = ids.giGlassArgs](rg::PassContext& c) {
                                       c.commands().bindPipeline(lighting.giTraceGlass);
                                       c.commands().pushConstants(params(c));
-                                      c.commands().dispatchIndirect(c.buffer(ids.giGlassArgs), 0);
+                                      c.commands().dispatchIndirect(c.buffer(args), 0);
                                   });
         declareTrace(pass);
         pass.read(ids.giGlassArgs, rg::Access::IndirectRead);
         pass.read(ids.giGlassQueue, rg::Access::StorageRead, kCompute);
+    }
+}
+
+void Renderer::Impl::declareGiFull() {
+    const std::uint32_t rays = framesSinceReset < kWarmGiFrames ? kWarmGiRays : 1;
+    for (std::uint32_t ray = 0; ray < rays; ++ray) {
+        declareGiRay(ray, rays);
     }
 }
 
@@ -181,7 +198,7 @@ void Renderer::Impl::declareGiSparse() {
         ids.radianceCache = pass.write(ids.radianceCache, rg::Access::StorageWrite, kCompute);
         ids.cacheStaging = pass.write(ids.cacheStaging, rg::Access::StorageWrite, kCompute);
         ids.giSamples = pass.write(ids.giSamples, rg::Access::StorageWrite, kCompute);
-        // Marks receivers whose ray hit a moving instance (markDynamic).
+        // Marks receivers whose ray hit a moving instance (markSignal).
         ids.signals[4] = pass.write(ids.signals[4], rg::Access::StorageWrite, kCompute);
     };
     {

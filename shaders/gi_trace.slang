@@ -2,8 +2,9 @@
 // Indirect light (docs/rendering.md §5.2): every pixel traces one ray, cosine-distributed or, for a
 // share set by a glossy base lobe's albedo, a visible-normal reflection of that lobe; the hit's
 // radiance towards the pixel is one NEE sample plus vertexIndirect, with no emission (ReSTIR DI
-// owns the emitters, §4.1). The radiance cache ends the path and the denoiser accumulates it; no
-// sample is reused across frames or pixels.
+// owns the emitters, §4.1). After a denoiser reset two dispatches of half weight run. The radiance
+// cache ends the path and the denoiser accumulates it; no sample is reused across frames or
+// pixels.
 // The sparse entry points (§5.2.1) run the same estimator on one pixel per cell and leave the
 // shading to gi_upsample.
 
@@ -177,7 +178,7 @@ void giTrace<let kGlass : bool>(uint2 pixel)
     {
         return;
     }
-    Random random = Random(pixel, frame.frameIndex, 7);
+    Random random = Random(pixel, frame.frameIndex, 7 + (gParams.ray << 8));
     BsdfLobes gi = indirectLobes(r);
     float pGlossy = glossyShare(r, gi);
     GiRay ray = traceGi<kGlass>(frame, r, gi, pGlossy, gParams.cacheStaging, random);
@@ -188,9 +189,11 @@ void giTrace<let kGlass : bool>(uint2 pixel)
     }
     if (ray.moving)
     {
-        markDynamic(gParams.signals, pixel);
+        markSignal(gParams.signals, pixel, kSignalDynamic);
     }
     BsdfValue value = reflectGi(frame, r, gi, pGlossy, ray, random);
+    value.diffuse *= gParams.share;
+    value.specular *= gParams.share;
     float distance = ray.hit ? length(ray.position - r.position) : kMaxHitDistance;
     addDiffuse(gParams.signals, pixel, value.diffuse, distance, frame.exposure);
     addSpecular(gParams.signals, pixel, value.specular, distance, frame.exposure);
@@ -221,7 +224,7 @@ void giTraceSparse<let kGlass : bool>(uint2 cell)
     }
     if (ray.moving)
     {
-        markDynamic(gSparse.signals, pixel);
+        markSignal(gSparse.signals, pixel, kSignalDynamic);
     }
     BsdfValue value = reflectGi(frame, r, gi, pGlossy, ray, random);
     if (any(value.diffuse + value.specular > 0.0))

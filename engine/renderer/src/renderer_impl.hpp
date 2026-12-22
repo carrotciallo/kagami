@@ -270,7 +270,8 @@ struct Renderer::Impl {
     platform::Extent rrExtent{};
     platform::Extent denoiserExtent;
     bool denoiserValid = false;
-    std::uint32_t framesSinceReset = 0; ///< Of the denoiser; stops where its warm-up ends.
+    /// Of the denoiser, up to kDenoiserWarmFrames.
+    std::uint32_t framesSinceReset = kDenoiserWarmFrames;
     /// TAAU (taau.cpp): native ping-pong histories, created by the first upscaled frame;
     /// taauValid when the previous frame wrote taauHistory[historyParity].
     bool taauValid = false;
@@ -542,7 +543,7 @@ struct Renderer::Impl {
     [[nodiscard]] gpu::GBufferSlots gbufferSlots(const rg::PassContext& context) const;
     [[nodiscard]] gpu::SignalSlots signalSlots(const rg::PassContext& context) const;
     /// A lighting pass adds to the diffuse and specular signals, dividing by the stored albedos,
-    /// and may mark the emission w (markDynamic).
+    /// and may mark the emission w (markSignal).
     void addToSignals(rg::PassBuilder& pass);
 
 private:
@@ -583,7 +584,8 @@ private:
     void declareCacheClear(bool table);
     void declareIndirectLighting();
     [[nodiscard]] bool giDeposits() const;
-    void declareGiFull();                          ///< gi_trace per pixel (GiRate::Full).
+    void declareGiFull(); ///< gi_trace per pixel (GiRate::Full).
+    void declareGiRay(std::uint32_t ray, std::uint32_t rays);
     void declareGiSparse();                        ///< gi_trace per cell and gi_upsample (§5.2.1).
     void declareGlassQueue(std::uint64_t entries); ///< gi_trace_glass queue of pixels or cells.
     /// Mean and Converge: 1/N history and the Mirror-0 spatial pass, writing `ids.radiance`.
@@ -593,7 +595,7 @@ private:
     [[nodiscard]] Result<void> ensureTranslucentHistory(platform::Extent extent);
     void importDenoiser();
     void declareDenoiser(bool reset);
-    void declareAtrous(bool reset);
+    void declareAtrous();
     void readGuides(rg::PassBuilder& pass) const;
     [[nodiscard]] Result<void> prepareFrameHistories(const FrameDesc& frame);
     void declareRayReconstruction(const CameraDesc& camera, bool reset);

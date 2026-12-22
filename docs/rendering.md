@@ -608,11 +608,12 @@ sky pixels already include it.
   taps whose camera-source luminance differs from the center by more than a factor of five,
   then renormalize. This keeps the filter from spreading bright shafts across shadow edges.
   A tighter 3:1 cutoff raised the back-wall blotch score to 0.60. No extra volume is needed.
-  A froxel with fewer than 16 updates has no cutoff and spreads its taps twice as far, odd slices
-  filling the gaps of the even ones (2026-12-22): its few samples are heavy-tailed, and the cutoff
-  kept each outlier as a dot in front of the walls. Fog gallery at frame 4: RMSE of 16×16 block
-  means 6.7 → 5.5, the dots gone. The rest is a dark bias (−4.7 levels): the light that the fog and the
-  walls exchange takes frames to build up.
+  A young froxel's few samples are heavy-tailed, and the cutoff kept each outlier as a dot in front
+  of the walls (2026-12-22). So the ratio doubles for every 8 updates a froxel has fewer than 64;
+  ending an open cutoff at once at 16 updates brought the dots back at that frame. Below 16 updates
+  the taps also lie twice as far apart, odd slices filling the gaps of the even ones. Fog gallery,
+  RMSE of 16×16 block means: 6.7 → 5.5 at frame 4, 2.1 → 1.8 at frame 16. The rest at frame 4 is a
+  dark bias (−4.7 levels): the light that the fog and the walls exchange takes frames to build up.
 
   Gallery view 10 at 1920×1080, Temporal256 minus Converge4096 in SDR levels. The edge is
   the 16×16 mean at (x=940, y=600); wall scores are the 3–24 px band-pass standard deviations.
@@ -832,6 +833,11 @@ accumulation. No sample is reused across frames or pixels.
     luminances) and cosine-weighted otherwise; its pdf is the one-sample MIS mixture of both.
     Cosine rays alone rarely land in a glossy lobe: at roughness 0.35 the metals of gallery
     views 1 and 6 broke into sparkling grain (M9 VLM gate, #168).
+  - Two rays, in two dispatches of half weight, in the first 4 frames after a denoiser reset
+    (2026-12-22; `GiRate::Full` only). The slit-lit room, RMSE of 16×16 block means (2 seeds):
+    3.18 → 2.88 at frame 1, 1.97 → 1.79 at frame 4, and a quarter of the stray pixels in its
+    creases. A4 +2.3 ms in those frames, nothing after. A third and a fourth ray gave 1.74 and
+    1.72 for another 2.3 ms each.
   - The hit radiance is NEE at the hit (one §4.1 sample and one shadow ray) plus the cache lookup.
     It includes no emission at the first hit (§4.1).
   - A miss adds only the uniform environment, which DI does not sample.
@@ -1205,13 +1211,17 @@ from cancelling two rounded values.
      filtered specular at frame 4 fell from 0.195 to 0.076 in a slit-lit room, 0.188 → 0.121 in
      Mirror-0; +0.2 ms). On smoother surfaces the wide steps smeared the floor reflections of small
      emitters (gallery_night).
-   - Smoother surfaces take them only where noise hides the reflection anyway: where the relative
-     deviation left by the narrow steps exceeds 0.85, fading in up to 1.1, on both sides of an
+   - Smoother surfaces take them only where they reflect a mirror and noise hides its image:
+     `spec_trace` marks a pixel whose glossy ray ends on a surface with a mirror lobe
+     (`kSignalMirrored`, a bit in the emission target's w), and there the filter fades in as the
+     relative deviation left by the narrow steps goes from 0.5 to 0.75, on both sides of an
      exchange. `gallery_night`'s glossy floor finds the lamps through a mirror ball so rarely that
-     the ball's reflection was a cloud of colored dots while the camera moved. A threshold of 0.5
-     removed all of them, but also smeared the reflections of distant lamps (D-c lamps: FLIP on the
-     floor 0.122, limit 0.11; 0.105 now, 0.101 without). Not in the first 4 frames after a reset,
-     when every pixel is that noisy (night RMSE at frame 1: 11.9 → 15.4).
+     the ball's reflection was a cloud of colored dots, which a moving camera never averaged out.
+     The deviation alone cannot tell them from the reflections of distant lamps: without the mark,
+     0.5 smeared those (D-c lamps: FLIP on the floor 0.122, limit 0.11) and 0.85 kept part of the
+     dots; with it the test gives 0.102, against 0.101 without the filter. A threshold of 0.25
+     blurred the ball's reflection itself (error of 8×8 blocks 10.7 against 10.1). Not in the first
+     4 frames after a reset, when every pixel is that noisy (night RMSE at frame 1: 11.9 → 15.4).
    - After a reset two more steps, 32 and 64, filter diffuse and rough specular. They act fully for
      16 frames and fade out until frame 64. One GI ray per pixel rarely finds the sun patch of a
      slit-lit room, and the blotches of the first frames were wider than ±31 px. They cost 0.5 ms
