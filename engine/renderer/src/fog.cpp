@@ -3,7 +3,7 @@
 // fog_tiles (the farthest surface per froxel column), fog_inject (in-scattering per froxel, blended
 // into the reprojected history) and fog_integrate (front-to-back accumulation) after the radiance
 // cache update; the GI and specular rays take their segments' in-scattering from the source, and
-// remodulate (dn_stabilize) and spatial apply the integrated volume to surfaces and the sky.
+// remodulate (dn_compose) and spatial apply the integrated volume to surfaces and the sky.
 // Converge frames trace the fog in reference_pt.
 
 #include "history_textures.hpp"

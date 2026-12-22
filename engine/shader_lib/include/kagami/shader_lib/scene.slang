@@ -49,6 +49,7 @@ static const uint kFroxelWidth = 160u;
 static const uint kFroxelHeight = 90u;
 static const uint kFroxelDepth = 64u;
 static const uint kNoFogVolume = 4294967295u;
+static const uint kNoDynamicAge = 4294967295u;
 static const uint kCacheSlots = 2097152u;
 static const uint kLightDirectional = 0u;
 static const uint kLightSpot = 1u;

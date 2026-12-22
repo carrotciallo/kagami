@@ -69,7 +69,7 @@ DiReservoir initialReservoir(FrameConstants* frame, DiReceiver r, uint tile, ino
 
 // Temporal reuse (step 3): combines `current` with the reprojected history at `previous`.
 DiReservoir temporalReuse(FrameConstants* frame, DiReservoir current, DiReceiver r, DiHistory history,
-                          inout Random random)
+                          float maxConfidence, inout Random random)
 {
     DiReceiver previous = unpackSurface(frame.bsdfLuts, history.surface, frame.prevOriginDelta);
     if (!similarSurfaces(r, previous) || history.reservoir.confidence <= 0.0)
@@ -82,7 +82,7 @@ DiReservoir temporalReuse(FrameConstants* frame, DiReservoir current, DiReceiver
         old.sample.point += frame.prevOriginDelta;
     }
     float cCurrent = current.confidence;
-    float cOld = min(old.confidence, kDiMaxConfidence - cCurrent);
+    float cOld = min(old.confidence, maxConfidence - cCurrent);
 
     // Generalized balance heuristic over the two domains, weighted by confidence.
     float currentHere = targetPdf(frame, current.sample, r);
@@ -127,7 +127,13 @@ void diCandidatesMain(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID)
         if (all(previous >= 0.0) && all(previous < float2(frame.prevInternalExtent)))
         {
             uint2 p = uint2(previous);
-            reservoir = temporalReuse(frame, reservoir, r, gParams.history[p.y * frame.prevInternalExtent.x + p.x], random);
+            // Where a moving instance passed within the last frames, a history that found its light
+            // occluded would dilute the light uncovered now for kDiMaxConfidence frames: a dark
+            // trail behind the shadow. The age comes from earlier frames and the 3x3 neighborhood,
+            // not from this sample's own visibility, which would bias penumbrae bright.
+            bool dynamic = gParams.dynamic != kNoDynamicAge && gStorageTextures[gParams.dynamic][p].x > 0.0;
+            reservoir = temporalReuse(frame, reservoir, r, gParams.history[p.y * frame.prevInternalExtent.x + p.x],
+                                      dynamic ? kDiDynamicConfidence : kDiMaxConfidence, random);
         }
     }
     gParams.reservoirs[index] = reservoir;

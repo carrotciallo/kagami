@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Denoiser front half (docs/rendering.md §6.2): dn_temporal with the prepass fused in (hit
-// distance, non-finite guard), slow/fast histories, antilag, luminance moments, and the
-// reprojection of dn_stabilize's history. Both signals, diffuse and specular, are processed in one dispatch.
+// distance, non-finite guard), slow/fast histories, antilag and luminance moments. The diffuse,
+// specular and direct signals are processed in one dispatch.
 // Values are the exposed demodulated signals of §6.1.
 
 import "kagami/shader_lib/bindless.slang";
@@ -18,12 +18,24 @@ import "common/signals.slang";
 [[vk::push_constant]] ConstantBuffer<DenoiseDynamicParams> gDynamic;
 
 static const float kDiffuseMaxLength = 32.0;
+// Longest indirect history where a moving instance changes the lighting (dn_dynamic). Shortening
+// is enough: clamping such pixels to their 3x3 neighborhood cost them 3.4 % of their energy, as
+// GI rays that meet the instance mark much of a room.
+static const float kDynamicDiffuseLength = 8.0;
 // ReSTIR temporal reuse correlates consecutive frames (GI confidence cap 30), so a long history holds
 // far fewer independent samples than its length: the filter variance divides by at most this.
 static const float kVarianceMaxLength = 12.0;
 // A history shorter than this takes its variance from the 3×3 neighborhood, and antilag shortens
 // a history down to it, never further.
 static const float kFixLength = 3.0;
+// Below the first length antilag leaves a history alone, from the second on it clamps fully. The
+// reference of a heavy-tailed signal sits below its mean while few samples back it: clamping a
+// new history to it cost mirror0 11 % of its energy at frame 2.
+static const float kAntilagYoung = 2.0;
+static const float kAntilagMature = 12.0;
+// Range-weight widening of a new diffuse or direct history for dn_atrous, down to 1 at
+// kVarianceMaxLength: until samples add up, the filter is all that hides their noise.
+static const float kYoungWiden = 4.0;
 static const float kFastLength = 6.0;
 static const float kAntilagSigmas = 2.0;
 // Relative excursion × history length at which antilag halves the way to kFixLength.
@@ -147,9 +159,10 @@ void preBlur(DenoiseTemporalParams p, DnSurface surface, uint2 pixel, float age,
         }
         float plane = abs(dot(n, t.position - surface.position));
         float w = exp(-plane / (0.002 * depth)) * pow(saturate(dot(n, t.normal)), 64.0);
+        float range = 1.0;
         if (history <= 0.0)
         {
-            w *= exp(-abs(luminance(x) - center) / tolerance);
+            range = exp(-abs(luminance(x) - center) / tolerance);
         }
         else
         {
@@ -160,15 +173,22 @@ void preBlur(DenoiseTemporalParams p, DnSurface surface, uint2 pixel, float age,
                 float4 tap = gStorageTextures[p.slowIn.diffuse][uint2(h)];
                 if (tap.a > 0.0)
                 {
-                    w *= exp(-abs(luminance(tap.rgb) * frame.exposureRatio - history) / tolerance);
+                    range = exp(-abs(luminance(tap.rgb) * frame.exposureRatio - history) / tolerance);
                 }
             }
         }
-        sum += w * x;
+        // The range-rejected share stays with the center, as in dn_atrous: normalizing it away
+        // would lose part of every bright outlier.
+        sum += w * lerp(d.value.rgb, x, range);
         weight += w;
     }
     d.value.rgb = sum / weight;
 }
+
+// The three denoised signals (docs/rendering.md §6.1).
+static const int kDiffuse = 0;  // Indirect light; also direct light of subsurface materials
+static const int kSpecular = 1; // Reflections; also direct highlights of smooth lobes
+static const int kDirect = 2;   // Direct light of rough lobes, nearly noise-free next to the others
 
 // Variances are stored as standard deviations: an exposed luminance above ~256 squares past the
 // f16 maximum (65504), and signals reach kMaxSignal. The moments keep the deviation rather than
@@ -176,19 +196,21 @@ void preBlur(DenoiseTemporalParams p, DnSurface surface, uint2 pixel, float age,
 struct TemporalOut
 {
     float4 slow;     // rgb, history length
-    float2 fast;     // luminance, hit distance
+    float2 fast;     // luminance, hit distance (direct: slow mean)
     float2 moments;  // m1, sqrt(m2 - m1²)
     float4 filtered; // rgb, standard deviation
 };
 
-// `fastIn` is the previous fast history's (luminance, hit distance) for this signal, `momentsIn`
-// its (m1, m2). A non-finite input restarts the history: length 0, so the next sample replaces it.
+// `fastIn` is this signal's previous (antilag reference luminance, hit distance), for direct light
+// (reference's fast mean, slow mean); `momentsIn` its (m1, m2). A non-finite input restarts the history: length 0, so the next sample replaces it.
 // `lengthScale` < 1 cuts the history length after an internal-extent change (§7.3).
 // `dynamic`: the pixel's lighting changes through a moving instance (§6.2), so antilag follows its
-// 3×3 neighborhood at once instead of averaging through the slower, unbiased box.
-TemporalOut temporalSignal(PreparedSignal input, uint slowIn, float2 fastIn, float2 momentsIn, DnTaps taps,
-                           float maxLength, float lengthScale, float3 stable, bool sparse, bool smoothHd,
-                           bool dynamic, float exposureRatio, inout Random random)
+// 3×3 neighborhood at once instead of averaging through the slower, unbiased box; never set for
+// the diffuse signal, whose maxLength shrinks instead. Direct light follows this frame's
+// neighborhood alone: a moving shadow edge stays where its rays put it.
+TemporalOut temporalSignal(int signal, PreparedSignal input, uint slowIn, float2 fastIn, float2 momentsIn,
+                           DnTaps taps, float maxLength, float lengthScale, bool dynamic, float exposureRatio,
+                           inout Random random)
 {
     float hd = input.value.a;
     float3 x = input.value.rgb;
@@ -204,22 +226,17 @@ TemporalOut temporalSignal(PreparedSignal input, uint slowIn, float2 fastIn, flo
     // (§5.2). Clamping here darkened every view by up to 1.7 SDR levels and, through a floor that
     // rose with the history it fed, still let those outliers in (§6.2).
     float previousVariance = max(momentsIn.y - momentsIn.x * momentsIn.x, 0.0);
-    // History fix: use the reprojected, spatially reconstructed estimate as a prior until
-    // the raw average has enough samples. Never seed a disocclusion from invalid taps.
-    // Retain a weak recurrent blur after warmup; strong feedback would erase highlights.
-    float fix = sparse ? lerp(0.7, 0.025, saturate(length / 6.0)) : 0.0;
-    float3 slow = lerp(history.rgb, stable, fix);
     float fast = fastIn.x;
     float2 moments = momentsIn;
     float newLength = min(length + 1.0, maxLength);
     float a = 1.0 / newLength;
     // One diffuse GI ray that hits the adjacent wall of a crease would shrink the filter radius
     // below the second À-Trous step for that frame: average finite hit distances over the history.
-    if (smoothHd && length > 0.0 && fastIn.y < kMaxHitDistance && hd < kMaxHitDistance)
+    if (signal == kDiffuse && length > 0.0 && fastIn.y < kMaxHitDistance && hd < kMaxHitDistance)
     {
         hd = lerp(fastIn.y, hd, a);
     }
-    slow = lerp(slow, x, a);
+    float3 slow = lerp(history.rgb, x, a);
     float2 sampleMoments = float2(l, l * l);
     moments = lerp(moments, sampleMoments, a);
     float2 spatial = lerp(input.moments, sampleMoments, input.centerWeight);
@@ -236,27 +253,45 @@ TemporalOut temporalSignal(PreparedSignal input, uint slowIn, float2 fastIn, flo
     float others = max(spatial.x * n - b, 0.0) / max(n - 1.0, 1.0);
     // A pixel with no neighbor on its surface is its own reference.
     float reference = n > 1.0 ? (others * (n - 1.0) + min(b, kOutlierCap * others)) / n : l;
-    fast = lerp(fast, reference, 1.0 / min(length + 1.0, dynamic ? kFixLength : kFastLength));
+    float fastLength = !dynamic ? kFastLength : signal == kDirect ? 1.0 : kFixLength;
+    fast = lerp(fast, reference, 1.0 / min(length + 1.0, fastLength));
 
     // Antilag: clamp the history's luminance symmetrically into a box around the reference and
     // shorten, never reset, its length by the relative excursion. A one-sided trigger that rescaled
     // the history to the reference fired more often below the mean and lost up to 2.4 % of the
-    // energy on mirror0 (§6.2). A young history is barely clamped.
+    // energy on mirror0 (§6.2).
     float ls = luminance(slow);
     // The temporal variance stays inflated for a while after a moving shadow passes: dynamic pixels
     // take the spatial term alone. Elsewhere it holds the correlated ReSTIR swings, which a
     // spatial box alone mistook for steps on walls (§6.2).
     float box = kAntilagSigmas *
                 sqrt((dynamic ? 0.0 : max(previousVariance, sampleVariance) / kFastLength) + spatialVariance / 9.0);
-    float clamped = clamp(ls, fast - box, fast + box);
-    float target = lerp(clamped, ls, 1.0 / (1.0 + 2.0 * length));
+    // A static shadow edge separates the reference, a 3×3 mean, from its own pixel for good, and the
+    // clamp lifted the outermost pixels of umbrae under TAAU's jitter. Direct light therefore
+    // compares the reference's fast mean with its slow one, kept in `hd` (the signal has no hit
+    // distance), and moves its history by their difference.
+    bool paired = signal == kDirect && !dynamic;
+    float slowReference = lerp(fastIn.y, reference, a);
+    float compared = paired ? slowReference : ls;
+    float clamped = clamp(compared, fast - box, fast + box);
+    float corrected = !paired ? clamped
+                      : clamped < compared ? ls * (clamped / compared)
+                                           : ls + (clamped - compared);
+    float spared = !dynamic ? 1.0 - smoothstep(kAntilagYoung, kAntilagMature, length)
+                   : signal == kDirect ? 0.0
+                                       : 1.0 / (1.0 + 2.0 * length);
+    float target = lerp(corrected, ls, spared);
     if (target != ls)
     {
         slow = ls > 0.0 ? min(slow * (target / ls), float3(kMaxSignal)) : x;
-        float excursion = abs(ls - clamped) / max(ls, clamped);
+        float excursion = abs(compared - clamped) / max(compared, clamped);
         newLength = dynamic ? min(newLength, kFixLength)
                             : lerp(min(newLength, kFixLength), newLength,
                                    1.0 / (1.0 + excursion * length / kAntilagSensitivity));
+    }
+    if (signal == kDirect)
+    {
+        hd = dynamic ? fast : lerp(clamped, slowReference, spared);
     }
     // f16 storage: stochastic rounding keeps the long exponential average unbiased.
     slow = float3(stochasticHalf(slow.r, random.next()), stochasticHalf(slow.g, random.next()),
@@ -266,13 +301,9 @@ TemporalOut temporalSignal(PreparedSignal input, uint slowIn, float2 fastIn, flo
     o.fast = float2(fast, hd);
     o.moments = float2(moments.x, sqrt(max(moments.y - moments.x * moments.x, 0.0)));
     // Approximate standard error; recurrent feedback and reservoir reuse correlate samples.
-    o.filtered = float4(slow, sqrt(sampleVariance / min(newLength, kVarianceMaxLength)));
+    float widen = signal != kSpecular ? lerp(kYoungWiden, 1.0, saturate(newLength / kVarianceMaxLength)) : 1.0;
+    o.filtered = float4(slow, widen * sqrt(sampleVariance / min(newLength, kVarianceMaxLength)));
     return o;
-}
-
-float4 reprojectStable(uint stableIn, DnTaps taps, bool restart)
-{
-    return taps.count > 0 && !restart ? float4(fetchTaps(stableIn, taps).rgb, 1.0) : float4(0.0);
 }
 
 // Both signals' (m1, m2) from the stored (m1, deviation), rebuilt per tap so the bilinear blend
@@ -311,8 +342,9 @@ void dnTemporalMain(uint3 id : SV_DispatchThreadID)
         gStorageTextures[p.momentsOut][id.xy] = float4(0.0);
         gStorageTextures[p.filtered.diffuse][id.xy] = float4(0.0);
         gStorageTextures[p.filtered.specular][id.xy] = float4(0.0);
-        gStorageTextures[p.stableOut.diffuse][id.xy] = float4(0.0);
-        gStorageTextures[p.stableOut.specular][id.xy] = float4(0.0);
+        gStorageTextures[p.slowOut.direct][id.xy] = float4(0.0);
+        gStorageTextures[p.directOut][id.xy] = float4(0.0);
+        gStorageTextures[p.filtered.direct][id.xy] = float4(0.0);
         return;
     }
     int2 extent = int2(frame.extent);
@@ -360,28 +392,31 @@ void dnTemporalMain(uint3 id : SV_DispatchThreadID)
     fastIn *= float4(r, 1.0, r, 1.0);
     float guide = diffuseHistory.a > 0.0 ? luminance(diffuseHistory.rgb) * r : 0.0;
     preBlur(p, current, id.xy, diffuseHistory.a, guide, momentsIn.xy, diffuseInput);
-    // dn_stabilize's history, reprojected here so the taps are tested once.
-    float4 diffuseStable = reprojectStable(p.stableIn.diffuse, diffuseTaps, diffuseInput.restart) * float4(r, r, r, 1.0);
-    gStorageTextures[p.stableOut.diffuse][id.xy] = diffuseStable;
-    float4 specularStable = reprojectStable(p.stableIn.specular, specularTaps, specularInput.restart) * float4(r, r, r, 1.0);
-    gStorageTextures[p.stableOut.specular][id.xy] = specularStable;
     Random random = Random(id.xy, frame.frameIndex, 11);
     // A dynamic-resolution step changes every pixel's footprint: half the history survives it.
     float lengthScale = all(frame.extent == frame.prevInternalExtent) ? 1.0 : 0.5;
-    // Thin-wall transport samples opposite hemispheres stochastically. Its diffuse
-    // returns can be as sparse as glossy ones; keep ordinary diffuse shadows responsive.
-    uint material = frame.instances[current.instance].material;
-    bool thin = false;
-    if ((frame.materials[material].flags & kMaterialExtension) != 0)
-    {
-        thin = frame.materialExtensions[material].diffuseTransmission > 0.0;
-    }
     bool dynamic = gStorageTextures[p.dynamic][id.xy].x > 0.0;
-    TemporalOut d = temporalSignal(diffuseInput, p.slowIn.diffuse, fastIn.xy, momentsIn.xy, diffuseTaps,
-                                   kDiffuseMaxLength, lengthScale, diffuseStable.rgb, thin, true, dynamic, r, random);
-    TemporalOut s = temporalSignal(specularInput, p.slowIn.specular, fastIn.zw, momentsIn.zw, specularTaps,
-                                   specularMaxLength, lengthScale, specularStable.rgb, glossy, false, dynamic, r,
-                                   random);
+    TemporalOut d = temporalSignal(kDiffuse, diffuseInput, p.slowIn.diffuse, fastIn.xy, momentsIn.xy, diffuseTaps,
+                                   dynamic ? kDynamicDiffuseLength : kDiffuseMaxLength, lengthScale, false,
+                                   r, random);
+    TemporalOut s = temporalSignal(kSpecular, specularInput, p.slowIn.specular, fastIn.zw, momentsIn.zw,
+                                   specularTaps, specularMaxLength, lengthScale, dynamic, r, random);
+    PreparedSignal directInput = prepareSignal(p.input.direct, p.gbuffer.visibility, int2(id.xy), extent);
+    // (reference's fast mean, slow mean, m1, m2) from the stored (fast, slow, m1, deviation).
+    float4 directIn = float4(0.0);
+    for (uint i = 0; i < 4; ++i)
+    {
+        if (diffuseTaps.count > 0 && diffuseTaps.weight[i] > 0.0)
+        {
+            float4 a = gStorageTextures[p.directIn][diffuseTaps.pixel[i]];
+            directIn += float4(a.xyz * r, (a.w * a.w + a.z * a.z) * r * r) * diffuseTaps.weight[i];
+        }
+    }
+    TemporalOut t = temporalSignal(kDirect, directInput, p.slowIn.direct, directIn.xy, directIn.zw, diffuseTaps,
+                                   kDiffuseMaxLength, lengthScale, dynamic, r, random);
+    gStorageTextures[p.slowOut.direct][id.xy] = t.slow;
+    gStorageTextures[p.directOut][id.xy] = float4(t.fast, t.moments);
+    gStorageTextures[p.filtered.direct][id.xy] = t.filtered;
     gStorageTextures[p.slowOut.diffuse][id.xy] = d.slow;
     gStorageTextures[p.slowOut.specular][id.xy] = s.slow;
     gStorageTextures[p.fastOut][id.xy] = float4(d.fast, s.fast);

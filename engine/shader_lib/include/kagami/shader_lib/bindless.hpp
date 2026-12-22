@@ -35,6 +35,6 @@ inline constexpr std::uint32_t kMaxAccelerationStructures = 1024;
 inline constexpr std::uint32_t kMaxTextures3D = 256;
 
 /// Push-constant block size shared by every pipeline (Vulkan 1.4 guarantees at least 256).
-inline constexpr std::uint32_t kPushConstantSize = 128;
+inline constexpr std::uint32_t kPushConstantSize = 256;
 
 } // namespace kagami::gpu

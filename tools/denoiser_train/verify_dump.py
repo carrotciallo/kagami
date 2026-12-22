@@ -50,9 +50,11 @@ def check_planes(path: Path, header: dict, planes: dict[str, np.ndarray]) -> Non
     for group in ("diffuse_albedo", "specular_albedo"):
         albedo = kdn.stack(planes, group)[covered]
         check(bool((albedo >= 9.9e-4).all()), f"{path.name}: {group} below the 1e-3 clamp")
-    for group in ("diffuse", "specular"):
+    for group in ("diffuse", "specular", "direct"):
         rgb = kdn.stack(planes, group)
         check(bool((rgb >= 0).all() and (rgb <= 6.01e4).all()), f"{path.name}: {group} range")
+        if group == "direct":
+            continue
         hit = planes[f"{group}.hit_distance"].astype(np.float32)[covered]
         check(bool(((hit >= 9.9e-4) & (hit <= 1.01e4)).all()), f"{path.name}: {group} hit range")
     if covered.any():  # A crop can be all sky.
@@ -80,8 +82,8 @@ def main() -> int:
                     f"{path.name}: {name} differs from the full frame",
                 )
 
-    # dn_temporal's output, remodulated, against the final output: À-Trous, the stabilizer and
-    # TAA move pixels, but the means must agree on views without aerial perspective or fog.
+    # dn_temporal's output, remodulated, against the final output: À-Trous and TAA
+    # move pixels, but the means must agree on views without aerial perspective or fog.
     covered = full["position.distance"] > 0
     remodulated = kdn.luminance(kdn.remodulate(full, "temporal_"))[covered].mean()
     final = kdn.luminance(kdn.stack(full, "output"))[covered].mean()

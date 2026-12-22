@@ -33,12 +33,12 @@ constexpr std::array kReadbackCopies{
     ReadbackCopy{&FrameIds::depth, &ReadbackLayout::depth},
     ReadbackCopy{&FrameIds::historyOut, &ReadbackLayout::accumulated}};
 
-/// Readback::Denoiser texel sizes in buffer order: the denoiserTextures(), then the two À-Trous
+/// Readback::Denoiser texel sizes in buffer order: the denoiserTextures(), then the three À-Trous
 /// outputs. The 16-byte position plane goes first, so every plane starts aligned to its texel
 /// size.
-constexpr std::array<std::uint64_t, 14> kDenoiserTexelBytes{16, 8, 8, 8, 8, 8, 8,
-                                                            8,  8, 8, 8, 8, 8, 8};
-constexpr std::size_t kDenoiserInputPlanes = 12;
+constexpr std::array<std::uint64_t, 17> kDenoiserTexelBytes{16, 8, 8, 8, 8, 8, 8, 8, 8,
+                                                            8,  8, 8, 8, 8, 8, 8, 8};
+constexpr std::size_t kDenoiserInputPlanes = 14;
 constexpr std::uint64_t kDenoiserInputPixelBytes = [] {
     const auto inputs = std::span(kDenoiserTexelBytes).first<kDenoiserInputPlanes>();
     return std::accumulate(inputs.begin(), inputs.end(), std::uint64_t{0});
@@ -51,7 +51,8 @@ constexpr std::uint64_t kDenoiserPixelBytes =
 denoiserTextures(const FrameIds& ids) {
     return {ids.gbuffer[0],      ids.signals[0],           ids.signals[1], ids.signals[2],
             ids.signals[3],      ids.signals[4],           ids.gbuffer[1], ids.dnScratch[0][0],
-            ids.dnScratch[0][1], ids.denoiserOut[kDnFast], ids.motion,     ids.visibility};
+            ids.dnScratch[0][1], ids.denoiserOut[kDnFast], ids.motion,     ids.visibility,
+            ids.signals[5],      ids.dnScratch[0][2]};
 }
 
 /// 32-bit words per display pixel: RGBA16F for scRGB, one packed word otherwise.
@@ -285,8 +286,11 @@ Result<FrameReadback> Renderer::Impl::takeReadback() {
         }
         next(d.motion, 2);
         next(d.visibility, 2);
+        next(d.direct, 4);
+        next(d.temporalDirect, 4);
         next(d.filteredDiffuse, 4);
         next(d.filteredSpecular, 4);
+        next(d.filteredDirect, 4);
     }
     if (has(req.flags, Readback::Pick)) {
         gpu::PickResult pick{};

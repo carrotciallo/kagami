@@ -5,7 +5,7 @@
    holds sky, a mirror-like surface and a depth edge; and a non-zero gradient on every control of
    the untrained network;
 2. a 100-step overfit on two crops that starts exactly at the hand-written filter's loss and must
-   end at least 5 % lower (RFC 0005 §4.6 records why not 15 %);
+   end at least 3 % lower (RFC 0005 §4.3 records why not more);
 3. the same 100 steps interrupted at 50 and resumed from the checkpoint must land within 1 % of
    the uninterrupted run (multi-threaded CPU reductions are not bit-reproducible).
 
@@ -53,18 +53,19 @@ def gradcheck(full: Path) -> bool:
 
     g = atrous.Guides(patch(b.guides.position), patch(b.guides.normal), patch(b.guides.hit_diffuse),
                       patch(b.guides.hit_specular), b.guides.pixels_per_unit)
-    d = patch(b.diffuse).requires_grad_()
-    s = patch(b.specular).requires_grad_()
+    signals = [patch(x).requires_grad_() for x in b.signals]
     # Interior values of every control, away from the hand-written ones.
-    controls = [torch.full_like(d[:, :1], v, requires_grad=True) for v in (1.2, 0.7, 1.5, 0.8)]
+    controls = [torch.full_like(signals[0][:, :1], v, requires_grad=True)
+                for v in (1.2, 0.7, 1.5, 0.8)]
 
-    def f(d, s, *c):
-        return atrous.filter_signals(d, s, g, atrous.Scales(*c), rounding=False)
+    def f(d, s, e, *c):
+        return atrous.filter_signals((d, s, e), g, atrous.Scales(*c), rounding=False)
 
     empty = int((g.position[0, 3] <= 0).sum())
     mirror = int((g.normal[0, 3] < atrous.MIRROR_ROUGHNESS).sum())
     print(f"gradcheck patch at ({x}, {y}): {empty} empty, {mirror} mirror pixels")
-    ok = torch.autograd.gradcheck(f, (d, s, *controls), eps=1e-6, atol=1e-5, rtol=1e-3,
+    # Direct light's deviations are near 1e-4: a larger step crosses the min() between two of them.
+    ok = torch.autograd.gradcheck(f, (*signals, *controls), eps=1e-8, atol=1e-5, rtol=1e-3,
                                   raise_exception=False)
     print(f"gradcheck: {'pass' if ok else 'FAIL'}")
     return ok
@@ -110,7 +111,7 @@ def overfit(crops: list[Path]) -> bool:
     gap = abs(again - final) / final
     print(f"after 100 steps: loss {final:.6f} ({drop:.1%} below hand-written); resumed after 50: "
           f"{again:.6f} ({gap:.2%} apart, {len(rest)} steps after the resume)")
-    ok &= drop >= 0.05 and gap <= 0.01 and len(rest) == 50
+    ok &= drop >= 0.03 and gap <= 0.01 and len(rest) == 50
     print(f"overfit and resume: {'pass' if ok else 'FAIL'}")
     return ok
 

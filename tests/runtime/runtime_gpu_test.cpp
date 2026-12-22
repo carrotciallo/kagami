@@ -416,6 +416,17 @@ TEST_CASE("R-GI: ReSTIR DI and GI on the A4 room against the reference") {
 
     const renderer::FrameReadback reference =
         renderReference(*room.device, *room.renderer, frame, target);
+    // The denoised image four frames after a reset. A filter that drops the bright outliers of a
+    // short history instead of spreading them shows up as a dark start (docs/rendering.md §6.2).
+    const GateMetrics start =
+        compareToReference(reference, renderGateFrames(*room.device, *room.renderer, frame, target,
+                                                       4, renderer::Accumulation::Temporal, 4,
+                                                       renderer::Accumulation::Temporal));
+    MESSAGE("R-GI A4 room, frame 4: mean luminance error "
+            << start.meanError << ", p95 " << start.p95Error << ", mean FLIP " << start.flip);
+    // Measured 0.029 and 0.091; 0.287 and 0.347 with the rejected weight normalized away.
+    CHECK(start.meanError <= 0.08);
+    CHECK(start.flip <= 0.15F);
     // Every GI rate (docs/rendering.md §5.2.1) against the same reference.
     struct Rate {
         renderer::GiRate rate;

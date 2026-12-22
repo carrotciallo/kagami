@@ -41,6 +41,14 @@ void addSpecular(SignalSlots s, uint2 pixel, float3 value, float hitDistance, fl
     addSignal(s.specular, s.specularAlbedo, pixel, value, hitDistance, exposure);
 }
 
+// Direct lighting (di_reuse, the signal's only writer): the lobes share one signal over the sum of
+// their demodulation factors.
+void addDirect(SignalSlots s, uint2 pixel, float3 value, float exposure)
+{
+    float3 albedo = gStorageTextures[s.diffuseAlbedo][pixel].rgb + gStorageTextures[s.specularAlbedo][pixel].rgb;
+    gStorageTextures[s.direct][pixel] = float4(min(value * exposure / albedo, float3(kMaxSignal)), 0.0);
+}
+
 // Marks the pixel's lighting as changing through a moving instance (SignalSlots::emission w): the
 // denoiser keeps its histories responsive there (docs/rendering.md §6.2).
 void markDynamic(SignalSlots s, uint2 pixel)
@@ -51,10 +59,10 @@ void markDynamic(SignalSlots s, uint2 pixel)
 
 // Remodulated radiance (not exposed back): diffuse * diffuseAlbedo + specular * specularAlbedo +
 // emission, from signal values `diffuse` and `specular`.
-float3 remodulate(SignalSlots s, uint2 pixel, float3 diffuse, float3 specular, float exposure)
+float3 remodulate(SignalSlots s, uint2 pixel, float3 diffuse, float3 specular, float3 direct, float exposure)
 {
-    float3 sum = diffuse * gStorageTextures[s.diffuseAlbedo][pixel].rgb +
-                 specular * gStorageTextures[s.specularAlbedo][pixel].rgb +
+    float3 sum = (diffuse + direct) * gStorageTextures[s.diffuseAlbedo][pixel].rgb +
+                 (specular + direct) * gStorageTextures[s.specularAlbedo][pixel].rgb +
                  gStorageTextures[s.emission][pixel].rgb;
     return sum / exposure;
 }

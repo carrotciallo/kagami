@@ -21,6 +21,7 @@ import "common/geometry.slang";
 import "common/lighting.slang";
 import "common/random.slang";
 import "common/restir_di.slang";
+import "common/restir_gi.slang";
 import "common/sampling.slang";
 import "common/trace.slang";
 
@@ -120,9 +121,28 @@ void diReuseMain(uint3 id : SV_DispatchThreadID)
     }
     if (any(transmittance > 0.0))
     {
-        addDiffuse(gParams.signals, id.xy, e.diffuse * transmittance * reservoir.weight, e.distance, frame.exposure);
-        addSpecular(gParams.signals, id.xy, e.specular * transmittance * reservoir.weight, e.distance,
-                    frame.exposure);
+        float3 diffuse = e.diffuse * transmittance * reservoir.weight;
+        float3 specular = e.specular * transmittance * reservoir.weight;
+        float3 direct = float3(0.0);
+        if (any(r.material.subsurfaceRadius > 0.0))
+        {
+            // The subsurface pass replaces the diffuse signal, direct light included.
+            addDiffuse(gParams.signals, id.xy, diffuse, e.distance, frame.exposure);
+        }
+        else
+        {
+            direct += diffuse;
+        }
+        if (roughSpecular(r))
+        {
+            direct += specular;
+        }
+        else
+        {
+            // A smooth lobe's direct highlight moves with the reflection: it stays with it.
+            addSpecular(gParams.signals, id.xy, specular, e.distance, frame.exposure);
+        }
+        addDirect(gParams.signals, id.xy, direct, frame.exposure);
     }
     else
     {

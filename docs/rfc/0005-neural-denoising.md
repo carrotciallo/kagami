@@ -96,7 +96,7 @@ Measured numbers come first; these estimates only size the search space.
 - **Three À-Trous dispatches.** `dn_atrous` runs once per step (1, 2, 4). Running the network in
   each would triple its cost, and fusing the iterations needs ~40 KiB of LDS (RFC 0002 §3.5).
   The network therefore runs once, at the end of `dn_temporal`, and writes one Rgba8Snorm
-  parameter plane that the three iterations read: one 33 MB write and three reads, ~0.2 ms of the budget.
+  parameter plane that the iterations read: one 33 MB write and one read each, ~0.2 ms of the budget.
 
 ### 4.2 N0 — Dataset and evaluation harness (first; useful without any network)
 
@@ -108,12 +108,12 @@ capture (Converge, then Temporal64 under TAA at native scale) and also writes de
   iteration overwrites its ping-pong target, so they are exactly what the hand-written filter
   saw. The render graph orders it by resource versions like any other pass. A second pass,
   `dn_readback_filtered`, copies the À-Trous output after its last iteration, the input of
-  `dn_stabilize`.
+  `dn_compose`.
 - It needs Temporal accumulation with the internal extent equal to the output extent (TAAU at
   scale 1, no dynamic resolution), so the gallery's jittered TAA frames are dumped unchanged.
   The renderer checks this; `Session::renderView` keeps TAAU for it, unlike the internal
   Motion/Visibility/Depth readbacks.
-- The planes go to one buffer shared by the frame slots (237 MiB at 1080p), not to the
+- The planes go to one buffer shared by the frame slots (285 MiB at 1080p), not to the
   per-slot readback buffers. Two per-slot copies would exceed the 512 MiB staging budget. A
   frame's planes must be read before the next frame that requests them, which the capture
   does.
@@ -128,11 +128,12 @@ capture (Converge, then Temporal64 under TAA at native scale) and also writes de
 | :--- | ---: | :--- | :--- |
 | `diffuse` rgb + `hit_distance` | 4 | fp16 | demodulated, pre-exposed diffuse signal |
 | `specular` rgb + `hit_distance` | 4 | fp16 | demodulated, pre-exposed specular signal |
+| `direct` rgb | 3 | fp16 | demodulated, pre-exposed direct light of rough lobes, over the sum of both albedos (version 2) |
 | `diffuse_albedo`, `specular_albedo` rgb | 6 | fp16 | the stored demodulation factors |
 | `emission` rgb | 3 | fp16 | emission and background, added after remodulation |
 | `normal` xyz + `roughness` | 4 | fp16 | shading normal G-buffer |
-| `temporal_diffuse`, `temporal_specular` rgb + `sigma` | 8 | fp16 | `dn_temporal`'s output: the slow history and filter standard deviation that feed À-Trous |
-| `filtered_diffuse`, `filtered_specular` rgb + `sigma` | 8 | fp16 | the last À-Trous iteration's output; `atrous.py` must reproduce it |
+| `temporal_diffuse`, `temporal_specular`, `temporal_direct` rgb + `sigma` | 12 | fp16 | `dn_temporal`'s output: the slow history and filter standard deviation that feed À-Trous |
+| `filtered_diffuse`, `filtered_specular`, `filtered_direct` rgb + `sigma` | 12 | fp16 | the last À-Trous iteration's output; `atrous.py` must reproduce it |
 | `fast` | 4 | fp16 | the fast history: luminance and hit distance per signal; its hit distances set the À-Trous radii |
 | `motion` xy | 2 | fp16 | surface motion in pixels |
 | `output` rgb | 3 | fp16 | the hand-written denoiser's final radiance (after TAA), pre-exposed |
@@ -226,16 +227,17 @@ by eye.
   for filters we already run, so a failure degrades towards the current denoiser and cannot
   hallucinate detail. Two steps:
   - **N1a, spatial.** Input: `dn_temporal`'s output and the guides, exactly as dumped. Output:
-    the four channels of the Rgba8Snorm parameter plane (§4.1), shared by the three iterations:
+    the four channels of the Rgba8Snorm parameter plane (§4.1), shared by all iterations:
     luminance, normal, plane and centre-weight scales, each `16^t` for `t = tanh(o)`, so 1/16 to
     16. Training rounds `t` to the snorm8 grid with a straight-through gradient, as the plane
     stores it; snorm keeps 0 exact, the hand-written value. The last layer starts at zero, so an
     untrained network is the hand-written filter, and every control has a non-zero gradient
     there. (A first draft used a filter strength clamped to 0..1 instead of the centre weight;
     it sat on the clamp at zero output and never trained.) The À-Trous filter is reimplemented in
-    PyTorch, differentiable, and matches the engine on dumped frames before training. The temporal pass stays hand-written. N1a addresses spatial artifacts (wall
-    mottling, the SSS blotches); the firefly and temporal-confidence problems of §1 live in
-    `dn_temporal` and need N1b.
+    PyTorch, differentiable, and matches the engine on dumped frames before training. The
+    temporal pass stays hand-written. N1a addresses spatial artifacts (wall mottling, the SSS
+    blotches); the firefly and temporal-confidence problems of §1 live in `dn_temporal` and need
+    N1b.
   - **N1b, temporal.** The network also predicts the temporal blend factor that replaces the
     firefly limit, antilag and history-fix heuristics. This needs reprojection in PyTorch
     (masked bilinear taps with the engine's surface checks, virtual motion for specular) and
@@ -244,7 +246,7 @@ by eye.
 - **N1a gate** (offline, before N2 integration): lower relative MSE and FLIP than the
   hand-written À-Trous on every held-out view, and no opaque-subset view worse by more than 2 %.
   Both sides are remodulated À-Trous outputs, `atrous(net)` against the dumped `filtered_*`,
-  scored against `target` on covered pixels; the hand-written `output` is after `dn_stabilize`,
+  scored against `target` on covered pixels; the hand-written `output` is after `dn_compose`,
   aerial perspective and TAA and is not comparable. A view whose hand-written error is within
   1.5× of its reference noise floor (`spotlights`, §4.6) passes when it is no worse by more
   than 2 %, since a lower error there is below what the reference resolves.
@@ -290,6 +292,8 @@ by eye.
     between iterations: RADV rounds Rgba16F storage writes toward zero. Round-to-nearest leaves
     a uniform +0.11 % bias after three iterations. Other drivers may round differently, so
     parity is re-run per vendor before its data is used.
+    With three signals and five iterations (2026-12-22, `mirror0` and `metals`): 99.7–99.98 %
+    bit for bit, 99.9th percentile within 1 ulp.
   - **Smoke** (§4.6 step 2).
     - gradcheck passes in float64 on a 16² patch with sky, mirror and depth-edge pixels.
     - The untrained network scores exactly the hand-written loss.
@@ -297,7 +301,9 @@ by eye.
       replaced the dead strength control).
     - A run interrupted at 50 steps and resumed lands within 0.23 % of the uninterrupted one.
       Multi-threaded CPU runs are not bit-reproducible, so the check allows 1 %.
-  - **The 15 % overfit target was lowered to 5 %.**
+  - **The 15 % overfit target was lowered to 5 %, and to 3 % on 2026-12-22.** With the direct
+    signal split off and the energy-conserving filter, the same 100 steps end 4.7–4.9 % below
+    the hand-written loss: four shared scales have less left to gain. The points below predate that.
     - Three parametrizations of the controls (bounds 4× and 16×, tanh and sigmoid) and eight
       3×3 neighbourhood features all stop at a 9–10 % drop. All of them still had the dead
       strength control.
@@ -470,7 +476,7 @@ accumulator is fp16.
 
 ## 6. Open questions
 
-- Whether the temporal-blend network replaces `dn_stabilize`'s YCoCg clamp as well, or only
+- Whether the temporal-blend network replaces TAAU's neighborhood clamp as well, or only
   `dn_temporal`'s heuristics.
 - Whether glossy reflections need virtual-motion features as network input or keep the current
   motion selection.

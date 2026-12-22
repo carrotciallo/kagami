@@ -59,6 +59,8 @@ void Renderer::Impl::declareDirectLighting() {
                     .frame = frameAddress,
                     .gbuffer = gbufferSlots(c),
                     .motion = storageSlot(c, ids.motion),
+                    .dynamic = dynamicAgeValid ? storageSlot(c, ids.denoiserIn[kDnDynamic])
+                                               : gpu::kNoDynamicAge,
                     .temporal = diTemporal,
                     .history = device->bufferAddress(c.buffer(ids.diHistoryIn)),
                     .reservoirs = device->bufferAddress(c.buffer(ids.diReservoirs)),
@@ -69,6 +71,9 @@ void Renderer::Impl::declareDirectLighting() {
         pass.read(ids.diTiles, rg::Access::StorageRead, kCompute);
         pass.read(ids.motion, rg::Access::StorageRead, kCompute);
         pass.read(ids.diHistoryIn, rg::Access::StorageRead, kCompute);
+        if (dynamicAgeValid) {
+            pass.read(ids.denoiserIn[kDnDynamic], rg::Access::StorageRead, kCompute);
+        }
         ids.diReservoirs = pass.write(ids.diReservoirs, rg::Access::StorageWrite, kCompute);
     }
     {
@@ -85,6 +90,7 @@ void Renderer::Impl::declareDirectLighting() {
         readShading(pass);
         pass.read(ids.diReservoirs, rg::Access::StorageRead, kCompute);
         addToSignals(pass);
+        ids.signals[5] = pass.write(ids.signals[5], rg::Access::StorageWrite, kCompute);
         ids.diHistoryOut = pass.write(ids.diHistoryOut, rg::Access::StorageWrite, kCompute);
     }
     // Exported by declareIndirectLighting(), whose temporal reuse reads the surfaces.

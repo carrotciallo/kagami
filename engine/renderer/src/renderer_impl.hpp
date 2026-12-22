@@ -67,7 +67,8 @@ struct Pipelines {
     rhi::PipelineHandle dnDynamic;
     rhi::PipelineHandle dnTemporal;
     rhi::PipelineHandle dnAtrous;
-    rhi::PipelineHandle dnStabilize;
+    rhi::PipelineHandle dnAtrousWide;
+    rhi::PipelineHandle dnCompose;
     rhi::PipelineHandle rrPack;
     rhi::PipelineHandle rrCompose;
     rhi::PipelineHandle accumulate;
@@ -102,7 +103,7 @@ struct Pipelines {
     rhi::PipelineHandle motionBlur;
     rhi::PipelineHandle motionResolve;
 
-    [[nodiscard]] std::array<rhi::PipelineHandle, 75> all() const {
+    [[nodiscard]] std::array<rhi::PipelineHandle, 76> all() const {
         return {visbuffer,
                 visbufferMasked,
                 instanceCull,
@@ -144,7 +145,8 @@ struct Pipelines {
                 dnDynamic,
                 dnTemporal,
                 dnAtrous,
-                dnStabilize,
+                dnAtrousWide,
+                dnCompose,
                 rrPack,
                 rrCompose,
                 accumulate,
@@ -198,14 +200,14 @@ struct FrameIds {
     rg::TextureId motion;
     rg::TextureId reactive;
     std::array<rg::TextureId, 5> gbuffer; ///< position, normal, geometric, albedo, lodOffset
-    /// diffuse, specular, diffuseAlbedo, specularAlbedo, emission (gpu::SignalSlots).
-    std::array<rg::TextureId, 5> signals;
+    /// diffuse, specular, diffuseAlbedo, specularAlbedo, emission, direct (gpu::SignalSlots).
+    std::array<rg::TextureId, 6> signals;
     rg::TextureId direct;          ///< Converge: the reference_pt sample.
     rg::BufferId denoiserReadback; ///< Readback::Denoiser planes (readback.cpp).
     std::array<rg::TextureId, kDenoiserTextureCount> denoiserIn;  ///< Previous frame.
     std::array<rg::TextureId, kDenoiserTextureCount> denoiserOut; ///< This frame.
     /// À-Trous ping-pong: [buffer][diffuse, specular]; dn_temporal writes buffer 0.
-    std::array<std::array<rg::TextureId, 2>, 2> dnScratch;
+    std::array<std::array<rg::TextureId, 3>, 2> dnScratch;
     rg::TextureId historyIn;
     rg::TextureId historyOut;
     rg::BufferId diHistoryIn;   ///< gpu::DiHistory per pixel, previous frame.
@@ -291,6 +293,8 @@ struct Renderer::Impl {
     bool pipelinesReady = false;
     bool rrActive = false;
     bool rrRequested = false;
+    /// The previous frame's dn_dynamic age is bound and not known to be 0 everywhere.
+    bool dynamicAgeValid = false;
     /// Temporal frames since the last moving instance or denoiser reset (dn_dynamic, denoise.cpp).
     std::uint32_t framesSinceMoving = 0;
     rhi::SamplerHandle sampler;
@@ -686,6 +690,7 @@ private:
     /// Temporal (denoise.cpp): the engine denoiser and remodulate, writing `ids.radiance`.
     [[nodiscard]] Result<void> ensureDenoiser(platform::Extent extent);
     [[nodiscard]] Result<void> ensureTranslucentHistory(platform::Extent extent);
+    void importDenoiser();
     void declareDenoiser(bool reset);
     [[nodiscard]] Result<void> prepareFrameHistories(const FrameDesc& frame);
     void declareRayReconstruction(const CameraDesc& camera, bool reset);

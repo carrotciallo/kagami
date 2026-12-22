@@ -30,7 +30,8 @@ void accumulateMain(uint3 id : SV_DispatchThreadID)
     {
         SignalSlots s = gParams.signals;
         radiance = remodulate(s, id.xy, gStorageTextures[s.diffuse][id.xy].rgb,
-                              gStorageTextures[s.specular][id.xy].rgb, frame.exposure);
+                              gStorageTextures[s.specular][id.xy].rgb,
+                              gStorageTextures[s.direct][id.xy].rgb, frame.exposure);
     }
 
     float4 history = gParams.reset == 0 ? gStorageTextures[gParams.historyIn][id.xy] : float4(0.0);

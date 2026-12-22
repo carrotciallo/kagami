@@ -360,6 +360,11 @@
           "name": "emission",
           "type": "uint32",
           "doc": "Rgba16Float: emission and background radiance * exposure, added after remodulation; w = 1 where a ray of this frame's lighting met a moving instance (kInstanceMoving), else 0."
+        },
+        {
+          "name": "direct",
+          "type": "uint32",
+          "doc": "Rgba16Float: direct lighting of the diffuse and rough specular lobes * exposure, over the sum of both demodulation factors (docs/rendering.md §6.1)."
         }
       ]
     },
@@ -528,6 +533,11 @@
           "name": "motion",
           "type": "uint32",
           "doc": "Rg32Float, pixels."
+        },
+        {
+          "name": "dynamic",
+          "type": "uint32",
+          "doc": "R8Unorm: the previous frame's dn_dynamic age, or kNoDynamicAge."
         },
         {
           "name": "temporal",
@@ -1042,7 +1052,7 @@
       ]
     },
     {
-      "name": "DenoisePair",
+      "name": "DenoiseSignals",
       "gpu": true,
       "fields": [
         {
@@ -1052,6 +1062,11 @@
         },
         {
           "name": "specular",
+          "type": "uint32",
+          "doc": "Rgba16Float"
+        },
+        {
+          "name": "direct",
           "type": "uint32",
           "doc": "Rgba16Float"
         }
@@ -1094,17 +1109,17 @@
         },
         {
           "name": "input",
-          "type": "DenoisePair",
-          "doc": "SignalSlots::diffuse and SignalSlots::specular: rgb exposed demodulated radiance, w hit distance (read)."
+          "type": "DenoiseSignals",
+          "doc": "SignalSlots::diffuse, specular and direct: rgb exposed demodulated radiance, w hit distance (direct: unused) (read)."
         },
         {
           "name": "slowIn",
-          "type": "DenoisePair",
+          "type": "DenoiseSignals",
           "doc": "Previous slow history: rgb, w history length."
         },
         {
           "name": "slowOut",
-          "type": "DenoisePair"
+          "type": "DenoiseSignals"
         },
         {
           "name": "fastIn",
@@ -1114,7 +1129,7 @@
         {
           "name": "fastOut",
           "type": "uint32",
-          "doc": "This frame's fast history (written); its hit distances guide dn_atrous and dn_stabilize."
+          "doc": "This frame's fast history (written); its hit distances guide dn_atrous."
         },
         {
           "name": "momentsIn",
@@ -1127,7 +1142,7 @@
         },
         {
           "name": "filtered",
-          "type": "DenoisePair",
+          "type": "DenoiseSignals",
           "doc": "Written: slow history rgb, w luminance variance, for the first \u00c0-Trous iteration."
         },
         {
@@ -1137,19 +1152,18 @@
           "doc": "DiHistory[extent.x * extent.y], previous frame: the surfaces the history was written for (read)."
         },
         {
-          "name": "stableIn",
-          "type": "DenoisePair",
-          "doc": "Previous stabilized output (read)."
-        },
-        {
-          "name": "stableOut",
-          "type": "DenoisePair",
-          "doc": "Written: the previous stabilized output reprojected to this frame, w = 1 with history and 0 without; dn_stabilize completes it in place."
-        },
-        {
           "name": "dynamic",
           "type": "uint32",
           "doc": "R8Unorm: this frame's dynamic-lighting age from dn_dynamic (read)."
+        },
+        {
+          "name": "directIn",
+          "type": "uint32",
+          "doc": "Previous direct-signal statistics, Rgba16Float: antilag reference (fast mean, slow mean), m1, deviation."
+        },
+        {
+          "name": "directOut",
+          "type": "uint32"
         }
       ]
     },
@@ -1213,12 +1227,12 @@
         },
         {
           "name": "source",
-          "type": "DenoisePair",
+          "type": "DenoiseSignals",
           "doc": "rgb, w variance (read)."
         },
         {
           "name": "target",
-          "type": "DenoisePair",
+          "type": "DenoiseSignals",
           "doc": "rgb, w variance (written)."
         },
         {
@@ -1229,7 +1243,7 @@
       ]
     },
     {
-      "name": "DenoiseStabilizeParams",
+      "name": "DenoiseComposeParams",
       "gpu": true,
       "push_constant": true,
       "fields": [
@@ -1249,19 +1263,9 @@
           "doc": "Demodulation factors and emission (read)."
         },
         {
-          "name": "fast",
-          "type": "uint32",
-          "doc": "DenoiseTemporalParams::fastOut: hit distances (read)."
-        },
-        {
           "name": "filtered",
-          "type": "DenoisePair",
+          "type": "DenoiseSignals",
           "doc": "The last \u00c0-Trous output (read)."
-        },
-        {
-          "name": "stable",
-          "type": "DenoisePair",
-          "doc": "DenoiseTemporalParams::stableOut: read as the reprojected history, written as the stabilized output (w hit distance)."
         },
         {
           "name": "radiance",

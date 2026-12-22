@@ -87,6 +87,7 @@ struct SignalSlots
     uint diffuseAlbedo;
     uint specularAlbedo;
     uint emission;
+    uint direct;
 };
 
 struct ResolveParams
@@ -96,7 +97,6 @@ struct ResolveParams
     GBufferSlots gbuffer;
     SignalSlots signals;
     uint motion;
-    uint padding;
 };
 
 struct BsdfLutParams
@@ -144,7 +144,9 @@ struct DiCandidatesParams
     FrameConstants* frame;
     GBufferSlots gbuffer;
     uint motion;
+    uint dynamic;
     uint temporal;
+    uint padding;
     DiHistory* history;
     DiReservoir* reservoirs;
     DiTileSample* tiles;
@@ -161,7 +163,6 @@ struct DiReuseParams
     FrameConstants* frame;
     GBufferSlots gbuffer;
     SignalSlots signals;
-    uint padding;
     DiReservoir* reservoirs;
     DiHistory* history;
 };
@@ -207,7 +208,6 @@ struct GiTraceParams
     SignalSlots signals;
     uint motion;
     uint temporal;
-    uint padding;
     GiReservoir* history;
     DiHistory* surfaces;
     GiReservoir* reservoirs;
@@ -220,7 +220,6 @@ struct GiReuseParams
     FrameConstants* frame;
     GBufferSlots gbuffer;
     SignalSlots signals;
-    uint padding;
     GiReservoir* reservoirs;
     GiReservoir* history;
 };
@@ -241,7 +240,6 @@ struct GiSparseParams
     uint2 block;
     uint phase;
     uint prevPhase;
-    uint padding;
     GiReservoir* history;
     DiHistory* surfaces;
     GiReservoir* reservoirs;
@@ -255,7 +253,6 @@ struct SpecTraceParams
     FrameConstants* frame;
     GBufferSlots gbuffer;
     SignalSlots signals;
-    uint padding;
 };
 
 struct SubsurfaceParams
@@ -263,7 +260,6 @@ struct SubsurfaceParams
     FrameConstants* frame;
     GBufferSlots gbuffer;
     SignalSlots signals;
-    uint padding;
 };
 
 struct ReferenceParams
@@ -282,6 +278,7 @@ struct AccumulateParams
     uint historyOut;
     uint mode;
     uint reset;
+    uint padding;
 };
 
 struct SpatialParams
@@ -292,10 +289,11 @@ struct SpatialParams
     uint output;
 };
 
-struct DenoisePair
+struct DenoiseSignals
 {
     uint diffuse;
     uint specular;
+    uint direct;
 };
 
 struct DenoiseTemporalParams
@@ -306,18 +304,18 @@ struct DenoiseTemporalParams
     uint guide;
     uint guideOut;
     uint reset;
-    DenoisePair input;
-    DenoisePair slowIn;
-    DenoisePair slowOut;
+    DenoiseSignals input;
+    DenoiseSignals slowIn;
+    DenoiseSignals slowOut;
     uint fastIn;
     uint fastOut;
     uint momentsIn;
     uint momentsOut;
-    DenoisePair filtered;
+    DenoiseSignals filtered;
     DiHistory* surfaces;
-    DenoisePair stableIn;
-    DenoisePair stableOut;
     uint dynamic;
+    uint directIn;
+    uint directOut;
     uint padding;
 };
 
@@ -337,21 +335,18 @@ struct DenoiseAtrousParams
     FrameConstants* frame;
     GBufferSlots gbuffer;
     uint fast;
-    DenoisePair source;
-    DenoisePair target;
+    DenoiseSignals source;
+    DenoiseSignals target;
     uint step;
 };
 
-struct DenoiseStabilizeParams
+struct DenoiseComposeParams
 {
     FrameConstants* frame;
     GBufferSlots gbuffer;
     SignalSlots signals;
-    uint fast;
-    DenoisePair filtered;
-    DenoisePair stable;
+    DenoiseSignals filtered;
     uint radiance;
-    uint padding;
 };
 
 struct BloomParams

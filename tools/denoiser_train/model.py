@@ -3,7 +3,7 @@
 (docs/rfc/0005-neural-denoising.md §4.3, the shape the N2 probe measured).
 
 The network sees only what dn_temporal has at its end, per pixel, and writes the four controls
-of one Rgba8Snorm parameter plane, shared by the three À-Trous iterations: luminance, normal,
+of one Rgba8Snorm parameter plane, shared by the À-Trous iterations: luminance, normal,
 plane and centre-weight scales, each 16^t for t = tanh(o) stored as snorm8. Training rounds t to
 the snorm8 grid with a straight-through gradient, as the engine will store it. The last layer
 starts at zero, so an untrained network reproduces the hand-written filter exactly, and every
@@ -29,8 +29,7 @@ SCALE_RANGE = 16.0
 
 
 def features(
-    diffuse: torch.Tensor,
-    specular: torch.Tensor,
+    signals: atrous.Signals,
     g: atrous.Guides,
     albedo_d: torch.Tensor,
     albedo_s: torch.Tensor,
@@ -38,15 +37,17 @@ def features(
     fast_lum_s: torch.Tensor,
 ) -> torch.Tensor:
     """(B, 32, H, W) inputs: log-compressed signal statistics and geometry, zero-padded."""
+    diffuse, specular, direct = signals
     lum_d = atrous.luminance(diffuse[:, :3]).clamp(min=0.0)
     lum_s = atrous.luminance(specular[:, :3]).clamp(min=0.0)
+    lum_e = atrous.luminance(direct[:, :3]).clamp(min=0.0)
     position = g.position[:, :3]
     depth = torch.linalg.vector_norm(position, dim=1, keepdim=True)
     view = -position / depth.clamp(min=1e-4)
     n = g.normal[:, :3]  # world space: only n·v enters, so the inputs are pose-invariant
     roughness = g.normal[:, 3:4]
     alpha = roughness * roughness
-    # The filter reads only whether a radius reaches the step (at most 4); sky misses reach 1e4.
+    # The filter reads only whether a radius reaches the step (at most 16); sky misses reach 1e4.
     radius_d = atrous.projected_pixels(g, g.hit_diffuse, depth).clamp(max=16.0)
     radius_s = atrous.projected_pixels(g, g.hit_specular * alpha, depth + g.hit_specular)
     radius_s = radius_s.clamp(max=16.0)
@@ -70,6 +71,9 @@ def features(
         atrous.luminance(albedo_s),
         torch.log1p(radius_d),
         torch.log1p(radius_s),
+        torch.log1p(lum_e),
+        torch.log1p(direct[:, 3:4] / (lum_e + eps)),
+        torch.log1p(direct[:, 3:4]),
         (n * view).sum(1, keepdim=True),
         (g.position[:, 3:4] > 0.0).float(),
     ]

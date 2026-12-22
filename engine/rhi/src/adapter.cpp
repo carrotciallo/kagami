@@ -241,7 +241,7 @@ profileChecks(const LimitsChain& limits, const FeatureChain& features,
     constexpr VkSubgroupFeatureFlags kSubgroupOps =
         VK_SUBGROUP_FEATURE_BALLOT_BIT | VK_SUBGROUP_FEATURE_ARITHMETIC_BIT;
     const std::array<detail::CapabilityCheck, 9> limitChecks{{
-        {"maxPushConstantsSize >= 128", core.maxPushConstantsSize >= gpu::kPushConstantSize},
+        {"maxPushConstantsSize >= 256", core.maxPushConstantsSize >= gpu::kPushConstantSize},
         {"maxSamplerAnisotropy >= 16", core.maxSamplerAnisotropy >= 16.0F},
         {"maxDescriptorSetUpdateAfterBindSampledImages",
          l.maxDescriptorSetUpdateAfterBindSampledImages >=

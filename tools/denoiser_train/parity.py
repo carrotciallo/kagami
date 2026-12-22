@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Checks atrous.py against the engine: runs the three iterations on a dump's dn_temporal output
+"""Checks atrous.py against the engine: runs its iterations on a dump's dn_temporal output
 and compares them with the dumped `filtered_*` planes (docs/rfc/0005-neural-denoising.md §4.3).
 
 Usage: python3 parity.py FULL_FRAME.kdn [...]; needs full frames (crops lack the image border).
@@ -23,7 +23,10 @@ def tensor(planes: dict[str, np.ndarray], group: str, channels: tuple[str, ...])
     return torch.from_numpy(data).unsqueeze(0)
 
 
-def load(path: str) -> tuple[torch.Tensor, torch.Tensor, atrous.Guides, torch.Tensor, torch.Tensor]:
+SIGNALS = ("diffuse", "specular", "direct")
+
+
+def load(path: str) -> tuple[atrous.Signals, atrous.Guides, atrous.Signals]:
     header, planes = kdn.read(path)
     rgbs = ("r", "g", "b", "sigma")
     guides = atrous.Guides(
@@ -34,11 +37,9 @@ def load(path: str) -> tuple[torch.Tensor, torch.Tensor, atrous.Guides, torch.Te
         pixels_per_unit=atrous.pixels_per_unit(header["vertical_fov"], header["image_height"]),
     )
     return (
-        tensor(planes, "temporal_diffuse", rgbs),
-        tensor(planes, "temporal_specular", rgbs),
+        tuple(tensor(planes, f"temporal_{s}", rgbs) for s in SIGNALS),
         guides,
-        tensor(planes, "filtered_diffuse", rgbs),
-        tensor(planes, "filtered_specular", rgbs),
+        tuple(tensor(planes, f"filtered_{s}", rgbs) for s in SIGNALS),
     )
 
 
@@ -49,15 +50,15 @@ def main() -> int:
     args = parser.parse_args()
     failed = False
     for path in args.dumps:
-        diffuse, specular, guides, want_d, want_s = load(path)
+        signals, guides, wanted = load(path)
         image = (guides.position.shape[2], guides.position.shape[3])
         if kdn.read(path)[0]["image_height"] != image[0]:
             print(f"{path}: crops lack the image border; use full frames")
             failed = True
             continue
         with torch.no_grad():
-            got_d, got_s = atrous.filter_signals(diffuse, specular, guides)
-        for name, got, want in (("diffuse", got_d, want_d), ("specular", got_s, want_s)):
+            filtered = atrous.filter_signals(signals, guides)
+        for name, got, want in zip(SIGNALS, filtered, wanted):
             # One fp16 ulp at the engine value (subnormal floor 2^-24).
             ulp = torch.clamp(torch.abs(want), min=2.0**-14) * 2.0**-10
             error = (torch.abs(got - want) / ulp).flatten()
