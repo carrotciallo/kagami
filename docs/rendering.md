@@ -55,7 +55,7 @@ follow Charter §13.
 | 4 | `cache_update` | sparse | Accumulates training paths into the cache's staging buffer (§5.1) |
 | 4 | `cache_resolve` | table | EMA, eviction and probe-window maintenance (§5.1) |
 | 4 | `fog_inject`, `fog_integrate` (when `Fog` is active) | froxel | In-scattering and transmittance volume, after `cache_resolve` and before GI (§4.5) |
-| 5a | `dn_prepass`, `dn_temporal`, `dn_atrous` ×3, `dn_stabilize`, `remodulate` | internal | Opaque linear Rec.2020 radiance |
+| 5a | `dn_dynamic`, `dn_temporal`, `dn_atrous` ×3, `dn_atrous_wide` ×2, `dn_compose` | internal | Opaque linear Rec.2020 radiance |
 | 5a | `translucent` (§9) | internal | Alpha-blended, refractive and particle surfaces, composited over the opaque radiance. Writes `reactive` |
 | 5b | `taau` (§7) | internal → native | Native linear Rec.2020, plus native `motion_native` and `depth_native` for stage 6 |
 | 6 | `exposure`, `bloom` (incl. glare and flare), `dof`, `motion_blur`, `drt` (incl. vignette) | native | `hudless` (§10, §11) |
@@ -84,7 +84,7 @@ nominal scale (High: 0.75 of native). Dynamic resolution only lowers the scale f
 | Previous-frame guides | `position`, `normal_roughness`, `visibility` copies | For ReSTIR and denoiser reprojection |
 | DI reservoirs | 16 B/px ×2 | Light id (24 bits), sample uv (2×12 bits unorm), `W` f32, confidence `c` f32 |
 | GI reservoirs | 32 B/px ×2 | Hit position f32×3 (camera-relative), hit normal (octahedral 2×u16), radiance RGB9E5, `W` f32, `c` f16 and age u16 |
-| Denoiser | Per signal: slow and fast history Rgba16F ping-pong, moments Rg16F ping-pong, length R8 ping-pong, one À-Trous scratch, one stabilize history; dynamic-lighting age R8 ping-pong | — |
+| Denoiser | Ping-pong: three slow histories (rgb, length) Rgba16F, fast history, moments and direct-light statistics Rgba16F, instance id R32Uint, dynamic-lighting age R8. Transient: two À-Trous scratch sets of three Rgba16F | — |
 | TAAU | Native Rgba16F history ping-pong, R8 length | — |
 | Radiance cache | 48 MiB table + 32 MiB accumulation staging (§5.1) | — |
 
@@ -387,7 +387,11 @@ Bitterli et al. 2020, in the GRIS formulation (Lin et al. 2022; Wyman et al. 202
 3. **Temporal reuse**:
    - Reproject with surface motion; previous positions are rebased by `prevOriginDelta` (§7.1).
    - Valid if `|Δdepth| / depth < 0.1`, `n·n' > 0.9`, and `history_reset` is clear.
-   - Confidence is capped at `c ≤ 20`.
+   - Confidence is capped at `c ≤ 20`, and at `c ≤ 2` where the previous frame's dynamic age
+     (`dn_dynamic`, §6.2) is above 0: a history that found its light occluded by a moving instance
+     otherwise diluted the light it uncovers for 20 frames, a dark trail behind the shadow. The cap
+     follows the age of earlier frames, not this sample's own occlusion, which biased penumbrae
+     bright.
    - Test the current winner's visibility at the reprojected receiver (binary, as in step 4).
      Jitter moves even a static camera's samples across shadow edges. Giving the previous
      reservoir weight for a sample it could not see darkened the lit side. In the M6 opaque
@@ -533,7 +537,7 @@ sky pixels already include it.
   frame in 4 (phase per slice, so whole waves skip) at a 0.2 blend, the same convergence time,
   and carries the reprojected history on the other frames.
 - **Integration** (`fog_integrate`): front to back per froxel column, into in-scattering and
-  transmittance at each slice's far end. `dn_stabilize` (Temporal) and `spatial` (Mean) apply it
+  transmittance at each slice's far end. `dn_compose` (Temporal) and `spatial` (Mean) apply it
   to surfaces and the sky. Beyond 100 m the transmittance is the closed form and the
   in-scattering continues with the last slice's source. This is the only path for god rays.
   A 5×5 binomial filter suppresses froxel-sized blotches on walls. Within each slice, discard
@@ -795,7 +799,12 @@ Ouyang et al. 2021.
     without temporal reuse stayed unbiased. Sparse rates keep the bound: their receiver moves
     within its cell every frame, and without it the R-GI checkerboard luminance error rose from
     0.0064 to 0.0095.
-  - Pairwise MIS. Temporal confidence is capped at `c ≤ 30`, lowered towards `c ≤ 1` in
+  - Pairwise MIS. Temporal confidence is capped at `c ≤ 4` (30 until 2026-12-22). A long-lived
+    reservoir correlates 30 frames of every pixel that draws from it, which `dn_temporal` cannot
+    average out, and keeps its old radiance: with 4 the seam RMSE of Mirror-0 at frame 64 fell
+    from 3.02 to 2.46 and gallery_fog's at frame 16 from 11.5 to 10.2, with no view worse. With
+    no temporal reuse at all, a room lit through a 16 × 50 cm slit lost 6 % of its light to the
+    boiling filter below. The cap is lowered towards `c ≤ 1` in
     proportion to the glossy share `p` of `gi_trace`. A glossy target moves with the view, and an
     old sample confident against a one-sample current reservoir turned each swing of the target
     ratio into a firefly (gallery view 6 under the Temporal64 camera move, #168).
@@ -958,7 +967,18 @@ and strong color bleed. Pass *(calibrate)* if:
 
 ## 6. Denoiser (Charter §10.4)
 
-The engine-owned Slang denoiser runs on the diffuse and specular signals independently.
+The engine-owned Slang denoiser runs on three signals:
+
+| Signal | Holds | Demodulated by |
+| :--- | :--- | :--- |
+| `diffuse` | Indirect diffuse light; also the direct diffuse light of subsurface materials, whose pass replaces this signal (§14) | diffuse factor |
+| `specular` | Reflections; also direct highlights of lobes below roughness 0.3, which move with the reflection | specular factor |
+| `direct` | Direct light of the diffuse lobe and of rough specular lobes | sum of both factors |
+
+Direct light left the other two signals on 2026-12-22. Its one shadow ray per pixel is nearly free
+of noise, while indirect light swings by several times its mean. In a shared signal that noise hid
+moving shadow edges from antilag, and `dn_temporal` and À-Trous smeared them over about 100 px.
+Vendor denoisers still get two signals' worth of input: `rr_pack` remodulates all three.
 
 ### 6.1 Contract
 
@@ -983,9 +1003,10 @@ before f16 storage. Directional lights and sky use 1e4, so they reproject by dir
 **Storage (M4)**: the signals hold pre-exposed values (`radiance · exposure / albedo`), which keeps
 them inside f16 range; writers clamp sums to 6e4. Slow histories are Rgba16F with stochastic
 rounding, because a round-to-nearest f16 exponential average drifts about 1 % dark. The two fast
-histories share one Rgba16F target (luminance and hit distance per signal).
+histories share one Rgba16F target (luminance and hit distance per signal); the direct signal has
+its own statistics target (antilag reference, its slow mean, first moment, deviation).
 
-**Exposure changes**: every pre-exposed history (the denoiser's slow, fast, moment and stable
+**Exposure changes**: every pre-exposed history (the denoiser's slow, fast and moment
 histories, the translucent temporal history and the froxel fog source) holds the previous frame's
 exposure. `FrameConstants::exposureRatio` (this frame's exposure over the last one's, exactly 1
 when unchanged) rescales each on read: luminances by the ratio, second moments by its square.
@@ -1007,9 +1028,12 @@ still absent, and non-finite pixels are not yet counted in `non_finite_pixels`.
 
 ### 6.2 Passes
 
-As built (M4), the prepass is fused into `dn_temporal` (one 3×3 read gives the spatial moments), the stabilizer's history is reprojected in `dn_temporal` with the same taps,
-and `remodulate` is fused into `dn_stabilize`: three dispatch kinds, five dispatches, both signals
-in each. The moments and filter variances store standard deviations, not squares: exposed signals
+As built, the prepass is fused into `dn_temporal` (one 3×3 read gives the spatial moments) and
+`remodulate` into `dn_compose`; each pass handles all signals in one dispatch. There is no
+output-side stabilizer: a 3×3-clamped blend (α = 0.2) ran after À-Trous until 2026-12-22. It kept
+the first frames' error alive, TAAU follows anyway, and removing it lowered the SDR RMSE of every
+evaluation view at frames 1–32 while the frame-to-frame difference of still views rose by at most
+0.005 SDR levels. The moments and filter variances store standard deviations, not squares: exposed signals
 reach `kMaxSignal` (6·10⁴), and their squares above an exposed luminance of 256 overflow f16. The
 moments keep `(m1, σ)` and rebuild `m2 = σ² + m1²` per history tap, so the variance never comes
 from cancelling two rounded values.
@@ -1084,9 +1108,6 @@ from cancelling two rounded values.
      metals −1.41 → −1.31, the rest 0.01–0.12 levels closer to zero. Isolated output spikes
      (above 40 levels over the 5×5 median) did not increase on any view. Before the boiling
      filter, removing the limit doubled RMSE on anisotropy (4.75 → 9.31).
-   - **History fix** on sparse signals: the slow history starts from the reprojected stabilizer
-     output, weighted `lerp(0.7, 0.025, length / 6)`, so a pixel that has not yet sampled the
-     light does not sit at black.
    - **Antilag** (updated 2026-12-16): a symmetric clamp of the history's luminance, after
      ReBLUR's fast-history clamp (from a clean-room description of NRD, no NRD code):
      - The reference is the 3×3 mean of the input luminance over the neighbors on the center's
@@ -1097,17 +1118,28 @@ from cancelling two rounded values.
        neighbors and the clamp pulled their histories up into a cross (night +1.5 levels).
        Dropping the brightest pixel instead biased the reference low.
      - The history's luminance is clamped into `reference ± 2 · sqrt(max(v_prev, v_sample) / 6 +
-       v_spatial / 9)` with weight `1 − 1 / (1 + 2 · length)` (a young history is barely
-       clamped), and the rgb follows by the luminance ratio. The length falls towards 3, never
+       v_spatial / 9)` with weight `smoothstep(2, 12, length)`, and the rgb follows by the luminance ratio. The length falls towards 3, never
        below, by `1 / (1 + excursion · length / 12)`, `excursion` the relative distance moved.
      - **Dynamic pixels**: an instance whose transform changed since the previous frame carries
        `kInstanceMoving`. A DI shadow ray, a GI ray or a GI reuse visibility ray that it blocks
        or that hits it marks the pixel (emission w). `dn_dynamic` turns the marks of each 3×3
        neighborhood into an age that falls from 1 to 0 over 8 frames through the reprojected
-       history. Where the age is above 0 the reference averages 3 frames, the box keeps only
-       the spatial term and a clamp cuts the length to 3: the moving object's shadow and
-       occlusion follow at once. Elsewhere lighting changes only through light edits, which
-       restart the denoiser (M4b), so the wide box holds the correlated ReSTIR swings.
+       history. Where the age is above 0:
+       - *Direct* light follows this frame's 3×3 mean alone, without sparing young histories, and
+         a clamp cuts the length to 3: a moving shadow edge stays where its rays put it.
+       - *Specular* averages the reference over 3 frames, keeps only the spatial term of the box
+         and spares a history by `1 / (1 + 2 · length)`.
+       - *Diffuse* only shortens its history to 8 frames. GI rays that meet the instance mark much
+         of a room, and clamping those pixels cost them 3.4 % of their energy.
+       - `di_candidates` caps the temporal confidence at 2 instead of 20 (§4.2).
+     - **Direct light compares like with like**. The reference is a 3×3 mean, so at a static
+       shadow edge it differs from its own pixel for good, and the clamp lifted the outermost
+       umbra pixels under TAAU's jitter (glass umbra 1.065, gate 1.05). The direct signal keeps a
+       slow mean of the reference next to the fast one; the box tests the slow mean, and the
+       history moves by the correction it gets (glass umbra 1.043).
+     - A clamp with weight `1 − 1 / (1 + 2 · length)` acted on histories of two frames, whose
+       reference sits below the mean of a heavy-tailed signal: mirror0's `dn_temporal` kept 88 % of
+       the energy at frame 2, now 98 %.
      - The previous trigger rescaled the history onto a 3-frame average of raw samples and cut it
        to length 3 when either signal agreed on a step. It fired more often below the mean:
        mirror0's dn_temporal kept 97.6–98.7 % of the raw mean's energy, now 99.6–100.6 %.
@@ -1141,20 +1173,52 @@ from cancelling two rounded values.
      - plane distance;
      - normal (`pow(n·n', 64)` for diffuse; for specular `exp(−‖n − n'‖² / clamp(2α², 6.5e-4,
        0.031))`, the chord form that keeps f16 normals' small angles);
-     - luminance difference divided by the larger of `4σ_centre + 1e-4` and `4σ_tap`. For diffuse
-       only, cap the **tap** term at a quarter of the centre luminance. A centre-only scale lets
-       a low-variance dark pixel depress a noisy neighbour without accepting light in return.
-       The unrestricted specular rule on diffuse instead washes light across shadow edges: the
-       glass umbra below reaches 1.129 with TAAU (upper bound 1.05).
+     - luminance difference divided by `4σ + 1e-4`, σ the larger deviation of centre and tap; for
+       direct light the smaller one, so that a noisy penumbra cannot wash out the umbra (glass
+       umbra with the larger: 1.122). The test must be symmetric: a centre-only scale lets a
+       low-variance dark pixel depress a noisy neighbour without accepting light in return.
+   - **Energy**: the weight the luminance test rejects goes to the centre, `out = (Σ w·r·tap +
+     (w₀ + Σ w·(1 − r)) · centre) / (w₀ + Σ w)`, `w` the kernel times the geometric weights and
+     `r` the luminance weight. Normalizing by `Σ w·r` instead loses part of every bright outlier:
+     its neighbours took a small share, and it kept less than the rest. Together with an asymmetric
+     cap this darkened a new history by 16 % (mirror0, frame 1: temporal 0.968, filtered 0.816 of the
+     reference's energy; now 0.968 and 0.967). The pre-blur returns rejected weight the same way.
+   - **New histories**: the diffuse and direct deviations are widened by `lerp(4, 1, length / 12)`.
    - **Per-pixel radius limit `r`**:
      - diffuse: the hit distance projected to pixels at the view depth;
      - specular: `hd · tan(lobe half-angle)` projected at the virtual depth `viewDepth + hd`.
    - Iterations whose step exceeds `r` are skipped; specular taps fade out with
      `saturate(2r / step − 1)` instead of a hard cut.
-4. **`dn_stabilize`**: an output-side temporal blend (α = 0.2) with 3×3 YCoCg clamping. It uses the
-   same motion selection as `dn_temporal` (virtual for specular).
-5. **`remodulate`**: computes `diff · diff_albedo + spec · spec_albedo + emission`, then applies
-   aerial perspective and fog.
+4. **`dn_compose`**: computes `(diff + direct) · diff_albedo + (spec + direct) · spec_albedo +
+   emission`, then applies aerial perspective and fog.
+
+**Warm-up, ghosting and creases (2026-12-22, RX 7900 XT, 1080p, TAA at scale 1)**. SDR RMSE of
+8×8 block means against 2048–3072-frame Converge references, before → after the three-signal
+split, the energy-conserving filter, the removed stabilizer and the lower GI confidence (§5.2):
+
+| View | Frame 1 | Frame 4 | Frame 16 | Frame 64 | Frame 128 |
+|---|---:|---:|---:|---:|---:|
+| Mirror-0 | 15.65 → 4.97 | 16.38 → 3.45 | 5.70 → 2.39 | 1.77 → 1.59 | 1.51 → 1.52 |
+| metals | 6.72 → 5.53 | 6.41 → 4.58 | 4.51 → 3.90 | 3.38 → 3.27 | 3.13 → 3.07 |
+| night | 21.01 → 18.27 | 14.78 → 12.81 | 8.69 → 7.84 | 5.89 → 5.27 | 5.79 → 5.04 |
+| fog | 35.31 → 22.82 | 31.02 → 16.83 | 14.91 → 9.36 | 4.09 → 2.00 | 1.76 → 2.29 |
+| clearcoat | 3.80 → 3.00 | 3.94 → 2.17 | 2.02 → 1.54 | 1.16 → 1.14 | 1.09 → 1.11 |
+| glass | 4.90 → 4.84 | 4.28 → 3.50 | 3.00 → 2.85 | 2.69 → 2.71 | 2.72 → 2.74 |
+
+The late fog frames settle above the reference: the radiance cache's fog bias (+2.6 % linear energy
+at frame 512) is no longer hidden by the filter's own darkening.
+
+Cost on A4 (500 frames, medians): dn_temporal 0.64, dn_atrous 3 × 0.14, dn_atrous_wide 2 × 0.05,
+dn_compose 0.11 and dn_dynamic 0.04 ms; the frame span is 7.15 ms against 7.09 ms before.
+
+The R-GI gate (§4.2) also checks the denoised image four frames after a reset: mean luminance
+within 8 % of the reference (measured 2.9 %, and 28.7 % without the energy-conserving filter).
+
+Mirror-0's mean brightness error at frame 4 went from −14.7 to −0.3 SDR levels. The RMSE of its
+ceiling and corner seams (2×2 block means) went from 18.5 to 5.5 at frame 4 and from 2.88 to
+2.44 at frame 64. With a plinth and a prop crossing a sun patch at 1.5 m/s, the RMSE of the
+blocks they changed within 10 frames went from 13.5 to 5.6, and the share of the image of 10
+frames earlier in the error from 14 % to 3 %.
 
 **Opaque control (#58, RX 7900 XT, 480×270)**. Ratios to Converge-1024, by reference instance,
 capped at four times its median. Mean bypasses both filters; the 16-frame Mean follows 48
@@ -1194,7 +1258,7 @@ unbiased at 0.9621–0.9629 against the noiseless luminance). `Lognormal(1.4)` h
 | — `dn_temporal` antilag off | 0.8313 (0.0115) | 0.8296 (0.0093) |
 | — `dn_temporal` firefly + antilag off | 0.9760 (0.0159) | 0.9742 (0.0124) |
 | — `dn_atrous` unbounded tap scale (with firefly + antilag off) | 0.9975 (0.0174) | 0.9956 (0.0138) |
-| — `dn_stabilize` clamp off (baseline `dn_temporal`) | 0.8039 (0.0469) | 0.7985 (0.0276) |
+| — output stabilizer clamp off (since removed; baseline `dn_temporal`) | 0.8039 (0.0469) | 0.7985 (0.0276) |
 | — TAAU Karis weight / variance clip off (baseline `dn_temporal`) | 0.8007 (0.0484) | 0.7950 / 0.7945 |
 | `Lognormal(1.4)` 1 spp, unified `dn_temporal` | 0.9712 (0.0161) | 0.9687 (0.0125) |
 | `Lognormal(1.4)` 2 spp, baseline → unified `dn_temporal` | 0.8881 → 0.9821 (0.0403 → 0.0124) | 0.8837 → 0.9800 (0.0265 → 0.0096) |
@@ -1202,10 +1266,9 @@ unbiased at 0.9621–0.9629 against the noiseless luminance). `Lognormal(1.4)` h
 | `SparseExp(0.25)` 2 spp, baseline → unified `dn_temporal` | 0.8838 → 0.9920 (0.0670 → 0.0144) | 0.8788 → 0.9902 (0.0464 → 0.0113) |
 | `Exp(1)` 1 spp, baseline → unified `dn_temporal` | 0.9953 → 0.9948 (0.0300 → 0.0076) | 0.9930 → 0.9933 (0.0210 → 0.0061) |
 
-The remaining 1–2 % deficit on 1-spp heavy-tailed diffuse sits in the `0.25 · l_c` cap on the
-diffuse À-Trous tap scale (which keeps the glass umbra below 1.05; raising the cap to `0.5 · l_c`
-or `1.5 · 4σ_centre` pushes glass umbra TAAU to 1.051–1.060) plus ~0.2 % f16 rounding in
-`dn_stabilize` and `taau`. On the opaque control, replacing f16 denoiser histories with f32
+These rows predate the symmetric, energy-conserving À-Trous weights of 2026-12-22; the 1–2 % deficit
+of the unified row sat in the cap on the diffuse tap scale that they replaced, plus ~0.2 % f16
+rounding. On the opaque control, replacing f16 denoiser histories with f32
 recovered 0.002–0.003 per object with TAAU; dropping just the luminance weight in §7.2 recovered
 less than 0.0003. Without GI temporal reuse the last-16 Mean in the umbra rose from 0.874 to
 0.927, narrowing to 0.968 vs 0.975 at 1024 frames. Forcing secondary cache lookups to miss
@@ -1253,7 +1316,7 @@ reuse or the residual warm-up lag in indirect light.
   - **M4b analysis**: the static converged scene alone measures 2–17 px. The estimator darkens
     the contact region by about the 10 % threshold, so part of the trail is a bias floor, not lag.
   - The rest is lag spread over the DI and GI reservoir confidences, the 32-frame diffuse
-    history, the cache EMA and the stabilizer. Each knob alone (stabilizer α 0.4, DI `c ≤ 10`,
+    history, the cache EMA and the stabilizer (removed since). Each knob alone (stabilizer α 0.4, DI `c ≤ 10`,
     GI `c ≤ 15`, diffuse history 16) gains 1–3 px.
   - A ReSTIR temporal-gradient antilag (re-evaluating the previous sample at its old surface,
     both directions) had no measurable effect and was dropped: the lag is in sky and area-light

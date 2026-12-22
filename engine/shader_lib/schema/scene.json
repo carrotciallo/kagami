@@ -69,6 +69,7 @@
     {"name": "kFroxelHeight", "type": "uint32", "value": 90, "doc": "Froxel fog grid: screen tiles down."},
     {"name": "kFroxelDepth", "type": "uint32", "value": 64, "doc": "Froxel fog grid: slices along the view ray."},
     {"name": "kNoFogVolume", "type": "uint32", "value": 4294967295, "doc": "A fog volume slot that is absent (CacheUpdateParams.fogSource)."},
+    {"name": "kNoDynamicAge", "type": "uint32", "value": 4294967295, "doc": "DiCandidatesParams.dynamic without a dn_dynamic age, or with one that is 0 everywhere."},
     {"name": "kCacheSlots", "type": "uint32", "value": 2097152, "doc": "World-space radiance cache slots (docs/rendering.md \u00a75.1): 2^21."}
   ],
   "enums": [

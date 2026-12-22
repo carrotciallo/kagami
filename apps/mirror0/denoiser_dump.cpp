@@ -133,14 +133,17 @@ constexpr std::array<std::string_view, 4> kRgbSigma{"r", "g", "b", "sigma"};
 constexpr std::array kHalfPlanes{
     HalfPlane{&renderer::DenoiserReadback::diffuse, "diffuse", kRgbHit},
     HalfPlane{&renderer::DenoiserReadback::specular, "specular", kRgbHit},
+    HalfPlane{&renderer::DenoiserReadback::direct, "direct", kRgb},
     HalfPlane{&renderer::DenoiserReadback::diffuseAlbedo, "diffuse_albedo", kRgb},
     HalfPlane{&renderer::DenoiserReadback::specularAlbedo, "specular_albedo", kRgb},
     HalfPlane{&renderer::DenoiserReadback::emission, "emission", kRgb},
     HalfPlane{&renderer::DenoiserReadback::normal, "normal", {"x", "y", "z", "roughness"}},
     HalfPlane{&renderer::DenoiserReadback::temporalDiffuse, "temporal_diffuse", kRgbSigma},
     HalfPlane{&renderer::DenoiserReadback::temporalSpecular, "temporal_specular", kRgbSigma},
+    HalfPlane{&renderer::DenoiserReadback::temporalDirect, "temporal_direct", kRgbSigma},
     HalfPlane{&renderer::DenoiserReadback::filteredDiffuse, "filtered_diffuse", kRgbSigma},
     HalfPlane{&renderer::DenoiserReadback::filteredSpecular, "filtered_specular", kRgbSigma},
+    HalfPlane{&renderer::DenoiserReadback::filteredDirect, "filtered_direct", kRgbSigma},
     HalfPlane{&renderer::DenoiserReadback::fast,
               "fast",
               {"diffuse_luminance", "diffuse_hit_distance", "specular_luminance",
@@ -231,7 +234,7 @@ Result<void> DenoiserDump::write(std::uint32_t frame,
     const bool targetMatches = !view_.animate && (view_.panRate == 0.0F || frame == view_.frames);
     const auto header = [&](Region r) {
         return std::format(
-            R"({{"format": "kagami-kdn", "version": 1, "layout": "planar", "byte_order": "little", )"
+            R"({{"format": "kagami-kdn", "version": 2, "layout": "planar", "byte_order": "little", )"
             R"("data_alignment": {}, "scene": "{}", "frame": {}, "frames": {}, "seed": {}, )"
             R"("x": {}, "y": {}, "width": {}, "height": {}, "image_width": {}, )"
             R"("image_height": {}, "ev100": {}, "exposure": {}, "pan_rate": {}, "animate": {}, )"

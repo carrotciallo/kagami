@@ -106,6 +106,8 @@ inline constexpr std::uint32_t kFroxelHeight = 90U;
 inline constexpr std::uint32_t kFroxelDepth = 64U;
 /// A fog volume slot that is absent (CacheUpdateParams.fogSource).
 inline constexpr std::uint32_t kNoFogVolume = 4294967295U;
+/// DiCandidatesParams.dynamic without a dn_dynamic age, or with one that is 0 everywhere.
+inline constexpr std::uint32_t kNoDynamicAge = 4294967295U;
 /// World-space radiance cache slots (docs/rendering.md §5.1): 2^21.
 inline constexpr std::uint32_t kCacheSlots = 2097152U;
 

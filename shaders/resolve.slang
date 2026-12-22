@@ -21,6 +21,7 @@ void writeSignals(uint2 pixel, float3 diffuseAlbedo, float3 specularAlbedo, floa
     SignalSlots s = gParams.signals;
     gStorageTextures[s.diffuse][pixel] = float4(0.0, 0.0, 0.0, kMaxHitDistance);
     gStorageTextures[s.specular][pixel] = float4(0.0, 0.0, 0.0, kMaxHitDistance);
+    gStorageTextures[s.direct][pixel] = float4(0.0);
     gStorageTextures[s.diffuseAlbedo][pixel] = float4(diffuseAlbedo, 1.0);
     gStorageTextures[s.specularAlbedo][pixel] = float4(specularAlbedo, 1.0);
     gStorageTextures[s.emission][pixel] = float4(emission, 0.0);

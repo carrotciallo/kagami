@@ -40,15 +40,14 @@ OPAQUE = ("mirror0", "anisotropy", "clearcoat", "foliage", "iridescence", "metal
           "post_bloom", "post_dof", "post_tiltshift", "sheen", "spotlights", "sss_decals",
           "sunset")
 HELD_OUT = ("iridescence", "spotlights", "clearcoat")
-BORDER = 7  # 1 + 2 + 4: the reach of the three iterations; crops lack those taps.
+BORDER = 31  # 1 + 2 + 4 + 8 + 16: the reach of the iterations; crops lack those taps.
 WINDOW = 256  # the dumped crop size
 WARMUP = 200  # steps of linear learning-rate warmup before the cosine decay
 
 
 @dataclass
 class Batch:
-    diffuse: torch.Tensor
-    specular: torch.Tensor
+    signals: atrous.Signals
     guides: atrous.Guides
     albedo_d: torch.Tensor
     albedo_s: torch.Tensor
@@ -74,6 +73,7 @@ def load_crop(path: Path) -> Image:
     arrays = {
         "diffuse": _planes(planes, "temporal_diffuse", rgbs),
         "specular": _planes(planes, "temporal_specular", rgbs),
+        "direct": _planes(planes, "temporal_direct", rgbs),
         "position": _planes(planes, "position", ("x", "y", "z", "distance")),
         "normal": _planes(planes, "normal", ("x", "y", "z", "roughness")),
         "hit_d": _planes(planes, "fast", ("diffuse_hit_distance",)),
@@ -136,8 +136,8 @@ def batch(items: list[Image], device: str = "cpu") -> Batch:
         hit_specular=t["hit_s"],
         pixels_per_unit=torch.tensor(ppu, device=device).view(-1, 1, 1, 1),
     )
-    return Batch(t["diffuse"], t["specular"], guides, t["albedo_d"], t["albedo_s"], t["emission"],
-                 t["fast_lum_d"], t["fast_lum_s"], t["target"])
+    return Batch((t["diffuse"], t["specular"], t["direct"]), guides, t["albedo_d"],
+                 t["albedo_s"], t["emission"], t["fast_lum_d"], t["fast_lum_s"], t["target"])
 
 
 def tone(x: torch.Tensor) -> torch.Tensor:
@@ -155,11 +155,11 @@ def loss(net: torch.nn.Module | None, b: Batch) -> torch.Tensor:
     they carry no gradient. `net=None` scores the hand-written filter."""
     scales = None
     if net is not None:
-        x = model.features(b.diffuse, b.specular, b.guides, b.albedo_d, b.albedo_s,
-                           b.fast_lum_d, b.fast_lum_s)
+        x = model.features(b.signals, b.guides, b.albedo_d, b.albedo_s, b.fast_lum_d,
+                           b.fast_lum_s)
         scales = net(x)
-    d, s = atrous.filter_signals(b.diffuse, b.specular, b.guides, scales)
-    radiance = d[:, :3] * b.albedo_d + s[:, :3] * b.albedo_s + b.emission
+    d, s, e = (x[:, :3] for x in atrous.filter_signals(b.signals, b.guides, scales))
+    radiance = (d + e) * b.albedo_d + (s + e) * b.albedo_s + b.emission
     inner = (slice(None), slice(None), slice(BORDER, -BORDER), slice(BORDER, -BORDER))
     got, want = tone(radiance)[inner], tone(b.target)[inner]
     mask = (b.guides.position[:, 3:4] > 0.0).float()[inner]

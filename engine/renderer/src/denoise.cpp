@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // The engine denoiser (docs/rendering.md §6) for Temporal frames: dn_temporal (with the prepass
-// fused in), five dn_atrous iterations (the last two diffuse only) and dn_stabilize (fused with
-// remodulation), on the diffuse and specular signals together.
-// Slow, fast and stabilized histories, moments and the instance-id guide persist in a ping-pong
-// texture set; the previous frame's surfaces come from the ReSTIR DI history.
+// fused in), five dn_atrous iterations (the last two diffuse only) and dn_compose (remodulation),
+// on the diffuse, specular and direct signals together.
+// Slow and fast histories, moments and the instance-id guide persist in a ping-pong texture set;
+// the previous frame's surfaces come from the ReSTIR DI history.
 
 #include "history_textures.hpp"
 
@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstdint>
 #include <functional>
+#include <span>
 #include <string_view>
 
 namespace kagami::renderer {
@@ -21,42 +22,43 @@ namespace {
 
 constexpr auto kCompute = rg::ShaderStages::Compute;
 constexpr rg::ResourceState kComputeRead{.access = rg::Access::StorageRead, .stages = kCompute};
+// The wide steps filter diffuse only. There are two of them, so the scratch set that receives the
+// last one already holds the other signals of the last narrow step.
 constexpr std::array<std::uint32_t, 5> kAtrousSteps{1, 2, 4, 8, 16};
+constexpr std::size_t kNarrowSteps = 3;
+static_assert((kAtrousSteps.size() - kNarrowSteps) % 2 == 0);
 // Without moving instances no ray marks a pixel and dn_dynamic only decays the ages, which reach
 // 0 within kDynamicFrames (denoise.slang, 8) frames; one more writes the other ping-pong texture.
 // After that both hold 0 and dn_dynamic is skipped.
 constexpr std::uint32_t kDynamicQuietFrames = 10;
 
 constexpr std::array<std::string_view, kDenoiserTextureCount> kTextureNames{
-    "dn_slow_diffuse",    "dn_slow_specular", "dn_fast",  "dn_stable_diffuse",
-    "dn_stable_specular", "dn_moments",       "dn_guide", "dn_dynamic"};
+    "dn_slow_diffuse", "dn_slow_specular", "dn_slow_direct", "dn_fast",
+    "dn_moments",      "dn_direct",        "dn_guide",       "dn_dynamic"};
 
-using Pair = std::array<rg::TextureId, 2>; ///< diffuse, specular
+using Signals = std::array<rg::TextureId, 3>; ///< diffuse, specular, direct
 
-[[nodiscard]] gpu::DenoisePair pairSlots(const rg::PassContext& c, const Pair& p) {
-    return {storageSlot(c, p[0]), storageSlot(c, p[1])};
+[[nodiscard]] gpu::DenoiseSignals signalSet(const rg::PassContext& c, const Signals& s) {
+    return {storageSlot(c, s[0]), storageSlot(c, s[1]), storageSlot(c, s[2])};
 }
 
-[[nodiscard]] Pair pairAt(const std::array<rg::TextureId, kDenoiserTextureCount>& set,
-                          std::size_t diffuse) {
-    return {set.at(diffuse), set.at(diffuse + 1)};
+[[nodiscard]] Signals slowOf(const std::array<rg::TextureId, kDenoiserTextureCount>& set) {
+    return {set[kDnSlow], set[kDnSlow + 1], set[kDnSlow + 2]};
 }
 
-void read(rg::PassBuilder& pass, const Pair& p) {
-    for (const rg::TextureId t : p) {
+/// The lighting passes' output (gpu::SignalSlots order).
+[[nodiscard]] Signals inputOf(const FrameIds& ids) {
+    return {ids.signals[0], ids.signals[1], ids.signals[5]};
+}
+
+void read(rg::PassBuilder& pass, std::span<const rg::TextureId> textures) {
+    for (const rg::TextureId t : textures) {
         pass.read(t, rg::Access::StorageRead, kCompute);
     }
 }
 
-void write(rg::PassBuilder& pass, std::array<rg::TextureId, kDenoiserTextureCount>& set,
-           std::size_t diffuse) {
-    for (std::size_t i = diffuse; i < diffuse + 2; ++i) {
-        set.at(i) = pass.write(set.at(i), rg::Access::StorageWrite, kCompute);
-    }
-}
-
-void write(rg::PassBuilder& pass, Pair& p) {
-    for (rg::TextureId& t : p) {
+void write(rg::PassBuilder& pass, std::span<rg::TextureId> textures) {
+    for (rg::TextureId& t : textures) {
         t = pass.write(t, rg::Access::StorageWrite, kCompute);
     }
 }
@@ -105,29 +107,36 @@ Result<void> Renderer::Impl::ensureDenoiser(platform::Extent extent) {
     return {};
 }
 
-void Renderer::Impl::declareDenoiser(bool reset) {
-    auto& previous = ids.denoiserIn;
-    auto& next = ids.denoiserOut;
+void Renderer::Impl::importDenoiser() {
     for (std::size_t i = 0; i < kDenoiserTextureCount; ++i) {
         const auto import = [&](const HistoryTexture& h) {
             return graph.importTexture(
                 h.texture, rg::ImportDesc{.state = h.written ? kComputeRead : rg::ResourceState{},
                                           .name = kTextureNames.at(i)});
         };
-        previous.at(i) = import(denoiser.at(historyParity).at(i));
-        next.at(i) = import(denoiser.at(1 - historyParity).at(i));
+        ids.denoiserIn.at(i) = import(denoiser.at(historyParity).at(i));
+        ids.denoiserOut.at(i) = import(denoiser.at(1 - historyParity).at(i));
     }
+    dynamicAgeValid = denoiserValid && framesSinceMoving < kDynamicQuietFrames;
+}
+
+void Renderer::Impl::declareDenoiser(bool reset) {
+    auto& previous = ids.denoiserIn;
+    auto& next = ids.denoiserOut;
     // Readback::Denoiser copies dn_temporal's output from the first pair.
     const rhi::TextureUsage usage =
         has(frameReadbacks, Readback::Denoiser)
             ? rhi::TextureUsage::Storage | rhi::TextureUsage::TransferSrc
             : rhi::TextureUsage::Storage;
-    const auto createPair = [&](std::string_view diffuse, std::string_view specular) {
-        return Pair{createTarget(rhi::Format::Rgba16Float, usage, diffuse),
-                    createTarget(rhi::Format::Rgba16Float, usage, specular)};
+    const auto createSignals = [&](std::string_view diffuse, std::string_view specular,
+                                   std::string_view direct) {
+        return Signals{createTarget(rhi::Format::Rgba16Float, usage, diffuse),
+                       createTarget(rhi::Format::Rgba16Float, usage, specular),
+                       createTarget(rhi::Format::Rgba16Float, usage, direct)};
     };
-    ids.dnScratch = {createPair("dn_atrous_a_diffuse", "dn_atrous_a_specular"),
-                     createPair("dn_atrous_b_diffuse", "dn_atrous_b_specular")};
+    ids.dnScratch = {
+        createSignals("dn_atrous_a_diffuse", "dn_atrous_a_specular", "dn_atrous_a_direct"),
+        createSignals("dn_atrous_b_diffuse", "dn_atrous_b_specular", "dn_atrous_b_direct")};
     const std::uint32_t resetFlag = reset ? 1U : 0U;
     const auto readGuides = [&](rg::PassBuilder& pass) {
         pass.read(ids.scene, rg::Access::StorageRead, kCompute);
@@ -171,35 +180,26 @@ void Renderer::Impl::declareDenoiser(bool reset) {
                     .guide = storageSlot(c, in[kDnGuide]),
                     .guideOut = storageSlot(c, out[kDnGuide]),
                     .reset = resetFlag,
-                    .input = pairSlots(c, {ids.signals[0], ids.signals[1]}),
-                    .slowIn = pairSlots(c, pairAt(in, kDnSlowDiffuse)),
-                    .slowOut = pairSlots(c, pairAt(out, kDnSlowDiffuse)),
+                    .input = signalSet(c, inputOf(ids)),
+                    .slowIn = signalSet(c, slowOf(in)),
+                    .slowOut = signalSet(c, slowOf(out)),
                     .fastIn = storageSlot(c, in[kDnFast]),
                     .fastOut = storageSlot(c, out[kDnFast]),
                     .momentsIn = storageSlot(c, in[kDnMoments]),
                     .momentsOut = storageSlot(c, out[kDnMoments]),
-                    .filtered = pairSlots(c, ids.dnScratch[0]),
+                    .filtered = signalSet(c, ids.dnScratch[0]),
                     .surfaces = device->bufferAddress(c.buffer(ids.diHistoryIn)),
-                    .stableIn = pairSlots(c, pairAt(in, kDnStableDiffuse)),
-                    .stableOut = pairSlots(c, pairAt(out, kDnStableDiffuse)),
-                    .dynamic = storageSlot(c, out[kDnDynamic])});
+                    .dynamic = storageSlot(c, out[kDnDynamic]),
+                    .directIn = storageSlot(c, in[kDnDirect]),
+                    .directOut = storageSlot(c, out[kDnDirect])});
                 c.commands().dispatch(groups[0], groups[1], 1);
             });
         readGuides(pass);
-        for (const rg::TextureId t :
-             {ids.visibility, ids.motion, next[kDnDynamic], previous[kDnGuide], previous[kDnFast],
-              previous[kDnMoments]}) {
-            pass.read(t, rg::Access::StorageRead, kCompute);
-        }
-        read(pass, {ids.signals[0], ids.signals[1]});
-        next[kDnGuide] = pass.write(next[kDnGuide], rg::Access::StorageWrite, kCompute);
-        read(pass, pairAt(previous, kDnSlowDiffuse));
-        read(pass, pairAt(previous, kDnStableDiffuse));
+        read(pass, std::array{ids.visibility, ids.motion, next[kDnDynamic]});
+        read(pass, inputOf(ids));
+        read(pass, std::span(previous).first(kDnDynamic));
         pass.read(ids.diHistoryIn, rg::Access::StorageRead, kCompute);
-        write(pass, next, kDnSlowDiffuse);
-        write(pass, next, kDnStableDiffuse);
-        next[kDnFast] = pass.write(next[kDnFast], rg::Access::StorageWrite, kCompute);
-        next[kDnMoments] = pass.write(next[kDnMoments], rg::Access::StorageWrite, kCompute);
+        write(pass, std::span(next).first(kDnDynamic));
         write(pass, ids.dnScratch[0]);
     }
     if (has(frameReadbacks, Readback::Denoiser)) {
@@ -208,22 +208,29 @@ void Renderer::Impl::declareDenoiser(bool reset) {
     for (std::size_t i = 0; i < kAtrousSteps.size(); ++i) {
         const std::size_t source = i % 2;
         const std::uint32_t step = kAtrousSteps.at(i);
+        const bool wide = i >= kNarrowSteps;
         auto pass = graph.addPass(
-            "dn_atrous", rhi::QueueType::Graphics, [this, source, step](rg::PassContext& c) {
-                c.commands().bindPipeline(pipelines.dnAtrous);
+            wide ? "dn_atrous_wide" : "dn_atrous", rhi::QueueType::Graphics,
+            [this, source, step, wide](rg::PassContext& c) {
+                c.commands().bindPipeline(wide ? pipelines.dnAtrousWide : pipelines.dnAtrous);
+                const auto bind = [&](const Signals& set) {
+                    return wide ? gpu::DenoiseSignals{.diffuse = storageSlot(c, set[0])}
+                                : signalSet(c, set);
+                };
                 c.commands().pushConstants(
                     gpu::DenoiseAtrousParams{.frame = frameAddress,
                                              .gbuffer = gbufferSlots(c),
                                              .fast = storageSlot(c, ids.denoiserOut[kDnFast]),
-                                             .source = pairSlots(c, ids.dnScratch.at(source)),
-                                             .target = pairSlots(c, ids.dnScratch.at(1 - source)),
+                                             .source = bind(ids.dnScratch.at(source)),
+                                             .target = bind(ids.dnScratch.at(1 - source)),
                                              .step = step});
                 c.commands().dispatch(groups[0], groups[1], 1);
             });
         readGuides(pass);
         pass.read(next[kDnFast], rg::Access::StorageRead, kCompute);
-        read(pass, ids.dnScratch.at(source));
-        write(pass, ids.dnScratch.at(1 - source));
+        const std::size_t signals = wide ? 1 : 3;
+        read(pass, std::span(ids.dnScratch.at(source)).first(signals));
+        write(pass, std::span(ids.dnScratch.at(1 - source)).first(signals));
     }
     constexpr std::size_t kFiltered = kAtrousSteps.size() % 2;
     if (has(frameReadbacks, Readback::Denoiser)) {
@@ -231,25 +238,21 @@ void Renderer::Impl::declareDenoiser(bool reset) {
     }
     {
         auto pass =
-            graph.addPass("dn_stabilize", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
-                c.commands().bindPipeline(pipelines.dnStabilize);
-                c.commands().pushConstants(gpu::DenoiseStabilizeParams{
-                    .frame = frameAddress,
-                    .gbuffer = gbufferSlots(c),
-                    .signals = signalSlots(c),
-                    .fast = storageSlot(c, ids.denoiserOut[kDnFast]),
-                    .filtered = pairSlots(c, ids.dnScratch[kFiltered]),
-                    .stable = pairSlots(c, pairAt(ids.denoiserOut, kDnStableDiffuse)),
-                    .radiance = storageSlot(c, ids.radiance)});
+            graph.addPass("dn_compose", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
+                c.commands().bindPipeline(pipelines.dnCompose);
+                c.commands().pushConstants(
+                    gpu::DenoiseComposeParams{.frame = frameAddress,
+                                              .gbuffer = gbufferSlots(c),
+                                              .signals = signalSlots(c),
+                                              .filtered = signalSet(c, ids.dnScratch[kFiltered]),
+                                              .radiance = storageSlot(c, ids.radiance)});
                 c.commands().dispatch(groups[0], groups[1], 1);
             });
         readGuides(pass);
-        pass.read(next[kDnFast], rg::Access::StorageRead, kCompute);
         for (const rg::TextureId t : {ids.signals[2], ids.signals[3], ids.signals[4]}) {
             pass.read(t, rg::Access::StorageRead, kCompute);
         }
         read(pass, ids.dnScratch[kFiltered]);
-        write(pass, next, kDnStableDiffuse); // read-modify-write: reprojected by dn_temporal
         readSky(pass);
         readFog(pass);
         ids.radiance = pass.write(ids.radiance, rg::Access::StorageWrite, kCompute);
@@ -308,11 +311,11 @@ void Renderer::Impl::declareRayReconstruction(const CameraDesc& camera, bool res
             graph.addPass("rr_pack", rhi::QueueType::Graphics,
                           [this, color, depth, position](rg::PassContext& c) {
                               c.commands().bindPipeline(pipelines.rrPack);
-                              c.commands().pushConstants(gpu::DenoiseStabilizeParams{
+                              c.commands().pushConstants(gpu::DenoiseComposeParams{
                                   .frame = frameAddress,
                                   .gbuffer = {.position = storageSlot(c, position)},
                                   .signals = signalSlots(c),
-                                  .filtered = {storageSlot(c, color), storageSlot(c, depth)}});
+                                  .filtered = {storageSlot(c, color), storageSlot(c, depth), 0}});
                               c.commands().dispatch(groups[0], groups[1], 1);
                           });
         pass.read(ids.scene, Access::StorageRead, kCompute);
@@ -360,10 +363,10 @@ void Renderer::Impl::declareRayReconstruction(const CameraDesc& camera, bool res
             }
             c.commands().bindPipeline(pipelines.rrCompose);
             c.commands().pushConstants(
-                gpu::DenoiseStabilizeParams{.frame = frameAddress,
-                                            .gbuffer = {.position = storageSlot(c, position)},
-                                            .filtered = {.diffuse = storageSlot(c, output)},
-                                            .radiance = storageSlot(c, ids.radiance)});
+                gpu::DenoiseComposeParams{.frame = frameAddress,
+                                          .gbuffer = {.position = storageSlot(c, position)},
+                                          .filtered = {.diffuse = storageSlot(c, output)},
+                                          .radiance = storageSlot(c, ids.radiance)});
             c.commands().dispatch(groups[0], groups[1], 1);
         });
     pass.read(ids.scene, Access::StorageRead, kCompute);

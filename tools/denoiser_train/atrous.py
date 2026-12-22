@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """Differentiable PyTorch port of the engine's dn_atrous (shaders/denoise_filter.slang).
 
-`filter_signals` runs the three iterations (steps 1, 2, 4) on dn_temporal's output, as the
-engine does, and matches the dumped `filtered_*` planes (`parity.py`). Tensors are float32,
+`filter_signals` runs the five iterations (steps 1 to 16) on dn_temporal's output, as the engine
+does, and matches the dumped `filtered_*` planes (`parity.py`). Tensors are float32,
 channel first, batched (B, C, H, W). Every iteration rounds its output to fp16 toward zero, as
-RADV stores to the engine's Rgba16F ping-pong targets (round-to-nearest leaves a 0.1 % bias after
-three iterations); the rounding is straight-through, so gradients pass.
+RADV stores to the engine's Rgba16F ping-pong targets (round-to-nearest leaves a 0.1 % bias);
+the rounding is straight-through, so gradients pass.
 docs/rfc/0005-neural-denoising.md §4.3.
 """
 
@@ -17,7 +17,8 @@ from dataclasses import dataclass
 import torch
 
 LUMA_2020 = (0.2627002120, 0.6779980715, 0.0593017165)
-STEPS = (1, 2, 4)
+STEPS = (1, 2, 4, 8, 16)
+NARROW_MAX_STEP = 4  # wider steps filter diffuse only, with the 3×3 kernel
 
 LUMINANCE_SIGMA = 4.0
 DIFFUSE_NORMAL_POWER = 64.0
@@ -47,8 +48,8 @@ class Guides:
 
 @dataclass
 class Scales:
-    """Per-pixel controls of the edge-stopping terms, (B, 1, H, W) or scalars, shared by the
-    three iterations. The hand-written filter is all ones; N1a's network predicts them."""
+    """Per-pixel controls of the edge-stopping terms, (B, 1, H, W) or scalars, shared by all
+    iterations. The hand-written filter is all ones; N1a's network predicts them."""
 
     luminance: torch.Tensor | float = 1.0  # multiplies the luminance sigma (wider when > 1)
     normal: torch.Tensor | float = 1.0  # multiplies the normal power / divides its variance
@@ -90,88 +91,79 @@ def projected_pixels(g: Guides, size: torch.Tensor, depth: torch.Tensor) -> torc
     return size * g.pixels_per_unit / torch.clamp(depth, min=1e-4)
 
 
-def iteration(
-    diffuse: torch.Tensor,
-    specular: torch.Tensor,
-    g: Guides,
-    step: int,
-    s: Scales,
-    rounding: bool = True,
-) -> tuple[torch.Tensor, torch.Tensor]:
-    """One dn_atrous iteration on (B, 4, H, W) signals (rgb, standard deviation)."""
+Signals = tuple[torch.Tensor, torch.Tensor, torch.Tensor]  # diffuse, specular, direct
+
+
+def iteration(signals: Signals, g: Guides, step: int, s: Scales, rounding: bool = True) -> Signals:
+    """One dn_atrous iteration on (B, 4, H, W) signals (rgb, standard deviation). The wide steps
+    filter diffuse only."""
+    diffuse, specular, direct = signals
     position = g.position[:, :3]
     valid = g.position[:, 3:4] > 0.0
     n = g.normal[:, :3]
     roughness = g.normal[:, 3:4]
     depth = torch.linalg.vector_norm(position, dim=1, keepdim=True)
     alpha = roughness * roughness
+    # Empty centres keep their input; the clamp only keeps their gradients finite.
+    inv_plane = 1.0 / (PLANE_THRESHOLD * torch.clamp(depth, min=1e-4) * s.plane)
 
     radius_d = torch.clamp(projected_pixels(g, g.hit_diffuse, depth), min=1.0)
     radius_s = projected_pixels(g, g.hit_specular * alpha, depth + g.hit_specular)
     radius_s = torch.clamp(radius_s, min=1.0)
     support_s = torch.clamp(2.0 * radius_s / step - 1.0, 0.0, 1.0)
-    active_d = step <= radius_d
-    active_s = (roughness >= MIRROR_ROUGHNESS) & (support_s > 0.0)
-
-    lum_d = luminance(diffuse[:, :3])
-    lum_s = luminance(specular[:, :3])
-    floor_d = LUMINANCE_SIGMA * diffuse[:, 3:4] + 1e-4
-    floor_s = LUMINANCE_SIGMA * specular[:, 3:4] + 1e-4
-    # Empty centres keep their input; the clamp only keeps their gradients finite.
-    inv_plane = 1.0 / (PLANE_THRESHOLD * torch.clamp(depth, min=1e-4) * s.plane)
     spec_variance = torch.clamp(2.0 * alpha * alpha, 0.00065, 0.03125) / s.normal
-
-    cw = CENTER_WEIGHT * s.center * torch.ones_like(lum_d)
-    acc = {
-        "d": [diffuse[:, :3] * cw, (diffuse[:, 3:4] * cw) ** 2, cw],
-        "s": [specular[:, :3] * cw, (specular[:, 3:4] * cw) ** 2, cw],
+    active = {
+        "d": step <= radius_d,
+        "s": (roughness >= MIRROR_ROUGHNESS) & (support_s > 0.0),
+        "e": torch.ones_like(valid),
     }
-    for (ox, oy), base in TAPS_CROSS if step >= 2 else TAPS_3X3:
+    centers = {"d": diffuse}
+    if step <= NARROW_MAX_STEP:
+        centers |= {"s": specular, "e": direct}
+
+    cw = CENTER_WEIGHT * s.center * torch.ones_like(depth)
+    # rgb, variance, geometric weight, and the range-rejected weight returned to the centre.
+    zero = torch.zeros_like(cw)
+    acc = {k: [torch.zeros_like(c[:, :3]), zero, cw, cw] for k, c in centers.items()}
+    for (ox, oy), base in TAPS_CROSS if 2 <= step <= NARROW_MAX_STEP else TAPS_3X3:
         dx, dy = ox * step, oy * step
         tp, inside = shift(g.position, dx, dy)
         tn, _ = shift(g.normal, dx, dy)
-        td, _ = shift(diffuse, dx, dy)
-        ts, _ = shift(specular, dx, dy)
         plane = torch.abs((n * (tp[:, :3] - position)).sum(1, keepdim=True))
         w = torch.where(inside & (tp[:, 3:4] > 0.0), base * torch.exp(-plane * inv_plane), 0.0)
         cos = (n * tn[:, :3]).sum(1, keepdim=True)
         normal_d = torch.clamp(cos, 0.0, 1.0) ** (DIFFUSE_NORMAL_POWER * s.normal)
         chord = ((n - tn[:, :3]) ** 2).sum(1, keepdim=True)
-        normal_s = torch.exp(-chord / spec_variance)
-        for key, tap, lc, floor, normal, support in (
-            ("d", td, lum_d, floor_d, normal_d, 1.0),
-            ("s", ts, lum_s, floor_s, normal_s, support_s),
-        ):
-            tap_scale = LUMINANCE_SIGMA * tap[:, 3:4]
-            if key == "d":
-                tap_scale = torch.minimum(tap_scale, 0.25 * lc)
-            scale = torch.maximum(floor, tap_scale) * s.luminance
-            wl = w * normal * support * torch.exp(-torch.abs(luminance(tap[:, :3]) - lc) / scale)
-            acc[key][0] = acc[key][0] + tap[:, :3] * wl
-            acc[key][1] = acc[key][1] + (tap[:, 3:4] * wl) ** 2
-            acc[key][2] = acc[key][2] + wl
+        normal_s = torch.exp(-chord / spec_variance) * support_s
+        for key, center in centers.items():
+            tap, _ = shift(center, dx, dy)
+            # Direct light takes the smaller deviation, so a penumbra stays out of the umbra.
+            pick = torch.minimum if key == "e" else torch.maximum
+            scale = (LUMINANCE_SIGMA * pick(center[:, 3:4], tap[:, 3:4]) + 1e-4) * s.luminance
+            difference = torch.abs(luminance(tap[:, :3]) - luminance(center[:, :3]))
+            wg = w * (normal_s if key == "s" else normal_d)
+            wl = wg * torch.exp(-difference / scale)
+            rgb, variance, weights, kept = acc[key]
+            acc[key] = [rgb + tap[:, :3] * wl, variance + (tap[:, 3:4] * wl) ** 2, weights + wg,
+                        kept + wg - wl]
 
-    out = []
-    for key, center, active in (("d", diffuse, active_d), ("s", specular, active_s)):
-        rgb, variance, weights = acc[key]
+    out = {"s": specular, "e": direct}
+    for key, center in centers.items():
+        rgb, variance, weights, kept = acc[key]
         # The clamp keeps sqrt differentiable at 0; it rounds to 0 in fp16.
-        sigma = torch.sqrt(torch.clamp(variance, min=1e-20))
-        filtered = torch.cat((rgb / weights, sigma / weights), dim=1)
-        result = torch.where(active & valid, filtered, center)
-        out.append(round_half(result) if rounding else result)
-    return out[0], out[1]
+        sigma = torch.sqrt(torch.clamp(variance + (kept * center[:, 3:4]) ** 2, min=1e-20))
+        filtered = torch.cat((rgb + kept * center[:, :3], sigma), dim=1) / weights
+        result = torch.where(active[key] & valid, filtered, center)
+        out[key] = round_half(result) if rounding else result
+    return out["d"], out["s"], out["e"]
 
 
 def filter_signals(
-    diffuse: torch.Tensor,
-    specular: torch.Tensor,
-    g: Guides,
-    scales: Scales | None = None,
-    rounding: bool = True,
-) -> tuple[torch.Tensor, torch.Tensor]:
-    """dn_atrous steps 1, 2 and 4 (hand-written when `scales` is omitted). `rounding=False` keeps
-    float32 between iterations, for gradcheck."""
+    signals: Signals, g: Guides, scales: Scales | None = None, rounding: bool = True
+) -> Signals:
+    """All dn_atrous steps (hand-written when `scales` is omitted). `rounding=False` keeps float32
+    between iterations, for gradcheck."""
     s = scales or Scales()
     for step in STEPS:
-        diffuse, specular = iteration(diffuse, specular, g, step, s, rounding)
-    return diffuse, specular
+        signals = iteration(signals, g, step, s, rounding)
+    return signals

@@ -86,7 +86,7 @@ constexpr rhi::TextureUsage kReadable = rhi::TextureUsage::Storage | rhi::Textur
 gpu::SignalSlots Renderer::Impl::signalSlots(const rg::PassContext& context) const {
     return {storageSlot(context, ids.signals[0]), storageSlot(context, ids.signals[1]),
             storageSlot(context, ids.signals[2]), storageSlot(context, ids.signals[3]),
-            storageSlot(context, ids.signals[4])};
+            storageSlot(context, ids.signals[4]), storageSlot(context, ids.signals[5])};
 }
 
 void Renderer::Impl::addToSignals(rg::PassBuilder& pass) {
@@ -209,7 +209,8 @@ void Renderer::Impl::declareGeometry(bool readbackDepth) {
                    createTarget(rhi::Format::Rgba16Float, dn, "spec_radiance"),
                    createTarget(rhi::Format::Rgba16Float, dn | U::Sampled, "diff_albedo"),
                    createTarget(rhi::Format::Rgba16Float, dn | U::Sampled, "spec_albedo"),
-                   createTarget(rhi::Format::Rgba16Float, dn, "emission")};
+                   createTarget(rhi::Format::Rgba16Float, dn, "emission"),
+                   createTarget(rhi::Format::Rgba16Float, dn, "direct_radiance")};
     ids.radiance = createTarget(rhi::Format::Rgba32Float, kReadable, "radiance");
 
     declareVisBuffer("visbuffer", occlusion.active ? gpu::kCullPhase1 : gpu::kCullFrustum);
@@ -530,6 +531,10 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     declareGeometry(has(target.readbacks, Readback::Depth));
     declareCullStats(slot);
     declareSky();
+    dynamicAgeValid = false;
+    if (temporal) {
+        importDenoiser();
+    }
     declareLighting(converge); // declareIndirectLighting declares the fog passes.
     if (temporal) {
         declareDenoiser(resetFilters || !denoiserValid || !diHistoryValid);

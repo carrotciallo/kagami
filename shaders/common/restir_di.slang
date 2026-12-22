@@ -27,6 +27,8 @@ static const uint kDiLightCandidates = 8;
 // §12 knob 3: pixels at least this rough take no BSDF candidate; light sampling covers them.
 static const float kDiBsdfCandidateMaxRoughness = 0.5;
 static const float kDiMaxConfidence = 20.0;
+// The same where a moving instance changes the visibility (dn_dynamic's age, docs/rendering.md §6.2).
+static const float kDiDynamicConfidence = 2.0;
 static const float kDiDepthThreshold = 0.1;
 static const float kDiNormalThreshold = 0.9;
 static const uint kDiSpatialNeighbors = 2;

@@ -13,7 +13,7 @@ import "common/path.slang";
 import "common/restir_di.slang";
 import "common/sampling.slang";
 
-static const float kGiMaxConfidence = 30.0;
+static const float kGiMaxConfidence = 4.0;
 // Temporal history cap where every initial sample is a glossy one (#168): the glossy target moves
 // with the view, and an old sample confident against a one-sample current reservoir turns each
 // swing of the target ratio into a firefly.

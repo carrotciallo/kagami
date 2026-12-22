@@ -146,19 +146,15 @@ struct HistoryTexture {
 };
 
 /// Persistent denoiser textures (docs/rendering.md §6.2), one set per ping-pong parity.
-inline constexpr std::size_t kDnSlowDiffuse = 0; ///< Rgba16Float: rgb, history length.
-inline constexpr std::size_t kDnSlowSpecular = 1;
+/// The slow histories, Rgba16Float: rgb, history length. Diffuse, specular and direct.
+inline constexpr std::size_t kDnSlow = 0;
 /// Rgba16Float: diffuse (luminance, hit distance), specular (luminance, hit distance).
-inline constexpr std::size_t kDnFast = 2;
-inline constexpr std::size_t kDnStableDiffuse = 3; ///< Rgba16Float: stabilized rgb, hit distance.
-inline constexpr std::size_t kDnStableSpecular = 4;
-inline constexpr std::size_t kDnMoments = 5; ///< Rgba16Float: diffuse and specular (m1, m2).
+inline constexpr std::size_t kDnFast = 3;
+inline constexpr std::size_t kDnMoments = 4; ///< Rgba16Float: diffuse and specular (m1, deviation).
+inline constexpr std::size_t kDnDirect = 5;  ///< Rgba16Float: direct (luminance, 0, m1, deviation).
 inline constexpr std::size_t kDnGuide = 6;   ///< R32Uint: instance id.
 inline constexpr std::size_t kDnDynamic = 7; ///< R8Unorm: dynamic-lighting age.
 inline constexpr std::size_t kDenoiserTextureCount = 8;
-// denoise.cpp binds each diffuse/specular pair by its diffuse slot: the specular one follows it
-// (#96 A20).
-static_assert(kDnSlowSpecular == kDnSlowDiffuse + 1 && kDnStableSpecular == kDnStableDiffuse + 1);
 
 /// VisBuffer draw buckets (docs/rendering.md §8.1, §8.2): pipeline x cull mode. Bucket index is
 /// masked * 2 + doubleSided; the frame issues one drawMeshTasks per non-empty bucket.
