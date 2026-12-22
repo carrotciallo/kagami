@@ -99,20 +99,21 @@ class Yard {
 public:
     static constexpr int kTicks = 420;
 
-    Yard() : floor_(meshFloor()), dumbbell_(dumbbell()) {
-        bodies_.push_back({.shape = {.type = physics::ShapeType::Collider, .collider = &floor_},
-                           .motion = physics::Motion::Static,
-                           .user = 100});
-        bodies_.push_back({.shape = {.halfExtents = {3.0F, 0.5F, 3.0F}},
-                           .motion = physics::Motion::Static,
-                           .pose = {.position = {0.0, 0.5, 0.0}},
-                           .role = physics::Role::Sensor,
-                           .user = 101});
-        bodies_.push_back({.shape = {.halfExtents = {0.3F, 0.3F, 4.0F}},
-                           .motion = physics::Motion::Kinematic,
-                           .pose = {.position = {-6.0, 0.3, 0.0}},
-                           .user = 102,
-                           .reportContacts = true});
+    Yard()
+        : floor_(meshFloor()), dumbbell_(dumbbell()),
+          bodies_{{.shape = {.type = physics::ShapeType::Collider, .collider = &floor_},
+                   .motion = physics::Motion::Static,
+                   .user = 100},
+                  {.shape = {.halfExtents = {3.0F, 0.5F, 3.0F}},
+                   .motion = physics::Motion::Static,
+                   .pose = {.position = {0.0, 0.5, 0.0}},
+                   .role = physics::Role::Sensor,
+                   .user = 101},
+                  {.shape = {.halfExtents = {0.3F, 0.3F, 4.0F}},
+                   .motion = physics::Motion::Kinematic,
+                   .pose = {.position = {-6.0, 0.3, 0.0}},
+                   .user = 102,
+                   .reportContacts = true}} {
         for (int layer = 0; layer < 9; ++layer) {
             for (int column = 0; column < 4; ++column) {
                 bodies_.push_back(loose(layer, column));
