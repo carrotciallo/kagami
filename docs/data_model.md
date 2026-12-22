@@ -90,7 +90,8 @@ the cooked scene format and the canonical byte stream behind the ECS state hash.
   `normalTexture`; docs/rendering.md §14), at most 64 per world. v10 adds Light `camera`
   (`Visible`, the default, or `Hidden`): a hidden rect light gets no proxy quad, so primary rays
   see through it while reflections, indirect rays and direct lighting keep the analytic light
-  (docs/rendering.md §3.4).
+  (docs/rendering.md §3.4). v11 adds the `RigidBody` and `Character` options of
+  [physics.md §2](./physics.md#2-bodies); their defaults keep the behavior of v10.
 - **Cooked.** A `.kscene` file: magic `KSCN`, the schema version, then the registry's canonical
   stream (§2), so loading restores entity handles, generations and the free list exactly. A
   version mismatch is an error that asks for a re-cook. The runtime loads cooked scenes only.
@@ -231,8 +232,8 @@ matching `JPH_USE_*` definitions for MSVC x64 under Ninja. Sanitizer presets def
 
 | Component | Fields | Meaning |
 | :--- | :--- | :--- |
-| `RigidBody` | `motion` (`Static`/`Kinematic`/`Dynamic`), `shape` (`Box`/`Sphere`/`Capsule`), `halfExtents`, `radius`, `halfHeight`, `friction`, `restitution`, `density` | A body at the entity `Transform`; `scale` does not apply |
-| `Character` | `radius`, `halfHeight`, `maxSlope` | A `CharacterVirtual` capsule; `Transform.position` is its feet |
+| `RigidBody` | `motion` (`Static`/`Kinematic`/`Dynamic`), `shape` (`Box`/`Sphere`/`Capsule`), `halfExtents`, `radius`, `halfHeight`, `friction`, `restitution`, `density`, `offset`, `offsetRotation`, `groups`, `collidesWith`, `role` (`Solid`/`Sensor`), `sweep` (`Discrete`/`Linear`), `linearDamping`, `angularDamping`, `gravityFactor`, `lockedAxes` | A body at the entity `Transform`; `scale` does not apply. The options are described in [physics.md §2](./physics.md#2-bodies) |
+| `Character` | `radius`, `halfHeight`, `maxSlope`, `groups`, `collidesWith` | A `CharacterVirtual` capsule; `Transform.position` is its feet |
 | `CharacterInput` | `velocity`, `jumpSpeed` | Control for the next ticks; a jump is consumed by one tick |
 
 The components are the configuration truth and the physics world holds step state only.
@@ -242,7 +243,8 @@ to entities. The world holds at most `kMaxBodies` (16384) bodies and `kMaxCharac
 characters, whatever the entity indices. Physics entities need a `Transform`, and an entity
 carries a `RigidBody` or a `Character`, not both. Values are validated at the command and scene
 boundaries: sizes in [1 mm, 10 km], density in [0.01, 1e5] kg/m³, restitution in [0, 1],
-`0 < maxSlope < pi/2`, finite values, and a finite `Transform` whose rotation is normalized.
+`0 < maxSlope < pi/2`, collision groups in 15 bits, only options that the motion type can use,
+finite values, and a finite `Transform` whose rotation is normalized.
 
 **Tick.** `World::tick()` runs the schedule (§2), then the physics step
 (`runtime/src/physics_sync.cpp`): kinematic bodies move toward their `Transform`; characters
@@ -255,10 +257,11 @@ with zero velocity. `SetRigidBody` recreates the body under the lowest free id, 
 and velocities. `SetCharacterInput` sets the input component. Removing a body wakes the sleeping
 bodies around it. Teleporting a body wakes those around its old and its new place and
 invalidates its contact cache. Adding a static body wakes the sleeping bodies it overlaps. All
-wakes go in id order. A teleported character refreshes its contacts and ground state at once.
-Before the next step, so does every character whose ground or contacts name a body that was
-removed, recreated or teleported. Otherwise it would stay grounded on a removed floor, or take
-the velocity of an unrelated body that reused the slot.
+wakes go in id order, to the bodies whose own bounds overlap (the broad phase may have widened
+its copies, which a rebuild would not reproduce). A teleported character refreshes its contacts
+and ground state at once. Before the next step, so does every character whose ground or contacts
+name a body that was removed, recreated or teleported. Otherwise it would stay grounded on a
+removed floor, or take the velocity of an unrelated body that reused the slot.
 
 **Snapshot and rollback.** `runtime::Snapshot` is the registry (§2), the loaded scripts (§7),
 the physics state, the tick index, and the action input ([input.md §3](./input.md#3-replay)).
@@ -286,7 +289,7 @@ scripts (name and source, by name), the physics state (entity physics ids and st
 
 | Field | Encoding |
 | :--- | :--- |
-| Magic, version | `u32` `KRPL`, `u32` 6 (older versions are rejected: re-record) |
+| Magic, version | `u32` `KRPL`, `u32` 8 (older versions are rejected: re-record) |
 | Start tick | `u64` |
 | Start registry | Canonical stream (§2) |
 | Start scripts | `u64` count, then per script: name and source as `u32`-length strings |

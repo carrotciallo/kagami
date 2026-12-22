@@ -37,6 +37,44 @@ constexpr float kMaxDensity = 1e5F;
            std::abs(lengthSq - 1.0F) <= 1e-5F; // False for NaN.
 }
 
+[[nodiscard]] bool finite(const Vec3& v) noexcept {
+    return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+}
+
+/// Bits of RigidBody::lockedAxes.
+constexpr std::uint32_t kAllAxes = 0x3FU;
+
+[[nodiscard]] Result<void> validateGroups(std::uint32_t groups, std::uint32_t collidesWith) {
+    if (((groups | collidesWith) & ~physics::kAllGroups) != 0) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "collision groups and masks use bits 0 to 14 only");
+    }
+    return {};
+}
+
+/// The settings that only some motion types can use.
+[[nodiscard]] Result<void> validateMotion(const RigidBody& body) {
+    const bool dynamic = body.motion == MotionType::Dynamic;
+    const bool sensor = body.role == BodyRole::Sensor;
+    if (sensor && dynamic) {
+        return makeError(ErrorCode::InvalidArgument, "a sensor must be Static or Kinematic");
+    }
+    if (body.sweep == SweepMode::Linear && !dynamic) {
+        return makeError(ErrorCode::InvalidArgument, "sweep Linear needs a Dynamic body");
+    }
+    if (body.lockedAxes != 0 && (!dynamic || body.lockedAxes >= kAllAxes)) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "lockedAxes needs a Dynamic body and leaves one of bits 0 to 5 free");
+    }
+    if (!(body.linearDamping >= 0.0F) || !std::isfinite(body.linearDamping) ||
+        !(body.angularDamping >= 0.0F) || !std::isfinite(body.angularDamping) ||
+        !std::isfinite(body.gravityFactor)) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "rigid body needs damping >= 0 and a finite gravityFactor");
+    }
+    return {};
+}
+
 /// Sets the entry of `entity` in a by-entity-index table.
 template <typename Id>
 void setEntry(std::vector<Id>& table, Entity entity, Id id) {
@@ -113,7 +151,16 @@ Result<void> validateRigidBody(const RigidBody& body) {
                                      "density in [{}, {}] kg/m^3",
                                      kMinDensity, kMaxDensity));
     }
-    return {};
+    const Quat& q = body.offsetRotation;
+    const float lengthSq = (q.x * q.x) + (q.y * q.y) + (q.z * q.z) + (q.w * q.w);
+    if (!finite(body.offset) || !(std::abs(lengthSq - 1.0F) <= 1e-4F)) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "rigid body needs a finite offset and a unit offsetRotation");
+    }
+    if (auto groups = validateGroups(body.groups, body.collidesWith); !groups) {
+        return groups;
+    }
+    return validateMotion(body);
 }
 
 Result<void> validateCharacter(const Character& character) {
@@ -123,7 +170,7 @@ Result<void> validateCharacter(const Character& character) {
                          std::format("character needs sizes in [{}, {}] m and 0 < maxSlope < pi/2",
                                      kMinSize, kMaxSize));
     }
-    return {};
+    return validateGroups(character.groups, character.collidesWith);
 }
 
 Result<void> validateCharacterInput(const CharacterInput& input) {
@@ -164,7 +211,9 @@ physics::ShapeDesc shapeOf(const RigidBody& body) noexcept {
     return {.type = shape(body.shape),
             .halfExtents = body.halfExtents,
             .radius = body.radius,
-            .halfHeight = body.halfHeight};
+            .halfHeight = body.halfHeight,
+            .offset = body.offset,
+            .rotation = normalize(body.offsetRotation)};
 }
 
 namespace {
@@ -182,6 +231,14 @@ void insertBody(EntityPhysics& physics, Entity entity, const RigidBody& body,
         .friction = body.friction,
         .restitution = body.restitution,
         .density = body.density,
+        .collision = {.groups = body.groups, .collidesWith = body.collidesWith},
+        .role = body.role == BodyRole::Sensor ? physics::Role::Sensor : physics::Role::Solid,
+        .sweep =
+            body.sweep == SweepMode::Linear ? physics::Sweep::Linear : physics::Sweep::Discrete,
+        .linearDamping = body.linearDamping,
+        .angularDamping = body.angularDamping,
+        .gravityFactor = body.gravityFactor,
+        .lockedAxes = body.lockedAxes,
     };
     const auto added = physics.world.addBody(desc, id);
     KAGAMI_ASSERT(added.has_value(), "validated rigid body rejected by physics");
@@ -195,10 +252,12 @@ void insertBody(EntityPhysics& physics, Entity entity, const RigidBody& body,
 
 void insertCharacter(EntityPhysics& physics, Entity entity, const Character& character,
                      const Transform& transform, physics::CharacterId id) {
-    const physics::CharacterDesc desc{.radius = character.radius,
-                                      .halfHeight = character.halfHeight,
-                                      .maxSlope = character.maxSlope,
-                                      .pose = pose(transform)};
+    const physics::CharacterDesc desc{
+        .radius = character.radius,
+        .halfHeight = character.halfHeight,
+        .maxSlope = character.maxSlope,
+        .collision = {.groups = character.groups, .collidesWith = character.collidesWith},
+        .pose = pose(transform)};
     const auto added = physics.world.addCharacter(desc, id);
     KAGAMI_ASSERT(added.has_value(), "validated character rejected by physics");
     setEntry(physics.characterOf, entity, added.value_or(physics::CharacterId{}));

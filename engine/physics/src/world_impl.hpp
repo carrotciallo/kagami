@@ -3,6 +3,7 @@
 // World::Impl and the Jolt conversions shared by world.cpp and queries.cpp.
 #include "job_adapter.hpp"
 #include "jolt.hpp"
+#include "layers.hpp"
 
 #include <kagami/core/assert.hpp>
 #include <kagami/physics/world.hpp>
@@ -51,31 +52,8 @@ shapeOrError(const JPH::ShapeSettings::ShapeResult& result) {
     return JPH::RefConst<JPH::Shape>(result.Get());
 }
 
-[[nodiscard]] inline Result<JPH::RefConst<JPH::Shape>> createShape(const ShapeDesc& desc,
-                                                                   float density) {
-    switch (desc.type) {
-    case ShapeType::Box: {
-        const float smallest =
-            std::min({desc.halfExtents.x, desc.halfExtents.y, desc.halfExtents.z});
-        JPH::BoxShapeSettings box(toJolt(desc.halfExtents),
-                                  std::min(JPH::cDefaultConvexRadius, smallest * 0.5F));
-        box.SetDensity(density);
-        return shapeOrError(box.Create());
-    }
-    case ShapeType::Sphere: {
-        JPH::SphereShapeSettings sphere(desc.radius);
-        sphere.SetDensity(density);
-        return shapeOrError(sphere.Create());
-    }
-    case ShapeType::Capsule: {
-        JPH::CapsuleShapeSettings capsule(desc.halfHeight, desc.radius);
-        capsule.SetDensity(density);
-        return shapeOrError(capsule.Create());
-    }
-    }
-    KAGAMI_ASSERT(false, "invalid ShapeType");
-    return makeError(ErrorCode::InvalidArgument, "invalid ShapeType");
-}
+/// `density` (kg/m³) sets the mass of dynamic bodies.
+[[nodiscard]] Result<JPH::RefConst<JPH::Shape>> createShape(const ShapeDesc& desc, float density);
 
 [[nodiscard]] inline JPH::EMotionType toJolt(Motion motion) {
     switch (motion) {
@@ -106,17 +84,7 @@ inline void markUsed(std::vector<bool>& used, std::uint32_t index, bool value) {
 }
 
 struct World::Impl {
-    explicit Impl(const WorldDesc& worldDesc, JobSystem* jobs)
-        : desc(worldDesc), broadPhaseLayers(layers::kCount, layers::kCount),
-          objectPairs(layers::kCount) {
-        objectPairs.EnableCollision(layers::kMoving, layers::kNonMoving);
-        objectPairs.EnableCollision(layers::kMoving, layers::kMoving);
-        broadPhaseLayers.MapObjectToBroadPhaseLayer(layers::kNonMoving,
-                                                    JPH::BroadPhaseLayer(layers::kNonMoving));
-        broadPhaseLayers.MapObjectToBroadPhaseLayer(layers::kMoving,
-                                                    JPH::BroadPhaseLayer(layers::kMoving));
-        objectVsBroadPhase = std::make_unique<JPH::ObjectVsBroadPhaseLayerFilterTable>(
-            broadPhaseLayers, layers::kCount, objectPairs, layers::kCount);
+    explicit Impl(const WorldDesc& worldDesc, JobSystem* jobs) : desc(worldDesc) {
         if (jobs != nullptr) {
             auto core = std::make_unique<CoreJobSystem>(*jobs, kMaxJobs, kMaxBarriers);
             coreJobs = core.get();
@@ -124,8 +92,8 @@ struct World::Impl {
         } else {
             jobSystem = std::make_unique<JPH::JobSystemSingleThreaded>(kMaxJobs);
         }
-        system.Init(desc.maxBodies, 0, kMaxBodyPairs, kMaxContactConstraints, broadPhaseLayers,
-                    *objectVsBroadPhase, objectPairs);
+        system.Init(desc.maxBodies, 0, kMaxBodyPairs, kMaxContactConstraints, trees, treeFilter,
+                    pairFilter);
         system.SetGravity(toJolt(desc.gravity));
     }
 
@@ -148,13 +116,15 @@ struct World::Impl {
         return joltId;
     }
 
-    /// Wakes the bodies overlapping `bounds`, in id order (a broadphase query's order depends on
-    /// the tree layout, which a rebuild after rollback does not reproduce).
+    /// Wakes the bodies overlapping `bounds`, in id order. A broadphase query's order depends on
+    /// the tree layout, and it tests boxes that the tree may have widened since they were last
+    /// fitted; a rebuild after rollback reproduces neither, so the bodies' own bounds decide.
     void wakeAround(const JPH::AABox& bounds) {
         JPH::AllHitCollisionCollector<JPH::CollideShapeBodyCollector> hits;
-        system.GetBroadPhaseQuery().CollideAABox(
-            bounds, hits, system.GetDefaultBroadPhaseLayerFilter(layers::kMoving),
-            system.GetDefaultLayerFilter(layers::kMoving));
+        system.GetBroadPhaseQuery().CollideAABox(bounds, hits);
+        const auto stale = std::ranges::remove_if(
+            hits.mHits, [&](JPH::BodyID id) { return !this->bounds(id).Overlaps(bounds); });
+        hits.mHits.erase(stale.begin(), stale.end());
         // A lambda, not a member-pointer projection: GCC 14 -O3 reports a false -Warray-bounds
         // when it inlines std::invoke on the member pointer.
         std::ranges::sort(hits.mHits,
@@ -197,9 +167,19 @@ struct World::Impl {
                                                               }))) {
                 continue;
             }
-            character->RefreshContacts(system.GetDefaultBroadPhaseLayerFilter(layers::kMoving),
-                                       system.GetDefaultLayerFilter(layers::kMoving), {}, {}, temp);
+            refreshContacts(*character);
         }
+    }
+
+    /// The object layer a character looks for contacts with.
+    [[nodiscard]] JPH::ObjectLayer layerOf(const JPH::CharacterVirtual& character) const {
+        return characterLayers[character.GetID().GetValue()];
+    }
+
+    void refreshContacts(JPH::CharacterVirtual& character) {
+        const JPH::ObjectLayer layer = layerOf(character);
+        character.RefreshContacts(system.GetDefaultBroadPhaseLayerFilter(layer),
+                                  system.GetDefaultLayerFilter(layer), {}, {}, temp);
     }
 
     /// Writes the ids marked in `used`: a count, then the ids in order.
@@ -245,15 +225,16 @@ struct World::Impl {
         velocity += toJolt(move.velocity);
         character.SetLinearVelocity(velocity);
         const JPH::CharacterVirtual::ExtendedUpdateSettings settings;
+        const JPH::ObjectLayer layer = layerOf(character);
         character.ExtendedUpdate(dt, system.GetGravity(), settings,
-                                 system.GetDefaultBroadPhaseLayerFilter(layers::kMoving),
-                                 system.GetDefaultLayerFilter(layers::kMoving), {}, {}, temp);
+                                 system.GetDefaultBroadPhaseLayerFilter(layer),
+                                 system.GetDefaultLayerFilter(layer), {}, {}, temp);
     }
 
     WorldDesc desc;
-    JPH::BroadPhaseLayerInterfaceTable broadPhaseLayers;
-    JPH::ObjectLayerPairFilterTable objectPairs;
-    std::unique_ptr<JPH::ObjectVsBroadPhaseLayerFilterTable> objectVsBroadPhase;
+    layers::Trees trees;
+    layers::TreeFilter treeFilter;
+    layers::PairFilter pairFilter;
 #ifdef JPH_DISABLE_TEMP_ALLOCATOR
     JPH::TempAllocatorMalloc temp; ///< Sanitizer builds: heap blocks that ASan can check.
 #else
@@ -272,6 +253,7 @@ struct World::Impl {
     /// rebuilding the world re-adds every body.
     std::vector<bool> freshBodies;
     std::vector<JPH::Ref<JPH::CharacterVirtual>> characters; ///< By id; null when free.
+    std::vector<JPH::ObjectLayer> characterLayers;           ///< By id.
     /// step() scratch: index into the moves span per character id (kNoMove when none).
     std::vector<std::uint32_t> moveOf;
     std::uint32_t characterCount = 0;

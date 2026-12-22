@@ -410,6 +410,8 @@ foreach(_option IN ITEMS OVERRIDE_CXX_FLAGS INTERPROCEDURAL_OPTIMIZATION
                          JPH_USE_DX12 JPH_USE_VK JPH_USE_MTL JPH_USE_CPU_COMPUTE)
     set(${_option} OFF CACHE BOOL "" FORCE)
 endforeach()
+# Collision groups, mask and broad-phase tree in one object layer (docs/physics.md §2.2).
+set(OBJECT_LAYER_BITS 32 CACHE STRING "" FORCE)
 FetchContent_Declare(kagami_jolt
     URL "https://github.com/jrouwe/JoltPhysics/archive/refs/tags/v5.7.0.tar.gz"
     URL_HASH SHA256=9a0a405f2375dc4bd9f72486c56e1cbc7794c6a62e42fc48fadea45dfc93dacc

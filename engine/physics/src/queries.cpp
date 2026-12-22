@@ -16,13 +16,16 @@ namespace kagami::physics {
 
 namespace {
 
-/// Jolt's filter for "every body not in `ignore`".
+/// Jolt's filter for "every solid body not in `ignore`".
 class IgnoreBodies final : public JPH::BodyFilter {
 public:
     explicit IgnoreBodies(std::span<const BodyId> ignore) : ignore_(ignore) {}
 
     [[nodiscard]] bool ShouldCollide(const JPH::BodyID& body) const override {
         return std::ranges::find(ignore_, fromJolt(body)) == ignore_.end();
+    }
+    [[nodiscard]] bool ShouldCollideLocked(const JPH::Body& body) const override {
+        return !body.IsSensor();
     }
 
 private:

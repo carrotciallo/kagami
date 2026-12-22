@@ -2,7 +2,7 @@
   "module": "runtime",
   "name": "components",
   "namespace": "kagami::runtime",
-  "version": 10,
+  "version": 11,
   "doc": [
     "ECS components and world resources (Charter §19). Units follow Charter §4: meters, radians,",
     "unit quaternions (x, y, z, w), photometric light intensities. Source scenes store these",
@@ -43,11 +43,21 @@
        {"name": "Kinematic", "doc": "Follows its Transform each tick, pushing dynamic bodies."},
        {"name": "Dynamic", "doc": "Simulated; the simulation writes its Transform."}
      ]},
-    {"name": "ShapeKind", "doc": "RigidBody::shape; centered on the entity origin.",
+    {"name": "ShapeKind", "doc": "RigidBody::shape; centered on RigidBody::offset.",
      "values": [
        {"name": "Box", "doc": "halfExtents."},
        {"name": "Sphere", "doc": "radius."},
        {"name": "Capsule", "doc": "Y-aligned; radius and halfHeight (half the cylinder length)."}
+     ]},
+    {"name": "BodyRole", "doc": "RigidBody::role.",
+     "values": [
+       {"name": "Solid", "doc": "Collides."},
+       {"name": "Sensor", "doc": "Reports contacts and pushes nothing; Static or Kinematic."}
+     ]},
+    {"name": "SweepMode", "doc": "RigidBody::sweep.",
+     "values": [
+       {"name": "Discrete", "doc": "Tested where each step ends; a fast small body can pass through thin geometry."},
+       {"name": "Linear", "doc": "Swept along its motion; Dynamic Solid bodies."}
      ]}
   ],
   "structs": [
@@ -92,7 +102,8 @@
     ]},
     {"name": "RigidBody", "component": true,
      "doc": ["Tier 1 physics body (Charter §15) at the entity Transform; Transform.scale does not",
-             "apply. The physics body id is the entity index."],
+             "apply. Two bodies collide when each one's groups intersect the other's collidesWith",
+             "(docs/physics.md §2)."],
      "fields": [
       {"name": "motion", "type": "MotionType", "default": "Dynamic"},
       {"name": "shape", "type": "ShapeKind", "default": "Box"},
@@ -101,15 +112,27 @@
       {"name": "halfHeight", "type": "float", "default": 0.5, "doc": "Capsule, meters."},
       {"name": "friction", "type": "float", "default": 0.5},
       {"name": "restitution", "type": "float", "default": 0, "doc": "0..1."},
-      {"name": "density", "type": "float", "default": 1000, "doc": "kg/m^3; dynamic bodies."}
+      {"name": "density", "type": "float", "default": 1000, "doc": "kg/m^3; dynamic bodies."},
+      {"name": "offset", "type": "float3", "default": [0, 0, 0], "doc": "Center of the shape in the entity frame, meters."},
+      {"name": "offsetRotation", "type": "quat", "default": [0, 0, 0, 1], "doc": "Rotation of the shape in the entity frame."},
+      {"name": "groups", "type": "uint32", "default": 1, "doc": "Collision groups, bits 0..14."},
+      {"name": "collidesWith", "type": "uint32", "default": 32767, "doc": "Groups this body collides with, bits 0..14."},
+      {"name": "role", "type": "BodyRole", "default": "Solid"},
+      {"name": "sweep", "type": "SweepMode", "default": "Discrete"},
+      {"name": "linearDamping", "type": "float", "default": 0.05, "doc": "1/s; dynamic bodies."},
+      {"name": "angularDamping", "type": "float", "default": 0.05, "doc": "1/s; dynamic bodies."},
+      {"name": "gravityFactor", "type": "float", "default": 1, "doc": "Times gravity; dynamic bodies."},
+      {"name": "lockedAxes", "type": "uint32", "default": 0, "doc": "Dynamic bodies: bits 0..2 lock translation along world X, Y, Z, bits 3..5 rotation about them; not all six."}
     ]},
     {"name": "Character", "component": true,
      "doc": ["Kinematic capsule controller (Jolt CharacterVirtual); Transform.position is its feet.",
-             "Moved by CharacterInput and gravity; its physics id is the entity index."],
+             "Moved by CharacterInput and gravity."],
      "fields": [
       {"name": "radius", "type": "float", "default": 0.3, "doc": "Meters."},
       {"name": "halfHeight", "type": "float", "default": 0.6, "doc": "Half the cylinder length, meters."},
-      {"name": "maxSlope", "type": "float", "default": 0.7853982, "doc": "Walkable slope, radians."}
+      {"name": "maxSlope", "type": "float", "default": 0.7853982, "doc": "Walkable slope, radians."},
+      {"name": "groups", "type": "uint32", "default": 1, "doc": "Collision groups, bits 0..14."},
+      {"name": "collidesWith", "type": "uint32", "default": 32767, "doc": "Groups the character collides with, bits 0..14."}
     ]},
     {"name": "CharacterInput", "component": true, "doc": "Control of a Character for the next ticks.",
      "fields": [

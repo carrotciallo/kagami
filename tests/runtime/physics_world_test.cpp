@@ -58,7 +58,11 @@ Pile buildPile(World& world, const Vec3d& origin = {}) {
     for (int i = 0; i < 12; ++i) {
         SpawnEntity body = box({origin.x + (0.3 * (i % 3)), origin.y + 0.6 + (1.1 * i), origin.z});
         if (i % 4 == 0) {
-            body.rigidBody = RigidBody{.shape = ShapeKind::Sphere, .radius = 0.4F};
+            body.rigidBody = RigidBody{.shape = ShapeKind::Sphere,
+                                       .radius = 0.4F,
+                                       .offset = {0.05F, 0.0F, 0.0F},
+                                       .sweep = SweepMode::Linear,
+                                       .lockedAxes = 0b001000};
         }
         pile.boxes.push_back(spawn(world, body));
     }
@@ -226,6 +230,20 @@ TEST_CASE("invalid physics input is rejected without side effects") {
         world.apply(SetRigidBody{.entity = floor, .body = {.halfExtents = {1e-20F, 1.0F, 1.0F}}}));
     CHECK_FALSE(world.apply(SetRigidBody{.entity = floor, .body = {.density = 1e30F}}));
     CHECK_FALSE(world.apply(SetRigidBody{.entity = floor, .body = {.restitution = 2.0F}}));
+    // Bad groups, offsets and motion settings, and settings the motion type cannot use.
+    for (const RigidBody& body :
+         {RigidBody{.groups = 1U << 15U}, RigidBody{.collidesWith = 0xFFFFFFFFU},
+          RigidBody{.offsetRotation = {0.0F, 0.0F, 0.0F, 2.0F}}, RigidBody{.linearDamping = -1.0F},
+          RigidBody{.gravityFactor = std::numeric_limits<float>::infinity()},
+          RigidBody{.lockedAxes = 0x3F}, RigidBody{.lockedAxes = 0x40},
+          RigidBody{.role = BodyRole::Sensor},
+          RigidBody{.motion = MotionType::Static, .sweep = SweepMode::Linear},
+          RigidBody{.motion = MotionType::Kinematic, .lockedAxes = 1}}) {
+        CHECK_FALSE(world.apply(SetRigidBody{.entity = floor, .body = body}));
+    }
+    SpawnEntity badGroups = walker({});
+    badGroups.character = Character{.groups = 1U << 15U};
+    CHECK_FALSE(world.apply(badGroups).has_value());
     CHECK_FALSE(world.apply(SetCharacterInput{.entity = floor, .input = {}}));
     CHECK(world.stateHash() == before);
     CHECK(world.journal().size() == journal);

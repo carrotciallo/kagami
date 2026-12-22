@@ -76,11 +76,12 @@ template <typename T>
     return base;
 }
 
-/// An entity's extent: a box in its local frame (scale applied, rotation not).
+/// An entity's extent: a box in its local frame (scale applied, its Transform's rotation not).
 struct LocalBox {
     Vec3 center;
     Vec3 halfExtents;
-    /// Above 0 for spheres and capsules: the shape is a segment along local Y of half-length
+    Quat rotation; ///< Turns the box about its center in that frame.
+    /// Above 0 for spheres and capsules: the shape is a segment along the box's Y of half-length
     /// halfExtents.y - radius, swept by this radius, which keeps rotated bounds tight.
     float radius = 0.0F;
 };
