@@ -40,9 +40,10 @@ void addMember(yyjson_mut_doc* doc, yyjson_mut_val* obj, std::string_view key,
 }
 
 /// An entity's id, name, components (scene-file form), asset and world bounds.
-[[nodiscard]] yyjson_mut_val* entityJson(yyjson_mut_doc* doc, const runtime::Registry& registry,
+[[nodiscard]] yyjson_mut_val* entityJson(yyjson_mut_doc* doc, const runtime::World& world,
                                          runtime::Entity entity,
                                          const runtime::AssetLibrary& assets) {
+    const runtime::Registry& registry = world.registry();
     yyjson_mut_val* obj = yyjson_mut_obj(doc);
     yyjson_mut_obj_add_uint(doc, obj, "id", entity.packed());
     const std::string_view name = runtime::nameOf(registry, entity);
@@ -64,7 +65,7 @@ void addMember(yyjson_mut_doc* doc, yyjson_mut_val* obj, std::string_view key,
         }
     }
     const auto* transform = registry.get<runtime::Transform>(entity);
-    if (const auto box = localBox(registry, entity, assets); box && transform != nullptr) {
+    if (const auto box = localBox(world, entity, assets); box && transform != nullptr) {
         const auto [lo, hi] = worldBounds(*box, *transform);
         yyjson_mut_obj_add_val(doc, obj, "world_bounds_min", json::vec3(doc, lo));
         yyjson_mut_obj_add_val(doc, obj, "world_bounds_max", json::vec3(doc, hi));
@@ -157,7 +158,7 @@ ToolOutput Session::describe() const {
     yyjson_mut_obj_add_val(d, root, "assets", assets);
     yyjson_mut_val* entities = yyjson_mut_arr(d);
     for (const runtime::Entity entity : registry.entities()) {
-        yyjson_mut_arr_append(entities, entityJson(d, registry, entity, *targets_.assets));
+        yyjson_mut_arr_append(entities, entityJson(d, *targets_.world, entity, *targets_.assets));
     }
     yyjson_mut_obj_add_val(d, root, "entities", entities);
     return toolResult(d, root);
@@ -170,7 +171,7 @@ ToolOutput Session::getEntity(const ToolCall& call) const {
         return toolError("id must name a live entity");
     }
     const json::MutDoc doc = json::makeDoc();
-    return toolResult(doc.get(), entityJson(doc.get(), registry, *entity, *targets_.assets));
+    return toolResult(doc.get(), entityJson(doc.get(), *targets_.world, *entity, *targets_.assets));
 }
 
 ToolOutput Session::spawn(const ToolCall& call) {

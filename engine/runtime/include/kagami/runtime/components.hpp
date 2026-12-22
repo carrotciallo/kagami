@@ -26,7 +26,7 @@
 namespace kagami::runtime {
 
 /// Schema version for runtime records.
-inline constexpr std::uint32_t kSchemaVersion = 11U;
+inline constexpr std::uint32_t kSchemaVersion = 12U;
 
 /// Light::kind; lights emit along their local -Z, rect lights span local X/Y.
 // NOLINTNEXTLINE(performance-enum-size): schema enums are 4-byte fields
@@ -65,6 +65,7 @@ enum class ShapeKind : std::uint32_t {
     Box = 0, ///< halfExtents.
     Sphere = 1, ///< radius.
     Capsule = 2, ///< Y-aligned; radius and halfHeight (half the cylinder length).
+    Collider = 3, ///< The cooked asset RigidBody::collider, scaled by shapeScale.
 };
 
 /// RigidBody::role.
@@ -255,10 +256,15 @@ struct RigidBody {
     float angularDamping{0.05F}; ///< 1/s; dynamic bodies.
     float gravityFactor{1.0F}; ///< Times gravity; dynamic bodies.
     std::uint32_t lockedAxes{0U}; ///< Dynamic bodies: bits 0..2 lock translation along world X, Y, Z, bits 3..5 rotation about them; not all six.
+    std::uint32_t padding0{};
+    Guid material{}; ///< Manifest GUID of a physics material that replaces friction and restitution; null is none. The materials of a collider's slots come first.
+    Guid collider{}; ///< Manifest GUID of the cooked collider; shape Collider only.
+    Vec3 shapeScale{Vec3{1.0F, 1.0F, 1.0F}}; ///< Scale of the collider about its origin, 0.001..1000; shape Collider only.
+    std::uint32_t padding1{};
 };
 
 static_assert(std::is_trivially_copyable_v<RigidBody> && std::is_standard_layout_v<RigidBody>);
-static_assert(sizeof(RigidBody) == 100 && alignof(RigidBody) == 4);
+static_assert(sizeof(RigidBody) == 152 && alignof(RigidBody) == 8);
 static_assert(offsetof(RigidBody, motion) == 0);
 static_assert(offsetof(RigidBody, shape) == 4);
 static_assert(offsetof(RigidBody, halfExtents) == 8);
@@ -277,6 +283,11 @@ static_assert(offsetof(RigidBody, linearDamping) == 84);
 static_assert(offsetof(RigidBody, angularDamping) == 88);
 static_assert(offsetof(RigidBody, gravityFactor) == 92);
 static_assert(offsetof(RigidBody, lockedAxes) == 96);
+static_assert(offsetof(RigidBody, padding0) == 100);
+static_assert(offsetof(RigidBody, material) == 104);
+static_assert(offsetof(RigidBody, collider) == 120);
+static_assert(offsetof(RigidBody, shapeScale) == 136);
+static_assert(offsetof(RigidBody, padding1) == 148);
 
 inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const RigidBody& value) {
     out.u32(static_cast<std::uint32_t>(value.motion));
@@ -297,11 +308,14 @@ inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const Rig
     out.f32(value.angularDamping);
     out.f32(value.gravityFactor);
     out.u32(value.lockedAxes);
+    out.u64(value.material.high); out.u64(value.material.low);
+    out.u64(value.collider.high); out.u64(value.collider.low);
+    out.f32(value.shapeScale.x); out.f32(value.shapeScale.y); out.f32(value.shapeScale.z);
 }
 
 inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] RigidBody& value) {
     { const std::uint32_t raw = in.u32(); if (raw >= 3U) { in.fail(); } else { value.motion = static_cast<MotionType>(raw); } }
-    { const std::uint32_t raw = in.u32(); if (raw >= 3U) { in.fail(); } else { value.shape = static_cast<ShapeKind>(raw); } }
+    { const std::uint32_t raw = in.u32(); if (raw >= 4U) { in.fail(); } else { value.shape = static_cast<ShapeKind>(raw); } }
     value.halfExtents.x = in.f32(); value.halfExtents.y = in.f32(); value.halfExtents.z = in.f32();
     value.radius = in.f32();
     value.halfHeight = in.f32();
@@ -318,6 +332,9 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] RigidBody& 
     value.angularDamping = in.f32();
     value.gravityFactor = in.f32();
     value.lockedAxes = in.u32();
+    value.material.high = in.u64(); value.material.low = in.u64();
+    value.collider.high = in.u64(); value.collider.low = in.u64();
+    value.shapeScale.x = in.f32(); value.shapeScale.y = in.f32(); value.shapeScale.z = in.f32();
 }
 
 struct Character {
@@ -650,10 +667,11 @@ inline constexpr std::array<reflect::EnumValue, 3> kMotionTypeValues{{
 }};
 inline constexpr reflect::EnumInfo kMotionTypeEnum{.name = "MotionType", .values = kMotionTypeValues};
 
-inline constexpr std::array<reflect::EnumValue, 3> kShapeKindValues{{
+inline constexpr std::array<reflect::EnumValue, 4> kShapeKindValues{{
     {.name = "Box", .value = 0},
     {.name = "Sphere", .value = 1},
     {.name = "Capsule", .value = 2},
+    {.name = "Collider", .value = 3},
 }};
 inline constexpr reflect::EnumInfo kShapeKindEnum{.name = "ShapeKind", .values = kShapeKindValues};
 
@@ -713,7 +731,7 @@ inline constexpr std::array<reflect::FieldInfo, 2> kSpinFields{{
 }};
 inline constexpr reflect::TypeInfo kSpinInfo{.name = "Spin", .size = 16, .alignment = 4, .fields = kSpinFields};
 
-inline constexpr std::array<reflect::FieldInfo, 18> kRigidBodyFields{{
+inline constexpr std::array<reflect::FieldInfo, 23> kRigidBodyFields{{
     {.name = "motion", .kind = reflect::FieldKind::Enum, .offset = 0, .size = 4, .count = 0, .enumInfo = &kMotionTypeEnum},
     {.name = "shape", .kind = reflect::FieldKind::Enum, .offset = 4, .size = 4, .count = 0, .enumInfo = &kShapeKindEnum},
     {.name = "halfExtents", .kind = reflect::FieldKind::Float3, .offset = 8, .size = 12, .count = 0},
@@ -732,8 +750,13 @@ inline constexpr std::array<reflect::FieldInfo, 18> kRigidBodyFields{{
     {.name = "angularDamping", .kind = reflect::FieldKind::Float, .offset = 88, .size = 4, .count = 0},
     {.name = "gravityFactor", .kind = reflect::FieldKind::Float, .offset = 92, .size = 4, .count = 0},
     {.name = "lockedAxes", .kind = reflect::FieldKind::UInt32, .offset = 96, .size = 4, .count = 0},
+    {.name = "padding0", .kind = reflect::FieldKind::Padding, .offset = 100, .size = 4, .count = 0},
+    {.name = "material", .kind = reflect::FieldKind::Guid, .offset = 104, .size = 16, .count = 0},
+    {.name = "collider", .kind = reflect::FieldKind::Guid, .offset = 120, .size = 16, .count = 0},
+    {.name = "shapeScale", .kind = reflect::FieldKind::Float3, .offset = 136, .size = 12, .count = 0},
+    {.name = "padding1", .kind = reflect::FieldKind::Padding, .offset = 148, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kRigidBodyInfo{.name = "RigidBody", .size = 100, .alignment = 4, .fields = kRigidBodyFields};
+inline constexpr reflect::TypeInfo kRigidBodyInfo{.name = "RigidBody", .size = 152, .alignment = 8, .fields = kRigidBodyFields};
 
 inline constexpr std::array<reflect::FieldInfo, 5> kCharacterFields{{
     {.name = "radius", .kind = reflect::FieldKind::Float, .offset = 0, .size = 4, .count = 0},

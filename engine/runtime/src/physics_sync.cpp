@@ -4,6 +4,7 @@
 #include <kagami/core/assert.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <format>
 #include <numbers>
@@ -109,24 +110,76 @@ void setEntry(std::vector<Id>& table, Entity entity, Id id) {
         return physics::ShapeType::Sphere;
     case ShapeKind::Capsule:
         return physics::ShapeType::Capsule;
+    case ShapeKind::Collider:
+        return physics::ShapeType::Collider;
     }
     KAGAMI_ASSERT(false, "invalid ShapeKind");
     return physics::ShapeType::Box;
 }
 
+/// RigidBody::shapeScale.
+constexpr float kMinScale = 1e-3F;
+constexpr float kMaxScale = 1e3F;
+
+/// The limits of a body with the cooked shape `collider`.
+[[nodiscard]] Result<void> validateCollider(const RigidBody& body,
+                                            const physics::Collider& collider) {
+    if (collider.isMesh() &&
+        (body.motion == MotionType::Dynamic || body.role == BodyRole::Sensor)) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "a mesh collider has no inside: it is for Static and Kinematic Solid "
+                         "bodies (cook a hull or a compound instead)");
+    }
+    const Vec3 extent = collider.boundsMax() - collider.boundsMin();
+    const Vec3& s = body.shapeScale;
+    const std::array scaled{extent.x * s.x, extent.y * s.y, extent.z * s.z};
+    const float smallest = collider.isMesh() ? 0.0F : kMinSize; // A flat mesh is fine.
+    if (std::ranges::min(scaled) < smallest || std::ranges::max(scaled) > kMaxSize) {
+        return makeError(ErrorCode::InvalidArgument,
+                         std::format("a scaled collider must measure [{}, {}] m along each axis",
+                                     kMinSize, kMaxSize));
+    }
+    return {};
+}
+
+/// The members that belong to shape Collider only.
+[[nodiscard]] Result<void> validateColliderFields(const RigidBody& body) {
+    const bool cooked = body.shape == ShapeKind::Collider;
+    if (cooked == body.collider.isNull()) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "shape Collider needs a collider, and only it takes one");
+    }
+    const Vec3& s = body.shapeScale;
+    if (!cooked && s != Vec3{1.0F, 1.0F, 1.0F}) {
+        return makeError(ErrorCode::InvalidArgument, "shapeScale needs shape Collider");
+    }
+    if (!(std::min({s.x, s.y, s.z}) >= kMinScale) || !(std::max({s.x, s.y, s.z}) <= kMaxScale) ||
+        !finite(s)) {
+        return makeError(ErrorCode::InvalidArgument,
+                         std::format("shapeScale must be in [{}, {}]", kMinScale, kMaxScale));
+    }
+    return {};
+}
+
 } // namespace
 
-Result<EntityPhysics> createPhysics(JobSystem* jobs) {
+Result<EntityPhysics> createPhysics(JobSystem* jobs, CollisionLibrary* collision) {
     auto world =
         physics::World::create({.maxBodies = kMaxBodies, .maxCharacters = kMaxCharacters}, jobs);
     if (!world) {
         return std::unexpected(world.error());
     }
-    return EntityPhysics{
-        .world = std::move(*world), .bodyOf = {}, .characterOf = {}, .ownerOf = {}};
+    return EntityPhysics{.world = std::move(*world),
+                         .collision = collision,
+                         .bodyOf = {},
+                         .characterOf = {},
+                         .ownerOf = {}};
 }
 
 Result<void> validateRigidBody(const RigidBody& body) {
+    if (auto valid = validateColliderFields(body); !valid) {
+        return valid;
+    }
     const bool sized = [&body] {
         switch (body.shape) {
         case ShapeKind::Box:
@@ -135,6 +188,8 @@ Result<void> validateRigidBody(const RigidBody& body) {
             return size(body.radius);
         case ShapeKind::Capsule:
             return size(body.radius) && size(body.halfHeight);
+        case ShapeKind::Collider:
+            return true; // Measured by validateCollider().
         }
         return false;
     }();
@@ -161,6 +216,30 @@ Result<void> validateRigidBody(const RigidBody& body) {
         return groups;
     }
     return validateMotion(body);
+}
+
+Result<void> loadRigidBody(const EntityPhysics& physics, const RigidBody& body) {
+    if (auto valid = validateRigidBody(body); !valid) {
+        return valid;
+    }
+    const bool cooked = body.shape == ShapeKind::Collider;
+    if (!cooked && body.material.isNull()) {
+        return {};
+    }
+    if (physics.collision == nullptr) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "this world has no collision library for colliders and materials");
+    }
+    if (!body.material.isNull()) {
+        if (const auto material = physics.collision->material(body.material); !material) {
+            return std::unexpected(material.error());
+        }
+    }
+    if (!cooked) {
+        return {};
+    }
+    const auto collider = physics.collision->collider(body.collider);
+    return collider ? validateCollider(body, **collider) : std::unexpected(collider.error());
 }
 
 Result<void> validateCharacter(const Character& character) {
@@ -207,11 +286,15 @@ physics::CharacterId characterOf(const EntityPhysics& physics, Entity entity) {
     return physics.characterOf[entity.index()];
 }
 
-physics::ShapeDesc shapeOf(const RigidBody& body) noexcept {
+physics::ShapeDesc shapeOf(const EntityPhysics& physics, const RigidBody& body) {
     return {.type = shape(body.shape),
             .halfExtents = body.halfExtents,
             .radius = body.radius,
             .halfHeight = body.halfHeight,
+            .collider = body.shape == ShapeKind::Collider
+                            ? physics.collision->findCollider(body.collider)
+                            : nullptr,
+            .scale = body.shapeScale,
             .offset = body.offset,
             .rotation = normalize(body.offsetRotation)};
 }
@@ -222,14 +305,22 @@ namespace {
 /// components are validated and the id is free.
 void insertBody(EntityPhysics& physics, Entity entity, const RigidBody& body,
                 const Transform& transform, const physics::BodyState& state, physics::BodyId id) {
+    const auto surface = [&] -> physics::Surface {
+        if (body.material.isNull()) {
+            return {.friction = body.friction, .restitution = body.restitution};
+        }
+        const auto material = physics.collision->material(body.material);
+        KAGAMI_ASSERT(material.has_value(), "validated physics material is not resident");
+        return {.friction = (*material)->friction, .restitution = (*material)->restitution};
+    }();
     const physics::BodyDesc desc{
-        .shape = shapeOf(body),
+        .shape = shapeOf(physics, body),
         .motion = motion(body.motion),
         .pose = pose(transform),
         .linearVelocity = state.linearVelocity,
         .angularVelocity = state.angularVelocity,
-        .friction = body.friction,
-        .restitution = body.restitution,
+        .friction = surface.friction,
+        .restitution = surface.restitution,
         .density = body.density,
         .collision = {.groups = body.groups, .collidesWith = body.collidesWith},
         .role = body.role == BodyRole::Sensor ? physics::Role::Sensor : physics::Role::Solid,
@@ -339,7 +430,7 @@ namespace {
     if (auto room = validateRoom(physics, character != nullptr); !room) {
         return room;
     }
-    return body != nullptr ? validateRigidBody(*body) : validateCharacter(*character);
+    return body != nullptr ? loadRigidBody(physics, *body) : validateCharacter(*character);
 }
 
 /// An entity's id as saved by savePhysics().

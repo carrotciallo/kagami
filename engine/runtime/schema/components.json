@@ -2,7 +2,7 @@
   "module": "runtime",
   "name": "components",
   "namespace": "kagami::runtime",
-  "version": 11,
+  "version": 12,
   "doc": [
     "ECS components and world resources (Charter §19). Units follow Charter §4: meters, radians,",
     "unit quaternions (x, y, z, w), photometric light intensities. Source scenes store these",
@@ -47,7 +47,8 @@
      "values": [
        {"name": "Box", "doc": "halfExtents."},
        {"name": "Sphere", "doc": "radius."},
-       {"name": "Capsule", "doc": "Y-aligned; radius and halfHeight (half the cylinder length)."}
+       {"name": "Capsule", "doc": "Y-aligned; radius and halfHeight (half the cylinder length)."},
+       {"name": "Collider", "doc": "The cooked asset RigidBody::collider, scaled by shapeScale."}
      ]},
     {"name": "BodyRole", "doc": "RigidBody::role.",
      "values": [
@@ -122,7 +123,10 @@
       {"name": "linearDamping", "type": "float", "default": 0.05, "doc": "1/s; dynamic bodies."},
       {"name": "angularDamping", "type": "float", "default": 0.05, "doc": "1/s; dynamic bodies."},
       {"name": "gravityFactor", "type": "float", "default": 1, "doc": "Times gravity; dynamic bodies."},
-      {"name": "lockedAxes", "type": "uint32", "default": 0, "doc": "Dynamic bodies: bits 0..2 lock translation along world X, Y, Z, bits 3..5 rotation about them; not all six."}
+      {"name": "lockedAxes", "type": "uint32", "default": 0, "doc": "Dynamic bodies: bits 0..2 lock translation along world X, Y, Z, bits 3..5 rotation about them; not all six."},
+      {"name": "material", "type": "guid", "doc": "Manifest GUID of a physics material that replaces friction and restitution; null is none. The materials of a collider's slots come first."},
+      {"name": "collider", "type": "guid", "doc": "Manifest GUID of the cooked collider; shape Collider only."},
+      {"name": "shapeScale", "type": "float3", "default": [1, 1, 1], "doc": "Scale of the collider about its origin, 0.001..1000; shape Collider only."}
     ]},
     {"name": "Character", "component": true,
      "doc": ["Kinematic capsule controller (Jolt CharacterVirtual); Transform.position is its feet.",

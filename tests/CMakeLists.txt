@@ -106,7 +106,7 @@ add_test(NAME schemac.unit COMMAND kagami_schemac_tests)
 
 add_executable(kagami_cooker_tests tools/cooker_test.cpp tools/cook_ies_test.cpp tools/cook_toon_test.cpp
     tools/cook_mesh_test.cpp
-    tools/cook_subsurface_test.cpp)
+    tools/cook_subsurface_test.cpp tools/cook_collision_test.cpp)
 target_include_directories(kagami_cooker_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
 # CMP_Core decodes blocks for the error bounds; stb writes the PNG fixture.
 target_link_libraries(kagami_cooker_tests
@@ -265,7 +265,8 @@ add_test(NAME render_2d.unit COMMAND kagami_render_2d_tests)
 
 # --- physics -------------------------------------------------------------------------------------
 
-add_executable(kagami_physics_tests physics/physics_test.cpp physics/body_options_test.cpp)
+add_executable(kagami_physics_tests physics/physics_test.cpp physics/body_options_test.cpp
+    physics/collider_test.cpp)
 target_link_libraries(kagami_physics_tests PRIVATE kagami::physics doctest::doctest_with_main)
 kagami_configure_target(kagami_physics_tests)
 add_test(NAME physics.unit COMMAND kagami_physics_tests)
@@ -273,7 +274,9 @@ add_test(NAME physics.unit COMMAND kagami_physics_tests)
 # --- runtime -------------------------------------------------------------------------------------
 
 add_executable(kagami_runtime_tests runtime/world_test.cpp runtime/assets_test.cpp runtime/ecs_test.cpp
-    runtime/scene_io_test.cpp runtime/cooked_formats_test.cpp runtime/physics_world_test.cpp)
+    runtime/scene_io_test.cpp runtime/cooked_formats_test.cpp runtime/physics_world_test.cpp
+    runtime/collision_test.cpp)
+target_include_directories(kagami_runtime_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
 target_link_libraries(kagami_runtime_tests PRIVATE kagami::runtime doctest::doctest_with_main)
 kagami_configure_target(kagami_runtime_tests)
 add_test(NAME runtime.unit COMMAND kagami_runtime_tests)
@@ -312,7 +315,8 @@ add_executable(kagami_agent_mcp_tests agent_mcp/perception_test.cpp agent_mcp/st
                                        agent_mcp/tools_test.cpp agent_mcp/ui_tools_test.cpp)
 target_link_libraries(kagami_agent_mcp_tests PRIVATE
     kagami::agent_mcp kagami_stb doctest::doctest_with_main)
-target_include_directories(kagami_agent_mcp_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
+target_include_directories(kagami_agent_mcp_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support"
+                                                          "${CMAKE_CURRENT_SOURCE_DIR}/runtime")
 kagami_configure_target(kagami_agent_mcp_tests)
 add_test(NAME agent_mcp.unit COMMAND kagami_agent_mcp_tests)
 

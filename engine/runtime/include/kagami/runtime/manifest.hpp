@@ -7,9 +7,11 @@
 
 #include <kagami/core/error.hpp>
 #include <kagami/core/guid.hpp>
+#include <kagami/core/hash.hpp>
 #include <kagami/runtime/cooked.hpp>
 
 #include <cstddef>
+#include <filesystem>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -26,10 +28,17 @@ struct Manifest {
     [[nodiscard]] const cooked::ManifestEntry* findByName(std::string_view name) const noexcept;
     [[nodiscard]] static std::string_view pathOf(const cooked::ManifestEntry& entry) noexcept;
     [[nodiscard]] static std::string_view nameOf(const cooked::ManifestEntry& entry) noexcept;
+    [[nodiscard]] static Hash128 hashOf(const cooked::ManifestEntry& entry) noexcept;
 };
 
 [[nodiscard]] std::vector<std::byte> writeManifest(const Manifest& manifest);
 /// Validates order, uniqueness, dependency ranges and paths (relative, no "..").
 [[nodiscard]] Result<Manifest> readManifest(std::span<const std::byte> bytes);
+
+/// The bytes of `entry` below `directory`; fails unless it has the type `type` and the size and
+/// hash of its entry.
+[[nodiscard]] Result<std::vector<std::byte>> readArtifact(const std::filesystem::path& directory,
+                                                          const cooked::ManifestEntry& entry,
+                                                          cooked::AssetType type);
 
 } // namespace kagami::runtime

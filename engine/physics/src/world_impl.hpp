@@ -1,20 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
-// World::Impl and the Jolt conversions shared by world.cpp and queries.cpp.
+// World::Impl, Collider::Impl and the Jolt conversions shared by the sources of this module.
 #include "job_adapter.hpp"
 #include "jolt.hpp"
 #include "layers.hpp"
 
 #include <kagami/core/assert.hpp>
+#include <kagami/physics/collider.hpp>
 #include <kagami/physics/world.hpp>
 
 #include <algorithm>
 #include <format>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace kagami::physics {
 
+/// Registers Jolt's allocator, factory, hooks and types once per process.
+void initializeJolt();
+
+/// Jolt's default density, which cooked hulls keep.
+inline constexpr float kColliderDensity = 1000.0F;
 inline constexpr JPH::uint kMaxBodyPairs = 65536;
 inline constexpr JPH::uint kMaxContactConstraints = 16384;
 inline constexpr JPH::uint kMaxJobs = 2048;
@@ -52,7 +59,19 @@ shapeOrError(const JPH::ShapeSettings::ShapeResult& result) {
     return JPH::RefConst<JPH::Shape>(result.Get());
 }
 
-/// `density` (kg/m³) sets the mass of dynamic bodies.
+/// The surface of a collider's material slot, or none: the body's own friction and restitution.
+class SurfaceMaterial final : public JPH::PhysicsMaterial {
+public:
+    explicit SurfaceMaterial(const std::optional<Surface>& value) : surface(value) {}
+    std::optional<Surface> surface;
+};
+
+struct Collider::Impl {
+    JPH::RefConst<JPH::Shape> shape;
+};
+
+/// The shape of `desc`, moved, turned and, for a collider, scaled. `density` (kg/m³) sets the mass
+/// of primitives; a cooked shape has a fixed density of kColliderDensity.
 [[nodiscard]] Result<JPH::RefConst<JPH::Shape>> createShape(const ShapeDesc& desc, float density);
 
 [[nodiscard]] inline JPH::EMotionType toJolt(Motion motion) {

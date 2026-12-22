@@ -2,7 +2,7 @@
   "module": "runtime",
   "name": "cooked",
   "namespace": "kagami::runtime::cooked",
-  "version": 6,
+  "version": 7,
   "doc": [
     "Fixed-size records of the cooked asset formats (docs/data_model.md §4). Files are",
     "little-endian: a FileHeader, then format-specific records written with the generated",
@@ -21,6 +21,8 @@
     {"name": "kMeshMagic", "type": "uint32", "value": 1213418827, "doc": "'KMSH'."},
     {"name": "kModelMagic", "type": "uint32", "value": 1146047819, "doc": "'KMOD'."},
     {"name": "kLightProfileMagic", "type": "uint32", "value": 1397049675, "doc": "'KIES'."},
+    {"name": "kColliderMagic", "type": "uint32", "value": 1280262987, "doc": "'KCOL'."},
+    {"name": "kPhysicsMaterialMagic", "type": "uint32", "value": 1296584779, "doc": "'KPHM'."},
     {"name": "kMaxClusterLevels", "type": "uint32", "value": 24, "doc": "Deepest cluster LOD hierarchy a .kmesh holds; the cooker rejects deeper meshes."},
     {"name": "kLightProfileWidth", "type": "uint32", "value": 64, "doc": "Horizontal (phi) entries of a cooked IES profile, over [0, 2pi)."},
     {"name": "kLightProfileHeight", "type": "uint32", "value": 128, "doc": "Vertical (theta) entries of a cooked IES profile, over [0, pi]."}
@@ -32,7 +34,9 @@
        {"name": "Texture", "doc": ".ktx2"},
        {"name": "Model", "doc": ".kmodel"},
        {"name": "Scene", "doc": ".kscene"},
-       {"name": "LightProfile", "doc": ".kies"}
+       {"name": "LightProfile", "doc": ".kies"},
+       {"name": "Collider", "doc": ".kcol"},
+       {"name": "PhysicsMaterial", "doc": ".kphysmat"}
      ]},
     {"name": "AlphaMode", "doc": "glTF alphaMode.", "values": [
       {"name": "Opaque"}, {"name": "Mask", "doc": "Alpha-tested against alphaCutoff."},
@@ -179,6 +183,17 @@
      "fields": [
       {"name": "peakCandela", "type": "float", "doc": "Largest candela value of the source file (multiplier and ballast factor applied)."},
       {"name": "solidAngle", "type": "float", "doc": "Integral of the normalized profile over the sphere, in steradians (light selection weight)."}
+    ]},
+    {"name": "ColliderHeader", "doc": "Header of a .kcol (docs/physics.md §3.2); materialCount GUIDs of physics materials follow (null: the friction and restitution of the body), then the shape stream of physics::CookedCollider.",
+     "fields": [
+      {"name": "format", "type": "uint32", "doc": "physics::colliderFormat() of the cook."},
+      {"name": "materialCount", "type": "uint32"}
+    ]},
+    {"name": "PhysicsMaterial", "doc": "The record of a .kphysmat (docs/physics.md §3.4).",
+     "fields": [
+      {"name": "friction", "type": "float", "default": 0.5, "doc": "At least 0."},
+      {"name": "restitution", "type": "float", "default": 0, "doc": "0..1."},
+      {"name": "surface", "type": "string64", "doc": "Surface name, for example for impact and footstep sounds; empty is none."}
     ]}
   ]
 }

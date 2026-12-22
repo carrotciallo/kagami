@@ -155,7 +155,7 @@ struct ComponentField {
     return result;
 }
 
-constexpr std::size_t kMaxComponentBytes = 128;
+constexpr std::size_t kMaxComponentBytes = 160;
 
 /// Byte comparisons the plain-search wrappers charge as one safepoint.
 constexpr std::uint64_t kComparesPerStep = 1024;

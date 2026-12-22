@@ -21,6 +21,7 @@
 #include <vector>
 
 struct cgltf_data; // NOLINT(readability-identifier-naming): cgltf's C type name.
+struct cgltf_node; // NOLINT(readability-identifier-naming): cgltf's C type name.
 
 namespace kagami::cooker {
 
@@ -53,6 +54,11 @@ struct IngestedModel {
     std::vector<IngestedImage> images;
 };
 
-[[nodiscard]] Result<IngestedModel> ingestGltf(std::span<const std::byte> file, const Guid& model);
+/// The nodes reachable from the default scene, or from the only one, in file order.
+[[nodiscard]] Result<std::vector<const cgltf_node*>> sceneNodes(const cgltf_data& data);
+
+/// Leaves out the nodes whose name starts with a non-empty `skipNodes`.
+[[nodiscard]] Result<IngestedModel> ingestGltf(std::span<const std::byte> file, const Guid& model,
+                                               std::string_view skipNodes = {});
 
 } // namespace kagami::cooker

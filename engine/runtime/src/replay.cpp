@@ -13,7 +13,7 @@ namespace kagami::runtime {
 namespace {
 
 constexpr std::uint32_t kSessionMagic = 0x4C50524BU; // "KRPL"
-constexpr std::uint32_t kSessionVersion = 8;         // 8: body options; 7: UI commands
+constexpr std::uint32_t kSessionVersion = 9;         // 9: collision assets; 8: body options
 
 // --- Leaf values (components use their generated serializers) ---------------------------------
 
@@ -235,6 +235,13 @@ std::vector<std::byte> writeSession(const Session& session) {
     }
     out.u64(session.start.physics.size());
     out.bytes(session.start.physics);
+    out.u64(session.start.assets.size());
+    for (const AssetVersion& asset : session.start.assets) {
+        out.u64(asset.guid.high);
+        out.u64(asset.guid.low);
+        out.u64(asset.hash.high);
+        out.u64(asset.hash.low);
+    }
     write(out, session.start.actions);
     // Only the entries after the start snapshot: a read session's start counts no transactions.
     const auto suffix = std::ranges::find_if(session.journal, [&](const JournalEntry& entry) {
@@ -281,6 +288,17 @@ Result<Session> readSession(std::span<const std::byte> bytes) {
     }
     const std::span<const std::byte> physics = in.bytes(in.u64());
     session.start.physics.assign(physics.begin(), physics.end());
+    const std::uint64_t assets = in.u64();
+    if (!in.ok() || assets > in.remaining() / 32) {
+        return malformed();
+    }
+    session.start.assets.resize(assets);
+    for (AssetVersion& asset : session.start.assets) {
+        asset.guid.high = in.u64();
+        asset.guid.low = in.u64();
+        asset.hash.high = in.u64();
+        asset.hash.low = in.u64();
+    }
     read(in, session.start.actions);
 
     // Counts are bounded by the bytes left (an entry takes at least 25: tick, transaction,
