@@ -28,7 +28,7 @@ per frame.
 | Today | Replaced by |
 | :--- | :--- |
 | `direct`: one shadow ray per light; directional, spot/point and rect lights only | ReSTIR DI over all emitters, including emissive meshes, sun and sky (§4) |
-| `indirect`: one cosine-sampled diffuse bounce; a miss returns a uniform environment | ReSTIR GI and specular rays, terminated in a world-space radiance cache (§5) |
+| `indirect`: one cosine-sampled diffuse bounce; a miss returns a uniform environment | One GI ray per pixel and specular rays, terminated in a world-space radiance cache (§5) |
 | `accumulate` + `spatial`: fixed 16-sample history and a 5×5 bilateral filter | Split-signal spatiotemporal denoiser (§6) |
 | Native-resolution rendering, no jitter | Jittered internal resolution, TAAU and dynamic resolution (§7) |
 | HDR10 only, fixed 1000-nit preset | scRGB, platform peak luminance, the full ACES 2.0 preset set, AgX looks (§10) |
@@ -50,7 +50,7 @@ follow Charter §13.
 | 3 | `visbuffer` | internal | `visibility`, `depth`, `motion`, `history_reset`. Opaque and masked materials only (§8) |
 | 3 | `resolve` | internal | Guide buffers and `emission` (§2.1) |
 | 4 | `restir_di_initial`, `restir_di_temporal`, `restir_di_spatial`, `restir_di_shade` | internal | Direct diffuse and specular, demodulated |
-| 4 | `gi_trace`, `restir_gi_temporal`, `restir_gi_spatial`, `gi_shade` | internal | Indirect diffuse, and rough indirect specular (§5.3) |
+| 4 | `gi_trace`, with `gi_upsample` at a sparse rate (§5.2.1) | internal | Indirect diffuse, and rough indirect specular (§5.3) |
 | 4 | `spec_trace` | internal | Glossy and mirror indirect specular |
 | 4 | `cache_update` | sparse | Accumulates training paths into the cache's staging buffer (§5.1) |
 | 4 | `cache_resolve` | table | EMA, eviction and probe-window maintenance (§5.1) |
@@ -83,7 +83,6 @@ nominal scale (High: 0.75 of native). Dynamic resolution only lowers the scale f
 | `diff_radiance`, `spec_radiance` | Rgba16F | Demodulated RGB. Alpha holds the hit distance, clamped to [1e-3, 1e4] m (§6.1) |
 | Previous-frame guides | `position`, `normal_roughness`, `visibility` copies | For ReSTIR and denoiser reprojection |
 | DI reservoirs | 16 B/px ×2 | Light id (24 bits), sample uv (2×12 bits unorm), `W` f32, confidence `c` f32 |
-| GI reservoirs | 32 B/px ×2 | Hit position f32×3 (camera-relative), hit normal (octahedral 2×u16), radiance RGB9E5, `W` f32, `c` f16 and age u16 |
 | Denoiser | Ping-pong: three slow histories (rgb, length) Rgba16F, fast history, moments and direct-light statistics Rgba16F, instance id R32Uint, dynamic-lighting age R8. Transient: two À-Trous scratch sets of three Rgba16F | — |
 | TAAU | Native Rgba16F history ping-pong, R8 length | — |
 | Radiance cache | 48 MiB table + 32 MiB accumulation staging (§5.1) | — |
@@ -759,12 +758,13 @@ and Mean 0.883 / 0.966 / 0.989 / 0.989 at frames 16 / 64 / 256 / 512 (baseline T
 **Leak control**: the normal axis in the key, front-face-only lookups, and ray-origin offsetting
 (Charter §9.3).
 
-### 5.2 ReSTIR GI
+### 5.2 Diffuse and rough indirect light
 
-Ouyang et al. 2021.
+One path-traced ray per pixel that ends in the radiance cache; the denoiser (§6) does the
+accumulation. No sample is reused across frames or pixels.
 
 - **`gi_trace`**:
-  - One ray per pixel, on every pixel, including rough metals, whose reservoir feeds §5.3. Where
+  - One ray per pixel, on every pixel, including rough metals (§5.3). Where
     the base GGX lobe is too rough for spec_trace, the ray is a visible-normal reflection of that
     lobe with probability `p = A_spec / (A_spec + A_diffuse + A_sheen)` (directional albedo
     luminances) and cosine-weighted otherwise; its pdf is the one-sample MIS mixture of both.
@@ -781,149 +781,108 @@ Ouyang et al. 2021.
     SIMD where the opaque one runs 8, so a frame-wide glass dispatch cost every pixel. On the
     Gensokyo W22 pilot (7.4 M triangles, glass and water in view, 720p internal, RX 7900 XT,
     RADV) the split took full-rate `gi_trace` from 43.4 ms to 28.7 + 1.7 ms and the frame from
-    91.4 to 78.5 ms; checkerboard from 66.1 to 60.0 ms. The boiling filter now compares queued
-    pixels with each other rather than with their screen neighbors. Reconnect at the first hit,
-    not at the refracted endpoint: the final visibility ray must stop at the near interface.
+    91.4 to 78.5 ms; checkerboard from 66.1 to 60.0 ms. The firefly filter compares queued
+    pixels with each other rather than with their screen neighbors. A sparse sample is
+    reconnected at the first hit, not at the refracted endpoint.
     Training follows the same chain between opaque bounces, scaling the returning light only on
     the near side. Neither the view-dependent chain nor its attenuation is deposited in the
     far-side cell.
-- **Temporal and spatial reuse**:
-  - The same similarity tests as §4.2.
-  - Reservoir hit positions are camera-relative and are rebased by `prevOriginDelta` before reuse.
-  - Every reuse applies the reconnection Jacobian. Samples with a Jacobian outside [1/10, 10] are
-    rejected, except in full-rate temporal reuse (#184). There the receiver moves only by a jitter
-    step, so the ratio leaves that range only for hits millimetres away, on the perpendicular
-    surface of a corner. Rejecting them biased the two pixel rows of Mirror-0's ceiling seams
-    bright: +14 % and +20 % in a 64-frame raw mean at frame 512, against 0.0 % and +1.0 % without
-    the bound. A tighter bound made the seams brighter (+48 % at [1/2, 2]), and a per-frame GI
-    without temporal reuse stayed unbiased. Sparse rates keep the bound: their receiver moves
-    within its cell every frame, and without it the R-GI checkerboard luminance error rose from
-    0.0064 to 0.0095.
-  - Pairwise MIS. Temporal confidence is capped at `c ≤ 4` (30 until 2026-12-22). A long-lived
-    reservoir correlates 30 frames of every pixel that draws from it, which `dn_temporal` cannot
-    average out, and keeps its old radiance: with 4 the seam RMSE of Mirror-0 at frame 64 fell
-    from 3.02 to 2.46 and gallery_fog's at frame 16 from 11.5 to 10.2, with no view worse. With
-    no temporal reuse at all, a room lit through a 16 × 50 cm slit lost 6 % of its light to the
-    boiling filter below. The cap is lowered towards `c ≤ 1` in
-    proportion to the glossy share `p` of `gi_trace`. A glossy target moves with the view, and an
-    old sample confident against a one-sample current reservoir turned each swing of the target
-    ratio into a firefly (gallery view 6 under the Temporal64 camera move, #168).
-  - Boiling filter (ReSTIR GI, Ouyang et al. 2021): after temporal reuse, a reservoir whose
-    contribution `W · p̂` exceeds 256 times the mean of the other reservoirs in its subgroup,
-    and 4 in exposed luminance, is dropped. Temporal reuse otherwise handed one extreme sample on
-    for 20–30 frames: on the clearcoat view two reservoirs about 1000 times their neighbors left
-    3-pixel fireflies on the blue sphere, which the denoiser's firefly clamp let in because its
-    history floor rises with each frame it accepts. At 256 the filter only removes such outliers:
-    SDR RMSE stayed within ±0.04 of the unfiltered one (64 cost the anisotropy view 0.10).
-    The reduction uses subgroup ballot and arithmetic, which the RHI requires in compute: a
-    groupshared one cost `gi_trace` 0.23 ms on A4 (RADV keeps ray-query traversal stacks in LDS),
+  - The pixel's own lobes reflect the ray's light: the diffuse lobe into `diff_radiance`, the
+    rough-specular lobes of §5.3 into `spec_radiance`.
+- **Outliers**:
+  - The radiance of a hit is capped at 16 × 65408 ≈ 1.05·10⁶ nits per channel, about 30 times a
+    white surface in direct sun. Only the sun's image in a glossy surface exceeds it. The
+    reservoirs' RGB9E5 storage used to cap at 65408, which cost gallery_metals 0.5 SDR levels;
+    without any cap clearcoat's caustics doubled its RMSE at frame 128 (1.09 → 2.03). A cap
+    relative to the exposure does not work: in Mirror-0 the sun patch that lights the room is
+    several hundred times brighter than the exposed white, and capping at 32 lost 2 levels.
+  - Firefly filter, after the boiling filter of ReSTIR GI: where `p > 0.5`, a sample whose
+    reflected light exceeds 256 times the mean of the other such pixels in its subgroup, and 4 in
+    exposed luminance, is dropped. Without it metals went from SDR RMSE 3.0 to 4.6 at frame 128.
+    Diffuse receivers keep every sample: dropping theirs cost a room lit through a 16 × 50 cm slit
+    6 % of its light. The reduction uses subgroup ballot and arithmetic, which the RHI requires in
+    compute: a groupshared one cost 0.23 ms on A4 (RADV keeps ray-query traversal stacks in LDS),
     the subgroup one 0.01 ms.
-  - Spatial reuse uses 1 neighbor in a 24 px disk (M4b; a second cost 0.73 ms on A4, §12). At
-    full rate, a disk sample that fails the similarity test is redrawn, up to 4 tries: pixels along
-    a crease otherwise lost reuse on about half their frames, where the other surface fills the
-    disk. On Mirror-0's ceiling seams (#184) the redraw cut the F64 output error from 11.4 % to
-    10.8 % (P95 +33 % to +31 %) for +0.04 ms. Sparse rates keep one try; redrawn cells raised the
-    quarter-rate R-GI error from 0.0056 to 0.0100.
-  - Known limitation (#184, accepted at the Phase 7a close): short bright dashes remain along
-    ceiling–wall creases. Their source is input variance: crease pixels see bimodal hits, the
-    adjacent surface a few centimetres away against the far room. Drawing a second initial
-    candidate where the previous sample lay within 10 cm cut the seam P95 from +9.5 % to +6.5 %
-    (SDR) in one noise realization, but cost `gi_trace` 0.25 ms on A4 and left the dashes visible,
-    so it was not merged. The P95 depends on the realization (+4.3 % to +5.4 % on main across four
-    seeds), so seam comparisons average four. Taps along the crease in the first À-Trous iteration
-    changed nothing at matched seeds: what remains are isolated dots a few pixels off the crease.
-  - At full rate the spatial result is shaded but not fed back: the history keeps each pixel's own
-    temporal reservoir. Fed back, reused samples hop between pixels frame after frame and pile up
-    into fireflies along creases that even a Mean of 2048 frames keeps (M9 gallery, Mirror-0
-    room). A second neighbor would recover the flat-wall noise this costs, for about 0.4 ms on
-    A4. Sparse rates still feed the spatial result back, because `gi_upsample` shades from it.
-- **`gi_shade`**: traces one final visibility ray from the pixel to the selected sample point, so
-  that reuse cannot leak light through thin walls. It evaluates the diffuse lobe for
-  `diff_radiance`, and the rough-specular term of §5.3.
+- **Why no ReSTIR GI** (removed 2026-12-22). Until then temporal and spatial reuse (Ouyang et al.
+  2021) ran between the trace and the denoiser. Reuse lowers the variance of one frame but
+  correlates frames and neighbors, which is what a denoiser cannot average out: lowering the
+  temporal confidence from 30 to 4 had already improved every view. With the energy-conserving
+  filter of §6.2, plain samples match or beat it. SDR RMSE of 8×8 block means at `Full`, with
+  reuse → without:
+
+  | View | Frame 1 | Frame 4 | Frame 16 | Frame 64 | Frame 128 |
+  |---|---:|---:|---:|---:|---:|
+  | Mirror-0 | 4.97 → 5.10 | 3.45 → 2.98 | 2.39 → 2.16 | 1.59 → 1.66 | 1.52 → 1.56 |
+  | metals | 5.53 → 5.57 | 4.58 → 4.30 | 3.90 → 3.37 | 3.27 → 2.72 | 3.07 → 2.55 |
+  | night | 18.27 → 18.18 | 12.81 → 12.69 | 7.84 → 7.80 | 5.27 → 5.02 | 5.04 → 4.67 |
+  | fog | 22.82 → 20.76 | 16.83 → 13.69 | 9.36 → 6.75 | 2.00 → 1.79 | 2.29 → 2.34 |
+  | clearcoat | 3.00 → 3.14 | 2.17 → 2.15 | 1.54 → 1.45 | 1.14 → 1.08 | 1.11 → 1.07 |
+  | glass | 4.84 → 4.88 | 3.50 → 3.52 | 2.85 → 2.89 | 2.71 → 2.71 | 2.74 → 2.74 |
+
+  Part of the metals gain is the higher radiance cap, and part of night's the longer variance divisor
+  (§6.2). Mirror-0's seams improved while warming up
+  (RMSE 5.5 → 4.6 at frame 4) and lost a little at frame 128 (2.02 → 2.18). Costs are in §5.2.2.
+- Known limitation (#184, accepted at the Phase 7a close): short bright dashes remain along
+  ceiling–wall creases. Their source is input variance: crease pixels see bimodal hits, the
+  adjacent surface a few centimetres away against the far room.
 
 ### 5.2.1 Sparse GI rates (quality tier)
 
 RFC 0002 direction 8: the GI sampling rate is a quality-tier setting (`FrameDesc::giRate`), not an
-engine constant. `Full` is §5.2 as written. `Checkerboard` and `Quarter` run `gi_trace` and the
-spatial reuse once per cell of 2 × 1 or 2 × 2 internal pixels, so their cost falls to about 1/2
-and 1/4; `gi_upsample` then shades every pixel at full resolution.
+engine constant. `Full` is §5.2 as written. `Checkerboard` and `Quarter` run `gi_trace` once per
+cell of 2 × 1 or 2 × 2 internal pixels, so its cost falls to about 1/2 and 1/4; `gi_upsample`
+then shades every pixel at full resolution.
 
 - **Receivers**: each cell traces from one of its pixels, which rotates every frame: the column
   alternates per row and frame for 2 × 1 (a checkerboard), and 2 × 2 cells visit their four
   pixels in Bayer order, offset per cell so that neighbors pick different pixels. Over 2 or 4
   frames every pixel is a receiver.
-- **`gi_trace`**: the §5.2 estimator at the receiver. A miss is stored per cell (direction and
-  RGB9E5 radiance over pdf) instead of being shaded. Temporal reuse reads the previous frame's
-  reservoir of the cell that the receiver reprojects into, with that cell's previous receiver
-  as its surface.
-- **Spatial reuse**: as §5.2, over cells: the disk offset picks a cell, and the neighbor is that
-  cell's receiver. The final visibility ray runs at the receiver; an occluded sample is dropped
-  as in §5.2. Nothing is shaded in this pass.
+- **`gi_trace`**: the §5.2 ray at the receiver, stored per cell (`GiSample`, 24 B) instead of being
+  shaded: the hit with its normal, radiance and area-measure weight, or the direction and radiance
+  over pdf of a miss.
 - **`gi_upsample`**: each pixel gathers its own cell and the three nearest across its side of it
   (2 × 2), or its own cell and the cells left or right, above and below (2 × 1, whose receivers
-  are then its direct neighbors). Each cell's selected sample is reconnected at the pixel within
-  the §5.2 Jacobian bound and evaluated with the pixel's own BSDF; the cell's miss is reflected at
-  the pixel when its direction is in the pixel's hemisphere. The receiver's visibility is reused.
+  are then its direct neighbors). Each cell's hit is reconnected at the pixel, unless the
+  geometry terms at the pixel and the receiver differ by more than 10×, and evaluated with the
+  pixel's own BSDF; a miss is reflected at the pixel when its direction is in the pixel's
+  hemisphere. The receiver's visibility is reused.
   Cells average with weight 1 / (1 + d²) over the pixel distance d to their receiver, times 10⁻³
   when the receiver fails the §4.2 similarity test, so that a thin feature with no similar cell
   nearby is still lit. The hit distance written for the denoiser is the strongest cell's.
-- **History**: the GI reservoirs persist per cell. A rate change drops them (the cells differ);
-  the DI and denoiser histories are unaffected.
 
 Reusing a neighbor's visibility and reconnecting without MIS make the sparse rates a biased
 approximation of §5.2: thin occluders between two receivers can leak or darken. The tiers run the
 same R-GI, D-a, D-b and D-c gates as `Full`, with the same bounds; a tier whose gate fails is not
 offered.
 
-Measured on an RX 7900 XT (RADV), native resolution without TAAU, Mirror-0 perf scene, frame
-median against `Full`: `Checkerboard` 8.60 ms against 10.01 ms at 1080p and 32.79 ms against
-38.64 ms at 4K (−14 % and −15 %); `Quarter` 7.72 ms and 29.19 ms (−23 % and −24 %). The GI passes
-together fall from 15.27 ms to 9.41 ms and 5.82 ms at 4K; `gi_upsample` costs 1.44 ms and 1.36 ms
-of that. Both tiers pass every gate with the `Full` bounds under synchronization validation
-(A4 R-GI mean luminance error 0.0129 and 0.0106 against 0.0120 at `Full`; D-a energy ratio 1.106
-and 1.112; D-b region error at most 0.041 after 8 frames), so both are offered.
+Both tiers pass every gate with the `Full` bounds under synchronization validation (A4 R-GI mean
+luminance error 0.0036 and 0.0044 against 0.0032 at `Full`), so both are offered. Costs are in
+§5.2.2.
 
 ### 5.2.2 Visibility and dispatch cost
 
-RFC 0002 direction 2: `gi_trace` and `gi_reuse` use 8×4 groups for pixels and sparse cells,
-including glass tracing. `gi_upsample`, `di_candidates` and `di_reuse` keep 8×8. The two GI
-visibility queries generally have different origins: the neighbor tests the canonical sample for pairwise
-MIS, then the receiver tests the winner. Neither result can stand in for the other or be taken
-from history. Both still terminate at the first accepted hit, between offset endpoints. Shortening
-that segment could miss a thin blocker; forcing opaque hits would bypass cutout tests.
+A4 scene, RX 7900 XT, RADV Mesa 26.3.2, release, validation off, 1080p internal → 1440p at a fixed
+scale (no lighting budget), GPU medians in ms over 340 frames, two alternating runs per build that
+agreed within 0.02 ms. With ReSTIR GI reuse → without:
 
-Mirror-0 A4, RX 7900 XT, RADV Mesa 26.3.1-arch3.5, release, validation off, `d0d21a0` → 8×4 GI.
-Native TAAU 1.0, no lighting budget, transient cap 6144 MiB in the measurement build only.
-For each row alternate main / branch / main / branch; each value is the mean of two GPU medians
-in ms (400 frames per run, discard 60). Frame is the GPU timestamp span. These are not §12's
-dynamic-resolution budget tests.
+| Rate | Frame | gi_trace | gi_reuse | gi_upsample |
+| :--- | ---: | ---: | ---: | ---: |
+| Full | 11.69 → 9.69 | 2.36 → 2.09 | 1.65 → 0 | n/a |
+| Checkerboard | 10.18 → 9.06 | 1.31 → 1.08 | 0.81 → 0 | 0.40 → 0.35 |
+| Quarter | 9.20 → 8.58 | 0.75 → 0.61 | 0.46 → 0 | 0.37 → 0.33 |
 
-| Native / rate | Frame | gi_trace | gi_reuse | gi_upsample | di_candidates | di_reuse |
-| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1080p Full | 10.059 → 9.932 | 2.458 → 2.328 | 1.386 → 1.358 | n/a | 1.376 → 1.382 | 1.242 → 1.247 |
-| 1080p Checkerboard | 8.676 → 8.619 | 1.350 → 1.288 | 0.700 → 0.704 | 0.363 → 0.363 | 1.381 → 1.383 | 1.245 → 1.246 |
-| 1080p Quarter | 7.792 → 7.726 | 0.802 → 0.732 | 0.404 → 0.399 | 0.340 → 0.340 | 1.378 → 1.381 | 1.244 → 1.246 |
-| 4K Full | 38.756 → 38.211 | 9.761 → 9.236 | 5.565 → 5.487 | n/a | 5.301 → 5.330 | 5.113 → 5.130 |
-| 4K Checkerboard | 32.928 → 32.610 | 5.268 → 4.962 | 2.762 → 2.719 | 1.443 → 1.444 | 5.340 → 5.363 | 5.135 → 5.137 |
-| 4K Quarter | 29.281 → 28.978 | 2.997 → 2.702 | 1.499 → 1.461 | 1.360 → 1.361 | 5.349 → 5.372 | 5.145 → 5.145 |
+The two reservoir histories were 111 MiB of the transient targets at that size (1405 → 1295 MiB).
 
-`di_presample` measured 0.007 ms throughout. The gain comes mostly from `gi_trace`, not fewer
-rays. Separate counter runs counted active lanes at both `TraceRayInline` sites, averaged over
-38 post-warmup frames per build. Queries per output pixel (closest plus visibility, rounded):
+**Compare costs at a fixed scale.** A4 itself runs with a 6.5 ms lighting budget (§7.3): a cheaper
+pass raises the internal resolution and leaves the frame span where it was. This change moved the
+span from 7.15 to 7.11 ms and the internal size from 1456×816 to 1616×904.
 
-| Native / rate | gi_trace | gi_reuse | di_candidates | di_reuse | spec_trace | cache_update |
-| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1080p Full | 1.4984 → 1.4984 | 1.8672 → 1.8672 | 0.7463 → 0.7463 | 0.5782 → 0.5782 | 0.0131 → 0.0132 | 0.0923 → 0.0923 |
-| 1080p Checkerboard | 0.7491 → 0.7491 | 0.9332 → 0.9332 | 0.7466 → 0.7466 | 0.5782 → 0.5782 | 0.0135 → 0.0136 | 0.0923 → 0.0923 |
-| 1080p Quarter | 0.3746 → 0.3745 | 0.4663 → 0.4663 | 0.7467 → 0.7467 | 0.5782 → 0.5782 | 0.0137 → 0.0137 | 0.0923 → 0.0923 |
-| 4K Full | 1.4990 → 1.4990 | 1.9260 → 1.9261 | 0.7459 → 0.7458 | 0.6121 → 0.6123 | 0.0159 → 0.0156 | 0.0923 → 0.0923 |
-| 4K Checkerboard | 0.7495 → 0.7495 | 0.9628 → 0.9629 | 0.7456 → 0.7456 | 0.6130 → 0.6131 | 0.0149 → 0.0147 | 0.0923 → 0.0923 |
-| 4K Quarter | 0.3747 → 0.3747 | 0.4812 → 0.4812 | 0.7455 → 0.7455 | 0.6136 → 0.6137 | 0.0143 → 0.0142 | 0.0923 → 0.0923 |
-
-`gi_upsample` and `di_presample` issue no queries. In separate 180-frame Full trials, 8×4 DI
-increased both 4K DI passes by about 0.1 ms each. Unrolling the single GI neighbor, expressing
-the same segment with `tMax = 1`, and adding the skip-closest-hit shader flag to inline visibility
-queries gave no repeatable improvement over first-hit termination alone.
+RFC 0002 direction 2: `gi_trace` uses 8×4 groups for pixels and sparse cells, including glass
+tracing, which took it from 2.46 to 2.33 ms at 1080p and from 9.76 to 9.24 ms at 4K with the same
+ray count. `gi_upsample`, `di_candidates` and `di_reuse` keep 8×8: 8×4 cost both DI passes about
+0.1 ms each at 4K. Visibility rays terminate at the first accepted hit, between offset endpoints;
+shortening that segment could miss a thin blocker, and forcing opaque hits would bypass cutout
+tests.
 
 ### 5.3 Specular indirect and reflections
 
@@ -940,21 +899,21 @@ queries gave no repeatable improvement over first-hit termination alone.
   - The first hit adds no emission, except on mirror pixels; a miss adds the sky on mirror and
     glossy lobes below `roughness 0.3` only (§4.3).
   - It writes the hit distance.
-- **Rough pixels** (`roughness ≥ 0.3`): specular indirect reuses the GI reservoir's sample, as
-  `f_spec(V, ω_i) · cos θ_i · L_i · W_GI`.
+- **Rough pixels** (`roughness ≥ 0.3`): specular indirect takes the GI ray, as
+  `f_spec(V, ω_i) · cos θ_i · L_i / pdf(ω_i)` (§5.2).
 - **Specular occlusion only** (Charter §10.2): no standalone AO term exists. Short-range ray
   occlusion may guide the denoiser, but never multiplies lighting.
 
 **Rays per pixel** at High, worst case (pixels with `roughness < 0.3`):
 - DI: 3 (BSDF candidate, visibility reuse, final visibility);
-- GI: 3 (trace, NEE at the hit, final visibility);
+- GI: 2 (trace, NEE at the hit);
 - specular: 2 (trace, NEE at the hit);
 - cache training: about 0.5.
 
 Mirror pixels (§5.3) skip DI but take 9 specular rays: the trace and 8 NEE samples at the hit
 (#218).
 
-That totals about **8.5 rays/pixel**. Mirror-0 traced about 4 rays/pixel in the 1.24 ms
+That totals about **7.5 rays/pixel**. Mirror-0 traced about 4 rays/pixel in the 1.24 ms
 `indirect` pass, about 6.7 G rays/s including shading. That puts the raw tracing of §5 at roughly
 2.6 ms, which is inside the §12 budget.
 
@@ -1015,8 +974,8 @@ brightness until the history decays (a 2 EV step was 4× off). A gate checks tha
 2 EV step matches a steady render at the new EV100 within 2 % (`renderer_exposure_test.cpp`).
 
 **History invalidation (M4)**: besides `resetHistory`, a change of any light's world-space
-parameters (a hash of the `LightDesc` fields) drops ReSTIR DI and GI temporal reuse for that frame
-and clears the radiance cache. Without it, stale GI reservoirs and cache cells kept a removed
+parameters (a hash of the `LightDesc` fields) drops ReSTIR DI temporal reuse for that frame
+and clears the radiance cache. Without it, stale reservoirs and cache cells kept a removed
 light's contribution far beyond the D-b window. Animated lights therefore lose temporal reuse
 while they move; a finer-grained invalidation is a later refinement. Since M4b a discrete change
 (a frame whose lights differ from the previous frame's, after a frame where they did not) also
@@ -1054,7 +1013,7 @@ from cancelling two rounded values.
      Pre-blurring specular as well cost 0.07 on those two views. A per-tap firefly cap
      changed nothing (the reference keeps the outlier cap).
      A tap also needs a value close to the center's (#216): with a history, its reprojected
-     history luminance within `σ / sqrt(min(length, 12)) + 0.02 · mean` of the center's
+     history luminance within `σ / sqrt(length) + 0.02 · mean` of the center's
      (`exp(−Δ / tolerance)`), σ the center's per-sample deviation; a new history compares raw
      samples within the 3×3 deviation plus 10 %. Unguided, the blur crossed sun shadow edges
      before accumulation: the alpha cutout gate's shadows washed out (FLIP 0.061) and glass
@@ -1102,7 +1061,7 @@ from cancelling two rounded values.
      to −1.7 levels, −3.3 on fog. And the floor rose with the history the limit fed: a GI reservoir
      that temporal reuse handed on for 20–30 frames at 1000× its neighbors raised the limit about
      4× per frame (16 → 72 → 263 → 451) until it entered whole. `gi_trace`'s boiling filter
-     (§5.2) now removes such reservoirs at the source. Without the limit, against the boiling
+     removed such reservoirs at the source (since replaced by the cap and filter of §5.2). Without the limit, against the boiling
      filter alone, Temporal64 SDR RMSE fell on every view: night 14.72 → 13.28, metals 5.40 →
      5.25, fog 9.28 → 9.13, pan 4.11 → 3.98, the rest within 0.04. Bias: night −1.73 → +0.14,
      metals −1.41 → −1.31, the rest 0.01–0.12 levels closer to zero. Isolated output spikes
@@ -1121,7 +1080,7 @@ from cancelling two rounded values.
        v_spatial / 9)` with weight `smoothstep(2, 12, length)`, and the rgb follows by the luminance ratio. The length falls towards 3, never
        below, by `1 / (1 + excursion · length / 12)`, `excursion` the relative distance moved.
      - **Dynamic pixels**: an instance whose transform changed since the previous frame carries
-       `kInstanceMoving`. A DI shadow ray, a GI ray or a GI reuse visibility ray that it blocks
+       `kInstanceMoving`. A DI shadow ray or a GI ray that it blocks
        or that hits it marks the pixel (emission w). `dn_dynamic` turns the marks of each 3×3
        neighborhood into an age that falls from 1 to 0 over 8 frames through the reprojected
        history. Where the age is above 0:
@@ -1156,17 +1115,17 @@ from cancelling two rounded values.
        correlated ReSTIR swings reach those steps.
    - Diffuse hit distance is averaged over the history (finite values only), so one GI ray into
      the adjacent wall of a crease does not shrink the filter radius for a frame and leave 1 px
-     specks. The filter variance divides the sample variance by `min(length, 12)`, not the
-     length: ReSTIR temporal reuse correlates consecutive frames, and the full divisor switched
-     the wider À-Trous steps off on GI walls.
+     specks. The filter variance divides the sample variance by the history length. Until
+     2026-12-22 the divisor stopped at 12, because ReSTIR GI correlated consecutive frames; without
+     it the full length sharpened night (SDR RMSE 5.02 → 4.78 at frame 128) and changed the other
+     views by at most 0.02.
    - The first and second luminance moments are updated here. Pixels with history length < 3 use
      a 3×3 spatial moment estimate instead, fused into this pass.
 3. **`dn_atrous` ×5** (steps 1, 2, 4, 8, 16): a **3×3** kernel (9 taps) at step 1, then a 5-tap
    cross (centre 1/4, arms 3/16; 1/2 and 1/8 kept a quarter of the centre's error per step) at
    steps 2 and 4, then 3×3 again at steps 8 and 16, where a cross leaves a visible grid.
-   - Steps 8 and 16 filter **diffuse only**. They reach ±31 px, against ±7 px before: ReSTIR
-     spatial reuse correlates the diffuse residual over tens of pixels, which shorter steps
-     left as blotches on GI-lit walls. On specular, they smeared the floor reflections of small
+   - Steps 8 and 16 filter **diffuse only**. They reach ±31 px, against ±7 px before: shorter steps
+     left the low frequencies of the diffuse residual as blotches on GI-lit walls. On specular, they smeared the floor reflections of small
      emitters (gallery_night). SDR RMSE over the seven evaluation views changed between −0.24
      (Mirror-0 pan) and −0.01, with none worse; the A4 frame stayed within its noise (7.05 ms).
    - **Weights**:
@@ -1194,7 +1153,8 @@ from cancelling two rounded values.
 
 **Warm-up, ghosting and creases (2026-12-22, RX 7900 XT, 1080p, TAA at scale 1)**. SDR RMSE of
 8×8 block means against 2048–3072-frame Converge references, before → after the three-signal
-split, the energy-conserving filter, the removed stabilizer and the lower GI confidence (§5.2):
+split, the energy-conserving filter, the removed stabilizer and a GI confidence of 4 instead of
+30. Removing GI reuse the same day improved on this again (§5.2):
 
 | View | Frame 1 | Frame 4 | Frame 16 | Frame 64 | Frame 128 |
 |---|---:|---:|---:|---:|---:|
@@ -1208,11 +1168,12 @@ split, the energy-conserving filter, the removed stabilizer and the lower GI con
 The late fog frames settle above the reference: the radiance cache's fog bias (+2.6 % linear energy
 at frame 512) is no longer hidden by the filter's own darkening.
 
-Cost on A4 (500 frames, medians): dn_temporal 0.64, dn_atrous 3 × 0.14, dn_atrous_wide 2 × 0.05,
-dn_compose 0.11 and dn_dynamic 0.04 ms; the frame span is 7.15 ms against 7.09 ms before.
+Cost at a fixed 1080p internal size (§5.2.2): the frame went from 11.39 to 11.70 ms, and to 9.69 ms
+without GI reuse. The denoiser is 2.63 ms of it: dn_temporal 1.10, dn_atrous 3 × 0.30,
+dn_atrous_wide 2 × 0.16, dn_compose 0.26 and dn_dynamic 0.06.
 
 The R-GI gate (§4.2) also checks the denoised image four frames after a reset: mean luminance
-within 8 % of the reference (measured 2.9 %, and 28.7 % without the energy-conserving filter).
+within 8 % of the reference (measured 1.9 %, and 28.7 % without the energy-conserving filter).
 
 Mirror-0's mean brightness error at frame 4 went from −14.7 to −0.3 SDR levels. The RMSE of its
 ceiling and corner seams (2×2 block means) went from 18.5 to 5.5 at frame 4 and from 2.88 to
@@ -1312,12 +1273,14 @@ reuse or the residual warm-up lag in indirect light.
   the object's reflection in the mirror and 25–28 px behind the object seen directly; bounds 15
   and 30 px (M4: 16 and 32). M6 widened the direct bound to 38 px: with the algorithms
   unchanged, other DI reuse random streams measured 29–35 px, and a never-taken branch in
-  `bsdf.slang` moved it from 29 to 35 px through driver codegen alone.
+  `bsdf.slang` moved it from 29 to 35 px through driver codegen alone. Without GI reuse it reads
+  13–44 px over four GI random streams and the three rates (median 24); the bound is 50.
   - **M4b analysis**: the static converged scene alone measures 2–17 px. The estimator darkens
     the contact region by about the 10 % threshold, so part of the trail is a bias floor, not lag.
   - The rest is lag spread over the DI and GI reservoir confidences, the 32-frame diffuse
-    history, the cache EMA and the stabilizer (removed since). Each knob alone (stabilizer α 0.4, DI `c ≤ 10`,
-    GI `c ≤ 15`, diffuse history 16) gains 1–3 px.
+    history, the cache EMA and the stabilizer (GI reservoirs and stabilizer are removed since).
+    Each knob alone (stabilizer α 0.4, DI `c ≤ 10`, GI `c ≤ 15`, diffuse history 16) gains
+    1–3 px.
   - A ReSTIR temporal-gradient antilag (re-evaluating the previous sample at its old surface,
     both directions) had no measurable effect and was dropped: the lag is in sky and area-light
     occlusion folded into the reservoir weight, not in the selected sample.
@@ -2051,7 +2014,7 @@ lens and shutter v8, `Decal` v9 (§14), Light `camera` v10.
 | Stage | Budget *(calibrate)* |
 | :--- | ---: |
 | ReSTIR DI (4 passes) | 1.5 ms |
-| GI trace + ReSTIR GI + shade | 2.0 ms |
+| GI trace and shade | 2.0 ms |
 | Specular trace | 1.0 ms |
 | Radiance cache update + resolve | 0.6 ms |
 | Denoiser, both signals (3×3 À-Trous) | 2.0 ms |
@@ -2154,7 +2117,7 @@ gate fails is not offered.
 
 | Setting | Low | Medium | High | Ultra | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| ReSTIR GI rate (§5.2.1) | Quarter | Checkerboard | Full | Full | Built (`qualityGiRate`) |
+| GI rate (§5.2.1) | Quarter | Checkerboard | Full | Full | Built (`qualityGiRate`) |
 | Froxel fog grid (§4.5) | 80×45×64 | 80×45×64 | 160×90×64 | 320×180×64 | Built (`qualityFogGrid`); Low uses the Medium grid until fog switch-off is implemented |
 | Alpha-blended specular (§9.1) | Cache lookup | Cache lookup | One reflection ray | One reflection ray | High path built; no tier switch |
 | Refraction interfaces (§9.2) | 2 | 2 | 8, then a terminal ray | 8, then a terminal ray | High path built; no tier switch |
@@ -2392,9 +2355,9 @@ not fail on these. They stay open as issues:
 
 | Risk | Mitigation |
 | :--- | :--- |
-| About 8.5 rays/pixel plus cache training exceed the budget | The §12 knob order. M2 and M3 measure before M4 starts |
-| Spatial-reuse bias at contact shadows | DI: visibility-aware pairwise MIS (§4.2). GI: the R-GI p95 check, with a fallback of one visibility ray on the selected neighbor |
-| Cache leaks at thin walls | Normal-keyed cells, front-face lookups, the `gi_shade` visibility ray, and the R-GI wall check |
+| About 7.5 rays/pixel plus cache training exceed the budget | The §12 knob order. M2 and M3 measure before M4 starts |
+| Spatial-reuse bias at contact shadows | DI: visibility-aware pairwise MIS (§4.2). GI: no reuse (§5.2) |
+| Cache leaks at thin walls | Normal-keyed cells, front-face lookups, one GI ray per pixel with no reuse, and the R-GI wall check |
 | Reprojection under large-world rebasing | `prevOriginDelta` everywhere (§7.1), and a 100 km gallery variant of view 12 |
 | RDNA 2 cost of non-opaque traversal | Only masked and SSS-probe rays enter non-opaque loops; measured in M6 |
 | 3×3 À-Trous too weak for 1-spp GI noise | A fifth iteration (step 16) costs about +0.3 ms *(calibrate in M4)* |

@@ -142,9 +142,8 @@ TEST_CASE("Opaque lighting kernels carry none of the glass kernels' ray queries"
         Bound{.shader = "gi_trace", .entry = "giTraceMain", .maximum = 6},
         Bound{.shader = "gi_trace_base", .entry = "giTraceSparseMain", .maximum = 4},
         Bound{.shader = "gi_trace", .entry = "giTraceSparseMain", .maximum = 6},
-        // Sparse GI (§5.2.1): reuse keeps the final visibility ray; upsampling traces none.
-        Bound{.shader = "gi_reuse", .entry = "giReuseSparseMain", .maximum = 2},
-        Bound{.shader = "gi_reuse", .entry = "giUpsampleMain", .maximum = 0},
+        // Sparse GI (§5.2.1): upsampling traces nothing.
+        Bound{.shader = "gi_upsample", .entry = "giUpsampleMain", .maximum = 0},
         Bound{.shader = "cache_base", .entry = "cacheUpdateMain", .maximum = 2},
         Bound{.shader = "cache", .entry = "cacheUpdateMain", .maximum = 3},
     };

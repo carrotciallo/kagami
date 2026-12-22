@@ -192,13 +192,12 @@ struct CacheResolveParams
     CacheStaging* staging;
 };
 
-struct GiReservoir
+struct GiSample
 {
     float3 position;
     uint normal;
     uint radiance;
     float weight;
-    float confidence;
 };
 
 struct GiTraceParams
@@ -206,28 +205,8 @@ struct GiTraceParams
     FrameConstants* frame;
     GBufferSlots gbuffer;
     SignalSlots signals;
-    uint motion;
-    uint temporal;
-    GiReservoir* history;
-    DiHistory* surfaces;
-    GiReservoir* reservoirs;
     uint* glassArgs;
     uint* glassQueue;
-};
-
-struct GiReuseParams
-{
-    FrameConstants* frame;
-    GBufferSlots gbuffer;
-    SignalSlots signals;
-    GiReservoir* reservoirs;
-    GiReservoir* history;
-};
-
-struct GiMiss
-{
-    uint direction;
-    uint radiance;
 };
 
 struct GiSparseParams
@@ -235,15 +214,10 @@ struct GiSparseParams
     FrameConstants* frame;
     GBufferSlots gbuffer;
     SignalSlots signals;
-    uint motion;
-    uint temporal;
     uint2 block;
     uint phase;
-    uint prevPhase;
-    GiReservoir* history;
-    DiHistory* surfaces;
-    GiReservoir* reservoirs;
-    GiMiss* misses;
+    uint padding;
+    GiSample* samples;
     uint* glassArgs;
     uint* glassQueue;
 };

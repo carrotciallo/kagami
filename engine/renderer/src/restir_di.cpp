@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // ReSTIR DI passes (docs/rendering.md §4.2): di_presample (receiver-independent light tiles),
 // di_candidates (initial candidates, visibility and temporal reuse) and di_reuse (spatial reuse
-// and shading). The final reservoirs persist with
-// their surfaces in a ping-pong buffer pair for the next frame's temporal reuse.
+// and shading). The final reservoirs persist with their surfaces in a ping-pong buffer pair for the
+// next frame's temporal reuse.
 
 #include "renderer_impl.hpp"
 
-#include <algorithm>
 #include <cstdint>
 #include <string_view>
 
@@ -27,14 +26,15 @@ void Renderer::Impl::declareDirectLighting() {
     };
     ids.diHistoryIn = importHistory(diHistory[historyParity], "di_history_in");
     ids.diHistoryOut = importHistory(diHistory[1 - historyParity], "di_history_out");
-    // One transient buffer holds the DI reservoirs and, once DI is done with them, the GI
-    // reservoirs (restir_gi.cpp): transient buffers only alias over identical ranges.
+    // Once DI is done with it, the same buffer holds the sparse GI samples, one per cell of at
+    // least two pixels (indirect.cpp): transient buffers only alias over identical ranges.
+    static_assert(sizeof(gpu::GiSample) <= sizeof(gpu::DiReservoir));
     const std::uint64_t pixels = std::uint64_t{allocExtent.width} * allocExtent.height;
-    ids.diReservoirs = graph.createBuffer(rhi::BufferDesc{
-        .size = pixels * std::max(sizeof(gpu::DiReservoir), sizeof(gpu::GiReservoir)),
-        .usage = rhi::BufferUsage::Storage,
-        .category = rhi::MemoryCategory::TransientTargets,
-        .debugName = "reservoirs"});
+    ids.diReservoirs =
+        graph.createBuffer(rhi::BufferDesc{.size = pixels * sizeof(gpu::DiReservoir),
+                                           .usage = rhi::BufferUsage::Storage,
+                                           .category = rhi::MemoryCategory::TransientTargets,
+                                           .debugName = "reservoirs"});
     ids.diTiles = graph.createBuffer(rhi::BufferDesc{
         .size = std::uint64_t{gpu::kDiTileCount} * gpu::kDiTileSize * sizeof(gpu::DiTileSample),
         .usage = rhi::BufferUsage::Storage,
