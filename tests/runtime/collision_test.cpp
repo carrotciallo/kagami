@@ -58,11 +58,11 @@ void run(World& world, int ticks) {
 }
 
 /// What lies below (x, 5, 0).
-RayHit below(const World& world, double x) {
-    const auto hit = world.castRay({x, 5.0, 0.0}, {0.0F, -1.0F, 0.0F}, 10.0);
+kagami::physics::QueryHit below(const World& world, double x) {
+    const auto hit = world.physicsWorld().castRay({x, 5.0, 0.0}, {0.0F, -1.0F, 0.0F}, 10.0);
     REQUIRE(hit.has_value());
     REQUIRE(hit->has_value());
-    return hit->value_or(RayHit{});
+    return hit->value_or(kagami::physics::QueryHit{});
 }
 
 /// How far a box with initial speed 0 slides along +X in 1 s on a 15 degree slope.
@@ -94,10 +94,9 @@ TEST_CASE("bodies take cooked colliders, scaled, and queries see their shape") {
     const Entity box = spawn(world, hull, {0.0, 2.0, 0.0});
     run(world, 180);
     CHECK(positionOf(world, box).y == doctest::Approx(1.0).epsilon(0.02));
-    const RayHit top = below(world, 0.4);
-    CHECK(top.entity == box);
-    const RayHit beside = below(world, 0.6);
-    CHECK(beside.entity != box);
+    CHECK(below(world, 0.4).user == box.packed());
+    const kagami::physics::QueryHit beside = below(world, 0.6);
+    CHECK(beside.user != box.packed());
     CHECK(beside.position.y == doctest::Approx(0.0));
 }
 

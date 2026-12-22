@@ -24,12 +24,15 @@ struct ContactBody {
     std::uint64_t user = 0;
     Guid material;
     bool reports = false;
+    bool character = false; ///< It is the inner body of a character.
 };
 
 class Contacts final : public JPH::ContactListener {
 public:
     /// Of the live body in `slot`.
     void setBody(std::uint32_t slot, const ContactBody& body);
+
+    [[nodiscard]] const ContactBody& bodyAt(std::uint32_t slot) const { return bodies_[slot]; }
 
     /// Keeps the bodies in two slots from colliding, until allow() was called as often.
     void forbid(std::uint32_t slotA, std::uint32_t slotB);

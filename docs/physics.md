@@ -292,16 +292,21 @@ would be 8 mm apart at 100 km.
 
 ### 7.1 Engine
 
-`castRay`, `castShape` and `overlapShape` write to a caller's span and allocate nothing. A `QueryFilter`
-holds the group mask, whether sensors count (default no) and the entities to ignore.
+`castRay`, `castShape` and `overlapShape` allocate nothing; the all-hits forms (`castRayAll`,
+`castShapeAll`) and `overlapShape` write to a caller's span. A `QueryFilter` holds the group mask, whether
+sensors count (default no), whether characters count (default yes) and the entities to ignore.
 
-- Closest form: one hit. All-hits form: sorted by distance, then entity, then sub-shape, one hit per
-  entity. When the span is too small the nearest hits are kept and the total is returned.
-- Hits carry entity, position, normal, distance and surface.
-- `castShape` takes a primitive or a character's capsule, a start pose and a displacement. A shape that
-  starts inside another reports distance 0.
-- Ties are broken by entity, so results do not depend on the broad-phase tree, which a rollback does not
-  reproduce.
+- Closest form: one hit. All-hits form: sorted by distance, then entity (generation, then index), one hit
+  per entity. When the span is too small the nearest hits are kept and the total is returned.
+- Hits carry entity, position, normal, distance and material. The normal points out of the surface that
+  was hit, and for the back of a mesh triangle toward the ray.
+- `castShape` takes a primitive, a start pose and a displacement. A shape that starts inside another, or
+  touching it, reports distance 0.
+- `overlapShape` also takes a cooked collider, and a tolerance: how deep a body may sink in before it
+  counts. The entities come in ascending order.
+- Results do not depend on the broad-phase tree, which a rollback does not reproduce. The tree only
+  proposes bodies, for a box a little larger than the query; every proposed body is then tested exactly
+  and alone, and ties are broken by entity.
 
 Characters are now reported as well. Callers that relied on their absence (MCP layout validation) mask
 them out through the filter.
@@ -317,24 +322,42 @@ them out through the filter.
 | `kagami.character(id)` | §5 state, or `nil` |
 | `kagami.impulse(id, impulse, point?)` | Buffered like other writes; applied before the step of this tick |
 
-`kagami.set` accepts `Joint` motor fields and `CharacterInput`. Queries see the bodies as the last step
-left them. Each query is charged against the safepoint budget by the work it did (bodies and hits visited),
-with a fixed floor *(calibrate)*, so a script cannot stall a tick with rays.
+- A hit is `{id, position, normal, distance, surface}`; `surface` is absent without a named material.
+- A shape is a table with the `RigidBody` shape fields: `shape` (`Box`, `Sphere`, `Capsule`),
+  `halfExtents`, `radius`, `halfHeight`.
+- A filter is `{groups, sensors, characters, ignore}`; `ignore` is an id or a list of at most 64.
+- A contact is `{id, phase, sensor, position, normal, impulse, surface}`, seen from the entity asked about:
+  `id` and `surface` are the other's, and the normal points toward it.
+- A character is `{ground, groundId, groundNormal, velocity, halfHeight, surface}`.
+- An impulse is at most 1e9 N·s and acts within 10 km of its dynamic body.
+
+`kagami.set` accepts `CharacterInput` and the `motor`, `motorTarget`, `motorLimit`, `frequency` and
+`damping` fields of a `Joint`. Setting them to the values they have wakes nothing. Queries see the bodies
+as the last step left them.
+
+Each query is charged against the safepoint budget, so a script cannot stall a tick with rays: 100
+safepoints plus one per four bodies of the world, twice that for sweeps and overlaps, and 200 per body that
+overlaps. Charging the bodies visited would be fairer, but their number depends on the broad-phase tree, and
+a script stopped by its budget must stop at the same query in a replay. On the reference machine (release
+build) a safepoint takes 3.5 ns; a ray costs 45 of them in an empty world, 150 in one of 1,000 separate
+boxes and 2,500 when it grazes a layer of 10,000; an overlap costs about 200 per body found.
 
 ### 7.3 MCP
 
 Schema-generated tools follow the components: `joint_set`, `character_set`, the new `rigid_body_set`
-fields, and spawning with a collider or joint. `query_raycast` and `query_overlap` gain the filter;
-`query_sweep` and `physics_contacts` are new. Entity fields of a joint are given by name or id like other
-entity arguments. Layout tools use a cooked collider's bounds as the extent of its entity.
+fields, and spawning with a collider or joint. `character_set` is the journaled command `SetCharacter`: it
+replaces the capsule where it stands and keeps its velocity and crouch. `query_raycast` and `query_overlap`
+gain the filter; `query_sweep` and `physics_contacts` (the events of the last step, at most 256) are new.
+Entity fields of a joint are given by unique name or id. `entity_spawn` also takes `joint_frame`
+`{anchor, axis?, normal?}` in world space, from which it computes the anchors and axes of both entities. Layout tools use a cooked collider's bounds as the extent of its entity.
 
 ## 8. Formats and Versions
 
 - `components.json`: each milestone that adds fields bumps the version once; the migrations only fill
   defaults.
 - `cooked.json`: `AssetType::Collider` and `AssetType::PhysicsMaterial`, with P1.
-- `.krpl`: a new version with P0 (bodies), P1 (the collision assets of the start snapshot), P2 (events), P3 (inner bodies) and P4 (constraints). Old
-  sessions ask for a re-record, as before.
+- `.krpl`: a new version with P0 (bodies), P1 (the collision assets of the start snapshot), P2 (events), P3 (inner bodies), P4 (constraints)
+  and P5 (`SetCharacter`). Old sessions ask for a re-record, as before.
 
 ## 9. Gates
 

@@ -274,9 +274,9 @@ is rejected on static and dynamic bodies and on characters, at spawn, scene load
 `SetRigidBody`. Commands map onto physics as follows.
 `SpawnEntity` adds the body or character. `RemoveEntity` removes it. `SetTransform` teleports it
 with zero velocity. `SetRigidBody` recreates the body under the lowest free id, keeping position
-and velocities, and updates the joints that name it. `SetJoint` replaces a joint. `SetCharacterInput`
-sets the input component. Removing a body wakes the sleeping
-bodies around it. Teleporting a body wakes those around its old and its new place and
+and velocities, and updates the joints that name it. `SetJoint` replaces a joint. `SetCharacter`
+replaces the capsule where it stands, keeping velocity and crouch. `SetCharacterInput` sets the
+input component. Removing a body wakes the sleeping bodies around it. Teleporting a body wakes those around its old and its new place and
 invalidates its contact cache. Adding a static body wakes the sleeping bodies it overlaps. All
 wakes go in id order, to the bodies whose own bounds overlap or lie within 2 cm, Jolt's speculative
 contact distance (the broad phase may have widened its copies, which a rebuild would not
@@ -314,7 +314,7 @@ scripts (name and source, by name), the physics state (entity physics ids and st
 
 | Field | Encoding |
 | :--- | :--- |
-| Magic, version | `u32` `KRPL`, `u32` 12 (older versions are rejected: re-record) |
+| Magic, version | `u32` `KRPL`, `u32` 13 (older versions are rejected: re-record) |
 | Start tick | `u64` |
 | Start registry | Canonical stream (§2) |
 | Start scripts | `u64` count, then per script: name and source as `u32`-length strings |
@@ -374,12 +374,15 @@ handlers:
 | Function | Meaning |
 | :--- | :--- |
 | `kagami.get(id, component)` | The component as a table (scalars as numbers, vectors and quaternions as arrays, enums as names), or `nil` |
-| `kagami.set(id, component, fields)` | Overwrites the given fields of `Transform`, `Light`, `Spin`, `CharacterInput` or `ScriptState`; validated like commands; `Transform` only for entities without physics or with a kinematic body |
+| `kagami.set(id, component, fields)` | Overwrites the given fields of `Transform`, `Light`, `Spin`, `CharacterInput`, `ScriptState` or `Joint`; validated like commands; `Transform` only for entities without physics or with a kinematic body; `Joint` only its motor and spring fields |
+| `kagami.raycast`, `kagami.sweep`, `kagami.overlap` | Physics queries over the bodies as the last step left them ([physics.md §7.2](./physics.md#72-luau)) |
+| `kagami.contacts(id)`, `kagami.character(id)` | The contact events and the character state of an entity after the last step |
+| `kagami.impulse(id, impulse, point?)` | Pushes a dynamic body in this tick's step |
 | `kagami.random()` | `[0, 1)` from a core `Pcg32` seeded by (tick, entity) |
 | `kagami.tick()`, `kagami.dt` | Tick index and the 1/60 s step |
 
-A call's writes are buffered and applied when it returns, so entities later in the order see
-them, and reads inside a call see the call's own writes.
+A call's writes and impulses are buffered and applied when it returns, so entities later in the
+order see them, and reads inside a call see the call's own writes.
 
 **Sandbox.** Only the base, table, string, math, bit32, utf8, buffer and vector libraries are
 opened. `os`, `io`, `debug`, `coroutine`, `print`, `getfenv`/`setfenv`, `gcinfo`,
@@ -393,9 +396,10 @@ default text is a heap address that differs between processes.
 **Budgets and errors.** A call may reach 1,000,000 interrupt safepoints (calls, returns and loop
 back edges), and the VM may hold 64 MiB. Work that runs without interrupts is charged too:
 `kagami.get`/`kagami.set` cost one safepoint plus one per pending write they scan, and plain
-`string.find` and `string.split` cost their worst-case byte comparisons / 1024 up front. The
-VM is fully collected after every call, so one call's garbage never counts against the next.
-A Luau error or an overrun aborts only that call: its writes are dropped, the other entities
-still run, and a `ScriptError {tick, entity, message}` is kept (the last 64, as diagnostics
-outside the state hash). Luau's C++ exceptions never leave the host, including allocation
-failures outside `lua_pcall`.
+`string.find` and `string.split` cost their worst-case byte comparisons / 1024 up front. Physics
+queries are charged by the bodies of the world ([physics.md §7.2](./physics.md#72-luau)). The VM
+is fully collected after every call, so one call's garbage never counts against the next. A Luau
+error or an overrun aborts only that call: its writes are dropped, the other entities still run,
+and a `ScriptError {tick, entity, message}` is kept (the last 64, as diagnostics outside the
+state hash). Luau's C++ exceptions never leave the host, including allocation failures outside
+`lua_pcall`.

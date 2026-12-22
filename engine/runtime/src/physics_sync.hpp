@@ -16,6 +16,7 @@
 #include <kagami/runtime/world.hpp>
 
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -44,6 +45,10 @@ inline constexpr std::string_view kBodyOrCharacter =
 [[nodiscard]] physics::BodyId bodyOf(const EntityPhysics& physics, Entity entity);
 [[nodiscard]] physics::CharacterId characterOf(const EntityPhysics& physics, Entity entity);
 
+/// None when `entity` has no Character.
+[[nodiscard]] std::optional<CharacterState>
+characterStateOf(const EntityPhysics& physics, const Registry& registry, Entity entity);
+
 /// The collision shape of a RigidBody that loadRigidBody() accepted.
 [[nodiscard]] physics::ShapeDesc shapeOf(const EntityPhysics& physics, const RigidBody& body);
 /// Adds the physics body of a RigidBody that loadRigidBody() accepted at `transform` under the
@@ -60,6 +65,9 @@ void teleportPhysics(EntityPhysics& physics, const Registry& registry, Entity en
                      const Transform& transform);
 /// Replaces the entity's body with a validated `body`, keeping position and velocities.
 void replaceBody(EntityPhysics& physics, Entity entity, const RigidBody& body);
+
+/// Replaces the entity's character with a validated one, keeping position and velocity.
+void replaceCharacter(EntityPhysics& physics, Entity entity, const Character& character);
 
 // joint_sync.cpp
 

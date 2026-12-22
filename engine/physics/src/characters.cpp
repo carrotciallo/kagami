@@ -256,9 +256,31 @@ Result<CharacterId> World::addCharacter(const CharacterDesc& desc, CharacterId i
     Character& character = w.characters[id.value];
     character = {.desc = desc, .body = body};
     w.createController(character, id, desc.halfHeight, desc.pose);
-    w.takeSlot(body, {.user = desc.user, .material = {}, .reports = desc.reportContacts});
+    w.takeSlot(
+        body,
+        {.user = desc.user, .material = {}, .reports = desc.reportContacts, .character = true});
     ++w.characterCount;
     return id;
+}
+
+void World::replaceCharacter(CharacterId id, const CharacterDesc& desc) {
+    Impl& w = *impl_;
+    const Character& old = w.character(id);
+    const float halfHeight =
+        old.halfHeight == old.desc.halfHeight ? desc.halfHeight : old.halfHeight;
+    const JPH::Vec3 velocity = old.controller->GetLinearVelocity();
+    CharacterDesc placed = desc;
+    placed.pose = characterPose(id);
+    removeCharacter(id);
+    const bool added = addCharacter(placed, id).has_value();
+    KAGAMI_ASSERT(added, "invalid character");
+    Character& character = w.character(id);
+    if (halfHeight != desc.halfHeight) {
+        w.createController(character, id, halfHeight, placed.pose);
+    }
+    character.controller->SetLinearVelocity(velocity);
+    w.wakeAround(w.bounds(w.bodyId(character.body)));
+    w.refreshContacts(character);
 }
 
 void World::removeCharacter(CharacterId id) {

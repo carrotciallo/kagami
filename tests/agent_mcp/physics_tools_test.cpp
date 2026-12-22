@@ -1,0 +1,192 @@
+// SPDX-License-Identifier: Apache-2.0
+// MCP physics tools without a GPU: filtered queries, sweeps, contacts, characters and joints
+// (docs/physics.md §7.3).
+#include "collision_fixture.hpp"
+#include "room_fixture.hpp"
+#include "scratch_dir.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cstdint>
+#include <format>
+#include <ostream> // MSVC: doctest prints string_view through operator<<.
+#include <string>
+#include <string_view>
+
+namespace kagami::agent_mcp {
+namespace {
+
+std::uint64_t spawned(Room& room, std::string_view arguments) {
+    return Room::number(room.ok("entity_spawn", arguments), "id");
+}
+
+const runtime::Joint& jointOf(const Room& room, std::uint64_t id) {
+    const auto* joint = room.world.registry().get<runtime::Joint>(runtime::entityFromPacked(id));
+    REQUIRE(joint != nullptr);
+    return *joint;
+}
+
+TEST_CASE("a filter narrows geometric queries") {
+    Room room;
+    const std::uint64_t floor = floorOf(room);
+    room.spawnBox("crate", 0.0, 0.5, 0.0, false);
+    spawned(room, R"({"name":"walker","components":{"Transform":{"position":[0,1,0]},)"
+                  R"("Character":{"groups":2}}})");
+    spawned(room, R"({"name":"zone","components":{"Transform":{"position":[0,4,0]},)"
+                  R"("RigidBody":{"motion":"Static","role":"Sensor"}}})");
+    const auto below = [&room](std::string_view filter) {
+        return room.ok(
+            "query_raycast",
+            std::format(R"({{"origin":[0,9,0],"direction":[0,-1,0],"filter":{}}})", filter));
+    };
+    CHECK(below("{}").contains("walker"));
+    CHECK(below(R"({"sensors":true})").contains("zone"));
+    CHECK(below(R"({"characters":false})").contains("crate"));
+    CHECK(below(R"({"groups":1})").contains("crate"));
+    CHECK(below(R"({"ignore":["walker","crate"]})").contains("floor"));
+    CHECK(below(std::format(R"({{"ignore":["walker","crate",{}]}})", floor)) == R"({"hit":false})");
+    const std::string inside =
+        room.ok("query_overlap",
+                R"({"center":[0,1,0],"half_extents":[0.1,3.5,0.1],"filter":{"ignore":["floor"]}})");
+    CHECK(inside.contains("crate"));
+    CHECK(inside.contains("walker"));
+    CHECK_FALSE(inside.contains("floor"));
+    CHECK_FALSE(inside.contains("zone"));
+    for (const std::string_view bad :
+         {R"({"groups":32768})", R"({"sensors":1})", R"({"ignore":"crate"})", "[]"}) {
+        CHECK(
+            room.error("query_raycast",
+                       std::format(R"({{"origin":[0,9,0],"direction":[0,-1,0],"filter":{}}})", bad))
+                .contains("filter needs"));
+    }
+    CHECK(room.error("query_overlap",
+                     R"({"center":[0,0,0],"half_extents":[1,1,1],"filter":{"ignore":["nobody"]}})")
+              .contains("no entity named"));
+}
+
+TEST_CASE("query_sweep moves a shape and names the surface it meets") {
+    const test::ScratchDir dir("mcp-sweep");
+    const auto library = test::CollisionAssets(dir.path()).open();
+    Room room({}, library.get());
+    spawned(room, std::format(R"({{"name":"rink","components":{{"RigidBody":{{"motion":"Static",)"
+                              R"("shape":"Collider","collider":"{}"}}}}}})",
+                              toString(test::kIceSheet)));
+    const std::string hit = room.ok("query_sweep", R"({"shape":{"shape":"Sphere","radius":0.25},)"
+                                                   R"("origin":[1,3,0],"displacement":[0,-9,0]})");
+    CHECK(hit.contains("rink"));
+    CHECK(hit.contains(R"("surface":"ice")"));
+    CHECK(hit.contains(R"("distance":2.7)"));
+    // Lying on its side, the capsule is only 0.5 m high.
+    const std::string lying =
+        room.ok("query_sweep", R"({"shape":{"shape":"Capsule","radius":0.25,"halfHeight":1},)"
+                               R"("origin":[0,1,0],"displacement":[0,-0.7,0],)"
+                               R"("rotation":[0,0,0.70710678,0.70710678]})");
+    CHECK(lying == R"({"hit":false})");
+    CHECK(room.error("query_sweep",
+                     R"({"shape":{"shape":"Collider"},"origin":[0,1,0],"displacement":[0,1,0]})")
+              .contains("Box, Sphere and Capsule"));
+    CHECK(room.error("query_sweep", R"({"origin":[0,1,0],"displacement":[0,1,0]})")
+              .contains("RigidBody"));
+    CHECK(room.error("query_sweep", R"({"shape":{"shape":"Box"},"origin":[0,1,0]})")
+              .contains("displacement"));
+}
+
+TEST_CASE("physics_contacts lists the events of the last tick") {
+    Room room;
+    floorOf(room);
+    const std::uint64_t crate =
+        spawned(room, R"({"name":"crate","components":{"Transform":{"position":[0,0.52,0]},)"
+                      R"("RigidBody":{"reportContacts":1}}})");
+    std::string events;
+    for (int i = 0; i < 30 && !events.contains("Enter"); ++i) {
+        room.world.tick();
+        events = room.ok("physics_contacts");
+    }
+    CHECK(events.contains(R"("name_a":"floor")"));
+    CHECK(events.contains(R"("name_b":"crate")"));
+    CHECK(events.contains(R"("total":1)"));
+    CHECK(room.ok("physics_contacts", R"({"id":"crate"})").contains("Enter"));
+    const std::uint64_t other = room.spawnBox("other", 9.0, 9.0, 9.0, false);
+    CHECK(room.ok("physics_contacts", std::format(R"({{"id":{}}})", other))
+              .contains(R"("contacts":[])"));
+    room.ok("entity_remove", std::format(R"({{"id":{}}})", crate));
+    room.world.tick();
+    CHECK(room.ok("physics_contacts").contains("Exit"));
+}
+
+TEST_CASE("character_set replaces a capsule where it stands") {
+    Room room;
+    floorOf(room);
+    const std::uint64_t id =
+        spawned(room, R"({"name":"walker","components":{"Transform":{},"Character":{}}})");
+    room.ok("sim_step", R"({"ticks":10})");
+    room.ok("character_set", std::format(R"({{"id":{},"value":{{"halfHeight":1.2}}}})", id));
+    const runtime::Entity walker = runtime::entityFromPacked(id);
+    const auto state = room.world.characterState(walker);
+    REQUIRE(state.has_value());
+    CHECK(state.value_or(runtime::CharacterState{}).halfHeight == 1.2F);
+    CHECK(state.value_or(runtime::CharacterState{}).ground == physics::GroundState::OnGround);
+    // 2 * 1.2 + 2 * 0.3 m tall.
+    CHECK(room.ok("query_overlap", R"({"center":[0,2.8,0],"half_extents":[0.1,0.1,0.1]})")
+              .contains("walker"));
+    CHECK_FALSE(room.ok("query_overlap", R"({"center":[0,3.2,0],"half_extents":[0.1,0.1,0.1]})")
+                    .contains("walker"));
+    CHECK(room.error("character_set", std::format(R"({{"id":{},"value":{{"radius":0}}}})", id))
+              .contains("character needs"));
+}
+
+TEST_CASE("a joint names its entities by id or name and is placed in the world") {
+    Room room;
+    // A door turned by a quarter: its local -X points to +Z.
+    const std::uint64_t door =
+        spawned(room, R"({"name":"door","components":{"Transform":{"position":[5,1,0],)"
+                      R"("rotation":[0,0.70710678,0,0.70710678]},)"
+                      R"("RigidBody":{"halfExtents":[0.5,1,0.05]}}})");
+    const std::uint64_t frame =
+        spawned(room, R"({"name":"frame","components":{"Transform":{"position":[5,1,1]},)"
+                      R"("RigidBody":{"motion":"Static","halfExtents":[0.1,1,0.1]}}})");
+    const std::uint64_t hinge =
+        spawned(room, R"({"name":"hinge","components":{"Joint":{"a":"door","b":"frame",)"
+                      R"("kind":"Hinge","motor":"Velocity","motorTarget":1}},)"
+                      R"("joint_frame":{"anchor":[5,1,0.5]}})");
+    const runtime::Joint joint = jointOf(room, hinge);
+    CHECK(joint.a == runtime::entityFromPacked(door));
+    CHECK(joint.b == runtime::entityFromPacked(frame));
+    CHECK(joint.anchorA.x == doctest::Approx(-0.5));
+    CHECK(joint.anchorA.z == doctest::Approx(0.0));
+    CHECK(joint.anchorB.z == doctest::Approx(-0.5));
+    CHECK(joint.axisA.y == doctest::Approx(1.0F));
+    room.ok("sim_step", R"({"ticks":60})");
+    const runtime::Transform turned = room.transform(door);
+    CHECK(turned.position.x < 4.9); // About one radian around the anchor.
+    CHECK(turned.position.y == doctest::Approx(1.0).epsilon(0.01));
+
+    // Entities are told by id, and a change keeps what it does not name.
+    CHECK(room.ok("entity_get", std::format(R"({{"id":{}}})", hinge))
+              .contains(std::format(R"("a":{},"b":{})", door, frame)));
+    room.ok("joint_set", std::format(R"({{"id":{},"value":{{"motorTarget":0}}}})", hinge));
+    CHECK(jointOf(room, hinge).b == joint.b);
+    CHECK(jointOf(room, hinge).motor == runtime::JointMotor::Velocity);
+    room.ok("joint_set",
+            std::format(R"({{"id":{},"value":{{"b":0,"anchorB":[5,1,0.5]}}}})", hinge));
+    CHECK_FALSE(jointOf(room, hinge).b.isValid());
+
+    CHECK(room.error("joint_set", std::format(R"({{"id":{},"value":{{"a":"gate"}}}})", hinge))
+              .contains("Joint.a: no entity named 'gate'"));
+    spawned(room, R"({"name":"door","components":{}})");
+    CHECK(room.error("joint_set", std::format(R"({{"id":{},"value":{{"a":"door"}}}})", hinge))
+              .contains("several entities"));
+    CHECK(room.error("entity_spawn",
+                     R"({"components":{"Joint":{"a":"frame"}},"joint_frame":{"anchor":[0,0,0]}})")
+              .contains("Dynamic"));
+    CHECK(room.error("entity_spawn", R"({"components":{},"joint_frame":{"anchor":[0,0,0]}})")
+              .contains("needs a Joint"));
+    CHECK(room.error("entity_spawn",
+                     std::format(R"({{"components":{{"Joint":{{"a":{}}}}},)"
+                                 R"("joint_frame":{{"anchor":[0,0,0],"axis":[0,0,0]}}}})",
+                                 door))
+              .contains("non-zero axis"));
+}
+
+} // namespace
+} // namespace kagami::agent_mcp

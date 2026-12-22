@@ -80,6 +80,11 @@ struct SetJoint {
     Entity entity;
     Joint joint;
 };
+/// Replaces a character (capsule, slope, groups), keeping its place and velocity.
+struct SetCharacter {
+    Entity entity;
+    Character character;
+};
 /// Loads, replaces (hot reload at the frame boundary) or, with an empty source, unloads a
 /// Luau script that Script components name. Fails when the source does not compile.
 struct SetScript {
@@ -103,9 +108,9 @@ struct CallUiScript {
     Entity entity;
     std::string function;
 };
-using Command =
-    std::variant<SpawnEntity, RemoveEntity, SetTransform, SetLight, SetCamera, SetRigidBody,
-                 SetCharacterInput, SetActionState, SetScript, SetUiValue, CallUiScript, SetJoint>;
+using Command = std::variant<SpawnEntity, RemoveEntity, SetTransform, SetLight, SetCamera,
+                             SetRigidBody, SetCharacterInput, SetActionState, SetScript, SetUiValue,
+                             CallUiScript, SetJoint, SetCharacter>;
 
 struct JournalEntry {
     std::uint64_t tick = 0; ///< Applied before simulating this tick.
@@ -151,14 +156,6 @@ struct CommandResult {
     Entity entity; ///< Spawned / affected entity (invalid for camera edits).
 };
 
-/// Closest surface of a RigidBody or Character along a ray.
-struct RayHit {
-    Entity entity;
-    Vec3d position;
-    Vec3 normal; ///< Outward unit surface normal.
-    double distance = 0.0;
-};
-
 /// What a Character stands on and does, after the last tick.
 struct CharacterState {
     Vec3 velocity;           ///< What the tick tried to move at, gravity included, even if blocked.
@@ -168,6 +165,13 @@ struct CharacterState {
     Vec3 groundNormal;   ///< Unit, or zero without a ground.
     Guid groundMaterial; ///< The physics material there, or null.
 };
+
+/// The names that scripts and MCP use.
+[[nodiscard]] std::string_view nameOf(physics::ContactPhase phase) noexcept;
+[[nodiscard]] std::string_view nameOf(physics::GroundState ground) noexcept;
+
+/// The box, sphere or capsule of a RigidBody, for queries. Fails when it is invalid or a Collider.
+[[nodiscard]] Result<physics::ShapeDesc> queryShape(const RigidBody& body);
 
 /// The name of an entity, or an empty view.
 [[nodiscard]] std::string_view nameOf(const Registry& registry, Entity entity) noexcept;
@@ -236,9 +240,6 @@ public:
     [[nodiscard]] Result<void> rollback();
     [[nodiscard]] bool transactionOpen() const noexcept { return snapshot_.has_value(); }
 
-    // Spatial queries over the RigidBody shapes and Character capsules as last applied (live edits
-    // of an open transaction included), without sensors. Results are in index order.
-
     /// The contact events of the last tick, sorted by entity pair (docs/physics.md §4).
     /// entityFromPacked() gives the entities of `a` and `b`; after an Exit they may be gone.
     /// Valid until the next tick or rollback.
@@ -246,19 +247,15 @@ public:
         return physics_.world.contacts();
     }
 
-    /// The closest body, other than those of the `ignore` entities, hit within `maxDistance`
-    /// meters from `origin` along unit `direction`. Fails unless `origin` is finite,
-    /// `direction` a unit vector and `maxDistance` finite and non-negative.
-    [[nodiscard]] Result<std::optional<RayHit>> castRay(const Vec3d& origin, const Vec3& direction,
-                                                        double maxDistance,
-                                                        std::span<const Entity> ignore = {}) const;
-    /// Entities whose bodies an oriented box penetrates deeper than `tolerance` meters, except
-    /// the `ignore` entities. Fails on a degenerate box or a non-unit rotation.
-    [[nodiscard]] Result<std::vector<Entity>> overlapBox(const Vec3d& center, const Quat& rotation,
-                                                         const Vec3& halfExtents, float tolerance,
-                                                         std::span<const Entity> ignore = {}) const;
-    /// Entities whose bodies the RigidBody of `entity` penetrates deeper than `tolerance`
-    /// meters; empty when it has none.
+    /// For rays, sweeps and overlaps over the RigidBody shapes and Character capsules as last
+    /// applied (live edits of an open transaction included). A body's `user` is its packed entity.
+    [[nodiscard]] const physics::World& physicsWorld() const noexcept { return physics_.world; }
+    /// physics::World::overlapShape() for any number of entities.
+    [[nodiscard]] Result<std::vector<Entity>>
+    overlapShape(const physics::ShapeDesc& shape, const physics::Pose& pose, float tolerance,
+                 const physics::QueryFilter& filter = {}) const;
+    /// The entities whose bodies the RigidBody of `entity` penetrates deeper than `tolerance`
+    /// meters, without sensors; empty when it has none.
     [[nodiscard]] std::vector<Entity> overlaps(Entity entity, float tolerance) const;
 
     /// None when `entity` has no Character.

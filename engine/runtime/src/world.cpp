@@ -274,6 +274,20 @@ constexpr std::size_t kMaxNameBytes = sizeof(Name::value) - 1;
     return CommandResult{.entity = c.entity};
 }
 
+[[nodiscard]] Result<CommandResult> run(Registry& registry, EntityPhysics& physics,
+                                        const SetCharacter& c) {
+    auto* current = registry.get<Character>(c.entity);
+    if (current == nullptr) {
+        return makeError(ErrorCode::NotFound, "no character entity with that id");
+    }
+    if (auto valid = validateCharacter(c.character); !valid) {
+        return std::unexpected(valid.error());
+    }
+    *current = c.character;
+    replaceCharacter(physics, c.entity, c.character);
+    return CommandResult{.entity = c.entity};
+}
+
 /// history (PreviousTransform <- Transform), then spin (Transform rotation += rate * dt).
 Schedule simulation() {
     Schedule schedule;
@@ -447,11 +461,11 @@ Result<CommandResult> World::execute(const Command& command) {
             } else if constexpr (std::is_same_v<C, SetScript>) {
                 return setScript(c);
             } else if constexpr (std::is_same_v<C, SetUiValue>) {
-                return ScriptHost::writeUiValue(registry_, c).transform([&] {
+                return ScriptHost::writeUiValue(registry_, physics_, c).transform([&] {
                     return CommandResult{.entity = c.entity};
                 });
             } else if constexpr (std::is_same_v<C, CallUiScript>) {
-                return host_->invoke(registry_, tickIndex_, c).transform([&] {
+                return host_->invoke(registry_, physics_, tickIndex_, c).transform([&] {
                     return CommandResult{.entity = c.entity};
                 });
             } else {
@@ -534,7 +548,7 @@ void World::tick() {
     KAGAMI_ASSERT(!snapshot_, "tick() called while a transaction is open");
     constexpr float kTickSeconds = 1.0F / static_cast<float>(kTicksPerSecond);
     schedule_.run(registry_, jobs_, kTickSeconds);
-    host_->run(registry_, tickIndex_, scriptErrors_);
+    host_->run(registry_, physics_, tickIndex_, scriptErrors_);
     stepPhysics(physics_, registry_, kTickSeconds, moves_);
     ++tickIndex_;
 }

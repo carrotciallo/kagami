@@ -206,6 +206,19 @@ void World::moveKinematic(BodyId id, const Pose& target, float seconds) {
                                                     toJolt(target.rotation), seconds);
 }
 
+void World::addImpulse(BodyId id, const Vec3& impulse, const std::optional<Vec3d>& point) {
+    Impl& w = *impl_;
+    const JPH::BodyID joltId = w.bodyId(id);
+    JPH::BodyInterface& bodies = w.system.GetBodyInterfaceNoLock();
+    KAGAMI_ASSERT(bodies.GetMotionType(joltId) == JPH::EMotionType::Dynamic,
+                  "only dynamic bodies take impulses");
+    if (point) {
+        bodies.AddImpulse(joltId, toJolt(impulse), toJolt(*point));
+    } else {
+        bodies.AddImpulse(joltId, toJolt(impulse));
+    }
+}
+
 void World::step(float seconds, std::span<const CharacterMove> moves) {
     Impl& w = *impl_;
     // Index the moves once (the first per character wins), then step characters in id order.

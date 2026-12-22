@@ -4,6 +4,7 @@
 #include "tools.hpp"
 
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -32,11 +33,21 @@ void addMember(yyjson_mut_doc* doc, yyjson_mut_val* obj, std::string_view key,
     yyjson_mut_obj_add(obj, yyjson_mut_strncpy(doc, key.data(), key.size()), value);
 }
 
-/// One struct in scene-file form.
+/// One struct in scene-file form, with entity ids.
 [[nodiscard]] yyjson_mut_val* structJson(yyjson_mut_doc* doc, const reflect::TypeInfo& info,
                                          const void* storage) {
     const std::span bytes(static_cast<const std::byte*>(storage), info.size);
-    return json::embed(doc, runtime::writeStructJson(info, bytes));
+    yyjson_mut_val* out = json::embed(doc, runtime::writeStructJson(info, bytes));
+    for (const reflect::FieldInfo& field : info.fields) {
+        if (field.kind == reflect::FieldKind::Entity) {
+            // writeStructJson() has no scene ids to write.
+            runtime::Entity entity;
+            std::memcpy(&entity, bytes.subspan(field.offset).data(), sizeof(entity));
+            yyjson_mut_set_uint(yyjson_mut_obj_getn(out, field.name.data(), field.name.size()),
+                                entity.packed());
+        }
+    }
+    return out;
 }
 
 /// An entity's id, name, components (scene-file form), asset and world bounds.
@@ -90,7 +101,8 @@ template <typename T, typename Make, typename Apply>
 }
 
 /// Parses scene-file component `name` from `value` into `command`.
-[[nodiscard]] Result<void> readComponent(runtime::SpawnEntity& command, std::string_view name,
+[[nodiscard]] Result<void> readComponent(const runtime::Registry& registry,
+                                         runtime::SpawnEntity& command, std::string_view name,
                                          yyjson_val* value) {
     Result<void> read;
     const auto into = [&read, value](auto& slot, const reflect::TypeInfo& info) {
@@ -117,6 +129,10 @@ template <typename T, typename Make, typename Apply>
         into(command.particleEmitter.emplace(), runtime::reflection::kParticleEmitterInfo);
     } else if (name == "Decal") {
         into(command.decal.emplace(), runtime::reflection::kDecalInfo);
+    } else if (name == "Joint") {
+        return readJoint(registry, value, {}).transform([&](const runtime::Joint& joint) {
+            command.joint = joint;
+        });
     } else {
         return makeError(ErrorCode::InvalidArgument,
                          std::format("entity_spawn cannot set component {}", name));
@@ -200,8 +216,18 @@ ToolOutput Session::spawn(const ToolCall& call) {
     yyjson_obj_iter iter = yyjson_obj_iter_with(components);
     while ((key = yyjson_obj_iter_next(&iter)) != nullptr) {
         const std::string_view name(yyjson_get_str(key), yyjson_get_len(key));
-        if (auto read = readComponent(command, name, yyjson_obj_iter_get_val(key)); !read) {
+        if (auto read = readComponent(targets_.world->registry(), command, name,
+                                      yyjson_obj_iter_get_val(key));
+            !read) {
             return toolError(read.error().message);
+        }
+    }
+    if (yyjson_val* frame = yyjson_obj_get(call.args, "joint_frame"); frame != nullptr) {
+        if (!command.joint) {
+            return toolError("joint_frame needs a Joint component");
+        }
+        if (auto placed = placeJoint(targets_.world->registry(), frame, *command.joint); !placed) {
+            return toolError(placed.error().message);
         }
     }
     return idResult(apply(command));
@@ -311,6 +337,24 @@ ToolOutput Session::setStruct(std::string_view structName, const ToolCall& call)
                 return runtime::SetRigidBody{.entity = e, .body = b};
             },
             applyCommand);
+    }
+    if (structName == "Character") {
+        return setComponent<runtime::Character>(
+            registry, call.args, runtime::reflection::kCharacterInfo,
+            [](runtime::Entity e, const runtime::Character& c) {
+                return runtime::SetCharacter{.entity = e, .character = c};
+            },
+            applyCommand);
+    }
+    if (structName == "Joint") {
+        const auto entity = readId(call.args, registry);
+        const auto* current = entity ? registry.get<runtime::Joint>(*entity) : nullptr;
+        if (!entity || current == nullptr) {
+            return toolError("id must name a live entity with a Joint");
+        }
+        const auto joint = readJoint(registry, yyjson_obj_get(call.args, "value"), *current);
+        return joint ? idResult(apply(runtime::SetJoint{.entity = *entity, .joint = *joint}))
+                     : toolError(joint.error().message);
     }
     if (structName == "CharacterInput") {
         return setComponent<runtime::CharacterInput>(

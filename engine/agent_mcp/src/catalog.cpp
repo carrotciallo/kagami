@@ -29,6 +29,11 @@ constexpr std::string_view kId =
 constexpr std::string_view kPoint =
     R"({"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3})";
 
+constexpr std::string_view kFilter =
+    R"("filter":{"type":"object","additionalProperties":false,"properties":{"groups":{"type":"integer","minimum":0,"maximum":32767,"default":32767,"description":"Bits of collision groups; only bodies in one of them"},"sensors":{"type":"boolean","default":false},"characters":{"type":"boolean","default":true},"ignore":{"type":"array","items":{"type":["integer","string"]},"maxItems":256,"description":"Entity ids or unique names"}}})";
+constexpr std::string_view kRotation =
+    R"("rotation":{"type":"array","items":{"type":"number"},"minItems":4,"maxItems":4})";
+
 [[nodiscard]] std::string object(std::string_view required, std::string_view properties) {
     return std::format(
         R"({{"type":"object","required":[{}],"additionalProperties":false,"properties":{{{}}}}})",
@@ -56,7 +61,8 @@ constexpr std::string_view kPoint =
          kNoArguments},
         {"entity_spawn", Capability::SceneEdit, Handler::Spawn,
          "Spawn an entity from components (scene-file form) and optionally a loaded asset. "
-         "Returns the new entity id.",
+         "Returns the new entity id. A Joint is an entity of its own; joint_frame places it where "
+         "its entities are now, instead of its anchor, axis and normal fields.",
          ""},
         {"entity_remove", Capability::SceneEdit, Handler::Remove, "Remove an entity.", ""},
         {"camera_look_at", Capability::SceneEdit, Handler::LookAt,
@@ -78,10 +84,20 @@ constexpr std::string_view kPoint =
          "All or none are moved; rejected when any would penetrate another body.",
          ""},
         {"query_raycast", Capability::Perception, Handler::Raycast,
-         "Closest physics body along a ray: entity id, absolute hit position, normal, distance.",
+         "Closest physics body along a ray: entity id, absolute hit position, normal, distance "
+         "and surface name. Queries skip sensors unless the filter asks for them.",
+         ""},
+        {"query_sweep", Capability::Perception, Handler::Sweep,
+         "Closest physics body that a box, sphere or capsule meets when moved from origin along "
+         "displacement; distance 0 when it touches one at the start. Result as query_raycast.",
          ""},
         {"query_overlap", Capability::Perception, Handler::Overlap,
          "Entities whose physics bodies an oriented box penetrates deeper than 1 cm.", ""},
+        {"physics_contacts", Capability::Perception, Handler::Contacts,
+         "Contact events of the last simulation tick: entities a and b, phase (Enter, Stay, Exit), "
+         "sensor, position, normal from a to b, impulse (N s, on Enter) and surface names. Only "
+         "sensors and bodies with reportContacts have them. At most 256; total counts all.",
+         ""},
         {"view_capture", Capability::Perception, Handler::Capture,
          "Render the view. Returns an SDR PNG, a false-color luminance PNG (bands relative to "
          "the camera exposure) and scene luminance percentiles in nits. The default "
@@ -96,7 +112,15 @@ constexpr std::string_view kPoint =
          "Each simulation tick calls its global tick(self) with the entity id, in entity order, "
          "in a fresh sandbox: keep state in components (e.g. ScriptState.values). API: "
          "kagami.get(id, component) -> table|nil, kagami.set(id, component, fields) for "
-         "Transform (no dynamic/static body), Light, Spin, CharacterInput, ScriptState; "
+         "Transform (no dynamic/static body), Light, Spin, CharacterInput, ScriptState and the "
+         "motor, motorTarget, motorLimit, frequency and damping of a Joint; "
+         "kagami.raycast(origin, direction, distance, filter?) and kagami.sweep(shape, origin, "
+         "displacement, filter?) -> {id, position, normal, distance, surface}|nil; "
+         "kagami.overlap(shape, position, filter?) -> up to 64 ids; shape is {shape='Box'|'Sphere'|"
+         "'Capsule', halfExtents, radius, halfHeight, offset, offsetRotation}, filter is {groups, "
+         "sensors, characters, ignore=id|{ids}}; kagami.contacts(id) -> list of {id, phase, "
+         "sensor, position, normal, impulse, surface}; kagami.character(id) -> {ground, groundId, "
+         "groundNormal, velocity, halfHeight, surface}|nil; kagami.impulse(id, impulse, point?); "
          "kagami.random() in [0,1); kagami.tick(); kagami.dt. No os/io/debug/print/math.random. "
          "A handler that errors or exceeds its instruction or memory budget is aborted and its "
          "writes for that tick are dropped (see script_errors).",
@@ -133,7 +157,9 @@ constexpr std::string_view kPoint =
     if (name == "entity_spawn") {
         return object(
             R"("components")",
-            R"("name":{"type":"string","maxLength":63},"asset":{"type":"string","description":"Asset name from scene_describe; adds its Model"},"components":{"type":"object","additionalProperties":false,"properties":{"Transform":"@Transform","Light":"@Light","Spin":"@Spin","RigidBody":"@RigidBody","Character":"@Character","Script":"@Script","ScriptState":"@ScriptState","ParticleEmitter":"@ParticleEmitter","Decal":"@Decal"}})");
+            std::format(
+                R"("name":{{"type":"string","maxLength":63}},"asset":{{"type":"string","description":"Asset name from scene_describe; adds its Model"}},"components":{{"type":"object","additionalProperties":false,"properties":{{"Transform":"@Transform","Light":"@Light","Spin":"@Spin","RigidBody":"@RigidBody","Character":"@Character","Script":"@Script","ScriptState":"@ScriptState","ParticleEmitter":"@ParticleEmitter","Decal":"@Decal","Joint":"@Joint"}}}},"joint_frame":{{"type":"object","required":["anchor"],"additionalProperties":false,"description":"World space, meters; axis defaults to +Y","properties":{{"anchor":{0},"axis":{0},"normal":{0}}}}})",
+                point));
     }
     if (name == "script_load") {
         return object(
@@ -169,15 +195,25 @@ constexpr std::string_view kPoint =
         return object(
             R"("origin","direction")",
             std::format(
-                R"("origin":{0},"direction":{0},"max_distance":{{"type":"number","exclusiveMinimum":0,"maximum":1000000,"default":1000}})",
-                point));
+                R"("origin":{0},"direction":{0},"max_distance":{{"type":"number","exclusiveMinimum":0,"maximum":1000000,"default":1000}},{1})",
+                point, kFilter));
+    }
+    if (name == "query_sweep") {
+        return object(
+            R"("shape","origin","displacement")",
+            std::format(
+                R"("shape":{{"type":"object","required":["shape"],"additionalProperties":false,"properties":{{"shape":{{"enum":["Box","Sphere","Capsule"]}},"halfExtents":{0},"radius":{{"type":"number","exclusiveMinimum":0,"default":0.5}},"halfHeight":{{"type":"number","exclusiveMinimum":0,"default":0.5,"description":"Capsule, along Y, without the caps"}},"offset":{0}}}}},"origin":{0},"displacement":{0},{1},{2})",
+                point, kRotation, kFilter));
+    }
+    if (name == "physics_contacts") {
+        return object(
+            "",
+            R"("id":{"type":["integer","string"],"description":"Entity id or unique name; only its events"})");
     }
     if (name == "query_overlap") {
         return object(
             R"("center","half_extents")",
-            std::format(
-                R"("center":{0},"half_extents":{0},"rotation":{{"type":"array","items":{{"type":"number"}},"minItems":4,"maxItems":4}})",
-                point));
+            std::format(R"("center":{0},"half_extents":{0},{1},{2})", point, kRotation, kFilter));
     }
     if (name == "view_capture") {
         return object(
@@ -212,8 +248,8 @@ constexpr std::string_view kPoint =
 }
 
 /// Structs with a set tool: the World commands that replace them.
-constexpr std::array<std::string_view, 5> kSettable{"Transform", "Light", "RigidBody",
-                                                    "CharacterInput", "Camera"};
+constexpr std::array<std::string_view, 7> kSettable{
+    "Transform", "Light", "RigidBody", "Character", "CharacterInput", "Joint", "Camera"};
 
 [[nodiscard]] std::vector<Tool> build() {
     std::vector<Tool> out;

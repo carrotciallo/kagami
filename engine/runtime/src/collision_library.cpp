@@ -4,6 +4,8 @@
 #include <kagami/runtime/cooked_collision.hpp>
 
 #include <algorithm>
+#include <array>
+#include <cstring>
 #include <format>
 #include <optional>
 #include <utility>
@@ -102,6 +104,15 @@ Result<const physics::Collider*> CollisionLibrary::collider(const Guid& guid) {
 const physics::Collider* CollisionLibrary::findCollider(const Guid& guid) const noexcept {
     const auto it = colliders_.find(guid);
     return it != colliders_.end() ? &it->second : nullptr;
+}
+
+std::string_view CollisionLibrary::surfaceName(const Guid& guid) const noexcept {
+    const auto it = materials_.find(guid);
+    if (it == materials_.end()) {
+        return {};
+    }
+    const std::array<char, 64>& name = it->second.surface;
+    return {name.data(), strnlen(name.data(), name.size())};
 }
 
 std::vector<AssetVersion> CollisionLibrary::versions(const Registry& registry) const {
