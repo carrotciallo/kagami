@@ -528,7 +528,7 @@ TEST_CASE("dynamic resolution steps between 0.5 and the nominal scale without re
     std::uint64_t memory = 0;
     for (std::uint32_t i = 0; i < 120; ++i) {
         const float budget = i < 60 ? 1.0e-4F : 1.0e3F;
-        frame.upscaling = renderer::Taau{.renderScale = 0.75F, .lightingBudgetMs = budget};
+        frame.upscaling = renderer::Taau{.renderScale = 0.75F, .frameBudgetMs = budget};
         frame.frameIndex = i;
         frame.resetHistory = i == 0;
         unwrap(f.device->beginFrame(), "beginFrame");
@@ -584,7 +584,7 @@ TEST_CASE("A28: dynamic resolution samples only frames of its operating point") 
         const std::optional<float> budget = i < 20 ? std::nullopt : std::optional<float>{1.0e3F};
         const platform::Extent native = i < 40 ? platform::Extent{.width = 128, .height = 128}
                                                : platform::Extent{.width = 96, .height = 96};
-        frame.upscaling = renderer::Taau{.renderScale = 0.75F, .lightingBudgetMs = budget};
+        frame.upscaling = renderer::Taau{.renderScale = 0.75F, .frameBudgetMs = budget};
         frame.frameIndex = i;
         frame.resetHistory = i == 0 || i == 40;
         unwrap(f.device->beginFrame(), "beginFrame");

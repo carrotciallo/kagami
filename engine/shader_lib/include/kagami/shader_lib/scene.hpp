@@ -241,7 +241,7 @@ struct InstanceRecord {
     std::uint32_t material;
     std::uint32_t entity;
     std::uint32_t flags; ///< kInstance* bits.
-    std::uint32_t emitter; ///< First EmissiveTriangle of the instance (alias entry lightCount + emitter + primitive), or kInvalidInstance.
+    std::uint32_t emitter; ///< Number of the instance's first emissive triangle (a light id is lightCount + emitter + primitive), or kInvalidInstance.
     std::uint32_t blasLod; ///< BLAS LOD its TLAS instance uses (docs/geometry.md §5.1); its rays hit MeshRecord::blasIndices[blasLod].
 };
 
@@ -458,19 +458,21 @@ static_assert(offsetof(DrawSlot, groupCountY) == 4);
 static_assert(offsetof(DrawSlot, groupCountZ) == 8);
 static_assert(offsetof(DrawSlot, drawCount) == 12);
 
-/// A triangle of an emissive instance that NEE samples (docs/rendering.md §3.4).
-struct EmissiveTriangle {
+/// An instance whose triangles NEE samples (docs/rendering.md §3.4).
+struct EmissiveInstance {
     std::uint32_t instance;
-    std::uint32_t primitive; ///< BLAS primitive index.
+    std::uint32_t firstTriangle; ///< InstanceRecord::emitter of the instance; ascending over the table.
+    std::uint32_t meshEntries; ///< First entry of its mesh in FrameConstants::meshEmitters.
 };
 
-static_assert(kIsGpuPod<EmissiveTriangle>);
-static_assert(sizeof(EmissiveTriangle) == 8 && alignof(EmissiveTriangle) == 4);
-static_assert(offsetof(EmissiveTriangle, instance) == 0);
-static_assert(offsetof(EmissiveTriangle, primitive) == 4);
+static_assert(kIsGpuPod<EmissiveInstance>);
+static_assert(sizeof(EmissiveInstance) == 12 && alignof(EmissiveInstance) == 4);
+static_assert(offsetof(EmissiveInstance, instance) == 0);
+static_assert(offsetof(EmissiveInstance, firstTriangle) == 4);
+static_assert(offsetof(EmissiveInstance, meshEntries) == 8);
 
 /// Vose alias table over the finite emitters (docs/rendering.md §4.1): entry i < lightCount is
-/// lights[i], the rest are emissiveTriangles[i - lightCount].
+/// lights[i], the rest are emissiveInstances[i - lightCount]. Each emissive mesh has a table of its own over its triangles.
 struct AliasEntry {
     float threshold; ///< Keep entry i when the fractional draw is below it, else take `alias`.
     std::uint32_t alias;
@@ -542,8 +544,8 @@ struct FrameConstants {
     DeviceAddress lights; ///< LightRecord[]
     DeviceAddress tasks; ///< TaskItem[]
     DeviceAddress emitters; ///< AliasEntry[emitterCount]
-    DeviceAddress emissiveTriangles; ///< EmissiveTriangle[emitterCount - lightCount]; in two-level mode holds (instance, meshEmitters offset) per emissive instance.
-    DeviceAddress meshEmitters; ///< Shared conditional alias entries; null in flat mode.
+    DeviceAddress emissiveInstances; ///< EmissiveInstance[emitterCount - lightCount]
+    DeviceAddress meshEmitters; ///< One alias table per emissive mesh over its LOD0 triangles, weighted by object-space area; null without one.
     DeviceAddress sky; ///< Valid with kFrameAtmosphere.
     DeviceAddress decals; ///< DecalRecord[decalCount], applied in list order (later on top).
     Float3 environment; ///< Uniform environment radiance, linear Rec.2020 nits.
@@ -558,7 +560,7 @@ struct FrameConstants {
     std::uint32_t flags;
     std::uint32_t linearSampler;
     std::uint32_t taskCount;
-    std::uint32_t emitterCount; ///< Alias-table entries: lightCount plus emissive triangles (flat) or emissive instances (two-level).
+    std::uint32_t emitterCount; ///< Alias-table entries: lightCount plus the emissive instances.
     std::uint32_t directionalCount; ///< lights[0, directionalCount) are the directional lights.
     float directionalProbability; ///< Light selection (docs/rendering.md §4.1): one directional light, uniformly.
     float skyProbability; ///< Light selection: the sky.
@@ -600,7 +602,7 @@ static_assert(offsetof(FrameConstants, bsdfLuts) == 304);
 static_assert(offsetof(FrameConstants, lights) == 312);
 static_assert(offsetof(FrameConstants, tasks) == 320);
 static_assert(offsetof(FrameConstants, emitters) == 328);
-static_assert(offsetof(FrameConstants, emissiveTriangles) == 336);
+static_assert(offsetof(FrameConstants, emissiveInstances) == 336);
 static_assert(offsetof(FrameConstants, meshEmitters) == 344);
 static_assert(offsetof(FrameConstants, sky) == 352);
 static_assert(offsetof(FrameConstants, decals) == 360);
@@ -846,11 +848,12 @@ inline constexpr std::array<reflect::FieldInfo, 4> kDrawSlotFields{{
 }};
 inline constexpr reflect::TypeInfo kDrawSlotInfo{.name = "DrawSlot", .size = 16, .alignment = 4, .fields = kDrawSlotFields};
 
-inline constexpr std::array<reflect::FieldInfo, 2> kEmissiveTriangleFields{{
+inline constexpr std::array<reflect::FieldInfo, 3> kEmissiveInstanceFields{{
     {.name = "instance", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},
-    {.name = "primitive", .kind = reflect::FieldKind::UInt32, .offset = 4, .size = 4, .count = 0},
+    {.name = "firstTriangle", .kind = reflect::FieldKind::UInt32, .offset = 4, .size = 4, .count = 0},
+    {.name = "meshEntries", .kind = reflect::FieldKind::UInt32, .offset = 8, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kEmissiveTriangleInfo{.name = "EmissiveTriangle", .size = 8, .alignment = 4, .fields = kEmissiveTriangleFields};
+inline constexpr reflect::TypeInfo kEmissiveInstanceInfo{.name = "EmissiveInstance", .size = 12, .alignment = 4, .fields = kEmissiveInstanceFields};
 
 inline constexpr std::array<reflect::FieldInfo, 3> kAliasEntryFields{{
     {.name = "threshold", .kind = reflect::FieldKind::Float, .offset = 0, .size = 4, .count = 0},
@@ -895,7 +898,7 @@ inline constexpr std::array<reflect::FieldInfo, 54> kFrameConstantsFields{{
     {.name = "lights", .kind = reflect::FieldKind::Address, .offset = 312, .size = 8, .count = 0},
     {.name = "tasks", .kind = reflect::FieldKind::Address, .offset = 320, .size = 8, .count = 0},
     {.name = "emitters", .kind = reflect::FieldKind::Address, .offset = 328, .size = 8, .count = 0},
-    {.name = "emissiveTriangles", .kind = reflect::FieldKind::Address, .offset = 336, .size = 8, .count = 0},
+    {.name = "emissiveInstances", .kind = reflect::FieldKind::Address, .offset = 336, .size = 8, .count = 0},
     {.name = "meshEmitters", .kind = reflect::FieldKind::Address, .offset = 344, .size = 8, .count = 0},
     {.name = "sky", .kind = reflect::FieldKind::Address, .offset = 352, .size = 8, .count = 0},
     {.name = "decals", .kind = reflect::FieldKind::Address, .offset = 360, .size = 8, .count = 0},
@@ -965,7 +968,7 @@ inline constexpr std::array<const reflect::TypeInfo*, 19> kSceneTypes{{
     &kTaskItemInfo,
     &kCullItemInfo,
     &kDrawSlotInfo,
-    &kEmissiveTriangleInfo,
+    &kEmissiveInstanceInfo,
     &kAliasEntryInfo,
     &kSkyRecordInfo,
     &kCacheSlotInfo,

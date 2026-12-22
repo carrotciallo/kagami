@@ -11,39 +11,64 @@
 #include <kagami/runtime/assets.hpp>
 #include <kagami/runtime/world.hpp>
 
+#include <array>
+#include <cstdint>
 #include <filesystem>
 #include <map>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace kagami::mirror0 {
 
-/// A4 at High (docs/rendering.md §12): TAAU to 1440p from at most 1080p internal, with dynamic
-/// resolution holding the lighting passes to the share of the 8 ms frame the other passes leave.
+/// Both measurements upscale (TAAU) to 1440p from at most 1080p internal.
 inline constexpr platform::Extent kPerfExtent{.width = 2560, .height = 1440};
-inline const renderer::Upscaling kPerfUpscaling =
-    renderer::Taau{.renderScale = 0.75F, .lightingBudgetMs = 6.5F};
-/// G-budget (docs/geometry.md §2): the same output from a fixed 1920x1080 internal resolution.
-inline const renderer::Upscaling kPathUpscaling = renderer::Taau{.renderScale = 0.75F};
+inline constexpr float kPerfScale = 0.75F;
 
-/// The budgets PerfRecorder::report() checks.
+/// The least mean render scale (Taau::renderScale) at which an adapter must hold a frame budget.
+struct ScaleFloor {
+    std::uint32_t vendorId = 0;
+    std::uint32_t deviceId = 0;
+    double scale = 0.0;
+};
+inline constexpr std::uint32_t kAmd = 0x1002;
+inline constexpr std::uint32_t kNavi31 = 0x744C; ///< RX 7900 XT / XTX.
+inline constexpr std::uint32_t kNvidia = 0x10DE;
+inline constexpr std::uint32_t kL4 = 0x27B8;
+
+/// The budgets PerfRecorder::report() checks. Dynamic resolution holds the frame budget on every
+/// adapter, so an adapter's speed shows in the render scale it needs. `floors` records that scale,
+/// less a margin, for the adapters measured so far: a slower renderer fails there.
 struct PerfGate {
     std::string_view name;
     double frameBudgetMs = 0.0;
-    double framePercentile = 0.5; ///< Of the GPU frame spans the frame budget applies to.
+    double framePercentile = 0.5; ///< Of the GPU frame times the frame budget applies to.
+    float controllerMs = 0.0F;    ///< Taau::frameBudgetMs: the budget less spread and queue gaps.
     double memoryBudgetBytes = 0.0;
     std::uint32_t minTriangles = 0;
+    std::span<const ScaleFloor> floors;
 };
+/// docs/rendering.md §12, at High.
+inline constexpr std::array kA4Floors{
+    ScaleFloor{.vendorId = kAmd, .deviceId = kNavi31, .scale = 0.54}};
 inline constexpr PerfGate kA4Gate{.name = "A4",
                                   .frameBudgetMs = 8.0,
                                   .framePercentile = 0.5,
+                                  .controllerMs = 7.7F,
                                   .memoryBudgetBytes = 2.0 * 1024.0 * 1024.0 * 1024.0,
-                                  .minTriangles = 1'500'000};
+                                  .minTriangles = 1'500'000,
+                                  .floors = kA4Floors};
+/// docs/geometry.md §2.
+inline constexpr std::array kGBudgetFloors{
+    ScaleFloor{.vendorId = kAmd, .deviceId = kNavi31, .scale = 0.60},
+    ScaleFloor{.vendorId = kNvidia, .deviceId = kL4, .scale = 0.50}}; // the least there is
 inline constexpr PerfGate kGBudgetGate{.name = "G-budget",
                                        .frameBudgetMs = 16.6,
                                        .framePercentile = 0.95,
-                                       .memoryBudgetBytes = 7.5 * 1024.0 * 1024.0 * 1024.0};
+                                       .controllerMs = 14.25F,
+                                       .memoryBudgetBytes = 7.5 * 1024.0 * 1024.0 * 1024.0,
+                                       .floors = kGBudgetFloors};
 
 /// Path `name` of `file` (runtime::readCameraPath), moved by `origin`.
 [[nodiscard]] Result<std::vector<runtime::Camera>>
@@ -58,19 +83,24 @@ public:
     /// Called once per rendered frame, with its published timings; ignores the first 60 calls.
     /// Missing timings break the sequence used to measure consecutive frame completions.
     void record(const renderer::GpuStats& stats, double timestampPeriodNs);
-    /// Logs the report; fails when `gate`'s budgets are exceeded. The memory budget applies on
-    /// every adapter, the frame budget only on the reference GPU.
+    /// Logs the report; fails when `gate`'s budgets are exceeded or the adapter's scale floor is
+    /// missed. On an adapter without a floor, missing the frame budget at the lowest render scale
+    /// is reported as below the target instead. `dynamic` false: the frames ran at a fixed scale,
+    /// so only the memory budget applies.
     [[nodiscard]] Result<void> report(const renderer::GpuStats& last,
-                                      const rhi::AdapterInfo& adapter, const PerfGate& gate) const;
+                                      const rhi::AdapterInfo& adapter, const PerfGate& gate,
+                                      bool dynamic = true) const;
 
 private:
     struct FrameSample {
         double spanMs = 0.0;
         std::uint64_t end = 0;
         std::uint32_t sequence = 0;
+        double scale = 0.0; ///< Internal over output width.
     };
     std::vector<FrameSample> frames_;
     std::map<std::string, std::vector<double>, std::less<>> passMs_;
+    rhi::MemoryStats peak_; ///< Largest usage per category and heap over the timed frames.
     double timestampPeriodNs_ = 0.0;
     std::uint32_t seen_ = 0;
 };

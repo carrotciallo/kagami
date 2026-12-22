@@ -68,7 +68,7 @@ DiSample presampleTriangle(FrameConstants* frame, SelectedEmitter picked, float2
     DiSample s;
     s.light = picked.id;
     s.point = t.p0 * w.x + t.p1 * w.y + t.p2 * w.z;
-    s.normal = packOctahedral(n);
+    s.normal = packEmitterNormal(frame, t.instance, n);
     s.radiance = emitted;
     pdf = picked.selection * 2.0 / twiceArea;
     return s;
@@ -192,7 +192,8 @@ DiSample traceBsdfCandidate(FrameConstants* frame, DiReceiver r, float3 u, out f
         }
         s.light = frame.lightCount + frame.instances[instance].emitter + primitive;
         s.point = hitSurface.position;
-        s.normal = packOctahedral(hitSurface.frontFace ? hitSurface.geometricNormal : -hitSurface.geometricNormal);
+        s.normal = packEmitterNormal(frame, instance,
+                                     hitSurface.frontFace ? hitSurface.geometricNormal : -hitSurface.geometricNormal);
         s.radiance = emitted;
     }
     else if (s.light == kDiLightNone)

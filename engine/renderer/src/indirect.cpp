@@ -78,6 +78,12 @@ void Renderer::Impl::declareGlassQueue(std::uint64_t entries) {
     ids.giGlassQueue = pass.write(ids.giGlassQueue, rg::Access::TransferDst);
 }
 
+// Whether gi_trace trains the cells it finds missing. Not in fog: cache_update's training segments
+// carry it (§4.5), gi_trace's continuation does not.
+bool Renderer::Impl::giDeposits() const {
+    return !fog.active;
+}
+
 // With transmissive instances, gi_trace runs the opaque kernel and queues the pixels whose ray
 // hits a dielectric; gi_trace_glass follows those through the interfaces (§5.2). The glass
 // kernel's registers would otherwise cost every pixel of the frame.
@@ -92,6 +98,7 @@ void Renderer::Impl::declareGiFull() {
             .frame = frameAddress,
             .gbuffer = gbufferSlots(c),
             .signals = signalSlots(c),
+            .cacheStaging = giDeposits() ? device->bufferAddress(c.buffer(ids.cacheStaging)) : 0,
             .glassArgs = glass ? device->bufferAddress(c.buffer(ids.giGlassArgs)) : 0,
             .glassQueue = glass ? device->bufferAddress(c.buffer(ids.giGlassQueue)) : 0};
     };
@@ -99,6 +106,7 @@ void Renderer::Impl::declareGiFull() {
         readShading(pass);
         readFog(pass);
         ids.radianceCache = pass.write(ids.radianceCache, rg::Access::StorageWrite, kCompute);
+        ids.cacheStaging = pass.write(ids.cacheStaging, rg::Access::StorageWrite, kCompute);
         addToSignals(pass);
     };
     {
@@ -143,8 +151,9 @@ void Renderer::Impl::declareGiSparse() {
     if (glass) {
         declareGlassQueue(std::uint64_t{allocCells[0]} * allocCells[1]);
     }
-    // `queue`: the gi_trace passes, which use the glass queue.
-    const auto params = [this, block](rg::PassContext& c, bool queue) {
+    // `trace`: the gi_trace passes, which write the cache staging and, with glass, its queue.
+    const auto params = [this, block, glass](rg::PassContext& c, bool trace) {
+        const bool queue = trace && glass;
         return gpu::GiSparseParams{
             .frame = frameAddress,
             .gbuffer = gbufferSlots(c),
@@ -152,6 +161,8 @@ void Renderer::Impl::declareGiSparse() {
             .block = block,
             .phase = giPhase,
             .samples = device->bufferAddress(c.buffer(ids.giSamples)),
+            .cacheStaging =
+                trace && giDeposits() ? device->bufferAddress(c.buffer(ids.cacheStaging)) : 0,
             .glassArgs = queue ? device->bufferAddress(c.buffer(ids.giGlassArgs)) : 0,
             .glassQueue = queue ? device->bufferAddress(c.buffer(ids.giGlassQueue)) : 0};
     };
@@ -159,15 +170,16 @@ void Renderer::Impl::declareGiSparse() {
         readShading(pass);
         readFog(pass);
         ids.radianceCache = pass.write(ids.radianceCache, rg::Access::StorageWrite, kCompute);
+        ids.cacheStaging = pass.write(ids.cacheStaging, rg::Access::StorageWrite, kCompute);
         ids.giSamples = pass.write(ids.giSamples, rg::Access::StorageWrite, kCompute);
         // Marks receivers whose ray hit a moving instance (markDynamic).
         ids.signals[4] = pass.write(ids.signals[4], rg::Access::StorageWrite, kCompute);
     };
     {
         auto pass = graph.addPass("gi_trace", rhi::QueueType::Graphics,
-                                  [this, params, cellGroups, glass](rg::PassContext& c) {
+                                  [this, params, cellGroups](rg::PassContext& c) {
                                       c.commands().bindPipeline(lighting.giTraceSparse);
-                                      c.commands().pushConstants(params(c, glass));
+                                      c.commands().pushConstants(params(c, true));
                                       c.commands().dispatch(cellGroups[0], cellGroups[1], 1);
                                   });
         declareTrace(pass);
@@ -209,28 +221,36 @@ void Renderer::Impl::declareIndirectLighting() {
     };
     ids.radianceCache = import(radianceCache, cacheWritten, "radiance_cache");
     ids.cacheStaging = import(cacheStaging, cacheWritten, "radiance_cache_staging");
-    if (clearCache || !cacheWritten) {
-        // A new cache, or a scene, camera or light commit: start from empty slots.
-        const bool clearStaging = !cacheWritten;
+    // A new cache, or a scene, camera or light commit: start from empty slots.
+    const bool clearTable = clearCache || !cacheWritten;
+    // What the last gi_trace deposited goes with them, or when fog comes up, which it lacks.
+    const bool clearStaging = clearTable || (cacheStagedExposure > 0.0F && !giDeposits());
+    if (clearStaging) {
         auto pass = graph.addPass(
-            "cache_clear", rhi::QueueType::Graphics, [this, clearStaging](rg::PassContext& c) {
-                c.commands().fillBuffer(c.buffer(ids.radianceCache), 0, kCacheTableBytes, 0);
-                if (clearStaging) {
-                    c.commands().fillBuffer(c.buffer(ids.cacheStaging), 0, kCacheStagingBytes, 0);
+            "cache_clear", rhi::QueueType::Graphics, [this, clearTable](rg::PassContext& c) {
+                if (clearTable) {
+                    c.commands().fillBuffer(c.buffer(ids.radianceCache), 0, kCacheTableBytes, 0);
                 }
+                c.commands().fillBuffer(c.buffer(ids.cacheStaging), 0, kCacheStagingBytes, 0);
             });
-        ids.radianceCache = pass.write(ids.radianceCache, rg::Access::TransferDst);
-        if (clearStaging) {
-            ids.cacheStaging = pass.write(ids.cacheStaging, rg::Access::TransferDst);
+        if (clearTable) {
+            ids.radianceCache = pass.write(ids.radianceCache, rg::Access::TransferDst);
         }
+        ids.cacheStaging = pass.write(ids.cacheStaging, rg::Access::TransferDst);
     }
+    // The sums of one frame share one exposure: that of the deposits they start from, or this
+    // frame's (writeScene set previousExposure to it).
+    const float stagingExposure = clearStaging || cacheStagedExposure == 0.0F
+                                      ? autoExposure.previousExposure
+                                      : cacheStagedExposure;
     importFog();
     {
         // Training segments take their fog in-scattering from the previous frame's volume: this
         // frame's comes after the cache (fog_inject reads it).
         const bool fogHistory = fog.active && fog.historyValid && fog.sourceWritten[fog.parity];
         auto pass = graph.addPass(
-            "cache_update", rhi::QueueType::Graphics, [this, fogHistory](rg::PassContext& c) {
+            "cache_update", rhi::QueueType::Graphics,
+            [this, fogHistory, stagingExposure](rg::PassContext& c) {
                 c.commands().bindPipeline(lighting.cacheUpdate);
                 c.commands().pushConstants(gpu::CacheUpdateParams{
                     .frame = frameAddress,
@@ -243,7 +263,8 @@ void Renderer::Impl::declareIndirectLighting() {
                     .fogSourceIndirect =
                         fogHistory ? c.device().sampledIndex(c.texture(ids.fogHistoryIndirect))
                                    : gpu::kNoFogVolume,
-                    .staging = device->bufferAddress(c.buffer(ids.cacheStaging))});
+                    .staging = device->bufferAddress(c.buffer(ids.cacheStaging)),
+                    .stagingExposure = stagingExposure});
                 // One training path per 8x8 tile (backed by 2-level coarse fallback), 8x8 tiles/wg.
                 c.commands().dispatch((frameExtent.width + 63) / 64, (frameExtent.height + 63) / 64,
                                       1);
@@ -258,12 +279,13 @@ void Renderer::Impl::declareIndirectLighting() {
         ids.cacheStaging = pass.write(ids.cacheStaging, rg::Access::StorageWrite, kCompute);
     }
     {
-        auto pass =
-            graph.addPass("cache_resolve", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
+        auto pass = graph.addPass(
+            "cache_resolve", rhi::QueueType::Graphics, [this, stagingExposure](rg::PassContext& c) {
                 c.commands().bindPipeline(pipelines.cacheResolve);
                 c.commands().pushConstants(gpu::CacheResolveParams{
                     .frame = frameAddress,
-                    .staging = device->bufferAddress(c.buffer(ids.cacheStaging))});
+                    .staging = device->bufferAddress(c.buffer(ids.cacheStaging)),
+                    .stagingExposure = stagingExposure});
                 c.commands().dispatch(gpu::kCacheSlots / 64, 1, 1);
             });
         pass.read(ids.scene, rg::Access::StorageRead, kCompute);

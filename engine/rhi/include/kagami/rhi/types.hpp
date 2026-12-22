@@ -105,9 +105,9 @@ inline constexpr std::size_t kMemoryCategoryCount = 5;
 
 /// Default per-category budgets, sized for the 8 GB baseline (Charter §1).
 inline constexpr std::array<std::uint64_t, kMemoryCategoryCount> kDefaultMemoryBudgets{
-    std::uint64_t{1536} << 20U, // Geometry
+    std::uint64_t{1280} << 20U, // Geometry
     std::uint64_t{3072} << 20U, // Textures
-    std::uint64_t{1024} << 20U, // AccelerationStructures
+    std::uint64_t{1280} << 20U, // AccelerationStructures
     std::uint64_t{1536} << 20U, // TransientTargets
     std::uint64_t{512} << 20U,  // Staging
 };
@@ -116,9 +116,9 @@ inline constexpr std::array<std::uint64_t, kMemoryCategoryCount> kDefaultMemoryB
 /// for native 4K internal resolution. Like the baseline it leaves 0.5 GiB of the card unbudgeted.
 /// Applications opt in explicitly; the 8 GB baseline stays the default so that overruns show.
 inline constexpr std::array<std::uint64_t, kMemoryCategoryCount> k12GbMemoryBudgets{
-    std::uint64_t{1536} << 20U, // Geometry
+    std::uint64_t{1280} << 20U, // Geometry
     std::uint64_t{3072} << 20U, // Textures
-    std::uint64_t{1024} << 20U, // AccelerationStructures
+    std::uint64_t{1280} << 20U, // AccelerationStructures
     std::uint64_t{5632} << 20U, // TransientTargets
     std::uint64_t{512} << 20U,  // Staging
 };

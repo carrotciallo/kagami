@@ -183,14 +183,18 @@ struct CacheUpdateParams
     uint fogSource;
     uint fogSourceDirection;
     uint fogSourceIndirect;
-    uint padding;
+    uint padding0;
     CacheStaging* staging;
+    float stagingExposure;
+    uint padding1;
 };
 
 struct CacheResolveParams
 {
     FrameConstants* frame;
     CacheStaging* staging;
+    float stagingExposure;
+    uint padding;
 };
 
 struct GiSample
@@ -206,6 +210,7 @@ struct GiTraceParams
     FrameConstants* frame;
     GBufferSlots gbuffer;
     SignalSlots signals;
+    CacheStaging* cacheStaging;
     uint* glassArgs;
     uint* glassQueue;
 };
@@ -219,6 +224,7 @@ struct GiSparseParams
     uint phase;
     uint padding;
     GiSample* samples;
+    CacheStaging* cacheStaging;
     uint* glassArgs;
     uint* glassQueue;
 };

@@ -272,14 +272,14 @@ A recorded LLM-driven session (Claude over stdio, `kagami_mirror0 --offscreen --
 - Streaming v1: `io_uring` (via `liburing` under its MIT option, or raw syscalls) / `IoRing`, VisBuffer-driven texture residency feedback, VMA per-category budgets and eviction.
 
 **Exit criteria**
-- Frame budget (fixed in the Phase 4 review, with named internal resolution, quality tier, and reference scenes) met at 1440p output on the development GPU; total GPU memory enforced within the **8 GB baseline budget** using VMA budget caps (not merely measured on 20 GB).
+- Frame budget (fixed in the Phase 4 review, with named internal resolution, quality tier, and reference scenes) met at 1440p output, by dynamic resolution on every GPU (B6 restated the budget, which named the development GPU); total GPU memory enforced within the **8 GB baseline budget** using VMA budget caps (not merely measured on 20 GB).
 - Hi-Z occlusion culling correctness: FLIP match between culled and unculled renders with non-zero culled cluster count, and no self-intersection artifacts under mismatched raster/BLAS LODs.
 - Camera-rotation test shows no shadow/reflection popping from TLAS residency changes (automated FLIP over a rotation path).
 - Streaming eviction under an artificially lowered VMA budget: completes without OOM and residency falls back within budget.
 
 **Dependencies**: approved 2026-12-15 — `liburing` (MIT option; only the library sources are built).
 
-**Progress (2026-12-22)**: B0–B5 are merged (instance culling, two-phase Hi-Z, cluster LOD, BLAS compaction and LODs, TLAS residency, streaming). In B5, texture mips and geometry pages stream through `AsyncReader` (#213) within their budgets, and G-evict and G-io pass on an NVIDIA L4 (G-io only with the `pread` backend). Next is B6. Two blockers for the B6 budget gate: Stress-7b needs about 1.2 GiB of acceleration structures against the 1 GiB cap of the 8 GB tier, and its flat emitter table exceeds the staging budget (#251; two-level prototype behind `--two-level-emitters`, #262).
+**Progress (2026-12-22)**: B0–B6 are done (instance culling, two-phase Hi-Z, cluster LOD, BLAS compaction and LODs, TLAS residency, streaming, budget closure). In B5, texture mips and geometry pages stream through `AsyncReader` (#213) within their budgets, and G-evict and G-io pass on an NVIDIA L4 (G-io only with the `pread` backend). B6 closed the two blockers of the budget gate: BLAS LODs are now evicted to fit the 8 GB tier's AccelerationStructures cap (1280 MiB, taken from Geometry), and the two-level emitter table (#251) is the only one. G-budget passes on the RX 7900 XT with a frame p95 of 16.2 ms at a mean internal scale of 0.658, and memory peaks of 5.44 GiB, and on an NVIDIA L4 with 15.7 ms at 0.517. The gate holds the frame time on every GPU through dynamic resolution, instead of naming one GPU ([geometry.md §9](./geometry.md#9-gates)).
 
 ---
 

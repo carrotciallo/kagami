@@ -230,10 +230,11 @@ struct DrawSlot
     uint drawCount;
 };
 
-struct EmissiveTriangle
+struct EmissiveInstance
 {
     uint instance;
-    uint primitive;
+    uint firstTriangle;
+    uint meshEntries;
 };
 
 struct AliasEntry
@@ -280,7 +281,7 @@ struct FrameConstants
     LightRecord* lights;
     TaskItem* tasks;
     AliasEntry* emitters;
-    EmissiveTriangle* emissiveTriangles;
+    EmissiveInstance* emissiveInstances;
     AliasEntry* meshEmitters;
     SkyRecord* sky;
     DecalRecord* decals;

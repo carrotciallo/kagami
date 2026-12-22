@@ -34,8 +34,9 @@ MemoryStats Device::memoryStats() const {
     const Impl& d = *impl_;
     MemoryStats stats;
     for (std::size_t i = 0; i < kMemoryCategoryCount; ++i) {
-        stats.categories[i] =
-            MemoryCategoryStats{.used = d.memoryUsed[i], .budget = d.desc.memoryBudgets[i]};
+        stats.categories[i] = MemoryCategoryStats{.used = d.memoryUsed[i],
+                                                  .retiring = d.memoryRetiring[i],
+                                                  .budget = d.desc.memoryBudgets[i]};
     }
     const VkPhysicalDeviceMemoryProperties* memory = nullptr;
     vmaGetMemoryProperties(d.allocator, &memory);

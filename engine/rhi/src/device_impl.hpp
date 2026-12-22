@@ -468,6 +468,7 @@ struct Device::Impl {
     std::deque<RetiredObject> retired;
 
     std::array<std::uint64_t, kMemoryCategoryCount> memoryUsed{};
+    std::array<std::uint64_t, kMemoryCategoryCount> memoryRetiring{};
 
     HandlePool<BufferRecord, BufferTag> buffers;
     HandlePool<TextureRecord, TextureTag> textures;

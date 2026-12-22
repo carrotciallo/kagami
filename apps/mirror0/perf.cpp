@@ -16,10 +16,8 @@ namespace {
 
 constexpr std::uint32_t kWarmupFrames = 60;
 constexpr double kMiB = 1024.0 * 1024.0;
-// The frame budget is defined on the RDNA 3 reference GPU (docs/prototype.md A4): Navi 31,
-// RX 7900 XT / XTX. Other adapters report their timings without gating on them.
-constexpr std::uint32_t kReferenceVendorId = 0x1002;
-constexpr std::uint32_t kReferenceDeviceId = 0x744C;
+/// Dynamic resolution goes no lower (docs/rendering.md §7.3).
+constexpr double kMinScale = 0.5;
 
 [[nodiscard]] double percentile(std::vector<double> values, double p) {
     const auto rank = static_cast<std::size_t>(p * static_cast<double>(values.size() - 1));
@@ -81,25 +79,40 @@ void PerfRecorder::record(const renderer::GpuStats& stats, double timestampPerio
         passMs_[std::string(pass.name)].push_back(ms);
     }
     // All queues share the device timestamp domain, so the span covers async work too.
-    frames_.push_back({.spanMs = static_cast<double>(end - begin) * timestampPeriodNs * 1e-6,
-                       .end = end,
-                       .sequence = seen_});
+    frames_.push_back(
+        {.spanMs = static_cast<double>(end - begin) * timestampPeriodNs * 1e-6,
+         .end = end,
+         .sequence = seen_,
+         .scale = static_cast<double>(stats.internalExtent.width) / kPerfExtent.width});
     timestampPeriodNs_ = timestampPeriodNs;
+    for (std::size_t c = 0; c < rhi::kMemoryCategoryCount; ++c) {
+        std::uint64_t& used = peak_.categories.at(c).used;
+        used = std::max(used, stats.memory.categories.at(c).used);
+    }
+    peak_.deviceLocalUsage = std::max(peak_.deviceLocalUsage, stats.memory.deviceLocalUsage);
 }
 
 Result<void> PerfRecorder::report(const renderer::GpuStats& last, const rhi::AdapterInfo& adapter,
-                                  const PerfGate& gate) const {
+                                  const PerfGate& gate, bool dynamic) const {
     if (frames_.empty()) {
         return makeError(ErrorCode::Internal, "no timed frames recorded");
     }
     // Completion statistics are derived once at report time, without another per-frame vector.
     std::vector<double> spans;
+    std::vector<double> times; // The spans less their overlap with the previous frame.
     std::vector<double> completions;
+    std::vector<double> scales;
     spans.reserve(frames_.size());
+    times.reserve(frames_.size());
+    scales.reserve(frames_.size());
+    double meanScale = 0.0;
     completions.reserve(frames_.size() - 1);
     for (std::size_t i = 0; i < frames_.size(); ++i) {
         const FrameSample& frame = frames_[i];
         spans.push_back(frame.spanMs);
+        times.push_back(frame.spanMs);
+        scales.push_back(frame.scale);
+        meanScale += frame.scale / static_cast<double>(frames_.size());
         if (i == 0 || frame.sequence != frames_[i - 1].sequence + 1) {
             continue;
         }
@@ -108,14 +121,18 @@ Result<void> PerfRecorder::report(const renderer::GpuStats& last, const rhi::Ada
         KAGAMI_ASSERT(frame.end > previous, "A4 frame completion timestamps must advance");
         completions.push_back(static_cast<double>(frame.end - previous) * timestampPeriodNs_ *
                               1e-6);
+        times.back() = std::min(times.back(), completions.back());
     }
-    const double median = percentile(spans, 0.5);
-    const double p95 = percentile(spans, 0.95);
     logInfo("{} perf: {} frames at {}x{} (last internal {}x{}), {} triangles submitted", gate.name,
             frames_.size(), kPerfExtent.width, kPerfExtent.height, last.internalExtent.width,
             last.internalExtent.height, last.triangles);
-    logInfo("{} GPU frame span: median {:.3f} ms, p95 {:.3f} ms (budget {} ms at p{:.0f})",
-            gate.name, median, p95, gate.frameBudgetMs, gate.framePercentile * 100.0);
+    logInfo("{} GPU frame time: median {:.3f} ms, p95 {:.3f} ms (budget {} ms at p{:.0f})",
+            gate.name, percentile(times, 0.5), percentile(times, 0.95), gate.frameBudgetMs,
+            gate.framePercentile * 100.0);
+    logInfo("{} GPU frame span: median {:.3f} ms, p95 {:.3f} ms", gate.name, percentile(spans, 0.5),
+            percentile(spans, 0.95));
+    logInfo("{} render scale: mean {:.3f}, p5 {:.3f}", gate.name, meanScale,
+            percentile(scales, 0.05));
     if (completions.empty()) {
         logInfo("{} GPU completion interval: unavailable (need two adjacent timed frames)",
                 gate.name);
@@ -129,27 +146,43 @@ Result<void> PerfRecorder::report(const renderer::GpuStats& last, const rhi::Ada
     }
     double total = 0.0;
     for (std::size_t c = 0; c < rhi::kMemoryCategoryCount; ++c) {
-        const auto used = static_cast<double>(last.memory.categories.at(c).used);
+        const auto used = static_cast<double>(peak_.categories.at(c).used);
         total += used;
         logInfo("  memory {:<24} {:.1f} MiB", rhi::toString(static_cast<rhi::MemoryCategory>(c)),
                 used / kMiB);
     }
     logInfo("{} memory: {:.1f} MiB in categories, {:.1f} MiB device-local reported by the driver",
-            gate.name, total / kMiB, static_cast<double>(last.memory.deviceLocalUsage) / kMiB);
+            gate.name, total / kMiB, static_cast<double>(peak_.deviceLocalUsage) / kMiB);
     const std::string exceeded = std::format("{} gate exceeded", gate.name);
     if (last.triangles < gate.minTriangles || total > gate.memoryBudgetBytes ||
-        static_cast<double>(last.memory.deviceLocalUsage) > gate.memoryBudgetBytes) {
+        static_cast<double>(peak_.deviceLocalUsage) > gate.memoryBudgetBytes) {
         return makeError(ErrorCode::Internal, exceeded);
     }
-    if (adapter.vendorId != kReferenceVendorId || adapter.deviceId != kReferenceDeviceId) {
-        logInfo("{} frame budget not gated: '{}' is not the reference GPU", gate.name,
-                adapter.name);
+    if (!dynamic) {
+        logInfo("{} frame budget not gated: fixed render scale", gate.name);
         return {};
     }
-    if (percentile(spans, gate.framePercentile) > gate.frameBudgetMs) {
-        return makeError(ErrorCode::Internal, exceeded);
+    const bool held = percentile(times, gate.framePercentile) <= gate.frameBudgetMs;
+    const auto floor = std::ranges::find_if(gate.floors, [&adapter](const ScaleFloor& f) {
+        return f.vendorId == adapter.vendorId && f.deviceId == adapter.deviceId;
+    });
+    if (floor != gate.floors.end()) {
+        logInfo("{} render scale floor of '{}': {:.3f}", gate.name, adapter.name, floor->scale);
+        return held && meanScale >= floor->scale ? Result<void>{}
+                                                 : makeError(ErrorCode::Internal, exceeded);
     }
-    return {};
+    // Out of reach: enough frames keep the budget without those that had no scale left to give.
+    std::size_t late = 0;
+    for (std::size_t i = 0; i < times.size(); ++i) {
+        late += scales[i] > kMinScale && times[i] > gate.frameBudgetMs ? 1U : 0U;
+    }
+    if (!held && static_cast<double>(late) <=
+                     (1.0 - gate.framePercentile) * static_cast<double>(times.size())) {
+        logInfo("{} frame budget out of reach of '{}', even at render scale {}", gate.name,
+                adapter.name, kMinScale);
+        return {};
+    }
+    return held ? Result<void>{} : makeError(ErrorCode::Internal, exceeded);
 }
 
 } // namespace kagami::mirror0

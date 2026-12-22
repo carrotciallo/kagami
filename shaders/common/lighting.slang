@@ -5,12 +5,18 @@
 import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
 import "common/bsdf.slang";
+import "common/color.slang";
 import "common/emitters.slang";
 import "common/geometry.slang";
 import "common/lights.slang";
 import "common/random.slang";
 import "common/sampling.slang";
 import "common/trace.slang";
+
+// Shadow rays of contributions darker than this, in exposed luminance, are traced with a probability
+// in proportion to it (docs/rendering.md §5.1): most of them light a distant or grazing surface that no
+// pixel would show.
+static const float kNeeRouletteExposed = 0.05;
 
 // One NEE sample (§4.1) of the light `lobes` reflect towards `v` at a secondary path vertex `p`:
 // one selection sample over every emitter, the full BSDF and one shadow ray. The sample has weight
@@ -42,6 +48,15 @@ float3 sampleDirect(FrameConstants* frame, float3 p, float3 geometric, float3 n,
     if (!any(contribution > 0.0))
     {
         return float3(0.0);
+    }
+    float traced = luminance(contribution) * frame.exposure / kNeeRouletteExposed;
+    if (traced < 1.0)
+    {
+        if (random.next() >= traced)
+        {
+            return float3(0.0);
+        }
+        contribution /= traced;
     }
     // Interface NEE stops at further glass (§9.5); only opaque vertices see through it.
     if (interfaceOnly)

@@ -455,23 +455,21 @@ TEST_CASE("R-GI: ReSTIR DI and GI on the A4 room against the reference") {
 
 namespace {
 
-/// GPU span of the lighting passes (stages 4 + 5a) in `stats`, as the dynamic-resolution
-/// controller measures it; nullopt when the published frame ran none.
-std::optional<double> lightingMs(const renderer::GpuStats& stats, double periodNs) {
-    std::uint64_t begin = UINT64_MAX;
+/// Milliseconds the graphics queue spent on the published frame, as the dynamic-resolution
+/// controller measures it; nullopt without timings.
+std::optional<double> graphicsMs(const renderer::GpuStats& stats, double periodNs) {
+    std::uint64_t ticks = 0;
     std::uint64_t end = 0;
     for (const rg::PassTiming& pass : stats.passes) {
-        for (const std::string_view prefix : {"di_", "gi_", "cache_", "spec_", "dn_"}) {
-            if (pass.name.starts_with(prefix)) {
-                begin = std::min(begin, pass.begin);
-                end = std::max(end, pass.end);
-            }
+        if (pass.queue == rhi::QueueType::Graphics && pass.end > end) {
+            ticks += pass.end - std::max(pass.begin, end);
+            end = pass.end;
         }
     }
-    if (end <= begin) {
+    if (ticks == 0) {
         return std::nullopt;
     }
-    return static_cast<double>(end - begin) * periodNs * 1e-6;
+    return static_cast<double>(ticks) * periodNs * 1e-6;
 }
 
 [[nodiscard]] double percentile(std::vector<double> values, double p) {
@@ -483,8 +481,8 @@ std::optional<double> lightingMs(const renderer::GpuStats& stats, double periodN
 } // namespace
 
 // docs/rendering.md §7.3 controller gate: a 2000-frame camera random walk through the A4 room at
-// 1440p, with a lighting budget the nominal scale (0.75) misses. Gated on the reference GPU only.
-TEST_CASE("dynamic resolution holds the lighting budget on a random walk" *
+// 1440p, with a frame budget the nominal scale (0.75) misses on any GPU.
+TEST_CASE("dynamic resolution holds the frame budget on a random walk" *
           doctest::test_suite("gpu-perf")) {
     RoomFixture room;
     constexpr platform::Extent kNative{2560, 1440};
@@ -523,11 +521,11 @@ TEST_CASE("dynamic resolution holds the lighting budget on a random walk" *
         return room.renderer->stats();
     };
 
-    // The nominal scale's lighting time sets the budget at 70 % of it.
+    // The nominal scale's frame time sets the budget at 70 % of it.
     std::vector<double> nominal;
     for (std::uint32_t i = 0; i < kWarmup; ++i) {
         const renderer::GpuStats stats = render(renderer::Taau{.renderScale = 0.75F});
-        if (const auto ms = lightingMs(stats, period); ms && i >= kWarmup / 2) {
+        if (const auto ms = graphicsMs(stats, period); ms && i >= kWarmup / 2) {
             nominal.push_back(*ms);
         }
     }
@@ -535,7 +533,7 @@ TEST_CASE("dynamic resolution holds the lighting budget on a random walk" *
     const auto budget = static_cast<float>(0.7 * percentile(nominal, 0.5));
 
     // widths[i]: internal width of frame i; timings published with frame i belong to frame i - 2.
-    const renderer::Taau dynamic{.renderScale = 0.75F, .lightingBudgetMs = budget};
+    const renderer::Taau dynamic{.renderScale = 0.75F, .frameBudgetMs = budget};
     std::vector<std::uint32_t> widths;
     std::vector<double> settled;
     std::uint32_t minimumWidth = UINT32_MAX;
@@ -543,7 +541,7 @@ TEST_CASE("dynamic resolution holds the lighting budget on a random walk" *
         const renderer::GpuStats stats = render(dynamic);
         widths.push_back(stats.internalExtent.width);
         minimumWidth = std::min(minimumWidth, stats.internalExtent.width);
-        const auto ms = lightingMs(stats, period);
+        const auto ms = graphicsMs(stats, period);
         // Frames after the first 120 are steady state; frames pinned at 0.5 are exempt.
         if (ms && i >= 120 && widths[i - 2] > kNative.width / 2) {
             settled.push_back(*ms);
@@ -562,11 +560,6 @@ TEST_CASE("dynamic resolution holds the lighting budget on a random walk" *
                         "at most {} scale changes per {} frames",
                         budget, p95, settled.size(), minimumWidth,
                         *std::ranges::max_element(widths), maxChanges, kWindow));
-    const rhi::AdapterInfo& adapter = room.device->adapter();
-    if (adapter.vendorId != 0x1002 || adapter.deviceId != 0x744C) {
-        MESSAGE("controller gate not enforced: not the reference GPU");
-        return;
-    }
     CHECK(maxChanges <= 6);
     CHECK(p95 <= 1.10 * budget);
 }

@@ -2,7 +2,8 @@
 // Mirror-0 viewer (docs/prototype.md): the test room in a window (SDR or HDR10) or offscreen,
 // optionally driven by an MCP client over stdio.
 //
-//   kagami_mirror0 [--offscreen] [--frames N] [--mcp] [--hdr] [--perf [--camera-path NAME]]
+//   kagami_mirror0 [--offscreen] [--frames N] [--mcp] [--hdr]
+//                  [--perf [--camera-path NAME] [--fixed-scale]]
 //                  [--origin-km X]
 //                  [--validation off|core|sync|gpuav] [--quality low|medium|high|ultra]
 //                  [--gi-rate full|checkerboard|quarter] [--fog-grid ultra|high|medium]
@@ -28,10 +29,12 @@
 // to DIR/<scene>.dn/, its crops placed by SEED.
 //
 // --perf renders the A4 measurement scene offscreen at 2560x1440 (TAAU with dynamic resolution
-// from at most 1920x1080) and fails when the memory budget or, on the RX 7900 XT reference GPU,
-// the frame budget is exceeded. With --camera-path, it measures G-budget instead
-// (docs/geometry.md §2): the scene as cooked, without the sphere field, from a fixed 1920x1080
-// internal resolution, while the view replays path NAME of DIR/<scene>.cameras.json in a loop.
+// from at most 1920x1080) and fails when the memory or frame budget is exceeded, or a GPU with a
+// recorded scale needs a lower one to hold the frame budget (docs/rendering.md §12). With
+// --camera-path, it measures G-budget instead (docs/geometry.md §2): the scene as cooked, without
+// the sphere field, while the view replays path NAME of DIR/<scene>.cameras.json in a loop.
+// --fixed-scale renders 1920x1080 throughout, to compare the cost of two builds; only the memory
+// budget applies then.
 //
 // --quality applies a quality tier's settings (docs/rendering.md §12.1; default high).
 // Later --gi-rate and --fog-grid options override their corresponding settings.
@@ -90,8 +93,8 @@ struct Options {
     bool offscreen = false;
     bool mcp = false;
     bool hdr = false;
-    bool twoLevelEmitters = false;
     bool perf = false;        ///< A4 measurement: implies --offscreen.
+    bool fixedScale = false;  ///< --perf: no dynamic resolution, to compare costs.
     bool rr = false;          ///< Request native-resolution ray reconstruction.
     bool animate = false;     ///< --capture: Temporal frames tick the simulation.
     float pan = 0.0F;         ///< --capture: camera yaw rate over the Temporal frames, rad/s.
@@ -119,6 +122,11 @@ struct Options {
     std::string sequenceOutput;
     bool benchmark = false;
     std::string cameraPath; ///< --perf: the camera path replayed for G-budget; empty: A4.
+    /// Textures and mesh pages stream (docs/geometry.md §6) in windows and on camera paths. MCP
+    /// views, captures, sequences and A4 render from a fully resident scene.
+    [[nodiscard]] bool streaming() const noexcept {
+        return !cameraPath.empty() || (!offscreen && !mcp);
+    }
 };
 
 template <typename T>
@@ -189,8 +197,8 @@ template <typename T>
 
 /// The boolean field a valueless option sets, or null.
 [[nodiscard]] bool* flagOption(Options& options, std::string_view arg) {
-    if (arg == "--two-level-emitters") {
-        return &options.twoLevelEmitters;
+    if (arg == "--fixed-scale") {
+        return &options.fixedScale;
     }
     if (arg == "--benchmark") {
         return &options.benchmark;
@@ -437,10 +445,8 @@ struct Viewer {
     if (!device) {
         return std::unexpected(device.error());
     }
-    auto renderer =
-        renderer::Renderer::create(**device, {.shaderDirectory = options.shaders,
-                                              .fogGrid = options.fogGrid,
-                                              .twoLevelEmitters = options.twoLevelEmitters});
+    auto renderer = renderer::Renderer::create(
+        **device, {.shaderDirectory = options.shaders, .fogGrid = options.fogGrid});
     if (!renderer) {
         return std::unexpected(renderer.error());
     }
@@ -450,6 +456,11 @@ struct Viewer {
                          assets.error().message +
                              " (cook it with: cmake --build --preset <preset> --target "
                              "kagami_mirror0_assets)");
+    }
+    if (options.streaming()) {
+        if (auto enabled = assets->enableStreaming(); !enabled) {
+            return std::unexpected(enabled.error());
+        }
     }
     const runtime::cooked::ManifestEntry* sceneEntry = assets->manifest().findByName(options.scene);
     if (sceneEntry == nullptr) {
@@ -628,6 +639,10 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
     return v.device->waitIdle();
 }
 
+[[nodiscard]] const mirror0::PerfGate& perfGate(const Options& options) {
+    return options.cameraPath.empty() ? mirror0::kA4Gate : mirror0::kGBudgetGate;
+}
+
 /// --perf: the measurement's extent and upscaling. Returns the cameras of the --camera-path
 /// path, moved like the scene; empty without one.
 [[nodiscard]] Result<std::vector<runtime::Camera>> setUpPerf(agent_mcp::Session& session,
@@ -636,11 +651,14 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
         return std::vector<runtime::Camera>{};
     }
     session.setExtent(mirror0::kPerfExtent);
+    renderer::Taau upscaling{.renderScale = mirror0::kPerfScale};
+    if (!options.fixedScale) {
+        upscaling.frameBudgetMs = perfGate(options).controllerMs;
+    }
+    session.setUpscaling(upscaling);
     if (options.cameraPath.empty()) {
-        session.setUpscaling(mirror0::kPerfUpscaling);
         return std::vector<runtime::Camera>{};
     }
-    session.setUpscaling(mirror0::kPathUpscaling);
     return mirror0::loadCameraPath(std::filesystem::path(options.assets) /
                                        (options.scene + ".cameras.json"),
                                    options.cameraPath, Vec3d{options.originKm * 1000.0, 0.0, 0.0});
@@ -719,12 +737,15 @@ void replay(agent_mcp::Session& session, std::span<const runtime::Camera> path,
         if (!*cont) {
             break;
         }
+        if (auto streamed = v.assets.stream(*v.renderer); !streamed) {
+            return streamed;
+        }
     }
     if (auto idle = v.device->waitIdle(); !idle || !options.perf) {
         return idle;
     }
-    return perf.report(v.renderer->stats(), v.device->adapter(),
-                       path.empty() ? mirror0::kA4Gate : mirror0::kGBudgetGate);
+    return perf.report(v.renderer->stats(), v.device->adapter(), perfGate(options),
+                       !options.fixedScale);
 }
 
 [[nodiscard]] Result<void> run(const Options& options) {
@@ -774,8 +795,8 @@ int main(int argc, char** argv) {
         kagami::logError("--offscreen needs --frames, --mcp, --capture or --sequence");
         return 2;
     }
-    if (!options->cameraPath.empty() && !options->perf) {
-        kagami::logError("--camera-path needs --perf");
+    if ((!options->cameraPath.empty() || options->fixedScale) && !options->perf) {
+        kagami::logError("--camera-path and --fixed-scale need --perf");
         return 2;
     }
     if (!options->dumpSeed.empty() && options->capture.empty()) {

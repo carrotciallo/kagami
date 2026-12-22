@@ -157,7 +157,7 @@ Result<ReadbackLayout> Renderer::Impl::declareReadbacks(const FrameTarget& targe
 Result<void> Renderer::Impl::prepareReadbacks(const FrameDesc& frame, platform::Extent extent) {
     const auto* taau = std::get_if<Taau>(&frame.upscaling);
     const bool outputExtent =
-        taau == nullptr || (taau->renderScale == 1.0F && !taau->lightingBudgetMs);
+        taau == nullptr || (taau->renderScale == 1.0F && !taau->frameBudgetMs);
     const bool temporal = frame.accumulation == Accumulation::Temporal;
     if (has(frameReadbacks, Readback::Accumulated) && (temporal || !outputExtent)) {
         return makeError(ErrorCode::InvalidArgument,

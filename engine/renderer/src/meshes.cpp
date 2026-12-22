@@ -293,6 +293,35 @@ void bindMesh(const rhi::Device& device, MeshResource& mesh, const MeshPlacement
     }
 }
 
+namespace {
+
+/// BlasLevel::bytes of every BLAS LOD with its page resident, and the build scratch they need.
+[[nodiscard]] Result<void> sizeBlas(Renderer::Impl& r, MeshResource& mesh) {
+    using enum MeshSection;
+    constexpr std::array kLists{Indices, BlasLod1, BlasLod2, BlasLod3};
+    const auto total = [&mesh](MeshSection s) {
+        const MeshResource::SectionBytes& b = mesh.sections.at(indexOf(s));
+        return b.coarse + b.fine;
+    };
+    for (std::uint32_t j = 0; j < mesh.blasLodCount; ++j) {
+        BlasLevel whole = mesh.blas.at(j);
+        whole.triangles.vertexCount =
+            static_cast<std::uint32_t>(total(Vertices) / sizeof(gpu::MeshVertex));
+        whole.triangles.triangleCount =
+            static_cast<std::uint32_t>(total(kLists.at(j)) / sizeof(std::uint32_t) / 3);
+        const auto sizes = r.device->blasSizes(blasDesc(whole, mesh.name));
+        if (!sizes) {
+            return std::unexpected(sizes.error());
+        }
+        mesh.blas.at(j).bytes = sizes->storage;
+        mesh.blas.at(j).buildBytes = sizes->storage;
+        r.blasScratch.need = std::max(r.blasScratch.need, sizes->buildScratch);
+    }
+    return {};
+}
+
+} // namespace
+
 Result<MeshId> Renderer::Impl::addMesh(const MeshData& data) {
     using enum MeshSection;
     if (auto valid = validate(data); !valid) {
@@ -399,6 +428,11 @@ Result<MeshId> Renderer::Impl::addMesh(const MeshData& data) {
         mesh.blas.at(j + 1).error = error;
     }
     bindMesh(*device, mesh, at, false);
+    if (auto sized = sizeBlas(*this, mesh); !sized) {
+        device->destroyBuffer(*staging);
+        device->destroyBuffer(mesh.buffer);
+        return std::unexpected(sized.error());
+    }
     // The finest resident BLAS always exists: the TLAS residency falls back to it.
     const std::uint32_t lod = mesh.finestBlas();
     if (auto blas = createBlas(mesh, lod); !blas) {

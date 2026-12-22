@@ -45,6 +45,64 @@ VkAccelerationStructureGeometryKHR instanceGeometry(VkDeviceAddress instances) {
     };
 }
 
+/// The geometry of a BLAS create or size query, without addresses.
+struct BlasGeometries {
+    std::vector<BlasGeometryShape> shapes;
+    std::vector<VkAccelerationStructureGeometryKHR> geometries;
+    std::vector<std::uint32_t> maxPrimitives;
+};
+
+Result<BlasGeometries> blasGeometries(const BlasDesc& desc) {
+    if (desc.geometries.empty()) {
+        return makeError(ErrorCode::InvalidArgument, "a BLAS needs at least one geometry");
+    }
+    BlasGeometries out;
+    for (const BlasTriangles& triangles : desc.geometries) {
+        if (triangles.vertexCount == 0 || triangles.triangleCount == 0 ||
+            triangles.vertexFormat != Format::Rgb32Float) {
+            return makeError(ErrorCode::InvalidArgument,
+                             "BLAS geometry needs Rgb32Float vertices and at least one triangle");
+        }
+        const BlasGeometryShape shape{
+            .vertexFormat = vk::toVk(triangles.vertexFormat),
+            .indexType = triangles.indexBuffer.isValid() ? vk::toVk(triangles.indexType)
+                                                         : VK_INDEX_TYPE_NONE_KHR,
+            .maxVertex = triangles.vertexCount - 1,
+            .maxTriangles = triangles.triangleCount,
+        };
+        out.shapes.push_back(shape);
+        out.geometries.push_back(
+            triangleGeometry(shape, 0, triangles.vertexStride, 0, triangles.opaque));
+        out.maxPrimitives.push_back(triangles.triangleCount);
+    }
+    return out;
+}
+
+VkAccelerationStructureBuildGeometryInfoKHR
+buildInfoOf(bool topLevel, AccelerationStructureFlags flags,
+            std::span<const VkAccelerationStructureGeometryKHR> geometries) {
+    return {.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR,
+            .type = topLevel ? VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR
+                             : VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR,
+            .flags = vk::toVk(flags),
+            .mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR,
+            .geometryCount = static_cast<std::uint32_t>(geometries.size()),
+            .pGeometries = geometries.data()};
+}
+
+AccelerationStructureSizes buildSizes(const Device::Impl& d,
+                                      const VkAccelerationStructureBuildGeometryInfoKHR& buildInfo,
+                                      std::span<const std::uint32_t> maxPrimitives) {
+    VkAccelerationStructureBuildSizesInfoKHR sizes{
+        .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR};
+    vkGetAccelerationStructureBuildSizesKHR(d.device,
+                                            VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR,
+                                            &buildInfo, maxPrimitives.data(), &sizes);
+    return {.storage = sizes.accelerationStructureSize,
+            .buildScratch = sizes.buildScratchSize,
+            .updateScratch = sizes.updateScratchSize};
+}
+
 Result<AccelerationStructureHandle>
 createStructure(Device::Impl& d, AccelerationStructureRecord record,
                 std::span<const VkAccelerationStructureGeometryKHR> geometries,
@@ -53,30 +111,16 @@ createStructure(Device::Impl& d, AccelerationStructureRecord record,
     if (auto lost = d.lostError()) {
         return std::unexpected(*lost);
     }
-    const VkAccelerationStructureBuildGeometryInfoKHR buildInfo{
-        .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR,
-        .type = record.topLevel ? VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR
-                                : VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR,
-        .flags = vk::toVk(record.flags),
-        .mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR,
-        .geometryCount = static_cast<std::uint32_t>(geometries.size()),
-        .pGeometries = geometries.data(),
-    };
-    VkAccelerationStructureBuildSizesInfoKHR sizes{
-        .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR};
-    vkGetAccelerationStructureBuildSizesKHR(d.device,
-                                            VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR,
-                                            &buildInfo, maxPrimitives.data(), &sizes);
+    const VkAccelerationStructureBuildGeometryInfoKHR buildInfo =
+        buildInfoOf(record.topLevel, record.flags, geometries);
+    record.sizes = buildSizes(d, buildInfo, maxPrimitives);
     // A compacted copy needs only its queried size; scratch sizes still describe later updates.
     if (storageSize != 0) {
-        sizes.accelerationStructureSize = storageSize;
+        record.sizes.storage = storageSize;
     }
-    record.sizes = AccelerationStructureSizes{.storage = sizes.accelerationStructureSize,
-                                              .buildScratch = sizes.buildScratchSize,
-                                              .updateScratch = sizes.updateScratchSize};
 
     auto storage = d.createBufferInternal(
-        BufferDesc{.size = sizes.accelerationStructureSize,
+        BufferDesc{.size = record.sizes.storage,
                    .usage = BufferUsage::None,
                    .location = MemoryLocation::Device,
                    .category = MemoryCategory::AccelerationStructures,
@@ -91,7 +135,7 @@ createStructure(Device::Impl& d, AccelerationStructureRecord record,
     const VkAccelerationStructureCreateInfoKHR createInfo{
         .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR,
         .buffer = d.buffer(record.storage).buffer,
-        .size = sizes.accelerationStructureSize,
+        .size = record.sizes.storage,
         .type = buildInfo.type,
     };
     // Captures the handle, not the record: the record is moved into the pool below.
@@ -188,36 +232,28 @@ Result<std::uint32_t> Device::Impl::allocateCompactionQuery() {
 
 Result<AccelerationStructureHandle> Device::createBlas(const BlasDesc& desc) {
     Impl& d = *impl_;
-    if (desc.geometries.empty()) {
-        return makeError(ErrorCode::InvalidArgument, "a BLAS needs at least one geometry");
+    auto shape = blasGeometries(desc);
+    if (!shape) {
+        return std::unexpected(shape.error());
     }
     if (hasAny(desc.flags, AccelerationStructureFlags::AllowCompaction) &&
         !hasAny(desc.flags, AccelerationStructureFlags::PreferFastTrace)) {
         // Not a Vulkan rule: compaction only pays for structures kept and traced for a while.
         return makeError(ErrorCode::InvalidArgument, "compactable BLASes are PreferFastTrace");
     }
-    AccelerationStructureRecord record{.topLevel = false, .flags = desc.flags};
-    std::vector<VkAccelerationStructureGeometryKHR> geometries;
-    std::vector<std::uint32_t> maxPrimitives;
-    for (const BlasTriangles& triangles : desc.geometries) {
-        if (triangles.vertexCount == 0 || triangles.triangleCount == 0 ||
-            triangles.vertexFormat != Format::Rgb32Float) {
-            return makeError(ErrorCode::InvalidArgument,
-                             "BLAS geometry needs Rgb32Float vertices and at least one triangle");
-        }
-        const BlasGeometryShape shape{
-            .vertexFormat = vk::toVk(triangles.vertexFormat),
-            .indexType = triangles.indexBuffer.isValid() ? vk::toVk(triangles.indexType)
-                                                         : VK_INDEX_TYPE_NONE_KHR,
-            .maxVertex = triangles.vertexCount - 1,
-            .maxTriangles = triangles.triangleCount,
-        };
-        record.geometries.push_back(shape);
-        geometries.push_back(
-            triangleGeometry(shape, 0, triangles.vertexStride, 0, triangles.opaque));
-        maxPrimitives.push_back(triangles.triangleCount);
+    AccelerationStructureRecord record{
+        .topLevel = false, .flags = desc.flags, .geometries = std::move(shape->shapes)};
+    return createStructure(d, std::move(record), shape->geometries, shape->maxPrimitives,
+                           desc.debugName);
+}
+
+Result<AccelerationStructureSizes> Device::blasSizes(const BlasDesc& desc) const {
+    const auto shape = blasGeometries(desc);
+    if (!shape) {
+        return std::unexpected(shape.error());
     }
-    return createStructure(d, std::move(record), geometries, maxPrimitives, desc.debugName);
+    return buildSizes(*impl_, buildInfoOf(false, desc.flags, shape->geometries),
+                      shape->maxPrimitives);
 }
 
 Result<AccelerationStructureHandle> Device::createTlas(const TlasDesc& desc) {

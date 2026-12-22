@@ -66,7 +66,7 @@ bool retireReservoirs(rhi::Device& device, std::span<HistoryBuffer> di) {
 Renderer::Impl::~Impl() {
     // Destruction retires each object once the GPU passed the work submitted so far.
     releaseUploads();
-    device->destroyBuffer(blasScratch);
+    device->destroyBuffer(blasScratch.buffer);
     device->destroyBuffer(emitterTable.meshTable);
     for (const auto& [request, staging] : streaming.orphans) {
         device->destroyBuffer(staging);

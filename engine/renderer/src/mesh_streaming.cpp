@@ -100,8 +100,8 @@ void Renderer::Impl::updateMeshStreaming(bool converge) {
         collectWanted(*this, id, page, converge, now, totals);
     });
     streaming.geometry.residentBytes = totals.resident;
-    const std::uint64_t available = streamingRoom(*device, rhi::MemoryCategory::Geometry,
-                                                  streaming.retiringMeshes, totals.resident);
+    const std::uint64_t available =
+        streamingRoom(*device, rhi::MemoryCategory::Geometry, totals.resident);
     std::uint64_t total = totals.coarse;
     std::ranges::stable_sort(items, std::ranges::greater{}, &ResidencyState::PageItem::priority);
     std::erase_if(items, [&](const ResidencyState::PageItem& item) {
@@ -174,18 +174,11 @@ void Renderer::Impl::resizeMesh(MeshId id, MeshResource& mesh, MeshPaging& page,
         streaming.geometry.uploadedBytes += page.pageBytes;
     } else {
         // Rays need BLAS LOD0 and LOD1's index lists at their hits, so both go with the page.
-        std::erase_if(compactQueue, [id](const BlasRef& ref) {
-            return ref.mesh == id && ref.lod < kFineBlasLods;
-        });
-        for (BlasLevel& level : std::span(mesh.blas).first(kFineBlasLods)) {
-            if (level.state != BlasState::Absent) {
-                device->destroyAccelerationStructure(std::exchange(level.handle, {}));
-                level.state = BlasState::Absent;
-            }
+        for (std::uint32_t lod = 0; lod < kFineBlasLods; ++lod) {
+            dropBlas(id, mesh, lod);
         }
         ++streaming.geometry.evicted;
     }
-    streaming.retiringMeshes.emplace_back(device->frameIndex(), from.size);
     pendingBuffers.push_back(std::move(pending));
     mesh.buffer = *buffer;
     page.resident = fine;

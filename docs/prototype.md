@@ -83,8 +83,10 @@ from the **GPU completion interval** (the difference between adjacent sampled fr
 timestamps). With two frames in flight, a span can include another frame's work; it is not the
 steady-state frame interval, and a sum of per-pass medians does not measure idle GPU time.
 Both metrics report median/p95 after 60 warmup frames. Missing timings break the completion
-sequence, and a single timed frame has no completion interval. The reference-GPU gate applies to the
-same-frame span; completion intervals are diagnostic only. From Phase 7a M3 until M5 the gate was
+sequence, and a single timed frame has no completion interval. The gate applies to the **GPU frame
+time**: the span less what overlaps the previous frame, so the smaller of the two. Until Phase 7b B6
+it applied to the span on the RX 7900 XT only, where frames barely overlap; on an NVIDIA L4 the same
+frames have a span of 18.8 ms and a completion interval of 9.5 ms. From Phase 7a M3 until M5 the gate was
 relaxed (10.5 ms in M3, 11.5 ms in M4, 10.5 ms from M4b; docs/rendering.md §12). Since M5 the
 scene renders at 2560×1440 through TAAU from at most 1920×1080 internal, with dynamic resolution
 (docs/rendering.md §7.3), and the gate is back at 8 ms.

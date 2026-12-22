@@ -9,7 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include <string_view>
+#include <span>
 #include <variant>
 
 namespace kagami::renderer {
@@ -37,7 +37,7 @@ constexpr rg::ResourceState kSampled{.access = rg::Access::SampledRead, .stages 
 
 /// Dynamic resolution (§7.3): a frame reads the timings of the frame kFramesInFlight + 1 back.
 /// The controller averages DynamicResolution::kSamples frames rendered at the current extent
-/// before it decides, holds the lighting time inside [kHysteresis, 1] × budget and aims at kAim ×
+/// before it decides, holds the frame time inside [kHysteresis, 1] × budget and aims at kAim ×
 /// budget.
 constexpr double kHysteresis = 0.9;
 constexpr double kAim = 0.95;
@@ -46,26 +46,34 @@ constexpr double kIntegral = 0.2;
 constexpr double kIntegralLimit = 1.0;
 constexpr float kMinScale = 0.5F;
 
-/// Stage 4 + 5a passes (§2), whose cost scales with the internal pixel count.
-[[nodiscard]] bool isLightingPass(std::string_view name) {
-    return name.starts_with("di_") || name.starts_with("gi_") || name.starts_with("cache_") ||
-           name.starts_with("spec_") || name.starts_with("dn_");
+/// Device ticks the graphics queue spent on a frame's passes. Not the span from the first pass to
+/// the last: async work may start while the queue still runs the previous frame.
+[[nodiscard]] std::uint64_t graphicsTicks(std::span<const rg::PassTiming> passes) {
+    std::uint64_t ticks = 0;
+    std::uint64_t end = 0;
+    for (const rg::PassTiming& pass : passes) { // in execution order, so by `begin`
+        if (pass.queue == rhi::QueueType::Graphics && pass.end > end) {
+            ticks += pass.end - std::max(pass.begin, end);
+            end = pass.end;
+        }
+    }
+    return ticks;
 }
 
 } // namespace
 
 float Renderer::Impl::controlScale(const Taau& taau) {
     DynamicResolution& state = dynamicResolution;
-    if (!taau.lightingBudgetMs) {
+    if (!taau.frameBudgetMs) {
         state = {};
         return taau.renderScale;
     }
     // Another operating point restarts the window: no sample of the old one is comparable.
-    if (state.nominal != taau.renderScale || state.budget != *taau.lightingBudgetMs ||
+    if (state.nominal != taau.renderScale || state.budget != *taau.frameBudgetMs ||
         state.native != nativeExtent) {
         state = {.scale = taau.renderScale,
                  .nominal = taau.renderScale,
-                 .budget = *taau.lightingBudgetMs,
+                 .budget = *taau.frameBudgetMs,
                  .native = nativeExtent};
     }
     // The published timings belong to a frame kFramesInFlight + 1 back. They count once, and
@@ -78,22 +86,8 @@ float Renderer::Impl::controlScale(const Taau& taau) {
         return state.scale;
     }
     tag = {};
-    std::uint64_t begin = UINT64_MAX;
-    std::uint64_t end = 0;
-    // Forward translucency (§9.1) shades at the internal extent too, but runs after other passes:
-    // its own durations, not part of the lighting span.
-    std::uint64_t translucent = 0;
-    for (const rg::PassTiming& pass : graph.passTimings()) {
-        if (isLightingPass(pass.name)) {
-            begin = std::min(begin, pass.begin);
-            end = std::max(end, pass.end);
-        } else if (pass.name.starts_with("translucent")) {
-            translucent += pass.end - pass.begin;
-        }
-    }
-    if (end > begin) {
-        state.sumMs +=
-            static_cast<double>(end - begin + translucent) * device->timestampPeriod() * 1e-6;
+    if (const std::uint64_t ticks = graphicsTicks(graph.passTimings()); ticks != 0) {
+        state.sumMs += static_cast<double>(ticks) * device->timestampPeriod() * 1e-6;
         state.sampleFrames.at(state.samples) = producer;
         ++state.samples;
     }
@@ -108,7 +102,8 @@ float Renderer::Impl::controlScale(const Taau& taau) {
         state.integral = 0.0;
         return state.scale;
     }
-    // The lighting cost follows the pixel count, scale squared: the error in log-scale units.
+    // The cost mostly follows the pixel count, scale squared: the error in log-scale units. What
+    // does not scale makes a step fall short; the next window closes the rest.
     const double error = 0.5 * std::log(kAim * budget / ms);
     state.integral = std::clamp(state.integral + error, -kIntegralLimit, kIntegralLimit);
     const double step = (kProportional * error) + (kIntegral * state.integral);
@@ -148,9 +143,9 @@ Result<void> Renderer::Impl::beginUpscaling(const FrameDesc& frame,
             taau.renderScale > 1.0F) {
             return makeError(ErrorCode::InvalidArgument, "TAAU render scale must be in [0.5, 1]");
         }
-        if (taau.lightingBudgetMs &&
-            (!std::isfinite(*taau.lightingBudgetMs) || *taau.lightingBudgetMs <= 0.0F)) {
-            return makeError(ErrorCode::InvalidArgument, "lighting budget must be positive");
+        if (taau.frameBudgetMs &&
+            (!std::isfinite(*taau.frameBudgetMs) || *taau.frameBudgetMs <= 0.0F)) {
+            return makeError(ErrorCode::InvalidArgument, "frame budget must be positive");
         }
         if (frame.accumulation != Accumulation::Temporal) {
             return makeError(ErrorCode::InvalidArgument, "TAAU needs Temporal accumulation");
@@ -165,7 +160,7 @@ Result<void> Renderer::Impl::beginUpscaling(const FrameDesc& frame,
                        internalSize(target.height, taau.renderScale)};
         const float scale = controlScale(taau);
         frameExtent = {internalSize(target.width, scale), internalSize(target.height, scale)};
-        if (taau.lightingBudgetMs) {
+        if (taau.frameBudgetMs) {
             const std::uint64_t frameIndex = device->frameIndex();
             dynamicResolution.rendered.at(frameIndex % dynamicResolution.rendered.size()) = {
                 .frame = frameIndex + 1, .extent = frameExtent};

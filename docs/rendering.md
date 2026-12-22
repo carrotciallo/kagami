@@ -316,8 +316,8 @@ MCP `accumulate_frames` uses this mode.
 **Sun disk**: limb-darkened radiance `L_0 · D(μ)`, with `L_0` normalized so that
 `∫ L_0 D(μ) cos θ dω = E`, where `E` is the light's illuminance in lux.
 
-**Emissive meshes**: at upload, every triangle of an instance whose material has non-zero emission
-becomes an `EmissiveTriangle` record (instance, primitive, flux weight). Rect-light proxy instances
+**Emissive meshes**: every triangle of an instance whose material has non-zero emission is an
+emitter, selected through the two-level table of §4.1. Rect-light proxy instances
 (`kInstanceLightProxy`) are excluded, because the rect light samples them analytically. A rect light
 with `camera = Hidden` gets no proxy instance at all: primary rays see through it, and every other
 ray still finds the analytic rect.
@@ -346,11 +346,16 @@ therefore add no emission and no sky on their first hit or miss. See §4.3 for m
 **Selection** works on two levels.
 1. Fixed probabilities pick the sun (0.25) or the sky (0.15) when present *(calibrate)*.
 2. The remainder goes to a flux-proportional **alias table** (Vose) over the finite emitters:
-   punctual (with IES weight), rect, and emissive triangles.
+   punctual (with IES weight), rect, and emissive instances. An emissive instance then picks one of
+   its triangles through its mesh's alias table, weighted by object-space area.
 
-This avoids mixing lumens and lux in one table. The CPU rebuilds the alias table only when the
-emitter set changes, and positions are resolved on the GPU from instance transforms. A light BVH is
-out of scope; revisit it if Phase 7b scenes exceed ~10k emitters.
+This avoids mixing lumens and lux in one table. The mesh tables are shared by all instances of a
+mesh and are rebuilt only when the set of emissive meshes changes; the CPU rebuilds the outer table
+only when the emitter set changes. Positions are resolved on the GPU from instance transforms. The
+table size thus follows unique meshes, not placed triangles: one flat entry per placed triangle
+overran the staging budget on Stress-7b (#251). Under a non-uniform scale the
+triangle weights are approximate. The pdf uses the same weights, so this costs variance, not bias.
+Light ids number the lights first, then every instance's triangles (`EmissiveInstance`).
 
 **Within an emitter**:
 - rect: spherical-rectangle solid-angle sampling (Ureña 2013);
@@ -379,6 +384,8 @@ Bitterli et al. 2020, in the GRIS formulation (Lin et al. 2022; Wyman et al. 202
      - Each 8×8 workgroup draws its 8 candidates per pixel from one tile, so the emitter data it
        touches stays in cache.
      - Per-pixel candidates measured 3.8 ms at A4 1080p.
+     - A stored sample of a triangle carries its emitter's double-sidedness in the lowest bit of its
+       packed normal (`packEmitterNormal`), so evaluating it needs no search for its instance.
    - Target function `p̂`: the luminance of the unshadowed contribution.
    - The initial confidence weight is `c = 1`.
 2. **Visibility reuse**: one shadow ray on the winner, skipped when the winner is the BSDF
@@ -709,6 +716,14 @@ only further bounces from the cache.
   (32 MiB) with `InterlockedAdd`.
 - `cache_resolve` folds the staging sums into an EMA capped at 32 samples, clears the staging
   buffer, and evicts slots unused for 64 frames.
+- **GI paths train too** (Phase 7b B6): a `gi_trace` path whose first hit misses the cache traces the
+  whole continuation anyway, so it deposits the estimate for that cell. It runs after `cache_resolve`,
+  so the next frame folds it in, and that frame's training deposits use the same, previous exposure
+  (`CacheUpdateParams::stagingExposure`). Scenes with fog skip these deposits: GI paths past the first hit do not
+  carry the fog that training paths do.
+- **Replacement**: a deposit whose probe window is full takes the window's least recently used slot
+  if nothing used it for 2 frames. On Stress-7b's `walk` the camera meets new cells faster than the
+  64-frame eviction frees them; the windows stayed full, and hits in the new cells had to continue their paths.
 - Instances flagged in `history_reset` reset the cells their training paths touch.
 
 **Lookup**:
@@ -745,6 +760,8 @@ only further bounces from the cache.
   light, because the next vertex reads only the cache's diffuse term: the reflected shadows came
   out 30 % darker.
 - Lookups are done only on hits whose geometric normal faces the ray.
+- NEE at secondary vertices traces the shadow ray of a contribution below 0.05 exposed luminance with
+  a probability in proportion to it, and divides by that probability (`sampleDirect`).
 - A front-facing miss at a secondary vertex now shares the existing glossy ray with diffuse
   transport. Rough dielectrics use one cosine sample and the same specular-to-diffuse scaling
   as a cache hit. Other materials choose by albedo, dividing by the chosen lobe probability.
@@ -888,7 +905,7 @@ agreed within 0.02 ms. With ReSTIR GI reuse → without:
 
 The two reservoir histories were 111 MiB of the transient targets at that size (1405 → 1295 MiB).
 
-**Compare costs at a fixed scale.** A4 itself runs with a 6.5 ms lighting budget (§7.3): a cheaper
+**Compare costs at a fixed scale.** A4 itself runs with a frame budget (§7.3): a cheaper
 pass raises the internal resolution and leaves the frame span where it was. This change moved the
 span from 7.15 to 7.11 ms and the internal size from 1456×816 to 1616×904.
 
@@ -1385,20 +1402,23 @@ How the jittered and unjittered matrices are used:
   never reallocates (§2.1).
 - **History across a scale change**: internal histories are addressed through
   `prevInternalExtent` (§7.1). The changed footprint costs the denoiser a 50 % history-length cut.
-- **Controller** (`Taau::lightingBudgetMs`; `taau.cpp`):
-  - Measures the GPU span of the stage-4 + 5a passes (`di_*`, `gi_*`, `cache_*`, `spec_*`,
-    `dn_*`). Frame F reads the timings of frame F − 3 (`kFramesInFlight` + 1 back), and
-    `RenderGraph::passTimingsFrame()` names it.
+- **Controller** (`Taau::frameBudgetMs`; `taau.cpp`):
+  - Measures the time the graphics queue spends on the frame's passes, the union of their
+    intervals. Until Phase 7b B6 it measured the lighting passes only and the caller subtracted a
+    guess for the rest, which holds on one scene and one GPU. Frame F reads the timings of frame
+    F − 3 (`kFramesInFlight` + 1 back), and `RenderGraph::passTimingsFrame()` names it.
   - Each sample counts once, and only if the controller rendered its frame at the current extent
     and operating point (nominal scale, budget, native extent). A new operating point restarts
     the window, so a resize or enabling the budget never mixes in older timings (#96 A28).
     `GpuStats::scaleSampleFrames` lists the frames in the open window.
   - Averages 8 such frames before deciding, so it steps at most once per 10 frames.
-  - Holds the span inside [0.9, 1.0] × budget (10 % hysteresis) and aims at 0.95 × budget.
+  - Holds the time inside [0.9, 1.0] × budget (10 % hysteresis) and aims at 0.95 × budget.
   - PI in log-scale units: error `½ ln(0.95 · budget / measured)` (cost follows scale²), gains
-    0.8 and 0.2; the integral resets inside the band and on every extent change.
-  - The budget is the caller's. A4 uses 6.5 ms: at 1440p the other passes take ~1.3 ms of the
-    8 ms frame, which leaves less than the §12 lighting line of 7.5 ms.
+    0.8 and 0.2; the integral resets inside the band and on every extent change. The part of the
+    frame that does not scale makes a step fall short, and the next window closes the rest.
+  - The budget is the caller's. It leaves room for the spread of the frames and for the gaps between
+    the queue's passes, which the frame time of the gates counts: A4 uses 7.7 ms for a median of
+    8 ms, G-budget (geometry.md §9) 14.25 ms for a p95 of 16.6 ms.
 - **Fixed scales**: `Taau` without a budget, as quality presets.
 
 **Gate T**: static views, and a moving 60-frame dolly, at each scale below, against a native
@@ -1419,10 +1439,10 @@ D-b (§6.3) re-runs through TAAU at 0.75: region error after 8 frames ≤ 0.071 
 after 30 frames ≤ 0.048, against the same bounds.
 
 The controller gate (`runtime.gpu.perf`) is a 2000-frame camera random walk through the A4 room
-at 1440p, on the reference GPU (`0x1002:0x744C`) only. The budget is 70 % of the nominal scale's
-lighting time. It must make ≤ 6 scale changes per 60 frames. The p95 lighting span must be
-≤ 1.10 × budget, excluding frames pinned at 0.5. M5 measured at most 1 change per 60 frames and
-a p95 of 4.44 ms against a 4.40 ms budget.
+at 1440p, on every GPU: its budget, 70 % of the frame time at the nominal scale, scales with the
+GPU. It must make ≤ 6 scale changes per 60 frames. The p95 frame time must be ≤ 1.10 × budget,
+excluding frames pinned at 0.5. Phase 7b B6 measured at most 1 change per 60 frames and a p95 of
+5.61 ms against a 5.65 ms budget on the RX 7900 XT.
 
 ## 8. Geometry Features
 
@@ -2047,7 +2067,8 @@ lens and shutter v8, `Decal` v9 (§14), Light `camera` v10.
 The per-stage budgets are reported from GPU timestamps (`kagami_mirror0 --perf`), not asserted
 one by one: the planned `renderer.gpu.budget` test was replaced by the frame-level gates
 `apps.mirror0.perf` (A4 frame and memory budget) and `runtime.gpu.perf` (the §7.3 controller).
-Both fail only on the reference GPU (`0x1002:0x744C`); other GPUs report their numbers.
+Both gate every GPU: dynamic resolution holds the frame time, and a GPU that was measured also has a
+floor for the A4 render scale (geometry.md §9).
 
 If M2 or M3 measures over budget, these knobs apply in order:
 1. the §5.3 roughness cutoff;

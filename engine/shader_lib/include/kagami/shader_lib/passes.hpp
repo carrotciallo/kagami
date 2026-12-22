@@ -203,7 +203,7 @@ static_assert(sizeof(BsdfLutParams) <= kPushConstantSize);
 
 /// One ReSTIR DI light sample (docs/rendering.md §4.2): an emitter and a point on it, shared by every pixel that reuses it.
 struct DiSample {
-    std::uint32_t light; ///< lights[] index, alias-table index of an emissive triangle (>= FrameConstants::lightCount), kDiLightSky, or kDiLightNone.
+    std::uint32_t light; ///< lights[] index, lightCount plus the number of an emissive triangle (InstanceRecord::emitter + primitive), kDiLightSky, or kDiLightNone.
     Float3 point; ///< Finite emitters: camera-relative position on the emitter. Directional lights and the sky: unit direction towards the emitter.
     Float3 radiance; ///< Emissive triangles: emitted radiance (textured emission, so stored rather than re-evaluated).
     std::uint32_t normal; ///< Emissive triangles: octahedral (2 x snorm16) normal of the counter-clockwise (front) side; double-sided materials also emit from the back.
@@ -340,30 +340,38 @@ struct CacheUpdateParams {
     std::uint32_t fogSource; ///< gSampledTextures3D slot of the previous frame's froxel fog source (docs/rendering.md §4.5), which training segments take their in-scattering from; kNoFogVolume without one.
     std::uint32_t fogSourceDirection; ///< gSampledTextures3D slot of the previous frame's froxel fog NEE bands, with fogSource.
     std::uint32_t fogSourceIndirect; ///< gSampledTextures3D slot of the previous frame's froxel fog indirect bands, with fogSource.
-    std::uint32_t padding;
+    std::uint32_t padding0;
     DeviceAddress staging; ///< CacheStaging[kCacheSlots] (accumulated).
+    float stagingExposure; ///< Exposure of the sums in `staging`: the previous frame's, whose gi_trace deposits they start from, or without any this frame's.
+    std::uint32_t padding1;
 };
 
 static_assert(kIsGpuPod<CacheUpdateParams>);
-static_assert(sizeof(CacheUpdateParams) == 56 && alignof(CacheUpdateParams) == 8);
+static_assert(sizeof(CacheUpdateParams) == 64 && alignof(CacheUpdateParams) == 8);
 static_assert(offsetof(CacheUpdateParams, frame) == 0);
 static_assert(offsetof(CacheUpdateParams, gbuffer) == 8);
 static_assert(offsetof(CacheUpdateParams, fogSource) == 32);
 static_assert(offsetof(CacheUpdateParams, fogSourceDirection) == 36);
 static_assert(offsetof(CacheUpdateParams, fogSourceIndirect) == 40);
-static_assert(offsetof(CacheUpdateParams, padding) == 44);
+static_assert(offsetof(CacheUpdateParams, padding0) == 44);
 static_assert(offsetof(CacheUpdateParams, staging) == 48);
+static_assert(offsetof(CacheUpdateParams, stagingExposure) == 56);
+static_assert(offsetof(CacheUpdateParams, padding1) == 60);
 static_assert(sizeof(CacheUpdateParams) <= kPushConstantSize);
 
 struct CacheResolveParams {
     DeviceAddress frame; ///< FrameConstants
     DeviceAddress staging; ///< CacheStaging[kCacheSlots] (folded in, then cleared).
+    float stagingExposure; ///< CacheUpdateParams::stagingExposure
+    std::uint32_t padding;
 };
 
 static_assert(kIsGpuPod<CacheResolveParams>);
-static_assert(sizeof(CacheResolveParams) == 16 && alignof(CacheResolveParams) == 8);
+static_assert(sizeof(CacheResolveParams) == 24 && alignof(CacheResolveParams) == 8);
 static_assert(offsetof(CacheResolveParams, frame) == 0);
 static_assert(offsetof(CacheResolveParams, staging) == 8);
+static_assert(offsetof(CacheResolveParams, stagingExposure) == 16);
+static_assert(offsetof(CacheResolveParams, padding) == 20);
 static_assert(sizeof(CacheResolveParams) <= kPushConstantSize);
 
 /// One cell's indirect light at a sparse GiRate (docs/rendering.md §5.2.1): a hit with its outgoing radiance, or the environment a ray saw. All zero: no light.
@@ -385,17 +393,19 @@ struct GiTraceParams {
     DeviceAddress frame; ///< FrameConstants
     GBufferSlots gbuffer;
     SignalSlots signals;
+    DeviceAddress cacheStaging; ///< CacheUpdateParams::staging: gi_trace adds the estimates of the cells it found missing.
     DeviceAddress glassArgs; ///< uint[3]: the gi_trace_glass dispatch, one 64-thread group per 64 queued pixels (gi_trace counts groups; reset to {0, 1, 1}).
     DeviceAddress glassQueue; ///< uint[1 + extent.x * extent.y]: the count, then x | y << 16 of each pixel whose GI ray hit a dielectric; gi_trace appends, gi_trace_glass shades them (reset to count 0).
 };
 
 static_assert(kIsGpuPod<GiTraceParams>);
-static_assert(sizeof(GiTraceParams) == 72 && alignof(GiTraceParams) == 8);
+static_assert(sizeof(GiTraceParams) == 80 && alignof(GiTraceParams) == 8);
 static_assert(offsetof(GiTraceParams, frame) == 0);
 static_assert(offsetof(GiTraceParams, gbuffer) == 8);
 static_assert(offsetof(GiTraceParams, signals) == 32);
-static_assert(offsetof(GiTraceParams, glassArgs) == 56);
-static_assert(offsetof(GiTraceParams, glassQueue) == 64);
+static_assert(offsetof(GiTraceParams, cacheStaging) == 56);
+static_assert(offsetof(GiTraceParams, glassArgs) == 64);
+static_assert(offsetof(GiTraceParams, glassQueue) == 72);
 static_assert(sizeof(GiTraceParams) <= kPushConstantSize);
 
 /// The sparse GI passes (docs/rendering.md §5.2.1): gi_trace at one GI receiver per `block` of pixels, then gi_upsample at every pixel.
@@ -407,12 +417,13 @@ struct GiSparseParams {
     std::uint32_t phase; ///< Selects the receiver pixel of each cell this frame.
     std::uint32_t padding;
     DeviceAddress samples; ///< GiSample per cell (written by gi_trace, read by gi_upsample).
+    DeviceAddress cacheStaging; ///< CacheUpdateParams::staging: gi_trace adds the estimates of the cells it found missing.
     DeviceAddress glassArgs; ///< uint[3]: the gi_trace_glass dispatch over queued cells, as GiTraceParams::glassArgs.
     DeviceAddress glassQueue; ///< uint[1 + cells]: the count, then x | y << 16 of each cell whose GI ray hit a dielectric, as GiTraceParams::glassQueue.
 };
 
 static_assert(kIsGpuPod<GiSparseParams>);
-static_assert(sizeof(GiSparseParams) == 96 && alignof(GiSparseParams) == 8);
+static_assert(sizeof(GiSparseParams) == 104 && alignof(GiSparseParams) == 8);
 static_assert(offsetof(GiSparseParams, frame) == 0);
 static_assert(offsetof(GiSparseParams, gbuffer) == 8);
 static_assert(offsetof(GiSparseParams, signals) == 32);
@@ -420,8 +431,9 @@ static_assert(offsetof(GiSparseParams, block) == 56);
 static_assert(offsetof(GiSparseParams, phase) == 64);
 static_assert(offsetof(GiSparseParams, padding) == 68);
 static_assert(offsetof(GiSparseParams, samples) == 72);
-static_assert(offsetof(GiSparseParams, glassArgs) == 80);
-static_assert(offsetof(GiSparseParams, glassQueue) == 88);
+static_assert(offsetof(GiSparseParams, cacheStaging) == 80);
+static_assert(offsetof(GiSparseParams, glassArgs) == 88);
+static_assert(offsetof(GiSparseParams, glassQueue) == 96);
 static_assert(sizeof(GiSparseParams) <= kPushConstantSize);
 
 struct SpecTraceParams {
@@ -1133,22 +1145,26 @@ inline constexpr std::array<reflect::FieldInfo, 4> kCacheStagingFields{{
 }};
 inline constexpr reflect::TypeInfo kCacheStagingInfo{.name = "CacheStaging", .size = 16, .alignment = 4, .fields = kCacheStagingFields};
 
-inline constexpr std::array<reflect::FieldInfo, 7> kCacheUpdateParamsFields{{
+inline constexpr std::array<reflect::FieldInfo, 9> kCacheUpdateParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
     {.name = "gbuffer", .kind = reflect::FieldKind::Struct, .offset = 8, .size = 24, .count = 0, .type = &kGBufferSlotsInfo},
     {.name = "fogSource", .kind = reflect::FieldKind::UInt32, .offset = 32, .size = 4, .count = 0},
     {.name = "fogSourceDirection", .kind = reflect::FieldKind::UInt32, .offset = 36, .size = 4, .count = 0},
     {.name = "fogSourceIndirect", .kind = reflect::FieldKind::UInt32, .offset = 40, .size = 4, .count = 0},
-    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 44, .size = 4, .count = 0},
+    {.name = "padding0", .kind = reflect::FieldKind::Padding, .offset = 44, .size = 4, .count = 0},
     {.name = "staging", .kind = reflect::FieldKind::Address, .offset = 48, .size = 8, .count = 0},
+    {.name = "stagingExposure", .kind = reflect::FieldKind::Float, .offset = 56, .size = 4, .count = 0},
+    {.name = "padding1", .kind = reflect::FieldKind::Padding, .offset = 60, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kCacheUpdateParamsInfo{.name = "CacheUpdateParams", .size = 56, .alignment = 8, .fields = kCacheUpdateParamsFields};
+inline constexpr reflect::TypeInfo kCacheUpdateParamsInfo{.name = "CacheUpdateParams", .size = 64, .alignment = 8, .fields = kCacheUpdateParamsFields};
 
-inline constexpr std::array<reflect::FieldInfo, 2> kCacheResolveParamsFields{{
+inline constexpr std::array<reflect::FieldInfo, 4> kCacheResolveParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
     {.name = "staging", .kind = reflect::FieldKind::Address, .offset = 8, .size = 8, .count = 0},
+    {.name = "stagingExposure", .kind = reflect::FieldKind::Float, .offset = 16, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 20, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kCacheResolveParamsInfo{.name = "CacheResolveParams", .size = 16, .alignment = 8, .fields = kCacheResolveParamsFields};
+inline constexpr reflect::TypeInfo kCacheResolveParamsInfo{.name = "CacheResolveParams", .size = 24, .alignment = 8, .fields = kCacheResolveParamsFields};
 
 inline constexpr std::array<reflect::FieldInfo, 4> kGiSampleFields{{
     {.name = "position", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0},
@@ -1158,16 +1174,17 @@ inline constexpr std::array<reflect::FieldInfo, 4> kGiSampleFields{{
 }};
 inline constexpr reflect::TypeInfo kGiSampleInfo{.name = "GiSample", .size = 24, .alignment = 4, .fields = kGiSampleFields};
 
-inline constexpr std::array<reflect::FieldInfo, 5> kGiTraceParamsFields{{
+inline constexpr std::array<reflect::FieldInfo, 6> kGiTraceParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
     {.name = "gbuffer", .kind = reflect::FieldKind::Struct, .offset = 8, .size = 24, .count = 0, .type = &kGBufferSlotsInfo},
     {.name = "signals", .kind = reflect::FieldKind::Struct, .offset = 32, .size = 24, .count = 0, .type = &kSignalSlotsInfo},
-    {.name = "glassArgs", .kind = reflect::FieldKind::Address, .offset = 56, .size = 8, .count = 0},
-    {.name = "glassQueue", .kind = reflect::FieldKind::Address, .offset = 64, .size = 8, .count = 0},
+    {.name = "cacheStaging", .kind = reflect::FieldKind::Address, .offset = 56, .size = 8, .count = 0},
+    {.name = "glassArgs", .kind = reflect::FieldKind::Address, .offset = 64, .size = 8, .count = 0},
+    {.name = "glassQueue", .kind = reflect::FieldKind::Address, .offset = 72, .size = 8, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kGiTraceParamsInfo{.name = "GiTraceParams", .size = 72, .alignment = 8, .fields = kGiTraceParamsFields};
+inline constexpr reflect::TypeInfo kGiTraceParamsInfo{.name = "GiTraceParams", .size = 80, .alignment = 8, .fields = kGiTraceParamsFields};
 
-inline constexpr std::array<reflect::FieldInfo, 9> kGiSparseParamsFields{{
+inline constexpr std::array<reflect::FieldInfo, 10> kGiSparseParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
     {.name = "gbuffer", .kind = reflect::FieldKind::Struct, .offset = 8, .size = 24, .count = 0, .type = &kGBufferSlotsInfo},
     {.name = "signals", .kind = reflect::FieldKind::Struct, .offset = 32, .size = 24, .count = 0, .type = &kSignalSlotsInfo},
@@ -1175,10 +1192,11 @@ inline constexpr std::array<reflect::FieldInfo, 9> kGiSparseParamsFields{{
     {.name = "phase", .kind = reflect::FieldKind::UInt32, .offset = 64, .size = 4, .count = 0},
     {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 68, .size = 4, .count = 0},
     {.name = "samples", .kind = reflect::FieldKind::Address, .offset = 72, .size = 8, .count = 0},
-    {.name = "glassArgs", .kind = reflect::FieldKind::Address, .offset = 80, .size = 8, .count = 0},
-    {.name = "glassQueue", .kind = reflect::FieldKind::Address, .offset = 88, .size = 8, .count = 0},
+    {.name = "cacheStaging", .kind = reflect::FieldKind::Address, .offset = 80, .size = 8, .count = 0},
+    {.name = "glassArgs", .kind = reflect::FieldKind::Address, .offset = 88, .size = 8, .count = 0},
+    {.name = "glassQueue", .kind = reflect::FieldKind::Address, .offset = 96, .size = 8, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kGiSparseParamsInfo{.name = "GiSparseParams", .size = 96, .alignment = 8, .fields = kGiSparseParamsFields};
+inline constexpr reflect::TypeInfo kGiSparseParamsInfo{.name = "GiSparseParams", .size = 104, .alignment = 8, .fields = kGiSparseParamsFields};
 
 inline constexpr std::array<reflect::FieldInfo, 3> kSpecTraceParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},

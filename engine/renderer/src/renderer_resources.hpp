@@ -34,7 +34,23 @@ struct BlasLevel {
     float error = 0.0F; ///< Absolute object-space error (MeshRecord::blasErrors).
     BlasState state = BlasState::Absent;
     std::uint32_t graphIndex = 0; ///< This frame's Renderer::Impl::scratchBlas entry.
+    /// TLAS residency (residency.cpp, docs/geometry.md §5.2). Storage: of the build, or once
+    /// known of the compacted copy.
+    std::uint64_t bytes = 0;
+    std::uint64_t buildBytes = 0; ///< `bytes` until compacted.
+    /// Largest angular size of the instances that wanted this LOD since the last fit; 0: none did.
+    float need = 0.0F;
+    float priority = 0.0F; ///< The last need, decaying from then on.
+    bool fit = false;      ///< This frame's fit (updateBlasResidency).
 };
+
+/// How a mesh's BLAS LOD is created and sized; views `level`.
+[[nodiscard]] inline rhi::BlasDesc blasDesc(const BlasLevel& level, std::string_view name) {
+    return {.geometries = std::span(&level.triangles, 1),
+            .flags = rhi::AccelerationStructureFlags::PreferFastTrace |
+                     rhi::AccelerationStructureFlags::AllowCompaction,
+            .debugName = name};
+}
 
 struct MeshEmitterWeights {
     std::vector<gpu::AliasEntry> entries;
@@ -123,6 +139,9 @@ struct MeshResource {
     [[nodiscard]] std::uint32_t finestBlas() const noexcept {
         return paging && !paging->resident ? kFineBlasLods : 0;
     }
+    /// The BLAS LOD that always exists; the others come and go with the AccelerationStructures
+    /// budget.
+    [[nodiscard]] std::uint32_t baseBlas() const noexcept { return paging ? kFineBlasLods : 0; }
     /// Object-space positions and triangle list, kept for emissive-triangle power (emitters.cpp);
     /// empty with `paging`, whose instances cannot emit.
     std::optional<MeshEmitterWeights> emitterWeights;
@@ -132,13 +151,12 @@ struct MeshResource {
 
 /// Light selection tables (emitters.cpp), cached across frames while the emitter set is stable.
 struct EmitterTable {
-    std::vector<gpu::AliasEntry> entries;     ///< lights, then emissive triangles or instances.
-    std::vector<gpu::AliasEntry> meshEntries; ///< Shared per-mesh triangles in two-level mode.
+    std::vector<gpu::AliasEntry> entries;     ///< lights, then `instances`.
+    std::vector<gpu::AliasEntry> meshEntries; ///< The tables of `meshRoster`'s meshes.
     std::vector<MeshId> meshRoster;
     rhi::BufferHandle meshTable;
     bool meshTableDirty = false;
-    bool twoLevel = false;
-    std::vector<gpu::EmissiveTriangle> triangles;
+    std::vector<gpu::EmissiveInstance> instances;
     double power = 0.0; ///< Total power of the finite emitters.
     /// The emitters in table order, without their orientations and scales: light ids, and so
     /// ReSTIR DI reservoirs, stay valid while it does not change.
@@ -274,14 +292,11 @@ struct PendingImage {
 /// A streamed part stays resident until nothing needed it for this many frames.
 inline constexpr std::uint64_t kStreamingHoldFrames = 120;
 
-/// Replaced resources still charged to their category: device frame of the replacement, bytes.
-using RetiringBytes = std::vector<std::pair<std::uint64_t, std::uint64_t>>;
-
 /// What the streamed resources of `category`, now `streamedBytes`, may use (docs/geometry.md
 /// §6.1): the budget less the headroom and what else the category holds. Retiring bytes will be
 /// free: counting them would evict further parts for a few frames, which retire in turn.
 [[nodiscard]] std::uint64_t streamingRoom(const rhi::Device& device, rhi::MemoryCategory category,
-                                          RetiringBytes& retiring, std::uint64_t streamedBytes);
+                                          std::uint64_t streamedBytes);
 
 /// Whether a replacement of `bytes` fits beside everything in use, retiring resources included.
 [[nodiscard]] bool replacementFits(const rhi::Device& device, rhi::MemoryCategory category,
@@ -308,9 +323,15 @@ struct ResidencyState {
     std::vector<SlotOwner> slotOwners;
     GpuStats::Residency textures;
     GpuStats::Residency geometry;
-    /// Images and mesh buffers that streaming replaced, until their memory is refunded.
-    RetiringBytes retiringImages;
-    RetiringBytes retiringMeshes;
+    GpuStats::Residency accelerationStructures;
+    /// What the fit left of the AccelerationStructures budget, for LODs first wanted this frame.
+    std::uint64_t blasRoom = 0;
+    /// A BLAS LOD the fit may keep or create (residency.cpp).
+    struct BlasItem {
+        MeshId mesh;
+        std::uint32_t lod = 0;
+        float priority = 0.0F;
+    };
     /// A fine page the fit may keep or load (mesh_streaming.cpp).
     struct PageItem {
         MeshId mesh;

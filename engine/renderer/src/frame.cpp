@@ -468,7 +468,11 @@ void Renderer::Impl::commitHistories(Accumulation accumulation) {
         atmosphere.written = atmosphere.frame;
     }
     diHistory[out].written = diHistory[out].written || !converge;
-    cacheWritten = cacheWritten || !converge;
+    if (!converge) {
+        cacheWritten = true;
+        clearCache = false;
+        cacheStagedExposure = giDeposits() ? autoExposure.previousExposure : 0.0F;
+    }
     diHistoryValid = !converge;
     diHistoryEmitters = emitterTable.key;
     lightingChanged = frameLighting != historyLighting;
@@ -512,8 +516,8 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     frameLighting = lightingKey(frameLightKeys, frame.environment);
     const bool sameLighting = frameLighting == historyLighting;
     dynamicLighting |= !sameLighting;
-    clearCache = frame.resetHistory || !sameLighting;
-    const bool reuseLighting = diHistoryValid && !clearCache;
+    clearCache = clearCache || frame.resetHistory || !sameLighting;
+    const bool reuseLighting = diHistoryValid && !frame.resetHistory && sameLighting;
     // The shader flags are 32-bit integers.
     diTemporal = static_cast<std::uint32_t>(reuseLighting && emitterTable.key == diHistoryEmitters);
     giRate = frame.giRate;
@@ -524,8 +528,11 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
 
     graph.reset();
     ids = {};
-    const std::span<const rg::AccelerationStructureId> blas = declareUploads();
-    declareTlas(blas, slot);
+    const auto blas = declareUploads();
+    if (!blas) {
+        return std::unexpected(blas.error());
+    }
+    declareTlas(*blas, slot);
     declareInstanceCull(slot);
     declareTextureFeedback();
     declareGeometry(has(target.readbacks, Readback::Depth));
