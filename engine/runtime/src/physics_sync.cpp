@@ -215,6 +215,9 @@ Result<void> validateRigidBody(const RigidBody& body) {
     if (auto groups = validateGroups(body.groups, body.collidesWith); !groups) {
         return groups;
     }
+    if (body.reportContacts > 1) {
+        return makeError(ErrorCode::InvalidArgument, "reportContacts is 0 or 1");
+    }
     return validateMotion(body);
 }
 
@@ -311,7 +314,9 @@ void insertBody(EntityPhysics& physics, Entity entity, const RigidBody& body,
         }
         const auto material = physics.collision->material(body.material);
         KAGAMI_ASSERT(material.has_value(), "validated physics material is not resident");
-        return {.friction = (*material)->friction, .restitution = (*material)->restitution};
+        return {.friction = (*material)->friction,
+                .restitution = (*material)->restitution,
+                .material = body.material};
     }();
     const physics::BodyDesc desc{
         .shape = shapeOf(physics, body),
@@ -319,8 +324,7 @@ void insertBody(EntityPhysics& physics, Entity entity, const RigidBody& body,
         .pose = pose(transform),
         .linearVelocity = state.linearVelocity,
         .angularVelocity = state.angularVelocity,
-        .friction = surface.friction,
-        .restitution = surface.restitution,
+        .surface = surface,
         .density = body.density,
         .collision = {.groups = body.groups, .collidesWith = body.collidesWith},
         .role = body.role == BodyRole::Sensor ? physics::Role::Sensor : physics::Role::Solid,
@@ -330,6 +334,8 @@ void insertBody(EntityPhysics& physics, Entity entity, const RigidBody& body,
         .angularDamping = body.angularDamping,
         .gravityFactor = body.gravityFactor,
         .lockedAxes = body.lockedAxes,
+        .user = entity.packed(),
+        .reportContacts = body.reportContacts != 0,
     };
     const auto added = physics.world.addBody(desc, id);
     KAGAMI_ASSERT(added.has_value(), "validated rigid body rejected by physics");

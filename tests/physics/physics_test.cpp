@@ -58,7 +58,7 @@ Scene pile(const Vec3d& origin) {
                                   origin.z + (0.2 * (i % 3))},
                      .rotation = {0.0F, 0.3826834F, 0.0F, 0.9238795F}},
             .angularVelocity = {0.1F * static_cast<float>(i % 5), 0.0F, 0.0F},
-            .restitution = 0.2F};
+            .surface = {.restitution = 0.2F}};
         scene.bodies.push_back(body);
     }
     scene.bodies.push_back({.shape = {.halfExtents = {2.0F, 0.1F, 0.3F}},

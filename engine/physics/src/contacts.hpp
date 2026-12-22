@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+// Contact events (docs/physics.md §4). Jolt's callbacks come from many threads and stop when a body
+// falls asleep, so the touching pairs are kept here, sorted, and compared step by step.
+
+#include "jolt.hpp"
+
+#include <kagami/core/binary_io.hpp>
+#include <kagami/core/error.hpp>
+#include <kagami/core/guid.hpp>
+#include <kagami/physics/world.hpp>
+
+#include <cstdint>
+#include <mutex>
+#include <span>
+#include <utility>
+#include <vector>
+
+namespace kagami::physics {
+
+/// What contact events take from a BodyDesc.
+struct ContactBody {
+    std::uint64_t user = 0;
+    Guid material;
+    bool reports = false;
+};
+
+class Contacts final : public JPH::ContactListener {
+public:
+    /// Of the live body in `slot`.
+    void setBody(std::uint32_t slot, const ContactBody& body);
+
+    /// Call around PhysicsSystem::Update.
+    void beginStep(const JPH::PhysicsSystem& system, float seconds);
+    void endStep(const JPH::PhysicsSystem& system);
+
+    /// The events of the last step, sorted by (a, b).
+    [[nodiscard]] std::span<const ContactEvent> events() const noexcept { return events_; }
+
+    void clear() noexcept { events_.clear(); }
+    void write(BinaryWriter& out) const;
+    /// Fails `in` unless the events are those of a write().
+    [[nodiscard]] static std::vector<ContactEvent> read(BinaryReader& in);
+    void restore(std::vector<ContactEvent>&& events) noexcept { events_ = std::move(events); }
+
+    // Called by Jolt during the step, from several threads. The callbacks of one pair are
+    // serialized, in an order that does not depend on the threads.
+    void OnContactAdded(const JPH::Body& body1, const JPH::Body& body2,
+                        const JPH::ContactManifold& manifold,
+                        JPH::ContactSettings& settings) override {
+        record(body1, body2, manifold, settings);
+    }
+    void OnContactPersisted(const JPH::Body& body1, const JPH::Body& body2,
+                            const JPH::ContactManifold& manifold,
+                            JPH::ContactSettings& settings) override {
+        record(body1, body2, manifold, settings);
+    }
+
+private:
+    /// One manifold of a touching pair.
+    struct Record {
+        ContactEvent event;
+        float depth = 0.0F;
+        std::uint32_t subShapeA = 0;
+        std::uint32_t subShapeB = 0;
+        std::uint32_t order = 0;
+    };
+
+    void record(const JPH::Body& body1, const JPH::Body& body2,
+                const JPH::ContactManifold& manifold, const JPH::ContactSettings& settings);
+    [[nodiscard]] bool touched(std::uint64_t a, std::uint64_t b) const;
+
+    std::vector<ContactBody> bodies_; ///< By slot.
+    std::vector<ContactEvent> events_;
+    std::vector<bool> asleep_; ///< By event: neither body was active when the step began.
+    std::vector<ContactEvent> next_;
+    float seconds_ = 0.0F;
+    std::mutex mutex_; ///< Guards records_ during the step.
+    std::vector<Record> records_;
+};
+
+} // namespace kagami::physics

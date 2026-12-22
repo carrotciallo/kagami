@@ -26,7 +26,7 @@
 namespace kagami::runtime {
 
 /// Schema version for runtime records.
-inline constexpr std::uint32_t kSchemaVersion = 12U;
+inline constexpr std::uint32_t kSchemaVersion = 13U;
 
 /// Light::kind; lights emit along their local -Z, rect lights span local X/Y.
 // NOLINTNEXTLINE(performance-enum-size): schema enums are 4-byte fields
@@ -256,11 +256,11 @@ struct RigidBody {
     float angularDamping{0.05F}; ///< 1/s; dynamic bodies.
     float gravityFactor{1.0F}; ///< Times gravity; dynamic bodies.
     std::uint32_t lockedAxes{0U}; ///< Dynamic bodies: bits 0..2 lock translation along world X, Y, Z, bits 3..5 rotation about them; not all six.
-    std::uint32_t padding0{};
+    std::uint32_t padding{};
     Guid material{}; ///< Manifest GUID of a physics material that replaces friction and restitution; null is none. The materials of a collider's slots come first.
     Guid collider{}; ///< Manifest GUID of the cooked collider; shape Collider only.
     Vec3 shapeScale{Vec3{1.0F, 1.0F, 1.0F}}; ///< Scale of the collider about its origin, 0.001..1000; shape Collider only.
-    std::uint32_t padding1{};
+    std::uint32_t reportContacts{0U}; ///< 1: the contacts of this body are reported as events; 0: only those with sensors. A sensor always reports.
 };
 
 static_assert(std::is_trivially_copyable_v<RigidBody> && std::is_standard_layout_v<RigidBody>);
@@ -283,11 +283,11 @@ static_assert(offsetof(RigidBody, linearDamping) == 84);
 static_assert(offsetof(RigidBody, angularDamping) == 88);
 static_assert(offsetof(RigidBody, gravityFactor) == 92);
 static_assert(offsetof(RigidBody, lockedAxes) == 96);
-static_assert(offsetof(RigidBody, padding0) == 100);
+static_assert(offsetof(RigidBody, padding) == 100);
 static_assert(offsetof(RigidBody, material) == 104);
 static_assert(offsetof(RigidBody, collider) == 120);
 static_assert(offsetof(RigidBody, shapeScale) == 136);
-static_assert(offsetof(RigidBody, padding1) == 148);
+static_assert(offsetof(RigidBody, reportContacts) == 148);
 
 inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const RigidBody& value) {
     out.u32(static_cast<std::uint32_t>(value.motion));
@@ -311,6 +311,7 @@ inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const Rig
     out.u64(value.material.high); out.u64(value.material.low);
     out.u64(value.collider.high); out.u64(value.collider.low);
     out.f32(value.shapeScale.x); out.f32(value.shapeScale.y); out.f32(value.shapeScale.z);
+    out.u32(value.reportContacts);
 }
 
 inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] RigidBody& value) {
@@ -335,6 +336,7 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] RigidBody& 
     value.material.high = in.u64(); value.material.low = in.u64();
     value.collider.high = in.u64(); value.collider.low = in.u64();
     value.shapeScale.x = in.f32(); value.shapeScale.y = in.f32(); value.shapeScale.z = in.f32();
+    value.reportContacts = in.u32();
 }
 
 struct Character {
@@ -750,11 +752,11 @@ inline constexpr std::array<reflect::FieldInfo, 23> kRigidBodyFields{{
     {.name = "angularDamping", .kind = reflect::FieldKind::Float, .offset = 88, .size = 4, .count = 0},
     {.name = "gravityFactor", .kind = reflect::FieldKind::Float, .offset = 92, .size = 4, .count = 0},
     {.name = "lockedAxes", .kind = reflect::FieldKind::UInt32, .offset = 96, .size = 4, .count = 0},
-    {.name = "padding0", .kind = reflect::FieldKind::Padding, .offset = 100, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 100, .size = 4, .count = 0},
     {.name = "material", .kind = reflect::FieldKind::Guid, .offset = 104, .size = 16, .count = 0},
     {.name = "collider", .kind = reflect::FieldKind::Guid, .offset = 120, .size = 16, .count = 0},
     {.name = "shapeScale", .kind = reflect::FieldKind::Float3, .offset = 136, .size = 12, .count = 0},
-    {.name = "padding1", .kind = reflect::FieldKind::Padding, .offset = 148, .size = 4, .count = 0},
+    {.name = "reportContacts", .kind = reflect::FieldKind::UInt32, .offset = 148, .size = 4, .count = 0},
 }};
 inline constexpr reflect::TypeInfo kRigidBodyInfo{.name = "RigidBody", .size = 152, .alignment = 8, .fields = kRigidBodyFields};
 

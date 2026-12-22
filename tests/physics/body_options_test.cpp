@@ -103,7 +103,8 @@ TEST_CASE("sensors stop nothing and queries skip them") {
     add(world, {.shape = {.halfExtents = {2.0F, 0.5F, 2.0F}},
                 .motion = physics::Motion::Static,
                 .pose = {.position = {0.0, 2.0, 0.0}},
-                .role = physics::Role::Sensor});
+                .role = physics::Role::Sensor,
+                .user = 1});
     const auto body = add(world, ball({0.0, 4.0, 0.0}));
     const auto hit = world.castRay({1.0, 5.0, 0.0}, {0.0F, -1.0F, 0.0F}, 10.0);
     CHECK(hitHeight(hit) == doctest::Approx(0.0));

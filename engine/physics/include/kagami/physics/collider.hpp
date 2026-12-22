@@ -6,6 +6,7 @@
 // bodies and worlds share.
 
 #include <kagami/core/error.hpp>
+#include <kagami/core/guid.hpp>
 #include <kagami/core/math.hpp>
 
 #include <cstddef>
@@ -55,6 +56,7 @@ struct HullSource {
 struct Surface {
     float friction = 0.5F;
     float restitution = 0.0F;
+    Guid material; ///< Names the surface in contact events; null is none.
 };
 
 /// A loaded collider. Immutable; the bodies made from it share ownership of its shape.

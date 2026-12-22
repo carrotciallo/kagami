@@ -217,7 +217,7 @@ TEST_CASE("bodies that share a hull take their own density") {
     const physics::BodyDesc light{
         .shape = {.type = physics::ShapeType::Collider, .collider = &hull},
         .linearVelocity = {2.0F, 0.0F, 0.0F},
-        .restitution = 1.0F,
+        .surface = {.restitution = 1.0F},
         .density = 100.0F,
         .linearDamping = 0.0F};
     physics::BodyDesc heavy = light;
@@ -238,13 +238,13 @@ TEST_CASE("a mesh takes its surface per triangle, or the body's where a slot has
     const physics::Collider floor = load(cook(grid(40.0F, 8, 2), 2), slots);
     physics::World world = makeWorld();
     physics::BodyDesc ground = still(floor);
-    ground.friction = 1.0F;
+    ground.surface.friction = 1.0F;
     add(world, ground);
     const auto slide = [&world](double x) {
         return add(world, {.shape = {.halfExtents = {0.25F, 0.25F, 0.25F}},
                            .pose = {.position = {x, 0.26, -15.0}},
                            .linearVelocity = {0.0F, 0.0F, 4.0F},
-                           .friction = 1.0F,
+                           .surface = {.friction = 1.0F},
                            .linearDamping = 0.0F});
     };
     const auto ice = slide(-10.0);
@@ -265,7 +265,7 @@ TEST_CASE("P-edge: bodies cross the interior edges of a flat mesh as if it were 
             return add(world, {.shape = shape,
                                .pose = {.position = {x, 0.25, -12.0}},
                                .linearVelocity = {0.6F, 0.0F, 5.0F},
-                               .friction = 0.0F,
+                               .surface = {.friction = 0.0F},
                                .linearDamping = 0.0F});
         };
         const std::array moving{cross({.type = physics::ShapeType::Sphere, .radius = 0.25F}, -5.0),
