@@ -1,6 +1,6 @@
 # Kagami Engine — Delivery Roadmap
 
-Status: active · Last updated: 2026-12-16 · Revision 4 (Phase 4 Go approved; adds RT optics extensions & multimodal VLM self-verification gates)
+Status: active · Last updated: 2026-12-22 · Revision 4 (Phase 4 Go approved; adds RT optics extensions & multimodal VLM self-verification gates)
 
 This roadmap orders the work defined in [ARCHITECTURE_CHARTER.md](../ARCHITECTURE_CHARTER.md) into phases with measurable exit criteria. It is risk-driven: the earliest phases prove the assumptions the rest of the Charter depends on, and Phase 4 ([prototype.md](./prototype.md)) is an explicit go/no-go gate on the architecture itself.
 
@@ -279,6 +279,8 @@ A recorded LLM-driven session (Claude over stdio, `kagami_mirror0 --offscreen --
 
 **Dependencies**: approved 2026-12-15 — `liburing` (MIT option; only the library sources are built).
 
+**Progress (2026-12-22)**: B0–B4 are merged (instance culling, two-phase Hi-Z, cluster LOD, BLAS compaction and LODs, TLAS residency). Next is B5 (streaming); its `AsyncReader` platform part is in (#213). Two blockers for the B6 budget gate: Stress-7b needs about 1.2 GiB of acceleration structures against the 1 GiB cap of the 8 GB tier, and its flat emitter table exceeds the staging budget (#251; two-level prototype behind `--two-level-emitters`, #262).
+
 ---
 
 ## Phase 8 — Text & UI
@@ -300,7 +302,11 @@ A recorded LLM-driven session (Claude over stdio, `kagami_mirror0 --offscreen --
 **Dependencies**: approved 2026-12-15 — HarfBuzz `15.2.0` (Old MIT), SheenBidi `v3.0.0` (Apache-2.0), msdfgen `v1.13.1` core (MIT), Dear ImGui (MIT), and SIL OFL-1.1 for bundled fonts (AGENTS.md §3.4); libunibreak (zlib) approved 2026-12-16 for
 UAX #14 line breaking.
 
-**Progress (2026-12-15)**: text shaping and the glyph atlas are in `engine/render_2d`, CPU side. `shapeLine` splits one UTF-8 line into SheenBidi bidi runs, script runs and per-character font-fallback runs and shapes each with HarfBuzz into positioned glyphs in visual order. `GlyphAtlas` renders glyphs on demand from their `hb-draw` outlines with msdfgen into a shelf-packed RGBA8 page and reports dirty regions for upload. Bundled fonts: Noto Sans, Noto Sans Arabic, Noto Sans Hebrew, and Noto Sans SC subset to GB2312 level 1 (`assets/fonts`). Unit tests cover Latin, CJK fallback, Arabic joining and RTL order, mixed-direction lines, combining marks, invalid UTF-8, MSDF inside/outside and atlas packing. **Next**: the quad batcher and atlas upload, Stage 7/8 UI composition, line breaking, IME, retained UI, the Dear ImGui overlay.
+**Progress (2026-12-22)**: the CPU and platform halves of U1–U3 are in; nothing draws UI yet.
+- **Text (U1, CPU)**: `shapeLine` splits UTF-8 into SheenBidi bidi runs, script runs and font-fallback runs and shapes them with HarfBuzz. Paragraph layout adds libunibreak line breaking (#222). `GlyphAtlas` renders glyphs on demand from `hb-draw` outlines with msdfgen into a shelf-packed RGBA8 page and reports dirty regions for upload. Bundled fonts: Noto Sans, Noto Sans Arabic, Noto Sans Hebrew, and Noto Sans SC subset to GB2312 level 1 (`assets/fonts`).
+- **IME (U2)**: preedit and commit on Wayland (`text-input-v3`) and Win32 (IMM32) (#221), text fields (#240).
+- **Retained UI (U3, CPU)**: UI tree, layout and input routing in `render_2d` (#240); UI documents, bindings, string tables and UI-driven replay in `runtime` (#244).
+- **Next**: U0 (quad batcher, Stage 7/8 linear-light composition), the GPU half of U1 (atlas upload, MSDF quads), MCP `ui_describe`/`ui_activate`, U4 (Dear ImGui overlay), U5 (budget, VLM gate, audit).
 
 ---
 
