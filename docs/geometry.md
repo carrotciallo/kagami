@@ -672,7 +672,9 @@ It now tests what the engine promises everywhere, and `apps/mirror0/perf.hpp` ho
   the measurement. A new GPU is added by running the gate on it and recording its floor.
 - A GPU without a floor is too slow for the scene if it misses the frame budget only through frames
   at the minimum scale of 0.5. The gate says so and does not fail.
-- The A4 gate works the same way, at frame p50 ≤ 8 ms and 2 GiB.
+- The A4 gate works the same way, at frame p50 ≤ 8 ms and 2 GiB. B6 measured p50 7.8 ms at a mean
+  scale of 0.60 on the RX 7900 XT, with ReSTIR DI reusing reservoirs over time in every scene
+  (rendering.md §4.2); at a fixed 1080p, A4 takes 11.6 ms.
 
 ### Optional kernel cache reclaim after local GPU tests
 

@@ -42,18 +42,18 @@ struct PerfGate {
     std::string_view name;
     double frameBudgetMs = 0.0;
     double framePercentile = 0.5; ///< Of the GPU frame spans the frame budget applies to.
-    float controllerMs = 0.0F;    ///< Taau::frameBudgetMs: the budget less the frames' spread.
+    float controllerMs = 0.0F;    ///< Taau::frameBudgetMs: the budget less spread and queue gaps.
     double memoryBudgetBytes = 0.0;
     std::uint32_t minTriangles = 0;
     std::span<const ScaleFloor> floors;
 };
 /// docs/rendering.md §12, at High.
 inline constexpr std::array kA4Floors{
-    ScaleFloor{.vendorId = kAmd, .deviceId = kNavi31, .scale = 0.60}};
+    ScaleFloor{.vendorId = kAmd, .deviceId = kNavi31, .scale = 0.54}};
 inline constexpr PerfGate kA4Gate{.name = "A4",
                                   .frameBudgetMs = 8.0,
                                   .framePercentile = 0.5,
-                                  .controllerMs = 8.0F,
+                                  .controllerMs = 7.7F,
                                   .memoryBudgetBytes = 2.0 * 1024.0 * 1024.0 * 1024.0,
                                   .minTriangles = 1'500'000,
                                   .floors = kA4Floors};

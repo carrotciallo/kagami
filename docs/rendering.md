@@ -905,7 +905,7 @@ agreed within 0.02 ms. With ReSTIR GI reuse → without:
 
 The two reservoir histories were 111 MiB of the transient targets at that size (1405 → 1295 MiB).
 
-**Compare costs at a fixed scale.** A4 itself runs with an 8 ms frame budget (§7.3): a cheaper
+**Compare costs at a fixed scale.** A4 itself runs with a frame budget (§7.3): a cheaper
 pass raises the internal resolution and leaves the frame span where it was. This change moved the
 span from 7.15 to 7.11 ms and the internal size from 1456×816 to 1616×904.
 
@@ -1416,8 +1416,9 @@ How the jittered and unjittered matrices are used:
   - PI in log-scale units: error `½ ln(0.95 · budget / measured)` (cost follows scale²), gains
     0.8 and 0.2; the integral resets inside the band and on every extent change. The part of the
     frame that does not scale makes a step fall short, and the next window closes the rest.
-  - The budget is the caller's. A4 uses 8 ms; G-budget (geometry.md §9) uses 14.25 ms for a p95 of
-    16.6 ms.
+  - The budget is the caller's. It leaves room for the spread of the frames and for the gaps between
+    the queue's passes, which the frame span of the gates counts: A4 uses 7.7 ms for a median of
+    8 ms, G-budget (geometry.md §9) 14.25 ms for a p95 of 16.6 ms.
 - **Fixed scales**: `Taau` without a budget, as quality presets.
 
 **Gate T**: static views, and a moving 60-frame dolly, at each scale below, against a native
@@ -1441,7 +1442,7 @@ The controller gate (`runtime.gpu.perf`) is a 2000-frame camera random walk thro
 at 1440p, on every GPU: its budget, 70 % of the frame time at the nominal scale, scales with the
 GPU. It must make ≤ 6 scale changes per 60 frames. The p95 frame time must be ≤ 1.10 × budget,
 excluding frames pinned at 0.5. Phase 7b B6 measured at most 1 change per 60 frames and a p95 of
-5.13 ms against a 5.15 ms budget on the RX 7900 XT.
+5.61 ms against a 5.65 ms budget on the RX 7900 XT.
 
 ## 8. Geometry Features
 
