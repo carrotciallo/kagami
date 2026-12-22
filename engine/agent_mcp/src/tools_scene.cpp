@@ -6,6 +6,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <string>
 #include <system_error>
 
@@ -247,13 +248,31 @@ ToolOutput Session::step(const ToolCall& call) const {
     if (world.transactionOpen()) {
         return toolError("ticks pause while a transaction is open; commit or roll it back");
     }
+    Result<void> uiInput; // The first failure; later ticks still run.
+    const auto keep = [&uiInput](Result<void> result) {
+        if (!result && uiInput) {
+            uiInput = std::move(result);
+        }
+    };
     for (int i = 0; i < static_cast<int>(*ticks); ++i) {
+        if (targets_.ui != nullptr) {
+            // Everything queued is due: this host has no clock running between calls.
+            keep(targets_.ui->applyInput(world, *targets_.input,
+                                         std::numeric_limits<std::uint64_t>::max()));
+        }
         world.tick();
+    }
+    if (targets_.ui != nullptr) {
+        keep(targets_.ui->syncBindings(world));
     }
     const json::MutDoc doc = json::makeDoc();
     yyjson_mut_val* root = yyjson_mut_obj(doc.get());
     yyjson_mut_obj_add_uint(doc.get(), root, "tick", world.tickIndex());
     yyjson_mut_obj_add_uint(doc.get(), root, "script_errors", world.scriptErrors().size());
+    if (!uiInput) {
+        const std::string& message = uiInput.error().message;
+        yyjson_mut_obj_add_strncpy(doc.get(), root, "ui_error", message.data(), message.size());
+    }
     return toolResult(doc.get(), root);
 }
 

@@ -29,6 +29,10 @@ public:
     bool push(ActionMapper& mapper, const platform::WindowEvent& event);
     bool push(ActionMapper& mapper, const platform::GamepadEvent& event);
 
+    /// Activates node `id` (UiTree::activate) for tools. Its events apply in the next applyInput(),
+    /// after the input already pending.
+    [[nodiscard]] Result<void> activate(std::string_view id);
+
     /// Use the same action map supplied to load. Run before World::tick at the same
     /// input-clock boundary as ActionMapper::sample.
     /// Applies canonical World commands (including the sampled action state), not UI events.

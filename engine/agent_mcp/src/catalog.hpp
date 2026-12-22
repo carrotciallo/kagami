@@ -38,6 +38,8 @@ enum class Handler : std::uint8_t {
     LoadScript,
     ScriptErrors,
     Step,
+    DescribeUi,
+    ActivateUi,
 };
 
 struct Tool {

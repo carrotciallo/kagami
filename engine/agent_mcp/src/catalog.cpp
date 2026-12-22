@@ -108,6 +108,15 @@ constexpr std::string_view kPoint =
          "whose simulation does not advance on its own, such as an offscreen viewer. Refused "
          "while a transaction is open, since ticks pause then.",
          ""},
+        {"ui_describe", Capability::Perception, Handler::DescribeUi,
+         "The live UI: its nodes in document order with id, parent, kind, text, value, whether "
+         "they are visible, and their rect [x, y, width, height] in framebuffer pixels, plus the "
+         "focused node. Password text is never returned.",
+         kNoArguments},
+        {"ui_activate", Capability::SceneEdit, Handler::ActivateUi,
+         "Focus and press a visible UI node by id: click a button, flip a toggle or submit a text "
+         "field. Its actions and scripts run at the next simulation tick.",
+         ""},
         {"view_pick", Capability::Perception, Handler::Pick,
          "Pick at normalized view coordinates (u right, v down, both in [0,1]). Returns entity "
          "id, material id and the absolute world position in meters.",
@@ -177,6 +186,11 @@ constexpr std::string_view kPoint =
     }
     if (name == "sim_step") {
         return object(R"("ticks")", R"("ticks":{"type":"integer","minimum":1,"maximum":600})");
+    }
+    if (name == "ui_activate") {
+        return object(
+            R"("id")",
+            R"("id":{"type":"string","minLength":1,"description":"Node id from ui_describe"})");
     }
     KAGAMI_ASSERT(name == "view_pick", "tool without an envelope");
     return object(

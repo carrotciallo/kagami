@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "ui_internal.hpp"
 
+#include <kagami/core/error.hpp>
+
 #include <algorithm>
+#include <format>
 #include <limits>
 
 namespace kagami::render_2d {
@@ -386,6 +389,26 @@ bool UiTree::gamepad(platform::GamepadButton button) {
     default:
         return false;
     }
+}
+
+Result<void> UiTree::activate(UiNodeId id) {
+    const auto* node = impl_->nodes.get(id);
+    if (node == nullptr) {
+        return makeError(ErrorCode::InvalidArgument, "no such UI node");
+    }
+    const auto kind = node->desc.kind;
+    if (kind != UiKind::Button && kind != UiKind::Toggle && kind != UiKind::TextField) {
+        return makeError(
+            ErrorCode::InvalidArgument,
+            std::format("UI node '{}' is not a button, toggle or text field", node->desc.id));
+    }
+    if (!visible(id)) {
+        return makeError(ErrorCode::InvalidArgument,
+                         std::format("UI node '{}' is not visible", node->desc.id));
+    }
+    impl_->setFocus(id);
+    impl_->activate(id);
+    return {};
 }
 
 } // namespace kagami::render_2d

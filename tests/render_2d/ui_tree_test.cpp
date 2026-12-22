@@ -217,3 +217,45 @@ TEST_CASE("UI text fields scroll to keep the caret inside their box") {
     }
     CHECK(caret().y == 10);
 }
+
+TEST_CASE("UI activation presses only visible nodes and walks in document order") {
+    const ui::FontLibrary fonts;
+    ui::UiTree tree(fonts, {}, 12);
+    const auto root = tree.add({}, {.id = "root"}).value();
+    const auto list =
+        tree.add(root, {.kind = ui::UiKind::List, .id = "list", .height = 24, .rowHeight = 12})
+            .value();
+    const auto toggle = tree.add(list, box("toggle", 40, 12, ui::UiKind::Toggle)).value();
+    const auto button = tree.add(list, box("button", 40, 12, ui::UiKind::Button)).value();
+    for (int i = 0; i < 6; ++i) {
+        REQUIRE(tree.add(list, box(std::to_string(i), 40, 12, ui::UiKind::Button)));
+    }
+    const auto slider = tree.add(root, box("slider", 40, 12, ui::UiKind::Slider)).value();
+    const auto order = tree.nodes();
+    REQUIRE(order.size() == 11);
+    CHECK(order[1] == list);
+    CHECK(order[2] == toggle);
+    CHECK(order.back() == slider);
+    CHECK(tree.parent(toggle) == list);
+    CHECK_FALSE(tree.parent(root).isValid());
+
+    CHECK_FALSE(tree.activate(toggle)); // No layout yet, so nothing shows.
+    tree.layout({100, 100, 1});
+    CHECK_FALSE(tree.activate({}));
+    CHECK_FALSE(tree.activate(slider));
+    CHECK_FALSE(tree.visible(tree.find("5")));
+    CHECK_FALSE(tree.activate(tree.find("5")));
+    CHECK_FALSE(tree.focused().isValid());
+    CHECK(tree.takeEvents().empty());
+
+    CHECK(tree.activate(toggle));
+    CHECK(tree.describe(toggle)->value == 1.0F);
+    CHECK(tree.activate(button));
+    CHECK(tree.focused() == button);
+    const auto events = tree.takeEvents();
+    REQUIRE(events.size() == 5); // focus, change, blur, focus, activate
+    CHECK(events[1].kind == ui::UiEventKind::ValueChanged);
+    CHECK(events[1].id == "toggle");
+    CHECK(events[4].kind == ui::UiEventKind::Activate);
+    CHECK(events[4].id == "button");
+}
