@@ -892,9 +892,9 @@ accumulation. No sample is reused across frames or pixels.
   Part of the metals gain is the higher radiance cap, and part of night's the longer variance divisor
   (§6.2). Mirror-0's seams improved while warming up
   (RMSE 5.5 → 4.6 at frame 4) and lost a little at frame 128 (2.02 → 2.18). Costs are in §5.2.2.
-- Known limitation (#184, accepted at the Phase 7a close): short bright dashes remain along
-  ceiling–wall creases. Their source is input variance: crease pixels see bimodal hits, the
-  adjacent surface a few centimetres away against the far room.
+- Creases have high input variance: their pixels see bimodal hits, the adjacent surface a few
+  centimetres away against the far room. It showed as short bright dashes along ceiling–wall
+  creases (#184) until the three-signal denoiser; §15 has the remaining offset.
 
 ### 5.2.1 Sparse GI rates (quality tier)
 
@@ -1096,7 +1096,7 @@ from cancelling two rounded values.
      (crease P95 +6.17 / +4.61 / +4.89 %). The unguided crease gain came from mixing the dark
      crease pixel with brighter neighbors, the same mixing that crosses shadow edges; looser
      guides (slack up to 0.5, hard cut-offs, hit-distance classes) did not recover it without
-     failing the two gates. #184 stays open for the crease bias.
+     failing the two gates.
    - **Diffuse**: reproject with surface motion.
      - A bilinear tap is valid if:
        - the plane distance `|n_prev · (p − p_prev)| < 0.01 · depth` (positions rebased by
@@ -2439,8 +2439,7 @@ The second batch covers views 2, 10, 11, 13 and the bloom, flare and tilt-shift 
   the glass spheres, at dusk) needs it, and its Converge reference has no particles, because
   Converge frames do not draw them. Particles behind glass vanish rather than refract, because
   refraction rays do not see particles.
-- View 12 is the default Mirror-0 scene (`kagami_mirror0 --capture <out>`). Its Temporal capture
-  shows mottled seams along the wall corners that the Converge reference does not have.
+- View 12 is the default Mirror-0 scene (`kagami_mirror0 --capture <out>`).
 - View 14 (`gallery_sss_decals`) puts three procmesh subsurface objects (`"subsurfaceRadius"`)
   in front of a white wall under a low sun from behind and to the right: a wax pillar candle
   (10 / 7 / 4 mm) with an emissive flame, a flattened green jade pebble (3 / 10 / 5 mm) and a
@@ -2472,9 +2471,11 @@ not fail on these. They stay open as issues:
 - View 14 (`gallery_sss_decals`): denoiser blotches on the candle and the marble sphere.
 - #58: in the M6 glass view, opaque surfaces read 4–9 % under Converge. Most of the gap is
   indirect light in the glass shadows. It is a luminance offset, not a visible defect.
-- #184: short bright dashes along Mirror-0's ceiling–wall creases (§5.2).
-- #219: low-frequency mottling on the anisotropic spheres (view 6) and a darker, blotchy
-  radiance-cache term at mirror hits (`gallery_sunset`).
+- #184, resolved by the three-signal denoiser (measured 2026-12-23): short bright dashes along
+  Mirror-0's ceiling–wall creases. A smooth +1.5 % offset remains on the crease rows.
+- #219: the mottling on the anisotropic spheres (view 6) and the blotches at mirror hits
+  (`gallery_sunset`) are gone. Mirror hits still read darker than Converge near the floor contact
+  (57 against 66 SDR).
 - #163, #154: NVIDIA-only (Converge darker than on RADV; GPU-AV hang on the task/mesh pipeline).
   These belong to Phase 10a hardware parity.
 - HDR presets: offscreen capture is SDR only, so the HDR DRT presets are checked by the §10 tests
