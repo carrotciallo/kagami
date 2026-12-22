@@ -11,7 +11,7 @@ An experimental cross-platform 3D game engine (HD-2D planned for engine v2) writ
 
 ### Current Capabilities
 
-- **Ray-traced Vulkan 1.4 renderer**: Mesh-shaded Visibility Buffer, ReSTIR DI/GI with a world-space radiance cache, specular GI, split-signal denoising, TAAU & dynamic resolution, extended BRDFs & RT refraction, physical sky, froxel fog (up to Ultra grid), and linear `Rec.2020` HDR (ACES 2.0 / AgX / scRGB / HDR10).
+- **Ray-traced Vulkan 1.4 renderer**: Mesh-shaded Visibility Buffer, ReSTIR DI, path-traced GI with a world-space radiance cache, specular GI, split-signal denoising, TAAU & dynamic resolution, extended BRDFs & RT refraction, physical sky, froxel fog (up to Ultra grid), and linear `Rec.2020` HDR (ACES 2.0 / AgX / scRGB / HDR10).
 - **Deterministic simulation & scripting**: Schema-driven archetype ECS, offline asset cooker with hot reload, double-precision cross-platform deterministic Jolt 3D physics with structural rollback and replay, sandboxed Luau scripting, and action-mapped input with gamepad backends.
 - **Agent-native MCP control plane**: Schema-generated, capability-scoped JSON-RPC tools over stdio, frame-boundary scene transactions, physics-validated semantic layout, and luminance perception.
 - **Text & 2D foundation (Phase 8 in progress)**: HarfBuzz + SheenBidi text shaping and an on-demand MSDF glyph atlas in `engine/render_2d`.
@@ -30,7 +30,7 @@ An experimental cross-platform 3D game engine (HD-2D planned for engine v2) writ
 | **5a — Schema, ECS & Cooker** | Schema-driven ECS, offline cooker, cooked asset formats, manifest-based runtime loading, and model hot reload | Done |
 | **5b — Tier 1 Physics & Replay** | Jolt (double precision, cross-platform deterministic) on the core job system, `CharacterVirtual`, ECS-driven structural rollback, 10-minute 3-run determinism gate | Done |
 | **6 — MCP v1 & Scripting** | Schema-generated capability-scoped MCP tools, physics-validated semantic layout, luminance perception, sandboxed Luau host, action-mapped input & gamepads | Done |
-| **7a — Lighting, Denoise, TAAU & HDR** | ReSTIR DI/GI + radiance cache, specular GI, split-signal denoiser, TAAU & dynamic resolution, extended BRDFs & refraction, physical sky & froxel fog, scRGB & AgX, optical gallery VLM gate ([M0–M9](./docs/rendering.md#13-milestones)) | Done (2026-12-16; limitations in [roadmap](./docs/roadmap.md)) |
+| **7a — Lighting, Denoise, TAAU & HDR** | ReSTIR DI, ray-traced GI + radiance cache, specular GI, split-signal denoiser, TAAU & dynamic resolution, extended BRDFs & refraction, physical sky & froxel fog, scRGB & AgX, optical gallery VLM gate ([M0–M9](./docs/rendering.md#13-milestones)) | Done (2026-12-16; limitations in [roadmap](./docs/roadmap.md)) |
 | **7b — Culling, Cluster LOD & Streaming** | Two-phase occlusion culling, cluster LOD, TLAS residency, async asset streaming ([docs/geometry.md](./docs/geometry.md)) | In progress (B0–B4 landed: Stress-7b, GPU instance culling, two-phase Hi-Z occlusion, cluster LOD with the raster/RT offset, BLAS compaction, BLAS LODs and distance-only TLAS residency; B5 streaming next) |
 | **8–10b — UI, Animation, Audio, Export** | CJK text & retained UI, GPU skinning, Steam Audio, gameplay foundations, Windows parity & standalone export | Planned |
 | **11 — Showcase Game** | "Prism Atelier" ([RFC 0004](./docs/rfc/0004-showcase-game.md)): diorama light-routing puzzle game with time-loop echoes, exportable as standalone Windows & Linux builds | Planned |

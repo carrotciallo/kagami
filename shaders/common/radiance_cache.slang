@@ -2,7 +2,7 @@
 // World-space radiance cache (docs/rendering.md §5.1, Charter §10.1(a)): the indirect diffuse
 // reflected radiance of world-stable cells, keyed by level of detail and normal axis, in an
 // open-addressed table of kCacheSlots slots. Training paths (shaders/cache.slang) add to a staging
-// buffer that cache_resolve folds into the table; ReSTIR GI and specular rays terminate in it.
+// buffer that cache_resolve folds into the table; GI and specular rays terminate in it.
 
 import "kagami/shader_lib/scene.slang";
 import "kagami/shader_lib/passes.slang";

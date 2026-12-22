@@ -466,15 +466,12 @@ void Renderer::Impl::commitHistories(Accumulation accumulation) {
         atmosphere.written = atmosphere.frame;
     }
     diHistory[out].written = diHistory[out].written || !converge;
-    giHistory[out].written = giHistory[out].written || !converge;
     cacheWritten = cacheWritten || !converge;
     diHistoryValid = !converge;
     diHistoryRebuilds = emitterTable.rebuilds;
     lightingChanged = frameLighting != historyLighting;
     historyLighting = frameLighting;
     lastAccumulation = accumulation;
-    historyGiRate = giRate;
-    prevGiPhase = giPhase;
     ++giPhase;
     historyParity = out;
 }
@@ -515,9 +512,7 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     // The shader flags are 32-bit integers.
     diTemporal =
         static_cast<std::uint32_t>(reuseLighting && emitterTable.rebuilds == diHistoryRebuilds);
-    // A GI history of another rate holds reservoirs of other cells (§5.2.1).
     giRate = frame.giRate;
-    giTemporal = static_cast<std::uint32_t>(reuseLighting && giRate == historyGiRate);
     // Restart both filters on a discrete lighting step (D-b). Keeping TAAU's old output
     // reintroduces the lag even if the denoiser restarts. Preserve both for animated lights.
     const bool lightingStep = !sameLighting && !lightingChanged;

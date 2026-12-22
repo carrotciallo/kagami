@@ -21,7 +21,7 @@ import "common/geometry.slang";
 import "common/lighting.slang";
 import "common/random.slang";
 import "common/restir_di.slang";
-import "common/restir_gi.slang";
+import "common/indirect.slang";
 import "common/sampling.slang";
 import "common/trace.slang";
 

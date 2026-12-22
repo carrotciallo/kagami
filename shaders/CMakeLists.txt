@@ -3,7 +3,7 @@
 # ${CMAKE_CURRENT_BINARY_DIR}/spirv, which callers pass to kagami::renderer::RendererDesc.
 
 # Only the six BSDF-heavy passes get a second material class (docs/rendering.md §3.1).
-set(_lighting di_candidates.slang di_reuse.slang cache.slang gi_trace.slang gi_reuse.slang spec_trace.slang)
+set(_lighting di_candidates.slang di_reuse.slang cache.slang gi_trace.slang gi_upsample.slang spec_trace.slang)
 kagami_add_slang_spirv(kagami_base_lighting
     SOURCES ${_lighting}
     LINK common/base.slang

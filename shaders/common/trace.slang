@@ -62,10 +62,9 @@ bool traceClosest(FrameConstants* frame, RayDesc ray, uint mask, float lod, out 
     return true;
 }
 
-// The instance that blocks the segment from `origin` along `direction` up to `distance` among the
-// instances in `mask` (the first one found), or kInvalidInstance when nothing does. Cut-out texels
-// are tested at mip 0.
-uint segmentBlocker(FrameConstants* frame, float3 origin, float3 direction, float distance, uint mask)
+// Whether no instance in `mask` blocks the segment from `origin` along `direction` up to
+// `distance`. Cut-out texels are tested at mip 0.
+bool segmentClear(FrameConstants* frame, float3 origin, float3 direction, float distance, uint mask)
 {
     RayDesc ray;
     ray.Origin = origin;
@@ -83,12 +82,7 @@ uint segmentBlocker(FrameConstants* frame, float3 origin, float3 direction, floa
             query.CommitNonOpaqueTriangleHit();
         }
     }
-    return query.CommittedStatus() == COMMITTED_NOTHING ? kInvalidInstance : query.CommittedInstanceID();
-}
-
-bool segmentClear(FrameConstants* frame, float3 origin, float3 direction, float distance, uint mask)
-{
-    return segmentBlocker(frame, origin, direction, distance, mask) == kInvalidInstance;
+    return query.CommittedStatus() == COMMITTED_NOTHING;
 }
 
 // Whether `instance` (possibly kInvalidInstance) moved since the previous frame.

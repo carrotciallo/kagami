@@ -32,11 +32,9 @@ struct LightingPipelines {
     /// Frames with transmissive instances: gi_trace_glass over the pixels gi_trace queued.
     rhi::PipelineHandle giTraceGlass;
     rhi::PipelineHandle giTraceSparseGlass; ///< The same over queued sparse cells.
-    rhi::PipelineHandle giReuse;
     rhi::PipelineHandle specTrace;
     /// GiRate::Checkerboard and Quarter (docs/rendering.md §5.2.1).
     rhi::PipelineHandle giTraceSparse;
-    rhi::PipelineHandle giReuseSparse;
     rhi::PipelineHandle giUpsample;
 };
 
@@ -103,7 +101,7 @@ struct Pipelines {
     rhi::PipelineHandle motionBlur;
     rhi::PipelineHandle motionResolve;
 
-    [[nodiscard]] std::array<rhi::PipelineHandle, 76> all() const {
+    [[nodiscard]] std::array<rhi::PipelineHandle, 72> all() const {
         return {visbuffer,
                 visbufferMasked,
                 instanceCull,
@@ -124,19 +122,15 @@ struct Pipelines {
                 base.diReuse,
                 base.cacheUpdate,
                 base.giTrace,
-                base.giReuse,
                 base.specTrace,
                 base.giTraceSparse,
-                base.giReuseSparse,
                 base.giUpsample,
                 extended.diCandidates,
                 extended.diReuse,
                 extended.cacheUpdate,
                 extended.giTrace,
-                extended.giReuse,
                 extended.specTrace,
                 extended.giTraceSparse,
-                extended.giReuseSparse,
                 extended.giUpsample,
                 cacheResolve,
                 cacheUpdateGlass,
@@ -214,10 +208,7 @@ struct FrameIds {
     rg::BufferId diHistoryOut;  ///< gpu::DiHistory per pixel, this frame.
     rg::BufferId diTiles;       ///< gpu::DiTileSample[kDiTileCount * kDiTileSize], this frame.
     rg::BufferId diReservoirs;  ///< gpu::DiReservoir per pixel: initial plus temporal.
-    rg::BufferId giHistoryIn;   ///< gpu::GiReservoir per pixel (per cell), previous frame.
-    rg::BufferId giHistoryOut;  ///< gpu::GiReservoir per pixel (per cell), this frame.
-    rg::BufferId giReservoirs;  ///< gpu::GiReservoir per pixel (per cell): initial plus temporal.
-    rg::BufferId giMisses;      ///< gpu::GiMiss per cell (sparse GiRate only).
+    rg::BufferId giSamples;     ///< gpu::GiSample per cell (sparse GiRate only).
     rg::BufferId giGlassArgs;   ///< gi_trace_glass dispatch (GiTraceParams::glassArgs).
     rg::BufferId giGlassQueue;  ///< Pixels for gi_trace_glass (GiTraceParams::glassQueue).
     rg::BufferId radianceCache; ///< gpu::CacheSlot[kCacheSlots].
@@ -399,7 +390,6 @@ struct Renderer::Impl {
 
     std::array<FrameSlot, rhi::kFramesInFlight> slots{};
     std::array<HistoryBuffer, 2> diHistory{}; ///< gpu::DiHistory per pixel, ping-pong.
-    std::array<HistoryBuffer, 2> giHistory{}; ///< gpu::GiReservoir per pixel, ping-pong.
     /// diHistory[historyParity] holds the previous frame's reservoirs when diHistoryValid and
     /// emitterTable.rebuilds == diHistoryRebuilds (a Converge frame or a resize invalidates it).
     std::uint64_t diHistoryRebuilds = 0;
@@ -487,9 +477,8 @@ struct Renderer::Impl {
     bool movingInstances = false; ///< Some instance carries gpu::kInstanceMoving.
     /// FrameDesc::subsurface and some instance's material has gpu::kMaterialSubsurface (§14).
     bool subsurfacePass = false;
-    /// GI sampling rate of this frame and of the frame that wrote the GI history (§5.2.1).
+    /// GI sampling rate of this frame (§5.2.1).
     GiRate giRate = GiRate::Full;
-    GiRate historyGiRate = GiRate::Full;
     /// The particles draw after the first `particleOrder` translucentDraws: their centroid sorts
     /// among the instances like one more instance.
     std::size_t particleOrder = 0;
@@ -512,13 +501,8 @@ struct Renderer::Impl {
     // Per-frame push constants, written while declaring and read by pass callbacks.
     gpu::AccumulateParams accumulateMode{};
     std::uint32_t diTemporal = 0;
-    /// The GI history and the DI history's surfaces hold the previous frame (no emitter-table
-    /// condition: GI samples are positions, not light ids).
-    std::uint32_t giTemporal = 0;
-    /// Rotating receiver phase of this frame and of the frame that wrote the GI history
-    /// (§5.2.1); it advances every frame. The rates are giRate and historyGiRate.
+    /// Rotating receiver phase of the sparse GI rates (§5.2.1); it advances every frame.
     std::uint32_t giPhase = 0;
-    std::uint32_t prevGiPhase = 0;
     std::uint32_t view = gpu::kViewLit;
     gpu::EncodeParams encode{};
     gpu::DofParams dof{};               ///< Slots filled per pass.
@@ -680,10 +664,10 @@ private:
     void declareLighting(bool reference);
     /// ReSTIR DI (restir_di.cpp): adds direct lighting to `ids.signals`.
     void declareDirectLighting();
-    /// Radiance cache, ReSTIR GI and specular rays (restir_gi.cpp): add to `ids.signals`.
+    /// Radiance cache, GI and specular rays (indirect.cpp): add to `ids.signals`.
     void declareIndirectLighting();
-    void declareGiFull();   ///< gi_trace and gi_reuse per pixel (GiRate::Full).
-    void declareGiSparse(); ///< gi_trace, gi_reuse and gi_upsample (§5.2.1).
+    void declareGiFull();                          ///< gi_trace per pixel (GiRate::Full).
+    void declareGiSparse();                        ///< gi_trace per cell and gi_upsample (§5.2.1).
     void declareGlassQueue(std::uint64_t entries); ///< gi_trace_glass queue of pixels or cells.
     /// Mean and Converge: 1/N history and the Mirror-0 spatial pass, writing `ids.radiance`.
     void declareAccumulation(const FrameDesc& frame);

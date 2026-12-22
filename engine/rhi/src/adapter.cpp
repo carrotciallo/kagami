@@ -266,7 +266,7 @@ profileChecks(const LimitsChain& limits, const FeatureChain& features,
              gpu::kMaxSampledTextures + gpu::kMaxSamplers + (2 * gpu::kMaxStorageTextures) +
                  (2 * gpu::kMaxTextures3D) + gpu::kMaxAccelerationStructures},
         {"timestampComputeAndGraphics", core.timestampComputeAndGraphics != VK_FALSE},
-        // gi_trace's boiling filter reduces over the subgroup (docs/rendering.md §5.2).
+        // gi_trace's firefly filter reduces over the subgroup (docs/rendering.md §5.2).
         {"compute subgroup ballot + arithmetic",
          (limits.v11.subgroupSupportedStages & VK_SHADER_STAGE_COMPUTE_BIT) != 0 &&
              (limits.v11.subgroupSupportedOperations & kSubgroupOps) == kSubgroupOps},
