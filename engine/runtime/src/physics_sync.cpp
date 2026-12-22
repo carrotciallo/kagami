@@ -23,19 +23,29 @@ constexpr float kMinSize = 1e-3F;
 constexpr float kMaxSize = 1e4F;
 constexpr float kMinDensity = 1e-2F;
 constexpr float kMaxDensity = 1e5F;
+/// Friction, damping (1/s) and gravity factors, and speeds of characters (m/s), beyond which the
+/// arithmetic of a step might overflow.
+constexpr float kMaxFactor = 1e3F;
 
 [[nodiscard]] bool size(float value) noexcept {
     return value >= kMinSize && value <= kMaxSize; // False for NaN.
 }
 
-/// Finite position and a normalized rotation. Commands and scene loading normalize
+[[nodiscard]] bool factor(float value) noexcept {
+    return value >= 0.0F && value <= kMaxFactor; // False for NaN.
+}
+
+[[nodiscard]] bool within(const Vec3& v, float limit) noexcept {
+    return std::abs(v.x) <= limit && std::abs(v.y) <= limit && std::abs(v.z) <= limit;
+}
+
+/// A position in range and a normalized rotation. Commands and scene loading normalize
 /// placements, so anything else is damaged input.
 [[nodiscard]] bool placed(const Transform& transform) noexcept {
     const Vec3d& p = transform.position;
     const Quat& q = transform.rotation;
     const float lengthSq = (q.x * q.x) + (q.y * q.y) + (q.z * q.z) + (q.w * q.w);
-    return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z) &&
-           std::abs(lengthSq - 1.0F) <= 1e-5F; // False for NaN.
+    return inWorld(p) && std::abs(lengthSq - 1.0F) <= 1e-5F; // False for NaN.
 }
 
 [[nodiscard]] bool finite(const Vec3& v) noexcept {
@@ -67,11 +77,11 @@ constexpr std::uint32_t kAllAxes = 0x3FU;
         return makeError(ErrorCode::InvalidArgument,
                          "lockedAxes needs a Dynamic body and leaves one of bits 0 to 5 free");
     }
-    if (!(body.linearDamping >= 0.0F) || !std::isfinite(body.linearDamping) ||
-        !(body.angularDamping >= 0.0F) || !std::isfinite(body.angularDamping) ||
-        !std::isfinite(body.gravityFactor)) {
+    if (!factor(body.linearDamping) || !factor(body.angularDamping) ||
+        !factor(std::abs(body.gravityFactor))) {
         return makeError(ErrorCode::InvalidArgument,
-                         "rigid body needs damping >= 0 and a finite gravityFactor");
+                         "rigid body needs damping in [0, 1000] and gravityFactor in "
+                         "[-1000, 1000]");
     }
     return {};
 }
@@ -209,19 +219,19 @@ Result<void> validateRigidBody(const RigidBody& body) {
             ErrorCode::InvalidArgument,
             std::format("rigid body shape sizes must be in [{}, {}] m", kMinSize, kMaxSize));
     }
-    if (!std::isfinite(body.friction) || body.friction < 0.0F || !std::isfinite(body.restitution) ||
-        body.restitution < 0.0F || body.restitution > 1.0F || !(body.density >= kMinDensity) ||
-        !(body.density <= kMaxDensity)) {
-        return makeError(ErrorCode::InvalidArgument,
-                         std::format("rigid body needs friction >= 0, restitution in [0, 1] and "
-                                     "density in [{}, {}] kg/m^3",
-                                     kMinDensity, kMaxDensity));
+    if (!factor(body.friction) || !(body.restitution >= 0.0F) || !(body.restitution <= 1.0F) ||
+        !(body.density >= kMinDensity) || !(body.density <= kMaxDensity)) {
+        return makeError(
+            ErrorCode::InvalidArgument,
+            std::format("rigid body needs friction in [0, 1000], restitution in [0, 1] and "
+                        "density in [{}, {}] kg/m^3",
+                        kMinDensity, kMaxDensity));
     }
     const Quat& q = body.offsetRotation;
     const float lengthSq = (q.x * q.x) + (q.y * q.y) + (q.z * q.z) + (q.w * q.w);
-    if (!finite(body.offset) || !(std::abs(lengthSq - 1.0F) <= 1e-4F)) {
+    if (!within(body.offset, kMaxSize) || !(std::abs(lengthSq - 1.0F) <= 1e-4F)) {
         return makeError(ErrorCode::InvalidArgument,
-                         "rigid body needs a finite offset and a unit offsetRotation");
+                         "rigid body needs an offset up to 10 km and a unit offsetRotation");
     }
     if (auto groups = validateGroups(body.groups, body.collidesWith); !groups) {
         return groups;
@@ -270,10 +280,10 @@ Result<void> validateCharacter(const Character& character) {
 }
 
 Result<void> validateCharacterInput(const CharacterInput& input) {
-    if (!finite(input.velocity) || !finite(input.facing) || !std::isfinite(input.jumpSpeed) ||
-        input.jumpSpeed < 0.0F) {
+    if (!within(input.velocity, kMaxFactor) || !finite(input.facing) || !factor(input.jumpSpeed)) {
         return makeError(ErrorCode::InvalidArgument,
-                         "character input needs a finite velocity and facing and jumpSpeed >= 0");
+                         "character input needs a velocity up to 1000 m/s, a finite facing and "
+                         "jumpSpeed in [0, 1000] m/s");
     }
     if (input.halfHeight != 0.0F && !size(input.halfHeight)) {
         return makeError(
@@ -557,6 +567,29 @@ void savePhysics(const EntityPhysics& physics, BinaryWriter& out) {
     physics.world.saveState(out);
 }
 
+namespace {
+
+/// Loads the materials of the last contacts, whose bodies may be gone: scripts read their surfaces.
+[[nodiscard]] Result<void> loadSurfaces(const EntityPhysics& physics) {
+    for (const physics::ContactEvent& event : physics.world.contacts()) {
+        for (const Guid& material : {event.materialA, event.materialB}) {
+            if (material.isNull()) {
+                continue;
+            }
+            if (physics.collision == nullptr) {
+                return makeError(ErrorCode::InvalidArgument,
+                                 "a contact names a physics material without a collision library");
+            }
+            if (const auto loaded = physics.collision->material(material); !loaded) {
+                return std::unexpected(loaded.error());
+            }
+        }
+    }
+    return {};
+}
+
+} // namespace
+
 Result<void> restorePhysics(EntityPhysics& physics, const Registry& registry,
                             std::span<const std::byte> saved) {
     const auto malformed = [] {
@@ -604,7 +637,10 @@ Result<void> restorePhysics(EntityPhysics& physics, const Registry& registry,
         return malformed();
     }
     syncJoints(physics, registry);
-    return physics.world.restoreState(in.bytes(in.remaining()));
+    if (auto restored = physics.world.restoreState(in.bytes(in.remaining())); !restored) {
+        return restored;
+    }
+    return loadSurfaces(physics);
 }
 
 void stepPhysics(EntityPhysics& physics, Registry& registry, float seconds,

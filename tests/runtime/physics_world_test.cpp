@@ -235,12 +235,19 @@ TEST_CASE("invalid physics input is rejected without side effects") {
          {RigidBody{.groups = 1U << 15U}, RigidBody{.collidesWith = 0xFFFFFFFFU},
           RigidBody{.offsetRotation = {0.0F, 0.0F, 0.0F, 2.0F}}, RigidBody{.linearDamping = -1.0F},
           RigidBody{.gravityFactor = std::numeric_limits<float>::infinity()},
+          RigidBody{.gravityFactor = -1e38F}, RigidBody{.angularDamping = 1e38F},
+          RigidBody{.offset = {0.0F, 1e16F, 0.0F}}, RigidBody{.friction = 1e38F},
           RigidBody{.lockedAxes = 0x3F}, RigidBody{.lockedAxes = 0x40},
           RigidBody{.role = BodyRole::Sensor},
           RigidBody{.motion = MotionType::Static, .sweep = SweepMode::Linear},
           RigidBody{.motion = MotionType::Kinematic, .lockedAxes = 1}}) {
         CHECK_FALSE(world.apply(SetRigidBody{.entity = floor, .body = body}));
     }
+    // Beyond what the broad phase can hold.
+    CHECK_FALSE(world.apply(box({1e16, 0.0, 0.0})).has_value());
+    CHECK_FALSE(world.apply(walker({0.0, 0.0, -1e16})).has_value());
+    CHECK_FALSE(
+        world.apply(SetTransform{.entity = floor, .transform = {.position = {0.0, 1e16, 0.0}}}));
     SpawnEntity badGroups = walker({});
     badGroups.character = Character{.groups = 1U << 15U};
     CHECK_FALSE(world.apply(badGroups).has_value());

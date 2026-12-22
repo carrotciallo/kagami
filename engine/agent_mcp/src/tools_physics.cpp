@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdint>
 #include <format>
+#include <initializer_list>
 #include <optional>
 #include <string_view>
 #include <utility>
@@ -39,6 +40,25 @@ constexpr std::size_t kMaxIgnored = 256;
         return std::nullopt;
     }
     return toVec3({v[0] / length, v[1] / length, v[2] / length});
+}
+
+[[nodiscard]] bool inRange(const std::array<double, 3>& v) {
+    return std::ranges::all_of(v, [](double x) { return std::abs(x) <= physics::kMaxCoordinate; });
+}
+
+/// Whether every member of `object` is one of `keys`.
+[[nodiscard]] bool onlyHas(yyjson_val const* object, std::initializer_list<std::string_view> keys) {
+    std::size_t index = 0;
+    std::size_t count = 0;
+    yyjson_val const* key = nullptr;
+    yyjson_val const* value = nullptr;
+    yyjson_obj_foreach(object, index, count, key, value) {
+        if (!std::ranges::contains(keys,
+                                   std::string_view(yyjson_get_str(key), yyjson_get_len(key)))) {
+            return false;
+        }
+    }
+    return true;
 }
 
 /// The optional `rotation` argument, normalized.
@@ -82,14 +102,14 @@ struct Filter {
     };
     yyjson_val const* groups = yyjson_obj_get(filter, "groups");
     yyjson_val const* ignore = yyjson_obj_get(filter, "ignore");
-    if (!yyjson_is_obj(filter) || !flag("sensors", out.options.sensors) ||
-        !flag("characters", out.options.characters) ||
+    if (!yyjson_is_obj(filter) || !onlyHas(filter, {"groups", "sensors", "characters", "ignore"}) ||
+        !flag("sensors", out.options.sensors) || !flag("characters", out.options.characters) ||
         (groups != nullptr &&
          (!yyjson_is_uint(groups) || yyjson_get_uint(groups) > physics::kAllGroups)) ||
         (ignore != nullptr && (!yyjson_is_arr(ignore) || yyjson_arr_size(ignore) > kMaxIgnored))) {
         return makeError(ErrorCode::InvalidArgument,
                          "filter needs groups in [0, 32767], booleans sensors and characters, and "
-                         "an array ignore of at most 256 entities");
+                         "an array ignore of at most 256 entities, and nothing else");
     }
     if (groups != nullptr) {
         out.options.groups = static_cast<std::uint32_t>(yyjson_get_uint(groups));
@@ -216,15 +236,21 @@ Result<void> placeJoint(const runtime::Registry& registry, yyjson_val* frame,
     };
     const auto axis = given("axis", {0.0F, 1.0F, 0.0F});
     const auto normal = axis ? given("normal", perpendicular(*axis)) : std::nullopt;
-    if (!anchor || !normal) {
+    if (!anchor || !inRange(*anchor) || !normal || !onlyHas(frame, {"anchor", "axis", "normal"})) {
         return makeError(ErrorCode::InvalidArgument,
-                         "joint_frame needs an anchor [x, y, z] and non-zero axis and normal");
+                         "joint_frame needs an anchor [x, y, z] within 1e9 m, may have a non-zero "
+                         "axis and normal, and nothing else");
     }
     const auto place = [&](runtime::Entity entity, Vec3d& at, Vec3& along, Vec3& zero) {
         const auto* transform = registry.get<runtime::Transform>(entity);
-        const Quat back = transform != nullptr ? conjugate(transform->rotation) : Quat{};
-        const Vec3d origin = transform != nullptr ? transform->position : Vec3d{};
-        const Vec3d lever = toVec3d(*anchor) - origin;
+        if (transform == nullptr) { // World space, which single precision would round.
+            at = toVec3d(*anchor);
+            along = *axis;
+            zero = *normal;
+            return;
+        }
+        const Quat back = conjugate(transform->rotation);
+        const Vec3d lever = toVec3d(*anchor) - transform->position;
         at = toVec3d(rotate(back, toVec3({lever.x, lever.y, lever.z})));
         along = rotate(back, *axis);
         zero = rotate(back, *normal);
@@ -255,8 +281,9 @@ ToolOutput Session::raycast(const ToolCall& call) const {
 ToolOutput Session::sweep(const ToolCall& call) const {
     const auto origin = json::numbers<3>(call.args, "origin");
     const auto displacement = json::numbers<3>(call.args, "displacement");
-    if (!origin || !displacement) {
-        return toolError("query_sweep needs a shape, origin [x, y, z] and displacement [x, y, z]");
+    if (!origin || !displacement || !inRange(*displacement)) {
+        return toolError("query_sweep needs a shape, origin [x, y, z] and displacement [x, y, z] "
+                         "up to 1e9 m");
     }
     const runtime::World& world = *targets_.world;
     const auto shape = readStruct(runtime::reflection::kRigidBodyInfo,

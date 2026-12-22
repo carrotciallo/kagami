@@ -327,7 +327,7 @@ UAX #14 line breaking.
 
 **Design**: [physics.md](./physics.md) (milestones P0–P6).
 
-**Progress (2026-12-23)**: P0 to P5 are in. P0: 15 collision groups with masks for bodies and characters, and per-body role, linear sweep, damping, gravity factor, locked axes and shape offset. P1: mesh, hull and compound colliders cooked from glTF models and procmeshes, physics material assets with per-triangle slots, collider scale, and `CollisionLibrary`; the gates P-cook, P-edge and P-ccd pass. P2: sorted enter, stay and exit events with impact impulses for sensors and bodies that ask for them, as part of the simulation state (gate P-events). P3: characters have a body that sensors, dynamic bodies, queries and other characters meet, report their ground and wall contacts, crouch and stand up where there is room, and turn to a facing (gate P-character). P4: fixed, hinge, slider and distance joints as entities of their own, with limits and motors, solved in entity order (gate P-joint). P5: ray, sweep and overlap queries with filters whose results do not depend on the broad-phase tree (gate P-query), and queries, contacts, character state, impulses and joint motors for Luau scripts and MCP tools.
+**Progress (2026-12-23)**: P0 to P6 are done. P0: 15 collision groups with masks for bodies and characters, and per-body role, linear sweep, damping, gravity factor, locked axes and shape offset. P1: mesh, hull and compound colliders cooked from glTF models and procmeshes, physics material assets with per-triangle slots, collider scale, and `CollisionLibrary`; the gates P-cook, P-edge and P-ccd pass. P2: sorted enter, stay and exit events with impact impulses for sensors and bodies that ask for them, as part of the simulation state (gate P-events). P3: characters have a body that sensors, dynamic bodies, queries and other characters meet, report their ground and wall contacts, crouch and stand up where there is room, and turn to a facing (gate P-character). P4: fixed, hinge, slider and distance joints as entities of their own, with limits and motors, solved in entity order (gate P-joint). P5: ray, sweep and overlap queries with filters whose results do not depend on the broad-phase tree (gate P-query), and queries, contacts, character state, impulses and joint motors for Luau scripts and MCP tools. P6: the extended replay probe, the step benchmark and the external audit.
 
 - Offline collision cooker: triangle `MeshShape` (per-triangle material indices, internal-edge removal), `ConvexHullShape`, `StaticCompoundShape`, collider local offset/rotation and `ScaledShape`, shared immutable shapes per asset.
 - Collision layers and filters (group + mask), and a physics material table (friction, restitution, a surface tag shared with 9b audio), re-bound after `CharacterVirtual` state restore.
@@ -342,6 +342,13 @@ UAX #14 line breaking.
 - Trigger and contact event buffers are identical on 1 and 4 workers and across transaction rollback.
 - A 50 m/s, 0.1 m `LinearCast` sphere does not tunnel through a 0.05 m mesh wall; a motorized hinge door and a slider platform carrying a character match within 1 mm at the origin and at (100 km, 0, −100 km).
 - The 36000-tick replay probe, extended with every new feature and a mid-session (`start.tick > 0`) `.krpl` round trip, matches every per-tick hash across 3 processes (rule 6).
+
+**Outcome (2026-12-23 — complete)**: every gate of [physics.md §9](./physics.md#9-gates) passes, with no new dependency.
+- P-replay covers every feature of the phase in 36,000 ticks and resumes from a snapshot at tick 32,400; sanitizer builds run 6,000 ticks.
+- P-perf: 1,000 dynamic boxes on a cooked mesh and 100 characters take 1.5 ms per step with 4 workers; events for every body add 9 %. The first measurement was 17 %; recording contacts without a lock fixed it.
+- The external audit found no critical defect. Fixed with regression tests: a resumed snapshot lost the surface names of contacts whose bodies were gone; extreme positions, speeds, factors and query arguments could reach Jolt's broad phase as infinities; MCP rounded world anchors of joints to single precision (3 mm at 100 km). Its smaller findings are fixed as well.
+
+**Unverified**: step times on other machines (`kagami_physics_bench` is run by hand).
 
 **Stays out of engine v1**: vehicles (unless the Phase 11 design needs them), runtime fracture, automatic convex decomposition (V-HACD/CoACD), Tier 2 for gameplay truth.
 

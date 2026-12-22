@@ -43,8 +43,8 @@ entity, never in the order Jolt's threads produced them.
 | :--- | :--- | :--- |
 | `role` | `Solid` \| `Sensor` | A sensor reports contacts and pushes nothing |
 | `sweep` | `Discrete` \| `Linear` | `Linear` is Jolt's `LinearCast` CCD; dynamic solid bodies only |
-| `linearDamping`, `angularDamping` | `float`, 0.05 | 1/s, ≥ 0 |
-| `gravityFactor` | `float`, 1 | Finite; may be negative |
+| `linearDamping`, `angularDamping` | `float`, 0.05 | 1/s, in [0, 1000] |
+| `gravityFactor` | `float`, 1 | In [−1000, 1000] |
 | `lockedAxes` | `uint32`, 0 | Bits 0–2 lock translation along world X, Y, Z; bits 3–5 lock rotation. All six is an error: use `Static` |
 | `groups`, `collidesWith` | `uint32`, 1 and 0x7FFF | §2.2 |
 | `reportContacts` | `uint32`, 0 | 1: contacts of this solid body are reported (§4). Sensors always report |
@@ -56,6 +56,11 @@ entity, never in the order Jolt's threads produced them.
 `offset` and `offsetRotation` also apply to primitives. `Transform` stays the entity's origin, whatever the
 center of mass. Fields that a motion type cannot use are errors, not silently ignored: `Linear`,
 `lockedAxes` and a `Dynamic` sensor (a trigger volume is `Static` or `Kinematic`).
+
+**Ranges.** Jolt's broad phase uses single precision and gives up at 1e15 m, so values from outside are
+bounded where they enter: positions, world anchors and query origins and lengths by 1e9 m
+(`physics::kMaxCoordinate`), offsets and local anchors by 10 km, friction by 1,000, character speeds by
+1,000 m/s, joint limits and motor targets by 1e6, motor limits by 1e15.
 
 ### 2.2 Collision groups
 
@@ -126,7 +131,8 @@ rejected asset fails that command or scene load.
 **Colliders are not hot-reloaded into a running world**: swapping a shape between two ticks would be an
 edit outside the journal. A changed collider applies when the scene is loaded again.
 
-A snapshot lists the GUID and content hash of every collider and material its registry names. Restoring
+A snapshot lists the GUID and content hash of every collider and material its registry names, and of the
+materials in the contact events of the last step, whose bodies may be gone; restoring it loads those. Restoring
 against other content fails before Jolt reads anything, so a stale `.krpl` reports the asset instead of a
 diverging hash. An asset that only a later journaled command names is not in that list; if it changed, the
 replay reports a diverging hash.

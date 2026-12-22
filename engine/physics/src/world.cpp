@@ -342,7 +342,7 @@ Result<void> World::restoreState(std::span<const std::byte> bytes) {
         in.fail();
     }
     const std::span<const std::byte> generationBytes = in.bytes(in.ok() ? slots : 0);
-    std::vector<ContactEvent> contacts = Contacts::read(in);
+    std::vector<ContactEvent> contacts = Contacts::read(in, w.desc.maxBodies);
     if (!w.readJoints(in)) {
         return malformed();
     }

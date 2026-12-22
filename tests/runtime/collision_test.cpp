@@ -268,6 +268,28 @@ TEST_CASE("contact events name entities and their materials, and roll back with 
     CHECK(errorOf(world, hull).contains("reportContacts"));
 }
 
+TEST_CASE("a snapshot brings the surfaces of contacts whose bodies are gone") {
+    const ScratchDir dir("collision");
+    const auto library = CollisionAssets(dir.path()).open();
+    World world = make(library.get());
+    spawn(world, bodyOf(kIceSheet, MotionType::Static), {});
+    RigidBody hull = bodyOf(kHull);
+    hull.material = kRubber;
+    hull.reportContacts = 1;
+    const Entity box = spawn(world, hull, {0.0, 1.0, 0.0});
+    while (world.contacts().empty()) {
+        world.tick();
+    }
+    REQUIRE(world.apply(RemoveEntity{.entity = box}));
+    REQUIRE(world.contacts().front().materialB == kRubber);
+    const Snapshot snapshot = world.snapshot();
+    const auto fresh = CollisionAssets(dir.path()).open();
+    const auto resumed = World::create(snapshot, nullptr, fresh.get());
+    REQUIRE(resumed.has_value());
+    CHECK(fresh->surfaceName(kRubber) == "rubber");
+    CHECK(resumed->stateHash() == world.stateHash());
+}
+
 TEST_CASE("cooked colliders and materials round-trip and reject other versions") {
     const CookedColliderFile collider{.materials = {kIce, Guid{}},
                                       .stream = {std::byte{1}, std::byte{2}}};

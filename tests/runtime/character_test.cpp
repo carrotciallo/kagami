@@ -165,7 +165,8 @@ TEST_CASE("invalid character options are rejected") {
     for (const CharacterInput& input :
          {CharacterInput{.facing = {kNan, 0.0F, 0.0F}}, CharacterInput{.halfHeight = -0.5F},
           CharacterInput{.halfHeight = kNan}, CharacterInput{.halfHeight = 1e-6F},
-          CharacterInput{.halfHeight = 1e6F}}) {
+          CharacterInput{.halfHeight = 1e6F}, CharacterInput{.velocity = {1e18F, 0.0F, 0.0F}},
+          CharacterInput{.jumpSpeed = 1e18F}}) {
         CHECK_FALSE(
             world.apply(SetCharacterInput{.entity = course.character, .input = input}).has_value());
     }

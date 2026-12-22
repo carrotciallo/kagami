@@ -44,6 +44,9 @@ enum class JointKind : std::uint8_t { Fixed, Hinge, Slider, Distance };
 enum class JointMotor : std::uint8_t { Off, Velocity, Position };
 
 inline constexpr std::uint32_t kAllGroups = 0x7FFFU;
+/// The largest coordinate of a body, joint or query, and the largest reach of a query, m. The broad
+/// phase uses single precision and gives up at 1e15.
+inline constexpr double kMaxCoordinate = 1e9;
 
 /// Two bodies collide when each one's `groups` intersect the other's `collidesWith`. Only bits of
 /// kAllGroups.
@@ -313,8 +316,8 @@ public:
     // of equally near ones the first part of the shape. Both sides of a mesh are hit.
 
     /// The nearest body within `maxDistance` meters from `origin` along unit `direction`; of
-    /// equally near ones that with the lowest user. Fails unless `origin` is finite, `direction` a
-    /// unit vector and `maxDistance` finite and non-negative.
+    /// equally near ones that with the lowest user. Fails unless `direction` is a unit vector and
+    /// `origin` and `maxDistance` are within kMaxCoordinate.
     [[nodiscard]] Result<std::optional<QueryHit>> castRay(const Vec3d& origin,
                                                           const Vec3& direction, double maxDistance,
                                                           const QueryFilter& filter = {}) const;
@@ -324,8 +327,8 @@ public:
                                                    double maxDistance, const QueryFilter& filter,
                                                    std::span<QueryHit> hits) const;
     /// The nearest body that `shape` meets on the way from `start` along `displacement`, as in
-    /// castRay(). Fails for a Collider shape, sizes that are not positive and finite, a rotation
-    /// that is not a unit quaternion, or values that are not finite.
+    /// castRay(). Fails for a Collider shape, sizes that are not positive, a rotation that is
+    /// not a unit quaternion, or values beyond kMaxCoordinate.
     [[nodiscard]] Result<std::optional<QueryHit>> castShape(const ShapeDesc& shape,
                                                             const Pose& start,
                                                             const Vec3& displacement,
@@ -337,8 +340,8 @@ public:
                                                      std::span<QueryHit> hits) const;
     /// The bodies whose shapes `shape` at `pose` penetrates deeper than `tolerance` meters. Writes
     /// the lowest of their users that fit in `users`, in ascending order, and returns how many
-    /// there are. Two triangle meshes never overlap: they have no inside. Fails like castShape(),
-    /// but takes colliders.
+    /// there are. Two triangle meshes never overlap: they have no inside. Fails like castShape() or
+    /// for a negative tolerance, but takes colliders.
     [[nodiscard]] Result<std::uint32_t> overlapShape(const ShapeDesc& shape, const Pose& pose,
                                                      float tolerance, const QueryFilter& filter,
                                                      std::span<std::uint64_t> users) const;

@@ -68,12 +68,13 @@ Result<CookedColliderFile> readCookedCollider(std::span<const std::byte> bytes) 
 }
 
 Result<void> validatePhysicsMaterial(const cooked::PhysicsMaterial& material) {
-    if (!std::isfinite(material.friction) || material.friction < 0.0F ||
+    if (!(material.friction >= 0.0F) || !(material.friction <= 1e3F) ||
         !(material.restitution >= 0.0F) || !(material.restitution <= 1.0F) ||
         material.surface.back() != '\0') {
-        return makeError(ErrorCode::InvalidArgument,
-                         "a physics material needs friction >= 0, restitution in [0, 1] and a "
-                         "surface name of at most 63 bytes");
+        return makeError(
+            ErrorCode::InvalidArgument,
+            "a physics material needs friction in [0, 1000], restitution in [0, 1] and a "
+            "surface name of at most 63 bytes");
     }
     return {};
 }

@@ -9,7 +9,7 @@
 
 namespace kagami::runtime {
 
-/// A finite placement with positive scale; the rotation is renormalized.
+/// A placement within physics::kMaxCoordinate with positive scale; the rotation is renormalized.
 [[nodiscard]] Result<Transform> validated(const Transform& transform);
 [[nodiscard]] Result<void> validateLight(const Light& light);
 /// At most one Sun light per world (docs/rendering.md §3.4): `light`, about to be written to

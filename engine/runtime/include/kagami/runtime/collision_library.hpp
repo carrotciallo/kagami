@@ -11,6 +11,7 @@
 #include <kagami/core/guid.hpp>
 #include <kagami/core/hash.hpp>
 #include <kagami/physics/collider.hpp>
+#include <kagami/physics/world.hpp>
 #include <kagami/runtime/ecs.hpp>
 #include <kagami/runtime/manifest.hpp>
 
@@ -43,8 +44,10 @@ public:
     /// The surface name of the resident material `guid`, or an empty view.
     [[nodiscard]] std::string_view surfaceName(const Guid& guid) const noexcept;
 
-    /// Every collider and material that the bodies of `registry` use, sorted by GUID.
-    [[nodiscard]] std::vector<AssetVersion> versions(const Registry& registry) const;
+    /// Every collider and material that the bodies of `registry` use and every material that
+    /// `contacts` name, whose bodies may be gone, sorted by GUID.
+    [[nodiscard]] std::vector<AssetVersion>
+    versions(const Registry& registry, std::span<const physics::ContactEvent> contacts) const;
     /// Fails, naming the first asset whose content in this library is not that of `versions`.
     [[nodiscard]] Result<void> check(std::span<const AssetVersion> versions) const;
 

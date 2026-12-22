@@ -138,6 +138,7 @@ public:
 
 private:
     using Script = runtime::Script;
+    static constexpr std::uint32_t kGuards = 2;
     static constexpr Vec3d kMuzzle{-20.0, 0.6, -24.0};
     static constexpr Vec3d kHinge{18.0, 1.1, -10.0};
     static constexpr Vec3d kZone{-12.0, 1.0, -13.0};
@@ -198,10 +199,14 @@ private:
                            .linearDamping = 0.1F,
                            .gravityFactor = 0.8F,
                            .material = kRubber,
-                           .collider = kHull,
+                           .collider = i % 3 == 0 ? kDumbbell : kHull,
                            .shapeScale = {0.4F, 0.4F, 0.4F},
                            .reportContacts = static_cast<std::uint32_t>(i % 2)};
             hull.offset.y = 0.1F;
+            if (i % 2 == 0) { // Passes through the guards.
+                hull.groups = 4;
+                hull.collidesWith = physics::kAllGroups & ~kGuards;
+            }
             hulls_.push_back(
                 apply(*world_, runtime::SpawnEntity{.name = "hull",
                                                     .rigidBody = hull,
@@ -396,7 +401,7 @@ function tick(self)
     })
 end
 )",
-                         {.character = runtime::Character{.groups = 2, .reportContacts = 1},
+                         {.character = runtime::Character{.groups = kGuards, .reportContacts = 1},
                           .transform = {.position = {-16.0 + (4.0 * i), 0.0, -8.0}}}));
             apply(*world_, runtime::SetCharacterInput{.entity = guards_.back(), .input = {}});
         }

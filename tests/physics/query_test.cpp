@@ -545,6 +545,15 @@ TEST_CASE("queries refuse shapes, poses and ways that are not valid") {
     CHECK_FALSE(world.castShape(collider, {}, way).has_value());
     CHECK_FALSE(world.castShape({}, {}, {kNaN, 0.0F, 0.0F}).has_value());
     CHECK_FALSE(world.castShape({}, {}, {kInf, 0.0F, 0.0F}).has_value());
+    // What single precision or the broad phase cannot hold.
+    CHECK(refused({}, {.position = {1e100, 0.0, 0.0}}));
+    CHECK(refused({.offset = {1e20F, 0.0F, 0.0F}}, {}));
+    CHECK_FALSE(world.castShape({}, {}, {1e20F, 0.0F, 0.0F}).has_value());
+    CHECK_FALSE(world.castRay({1e100, 0.0, 0.0}, way, 1.0).has_value());
+    CHECK_FALSE(world.castRay({}, way, 1e100).has_value());
+    CHECK(world.castRay({}, way, physics::kMaxCoordinate).has_value());
+    CHECK_FALSE(world.overlapShape({}, {}, kNaN, {}, {}).has_value());
+    CHECK_FALSE(world.overlapShape({}, {}, -1.0F, {}, {}).has_value());
 }
 
 TEST_CASE("an impulse pushes and turns a dynamic body and wakes it") {

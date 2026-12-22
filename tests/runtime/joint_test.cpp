@@ -226,6 +226,9 @@ TEST_CASE("invalid joints are rejected and leave no trace") {
     CHECK(rejected([&](Joint& j) { j.b = scene.lamp; }));           // To itself.
     CHECK(rejected([&](Joint& j) { j.a = scene.hook, j.b = {}; })); // Static to the world.
     CHECK(rejected([](Joint& j) { j.anchorA.x = 1e6; }));
+    CHECK(rejected([](Joint& j) { j.b = {}, j.anchorB.x = 1e100; }));
+    CHECK(rejected([](Joint& j) { j.limitMax = 1e30F; }));
+    CHECK(rejected([](Joint& j) { j.motorTarget = 1e30F; }));
     CHECK(rejected([](Joint& j) { j.axisA = {}; }));
     CHECK(rejected([](Joint& j) { j.normalB = j.axisB; }));
     CHECK(rejected([](Joint& j) { j.limitMin = -1.0F; }));

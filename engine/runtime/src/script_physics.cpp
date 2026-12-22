@@ -72,11 +72,19 @@ public:
         }
         lua_pushnil(state);
         while (lua_next(state, index) != 0) {
-            const std::string_view key =
-                lua_type(state, -2) == LUA_TSTRING ? lua_tostring(state, -2) : "";
+            std::size_t length = 0;
+            const char* text =
+                lua_type(state, -2) == LUA_TSTRING ? lua_tolstring(state, -2, &length) : "";
+            const std::string_view key(text, length);
             const int value = lua_absindex(state, -1);
             if (key == "groups") {
-                filter_.groups = luaL_checkunsigned(state, value);
+                const double groups = luaL_checknumber(state, value);
+                if (groups < 0.0 || groups > physics::kAllGroups ||
+                    std::trunc(groups) != groups) { // True for NaN.
+                    luaL_error(state, "groups must be an integer in [0, %d]",
+                               static_cast<int>(physics::kAllGroups));
+                }
+                filter_.groups = static_cast<std::uint32_t>(groups);
             } else if (key == "sensors") {
                 filter_.sensors = luaL_checkboolean(state, value) != 0;
             } else if (key == "characters") {

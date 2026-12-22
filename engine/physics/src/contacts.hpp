@@ -56,8 +56,8 @@ public:
 
     void clear() noexcept { events_.clear(); }
     void write(BinaryWriter& out) const;
-    /// Fails `in` unless the events are those of a write().
-    [[nodiscard]] static std::vector<ContactEvent> read(BinaryReader& in);
+    /// Fails `in` unless the events are those of a write() in a world of `maxBodies`.
+    [[nodiscard]] static std::vector<ContactEvent> read(BinaryReader& in, std::uint32_t maxBodies);
     void restore(std::vector<ContactEvent>&& events) noexcept { events_ = std::move(events); }
 
     // Called by Jolt during the step, from several threads. The callbacks of one pair are

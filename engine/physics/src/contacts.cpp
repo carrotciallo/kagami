@@ -6,6 +6,7 @@
 #include <kagami/core/assert.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <optional>
 #include <tuple>
 #include <utility>
@@ -310,7 +311,7 @@ void Contacts::write(BinaryWriter& out) const {
     }
 }
 
-std::vector<ContactEvent> Contacts::read(BinaryReader& in) {
+std::vector<ContactEvent> Contacts::read(BinaryReader& in, std::uint32_t maxBodies) {
     const auto readGuid = [&in] {
         const std::uint64_t high = in.u64();
         return Guid{.high = high, .low = in.u64()};
@@ -329,7 +330,8 @@ std::vector<ContactEvent> Contacts::read(BinaryReader& in) {
         event.bodyB = readBody();
         const std::uint8_t phase = in.u8();
         event.phase = static_cast<ContactPhase>(phase);
-        event.sensor = in.u8() != 0;
+        const std::uint8_t sensor = in.u8();
+        event.sensor = sensor != 0;
         event.point.x = in.f64();
         event.point.y = in.f64();
         event.point.z = in.f64();
@@ -339,7 +341,15 @@ std::vector<ContactEvent> Contacts::read(BinaryReader& in) {
         event.impulse = in.f32();
         event.materialA = readGuid();
         event.materialB = readGuid();
-        if (event.a >= event.b || phase > static_cast<std::uint8_t>(ContactPhase::Exit) ||
+        const auto numbers = {event.point.x,          event.point.y,
+                              event.point.z,          double{event.normal.x},
+                              double{event.normal.y}, double{event.normal.z},
+                              double{event.impulse}};
+        const bool finite =
+            std::ranges::all_of(numbers, [](double value) { return std::isfinite(value); });
+        if (event.a >= event.b || event.bodyA.value >= maxBodies ||
+            event.bodyB.value >= maxBodies || sensor > 1 || !finite ||
+            phase > static_cast<std::uint8_t>(ContactPhase::Exit) ||
             (!events.empty() && pairOf(events.back()) >= pairOf(event))) {
             in.fail();
             break;

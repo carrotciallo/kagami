@@ -198,17 +198,17 @@ struct World::Impl {
     void wakeAround(JPH::AABox bounds) {
         bounds.ExpandBy(
             JPH::Vec3::sReplicate(system.GetPhysicsSettings().mSpeculativeContactDistance));
-        JPH::AllHitCollisionCollector<JPH::CollideShapeBodyCollector> hits;
-        system.GetBroadPhaseQuery().CollideAABox(bounds, hits);
+        JPH::Array<JPH::BodyID>& hits = nearby.mHits;
+        nearby.Reset();
+        system.GetBroadPhaseQuery().CollideAABox(bounds, nearby);
         const auto stale = std::ranges::remove_if(
-            hits.mHits, [&](JPH::BodyID id) { return !this->bounds(id).Overlaps(bounds); });
-        hits.mHits.erase(stale.begin(), stale.end());
+            hits, [&](JPH::BodyID id) { return !this->bounds(id).Overlaps(bounds); });
+        hits.erase(stale.begin(), stale.end());
         // A lambda, not a member-pointer projection: GCC 14 -O3 reports a false -Warray-bounds
         // when it inlines std::invoke on the member pointer.
-        std::ranges::sort(hits.mHits,
+        std::ranges::sort(hits,
                           [](JPH::BodyID a, JPH::BodyID b) { return a.GetIndex() < b.GetIndex(); });
-        system.GetBodyInterfaceNoLock().ActivateBodies(hits.mHits.data(),
-                                                       static_cast<int>(hits.mHits.size()));
+        system.GetBodyInterfaceNoLock().ActivateBodies(hits.data(), static_cast<int>(hits.size()));
     }
 
     [[nodiscard]] JPH::AABox bounds(JPH::BodyID id) const {
@@ -329,6 +329,8 @@ struct World::Impl {
     std::vector<std::uint8_t> bodyGeneration;
     std::uint32_t bodyCount = 0;
     Contacts contacts;
+    /// Scratch of wakeAround().
+    JPH::AllHitCollisionCollector<JPH::CollideShapeBodyCollector> nearby;
     /// Live bodies added or placed since the last step: their contact cache is invalidated and
     /// the characters touching them refresh before the next step. Part of the saved state:
     /// rebuilding the world re-adds every body.
