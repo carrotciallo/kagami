@@ -40,6 +40,10 @@ void recordImageCopies(rhi::CommandList& commands, const PendingImage& p) {
     }
 }
 
+/// Of a resource that an earlier frame published (declarePublish).
+constexpr rg::ResourceState kPublishedBuffer{.access = rg::Access::StorageRead,
+                                             .stages = kAllShaders};
+
 /// Imports the staging, target and resize source of every queued image upload.
 void importImages(Renderer::Impl& r, std::vector<rg::BufferId>& stagings,
                   std::vector<rg::TextureId>& targets, std::vector<rg::TextureId>& sources) {
@@ -58,6 +62,26 @@ void importImages(Renderer::Impl& r, std::vector<rg::BufferId>& stagings,
     }
 }
 
+void recordBufferCopies(rhi::CommandList& commands, const PendingBuffer& p) {
+    if (p.copied) {
+        return;
+    }
+    for (const PendingBuffer::Region& region : p.regions) {
+        commands.copyBuffer(region.from, region.offset, p.target, region.targetOffset, region.size);
+    }
+}
+
+/// Imports the staging and replaced buffers of a queued buffer upload.
+void importSources(Renderer::Impl& r, const PendingBuffer& p, std::vector<rg::BufferId>& sources) {
+    if (p.staging.isValid()) {
+        sources.push_back(r.graph.importBuffer(p.staging, rg::ImportDesc{.name = "staging"}));
+    }
+    if (p.source.isValid()) {
+        sources.push_back(r.graph.importBuffer(
+            p.source, rg::ImportDesc{.state = kPublishedBuffer, .name = "mesh_source"}));
+    }
+}
+
 [[nodiscard]] UploadIds declareCopies(Renderer::Impl& r) {
     UploadIds ids;
     if (r.pendingBuffers.empty() && r.pendingImages.empty()) {
@@ -66,23 +90,21 @@ void importImages(Renderer::Impl& r, std::vector<rg::BufferId>& stagings,
     std::vector<rg::BufferId> stagings;
     std::vector<rg::BufferId> copied;
     for (const PendingBuffer& p : r.pendingBuffers) {
-        if (!p.staging.isValid()) {
+        if (p.copied) {
             // Copied by flushUploads(); only its BLAS build and publish remain.
             copied.push_back(r.graph.importBuffer(
                 p.target,
                 rg::ImportDesc{.state = {.access = rg::Access::TransferDst}, .name = "mesh"}));
             continue;
         }
-        stagings.push_back(r.graph.importBuffer(p.staging, rg::ImportDesc{.name = "staging"}));
+        importSources(r, p, stagings);
         ids.buffers.push_back(r.graph.importBuffer(p.target, rg::ImportDesc{.name = "mesh"}));
     }
     std::vector<rg::TextureId> sources;
     importImages(r, stagings, ids.textures, sources);
     auto pass = r.graph.addPass("upload", rhi::QueueType::Graphics, [&r](rg::PassContext& c) {
         for (const PendingBuffer& p : r.pendingBuffers) {
-            if (p.staging.isValid()) {
-                c.commands().copyBuffer(p.staging, 0, p.target, 0, p.size);
-            }
+            recordBufferCopies(c.commands(), p);
         }
         for (const PendingImage& p : r.pendingImages) {
             recordImageCopies(c.commands(), p);
@@ -104,8 +126,7 @@ void importImages(Renderer::Impl& r, std::vector<rg::BufferId>& stagings,
     std::size_t copiedIndex = ids.buffers.size();
     ids.buffers.insert(ids.buffers.end(), copied.begin(), copied.end());
     for (const PendingBuffer& buffer : r.pendingBuffers) {
-        const rg::BufferId id =
-            ids.buffers[buffer.staging.isValid() ? queuedIndex++ : copiedIndex++];
+        const rg::BufferId id = ids.buffers[buffer.copied ? copiedIndex++ : queuedIndex++];
         if (buffer.blasInput) {
             ids.blasBuffers.push_back(id);
         }
@@ -215,8 +236,7 @@ void declarePublish(Renderer::Impl& r, const UploadIds& ids) {
     pass.sideEffect();
     for (const rg::BufferId b : ids.buffers) {
         pass.read(b, rg::Access::StorageRead, kAllShaders);
-        r.graph.exportBuffer(
-            b, rg::ResourceState{.access = rg::Access::StorageRead, .stages = kAllShaders});
+        r.graph.exportBuffer(b, kPublishedBuffer);
     }
     // Bindless images are sampled from every stage: masked VisBuffer and particles in Fragment,
     // light profiles and gobos in particle Mesh shading, lighting in Compute (#96 A03).
@@ -239,9 +259,8 @@ Result<rhi::BufferHandle> Renderer::Impl::createStaging(std::uint64_t size, std:
     // A bulk load (scene load before the first frame) can queue more than the Staging budget
     // (#237): upload what is queued, release its staging and try once more.
     const bool queued =
-        !pendingImages.empty() || std::ranges::any_of(pendingBuffers, [](const PendingBuffer& p) {
-            return p.staging.isValid();
-        });
+        !pendingImages.empty() ||
+        std::ranges::any_of(pendingBuffers, [](const PendingBuffer& p) { return !p.copied; });
     if (staging || staging.error().code != ErrorCode::OutOfMemory || !queued) {
         return staging;
     }
@@ -266,8 +285,9 @@ Result<void> Renderer::Impl::flushUploads() {
         return executed;
     }
     for (PendingBuffer& p : pendingBuffers) {
-        device->destroyBuffer(p.staging);
-        p.staging = {};
+        device->destroyBuffer(std::exchange(p.staging, {}));
+        device->destroyBuffer(std::exchange(p.source, {}));
+        p.copied = true;
     }
     for (const PendingImage& p : pendingImages) {
         releasePendingImage(p);
@@ -279,13 +299,21 @@ Result<void> Renderer::Impl::flushUploads() {
 
 void Renderer::Impl::releaseUploads() {
     for (const PendingBuffer& p : pendingBuffers) {
-        device->destroyBuffer(p.staging);
+        releasePendingBuffer(p);
     }
     for (const PendingImage& p : pendingImages) {
         releasePendingImage(p);
     }
     pendingBuffers.clear();
     pendingImages.clear();
+}
+
+void Renderer::Impl::releasePendingBuffer(const PendingBuffer& pending) {
+    device->destroyBuffer(pending.staging);
+    device->destroyBuffer(pending.source);
+    if (MeshResource* mesh = meshes.get(pending.mesh); mesh != nullptr && mesh->paging) {
+        mesh->paging->uploadPending = false;
+    }
 }
 
 void Renderer::Impl::releasePendingImage(const PendingImage& pending) {

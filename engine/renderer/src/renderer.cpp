@@ -229,7 +229,7 @@ Result<void> Renderer::updateMaterial(MaterialId id, const MaterialDesc& m) {
 
 Result<void> Renderer::removeMesh(MeshId id) {
     Impl& r = *impl_;
-    const MeshResource* mesh = r.meshes.get(id);
+    MeshResource* mesh = r.meshes.get(id);
     if (mesh == nullptr) {
         return makeError(ErrorCode::NotFound, "unknown mesh");
     }
@@ -237,7 +237,7 @@ Result<void> Renderer::removeMesh(MeshId id) {
     std::erase_if(r.pendingBlas, [id](const Renderer::Impl::BlasRef& b) { return b.mesh == id; });
     const auto upload = std::ranges::find(r.pendingBuffers, mesh->buffer, &PendingBuffer::target);
     if (upload != r.pendingBuffers.end()) {
-        r.device->destroyBuffer(upload->staging);
+        r.releasePendingBuffer(*upload);
         r.pendingBuffers.erase(upload);
     }
     // A compaction declared by a failed frame still holds the uncompacted source.
@@ -251,6 +251,16 @@ Result<void> Renderer::removeMesh(MeshId id) {
     for (const BlasLevel& level : mesh->blas) {
         if (level.state != BlasState::Absent) {
             r.device->destroyAccelerationStructure(level.handle);
+        }
+    }
+    if (mesh->paging) {
+        const MeshPage request{.mesh = id, .bytes = mesh->paging->pageBytes};
+        std::erase(r.streaming.requests, ResidencyRequest{request});
+        if (mesh->paging->reading != 0) {
+            // The read still writes its staging: it goes when the runtime commits it.
+            r.streaming.orphans.emplace_back(request, mesh->paging->staged);
+        } else {
+            r.device->destroyBuffer(mesh->paging->staged);
         }
     }
     r.device->destroyBuffer(mesh->buffer);
@@ -281,14 +291,17 @@ Result<void> Renderer::removeImage(ImageId id) {
     // Reads in flight still write their staging: it goes when the runtime commits them.
     for (std::uint32_t mip = 0; mip < image->staged.size(); ++mip) {
         if ((image->reading & (1U << mip)) != 0) {
-            r.streaming.orphans.emplace_back(ResidencyRequest{.image = id, .mip = mip},
-                                             image->staged.at(mip));
+            r.streaming.orphans.emplace_back(
+                ImageMip{.image = id, .mip = mip, .bytes = levelBytes(*image, mip)},
+                image->staged.at(mip));
         } else {
             r.device->destroyBuffer(image->staged.at(mip));
         }
     }
-    std::erase_if(r.streaming.requests,
-                  [id](const ResidencyRequest& request) { return request.image == id; });
+    std::erase_if(r.streaming.requests, [id](const ResidencyRequest& request) {
+        const auto* level = std::get_if<ImageMip>(&request);
+        return level != nullptr && level->image == id;
+    });
     if (image->streamed()) {
         --r.streaming.streamedImages;
     }
@@ -336,7 +349,7 @@ GpuStats Renderer::stats() const {
     const std::span samples(resolution.sampleFrames.data(), resolution.samples);
     std::vector<std::uint8_t> blasLods;
     blasLods.reserve(impl_->instanceCount);
-    for (const Impl::RtTier& tier : std::span(impl_->rtTiers).first(impl_->instanceCount)) {
+    for (const RtTier& tier : std::span(impl_->rtTiers).first(impl_->instanceCount)) {
         blasLods.push_back(tier.resident ? static_cast<std::uint8_t>(tier.lod) : kNotInTlas);
     }
     return GpuStats{.passes = {timings.begin(), timings.end()},
@@ -344,7 +357,8 @@ GpuStats Renderer::stats() const {
                     .triangles = impl_->lastTriangles,
                     .drawnMeshlets = impl_->occlusion.drawnMeshlets,
                     .blasLods = std::move(blasLods),
-                    .textures = impl_->streaming.stats,
+                    .textures = impl_->streaming.textures,
+                    .geometry = impl_->streaming.geometry,
                     .internalExtent = impl_->prevInternalExtent,
                     .ev100 = impl_->autoExposure.frameEv100,
                     .scaleSampleFrames = {samples.begin(), samples.end()}};

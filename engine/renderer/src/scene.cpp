@@ -238,12 +238,28 @@ void writeCacheCell(const Vec3d& origin, gpu::FrameConstants& constants) {
     return static_cast<std::uint32_t>(chunks.size() - 1);
 }
 
+[[nodiscard]] bool emissive(const gpu::MaterialRecord& m) {
+    return m.emissive.x > 0.0F || m.emissive.y > 0.0F || m.emissive.z > 0.0F;
+}
+
+[[nodiscard]] Result<void> checkInstance(const MeshResource* mesh,
+                                         const Renderer::Impl::MaterialGpu* material) {
+    if (mesh == nullptr || material == nullptr) {
+        return makeError(ErrorCode::InvalidArgument, "instance names an unknown mesh or material");
+    }
+    if (mesh->paging && emissive(material->record)) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "an emissive instance needs a mesh without a streamed page: " +
+                             mesh->name);
+    }
+    return {};
+}
+
 /// docs/geometry.md §5.1: instances whose rays stay on BLAS LOD0. Emitters (EmissiveTriangle
 /// indexes LOD0), and materials whose own rays must find their own back faces.
 [[nodiscard]] bool rtPinned(const InstanceDesc& desc, const gpu::MaterialRecord& m,
                             const InstanceRouting& routing) {
-    return desc.lightProxy || m.emissive.x > 0.0F || m.emissive.y > 0.0F || m.emissive.z > 0.0F ||
-           routing.tlasMask == gpu::kTlasMaskTransmissive ||
+    return desc.lightProxy || emissive(m) || routing.tlasMask == gpu::kTlasMaskTransmissive ||
            (m.flags & gpu::kMaterialSubsurface) != 0U;
 }
 
@@ -338,8 +354,11 @@ Result<void> Renderer::Impl::uploadEmitterMeshes() {
             return std::unexpected(staging.error());
         }
         writeSection(device->mappedBytes(*staging), 0, entries);
-        pendingBuffers.push_back(PendingBuffer{
-            .staging = *staging, .target = *target, .size = size, .blasInput = false});
+        pendingBuffers.push_back(
+            PendingBuffer{.staging = *staging,
+                          .target = *target,
+                          .regions = {PendingBuffer::Region{.from = *staging, .size = size}},
+                          .blasInput = false});
         next = *target;
     }
     // A failed frame can leave the prior table queued, but not yet submitted.
@@ -347,7 +366,7 @@ Result<void> Renderer::Impl::uploadEmitterMeshes() {
         const auto prior =
             std::ranges::find(pendingBuffers, emitterTable.meshTable, &PendingBuffer::target);
         if (prior != pendingBuffers.end()) {
-            device->destroyBuffer(prior->staging);
+            releasePendingBuffer(*prior);
             pendingBuffers.erase(prior);
         }
         device->destroyBuffer(emitterTable.meshTable);
@@ -421,9 +440,8 @@ Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d
     for (const InstanceDesc& desc : frame.instances) {
         MeshResource* mesh = meshes.get(desc.mesh);
         const MaterialGpu* material = materials.get(desc.material);
-        if (mesh == nullptr || material == nullptr) {
-            return makeError(ErrorCode::InvalidArgument,
-                             "instance names an unknown mesh or material");
+        if (auto usable = checkInstance(mesh, material); !usable) {
+            return usable;
         }
         materialFlags |= material->record.flags;
         const InstanceRouting routing = routeInstance(material->record.flags);
@@ -432,8 +450,9 @@ Result<void> Renderer::Impl::gatherInstances(const FrameDesc& frame, const Vec3d
         const gpu::Float3x4 previous = objectToWorld(desc.previous, origin);
         const bool moving = !sameTransform(transform, previous);
         movingInstances |= moving;
-        const std::optional<std::uint32_t> blasLod = traceLod(
-            instances.size(), desc, *mesh, rtPinned(desc, material->record, routing), rt, origin);
+        const std::optional<std::uint32_t> blasLod =
+            traceLod(instances.size(), desc, *mesh, rtPinned(desc, material->record, routing),
+                     forward && routing.translucent, rt, origin);
         instances.push_back(
             gpu::InstanceRecord{.objectToWorld = transform,
                                 .prevObjectToWorld = previous,

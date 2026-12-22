@@ -54,6 +54,19 @@ struct BlasLodData {
     float error = 0.0F; ///< Absolute object-space distance from the full mesh, meters.
 };
 
+/// Elements that the streamed fine page of a mesh (docs/geometry.md §3.3) appends to each stream
+/// of its MeshData. The page's bytes hold the streams in this order, tightly packed.
+struct FinePage {
+    std::uint32_t vertices = 0;
+    std::uint32_t meshletVertices = 0;
+    std::uint32_t meshletTriangles = 0;
+    std::uint32_t indices = 0;         ///< The whole LOD0 list.
+    std::uint32_t blasLod1Indices = 0; ///< The whole BLAS LOD1 list.
+    /// Object-space box around every vertex: the given ones need not span the mesh.
+    Vec3 boundsMin;
+    Vec3 boundsMax;
+};
+
 /// Triangle list in object space (glTF conventions: counter-clockwise front faces) with its
 /// prebuilt meshlets (runtime::buildMeshlets; cooked meshes carry them).
 struct MeshData {
@@ -72,6 +85,12 @@ struct MeshData {
     /// BLAS are built on first use by the TLAS residency (docs/geometry.md §5.1).
     std::span<const BlasLodData> blasLods;
     std::string_view name;
+    /// Set: only the coarse page is given, and the fine page streams through residencyRequests()
+    /// (docs/geometry.md §6.2). `indices` and BLAS LOD1's list are then empty, `meshlets` and
+    /// `clusterLods` still describe every cluster, and all three coarser BLAS LODs exist. A
+    /// cluster is in the coarse page when its triangleOffset is below meshletTriangles.size().
+    /// Instances of such a mesh cannot have an emissive material.
+    std::optional<FinePage> finePage;
 };
 
 /// A prebuilt mip chain, largest level first, each level tightly packed (4x4 blocks for
@@ -90,13 +109,24 @@ struct ImageData {
     std::uint32_t mipLevels = 0;
 };
 
-/// A level of a streamed image that the renderer wants loaded (docs/geometry.md §7.2).
-struct ResidencyRequest {
+/// A level of a streamed image that the renderer wants loaded.
+struct ImageMip {
     ImageId image;
     std::uint32_t mip = 0;   ///< Level of the full chain.
     std::uint64_t bytes = 0; ///< Tightly packed size of the level, as ImageData::mips holds it.
-    friend bool operator==(const ResidencyRequest&, const ResidencyRequest&) = default;
+    friend bool operator==(const ImageMip&, const ImageMip&) = default;
 };
+/// The fine page of a streamed mesh (MeshData::finePage) that the renderer wants loaded.
+struct MeshPage {
+    MeshId mesh;
+    std::uint64_t bytes = 0;
+    friend bool operator==(const MeshPage&, const MeshPage&) = default;
+};
+/// What the renderer wants loaded (docs/geometry.md §7.2).
+using ResidencyRequest = std::variant<MeshPage, ImageMip>;
+[[nodiscard]] inline std::uint64_t bytesOf(const ResidencyRequest& request) {
+    return std::visit([](const auto& r) { return r.bytes; }, request);
+}
 
 /// glTF metallic-roughness. Colors are linear Rec.709 like glTF; emissive is in nits per unit
 /// texel (emissiveFactor * emissiveStrength, Charter §4).
@@ -528,16 +558,19 @@ struct GpuStats {
     /// TLAS residency of the last frame (docs/geometry.md §5.1), per FrameDesc::instances entry:
     /// the BLAS LOD its rays hit, or kNotInTlas.
     std::vector<std::uint8_t> blasLods;
-    /// Streamed images (docs/geometry.md §6.3), as of the last frame.
-    struct TextureResidency {
+    /// Streamed resources of one category (docs/geometry.md §6), as of the last frame. A part is
+    /// a mip level or a fine page.
+    struct Residency {
         std::uint64_t residentBytes = 0; ///< Allocated now.
-        std::uint64_t wantedBytes = 0;   ///< At the levels texture feedback asks for.
-        std::uint32_t missingMips = 0;   ///< Wanted levels not resident (budget or I/O).
-        std::uint32_t evictedMips = 0;   ///< Levels dropped by this frame.
-        std::uint64_t uploadedBytes = 0; ///< Levels made resident by this frame.
+        std::uint64_t wantedBytes = 0;   ///< With every wanted part.
+        std::uint32_t missing = 0;       ///< Wanted parts not resident (budget or I/O).
+        std::uint32_t evicted = 0;       ///< Parts dropped by this frame.
+        std::uint64_t uploadedBytes = 0; ///< Parts made resident by this frame.
         /// Promotions deferred because an allocation failed despite the budget check (§6.1).
         std::uint32_t failedAllocations = 0;
-    } textures;
+    };
+    Residency textures;              ///< Streamed images (§6.3).
+    Residency geometry;              ///< Meshes with a fine page (§6.2).
     platform::Extent internalExtent; ///< Internal extent of the last rendered frame.
     float ev100 = 0.0F; ///< EV100 of the last rendered frame (adapted under ExposureMode::Auto).
     /// Dynamic resolution (docs/rendering.md §7.3): the device frames (rhi::Device::frameIndex())
@@ -571,8 +604,9 @@ public:
     /// still name it fail the next frame.
     [[nodiscard]] Result<void> removeImage(ImageId id);
     [[nodiscard]] Result<void> updateMaterial(MaterialId id, const MaterialDesc& material);
-    /// Streamed levels wanted but not yet loaded, highest priority first; renderFrame refreshes
-    /// the list. Requests taken by stagingFor() leave it until they are committed.
+    /// Fine pages, then image levels, wanted but not yet loaded, each highest priority first;
+    /// renderFrame refreshes the list. Requests taken by stagingFor() leave it until they are
+    /// committed.
     [[nodiscard]] std::span<const ResidencyRequest> residencyRequests() const;
     /// Host memory for the request's bytes, valid until commitResidency(). OutOfMemory when
     /// kMaxStreamingReads are in flight, this frame's staging cap is used or Staging is full;

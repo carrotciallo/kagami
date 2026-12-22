@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Phase 7b streaming gates on the cooked Stress-7b scene (docs/geometry.md §9), texture part:
-// G-evict walks the scene with streamed textures in a 256 MiB Textures budget; G-io compares the
-// CPU frame time of the walk with streaming on against a preloaded scene. The geometry budget of
-// G-evict follows with geometry page streaming.
+// Phase 7b streaming gates on the cooked Stress-7b scene (docs/geometry.md §9): G-evict walks the
+// scene with streamed textures and mesh pages in small Textures and Geometry budgets; G-io
+// compares the CPU frame time of the walk with streaming on against a preloaded scene.
 
 #include "denoise_gate.hpp"
 #include "ldr_flip_rgba.hpp"
@@ -37,14 +36,28 @@ using renderer::Readback;
     return device.memoryStats().categories.at(static_cast<std::size_t>(category)).used;
 }
 
-struct WalkRun {
-    std::vector<double> cpuMs;                       ///< build + renderFrame + stream per frame.
-    std::vector<std::vector<std::uint8_t>> displays; ///< Every kSampleEvery frames.
-    std::uint64_t maxTextures = 0;                   ///< Largest Textures usage seen.
+/// Streaming of one memory category over a walk.
+struct CategoryRun {
+    std::uint64_t peak = 0; ///< Largest usage of the category seen.
     std::uint64_t uploaded = 0;
     std::uint32_t evicted = 0;
     std::uint32_t failed = 0;
     std::uint32_t maxMissing = 0;
+
+    void add(const renderer::GpuStats::Residency& stats, std::uint64_t usage) {
+        peak = std::max(peak, usage);
+        uploaded += stats.uploadedBytes;
+        evicted += stats.evicted;
+        failed += stats.failedAllocations;
+        maxMissing = std::max(maxMissing, stats.missing);
+    }
+};
+
+struct WalkRun {
+    std::vector<double> cpuMs;                       ///< build + renderFrame + stream per frame.
+    std::vector<std::vector<std::uint8_t>> displays; ///< Every kSampleEvery frames.
+    CategoryRun textures;
+    CategoryRun geometry;
 };
 
 constexpr std::size_t kSampleEvery = 250;
@@ -73,11 +86,8 @@ constexpr std::size_t kSampleEvery = 250;
             run.displays.push_back(displayBytes(value(f.renderer->readback(), "readback")));
         }
         const renderer::GpuStats stats = f.renderer->stats();
-        run.maxTextures = std::max(run.maxTextures, used(*f.device, rhi::MemoryCategory::Textures));
-        run.uploaded += stats.textures.uploadedBytes;
-        run.evicted += stats.textures.evictedMips;
-        run.failed += stats.textures.failedAllocations;
-        run.maxMissing = std::max(run.maxMissing, stats.textures.missingMips);
+        run.textures.add(stats.textures, used(*f.device, rhi::MemoryCategory::Textures));
+        run.geometry.add(stats.geometry, used(*f.device, rhi::MemoryCategory::Geometry));
     }
     return run;
 }
@@ -90,19 +100,22 @@ constexpr std::size_t kSampleEvery = 250;
 
 } // namespace
 
-TEST_CASE("G-evict: Stress-7b walks with streamed textures in a 256 MiB budget" *
+TEST_CASE("G-evict: Stress-7b walks with streamed textures and mesh pages in small budgets" *
           doctest::test_suite("stress")) {
-    // docs/geometry.md §9: no failed allocation and the category within its budget on every
-    // frame. Tails stay resident by construction (the renderer never drops below them). FLIP
-    // against the preloaded scene is reported, not gated.
-    constexpr std::uint64_t kBudget = std::uint64_t{256} << 20U;
+    // docs/geometry.md §9: no failed allocation and both categories within their budget on every
+    // frame. Mip tails and coarse pages stay resident by construction (the renderer never drops
+    // below them). FLIP against the preloaded scene is reported, not gated.
+    constexpr std::uint64_t kTextures = std::uint64_t{256} << 20U;
+    // About 480 MiB never stream: coarse pages, cluster tables and the per-frame task lists.
+    constexpr std::uint64_t kGeometry = std::uint64_t{640} << 20U;
     const auto dir = stressCook();
     if (!dir) {
         return;
     }
     const std::vector<renderer::CameraDesc> path = cameraPath(*dir, "walk");
     rhi::DeviceDesc desc = stressDevice();
-    desc.memoryBudgets.at(static_cast<std::size_t>(rhi::MemoryCategory::Textures)) = kBudget;
+    desc.memoryBudgets.at(static_cast<std::size_t>(rhi::MemoryCategory::Textures)) = kTextures;
+    desc.memoryBudgets.at(static_cast<std::size_t>(rhi::MemoryCategory::Geometry)) = kGeometry;
     WalkRun streamed;
     {
         SceneFixture f(desc, loadStreamed);
@@ -117,13 +130,19 @@ TEST_CASE("G-evict: Stress-7b walks with streamed textures in a 256 MiB budget" 
         worst = std::max(worst, meanFlip(preloaded.displays.at(i), streamed.displays[i],
                                          kStressExtent.width, kStressExtent.height));
     }
-    MESSAGE("G-evict: Textures peak "
-            << (streamed.maxTextures >> 20U) << " MiB of " << (kBudget >> 20U) << " (preloaded "
-            << (preloaded.maxTextures >> 20U) << " MiB); uploaded " << (streamed.uploaded >> 20U)
-            << " MiB, evicted " << streamed.evicted << " levels, most missing "
-            << streamed.maxMissing << "; worst FLIP " << worst);
-    CHECK(streamed.failed == 0);
-    CHECK(streamed.maxTextures <= kBudget);
+    const auto report = [](std::string_view name, const CategoryRun& on, const CategoryRun& off,
+                           std::uint64_t budget) {
+        MESSAGE("G-evict: " << name << " peak " << (on.peak >> 20U) << " MiB of " << (budget >> 20U)
+                            << " (preloaded " << (off.peak >> 20U) << " MiB); uploaded "
+                            << (on.uploaded >> 20U) << " MiB, evicted " << on.evicted
+                            << " parts, most missing " << on.maxMissing);
+        CHECK(on.failed == 0);
+        CHECK(on.peak <= budget);
+        CHECK(on.uploaded > 0);
+    };
+    report("Textures", streamed.textures, preloaded.textures, kTextures);
+    report("Geometry", streamed.geometry, preloaded.geometry, kGeometry);
+    MESSAGE("G-evict: worst FLIP " << worst);
 }
 
 TEST_CASE("G-io: streaming adds at most 1 ms to the CPU frame p99 of the Stress-7b walk" *
@@ -162,7 +181,8 @@ TEST_CASE("G-io: streaming adds at most 1 ms to the CPU frame p99 of the Stress-
     MESSAGE("G-io (" << name << "): CPU frame p99 " << on << " ms streaming, " << off
                      << " ms preloaded; p50 " << percentile(streamed.cpuMs, 0.5) << " / "
                      << percentile(preloaded.cpuMs, 0.5) << " ms; uploaded "
-                     << (streamed.uploaded >> 20U) << " MiB");
+                     << (streamed.textures.uploaded >> 20U) << " MiB of textures, "
+                     << (streamed.geometry.uploaded >> 20U) << " MiB of mesh pages");
     CHECK(on <= off + kBoundMs);
 }
 

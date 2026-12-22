@@ -48,6 +48,15 @@ struct CookedMesh {
     std::uint32_t coarseMeshletVertexCount = 0;
     std::uint32_t coarseMeshletTriangleCount = 0;
     std::uint32_t coarseBlasLodIndexCount = 0;
+    std::uint64_t finePageOffset = 0; ///< In the file (readCookedMesh).
+
+    /// Whether the fine page can stream: it holds clusters, LOD0 and exactly BLAS LOD1.
+    /// Emissive meshes are cooked with every vertex in the coarse page.
+    [[nodiscard]] bool streamable() const noexcept {
+        return coarseVertexCount < vertices.size() && blasLods.size() == 3 &&
+               blasLods[0].indexOffset == coarseBlasLodIndexCount &&
+               blasLods[0].indexOffset + blasLods[0].indexCount == blasLodIndices.size();
+    }
 };
 
 /// The level-0 clusters as a self-contained meshlet set: the LOD0 geometry.

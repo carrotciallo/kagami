@@ -29,6 +29,8 @@
 
 namespace kagami::runtime {
 
+struct CookedMesh;
+
 /// CPU triangle list in object space (counter-clockwise front faces).
 struct MeshBuffers {
     std::vector<gpu::MeshVertex> vertices;
@@ -105,10 +107,12 @@ public:
     /// stay allocated until the renderer is destroyed (a development-only cost).
     [[nodiscard]] Result<std::uint32_t> reload(renderer::Renderer& renderer);
 
-    /// Texture streaming (docs/geometry.md §6.3, §6.4): material textures loaded from now on
-    /// register only their mip tail, and stream() loads the larger levels the renderer asks for.
-    /// Their content hash is not checked (the levels are never read as a whole); the file size is.
-    /// Standalone textures (loadImage) and IES profiles stay fully resident.
+    /// Asset streaming (docs/geometry.md §6): of the models loaded from now on, material textures
+    /// register only their mip tail and meshes only their coarse page, and stream() loads the
+    /// larger levels and fine pages the renderer asks for. A mesh file is read and checked whole
+    /// once, because its indices address GPU memory; a texture's content hash is not checked (its
+    /// levels are never read as a whole), its file size is. Emissive meshes, standalone textures
+    /// (loadImage) and IES profiles stay fully resident.
     [[nodiscard]] Result<void> enableStreaming();
     /// Frame boundary, after renderFrame: hands finished reads to the renderer and starts reads
     /// for its residency requests. Destroy the library before the renderer: reads in flight
@@ -152,6 +156,13 @@ private:
                                        std::span<std::byte> destination);
     [[nodiscard]] Result<std::vector<renderer::MaterialId>>
     uploadMaterials(renderer::Renderer& renderer, std::span<const cooked::Material> materials);
+    [[nodiscard]] Result<renderer::MeshId> loadMesh(renderer::Renderer& renderer,
+                                                    const cooked::ManifestEntry& entry);
+    /// Registers the coarse page of `mesh`, read from `entry`'s file.
+    [[nodiscard]] Result<renderer::MeshId> streamMesh(renderer::Renderer& renderer,
+                                                      platform::AsyncReader& reader,
+                                                      const cooked::ManifestEntry& entry,
+                                                      const CookedMesh& mesh);
     [[nodiscard]] Result<AssetPart> uploadPart(renderer::Renderer& renderer,
                                                const cooked::Part& part,
                                                std::span<const renderer::MaterialId> materials,
@@ -181,7 +192,18 @@ private:
         platform::AsyncReader::File file{};
         std::vector<std::uint64_t> offsets; ///< Of each level in the file, largest first.
     };
+    struct StreamedMesh {
+        platform::AsyncReader::File file{};
+        std::uint64_t offset = 0; ///< Of the fine page.
+    };
     std::unordered_map<renderer::ImageId, StreamedImage> streamed_;
+    std::unordered_map<renderer::MeshId, StreamedMesh> streamedMeshes_;
+    /// Where a request's bytes lie, or nullopt for one of a resource this library did not add.
+    struct FileRange {
+        platform::AsyncReader::File file{};
+        std::uint64_t offset = 0;
+    };
+    [[nodiscard]] std::optional<FileRange> rangeOf(const renderer::ResidencyRequest& request) const;
     std::map<platform::AsyncReader::Request, renderer::ResidencyRequest> reads_;
     std::vector<platform::AsyncReader::Completion> completions_;
     std::vector<renderer::ResidencyRequest> scratchRequests_;

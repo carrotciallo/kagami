@@ -8,6 +8,7 @@
 #include <kagami/rhi/device.hpp>
 #include <kagami/shader_lib/scene.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -41,18 +42,89 @@ struct MeshEmitterWeights {
     std::array<double, 6> moment{};
 };
 
-/// A mesh: one device buffer holding vertices, indices, meshlet data and BLAS LOD index lists,
-/// plus a BLAS per LOD.
+/// Sections of a mesh buffer, in layout order.
+enum class MeshSection : std::uint8_t {
+    Vertices,
+    Indices, ///< The LOD0 list.
+    Meshlets,
+    MeshletVertices,
+    MeshletTriangles,
+    ClusterLods,
+    LodLevels,
+    BlasLod1,
+    BlasLod2,
+    BlasLod3,
+    CoarseClusterLods, ///< ClusterLods and LodLevels while only the coarse page is resident.
+    CoarseLodLevels,
+};
+inline constexpr std::size_t kMeshSections = 12;
+
+/// Where each section starts in a mesh buffer, and the buffer's size.
+struct MeshPlacement {
+    std::array<std::uint64_t, kMeshSections> offsets{};
+    std::uint64_t size = 0;
+    [[nodiscard]] std::uint64_t at(MeshSection s) const {
+        return offsets.at(static_cast<std::size_t>(s));
+    }
+};
+
+/// BLAS LOD0 and LOD1 live in the fine page (docs/geometry.md §3.3).
+inline constexpr std::uint32_t kFineBlasLods = 2;
+
+/// TLAS residency of one instance (docs/geometry.md §5.1), kept while the instance at its index
+/// keeps its entity and mesh.
+struct RtTier {
+    std::uint64_t key = ~std::uint64_t{0}; ///< entity << 32 | mesh index; none is the default.
+    std::uint32_t lod = 0;
+    bool resident = true;
+    std::uint32_t held = 0; ///< Frames since the tier last changed.
+};
+
+/// Streaming state of a mesh with a fine page (mesh_streaming.cpp, docs/geometry.md §6.2).
+struct MeshPaging {
+    bool resident = false;         ///< The mesh buffer holds the fine page.
+    std::uint64_t pageBytes = 0;   ///< The fine page.
+    std::uint64_t coarseBytes = 0; ///< Mesh buffer sizes without and with the fine page.
+    std::uint64_t fullBytes = 0;
+    /// The most a fine cluster's parent error reaches: below the threshold, no cut needs one.
+    float maxFineParentError = 0.0F;
+    float fineRadius = 0.0F; ///< Around the bounds center: every fine cluster's parent sphere.
+    std::uint32_t coarseLevel0 = 0; ///< MeshRecord::level0Meshlets without the fine page.
+    /// Largest angular size of the instances that needed the page since the last fit; 0: none did.
+    float need = 0.0F;
+    std::uint64_t neededAt = 0; ///< Last device frame + 1 with a need; 0: never.
+    bool want = false;          ///< This frame's fit (updateMeshStreaming).
+    bool fit = false;
+    rhi::BufferHandle staged;   ///< Filled, or being filled (`reading`), until the page uploads.
+    std::uint32_t reading = 0;  ///< 1 between stagingFor() and commitResidency().
+    bool uploadPending = false; ///< The mesh buffer is a target of Impl::pendingBuffers.
+};
+
+/// A mesh: one device buffer holding vertices, indices, meshlet data and BLAS LOD index lists
+/// (MeshSection), plus a BLAS per LOD.
 struct MeshResource {
     rhi::BufferHandle buffer;
     std::array<BlasLevel, gpu::kBlasLods> blas;
     std::uint32_t blasLodCount = 1;
     gpu::MeshRecord record{};
+    /// Bytes of each section: always resident, and only with the fine page (after the former).
+    struct SectionBytes {
+        std::uint64_t coarse = 0;
+        std::uint64_t fine = 0;
+    };
+    std::array<SectionBytes, kMeshSections> sections{};
+    std::optional<MeshPaging> paging; ///< Meshes added with MeshData::finePage.
+    std::uint32_t level0Meshlets = 0; ///< Of the whole mesh.
     std::uint32_t meshletCount = 0;
     std::uint32_t triangleCount = 0;
     Vec3 boundsCenter; ///< Object-space AABB center: the back-to-front key of translucents.
     std::string name;
-    /// Object-space positions and triangle list, kept for emissive-triangle power (emitters.cpp).
+    /// The finest BLAS LOD whose triangles are resident.
+    [[nodiscard]] std::uint32_t finestBlas() const noexcept {
+        return paging && !paging->resident ? kFineBlasLods : 0;
+    }
+    /// Object-space positions and triangle list, kept for emissive-triangle power (emitters.cpp);
+    /// empty with `paging`, whose instances cannot emit.
     std::optional<MeshEmitterWeights> emitterWeights;
     std::vector<Vec3> positions;
     std::vector<std::uint32_t> indices;
@@ -152,12 +224,30 @@ struct ImageResource {
     [[nodiscard]] bool streamed() const noexcept { return tail != 0; }
 };
 
-/// Host data waiting for the next frame's upload pass.
+/// Tightly packed bytes of one full-chain level.
+[[nodiscard]] inline std::uint64_t levelBytes(const ImageResource& image, std::uint32_t level) {
+    const std::uint64_t block = rhi::blockExtent(image.format);
+    const std::uint64_t columns = (std::max(image.width >> level, 1U) + block - 1) / block;
+    const std::uint64_t rows = (std::max(image.height >> level, 1U) + block - 1) / block;
+    return columns * rows * rhi::bytesPerTexel(image.format);
+}
+
+/// A buffer waiting for the next frame's upload pass.
 struct PendingBuffer {
-    rhi::BufferHandle staging; ///< Invalid once flushUploads() copied it; publish remains.
+    struct Region {
+        rhi::BufferHandle from; ///< `staging` or `source`.
+        std::uint64_t offset = 0;
+        std::uint64_t targetOffset = 0;
+        std::uint64_t size = 0;
+    };
+    rhi::BufferHandle staging; ///< Host data; invalid when every region comes from `source`.
     rhi::BufferHandle target;
-    std::uint64_t size = 0;
+    /// The mesh buffer `target` replaces (docs/geometry.md §6.2), destroyed after the copy.
+    rhi::BufferHandle source;
+    std::vector<Region> regions;
+    MeshId mesh; ///< Of a mesh buffer; invalid otherwise.
     bool blasInput = true;
+    bool copied = false; ///< flushUploads() ran the copies; publish remains.
 };
 
 struct PendingImage {
@@ -178,13 +268,30 @@ struct PendingImage {
     std::uint32_t keptMips = 0;
 };
 
-/// Texture streaming state of the renderer (streaming.cpp, docs/geometry.md §6.3).
-struct TextureStreaming {
+/// A streamed part stays resident until nothing needed it for this many frames.
+inline constexpr std::uint64_t kStreamingHoldFrames = 120;
+
+/// Replaced resources still charged to their category: device frame of the replacement, bytes.
+using RetiringBytes = std::vector<std::pair<std::uint64_t, std::uint64_t>>;
+
+/// What the streamed resources of `category`, now `streamedBytes`, may use (docs/geometry.md
+/// §6.1): the budget less the headroom and what else the category holds. Retiring bytes will be
+/// free: counting them would evict further parts for a few frames, which retire in turn.
+[[nodiscard]] std::uint64_t streamingRoom(const rhi::Device& device, rhi::MemoryCategory category,
+                                          RetiringBytes& retiring, std::uint64_t streamedBytes);
+
+/// Whether a replacement of `bytes` fits beside everything in use, retiring resources included.
+[[nodiscard]] bool replacementFits(const rhi::Device& device, rhi::MemoryCategory category,
+                                   std::uint64_t bytes);
+
+/// Streaming state of the renderer (streaming.cpp, mesh_streaming.cpp, docs/geometry.md §6).
+struct ResidencyState {
+    /// Mesh pages, then texture levels, each most urgent first.
     std::vector<ResidencyRequest> requests;
     std::uint32_t reads = 0;          ///< Between stagingFor and commitResidency.
     std::uint64_t frameStaging = 0;   ///< Bytes handed out since the last frame.
     std::uint32_t streamedImages = 0; ///< Feedback runs while any exist.
-    /// Reads of removed images, released when committed.
+    /// Reads of removed meshes and images, released when committed.
     std::vector<std::pair<ResidencyRequest, rhi::BufferHandle>> orphans;
     /// Per frame slot: the host copy of texture_feedback, and whether this slot's frame wrote it.
     std::array<rhi::BufferHandle, rhi::kFramesInFlight> feedback{};
@@ -196,10 +303,17 @@ struct TextureStreaming {
         std::uint32_t top = 0;
     };
     std::vector<SlotOwner> slotOwners;
-    /// Images that resizes replaced, still charged to the category: the frame that replaced each,
-    /// and its bytes.
-    std::vector<std::pair<std::uint64_t, std::uint64_t>> retiring;
-    GpuStats::TextureResidency stats;
+    GpuStats::Residency textures;
+    GpuStats::Residency geometry;
+    /// Images and mesh buffers that streaming replaced, until their memory is refunded.
+    RetiringBytes retiringImages;
+    RetiringBytes retiringMeshes;
+    /// A fine page the fit may keep or load (mesh_streaming.cpp).
+    struct PageItem {
+        MeshId mesh;
+        float priority = 0.0F;
+        std::uint64_t bytes = 0;
+    };
     /// One level the fit may add to an image, or a level to request (streaming.cpp).
     struct FitItem {
         ImageId image;
