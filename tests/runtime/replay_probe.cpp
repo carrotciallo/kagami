@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-// Phase 5b replay gate (docs/roadmap.md): `record <file> <ticks>` runs a scripted physics session
-// (bodies, characters, structural edits, committed and rolled-back transactions) and writes the
-// session; `replay <file>` replays it on the job system, fails on the first hash that differs
+// Replay gate (docs/roadmap.md, Phase 5b; P-replay of docs/physics.md §9): `record <file> <ticks>`
+// runs a scripted physics session (bodies, characters, structural edits, committed and rolled-back
+// transactions, and the course of replay_course.hpp) and writes it, together with a session of its
+// last tenth that starts from a snapshot (<file>.tail) and the collision assets (<file>.assets).
+// `replay <file>` replays both sessions on the job system, fails on the first hash that differs
 // from the recording and prints a digest of all hashes. ctest runs replay in three processes
 // and requires identical output (Charter §4: same binary, same machine).
+#include "collision_fixture.hpp"
+#include "replay_course.hpp"
+
 #include <kagami/core/hash.hpp>
 #include <kagami/core/jobs.hpp>
 #include <kagami/core/random.hpp>
@@ -17,6 +22,7 @@
 #include <cstdlib>
 #include <deque>
 #include <exception>
+#include <filesystem>
 #include <format>
 #include <fstream>
 #include <iterator>
@@ -27,43 +33,27 @@
 #include <vector>
 
 namespace runtime = kagami::runtime;
+using kagami::test::apply;
+using kagami::test::die;
+using kagami::test::must;
 using runtime::Entity;
 using runtime::World;
 
 namespace {
 
-[[noreturn]] void die(std::string_view message) {
-    static_cast<void>(std::fputs(std::format("replay_probe: {}\n", message).c_str(), stderr));
-    std::exit(1); // NOLINT(concurrency-mt-unsafe): single-threaded at this point.
-}
-
-template <typename T>
-T must(kagami::Result<T> result, std::string_view what) {
-    if (!result) {
-        die(std::string(what) + ": " + result.error().message);
-    }
-    return std::move(*result);
-}
-
-void must(const kagami::Result<void>& result, std::string_view what) {
-    if (!result) {
-        die(std::string(what) + ": " + result.error().message);
-    }
-}
-
-Entity apply(World& world, const runtime::Command& command) {
-    return must(world.apply(command), "command").entity;
-}
-
 /// The scripted session: a deterministic PRNG drives inputs and edits.
 class Script {
 public:
-    explicit Script(World& world) : world_(&world) {}
+    explicit Script(World& world) : world_(&world), course_(world) {}
+
+    /// Aborts unless the course did what it is there for.
+    void finish() const { course_.finish(); }
 
     void step(std::uint64_t tick) {
         if (tick == 0) {
             build();
         }
+        course_.step(tick);
         if (tick % 20 == 0) {
             for (const Entity character : characters_) {
                 steer(character);
@@ -173,10 +163,13 @@ end
         const auto speed = [this] { return (rng_.nextFloat01() * 6.0F) - 3.0F; };
         const float x = speed();
         const float z = speed();
-        apply(*world_, runtime::SetCharacterInput{
-                           .entity = character,
-                           .input = {.velocity = {x, 0.0F, z},
-                                     .jumpSpeed = rng_.nextBounded(5) == 0 ? 5.0F : 0.0F}});
+        const float jumpSpeed = rng_.nextBounded(5) == 0 ? 5.0F : 0.0F;
+        const float halfHeight = rng_.nextBounded(3) == 0 ? 0.25F : 0.0F; // Crouches.
+        apply(*world_, runtime::SetCharacterInput{.entity = character,
+                                                  .input = {.velocity = {x, 0.0F, z},
+                                                            .jumpSpeed = jumpSpeed,
+                                                            .facing = {x, 0.0F, z},
+                                                            .halfHeight = halfHeight}});
     }
 
     void spawnDebris() {
@@ -206,6 +199,7 @@ end
         apply(*world_, runtime::SetTransform{.entity = characters_[0],
                                              .transform = {.position = {3.0, 6.0, 3.0}}});
         steer(characters_[1]);
+        course_.edit();
         must(world_->rollback(), "rollback");
     }
 
@@ -215,10 +209,13 @@ end
         apply(*world_, runtime::RemoveEntity{.entity = debris_[victim]});
         debris_.erase(debris_.begin() + static_cast<std::ptrdiff_t>(victim));
         debris_.push_back(apply(*world_, body(above())));
+        course_.edit();
         must(world_->commit(), "commit");
+        course_.committed();
     }
 
     World* world_;
+    kagami::test::ReplayCourse course_;
     kagami::Pcg32 rng_{0x5B5B5B5BULL, 7};
     std::deque<Entity> debris_;
     std::vector<Entity> characters_;
@@ -230,20 +227,15 @@ void printDigest(std::span<const std::uint64_t> hashes) {
     static_cast<void>(std::fputs(line.c_str(), stdout));
 }
 
-int record(const std::string& path, std::uint64_t ticks) {
-    World world = must(World::create(runtime::Registry{}), "World::create");
-    runtime::Session session{.start = world.snapshot()};
-    session.hashes.reserve(ticks);
-    Script script(world);
-    for (std::uint64_t tick = 0; tick < ticks; ++tick) {
-        script.step(tick);
-        world.tick();
-        session.hashes.push_back(world.stateHash());
-    }
-    if (!world.scriptErrors().empty()) {
-        die("script error: " + world.scriptErrors().front().message);
-    }
-    session.journal = world.journal();
+std::string assetsOf(const std::string& session) {
+    return session + ".assets";
+}
+
+std::string tailOf(const std::string& session) {
+    return session + ".tail";
+}
+
+void writeFile(const std::string& path, const runtime::Session& session) {
     const std::vector<std::byte> bytes = runtime::writeSession(session);
     std::ofstream file(path, std::ios::binary | std::ios::trunc);
     file.write(reinterpret_cast<const char*>(bytes.data()), // NOLINT: byte buffer to ostream
@@ -251,11 +243,41 @@ int record(const std::string& path, std::uint64_t ticks) {
     if (!file) {
         die("cannot write " + path);
     }
+}
+
+int record(const std::string& path, std::uint64_t ticks) {
+    std::filesystem::create_directories(assetsOf(path));
+    const auto library = kagami::test::CollisionAssets(assetsOf(path)).open();
+    World world = must(World::create(runtime::Registry{}, nullptr, library.get()), "World::create");
+    runtime::Session session{.start = world.snapshot()};
+    runtime::Session tail;
+    session.hashes.reserve(ticks);
+    Script script(world);
+    const std::uint64_t tailStart = ticks - (ticks / 10);
+    for (std::uint64_t tick = 0; tick < ticks; ++tick) {
+        if (tick == tailStart) {
+            tail.start = world.snapshot();
+        }
+        script.step(tick);
+        world.tick();
+        session.hashes.push_back(world.stateHash());
+    }
+    if (!world.scriptErrors().empty()) {
+        die("script error: " + world.scriptErrors().front().message);
+    }
+    script.finish();
+    session.journal = world.journal();
+    writeFile(path, session);
+    tail.journal = world.journal();
+    tail.hashes.assign(session.hashes.begin() + static_cast<std::ptrdiff_t>(tailStart),
+                       session.hashes.end());
+    writeFile(tailOf(path), tail);
     printDigest(session.hashes);
     return 0;
 }
 
-int replay(const std::string& path) {
+void replaySession(const std::string& path, kagami::JobSystem& jobs,
+                   runtime::CollisionLibrary& library) {
     std::ifstream file(path, std::ios::binary);
     const std::vector<char> text{std::istreambuf_iterator<char>(file), {}};
     if (text.empty()) {
@@ -266,24 +288,32 @@ int replay(const std::string& path) {
     if (session.hashes.empty()) {
         die("session has no ticks");
     }
-    const auto jobs = must(kagami::JobSystem::create({.workerCount = 4}), "JobSystem::create");
-    const std::vector<std::uint64_t> hashes = must(
-        World::replay(session.start, session.journal, session.hashes.size(), jobs.get()), "replay");
+    const std::vector<std::uint64_t> hashes =
+        must(World::replay(session.start, session.journal, session.hashes.size(), &jobs, &library),
+             "replay");
     for (std::size_t i = 0; i < hashes.size(); ++i) {
         if (hashes[i] != session.hashes[i]) {
-            die(std::format("tick {}: replayed hash {:016x} != recorded {:016x}", i, hashes[i],
-                            session.hashes[i]));
+            die(std::format("tick {}: replayed hash {:016x} != recorded {:016x}",
+                            session.start.tick + i, hashes[i], session.hashes[i]));
         }
     }
     printDigest(hashes);
+}
+
+int replay(const std::string& path) {
+    const auto jobs = must(kagami::JobSystem::create({.workerCount = 4}), "JobSystem::create");
+    runtime::CollisionLibrary library =
+        must(runtime::CollisionLibrary::open(assetsOf(path)), "CollisionLibrary::open");
+    replaySession(path, *jobs, library);
+    replaySession(tailOf(path), *jobs, library);
     return 0;
 }
 
 int run(std::span<const std::string_view> args) {
     if (args.size() == 3 && args[0] == "record") {
         const std::uint64_t ticks = std::stoull(std::string(args[2]));
-        if (ticks == 0) {
-            die("record needs at least one tick");
+        if (ticks < 10) {
+            die("record needs at least ten ticks");
         }
         return record(std::string(args[1]), ticks);
     }

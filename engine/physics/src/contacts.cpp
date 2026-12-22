@@ -155,10 +155,14 @@ void Contacts::identify(Record& entry, const JPH::Body& body1, const JPH::SubSha
     }
 }
 
-void Contacts::add(Record& entry) {
+void Contacts::add(const Record& entry) {
+    const std::uint32_t index = recorded_.fetch_add(1, std::memory_order_relaxed);
+    if (index < records_.size()) {
+        records_[index] = entry;
+        return;
+    }
     const std::scoped_lock lock(mutex_);
-    entry.order = static_cast<std::uint32_t>(records_.size());
-    records_.push_back(entry);
+    overflow_.emplace_back(index, entry);
 }
 
 void Contacts::record(const JPH::Body& body1, const JPH::Body& body2,
@@ -203,7 +207,7 @@ void Contacts::recordCharacter(const JPH::PhysicsSystem& system,
 
 void Contacts::beginStep(const JPH::PhysicsSystem& system, float seconds) {
     seconds_ = seconds;
-    records_.clear();
+    recorded_.store(0, std::memory_order_relaxed);
     asleep_.resize(events_.size());
     std::ranges::transform(events_, asleep_.begin(), [&system](const ContactEvent& event) {
         return event.phase != ContactPhase::Exit && inactive(system, event);
@@ -211,11 +215,26 @@ void Contacts::beginStep(const JPH::PhysicsSystem& system, float seconds) {
 }
 
 void Contacts::endStep(const JPH::PhysicsSystem& system) {
-    // The deepest manifold first within each pair. `order` depends on the threads only between
-    // pairs, which the first two keys separate.
-    std::ranges::sort(records_, {}, [](const Record& r) {
-        return std::tuple(r.event.a, r.event.b, -r.depth, r.subShapeA, r.subShapeB, r.order);
-    });
+    const std::uint32_t recorded = recorded_.load(std::memory_order_relaxed);
+    if (!overflow_.empty()) {
+        records_.resize(recorded);
+        for (const auto& [index, entry] : overflow_) {
+            records_[index] = entry;
+        }
+        overflow_.clear();
+    }
+    keys_.clear();
+    for (std::uint32_t i = 0; i < recorded; ++i) {
+        keys_.push_back({.a = records_[i].event.a, .b = records_[i].event.b, .record = i});
+    }
+    const auto pairOfKey = [](const Key& key) { return std::pair(key.a, key.b); };
+    std::ranges::sort(keys_, {}, pairOfKey);
+    // The deepest manifold of a pair comes first. The order of the records depends on the threads
+    // only between pairs.
+    const auto rank = [this](const Key& key) {
+        const Record& r = records_[key.record];
+        return std::tuple(-r.depth, r.subShapeA, r.subShapeB, key.record);
+    };
     next_.clear();
     std::size_t old = 0; // Of events_.
     // Adds the event of a pair that touched before and was not recorded in this step.
@@ -238,8 +257,11 @@ void Contacts::endStep(const JPH::PhysicsSystem& system) {
                          .phase = ContactPhase::Exit,
                          .sensor = before.sensor});
     };
-    for (auto record = records_.begin(); record != records_.end();) {
-        ContactEvent event = record->event;
+    for (auto key = keys_.begin(); key != keys_.end();) {
+        const auto end = std::find_if(key, keys_.end(), [&](const Key& other) {
+            return pairOfKey(other) != pairOfKey(*key);
+        });
+        ContactEvent event = records_[std::ranges::min_element(key, end, {}, rank)->record].event;
         for (; old < events_.size() && pairOf(events_[old]) < pairOf(event); ++old) {
             settle(old);
         }
@@ -248,8 +270,8 @@ void Contacts::endStep(const JPH::PhysicsSystem& system) {
                 events_[old].phase == ContactPhase::Exit ? ContactPhase::Enter : ContactPhase::Stay;
             ++old;
         }
-        for (; record != records_.end() && pairOf(record->event) == pairOf(event); ++record) {
-            event.impulse = std::max(event.impulse, record->event.impulse);
+        for (; key != end; ++key) {
+            event.impulse = std::max(event.impulse, records_[key->record].event.impulse);
         }
         next_.push_back(event);
     }

@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
-// A cook output that holds colliders and physics materials, written without the cooker.
+// A cook output that holds colliders and physics materials, written without the cooker. Aborts when
+// it cannot be written.
 
+#include <kagami/core/assert.hpp>
 #include <kagami/core/hash.hpp>
 #include <kagami/physics/collider.hpp>
 #include <kagami/platform/system.hpp>
 #include <kagami/runtime/collision_library.hpp>
 #include <kagami/runtime/cooked_collision.hpp>
 #include <kagami/runtime/manifest.hpp>
-
-#include <doctest/doctest.h>
 
 #include <algorithm>
 #include <array>
@@ -64,7 +64,7 @@ public:
     /// Worlds keep a pointer to the library, so it gets a stable address.
     [[nodiscard]] std::unique_ptr<runtime::CollisionLibrary> open() const {
         auto library = runtime::CollisionLibrary::open(directory_);
-        REQUIRE(library.has_value());
+        KAGAMI_ASSERT(library.has_value(), "fixture library does not open");
         return std::make_unique<runtime::CollisionLibrary>(std::move(*library));
     }
 
@@ -76,7 +76,7 @@ private:
                                   (i & 4U) != 0 ? 0.5F : -0.5F});
         }
         auto cooked = physics::cookHullCollider(std::span(&box, 1), 1);
-        REQUIRE(cooked.has_value());
+        KAGAMI_ASSERT(cooked.has_value(), "fixture collider does not cook");
         return std::move(cooked->stream);
     }
 
@@ -88,7 +88,7 @@ private:
         constexpr std::array<std::uint32_t, 6> kIndices{0, 1, 2, 0, 2, 3};
         constexpr std::array<std::uint32_t, 2> kSlots{0, 0};
         auto cooked = physics::cookMeshCollider(kCorners, kIndices, kSlots, 1);
-        REQUIRE(cooked.has_value());
+        KAGAMI_ASSERT(cooked.has_value(), "fixture collider does not cook");
         return std::move(cooked->stream);
     }
 
@@ -112,7 +112,8 @@ private:
     }
 
     void write(const std::string& name, std::span<const std::byte> bytes) const {
-        REQUIRE(platform::writeFileAtomic(directory_ / name, bytes).has_value());
+        KAGAMI_ASSERT(platform::writeFileAtomic(directory_ / name, bytes).has_value(),
+                      "fixture asset cannot be written");
     }
 
     std::filesystem::path directory_;
