@@ -26,6 +26,8 @@ using renderer::Readback;
 /// Every pass the renderer records. A new pass belongs here and in the frame sequence below.
 constexpr auto kPasses = std::to_array<std::string_view>({"upload",
                                                           "publish_uploads",
+                                                          "texture_feedback_clear",
+                                                          "texture_feedback_readback",
                                                           "build_blas",
                                                           "upload_instances",
                                                           "build_tlas",
@@ -132,8 +134,22 @@ TEST_CASE("every renderer pass runs: lights, atmosphere, all accumulation modes 
         uploadRgba8(f, 4, rhi::Format::Rgba8Unorm, [](std::uint32_t x, std::uint32_t) {
             return std::array<std::uint8_t, 4>{static_cast<std::uint8_t>(x * 60), 128, 255, 255};
         });
-    const auto ground =
-        f.addMaterial({.metallic = 0.0F, .roughness = 0.6F, .baseColor = checker, .normal = bumps});
+    // Streamed (docs/geometry.md §6.3): the texture feedback passes run while one exists.
+    std::vector<std::vector<std::byte>> tail;
+    for (std::uint32_t size = 128; size > 0; size /= 2) {
+        tail.emplace_back(std::size_t{size} * size * 4, std::byte{0xFF});
+    }
+    const auto streamed = value(f.renderer->addImage({.width = 256,
+                                                      .height = 256,
+                                                      .format = rhi::Format::Rgba8Unorm,
+                                                      .mips = tail,
+                                                      .mipLevels = 9}),
+                                "addImage");
+    const auto ground = f.addMaterial({.metallic = 0.0F,
+                                       .roughness = 0.6F,
+                                       .baseColor = checker,
+                                       .normal = bumps,
+                                       .metalRough = streamed});
     const auto mirror = f.addMaterial({.roughness = 0.0F});
     // Subsurface too, so the real-time subsurface pass runs.
     const auto glossy = f.addMaterial({.baseColorFactor = {0.1F, 0.1F, 0.1F, 1.0F},

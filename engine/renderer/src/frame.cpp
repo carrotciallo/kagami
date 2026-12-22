@@ -318,7 +318,8 @@ void Renderer::Impl::declareLighting(bool reference) {
                                    .visibility = storageSlot(c, ids.visibility),
                                    .gbuffer = gbufferSlots(c),
                                    .signals = signalSlots(c),
-                                   .motion = storageSlot(c, ids.motion)});
+                                   .motion = storageSlot(c, ids.motion),
+                                   .feedback = textureFeedbackAddress(c)});
             c.commands().dispatch(groups[0], groups[1], 1);
         });
         pass.read(ids.scene, rg::Access::StorageRead, kCompute);
@@ -332,6 +333,7 @@ void Renderer::Impl::declareLighting(bool reference) {
         }
         // Rewrites the rasterized motion of covered pixels (docs/rendering.md §7.1).
         ids.motion = pass.write(ids.motion, rg::Access::StorageWrite, kCompute);
+        writeTextureFeedback(pass);
     }
     if (reference) {
         ids.direct =
@@ -500,6 +502,7 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
         return r;
     }
     beginCompaction();
+    updateStreaming(frame, slotIndex);
     if (auto r = writeScene(frame, frameExtent, slotIndex); !r) {
         return r;
     }
@@ -528,6 +531,7 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     const std::span<const rg::AccelerationStructureId> blas = declareUploads();
     declareTlas(blas, slot);
     declareInstanceCull(slot);
+    declareTextureFeedback();
     declareGeometry(has(target.readbacks, Readback::Depth));
     declareCullStats(slot);
     declareSky();
@@ -543,6 +547,9 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
         declareAccumulation(frame);
     }
     declareTranslucent(frame.resetHistory);
+    if (auto r = declareTextureFeedbackReadback(slotIndex); !r) {
+        return r;
+    }
     declareTaau(resetFilters);
     declareDof(frame.camera);
     declareMotionBlur(frame.camera);
@@ -565,15 +572,7 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
         return r;
     }
 
-    // Uploads are resident: retire their staging memory (destroy waits for this frame's work).
-    for (const PendingBuffer& p : pendingBuffers) {
-        device->destroyBuffer(p.staging);
-    }
-    for (const PendingImage& p : pendingImages) {
-        device->destroyBuffer(p.staging);
-    }
-    pendingBuffers.clear();
-    pendingImages.clear();
+    releaseUploads(); // resident now; destroy waits for this frame's work
     commitBlas();
     slot.cullStatsWritten = true;
     occlusion.cleared = occlusion.cleared || occlusion.active;

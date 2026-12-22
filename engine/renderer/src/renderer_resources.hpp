@@ -14,6 +14,7 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace kagami::renderer {
@@ -125,9 +126,35 @@ struct FogResources {
     bool active = false;       ///< This frame runs fog_inject and fog_integrate.
 };
 
+/// Levels of the largest image (16384 x 16384).
+inline constexpr std::uint32_t kMaxImageMips = 15;
+
 struct ImageResource {
     rhi::TextureHandle texture;
     std::uint32_t sampled = 0;
+    /// Texture streaming (docs/geometry.md §6.3). `texture` holds levels [top, mipLevels) of the
+    /// full chain; levels at and below `tail` stay resident. A fixed image has tail == top == 0.
+    std::uint32_t top = 0;
+    std::uint32_t tail = 0;
+    std::uint32_t mipLevels = 1;
+    std::uint32_t width = 0; ///< Full extent.
+    std::uint32_t height = 0;
+    rhi::Format format = rhi::Format::Undefined;
+    std::string name;
+    /// Allocation size with `top` at each level (TextureDesc memory requirements).
+    std::array<std::uint64_t, kMaxImageMips> bytesAtTop{};
+    /// Last device frame whose feedback asked for each level as the finest.
+    std::array<std::uint64_t, kMaxImageMips> asked{};
+    /// Feedback frames that named the image, decayed by 7/8 per frame: the priority.
+    float hits = 0.0F;
+    /// Per level: the staging buffer a read fills (`reading`) or filled, until a promotion
+    /// uploads it.
+    std::array<rhi::BufferHandle, kMaxImageMips> staged{};
+    std::uint32_t reading = 0;  ///< Bit per level.
+    bool uploadPending = false; ///< `texture` is a target of Impl::pendingImages.
+    std::uint32_t want = 0;     ///< This frame's wanted top level (updateStreaming).
+    std::uint32_t fit = 0;      ///< This frame's top level within the budget.
+    [[nodiscard]] bool streamed() const noexcept { return tail != 0; }
 };
 
 /// Host data waiting for the next frame's upload pass.
@@ -139,9 +166,53 @@ struct PendingBuffer {
 };
 
 struct PendingImage {
-    rhi::BufferHandle staging;
+    ImageId image;
     rhi::TextureHandle target;
-    std::vector<std::uint64_t> mipOffsets;
+    struct Upload {
+        rhi::BufferHandle staging;
+        std::uint64_t offset = 0;
+        std::uint32_t mip = 0; ///< Of `target`.
+    };
+    std::vector<Upload> uploads;
+    std::vector<rhi::BufferHandle> stagings; ///< Owned; released after the upload.
+    /// A streaming resize (docs/geometry.md §6.3): `keptMips` levels copied from the image that
+    /// `target` replaces, from `sourceMip` into `targetMip` onwards. Destroyed after the upload.
+    rhi::TextureHandle source;
+    std::uint32_t sourceMip = 0;
+    std::uint32_t targetMip = 0;
+    std::uint32_t keptMips = 0;
+};
+
+/// Texture streaming state of the renderer (streaming.cpp, docs/geometry.md §6.3).
+struct TextureStreaming {
+    std::vector<ResidencyRequest> requests;
+    std::uint32_t reads = 0;          ///< Between stagingFor and commitResidency.
+    std::uint64_t frameStaging = 0;   ///< Bytes handed out since the last frame.
+    std::uint32_t streamedImages = 0; ///< Feedback runs while any exist.
+    /// Reads of removed images, released when committed.
+    std::vector<std::pair<ResidencyRequest, rhi::BufferHandle>> orphans;
+    /// Per frame slot: the host copy of texture_feedback, and whether this slot's frame wrote it.
+    std::array<rhi::BufferHandle, rhi::kFramesInFlight> feedback{};
+    std::array<bool, rhi::kFramesInFlight> feedbackWritten{};
+    /// By sampled slot: the image and its `top` when the slot was assigned, so that feedback
+    /// frames later maps to full-chain levels.
+    struct SlotOwner {
+        ImageId image;
+        std::uint32_t top = 0;
+    };
+    std::vector<SlotOwner> slotOwners;
+    /// Images that resizes replaced, still charged to the category: the frame that replaced each,
+    /// and its bytes.
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> retiring;
+    GpuStats::TextureResidency stats;
+    /// One level the fit may add to an image, or a level to request (streaming.cpp).
+    struct FitItem {
+        ImageId image;
+        std::uint32_t level = 0;
+        std::uint32_t rank = 0; ///< Levels above the wanted one.
+        float priority = 0.0F;
+        std::uint64_t bytes = 0;
+    };
 };
 
 /// Persistent texture with the graph state of its last use.

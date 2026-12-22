@@ -104,6 +104,7 @@ void resolveMain(uint3 id : SV_DispatchThreadID)
     Surface s = visBufferSurface(frame, vis, id.xy);
     gStorageTextures[gParams.motion][id.xy] = float4(analyticMotion(frame, vis, id.xy, s), 0.0, 0.0);
     MaterialSample m = evaluateMaterial(frame, s, 0.0);
+    writeTextureFeedback(frame, gParams.feedback, s, id.xy);
     float3 v = -normalize(s.position);
     if (dot(m.normal, v) <= kBsdfMinCos)
     {

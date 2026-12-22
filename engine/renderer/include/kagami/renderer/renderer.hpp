@@ -81,8 +81,21 @@ struct ImageData {
     std::uint32_t width = 0;
     std::uint32_t height = 0;
     rhi::Format format = rhi::Format::Bc7Srgb;
+    /// The smallest levels of the chain, the largest of them first.
     std::span<const std::vector<std::byte>> mips;
     std::string_view name;
+    /// Levels of the full chain; 0 means mips.size(). More than that streams the image
+    /// (docs/geometry.md §6.3): `mips` must hold at least the mip tail (every level of 128 x 128
+    /// or smaller), and the larger levels arrive through residencyRequests().
+    std::uint32_t mipLevels = 0;
+};
+
+/// A level of a streamed image that the renderer wants loaded (docs/geometry.md §7.2).
+struct ResidencyRequest {
+    ImageId image;
+    std::uint32_t mip = 0;   ///< Level of the full chain.
+    std::uint64_t bytes = 0; ///< Tightly packed size of the level, as ImageData::mips holds it.
+    friend bool operator==(const ResidencyRequest&, const ResidencyRequest&) = default;
 };
 
 /// glTF metallic-roughness. Colors are linear Rec.709 like glTF; emissive is in nits per unit
@@ -503,6 +516,8 @@ struct FrameReadback {
 };
 
 inline constexpr std::uint8_t kNotInTlas = 0xFF;
+/// Streaming reads between stagingFor() and commitResidency() (docs/geometry.md §6.1).
+inline constexpr std::uint32_t kMaxStreamingReads = 32;
 
 struct GpuStats {
     std::vector<rg::PassTiming> passes; ///< Device ticks; see rhi::Device::timestampPeriod().
@@ -513,6 +528,16 @@ struct GpuStats {
     /// TLAS residency of the last frame (docs/geometry.md §5.1), per FrameDesc::instances entry:
     /// the BLAS LOD its rays hit, or kNotInTlas.
     std::vector<std::uint8_t> blasLods;
+    /// Streamed images (docs/geometry.md §6.3), as of the last frame.
+    struct TextureResidency {
+        std::uint64_t residentBytes = 0; ///< Allocated now.
+        std::uint64_t wantedBytes = 0;   ///< At the levels texture feedback asks for.
+        std::uint32_t missingMips = 0;   ///< Wanted levels not resident (budget or I/O).
+        std::uint32_t evictedMips = 0;   ///< Levels dropped by this frame.
+        std::uint64_t uploadedBytes = 0; ///< Levels made resident by this frame.
+        /// Promotions deferred because an allocation failed despite the budget check (§6.1).
+        std::uint32_t failedAllocations = 0;
+    } textures;
     platform::Extent internalExtent; ///< Internal extent of the last rendered frame.
     float ev100 = 0.0F; ///< EV100 of the last rendered frame (adapted under ExposureMode::Auto).
     /// Dynamic resolution (docs/rendering.md §7.3): the device frames (rhi::Device::frameIndex())
@@ -546,6 +571,16 @@ public:
     /// still name it fail the next frame.
     [[nodiscard]] Result<void> removeImage(ImageId id);
     [[nodiscard]] Result<void> updateMaterial(MaterialId id, const MaterialDesc& material);
+    /// Streamed levels wanted but not yet loaded, highest priority first; renderFrame refreshes
+    /// the list. Requests taken by stagingFor() leave it until they are committed.
+    [[nodiscard]] std::span<const ResidencyRequest> residencyRequests() const;
+    /// Host memory for the request's bytes, valid until commitResidency(). OutOfMemory when
+    /// kMaxStreamingReads are in flight, this frame's staging cap is used or Staging is full;
+    /// InvalidArgument for a request residencyRequests() does not list.
+    [[nodiscard]] Result<std::span<std::byte>> stagingFor(const ResidencyRequest& request);
+    /// Hands the filled bytes to the next renderFrame(), or, when the read failed, drops them;
+    /// a dropped level is requested again.
+    void commitResidency(const ResidencyRequest& request, bool filled);
     /// Triangle count of a mesh (0 for unknown ids).
     [[nodiscard]] std::uint32_t triangleCount(MeshId mesh) const;
 

@@ -11,6 +11,7 @@
 #include <kagami/core/guid.hpp>
 #include <kagami/core/hash.hpp>
 #include <kagami/core/math.hpp>
+#include <kagami/platform/async_reader.hpp>
 #include <kagami/renderer/renderer.hpp>
 #include <kagami/runtime/ecs.hpp>
 #include <kagami/runtime/manifest.hpp>
@@ -23,6 +24,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace kagami::runtime {
@@ -103,6 +105,18 @@ public:
     /// stay allocated until the renderer is destroyed (a development-only cost).
     [[nodiscard]] Result<std::uint32_t> reload(renderer::Renderer& renderer);
 
+    /// Texture streaming (docs/geometry.md §6.3, §6.4): material textures loaded from now on
+    /// register only their mip tail, and stream() loads the larger levels the renderer asks for.
+    /// Their content hash is not checked (the levels are never read as a whole); the file size is.
+    /// Standalone textures (loadImage) and IES profiles stay fully resident.
+    [[nodiscard]] Result<void> enableStreaming();
+    /// Frame boundary, after renderFrame: hands finished reads to the renderer and starts reads
+    /// for its residency requests. Destroy the library before the renderer: reads in flight
+    /// write the renderer's staging memory.
+    [[nodiscard]] Result<void> stream(renderer::Renderer& renderer);
+    /// Streaming reads started and not yet handed to the renderer.
+    [[nodiscard]] std::size_t streamingReads() const noexcept { return reads_.size(); }
+
     /// Uploads one procedural mesh with one material; its GUID is deriveGuid({}, name).
     [[nodiscard]] Result<std::uint32_t> addMesh(renderer::Renderer& renderer, std::string_view name,
                                                 const MeshBuffers& mesh,
@@ -124,9 +138,18 @@ public:
 private:
     [[nodiscard]] Result<std::vector<std::byte>> readArtifact(const cooked::ManifestEntry& entry,
                                                               cooked::AssetType type) const;
-    /// Uploads a texture once per content hash.
+    /// Uploads a texture once per content hash; `stream` registers only its mip tail when
+    /// streaming is on.
     [[nodiscard]] Result<renderer::ImageId> uploadImage(renderer::Renderer& renderer,
-                                                        const Guid& guid);
+                                                        const Guid& guid, bool stream);
+    [[nodiscard]] Result<renderer::ImageId> streamImage(renderer::Renderer& renderer,
+                                                        platform::AsyncReader& reader,
+                                                        const cooked::ManifestEntry& entry);
+    /// Reads `destination` at `offset` and waits; completions of other reads are kept for
+    /// stream().
+    [[nodiscard]] Result<void> readNow(platform::AsyncReader& reader,
+                                       platform::AsyncReader::File file, std::uint64_t offset,
+                                       std::span<std::byte> destination);
     [[nodiscard]] Result<std::vector<renderer::MaterialId>>
     uploadMaterials(renderer::Renderer& renderer, std::span<const cooked::Material> materials);
     [[nodiscard]] Result<AssetPart> uploadPart(renderer::Renderer& renderer,
@@ -153,6 +176,15 @@ private:
         renderer::ImageId image;
     };
     std::map<Guid, Texture> textures_; ///< Standalone textures, swapped only by reload.
+    std::optional<platform::AsyncReader> reader_;
+    struct StreamedImage {
+        platform::AsyncReader::File file{};
+        std::vector<std::uint64_t> offsets; ///< Of each level in the file, largest first.
+    };
+    std::unordered_map<renderer::ImageId, StreamedImage> streamed_;
+    std::map<platform::AsyncReader::Request, renderer::ResidencyRequest> reads_;
+    std::vector<platform::AsyncReader::Completion> completions_;
+    std::vector<renderer::ResidencyRequest> scratchRequests_;
 };
 
 } // namespace kagami::runtime

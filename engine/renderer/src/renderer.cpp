@@ -87,8 +87,10 @@ namespace {
     return 0U;
 }
 
-[[nodiscard]] Result<Renderer::Impl::MaterialGpu> makeMaterial(const Renderer::Impl& impl,
-                                                               const MaterialDesc& m) {
+} // namespace
+
+Result<Renderer::Impl::MaterialGpu> makeMaterial(const Renderer::Impl& impl,
+                                                 const MaterialDesc& m) {
     // NaN fails both comparisons, so it is rejected too.
     if (!std::ranges::all_of(m.subsurfaceRadius, [](float r) { return r >= 0.0F && r < 1e3F; })) {
         return makeError(ErrorCode::InvalidArgument,
@@ -196,10 +198,9 @@ namespace {
                    .specular = m.specular,
                    .flags = flags},
         .extension = extension,
-        .images = images};
+        .images = images,
+        .desc = m};
 }
-
-} // namespace
 
 Result<MaterialId> Renderer::addMaterial(const MaterialDesc& m) {
     auto material = makeMaterial(*impl_, m);
@@ -270,14 +271,42 @@ Result<void> Renderer::removeImage(ImageId id) {
     if (sampled) {
         return makeError(ErrorCode::InvalidArgument, "a material still samples the image");
     }
-    const auto upload = std::ranges::find(r.pendingImages, image->texture, &PendingImage::target);
-    if (upload != r.pendingImages.end()) {
-        r.device->destroyBuffer(upload->staging);
-        r.pendingImages.erase(upload);
+    std::erase_if(r.pendingImages, [&r, id](const PendingImage& p) {
+        if (p.image != id) {
+            return false;
+        }
+        r.releasePendingImage(p);
+        return true;
+    });
+    // Reads in flight still write their staging: it goes when the runtime commits them.
+    for (std::uint32_t mip = 0; mip < image->staged.size(); ++mip) {
+        if ((image->reading & (1U << mip)) != 0) {
+            r.streaming.orphans.emplace_back(ResidencyRequest{.image = id, .mip = mip},
+                                             image->staged.at(mip));
+        } else {
+            r.device->destroyBuffer(image->staged.at(mip));
+        }
+    }
+    std::erase_if(r.streaming.requests,
+                  [id](const ResidencyRequest& request) { return request.image == id; });
+    if (image->streamed()) {
+        --r.streaming.streamedImages;
     }
     r.device->destroyTexture(image->texture);
     r.images.remove(id);
     return {};
+}
+
+std::span<const ResidencyRequest> Renderer::residencyRequests() const {
+    return impl_->streaming.requests;
+}
+
+Result<std::span<std::byte>> Renderer::stagingFor(const ResidencyRequest& request) {
+    return impl_->stagingFor(request);
+}
+
+void Renderer::commitResidency(const ResidencyRequest& request, bool filled) {
+    impl_->commitResidency(request, filled);
 }
 
 std::uint32_t Renderer::triangleCount(MeshId mesh) const {
@@ -315,6 +344,7 @@ GpuStats Renderer::stats() const {
                     .triangles = impl_->lastTriangles,
                     .drawnMeshlets = impl_->occlusion.drawnMeshlets,
                     .blasLods = std::move(blasLods),
+                    .textures = impl_->streaming.stats,
                     .internalExtent = impl_->prevInternalExtent,
                     .ev100 = impl_->autoExposure.frameEv100,
                     .scaleSampleFrames = {samples.begin(), samples.end()}};

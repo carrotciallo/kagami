@@ -442,7 +442,8 @@ if(NOT CMAKE_CROSSCOMPILING)
         renderer/renderer_translucency_test.cpp
         renderer/renderer_glass_test.cpp
         renderer/renderer_fog_test.cpp
-        renderer/renderer_lifetime_test.cpp)
+        renderer/renderer_lifetime_test.cpp
+        renderer/renderer_streaming_test.cpp)
     # kagami::runtime only for buildMeshlets (the renderer uploads prebuilt meshlets);
     # kagami_cooker for the IES cooker that feeds the profile gates.
     target_link_libraries(kagami_renderer_gpu_tests PRIVATE kagami::renderer kagami::runtime
@@ -547,7 +548,8 @@ if(NOT CMAKE_CROSSCOMPILING)
     # ALL (kagami_stress7b_assets); without it the cases pass with a message. Sync validation only:
     # the scene takes about 11 GiB, which GPU-AV's instrumentation does not leave room for.
     add_executable(kagami_stress7b_gpu_tests
-        rhi/rhi_gpu_main.cpp runtime/stress7b_gates_gpu_test.cpp)
+        rhi/rhi_gpu_main.cpp runtime/stress7b_gates_gpu_test.cpp
+        runtime/stress7b_streaming_gpu_test.cpp)
     target_link_libraries(kagami_stress7b_gpu_tests PRIVATE
         kagami::runtime kagami_ldr_flip doctest::doctest)
     target_compile_definitions(kagami_stress7b_gpu_tests PRIVATE
@@ -561,12 +563,25 @@ if(NOT CMAKE_CROSSCOMPILING)
     target_include_directories(kagami_stress7b_gpu_tests PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/support" "${CMAKE_CURRENT_SOURCE_DIR}/renderer")
     add_dependencies(kagami_stress7b_gpu_tests kagami_shaders)
-    add_test(NAME stress7b.gpu.gates.sync COMMAND kagami_stress7b_gpu_tests)
+    add_test(NAME stress7b.gpu.gates.sync
+        COMMAND kagami_stress7b_gpu_tests "--test-case-exclude=G-io*")
     set_tests_properties(stress7b.gpu.gates.sync PROPERTIES
         SKIP_RETURN_CODE 77 LABELS "gpu;stress" RESOURCE_LOCK "gpu.renderer;gpu.other" TIMEOUT 3600
         FIXTURES_REQUIRED mirror0_assets
         FAIL_REGULAR_EXPRESSION "${_kagami_validation_log_pattern}"
         ENVIRONMENT "KAGAMI_TEST_VALIDATION=sync;${_kagami_gpu_test_env}")
+    # G-io bounds CPU frame time, so it needs an optimized build and, like runtime.gpu.perf, no
+    # validation or sanitizers. G-evict streams over the same path under validation.
+    if(NOT KAGAMI_SANITIZER AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
+        foreach(_backend auto pread)
+            add_test(NAME stress7b.gpu.io.${_backend}
+                COMMAND kagami_stress7b_gpu_tests "--test-case=G-io*")
+            set_tests_properties(stress7b.gpu.io.${_backend} PROPERTIES
+                SKIP_RETURN_CODE 77 LABELS "gpu;perf;stress"
+                RESOURCE_LOCK "gpu.renderer;gpu.other" TIMEOUT 3600
+                ENVIRONMENT "KAGAMI_TEST_VALIDATION=off;KAGAMI_IO=${_backend};${_kagami_gpu_test_env}")
+        endforeach()
+    endif()
 
     # MCP suite: tools, transactions and perception against the rendered room.
     add_executable(kagami_agent_mcp_gpu_tests

@@ -400,3 +400,72 @@ MaterialSample evaluateMaterial(FrameConstants* frame, Surface s, float lod)
     applyDecals(frame, s, lod, result);
     return result;
 }
+
+// Texture feedback (docs/geometry.md §6.3). For each texture the material at `s` samples, the finest
+// level the pixel's footprint needs, relative to the resident image's mip 0 and offset by
+// kFeedbackBias (streaming.cpp maps the slot back to its full chain), minimized into
+// feedback[slot]. One pixel of each 4 x 4 block writes per frame, rotating over 16 frames.
+static const int kFeedbackBias = 16;
+
+bool feedbackPixel(FrameConstants* frame, uint2 pixel)
+{
+    uint phase = frame.frameIndex % 16u;
+    return all((pixel & 3u) == uint2((phase * 3u) % 4u, phase / 4u));
+}
+
+void feedbackTexture(uint* feedback, uint texture, Surface s)
+{
+    if (texture == 0)
+    {
+        return;
+    }
+    uint width;
+    uint height;
+    gSampledTextures[NonUniformResourceIndex(texture)].GetDimensions(width, height);
+    float2 size = float2(width, height);
+    float footprint = max(length(s.uvDdx * size), length(s.uvDdy * size));
+    int level = footprint > 0.0 ? int(floor(log2(footprint))) : -kFeedbackBias;
+    uint value = uint(clamp(level + kFeedbackBias, 0, 31));
+    // Neighbouring pixels mostly share the texture: one atomic per wave then. (Min against max,
+    // not WaveActiveAllEqual: the vote capability is not enabled.)
+    if (WaveActiveMin(texture) == WaveActiveMax(texture))
+    {
+        value = WaveActiveMin(value);
+        if (WaveIsFirstLane())
+        {
+            InterlockedMin(feedback[texture], value);
+        }
+        return;
+    }
+    InterlockedMin(feedback[texture], value);
+}
+
+void writeTextureFeedback(FrameConstants* frame, uint* feedback, Surface s, uint2 pixel)
+{
+    if (feedback == nullptr || !feedbackPixel(frame, pixel))
+    {
+        return;
+    }
+    MaterialRecord m = frame.materials[s.material];
+    feedbackTexture(feedback, m.baseColorTexture, s);
+    feedbackTexture(feedback, m.normalTexture, s);
+    feedbackTexture(feedback, m.metalRoughTexture, s);
+    feedbackTexture(feedback, m.emissiveTexture, s);
+    if ((m.flags & kMaterialExtension) == 0)
+    {
+        return;
+    }
+    MaterialExtension e = frame.materialExtensions[s.material];
+    feedbackTexture(feedback, e.transmissionTexture, s);
+    feedbackTexture(feedback, e.thicknessTexture, s);
+    feedbackTexture(feedback, e.clearcoatTexture, s);
+    feedbackTexture(feedback, e.clearcoatRoughnessTexture, s);
+    feedbackTexture(feedback, e.clearcoatNormalTexture, s);
+    feedbackTexture(feedback, e.sheenColorTexture, s);
+    feedbackTexture(feedback, e.sheenRoughnessTexture, s);
+    feedbackTexture(feedback, e.anisotropyTexture, s);
+    feedbackTexture(feedback, e.iridescenceTexture, s);
+    feedbackTexture(feedback, e.iridescenceThicknessTexture, s);
+    feedbackTexture(feedback, e.diffuseTransmissionTexture, s);
+    feedbackTexture(feedback, e.diffuseTransmissionColorTexture, s);
+}

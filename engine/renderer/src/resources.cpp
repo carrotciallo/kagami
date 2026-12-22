@@ -65,12 +65,14 @@ bool retireReservoirs(rhi::Device& device, std::span<HistoryBuffer> di) {
 
 Renderer::Impl::~Impl() {
     // Destruction retires each object once the GPU passed the work submitted so far.
-    for (const PendingBuffer& p : pendingBuffers) {
-        device->destroyBuffer(p.staging);
-    }
+    releaseUploads();
+    device->destroyBuffer(blasScratch);
     device->destroyBuffer(emitterTable.meshTable);
-    for (const PendingImage& p : pendingImages) {
-        device->destroyBuffer(p.staging);
+    for (const auto& [request, staging] : streaming.orphans) {
+        device->destroyBuffer(staging);
+    }
+    for (const rhi::BufferHandle feedback : streaming.feedback) {
+        device->destroyBuffer(feedback);
     }
     for (const Compaction& compaction : compactions) {
         device->destroyAccelerationStructure(compaction.source);
@@ -83,8 +85,12 @@ Renderer::Impl::~Impl() {
         }
         device->destroyBuffer(mesh.buffer);
     });
-    images.forEach(
-        [this](ImageId, ImageResource& image) { device->destroyTexture(image.texture); });
+    images.forEach([this](ImageId, ImageResource& image) {
+        device->destroyTexture(image.texture);
+        for (const rhi::BufferHandle staged : image.staged) {
+            device->destroyBuffer(staged);
+        }
+    });
     for (const FrameSlot& slot : slots) {
         device->destroyBuffer(slot.scene);
         device->destroyBuffer(slot.emitters);
@@ -593,35 +599,66 @@ Result<MeshId> Renderer::Impl::addMesh(const MeshData& data) {
 
 Result<ImageId> Renderer::Impl::addImage(const ImageData& image) {
     const auto maxMips =
-        static_cast<std::size_t>(std::bit_width(std::max(image.width, image.height)));
-    if (image.width == 0 || image.height == 0 || image.mips.empty() ||
-        image.mips.size() > maxMips) {
+        static_cast<std::uint32_t>(std::bit_width(std::max(image.width, image.height)));
+    const auto given = static_cast<std::uint32_t>(image.mips.size());
+    const std::uint32_t levels = image.mipLevels == 0 ? given : image.mipLevels;
+    if (image.width == 0 || image.height == 0 || given == 0 || levels > maxMips || given > levels ||
+        maxMips > kMaxImageMips) {
         return makeError(ErrorCode::InvalidArgument,
                          "image needs a non-empty extent and mip chain: " +
                              std::string(image.name));
     }
+    // docs/geometry.md §6.3: the given levels must include every level of 128 x 128 or smaller.
+    const std::uint32_t top = levels - given;
+    if (top > 0 && std::max(image.width >> (top - 1), image.height >> (top - 1)) <= 128) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "a streamed image needs its whole mip tail: " + std::string(image.name));
+    }
     const std::uint64_t block = rhi::blockExtent(image.format);
     PendingImage pending;
     std::uint64_t size = 0;
-    for (std::uint32_t mip = 0; mip < image.mips.size(); ++mip) {
-        const std::uint64_t columns = (std::max(image.width >> mip, 1U) + block - 1) / block;
-        const std::uint64_t rows = (std::max(image.height >> mip, 1U) + block - 1) / block;
+    for (std::uint32_t mip = 0; mip < given; ++mip) {
+        const std::uint64_t columns =
+            (std::max(image.width >> (top + mip), 1U) + block - 1) / block;
+        const std::uint64_t rows = (std::max(image.height >> (top + mip), 1U) + block - 1) / block;
         if (image.mips[mip].size() != columns * rows * rhi::bytesPerTexel(image.format)) {
             return makeError(ErrorCode::InvalidArgument,
                              "image mip size does not match its format: " +
                                  std::string(image.name));
         }
-        pending.mipOffsets.push_back(size);
+        pending.uploads.push_back(PendingImage::Upload{.offset = size, .mip = mip});
         size = alignUp(size + image.mips[mip].size(), kSectionAlignment);
     }
-    auto texture = device->createTexture(
-        rhi::TextureDesc{.width = image.width,
-                         .height = image.height,
-                         .mipLevels = static_cast<std::uint32_t>(image.mips.size()),
-                         .format = image.format,
-                         .usage = rhi::TextureUsage::Sampled | rhi::TextureUsage::TransferDst,
-                         .category = rhi::MemoryCategory::Textures,
-                         .debugName = image.name});
+    ImageResource resource{.top = top,
+                           .tail = top,
+                           .mipLevels = levels,
+                           .width = image.width,
+                           .height = image.height,
+                           .format = image.format,
+                           .name = std::string(image.name)};
+    // Streamed images are copied into their replacements (TransferSrc).
+    const rhi::TextureUsage usage =
+        rhi::TextureUsage::Sampled | rhi::TextureUsage::TransferDst |
+        (top > 0 ? rhi::TextureUsage::TransferSrc : rhi::TextureUsage::None);
+    const auto descAt = [&](std::uint32_t level) {
+        return rhi::TextureDesc{.width = std::max(image.width >> level, 1U),
+                                .height = std::max(image.height >> level, 1U),
+                                .mipLevels = levels - level,
+                                .format = image.format,
+                                .usage = usage,
+                                .category = rhi::MemoryCategory::Textures,
+                                .debugName = resource.name};
+    };
+    if (resource.streamed()) {
+        for (std::uint32_t level = 0; level <= top; ++level) {
+            auto requirements = device->memoryRequirements(descAt(level));
+            if (!requirements) {
+                return std::unexpected(requirements.error());
+            }
+            resource.bytesAtTop.at(level) = requirements->size;
+        }
+    }
+    auto texture = device->createTexture(descAt(top));
     if (!texture) {
         return std::unexpected(texture.error());
     }
@@ -631,18 +668,27 @@ Result<ImageId> Renderer::Impl::addImage(const ImageData& image) {
         return std::unexpected(staging.error());
     }
     const std::span<std::byte> mapped = device->mappedBytes(*staging);
-    for (std::size_t i = 0; i < image.mips.size(); ++i) {
-        std::memcpy(mapped.subspan(pending.mipOffsets[i]).data(), image.mips[i].data(),
-                    image.mips[i].size());
+    for (PendingImage::Upload& upload : pending.uploads) {
+        const std::vector<std::byte>& bytes = image.mips[upload.mip];
+        std::memcpy(mapped.subspan(upload.offset).data(), bytes.data(), bytes.size());
+        upload.staging = *staging;
     }
-    auto id = images.emplace(
-        ImageResource{.texture = *texture, .sampled = device->sampledIndex(*texture)});
+    resource.texture = *texture;
+    resource.sampled = device->sampledIndex(*texture);
+    resource.uploadPending = true;
+    auto id = images.emplace(std::move(resource));
     if (!id) {
         device->destroyBuffer(*staging);
         device->destroyTexture(*texture);
         return std::unexpected(id.error());
     }
-    pending.staging = *staging;
+    const ImageResource& added = *images.get(*id);
+    if (added.streamed()) {
+        ++streaming.streamedImages;
+        ownSlot(*id, added);
+    }
+    pending.image = *id;
+    pending.stagings.push_back(*staging);
     pending.target = *texture;
     pendingImages.push_back(std::move(pending));
     return *id;
