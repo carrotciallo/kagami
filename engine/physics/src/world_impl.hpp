@@ -14,6 +14,7 @@
 #include <format>
 #include <memory>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace kagami::physics {
@@ -115,6 +116,39 @@ inline void markUsed(std::vector<bool>& used, std::uint32_t index, bool value) {
     used[index] = value;
 }
 
+struct Character {
+    JPH::Ref<JPH::CharacterVirtual> controller; ///< Null when the id is free.
+    CharacterDesc desc;                         ///< `pose` is not kept up to date.
+    float halfHeight = 0.0F;                    ///< Now; step state.
+    BodyId body;                                ///< The controller's inner body.
+
+    /// The object layer of the inner body, with which the controller looks for contacts.
+    [[nodiscard]] JPH::ObjectLayer layer() const { return layers::make(desc.collision, true); }
+};
+
+/// Lets a character carry what falls on it. A crate comes to rest on the inner body, inside the
+/// controller's padding; Jolt would push the controller out, down into the floor, where no
+/// movement satisfies both.
+class HeadLoad final : public JPH::CharacterContactListener {
+public:
+    void OnContactAdded(const JPH::CharacterVirtual* character,
+                        const JPH::CharacterContact& contact,
+                        JPH::CharacterContactSettings& settings) override {
+        if (contact.mMotionTypeB == JPH::EMotionType::Dynamic &&
+            contact.mContactNormal.Dot(character->GetUp()) < -0.5F) {
+            settings.mCanPushCharacter = false;
+            // The inner body carries it; only a jump throws it up.
+            settings.mCanReceiveImpulses =
+                character->GetLinearVelocity().Dot(character->GetUp()) > 0.0F;
+        }
+    }
+    void OnContactPersisted(const JPH::CharacterVirtual* character,
+                            const JPH::CharacterContact& contact,
+                            JPH::CharacterContactSettings& settings) override {
+        OnContactAdded(character, contact, settings);
+    }
+};
+
 struct World::Impl {
     explicit Impl(const WorldDesc& worldDesc, JobSystem* jobs) : desc(worldDesc) {
         if (jobs != nullptr) {
@@ -179,6 +213,11 @@ struct World::Impl {
         JPH::BodyInterface& bodies = system.GetBodyInterfaceNoLock();
         bodies.RemoveBody(joltId);
         bodies.DestroyBody(joltId);
+        freeSlot(id);
+    }
+
+    /// Marks a removed body's slot free, with the next generation.
+    void freeSlot(BodyId id) {
         markUsed(bodyUsed, id.value, false);
         if (id.value < freshBodies.size()) {
             freshBodies[id.value] = false;
@@ -187,37 +226,45 @@ struct World::Impl {
         --bodyCount;
     }
 
+    /// The lowest free body slot and its generation; invalid when full.
+    [[nodiscard]] BodyId freeBody() const {
+        const std::uint32_t slot = lowestFree(bodyUsed, desc.maxBodies);
+        return {.value = slot, .generation = generationOf(slot)};
+    }
+
+    /// Records a body that Jolt just created under `id`.
+    void takeSlot(BodyId id, const ContactBody& info) {
+        markUsed(bodyUsed, id.value, true);
+        markUsed(freshBodies, id.value, true);
+        if (bodyGeneration.size() <= id.value) {
+            bodyGeneration.resize(std::size_t{id.value} + 1, 0);
+        }
+        bodyGeneration[id.value] = id.generation;
+        ++bodyCount;
+        contacts.setBody(id.value, info);
+    }
+
+    // characters.cpp
+
+    [[nodiscard]] Character& character(CharacterId id);
+    /// (Re)creates the controller and inner body of `character`, `halfHeight` tall, at `pose`.
+    void createController(Character& character, CharacterId id, float halfHeight, const Pose& pose);
+    void releaseCharacter(Character& character);
     /// Refreshes the contacts and ground state of the characters touching a body that was
     /// removed, recreated or placed since the last step: they would still name it, so a removed
     /// floor would keep a character grounded and a reused slot would lend it another body's
     /// velocity.
-    void refreshStaleCharacters() {
-        const auto stale = [this](const JPH::BodyID& body) {
-            return !body.IsInvalid() && (!live(body) || (body.GetIndex() < freshBodies.size() &&
-                                                         freshBodies[body.GetIndex()]));
-        };
-        for (const JPH::Ref<JPH::CharacterVirtual>& character : characters) {
-            if (character == nullptr || (!stale(character->GetGroundBodyID()) &&
-                                         std::ranges::none_of(character->GetActiveContacts(),
-                                                              [&stale](const auto& contact) {
-                                                                  return stale(contact.mBodyB);
-                                                              }))) {
-                continue;
-            }
-            refreshContacts(*character);
-        }
-    }
-
-    /// The object layer a character looks for contacts with.
-    [[nodiscard]] JPH::ObjectLayer layerOf(const JPH::CharacterVirtual& character) const {
-        return characterLayers[character.GetID().GetValue()];
-    }
-
-    void refreshContacts(JPH::CharacterVirtual& character) {
-        const JPH::ObjectLayer layer = layerOf(character);
-        character.RefreshContacts(system.GetDefaultBroadPhaseLayerFilter(layer),
-                                  system.GetDefaultLayerFilter(layer), {}, {}, temp);
-    }
+    void refreshStaleCharacters();
+    void refreshContacts(Character& character);
+    void resizeCharacter(Character& character, float halfHeight);
+    void moveCharacter(Character& character, const CharacterMove& move, float dt);
+    /// The character ids and their sizes.
+    void writeCharacters(BinaryWriter& out) const;
+    [[nodiscard]] static std::vector<float> readHalfHeights(BinaryReader& in, std::size_t count);
+    /// Gives the characters the sizes read from a saved state, in id order. Call before Jolt
+    /// restores the bodies, which it takes as they are.
+    void restoreSizes(std::span<const float> halfHeights);
+    [[nodiscard]] bool restoreCharacters(JPH::StateRecorderImpl& recorder);
 
     /// Writes the ids marked in `used`: a count, then the ids in order.
     static void writeIds(BinaryWriter& out, const std::vector<bool>& used) {
@@ -231,41 +278,10 @@ struct World::Impl {
 
     [[nodiscard]] std::vector<bool> characterSlots() const {
         std::vector<bool> used(characters.size());
-        std::ranges::transform(characters, used.begin(),
-                               [](const auto& character) { return character != nullptr; });
+        std::ranges::transform(characters, used.begin(), [](const Character& character) {
+            return character.controller != nullptr;
+        });
         return used;
-    }
-
-    [[nodiscard]] JPH::CharacterVirtual& character(CharacterId id) const {
-        KAGAMI_ASSERT(id.value < characters.size() && characters[id.value] != nullptr,
-                      "unknown character id");
-        return *characters[id.value];
-    }
-
-    void moveCharacter(JPH::CharacterVirtual& character, const CharacterMove& move, float dt) {
-        // Jolt's CharacterVirtual sample controller: ground velocity on ground, jump when
-        // grounded, gravity always, input velocity added on top.
-        character.UpdateGroundVelocity();
-        const JPH::Vec3 up = character.GetUp();
-        const JPH::Vec3 vertical = character.GetLinearVelocity().Dot(up) * up;
-        const JPH::Vec3 ground = character.GetGroundVelocity();
-        JPH::Vec3 velocity = vertical;
-        const bool towardsGround = (vertical.GetY() - ground.GetY()) < 0.1F;
-        if (character.GetGroundState() == JPH::CharacterVirtual::EGroundState::OnGround &&
-            !character.IsSlopeTooSteep(character.GetGroundNormal())) {
-            velocity = ground;
-            if (move.jumpSpeed > 0.0F && towardsGround) {
-                velocity += move.jumpSpeed * up;
-            }
-        }
-        velocity += system.GetGravity() * dt;
-        velocity += toJolt(move.velocity);
-        character.SetLinearVelocity(velocity);
-        const JPH::CharacterVirtual::ExtendedUpdateSettings settings;
-        const JPH::ObjectLayer layer = layerOf(character);
-        character.ExtendedUpdate(dt, system.GetGravity(), settings,
-                                 system.GetDefaultBroadPhaseLayerFilter(layer),
-                                 system.GetDefaultLayerFilter(layer), {}, {}, temp);
     }
 
     WorldDesc desc;
@@ -290,8 +306,8 @@ struct World::Impl {
     /// the characters touching them refresh before the next step. Part of the saved state:
     /// rebuilding the world re-adds every body.
     std::vector<bool> freshBodies;
-    std::vector<JPH::Ref<JPH::CharacterVirtual>> characters; ///< By id; null when free.
-    std::vector<JPH::ObjectLayer> characterLayers;           ///< By id.
+    HeadLoad headLoad;
+    std::vector<Character> characters; ///< By id.
     /// step() scratch: index into the moves span per character id (kNoMove when none).
     std::vector<std::uint32_t> moveOf;
     std::uint32_t characterCount = 0;

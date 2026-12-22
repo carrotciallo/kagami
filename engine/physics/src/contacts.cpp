@@ -75,6 +75,20 @@ constexpr float kTouchDistance = 1e-3F;
     return sum;
 }
 
+/// The impulse that stops a character moving at `velocity` against `other`, both free to move.
+[[nodiscard]] float impulseOf(const JPH::CharacterVirtual& character, const JPH::Body& other,
+                              const JPH::CharacterContact& contact, JPH::Vec3Arg velocity) {
+    const JPH::Vec3 normal = contact.mContactNormal; // Towards the character.
+    float inverseMass = 1.0F / character.GetMass();
+    if (other.IsDynamic()) {
+        const JPH::Vec3 lever =
+            JPH::Vec3(contact.mPosition - other.GetCenterOfMassPosition()).Cross(normal);
+        inverseMass += other.GetMotionProperties()->GetInverseMass() +
+                       other.GetInverseInertia().Multiply3x3(lever).Dot(lever);
+    }
+    return std::max(0.0F, (contact.mLinearVelocity - velocity).Dot(normal)) / inverseMass;
+}
+
 } // namespace
 
 void Contacts::setBody(std::uint32_t slot, const ContactBody& body) {
@@ -89,34 +103,27 @@ bool Contacts::touched(std::uint64_t a, std::uint64_t b) const {
     return it != events_.end() && pairOf(*it) == std::pair(a, b) && it->phase != ContactPhase::Exit;
 }
 
-void Contacts::record(const JPH::Body& body1, const JPH::Body& body2,
-                      const JPH::ContactManifold& manifold, const JPH::ContactSettings& settings) {
-    const ContactBody& first = bodies_[body1.GetID().GetIndex()];
-    const ContactBody& second = bodies_[body2.GetID().GetIndex()];
-    const bool sensor = settings.mIsSensor;
-    if (!(sensor || first.reports || second.reports) ||
-        !touches(body1, body2, manifold, sensor ? 0.0F : seconds_)) {
-        return;
-    }
-    KAGAMI_ASSERT(first.user != second.user, "bodies that report contacts need distinct users");
-    const auto materialAt = [](const JPH::Body& body, const JPH::SubShapeID& subShape,
-                               const ContactBody& info) {
-        const std::optional<Surface> surface = slotSurface(body, subShape);
-        return surface ? surface->material : info.material;
-    };
-    Record entry{.event = {.a = first.user,
-                           .b = second.user,
-                           .bodyA = fromJolt(body1.GetID()),
-                           .bodyB = fromJolt(body2.GetID()),
-                           .sensor = sensor,
-                           .point = centerOf(manifold),
-                           .normal = fromJolt(manifold.mWorldSpaceNormal),
-                           .materialA = materialAt(body1, manifold.mSubShapeID1, first),
-                           .materialB = materialAt(body2, manifold.mSubShapeID2, second)},
-                 .depth = manifold.mPenetrationDepth,
-                 .subShapeA = manifold.mSubShapeID1.GetValue(),
-                 .subShapeB = manifold.mSubShapeID2.GetValue()};
+Guid Contacts::materialAt(const JPH::Body& body, const JPH::SubShapeID& subShape) const {
+    const std::optional<Surface> surface = slotSurface(body, subShape);
+    return surface ? surface->material : bodies_[body.GetID().GetIndex()].material;
+}
+
+bool Contacts::reports(const JPH::Body& body1, const JPH::Body& body2) const {
+    return bodies_[body1.GetID().GetIndex()].reports || bodies_[body2.GetID().GetIndex()].reports;
+}
+
+void Contacts::identify(Record& entry, const JPH::Body& body1, const JPH::SubShapeID& subShape1,
+                        const JPH::Body& body2, const JPH::SubShapeID& subShape2) const {
     ContactEvent& event = entry.event;
+    event.a = bodies_[body1.GetID().GetIndex()].user;
+    event.b = bodies_[body2.GetID().GetIndex()].user;
+    KAGAMI_ASSERT(event.a != event.b, "bodies that report contacts need distinct users");
+    event.bodyA = fromJolt(body1.GetID());
+    event.bodyB = fromJolt(body2.GetID());
+    event.materialA = materialAt(body1, subShape1);
+    event.materialB = materialAt(body2, subShape2);
+    entry.subShapeA = subShape1.GetValue();
+    entry.subShapeB = subShape2.GetValue();
     if (event.a > event.b) {
         std::swap(event.a, event.b);
         std::swap(event.bodyA, event.bodyB);
@@ -124,12 +131,52 @@ void Contacts::record(const JPH::Body& body1, const JPH::Body& body2,
         std::swap(entry.subShapeA, entry.subShapeB);
         event.normal = -event.normal;
     }
-    if (!sensor && !touched(event.a, event.b)) {
-        event.impulse = impulseOf(body1, body2, manifold, settings);
-    }
+}
+
+void Contacts::add(Record& entry) {
     const std::scoped_lock lock(mutex_);
     entry.order = static_cast<std::uint32_t>(records_.size());
     records_.push_back(entry);
+}
+
+void Contacts::record(const JPH::Body& body1, const JPH::Body& body2,
+                      const JPH::ContactManifold& manifold, const JPH::ContactSettings& settings) {
+    const bool sensor = settings.mIsSensor;
+    if (!(sensor || reports(body1, body2)) ||
+        !touches(body1, body2, manifold, sensor ? 0.0F : seconds_)) {
+        return;
+    }
+    Record entry{.event = {.sensor = sensor,
+                           .point = centerOf(manifold),
+                           .normal = fromJolt(manifold.mWorldSpaceNormal)},
+                 .depth = manifold.mPenetrationDepth};
+    identify(entry, body1, manifold.mSubShapeID1, body2, manifold.mSubShapeID2);
+    if (!sensor && !touched(entry.event.a, entry.event.b)) {
+        entry.event.impulse = impulseOf(body1, body2, manifold, settings);
+    }
+    add(entry);
+}
+
+void Contacts::recordCharacter(const JPH::PhysicsSystem& system,
+                               const JPH::CharacterVirtual& character, JPH::Vec3Arg velocity) {
+    const JPH::BodyLockInterface& bodies = system.GetBodyLockInterfaceNoLock();
+    const JPH::Body& own = *bodies.TryGetBody(character.GetInnerBodyID());
+    for (const JPH::CharacterContact& contact : character.GetActiveContacts()) {
+        const JPH::Body& other = *bodies.TryGetBody(contact.mBodyB);
+        // Jolt reports the sensors that the inner body is in.
+        if (!contact.mHadCollision || contact.mWasDiscarded || contact.mIsSensorB ||
+            !reports(own, other)) {
+            continue;
+        }
+        Record entry{.event = {.point = fromJolt(contact.mPosition),
+                               .normal = fromJolt(-contact.mContactNormal)},
+                     .depth = -contact.mDistance};
+        identify(entry, own, {}, other, contact.mSubShapeIDB);
+        if (!touched(entry.event.a, entry.event.b)) {
+            entry.event.impulse = impulseOf(character, other, contact, velocity);
+        }
+        add(entry);
+    }
 }
 
 void Contacts::beginStep(const JPH::PhysicsSystem& system, float seconds) {

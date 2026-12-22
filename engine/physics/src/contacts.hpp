@@ -31,9 +31,17 @@ public:
     /// Of the live body in `slot`.
     void setBody(std::uint32_t slot, const ContactBody& body);
 
-    /// Call around PhysicsSystem::Update.
+    /// The material of `body` at `subShape`, or null.
+    [[nodiscard]] Guid materialAt(const JPH::Body& body, const JPH::SubShapeID& subShape) const;
+
+    /// Call around the moves of the characters and PhysicsSystem::Update.
     void beginStep(const JPH::PhysicsSystem& system, float seconds);
     void endStep(const JPH::PhysicsSystem& system);
+
+    /// Records what a character touched when it moved at `velocity`: Jolt reports nothing for a
+    /// kinematic body against static and kinematic ones.
+    void recordCharacter(const JPH::PhysicsSystem& system, const JPH::CharacterVirtual& character,
+                         JPH::Vec3Arg velocity);
 
     /// The events of the last step, sorted by (a, b).
     [[nodiscard]] std::span<const ContactEvent> events() const noexcept { return events_; }
@@ -69,6 +77,12 @@ private:
 
     void record(const JPH::Body& body1, const JPH::Body& body2,
                 const JPH::ContactManifold& manifold, const JPH::ContactSettings& settings);
+    [[nodiscard]] bool reports(const JPH::Body& body1, const JPH::Body& body2) const;
+    /// Fills in the bodies and materials of `entry`, a contact from body1 to body2, and turns it
+    /// so that a < b.
+    void identify(Record& entry, const JPH::Body& body1, const JPH::SubShapeID& subShape1,
+                  const JPH::Body& body2, const JPH::SubShapeID& subShape2) const;
+    void add(Record& entry);
     [[nodiscard]] bool touched(std::uint64_t a, std::uint64_t b) const;
 
     std::vector<ContactBody> bodies_; ///< By slot.

@@ -26,7 +26,7 @@
 namespace kagami::runtime {
 
 /// Schema version for runtime records.
-inline constexpr std::uint32_t kSchemaVersion = 13U;
+inline constexpr std::uint32_t kSchemaVersion = 14U;
 
 /// Light::kind; lights emit along their local -Z, rect lights span local X/Y.
 // NOLINTNEXTLINE(performance-enum-size): schema enums are 4-byte fields
@@ -345,15 +345,17 @@ struct Character {
     float maxSlope{0.7853982F}; ///< Walkable slope, radians.
     std::uint32_t groups{1U}; ///< Collision groups, bits 0..14.
     std::uint32_t collidesWith{32767U}; ///< Groups the character collides with, bits 0..14.
+    std::uint32_t reportContacts{0U}; ///< 1: the contacts of this character are reported as events, like RigidBody.reportContacts.
 };
 
 static_assert(std::is_trivially_copyable_v<Character> && std::is_standard_layout_v<Character>);
-static_assert(sizeof(Character) == 20 && alignof(Character) == 4);
+static_assert(sizeof(Character) == 24 && alignof(Character) == 4);
 static_assert(offsetof(Character, radius) == 0);
 static_assert(offsetof(Character, halfHeight) == 4);
 static_assert(offsetof(Character, maxSlope) == 8);
 static_assert(offsetof(Character, groups) == 12);
 static_assert(offsetof(Character, collidesWith) == 16);
+static_assert(offsetof(Character, reportContacts) == 20);
 
 inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const Character& value) {
     out.f32(value.radius);
@@ -361,6 +363,7 @@ inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const Cha
     out.f32(value.maxSlope);
     out.u32(value.groups);
     out.u32(value.collidesWith);
+    out.u32(value.reportContacts);
 }
 
 inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] Character& value) {
@@ -369,27 +372,36 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] Character& 
     value.maxSlope = in.f32();
     value.groups = in.u32();
     value.collidesWith = in.u32();
+    value.reportContacts = in.u32();
 }
 
 /// Control of a Character for the next ticks.
 struct CharacterInput {
     Vec3 velocity{Vec3{0.0F, 0.0F, 0.0F}}; ///< Desired velocity, m/s.
     float jumpSpeed{0.0F}; ///< m/s; consumed by the next tick (jumps only when grounded).
+    Vec3 facing{Vec3{0.0F, 0.0F, 0.0F}}; ///< Horizontal direction that the character turns its -Z to at once; y is ignored, and zero keeps the rotation.
+    float halfHeight{0.0F}; ///< Capsule size to change to, e.g. to crouch; 0 is Character.halfHeight. Growing waits for room.
 };
 
 static_assert(std::is_trivially_copyable_v<CharacterInput> && std::is_standard_layout_v<CharacterInput>);
-static_assert(sizeof(CharacterInput) == 16 && alignof(CharacterInput) == 4);
+static_assert(sizeof(CharacterInput) == 32 && alignof(CharacterInput) == 4);
 static_assert(offsetof(CharacterInput, velocity) == 0);
 static_assert(offsetof(CharacterInput, jumpSpeed) == 12);
+static_assert(offsetof(CharacterInput, facing) == 16);
+static_assert(offsetof(CharacterInput, halfHeight) == 28);
 
 inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const CharacterInput& value) {
     out.f32(value.velocity.x); out.f32(value.velocity.y); out.f32(value.velocity.z);
     out.f32(value.jumpSpeed);
+    out.f32(value.facing.x); out.f32(value.facing.y); out.f32(value.facing.z);
+    out.f32(value.halfHeight);
 }
 
 inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] CharacterInput& value) {
     value.velocity.x = in.f32(); value.velocity.y = in.f32(); value.velocity.z = in.f32();
     value.jumpSpeed = in.f32();
+    value.facing.x = in.f32(); value.facing.y = in.f32(); value.facing.z = in.f32();
+    value.halfHeight = in.f32();
 }
 
 struct Script {
@@ -760,20 +772,23 @@ inline constexpr std::array<reflect::FieldInfo, 23> kRigidBodyFields{{
 }};
 inline constexpr reflect::TypeInfo kRigidBodyInfo{.name = "RigidBody", .size = 152, .alignment = 8, .fields = kRigidBodyFields};
 
-inline constexpr std::array<reflect::FieldInfo, 5> kCharacterFields{{
+inline constexpr std::array<reflect::FieldInfo, 6> kCharacterFields{{
     {.name = "radius", .kind = reflect::FieldKind::Float, .offset = 0, .size = 4, .count = 0},
     {.name = "halfHeight", .kind = reflect::FieldKind::Float, .offset = 4, .size = 4, .count = 0},
     {.name = "maxSlope", .kind = reflect::FieldKind::Float, .offset = 8, .size = 4, .count = 0},
     {.name = "groups", .kind = reflect::FieldKind::UInt32, .offset = 12, .size = 4, .count = 0},
     {.name = "collidesWith", .kind = reflect::FieldKind::UInt32, .offset = 16, .size = 4, .count = 0},
+    {.name = "reportContacts", .kind = reflect::FieldKind::UInt32, .offset = 20, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kCharacterInfo{.name = "Character", .size = 20, .alignment = 4, .fields = kCharacterFields};
+inline constexpr reflect::TypeInfo kCharacterInfo{.name = "Character", .size = 24, .alignment = 4, .fields = kCharacterFields};
 
-inline constexpr std::array<reflect::FieldInfo, 2> kCharacterInputFields{{
+inline constexpr std::array<reflect::FieldInfo, 4> kCharacterInputFields{{
     {.name = "velocity", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0},
     {.name = "jumpSpeed", .kind = reflect::FieldKind::Float, .offset = 12, .size = 4, .count = 0},
+    {.name = "facing", .kind = reflect::FieldKind::Float3, .offset = 16, .size = 12, .count = 0},
+    {.name = "halfHeight", .kind = reflect::FieldKind::Float, .offset = 28, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kCharacterInputInfo{.name = "CharacterInput", .size = 16, .alignment = 4, .fields = kCharacterInputFields};
+inline constexpr reflect::TypeInfo kCharacterInputInfo{.name = "CharacterInput", .size = 32, .alignment = 4, .fields = kCharacterInputFields};
 
 inline constexpr std::array<reflect::FieldInfo, 1> kScriptFields{{
     {.name = "name", .kind = reflect::FieldKind::String64, .offset = 0, .size = 64, .count = 0},

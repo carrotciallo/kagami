@@ -2,7 +2,7 @@
   "module": "runtime",
   "name": "components",
   "namespace": "kagami::runtime",
-  "version": 13,
+  "version": 14,
   "doc": [
     "ECS components and world resources (Charter §19). Units follow Charter §4: meters, radians,",
     "unit quaternions (x, y, z, w), photometric light intensities. Source scenes store these",
@@ -137,13 +137,16 @@
       {"name": "halfHeight", "type": "float", "default": 0.6, "doc": "Half the cylinder length, meters."},
       {"name": "maxSlope", "type": "float", "default": 0.7853982, "doc": "Walkable slope, radians."},
       {"name": "groups", "type": "uint32", "default": 1, "doc": "Collision groups, bits 0..14."},
-      {"name": "collidesWith", "type": "uint32", "default": 32767, "doc": "Groups the character collides with, bits 0..14."}
+      {"name": "collidesWith", "type": "uint32", "default": 32767, "doc": "Groups the character collides with, bits 0..14."},
+      {"name": "reportContacts", "type": "uint32", "default": 0, "doc": "1: the contacts of this character are reported as events, like RigidBody.reportContacts."}
     ]},
     {"name": "CharacterInput", "component": true, "doc": "Control of a Character for the next ticks.",
      "fields": [
       {"name": "velocity", "type": "float3", "default": [0, 0, 0], "doc": "Desired velocity, m/s."},
       {"name": "jumpSpeed", "type": "float", "default": 0,
-       "doc": "m/s; consumed by the next tick (jumps only when grounded)."}
+       "doc": "m/s; consumed by the next tick (jumps only when grounded)."},
+      {"name": "facing", "type": "float3", "default": [0, 0, 0], "doc": "Horizontal direction that the character turns its -Z to at once; y is ignored, and zero keeps the rotation."},
+      {"name": "halfHeight", "type": "float", "default": 0, "doc": "Capsule size to change to, e.g. to crouch; 0 is Character.halfHeight. Growing waits for room."}
     ]},
     {"name": "Script", "component": true,
      "doc": ["Runs the tick handler of the named Luau script every simulation tick (Charter §19.4).",

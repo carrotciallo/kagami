@@ -110,13 +110,17 @@ struct CharacterId {
     friend constexpr auto operator<=>(const CharacterId&, const CharacterId&) = default;
 };
 
-/// Kinematic capsule character (Jolt CharacterVirtual). `position` is the capsule's feet.
+/// Kinematic capsule character (Jolt CharacterVirtual). `position` is the capsule's feet. It has a
+/// kinematic body of the same shape, through which bodies, sensors, queries and other characters
+/// meet it. Characters block each other and do not push.
 struct CharacterDesc {
     float radius = 0.3F;
     float halfHeight = 0.6F;
     float maxSlope = 0.7853982F; ///< Radians (45°).
     CollisionGroups collision;
     Pose pose;
+    std::uint64_t user = 0; ///< Of its body, like `reportContacts`; see BodyDesc.
+    bool reportContacts = false;
 };
 
 /// Per-tick character control: desired horizontal velocity and a jump speed (0 = no jump).
@@ -124,6 +128,30 @@ struct CharacterMove {
     CharacterId id;
     Vec3 velocity;
     float jumpSpeed = 0.0F;
+    /// Turns the character upright towards this direction (its -Z), of which Y is ignored. Zero
+    /// keeps the rotation.
+    Vec3 facing;
+    /// Asks for a capsule of this size with the same feet; 0 for that of the CharacterDesc. A
+    /// character without room to grow stays as it is.
+    float halfHeight = 0.0F;
+};
+
+enum class GroundState : std::uint8_t {
+    OnGround,
+    OnSteepGround, ///< Steeper than CharacterDesc::maxSlope: it slides.
+    NotSupported,  ///< It touches something that does not carry it.
+    InAir,
+};
+
+struct CharacterState {
+    /// What the last step tried to move at, gravity included, whether or not something was in the
+    /// way.
+    Vec3 velocity;
+    float halfHeight = 0.0F; ///< Of the capsule now.
+    GroundState ground = GroundState::InAir;
+    BodyId groundBody;   ///< What it touches below; invalid when nothing, or since removed.
+    Vec3 groundNormal;   ///< Unit, or zero without a ground.
+    Guid groundMaterial; ///< Surface::material there, or null.
 };
 
 /// Enter: the pair did not touch in the step before. Stay: it still touches. Exit: it no longer
@@ -142,7 +170,8 @@ struct ContactEvent {
     Vec3d point; ///< Center of the contact area.
     Vec3 normal; ///< Unit, from a to b.
     /// Enter of solid bodies: the impact along `normal`, N·s, estimated as if no other contact
-    /// acted on the bodies. Good for sounds and damage thresholds, not for measuring forces.
+    /// acted on the bodies; a character counts as 70 kg. Good for sounds and damage thresholds,
+    /// not for measuring forces.
     float impulse = 0.0F;
     Guid materialA; ///< Surface::material at the contact.
     Guid materialB;
@@ -187,9 +216,18 @@ public:
     /// Drives a kinematic body to `target` over the next step of `seconds`.
     void moveKinematic(BodyId id, const Pose& target, float seconds);
 
-    [[nodiscard]] Result<CharacterId> addCharacter(const CharacterDesc& desc, CharacterId id = {});
+    /// Adds a character under `id` and its body under `body`, or under the lowest free ones when
+    /// invalid.
+    [[nodiscard]] Result<CharacterId> addCharacter(const CharacterDesc& desc, CharacterId id = {},
+                                                   BodyId body = {});
+    /// Like removeBody() for the character and its body.
     void removeCharacter(CharacterId id);
     [[nodiscard]] Pose characterPose(CharacterId id) const;
+    [[nodiscard]] CharacterState characterState(CharacterId id) const;
+    /// The body of a character. It is only for bodyState(), queries and contact events: the
+    /// character moves and removes it.
+    [[nodiscard]] BodyId characterBody(CharacterId id) const;
+    /// Places a character at rest, and wakes the sleeping bodies around its old and new place.
     void teleportCharacter(CharacterId id, const Pose& pose);
 
     /// One fixed step: every character in id order (with its entry of `moves`, or no input),
@@ -202,8 +240,8 @@ public:
     /// not change them. Valid until the next step(), clear() or restoreState().
     [[nodiscard]] std::span<const ContactEvent> contacts() const noexcept;
 
-    // Queries read the state after the last step or edit; characters are not bodies and are
-    // never reported, nor are sensors.
+    // Queries read the state after the last step or edit. They report the bodies of characters,
+    // and never sensors.
 
     /// The closest body not in `ignore` hit within `maxDistance` meters from `origin` along
     /// unit `direction`. Fails unless `origin` is finite, `direction` a unit vector and
@@ -221,9 +259,9 @@ public:
     /// Removes every body and character and resets the slot generations (before a rebuild).
     void clear();
 
-    /// The body, character and fresh (added or placed since the last step) body ids, the body
-    /// slot generations, the contact events, then the step-modified state of bodies and characters
-    /// in id order.
+    /// The body ids, the character ids and their capsule sizes, the fresh (added or placed since
+    /// the last step) body ids, the body slot generations, the contact events, then the
+    /// step-modified state of bodies and characters in id order.
     void saveState(BinaryWriter& out) const;
     /// Fails, before changing anything, when the saved ids or live body generations differ from
     /// this world's, or the id lists are malformed. The Jolt stream inside is trusted
@@ -231,6 +269,7 @@ public:
     /// possibly after part of the state was restored.
     [[nodiscard]] Result<void> restoreState(std::span<const std::byte> bytes);
 
+    /// Includes the bodies of characters.
     [[nodiscard]] std::uint32_t bodyCount() const noexcept;
     [[nodiscard]] std::uint32_t characterCount() const noexcept;
 
