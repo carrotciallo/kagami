@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // ReSTIR DI steps 1-3 (docs/rendering.md §4.2): streaming RIS over 8 light candidates from a
-// presampled light tile and one BSDF candidate with balance-heuristic MIS, one shadow ray on the
+// presampled light tile and one BSDF candidate with balance-heuristic MIS, one shadow ray on each
 // winner, then temporal reuse of the previous frame's reservoir with confidence-weighted MIS.
 
 import "kagami/shader_lib/bindless.slang";
@@ -17,12 +17,27 @@ import "common/trace.slang";
 
 [[vk::push_constant]] ConstantBuffer<DiCandidatesParams> gParams;
 
-// Initial candidates at `r`, drawn from light tile `tile`, with the winner's visibility resolved
-// (step 2). Tile entries are independent draws of the light-sampling distribution, so a uniform
-// pick among them is a light-sampling candidate.
+// Emitters that can hide each other's light in resampling (initialReservoir): directional lights, the
+// sky, and the finite ones.
+static const uint kDiGroups = 3;
+
+uint emitterGroup(FrameConstants* frame, DiSample s)
+{
+    return s.light < frame.directionalCount ? 0 : s.light == kDiLightSky ? 1 : 2;
+}
+
+// Initial candidates at `r`, drawn from light tile `tile`. Tile entries are independent draws of the
+// light-sampling distribution, so a uniform pick among them is a light-sampling candidate. Each
+// emitterGroup is resampled apart, each winner takes its shadow ray (step 2), and the visible ones
+// are resampled into the result. The target ignores visibility: in a room the sun does not reach,
+// it would win nearly every pixel and leave the lamps to rare, heavy samples.
 DiReservoir initialReservoir(FrameConstants* frame, DiReceiver r, uint tile, inout Random random)
 {
-    DiStream stream = DiStream();
+    DiStream streams[kDiGroups];
+    streams[0] = DiStream();
+    streams[1] = DiStream();
+    streams[2] = DiStream();
+    bool bsdfWinner[kDiGroups] = { false, false, false };
     float lightCount = float(kDiLightCandidates);
     float bsdfCount = r.material.roughness < kDiBsdfCandidateMaxRoughness ? 1.0 : 0.0;
     for (uint i = 0; i < kDiLightCandidates; ++i)
@@ -38,9 +53,8 @@ DiReservoir initialReservoir(FrameConstants* frame, DiReceiver r, uint tile, ino
         DiEval e = evaluateSample(frame, s, r);
         float target = luminance(e.value);
         float mixture = lightCount * lightPdf + (bsdfCount > 0.0 ? bsdfSamplePdf(frame, s, r, e.direction) : 0.0);
-        stream.add(s, target / mixture, target, 0.0, random.next());
+        streams[emitterGroup(frame, s)].add(s, target / mixture, target, 0.0, random.next());
     }
-    bool bsdfWinner = false;
     if (bsdfCount > 0.0)
     {
         float bsdfPdf;
@@ -49,21 +63,29 @@ DiReservoir initialReservoir(FrameConstants* frame, DiReceiver r, uint tile, ino
         {
             float target = targetPdf(frame, s, r);
             float mixture = lightCount * lightSamplePdf(frame, s, r.position) + bsdfPdf;
-            bsdfWinner = stream.add(s, target / mixture, target, 0.0, random.next());
+            uint k = emitterGroup(frame, s);
+            bsdfWinner[k] = streams[k].add(s, target / mixture, target, 0.0, random.next());
         }
     }
-    DiReservoir reservoir = stream.finish();
-    reservoir.confidence = 1.0;
-    if (reservoir.weight > 0.0 && !bsdfWinner)
+    DiStream visible = DiStream();
+    for (uint k = 0; k < kDiGroups; ++k)
     {
-        // The BSDF candidate's own ray already tested its visibility.
-        DiEval e = evaluateSample(frame, reservoir.sample, r);
-        if (all(shadowTransmittance(frame, receiverOrigin(r, e.direction), e.direction, e.distance) <= 0.0))
+        DiReservoir winner = streams[k].finish();
+        if (winner.weight <= 0.0)
         {
-            reservoir.sample = noSample();
-            reservoir.weight = 0.0;
+            continue;
+        }
+        DiEval e = evaluateSample(frame, winner.sample, r);
+        // The BSDF candidate's own ray already tested its visibility.
+        if (bsdfWinner[k] ||
+            any(shadowTransmittance(frame, receiverOrigin(r, e.direction), e.direction, e.distance) > 0.0))
+        {
+            float target = luminance(e.value);
+            visible.add(winner.sample, target * winner.weight, target, 0.0, random.next());
         }
     }
+    DiReservoir reservoir = visible.finish();
+    reservoir.confidence = 1.0;
     return reservoir;
 }
 

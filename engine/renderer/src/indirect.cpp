@@ -7,6 +7,7 @@
 
 #include "renderer_impl.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <string_view>
@@ -20,6 +21,12 @@ constexpr rg::ResourceState kComputeRead{.access = rg::Access::StorageRead, .sta
 constexpr std::uint64_t kCacheTableBytes = std::uint64_t{gpu::kCacheSlots} * sizeof(gpu::CacheSlot);
 constexpr std::uint64_t kCacheStagingBytes =
     std::uint64_t{gpu::kCacheSlots} * sizeof(gpu::CacheStaging);
+
+// Edge in pixels of the tile that starts one cache training path: denser for the first
+// kColdCacheFrames frames of an empty cache, whose cells hold too few samples to hide their noise.
+constexpr std::uint32_t kTrainingTile = 8;
+constexpr std::uint32_t kColdTrainingTile = 4;
+constexpr std::uint32_t kColdCacheFrames = 8;
 
 // gi_trace launches 8x4 threads, over pixels or sparse cells.
 constexpr std::array<std::uint32_t, 2> giDispatch(std::uint32_t width, std::uint32_t height) {
@@ -213,6 +220,22 @@ void Renderer::Impl::declareGiSparse() {
     }
 }
 
+// Empties the staging sums and, with `table`, the radiance cache itself.
+void Renderer::Impl::declareCacheClear(bool table) {
+    auto pass =
+        graph.addPass("cache_clear", rhi::QueueType::Graphics, [this, table](rg::PassContext& c) {
+            if (table) {
+                c.commands().fillBuffer(c.buffer(ids.radianceCache), 0, kCacheTableBytes, 0);
+            }
+            c.commands().fillBuffer(c.buffer(ids.cacheStaging), 0, kCacheStagingBytes, 0);
+        });
+    if (table) {
+        ids.radianceCache = pass.write(ids.radianceCache, rg::Access::TransferDst);
+        coldCacheFrames = kColdCacheFrames;
+    }
+    ids.cacheStaging = pass.write(ids.cacheStaging, rg::Access::TransferDst);
+}
+
 void Renderer::Impl::declareIndirectLighting() {
     const auto import = [&](rhi::BufferHandle buffer, bool written, std::string_view name) {
         return graph.importBuffer(
@@ -226,18 +249,13 @@ void Renderer::Impl::declareIndirectLighting() {
     // What the last gi_trace deposited goes with them, or when fog comes up, which it lacks.
     const bool clearStaging = clearTable || (cacheStagedExposure > 0.0F && !giDeposits());
     if (clearStaging) {
-        auto pass = graph.addPass(
-            "cache_clear", rhi::QueueType::Graphics, [this, clearTable](rg::PassContext& c) {
-                if (clearTable) {
-                    c.commands().fillBuffer(c.buffer(ids.radianceCache), 0, kCacheTableBytes, 0);
-                }
-                c.commands().fillBuffer(c.buffer(ids.cacheStaging), 0, kCacheStagingBytes, 0);
-            });
-        if (clearTable) {
-            ids.radianceCache = pass.write(ids.radianceCache, rg::Access::TransferDst);
-        }
-        ids.cacheStaging = pass.write(ids.cacheStaging, rg::Access::TransferDst);
+        declareCacheClear(clearTable);
     }
+    // A light that keeps changing clears the cache every frame: it gets no extra training, which
+    // would cost each of its frames.
+    const std::uint32_t tile =
+        coldCacheFrames == 0 || (clearCache && lightingChanged) ? kTrainingTile : kColdTrainingTile;
+    coldCacheFrames -= std::min(coldCacheFrames, 1U);
     // The sums of one frame share one exposure: that of the deposits they start from, or this
     // frame's (writeScene set previousExposure to it).
     const float stagingExposure = clearStaging || cacheStagedExposure == 0.0F
@@ -250,7 +268,7 @@ void Renderer::Impl::declareIndirectLighting() {
         const bool fogHistory = fog.active && fog.historyValid && fog.sourceWritten[fog.parity];
         auto pass = graph.addPass(
             "cache_update", rhi::QueueType::Graphics,
-            [this, fogHistory, stagingExposure](rg::PassContext& c) {
+            [this, fogHistory, tile, stagingExposure](rg::PassContext& c) {
                 c.commands().bindPipeline(lighting.cacheUpdate);
                 c.commands().pushConstants(gpu::CacheUpdateParams{
                     .frame = frameAddress,
@@ -263,11 +281,13 @@ void Renderer::Impl::declareIndirectLighting() {
                     .fogSourceIndirect =
                         fogHistory ? c.device().sampledIndex(c.texture(ids.fogHistoryIndirect))
                                    : gpu::kNoFogVolume,
+                    .tile = tile,
                     .staging = device->bufferAddress(c.buffer(ids.cacheStaging)),
                     .stagingExposure = stagingExposure});
-                // One training path per 8x8 tile (backed by 2-level coarse fallback), 8x8 tiles/wg.
-                c.commands().dispatch((frameExtent.width + 63) / 64, (frameExtent.height + 63) / 64,
-                                      1);
+                // One training path per tile, 8x8 tiles per workgroup.
+                const std::uint32_t edge = tile * 8;
+                c.commands().dispatch((frameExtent.width + edge - 1) / edge,
+                                      (frameExtent.height + edge - 1) / edge, 1);
             });
         readShading(pass);
         if (fogHistory) {

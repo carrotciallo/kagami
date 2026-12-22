@@ -306,20 +306,24 @@ struct DiReuseParams {
     DeviceAddress frame; ///< FrameConstants
     GBufferSlots gbuffer;
     SignalSlots signals;
+    std::uint32_t spatial; ///< 1: resample neighbors; 0: shade each pixel's own reservoir.
+    std::uint32_t padding;
     DeviceAddress reservoirs; ///< DiCandidatesParams::reservoirs (read).
     DeviceAddress history; ///< DiHistory[extent.x * extent.y] for the next frame (written).
 };
 
 static_assert(kIsGpuPod<DiReuseParams>);
-static_assert(sizeof(DiReuseParams) == 72 && alignof(DiReuseParams) == 8);
+static_assert(sizeof(DiReuseParams) == 80 && alignof(DiReuseParams) == 8);
 static_assert(offsetof(DiReuseParams, frame) == 0);
 static_assert(offsetof(DiReuseParams, gbuffer) == 8);
 static_assert(offsetof(DiReuseParams, signals) == 32);
-static_assert(offsetof(DiReuseParams, reservoirs) == 56);
-static_assert(offsetof(DiReuseParams, history) == 64);
+static_assert(offsetof(DiReuseParams, spatial) == 56);
+static_assert(offsetof(DiReuseParams, padding) == 60);
+static_assert(offsetof(DiReuseParams, reservoirs) == 64);
+static_assert(offsetof(DiReuseParams, history) == 72);
 static_assert(sizeof(DiReuseParams) <= kPushConstantSize);
 
-/// Radiance cache training sums of one slot for this frame (docs/rendering.md §5.1): exposed radiance in 16.16 fixed point.
+/// Radiance cache training sums of one slot for this frame (docs/rendering.md §5.1): exposed radiance in 19.13 fixed point.
 struct CacheStaging {
     std::uint32_t red;
     std::uint32_t green;
@@ -340,10 +344,10 @@ struct CacheUpdateParams {
     std::uint32_t fogSource; ///< gSampledTextures3D slot of the previous frame's froxel fog source (docs/rendering.md §4.5), which training segments take their in-scattering from; kNoFogVolume without one.
     std::uint32_t fogSourceDirection; ///< gSampledTextures3D slot of the previous frame's froxel fog NEE bands, with fogSource.
     std::uint32_t fogSourceIndirect; ///< gSampledTextures3D slot of the previous frame's froxel fog indirect bands, with fogSource.
-    std::uint32_t padding0;
+    std::uint32_t tile; ///< Edge in pixels of the tile one training path starts from.
     DeviceAddress staging; ///< CacheStaging[kCacheSlots] (accumulated).
     float stagingExposure; ///< Exposure of the sums in `staging`: the previous frame's, whose gi_trace deposits they start from, or without any this frame's.
-    std::uint32_t padding1;
+    std::uint32_t padding;
 };
 
 static_assert(kIsGpuPod<CacheUpdateParams>);
@@ -353,10 +357,10 @@ static_assert(offsetof(CacheUpdateParams, gbuffer) == 8);
 static_assert(offsetof(CacheUpdateParams, fogSource) == 32);
 static_assert(offsetof(CacheUpdateParams, fogSourceDirection) == 36);
 static_assert(offsetof(CacheUpdateParams, fogSourceIndirect) == 40);
-static_assert(offsetof(CacheUpdateParams, padding0) == 44);
+static_assert(offsetof(CacheUpdateParams, tile) == 44);
 static_assert(offsetof(CacheUpdateParams, staging) == 48);
 static_assert(offsetof(CacheUpdateParams, stagingExposure) == 56);
-static_assert(offsetof(CacheUpdateParams, padding1) == 60);
+static_assert(offsetof(CacheUpdateParams, padding) == 60);
 static_assert(sizeof(CacheUpdateParams) <= kPushConstantSize);
 
 struct CacheResolveParams {
@@ -1132,14 +1136,16 @@ inline constexpr std::array<reflect::FieldInfo, 2> kDiPresampleParamsFields{{
 }};
 inline constexpr reflect::TypeInfo kDiPresampleParamsInfo{.name = "DiPresampleParams", .size = 16, .alignment = 8, .fields = kDiPresampleParamsFields};
 
-inline constexpr std::array<reflect::FieldInfo, 5> kDiReuseParamsFields{{
+inline constexpr std::array<reflect::FieldInfo, 7> kDiReuseParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
     {.name = "gbuffer", .kind = reflect::FieldKind::Struct, .offset = 8, .size = 24, .count = 0, .type = &kGBufferSlotsInfo},
     {.name = "signals", .kind = reflect::FieldKind::Struct, .offset = 32, .size = 24, .count = 0, .type = &kSignalSlotsInfo},
-    {.name = "reservoirs", .kind = reflect::FieldKind::Address, .offset = 56, .size = 8, .count = 0},
-    {.name = "history", .kind = reflect::FieldKind::Address, .offset = 64, .size = 8, .count = 0},
+    {.name = "spatial", .kind = reflect::FieldKind::UInt32, .offset = 56, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 60, .size = 4, .count = 0},
+    {.name = "reservoirs", .kind = reflect::FieldKind::Address, .offset = 64, .size = 8, .count = 0},
+    {.name = "history", .kind = reflect::FieldKind::Address, .offset = 72, .size = 8, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kDiReuseParamsInfo{.name = "DiReuseParams", .size = 72, .alignment = 8, .fields = kDiReuseParamsFields};
+inline constexpr reflect::TypeInfo kDiReuseParamsInfo{.name = "DiReuseParams", .size = 80, .alignment = 8, .fields = kDiReuseParamsFields};
 
 inline constexpr std::array<reflect::FieldInfo, 4> kCacheStagingFields{{
     {.name = "red", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},
@@ -1155,10 +1161,10 @@ inline constexpr std::array<reflect::FieldInfo, 9> kCacheUpdateParamsFields{{
     {.name = "fogSource", .kind = reflect::FieldKind::UInt32, .offset = 32, .size = 4, .count = 0},
     {.name = "fogSourceDirection", .kind = reflect::FieldKind::UInt32, .offset = 36, .size = 4, .count = 0},
     {.name = "fogSourceIndirect", .kind = reflect::FieldKind::UInt32, .offset = 40, .size = 4, .count = 0},
-    {.name = "padding0", .kind = reflect::FieldKind::Padding, .offset = 44, .size = 4, .count = 0},
+    {.name = "tile", .kind = reflect::FieldKind::UInt32, .offset = 44, .size = 4, .count = 0},
     {.name = "staging", .kind = reflect::FieldKind::Address, .offset = 48, .size = 8, .count = 0},
     {.name = "stagingExposure", .kind = reflect::FieldKind::Float, .offset = 56, .size = 4, .count = 0},
-    {.name = "padding1", .kind = reflect::FieldKind::Padding, .offset = 60, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 60, .size = 4, .count = 0},
 }};
 inline constexpr reflect::TypeInfo kCacheUpdateParamsInfo{.name = "CacheUpdateParams", .size = 64, .alignment = 8, .fields = kCacheUpdateParamsFields};
 

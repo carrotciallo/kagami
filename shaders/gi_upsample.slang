@@ -12,6 +12,7 @@ import "common/gbuffer.slang";
 import "common/fog.slang";
 import "common/geometry.slang";
 import "common/indirect.slang";
+import "common/random.slang";
 import "common/restir_di.slang";
 import "common/sampling.slang";
 
@@ -62,6 +63,7 @@ void giUpsampleMain(uint3 id : SV_DispatchThreadID)
         offsets[3] = int2(side, down);
     }
     BsdfLobes gi = indirectLobes(r);
+    Random random = Random(id.xy, frame.frameIndex, 41);
     float depth = length(r.position);
     float3 diffuse = float3(0.0);
     float3 specular = float3(0.0);
@@ -106,7 +108,7 @@ void giUpsampleMain(uint3 id : SV_DispatchThreadID)
             l = s.position - r.position;
             reach = length(l);
             l /= reach;
-            radiance = fogBetween(frame, r.position, s.position, radiance) * (s.weight * to);
+            radiance = fogBetween(frame, r.position, s.position, radiance, random.next()) * (s.weight * to);
         }
         if (all(radiance <= 0.0) || (dot(l, r.geometric) <= 0.0 && !transmitsDiffuse(r.lobes)))
         {

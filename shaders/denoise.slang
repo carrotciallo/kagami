@@ -30,9 +30,11 @@ static const float kFixLength = 3.0;
 // new history to it cost mirror0 11 % of its energy at frame 2.
 static const float kAntilagYoung = 2.0;
 static const float kAntilagMature = 12.0;
-// Range-weight widening of a new diffuse or direct history for dn_atrous, down to 1 at
-// kDiffuseMaxLength: until samples add up, the filter is all that hides their noise.
+// Range-weight widening of a new history for dn_atrous, down to 1 at kDiffuseMaxLength, or for the
+// specular signal at kSpecularSettled, as its history stays short under parallax: until samples add
+// up, the filter is all that hides their noise.
 static const float kYoungWiden = 4.0;
+static const float kSpecularSettled = 12.0;
 static const float kFastLength = 6.0;
 static const float kAntilagSigmas = 2.0;
 // Relative excursion × history length at which antilag halves the way to kFixLength.
@@ -298,7 +300,8 @@ TemporalOut temporalSignal(int signal, PreparedSignal input, uint slowIn, float2
     o.fast = float2(fast, hd);
     o.moments = float2(moments.x, sqrt(max(moments.y - moments.x * moments.x, 0.0)));
     // Approximate standard error: DI reservoir reuse correlates samples.
-    float widen = signal != kSpecular ? lerp(kYoungWiden, 1.0, saturate(newLength / kDiffuseMaxLength)) : 1.0;
+    float settled = signal == kSpecular ? kSpecularSettled : kDiffuseMaxLength;
+    float widen = lerp(kYoungWiden, 1.0, saturate(newLength / settled));
     o.filtered = float4(slow, widen * sqrt(sampleVariance / newLength));
     return o;
 }
@@ -372,8 +375,8 @@ void dnTemporalMain(uint3 id : SV_DispatchThreadID)
             float f = lerp(reflectionFraction(fastIn.w, depth), reflectionFraction(specularInput.value.a, depth), 0.25);
             specularInput.value.a = clampHitDistance(depth * f / max(1.0 - f, 1e-6));
         }
-        float2 specularPixel = specularPrevPixel(frame, p.surfaces, surfacePixel, unjitter, p.fastIn, current,
-                                                 specularInput.value.a, specularMaxLength);
+        float2 specularPixel = specularPrevPixel(frame, p.gbuffer, id.xy, p.surfaces, surfacePixel, unjitter,
+                                                 p.fastIn, current, specularInput.value.a, specularMaxLength);
         bool shared = all(specularPixel == surfacePixel);
         specularTaps = shared ? diffuseTaps : historyTaps(frame, p.surfaces, p.guide, current, specularPixel);
         if (!shared)

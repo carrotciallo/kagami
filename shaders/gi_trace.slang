@@ -86,7 +86,8 @@ GiRay traceGi<let kGlass : bool>(FrameConstants* frame, DiReceiver r, BsdfLobes 
     PathVertex x;
     if (!traceVertex(frame, receiverOrigin(r, direction), direction, kGiTextureLod, kRayMaskAll, x))
     {
-        ray.radiance = fogAlong(frame, r.position, direction, kSkyDistance, missRadiance(frame, direction));
+        ray.radiance = fogAlong(frame, r.position, direction, kSkyDistance, missRadiance(frame, direction),
+                                random.next());
         return ray;
     }
     if (!kGlass && x.lobes.dielectric > 0.0)
@@ -119,14 +120,15 @@ GiRay traceGi<let kGlass : bool>(FrameConstants* frame, DiReceiver r, BsdfLobes 
 // The light `ray` brings to `r`, reflected by its lobes `gi`; zero for a firefly.
 // The filter is a subgroup reduction, not groupshared memory: on RADV the group's LDS allocation
 // cost gi_trace 0.23 ms (A4), as its ray queries keep their traversal stacks there.
-BsdfValue reflectGi(FrameConstants* frame, DiReceiver r, BsdfLobes gi, float pGlossy, GiRay ray)
+BsdfValue reflectGi(FrameConstants* frame, DiReceiver r, BsdfLobes gi, float pGlossy, GiRay ray, inout Random random)
 {
     BsdfValue v;
     v.diffuse = float3(0.0);
     v.specular = float3(0.0);
     if (ray.pdf > 0.0)
     {
-        float3 radiance = ray.hit ? fogBetween(frame, r.position, ray.position, ray.radiance) : ray.radiance;
+        float3 radiance =
+            ray.hit ? fogBetween(frame, r.position, ray.position, ray.radiance, random.next()) : ray.radiance;
         BsdfValue f = evaluateLobes(gi, r.material.normal, r.v, ray.direction);
         v.diffuse = f.diffuse * radiance / ray.pdf;
         v.specular = f.specular * radiance / ray.pdf;
@@ -181,7 +183,7 @@ void giTrace<let kGlass : bool>(uint2 pixel)
     {
         markDynamic(gParams.signals, pixel);
     }
-    BsdfValue value = reflectGi(frame, r, gi, pGlossy, ray);
+    BsdfValue value = reflectGi(frame, r, gi, pGlossy, ray, random);
     float distance = ray.hit ? length(ray.position - r.position) : kMaxHitDistance;
     addDiffuse(gParams.signals, pixel, value.diffuse, distance, frame.exposure);
     addSpecular(gParams.signals, pixel, value.specular, distance, frame.exposure);
@@ -214,7 +216,7 @@ void giTraceSparse<let kGlass : bool>(uint2 cell)
     {
         markDynamic(gSparse.signals, pixel);
     }
-    BsdfValue value = reflectGi(frame, r, gi, pGlossy, ray);
+    BsdfValue value = reflectGi(frame, r, gi, pGlossy, ray, random);
     if (any(value.diffuse + value.specular > 0.0))
     {
         float g = ray.hit ? geometryTerm(ray.position, ray.normal, r.position) : 0.0;

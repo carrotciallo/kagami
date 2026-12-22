@@ -20,6 +20,9 @@ import "common/signals.slang";
 
 static const float kLuminanceSigma = 4.0;
 static const float kDiffuseNormalPower = 64.0;
+// Smoothest surface whose specular signal takes the wide steps too: from here on it comes from the
+// GI ray, as noisy as the diffuse one (§5.3).
+static const float kWideMinRoughness = 0.3;
 static const float kCenterWeight = 0.25; // B3 3×3 kernel center
 
 // Per-pixel radius limit in pixels (§6.2): the hit distance projected at the view depth for
@@ -115,11 +118,9 @@ static const int2 kTapOffsets[8] = { int2(-1, -1), int2(0, -1), int2(1, -1), int
                                      int2(1, 0),   int2(-1, 1), int2(0, 1),  int2(1, 1) };
 static const float kTapWeights[8] = { 0.0625, 0.125, 0.0625, 0.125, 0.125, 0.0625, 0.125, 0.0625 };
 
-// 5-tap cross kernel for larger steps (step >= 2): centre 1/4, arms 3/16; halves random texture fetches.
-static const int2 kCrossOffsets[4] = { int2(0, -1), int2(-1, 0), int2(1, 0), int2(0, 1) };
-
-// Filters `pixel` at step `p.step`: the diffuse signal alone with `kWide` (steps 8 and 16, which
-// would smear shadow edges and glossy reflections of small emitters), all three otherwise.
+// Filters `pixel` at step `p.step`. With `kWide` (steps 8 and 16, which would smear shadow edges and
+// glossy reflections of small emitters) that is the diffuse signal and, from kWideMinRoughness on,
+// the specular one; all three otherwise.
 void atrousPixel<let kWide : bool>(DenoiseAtrousParams p, uint2 pixel)
 {
     FrameConstants* frame = p.frame;
@@ -134,22 +135,22 @@ void atrousPixel<let kWide : bool>(DenoiseAtrousParams p, uint2 pixel)
     d.active = d.active && center.valid;
     AtrousSignal s = {};
     AtrousSignal e = {};
-    if (!kWide)
+    if (!kWide || center.roughness >= kWideMinRoughness)
     {
         s = atrousBegin(center, p.source.specular, fast.w, pixel, step, true);
         s.active = s.active && center.valid;
+    }
+    if (!kWide)
+    {
         e = atrousBegin(center, p.source.direct, kMaxHitDistance, pixel, step, false);
         e.active = center.valid;
     }
-    if (kWide ? d.active : center.valid)
+    if (kWide ? d.active || s.active : center.valid)
     {
         float invPlaneLimit = 1.0 / (kDnPlaneThreshold * length(center.position));
-        // Steps 2 and 4 take the cross kernel; larger ones the 3×3, as a cross leaves a visible grid.
-        bool cross = !kWide && step >= 2;
-        int taps = cross ? 4 : 8;
-        for (int i = 0; i < taps; ++i)
+        for (int i = 0; i < 8; ++i)
         {
-            int2 qi = int2(pixel) + (cross ? kCrossOffsets[i] : kTapOffsets[i]) * step;
+            int2 qi = int2(pixel) + kTapOffsets[i] * step;
             if (any(qi < 0) || any(qi >= int2(frame.extent)))
             {
                 continue;
@@ -157,7 +158,7 @@ void atrousPixel<let kWide : bool>(DenoiseAtrousParams p, uint2 pixel)
             uint2 q = uint2(qi);
             DnSurface t = currentGeometry(p.gbuffer, q);
             float plane = abs(dot(center.normal, t.position - center.position));
-            float w = t.valid ? (cross ? 0.1875 : kTapWeights[i]) * exp(-plane * invPlaneLimit) : 0.0;
+            float w = t.valid ? kTapWeights[i] * exp(-plane * invPlaneLimit) : 0.0;
             if (w <= 0.0)
             {
                 continue;
@@ -170,18 +171,22 @@ void atrousPixel<let kWide : bool>(DenoiseAtrousParams p, uint2 pixel)
             {
                 atrousTap(e, gStorageTextures[p.source.direct][q], w, center.normal, t.normal, center.roughness, false,
                           true);
-                if (s.active)
-                {
-                    atrousTap(s, gStorageTextures[p.source.specular][q], w, center.normal, t.normal, center.roughness,
-                              true);
-                }
+            }
+            if (s.active && (!kWide || t.roughness >= kWideMinRoughness))
+            {
+                atrousTap(s, gStorageTextures[p.source.specular][q], w, center.normal, t.normal, center.roughness,
+                          true);
             }
         }
     }
     gStorageTextures[p.target.diffuse][pixel] = atrousEnd(d);
+    if (!kWide || center.roughness >= kWideMinRoughness)
+    {
+        // The two wide steps return to the narrow ones' target, which keeps the smoother pixels.
+        gStorageTextures[p.target.specular][pixel] = atrousEnd(s);
+    }
     if (!kWide)
     {
-        gStorageTextures[p.target.specular][pixel] = atrousEnd(s);
         gStorageTextures[p.target.direct][pixel] = atrousEnd(e);
     }
 }

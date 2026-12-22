@@ -214,7 +214,8 @@ void Renderer::Impl::declareDenoiser(bool reset) {
             [this, source, step, wide](rg::PassContext& c) {
                 c.commands().bindPipeline(wide ? pipelines.dnAtrousWide : pipelines.dnAtrous);
                 const auto bind = [&](const Signals& set) {
-                    return wide ? gpu::DenoiseSignals{.diffuse = storageSlot(c, set[0])}
+                    return wide ? gpu::DenoiseSignals{.diffuse = storageSlot(c, set[0]),
+                                                      .specular = storageSlot(c, set[1])}
                                 : signalSet(c, set);
                 };
                 c.commands().pushConstants(
@@ -228,7 +229,7 @@ void Renderer::Impl::declareDenoiser(bool reset) {
             });
         readGuides(pass);
         pass.read(next[kDnFast], rg::Access::StorageRead, kCompute);
-        const std::size_t signals = wide ? 1 : 3;
+        const std::size_t signals = wide ? 2 : 3;
         read(pass, std::span(ids.dnScratch.at(source)).first(signals));
         write(pass, std::span(ids.dnScratch.at(1 - source)).first(signals));
     }

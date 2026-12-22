@@ -4,6 +4,7 @@
 // Private state of kagami::renderer::Renderer, shared by its translation units.
 
 #include "exposure.hpp"
+#include "pipelines.hpp"
 #include "renderer_resources.hpp"
 
 #include <kagami/core/handle.hpp>
@@ -23,159 +24,6 @@
 #include <vector>
 
 namespace kagami::renderer {
-
-struct LightingPipelines {
-    rhi::PipelineHandle diCandidates;
-    rhi::PipelineHandle diReuse;
-    rhi::PipelineHandle cacheUpdate;
-    rhi::PipelineHandle giTrace;
-    /// Frames with transmissive instances: gi_trace_glass over the pixels gi_trace queued.
-    rhi::PipelineHandle giTraceGlass;
-    rhi::PipelineHandle giTraceSparseGlass; ///< The same over queued sparse cells.
-    rhi::PipelineHandle specTrace;
-    /// GiRate::Checkerboard and Quarter (docs/rendering.md §5.2.1).
-    rhi::PipelineHandle giTraceSparse;
-    rhi::PipelineHandle giUpsample;
-};
-
-struct Pipelines {
-    rhi::PipelineHandle visbuffer;
-    rhi::PipelineHandle visbufferMasked; ///< Alpha-cutout instances (docs/rendering.md §8.2).
-    rhi::PipelineHandle instanceCull;    ///< Task list and indirect counts (docs/geometry.md §4.1).
-    rhi::PipelineHandle hizTiles;        ///< Hi-Z levels 0 to 5 (docs/geometry.md §4.2).
-    rhi::PipelineHandle hizTop;          ///< Hi-Z levels 6 and up.
-    rhi::PipelineHandle translucent;     ///< Forward translucency (docs/rendering.md §9.1).
-    /// Nearest refracting surface per pixel, shaded by translucentResolve (docs/rendering.md §9.2).
-    rhi::PipelineHandle translucentPrepass;
-    rhi::PipelineHandle translucentResolve;
-    rhi::PipelineHandle translucentTemporal; ///< Translucent denoiser (docs/rendering.md §9.2).
-    rhi::PipelineHandle translucentSpatial;
-    rhi::PipelineHandle translucentGain;
-    rhi::PipelineHandle translucentComposite;
-    rhi::PipelineHandle particles; ///< Billboards of the translucent pass (docs/rendering.md §9.3).
-    rhi::PipelineHandle resolve;
-    rhi::PipelineHandle diPresample;
-    LightingPipelines base;
-    LightingPipelines extended;
-    rhi::PipelineHandle cacheResolve;
-    rhi::PipelineHandle cacheUpdateGlass;
-    rhi::PipelineHandle giTraceGlass;
-    rhi::PipelineHandle giTraceSparseGlass;
-    rhi::PipelineHandle subsurface;
-    rhi::PipelineHandle dnDynamic;
-    rhi::PipelineHandle dnTemporal;
-    rhi::PipelineHandle dnAtrous;
-    rhi::PipelineHandle dnAtrousWide;
-    rhi::PipelineHandle dnCompose;
-    rhi::PipelineHandle rrPack;
-    rhi::PipelineHandle rrCompose;
-    rhi::PipelineHandle accumulate;
-    rhi::PipelineHandle spatial;
-    rhi::PipelineHandle taau;
-    rhi::PipelineHandle drt;
-    rhi::PipelineHandle encode;
-    rhi::PipelineHandle exposure;
-    rhi::PipelineHandle pick;
-    rhi::PipelineHandle bsdfLuts;
-    rhi::PipelineHandle reference;
-    rhi::PipelineHandle skyTransmittance;
-    rhi::PipelineHandle skyMultiScattering;
-    rhi::PipelineHandle skyView;
-    rhi::PipelineHandle skyImportance;
-    rhi::PipelineHandle aerialPerspective;
-    rhi::PipelineHandle fogTiles;
-    rhi::PipelineHandle fogInject;
-    rhi::PipelineHandle fogIntegrate;
-    rhi::PipelineHandle bloomDown;
-    rhi::PipelineHandle bloomUp;
-    rhi::PipelineHandle bloomComposite;
-    rhi::PipelineHandle flare;
-    rhi::PipelineHandle glareStreak;
-    rhi::PipelineHandle glareComposite;
-    rhi::PipelineHandle dofPrepare;
-    rhi::PipelineHandle dofTiles;
-    rhi::PipelineHandle dofGather;
-    rhi::PipelineHandle dofComposite;
-    rhi::PipelineHandle motionPrepare;
-    rhi::PipelineHandle motionTiles;
-    rhi::PipelineHandle motionBlur;
-    rhi::PipelineHandle motionResolve;
-
-    [[nodiscard]] std::array<rhi::PipelineHandle, 72> all() const {
-        return {visbuffer,
-                visbufferMasked,
-                instanceCull,
-                hizTiles,
-                hizTop,
-                translucent,
-                translucentPrepass,
-                translucentResolve,
-                translucentTemporal,
-                translucentSpatial,
-                translucentGain,
-                translucentComposite,
-                particles,
-                resolve,
-                subsurface,
-                diPresample,
-                base.diCandidates,
-                base.diReuse,
-                base.cacheUpdate,
-                base.giTrace,
-                base.specTrace,
-                base.giTraceSparse,
-                base.giUpsample,
-                extended.diCandidates,
-                extended.diReuse,
-                extended.cacheUpdate,
-                extended.giTrace,
-                extended.specTrace,
-                extended.giTraceSparse,
-                extended.giUpsample,
-                cacheResolve,
-                cacheUpdateGlass,
-                giTraceGlass,
-                giTraceSparseGlass,
-                dnDynamic,
-                dnTemporal,
-                dnAtrous,
-                dnAtrousWide,
-                dnCompose,
-                rrPack,
-                rrCompose,
-                accumulate,
-                spatial,
-                drt,
-                encode,
-                exposure,
-                pick,
-                bsdfLuts,
-                reference,
-                skyTransmittance,
-                skyMultiScattering,
-                skyView,
-                skyImportance,
-                aerialPerspective,
-                fogTiles,
-                fogInject,
-                fogIntegrate,
-                bloomDown,
-                bloomUp,
-                bloomComposite,
-                flare,
-                glareStreak,
-                glareComposite,
-                dofPrepare,
-                dofTiles,
-                dofGather,
-                dofComposite,
-                motionPrepare,
-                motionTiles,
-                motionBlur,
-                motionResolve,
-                taau};
-    }
-};
 
 /// Graph ids of the frame being declared; pass callbacks capture `Impl*` and read them here.
 struct FrameIds {
@@ -517,11 +365,13 @@ struct Renderer::Impl {
 
     // Per-frame push constants, written while declaring and read by pass callbacks.
     gpu::AccumulateParams accumulateMode{};
-    std::uint32_t diTemporal = 0;
+    std::uint32_t diTemporal = 0; ///< DiCandidatesParams::temporal.
+    std::uint32_t diSpatial = 0;  ///< DiReuseParams::spatial.
     /// Rotating receiver phase of the sparse GI rates (§5.2.1); it advances every frame.
     std::uint32_t giPhase = 0;
     /// FrameConstants::exposure of what the last gi_trace left in cacheStaging; 0: nothing.
     float cacheStagedExposure = 0.0F;
+    std::uint32_t coldCacheFrames = 0; ///< Frames of dense cache training left after a clear.
     std::uint32_t view = gpu::kViewLit;
     gpu::EncodeParams encode{};
     gpu::DofParams dof{};               ///< Slots filled per pass.
@@ -729,6 +579,7 @@ private:
     /// ReSTIR DI (restir_di.cpp): adds direct lighting to `ids.signals`.
     void declareDirectLighting();
     /// Radiance cache, GI and specular rays (indirect.cpp): add to `ids.signals`.
+    void declareCacheClear(bool table);
     void declareIndirectLighting();
     [[nodiscard]] bool giDeposits() const;
     void declareGiFull();                          ///< gi_trace per pixel (GiRate::Full).

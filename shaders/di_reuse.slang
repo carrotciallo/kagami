@@ -107,7 +107,11 @@ void diReuseMain(uint3 id : SV_DispatchThreadID)
         return;
     }
     Random random = Random(id.xy, frame.frameIndex, 3);
-    DiReservoir reservoir = spatialReuse(frame, id.xy, gParams.reservoirs[index], r, random);
+    DiReservoir reservoir = gParams.reservoirs[index];
+    if (gParams.spatial != 0)
+    {
+        reservoir = spatialReuse(frame, id.xy, reservoir, r, random);
+    }
     DiEval e = evaluateSample(frame, reservoir.sample, r);
     float3 transmittance = float3(0.0);
     if (reservoir.weight > 0.0 && any(e.value > 0.0))

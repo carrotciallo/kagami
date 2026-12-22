@@ -46,6 +46,9 @@ import "common/trace.slang";
 static const float kFogHistoryAlpha = 0.05;
 static const float kFogHistoryFrames = 80.0; // Past the ramp to kFogHistoryAlpha at update 77.
 static const uint kFogHiddenPeriod = 4;
+// Up to this age a froxel follows its indirect ray through kFogColdEvents scattering events.
+static const float kFogColdFrames = 16.0;
+static const uint kFogColdEvents = 7;
 // Binomial weights of fog_integrate's source filter.
 static const float kSourceFilter[5] = { 1.0 / 16.0, 4.0 / 16.0, 6.0 / 16.0, 4.0 / 16.0, 1.0 / 16.0 };
 // Texture mip level at indirect-ray hits: froxels are coarse.
@@ -132,6 +135,56 @@ float farthestSurface(uint2 column, uint2 grid)
     return farthest;
 }
 
+// The light that reaches `p` along the ray `direction`, by free flight through the fog. A surface
+// returns its NEE and indirect radiance, a miss the sky NEE left out. A scattering event past the
+// first `events` ends in the previous frame's source there (outside the volume, its nearest
+// froxel), so multiple scattering builds up over frames. Earlier ones take an NEE sample and
+// scatter on, as a volume with little history does not hold that light yet.
+float3 indirectLight(FrameConstants* frame, float3 p, float3 direction, uint events, inout Random random)
+{
+    float3 radiance = float3(0.0);
+    float3 throughput = float3(1.0);
+    [loop]
+    for (uint i = 0; i <= events; ++i)
+    {
+        PathVertex x;
+        bool found = traceVertex(frame, p, direction, kFogTextureLod, kRayMaskAll, x);
+        float scatter = fogFreeFlight(frame, p, direction, random.next());
+        if (scatter >= (found ? x.distance : kSkyDistance))
+        {
+            float3 light = found ? vertexDirect(frame, x, random) +
+                                       vertexIndirect(frame, x, kFogTextureLod, 0.0, random)
+                                 : missRadiance(frame, direction);
+            return radiance + throughput * light;
+        }
+        p += direction * scatter;
+        if (i < events)
+        {
+            throughput *= frame.fogAlbedo;
+            if (directLightingOn(frame))
+            {
+                uint kind;
+                LightSample ls = sampleEmitters(frame, p, float3(random.next(), random.next2()), kind);
+                float3 light = ls.valid ? ls.value * shadowTransmittance(frame, p, ls.direction, ls.distance)
+                                        : float3(0.0);
+                radiance += throughput * hgPhase(frame.fogG, dot(direction, ls.direction)) * light;
+            }
+            direction = sampleHg(frame.fogG, direction, random.next2());
+        }
+    }
+    if (gParams.historyValid != 0)
+    {
+        float3 uvw;
+        previousFroxel(frame, p, uvw);
+        float4 camera;
+        float4 nee;
+        float4 indirect;
+        previousSource(uvw, camera, nee, indirect);
+        radiance += throughput * fogSourceToward(frame.fogG, camera.rgb, nee, indirect, direction) / frame.exposure;
+    }
+    return radiance;
+}
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void fogInjectMain(uint3 id : SV_DispatchThreadID)
@@ -202,6 +255,15 @@ void fogInjectMain(uint3 id : SV_DispatchThreadID)
         }
     }
 
+    float4 previousCamera = float4(0.0);
+    float4 previousNee = float4(0.0);
+    float4 previousIndirect = float4(0.0);
+    if (reprojected)
+    {
+        previousSource(uvw, previousCamera, previousNee, previousIndirect);
+    }
+    float frames = min(previousCamera.w + 1.0, kFogHistoryFrames);
+
     // `camera`: the incident radiance weighted by the phase towards the camera, each sample L / q.
     // `nee` and `indirect`: the luminance of albedo times the NEE and the indirect light projected
     // onto bands 0 and 1, l0 = E[lum / (4 pi q)] and b = E[3 lum w / (4 pi q)]. They turn the
@@ -225,39 +287,13 @@ void fogInjectMain(uint3 id : SV_DispatchThreadID)
     }
     if ((frame.flags & kFrameIndirectLighting) != 0)
     {
-        // Indirect light: one ray with free flight through the fog. A scattering event before the hit returns the previous frame's source
-        // there towards this froxel (outside the volume, its nearest froxel), so multiple
-        // scattering builds up over frames; a surface returns its NEE and cached indirect
-        // radiance, a miss the sky NEE left out.
         // Half the rays follow the phase towards the camera, half are uniform, which keeps the
         // weights of both the camera source and the bands within 2 (one-sample MIS).
         float2 ul = random.next2();
         float3 l = random.next() < 0.5 ? sampleHg(frame.fogG, direction, ul) : sampleHg(0.0, direction, ul);
         float phase = hgPhase(frame.fogG, dot(direction, l));
         float pdf = 0.5 * phase + 0.5 / (4.0 * kPi);
-        PathVertex x;
-        bool found = traceVertex(frame, p, l, kFogTextureLod, kRayMaskAll, x);
-        float scatter = fogFreeFlight(frame, p, l, random.next());
-        float3 incident = float3(0.0);
-        if (scatter < (found ? x.distance : kSkyDistance))
-        {
-            if (gParams.historyValid != 0)
-            {
-                float3 there;
-                previousFroxel(frame, p + l * scatter, there);
-                float4 previousCamera;
-                float4 previousNee;
-                float4 previousIndirect;
-                previousSource(there, previousCamera, previousNee, previousIndirect);
-                incident = fogSourceToward(frame.fogG, previousCamera.rgb, previousNee, previousIndirect,
-                                           froxelView(p + l * scatter), l, true) /
-                           frame.exposure;
-            }
-        }
-        else
-        {
-            incident = found ? vertexDirect(frame, x, random) + cachedIndirect(frame, x) : missRadiance(frame, l);
-        }
+        float3 incident = indirectLight(frame, p, l, frames <= kFogColdFrames ? kFogColdEvents : 0, random);
         camera += incident * (phase / pdf);
         indirect = luminance(frame.fogAlbedo * incident) / (4.0 * kPi * pdf) * float4(3.0 * l, 1.0);
     }
@@ -267,14 +303,8 @@ void fogInjectMain(uint3 id : SV_DispatchThreadID)
 
     // Early samples lack the bounces that feed back through the fog and the cache. Give the
     // accumulated history a quarter of its usual weight until the steady blend takes over.
-    float frames = 1.0;
     if (reprojected)
     {
-        float4 previousCamera;
-        float4 previousNee;
-        float4 previousIndirect;
-        previousSource(uvw, previousCamera, previousNee, previousIndirect);
-        frames = min(previousCamera.w + 1.0, kFogHistoryFrames);
         alpha = max(alpha, 4.0 / (frames + 3.0));
         source = lerp(previousCamera.rgb, source, alpha);
         nee = lerp(previousNee, nee, alpha);

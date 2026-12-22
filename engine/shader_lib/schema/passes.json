@@ -609,6 +609,11 @@
           "type": "SignalSlots"
         },
         {
+          "name": "spatial",
+          "type": "uint32",
+          "doc": "1: resample neighbors; 0: shade each pixel's own reservoir."
+        },
+        {
           "name": "reservoirs",
           "type": "address",
           "pointee": "DiReservoir",
@@ -625,7 +630,7 @@
     {
       "name": "CacheStaging",
       "gpu": true,
-      "doc": "Radiance cache training sums of one slot for this frame (docs/rendering.md \u00a75.1): exposed radiance in 16.16 fixed point.",
+      "doc": "Radiance cache training sums of one slot for this frame (docs/rendering.md \u00a75.1): exposed radiance in 19.13 fixed point.",
       "fields": [
         {
           "name": "red",
@@ -675,6 +680,11 @@
           "name": "fogSourceIndirect",
           "type": "uint32",
           "doc": "gSampledTextures3D slot of the previous frame's froxel fog indirect bands, with fogSource."
+        },
+        {
+          "name": "tile",
+          "type": "uint32",
+          "doc": "Edge in pixels of the tile one training path starts from."
         },
         {
           "name": "staging",
