@@ -182,6 +182,52 @@ bool isFinite(FrameConstants* frame, DiSample s)
     return s.light >= frame.lightCount || frame.lights[s.light].type != kLightDirectional;
 }
 
+// Whether the emitter of `s` moved, or its light changed, since the previous frame.
+bool dynamicEmitter(FrameConstants* frame, DiSample s)
+{
+    if (s.light == kDiLightSky || s.light == kDiLightNone)
+    {
+        return false;
+    }
+    if (s.light < frame.lightCount)
+    {
+        return frame.lights[s.light].changed != 0;
+    }
+    float selection;
+    return movingInstance(frame, resolveEmitterTriangle(frame, s.light, selection).instance);
+}
+
+// A previous-frame sample, rebased to the current camera, at its barycentrics on the triangle's
+// current position. Only triangles of a moving instance change.
+DiSample followEmitter(FrameConstants* frame, DiSample s)
+{
+    if (s.light == kDiLightSky || s.light == kDiLightNone || s.light < frame.lightCount)
+    {
+        return s;
+    }
+    float selection;
+    EmissiveTriangle record = resolveEmitterTriangle(frame, s.light, selection);
+    if (!movingInstance(frame, record.instance))
+    {
+        return s;
+    }
+    EmitterTriangle t = loadEmitterTriangle(frame, record.instance, record.primitive);
+    MeshRecord mesh = frame.meshes[frame.instances[record.instance].mesh];
+    float3x4 previous = frame.instances[record.instance].prevObjectToWorld;
+    float3 p0 = transformPoint(previous, mesh.vertices[t.indices.x].position);
+    float3 e1 = transformPoint(previous, mesh.vertices[t.indices.y].position) - p0;
+    float3 e2 = transformPoint(previous, mesh.vertices[t.indices.z].position) - p0;
+    float3 n = cross(e1, e2);
+    float3 d = s.point - p0;
+    float scale = 1.0 / max(dot(n, n), 1e-30);
+    float b1 = dot(cross(d, e2), n) * scale;
+    float b2 = dot(cross(e1, d), n) * scale;
+    s.point = t.p0 + (t.p1 - t.p0) * b1 + (t.p2 - t.p0) * b2;
+    float side = dot(unpackOctahedral(s.normal), n) < 0.0 ? -1.0 : 1.0;
+    s.normal = packOctahedral(side * normalize(cross(t.p1 - t.p0, t.p2 - t.p0)));
+    return s;
+}
+
 // Unshadowed reflected radiance of `s` at `r`, in the sample's measure, plus the shadow ray.
 struct DiEval
 {

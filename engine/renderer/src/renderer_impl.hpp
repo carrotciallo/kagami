@@ -392,14 +392,17 @@ struct Renderer::Impl {
     std::array<FrameSlot, rhi::kFramesInFlight> slots{};
     std::array<HistoryBuffer, 2> diHistory{}; ///< gpu::DiHistory per pixel, ping-pong.
     /// diHistory[historyParity] holds the previous frame's reservoirs when diHistoryValid and
-    /// emitterTable.rebuilds == diHistoryRebuilds (a Converge frame or a resize invalidates it).
-    std::uint64_t diHistoryRebuilds = 0;
+    /// emitterTable.key == diHistoryEmitters (a Converge frame or a resize invalidates it).
+    std::uint64_t diHistoryEmitters = 0;
     /// lightingKey() of the frame the reservoir and cache histories were written for, and of the
     /// frame being rendered. A lighting change drops the reservoirs and clears the cache, whose
     /// stored radiance would otherwise outlive the light that produced it. Sky samples in the
     /// reservoirs must not survive a switch away from the atmosphere, whose LUTs then go away.
     std::uint64_t historyLighting = 0;
     std::uint64_t frameLighting = 0;
+    /// lightKey() of every light of the same two frames: which ones LightRecord::changed marks.
+    std::vector<std::uint64_t> historyLightKeys;
+    std::vector<std::uint64_t> frameLightKeys;
     platform::Extent historyExtent;
     std::array<HistoryTexture, 2> history{}; ///< Rgba32Float ping-pong.
     std::uint32_t historyParity = 0;
@@ -475,7 +478,8 @@ struct Renderer::Impl {
     /// The last ones in scratchTlasInstances, which tlasTransmissive also holds; nonzero sets
     /// gpu::kFrameTransmissive.
     std::uint32_t transmissiveInstances = 0;
-    bool movingInstances = false; ///< Some instance carries gpu::kInstanceMoving.
+    /// Some instance carries gpu::kInstanceMoving, or the lights or environment changed.
+    bool dynamicLighting = false;
     /// FrameDesc::subsurface and some instance's material has gpu::kMaterialSubsurface (§14).
     bool subsurfacePass = false;
     /// GI sampling rate of this frame (§5.2.1).
@@ -766,9 +770,10 @@ private:
 [[nodiscard]] Result<Renderer::Impl::MaterialGpu> makeMaterial(const Renderer::Impl& impl,
                                                                const MaterialDesc& m);
 
-/// Bindless storage slot of a graph texture.
-/// Hash of everything about `lights` and `environment` that affects lighting, in world space.
-[[nodiscard]] std::uint64_t lightingKey(std::span<const LightDesc> lights,
+/// Hash of everything about a light that affects lighting, in world space.
+[[nodiscard]] std::uint64_t lightKey(const LightDesc& l);
+/// Hash of a frame's lightKey()s and its environment.
+[[nodiscard]] std::uint64_t lightingKey(std::span<const std::uint64_t> lightKeys,
                                         const EnvironmentDesc& environment);
 
 /// Layout of `mesh`'s buffer with or without the fine page (meshes.cpp).
@@ -776,6 +781,7 @@ private:
 /// Points the mesh record and BLAS inputs at `mesh.buffer`, laid out as `at` (meshes.cpp).
 void bindMesh(const rhi::Device& device, MeshResource& mesh, const MeshPlacement& at, bool fine);
 
+/// Bindless storage slot of a graph texture.
 [[nodiscard]] inline std::uint32_t storageSlot(const rg::PassContext& context, rg::TextureId id) {
     return context.device().storageIndex(context.texture(id));
 }

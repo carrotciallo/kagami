@@ -196,6 +196,7 @@ struct LightRecord
     uint profile;
     uint gobo;
     float solidAngle;
+    uint changed;
 };
 
 struct DecalRecord

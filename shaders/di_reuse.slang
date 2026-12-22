@@ -114,7 +114,7 @@ void diReuseMain(uint3 id : SV_DispatchThreadID)
     {
         bool moving;
         transmittance = shadowTransmittance(frame, receiverOrigin(r, e.direction), e.direction, e.distance, moving);
-        if (moving)
+        if (moving || dynamicEmitter(frame, reservoir.sample))
         {
             markDynamic(gParams.signals, id.xy);
         }

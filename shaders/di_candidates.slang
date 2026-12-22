@@ -81,6 +81,8 @@ DiReservoir temporalReuse(FrameConstants* frame, DiReservoir current, DiReceiver
     {
         old.sample.point += frame.prevOriginDelta;
     }
+    // The previous domain keeps the sample where it was; here it has moved with its emitter.
+    DiSample moved = followEmitter(frame, old.sample);
     float cCurrent = current.confidence;
     float cOld = min(old.confidence, maxConfidence - cCurrent);
 
@@ -89,14 +91,14 @@ DiReservoir temporalReuse(FrameConstants* frame, DiReservoir current, DiReceiver
     // Jitter can move the reprojected receiver across a shadow edge. Its history cannot
     // supply a sample hidden there; crediting it anyway darkens the newly lit side.
     float currentThere = visibleTargetPdf(frame, current.sample, previous);
-    float oldHere = targetPdf(frame, old.sample, r);
+    float oldHere = targetPdf(frame, moved, r);
     float oldThere = targetPdf(frame, old.sample, previous);
     float mCurrent = cCurrent * currentHere / max(cCurrent * currentHere + cOld * currentThere, 1e-30);
     float mOld = cOld * oldThere / max(cCurrent * oldHere + cOld * oldThere, 1e-30);
 
     DiStream stream = DiStream();
     stream.add(current.sample, mCurrent * currentHere * current.weight, currentHere, cCurrent, random.next());
-    stream.add(old.sample, mOld * oldHere * old.weight, oldHere, cOld, random.next());
+    stream.add(moved, mOld * oldHere * old.weight, oldHere, cOld, random.next());
     return stream.finish();
 }
 

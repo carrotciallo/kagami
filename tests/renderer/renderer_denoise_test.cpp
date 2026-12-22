@@ -476,6 +476,113 @@ TEST_CASE("D-b: antilag after a light is toggled and moved") {
     }
 }
 
+TEST_CASE("D-b: lighting follows emitters that keep moving") {
+    RendererFixture f;
+    const renderer::MeshId quad = f.addMesh(makeQuad());
+    const renderer::MeshId sphere = f.addMesh(makeSphere(12, 24));
+    const renderer::MaterialId gray = f.addMaterial(
+        {.baseColorFactor = {0.6F, 0.6F, 0.6F, 1.0F}, .metallic = 0.0F, .roughness = 0.8F});
+    const renderer::MaterialId glow = f.addMaterial(
+        {.baseColorFactor = {0.0F, 0.0F, 0.0F, 1.0F}, .emissive = {800.0F, 800.0F, 800.0F}});
+    const Quat flat = quatFromAxisAngle({1.0F, 0.0F, 0.0F}, -0.5F * kPi);
+    renderer::CameraDesc camera = cameraAt({0.0, 1.4, 1.5});
+    camera.rotation = quatFromAxisAngle({1.0F, 0.0F, 0.0F}, -0.3F);
+
+    // The emitter crosses the room at 1.5 m/s and 60 Hz, turning, above a box that casts a shadow.
+    enum class Emitter : std::uint8_t { Light, Lamp, Swarm };
+    constexpr std::uint32_t kFrames = 64;
+    constexpr std::uint32_t kLagFrames = 16;
+    // 12 x 12 equal lamps: enough for the reservoirs to be reused over time (§4.2).
+    constexpr int kSwarmSide = 12;
+    std::vector<renderer::InstanceDesc> instances;
+    std::array<renderer::LightDesc, 1> light{};
+    const auto sceneAt = [&](Emitter emitter, std::uint32_t frame) {
+        instances.clear();
+        const auto add = [&](renderer::MeshId mesh, renderer::MaterialId material,
+                             const renderer::Placement& now, const renderer::Placement& before) {
+            instances.push_back(
+                {.mesh = mesh, .material = material, .current = now, .previous = before});
+        };
+        const auto still = [&](renderer::MeshId mesh, const renderer::Placement& p) {
+            add(mesh, gray, p, p);
+        };
+        still(quad, placeAt({0.0, 0.0, -1.5}, {6.0F, 5.0F, 1.0F}, flat));
+        still(quad, placeAt({0.0, 1.5, -3.5}, {6.0F, 3.0F, 1.0F}));
+        still(sphere, placeAt({0.0, 0.5, -2.0}, {0.4F, 0.4F, 0.4F}));
+        const auto x = [](std::uint32_t i) { return -0.8 + (0.025 * i); };
+        const auto turn = [](std::uint32_t i) {
+            return quatFromAxisAngle({0.0F, 1.0F, 0.0F}, 0.05F * static_cast<float>(i));
+        };
+        const std::uint32_t previous = frame == 0 ? 0 : frame - 1;
+        light[0] = {.type = renderer::LightType::Spot,
+                    .placement = placeAt({x(frame), 1.8, -1.6}),
+                    .intensity = emitter == Emitter::Light ? 80.0F : 0.0F,
+                    .radius = 0.05F};
+        const auto lamp = [&](Vec3d offset, float radius) {
+            const auto place = [&](std::uint32_t i) {
+                return placeAt({x(i) + offset.x, 1.8 + offset.y, -1.6 + offset.z},
+                               {radius, radius, radius}, turn(i));
+            };
+            add(sphere, glow, place(frame), place(previous));
+        };
+        if (emitter == Emitter::Lamp) {
+            lamp({}, 0.15F);
+        } else if (emitter == Emitter::Swarm) {
+            for (int row = 0; row < kSwarmSide; ++row) {
+                for (int column = 0; column < kSwarmSide; ++column) {
+                    lamp({0.04 * (column - 5.5), 0.0, 0.04 * (row - 5.5)}, 0.0125F);
+                }
+            }
+        }
+        return renderer::FrameDesc{
+            .camera = camera, .previousCamera = camera, .instances = instances, .lights = light};
+    };
+
+    struct Case {
+        std::string name;
+        Emitter emitter;
+    };
+    for (const Case& c : {Case{"light", Emitter::Light}, Case{"lamp", Emitter::Lamp},
+                          Case{"swarm", Emitter::Swarm}}) {
+        const renderer::FrameTarget target{.extent = kGateExtent};
+        const auto reference = [&](std::uint32_t frame) {
+            return radianceLuminance(renderConverge(*f.device, *f.renderer,
+                                                    sceneAt(c.emitter, frame), target,
+                                                    kGateReferenceFrames / 4));
+        };
+        const std::vector<double> before = reference(kFrames - 1 - kLagFrames);
+        const std::vector<double> now = reference(kFrames - 1);
+        std::vector<double> temporal;
+        runTemporal(
+            *f.device, *f.renderer, target, kFrames,
+            [&](std::uint32_t i) { return sceneAt(c.emitter, i); },
+            [](std::uint32_t i) {
+                return i + 1 == kFrames ? renderer::Readback::Radiance : renderer::Readback::None;
+            },
+            [&](std::uint32_t, const renderer::FrameReadback& r) {
+                CHECK(nonFinite(r) == 0);
+                temporal = radianceLuminance(r);
+            });
+        // How much of the image kLagFrames earlier remains: the error projected on the change,
+        // both relative to the brighter image, where the change exceeds 10 %.
+        double along = 0.0;
+        double change = 0.0;
+        for (std::size_t i = 0; i < now.size(); ++i) {
+            const double scale = 1.0 / std::max({now[i], before[i], 1e-6});
+            const double d = (before[i] - now[i]) * scale;
+            if (std::abs(d) > 0.1) {
+                along += (temporal[i] - now[i]) * scale * d;
+                change += d * d;
+            }
+        }
+        REQUIRE(change > 0.0);
+        const double lag = along / change;
+        MESSAGE("D-b moving " << c.name << ": " << lag << " of the lighting 16 frames earlier");
+        // Measured 0.11, 0.14 and 0.17; 1.41, 0.82 and 0.67 before the renderer tracked emitters.
+        CHECK(std::abs(lag) <= 0.25);
+    }
+}
+
 TEST_CASE("Ray reconstruction: native temporal frames opt in and resume native output") {
     RendererFixture f;
     const DetailScene scene = makeDetailScene(f);

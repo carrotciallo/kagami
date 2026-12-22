@@ -359,7 +359,7 @@
         {
           "name": "emission",
           "type": "uint32",
-          "doc": "Rgba16Float: emission and background radiance * exposure, added after remodulation; w = 1 where a ray of this frame's lighting met a moving instance (kInstanceMoving), else 0."
+          "doc": "Rgba16Float: emission and background radiance * exposure, added after remodulation; w = 1 where a ray of this frame's lighting met a moving instance (kInstanceMoving) or DI sampled a moving or changed emitter, else 0."
         },
         {
           "name": "direct",

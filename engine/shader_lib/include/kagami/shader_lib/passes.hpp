@@ -160,7 +160,7 @@ struct SignalSlots {
     std::uint32_t specular; ///< Rgba16Float: demodulated specular radiance * exposure, w hit distance in m.
     std::uint32_t diffuseAlbedo; ///< Rgba16Float: diffuse demodulation factor, clamped to 1e-3 per channel.
     std::uint32_t specularAlbedo; ///< Rgba16Float: specular demodulation factor, clamped to 1e-3 per channel.
-    std::uint32_t emission; ///< Rgba16Float: emission and background radiance * exposure, added after remodulation; w = 1 where a ray of this frame's lighting met a moving instance (kInstanceMoving), else 0.
+    std::uint32_t emission; ///< Rgba16Float: emission and background radiance * exposure, added after remodulation; w = 1 where a ray of this frame's lighting met a moving instance (kInstanceMoving) or DI sampled a moving or changed emitter, else 0.
     std::uint32_t direct; ///< Rgba16Float: direct lighting of the diffuse and rough specular lobes * exposure, over the sum of both demodulation factors (docs/rendering.md §6.1).
 };
 

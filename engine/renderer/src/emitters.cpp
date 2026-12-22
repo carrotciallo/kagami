@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <expected>
 #include <span>
 #include <unordered_map>
 #include <vector>
@@ -221,13 +222,17 @@ void Renderer::Impl::buildEmitters(std::span<gpu::InstanceRecord> instanceRecord
                                    std::span<const InstanceDesc> instanceDescs,
                                    std::span<const gpu::LightRecord> lights, bool sky,
                                    gpu::FrameConstants& constants) {
-    // Key: everything the table depends on, except camera-relative translations.
+    // Keys: everything the table depends on, except camera-relative translations. The emitters'
+    // orientations and scales only change its weights, not which light an id names.
     auto& keyBytes = emitterTable.keyScratch;
     keyBytes.clear();
-    const auto add = [&keyBytes](const auto& value) {
+    auto& basisBytes = emitterTable.basisScratch;
+    basisBytes.clear();
+    const auto addTo = [](std::vector<std::byte>& key, const auto& value) {
         const auto bytes = std::as_bytes(std::span(&value, 1));
-        keyBytes.insert(keyBytes.end(), bytes.begin(), bytes.end());
+        key.insert(key.end(), bytes.begin(), bytes.end());
     };
+    const auto add = [&](const auto& value) { addTo(keyBytes, value); };
     for (const gpu::LightRecord& light : lights) {
         add(light.type);
         add(light.intensity);
@@ -254,13 +259,15 @@ void Renderer::Impl::buildEmitters(std::span<gpu::InstanceRecord> instanceRecord
         add(material->record.emissive);
         add(material->record.flags);
         for (const gpu::Float4& row : record.objectToWorld.rows) {
-            add(Vec3{row.x, row.y, row.z});
+            addTo(basisBytes, Vec3{row.x, row.y, row.z});
         }
     }
     const std::uint64_t key = hash64(std::span<const std::byte>(keyBytes));
-    if (!emitterTable.valid || key != emitterTable.key) {
+    const std::uint64_t basisKey = hash64(std::span<const std::byte>(basisBytes));
+    if (!emitterTable.valid || key != emitterTable.key || basisKey != emitterTable.basisKey) {
         rebuildEmitterTable(instanceRecords, instanceDescs, lights, triangleCount);
         emitterTable.key = key;
+        emitterTable.basisKey = basisKey;
     }
 
     const auto directional =
@@ -279,33 +286,91 @@ void Renderer::Impl::buildEmitters(std::span<gpu::InstanceRecord> instanceRecord
     constants.finiteProbability = pFinite * norm;
 }
 
-std::uint64_t lightingKey(std::span<const LightDesc> lights, const EnvironmentDesc& environment) {
+std::uint64_t lightKey(const LightDesc& l) {
     std::uint64_t key = 0;
+    const auto add = [&key](const auto& value) {
+        key = hash64(std::as_bytes(std::span(&value, 1)), key);
+    };
+    // Field by field: LightDesc has padding, whose bytes are unspecified.
+    add(l.type);
+    add(l.placement.position.x);
+    add(l.placement.position.y);
+    add(l.placement.position.z);
+    add(l.placement.rotation);
+    add(l.intensity);
+    add(l.color);
+    add(l.innerConeAngle);
+    add(l.outerConeAngle);
+    add(l.size);
+    add(l.radius);
+    add(l.profile);
+    add(l.profileSolidAngle);
+    add(l.gobo);
+    add(l.angularRadius);
+    add(l.sun);
+    return key;
+}
+
+std::uint64_t lightingKey(std::span<const std::uint64_t> lightKeys,
+                          const EnvironmentDesc& environment) {
+    std::uint64_t key = hash64(std::as_bytes(lightKeys));
     const auto add = [&key](const auto& value) {
         key = hash64(std::as_bytes(std::span(&value, 1)), key);
     };
     add(environment.mode);
     add(environment.radiance);
-    // Field by field: LightDesc has padding, whose bytes are unspecified.
-    for (const LightDesc& l : lights) {
-        add(l.type);
-        add(l.placement.position.x);
-        add(l.placement.position.y);
-        add(l.placement.position.z);
-        add(l.placement.rotation);
-        add(l.intensity);
-        add(l.color);
-        add(l.innerConeAngle);
-        add(l.outerConeAngle);
-        add(l.size);
-        add(l.radius);
-        add(l.profile);
-        add(l.profileSolidAngle);
-        add(l.gobo);
-        add(l.angularRadius);
-        add(l.sun);
-    }
     return key;
+}
+
+Result<void> Renderer::Impl::uploadEmitterMeshes() {
+    if (!emitterTable.meshTableDirty) {
+        return {};
+    }
+    rhi::BufferHandle next{};
+    const std::span<const gpu::AliasEntry> entries(emitterTable.meshEntries);
+    if (!entries.empty()) {
+        const std::uint64_t size = entries.size_bytes();
+        auto target = device->createBuffer(
+            rhi::BufferDesc{.size = size,
+                            .usage = rhi::BufferUsage::Storage | rhi::BufferUsage::TransferDst,
+                            .location = rhi::MemoryLocation::Device,
+                            .category = rhi::MemoryCategory::Geometry,
+                            .debugName = "emitter_mesh_table"});
+        if (!target) {
+            return std::unexpected(target.error());
+        }
+        // Already in a frame: do not use createStaging(), whose OOM fallback starts a frame.
+        auto staging =
+            device->createBuffer(rhi::BufferDesc{.size = size,
+                                                 .usage = rhi::BufferUsage::TransferSrc,
+                                                 .location = rhi::MemoryLocation::Upload,
+                                                 .category = rhi::MemoryCategory::Staging,
+                                                 .debugName = "emitter_mesh_table_staging"});
+        if (!staging) {
+            device->destroyBuffer(*target);
+            return std::unexpected(staging.error());
+        }
+        std::ranges::copy(std::as_bytes(entries), device->mappedBytes(*staging).begin());
+        pendingBuffers.push_back(
+            PendingBuffer{.staging = *staging,
+                          .target = *target,
+                          .regions = {PendingBuffer::Region{.from = *staging, .size = size}},
+                          .blasInput = false});
+        next = *target;
+    }
+    // A failed frame can leave the prior table queued, but not yet submitted.
+    if (emitterTable.meshTable.isValid()) {
+        const auto prior =
+            std::ranges::find(pendingBuffers, emitterTable.meshTable, &PendingBuffer::target);
+        if (prior != pendingBuffers.end()) {
+            releasePendingBuffer(*prior);
+            pendingBuffers.erase(prior);
+        }
+        device->destroyBuffer(emitterTable.meshTable);
+    }
+    emitterTable.meshTable = next;
+    emitterTable.meshTableDirty = false;
+    return {};
 }
 
 } // namespace kagami::renderer

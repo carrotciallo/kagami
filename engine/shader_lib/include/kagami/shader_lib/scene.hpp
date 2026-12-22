@@ -378,10 +378,11 @@ struct LightRecord {
     std::uint32_t profile; ///< Spot: sampled slot of an R16F IES profile (candela / peak, kLightProfileWidth x kLightProfileHeight, rows by theta from the axis); 0 is none.
     std::uint32_t gobo; ///< Spot: sampled slot of a gobo image (sRGB Rec.709) spanning the outer cone; 0 is none.
     float solidAngle; ///< Spot: emission solid angle for light selection, intensity * solidAngle is its power (cone or IES integral).
+    std::uint32_t changed; ///< 1 when any property differs from the previous frame's light at this index (docs/rendering.md §6.2).
 };
 
 static_assert(kIsGpuPod<LightRecord>);
-static_assert(sizeof(LightRecord) == 92 && alignof(LightRecord) == 4);
+static_assert(sizeof(LightRecord) == 96 && alignof(LightRecord) == 4);
 static_assert(offsetof(LightRecord, position) == 0);
 static_assert(offsetof(LightRecord, type) == 12);
 static_assert(offsetof(LightRecord, direction) == 16);
@@ -395,6 +396,7 @@ static_assert(offsetof(LightRecord, radius) == 76);
 static_assert(offsetof(LightRecord, profile) == 80);
 static_assert(offsetof(LightRecord, gobo) == 84);
 static_assert(offsetof(LightRecord, solidAngle) == 88);
+static_assert(offsetof(LightRecord, changed) == 92);
 
 /// A projected decal (docs/rendering.md §14). rows map a camera-relative point to the decal box [-1, 1]^3; the decal projects along its local -Z, so rows[2].xyz points back towards the projector.
 struct DecalRecord {
@@ -795,7 +797,7 @@ inline constexpr std::array<reflect::FieldInfo, 33> kMaterialExtensionFields{{
 }};
 inline constexpr reflect::TypeInfo kMaterialExtensionInfo{.name = "MaterialExtension", .size = 172, .alignment = 4, .fields = kMaterialExtensionFields};
 
-inline constexpr std::array<reflect::FieldInfo, 13> kLightRecordFields{{
+inline constexpr std::array<reflect::FieldInfo, 14> kLightRecordFields{{
     {.name = "position", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0},
     {.name = "type", .kind = reflect::FieldKind::UInt32, .offset = 12, .size = 4, .count = 0},
     {.name = "direction", .kind = reflect::FieldKind::Float3, .offset = 16, .size = 12, .count = 0},
@@ -809,8 +811,9 @@ inline constexpr std::array<reflect::FieldInfo, 13> kLightRecordFields{{
     {.name = "profile", .kind = reflect::FieldKind::UInt32, .offset = 80, .size = 4, .count = 0},
     {.name = "gobo", .kind = reflect::FieldKind::UInt32, .offset = 84, .size = 4, .count = 0},
     {.name = "solidAngle", .kind = reflect::FieldKind::Float, .offset = 88, .size = 4, .count = 0},
+    {.name = "changed", .kind = reflect::FieldKind::UInt32, .offset = 92, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kLightRecordInfo{.name = "LightRecord", .size = 92, .alignment = 4, .fields = kLightRecordFields};
+inline constexpr reflect::TypeInfo kLightRecordInfo{.name = "LightRecord", .size = 96, .alignment = 4, .fields = kLightRecordFields};
 
 inline constexpr std::array<reflect::FieldInfo, 3> kDecalRecordFields{{
     {.name = "rows", .kind = reflect::FieldKind::Float4, .offset = 0, .size = 48, .count = 3},
