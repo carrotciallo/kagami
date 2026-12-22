@@ -73,6 +73,10 @@ void setColliderMass(JPH::BodyCreationSettings& settings, const BodyDesc& desc) 
                                                  desc.density / kColliderDensity);
 }
 
+constexpr JPH::EStateRecorderState kJoltState = JPH::EStateRecorderState::Global |
+                                                JPH::EStateRecorderState::Bodies |
+                                                JPH::EStateRecorderState::Contacts;
+
 } // namespace
 
 void initializeJolt() {
@@ -163,6 +167,7 @@ Result<BodyId> World::addBody(const BodyDesc& desc, BodyId id) {
 void World::removeBody(BodyId id) {
     Impl& w = *impl_;
     const JPH::AABox bounds = w.bounds(w.bodyId(id));
+    w.removeJointsOf(id);
     w.destroyBody(id);
     w.wakeAround(bounds); // Sleeping bodies resting on it fall.
 }
@@ -192,6 +197,7 @@ void World::teleport(BodyId id, const Pose& pose) {
     bodies.SetLinearAndAngularVelocity(joltId, JPH::Vec3::sZero(), JPH::Vec3::sZero());
     // Contacts cached at the old place would warm-start the next step.
     markUsed(w.freshBodies, id.value, true);
+    w.coolJointsOf(id);
 }
 
 void World::moveKinematic(BodyId id, const Pose& target, float seconds) {
@@ -228,6 +234,7 @@ void World::step(float seconds, std::span<const CharacterMove> moves) {
         }
     }
     w.freshBodies.clear();
+    w.wakeDriven();
     const JPH::EPhysicsUpdateError error = w.system.Update(seconds, 1, &w.temp, w.jobSystem.get());
     KAGAMI_ASSERT(error == JPH::EPhysicsUpdateError::None,
                   "physics step overflowed a preallocated limit");
@@ -244,6 +251,10 @@ std::span<const ContactEvent> World::contacts() const noexcept {
 
 void World::clear() {
     Impl& w = *impl_;
+    for (Joint& joint : w.joints) {
+        w.releaseJoint(joint);
+    }
+    w.joints.clear();
     for (Character& character : w.characters) {
         if (character.controller != nullptr) {
             w.releaseCharacter(character);
@@ -263,7 +274,11 @@ void World::clear() {
 void World::saveState(BinaryWriter& out) const {
     const Impl& w = *impl_;
     JPH::StateRecorderImpl recorder;
-    w.system.SaveState(recorder, JPH::EStateRecorderState::All);
+    // Jolt keeps constraints in an order that a rebuild does not reproduce.
+    w.system.SaveState(recorder, kJoltState);
+    for (const Joint& joint : w.joints) {
+        joint.constraint->SaveState(recorder);
+    }
     for (std::uint32_t slot = 0; slot < w.characters.size(); ++slot) {
         if (w.characters[slot].controller != nullptr) {
             recorder.Write(slot);
@@ -278,6 +293,7 @@ void World::saveState(BinaryWriter& out) const {
     out.u32(static_cast<std::uint32_t>(w.bodyGeneration.size()));
     out.bytes(std::as_bytes(std::span(w.bodyGeneration)));
     w.contacts.write(out);
+    w.writeJoints(out);
     out.u64(data.size());
     out.bytes(std::as_bytes(std::span(data)));
 }
@@ -314,6 +330,9 @@ Result<void> World::restoreState(std::span<const std::byte> bytes) {
     }
     const std::span<const std::byte> generationBytes = in.bytes(in.ok() ? slots : 0);
     std::vector<ContactEvent> contacts = Contacts::read(in);
+    if (!w.readJoints(in)) {
+        return malformed();
+    }
     const std::uint64_t size = in.u64();
     const std::span<const std::byte> data = in.bytes(size);
     const auto sameIds = [](const std::vector<bool>& a, const std::vector<bool>& b) {
@@ -344,7 +363,13 @@ Result<void> World::restoreState(std::span<const std::byte> bytes) {
     JPH::StateRecorderImpl recorder;
     recorder.WriteBytes(data.data(), data.size());
     recorder.Rewind();
-    if (!w.system.RestoreState(recorder) || !w.restoreCharacters(recorder)) {
+    if (!w.system.RestoreState(recorder)) {
+        return malformed();
+    }
+    for (const Joint& joint : w.joints) {
+        joint.constraint->RestoreState(recorder);
+    }
+    if (!w.restoreCharacters(recorder)) {
         return malformed();
     }
     w.freshBodies = std::move(fresh);
@@ -359,6 +384,10 @@ std::uint32_t World::bodyCount() const noexcept {
 
 std::uint32_t World::characterCount() const noexcept {
     return impl_->characterCount;
+}
+
+std::uint32_t World::jointCount() const noexcept {
+    return static_cast<std::uint32_t>(impl_->joints.size());
 }
 
 } // namespace kagami::physics

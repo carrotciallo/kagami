@@ -151,7 +151,8 @@ void emitStruct(std::string& out, const Struct& type) {
     out += std::format("struct {} {{\n", type.name);
     for (const Field& field : type.fields) {
         std::string line = std::format("    {} {}", fieldType(field, type.gpu), field.name);
-        if (!type.gpu) {
+        // An Entity initializes itself; clang-tidy rejects a redundant {}.
+        if (!type.gpu && (field.kind != FieldKind::Entity || field.count != 0)) {
             line += field.defaultCpp ? "{" + *field.defaultCpp + "}" : "{}";
         }
         line += ';';

@@ -13,7 +13,7 @@ namespace kagami::runtime {
 namespace {
 
 constexpr std::uint32_t kSessionMagic = 0x4C50524BU; // "KRPL"
-constexpr std::uint32_t kSessionVersion = 11;        // 11: character bodies; 10: contact events
+constexpr std::uint32_t kSessionVersion = 12;        // 12: joints; 11: character bodies
 
 // --- Leaf values (components use their generated serializers) ---------------------------------
 
@@ -64,6 +64,7 @@ void writeFields(BinaryWriter& out, const SpawnEntity& c) {
     write(out, c.scriptState);
     write(out, c.particleEmitter);
     write(out, c.decal);
+    write(out, c.joint);
     write(out, c.transform);
 }
 void readFields(BinaryReader& in, SpawnEntity& c) {
@@ -77,6 +78,7 @@ void readFields(BinaryReader& in, SpawnEntity& c) {
     read(in, c.scriptState);
     read(in, c.particleEmitter);
     read(in, c.decal);
+    read(in, c.joint);
     read(in, c.transform);
 }
 void writeFields(BinaryWriter& out, const RemoveEntity& c) {
@@ -194,6 +196,15 @@ void writeFields(BinaryWriter& out, const CallUiScript& command) {
 void readFields(BinaryReader& in, CallUiScript& command) {
     read(in, command.entity);
     command.function = in.string();
+}
+
+void writeFields(BinaryWriter& out, const SetJoint& c) {
+    write(out, c.entity);
+    write(out, c.joint);
+}
+void readFields(BinaryReader& in, SetJoint& c) {
+    read(in, c.entity);
+    read(in, c.joint);
 }
 
 void write(BinaryWriter& out, const Command& command) {

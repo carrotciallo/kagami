@@ -395,6 +395,9 @@ void addCharacter(EntityPhysics& physics, Entity entity, const Character& charac
 }
 
 void removePhysics(EntityPhysics& physics, const Registry& registry, Entity entity) {
+    if (registry.get<Joint>(entity) != nullptr) {
+        physics.world.removeJoint(jointOf(entity));
+    }
     const bool character = registry.get<Character>(entity) != nullptr;
     if (!character && registry.get<RigidBody>(entity) == nullptr) {
         return;
@@ -509,6 +512,7 @@ Result<void> rebuildPhysics(EntityPhysics& physics, const Registry& registry) {
             addCharacter(physics, entity, *character, transform);
         }
     }
+    syncJoints(physics, registry);
     return {};
 }
 
@@ -577,6 +581,7 @@ Result<void> restorePhysics(EntityPhysics& physics, const Registry& registry,
     if (nextBody != bodies.end() || nextCharacter != characters.end()) {
         return malformed();
     }
+    syncJoints(physics, registry);
     return physics.world.restoreState(in.bytes(in.remaining()));
 }
 

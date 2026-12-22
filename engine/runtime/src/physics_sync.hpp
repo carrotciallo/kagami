@@ -53,7 +53,7 @@ void addBody(EntityPhysics& physics, Entity entity, const RigidBody& body,
 void addCharacter(EntityPhysics& physics, Entity entity, const Character& character,
                   const Transform& transform);
 
-/// Removes the entity's body and character, if any (call before destroying it).
+/// Removes the entity's body, character and joint, if any (call before destroying it).
 void removePhysics(EntityPhysics& physics, const Registry& registry, Entity entity);
 /// Places the entity's body and character, if any, at `transform` with zero velocity.
 void teleportPhysics(EntityPhysics& physics, const Registry& registry, Entity entity,
@@ -61,12 +61,33 @@ void teleportPhysics(EntityPhysics& physics, const Registry& registry, Entity en
 /// Replaces the entity's body with a validated `body`, keeping position and velocities.
 void replaceBody(EntityPhysics& physics, Entity entity, const RigidBody& body);
 
-/// Clears `physics` and recreates every body and character of `registry` at rest under fresh
+// joint_sync.cpp
+
+/// The physics joint of an entity with a Joint.
+[[nodiscard]] constexpr physics::JointId jointOf(Entity entity) noexcept {
+    return {entity.index()};
+}
+/// The ranges of a Joint, wherever it comes from.
+[[nodiscard]] Result<void> validateJoint(const Joint& joint);
+/// validateJoint(), and that it can act on the bodies of the entities it names.
+[[nodiscard]] Result<void> validateNewJoint(const Registry& registry, const Joint& joint);
+/// Brings the physics joint of `entity`, which has a Joint, up to date: it exists while both
+/// entities have bodies and one of them is dynamic.
+void syncJoint(EntityPhysics& physics, const Registry& registry, Entity entity);
+/// The same for the joints that name `body`, after its body was replaced.
+void syncJointsOf(EntityPhysics& physics, const Registry& registry, Entity body);
+/// The same for every Joint, once all bodies exist.
+void syncJoints(EntityPhysics& physics, const Registry& registry);
+/// Clears both entities of the Joints that name `removed`: a dangling `b` must not turn into 0,
+/// the world, in a saved scene.
+void detachJoints(Registry& registry, Entity removed);
+
+/// Clears `physics` and recreates every body, character and joint of `registry` at rest under fresh
 /// ids in entity-index order, validating their components (scene input).
 [[nodiscard]] Result<void> rebuildPhysics(EntityPhysics& physics, const Registry& registry);
 /// The entity physics ids, then the physics step state (Snapshot::physics).
 void savePhysics(const EntityPhysics& physics, BinaryWriter& out);
-/// Clears `physics`, recreates every body and character of `registry` at rest under the ids
+/// Clears `physics`, recreates every body, character and joint of `registry` at rest under the ids
 /// saved in `saved` (savePhysics() output), in entity-index order, then restores the step
 /// state. Fails when the components are invalid or the saved ids do not match `registry`.
 [[nodiscard]] Result<void> restorePhysics(EntityPhysics& physics, const Registry& registry,

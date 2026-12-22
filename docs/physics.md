@@ -247,31 +247,46 @@ moving bodies and characters.
 | `kind` | `Fixed`, `Hinge`, `Slider`, `Distance` |
 | `a`, `b` | Entities with a `RigidBody`; `b` null attaches to the world |
 | `anchorA`, `axisA`, `normalA`; `anchorB`, `axisB`, `normalB` | The joint frame in each body's entity space (world space for a null `b`) |
-| `limitMin`, `limitMax` | Radians (hinge, within ±π) or meters; `min > max` is free. A distance joint needs `0 <= min <= max` |
+| `limitMin`, `limitMax` | Radians (hinge, within ±π) or meters; `min > max` is free, otherwise a hinge or slider needs `min <= 0 <= max`, not both 0 (Jolt measures from where the frames meet). A distance joint needs `0 <= min <= max` |
 | `motor` | `Off`, `Velocity`, `Position` (hinge and slider) |
-| `motorTarget`, `motorLimit` | rad/s, m/s, rad or m; maximum torque (N·m) or force (N) |
-| `frequency`, `damping` | Spring of the position motor and of a distance joint's limits; 0 Hz is rigid |
+| `motorTarget`, `motorLimit` | rad/s, m/s, rad or m (clamped to the limits); maximum torque (N·m) or force (N) |
+| `frequency`, `damping` | Spring of the position motor, which needs more than 0 Hz, and of a distance joint's limits, where 0 Hz is rigid |
 | `collideConnected` | 0: the two bodies do not collide |
 
 Both frames are stored in local space, so a joint does not depend on where its bodies were when it was
-created. Spawning may instead give one world-space anchor and axis; the command derives the local frames
-once and the journal stores those.
+created. The MCP spawn tool (P5) may instead give one world-space anchor and axis; it derives the local
+frames once, and the journal stores those. The axes and normals need not be unit vectors or
+perpendicular, only not parallel. Angles and positions are those of `a` as seen from `b`.
 
-A constraint exists exactly while both entities live and have bodies. Removing a body removes the
-constraint and leaves the `Joint` inert; giving the entity a body again restores it. Joints between two
-non-dynamic bodies are rejected.
+A constraint exists exactly while both entities have bodies and one of them is dynamic; otherwise the
+`Joint` is inert. `SpawnEntity` and `SetJoint` reject a joint that could not act. `SetRigidBody` may make
+one inert (both bodies static, say) and act again later. Scenes may hold inert joints. Removing an entity
+clears `a` and `b` of the joints that name it: a scene file writes a dangling entity as 0, which for `b`
+would mean the world.
+
+A limit acts once it is reached, so a joint can pass it by the distance it moves in one tick before it is
+brought back.
 
 ### 6.2 Determinism
 
 Jolt orders constraints by priority and then by their index in the manager, which changes when another
 constraint is removed. A rebuild in entity order would then solve in a different order. Therefore each
 constraint takes its joint's entity index as a unique `mConstraintPriority`, and Kagami saves each
-constraint's state itself, in entity order, instead of through `EStateRecorderState::Constraints`.
+constraint's state itself, in entity order, instead of through `EStateRecorderState::Constraints`. The
+entity index is the joint's id in `physics::World` as well, so no ids are allocated or mapped.
 
 `collideConnected` is a sorted set of body pairs that the contact validation rejects. Jolt caches its
-decision per pair, so adding or removing a joint marks both bodies fresh (data_model.md §6).
+decision per pair, so adding or removing a joint of such a pair marks both bodies fresh (data_model.md
+§6).
 
-Changing a joint wakes its bodies. A motor with a nonzero target keeps them awake.
+Changing a joint wakes its bodies. A change of motor fields only keeps the solver's impulses; any other
+change recreates the constraint. A velocity motor with a nonzero target, and a position motor more than
+1e-3 rad or m from its target, keep their bodies awake. Teleporting a body drops the impulses of its
+joints.
+
+A joint to the world holds a static body of its own at `anchorB`, outside the broad phase and the body
+slots. Jolt keeps local anchors as floats, so anchors relative to its shared world body at the origin
+would be 8 mm apart at 100 km.
 
 ## 7. Queries and Bindings
 

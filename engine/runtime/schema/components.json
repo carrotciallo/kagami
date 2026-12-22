@@ -2,7 +2,7 @@
   "module": "runtime",
   "name": "components",
   "namespace": "kagami::runtime",
-  "version": 14,
+  "version": 15,
   "doc": [
     "ECS components and world resources (Charter §19). Units follow Charter §4: meters, radians,",
     "unit quaternions (x, y, z, w), photometric light intensities. Source scenes store these",
@@ -59,6 +59,19 @@
      "values": [
        {"name": "Discrete", "doc": "Tested where each step ends; a fast small body can pass through thin geometry."},
        {"name": "Linear", "doc": "Swept along its motion; Dynamic Solid bodies."}
+     ]},
+    {"name": "JointKind", "doc": "Joint::kind.",
+     "values": [
+       {"name": "Fixed", "doc": "No relative motion."},
+       {"name": "Hinge", "doc": "Turns about the axis."},
+       {"name": "Slider", "doc": "Moves along the axis without turning."},
+       {"name": "Distance", "doc": "Keeps the anchors limitMin to limitMax apart."}
+     ]},
+    {"name": "JointMotor", "doc": "Joint::motor.",
+     "values": [
+       {"name": "Off"},
+       {"name": "Velocity", "doc": "Turns or moves at motorTarget."},
+       {"name": "Position", "doc": "A spring pulls to motorTarget."}
      ]}
   ],
   "structs": [
@@ -191,6 +204,30 @@
       {"name": "angleFade", "type": "float", "default": 1, "doc": "Radians from the projection axis up to which the decal is opaque, 0..pi/2; it fades to 0 at pi/2."},
       {"name": "texture", "type": "guid", "doc": "Manifest GUID of an sRGB RGBA texture multiplying color and opacity; null is none."},
       {"name": "normalTexture", "type": "guid", "doc": "Manifest GUID of a tangent-space normal map; null is none."}
+    ]},
+    {"name": "Joint", "component": true,
+     "doc": ["Holds the entity `a` to the entity `b`, or to the world when `b` is 0 (docs/physics.md §6).",
+             "Angles and positions are those of `a` as seen from `b`, 0 where the two frames meet. It acts",
+             "while both have a RigidBody and one of them is Dynamic. Removing either entity sets both to",
+             "0; a joint without `a` does nothing."],
+     "fields": [
+      {"name": "a", "type": "entity"},
+      {"name": "b", "type": "entity"},
+      {"name": "anchorA", "type": "double3", "default": [0, 0, 0], "doc": "In the entity frame of `a`, meters; Transform.scale does not apply."},
+      {"name": "anchorB", "type": "double3", "default": [0, 0, 0], "doc": "In the entity frame of `b`, or in world space without it."},
+      {"name": "axisA", "type": "float3", "default": [0, 1, 0], "doc": "Of the hinge or slider, in the entity frame of `a`; not zero."},
+      {"name": "normalA", "type": "float3", "default": [1, 0, 0], "doc": "Not parallel to axisA; the angle is 0 where the normals agree."},
+      {"name": "axisB", "type": "float3", "default": [0, 1, 0], "doc": "Like anchorB."},
+      {"name": "normalB", "type": "float3", "default": [1, 0, 0], "doc": "Like anchorB."},
+      {"name": "kind", "type": "JointKind", "default": "Fixed"},
+      {"name": "limitMin", "type": "float", "default": 1, "doc": "Radians within +-pi (hinge) or meters. Hinge and slider: free when limitMin > limitMax, else limitMin <= 0 <= limitMax and not equal. Distance: 0 <= limitMin <= limitMax."},
+      {"name": "limitMax", "type": "float", "default": 0},
+      {"name": "motor", "type": "JointMotor", "default": "Off", "doc": "Hinge and slider."},
+      {"name": "motorTarget", "type": "float", "default": 0, "doc": "rad/s or m/s; rad or m, clamped to the limits."},
+      {"name": "motorLimit", "type": "float", "default": 1000, "doc": "Largest torque (N m) or force (N) of the motor."},
+      {"name": "frequency", "type": "float", "default": 0, "doc": "Hz, of the spring of the position motor (> 0) and of the limits of a distance joint (0 is rigid)."},
+      {"name": "damping", "type": "float", "default": 1, "doc": "Damping ratio of that spring; 1 is critical."},
+      {"name": "collideConnected", "type": "uint32", "default": 0, "doc": "0: the two bodies do not collide; 1: they may."}
     ]},
     {"name": "Camera", "resource": true, "doc": "The viewer.",
      "fields": [

@@ -31,6 +31,10 @@ public:
     /// Of the live body in `slot`.
     void setBody(std::uint32_t slot, const ContactBody& body);
 
+    /// Keeps the bodies in two slots from colliding, until allow() was called as often.
+    void forbid(std::uint32_t slotA, std::uint32_t slotB);
+    void allow(std::uint32_t slotA, std::uint32_t slotB);
+
     /// The material of `body` at `subShape`, or null.
     [[nodiscard]] Guid materialAt(const JPH::Body& body, const JPH::SubShapeID& subShape) const;
 
@@ -54,6 +58,9 @@ public:
 
     // Called by Jolt during the step, from several threads. The callbacks of one pair are
     // serialized, in an order that does not depend on the threads.
+    JPH::ValidateResult OnContactValidate(const JPH::Body& body1, const JPH::Body& body2,
+                                          JPH::RVec3Arg baseOffset,
+                                          const JPH::CollideShapeResult& result) override;
     void OnContactAdded(const JPH::Body& body1, const JPH::Body& body2,
                         const JPH::ContactManifold& manifold,
                         JPH::ContactSettings& settings) override {
@@ -86,6 +93,9 @@ private:
     [[nodiscard]] bool touched(std::uint64_t a, std::uint64_t b) const;
 
     std::vector<ContactBody> bodies_; ///< By slot.
+    /// The slots, smaller first, of the pairs that joints keep from colliding: sorted, one entry
+    /// per joint.
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> forbidden_;
     std::vector<ContactEvent> events_;
     std::vector<bool> asleep_; ///< By event: neither body was active when the step began.
     std::vector<ContactEvent> next_;
