@@ -5,8 +5,8 @@
 //               linear light in the output primaries (Rec.709 for SDR, Rec.2020 for HDR10 and
 //               scRGB), in cd/m^2.
 //   encodeMain: the single output encoding: sRGB (SDR, 100 cd/m^2 white), ST 2084 PQ (HDR10) or
-//               scRGB (linear Rec.709, 1.0 per 80 cd/m^2, negative values kept).
-// Mirror-0 has no UI target, so stage 7 composition is the identity (docs/prototype.md §6).
+//               scRGB (linear Rec.709, 1.0 per 80 cd/m^2, negative values kept). It first
+//               composites the UI in linear light (docs/ui.md §2.2).
 
 import "kagami/shader_lib/aces.slang";
 import "kagami/shader_lib/bindless.slang";
@@ -91,7 +91,13 @@ void encodeMain(uint3 id : SV_DispatchThreadID)
     }
     else
     {
-        nits = gStorageTextures[gEncode.hudless][id.xy].rgb;
+        nits = gEncode.hudless != 0 ? gStorageTextures[gEncode.hudless][id.xy].rgb : float3(0.0);
+    }
+    if (gEncode.ui != 0)
+    {
+        float4 ui = gStorageTextures[gEncode.ui][id.xy];
+        float3 uiNits = (gEncode.encoding == kEncodingSrgb ? ui.rgb : rec709ToRec2020(ui.rgb)) * gEncode.paperWhiteNits;
+        nits = uiNits + nits * (1.0 - ui.a);
     }
     float3 encoded;
     if (gEncode.encoding == kEncodingPq)

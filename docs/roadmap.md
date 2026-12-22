@@ -302,11 +302,12 @@ A recorded LLM-driven session (Claude over stdio, `kagami_mirror0 --offscreen --
 **Dependencies**: approved 2026-12-15 — HarfBuzz `15.2.0` (Old MIT), SheenBidi `v3.0.0` (Apache-2.0), msdfgen `v1.13.1` core (MIT), Dear ImGui (MIT), and SIL OFL-1.1 for bundled fonts (AGENTS.md §3.4); libunibreak (zlib) approved 2026-12-16 for
 UAX #14 line breaking.
 
-**Progress (2026-12-22)**: the CPU and platform halves of U1–U3 are in; nothing draws UI yet.
+**Progress (2026-12-22)**: U0 and the CPU and platform halves of U1–U3 are in; text and the UI tree do not draw yet.
+- **Composition (U0)**: the `render_2d` quad batcher draws solid, image and rounded quads into `UIColorAndAlpha`; `encodeMain` composites it in linear light (G-compose passes in SDR, HDR10 and scRGB); menu-only frames skip the 3D passes.
 - **Text (U1, CPU)**: `shapeLine` splits UTF-8 into SheenBidi bidi runs, script runs and font-fallback runs and shapes them with HarfBuzz. Paragraph layout adds libunibreak line breaking (#222). `GlyphAtlas` renders glyphs on demand from `hb-draw` outlines with msdfgen into a shelf-packed RGBA8 page and reports dirty regions for upload. Bundled fonts: Noto Sans, Noto Sans Arabic, Noto Sans Hebrew, and Noto Sans SC subset to GB2312 level 1 (`assets/fonts`).
 - **IME (U2)**: preedit and commit on Wayland (`text-input-v3`) and Win32 (IMM32) (#221), text fields (#240).
 - **Retained UI (U3, CPU)**: UI tree, layout and input routing in `render_2d` (#240); UI documents, bindings, string tables and UI-driven replay in `runtime` (#244).
-- **Next**: U0 (quad batcher, Stage 7/8 linear-light composition), the GPU half of U1 (atlas upload, MSDF quads), MCP `ui_describe`/`ui_activate`, U4 (Dear ImGui overlay), U5 (budget, VLM gate, audit).
+- **Next**: the GPU half of U1 (atlas upload, MSDF quads), MCP `ui_describe`/`ui_activate`, U4 (Dear ImGui overlay), U5 (budget, VLM gate, audit).
 
 ---
 

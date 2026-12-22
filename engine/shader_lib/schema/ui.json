@@ -1,0 +1,129 @@
+{
+  "module": "shader_lib",
+  "name": "ui",
+  "namespace": "kagami::gpu",
+  "doc": [
+    "Quads of the UI batcher (docs/ui.md §3) and the push constants of shaders/ui_quads.slang.",
+    "Positions are framebuffer pixels from the top-left corner."
+  ],
+  "cpp_includes": [
+    "kagami/shader_lib/bindless.hpp"
+  ],
+  "outputs": {
+    "cpp": "engine/shader_lib/include/kagami/shader_lib/ui.hpp",
+    "slang": "engine/shader_lib/include/kagami/shader_lib/ui.slang"
+  },
+  "constants": [
+    {
+      "name": "kUiQuadsPerGroup",
+      "type": "uint32",
+      "value": 32,
+      "doc": "Quads one mesh workgroup emits (128 vertices, 64 triangles)."
+    },
+    {
+      "name": "kUiSolid",
+      "type": "uint32",
+      "value": 0,
+      "doc": "Quad kinds, UiQuad::kindClip bits 0-7."
+    },
+    {
+      "name": "kUiImage",
+      "type": "uint32",
+      "value": 1
+    },
+    {
+      "name": "kUiRounded",
+      "type": "uint32",
+      "value": 2
+    }
+  ],
+  "structs": [
+    {
+      "name": "UiClip",
+      "gpu": true,
+      "fields": [
+        {
+          "name": "min",
+          "type": "float2"
+        },
+        {
+          "name": "max",
+          "type": "float2"
+        }
+      ]
+    },
+    {
+      "name": "UiQuad",
+      "gpu": true,
+      "fields": [
+        {
+          "name": "position",
+          "type": "float2"
+        },
+        {
+          "name": "size",
+          "type": "float2"
+        },
+        {
+          "name": "uv0",
+          "type": "float2",
+          "doc": "Image: texture coordinate of the top-left corner. Rounded: x is the corner radius."
+        },
+        {
+          "name": "uv1",
+          "type": "float2",
+          "doc": "Image: texture coordinate of the bottom-right corner."
+        },
+        {
+          "name": "color",
+          "type": "uint32",
+          "doc": "sRGB 0xRRGGBBAA, straight alpha; multiplies an image."
+        },
+        {
+          "name": "texture",
+          "type": "uint32",
+          "doc": "gSampledTextures slot of an image."
+        },
+        {
+          "name": "kindClip",
+          "type": "uint32",
+          "doc": "kUi* kind | index into UiParams::clips << 8."
+        },
+        {
+          "name": "param",
+          "type": "float",
+          "doc": "Rounded: border width, drawn inside the edge; 0 fills the shape."
+        }
+      ]
+    },
+    {
+      "name": "UiParams",
+      "gpu": true,
+      "push_constant": true,
+      "fields": [
+        {
+          "name": "quads",
+          "type": "address",
+          "pointee": "UiQuad"
+        },
+        {
+          "name": "clips",
+          "type": "address",
+          "pointee": "UiClip"
+        },
+        {
+          "name": "extent",
+          "type": "uint2"
+        },
+        {
+          "name": "quadCount",
+          "type": "uint32"
+        },
+        {
+          "name": "sampler",
+          "type": "uint32"
+        }
+      ]
+    }
+  ]
+}

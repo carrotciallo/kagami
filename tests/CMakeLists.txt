@@ -452,10 +452,11 @@ if(NOT CMAKE_CROSSCOMPILING)
         renderer/renderer_fog_test.cpp
         renderer/renderer_lifetime_test.cpp
         renderer/renderer_streaming_test.cpp
-        renderer/renderer_page_streaming_test.cpp)
+        renderer/renderer_page_streaming_test.cpp
+        renderer/renderer_ui_test.cpp)
     # kagami::runtime only for buildMeshlets (the renderer uploads prebuilt meshlets);
     # kagami_cooker for the IES cooker that feeds the profile gates.
-    target_link_libraries(kagami_renderer_gpu_tests PRIVATE kagami::renderer kagami::runtime
+    target_link_libraries(kagami_renderer_gpu_tests PRIVATE kagami::renderer kagami::render_2d kagami::runtime
         kagami_cooker kagami_ldr_flip doctest::doctest)
     target_compile_definitions(kagami_renderer_gpu_tests PRIVATE
         KAGAMI_RHI_SPIRV_DIR="${CMAKE_CURRENT_BINARY_DIR}/spirv"

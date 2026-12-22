@@ -440,6 +440,8 @@ struct EncodeParams
     uint target;
     uint encoding;
     uint testPattern;
+    uint ui;
+    float paperWhiteNits;
 };
 
 struct ParticleRecord

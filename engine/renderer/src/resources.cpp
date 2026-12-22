@@ -5,6 +5,7 @@
 #include "history_textures.hpp"
 
 #include <kagami/core/error.hpp>
+#include <kagami/rhi/spirv.hpp>
 
 #include <algorithm>
 #include <array>
@@ -13,7 +14,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
-#include <fstream>
 #include <limits>
 #include <span>
 #include <string>
@@ -27,27 +27,6 @@ constexpr std::uint64_t kSectionAlignment = 16;
 
 [[nodiscard]] constexpr std::uint64_t alignUp(std::uint64_t value, std::uint64_t alignment) {
     return (value + alignment - 1) / alignment * alignment;
-}
-
-[[nodiscard]] Result<std::vector<std::uint32_t>> loadSpirv(std::string_view directory,
-                                                           std::string_view name) {
-    const std::string path = std::string(directory) + "/" + std::string(name) + ".spv";
-    std::ifstream file(path, std::ios::binary | std::ios::ate);
-    if (!file) {
-        return makeError(ErrorCode::NotFound, "cannot open shader " + path);
-    }
-    const auto size = static_cast<std::size_t>(file.tellg());
-    if (size == 0 || size % sizeof(std::uint32_t) != 0) {
-        return makeError(ErrorCode::Io, "malformed SPIR-V " + path);
-    }
-    std::vector<std::uint32_t> words(size / sizeof(std::uint32_t));
-    file.seekg(0);
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): byte view of the word buffer.
-    file.read(reinterpret_cast<char*>(words.data()), static_cast<std::streamsize>(size));
-    if (!file) {
-        return makeError(ErrorCode::Io, "cannot read shader " + path);
-    }
-    return words;
 }
 
 /// Retires the reservoir buffers and resets their entries. Returns whether any was live.
@@ -137,21 +116,21 @@ Renderer::Impl::~Impl() {
 }
 
 Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
-    auto visbuffer = loadSpirv(shaderDirectory, "visbuffer");
+    auto visbuffer = rhi::loadSpirv(shaderDirectory, "visbuffer");
     if (!visbuffer) {
         return std::unexpected(visbuffer.error());
     }
     // Task and mesh stages come from single-entry modules: with several task-payload variables
     // in one module, NVIDIA's driver hands the mesh stage an empty payload (#148).
-    auto task = loadSpirv(shaderDirectory, "visbuffer_taskMain");
+    auto task = rhi::loadSpirv(shaderDirectory, "visbuffer_taskMain");
     if (!task) {
         return std::unexpected(task.error());
     }
-    auto meshOpaque = loadSpirv(shaderDirectory, "visbuffer_meshMain");
+    auto meshOpaque = rhi::loadSpirv(shaderDirectory, "visbuffer_meshMain");
     if (!meshOpaque) {
         return std::unexpected(meshOpaque.error());
     }
-    auto meshMasked = loadSpirv(shaderDirectory, "visbuffer_meshMaskedMain");
+    auto meshMasked = rhi::loadSpirv(shaderDirectory, "visbuffer_meshMaskedMain");
     if (!meshMasked) {
         return std::unexpected(meshMasked.error());
     }
@@ -183,7 +162,7 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
         return std::unexpected(masked.error());
     }
     pipelines.visbufferMasked = *masked;
-    auto translucentSpirv = loadSpirv(shaderDirectory, "translucent");
+    auto translucentSpirv = rhi::loadSpirv(shaderDirectory, "translucent");
     if (!translucentSpirv) {
         return std::unexpected(translucentSpirv.error());
     }
@@ -223,7 +202,7 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
         return std::unexpected(prepass.error());
     }
     pipelines.translucentPrepass = *prepass;
-    auto particlesSpirv = loadSpirv(shaderDirectory, "particles");
+    auto particlesSpirv = rhi::loadSpirv(shaderDirectory, "particles");
     if (!particlesSpirv) {
         return std::unexpected(particlesSpirv.error());
     }
@@ -317,7 +296,7 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
         ComputeEntry{"froxel_fog", "fogIntegrateMain", &pipelines.fogIntegrate},
     };
     for (const ComputeEntry& e : entries) {
-        auto spirv = loadSpirv(shaderDirectory, e.module);
+        auto spirv = rhi::loadSpirv(shaderDirectory, e.module);
         if (!spirv) {
             return std::unexpected(spirv.error());
         }

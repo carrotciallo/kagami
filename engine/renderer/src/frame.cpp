@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Frame declaration (docs/prototype.md §3.2): TLAS build, VisBuffer, resolve, direct and
 // indirect lighting (or, in Converge mode, the reference path tracer of docs/rendering.md §3.3),
-// DRT, encode, pick and readbacks. Accumulation is in accumulation.cpp and the history
-// allocation in resources.cpp. Every resource transition is derived by the render graph
-// (Charter §8).
+// and the output (output.cpp). Accumulation is in accumulation.cpp and the history allocation in
+// resources.cpp. Every resource transition is derived by the render graph (Charter §8).
 
 #include "renderer_impl.hpp"
 
@@ -23,63 +22,6 @@ namespace {
 constexpr auto kCompute = rg::ShaderStages::Compute;
 constexpr rg::ResourceState kComputeRead{.access = rg::Access::StorageRead, .stages = kCompute};
 constexpr rhi::TextureUsage kReadable = rhi::TextureUsage::Storage | rhi::TextureUsage::TransferSrc;
-
-[[nodiscard]] rhi::Format displayFormat(rhi::DisplayEncoding encoding) {
-    switch (encoding) {
-    case rhi::DisplayEncoding::Sdr:
-        return rhi::Format::Rgba8Unorm;
-    case rhi::DisplayEncoding::Hdr10:
-        return rhi::Format::A2b10g10r10Unorm;
-    case rhi::DisplayEncoding::Scrgb:
-        return rhi::Format::Rgba16Float;
-    }
-    return rhi::Format::Undefined;
-}
-
-[[nodiscard]] std::uint32_t encodingConstant(rhi::DisplayEncoding encoding) {
-    switch (encoding) {
-    case rhi::DisplayEncoding::Sdr:
-        return gpu::kEncodingSrgb;
-    case rhi::DisplayEncoding::Hdr10:
-        return gpu::kEncodingPq;
-    case rhi::DisplayEncoding::Scrgb:
-        return gpu::kEncodingScrgb;
-    }
-    return gpu::kEncodingSrgb;
-}
-
-[[nodiscard]] Result<void> validateTarget(const rhi::Device& device, const FrameTarget& target) {
-    if (target.extent.width == 0 || target.extent.height == 0) {
-        return makeError(ErrorCode::InvalidArgument, "frame target has a zero extent");
-    }
-    if (!target.swapchain.isValid()) {
-        return {};
-    }
-    if (!device.swapchainInfo(target.swapchain).storageUsage) {
-        return makeError(ErrorCode::Unsupported, "swapchain images lack storage usage");
-    }
-    if (has(target.readbacks, Readback::Display)) {
-        return makeError(ErrorCode::InvalidArgument, "display readback needs an offscreen target");
-    }
-    return {};
-}
-
-/// The target's display transform, or an error if its encoding cannot carry it (§10.3).
-[[nodiscard]] Result<DisplayTransform> displayTransform(const FrameTarget& target) {
-    const bool sdr = target.encoding == rhi::DisplayEncoding::Sdr;
-    const DisplayTransform transform = target.displayTransform.value_or(
-        drtPreset(sdr ? DrtPreset::Sdr : DrtPreset::Hdr1000Rec2020, DrtLook::Aces, 0.0, {}));
-    if (sdr && (transform.peakNits != 100.0F || transform.limiting != color::kRec709)) {
-        return makeError(ErrorCode::InvalidArgument,
-                         "SDR output takes only the 100 cd/m2 Rec.709 display transform");
-    }
-    // AgX-HDR keeps 203 cd/m2 paper white; ACES 2.0 is parameterized up to 10000 cd/m2.
-    if (!sdr && (std::isnan(transform.peakNits) || transform.peakNits < 203.0F ||
-                 transform.peakNits > 10000.0F)) {
-        return makeError(ErrorCode::InvalidArgument, "HDR display peak outside [203, 10000] cd/m2");
-    }
-    return transform;
-}
 
 } // namespace
 
@@ -355,87 +297,6 @@ void Renderer::Impl::declareLighting(bool reference) {
     declareIndirectLighting();
 }
 
-Result<Renderer::Impl::OutputSetup> Renderer::Impl::prepareOutput(const FrameDesc& frame,
-                                                                  const FrameTarget& target) {
-    if (auto valid = validateTarget(*device, target); !valid) {
-        return std::unexpected(valid.error());
-    }
-    frameReadbacks = target.readbacks;
-    if (auto r = prepareReadbacks(frame, target.extent); !r) {
-        return std::unexpected(r.error());
-    }
-    const auto transform = displayTransform(target);
-    if (!transform) {
-        return std::unexpected(transform.error());
-    }
-    const auto params = acesParams(*transform, target.encoding != rhi::DisplayEncoding::Sdr);
-    if (!params) {
-        return std::unexpected(params.error());
-    }
-    return OutputSetup{.transform = *transform, .acesAddress = *params};
-}
-
-void Renderer::Impl::declareOutput(const FrameDesc& frame, const FrameTarget& target,
-                                   const OutputSetup& output) {
-    view = frame.view == DebugView::InstanceIds ? gpu::kViewInstanceIds : gpu::kViewLit;
-    ids.hudless =
-        createNativeTarget(rhi::Format::Rgba16Float, rhi::TextureUsage::Storage, "hudless");
-    {
-        const float tanHalfY = std::tan(0.5F * frame.camera.verticalFov);
-        const float aspect =
-            static_cast<float>(nativeExtent.width) / static_cast<float>(nativeExtent.height);
-        const gpu::DrtParams params{.frame = 0,
-                                    .aces = output.acesAddress,
-                                    .radiance = 0,
-                                    .visibility = 0,
-                                    .hudless = 0,
-                                    .view = view,
-                                    .look = output.transform.look == DrtLook::Agx ? gpu::kLookAgx
-                                                                                  : gpu::kLookAces,
-                                    .vignette = frame.vignette,
-                                    .tanHalfFov = {tanHalfY * aspect, tanHalfY}};
-        auto pass =
-            graph.addPass("drt", rhi::QueueType::Graphics, [this, params](rg::PassContext& c) {
-                gpu::DrtParams p = params;
-                p.frame = frameAddress;
-                p.radiance = storageSlot(c, ids.output);
-                p.visibility = storageSlot(c, ids.visibility);
-                p.hudless = storageSlot(c, ids.hudless);
-                c.commands().bindPipeline(pipelines.drt);
-                c.commands().pushConstants(p);
-                c.commands().dispatch(nativeGroups[0], nativeGroups[1], 1);
-            });
-        pass.read(ids.scene, rg::Access::StorageRead, kCompute);
-        pass.read(ids.output, rg::Access::StorageRead, kCompute);
-        pass.read(ids.visibility, rg::Access::StorageRead, kCompute);
-        ids.hudless = pass.write(ids.hudless, rg::Access::StorageWrite, kCompute);
-    }
-    const bool toSwapchain = target.swapchain.isValid();
-    ids.target = toSwapchain
-                     ? graph.importSwapchainImage(target.swapchain, target.swapchainImage)
-                     : createNativeTarget(displayFormat(target.encoding), kReadable, "display");
-    encode = gpu::EncodeParams{.extent = {nativeExtent.width, nativeExtent.height},
-                               .hudless = 0,
-                               .target = 0,
-                               .encoding = encodingConstant(target.encoding),
-                               .testPattern = target.testPattern ? 1U : 0U};
-    auto pass = graph.addPass("encode", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
-        gpu::EncodeParams p = encode;
-        p.hudless = storageSlot(c, ids.hudless);
-        p.target = storageSlot(c, ids.target);
-        c.commands().bindPipeline(pipelines.encode);
-        c.commands().pushConstants(p);
-        c.commands().dispatch(nativeGroups[0], nativeGroups[1], 1);
-    });
-    pass.read(ids.hudless, rg::Access::StorageRead, kCompute);
-    ids.target = pass.write(ids.target, rg::Access::StorageWrite, kCompute);
-    if (toSwapchain) {
-        graph.exportTexture(ids.target, rg::ResourceState{.access = rg::Access::Present});
-    } else {
-        pass.sideEffect();
-    }
-}
-
 void Renderer::Impl::commitHistories(Accumulation accumulation) {
     const bool temporal = accumulation == Accumulation::Temporal;
     const bool converge = accumulation == Accumulation::Converge;
@@ -479,6 +340,7 @@ void Renderer::Impl::commitHistories(Accumulation accumulation) {
     historyLighting = frameLighting;
     historyLightKeys.swap(frameLightKeys);
     lastAccumulation = accumulation;
+    menuShown = false;
     ++giPhase;
     historyParity = out;
 }
@@ -558,19 +420,13 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     declareMotionBlur(frame.camera);
     declarePost(frame);
     declareExposure(frame, slotIndex);
-    declareOutput(frame, target, *output);
+    declareDrt(frame, *output);
+    if (auto r = declareEncode(target); !r) {
+        return r;
+    }
     finishSky();
     finishFog();
-    const bool wantsReadback = target.readbacks != Readback::None;
-    ReadbackLayout pendingLayout{};
-    if (wantsReadback) {
-        auto layout = declareReadbacks(target, slot);
-        if (!layout) {
-            return std::unexpected(layout.error());
-        }
-        pendingLayout = *layout;
-    }
-    if (auto r = graph.execute(); !r) {
+    if (auto r = executeFrame(target, slotIndex, frame.camera.position); !r) {
         rrActive = false;
         return r;
     }
@@ -581,16 +437,6 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     occlusion.cleared = occlusion.cleared || occlusion.active;
     commitHistories(frame.accumulation);
     commitFog();
-    if (wantsReadback) {
-        readback.valid = true;
-        readback.slot = slotIndex;
-        readback.extent = nativeExtent;
-        readback.encoding = target.encoding;
-        readback.flags = target.readbacks;
-        readback.layout = pendingLayout;
-        readback.origin = frame.camera.position;
-        readback.done = graph.exportSyncPoint(ids.readback);
-    }
     return {};
 }
 

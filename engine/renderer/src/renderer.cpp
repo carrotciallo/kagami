@@ -331,6 +331,15 @@ Result<bool> Renderer::pipelinesReady() {
 }
 
 Result<void> Renderer::renderFrame(const FrameDesc& frame, const FrameTarget& target) {
+    if (!target.scene3d) {
+        return impl_->renderMenu(target);
+    }
+    if (impl_->menuShown) {
+        // Nothing of the frames before the menu is reprojected (docs/ui.md §2.3).
+        FrameDesc restart = frame;
+        restart.resetHistory = true;
+        return impl_->renderFrame(restart, target);
+    }
     return impl_->renderFrame(frame, target);
 }
 

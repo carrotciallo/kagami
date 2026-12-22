@@ -10,6 +10,7 @@
 #include <kagami/shader_lib/aces.hpp>
 #include <kagami/shader_lib/passes.hpp>
 #include <kagami/shader_lib/scene.hpp>
+#include <kagami/shader_lib/ui.hpp>
 
 #include <doctest/doctest.h>
 #include <slang-com-ptr.h>
@@ -251,14 +252,16 @@ TEST_CASE("Slang scalar layout matches every generated shader_lib struct, field 
     std::vector<std::string> flags = buildFlags();
     flags.emplace_back("-I");
     flags.emplace_back(KAGAMI_SHADER_LIB_INCLUDE_DIR);
-    const ProbeLayout probe(flags, "renderer_abi", R"(import "kagami/shader_lib/passes.slang";)");
+    const ProbeLayout probe(flags, "renderer_abi", R"(import "kagami/shader_lib/passes.slang";
+import "kagami/shader_lib/ui.slang";)");
     namespace reflection = kagami::gpu::reflection;
 
     std::size_t structs = 0;
     for (const auto& types :
          {std::span<const kagami::reflect::TypeInfo* const>(reflection::kAcesTypes),
           std::span<const kagami::reflect::TypeInfo* const>(reflection::kSceneTypes),
-          std::span<const kagami::reflect::TypeInfo* const>(reflection::kPassesTypes)}) {
+          std::span<const kagami::reflect::TypeInfo* const>(reflection::kPassesTypes),
+          std::span<const kagami::reflect::TypeInfo* const>(reflection::kUiTypes)}) {
         for (const kagami::reflect::TypeInfo* info : types) {
             const std::string name(info->name);
             INFO("struct: ", name);
@@ -277,7 +280,7 @@ TEST_CASE("Slang scalar layout matches every generated shader_lib struct, field 
             ++structs;
         }
     }
-    CHECK(structs == 68);
+    CHECK(structs == 71);
 
     // The generated reflection must describe the real C++ layout (also static_asserted).
     CHECK(reflection::kFrameConstantsInfo.size == sizeof(kagami::gpu::FrameConstants));

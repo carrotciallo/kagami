@@ -243,6 +243,7 @@ struct FrameIds {
         rg::BufferId gain;        ///< Per instance: the firefly energy gain (float).
     } refraction;
     rg::TextureId hudless;
+    rg::TextureId ui; ///< UIColorAndAlpha; invalid without an overlay.
     rg::TextureId target;
     rg::BufferId readback;
     rg::BufferId tlasScratch;
@@ -490,6 +491,7 @@ struct Renderer::Impl {
     std::uint32_t transmissiveInstances = 0;
     /// Some instance carries gpu::kInstanceMoving, or the lights or environment changed.
     bool dynamicLighting = false;
+    bool menuShown = false; ///< Menu-only frames followed the last 3D frame.
     /// FrameDesc::subsurface and some instance's material has gpu::kMaterialSubsurface (§14).
     bool subsurfacePass = false;
     /// GI sampling rate of this frame (§5.2.1).
@@ -682,6 +684,8 @@ struct Renderer::Impl {
     [[nodiscard]] Result<void> createReservoirHistory(platform::Extent extent);
     [[nodiscard]] Result<void> ensureRadianceCache();
     [[nodiscard]] Result<void> renderFrame(const FrameDesc& frame, const FrameTarget& target);
+    /// FrameTarget::scene3d == false.
+    [[nodiscard]] Result<void> renderMenu(const FrameTarget& target);
     [[nodiscard]] Result<FrameReadback> takeReadback();
 
     [[nodiscard]] gpu::GBufferSlots gbufferSlots(const rg::PassContext& context) const;
@@ -775,8 +779,13 @@ private:
     /// and AcesParams.
     [[nodiscard]] Result<OutputSetup> prepareOutput(const FrameDesc& frame,
                                                     const FrameTarget& target);
-    void declareOutput(const FrameDesc& frame, const FrameTarget& target,
-                       const OutputSetup& output);
+    void declareDrt(const FrameDesc& frame, const OutputSetup& output);
+    /// Stages 7 and 8: the overlay, then the output encoding of `ids.hudless`, or of black when
+    /// that is invalid.
+    [[nodiscard]] Result<void> declareEncode(const FrameTarget& target);
+    /// Declares the readbacks, executes the graph and records the readback request.
+    [[nodiscard]] Result<void> executeFrame(const FrameTarget& target, std::uint32_t slotIndex,
+                                            const Vec3d& origin);
     /// After a frame executes: marks what it wrote and flips the history parity.
     void commitHistories(Accumulation accumulation);
     [[nodiscard]] Result<ReadbackLayout> declareReadbacks(const FrameTarget& target,

@@ -37,6 +37,7 @@ kagami_add_slang_spirv(kagami_shaders
         bloom.slang
         dof.slang
         motion_blur.slang
+        ui_quads.slang
     INCLUDE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}")
 
 # Single-entry task and mesh modules for the mesh-shading pipelines (#148).
