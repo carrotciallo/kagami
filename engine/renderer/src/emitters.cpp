@@ -158,11 +158,9 @@ void Renderer::Impl::rebuildEmitterTable(std::span<const gpu::InstanceRecord> in
     std::vector<MeshId> roster;
     std::uint32_t meshEntries = 0;
     double total = 0.0;
-    double squares = 0.0; // Of each light's and each emissive instance's power.
     for (const gpu::LightRecord& light : lights) {
         weights.push_back(lightPower(light));
         total += weights.back();
-        squares += double{weights.back()} * weights.back();
     }
     for (std::size_t i = 0; i < instanceRecords.size(); ++i) {
         const gpu::InstanceRecord& record = instanceRecords[i];
@@ -188,7 +186,6 @@ void Renderer::Impl::rebuildEmitterTable(std::span<const gpu::InstanceRecord> in
         weights.push_back(radiance *
                           approximateWorldArea(*mesh.emitterWeights, record.objectToWorld));
         total += weights.back();
-        squares += double{weights.back()} * weights.back();
     }
     if (roster != emitterTable.meshRoster) {
         emitterTable.meshRoster = std::move(roster);
@@ -204,7 +201,6 @@ void Renderer::Impl::rebuildEmitterTable(std::span<const gpu::InstanceRecord> in
         emitterTable.meshTableDirty = true;
     }
     emitterTable.power = total;
-    emitterTable.effectiveCount = squares > 0.0 ? total * total / squares : 0.0;
     if (total > 0.0) {
         buildAliasTable(weights, total, emitterTable.entries);
     } else {

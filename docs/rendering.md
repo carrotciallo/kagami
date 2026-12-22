@@ -390,28 +390,19 @@ Bitterli et al. 2020, in the GRIS formulation (Lin et al. 2022; Wyman et al. 202
    - The initial confidence weight is `c = 1`.
 2. **Visibility reuse**: one shadow ray on the winner, skipped when the winner is the BSDF
    candidate, whose ray was already traced. An occluded winner sets `W = 0` and keeps `c`.
-3. **Temporal reuse**, only with more than 128 effective emitters (updated 2026-12-22):
-   - The count is `(Σ power)² / Σ power²` over finite lights and emissive instances: how many equal
-     ones would spread the power as evenly. The sun and the sky have fixed probabilities (§4.1)
-     and do not count, and neither do the triangles of one instance, so many separate lamps
-     merged into one mesh count as one.
-   - Below that, 8 candidates already find the lights that matter, and reuse only correlates
-     frames, as for GI (§5.2). SDR RMSE of 8×8 block means on `gallery_night` with its nearest N
-     lamps, with reuse → without:
-
-     | Lamps | Frame 4 | Frame 16 | Frame 64 |
-     |---:|---:|---:|---:|
-     | 4 | 1.09 → 1.09 | 0.83 → 0.83 | 0.55 → 0.55 |
-     | 16 | 2.18 → 2.16 | 1.44 → 1.44 | 1.12 → 1.12 |
-     | 64 | 4.55 → 4.29 | 2.85 → 2.76 | 1.99 → 1.99 |
-     | 256 | 8.55 → 7.46 | 5.07 → 4.82 | 3.42 → 3.61 |
-     | 1000 | 12.69 → 10.88 | 7.80 → 7.52 | 5.02 → 6.06 |
-
-     With 1000 lamps and a strafing camera it is 15.9 → 18.8 at frame 80.
-   - Reuse costs 2.1 ms at a fixed 1080p internal size: 0.5 ms for the visibility ray below, and
+3. **Temporal reuse**:
+   - It costs 2.1 ms at a fixed 1080p internal size: 0.5 ms for the visibility ray below, and
      1.5 ms in `di_reuse`, whose neighbor rays are skipped for empty reservoirs and reuse leaves
-     few empty. A4 did not show it: until this change the turning BoomBox rebuilt the alias table
+     few empty. A4 did not show it until 2026-12-22: the turning BoomBox rebuilt the alias table
      every frame, which dropped the reservoirs.
+   - A room needs it even with three lights. The target function ignores visibility, so indoors
+     the occluded sun takes nearly every candidate and the lamps that do light the pixel are drawn
+     rarely, at a high weight. Without reuse the A4 room of the R-DI gate scores p95 0.326 (limit
+     0.15), and a room lit through a slit has an SDR RMSE of 16×16 block means of 6.6 instead of
+     2.8 at frame 16.
+   - Reusing only where the denoiser's previous record of the pixel is noisy
+     (`σ > k · mean`, k 0.25–1) was rejected: it saved at most 0.1 ms, and as the choice depends
+     on the samples it biased the result (metals at frame 64: 2.5 → 10.3).
    - Reproject with surface motion; previous positions are rebased by `prevOriginDelta` (§7.1).
    - Valid if `|Δdepth| / depth < 0.1`, `n·n' > 0.9`, and `history_reset` is clear.
    - Confidence is capped at `c ≤ 20`, and at `c ≤ 2` where the previous frame's dynamic age

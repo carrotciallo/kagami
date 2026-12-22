@@ -158,8 +158,6 @@ struct EmitterTable {
     bool meshTableDirty = false;
     std::vector<gpu::EmissiveInstance> instances;
     double power = 0.0; ///< Total power of the finite emitters.
-    /// How many equal lights and emissive instances would spread the power as evenly.
-    double effectiveCount = 0.0;
     /// The emitters in table order, without their orientations and scales: light ids, and so
     /// ReSTIR DI reservoirs, stay valid while it does not change.
     std::uint64_t key = 0;
