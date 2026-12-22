@@ -140,8 +140,6 @@ public:
     [[nodiscard]] const Manifest& manifest() const noexcept { return manifest_; }
 
 private:
-    [[nodiscard]] Result<std::vector<std::byte>> readArtifact(const cooked::ManifestEntry& entry,
-                                                              cooked::AssetType type) const;
     /// Uploads a texture once per content hash; `stream` registers only its mip tail when
     /// streaming is on.
     [[nodiscard]] Result<renderer::ImageId> uploadImage(renderer::Renderer& renderer,

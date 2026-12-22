@@ -104,18 +104,17 @@ struct Placeable {
     LocalBox box;
 };
 
-[[nodiscard]] std::optional<Placeable> placeable(const runtime::Registry& registry,
-                                                 yyjson_val const* id,
+[[nodiscard]] std::optional<Placeable> placeable(const runtime::World& world, yyjson_val const* id,
                                                  const runtime::AssetLibrary& assets) {
-    const auto entity = entityOf(id, registry);
+    const auto entity = entityOf(id, world.registry());
     if (!entity) {
         return std::nullopt;
     }
-    const auto* transform = registry.get<runtime::Transform>(*entity);
+    const auto* transform = world.registry().get<runtime::Transform>(*entity);
     if (transform == nullptr) {
         return std::nullopt;
     }
-    const auto box = localBox(registry, *entity, assets);
+    const auto box = localBox(world, *entity, assets);
     if (!box) {
         return std::nullopt;
     }
@@ -127,13 +126,13 @@ constexpr std::string_view kNotPlaceable =
 
 /// The distinct placeable entities of a layout_row `ids` array, checked to keep `spacing`
 /// between neighbours along the unit direction (ux, uz).
-[[nodiscard]] Result<std::vector<Placeable>> rowMembers(const runtime::Registry& registry,
+[[nodiscard]] Result<std::vector<Placeable>> rowMembers(const runtime::World& world,
                                                         yyjson_val const* ids,
                                                         const runtime::AssetLibrary& assets,
                                                         double ux, double uz, double spacing) {
     std::vector<Placeable> targets;
     for (std::size_t i = 0; i < yyjson_arr_size(ids); ++i) {
-        auto target = placeable(registry, yyjson_arr_get(ids, i), assets);
+        auto target = placeable(world, yyjson_arr_get(ids, i), assets);
         if (!target) {
             return makeError(ErrorCode::InvalidArgument,
                              std::format("ids[{}] {}", i, kNotPlaceable));
@@ -187,8 +186,9 @@ rowPlacements(const runtime::World& world, const std::vector<Placeable>& targets
 
 } // namespace
 
-std::optional<LocalBox> localBox(const runtime::Registry& registry, runtime::Entity entity,
+std::optional<LocalBox> localBox(const runtime::World& world, runtime::Entity entity,
                                  const runtime::AssetLibrary& assets) {
+    const runtime::Registry& registry = world.registry();
     if (const auto* body = registry.get<runtime::RigidBody>(entity); body != nullptr) {
         // Physics shapes ignore Transform::scale.
         switch (body->shape) {
@@ -206,6 +206,18 @@ std::optional<LocalBox> localBox(const runtime::Registry& registry, runtime::Ent
                 .halfExtents = {body->radius, body->halfHeight + body->radius, body->radius},
                 .rotation = body->offsetRotation,
                 .radius = body->radius};
+        case runtime::ShapeKind::Collider: {
+            const physics::Collider& collider = *world.collision()->findCollider(body->collider);
+            const Vec3& s = body->shapeScale;
+            const auto scaled = [&s](const Vec3& v) {
+                return Vec3{v.x * s.x, v.y * s.y, v.z * s.z};
+            };
+            const Vec3 center = scaled((collider.boundsMin() + collider.boundsMax()) * 0.5F);
+            return LocalBox{.center = body->offset + rotate(body->offsetRotation, center),
+                            .halfExtents =
+                                scaled((collider.boundsMax() - collider.boundsMin()) * 0.5F),
+                            .rotation = body->offsetRotation};
+        }
         }
     }
     const auto* model = registry.get<runtime::Model>(entity);
@@ -258,8 +270,7 @@ ToolOutput Session::place(runtime::Entity entity, const Result<runtime::Transfor
 
 ToolOutput Session::placeOn(const ToolCall& call) {
     const runtime::World& world = *targets_.world;
-    const auto target =
-        placeable(world.registry(), yyjson_obj_get(call.args, "id"), *targets_.assets);
+    const auto target = placeable(world, yyjson_obj_get(call.args, "id"), *targets_.assets);
     if (!target) {
         return toolError(std::format("id {}", kNotPlaceable));
     }
@@ -279,9 +290,8 @@ ToolOutput Session::placeOn(const ToolCall& call) {
 
 ToolOutput Session::placeNextTo(const ToolCall& call) {
     const runtime::World& world = *targets_.world;
-    const runtime::Registry& registry = world.registry();
-    const auto target = placeable(registry, yyjson_obj_get(call.args, "id"), *targets_.assets);
-    const auto anchor = placeable(registry, yyjson_obj_get(call.args, "anchor"), *targets_.assets);
+    const auto target = placeable(world, yyjson_obj_get(call.args, "id"), *targets_.assets);
+    const auto anchor = placeable(world, yyjson_obj_get(call.args, "anchor"), *targets_.assets);
     if (!target || !anchor || target->entity == anchor->entity) {
         return toolError(std::format("id and anchor must differ and each {}", kNotPlaceable));
     }
@@ -328,7 +338,7 @@ ToolOutput Session::placeRow(const ToolCall& call) {
     }
     const double ux = (*direction)[0] / length;
     const double uz = (*direction)[1] / length;
-    const auto targets = rowMembers(world.registry(), ids, *targets_.assets, ux, uz, spacing);
+    const auto targets = rowMembers(world, ids, *targets_.assets, ux, uz, spacing);
     if (!targets) {
         return toolError(targets.error().message);
     }

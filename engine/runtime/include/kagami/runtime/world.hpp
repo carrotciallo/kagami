@@ -19,6 +19,7 @@
 #include <kagami/core/math.hpp>
 #include <kagami/physics/world.hpp>
 #include <kagami/runtime/actions.hpp>
+#include <kagami/runtime/collision_library.hpp>
 #include <kagami/runtime/ecs.hpp>
 #include <kagami/runtime/schedule.hpp>
 #include <kagami/runtime/ui_values.hpp>
@@ -129,6 +130,9 @@ struct Snapshot {
     Registry registry;
     std::vector<ScriptSource> scripts; ///< Sorted by name.
     std::vector<std::byte> physics;    ///< Entity physics ids, then physics::World::saveState().
+    /// The colliders and physics materials the registry uses. A command recorded after the
+    /// snapshot may name others.
+    std::vector<AssetVersion> assets;
     std::uint64_t tick = 0;
     ActionState actions;
     /// Committed transactions when taken: replay skips journal entries numbered up to this, so it
@@ -158,6 +162,7 @@ void translateScene(Registry& registry, const Vec3d& offset);
 /// independent of entity indices (runtime/src/physics_sync.hpp).
 struct EntityPhysics {
     physics::World world;
+    CollisionLibrary* collision = nullptr;         ///< Null: bodies cannot name cooked assets.
     std::vector<physics::BodyId> bodyOf;           ///< By entity index; invalid when none.
     std::vector<physics::CharacterId> characterOf; ///< By entity index; invalid when none.
     std::vector<Entity> ownerOf;                   ///< By body slot: the entity of the body.
@@ -174,12 +179,17 @@ public:
 
     /// Every entity with a Transform gets a PreviousTransform equal to it; physics bodies start
     /// at rest. Fails on invalid physics components or placements (rotations of physics
-    /// entities are normalized). `jobs` may be null.
-    [[nodiscard]] static Result<World> create(Registry initial, JobSystem* jobs = nullptr);
-    /// Resumes from a snapshot exactly. Fails when its components are invalid or its physics
-    /// state belongs to other bodies or characters. The physics state bytes themselves are
+    /// entities are normalized). `jobs` may be null. `collision` resolves the colliders and
+    /// physics materials of RigidBody and must outlive the world; without it, a body that names
+    /// one is an error.
+    [[nodiscard]] static Result<World> create(Registry initial, JobSystem* jobs = nullptr,
+                                              CollisionLibrary* collision = nullptr);
+    /// Resumes from a snapshot exactly. Fails when its components are invalid, when `collision`
+    /// holds other content for its assets, or when its physics state belongs to other bodies or
+    /// characters. The physics state bytes themselves are
     /// trusted: they must come from snapshot() of the same binary (Jolt parses them).
-    [[nodiscard]] static Result<World> create(const Snapshot& snapshot, JobSystem* jobs = nullptr);
+    [[nodiscard]] static Result<World> create(const Snapshot& snapshot, JobSystem* jobs = nullptr,
+                                              CollisionLibrary* collision = nullptr);
 
     [[nodiscard]] Snapshot snapshot() const;
 
@@ -265,7 +275,10 @@ public:
     /// command does not apply, or an entry after the snapshot is stamped before its tick.
     [[nodiscard]] static Result<std::vector<std::uint64_t>>
     replay(const Snapshot& start, const std::vector<JournalEntry>& journal, std::uint64_t ticks,
-           JobSystem* jobs = nullptr);
+           JobSystem* jobs = nullptr, CollisionLibrary* collision = nullptr);
+
+    /// The library passed to create(), or null.
+    [[nodiscard]] const CollisionLibrary* collision() const noexcept { return physics_.collision; }
 
 private:
     World(Registry registry, std::vector<ScriptSource> scripts, EntityPhysics physics,

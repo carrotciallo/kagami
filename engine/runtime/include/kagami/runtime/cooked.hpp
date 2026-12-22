@@ -25,7 +25,7 @@
 namespace kagami::runtime::cooked {
 
 /// Schema version for runtime records.
-inline constexpr std::uint32_t kSchemaVersion = 6U;
+inline constexpr std::uint32_t kSchemaVersion = 7U;
 
 /// 'KMNF'.
 inline constexpr std::uint32_t kManifestMagic = 1179536715U;
@@ -35,6 +35,10 @@ inline constexpr std::uint32_t kMeshMagic = 1213418827U;
 inline constexpr std::uint32_t kModelMagic = 1146047819U;
 /// 'KIES'.
 inline constexpr std::uint32_t kLightProfileMagic = 1397049675U;
+/// 'KCOL'.
+inline constexpr std::uint32_t kColliderMagic = 1280262987U;
+/// 'KPHM'.
+inline constexpr std::uint32_t kPhysicsMaterialMagic = 1296584779U;
 /// Deepest cluster LOD hierarchy a .kmesh holds; the cooker rejects deeper meshes.
 inline constexpr std::uint32_t kMaxClusterLevels = 24U;
 /// Horizontal (phi) entries of a cooked IES profile, over [0, 2pi).
@@ -50,6 +54,8 @@ enum class AssetType : std::uint32_t {
     Model = 2, ///< .kmodel
     Scene = 3, ///< .kscene
     LightProfile = 4, ///< .kies
+    Collider = 5, ///< .kcol
+    PhysicsMaterial = 6, ///< .kphysmat
 };
 
 /// glTF alphaMode.
@@ -127,7 +133,7 @@ inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const Man
 
 inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] ManifestEntry& value) {
     value.guid.high = in.u64(); value.guid.low = in.u64();
-    { const std::uint32_t raw = in.u32(); if (raw >= 5U) { in.fail(); } else { value.type = static_cast<AssetType>(raw); } }
+    { const std::uint32_t raw = in.u32(); if (raw >= 7U) { in.fail(); } else { value.type = static_cast<AssetType>(raw); } }
     value.dependencyOffset = in.u32();
     value.dependencyCount = in.u32();
     for (auto& element : value.contentHash) {
@@ -648,14 +654,62 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] LightProfil
     value.solidAngle = in.f32();
 }
 
+/// Header of a .kcol (docs/physics.md §3.2); materialCount GUIDs of physics materials follow (null: the friction and restitution of the body), then the shape stream of physics::CookedCollider.
+struct ColliderHeader {
+    std::uint32_t format{}; ///< physics::colliderFormat() of the cook.
+    std::uint32_t materialCount{};
+};
+
+static_assert(std::is_trivially_copyable_v<ColliderHeader> && std::is_standard_layout_v<ColliderHeader>);
+static_assert(sizeof(ColliderHeader) == 8 && alignof(ColliderHeader) == 4);
+static_assert(offsetof(ColliderHeader, format) == 0);
+static_assert(offsetof(ColliderHeader, materialCount) == 4);
+
+inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const ColliderHeader& value) {
+    out.u32(value.format);
+    out.u32(value.materialCount);
+}
+
+inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] ColliderHeader& value) {
+    value.format = in.u32();
+    value.materialCount = in.u32();
+}
+
+/// The record of a .kphysmat (docs/physics.md §3.4).
+struct PhysicsMaterial {
+    float friction{0.5F}; ///< At least 0.
+    float restitution{0.0F}; ///< 0..1.
+    std::array<char, 64> surface{}; ///< Surface name, for example for impact and footstep sounds; empty is none.
+};
+
+static_assert(std::is_trivially_copyable_v<PhysicsMaterial> && std::is_standard_layout_v<PhysicsMaterial>);
+static_assert(sizeof(PhysicsMaterial) == 72 && alignof(PhysicsMaterial) == 4);
+static_assert(offsetof(PhysicsMaterial, friction) == 0);
+static_assert(offsetof(PhysicsMaterial, restitution) == 4);
+static_assert(offsetof(PhysicsMaterial, surface) == 8);
+
+inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const PhysicsMaterial& value) {
+    out.f32(value.friction);
+    out.f32(value.restitution);
+    out.bytes(std::as_bytes(std::span(value.surface)));
+}
+
+inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] PhysicsMaterial& value) {
+    value.friction = in.f32();
+    value.restitution = in.f32();
+    { const std::span<const std::byte> bytes = in.bytes(64); if (bytes.size() == 64) { std::memcpy(value.surface.data(), bytes.data(), 64); value.surface[63] = '\0'; } }
+}
+
 namespace reflection {
 
-inline constexpr std::array<reflect::EnumValue, 5> kAssetTypeValues{{
+inline constexpr std::array<reflect::EnumValue, 7> kAssetTypeValues{{
     {.name = "Mesh", .value = 0},
     {.name = "Texture", .value = 1},
     {.name = "Model", .value = 2},
     {.name = "Scene", .value = 3},
     {.name = "LightProfile", .value = 4},
+    {.name = "Collider", .value = 5},
+    {.name = "PhysicsMaterial", .value = 6},
 }};
 inline constexpr reflect::EnumInfo kAssetTypeEnum{.name = "AssetType", .values = kAssetTypeValues};
 
@@ -823,8 +877,21 @@ inline constexpr std::array<reflect::FieldInfo, 2> kLightProfileHeaderFields{{
 }};
 inline constexpr reflect::TypeInfo kLightProfileHeaderInfo{.name = "LightProfileHeader", .size = 8, .alignment = 4, .fields = kLightProfileHeaderFields};
 
+inline constexpr std::array<reflect::FieldInfo, 2> kColliderHeaderFields{{
+    {.name = "format", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},
+    {.name = "materialCount", .kind = reflect::FieldKind::UInt32, .offset = 4, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kColliderHeaderInfo{.name = "ColliderHeader", .size = 8, .alignment = 4, .fields = kColliderHeaderFields};
+
+inline constexpr std::array<reflect::FieldInfo, 3> kPhysicsMaterialFields{{
+    {.name = "friction", .kind = reflect::FieldKind::Float, .offset = 0, .size = 4, .count = 0},
+    {.name = "restitution", .kind = reflect::FieldKind::Float, .offset = 4, .size = 4, .count = 0},
+    {.name = "surface", .kind = reflect::FieldKind::String64, .offset = 8, .size = 64, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kPhysicsMaterialInfo{.name = "PhysicsMaterial", .size = 72, .alignment = 4, .fields = kPhysicsMaterialFields};
+
 /// Every struct of engine/runtime/schema/cooked.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 10> kCookedTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 12> kCookedTypes{{
     &kFileHeaderInfo,
     &kManifestEntryInfo,
     &kMeshHeaderInfo,
@@ -835,6 +902,8 @@ inline constexpr std::array<const reflect::TypeInfo*, 10> kCookedTypes{{
     &kPartInfo,
     &kModelHeaderInfo,
     &kLightProfileHeaderInfo,
+    &kColliderHeaderInfo,
+    &kPhysicsMaterialInfo,
 }};
 
 } // namespace reflection

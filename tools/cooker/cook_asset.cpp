@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Per-source cooking: meta sidecars, glTF models, procedural meshes, textures and scenes.
 
+#include "cook_collision.hpp"
 #include "cook_ies.hpp"
 #include "cook_mesh.hpp"
 #include "cook_procmesh.hpp"
@@ -11,6 +12,8 @@
 
 #include <kagami/core/binary_io.hpp>
 #include <kagami/core/json.hpp>
+#include <kagami/core/log.hpp>
+#include <kagami/physics/collider.hpp>
 #include <kagami/platform/system.hpp>
 #include <kagami/runtime/assets.hpp>
 #include <kagami/runtime/components.hpp>
@@ -22,6 +25,7 @@
 #include <cmath>
 #include <format>
 #include <initializer_list>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -51,7 +55,14 @@ using runtime::cooked::AssetType;
     return doc;
 }
 
-enum class SourceKind : std::uint8_t { Gltf, ProcMesh, Texture, Scene, LightProfile };
+enum class SourceKind : std::uint8_t {
+    Gltf,
+    ProcMesh,
+    Texture,
+    Scene,
+    LightProfile,
+    PhysicsMaterial
+};
 
 [[nodiscard]] Result<SourceKind> kindOf(const std::filesystem::path& path) {
     const std::string name = path.filename().string();
@@ -60,6 +71,9 @@ enum class SourceKind : std::uint8_t { Gltf, ProcMesh, Texture, Scene, LightProf
     }
     if (name.ends_with(".procmesh.json")) {
         return SourceKind::ProcMesh;
+    }
+    if (name.ends_with(".physmat.json")) {
+        return SourceKind::PhysicsMaterial;
     }
     if (name.ends_with(".scene.json")) {
         return SourceKind::Scene;
@@ -85,6 +99,10 @@ enum class SourceKind : std::uint8_t { Gltf, ProcMesh, Texture, Scene, LightProf
         return "kscene";
     case AssetType::LightProfile:
         return "kies";
+    case AssetType::Collider:
+        return "kcol";
+    case AssetType::PhysicsMaterial:
+        return "kphysmat";
     }
     return "bin";
 }
@@ -286,8 +304,43 @@ struct Output {
                    std::move(dependencies));
 }
 
+/// The "collision" object of the parsed `meta`, or none.
+[[nodiscard]] Result<std::optional<CollisionRecipe>> collisionOf(const json::Doc& meta) {
+    const yyjson_val* json = yyjson_obj_get(yyjson_doc_get_root(meta.get()), "collision");
+    if (json == nullptr) {
+        return std::optional<CollisionRecipe>{};
+    }
+    return parseCollision(json).transform(
+        [](CollisionRecipe&& recipe) { return std::optional(std::move(recipe)); });
+}
+
+/// Adds the collider sub-asset of a model.
+[[nodiscard]] Result<void> addCollider(Output& out, const Guid& model, ColliderMode mode,
+                                       std::span<const CollisionPart> parts) {
+    const auto collider = cookCollision(mode, parts, out.name);
+    if (!collider) {
+        return std::unexpected(collider.error());
+    }
+    std::vector<Guid> dependencies;
+    std::ranges::copy_if(collider->materials, std::back_inserter(dependencies),
+                         [](const Guid& guid) { return !guid.isNull(); });
+    const Guid guid = deriveGuid(model, "collision");
+    logInfo("{}: collider {}", out.name, toString(guid)); // For RigidBody::collider.
+    return out.add(guid, "collision", AssetType::Collider, runtime::writeCookedCollider(*collider),
+                   std::move(dependencies));
+}
+
 [[nodiscard]] Result<void> cookGltf(Output& out, const Source& source) {
-    auto ingested = ingestGltf(source.bytes, source.guid);
+    const auto meta = parseJson(source.meta, "meta");
+    if (!meta) {
+        return std::unexpected(meta.error());
+    }
+    const auto collision = collisionOf(*meta);
+    if (!collision) {
+        return std::unexpected(collision.error());
+    }
+    auto ingested = ingestGltf(source.bytes, source.guid,
+                               *collision ? std::string_view((*collision)->nodes) : "");
     if (!ingested) {
         return std::unexpected(ingested.error());
     }
@@ -302,9 +355,14 @@ struct Output {
             return added;
         }
     }
-    auto meta = parseJson(source.meta, "meta");
-    if (!meta) {
-        return std::unexpected(meta.error());
+    if (*collision) {
+        const auto parts = collisionParts(*ingested->data, **collision);
+        if (!parts) {
+            return std::unexpected(parts.error());
+        }
+        if (auto added = addCollider(out, source.guid, (*collision)->mode, *parts); !added) {
+            return added;
+        }
     }
     if (auto applied = applyToonOverrides(yyjson_obj_get(yyjson_doc_get_root(meta->get()), "toon"),
                                           ingested->materialNames, ingested->toon);
@@ -334,6 +392,28 @@ struct Output {
     auto material = procMaterial(yyjson_obj_get(root, "material"));
     if (!material) {
         return std::unexpected(material.error());
+    }
+    const auto collision = parseJson(source.meta, "meta").and_then(collisionOf);
+    if (!collision) {
+        return std::unexpected(collision.error());
+    }
+    if (*collision) {
+        if (!(*collision)->nodes.empty() || !(*collision)->materials.empty()) {
+            return makeError(ErrorCode::InvalidArgument,
+                             "collision: a procmesh has no nodes or named materials (set "
+                             "RigidBody.material instead)");
+        }
+        CollisionPart part{.name = "procmesh",
+                           .indices = mesh->indices,
+                           .surfaces = std::vector<Guid>(mesh->indices.size() / 3)};
+        part.vertices.reserve(mesh->vertices.size());
+        for (const gpu::MeshVertex& v : mesh->vertices) {
+            part.vertices.push_back({v.position.x, v.position.y, v.position.z});
+        }
+        if (auto added = addCollider(out, source.guid, (*collision)->mode, std::span(&part, 1));
+            !added) {
+            return added;
+        }
     }
     std::vector<IngestedPart> parts;
     parts.push_back({.vertices = std::move(mesh->vertices),
@@ -373,6 +453,14 @@ struct Output {
             }
         }
     });
+    registry->each<runtime::RigidBody>(
+        [&dependencies](runtime::Entity, const runtime::RigidBody& body) {
+            for (const Guid& guid : {body.collider, body.material}) {
+                if (!guid.isNull()) {
+                    dependencies.push_back(guid);
+                }
+            }
+        });
     std::ranges::sort(dependencies);
     dependencies.erase(std::ranges::unique(dependencies).begin(), dependencies.end());
     return out.add(source.guid, {}, AssetType::Scene, runtime::writeCookedScene(*registry),
@@ -391,7 +479,7 @@ Result<Source> loadSource(const CookOptions& options, const std::filesystem::pat
         return std::unexpected(doc.error());
     }
     Members m(yyjson_doc_get_root(doc->get()), metaPath.string(),
-              {"guid", "role", "source", "toon", "subsurface"});
+              {"guid", "role", "source", "toon", "subsurface", "collision"});
     const std::optional<Guid> guid = parseGuid(m.text("guid"));
     const std::string_view roleName = m.text("role");
     const std::string_view named = m.text("source");
@@ -425,6 +513,14 @@ Result<Source> loadSource(const CookOptions& options, const std::filesystem::pat
                 std::format(R"({}: "{}" applies to glTF models only)", metaPath.string(), key));
         }
     }
+    const bool collides = yyjson_obj_get(yyjson_doc_get_root(doc->get()), "collision") != nullptr;
+    const SourceKind kind = kindOf(*path).value_or(SourceKind::Texture);
+    if (collides && kind != SourceKind::Gltf && kind != SourceKind::ProcMesh) {
+        return makeError(
+            ErrorCode::InvalidArgument,
+            std::format(R"({}: "collision" applies to glTF models and procmeshes only)",
+                        metaPath.string()));
+    }
     auto bytes = platform::readFile(*path);
     if (!bytes) {
         return std::unexpected(bytes.error());
@@ -433,6 +529,9 @@ Result<Source> loadSource(const CookOptions& options, const std::filesystem::pat
     keyed.u32(kCookerVersion);
     keyed.u32(runtime::cooked::kSchemaVersion);
     keyed.u32(runtime::kSchemaVersion);
+    if (collides) {
+        keyed.u32(physics::colliderFormat());
+    }
     keyed.u64(meta->size());
     keyed.bytes(*meta);
     keyed.u64(bytes->size());
@@ -471,6 +570,17 @@ Result<CookRecord> cookSource(const CookOptions& options, const Source& source, 
         cooked = texture
                      ? out.add(source.guid, {}, AssetType::Texture, runtime::writeKtx2(*texture))
                      : std::unexpected(texture.error());
+        break;
+    }
+    case SourceKind::PhysicsMaterial: {
+        const auto doc = parseJson(source.bytes, source.path.string());
+        if (!doc) {
+            return std::unexpected(doc.error());
+        }
+        const auto material = parsePhysicsMaterial(yyjson_doc_get_root(doc->get()));
+        cooked = material ? out.add(source.guid, {}, AssetType::PhysicsMaterial,
+                                    runtime::writeCookedPhysicsMaterial(*material))
+                          : std::unexpected(material.error());
         break;
     }
     case SourceKind::LightProfile: {

@@ -77,9 +77,10 @@ std::vector<Entity> World::overlaps(Entity entity, float tolerance) const {
         return {};
     }
     // The shape of a stored RigidBody was validated when it was applied.
-    const auto bodies = physics_.world.overlaps(
-        shapeOf(*body), {.position = transform->position, .rotation = transform->rotation},
-        tolerance, std::array{bodyOf(physics_, entity)});
+    const auto bodies =
+        physics_.world.overlaps(shapeOf(physics_, *body),
+                                {.position = transform->position, .rotation = transform->rotation},
+                                tolerance, std::array{bodyOf(physics_, entity)});
     KAGAMI_ASSERT(bodies.has_value(), "validated rigid body shape rejected by physics");
     return entitiesOf(physics_, bodies.value_or(std::vector<physics::BodyId>{}));
 }

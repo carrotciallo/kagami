@@ -29,8 +29,10 @@ class JobSystem;
 
 namespace kagami::physics {
 
+class Collider;
+
 enum class Motion : std::uint8_t { Static, Kinematic, Dynamic };
-enum class ShapeType : std::uint8_t { Box, Sphere, Capsule };
+enum class ShapeType : std::uint8_t { Box, Sphere, Capsule, Collider };
 /// A Sensor reports contacts and pushes nothing.
 enum class Role : std::uint8_t { Solid, Sensor };
 /// Linear sweeps the body along its motion, so that it cannot pass through thin geometry.
@@ -45,12 +47,15 @@ struct CollisionGroups {
     std::uint32_t collidesWith = kAllGroups;
 };
 
-/// Collision shape in meters, centered on `offset` in the body frame. Capsules are Y-aligned.
+/// Collision shape in meters, centered on `offset` in the body frame; a collider keeps its own
+/// origin there. Capsules are Y-aligned.
 struct ShapeDesc {
     ShapeType type = ShapeType::Box;
     Vec3 halfExtents{0.5F, 0.5F, 0.5F}; ///< Box.
     float radius = 0.5F;                ///< Sphere and capsule.
     float halfHeight = 0.5F;            ///< Capsule: half length of the cylinder part.
+    const Collider* collider = nullptr; ///< Collider: not null; read while the shape is created.
+    Vec3 scale{1.0F, 1.0F, 1.0F};       ///< Collider: positive, applied before `rotation`.
     Vec3 offset;
     Quat rotation; ///< Unit; turns the shape in the body frame.
 };
@@ -176,7 +181,8 @@ public:
                                                         double maxDistance,
                                                         std::span<const BodyId> ignore = {}) const;
     /// Bodies whose shapes `shape` at `pose` penetrates deeper than `tolerance` meters, in
-    /// ascending id order, excluding `ignore`. Fails when `shape` is invalid.
+    /// ascending id order, excluding `ignore`. Two triangle meshes never overlap: they have no
+    /// inside. Fails when `shape` is invalid.
     [[nodiscard]] Result<std::vector<BodyId>> overlaps(const ShapeDesc& shape, const Pose& pose,
                                                        float tolerance,
                                                        std::span<const BodyId> ignore = {}) const;

@@ -11,6 +11,7 @@
 #include <kagami/core/error.hpp>
 #include <kagami/core/math.hpp>
 #include <kagami/physics/world.hpp>
+#include <kagami/runtime/collision_library.hpp>
 #include <kagami/runtime/ecs.hpp>
 #include <kagami/runtime/world.hpp>
 
@@ -28,9 +29,11 @@ inline constexpr std::uint32_t kMaxCharacters = 16384;
 inline constexpr std::string_view kBodyOrCharacter =
     "an entity carries a RigidBody or a Character, not both";
 
-[[nodiscard]] Result<EntityPhysics> createPhysics(JobSystem* jobs);
+[[nodiscard]] Result<EntityPhysics> createPhysics(JobSystem* jobs, CollisionLibrary* collision);
 
 [[nodiscard]] Result<void> validateRigidBody(const RigidBody& body);
+/// Validates `body` for this world: also loads the collider and the material it names.
+[[nodiscard]] Result<void> loadRigidBody(const EntityPhysics& physics, const RigidBody& body);
 [[nodiscard]] Result<void> validateCharacter(const Character& character);
 [[nodiscard]] Result<void> validateCharacterInput(const CharacterInput& input);
 /// Fails when the world holds no room for another body (or character).
@@ -40,10 +43,10 @@ inline constexpr std::string_view kBodyOrCharacter =
 [[nodiscard]] physics::BodyId bodyOf(const EntityPhysics& physics, Entity entity);
 [[nodiscard]] physics::CharacterId characterOf(const EntityPhysics& physics, Entity entity);
 
-/// The collision shape of a RigidBody.
-[[nodiscard]] physics::ShapeDesc shapeOf(const RigidBody& body) noexcept;
-/// Adds the physics body of a validated RigidBody at `transform` under the lowest free id,
-/// keeping `state`'s velocities. The world has room (validateRoom()).
+/// The collision shape of a RigidBody that loadRigidBody() accepted.
+[[nodiscard]] physics::ShapeDesc shapeOf(const EntityPhysics& physics, const RigidBody& body);
+/// Adds the physics body of a RigidBody that loadRigidBody() accepted at `transform` under the
+/// lowest free id, keeping `state`'s velocities. The world has room (validateRoom()).
 void addBody(EntityPhysics& physics, Entity entity, const RigidBody& body,
              const Transform& transform, const physics::BodyState& state = {});
 void addCharacter(EntityPhysics& physics, Entity entity, const Character& character,

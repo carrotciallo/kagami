@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <kagami/core/binary_io.hpp>
+#include <kagami/platform/system.hpp>
 #include <kagami/runtime/manifest.hpp>
 
 #include <algorithm>
 #include <filesystem>
+#include <format>
 
 namespace kagami::runtime {
 
@@ -29,6 +31,10 @@ std::string_view Manifest::pathOf(const cooked::ManifestEntry& entry) noexcept {
 std::string_view Manifest::nameOf(const cooked::ManifestEntry& entry) noexcept {
     const std::string_view name(entry.name.data(), entry.name.size());
     return name.substr(0, name.find('\0'));
+}
+
+Hash128 Manifest::hashOf(const cooked::ManifestEntry& entry) noexcept {
+    return {.high = entry.contentHash[0], .low = entry.contentHash[1]};
 }
 
 std::vector<std::byte> writeManifest(const Manifest& manifest) {
@@ -92,6 +98,26 @@ Result<Manifest> readManifest(std::span<const std::byte> bytes) {
         }
     }
     return manifest;
+}
+
+Result<std::vector<std::byte>> readArtifact(const std::filesystem::path& directory,
+                                            const cooked::ManifestEntry& entry,
+                                            cooked::AssetType type) {
+    const std::string_view name = Manifest::nameOf(entry);
+    if (entry.type != type) {
+        return makeError(ErrorCode::InvalidArgument, std::format("asset {} ({}) has the wrong type",
+                                                                 toString(entry.guid), name));
+    }
+    auto bytes = platform::readFile(directory / Manifest::pathOf(entry));
+    if (!bytes) {
+        return std::unexpected(bytes.error());
+    }
+    if (bytes->size() != entry.size || hash128(*bytes) != Manifest::hashOf(entry)) {
+        return makeError(ErrorCode::Io,
+                         std::format("asset {} ({}) does not match its manifest hash",
+                                     toString(entry.guid), name));
+    }
+    return bytes;
 }
 
 } // namespace kagami::runtime

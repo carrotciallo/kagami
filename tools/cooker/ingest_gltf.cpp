@@ -164,8 +164,9 @@ struct TextureSlot {
 
 class Ingest {
 public:
-    Ingest(const cgltf_data& data, const Guid& model, IngestedModel& out)
-        : data_(&data), model_(model), out_(&out) {}
+    Ingest(const cgltf_data& data, const Guid& model, std::string_view skipNodes,
+           IngestedModel& out)
+        : data_(&data), model_(model), skipNodes_(skipNodes), out_(&out) {}
 
     [[nodiscard]] Result<void> addNode(const cgltf_node& node) {
         if (node.mesh == nullptr) {
@@ -192,35 +193,16 @@ public:
                                  std::format("glTF requires unsupported extension {}", name));
             }
         }
-        // The default scene, or the only one; a file with several and no default is ambiguous.
-        const cgltf_scene* scene = data_->scene;
-        if (scene == nullptr && data_->scenes_count > 1) {
-            return makeError(ErrorCode::Unsupported,
-                             "glTF has several scenes and no default scene");
+        const auto nodes = sceneNodes(*data_);
+        if (!nodes) {
+            return std::unexpected(nodes.error());
         }
-        if (scene == nullptr && data_->scenes_count == 1) {
-            scene = data_->scenes;
-        }
-        if (scene == nullptr) {
-            return makeError(ErrorCode::InvalidArgument, "glTF has no scene");
-        }
-        // Nodes reachable from the scene, cooked in node order (part GUIDs follow that order).
-        std::vector<bool> reachable(data_->nodes_count);
-        const std::span roots(scene->nodes, scene->nodes_count);
-        std::vector<const cgltf_node*> pending(roots.begin(), roots.end());
-        while (!pending.empty()) {
-            const cgltf_node* node = pending.back();
-            pending.pop_back();
-            reachable[cgltf_node_index(data_, node)] = true;
-            const std::span children(node->children, node->children_count);
-            pending.insert(pending.end(), children.begin(), children.end());
-        }
-        const std::span nodes(data_->nodes, data_->nodes_count);
-        for (std::size_t i = 0; i < nodes.size(); ++i) {
-            if (!reachable[i]) {
+        for (const cgltf_node* node : *nodes) {
+            const std::string_view name = node->name != nullptr ? node->name : "";
+            if (!skipNodes_.empty() && name.starts_with(skipNodes_)) {
                 continue;
             }
-            if (auto added = addNode(nodes[i]); !added) {
+            if (auto added = addNode(*node); !added) {
                 return added;
             }
         }
@@ -534,13 +516,47 @@ private:
 
     const cgltf_data* data_;
     Guid model_;
+    std::string_view skipNodes_;
     IngestedModel* out_;
     std::map<const cgltf_material*, std::uint32_t> materials_;
 };
 
 } // namespace
 
-Result<IngestedModel> ingestGltf(std::span<const std::byte> file, const Guid& model) {
+Result<std::vector<const cgltf_node*>> sceneNodes(const cgltf_data& data) {
+    // The default scene, or the only one; a file with several and no default is ambiguous.
+    const cgltf_scene* scene = data.scene;
+    if (scene == nullptr && data.scenes_count > 1) {
+        return makeError(ErrorCode::Unsupported, "glTF has several scenes and no default scene");
+    }
+    if (scene == nullptr && data.scenes_count == 1) {
+        scene = data.scenes;
+    }
+    if (scene == nullptr) {
+        return makeError(ErrorCode::InvalidArgument, "glTF has no scene");
+    }
+    // Nodes reachable from the scene, cooked in node order (part GUIDs follow that order).
+    std::vector<bool> reachable(data.nodes_count);
+    const std::span roots(scene->nodes, scene->nodes_count);
+    std::vector<const cgltf_node*> pending(roots.begin(), roots.end());
+    while (!pending.empty()) {
+        const cgltf_node* node = pending.back();
+        pending.pop_back();
+        reachable[cgltf_node_index(&data, node)] = true;
+        const std::span children(node->children, node->children_count);
+        pending.insert(pending.end(), children.begin(), children.end());
+    }
+    std::vector<const cgltf_node*> out;
+    for (const cgltf_node& node : std::span(data.nodes, data.nodes_count)) {
+        if (reachable[cgltf_node_index(&data, &node)]) {
+            out.push_back(&node);
+        }
+    }
+    return out;
+}
+
+Result<IngestedModel> ingestGltf(std::span<const std::byte> file, const Guid& model,
+                                 std::string_view skipNodes) {
     const cgltf_options options{};
     cgltf_data* raw = nullptr;
     if (cgltf_parse(&options, file.data(), file.size(), &raw) != cgltf_result_success) {
@@ -557,7 +573,7 @@ Result<IngestedModel> ingestGltf(std::span<const std::byte> file, const Guid& mo
         cgltf_validate(raw) != cgltf_result_success) {
         return makeError(ErrorCode::InvalidArgument, "glTF buffers invalid");
     }
-    if (auto ingested = Ingest(*raw, model, out).run(); !ingested) {
+    if (auto ingested = Ingest(*raw, model, skipNodes, out).run(); !ingested) {
         return std::unexpected(ingested.error());
     }
     return out;

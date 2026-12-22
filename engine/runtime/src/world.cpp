@@ -46,7 +46,7 @@ constexpr std::size_t kMaxNameBytes = sizeof(Name::value) - 1;
         return makeError(ErrorCode::InvalidArgument, std::string(kBodyOrCharacter));
     }
     if (c.rigidBody) {
-        if (auto valid = validateRigidBody(*c.rigidBody); !valid) {
+        if (auto valid = loadRigidBody(physics, *c.rigidBody); !valid) {
             return valid;
         }
     }
@@ -223,7 +223,7 @@ constexpr std::size_t kMaxNameBytes = sizeof(Name::value) - 1;
     if (current == nullptr) {
         return makeError(ErrorCode::NotFound, "no rigid body entity with that id");
     }
-    if (auto valid = validateRigidBody(c.body); !valid) {
+    if (auto valid = loadRigidBody(physics, c.body); !valid) {
         return std::unexpected(valid.error());
     }
     if (registry.get<Spin>(c.entity) != nullptr) {
@@ -305,7 +305,7 @@ World::World(Registry registry, std::vector<ScriptSource> scripts, EntityPhysics
     host_->load(scripts_);
 }
 
-Result<World> World::create(Registry initial, JobSystem* jobs) {
+Result<World> World::create(Registry initial, JobSystem* jobs, CollisionLibrary* collision) {
     if (auto loaded = validateLoaded(initial); !loaded) {
         return std::unexpected(loaded.error());
     }
@@ -325,7 +325,7 @@ Result<World> World::create(Registry initial, JobSystem* jobs) {
         }
         initial.set(entity, PreviousTransform{.value = *transform});
     }
-    auto physics = createPhysics(jobs);
+    auto physics = createPhysics(jobs, collision);
     if (!physics) {
         return std::unexpected(physics.error());
     }
@@ -335,7 +335,8 @@ Result<World> World::create(Registry initial, JobSystem* jobs) {
     return World(std::move(initial), {}, std::move(*physics), jobs);
 }
 
-Result<World> World::create(const Snapshot& snapshot, JobSystem* jobs) {
+Result<World> World::create(const Snapshot& snapshot, JobSystem* jobs,
+                            CollisionLibrary* collision) {
     for (std::size_t i = 0; i < snapshot.scripts.size(); ++i) {
         const ScriptSource& script = snapshot.scripts[i];
         if (!validScriptName(script.name) || script.source.size() > kMaxScriptBytes ||
@@ -352,9 +353,19 @@ Result<World> World::create(const Snapshot& snapshot, JobSystem* jobs) {
     if (auto loaded = validateLoaded(snapshot.registry); !loaded) {
         return std::unexpected(loaded.error());
     }
-    auto physics = createPhysics(jobs);
+    auto physics = createPhysics(jobs, collision);
     if (!physics) {
         return std::unexpected(physics.error());
+    }
+    if (!snapshot.assets.empty()) {
+        if (collision == nullptr) {
+            return makeError(ErrorCode::InvalidArgument,
+                             "the snapshot uses cooked colliders or physics materials and needs a "
+                             "collision library");
+        }
+        if (auto same = collision->check(snapshot.assets); !same) {
+            return std::unexpected(same.error());
+        }
     }
     if (auto restored = restorePhysics(*physics, snapshot.registry, snapshot.physics); !restored) {
         return std::unexpected(restored.error());
@@ -372,6 +383,9 @@ Snapshot World::snapshot() const {
     return Snapshot{.registry = registry_,
                     .scripts = scripts_,
                     .physics = physics.take(),
+                    .assets = physics_.collision != nullptr
+                                  ? physics_.collision->versions(registry_)
+                                  : std::vector<AssetVersion>{},
                     .tick = tickIndex_,
                     .actions = actions_,
                     .transactions = transactions_};
@@ -517,8 +531,9 @@ Transform World::renderTransform(Entity entity) const {
 
 Result<std::vector<std::uint64_t>> World::replay(const Snapshot& start,
                                                  const std::vector<JournalEntry>& journal,
-                                                 std::uint64_t ticks, JobSystem* jobs) {
-    auto world = create(start, jobs);
+                                                 std::uint64_t ticks, JobSystem* jobs,
+                                                 CollisionLibrary* collision) {
+    auto world = create(start, jobs, collision);
     if (!world) {
         return std::unexpected(world.error());
     }

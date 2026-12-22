@@ -327,7 +327,7 @@ UAX #14 line breaking.
 
 **Design**: [physics.md](./physics.md) (milestones P0–P6).
 
-**Progress (2026-12-22)**: P0 is in: 15 collision groups with masks for bodies and characters, and per-body role (sensors without events yet), linear sweep, damping, gravity factor, locked axes and shape offset.
+**Progress (2026-12-23)**: P0 and P1 are in. P0: 15 collision groups with masks for bodies and characters, and per-body role (sensors without events yet), linear sweep, damping, gravity factor, locked axes and shape offset. P1: mesh, hull and compound colliders cooked from glTF models and procmeshes, physics material assets with per-triangle slots, collider scale, and `CollisionLibrary`; the gates P-cook, P-edge and P-ccd pass.
 
 - Offline collision cooker: triangle `MeshShape` (per-triangle material indices, internal-edge removal), `ConvexHullShape`, `StaticCompoundShape`, collider local offset/rotation and `ScaledShape`, shared immutable shapes per asset.
 - Collision layers and filters (group + mask), and a physics material table (friction, restitution, a surface tag shared with 9b audio), re-bound after `CharacterVirtual` state restore.

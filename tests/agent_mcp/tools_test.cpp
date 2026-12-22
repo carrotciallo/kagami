@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // MCP tools without a GPU: capability scoping, input hardening, budgets, generated struct
 // tools, physics-validated layout and geometric queries (Charter §21, docs/mcp.md).
+#include "collision_fixture.hpp"
 #include "scratch_dir.hpp"
 
 #include <kagami/agent_mcp/session.hpp>
@@ -31,11 +32,12 @@ struct Room {
     runtime::AssetLibrary assets;
     Session session;
 
-    explicit Room(Policy policy = {})
-        : world(make()), session({.world = &world, .assets = &assets}, std::move(policy)) {}
+    explicit Room(Policy policy = {}, runtime::CollisionLibrary* collision = nullptr)
+        : world(make(collision)), session({.world = &world, .assets = &assets}, std::move(policy)) {
+    }
 
-    static runtime::World make() {
-        auto world = runtime::World::create(runtime::Registry{});
+    static runtime::World make(runtime::CollisionLibrary* collision) {
+        auto world = runtime::World::create(runtime::Registry{}, nullptr, collision);
         REQUIRE(world.has_value());
         return std::move(*world);
     }
@@ -423,6 +425,26 @@ TEST_CASE("layout rows ignore their members, stay atomic and bound rotated round
     CHECK(room.error("entity_spawn",
                      R"({"components":{"Transform":{"position":[0,0,0],"scale":[1e300,1,1]}}})")
               .contains("range"));
+}
+
+TEST_CASE("a body with a cooked collider is placed by the bounds of the scaled collider") {
+    const test::ScratchDir dir("mcp-collision");
+    const auto library = test::CollisionAssets(dir.path()).open();
+    Room room({}, library.get());
+    floorOf(room);
+    const auto body = [](const Guid& collider, std::string_view members) {
+        return std::format(
+            R"({{"components":{{"Transform":{{"position":[0,4,0]}},"RigidBody":{{"shape":"Collider","collider":"{}"{}}}}}}})",
+            toString(collider), members);
+    };
+    const std::uint64_t crate = Room::number(
+        room.ok("entity_spawn", body(test::kHull, R"(,"motion":"Static","shapeScale":[1,3,1])")),
+        "id");
+    room.ok("layout_place_on", std::format(R"({{"id":{}}})", crate));
+    CHECK(room.transform(crate).position.y == doctest::Approx(1.501).epsilon(1e-3));
+
+    CHECK(room.error("entity_spawn", body(test::kSheet, "")).contains("no inside"));
+    CHECK(room.error("entity_spawn", body(test::kNoPhysics, "")).contains("not in the manifest"));
 }
 
 TEST_CASE("scripts load over MCP, run each tick and report their failures") {

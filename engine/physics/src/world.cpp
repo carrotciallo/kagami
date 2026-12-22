@@ -43,7 +43,44 @@ bool assertFailed(const char* expression, const char* message, const char* file,
 }
 #endif
 
-/// Registers Jolt's allocator, factory, hooks and types once per process.
+/// The surface a contact touches at `subShape`.
+[[nodiscard]] Surface surfaceAt(const JPH::Body& body, const JPH::SubShapeID& subShape) {
+    const JPH::PhysicsMaterial* material = body.GetShape()->GetMaterial(subShape);
+    if (material == JPH::PhysicsMaterial::sDefault.GetPtr()) {
+        return {.friction = body.GetFriction(), .restitution = body.GetRestitution()};
+    }
+    // Every other material comes from Collider::load().
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-static-cast-downcast): no RTTI in engine code.
+    return static_cast<const SurfaceMaterial*>(material)->surface.value_or(
+        Surface{.friction = body.GetFriction(), .restitution = body.GetRestitution()});
+}
+
+/// Jolt's default combinations, per sub-shape: the geometric mean of the frictions and the larger
+/// restitution.
+float combineFriction(const JPH::Body& a, const JPH::SubShapeID& subShapeA, const JPH::Body& b,
+                      const JPH::SubShapeID& subShapeB) {
+    return JPH::Sqrt(surfaceAt(a, subShapeA).friction * surfaceAt(b, subShapeB).friction);
+}
+float combineRestitution(const JPH::Body& a, const JPH::SubShapeID& subShapeA, const JPH::Body& b,
+                         const JPH::SubShapeID& subShapeB) {
+    return std::max(surfaceAt(a, subShapeA).restitution, surfaceAt(b, subShapeB).restitution);
+}
+
+/// Jolt derives the mass of primitives from their density. A cooked shape is shared by bodies of
+/// different densities, and a mesh has no volume.
+void setColliderMass(JPH::BodyCreationSettings& settings, const BodyDesc& desc) {
+    settings.mOverrideMassProperties = JPH::EOverrideMassProperties::MassAndInertiaProvided;
+    if (desc.shape.collider->isMesh()) { // Kinematic: Jolt asks for a mass and never uses it.
+        settings.mMassPropertiesOverride.SetMassAndInertiaOfSolidBox(JPH::Vec3::sOne(), 1.0F);
+        return;
+    }
+    settings.mMassPropertiesOverride = settings.GetShape()->GetMassProperties();
+    settings.mMassPropertiesOverride.ScaleToMass(settings.mMassPropertiesOverride.mMass *
+                                                 desc.density / kColliderDensity);
+}
+
+} // namespace
+
 void initializeJolt() {
     static std::once_flag once;
     std::call_once(once, [] {
@@ -58,11 +95,12 @@ void initializeJolt() {
     });
 }
 
-} // namespace
-
 Result<World> World::create(const WorldDesc& desc, JobSystem* jobs) {
     initializeJolt();
-    return World(std::make_unique<Impl>(desc, jobs));
+    auto impl = std::make_unique<Impl>(desc, jobs);
+    impl->system.SetCombineFriction(combineFriction);
+    impl->system.SetCombineRestitution(combineRestitution);
+    return World(std::move(impl));
 }
 
 World::World(std::unique_ptr<Impl> impl) noexcept : impl_(std::move(impl)) {}
@@ -92,6 +130,9 @@ Result<BodyId> World::addBody(const BodyDesc& desc, BodyId id) {
         return std::unexpected(shape.error());
     }
     const bool moving = desc.motion != Motion::Static;
+    const bool mesh = desc.shape.type == ShapeType::Collider && desc.shape.collider->isMesh();
+    KAGAMI_ASSERT(!mesh || (desc.motion != Motion::Dynamic && desc.role == Role::Solid),
+                  "a mesh collider is static or kinematic, and solid");
     JPH::BodyCreationSettings settings(*shape, toJolt(desc.pose.position),
                                        toJolt(desc.pose.rotation), toJolt(desc.motion),
                                        layers::make(desc.collision, moving));
@@ -109,6 +150,10 @@ Result<BodyId> World::addBody(const BodyDesc& desc, BodyId id) {
     settings.mIsSensor = desc.role == Role::Sensor;
     // An active sensor also sees sleeping bodies.
     settings.mAllowSleeping = !settings.mIsSensor;
+    settings.mEnhancedInternalEdgeRemoval = mesh;
+    if (desc.shape.type == ShapeType::Collider) {
+        setColliderMass(settings, desc);
+    }
     JPH::BodyInterface& bodies = w.system.GetBodyInterfaceNoLock();
     const JPH::BodyID joltId(id.value, id.generation);
     const JPH::Body* body = bodies.CreateBodyWithID(joltId, settings);

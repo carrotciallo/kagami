@@ -87,8 +87,7 @@ struct LocalBox {
 };
 
 /// From its RigidBody shape, else its Model's asset bounds; none without either.
-[[nodiscard]] std::optional<LocalBox> localBox(const runtime::Registry& registry,
-                                               runtime::Entity entity,
+[[nodiscard]] std::optional<LocalBox> localBox(const runtime::World& world, runtime::Entity entity,
                                                const runtime::AssetLibrary& assets);
 
 /// World-space AABB (min, max) of `box` under `transform`'s position and rotation.

@@ -16,20 +16,22 @@ namespace kagami::physics {
 
 namespace {
 
-/// Jolt's filter for "every solid body not in `ignore`".
+/// Jolt's filter for "every solid body not in `ignore`", and without triangle meshes if `noMeshes`.
 class IgnoreBodies final : public JPH::BodyFilter {
 public:
-    explicit IgnoreBodies(std::span<const BodyId> ignore) : ignore_(ignore) {}
+    explicit IgnoreBodies(std::span<const BodyId> ignore, bool noMeshes = false)
+        : ignore_(ignore), noMeshes_(noMeshes) {}
 
     [[nodiscard]] bool ShouldCollide(const JPH::BodyID& body) const override {
         return std::ranges::find(ignore_, fromJolt(body)) == ignore_.end();
     }
     [[nodiscard]] bool ShouldCollideLocked(const JPH::Body& body) const override {
-        return !body.IsSensor();
+        return !body.IsSensor() && !(noMeshes_ && body.GetShape()->MustBeStatic());
     }
 
 private:
     std::span<const BodyId> ignore_;
+    bool noMeshes_;
 };
 
 } // namespace
@@ -80,7 +82,7 @@ Result<std::vector<BodyId>> World::overlaps(const ShapeDesc& shape, const Pose& 
     JPH::AllHitCollisionCollector<JPH::CollideShapeCollector> hits;
     impl_->system.GetNarrowPhaseQueryNoLock().CollideShape(
         created->GetPtr(), JPH::Vec3::sOne(), transform, JPH::CollideShapeSettings{},
-        toJolt(pose.position), hits, {}, {}, IgnoreBodies(ignore));
+        toJolt(pose.position), hits, {}, {}, IgnoreBodies(ignore, (*created)->MustBeStatic()));
     std::vector<BodyId> bodies;
     for (const JPH::CollideShapeResult& hit : hits.mHits) {
         if (hit.mPenetrationDepth > tolerance) {

@@ -97,21 +97,20 @@ The collider is a sub-asset, `collision`, of the source, so its GUID is derived 
 
 ### 3.2 Format
 
-`.kcol` is a `FileHeader`, then a `cooked::ColliderHeader` {kind, triangle, hull and material-slot counts,
-bounds, Jolt format tag, stream size}, the material-slot GUIDs, then Jolt's binary shape stream
-(`Shape::SaveWithChildren`).
+`.kcol` is a `FileHeader`, then a `cooked::ColliderHeader` {Jolt format tag, material-slot count}, the
+material-slot GUIDs (null: the surface of the body), then Jolt's binary shape stream
+(`Shape::SaveWithChildren`). Kind and bounds come from the loaded shape, so the header does not repeat them.
 
 **Why Jolt's stream and not neutral triangles.** The mesh tree, active edges and hull faces are the
 expensive and failure-prone part, and cooking exists to do that work offline. The cost is that a collider
-belongs to one Jolt version. The format tag covers the Jolt version and the options that change the
-layout, it enters the cook key, and the loader rejects any other tag with a message that asks for a
-re-cook. Jolt's reader is not hardened, so a file is parsed only after its content hash matched the
+belongs to one Jolt version. The format tag is that version, it enters the cook key of the sources with
+`"collision"`, and the loader rejects any other tag with a message that asks for a re-cook. Jolt's reader is not hardened, so a file is parsed only after its content hash matched the
 manifest. Tier 2 can still read triangles back through the shape interface.
 
-Jolt stays private: `physics::cookCollider(const ColliderSource&)` returns the bytes and `tools/cooker`
-links `kagami::physics`. The build is single-threaded per source and must be byte-identical across runs.
+Jolt stays private: `physics::cookMeshCollider` and `cookHullCollider` return the bytes and `tools/cooker`
+links `kagami::physics`. The cooker logs the derived GUID of each collider for authors. The build is single-threaded per source and must be byte-identical across runs.
 
-**Rejected while cooking**: non-finite vertices; no triangle left after removing degenerate ones; a hull
+**Rejected while cooking**: vertices that are not finite or lie beyond 10 km; no triangle left after removing degenerate ones; a hull
 whose points are coplanar or thinner than 1 mm; a hull source above 65,536 points (a hull itself holds
 at most 256 vertices, and the cooker reports the hull's error against its source points); more than 32
 material slots in one mesh (Jolt's limit).
@@ -129,13 +128,17 @@ edit outside the journal. A changed collider applies when the scene is loaded ag
 
 A snapshot lists the GUID and content hash of every collider and material its registry names. Restoring
 against other content fails before Jolt reads anything, so a stale `.krpl` reports the asset instead of a
-diverging hash.
+diverging hash. An asset that only a later journaled command names is not in that list; if it changed, the
+replay reports a diverging hash.
 
 **Scale.** `shapeScale` wraps the shape in a `ScaledShape` with the entity's offset. Rejected at the
-boundary: a zero, negative or non-finite component, a component outside [1e-3, 1e3], and any scale the
-shape does not support (`Shape::IsValidScale`), such as a compound that would shear. Primitives take no
-scale: a sphere has a radius. Mesh colliders are for static and kinematic bodies; `Dynamic` with a mesh,
-or a mesh as a `Sensor` on a moving body, is an error.
+boundary: a zero, negative or non-finite component, a component outside [1e-3, 1e3], and a scaled size
+outside [1 mm, 10 km] along any axis. Node transforms are baked into the hulls of a compound, so no scale can
+shear it. Primitives take no scale: a sphere has a radius.
+
+**Mesh colliders** are for static and kinematic solid bodies. `Dynamic` with a mesh is an error, and so is a
+mesh `Sensor`: a mesh is a surface without an inside, so a body within it would not be reported. Jolt has no
+mesh-against-mesh test; `World::overlaps` of a mesh body skips other mesh bodies.
 
 ### 3.4 Materials
 
@@ -294,7 +297,7 @@ entity arguments. Layout tools use a cooked collider's bounds as the extent of i
 - `components.json`: each milestone that adds fields bumps the version once; the migrations only fill
   defaults.
 - `cooked.json`: `AssetType::Collider` and `AssetType::PhysicsMaterial`, with P1.
-- `.krpl`: a new version with P0 (bodies), P2 (events), P3 (inner bodies) and P4 (constraints). Old
+- `.krpl`: a new version with P0 (bodies), P1 (the collision assets of the start snapshot), P2 (events), P3 (inner bodies) and P4 (constraints). Old
   sessions ask for a re-record, as before.
 
 ## 9. Gates
@@ -304,7 +307,7 @@ CPU only; every preset builds without warnings, and ASan and TSan run with Jolt'
 | Gate | Test | Pass |
 | :--- | :--- | :--- |
 | P-cook | every collider kind, cooked twice and re-cooked | byte-identical; the second run hits the cache for all; each rejected input of §3.2–§3.3 fails with a message naming its source |
-| P-edge | a sphere (r 0.25 m) and a box roll and slide at 5 m/s over a flat floor of 2 × 64 × 64 triangles | vertical velocity stays below 1e-3 m/s *(calibrate)*, and matches a single box floor |
+| P-edge | a sphere (r 0.25 m) and a box roll and slide at 5 m/s over a flat floor of 2 × 64 × 64 triangles | vertical velocity stays below 0.087 m/s (5 m/s · sin 1°). Jolt keeps a contact normal within 1° of the face normal, so that is the bound of its correction. Measured: 0.018 m/s with edge removal, 0.134 m/s without, 2e-6 m/s on a single box floor |
 | P-ccd | a 0.1 m sphere at 50 m/s against a 0.05 m mesh wall, 64 offsets and angles | no tunnelling with `Linear`; the same scene tunnels with `Discrete` |
 | P-events | crates, sensors, sleepers, teleports, removals, compound and mesh contacts | event buffers identical on 0, 1 and 4 workers and across rollback; no `Exit` when a body falls asleep; exactly one `Exit` for a removed one |
 | P-character | sensors, moving bodies, two characters meeting, crouching under a beam, facing | enter and exit events arrive; characters do not interpenetrate more than 2 cm; the capsule grows only once there is room |

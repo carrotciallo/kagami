@@ -22,10 +22,6 @@
 namespace kagami::runtime {
 namespace {
 
-[[nodiscard]] Hash128 hashOf(const cooked::ManifestEntry& entry) {
-    return {.high = entry.contentHash[0], .low = entry.contentHash[1]};
-}
-
 [[nodiscard]] Result<std::filesystem::file_time_type>
 modifiedTime(const std::filesystem::path& path) {
     std::error_code error;
@@ -72,32 +68,13 @@ Result<AssetLibrary> AssetLibrary::open(std::filesystem::path directory) {
     return library;
 }
 
-Result<std::vector<std::byte>> AssetLibrary::readArtifact(const cooked::ManifestEntry& entry,
-                                                          cooked::AssetType type) const {
-    const std::string_view name = Manifest::nameOf(entry);
-    if (entry.type != type) {
-        return makeError(ErrorCode::InvalidArgument, std::format("asset {} ({}) has the wrong type",
-                                                                 toString(entry.guid), name));
-    }
-    auto bytes = platform::readFile(directory_ / Manifest::pathOf(entry));
-    if (!bytes) {
-        return std::unexpected(bytes.error());
-    }
-    if (bytes->size() != entry.size || hash128(*bytes) != hashOf(entry)) {
-        return makeError(ErrorCode::Io,
-                         std::format("asset {} ({}) does not match its manifest hash",
-                                     toString(entry.guid), name));
-    }
-    return bytes;
-}
-
 Result<renderer::ImageId> AssetLibrary::uploadImage(renderer::Renderer& renderer, const Guid& guid,
                                                     bool stream) {
     const cooked::ManifestEntry* entry = manifest_.find(guid);
     if (entry == nullptr) {
         return makeError(ErrorCode::NotFound, "texture not in the manifest: " + toString(guid));
     }
-    if (const auto it = images_.find(hashOf(*entry)); it != images_.end()) {
+    if (const auto it = images_.find(Manifest::hashOf(*entry)); it != images_.end()) {
         return it->second;
     }
     if (stream && reader_) {
@@ -105,10 +82,10 @@ Result<renderer::ImageId> AssetLibrary::uploadImage(renderer::Renderer& renderer
         if (!id) {
             return std::unexpected(id.error());
         }
-        images_.emplace(hashOf(*entry), *id);
+        images_.emplace(Manifest::hashOf(*entry), *id);
         return *id;
     }
-    auto bytes = readArtifact(*entry, cooked::AssetType::Texture);
+    auto bytes = readArtifact(directory_, *entry, cooked::AssetType::Texture);
     if (!bytes) {
         return std::unexpected(bytes.error());
     }
@@ -124,7 +101,7 @@ Result<renderer::ImageId> AssetLibrary::uploadImage(renderer::Renderer& renderer
     if (!id) {
         return std::unexpected(id.error());
     }
-    images_.emplace(hashOf(*entry), *id);
+    images_.emplace(Manifest::hashOf(*entry), *id);
     return *id;
 }
 
@@ -136,7 +113,7 @@ Result<renderer::ImageId> AssetLibrary::loadImage(renderer::Renderer& renderer, 
     if (!id) {
         return std::unexpected(id.error());
     }
-    textures_.emplace(guid, Texture{.hash = hashOf(*manifest_.find(guid)), .image = *id});
+    textures_.emplace(guid, Texture{.hash = Manifest::hashOf(*manifest_.find(guid)), .image = *id});
     return *id;
 }
 
@@ -154,7 +131,7 @@ Result<LightProfileAsset> AssetLibrary::loadLightProfile(renderer::Renderer& ren
     if (entry == nullptr) {
         return makeError(ErrorCode::NotFound, "IES profile not in the manifest: " + toString(guid));
     }
-    auto bytes = readArtifact(*entry, cooked::AssetType::LightProfile);
+    auto bytes = readArtifact(directory_, *entry, cooked::AssetType::LightProfile);
     if (!bytes) {
         return std::unexpected(bytes.error());
     }
@@ -264,7 +241,7 @@ AssetLibrary::uploadMaterials(renderer::Renderer& renderer,
 
 Result<renderer::MeshId> AssetLibrary::loadMesh(renderer::Renderer& renderer,
                                                 const cooked::ManifestEntry& entry) {
-    auto bytes = readArtifact(entry, cooked::AssetType::Mesh);
+    auto bytes = readArtifact(directory_, entry, cooked::AssetType::Mesh);
     if (!bytes) {
         return std::unexpected(bytes.error());
     }
@@ -299,7 +276,7 @@ Result<AssetPart> AssetLibrary::uploadPart(renderer::Renderer& renderer, const c
         return makeError(ErrorCode::InvalidArgument,
                          std::format("model {} references a missing mesh or material", modelName));
     }
-    const Hash128 meshHash = hashOf(*entry);
+    const Hash128 meshHash = Manifest::hashOf(*entry);
     auto meshId = meshes_.find(meshHash);
     if (meshId == meshes_.end()) {
         auto added = loadMesh(renderer, *entry);
@@ -313,7 +290,7 @@ Result<AssetPart> AssetLibrary::uploadPart(renderer::Renderer& renderer, const c
 
 Result<Asset> AssetLibrary::upload(renderer::Renderer& renderer,
                                    const cooked::ManifestEntry& model) {
-    auto bytes = readArtifact(model, cooked::AssetType::Model);
+    auto bytes = readArtifact(directory_, model, cooked::AssetType::Model);
     if (!bytes) {
         return std::unexpected(bytes.error());
     }
@@ -381,7 +358,7 @@ Result<Registry> AssetLibrary::loadScene(renderer::Renderer& renderer, const Gui
     if (entry == nullptr) {
         return makeError(ErrorCode::NotFound, "scene not in the manifest: " + toString(scene));
     }
-    auto bytes = readArtifact(*entry, cooked::AssetType::Scene);
+    auto bytes = readArtifact(directory_, *entry, cooked::AssetType::Scene);
     if (!bytes) {
         return std::unexpected(bytes.error());
     }
@@ -406,6 +383,9 @@ Result<Registry> AssetLibrary::loadScene(renderer::Renderer& renderer, const Gui
         case cooked::AssetType::Texture:
             loaded = loadImage(renderer, guid).transform([](renderer::ImageId) {});
             break;
+        case cooked::AssetType::Collider:
+        case cooked::AssetType::PhysicsMaterial:
+            break; // CollisionLibrary loads them when the World is created.
         case cooked::AssetType::Mesh:
         case cooked::AssetType::Scene:
             loaded = makeError(ErrorCode::InvalidArgument,
@@ -450,7 +430,7 @@ Result<std::uint32_t> AssetLibrary::reload(renderer::Renderer& renderer) {
     std::vector<std::pair<Guid, Texture>> textures;
     for (const auto& [guid, texture] : textures_) {
         const cooked::ManifestEntry* entry = manifest_.find(guid);
-        if (entry == nullptr || hashOf(*entry) == texture.hash) {
+        if (entry == nullptr || Manifest::hashOf(*entry) == texture.hash) {
             continue; // Removed from the cook (kept as is) or unchanged.
         }
         auto replacement = uploadImage(renderer, guid, false);
@@ -458,7 +438,8 @@ Result<std::uint32_t> AssetLibrary::reload(renderer::Renderer& renderer) {
             manifest_ = std::move(previousManifest);
             return std::unexpected(replacement.error());
         }
-        textures.emplace_back(guid, Texture{.hash = hashOf(*entry), .image = *replacement});
+        textures.emplace_back(guid,
+                              Texture{.hash = Manifest::hashOf(*entry), .image = *replacement});
     }
     std::vector<std::pair<std::size_t, Asset>> replacements;
     for (std::size_t i = 0; i < assets_.size(); ++i) {
