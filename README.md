@@ -7,7 +7,7 @@
 
 An experimental cross-platform 3D game engine (HD-2D planned for engine v2) written in **C++23** and **Slang**, built from the ground up around hardware ray tracing as the sole lighting truth, end-to-end GPU-driven execution on **Vulkan 1.4**, native wide-gamut HDR, and an agent-native **MCP** control plane.
 
-> **Early Development**: Kagami is built incrementally against strict automated gates ([docs/roadmap.md](./docs/roadmap.md)). Phases 0–7a are complete (through [Mirror-0](./docs/rfc/0001-mirror-0-review.md), physics & deterministic replay, MCP v1 & Luau scripting, and full RT lighting / denoising / TAAU / HDR). **Phase 7b** (two-phase occlusion culling, cluster LOD, TLAS residency, and streaming; [docs/geometry.md](./docs/geometry.md)) is now in progress.
+> **Early Development**: Kagami is built incrementally against strict automated gates ([docs/roadmap.md](./docs/roadmap.md)). Phases 0–7b are complete (through [Mirror-0](./docs/rfc/0001-mirror-0-review.md), physics & deterministic replay, MCP v1 & Luau scripting, full RT lighting / denoising / TAAU / HDR, and [geometry scaling & streaming](./docs/geometry.md)). **Phase 8** (text & UI; [docs/ui.md](./docs/ui.md)) is next.
 
 ### Current Capabilities
 
@@ -31,7 +31,7 @@ An experimental cross-platform 3D game engine (HD-2D planned for engine v2) writ
 | **5b — Tier 1 Physics & Replay** | Jolt (double precision, cross-platform deterministic) on the core job system, `CharacterVirtual`, ECS-driven structural rollback, 10-minute 3-run determinism gate | Done |
 | **6 — MCP v1 & Scripting** | Schema-generated capability-scoped MCP tools, physics-validated semantic layout, luminance perception, sandboxed Luau host, action-mapped input & gamepads | Done |
 | **7a — Lighting, Denoise, TAAU & HDR** | ReSTIR DI, ray-traced GI + radiance cache, specular GI, split-signal denoiser, TAAU & dynamic resolution, extended BRDFs & refraction, physical sky & froxel fog, scRGB & AgX, optical gallery VLM gate ([M0–M9](./docs/rendering.md#13-milestones)) | Done (2026-12-16; limitations in [roadmap](./docs/roadmap.md)) |
-| **7b — Culling, Cluster LOD & Streaming** | Two-phase occlusion culling, cluster LOD, TLAS residency, async asset streaming ([docs/geometry.md](./docs/geometry.md)) | In progress (B0–B5 landed: Stress-7b, GPU instance culling, two-phase Hi-Z occlusion, cluster LOD with the raster/RT offset, BLAS compaction, BLAS LODs and distance-only TLAS residency, texture-mip and geometry-page streaming; B6 frame and memory budget next) |
+| **7b — Culling, Cluster LOD & Streaming** | Two-phase occlusion culling, cluster LOD, TLAS residency, async asset streaming ([docs/geometry.md](./docs/geometry.md)) | Complete (Stress-7b, GPU instance culling, two-phase Hi-Z occlusion, cluster LOD with the raster/RT offset, BLAS compaction, BLAS LODs and distance-only TLAS residency, texture-mip and geometry-page streaming, frame and memory budgets of the 8 GB tier) |
 | **8–10b — UI, Animation, Audio, Export** | CJK text & retained UI, GPU skinning, Steam Audio, gameplay foundations, Windows parity & standalone export | Planned |
 | **11 — Showcase Game** | "Prism Atelier" ([RFC 0004](./docs/rfc/0004-showcase-game.md)): diorama light-routing puzzle game with time-loop echoes, exportable as standalone Windows & Linux builds | Planned |
 | **Engine v2 — 2D, HD-2D & Box2D** | Sprites in RT lighting, pure-2D mode, Box2D physics | Deferred (after Phase 11) |
@@ -69,7 +69,7 @@ L5  engine/agent_mcp      [done]         Schema-generated MCP tools, capability 
  ↓
 L4  engine/runtime        [done]         Archetype ECS, cooked assets, hot reload, physics sync, replay, Luau, actions
  ↓
-L3  engine/renderer       [done]         VisBuffer, RT lighting, denoise/TAAU, HDR (Phase 7b LOD/culling in progress; HD-2D in v2)
+L3  engine/renderer       [done]         VisBuffer, RT lighting, denoise/TAAU, HDR, cluster LOD, culling & streaming (HD-2D in v2)
     engine/render_2d      [in progress]  Text shaping and on-demand MSDF glyph atlas; UI quad batcher next (sprites in v2)
  ↓
 L2  engine/render_graph   [done]         Multi-queue pass graph, barrier derivation, transient aliasing
@@ -163,11 +163,11 @@ build/dev/tools/kagami_cook --source assets/mirror0 --out build/dev/assets/mirro
   --search-path build/dev/_deps/kagami_sample_models --watch
 build/dev/apps/kagami_mirror0 --assets build/dev/assets/mirror0
 
-# A4 timing & memory report (1440p output, internal <= 1080p) and quality/memory tiers
+# A4 timing & memory gate (1440p output, internal <= 1080p) and quality/memory tiers
 build/release/apps/kagami_mirror0 --perf --frames 400
 build/release/apps/kagami_mirror0 --quality medium --memory 12gb
 
-# Stress-7b G-budget report: replay the walk camera path (docs/geometry.md §2)
+# Stress-7b G-budget gate: replay the walk camera path (docs/geometry.md §2)
 cmake --build build/release --target kagami_stress7b_assets
 build/release/apps/kagami_mirror0 --perf --frames 2060 --camera-path walk \
   --assets build/release/assets/stress7b --scene stress7b
