@@ -334,7 +334,7 @@ struct Renderer::Impl {
 
     std::vector<PendingBuffer> pendingBuffers;
     std::vector<PendingImage> pendingImages;
-    TextureStreaming streaming;
+    ResidencyState streaming;
     /// One BLAS LOD of a mesh.
     struct BlasRef {
         MeshId mesh;
@@ -354,16 +354,7 @@ struct Renderer::Impl {
         rhi::AccelerationStructureHandle source;
     };
     std::vector<Compaction> compactions;
-    /// TLAS residency of frame.instances[i] (docs/geometry.md §5.1), kept while the instance at
-    /// that index keeps its entity and mesh.
-    struct RtTier {
-        std::uint64_t key =
-            ~std::uint64_t{0}; ///< entity << 32 | mesh index; none matches the default.
-        std::uint32_t lod = 0;
-        bool resident = true;
-        std::uint32_t held = 0; ///< Frames since the tier last changed.
-    };
-    std::vector<RtTier> rtTiers;
+    std::vector<RtTier> rtTiers; ///< Of frame.instances[i].
     /// compact_blas copies: (source, compacted) graph ids, in compactions order.
     std::vector<std::pair<rg::AccelerationStructureId, rg::AccelerationStructureId>>
         scratchCompactCopies;
@@ -384,9 +375,10 @@ struct Renderer::Impl {
     std::vector<gpu::MaterialRecord> scratchMaterials;
     std::vector<gpu::MaterialExtension> scratchMaterialExtensions;
     std::vector<gpu::LightRecord> scratchLights;
-    std::vector<TextureStreaming::FitItem> scratchFitItems;    ///< updateStreaming
-    std::vector<TextureStreaming::FitItem> scratchFitRequests; ///< updateStreaming
-    std::vector<std::uint8_t> scratchStaleImages;              ///< updateStreaming
+    std::vector<ResidencyState::FitItem> scratchFitItems;    ///< updateStreaming
+    std::vector<ResidencyState::FitItem> scratchFitRequests; ///< updateStreaming
+    std::vector<ResidencyState::PageItem> scratchPageItems;  ///< updateMeshStreaming
+    std::vector<std::uint8_t> scratchStaleImages;            ///< updateStreaming
     /// Particles of a real-time frame, back to front (docs/rendering.md §9.3).
     std::vector<gpu::ParticleRecord> scratchParticles;
     std::vector<gpu::DecalRecord> scratchDecals;
@@ -609,7 +601,8 @@ struct Renderer::Impl {
     /// After a submitted frame: pending BLAS become Built and queue for compaction; compaction
     /// sources are destroyed.
     void commitBlas();
-    /// Releases a queued image upload's staging and the image a resize replaces.
+    /// Releases a queued upload's staging and the buffer or image a resize replaces.
+    void releasePendingBuffer(const PendingBuffer& pending);
     void releasePendingImage(const PendingImage& pending);
     /// Releases every queued upload: after the frame that ran them, or unused with the renderer.
     void releaseUploads();
@@ -617,6 +610,11 @@ struct Renderer::Impl {
     /// levels of streamed images into the Textures budget, resizes images whose levels arrived
     /// or must go, and refreshes the residency requests. Runs before writeScene().
     void updateStreaming(const FrameDesc& frame, std::uint32_t slotIndex);
+    /// mesh_streaming.cpp (docs/geometry.md §6.2): the same for fine pages and the Geometry
+    /// budget, from the needs traceLod() noted last frame. Appends its requests.
+    void updateMeshStreaming(bool converge);
+    /// Moves a streamed mesh to a buffer with or without the fine page (mesh_streaming.cpp).
+    void resizeMesh(MeshId id, MeshResource& mesh, MeshPaging& page, bool fine);
     /// The feedback buffer's clear, before resolve.
     void declareTextureFeedback();
     /// Its copy to the frame slot's host buffer, after the last pass that writes it.
@@ -637,15 +635,18 @@ struct Renderer::Impl {
     /// this frame may still create.
     struct RtView {
         float lodScale = 0.0F;
+        float rasterScale = 0.0F; ///< The same over FrameDesc::lodPixels; 0 draws level 0.
         float nearPlane = 0.0F;
         float dropAngle = 0.0F;
         std::uint64_t budget = 0;
     };
     [[nodiscard]] RtView rtView(const FrameDesc& frame) const;
     /// The BLAS LOD frame.instances[index] traces this frame, or nullopt when it leaves the
-    /// TLAS. Creates and queues a coarser LOD's BLAS on first use, within `rt.budget`.
+    /// TLAS. Creates and queues a missing LOD's BLAS on first use, within `rt.budget`. Notes
+    /// whether the instance needs the mesh's fine page; `level0`: the raster draws level 0.
     [[nodiscard]] std::optional<std::uint32_t> traceLod(std::size_t index, const InstanceDesc& desc,
-                                                        MeshResource& mesh, bool pinned, RtView& rt,
+                                                        MeshResource& mesh, bool pinned,
+                                                        bool level0, RtView& rt,
                                                         const Vec3d& origin);
     /// Creates BLAS LOD `lod` of `mesh` (BlasState::Pending); the caller queues it.
     [[nodiscard]] Result<void> createBlas(MeshResource& mesh, std::uint32_t lod) const;
@@ -774,6 +775,11 @@ private:
 /// Hash of a frame's lightKey()s and its environment.
 [[nodiscard]] std::uint64_t lightingKey(std::span<const std::uint64_t> lightKeys,
                                         const EnvironmentDesc& environment);
+
+/// Layout of `mesh`'s buffer with or without the fine page (meshes.cpp).
+[[nodiscard]] MeshPlacement placeMesh(const MeshResource& mesh, bool fine);
+/// Points the mesh record and BLAS inputs at `mesh.buffer`, laid out as `at` (meshes.cpp).
+void bindMesh(const rhi::Device& device, MeshResource& mesh, const MeshPlacement& at, bool fine);
 
 /// Bindless storage slot of a graph texture.
 [[nodiscard]] inline std::uint32_t storageSlot(const rg::PassContext& context, rg::TextureId id) {

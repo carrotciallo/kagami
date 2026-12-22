@@ -82,6 +82,7 @@ TEST_CASE("the coarse page holds the coarse levels, terminal clusters and BLAS L
     CHECK(mesh.coarseMeshletTriangleCount > 0);
     CHECK(mesh.coarseMeshletTriangleCount * 4 < mesh.meshlets.triangles.size());
     CHECK(mesh.coarseVertexCount < mesh.vertices.size());
+    CHECK(mesh.streamable());
     for (std::size_t i = 0; i < mesh.clusters.size(); ++i) {
         const bool coarse =
             mesh.meshlets.meshlets[i].triangleOffset < mesh.coarseMeshletTriangleCount;
@@ -105,6 +106,7 @@ TEST_CASE("the coarse page holds the coarse levels, terminal clusters and BLAS L
 
 TEST_CASE("single-page meshes keep every stream in the coarse page") {
     const runtime::CookedMesh mesh = cookSphere(cooker::MeshPages::Single);
+    CHECK_FALSE(mesh.streamable());
     CHECK(mesh.coarseVertexCount == mesh.vertices.size());
     CHECK(mesh.coarseMeshletVertexCount == mesh.meshlets.vertices.size());
     CHECK(mesh.coarseMeshletTriangleCount == mesh.meshlets.triangles.size());

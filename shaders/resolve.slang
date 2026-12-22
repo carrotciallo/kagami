@@ -125,7 +125,8 @@ void resolveMain(uint3 id : SV_DispatchThreadID)
     static const float kLodOffsetScale = 2.0;
     InstanceRecord instance = frame.instances[vis.x];
     MeshRecord mesh = frame.meshes[instance.mesh];
-    float clusterError = mesh.clusterLods == nullptr ? 0.0 : mesh.clusterLods[vis.y >> kTriangleBits].error;
+    // A negative error marks a cluster the streaming clamp always draws (ClusterLod).
+    float clusterError = mesh.clusterLods == nullptr ? 0.0 : abs(mesh.clusterLods[vis.y >> kTriangleBits].error);
     float lodOffset = kLodOffsetScale * (clusterError + mesh.blasErrors[instance.blasLod]) *
                       maxScale(instance.objectToWorld);
     gStorageTextures[gParams.gbuffer.lodOffset][id.xy] = float4(lodOffset, 0.0, 0.0, 0.0);

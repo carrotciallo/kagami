@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-// Texture streaming of cooked assets (docs/geometry.md §6.3, §6.4): material textures register
-// their mip tail, and the renderer's residency requests are read level by level through
-// platform::AsyncReader into the staging memory the renderer hands out.
+// Streaming of cooked assets (docs/geometry.md §6.2-§6.4): material textures register their mip
+// tail and meshes their coarse page, and the renderer's residency requests, single levels and fine
+// pages, are read through platform::AsyncReader into the staging memory the renderer hands out.
 
 #include "texture_format.hpp"
 
 #include <kagami/core/log.hpp>
 #include <kagami/runtime/assets.hpp>
+#include <kagami/runtime/cooked_assets.hpp>
 #include <kagami/runtime/ktx2.hpp>
 
 #include <algorithm>
@@ -14,13 +15,26 @@
 #include <cstdint>
 #include <filesystem>
 #include <format>
+#include <optional>
 #include <span>
 #include <string>
 #include <system_error>
 #include <thread>
+#include <variant>
 #include <vector>
 
 namespace kagami::runtime {
+namespace {
+
+[[nodiscard]] std::string describe(const renderer::ResidencyRequest& request) {
+    if (const auto* page = std::get_if<renderer::MeshPage>(&request)) {
+        return std::format("the fine page of mesh {}", page->mesh.index());
+    }
+    const auto& level = std::get<renderer::ImageMip>(request);
+    return std::format("level {} of image {}", level.mip, level.image.index());
+}
+
+} // namespace
 
 Result<void> AssetLibrary::enableStreaming() {
     if (reader_) {
@@ -120,6 +134,63 @@ Result<renderer::ImageId> AssetLibrary::streamImage(renderer::Renderer& renderer
     return id;
 }
 
+Result<renderer::MeshId> AssetLibrary::streamMesh(renderer::Renderer& renderer,
+                                                  platform::AsyncReader& reader,
+                                                  const cooked::ManifestEntry& entry,
+                                                  const CookedMesh& mesh) {
+    auto file = reader.open(directory_ / Manifest::pathOf(entry));
+    if (!file) {
+        return std::unexpected(file.error());
+    }
+    const auto fine = [](const auto& all, std::uint32_t coarse) {
+        return static_cast<std::uint32_t>(all.size()) - coarse;
+    };
+    const std::vector<gpu::ClusterLod> lods = clusterLods(mesh);
+    std::vector<renderer::BlasLodData> blas = blasLods(mesh);
+    blas.front().indices = {}; // LOD1 comes with the fine page
+    auto id = renderer.addMesh(renderer::MeshData{
+        .vertices = std::span(mesh.vertices).first(mesh.coarseVertexCount),
+        .indices = {},
+        .meshlets = mesh.meshlets.meshlets,
+        .meshletVertices = std::span(mesh.meshlets.vertices).first(mesh.coarseMeshletVertexCount),
+        .meshletTriangles =
+            std::span(mesh.meshlets.triangles).first(mesh.coarseMeshletTriangleCount),
+        .clusterLods = lods,
+        .levelBegin = mesh.levelBegin,
+        .blasLods = blas,
+        .name = Manifest::nameOf(entry),
+        .finePage = renderer::FinePage{
+            .vertices = fine(mesh.vertices, mesh.coarseVertexCount),
+            .meshletVertices = fine(mesh.meshlets.vertices, mesh.coarseMeshletVertexCount),
+            .meshletTriangles = fine(mesh.meshlets.triangles, mesh.coarseMeshletTriangleCount),
+            .indices = fine(mesh.indices, 0),
+            .blasLod1Indices = mesh.blasLods.front().indexCount,
+            .boundsMin = mesh.boundsMin,
+            .boundsMax = mesh.boundsMax}});
+    if (!id) {
+        const Result<void> closed = reader.close(*file);
+        KAGAMI_ASSERT(closed.has_value(), "a file open() returned closes");
+        return id;
+    }
+    streamedMeshes_.emplace(*id, StreamedMesh{.file = *file, .offset = mesh.finePageOffset});
+    return id;
+}
+
+std::optional<AssetLibrary::FileRange>
+AssetLibrary::rangeOf(const renderer::ResidencyRequest& request) const {
+    if (const auto* page = std::get_if<renderer::MeshPage>(&request)) {
+        const auto mesh = streamedMeshes_.find(page->mesh);
+        return mesh != streamedMeshes_.end()
+                   ? std::optional(FileRange{mesh->second.file, mesh->second.offset})
+                   : std::nullopt;
+    }
+    const auto& level = std::get<renderer::ImageMip>(request);
+    const auto image = streamed_.find(level.image);
+    return image != streamed_.end()
+               ? std::optional(FileRange{image->second.file, image->second.offsets.at(level.mip)})
+               : std::nullopt;
+}
+
 Result<void> AssetLibrary::stream(renderer::Renderer& renderer) {
     if (!reader_) {
         return {};
@@ -131,11 +202,10 @@ Result<void> AssetLibrary::stream(renderer::Renderer& renderer) {
         KAGAMI_ASSERT(it != reads_.end(), "a completion of an unknown streaming read");
         const renderer::ResidencyRequest request = it->second;
         reads_.erase(it);
-        const bool filled = completion.bytes && *completion.bytes == request.bytes;
+        const bool filled = completion.bytes && *completion.bytes == renderer::bytesOf(request);
         if (!filled) {
-            // The renderer asks for the level again.
-            logWarn("texture streaming: reading level {} of image {} failed: {}", request.mip,
-                    request.image.index(),
+            // The renderer asks for it again.
+            logWarn("asset streaming: reading {} failed: {}", describe(request),
                     completion.bytes ? std::string("short read")
                                      : completion.bytes.error().message);
         }
@@ -145,8 +215,8 @@ Result<void> AssetLibrary::stream(renderer::Renderer& renderer) {
     const std::span<const renderer::ResidencyRequest> wanted = renderer.residencyRequests();
     scratchRequests_.assign(wanted.begin(), wanted.end()); // stagingFor edits the list
     for (const renderer::ResidencyRequest& request : scratchRequests_) {
-        const auto image = streamed_.find(request.image);
-        if (image == streamed_.end()) {
+        const std::optional<FileRange> range = rangeOf(request);
+        if (!range) {
             continue;
         }
         auto staging = renderer.stagingFor(request);
@@ -156,8 +226,7 @@ Result<void> AssetLibrary::stream(renderer::Renderer& renderer) {
             }
             return std::unexpected(staging.error());
         }
-        auto read =
-            reader.read(image->second.file, image->second.offsets.at(request.mip), *staging);
+        auto read = reader.read(range->file, range->offset, *staging);
         if (!read) {
             renderer.commitResidency(request, false);
             return std::unexpected(read.error());

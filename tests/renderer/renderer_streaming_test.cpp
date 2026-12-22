@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <cstring>
 #include <span>
+#include <variant>
 #include <vector>
 
 namespace kagami::test {
@@ -97,16 +98,17 @@ std::vector<std::uint32_t> serve(const RendererFixture& f, const Scene& s) {
     const std::vector<renderer::ResidencyRequest> requests(f.renderer->residencyRequests().begin(),
                                                            f.renderer->residencyRequests().end());
     for (const renderer::ResidencyRequest& request : requests) {
-        REQUIRE(request.image == s.image);
-        REQUIRE(request.bytes == s.levels.at(request.mip).size());
+        const auto& level = std::get<renderer::ImageMip>(request);
+        REQUIRE(level.image == s.image);
+        REQUIRE(level.bytes == s.levels.at(level.mip).size());
         auto staging = f.renderer->stagingFor(request);
         if (!staging) {
             REQUIRE((staging.error().code == ErrorCode::OutOfMemory));
             break;
         }
-        std::ranges::copy(s.levels.at(request.mip), staging->begin());
+        std::ranges::copy(s.levels.at(level.mip), staging->begin());
         f.renderer->commitResidency(request, true);
-        served.push_back(request.mip);
+        served.push_back(level.mip);
     }
     return served;
 }
@@ -125,8 +127,7 @@ std::vector<std::uint32_t> settle(const RendererFixture& f, const Scene& s,
         served.insert(served.end(), now.begin(), now.end());
         // Feedback reaches the CPU kFramesInFlight frames later.
         const auto stats = f.renderer->stats().textures;
-        if (i > 4 && stats.missingMips == 0 && f.renderer->residencyRequests().empty() &&
-            now.empty()) {
+        if (i > 4 && stats.missing == 0 && f.renderer->residencyRequests().empty() && now.empty()) {
             break;
         }
     }
@@ -155,7 +156,7 @@ TEST_CASE("B5: a streamed texture loads the levels its feedback asks for" *
         std::ranges::sort(served);
         CHECK(served == std::vector<std::uint32_t>{0, 1, 2});
         const auto stats = f.renderer->stats().textures;
-        CHECK(stats.missingMips == 0);
+        CHECK(stats.missing == 0);
         CHECK(stats.failedAllocations == 0);
         CHECK(stats.residentBytes == stats.wantedBytes);
         streamedDisplay =
@@ -195,7 +196,7 @@ TEST_CASE("B5: the Textures budget caps the streamed levels" *
     std::ranges::sort(served);
     CHECK(served == std::vector<std::uint32_t>{1, 2});
     const auto stats = f.renderer->stats().textures;
-    CHECK(stats.missingMips == 1);
+    CHECK(stats.missing == 1);
     CHECK(stats.residentBytes < stats.wantedBytes);
 }
 
@@ -217,7 +218,7 @@ TEST_CASE("B5: levels no feedback asks for are dropped after the hold" *
         frame.resetHistory = i == 0;
         unwrap(f.renderer->renderFrame(frame, {.extent = kExtent}), "renderFrame");
         CHECK(f.renderer->residencyRequests().empty());
-        evicted += f.renderer->stats().textures.evictedMips;
+        evicted += f.renderer->stats().textures.evicted;
         // The hold keeps every level for 120 frames.
         if (i < 100) {
             CHECK(evicted == 0);

@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <expected>
 #include <span>
 #include <unordered_map>
 #include <vector>
@@ -326,6 +327,57 @@ std::uint64_t lightingKey(std::span<const std::uint64_t> lightKeys,
     add(environment.mode);
     add(environment.radiance);
     return key;
+}
+
+Result<void> Renderer::Impl::uploadEmitterMeshes() {
+    if (!emitterTable.meshTableDirty) {
+        return {};
+    }
+    rhi::BufferHandle next{};
+    const std::span<const gpu::AliasEntry> entries(emitterTable.meshEntries);
+    if (!entries.empty()) {
+        const std::uint64_t size = entries.size_bytes();
+        auto target = device->createBuffer(
+            rhi::BufferDesc{.size = size,
+                            .usage = rhi::BufferUsage::Storage | rhi::BufferUsage::TransferDst,
+                            .location = rhi::MemoryLocation::Device,
+                            .category = rhi::MemoryCategory::Geometry,
+                            .debugName = "emitter_mesh_table"});
+        if (!target) {
+            return std::unexpected(target.error());
+        }
+        // Already in a frame: do not use createStaging(), whose OOM fallback starts a frame.
+        auto staging =
+            device->createBuffer(rhi::BufferDesc{.size = size,
+                                                 .usage = rhi::BufferUsage::TransferSrc,
+                                                 .location = rhi::MemoryLocation::Upload,
+                                                 .category = rhi::MemoryCategory::Staging,
+                                                 .debugName = "emitter_mesh_table_staging"});
+        if (!staging) {
+            device->destroyBuffer(*target);
+            return std::unexpected(staging.error());
+        }
+        std::ranges::copy(std::as_bytes(entries), device->mappedBytes(*staging).begin());
+        pendingBuffers.push_back(
+            PendingBuffer{.staging = *staging,
+                          .target = *target,
+                          .regions = {PendingBuffer::Region{.from = *staging, .size = size}},
+                          .blasInput = false});
+        next = *target;
+    }
+    // A failed frame can leave the prior table queued, but not yet submitted.
+    if (emitterTable.meshTable.isValid()) {
+        const auto prior =
+            std::ranges::find(pendingBuffers, emitterTable.meshTable, &PendingBuffer::target);
+        if (prior != pendingBuffers.end()) {
+            releasePendingBuffer(*prior);
+            pendingBuffers.erase(prior);
+        }
+        device->destroyBuffer(emitterTable.meshTable);
+    }
+    emitterTable.meshTable = next;
+    emitterTable.meshTableDirty = false;
+    return {};
 }
 
 } // namespace kagami::renderer

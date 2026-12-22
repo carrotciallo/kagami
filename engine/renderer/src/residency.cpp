@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // TLAS residency (docs/geometry.md §5.1): per instance, the BLAS LOD its rays hit, or its absence
-// from the TLAS, from its distance and size alone. Coarser BLAS LODs are created on first use.
+// from the TLAS, from its distance and size alone. BLAS LODs beyond the mesh's first are created on
+// first use.
 
 #include "renderer_impl.hpp"
 
+#include <kagami/core/assert.hpp>
 #include <kagami/core/math.hpp>
 
 #include <algorithm>
@@ -34,25 +36,69 @@ constexpr std::uint64_t kBlasLodTrianglesPerFrame = std::uint64_t{1} << 14U;
     return std::max({std::abs(s.x), std::abs(s.y), std::abs(s.z)});
 }
 
+/// The coarsest LOD whose error, `scale` pixels per meter at 1 m, projects to at most the threshold
+/// at the `nearest` distance. Errors grow with the LOD (addMesh), so the first that fails ends the
+/// search.
+[[nodiscard]] std::uint32_t coarsestLod(const MeshResource& mesh, float scale, float nearest,
+                                        std::uint32_t current) {
+    std::uint32_t lod = 0;
+    for (std::uint32_t j = 1; j < mesh.blasLodCount; ++j) {
+        const float margin = j > current ? kHysteresis : 1.0F;
+        if (mesh.blas.at(j).error * scale * margin > nearest) {
+            break;
+        }
+        lod = j;
+    }
+    return lod;
+}
+
+/// `lod`, or without its structure: coarsening waits at the `current` LOD, refining takes the next
+/// finer one that exists, and after its fine page left a mesh takes the next coarser one. A mesh
+/// always has its LOD0, or without the fine page the finest LOD of the coarse one.
+[[nodiscard]] std::uint32_t existingLod(const MeshResource& mesh, std::uint32_t lod,
+                                        std::uint32_t current) {
+    const auto exists = [&mesh](std::uint32_t j) {
+        return mesh.blas.at(j).state != BlasState::Absent;
+    };
+    if (exists(lod)) {
+        return lod;
+    }
+    if (lod > current && exists(current)) {
+        return current;
+    }
+    for (std::uint32_t j = lod; j > 0; --j) {
+        if (exists(j - 1)) {
+            return j - 1;
+        }
+    }
+    while (!exists(lod)) {
+        ++lod;
+        KAGAMI_ASSERT(lod < mesh.blasLodCount, "a mesh without a BLAS");
+    }
+    return lod;
+}
+
 } // namespace
 
 Renderer::Impl::RtView Renderer::Impl::rtView(const FrameDesc& frame) const {
-    // The reference traces LOD0, the surface it rasterizes.
-    if (frame.rtLodPixels <= 0.0F || frame.accumulation == Accumulation::Converge) {
-        return {};
-    }
-    // The allocated extent, so that dynamic resolution never changes a tier.
-    return RtView{.lodScale =
-                      static_cast<float>(allocExtent.height) /
-                      (2.0F * std::tan(0.5F * frame.camera.verticalFov) * frame.rtLodPixels),
+    // The allocated extent, so that dynamic resolution never changes a tier. The reference
+    // rasterizes and traces LOD0.
+    const float pixels =
+        static_cast<float>(allocExtent.height) / (2.0F * std::tan(0.5F * frame.camera.verticalFov));
+    const auto scale = [&](float threshold) {
+        return threshold > 0.0F && frame.accumulation != Accumulation::Converge ? pixels / threshold
+                                                                                : 0.0F;
+    };
+    return RtView{.lodScale = scale(frame.rtLodPixels),
+                  .rasterScale = scale(frame.lodPixels),
                   .nearPlane = frame.camera.nearPlane,
                   .dropAngle = frame.rtDropAngle,
                   .budget = kBlasLodTrianglesPerFrame};
 }
 
 std::optional<std::uint32_t> Renderer::Impl::traceLod(std::size_t index, const InstanceDesc& desc,
-                                                      MeshResource& mesh, bool pinned, RtView& rt,
-                                                      const Vec3d& origin) {
+                                                      MeshResource& mesh, bool pinned, bool level0,
+                                                      RtView& rt, const Vec3d& origin) {
     if (rtTiers.size() <= index) {
         rtTiers.resize(index + 1);
     }
@@ -64,7 +110,8 @@ std::optional<std::uint32_t> Renderer::Impl::traceLod(std::size_t index, const I
     tier.held = std::min(tier.held + 1, kMinHold);
     const float scale = maxScale(desc.current.scale);
     const float radius = mesh.record.boundsRadius * scale;
-    if (rt.lodScale == 0.0F || pinned || radius >= kPinnedRadius) {
+    pinned = pinned || rt.lodScale == 0.0F || radius >= kPinnedRadius;
+    if (pinned && !mesh.paging) {
         tier = RtTier{.key = key, .held = tier.held};
         return 0;
     }
@@ -77,24 +124,26 @@ std::optional<std::uint32_t> Renderer::Impl::traceLod(std::size_t index, const I
 
     // Drop: the bounding sphere's angular radius.
     const float angle = radius / std::max(distance, rt.nearPlane);
-    bool resident = angle * (tier.resident ? kHysteresis : 1.0F) >= rt.dropAngle;
+    bool resident = pinned || angle * (tier.resident ? kHysteresis : 1.0F) >= rt.dropAngle;
     if (!resident && tier.resident && tier.held < kMinHold) {
         resident = true;
     }
-    // LOD: the coarsest whose error projects to at most the threshold at the nearest distance.
-    // Errors grow with the LOD (addMesh), so the first that fails ends the search.
     const float nearest = std::max(distance - radius, rt.nearPlane);
-    std::uint32_t lod = 0;
-    for (std::uint32_t j = 1; j < mesh.blasLodCount; ++j) {
-        const float margin = j > tier.lod ? kHysteresis : 1.0F;
-        if (scale * mesh.blas[j].error * rt.lodScale * margin > nearest) {
-            break;
-        }
-        lod = j;
-    }
+    std::uint32_t lod = pinned ? 0 : coarsestLod(mesh, scale * rt.lodScale, nearest, tier.lod);
     if (lod > tier.lod && tier.held < kMinHold) {
         lod = tier.lod;
     }
+    if (mesh.paging) {
+        // docs/geometry.md §6.2: the raster cut needs the fine page while the parent of some fine
+        // cluster can project to more than the threshold, wherever the camera looks.
+        const float cut = std::max(distance - (mesh.paging->fineRadius * scale), rt.nearPlane);
+        const bool raster = level0 || rt.rasterScale == 0.0F ||
+                            mesh.paging->maxFineParentError * scale * rt.rasterScale > cut;
+        if (raster || (resident && lod < kFineBlasLods)) {
+            mesh.paging->need = std::max(mesh.paging->need, angle);
+        }
+    }
+    lod = std::max(lod, mesh.finestBlas());
     if (mesh.blas[lod].state == BlasState::Absent && rt.budget > 0) {
         // Created now, built by this frame before its TLAS.
         rt.budget -= std::min<std::uint64_t>(rt.budget, mesh.blas[lod].triangles.triangleCount);
@@ -102,11 +151,7 @@ std::optional<std::uint32_t> Renderer::Impl::traceLod(std::size_t index, const I
             pendingBlas.push_back(BlasRef{.mesh = desc.mesh, .lod = lod});
         }
     }
-    // Without the wanted structure, coarsening waits and refining takes the next finer one that
-    // exists (LOD0 always does).
-    while (mesh.blas[lod].state == BlasState::Absent) {
-        lod = lod > tier.lod ? tier.lod : lod - 1;
-    }
+    lod = existingLod(mesh, lod, tier.lod);
     if (lod != tier.lod) {
         tier.lod = lod;
         tier.held = 0;

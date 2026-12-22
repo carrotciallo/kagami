@@ -262,6 +262,35 @@ AssetLibrary::uploadMaterials(renderer::Renderer& renderer,
     return uploaded;
 }
 
+Result<renderer::MeshId> AssetLibrary::loadMesh(renderer::Renderer& renderer,
+                                                const cooked::ManifestEntry& entry) {
+    auto bytes = readArtifact(entry, cooked::AssetType::Mesh);
+    if (!bytes) {
+        return std::unexpected(bytes.error());
+    }
+    auto mesh = readCookedMesh(*bytes);
+    if (!mesh) {
+        return std::unexpected(mesh.error());
+    }
+    if (reader_ && mesh->streamable()) {
+        return streamMesh(renderer, *reader_, entry, *mesh);
+    }
+    // Every cluster level; the VisBuffer selects the cut (docs/geometry.md §4.3).
+    const std::vector<gpu::ClusterLod> lods = clusterLods(*mesh);
+    // BLAS LOD1..3 (docs/geometry.md §3.2); the renderer builds each on first use.
+    const std::vector<renderer::BlasLodData> blas = blasLods(*mesh);
+    return renderer.addMesh(renderer::MeshData{.vertices = mesh->vertices,
+                                               .indices = mesh->indices,
+                                               .meshlets = mesh->meshlets.meshlets,
+                                               .meshletVertices = mesh->meshlets.vertices,
+                                               .meshletTriangles = mesh->meshlets.triangles,
+                                               .clusterLods = lods,
+                                               .levelBegin = mesh->levelBegin,
+                                               .blasLods = blas,
+                                               .name = Manifest::nameOf(entry),
+                                               .finePage = std::nullopt});
+}
+
 Result<AssetPart> AssetLibrary::uploadPart(renderer::Renderer& renderer, const cooked::Part& part,
                                            std::span<const renderer::MaterialId> materials,
                                            std::string_view modelName) {
@@ -273,28 +302,7 @@ Result<AssetPart> AssetLibrary::uploadPart(renderer::Renderer& renderer, const c
     const Hash128 meshHash = hashOf(*entry);
     auto meshId = meshes_.find(meshHash);
     if (meshId == meshes_.end()) {
-        auto meshBytes = readArtifact(*entry, cooked::AssetType::Mesh);
-        if (!meshBytes) {
-            return std::unexpected(meshBytes.error());
-        }
-        auto mesh = readCookedMesh(*meshBytes);
-        if (!mesh) {
-            return std::unexpected(mesh.error());
-        }
-        // Every cluster level; the VisBuffer selects the cut (docs/geometry.md §4.3).
-        const std::vector<gpu::ClusterLod> lods = clusterLods(*mesh);
-        // BLAS LOD1..3 (docs/geometry.md §3.2); the renderer builds each on first use.
-        const std::vector<renderer::BlasLodData> blas = blasLods(*mesh);
-        auto added =
-            renderer.addMesh(renderer::MeshData{.vertices = mesh->vertices,
-                                                .indices = mesh->indices,
-                                                .meshlets = mesh->meshlets.meshlets,
-                                                .meshletVertices = mesh->meshlets.vertices,
-                                                .meshletTriangles = mesh->meshlets.triangles,
-                                                .clusterLods = lods,
-                                                .levelBegin = mesh->levelBegin,
-                                                .blasLods = blas,
-                                                .name = Manifest::nameOf(*entry)});
+        auto added = loadMesh(renderer, *entry);
         if (!added) {
             return std::unexpected(added.error());
         }
