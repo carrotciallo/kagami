@@ -100,8 +100,8 @@ void Renderer::Impl::updateMeshStreaming(bool converge) {
         collectWanted(*this, id, page, converge, now, totals);
     });
     streaming.geometry.residentBytes = totals.resident;
-    const std::uint64_t available = streamingRoom(*device, rhi::MemoryCategory::Geometry,
-                                                  streaming.retiringMeshes, totals.resident);
+    const std::uint64_t available =
+        streamingRoom(*device, rhi::MemoryCategory::Geometry, totals.resident);
     std::uint64_t total = totals.coarse;
     std::ranges::stable_sort(items, std::ranges::greater{}, &ResidencyState::PageItem::priority);
     std::erase_if(items, [&](const ResidencyState::PageItem& item) {
@@ -179,7 +179,6 @@ void Renderer::Impl::resizeMesh(MeshId id, MeshResource& mesh, MeshPaging& page,
         }
         ++streaming.geometry.evicted;
     }
-    streaming.retiringMeshes.emplace_back(device->frameIndex(), from.size);
     pendingBuffers.push_back(std::move(pending));
     mesh.buffer = *buffer;
     page.resident = fine;

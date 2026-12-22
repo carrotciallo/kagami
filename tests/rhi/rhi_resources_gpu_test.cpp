@@ -136,11 +136,11 @@ TEST_CASE("memory budgets refuse over-budget allocations and retirement refunds 
     auto budgets = rhi::kDefaultMemoryBudgets;
     budgets[static_cast<std::size_t>(rhi::MemoryCategory::Staging)] = std::uint64_t{1} << 20U;
     auto device = test::createDevice(rhi::DeviceDesc{.memoryBudgets = budgets});
-    const auto stagingUsed = [&] {
+    const auto staging = [&] {
         return device->memoryStats()
-            .categories[static_cast<std::size_t>(rhi::MemoryCategory::Staging)]
-            .used;
+            .categories[static_cast<std::size_t>(rhi::MemoryCategory::Staging)];
     };
+    const auto stagingUsed = [&] { return staging().used; };
     const std::uint64_t baseline = stagingUsed();
 
     const auto tooBig =
@@ -167,11 +167,13 @@ TEST_CASE("memory budgets refuse over-budget allocations and retirement refunds 
                     "submit");
     device->destroyBuffer(buffer);
     CHECK(stagingUsed() >= baseline + kSize); // retired, not yet destroyed
+    CHECK(staging().retiring == stagingUsed() - baseline);
     test::unwrap(device->wait(submitted), "wait");
     for (std::uint32_t i = 0; i < rhi::kFramesInFlight; ++i) {
         test::unwrap(device->beginFrame(), "beginFrame");
     }
     CHECK(stagingUsed() == baseline);
+    CHECK(staging().retiring == 0);
     const rhi::MemoryStats stats = device->memoryStats();
     CHECK(stats.deviceLocalBudget > 0);
     test::requireCleanValidation(*device);

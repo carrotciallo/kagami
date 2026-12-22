@@ -292,14 +292,11 @@ struct PendingImage {
 /// A streamed part stays resident until nothing needed it for this many frames.
 inline constexpr std::uint64_t kStreamingHoldFrames = 120;
 
-/// Replaced resources still charged to their category: device frame of the replacement, bytes.
-using RetiringBytes = std::vector<std::pair<std::uint64_t, std::uint64_t>>;
-
 /// What the streamed resources of `category`, now `streamedBytes`, may use (docs/geometry.md
 /// §6.1): the budget less the headroom and what else the category holds. Retiring bytes will be
 /// free: counting them would evict further parts for a few frames, which retire in turn.
 [[nodiscard]] std::uint64_t streamingRoom(const rhi::Device& device, rhi::MemoryCategory category,
-                                          RetiringBytes& retiring, std::uint64_t streamedBytes);
+                                          std::uint64_t streamedBytes);
 
 /// Whether a replacement of `bytes` fits beside everything in use, retiring resources included.
 [[nodiscard]] bool replacementFits(const rhi::Device& device, rhi::MemoryCategory category,
@@ -327,11 +324,6 @@ struct ResidencyState {
     GpuStats::Residency textures;
     GpuStats::Residency geometry;
     GpuStats::Residency accelerationStructures;
-    /// Images, mesh buffers and BLAS that streaming replaced or dropped, until their memory is
-    /// refunded.
-    RetiringBytes retiringImages;
-    RetiringBytes retiringMeshes;
-    RetiringBytes retiringBlas;
     /// What the fit left of the AccelerationStructures budget, for LODs first wanted this frame.
     std::uint64_t blasRoom = 0;
     /// A BLAS LOD the fit may keep or create (residency.cpp).

@@ -143,6 +143,7 @@ std::array<std::uint64_t, kQueueTypeCount> Device::Impl::retireFence() const {
 
 void Device::Impl::retire(RetiredObject object) {
     object.after = retireFence();
+    memoryRetiring.at(static_cast<std::size_t>(object.category)) += object.charged;
     retired.push_back(object);
 }
 
@@ -201,6 +202,7 @@ void Device::Impl::destroyRetired(RetiredObject& object) {
                 ...);
     }(std::make_index_sequence<std::variant_size_v<RetiredPayload>>{});
     KAGAMI_ASSERT(destroyed, "RetiredObject payload was valueless");
+    memoryRetiring.at(static_cast<std::size_t>(object.category)) -= object.charged;
     refund(object.category, object.charged);
 }
 

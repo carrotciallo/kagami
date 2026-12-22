@@ -449,11 +449,11 @@ AccelerationStructures. TransientTargets and Staging keep fixed sizing.
   Lower-priority items are evicted. Their memory returns through the timeline-gated retirement
   that exists today.
 - **Retirement lag**: a destroyed resource refunds its category only when `collectRetired()` runs,
-  `kFramesInFlight` frames later, and replacing a texture with a smaller one allocates the new
+  up to `kFramesInFlight` frames later, and replacing a texture with a smaller one allocates the new
   image before the old one retires. The manager fits the wanted set into `budget − headroom`,
   less what the category holds besides streamed items. `headroom` is 64 MiB or 1/8 of the budget,
   whichever is smaller *(calibrate)*, and it holds the largest single replacement. Bytes destroyed
-  but not yet refunded do not shrink the fit: with them subtracted, as first planned, every
+  but not yet refunded (`MemoryCategoryStats::retiring`) do not shrink the fit: with them subtracted, as first planned, every
   replacement evicted further levels, whose images retired in turn (G-evict, §9). A replacement
   waits while the bytes in use, retiring ones included, leave no room for it.
 - Before allocating, the manager checks that the bytes fit (§10). If an allocation still fails,

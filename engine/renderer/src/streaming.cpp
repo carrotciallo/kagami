@@ -139,8 +139,8 @@ void fitLevels(Renderer::Impl& r, bool converge, std::uint64_t now) {
         streamedBytes += image.bytesAtTop.at(image.top);
         wantedBytes += image.bytesAtTop.at(image.want);
     });
-    const std::uint64_t available = streamingRoom(*r.device, rhi::MemoryCategory::Textures,
-                                                  r.streaming.retiringImages, streamedBytes);
+    const std::uint64_t available =
+        streamingRoom(*r.device, rhi::MemoryCategory::Textures, streamedBytes);
     if (wantedBytes > available) {
         fitShortBudget(r, available);
     }
@@ -235,16 +235,11 @@ struct StagedPart {
 } // namespace
 
 std::uint64_t streamingRoom(const rhi::Device& device, rhi::MemoryCategory category,
-                            RetiringBytes& retiring, std::uint64_t streamedBytes) {
-    // beginFrame waited for the frame kFramesInFlight ago, so what it replaced is refunded.
-    const std::uint64_t now = device.frameIndex();
-    std::erase_if(retiring, [now](const auto& r) { return now >= r.first + rhi::kFramesInFlight; });
-    for (const auto& [frame, bytes] : retiring) {
-        streamedBytes += bytes;
-    }
+                            std::uint64_t streamedBytes) {
     const rhi::MemoryCategoryStats memory =
         device.memoryStats().categories.at(static_cast<std::size_t>(category));
-    const std::uint64_t others = memory.used - std::min(memory.used, streamedBytes);
+    const std::uint64_t others =
+        memory.used - std::min(memory.used, memory.retiring + streamedBytes);
     const std::uint64_t reserved = std::min(kMaxHeadroom, memory.budget / 8) + others;
     return memory.budget - std::min(memory.budget, reserved);
 }
@@ -328,7 +323,6 @@ void Renderer::Impl::resizeImage(ImageId id, ImageResource& image, std::uint32_t
         pending.sourceMip = top - image.top;
         pending.keptMips = image.mipLevels - top;
     }
-    streaming.retiringImages.emplace_back(device->frameIndex(), image.bytesAtTop.at(image.top));
     pendingImages.push_back(std::move(pending));
     image.texture = *texture;
     image.sampled = device->sampledIndex(*texture);

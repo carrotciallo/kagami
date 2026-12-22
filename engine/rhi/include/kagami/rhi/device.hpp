@@ -82,6 +82,7 @@ struct OptionalFeatures {
 
 struct MemoryCategoryStats {
     std::uint64_t used = 0;
+    std::uint64_t retiring = 0; ///< Of `used`: destroyed, refunded once the GPU is done with it.
     std::uint64_t budget = 0;
 };
 

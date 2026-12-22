@@ -254,8 +254,13 @@ void Renderer::Impl::updateBlasResidency() {
         busy += collectBlas(*this, id, *meshes.get(id));
     }
     GpuStats::Residency& stats = streaming.accelerationStructures;
+    // The sources of this frame's compactions retire once it is submitted.
+    std::uint64_t sources = 0;
+    for (const Compaction& compaction : compactions) {
+        sources += meshes.get(compaction.blas.mesh)->blas.at(compaction.blas.lod).buildBytes;
+    }
     const std::uint64_t room = streamingRoom(*device, rhi::MemoryCategory::AccelerationStructures,
-                                             streaming.retiringBlas, stats.residentBytes);
+                                             stats.residentBytes + sources);
     streaming.blasRoom = fitBlas(*this, room - std::min(room, busy));
     for (const ResidencyState::BlasItem& item : items) {
         MeshResource& mesh = *meshes.get(item.mesh);
@@ -275,7 +280,6 @@ void Renderer::Impl::dropBlas(MeshId id, MeshResource& mesh, std::uint32_t lod) 
     KAGAMI_ASSERT(level.state == BlasState::Built, "a BLAS in use by this frame's builds");
     std::erase(compactQueue, BlasRef{.mesh = id, .lod = lod});
     device->destroyAccelerationStructure(std::exchange(level.handle, {}));
-    streaming.retiringBlas.emplace_back(device->frameIndex(), level.bytes);
     level.bytes = level.buildBytes;
     level.state = BlasState::Absent;
 }

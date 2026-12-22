@@ -386,7 +386,6 @@ void Renderer::Impl::beginCompaction() {
             return false;
         }
         compactions.push_back(Compaction{.blas = ref, .source = level.handle});
-        streaming.retiringBlas.emplace_back(device->frameIndex(), level.bytes);
         level.handle = *compacted;
         level.bytes = *size;
         level.state = BlasState::Compacting;
