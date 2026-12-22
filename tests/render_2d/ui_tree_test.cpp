@@ -190,6 +190,35 @@ TEST_CASE("UI text sizes to one line at any scale, and buttons center their labe
     }
 }
 
+TEST_CASE("UI boxes without a size take the size of their content") {
+    const ui::FontLibrary fonts;
+    ui::UiTree tree(fonts, {}, 12);
+    const auto root =
+        tree.add({}, {.id = "root", .style = {.gap = 5, .crossAlign = ui::UiAlign::Start}}).value();
+    const auto row =
+        tree.add(root, {.id = "row",
+                        .style = {.padding = 4, .gap = 10, .direction = ui::UiDirection::Row}})
+            .value();
+    const auto column = tree.add(row, {.id = "column", .style = {.gap = 2}}).value();
+    const auto top = tree.add(column, box("top", 30, 20, ui::UiKind::Button)).value();
+    tree.add(column, box("bottom", 40, 6, ui::UiKind::Button)).value();
+    tree.add(row, box("knob", 50, 10, ui::UiKind::Toggle)).value();
+    tree.add(row, overlay("badge", {0, 0, 500, 500}, ui::UiKind::Box)).value();
+    const auto below = tree.add(root, box("below", 10, 10, ui::UiKind::Button)).value();
+
+    const p::ResizeEvent viewport{400, 300, 1.0};
+    tree.layout(viewport);
+    CHECK(tree.rect(row) == ui::UiRect{0, 0, 108, 36}); // 40 + 10 + 50 by 20 + 2 + 6, padded.
+    CHECK(tree.rect(column) == ui::UiRect{4, 4, 40, 28});
+    CHECK(tree.rect(below) == ui::UiRect{0, 41, 10, 10});
+
+    // A change deep inside moves what follows its ancestors.
+    CHECK(tree.setStyle(top, {.minHeight = 32}));
+    tree.layout(viewport);
+    CHECK(tree.rect(row) == ui::UiRect{0, 0, 108, 48});
+    CHECK(tree.rect(below) == ui::UiRect{0, 53, 10, 10});
+}
+
 TEST_CASE("UI text fields scroll to keep the caret inside their box") {
     ui::FontLibrary fonts;
     const std::array chain{font(fonts)};

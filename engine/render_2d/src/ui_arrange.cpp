@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <ranges>
 
 namespace kagami::render_2d {
 
@@ -160,7 +161,7 @@ void UiTree::Impl::placeList(UiNodeRecord& node, UiRect childClip,
     }
 }
 
-UiLayoutChild UiTree::Impl::measure(const UiNodeRecord& node, float innerWidth) const {
+UiLayoutChild UiTree::Impl::measureText(const UiNodeRecord& node, float available) const {
     const auto& desc = node.desc;
     UiLayoutChild size{desc.style, desc.width, desc.height};
     if (!uiShowsText(desc) || (size.width > 0.0F && size.height > 0.0F)) {
@@ -168,7 +169,7 @@ UiLayoutChild UiTree::Impl::measure(const UiNodeRecord& node, float innerWidth) 
     }
     const auto scale = static_cast<float>(viewport.scale);
     const float inset = desc.style.padding * 2.0F;
-    const float width = std::min(size.width > 0.0F ? size.width : innerWidth, desc.style.maxWidth);
+    const float width = std::min(size.width > 0.0F ? size.width : available, desc.style.maxWidth);
     if (const auto text = shape(node, (width - inset) * scale)) {
         if (size.width == 0.0F) {
             for (const auto& line : text->lines) {
@@ -184,6 +185,79 @@ UiLayoutChild UiTree::Impl::measure(const UiNodeRecord& node, float innerWidth) 
     return size;
 }
 
+UiLayoutChild UiTree::Impl::measureContent(const UiNodeRecord& node) const {
+    const auto& style = node.desc.style;
+    const bool row = style.direction == UiDirection::Row;
+    float main = 0.0F;
+    float cross = 0.0F;
+    bool first = true;
+    for (const auto id : node.children) {
+        const auto& child = nodes.get(id)->measured.size;
+        const auto& limits = child.style;
+        if (limits.absolute) {
+            continue;
+        }
+        const float width =
+            std::clamp(child.width, limits.minWidth, std::max(limits.minWidth, limits.maxWidth));
+        const float height = std::clamp(child.height, limits.minHeight,
+                                        std::max(limits.minHeight, limits.maxHeight));
+        main += (first ? 0.0F : style.gap) + (row ? width : height);
+        cross = std::max(cross, row ? height : width);
+        first = false;
+    }
+    UiLayoutChild size{style, node.desc.width, node.desc.height};
+    const float inset = style.padding * 2.0F;
+    if (size.width == 0.0F) {
+        size.width = (row ? main : cross) + inset;
+    }
+    if (size.height == 0.0F) {
+        size.height = (row ? cross : main) + inset;
+    }
+    return size;
+}
+
+UiLayoutChild UiTree::Impl::measure(UiNodeId id, float available) {
+    struct Item {
+        UiNodeRecord* node;
+        float available;
+        bool content; ///< Takes a size from its children.
+    };
+    std::vector<Item> items;
+    const auto push = [&](UiNodeId item, float width) {
+        auto& node = *nodes.get(item);
+        if (node.measured.scale == viewport.scale && node.measured.available == width) {
+            return;
+        }
+        const auto& desc = node.desc;
+        const bool sized = desc.width > 0.0F && desc.height > 0.0F;
+        const bool scrolls = desc.kind == UiKind::List || desc.kind == UiKind::Scroll;
+        items.push_back(
+            {&node, width, !sized && !scrolls && !uiShowsText(desc) && !node.children.empty()});
+    };
+    // Widths go down from parents to children, then sizes come back up.
+    push(id, available);
+    std::size_t next = 0;
+    while (next < items.size()) { // push() grows it.
+        const Item item = items[next++];
+        if (!item.content) {
+            continue;
+        }
+        const auto& desc = item.node->desc;
+        const float width =
+            desc.width > 0.0F ? desc.width : std::min(item.available, desc.style.maxWidth);
+        for (const auto child : item.node->children) {
+            push(child, std::max(0.0F, width - (desc.style.padding * 2.0F)));
+        }
+    }
+    for (const Item& item : std::views::reverse(items)) {
+        item.node->measured = {.available = item.available,
+                               .scale = viewport.scale,
+                               .size = item.content ? measureContent(*item.node)
+                                                    : measureText(*item.node, item.available)};
+    }
+    return nodes.get(id)->measured.size;
+}
+
 void UiTree::Impl::placeFlow(UiNodeRecord& node, UiRect childClip,
                              std::vector<Placement>& pending) {
     auto flow = node.desc.style;
@@ -193,7 +267,7 @@ void UiTree::Impl::placeFlow(UiNodeRecord& node, UiRect childClip,
     std::vector<UiLayoutChild> children;
     children.reserve(node.children.size());
     for (const auto child : node.children) {
-        children.push_back(measure(*nodes.get(child), innerWidth));
+        children.push_back(measure(child, innerWidth));
     }
     if (scrollable) {
         flow.direction = UiDirection::Column;

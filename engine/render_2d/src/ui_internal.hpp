@@ -21,6 +21,13 @@ struct UiNodeRecord {
     float contentHeight = 0.0F;
     float scroll = 0.0F;
     float textScroll = 0.0F; ///< Pixels of a text field's paragraph above its box.
+    /// The size UiTree::Impl::measure() found for one available width and content scale.
+    struct Measured {
+        float available = 0.0F;
+        double scale = 0.0; ///< Zero: not measured since the last dirty().
+        UiLayoutChild size;
+    };
+    Measured measured;
     bool dirty = true;
 };
 
@@ -58,7 +65,13 @@ struct UiTree::Impl {
     void arrange(Placement entry, bool rescale, std::vector<Placement>& pending);
     static void placeList(UiNodeRecord& node, UiRect childClip, std::vector<Placement>& pending);
     void placeFlow(UiNodeRecord& node, UiRect childClip, std::vector<Placement>& pending);
-    UiLayoutChild measure(const UiNodeRecord& node, float innerWidth) const;
+    /// The logical size a node asks for with `available` width: its own, or else that of its text
+    /// or of its children in flow.
+    UiLayoutChild measure(UiNodeId id, float available);
+    /// Also of nodes without text, which ask for their own size.
+    [[nodiscard]] UiLayoutChild measureText(const UiNodeRecord& node, float available) const;
+    /// From the measured sizes of its children.
+    [[nodiscard]] UiLayoutChild measureContent(const UiNodeRecord& node) const;
     std::optional<TextLayout> shape(const UiNodeRecord& node, float widthPx) const;
     void refreshText(UiNodeRecord& node) const;
     /// Keeps the caret of an overfull text field inside its box.

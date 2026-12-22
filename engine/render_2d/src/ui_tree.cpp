@@ -50,6 +50,7 @@ Result<UiNodeId> UiTree::add(UiNodeId parent, UiNodeDesc desc) {
 void UiTree::Impl::dirty(UiNodeId id) {
     while (auto* node = nodes.get(id)) {
         node->dirty = true;
+        node->measured = {};
         id = node->parent;
     }
 }
