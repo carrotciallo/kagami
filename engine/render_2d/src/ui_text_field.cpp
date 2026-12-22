@@ -14,6 +14,12 @@ bool continuation(char byte) {
     return (static_cast<unsigned char>(byte) & 0xC0U) == 0x80U;
 }
 
+constexpr std::string_view kBullet = "\u2022";
+
+std::size_t characters(std::string_view text) {
+    return text.size() - static_cast<std::size_t>(std::ranges::count_if(text, continuation));
+}
+
 struct ByteRange {
     std::uint32_t begin;
     std::uint32_t end;
@@ -101,6 +107,45 @@ void UiTextField::setText(std::string text) {
     clearPreedit();
 }
 
+std::uint32_t UiTextField::shownSize(std::string_view text) const {
+    return static_cast<std::uint32_t>(purpose_ == platform::TextInputPurpose::Password
+                                          ? characters(text) * kBullet.size()
+                                          : text.size());
+}
+
+std::uint32_t UiTextField::toDisplay(std::uint32_t offset) const {
+    const std::uint32_t shown = shownSize(std::string_view(text_).substr(0, offset));
+    return offset <= caret_ ? shown : shown + shownSize(preedit_.utf8);
+}
+
+std::uint32_t UiTextField::fromDisplay(std::uint32_t offset) const {
+    if (purpose_ != platform::TextInputPurpose::Password) {
+        return offset;
+    }
+    std::uint32_t at = 0;
+    for (std::size_t skip = offset / kBullet.size(); skip > 0; --skip) {
+        ++at;
+        while (at < text_.size() && continuation(text_[at])) {
+            ++at;
+        }
+    }
+    return at;
+}
+
+UiFieldDisplay UiTextField::display() const {
+    UiFieldDisplay out{.preeditBegin = toDisplay(caret_),
+                       .preeditEnd = toDisplay(caret_) + shownSize(preedit_.utf8)};
+    if (purpose_ == platform::TextInputPurpose::Password) {
+        for (std::size_t n = characters(text_) + characters(preedit_.utf8); n > 0; --n) {
+            out.text += kBullet;
+        }
+        return out;
+    }
+    out.text = text_;
+    out.text.insert(caret_, preedit_.utf8);
+    return out;
+}
+
 void UiTextField::insert(std::string_view text) {
     text_.insert(caret_, text);
     caret_ += static_cast<std::uint32_t>(text.size());
@@ -126,10 +171,10 @@ bool UiTextField::apply(const platform::TextInputEvent& event, const TextLayout&
             --end;
         }
         // A byte-aligned request can still land inside a grapheme (e.g. before a combining mark).
-        while (begin < caret_ && !layout.caretAt(begin)) {
+        while (begin < caret_ && !layout.caretAt(toDisplay(begin))) {
             ++begin;
         }
-        while (end > caret_ && !layout.caretAt(end)) {
+        while (end > caret_ && !layout.caretAt(toDisplay(end))) {
             --end;
         }
         text_.erase(begin, end - begin);
@@ -151,9 +196,9 @@ bool UiTextField::key(platform::KeyCode key, const TextLayout& layout) {
     using platform::KeyCode;
     if (key == KeyCode::Backspace || key == KeyCode::Delete) {
         if (preedit_.utf8.empty()) {
-            const auto range = adjacent(layout, caret_, static_cast<std::uint32_t>(text_.size()));
-            const auto begin = key == KeyCode::Backspace ? range.begin : caret_;
-            const auto end = key == KeyCode::Delete ? range.end : caret_;
+            const auto range = adjacent(layout, toDisplay(caret_), shownSize(text_));
+            const auto begin = key == KeyCode::Backspace ? fromDisplay(range.begin) : caret_;
+            const auto end = key == KeyCode::Delete ? fromDisplay(range.end) : caret_;
             text_.erase(begin, end - begin);
             caret_ = begin;
             affinity_ = CaretAffinity::Downstream;
@@ -168,19 +213,22 @@ bool UiTextField::key(platform::KeyCode key, const TextLayout& layout) {
     if (!preedit_.utf8.empty()) {
         return true;
     }
-    const auto caret = layout.caretAt(caret_, affinity_);
+    const auto caret = layout.caretAt(toDisplay(caret_), affinity_);
     if (!caret) {
         return true;
     }
     const auto next = moveCaret(layout, *caret, key);
-    caret_ = next.byteOffset;
+    caret_ = fromDisplay(next.byteOffset);
     affinity_ = next.affinity;
     return true;
 }
 
 void UiTextField::placeCaret(const TextLayout& layout, float x, float y) {
+    if (!preedit_.utf8.empty()) {
+        return; // The input method owns the caret until it commits.
+    }
     const auto caret = layout.hitTest(x, y);
-    caret_ = caret.stop.byteOffset;
+    caret_ = fromDisplay(caret.stop.byteOffset);
     affinity_ = caret.stop.affinity;
 }
 
@@ -188,13 +236,25 @@ void UiTextField::clearPreedit() {
     preedit_ = {};
 }
 
-platform::TextInputState UiTextField::state(const TextLayout& layout, float originX,
-                                            float originY) const {
+bool UiTextField::caretVisible() const {
+    return preedit_.utf8.empty() || preedit_.cursorEnd >= 0;
+}
+
+platform::TextInputRect UiTextField::caretRect(const TextLayout& layout, float originX,
+                                               float originY) const {
     platform::TextInputRect cursor{.x = static_cast<std::int32_t>(std::lround(originX)),
                                    .y = static_cast<std::int32_t>(std::lround(originY)),
                                    .width = 1,
                                    .height = 1};
-    if (const auto caret = layout.caretAt(caret_, affinity_)) {
+    const auto inPreedit =
+        std::min(static_cast<std::size_t>(std::max(preedit_.cursorEnd, 0)), preedit_.utf8.size());
+    const std::uint32_t begin = toDisplay(caret_);
+    auto caret = layout.caretAt(
+        begin + shownSize(std::string_view(preedit_.utf8).substr(0, inPreedit)), affinity_);
+    if (!caret) {
+        caret = layout.caretAt(begin, affinity_); // The cursor is inside a grapheme.
+    }
+    if (caret) {
         const auto& line = layout.lines[caret->line];
         cursor.x = static_cast<std::int32_t>(std::lround(originX + caret->stop.x));
         cursor.y =
@@ -202,10 +262,15 @@ platform::TextInputState UiTextField::state(const TextLayout& layout, float orig
         cursor.height = std::max(
             1, static_cast<std::int32_t>(std::lround(line.metrics.ascent + line.metrics.descent)));
     }
+    return cursor;
+}
+
+platform::TextInputState UiTextField::state(const TextLayout& layout, float originX,
+                                            float originY) const {
     // Never expose a password to the platform's surrounding-text service.
     const bool password = purpose_ == platform::TextInputPurpose::Password;
     return {.enabled = true,
-            .cursorRect = cursor,
+            .cursorRect = caretRect(layout, originX, originY),
             .purpose = purpose_,
             .surroundingText = password ? std::string{} : text_,
             .caret = password ? 0U : caret_};

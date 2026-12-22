@@ -20,6 +20,7 @@ struct UiNodeRecord {
     UiRect clip;
     float contentHeight = 0.0F;
     float scroll = 0.0F;
+    float textScroll = 0.0F; ///< Pixels of a text field's paragraph above its box.
     bool dirty = true;
 };
 
@@ -60,7 +61,17 @@ struct UiTree::Impl {
     UiLayoutChild measure(const UiNodeRecord& node, float innerWidth) const;
     std::optional<TextLayout> shape(const UiNodeRecord& node, float widthPx) const;
     void refreshText(UiNodeRecord& node) const;
+    /// Keeps the caret of an overfull text field inside its box.
+    void revealCaret(UiNodeRecord& node) const;
+    struct Origin {
+        float x = 0.0F;
+        float y = 0.0F;
+    };
+    /// Top-left corner of the node's paragraph, in framebuffer pixels.
+    [[nodiscard]] Origin textOrigin(const UiNodeRecord& node) const;
     UiNodeId hit(UiNodeId id, float x, float y) const;
+    /// `id` or its nearest ancestor that takes input.
+    [[nodiscard]] UiNodeId interactive(UiNodeId id) const;
     void focusables(UiNodeId id, std::vector<UiNodeId>& candidates) const;
     bool activate(UiNodeId id);
     bool navigate(UiNav direction);
@@ -75,5 +86,7 @@ struct UiTree::Impl {
 
 [[nodiscard]] bool uiContains(UiRect rect, float x, float y);
 [[nodiscard]] bool uiFocusable(UiKind kind);
+[[nodiscard]] bool uiShowsText(const UiNodeDesc& desc);
+[[nodiscard]] float uiTextHeight(const TextLayout& paragraph);
 
 } // namespace kagami::render_2d

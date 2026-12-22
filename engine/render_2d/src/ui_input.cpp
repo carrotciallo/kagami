@@ -26,6 +26,8 @@ void UiTree::Impl::setFocus(UiNodeId id) {
     if (auto* old = nodes.get(focus)) {
         if (old->field) {
             old->field->clearPreedit();
+            refreshText(*old);
+            dirty(focus);
             textStateDirty = true;
         }
         emit(UiEventKind::FocusChanged, *old, false);
@@ -66,6 +68,15 @@ UiNodeId UiTree::Impl::hit(UiNodeId id, float x, float y) const {
 
 UiNodeId UiTree::hitTest(float x, float y) const {
     return impl_->hit(impl_->root, x, y);
+}
+
+UiNodeId UiTree::Impl::interactive(UiNodeId id) const {
+    const auto* node = nodes.get(id);
+    while (node != nullptr && !uiFocusable(node->desc.kind)) {
+        id = node->parent;
+        node = nodes.get(id);
+    }
+    return node == nullptr ? UiNodeId{} : id;
 }
 
 void UiTree::Impl::focusables(UiNodeId id, std::vector<UiNodeId>& candidates) const {
@@ -181,12 +192,8 @@ bool UiTree::Impl::button(const platform::MouseButtonEvent& data) {
     if (data.button != platform::MouseButton::Left) {
         return false;
     }
-    auto id = hit(root, mouseX, mouseY);
+    const auto id = interactive(hit(root, mouseX, mouseY));
     auto* node = nodes.get(id);
-    while (node != nullptr && !uiFocusable(node->desc.kind)) {
-        id = node->parent;
-        node = nodes.get(id);
-    }
     if (!data.pressed) {
         const auto previous = std::exchange(capture, {});
         if (previous == id && node != nullptr && !node->field) {
@@ -203,9 +210,9 @@ bool UiTree::Impl::button(const platform::MouseButtonEvent& data) {
     if (node->desc.kind == UiKind::Slider) {
         slide(*node);
     } else if (node->field && node->paragraph) {
-        const float inset = node->desc.style.padding * static_cast<float>(viewport.scale);
-        node->field->placeCaret(*node->paragraph, mouseX - node->pixels.x - inset,
-                                mouseY - node->pixels.y - inset);
+        const Origin origin = textOrigin(*node);
+        node->field->placeCaret(*node->paragraph, mouseX - origin.x, mouseY - origin.y);
+        revealCaret(*node);
         textStateDirty = true;
     }
     return true;
@@ -299,10 +306,11 @@ bool UiTree::Impl::fieldKey(UiNodeRecord& node, UiTextField& field,
 void UiTree::Impl::fieldEdited(UiNodeRecord& node, const UiTextField& field) {
     if (node.desc.text != field.text()) {
         node.desc.text = field.text();
-        dirty(focus);
-        refreshText(node);
         emit(UiEventKind::ValueChanged, node, node.desc.text);
     }
+    // The preedit and the caret show even when the committed text is the same.
+    dirty(focus);
+    refreshText(node);
     textStateDirty = true;
 }
 

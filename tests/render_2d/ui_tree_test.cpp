@@ -140,6 +140,11 @@ TEST_CASE("UI tree hands framebuffer caret state to its caller and commits CJK o
     CHECK(initial.cursorRect.height > 16);
     CHECK(tree.route(p::TextInputEvent{p::Preedit{"你", 3, 3}}));
     CHECK(tree.describe(field)->text.empty());
+    // The preedit is laid out, and the IME rectangle follows it.
+    REQUIRE(tree.textLayout(field) != nullptr);
+    REQUIRE(tree.textLayout(field)->lines.front().glyphs.size() == 1);
+    CHECK(tree.textLayout(field)->lines.front().glyphs.front().style.underline);
+    CHECK(tree.takeTextInputState().value_or(p::TextInputState{}).cursorRect.x == 18 + 24);
     CHECK(tree.route(p::TextEvent{{'x', '\0'}}));
     CHECK(tree.route(p::TextInputEvent{p::Commit{"你"}}));
     CHECK(tree.describe(field)->text == "你");
@@ -155,4 +160,60 @@ TEST_CASE("UI tree hands framebuffer caret state to its caller and commits CJK o
     REQUIRE(disabledResult.has_value());
     const auto disabled = disabledResult.value_or(p::TextInputState{});
     CHECK_FALSE(disabled.enabled);
+}
+
+TEST_CASE("UI text sizes to one line at any scale, and buttons center their label") {
+    ui::FontLibrary fonts;
+    const std::array chain{font(fonts)};
+    ui::UiTree tree(fonts, chain, 8);
+    const auto root =
+        tree.add({}, {.id = "root", .style = {.gap = 3.3F, .direction = ui::UiDirection::Row}})
+            .value();
+    const std::array<const char*, 3> texts{"Start game", "\u5F00\u59CB\u6E38\u620F", "if"};
+    std::vector<ui::UiNodeId> nodes;
+    nodes.reserve(texts.size());
+    for (const char* text : texts) {
+        nodes.push_back(
+            tree.add(root, {.kind = nodes.empty() ? ui::UiKind::Button : ui::UiKind::Text,
+                            .id = text,
+                            .style = {.padding = 5.0F},
+                            .text = text})
+                .value());
+    }
+    for (const double scale : {1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.4}) {
+        CAPTURE(scale);
+        tree.layout({900, 300, scale});
+        for (const auto id : nodes) {
+            REQUIRE(tree.textLayout(id) != nullptr);
+            CHECK(tree.textLayout(id)->lines.size() == 1);
+        }
+    }
+}
+
+TEST_CASE("UI text fields scroll to keep the caret inside their box") {
+    ui::FontLibrary fonts;
+    const std::array chain{font(fonts)};
+    ui::UiTree tree(fonts, chain, 4);
+    const auto root = tree.add({}, {.id = "root"}).value();
+    const auto field =
+        tree.add(root, overlay("field", {10, 10, 60, 30}, ui::UiKind::TextField)).value();
+    tree.layout({200, 200, 1});
+    CHECK(tree.route(p::KeyEvent{.key = p::KeyCode::Tab, .pressed = true}));
+    const auto caret = [&] {
+        return tree.takeTextInputState().value_or(p::TextInputState{}).cursorRect;
+    };
+    CHECK(caret().y == 10);
+    CHECK(tree.route(p::TextInputEvent{p::Commit{"one two three four five six seven"}}));
+    REQUIRE(tree.textLayout(field)->lines.size() > 3);
+    const auto end = caret();
+    CHECK(end.y >= 10);
+    CHECK(end.y + end.height <= 40);
+    // A click hits the line on screen, not the one the box would show unscrolled.
+    tree.route(p::MouseMoveEvent{10, 10.0 + 20});
+    CHECK(tree.route(p::MouseButtonEvent{p::MouseButton::Left, true}));
+    CHECK(tree.takeTextInputState().value_or(p::TextInputState{}).caret > 10);
+    for (int i = 0; i < 40; ++i) {
+        CHECK(tree.route(p::KeyEvent{.key = p::KeyCode::Left, .pressed = true}));
+    }
+    CHECK(caret().y == 10);
 }

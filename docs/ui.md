@@ -304,6 +304,24 @@ The UI is not part of simulation state. A UI interaction enters the journal as t
 command it produces at the tick boundary, never as pointer coordinates. Replay therefore does not
 depend on layout, resolution or fonts. The existing input-replay tests gain a UI-driven case.
 
+### 6.5 Drawing
+
+`UiTree::draw(batcher, images)` walks the laid-out tree in the reverse of the hit-test order and uses
+the same clip rectangles, so what a pointer hits is what shows there. Nodes outside their clip
+rectangle draw nothing; lists only visit visible rows.
+
+- **Look**: each kind has a built-in dark look. `UiPaint` (`paint` in a document: `fill`, `border`,
+  `accent` as `#RRGGBB[AA]`, `radius`, `borderWidth`) overrides parts of it, and `textColor` and
+  `textSize` set the text. Hover lightens the fill, press darkens it, and the focused node gets a ring
+  in its accent color. There is no theme object until a second theme needs one.
+- **Images**: a node names its image; the application passes a table from names to textures. A name
+  missing from the table shows as magenta. Loading KTX2 files into that table (§3.3) is still open.
+- **Text fields** lay out the committed text with the preedit at the caret, underlined. The caret and
+  the IME rectangle follow the preedit's cursor. A text taller than the field scrolls to its caret.
+  Passwords show one U+2022 per character; the text itself is never shaped or drawn.
+- **Buttons** center their own `text`. Text sizes to whole pixels plus one, so that snapping a node's
+  edges never wraps it.
+
 ## 7. Dear ImGui Debug Overlay
 
 - Pinned Dear ImGui 1.93.1 (MIT, approved 2026-12-15), private to a `kagami_debug_overlay`

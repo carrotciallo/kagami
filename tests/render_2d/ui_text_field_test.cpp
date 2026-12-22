@@ -49,8 +49,23 @@ TEST_CASE("UI text field applies composition without mutating committed text on 
     CHECK(field.apply(p::TextEvent{{'x'}}, shaped));
     CHECK(field.text() == "你a");
 
-    CHECK(field.apply(p::TextInputEvent{p::DeleteSurrounding{3, 0}}, shaped));
-    CHECK(field.text() == "a");
+    // The preedit shows at the caret, and the caret stands where the input method put it.
+    CHECK(field.display().text == "你候a");
+    CHECK(field.display().preeditBegin == 3);
+    CHECK(field.display().preeditEnd == 6);
+    shaped = layout(field.display().text);
+    CHECK(field.caretVisible());
+    CHECK(field.caretRect(shaped, 0, 0).x == 32);
+    CHECK(field.apply(p::TextInputEvent{p::Preedit{"候", -1, -1}}, shaped));
+    CHECK_FALSE(field.caretVisible());
+    CHECK(field.caretRect(shaped, 0, 0).x == 16);
+    field.placeCaret(shaped, 0.0F, 0.0F); // Ignored while composing.
+    CHECK(field.display().preeditBegin == 3);
+
+    CHECK(field.apply(p::TextInputEvent{p::DeleteSurrounding{3, 1}}, shaped));
+    CHECK(field.text().empty());
+    CHECK(field.apply(p::TextInputEvent{p::Commit{"a"}}, shaped));
+    CHECK(field.key(p::KeyCode::Left, layout(field.text())));
     CHECK(field.apply(p::TextInputEvent{p::Commit{"中文"}}, shaped));
     shaped = layout(field.text());
     const auto state = field.state(shaped, 0, 0);
@@ -97,8 +112,28 @@ TEST_CASE("UI text input rectangle uses pixel metrics and hides password context
     CHECK(scaled.surroundingText == "12");
 
     const ui::UiTextField password("secret", p::TextInputPurpose::Password);
-    const auto hidden = password.state(layout(password.text()), 0, 0);
+    const auto hidden = password.state(layout(password.display().text), 0, 0);
     CHECK(hidden.purpose == p::TextInputPurpose::Password);
     CHECK(hidden.surroundingText.empty());
     CHECK(hidden.caret == 0);
+}
+
+TEST_CASE("UI password fields show one bullet per character and edit the text behind them") {
+    ui::UiTextField field("a你b", p::TextInputPurpose::Password);
+    CHECK(field.display().text == "•••");
+    const auto bullets = [&] { return layout(field.display().text); };
+    CHECK(field.key(p::KeyCode::Left, bullets()));
+    CHECK(field.key(p::KeyCode::Backspace, bullets()));
+    CHECK(field.text() == "ab");
+    CHECK(field.display().text == "••");
+    CHECK(field.key(p::KeyCode::Delete, bullets()));
+    CHECK(field.text() == "a");
+    CHECK(field.apply(p::TextEvent{{'c'}}, bullets()));
+    field.placeCaret(bullets(), 0.0F, 0.0F);
+    CHECK(field.apply(p::TextInputEvent{p::Commit{"界"}}, bullets()));
+    CHECK(field.text() == "界ac");
+    CHECK(field.apply(p::TextInputEvent{p::Preedit{"xy", 2, 2}}, bullets()));
+    CHECK(field.display().text == "•••••");
+    CHECK(field.display().preeditBegin == 3);
+    CHECK(field.display().preeditEnd == 9);
 }

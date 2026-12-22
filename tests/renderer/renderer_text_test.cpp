@@ -4,11 +4,8 @@
 
 #include "glyph_raster.hpp"
 #include "ldr_flip.hpp"
-#include "renderer_fixtures.hpp"
+#include "text_fixture.hpp"
 
-#include <kagami/core/jobs.hpp>
-#include <kagami/render_2d/glyph_atlas.hpp>
-#include <kagami/render_2d/quad_batcher.hpp>
 #include <kagami/shader_lib/ui.hpp>
 
 #include <doctest/doctest.h>
@@ -18,11 +15,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <filesystem>
-#include <fstream>
-#include <iterator>
 #include <limits>
-#include <memory>
 #include <numeric>
 #include <span>
 #include <string>
@@ -37,73 +30,6 @@ using namespace render_2d; // NOLINT(google-build-using-namespace): this file te
 constexpr std::uint32_t kWhite = 0xFFFFFFFFU;
 constexpr std::uint32_t kBlack = 0x000000FFU;
 constexpr float kMargin = 6.0F;
-
-struct TextFixture {
-    RendererFixture f;
-    std::vector<std::vector<std::byte>> fontFiles;
-    FontLibrary fonts;
-    std::vector<FontId> chain;
-    std::unique_ptr<JobSystem> jobs = value(JobSystem::create({}), "JobSystem::create");
-    std::unique_ptr<GlyphAtlas> atlas;
-    std::unique_ptr<QuadBatcher> batcher;
-
-    explicit TextFixture(const GlyphAtlasDesc& desc = {}) {
-        for (const char* name : {"NotoSans-Regular.ttf", "NotoSansArabic-Regular.ttf",
-                                 "NotoSansHebrew-Regular.ttf", "NotoSansSC-Regular.otf"}) {
-            std::ifstream file(std::filesystem::path(KAGAMI_FONT_DIR) / name, std::ios::binary);
-            REQUIRE_MESSAGE(file.good(), "missing font " << name);
-            const std::vector<char> chars{std::istreambuf_iterator<char>(file), {}};
-            const auto bytes = std::as_bytes(std::span(chars));
-            fontFiles.emplace_back(bytes.begin(), bytes.end());
-            chain.push_back(value(fonts.addFont(fontFiles.back()), "addFont"));
-        }
-        atlas = std::make_unique<GlyphAtlas>(fonts, *jobs, desc);
-        batcher = value(QuadBatcher::create(*f.device, KAGAMI_SHADER_DIR, atlas.get()),
-                        "QuadBatcher::create");
-    }
-
-    [[nodiscard]] TextLayout layout(const std::string& text, TextStyle style,
-                                    float maxWidth) const {
-        const std::array runs{
-            TextStyleRun{.endByte = static_cast<std::uint32_t>(text.size()), .style = style}};
-        return value(layoutParagraph(fonts, chain, runs, text, maxWidth, TextAlign::Start),
-                     "layoutParagraph");
-    }
-
-    /// Green channel of a menu-only frame, linear with 1.0 = UI white. `draw` fills the batcher and
-    /// runs again once the glyphs it asked for are ready.
-    template <typename Draw>
-    [[nodiscard]] std::vector<double> render(platform::Extent extent, const Draw& draw) {
-        draw();
-        atlas->waitForGlyphs();
-        draw();
-        return renderRecorded(extent);
-    }
-    [[nodiscard]] std::vector<double> renderRecorded(platform::Extent extent) const {
-        const auto frame =
-            f.render({}, {.extent = extent,
-                          .encoding = rhi::DisplayEncoding::Scrgb,
-                          .readbacks = renderer::Readback::Display,
-                          .overlay =
-                              renderer::OverlayRecorder{
-                                  .record =
-                                      [](void* context, rg::RenderGraph& graph,
-                                         rg::TextureId target, platform::Extent size) {
-                                          return static_cast<QuadBatcher*>(context)->record(
-                                              graph, target, size);
-                                      },
-                                  .context = batcher.get()},
-                          .paperWhiteNits = 80.0F,
-                          .scene3d = false});
-        std::vector<double> image;
-        for (std::uint32_t y = 0; y < frame.height; ++y) {
-            for (std::uint32_t x = 0; x < frame.width; ++x) {
-                image.push_back(scrgbAt(frame, x, y, 1));
-            }
-        }
-        return image;
-    }
-};
 
 [[nodiscard]] double encoded(double linear) {
     const double v = std::clamp(linear, 0.0, 1.0);
