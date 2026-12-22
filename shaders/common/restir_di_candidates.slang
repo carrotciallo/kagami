@@ -40,7 +40,7 @@ SelectedEmitter selectEmitter(FrameConstants* frame, float pick)
         none.id = kDiLightNone;
         return none;
     }
-    return selectFiniteEmitter(frame, pick);
+    return selectFiniteEmitter(frame, frame.finiteProbability, pick);
 }
 
 // A uniformly distributed point on the selected emissive triangle, with its area pdf (selection

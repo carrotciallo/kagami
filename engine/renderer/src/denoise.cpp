@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // The engine denoiser (docs/rendering.md §6) for Temporal frames: dn_temporal (with the prepass
-// fused in), five dn_atrous iterations (the last two diffuse only) and dn_compose (remodulation),
+// fused in), five dn_atrous iterations, seven after a reset, and dn_compose (remodulation),
 // on the diffuse, specular and direct signals together.
 // Slow and fast histories, moments and the instance-id guide persist in a ping-pong texture set;
 // the previous frame's surfaces come from the ReSTIR DI history.
@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <span>
 #include <string_view>
 
@@ -22,11 +23,23 @@ namespace {
 
 constexpr auto kCompute = rg::ShaderStages::Compute;
 constexpr rg::ResourceState kComputeRead{.access = rg::Access::StorageRead, .stages = kCompute};
-// The wide steps filter diffuse only. There are two of them, so the scratch set that receives the
-// last one already holds the other signals of the last narrow step.
-constexpr std::array<std::uint32_t, 5> kAtrousSteps{1, 2, 4, 8, 16};
+// The wide steps leave the direct signal and mirrors alone. Their number is even, so the scratch
+// set that receives the last one already holds those of the last narrow step.
+constexpr std::array<std::uint32_t, 7> kAtrousSteps{1, 2, 4, 8, 16, 32, 64};
 constexpr std::size_t kNarrowSteps = 3;
-static_assert((kAtrousSteps.size() - kNarrowSteps) % 2 == 0);
+constexpr std::size_t kSteadySteps = 5;
+static_assert((kSteadySteps - kNarrowSteps) % 2 == 0);
+static_assert((kAtrousSteps.size() - kSteadySteps) % 2 == 0);
+// The steps past kSteadySteps run only after the filters restart, when one GI ray per pixel leaves
+// blotches wider than the others reach. They act fully for kWarmFrames, then fade out until
+// kWarmFadeFrames, so that no blotch returns at once.
+constexpr std::uint32_t kWarmFrames = 16;
+constexpr std::uint32_t kWarmFadeFrames = 64;
+// Wide steps up to kSteadySteps also take the specular light of smooth surfaces while its relative
+// deviation exceeds kSmoothNoise. Not in the first kSmoothWarmFrames: every pixel is that noisy
+// then, and the reflections of small lamps would smear into each other.
+constexpr float kSmoothNoise = 0.85F;
+constexpr std::uint32_t kSmoothWarmFrames = 4;
 // Without moving instances no ray marks a pixel and dn_dynamic only decays the ages, which reach
 // 0 within kDynamicFrames (denoise.slang, 8) frames; one more writes the other ping-pong texture.
 // After that both hold 0 and dn_dynamic is skipped.
@@ -120,6 +133,56 @@ void Renderer::Impl::importDenoiser() {
     dynamicAgeValid = denoiserValid && framesSinceMoving < kDynamicQuietFrames;
 }
 
+void Renderer::Impl::readGuides(rg::PassBuilder& pass) const {
+    pass.read(ids.scene, rg::Access::StorageRead, kCompute);
+    for (const rg::TextureId t : ids.gbuffer) {
+        pass.read(t, rg::Access::StorageRead, kCompute);
+    }
+}
+
+void Renderer::Impl::declareAtrous(bool reset) {
+    framesSinceReset = reset ? 0 : std::min(framesSinceReset + 1, kWarmFadeFrames);
+    const std::size_t steps =
+        framesSinceReset < kWarmFadeFrames ? kAtrousSteps.size() : kSteadySteps;
+    const float warm = std::min(static_cast<float>(kWarmFadeFrames - framesSinceReset) /
+                                    static_cast<float>(kWarmFadeFrames - kWarmFrames),
+                                1.0F);
+    for (std::size_t i = 0; i < steps; ++i) {
+        const std::size_t source = i % 2;
+        const std::uint32_t step = kAtrousSteps.at(i);
+        const bool wide = i >= kNarrowSteps;
+        const float strength = i < kSteadySteps ? 1.0F : warm;
+        const float smoothNoise = i < kSteadySteps && framesSinceReset >= kSmoothWarmFrames
+                                      ? kSmoothNoise
+                                      : std::numeric_limits<float>::max();
+        auto pass = graph.addPass(
+            wide ? "dn_atrous_wide" : "dn_atrous", rhi::QueueType::Graphics,
+            [this, source, step, wide, strength, smoothNoise](rg::PassContext& c) {
+                c.commands().bindPipeline(wide ? pipelines.dnAtrousWide : pipelines.dnAtrous);
+                const auto bind = [&](const Signals& set) {
+                    return wide ? gpu::DenoiseSignals{.diffuse = storageSlot(c, set[0]),
+                                                      .specular = storageSlot(c, set[1])}
+                                : signalSet(c, set);
+                };
+                c.commands().pushConstants(
+                    gpu::DenoiseAtrousParams{.frame = frameAddress,
+                                             .gbuffer = gbufferSlots(c),
+                                             .fast = storageSlot(c, ids.denoiserOut[kDnFast]),
+                                             .source = bind(ids.dnScratch.at(source)),
+                                             .target = bind(ids.dnScratch.at(1 - source)),
+                                             .step = step,
+                                             .strength = strength,
+                                             .smoothNoise = smoothNoise});
+                c.commands().dispatch(groups[0], groups[1], 1);
+            });
+        readGuides(pass);
+        pass.read(ids.denoiserOut[kDnFast], rg::Access::StorageRead, kCompute);
+        const std::size_t signals = wide ? 2 : 3;
+        read(pass, std::span(ids.dnScratch.at(source)).first(signals));
+        write(pass, std::span(ids.dnScratch.at(1 - source)).first(signals));
+    }
+}
+
 void Renderer::Impl::declareDenoiser(bool reset) {
     auto& previous = ids.denoiserIn;
     auto& next = ids.denoiserOut;
@@ -138,12 +201,6 @@ void Renderer::Impl::declareDenoiser(bool reset) {
         createSignals("dn_atrous_a_diffuse", "dn_atrous_a_specular", "dn_atrous_a_direct"),
         createSignals("dn_atrous_b_diffuse", "dn_atrous_b_specular", "dn_atrous_b_direct")};
     const std::uint32_t resetFlag = reset ? 1U : 0U;
-    const auto readGuides = [&](rg::PassBuilder& pass) {
-        pass.read(ids.scene, rg::Access::StorageRead, kCompute);
-        for (const rg::TextureId t : ids.gbuffer) {
-            pass.read(t, rg::Access::StorageRead, kCompute);
-        }
-    };
 
     framesSinceMoving =
         reset || dynamicLighting ? 0 : std::min(framesSinceMoving + 1, kDynamicQuietFrames);
@@ -205,35 +262,8 @@ void Renderer::Impl::declareDenoiser(bool reset) {
     if (has(frameReadbacks, Readback::Denoiser)) {
         declareDenoiserReadback();
     }
-    for (std::size_t i = 0; i < kAtrousSteps.size(); ++i) {
-        const std::size_t source = i % 2;
-        const std::uint32_t step = kAtrousSteps.at(i);
-        const bool wide = i >= kNarrowSteps;
-        auto pass = graph.addPass(
-            wide ? "dn_atrous_wide" : "dn_atrous", rhi::QueueType::Graphics,
-            [this, source, step, wide](rg::PassContext& c) {
-                c.commands().bindPipeline(wide ? pipelines.dnAtrousWide : pipelines.dnAtrous);
-                const auto bind = [&](const Signals& set) {
-                    return wide ? gpu::DenoiseSignals{.diffuse = storageSlot(c, set[0]),
-                                                      .specular = storageSlot(c, set[1])}
-                                : signalSet(c, set);
-                };
-                c.commands().pushConstants(
-                    gpu::DenoiseAtrousParams{.frame = frameAddress,
-                                             .gbuffer = gbufferSlots(c),
-                                             .fast = storageSlot(c, ids.denoiserOut[kDnFast]),
-                                             .source = bind(ids.dnScratch.at(source)),
-                                             .target = bind(ids.dnScratch.at(1 - source)),
-                                             .step = step});
-                c.commands().dispatch(groups[0], groups[1], 1);
-            });
-        readGuides(pass);
-        pass.read(next[kDnFast], rg::Access::StorageRead, kCompute);
-        const std::size_t signals = wide ? 2 : 3;
-        read(pass, std::span(ids.dnScratch.at(source)).first(signals));
-        write(pass, std::span(ids.dnScratch.at(1 - source)).first(signals));
-    }
-    constexpr std::size_t kFiltered = kAtrousSteps.size() % 2;
+    declareAtrous(reset);
+    constexpr std::size_t kFiltered = kSteadySteps % 2;
     if (has(frameReadbacks, Readback::Denoiser)) {
         declareFilteredReadback(kFiltered);
     }

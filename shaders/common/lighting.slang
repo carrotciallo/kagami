@@ -8,6 +8,7 @@ import "common/bsdf.slang";
 import "common/color.slang";
 import "common/emitters.slang";
 import "common/geometry.slang";
+import "common/light_mix.slang";
 import "common/lights.slang";
 import "common/random.slang";
 import "common/sampling.slang";
@@ -23,15 +24,20 @@ static const float kNeeRouletteExposed = 0.05;
 // 1, except on emissive triangles with `specularShare` > 0: a continuation ray that samples the
 // specular lobes with that probability collects those too, so their specular part takes the power
 // heuristic. `geometric` is the geometric normal on the viewer's side, used to offset the shadow
-// ray; light from behind it reaches only a diffuse transmitter (§3.1).
-float3 sampleDirect(FrameConstants* frame, float3 p, float3 geometric, float3 n, float3 v, BsdfLobes lobes,
-                    inout Random random, bool interfaceOnly = false, float specularShare = 0.0)
+// ray; light from behind it reaches only a diffuse transmitter (§3.1). The sample is drawn from `mix`
+// and teaches its `cell` (common/light_mix.slang; kNoMixCell: none).
+float3 sampleDirect(FrameConstants* frame, EmitterMix mix, uint cell, float3 p, float3 geometric, float3 n, float3 v,
+                    BsdfLobes lobes, inout Random random, bool interfaceOnly = false, float specularShare = 0.0)
 {
     uint kind;
-    LightSample ls = sampleEmitters(frame, p, float3(random.next(), random.next2()), kind);
+    float pick = random.next();
+    LightSample ls = sampleEmitters(frame, mix, p, float3(pick, random.next2()), kind);
+    uint group = pick < mix.directional ? 0 : pick < mix.directional + mix.sky ? 1 : 2;
+    float share = group == 0 ? mix.directional : group == 1 ? mix.sky : mix.finite;
     bool behind = dot(ls.direction, geometric) <= 0.0;
     if (!ls.valid || (behind && !transmitsDiffuse(lobes)))
     {
+        learnMix(frame, cell, group, 0.0, 0.0);
         return float3(0.0);
     }
     BsdfValue f = evaluateLobes(lobes, n, v, ls.direction);
@@ -45,15 +51,18 @@ float3 sampleDirect(FrameConstants* frame, float3 p, float3 geometric, float3 n,
     }
     float3 contribution = (f.diffuse + f.specular * specularWeight) * ls.value;
     float3 origin = offsetRayOrigin(p, behind ? -geometric : geometric);
-    if (!any(contribution > 0.0))
+    float unshadowed = luminance(contribution);
+    if (!(unshadowed > 0.0))
     {
+        learnMix(frame, cell, group, 0.0, 0.0);
         return float3(0.0);
     }
-    float traced = luminance(contribution) * frame.exposure / kNeeRouletteExposed;
+    float traced = unshadowed * frame.exposure / kNeeRouletteExposed;
     if (traced < 1.0)
     {
         if (random.next() >= traced)
         {
+            learnMix(frame, cell, group, unshadowed * share, unshadowed * share);
             return float3(0.0);
         }
         contribution /= traced;
@@ -64,5 +73,7 @@ float3 sampleDirect(FrameConstants* frame, float3 p, float3 geometric, float3 n,
         return segmentClear(frame, origin, ls.direction, ls.distance, kTlasMaskOpaque | kTlasMaskTransmissive)
                    ? contribution : float3(0.0);
     }
-    return contribution * shadowTransmittance(frame, origin, ls.direction, ls.distance);
+    float3 transmittance = shadowTransmittance(frame, origin, ls.direction, ls.distance);
+    learnMix(frame, cell, group, unshadowed * share * luminance(transmittance), unshadowed * share);
+    return contribution * transmittance;
 }

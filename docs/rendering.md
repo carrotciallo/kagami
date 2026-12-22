@@ -55,7 +55,7 @@ follow Charter §13.
 | 4 | `cache_update` | sparse | Accumulates training paths into the cache's staging buffer (§5.1) |
 | 4 | `cache_resolve` | table | EMA, eviction and probe-window maintenance (§5.1) |
 | 4 | `fog_inject`, `fog_integrate` (when `Fog` is active) | froxel | In-scattering and transmittance volume, after `cache_resolve` and before GI (§4.5) |
-| 5a | `dn_dynamic`, `dn_temporal`, `dn_atrous` ×3, `dn_atrous_wide` ×2, `dn_compose` | internal | Opaque linear Rec.2020 radiance |
+| 5a | `dn_dynamic`, `dn_temporal`, `dn_atrous` ×3, `dn_atrous_wide` ×2 (×4 for 64 frames after a reset), `dn_compose` | internal | Opaque linear Rec.2020 radiance |
 | 5a | `translucent` (§9) | internal | Alpha-blended, refractive and particle surfaces, composited over the opaque radiance. Writes `reactive` |
 | 5b | `taau` (§7) | internal → native | Native linear Rec.2020, plus native `motion_native` and `depth_native` for stage 6 |
 | 6 | `exposure`, `bloom` (incl. glare and flare), `dof`, `motion_blur`, `drt` (incl. vignette) | native | `hudless` (§10, §11) |
@@ -357,6 +357,26 @@ overran the staging budget on Stress-7b (#251). Under a non-uniform scale the
 triangle weights are approximate. The pdf uses the same weights, so this costs variance, not bias.
 Light ids number the lights first, then every instance's triangles (`EmissiveInstance`).
 
+**Learned group selection (2026-12-22)**. NEE at secondary vertices (GI, specular and training
+paths) takes one selection sample. With the fixed probabilities a quarter of them went to a sun that
+does not reach the room. `common/light_mix.slang` keeps, per world cell, the mean light each group
+(directional, sky, finite) sent the cell's surfaces, shadows included:
+- **Cells**: the radiance cache's key (§5.1) two levels coarser, 2²⁰ of them, hashed without a
+  fingerprint. Each is one `uint`, a 10-bit log2 value per group (4 MiB, at the end of the cache's
+  buffer, cleared with it).
+- **Selection**: 75 % in proportion to the means and 25 % by the frame-wide probabilities, so that a
+  door that opens is noticed. Until every group present has a sample the frame-wide ones apply.
+- **Bias**: none. The sample divides by the probability it was drawn with, and the MIS weight of an
+  emitter found by a specular ray uses the same one. Races, hash collisions and stale cells cost
+  noise only. As the table is updated without atomics, renders need not repeat bit for bit.
+- **Results**, SDR RMSE of 16×16 block means (2 seeds): the slit-lit room 4.07 → 3.14 at frame 1,
+  2.43 → 1.96 at frame 4, 1.81 → 1.52 at frame 16. A4 +0.2 ms, as more samples now need their shadow
+  ray.
+- **Rejected**: skipping the ReSTIR DI shadow rays of groups that bring a cell little light
+  (`di_candidates` 1.59 → 1.65 ms: occluded rays are the cheap ones); four resampled candidates per
+  finite sample, to favour near lamps (`gallery_night` −3 % error for +1.0 ms); the same table for
+  the fog's NEE (no change in the fog gallery, which has one group).
+
 **Within an emitter**:
 - rect: spherical-rectangle solid-angle sampling (Ureña 2013);
 - sphere: cone sampling;
@@ -588,6 +608,11 @@ sky pixels already include it.
   taps whose camera-source luminance differs from the center by more than a factor of five,
   then renormalize. This keeps the filter from spreading bright shafts across shadow edges.
   A tighter 3:1 cutoff raised the back-wall blotch score to 0.60. No extra volume is needed.
+  A froxel with fewer than 16 updates has no cutoff and spreads its taps twice as far, odd slices
+  filling the gaps of the even ones (2026-12-22): its few samples are heavy-tailed, and the cutoff
+  kept each outlier as a dot in front of the walls. Fog gallery at frame 4: RMSE of 16×16 block
+  means 6.7 → 5.5, the dots gone. The rest is a dark bias (−4.7 levels): the light that the fog and the
+  walls exchange takes frames to build up.
 
   Gallery view 10 at 1920×1080, Temporal256 minus Converge4096 in SDR levels. The edge is
   the 16×16 mean at (x=940, y=600); wall scores are the 3–24 px band-pass standard deviations.
@@ -681,7 +706,8 @@ only further bounces from the cache.
   - radiance (RGB f16×3);
   - a sample count (u16);
   - the last-used frame (u32).
-- That is 16 B per slot, plus padding to 24 B, for 48 MiB in total.
+- That is 16 B per slot, plus padding to 24 B, for 48 MiB in total. The learned
+  light mix (§4.1) adds 4 MiB.
 - The slot index comes from a second, independent hash, with linear probing over a window of 8.
 - Lookups always scan the full window, so evicted slots never break a probe chain.
 
@@ -726,6 +752,11 @@ only further bounces from the cache.
 - Instances flagged in `history_reset` reset the cells their training paths touch.
 
 **Lookup**:
+- A GI ray shorter than 4 cells does not end in the cache; its path goes on (2026-12-22). Next to a
+  crease the rays of many pixels end in the same few cells of the adjacent wall, and one cell that
+  had found the sun showed as a bright spot in the crease for dozens of frames (4 seeds of the slit-lit
+  room, crease RMSE at frame 4: 5.5 → 4.6; A4 +0.12 ms). Doing the same in training paths
+  cost another 0.13 ms for 4.0.
 - Real-time paths terminate in the cache at any secondary vertex with a hit. A miss continues
   the indirect path — one NEE sample per hit and a stochastic BSDF sample to the next, with the
   reference's Russian roulette (`vertexIndirect`, capped at 64 vertices) — until a cache hit, a
@@ -1163,7 +1194,7 @@ from cancelling two rounded values.
      views by at most 0.02.
    - The first and second luminance moments are updated here. Pixels with history length < 3 use
      a 3×3 spatial moment estimate instead, fused into this pass.
-3. **`dn_atrous` ×5** (steps 1, 2, 4, 8, 16), each a **3×3** kernel (9 taps).
+3. **`dn_atrous` ×5** (steps 1, 2, 4, 8, 16; 32 and 64 too after a reset), each a **3×3** kernel (9 taps).
    - Steps 2 and 4 were 5-tap crosses until 2026-12-22. A bright outlier came out as a cross of its
      own, and many of them as a grid over the walls. The 3×3 kernels cost the A4 frame
      0.1 ms; block errors stay the same.
@@ -1174,6 +1205,17 @@ from cancelling two rounded values.
      filtered specular at frame 4 fell from 0.195 to 0.076 in a slit-lit room, 0.188 → 0.121 in
      Mirror-0; +0.2 ms). On smoother surfaces the wide steps smeared the floor reflections of small
      emitters (gallery_night).
+   - Smoother surfaces take them only where noise hides the reflection anyway: where the relative
+     deviation left by the narrow steps exceeds 0.85, fading in up to 1.1, on both sides of an
+     exchange. `gallery_night`'s glossy floor finds the lamps through a mirror ball so rarely that
+     the ball's reflection was a cloud of colored dots while the camera moved. A threshold of 0.5
+     removed all of them, but also smeared the reflections of distant lamps (D-c lamps: FLIP on the
+     floor 0.122, limit 0.11; 0.105 now, 0.101 without). Not in the first 4 frames after a reset,
+     when every pixel is that noisy (night RMSE at frame 1: 11.9 → 15.4).
+   - After a reset two more steps, 32 and 64, filter diffuse and rough specular. They act fully for
+     16 frames and fade out until frame 64. One GI ray per pixel rarely finds the sun patch of a
+     slit-lit room, and the blotches of the first frames were wider than ±31 px. They cost 0.5 ms
+     while they run and nothing after. RMSE of 16×16 block means at frame 4: 3.6 → 2.4.
    - **Weights**:
      - plane distance;
      - normal (`pow(n·n', 64)` for diffuse; for specular `exp(−‖n − n'‖² / clamp(2α², 6.5e-4,
@@ -1223,7 +1265,7 @@ gap, and the wider specular filter of new histories helps the metals. SDR RMSE o
 |---|---:|---:|---:|---:|
 | Mirror-0 | 4.00 → 2.4 | 2.37 → 1.6 | 1.63 → 1.3 | 1.11 |
 
-After all changes of 2026-12-22 A4 takes 9.5 ms at a fixed 1080p internal size, against 11.8 ms
+After all changes of 2026-12-22 A4 takes 9.9 ms at a fixed 1080p internal size, against 11.8 ms
 before the DI changes of §4.2.
 
 Cost at a fixed 1080p internal size (§5.2.2): the frame went from 11.39 to 11.70 ms, and to 9.69 ms

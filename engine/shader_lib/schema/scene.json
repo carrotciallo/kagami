@@ -70,7 +70,8 @@
     {"name": "kFroxelDepth", "type": "uint32", "value": 64, "doc": "Froxel fog grid: slices along the view ray."},
     {"name": "kNoFogVolume", "type": "uint32", "value": 4294967295, "doc": "A fog volume slot that is absent (CacheUpdateParams.fogSource)."},
     {"name": "kNoDynamicAge", "type": "uint32", "value": 4294967295, "doc": "DiCandidatesParams.dynamic without a dn_dynamic age, or with one that is 0 everywhere."},
-    {"name": "kCacheSlots", "type": "uint32", "value": 2097152, "doc": "World-space radiance cache slots (docs/rendering.md \u00a75.1): 2^21."}
+    {"name": "kCacheSlots", "type": "uint32", "value": 2097152, "doc": "World-space radiance cache slots (docs/rendering.md \u00a75.1): 2^21."},
+    {"name": "kLightMixCells", "type": "uint32", "value": 1048576, "doc": "World cells that learn which emitter groups light them (docs/rendering.md \u00a74.1): 2^20."}
   ],
   "enums": [
     {"name": "LightType", "slang_prefix": "kLight", "doc": "LightRecord::type",
@@ -317,6 +318,7 @@
       {"name": "finiteProbability", "type": "float", "doc": "Light selection: the alias table; the three sum to 1 (or 0 without emitters)."},
       {"name": "prevOriginDelta", "type": "float3", "doc": "Previous camera position minus the current one (docs/rendering.md §7.1), computed in double: rebases previous-frame camera-relative positions."},
       {"name": "radianceCache", "type": "address", "pointee": "CacheSlot", "doc": "CacheSlot[kCacheSlots]."},
+      {"name": "lightMix", "type": "address", "pointee": "uint", "doc": "uint[kLightMixCells] (common/light_mix.slang), at the end of the radiance cache's buffer."},
       {"name": "cacheCellX", "type": "int32", "doc": "Radiance cache: the camera's level-0 cell, floor(position / 0.025 m) in double, modulo 2^32 (bit pattern)."},
       {"name": "cacheCellY", "type": "int32"},
       {"name": "cacheCellZ", "type": "int32"},

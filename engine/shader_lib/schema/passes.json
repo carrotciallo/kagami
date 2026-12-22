@@ -1160,7 +1160,17 @@
         {
           "name": "step",
           "type": "uint32",
-          "doc": "1, 2, 4 or 8 pixels."
+          "doc": "Tap spacing in pixels."
+        },
+        {
+          "name": "strength",
+          "type": "float",
+          "doc": "Share of the filtered result, 0 to 1."
+        },
+        {
+          "name": "smoothNoise",
+          "type": "float",
+          "doc": "Wide steps: relative deviation from which the specular light of smooth surfaces takes part."
         }
       ]
     },

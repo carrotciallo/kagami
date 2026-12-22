@@ -51,6 +51,7 @@ static const uint kFroxelDepth = 64u;
 static const uint kNoFogVolume = 4294967295u;
 static const uint kNoDynamicAge = 4294967295u;
 static const uint kCacheSlots = 2097152u;
+static const uint kLightMixCells = 1048576u;
 static const uint kLightDirectional = 0u;
 static const uint kLightSpot = 1u;
 static const uint kLightRect = 2u;
@@ -305,6 +306,7 @@ struct FrameConstants
     float3 prevOriginDelta;
     uint padding;
     CacheSlot* radianceCache;
+    uint* lightMix;
     int cacheCellX;
     int cacheCellY;
     int cacheCellZ;

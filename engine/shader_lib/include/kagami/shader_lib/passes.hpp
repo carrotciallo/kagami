@@ -602,17 +602,21 @@ struct DenoiseAtrousParams {
     std::uint32_t fast; ///< DenoiseTemporalParams::fastOut: hit distances (read).
     DenoiseSignals source; ///< rgb, w variance (read).
     DenoiseSignals target; ///< rgb, w variance (written).
-    std::uint32_t step; ///< 1, 2, 4 or 8 pixels.
+    std::uint32_t step; ///< Tap spacing in pixels.
+    float strength; ///< Share of the filtered result, 0 to 1.
+    float smoothNoise; ///< Wide steps: relative deviation from which the specular light of smooth surfaces takes part.
 };
 
 static_assert(kIsGpuPod<DenoiseAtrousParams>);
-static_assert(sizeof(DenoiseAtrousParams) == 64 && alignof(DenoiseAtrousParams) == 8);
+static_assert(sizeof(DenoiseAtrousParams) == 72 && alignof(DenoiseAtrousParams) == 8);
 static_assert(offsetof(DenoiseAtrousParams, frame) == 0);
 static_assert(offsetof(DenoiseAtrousParams, gbuffer) == 8);
 static_assert(offsetof(DenoiseAtrousParams, fast) == 32);
 static_assert(offsetof(DenoiseAtrousParams, source) == 36);
 static_assert(offsetof(DenoiseAtrousParams, target) == 48);
 static_assert(offsetof(DenoiseAtrousParams, step) == 60);
+static_assert(offsetof(DenoiseAtrousParams, strength) == 64);
+static_assert(offsetof(DenoiseAtrousParams, smoothNoise) == 68);
 static_assert(sizeof(DenoiseAtrousParams) <= kPushConstantSize);
 
 struct DenoiseComposeParams {
@@ -1290,15 +1294,17 @@ inline constexpr std::array<reflect::FieldInfo, 7> kDenoiseDynamicParamsFields{{
 }};
 inline constexpr reflect::TypeInfo kDenoiseDynamicParamsInfo{.name = "DenoiseDynamicParams", .size = 32, .alignment = 8, .fields = kDenoiseDynamicParamsFields};
 
-inline constexpr std::array<reflect::FieldInfo, 6> kDenoiseAtrousParamsFields{{
+inline constexpr std::array<reflect::FieldInfo, 8> kDenoiseAtrousParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
     {.name = "gbuffer", .kind = reflect::FieldKind::Struct, .offset = 8, .size = 24, .count = 0, .type = &kGBufferSlotsInfo},
     {.name = "fast", .kind = reflect::FieldKind::UInt32, .offset = 32, .size = 4, .count = 0},
     {.name = "source", .kind = reflect::FieldKind::Struct, .offset = 36, .size = 12, .count = 0, .type = &kDenoiseSignalsInfo},
     {.name = "target", .kind = reflect::FieldKind::Struct, .offset = 48, .size = 12, .count = 0, .type = &kDenoiseSignalsInfo},
     {.name = "step", .kind = reflect::FieldKind::UInt32, .offset = 60, .size = 4, .count = 0},
+    {.name = "strength", .kind = reflect::FieldKind::Float, .offset = 64, .size = 4, .count = 0},
+    {.name = "smoothNoise", .kind = reflect::FieldKind::Float, .offset = 68, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kDenoiseAtrousParamsInfo{.name = "DenoiseAtrousParams", .size = 64, .alignment = 8, .fields = kDenoiseAtrousParamsFields};
+inline constexpr reflect::TypeInfo kDenoiseAtrousParamsInfo{.name = "DenoiseAtrousParams", .size = 72, .alignment = 8, .fields = kDenoiseAtrousParamsFields};
 
 inline constexpr std::array<reflect::FieldInfo, 5> kDenoiseComposeParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
