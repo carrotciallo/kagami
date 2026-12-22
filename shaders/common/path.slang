@@ -16,6 +16,7 @@ import "common/bsdf.slang";
 import "common/color.slang";
 import "common/emitters.slang";
 import "common/geometry.slang";
+import "common/light_mix.slang";
 import "common/lighting.slang";
 import "common/lights.slang";
 import "common/material.slang";
@@ -29,6 +30,7 @@ import "common/trace.slang";
 static const float kSpecTraceMaxRoughness = 0.3;
 // Below this diffuse albedo the cache says too little about the light a surface receives.
 static const float kMinCacheDiffuse = 0.02;
+static const float kSkipLookup = -1.0; // continueIndirect's lookupJitter.
 
 struct PathVertex
 {
@@ -43,6 +45,7 @@ struct PathVertex
     bool frontFace; // The ray arrived on the outward side (Surface::frontFace).
     uint instance;  // traceVertex hits only.
     uint primitive; // traceVertex hits only.
+    float finiteShare; // EmitterMix::finite of its last NEE sample (vertexDirect).
 };
 
 // Closest hit along the ray among the TLAS instances in `mask`, cut-out texels skipped; false on
@@ -114,7 +117,8 @@ float3 mirrorEmission(FrameConstants* frame, float3 origin, float3 direction, bo
         if (intersectLight(frame.lights[i], origin, direction, hit) &&
             (!found || hit.distance <= x.distance * 1.001 + 1e-4))
         {
-            float w = bsdfPdf > 0.0 ? powerHeuristic(bsdfPdf, lightSelectionPdf(frame, i) * hit.pdf) : 1.0;
+            float lightPdf = lightSelectionPdf(frame, frameMix(frame), i) * hit.pdf;
+            float w = bsdfPdf > 0.0 ? powerHeuristic(bsdfPdf, lightPdf) : 1.0;
             radiance += hit.radiance * w;
         }
     }
@@ -131,13 +135,16 @@ float3 mirrorEmission(FrameConstants* frame, float3 origin, float3 direction, bo
 // Direct light x sends back along the ray: one NEE sample, or, with direct lighting off, its own
 // emission. `continued`: vertexIndirect continues from x and collects the emissive triangles its
 // specular ray hits, so NEE shares those with it by MIS (§4.1).
-float3 vertexDirect(FrameConstants* frame, PathVertex x, inout Random random, bool continued = false)
+float3 vertexDirect(FrameConstants* frame, inout PathVertex x, inout Random random, bool continued = false)
 {
     if (!directLightingOn(frame))
     {
         return x.lightProxy ? float3(0.0) : x.material.emission;
     }
-    return sampleDirect(frame, x.position, x.geometric, x.material.normal, x.v, x.lobes, random, false,
+    uint cell = mixCell(frame, x.position, x.geometric);
+    EmitterMix mix = learnedMix(frame, cell);
+    x.finiteShare = mix.finite;
+    return sampleDirect(frame, mix, cell, x.position, x.geometric, x.material.normal, x.v, x.lobes, random, false,
                         continued ? continuationSpecularShare(x) : 0.0);
 }
 
@@ -174,8 +181,8 @@ bool followInterfaces(FrameConstants* frame, float lod, inout Random random, ino
         else if (!caustic)
         {
             BsdfLobes lobes = inside ? decompose(frame.bsdfLuts, x.material, x.v, true) : x.lobes;
-            light += throughput * sampleDirect(frame, x.position, x.geometric, x.material.normal, x.v,
-                                               lobes, random, true);
+            light += throughput * sampleDirect(frame, frameMix(frame), kNoMixCell, x.position, x.geometric,
+                                               x.material.normal, x.v, lobes, random, true);
         }
         BsdfSample bs = sampleBsdf(frame.bsdfLuts, x.material, x.v, float3(random.next(), random.next2()), inside);
         if (bs.pdf <= 0.0 || all(bs.weight <= 0.0))
@@ -362,7 +369,8 @@ float continuationSpecularShare(PathVertex x)
 // fresh cosine sample. Smooth surfaces pick one lobe by albedo. A path whose footprint at x is
 // narrower than the cache cells (§5.1) passes the radius `lookupJitter` (meters, 0 otherwise) for
 // its first vertex: the lookup moves by a uniform offset in x's tangent disk of that radius, so the
-// error of one cell spreads over noise instead of showing its shape.
+// error of one cell spreads over noise instead of showing its shape. kSkipLookup continues the path
+// from its first vertex as on a miss.
 // This step handles current vertex x: false ends the path, with path.radiance final; true leaves
 // the next segment's `direction`, out of the back of x when `behind`.
 bool continueIndirect(FrameConstants* frame, PathVertex x, float lookupJitter, inout IndirectPath path,
@@ -386,7 +394,7 @@ bool continueIndirect(FrameConstants* frame, PathVertex x, float lookupJitter, i
             float phi = 2.0 * kPi * u.y;
             p += r * (cos(phi) * t + sin(phi) * b);
         }
-        missing = !cacheLookup(frame, p, x.geometric, radiance);
+        missing = lookupJitter == kSkipLookup || !cacheLookup(frame, p, x.geometric, radiance);
     }
     if (path.vertex == 1)
     {
@@ -476,6 +484,7 @@ float3 vertexIndirect(FrameConstants* frame, PathVertex x, float lod, float look
     while (continueIndirect(frame, x, lookupJitter, path, random, direction, behind, specularPdf))
     {
         float3 from = x.position;
+        float finiteShare = x.finiteShare;
         float3 origin = offsetRayOrigin(x.position, behind ? -x.geometric : x.geometric);
         if (!traceVertex(frame, origin, direction, lod, kRayMaskAll, x))
         {
@@ -484,7 +493,7 @@ float3 vertexIndirect(FrameConstants* frame, PathVertex x, float lod, float look
         }
         if (emitters && specularPdf > 0.0 && x.cacheable && !x.lightProxy && isEmitterInstance(frame, x.instance))
         {
-            float lightPdf = emissiveHitPdf(frame, x.instance, x.primitive, from, x.position);
+            float lightPdf = emissiveHitPdf(frame, finiteShare, x.instance, x.primitive, from, x.position);
             path.radiance += path.throughput * x.material.emission * powerHeuristic(specularPdf, lightPdf);
         }
         // gatherIndirect continues from x unless it is glass or the last vertex.

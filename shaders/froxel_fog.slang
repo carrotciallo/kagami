@@ -49,6 +49,7 @@ static const uint kFogHiddenPeriod = 4;
 // Up to this age a froxel follows its indirect ray through kFogColdEvents scattering events.
 static const float kFogColdFrames = 16.0;
 static const uint kFogColdEvents = 7;
+static const float kFogGate = 5.0;
 // Binomial weights of fog_integrate's source filter.
 static const float kSourceFilter[5] = { 1.0 / 16.0, 4.0 / 16.0, 6.0 / 16.0, 4.0 / 16.0, 1.0 / 16.0 };
 // Texture mip level at indirect-ray hits: froxels are coarse.
@@ -342,19 +343,26 @@ void fogIntegrateMain(uint3 id : SV_DispatchThreadID)
         float end = froxelDistance(float(slice + 1));
         float segment = fogTransmittance(frame, direction * start, direction, end - start);
         // Non-negative, so the center tap always keeps its weight and `weight` stays above zero.
-        float center = max(luminance(gStorageTextures3D[gParams.source][uint3(id.xy, slice)].rgb), 0.0);
+        float4 own = gStorageTextures3D[gParams.source][uint3(id.xy, slice)];
+        float center = max(luminance(own.rgb), 0.0);
+        // A young froxel holds a few heavy-tailed samples: no gate, or each outlier would stay a dot.
+        // Its taps lie twice as far apart, and the odd slices fill the even ones' gaps.
+        bool young = own.w < kFogColdFrames;
+        float gate = young ? 1e30 : kFogGate;
         float weight = 0.0;
         float3 source = float3(0.0);
         for (int y = -2; y <= 2; ++y)
         {
             for (int x = -2; x <= 2; ++x)
             {
-                uint2 c = uint2(clamp(int2(id.xy) + int2(x, y), int2(0), int2(grid.xy) - 1));
+                int2 offset = int2(x, y);
+                offset = young ? 2 * offset - sign(offset) * int(slice & 1u) : offset;
+                uint2 c = uint2(clamp(int2(id.xy) + offset, int2(0), int2(grid.xy) - 1));
                 // Reject taps across shaft edges. The center always survives, even at zero.
                 float3 tap = gStorageTextures3D[gParams.source][uint3(c, slice)].rgb;
                 float value = max(luminance(tap), 0.0);
                 float w = kSourceFilter[x + 2] * kSourceFilter[y + 2];
-                w = max(center, value) > 5.0 * min(center, value) ? 0.0 : w;
+                w = max(center, value) > gate * min(center, value) ? 0.0 : w;
                 source += w * tap;
                 weight += w;
             }

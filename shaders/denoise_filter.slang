@@ -100,7 +100,16 @@ void atrousTap(inout AtrousSignal a, float4 tap, float w, float3 centerNormal, f
     a.kept += wg - wl;
 }
 
-float4 atrousEnd(AtrousSignal a)
+// How far a pixel's specular light takes part in the wide steps. Smooth surfaces keep the shape of
+// what they reflect, unless noise hides it: a glossy floor that sees the lamps through a mirror ball
+// finds one so rarely that the narrow steps leave dots.
+float wideShare(DnSurface s, float4 value, float smoothNoise)
+{
+    float noise = value.a / max(luminance(value.rgb), 1e-6);
+    return s.roughness >= kWideMinRoughness ? 1.0 : saturate(4.0 * (noise - smoothNoise));
+}
+
+float4 atrousEnd(AtrousSignal a, float strength)
 {
     if (!a.active)
     {
@@ -109,8 +118,9 @@ float4 atrousEnd(AtrousSignal a)
     // Rejected weight goes to the center instead of being normalized away: with the symmetric range
     // weight every pair exchanges light without losing any, while normalizing kept only part of
     // each bright outlier (docs/rendering.md §6.2).
-    return float4((a.sum + a.kept * a.center.rgb) / a.weights,
-                  sqrt(a.variance + a.kept * a.kept * a.center.a * a.center.a) / a.weights);
+    float4 filtered = float4((a.sum + a.kept * a.center.rgb) / a.weights,
+                             sqrt(a.variance + a.kept * a.kept * a.center.a * a.center.a) / a.weights);
+    return lerp(a.center, filtered, strength);
 }
 
 // The 3×3 kernel tap offsets of iteration `step` and their B3-spline weights (center excluded).
@@ -118,8 +128,8 @@ static const int2 kTapOffsets[8] = { int2(-1, -1), int2(0, -1), int2(1, -1), int
                                      int2(1, 0),   int2(-1, 1), int2(0, 1),  int2(1, 1) };
 static const float kTapWeights[8] = { 0.0625, 0.125, 0.0625, 0.125, 0.125, 0.0625, 0.125, 0.0625 };
 
-// Filters `pixel` at step `p.step`. With `kWide` (steps 8 and 16, which would smear shadow edges and
-// glossy reflections of small emitters) that is the diffuse signal and, from kWideMinRoughness on,
+// Filters `pixel` at step `p.step`. With `kWide` (steps from 8 on, which would smear shadow edges and
+// glossy reflections of small emitters) that is the diffuse signal and, as far as wideShare lets it,
 // the specular one; all three otherwise.
 void atrousPixel<let kWide : bool>(DenoiseAtrousParams p, uint2 pixel)
 {
@@ -135,9 +145,14 @@ void atrousPixel<let kWide : bool>(DenoiseAtrousParams p, uint2 pixel)
     d.active = d.active && center.valid;
     AtrousSignal s = {};
     AtrousSignal e = {};
-    if (!kWide || center.roughness >= kWideMinRoughness)
+    if (!kWide || center.roughness >= kMirrorRoughness)
     {
         s = atrousBegin(center, p.source.specular, fast.w, pixel, step, true);
+        if (kWide)
+        {
+            s.support = wideShare(center, s.center, p.smoothNoise);
+            s.active = s.support > 0.0;
+        }
         s.active = s.active && center.valid;
     }
     if (!kWide)
@@ -172,22 +187,24 @@ void atrousPixel<let kWide : bool>(DenoiseAtrousParams p, uint2 pixel)
                 atrousTap(e, gStorageTextures[p.source.direct][q], w, center.normal, t.normal, center.roughness, false,
                           true);
             }
-            if (s.active && (!kWide || t.roughness >= kWideMinRoughness))
+            if (s.active && (!kWide || t.roughness >= kMirrorRoughness))
             {
-                atrousTap(s, gStorageTextures[p.source.specular][q], w, center.normal, t.normal, center.roughness,
-                          true);
+                float4 tap = gStorageTextures[p.source.specular][q];
+                // Both sides' shares, so that the exchange stays symmetric.
+                float share = kWide ? wideShare(t, tap, p.smoothNoise) : 1.0;
+                atrousTap(s, tap, w * share, center.normal, t.normal, center.roughness, true);
             }
         }
     }
-    gStorageTextures[p.target.diffuse][pixel] = atrousEnd(d);
-    if (!kWide || center.roughness >= kWideMinRoughness)
+    gStorageTextures[p.target.diffuse][pixel] = atrousEnd(d, p.strength);
+    if (!kWide || center.roughness >= kMirrorRoughness)
     {
-        // The two wide steps return to the narrow ones' target, which keeps the smoother pixels.
-        gStorageTextures[p.target.specular][pixel] = atrousEnd(s);
+        // An even number of wide steps returns to the narrow ones' target, which keeps the mirrors.
+        gStorageTextures[p.target.specular][pixel] = atrousEnd(s, p.strength);
     }
     if (!kWide)
     {
-        gStorageTextures[p.target.direct][pixel] = atrousEnd(e);
+        gStorageTextures[p.target.direct][pixel] = atrousEnd(e, p.strength);
     }
 }
 

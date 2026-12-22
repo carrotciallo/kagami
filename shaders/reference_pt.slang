@@ -257,7 +257,7 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
                 {
                     float w = previousUnsampled
                                   ? 1.0
-                                  : powerHeuristic(previousPdf, lightSelectionPdf(frame, i) * lh.pdf);
+                                  : powerHeuristic(previousPdf, lightSelectionPdf(frame, frameMix(frame), i) * lh.pdf);
                     radiance += throughput * lh.radiance * w;
                 }
             }
@@ -348,8 +348,9 @@ void referenceMain(uint3 id : SV_DispatchThreadID)
             {
                 float w = previousUnsampled
                               ? 1.0
-                              : powerHeuristic(previousPdf, emissiveHitPdf(frame, hit.instance, hit.primitive,
-                                                                           previousPosition, s.position));
+                              : powerHeuristic(previousPdf, emissiveHitPdf(frame, frame.finiteProbability, hit.instance,
+                                                                           hit.primitive, previousPosition,
+                                                                           s.position));
                 radiance += throughput * surfaceEmission(frame, s, m) * w;
             }
         }

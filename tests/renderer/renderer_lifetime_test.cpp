@@ -55,7 +55,9 @@ constexpr platform::Extent kExtent{.width = 64, .height = 64};
 TEST_CASE("A13: radiance cache creation retries after the staging allocation fails" *
           doctest::test_suite("gpu-smoke")) {
     constexpr auto kCategory = rhi::MemoryCategory::TransientTargets;
-    constexpr std::uint64_t kCacheTable = std::uint64_t{gpu::kCacheSlots} * sizeof(gpu::CacheSlot);
+    constexpr std::uint64_t kCacheTable =
+        (std::uint64_t{gpu::kCacheSlots} * sizeof(gpu::CacheSlot)) +
+        (std::uint64_t{gpu::kLightMixCells} * sizeof(std::uint32_t));
     constexpr std::uint64_t kCacheStaging =
         std::uint64_t{gpu::kCacheSlots} * sizeof(gpu::CacheStaging);
     constexpr std::uint64_t kMargin = 8U << 20U;

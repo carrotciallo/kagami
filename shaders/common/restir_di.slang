@@ -195,7 +195,7 @@ bool dynamicEmitter(FrameConstants* frame, DiSample s)
         return frame.lights[s.light].changed != 0;
     }
     float selection;
-    return movingInstance(frame, resolveEmitterTriangle(frame, s.light, selection).instance);
+    return movingInstance(frame, resolveEmitterTriangle(frame, frame.finiteProbability, s.light, selection).instance);
 }
 
 // A previous-frame sample, rebased to the current camera, at its barycentrics on the triangle's
@@ -207,7 +207,7 @@ DiSample followEmitter(FrameConstants* frame, DiSample s)
         return s;
     }
     float selection;
-    EmissiveTriangle record = resolveEmitterTriangle(frame, s.light, selection);
+    EmissiveTriangle record = resolveEmitterTriangle(frame, frame.finiteProbability, s.light, selection);
     if (!movingInstance(frame, record.instance))
     {
         return s;
@@ -390,12 +390,12 @@ float lightSamplePdf(FrameConstants* frame, DiSample s, float3 x)
     {
         // Presampled uniformly by area (restir_di_candidates.slang): already in the sample's measure.
         float selection;
-        EmissiveTriangle record = resolveEmitterTriangle(frame, s.light, selection);
+        EmissiveTriangle record = resolveEmitterTriangle(frame, frame.finiteProbability, s.light, selection);
         EmitterTriangle t = loadEmitterTriangle(frame, record.instance, record.primitive);
         return selection * 2.0 / length(cross(t.p1 - t.p0, t.p2 - t.p0));
     }
     LightRecord light = frame.lights[s.light];
-    float selection = lightSelectionPdf(frame, s.light);
+    float selection = lightSelectionPdf(frame, frameMix(frame), s.light);
     if (light.radius <= 0.0 && light.type != kLightRect)
     {
         return selection; // Punctual or delta directional: discrete.

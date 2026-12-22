@@ -9,13 +9,43 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <span>
 #include <vector>
 
 namespace kagami::test {
+namespace {
 
-TEST_CASE("R-GI: a small bright patch lights its room in full") {
+/// RMS error of the 8x8 block means of `image` over the mean of `truth`: blotches, not grain.
+[[nodiscard]] double blockError(std::span<const double> image, std::span<const double> truth) {
+    constexpr std::size_t kBlock = 8;
+    constexpr std::size_t kColumns = kGateExtent.width / kBlock;
+    constexpr std::size_t kRows = kGateExtent.height / kBlock;
+    std::vector<double> error(kColumns * kRows);
+    double mean = 0.0;
+    for (std::size_t y = 0; y < kRows * kBlock; ++y) {
+        for (std::size_t x = 0; x < kColumns * kBlock; ++x) {
+            const std::size_t i = (y * kGateExtent.width) + x;
+            error.at((y / kBlock * kColumns) + (x / kBlock)) += image[i] - truth[i];
+            mean += truth[i];
+        }
+    }
+    double squares = 0.0;
+    for (const double e : error) {
+        squares += e * e;
+    }
+    return std::sqrt(squares * static_cast<double>(error.size())) / mean;
+}
+
+struct PatchRoom {
+    double ratio; ///< Mean radiance over the reference's, frames 97 to 128.
+    double early; ///< blockError of the fourth frame.
+};
+
+/// With `sun`, a directional light outside that never reaches the room.
+[[nodiscard]] PatchRoom renderPatchRoom(bool sun) {
     // A spot's 0.2 m patch at about 500 times the exposed white is the room's only light, like the
     // sun through a narrow window. Capping cache deposits at 64 lost 10 % of it.
     const RendererFixture f;
@@ -42,11 +72,16 @@ TEST_CASE("R-GI: a small bright patch lights its room in full") {
                                    .intensity = 8000.0F,
                                    .innerConeAngle = 0.05F,
                                    .outerConeAngle = 0.055F};
+    const renderer::LightDesc outside{
+        .type = renderer::LightType::Directional,
+        .placement = placeAt({}, {1.0F, 1.0F, 1.0F}, quatFromAxisAngle(x, -0.4F * kPi)),
+        .intensity = 50.0F};
+    const std::array lights{spot, outside};
     const renderer::CameraDesc camera = cameraAt({0.0, 0.0, 0.9});
     const renderer::FrameDesc frame{.camera = camera,
                                     .previousCamera = camera,
                                     .instances = instances,
-                                    .lights = std::span(&spot, 1),
+                                    .lights = std::span(lights).first(sun ? 2 : 1),
                                     .environment = {.radiance = {0.0F, 0.0F, 0.0F}}};
     const renderer::FrameTarget target{.extent = kGateExtent,
                                        .readbacks = renderer::Readback::Radiance};
@@ -54,14 +89,22 @@ TEST_CASE("R-GI: a small bright patch lights its room in full") {
         radianceLuminance(renderConverge(*f.device, *f.renderer, frame, target, 4096));
     constexpr std::uint32_t kFrames = 128;
     constexpr std::uint32_t kTail = 32;
+    constexpr std::uint32_t kEarly = 3; // The fourth frame.
     double sum = 0.0;
+    double earlyError = 0.0;
     runTemporal(
         *f.device, *f.renderer, target, kFrames, [&](std::uint32_t) { return frame; },
         [&](std::uint32_t i) {
-            return i >= kFrames - kTail ? renderer::Readback::Radiance : renderer::Readback::None;
+            return i == kEarly || i >= kFrames - kTail ? renderer::Readback::Radiance
+                                                       : renderer::Readback::None;
         },
-        [&](std::uint32_t, const renderer::FrameReadback& r) {
-            for (const double l : radianceLuminance(r)) {
+        [&](std::uint32_t i, const renderer::FrameReadback& r) {
+            const std::vector<double> frameLight = radianceLuminance(r);
+            if (i == kEarly) {
+                earlyError = blockError(frameLight, truth);
+                return;
+            }
+            for (const double l : frameLight) {
                 sum += l / kTail;
             }
         });
@@ -69,9 +112,30 @@ TEST_CASE("R-GI: a small bright patch lights its room in full") {
     for (const double l : truth) {
         reference += l;
     }
-    MESSAGE("patch-lit room: mean ratio " << sum / reference);
-    CHECK(sum / reference >= 0.96);
-    CHECK(sum / reference <= 1.04);
+    return {.ratio = sum / reference, .early = earlyError};
+}
+
+} // namespace
+
+TEST_CASE("R-GI: a small bright patch lights its room in full") {
+    const PatchRoom room = renderPatchRoom(false);
+    MESSAGE("patch-lit room: mean ratio " << room.ratio << ", early block error " << room.early);
+    CHECK(room.ratio >= 0.96);
+    CHECK(room.ratio <= 1.04);
+    // 0.086 on RADV; 0.133 without the widest À-Trous steps of the first frames.
+    CHECK(room.early <= 0.11);
+}
+
+TEST_CASE("R-GI: NEE learns to leave out a sun that does not reach the room") {
+    // The learned selection races on the GPU, so runs differ: early errors of 0.10 to 0.15 on RADV,
+    // and 0.175 with the frame-wide selection. The cache holds few samples of the patch, so the
+    // mean wanders by some 5 % between random sequences.
+    const PatchRoom room = renderPatchRoom(true);
+    MESSAGE("patch-lit room with a sun: mean ratio " << room.ratio << ", early block error "
+                                                     << room.early);
+    CHECK(room.ratio >= 0.9);
+    CHECK(room.ratio <= 1.1);
+    CHECK(room.early <= 0.17);
 }
 
 } // namespace kagami::test

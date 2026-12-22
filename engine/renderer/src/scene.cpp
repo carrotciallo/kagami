@@ -668,6 +668,8 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     constants.prevOriginDelta = toGpu(toCameraRelative(frame.previousCamera.position, origin));
     writeCacheCell(origin, constants);
     constants.radianceCache = device->bufferAddress(radianceCache);
+    constants.lightMix =
+        constants.radianceCache + (std::uint64_t{gpu::kCacheSlots} * sizeof(gpu::CacheSlot));
     constants.inverseViewProjection = toGpu(inverseViewProjection(frame.camera, aspect) * unshift);
     // Gribb-Hartmann planes for Vulkan clip space: -w <= x, y <= w and z <= w (reverse-Z near).
     const auto& m = vp.rows;

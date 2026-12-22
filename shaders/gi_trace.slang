@@ -18,6 +18,7 @@ import "common/fog.slang";
 import "common/geometry.slang";
 import "common/indirect.slang";
 import "common/path.slang";
+import "common/radiance_cache.slang";
 import "common/random.slang";
 import "common/restir_di.slang";
 import "common/sampling.slang";
@@ -27,6 +28,7 @@ import "common/trace.slang";
 [[vk::push_constant]] ConstantBuffer<GiSparseParams> gSparse;
 
 static const float kGiTextureLod = 2.0;
+static const float kCacheMinReach = 4.0; // Shortest ray that ends in the cache, in cells.
 static const uint kGlassGroupSize = 64; // gi_trace_glass threads per group (GiTraceParams::glassArgs).
 // Firefly filter of mostly glossy receivers: a sample whose reflected light exceeds kFireflyRatio
 // times the mean of the other glossy receivers in its subgroup, and kFireflyMinExposed in exposed
@@ -108,8 +110,13 @@ GiRay traceGi<let kGlass : bool>(FrameConstants* frame, DiReceiver r, BsdfLobes 
     }
     if (shade)
     {
-        ray.radiance += throughput * (vertexDirect(frame, x, random, true) +
-                                      vertexIndirect(frame, x, kGiTextureLod, 0.0, random, true, staging));
+        // Next to a crease many pixels' rays end in the same few cells of the adjacent wall, and one
+        // bright cell showed as a bright spot there: such paths go on.
+        float reach = kCacheMinReach * kCacheCellSize * float(1u << cacheBaseLevel(x.position));
+        float3 direct = vertexDirect(frame, x, random, true);
+        ray.radiance += throughput * (direct + vertexIndirect(frame, x, kGiTextureLod,
+                                                              x.distance < reach ? kSkipLookup : 0.0, random, true,
+                                                              staging));
     }
     // Of the light a hit sends back, only the sun's image in a glossy surface exceeds the cap: at one
     // ray per pixel such caustics are fireflies.

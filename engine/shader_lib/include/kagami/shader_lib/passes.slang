@@ -321,6 +321,8 @@ struct DenoiseAtrousParams
     DenoiseSignals source;
     DenoiseSignals target;
     uint step;
+    float strength;
+    float smoothNoise;
 };
 
 struct DenoiseComposeParams

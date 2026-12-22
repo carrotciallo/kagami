@@ -270,6 +270,7 @@ struct Renderer::Impl {
     platform::Extent rrExtent{};
     platform::Extent denoiserExtent;
     bool denoiserValid = false;
+    std::uint32_t framesSinceReset = 0; ///< Of the denoiser; stops where its warm-up ends.
     /// TAAU (taau.cpp): native ping-pong histories, created by the first upscaled frame;
     /// taauValid when the previous frame wrote taauHistory[historyParity].
     bool taauValid = false;
@@ -592,6 +593,8 @@ private:
     [[nodiscard]] Result<void> ensureTranslucentHistory(platform::Extent extent);
     void importDenoiser();
     void declareDenoiser(bool reset);
+    void declareAtrous(bool reset);
+    void readGuides(rg::PassBuilder& pass) const;
     [[nodiscard]] Result<void> prepareFrameHistories(const FrameDesc& frame);
     void declareRayReconstruction(const CameraDesc& camera, bool reset);
     /// TAAU (taau.cpp): picks this frame's extents and jitter, before writeScene().

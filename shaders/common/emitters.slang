@@ -29,6 +29,20 @@ static const uint kEmitterSky = 3;
 // ~2^-11 absolute error) bias it: at 1e-4 the 1000-emissive-triangle scene rendered 8 % off.
 static const float kSphericalTriangleMinSolidAngle = 1e-2;
 
+// Selection probabilities of the emitter groups; they sum to 1, or 0 without emitters.
+struct EmitterMix
+{
+    float directional;
+    float sky;
+    float finite;
+};
+
+// The frame-wide ones, for points without a learned mix (common/light_mix.slang).
+EmitterMix frameMix(FrameConstants* frame)
+{
+    return { frame.directionalProbability, frame.skyProbability, frame.finiteProbability };
+}
+
 float powerHeuristic(float a, float b)
 {
     float a2 = a * a;
@@ -198,7 +212,7 @@ LightSample sampleEmissiveTriangle(FrameConstants* frame, EmissiveTriangle recor
 // The emissive triangle of light id `id` (>= frame.lightCount) and its full selection probability.
 // The search over the emissive instances costs two loads per step: samples that need only a
 // property of the triangle should carry it (DiSample::normal).
-EmissiveTriangle resolveEmitterTriangle(FrameConstants* frame, uint id, out float selection)
+EmissiveTriangle resolveEmitterTriangle(FrameConstants* frame, float finite, uint id, out float selection)
 {
     uint number = id - frame.lightCount;
     uint lo = 0;
@@ -219,7 +233,7 @@ EmissiveTriangle resolveEmitterTriangle(FrameConstants* frame, uint id, out floa
     EmissiveTriangle t;
     t.instance = emitter.instance;
     t.primitive = number - emitter.firstTriangle;
-    selection = frame.finiteProbability * frame.emitters[frame.lightCount + lo].pdf *
+    selection = finite * frame.emitters[frame.lightCount + lo].pdf *
                 frame.meshEmitters[emitter.meshEntries + t.primitive].pdf;
     return t;
 }
@@ -231,14 +245,14 @@ struct SelectedEmitter
     float selection;           // Full finite selection probability when id >= frame.lightCount.
 };
 
-SelectedEmitter selectFiniteEmitter(FrameConstants* frame, float x)
+SelectedEmitter selectFiniteEmitter(FrameConstants* frame, float finite, float x)
 {
     SelectedEmitter result;
     result.triangle.instance = 0;
     result.triangle.primitive = 0;
     result.selection = 0.0;
 
-    float y = saturate(x / frame.finiteProbability) * float(frame.emitterCount);
+    float y = saturate(x / finite) * float(frame.emitterCount);
     uint index = min(uint(y), frame.emitterCount - 1);
     AliasEntry entry = frame.emitters[index];
     float f = clamp(y - float(index), 0.0, 0.99999994);
@@ -262,28 +276,28 @@ SelectedEmitter selectFiniteEmitter(FrameConstants* frame, float x)
     result.id = frame.lightCount + emitter.firstTriangle + primitive;
     result.triangle.instance = emitter.instance;
     result.triangle.primitive = primitive;
-    result.selection = frame.finiteProbability * frame.emitters[index].pdf *
+    result.selection = finite * frame.emitters[index].pdf *
                        frame.meshEmitters[emitter.meshEntries + primitive].pdf;
     return result;
 }
 
 // Selection probability of lights[index].
-float lightSelectionPdf(FrameConstants* frame, uint index)
+float lightSelectionPdf(FrameConstants* frame, EmitterMix mix, uint index)
 {
     if (index < frame.directionalCount)
     {
-        return frame.directionalProbability / float(frame.directionalCount);
+        return mix.directional / float(frame.directionalCount);
     }
-    return frame.finiteProbability * frame.emitters[index].pdf;
+    return mix.finite * frame.emitters[index].pdf;
 }
 
-// Full solid-angle pdf of sampleEmitters producing a BSDF-sampled hit at `q` on `primitive` of
-// an emitter instance, seen from `p`.
-float emissiveHitPdf(FrameConstants* frame, uint instance, uint primitive, float3 p, float3 q)
+// Full solid-angle pdf of sampleEmitters, with `finite` its EmitterMix::finite, producing a
+// BSDF-sampled hit at `q` on `primitive` of an emitter instance, seen from `p`.
+float emissiveHitPdf(FrameConstants* frame, float finite, uint instance, uint primitive, float3 p, float3 q)
 {
     uint entry = frame.lightCount + frame.instances[instance].emitter + primitive;
     float selection;
-    resolveEmitterTriangle(frame, entry, selection);
+    resolveEmitterTriangle(frame, finite, entry, selection);
     return selection * emissiveTrianglePdf(loadEmitterTriangle(frame, instance, primitive), p, q);
 }
 
@@ -294,7 +308,7 @@ bool isEmitterInstance(FrameConstants* frame, uint instance)
 
 // One NEE sample from p (§4.1): `u.x` selects, `u.yz` samples within the emitter. The returned
 // value and pdf include the selection probability; `kind` reports what was selected.
-LightSample sampleEmitters(FrameConstants* frame, float3 p, float3 u, out uint kind)
+LightSample sampleEmitters(FrameConstants* frame, EmitterMix mix, float3 p, float3 u, out uint kind)
 {
     LightSample none;
     none.direction = float3(0.0, 0.0, 1.0);
@@ -305,19 +319,19 @@ LightSample sampleEmitters(FrameConstants* frame, float3 p, float3 u, out uint k
     kind = kEmitterNone;
     float x = u.x;
     uint index;
-    if (x < frame.directionalProbability)
+    if (x < mix.directional)
     {
-        index = min(uint(x / frame.directionalProbability * float(frame.directionalCount)),
+        index = min(uint(x / mix.directional * float(frame.directionalCount)),
                     frame.directionalCount - 1);
     }
     else
     {
-        x -= frame.directionalProbability;
-        if (x < frame.skyProbability)
+        x -= mix.directional;
+        if (x < mix.sky)
         {
             kind = kEmitterSky;
             float3 d = sampleSkyDirection(frame.sky, u.yz);
-            float pdf = frame.skyProbability * skyDirectionPdf(frame.sky, d);
+            float pdf = mix.sky * skyDirectionPdf(frame.sky, d);
             if (pdf <= 0.0)
             {
                 return none;
@@ -330,12 +344,12 @@ LightSample sampleEmitters(FrameConstants* frame, float3 p, float3 u, out uint k
             ls.valid = true;
             return ls;
         }
-        x -= frame.skyProbability;
-        if (frame.finiteProbability <= 0.0 || frame.emitterCount == 0)
+        x -= mix.sky;
+        if (mix.finite <= 0.0 || frame.emitterCount == 0)
         {
             return none;
         }
-        SelectedEmitter picked = selectFiniteEmitter(frame, x);
+        SelectedEmitter picked = selectFiniteEmitter(frame, mix.finite, x);
         index = picked.id;
         if (index >= frame.lightCount)
         {
@@ -347,11 +361,16 @@ LightSample sampleEmitters(FrameConstants* frame, float3 p, float3 u, out uint k
         }
     }
     kind = kEmitterLight;
-    float selection = lightSelectionPdf(frame, index);
+    float selection = lightSelectionPdf(frame, mix, index);
     LightSample ls = sampleLight(frame.lights[index], p, u.yz);
     ls.value /= selection;
     ls.pdf *= selection;
     return ls;
+}
+
+LightSample sampleEmitters(FrameConstants* frame, float3 p, float3 u, out uint kind)
+{
+    return sampleEmitters(frame, frameMix(frame), p, u, kind);
 }
 
 // Directional-light disks (suns) seen along `d` by the camera, which NEE does not cover.
