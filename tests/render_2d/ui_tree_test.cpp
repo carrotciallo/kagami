@@ -226,9 +226,9 @@ TEST_CASE("UI boxes without a size take the size of their content") {
             .value();
     const auto column = tree.add(row, {.id = "column", .style = {.gap = 2}}).value();
     const auto top = tree.add(column, box("top", 30, 20, ui::UiKind::Button)).value();
-    tree.add(column, box("bottom", 40, 6, ui::UiKind::Button)).value();
-    tree.add(row, box("knob", 50, 10, ui::UiKind::Toggle)).value();
-    tree.add(row, overlay("badge", {0, 0, 500, 500}, ui::UiKind::Box)).value();
+    REQUIRE(tree.add(column, box("bottom", 40, 6, ui::UiKind::Button)));
+    REQUIRE(tree.add(row, box("knob", 50, 10, ui::UiKind::Toggle)));
+    REQUIRE(tree.add(row, overlay("badge", {0, 0, 500, 500}, ui::UiKind::Box)));
     const auto below = tree.add(root, box("below", 10, 10, ui::UiKind::Button)).value();
 
     const p::ResizeEvent viewport{400, 300, 1.0};
