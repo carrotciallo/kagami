@@ -102,6 +102,26 @@ const UiNodeDesc* UiTree::describe(UiNodeId id) const {
     return node == nullptr ? nullptr : &node->desc;
 }
 
+std::vector<UiNodeId> UiTree::nodes() const {
+    std::vector<UiNodeId> order;
+    order.reserve(impl_->ids.size());
+    std::vector pending{impl_->root};
+    while (!pending.empty()) {
+        const auto id = pending.back();
+        pending.pop_back();
+        if (const auto* node = impl_->nodes.get(id)) {
+            order.push_back(id);
+            pending.insert(pending.end(), node->children.rbegin(), node->children.rend());
+        }
+    }
+    return order;
+}
+
+UiNodeId UiTree::parent(UiNodeId id) const {
+    const auto* node = impl_->nodes.get(id);
+    return node == nullptr ? UiNodeId{} : node->parent;
+}
+
 bool UiTree::setStyle(UiNodeId id, const UiStyle& style) {
     auto* node = impl_->nodes.get(id);
     if (node == nullptr) {

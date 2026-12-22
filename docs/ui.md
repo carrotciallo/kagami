@@ -322,6 +322,25 @@ rectangle draw nothing; lists only visit visible rows.
 - **Buttons** center their own `text`. Text sizes to whole pixels plus one, so that snapping a node's
   edges never wraps it.
 
+### 6.6 MCP tools
+
+A host that shows a UI passes its `UiRuntime` and `ActionMapper` to `agent_mcp::Session`. No
+application does so yet; the tests do.
+
+- **`ui_describe`** (Perception) returns every node in document order: `id`, `parent`, `kind`, `text`,
+  `value`, `visible` and `rect`, plus the `focused` node. Rectangles are framebuffer pixels of the
+  last layout, and a node that was not laid out (a list row scrolled away) has none. A password field
+  reports `"password": true` and never its text or length.
+- **`ui_activate`** (SceneEdit) focuses a node and presses it, as gamepad South would: it clicks a
+  button, flips a toggle or submits a text field. It refuses any other kind, and any node outside its
+  clip rectangles. It does not test whether another node covers it. Sliders, typing and scrolling
+  have no tool.
+- **Timing**: the events join the queue of player input, behind what is already pending, and apply in
+  `UiRuntime::applyInput()` at the next tick boundary. The journal holds the resulting action or
+  command (§6.4), so a session driven by `ui_activate` replays without the UI.
+- **`sim_step`** applies pending UI input before each tick and refreshes the bindings afterwards, since
+  its host runs no input clock. The first failure of a UI script or binding comes back as `ui_error`.
+
 ## 7. Dear ImGui Debug Overlay
 
 - Pinned Dear ImGui 1.93.1 (MIT, approved 2026-12-15), private to a `kagami_debug_overlay`

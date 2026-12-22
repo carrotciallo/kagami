@@ -96,6 +96,9 @@ public:
     bool remove(UiNodeId id);
     [[nodiscard]] UiNodeId find(std::string_view id) const;
     [[nodiscard]] const UiNodeDesc* describe(UiNodeId id) const;
+    /// Every node in document order, parents before their children.
+    [[nodiscard]] std::vector<UiNodeId> nodes() const;
+    [[nodiscard]] UiNodeId parent(UiNodeId id) const;
     bool setStyle(UiNodeId id, const UiStyle& style);
     bool setText(UiNodeId id, std::string text);
     bool setValue(UiNodeId id, float value);
@@ -105,6 +108,8 @@ public:
     /// Width, height and all exposed rectangles are framebuffer pixels.
     void layout(platform::ResizeEvent viewport);
     [[nodiscard]] std::optional<UiRect> rect(UiNodeId id) const;
+    /// True if the last layout() left some of rect() inside the clips of its ancestors.
+    [[nodiscard]] bool visible(UiNodeId id) const;
     [[nodiscard]] UiNodeId hitTest(float x, float y) const;
     /// Of a text field: the layout of UiTextField::display().
     [[nodiscard]] const TextLayout* textLayout(UiNodeId id) const;
@@ -121,6 +126,8 @@ public:
     /// True if gameplay must not receive this event. Gamepad commands are press edges.
     bool route(const platform::WindowEventPayload& event);
     bool gamepad(platform::GamepadButton button);
+    /// Focuses a visible button, toggle or text field and presses it, as gamepad South would.
+    [[nodiscard]] Result<void> activate(UiNodeId id);
     [[nodiscard]] std::vector<UiEvent> takeEvents();
     /// When present, pass the state to Window::setTextInput; layout/route never call the window.
     [[nodiscard]] std::optional<platform::TextInputState> takeTextInputState();

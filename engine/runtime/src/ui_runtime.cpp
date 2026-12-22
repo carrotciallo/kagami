@@ -187,6 +187,18 @@ bool UiRuntime::push(ActionMapper& mapper, const platform::GamepadEvent& event) 
     return consumed;
 }
 
+Result<void> UiRuntime::activate(std::string_view id) {
+    if (auto activated = tree_.activate(tree_.find(id)); !activated) {
+        return activated;
+    }
+    std::uint64_t last = 0;
+    for (const auto& input : pending_) {
+        last = std::max(last, input.timestampNs);
+    }
+    collect(last);
+    return {};
+}
+
 Result<void> UiRuntime::writeBinding(World& world, const render_2d::UiEvent& event) const {
     const auto property = std::holds_alternative<std::string>(event.value)
                               ? UiBindingProperty::Text

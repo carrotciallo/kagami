@@ -248,4 +248,13 @@ std::optional<UiRect> UiTree::rect(UiNodeId id) const {
     return node->pixels;
 }
 
+bool UiTree::visible(UiNodeId id) const {
+    const auto pixels = rect(id);
+    if (!pixels) {
+        return false;
+    }
+    const auto shown = intersectUiRects(*pixels, impl_->nodes.get(id)->clip);
+    return shown.width > 0.0F && shown.height > 0.0F;
+}
+
 } // namespace kagami::render_2d

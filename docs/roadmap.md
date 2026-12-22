@@ -302,12 +302,12 @@ A recorded LLM-driven session (Claude over stdio, `kagami_mirror0 --offscreen --
 **Dependencies**: approved 2026-12-15 — HarfBuzz `15.2.0` (Old MIT), SheenBidi `v3.0.0` (Apache-2.0), msdfgen `v1.13.1` core (MIT), Dear ImGui (MIT), and SIL OFL-1.1 for bundled fonts (AGENTS.md §3.4); libunibreak (zlib) approved 2026-12-16 for
 UAX #14 line breaking.
 
-**Progress (2026-12-22)**: U0 and U1 are complete, U2 and U3 are in except for the MCP tools of U3.
+**Progress (2026-12-22)**: U0 and U1 are complete, U2 and U3 are in.
 - **Composition (U0)**: the `render_2d` quad batcher draws solid, image and rounded quads into `UIColorAndAlpha`; `encodeMain` composites it in linear light (G-compose passes in SDR, HDR10 and scRGB); menu-only frames skip the 3D passes.
 - **Text (U1)**: `shapeLine` splits UTF-8 into SheenBidi bidi runs, script runs and font-fallback runs and shapes them with HarfBuzz. Paragraph layout adds libunibreak line breaking (#222). `GlyphAtlas` renders glyphs on demand from `hb-draw` outlines with msdfgen on the job system into up to 8 shelf-packed RGBA8 pages with least-recently-used eviction; the quad batcher uploads them and draws text, outlines, shadows and underlines. G-text passes: ink FLIP ≤ 0.06 and stem weight within 5 % of supersampled outlines, for Latin, CJK, Arabic, Hebrew and mixed text from 12 px. Bundled fonts: Noto Sans, Noto Sans Arabic, Noto Sans Hebrew, and Noto Sans SC subset to GB2312 level 1 (`assets/fonts`).
 - **IME (U2)**: preedit and commit on Wayland (`text-input-v3`) and Win32 (IMM32) (#221), text fields (#240).
-- **Retained UI (U3)**: UI tree, layout, input routing (#240) and drawing in `render_2d`, with preedit, caret and masked passwords in text fields; UI documents, bindings, string tables and UI-driven replay in `runtime` (#244).
-- **Next**: MCP `ui_describe`/`ui_activate`, U4 (Dear ImGui overlay), U5 (budget, VLM gate, audit).
+- **Retained UI (U3)**: UI tree, layout, input routing (#240) and drawing in `render_2d`, with preedit, caret and masked passwords in text fields; UI documents, bindings, string tables and UI-driven replay in `runtime` (#244); MCP `ui_describe` and `ui_activate` in `agent_mcp`.
+- **Next**: U4 (Dear ImGui overlay), U5 (budget, VLM gate, audit).
 
 ---
 

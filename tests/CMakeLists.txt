@@ -292,7 +292,7 @@ set_tests_properties(runtime.replay.determinism PROPERTIES FIXTURES_REQUIRED rep
 # --- agent_mcp -----------------------------------------------------------------------------------
 
 add_executable(kagami_agent_mcp_tests agent_mcp/perception_test.cpp agent_mcp/stdio_test.cpp
-                                       agent_mcp/tools_test.cpp)
+                                       agent_mcp/tools_test.cpp agent_mcp/ui_tools_test.cpp)
 target_link_libraries(kagami_agent_mcp_tests PRIVATE
     kagami::agent_mcp kagami_stb doctest::doctest_with_main)
 target_include_directories(kagami_agent_mcp_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")

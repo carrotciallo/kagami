@@ -13,6 +13,7 @@
 #include <kagami/rhi/device.hpp>
 #include <kagami/runtime/assets.hpp>
 #include <kagami/runtime/frame_builder.hpp>
+#include <kagami/runtime/ui_runtime.hpp>
 #include <kagami/runtime/world.hpp>
 
 #include <array>
@@ -67,6 +68,8 @@ struct SessionTargets {
     runtime::World* world = nullptr;
     runtime::AssetLibrary* assets = nullptr;
     runtime::FrameBuilder* builder = nullptr;
+    runtime::UiRuntime* ui = nullptr;       ///< The live UI document, if the host has one.
+    runtime::ActionMapper* input = nullptr; ///< Required with `ui`: the mapper it was loaded for.
 };
 
 struct ToolOutput {
@@ -169,6 +172,9 @@ private:
     [[nodiscard]] ToolOutput placeRow(const ToolCall& call);
     [[nodiscard]] ToolOutput raycast(const ToolCall& call) const;
     [[nodiscard]] ToolOutput overlap(const ToolCall& call) const;
+    // UI (tools_ui.cpp).
+    [[nodiscard]] ToolOutput describeUi() const;
+    [[nodiscard]] ToolOutput activateUi(const ToolCall& call) const;
     // View (tools_view.cpp).
     [[nodiscard]] ToolOutput capture(const ToolCall& call);
     [[nodiscard]] ToolOutput pick(const ToolCall& call);

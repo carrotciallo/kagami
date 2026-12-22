@@ -44,6 +44,8 @@ described by hand. Dotted names (`txn.begin`) are accepted as aliases of the und
 | `query_raycast`, `query_overlap` | Perception | Physics queries over the current bodies |
 | `view_capture`, `view_pick` | Perception | Rendered views with luminance telemetry, and picks at absolute `double` positions |
 | `script_load` | SceneEdit | Load, hot-reload or unload a Luau script (data_model.md §7) |
+| `ui_describe` | Perception | The live UI: nodes with kind, text, value, visibility and rectangle ([ui.md](./ui.md) §6.6) |
+| `ui_activate` | SceneEdit | Press a visible button, toggle or text field by node id; applies at the next tick |
 | `script_errors` | Perception | Recent script failures |
 | `sim_step` | SceneEdit | Run 1-600 ticks now, for hosts that do not advance the simulation themselves (the offscreen viewer) |
 | `scene_save` | AssetWrite | Write the scene as source JSON (§4) |

@@ -6,6 +6,7 @@
 #include "tools.hpp"
 
 #include <kagami/agent_mcp/session.hpp>
+#include <kagami/core/assert.hpp>
 
 #include <format>
 #include <string>
@@ -105,7 +106,10 @@ struct Reply {
 } // namespace
 
 Session::Session(const SessionTargets& targets, Policy policy)
-    : targets_(targets), policy_(std::move(policy)) {}
+    : targets_(targets), policy_(std::move(policy)) {
+    KAGAMI_ASSERT((targets_.ui == nullptr) == (targets_.input == nullptr),
+                  "a session takes a UI together with its action mapper");
+}
 
 std::string Session::toolsJson() const {
     const json::MutDoc doc = json::makeDoc();
@@ -237,6 +241,10 @@ ToolOutput Session::callTool(std::string_view name, std::string_view argumentsJs
         return scriptErrors();
     case Handler::Step:
         return step(call);
+    case Handler::DescribeUi:
+        return describeUi();
+    case Handler::ActivateUi:
+        return activateUi(call);
     case Handler::Pick:
         return pick(call);
     }
