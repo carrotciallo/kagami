@@ -353,10 +353,12 @@ else()
     target_compile_options(kagami_cmp_core PRIVATE -w -O2)
 endif()
 if("undefined" IN_LIST KAGAMI_SANITIZER AND NOT MSVC)
-    # Upstream BC6H shape search casts NaN to int on degenerate partitions. Suppress only this
-    # UBSan check in that encoder TU; ASan, TSan and remaining UBSan checks stay enabled.
+    # Upstream BC6H shape search casts NaN to int on degenerate partitions, and endpts_fit() also
+    # decompresses the second subset of one-region modes, which is uninitialized and never compared:
+    # its sum may overflow. Suppress only these UBSan checks in that encoder TU; ASan, TSan and
+    # remaining UBSan checks stay enabled.
     set_source_files_properties("${_kagami_cmp_dir}/cmp_core/shaders/bc6_encode_kernel.cpp"
-        PROPERTIES COMPILE_OPTIONS "-fno-sanitize=float-cast-overflow")
+        PROPERTIES COMPILE_OPTIONS "-fno-sanitize=float-cast-overflow,signed-integer-overflow")
 endif()
 if(MINGW)
     # CMP_Core shader sources call SSE4.1 floor intrinsics through bcn_common_api.h.
