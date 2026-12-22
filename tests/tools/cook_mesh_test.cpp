@@ -112,3 +112,29 @@ TEST_CASE("single-page meshes keep every stream in the coarse page") {
     CHECK(mesh.coarseMeshletTriangleCount == mesh.meshlets.triangles.size());
     CHECK(mesh.coarseBlasLodIndexCount == mesh.blasLodIndices.size());
 }
+
+TEST_CASE("a part thinner than the BLAS LOD error bound keeps a finer list instead of none") {
+    // A closed 1 m x 5 mm x 5 mm rod: simplification may collapse its whole cross-section.
+    std::vector<gpu::MeshVertex> vertices;
+    for (const std::uint32_t i : {0U, 1U, 2U, 3U, 4U, 5U, 6U, 7U}) {
+        vertices.push_back({.position = {(i & 1U) != 0 ? 1.0F : 0.0F, (i & 2U) != 0 ? 0.005F : 0.0F,
+                                         (i & 4U) != 0 ? 0.005F : 0.0F},
+                            .normal = {0, 1, 0},
+                            .tangent = {1, 0, 0, 1},
+                            .uv = {0, 0}});
+    }
+    const std::vector<std::uint32_t> indices{0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4,
+                                             2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6, 1, 3, 5, 3, 7, 5};
+    for (const auto pages : {cooker::MeshPages::Split, cooker::MeshPages::Single}) {
+        const auto mesh = cooker::cookMesh(vertices, indices, pages);
+        REQUIRE(mesh.has_value());
+        CHECK(runtime::readCookedMesh(runtime::writeCookedMesh(*mesh)).has_value());
+        REQUIRE(mesh->blasLods.size() == 3);
+        float error = 0.0F;
+        for (const runtime::cooked::BlasLod& lod : mesh->blasLods) {
+            CHECK(lod.indexCount >= 3);
+            CHECK(lod.error >= error);
+            error = lod.error;
+        }
+    }
+}
