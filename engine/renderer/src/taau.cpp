@@ -166,12 +166,12 @@ void Renderer::Impl::updateJitter(const FrameDesc& frame, Readback readbacks,
     }
 }
 
-std::uint32_t Renderer::Impl::estimateFitSteps(platform::Extent native) const {
+std::uint32_t Renderer::Impl::estimateFitSteps(platform::Extent native, double tolerance) const {
     if (fitUse.bytes == 0) {
         return kNativeFitSteps;
     }
-    const double budget = (kFitTolerance * (static_cast<double>(transientMemory(*device).budget) -
-                                            static_cast<double>(fitOtherBytes))) -
+    const double budget = (tolerance * (static_cast<double>(transientMemory(*device).budget) -
+                                        static_cast<double>(fitOtherBytes))) -
                           kFitFixedBytes;
     // The memory of a texture stands for its extent, padding included. TAAU's two histories have
     // the native extent; the other targets are taken to follow the internal one.
@@ -210,7 +210,7 @@ Result<void> Renderer::Impl::beginFitScale(const FrameDesc& frame, const FrameTa
     fitOtherBytes = transientMemory(*device).used;
     fitExtent = target.extent;
     fitSearching = true;
-    fitSteps = estimateFitSteps(target.extent);
+    fitSteps = estimateFitSteps(target.extent, kFitTolerance);
     return {};
 }
 
@@ -224,8 +224,8 @@ bool Renderer::Impl::finishFitSearch(const FrameDesc& frame, const FrameTarget& 
     fitUse = {.bytes = used - std::min(used, fitOtherBytes), .extents = targetExtents};
     if (firstTry) {
         // The old measurement may have been too high. Below a scale that failed, the first to fit
-        // is the highest.
-        fitSteps = std::max(fitSteps, estimateFitSteps(target.extent));
+        // is the highest. No tolerance: a wrong try here would restart the histories again.
+        fitSteps = std::max(fitSteps, estimateFitSteps(target.extent, 1.0));
     }
     return true;
 }

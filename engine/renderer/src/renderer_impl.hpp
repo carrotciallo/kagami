@@ -697,8 +697,9 @@ private:
     [[nodiscard]] Result<void> prepareFrameHistories(const FrameDesc& frame);
     void declareRayReconstruction(const CameraDesc& camera, bool reset);
     [[nodiscard]] Result<void> ensureTaauHistory();
-    /// The highest FitMemory scale whose targets, judged by fitUse, fit the budget at `native`.
-    [[nodiscard]] std::uint32_t estimateFitSteps(platform::Extent native) const;
+    /// The highest FitMemory scale whose targets at `native`, judged by fitUse, take at most
+    /// `tolerance` times the budget left for them.
+    [[nodiscard]] std::uint32_t estimateFitSteps(platform::Extent native, double tolerance) const;
     /// At a new target extent: releases the old targets and picks the scale to try first.
     [[nodiscard]] Result<void> beginFitScale(const FrameDesc& frame, const FrameTarget& target);
     /// After a frame that fit: whether it ended a search. Measures its targets; `firstTry`: no
