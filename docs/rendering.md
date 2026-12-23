@@ -55,7 +55,7 @@ follow Charter §13.
 | 4 | `toon_visibility`, `toon_temporal`, `toon_shade` (with a toon surface in view, §4.6) | internal | Key light of toon surfaces, added to `emission` |
 | 4 | `cache_update` | sparse | Accumulates training paths into the cache's staging buffer (§5.1) |
 | 4 | `cache_resolve` | table | EMA, eviction and probe-window maintenance (§5.1) |
-| 4 | `fog_inject`, `fog_integrate` (when `Fog` is active) | froxel | In-scattering and transmittance volume, after `cache_resolve` and before GI (§4.5) |
+| 4 | `fog_inject`, `fog_integrate` (when `Fog` is active) | froxel | In-scattering and transmittance volume, after `cache_resolve` and before GI; before `cache_update` in the first frame after a reset (§4.5) |
 | 5a | `dn_dynamic`, `dn_temporal`, `dn_atrous` ×3, `dn_atrous_wide` ×2 (×4 for 64 frames after a reset), `dn_compose` | internal | Opaque linear Rec.2020 radiance |
 | 5a | `translucent` (§9) | internal | Alpha-blended, refractive and particle surfaces, composited over the opaque radiance. Writes `reactive` |
 | 5b | `taau` (§7) | internal → native | Native linear Rec.2020, plus native `motion_native` and `depth_native` for stage 6 |
@@ -574,7 +574,7 @@ sky pixels already include it.
   light plus its indirect light (`vertexIndirect`, §5.1, a full path where the cache does not know
   the cell), or the environment on a miss. A froxel with at most 16 updates in its history follows
   the ray through up to 7 scattering events instead, each with one NEE sample, because the source
-  it would read does not hold that light yet. A point behind its pixel's surface whose segment to
+  it would read does not hold that light yet. Without any previous volume the ray takes up to 24. A point behind its pixel's surface whose segment to
   the camera first meets the back face of a one-sided surface is inside a solid or under the
   ground, in its shadow: it moves just outside that surface, so lookups beside the surface
   (trilinear, or clamped to the frustum edge) read lit air. Without this, the shadowed cells
@@ -617,8 +617,21 @@ sky pixels already include it.
   of the walls (2026-12-22). So the ratio doubles for every 8 updates a froxel has fewer than 64;
   ending an open cutoff at once at 16 updates brought the dots back at that frame. Below 16 updates
   the taps also lie twice as far apart, odd slices filling the gaps of the even ones. Fog gallery,
-  RMSE of 16×16 block means: 6.7 → 5.5 at frame 4, 2.1 → 1.8 at frame 16. The rest at frame 4 is a
-  dark bias (−4.7 levels): the light that the fog and the walls exchange takes frames to build up.
+  RMSE of 16×16 block means: 6.7 → 5.5 at frame 4, 2.1 → 1.8 at frame 16. The rest at frame 4 was a
+  dark bias (−5.0 levels), which the next item removes.
+- **First frame after a reset (2026-12-23)**: `cache_update` takes the in-scattering of its training
+  segments from the previous frame's volume. After a cut there was none, so the first cells were
+  trained in dark fog: raw GI had 75 % of its settled energy at frame 1, and the histories carried
+  that on. Without a previous volume the fog passes now run before `cache_update`, which reads this
+  frame's volume. Fog rays follow whole paths where the cache is empty (§5.1), so the fog itself
+  does not start dark. Raw GI has 91 % at frame 1, and 92 % with 24 scattering events instead of 7.
+  The two frames after a cut take about 4 ms more in total, later ones nothing. Fog gallery,
+  RMSE of 16×16 block means (bias in SDR levels):
+
+  | | Frame 1 | Frame 4 | Frame 16 | Frame 64 |
+  |---|---:|---:|---:|---:|
+  | cache first | 15.35 (−13.8) | 5.73 (−5.0) | 1.83 (−1.1) | 1.06 (−0.2) |
+  | fog first | 5.46 (−4.1) | 2.13 (−1.1) | 1.35 (+0.2) | 1.03 (+0.1) |
 
   Gallery view 10 at 1920×1080, Temporal256 minus Converge4096 in SDR levels. The edge is
   the 16×16 mean at (x=940, y=600); wall scores are the 3–24 px band-pass standard deviations.
@@ -794,7 +807,14 @@ only further bounces from the cache.
 
 **Update**:
 - Training segments carry the froxel fog: attenuation and the previous frame's direct and
-  indirect in-scattering (§4.5, fog-lit surfaces and warm-up).
+  indirect in-scattering (§4.5, fog-lit surfaces and warm-up), or this frame's after a reset.
+- While instances move, and for 10 frames after, `cache_resolve` keeps 0.75 of each
+  cell's sample count per frame, randomly rounded (2026-12-23). A cell averages up to 32 samples
+  and feeds other cells, so its light lagged behind a moving blocker by dozens of frames. Over a
+  motion cycle of §6.2's moving view the error of the light went from 4.6 % to 2.6 % (RMS), and
+  32 frames after the instance stops it is 0.2 % (before: 4.9 % when it stops, and still there
+  250 frames later). `gi_trace` costs +0.24 ms on A4 while something moves, as emptier cells make
+  more paths continue. Static scenes are unchanged.
 - `cache_update` starts one training path per 8×8 pixel tile (a random pixel, per frame), or per
   4×4 tile for the first 8 frames after the cache was emptied, with up to 4 bounces; on a cache
   miss its last vertex continues with the same full-path miss continuation as `vertexIndirect`
@@ -1047,6 +1067,12 @@ tests.
   - The first hit adds no emission, except on mirror pixels; a miss adds the sky on mirror and
     glossy lobes below `roughness 0.3` only (§4.3).
   - It writes the hit distance.
+  - Where the first glossy ray meets a mirror, 3 more follow (2026-12-23), and those that meet a
+    mirror too are averaged with it. The first ray's chance of a mirror stays the weight, so the
+    mean does not change. The small lamps in a mirror are found by chance alone (§5.1), and these
+    pixels are few: `spec_trace` 0.27 → 0.33 ms on A4. With 7 more rays the reflection of §6.2
+    scored 8.7 instead of 9.4 (8×8 block means), for 0.49 ms. More light candidates at the vertex
+    behind the mirror (8, resampled) had no effect.
 - **Rough pixels** (`roughness ≥ 0.3`): specular indirect takes the GI ray, as
   `f_spec(V, ω_i) · cos θ_i · L_i / pdf(ω_i)` (§5.2).
 - **Specular occlusion only** (Charter §10.2): no standalone AO term exists. Short-range ray
@@ -1240,15 +1266,21 @@ from cancelling two rounded values.
      - **Dynamic pixels**: an instance whose transform changed since the previous frame carries
        `kInstanceMoving`. A DI shadow ray or a GI ray that it blocks
        or that hits it marks the pixel (emission w), and so does a DI sample on a moving
-       emissive instance or a changed light (2026-12-22). `dn_dynamic` turns the marks of each 3×3
+       emissive instance or a changed light (2026-12-22). So does a shadow ray of `di_candidates`
+       that a moving instance blocks: with several lights the blocked winner is dropped there and
+       another light wins, whose own ray says nothing (2026-12-23). `dn_dynamic` turns the marks of each 3×3
        neighborhood into an age that falls from 1 to 0 over 8 frames through the reprojected
        history. Where the age is above 0:
        - *Direct* light follows this frame's 3×3 mean alone, without sparing young histories, and
-         a clamp cuts the length to 3: a moving shadow edge stays where its rays put it.
+         a clamp cuts the length to 3: a moving shadow edge stays where its rays put it. The filter
+         takes its variance from the 3×3 pixels too, as the moments still hold the light from
+         before the edge arrived.
        - *Specular* averages the reference over 3 frames, keeps only the spatial term of the box
          and spares a history by `1 / (1 + 2 · length)`.
-       - *Diffuse* only shortens its history to 8 frames. GI rays that meet the instance mark much
-         of a room, and clamping those pixels cost them 3.4 % of their energy.
+       - *Diffuse* only shortens its history to 6 frames. GI rays that meet the instance mark much
+         of a room, and clamping those pixels cost them 3.4 % of their energy. 4 and 3 frames
+         follow the light better still, but flicker (8×8 blocks: 0.024 levels at 8 frames, 0.028 at
+         6, 0.036 at 4, 0.046 at 3).
        - `di_candidates` caps the temporal confidence at 2 instead of 20 (§4.2).
      - **Direct light compares like with like**. The reference is a 3×3 mean, so at a static
        shadow edge it differs from its own pixel for good, and the clamp lifted the outermost
@@ -1370,6 +1402,27 @@ ceiling and corner seams (2×2 block means) went from 18.5 to 5.5 at frame 4 and
 2.44 at frame 64. With a plinth and a prop crossing a sun patch at 1.5 m/s, the RMSE of the
 blocks they changed within 10 frames went from 13.5 to 5.6, and the share of the image of 10
 frames earlier in the error from 14 % to 3 %.
+
+**Moving instances (2026-12-23)**. A plinth with a prop crosses a sun patch at 1.5 m/s. Three
+causes made the image worse than its shadows alone explain:
+- After §4.2 dropped blocked candidates, the leading edge of a moving shadow was no longer marked
+  and kept white dots. Marking them again: 3.24 → 3.04 at frame 120, RMSE of 16×16 block means.
+- The filter variance of the direct signal, above: 3.04 → 2.98, and a sharper edge.
+- The radiance cache lagged behind the instances (§5.1): 2.98 → 1.9. It read as "slightly too
+  bright" only in that part of the motion cycle.
+
+Frame 120 of the moving view went from 3.24 (bias +2.4) to 1.9 (+1.0), over a whole cycle from
+2.85 to 1.96. Tried without effect: marking pixels whose GI ray's shadow ray the instance blocks,
+and a shorter cache average (8 samples) at all times.
+
+**Reflections under a moving camera (2026-12-23)**. `gallery_night` with a strafing camera at
+1 m/s: the reflection of the mirror ball in the glossy floor was blurred and grainy. The rays that
+find it reflected are noisy (§5.3), and `dn_temporal` reprojected by a hit distance as noisy as
+one ray. The new sample's part of that distance is now the mean over the 3×3 pixels of
+`hd / (hd + depth)`. RMSE in the reflection, 1×1 / 4×4 / 8×8 block means: 17.4 / 12.5 / 11.3 →
+16.0 / 10.6 / 9.3; the whole region around the ball 17.0 / 10.4 / 8.4 → 16.8 / 10.0 / 8.1. A
+weight by luminance or of 0.5 for the new sample blurs the reflection's edge more and the rest
+less. What is left is noise: the reflection still is less sharp than the reference in motion.
 
 **Opaque control (#58, RX 7900 XT, 480×270)**. Ratios to Converge-1024, by reference instance,
 capped at four times its median. Mean bypasses both filters; the 16-frame Mean follows 48

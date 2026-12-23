@@ -374,6 +374,8 @@ struct Renderer::Impl {
     std::uint32_t instanceCount = 0;
     std::uint32_t tlasInstanceCount = 0; ///< Instances in the TLAS (docs/geometry.md §5.1).
     std::uint32_t lastTriangles = 0;
+    /// Frames left in which cache cells fade, as instances move. Here it fills a padding hole.
+    std::uint32_t cacheFadeFrames = 0;
     std::uint64_t frameAddress = 0;
     platform::Extent frameExtent; ///< Internal extent.
     /// Allocated extent of the internal targets and histories: the nominal scale's, so a dynamic
@@ -607,6 +609,7 @@ private:
     void declareDirectLighting();
     /// Radiance cache, GI and specular rays (indirect.cpp): add to `ids.signals`.
     void declareCacheClear(bool table);
+    void declareRadianceCache(); ///< Clear, training and resolve; and the fog around them.
     void declareIndirectLighting();
     [[nodiscard]] bool giDeposits() const;
     void declareGiFull(); ///< gi_trace per pixel (GiRate::Full).

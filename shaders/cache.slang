@@ -8,11 +8,14 @@
 //   bounce deep. Every vertex the path left deposits its estimate of the indirect diffuse radiance
 //   it sends back, reflected and, for thin-walled diffuse transmitters, transmitted from behind
 //   (§3.1): zero, still counted, when it followed the specular lobe. Training segments carry the
-//   froxel fog (§4.5): its attenuation and the previous frame's in-scattering.
+//   froxel fog (§4.5): its attenuation and the previous frame's in-scattering, or without one
+//   this frame's.
 // - cache_resolve: one thread per slot folds the staging sums into an EMA capped at
 //   kCacheMaxSamples, clears them, and evicts slots unused for kCacheEvictFrames frames. With fog,
 //   new samples weigh kFogNewWeight times the old ones: the fog and the cache light each other, so
-//   early samples lack bounces (§4.5).
+//   early samples lack bounces (§4.5). While instances move, every cell loses a share of its count
+//   each frame: a fine cell gets a sample every few frames and held its old light for seconds. Its
+//   lookups then take most of their samples from the coarser cells, which refresh within a few frames.
 
 import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
@@ -123,13 +126,14 @@ void cacheUpdate<let kGlass : bool>(uint3 id)
         if (training)
         {
             // The fog along the segment: its attenuation, and the in-scattering of the previous
-            // frame's froxel volume (this frame's comes after the cache, from fog_inject).
+            // frame's froxel volume, or of this frame's where there is no history.
+            float volumeExposure =
+                gUpdate.fogSource == frame.fogSource ? frame.exposure : frame.exposure / frame.exposureRatio;
             float reach = found ? x.distance : kSkyDistance;
             path[k].transmittance = fogTransmittance(frame, origin, direction, reach);
             path[k].inScattered =
                 fogAlongIn(frame, gUpdate.fogSource, gUpdate.fogSourceDirection, gUpdate.fogSourceIndirect,
-                           frame.exposure / frame.exposureRatio, origin, direction, reach, float3(0.0),
-                           random.next());
+                           volumeExposure, origin, direction, reach, float3(0.0), random.next());
         }
         if (!found)
         {
@@ -195,8 +199,19 @@ void cacheResolveMain(uint3 id : SV_DispatchThreadID)
     uint index = id.x;
     CacheStaging staging = gResolve.staging[index];
     CacheSlot s = frame.radianceCache[index];
+    // Randomly rounded: a cell with few samples loses them too.
+    uint old = slotCount(s);
+    if (gResolve.kept < 1.0 && old > 0)
+    {
+        Random random = Random(uint2(index, 0), frame.frameIndex, 41);
+        old = uint(float(old) * gResolve.kept + random.next());
+    }
     if (staging.count == 0)
     {
+        if (old != slotCount(s))
+        {
+            frame.radianceCache[index].radianceB = (s.radianceB & 0xFFFFu) | (old << 16);
+        }
         if (s.fingerprint != 0 && frame.frameIndex - s.lastUsed > kCacheEvictFrames)
         {
             frame.radianceCache[index] = (CacheSlot)0;
@@ -205,11 +220,11 @@ void cacheResolveMain(uint3 id : SV_DispatchThreadID)
     }
     float n = float(min(staging.count, kCacheMaxDeposits));
     float3 mean = float3(staging.red, staging.green, staging.blue) / (kCacheFixedScale * gResolve.stagingExposure * n);
-    float previous = float(slotCount(s));
+    float previous = float(old);
     float weight = fogActive(frame) ? kFogNewWeight : 1.0;
     float alpha = clamp(weight * n / (previous + n + weight - 1.0), 1.0 / float(kCacheMaxSamples), 1.0);
     float3 radiance = lerp(slotRadiance(s), mean, alpha);
-    uint samples = min(slotCount(s) + uint(n), uint(weight) * kCacheMaxSamples);
+    uint samples = min(old + uint(n), uint(weight) * kCacheMaxSamples);
     s.radianceRG = packHalfPair(radiance.rg);
     s.radianceB = packHalfPair(float2(radiance.b, 0.0)) | (samples << 16);
     s.lastUsed = frame.frameIndex;

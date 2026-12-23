@@ -21,7 +21,7 @@ static const float kDiffuseMaxLength = 32.0;
 // Longest indirect history where a moving instance changes the lighting (dn_dynamic). Shortening
 // is enough: clamping such pixels to their 3x3 neighborhood cost them 3.4 % of their energy, as
 // GI rays that meet the instance mark much of a room.
-static const float kDynamicDiffuseLength = 8.0;
+static const float kDynamicDiffuseLength = 6.0;
 // A history shorter than this takes its variance from the 3×3 neighborhood, and antilag shortens
 // a history down to it, never further.
 static const float kFixLength = 3.0;
@@ -50,12 +50,13 @@ struct PreparedSignal
     float2 moments; // First and second luminance moments of the neighbors, excluding the center
     float centerWeight;
     float brightest; // Largest neighbor luminance
+    float fraction;  // Mean over the 3x3 pixels of hd / (hd + depth)
 };
 
 // Gather spatial evidence from up to eight neighbors on the center's instance (`visibility`
 // texture): a 1-2 px fence wire otherwise took the floor behind it as its antilag reference, and
 // the clamp pulled the wire's history to the floor's brightness (#216).
-PreparedSignal prepareSignal(uint texture, uint visibility, int2 pixel, int2 extent)
+PreparedSignal prepareSignal(uint texture, uint visibility, int2 pixel, int2 extent, float depth)
 {
     PreparedSignal o;
     float4 center = gStorageTextures[texture][uint2(pixel)];
@@ -65,6 +66,7 @@ PreparedSignal prepareSignal(uint texture, uint visibility, int2 pixel, int2 ext
     float sum2 = 0.0;
     float count = 0.0;
     o.brightest = 0.0;
+    o.fraction = 0.0;
     for (int dy = -1; dy <= 1; ++dy)
     {
         for (int dx = -1; dx <= 1; ++dx)
@@ -75,11 +77,13 @@ PreparedSignal prepareSignal(uint texture, uint visibility, int2 pixel, int2 ext
             {
                 continue;
             }
-            float l = luminance(gStorageTextures[texture][uint2(q)].rgb);
+            float4 tap = gStorageTextures[texture][uint2(q)];
+            float l = luminance(tap.rgb);
             if (!isfinite(l))
             {
                 continue;
             }
+            o.fraction += reflectionFraction(clampHitDistance(tap.a), depth);
             sum += l;
             sum2 += l * l;
             o.brightest = max(o.brightest, l);
@@ -89,6 +93,7 @@ PreparedSignal prepareSignal(uint texture, uint visibility, int2 pixel, int2 ext
     o.value = float4(x, o.restart ? kMaxHitDistance : clampHitDistance(center.a));
     o.moments = float2(sum, sum2) / max(count, 1.0);
     o.centerWeight = rcp(count + 1.0);
+    o.fraction = (o.fraction + reflectionFraction(o.value.a, depth)) * o.centerWeight;
     return o;
 }
 
@@ -239,7 +244,7 @@ TemporalOut temporalSignal(int signal, PreparedSignal input, uint slowIn, float2
     float2 sampleMoments = float2(l, l * l);
     moments = lerp(moments, sampleMoments, a);
     float2 spatial = lerp(input.moments, sampleMoments, input.centerWeight);
-    float2 m = newLength < kFixLength ? spatial : moments;
+    float2 m = newLength < kFixLength || (dynamic && signal == kDirect) ? spatial : moments;
     float sampleVariance = max(m.y - m.x * m.x, 0.0);
     float spatialVariance = max(spatial.y - spatial.x * spatial.x, 0.0);
     // The antilag reference is the 3×3 mean averaged over kFastLength frames, not one raw sample:
@@ -348,8 +353,9 @@ void dnTemporalMain(uint3 id : SV_DispatchThreadID)
         return;
     }
     int2 extent = int2(frame.extent);
-    PreparedSignal diffuseInput = prepareSignal(p.input.diffuse, p.gbuffer.visibility, int2(id.xy), extent);
-    PreparedSignal specularInput = prepareSignal(p.input.specular, p.gbuffer.visibility, int2(id.xy), extent);
+    float depth = length(current.position);
+    PreparedSignal diffuseInput = prepareSignal(p.input.diffuse, p.gbuffer.visibility, int2(id.xy), extent, depth);
+    PreparedSignal specularInput = prepareSignal(p.input.specular, p.gbuffer.visibility, int2(id.xy), extent, depth);
     DnTaps diffuseTaps;
     DnTaps specularTaps;
     diffuseTaps.count = 0;
@@ -371,8 +377,7 @@ void dnTemporalMain(uint3 id : SV_DispatchThreadID)
         fastIn = fetchTaps(p.fastIn, diffuseTaps);
         if (glossy && diffuseTaps.count > 0 && !specularInput.restart)
         {
-            float depth = length(current.position);
-            float f = lerp(reflectionFraction(fastIn.w, depth), reflectionFraction(specularInput.value.a, depth), 0.25);
+            float f = lerp(reflectionFraction(fastIn.w, depth), specularInput.fraction, 0.25);
             specularInput.value.a = clampHitDistance(depth * f / max(1.0 - f, 1e-6));
         }
         float2 specularPixel = specularPrevPixel(frame, p.gbuffer, id.xy, p.surfaces, surfacePixel, unjitter,
@@ -401,7 +406,7 @@ void dnTemporalMain(uint3 id : SV_DispatchThreadID)
                                    r, random);
     TemporalOut s = temporalSignal(kSpecular, specularInput, p.slowIn.specular, fastIn.zw, momentsIn.zw,
                                    specularTaps, specularMaxLength, lengthScale, dynamic, r, random);
-    PreparedSignal directInput = prepareSignal(p.input.direct, p.gbuffer.visibility, int2(id.xy), extent);
+    PreparedSignal directInput = prepareSignal(p.input.direct, p.gbuffer.visibility, int2(id.xy), extent, depth);
     // (reference's fast mean, slow mean, m1, m2) from the stored (fast, slow, m1, deviation).
     float4 directIn = float4(0.0);
     for (uint i = 0; i < 4; ++i)

@@ -546,6 +546,11 @@
           "doc": "R8Unorm: the previous frame's dn_dynamic age, or kNoDynamicAge."
         },
         {
+          "name": "emission",
+          "type": "uint32",
+          "doc": "SignalSlots::emission: marks pixels whose light a moving instance blocks (written)."
+        },
+        {
           "name": "temporal",
           "type": "uint32",
           "doc": "1 when `history` holds the previous frame's reservoirs for the same emitter table."
@@ -720,6 +725,11 @@
           "name": "stagingExposure",
           "type": "float",
           "doc": "CacheUpdateParams::stagingExposure"
+        },
+        {
+          "name": "kept",
+          "type": "float",
+          "doc": "Share of its sample count a cell keeps from the previous frame: 1 unless instances move."
         }
       ]
     },

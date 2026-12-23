@@ -146,8 +146,8 @@ struct DiCandidatesParams
     GBufferSlots gbuffer;
     uint motion;
     uint dynamic;
+    uint emission;
     uint temporal;
-    uint padding;
     DiHistory* history;
     DiReservoir* reservoirs;
     DiTileSample* tiles;
@@ -196,7 +196,7 @@ struct CacheResolveParams
     FrameConstants* frame;
     CacheStaging* staging;
     float stagingExposure;
-    uint padding;
+    float kept;
 };
 
 struct GiSample
