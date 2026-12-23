@@ -5,6 +5,14 @@
 import "kagami/shader_lib/aces.slang";
 import "kagami/shader_lib/scene.slang";
 
+static const uint kMaxAcousticSources = 32u;
+static const uint kAcousticPoints = 16u;
+static const uint kAcousticPaths = 1024u;
+static const uint kAcousticBounces = 8u;
+static const uint kAcousticStart = 2147483648u;
+static const uint kAcousticSamples = 8704u;
+static const uint kAcousticBins = 150u;
+static const float kAcousticBinSeconds = 0.01;
 static const uint kCullFrustum = 0u;
 static const uint kCullPhase1 = 1u;
 static const uint kCullPhase2 = 2u;
@@ -558,4 +566,38 @@ struct ExposureParams
     uint* histogram;
     uint radiance;
     uint padding;
+};
+
+struct AcousticSource
+{
+    float3 position;
+    float radius;
+    float minDistance;
+    uint entity;
+};
+
+struct AcousticSample
+{
+    float3 energy;
+    uint tag;
+};
+
+struct AcousticPath
+{
+    float3 origin;
+    float travelled;
+    float3 direction;
+    float3 carried;
+};
+
+struct AcousticsParams
+{
+    FrameConstants* frame;
+    AcousticSource* sources;
+    AcousticSample* samples;
+    AcousticPath* paths;
+    float3 moved;
+    uint sourceCount;
+    uint seed;
+    uint restart;
 };

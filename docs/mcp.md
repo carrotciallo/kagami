@@ -43,7 +43,7 @@ described by hand. Dotted names (`txn.begin`) are accepted as aliases of the und
 | `layout_place_on`, `layout_next_to`, `layout_row` | SceneEdit | Semantic layout (§3) |
 | `query_raycast`, `query_sweep`, `query_overlap` | Perception | Physics queries over the current bodies, with a filter for groups, sensors, characters and ignored entities ([physics.md §7](./physics.md#7-queries-and-bindings)) |
 | `physics_contacts` | Perception | Contact events of the last tick, of one entity or all |
-| `audio_voices` | Perception | The sounds heard in the last frame: source, gain, loudness and offset from the listener ([audio.md §6](./audio.md#6-runtime-scripting-and-mcp-p2)) |
+| `audio_voices` | Perception | The sounds heard in the last frame: source, gain, loudness, offset from the listener, and what occlusion and the room make of them ([audio.md §6](./audio.md#6-runtime-scripting-and-mcp-p2)) |
 | `view_capture`, `view_pick` | Perception | Rendered views with luminance telemetry, and picks at absolute `double` positions |
 | `script_load` | SceneEdit | Load, hot-reload or unload a Luau script (data_model.md §7) |
 | `ui_describe` | Perception | The live UI: nodes with kind, text, value, visibility and rectangle ([ui.md](./ui.md) §6.6) |

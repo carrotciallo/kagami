@@ -117,6 +117,7 @@ Renderer::Impl::~Impl() {
     device->destroySampler(clampSampler);
     destroyAtmosphere();
     destroyFog();
+    destroyAcoustics();
     for (const rhi::PipelineHandle p : pipelines.all()) {
         device->destroyPipeline(p);
     }
@@ -291,6 +292,8 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
         ComputeEntry{"output", "drtMain", &pipelines.drt},
         ComputeEntry{"output", "encodeMain", &pipelines.encode},
         ComputeEntry{"exposure", "histogramMain", &pipelines.exposure},
+        ComputeEntry{"acoustics", "directMain", &pipelines.acousticsDirect},
+        ComputeEntry{"acoustics", "pathsMain", &pipelines.acousticsPaths},
         ComputeEntry{"pick", "pickMain", &pipelines.pick},
         ComputeEntry{"bsdf_luts", "bsdfLutsMain", &pipelines.bsdfLuts},
         ComputeEntry{"reference_pt", "referenceMain", &pipelines.reference},

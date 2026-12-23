@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "cook_procmesh.hpp"
 
+#include "cook_acoustic.hpp"
 #include "json_members.hpp"
 #include "terrain_mesh.hpp"
 
@@ -163,11 +164,17 @@ Result<runtime::cooked::Material> procMaterial(const yyjson_val* material) {
                "iridescenceThicknessMax",
                "diffuseTransmission",
                "diffuseTransmissionColor",
-               "subsurfaceRadius"});
+               "subsurfaceRadius",
+               "acoustic"});
     const runtime::cooked::Material d{};
     const auto color = m.numbers<4>("baseColor", {d.baseColorFactor.x, d.baseColorFactor.y,
                                                   d.baseColorFactor.z, d.baseColorFactor.w});
     const float doubleSided = m.number("doubleSided", 0.0F);
+    const std::string_view named = m.text("acoustic");
+    const auto acoustic = acousticPreset(named.empty() ? "auto" : named);
+    if (!acoustic) {
+        return makeError(acoustic.error().code, "material.acoustic: " + acoustic.error().message);
+    }
     const runtime::cooked::Material out{
         .baseColorFactor = {color[0], color[1], color[2], color[3]},
         .emissive = m.vec3("emissive", d.emissive),
@@ -195,6 +202,7 @@ Result<runtime::cooked::Material> procMaterial(const yyjson_val* material) {
         .diffuseTransmission = m.number("diffuseTransmission", d.diffuseTransmission),
         .diffuseTransmissionColor = m.vec3("diffuseTransmissionColor", d.diffuseTransmissionColor),
         .subsurfaceRadius = m.vec3("subsurfaceRadius", d.subsurfaceRadius),
+        .acoustic = *acoustic,
     };
     if (auto valid = m.result(); !valid) {
         return std::unexpected(valid.error());

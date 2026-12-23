@@ -443,6 +443,12 @@ Result<CookedModel> readCookedModel(std::span<const std::byte> bytes) {
     };
     const bool valid =
         read && in.remaining() == 0 && !model.parts.empty() &&
+        std::ranges::all_of(
+            model.materials,
+            [](std::uint32_t acoustic) {
+                return acoustic < gpu::reflection::kAcousticValues.size();
+            },
+            &cooked::Material::acoustic) &&
         (model.headSkin == cooked::kNoSkin || !model.animation.isNull()) &&
         std::ranges::all_of(model.parts,
                             [&](const cooked::Part& part) {

@@ -14,6 +14,7 @@
 #include <kagami/core/handle.hpp>
 #include <kagami/core/math.hpp>
 #include <kagami/render_graph/render_graph.hpp>
+#include <kagami/renderer/acoustics.hpp>
 #include <kagami/rhi/device.hpp>
 #include <kagami/rhi/types.hpp>
 #include <kagami/shader_lib/scene.hpp>
@@ -251,6 +252,7 @@ struct MaterialDesc {
     /// cutout materials only, without subsurface scattering; rays and Converge frames see the
     /// physical material, and so does the primary view without a toon key light.
     std::optional<ToonDesc> toon;
+    gpu::Acoustic acoustic = gpu::Acoustic::Auto; ///< docs/audio.md §7.
 };
 
 /// Absolute placement (Charter §4, §6.3): double position, unit quaternion, scale.
@@ -516,6 +518,9 @@ struct FrameDesc {
     float glare = 0.0F;
     /// Seconds since the previous frame: the auto-exposure adaptation step.
     float deltaSeconds = 0.0F;
+    /// Sounds to trace for Renderer::acoustics() (docs/audio.md §7), at most
+    /// gpu::kMaxAcousticSources.
+    std::span<const AcousticSourceDesc> acousticSources;
 };
 
 /// Readbacks a frame may request (bit flags).
@@ -751,6 +756,9 @@ public:
     [[nodiscard]] std::optional<FrameSpan> frameSpan() const noexcept;
     /// Publish timings after an empty device beginFrame(), for sequence tail frames.
     void collectFrameTimings();
+    /// What FrameDesc::acousticSources sound like, once rhi::Device::beginFrame() opened a frame:
+    /// that of kFramesInFlight frames ago. Empty after FrameDesc::resetHistory until the next one.
+    [[nodiscard]] const Acoustics& acoustics();
     /// True when the latest frame used vendor reconstruction instead of the native result.
     [[nodiscard]] bool rayReconstructionActive() const noexcept;
 

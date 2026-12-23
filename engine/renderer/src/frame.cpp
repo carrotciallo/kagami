@@ -373,6 +373,10 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
         return r;
     }
     updateExposure(frame, slotIndex);
+    updateAcoustics(slotIndex);
+    if (frame.resetHistory) {
+        acoustics.reset();
+    }
     if (auto r = beginCullStats(slots[slotIndex]); !r) {
         return r;
     }
@@ -445,6 +449,9 @@ Result<void> Renderer::Impl::drawFrame(const FrameDesc& frame, const FrameTarget
         return r;
     }
     declareTlas(slot);
+    if (auto r = declareAcoustics(frame, slotIndex); !r) {
+        return r;
+    }
     declareInstanceCull(slot);
     declareTextureFeedback();
     declareGeometry(has(target.readbacks, Readback::Depth));

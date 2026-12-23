@@ -1,0 +1,19 @@
+{
+  "shape": "box",
+  "material": {
+    "baseColor": [
+      0.05,
+      0.05,
+      0.06,
+      1
+    ],
+    "metallic": 0.0,
+    "roughness": 0.4,
+    "emissive": [
+      40.0,
+      16.0,
+      4.0
+    ],
+    "acoustic": "wood"
+  }
+}

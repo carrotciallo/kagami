@@ -160,6 +160,12 @@ the cooked scene format and the canonical byte stream behind the ECS state hash.
   `"subsurface"` in any other meta is an error. A procmesh recipe sets the path directly with the
   material's `"subsurfaceRadius"` (meters, each channel finite and >= 0; zero, the default,
   disables subsurface scattering).
+- **Acoustic materials** ([audio.md §7](./audio.md#7-ray-traced-acoustics-p3)). The `"acoustic"` of a
+  model's meta names the preset of all its materials, `"acoustic": "brick"`, or of single ones by glTF
+  material name, `"acoustic": {"Wall": "brick"}` (`cooked::Material::acoustic`, cooked schema v15).
+  Presets: `auto`, `plaster`, `brick`, `concrete`, `wood`, `glass`, `metal`, `stone`, `ceramic`,
+  `carpet`, `fabric`, `gravel`, `foliage`. In any other meta it is an error. The material of a
+  procmesh recipe takes it as a member.
 - **Collision** ([physics.md §3](./physics.md#3-cooked-collision)). The `"collision"` object of a
   model's or procmesh's meta adds a collider sub-asset, for example `"collision": {"mode":
   "compound", "nodes": "COL_", "materials": {"Wood": "<physics material GUID>"}}`. `"mode"` is

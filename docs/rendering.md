@@ -46,6 +46,7 @@ follow Charter §13.
 | :--- | :--- | :--- | :--- |
 | 2a | `upload`, `upload_instances` | — | Instance, material, light and emissive-triangle buffers |
 | 2c | `build_tlas` (async compute) | — | TLAS and the transmissive-only TLAS (§8.3): full rebuild until Phase 7b; instance masks per §8.3 |
+| 2c | `acoustics` (async compute, with sound sources) | — | Occlusion and reflections of sound, read back ([audio.md §7](audio.md#7-ray-traced-acoustics-p3)) |
 | 2c | `sky_luts` (async compute) | LUT | Sky LUTs and the sky importance map, per their dirty triggers (§4.4) |
 | 3 | `visbuffer` | internal | `visibility`, `depth`, `motion`, `history_reset`. Opaque and masked materials only (§8) |
 | 3 | `resolve` | internal | Guide buffers and `emission` (§2.1) |

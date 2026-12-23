@@ -263,7 +263,8 @@ AssetLibrary::uploadMaterials(renderer::Renderer& renderer,
                                          material.diffuseTransmissionColor.y,
                                          material.diffuseTransmissionColor.z},
             .subsurfaceRadius = {material.subsurfaceRadius.x, material.subsurfaceRadius.y,
-                                 material.subsurfaceRadius.z}};
+                                 material.subsurfaceRadius.z},
+            .acoustic = static_cast<gpu::Acoustic>(material.acoustic)};
         const std::array textureSlots{
             std::pair{material.baseColor, &desc.baseColor},
             std::pair{material.normal, &desc.normal},

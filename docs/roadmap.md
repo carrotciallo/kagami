@@ -391,6 +391,14 @@ Moved out of Phase 7a at its close (owner decision 2026-12-16). [RFC 0003](rfc/0
 
 **Dependencies**: Steam Audio 4.8.1 with PFFFT (DSP sources only), dr_wav 0.14.6 and libopus 1.6.1, approved 2026-12-23 after a check of the bundled notices. Design: [audio.md](./audio.md).
 
+**Outcome (2026-12-24 — complete)**: every gate of [audio.md §9](./audio.md#9-gates) passes on an RX 7900 XT (RADV, Mesa 26.3.3).
+- Rendering calls no allocation function and locks no mutex; the null output reports no underrun, and neither did 30 minutes on PipeWire.
+- The door gate runs from the cooked sample scene `assets/acoustics` to the samples of the mixer: the gains follow within 3 frames and the sound falls by 16 dB.
+- A closed room returns the energy of the statistical theory within 15 % and decays as it says within 2 %.
+- 64 spatial voices with reverb take 11 % of a block; the acoustic rays take 0.11 ms in the sample scene.
+
+**Unverified**: WASAPI on a physical Windows machine, sound cards that only ALSA drives, and the acoustic pass on ANV, on NVIDIA and in a large scene. Sound does not bend around edges.
+
 ---
 
 ## Phase 9c — Gameplay Foundations

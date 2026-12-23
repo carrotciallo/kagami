@@ -35,6 +35,10 @@ ToolOutput Session::audioVoices() const {
         yyjson_mut_obj_add_bool(d, item, "spatial", sound.spatial);
         if (sound.spatial) {
             yyjson_mut_obj_add_val(d, item, "offset", json::vec3(d, sound.params.position));
+            const auto& [low, middle, high] = sound.params.bandGains;
+            yyjson_mut_obj_add_val(d, item, "bandGains", json::vec3(d, Vec3{low, middle, high}));
+            yyjson_mut_obj_add_real(d, item, "reverbSend",
+                                    static_cast<double>(sound.params.reverbSend));
         }
     }
     yyjson_mut_obj_add_uint(d, root, "tick", world.tickIndex());

@@ -3,6 +3,7 @@
 
 // Private state of kagami::renderer::Renderer, shared by its translation units.
 
+#include "acoustics.hpp"
 #include "exposure.hpp"
 #include "pipelines.hpp"
 #include "renderer_resources.hpp"
@@ -162,6 +163,7 @@ struct Renderer::Impl {
     };
     std::vector<AcesBuffer> aces;       ///< Created on first use by acesParams().
     detail::ExposureState autoExposure; ///< exposure.cpp
+    detail::AcousticState acoustics;    ///< acoustics.cpp
     /// BSDF compensation LUTs (docs/rendering.md §3.1), written by the first frame's bsdf_luts
     /// pass.
     rhi::BufferHandle bsdfLuts;
@@ -630,6 +632,8 @@ struct Renderer::Impl {
     /// A lighting pass adds to the diffuse and specular signals, dividing by the stored albedos,
     /// and may mark the emission w (markSignal).
     void addToSignals(rg::PassBuilder& pass);
+    /// Takes over what the acoustics pass of an earlier frame found (docs/audio.md §7).
+    void updateAcoustics(std::uint32_t slotIndex);
 
 private:
     // Frame declaration steps (frame.cpp), in pass order.
@@ -736,6 +740,9 @@ private:
     void updateExposure(const FrameDesc& frame, std::uint32_t slotIndex);
     /// Auto-exposure histogram of the final radiance, read back by updateExposure().
     void declareExposure(const FrameDesc& frame, std::uint32_t slotIndex);
+    /// Traces FrameDesc::acousticSources, read back by updateAcoustics().
+    [[nodiscard]] Result<void> declareAcoustics(const FrameDesc& frame, std::uint32_t slotIndex);
+    void destroyAcoustics();
     /// Device address of the AcesParams of `transform` on an SDR or HDR encoding.
     [[nodiscard]] Result<std::uint64_t> acesParams(const DisplayTransform& transform, bool hdr);
     struct OutputSetup {

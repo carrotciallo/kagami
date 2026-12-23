@@ -5,6 +5,7 @@
 
 #include <kagami/audio/sound.hpp>
 #include <kagami/core/hash.hpp>
+#include <kagami/core/jobs.hpp>
 #include <kagami/platform/system.hpp>
 #include <kagami/runtime/assets.hpp>
 #include <kagami/runtime/audio_player.hpp>
@@ -61,10 +62,10 @@ private:
     runtime::AssetLibrary library_;
 };
 
-[[nodiscard]] inline runtime::AudioPlayer makePlayer() {
+[[nodiscard]] inline runtime::AudioPlayer makePlayer(JobSystem* jobs = nullptr) {
     const auto hrtf = platform::readFile(KAGAMI_DEFAULT_HRTF);
     REQUIRE(hrtf.has_value());
-    auto player = runtime::AudioPlayer::create(*hrtf);
+    auto player = runtime::AudioPlayer::create(*hrtf, jobs);
     REQUIRE(player.has_value());
     return std::move(*player);
 }

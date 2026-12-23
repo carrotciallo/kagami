@@ -18,6 +18,21 @@
 
 namespace kagami::gpu {
 
+/// Sources of the acoustics pass (docs/audio.md §7).
+inline constexpr std::uint32_t kMaxAcousticSources = 32U;
+/// Points per source that the listener's direct rays aim at: its centre, then a sphere around it.
+inline constexpr std::uint32_t kAcousticPoints = 16U;
+/// Reflection paths, traced over many frames.
+inline constexpr std::uint32_t kAcousticPaths = 1024U;
+/// Of every path per frame; one that ends in between is followed by another.
+inline constexpr std::uint32_t kAcousticBounces = 8U;
+/// Bit of AcousticSample::tag: a path starts here.
+inline constexpr std::uint32_t kAcousticStart = 2147483648U;
+/// AcousticSample records per frame: kMaxAcousticSources * kAcousticPoints of the direct rays, then kAcousticPaths * kAcousticBounces.
+inline constexpr std::uint32_t kAcousticSamples = 8704U;
+/// Time bins of the reflected energy.
+inline constexpr std::uint32_t kAcousticBins = 150U;
+inline constexpr float kAcousticBinSeconds = 0.01F;
 /// OcclusionParams::phase: frustum and cone culling only, no visibility words (occlusion off, translucent prepass).
 inline constexpr std::uint32_t kCullFrustum = 0U;
 /// Draw what was visible last frame (docs/geometry.md §4.2).
@@ -1082,6 +1097,70 @@ static_assert(offsetof(ExposureParams, radiance) == 16);
 static_assert(offsetof(ExposureParams, padding) == 20);
 static_assert(sizeof(ExposureParams) <= kPushConstantSize);
 
+/// A sound source of the acoustics pass (docs/audio.md §7).
+struct AcousticSource {
+    Float3 position; ///< Relative to the listener, which is the camera.
+    float radius; ///< Of the sphere that the direct rays aim at.
+    float minDistance; ///< Closer than this the source does not get louder.
+    std::uint32_t entity; ///< InstanceRecord::entity whose instances let the sound pass.
+};
+
+static_assert(kIsGpuPod<AcousticSource>);
+static_assert(sizeof(AcousticSource) == 24 && alignof(AcousticSource) == 4);
+static_assert(offsetof(AcousticSource, position) == 0);
+static_assert(offsetof(AcousticSource, radius) == 12);
+static_assert(offsetof(AcousticSource, minDistance) == 16);
+static_assert(offsetof(AcousticSource, entity) == 20);
+
+/// What one ray or path vertex of the acoustics pass contributes.
+struct AcousticSample {
+    Float3 energy; ///< Per band, relative to the source at its minDistance in the open.
+    std::uint32_t tag; ///< Direct ray: 1 when it counts, else 0. Path vertex: source | time bin << 8, and kAcousticStart.
+};
+
+static_assert(kIsGpuPod<AcousticSample>);
+static_assert(sizeof(AcousticSample) == 16 && alignof(AcousticSample) == 4);
+static_assert(offsetof(AcousticSample, energy) == 0);
+static_assert(offsetof(AcousticSample, tag) == 12);
+
+/// A reflection path between two frames.
+struct AcousticPath {
+    Float3 origin; ///< Relative to the camera of the last frame that traced it.
+    float travelled; ///< Metres from the listener.
+    Float3 direction; ///< Unit; 0 when the path has ended.
+    Float3 carried; ///< Share of the energy that arrives, per band, over the chance to have come this far.
+};
+
+static_assert(kIsGpuPod<AcousticPath>);
+static_assert(sizeof(AcousticPath) == 40 && alignof(AcousticPath) == 4);
+static_assert(offsetof(AcousticPath, origin) == 0);
+static_assert(offsetof(AcousticPath, travelled) == 12);
+static_assert(offsetof(AcousticPath, direction) == 16);
+static_assert(offsetof(AcousticPath, carried) == 28);
+
+struct AcousticsParams {
+    DeviceAddress frame; ///< FrameConstants
+    DeviceAddress sources; ///< sourceCount AcousticSource.
+    DeviceAddress samples; ///< kAcousticSamples AcousticSample, written every frame.
+    DeviceAddress paths; ///< kAcousticPaths AcousticPath, kept from frame to frame.
+    Float3 moved; ///< From the camera of the last frame to this one's.
+    std::uint32_t sourceCount;
+    std::uint32_t seed; ///< Another one each frame.
+    std::uint32_t restart; ///< 1: `paths` holds nothing yet, or paths of another scene.
+};
+
+static_assert(kIsGpuPod<AcousticsParams>);
+static_assert(sizeof(AcousticsParams) == 56 && alignof(AcousticsParams) == 8);
+static_assert(offsetof(AcousticsParams, frame) == 0);
+static_assert(offsetof(AcousticsParams, sources) == 8);
+static_assert(offsetof(AcousticsParams, samples) == 16);
+static_assert(offsetof(AcousticsParams, paths) == 24);
+static_assert(offsetof(AcousticsParams, moved) == 32);
+static_assert(offsetof(AcousticsParams, sourceCount) == 44);
+static_assert(offsetof(AcousticsParams, seed) == 48);
+static_assert(offsetof(AcousticsParams, restart) == 52);
+static_assert(sizeof(AcousticsParams) <= kPushConstantSize);
+
 namespace reflection {
 
 inline constexpr std::array<reflect::FieldInfo, 5> kOcclusionParamsFields{{
@@ -1615,8 +1694,42 @@ inline constexpr std::array<reflect::FieldInfo, 4> kExposureParamsFields{{
 }};
 inline constexpr reflect::TypeInfo kExposureParamsInfo{.name = "ExposureParams", .size = 24, .alignment = 8, .fields = kExposureParamsFields};
 
+inline constexpr std::array<reflect::FieldInfo, 4> kAcousticSourceFields{{
+    {.name = "position", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0},
+    {.name = "radius", .kind = reflect::FieldKind::Float, .offset = 12, .size = 4, .count = 0},
+    {.name = "minDistance", .kind = reflect::FieldKind::Float, .offset = 16, .size = 4, .count = 0},
+    {.name = "entity", .kind = reflect::FieldKind::UInt32, .offset = 20, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kAcousticSourceInfo{.name = "AcousticSource", .size = 24, .alignment = 4, .fields = kAcousticSourceFields};
+
+inline constexpr std::array<reflect::FieldInfo, 2> kAcousticSampleFields{{
+    {.name = "energy", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0},
+    {.name = "tag", .kind = reflect::FieldKind::UInt32, .offset = 12, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kAcousticSampleInfo{.name = "AcousticSample", .size = 16, .alignment = 4, .fields = kAcousticSampleFields};
+
+inline constexpr std::array<reflect::FieldInfo, 4> kAcousticPathFields{{
+    {.name = "origin", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0},
+    {.name = "travelled", .kind = reflect::FieldKind::Float, .offset = 12, .size = 4, .count = 0},
+    {.name = "direction", .kind = reflect::FieldKind::Float3, .offset = 16, .size = 12, .count = 0},
+    {.name = "carried", .kind = reflect::FieldKind::Float3, .offset = 28, .size = 12, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kAcousticPathInfo{.name = "AcousticPath", .size = 40, .alignment = 4, .fields = kAcousticPathFields};
+
+inline constexpr std::array<reflect::FieldInfo, 8> kAcousticsParamsFields{{
+    {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
+    {.name = "sources", .kind = reflect::FieldKind::Address, .offset = 8, .size = 8, .count = 0},
+    {.name = "samples", .kind = reflect::FieldKind::Address, .offset = 16, .size = 8, .count = 0},
+    {.name = "paths", .kind = reflect::FieldKind::Address, .offset = 24, .size = 8, .count = 0},
+    {.name = "moved", .kind = reflect::FieldKind::Float3, .offset = 32, .size = 12, .count = 0},
+    {.name = "sourceCount", .kind = reflect::FieldKind::UInt32, .offset = 44, .size = 4, .count = 0},
+    {.name = "seed", .kind = reflect::FieldKind::UInt32, .offset = 48, .size = 4, .count = 0},
+    {.name = "restart", .kind = reflect::FieldKind::UInt32, .offset = 52, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kAcousticsParamsInfo{.name = "AcousticsParams", .size = 56, .alignment = 8, .fields = kAcousticsParamsFields};
+
 /// Every struct of engine/shader_lib/schema/passes.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 50> kPassesTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 54> kPassesTypes{{
     &kOcclusionParamsInfo,
     &kVisBufferParamsInfo,
     &kSkinParamsInfo,
@@ -1667,6 +1780,10 @@ inline constexpr std::array<const reflect::TypeInfo*, 50> kPassesTypes{{
     &kTranslucentDenoiseParamsInfo,
     &kPickParamsInfo,
     &kExposureParamsInfo,
+    &kAcousticSourceInfo,
+    &kAcousticSampleInfo,
+    &kAcousticPathInfo,
+    &kAcousticsParamsInfo,
 }};
 
 } // namespace reflection

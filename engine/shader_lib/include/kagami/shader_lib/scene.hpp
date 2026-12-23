@@ -67,6 +67,9 @@ inline constexpr std::uint32_t kMaterialSubsurface = 1U << 5U;
 inline constexpr std::uint32_t kMaterialToon = 1U << 6U;
 /// ToonRecord::throughHair > 0: the instance carries kTlasMaskThroughHair.
 inline constexpr std::uint32_t kMaterialThroughHair = 1U << 7U;
+/// MaterialRecord::flags bits 8-11: Acoustic.
+inline constexpr std::uint32_t kMaterialAcousticShift = 8U;
+inline constexpr std::uint32_t kMaterialAcousticMask = 15U;
 /// ToonRecord::model (docs/rendering.md §4.6).
 inline constexpr std::uint32_t kToonGeneric = 0U;
 inline constexpr std::uint32_t kToonFace = 1U;
@@ -131,6 +134,24 @@ enum class LightType : std::uint32_t {
     Directional = 0, ///< intensity in lx; direction is the direction light travels.
     Spot = 1, ///< intensity in cd; cosOuter = -1 makes it a point light.
     Rect = 2, ///< intensity in nits; one-sided, emitting along direction.
+};
+
+/// How a material absorbs, passes and scatters sound (docs/audio.md §7); the values are in shaders/common/acoustic_materials.slang. Cooked models store it: append only, at most 16.
+// NOLINTNEXTLINE(performance-enum-size): schema enums are 4-byte fields
+enum class Acoustic : std::uint32_t {
+    Auto = 0, ///< Glass when transmissive or blended, Foliage when alpha-tested, else Plaster. MaterialRecord::flags holds the result.
+    Plaster = 1,
+    Brick = 2,
+    Concrete = 3,
+    Wood = 4,
+    Glass = 5,
+    Metal = 6,
+    Stone = 7,
+    Ceramic = 8,
+    Carpet = 9,
+    Fabric = 10, ///< Curtains and clothes.
+    Gravel = 11, ///< Loose ground: soil, sand and grass too.
+    Foliage = 12,
 };
 
 struct MeshVertex {
@@ -775,6 +796,23 @@ inline constexpr std::array<reflect::EnumValue, 3> kLightTypeValues{{
     {.name = "Rect", .value = 2},
 }};
 inline constexpr reflect::EnumInfo kLightTypeEnum{.name = "LightType", .values = kLightTypeValues};
+
+inline constexpr std::array<reflect::EnumValue, 13> kAcousticValues{{
+    {.name = "Auto", .value = 0},
+    {.name = "Plaster", .value = 1},
+    {.name = "Brick", .value = 2},
+    {.name = "Concrete", .value = 3},
+    {.name = "Wood", .value = 4},
+    {.name = "Glass", .value = 5},
+    {.name = "Metal", .value = 6},
+    {.name = "Stone", .value = 7},
+    {.name = "Ceramic", .value = 8},
+    {.name = "Carpet", .value = 9},
+    {.name = "Fabric", .value = 10},
+    {.name = "Gravel", .value = 11},
+    {.name = "Foliage", .value = 12},
+}};
+inline constexpr reflect::EnumInfo kAcousticEnum{.name = "Acoustic", .values = kAcousticValues};
 
 inline constexpr std::array<reflect::FieldInfo, 4> kMeshVertexFields{{
     {.name = "position", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0},

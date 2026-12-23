@@ -3,6 +3,7 @@
 // gate A-replay among them.
 #include "sound_fixture.hpp"
 
+#include <kagami/core/jobs.hpp>
 #include <kagami/runtime/audio_player.hpp>
 #include <kagami/runtime/world.hpp>
 
@@ -161,6 +162,84 @@ TEST_CASE("the loudest sources are heard, relative to the listener") {
     player.update(far, assets.library(), {.position = {1.0e6, 0.0, 0.0}}, kFrameNanoseconds);
     REQUIRE(player.audible().size() == 1);
     CHECK(player.audible().front().params.position.x == doctest::Approx(1.0));
+}
+
+TEST_CASE("a spatial sound starts with the acoustics of its place") {
+    SoundAssets assets;
+    AudioPlayer player = makePlayer();
+    World world = makeWorld();
+    const Entity entity = spawn(world, {.sound = kRamp, .gain = 0.5F}, {0.0, 0.0, -3.0});
+    renderer::Acoustics acoustics;
+    std::vector<float> block(std::size_t{2} * 800);
+    const auto frame = [&] {
+        world.advance(kFrameNanoseconds);
+        player.update(world, assets.library(), {}, kFrameNanoseconds, &acoustics);
+        player.render(block);
+        return player.audible().size();
+    };
+
+    CHECK(frame() == 0);
+    REQUIRE(player.acousticSources().size() == 1);
+    const renderer::AcousticSourceDesc traced = player.acousticSources().front();
+    CHECK(traced.entity == entity.index());
+    CHECK(traced.position.z == -3.0);
+    CHECK(traced.gain == 0.5F);
+    CHECK(frame() == 0);
+    acoustics.sources = {
+        {.key = traced.key, .bandGains = {0.1F, 0.02F, 0.0F}, .reverbSend = 0.25F}};
+    CHECK(frame() == 1);
+    CHECK(player.audible().front().params.bandGains[1] == 0.02F);
+    // A reset in between: the last ones stay.
+    acoustics.sources.clear();
+    CHECK(frame() == 1);
+    CHECK(player.audible().front().params.reverbSend == 0.25F);
+
+    // Without any result it starts after a few frames, in the open.
+    REQUIRE(world.apply(RemoveEntity{.entity = entity}).has_value());
+    spawn(world, {.sound = kRamp}, {0.0, 0.0, -3.0});
+    int waited = 0;
+    while (frame() == 0) {
+        REQUIRE(++waited < 5);
+    }
+    CHECK(waited == 3);
+    CHECK(player.audible().front().params.bandGains[1] == 1.0F);
+}
+
+TEST_CASE("the room answers through the reverb once the renderer knows it") {
+    SoundAssets assets;
+    auto jobs = JobSystem::create({.workerCount = 1});
+    REQUIRE(jobs.has_value());
+    // Frames until a source that is heard only by way of the room is loud; at most `limit`.
+    const auto framesUntilHeard = [&](JobSystem* worker, float send, bool room, int limit) {
+        AudioPlayer player = makePlayer(worker);
+        World world = makeWorld();
+        spawn(world, {.sound = kRamp, .time = 1.0}, {0.0, 0.0, -1.0});
+        world.advance(kFrameNanoseconds);
+        renderer::Acoustics acoustics;
+        player.update(world, assets.library(), {}, kFrameNanoseconds, &acoustics);
+        acoustics.sources = {{.key = player.acousticSources().front().key,
+                              .bandGains = {0.0F, 0.0F, 0.0F},
+                              .reverbSend = send}};
+        auto& reflections = acoustics.reflections.emplace();
+        if (room) {
+            reflections[2].fill(1.0F);
+        }
+        std::vector<float> block(std::size_t{2} * 800);
+        for (int frame = 0; frame < limit; ++frame) {
+            world.advance(kFrameNanoseconds);
+            player.update(world, assets.library(), {}, kFrameNanoseconds, &acoustics);
+            player.render(block);
+            if (std::ranges::any_of(block, [](float s) { return std::abs(s) > 1.0e-3F; })) {
+                return frame;
+            }
+        }
+        return limit;
+    };
+    CHECK(framesUntilHeard(nullptr, 1.0F, true, 30) < 10);
+    CHECK(framesUntilHeard(nullptr, 0.0F, true, 30) == 30);
+    CHECK(framesUntilHeard(nullptr, 1.0F, false, 30) == 30);
+    // Its response is made beside the frames, however long that takes.
+    CHECK(framesUntilHeard(jobs->get(), 1.0F, true, 100'000) < 100'000);
 }
 
 TEST_CASE("A-replay: a rollback stops the sounds it undoes; other ticks play theirs") {

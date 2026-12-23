@@ -18,6 +18,14 @@
     "slang": "engine/shader_lib/include/kagami/shader_lib/passes.slang"
   },
   "constants": [
+    {"name": "kMaxAcousticSources", "type": "uint32", "value": 32, "doc": "Sources of the acoustics pass (docs/audio.md §7)."},
+    {"name": "kAcousticPoints", "type": "uint32", "value": 16, "doc": "Points per source that the listener's direct rays aim at: its centre, then a sphere around it."},
+    {"name": "kAcousticPaths", "type": "uint32", "value": 1024, "doc": "Reflection paths, traced over many frames."},
+    {"name": "kAcousticBounces", "type": "uint32", "value": 8, "doc": "Of every path per frame; one that ends in between is followed by another."},
+    {"name": "kAcousticStart", "type": "uint32", "value": 2147483648, "doc": "Bit of AcousticSample::tag: a path starts here."},
+    {"name": "kAcousticSamples", "type": "uint32", "value": 8704, "doc": "AcousticSample records per frame: kMaxAcousticSources * kAcousticPoints of the direct rays, then kAcousticPaths * kAcousticBounces."},
+    {"name": "kAcousticBins", "type": "uint32", "value": 150, "doc": "Time bins of the reflected energy."},
+    {"name": "kAcousticBinSeconds", "type": "float", "value": 0.01},
     {
       "name": "kCullFrustum",
       "type": "uint32",
@@ -1991,6 +1999,35 @@
           "type": "uint32"
         }
       ]
-    }
+    },
+    {"name": "AcousticSource", "gpu": true, "stride": 24,
+     "doc": "A sound source of the acoustics pass (docs/audio.md §7).", "fields": [
+      {"name": "position", "type": "float3", "doc": "Relative to the listener, which is the camera."},
+      {"name": "radius", "type": "float", "doc": "Of the sphere that the direct rays aim at."},
+      {"name": "minDistance", "type": "float", "doc": "Closer than this the source does not get louder."},
+      {"name": "entity", "type": "uint32", "doc": "InstanceRecord::entity whose instances let the sound pass."}
+    ]},
+    {"name": "AcousticSample", "gpu": true, "stride": 16,
+     "doc": "What one ray or path vertex of the acoustics pass contributes.", "fields": [
+      {"name": "energy", "type": "float3", "doc": "Per band, relative to the source at its minDistance in the open."},
+      {"name": "tag", "type": "uint32", "doc": "Direct ray: 1 when it counts, else 0. Path vertex: source | time bin << 8, and kAcousticStart."}
+    ]},
+    {"name": "AcousticPath", "gpu": true, "stride": 40,
+     "doc": "A reflection path between two frames.", "fields": [
+      {"name": "origin", "type": "float3", "doc": "Relative to the camera of the last frame that traced it."},
+      {"name": "travelled", "type": "float", "doc": "Metres from the listener."},
+      {"name": "direction", "type": "float3", "doc": "Unit; 0 when the path has ended."},
+      {"name": "carried", "type": "float3", "doc": "Share of the energy that arrives, per band, over the chance to have come this far."}
+    ]},
+    {"name": "AcousticsParams", "gpu": true, "push_constant": true, "fields": [
+      {"name": "frame", "type": "address", "pointee": "FrameConstants", "doc": "FrameConstants"},
+      {"name": "sources", "type": "address", "pointee": "AcousticSource", "doc": "sourceCount AcousticSource."},
+      {"name": "samples", "type": "address", "pointee": "AcousticSample", "doc": "kAcousticSamples AcousticSample, written every frame."},
+      {"name": "paths", "type": "address", "pointee": "AcousticPath", "doc": "kAcousticPaths AcousticPath, kept from frame to frame."},
+      {"name": "moved", "type": "float3", "doc": "From the camera of the last frame to this one's."},
+      {"name": "sourceCount", "type": "uint32"},
+      {"name": "seed", "type": "uint32", "doc": "Another one each frame."},
+      {"name": "restart", "type": "uint32", "doc": "1: `paths` holds nothing yet, or paths of another scene."}
+    ]}
   ]
 }
