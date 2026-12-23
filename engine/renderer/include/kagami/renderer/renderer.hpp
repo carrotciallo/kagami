@@ -406,7 +406,7 @@ struct FrameDesc {
     /// Cluster LOD threshold in internal pixels (docs/geometry.md §4.3): the VisBuffer draws the
     /// coarsest clusters whose error projects to at most this. 0 draws level 0. Converge frames
     /// and the translucent prepass always draw level 0.
-    float lodPixels = 1.0F;
+    float lodPixels = 0.5F;
     /// TLAS residency (docs/geometry.md §5.1): each instance's rays hit the coarsest BLAS LOD whose
     /// error projects to at most this many internal pixels at the instance's nearest distance, and
     /// instances whose bounding sphere subtends less than `rtDropAngle` radians leave the TLAS.

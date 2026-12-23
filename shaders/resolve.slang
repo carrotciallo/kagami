@@ -115,7 +115,6 @@ void resolveMain(uint3 id : SV_DispatchThreadID)
     }
     gStorageTextures[gParams.gbuffer.position][id.xy] = float4(s.position, length(s.position));
     gStorageTextures[gParams.gbuffer.normal][id.xy] = float4(m.normal, specularGuideRoughness(m));
-    gStorageTextures[gParams.gbuffer.geometric][id.xy] = float4(s.geometricNormal, m.metallic);
     gStorageTextures[gParams.gbuffer.albedo][id.xy] = float4(m.baseColor, m.specular);
     // docs/geometry.md §4.4: the raster cluster and the BLAS LOD the instance's rays hit each lie
     // near their error from the LOD0 surface, possibly on opposite sides. meshoptimizer derives
@@ -127,6 +126,11 @@ void resolveMain(uint3 id : SV_DispatchThreadID)
     MeshRecord mesh = frame.meshes[instance.mesh];
     // A negative error marks a cluster the streaming clamp always draws (ClusterLod).
     float clusterError = mesh.clusterLods == nullptr ? 0.0 : abs(mesh.clusterLods[vis.y >> kTriangleBits].error);
+    // The facets of a simplified cluster tilt away from the surface they stand for, slivers by up to
+    // 90 degrees, and one that faces away from a light would turn black inside the lit side (#289).
+    // The interpolated vertex normal follows that surface, so it is the better geometric normal.
+    float3 geometric = clusterError > 0.0 && dot(s.normal, v) > 0.0 ? s.normal : s.geometricNormal;
+    gStorageTextures[gParams.gbuffer.geometric][id.xy] = float4(geometric, m.metallic);
     float lodOffset = kLodOffsetScale * (clusterError + mesh.blasErrors[instance.blasLod]) *
                       maxScale(instance.objectToWorld);
     gStorageTextures[gParams.gbuffer.lodOffset][id.xy] = float4(lodOffset, 0.0, 0.0, 0.0);

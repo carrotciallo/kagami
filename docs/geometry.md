@@ -291,7 +291,7 @@ draw cluster  iff  projected(error, center, radius) <= τ
 
 `projScale` is `internalHeight / (2 tan(fovY/2))`. Errors, radii and centers are scaled and
 transformed by the instance first (§3.1). Both tests evaluate the same group's bounds, so sibling
-clusters always agree and the cut has no cracks. τ is a quality-tier setting (§8), 1 px at High.
+clusters always agree and the cut has no cracks. τ is a quality-tier setting (§8), 0.5 px at High.
 Level ranges from §4.1 keep the per-cluster test to the levels that can pass.
 
 **Streaming clamp**: when a mesh's fine page is not resident, only coarse-page clusters are
@@ -330,8 +330,18 @@ it.
   emits task items over that range, starting at a multiple of `kTaskMeshlets` so that each item
   still owns one visibility word. Without the range, task shaders tested about twice the LOD0
   cluster count in both phases, and Stress-7b's VisBuffer took 37 ms instead of 23 ms.
-- **Threshold**: `FrameDesc::lodPixels` is τ (default 1 px; 0 draws level 0). Converge frames
-  and the translucent prepass always draw level 0.
+- **Threshold**: `FrameDesc::lodPixels` is τ (default 0.5 px; 0 draws level 0). Converge frames
+  and the translucent prepass always draw level 0. The default was 1 px until #289: the cluster
+  error falls up to 2x short of the farthest point (see Offset), so 1 px let silhouettes move by
+  about 2 px and spheres of 73 px radius looked polygonal. On the Stress-7b walk at a fixed 1080p,
+  0.5 px costs 0.05 ms of VisBuffer time and 43 MiB of geometry.
+- **Geometric normal** (#289): where the cluster error is not 0, `resolve` writes the interpolated
+  vertex normal as the G-buffer's geometric normal, unless it faces away from the camera. The
+  lighting passes drop light from behind the geometric normal, and the facets of a simplified
+  cluster lean away from the surface they stand for: by 3–5° in the median on a sphere, slivers by
+  up to 90°. Such facets showed as dark fins inside the lit side of the terminator. Normal weights
+  in `clodBuild` do not help: the attribute error measures the deviation from a linear function of
+  position, which the normal of a sphere is.
 - **Offset**: `resolve` writes `e` to the R16F `gbuffer_lod_offset` target.
   - `loadGBuffer` pushes the position `e` along the geometric normal, the camera's side.
   - Rays out of the back (`receiverOrigin`, the cache's first vertex) start `e` behind the
@@ -626,7 +636,7 @@ uploaded), plus the culled instance and cluster counts per phase.
 
 | Setting | Low | Medium | High | Ultra |
 | :--- | :--- | :--- | :--- | :--- |
-| Raster LOD τ (px, internal) | 2 | 1.5 | 1 | 0.75 |
+| Raster LOD τ (px, internal) | 1 | 0.75 | 0.5 | 0.35 |
 | RT LOD τ_rt (px) | 4 | 3 | 2 | 1 |
 | TLAS drop Ω_min (rad) | 1/1024 | 1/1536 | 1/2048 | 1/4096 |
 | Texture mip bias | +1 | 0 | 0 | 0 |
