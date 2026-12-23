@@ -458,6 +458,8 @@ void writeTextureFeedback(FrameConstants* frame, uint* feedback, Surface s, uint
         feedbackTexture(feedback, t.shadingShiftTexture, s);
         feedbackTexture(feedback, t.rimMultiplyTexture, s);
         feedbackTexture(feedback, t.shadowMaskTexture, s);
+        feedbackTexture(feedback, t.faceTexture, s);
+        feedbackTexture(feedback, t.highlightShiftTexture, s);
     }
     if ((m.flags & kMaterialExtension) == 0)
     {

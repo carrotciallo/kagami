@@ -17,6 +17,7 @@
 #include <string>
 #include <system_error>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace kagami::runtime {
@@ -44,16 +45,41 @@ modifiedTime(const std::filesystem::path& path) {
     return renderer::AlphaMode::Opaque;
 }
 
-/// Without the textures. giEqualization waits for the ambient probe (RFC 0003 §3.5).
+[[nodiscard]] std::array<float, 3> rgb(const Vec3& color) {
+    return {color.x, color.y, color.z};
+}
+
+/// Without the textures, as toonDesc().
+[[nodiscard]] renderer::ToonModel toonModel(const cooked::ToonMaterial& toon) {
+    switch (toon.model) {
+    case cooked::ToonModel::Generic:
+        return renderer::ToonGeneric{};
+    case cooked::ToonModel::Face:
+        return renderer::ToonFace{};
+    case cooked::ToonModel::Hair:
+        return renderer::ToonHair{.primary = {.color = rgb(toon.primaryColor),
+                                              .shift = toon.primaryShift,
+                                              .exponent = toon.primaryExponent},
+                                  .secondary = {.color = rgb(toon.secondaryColor),
+                                                .shift = toon.secondaryShift,
+                                                .exponent = toon.secondaryExponent},
+                                  .shiftImageScale = toon.highlightShiftTextureScale};
+    }
+    return renderer::ToonGeneric{};
+}
+
+/// giEqualization waits for the ambient probe (RFC 0003 §3.5).
 [[nodiscard]] renderer::ToonDesc toonDesc(const cooked::ToonMaterial& toon) {
-    return {.shadeColor = {toon.shadeColor.x, toon.shadeColor.y, toon.shadeColor.z},
+    return {.model = toonModel(toon),
+            .shadeColor = rgb(toon.shadeColor),
             .shadingShift = toon.shadingShift,
             .shadingToony = toon.shadingToony,
             .shadingShiftTextureScale = toon.shadingShiftTextureScale,
-            .rimColor = {toon.rimColor.x, toon.rimColor.y, toon.rimColor.z},
+            .rimColor = rgb(toon.rimColor),
             .rimLightingMix = toon.rimLightingMix,
             .rimFresnelPower = toon.rimFresnelPower,
-            .rimLift = toon.rimLift};
+            .rimLift = toon.rimLift,
+            .shadowStrength = toon.shadowStrength};
 }
 
 } // namespace
@@ -254,12 +280,17 @@ AssetLibrary::uploadMaterials(renderer::Renderer& renderer,
             std::ranges::find(toon, uploaded.size(), &cooked::ToonMaterial::material);
         if (style != toon.end()) {
             renderer::ToonDesc& t = desc.toon.emplace(toonDesc(*style));
-            if (auto bound = bindTextures(
-                    std::array{std::pair{style->shadeMultiplyTexture, &t.shadeMultiply},
-                               std::pair{style->shadingShiftTexture, &t.shadingShiftImage},
-                               std::pair{style->rimMultiplyTexture, &t.rimMultiply},
-                               std::pair{style->shadowMaskTexture, &t.shadowMask}});
-                !bound) {
+            std::vector slots{std::pair{style->shadeMultiplyTexture, &t.shadeMultiply},
+                              std::pair{style->shadingShiftTexture, &t.shadingShiftImage},
+                              std::pair{style->rimMultiplyTexture, &t.rimMultiply},
+                              std::pair{style->shadowMaskTexture, &t.shadowMask}};
+            if (auto* face = std::get_if<renderer::ToonFace>(&t.model)) {
+                slots.emplace_back(style->faceTexture, &face->sdf);
+            }
+            if (auto* hair = std::get_if<renderer::ToonHair>(&t.model)) {
+                slots.emplace_back(style->highlightShiftTexture, &hair->shiftImage);
+            }
+            if (auto bound = bindTextures(slots); !bound) {
                 return std::unexpected(bound.error());
             }
         }

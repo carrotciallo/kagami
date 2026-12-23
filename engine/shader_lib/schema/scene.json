@@ -47,6 +47,9 @@
     {"name": "kMaterialSubsurface", "type": "uint32", "bit": 5, "doc": "subsurfaceRadius > 0 on an opaque material: subsurface scattering (docs/rendering.md §14)."},
     {"name": "kMaterialToon", "type": "uint32", "bit": 6,
      "doc": "toonMaterials[index] holds the stylized shading of an opaque or cutout material (docs/rfc/0003-stylized-lighting.md)."},
+    {"name": "kToonGeneric", "type": "uint32", "value": 0, "doc": "ToonRecord::model (docs/rendering.md §4.6)."},
+    {"name": "kToonFace", "type": "uint32", "value": 1},
+    {"name": "kToonHair", "type": "uint32", "value": 2},
     {"name": "kNoToonKey", "type": "uint32", "value": 4294967295,
      "doc": "FrameConstants::toonKey without a toon key light: toon materials are then shaded physically."},
     {"name": "kTlasMaskOpaque", "type": "uint32", "bit": 0, "doc": "TLAS instance mask bits (docs/rendering.md §8.3): opaque and alpha-cutout instances."},
@@ -201,7 +204,9 @@
       {"name": "diffuseTransmissionColorTexture", "type": "uint32", "doc": "RGB: diffuse transmission color."},
       {"name": "subsurfaceRadius", "type": "float3", "doc": "Burley mean free path per channel in meters, linear Rec.709 order; zero disables subsurface scattering."}
     ]},
-    {"name": "ToonRecord", "gpu": true, "doc": "Parallel to MaterialRecord (same index); read only when the record's flags have kMaterialToon. MToon 1.0\nparameters (docs/rfc/0003-stylized-lighting.md §3.3); colors are linear Rec.709, texture slots of 0 are absent.", "fields": [
+    {"name": "ToonRecord", "gpu": true, "doc": "Parallel to MaterialRecord (same index); read only when the record's flags have kMaterialToon. Parameters\nof the shading models of docs/rendering.md §4.6; colors are linear Rec.709, texture slots of 0 are absent.", "fields": [
+      {"name": "model", "type": "uint32", "doc": "kToonGeneric, kToonFace or kToonHair."},
+      {"name": "shadowStrength", "type": "float", "doc": "Share of the key light that a cast shadow takes away, [0, 1]."},
       {"name": "shadeColor", "type": "float3", "doc": "Color of the shaded side."},
       {"name": "shadingShift", "type": "float", "doc": "Moves the lit/shade boundary, [-1, 1]."},
       {"name": "shadingToony", "type": "float", "doc": "Hardness of the boundary, [0, 1]."},
@@ -213,7 +218,16 @@
       {"name": "shadeMultiplyTexture", "type": "uint32", "doc": "sRGB-encoded Rec.709."},
       {"name": "shadingShiftTexture", "type": "uint32", "doc": "R: shading shift."},
       {"name": "rimMultiplyTexture", "type": "uint32", "doc": "sRGB-encoded Rec.709."},
-      {"name": "shadowMaskTexture", "type": "uint32", "doc": "R: painted shadow, the upper limit of the lit factor."}
+      {"name": "shadowMaskTexture", "type": "uint32", "doc": "R: painted shadow, the upper limit of the lit factor."},
+      {"name": "faceTexture", "type": "uint32", "doc": "Face. R: shadow SDF for a key light on the character's left, mirrored (1 - u) for one on the right; G: weight of the SDF against N.L."},
+      {"name": "highlightShiftTexture", "type": "uint32", "doc": "Hair. R: offset of both highlights, 0.5 is none."},
+      {"name": "highlightShiftTextureScale", "type": "float"},
+      {"name": "primaryColor", "type": "float3", "doc": "Hair: the first highlight."},
+      {"name": "primaryShift", "type": "float", "doc": "Tilt of the strand towards the normal; > 0 moves the highlight towards the top of the texture."},
+      {"name": "primaryExponent", "type": "float"},
+      {"name": "secondaryColor", "type": "float3"},
+      {"name": "secondaryShift", "type": "float"},
+      {"name": "secondaryExponent", "type": "float"}
     ]},
     {"name": "LightRecord", "gpu": true, "stride": 96, "fields": [
       {"name": "position", "type": "float3", "doc": "Camera-relative: spot position, rect center."},

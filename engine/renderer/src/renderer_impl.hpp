@@ -184,7 +184,7 @@ struct Renderer::Impl {
         gpu::MaterialRecord record;
         gpu::MaterialExtension extension;
         gpu::ToonRecord toon;
-        std::array<ImageId, 20> images; ///< Sampled images, so removeImage can refuse them.
+        std::array<ImageId, 22> images; ///< Sampled images, so removeImage can refuse them.
         MaterialDesc desc; ///< Rebuilds the record when a streamed image moves to a new slot.
     };
     HandlePool<MaterialGpu, MaterialTag> materials{4096};
@@ -707,6 +707,9 @@ private:
 /// A material's GPU record from its description (renderer.cpp); errors for unknown images.
 [[nodiscard]] Result<Renderer::Impl::MaterialGpu> makeMaterial(const Renderer::Impl& impl,
                                                                const MaterialDesc& m);
+
+/// The record of `toon` without its textures (toon.cpp); errors for parameters out of range.
+[[nodiscard]] Result<gpu::ToonRecord> toonRecord(const ToonDesc& toon);
 
 /// Hash of everything about a light that affects lighting, in world space.
 [[nodiscard]] std::uint64_t lightKey(const LightDesc& l);

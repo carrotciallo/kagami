@@ -27,6 +27,7 @@ namespace {
 using namespace kagami;
 using namespace kagami::test;
 using runtime::cooked::ToonMaterial;
+using runtime::cooked::ToonModel;
 
 constexpr std::string_view kMToonUsed = R"("extensionsUsed":["VRMC_materials_mtoon"],)";
 
@@ -55,7 +56,7 @@ TEST_CASE("glTF ingest imports VRMC_materials_mtoon into the Generic toon model"
     REQUIRE(ingested->toon.size() == 1);
     const ToonMaterial& toon = ingested->toon.front();
     CHECK(toon.material == 0);
-    CHECK(toon.model == runtime::cooked::ToonModel::Generic);
+    CHECK(toon.model == ToonModel::Generic);
     CHECK(toon.shadeColor.z == doctest::Approx(0.4F));
     CHECK(toon.shadingShift == doctest::Approx(-0.2F));
     CHECK(toon.shadingToony == doctest::Approx(0.95F));
@@ -121,10 +122,31 @@ TEST_CASE("meta overrides set toon parameters per glTF material name") {
     CHECK(toon[1].material == 2);
     CHECK(toon[1].shadeColor.x == doctest::Approx(0.5F));
     CHECK(toon[1].rimLift == doctest::Approx(0.3F));
+    CHECK(toon[1].model == ToonModel::Generic);
+
+    // The Face and Hair models with their own members.
+    REQUIRE(apply(std::format(R"({{"Hair": {{"model": "hair", "primaryColor": [1, 0.9, 0.8],
+                                            "primaryExponent": 300, "secondaryShift": -0.2,
+                                            "highlightShiftTexture": "{0}"}},
+                                  "Skin": {{"model": "face", "faceTexture": "{0}",
+                                            "shadowStrength": 0.5}}}})",
+                              toString(mask)),
+                  toon)
+                .has_value());
+    CHECK(toon[0].model == ToonModel::Face);
+    CHECK(toon[0].faceTexture == mask);
+    CHECK(toon[0].shadowStrength == doctest::Approx(0.5F));
+    CHECK(toon[1].model == ToonModel::Hair);
+    CHECK(toon[1].primaryColor.y == doctest::Approx(0.9F));
+    CHECK(toon[1].primaryExponent == doctest::Approx(300.0F));
+    CHECK(toon[1].secondaryShift == doctest::Approx(-0.2F));
+    CHECK(toon[1].highlightShiftTexture == mask);
 
     for (const std::string_view bad :
          {R"({"Face": {}})", R"({"": {}})", R"({"Skin": {"shadingToony": 1.5}})",
           R"({"Skin": {"shadeColour": [1, 1, 1]}})", R"({"Skin": {"model": "face"}})",
+          R"({"Skin": {"model": "eye"}})", R"({"Skin": {"shadowStrength": 1.5}})",
+          R"({"Skin": {"model": "hair", "primaryExponent": 0}})",
           R"({"Skin": {"shadowMaskTexture": "not-a-guid"}})", R"(["Skin"])"}) {
         CAPTURE(bad);
         std::vector<ToonMaterial> scratch;

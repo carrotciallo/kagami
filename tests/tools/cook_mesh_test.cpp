@@ -2,7 +2,9 @@
 // Mesh cooking: the cluster LOD DAG, BLAS LODs and the coarse/fine pages (docs/geometry.md §3).
 
 #include "cook_mesh.hpp"
+#include "mesh_tangents.hpp"
 
+#include <kagami/core/math.hpp>
 #include <kagami/runtime/assets.hpp>
 #include <kagami/runtime/cooked_assets.hpp>
 
@@ -11,6 +13,8 @@
 #include <algorithm>
 #include <array>
 #include <cfloat>
+#include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
@@ -136,5 +140,48 @@ TEST_CASE("a part thinner than the BLAS LOD error bound keeps a finer list inste
             CHECK(lod.error >= error);
             error = lod.error;
         }
+    }
+}
+
+TEST_CASE("tangents follow u and bitangents point to smaller v, as in glTF") {
+    const runtime::MeshBuffers sphere = runtime::makeSphere(1.0F, 64, 128);
+    std::vector<gpu::MeshVertex> vertices = sphere.vertices;
+    std::vector<std::uint32_t> indices = sphere.indices;
+    for (gpu::MeshVertex& v : vertices) {
+        v.tangent = {v.normal.y, v.normal.z, v.normal.x, -1.0F};
+    }
+    cooker::generateTangents(vertices, indices);
+    CHECK(indices == sphere.indices); // No mirrored texture coordinates: nothing is split.
+    REQUIRE(vertices.size() == sphere.vertices.size());
+    for (std::size_t i = 0; i < vertices.size(); ++i) {
+        const gpu::Float4& t = vertices[i].tangent;
+        const gpu::Float4& expected = sphere.vertices[i].tangent;
+        if (std::abs(vertices[i].normal.y) < 0.99F) { // The coordinates degenerate at the poles.
+            CHECK((t.x * expected.x) + (t.y * expected.y) + (t.z * expected.z) > 0.999F);
+            CHECK(t.w == expected.w);
+        }
+    }
+}
+
+TEST_CASE("mirrored texture coordinates split the vertices between their halves") {
+    // Two quads in the XY plane that share the edge x = 0, with u = |x| and v = 1 - y.
+    std::vector<gpu::MeshVertex> vertices;
+    for (const float x : {-1.0F, 0.0F, 1.0F}) {
+        for (const float y : {0.0F, 1.0F}) {
+            vertices.push_back({.position = {x, y, 0.0F},
+                                .normal = {0.0F, 0.0F, 1.0F},
+                                .tangent = {0.0F, 1.0F, 0.0F, 1.0F},
+                                .uv = {std::abs(x), 1.0F - y}});
+        }
+    }
+    std::vector<std::uint32_t> indices{0, 2, 3, 0, 3, 1, 2, 4, 5, 2, 5, 3};
+    cooker::generateTangents(vertices, indices);
+    REQUIRE(vertices.size() == 8);
+    for (std::size_t i = 0; i < indices.size(); ++i) {
+        const gpu::MeshVertex& v = vertices[indices[i]];
+        const float side = i < 6 ? -1.0F : 1.0F; // Along +-X, where u grows.
+        CHECK(v.tangent.x == doctest::Approx(side));
+        // cross(+Z, +-X) * w = +Y on both halves.
+        CHECK(v.tangent.w == side);
     }
 }

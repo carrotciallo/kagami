@@ -26,8 +26,8 @@ import "common/trace.slang";
 [[vk::push_constant]] ConstantBuffer<ToonParams> gToon;
 
 static const float kNotToon = -1.0;
-// Own back faces a shadow ray may leave through (keyVisibility).
-static const uint kMaxExits = 4;
+// Surfaces of its own instance that a shadow ray may pass (keyVisibility).
+static const uint kMaxExits = 8;
 static const float kMaxLength = 32.0;
 static const float kChangeSigmas = 1.5;
 static const float kRangeErrors = 5.0;
@@ -38,14 +38,19 @@ static const float kMaxMeanLength = 1024.0;
 // facing away does not count its own body as an occluder: the ray leaves the back of the pixel and
 // passes the instance's back faces from inside. It otherwise cut the ramp at the geometric
 // terminator, along the edges of the triangles. A front face of the instance (an arm over the
-// torso) and every other instance still block it.
-float keyVisibility(FrameConstants* frame, GBufferPixel g, uint instance, LightSample ls)
+// torso) and every other instance still block it. With `ownShadowPainted` the front faces do not
+// block it either: a face's SDF holds the shadows of its nose and brows.
+float keyVisibility(FrameConstants* frame, GBufferPixel g, uint instance, LightSample ls, bool ownShadowPainted)
 {
     float3 origin = offsetRayOrigin(g.position, g.geometricNormal);
     float distance = ls.distance;
-    if (dot(ls.direction, g.geometricNormal) <= 0.0)
+    bool away = dot(ls.direction, g.geometricNormal) <= 0.0;
+    if (away)
     {
         origin = offsetRayOrigin(gbufferBackPosition(g.position, g.geometricNormal, g.lodOffset), -g.geometricNormal);
+    }
+    if (away || ownShadowPainted)
+    {
         for (uint i = 0; i < kMaxExits; ++i)
         {
             RayDesc ray;
@@ -63,7 +68,7 @@ float keyVisibility(FrameConstants* frame, GBufferPixel g, uint instance, LightS
             Surface s = interpolateSurface(frame, instance,
                                            primitiveIndices(frame.meshes[record.mesh], record.blasLod, hit.primitive),
                                            float3(1.0 - b.x - b.y, b.x, b.y), ls.direction);
-            if (s.frontFace)
+            if (s.frontFace && !ownShadowPainted)
             {
                 return 0.0;
             }
@@ -74,6 +79,18 @@ float keyVisibility(FrameConstants* frame, GBufferPixel g, uint instance, LightS
     float fog = fogTransmittance(frame, origin, ls.direction, distance);
     float3 transmittance = shadowTransmittance(frame, origin, ls.direction, distance);
     return fog > 0.0 ? saturate(luminance(transmittance) / fog) : 0.0;
+}
+
+// Weight of the painted shadow at `pixel` on a Face surface, 0 on the other models.
+float paintedShadowWeight(FrameConstants* frame, uint2 vis, uint2 pixel)
+{
+    uint material = frame.instances[vis.x].material;
+    ToonRecord t = frame.toonMaterials[material];
+    if (t.model != kToonFace)
+    {
+        return 0.0;
+    }
+    return sampleTexture(t.faceTexture, frame.materials[material].sampler, visBufferSurface(frame, vis, pixel), 0.0).g;
 }
 
 [shader("compute")]
@@ -87,13 +104,14 @@ void toonVisibilityMain(uint3 id : SV_DispatchThreadID)
         return;
     }
     float visibility = kNotToon;
-    uint instance = gStorageTexturesUint[p.gbuffer.visibility][id.xy].x;
-    if (instance != kInvalidInstance && toonShaded(frame, instance))
+    uint2 vis = gStorageTexturesUint[p.gbuffer.visibility][id.xy].xy;
+    if (vis.x != kInvalidInstance && toonShaded(frame, vis.x))
     {
         GBufferPixel g = loadGBuffer(frame, p.gbuffer, id.xy);
         Random random = Random(id.xy, frame.frameIndex, 41);
         LightSample ls = sampleLight(frame.lights[frame.toonKey], g.position, random.next2());
-        visibility = ls.valid ? keyVisibility(frame, g, instance, ls) : 0.0;
+        float weight = paintedShadowWeight(frame, vis, id.xy);
+        visibility = ls.valid ? keyVisibility(frame, g, vis.x, ls, random.next() < weight) : 0.0;
     }
     gStorageTextures[p.sample][id.xy] = float4(visibility, 0.0, 0.0, 0.0);
 }
@@ -282,27 +300,75 @@ float filterVisibility(ToonParams p, uint2 pixel)
     return sum / weights;
 }
 
-// How much dot(normal, direction) changes across `pixel`: the smaller difference to the two
-// neighbors on the same instance per axis, so that a silhouette does not widen the ramp.
-float rampFootprint(ToonParams p, uint2 pixel, uint instance, float3 direction, float value)
+// Change of the shading normal along `axis` across `pixel`: the smaller difference to the two
+// neighbors on the same instance, so that a silhouette or a crease does not widen the ramp.
+float3 normalChange(ToonParams p, uint2 pixel, uint instance, int2 axis, float3 normal)
 {
-    float2 change = float2(0.0);
-    for (uint axis = 0; axis < 2; ++axis)
+    float3 smallest = float3(0.0);
+    float squared = 1e30;
+    for (int side = -1; side <= 1; side += 2)
     {
-        float smallest = 2.0;
-        for (int side = -1; side <= 1; side += 2)
+        int2 q = int2(pixel) + side * axis;
+        if (all(q >= 0) && all(q < int2(p.frame.extent)) &&
+            gStorageTexturesUint[p.gbuffer.visibility][uint2(q)].x == instance)
         {
-            int2 q = int2(pixel) + side * (axis == 0 ? int2(1, 0) : int2(0, 1));
-            if (all(q >= 0) && all(q < int2(p.frame.extent)) &&
-                gStorageTexturesUint[p.gbuffer.visibility][uint2(q)].x == instance)
+            float3 change = gStorageTextures[p.gbuffer.normal][uint2(q)].xyz - normal;
+            if (dot(change, change) < squared)
             {
-                float there = dot(gStorageTextures[p.gbuffer.normal][uint2(q)].xyz, direction);
-                smallest = min(smallest, abs(there - value));
+                smallest = change;
+                squared = dot(change, change);
             }
         }
-        change[axis] = smallest < 2.0 ? smallest : 0.0;
     }
-    return length(change);
+    return smallest;
+}
+
+FaceInputs faceInputs(FrameConstants* frame, ToonRecord t, uint sampler, Surface s, ToonFrame axes, float3 l)
+{
+    FaceInputs face;
+    face.weight = sampleTexture(t.faceTexture, sampler, s, 0.0).g;
+    if (dot(l, axes.left) < 0.0)
+    {
+        s.uv.x = 1.0 - s.uv.x;
+        s.uvDdx.x = -s.uvDdx.x;
+        s.uvDdy.x = -s.uvDdy.x;
+    }
+    face.sdf = sampleTexture(t.faceTexture, sampler, s, 0.0).r;
+    float2 uv = s.uv;
+    s.uv = uv + s.uvDdx;
+    float dx = sampleTexture(t.faceTexture, sampler, s, 0.0).r - face.sdf;
+    s.uv = uv + s.uvDdy;
+    float dy = sampleTexture(t.faceTexture, sampler, s, 0.0).r - face.sdf;
+    face.footprint = length(float2(dx, dy));
+    return face;
+}
+
+float3 shadeToon(FrameConstants* frame, ToonRecord t, ToonInputs i, Surface s, ToonFrame axes)
+{
+    uint sampler = frame.materials[s.material].sampler;
+    switch (t.model)
+    {
+    case kToonFace:
+        return shadeFace(t, i, axes, faceInputs(frame, t, sampler, s, axes, i.l));
+    case kToonHair:
+    {
+        // Hair is unwrapped with its strands along the texture's vertical axis.
+        float3 tangent;
+        float3 strand;
+        if (!surfaceTangent(s, i.normal, tangent, strand))
+        {
+            return shadeGeneric(t, i);
+        }
+        float shift = 0.0;
+        if (t.highlightShiftTexture != 0)
+        {
+            shift = (sampleTexture(t.highlightShiftTexture, sampler, s, 0.0).r - 0.5) * t.highlightShiftTextureScale;
+        }
+        return shadeHair(t, i, axes, strand, shift);
+    }
+    default: // kToonGeneric
+        return shadeGeneric(t, i);
+    }
 }
 
 [shader("compute")]
@@ -345,11 +411,14 @@ void toonShadeMain(uint3 id : SV_DispatchThreadID)
     i.shadowMask = t.shadowMaskTexture != 0 ? sampleTexture(t.shadowMaskTexture, sampler, s, 0.0).r : 1.0;
     i.normal = g.material.normal;
     i.v = g.v;
-    i.visibility = filterVisibility(p, id.xy);
-    i.footprint = rampFootprint(p, id.xy, vis.x, key.direction, dot(i.normal, key.direction));
+    i.l = key.direction;
+    i.visibility = lerp(1.0, filterVisibility(p, id.xy), t.shadowStrength);
+    i.normalDdx = normalChange(p, id.xy, vis.x, int2(1, 0), i.normal);
+    i.normalDdy = normalChange(p, id.xy, vis.x, int2(0, 1), i.normal);
 
     float3 irradiance = key.irradiance * fogTransmittance(frame, g.position, key.direction, key.distance);
-    float3 radiance = shadeGeneric(t, i, key.direction) * irradiance * frame.exposure;
+    ToonFrame axes = toonFrame(frame.instances[vis.x]);
+    float3 radiance = shadeToon(frame, t, i, s, axes) * irradiance * frame.exposure;
     float4 emission = gStorageTextures[p.emission][id.xy];
     gStorageTextures[p.emission][id.xy] = float4(min(emission.rgb + radiance, float3(kMaxSignal)), emission.a);
 }

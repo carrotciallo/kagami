@@ -353,17 +353,26 @@ Result<void> validateToon(const cooked::ToonMaterial& toon) {
         return std::isfinite(c.x) && std::isfinite(c.y) && std::isfinite(c.z) && c.x >= 0.0F &&
                c.y >= 0.0F && c.z >= 0.0F;
     };
-    const bool valid = color(toon.shadeColor) && color(toon.rimColor) &&
+    if (toon.model == cooked::ToonModel::Face && toon.faceTexture.isNull()) {
+        return makeError(ErrorCode::InvalidArgument, "the face model needs a faceTexture");
+    }
+    const bool highlights = color(toon.primaryColor) && color(toon.secondaryColor) &&
+                            finite(toon.primaryShift) && finite(toon.secondaryShift) &&
+                            finite(toon.primaryExponent) && toon.primaryExponent >= 1.0F &&
+                            finite(toon.secondaryExponent) && toon.secondaryExponent >= 1.0F &&
+                            finite(toon.highlightShiftTextureScale);
+    const bool valid = highlights && color(toon.shadeColor) && color(toon.rimColor) &&
                        toon.shadingShift >= -1.0F && toon.shadingShift <= 1.0F &&
                        unit(toon.shadingToony) && finite(toon.shadingShiftTextureScale) &&
                        unit(toon.giEqualization) && unit(toon.rimLightingMix) &&
                        finite(toon.rimFresnelPower) && toon.rimFresnelPower >= 0.0F &&
-                       finite(toon.rimLift);
+                       finite(toon.rimLift) && unit(toon.shadowStrength);
     if (!valid) {
         return makeError(ErrorCode::InvalidArgument,
                          "toon colors must be finite and >= 0, shadingShift in [-1, 1], "
-                         "shadingToony, giEqualization and rimLightingMix in [0, 1], "
-                         "rimFresnelPower >= 0 and every factor finite");
+                         "shadingToony, giEqualization, rimLightingMix and shadowStrength in "
+                         "[0, 1], rimFresnelPower >= 0, highlight exponents >= 1 and every "
+                         "factor finite");
     }
     return {};
 }

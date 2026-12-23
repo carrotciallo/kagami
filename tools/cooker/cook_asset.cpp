@@ -291,10 +291,11 @@ struct Output {
             }
         }
     }
-    static_assert(sizeof(runtime::cooked::ToonMaterial) == 128);
+    static_assert(sizeof(runtime::cooked::ToonMaterial) == 216);
     for (const runtime::cooked::ToonMaterial& t : model.toon) {
-        for (const Guid& texture : {t.shadeMultiplyTexture, t.shadingShiftTexture,
-                                    t.rimMultiplyTexture, t.shadowMaskTexture}) {
+        for (const Guid& texture :
+             {t.shadeMultiplyTexture, t.shadingShiftTexture, t.rimMultiplyTexture,
+              t.shadowMaskTexture, t.faceTexture, t.highlightShiftTexture}) {
             if (!texture.isNull() && !std::ranges::contains(dependencies, texture)) {
                 dependencies.push_back(texture);
             }

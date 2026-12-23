@@ -4,6 +4,7 @@
 // the camera; all other light on the surface stays physical (docs/rendering.md §4.6).
 
 import "kagami/shader_lib/scene.slang";
+import "common/color.slang";
 import "common/lights.slang";
 import "common/sampling.slang";
 
@@ -61,6 +62,34 @@ float filteredRamp(float x, float lo, float hi, float footprint)
     return saturate((rampIntegral(x + 0.5 * footprint, lo, hi) - rampIntegral(x - 0.5 * footprint, lo, hi)) / footprint);
 }
 
+static const float kMinHorizontal = 0.25;
+
+// Axes of a character, which the Face and Hair models shade in: glTF's, so a face looks along +Z of
+// its model with +X to its own left. A skinned instance will carry its head bone's (Phase 9a).
+struct ToonFrame
+{
+    float3 left; // Unit, as the others.
+    float3 up;
+    float3 forward;
+};
+
+ToonFrame toonFrame(InstanceRecord instance)
+{
+    ToonFrame f;
+    f.left = normalize(instance.objectToWorld._m00_m10_m20);
+    f.up = normalize(instance.objectToWorld._m01_m11_m21);
+    f.forward = normalize(instance.objectToWorld._m02_m12_m22);
+    return f;
+}
+
+// `v` without its part along the character's up axis: of unit length, but fading to zero for a `v`
+// within about 15 degrees of that axis, where the horizontal direction loses its meaning.
+float3 horizontalDirection(ToonFrame frame, float3 v)
+{
+    float3 h = v - frame.up * dot(v, frame.up);
+    return h / max(length(h), kMinHorizontal);
+}
+
 struct ToonInputs
 {
     float3 baseColor;  // Linear Rec.2020, as every color here; metals have no diffuse color.
@@ -70,18 +99,83 @@ struct ToonInputs
     float shadowMask;   // 1 where no shadow is painted.
     float3 normal;
     float3 v;           // Unit, towards the camera.
-    float visibility;   // Denoised, [0, 1].
-    float footprint;    // Change of dot(normal, key direction) across the pixel.
+    float3 l;           // Unit, towards the key light.
+    float visibility;   // Denoised, [0, 1], with the shadow strength applied.
+    float3 normalDdx;   // Change of the normal across the pixel.
+    float3 normalDdy;
 };
 
-// Generic model, the MToon 1.0 import target: a ramp over N·L between the shade and the base color,
-// limited by the shadow, plus the parametric rim. Radiance per unit of key irradiance.
-float3 shadeGeneric(ToonRecord t, ToonInputs i, float3 keyDirection)
+// Share of the base color in the diffuse term: a ramp over `x`, N·L or what stands in for it, that
+// is averaged over the change of `x` across the pixel and limited by the shadows.
+float litFactor(ToonRecord t, ToonInputs i, float x, float footprint)
 {
-    float x = dot(i.normal, keyDirection) + i.shadingShift;
-    float ramp = filteredRamp(x, t.shadingToony - 1.0, 1.0 - t.shadingToony, i.footprint);
-    float lit = min(min(i.shadowMask, ramp), i.visibility);
+    float ramp = filteredRamp(x + i.shadingShift, t.shadingToony - 1.0, 1.0 - t.shadingToony, footprint);
+    return min(min(i.shadowMask, ramp), i.visibility);
+}
+
+float normalFootprint(ToonInputs i)
+{
+    return length(float2(dot(i.normalDdx, i.l), dot(i.normalDdy, i.l)));
+}
+
+// The diffuse term and the parametric rim, which every model shares. Like the models below, the
+// result is radiance per unit of key irradiance.
+float3 shadeLit(ToonRecord t, ToonInputs i, float lit)
+{
     float fresnel = pow(saturate(1.0 - dot(i.normal, i.v) + t.rimLift), max(t.rimFresnelPower, 1e-5));
     float3 rim = i.rimColor * (fresnel * lerp(1.0, lit, t.rimLightingMix));
     return (lerp(i.shadeColor, i.baseColor, lit) + rim) / kPi;
+}
+
+// The MToon 1.0 import target.
+float3 shadeGeneric(ToonRecord t, ToonInputs i)
+{
+    return shadeLit(t, i, litFactor(t, i, dot(i.normal, i.l), normalFootprint(i)));
+}
+
+struct FaceInputs
+{
+    float sdf;       // On the light's side of the face.
+    float footprint; // Change of the SDF across the pixel.
+    float weight;    // 1: the SDF alone, 0: N·L alone.
+};
+
+// Generic with a painted threshold in place of N·L: a texel is lit while the light, seen from
+// above, is within acos(1 - 2 sdf) of the face's forward axis.
+float3 shadeFace(ToonRecord t, ToonInputs i, ToonFrame frame, FaceInputs face)
+{
+    float3 light = horizontalDirection(frame, i.l);
+    float weight = face.weight * length(light);
+    float x = lerp(dot(i.normal, i.l), 2.0 * face.sdf - 1.0 + dot(light, frame.forward), weight);
+    return shadeLit(t, i, litFactor(t, i, x, lerp(normalFootprint(i), 2.0 * face.footprint, weight)));
+}
+
+// A Kajiya-Kay highlight around the plane normal to the strand, `strand` tilted by `shift` towards
+// the normal. Its variance 1 / exponent grows by that of the pixel's footprint at constant energy.
+float hairHighlight(ToonInputs i, float3 strand, float3 h, float shift, float exponent)
+{
+    float3 s = normalize(strand + i.normal * shift);
+    float x = dot(s, h);
+    // The strand turns with the normal.
+    float along = dot(i.normal, s);
+    float across = dot(i.normal, h);
+    float2 change = float2(dot(i.normalDdx, h) * along - dot(i.normalDdx, s) * across,
+                           dot(i.normalDdy, h) * along - dot(i.normalDdy, s) * across);
+    float widening = 1.0 / (1.0 + exponent * dot(change, change) / 12.0);
+    return sqrt(widening) * pow(saturate(1.0 - x * x), 0.5 * exponent * widening);
+}
+
+// Generic with two highlights where the light is. The height of the camera does not move them: they
+// see it at the height of the surface.
+float3 shadeHair(ToonRecord t, ToonInputs i, ToonFrame frame, float3 strand, float shift)
+{
+    float lit = litFactor(t, i, dot(i.normal, i.l), normalFootprint(i));
+    float3 h = i.l + horizontalDirection(frame, i.v);
+    h /= max(length(h), 1e-4);
+    float3 highlights =
+        max(rec709ToRec2020(t.primaryColor), float3(0.0)) *
+            hairHighlight(i, strand, h, t.primaryShift + shift, t.primaryExponent) +
+        max(rec709ToRec2020(t.secondaryColor), float3(0.0)) *
+            hairHighlight(i, strand, h, t.secondaryShift + shift, t.secondaryExponent);
+    return shadeLit(t, i, lit) + highlights * (lit / kPi);
 }

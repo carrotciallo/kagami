@@ -12,6 +12,7 @@
 #include <memory>
 #include <span>
 #include <utility>
+#include <variant>
 
 namespace kagami::renderer {
 
@@ -96,18 +97,12 @@ Result<Renderer::Impl::MaterialGpu> makeMaterial(const Renderer::Impl& impl,
                          "material subsurfaceRadius must be finite and non-negative");
     }
     const ToonDesc toon = m.toon.value_or(ToonDesc{});
-    const bool finite = std::ranges::all_of(
-        std::array{toon.shadeColor[0], toon.shadeColor[1], toon.shadeColor[2], toon.shadingShift,
-                   toon.shadingToony, toon.shadingShiftTextureScale, toon.rimColor[0],
-                   toon.rimColor[1], toon.rimColor[2], toon.rimLightingMix, toon.rimFresnelPower,
-                   toon.rimLift},
-        [](float v) { return std::isfinite(v); });
-    if (!finite || toon.shadingToony < 0.0F || toon.shadingToony > 1.0F ||
-        toon.rimFresnelPower < 0.0F) {
-        return makeError(ErrorCode::InvalidArgument,
-                         "toon parameters must be finite, shadingToony in [0, 1] and "
-                         "rimFresnelPower non-negative");
+    auto toonGpu = toonRecord(toon);
+    if (!toonGpu) {
+        return std::unexpected(toonGpu.error());
     }
+    const auto* face = std::get_if<ToonFace>(&toon.model);
+    const auto* hair = std::get_if<ToonHair>(&toon.model);
     const auto slot = [&impl](ImageId id) -> Result<std::uint32_t> {
         if (!id.isValid()) {
             return 0U;
@@ -137,7 +132,9 @@ Result<Renderer::Impl::MaterialGpu> makeMaterial(const Renderer::Impl& impl,
                             toon.shadeMultiply,
                             toon.shadingShiftImage,
                             toon.rimMultiply,
-                            toon.shadowMask};
+                            toon.shadowMask,
+                            face != nullptr ? face->sdf : ImageId{},
+                            hair != nullptr ? hair->shiftImage : ImageId{}};
     std::array<std::uint32_t, images.size()> slots{};
     for (std::size_t i = 0; i < images.size(); ++i) {
         auto bound = slot(images.at(i));
@@ -149,7 +146,14 @@ Result<Renderer::Impl::MaterialGpu> makeMaterial(const Renderer::Impl& impl,
     const auto [baseColor, normal, metalRough, emissive, transmission, thickness, clearcoat,
                 clearcoatRoughness, clearcoatNormal, sheenColor, sheenRoughness, anisotropy,
                 iridescence, iridescenceThickness, diffuseTransmission, diffuseTransmissionColor,
-                shadeMultiply, shadingShift, rimMultiply, shadowMask] = slots;
+                shadeMultiply, shadingShift, rimMultiply, shadowMask, faceSdf, highlightShift] =
+        slots;
+    toonGpu->shadeMultiplyTexture = shadeMultiply;
+    toonGpu->shadingShiftTexture = shadingShift;
+    toonGpu->rimMultiplyTexture = rimMultiply;
+    toonGpu->shadowMaskTexture = shadowMask;
+    toonGpu->faceTexture = faceSdf;
+    toonGpu->highlightShiftTexture = highlightShift;
     const gpu::MaterialExtension extension{
         .specularColor = {m.specularColor[0], m.specularColor[1], m.specularColor[2]},
         .ior = m.ior,
@@ -218,18 +222,7 @@ Result<Renderer::Impl::MaterialGpu> makeMaterial(const Renderer::Impl& impl,
                    .specular = m.specular,
                    .flags = flags},
         .extension = extension,
-        .toon = {.shadeColor = {toon.shadeColor[0], toon.shadeColor[1], toon.shadeColor[2]},
-                 .shadingShift = toon.shadingShift,
-                 .shadingToony = toon.shadingToony,
-                 .shadingShiftTextureScale = toon.shadingShiftTextureScale,
-                 .rimColor = {toon.rimColor[0], toon.rimColor[1], toon.rimColor[2]},
-                 .rimLightingMix = toon.rimLightingMix,
-                 .rimFresnelPower = toon.rimFresnelPower,
-                 .rimLift = toon.rimLift,
-                 .shadeMultiplyTexture = shadeMultiply,
-                 .shadingShiftTexture = shadingShift,
-                 .rimMultiplyTexture = rimMultiply,
-                 .shadowMaskTexture = shadowMask},
+        .toon = *toonGpu,
         .images = images,
         .desc = m};
 }

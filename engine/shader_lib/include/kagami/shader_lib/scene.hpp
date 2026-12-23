@@ -65,6 +65,10 @@ inline constexpr std::uint32_t kMaterialTransmission = 1U << 4U;
 inline constexpr std::uint32_t kMaterialSubsurface = 1U << 5U;
 /// toonMaterials[index] holds the stylized shading of an opaque or cutout material (docs/rfc/0003-stylized-lighting.md).
 inline constexpr std::uint32_t kMaterialToon = 1U << 6U;
+/// ToonRecord::model (docs/rendering.md §4.6).
+inline constexpr std::uint32_t kToonGeneric = 0U;
+inline constexpr std::uint32_t kToonFace = 1U;
+inline constexpr std::uint32_t kToonHair = 2U;
 /// FrameConstants::toonKey without a toon key light: toon materials are then shaded physically.
 inline constexpr std::uint32_t kNoToonKey = 4294967295U;
 /// TLAS instance mask bits (docs/rendering.md §8.3): opaque and alpha-cutout instances.
@@ -370,9 +374,11 @@ static_assert(offsetof(MaterialExtension, diffuseTransmissionTexture) == 152);
 static_assert(offsetof(MaterialExtension, diffuseTransmissionColorTexture) == 156);
 static_assert(offsetof(MaterialExtension, subsurfaceRadius) == 160);
 
-/// Parallel to MaterialRecord (same index); read only when the record's flags have kMaterialToon. MToon 1.0
-/// parameters (docs/rfc/0003-stylized-lighting.md §3.3); colors are linear Rec.709, texture slots of 0 are absent.
+/// Parallel to MaterialRecord (same index); read only when the record's flags have kMaterialToon. Parameters
+/// of the shading models of docs/rendering.md §4.6; colors are linear Rec.709, texture slots of 0 are absent.
 struct ToonRecord {
+    std::uint32_t model; ///< kToonGeneric, kToonFace or kToonHair.
+    float shadowStrength; ///< Share of the key light that a cast shadow takes away, [0, 1].
     Float3 shadeColor; ///< Color of the shaded side.
     float shadingShift; ///< Moves the lit/shade boundary, [-1, 1].
     float shadingToony; ///< Hardness of the boundary, [0, 1].
@@ -385,22 +391,42 @@ struct ToonRecord {
     std::uint32_t shadingShiftTexture; ///< R: shading shift.
     std::uint32_t rimMultiplyTexture; ///< sRGB-encoded Rec.709.
     std::uint32_t shadowMaskTexture; ///< R: painted shadow, the upper limit of the lit factor.
+    std::uint32_t faceTexture; ///< Face. R: shadow SDF for a key light on the character's left, mirrored (1 - u) for one on the right; G: weight of the SDF against N.L.
+    std::uint32_t highlightShiftTexture; ///< Hair. R: offset of both highlights, 0.5 is none.
+    float highlightShiftTextureScale;
+    Float3 primaryColor; ///< Hair: the first highlight.
+    float primaryShift; ///< Tilt of the strand towards the normal; > 0 moves the highlight towards the top of the texture.
+    float primaryExponent;
+    Float3 secondaryColor;
+    float secondaryShift;
+    float secondaryExponent;
 };
 
 static_assert(kIsGpuPod<ToonRecord>);
-static_assert(sizeof(ToonRecord) == 64 && alignof(ToonRecord) == 4);
-static_assert(offsetof(ToonRecord, shadeColor) == 0);
-static_assert(offsetof(ToonRecord, shadingShift) == 12);
-static_assert(offsetof(ToonRecord, shadingToony) == 16);
-static_assert(offsetof(ToonRecord, shadingShiftTextureScale) == 20);
-static_assert(offsetof(ToonRecord, rimColor) == 24);
-static_assert(offsetof(ToonRecord, rimLightingMix) == 36);
-static_assert(offsetof(ToonRecord, rimFresnelPower) == 40);
-static_assert(offsetof(ToonRecord, rimLift) == 44);
-static_assert(offsetof(ToonRecord, shadeMultiplyTexture) == 48);
-static_assert(offsetof(ToonRecord, shadingShiftTexture) == 52);
-static_assert(offsetof(ToonRecord, rimMultiplyTexture) == 56);
-static_assert(offsetof(ToonRecord, shadowMaskTexture) == 60);
+static_assert(sizeof(ToonRecord) == 124 && alignof(ToonRecord) == 4);
+static_assert(offsetof(ToonRecord, model) == 0);
+static_assert(offsetof(ToonRecord, shadowStrength) == 4);
+static_assert(offsetof(ToonRecord, shadeColor) == 8);
+static_assert(offsetof(ToonRecord, shadingShift) == 20);
+static_assert(offsetof(ToonRecord, shadingToony) == 24);
+static_assert(offsetof(ToonRecord, shadingShiftTextureScale) == 28);
+static_assert(offsetof(ToonRecord, rimColor) == 32);
+static_assert(offsetof(ToonRecord, rimLightingMix) == 44);
+static_assert(offsetof(ToonRecord, rimFresnelPower) == 48);
+static_assert(offsetof(ToonRecord, rimLift) == 52);
+static_assert(offsetof(ToonRecord, shadeMultiplyTexture) == 56);
+static_assert(offsetof(ToonRecord, shadingShiftTexture) == 60);
+static_assert(offsetof(ToonRecord, rimMultiplyTexture) == 64);
+static_assert(offsetof(ToonRecord, shadowMaskTexture) == 68);
+static_assert(offsetof(ToonRecord, faceTexture) == 72);
+static_assert(offsetof(ToonRecord, highlightShiftTexture) == 76);
+static_assert(offsetof(ToonRecord, highlightShiftTextureScale) == 80);
+static_assert(offsetof(ToonRecord, primaryColor) == 84);
+static_assert(offsetof(ToonRecord, primaryShift) == 96);
+static_assert(offsetof(ToonRecord, primaryExponent) == 100);
+static_assert(offsetof(ToonRecord, secondaryColor) == 104);
+static_assert(offsetof(ToonRecord, secondaryShift) == 116);
+static_assert(offsetof(ToonRecord, secondaryExponent) == 120);
 
 struct LightRecord {
     Float3 position; ///< Camera-relative: spot position, rect center.
@@ -841,21 +867,32 @@ inline constexpr std::array<reflect::FieldInfo, 33> kMaterialExtensionFields{{
 }};
 inline constexpr reflect::TypeInfo kMaterialExtensionInfo{.name = "MaterialExtension", .size = 172, .alignment = 4, .fields = kMaterialExtensionFields};
 
-inline constexpr std::array<reflect::FieldInfo, 12> kToonRecordFields{{
-    {.name = "shadeColor", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0},
-    {.name = "shadingShift", .kind = reflect::FieldKind::Float, .offset = 12, .size = 4, .count = 0},
-    {.name = "shadingToony", .kind = reflect::FieldKind::Float, .offset = 16, .size = 4, .count = 0},
-    {.name = "shadingShiftTextureScale", .kind = reflect::FieldKind::Float, .offset = 20, .size = 4, .count = 0},
-    {.name = "rimColor", .kind = reflect::FieldKind::Float3, .offset = 24, .size = 12, .count = 0},
-    {.name = "rimLightingMix", .kind = reflect::FieldKind::Float, .offset = 36, .size = 4, .count = 0},
-    {.name = "rimFresnelPower", .kind = reflect::FieldKind::Float, .offset = 40, .size = 4, .count = 0},
-    {.name = "rimLift", .kind = reflect::FieldKind::Float, .offset = 44, .size = 4, .count = 0},
-    {.name = "shadeMultiplyTexture", .kind = reflect::FieldKind::UInt32, .offset = 48, .size = 4, .count = 0},
-    {.name = "shadingShiftTexture", .kind = reflect::FieldKind::UInt32, .offset = 52, .size = 4, .count = 0},
-    {.name = "rimMultiplyTexture", .kind = reflect::FieldKind::UInt32, .offset = 56, .size = 4, .count = 0},
-    {.name = "shadowMaskTexture", .kind = reflect::FieldKind::UInt32, .offset = 60, .size = 4, .count = 0},
+inline constexpr std::array<reflect::FieldInfo, 23> kToonRecordFields{{
+    {.name = "model", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},
+    {.name = "shadowStrength", .kind = reflect::FieldKind::Float, .offset = 4, .size = 4, .count = 0},
+    {.name = "shadeColor", .kind = reflect::FieldKind::Float3, .offset = 8, .size = 12, .count = 0},
+    {.name = "shadingShift", .kind = reflect::FieldKind::Float, .offset = 20, .size = 4, .count = 0},
+    {.name = "shadingToony", .kind = reflect::FieldKind::Float, .offset = 24, .size = 4, .count = 0},
+    {.name = "shadingShiftTextureScale", .kind = reflect::FieldKind::Float, .offset = 28, .size = 4, .count = 0},
+    {.name = "rimColor", .kind = reflect::FieldKind::Float3, .offset = 32, .size = 12, .count = 0},
+    {.name = "rimLightingMix", .kind = reflect::FieldKind::Float, .offset = 44, .size = 4, .count = 0},
+    {.name = "rimFresnelPower", .kind = reflect::FieldKind::Float, .offset = 48, .size = 4, .count = 0},
+    {.name = "rimLift", .kind = reflect::FieldKind::Float, .offset = 52, .size = 4, .count = 0},
+    {.name = "shadeMultiplyTexture", .kind = reflect::FieldKind::UInt32, .offset = 56, .size = 4, .count = 0},
+    {.name = "shadingShiftTexture", .kind = reflect::FieldKind::UInt32, .offset = 60, .size = 4, .count = 0},
+    {.name = "rimMultiplyTexture", .kind = reflect::FieldKind::UInt32, .offset = 64, .size = 4, .count = 0},
+    {.name = "shadowMaskTexture", .kind = reflect::FieldKind::UInt32, .offset = 68, .size = 4, .count = 0},
+    {.name = "faceTexture", .kind = reflect::FieldKind::UInt32, .offset = 72, .size = 4, .count = 0},
+    {.name = "highlightShiftTexture", .kind = reflect::FieldKind::UInt32, .offset = 76, .size = 4, .count = 0},
+    {.name = "highlightShiftTextureScale", .kind = reflect::FieldKind::Float, .offset = 80, .size = 4, .count = 0},
+    {.name = "primaryColor", .kind = reflect::FieldKind::Float3, .offset = 84, .size = 12, .count = 0},
+    {.name = "primaryShift", .kind = reflect::FieldKind::Float, .offset = 96, .size = 4, .count = 0},
+    {.name = "primaryExponent", .kind = reflect::FieldKind::Float, .offset = 100, .size = 4, .count = 0},
+    {.name = "secondaryColor", .kind = reflect::FieldKind::Float3, .offset = 104, .size = 12, .count = 0},
+    {.name = "secondaryShift", .kind = reflect::FieldKind::Float, .offset = 116, .size = 4, .count = 0},
+    {.name = "secondaryExponent", .kind = reflect::FieldKind::Float, .offset = 120, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kToonRecordInfo{.name = "ToonRecord", .size = 64, .alignment = 4, .fields = kToonRecordFields};
+inline constexpr reflect::TypeInfo kToonRecordInfo{.name = "ToonRecord", .size = 124, .alignment = 4, .fields = kToonRecordFields};
 
 inline constexpr std::array<reflect::FieldInfo, 14> kLightRecordFields{{
     {.name = "position", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0},
