@@ -373,12 +373,13 @@ Moved out of Phase 7a at its close (owner decision 2026-12-16). [RFC 0003](rfc/0
 
 **Dependencies to approve**: ozz-animation (0.17.0, approved 2026-12-23).
 
-**Outcome (2026-12-23 — complete, measured on an NVIDIA L4 only)**: every gate of [animation.md §6](./animation.md#6-gates) passes there.
-- G-ghost: a limb that swings with its shadow and its mirror image has at most 0.014 more LDR-FLIP than the same limb held still, at render scales 1, 0.67 and 0.5. Without motion vectors it is 0.042 or more.
+**Outcome (2026-12-23 — complete)**: every gate of [animation.md §6](./animation.md#6-gates) passes on an RX 7900 XT (RADV, Mesa 26.3.3) and an NVIDIA L4.
+- G-ghost: a limb that swings with its shadow and its mirror image has at most 0.014 more LDR-FLIP than the same limb held still, at render scales 1, 0.67 and 0.5. Without motion vectors it is 0.043 or more.
 - The frame of a toon head follows the joint named by the model meta's `"head"`.
-- VLM gate: a multimodal model compared 64 frames of `gallery_animation` in motion with Converge of the same pose. Bodies, shadows and mirror images track the pose. It found soft residue: a light fringe behind the running fox's tail in the mirror and thin grey fringes at the tips of moving shadows. Faint stripes in the mirror also appear without motion, so skinning does not cause them.
+- VLM gate: a multimodal model compared 64 frames of `gallery_animation` in motion with Converge of the same pose. Bodies, shadows and mirror images track the pose. It found residue: noisy edges on the moving mirror images (ears, tails), a light fringe behind the running fox's tail in the mirror, and thin grey fringes at the tips of moving shadows. Faint stripes in the mirror also appear without motion, so skinning does not cause them.
+- A4 holds its budget on the RX 7900 XT: 7.64 ms median at a mean render scale of 0.63. It has no skinned instance. In `gallery_animation`, skinning takes 0.005 ms and the refits 0.023 ms for two foxes of 576 triangles each.
 
-**Unverified**: RADV (validation, image gates and the cost of skinning and refits in the A4 frame budget) and ANV; no skinned scene has been timed against a budget.
+**Unverified**: ANV, and the cost of skinning a character of production size.
 
 ## Phase 9b — Audio & RT Acoustics
 
