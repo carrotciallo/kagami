@@ -280,7 +280,7 @@ import "kagami/shader_lib/ui.slang";)");
             ++structs;
         }
     }
-    CHECK(structs == 76);
+    CHECK(structs == 77);
 
     // The generated reflection must describe the real C++ layout (also static_asserted).
     CHECK(reflection::kFrameConstantsInfo.size == sizeof(kagami::gpu::FrameConstants));

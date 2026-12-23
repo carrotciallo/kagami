@@ -219,9 +219,9 @@ DiSample followEmitter(FrameConstants* frame, DiSample s)
     EmitterTriangle t = loadEmitterTriangle(frame, record.instance, record.primitive);
     MeshRecord mesh = frame.meshes[frame.instances[record.instance].mesh];
     float3x4 previous = frame.instances[record.instance].prevObjectToWorld;
-    float3 p0 = transformPoint(previous, mesh.vertices[t.indices.x].position);
-    float3 e1 = transformPoint(previous, mesh.vertices[t.indices.y].position) - p0;
-    float3 e2 = transformPoint(previous, mesh.vertices[t.indices.z].position) - p0;
+    float3 p0 = transformPoint(previous, previousPosition(mesh, t.indices.x));
+    float3 e1 = transformPoint(previous, previousPosition(mesh, t.indices.y)) - p0;
+    float3 e2 = transformPoint(previous, previousPosition(mesh, t.indices.z)) - p0;
     float3 n = cross(e1, e2);
     float3 d = s.point - p0;
     float scale = 1.0 / max(dot(n, n), 1e-30);

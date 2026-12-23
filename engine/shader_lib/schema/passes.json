@@ -218,6 +218,60 @@
       ]
     },
     {
+      "name": "SkinParams",
+      "gpu": true,
+      "push_constant": true,
+      "doc": "skin (skin.slang): one dispatch per skinned instance (docs/animation.md §4.1).",
+      "fields": [
+        {
+          "name": "vertices",
+          "type": "address",
+          "pointee": "MeshVertex",
+          "doc": "MeshVertex[vertexCount] in the bind pose."
+        },
+        {
+          "name": "influences",
+          "type": "address",
+          "pointee": "SkinInfluence",
+          "doc": "SkinInfluence[vertexCount]"
+        },
+        {
+          "name": "palette",
+          "type": "address",
+          "pointee": "float4",
+          "doc": "This frame's skin matrices, three rows (float3x4) per joint."
+        },
+        {
+          "name": "previousPalette",
+          "type": "address",
+          "pointee": "float4",
+          "doc": "The previous frame's."
+        },
+        {
+          "name": "posed",
+          "type": "address",
+          "pointee": "MeshVertex",
+          "doc": "Out: MeshVertex[vertexCount], what MeshRecord::vertices of the instance addresses."
+        },
+        {
+          "name": "previousPositions",
+          "type": "address",
+          "pointee": "float3",
+          "doc": "Out: MeshRecord::prevPositions."
+        },
+        {
+          "name": "positions",
+          "type": "address",
+          "pointee": "float3",
+          "doc": "Out: a copy of the posed positions, the BLAS input."
+        },
+        {
+          "name": "vertexCount",
+          "type": "uint32"
+        }
+      ]
+    },
+    {
       "name": "InstanceCullParams",
       "gpu": true,
       "push_constant": true,

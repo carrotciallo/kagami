@@ -112,6 +112,7 @@ struct LodLevel
 struct MeshRecord
 {
     MeshVertex* vertices;
+    float3* prevPositions;
     Meshlet* meshlets;
     uint* meshletVertices;
     uint* meshletTriangles;

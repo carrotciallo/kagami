@@ -55,10 +55,18 @@ bool clusterSelected(FrameConstants* frame, MeshRecord mesh, uint index, float3x
     return c.error * k <= own && c.parentError * k > parent;
 }
 
-bool meshletVisible(FrameConstants* frame, InstanceRecord instance, Meshlet meshlet, bool doubleSided,
-                    bool testOcclusion)
+// Meshlet bounds and cones hold for the bind pose only: a skinned instance's meshlets take the
+// sphere around the posed mesh and no cone test (docs/animation.md §4.2).
+bool meshletVisible(FrameConstants* frame, InstanceRecord instance, MeshRecord mesh, Meshlet meshlet,
+                    bool doubleSided, bool testOcclusion)
 {
     float3x4 m = instance.objectToWorld;
+    if (skinned(mesh))
+    {
+        meshlet.center = mesh.boundsCenter;
+        meshlet.radius = mesh.boundsRadius;
+        meshlet.coneCutoff = 1.0;
+    }
     float3 center = transformPoint(m, meshlet.center);
     float radius = meshlet.radius * maxScale(m);
     if (!sphereInFrustum(frame, center, radius))
@@ -107,7 +115,7 @@ void taskMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     uint meshlet = item.meshletBase + lane;
     bool visible = meshlet < mesh.meshletCount && (phase != kCullPhase1 || (word & bit) != 0) &&
                    clusterSelected(frame, mesh, meshlet, instance.objectToWorld, maxScale(instance.objectToWorld)) &&
-                   meshletVisible(frame, instance, mesh.meshlets[meshlet], doubleSided, phase == kCullPhase2);
+                   meshletVisible(frame, instance, mesh, mesh.meshlets[meshlet], doubleSided, phase == kCullPhase2);
     bool draw = visible;
     if (phase == kCullPhase2)
     {
@@ -164,9 +172,11 @@ struct PrimitiveOut
 void meshletVertex(FrameConstants* frame, InstanceRecord instance, MeshRecord mesh, Meshlet meshlet, uint lane,
                    out float4 position, out float4 prevClip, out float2 uv)
 {
-    MeshVertex v = mesh.vertices[mesh.meshletVertices[meshlet.vertexOffset + lane]];
+    uint index = mesh.meshletVertices[meshlet.vertexOffset + lane];
+    MeshVertex v = mesh.vertices[index];
     position = mul(frame.viewProjection, float4(transformPoint(instance.objectToWorld, v.position), 1.0));
-    prevClip = mul(frame.prevViewProjection, float4(transformPoint(instance.prevObjectToWorld, v.position), 1.0));
+    prevClip = mul(frame.prevViewProjection,
+                   float4(transformPoint(instance.prevObjectToWorld, previousPosition(mesh, index)), 1.0));
     uv = v.uv;
 }
 

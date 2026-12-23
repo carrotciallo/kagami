@@ -90,6 +90,10 @@ struct MeshData {
     /// cluster is in the coarse page when its triangleOffset is below meshletTriangles.size().
     /// Instances of such a mesh cannot have an emissive material.
     std::optional<FinePage> finePage;
+    /// Set: a skinned mesh (docs/animation.md §4), one influence per vertex. `vertices`, the
+    /// meshlet bounds and the cones are those of the bind pose, and every instance names a pose.
+    /// Such a mesh has level-0 clusters only, no BLAS LODs and no fine page.
+    std::span<const gpu::SkinInfluence> influences;
 };
 
 /// A prebuilt mip chain, largest level first, each level tightly packed (4x4 blocks for
@@ -256,6 +260,15 @@ struct Placement {
     Vec3 scale{1.0F, 1.0F, 1.0F};
 };
 
+/// The skin matrices of one skin at this frame's and last frame's pose, by the joint indices of
+/// gpu::SkinInfluence: bind pose to object space, both of the same length.
+struct PoseDesc {
+    std::span<const gpu::Float3x4> current;
+    std::span<const gpu::Float3x4> previous; ///< For motion vectors.
+};
+
+inline constexpr std::uint32_t kNoPose = 0xFFFFFFFF;
+
 struct InstanceDesc {
     MeshId mesh;
     MaterialId material;
@@ -263,6 +276,7 @@ struct InstanceDesc {
     Placement current;
     Placement previous;      ///< Last frame's placement, for motion vectors.
     bool lightProxy = false; ///< Visible surface of a rect light (see gpu::kInstanceLightProxy).
+    std::uint32_t pose = kNoPose; ///< FrameDesc::poses index; exactly the skinned meshes have one.
 };
 
 /// One camera-facing billboard (docs/rendering.md §9.3). Particles are cosmetic: they are lit like
@@ -444,6 +458,7 @@ struct FrameDesc {
     CameraDesc camera;
     CameraDesc previousCamera;
     std::span<const InstanceDesc> instances;
+    std::span<const PoseDesc> poses; ///< Several instances may share one.
     std::span<const LightDesc> lights;
     /// Drawn in Temporal and Mean frames only; Converge frames ignore them. At most
     /// rhi::kMaxMeshTaskGroupsX * gpu::kParticlesPerGroup.
@@ -662,7 +677,14 @@ struct GpuStats {
     Residency textures;               ///< Streamed images (§6.3).
     Residency geometry;               ///< Meshes with a fine page (§6.2).
     Residency accelerationStructures; ///< BLAS LODs besides each mesh's always resident one (§5.2).
-    platform::Extent internalExtent;  ///< Internal extent of the last rendered frame.
+    /// GPU skinning of the last frame (docs/animation.md §4).
+    struct Skinning {
+        std::uint32_t dispatches = 0; ///< One per skinned instance.
+        std::uint32_t refits = 0;     ///< BLAS updated in place; the others were built.
+        std::uint32_t builds = 0;
+    };
+    Skinning skinning;
+    platform::Extent internalExtent; ///< Internal extent of the last rendered frame.
     float ev100 = 0.0F; ///< EV100 of the last rendered frame (adapted under ExposureMode::Auto).
     /// Dynamic resolution (docs/rendering.md §7.3): the device frames (rhi::Device::frameIndex())
     /// whose timings are in the controller's open window, oldest first.

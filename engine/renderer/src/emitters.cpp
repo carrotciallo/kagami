@@ -174,7 +174,8 @@ void Renderer::Impl::rebuildEmitterTable(std::span<const gpu::InstanceRecord> in
         if (!mesh.emitterWeights) {
             mesh.emitterWeights = makeMeshWeights(mesh);
         }
-        const auto [it, inserted] = shared.try_emplace(record.mesh, meshEntries);
+        // Not by the record's mesh: skinned instances have one each.
+        const auto [it, inserted] = shared.try_emplace(instanceDescs[i].mesh.index(), meshEntries);
         if (inserted) {
             roster.push_back(instanceDescs[i].mesh);
             meshEntries += mesh.triangleCount;
@@ -351,7 +352,7 @@ Result<void> Renderer::Impl::uploadEmitterMeshes() {
             PendingBuffer{.staging = *staging,
                           .target = *target,
                           .regions = {PendingBuffer::Region{.from = *staging, .size = size}},
-                          .blasInput = false});
+                          .kind = PendingBuffer::Kind::EmitterTable});
         next = *target;
     }
     // A failed frame can leave the prior table queued, but not yet submitted.

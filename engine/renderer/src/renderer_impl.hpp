@@ -103,6 +103,10 @@ struct FrameIds {
     rg::BufferId readback;
     rg::BufferId tlasScratch;
     rg::BufferId blasScratch;
+    rg::BufferId posedScratch;
+    rg::BufferId palettes; ///< PosedVertices of the slot (skinning.cpp).
+    rg::BufferId posedVertices;
+    rg::BufferId posedPositions;
     // Atmosphere frames only.
     rg::TextureId skyTransmittance;
     rg::TextureId skyMultiScattering;
@@ -212,6 +216,15 @@ struct Renderer::Impl {
         std::uint64_t need = 0; ///< The most any BLAS LOD added so far builds with.
         bool used = false;      ///< A submitted frame built with it.
     } blasScratch;
+    /// The skinned instances of this frame (skinning.cpp).
+    struct Posing {
+        std::vector<PosedInstance> instances;
+        std::vector<std::uint64_t> paletteOffsets; ///< Per FrameDesc::poses entry.
+        std::vector<rg::BufferId> sources;         ///< SkinResource::buffer of their meshes.
+        BlasScratch scratch; ///< Like blasScratch, on the async compute queue.
+        std::uint32_t vertexCount = 0;
+        GpuStats::Skinning stats; ///< Of the last submitted frame.
+    } posing;
     /// docs/geometry.md §5.2: built structures whose compacted size the GPU has not reported yet.
     std::vector<BlasRef> compactQueue;
     /// This frame's compactions (beginCompaction): the mesh already holds the compacted BLAS,
@@ -431,7 +444,45 @@ struct Renderer::Impl {
                                           std::uint32_t slot);
     /// Fills scratchInstances, scratchCullItems (bucket by bucket, with visDraws) and
     /// scratchTlasInstances from the frame's instances, and counts lastTriangles.
-    [[nodiscard]] Result<void> gatherInstances(const FrameDesc& frame, const Vec3d& origin);
+    [[nodiscard]] Result<void> gatherInstances(const FrameDesc& frame, const Vec3d& origin,
+                                               std::uint32_t slotIndex);
+    /// What gatherInstances() needs of an instance's geometry: its mesh's, or that of its pose.
+    struct InstanceGeometry {
+        std::uint32_t mesh = 0; ///< scratchMeshes index.
+        Vec3 boundsCenter;
+        rhi::AccelerationStructureHandle posedBlas; ///< Invalid for a rigid mesh.
+        bool moving = false;                        ///< The pose changed since the last frame.
+    };
+    // skinning.cpp (docs/animation.md §4).
+    /// Creates mesh.skin for MeshData::influences and returns the upload of its buffer, which the
+    /// caller queues.
+    [[nodiscard]] Result<PendingBuffer> addSkin(const MeshData& data, MeshResource& mesh);
+    void destroySkin(const SkinResource& skin) const;
+    [[nodiscard]] SkinResource& skinOf(MeshId id);
+    /// Forgets the skinned instances of the last gatherInstances().
+    void beginPoses();
+    /// Adds an instance of a skinned mesh to posing.instances, with its MeshRecord and its BLAS.
+    [[nodiscard]] Result<InstanceGeometry> poseInstance(const FrameDesc& frame,
+                                                        const InstanceDesc& desc,
+                                                        MeshResource& mesh,
+                                                        std::uint32_t slotIndex);
+    /// After gatherInstances: sizes the slot's PosedVertices, points the records at them, writes
+    /// the palettes and drops the BLAS that no instance uses any more.
+    [[nodiscard]] Result<void> preparePoses(const FrameDesc& frame, std::uint32_t slotIndex);
+    /// Declares skin and refit_blas and appends the posed BLAS to scratchBlas.
+    [[nodiscard]] Result<void> declareSkinning(const FrameSlot& slot, std::uint32_t slotIndex);
+    void recordSkin(rg::PassContext& c);
+    [[nodiscard]] Result<void> declareRefits(std::uint32_t slotIndex);
+    /// Builds or refits the BLAS of posing.instances [begin, end).
+    void recordRefits(rg::PassContext& c, std::size_t begin, std::size_t end,
+                      std::uint32_t slotIndex);
+    /// After a submitted frame: its structures are built.
+    void commitPoses(std::uint32_t slotIndex);
+    /// Grows `scratch` to its need and imports it. It is not a graph transient: that would change
+    /// the graph's memory plan, and a new plan waits for the GPU
+    /// (RenderGraph::Impl::preparePhysical).
+    [[nodiscard]] Result<rg::BufferId> importScratch(BlasScratch& scratch, rhi::QueueType queue,
+                                                     std::string_view name);
     /// Appends the bucket chunks' and translucent draws' cull items to scratchCullItems with
     /// their slots and task bases; sets visDraws, drawSlotCount and taskCapacity.
     void layoutCullItems();
@@ -551,9 +602,9 @@ struct Renderer::Impl {
     [[nodiscard]] bool provideBlas(MeshId id, MeshResource& mesh, std::uint32_t lod, RtView& rt);
     /// Creates BLAS LOD `lod` of `mesh` (BlasState::Pending); the caller queues it.
     [[nodiscard]] Result<void> createBlas(MeshResource& mesh, std::uint32_t lod) const;
-    /// Declares the upload and BLAS passes for pending resources and imports every BLAS.
-    /// Returns the BLAS versions the TLAS build reads.
-    [[nodiscard]] Result<std::span<const rg::AccelerationStructureId>> declareUploads();
+    /// Declares the upload and BLAS passes for pending resources and imports every BLAS of a mesh
+    /// into scratchBlas, which the TLAS build reads.
+    [[nodiscard]] Result<void> declareUploads();
     /// Retires the graph's transients and every history of targetExtents, and drains them, before
     /// anything is allocated for the new extents: a resize then needs one extent's targets (#278).
     [[nodiscard]] Result<void> releaseExtentTargets();
@@ -579,7 +630,7 @@ private:
                                              std::string_view name);
     [[nodiscard]] rg::TextureId createNativeTarget(rhi::Format format, rhi::TextureUsage usage,
                                                    std::string_view name);
-    void declareTlas(std::span<const rg::AccelerationStructureId> blas, const FrameSlot& slot);
+    void declareTlas(const FrameSlot& slot);
     /// instance_cull (cull.cpp): resets the draw slots and appends the visible task items.
     void declareInstanceCull(const FrameSlot& slot);
     /// The indirect mesh draw of DrawSlot `slot` (cull.cpp); the pass declares readCull.

@@ -101,10 +101,16 @@ translucent sort use the sphere around it.
 - One BLAS per skinned instance **and frame slot**, with `AllowUpdate`. A slot's structure is idle
   when the slot comes round, so a refit never waits for the previous frame's rays. The cost is a
   second structure per character.
+- The structures belong to the mesh: its n-th instance of a frame takes the slot's n-th structure.
+  All of them have the same triangles, so any one can be refit to any instance, and instances need
+  no identity from frame to frame. Structures beyond the instance count are destroyed.
 - The first use builds; later frames refit the structure from two frames earlier.
 - **Rebuild policy**: a refit keeps the tree of the pose it was built in, and traversal slows down
   as the pose moves away. Each structure is rebuilt after 32 refits *(calibrate)*, staggered over
-  instances so that a crowd does not rebuild in one frame. `GpuStats` reports refits and rebuilds.
+  instances (the n-th starts n refits ahead) so that a crowd does not rebuild in one frame.
+  `GpuStats` reports refits and builds.
+- One scratch buffer of at least 16 MiB, kept between frames, serves all refits; more work than fits
+  runs in several passes.
 - Skinned instances trace LOD0 and stay in the TLAS.
 
 ## 5. Runtime (A2)

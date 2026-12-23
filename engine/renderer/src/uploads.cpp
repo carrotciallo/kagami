@@ -26,7 +26,7 @@ constexpr auto kAllShaders = rg::ShaderStages::Task | rg::ShaderStages::Mesh |
 }
 
 struct UploadIds {
-    std::vector<rg::BufferId> buffers;     ///< All copied buffers, for publication.
+    std::vector<rg::BufferId> buffers;     ///< Copied buffers but the skins', for publication.
     std::vector<rg::BufferId> blasBuffers; ///< Only geometry inputs read by BLAS builds.
     std::vector<rg::TextureId> textures;   ///< Parallel to Impl::pendingImages.
 };
@@ -88,6 +88,7 @@ void importSources(Renderer::Impl& r, const PendingBuffer& p, std::vector<rg::Bu
         return ids;
     }
     std::vector<rg::BufferId> stagings;
+    std::vector<rg::BufferId> queued;
     std::vector<rg::BufferId> copied;
     for (const PendingBuffer& p : r.pendingBuffers) {
         if (p.copied) {
@@ -98,7 +99,7 @@ void importSources(Renderer::Impl& r, const PendingBuffer& p, std::vector<rg::Bu
             continue;
         }
         importSources(r, p, stagings);
-        ids.buffers.push_back(r.graph.importBuffer(p.target, rg::ImportDesc{.name = "mesh"}));
+        queued.push_back(r.graph.importBuffer(p.target, rg::ImportDesc{.name = "mesh"}));
     }
     std::vector<rg::TextureId> sources;
     importImages(r, stagings, ids.textures, sources);
@@ -110,25 +111,35 @@ void importSources(Renderer::Impl& r, const PendingBuffer& p, std::vector<rg::Bu
             recordImageCopies(c.commands(), p);
         }
     });
+    // Later frames read the targets, whether or not this one declares a reader.
+    pass.sideEffect();
     for (const rg::BufferId staging : stagings) {
         pass.read(staging, rg::Access::TransferSrc);
     }
     for (const rg::TextureId source : sources) {
         pass.read(source, rg::Access::TransferSrc);
     }
-    for (rg::BufferId& b : ids.buffers) {
+    for (rg::BufferId& b : queued) {
         b = pass.write(b, rg::Access::TransferDst);
     }
     for (rg::TextureId& t : ids.textures) {
         t = pass.write(t, rg::Access::TransferDst);
     }
     std::size_t queuedIndex = 0;
-    std::size_t copiedIndex = ids.buffers.size();
-    ids.buffers.insert(ids.buffers.end(), copied.begin(), copied.end());
+    std::size_t copiedIndex = 0;
     for (const PendingBuffer& buffer : r.pendingBuffers) {
-        const rg::BufferId id = ids.buffers[buffer.copied ? copiedIndex++ : queuedIndex++];
-        if (buffer.blasInput) {
+        const rg::BufferId id = buffer.copied ? copied[copiedIndex++] : queued[queuedIndex++];
+        switch (buffer.kind) {
+        case PendingBuffer::Kind::Mesh:
             ids.blasBuffers.push_back(id);
+            ids.buffers.push_back(id);
+            break;
+        case PendingBuffer::Kind::EmitterTable:
+            ids.buffers.push_back(id);
+            break;
+        case PendingBuffer::Kind::Skin:
+            r.skinOf(buffer.mesh).graphId = id; // declareSkinning() hands it over
+            break;
         }
     }
     return ids;
@@ -140,28 +151,6 @@ void importSources(Renderer::Impl& r, const PendingBuffer& p, std::vector<rg::Bu
 
 /// The least BLAS build scratch: small builds up to this run in parallel.
 constexpr std::uint64_t kMinBlasScratch = std::uint64_t{16} << 20U;
-
-/// Grows Impl::blasScratch to what the largest BLAS LOD needs. It is not a graph transient: that
-/// would change the graph's memory plan, and a new plan waits for the GPU
-/// (RenderGraph::Impl::preparePhysical).
-[[nodiscard]] Result<void> ensureBlasScratch(Renderer::Impl& r) {
-    const std::uint64_t need = std::max(r.blasScratch.need, kMinBlasScratch);
-    if (r.blasScratch.bytes >= need) {
-        return {};
-    }
-    const auto scratch = r.device->createBuffer(
-        rhi::BufferDesc{.size = need,
-                        .usage = rhi::BufferUsage::AccelerationStructureScratch,
-                        .category = rhi::MemoryCategory::AccelerationStructures,
-                        .debugName = "blas_scratch"});
-    if (!scratch) {
-        return std::unexpected(scratch.error());
-    }
-    r.device->destroyBuffer(std::exchange(r.blasScratch.buffer, *scratch));
-    r.blasScratch.bytes = need;
-    r.blasScratch.used = false;
-    return {};
-}
 
 /// Splits Impl::pendingBlas into batches (end indices) that fit Impl::blasScratch, which they
 /// reuse one after another.
@@ -188,16 +177,11 @@ constexpr std::uint64_t kMinBlasScratch = std::uint64_t{16} << 20U;
 [[nodiscard]] Result<void> declareBlasBuilds(Renderer::Impl& r,
                                              std::span<const rg::BufferId> buffers,
                                              std::span<rg::AccelerationStructureId> structures) {
-    if (auto ready = ensureBlasScratch(r); !ready) {
-        return ready;
+    const auto imported = r.importScratch(r.blasScratch, rhi::QueueType::Graphics, "blas_scratch");
+    if (!imported) {
+        return std::unexpected(imported.error());
     }
-    r.ids.blasScratch = r.graph.importBuffer(
-        r.blasScratch.buffer,
-        rg::ImportDesc{
-            .state = r.blasScratch.used
-                         ? rg::ResourceState{.access = rg::Access::AccelerationStructureScratch}
-                         : rg::ResourceState{},
-            .name = "blas_scratch"});
+    r.ids.blasScratch = *imported;
     std::size_t begin = 0;
     for (const std::size_t end : blasBatches(r)) {
         auto pass = r.graph.addPass(
@@ -286,6 +270,32 @@ void declarePublish(Renderer::Impl& r, const UploadIds& ids) {
 
 } // namespace
 
+Result<rg::BufferId> Renderer::Impl::importScratch(BlasScratch& scratch, rhi::QueueType queue,
+                                                   std::string_view name) {
+    const std::uint64_t need = std::max(scratch.need, kMinBlasScratch);
+    if (scratch.bytes < need) {
+        const auto grown = device->createBuffer(
+            rhi::BufferDesc{.size = need,
+                            .usage = rhi::BufferUsage::AccelerationStructureScratch,
+                            .category = rhi::MemoryCategory::AccelerationStructures,
+                            .debugName = name});
+        if (!grown) {
+            return std::unexpected(grown.error());
+        }
+        device->destroyBuffer(std::exchange(scratch.buffer, *grown));
+        scratch.bytes = need;
+        scratch.used = false;
+    }
+    return graph.importBuffer(
+        scratch.buffer,
+        rg::ImportDesc{
+            .state = scratch.used
+                         ? rg::ResourceState{.access = rg::Access::AccelerationStructureScratch,
+                                             .queue = queue}
+                         : rg::ResourceState{},
+            .name = name});
+}
+
 Result<rhi::BufferHandle> Renderer::Impl::createStaging(std::uint64_t size, std::string_view name) {
     const rhi::BufferDesc desc{.size = size,
                                .usage = rhi::BufferUsage::TransferSrc,
@@ -316,16 +326,27 @@ Result<void> Renderer::Impl::flushUploads() {
     ids = {};
     const UploadIds uploads = declareCopies(*this);
     // Mesh buffers stay unpublished: the next frame's BLAS build and publish import them as
-    // copy destinations. Images are complete once published.
+    // copy destinations. Images are complete once published, skins once handed over.
     declarePublish(*this, UploadIds{.textures = uploads.textures});
+    for (const PendingBuffer& p : pendingBuffers) {
+        if (p.kind == PendingBuffer::Kind::Skin) {
+            graph.exportBuffer(skinOf(p.mesh).graphId, kSkinSource);
+        }
+    }
     if (auto executed = graph.execute(); !executed) {
         return executed;
     }
     for (PendingBuffer& p : pendingBuffers) {
+        if (p.kind == PendingBuffer::Kind::Skin) {
+            releasePendingBuffer(p);
+            continue;
+        }
         device->destroyBuffer(std::exchange(p.staging, {}));
         device->destroyBuffer(std::exchange(p.source, {}));
         p.copied = true;
     }
+    std::erase_if(pendingBuffers,
+                  [](const PendingBuffer& p) { return p.kind == PendingBuffer::Kind::Skin; });
     for (const PendingImage& p : pendingImages) {
         releasePendingImage(p);
     }
@@ -348,7 +369,13 @@ void Renderer::Impl::releaseUploads() {
 void Renderer::Impl::releasePendingBuffer(const PendingBuffer& pending) {
     device->destroyBuffer(pending.staging);
     device->destroyBuffer(pending.source);
-    if (MeshResource* mesh = meshes.get(pending.mesh); mesh != nullptr && mesh->paging) {
+    MeshResource* mesh = meshes.get(pending.mesh);
+    if (mesh == nullptr) {
+        return;
+    }
+    if (pending.kind == PendingBuffer::Kind::Skin) {
+        skinOf(pending.mesh).uploadPending = false;
+    } else if (mesh->paging) {
         mesh->paging->uploadPending = false;
     }
 }
@@ -393,7 +420,7 @@ void Renderer::Impl::beginCompaction() {
     });
 }
 
-Result<std::span<const rg::AccelerationStructureId>> Renderer::Impl::declareUploads() {
+Result<void> Renderer::Impl::declareUploads() {
     const UploadIds uploads = declareCopies(*this);
     // Every BLAS is read by this frame's TLAS build; pending ones are built and compacted ones
     // filled first.
@@ -415,14 +442,14 @@ Result<std::span<const rg::AccelerationStructureId>> Renderer::Impl::declareUplo
     }
     if (!pendingBlas.empty()) {
         if (auto declared = declareBlasBuilds(*this, uploads.blasBuffers, scratchBlas); !declared) {
-            return std::unexpected(declared.error());
+            return declared;
         }
     }
     if (!compactions.empty()) {
         declareCompactions(*this, scratchBlas);
     }
     declarePublish(*this, uploads);
-    return scratchBlas;
+    return {};
 }
 
 /// After a submitted frame: its builds and compactions hold their structures from now on.

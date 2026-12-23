@@ -261,11 +261,13 @@ Result<void> Renderer::removeMesh(MeshId id) {
     }
     std::erase(r.meshOrder, id);
     std::erase_if(r.pendingBlas, [id](const Renderer::Impl::BlasRef& b) { return b.mesh == id; });
-    const auto upload = std::ranges::find(r.pendingBuffers, mesh->buffer, &PendingBuffer::target);
-    if (upload != r.pendingBuffers.end()) {
-        r.releasePendingBuffer(*upload);
-        r.pendingBuffers.erase(upload);
-    }
+    std::erase_if(r.pendingBuffers, [&r, id](const PendingBuffer& p) {
+        if (p.mesh != id) {
+            return false;
+        }
+        r.releasePendingBuffer(p);
+        return true;
+    });
     // A compaction declared by a failed frame still holds the uncompacted source.
     std::erase_if(r.compactions, [&r, id](const Renderer::Impl::Compaction& c) {
         if (c.blas.mesh != id) {
@@ -288,6 +290,9 @@ Result<void> Renderer::removeMesh(MeshId id) {
         } else {
             r.device->destroyBuffer(mesh->paging->staged);
         }
+    }
+    if (mesh->skin) {
+        r.destroySkin(*mesh->skin);
     }
     r.device->destroyBuffer(mesh->buffer);
     r.meshes.remove(id);
@@ -395,6 +400,7 @@ GpuStats Renderer::stats() const {
                     .textures = impl_->streaming.textures,
                     .geometry = impl_->streaming.geometry,
                     .accelerationStructures = impl_->streaming.accelerationStructures,
+                    .skinning = impl_->posing.stats,
                     .internalExtent = impl_->prevInternalExtent,
                     .ev100 = impl_->autoExposure.frameEv100,
                     .scaleSampleFrames = {samples.begin(), samples.end()}};

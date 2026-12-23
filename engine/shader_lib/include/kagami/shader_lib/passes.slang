@@ -49,6 +49,19 @@ struct VisBufferParams
     OcclusionParams occlusion;
 };
 
+struct SkinParams
+{
+    MeshVertex* vertices;
+    SkinInfluence* influences;
+    float4* palette;
+    float4* previousPalette;
+    MeshVertex* posed;
+    float3* previousPositions;
+    float3* positions;
+    uint vertexCount;
+    uint padding;
+};
+
 struct InstanceCullParams
 {
     FrameConstants* frame;
