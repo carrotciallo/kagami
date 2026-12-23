@@ -456,6 +456,39 @@ if(MINGW)
     target_compile_options(Jolt PUBLIC -Wa,-muse-unaligned-vector-move)
 endif()
 
+# --- ozz-animation 0.17.0 (MIT), pose evaluation (docs/animation.md §2) --------------------------
+# Released 2026-08-01, approved 2026-12-23. Only the library sources are compiled: the runtime for
+# engine/animation, the offline builders for the asset cooker. No samples, importers or tools.
+FetchContent_Declare(kagami_ozz
+    URL "https://github.com/guillaumeblanc/ozz-animation/archive/refs/tags/0.17.0.tar.gz"
+    URL_HASH SHA256=22b4401c77a2be68acb0a8aa2e857f94dbaccfed3ab25e304a1ddea4c546e86b
+    DOWNLOAD_EXTRACT_TIMESTAMP ON
+    SOURCE_SUBDIR _kagami_sources_only)
+FetchContent_MakeAvailable(kagami_ozz)
+file(GLOB _kagami_ozz_sources
+    "${kagami_ozz_SOURCE_DIR}/src/base/*/*.cc"
+    "${kagami_ozz_SOURCE_DIR}/src/base/*.cc"
+    "${kagami_ozz_SOURCE_DIR}/src/animation/runtime/*.cc")
+file(GLOB _kagami_ozz_offline_sources "${kagami_ozz_SOURCE_DIR}/src/animation/offline/*.cc")
+add_library(kagami_ozz STATIC ${_kagami_ozz_sources})
+add_library(kagami_ozz_offline STATIC ${_kagami_ozz_offline_sources})
+target_link_libraries(kagami_ozz_offline PUBLIC kagami_ozz)
+target_include_directories(kagami_ozz SYSTEM PUBLIC "${kagami_ozz_SOURCE_DIR}/include")
+# The reference maths: the SSE path uses rcpps and rsqrtps, whose results differ between CPU
+# vendors, and a pose must not depend on the machine that replays it.
+target_compile_definitions(kagami_ozz PUBLIC OZZ_BUILD_SIMD_REF)
+foreach(_target IN ITEMS kagami_ozz kagami_ozz_offline)
+    target_include_directories(${_target} PRIVATE "${kagami_ozz_SOURCE_DIR}/src")
+    target_compile_features(${_target} PRIVATE cxx_std_17)
+    target_compile_options(${_target} PRIVATE
+        $<IF:$<CXX_COMPILER_ID:MSVC>,/fp:precise,-ffp-contract=off>)
+endforeach()
+if("undefined" IN_LIST KAGAMI_SANITIZER AND NOT MSVC)
+    # The first growth of a MemoryStream copies 0 bytes from a null pointer.
+    set_source_files_properties("${kagami_ozz_SOURCE_DIR}/src/base/io/stream.cc"
+        PROPERTIES COMPILE_OPTIONS "-fno-sanitize=nonnull-attribute")
+endif()
+
 # --- Luau 0.748 (MIT), sandboxed gameplay scripting (Charter §19, Phase 6) ----------------------
 # Only Luau.VM and Luau.Compiler are linked; EXCLUDE_FROM_ALL keeps the CLI, analysis and code
 # generation targets out of the default build. Approved 2026-12-09.

@@ -7,7 +7,7 @@
 
 An experimental cross-platform 3D game engine (HD-2D planned for engine v2) written in **C++23** and **Slang**, built from the ground up around hardware ray tracing as the sole lighting truth, end-to-end GPU-driven execution on **Vulkan 1.4**, native wide-gamut HDR, and an agent-native **MCP** control plane.
 
-> **Early Development**: Kagami is built incrementally against strict automated gates ([docs/roadmap.md](./docs/roadmap.md)). Phases 0–8b are complete (through [Mirror-0](./docs/rfc/0001-mirror-0-review.md), physics & deterministic replay, MCP v1 & Luau scripting, full RT lighting / denoising / TAAU / HDR, [geometry scaling & streaming](./docs/geometry.md), [text & UI](./docs/ui.md), and [physics completion](./docs/physics.md)). In progress: stylized lighting ([RFC 0003](./docs/rfc/0003-stylized-lighting.md); the toon key light with its Generic, Face and Hair models, its specular response, outlines, depth rim and brows through the hair are done), then **Phase 9a** (animation & GPU skinning).
+> **Early Development**: Kagami is built incrementally against strict automated gates ([docs/roadmap.md](./docs/roadmap.md)). Phases 0–8b are complete (through [Mirror-0](./docs/rfc/0001-mirror-0-review.md), physics & deterministic replay, MCP v1 & Luau scripting, full RT lighting / denoising / TAAU / HDR, [geometry scaling & streaming](./docs/geometry.md), [text & UI](./docs/ui.md), and [physics completion](./docs/physics.md)). In progress: stylized lighting ([RFC 0003](./docs/rfc/0003-stylized-lighting.md); the toon key light with its Generic, Face and Hair models, its specular response, outlines, depth rim and brows through the hair are done) and **Phase 9a** (animation & GPU skinning; pose evaluation and cooked skins and clips are done).
 
 ### Current Capabilities
 
@@ -78,7 +78,7 @@ L2  engine/render_graph   [done]         Multi-queue pass graph, barrier derivat
  ↓
 L1  engine/rhi            [done]         Narrow Vulkan 1.4 backend (BDA/bindless, BLAS/TLAS, HDR swapchain)
     engine/physics        [done]         Tier 1 CPU physics (Jolt 3D; Box2D v3 2D in engine v2)
-    engine/animation      [planned]      CPU pose evaluation (ozz-animation)
+    engine/animation      [in progress]  CPU pose evaluation (ozz-animation)
     engine/audio          [planned]      Real-time audio thread, Steam Audio DSP
  ↓
 L0  engine/core           [done]         Arenas, generational handles, job system, math/color, PRNG/clock
@@ -103,7 +103,7 @@ L0  engine/core           [done]         Arenas, generational handles, job syste
 
 - **Graphics & Shaders**: Slang `v2026.22.1`, Vulkan-Headers & volk `vulkan-sdk-1.4.363.0`, VMA `v3.5.0`, wayland-protocols `1.47` (fallback)
 - **Geometry & Assets**: cgltf `v1.15`, meshoptimizer `v1.3` (including `clusterlod.h`), stb (pinned commit), yyjson `0.13.0`, xxHash `v0.8.4`, AMD CMP_Core `V4.6.0` (offline cooker only)
-- **Simulation, Input & Scripting**: Jolt Physics `v5.7.0`, Luau `0.748`, SDL_GameControllerDB (pinned commit)
+- **Simulation, Input & Scripting**: Jolt Physics `v5.7.0`, ozz-animation `0.17.0`, Luau `0.748`, SDL_GameControllerDB (pinned commit)
 - **Text & UI**: HarfBuzz `15.2.0`, SheenBidi `v3.0.0`, libunibreak `8.0.1`, msdfgen `v1.13.1` (core), Dear ImGui `v1.93.1` (debug overlay, not in release builds)
 - **Testing & Profiling**: doctest `v2.5.3`, optional Tracy `v0.15.0` (`profile` preset)
 
@@ -232,6 +232,7 @@ git ls-files '*.hpp' '*.cpp' '*.h' '*.c' | xargs clang-format --dry-run --Werror
 - [docs/rendering.md](./docs/rendering.md) — Phase 7a rendering LLD: ReSTIR, radiance cache, denoiser, TAAU, HDR, and gates
 - [docs/geometry.md](./docs/geometry.md) — Phase 7b LLD: Hi-Z culling, cluster LOD, TLAS residency, streaming, and memory budgets
 - [docs/physics.md](./docs/physics.md) — Phase 8b LLD: collision groups, cooked colliders, contact events, joints, queries
+- [docs/animation.md](./docs/animation.md) — Phase 9a LLD: pose evaluation, cooked skins & clips, GPU skinning, gates
 - [docs/ui.md](./docs/ui.md) — Phase 8 LLD: linear-light UI composition, MSDF text & layout, IME, retained UI, debug overlay
 
 ### RFCs & Diagnostics

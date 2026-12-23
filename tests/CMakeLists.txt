@@ -106,7 +106,7 @@ add_test(NAME schemac.unit COMMAND kagami_schemac_tests)
 
 add_executable(kagami_cooker_tests tools/cooker_test.cpp tools/cook_ies_test.cpp tools/cook_toon_test.cpp
     tools/cook_mesh_test.cpp
-    tools/cook_subsurface_test.cpp tools/cook_collision_test.cpp)
+    tools/cook_subsurface_test.cpp tools/cook_collision_test.cpp tools/cook_animation_test.cpp)
 target_include_directories(kagami_cooker_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
 # CMP_Core decodes blocks for the error bounds; stb writes the PNG fixture.
 target_link_libraries(kagami_cooker_tests
@@ -284,6 +284,14 @@ if(MINGW)
   target_link_libraries(kagami_physics_bench PRIVATE stdc++exp)
 endif()
 kagami_configure_target(kagami_physics_bench)
+
+# --- animation -----------------------------------------------------------------------------------
+
+add_executable(kagami_animation_tests animation/animation_set_test.cpp)
+target_link_libraries(kagami_animation_tests
+    PRIVATE kagami::animation kagami_ozz_offline doctest::doctest_with_main)
+kagami_configure_target(kagami_animation_tests)
+add_test(NAME animation.unit COMMAND kagami_animation_tests)
 
 # --- runtime -------------------------------------------------------------------------------------
 

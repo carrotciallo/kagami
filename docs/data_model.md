@@ -163,8 +163,12 @@ the cooked scene format and the canonical byte stream behind the ECS state hash.
   `mesh`, `hull` or `compound`. The nodes whose name starts with `"nodes"` make the collider and
   are not rendered. The cooker logs the collider's GUID, which `RigidBody.collider` names.
   `"collision"` in any other meta is an error, as are `"nodes"` and `"materials"` on a procmesh.
+- **Animation** ([animation.md §3](./animation.md#3-cooked-data)). The skins and clips of a glTF
+  file become an animation sub-asset. `"animation": false` in the model's meta ignores them: every
+  part is then rigid at its rest transform and keeps its LODs. `"animation"` in any other meta is an
+  error.
 - **Identity.** Sub-assets get GUIDs derived as XXH3-128 of the parent GUID and the sub-asset
-  path (`part/<i>`, `image/<i>/<srgb|linear|hdr>`, `collision`), so they are stable across re-cooks. Each
+  path (`part/<i>`, `image/<i>/<srgb|linear|hdr>`, `collision`, `animation`), so they are stable across re-cooks. Each
   manifest entry also carries a debug name: the meta's file stem, `<stem>/<sub-path>` for
   sub-assets.
 - **Cache key.** XXH3-128 over `kCookerVersion`, the schema versions, the meta bytes and the source
@@ -187,13 +191,16 @@ the cooked scene format and the canonical byte stream behind the ECS state hash.
     coarse page (coarse levels, terminal clusters, BLAS LOD2–LOD3, and the vertices they use,
     first) and a fine page; the header records each page's byte range. Meshes of emissive
     materials keep everything but the LOD0 index list in the coarse page. Until cluster LOD
-    selection (geometry.md §4.3) the renderer draws the level-0 clusters.
+    selection (geometry.md §4.3) the renderer draws the level-0 clusters. A skinned mesh has only
+    level-0 clusters, no BLAS LODs, and a `gpu::SkinInfluence` per vertex after its pages.
   - `.ktx2`: BC7 (sRGB for color, UNORM otherwise) or BC6H (HDR), full mip chain built in linear
     space, encoded with CMP_Core. The KTX2 container is written and read in-house (no
     supercompression).
-  - `.kmodel`: bounds, materials (texture GUIDs), parts (mesh GUID + material index) and toon
-    records (at most one per material, sorted by material; their textures are dependencies of
-    the model).
+  - `.kmodel`: bounds, materials (texture GUIDs), parts (mesh GUID, material index and
+    skin), toon records (at most one per material, sorted by material; their textures are
+    dependencies of the model) and the GUID of the `.kanim`. The bounds hold for the rest pose.
+  - `.kanim`: the skeleton, skins and clips of a model (`animation::AnimationSet`,
+    [animation.md §3](./animation.md#3-cooked-data)).
   - `.kies`: an IES profile (IESNA LM-63, type C, `TILT=NONE`) resampled to 64 x 128 R16F
     values of candela / peak, with the peak candela and the profile's solid-angle integral
     (docs/rendering.md §3.5).

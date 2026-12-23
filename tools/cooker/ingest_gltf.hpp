@@ -3,9 +3,11 @@
 
 // glTF 2.0 ingest (self-contained .glb or .gltf with data: URIs) into model parts, materials and
 // the embedded images they use. Node transforms are baked into vertices; every triangle
-// primitive becomes one part. Sub-asset GUIDs derive from the model GUID (docs/data_model.md §4).
+// primitive becomes one part. Skinned and animated parts are in docs/animation.md §3. Sub-asset
+// GUIDs derive from the model GUID (docs/data_model.md §4).
 
 #include "cook_texture.hpp"
+#include "ingest_animation.hpp"
 
 #include <kagami/core/error.hpp>
 #include <kagami/core/guid.hpp>
@@ -29,8 +31,10 @@ struct IngestedPart {
     std::vector<gpu::MeshVertex> vertices;
     std::vector<std::uint32_t> indices;
     std::uint32_t material = 0;
-    Guid guid;        ///< Mesh sub-asset: deriveGuid(model, name).
-    std::string name; ///< "part/<index>".
+    std::vector<gpu::SkinInfluence> influences;    ///< One per vertex of a skinned part.
+    std::uint32_t skin = runtime::cooked::kNoSkin; ///< Into IngestedModel::animation.
+    Guid guid;                                     ///< Mesh sub-asset: deriveGuid(model, name).
+    std::string name;                              ///< "part/<index>".
 };
 
 struct IngestedImage {
@@ -52,13 +56,19 @@ struct IngestedModel {
     /// Imported VRMC_materials_mtoon records, sorted by material.
     std::vector<runtime::cooked::ToonMaterial> toon;
     std::vector<IngestedImage> images;
+    /// Empty unless a part is skinned.
+    animation::AnimationSource animation;
 };
 
 /// The nodes reachable from the default scene, or from the only one, in file order.
 [[nodiscard]] Result<std::vector<const cgltf_node*>> sceneNodes(const cgltf_data& data);
 
-/// Leaves out the nodes whose name starts with a non-empty `skipNodes`.
+struct IngestOptions {
+    std::string_view skipNodes; ///< Leaves out the nodes whose name starts with it.
+    bool animation = true;      ///< Else skins and clips are ignored.
+};
+
 [[nodiscard]] Result<IngestedModel> ingestGltf(std::span<const std::byte> file, const Guid& model,
-                                               std::string_view skipNodes = {});
+                                               const IngestOptions& options = {});
 
 } // namespace kagami::cooker

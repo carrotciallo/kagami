@@ -56,6 +56,25 @@ inline void writeText(const std::filesystem::path& path, std::string_view text) 
     return png;
 }
 
+/// A GLB of the glTF document `json` and its buffer 0.
+[[nodiscard]] inline std::vector<std::byte> glbOf(std::string json,
+                                                  std::span<const std::byte> bin) {
+    while (json.size() % 4 != 0) {
+        json.push_back(' ');
+    }
+    BinaryWriter glb;
+    glb.u32(0x46546C67); // "glTF"
+    glb.u32(2);
+    glb.u32(static_cast<std::uint32_t>(12 + 8 + json.size() + 8 + bin.size()));
+    glb.u32(static_cast<std::uint32_t>(json.size()));
+    glb.u32(0x4E4F534A); // "JSON"
+    glb.bytes(std::as_bytes(std::span(json.data(), json.size())));
+    glb.u32(static_cast<std::uint32_t>(bin.size()));
+    glb.u32(0x004E4942); // "BIN\0"
+    glb.bytes(bin);
+    return glb.take();
+}
+
 /// A one-triangle GLB with one material and embedded geometry.
 constexpr std::string_view kDefaultMaterial =
     R"({"pbrMetallicRoughness":{"baseColorFactor":[1,0,0,1],"metallicFactor":0.5,)"
@@ -107,20 +126,7 @@ triangleGlb(std::string_view material = kDefaultMaterial, std::string_view extra
             R"({"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},)";
     json += std::format(R"({{"bufferView":2,"componentType":5125,"count":{},"type":"SCALAR"}}]}})",
                         indices.size());
-    while (json.size() % 4 != 0) {
-        json.push_back(' ');
-    }
-    BinaryWriter glb;
-    glb.u32(0x46546C67); // "glTF"
-    glb.u32(2);
-    glb.u32(static_cast<std::uint32_t>(12 + 8 + json.size() + 8 + bin.size()));
-    glb.u32(static_cast<std::uint32_t>(json.size()));
-    glb.u32(0x4E4F534A); // "JSON"
-    glb.bytes(std::as_bytes(std::span(json.data(), json.size())));
-    glb.u32(static_cast<std::uint32_t>(bin.size()));
-    glb.u32(0x004E4942); // "BIN\0"
-    glb.bytes(bin.view());
-    return glb.take();
+    return glbOf(std::move(json), bin.view());
 }
 
 [[nodiscard]] inline runtime::Manifest readManifestAt(const std::filesystem::path& out) {
@@ -131,15 +137,21 @@ triangleGlb(std::string_view material = kDefaultMaterial, std::string_view extra
     return std::move(*manifest);
 }
 
-/// The cooked .kmodel `model` in the cook output `out`.
-[[nodiscard]] inline runtime::CookedModel cookedModel(const std::filesystem::path& out,
-                                                      const Guid& model) {
+/// The bytes of the artifact `guid` in the cook output `out`.
+[[nodiscard]] inline std::vector<std::byte> artifactOf(const std::filesystem::path& out,
+                                                       const Guid& guid) {
     const runtime::Manifest manifest = readManifestAt(out);
-    const runtime::cooked::ManifestEntry* entry = manifest.find(model);
+    const runtime::cooked::ManifestEntry* entry = manifest.find(guid);
     REQUIRE(entry != nullptr);
     auto bytes = platform::readFile(out / runtime::Manifest::pathOf(*entry));
     REQUIRE(bytes.has_value());
-    auto cooked = runtime::readCookedModel(*bytes);
+    return std::move(*bytes);
+}
+
+/// The cooked .kmodel `model` in the cook output `out`.
+[[nodiscard]] inline runtime::CookedModel cookedModel(const std::filesystem::path& out,
+                                                      const Guid& model) {
+    auto cooked = runtime::readCookedModel(artifactOf(out, model));
     REQUIRE(cooked.has_value());
     return std::move(*cooked);
 }

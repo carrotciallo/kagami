@@ -25,7 +25,7 @@
 namespace kagami::cooker {
 
 /// Bump when cooking output changes for unchanged inputs (invalidates every cache entry).
-inline constexpr std::uint32_t kCookerVersion = 4; // 4: no empty BLAS LODs.
+inline constexpr std::uint32_t kCookerVersion = 5; // 5: skins and clips.
 
 struct CookOptions {
     std::filesystem::path sourceRoot;

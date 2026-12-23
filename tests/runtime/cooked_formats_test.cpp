@@ -103,6 +103,13 @@ TEST_CASE(".kmesh round-trips and validates its index and page ranges") {
     broken = mesh;
     broken.clusters.back().level = 1; // outside its levelBegin range
     CHECK_FALSE(runtime::readCookedMesh(runtime::writeCookedMesh(broken)).has_value());
+    broken = mesh;
+    broken.influences.assign(mesh.vertices.size(), {.joints = {0, 0}, .weights = {65535, 0}});
+    CHECK(runtime::readCookedMesh(runtime::writeCookedMesh(broken)).has_value());
+    broken.influences.back().weights = {65535, 1}; // more than 1 in total
+    CHECK_FALSE(runtime::readCookedMesh(runtime::writeCookedMesh(broken)).has_value());
+    broken.influences.pop_back(); // fewer than vertices
+    CHECK_FALSE(runtime::readCookedMesh(runtime::writeCookedMesh(broken)).has_value());
     CHECK_FALSE(runtime::readCookedMesh(std::span(bytes).first(bytes.size() / 2)).has_value());
 }
 
