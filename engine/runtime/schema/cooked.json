@@ -2,7 +2,7 @@
   "module": "runtime",
   "name": "cooked",
   "namespace": "kagami::runtime::cooked",
-  "version": 10,
+  "version": 11,
   "doc": [
     "Fixed-size records of the cooked asset formats (docs/data_model.md §4). Files are",
     "little-endian: a FileHeader, then format-specific records written with the generated",
@@ -182,7 +182,8 @@
       {"name": "outlineWidth", "type": "float", "default": 0, "doc": "Width of the lines on the edges towards what lies behind, in pixels of a 1080-line image, [0, 4]; 0 is none."},
       {"name": "outlineColor", "type": "float3", "default": [0, 0, 0], "doc": "Factor of the surface's own color on a line; 0 is black."},
       {"name": "depthRimWidth", "type": "float", "default": 0, "doc": "Width of the lit rim on edges on the side of the key light, in pixels of a 1080-line image, [0, 16]; 0 is none."},
-      {"name": "depthRimColor", "type": "float3", "default": [1, 1, 1], "doc": "Color of that rim."}
+      {"name": "depthRimColor", "type": "float3", "default": [1, 1, 1], "doc": "Color of that rim."},
+      {"name": "throughHair", "type": "float", "default": 0, "doc": "How much the surface covers Hair right in front of it, [0, 1]: brows and lashes."}
     ]},
     {"name": "Part", "doc": "One mesh of a .kmodel with its material.",
      "fields": [

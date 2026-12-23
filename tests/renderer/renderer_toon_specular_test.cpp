@@ -176,6 +176,7 @@ TEST_CASE("toon materials reject a negative specular strength and a hardness abo
     CHECK(accepted({.outline = {.width = 4.0F}, .depthRim = {.width = 16.0F}}));
     CHECK_FALSE(accepted({.outline = {.width = 4.5F}}));
     CHECK_FALSE(accepted({.depthRim = {.width = -1.0F}}));
+    CHECK_FALSE(accepted({.throughHair = 1.5F}));
 }
 
 } // namespace kagami::test

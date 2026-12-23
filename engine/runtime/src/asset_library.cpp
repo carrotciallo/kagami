@@ -83,7 +83,8 @@ modifiedTime(const std::filesystem::path& path) {
             .specularStrength = toon.specularStrength,
             .specularToony = toon.specularToony,
             .outline = {.width = toon.outlineWidth, .color = rgb(toon.outlineColor)},
-            .depthRim = {.width = toon.depthRimWidth, .color = rgb(toon.depthRimColor)}};
+            .depthRim = {.width = toon.depthRimWidth, .color = rgb(toon.depthRimColor)},
+            .throughHair = toon.throughHair};
 }
 
 } // namespace

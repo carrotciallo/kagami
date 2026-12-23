@@ -84,7 +84,8 @@ textureInfo(const yyjson_val* info, const std::string& path, float* scale = null
                "outlineWidth",
                "outlineColor",
                "depthRimWidth",
-               "depthRimColor"});
+               "depthRimColor",
+               "throughHair"});
     const std::string_view model = m.text("model");
     t.shadeColor = m.vec3("shadeColor", t.shadeColor);
     t.shadingShift = m.number("shadingShift", t.shadingShift);
@@ -110,6 +111,7 @@ textureInfo(const yyjson_val* info, const std::string& path, float* scale = null
     t.outlineColor = m.vec3("outlineColor", t.outlineColor);
     t.depthRimWidth = m.number("depthRimWidth", t.depthRimWidth);
     t.depthRimColor = m.vec3("depthRimColor", t.depthRimColor);
+    t.throughHair = m.number("throughHair", t.throughHair);
     const std::array<std::pair<const char*, Guid*>, 6> textures{
         {{"shadeMultiplyTexture", &t.shadeMultiplyTexture},
          {"shadingShiftTexture", &t.shadingShiftTexture},

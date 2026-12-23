@@ -23,6 +23,7 @@ import "common/sampling.slang";
 import "common/signals.slang";
 import "common/toon.slang";
 import "common/toon_edges.slang";
+import "common/toon_through_hair.slang";
 import "common/trace.slang";
 
 [[vk::push_constant]] ConstantBuffer<ToonParams> gToon;
@@ -440,12 +441,18 @@ void toonShadeMain(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uin
     ToonInputs i;
     float diffuse = 1.0 - g.material.metallic;
     i.baseColor = g.material.baseColor * diffuse;
-    float3 shade = t.shadeColor;
-    if (t.shadeMultiplyTexture != 0)
+    i.shadeColor = toonShadeColor(t, sampler, s) * diffuse;
+    float3 albedo = gStorageTextures[p.diffuseAlbedo][id.xy].rgb;
+    if (t.model == kToonHair)
     {
-        shade *= sampleTexture(t.shadeMultiplyTexture, sampler, s, 0.0).rgb;
+        float3 back = gbufferBackPosition(g.position, g.geometricNormal, g.lodOffset);
+        HairPigment pigment = pigmentBehindHair(frame, offsetRayOrigin(back, -g.geometricNormal), -g.v);
+        i.baseColor = lerp(i.baseColor, pigment.baseColor, pigment.amount);
+        i.shadeColor = lerp(i.shadeColor, pigment.shadeColor, pigment.amount);
+        albedo = lerp(albedo, pigment.baseColor, pigment.amount);
+        t.primaryColor *= 1.0 - pigment.amount;
+        t.secondaryColor *= 1.0 - pigment.amount;
     }
-    i.shadeColor = max(rec709ToRec2020(shade), float3(0.0)) * diffuse;
     float3 rim = t.rimColor;
     if (t.rimMultiplyTexture != 0)
     {
@@ -478,7 +485,7 @@ void toonShadeMain(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uin
                        max(rec709ToRec2020(t.depthRimColor), float3(0.0)) *
                            (depthRim * min(i.shadowMask, i.visibility) / kPi);
     float3 radiance = reflected * irradiance * frame.exposure;
-    gStorageTextures[p.diffuseAlbedo][id.xy].rgb *= outline;
+    gStorageTextures[p.diffuseAlbedo][id.xy].rgb = albedo * outline;
     gStorageTextures[p.specularAlbedo][id.xy].rgb *= outline;
     float4 emission = gStorageTextures[p.emission][id.xy];
     gStorageTextures[p.emission][id.xy] =
