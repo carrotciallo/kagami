@@ -22,8 +22,8 @@ Approved 2026-12-23 after the check of the bundled licences.
   baking and serialization parts are left out, and with them FlatBuffers, libmysofa, Embree, Radeon
   Rays, TrueAudio Next, IPP and FFTW. The public C API reaches all of those parts, so the adapter
   (`engine/audio/src/spatial.cpp`) uses the C++ classes of the pinned version. No type of theirs
-  leaves that file. One of its files, `array_math.cpp`, is compiled from a copy with a corrected SIMD
-  load, because the original faults on unaligned data without IPP.
+  leaves that file. `cmake/KagamiPatchSteamAudio.cmake` corrects a SIMD load, which faults on
+  unaligned data without IPP, and two lines that keep MinGW from compiling it.
 - **PFFFT** (BSD-like), at the commit Steam Audio pins: its FFT.
 - **dr_wav 0.14.6** (public domain or MIT-0) in the cooker and **libopus 1.6.1** (BSD-3-Clause) come
   with P2.
