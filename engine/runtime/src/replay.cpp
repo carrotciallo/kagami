@@ -13,7 +13,7 @@ namespace kagami::runtime {
 namespace {
 
 constexpr std::uint32_t kSessionMagic = 0x4C50524BU; // "KRPL"
-constexpr std::uint32_t kSessionVersion = 14;        // 14: animators; 13: SetCharacter; 12: joints
+constexpr std::uint32_t kSessionVersion = 15;        // 15: sounds; 14: animators; 13: SetCharacter
 
 // --- Leaf values (components use their generated serializers) ---------------------------------
 
@@ -66,6 +66,7 @@ void writeFields(BinaryWriter& out, const SpawnEntity& c) {
     write(out, c.decal);
     write(out, c.joint);
     write(out, c.animator);
+    write(out, c.audioSource);
     write(out, c.transform);
 }
 void readFields(BinaryReader& in, SpawnEntity& c) {
@@ -81,6 +82,7 @@ void readFields(BinaryReader& in, SpawnEntity& c) {
     read(in, c.decal);
     read(in, c.joint);
     read(in, c.animator);
+    read(in, c.audioSource);
     read(in, c.transform);
 }
 void writeFields(BinaryWriter& out, const RemoveEntity& c) {
@@ -225,6 +227,15 @@ void writeFields(BinaryWriter& out, const SetAnimator& c) {
 void readFields(BinaryReader& in, SetAnimator& c) {
     read(in, c.entity);
     read(in, c.animator);
+}
+
+void writeFields(BinaryWriter& out, const SetAudioSource& c) {
+    write(out, c.entity);
+    write(out, c.source);
+}
+void readFields(BinaryReader& in, SetAudioSource& c) {
+    read(in, c.entity);
+    read(in, c.source);
 }
 
 void write(BinaryWriter& out, const Command& command) {

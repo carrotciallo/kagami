@@ -237,6 +237,8 @@ ToolOutput Session::callTool(std::string_view name, std::string_view argumentsJs
         return overlap(call);
     case Handler::Contacts:
         return contacts(call);
+    case Handler::AudioVoices:
+        return audioVoices();
     case Handler::Capture:
         return capture(call);
     case Handler::LoadScript:

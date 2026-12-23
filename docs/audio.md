@@ -63,9 +63,7 @@ simulation / frame thread                        audio thread (real time)
 
 - 48 kHz, 32-bit float, stereo for headphones. The mixer works in blocks of 256 frames (5.3 ms) and
   hands out any number of frames.
-- **Voices**: 64. `play` fails when all are in use. Choosing what to drop needs priorities, which arrive
-  with
-  the runtime (§6).
+- **Voices**: 64. `play` fails when all are in use. Choosing what to drop is up to the runtime (§6).
 - **Chain of a spatial voice**: read with cubic interpolation at the pitch rate, mixed down to mono →
   gain and distance attenuation `min distance / max(distance, min distance)` → three-band equalizer
   (below 800 Hz, up to 8 kHz, above) for air absorption and the acoustic band gains of §7 → HRTF,
@@ -98,20 +96,24 @@ simulation / frame thread                        audio thread (real time)
 
 ## 6. Runtime, scripting and MCP (P2)
 
-- **`AudioSource`** names a sound and holds gain, pitch, minimum distance, loop, spatial, playing, and
-  the time like `Animator` does. It is part of snapshots, the state hash and replays. What the audio
+- **`AudioSource`** names a sound and holds gain, pitch, minimum distance, playback (loop or once),
+  spatial, playing, and the time, which every tick advances. It is part of snapshots, the state hash and replays. What the audio
   thread plays is not: each frame the runtime compares the sources with the running voices and starts,
   seeks or stops voices.
-  - A voice is left alone while it is within 40 ms of its source, which covers clock drift and frame
-    jitter. Beyond that it fades out and a new voice starts at the time of the source.
-  - Voices fade out while the world does not tick, and start again at their time afterwards.
+  - `AudioPlayer` does this, once per frame. A voice is left alone while it is within 100 ms of its
+    source. That covers the time until a voice starts (up to 50 ms with ALSA, 21 ms more for Opus)
+    and frame jitter. Beyond that, and when the source went back in time, the voice fades out and a
+    new one starts at the time of the source.
+  - Voices of sources fade out once the world has not ticked for 50 ms, and start again at their time
+    afterwards.
   - A sound that does not loop and is past its end plays nothing.
-- **One-shots**: `kagami.play_sound(sound, options)` records a transient event of the tick, like
-  contact events, once its handler has succeeded. Events of every tick since the last frame are played;
-  they are not part of the state hash. The number per tick is limited. A rollback stops the one-shots
-  that started after the snapshot; ticks simulated from there on play theirs.
+- **One-shots**: `kagami.play_sound(sound, options)` records an event once its handler has
+  succeeded, at most 16 per call. The player takes the events of every tick since the last frame (at
+  most the latest 256); they are not part of the state hash. A rollback, and a world made from a
+  snapshot, adds an event of its own: it stops the one-shots that started after the snapshot. Ticks
+  simulated from there on play theirs.
 - The listener is the active camera. Positions relative to it are computed in double precision. When
-  more than 64 sources are audible, the quietest wait.
+  more than 64 sounds are audible, the quietest wait. Sounds below −80 dB have no voice.
 - **`.kaudio`**: 48 kHz, one or two channels, with the exact number of frames. Sounds of up to 10 s are
   stored as 16-bit PCM, longer ones as 20 ms Opus packets with a table of offsets, decoded by the audio
   thread from memory. The meta of a sound can choose either format.
@@ -120,7 +122,9 @@ simulation / frame thread                        audio thread (real time)
   - A start in the middle needs 80 ms of packets first. The voice decodes one packet per block until it
     has them, then fades in, so that a seek costs no more than playing.
   - Decoder states and buffers of all voices exist from `Mixer::create` on.
-- MCP gains a tool that lists the audible voices with their gains and occlusion.
+- A tight loop is better as PCM: Opus joins the end and the start only approximately.
+- MCP: `scene_describe` lists the cooked sounds, `audio_source_set` sets a source, `audio_voices` lists
+  what is heard.
 
 ## 7. Ray-traced acoustics (P3)
 
@@ -157,7 +161,8 @@ simulation / frame thread                        audio thread (real time)
 ## 8. Failure
 
 - No output device: the null output runs, one warning is logged and the game goes on.
-- A sound that is not loaded yet is silent and starts at its current time once it is there.
+- Sounds are read from disk when they first play, on the frame thread. That is a few
+  megabytes at most, since long ones are Opus. One that cannot be read is silent, with one warning.
 - The renderer without ray tracing results (first frames, headless simulation): no occlusion, no reverb.
 
 ## 9. Gates
@@ -168,7 +173,7 @@ simulation / frame thread                        audio thread (real time)
 | A-spatial | Noise from the right reaches the right ear earlier by 0.6–0.75 ms and louder by more than 10 dB, mirrored to the left; distance and air absorption follow §4 |
 | A-click | Starting, stopping, looping and moving voices creates no sample step above that of the same signal at rest, plus 10 % |
 | A-limit | 64 loud voices stay at or below −0.2 dBFS |
-| A-underrun | A run on the null output reports no underrun (§5); 30 minutes on a real device by hand (`-L soak`) |
+| A-underrun | A run on the null output reports no underrun (§5); 30 minutes on a real device by hand (`-L soak`): none on PipeWire, 2026-12-24 |
 | A-replay | Snapshot → tick → rollback restores the state hash and the expected voices, also when the ticks after it differ; three replays agree in every hash |
 | A-door | A door that closes lowers the direct band gains within 3 frames, and opening it restores them |
 | A-reverb | A hall decays longer than a small room, and the open air has no reverb. `resetHistory` leaves nothing of the room before |

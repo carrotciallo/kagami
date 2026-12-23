@@ -12,6 +12,7 @@
 #include <kagami/renderer/renderer.hpp>
 #include <kagami/rhi/device.hpp>
 #include <kagami/runtime/assets.hpp>
+#include <kagami/runtime/audio_player.hpp>
 #include <kagami/runtime/frame_builder.hpp>
 #include <kagami/runtime/ui_runtime.hpp>
 #include <kagami/runtime/world.hpp>
@@ -70,6 +71,7 @@ struct SessionTargets {
     runtime::FrameBuilder* builder = nullptr;
     runtime::UiRuntime* ui = nullptr;       ///< The live UI document, if the host has one.
     runtime::ActionMapper* input = nullptr; ///< Required with `ui`: the mapper it was loaded for.
+    const runtime::AudioPlayer* audio = nullptr; ///< If the host plays sound.
 };
 
 struct ToolOutput {
@@ -175,6 +177,7 @@ private:
     [[nodiscard]] ToolOutput sweep(const ToolCall& call) const;
     [[nodiscard]] ToolOutput overlap(const ToolCall& call) const;
     [[nodiscard]] ToolOutput contacts(const ToolCall& call) const;
+    [[nodiscard]] ToolOutput audioVoices() const; // tools_audio.cpp
     // UI (tools_ui.cpp).
     [[nodiscard]] ToolOutput describeUi() const;
     [[nodiscard]] ToolOutput activateUi(const ToolCall& call) const;

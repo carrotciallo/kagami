@@ -42,6 +42,8 @@ class ScriptHost;
 [[nodiscard]] ScriptHost& hostOf(lua_State* state);
 /// The entity a script argument names; raises a Luau error when it is not an entity id.
 [[nodiscard]] Entity entityArgument(lua_State* state, int index);
+/// Three finite numbers {x, y, z}; raises a Luau error that calls them `name`.
+[[nodiscard]] Vec3d vectorArgument(lua_State* state, int index, const char* name);
 
 class ScriptHost {
 public:
@@ -68,14 +70,15 @@ public:
     /// Calls `tick(self)` of every entity with a Script, in entity index order. A handler's
     /// component writes apply when it returns, so later entities see them.
     void run(Registry& registry, EntityPhysics& physics, std::uint64_t tick,
-             std::vector<ScriptError>& errors);
+             std::vector<ScriptError>& errors, std::vector<SoundEvent>& sounds);
 
     [[nodiscard]] static Result<UiValue> readUiValue(const Registry& registry, Entity entity,
                                                      UiBindingSource source, std::string_view key);
     [[nodiscard]] static Result<void> writeUiValue(Registry& registry, EntityPhysics& physics,
                                                    const SetUiValue& command);
     [[nodiscard]] Result<void> invoke(Registry& registry, EntityPhysics& physics,
-                                      std::uint64_t tick, const CallUiScript& command);
+                                      std::uint64_t tick, const CallUiScript& command,
+                                      std::vector<SoundEvent>& sounds);
 
 private:
     struct Write {
@@ -102,6 +105,7 @@ private:
     static int luaContacts(lua_State* state);
     static int luaCharacter(lua_State* state);
     static int luaImpulse(lua_State* state);
+    static int luaPlaySound(lua_State* state); // script_sound.cpp
     // Sandbox wrappers around library functions (the original is upvalue 1).
     static int luaToString(lua_State* state);
     static int luaFormat(lua_State* state);
@@ -120,7 +124,8 @@ private:
     [[nodiscard]] std::optional<std::string> call(Entity entity, std::string_view script,
                                                   const char* handler);
     void beginHandler(Entity entity);
-    void commitHandler(Registry& registry, EntityPhysics& physics) const;
+    void commitHandler(Registry& registry, EntityPhysics& physics,
+                       std::vector<SoundEvent>& sounds) const;
     /// The component as this handler sees it (its own pending write, else the registry).
     [[nodiscard]] const std::byte* current(Entity entity, std::uint32_t component) const;
     /// Whether the Light `bytes` written to `entity` is a Sun while another entity, counting
@@ -140,6 +145,7 @@ private:
     std::vector<Write> writes_;
     std::vector<std::byte> writeBytes_;
     std::vector<Impulse> impulses_;
+    std::vector<SoundStart> sounds_;
 };
 
 } // namespace kagami::runtime

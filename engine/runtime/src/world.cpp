@@ -77,6 +77,12 @@ constexpr std::size_t kMaxNameBytes = sizeof(Name::value) - 1;
     return {};
 }
 
+/// `validate(*component)` when there is one.
+template <typename T, typename F>
+[[nodiscard]] Result<void> validateOptional(const std::optional<T>& component, F&& validate) {
+    return component ? std::forward<F>(validate)(*component) : Result<void>{};
+}
+
 /// The optional components of a spawn, before the registry changes.
 [[nodiscard]] Result<void> validateComponents(const Registry& registry, const SpawnEntity& c) {
     if (c.light) {
@@ -105,17 +111,12 @@ constexpr std::size_t kMaxNameBytes = sizeof(Name::value) - 1;
             return std::unexpected(valid.error());
         }
     }
-    if (c.particleEmitter) {
-        if (auto valid = validateParticleEmitter(*c.particleEmitter); !valid) {
-            return valid;
-        }
-    }
-    if (c.decal) {
-        if (auto valid = validateNewDecal(registry, *c.decal); !valid) {
-            return valid;
-        }
-    }
-    return {};
+    return validateOptional(c.audioSource, validateAudioSource)
+        .and_then([&] { return validateOptional(c.particleEmitter, validateParticleEmitter); })
+        .and_then([&] {
+            return validateOptional(
+                c.decal, [&](const Decal& decal) { return validateNewDecal(registry, decal); });
+        });
 }
 
 [[nodiscard]] Result<CommandResult> run(Registry& registry, EntityPhysics& physics,
@@ -166,6 +167,9 @@ constexpr std::size_t kMaxNameBytes = sizeof(Name::value) - 1;
         Animator animator = *c.animator;
         animator.previousTime = animator.time;
         registry.set(entity, animator);
+    }
+    if (c.audioSource) {
+        registry.set(entity, *c.audioSource);
     }
     if (c.decal) {
         registry.set(entity, *c.decal);
@@ -318,8 +322,20 @@ constexpr std::size_t kMaxNameBytes = sizeof(Name::value) - 1;
     return CommandResult{.entity = c.entity};
 }
 
-/// history (PreviousTransform <- Transform), spin (Transform rotation += rate * dt), then animate
-/// (Animator time += speed * dt).
+[[nodiscard]] Result<CommandResult> run(Registry& registry, EntityPhysics& /*physics*/,
+                                        const SetAudioSource& c) {
+    if (!registry.alive(c.entity)) {
+        return makeError(ErrorCode::NotFound, "no entity with that id");
+    }
+    if (auto valid = validateAudioSource(c.source); !valid) {
+        return std::unexpected(valid.error());
+    }
+    registry.set(c.entity, c.source);
+    return CommandResult{.entity = c.entity};
+}
+
+/// history (PreviousTransform <- Transform), spin (Transform rotation += rate * dt), animate
+/// (Animator time += speed * dt), then sound (AudioSource time += pitch * dt).
 Schedule simulation() {
     Schedule schedule;
     schedule.add(SystemDesc{
@@ -356,6 +372,18 @@ Schedule simulation() {
                 context.eachParallel<Animator>([](Entity, Animator& animator) {
                     animator.previousTime = animator.time;
                     animator.time += static_cast<double>(animator.speed) / World::kTicksPerSecond;
+                });
+            },
+    });
+    schedule.add(SystemDesc{
+        .name = "sound",
+        .access = {.writeComponents = componentMask<AudioSource>()},
+        .run =
+            [](SystemContext& context) {
+                context.eachParallel<AudioSource>([](Entity, AudioSource& source) {
+                    if (source.playing != 0) {
+                        source.time += static_cast<double>(source.pitch) / World::kTicksPerSecond;
+                    }
                 });
             },
     });
@@ -462,6 +490,7 @@ Result<World> World::create(const Snapshot& snapshot, JobSystem* jobs,
     }
     World world(snapshot.registry, snapshot.scripts, std::move(*physics), jobs);
     world.tickIndex_ = snapshot.tick;
+    world.soundEvents_ = {SoundRewind{.tick = snapshot.tick}};
     world.actions_ = snapshot.actions;
     world.transactions_ = snapshot.transactions;
     return world;
@@ -510,9 +539,8 @@ Result<CommandResult> World::execute(const Command& command) {
                     return CommandResult{.entity = c.entity};
                 });
             } else if constexpr (std::is_same_v<C, CallUiScript>) {
-                return host_->invoke(registry_, physics_, tickIndex_, c).transform([&] {
-                    return CommandResult{.entity = c.entity};
-                });
+                return host_->invoke(registry_, physics_, tickIndex_, c, soundEvents_)
+                    .transform([&] { return CommandResult{.entity = c.entity}; });
             } else {
                 return run(registry_, physics_, c);
             }
@@ -572,6 +600,10 @@ Result<void> World::rollback() {
     actions_ = snapshot_->actions;
     const bool restored = restorePhysics(physics_, registry_, snapshot_->physics).has_value();
     KAGAMI_ASSERT(restored, "rollback snapshot does not match its world");
+    std::erase_if(soundEvents_, [&](const SoundEvent& event) {
+        return std::visit([&](const auto& e) { return e.tick >= snapshot_->tick; }, event);
+    });
+    soundEvents_.emplace_back(SoundRewind{.tick = snapshot_->tick});
     snapshot_.reset();
     ++revision_;
     pending_.clear();
@@ -593,7 +625,7 @@ void World::tick() {
     KAGAMI_ASSERT(!snapshot_, "tick() called while a transaction is open");
     constexpr float kTickSeconds = 1.0F / static_cast<float>(kTicksPerSecond);
     schedule_.run(registry_, jobs_, kTickSeconds);
-    host_->run(registry_, physics_, tickIndex_, scriptErrors_);
+    host_->run(registry_, physics_, tickIndex_, scriptErrors_, soundEvents_);
     stepPhysics(physics_, registry_, kTickSeconds, moves_);
     ++tickIndex_;
 }

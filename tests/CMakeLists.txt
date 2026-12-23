@@ -106,7 +106,8 @@ add_test(NAME schemac.unit COMMAND kagami_schemac_tests)
 
 add_executable(kagami_cooker_tests tools/cooker_test.cpp tools/cook_ies_test.cpp tools/cook_toon_test.cpp
     tools/cook_mesh_test.cpp
-    tools/cook_subsurface_test.cpp tools/cook_collision_test.cpp tools/cook_animation_test.cpp)
+    tools/cook_subsurface_test.cpp tools/cook_collision_test.cpp tools/cook_animation_test.cpp
+    tools/cook_audio_test.cpp)
 target_include_directories(kagami_cooker_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
 # CMP_Core decodes blocks for the error bounds; stb writes the PNG fixture.
 target_link_libraries(kagami_cooker_tests
@@ -295,15 +296,20 @@ add_test(NAME animation.unit COMMAND kagami_animation_tests)
 
 # --- audio ---------------------------------------------------------------------------------------
 
-add_executable(kagami_audio_tests audio/mixer_test.cpp audio/output_test.cpp
-    audio/realtime_probe.cpp)
+add_executable(kagami_audio_tests audio/mixer_test.cpp audio/opus_test.cpp
+    audio/output_test.cpp audio/realtime_probe.cpp)
 target_include_directories(kagami_audio_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
 target_link_libraries(kagami_audio_tests
-    PRIVATE kagami::audio doctest::doctest_with_main ${CMAKE_DL_LIBS})
+    PRIVATE kagami::audio kagami_cooker doctest::doctest_with_main ${CMAKE_DL_LIBS})
 target_compile_definitions(kagami_audio_tests
     PRIVATE KAGAMI_DEFAULT_HRTF="${PROJECT_SOURCE_DIR}/assets/audio/fabian.khrtf")
 kagami_configure_target(kagami_audio_tests)
-add_test(NAME audio.unit COMMAND kagami_audio_tests)
+# A-underrun needs a mixer that is faster than real time on a busy machine too: not with sanitizers.
+set(_kagami_audio_args)
+if(KAGAMI_SANITIZER)
+    set(_kagami_audio_args "-tce=*A-underrun*")
+endif()
+add_test(NAME audio.unit COMMAND kagami_audio_tests ${_kagami_audio_args})
 # It measures time.
 set_tests_properties(audio.unit PROPERTIES RUN_SERIAL ON)
 add_test(NAME audio.soak COMMAND kagami_audio_tests "-tc=audio soak*" -ns)
@@ -313,7 +319,10 @@ set_tests_properties(audio.soak PROPERTIES LABELS "live;soak" TIMEOUT 2100)
 
 add_executable(kagami_runtime_tests runtime/world_test.cpp runtime/assets_test.cpp runtime/ecs_test.cpp
     runtime/scene_io_test.cpp runtime/cooked_formats_test.cpp runtime/physics_world_test.cpp
-    runtime/character_test.cpp runtime/collision_test.cpp runtime/joint_test.cpp)
+    runtime/character_test.cpp runtime/collision_test.cpp runtime/joint_test.cpp
+    runtime/audio_player_test.cpp)
+target_compile_definitions(kagami_runtime_tests
+    PRIVATE KAGAMI_DEFAULT_HRTF="${PROJECT_SOURCE_DIR}/assets/audio/fabian.khrtf")
 target_include_directories(kagami_runtime_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
 target_link_libraries(kagami_runtime_tests PRIVATE kagami::runtime doctest::doctest_with_main)
 kagami_configure_target(kagami_runtime_tests)
@@ -357,7 +366,9 @@ set_tests_properties(runtime.replay.determinism PROPERTIES FIXTURES_REQUIRED rep
 
 add_executable(kagami_agent_mcp_tests agent_mcp/perception_test.cpp agent_mcp/stdio_test.cpp
                                        agent_mcp/tools_test.cpp agent_mcp/ui_tools_test.cpp
-                                       agent_mcp/physics_tools_test.cpp)
+                                       agent_mcp/physics_tools_test.cpp agent_mcp/audio_tools_test.cpp)
+target_compile_definitions(kagami_agent_mcp_tests
+    PRIVATE KAGAMI_DEFAULT_HRTF="${PROJECT_SOURCE_DIR}/assets/audio/fabian.khrtf")
 target_link_libraries(kagami_agent_mcp_tests PRIVATE
     kagami::agent_mcp kagami_stb doctest::doctest_with_main)
 target_include_directories(kagami_agent_mcp_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support"

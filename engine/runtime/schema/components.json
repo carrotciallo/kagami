@@ -2,7 +2,7 @@
   "module": "runtime",
   "name": "components",
   "namespace": "kagami::runtime",
-  "version": 17,
+  "version": 18,
   "doc": [
     "ECS components and world resources (Charter §19). Units follow Charter §4: meters, radians,",
     "unit quaternions (x, y, z, w), photometric light intensities. Source scenes store these",
@@ -78,10 +78,10 @@
        {"name": "Velocity", "doc": "Turns or moves at motorTarget."},
        {"name": "Position", "doc": "A spring pulls to motorTarget."}
      ]},
-    {"name": "Playback", "doc": "Animator::playback: the pose outside the clip's duration.",
+    {"name": "Playback", "doc": "What Animator and AudioSource play outside the duration of the clip or sound.",
      "values": [
-       {"name": "Loop", "doc": "The clip repeats."},
-       {"name": "Once", "doc": "The first or last pose holds."}
+       {"name": "Loop", "doc": "The clip or sound repeats."},
+       {"name": "Once", "doc": "The first or last pose holds; a sound is silent."}
      ]}
   ],
   "structs": [
@@ -248,6 +248,17 @@
       {"name": "time", "type": "double", "default": 0, "doc": "Seconds into the clip; every tick adds speed / 60. Not wrapped: it keeps growing over the loops."},
       {"name": "previousTime", "type": "double", "default": 0, "doc": "Written by the simulation: time before the latest tick, for render interpolation. A new time or clip sets it to time."},
       {"name": "speed", "type": "float", "default": 1, "doc": "Clip seconds per second, within +-100; negative plays backwards."},
+      {"name": "playback", "type": "Playback", "default": "Loop"}
+    ]},
+    {"name": "AudioSource", "component": true, "doc": "Plays a sound (docs/audio.md §6).",
+     "fields": [
+      {"name": "sound", "type": "guid", "doc": "Manifest GUID of a sound; null is silent."},
+      {"name": "time", "type": "double", "default": 0, "doc": "Seconds into the sound; while playing, every tick adds pitch / 60. Not wrapped: it keeps growing over the loops and past the end."},
+      {"name": "gain", "type": "float", "default": 1, "doc": "Linear, in [0, 16]."},
+      {"name": "pitch", "type": "float", "default": 1, "doc": "Playback rate, in [0.25, 4]."},
+      {"name": "minDistance", "type": "float", "default": 1, "doc": "Meters, in [0.01, 10000]: the sound fades with distance beyond it. Spatial only."},
+      {"name": "playing", "type": "uint32", "default": 1, "doc": "0: silent, and its time stands still."},
+      {"name": "spatial", "type": "uint32", "default": 1, "doc": "1: heard from the entity's Transform; 0: at the listener's ears (music, interface)."},
       {"name": "playback", "type": "Playback", "default": "Loop"}
     ]},
     {"name": "Camera", "resource": true, "doc": "The viewer.",

@@ -4,6 +4,7 @@
 #include "physics_sync.hpp"
 #include "script_host.hpp"
 
+#include <kagami/audio/mixer.hpp>
 #include <kagami/core/math.hpp>
 
 #include <algorithm>
@@ -148,6 +149,7 @@ Result<void> validateEntity(const Registry& registry, Entity entity) {
             [](const Animator& animator) -> Result<void> {
                 return validated(animator, &animator).transform([](const Animator&) {});
             }),
+        checkComponent<AudioSource>(registry, entity, "AudioSource", validateAudioSource),
         checkComponent<ParticleEmitter>(registry, entity, "ParticleEmitter",
                                         validateParticleEmitter),
         checkComponent<Decal>(registry, entity, "Decal", validateDecal),
@@ -272,6 +274,27 @@ Result<Animator> validated(const Animator& animator, const Animator* current) {
         current == nullptr || current->time != next.time || current->clip != next.clip;
     next.previousTime = seek ? next.time : current->previousTime;
     return next;
+}
+
+Result<void> validateAudioSource(const AudioSource& source) {
+    constexpr double kMaxTime = 1e9;
+    const auto within = [](auto value, decltype(value) low, decltype(value) high) {
+        return value >= low && value <= high; // False for NaN.
+    };
+    if (!within(source.time, 0.0, kMaxTime)) {
+        return makeError(ErrorCode::InvalidArgument, "time must be within 0 and 1e9 s");
+    }
+    if (!within(source.gain, 0.0F, kMaxSoundGain) ||
+        !within(source.pitch, audio::kMinPitch, audio::kMaxPitch) ||
+        !within(source.minDistance, kMinSoundDistance, kMaxSoundDistance)) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "gain must be in [0, 16], pitch in [0.25, 4], minDistance in "
+                         "[0.01, 10000]");
+    }
+    if (source.playing > 1 || source.spatial > 1) {
+        return makeError(ErrorCode::InvalidArgument, "playing and spatial are 0 or 1");
+    }
+    return {};
 }
 
 Result<void> validateDecal(const Decal& decal) {

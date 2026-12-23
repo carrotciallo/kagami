@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Per-source cooking: meta sidecars, glTF models, procedural meshes, textures and scenes.
 
+#include "cook_audio.hpp"
 #include "cook_collision.hpp"
 #include "cook_ies.hpp"
 #include "cook_mesh.hpp"
@@ -62,7 +63,8 @@ enum class SourceKind : std::uint8_t {
     Texture,
     Scene,
     LightProfile,
-    PhysicsMaterial
+    PhysicsMaterial,
+    Sound
 };
 
 [[nodiscard]] Result<SourceKind> kindOf(const std::filesystem::path& path) {
@@ -85,6 +87,9 @@ enum class SourceKind : std::uint8_t {
     if (name.ends_with(".ies")) {
         return SourceKind::LightProfile;
     }
+    if (name.ends_with(".wav")) {
+        return SourceKind::Sound;
+    }
     return makeError(ErrorCode::Unsupported, std::format("{}: unknown source type", name));
 }
 
@@ -106,6 +111,8 @@ enum class SourceKind : std::uint8_t {
         return "kphysmat";
     case AssetType::Animation:
         return "kanim";
+    case AssetType::Sound:
+        return "kaudio";
     }
     return "bin";
 }
@@ -538,6 +545,12 @@ cookModel(Output& out, const Guid& guid, std::vector<runtime::cooked::Material> 
                 dependencies.push_back(emitter.texture);
             }
         });
+    registry->each<runtime::AudioSource>(
+        [&dependencies](runtime::Entity, const runtime::AudioSource& audio) {
+            if (!audio.sound.isNull()) {
+                dependencies.push_back(audio.sound);
+            }
+        });
     registry->each<runtime::Decal>([&dependencies](runtime::Entity, const runtime::Decal& decal) {
         for (const Guid& guid : {decal.texture, decal.normalTexture}) {
             if (!guid.isNull()) {
@@ -559,6 +572,31 @@ cookModel(Output& out, const Guid& guid, std::vector<runtime::cooked::Material> 
                    std::move(dependencies));
 }
 
+/// A WAV file; the "sound" object of its meta may choose the "format" (docs/audio.md §6).
+[[nodiscard]] Result<void> cookSound(Output& out, const Source& source) {
+    const auto doc = parseJson(source.meta, source.path.string());
+    if (!doc) {
+        return std::unexpected(doc.error());
+    }
+    Members m(yyjson_obj_get(yyjson_doc_get_root(doc->get()), "sound"), "sound", {"format"});
+    const std::string_view name = m.text("format");
+    if (auto valid = m.result(); !valid) {
+        return valid;
+    }
+    auto format = SoundFormat::Auto;
+    if (name == "pcm") {
+        format = SoundFormat::Pcm;
+    } else if (name == "opus") {
+        format = SoundFormat::Opus;
+    } else if (!name.empty()) {
+        return makeError(ErrorCode::InvalidArgument,
+                         std::format(R"(sound.format '{}': "pcm" or "opus")", name));
+    }
+    return cookAudio(source.bytes, format).and_then([&](const audio::Sound& sound) {
+        return out.add(source.guid, {}, AssetType::Sound, audio::writeSound(sound));
+    });
+}
+
 } // namespace
 
 Result<Source> loadSource(const CookOptions& options, const std::filesystem::path& metaPath) {
@@ -571,7 +609,8 @@ Result<Source> loadSource(const CookOptions& options, const std::filesystem::pat
         return std::unexpected(doc.error());
     }
     Members m(yyjson_doc_get_root(doc->get()), metaPath.string(),
-              {"guid", "role", "source", "toon", "subsurface", "collision", "animation", "head"});
+              {"guid", "role", "source", "toon", "subsurface", "collision", "animation", "head",
+               "sound"});
     const std::optional<Guid> guid = parseGuid(m.text("guid"));
     const std::string_view roleName = m.text("role");
     const std::string_view named = m.text("source");
@@ -612,6 +651,12 @@ Result<Source> loadSource(const CookOptions& options, const std::filesystem::pat
             ErrorCode::InvalidArgument,
             std::format(R"({}: "collision" applies to glTF models and procmeshes only)",
                         metaPath.string()));
+    }
+    if (yyjson_obj_get(yyjson_doc_get_root(doc->get()), "sound") != nullptr &&
+        kind != SourceKind::Sound) {
+        return makeError(
+            ErrorCode::InvalidArgument,
+            std::format(R"({}: "sound" applies to WAV files only)", metaPath.string()));
     }
     auto bytes = platform::readFile(*path);
     if (!bytes) {
@@ -682,6 +727,9 @@ Result<CookRecord> cookSource(const CookOptions& options, const Source& source, 
                          : std::unexpected(profile.error());
         break;
     }
+    case SourceKind::Sound:
+        cooked = cookSound(out, source);
+        break;
     }
     if (!cooked) {
         return std::unexpected(

@@ -4,6 +4,7 @@
 // The audio mixer (docs/audio.md §3, §4): voices, HRTF, reverb and limiter. One thread controls it,
 // the audio thread calls render(); the two share only lock-free queues.
 
+#include <kagami/audio/sound.hpp>
 #include <kagami/core/error.hpp>
 #include <kagami/core/math.hpp>
 
@@ -11,12 +12,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
-#include <vector>
 
 namespace kagami::audio {
 
-inline constexpr std::uint32_t kSampleRate = 48000;
 /// The mixer works in blocks of this many frames.
 inline constexpr std::uint32_t kBlockFrames = 256;
 inline constexpr std::uint32_t kMaxVoices = 64;
@@ -26,14 +26,6 @@ inline constexpr std::uint32_t kBands = 3;
 inline constexpr std::uint32_t kMaxReverbFrames = 288 * kBlockFrames;
 inline constexpr float kMinPitch = 0.25F;
 inline constexpr float kMaxPitch = 4.0F;
-
-/// Samples at kSampleRate, interleaved, of one or two channels. Not empty.
-struct Sound {
-    std::uint32_t channels = 1;
-    std::vector<std::int16_t> samples;
-
-    [[nodiscard]] std::size_t frames() const noexcept { return samples.size() / channels; }
-};
 
 /// What may change while a voice plays. All values finite.
 struct VoiceParams {
@@ -70,7 +62,9 @@ public:
 
     // Control side: one thread.
 
-    /// Fails when every voice is in use. A voice is free again once the audio thread ended it.
+    /// A voice that starts in the middle of an Opus sound is silent for up to four blocks and
+    /// starts that much late: its decoder needs the packets before. Fails when every voice is in
+    /// use. A voice is free again once the audio thread ended it.
     [[nodiscard]] Result<VoiceId> play(std::shared_ptr<const Sound> sound, const PlayDesc& desc,
                                        const VoiceParams& params);
     /// No effect on a voice that ended.
@@ -79,6 +73,9 @@ public:
     void stop(VoiceId voice);
     /// Whether the audio thread still plays it, a fading one included.
     [[nodiscard]] bool playing(VoiceId voice);
+    /// Where it reads its sound, in seconds. Not wrapped: it keeps growing over the loops, from the
+    /// wrapped start. None once it ended.
+    [[nodiscard]] std::optional<double> position(VoiceId voice);
     /// The impulse response of the reverb, cut to kMaxReverbFrames; empty ones silence it. False
     /// while the audio thread has not taken the previous one: try again later.
     [[nodiscard]] bool setReverb(std::span<const float> left, std::span<const float> right);

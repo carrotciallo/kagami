@@ -82,7 +82,7 @@ L2  engine/render_graph   [done]         Multi-queue pass graph, barrier derivat
 L1  engine/rhi            [done]         Narrow Vulkan 1.4 backend (BDA/bindless, BLAS/TLAS, HDR swapchain)
     engine/physics        [done]         Tier 1 CPU physics (Jolt 3D; Box2D v3 2D in engine v2)
     engine/animation      [done]         CPU pose evaluation (ozz-animation)
-    engine/audio          [in progress]  Voice mixer, Steam Audio DSP
+    engine/audio          [in progress]  Voice mixer, Steam Audio DSP, Opus
  ↓
 L0  engine/core           [done]         Arenas, generational handles, job system, math/color, PRNG/clock
     engine/platform       [done]         Win32, Wayland, input, gamepads, filesystem
@@ -107,7 +107,7 @@ L0  engine/core           [done]         Arenas, generational handles, job syste
 - **Graphics & Shaders**: Slang `v2026.22.1`, Vulkan-Headers & volk `vulkan-sdk-1.4.363.0`, VMA `v3.5.0`, wayland-protocols `1.47` (fallback)
 - **Geometry & Assets**: cgltf `v1.15`, meshoptimizer `v1.3` (including `clusterlod.h`), stb (pinned commit), yyjson `0.13.0`, xxHash `v0.8.4`, AMD CMP_Core `V4.6.0` (offline cooker only)
 - **Simulation, Input & Scripting**: Jolt Physics `v5.7.0`, ozz-animation `0.17.0`, Luau `0.748`, SDL_GameControllerDB (pinned commit)
-- **Audio**: Steam Audio `4.8.1` (DSP sources only), PFFFT (pinned commit)
+- **Audio**: Steam Audio `4.8.1` (DSP sources only), PFFFT (pinned commit), libopus `1.6.1`, dr_wav `0.14.6` (cooker)
 - **Text & UI**: HarfBuzz `15.2.0`, SheenBidi `v3.0.0`, libunibreak `8.0.1`, msdfgen `v1.13.1` (core), Dear ImGui `v1.93.1` (debug overlay, not in release builds)
 - **Testing & Profiling**: doctest `v2.5.3`, optional Tracy `v0.15.0` (`profile` preset)
 

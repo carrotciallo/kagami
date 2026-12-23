@@ -110,6 +110,10 @@ function tick(self)
     s.values[1] = heading
     s.values[2] = s.values[2] + 1
     kagami.set(self, "ScriptState", s)
+    if s.values[2] % 60 == 0 then
+        kagami.set(self, "AudioSource", { time = 0, pitch = 1 + s.values[1] % 1 })
+        kagami.play_sound("00000000-0000-0000-0000-000000000001", { position = t.position })
+    end
 end
 )"});
         runtime::Script paddle;
@@ -120,6 +124,7 @@ end
                                                            .halfExtents = {1.0F, 0.3F, 0.3F}},
                            .script = paddle,
                            .scriptState = runtime::ScriptState{},
+                           .audioSource = runtime::AudioSource{},
                            .transform = {.position = {0.0, 0.3, -4.0}}});
         for (int i = 0; i < 24; ++i) {
             debris_.push_back(apply(*world_, body(above())));

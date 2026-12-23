@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "environment.hpp"
+#include "mixer_fixture.hpp"
 
 #include <kagami/audio/mixer.hpp>
 #include <kagami/platform/audio_output.hpp>
-#include <kagami/platform/system.hpp>
 
 #include <doctest/doctest.h>
 
@@ -32,7 +32,7 @@ void playScene(audio::Mixer& mixer, const platform::AudioOutput& output, std::ui
         sample = static_cast<std::int16_t>(state >> 18U);
     }
     const auto sound = std::make_shared<const audio::Sound>(
-        audio::Sound{.channels = 1, .samples = std::move(samples)});
+        audio::Sound{.frames = audio::kSampleRate, .data = std::move(samples)});
     const std::vector<float> response(audio::kSampleRate / 2, 0.0005F);
     REQUIRE(mixer.setReverb(response, response));
     std::vector<audio::VoiceId> voices;
@@ -59,14 +59,6 @@ void playScene(audio::Mixer& mixer, const platform::AudioOutput& output, std::ui
             " underruns");
 }
 
-[[nodiscard]] audio::Mixer makeMixer() {
-    const auto hrtf = platform::readFile(KAGAMI_DEFAULT_HRTF);
-    REQUIRE(hrtf.has_value());
-    auto mixer = audio::Mixer::create(*hrtf);
-    REQUIRE(mixer.has_value());
-    return std::move(*mixer);
-}
-
 } // namespace
 
 TEST_CASE("audio output: the null output keeps the pace of the clock until it is destroyed") {
@@ -87,7 +79,7 @@ TEST_CASE("audio output: the null output keeps the pace of the clock until it is
 }
 
 TEST_CASE("audio gate A-underrun: the mixer keeps up with the null output") {
-    audio::Mixer mixer = makeMixer();
+    audio::Mixer mixer = audio::test::makeMixer();
     const platform::AudioOutput output({.device = false},
                                        [&](std::span<float> frames) { mixer.render(frames); });
     playScene(mixer, output, 4, 1.0F, 2s);
@@ -98,7 +90,7 @@ TEST_CASE("audio gate A-underrun: the mixer keeps up with the null output") {
 // Audible, though barely. KAGAMI_SOAK_SECONDS shortens it.
 TEST_CASE("audio soak: 64 voices on the real device" * doctest::skip()) {
     const std::string seconds = kagami::test::environmentValue("KAGAMI_SOAK_SECONDS");
-    audio::Mixer mixer = makeMixer();
+    audio::Mixer mixer = audio::test::makeMixer();
     const platform::AudioOutput output({}, [&](std::span<float> frames) { mixer.render(frames); });
     playScene(mixer, output, audio::kMaxVoices, 0.001F,
               std::chrono::seconds(seconds.empty() ? 1800 : std::stoi(seconds)));
