@@ -257,6 +257,11 @@ TEST_CASE("B6: the AccelerationStructures budget keeps BLAS LOD0 of the nearer m
           doctest::test_suite("gpu-streaming")) {
     const CookedSphere sphere = cookSphere();
     constexpr auto kCategory = rhi::MemoryCategory::AccelerationStructures;
+    struct Run {
+        std::uint32_t evicted = 0;
+        /// What a LOD0 not built yet asks for, which is its size before compaction.
+        std::uint64_t builtBytes = 0;
+    };
     // Two spheres that both want LOD0 in the TLAS, rendered until builds and compactions settle.
     const auto run = [&](const RendererFixture& f, const std::array<renderer::MeshId, 2>& meshes,
                          renderer::MaterialId grey, std::size_t nearer, std::uint64_t budget) {
@@ -264,38 +269,46 @@ TEST_CASE("B6: the AccelerationStructures budget keeps BLAS LOD0 of the nearer m
                                    instanceAt(meshes.at(1 - nearer), grey, {1.1, 0.0, -2.0}, 2)};
         renderer::FrameDesc frame = frameOf(instances, 3.0);
         frame.rtLodPixels = 0.0F;
-        std::uint32_t evicted = 0;
+        Run result;
         for (std::uint32_t i = 0; i < 40; ++i) {
             unwrap(f.device->beginFrame(), "beginFrame");
             frame.frameIndex = i;
             frame.resetHistory = i == 0;
             unwrap(f.renderer->renderFrame(frame, {.extent = kExtent}), "renderFrame");
             (void)serve(f, sphere);
-            evicted += f.renderer->stats().accelerationStructures.evicted;
+            const renderer::GpuStats::Residency stats = f.renderer->stats().accelerationStructures;
+            result.evicted += stats.evicted;
+            if (result.builtBytes == 0 && stats.missing > 0) {
+                result.builtBytes = (stats.wantedBytes - stats.residentBytes) / stats.missing;
+            }
             CHECK(usedBytes(*f.device, kCategory) <= budget);
         }
-        return evicted;
+        return result;
     };
     auto budgets = rhi::kDefaultMemoryBudgets;
     std::uint64_t& budget = budgets.at(static_cast<std::size_t>(kCategory));
     {
         const RendererFixture f({.memoryBudgets = budgets});
         const std::array meshes{addSphere(f, sphere, true), addSphere(f, sphere, true)};
-        CHECK(run(f, meshes, addGrey(f), 0, budget) == 0);
+        const Run whole = run(f, meshes, addGrey(f), 0, budget);
+        CHECK(whole.evicted == 0);
         const renderer::GpuStats stats = f.renderer->stats();
         CHECK(stats.accelerationStructures.missing == 0);
         REQUIRE(stats.blasLods == std::vector<std::uint8_t>{0, 0});
-        // Both LOD0 are resident. After the headroom (1/8), leave room for one and most of an
-        // uncompacted LOD1.
+        // Both LOD0 are resident. After the headroom (1/8), leave room for one compacted LOD0 and
+        // most of one as built, so that neither mesh can keep or refine to LOD0 beside the other.
+        // Drivers differ in how much compaction saves, and the build needs its full size.
         const std::uint64_t lod0 = stats.accelerationStructures.residentBytes / 2;
-        budget = (usedBytes(*f.device, kCategory) - (lod0 / 16)) * 8 / 7;
+        REQUIRE(whole.builtBytes >= lod0);
+        budget = (usedBytes(*f.device, kCategory) - lod0 + whole.builtBytes - (lod0 / 16)) * 8 / 7;
+        MESSAGE("LOD0 takes " << whole.builtBytes << " bytes as built, " << lod0 << " compacted");
     }
     const RendererFixture f({.memoryBudgets = budgets});
     const renderer::MaterialId grey = addGrey(f);
     const std::array meshes{addSphere(f, sphere, true), addSphere(f, sphere, true)};
     for (const std::size_t nearer : {std::size_t{0}, std::size_t{1}}) {
         CAPTURE(nearer);
-        const std::uint32_t evicted = run(f, meshes, grey, nearer, budget);
+        const std::uint32_t evicted = run(f, meshes, grey, nearer, budget).evicted;
         CHECK((evicted > 0) == (nearer == 1));
         const renderer::GpuStats stats = f.renderer->stats();
         CHECK(stats.accelerationStructures.missing == 1);
