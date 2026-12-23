@@ -7,6 +7,7 @@
 #include "cook_ies.hpp"
 #include "cook_mesh.hpp"
 #include "cook_procmesh.hpp"
+#include "cook_scene.hpp"
 #include "cook_toon.hpp"
 #include "cooker.hpp"
 #include "ingest_gltf.hpp"
@@ -541,55 +542,18 @@ cookModel(Output& out, const Guid& guid, std::vector<runtime::cooked::Material> 
     if (!registry) {
         return std::unexpected(registry.error());
     }
-    std::vector<Guid> dependencies;
-    registry->each<runtime::Model>([&dependencies](runtime::Entity, const runtime::Model& model) {
-        dependencies.push_back(model.asset);
-    });
-    registry->each<runtime::Light>([&dependencies](runtime::Entity, const runtime::Light& light) {
-        for (const Guid& guid : {light.ies, light.gobo}) {
-            if (!guid.isNull()) {
-                dependencies.push_back(guid);
-            }
-        }
-    });
-    registry->each<runtime::ParticleEmitter>(
-        [&dependencies](runtime::Entity, const runtime::ParticleEmitter& emitter) {
-            if (!emitter.texture.isNull()) {
-                dependencies.push_back(emitter.texture);
-            }
-        });
-    registry->each<runtime::AudioSource>(
-        [&dependencies](runtime::Entity, const runtime::AudioSource& audio) {
-            if (!audio.sound.isNull()) {
-                dependencies.push_back(audio.sound);
-            }
-        });
-    registry->each<runtime::Decal>([&dependencies](runtime::Entity, const runtime::Decal& decal) {
-        for (const Guid& guid : {decal.texture, decal.normalTexture}) {
-            if (!guid.isNull()) {
-                dependencies.push_back(guid);
-            }
-        }
-    });
-    registry->each<runtime::RigidBody>(
-        [&dependencies](runtime::Entity, const runtime::RigidBody& body) {
-            for (const Guid& guid : {body.collider, body.material}) {
-                if (!guid.isNull()) {
-                    dependencies.push_back(guid);
-                }
-            }
-        });
-    registry->each<runtime::Script>(
-        [&dependencies](runtime::Entity, const runtime::Script& script) {
-            const std::string_view name(script.name.data(), script.name.size());
-            if (const auto guid = parseGuid(name.substr(0, name.find('\0')))) {
-                dependencies.push_back(*guid);
-            }
-        });
-    std::ranges::sort(dependencies);
-    dependencies.erase(std::ranges::unique(dependencies).begin(), dependencies.end());
+    registry->resource<runtime::Level>() = {}; // Set by whoever loads the scene.
+    const auto meta = parseJson(source.meta, source.path.string());
+    if (!meta) {
+        return std::unexpected(meta.error());
+    }
+    auto dependencies =
+        sceneDependencies(*registry, yyjson_doc_get_root(meta->get()), source.path.string());
+    if (!dependencies) {
+        return std::unexpected(dependencies.error());
+    }
     return out.add(source.guid, {}, AssetType::Scene, runtime::writeCookedScene(*registry),
-                   std::move(dependencies));
+                   std::move(*dependencies));
 }
 
 /// A WAV file; the "sound" object of its meta may choose the "format" (docs/audio.md §6).
@@ -630,7 +594,7 @@ Result<Source> loadSource(const CookOptions& options, const std::filesystem::pat
     }
     Members m(yyjson_doc_get_root(doc->get()), metaPath.string(),
               {"guid", "role", "source", "toon", "subsurface", "collision", "animation", "head",
-               "sound", "acoustic"});
+               "sound", "acoustic", "preload"});
     const std::optional<Guid> guid = parseGuid(m.text("guid"));
     const std::string_view roleName = m.text("role");
     const std::string_view named = m.text("source");
@@ -677,6 +641,11 @@ Result<Source> loadSource(const CookOptions& options, const std::filesystem::pat
         return makeError(
             ErrorCode::InvalidArgument,
             std::format(R"({}: "sound" applies to WAV files only)", metaPath.string()));
+    }
+    if (yyjson_obj_get(yyjson_doc_get_root(doc->get()), "preload") != nullptr &&
+        kind != SourceKind::Scene) {
+        return makeError(ErrorCode::InvalidArgument,
+                         std::format(R"({}: "preload" applies to scenes only)", metaPath.string()));
     }
     auto bytes = platform::readFile(*path);
     if (!bytes) {

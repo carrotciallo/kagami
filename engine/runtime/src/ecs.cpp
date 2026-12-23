@@ -168,6 +168,10 @@ Entity Registry::create(ComponentMask components) {
     return entity;
 }
 
+void Registry::sortFree() {
+    std::ranges::sort(freeList_, std::greater{});
+}
+
 Entity Registry::upcoming(std::uint32_t count) const noexcept {
     const std::size_t free = freeList_.size();
     if (count < free) {

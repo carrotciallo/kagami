@@ -48,6 +48,7 @@ inline constexpr std::string_view kBodyOrCharacter =
 [[nodiscard]] Result<void> validateCharacterInput(const CharacterInput& input);
 /// Fails when the world has no room for that many more bodies, those of characters included, and
 /// characters.
+[[nodiscard]] Result<void> validatePhysicsSize(std::size_t bodies, std::size_t characters);
 [[nodiscard]] Result<void> validateRoom(const EntityPhysics& physics, std::size_t bodies,
                                         std::size_t characters);
 

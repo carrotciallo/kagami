@@ -52,6 +52,7 @@ struct SpawnEntity {
     std::optional<Joint> joint; ///< Between entities that exist already.
     std::optional<Animator> animator;
     std::optional<AudioSource> audioSource;
+    std::optional<Persistent> persistent; ///< Its key is not 0 and new to the world.
     Transform transform;
 };
 struct RemoveEntity {
@@ -137,10 +138,35 @@ struct SendMessage {
     double value = 0.0;
     double delay = 0.0; ///< Seconds, in [0, 3600].
 };
-using Command =
-    std::variant<SpawnEntity, RemoveEntity, SetTransform, SetLight, SetCamera, SetRigidBody,
-                 SetCharacterInput, SetActionState, SetScript, SetUiValue, CallUiScript, SetJoint,
-                 SetCharacter, SetAnimator, SetAudioSource, SpawnPrefab, SendMessage>;
+/// Replaces the world by the scene `scene`, which becomes the resource Level: removes every entity
+/// but `keep`, with the messages to them, creates those of the scene in its order and takes its
+/// resources (docs/gameplay.md §5). A failure changes nothing. The result names the first of the
+/// scene.
+struct LoadLevel {
+    Guid scene;
+    std::vector<Entity> keep;
+};
+/// The state of an entity with a Persistent component; what it lacked stays empty.
+struct SavedEntity {
+    std::uint32_t key = 0;
+    std::optional<Transform> transform;
+    std::optional<ScriptState> state;
+};
+/// A saved game in one level.
+struct SavedState {
+    Guid level;
+    std::vector<SavedEntity> entities;  ///< By key.
+    std::vector<std::uint32_t> removed; ///< Keys of the level that are gone, ascending.
+};
+/// Puts the entities of a saved game back, in its level: places them at rest, sets their
+/// ScriptState and removes those that were gone. Skips keys that the level does not have.
+struct RestoreState {
+    SavedState state;
+};
+using Command = std::variant<SpawnEntity, RemoveEntity, SetTransform, SetLight, SetCamera,
+                             SetRigidBody, SetCharacterInput, SetActionState, SetScript, SetUiValue,
+                             CallUiScript, SetJoint, SetCharacter, SetAnimator, SetAudioSource,
+                             SpawnPrefab, SendMessage, LoadLevel, RestoreState>;
 
 struct JournalEntry {
     std::uint64_t tick = 0; ///< Applied before simulating this tick.
@@ -242,7 +268,6 @@ void translateScene(Registry& registry, const Vec3d& offset);
 /// independent of entity indices (runtime/src/physics_sync.hpp).
 struct EntityPhysics {
     physics::World world;
-    /// Null: components cannot name cooked assets.
     SimulationLibrary* library = nullptr;          ///< Null: components cannot name cooked assets.
     std::vector<physics::BodyId> bodyOf;           ///< By entity index, with characters.
     std::vector<physics::CharacterId> characterOf; ///< By entity index; invalid when none.
@@ -326,7 +351,8 @@ public:
     void setPaused(bool paused) noexcept { paused_ = paused; }
     [[nodiscard]] bool ticking() const noexcept { return !paused_ && !snapshot_.has_value(); }
 
-    /// Adds wall time and runs the due ticks (none while paused). Returns the tick count.
+    /// Adds wall time and runs the due ticks (none while paused), up to one whose scripts ask for
+    /// a level. Returns the tick count.
     std::uint32_t advance(std::uint64_t elapsedNanoseconds);
     /// Runs one simulation tick unconditionally.
     void tick();
@@ -348,6 +374,14 @@ public:
         return std::exchange(soundEvents_, {});
     }
     static constexpr std::size_t kMaxSoundEvents = 256;
+
+    /// The level that a script asked for with kagami.load_level since the last call, the latest
+    /// one, with those of its `keep` that are still alive. The application answers with LoadLevel,
+    /// when AssetLibrary::preload() is done. Not part of the simulation state.
+    [[nodiscard]] std::optional<LoadLevel> takeLevelRequest();
+
+    /// The saved game of the loaded level. Fails without one.
+    [[nodiscard]] Result<SavedState> saveState() const;
 
     /// The action input ticks currently read (SetActionState).
     [[nodiscard]] const ActionState& actions() const noexcept { return actions_; }
@@ -381,8 +415,10 @@ private:
 
     [[nodiscard]] Result<CommandResult> execute(const Command& command);
     [[nodiscard]] Result<CommandResult> setScript(const SetScript& command);
+    [[nodiscard]] Result<CommandResult> spawn(const SpawnEntity& command);
     [[nodiscard]] Result<CommandResult> spawn(const SpawnPrefab& command);
     [[nodiscard]] Result<CommandResult> send(const SendMessage& command);
+    [[nodiscard]] Result<CommandResult> load(const LoadLevel& command);
     /// What scripts read and change, for one tick or call.
     [[nodiscard]] ScriptWorld scriptWorld() noexcept;
 
@@ -398,6 +434,7 @@ private:
     std::vector<ScriptError> scriptErrors_;
     std::vector<SoundEvent> soundEvents_{SoundRewind{}};
     std::vector<Message> messages_; ///< By tick, then in the order of sending.
+    std::optional<LoadLevel> levelRequest_;
     Schedule schedule_;
     JobSystem* jobs_;
     FixedStepClock clock_{kTicksPerSecond};

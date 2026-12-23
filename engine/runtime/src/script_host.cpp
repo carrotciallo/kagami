@@ -320,6 +320,7 @@ void ScriptHost::beginHandler(Entity entity) {
     removals_.clear();
     messages_.clear();
     sends_ = 0;
+    level_.reset();
     steps_ = 0;
     self_ = entity;
     std::uint64_t seed = world_->tick ^ (entity.packed() * 0x9E3779B97F4A7C15ULL);
@@ -364,6 +365,9 @@ void ScriptHost::commitHandler() {
         if (world.registry->alive(entity)) { // Else removed twice.
             removeEntity(*world.registry, *world.physics, *world.messages, entity);
         }
+    }
+    if (level_) {
+        *world.level = std::move(level_);
     }
     for (const SoundStart& sound : sounds_) {
         if (world.sounds->size() == World::kMaxSoundEvents) {

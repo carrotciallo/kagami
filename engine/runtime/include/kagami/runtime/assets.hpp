@@ -91,6 +91,13 @@ struct LightProfileAsset {
     float solidAngle = 0.0F; ///< Integral of the normalized profile, steradians.
 };
 
+/// How far AssetLibrary::preload() is, in assets.
+struct LoadProgress {
+    std::size_t loaded = 0;
+    std::size_t total = 0;
+    [[nodiscard]] bool done() const noexcept { return loaded == total; }
+};
+
 class AssetLibrary {
 public:
     /// An empty library without cooked content (procedural meshes only).
@@ -115,6 +122,10 @@ public:
     /// call. Call it between the ticks and FrameBuilder::build().
     [[nodiscard]] Result<void> loadPrefabs(renderer::Renderer& renderer,
                                            const SimulationLibrary& library);
+    /// Makes what loadScene() would need resident, for as long as `budgetSeconds` and at least one
+    /// asset per call: a loading screen calls it every frame until it is done().
+    [[nodiscard]] Result<LoadProgress> preload(renderer::Renderer& renderer, const Guid& scene,
+                                               double budgetSeconds);
     /// Frame-boundary hot reload: when the manifest changed on disk, re-uploads each resident
     /// model and standalone texture whose artifacts changed and returns how many were replaced;
     /// on failure nothing is replaced. Replaced GPU resources
@@ -154,8 +165,13 @@ public:
     [[nodiscard]] const Manifest& manifest() const noexcept { return manifest_; }
 
 private:
-    /// Makes every model, IES profile and texture that a cooked scene references resident.
-    [[nodiscard]] Result<void> loadDependencies(renderer::Renderer& renderer, const Guid& scene);
+    /// The models, IES profiles and textures that a cooked scene and the scenes among its
+    /// dependencies reference, each once.
+    [[nodiscard]] Result<std::vector<const cooked::ManifestEntry*>>
+    renderDependencies(const Guid& scene) const;
+    [[nodiscard]] bool resident(const cooked::ManifestEntry& entry) const;
+    [[nodiscard]] Result<void> loadDependency(renderer::Renderer& renderer,
+                                              const cooked::ManifestEntry& entry);
     /// Uploads a texture once per content hash; `stream` registers only its mip tail when
     /// streaming is on.
     [[nodiscard]] Result<renderer::ImageId> uploadImage(renderer::Renderer& renderer,

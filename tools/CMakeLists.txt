@@ -38,6 +38,7 @@ add_library(kagami_cooker STATIC
     cooker/cooker.cpp
     cooker/cook_asset.cpp
     cooker/cook_audio.cpp
+    cooker/cook_scene.cpp
     cooker/cook_collision.cpp
     cooker/cook_acoustic.cpp
     cooker/cook_ies.cpp

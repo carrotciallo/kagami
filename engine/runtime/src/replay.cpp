@@ -15,7 +15,7 @@ namespace kagami::runtime {
 namespace {
 
 constexpr std::uint32_t kSessionMagic = 0x4C50524BU; // "KRPL"
-constexpr std::uint32_t kSessionVersion = 16;        // 16: prefabs and messages; 15: sounds
+constexpr std::uint32_t kSessionVersion = 17;        // 17: levels; 16: prefabs and messages
 
 // --- Leaf values (components use their generated serializers) ---------------------------------
 
@@ -69,6 +69,7 @@ void writeFields(BinaryWriter& out, const SpawnEntity& c) {
     write(out, c.joint);
     write(out, c.animator);
     write(out, c.audioSource);
+    write(out, c.persistent);
     write(out, c.transform);
 }
 void readFields(BinaryReader& in, SpawnEntity& c) {
@@ -85,6 +86,7 @@ void readFields(BinaryReader& in, SpawnEntity& c) {
     read(in, c.joint);
     read(in, c.animator);
     read(in, c.audioSource);
+    read(in, c.persistent);
     read(in, c.transform);
 }
 void writeFields(BinaryWriter& out, const RemoveEntity& c) {
@@ -267,6 +269,59 @@ void readFields(BinaryReader& in, SendMessage& c) {
     c.name = in.string();
     c.value = in.f64();
     c.delay = in.f64();
+}
+
+void write(BinaryWriter& out, std::uint32_t value) {
+    out.u32(value);
+}
+void read(BinaryReader& in, std::uint32_t& value) {
+    value = in.u32();
+}
+void write(BinaryWriter& out, const SavedEntity& saved) {
+    out.u32(saved.key);
+    write(out, saved.transform);
+    write(out, saved.state);
+}
+void read(BinaryReader& in, SavedEntity& saved) {
+    saved.key = in.u32();
+    read(in, saved.transform);
+    read(in, saved.state);
+}
+
+/// A `u32` count, then the elements.
+template <typename T>
+void writeList(BinaryWriter& out, const std::vector<T>& list) {
+    out.u32(static_cast<std::uint32_t>(list.size()));
+    for (const T& element : list) {
+        write(out, element);
+    }
+}
+template <typename T>
+void readList(BinaryReader& in, std::vector<T>& list) {
+    const std::uint32_t count = in.u32();
+    for (std::uint32_t i = 0; i < count && in.ok(); ++i) {
+        read(in, list.emplace_back());
+    }
+}
+
+void writeFields(BinaryWriter& out, const LoadLevel& c) {
+    write(out, c.scene);
+    writeList(out, c.keep);
+}
+void readFields(BinaryReader& in, LoadLevel& c) {
+    read(in, c.scene);
+    readList(in, c.keep);
+}
+
+void writeFields(BinaryWriter& out, const RestoreState& c) {
+    write(out, c.state.level);
+    writeList(out, c.state.entities);
+    writeList(out, c.state.removed);
+}
+void readFields(BinaryReader& in, RestoreState& c) {
+    read(in, c.state.level);
+    readList(in, c.state.entities);
+    readList(in, c.state.removed);
 }
 
 void write(BinaryWriter& out, const Command& command) {

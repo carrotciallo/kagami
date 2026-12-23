@@ -210,6 +210,21 @@ Result<void> validateLoaded(const Registry& registry) {
     if (decalCount(registry) > kMaxDecals) {
         return makeError(ErrorCode::InvalidArgument, "a world holds at most 64 decals");
     }
+    std::vector<std::uint32_t> keys;
+    registry.each<const Persistent>(
+        [&keys](Entity, const Persistent& persistent) { keys.push_back(persistent.key); });
+    return validateKeys(std::move(keys));
+}
+
+Result<void> validateKeys(std::vector<std::uint32_t> keys) {
+    std::ranges::sort(keys);
+    if (!keys.empty() && keys.front() == 0) {
+        return makeError(ErrorCode::InvalidArgument, "the key of a Persistent component is not 0");
+    }
+    if (const auto twice = std::ranges::adjacent_find(keys); twice != keys.end()) {
+        return makeError(ErrorCode::InvalidArgument,
+                         std::format("two entities have the Persistent key {}", *twice));
+    }
     return {};
 }
 

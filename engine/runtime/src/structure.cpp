@@ -84,16 +84,32 @@ PrefabLoad& PrefabLoad::operator+=(const PrefabLoad& other) noexcept {
     return *this;
 }
 
-PrefabLoad loadOf(const Registry& prefab) {
-    PrefabLoad load{.entities = prefab.size(), .decals = decalCount(prefab)};
-    for (const Entity entity : prefab.entities()) {
-        const std::size_t character = prefab.get<Character>(entity) != nullptr ? 1 : 0;
+PrefabLoad loadOf(const Registry& registry, std::span<const Entity> entities) {
+    PrefabLoad load{.entities = entities.size()};
+    for (const Entity entity : entities) {
+        const std::size_t character = registry.get<Character>(entity) != nullptr ? 1U : 0U;
         load.characters += character;
-        load.bodies += character + (prefab.get<RigidBody>(entity) != nullptr ? 1 : 0);
-        const auto* light = prefab.get<Light>(entity);
+        load.bodies += character + (registry.get<RigidBody>(entity) != nullptr ? 1 : 0);
+        load.decals += registry.get<Decal>(entity) != nullptr ? 1U : 0U;
+        const auto* light = registry.get<Light>(entity);
         load.suns += light != nullptr && light->kind == LightKind::Sun ? 1 : 0;
     }
     return load;
+}
+
+PrefabLoad loadOf(const Registry& prefab) {
+    return loadOf(prefab, std::ranges::to<std::vector>(prefab.entities()));
+}
+
+Result<void> validateLights(const PrefabLoad& load) {
+    if (load.suns > 1) {
+        return makeError(ErrorCode::InvalidArgument, "a world holds at most one Sun light");
+    }
+    if (load.decals > kMaxDecals) {
+        return makeError(ErrorCode::InvalidArgument,
+                         std::format("a world holds at most {} decals", kMaxDecals));
+    }
+    return {};
 }
 
 Result<void> validateSpawn(const Registry& registry, const EntityPhysics& physics,
@@ -111,6 +127,13 @@ Result<void> validateSpawn(const Registry& registry, const EntityPhysics& physic
         !std::ranges::all_of(spawn.state->values, [](double v) { return std::isfinite(v); })) {
         return makeError(ErrorCode::InvalidArgument, "ScriptState values must be finite");
     }
+    bool persistent = false;
+    prefab.each<const Persistent>([&persistent](Entity, const Persistent&) { persistent = true; });
+    if (persistent) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "a prefab with a Persistent component loads only as a level: every copy "
+                         "would have its key");
+    }
     PrefabLoad load = loadOf(prefab);
     if (load.suns != 0) {
         load.suns +=
@@ -119,13 +142,12 @@ Result<void> validateSpawn(const Registry& registry, const EntityPhysics& physic
                 return light != nullptr && light->kind == LightKind::Sun;
             }));
     }
-    load += pending;
-    if (load.suns > 1) {
-        return makeError(ErrorCode::InvalidArgument, "a world holds at most one Sun light");
+    if (load.decals != 0) {
+        load.decals += decalCount(registry);
     }
-    if (load.decals != 0 && load.decals + decalCount(registry) > kMaxDecals) {
-        return makeError(ErrorCode::InvalidArgument,
-                         std::format("a world holds at most {} decals", kMaxDecals));
+    load += pending;
+    if (auto valid = validateLights(load); !valid) {
+        return valid;
     }
     if (registry.size() + load.entities > kMaxEntities) {
         return makeError(ErrorCode::OutOfMemory,

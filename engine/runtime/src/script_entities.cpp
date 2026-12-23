@@ -23,6 +23,7 @@ namespace kagami::runtime {
 namespace {
 
 constexpr std::size_t kMaxSpawns = 64; ///< Per handler.
+constexpr int kMaxKept = 64;           ///< Entities that outlive a level.
 /// Entities per safepoint of a walk over the world.
 constexpr std::size_t kEntitiesPerStep = 16;
 
@@ -215,6 +216,34 @@ int ScriptHost::luaCancel(lua_State* state) {
     Cancel cancel{.to = entityArgument(state, 1), .name = textArgument(state, 2)};
     charge(state, 1 + ((host.world_->messages->size() + host.sends_) / kEntitiesPerStep));
     host.messages_.emplace_back(std::move(cancel));
+    return 0;
+}
+
+int ScriptHost::luaLoadLevel(lua_State* state) {
+    ScriptHost& host = hostOf(state);
+    const ScriptWorld& world = *host.world_;
+    const std::optional<Guid> guid = parseGuid(luaL_checkstring(state, 1));
+    if (!guid || world.physics->library == nullptr || !world.physics->library->isScene(*guid)) {
+        luaL_error(state, "a level is named by the GUID of a cooked scene");
+    }
+    LoadLevel level{.scene = *guid};
+    if (!lua_isnoneornil(state, 2)) {
+        readMembers(state, 2, "level options are a table", [&](std::string_view key, int value) {
+            if (key != "keep" || !lua_istable(state, value) ||
+                lua_objlen(state, value) > kMaxKept) {
+                luaL_error(state, "a level has keep, a list of at most %d entities", kMaxKept);
+            }
+            for (int i = 1; i <= lua_objlen(state, value); ++i) {
+                lua_rawgeti(state, value, i);
+                level.keep.push_back(entityArgument(state, lua_gettop(state)));
+                lua_pop(state, 1);
+                if (!world.registry->alive(level.keep.back())) {
+                    luaL_error(state, "no entity with that id");
+                }
+            }
+        });
+    }
+    host.level_ = std::move(level);
     return 0;
 }
 

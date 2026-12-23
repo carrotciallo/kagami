@@ -26,7 +26,7 @@
 namespace kagami::runtime {
 
 /// Schema version for runtime records.
-inline constexpr std::uint32_t kSchemaVersion = 19U;
+inline constexpr std::uint32_t kSchemaVersion = 20U;
 
 /// Light::kind; lights emit along their local -Z, rect lights span local X/Y.
 // NOLINTNEXTLINE(performance-enum-size): schema enums are 4-byte fields
@@ -749,6 +749,23 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] AudioSource
     { const std::uint32_t raw = in.u32(); if (raw >= 2U) { in.fail(); } else { value.playback = static_cast<Playback>(raw); } }
 }
 
+/// Transform and ScriptState of the entity belong to a saved game (docs/gameplay.md §5).
+struct Persistent {
+    std::uint32_t key{0U}; ///< Names the entity in saved games; not 0 and unique in the world.
+};
+
+static_assert(std::is_trivially_copyable_v<Persistent> && std::is_standard_layout_v<Persistent>);
+static_assert(sizeof(Persistent) == 4 && alignof(Persistent) == 4);
+static_assert(offsetof(Persistent, key) == 0);
+
+inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const Persistent& value) {
+    out.u32(value.key);
+}
+
+inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] Persistent& value) {
+    value.key = in.u32();
+}
+
 /// The viewer.
 struct Camera {
     Vec3d position{Vec3d{0.0, 0.0, 0.0}};
@@ -852,6 +869,23 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] Fog& value)
     value.heightFalloff = in.f32();
     value.albedo.x = in.f32(); value.albedo.y = in.f32(); value.albedo.z = in.f32();
     value.g = in.f32();
+}
+
+/// The loaded level (docs/gameplay.md §5). Set by loading; the value in a scene file does not count.
+struct Level {
+    Guid scene{}; ///< Manifest GUID of the scene, or null.
+};
+
+static_assert(std::is_trivially_copyable_v<Level> && std::is_standard_layout_v<Level>);
+static_assert(sizeof(Level) == 16 && alignof(Level) == 8);
+static_assert(offsetof(Level, scene) == 0);
+
+inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const Level& value) {
+    out.u64(value.scene.high); out.u64(value.scene.low);
+}
+
+inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] Level& value) {
+    value.scene.high = in.u64(); value.scene.low = in.u64();
 }
 
 namespace reflection {
@@ -1105,6 +1139,11 @@ inline constexpr std::array<reflect::FieldInfo, 8> kAudioSourceFields{{
 }};
 inline constexpr reflect::TypeInfo kAudioSourceInfo{.name = "AudioSource", .size = 48, .alignment = 8, .fields = kAudioSourceFields};
 
+inline constexpr std::array<reflect::FieldInfo, 1> kPersistentFields{{
+    {.name = "key", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kPersistentInfo{.name = "Persistent", .size = 4, .alignment = 4, .fields = kPersistentFields};
+
 inline constexpr std::array<reflect::FieldInfo, 11> kCameraFields{{
     {.name = "position", .kind = reflect::FieldKind::Double3, .offset = 0, .size = 24, .count = 0},
     {.name = "rotation", .kind = reflect::FieldKind::Quat, .offset = 24, .size = 16, .count = 0},
@@ -1134,8 +1173,13 @@ inline constexpr std::array<reflect::FieldInfo, 4> kFogFields{{
 }};
 inline constexpr reflect::TypeInfo kFogInfo{.name = "Fog", .size = 24, .alignment = 4, .fields = kFogFields};
 
+inline constexpr std::array<reflect::FieldInfo, 1> kLevelFields{{
+    {.name = "scene", .kind = reflect::FieldKind::Guid, .offset = 0, .size = 16, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kLevelInfo{.name = "Level", .size = 16, .alignment = 8, .fields = kLevelFields};
+
 /// Every struct of engine/runtime/schema/components.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 19> kComponentsTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 21> kComponentsTypes{{
     &kNameInfo,
     &kTransformInfo,
     &kPreviousTransformInfo,
@@ -1152,14 +1196,16 @@ inline constexpr std::array<const reflect::TypeInfo*, 19> kComponentsTypes{{
     &kJointInfo,
     &kAnimatorInfo,
     &kAudioSourceInfo,
+    &kPersistentInfo,
     &kCameraInfo,
     &kEnvironmentInfo,
     &kFogInfo,
+    &kLevelInfo,
 }};
 
 } // namespace reflection
 
-inline constexpr std::array<reflect::TypeOps, 16> kComponents{{
+inline constexpr std::array<reflect::TypeOps, 17> kComponents{{
     {.info = &reflection::kNameInfo,
      .construct = [](void* target) { new (target) Name{}; },
      .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const Name*>(value)); },
@@ -1224,6 +1270,10 @@ inline constexpr std::array<reflect::TypeOps, 16> kComponents{{
      .construct = [](void* target) { new (target) AudioSource{}; },
      .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const AudioSource*>(value)); },
      .read = [](BinaryReader& in, void* value) { read(in, *static_cast<AudioSource*>(value)); }},
+    {.info = &reflection::kPersistentInfo,
+     .construct = [](void* target) { new (target) Persistent{}; },
+     .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const Persistent*>(value)); },
+     .read = [](BinaryReader& in, void* value) { read(in, *static_cast<Persistent*>(value)); }},
 }};
 
 template <>
@@ -1258,8 +1308,10 @@ template <>
 inline constexpr std::uint32_t kComponentId<Animator> = 14;
 template <>
 inline constexpr std::uint32_t kComponentId<AudioSource> = 15;
+template <>
+inline constexpr std::uint32_t kComponentId<Persistent> = 16;
 
-inline constexpr std::array<reflect::TypeOps, 3> kResources{{
+inline constexpr std::array<reflect::TypeOps, 4> kResources{{
     {.info = &reflection::kCameraInfo,
      .construct = [](void* target) { new (target) Camera{}; },
      .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const Camera*>(value)); },
@@ -1272,6 +1324,10 @@ inline constexpr std::array<reflect::TypeOps, 3> kResources{{
      .construct = [](void* target) { new (target) Fog{}; },
      .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const Fog*>(value)); },
      .read = [](BinaryReader& in, void* value) { read(in, *static_cast<Fog*>(value)); }},
+    {.info = &reflection::kLevelInfo,
+     .construct = [](void* target) { new (target) Level{}; },
+     .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const Level*>(value)); },
+     .read = [](BinaryReader& in, void* value) { read(in, *static_cast<Level*>(value)); }},
 }};
 
 template <>
@@ -1280,5 +1336,7 @@ template <>
 inline constexpr std::uint32_t kResourceId<Environment> = 1;
 template <>
 inline constexpr std::uint32_t kResourceId<Fog> = 2;
+template <>
+inline constexpr std::uint32_t kResourceId<Level> = 3;
 
 } // namespace kagami::runtime

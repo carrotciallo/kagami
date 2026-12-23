@@ -7,6 +7,9 @@
 #include <kagami/runtime/components.hpp>
 #include <kagami/runtime/ecs.hpp>
 
+#include <cstdint>
+#include <vector>
+
 namespace kagami::runtime {
 
 /// A placement within physics::kMaxCoordinate with positive scale; the rotation is renormalized.
@@ -43,6 +46,8 @@ inline constexpr float kMaxSoundGain = 16.0F;
 inline constexpr float kMinSoundDistance = 0.01F;
 inline constexpr float kMaxSoundDistance = 1.0e4F;
 [[nodiscard]] Result<void> validateAudioSource(const AudioSource& source);
+/// Keys are not 0, and no two of `keys` are equal.
+[[nodiscard]] Result<void> validateKeys(std::vector<std::uint32_t> keys);
 /// The scene boundary validates resources this way: Fog has no command of its own.
 [[nodiscard]] Result<void> validateFog(const Fog& fog);
 

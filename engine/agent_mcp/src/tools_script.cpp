@@ -11,9 +11,9 @@
 namespace kagami::agent_mcp {
 namespace {
 
-/// The scene that a string names: the GUID of a prefab, or its unique name in the manifest.
-[[nodiscard]] std::optional<Guid> prefabNamed(const runtime::Manifest& manifest,
-                                              std::string_view text) {
+/// The scene that a string names: its GUID, or its unique name in the manifest.
+[[nodiscard]] std::optional<Guid> sceneNamed(const runtime::Manifest& manifest,
+                                             std::string_view text) {
     if (const auto guid = parseGuid(text)) {
         return guid;
     }
@@ -83,7 +83,7 @@ ToolOutput Session::scriptErrors() const {
 
 ToolOutput Session::spawnPrefab(const ToolCall& call) {
     const auto text = json::string(call.args, "prefab");
-    const auto prefab = text ? prefabNamed(targets_.assets->manifest(), *text) : std::nullopt;
+    const auto prefab = text ? sceneNamed(targets_.assets->manifest(), *text) : std::nullopt;
     if (!prefab) {
         return toolError("prefab must be the GUID or the unique name of one (see scene_describe)");
     }
@@ -115,6 +115,24 @@ ToolOutput Session::spawnPrefab(const ToolCall& call) {
         if (!command.state) {
             return toolError("state must be an array of at most 8 numbers");
         }
+    }
+    return idResult(apply(command));
+}
+
+ToolOutput Session::loadLevel(const ToolCall& call) {
+    const auto text = json::string(call.args, "scene");
+    const auto scene = text ? sceneNamed(targets_.assets->manifest(), *text) : std::nullopt;
+    if (!scene) {
+        return toolError("scene must be the GUID or the unique name of a prefab of scene_describe");
+    }
+    runtime::LoadLevel command{.scene = *scene};
+    yyjson_val const* keep = yyjson_obj_get(call.args, "keep");
+    for (std::size_t i = 0; i < yyjson_arr_size(keep); ++i) {
+        const auto entity = entityNamed(yyjson_arr_get(keep, i), targets_.world->registry());
+        if (!entity) {
+            return toolError(entity.error().message);
+        }
+        command.keep.push_back(*entity);
     }
     return idResult(apply(command));
 }

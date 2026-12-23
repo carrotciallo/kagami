@@ -134,35 +134,91 @@ Result<const std::string*> SimulationLibrary::script(const Guid& guid) {
 }
 
 Result<const Registry*> SimulationLibrary::prefab(const Guid& guid) {
-    if (const auto it = prefabs_.find(guid); it != prefabs_.end()) {
-        return &it->second;
+    if (!prefabs_.contains(guid)) {
+        if (auto loaded = loadPrefabs({guid}); !loaded) {
+            return std::unexpected(loaded.error());
+        }
     }
-    const auto entry = find(guid);
-    if (!entry) {
-        return std::unexpected(entry.error());
+    return &prefabs_.at(guid);
+}
+
+Result<void> SimulationLibrary::preload(const Guid& guid) {
+    std::vector<Guid> scenes;
+    return find(guid)
+        .and_then([&](const cooked::ManifestEntry* entry) { return preload(*entry, scenes); })
+        .and_then([&] { return loadPrefabs(std::move(scenes)); });
+}
+
+Result<void> SimulationLibrary::loadPrefabs(std::vector<Guid> guids) {
+    std::map<Guid, Registry> loaded; // Nothing becomes resident unless everything loads.
+    while (!guids.empty()) {
+        const Guid guid = guids.back();
+        guids.pop_back();
+        if (prefabs_.contains(guid) || loaded.contains(guid)) {
+            continue; // Scenes may preload each other.
+        }
+        const auto entry = find(guid);
+        if (!entry) {
+            return std::unexpected(entry.error());
+        }
+        auto registry = readPrefab(**entry);
+        if (!registry) {
+            return named(**entry, registry.error());
+        }
+        loaded.emplace(guid, std::move(*registry));
+        if (auto next = preload(**entry, guids); !next) {
+            return next;
+        }
     }
+    prefabs_.merge(loaded);
+    return {};
+}
+
+Result<void> SimulationLibrary::preload(const cooked::ManifestEntry& scene,
+                                        std::vector<Guid>& scenes) {
+    for (const Guid& guid : manifest_.dependenciesOf(scene)) {
+        const auto entry = find(guid);
+        if (!entry) {
+            return named(scene, entry.error());
+        }
+        if ((*entry)->type == cooked::AssetType::Scene) {
+            scenes.push_back(guid);
+        } else if ((*entry)->type == cooked::AssetType::Script) {
+            if (const auto loaded = script(guid); !loaded) {
+                return std::unexpected(loaded.error());
+            }
+        }
+    }
+    return {};
+}
+
+Result<Registry> SimulationLibrary::readPrefab(const cooked::ManifestEntry& entry) {
     auto registry =
-        readArtifact(directory_, **entry, cooked::AssetType::Scene)
+        readArtifact(directory_, entry, cooked::AssetType::Scene)
             .and_then([](const std::vector<std::byte>& bytes) { return readCookedScene(bytes); });
     if (!registry) {
-        return named(**entry, registry.error());
+        return registry;
     }
     if (registry->size() == 0) {
-        return named(**entry, {.code = ErrorCode::InvalidArgument,
-                               .message = "a prefab needs at least one entity"});
+        return makeError(ErrorCode::InvalidArgument, "a prefab needs at least one entity");
     }
     if (const auto valid = validateLoaded(*registry); !valid) {
-        return named(**entry, valid.error());
+        return std::unexpected(valid.error());
     }
     for (const Entity entity : registry->entities()) {
         if (const auto loaded = loadAssets(*registry, entity); !loaded) {
-            return named(**entry, loaded.error());
+            return std::unexpected(loaded.error());
         }
         if (auto* transform = registry->get<Transform>(entity); transform != nullptr) {
             *transform = *validated(*transform); // Normalizes the rotation.
         }
     }
-    return &prefabs_.emplace(guid, std::move(*registry)).first->second;
+    return registry;
+}
+
+bool SimulationLibrary::isScene(const Guid& guid) const {
+    const cooked::ManifestEntry* entry = manifest_.find(guid);
+    return entry != nullptr && entry->type == cooked::AssetType::Scene;
 }
 
 Result<void> SimulationLibrary::loadAssets(const Registry& prefab, Entity entity) {
