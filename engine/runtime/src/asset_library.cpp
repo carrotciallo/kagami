@@ -381,6 +381,18 @@ AssetLibrary::loadAnimation(const Guid& guid) const {
         });
 }
 
+Result<std::shared_ptr<const audio::Sound>> AssetLibrary::loadSound(const Guid& guid) const {
+    const cooked::ManifestEntry* entry = manifest_.find(guid);
+    if (entry == nullptr) {
+        return makeError(ErrorCode::NotFound, "sound not in the manifest: " + toString(guid));
+    }
+    return readArtifact(directory_, *entry, cooked::AssetType::Sound)
+        .and_then([](const std::vector<std::byte>& bytes) { return audio::readSound(bytes); })
+        .transform([](audio::Sound&& sound) {
+            return std::make_shared<const audio::Sound>(std::move(sound));
+        });
+}
+
 Result<Asset> AssetLibrary::upload(renderer::Renderer& renderer,
                                    const cooked::ManifestEntry& model) {
     auto bytes = readArtifact(directory_, model, cooked::AssetType::Model);
@@ -494,8 +506,9 @@ Result<Registry> AssetLibrary::loadScene(renderer::Renderer& renderer, const Gui
             loaded = loadImage(renderer, guid).transform([](renderer::ImageId) {});
             break;
         case cooked::AssetType::Collider:
-        case cooked::AssetType::PhysicsMaterial:
-            break; // CollisionLibrary loads them when the World is created.
+        case cooked::AssetType::PhysicsMaterial: // Loaded by CollisionLibrary with the World.
+        case cooked::AssetType::Sound:           // Loaded when something plays it.
+            break;
         case cooked::AssetType::Animation:
         case cooked::AssetType::Mesh:
         case cooked::AssetType::Scene:

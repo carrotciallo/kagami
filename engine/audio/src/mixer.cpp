@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "exchange.hpp"
 #include "limiter.hpp"
+#include "sound_reader.hpp"
 #include "spatial.hpp"
 
 #include <kagami/audio/mixer.hpp>
@@ -81,7 +82,9 @@ struct Voice {
     VoiceId id{};
     const Sound* sound = nullptr;
     PlayDesc desc;
-    double position = 0.0; ///< In frames of the sound.
+    SoundReader reader;
+    double fraction = 0.0; ///< Of a frame, past the current one of the reader.
+    bool inside = false;   ///< Started in the middle of the sound.
     std::uint32_t tailBlocks = 0;
     Smoothed pitch;
     Smoothed gain;
@@ -118,41 +121,37 @@ struct Placement {
 }
 
 /// Reads the block of `voice` at its pitch, interpolated with a Catmull-Rom spline, and advances
-/// it. True when a sound that does not loop ended.
-[[nodiscard]] bool readBlock(Voice& voice, StereoBlock& out) noexcept {
-    const Sound& sound = *voice.sound;
-    const auto frames = static_cast<std::int64_t>(sound.frames());
-    const std::uint32_t channels = sound.channels;
-    const auto sample = [&](std::int64_t frame, std::uint32_t channel) {
-        if (voice.desc.loop) {
-            frame %= frames;
-            frame += frame < 0 ? frames : 0;
-        } else if (frame < 0 || frame >= frames) {
-            return 0.0F;
-        }
-        constexpr float kScale = 1.0F / 32768.0F;
-        return kScale * static_cast<float>(
-                            sound.samples[(static_cast<std::size_t>(frame) * channels) + channel]);
-    };
+/// it.
+void readBlock(Voice& voice, StereoBlock& out) noexcept {
+    std::array<double, kBlockFrames> positions{};
+    double position = voice.fraction;
     for (std::uint32_t i = 0; i < kBlockFrames; ++i) {
-        const auto base = static_cast<std::int64_t>(voice.position);
-        const auto t = static_cast<float>(voice.position - static_cast<double>(base));
+        positions.at(i) = position;
+        position += static_cast<double>(voice.pitch.at(i));
+    }
+    static_assert((kBlockFrames * static_cast<std::uint32_t>(kMaxPitch)) + 4 <=
+                  SoundReader::kMaxPeek);
+    const std::uint32_t channels = voice.sound->channels;
+    const std::span<const float> samples =
+        voice.reader.peek(static_cast<std::uint32_t>(positions.back()) + 4);
+    for (std::uint32_t i = 0; i < kBlockFrames; ++i) {
+        const auto base = static_cast<std::uint32_t>(positions.at(i));
+        const auto t = static_cast<float>(positions.at(i) - base);
         for (std::uint32_t channel = 0; channel < channels; ++channel) {
-            const float a = sample(base - 1, channel);
-            const float b = sample(base, channel);
-            const float c = sample(base + 1, channel);
-            const float d = sample(base + 2, channel);
+            const std::size_t first = (std::size_t{base} * channels) + channel;
+            const float a = samples[first];
+            const float b = samples[first + channels];
+            const float c = samples[first + (std::size_t{2} * channels)];
+            const float d = samples[first + (std::size_t{3} * channels)];
             const float slope = c - a;
             const float square = (2.0F * a) - (5.0F * b) + (4.0F * c) - d;
             const float cube = (3.0F * (b - c)) + d - a;
             out.at(channel).samples.at(i) = b + (0.5F * t * (slope + (t * (square + (t * cube)))));
         }
-        voice.position += static_cast<double>(voice.pitch.at(i));
-        if (voice.desc.loop && voice.position >= static_cast<double>(frames)) {
-            voice.position = std::fmod(voice.position, static_cast<double>(frames));
-        }
     }
-    return !voice.desc.loop && voice.position >= static_cast<double>(frames);
+    const auto passed = static_cast<std::uint32_t>(position);
+    voice.reader.advance(passed);
+    voice.fraction = position - passed;
 }
 
 /// Moves `voice` on by a block: its smoothed values, and the samples of its sound into `out`, which
@@ -160,17 +159,21 @@ struct Placement {
 void advance(Voice& voice, float pitch, float gain, float send, StereoBlock& out) noexcept {
     switch (voice.phase) {
     case Voice::Phase::Starting:
+        if (!voice.reader.prepare()) {
+            return;
+        }
         voice.pitch.start(pitch);
         // A sound keeps its own attack; one entered in the middle fades in.
-        voice.gain.start(voice.position > 0.0 ? 0.0F : gain);
-        voice.send.start(voice.position > 0.0 ? 0.0F : send);
+        voice.gain.start(voice.inside ? 0.0F : gain);
+        voice.send.start(voice.inside ? 0.0F : send);
         voice.phase = Voice::Phase::Playing;
         [[fallthrough]];
     case Voice::Phase::Playing:
         voice.pitch.next(pitch);
         voice.gain.next(gain);
         voice.send.next(send);
-        if (readBlock(voice, out)) {
+        readBlock(voice, out);
+        if (voice.reader.ended()) {
             voice.phase = Voice::Phase::Tail;
         }
         return;
@@ -178,7 +181,7 @@ void advance(Voice& voice, float pitch, float gain, float send, StereoBlock& out
         voice.pitch.next(pitch);
         voice.gain.fadeOut();
         voice.send.fadeOut();
-        static_cast<void>(readBlock(voice, out));
+        readBlock(voice, out);
         voice.phase = Voice::Phase::Tail;
         return;
     case Voice::Phase::Tail:
@@ -187,6 +190,17 @@ void advance(Voice& voice, float pitch, float gain, float send, StereoBlock& out
     case Voice::Phase::Free:
         return;
     }
+}
+
+/// Puts the reader of `voice` where its description says.
+void startReader(Voice& voice) noexcept {
+    const auto frames = static_cast<double>(voice.sound->frames);
+    double start = voice.desc.startSeconds * kSampleRate;
+    start = voice.desc.loop ? std::fmod(start, frames) : std::min(start, frames);
+    const auto frame = static_cast<std::uint64_t>(start);
+    voice.reader.start(*voice.sound, frame, voice.desc.loop);
+    voice.fraction = start - static_cast<double>(frame);
+    voice.inside = start > 0.0;
 }
 
 void add(const StereoBlock& block, StereoBlock& mix) noexcept {
@@ -253,11 +267,7 @@ void Mixer::Impl::takeCommands() noexcept {
             voice.id = command->id;
             voice.sound = command->sound;
             voice.desc = command->desc;
-            voice.position = command->desc.startSeconds * kSampleRate;
-            if (voice.desc.loop) {
-                voice.position =
-                    std::fmod(voice.position, static_cast<double>(voice.sound->frames()));
-            }
+            startReader(voice);
             voice.tailBlocks = 0;
             voice.filter.reset();
             break;
@@ -279,10 +289,12 @@ void Mixer::Impl::takeCommands() noexcept {
 void Mixer::Impl::renderVoice(std::uint32_t slot, Channel& send, StereoBlock& mix) noexcept {
     Voice& voice = voices[slot];
     const VoiceParams& target = params.at(slot).read();
+    // The reader's buffer relies on the limits.
+    const float pitch = std::clamp(target.pitch, kMinPitch, kMaxPitch);
     if (voice.desc.spatial) {
         const Placement placement = place(target);
         StereoBlock block;
-        advance(voice, target.pitch, placement.gain, target.gain * target.reverbSend, block);
+        advance(voice, pitch, placement.gain, target.gain * target.reverbSend, block);
         Channel mono;
         const Channel& second = block.at(voice.sound->channels - 1);
         for (std::uint32_t i = 0; i < kBlockFrames; ++i) {
@@ -294,7 +306,7 @@ void Mixer::Impl::renderVoice(std::uint32_t slot, Channel& send, StereoBlock& mi
         add(block, mix);
     } else {
         StereoBlock block;
-        advance(voice, target.pitch, target.gain, 0.0F, block);
+        advance(voice, pitch, target.gain, 0.0F, block);
         for (std::uint32_t ear = 0; ear < 2; ++ear) {
             const Channel& source = block.at(std::min(ear, voice.sound->channels - 1));
             for (std::uint32_t i = 0; i < kBlockFrames; ++i) {
@@ -340,9 +352,7 @@ Result<Mixer> Mixer::create(std::span<const std::byte> hrtf) {
 
 Result<VoiceId> Mixer::play(std::shared_ptr<const Sound> sound, const PlayDesc& desc,
                             const VoiceParams& params) {
-    KAGAMI_ASSERT(sound != nullptr && (sound->channels == 1 || sound->channels == 2) &&
-                      sound->frames() > 0,
-                  "a sound has one or two channels and is not empty");
+    KAGAMI_ASSERT(sound != nullptr && sound->frames > 0, "a valid sound");
     Impl& d = *impl_;
     static_cast<void>(d.find({})); // frees the voices that ended
     const auto slot = static_cast<std::uint32_t>(

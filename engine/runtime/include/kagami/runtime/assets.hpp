@@ -7,6 +7,7 @@
 // re-uploads resident models whose cooked artifacts changed (hot reload).
 
 #include <kagami/animation/animation_set.hpp>
+#include <kagami/audio/sound.hpp>
 #include <kagami/core/assert.hpp>
 #include <kagami/core/error.hpp>
 #include <kagami/core/guid.hpp>
@@ -104,6 +105,8 @@ public:
     /// their model). findImage keeps returning it until reload publishes a changed artifact.
     [[nodiscard]] Result<renderer::ImageId> loadImage(renderer::Renderer& renderer,
                                                       const Guid& guid);
+    /// Reads a cooked sound. The library does not keep it.
+    [[nodiscard]] Result<std::shared_ptr<const audio::Sound>> loadSound(const Guid& guid) const;
     /// Reads a cooked scene and makes every model, IES profile and gobo it references resident.
     [[nodiscard]] Result<Registry> loadScene(renderer::Renderer& renderer, const Guid& scene);
     /// Frame-boundary hot reload: when the manifest changed on disk, re-uploads each resident

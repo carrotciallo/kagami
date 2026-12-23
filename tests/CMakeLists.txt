@@ -106,7 +106,8 @@ add_test(NAME schemac.unit COMMAND kagami_schemac_tests)
 
 add_executable(kagami_cooker_tests tools/cooker_test.cpp tools/cook_ies_test.cpp tools/cook_toon_test.cpp
     tools/cook_mesh_test.cpp
-    tools/cook_subsurface_test.cpp tools/cook_collision_test.cpp tools/cook_animation_test.cpp)
+    tools/cook_subsurface_test.cpp tools/cook_collision_test.cpp tools/cook_animation_test.cpp
+    tools/cook_audio_test.cpp)
 target_include_directories(kagami_cooker_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
 # CMP_Core decodes blocks for the error bounds; stb writes the PNG fixture.
 target_link_libraries(kagami_cooker_tests
@@ -295,11 +296,11 @@ add_test(NAME animation.unit COMMAND kagami_animation_tests)
 
 # --- audio ---------------------------------------------------------------------------------------
 
-add_executable(kagami_audio_tests audio/mixer_test.cpp audio/output_test.cpp
-    audio/realtime_probe.cpp)
+add_executable(kagami_audio_tests audio/mixer_test.cpp audio/opus_test.cpp
+    audio/output_test.cpp audio/realtime_probe.cpp)
 target_include_directories(kagami_audio_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
 target_link_libraries(kagami_audio_tests
-    PRIVATE kagami::audio doctest::doctest_with_main ${CMAKE_DL_LIBS})
+    PRIVATE kagami::audio kagami_cooker doctest::doctest_with_main ${CMAKE_DL_LIBS})
 target_compile_definitions(kagami_audio_tests
     PRIVATE KAGAMI_DEFAULT_HRTF="${PROJECT_SOURCE_DIR}/assets/audio/fabian.khrtf")
 kagami_configure_target(kagami_audio_tests)

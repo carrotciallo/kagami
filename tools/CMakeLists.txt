@@ -37,6 +37,7 @@ add_library(kagami_cooker STATIC
     cooker/animation_keys.cpp
     cooker/cooker.cpp
     cooker/cook_asset.cpp
+    cooker/cook_audio.cpp
     cooker/cook_collision.cpp
     cooker/cook_ies.cpp
     cooker/cook_mesh.cpp
@@ -48,8 +49,9 @@ add_library(kagami_cooker STATIC
     cooker/ingest_gltf.cpp)
 target_include_directories(kagami_cooker PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/cooker")
 target_link_libraries(kagami_cooker
-    PUBLIC kagami::runtime kagami::animation kagami::platform kagami::core
-    PRIVATE kagami_cgltf kagami_stb kagami_clusterlod kagami_cmp_core kagami_ozz_offline)
+    PUBLIC kagami::runtime kagami::animation kagami::audio kagami::platform kagami::core
+    PRIVATE kagami_cgltf kagami_stb kagami_clusterlod kagami_cmp_core kagami_ozz_offline
+        kagami_dr_wav Opus::opus)
 kagami_configure_target(kagami_cooker)
 
 add_executable(kagami_cook cooker/main.cpp)
