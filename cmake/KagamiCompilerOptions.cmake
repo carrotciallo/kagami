@@ -15,6 +15,13 @@ elseif(MSVC AND MSVC_VERSION LESS 1944)
     message(FATAL_ERROR "MSVC >= 19.44 (VS 2022 17.14) is required (found ${MSVC_VERSION}).")
 endif()
 
+if(MSVC)
+    # /RTC1 rejects /O2, which some third-party code needs in debug builds too
+    # (KagamiDependencies.cmake). kagami_configure_target adds it back for first-party targets.
+    string(REGEX REPLACE "/RTC[1csu]+" "" CMAKE_C_FLAGS_DEBUG "${CMAKE_C_FLAGS_DEBUG}")
+    string(REGEX REPLACE "/RTC[1csu]+" "" CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG}")
+endif()
+
 # Sanitizers apply to every target, including third-party code, so instrumentation is consistent.
 if(KAGAMI_SANITIZER)
     if(MSVC)
@@ -49,7 +56,8 @@ function(kagami_configure_target target)
         target_compile_options(${target} PRIVATE
             /W4 /WX /permissive- /utf-8 /Zc:__cplusplus /Zc:preprocessor /fp:precise
             # C4324 reports padding added by alignas(); cache-line alignment is intentional.
-            /wd4324)
+            /wd4324
+            $<$<CONFIG:Debug>:/RTC1>)
     else()
         target_compile_options(${target} PRIVATE
             -Wall -Wextra -Wpedantic -Werror
