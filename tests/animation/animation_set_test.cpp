@@ -20,6 +20,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <ostream> // MSVC: doctest prints string_view through operator<<.
 #include <string>
 #include <utility>
 #include <vector>
