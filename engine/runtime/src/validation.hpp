@@ -35,6 +35,9 @@ inline constexpr std::size_t kMaxDecals = 64;
 [[nodiscard]] std::size_t decalCount(const Registry& registry);
 /// validateDecal plus room for one more decal in `registry`.
 [[nodiscard]] Result<void> validateNewDecal(const Registry& registry, const Decal& decal);
+/// `animator` with a valid clip name, time and speed. Its previousTime becomes its time when the
+/// clip or the time differ from `current` (null: a new component), else that of `current`.
+[[nodiscard]] Result<Animator> validated(const Animator& animator, const Animator* current);
 /// The scene boundary validates resources this way: Fog has no command of its own.
 [[nodiscard]] Result<void> validateFog(const Fog& fog);
 

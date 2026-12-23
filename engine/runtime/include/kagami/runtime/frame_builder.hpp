@@ -3,9 +3,11 @@
 
 // Bridges the world's interpolated render state to a renderer::FrameDesc: one instance per
 // asset part, light records plus visible proxies for rect lights, last-rendered placements for
-// motion vectors, history resets whenever the world revision changes (Charter §21.2), and the
-// cosmetic particles of ParticleEmitter entities (docs/rendering.md §9.3).
+// motion vectors, the poses of animated models (docs/animation.md §5), history resets whenever the
+// world revision changes (Charter §21.2), and the cosmetic particles of ParticleEmitter entities
+// (docs/rendering.md §9.3).
 
+#include <kagami/animation/animation_set.hpp>
 #include <kagami/core/error.hpp>
 #include <kagami/core/random.hpp>
 #include <kagami/renderer/renderer.hpp>
@@ -16,6 +18,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -48,6 +51,13 @@ private:
     [[nodiscard]] Result<void> addDecal(Entity entity, const Decal& decal,
                                         const renderer::Placement& placement,
                                         const AssetLibrary& assets, renderer::Renderer& renderer);
+    /// Appends the parts of the entity's model, with its poses when it has a skeleton.
+    [[nodiscard]] Result<void> addModel(const World& world, Entity entity, const Model& model,
+                                        const renderer::Placement& current,
+                                        const renderer::Placement& previous,
+                                        const AssetLibrary& assets);
+    /// Appends one pose per skin of `asset` to poses_ and returns the index of the first.
+    [[nodiscard]] std::uint32_t addPoses(const World& world, Entity entity, const Asset& asset);
     [[nodiscard]] renderer::Placement previousOf(std::uint64_t key,
                                                  const renderer::Placement& current) const;
     /// Fills emitters_ bindings: every emitter entity with its resolved texture. Runs before
@@ -91,6 +101,19 @@ private:
     /// copies the material tables, so an update never reaches a frame in flight.
     std::vector<renderer::MaterialId> freeProxies_;
     std::optional<std::uint64_t> revision_;
+    struct Skeleton {
+        /// The skin matrices of the frame before and of the one that build() makes: those of all
+        /// skins of the model, one after another.
+        std::vector<gpu::Float3x4> previous;
+        std::vector<gpu::Float3x4> current;
+        std::string unknownClip; ///< Already reported.
+        bool seen = false;       ///< Used by the build in progress.
+        bool returned = false;   ///< `current` belongs to a returned frame.
+    };
+    /// Per animated entity (packed handle).
+    std::map<std::uint64_t, Skeleton> skeletons_;
+    std::vector<renderer::PoseDesc> poses_;
+    animation::Pose pose_;
     struct Particle {
         Vec3d position;
         Vec3 velocity;

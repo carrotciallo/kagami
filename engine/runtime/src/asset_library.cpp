@@ -334,7 +334,8 @@ Result<renderer::MeshId> AssetLibrary::loadMesh(renderer::Renderer& renderer,
                                                .levelBegin = mesh->levelBegin,
                                                .blasLods = blas,
                                                .name = Manifest::nameOf(entry),
-                                               .finePage = std::nullopt});
+                                               .finePage = std::nullopt,
+                                               .influences = mesh->influences});
 }
 
 Result<AssetPart> AssetLibrary::uploadPart(renderer::Renderer& renderer, const cooked::Part& part,
@@ -354,7 +355,29 @@ Result<AssetPart> AssetLibrary::uploadPart(renderer::Renderer& renderer, const c
         }
         meshId = meshes_.emplace(meshHash, *added).first;
     }
-    return AssetPart{.mesh = meshId->second, .material = materials[part.material]};
+    AssetPart uploaded{.mesh = meshId->second, .material = materials[part.material]};
+    if (part.skin != cooked::kNoSkin) {
+        uploaded.skin = part.skin;
+    }
+    return uploaded;
+}
+
+Result<std::shared_ptr<const animation::AnimationSet>>
+AssetLibrary::loadAnimation(const Guid& guid) const {
+    if (guid.isNull()) {
+        return nullptr;
+    }
+    const cooked::ManifestEntry* entry = manifest_.find(guid);
+    if (entry == nullptr) {
+        return makeError(ErrorCode::NotFound, "animation not in the manifest: " + toString(guid));
+    }
+    return readArtifact(directory_, *entry, cooked::AssetType::Animation)
+        .and_then([](const std::vector<std::byte>& bytes) {
+            return animation::AnimationSet::load(bytes);
+        })
+        .transform([](animation::AnimationSet&& set) {
+            return std::make_shared<const animation::AnimationSet>(std::move(set));
+        });
 }
 
 Result<Asset> AssetLibrary::upload(renderer::Renderer& renderer,
@@ -371,9 +394,14 @@ Result<Asset> AssetLibrary::upload(renderer::Renderer& renderer,
     if (!materials) {
         return std::unexpected(materials.error());
     }
+    auto animation = loadAnimation(cooked->animation);
+    if (!animation) {
+        return std::unexpected(animation.error());
+    }
     Asset asset{.guid = model.guid,
                 .name = std::string(Manifest::nameOf(model)),
                 .parts = {},
+                .animation = std::move(*animation),
                 .boundsMin = cooked->boundsMin,
                 .boundsMax = cooked->boundsMax,
                 .version = versionOf(model)};
@@ -382,6 +410,11 @@ Result<Asset> AssetLibrary::upload(renderer::Renderer& renderer,
         auto uploaded = uploadPart(renderer, part, *materials, asset.name);
         if (!uploaded) {
             return std::unexpected(uploaded.error());
+        }
+        if (uploaded->skin &&
+            (asset.animation == nullptr || *uploaded->skin >= asset.animation->skins().size())) {
+            return makeError(ErrorCode::InvalidArgument,
+                             std::format("model {} references a missing skin", asset.name));
         }
         asset.parts.push_back(*uploaded);
     }

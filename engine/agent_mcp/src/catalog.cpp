@@ -43,7 +43,7 @@ constexpr std::string_view kRotation =
 [[nodiscard]] std::vector<Spec> specs() {
     return {
         {"scene_describe", Capability::Perception, Handler::Describe,
-         "Entities with their components (scene-file form), assets with bounds, camera, "
+         "Entities with their components (scene-file form), assets with bounds and clips, camera, "
          "environment and units. Lengths in meters (double), rotations as unit quaternions "
          "[x,y,z,w], light intensities in the unit of their kind. Right-handed, +Y up, -Z forward.",
          kNoArguments},
@@ -112,7 +112,8 @@ constexpr std::string_view kRotation =
          "Each simulation tick calls its global tick(self) with the entity id, in entity order, "
          "in a fresh sandbox: keep state in components (e.g. ScriptState.values). API: "
          "kagami.get(id, component) -> table|nil, kagami.set(id, component, fields) for "
-         "Transform (no dynamic/static body), Light, Spin, CharacterInput, ScriptState and the "
+         "Transform (no dynamic/static body), Light, Spin, Animator, CharacterInput, ScriptState "
+         "and the "
          "motor, motorTarget, motorLimit, frequency and damping of a Joint; "
          "kagami.raycast(origin, direction, distance, filter?) and kagami.sweep(shape, origin, "
          "displacement, filter?) -> {id, position, normal, distance, surface}|nil; "
@@ -158,7 +159,7 @@ constexpr std::string_view kRotation =
         return object(
             R"("components")",
             std::format(
-                R"("name":{{"type":"string","maxLength":63}},"asset":{{"type":"string","description":"Asset name from scene_describe; adds its Model"}},"components":{{"type":"object","additionalProperties":false,"properties":{{"Transform":"@Transform","Light":"@Light","Spin":"@Spin","RigidBody":"@RigidBody","Character":"@Character","Script":"@Script","ScriptState":"@ScriptState","ParticleEmitter":"@ParticleEmitter","Decal":"@Decal","Joint":"@Joint"}}}},"joint_frame":{{"type":"object","required":["anchor"],"additionalProperties":false,"description":"World space, meters; axis defaults to +Y","properties":{{"anchor":{0},"axis":{0},"normal":{0}}}}})",
+                R"("name":{{"type":"string","maxLength":63}},"asset":{{"type":"string","description":"Asset name from scene_describe; adds its Model"}},"components":{{"type":"object","additionalProperties":false,"properties":{{"Transform":"@Transform","Light":"@Light","Spin":"@Spin","RigidBody":"@RigidBody","Character":"@Character","Script":"@Script","ScriptState":"@ScriptState","ParticleEmitter":"@ParticleEmitter","Decal":"@Decal","Joint":"@Joint","Animator":"@Animator"}}}},"joint_frame":{{"type":"object","required":["anchor"],"additionalProperties":false,"description":"World space, meters; axis defaults to +Y","properties":{{"anchor":{0},"axis":{0},"normal":{0}}}}})",
                 point));
     }
     if (name == "script_load") {
@@ -248,8 +249,9 @@ constexpr std::string_view kRotation =
 }
 
 /// Structs with a set tool: the World commands that replace them.
-constexpr std::array<std::string_view, 7> kSettable{
-    "Transform", "Light", "RigidBody", "Character", "CharacterInput", "Joint", "Camera"};
+constexpr std::array<std::string_view, 8> kSettable{"Transform", "Light",          "RigidBody",
+                                                    "Character", "CharacterInput", "Joint",
+                                                    "Animator",  "Camera"};
 
 [[nodiscard]] std::vector<Tool> build() {
     std::vector<Tool> out;

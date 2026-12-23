@@ -278,6 +278,37 @@ end
     CHECK(world.scriptErrors()[0].message.contains("kinematic"));
 }
 
+TEST_CASE("scripts drive an Animator; switching the clip restarts its interpolation") {
+    World world = makeWorld();
+    load(world, "mover", R"(
+function tick(self)
+    local a = kagami.get(self, "Animator")
+    if kagami.tick() == 2 then
+        kagami.set(self, "Animator", { clip = "jump", time = 0, playback = "Once" })
+    elseif kagami.tick() == 4 then
+        kagami.set(self, "Animator", { speed = 2 })
+    end
+end
+)");
+    const auto spawned = world.apply(SpawnEntity{
+        .name = "hero", .script = scriptNamed("mover"), .animator = Animator{.time = 3.0}});
+    REQUIRE(spawned.has_value());
+    const auto now = [&] { return *world.registry().get<Animator>(spawned->entity); };
+    for (int i = 0; i < 3; ++i) {
+        world.tick();
+    }
+    CHECK(std::string_view(now().clip.data()) == "jump");
+    CHECK(now().playback == Playback::Once);
+    CHECK(now().time == 0.0);
+    CHECK(now().previousTime == 0.0);
+    for (int i = 0; i < 3; ++i) {
+        world.tick();
+    }
+    CHECK(now().time == doctest::Approx(4.0 / 60.0));
+    CHECK(now().previousTime == doctest::Approx(2.0 / 60.0));
+    CHECK(world.scriptErrors().empty());
+}
+
 TEST_CASE("scripts cannot add a second Sun light") {
     World world = makeWorld();
     REQUIRE(world.apply(SpawnEntity{.name = "sun", .light = Light{.kind = LightKind::Sun}})

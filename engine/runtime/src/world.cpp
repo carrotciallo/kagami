@@ -64,6 +64,19 @@ constexpr std::size_t kMaxNameBytes = sizeof(Name::value) - 1;
     return validateRoom(physics, c.character.has_value());
 }
 
+[[nodiscard]] Result<void> validateScripting(const SpawnEntity& c) {
+    if (c.script && !validScriptName(std::string_view(c.script->name.data(),
+                                                      strnlen(c.script->name.data(), 64)))) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "script names are 1-63 bytes of [A-Za-z0-9_.-]");
+    }
+    if (c.scriptState &&
+        !std::ranges::all_of(c.scriptState->values, [](double v) { return std::isfinite(v); })) {
+        return makeError(ErrorCode::InvalidArgument, "ScriptState values must be finite");
+    }
+    return {};
+}
+
 /// The optional components of a spawn, before the registry changes.
 [[nodiscard]] Result<void> validateComponents(const Registry& registry, const SpawnEntity& c) {
     if (c.light) {
@@ -74,14 +87,8 @@ constexpr std::size_t kMaxNameBytes = sizeof(Name::value) - 1;
             return valid;
         }
     }
-    if (c.script && !validScriptName(std::string_view(c.script->name.data(),
-                                                      strnlen(c.script->name.data(), 64)))) {
-        return makeError(ErrorCode::InvalidArgument,
-                         "script names are 1-63 bytes of [A-Za-z0-9_.-]");
-    }
-    if (c.scriptState &&
-        !std::ranges::all_of(c.scriptState->values, [](double v) { return std::isfinite(v); })) {
-        return makeError(ErrorCode::InvalidArgument, "ScriptState values must be finite");
+    if (auto valid = validateScripting(c); !valid) {
+        return valid;
     }
     if (c.spin) {
         if (auto valid = validateSpin(*c.spin); !valid) {
@@ -91,6 +98,11 @@ constexpr std::size_t kMaxNameBytes = sizeof(Name::value) - 1;
                                           c.character ? &*c.character : nullptr);
             !valid) {
             return valid;
+        }
+    }
+    if (c.animator) {
+        if (auto valid = validated(*c.animator, nullptr); !valid) {
+            return std::unexpected(valid.error());
         }
     }
     if (c.particleEmitter) {
@@ -149,6 +161,11 @@ constexpr std::size_t kMaxNameBytes = sizeof(Name::value) - 1;
     }
     if (c.particleEmitter) {
         registry.set(entity, *c.particleEmitter);
+    }
+    if (c.animator) {
+        Animator animator = *c.animator;
+        animator.previousTime = animator.time;
+        registry.set(entity, animator);
     }
     if (c.decal) {
         registry.set(entity, *c.decal);
@@ -288,7 +305,21 @@ constexpr std::size_t kMaxNameBytes = sizeof(Name::value) - 1;
     return CommandResult{.entity = c.entity};
 }
 
-/// history (PreviousTransform <- Transform), then spin (Transform rotation += rate * dt).
+[[nodiscard]] Result<CommandResult> run(Registry& registry, EntityPhysics& /*physics*/,
+                                        const SetAnimator& c) {
+    if (!registry.alive(c.entity)) {
+        return makeError(ErrorCode::NotFound, "no entity with that id");
+    }
+    const auto animator = validated(c.animator, registry.get<Animator>(c.entity));
+    if (!animator) {
+        return std::unexpected(animator.error());
+    }
+    registry.set(c.entity, *animator);
+    return CommandResult{.entity = c.entity};
+}
+
+/// history (PreviousTransform <- Transform), spin (Transform rotation += rate * dt), then animate
+/// (Animator time += speed * dt).
 Schedule simulation() {
     Schedule schedule;
     schedule.add(SystemDesc{
@@ -315,6 +346,17 @@ Schedule simulation() {
                         const Quat step = quatFromAxisAngle(spin.axis, spin.radiansPerSecond * dt);
                         transform.rotation = normalize(step * transform.rotation);
                     });
+            },
+    });
+    schedule.add(SystemDesc{
+        .name = "animate",
+        .access = {.writeComponents = componentMask<Animator>()},
+        .run =
+            [](SystemContext& context) {
+                context.eachParallel<Animator>([](Entity, Animator& animator) {
+                    animator.previousTime = animator.time;
+                    animator.time += static_cast<double>(animator.speed) / World::kTicksPerSecond;
+                });
             },
     });
     return schedule;
@@ -355,6 +397,9 @@ Result<World> World::create(Registry initial, JobSystem* jobs, CollisionLibrary*
         return std::unexpected(loaded.error());
     }
     for (const Entity entity : initial.entities()) {
+        if (auto* animator = initial.get<Animator>(entity); animator != nullptr) {
+            animator->previousTime = animator->time;
+        }
         auto* transform = initial.get<Transform>(entity);
         if (transform == nullptr) {
             continue;

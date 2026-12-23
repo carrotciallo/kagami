@@ -115,12 +115,20 @@ translucent sort use the sphere around it.
 
 ## 5. Runtime (A2)
 
-- `Animator { clip, time, speed, loop }`: `clip` names a clip of the entity's model, empty is the
-  rest pose. The tick adds `speed / 60` to `time`, a double in seconds that is wrapped or clamped
-  at evaluation only, so a tick needs no asset.
-- Without an `Animator`, a model with a skeleton shows its rest pose.
-- `FrameBuilder` evaluates the pose at the interpolated time (Charter §6.2) and keeps the palettes of
-  the last rendered frame for motion vectors, as it does for placements.
+- `Animator { clip, time, previousTime, speed, playback }`: `clip` names a clip of the entity's
+  model, empty is the rest pose. The tick adds `speed / 60` to `time`, a double in seconds that is
+  wrapped (`Loop`) or clamped (`Once`) at evaluation only, so a tick needs no asset.
+- Without an `Animator`, a model with a skeleton shows its rest pose. So does a clip name that the
+  model lacks, with one warning: a script may write any name, and that must not stop the frame. The
+  MCP tools know the assets and reject such a name.
+- **Interpolation**: the renderer shows the time between `previousTime` and `time` (Charter §6.2).
+  The tick writes `previousTime`. Every write of another clip or time, by a command or a script,
+  sets it to the new `time`, so a seek or a clip change never blends across.
+- `AssetLibrary` loads the `.kanim` of a model with it. `FrameBuilder` evaluates one pose per
+  animated entity and passes one palette per skin. It keeps the palettes of the last frame it
+  returned for motion vectors, as it does for placements.
+- Scripts write the component with `kagami.set`, MCP with `animator_set`; both show up in the
+  journal, the snapshot and the state hash like any other component.
 
 ## 6. Gates
 

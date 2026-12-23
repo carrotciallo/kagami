@@ -26,7 +26,7 @@
 namespace kagami::runtime {
 
 /// Schema version for runtime records.
-inline constexpr std::uint32_t kSchemaVersion = 16U;
+inline constexpr std::uint32_t kSchemaVersion = 17U;
 
 /// Light::kind; lights emit along their local -Z, rect lights span local X/Y.
 // NOLINTNEXTLINE(performance-enum-size): schema enums are 4-byte fields
@@ -104,6 +104,13 @@ enum class JointMotor : std::uint32_t {
     Off = 0,
     Velocity = 1, ///< Turns or moves at motorTarget.
     Position = 2, ///< A spring pulls to motorTarget.
+};
+
+/// Animator::playback: the pose outside the clip's duration.
+// NOLINTNEXTLINE(performance-enum-size): schema enums are 4-byte fields
+enum class Playback : std::uint32_t {
+    Loop = 0, ///< The clip repeats.
+    Once = 1, ///< The first or last pose holds.
 };
 
 /// Human- and agent-facing label; not unique.
@@ -659,6 +666,38 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] Joint& valu
     value.collideConnected = in.u32();
 }
 
+struct Animator {
+    std::array<char, 64> clip{}; ///< Name of a clip of the model; empty is the rest pose, and so is a name that the model does not have.
+    double time{0.0}; ///< Seconds into the clip; every tick adds speed / 60. Not wrapped: it keeps growing over the loops.
+    double previousTime{0.0}; ///< Written by the simulation: time before the latest tick, for render interpolation. A new time or clip sets it to time.
+    float speed{1.0F}; ///< Clip seconds per second, within +-100; negative plays backwards.
+    Playback playback{Playback::Loop};
+};
+
+static_assert(std::is_trivially_copyable_v<Animator> && std::is_standard_layout_v<Animator>);
+static_assert(sizeof(Animator) == 88 && alignof(Animator) == 8);
+static_assert(offsetof(Animator, clip) == 0);
+static_assert(offsetof(Animator, time) == 64);
+static_assert(offsetof(Animator, previousTime) == 72);
+static_assert(offsetof(Animator, speed) == 80);
+static_assert(offsetof(Animator, playback) == 84);
+
+inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const Animator& value) {
+    out.bytes(std::as_bytes(std::span(value.clip)));
+    out.f64(value.time);
+    out.f64(value.previousTime);
+    out.f32(value.speed);
+    out.u32(static_cast<std::uint32_t>(value.playback));
+}
+
+inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] Animator& value) {
+    { const std::span<const std::byte> bytes = in.bytes(64); if (bytes.size() == 64) { std::memcpy(value.clip.data(), bytes.data(), 64); value.clip[63] = '\0'; } }
+    value.time = in.f64();
+    value.previousTime = in.f64();
+    value.speed = in.f32();
+    { const std::uint32_t raw = in.u32(); if (raw >= 2U) { in.fail(); } else { value.playback = static_cast<Playback>(raw); } }
+}
+
 /// The viewer.
 struct Camera {
     Vec3d position{Vec3d{0.0, 0.0, 0.0}};
@@ -834,6 +873,12 @@ inline constexpr std::array<reflect::EnumValue, 3> kJointMotorValues{{
 }};
 inline constexpr reflect::EnumInfo kJointMotorEnum{.name = "JointMotor", .values = kJointMotorValues};
 
+inline constexpr std::array<reflect::EnumValue, 2> kPlaybackValues{{
+    {.name = "Loop", .value = 0},
+    {.name = "Once", .value = 1},
+}};
+inline constexpr reflect::EnumInfo kPlaybackEnum{.name = "Playback", .values = kPlaybackValues};
+
 inline constexpr std::array<reflect::FieldInfo, 1> kNameFields{{
     {.name = "value", .kind = reflect::FieldKind::String64, .offset = 0, .size = 64, .count = 0},
 }};
@@ -986,6 +1031,15 @@ inline constexpr std::array<reflect::FieldInfo, 18> kJointFields{{
 }};
 inline constexpr reflect::TypeInfo kJointInfo{.name = "Joint", .size = 152, .alignment = 8, .fields = kJointFields};
 
+inline constexpr std::array<reflect::FieldInfo, 5> kAnimatorFields{{
+    {.name = "clip", .kind = reflect::FieldKind::String64, .offset = 0, .size = 64, .count = 0},
+    {.name = "time", .kind = reflect::FieldKind::Double, .offset = 64, .size = 8, .count = 0},
+    {.name = "previousTime", .kind = reflect::FieldKind::Double, .offset = 72, .size = 8, .count = 0},
+    {.name = "speed", .kind = reflect::FieldKind::Float, .offset = 80, .size = 4, .count = 0},
+    {.name = "playback", .kind = reflect::FieldKind::Enum, .offset = 84, .size = 4, .count = 0, .enumInfo = &kPlaybackEnum},
+}};
+inline constexpr reflect::TypeInfo kAnimatorInfo{.name = "Animator", .size = 88, .alignment = 8, .fields = kAnimatorFields};
+
 inline constexpr std::array<reflect::FieldInfo, 11> kCameraFields{{
     {.name = "position", .kind = reflect::FieldKind::Double3, .offset = 0, .size = 24, .count = 0},
     {.name = "rotation", .kind = reflect::FieldKind::Quat, .offset = 24, .size = 16, .count = 0},
@@ -1016,7 +1070,7 @@ inline constexpr std::array<reflect::FieldInfo, 4> kFogFields{{
 inline constexpr reflect::TypeInfo kFogInfo{.name = "Fog", .size = 24, .alignment = 4, .fields = kFogFields};
 
 /// Every struct of engine/runtime/schema/components.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 17> kComponentsTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 18> kComponentsTypes{{
     &kNameInfo,
     &kTransformInfo,
     &kPreviousTransformInfo,
@@ -1031,6 +1085,7 @@ inline constexpr std::array<const reflect::TypeInfo*, 17> kComponentsTypes{{
     &kParticleEmitterInfo,
     &kDecalInfo,
     &kJointInfo,
+    &kAnimatorInfo,
     &kCameraInfo,
     &kEnvironmentInfo,
     &kFogInfo,
@@ -1038,7 +1093,7 @@ inline constexpr std::array<const reflect::TypeInfo*, 17> kComponentsTypes{{
 
 } // namespace reflection
 
-inline constexpr std::array<reflect::TypeOps, 14> kComponents{{
+inline constexpr std::array<reflect::TypeOps, 15> kComponents{{
     {.info = &reflection::kNameInfo,
      .construct = [](void* target) { new (target) Name{}; },
      .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const Name*>(value)); },
@@ -1095,6 +1150,10 @@ inline constexpr std::array<reflect::TypeOps, 14> kComponents{{
      .construct = [](void* target) { new (target) Joint{}; },
      .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const Joint*>(value)); },
      .read = [](BinaryReader& in, void* value) { read(in, *static_cast<Joint*>(value)); }},
+    {.info = &reflection::kAnimatorInfo,
+     .construct = [](void* target) { new (target) Animator{}; },
+     .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const Animator*>(value)); },
+     .read = [](BinaryReader& in, void* value) { read(in, *static_cast<Animator*>(value)); }},
 }};
 
 template <>
@@ -1125,6 +1184,8 @@ template <>
 inline constexpr std::uint32_t kComponentId<Decal> = 12;
 template <>
 inline constexpr std::uint32_t kComponentId<Joint> = 13;
+template <>
+inline constexpr std::uint32_t kComponentId<Animator> = 14;
 
 inline constexpr std::array<reflect::TypeOps, 3> kResources{{
     {.info = &reflection::kCameraInfo,

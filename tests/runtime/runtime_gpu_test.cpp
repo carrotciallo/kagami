@@ -6,6 +6,7 @@
 #include "mirror0_assets.hpp"
 #include "renderer_fixtures.hpp"
 #include "restir_gate.hpp"
+#include "rig_fixture.hpp"
 #include "scratch_dir.hpp"
 
 #include <kagami/core/random.hpp>
@@ -403,6 +404,110 @@ TEST_CASE("a cooked hair material adds its highlights to the lit side") {
         CHECK(channel == doctest::Approx(1500.0F / kPi).epsilon(0.01));
     }
     unwrap(leaf.fixture.device->waitIdle(), "waitIdle");
+}
+
+TEST_CASE("an animated model poses its skins at the interpolated time") {
+    const kagami::test::ScratchDir scratch("animated-model");
+    const std::filesystem::path source = scratch.path() / "source";
+    const std::filesystem::path out = scratch.path() / "out";
+    const Guid rig = deriveGuid(Guid{}, "animated-rig");
+    std::filesystem::create_directories(source);
+    unwrap(platform::writeFileAtomic(source / "rig.glb", rigGlb()), "write");
+    writeText(source / "rig.glb.meta.json", std::format(R"({{"guid": "{}"}})", toString(rig)));
+    REQUIRE(cook(source, out).failed == 0);
+
+    const RendererFixture f;
+    runtime::AssetLibrary assets = value(runtime::AssetLibrary::open(out), "open");
+    const std::uint32_t index = value(assets.load(*f.renderer, rig), "load");
+    REQUIRE(assets.at(index).animation != nullptr);
+    const animation::AnimationSet& set = *assets.at(index).animation;
+    World world{value(World::create(runtime::Registry{}), "World::create")};
+    // Between the bodies at z 0 and the still parts at z 3.
+    unwrap(world.apply(runtime::SetCamera{.camera = {.position = {0.0, 1.5, 2.5}}}), "camera");
+    // The tip is halfway through its turn at 0.5 s; a tick advances the clip by 0.1 s.
+    runtime::Animator bend{.time = 0.5, .speed = 6.0F};
+    std::ranges::copy(std::string_view("bend"), bend.clip.begin());
+    const auto spawn = [&](std::optional<runtime::Animator> animator, double x) {
+        return value(world.apply(runtime::SpawnEntity{.name = "rig",
+                                                      .model = rig,
+                                                      .animator = animator,
+                                                      .transform = {.position = {x, 0.0, 0.0}}}),
+                     "spawn")
+            .entity;
+    };
+    const runtime::Entity bending = spawn(bend, -0.5);
+    spawn({}, 0.75);
+    runtime::FrameBuilder builder =
+        value(runtime::FrameBuilder::create(*f.renderer), "FrameBuilder");
+    renderer::FrameReadback last;
+    const auto frame = [&] {
+        unwrap(f.device->beginFrame(), "beginFrame");
+        const renderer::FrameDesc desc = value(builder.build(world, assets, *f.renderer), "build");
+        unwrap(f.renderer->renderFrame(
+                   desc, {.extent = kExtent, .readbacks = renderer::Readback::Motion}),
+               "renderFrame");
+        last = value(f.renderer->readback(), "readback");
+        return desc;
+    };
+    // The body's palette at `seconds` of the clip, or at rest.
+    const auto palette = [&](std::optional<double> seconds) {
+        animation::Pose pose;
+        if (seconds) {
+            set.evaluate(0, *seconds, true, pose);
+        } else {
+            set.rest(pose);
+        }
+        std::vector<gpu::Float3x4> matrices(set.skins()[0].joints.size());
+        set.skinMatrices(0, pose, matrices);
+        return matrices;
+    };
+    const auto same = [](std::span<const gpu::Float3x4> a, const std::vector<gpu::Float3x4>& b) {
+        return std::ranges::equal(std::as_bytes(a), std::as_bytes(std::span(b)));
+    };
+    const auto moving = [&] {
+        std::size_t count = 0;
+        for (std::size_t i = 0; i < last.motion.size(); i += 2) {
+            count += std::hypot(last.motion[i], last.motion[i + 1]) > 0.05F ? 1U : 0U;
+        }
+        return count;
+    };
+
+    const renderer::FrameDesc first = frame();
+    REQUIRE(first.poses.size() == 4); // Two skins for each of the two entities.
+    REQUIRE(first.instances.size() == 6);
+    CHECK(first.instances[0].pose == 0);
+    CHECK(first.instances[1].pose == 1);
+    CHECK(first.instances[2].pose == renderer::kNoPose); // The part no clip moves.
+    CHECK(first.instances[3].pose == 2);
+    CHECK(f.renderer->stats().skinning.dispatches == 4);
+    CHECK(same(first.poses[0].current, palette(0.5)));
+    CHECK(same(first.poses[0].previous, palette(0.5)));
+    CHECK(same(first.poses[2].current, palette({})));
+    CHECK(moving() == 0);
+
+    // Between two ticks, and with last frame's pose for motion.
+    world.advance(kTickNs + (kTickNs / 2));
+    CHECK(world.tickIndex() == 1);
+    constexpr double kSecondTime = 0.5 + (6.0 / World::kTicksPerSecond);
+    const double shown = std::lerp(0.5, kSecondTime, world.interpolationAlpha());
+    const renderer::FrameDesc second = frame();
+    CHECK(same(second.poses[0].current, palette(shown)));
+    CHECK(same(second.poses[0].previous, palette(0.5)));
+    CHECK(same(second.poses[2].previous, palette({})));
+    CHECK(moving() > 50);
+
+    // A rollback restores the palettes, and a clip that the model lacks shows the rest pose.
+    unwrap(world.begin(), "begin");
+    runtime::Animator unknown = *world.registry().get<runtime::Animator>(bending);
+    unknown.clip.front() = 'B';
+    unwrap(world.apply(runtime::SetAnimator{.entity = bending, .animator = unknown}), "apply");
+    CHECK(same(frame().poses[0].current, palette({})));
+    unwrap(world.rollback(), "rollback");
+    world.setPaused(true);
+    CHECK(same(frame().poses[0].current, palette(kSecondTime)));
+    CHECK(same(frame().poses[0].previous, palette(kSecondTime)));
+    CHECK(moving() == 0);
+    unwrap(f.device->waitIdle(), "waitIdle");
 }
 
 TEST_CASE("rect-light proxy materials are reused across light churn; hidden rects get none") {

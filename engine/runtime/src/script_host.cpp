@@ -138,7 +138,7 @@ std::uint32_t componentNamed(std::string_view name) noexcept {
 bool writable(std::uint32_t id) noexcept {
     return id == kComponentId<Transform> || id == kComponentId<Light> || id == kComponentId<Spin> ||
            id == kComponentId<CharacterInput> || id == kComponentId<ScriptState> ||
-           id == kComponentId<Joint>;
+           id == kComponentId<Joint> || id == kComponentId<Animator>;
 }
 
 Result<void> validateWrite(const Registry& registry, Entity entity, std::uint32_t id,
@@ -171,6 +171,11 @@ Result<void> validateWrite(const Registry& registry, Entity entity, std::uint32_
                                  "and damping of a Joint");
             }
             return validateJoint(joint);
+        });
+    }
+    if (id == kComponentId<Animator>) {
+        return check<Animator>(bytes, [&](const Animator& animator) {
+            return validated(animator, registry.get<Animator>(entity));
         });
     }
     KAGAMI_ASSERT(id == kComponentId<ScriptState>, "validateWrite of a non-writable component");
