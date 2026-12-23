@@ -388,10 +388,6 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
         drawn = drawFrame(frame, target, *output, slotIndex);
     }
     if (!drawn) {
-        fitSteps = kNativeFitSteps;
-        fitExtent = {};
-        fitRecoveryFrames = 0;
-        fitFallbackSteps = 0;
         return makeError(drawn.error().code,
                          std::format("frame {}x{} (internal {}x{}): {}", target.extent.width,
                                      target.extent.height, allocExtent.width, allocExtent.height,

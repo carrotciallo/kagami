@@ -1779,7 +1779,9 @@ How the jittered and unjittered matrices are used:
     lower scales in descending order, two frames apart. A strict lower bound from the mandatory
     histories and co-live Temporal denoiser targets in both graph slots rules out some probes
     before any allocations are retired. A failed allocation falls back to the last working scale;
-    the first successful probe restores the highest fitting scale.
+    the first successful probe restores the highest fitting scale. A seed that does not fit steps
+    down to the highest fitting scale at once and needs no probes. Frames that cannot scale, such
+    as captures between two window frames, keep the scale.
   - The Mirror-0 scene at Low and the 8 GB tier: 2048×1152 is native, 2304×1296 renders at 0.875,
     2560×1536 at 0.75 and 3840×2160 at 0.5.
 

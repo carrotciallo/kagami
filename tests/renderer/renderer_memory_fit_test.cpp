@@ -165,6 +165,34 @@ TEST_CASE("#278: FitMemory renders natively or at the highest scale that fits" *
     // then does one full quality probe after the output extent settles.
     f.render(fit, kLarge);
     REQUIRE(f.internalExtent() == kFitted);
+
+    // Frames of another mode, rendered or out of memory, do not restart the search at native.
+    unwrap(f.device().beginFrame(), "begin a native frame over budget");
+    const auto capture = f.t.f.renderer->renderFrame(
+        LimitedFixture::frameWith(renderer::NoUpscale{}), {.extent = kLarge});
+    REQUIRE_FALSE(capture.has_value());
+    CHECK((capture.error().code == ErrorCode::OutOfMemory));
+    f.render(renderer::NoUpscale{}, kSmall);
+    f.limit(native);
+    f.render(fit, kLarge);
+    CHECK(f.internalExtent() == kFitted);
+
+    // A seed that does not fit steps down to the highest fitting scale, which is not probed again.
+    f.limit(budget);
+    constexpr platform::Extent kSeedFails{.width = 528, .height = 528};
+    constexpr platform::Extent kBelowSeed{.width = 360, .height = 360};
+    f.render(fit, kSeedFails);
+    REQUIRE(f.internalExtent() == kBelowSeed);
+    f.limit(native);
+    for (int i = 0; i < 3; ++i) {
+        f.render(fit, kSeedFails);
+    }
+    CHECK(f.internalExtent() == kBelowSeed);
+
+    f.render(fit, kSmall);
+    f.limit(budget);
+    f.render(fit, kLarge);
+    REQUIRE(f.internalExtent() == kFitted);
     f.limit(native);
     constexpr platform::Extent kResized{.width = 480, .height = 480};
     constexpr platform::Extent kSeeded{.width = 392, .height = 392};

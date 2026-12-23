@@ -143,10 +143,7 @@ void Renderer::Impl::updateJitter(const FrameDesc& frame, Readback readbacks,
 
 void Renderer::Impl::beginFitScale(const FrameDesc& frame, const FrameTarget& target) {
     if (!std::holds_alternative<FitMemory>(frame.upscaling) || !fitScales(frame, target)) {
-        fitExtent = {};
-        fitSteps = kNativeFitSteps;
-        fitRecoveryFrames = 0;
-        return;
+        return; // Such a frame (a capture between two window frames) keeps the scale found so far.
     }
     if (target.extent != fitExtent) {
         if (fitSteps != kNativeFitSteps) {
@@ -169,6 +166,7 @@ void Renderer::Impl::beginFitScale(const FrameDesc& frame, const FrameTarget& ta
             fitProbeSteps = kNativeFitSteps;
         }
         fitExtent = target.extent;
+        fitFallbackSteps = 0;
         return;
     }
     if (fitRecoveryFrames == 0) {
@@ -215,8 +213,14 @@ std::optional<Taau> Renderer::Impl::resolveUpscaling(const FrameDesc& frame,
 }
 
 bool Renderer::Impl::lowerFitScale(const FrameDesc& frame, const FrameTarget& target) {
-    if (!std::holds_alternative<FitMemory>(frame.upscaling) || !fitScales(frame, target) ||
-        fitSteps == kNativeFitSteps / 2) {
+    if (!std::holds_alternative<FitMemory>(frame.upscaling) || !fitScales(frame, target)) {
+        return false;
+    }
+    if (fitSteps == kNativeFitSteps / 2) {
+        // No scale fits, so the next frame has no prior fit to start from.
+        fitSteps = kNativeFitSteps;
+        fitExtent = {};
+        fitRecoveryFrames = 0;
         return false;
     }
     if (fitFallbackSteps != 0) {
@@ -225,7 +229,9 @@ bool Renderer::Impl::lowerFitScale(const FrameDesc& frame, const FrameTarget& ta
         fitSteps = std::exchange(fitFallbackSteps, 0U);
         fitRecoveryFrames = fitProbeSteps > fitSteps ? 2U : 0U;
     } else {
+        // The first scale to fit below a failed one is the highest: nothing is left to probe.
         --fitSteps;
+        fitRecoveryFrames = 0;
     }
     return true;
 }
