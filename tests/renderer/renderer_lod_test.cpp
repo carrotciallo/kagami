@@ -15,6 +15,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <numbers>
 #include <utility>
 #include <vector>
 
@@ -51,23 +52,22 @@ constexpr platform::Extent kExtent{.width = 128, .height = 128};
     return (r.radiance[i] + r.radiance[i + 1] + r.radiance[i + 2]) / 3.0F;
 }
 
-/// Direct sunlight over n.l per pixel from the denoiser dump (demodulated diffuse, shading
-/// normal), with the sun along +Z: a constant where lit, near 0 where shadowed. Negative where
-/// the pixel faces away from the sun by more than kGrazing, which the mask does not judge.
-[[nodiscard]] std::vector<double> sunMask(const renderer::FrameReadback& r) {
-    constexpr double kGrazing = 0.2;
+/// Direct sunlight over n.l per pixel from the denoiser dump (demodulated direct signal, shading
+/// normal), with the sun along +Z: about constant where lit, near 0 where shadowed. Negative where
+/// n.l is below `grazing`, which the mask does not judge.
+[[nodiscard]] std::vector<double> sunMask(const renderer::FrameReadback& r, double grazing = 0.2) {
     const renderer::DenoiserReadback& dn = r.denoiser;
     std::vector<double> mask(std::size_t{r.width} * r.height, -1.0);
     for (std::size_t p = 0; p < mask.size(); ++p) {
         const double cosine = halfToDouble(dn.normal[(p * 4) + 2]);
-        if (cosine < kGrazing) {
+        if (cosine < grazing) {
             continue;
         }
-        double diffuse = 0.0;
+        double direct = 0.0;
         for (std::size_t c = 0; c < 3; ++c) {
-            diffuse += halfToDouble(dn.diffuse[(p * 4) + c]) / 3.0;
+            direct += halfToDouble(dn.direct[(p * 4) + c]) / 3.0;
         }
-        mask[p] = diffuse / cosine;
+        mask[p] = direct / cosine;
     }
     return mask;
 }
@@ -133,6 +133,44 @@ TEST_CASE("B3: cluster LOD draws fewer meshlets without cracks or self-shadow") 
     CHECK(shadowed == 0);
 }
 
+TEST_CASE("#289: facets of a cluster LOD do not notch the light terminator") {
+    // The sun shines along the view plane, so the terminator crosses the sphere's visible side.
+    // Simplified facets tilt away from the smooth surface; every pixel whose shading normal faces
+    // the sun must be lit, whichever way its facet leans.
+    constexpr platform::Extent kSphereExtent{.width = 256, .height = 256};
+    const RendererFixture f;
+    const renderer::MeshId sphere = addCookedMesh(f, makeSphere(64, 128));
+    const renderer::MaterialId grey = f.addMaterial(
+        {.baseColorFactor = {0.5F, 0.5F, 0.5F, 1.0F}, .metallic = 0.0F, .roughness = 0.8F});
+    const renderer::Placement at = placeAt({0.0, 0.0, 0.0});
+    const std::array instances{
+        renderer::InstanceDesc{.mesh = sphere, .material = grey, .current = at, .previous = at}};
+    const std::array lights{
+        renderer::LightDesc{.type = renderer::LightType::Directional, .intensity = 10.0F}};
+    renderer::CameraDesc camera = cameraAt({2.6, 0.0, 0.0}); // the sun is along +Z
+    camera.rotation = quatFromAxisAngle({0.0F, 1.0F, 0.0F}, 0.5F * std::numbers::pi_v<float>);
+    const renderer::FrameDesc frame{.camera = camera,
+                                    .previousCamera = camera,
+                                    .instances = instances,
+                                    .lights = lights,
+                                    .indirectLighting = false,
+                                    .lodPixels = 4.0F,
+                                    .rtLodPixels = 0.0F};
+    const auto lod = f.render(
+        frame, {.extent = kSphereExtent, .readbacks = Readback::Visibility | Readback::Denoiser},
+        16);
+    std::vector<double> mask = sunMask(lod, 0.05);
+    std::erase_if(mask, [](double m) { return m < 0.0; });
+    REQUIRE(mask.size() > 5000);
+    std::ranges::sort(mask);
+    const double sun = mask[mask.size() / 2];
+    const auto dark = std::ranges::lower_bound(mask, 0.5 * sun) - mask.begin();
+    CAPTURE(mask.size());
+    CAPTURE(sun);
+    REQUIRE(sun > 0.0);
+    CHECK(dark == 0);
+}
+
 TEST_CASE("G-selfhit: a rock drawn at 8 px and traced at BLAS LOD3 keeps its sunlit side lit") {
     // docs/geometry.md §9: raster at tau = 8 px, first over the LOD0 BLAS, then over BLAS LOD3. A
     // Stress-7b rock (displaced icosphere, depth 6, 82 k triangles) is curved everywhere, so every
@@ -176,6 +214,7 @@ TEST_CASE("G-selfhit: a rock drawn at 8 px and traced at BLAS LOD3 keeps its sun
     std::ranges::nth_element(lit, lit.begin() + static_cast<std::ptrdiff_t>(lit.size() / 2));
     const double sun = lit[lit.size() / 2];
     CAPTURE(sun);
+    REQUIRE(sun > 0.0);
 
     frame.lodPixels = 8.0F;
     for (const float rtLodPixels : {0.0F, 1.0e6F}) { // LOD0, then the coarsest BLAS LOD
