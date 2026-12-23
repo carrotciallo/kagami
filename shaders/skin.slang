@@ -24,6 +24,10 @@ Rows blend(float4* palette, uint4 joints, float4 weights)
     m.z = float4(0.0);
     for (uint i = 0; i < 4; ++i)
     {
+        if (weights[i] == 0.0) // its joint may lie past the end of the palette
+        {
+            continue;
+        }
         uint row = joints[i] * 3;
         m.x += palette[row] * weights[i];
         m.y += palette[row + 1] * weights[i];
