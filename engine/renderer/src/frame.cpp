@@ -363,7 +363,9 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
         return ready;
     }
     const auto slotIndex = static_cast<std::uint32_t>(device->frameIndex() % rhi::kFramesInFlight);
-    beginFitScale(frame, target);
+    if (auto r = beginFitScale(frame, target); !r) {
+        return r;
+    }
     if (auto r = beginUpscaling(frame, target); !r) {
         return r;
     }
@@ -393,15 +395,11 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
                                      target.extent.height, allocExtent.width, allocExtent.height,
                                      drawn.error().message));
     }
-    if (fitFallbackSteps != 0) {
-        // The first probe to succeed is the highest fitting scale.
-        logInfo("{}x{} recovered render quality at {}x{}", target.extent.width,
-                target.extent.height, allocExtent.width, allocExtent.height);
-        fitFallbackSteps = 0;
-    }
-    if (!overrun.empty()) {
+    const bool found = finishFitSearch(frame, target, overrun.empty());
+    if (!overrun.empty() || (found && upscaled)) {
         logInfo("{}x{} renders at {}x{} with TAAU: {}", target.extent.width, target.extent.height,
-                allocExtent.width, allocExtent.height, overrun);
+                allocExtent.width, allocExtent.height,
+                overrun.empty() ? "estimated from the last extent's targets" : overrun);
     }
     releaseUploads(); // resident now; destroy waits for this frame's work
     commitBlas();
