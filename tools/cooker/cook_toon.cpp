@@ -121,8 +121,9 @@ textureInfo(const yyjson_val* info, const std::string& path, float* scale = null
         return std::unexpected(valid.error());
     }
     if (!model.empty()) {
-        const auto* const known = std::ranges::find(kModels, model, &ModelName::first);
-        if (known == kModels.end()) {
+        const std::span models(kModels);
+        const auto known = std::ranges::find(models, model, &ModelName::first);
+        if (known == models.end()) {
             return makeError(
                 ErrorCode::InvalidArgument,
                 std::format("{}.model: unknown model '{}' (generic, face, hair)", path, model));
