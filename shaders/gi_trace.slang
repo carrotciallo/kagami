@@ -189,7 +189,7 @@ void giTrace<let kGlass : bool>(uint2 pixel)
     }
     if (ray.moving)
     {
-        markSignal(gParams.signals, pixel, kSignalDynamic);
+        markSignal(gParams.signals.emission, pixel, kSignalDynamic);
     }
     BsdfValue value = reflectGi(frame, r, gi, pGlossy, ray, random);
     value.diffuse *= gParams.share;
@@ -224,7 +224,7 @@ void giTraceSparse<let kGlass : bool>(uint2 cell)
     }
     if (ray.moving)
     {
-        markSignal(gSparse.signals, pixel, kSignalDynamic);
+        markSignal(gSparse.signals.emission, pixel, kSignalDynamic);
     }
     BsdfValue value = reflectGi(frame, r, gi, pGlossy, ray, random);
     if (any(value.diffuse + value.specular > 0.0))

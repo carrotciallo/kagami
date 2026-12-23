@@ -53,10 +53,10 @@ void addDirect(SignalSlots s, uint2 pixel, float3 value, float exposure)
 static const uint kSignalDynamic = 1;  // A ray met a moving instance: histories stay responsive.
 static const uint kSignalMirrored = 2; // A glossy reflection shows a mirror, whose own image is noisy.
 
-void markSignal(SignalSlots s, uint2 pixel, uint mark)
+void markSignal(uint emission, uint2 pixel, uint mark)
 {
-    float4 e = gStorageTextures[s.emission][pixel];
-    gStorageTextures[s.emission][pixel] = float4(e.rgb, float(uint(e.a) | mark));
+    float4 e = gStorageTextures[emission][pixel];
+    gStorageTextures[emission][pixel] = float4(e.rgb, float(uint(e.a) | mark));
 }
 
 bool signalMarked(uint emission, uint2 pixel, uint mark)

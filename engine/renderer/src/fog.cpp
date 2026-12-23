@@ -2,9 +2,9 @@
 // Froxel volumetric fog (docs/rendering.md §4.5): Temporal and Mean frames with an active Fog run
 // fog_tiles (the farthest surface per froxel column), fog_inject (in-scattering per froxel, blended
 // into the reprojected history) and fog_integrate (front-to-back accumulation) after the radiance
-// cache update; the GI and specular rays take their segments' in-scattering from the source, and
-// remodulate (dn_compose) and spatial apply the integrated volume to surfaces and the sky.
-// Converge frames trace the fog in reference_pt.
+// cache update, or before it in the first frame after a reset; the GI and specular rays take their
+// segments' in-scattering from the source, and remodulate (dn_compose) and spatial apply the
+// integrated volume to surfaces and the sky. Converge frames trace the fog in reference_pt.
 
 #include "history_textures.hpp"
 

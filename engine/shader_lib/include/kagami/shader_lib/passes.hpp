@@ -271,8 +271,8 @@ struct DiCandidatesParams {
     GBufferSlots gbuffer;
     std::uint32_t motion; ///< Rg32Float, pixels.
     std::uint32_t dynamic; ///< R8Unorm: the previous frame's dn_dynamic age, or kNoDynamicAge.
+    std::uint32_t emission; ///< SignalSlots::emission: marks pixels whose light a moving instance blocks (written).
     std::uint32_t temporal; ///< 1 when `history` holds the previous frame's reservoirs for the same emitter table.
-    std::uint32_t padding;
     DeviceAddress history; ///< DiHistory[extent.x * extent.y], previous frame (read).
     DeviceAddress reservoirs; ///< DiReservoir[extent.x * extent.y]: initial plus temporal reservoirs (written).
     DeviceAddress tiles; ///< DiTileSample[kDiTileCount * kDiTileSize], this frame's light tiles (read).
@@ -284,8 +284,8 @@ static_assert(offsetof(DiCandidatesParams, frame) == 0);
 static_assert(offsetof(DiCandidatesParams, gbuffer) == 8);
 static_assert(offsetof(DiCandidatesParams, motion) == 32);
 static_assert(offsetof(DiCandidatesParams, dynamic) == 36);
-static_assert(offsetof(DiCandidatesParams, temporal) == 40);
-static_assert(offsetof(DiCandidatesParams, padding) == 44);
+static_assert(offsetof(DiCandidatesParams, emission) == 40);
+static_assert(offsetof(DiCandidatesParams, temporal) == 44);
 static_assert(offsetof(DiCandidatesParams, history) == 48);
 static_assert(offsetof(DiCandidatesParams, reservoirs) == 56);
 static_assert(offsetof(DiCandidatesParams, tiles) == 64);
@@ -367,7 +367,7 @@ struct CacheResolveParams {
     DeviceAddress frame; ///< FrameConstants
     DeviceAddress staging; ///< CacheStaging[kCacheSlots] (folded in, then cleared).
     float stagingExposure; ///< CacheUpdateParams::stagingExposure
-    std::uint32_t padding;
+    float kept; ///< Share of its sample count a cell keeps from the previous frame: 1 unless instances move.
 };
 
 static_assert(kIsGpuPod<CacheResolveParams>);
@@ -375,7 +375,7 @@ static_assert(sizeof(CacheResolveParams) == 24 && alignof(CacheResolveParams) ==
 static_assert(offsetof(CacheResolveParams, frame) == 0);
 static_assert(offsetof(CacheResolveParams, staging) == 8);
 static_assert(offsetof(CacheResolveParams, stagingExposure) == 16);
-static_assert(offsetof(CacheResolveParams, padding) == 20);
+static_assert(offsetof(CacheResolveParams, kept) == 20);
 static_assert(sizeof(CacheResolveParams) <= kPushConstantSize);
 
 /// One cell's indirect light at a sparse GiRate (docs/rendering.md §5.2.1): a hit with its outgoing radiance, or the environment a ray saw. All zero: no light.
@@ -1168,8 +1168,8 @@ inline constexpr std::array<reflect::FieldInfo, 9> kDiCandidatesParamsFields{{
     {.name = "gbuffer", .kind = reflect::FieldKind::Struct, .offset = 8, .size = 24, .count = 0, .type = &kGBufferSlotsInfo},
     {.name = "motion", .kind = reflect::FieldKind::UInt32, .offset = 32, .size = 4, .count = 0},
     {.name = "dynamic", .kind = reflect::FieldKind::UInt32, .offset = 36, .size = 4, .count = 0},
-    {.name = "temporal", .kind = reflect::FieldKind::UInt32, .offset = 40, .size = 4, .count = 0},
-    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 44, .size = 4, .count = 0},
+    {.name = "emission", .kind = reflect::FieldKind::UInt32, .offset = 40, .size = 4, .count = 0},
+    {.name = "temporal", .kind = reflect::FieldKind::UInt32, .offset = 44, .size = 4, .count = 0},
     {.name = "history", .kind = reflect::FieldKind::Address, .offset = 48, .size = 8, .count = 0},
     {.name = "reservoirs", .kind = reflect::FieldKind::Address, .offset = 56, .size = 8, .count = 0},
     {.name = "tiles", .kind = reflect::FieldKind::Address, .offset = 64, .size = 8, .count = 0},
@@ -1218,7 +1218,7 @@ inline constexpr std::array<reflect::FieldInfo, 4> kCacheResolveParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
     {.name = "staging", .kind = reflect::FieldKind::Address, .offset = 8, .size = 8, .count = 0},
     {.name = "stagingExposure", .kind = reflect::FieldKind::Float, .offset = 16, .size = 4, .count = 0},
-    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 20, .size = 4, .count = 0},
+    {.name = "kept", .kind = reflect::FieldKind::Float, .offset = 20, .size = 4, .count = 0},
 }};
 inline constexpr reflect::TypeInfo kCacheResolveParamsInfo{.name = "CacheResolveParams", .size = 24, .alignment = 8, .fields = kCacheResolveParamsFields};
 

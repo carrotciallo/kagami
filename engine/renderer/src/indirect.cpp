@@ -30,6 +30,11 @@ constexpr std::uint32_t kTrainingTile = 8;
 constexpr std::uint32_t kColdTrainingTile = 4;
 constexpr std::uint32_t kColdCacheFrames = 8;
 
+// While instances move, and for kCacheFadeFrames frames after, a cache cell keeps kCacheFadeKept of
+// its samples per frame, so that its light follows theirs.
+constexpr float kCacheFadeKept = 0.75F;
+constexpr std::uint32_t kCacheFadeFrames = 10;
+
 // The first kWarmGiFrames frames after a denoiser reset trace kWarmGiRays rays per pixel instead of
 // one (GiRate::Full): the filter has no history yet to average.
 constexpr std::uint32_t kWarmGiRays = 2;
@@ -255,7 +260,7 @@ void Renderer::Impl::declareCacheClear(bool table) {
     ids.cacheStaging = pass.write(ids.cacheStaging, rg::Access::TransferDst);
 }
 
-void Renderer::Impl::declareIndirectLighting() {
+void Renderer::Impl::declareRadianceCache() {
     const auto import = [&](rhi::BufferHandle buffer, bool written, std::string_view name) {
         return graph.importBuffer(
             buffer,
@@ -275,63 +280,85 @@ void Renderer::Impl::declareIndirectLighting() {
     const std::uint32_t tile =
         coldCacheFrames == 0 || (clearCache && lightingChanged) ? kTrainingTile : kColdTrainingTile;
     coldCacheFrames -= std::min(coldCacheFrames, 1U);
+    if (clearTable) {
+        cacheFadeFrames = 0; // Nothing old to fade, whether a light changed or instances move.
+    } else if (dynamicLighting) {
+        cacheFadeFrames = kCacheFadeFrames;
+    }
+    const float kept = cacheFadeFrames > 0 ? kCacheFadeKept : 1.0F;
+    cacheFadeFrames -= std::min(cacheFadeFrames, 1U);
     // The sums of one frame share one exposure: that of the deposits they start from, or this
     // frame's (writeScene set previousExposure to it).
     const float stagingExposure = clearStaging || cacheStagedExposure == 0.0F
                                       ? autoExposure.previousExposure
                                       : cacheStagedExposure;
     importFog();
+    // Training segments take their fog in-scattering from the previous frame's volume, as
+    // fog_inject reads the cache. Without one the fog goes first: its rays follow whole paths where
+    // the cache is empty, while cells trained in dark fog would darken the next frames too.
+    const bool fogFirst = !fog.historyValid || !fog.sourceWritten[fog.parity];
+    if (fogFirst) {
+        declareFog();
+    }
     {
-        // Training segments take their fog in-scattering from the previous frame's volume: this
-        // frame's comes after the cache (fog_inject reads it).
-        const bool fogHistory = fog.active && fog.historyValid && fog.sourceWritten[fog.parity];
-        auto pass = graph.addPass(
-            "cache_update", rhi::QueueType::Graphics,
-            [this, fogHistory, tile, stagingExposure](rg::PassContext& c) {
-                c.commands().bindPipeline(lighting.cacheUpdate);
-                c.commands().pushConstants(gpu::CacheUpdateParams{
-                    .frame = frameAddress,
-                    .gbuffer = gbufferSlots(c),
-                    .fogSource = fogHistory ? c.device().sampledIndex(c.texture(ids.fogHistory))
-                                            : gpu::kNoFogVolume,
-                    .fogSourceDirection =
-                        fogHistory ? c.device().sampledIndex(c.texture(ids.fogHistoryDirection))
-                                   : gpu::kNoFogVolume,
-                    .fogSourceIndirect =
-                        fogHistory ? c.device().sampledIndex(c.texture(ids.fogHistoryIndirect))
-                                   : gpu::kNoFogVolume,
-                    .tile = tile,
-                    .staging = device->bufferAddress(c.buffer(ids.cacheStaging)),
-                    .stagingExposure = stagingExposure});
-                // One training path per tile, 8x8 tiles per workgroup.
-                const std::uint32_t edge = tile * 8;
-                c.commands().dispatch((frameExtent.width + edge - 1) / edge,
-                                      (frameExtent.height + edge - 1) / edge, 1);
-            });
+        const std::array<rg::TextureId, 3> trainingFog =
+            fogFirst ? std::array{ids.fogSource, ids.fogSourceDirection, ids.fogSourceIndirect}
+                     : std::array{ids.fogHistory, ids.fogHistoryDirection, ids.fogHistoryIndirect};
+        auto pass =
+            graph.addPass("cache_update", rhi::QueueType::Graphics,
+                          [this, trainingFog, tile, stagingExposure](rg::PassContext& c) {
+                              const auto fogSlot = [&](std::size_t i) {
+                                  return fog.active
+                                             ? c.device().sampledIndex(c.texture(trainingFog.at(i)))
+                                             : gpu::kNoFogVolume;
+                              };
+                              c.commands().bindPipeline(lighting.cacheUpdate);
+                              c.commands().pushConstants(gpu::CacheUpdateParams{
+                                  .frame = frameAddress,
+                                  .gbuffer = gbufferSlots(c),
+                                  .fogSource = fogSlot(0),
+                                  .fogSourceDirection = fogSlot(1),
+                                  .fogSourceIndirect = fogSlot(2),
+                                  .tile = tile,
+                                  .staging = device->bufferAddress(c.buffer(ids.cacheStaging)),
+                                  .stagingExposure = stagingExposure});
+                              // One training path per tile, 8x8 tiles per workgroup.
+                              const std::uint32_t edge = tile * 8;
+                              c.commands().dispatch((frameExtent.width + edge - 1) / edge,
+                                                    (frameExtent.height + edge - 1) / edge, 1);
+                          });
         readShading(pass);
-        if (fogHistory) {
-            pass.read(ids.fogHistory, rg::Access::SampledRead, kCompute);
-            pass.read(ids.fogHistoryDirection, rg::Access::SampledRead, kCompute);
-            pass.read(ids.fogHistoryIndirect, rg::Access::SampledRead, kCompute);
+        if (fog.active) {
+            for (const rg::TextureId t : trainingFog) {
+                pass.read(t, rg::Access::SampledRead, kCompute);
+            }
         }
         ids.radianceCache = pass.write(ids.radianceCache, rg::Access::StorageWrite, kCompute);
         ids.cacheStaging = pass.write(ids.cacheStaging, rg::Access::StorageWrite, kCompute);
     }
     {
-        auto pass = graph.addPass(
-            "cache_resolve", rhi::QueueType::Graphics, [this, stagingExposure](rg::PassContext& c) {
-                c.commands().bindPipeline(pipelines.cacheResolve);
-                c.commands().pushConstants(gpu::CacheResolveParams{
-                    .frame = frameAddress,
-                    .staging = device->bufferAddress(c.buffer(ids.cacheStaging)),
-                    .stagingExposure = stagingExposure});
-                c.commands().dispatch(gpu::kCacheSlots / 64, 1, 1);
-            });
+        auto pass =
+            graph.addPass("cache_resolve", rhi::QueueType::Graphics,
+                          [this, stagingExposure, kept](rg::PassContext& c) {
+                              c.commands().bindPipeline(pipelines.cacheResolve);
+                              c.commands().pushConstants(gpu::CacheResolveParams{
+                                  .frame = frameAddress,
+                                  .staging = device->bufferAddress(c.buffer(ids.cacheStaging)),
+                                  .stagingExposure = stagingExposure,
+                                  .kept = kept});
+                              c.commands().dispatch(gpu::kCacheSlots / 64, 1, 1);
+                          });
         pass.read(ids.scene, rg::Access::StorageRead, kCompute);
         ids.radianceCache = pass.write(ids.radianceCache, rg::Access::StorageWrite, kCompute);
         ids.cacheStaging = pass.write(ids.cacheStaging, rg::Access::StorageWrite, kCompute);
     }
-    declareFog();
+    if (!fogFirst) {
+        declareFog();
+    }
+}
+
+void Renderer::Impl::declareIndirectLighting() {
+    declareRadianceCache();
     if (giRate == GiRate::Full) {
         declareGiFull();
     } else {

@@ -61,6 +61,7 @@ void Renderer::Impl::declareDirectLighting() {
                     .motion = storageSlot(c, ids.motion),
                     .dynamic = dynamicAgeValid ? storageSlot(c, ids.denoiserIn[kDnDynamic])
                                                : gpu::kNoDynamicAge,
+                    .emission = storageSlot(c, ids.signals[4]),
                     .temporal = diTemporal,
                     .history = device->bufferAddress(c.buffer(ids.diHistoryIn)),
                     .reservoirs = device->bufferAddress(c.buffer(ids.diReservoirs)),
@@ -74,6 +75,7 @@ void Renderer::Impl::declareDirectLighting() {
         if (dynamicAgeValid) {
             pass.read(ids.denoiserIn[kDnDynamic], rg::Access::StorageRead, kCompute);
         }
+        ids.signals[4] = pass.write(ids.signals[4], rg::Access::StorageWrite, kCompute);
         ids.diReservoirs = pass.write(ids.diReservoirs, rg::Access::StorageWrite, kCompute);
     }
     {

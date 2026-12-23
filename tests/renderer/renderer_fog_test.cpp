@@ -12,7 +12,9 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
+#include <numeric>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -95,6 +97,48 @@ TEST_CASE("M7 froxel fog: sunlit height fog with light shafts against the refere
         MESSAGE("Ultra fog view mean FLIP " << flip);
         CHECK(flip <= 0.03F);
     }
+}
+
+// Fog and walls light each other. The cells that the first frame trains must hold the fog's share:
+// they and the histories keep that frame's error for dozens of frames.
+TEST_CASE("M7 froxel fog: a closed room has its light in the first frames after a reset") {
+    const RendererFixture f;
+    const renderer::MaterialId white = f.addMaterial(
+        {.baseColorFactor = {0.8F, 0.8F, 0.8F, 1.0F}, .metallic = 0.0F, .roughness = 0.9F});
+    const renderer::MeshId quad = f.addMesh(makeQuad());
+    std::vector<renderer::InstanceDesc> instances;
+    const auto wall = [&](Vec3d center, Vec3 axis, float angle) {
+        const auto p = placeAt(center, {6.0F, 6.0F, 1.0F}, quatFromAxisAngle(axis, angle));
+        instances.push_back({.mesh = quad, .material = white, .current = p, .previous = p});
+    };
+    wall({0.0, 0.0, -3.0}, {0.0F, 1.0F, 0.0F}, 0.0F);
+    wall({0.0, 0.0, 3.0}, {0.0F, 1.0F, 0.0F}, kPi);
+    wall({-3.0, 0.0, 0.0}, {0.0F, 1.0F, 0.0F}, 0.5F * kPi);
+    wall({3.0, 0.0, 0.0}, {0.0F, 1.0F, 0.0F}, -0.5F * kPi);
+    wall({0.0, -3.0, 0.0}, {1.0F, 0.0F, 0.0F}, -0.5F * kPi);
+    wall({0.0, 3.0, 0.0}, {1.0F, 0.0F, 0.0F}, 0.5F * kPi);
+    const renderer::LightDesc lamp{.type = renderer::LightType::Spot,
+                                   .placement = placeAt({0.0, 1.5, 0.0}),
+                                   .intensity = 20.0F,
+                                   .radius = 0.05F};
+    const auto camera = cameraAt({0.0, 0.0, 2.5});
+    renderer::FrameDesc frame{
+        .camera = camera,
+        .previousCamera = camera,
+        .instances = instances,
+        .lights = std::span(&lamp, 1),
+        .fog = {
+            .density = 0.05F, .heightFalloff = 0.0F, .albedo = {0.95F, 0.95F, 0.95F}, .g = 0.4F}};
+    const renderer::FrameTarget target{.extent = kViewExtent, .readbacks = Readback::Radiance};
+    const auto mean = [&](Accumulation accumulation, std::uint32_t frames) {
+        frame.accumulation = accumulation;
+        const std::vector<double> l = radianceLuminance(f.render(frame, target, frames));
+        return std::accumulate(l.begin(), l.end(), 0.0) / static_cast<double>(l.size());
+    };
+    const double young = mean(Accumulation::Temporal, 4) / mean(Accumulation::Converge, 256);
+    MESSAGE("Closed fog room: frame 4 has " << young << " of the reference's light");
+    // Measured 0.978; 0.849 while the cache trained before the first fog volume.
+    CHECK(std::abs(young - 1.0) <= 0.05);
 }
 
 TEST_CASE("M7 froxel fog: pass scheduling and history reset in each grid" *

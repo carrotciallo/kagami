@@ -49,6 +49,8 @@ static const uint kFogHiddenPeriod = 4;
 // Up to this age a froxel follows its indirect ray through kFogColdEvents scattering events.
 static const float kFogColdFrames = 16.0;
 static const uint kFogColdEvents = 7;
+// Without a previous volume to end in, every ray takes up to this many.
+static const uint kFogFirstEvents = 24;
 // Contrast at which fog_integrate's filter rejects a tap, once a froxel has kFogGateFrames updates;
 // double for every kFogGateHalving fewer.
 static const float kFogGate = 5.0;
@@ -298,7 +300,9 @@ void fogInjectMain(uint3 id : SV_DispatchThreadID)
         float3 l = random.next() < 0.5 ? sampleHg(frame.fogG, direction, ul) : sampleHg(0.0, direction, ul);
         float phase = hgPhase(frame.fogG, dot(direction, l));
         float pdf = 0.5 * phase + 0.5 / (4.0 * kPi);
-        float3 incident = indirectLight(frame, p, l, frames <= kFogColdFrames ? kFogColdEvents : 0, random);
+        uint events = frames <= kFogColdFrames ? kFogColdEvents : 0;
+        events = gParams.historyValid != 0 ? events : kFogFirstEvents;
+        float3 incident = indirectLight(frame, p, l, events, random);
         camera += incident * (phase / pdf);
         indirect = luminance(frame.fogAlbedo * incident) / (4.0 * kPi * pdf) * float4(3.0 * l, 1.0);
     }
