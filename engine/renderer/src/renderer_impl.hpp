@@ -304,14 +304,18 @@ struct Renderer::Impl {
     bool taauValid = false;
     bool denoiserValid = false; ///< The previous frame wrote the denoiser's histories.
     bool upscaled = false;      ///< This frame runs TAAU.
+    bool fitSearching = false;  ///< FitMemory: no frame has fit at fitExtent yet.
     std::array<HistoryTexture, 2> taauHistory{};
     /// FitMemory: the render scale in sixteenths, 16 for native without TAAU, and the target extent
     /// it was found for.
     std::uint32_t fitSteps = kNativeFitSteps;
     platform::Extent fitExtent;
-    std::uint32_t fitRecoveryFrames = 0; ///< Stable frames before the next quality probe.
-    std::uint32_t fitProbeSteps = kNativeFitSteps;
-    std::uint32_t fitFallbackSteps = 0; ///< Last working scale while a quality probe is in flight.
+    std::uint64_t fitOtherBytes = 0; ///< TransientTargets use without the extent's targets.
+    /// What the targets of the last search's result took: the scale to start the next one at.
+    struct FitUse {
+        std::uint64_t bytes = 0; ///< 0 before the first search.
+        TargetExtents extents;
+    } fitUse;
     /// Translucent denoiser (translucent.cpp, §9.2): ping-pong history (Rgba32Float: rgb, history
     /// length), refracting instance per pixel (R32Uint) and refraction anchor per pixel
     /// (Rgba32Float, TranslucentResolveParams::anchor), created by the first frame with a
@@ -693,11 +697,13 @@ private:
     [[nodiscard]] Result<void> prepareFrameHistories(const FrameDesc& frame);
     void declareRayReconstruction(const CameraDesc& camera, bool reset);
     [[nodiscard]] Result<void> ensureTaauHistory();
-    /// Strict lower bound for a Temporal FitMemory probe, independent of alias placement.
-    [[nodiscard]] bool requiredFitMemoryExceedsBudget(platform::Extent internal,
-                                                      platform::Extent native, bool usesTaau) const;
-    /// Select a FitMemory starting scale once per frame, not on each allocation retry.
-    void beginFitScale(const FrameDesc& frame, const FrameTarget& target);
+    /// The highest FitMemory scale whose targets, judged by fitUse, fit the budget at `native`.
+    [[nodiscard]] std::uint32_t estimateFitSteps(platform::Extent native) const;
+    /// At a new target extent: releases the old targets and picks the scale to try first.
+    [[nodiscard]] Result<void> beginFitScale(const FrameDesc& frame, const FrameTarget& target);
+    /// After a frame that fit: whether it ended a search. Measures its targets; `firstTry`: no
+    /// scale failed before it.
+    bool finishFitSearch(const FrameDesc& frame, const FrameTarget& target, bool firstTry);
     /// The TAAU setting of this frame, or null for native resolution without it.
     [[nodiscard]] std::optional<Taau> resolveUpscaling(const FrameDesc& frame,
                                                        const FrameTarget& target) const;

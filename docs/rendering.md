@@ -1770,18 +1770,19 @@ How the jittered and unjittered matrices are used:
 - **Fit to memory** (`FitMemory`; #278), which the Mirror-0 window uses: native resolution without
   TAAU while its targets fit the `TransientTargets` budget, else TAAU at the highest scale that
   does, in steps of 1/16 down to 0.5.
-  - The renderer finds the scale by trying. A frame that runs out of memory has submitted nothing
-    yet, because the graph allocates the blocks of every frame slot before the first submission; it
-    is declared again at the next scale.
-  - During resize, when the last frame was upscaled, the renderer seeds the search from its
-    fitting internal dimensions rather than starting at native on every resize. The output extent
-    is unchanged. After four more frames at a stable output extent, it tries native and then
-    lower scales in descending order, two frames apart. A strict lower bound from the mandatory
-    histories and co-live Temporal denoiser targets in both graph slots rules out some probes
-    before any allocations are retired. A failed allocation falls back to the last working scale;
-    the first successful probe restores the highest fitting scale. A seed that does not fit steps
-    down to the highest fitting scale at once and needs no probes. Frames that cannot scale, such
-    as captures between two window frames, keep the scale.
+  - A frame that runs out of memory has submitted nothing yet, because the graph allocates the
+    blocks of every frame slot before the first submission; it is declared again at the next scale
+    down. The first search starts at native.
+  - Later searches start from a measurement (#299). At a new target extent the renderer releases the
+    old targets, reads how much of the budget is left, and scales what the last search's targets
+    took: TAAU's two histories with the native extent, 8 MiB of fixed-size targets not at all, the
+    rest with the memory of a texture at the internal extent. It starts at the highest scale whose
+    estimate exceeds the budget by at most 3 %, as drivers pad every format and extent differently.
+  - The first frame that fits is measured in turn. If no scale failed before it and its own
+    measurement allows a higher one, the next frame moves there: the old measurement was too high,
+    say because glass with its own histories has left the scene since.
+  - At the same extent the scale otherwise only falls. Frames that cannot scale, such as captures
+    between two window frames, keep it.
   - The Mirror-0 scene at Low and the 8 GB tier: 2048×1152 is native, 2304×1296 renders at 0.875,
     2560×1536 at 0.75 and 3840×2160 at 0.5.
 

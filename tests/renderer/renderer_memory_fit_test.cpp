@@ -161,8 +161,6 @@ TEST_CASE("#278: FitMemory renders natively or at the highest scale that fits" *
     f.render(fit, kSmall);
     CHECK(f.internalExtent() == kSmall);
 
-    // Resize starts near the last fitting internal size even when more memory is now available,
-    // then does one full quality probe after the output extent settles.
     f.render(fit, kLarge);
     REQUIRE(f.internalExtent() == kFitted);
 
@@ -176,62 +174,55 @@ TEST_CASE("#278: FitMemory renders natively or at the highest scale that fits" *
     f.limit(native);
     f.render(fit, kLarge);
     CHECK(f.internalExtent() == kFitted);
+}
 
-    // A seed that does not fit steps down to the highest fitting scale, which is not probed again.
-    f.limit(budget);
-    constexpr platform::Extent kSeedFails{.width = 528, .height = 528};
-    constexpr platform::Extent kBelowSeed{.width = 360, .height = 360};
-    f.render(fit, kSeedFails);
-    REQUIRE(f.internalExtent() == kBelowSeed);
-    f.limit(native);
-    for (int i = 0; i < 3; ++i) {
-        f.render(fit, kSeedFails);
-    }
-    CHECK(f.internalExtent() == kBelowSeed);
+TEST_CASE("#299: FitMemory starts a resize at the highest scale that fits" *
+          doctest::test_suite("gpu-smoke")) {
+    LimitedFixture f;
+    const std::array glass{renderer::InstanceDesc{
+        .mesh = f.t.f.addMesh(makeSphere(8, 8)),
+        .material =
+            f.t.f.addMaterial({.metallic = 0.0F, .roughness = 0.1F, .transmission = 1.0F})}};
+    const auto fits = [&](const renderer::Upscaling& upscaling, platform::Extent extent,
+                          std::span<const renderer::InstanceDesc> instances = {}) {
+        auto frame = LimitedFixture::frameWith(upscaling);
+        frame.instances = instances;
+        unwrap(f.device().beginFrame(), "begin a frame");
+        return f.t.f.renderer->renderFrame(frame, {.extent = extent}).has_value();
+    };
+    // The internal extent that trying every scale from native down finds.
+    const auto search = [&](platform::Extent extent) {
+        bool found = fits(renderer::NoUpscale{}, extent);
+        for (int steps = 15; !found && steps >= 8; --steps) {
+            found = fits(renderer::Taau{.renderScale = static_cast<float>(steps) / 16.0F}, extent);
+        }
+        REQUIRE(found);
+        return f.internalExtent();
+    };
+    constexpr std::array<platform::Extent, 3> kExtents{{{.width = 800, .height = 600},
+                                                        {.width = 1280, .height = 720},
+                                                        {.width = 1600, .height = 900}}};
+    const std::array best{search(kExtents[0]), search(kExtents[1]), search(kExtents[2])};
+    REQUIRE(best[0] == kExtents[0]);
+    REQUIRE(best[2].width < kExtents[2].width);
 
-    f.render(fit, kSmall);
-    f.limit(budget);
-    f.render(fit, kLarge);
-    REQUIRE(f.internalExtent() == kFitted);
-    f.limit(native);
-    constexpr platform::Extent kResized{.width = 480, .height = 480};
-    constexpr platform::Extent kSeeded{.width = 392, .height = 392};
-    const auto first = f.t.f.render(LimitedFixture::frameWith(fit),
-                                    {.extent = kResized, .readbacks = Readback::Display});
-    CHECK(first.display.size() == 480U * 480U);
-    CHECK(f.internalExtent() == kSeeded);
-    for (int i = 0; i < 2; ++i) {
-        f.render(fit, kResized);
+    const renderer::Upscaling fit = renderer::FitMemory{};
+    REQUIRE(fits(fit, kExtents[0])); // Nothing is measured before the first search.
+    constexpr std::array<std::size_t, 6> kResizes{2, 1, 2, 0, 1, 0};
+    for (const std::size_t i : kResizes) {
+        CAPTURE(kExtents.at(i).width);
+        REQUIRE(fits(fit, kExtents.at(i)));
+        CHECK(f.internalExtent() == best.at(i));
+        REQUIRE(fits(fit, kExtents.at(i)));
+        CHECK(f.internalExtent() == best.at(i));
     }
-    CHECK(f.internalExtent() == kResized);
 
-    // Failed higher-quality probes keep rendering the known fitting scale until one succeeds.
-    f.render(fit, kSmall);
-    f.limit(budget);
-    constexpr platform::Extent kLarger{.width = 576, .height = 576};
-    f.render(fit, kLarger);
-    REQUIRE(f.internalExtent().width < kFitted.width);
-    f.render(fit, kLarge);
-    CHECK(f.internalExtent().width < kFitted.width);
-    for (int i = 0; i < 5; ++i) {
-        f.render(fit, kLarge);
-    }
-    CHECK(f.internalExtent() == kFitted);
-
-    // Recover to the same scale found by a cold search even when the mandatory footprint
-    // alone rules out several large candidates.
-    f.render(fit, kSmall);
-    f.limit(LimitedFixture::kBudget - (1U << 20U));
-    constexpr platform::Extent kWide{.width = 1600, .height = 900};
-    constexpr platform::Extent kBeforeWide{.width = 1440, .height = 810};
-    f.render(fit, kWide);
-    const auto reference = f.internalExtent();
-    REQUIRE(reference.width < kWide.width);
-    f.render(fit, kBeforeWide);
-    for (int i = 0; i < 7; ++i) {
-        f.render(fit, kWide);
-    }
-    CHECK(f.internalExtent() == reference);
+    // Glass takes histories of its own. Without it the measurement is too high, which the first
+    // frame at the new extent corrects.
+    REQUIRE(fits(fit, kExtents[1], glass));
+    REQUIRE(fits(fit, kExtents[2]));
+    REQUIRE(fits(fit, kExtents[2]));
+    CHECK(f.internalExtent() == best[2]);
 }
 
 } // namespace kagami::test
