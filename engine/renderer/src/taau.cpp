@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <utility>
 #include <variant>
 
 namespace kagami::renderer {
@@ -139,17 +140,51 @@ void Renderer::Impl::updateJitter(const FrameDesc& frame, Readback readbacks,
     }
 }
 
+void Renderer::Impl::beginFitScale(const FrameDesc& frame, const FrameTarget& target) {
+    if (!std::holds_alternative<FitMemory>(frame.upscaling) || !fitScales(frame, target)) {
+        fitExtent = {};
+        fitSteps = kNativeFitSteps;
+        fitRecoveryFrames = 0;
+        return;
+    }
+    if (target.extent == fitExtent) {
+        if (fitRecoveryFrames == 0) {
+            return;
+        }
+        --fitRecoveryFrames;
+        if (fitRecoveryFrames == 0) {
+            fitFallbackSteps = fitSteps;
+            fitSteps = fitProbeSteps;
+        }
+        return;
+    }
+    if (fitSteps != kNativeFitSteps) {
+        const float lastScale = static_cast<float>(fitSteps) / static_cast<float>(kNativeFitSteps);
+        // Preserve roughly the last fitting internal size, not the last scale: copying the scale
+        // can still overshoot on a growing window. Round to the nearest step so a series of
+        // small increases does not repeatedly round the scale down; the budget still decides.
+        const auto stepsFor = [lastScale](std::uint32_t prior, std::uint32_t next) {
+            const auto scaled = std::uint64_t{internalSize(prior, lastScale)} * kNativeFitSteps;
+            return (scaled + (next / 2U)) / next;
+        };
+        const auto steps = std::min(stepsFor(fitExtent.width, target.extent.width),
+                                    stepsFor(fitExtent.height, target.extent.height));
+        fitSteps = static_cast<std::uint32_t>(
+            std::clamp<std::uint64_t>(steps, kNativeFitSteps / 2, kNativeFitSteps));
+        // Let the drag advance before starting the quality search, highest scale first.
+        fitRecoveryFrames = fitSteps != kNativeFitSteps ? 4U : 0U;
+        fitProbeSteps = kNativeFitSteps;
+    }
+    fitExtent = target.extent;
+}
+
 std::optional<Taau> Renderer::Impl::resolveUpscaling(const FrameDesc& frame,
-                                                     const FrameTarget& target) {
+                                                     const FrameTarget& target) const {
     if (const auto* taau = std::get_if<Taau>(&frame.upscaling)) {
         return *taau;
     }
     if (std::holds_alternative<NoUpscale>(frame.upscaling) || !fitScales(frame, target)) {
         return std::nullopt;
-    }
-    if (fitExtent != target.extent) {
-        fitExtent = target.extent;
-        fitSteps = kNativeFitSteps;
     }
     if (fitSteps == kNativeFitSteps) {
         return std::nullopt;
@@ -162,7 +197,14 @@ bool Renderer::Impl::lowerFitScale(const FrameDesc& frame, const FrameTarget& ta
         fitSteps == kNativeFitSteps / 2) {
         return false;
     }
-    --fitSteps;
+    if (fitFallbackSteps != 0) {
+        // Show the last working scale now rather than making every trial stall this one frame.
+        fitProbeSteps = fitSteps - 1;
+        fitSteps = std::exchange(fitFallbackSteps, 0U);
+        fitRecoveryFrames = fitProbeSteps > fitSteps ? 2U : 0U;
+    } else {
+        --fitSteps;
+    }
     return true;
 }
 

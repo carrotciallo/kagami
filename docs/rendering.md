@@ -1773,8 +1773,11 @@ How the jittered and unjittered matrices are used:
   - The renderer finds the scale by trying. A frame that runs out of memory has submitted nothing
     yet, because the graph allocates the blocks of every frame slot before the first submission; it
     is declared again at the next scale.
-  - A new target extent starts again at native resolution. At the same extent the scale only
-    falls.
+  - During resize, when the last frame was upscaled, the renderer seeds the search from its
+    fitting internal dimensions rather than starting at native on every resize. The output extent
+    is unchanged. After four more frames at a stable output extent, it tries native and then
+    lower scales in descending order, two frames apart. A failed probe falls back to the last
+    working scale for that frame. The first successful probe restores the highest fitting scale.
   - The Mirror-0 scene at Low and the 8 GB tier: 2048×1152 is native, 2304×1296 renders at 0.875,
     2560×1536 at 0.75 and 3840×2160 at 0.5.
 

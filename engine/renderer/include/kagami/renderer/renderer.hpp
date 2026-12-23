@@ -449,8 +449,9 @@ struct Taau {
 };
 /// NoUpscale while its targets fit the TransientTargets budget, else TAAU at the highest scale that
 /// does, in steps of 1/16 down to 0.5 (docs/rendering.md §7.3). A frame that runs out of memory
-/// retries at the next scale before it submits anything; a new target extent starts again at native
-/// resolution. Only Temporal frames without internal-resolution readbacks scale.
+/// retries at a fitting scale before it submits anything. Resizing an upscaled target can start
+/// from a prior fit, then probe for higher quality once the size is stable. Only Temporal frames
+/// without internal-resolution readbacks scale.
 struct FitMemory {};
 using Upscaling = std::variant<NoUpscale, Taau, FitMemory>;
 

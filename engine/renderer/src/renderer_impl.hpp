@@ -309,6 +309,9 @@ struct Renderer::Impl {
     /// it was found for.
     std::uint32_t fitSteps = kNativeFitSteps;
     platform::Extent fitExtent;
+    std::uint32_t fitRecoveryFrames = 0; ///< Stable frames before the next quality probe.
+    std::uint32_t fitProbeSteps = kNativeFitSteps;
+    std::uint32_t fitFallbackSteps = 0; ///< Last working scale while a quality probe is in flight.
     /// Translucent denoiser (translucent.cpp, §9.2): ping-pong history (Rgba32Float: rgb, history
     /// length), refracting instance per pixel (R32Uint) and refraction anchor per pixel
     /// (Rgba32Float, TranslucentResolveParams::anchor), created by the first frame with a
@@ -690,9 +693,11 @@ private:
     [[nodiscard]] Result<void> prepareFrameHistories(const FrameDesc& frame);
     void declareRayReconstruction(const CameraDesc& camera, bool reset);
     [[nodiscard]] Result<void> ensureTaauHistory();
+    /// Select a FitMemory starting scale once per frame, not on each allocation retry.
+    void beginFitScale(const FrameDesc& frame, const FrameTarget& target);
     /// The TAAU setting of this frame, or null for native resolution without it.
     [[nodiscard]] std::optional<Taau> resolveUpscaling(const FrameDesc& frame,
-                                                       const FrameTarget& target);
+                                                       const FrameTarget& target) const;
     /// After an OutOfMemory frame: whether FitMemory has a lower scale to retry at, now selected.
     [[nodiscard]] bool lowerFitScale(const FrameDesc& frame, const FrameTarget& target);
     /// TAAU (taau.cpp): picks this frame's extents and jitter, before writeScene().

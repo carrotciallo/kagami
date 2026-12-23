@@ -160,6 +160,35 @@ TEST_CASE("#278: FitMemory renders natively or at the highest scale that fits" *
     CHECK(failed.error().message.contains("2048x2048 (internal 1024x1024)"));
     f.render(fit, kSmall);
     CHECK(f.internalExtent() == kSmall);
+
+    // Resize starts near the last fitting internal size even when more memory is now available,
+    // then does one full quality probe after the output extent settles.
+    f.render(fit, kLarge);
+    REQUIRE(f.internalExtent() == kFitted);
+    f.limit(native);
+    constexpr platform::Extent kResized{.width = 480, .height = 480};
+    constexpr platform::Extent kSeeded{.width = 392, .height = 392};
+    const auto first = f.t.f.render(LimitedFixture::frameWith(fit),
+                                    {.extent = kResized, .readbacks = Readback::Display});
+    CHECK(first.display.size() == 480U * 480U);
+    CHECK(f.internalExtent() == kSeeded);
+    for (int i = 0; i < 2; ++i) {
+        f.render(fit, kResized);
+    }
+    CHECK(f.internalExtent() == kResized);
+
+    // Failed higher-quality probes keep rendering the known fitting scale until one succeeds.
+    f.render(fit, kSmall);
+    f.limit(budget);
+    constexpr platform::Extent kLarger{.width = 576, .height = 576};
+    f.render(fit, kLarger);
+    REQUIRE(f.internalExtent().width < kFitted.width);
+    f.render(fit, kLarge);
+    CHECK(f.internalExtent().width < kFitted.width);
+    for (int i = 0; i < 5; ++i) {
+        f.render(fit, kLarge);
+    }
+    CHECK(f.internalExtent() == kFitted);
 }
 
 } // namespace kagami::test
