@@ -132,7 +132,7 @@ Each module under `engine/<module>/` MUST separate public headers from private i
    - **No live GPU-hang tests** in `ctest`/CI: on a single-GPU desktop a hang resets the driver and can take down the compositor. Device-lost handling is tested by fault injection; real hang reproducers are manual opt-in tools.
    - **Honest Reporting**: If objective hardware/environment constraints prevent verifying a specific path (e.g., physical HDR display peak-luminance query or proprietary frame-generation DLLs), explicitly state the **unverified scope** and **exact technical reason**—never imply or fabricate test passage.
 4. **Toolchain Baseline** (verified 2026-12-07; bump deliberately in a `build(deps)` commit, never implicitly):
-   - **Compilers (minimum)**: GCC 14, Clang 19, MSVC 19.44 (VS 2022 17.14). CI covers latest Clang + GCC on Linux and MSVC on Windows.
+   - **Compilers (minimum)**: GCC 14, Clang 19, MSVC 19.44 (VS 2022 17.14). CI builds with these minimum versions, plus the runner image's latest MSVC.
    - **CMake** ≥ 3.30 with Ninja; **C++23**, `CMAKE_CXX_EXTENSIONS OFF`.
    - **Vulkan**: headers, loader and validation layers ≥ `1.4.357`; reference SDK `1.4.363.1`. Drivers are checked only for `apiVersion >= 1.4.0` plus required features (Mesa RADV 26.2 reports `1.4.354`). Validation runs with the Khronos layer from the pinned SDK or distro package, never a vendored copy.
    - **Slang**: pinned to exact release `v2026.22.1`, fetched by CMake with a SHA-256 check. The `slangc` bundled with the Vulkan SDK or found on `PATH` is never used, so shader output cannot drift with the host setup. New pins must be releases at least two weeks old.

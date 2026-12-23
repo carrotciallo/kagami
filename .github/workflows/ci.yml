@@ -184,10 +184,18 @@ jobs:
         run: ctest --preset ${{ matrix.preset }} --parallel "$(nproc)"
 
   windows:
-    name: windows (msvc-dev)
+    name: windows (${{ matrix.name }})
     needs: changes
     runs-on: windows-2025
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: msvc-dev # the minimum toolset (MSVC 19.44), as the Linux jobs use theirs
+            toolset: "14.44"
+          - name: msvc-dev, latest # the image's default toolset
+            toolset: ""
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: needs.changes.outputs.code == 'true'
@@ -195,6 +203,7 @@ jobs:
         if: needs.changes.outputs.code == 'true'
         with:
           arch: x64
+          toolset: ${{ matrix.toolset }}
       - name: Configure
         if: needs.changes.outputs.code == 'true'
         run: cmake --preset msvc-dev
