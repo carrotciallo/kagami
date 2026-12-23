@@ -6,6 +6,7 @@
 // have a dense index; entities reference them by GUID. reload(), called at a frame boundary,
 // re-uploads resident models whose cooked artifacts changed (hot reload).
 
+#include <kagami/animation/animation_set.hpp>
 #include <kagami/core/assert.hpp>
 #include <kagami/core/error.hpp>
 #include <kagami/core/guid.hpp>
@@ -20,6 +21,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <map>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -65,13 +67,15 @@ struct RoomDesc {
 struct AssetPart {
     renderer::MeshId mesh;
     renderer::MaterialId material;
+    std::optional<std::uint32_t> skin; ///< Of Asset::animation; none for a rigid part.
 };
 
 struct Asset {
     Guid guid;
     std::string name;
     std::vector<AssetPart> parts;
-    Vec3 boundsMin;
+    std::shared_ptr<const animation::AnimationSet> animation; ///< Null when every part is rigid.
+    Vec3 boundsMin;                                           ///< Of the rest pose.
     Vec3 boundsMax;
     Hash128 version; ///< Content hashes of a cooked model and its dependencies; zero otherwise.
 };
@@ -166,6 +170,8 @@ private:
                                                const cooked::Part& part,
                                                std::span<const renderer::MaterialId> materials,
                                                std::string_view modelName);
+    [[nodiscard]] Result<std::shared_ptr<const animation::AnimationSet>>
+    loadAnimation(const Guid& guid) const;
     [[nodiscard]] Result<Asset> upload(renderer::Renderer& renderer,
                                        const cooked::ManifestEntry& model);
     [[nodiscard]] Hash128 versionOf(const cooked::ManifestEntry& model) const;

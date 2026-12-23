@@ -98,7 +98,8 @@ the cooked scene format and the canonical byte stream behind the ECS state hash.
   `CharacterInput` `facing` and `halfHeight` ([physics.md §5](./physics.md#5-characters)). v15 adds
   the `Joint` component ([physics.md §6](./physics.md#6-joints)), whose `a` and `b` are scene ids. v16
   adds `Light` `response`: `ToonKey` marks the key light of toon materials
-  ([rendering.md §4.6](./rendering.md#46-key-light-of-toon-surfaces)).
+  ([rendering.md §4.6](./rendering.md#46-key-light-of-toon-surfaces)). v17 adds the `Animator`
+  component ([animation.md §5](./animation.md#5-runtime-a2)).
 - **Cooked.** A `.kscene` file: magic `KSCN`, the schema version, then the registry's canonical
   stream (§2), so loading restores entity handles, generations and the free list exactly. A
   version mismatch is an error that asks for a re-cook. The runtime loads cooked scenes only.
@@ -393,7 +394,7 @@ handlers:
 | Function | Meaning |
 | :--- | :--- |
 | `kagami.get(id, component)` | The component as a table (scalars as numbers, vectors and quaternions as arrays, enums as names), or `nil` |
-| `kagami.set(id, component, fields)` | Overwrites the given fields of `Transform`, `Light`, `Spin`, `CharacterInput`, `ScriptState` or `Joint`; validated like commands; `Transform` only for entities without physics or with a kinematic body; `Joint` only its motor and spring fields |
+| `kagami.set(id, component, fields)` | Overwrites the given fields of `Transform`, `Light`, `Spin`, `Animator`, `CharacterInput`, `ScriptState` or `Joint`; validated like commands; `Transform` only for entities without physics or with a kinematic body; `Joint` only its motor and spring fields |
 | `kagami.raycast`, `kagami.sweep`, `kagami.overlap` | Physics queries over the bodies as the last step left them ([physics.md §7.2](./physics.md#72-luau)) |
 | `kagami.contacts(id)`, `kagami.character(id)` | The contact events and the character state of an entity after the last step |
 | `kagami.impulse(id, impulse, point?)` | Pushes a dynamic body in this tick's step |

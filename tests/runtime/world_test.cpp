@@ -13,7 +13,9 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <ostream>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -281,6 +283,54 @@ TEST_CASE("spin advances by the fixed step and interpolation blends previous and
     CHECK(half.advance(kTickNs * 10) == 0);
     CHECK(half.renderTransform(entity).rotation ==
           half.registry().get<Transform>(entity)->rotation);
+}
+
+TEST_CASE("an animator advances with the ticks; a new clip or time does not interpolate") {
+    World world = make(baseScene());
+    Animator run{.speed = 1.5F};
+    std::ranges::copy(std::string_view("run"), run.clip.begin());
+    const auto spawned = world.apply(SpawnEntity{.name = "runner", .animator = run});
+    REQUIRE(spawned.has_value());
+    const Entity runner = spawned->entity;
+    const auto now = [&] { return *world.registry().get<Animator>(runner); };
+    world.tick();
+    world.tick();
+    CHECK(now().time == doctest::Approx(0.05));
+    CHECK(now().previousTime == doctest::Approx(0.025));
+
+    // Another speed keeps the interpolation; a seek or another clip starts afresh.
+    Animator next = now();
+    next.speed = -1.0F;
+    next.previousTime = 7.0; // The simulation's field: ignored.
+    REQUIRE(world.apply(SetAnimator{.entity = runner, .animator = next}).has_value());
+    CHECK(now().previousTime == doctest::Approx(0.025));
+    next.time = 1.0;
+    REQUIRE(world.apply(SetAnimator{.entity = runner, .animator = next}).has_value());
+    CHECK(now().previousTime == 1.0);
+    world.tick();
+    CHECK(now().time == doctest::Approx(1.0 - (1.0 / 60.0)));
+    next = now();
+    next.clip.front() = 'R';
+    REQUIRE(world.apply(SetAnimator{.entity = runner, .animator = next}).has_value());
+    CHECK(now().previousTime == now().time);
+
+    // A rolled back transaction leaves no trace, and an entity without one gets one.
+    const auto other = world.apply(SpawnEntity{.name = "statue"});
+    REQUIRE(other.has_value());
+    const std::uint64_t before = world.stateHash();
+    REQUIRE(world.begin().has_value());
+    REQUIRE(world.apply(SetAnimator{.entity = other->entity, .animator = run}).has_value());
+    REQUIRE(world.apply(SetAnimator{.entity = runner, .animator = run}).has_value());
+    CHECK(world.registry().get<Animator>(other->entity) != nullptr);
+    REQUIRE(world.rollback().has_value());
+    CHECK(world.stateHash() == before);
+
+    next.speed = std::numeric_limits<float>::quiet_NaN();
+    CHECK_FALSE(world.apply(SetAnimator{.entity = runner, .animator = next}).has_value());
+    next.speed = 1.0F;
+    next.time = std::numeric_limits<double>::infinity();
+    CHECK_FALSE(world.apply(SetAnimator{.entity = runner, .animator = next}).has_value());
+    CHECK_FALSE(world.apply(SetAnimator{.entity = Entity{}, .animator = run}).has_value());
 }
 
 TEST_CASE("a static entity renders its stored transform at every interpolation alpha") {

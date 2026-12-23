@@ -2,7 +2,7 @@
   "module": "runtime",
   "name": "components",
   "namespace": "kagami::runtime",
-  "version": 16,
+  "version": 17,
   "doc": [
     "ECS components and world resources (Charter §19). Units follow Charter §4: meters, radians,",
     "unit quaternions (x, y, z, w), photometric light intensities. Source scenes store these",
@@ -77,6 +77,11 @@
        {"name": "Off"},
        {"name": "Velocity", "doc": "Turns or moves at motorTarget."},
        {"name": "Position", "doc": "A spring pulls to motorTarget."}
+     ]},
+    {"name": "Playback", "doc": "Animator::playback: the pose outside the clip's duration.",
+     "values": [
+       {"name": "Loop", "doc": "The clip repeats."},
+       {"name": "Once", "doc": "The first or last pose holds."}
      ]}
   ],
   "structs": [
@@ -234,6 +239,16 @@
       {"name": "frequency", "type": "float", "default": 0, "doc": "Hz, of the spring of the position motor (> 0) and of the limits of a distance joint (0 is rigid)."},
       {"name": "damping", "type": "float", "default": 1, "doc": "Damping ratio of that spring; 1 is critical."},
       {"name": "collideConnected", "type": "uint32", "default": 0, "doc": "0: the two bodies do not collide; 1: they may."}
+    ]},
+    {"name": "Animator", "component": true,
+     "doc": ["Plays a clip of the entity's Model (docs/animation.md §5). Without one, a model with a",
+             "skeleton shows its rest pose."],
+     "fields": [
+      {"name": "clip", "type": "string64", "doc": "Name of a clip of the model; empty is the rest pose, and so is a name that the model does not have."},
+      {"name": "time", "type": "double", "default": 0, "doc": "Seconds into the clip; every tick adds speed / 60. Not wrapped: it keeps growing over the loops."},
+      {"name": "previousTime", "type": "double", "default": 0, "doc": "Written by the simulation: time before the latest tick, for render interpolation. A new time or clip sets it to time."},
+      {"name": "speed", "type": "float", "default": 1, "doc": "Clip seconds per second, within +-100; negative plays backwards."},
+      {"name": "playback", "type": "Playback", "default": "Loop"}
     ]},
     {"name": "Camera", "resource": true, "doc": "The viewer.",
      "fields": [

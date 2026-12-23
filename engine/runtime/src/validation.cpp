@@ -143,6 +143,11 @@ Result<void> validateEntity(const Registry& registry, Entity entity) {
                                  }
                                  return validateSpinBody(body, character);
                              }),
+        checkComponent<Animator>(
+            registry, entity, "Animator",
+            [](const Animator& animator) -> Result<void> {
+                return validated(animator, &animator).transform([](const Animator&) {});
+            }),
         checkComponent<ParticleEmitter>(registry, entity, "ParticleEmitter",
                                         validateParticleEmitter),
         checkComponent<Decal>(registry, entity, "Decal", validateDecal),
@@ -250,6 +255,23 @@ Result<void> validateParticleEmitter(const ParticleEmitter& emitter) {
                          "sizes, colors and opacities in [0, 1] and non-negative emission");
     }
     return {};
+}
+
+Result<Animator> validated(const Animator& animator, const Animator* current) {
+    constexpr float kMaxSpeed = 100.0F;
+    constexpr double kMaxTime = 1e9;
+    if (animator.clip.back() != '\0') {
+        return makeError(ErrorCode::InvalidArgument, "clip names hold at most 63 bytes");
+    }
+    if (!(std::abs(animator.time) <= kMaxTime) || !(std::abs(animator.speed) <= kMaxSpeed)) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "animator needs a time within 1e9 s and a speed within +-100");
+    }
+    Animator next = animator;
+    const bool seek =
+        current == nullptr || current->time != next.time || current->clip != next.clip;
+    next.previousTime = seek ? next.time : current->previousTime;
+    return next;
 }
 
 Result<void> validateDecal(const Decal& decal) {

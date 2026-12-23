@@ -127,9 +127,11 @@ end
         for (int i = 0; i < 4; ++i) {
             characters_.push_back(apply(
                 *world_,
-                runtime::SpawnEntity{.name = "walker",
-                                     .character = runtime::Character{},
-                                     .transform = {.position = {-10.0 + (6.0 * i), 0.0, 10.0}}}));
+                runtime::SpawnEntity{
+                    .name = "walker",
+                    .character = runtime::Character{},
+                    .animator = runtime::Animator{.speed = 0.5F + (0.25F * static_cast<float>(i))},
+                    .transform = {.position = {-10.0 + (6.0 * i), 0.0, 10.0}}}));
         }
     }
 
@@ -170,6 +172,12 @@ end
                                                             .jumpSpeed = jumpSpeed,
                                                             .facing = {x, 0.0F, z},
                                                             .halfHeight = halfHeight}});
+        if (jumpSpeed > 0.0F) {
+            runtime::Animator animator = *world_->registry().get<runtime::Animator>(character);
+            std::ranges::copy(std::string_view("jump"), animator.clip.begin());
+            animator.time = 0.0;
+            apply(*world_, runtime::SetAnimator{.entity = character, .animator = animator});
+        }
     }
 
     void spawnDebris() {

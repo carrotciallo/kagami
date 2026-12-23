@@ -3,10 +3,14 @@
 
 #include <kagami/core/assert.hpp>
 #include <kagami/core/color.hpp>
+#include <kagami/core/log.hpp>
 #include <kagami/runtime/frame_builder.hpp>
 
 #include <algorithm>
 #include <cmath>
+#include <span>
+#include <string_view>
+#include <utility>
 
 namespace kagami::runtime {
 namespace {
@@ -206,6 +210,68 @@ renderer::Placement FrameBuilder::previousOf(std::uint64_t key,
     return it != rendered_.end() && it->first == key ? it->second : current;
 }
 
+std::uint32_t FrameBuilder::addPoses(const World& world, Entity entity, const Asset& asset) {
+    const animation::AnimationSet& set = *asset.animation;
+    Skeleton& skeleton = skeletons_[entity.packed()];
+    skeleton.seen = true;
+    set.rest(pose_);
+    const auto* animator = world.registry().get<Animator>(entity);
+    if (animator != nullptr && animator->clip.front() != '\0') {
+        const std::string_view name(animator->clip.data());
+        if (const auto clip = set.findClip(name)) {
+            const double time =
+                std::lerp(animator->previousTime, animator->time, world.interpolationAlpha());
+            set.evaluate(*clip, time, animator->playback == Playback::Loop, pose_);
+        } else if (skeleton.unknownClip != name) {
+            // A script may name any clip, so this must not stop the frame.
+            logWarn("model {} has no clip \"{}\"", asset.name, name);
+            skeleton.unknownClip = name;
+        }
+    }
+    std::size_t matrices = 0;
+    for (const animation::Skin& skin : set.skins()) {
+        matrices += skin.joints.size();
+    }
+    skeleton.current.resize(matrices);
+    // Without a frame before this one, the pose does not move.
+    const std::span<const gpu::Float3x4> previous =
+        skeleton.previous.size() == matrices ? skeleton.previous : skeleton.current;
+    const auto first = static_cast<std::uint32_t>(poses_.size());
+    std::size_t offset = 0;
+    for (std::uint32_t i = 0; i < set.skins().size(); ++i) {
+        const std::size_t joints = set.skins()[i].joints.size();
+        const std::span<gpu::Float3x4> current =
+            std::span(skeleton.current).subspan(offset, joints);
+        set.skinMatrices(i, pose_, current);
+        poses_.push_back({.current = current, .previous = previous.subspan(offset, joints)});
+        offset += joints;
+    }
+    return first;
+}
+
+Result<void> FrameBuilder::addModel(const World& world, Entity entity, const Model& model,
+                                    const renderer::Placement& current,
+                                    const renderer::Placement& previous,
+                                    const AssetLibrary& assets) {
+    const std::optional<std::uint32_t> index = assets.find(model.asset);
+    if (!index) {
+        return makeError(ErrorCode::NotFound,
+                         "entity references an unknown asset " + toString(model.asset));
+    }
+    const Asset& asset = assets.at(*index);
+    const std::uint32_t firstPose = asset.animation != nullptr ? addPoses(world, entity, asset) : 0;
+    for (const AssetPart& part : asset.parts) {
+        instances_.push_back(
+            renderer::InstanceDesc{.mesh = part.mesh,
+                                   .material = part.material,
+                                   .entity = entity.index(),
+                                   .current = current,
+                                   .previous = previous,
+                                   .pose = part.skin ? firstPose + *part.skin : renderer::kNoPose});
+    }
+    return {};
+}
+
 Result<void> FrameBuilder::addLight(Entity entity, const Light& light,
                                     const renderer::Placement& current,
                                     const renderer::Placement& previous, const AssetLibrary& assets,
@@ -326,7 +392,14 @@ Result<renderer::FrameDesc> FrameBuilder::build(const World& world, const AssetL
     lights_.clear();
     next_.clear();
     decals_.clear();
+    poses_.clear();
     // A failed build may have marked proxies; only this build's marks decide what is recycled.
+    unmark(skeletons_);
+    for (auto& [key, skeleton] : skeletons_) {
+        if (std::exchange(skeleton.returned, false)) {
+            std::swap(skeleton.previous, skeleton.current);
+        }
+    }
     unmark(proxyMaterials_);
     unmark(decalMaterials_);
     const Registry& registry = world.registry();
@@ -343,17 +416,8 @@ Result<renderer::FrameDesc> FrameBuilder::build(const World& world, const AssetL
             }
         }
         if (const auto* model = registry.get<Model>(entity); model != nullptr) {
-            const std::optional<std::uint32_t> asset = assets.find(model->asset);
-            if (!asset) {
-                return makeError(ErrorCode::NotFound,
-                                 "entity references an unknown asset " + toString(model->asset));
-            }
-            for (const AssetPart& part : assets.at(*asset).parts) {
-                instances_.push_back(renderer::InstanceDesc{.mesh = part.mesh,
-                                                            .material = part.material,
-                                                            .entity = entity.index(),
-                                                            .current = current,
-                                                            .previous = previous});
+            if (auto added = addModel(world, entity, *model, current, previous, assets); !added) {
+                return std::unexpected(added.error());
             }
         }
         const auto* light = registry.get<Light>(entity);
@@ -370,6 +434,10 @@ Result<renderer::FrameDesc> FrameBuilder::build(const World& world, const AssetL
     // Nothing below fails: history changes only for a frame that is returned.
     recycle(proxyMaterials_, freeProxies_);
     recycle(decalMaterials_, freeProxies_);
+    std::erase_if(skeletons_, [](const auto& entry) { return !entry.second.seen; });
+    for (auto& [key, skeleton] : skeletons_) {
+        skeleton.returned = true;
+    }
     std::ranges::sort(next_, {}, &std::pair<std::uint64_t, renderer::Placement>::first);
     std::swap(rendered_, next_);
 
@@ -390,6 +458,7 @@ Result<renderer::FrameDesc> FrameBuilder::build(const World& world, const AssetL
         .camera = camera,
         .previousCamera = previousCamera_.value_or(camera),
         .instances = instances_,
+        .poses = poses_,
         .lights = lights_,
         .particles = particles_,
         .decals = decals_,

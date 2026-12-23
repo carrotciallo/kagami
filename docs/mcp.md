@@ -35,10 +35,10 @@ described by hand. Dotted names (`txn.begin`) are accepted as aliases of the und
 
 | Tool | Capability | Purpose |
 | :--- | :--- | :--- |
-| `scene_describe`, `entity_get` | Perception | Entities in scene-file form, assets with bounds, camera, environment, world bounds |
+| `scene_describe`, `entity_get` | Perception | Entities in scene-file form, assets with bounds and clips, camera, environment, world bounds |
 | `txn_begin`, `txn_commit`, `txn_rollback` | SceneEdit | Transactions (§5) |
-| `entity_spawn`, `entity_remove` | SceneEdit | Spawn from scene-file components (`Transform`, `Light`, `Spin`, `RigidBody`, `Character`, `Joint`, `Script`, `ScriptState`, `ParticleEmitter`, `Decal`) and an optional asset; `joint_frame` places a joint by a world-space anchor |
-| `transform_set`, `light_set`, `rigid_body_set`, `character_set`, `character_input_set`, `joint_set`, `camera_set` | SceneEdit | Generated from the schema: overwrite only the given fields of `value`, keep the rest |
+| `entity_spawn`, `entity_remove` | SceneEdit | Spawn from scene-file components (`Transform`, `Light`, `Spin`, `RigidBody`, `Character`, `Joint`, `Script`, `ScriptState`, `ParticleEmitter`, `Decal`, `Animator`) and an optional asset; `joint_frame` places a joint by a world-space anchor |
+| `transform_set`, `light_set`, `rigid_body_set`, `character_set`, `character_input_set`, `joint_set`, `animator_set`, `camera_set` | SceneEdit | Generated from the schema: overwrite only the given fields of `value`, keep the rest. `animator_set` adds the component when the entity has none, and takes only clips of the entity's model |
 | `camera_look_at` | SceneEdit | Aim the camera at a point |
 | `layout_place_on`, `layout_next_to`, `layout_row` | SceneEdit | Semantic layout (§3) |
 | `query_raycast`, `query_sweep`, `query_overlap` | Perception | Physics queries over the current bodies, with a filter for groups, sensors, characters and ignored entities ([physics.md §7](./physics.md#7-queries-and-bindings)) |

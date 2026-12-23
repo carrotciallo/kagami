@@ -45,6 +45,19 @@ Vec3d roomExit(const Vec3d& o, const Vec3d& d) {
 
 } // namespace
 
+TEST_CASE("animator tools take only clips of the model") {
+    McpRoom room;
+    const std::uint64_t boombox = room.entity("BoomBox"); // A rigid model.
+    room.reject("animator_set", std::format(R"({{"id":{},"value":{{"clip":"run"}}}})", boombox));
+    CHECK(room.world.registry().get<runtime::Animator>(runtime::entityFromPacked(boombox)) ==
+          nullptr);
+    room.reject("entity_spawn", R"({"asset":"BoomBox","components":{"Animator":{"clip":"run"}}})");
+    // An entity without a model accepts any name, and the tool adds the component.
+    const auto prop = room.call("entity_spawn", R"({"name":"prop","components":{}})");
+    room.call("animator_set", std::format(R"({{"id":{},"value":{{"clip":"run","speed":2}}}})",
+                                          static_cast<std::uint64_t>(prop.number("id"))));
+}
+
 TEST_CASE("A6: rollback restores the hash; commit is captured and resets history" *
           doctest::test_suite("gpu-smoke")) {
     McpRoom room;

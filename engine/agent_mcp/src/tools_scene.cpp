@@ -84,6 +84,18 @@ void addMember(yyjson_mut_doc* doc, yyjson_mut_val* obj, std::string_view key,
     return obj;
 }
 
+/// Names and durations (seconds) of the clips.
+[[nodiscard]] yyjson_mut_val* clipsJson(yyjson_mut_doc* doc, const animation::AnimationSet& set) {
+    yyjson_mut_val* clips = yyjson_mut_arr(doc);
+    for (std::uint32_t i = 0; i < set.clipCount(); ++i) {
+        yyjson_mut_val* clip = yyjson_mut_arr_add_obj(doc, clips);
+        const std::string_view name = set.clipName(i);
+        yyjson_mut_obj_add_strncpy(doc, clip, "name", name.data(), name.size());
+        yyjson_mut_obj_add_real(doc, clip, "duration", static_cast<double>(set.clipDuration(i)));
+    }
+    return clips;
+}
+
 /// Merges `args.value` over the entity's current T and applies make(entity, merged).
 template <typename T, typename Make, typename Apply>
 [[nodiscard]] ToolOutput setComponent(const runtime::Registry& registry, yyjson_val* args,
@@ -98,6 +110,25 @@ template <typename T, typename Make, typename Apply>
         return toolError(merged.error().message);
     }
     return idResult(apply(runtime::Command{make(*entity, *merged)}));
+}
+
+/// Fails when `model` is resident and has no clip of the animator's name.
+[[nodiscard]] Result<void> checkClip(const runtime::AssetLibrary& assets,
+                                     const std::optional<Guid>& model,
+                                     const runtime::Animator& animator) {
+    const std::string_view text(animator.clip.data(), animator.clip.size());
+    const std::string_view clip = text.substr(0, text.find('\0'));
+    const auto index = model ? assets.find(*model) : std::nullopt;
+    if (clip.empty() || !index) {
+        return {};
+    }
+    const runtime::Asset& asset = assets.at(*index);
+    if (asset.animation == nullptr || !asset.animation->findClip(clip)) {
+        return makeError(
+            ErrorCode::NotFound,
+            std::format("asset {} has no clip \"{}\" (see scene_describe)", asset.name, clip));
+    }
+    return {};
 }
 
 /// Parses scene-file component `name` from `value` into `command`.
@@ -129,6 +160,8 @@ template <typename T, typename Make, typename Apply>
         into(command.particleEmitter.emplace(), runtime::reflection::kParticleEmitterInfo);
     } else if (name == "Decal") {
         into(command.decal.emplace(), runtime::reflection::kDecalInfo);
+    } else if (name == "Animator") {
+        into(command.animator.emplace(), runtime::reflection::kAnimatorInfo);
     } else if (name == "Joint") {
         return readJoint(registry, value, {}).transform([&](const runtime::Joint& joint) {
             command.joint = joint;
@@ -170,6 +203,9 @@ ToolOutput Session::describe() const {
         yyjson_mut_obj_add_strncpy(d, obj, "name", asset.name.data(), asset.name.size());
         yyjson_mut_obj_add_val(d, obj, "bounds_min", json::vec3(d, asset.boundsMin));
         yyjson_mut_obj_add_val(d, obj, "bounds_max", json::vec3(d, asset.boundsMax));
+        if (asset.animation != nullptr) {
+            yyjson_mut_obj_add_val(d, obj, "clips", clipsJson(d, *asset.animation));
+        }
     }
     yyjson_mut_obj_add_val(d, root, "assets", assets);
     yyjson_mut_val* entities = yyjson_mut_arr(d);
@@ -228,6 +264,11 @@ ToolOutput Session::spawn(const ToolCall& call) {
         }
         if (auto placed = placeJoint(targets_.world->registry(), frame, *command.joint); !placed) {
             return toolError(placed.error().message);
+        }
+    }
+    if (command.animator) {
+        if (auto known = checkClip(*targets_.assets, command.model, *command.animator); !known) {
+            return toolError(known.error().message);
         }
     }
     return idResult(apply(command));
@@ -363,6 +404,27 @@ ToolOutput Session::setStruct(std::string_view structName, const ToolCall& call)
                 return runtime::SetCharacterInput{.entity = e, .input = i};
             },
             applyCommand);
+    }
+    if (structName == "Animator") {
+        const auto entity = readId(call.args, registry);
+        if (!entity) {
+            return toolError("id must name a live entity");
+        }
+        // The one component that this tool adds when the entity lacks it.
+        const auto* current = registry.get<runtime::Animator>(*entity);
+        const auto animator =
+            readStruct(runtime::reflection::kAnimatorInfo, yyjson_obj_get(call.args, "value"),
+                       current != nullptr ? *current : runtime::Animator{});
+        if (!animator) {
+            return toolError(animator.error().message);
+        }
+        const auto* model = registry.get<runtime::Model>(*entity);
+        const auto known =
+            checkClip(*targets_.assets,
+                      model != nullptr ? std::optional(model->asset) : std::nullopt, *animator);
+        return known
+                   ? idResult(apply(runtime::SetAnimator{.entity = *entity, .animator = *animator}))
+                   : toolError(known.error().message);
     }
     KAGAMI_ASSERT(structName == "Camera", "set tool without a command");
     auto camera = readStruct(runtime::reflection::kCameraInfo, yyjson_obj_get(call.args, "value"),

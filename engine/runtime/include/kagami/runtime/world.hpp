@@ -2,7 +2,7 @@
 #pragma once
 
 // The simulation world (docs/data_model.md §2): a Registry advanced by a 60 Hz fixed-step
-// Schedule (history, then spin) followed by a Tier 1 physics step (Charter §15), with render
+// Schedule (history, spin, animate) followed by a Tier 1 physics step (Charter §15), with render
 // interpolation, a per-tick state hash over registry and physics state, and frame-boundary
 // transactions with a tick-stamped journal (Charter §6.2, §21). Rollback restores structure
 // (bodies added, removed or reconfigured) from the registry snapshot and step state from the
@@ -49,6 +49,7 @@ struct SpawnEntity {
     std::optional<ParticleEmitter> particleEmitter;
     std::optional<Decal> decal; ///< At most kMaxDecals per world.
     std::optional<Joint> joint; ///< Between entities that exist already.
+    std::optional<Animator> animator;
     Transform transform;
 };
 struct RemoveEntity {
@@ -85,6 +86,11 @@ struct SetCharacter {
     Entity entity;
     Character character;
 };
+/// Replaces or adds an Animator. A new clip or time shows at once, without interpolation.
+struct SetAnimator {
+    Entity entity;
+    Animator animator;
+};
 /// Loads, replaces (hot reload at the frame boundary) or, with an empty source, unloads a
 /// Luau script that Script components name. Fails when the source does not compile.
 struct SetScript {
@@ -110,7 +116,7 @@ struct CallUiScript {
 };
 using Command = std::variant<SpawnEntity, RemoveEntity, SetTransform, SetLight, SetCamera,
                              SetRigidBody, SetCharacterInput, SetActionState, SetScript, SetUiValue,
-                             CallUiScript, SetJoint, SetCharacter>;
+                             CallUiScript, SetJoint, SetCharacter, SetAnimator>;
 
 struct JournalEntry {
     std::uint64_t tick = 0; ///< Applied before simulating this tick.
