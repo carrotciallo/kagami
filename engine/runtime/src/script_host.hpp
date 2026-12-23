@@ -6,7 +6,7 @@
 // nothing survives between ticks except what the handler wrote to components. The VM exposes
 // no filesystem, network, wall clock, GC introspection or math.random; randomness comes from a
 // core PCG32 seeded by (tick, entity). Errors, instruction-budget and memory-budget overruns
-// abort only the failing handler, whose writes are discarded, and surface as ScriptError.
+// abort only the failing handler, whose effects are discarded, and surface as ScriptError.
 
 #include <kagami/core/error.hpp>
 #include <kagami/core/random.hpp>
@@ -14,11 +14,13 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 struct lua_State;
@@ -27,6 +29,10 @@ namespace kagami::runtime {
 
 /// 1-63 bytes of [A-Za-z0-9_.-].
 [[nodiscard]] bool validScriptName(std::string_view name) noexcept;
+
+[[nodiscard]] std::string_view nameOf(const Script& script) noexcept;
+/// The cooked script that `script` names, or none when its name is not a GUID.
+[[nodiscard]] std::optional<Guid> scriptAsset(const Script& script) noexcept;
 
 /// Component id of a schema component name, or kNoTypeId.
 [[nodiscard]] std::uint32_t componentNamed(std::string_view name) noexcept;
@@ -44,6 +50,20 @@ class ScriptHost;
 [[nodiscard]] Entity entityArgument(lua_State* state, int index);
 /// Three finite numbers {x, y, z}; raises a Luau error that calls them `name`.
 [[nodiscard]] Vec3d vectorArgument(lua_State* state, int index, const char* name);
+/// Calls `read(key, value index)` for every member of the table at `index`; raises a Luau error
+/// that says `what` when it is not a table.
+void readMembers(lua_State* state, int index, const char* what,
+                 const std::function<void(std::string_view, int)>& read);
+
+/// What handlers read and change; no pointer is null.
+struct ScriptWorld {
+    Registry* registry = nullptr;
+    EntityPhysics* physics = nullptr;
+    std::vector<ScriptSource>* scripts = nullptr; ///< Sorted by name.
+    std::vector<Message>* messages = nullptr;
+    std::vector<SoundEvent>* sounds = nullptr;
+    std::uint64_t tick = 0;
+};
 
 class ScriptHost {
 public:
@@ -67,18 +87,21 @@ public:
     /// Installs one script's compiled bytecode, or unloads the script when `bytecode` is empty.
     void set(std::string_view name, std::string bytecode);
 
-    /// Calls `tick(self)` of every entity with a Script, in entity index order. A handler's
-    /// component writes apply when it returns, so later entities see them.
-    void run(Registry& registry, EntityPhysics& physics, std::uint64_t tick,
-             std::vector<ScriptError>& errors, std::vector<SoundEvent>& sounds);
+    /// Loads the cooked scripts that Script components of `registry` name and `scripts` lacks, from
+    /// `library`, if there is one.
+    [[nodiscard]] Result<void> loadAssets(std::vector<ScriptSource>& scripts,
+                                          SimulationLibrary* library, const Registry& registry);
+
+    /// Delivers the due messages and calls `event(self, event)` and `tick(self)` of every entity
+    /// with a Script, in entity index order (docs/gameplay.md §3). What a handler does applies when
+    /// it returns, so later entities see it.
+    void run(const ScriptWorld& world, std::vector<ScriptError>& errors);
 
     [[nodiscard]] static Result<UiValue> readUiValue(const Registry& registry, Entity entity,
                                                      UiBindingSource source, std::string_view key);
     [[nodiscard]] static Result<void> writeUiValue(Registry& registry, EntityPhysics& physics,
                                                    const SetUiValue& command);
-    [[nodiscard]] Result<void> invoke(Registry& registry, EntityPhysics& physics,
-                                      std::uint64_t tick, const CallUiScript& command,
-                                      std::vector<SoundEvent>& sounds);
+    [[nodiscard]] Result<void> invoke(const ScriptWorld& world, const CallUiScript& command);
 
 private:
     struct Write {
@@ -90,6 +113,21 @@ private:
         Entity entity;
         Vec3 impulse;
         std::optional<Vec3d> point;
+    };
+
+    struct Teleport {
+        Entity entity;
+        Transform transform;
+    };
+    struct Spawn {
+        SpawnPrefab command;
+        const Registry* prefab = nullptr;
+        Entity first; ///< The id it will get.
+    };
+    /// Drops the pending messages of that name to `to`.
+    struct Cancel {
+        Entity to;
+        std::string name;
     };
 
     static void* allocate(void* host, void* block, std::size_t oldSize, std::size_t newSize);
@@ -106,6 +144,13 @@ private:
     static int luaCharacter(lua_State* state);
     static int luaImpulse(lua_State* state);
     static int luaPlaySound(lua_State* state); // script_sound.cpp
+    // script_entities.cpp
+    static int luaFindEntity(lua_State* state);
+    static int luaSpawn(lua_State* state);
+    static int luaRemove(lua_State* state);
+    static int luaTeleport(lua_State* state);
+    static int luaSend(lua_State* state);
+    static int luaCancel(lua_State* state);
     // Sandbox wrappers around library functions (the original is upvalue 1).
     static int luaToString(lua_State* state);
     static int luaFormat(lua_State* state);
@@ -118,14 +163,22 @@ private:
     void chargeQuery(lua_State* state, std::uint64_t weight) const;
     /// Sets field `surface` of the table on top to the surface name of a physics material, if any.
     void setSurface(lua_State* state, const Guid& material) const;
+    /// Pushes a contact event as `self` sees it.
+    void pushContact(lua_State* state, const physics::ContactEvent& event,
+                     std::uint64_t self) const;
     void pushHit(lua_State* state, const Result<std::optional<physics::QueryHit>>& hit) const;
 
-    /// Runs one handler; the error message when it failed.
-    [[nodiscard]] std::optional<std::string> call(Entity entity, std::string_view script,
-                                                  const char* handler);
+    /// Runs the chunk of `script` and then `body(thread)`, which returns whether it succeeded and
+    /// else leaves the message on the stack; the error message when something failed.
+    [[nodiscard]] std::optional<std::string> call(std::string_view script,
+                                                  const std::function<bool(lua_State*)>& body);
+    /// Calls `event` for the contacts of `entity` and `messages`, then `tick`.
+    [[nodiscard]] bool callTick(lua_State* thread, Entity entity,
+                                std::span<const Message> messages) const;
     void beginHandler(Entity entity);
-    void commitHandler(Registry& registry, EntityPhysics& physics,
-                       std::vector<SoundEvent>& sounds) const;
+    void commitHandler();
+    /// Whether `entity` is alive, or about to be spawned by this handler, and has a Script.
+    [[nodiscard]] bool scripted(Entity entity) const;
     /// The component as this handler sees it (its own pending write, else the registry).
     [[nodiscard]] const std::byte* current(Entity entity, std::uint32_t component) const;
     /// Whether the Light `bytes` written to `entity` is a Sun while another entity, counting
@@ -137,15 +190,21 @@ private:
     std::vector<std::pair<std::string, std::string>> bytecode_; ///< Sorted by script name.
 
     // The handler call in progress.
-    Registry* registry_ = nullptr;
-    const EntityPhysics* physics_ = nullptr;
-    std::uint64_t tick_ = 0;
+    const ScriptWorld* world_ = nullptr;
+    Entity self_;
     std::uint64_t steps_ = 0;
     Pcg32 random_{0, 0};
     std::vector<Write> writes_;
     std::vector<std::byte> writeBytes_;
     std::vector<Impulse> impulses_;
     std::vector<SoundStart> sounds_;
+    std::vector<Teleport> teleports_;
+    std::vector<Spawn> spawns_;
+    std::vector<Entity> removals_;
+    std::vector<std::variant<Message, Cancel>> messages_;
+    std::size_t sends_ = 0; ///< In messages_.
+    /// The contacts of the last step by the packed entities they concern, built once per tick.
+    std::vector<std::pair<std::uint64_t, const physics::ContactEvent*>> contacts_;
 };
 
 } // namespace kagami::runtime

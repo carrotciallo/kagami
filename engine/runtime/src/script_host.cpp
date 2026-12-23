@@ -3,6 +3,7 @@
 
 #include "physics_sync.hpp"
 #include "script_values.hpp"
+#include "structure.hpp"
 #include "validation.hpp"
 
 #include <kagami/core/assert.hpp>
@@ -64,64 +65,6 @@ template <typename T>
         luaL_error(state, "no component named '%s'", name);
     }
     return id;
-}
-
-/// Byte comparisons the plain-search wrappers charge as one safepoint.
-constexpr std::uint64_t kComparesPerStep = 1024;
-
-/// Worst-case comparisons of a naive search for a `needle`-byte string in `haystack` bytes, in
-/// safepoints. Luau's plain search (string.find, string.split) runs without interrupts.
-[[nodiscard]] std::uint64_t searchSteps(std::size_t haystack, std::size_t needle) {
-    if (needle == 0 || needle > haystack) {
-        return 0;
-    }
-    return static_cast<std::uint64_t>(haystack - needle + 1) * needle / kComparesPerStep;
-}
-
-/// A reference value without __tostring, whose default text is its heap address. Addresses
-/// differ between processes, so scripts see only the type name (replay determinism).
-[[nodiscard]] bool addressText(lua_State* state, int index) {
-    switch (lua_type(state, index)) {
-    case LUA_TTABLE:
-    case LUA_TFUNCTION:
-    case LUA_TUSERDATA:
-    case LUA_TLIGHTUSERDATA:
-    case LUA_TTHREAD:
-    case LUA_TBUFFER:
-        break;
-    default:
-        return false;
-    }
-    if (luaL_getmetafield(state, index, "__tostring") == 0) {
-        return true;
-    }
-    lua_pop(state, 1);
-    return false;
-}
-
-/// Calls upvalue 1 with this call's arguments and returns all of its results.
-int forward(lua_State* state) {
-    const int arguments = lua_gettop(state);
-    lua_pushvalue(state, lua_upvalueindex(1));
-    lua_insert(state, 1);
-    lua_call(state, arguments, LUA_MULTRET);
-    return lua_gettop(state);
-}
-
-/// Replaces `table[name]` (the globals when `table` is null) with `wrapper`, which receives the
-/// original as upvalue 1.
-void wrap(lua_State* state, const char* table, const char* name, lua_CFunction wrapper) {
-    if (table != nullptr) {
-        lua_getglobal(state, table);
-        lua_getfield(state, -1, name);
-        lua_pushcclosure(state, wrapper, name, 1);
-        lua_setfield(state, -2, name);
-        lua_pop(state, 1);
-        return;
-    }
-    lua_getglobal(state, name);
-    lua_pushcclosure(state, wrapper, name, 1);
-    lua_setglobal(state, name);
 }
 
 } // namespace
@@ -221,81 +164,34 @@ Vec3d vectorArgument(lua_State* state, int index, const char* name) {
     return {v[0], v[1], v[2]};
 }
 
+void readMembers(lua_State* state, int index, const char* what,
+                 const std::function<void(std::string_view, int)>& read) {
+    if (!lua_istable(state, index)) {
+        luaL_error(state, "%s", what);
+    }
+    lua_pushnil(state);
+    while (lua_next(state, index) != 0) {
+        std::size_t length = 0;
+        const char* text =
+            lua_type(state, -2) == LUA_TSTRING ? lua_tolstring(state, -2, &length) : "";
+        read(std::string_view(text, length), lua_absindex(state, -1));
+        lua_pop(state, 1);
+    }
+}
+
+std::string_view nameOf(const Script& script) noexcept {
+    return {script.name.data(), strnlen(script.name.data(), script.name.size())};
+}
+
+std::optional<Guid> scriptAsset(const Script& script) noexcept {
+    return parseGuid(nameOf(script));
+}
+
 bool validScriptName(std::string_view name) noexcept {
     return !name.empty() && name.size() <= 63 && std::ranges::all_of(name, [](char c) {
         return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
                c == '_' || c == '.' || c == '-';
     });
-}
-
-ScriptHost::ScriptHost() : state_(lua_newstate(&ScriptHost::allocate, this)) {
-    KAGAMI_ASSERT(state_ != nullptr, "Luau state allocation failed");
-    lua_Callbacks* callbacks = lua_callbacks(state_);
-    callbacks->userdata = this;
-    callbacks->interrupt = &ScriptHost::interrupt;
-
-    // No os, io, debug or coroutine library; base functions that expose the GC, the
-    // environment or output are removed, and math.random is replaced by kagami.random.
-    constexpr std::array<std::pair<const char*, lua_CFunction>, 8> kLibraries{{
-        {"", luaopen_base},
-        {LUA_TABLIBNAME, luaopen_table},
-        {LUA_STRLIBNAME, luaopen_string},
-        {LUA_MATHLIBNAME, luaopen_math},
-        {LUA_BITLIBNAME, luaopen_bit32},
-        {LUA_UTF8LIBNAME, luaopen_utf8},
-        {LUA_BUFFERLIBNAME, luaopen_buffer},
-        {LUA_VECLIBNAME, luaopen_vector},
-    }};
-    for (const auto& [name, open] : kLibraries) {
-        lua_pushcfunction(state_, open, nullptr);
-        lua_pushstring(state_, name);
-        lua_call(state_, 1, 0);
-    }
-    for (const char* name : {"gcinfo", "collectgarbage", "getfenv", "setfenv", "print"}) {
-        lua_pushnil(state_);
-        lua_setglobal(state_, name);
-    }
-    lua_getglobal(state_, LUA_MATHLIBNAME);
-    lua_pushnil(state_);
-    lua_setfield(state_, -2, "random");
-    lua_pushnil(state_);
-    lua_setfield(state_, -2, "randomseed");
-    lua_pop(state_, 1);
-    wrap(state_, nullptr, "tostring", &ScriptHost::luaToString);
-    wrap(state_, LUA_STRLIBNAME, "format", &ScriptHost::luaFormat);
-    wrap(state_, LUA_STRLIBNAME, "find", &ScriptHost::luaFind);
-    wrap(state_, LUA_STRLIBNAME, "split", &ScriptHost::luaSplit);
-
-    constexpr std::array<std::pair<const char*, lua_CFunction>, 11> kFunctions{{
-        {"get", &ScriptHost::luaGet},
-        {"set", &ScriptHost::luaSet},
-        {"random", &ScriptHost::luaRandom},
-        {"tick", &ScriptHost::luaTick},
-        {"raycast", &ScriptHost::luaRaycast},
-        {"sweep", &ScriptHost::luaSweep},
-        {"overlap", &ScriptHost::luaOverlap},
-        {"contacts", &ScriptHost::luaContacts},
-        {"character", &ScriptHost::luaCharacter},
-        {"impulse", &ScriptHost::luaImpulse},
-        {"play_sound", &ScriptHost::luaPlaySound},
-    }};
-    lua_createtable(state_, 0, static_cast<int>(kFunctions.size()) + 1);
-    for (const auto& [name, function] : kFunctions) {
-        lua_pushcfunction(state_, function, name);
-        lua_setfield(state_, -2, name);
-    }
-    lua_pushnumber(state_, 1.0 / World::kTicksPerSecond);
-    lua_setfield(state_, -2, "dt");
-    lua_setglobal(state_, "kagami");
-    luaL_sandbox(state_); // Libraries and globals become read-only.
-}
-
-ScriptHost::~ScriptHost() {
-    lua_close(state_);
-}
-
-void ScriptHostDeleter::operator()(ScriptHost* host) const noexcept {
-    delete host; // NOLINT(cppcoreguidelines-owning-memory): unique_ptr deleter of World::host_.
 }
 
 Result<std::string> ScriptHost::compile(std::string_view source) {
@@ -341,31 +237,77 @@ void ScriptHost::set(std::string_view name, std::string bytecode) {
     }
 }
 
-void ScriptHost::run(Registry& registry, EntityPhysics& physics, std::uint64_t tick,
-                     std::vector<ScriptError>& errors, std::vector<SoundEvent>& sounds) {
-    registry_ = &registry;
-    physics_ = &physics;
-    tick_ = tick;
-    // Handlers write existing components only; nothing creates entities, so the view stays valid.
+Result<void> ScriptHost::loadAssets(std::vector<ScriptSource>& scripts, SimulationLibrary* library,
+                                    const Registry& registry) {
+    if (library == nullptr) {
+        return {};
+    }
     for (const Entity entity : registry.entities()) {
-        const Script* script = registry.get<Script>(entity);
-        if (script == nullptr) {
+        const auto* script = registry.get<Script>(entity);
+        const std::optional<Guid> asset = script != nullptr ? scriptAsset(*script) : std::nullopt;
+        if (!asset) {
             continue;
         }
-        const std::string_view name(script->name.data(),
-                                    strnlen(script->name.data(), script->name.size()));
+        const std::string_view name = nameOf(*script);
+        const auto found = std::ranges::lower_bound(scripts, name, {}, &ScriptSource::name);
+        if (found != scripts.end() && found->name == name) {
+            continue;
+        }
+        const auto source = library->script(*asset);
+        if (!source) {
+            return std::unexpected(source.error());
+        }
+        auto bytecode = compile(**source);
+        KAGAMI_ASSERT(bytecode.has_value(), "the library holds scripts that compile");
+        scripts.insert(found, ScriptSource{.name = std::string(name), .source = **source});
+        set(name, std::move(*bytecode));
+    }
+    return {};
+}
+
+void ScriptHost::run(const ScriptWorld& world, std::vector<ScriptError>& errors) {
+    world_ = &world;
+    const auto due = std::ranges::upper_bound(*world.messages, world.tick, {}, &Message::tick);
+    std::vector<Message> messages(std::make_move_iterator(world.messages->begin()),
+                                  std::make_move_iterator(due));
+    world.messages->erase(world.messages->begin(), due);
+    const auto recipient = [](const Message& message) { return message.to.packed(); };
+    std::ranges::stable_sort(messages, {}, recipient);
+
+    contacts_.clear();
+    for (const physics::ContactEvent& event : world.physics->world.contacts()) {
+        contacts_.emplace_back(event.a, &event);
+        contacts_.emplace_back(event.b, &event);
+    }
+    std::ranges::stable_sort(contacts_, {}, &decltype(contacts_)::value_type::first);
+
+    // Handlers may spawn and remove entities: those of this tick are the ones it began with.
+    std::vector<Entity> scripted;
+    std::ranges::copy_if(
+        world.registry->entities(), std::back_inserter(scripted),
+        [&](Entity entity) { return world.registry->get<Script>(entity) != nullptr; });
+    for (const Entity entity : scripted) {
+        const Script* script = world.registry->get<Script>(entity);
+        if (script == nullptr) {
+            continue; // Removed by an earlier handler.
+        }
         beginHandler(entity);
-        if (auto error = call(entity, name, "tick")) {
+        const auto events = std::ranges::equal_range(messages, entity.packed(), {}, recipient);
+        // A copy: a handler may remove its own entity.
+        const std::string name(nameOf(*script));
+        if (auto error = call(name, [&](lua_State* thread) {
+                return callTick(thread, entity, std::span(events));
+            })) {
             if (errors.size() == World::kMaxScriptErrors) {
                 errors.erase(errors.begin());
             }
-            errors.push_back(ScriptError{.tick = tick, .entity = entity, .message = *error});
+            errors.push_back(
+                ScriptError{.tick = world.tick, .entity = entity, .message = std::move(*error)});
             continue;
         }
-        commitHandler(registry, physics, sounds);
+        commitHandler();
     }
-    registry_ = nullptr;
-    physics_ = nullptr;
+    world_ = nullptr;
 }
 
 void ScriptHost::beginHandler(Entity entity) {
@@ -373,34 +315,121 @@ void ScriptHost::beginHandler(Entity entity) {
     writeBytes_.clear();
     impulses_.clear();
     sounds_.clear();
+    teleports_.clear();
+    spawns_.clear();
+    removals_.clear();
+    messages_.clear();
+    sends_ = 0;
     steps_ = 0;
-    std::uint64_t seed = tick_ ^ (entity.packed() * 0x9E3779B97F4A7C15ULL);
+    self_ = entity;
+    std::uint64_t seed = world_->tick ^ (entity.packed() * 0x9E3779B97F4A7C15ULL);
     random_ = Pcg32(splitMix64(seed), entity.packed());
 }
 
-void ScriptHost::commitHandler(Registry& registry, EntityPhysics& physics,
-                               std::vector<SoundEvent>& sounds) const {
+void ScriptHost::commitHandler() {
+    const ScriptWorld& world = *world_;
     for (const Write& write : writes_) {
-        std::memcpy(registry.component(write.entity, write.component),
+        std::memcpy(world.registry->component(write.entity, write.component),
                     std::span(writeBytes_).subspan(write.offset).data(),
                     kComponents[write.component].info->size);
         if (write.component == kComponentId<Joint>) {
-            syncJoint(physics, registry, write.entity);
+            syncJoint(*world.physics, *world.registry, write.entity);
         }
+    }
+    for (const Teleport& teleport : teleports_) {
+        teleportEntity(*world.registry, *world.physics, teleport.entity, teleport.transform);
     }
     for (const Impulse& push : impulses_) {
-        physics.world.addImpulse(bodyOf(physics, push.entity), push.impulse, push.point);
+        world.physics->world.addImpulse(bodyOf(*world.physics, push.entity), push.impulse,
+                                        push.point);
+    }
+    for (const Spawn& spawn : spawns_) {
+        const auto loaded = loadAssets(*world.scripts, world.physics->library, *spawn.prefab);
+        KAGAMI_ASSERT(loaded.has_value(), "the library loaded the prefab with its scripts");
+        const Entity first =
+            spawnPrefab(*world.registry, *world.physics, *spawn.prefab, spawn.command);
+        KAGAMI_ASSERT(first == spawn.first, "kagami.spawn returned another id");
+    }
+    for (std::variant<Message, Cancel>& entry : messages_) {
+        if (auto* message = std::get_if<Message>(&entry); message != nullptr) {
+            queueMessage(*world.messages, std::move(*message));
+            continue;
+        }
+        const Cancel& cancel = std::get<Cancel>(entry);
+        std::erase_if(*world.messages, [&cancel](const Message& m) {
+            return m.to == cancel.to && m.name == cancel.name;
+        });
+    }
+    for (const Entity entity : removals_) {
+        if (world.registry->alive(entity)) { // Else removed twice.
+            removeEntity(*world.registry, *world.physics, *world.messages, entity);
+        }
     }
     for (const SoundStart& sound : sounds_) {
-        if (sounds.size() == World::kMaxSoundEvents) {
-            sounds.erase(sounds.begin());
+        if (world.sounds->size() == World::kMaxSoundEvents) {
+            world.sounds->erase(world.sounds->begin());
         }
-        sounds.emplace_back(sound);
+        world.sounds->emplace_back(sound);
     }
 }
 
-std::optional<std::string> ScriptHost::call(Entity entity, std::string_view script,
-                                            const char* handler) {
+bool ScriptHost::callTick(lua_State* thread, Entity entity,
+                          std::span<const Message> messages) const {
+    const auto self = static_cast<double>(entity.packed());
+    lua_rawgetfield(thread, LUA_GLOBALSINDEX, "event");
+    const int event = lua_gettop(thread);
+    const bool events = lua_isfunction(thread, event);
+    lua_rawgetfield(thread, LUA_GLOBALSINDEX, "tick");
+    const bool ticks = lua_isfunction(thread, -1);
+    if (!ticks && (!events || !lua_isnil(thread, -1))) {
+        lua_pushstring(thread, "defines no tick(self) or event(self, event) function");
+        return false;
+    }
+    if (!events && !messages.empty()) {
+        lua_pushfstring(thread, "got the message '%s' but defines no event(self, event) function",
+                        messages.front().name.c_str());
+        return false;
+    }
+    if (events) {
+        for (const auto& [id, contact] : std::ranges::equal_range(
+                 contacts_, entity.packed(), {}, &decltype(contacts_)::value_type::first)) {
+            lua_pushvalue(thread, event);
+            lua_pushnumber(thread, self);
+            pushContact(thread, *contact, id);
+            lua_pushstring(thread, "contact");
+            lua_setfield(thread, -2, "kind");
+            if (lua_pcall(thread, 2, 0, 0) != LUA_OK) {
+                return false;
+            }
+        }
+        for (const Message& message : messages) {
+            lua_pushvalue(thread, event);
+            lua_pushnumber(thread, self);
+            lua_createtable(thread, 0, 4);
+            lua_pushstring(thread, "message");
+            lua_setfield(thread, -2, "kind");
+            lua_pushlstring(thread, message.name.data(), message.name.size());
+            lua_setfield(thread, -2, "name");
+            lua_pushnumber(thread, message.value);
+            lua_setfield(thread, -2, "value");
+            if (message.from.isValid()) {
+                lua_pushnumber(thread, static_cast<double>(message.from.packed()));
+                lua_setfield(thread, -2, "from");
+            }
+            if (lua_pcall(thread, 2, 0, 0) != LUA_OK) {
+                return false;
+            }
+        }
+    }
+    if (!ticks) {
+        return true;
+    }
+    lua_pushnumber(thread, self); // `tick` is on top.
+    return lua_pcall(thread, 1, 0, 0) == LUA_OK;
+}
+
+std::optional<std::string> ScriptHost::call(std::string_view script,
+                                            const std::function<bool(lua_State*)>& body) {
     const auto found = std::ranges::lower_bound(bytecode_, script, {},
                                                 &std::pair<std::string, std::string>::first);
     if (found == bytecode_.end() || found->first != script) {
@@ -412,24 +441,11 @@ std::optional<std::string> ScriptHost::call(Entity entity, std::string_view scri
         lua_State* thread = lua_newthread(state_);
         luaL_sandboxthread(thread); // Fresh globals: nothing persists to the next call.
         const std::string chunk = std::format("={}", script);
-        const auto failed = [&](int status) {
-            if (status == LUA_OK) {
-                return false;
-            }
+        if (luau_load(thread, chunk.c_str(), found->second.data(), found->second.size(), 0) !=
+                LUA_OK ||
+            lua_pcall(thread, 0, 0, 0) != LUA_OK || !body(thread)) {
             const char* message = lua_tostring(thread, -1);
             error = std::format("{}: {}", script, message != nullptr ? message : "error");
-            return true;
-        };
-        if (!failed(
-                luau_load(thread, chunk.c_str(), found->second.data(), found->second.size(), 0)) &&
-            !failed(lua_pcall(thread, 0, 0, 0))) {
-            lua_rawgetfield(thread, LUA_GLOBALSINDEX, handler);
-            if (lua_isfunction(thread, -1)) {
-                lua_pushnumber(thread, static_cast<double>(entity.packed()));
-                static_cast<void>(failed(lua_pcall(thread, 1, 0, 0)));
-            } else {
-                error = std::format("{}: defines no {}(self) function", script, handler);
-            }
         }
     } catch (const std::exception& exception) {
         // Luau raises errors as C++ exceptions. One raised outside lua_pcall (an allocation in
@@ -442,53 +458,27 @@ std::optional<std::string> ScriptHost::call(Entity entity, std::string_view scri
     return error;
 }
 
+bool ScriptHost::scripted(Entity entity) const {
+    if (world_->registry->get<Script>(entity) != nullptr) {
+        return true;
+    }
+    return std::ranges::any_of(spawns_, [entity](const Spawn& spawn) {
+        return spawn.first == entity &&
+               spawn.prefab->get<Script>(*spawn.prefab->entities().begin()) != nullptr;
+    });
+}
+
 const std::byte* ScriptHost::current(Entity entity, std::uint32_t component) const {
     for (const Write& write : std::views::reverse(writes_)) {
         if (write.entity == entity && write.component == component) {
             return std::span(writeBytes_).subspan(write.offset).data();
         }
     }
-    if (!registry_->alive(entity)) {
+    if (!world_->registry->alive(entity)) {
         return nullptr;
     }
-    return static_cast<const std::byte*>(std::as_const(*registry_).component(entity, component));
-}
-
-// The Luau allocator contract (lua_Alloc) is realloc/free on raw blocks.
-// NOLINTBEGIN(cppcoreguidelines-no-malloc,cppcoreguidelines-owning-memory)
-void* ScriptHost::allocate(void* host, void* block, std::size_t oldSize, std::size_t newSize) {
-    std::size_t& memory = static_cast<ScriptHost*>(host)->memory_;
-    const std::size_t old = block != nullptr ? oldSize : 0;
-    if (newSize == 0) {
-        std::free(block);
-        memory -= old;
-        return nullptr;
-    }
-    if (newSize > old && memory - old + newSize > kMemoryBudget) {
-        return nullptr; // Luau raises LUA_ERRMEM in the running handler.
-    }
-    void* resized = std::realloc(block, newSize);
-    if (resized != nullptr) {
-        memory = memory - old + newSize;
-    }
-    return resized;
-}
-// NOLINTEND(cppcoreguidelines-no-malloc,cppcoreguidelines-owning-memory)
-
-void ScriptHost::interrupt(lua_State* state, int gc) {
-    if (gc >= 0) {
-        return; // GC steps are not script instructions.
-    }
-    charge(state, 1);
-}
-
-void ScriptHost::charge(lua_State* state, std::uint64_t steps) {
-    ScriptHost& host = hostOf(state);
-    host.steps_ += steps;
-    if (host.steps_ > kInstructionBudget) {
-        luaL_error(state, "instruction budget of %llu safepoints exceeded",
-                   static_cast<unsigned long long>(kInstructionBudget));
-    }
+    return static_cast<const std::byte*>(
+        std::as_const(*world_->registry).component(entity, component));
 }
 
 int ScriptHost::luaGet(lua_State* state) {
@@ -526,7 +516,7 @@ int ScriptHost::luaSet(lua_State* state) {
     if (auto error = readStruct(state, 3, type, std::span(bytes).first(type.size))) {
         luaL_error(state, "%s", error->c_str());
     }
-    if (auto valid = validateWrite(*host.registry_, entity, id, bytes.data()); !valid) {
+    if (auto valid = validateWrite(*host.world_->registry, entity, id, bytes.data()); !valid) {
         luaL_error(state, "%s", valid.error().message.c_str());
     }
     if (id == kComponentId<Light> && host.sunElsewhere(state, entity, bytes.data())) {
@@ -548,8 +538,8 @@ bool ScriptHost::sunElsewhere(lua_State* state, Entity entity, const std::byte* 
         return false;
     }
     // Earlier writes of this handler commit together with this one, so they count.
-    charge(state, std::uint64_t{registry_->slotCount()} * (1 + writes_.size()));
-    return std::ranges::any_of(registry_->entities(), [&](Entity other) {
+    charge(state, std::uint64_t{world_->registry->slotCount()} * (1 + writes_.size()));
+    return std::ranges::any_of(world_->registry->entities(), [&](Entity other) {
         const std::byte* light = other == entity ? nullptr : current(other, kComponentId<Light>);
         return light != nullptr && isSun(light);
     });
@@ -561,53 +551,16 @@ int ScriptHost::luaRandom(lua_State* state) {
 }
 
 int ScriptHost::luaTick(lua_State* state) {
-    lua_pushnumber(state, static_cast<double>(hostOf(state).tick_));
+    lua_pushnumber(state, static_cast<double>(hostOf(state).world_->tick));
     return 1;
 }
 
-int ScriptHost::luaToString(lua_State* state) {
-    luaL_checkany(state, 1);
-    if (addressText(state, 1)) {
-        lua_pushstring(state, luaL_typename(state, 1));
-        return 1;
+Result<void> checkScript(std::string_view source) {
+    if (source.size() > kMaxScriptBytes) {
+        return makeError(ErrorCode::InvalidArgument,
+                         std::format("scripts hold at most {} bytes", kMaxScriptBytes));
     }
-    return forward(state);
-}
-
-int ScriptHost::luaFormat(lua_State* state) {
-    for (int index = 2; index <= lua_gettop(state); ++index) {
-        if (addressText(state, index)) {
-            lua_pushstring(state, luaL_typename(state, index));
-            lua_replace(state, index);
-        }
-    }
-    return forward(state);
-}
-
-int ScriptHost::luaFind(lua_State* state) {
-    std::size_t haystack = 0;
-    std::size_t needle = 0;
-    luaL_checklstring(state, 1, &haystack);
-    const char* pattern = luaL_checklstring(state, 2, &needle);
-    // Patterns run in the interrupt-checked matcher; plain text goes to an unchecked search.
-    const bool plain =
-        lua_toboolean(state, 4) != 0 ||
-        std::string_view(pattern, needle).find_first_of("^$*+?.([%-") == std::string_view::npos;
-    if (plain) {
-        charge(state, searchSteps(haystack, needle));
-    }
-    return forward(state);
-}
-
-int ScriptHost::luaSplit(lua_State* state) {
-    std::size_t haystack = 0;
-    std::size_t needle = 1; // The default separator is ",".
-    luaL_checklstring(state, 1, &haystack);
-    if (!lua_isnoneornil(state, 2)) {
-        luaL_checklstring(state, 2, &needle);
-    }
-    charge(state, searchSteps(haystack, needle));
-    return forward(state);
+    return ScriptHost::compile(source).transform([](const std::string&) {});
 }
 
 Result<CommandResult> World::setScript(const SetScript& command) {

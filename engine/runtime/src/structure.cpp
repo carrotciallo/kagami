@@ -1,0 +1,254 @@
+// SPDX-License-Identifier: Apache-2.0
+#include "structure.hpp"
+
+#include "physics_sync.hpp"
+#include "validation.hpp"
+
+#include <kagami/core/assert.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <format>
+#include <span>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace kagami::runtime {
+namespace {
+
+/// `point` of the prefab in the world. Exact without a rotation.
+[[nodiscard]] Vec3d place(const SpawnPrefab& spawn, const Vec3d& point) {
+    const Quat& q = spawn.rotation;
+    if (q == Quat{}) {
+        return spawn.position + point;
+    }
+    const auto cross = [](const Vec3d& a, const Vec3d& b) {
+        return Vec3d{(a.y * b.z) - (a.z * b.y), (a.z * b.x) - (a.x * b.z),
+                     (a.x * b.y) - (a.y * b.x)};
+    };
+    const Vec3d u{q.x, q.y, q.z};
+    const Vec3d half = cross(u, point);
+    const Vec3d t{2.0 * half.x, 2.0 * half.y, 2.0 * half.z};
+    const Vec3d turned = cross(u, t);
+    const double w = q.w;
+    return spawn.position + point + Vec3d{w * t.x, w * t.y, w * t.z} + turned;
+}
+
+/// Points the Entity fields of the component `id` in `storage` at the new entities, `created` by
+/// index in the prefab.
+void mapEntities(std::uint32_t id, void* storage, std::span<const Entity> created) {
+    const reflect::TypeInfo& info = *kComponents[id].info;
+    const std::span bytes(static_cast<std::byte*>(storage), info.size);
+    for (const reflect::FieldInfo& field : info.fields) {
+        if (field.kind != reflect::FieldKind::Entity) {
+            continue;
+        }
+        Entity entity;
+        std::memcpy(&entity, bytes.subspan(field.offset).data(), sizeof(entity));
+        // validateLoaded() accepted only entities of the prefab and none.
+        if (entity.isValid()) {
+            entity = created[entity.index()];
+            std::memcpy(bytes.subspan(field.offset).data(), &entity, sizeof(entity));
+        }
+    }
+}
+
+/// The components of the new `entity` that depend on where the prefab goes.
+void placeEntity(Registry& registry, Entity entity, const SpawnPrefab& spawn) {
+    if (auto* transform = registry.get<Transform>(entity); transform != nullptr) {
+        transform->position = place(spawn, transform->position);
+        transform->rotation = normalize(spawn.rotation * transform->rotation);
+        const Transform placed = *transform;
+        registry.set(entity, PreviousTransform{.value = placed});
+    }
+    if (auto* joint = registry.get<Joint>(entity); joint != nullptr && !joint->b.isValid()) {
+        joint->anchorB = place(spawn, joint->anchorB); // World space.
+        joint->axisB = rotate(spawn.rotation, joint->axisB);
+        joint->normalB = rotate(spawn.rotation, joint->normalB);
+    }
+    if (auto* animator = registry.get<Animator>(entity); animator != nullptr) {
+        animator->previousTime = animator->time;
+    }
+}
+
+} // namespace
+
+PrefabLoad& PrefabLoad::operator+=(const PrefabLoad& other) noexcept {
+    entities += other.entities;
+    bodies += other.bodies;
+    characters += other.characters;
+    decals += other.decals;
+    suns += other.suns;
+    return *this;
+}
+
+PrefabLoad loadOf(const Registry& prefab) {
+    PrefabLoad load{.entities = prefab.size(), .decals = decalCount(prefab)};
+    for (const Entity entity : prefab.entities()) {
+        const std::size_t character = prefab.get<Character>(entity) != nullptr ? 1 : 0;
+        load.characters += character;
+        load.bodies += character + (prefab.get<RigidBody>(entity) != nullptr ? 1 : 0);
+        const auto* light = prefab.get<Light>(entity);
+        load.suns += light != nullptr && light->kind == LightKind::Sun ? 1 : 0;
+    }
+    return load;
+}
+
+Result<void> validateSpawn(const Registry& registry, const EntityPhysics& physics,
+                           const Registry& prefab, const SpawnPrefab& spawn,
+                           const PrefabLoad& pending) {
+    if (auto valid = validated(Transform{.position = spawn.position, .rotation = spawn.rotation});
+        !valid) {
+        return std::unexpected(valid.error());
+    }
+    if (spawn.name.size() >= sizeof(Name::value) || spawn.name.contains('\0')) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "entity names hold at most 63 bytes, none of them NUL");
+    }
+    if (spawn.state &&
+        !std::ranges::all_of(spawn.state->values, [](double v) { return std::isfinite(v); })) {
+        return makeError(ErrorCode::InvalidArgument, "ScriptState values must be finite");
+    }
+    PrefabLoad load = loadOf(prefab);
+    if (load.suns != 0) {
+        load.suns +=
+            static_cast<std::size_t>(std::ranges::count_if(registry.entities(), [&](Entity e) {
+                const auto* light = registry.get<Light>(e);
+                return light != nullptr && light->kind == LightKind::Sun;
+            }));
+    }
+    load += pending;
+    if (load.suns > 1) {
+        return makeError(ErrorCode::InvalidArgument, "a world holds at most one Sun light");
+    }
+    if (load.decals != 0 && load.decals + decalCount(registry) > kMaxDecals) {
+        return makeError(ErrorCode::InvalidArgument,
+                         std::format("a world holds at most {} decals", kMaxDecals));
+    }
+    if (registry.size() + load.entities > kMaxEntities) {
+        return makeError(ErrorCode::OutOfMemory,
+                         std::format("prefabs fill a world up to {} entities", kMaxEntities));
+    }
+    for (const Entity entity : prefab.entities()) {
+        const auto* transform = prefab.get<Transform>(entity);
+        const auto* joint = prefab.get<Joint>(entity);
+        if ((transform != nullptr && !inWorld(place(spawn, transform->position))) ||
+            (joint != nullptr && !joint->b.isValid() && !inWorld(place(spawn, joint->anchorB)))) {
+            return makeError(ErrorCode::InvalidArgument,
+                             "the prefab would reach outside of the world");
+        }
+    }
+    return validateRoom(physics, load.bodies, load.characters);
+}
+
+Entity spawnPrefab(Registry& registry, EntityPhysics& physics, const Registry& prefab,
+                   const SpawnPrefab& spawn) {
+    SpawnPrefab placement = spawn;
+    placement.rotation = normalize(spawn.rotation);
+    std::vector<Entity> created(prefab.slotCount()); // By index in the prefab.
+    Entity first;
+    for (const Entity source : prefab.entities()) {
+        const ComponentMask mask = prefab.mask(source);
+        const Entity entity = registry.create(mask);
+        created[source.index()] = entity;
+        first = first.isValid() ? first : entity;
+        for (std::uint32_t id = 0; id < kComponentCount; ++id) {
+            if ((mask & (ComponentMask{1} << id)) != 0) {
+                std::memcpy(registry.component(entity, id), prefab.component(source, id),
+                            kComponents[id].info->size);
+            }
+        }
+    }
+    for (const Entity source : prefab.entities()) {
+        const Entity entity = created[source.index()];
+        for (std::uint32_t id = 0; id < kComponentCount; ++id) {
+            if (void* storage = registry.component(entity, id); storage != nullptr) {
+                mapEntities(id, storage, created);
+            }
+        }
+        placeEntity(registry, entity, placement);
+        if (const auto* body = registry.get<RigidBody>(entity); body != nullptr) {
+            addBody(physics, entity, *body, *registry.get<Transform>(entity));
+        } else if (const auto* character = registry.get<Character>(entity); character != nullptr) {
+            addCharacter(physics, entity, *character, *registry.get<Transform>(entity));
+        }
+    }
+    for (const Entity source : prefab.entities()) {
+        const Entity entity = created[source.index()];
+        if (registry.get<Joint>(entity) != nullptr) {
+            syncJoint(physics, registry, entity); // All bodies exist now.
+        }
+    }
+    if (!spawn.name.empty()) {
+        Name name{};
+        std::memcpy(name.value.data(), spawn.name.data(), spawn.name.size());
+        registry.set(first, name);
+    }
+    if (spawn.state) {
+        registry.set(first, *spawn.state);
+    }
+    return first;
+}
+
+void removeEntity(Registry& registry, EntityPhysics& physics, std::vector<Message>& messages,
+                  Entity entity) {
+    removePhysics(physics, registry, entity);
+    detachJoints(registry, entity);
+    registry.destroy(entity);
+    std::erase_if(messages, [entity](const Message& m) { return m.to == entity; });
+}
+
+void teleportEntity(Registry& registry, EntityPhysics& physics, Entity entity,
+                    const Transform& transform) {
+    const auto* previous = registry.get<PreviousTransform>(entity);
+    const std::uint32_t teleports = previous != nullptr ? previous->teleports : 0;
+    *registry.get<Transform>(entity) = transform;
+    registry.set(entity, PreviousTransform{.value = transform, .teleports = teleports + 1});
+    teleportPhysics(physics, registry, entity, transform);
+}
+
+Result<void> validateMessage(const Message& message) {
+    if (message.name.empty() || message.name.size() > kMaxMessageName ||
+        message.name.contains('\0') || !std::isfinite(message.value)) {
+        return makeError(ErrorCode::InvalidArgument,
+                         std::format("a message has a name of 1 to {} bytes and a finite value",
+                                     kMaxMessageName));
+    }
+    return {};
+}
+
+void write(BinaryWriter& out, const Message& message) {
+    out.u64(message.tick);
+    out.u64(message.to.packed());
+    out.u64(message.from.packed());
+    out.string(message.name);
+    out.f64(message.value);
+}
+
+void read(BinaryReader& in, Message& message) {
+    message.tick = in.u64();
+    message.to = entityFromPacked(in.u64());
+    message.from = entityFromPacked(in.u64());
+    message.name = in.string();
+    message.value = in.f64();
+}
+
+Result<std::uint64_t> delayTicks(double seconds) {
+    constexpr double kMaxDelay = 3600.0;
+    if (!(seconds >= 0.0) || !(seconds <= kMaxDelay)) { // NaN fails too.
+        return makeError(ErrorCode::InvalidArgument, "a delay is 0 to 3600 seconds");
+    }
+    // A delay of n/60 s computed in a script may lie an ulp above n ticks.
+    const double ticks = std::ceil((seconds * World::kTicksPerSecond) - 1e-6);
+    return static_cast<std::uint64_t>(std::max(ticks, 0.0));
+}
+
+void queueMessage(std::vector<Message>& messages, Message message) {
+    KAGAMI_ASSERT(messages.size() < kMaxMessages, "the caller checks for room");
+    messages.insert(std::ranges::upper_bound(messages, message.tick, {}, &Message::tick),
+                    std::move(message));
+}
+
+} // namespace kagami::runtime

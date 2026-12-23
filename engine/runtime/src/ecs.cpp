@@ -168,6 +168,15 @@ Entity Registry::create(ComponentMask components) {
     return entity;
 }
 
+Entity Registry::upcoming(std::uint32_t count) const noexcept {
+    const std::size_t free = freeList_.size();
+    if (count < free) {
+        const std::uint32_t index = freeList_[free - 1 - count];
+        return Entity::fromParts(index, slots_[index].generation);
+    }
+    return Entity::fromParts(slotCount() + (count - static_cast<std::uint32_t>(free)), 1);
+}
+
 bool Registry::destroy(Entity entity) {
     const Slot* found = liveSlot(entity);
     if (found == nullptr) {

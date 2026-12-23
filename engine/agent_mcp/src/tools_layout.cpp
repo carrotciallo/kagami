@@ -211,7 +211,7 @@ std::optional<LocalBox> localBox(const runtime::World& world, runtime::Entity en
                 .rotation = body->offsetRotation,
                 .radius = body->radius};
         case runtime::ShapeKind::Collider: {
-            const physics::Collider& collider = *world.collision()->findCollider(body->collider);
+            const physics::Collider& collider = *world.library()->findCollider(body->collider);
             const Vec3& s = body->shapeScale;
             const auto scaled = [&s](const Vec3& v) {
                 return Vec3{v.x * s.x, v.y * s.y, v.z * s.z};

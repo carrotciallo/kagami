@@ -150,14 +150,15 @@ void setVector(lua_State* state, const char* field, const Vec3& v) {
 } // namespace
 
 void ScriptHost::chargeQuery(lua_State* state, std::uint64_t weight) const {
-    charge(state, weight * (kRaySteps + (physics_->world.bodyCount() / kBodiesPerStep)));
+    charge(state, weight * (kRaySteps + (world_->physics->world.bodyCount() / kBodiesPerStep)));
 }
 
 void ScriptHost::setSurface(lua_State* state, const Guid& material) const {
-    if (physics_->collision == nullptr) {
+    if (world_->physics->library == nullptr) {
         return;
     }
-    if (const std::string_view name = physics_->collision->surfaceName(material); !name.empty()) {
+    if (const std::string_view name = world_->physics->library->surfaceName(material);
+        !name.empty()) {
         setText(state, "surface", name);
     }
 }
@@ -192,7 +193,8 @@ int ScriptHost::luaRaycast(lua_State* state) {
         luaL_error(state, "direction must not be zero");
     }
     const Vec3 unit = toVec3({direction.x / length, direction.y / length, direction.z / length});
-    host.pushHit(state, host.physics_->world.castRay(origin, unit, distance, filter.filter()));
+    host.pushHit(state,
+                 host.world_->physics->world.castRay(origin, unit, distance, filter.filter()));
     return 1;
 }
 
@@ -203,8 +205,8 @@ int ScriptHost::luaSweep(lua_State* state) {
     const Vec3d displacement = vectorArgument(state, 3, "displacement");
     const FilterArgument filter(state, 4);
     host.chargeQuery(state, kShapeWeight);
-    host.pushHit(state, host.physics_->world.castShape(shape, {.position = origin},
-                                                       toVec3(displacement), filter.filter()));
+    host.pushHit(state, host.world_->physics->world.castShape(
+                            shape, {.position = origin}, toVec3(displacement), filter.filter()));
     return 1;
 }
 
@@ -215,8 +217,8 @@ int ScriptHost::luaOverlap(lua_State* state) {
     const FilterArgument filter(state, 3);
     host.chargeQuery(state, kShapeWeight);
     std::array<std::uint64_t, kMaxOverlaps> users{};
-    const auto total = host.physics_->world.overlapShape(shape, {.position = position},
-                                                         kOverlapTolerance, filter.filter(), users);
+    const auto total = host.world_->physics->world.overlapShape(
+        shape, {.position = position}, kOverlapTolerance, filter.filter(), users);
     if (!total) {
         luaL_error(state, "%s", total.error().message.c_str());
     }
@@ -231,10 +233,25 @@ int ScriptHost::luaOverlap(lua_State* state) {
     return 1;
 }
 
+void ScriptHost::pushContact(lua_State* state, const physics::ContactEvent& event,
+                             std::uint64_t self) const {
+    const bool first = event.a == self;
+    const Vec3& n = event.normal; // From a to b.
+    lua_createtable(state, 0, 8);
+    setNumber(state, "id", static_cast<double>(first ? event.b : event.a));
+    setText(state, "phase", nameOf(event.phase));
+    lua_pushboolean(state, event.sensor ? 1 : 0);
+    lua_setfield(state, -2, "sensor");
+    setVector(state, "position", event.point);
+    setVector(state, "normal", first ? n : Vec3{-n.x, -n.y, -n.z});
+    setNumber(state, "impulse", event.impulse);
+    setSurface(state, first ? event.materialB : event.materialA);
+}
+
 int ScriptHost::luaContacts(lua_State* state) {
     const ScriptHost& host = hostOf(state);
     const std::uint64_t self = entityArgument(state, 1).packed();
-    const std::span<const physics::ContactEvent> events = host.physics_->world.contacts();
+    const std::span<const physics::ContactEvent> events = host.world_->physics->world.contacts();
     charge(state, 1 + (events.size() / kBodiesPerStep));
     lua_newtable(state);
     int count = 0;
@@ -243,17 +260,7 @@ int ScriptHost::luaContacts(lua_State* state) {
             continue;
         }
         charge(state, 1);
-        const bool first = event.a == self;
-        const Vec3& n = event.normal; // From a to b.
-        lua_createtable(state, 0, 7);
-        setNumber(state, "id", static_cast<double>(first ? event.b : event.a));
-        setText(state, "phase", nameOf(event.phase));
-        lua_pushboolean(state, event.sensor ? 1 : 0);
-        lua_setfield(state, -2, "sensor");
-        setVector(state, "position", event.point);
-        setVector(state, "normal", first ? n : Vec3{-n.x, -n.y, -n.z});
-        setNumber(state, "impulse", event.impulse);
-        host.setSurface(state, first ? event.materialB : event.materialA);
+        host.pushContact(state, event, self);
         lua_rawseti(state, -2, ++count);
     }
     return 1;
@@ -263,7 +270,7 @@ int ScriptHost::luaCharacter(lua_State* state) {
     const ScriptHost& host = hostOf(state);
     const Entity entity = entityArgument(state, 1);
     charge(state, 1);
-    const auto character = characterStateOf(*host.physics_, *host.registry_, entity);
+    const auto character = characterStateOf(*host.world_->physics, *host.world_->registry, entity);
     if (!character) {
         lua_pushnil(state);
         return 1;
@@ -289,7 +296,7 @@ int ScriptHost::luaImpulse(lua_State* state) {
         point = vectorArgument(state, 3, "point");
     }
     charge(state, 1);
-    const auto* body = host.registry_->get<RigidBody>(entity);
+    const auto* body = host.world_->registry->get<RigidBody>(entity);
     if (body == nullptr || body->motion != MotionType::Dynamic) {
         luaL_error(state, "impulses need an entity with a Dynamic RigidBody");
     }
@@ -298,7 +305,8 @@ int ScriptHost::luaImpulse(lua_State* state) {
     }
     if (point) {
         const Vec3d center =
-            host.physics_->world.bodyState(bodyOf(*host.physics_, entity)).pose.position;
+            host.world_->physics->world.bodyState(bodyOf(*host.world_->physics, entity))
+                .pose.position;
         if (std::hypot(point->x - center.x, point->y - center.y, point->z - center.z) > kMaxLever) {
             luaL_error(state, "an impulse acts within 10 km of the entity");
         }

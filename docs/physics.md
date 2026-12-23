@@ -122,7 +122,7 @@ material slots in one mesh (Jolt's limit).
 
 ### 3.3 Loading and lifetime
 
-`runtime::CollisionLibrary` maps GUIDs to immutable shapes and materials, one per asset, shared by every
+`runtime::SimulationLibrary` maps GUIDs to immutable shapes and materials, one per asset, shared by every
 body and every `World`. It opens a manifest and needs no renderer. A command or scene that names an asset
 loads it synchronously if it is not resident, so the result never depends on I/O timing. A missing or
 rejected asset fails that command or scene load.
@@ -173,7 +173,7 @@ After each step the world exposes one buffer of `ContactEvent`s:
 | `sensor` | Whether either body is a sensor |
 | `point`, `normal` | World space, of the deepest contact: the center of its area, and the normal from `a` to `b`; zero for `Exit` |
 | `impulse` | N·s along the normal, estimated; `Enter` of solid pairs only |
-| `materialA`, `materialB` | GUIDs of the physics materials at that contact, or null; `CollisionLibrary` gives their surface names |
+| `materialA`, `materialB` | GUIDs of the physics materials at that contact, or null; `SimulationLibrary` gives their surface names |
 
 A pair is reported when either body is a sensor or has `reportContacts`. One pair gives one event per
 step, however many sub-shapes touch. The buffer is sorted by (`a`, `b`).
@@ -387,7 +387,7 @@ CPU only; every preset builds without warnings, and ASan and TSan run with Jolt'
 | Milestone | Content | Gates |
 | :--- | :--- | :--- |
 | P0 | Collision groups, `RigidBody` fields without assets (role, CCD, damping, gravity, locked axes, offset) | P-ccd against a primitive wall |
-| P1 | Collider and material cooking, `CollisionLibrary`, mesh, hull and compound bodies, scale | P-cook, P-edge, P-ccd |
+| P1 | Collider and material cooking, `SimulationLibrary`, mesh, hull and compound bodies, scale | P-cook, P-edge, P-ccd |
 | P2 | Contact events | P-events |
 | P3 | Characters | P-character |
 | P4 | Joints | P-joint |

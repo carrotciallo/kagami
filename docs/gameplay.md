@@ -1,0 +1,284 @@
+# Gameplay Foundations LLD — Phase 9c
+
+Low-level design for roadmap [Phase 9c](./roadmap.md#phase-9c--gameplay-foundations). The scope comes
+from [RFC 0004 §7](./rfc/0004-showcase-game.md).
+
+## 1. Scope and stages
+
+| Stage | Content | Verified by |
+| :--- | :--- | :--- |
+| G0 | Framework: assets that ticks read, script assets, events, timers, prefabs, teleports | CPU tests |
+| G1 | Levels: load and unload, loading screen, saved state | CPU tests, viewer |
+| G2 | Clip events and root motion; animation graphs with blending; two-bone and foot IK | CPU and GPU tests |
+| G3 | Cameras: follow, orbit and diorama rigs with collision; sequences | CPU tests |
+| G4 | Gameplay audio: buses, sound events, music states | CPU tests |
+| G5 | Application UI: cooked fonts with fallback chains, images, ellipsis | CPU and GPU tests |
+| G6 | Navigation: cooked navmeshes, path queries, steering, rebuilds | CPU tests |
+| G7 | Gray-box diorama that uses all of it, docs, phase close | All gates of §10 |
+
+G6 needs Recast/Detour (Zlib), which the owner has to approve. No other stage adds a dependency.
+
+**Rules that every stage keeps**
+- What a tick reads or writes is a component, a world resource or a part of `Snapshot`, and so part of
+  the state hash, of rollback and of replay.
+- A tick never waits for the renderer and never depends on what is resident on the GPU.
+- What only looks or sounds (final pose, IK, camera shake, sound variants) is derived from the state
+  and never written back.
+- What the application decides (a level is ready, a save is loaded) enters as a journaled command.
+
+**Order of a tick**
+
+1. Schedule: last placements, `Spin`, sequences (§7), clips and animation graphs with their root motion
+   (§6), playback times of sounds.
+2. Scripts, per entity in index order: contacts of the last step, clip events of step 1, messages that are
+   due, then `tick`.
+3. Physics: characters with their input and root motion, then bodies.
+4. Camera rigs (§7), which follow what physics moved.
+
+Clip events and root motion therefore live for one tick only and are not part of the state. A parameter
+of an animation graph that a script writes takes effect in the next tick.
+
+## 2. Assets that ticks read (G0)
+
+Ticks read colliders, physics materials, prefabs and scripts through **`SimulationLibrary`**; clip
+events, root motion, animation graphs, sequences and navmeshes join them. It has one loader per asset
+type and the rules of [physics.md §3.3](./physics.md#33-loading-and-lifetime): it loads an asset when a
+command, a scene or a script first names it, never reloads it, and keeps it for as long as the library
+lives. A snapshot records the content hash of the assets it uses and of every prefab and script that is
+resident, and a world with other content refuses the snapshot.
+
+- Loading in a tick reads a small file and blocks. A level names what it will spawn (§5), so this
+  happens while the level loads.
+- An asset that fails to load is an error of the script or command that named it. The simulation
+  outcome must not depend on it silently, so replays need the same files, as they do for colliders.
+
+**Script assets.** `<name>.luau` with a meta becomes an asset of the type `Script`. A `Script.name` that
+is a GUID names one. Scenes and prefabs then depend on it, and the world loads its source with them, as
+if by `SetScript`. A `SetScript` command under that name still replaces it, which is how hot reload and
+MCP work.
+
+## 3. Events and timers (G0)
+
+- A script may define `event(self, event)` besides `tick(self)`; it needs one of them. Per tick and
+  entity, the host loads the chunk once, calls `event` for each event of the entity and then `tick`.
+  They share one budget and one set of buffered writes: an error in any call drops all of them.
+- `event.kind` is one of these, in this order:
+
+| Kind | Fields | From |
+| :--- | :--- | :--- |
+| `contact` | As the entries of `kagami.contacts(id)` | The last physics step |
+| `animation` | `name` | Clip events passed in this tick (§6.1) |
+| `message` | `name`, `value`, `from` | `kagami.send` |
+
+- `kagami.send(id, name, {value =, delay =})` queues a message. `value` is a number, `name` at most
+  31 bytes, `delay` in seconds from 0 to 3600. It arrives at the first tick that starts at least
+  `delay` later, never in the tick that sent it. A **timer** is a message to oneself:
+  `kagami.send(self, "open", {delay = 2})`. `kagami.cancel(id, name)` drops the pending ones.
+- Pending messages are a list in the world, ordered by due tick and then by order of sending. It is
+  part of the snapshot, the state hash and the session file, holds at most 4096, and drops the messages
+  of an entity that is removed. A message to an entity without a script is an error.
+- The MCP tool `script_send` sends one through the journaled command `SendMessage`.
+
+## 4. Prefabs, removal and teleports (G0)
+
+- **A prefab is a scene.** `kagami.spawn(guid, {position =, rotation =, name =, state =})` creates the
+  entities of a cooked scene, moved and turned as a whole about its origin, and returns the id of the
+  first. Its resources (camera, environment, fog) are ignored. `name` and `state` replace the `Name` and the
+  `ScriptState` values of the first entity. Entity references inside the prefab (`Joint`, camera
+  targets) point to the new entities.
+- `kagami.find(name)` returns the entity with that `Name` and the lowest index, or `nil`.
+- `kagami.remove(id)` removes an entity with its body, joints and messages.
+- Both apply when the handler returns, creations before removals, in the order of the calls. The ids
+  are known at the call because the free list is part of the state. Until the handler returns, a new
+  id is only good for storing and for `kagami.send`; `kagami.get` on it gives `nil`.
+- A call fails in the script when it would break a limit of the world (bodies, characters, decals, the
+  one sun), when the prefab does not load, or past 64 spawns in one handler.
+- Entities created in a tick run their scripts from the next tick on. An entity removed by an earlier
+  handler of the tick does not run.
+- `kagami.teleport(id, {position =, rotation =})` places an entity without interpolation, whatever
+  physics it has, and at rest, as `SetTransform` does. `kagami.set` of a `Transform` remains the way to
+  move something.
+- **Rendering**: none of these changes `World::revision()`, so temporal history and particles stay.
+  `PreviousTransform` counts the teleports of its entity. When the count differs from that of the last
+  frame, `FrameBuilder` gives the instance its new place as its previous one: no motion vector, no
+  motion blur, and only the disoccluded pixels lose their history.
+- **GPU resources**: before it builds a frame, the application calls `AssetLibrary::loadPrefabs()`, which
+  uploads what newly loaded prefabs reference. A level names its prefabs, so that this happens while it
+  loads and not in play.
+
+## 5. Levels and saved state (G1)
+
+- A **level** is a cooked scene. The meta of any scene may list `"preload"`: GUIDs of prefabs, sounds and
+  other assets that its scripts name. They become dependencies of the scene. The list is in the meta so
+  that `scene_save` does not have to know it. A prefab among the dependencies loads its own; the cooker
+  rejects cycles.
+- `LoadLevel {scene, keep}` is a command. It checks everything first and changes nothing when it fails:
+  the scene loads, the kept entities are alive, and scene plus kept entities stay within the limits of the
+  world. It then removes every entity that is not in `keep` in index order (a joint goes with its
+  bodies), drops all pending messages but those to kept entities, creates the entities of the scene in
+  file order and takes its resources. The resource `Level {scene}` records what is loaded. `revision()`
+  increments, as for every scene edit.
+- `kagami.load_level(guid, {keep = {ids}})` does not change the world. It adds a request that the
+  application takes with `takeLevelRequest()`, like the sound events; the latest one counts, an error of
+  the handler drops it, and so does a rollback. The application then
+  1. pauses the ticks and shows its loading screen,
+  2. loads the scene's dependencies, a few per frame, and
+  3. applies `LoadLevel` and resumes.
+  The journal holds the command at its tick, so a replay needs neither the request nor the loading time.
+- `AssetLibrary` has no removal, so the models of past levels stay resident: a cost in memory, not in
+  behavior. Removal belongs to Phase 10b, which has a game to measure.
+- **Saved state**, for the save files of Phase 10b: a component `Persistent {key}` marks an entity whose
+  `Transform` and `ScriptState` belong to a saved game. `saveState(world)` returns the level and the
+  entries sorted by key. The command `RestoreState` needs the same level: it teleports each entity to its
+  place, sets its `ScriptState`, and skips keys that this version of the level does not have. Keys are not
+  0 and unique per world; a scene or prefab that breaks this does not load. A save therefore survives
+  new versions of the level, which a `Snapshot` does not.
+
+## 6. Animation (G2)
+
+### 6.1 Clip events and root motion
+
+- The meta of a model may describe clips:
+  `"clips": {"Walk": {"events": [{"time": 0.31, "name": "step"}], "rootMotion": "Hips"}}`. The cooker
+  stores the events, sorted by time, and the root track in the `.kanim`.
+- **Root track**: the horizontal translation and the turn about +Y of the named joint, against its
+  value at time 0, as 60 keys per second. The cooker takes them out of the clip, so the pose stays over the
+  entity's origin.
+- `SimulationLibrary` loads the `.kanim` that the manifest gives for `Model.asset`, for clip durations,
+  events and root tracks. It keeps it when `AssetLibrary::reload()` replaces the drawn one, as it does with
+  colliders: a changed clip needs a new session. An unknown clip shows the rest pose, has no events and
+  no root motion.
+- A tick passes the time from `previousTime` to `time`. Events in that half-open interval fire, once
+  per loop crossed, forwards or backwards.
+- **Root motion** moves the entity by the motion of the root over the interval, in the frame of the
+  entity: it replaces the horizontal velocity and the turn of a `Character` in this tick's step, so that it
+  collides and stays on the ground (`CharacterInput` still gives jumps and crouching), and places a
+  kinematic body or an entity without physics. Dynamic bodies ignore it.
+- It is opt-in per entity (`rootMotion` of `Animator` and `AnimationGraph`), since the same clip may serve a
+  character that is moved by its script.
+
+### 6.2 Animation graphs
+
+- An asset `<name>.animgraph.json`: up to 8 named parameters (numbers), states and transitions.
+  - A **state** plays a clip, or blends clips along one parameter: `"blend": {"parameter": "speed",
+    "clips": [{"at": 0, "clip": "Idle"}, {"at": 1.4, "clip": "Walk"}]}`. Blended clips run in phase, each
+    stretched to the blended duration. `speed` and `loop` as in `Animator`.
+  - A **transition** has `from` (a state or `"*"`), `to`, `seconds` and `when`: a list of comparisons that must
+    all hold, each `{"parameter", "above" | "below"}` or `{"ended": true}`. The first in file order wins; at
+    most one per tick. `"*"` does not match the state it leads to.
+- The component `AnimationGraph {graph, parameters[8], layers[4], rootMotion}` excludes `Animator`. A
+  **layer** holds the index of its state, its phase (0 to 1 over the state's duration) and its weight, both with
+  the value of the last tick for interpolation, and the seconds of its fade. A transition puts a new layer
+  on top with the weight 0, which rises to 1; every pose is blended with the one below it. A layer
+  is dropped in the tick after one above it reached 1, so that the frames between still have it. A
+  transition may start while another fades, and the image does not jump. With four layers in use,
+  the lowest goes.
+- **Events** come from the top layer only, of a blend from the clip with the larger weight. **Root motion**
+  is weighted like the pose.
+- `kagami.animate(id, {speed = 1.4, …})` writes parameters by name, and `{state = "Hit"}` forces a state
+  with a fade of 0.
+- Blending interpolates local joint transforms with ozz's `BlendingJob`, under the scalar maths of
+  [animation.md §2](./animation.md#2-pose-evaluation-engineanimation-l1).
+
+### 6.3 Inverse kinematics
+
+IK changes the drawn pose only. It runs in `FrameBuilder` after the graph, on interpolated placements.
+- **Chains** are named by the model's meta: `"ik": {"hips": "Hips", "chains": {"handR": {"joints":
+  ["ArmR", "ForeArmR", "HandR"], "pole": [0, 0, 1]}}}`.
+- **Two-bone**: an entity with `IkTarget {model, chain, weight}` pulls the end of that chain of the entity
+  `model` to its own place, so a model may have several.
+- **Feet**: `FootIk {weight}` casts a ray down at each chain that the meta marks with `"foot": <height of
+  the ankle>`, against static and kinematic bodies, never the character's own. It lowers the hips by the
+  deepest foot, puts each foot on its hit and turns it to the ground's normal.
+
+## 7. Cameras and sequences (G3)
+
+- A **camera entity** has a `Transform` and a `VirtualCamera` component: the lens fields of `Camera`,
+  `priority`, `active` and `blendSeconds`. The active one with the highest priority, the lowest index among
+  equals, is the view. When another becomes the view, position, rotation and lens blend over its
+  `blendSeconds` with a smooth step, from what was shown at that moment; 0 is a cut.
+- The resource `CameraView` holds the state of this: the entity that is the view, the pose and lens that the
+  blend started from, its elapsed time, and `cuts`, a counter. When `cuts` changed since the last frame,
+  `FrameBuilder` resets the temporal history, but not the particles.
+- `CameraRig` on the same entity moves it in the tick, after the physics step:
+
+| Kind | Placement |
+| :--- | :--- |
+| `Follow` | `offset` in the target's yaw frame, looks at the target plus `lookOffset` |
+| `Orbit` | `yaw`, `pitch` and `distance` about the target; scripts turn it by writing them |
+| `Diorama` | As `Orbit`, with the target clamped to the box `boundsMin`–`boundsMax`; meant for small `verticalFov` |
+
+- **Damping** is exponential with a half-life in seconds, for position and for rotation. **Collision**: a
+  sphere of `radius` swept from the target to the camera shortens the distance at once and lets it out again
+  with the half-life, from the distance that the component keeps. It tests the groups `collidesWith` and
+  ignores the target's own body. A rig whose target is gone stays where it is.
+- The simulation writes the view into the resource `Camera`, so MCP, audio and tests read it where they
+  do today. The frame interpolates between the last two views (resource `PreviousCamera`); a cut, a
+  `SetCamera` and a loaded level set both. Without a `VirtualCamera`, `Camera` is what commands set.
+- **Sequences**: an asset `<name>.sequence.json` with a duration and tracks. A track names an entity by
+  `Name` (the lowest index among equals; none is an error of the component, logged once) and holds keys
+  sorted by time:
+
+| Track | Keys |
+| :--- | :--- |
+| `transform` | Position, rotation, `ease` (`step`, `linear`, `smooth`) |
+| `camera` | The entity whose `VirtualCamera` is the view from here on, with its blend |
+| `lens` | `verticalFov`, `focusDistance`, `ev100` |
+| `animation` | A clip of `Animator` or a state of `AnimationGraph` |
+| `sound` | A sound or sound event, at the entity |
+| `message` | A message to the entity's script (§3) |
+
+- The component `Sequence {asset, time, previousTime, speed, playing}` plays one. Transforms and lens are
+  functions of the time. `camera`, `animation`, `sound` and `message` keys fire when time passes them
+  forwards; writing `time` seeks and fires none of them. It stops at its duration and sends its own
+  entity, if it has a script, the message `ended`. While it plays, its camera overrides all priorities;
+  of several, that of the lowest index.
+
+## 8. Gameplay audio (G4)
+
+- **Buses**: `Music`, `Ambience`, `Effects`, `Voice`, `Interface`, all into the master. `AudioSource.bus`
+  selects one. The resource `AudioMix` holds a gain per bus and `duck`: how far the music and the
+  ambience fall while something plays on `Voice`. The mixer smooths all of them. The volume settings of the player are
+  another factor, set by the application and not part of the state. The gain of the bus counts when the
+  player ranks voices.
+- **Sound events**: an asset `<name>.sound.json`: variants with weights, ranges of gain and pitch, bus,
+  `minDistance`, `maxInstances` and `cooldown`. Whatever takes the GUID of a sound takes that of a
+  sound event. The audio player picks the variant, not the tick: from a generator seeded by the start tick,
+  the source and the number of the start within its tick, so that a replay sounds the same. The
+  cooldown counts ticks.
+- **Music**: an asset `<name>.music.json` with a tempo, beats per bar and named states, each a looping sound and
+  a gain. The resource `Music {asset, state, startTick, previousState, changeTick}` selects one. All states start
+  together at `startTick` and keep running, those that are not selected at the gain 0, so states of equal
+  length stay in phase without a scheduled start. A change fades over at the next bar line, to within
+  one update of the player.
+- Luau sets both with `kagami.mix({Music = 0.5})` and `kagami.music(guid, state)`; the commands are
+  `SetAudioMix` and `SetMusic`.
+
+## 9. Application UI and navigation (G5, G6)
+
+- **Fonts**: `<name>.ttf|.otf` with a meta is an asset, and `<name>.fontset.json` lists the faces of a UI by
+  role and, per locale, the fallback chain. `UiRuntime` takes the GUID of a font set instead of files, and a
+  change of the locale lays the text out again with its chain.
+- **Images**: `image` in a UI document names a texture asset by GUID, with an optional nine-slice border.
+  `UiRuntime` uploads it for `render_2d`, which does not share the textures of the renderer.
+- **Ellipsis**: `"overflow": "ellipsis"` on a text, with `"maxLines"` (1 by default), cuts it at the last
+  cluster that fits and appends `…` in the font of the cut, or `...` when it has none; in bidirectional
+  text, at the logical end.
+- **Navigation** gets its section when the dependency is approved.
+
+## 10. Gates
+
+| Gate | Check |
+| :--- | :--- |
+| P-state | For every stage: snapshot → ticks → rollback restores the state hash, a second run gives the same hashes with 1 and 4 workers, and the replay probe includes the feature |
+| P-events | Contacts, clip events and messages arrive in the documented order and tick; an error drops every write of the handler, its messages and its spawns |
+| P-spawn | The ids that `kagami.spawn` returns are those of the created entities, also with removals in the same tick and after a rollback |
+| P-teleport | A teleported model has no motion vector and leaves the history of the pixels around it alone |
+| P-level | A level loaded by command equals a world created from it, apart from ids and tick; a load that fails changes nothing; a replay across a level change matches |
+| P-root | A character driven by root motion walks the distance of the clip within 1 % on flat ground and stops at a wall |
+| P-blend | Interrupted transitions move no joint by more per tick than the clips and the fade explain |
+| P-ik | The end of a chain reaches a target in range within 1 mm; feet on a slope of 20° stay within 5 mm of it |
+| P-camera | The rig never ends up behind a wall that separates it from its target, and settles to the same place at any render rate |
+| P-sequence | Playing to a time and seeking to it give the same transforms, lens and view |
+| P-music | A change of state starts to fade at a bar line, within one update of the player |
+| P-diorama | The sample plays 60 s of recorded input twice with equal hashes, and its captures pass a VLM review |

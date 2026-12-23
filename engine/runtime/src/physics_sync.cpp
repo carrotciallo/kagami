@@ -184,14 +184,14 @@ constexpr float kMaxScale = 1e3F;
 
 } // namespace
 
-Result<EntityPhysics> createPhysics(JobSystem* jobs, CollisionLibrary* collision) {
+Result<EntityPhysics> createPhysics(JobSystem* jobs, SimulationLibrary* library) {
     auto world =
         physics::World::create({.maxBodies = kMaxBodies, .maxCharacters = kMaxCharacters}, jobs);
     if (!world) {
         return std::unexpected(world.error());
     }
     return EntityPhysics{.world = std::move(*world),
-                         .collision = collision,
+                         .library = library,
                          .bodyOf = {},
                          .characterOf = {},
                          .ownerOf = {}};
@@ -242,7 +242,7 @@ Result<void> validateRigidBody(const RigidBody& body) {
     return validateMotion(body);
 }
 
-Result<void> loadRigidBody(const EntityPhysics& physics, const RigidBody& body) {
+Result<void> loadRigidBody(SimulationLibrary* library, const RigidBody& body) {
     if (auto valid = validateRigidBody(body); !valid) {
         return valid;
     }
@@ -250,19 +250,19 @@ Result<void> loadRigidBody(const EntityPhysics& physics, const RigidBody& body) 
     if (!cooked && body.material.isNull()) {
         return {};
     }
-    if (physics.collision == nullptr) {
+    if (library == nullptr) {
         return makeError(ErrorCode::InvalidArgument,
-                         "this world has no collision library for colliders and materials");
+                         "this world has no simulation library for colliders and materials");
     }
     if (!body.material.isNull()) {
-        if (const auto material = physics.collision->material(body.material); !material) {
+        if (const auto material = library->material(body.material); !material) {
             return std::unexpected(material.error());
         }
     }
     if (!cooked) {
         return {};
     }
-    const auto collider = physics.collision->collider(body.collider);
+    const auto collider = library->collider(body.collider);
     return collider ? validateCollider(body, **collider) : std::unexpected(collider.error());
 }
 
@@ -293,9 +293,10 @@ Result<void> validateCharacterInput(const CharacterInput& input) {
     return {};
 }
 
-Result<void> validateRoom(const EntityPhysics& physics, bool character) {
-    if (physics.world.bodyCount() >= kMaxBodies || // A character has a body too.
-        (character && physics.world.characterCount() >= kMaxCharacters)) {
+Result<void> validateRoom(const EntityPhysics& physics, std::size_t bodies,
+                          std::size_t characters) {
+    if (physics.world.bodyCount() + bodies > kMaxBodies ||
+        physics.world.characterCount() + characters > kMaxCharacters) {
         return makeError(ErrorCode::OutOfMemory,
                          std::format("the physics world holds at most {} bodies and {} characters",
                                      kMaxBodies, kMaxCharacters));
@@ -327,7 +328,7 @@ Result<physics::ShapeDesc> queryShape(const RigidBody& body) {
 
 physics::ShapeDesc shapeOf(const EntityPhysics& physics, const RigidBody& body) {
     return shapeOf(body, body.shape == ShapeKind::Collider
-                             ? physics.collision->findCollider(body.collider)
+                             ? physics.library->findCollider(body.collider)
                              : nullptr);
 }
 
@@ -350,7 +351,7 @@ void insertBody(EntityPhysics& physics, Entity entity, const RigidBody& body,
         if (body.material.isNull()) {
             return {.friction = body.friction, .restitution = body.restitution};
         }
-        const auto material = physics.collision->material(body.material);
+        const auto material = physics.library->material(body.material);
         KAGAMI_ASSERT(material.has_value(), "validated physics material is not resident");
         return {.friction = (*material)->friction,
                 .restitution = (*material)->restitution,
@@ -486,10 +487,10 @@ namespace {
             return valid;
         }
     }
-    if (auto room = validateRoom(physics, character != nullptr); !room) {
+    if (auto room = validateRoom(physics, 1, character != nullptr ? 1 : 0); !room) {
         return room;
     }
-    return body != nullptr ? loadRigidBody(physics, *body) : validateCharacter(*character);
+    return body != nullptr ? loadRigidBody(physics.library, *body) : validateCharacter(*character);
 }
 
 /// An entity's id as saved by savePhysics().
@@ -576,11 +577,11 @@ namespace {
             if (material.isNull()) {
                 continue;
             }
-            if (physics.collision == nullptr) {
+            if (physics.library == nullptr) {
                 return makeError(ErrorCode::InvalidArgument,
-                                 "a contact names a physics material without a collision library");
+                                 "a contact names a physics material without a simulation library");
             }
-            if (const auto loaded = physics.collision->material(material); !loaded) {
+            if (const auto loaded = physics.library->material(material); !loaded) {
                 return std::unexpected(loaded.error());
             }
         }

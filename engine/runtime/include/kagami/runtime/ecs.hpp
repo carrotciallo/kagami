@@ -70,6 +70,8 @@ public:
     [[nodiscard]] std::uint32_t nextIndex() const noexcept {
         return freeList_.empty() ? static_cast<std::uint32_t>(slots_.size()) : freeList_.back();
     }
+    /// What create() will return after `count` other calls, with no destroy() in between.
+    [[nodiscard]] Entity upcoming(std::uint32_t count) const noexcept;
     /// Live entity at `index` (e.g. a GPU pick result), or an invalid handle.
     [[nodiscard]] Entity entityAt(std::uint32_t index) const noexcept;
     /// Live entities in index order (the canonical order), as a non-allocating view. create()

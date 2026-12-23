@@ -58,8 +58,14 @@ private:
                                         const AssetLibrary& assets);
     /// Appends one pose per skin of `asset` to poses_ and returns the index of the first.
     [[nodiscard]] std::uint32_t addPoses(const World& world, Entity entity, const Asset& asset);
-    [[nodiscard]] renderer::Placement previousOf(std::uint64_t key,
-                                                 const renderer::Placement& current) const;
+    /// An entity of a frame, for the motion vectors of the next one.
+    struct Rendered {
+        std::uint64_t entity = 0; ///< Packed handle.
+        renderer::Placement placement;
+        std::uint32_t teleports = 0; ///< PreviousTransform::teleports.
+    };
+    /// Where the entity was in the last frame; where it is when it was not there, or teleported.
+    [[nodiscard]] renderer::Placement previousOf(const Rendered& current) const;
     /// Fills emitters_ bindings: every emitter entity with its resolved texture. Runs before
     /// build changes any history, so a failed build leaves the next one unaffected.
     [[nodiscard]] Result<void> resolveEmitters(const World& world, const AssetLibrary& assets);
@@ -69,9 +75,8 @@ private:
     renderer::MeshId panel_;
     std::vector<renderer::InstanceDesc> instances_;
     std::vector<renderer::LightDesc> lights_;
-    /// Last rendered placement per entity, sorted by packed handle (motion vectors).
-    std::vector<std::pair<std::uint64_t, renderer::Placement>> rendered_;
-    std::vector<std::pair<std::uint64_t, renderer::Placement>> next_;
+    std::vector<Rendered> rendered_; ///< The last frame, sorted by entity.
+    std::vector<Rendered> next_;
     std::optional<renderer::CameraDesc> previousCamera_;
     struct ProxyMaterial {
         renderer::MaterialId id;

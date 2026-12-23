@@ -5,6 +5,8 @@
 
 #include <kagami/runtime/world.hpp>
 
+#include <lua.h>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -157,28 +159,32 @@ Result<void> ScriptHost::writeUiValue(Registry& registry, EntityPhysics& physics
     return {};
 }
 
-Result<void> ScriptHost::invoke(Registry& registry, EntityPhysics& physics, std::uint64_t tick,
-                                const CallUiScript& command, std::vector<SoundEvent>& sounds) {
-    const auto* script = registry.get<Script>(command.entity);
+Result<void> ScriptHost::invoke(const ScriptWorld& world, const CallUiScript& command) {
+    const auto* script = world.registry->get<Script>(command.entity);
     if (script == nullptr) {
         return makeError(ErrorCode::NotFound, "UI handler entity has no Script");
     }
     if (!validScriptName(command.function)) {
         return makeError(ErrorCode::InvalidArgument, "invalid UI handler name");
     }
-    const std::string_view name(script->name.data(),
-                                strnlen(script->name.data(), script->name.size()));
-    registry_ = &registry;
-    physics_ = &physics;
-    tick_ = tick;
+    world_ = &world;
     beginHandler(command.entity);
-    auto error = call(command.entity, name, command.function.c_str());
-    registry_ = nullptr;
-    physics_ = nullptr;
+    auto error = call(nameOf(*script), [&](lua_State* thread) {
+        lua_rawgetfield(thread, LUA_GLOBALSINDEX, command.function.c_str());
+        if (!lua_isfunction(thread, -1)) {
+            lua_pushfstring(thread, "defines no %s(self) function", command.function.c_str());
+            return false;
+        }
+        lua_pushnumber(thread, static_cast<double>(command.entity.packed()));
+        return lua_pcall(thread, 1, 0, 0) == LUA_OK;
+    });
+    if (!error) {
+        commitHandler();
+    }
+    world_ = nullptr;
     if (error) {
         return makeError(ErrorCode::InvalidArgument, std::move(*error));
     }
-    commitHandler(registry, physics, sounds);
     return {};
 }
 

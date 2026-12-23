@@ -477,17 +477,34 @@ std::uint32_t AssetLibrary::append(Asset asset) {
 }
 
 Result<Registry> AssetLibrary::loadScene(renderer::Renderer& renderer, const Guid& scene) {
+    if (auto loaded = loadDependencies(renderer, scene); !loaded) {
+        return std::unexpected(loaded.error());
+    }
+    return readArtifact(directory_, *manifest_.find(scene), cooked::AssetType::Scene)
+        .and_then([](const std::vector<std::byte>& bytes) { return readCookedScene(bytes); });
+}
+
+Result<void> AssetLibrary::loadPrefabs(renderer::Renderer& renderer,
+                                       const SimulationLibrary& library) {
+    if (library.prefabCount() == prefabs_.size()) {
+        return {};
+    }
+    for (const Guid& guid : library.prefabs()) {
+        if (prefabs_.contains(guid)) {
+            continue;
+        }
+        if (auto loaded = loadDependencies(renderer, guid); !loaded) {
+            return loaded;
+        }
+        prefabs_.insert(guid);
+    }
+    return {};
+}
+
+Result<void> AssetLibrary::loadDependencies(renderer::Renderer& renderer, const Guid& scene) {
     const cooked::ManifestEntry* entry = manifest_.find(scene);
     if (entry == nullptr) {
         return makeError(ErrorCode::NotFound, "scene not in the manifest: " + toString(scene));
-    }
-    auto bytes = readArtifact(directory_, *entry, cooked::AssetType::Scene);
-    if (!bytes) {
-        return std::unexpected(bytes.error());
-    }
-    auto registry = readCookedScene(*bytes);
-    if (!registry) {
-        return std::unexpected(registry.error());
     }
     for (const Guid& guid : manifest_.dependenciesOf(*entry)) {
         const cooked::ManifestEntry* dependency = manifest_.find(guid);
@@ -507,8 +524,9 @@ Result<Registry> AssetLibrary::loadScene(renderer::Renderer& renderer, const Gui
             loaded = loadImage(renderer, guid).transform([](renderer::ImageId) {});
             break;
         case cooked::AssetType::Collider:
-        case cooked::AssetType::PhysicsMaterial: // Loaded by CollisionLibrary with the World.
-        case cooked::AssetType::Sound:           // Loaded when something plays it.
+        case cooked::AssetType::PhysicsMaterial:
+        case cooked::AssetType::Script: // Loaded by SimulationLibrary, like the two above.
+        case cooked::AssetType::Sound:  // Loaded when something plays it.
             break;
         case cooked::AssetType::Animation:
         case cooked::AssetType::Mesh:
@@ -521,7 +539,7 @@ Result<Registry> AssetLibrary::loadScene(renderer::Renderer& renderer, const Gui
             return std::unexpected(loaded.error());
         }
     }
-    return registry;
+    return {};
 }
 
 Result<std::uint32_t> AssetLibrary::reload(renderer::Renderer& renderer) {

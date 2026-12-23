@@ -405,6 +405,10 @@ Moved out of Phase 7a at its close (owner decision 2026-12-16). [RFC 0003](rfc/0
 
 **Goal**: The gameplay systems a complete engine needs whatever game is built on it. The scope comes from [RFC 0004](./rfc/0004-showcase-game.md) §7; Tier 1 physics completion moved to Phase 8b after the 2026-12-15 physics audit.
 
+**Design**: [gameplay.md](./gameplay.md) (stages G0–G7).
+
+**Progress (2026-12-24)**: G0 is done: the simulation loads scripts and prefabs as cooked assets, scripts get contacts and messages as events, messages work as timers, and prefabs, removals and teleports are part of rollback and replay, for Luau and MCP.
+
 - Navigation: cooked navmeshes (Recast/Detour candidate), deterministic path queries and steering in the tick, rebuild on committed edits.
 - Animation gameplay layer on 9a: state machine with blending, root motion, animation events, two-bone/foot IK.
 - Camera system: orbit/follow/diorama cameras with collision; scripted shots and a simple sequencer.

@@ -7,9 +7,9 @@
 #include <kagami/core/binary_io.hpp>
 #include <kagami/core/guid.hpp>
 #include <kagami/platform/system.hpp>
-#include <kagami/runtime/collision_library.hpp>
 #include <kagami/runtime/cooked_collision.hpp>
 #include <kagami/runtime/manifest.hpp>
+#include <kagami/runtime/simulation_library.hpp>
 
 #include <doctest/doctest.h>
 
@@ -137,7 +137,7 @@ TEST_CASE("P-cook: colliders cook to the same bytes twice, and unchanged sources
         CHECK(again.misses == 0);
         CHECK(again.written == 0);
 
-        auto library = runtime::CollisionLibrary::open(root.path() / "a");
+        auto library = runtime::SimulationLibrary::open(root.path() / "a");
         REQUIRE(library.has_value());
         const auto loaded = library->collider(collider);
         REQUIRE(loaded.has_value());
@@ -202,7 +202,7 @@ TEST_CASE("a procmesh takes a collider, and a scene depends on what its bodies n
     std::array expected{collider, kWood};
     std::ranges::sort(expected);
     CHECK(std::ranges::equal(manifest.dependenciesOf(*entry), expected));
-    auto library = runtime::CollisionLibrary::open(out);
+    auto library = runtime::SimulationLibrary::open(out);
     REQUIRE(library.has_value());
     const auto loaded = library->collider(collider);
     REQUIRE(loaded.has_value());

@@ -19,9 +19,9 @@
 #include <kagami/core/math.hpp>
 #include <kagami/physics/world.hpp>
 #include <kagami/runtime/actions.hpp>
-#include <kagami/runtime/collision_library.hpp>
 #include <kagami/runtime/ecs.hpp>
 #include <kagami/runtime/schedule.hpp>
+#include <kagami/runtime/simulation_library.hpp>
 #include <kagami/runtime/ui_values.hpp>
 
 #include <cstddef>
@@ -121,9 +121,26 @@ struct CallUiScript {
     Entity entity;
     std::string function;
 };
-using Command = std::variant<SpawnEntity, RemoveEntity, SetTransform, SetLight, SetCamera,
-                             SetRigidBody, SetCharacterInput, SetActionState, SetScript, SetUiValue,
-                             CallUiScript, SetJoint, SetCharacter, SetAnimator, SetAudioSource>;
+/// Creates the entities of the prefab (a cooked scene) `prefab`, moved and turned as a whole
+/// (docs/gameplay.md §4). The result names the first.
+struct SpawnPrefab {
+    Guid prefab;
+    Vec3d position;
+    Quat rotation;
+    std::string name; ///< Of the first entity, at most 63 bytes; empty keeps the prefab's.
+    std::optional<ScriptState> state; ///< Of the first entity; none keeps the prefab's.
+};
+/// Queues a message for the entity's script (docs/gameplay.md §3).
+struct SendMessage {
+    Entity entity;
+    std::string name; ///< 1-31 bytes.
+    double value = 0.0;
+    double delay = 0.0; ///< Seconds, in [0, 3600].
+};
+using Command =
+    std::variant<SpawnEntity, RemoveEntity, SetTransform, SetLight, SetCamera, SetRigidBody,
+                 SetCharacterInput, SetActionState, SetScript, SetUiValue, CallUiScript, SetJoint,
+                 SetCharacter, SetAnimator, SetAudioSource, SpawnPrefab, SendMessage>;
 
 struct JournalEntry {
     std::uint64_t tick = 0; ///< Applied before simulating this tick.
@@ -138,6 +155,8 @@ struct ScriptSource {
     std::string source;
 };
 inline constexpr std::size_t kMaxScriptBytes = std::size_t{64} * 1024;
+/// Fails when `source` is longer than that or does not compile.
+[[nodiscard]] Result<void> checkScript(std::string_view source);
 
 /// A script tick that failed (Luau error or instruction/memory budget overrun); only that
 /// entity's handler was aborted, and none of its writes of that tick were applied.
@@ -146,6 +165,17 @@ struct ScriptError {
     Entity entity;
     std::string message;
 };
+
+/// A message for `event(self, event)` of a script. The delay makes it a timer.
+struct Message {
+    std::uint64_t tick = 0; ///< That delivers it.
+    Entity to;
+    Entity from; ///< Invalid: SendMessage.
+    std::string name;
+    double value = 0.0;
+};
+inline constexpr std::size_t kMaxMessages = 4096;
+inline constexpr std::size_t kMaxMessageName = 31;
 
 /// A sound that a script started with kagami.play_sound.
 struct SoundStart {
@@ -163,18 +193,18 @@ struct SoundRewind {
 /// For the audio player; not part of the simulation state.
 using SoundEvent = std::variant<SoundStart, SoundRewind>;
 
-/// Everything a tick reads: the registry, the loaded scripts, the physics step state and the
-/// action input, at a
-/// tick index.
+/// Everything a tick reads: the registry, the loaded scripts, the physics step state, the pending
+/// messages and the action input, at a tick index.
 struct Snapshot {
     Registry registry;
     std::vector<ScriptSource> scripts; ///< Sorted by name.
     std::vector<std::byte> physics;    ///< Entity physics ids, then physics::World::saveState().
-    /// The colliders and physics materials the registry uses. A command recorded after the
-    /// snapshot may name others.
+    /// The colliders and physics materials the registry uses, and the prefabs and scripts loaded so
+    /// far. A command or script may name others after the snapshot.
     std::vector<AssetVersion> assets;
     std::uint64_t tick = 0;
     ActionState actions;
+    std::vector<Message> messages; ///< Not delivered yet: by tick, then in the order of sending.
     /// Committed transactions when taken: replay skips journal entries numbered up to this, so it
     /// accepts the whole world journal or only the entries recorded after the snapshot.
     std::uint64_t transactions = 0;
@@ -212,13 +242,15 @@ void translateScene(Registry& registry, const Vec3d& offset);
 /// independent of entity indices (runtime/src/physics_sync.hpp).
 struct EntityPhysics {
     physics::World world;
-    CollisionLibrary* collision = nullptr;         ///< Null: bodies cannot name cooked assets.
+    /// Null: components cannot name cooked assets.
+    SimulationLibrary* library = nullptr;          ///< Null: components cannot name cooked assets.
     std::vector<physics::BodyId> bodyOf;           ///< By entity index, with characters.
     std::vector<physics::CharacterId> characterOf; ///< By entity index; invalid when none.
     std::vector<Entity> ownerOf;                   ///< By body slot: the entity of the body.
 };
 
 class ScriptHost;
+struct ScriptWorld;
 struct ScriptHostDeleter {
     void operator()(ScriptHost* host) const noexcept;
 };
@@ -229,17 +261,17 @@ public:
 
     /// Every entity with a Transform gets a PreviousTransform equal to it; physics bodies start
     /// at rest. Fails on invalid physics components or placements (rotations of physics
-    /// entities are normalized). `jobs` may be null. `collision` resolves the colliders and
-    /// physics materials of RigidBody and must outlive the world; without it, a body that names
-    /// one is an error.
+    /// entities are normalized). `jobs` may be null. `library` resolves the colliders and physics
+    /// materials of RigidBody, the scripts whose name is a GUID and the prefabs, and must outlive
+    /// the world; without it, a body that names an asset is an error.
     [[nodiscard]] static Result<World> create(Registry initial, JobSystem* jobs = nullptr,
-                                              CollisionLibrary* collision = nullptr);
-    /// Resumes from a snapshot exactly. Fails when its components are invalid, when `collision`
+                                              SimulationLibrary* library = nullptr);
+    /// Resumes from a snapshot exactly. Fails when its components are invalid, when `library`
     /// holds other content for its assets, or when its physics state belongs to other bodies or
     /// characters. The physics state bytes themselves are
     /// trusted: they must come from snapshot() of the same binary (Jolt parses them).
     [[nodiscard]] static Result<World> create(const Snapshot& snapshot, JobSystem* jobs = nullptr,
-                                              CollisionLibrary* collision = nullptr);
+                                              SimulationLibrary* library = nullptr);
 
     [[nodiscard]] Snapshot snapshot() const;
 
@@ -320,8 +352,11 @@ public:
     /// The action input ticks currently read (SetActionState).
     [[nodiscard]] const ActionState& actions() const noexcept { return actions_; }
 
-    /// XXH3 over the registry's canonical stream, the scripts, the physics state and the action
-    /// input.
+    /// Messages not delivered yet, by tick and then in the order of sending.
+    [[nodiscard]] const std::vector<Message>& messages() const noexcept { return messages_; }
+
+    /// XXH3 over the registry's canonical stream, the scripts, the physics state, the action input
+    /// and the pending messages.
     [[nodiscard]] std::uint64_t stateHash() const;
     [[nodiscard]] const std::vector<JournalEntry>& journal() const noexcept { return journal_; }
     /// Increments on every applied command and rollback (renderer history resets, §21.2).
@@ -335,10 +370,10 @@ public:
     /// command does not apply, or an entry after the snapshot is stamped before its tick.
     [[nodiscard]] static Result<std::vector<std::uint64_t>>
     replay(const Snapshot& start, const std::vector<JournalEntry>& journal, std::uint64_t ticks,
-           JobSystem* jobs = nullptr, CollisionLibrary* collision = nullptr);
+           JobSystem* jobs = nullptr, SimulationLibrary* library = nullptr);
 
     /// The library passed to create(), or null.
-    [[nodiscard]] const CollisionLibrary* collision() const noexcept { return physics_.collision; }
+    [[nodiscard]] const SimulationLibrary* library() const noexcept { return physics_.library; }
 
 private:
     World(Registry registry, std::vector<ScriptSource> scripts, EntityPhysics physics,
@@ -346,6 +381,10 @@ private:
 
     [[nodiscard]] Result<CommandResult> execute(const Command& command);
     [[nodiscard]] Result<CommandResult> setScript(const SetScript& command);
+    [[nodiscard]] Result<CommandResult> spawn(const SpawnPrefab& command);
+    [[nodiscard]] Result<CommandResult> send(const SendMessage& command);
+    /// What scripts read and change, for one tick or call.
+    [[nodiscard]] ScriptWorld scriptWorld() noexcept;
 
     Registry registry_;
     EntityPhysics physics_;
@@ -358,6 +397,7 @@ private:
     std::unique_ptr<ScriptHost, ScriptHostDeleter> host_; ///< Compiled scripts_.
     std::vector<ScriptError> scriptErrors_;
     std::vector<SoundEvent> soundEvents_{SoundRewind{}};
+    std::vector<Message> messages_; ///< By tick, then in the order of sending.
     Schedule schedule_;
     JobSystem* jobs_;
     FixedStepClock clock_{kTicksPerSecond};

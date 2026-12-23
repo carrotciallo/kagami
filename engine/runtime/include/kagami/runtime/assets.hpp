@@ -17,6 +17,7 @@
 #include <kagami/renderer/renderer.hpp>
 #include <kagami/runtime/ecs.hpp>
 #include <kagami/runtime/manifest.hpp>
+#include <kagami/runtime/simulation_library.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -24,6 +25,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -109,6 +111,10 @@ public:
     [[nodiscard]] Result<std::shared_ptr<const audio::Sound>> loadSound(const Guid& guid) const;
     /// Reads a cooked scene and makes every model, IES profile and gobo it references resident.
     [[nodiscard]] Result<Registry> loadScene(renderer::Renderer& renderer, const Guid& scene);
+    /// Makes resident what the prefabs of `library` reference, those that it loaded since the last
+    /// call. Call it between the ticks and FrameBuilder::build().
+    [[nodiscard]] Result<void> loadPrefabs(renderer::Renderer& renderer,
+                                           const SimulationLibrary& library);
     /// Frame-boundary hot reload: when the manifest changed on disk, re-uploads each resident
     /// model and standalone texture whose artifacts changed and returns how many were replaced;
     /// on failure nothing is replaced. Replaced GPU resources
@@ -148,6 +154,8 @@ public:
     [[nodiscard]] const Manifest& manifest() const noexcept { return manifest_; }
 
 private:
+    /// Makes every model, IES profile and texture that a cooked scene references resident.
+    [[nodiscard]] Result<void> loadDependencies(renderer::Renderer& renderer, const Guid& scene);
     /// Uploads a texture once per content hash; `stream` registers only its mip tail when
     /// streaming is on.
     [[nodiscard]] Result<renderer::ImageId> uploadImage(renderer::Renderer& renderer,
@@ -187,6 +195,7 @@ private:
     std::filesystem::file_time_type manifestTime_;
     Hash128 manifestHash_;
     std::vector<Asset> assets_;
+    std::set<Guid> prefabs_;                      ///< Whose dependencies are resident.
     std::map<Guid, std::uint32_t> byGuid_;        ///< Per-entity lookups every frame.
     std::map<Hash128, renderer::ImageId> images_; ///< By texture content hash.
     std::map<Hash128, renderer::MeshId> meshes_;  ///< By cooked mesh content hash.

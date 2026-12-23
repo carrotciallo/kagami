@@ -82,6 +82,11 @@ constexpr Mat3d kRec2020ToXyz = color::rgbToXyz(color::kRec2020);
                                 .tiltShift = {camera.tiltShift.x, camera.tiltShift.y}};
 }
 
+[[nodiscard]] std::uint32_t teleportsOf(const Registry& registry, Entity entity) {
+    const auto* previous = registry.get<PreviousTransform>(entity);
+    return previous != nullptr ? previous->teleports : 0;
+}
+
 /// Longest particle step, seconds: a stalled frame does not release a burst.
 constexpr double kMaxParticleStep = 0.25;
 
@@ -203,11 +208,11 @@ Result<void> FrameBuilder::addDecal(Entity entity, const Decal& decal,
     return {};
 }
 
-renderer::Placement FrameBuilder::previousOf(std::uint64_t key,
-                                             const renderer::Placement& current) const {
-    const auto it = std::ranges::lower_bound(rendered_, key, {},
-                                             &std::pair<std::uint64_t, renderer::Placement>::first);
-    return it != rendered_.end() && it->first == key ? it->second : current;
+renderer::Placement FrameBuilder::previousOf(const Rendered& current) const {
+    const auto it = std::ranges::lower_bound(rendered_, current.entity, {}, &Rendered::entity);
+    const bool moved =
+        it != rendered_.end() && it->entity == current.entity && it->teleports == current.teleports;
+    return moved ? it->placement : current.placement;
 }
 
 namespace {
@@ -431,8 +436,10 @@ Result<renderer::FrameDesc> FrameBuilder::build(const World& world, const AssetL
             continue;
         }
         const renderer::Placement current = placementOf(world.renderTransform(entity));
-        const renderer::Placement previous = previousOf(entity.packed(), current);
-        next_.emplace_back(entity.packed(), current);
+        next_.push_back({.entity = entity.packed(),
+                         .placement = current,
+                         .teleports = teleportsOf(registry, entity)});
+        const renderer::Placement previous = previousOf(next_.back());
         if (const auto* decal = registry.get<Decal>(entity); decal != nullptr) {
             if (auto added = addDecal(entity, *decal, current, assets, renderer); !added) {
                 return std::unexpected(added.error());
@@ -461,7 +468,7 @@ Result<renderer::FrameDesc> FrameBuilder::build(const World& world, const AssetL
     for (auto& [key, skeleton] : skeletons_) {
         skeleton.returned = true;
     }
-    std::ranges::sort(next_, {}, &std::pair<std::uint64_t, renderer::Placement>::first);
+    std::ranges::sort(next_, {}, &Rendered::entity);
     std::swap(rendered_, next_);
 
     const renderer::CameraDesc camera = cameraOf(world.camera());

@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+#include "structure.hpp"
+
 #include <kagami/runtime/replay.hpp>
 
 #include <algorithm>
@@ -13,7 +15,7 @@ namespace kagami::runtime {
 namespace {
 
 constexpr std::uint32_t kSessionMagic = 0x4C50524BU; // "KRPL"
-constexpr std::uint32_t kSessionVersion = 15;        // 15: sounds; 14: animators; 13: SetCharacter
+constexpr std::uint32_t kSessionVersion = 16;        // 16: prefabs and messages; 15: sounds
 
 // --- Leaf values (components use their generated serializers) ---------------------------------
 
@@ -238,6 +240,35 @@ void readFields(BinaryReader& in, SetAudioSource& c) {
     read(in, c.source);
 }
 
+void writeFields(BinaryWriter& out, const SpawnPrefab& c) {
+    write(out, c.prefab);
+    write(out, Transform{.position = c.position, .rotation = c.rotation});
+    out.string(c.name);
+    write(out, c.state);
+}
+void readFields(BinaryReader& in, SpawnPrefab& c) {
+    read(in, c.prefab);
+    Transform place;
+    read(in, place);
+    c.position = place.position;
+    c.rotation = place.rotation;
+    c.name = in.string();
+    read(in, c.state);
+}
+
+void writeFields(BinaryWriter& out, const SendMessage& c) {
+    write(out, c.entity);
+    out.string(c.name);
+    out.f64(c.value);
+    out.f64(c.delay);
+}
+void readFields(BinaryReader& in, SendMessage& c) {
+    read(in, c.entity);
+    c.name = in.string();
+    c.value = in.f64();
+    c.delay = in.f64();
+}
+
 void write(BinaryWriter& out, const Command& command) {
     out.u8(static_cast<std::uint8_t>(command.index()));
     std::visit([&out](const auto& c) { writeFields(out, c); }, command);
@@ -285,6 +316,10 @@ std::vector<std::byte> writeSession(const Session& session) {
         out.u64(asset.hash.low);
     }
     write(out, session.start.actions);
+    out.u64(session.start.messages.size());
+    for (const Message& message : session.start.messages) {
+        write(out, message);
+    }
     // Only the entries after the start snapshot: a read session's start counts no transactions.
     const auto suffix = std::ranges::find_if(session.journal, [&](const JournalEntry& entry) {
         return entry.transaction > session.start.transactions;
@@ -342,6 +377,14 @@ Result<Session> readSession(std::span<const std::byte> bytes) {
         asset.hash.low = in.u64();
     }
     read(in, session.start.actions);
+    const std::uint64_t messages = in.u64();
+    if (!in.ok() || messages > kMaxMessages) {
+        return malformed();
+    }
+    session.start.messages.resize(messages);
+    for (Message& message : session.start.messages) {
+        read(in, message);
+    }
 
     // Counts are bounded by the bytes left (an entry takes at least 25: tick, transaction,
     // command index and an entity). The reservation is capped too: an entry is much larger in

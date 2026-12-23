@@ -22,7 +22,7 @@ namespace {
 
 using namespace kagami::test;
 
-World make(CollisionLibrary* collision) {
+World make(SimulationLibrary* collision) {
     auto world = World::create(Registry{}, nullptr, collision);
     REQUIRE(world.has_value());
     return std::move(*world);
@@ -132,8 +132,8 @@ TEST_CASE("collider bodies outside the documented limits are rejected and not jo
     CHECK(world.journal().empty());
 
     World bare = make(nullptr);
-    CHECK(errorOf(bare, bodyOf(kHull)).contains("no collision library"));
-    CHECK(errorOf(bare, {.material = kIce}).contains("no collision library"));
+    CHECK(errorOf(bare, bodyOf(kHull)).contains("no simulation library"));
+    CHECK(errorOf(bare, {.material = kIce}).contains("no simulation library"));
 }
 
 TEST_CASE("a body's material replaces its friction, and a collider's slots come first") {
@@ -210,7 +210,7 @@ TEST_CASE("rollback and sessions restore worlds with cooked colliders exactly") 
     // The same scene without its assets, or with others.
     const auto bare = World::create(read->start);
     REQUIRE_FALSE(bare.has_value());
-    CHECK(bare.error().message.contains("collision library"));
+    CHECK(bare.error().message.contains("simulation library"));
     const ScratchDir other("collision");
     const auto edited = CollisionAssets(other.path(), 0.1F).open();
     const auto stale = World::create(read->start, nullptr, edited.get());

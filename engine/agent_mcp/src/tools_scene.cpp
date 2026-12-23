@@ -84,6 +84,22 @@ void addMember(yyjson_mut_doc* doc, yyjson_mut_val* obj, std::string_view key,
     return obj;
 }
 
+/// Name and GUID of every cooked asset of the type.
+[[nodiscard]] yyjson_mut_val* cookedJson(yyjson_mut_doc* doc, const runtime::Manifest& manifest,
+                                         runtime::cooked::AssetType type) {
+    yyjson_mut_val* list = yyjson_mut_arr(doc);
+    for (const runtime::cooked::ManifestEntry& entry : manifest.entries) {
+        if (entry.type != type) {
+            continue;
+        }
+        yyjson_mut_val* obj = yyjson_mut_arr_add_obj(doc, list);
+        const std::string_view name = runtime::Manifest::nameOf(entry);
+        yyjson_mut_obj_add_strncpy(doc, obj, "name", name.data(), name.size());
+        yyjson_mut_obj_add_strcpy(doc, obj, "guid", toString(entry.guid).c_str());
+    }
+    return list;
+}
+
 /// Names and durations (seconds) of the clips.
 [[nodiscard]] yyjson_mut_val* clipsJson(yyjson_mut_doc* doc, const animation::AnimationSet& set) {
     yyjson_mut_val* clips = yyjson_mut_arr(doc);
@@ -246,18 +262,11 @@ ToolOutput Session::describe() const {
         }
     }
     yyjson_mut_obj_add_val(d, root, "assets", assets);
-    yyjson_mut_val* sounds = yyjson_mut_arr(d);
+    using runtime::cooked::AssetType;
     const runtime::Manifest& manifest = targets_.assets->manifest();
-    for (const runtime::cooked::ManifestEntry& entry : manifest.entries) {
-        if (entry.type != runtime::cooked::AssetType::Sound) {
-            continue;
-        }
-        yyjson_mut_val* obj = yyjson_mut_arr_add_obj(d, sounds);
-        const std::string_view name = runtime::Manifest::nameOf(entry);
-        yyjson_mut_obj_add_strncpy(d, obj, "name", name.data(), name.size());
-        yyjson_mut_obj_add_strcpy(d, obj, "guid", toString(entry.guid).c_str());
-    }
-    yyjson_mut_obj_add_val(d, root, "sounds", sounds);
+    yyjson_mut_obj_add_val(d, root, "sounds", cookedJson(d, manifest, AssetType::Sound));
+    yyjson_mut_obj_add_val(d, root, "prefabs", cookedJson(d, manifest, AssetType::Scene));
+    yyjson_mut_obj_add_val(d, root, "scripts", cookedJson(d, manifest, AssetType::Script));
     yyjson_mut_val* entities = yyjson_mut_arr(d);
     for (const runtime::Entity entity : registry.entities()) {
         yyjson_mut_arr_append(entities, entityJson(d, *targets_.world, entity, *targets_.assets));
@@ -327,39 +336,6 @@ ToolOutput Session::spawn(const ToolCall& call) {
         }
     }
     return idResult(apply(command));
-}
-
-ToolOutput Session::loadScript(const ToolCall& call) {
-    const auto name = json::string(call.args, "name");
-    const auto source = json::string(call.args, "source");
-    if (!name || !source) {
-        return toolError("script_load needs a name and a source");
-    }
-    auto applied =
-        apply(runtime::SetScript{.name = std::string(*name), .source = std::string(*source)});
-    if (!applied) {
-        return toolError(applied.error().message);
-    }
-    const json::MutDoc doc = json::makeDoc();
-    yyjson_mut_val* root = yyjson_mut_obj(doc.get());
-    yyjson_mut_obj_add_uint(doc.get(), root, "scripts", targets_.world->scripts().size());
-    return toolResult(doc.get(), root);
-}
-
-ToolOutput Session::scriptErrors() const {
-    const json::MutDoc doc = json::makeDoc();
-    yyjson_mut_val* list = yyjson_mut_arr(doc.get());
-    for (const runtime::ScriptError& error : targets_.world->scriptErrors()) {
-        yyjson_mut_val* item = yyjson_mut_obj(doc.get());
-        yyjson_mut_obj_add_uint(doc.get(), item, "tick", error.tick);
-        yyjson_mut_obj_add_uint(doc.get(), item, "id", error.entity.packed());
-        yyjson_mut_obj_add_strncpy(doc.get(), item, "message", error.message.data(),
-                                   error.message.size());
-        yyjson_mut_arr_append(list, item);
-    }
-    yyjson_mut_val* root = yyjson_mut_obj(doc.get());
-    yyjson_mut_obj_add_val(doc.get(), root, "errors", list);
-    return toolResult(doc.get(), root);
 }
 
 ToolOutput Session::step(const ToolCall& call) const {

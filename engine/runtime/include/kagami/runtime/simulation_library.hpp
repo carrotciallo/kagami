@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
-// Cooked colliders and physics materials by GUID (docs/physics.md §3.3). Needs no renderer. Each
-// asset is loaded once, when a command or scene first names it, and shared by every body of every
-// World opened with this library. Nothing is hot-reloaded: replacing a shape between two ticks
-// would be an edit outside the journal. Not thread-safe: use it, and the worlds that hold it,
-// from one thread at a time.
+// The cooked assets that ticks read, by GUID: colliders and physics materials (docs/physics.md
+// §3.3), prefabs and scripts (docs/gameplay.md §2). Needs no renderer. Each asset is loaded once,
+// when a command, scene or script first names it, and shared by every World opened with this
+// library. Nothing is hot-reloaded: replacing an asset between two ticks would be an edit outside
+// the journal. Not thread-safe: use it, and the worlds that hold it, from one thread at a time.
 
 #include <kagami/core/error.hpp>
 #include <kagami/core/guid.hpp>
@@ -15,9 +15,12 @@
 #include <kagami/runtime/ecs.hpp>
 #include <kagami/runtime/manifest.hpp>
 
+#include <cstddef>
 #include <filesystem>
 #include <map>
+#include <ranges>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -29,10 +32,10 @@ struct AssetVersion {
     Hash128 hash;
 };
 
-class CollisionLibrary {
+class SimulationLibrary {
 public:
     /// Reads `<directory>/manifest.bin`.
-    [[nodiscard]] static Result<CollisionLibrary> open(std::filesystem::path directory);
+    [[nodiscard]] static Result<SimulationLibrary> open(std::filesystem::path directory);
 
     /// The collider or material `guid`, loaded now if it is not resident. The pointers stay valid
     /// as long as the library. Errors name the asset.
@@ -41,23 +44,37 @@ public:
     /// The resident collider `guid`, or null.
     [[nodiscard]] const physics::Collider* findCollider(const Guid& guid) const noexcept;
 
+    /// The scene `guid` as a prefab: it has an entity, its components are valid, and the assets
+    /// that ticks need for them are resident.
+    [[nodiscard]] Result<const Registry*> prefab(const Guid& guid);
+    /// The GUIDs of the resident prefabs, ascending.
+    [[nodiscard]] auto prefabs() const { return std::views::keys(prefabs_); }
+    [[nodiscard]] std::size_t prefabCount() const noexcept { return prefabs_.size(); }
+    /// The source of the script `guid`, which compiles.
+    [[nodiscard]] Result<const std::string*> script(const Guid& guid);
+
     /// The surface name of the resident material `guid`, or an empty view.
     [[nodiscard]] std::string_view surfaceName(const Guid& guid) const noexcept;
 
-    /// Every collider and material that the bodies of `registry` use and every material that
-    /// `contacts` name, whose bodies may be gone, sorted by GUID.
+    /// Every collider and material that the bodies of `registry` use, every material that
+    /// `contacts` name, whose bodies may be gone, and every resident prefab and script, sorted by
+    /// GUID.
     [[nodiscard]] std::vector<AssetVersion>
     versions(const Registry& registry, std::span<const physics::ContactEvent> contacts) const;
     /// Fails, naming the first asset whose content in this library is not that of `versions`.
     [[nodiscard]] Result<void> check(std::span<const AssetVersion> versions) const;
 
 private:
+    /// Loads what ticks need for `entity` of a prefab.
+    [[nodiscard]] Result<void> loadAssets(const Registry& prefab, Entity entity);
     [[nodiscard]] Result<const cooked::ManifestEntry*> find(const Guid& guid) const;
 
     std::filesystem::path directory_;
     Manifest manifest_;
     std::map<Guid, physics::Collider> colliders_;
     std::map<Guid, cooked::PhysicsMaterial> materials_;
+    std::map<Guid, Registry> prefabs_;
+    std::map<Guid, std::string> scripts_;
 };
 
 } // namespace kagami::runtime

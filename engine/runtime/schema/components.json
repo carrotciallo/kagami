@@ -2,7 +2,7 @@
   "module": "runtime",
   "name": "components",
   "namespace": "kagami::runtime",
-  "version": 18,
+  "version": 19,
   "doc": [
     "ECS components and world resources (Charter §19). Units follow Charter §4: meters, radians,",
     "unit quaternions (x, y, z, w), photometric light intensities. Source scenes store these",
@@ -99,7 +99,8 @@
     {"name": "PreviousTransform", "component": true,
      "doc": "Transform before the latest simulation tick (render interpolation, Charter §6.2).",
      "fields": [
-      {"name": "value", "type": "Transform"}
+      {"name": "value", "type": "Transform"},
+      {"name": "teleports", "type": "uint32", "default": 0, "doc": "How often the entity was placed without interpolation; the renderer then drops its motion."}
     ]},
     {"name": "Model", "component": true, "doc": "Renders a cooked model asset.",
      "fields": [
@@ -176,7 +177,7 @@
      "doc": ["Runs the tick handler of the named Luau script every simulation tick (Charter §19.4).",
              "Scripts are stateless: persistent script state lives in components such as ScriptState."],
      "fields": [
-      {"name": "name", "type": "string64", "doc": "A script loaded with SetScript."}
+      {"name": "name", "type": "string64", "doc": "A script loaded with SetScript, or the GUID of a cooked script."}
     ]},
     {"name": "ScriptState", "component": true, "doc": "Persistent per-entity values owned by its script.",
      "fields": [
