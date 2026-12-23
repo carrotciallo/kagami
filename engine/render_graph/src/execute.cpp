@@ -169,15 +169,15 @@ Result<void> RenderGraph::Impl::createBlocks() {
     if (missing == 0) {
         return {};
     }
-    constexpr auto category = rhi::MemoryCategory::TransientTargets;
-    const auto memory = device->memoryStats().categories[static_cast<std::size_t>(category)];
+    constexpr auto kCategory = rhi::MemoryCategory::TransientTargets;
+    const auto memory = device->memoryStats().categories[static_cast<std::size_t>(kCategory)];
     // The RHI charges each already-allocated block separately. Reject a batch that cannot fit
     // before allocating any of it. Used bytes already include allocations awaiting retirement.
     if (memory.used > memory.budget || plan.blockBytes > (memory.budget - memory.used) / missing) {
         return makeError(ErrorCode::OutOfMemory,
                          std::format("memory budget '{}' exceeded: {} + {} x {} > {} bytes",
-                                     rhi::toString(category), memory.used, missing, plan.blockBytes,
-                                     memory.budget));
+                                     rhi::toString(kCategory), memory.used, missing,
+                                     plan.blockBytes, memory.budget));
     }
     for (SlotCache& slot : slots) {
         if (slot.block.isValid()) {
@@ -186,7 +186,7 @@ Result<void> RenderGraph::Impl::createBlocks() {
         auto block =
             device->createMemoryBlock(rhi::MemoryBlockDesc{.size = plan.blockBytes,
                                                            .memoryTypeBits = plan.memoryTypeBits,
-                                                           .category = category,
+                                                           .category = kCategory,
                                                            .debugName = "render_graph.transients"});
         if (!block) {
             return std::unexpected(block.error());
