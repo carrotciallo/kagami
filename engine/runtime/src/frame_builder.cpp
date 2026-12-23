@@ -210,6 +210,25 @@ renderer::Placement FrameBuilder::previousOf(std::uint64_t key,
     return it != rendered_.end() && it->first == key ? it->second : current;
 }
 
+namespace {
+
+/// Points the head axes of `poses`, those of one model, along the head joint's `matrix`.
+void turnHead(std::span<renderer::PoseDesc> poses, const gpu::Float3x4& matrix) {
+    const auto& [x, y, z] = matrix.rows;
+    const Vec3 up{x.y, y.y, z.y};
+    const Vec3 forward{x.z, y.z, z.z};
+    // A clip may scale a joint to zero, which leaves no direction: keep those of the bind pose.
+    if (length(up) == 0.0F || length(forward) == 0.0F) {
+        return;
+    }
+    for (renderer::PoseDesc& pose : poses) {
+        pose.headUp = normalize(up);
+        pose.headForward = normalize(forward);
+    }
+}
+
+} // namespace
+
 std::uint32_t FrameBuilder::addPoses(const World& world, Entity entity, const Asset& asset) {
     const animation::AnimationSet& set = *asset.animation;
     Skeleton& skeleton = skeletons_[entity.packed()];
@@ -245,6 +264,10 @@ std::uint32_t FrameBuilder::addPoses(const World& world, Entity entity, const As
         set.skinMatrices(i, pose_, current);
         poses_.push_back({.current = current, .previous = previous.subspan(offset, joints)});
         offset += joints;
+    }
+    if (asset.headSkin) {
+        const std::span<renderer::PoseDesc> poses = std::span(poses_).subspan(first);
+        turnHead(poses, poses[*asset.headSkin].current.front());
     }
     return first;
 }

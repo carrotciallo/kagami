@@ -373,7 +373,7 @@ set_target_properties(kagami_cmp_core PROPERTIES CXX_CLANG_TIDY "")
 # Sample content: Khronos glTF-Sample-Assets at commit e124e8d (2026-11-20), CC0-1.0 or CC-BY-4.0
 # (owner-approved 2026-12-13 for the optical gallery, rendering.md §15; attribution in
 # assets/LICENSES.md). The Mirror-0 room (docs/prototype.md §2) uses the first four. The files
-# are 2-11 MB, so they are fetched by hash into the build tree instead of committed under assets/.
+# are up to 11 MB, so they are fetched by hash into the build tree instead of committed under assets/.
 set(KAGAMI_SAMPLE_MODEL_DIR "${CMAKE_BINARY_DIR}/_deps/kagami_sample_models")
 set(_kagami_sample_commit e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea)
 foreach(_entry IN ITEMS
@@ -385,7 +385,8 @@ foreach(_entry IN ITEMS
         "DiffuseTransmissionPlant:1748be8847e24bdd5cb6c5ac2bfd0afe8f11efc4f85091148550555e47c7ee83"
         "DiffuseTransmissionTeacup:d4f567186fea262819aac6664cb9d7cef7f4600406038046771a69e10363935b"
         "AnisotropyBarnLamp:0e728826c30bd6f3a18a0911db9f5f9ddc2dafa8e20bf9c3312c9625d1e32a24"
-        "IridescenceLamp:17cfdc79ec9e38fadb28db159734c5f9592ca423977b546e5057e350ba29ff13")
+        "IridescenceLamp:17cfdc79ec9e38fadb28db159734c5f9592ca423977b546e5057e350ba29ff13"
+        "Fox:d97044e701822bac5a62696459b27d7b375aada5de8574ed4362edbba94771f7")
     string(REPLACE ":" ";" _entry "${_entry}")
     list(GET _entry 0 _model)
     list(GET _entry 1 _sha256)

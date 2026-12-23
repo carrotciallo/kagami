@@ -7,12 +7,13 @@
 
 An experimental cross-platform 3D game engine (HD-2D planned for engine v2) written in **C++23** and **Slang**, built from the ground up around hardware ray tracing as the sole lighting truth, end-to-end GPU-driven execution on **Vulkan 1.4**, native wide-gamut HDR, and an agent-native **MCP** control plane.
 
-> **Early Development**: Kagami is built incrementally against strict automated gates ([docs/roadmap.md](./docs/roadmap.md)). Phases 0–8b are complete (through [Mirror-0](./docs/rfc/0001-mirror-0-review.md), physics & deterministic replay, MCP v1 & Luau scripting, full RT lighting / denoising / TAAU / HDR, [geometry scaling & streaming](./docs/geometry.md), [text & UI](./docs/ui.md), and [physics completion](./docs/physics.md)). In progress: stylized lighting ([RFC 0003](./docs/rfc/0003-stylized-lighting.md); the toon key light with its Generic, Face and Hair models, its specular response, outlines, depth rim and brows through the hair are done) and **Phase 9a** (animation & GPU skinning; pose evaluation and cooked skins and clips are done).
+> **Early Development**: Kagami is built incrementally against strict automated gates ([docs/roadmap.md](./docs/roadmap.md)). Phases 0–9a are complete (through [Mirror-0](./docs/rfc/0001-mirror-0-review.md), physics & deterministic replay, MCP v1 & Luau scripting, full RT lighting / denoising / TAAU / HDR, [geometry scaling & streaming](./docs/geometry.md), [text & UI](./docs/ui.md), [physics completion](./docs/physics.md), and [animation & GPU skinning](./docs/animation.md)). In progress: stylized lighting ([RFC 0003](./docs/rfc/0003-stylized-lighting.md); the toon key light with its Generic, Face and Hair models, its specular response, outlines, depth rim and brows through the hair are done).
 
 ### Current Capabilities
 
 - **Ray-traced Vulkan 1.4 renderer**: Mesh-shaded Visibility Buffer, ReSTIR DI, path-traced GI with a world-space radiance cache, specular GI, split-signal denoising, TAAU & dynamic resolution, extended BRDFs & RT refraction, physical sky, froxel fog (up to Ultra grid), and linear `Rec.2020` HDR (ACES 2.0 / AgX / scRGB / HDR10).
 - **Deterministic simulation & scripting**: Schema-driven archetype ECS, offline asset cooker with hot reload, double-precision cross-platform deterministic Jolt 3D physics with structural rollback and replay, sandboxed Luau scripting, and action-mapped input with gamepad backends.
+- **Animation**: glTF skins and clips, poses bit-identical on every machine, and GPU skinning whose shadows, reflections and motion vectors follow the pose.
 - **Agent-native MCP control plane**: Schema-generated, capability-scoped JSON-RPC tools over stdio, frame-boundary scene transactions, physics-validated semantic layout, and luminance perception.
 - **Text & UI**: HarfBuzz + SheenBidi text shaping, on-demand MSDF glyphs and a mesh-shaded quad batcher in `engine/render_2d`, plus a retained UI tree (layout, input, IME text fields, drawing); the UI is composited in linear light before the single output encoding.
 
@@ -34,7 +35,8 @@ An experimental cross-platform 3D game engine (HD-2D planned for engine v2) writ
 | **7b — Culling, Cluster LOD & Streaming** | Two-phase occlusion culling, cluster LOD, TLAS residency, async asset streaming ([docs/geometry.md](./docs/geometry.md)) | Complete (Stress-7b, GPU instance culling, two-phase Hi-Z occlusion, cluster LOD with the raster/RT offset, BLAS compaction, BLAS LODs and distance-only TLAS residency, texture-mip and geometry-page streaming, frame and memory budgets of the 8 GB tier) |
 | **8 — Text & UI** | Linear-light UI composition, MSDF text with CJK & RTL shaping, IME, retained UI, debug overlay ([docs/ui.md](./docs/ui.md)) | Done |
 | **8b — Tier 1 Physics Completion** | Cooked mesh, hull & compound colliders, physics materials, collision groups, contact events, joints, sweeps & queries for Luau and MCP ([docs/physics.md](./docs/physics.md)) | Done |
-| **9a–10b — Animation, Audio, Export** | GPU skinning, Steam Audio, gameplay foundations, Windows parity & standalone export | Planned |
+| **9a — Animation & GPU Skinning** | glTF skins & clips, deterministic pose evaluation, GPU skinning with per-instance BLAS refits, `Animator` for Luau, MCP & replay ([docs/animation.md](./docs/animation.md)) | Done |
+| **9b–10b — Audio, Gameplay, Export** | Steam Audio, gameplay foundations, Windows parity & standalone export | Planned |
 | **11 — Showcase Game** | "Prism Atelier" ([RFC 0004](./docs/rfc/0004-showcase-game.md)): diorama light-routing puzzle game with time-loop echoes, exportable as standalone Windows & Linux builds | Planned |
 | **Engine v2 — 2D, HD-2D & Box2D** | Sprites in RT lighting, pure-2D mode, Box2D physics | Deferred (after Phase 11) |
 
@@ -78,7 +80,7 @@ L2  engine/render_graph   [done]         Multi-queue pass graph, barrier derivat
  ↓
 L1  engine/rhi            [done]         Narrow Vulkan 1.4 backend (BDA/bindless, BLAS/TLAS, HDR swapchain)
     engine/physics        [done]         Tier 1 CPU physics (Jolt 3D; Box2D v3 2D in engine v2)
-    engine/animation      [in progress]  CPU pose evaluation (ozz-animation)
+    engine/animation      [done]         CPU pose evaluation (ozz-animation)
     engine/audio          [planned]      Real-time audio thread, Steam Audio DSP
  ↓
 L0  engine/core           [done]         Arenas, generational handles, job system, math/color, PRNG/clock

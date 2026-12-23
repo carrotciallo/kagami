@@ -148,7 +148,9 @@
       {"name": "lodLevelCount", "type": "uint32"},
       {"name": "lodRadius", "type": "float", "doc": "Radius around boundsCenter containing every ClusterLod sphere and parent sphere."},
       {"name": "blasIndices", "type": "address", "pointee": "uint", "count": "kBlasLods", "doc": "uint[] triangle list of each BLAS LOD (docs/geometry.md §3.2), in BLAS primitive order; [0] is LOD0 (3 * triangleCount indices). Entries past the mesh's last LOD repeat LOD0."},
-      {"name": "blasErrors", "type": "float", "count": "kBlasLods", "doc": "Absolute object-space error of each BLAS LOD; [0] is 0."}
+      {"name": "blasErrors", "type": "float", "count": "kBlasLods", "doc": "Absolute object-space error of each BLAS LOD; [0] is 0."},
+      {"name": "headUp", "type": "float3", "doc": "Object-space axes of the character's head in the current pose, for the Face and Hair models (docs/rendering.md §4.6): +Y and +Z for a rigid mesh."},
+      {"name": "headForward", "type": "float3"}
     ]},
     {"name": "InstanceRecord", "gpu": true, "fields": [
       {"name": "objectToWorld", "type": "float3x4", "doc": "To camera-relative world space."},

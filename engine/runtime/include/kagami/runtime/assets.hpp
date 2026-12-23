@@ -75,7 +75,8 @@ struct Asset {
     std::string name;
     std::vector<AssetPart> parts;
     std::shared_ptr<const animation::AnimationSet> animation; ///< Null when every part is rigid.
-    Vec3 boundsMin;                                           ///< Of the rest pose.
+    std::optional<std::uint32_t> headSkin; ///< Of `animation`: moves the character's head.
+    Vec3 boundsMin;                        ///< Of the rest pose.
     Vec3 boundsMax;
     Hash128 version; ///< Content hashes of a cooked model and its dependencies; zero otherwise.
 };

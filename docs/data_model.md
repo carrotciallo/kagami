@@ -166,8 +166,8 @@ the cooked scene format and the canonical byte stream behind the ECS state hash.
   `"collision"` in any other meta is an error, as are `"nodes"` and `"materials"` on a procmesh.
 - **Animation** ([animation.md §3](./animation.md#3-cooked-data)). The skins and clips of a glTF
   file become an animation sub-asset. `"animation": false` in the model's meta ignores them: every
-  part is then rigid at its rest transform and keeps its LODs. `"animation"` in any other meta is an
-  error.
+  part is then rigid at its rest transform and keeps its LODs. `"head"` names the joint that
+  carries the head of a toon character. Either key in any other meta is an error.
 - **Identity.** Sub-assets get GUIDs derived as XXH3-128 of the parent GUID and the sub-asset
   path (`part/<i>`, `image/<i>/<srgb|linear|hdr>`, `collision`, `animation`), so they are stable across re-cooks. Each
   manifest entry also carries a debug name: the meta's file stem, `<stem>/<sub-path>` for
@@ -220,7 +220,7 @@ the cooked scene format and the canonical byte stream behind the ECS state hash.
   that cannot be watched keeps reporting changes until it can.
 - **glTF scope.** Only nodes reachable from the default scene (or the only one) are cooked;
   several scenes without a default, and textures using a UV set other than `TEXCOORD_0`, are
-  rejected.
+  rejected. A primitive without normals gets those of its triangles.
 
 ## 5. Runtime assets and hot reload
 

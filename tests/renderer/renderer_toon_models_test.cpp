@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <utility>
 #include <vector>
 
 namespace kagami::test {
@@ -55,6 +56,12 @@ struct Axes {
             .forward = rotate(q, {0.0F, 0.0F, 1.0F})};
 }
 
+/// The skin matrix of a joint that turns by `axes`.
+[[nodiscard]] gpu::Float3x4 matrixOf(const Axes& axes) {
+    const auto& [x, y, z] = axes;
+    return {.rows = {{{x.x, y.x, z.x, 0.0F}, {x.y, y.y, z.y, 0.0F}, {x.z, y.z, z.z, 0.0F}}}};
+}
+
 /// horizontalDirection() of common/toon.slang.
 [[nodiscard]] Vec3 horizontal(const Axes& a, const Vec3& v) {
     const Vec3 h = v - (a.up * dot(v, a.up));
@@ -83,7 +90,12 @@ const Quat kTurned =
 
 TEST_CASE("toon gate 1: the Face model matches its CPU evaluation on both sides of the light") {
     const ToonScene s;
-    const renderer::MeshId ball = s.f.addMesh(makeFaceBall());
+    const MeshBuffers face = makeFaceBall();
+    const renderer::MeshId ball = s.f.addMesh(face);
+    // The same ball on a head joint (docs/animation.md §4).
+    const std::vector<gpu::SkinInfluence> onHead(face.vertices.size(),
+                                                 {.joints = {0, 0}, .weights = {65535, 0}});
+    const renderer::MeshId skinned = s.f.addMesh(face, onHead);
     const std::array directions{Vec3{0.8F, 0.3F, 0.4F}, Vec3{-0.8F, 0.3F, 0.4F},
                                 Vec3{0.7F, 0.2F, -0.7F}, Vec3{-0.1F, 1.0F, 0.15F}};
     for (const std::uint8_t weight : {std::uint8_t{255}, std::uint8_t{128}}) {
@@ -92,11 +104,22 @@ TEST_CASE("toon gate 1: the Face model matches its CPU evaluation on both sides 
                                       .shadeColor = {0.2F, 0.2F, 0.2F},
                                       .shadingToony = 0.8F};
         const renderer::MaterialId material = s.f.addMaterial(matte(toon));
-        for (const Quat& turn : {Quat{}, kTurned}) {
+        for (const auto& [turn, byJoint] :
+             {std::pair{Quat{}, false}, std::pair{kTurned, false}, std::pair{kTurned, true}}) {
             const Axes axes = axesOf(turn);
-            const renderer::Placement placement = placeAt({}, {1.0F, 1.0F, 1.0F}, turn);
-            const std::array instances{renderer::InstanceDesc{
-                .mesh = ball, .material = material, .current = placement, .previous = placement}};
+            const renderer::Placement placement =
+                placeAt({}, {1.0F, 1.0F, 1.0F}, byJoint ? Quat{} : turn);
+            const std::array instances{
+                renderer::InstanceDesc{.mesh = byJoint ? skinned : ball,
+                                       .material = material,
+                                       .current = placement,
+                                       .previous = placement,
+                                       .pose = byJoint ? 0 : renderer::kNoPose}};
+            const std::array palette{matrixOf(axes)};
+            const std::array poses{renderer::PoseDesc{.current = palette,
+                                                      .previous = palette,
+                                                      .headUp = axes.up,
+                                                      .headForward = axes.forward}};
             for (const Vec3& direction : directions) {
                 const Vec3 l = normalize(direction);
                 const std::array lights{keyLight(l)};
@@ -108,13 +131,16 @@ TEST_CASE("toon gate 1: the Face model matches its CPU evaluation on both sides 
                     return std::lerp(double{dot(n, l)},
                                      (2.0 * sdf) - 1.0 + dot(light, axes.forward), share);
                 };
-                const auto r = s.render(s.frame(instances, lights, Accumulation::Mean), 4);
+                renderer::FrameDesc frame = s.frame(instances, lights, Accumulation::Mean);
+                frame.poses = poses;
+                const auto r = s.render(frame, 4);
                 const ModelError error = modelError(
                     r, insideBall,
                     [&](std::uint32_t px, std::uint32_t py, const Vec3& n, const Vec3& v) {
                         return litReflectance(toon, n, v, litFactor(toon, px, py, x));
                     });
                 CAPTURE(weight);
+                CAPTURE(byJoint);
                 CAPTURE(axes.forward.x);
                 CAPTURE(l.x);
                 CAPTURE(l.y);

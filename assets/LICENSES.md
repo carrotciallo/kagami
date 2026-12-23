@@ -13,7 +13,7 @@ in-tree binary limit). They are Khronos glTF-Sample-Assets (BoomBox, Lantern, Wa
 Avocado) at commit `e124e8d`, CC0-1.0, fetched by SHA-256 into `build/<preset>/_deps/` by
 `cmake/KagamiDependencies.cmake` and found through `kagami_cook --search-path`.
 
-The optical gallery (docs/rendering.md §15) adds five more models from the same commit, fetched
+The optical gallery (docs/rendering.md §15) adds six more models from the same commit, fetched
 the same way and never committed:
 
 | Model | License | Attribution |
@@ -23,6 +23,7 @@ the same way and never committed:
 | DiffuseTransmissionPlant | CC-BY-4.0 (model), CC0-1.0 (textures) | Eric Chadwick (CC-BY-4.0); Rico Cilliers (CC0-1.0) |
 | AnisotropyBarnLamp | CC-BY-4.0 | Eric Chadwick |
 | IridescenceLamp | CC-BY-4.0 | Eric Chadwick |
+| Fox | CC0-1.0 (model), CC-BY-4.0 (rig, animation, glTF conversion) | PixelMannen (CC0-1.0); tomkranis (rig and animation); @AsoboStudio and @scurest (conversion) |
 
 Licenses as recorded in each model's `metadata.json` in KhronosGroup/glTF-Sample-Assets.
 

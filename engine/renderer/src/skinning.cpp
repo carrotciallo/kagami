@@ -240,6 +240,8 @@ Result<Renderer::Impl::InstanceGeometry> Renderer::Impl::poseInstance(const Fram
     gpu::MeshRecord record = mesh.record;
     record.boundsCenter = {center.x, center.y, center.z};
     record.boundsRadius = length(box.hi - center);
+    record.headUp = {pose.headUp.x, pose.headUp.y, pose.headUp.z};
+    record.headForward = {pose.headForward.x, pose.headForward.y, pose.headForward.z};
     const auto index = static_cast<std::uint32_t>(scratchMeshes.size());
     scratchMeshes.push_back(record);
     posing.instances.push_back(PosedInstance{.mesh = desc.mesh,

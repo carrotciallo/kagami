@@ -128,6 +128,8 @@ struct MeshRecord
     float lodRadius;
     uint* blasIndices[kBlasLods];
     float blasErrors[kBlasLods];
+    float3 headUp;
+    float3 headForward;
 };
 
 struct InstanceRecord

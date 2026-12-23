@@ -45,6 +45,10 @@ modifiedTime(const std::filesystem::path& path) {
     return renderer::AlphaMode::Opaque;
 }
 
+[[nodiscard]] std::optional<std::uint32_t> skinOf(std::uint32_t skin) {
+    return skin == cooked::kNoSkin ? std::nullopt : std::optional(skin);
+}
+
 [[nodiscard]] std::array<float, 3> rgb(const Vec3& color) {
     return {color.x, color.y, color.z};
 }
@@ -355,11 +359,8 @@ Result<AssetPart> AssetLibrary::uploadPart(renderer::Renderer& renderer, const c
         }
         meshId = meshes_.emplace(meshHash, *added).first;
     }
-    AssetPart uploaded{.mesh = meshId->second, .material = materials[part.material]};
-    if (part.skin != cooked::kNoSkin) {
-        uploaded.skin = part.skin;
-    }
-    return uploaded;
+    return AssetPart{
+        .mesh = meshId->second, .material = materials[part.material], .skin = skinOf(part.skin)};
 }
 
 Result<std::shared_ptr<const animation::AnimationSet>>
@@ -402,17 +403,24 @@ Result<Asset> AssetLibrary::upload(renderer::Renderer& renderer,
                 .name = std::string(Manifest::nameOf(model)),
                 .parts = {},
                 .animation = std::move(*animation),
+                .headSkin = skinOf(cooked->headSkin),
                 .boundsMin = cooked->boundsMin,
                 .boundsMax = cooked->boundsMax,
                 .version = versionOf(model)};
+    const auto missing = [&asset](const std::optional<std::uint32_t>& skin) {
+        return skin && (asset.animation == nullptr || *skin >= asset.animation->skins().size());
+    };
+    if (missing(asset.headSkin)) {
+        return makeError(ErrorCode::InvalidArgument,
+                         std::format("model {} references a missing head skin", asset.name));
+    }
     asset.parts.reserve(cooked->parts.size());
     for (const cooked::Part& part : cooked->parts) {
         auto uploaded = uploadPart(renderer, part, *materials, asset.name);
         if (!uploaded) {
             return std::unexpected(uploaded.error());
         }
-        if (uploaded->skin &&
-            (asset.animation == nullptr || *uploaded->skin >= asset.animation->skins().size())) {
+        if (missing(uploaded->skin)) {
             return makeError(ErrorCode::InvalidArgument,
                              std::format("model {} references a missing skin", asset.name));
         }

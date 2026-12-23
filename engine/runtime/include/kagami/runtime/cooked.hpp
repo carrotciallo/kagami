@@ -25,7 +25,7 @@
 namespace kagami::runtime::cooked {
 
 /// Schema version for runtime records.
-inline constexpr std::uint32_t kSchemaVersion = 12U;
+inline constexpr std::uint32_t kSchemaVersion = 13U;
 
 /// 'KMNF'.
 inline constexpr std::uint32_t kManifestMagic = 1179536715U;
@@ -690,19 +690,23 @@ struct ModelHeader {
     std::uint32_t materialCount{};
     std::uint32_t partCount{};
     std::uint32_t toonCount{}; ///< ToonMaterial records after the parts, sorted by material.
-    std::uint32_t padding{};
+    std::uint32_t padding0{};
     Guid animation{}; ///< The .kanim with the skins of the parts; null when every part is rigid.
+    std::uint32_t headSkin{4294967295U}; ///< Skin whose only joint is the character's head, for the frame of the Face and Hair models (docs/rendering.md §4.6), or kNoSkin.
+    std::uint32_t padding1{};
 };
 
 static_assert(std::is_trivially_copyable_v<ModelHeader> && std::is_standard_layout_v<ModelHeader>);
-static_assert(sizeof(ModelHeader) == 56 && alignof(ModelHeader) == 8);
+static_assert(sizeof(ModelHeader) == 64 && alignof(ModelHeader) == 8);
 static_assert(offsetof(ModelHeader, boundsMin) == 0);
 static_assert(offsetof(ModelHeader, boundsMax) == 12);
 static_assert(offsetof(ModelHeader, materialCount) == 24);
 static_assert(offsetof(ModelHeader, partCount) == 28);
 static_assert(offsetof(ModelHeader, toonCount) == 32);
-static_assert(offsetof(ModelHeader, padding) == 36);
+static_assert(offsetof(ModelHeader, padding0) == 36);
 static_assert(offsetof(ModelHeader, animation) == 40);
+static_assert(offsetof(ModelHeader, headSkin) == 56);
+static_assert(offsetof(ModelHeader, padding1) == 60);
 
 inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const ModelHeader& value) {
     out.f32(value.boundsMin.x); out.f32(value.boundsMin.y); out.f32(value.boundsMin.z);
@@ -711,6 +715,7 @@ inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const Mod
     out.u32(value.partCount);
     out.u32(value.toonCount);
     out.u64(value.animation.high); out.u64(value.animation.low);
+    out.u32(value.headSkin);
 }
 
 inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] ModelHeader& value) {
@@ -720,6 +725,7 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] ModelHeader
     value.partCount = in.u32();
     value.toonCount = in.u32();
     value.animation.high = in.u64(); value.animation.low = in.u64();
+    value.headSkin = in.u32();
 }
 
 /// Header of a .kies; kLightProfileWidth x kLightProfileHeight R16F values of candela / peak follow, row-major by theta, at cell centers.
@@ -974,16 +980,18 @@ inline constexpr std::array<reflect::FieldInfo, 3> kPartFields{{
 }};
 inline constexpr reflect::TypeInfo kPartInfo{.name = "Part", .size = 24, .alignment = 8, .fields = kPartFields};
 
-inline constexpr std::array<reflect::FieldInfo, 7> kModelHeaderFields{{
+inline constexpr std::array<reflect::FieldInfo, 9> kModelHeaderFields{{
     {.name = "boundsMin", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0},
     {.name = "boundsMax", .kind = reflect::FieldKind::Float3, .offset = 12, .size = 12, .count = 0},
     {.name = "materialCount", .kind = reflect::FieldKind::UInt32, .offset = 24, .size = 4, .count = 0},
     {.name = "partCount", .kind = reflect::FieldKind::UInt32, .offset = 28, .size = 4, .count = 0},
     {.name = "toonCount", .kind = reflect::FieldKind::UInt32, .offset = 32, .size = 4, .count = 0},
-    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 36, .size = 4, .count = 0},
+    {.name = "padding0", .kind = reflect::FieldKind::Padding, .offset = 36, .size = 4, .count = 0},
     {.name = "animation", .kind = reflect::FieldKind::Guid, .offset = 40, .size = 16, .count = 0},
+    {.name = "headSkin", .kind = reflect::FieldKind::UInt32, .offset = 56, .size = 4, .count = 0},
+    {.name = "padding1", .kind = reflect::FieldKind::Padding, .offset = 60, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kModelHeaderInfo{.name = "ModelHeader", .size = 56, .alignment = 8, .fields = kModelHeaderFields};
+inline constexpr reflect::TypeInfo kModelHeaderInfo{.name = "ModelHeader", .size = 64, .alignment = 8, .fields = kModelHeaderFields};
 
 inline constexpr std::array<reflect::FieldInfo, 2> kLightProfileHeaderFields{{
     {.name = "peakCandela", .kind = reflect::FieldKind::Float, .offset = 0, .size = 4, .count = 0},

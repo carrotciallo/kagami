@@ -109,6 +109,34 @@ void finishTriangles(IngestedPart& part, bool mirrored) {
     part.indices.resize(kept);
 }
 
+/// The normals glTF gives a primitive without any: those of its triangles, which then share no
+/// vertex. Needs finishTriangles().
+void addFlatNormals(IngestedPart& part) {
+    std::vector<gpu::MeshVertex> vertices;
+    std::vector<gpu::SkinInfluence> influences;
+    vertices.reserve(part.indices.size());
+    influences.reserve(part.influences.empty() ? 0 : part.indices.size());
+    for (std::size_t i = 0; i + 2 < part.indices.size(); i += 3) {
+        const std::span<std::uint32_t> corners = std::span(part.indices).subspan(i, 3);
+        const Vec3 a = position(part.vertices[corners[0]]);
+        const Vec3 normal = normalize(cross(position(part.vertices[corners[1]]) - a,
+                                            position(part.vertices[corners[2]]) - a));
+        const Vec3 tangent = anyTangent(normal);
+        for (std::uint32_t& corner : corners) {
+            gpu::MeshVertex vertex = part.vertices[corner];
+            vertex.normal = {normal.x, normal.y, normal.z};
+            vertex.tangent = {tangent.x, tangent.y, tangent.z, 1.0F};
+            if (!part.influences.empty()) {
+                influences.push_back(part.influences[corner]);
+            }
+            corner = static_cast<std::uint32_t>(vertices.size());
+            vertices.push_back(vertex);
+        }
+    }
+    part.vertices = std::move(vertices);
+    part.influences = std::move(influences);
+}
+
 void addTangents(IngestedPart& part) {
     const std::vector<std::uint32_t> split = generateTangents(part.vertices, part.indices);
     if (part.influences.empty()) {
@@ -225,7 +253,7 @@ public:
             return std::unexpected(nodes.error());
         }
         if (options_->animation) {
-            auto rig = ingestRig(*data_);
+            auto rig = ingestRig(*data_, options_->head);
             if (!rig) {
                 return std::unexpected(rig.error());
             }
@@ -248,6 +276,9 @@ public:
                 return part.skin != runtime::cooked::kNoSkin;
             })) {
             out_->animation = std::move(rig_.source);
+            out_->headSkin = rig_.headSkin;
+        } else if (!options_->head.empty()) {
+            return makeError(ErrorCode::InvalidArgument, "head: the model has no animated part");
         }
         return {};
     }
@@ -258,12 +289,14 @@ private:
                                              const cgltf_skin* skin) {
         const cgltf_accessor* positions = attribute(primitive, cgltf_attribute_type_position);
         const cgltf_accessor* normals = attribute(primitive, cgltf_attribute_type_normal);
-        if (positions == nullptr || normals == nullptr) {
-            return makeError(ErrorCode::Unsupported, "glTF primitive without POSITION/NORMAL");
+        if (positions == nullptr) {
+            return makeError(ErrorCode::Unsupported, "glTF primitive without POSITION");
         }
-        const cgltf_accessor* tangents = attribute(primitive, cgltf_attribute_type_tangent);
+        // Tangents without normals are to be ignored.
+        const cgltf_accessor* tangents =
+            normals != nullptr ? attribute(primitive, cgltf_attribute_type_tangent) : nullptr;
         const cgltf_accessor* uvs = attribute(primitive, cgltf_attribute_type_texcoord);
-        if (normals->count < positions->count ||
+        if ((normals != nullptr && normals->count < positions->count) ||
             (tangents != nullptr && tangents->count < positions->count) ||
             (uvs != nullptr && uvs->count < positions->count)) {
             return makeError(ErrorCode::InvalidArgument,
@@ -280,11 +313,13 @@ private:
         part.vertices.resize(positions->count);
         for (cgltf_size i = 0; i < positions->count; ++i) {
             std::array<float, 3> p{};
-            std::array<float, 3> n{};
+            std::array<float, 3> n{0.0F, 0.0F, 1.0F};
             std::array<float, 4> t{0.0F, 0.0F, 0.0F, 1.0F};
             std::array<float, 2> uv{};
             cgltf_accessor_read_float(positions, i, p.data(), p.size());
-            cgltf_accessor_read_float(normals, i, n.data(), n.size());
+            if (normals != nullptr) {
+                cgltf_accessor_read_float(normals, i, n.data(), n.size());
+            }
             if (uvs != nullptr) {
                 cgltf_accessor_read_float(uvs, i, uv.data(), uv.size());
             }
@@ -307,6 +342,9 @@ private:
         finishTriangles(part, transform.mirrored);
         if (part.indices.empty()) {
             return {}; // Nothing visible; the primitive contributes no part.
+        }
+        if (normals == nullptr) {
+            addFlatNormals(part);
         }
         if (tangents == nullptr && uvs != nullptr) {
             addTangents(part);

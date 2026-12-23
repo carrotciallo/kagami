@@ -46,6 +46,12 @@ State machines, blending, root motion, events and IK are Phase 9c.
   of a skinned mesh's node, and so does the cooker.
 - **`.kmesh`** gains `gpu::SkinInfluence` per vertex: four joint indices and four weights as unorm16,
   renormalized to sum to 65535. `.kmodel` gains the `.kanim` GUID and `Part::skin`.
+- **Head joint**: `"head": "<node name>"` in the meta of a model names the joint that carries the
+  head of a character. It gets a skin of its own with one joint, whose bind pose is the one that the
+  glTF skins give it, and `.kmodel` records its index. Its palette is then the turn of the head
+  against the mesh as modelled, which the Face and Hair models shade in
+  ([rendering.md §4.6](./rendering.md#46-key-light-of-toon-surfaces)). glTF does not mark a head, and
+  only toon characters need one.
 - **No LODs**: a skinned mesh is cooked as level-0 clusters and BLAS LOD0 in a single page. The
   cluster errors hold for the bind pose only. LODs for crowds need errors that survive the pose;
   they wait for a scene that measures the need.
@@ -89,6 +95,9 @@ without a change. `prevPositions`, null for rigid meshes, changes three places:
 - the task shader replaces the meshlet's rest-pose sphere by the instance's sphere and skips the
   normal cone.
 
+The record also holds the axes of the head, from `PoseDesc::headUp` and `headForward`; those of a
+rigid mesh are +Y and +Z.
+
 ### 4.3 Bounds
 
 `addMesh` computes one box per joint around the vertices it influences. A skinned vertex is a convex
@@ -127,6 +136,7 @@ translucent sort use the sphere around it.
 - `AssetLibrary` loads the `.kanim` of a model with it. `FrameBuilder` evaluates one pose per
   animated entity and passes one palette per skin. It keeps the palettes of the last frame it
   returned for motion vectors, as it does for placements.
+- A model with a head joint points the head axes of all its poses along it.
 - Scripts write the component with `kagami.set`, MCP with `animator_set`; both show up in the
   journal, the snapshot and the state hash like any other component.
 
@@ -136,8 +146,9 @@ translucent sort use the sphere around it.
 | :--- | :--- |
 | G-pose | The digest of 256 poses equals a committed value on every compiler of the CI matrix, and a pose does not depend on what was evaluated before |
 | G-replay | Snapshot → tick → rollback restores the state hash and the palettes; the replay session animates |
-| G-once | The graph dump has one `skin` pass, and `GpuStats` counts one dispatch per skinned instance |
+| G-once | The executed graph has one `skin` pass, and `GpuStats` counts one dispatch per skinned instance |
 | G-track | A posed part casts its shadow and shows its reflection where the pose is, not at the bind pose |
 | G-rebuild | Structures are rebuilt on schedule, and refit and rebuilt frames render the same image |
-| G-ghost | LDR-FLIP of a moving character under Temporal + TAAU against Converge of the same pose |
-| G-vlm | A multimodal model inspects motion, shadow and reflection captures |
+| G-head | A toon face turned by its joint matches the CPU evaluation in the frame of the joint |
+| G-ghost | A swinging limb with its shadow and reflection, under Temporal + TAAU at three render scales: LDR-FLIP against Converge of the same pose exceeds that of the held limb by at most 0.02. Without motion vectors it is higher than with them |
+| G-vlm | A multimodal model inspects motion, shadow and reflection captures (`gallery_animation`, [rendering.md §15](./rendering.md#15-optical-gallery-and-vlm-gate)) |

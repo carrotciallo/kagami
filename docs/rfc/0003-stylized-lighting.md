@@ -143,6 +143,9 @@ model. Phase 9a replaces it with the head bone's transform relative to its bind 
 shader function (`toonFrame`). The Hair model takes its strands from vertex tangents, which few
 character files carry; the cooker derives missing ones from the texture coordinates.
 
+*As built in Phase 9a (2026-12-23):* the model's meta names the head joint (`"head"`), and the frame
+is the instance's turned by that joint against its bind pose ([animation.md §3](../animation.md#3-cooked-data)).
+
 ### 3.3 Reference shading models
 
 Implemented in order; each is a real user of the contract.
