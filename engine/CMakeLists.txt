@@ -47,6 +47,8 @@ kagami_add_module(NAME animation LAYER 1 DEPS core shader_lib)
 # ozz stays private: the public API exposes only matrices and POD records.
 target_link_libraries(kagami_animation PRIVATE kagami_ozz)
 kagami_add_module(NAME audio LAYER 1 DEPS core platform)
+# Steam Audio stays private: the public API exposes only sounds, voices and samples.
+target_link_libraries(kagami_audio PRIVATE kagami_steam_audio)
 
 # Layer 2
 kagami_add_module(NAME render_graph LAYER 2 DEPS core rhi)
