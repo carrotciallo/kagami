@@ -107,7 +107,7 @@ add_test(NAME schemac.unit COMMAND kagami_schemac_tests)
 add_executable(kagami_cooker_tests tools/cooker_test.cpp tools/cook_ies_test.cpp tools/cook_toon_test.cpp tools/cook_acoustic_test.cpp
     tools/cook_mesh_test.cpp
     tools/cook_subsurface_test.cpp tools/cook_collision_test.cpp tools/cook_animation_test.cpp
-    tools/cook_audio_test.cpp)
+    tools/cook_audio_test.cpp tools/cook_script_test.cpp)
 target_include_directories(kagami_cooker_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
 # CMP_Core decodes blocks for the error bounds; stb writes the PNG fixture.
 target_link_libraries(kagami_cooker_tests
@@ -322,7 +322,8 @@ set_tests_properties(audio.soak PROPERTIES LABELS "live;soak" TIMEOUT 2100)
 
 add_executable(kagami_runtime_tests runtime/world_test.cpp runtime/assets_test.cpp runtime/ecs_test.cpp
     runtime/scene_io_test.cpp runtime/cooked_formats_test.cpp runtime/physics_world_test.cpp
-    runtime/character_test.cpp runtime/collision_test.cpp runtime/joint_test.cpp
+    runtime/character_test.cpp runtime/collision_test.cpp runtime/framework_test.cpp
+    runtime/joint_test.cpp
     runtime/audio_player_test.cpp)
 target_compile_definitions(kagami_runtime_tests
     PRIVATE KAGAMI_DEFAULT_HRTF="${PROJECT_SOURCE_DIR}/assets/audio/fabian.khrtf")
@@ -369,7 +370,8 @@ set_tests_properties(runtime.replay.determinism PROPERTIES FIXTURES_REQUIRED rep
 
 add_executable(kagami_agent_mcp_tests agent_mcp/perception_test.cpp agent_mcp/stdio_test.cpp
                                        agent_mcp/tools_test.cpp agent_mcp/ui_tools_test.cpp
-                                       agent_mcp/physics_tools_test.cpp agent_mcp/audio_tools_test.cpp)
+                                       agent_mcp/physics_tools_test.cpp agent_mcp/audio_tools_test.cpp
+                                       agent_mcp/script_tools_test.cpp)
 target_compile_definitions(kagami_agent_mcp_tests
     PRIVATE KAGAMI_DEFAULT_HRTF="${PROJECT_SOURCE_DIR}/assets/audio/fabian.khrtf")
 target_link_libraries(kagami_agent_mcp_tests PRIVATE
@@ -618,7 +620,8 @@ if(NOT CMAKE_CROSSCOMPILING)
 
     # Runtime suite: the Mirror-0 room through world, assets and frame builder.
     add_executable(kagami_runtime_gpu_tests
-        rhi/rhi_gpu_main.cpp runtime/runtime_gpu_test.cpp runtime/acoustics_gpu_test.cpp)
+        rhi/rhi_gpu_main.cpp runtime/runtime_gpu_test.cpp runtime/acoustics_gpu_test.cpp
+        runtime/prefab_gpu_test.cpp)
     # The hot-reload case cooks its own sources in-process.
     target_link_libraries(kagami_runtime_gpu_tests PRIVATE
         kagami::runtime kagami_cooker kagami_stb kagami_ldr_flip doctest::doctest)

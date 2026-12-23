@@ -427,7 +427,7 @@ struct Viewer {
     std::unique_ptr<rhi::Device> device;
     std::unique_ptr<renderer::Renderer> renderer;
     runtime::AssetLibrary assets;
-    std::unique_ptr<runtime::CollisionLibrary> collision; ///< `world` points to it.
+    std::unique_ptr<runtime::SimulationLibrary> library; ///< `world` points to it.
     runtime::World world;
     runtime::FrameBuilder builder;
     rhi::SwapchainHandle swapchain;
@@ -492,12 +492,12 @@ struct Viewer {
     if (!builder) {
         return std::unexpected(builder.error());
     }
-    auto opened = runtime::CollisionLibrary::open(options.assets);
+    auto opened = runtime::SimulationLibrary::open(options.assets);
     if (!opened) {
         return std::unexpected(opened.error());
     }
-    auto collision = std::make_unique<runtime::CollisionLibrary>(std::move(*opened));
-    auto world = runtime::World::create(std::move(*scene), nullptr, collision.get());
+    auto library = std::make_unique<runtime::SimulationLibrary>(std::move(*opened));
+    auto world = runtime::World::create(std::move(*scene), nullptr, library.get());
     if (!world) {
         return std::unexpected(world.error());
     }
@@ -505,7 +505,7 @@ struct Viewer {
                                                   .device = std::move(*device),
                                                   .renderer = std::move(*renderer),
                                                   .assets = std::move(*assets),
-                                                  .collision = std::move(collision),
+                                                  .library = std::move(library),
                                                   .world = std::move(*world),
                                                   .builder = std::move(*builder)});
     if (!options.offscreen) {
@@ -572,6 +572,9 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
         }
 #endif
         v.fly.handle(event);
+    }
+    if (auto loaded = v.assets.loadPrefabs(*v.renderer, *v.library); !loaded) {
+        return std::unexpected(loaded.error());
     }
     if (auto begun = v.device->beginFrame(); !begun) {
         return std::unexpected(begun.error());

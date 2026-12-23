@@ -49,6 +49,11 @@ Result<renderer::FrameReadback> Session::renderView(renderer::Readback readbacks
         targets_.assets == nullptr) {
         return makeError(ErrorCode::Unsupported, "this session has no renderer to capture with");
     }
+    if (const runtime::SimulationLibrary* library = targets_.world->library(); library != nullptr) {
+        if (auto loaded = targets_.assets->loadPrefabs(*targets_.renderer, *library); !loaded) {
+            return std::unexpected(loaded.error());
+        }
+    }
     if (auto begun = targets_.device->beginFrame(); !begun) {
         return std::unexpected(begun.error());
     }

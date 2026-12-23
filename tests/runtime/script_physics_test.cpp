@@ -21,7 +21,7 @@
 namespace kagami::runtime {
 namespace {
 
-World makeWorld(CollisionLibrary* collision = nullptr) {
+World makeWorld(SimulationLibrary* collision = nullptr) {
     auto world = World::create(Registry{}, nullptr, collision);
     REQUIRE(world.has_value());
     return std::move(*world);

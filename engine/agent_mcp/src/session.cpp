@@ -245,6 +245,10 @@ ToolOutput Session::callTool(std::string_view name, std::string_view argumentsJs
         return loadScript(call);
     case Handler::ScriptErrors:
         return scriptErrors();
+    case Handler::SpawnPrefab:
+        return spawnPrefab(call);
+    case Handler::SendMessage:
+        return sendMessage(call);
     case Handler::Step:
         return step(call);
     case Handler::DescribeUi:

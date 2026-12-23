@@ -11,8 +11,8 @@
 #include <kagami/core/error.hpp>
 #include <kagami/core/math.hpp>
 #include <kagami/physics/world.hpp>
-#include <kagami/runtime/collision_library.hpp>
 #include <kagami/runtime/ecs.hpp>
+#include <kagami/runtime/simulation_library.hpp>
 #include <kagami/runtime/world.hpp>
 
 #include <cmath>
@@ -38,15 +38,18 @@ inline constexpr std::uint32_t kMaxCharacters = 16384;
 inline constexpr std::string_view kBodyOrCharacter =
     "an entity carries a RigidBody or a Character, not both";
 
-[[nodiscard]] Result<EntityPhysics> createPhysics(JobSystem* jobs, CollisionLibrary* collision);
+[[nodiscard]] Result<EntityPhysics> createPhysics(JobSystem* jobs, SimulationLibrary* library);
 
 [[nodiscard]] Result<void> validateRigidBody(const RigidBody& body);
-/// Validates `body` for this world: also loads the collider and the material it names.
-[[nodiscard]] Result<void> loadRigidBody(const EntityPhysics& physics, const RigidBody& body);
+/// Validates `body` and loads the collider and the material it names from `library`, or fails when
+/// that is null.
+[[nodiscard]] Result<void> loadRigidBody(SimulationLibrary* library, const RigidBody& body);
 [[nodiscard]] Result<void> validateCharacter(const Character& character);
 [[nodiscard]] Result<void> validateCharacterInput(const CharacterInput& input);
-/// Fails when the world holds no room for another body (or character, which takes both).
-[[nodiscard]] Result<void> validateRoom(const EntityPhysics& physics, bool character);
+/// Fails when the world has no room for that many more bodies, those of characters included, and
+/// characters.
+[[nodiscard]] Result<void> validateRoom(const EntityPhysics& physics, std::size_t bodies,
+                                        std::size_t characters);
 
 /// The body of an entity with a RigidBody or a Character, and the character of the latter.
 [[nodiscard]] physics::BodyId bodyOf(const EntityPhysics& physics, Entity entity);

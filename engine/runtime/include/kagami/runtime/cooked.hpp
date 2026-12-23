@@ -25,7 +25,7 @@
 namespace kagami::runtime::cooked {
 
 /// Schema version for runtime records.
-inline constexpr std::uint32_t kSchemaVersion = 15U;
+inline constexpr std::uint32_t kSchemaVersion = 16U;
 
 /// 'KMNF'.
 inline constexpr std::uint32_t kManifestMagic = 1179536715U;
@@ -60,6 +60,7 @@ enum class AssetType : std::uint32_t {
     PhysicsMaterial = 6, ///< .kphysmat
     Animation = 7, ///< .kanim (animation::AnimationSet)
     Sound = 8, ///< .kaudio (audio::Sound)
+    Script = 9, ///< .luau (source text)
 };
 
 /// glTF alphaMode.
@@ -139,7 +140,7 @@ inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const Man
 
 inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] ManifestEntry& value) {
     value.guid.high = in.u64(); value.guid.low = in.u64();
-    { const std::uint32_t raw = in.u32(); if (raw >= 9U) { in.fail(); } else { value.type = static_cast<AssetType>(raw); } }
+    { const std::uint32_t raw = in.u32(); if (raw >= 10U) { in.fail(); } else { value.type = static_cast<AssetType>(raw); } }
     value.dependencyOffset = in.u32();
     value.dependencyCount = in.u32();
     for (auto& element : value.contentHash) {
@@ -800,7 +801,7 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] PhysicsMate
 
 namespace reflection {
 
-inline constexpr std::array<reflect::EnumValue, 9> kAssetTypeValues{{
+inline constexpr std::array<reflect::EnumValue, 10> kAssetTypeValues{{
     {.name = "Mesh", .value = 0},
     {.name = "Texture", .value = 1},
     {.name = "Model", .value = 2},
@@ -810,6 +811,7 @@ inline constexpr std::array<reflect::EnumValue, 9> kAssetTypeValues{{
     {.name = "PhysicsMaterial", .value = 6},
     {.name = "Animation", .value = 7},
     {.name = "Sound", .value = 8},
+    {.name = "Script", .value = 9},
 }};
 inline constexpr reflect::EnumInfo kAssetTypeEnum{.name = "AssetType", .values = kAssetTypeValues};
 

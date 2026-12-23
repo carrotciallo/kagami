@@ -22,6 +22,7 @@
 #include <kagami/runtime/components.hpp>
 #include <kagami/runtime/ktx2.hpp>
 #include <kagami/runtime/scene_io.hpp>
+#include <kagami/runtime/world.hpp>
 
 #include <algorithm>
 #include <array>
@@ -65,7 +66,8 @@ enum class SourceKind : std::uint8_t {
     Scene,
     LightProfile,
     PhysicsMaterial,
-    Sound
+    Sound,
+    Script
 };
 
 [[nodiscard]] Result<SourceKind> kindOf(const std::filesystem::path& path) {
@@ -91,6 +93,9 @@ enum class SourceKind : std::uint8_t {
     if (name.ends_with(".wav")) {
         return SourceKind::Sound;
     }
+    if (name.ends_with(".luau")) {
+        return SourceKind::Script;
+    }
     return makeError(ErrorCode::Unsupported, std::format("{}: unknown source type", name));
 }
 
@@ -114,6 +119,8 @@ enum class SourceKind : std::uint8_t {
         return "kanim";
     case AssetType::Sound:
         return "kaudio";
+    case AssetType::Script:
+        return "luau";
     }
     return "bin";
 }
@@ -572,6 +579,13 @@ cookModel(Output& out, const Guid& guid, std::vector<runtime::cooked::Material> 
                 }
             }
         });
+    registry->each<runtime::Script>(
+        [&dependencies](runtime::Entity, const runtime::Script& script) {
+            const std::string_view name(script.name.data(), script.name.size());
+            if (const auto guid = parseGuid(name.substr(0, name.find('\0')))) {
+                dependencies.push_back(*guid);
+            }
+        });
     std::ranges::sort(dependencies);
     dependencies.erase(std::ranges::unique(dependencies).begin(), dependencies.end());
     return out.add(source.guid, {}, AssetType::Scene, runtime::writeCookedScene(*registry),
@@ -735,6 +749,11 @@ Result<CookRecord> cookSource(const CookOptions& options, const Source& source, 
     }
     case SourceKind::Sound:
         cooked = cookSound(out, source);
+        break;
+    case SourceKind::Script:
+        cooked = runtime::checkScript(asText(source.bytes)).and_then([&] {
+            return out.add(source.guid, {}, AssetType::Script, source.bytes);
+        });
         break;
     }
     if (!cooked) {

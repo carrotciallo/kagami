@@ -126,6 +126,37 @@ end
                            .scriptState = runtime::ScriptState{},
                            .audioSource = runtime::AudioSource{},
                            .transform = {.position = {0.0, 0.3, -4.0}}});
+        // Prefabs, messages and teleports: it keeps the last 8 pairs of crates.
+        apply(*world_, runtime::SetScript{.name = "spawner",
+                                          .source = std::format(R"(
+function event(self, event)
+    local s = kagami.get(self, "ScriptState")
+    local slot = event.value + 1
+    if s.values[slot] ~= 0 then
+        kagami.remove(s.values[slot])
+        kagami.remove(kagami.find("partner"))
+    end
+    s.values[slot] = kagami.spawn("{}", {{
+        position = {{ kagami.random() * 10 - 5, 6, kagami.random() * 10 - 5 }}, name = "pair" }})
+    kagami.set(self, "ScriptState", s)
+    kagami.send(self, "next", {{ value = (event.value + 1) % 8, delay = 0.3 + kagami.random() }})
+    kagami.send(self, "never", {{ delay = 100 }})
+    kagami.cancel(self, "never")
+end
+function tick(self)
+    if kagami.tick() == 0 then kagami.send(self, "next") end
+    local pair = kagami.find("pair")
+    if pair and kagami.random() < 0.01 then
+        kagami.teleport(pair, {{ position = {{ 0, 5, 0 }} }})
+    end
+end
+)",
+                                                                toString(kagami::test::kCrates))});
+        runtime::Script spawner;
+        std::ranges::copy(std::string_view("spawner"), spawner.name.begin());
+        apply(*world_, runtime::SpawnEntity{.name = "spawner",
+                                            .script = spawner,
+                                            .scriptState = runtime::ScriptState{}});
         for (int i = 0; i < 24; ++i) {
             debris_.push_back(apply(*world_, body(above())));
         }
@@ -290,7 +321,7 @@ int record(const std::string& path, std::uint64_t ticks) {
 }
 
 void replaySession(const std::string& path, kagami::JobSystem& jobs,
-                   runtime::CollisionLibrary& library) {
+                   runtime::SimulationLibrary& library) {
     std::ifstream file(path, std::ios::binary);
     const std::vector<char> text{std::istreambuf_iterator<char>(file), {}};
     if (text.empty()) {
@@ -315,8 +346,8 @@ void replaySession(const std::string& path, kagami::JobSystem& jobs,
 
 int replay(const std::string& path) {
     const auto jobs = must(kagami::JobSystem::create({.workerCount = 4}), "JobSystem::create");
-    runtime::CollisionLibrary library =
-        must(runtime::CollisionLibrary::open(assetsOf(path)), "CollisionLibrary::open");
+    runtime::SimulationLibrary library =
+        must(runtime::SimulationLibrary::open(assetsOf(path)), "SimulationLibrary::open");
     replaySession(path, *jobs, library);
     replaySession(tailOf(path), *jobs, library);
     return 0;

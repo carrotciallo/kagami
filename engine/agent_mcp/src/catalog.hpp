@@ -40,6 +40,8 @@ enum class Handler : std::uint8_t {
     Pick,
     LoadScript,
     ScriptErrors,
+    SpawnPrefab,
+    SendMessage,
     Step,
     DescribeUi,
     ActivateUi,

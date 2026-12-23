@@ -133,7 +133,7 @@ void addName(yyjson_mut_doc* doc, yyjson_mut_val* obj, const char* key,
 void addSurface(yyjson_mut_doc* doc, yyjson_mut_val* obj, const char* key,
                 const runtime::World& world, const Guid& material) {
     const std::string_view name =
-        world.collision() != nullptr ? world.collision()->surfaceName(material) : "";
+        world.library() != nullptr ? world.library()->surfaceName(material) : "";
     if (!name.empty()) {
         yyjson_mut_obj_add_strncpy(doc, obj, key, name.data(), name.size());
     }

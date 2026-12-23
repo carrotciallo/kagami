@@ -43,7 +43,8 @@ constexpr std::string_view kRotation =
 [[nodiscard]] std::vector<Spec> specs() {
     return {
         {"scene_describe", Capability::Perception, Handler::Describe,
-         "Entities with their components (scene-file form), assets with bounds and clips, camera, "
+         "Entities with their components (scene-file form), assets with bounds and clips, sounds, "
+         "prefabs and scripts by name and GUID, camera, "
          "environment and units. Lengths in meters (double), rotations as unit quaternions "
          "[x,y,z,w], light intensities in the unit of their kind. Right-handed, +Y up, -Z forward.",
          kNoArguments},
@@ -63,6 +64,11 @@ constexpr std::string_view kRotation =
          "Spawn an entity from components (scene-file form) and optionally a loaded asset. "
          "Returns the new entity id. A Joint is an entity of its own; joint_frame places it where "
          "its entities are now, instead of its anchor, axis and normal fields.",
+         ""},
+        {"prefab_spawn", Capability::SceneEdit, Handler::SpawnPrefab,
+         "Create the entities of a prefab, a cooked scene, moved and turned as a whole about its "
+         "origin. name and state replace the Name and ScriptState values of its first entity, "
+         "whose id is returned. The camera and environment of the scene are ignored.",
          ""},
         {"entity_remove", Capability::SceneEdit, Handler::Remove, "Remove an entity.", ""},
         {"camera_look_at", Capability::SceneEdit, Handler::LookAt,
@@ -115,8 +121,12 @@ constexpr std::string_view kRotation =
          ""},
         {"script_load", Capability::SceneEdit, Handler::LoadScript,
          "Load, hot-reload or (empty source) unload a Luau script that Script components name. "
-         "Each simulation tick calls its global tick(self) with the entity id, in entity order, "
-         "in a fresh sandbox: keep state in components (e.g. ScriptState.values). API: "
+         "It defines tick(self), event(self, event) or both. Each simulation tick runs it per "
+         "entity, in entity order, in a fresh sandbox: first event for each contact of the last "
+         "physics step ({kind='contact', and the fields of kagami.contacts}) and each message that "
+         "is due ({kind='message', name, value, from}), then tick. Keep state in components (e.g. "
+         "ScriptState.values). A Script.name that is a GUID names a cooked script, which this "
+         "tool can replace. API: "
          "kagami.get(id, component) -> table|nil, kagami.set(id, component, fields) for "
          "Transform (no dynamic/static body), Light, Spin, Animator, AudioSource, CharacterInput, "
          "ScriptState and the motor, motorTarget, motorLimit, frequency and damping of a Joint; "
@@ -129,12 +139,22 @@ constexpr std::string_view kRotation =
          "groundNormal, velocity, halfHeight, surface}|nil; kagami.impulse(id, impulse, point?); "
          "kagami.play_sound(guid, {gain, pitch, position, minDistance}?), without a position at "
          "the listener's ears; "
+         "kagami.send(id, name, {value, delay}?) queues a message for the next tick or delay "
+         "seconds later, a timer when id is self, and kagami.cancel(id, name) drops the pending "
+         "ones; kagami.spawn(guid, {position, rotation, name, state}?) -> id of the first entity "
+         "of a prefab, kagami.remove(id), kagami.teleport(id, {position, rotation}), "
+         "kagami.find(name) -> id|nil; these change the world when the handler returns; "
          "kagami.random() in [0,1); kagami.tick(); kagami.dt. No os/io/debug/print/math.random. "
          "A handler that errors or exceeds its instruction or memory budget is aborted and its "
          "writes for that tick are dropped (see script_errors).",
          ""},
         {"script_errors", Capability::Perception, Handler::ScriptErrors,
          "Recent script failures (tick, entity id, message), oldest first.", kNoArguments},
+        {"script_send", Capability::SceneEdit, Handler::SendMessage,
+         "Queue a message for the script of an entity: its event(self, event) gets "
+         "{kind='message', "
+         "name, value} at the next simulation tick, or delay seconds later.",
+         ""},
         {"sim_step", Capability::SceneEdit, Handler::Step,
          "Run 1-600 fixed simulation ticks (60 per second: scripts, physics, spin) now, for hosts "
          "whose simulation does not advance on its own, such as an offscreen viewer. Refused "
@@ -169,10 +189,22 @@ constexpr std::string_view kRotation =
                 R"("name":{{"type":"string","maxLength":63}},"asset":{{"type":"string","description":"Asset name from scene_describe; adds its Model"}},"components":{{"type":"object","additionalProperties":false,"properties":{{"Transform":"@Transform","Light":"@Light","Spin":"@Spin","RigidBody":"@RigidBody","Character":"@Character","Script":"@Script","ScriptState":"@ScriptState","ParticleEmitter":"@ParticleEmitter","Decal":"@Decal","Joint":"@Joint","Animator":"@Animator","AudioSource":"@AudioSource"}}}},"joint_frame":{{"type":"object","required":["anchor"],"additionalProperties":false,"description":"World space, meters; axis defaults to +Y","properties":{{"anchor":{0},"axis":{0},"normal":{0}}}}})",
                 point));
     }
+    if (name == "prefab_spawn") {
+        return object(
+            R"("prefab")",
+            std::format(
+                R"("prefab":{{"type":"string","description":"GUID or unique name from scene_describe"}},"position":{},{},"name":{{"type":"string","maxLength":63}},"state":{{"type":"array","items":{{"type":"number"}},"maxItems":8}})",
+                point, kRotation));
+    }
+    if (name == "script_send") {
+        return object(
+            R"("id","name")",
+            R"("id":{"type":["integer","string"],"description":"Entity id or unique name"},"name":{"type":"string","minLength":1,"maxLength":31},"value":{"type":"number","default":0},"delay":{"type":"number","minimum":0,"maximum":3600,"default":0,"description":"Seconds"})");
+    }
     if (name == "script_load") {
         return object(
             R"("name","source")",
-            R"("name":{"type":"string","pattern":"^[A-Za-z0-9_.-]{1,63}$"},"source":{"type":"string","maxLength":65536,"description":"Luau defining tick(self); empty unloads"})");
+            R"("name":{"type":"string","pattern":"^[A-Za-z0-9_.-]{1,63}$"},"source":{"type":"string","maxLength":65536,"description":"Luau defining tick(self) or event(self, event); empty unloads"})");
     }
     if (name == "camera_look_at") {
         return object(R"("target")", std::format(R"("position":{0},"target":{0})", point));

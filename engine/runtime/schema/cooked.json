@@ -2,7 +2,7 @@
   "module": "runtime",
   "name": "cooked",
   "namespace": "kagami::runtime::cooked",
-  "version": 15,
+  "version": 16,
   "doc": [
     "Fixed-size records of the cooked asset formats (docs/data_model.md §4). Files are",
     "little-endian: a FileHeader, then format-specific records written with the generated",
@@ -39,7 +39,8 @@
        {"name": "Collider", "doc": ".kcol"},
        {"name": "PhysicsMaterial", "doc": ".kphysmat"},
        {"name": "Animation", "doc": ".kanim (animation::AnimationSet)"},
-       {"name": "Sound", "doc": ".kaudio (audio::Sound)"}
+       {"name": "Sound", "doc": ".kaudio (audio::Sound)"},
+       {"name": "Script", "doc": ".luau (source text)"}
      ]},
     {"name": "AlphaMode", "doc": "glTF alphaMode.", "values": [
       {"name": "Opaque"}, {"name": "Mask", "doc": "Alpha-tested against alphaCutoff."},

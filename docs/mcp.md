@@ -35,9 +35,10 @@ described by hand. Dotted names (`txn.begin`) are accepted as aliases of the und
 
 | Tool | Capability | Purpose |
 | :--- | :--- | :--- |
-| `scene_describe`, `entity_get` | Perception | Entities in scene-file form, assets with bounds and clips, cooked sounds, camera, environment, world bounds |
+| `scene_describe`, `entity_get` | Perception | Entities in scene-file form, assets with bounds and clips, cooked sounds, prefabs and scripts, camera, environment, world bounds |
 | `txn_begin`, `txn_commit`, `txn_rollback` | SceneEdit | Transactions (§5) |
 | `entity_spawn`, `entity_remove` | SceneEdit | Spawn from scene-file components (`Transform`, `Light`, `Spin`, `RigidBody`, `Character`, `Joint`, `Script`, `ScriptState`, `ParticleEmitter`, `Decal`, `Animator`, `AudioSource`) and an optional asset; `joint_frame` places a joint by a world-space anchor |
+| `prefab_spawn` | SceneEdit | Create the entities of a cooked prefab at a place ([gameplay.md §4](./gameplay.md#4-prefabs-removal-and-teleports-g0)) |
 | `transform_set`, `light_set`, `rigid_body_set`, `character_set`, `character_input_set`, `joint_set`, `animator_set`, `audio_source_set`, `camera_set` | SceneEdit | Generated from the schema: overwrite only the given fields of `value`, keep the rest. `animator_set` and `audio_source_set` add the component when the entity has none, and take only clips of the entity's model and cooked sounds |
 | `camera_look_at` | SceneEdit | Aim the camera at a point |
 | `layout_place_on`, `layout_next_to`, `layout_row` | SceneEdit | Semantic layout (§3) |
@@ -46,6 +47,7 @@ described by hand. Dotted names (`txn.begin`) are accepted as aliases of the und
 | `audio_voices` | Perception | The sounds heard in the last frame: source, gain, loudness, offset from the listener, and what occlusion and the room make of them ([audio.md §6](./audio.md#6-runtime-scripting-and-mcp-p2)) |
 | `view_capture`, `view_pick` | Perception | Rendered views with luminance telemetry, and picks at absolute `double` positions |
 | `script_load` | SceneEdit | Load, hot-reload or unload a Luau script (data_model.md §7) |
+| `script_send` | SceneEdit | Send a message to the script of an entity, now or after a delay ([gameplay.md §3](./gameplay.md#3-events-and-timers-g0)) |
 | `ui_describe` | Perception | The live UI: nodes with kind, text, value, visibility and rectangle ([ui.md](./ui.md) §6.6) |
 | `ui_activate` | SceneEdit | Press a visible button, toggle or text field by node id; applies at the next tick; refused inside a transaction |
 | `script_errors` | Perception | Recent script failures |

@@ -1,13 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
+#include "physics_sync.hpp"
+#include "script_host.hpp"
+#include "validation.hpp"
+
 #include <kagami/platform/system.hpp>
-#include <kagami/runtime/collision_library.hpp>
 #include <kagami/runtime/cooked_collision.hpp>
+#include <kagami/runtime/scene_io.hpp>
+#include <kagami/runtime/simulation_library.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cstring>
 #include <format>
+#include <iterator>
 #include <optional>
+#include <ranges>
 #include <utility>
 
 namespace kagami::runtime {
@@ -22,7 +29,7 @@ namespace {
 
 } // namespace
 
-Result<CollisionLibrary> CollisionLibrary::open(std::filesystem::path directory) {
+Result<SimulationLibrary> SimulationLibrary::open(std::filesystem::path directory) {
     auto bytes = platform::readFile(directory / "manifest.bin");
     if (!bytes) {
         return std::unexpected(bytes.error());
@@ -31,22 +38,21 @@ Result<CollisionLibrary> CollisionLibrary::open(std::filesystem::path directory)
     if (!manifest) {
         return std::unexpected(manifest.error());
     }
-    CollisionLibrary library;
+    SimulationLibrary library;
     library.directory_ = std::move(directory);
     library.manifest_ = std::move(*manifest);
     return library;
 }
 
-Result<const cooked::ManifestEntry*> CollisionLibrary::find(const Guid& guid) const {
+Result<const cooked::ManifestEntry*> SimulationLibrary::find(const Guid& guid) const {
     const cooked::ManifestEntry* entry = manifest_.find(guid);
     if (entry == nullptr) {
-        return makeError(ErrorCode::NotFound,
-                         "collision asset not in the manifest: " + toString(guid));
+        return makeError(ErrorCode::NotFound, "asset not in the manifest: " + toString(guid));
     }
     return entry;
 }
 
-Result<const cooked::PhysicsMaterial*> CollisionLibrary::material(const Guid& guid) {
+Result<const cooked::PhysicsMaterial*> SimulationLibrary::material(const Guid& guid) {
     if (const auto it = materials_.find(guid); it != materials_.end()) {
         return &it->second;
     }
@@ -64,7 +70,7 @@ Result<const cooked::PhysicsMaterial*> CollisionLibrary::material(const Guid& gu
     return &materials_.emplace(guid, *material).first->second;
 }
 
-Result<const physics::Collider*> CollisionLibrary::collider(const Guid& guid) {
+Result<const physics::Collider*> SimulationLibrary::collider(const Guid& guid) {
     if (const physics::Collider* resident = findCollider(guid); resident != nullptr) {
         return resident;
     }
@@ -101,12 +107,84 @@ Result<const physics::Collider*> CollisionLibrary::collider(const Guid& guid) {
     return &colliders_.emplace(guid, std::move(*loaded)).first->second;
 }
 
-const physics::Collider* CollisionLibrary::findCollider(const Guid& guid) const noexcept {
+const physics::Collider* SimulationLibrary::findCollider(const Guid& guid) const noexcept {
     const auto it = colliders_.find(guid);
     return it != colliders_.end() ? &it->second : nullptr;
 }
 
-std::string_view CollisionLibrary::surfaceName(const Guid& guid) const noexcept {
+Result<const std::string*> SimulationLibrary::script(const Guid& guid) {
+    if (const auto it = scripts_.find(guid); it != scripts_.end()) {
+        return &it->second;
+    }
+    const auto entry = find(guid);
+    if (!entry) {
+        return std::unexpected(entry.error());
+    }
+    const auto bytes = readArtifact(directory_, **entry, cooked::AssetType::Script);
+    if (!bytes) {
+        return named(**entry, bytes.error());
+    }
+    std::string source(bytes->size(), '\0');
+    std::ranges::transform(*bytes, source.begin(),
+                           [](std::byte b) { return static_cast<char>(b); });
+    if (const auto valid = checkScript(source); !valid) {
+        return named(**entry, valid.error());
+    }
+    return &scripts_.emplace(guid, std::move(source)).first->second;
+}
+
+Result<const Registry*> SimulationLibrary::prefab(const Guid& guid) {
+    if (const auto it = prefabs_.find(guid); it != prefabs_.end()) {
+        return &it->second;
+    }
+    const auto entry = find(guid);
+    if (!entry) {
+        return std::unexpected(entry.error());
+    }
+    auto registry =
+        readArtifact(directory_, **entry, cooked::AssetType::Scene)
+            .and_then([](const std::vector<std::byte>& bytes) { return readCookedScene(bytes); });
+    if (!registry) {
+        return named(**entry, registry.error());
+    }
+    if (registry->size() == 0) {
+        return named(**entry, {.code = ErrorCode::InvalidArgument,
+                               .message = "a prefab needs at least one entity"});
+    }
+    if (const auto valid = validateLoaded(*registry); !valid) {
+        return named(**entry, valid.error());
+    }
+    for (const Entity entity : registry->entities()) {
+        if (const auto loaded = loadAssets(*registry, entity); !loaded) {
+            return named(**entry, loaded.error());
+        }
+        if (auto* transform = registry->get<Transform>(entity); transform != nullptr) {
+            *transform = *validated(*transform); // Normalizes the rotation.
+        }
+    }
+    return &prefabs_.emplace(guid, std::move(*registry)).first->second;
+}
+
+Result<void> SimulationLibrary::loadAssets(const Registry& prefab, Entity entity) {
+    const auto* body = prefab.get<RigidBody>(entity);
+    if ((body != nullptr || prefab.get<Character>(entity) != nullptr) &&
+        prefab.get<Transform>(entity) == nullptr) {
+        return makeError(ErrorCode::InvalidArgument, "physics entities need a Transform");
+    }
+    if (body != nullptr) {
+        if (auto loaded = loadRigidBody(this, *body); !loaded) {
+            return loaded;
+        }
+    }
+    const auto* named = prefab.get<Script>(entity);
+    const std::optional<Guid> asset = named != nullptr ? scriptAsset(*named) : std::nullopt;
+    if (!asset) {
+        return {};
+    }
+    return script(*asset).transform([](const std::string*) {});
+}
+
+std::string_view SimulationLibrary::surfaceName(const Guid& guid) const noexcept {
     const auto it = materials_.find(guid);
     if (it == materials_.end()) {
         return {};
@@ -116,8 +194,8 @@ std::string_view CollisionLibrary::surfaceName(const Guid& guid) const noexcept 
 }
 
 std::vector<AssetVersion>
-CollisionLibrary::versions(const Registry& registry,
-                           std::span<const physics::ContactEvent> contacts) const {
+SimulationLibrary::versions(const Registry& registry,
+                            std::span<const physics::ContactEvent> contacts) const {
     std::vector<Guid> guids;
     for (const physics::ContactEvent& event : contacts) {
         guids.push_back(event.materialA);
@@ -136,6 +214,11 @@ CollisionLibrary::versions(const Registry& registry,
             }
         }
     }
+    const auto resident = [&guids](const auto& assets) {
+        std::ranges::copy(std::views::keys(assets), std::back_inserter(guids));
+    };
+    resident(prefabs_);
+    resident(scripts_);
     std::ranges::sort(guids);
     guids.erase(std::ranges::unique(guids).begin(), guids.end());
     std::vector<AssetVersion> out;
@@ -148,7 +231,7 @@ CollisionLibrary::versions(const Registry& registry,
     return out;
 }
 
-Result<void> CollisionLibrary::check(std::span<const AssetVersion> versions) const {
+Result<void> SimulationLibrary::check(std::span<const AssetVersion> versions) const {
     for (const AssetVersion& version : versions) {
         const auto entry = find(version.guid);
         if (!entry) {
@@ -156,7 +239,7 @@ Result<void> CollisionLibrary::check(std::span<const AssetVersion> versions) con
         }
         if (Manifest::hashOf(**entry) != version.hash) {
             return makeError(ErrorCode::InvalidArgument,
-                             std::format("collision asset {} ({}) changed since the snapshot",
+                             std::format("asset {} ({}) changed since the snapshot",
                                          toString(version.guid), Manifest::nameOf(**entry)));
         }
     }

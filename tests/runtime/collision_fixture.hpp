@@ -4,22 +4,21 @@
 // A cook output that holds colliders and physics materials, written without the cooker. Aborts when
 // it cannot be written.
 
-#include <kagami/core/assert.hpp>
-#include <kagami/core/hash.hpp>
-#include <kagami/physics/collider.hpp>
-#include <kagami/platform/system.hpp>
-#include <kagami/runtime/collision_library.hpp>
-#include <kagami/runtime/cooked_collision.hpp>
-#include <kagami/runtime/manifest.hpp>
+#include "cook_output.hpp"
 
-#include <algorithm>
+#include <kagami/core/assert.hpp>
+#include <kagami/physics/collider.hpp>
+#include <kagami/runtime/cooked_collision.hpp>
+#include <kagami/runtime/scene_io.hpp>
+#include <kagami/runtime/simulation_library.hpp>
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <format>
 #include <memory>
 #include <span>
-#include <string>
 #include <utility>
 #include <vector>
 
@@ -33,13 +32,14 @@ inline constexpr Guid kRubber{.high = 2,
 inline constexpr Guid kIceSheet{.high = 1, .low = 3};  ///< kSheet with kIce in its slot.
 inline constexpr Guid kDangling{.high = 1, .low = 4};  ///< A hull whose material is missing.
 inline constexpr Guid kDumbbell{.high = 1, .low = 5};  ///< Two unit cubes, 1 m apart, along X.
+inline constexpr Guid kCrates{.high = 3, .low = 1};    ///< A prefab: two crates on a hinge.
 inline constexpr Guid kNoPhysics{.high = 9, .low = 9}; ///< Not in the manifest.
 
 class CollisionAssets {
 public:
     /// Writes the assets above into `directory`; `iceFriction` changes the content of kIce.
     explicit CollisionAssets(std::filesystem::path directory, float iceFriction = 0.0F)
-        : directory_(std::move(directory)) {
+        : output_(std::move(directory)) {
         using runtime::cooked::AssetType;
         const std::vector<std::byte> hull = hullStream();
         const std::vector<std::byte> sheet = sheetStream();
@@ -49,27 +49,27 @@ public:
                 {.friction = friction, .restitution = restitution, .surface = surface});
         };
         // In GUID order.
-        add(kHull, AssetType::Collider,
-            runtime::writeCookedCollider({.materials = {Guid{}}, .stream = hull}));
-        add(kSheet, AssetType::Collider,
-            runtime::writeCookedCollider({.materials = {Guid{}}, .stream = sheet}));
-        add(kIceSheet, AssetType::Collider,
-            runtime::writeCookedCollider({.materials = {kIce}, .stream = sheet}), kIce);
-        add(kDangling, AssetType::Collider,
-            runtime::writeCookedCollider({.materials = {kNoPhysics}, .stream = hull}));
-        add(kDumbbell, AssetType::Collider,
+        output_.add(kHull, AssetType::Collider,
+                    runtime::writeCookedCollider({.materials = {Guid{}}, .stream = hull}));
+        output_.add(kSheet, AssetType::Collider,
+                    runtime::writeCookedCollider({.materials = {Guid{}}, .stream = sheet}));
+        output_.add(kIceSheet, AssetType::Collider,
+                    runtime::writeCookedCollider({.materials = {kIce}, .stream = sheet}), kIce);
+        output_.add(kDangling, AssetType::Collider,
+                    runtime::writeCookedCollider({.materials = {kNoPhysics}, .stream = hull}));
+        output_.add(
+            kDumbbell, AssetType::Collider,
             runtime::writeCookedCollider({.materials = {kRubber}, .stream = dumbbellStream()}),
             kRubber);
-        add(kIce, AssetType::PhysicsMaterial, material(iceFriction, 0.0F, {"ice"}));
-        add(kRubber, AssetType::PhysicsMaterial, material(1.0F, 0.5F, {"rubber"}));
-        write("manifest.bin", runtime::writeManifest(manifest_));
+        output_.add(kIce, AssetType::PhysicsMaterial, material(iceFriction, 0.0F, {"ice"}));
+        output_.add(kRubber, AssetType::PhysicsMaterial, material(1.0F, 0.5F, {"rubber"}));
+        output_.add(kCrates, AssetType::Scene, crates());
+        output_.finish();
     }
 
     /// Worlds keep a pointer to the library, so it gets a stable address.
-    [[nodiscard]] std::unique_ptr<runtime::CollisionLibrary> open() const {
-        auto library = runtime::CollisionLibrary::open(directory_);
-        KAGAMI_ASSERT(library.has_value(), "fixture library does not open");
-        return std::make_unique<runtime::CollisionLibrary>(std::move(*library));
+    [[nodiscard]] std::unique_ptr<runtime::SimulationLibrary> open() const {
+        return output_.open();
     }
 
 private:
@@ -81,6 +81,21 @@ private:
                                   (i & 4U) != 0 ? 0.5F : -0.5F});
         }
         return box;
+    }
+
+    static std::vector<std::byte> crates() {
+        const auto scene = runtime::parseSceneJson(std::format(
+            R"({{"schema_version": {}, "entities": [
+                {{"id": 1, "components": {{"Name": {{"value": "crate"}}, "ScriptState": {{}}, "Transform": {{}},
+                    "RigidBody": {{"motion": "Dynamic", "halfExtents": [0.3, 0.3, 0.3]}}}}}},
+                {{"id": 2, "components": {{"Name": {{"value": "partner"}}, "Transform": {{"position": [0.7, 0, 0]}},
+                    "RigidBody": {{"motion": "Dynamic", "halfExtents": [0.3, 0.3, 0.3]}}}}}},
+                {{"id": 3, "components": {{"Joint": {{"a": 1, "b": 2, "kind": "Hinge",
+                    "anchorA": [0.35, 0, 0], "anchorB": [-0.35, 0, 0], "axisA": [0, 1, 0],
+                    "normalA": [1, 0, 0], "axisB": [0, 1, 0], "normalB": [1, 0, 0]}}}}}}]}})",
+            runtime::kSchemaVersion));
+        KAGAMI_ASSERT(scene.has_value(), "fixture prefab does not parse");
+        return runtime::writeCookedScene(*scene);
     }
 
     static std::vector<std::byte> dumbbellStream() {
@@ -109,32 +124,7 @@ private:
         return std::move(cooked->stream);
     }
 
-    void add(const Guid& guid, runtime::cooked::AssetType type, std::span<const std::byte> bytes,
-             const Guid& dependency = {}) {
-        const Hash128 hash = hash128(bytes);
-        runtime::cooked::ManifestEntry entry{
-            .guid = guid,
-            .type = type,
-            .dependencyOffset = static_cast<std::uint32_t>(manifest_.dependencies.size()),
-            .contentHash = {hash.high, hash.low},
-            .size = bytes.size()};
-        if (!dependency.isNull()) {
-            entry.dependencyCount = 1;
-            manifest_.dependencies.push_back(dependency);
-        }
-        const std::string path = toString(guid) + ".bin";
-        std::ranges::copy(path, entry.path.begin());
-        manifest_.entries.push_back(entry);
-        write(path, bytes);
-    }
-
-    void write(const std::string& name, std::span<const std::byte> bytes) const {
-        KAGAMI_ASSERT(platform::writeFileAtomic(directory_ / name, bytes).has_value(),
-                      "fixture asset cannot be written");
-    }
-
-    std::filesystem::path directory_;
-    runtime::Manifest manifest_;
+    CookOutput output_;
 };
 
 } // namespace kagami::test

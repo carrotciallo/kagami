@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
+#include "commands.hpp"
 #include "physics_sync.hpp"
 #include "script_host.hpp"
+#include "structure.hpp"
 #include "validation.hpp"
 
 #include <kagami/core/assert.hpp>
@@ -20,8 +22,6 @@
 namespace kagami::runtime {
 namespace {
 
-// --- Validation (the command boundary; MCP input arrives here) --------------------------------
-
 [[nodiscard]] Quat nlerp(const Quat& a, Quat b, float t) noexcept {
     // Equal ends return exactly: the blend and renormalization would move the last bits with `t`,
     // and the renderer keys lighting history on a light's bytes.
@@ -36,302 +36,19 @@ namespace {
                           (a.w * s) + (b.w * t)});
 }
 
-constexpr std::size_t kMaxNameBytes = sizeof(Name::value) - 1;
-
-[[nodiscard]] Result<void> validatePhysics(const Registry& registry, const EntityPhysics& physics,
-                                           const SpawnEntity& c) {
-    if (c.joint) {
-        if (auto valid = validateNewJoint(registry, *c.joint); !valid) {
-            return valid;
-        }
-    }
-    if (!c.rigidBody && !c.character) {
-        return {};
-    }
-    if (c.rigidBody && c.character) {
-        return makeError(ErrorCode::InvalidArgument, std::string(kBodyOrCharacter));
-    }
-    if (c.rigidBody) {
-        if (auto valid = loadRigidBody(physics, *c.rigidBody); !valid) {
-            return valid;
-        }
-    }
-    if (c.character) {
-        if (auto valid = validateCharacter(*c.character); !valid) {
-            return valid;
-        }
-    }
-    return validateRoom(physics, c.character.has_value());
-}
-
-[[nodiscard]] Result<void> validateScripting(const SpawnEntity& c) {
-    if (c.script && !validScriptName(std::string_view(c.script->name.data(),
-                                                      strnlen(c.script->name.data(), 64)))) {
-        return makeError(ErrorCode::InvalidArgument,
-                         "script names are 1-63 bytes of [A-Za-z0-9_.-]");
-    }
-    if (c.scriptState &&
-        !std::ranges::all_of(c.scriptState->values, [](double v) { return std::isfinite(v); })) {
-        return makeError(ErrorCode::InvalidArgument, "ScriptState values must be finite");
+/// The pending messages of a snapshot from outside.
+[[nodiscard]] Result<void> validateMessages(const Snapshot& snapshot) {
+    const std::vector<Message>& messages = snapshot.messages;
+    const bool ordered = std::ranges::is_sorted(messages, {}, &Message::tick) &&
+                         (messages.empty() || messages.front().tick >= snapshot.tick);
+    if (!ordered || messages.size() > kMaxMessages ||
+        !std::ranges::all_of(messages, [&](const Message& message) {
+            return validateMessage(message).has_value() &&
+                   snapshot.registry.get<Script>(message.to) != nullptr;
+        })) {
+        return makeError(ErrorCode::InvalidArgument, "snapshot messages are malformed");
     }
     return {};
-}
-
-/// `validate(*component)` when there is one.
-template <typename T, typename F>
-[[nodiscard]] Result<void> validateOptional(const std::optional<T>& component, F&& validate) {
-    return component ? std::forward<F>(validate)(*component) : Result<void>{};
-}
-
-/// The optional components of a spawn, before the registry changes.
-[[nodiscard]] Result<void> validateComponents(const Registry& registry, const SpawnEntity& c) {
-    if (c.light) {
-        if (auto valid = validateLight(*c.light); !valid) {
-            return valid;
-        }
-        if (auto valid = validateSun(registry, Entity{}, *c.light); !valid) {
-            return valid;
-        }
-    }
-    if (auto valid = validateScripting(c); !valid) {
-        return valid;
-    }
-    if (c.spin) {
-        if (auto valid = validateSpin(*c.spin); !valid) {
-            return valid;
-        }
-        if (auto valid = validateSpinBody(c.rigidBody ? &*c.rigidBody : nullptr,
-                                          c.character ? &*c.character : nullptr);
-            !valid) {
-            return valid;
-        }
-    }
-    if (c.animator) {
-        if (auto valid = validated(*c.animator, nullptr); !valid) {
-            return std::unexpected(valid.error());
-        }
-    }
-    return validateOptional(c.audioSource, validateAudioSource)
-        .and_then([&] { return validateOptional(c.particleEmitter, validateParticleEmitter); })
-        .and_then([&] {
-            return validateOptional(
-                c.decal, [&](const Decal& decal) { return validateNewDecal(registry, decal); });
-        });
-}
-
-[[nodiscard]] Result<CommandResult> run(Registry& registry, EntityPhysics& physics,
-                                        const SpawnEntity& c) {
-    auto transform = validated(c.transform);
-    if (!transform) {
-        return std::unexpected(transform.error());
-    }
-    if (c.name.size() > kMaxNameBytes) {
-        return makeError(ErrorCode::InvalidArgument, "entity names hold at most 63 bytes");
-    }
-    // A Name is a NUL-padded 64-byte buffer and nameOf() reads it with strnlen, so an embedded NUL
-    // would silently truncate the name rather than being rejected. This is the boundary where
-    // caller text enters that buffer, so it is checked here once.
-    if (c.name.contains('\0')) {
-        return makeError(ErrorCode::InvalidArgument, "entity names cannot contain NUL");
-    }
-    if (auto valid = validateComponents(registry, c); !valid) {
-        return std::unexpected(valid.error());
-    }
-    // Everything is validated before the registry changes: a failed command leaves no trace.
-    if (auto valid = validatePhysics(registry, physics, c); !valid) {
-        return std::unexpected(valid.error());
-    }
-    const Entity entity = registry.create(componentMask<Name, Transform, PreviousTransform>());
-    std::memcpy(registry.get<Name>(entity)->value.data(), c.name.data(), c.name.size());
-    *registry.get<Transform>(entity) = *transform;
-    *registry.get<PreviousTransform>(entity) = PreviousTransform{.value = *transform};
-    if (c.model) {
-        registry.set(entity, Model{.asset = *c.model});
-    }
-    if (c.light) {
-        registry.set(entity, *c.light);
-    }
-    if (c.spin) {
-        registry.set(entity, *c.spin);
-    }
-    if (c.script) {
-        registry.set(entity, *c.script);
-    }
-    if (c.scriptState) {
-        registry.set(entity, *c.scriptState);
-    }
-    if (c.particleEmitter) {
-        registry.set(entity, *c.particleEmitter);
-    }
-    if (c.animator) {
-        Animator animator = *c.animator;
-        animator.previousTime = animator.time;
-        registry.set(entity, animator);
-    }
-    if (c.audioSource) {
-        registry.set(entity, *c.audioSource);
-    }
-    if (c.decal) {
-        registry.set(entity, *c.decal);
-    }
-    if (c.rigidBody) {
-        registry.set(entity, *c.rigidBody);
-        addBody(physics, entity, *c.rigidBody, *transform);
-    }
-    if (c.character) {
-        registry.set(entity, *c.character);
-        addCharacter(physics, entity, *c.character, *transform);
-    }
-    if (c.joint) {
-        registry.set(entity, *c.joint);
-        syncJoint(physics, registry, entity);
-    }
-    return CommandResult{.entity = entity};
-}
-
-[[nodiscard]] Result<CommandResult> run(Registry& registry, EntityPhysics& physics,
-                                        const RemoveEntity& c) {
-    if (!registry.alive(c.entity)) {
-        return makeError(ErrorCode::NotFound, "no entity with that id");
-    }
-    removePhysics(physics, registry, c.entity);
-    detachJoints(registry, c.entity);
-    registry.destroy(c.entity);
-    return CommandResult{.entity = c.entity};
-}
-
-[[nodiscard]] Result<CommandResult> run(Registry& registry, EntityPhysics& physics,
-                                        const SetTransform& c) {
-    auto* current = registry.get<Transform>(c.entity);
-    if (current == nullptr) {
-        return makeError(ErrorCode::NotFound, "no placed entity with that id");
-    }
-    auto transform = validated(c.transform);
-    if (!transform) {
-        return std::unexpected(transform.error());
-    }
-    // A teleport: no interpolation from the old placement.
-    *current = *transform;
-    registry.set(c.entity, PreviousTransform{.value = *transform});
-    teleportPhysics(physics, registry, c.entity, *transform);
-    return CommandResult{.entity = c.entity};
-}
-
-[[nodiscard]] Result<CommandResult> run(Registry& registry, EntityPhysics& /*physics*/,
-                                        const SetLight& c) {
-    auto* current = registry.get<Light>(c.entity);
-    if (current == nullptr) {
-        return makeError(ErrorCode::NotFound, "no light entity with that id");
-    }
-    if (auto valid = validateLight(c.light); !valid) {
-        return std::unexpected(valid.error());
-    }
-    if (auto valid = validateSun(registry, c.entity, c.light); !valid) {
-        return std::unexpected(valid.error());
-    }
-    *current = c.light;
-    return CommandResult{.entity = c.entity};
-}
-
-[[nodiscard]] Result<CommandResult> run(Registry& registry, EntityPhysics& /*physics*/,
-                                        const SetCamera& c) {
-    auto placement =
-        validated(Transform{.position = c.camera.position, .rotation = c.camera.rotation});
-    if (!placement) {
-        return std::unexpected(placement.error());
-    }
-    if (auto valid = validateCamera(c.camera); !valid) {
-        return std::unexpected(valid.error());
-    }
-    auto& camera = registry.resource<Camera>();
-    camera = c.camera;
-    camera.rotation = placement->rotation;
-    return CommandResult{};
-}
-
-[[nodiscard]] Result<CommandResult> run(Registry& registry, EntityPhysics& physics,
-                                        const SetRigidBody& c) {
-    auto* current = registry.get<RigidBody>(c.entity);
-    if (current == nullptr) {
-        return makeError(ErrorCode::NotFound, "no rigid body entity with that id");
-    }
-    if (auto valid = loadRigidBody(physics, c.body); !valid) {
-        return std::unexpected(valid.error());
-    }
-    if (registry.get<Spin>(c.entity) != nullptr) {
-        if (auto valid = validateSpinBody(&c.body, nullptr); !valid) {
-            return std::unexpected(valid.error());
-        }
-    }
-    *current = c.body;
-    replaceBody(physics, c.entity, c.body);
-    syncJointsOf(physics, registry, c.entity);
-    return CommandResult{.entity = c.entity};
-}
-
-[[nodiscard]] Result<CommandResult> run(Registry& registry, EntityPhysics& /*physics*/,
-                                        const SetCharacterInput& c) {
-    if (registry.get<Character>(c.entity) == nullptr) {
-        return makeError(ErrorCode::NotFound, "no character entity with that id");
-    }
-    if (auto valid = validateCharacterInput(c.input); !valid) {
-        return std::unexpected(valid.error());
-    }
-    registry.set(c.entity, c.input);
-    return CommandResult{.entity = c.entity};
-}
-
-[[nodiscard]] Result<CommandResult> run(Registry& registry, EntityPhysics& physics,
-                                        const SetJoint& c) {
-    auto* current = registry.get<Joint>(c.entity);
-    if (current == nullptr) {
-        return makeError(ErrorCode::NotFound, "no joint entity with that id");
-    }
-    if (auto valid = validateNewJoint(registry, c.joint); !valid) {
-        return std::unexpected(valid.error());
-    }
-    *current = c.joint;
-    syncJoint(physics, registry, c.entity);
-    return CommandResult{.entity = c.entity};
-}
-
-[[nodiscard]] Result<CommandResult> run(Registry& registry, EntityPhysics& physics,
-                                        const SetCharacter& c) {
-    auto* current = registry.get<Character>(c.entity);
-    if (current == nullptr) {
-        return makeError(ErrorCode::NotFound, "no character entity with that id");
-    }
-    if (auto valid = validateCharacter(c.character); !valid) {
-        return std::unexpected(valid.error());
-    }
-    *current = c.character;
-    replaceCharacter(physics, c.entity, c.character);
-    return CommandResult{.entity = c.entity};
-}
-
-[[nodiscard]] Result<CommandResult> run(Registry& registry, EntityPhysics& /*physics*/,
-                                        const SetAnimator& c) {
-    if (!registry.alive(c.entity)) {
-        return makeError(ErrorCode::NotFound, "no entity with that id");
-    }
-    const auto animator = validated(c.animator, registry.get<Animator>(c.entity));
-    if (!animator) {
-        return std::unexpected(animator.error());
-    }
-    registry.set(c.entity, *animator);
-    return CommandResult{.entity = c.entity};
-}
-
-[[nodiscard]] Result<CommandResult> run(Registry& registry, EntityPhysics& /*physics*/,
-                                        const SetAudioSource& c) {
-    if (!registry.alive(c.entity)) {
-        return makeError(ErrorCode::NotFound, "no entity with that id");
-    }
-    if (auto valid = validateAudioSource(c.source); !valid) {
-        return std::unexpected(valid.error());
-    }
-    registry.set(c.entity, c.source);
-    return CommandResult{.entity = c.entity};
 }
 
 /// history (PreviousTransform <- Transform), spin (Transform rotation += rate * dt), animate
@@ -420,7 +137,7 @@ World::World(Registry registry, std::vector<ScriptSource> scripts, EntityPhysics
     host_->load(scripts_);
 }
 
-Result<World> World::create(Registry initial, JobSystem* jobs, CollisionLibrary* collision) {
+Result<World> World::create(Registry initial, JobSystem* jobs, SimulationLibrary* library) {
     if (auto loaded = validateLoaded(initial); !loaded) {
         return std::unexpected(loaded.error());
     }
@@ -443,18 +160,21 @@ Result<World> World::create(Registry initial, JobSystem* jobs, CollisionLibrary*
         }
         initial.set(entity, PreviousTransform{.value = *transform});
     }
-    auto physics = createPhysics(jobs, collision);
+    auto physics = createPhysics(jobs, library);
     if (!physics) {
         return std::unexpected(physics.error());
     }
     if (auto built = rebuildPhysics(*physics, initial); !built) {
         return std::unexpected(built.error());
     }
-    return World(std::move(initial), {}, std::move(*physics), jobs);
+    World world(std::move(initial), {}, std::move(*physics), jobs);
+    if (auto loaded = world.host_->loadAssets(world.scripts_, library, world.registry_); !loaded) {
+        return std::unexpected(loaded.error());
+    }
+    return world;
 }
 
-Result<World> World::create(const Snapshot& snapshot, JobSystem* jobs,
-                            CollisionLibrary* collision) {
+Result<World> World::create(const Snapshot& snapshot, JobSystem* jobs, SimulationLibrary* library) {
     for (std::size_t i = 0; i < snapshot.scripts.size(); ++i) {
         const ScriptSource& script = snapshot.scripts[i];
         if (!validScriptName(script.name) || script.source.size() > kMaxScriptBytes ||
@@ -471,17 +191,20 @@ Result<World> World::create(const Snapshot& snapshot, JobSystem* jobs,
     if (auto loaded = validateLoaded(snapshot.registry); !loaded) {
         return std::unexpected(loaded.error());
     }
-    auto physics = createPhysics(jobs, collision);
+    if (auto valid = validateMessages(snapshot); !valid) {
+        return std::unexpected(valid.error());
+    }
+    auto physics = createPhysics(jobs, library);
     if (!physics) {
         return std::unexpected(physics.error());
     }
     if (!snapshot.assets.empty()) {
-        if (collision == nullptr) {
+        if (library == nullptr) {
             return makeError(ErrorCode::InvalidArgument,
                              "the snapshot uses cooked colliders or physics materials and needs a "
-                             "collision library");
+                             "simulation library");
         }
-        if (auto same = collision->check(snapshot.assets); !same) {
+        if (auto same = library->check(snapshot.assets); !same) {
             return std::unexpected(same.error());
         }
     }
@@ -492,6 +215,7 @@ Result<World> World::create(const Snapshot& snapshot, JobSystem* jobs,
     world.tickIndex_ = snapshot.tick;
     world.soundEvents_ = {SoundRewind{.tick = snapshot.tick}};
     world.actions_ = snapshot.actions;
+    world.messages_ = snapshot.messages;
     world.transactions_ = snapshot.transactions;
     return world;
 }
@@ -502,11 +226,12 @@ Snapshot World::snapshot() const {
     return Snapshot{.registry = registry_,
                     .scripts = scripts_,
                     .physics = physics.take(),
-                    .assets = physics_.collision != nullptr
-                                  ? physics_.collision->versions(registry_, contacts())
+                    .assets = physics_.library != nullptr
+                                  ? physics_.library->versions(registry_, contacts())
                                   : std::vector<AssetVersion>{},
                     .tick = tickIndex_,
                     .actions = actions_,
+                    .messages = messages_,
                     .transactions = transactions_};
 }
 
@@ -520,7 +245,56 @@ std::uint64_t World::stateHash() const {
     }
     savePhysics(physics_, state);
     write(state, actions_);
+    state.u64(messages_.size());
+    for (const Message& message : messages_) {
+        write(state, message);
+    }
     return hash64(state.view());
+}
+
+ScriptWorld World::scriptWorld() noexcept {
+    return {.registry = &registry_,
+            .physics = &physics_,
+            .scripts = &scripts_,
+            .messages = &messages_,
+            .sounds = &soundEvents_,
+            .tick = tickIndex_};
+}
+
+Result<CommandResult> World::spawn(const SpawnPrefab& command) {
+    if (physics_.library == nullptr) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "this world has no simulation library for prefabs");
+    }
+    const auto prefab = physics_.library->prefab(command.prefab);
+    if (!prefab) {
+        return std::unexpected(prefab.error());
+    }
+    return validateSpawn(registry_, physics_, **prefab, command)
+        .and_then([&] { return host_->loadAssets(scripts_, physics_.library, **prefab); })
+        .transform([&] {
+            return CommandResult{.entity = spawnPrefab(registry_, physics_, **prefab, command)};
+        });
+}
+
+Result<CommandResult> World::send(const SendMessage& command) {
+    if (registry_.get<Script>(command.entity) == nullptr) {
+        return makeError(ErrorCode::NotFound, "no entity with that id and a Script");
+    }
+    if (messages_.size() >= kMaxMessages) {
+        return makeError(ErrorCode::OutOfMemory,
+                         std::format("a world holds at most {} messages", kMaxMessages));
+    }
+    Message message{.to = command.entity, .name = command.name, .value = command.value};
+    if (auto valid = validateMessage(message); !valid) {
+        return std::unexpected(valid.error());
+    }
+    // The next tick is the first that starts now or later.
+    return delayTicks(command.delay).transform([&](std::uint64_t ticks) {
+        message.tick = tickIndex_ + ticks;
+        queueMessage(messages_, std::move(message));
+        return CommandResult{.entity = command.entity};
+    });
 }
 
 Result<CommandResult> World::execute(const Command& command) {
@@ -534,15 +308,32 @@ Result<CommandResult> World::execute(const Command& command) {
                 return CommandResult{};
             } else if constexpr (std::is_same_v<C, SetScript>) {
                 return setScript(c);
+            } else if constexpr (std::is_same_v<C, RemoveEntity>) {
+                if (!registry_.alive(c.entity)) {
+                    return makeError(ErrorCode::NotFound, "no entity with that id");
+                }
+                removeEntity(registry_, physics_, messages_, c.entity);
+                return CommandResult{.entity = c.entity};
+            } else if constexpr (std::is_same_v<C, SpawnEntity>) {
+                return runCommand(registry_, physics_, c)
+                    .and_then([&](const CommandResult& spawned) {
+                        return host_->loadAssets(scripts_, physics_.library, registry_)
+                            .transform([&] { return spawned; });
+                    });
+            } else if constexpr (std::is_same_v<C, SpawnPrefab>) {
+                return spawn(c);
+            } else if constexpr (std::is_same_v<C, SendMessage>) {
+                return send(c);
             } else if constexpr (std::is_same_v<C, SetUiValue>) {
                 return ScriptHost::writeUiValue(registry_, physics_, c).transform([&] {
                     return CommandResult{.entity = c.entity};
                 });
             } else if constexpr (std::is_same_v<C, CallUiScript>) {
-                return host_->invoke(registry_, physics_, tickIndex_, c, soundEvents_)
-                    .transform([&] { return CommandResult{.entity = c.entity}; });
+                return host_->invoke(scriptWorld(), c).transform([&] {
+                    return CommandResult{.entity = c.entity};
+                });
             } else {
-                return run(registry_, physics_, c);
+                return runCommand(registry_, physics_, c);
             }
         },
         command);
@@ -598,6 +389,7 @@ Result<void> World::rollback() {
     scripts_ = std::move(snapshot_->scripts);
     host_->load(scripts_);
     actions_ = snapshot_->actions;
+    messages_ = std::move(snapshot_->messages);
     const bool restored = restorePhysics(physics_, registry_, snapshot_->physics).has_value();
     KAGAMI_ASSERT(restored, "rollback snapshot does not match its world");
     std::erase_if(soundEvents_, [&](const SoundEvent& event) {
@@ -625,7 +417,7 @@ void World::tick() {
     KAGAMI_ASSERT(!snapshot_, "tick() called while a transaction is open");
     constexpr float kTickSeconds = 1.0F / static_cast<float>(kTicksPerSecond);
     schedule_.run(registry_, jobs_, kTickSeconds);
-    host_->run(registry_, physics_, tickIndex_, scriptErrors_, soundEvents_);
+    host_->run(scriptWorld(), scriptErrors_);
     stepPhysics(physics_, registry_, kTickSeconds, moves_);
     ++tickIndex_;
 }
@@ -654,8 +446,8 @@ Transform World::renderTransform(Entity entity) const {
 Result<std::vector<std::uint64_t>> World::replay(const Snapshot& start,
                                                  const std::vector<JournalEntry>& journal,
                                                  std::uint64_t ticks, JobSystem* jobs,
-                                                 CollisionLibrary* collision) {
-    auto world = create(start, jobs, collision);
+                                                 SimulationLibrary* library) {
+    auto world = create(start, jobs, library);
     if (!world) {
         return std::unexpected(world.error());
     }

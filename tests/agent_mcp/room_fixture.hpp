@@ -20,11 +20,11 @@ struct Room {
     runtime::AssetLibrary assets;
     Session session;
 
-    explicit Room(Policy policy = {}, runtime::CollisionLibrary* collision = nullptr)
+    explicit Room(Policy policy = {}, runtime::SimulationLibrary* collision = nullptr)
         : world(make(collision)), session({.world = &world, .assets = &assets}, std::move(policy)) {
     }
 
-    static runtime::World make(runtime::CollisionLibrary* collision) {
+    static runtime::World make(runtime::SimulationLibrary* collision) {
         auto world = runtime::World::create(runtime::Registry{}, nullptr, collision);
         REQUIRE(world.has_value());
         return std::move(*world);

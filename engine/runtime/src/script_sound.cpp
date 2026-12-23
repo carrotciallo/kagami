@@ -18,16 +18,7 @@ constexpr std::size_t kMaxSounds = 16;
 
 /// The options {gain, pitch, position, minDistance} at `index`.
 void readOptions(lua_State* state, int index, SoundStart& sound) {
-    if (!lua_istable(state, index)) {
-        luaL_error(state, "sound options are a table");
-    }
-    lua_pushnil(state);
-    while (lua_next(state, index) != 0) {
-        std::size_t length = 0;
-        const char* text =
-            lua_type(state, -2) == LUA_TSTRING ? lua_tolstring(state, -2, &length) : "";
-        const std::string_view key(text, length);
-        const int value = lua_absindex(state, -1);
+    readMembers(state, index, "sound options are a table", [&](std::string_view key, int value) {
         if (key == "gain") {
             sound.gain = static_cast<float>(luaL_checknumber(state, value));
         } else if (key == "pitch") {
@@ -39,8 +30,7 @@ void readOptions(lua_State* state, int index, SoundStart& sound) {
         } else {
             luaL_error(state, "a sound has gain, pitch, position and minDistance");
         }
-        lua_pop(state, 1);
-    }
+    });
 }
 
 } // namespace
@@ -52,7 +42,7 @@ int ScriptHost::luaPlaySound(lua_State* state) {
     if (!guid) {
         luaL_error(state, "a sound is named by its GUID");
     }
-    SoundStart sound{.tick = host.tick_, .sound = *guid};
+    SoundStart sound{.tick = host.world_->tick, .sound = *guid};
     if (!lua_isnoneornil(state, 2)) {
         readOptions(state, 2, sound);
     }

@@ -26,7 +26,7 @@
 namespace kagami::runtime {
 
 /// Schema version for runtime records.
-inline constexpr std::uint32_t kSchemaVersion = 18U;
+inline constexpr std::uint32_t kSchemaVersion = 19U;
 
 /// Light::kind; lights emit along their local -Z, rect lights span local X/Y.
 // NOLINTNEXTLINE(performance-enum-size): schema enums are 4-byte fields
@@ -160,18 +160,24 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] Transform& 
 /// Transform before the latest simulation tick (render interpolation, Charter §6.2).
 struct PreviousTransform {
     Transform value{};
+    std::uint32_t teleports{0U}; ///< How often the entity was placed without interpolation; the renderer then drops its motion.
+    std::uint32_t padding{};
 };
 
 static_assert(std::is_trivially_copyable_v<PreviousTransform> && std::is_standard_layout_v<PreviousTransform>);
-static_assert(sizeof(PreviousTransform) == 56 && alignof(PreviousTransform) == 8);
+static_assert(sizeof(PreviousTransform) == 64 && alignof(PreviousTransform) == 8);
 static_assert(offsetof(PreviousTransform, value) == 0);
+static_assert(offsetof(PreviousTransform, teleports) == 56);
+static_assert(offsetof(PreviousTransform, padding) == 60);
 
 inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const PreviousTransform& value) {
     write(out, value.value);
+    out.u32(value.teleports);
 }
 
 inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] PreviousTransform& value) {
     read(in, value.value);
+    value.teleports = in.u32();
 }
 
 /// Renders a cooked model asset.
@@ -442,7 +448,7 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] CharacterIn
 }
 
 struct Script {
-    std::array<char, 64> name{}; ///< A script loaded with SetScript.
+    std::array<char, 64> name{}; ///< A script loaded with SetScript, or the GUID of a cooked script.
 };
 
 static_assert(std::is_trivially_copyable_v<Script> && std::is_standard_layout_v<Script>);
@@ -937,10 +943,12 @@ inline constexpr std::array<reflect::FieldInfo, 4> kTransformFields{{
 }};
 inline constexpr reflect::TypeInfo kTransformInfo{.name = "Transform", .size = 56, .alignment = 8, .fields = kTransformFields};
 
-inline constexpr std::array<reflect::FieldInfo, 1> kPreviousTransformFields{{
+inline constexpr std::array<reflect::FieldInfo, 3> kPreviousTransformFields{{
     {.name = "value", .kind = reflect::FieldKind::Struct, .offset = 0, .size = 56, .count = 0, .type = &kTransformInfo},
+    {.name = "teleports", .kind = reflect::FieldKind::UInt32, .offset = 56, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 60, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kPreviousTransformInfo{.name = "PreviousTransform", .size = 56, .alignment = 8, .fields = kPreviousTransformFields};
+inline constexpr reflect::TypeInfo kPreviousTransformInfo{.name = "PreviousTransform", .size = 64, .alignment = 8, .fields = kPreviousTransformFields};
 
 inline constexpr std::array<reflect::FieldInfo, 1> kModelFields{{
     {.name = "asset", .kind = reflect::FieldKind::Guid, .offset = 0, .size = 16, .count = 0},
