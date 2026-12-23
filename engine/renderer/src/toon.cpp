@@ -1,17 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
-// The key light of toon surfaces (docs/rendering.md §4.6): toon_visibility, toon_temporal and
-// toon_shade, declared only in frames where a toon instance may be on screen.
+// The key light of toon surfaces (docs/rendering.md §4.6): the parameters of the shading models,
+// and toon_visibility, toon_temporal and toon_shade, declared only in frames where a toon instance
+// may be on screen.
 
 #include "history_textures.hpp"
 
 #include <kagami/core/error.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <initializer_list>
 #include <span>
 #include <string_view>
+#include <variant>
 
 namespace kagami::renderer {
 namespace {
@@ -42,7 +46,75 @@ Result<std::uint32_t> toonKeyIndex(std::span<const LightDesc> lights) {
                                       std::ssize(before) - directionalBefore);
 }
 
+[[nodiscard]] gpu::Float3 float3(const std::array<float, 3>& v) {
+    return {v[0], v[1], v[2]};
+}
+
+[[nodiscard]] bool allFinite(std::initializer_list<float> values) {
+    return std::ranges::all_of(values, [](float v) { return std::isfinite(v); });
+}
+
+[[nodiscard]] bool validHighlight(const ToonHair::Highlight& h) {
+    return allFinite({h.color[0], h.color[1], h.color[2], h.shift, h.exponent}) &&
+           h.exponent >= 1.0F;
+}
+
+/// Sets the members of `out` that only `model` has.
+struct ToonModelWriter {
+    gpu::ToonRecord& out; // NOLINT(cppcoreguidelines-avoid-const-or-ref-data-members): a visitor.
+
+    Result<void> operator()(const ToonGeneric& /*model*/) const {
+        out.model = gpu::kToonGeneric;
+        return {};
+    }
+    Result<void> operator()(const ToonFace& face) const {
+        if (!face.sdf.isValid()) {
+            return makeError(ErrorCode::InvalidArgument, "a toon face needs its SDF image");
+        }
+        out.model = gpu::kToonFace;
+        return {};
+    }
+    Result<void> operator()(const ToonHair& hair) const {
+        if (!validHighlight(hair.primary) || !validHighlight(hair.secondary) ||
+            !std::isfinite(hair.shiftImageScale)) {
+            return makeError(ErrorCode::InvalidArgument,
+                             "toon hair highlights must be finite with exponents >= 1");
+        }
+        out.model = gpu::kToonHair;
+        out.highlightShiftTextureScale = hair.shiftImageScale;
+        out.primaryColor = float3(hair.primary.color);
+        out.primaryShift = hair.primary.shift;
+        out.primaryExponent = hair.primary.exponent;
+        out.secondaryColor = float3(hair.secondary.color);
+        out.secondaryShift = hair.secondary.shift;
+        out.secondaryExponent = hair.secondary.exponent;
+        return {};
+    }
+};
+
 } // namespace
+
+Result<gpu::ToonRecord> toonRecord(const ToonDesc& toon) {
+    const auto unit = [](float v) { return v >= 0.0F && v <= 1.0F; }; // False for NaN.
+    if (!allFinite({toon.shadeColor[0], toon.shadeColor[1], toon.shadeColor[2], toon.shadingShift,
+                    toon.shadingShiftTextureScale, toon.rimColor[0], toon.rimColor[1],
+                    toon.rimColor[2], toon.rimLightingMix, toon.rimFresnelPower, toon.rimLift}) ||
+        !unit(toon.shadingToony) || !unit(toon.shadowStrength) || toon.rimFresnelPower < 0.0F) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "toon parameters must be finite, shadingToony and shadowStrength in "
+                         "[0, 1] and rimFresnelPower non-negative");
+    }
+    gpu::ToonRecord record{.shadowStrength = toon.shadowStrength,
+                           .shadeColor = float3(toon.shadeColor),
+                           .shadingShift = toon.shadingShift,
+                           .shadingToony = toon.shadingToony,
+                           .shadingShiftTextureScale = toon.shadingShiftTextureScale,
+                           .rimColor = float3(toon.rimColor),
+                           .rimLightingMix = toon.rimLightingMix,
+                           .rimFresnelPower = toon.rimFresnelPower,
+                           .rimLift = toon.rimLift};
+    return std::visit(ToonModelWriter{record}, toon.model).transform([&] { return record; });
+}
 
 Result<std::uint32_t> Renderer::Impl::gatherToon(const FrameDesc& frame) {
     scratchToonMaterials.clear();

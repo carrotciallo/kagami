@@ -133,7 +133,33 @@ enum class AlphaMode : std::uint8_t { Opaque, Mask, Blend };
 
 /// Stylized shading of the key light (LightDesc::toonKey), with the parameters of MToon 1.0
 /// (docs/rfc/0003-stylized-lighting.md §3.3). Colors are linear Rec.709.
+struct ToonGeneric {};
+
+/// A shadow painted as a signed distance field: a texel is lit while the key light, seen from above
+/// in the instance's frame (the face looks along +Z), is within acos(1 - 2 R) of the face's
+/// direction. The texture holds R for a light on the character's left (+X) and is read at 1 - u for
+/// one on the right; G is its weight against N.L.
+struct ToonFace {
+    ImageId sdf; ///< Required.
+};
+
+/// Two highlights along the strands, which run along the texture's v axis (vertex tangents).
+struct ToonHair {
+    struct Highlight {
+        std::array<float, 3> color{0.0F, 0.0F, 0.0F};
+        float shift = 0.0F;      ///< Tilt of the strand; > 0 moves the highlight towards v = 0.
+        float exponent = 100.0F; ///< >= 1.
+    };
+    Highlight primary;
+    Highlight secondary;
+    ImageId shiftImage; ///< R: added to both shifts as (R - 0.5) * shiftImageScale.
+    float shiftImageScale = 1.0F;
+};
+
+using ToonModel = std::variant<ToonGeneric, ToonFace, ToonHair>;
+
 struct ToonDesc {
+    ToonModel model;
     std::array<float, 3> shadeColor{0.0F, 0.0F, 0.0F}; ///< Color of the shaded side.
     float shadingShift = 0.0F;                         ///< Moves the lit/shade boundary, [-1, 1].
     float shadingToony = 0.9F;                         ///< Hardness of the boundary, [0, 1].
@@ -143,10 +169,11 @@ struct ToonDesc {
     float rimLightingMix = 1.0F;
     float rimFresnelPower = 5.0F; ///< >= 0.
     float rimLift = 0.0F;
-    ImageId shadeMultiply;     ///< RGB: shade color multiplier (sRGB).
-    ImageId shadingShiftImage; ///< R: shading shift, times shadingShiftTextureScale.
-    ImageId rimMultiply;       ///< RGB: rim multiplier (sRGB).
-    ImageId shadowMask;        ///< R: painted shadow, 0 forces the shade color.
+    ImageId shadeMultiply;       ///< RGB: shade color multiplier (sRGB).
+    ImageId shadingShiftImage;   ///< R: shading shift, times shadingShiftTextureScale.
+    ImageId rimMultiply;         ///< RGB: rim multiplier (sRGB).
+    ImageId shadowMask;          ///< R: painted shadow, 0 forces the shade color.
+    float shadowStrength = 1.0F; ///< Share of the key light that a cast shadow takes away, [0, 1].
 };
 
 struct MaterialDesc {

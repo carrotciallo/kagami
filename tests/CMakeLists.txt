@@ -485,6 +485,7 @@ if(NOT CMAKE_CROSSCOMPILING)
         renderer/renderer_cache_test.cpp
         renderer/renderer_decal_test.cpp
         renderer/renderer_subsurface_test.cpp
+        renderer/renderer_toon_models_test.cpp
         renderer/renderer_toon_test.cpp
         renderer/renderer_dispersion_test.cpp
         renderer/renderer_geometry_test.cpp

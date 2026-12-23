@@ -170,6 +170,26 @@ TEST_CASE("B5: a streamed texture loads the levels its feedback asks for" *
     CHECK(whole.radiance == streamedDisplay);
 }
 
+TEST_CASE("the textures of the toon models are streamed as well" *
+          doctest::test_suite("gpu-streaming")) {
+    for (const bool face : {true, false}) {
+        CAPTURE(face);
+        const RendererFixture f;
+        Scene s = makeScene(f, true);
+        const renderer::ToonModel model =
+            face ? renderer::ToonModel{renderer::ToonFace{.sdf = s.image}}
+                 : renderer::ToonModel{renderer::ToonHair{.shiftImage = s.image}};
+        s.material = f.addMaterial({.metallic = 0.0F, .toon = renderer::ToonDesc{.model = model}});
+        std::vector<renderer::InstanceDesc> instances;
+        std::vector<renderer::LightDesc> lights;
+        const renderer::FrameDesc frame = frameOf(s, 0.5, 1024.0, instances, lights);
+        lights.front().toonKey = true;
+        std::vector<std::uint32_t> served = settle(f, s, frame, 64);
+        std::ranges::sort(served);
+        CHECK(served == std::vector<std::uint32_t>{0, 1, 2});
+    }
+}
+
 TEST_CASE("B5: the Textures budget caps the streamed levels" *
           doctest::test_suite("gpu-streaming")) {
     // Levels 1.. (about 1.4 MiB) fit after the 384 KiB headroom; level 0 (4 MiB more) does not.

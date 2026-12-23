@@ -26,6 +26,9 @@ static const uint kMaterialExtension = 1u << 3;
 static const uint kMaterialTransmission = 1u << 4;
 static const uint kMaterialSubsurface = 1u << 5;
 static const uint kMaterialToon = 1u << 6;
+static const uint kToonGeneric = 0u;
+static const uint kToonFace = 1u;
+static const uint kToonHair = 2u;
 static const uint kNoToonKey = 4294967295u;
 static const uint kTlasMaskOpaque = 1u << 0;
 static const uint kTlasMaskTransmissive = 1u << 1;
@@ -186,6 +189,8 @@ struct MaterialExtension
 
 struct ToonRecord
 {
+    uint model;
+    float shadowStrength;
     float3 shadeColor;
     float shadingShift;
     float shadingToony;
@@ -198,6 +203,15 @@ struct ToonRecord
     uint shadingShiftTexture;
     uint rimMultiplyTexture;
     uint shadowMaskTexture;
+    uint faceTexture;
+    uint highlightShiftTexture;
+    float highlightShiftTextureScale;
+    float3 primaryColor;
+    float primaryShift;
+    float primaryExponent;
+    float3 secondaryColor;
+    float secondaryShift;
+    float secondaryExponent;
 };
 
 struct LightRecord

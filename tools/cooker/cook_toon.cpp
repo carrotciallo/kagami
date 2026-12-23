@@ -20,6 +20,12 @@ namespace kagami::cooker {
 namespace {
 
 using runtime::cooked::ToonMaterial;
+using runtime::cooked::ToonModel;
+
+using ModelName = std::pair<std::string_view, ToonModel>;
+constexpr std::array kModels{ModelName{"generic", ToonModel::Generic},
+                             ModelName{"face", ToonModel::Face},
+                             ModelName{"hair", ToonModel::Hair}};
 
 /// A glTF textureInfo: {"index", "texCoord", and "scale" for the shading shift}.
 [[nodiscard]] Result<std::optional<MToonTexture>>
@@ -49,10 +55,30 @@ textureInfo(const yyjson_val* info, const std::string& path, float* scale = null
 [[nodiscard]] Result<void> applyOverride(const yyjson_val* value, const std::string& path,
                                          ToonMaterial& t) {
     Members m(value, path,
-              {"model", "shadeColor", "shadingShift", "shadingToony", "shadingShiftTextureScale",
-               "giEqualization", "rimColor", "rimLightingMix", "rimFresnelPower", "rimLift",
-               "shadeMultiplyTexture", "shadingShiftTexture", "rimMultiplyTexture",
-               "shadowMaskTexture"});
+              {"model",
+               "shadeColor",
+               "shadingShift",
+               "shadingToony",
+               "shadingShiftTextureScale",
+               "giEqualization",
+               "rimColor",
+               "rimLightingMix",
+               "rimFresnelPower",
+               "rimLift",
+               "shadeMultiplyTexture",
+               "shadingShiftTexture",
+               "rimMultiplyTexture",
+               "shadowMaskTexture",
+               "shadowStrength",
+               "faceTexture",
+               "highlightShiftTexture",
+               "highlightShiftTextureScale",
+               "primaryColor",
+               "primaryShift",
+               "primaryExponent",
+               "secondaryColor",
+               "secondaryShift",
+               "secondaryExponent"});
     const std::string_view model = m.text("model");
     t.shadeColor = m.vec3("shadeColor", t.shadeColor);
     t.shadingShift = m.number("shadingShift", t.shadingShift);
@@ -63,11 +89,22 @@ textureInfo(const yyjson_val* info, const std::string& path, float* scale = null
     t.rimLightingMix = m.number("rimLightingMix", t.rimLightingMix);
     t.rimFresnelPower = m.number("rimFresnelPower", t.rimFresnelPower);
     t.rimLift = m.number("rimLift", t.rimLift);
-    const std::array<std::pair<const char*, Guid*>, 4> textures{
+    t.shadowStrength = m.number("shadowStrength", t.shadowStrength);
+    t.highlightShiftTextureScale =
+        m.number("highlightShiftTextureScale", t.highlightShiftTextureScale);
+    t.primaryColor = m.vec3("primaryColor", t.primaryColor);
+    t.primaryShift = m.number("primaryShift", t.primaryShift);
+    t.primaryExponent = m.number("primaryExponent", t.primaryExponent);
+    t.secondaryColor = m.vec3("secondaryColor", t.secondaryColor);
+    t.secondaryShift = m.number("secondaryShift", t.secondaryShift);
+    t.secondaryExponent = m.number("secondaryExponent", t.secondaryExponent);
+    const std::array<std::pair<const char*, Guid*>, 6> textures{
         {{"shadeMultiplyTexture", &t.shadeMultiplyTexture},
          {"shadingShiftTexture", &t.shadingShiftTexture},
          {"rimMultiplyTexture", &t.rimMultiplyTexture},
-         {"shadowMaskTexture", &t.shadowMaskTexture}}};
+         {"shadowMaskTexture", &t.shadowMaskTexture},
+         {"faceTexture", &t.faceTexture},
+         {"highlightShiftTexture", &t.highlightShiftTexture}}};
     for (const auto& [field, guid] : textures) {
         const std::string_view text = m.text(field);
         if (text.empty()) {
@@ -83,9 +120,15 @@ textureInfo(const yyjson_val* info, const std::string& path, float* scale = null
     if (auto valid = m.result(); !valid) {
         return std::unexpected(valid.error());
     }
-    if (!model.empty() && model != "generic") {
-        return makeError(ErrorCode::InvalidArgument,
-                         std::format("{}.model: unknown model '{}' (generic)", path, model));
+    if (!model.empty()) {
+        const std::span models(kModels);
+        const auto known = std::ranges::find(models, model, &ModelName::first);
+        if (known == models.end()) {
+            return makeError(
+                ErrorCode::InvalidArgument,
+                std::format("{}.model: unknown model '{}' (generic, face, hair)", path, model));
+        }
+        t.model = known->second;
     }
     if (auto valid = runtime::validateToon(t); !valid) {
         return makeError(ErrorCode::InvalidArgument,
@@ -136,7 +179,7 @@ Result<MToonImport> parseMToon(std::string_view json, std::uint32_t material) {
     const ToonMaterial defaults{};
     MToonImport out{.toon = {
                         .material = material,
-                        .model = runtime::cooked::ToonModel::Generic,
+                        .model = ToonModel::Generic,
                         .shadeColor = m.vec3("shadeColorFactor", defaults.shadeColor),
                         .shadingShift = m.number("shadingShiftFactor", defaults.shadingShift),
                         .shadingToony = m.number("shadingToonyFactor", defaults.shadingToony),

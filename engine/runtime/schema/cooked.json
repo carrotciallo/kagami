@@ -2,7 +2,7 @@
   "module": "runtime",
   "name": "cooked",
   "namespace": "kagami::runtime::cooked",
-  "version": 7,
+  "version": 8,
   "doc": [
     "Fixed-size records of the cooked asset formats (docs/data_model.md §4). Files are",
     "little-endian: a FileHeader, then format-specific records written with the generated",
@@ -42,7 +42,9 @@
       {"name": "Opaque"}, {"name": "Mask", "doc": "Alpha-tested against alphaCutoff."},
       {"name": "Blend", "doc": "Forward-composited translucency (docs/rendering.md §9)."}]},
     {"name": "ToonModel", "doc": "Toon shading model (RFC 0003 §3.3).", "values": [
-      {"name": "Generic", "doc": "Half-Lambert ramp with shading shift and toony factor, shade color and rim; the MToon import target."}]}
+      {"name": "Generic", "doc": "Half-Lambert ramp with shading shift and toony factor, shade color and rim; the MToon import target."},
+      {"name": "Face", "doc": "Generic with a shadow SDF against the key light's direction in the instance frame."},
+      {"name": "Hair", "doc": "Generic with two highlights along the strands, the texture's vertical axis."}]}
   ],
   "structs": [
     {"name": "FileHeader", "doc": "First record of .kmesh, .kmodel and manifest.bin.",
@@ -164,7 +166,17 @@
       {"name": "shadeMultiplyTexture", "type": "guid", "doc": "RGB: shade color multiplier (sRGB)."},
       {"name": "shadingShiftTexture", "type": "guid", "doc": "R: shading shift, scaled by shadingShiftTextureScale."},
       {"name": "rimMultiplyTexture", "type": "guid", "doc": "RGB: rim multiplier (sRGB)."},
-      {"name": "shadowMaskTexture", "type": "guid", "doc": "R: painted shadow, 0 forces the shade color (not part of MToon)."}
+      {"name": "shadowMaskTexture", "type": "guid", "doc": "R: painted shadow, 0 forces the shade color (not part of MToon)."},
+      {"name": "shadowStrength", "type": "float", "default": 1, "doc": "Share of the key light that a cast shadow takes away, [0, 1]."},
+      {"name": "faceTexture", "type": "guid", "doc": "Face, required. R: shadow SDF, G: its weight against N.L (docs/rendering.md §4.6)."},
+      {"name": "highlightShiftTexture", "type": "guid", "doc": "Hair. R: offset of both highlights, 0.5 is none."},
+      {"name": "highlightShiftTextureScale", "type": "float", "default": 1, "doc": "Hair: scale of highlightShiftTexture."},
+      {"name": "primaryColor", "type": "float3", "default": [0.2, 0.2, 0.2], "doc": "Hair: color of the first highlight."},
+      {"name": "primaryShift", "type": "float", "default": 0, "doc": "Hair: tilt of the strand towards the normal; > 0 moves the highlight towards the top of the texture."},
+      {"name": "primaryExponent", "type": "float", "default": 200, "doc": "Hair: sharpness of the first highlight, >= 1."},
+      {"name": "secondaryColor", "type": "float3", "default": [0.1, 0.1, 0.1], "doc": "Hair: color of the second highlight."},
+      {"name": "secondaryShift", "type": "float", "default": -0.1, "doc": "Hair: as primaryShift."},
+      {"name": "secondaryExponent", "type": "float", "default": 40, "doc": "Hair: as primaryExponent."}
     ]},
     {"name": "Part", "doc": "One mesh of a .kmodel with its material.",
      "fields": [

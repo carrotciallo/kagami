@@ -2,6 +2,7 @@
 #include "ingest_gltf.hpp"
 
 #include "cook_toon.hpp"
+#include "mesh_tangents.hpp"
 
 #include <kagami/core/math.hpp>
 
@@ -270,6 +271,9 @@ private:
         finishTriangles(part, transform.mirrored);
         if (part.indices.empty()) {
             return {}; // Nothing visible; the primitive contributes no part.
+        }
+        if (tangents == nullptr && uvs != nullptr) {
+            generateTangents(part.vertices, part.indices);
         }
         auto material = materialFor(primitive.material);
         if (!material) {

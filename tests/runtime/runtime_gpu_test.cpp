@@ -308,43 +308,55 @@ TEST_CASE("a cooked scene's IES profile, gobo and particle texture reach the fra
     unwrap(fixture.device->waitIdle(), "waitIdle");
 }
 
-TEST_CASE("a cooked toon material answers the world's ToonKey light") {
-    const kagami::test::ScratchDir scratch("toon-assets-test");
-    const std::filesystem::path source = scratch.path() / "source";
-    const std::filesystem::path out = scratch.path() / "out";
-    const Guid model = deriveGuid(Guid{}, "toon-assets-model");
-    const Guid scene = deriveGuid(Guid{}, "toon-assets-scene");
-    std::filesystem::create_directories(source);
-    const auto write = [&source](const std::string& name, std::string_view text) {
-        unwrap(platform::writeFileAtomic(source / name, std::as_bytes(std::span(text))), "write");
-    };
-    unwrap(platform::writeFileAtomic(source / "leaf.glb",
-                                     triangleGlb(R"({"name":"Leaf","pbrMetallicRoughness":)"
-                                                 R"({"metallicFactor":0}})")),
-           "write");
-    write("leaf.glb.meta.json",
-          std::format(R"({{"guid": "{}", "toon": {{"Leaf": {{"shadeColor": [0, 0.5, 0]}}}}}})",
-                      toString(model)));
-    // The light shines along +Z onto the back of the triangle, whose front the camera sees.
-    write("scene.scene.json",
-          std::format(R"({{"schema_version": 16, )"
-                      R"("resources": {{"Camera": {{"position": [0.3, 1.6, 3]}}}}, "entities": [)"
-                      R"({{"id": 1, "components": {{"Transform": {{}}, )"
-                      R"("Model": {{"asset": "{}"}}}}}}, )"
-                      R"({{"id": 2, "components": {{"Transform": {{"rotation": [0, 1, 0, 0]}}, )"
-                      R"("Light": {{"intensity": 1000, "response": "ToonKey"}}}}}}]}})",
-                      toString(model)));
-    write("scene.scene.json.meta.json", std::format(R"({{"guid": "{}"}})", toString(scene)));
-    auto cooker = value(cooker::Cooker::open({.sourceRoot = source, .outDir = out}), "open");
-    CHECK(value(cooker.cookAll(), "cookAll").misses == 2);
+namespace {
 
+/// A cooked triangle with toon parameters in the middle of the view, its front to the camera, and a
+/// ToonKey light of 1000 lx.
+struct ToonLeaf {
+    kagami::test::ScratchDir scratch{"toon-assets-test"};
     RendererFixture fixture;
-    runtime::AssetLibrary assets = value(runtime::AssetLibrary::open(out), "open");
-    World world{value(World::create(value(assets.loadScene(*fixture.renderer, scene), "loadScene")),
-                      "World::create")};
+    runtime::AssetLibrary assets;
+    World world;
     runtime::FrameBuilder builder =
         value(runtime::FrameBuilder::create(*fixture.renderer), "FrameBuilder");
-    const auto centerAfter = [&](std::size_t lights) {
+
+    /// `toon`: the members of the material's override; `rotation`: of the light, as JSON.
+    ToonLeaf(std::string_view toon, std::string_view rotation) : world(load(toon, rotation)) {}
+
+    [[nodiscard]] World load(std::string_view toon, std::string_view rotation) {
+        const std::filesystem::path source = scratch.path() / "source";
+        const std::filesystem::path out = scratch.path() / "out";
+        const Guid model = deriveGuid(Guid{}, "toon-assets-model");
+        const Guid scene = deriveGuid(Guid{}, "toon-assets-scene");
+        std::filesystem::create_directories(source);
+        const auto write = [&source](const std::string& name, std::string_view text) {
+            unwrap(platform::writeFileAtomic(source / name, std::as_bytes(std::span(text))),
+                   "write");
+        };
+        unwrap(platform::writeFileAtomic(source / "leaf.glb",
+                                         triangleGlb(R"({"name":"Leaf","pbrMetallicRoughness":)"
+                                                     R"({"metallicFactor":0}})")),
+               "write");
+        write("leaf.glb.meta.json", std::format(R"({{"guid": "{}", "toon": {{"Leaf": {{{}}}}}}})",
+                                                toString(model), toon));
+        write("scene.scene.json",
+              std::format(R"({{"schema_version": 16, )"
+                          R"("resources": {{"Camera": {{"position": [0.3, 1.6, 3]}}}}, )"
+                          R"("entities": [{{"id": 1, "components": {{"Transform": {{}}, )"
+                          R"("Model": {{"asset": "{}"}}}}}}, )"
+                          R"({{"id": 2, "components": {{"Transform": {{"rotation": {}}}, )"
+                          R"("Light": {{"intensity": 1000, "response": "ToonKey"}}}}}}]}})",
+                          toString(model), rotation));
+        write("scene.scene.json.meta.json", std::format(R"({{"guid": "{}"}})", toString(scene)));
+        auto cooker = value(cooker::Cooker::open({.sourceRoot = source, .outDir = out}), "open");
+        CHECK(value(cooker.cookAll(), "cookAll").misses == 2);
+        assets = value(runtime::AssetLibrary::open(out), "open");
+        return value(World::create(value(assets.loadScene(*fixture.renderer, scene), "loadScene")),
+                     "World::create");
+    }
+
+    /// Radiance in the center of the next frame, which should have `lights` lights, one the key.
+    [[nodiscard]] std::array<float, 3> center(std::size_t lights) {
         unwrap(fixture.device->beginFrame(), "beginFrame");
         renderer::FrameDesc desc = value(builder.build(world, assets, *fixture.renderer), "build");
         CHECK(desc.lights.size() == lights);
@@ -354,25 +366,43 @@ TEST_CASE("a cooked toon material answers the world's ToonKey light") {
                    desc, {.extent = kExtent, .readbacks = renderer::Readback::Radiance}),
                "renderFrame");
         const auto radiance = value(fixture.renderer->readback(), "readback").radiance;
-        const std::size_t center =
+        const std::size_t at =
             ((std::size_t{kExtent.height} / 2 * kExtent.width) + (kExtent.width / 2)) * 4;
-        return std::array{radiance[center], radiance[center + 1], radiance[center + 2]};
-    };
+        return {radiance[at], radiance[at + 1], radiance[at + 2]};
+    }
+};
+
+} // namespace
+
+TEST_CASE("a cooked toon material answers the world's ToonKey light") {
+    // The light shines along +Z onto the back of the triangle, whose front the camera sees.
+    ToonLeaf leaf(R"("shadeColor": [0, 0.5, 0])", "[0, 1, 0, 0]");
     // Rec.709 green 0.5 in Rec.2020, times 1000 lx / pi.
     const std::array expected{0.3293F, 0.9195F, 0.0880F};
-    const auto shaded = centerAfter(1);
+    const auto shaded = leaf.center(1);
     for (std::size_t c = 0; c < 3; ++c) {
         CHECK(shaded.at(c) == doctest::Approx(500.0F * expected.at(c) / kPi).epsilon(0.005));
     }
     // The first key light stays the key; the second one is physical, and here behind the surface.
-    unwrap(world.apply(runtime::SpawnEntity{
+    unwrap(leaf.world.apply(runtime::SpawnEntity{
                .name = "second",
                .light =
                    runtime::Light{.intensity = 500.0F, .response = runtime::LightResponse::ToonKey},
                .transform = {.rotation = {0.0F, 1.0F, 0.0F, 0.0F}}}),
            "apply");
-    CHECK(centerAfter(2)[1] == doctest::Approx(shaded[1]).epsilon(0.005));
-    unwrap(fixture.device->waitIdle(), "waitIdle");
+    CHECK(leaf.center(2)[1] == doctest::Approx(shaded[1]).epsilon(0.005));
+    unwrap(leaf.fixture.device->waitIdle(), "waitIdle");
+}
+
+TEST_CASE("a cooked hair material adds its highlights to the lit side") {
+    // Light and camera face the triangle, so the highlight without a shift is at its peak.
+    ToonLeaf leaf(
+        R"("model": "hair", "primaryColor": [0.5, 0.5, 0.5], "secondaryColor": [0, 0, 0])",
+        "[0, 0, 0, 1]");
+    for (const float channel : leaf.center(1)) {
+        CHECK(channel == doctest::Approx(1500.0F / kPi).epsilon(0.01));
+    }
+    unwrap(leaf.fixture.device->waitIdle(), "waitIdle");
 }
 
 TEST_CASE("rect-light proxy materials are reused across light churn; hidden rects get none") {

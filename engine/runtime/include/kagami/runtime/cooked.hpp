@@ -25,7 +25,7 @@
 namespace kagami::runtime::cooked {
 
 /// Schema version for runtime records.
-inline constexpr std::uint32_t kSchemaVersion = 7U;
+inline constexpr std::uint32_t kSchemaVersion = 8U;
 
 /// 'KMNF'.
 inline constexpr std::uint32_t kManifestMagic = 1179536715U;
@@ -70,6 +70,8 @@ enum class AlphaMode : std::uint32_t {
 // NOLINTNEXTLINE(performance-enum-size): schema enums are 4-byte fields
 enum class ToonModel : std::uint32_t {
     Generic = 0, ///< Half-Lambert ramp with shading shift and toony factor, shade color and rim; the MToon import target.
+    Face = 1, ///< Generic with a shadow SDF against the key light's direction in the instance frame.
+    Hair = 2, ///< Generic with two highlights along the strands, the texture's vertical axis.
 };
 
 /// First record of .kmesh, .kmodel and manifest.bin.
@@ -515,15 +517,27 @@ struct ToonMaterial {
     float rimLightingMix{1.0F}; ///< Share of the rim scaled by the lighting, [0, 1].
     float rimFresnelPower{5.0F}; ///< Exponent of the parametric rim, >= 0.
     float rimLift{0.0F}; ///< Offset of the parametric rim.
-    std::uint32_t padding{};
+    std::uint32_t padding0{};
     Guid shadeMultiplyTexture{}; ///< RGB: shade color multiplier (sRGB).
     Guid shadingShiftTexture{}; ///< R: shading shift, scaled by shadingShiftTextureScale.
     Guid rimMultiplyTexture{}; ///< RGB: rim multiplier (sRGB).
     Guid shadowMaskTexture{}; ///< R: painted shadow, 0 forces the shade color (not part of MToon).
+    float shadowStrength{1.0F}; ///< Share of the key light that a cast shadow takes away, [0, 1].
+    std::uint32_t padding1{};
+    Guid faceTexture{}; ///< Face, required. R: shadow SDF, G: its weight against N.L (docs/rendering.md §4.6).
+    Guid highlightShiftTexture{}; ///< Hair. R: offset of both highlights, 0.5 is none.
+    float highlightShiftTextureScale{1.0F}; ///< Hair: scale of highlightShiftTexture.
+    Vec3 primaryColor{Vec3{0.2F, 0.2F, 0.2F}}; ///< Hair: color of the first highlight.
+    float primaryShift{0.0F}; ///< Hair: tilt of the strand towards the normal; > 0 moves the highlight towards the top of the texture.
+    float primaryExponent{200.0F}; ///< Hair: sharpness of the first highlight, >= 1.
+    Vec3 secondaryColor{Vec3{0.1F, 0.1F, 0.1F}}; ///< Hair: color of the second highlight.
+    float secondaryShift{-0.1F}; ///< Hair: as primaryShift.
+    float secondaryExponent{40.0F}; ///< Hair: as primaryExponent.
+    std::uint32_t padding2{};
 };
 
 static_assert(std::is_trivially_copyable_v<ToonMaterial> && std::is_standard_layout_v<ToonMaterial>);
-static_assert(sizeof(ToonMaterial) == 128 && alignof(ToonMaterial) == 8);
+static_assert(sizeof(ToonMaterial) == 216 && alignof(ToonMaterial) == 8);
 static_assert(offsetof(ToonMaterial, material) == 0);
 static_assert(offsetof(ToonMaterial, model) == 4);
 static_assert(offsetof(ToonMaterial, shadeColor) == 8);
@@ -535,11 +549,23 @@ static_assert(offsetof(ToonMaterial, rimColor) == 36);
 static_assert(offsetof(ToonMaterial, rimLightingMix) == 48);
 static_assert(offsetof(ToonMaterial, rimFresnelPower) == 52);
 static_assert(offsetof(ToonMaterial, rimLift) == 56);
-static_assert(offsetof(ToonMaterial, padding) == 60);
+static_assert(offsetof(ToonMaterial, padding0) == 60);
 static_assert(offsetof(ToonMaterial, shadeMultiplyTexture) == 64);
 static_assert(offsetof(ToonMaterial, shadingShiftTexture) == 80);
 static_assert(offsetof(ToonMaterial, rimMultiplyTexture) == 96);
 static_assert(offsetof(ToonMaterial, shadowMaskTexture) == 112);
+static_assert(offsetof(ToonMaterial, shadowStrength) == 128);
+static_assert(offsetof(ToonMaterial, padding1) == 132);
+static_assert(offsetof(ToonMaterial, faceTexture) == 136);
+static_assert(offsetof(ToonMaterial, highlightShiftTexture) == 152);
+static_assert(offsetof(ToonMaterial, highlightShiftTextureScale) == 168);
+static_assert(offsetof(ToonMaterial, primaryColor) == 172);
+static_assert(offsetof(ToonMaterial, primaryShift) == 184);
+static_assert(offsetof(ToonMaterial, primaryExponent) == 188);
+static_assert(offsetof(ToonMaterial, secondaryColor) == 192);
+static_assert(offsetof(ToonMaterial, secondaryShift) == 204);
+static_assert(offsetof(ToonMaterial, secondaryExponent) == 208);
+static_assert(offsetof(ToonMaterial, padding2) == 212);
 
 inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const ToonMaterial& value) {
     out.u32(value.material);
@@ -557,11 +583,21 @@ inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const Too
     out.u64(value.shadingShiftTexture.high); out.u64(value.shadingShiftTexture.low);
     out.u64(value.rimMultiplyTexture.high); out.u64(value.rimMultiplyTexture.low);
     out.u64(value.shadowMaskTexture.high); out.u64(value.shadowMaskTexture.low);
+    out.f32(value.shadowStrength);
+    out.u64(value.faceTexture.high); out.u64(value.faceTexture.low);
+    out.u64(value.highlightShiftTexture.high); out.u64(value.highlightShiftTexture.low);
+    out.f32(value.highlightShiftTextureScale);
+    out.f32(value.primaryColor.x); out.f32(value.primaryColor.y); out.f32(value.primaryColor.z);
+    out.f32(value.primaryShift);
+    out.f32(value.primaryExponent);
+    out.f32(value.secondaryColor.x); out.f32(value.secondaryColor.y); out.f32(value.secondaryColor.z);
+    out.f32(value.secondaryShift);
+    out.f32(value.secondaryExponent);
 }
 
 inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] ToonMaterial& value) {
     value.material = in.u32();
-    { const std::uint32_t raw = in.u32(); if (raw >= 1U) { in.fail(); } else { value.model = static_cast<ToonModel>(raw); } }
+    { const std::uint32_t raw = in.u32(); if (raw >= 3U) { in.fail(); } else { value.model = static_cast<ToonModel>(raw); } }
     value.shadeColor.x = in.f32(); value.shadeColor.y = in.f32(); value.shadeColor.z = in.f32();
     value.shadingShift = in.f32();
     value.shadingToony = in.f32();
@@ -575,6 +611,16 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] ToonMateria
     value.shadingShiftTexture.high = in.u64(); value.shadingShiftTexture.low = in.u64();
     value.rimMultiplyTexture.high = in.u64(); value.rimMultiplyTexture.low = in.u64();
     value.shadowMaskTexture.high = in.u64(); value.shadowMaskTexture.low = in.u64();
+    value.shadowStrength = in.f32();
+    value.faceTexture.high = in.u64(); value.faceTexture.low = in.u64();
+    value.highlightShiftTexture.high = in.u64(); value.highlightShiftTexture.low = in.u64();
+    value.highlightShiftTextureScale = in.f32();
+    value.primaryColor.x = in.f32(); value.primaryColor.y = in.f32(); value.primaryColor.z = in.f32();
+    value.primaryShift = in.f32();
+    value.primaryExponent = in.f32();
+    value.secondaryColor.x = in.f32(); value.secondaryColor.y = in.f32(); value.secondaryColor.z = in.f32();
+    value.secondaryShift = in.f32();
+    value.secondaryExponent = in.f32();
 }
 
 /// One mesh of a .kmodel with its material.
@@ -720,8 +766,10 @@ inline constexpr std::array<reflect::EnumValue, 3> kAlphaModeValues{{
 }};
 inline constexpr reflect::EnumInfo kAlphaModeEnum{.name = "AlphaMode", .values = kAlphaModeValues};
 
-inline constexpr std::array<reflect::EnumValue, 1> kToonModelValues{{
+inline constexpr std::array<reflect::EnumValue, 3> kToonModelValues{{
     {.name = "Generic", .value = 0},
+    {.name = "Face", .value = 1},
+    {.name = "Hair", .value = 2},
 }};
 inline constexpr reflect::EnumInfo kToonModelEnum{.name = "ToonModel", .values = kToonModelValues};
 
@@ -835,7 +883,7 @@ inline constexpr std::array<reflect::FieldInfo, 49> kMaterialFields{{
 }};
 inline constexpr reflect::TypeInfo kMaterialInfo{.name = "Material", .size = 448, .alignment = 8, .fields = kMaterialFields};
 
-inline constexpr std::array<reflect::FieldInfo, 16> kToonMaterialFields{{
+inline constexpr std::array<reflect::FieldInfo, 28> kToonMaterialFields{{
     {.name = "material", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},
     {.name = "model", .kind = reflect::FieldKind::Enum, .offset = 4, .size = 4, .count = 0, .enumInfo = &kToonModelEnum},
     {.name = "shadeColor", .kind = reflect::FieldKind::Float3, .offset = 8, .size = 12, .count = 0},
@@ -847,13 +895,25 @@ inline constexpr std::array<reflect::FieldInfo, 16> kToonMaterialFields{{
     {.name = "rimLightingMix", .kind = reflect::FieldKind::Float, .offset = 48, .size = 4, .count = 0},
     {.name = "rimFresnelPower", .kind = reflect::FieldKind::Float, .offset = 52, .size = 4, .count = 0},
     {.name = "rimLift", .kind = reflect::FieldKind::Float, .offset = 56, .size = 4, .count = 0},
-    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 60, .size = 4, .count = 0},
+    {.name = "padding0", .kind = reflect::FieldKind::Padding, .offset = 60, .size = 4, .count = 0},
     {.name = "shadeMultiplyTexture", .kind = reflect::FieldKind::Guid, .offset = 64, .size = 16, .count = 0},
     {.name = "shadingShiftTexture", .kind = reflect::FieldKind::Guid, .offset = 80, .size = 16, .count = 0},
     {.name = "rimMultiplyTexture", .kind = reflect::FieldKind::Guid, .offset = 96, .size = 16, .count = 0},
     {.name = "shadowMaskTexture", .kind = reflect::FieldKind::Guid, .offset = 112, .size = 16, .count = 0},
+    {.name = "shadowStrength", .kind = reflect::FieldKind::Float, .offset = 128, .size = 4, .count = 0},
+    {.name = "padding1", .kind = reflect::FieldKind::Padding, .offset = 132, .size = 4, .count = 0},
+    {.name = "faceTexture", .kind = reflect::FieldKind::Guid, .offset = 136, .size = 16, .count = 0},
+    {.name = "highlightShiftTexture", .kind = reflect::FieldKind::Guid, .offset = 152, .size = 16, .count = 0},
+    {.name = "highlightShiftTextureScale", .kind = reflect::FieldKind::Float, .offset = 168, .size = 4, .count = 0},
+    {.name = "primaryColor", .kind = reflect::FieldKind::Float3, .offset = 172, .size = 12, .count = 0},
+    {.name = "primaryShift", .kind = reflect::FieldKind::Float, .offset = 184, .size = 4, .count = 0},
+    {.name = "primaryExponent", .kind = reflect::FieldKind::Float, .offset = 188, .size = 4, .count = 0},
+    {.name = "secondaryColor", .kind = reflect::FieldKind::Float3, .offset = 192, .size = 12, .count = 0},
+    {.name = "secondaryShift", .kind = reflect::FieldKind::Float, .offset = 204, .size = 4, .count = 0},
+    {.name = "secondaryExponent", .kind = reflect::FieldKind::Float, .offset = 208, .size = 4, .count = 0},
+    {.name = "padding2", .kind = reflect::FieldKind::Padding, .offset = 212, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kToonMaterialInfo{.name = "ToonMaterial", .size = 128, .alignment = 8, .fields = kToonMaterialFields};
+inline constexpr reflect::TypeInfo kToonMaterialInfo{.name = "ToonMaterial", .size = 216, .alignment = 8, .fields = kToonMaterialFields};
 
 inline constexpr std::array<reflect::FieldInfo, 3> kPartFields{{
     {.name = "mesh", .kind = reflect::FieldKind::Guid, .offset = 0, .size = 16, .count = 0},

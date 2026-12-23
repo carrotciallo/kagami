@@ -1,7 +1,7 @@
 # RFC 0003 — Stylized Lighting on the Ray-Traced Path
 
-Status: Accepted, revised 2026-12-13 (D2 changed after the reference study, §7) · S1 implemented
-2026-12-23 ([rendering.md §4.6](../rendering.md#46-key-light-of-toon-surfaces))
+Status: Accepted, revised 2026-12-13 (D2 changed after the reference study, §7) · S1 and S2
+implemented 2026-12-23 ([rendering.md §4.6](../rendering.md#46-key-light-of-toon-surfaces))
 
 The owner asked whether a ray-traced engine can carry a strong art style, anime (cel-shaded)
 looks in particular, and how Kagami would do it. This RFC answers that question and sets a staged
@@ -136,6 +136,13 @@ remodulation until S3 (group lights) and S4 (ambient probe) replace those terms.
 its `switch` arrive with the second model in S2. The key light is a per-light flag until S3 adds
 groups.
 
+*As built in S2 (2026-12-23):* the instance frame is the instance's own axes, read from its
+transform; no node is designated yet. The cooker flattens a model's nodes into its parts, so until
+skinning exists no part of an instance turns by itself, and at rest the head's frame is that of the
+model. Phase 9a replaces it with the head bone's transform relative to its bind pose, behind the same
+shader function (`toonFrame`). The Hair model takes its strands from vertex tangents, which few
+character files carry; the cooker derives missing ones from the texture coordinates.
+
 ### 3.3 Reference shading models
 
 Implemented in order; each is a real user of the contract.
@@ -220,7 +227,7 @@ D-a/D-b, T):
 | :--- | :--- | :--- | :--- |
 | S0 | DRT presets and looks (CDL + 3D LUT before the DRT) | #80 | Small; already planned in §10.3 |
 | S1 (done) | Toon flag, parameter table, manifest override; toon key light, key-visibility signal and its denoise; toon resolve with the Generic model; Mean path; gates 1–5 | D1 | Medium–large |
-| S2 | Instance frames; Face and Hair models; footprint filtering | S1 | Medium |
+| S2 (done) | Instance frames; Face and Hair models; footprint filtering | S1 | Medium |
 | S3 | Light groups and linking in both paths, fill and rim responses; gate 6 | D3 | Medium–large |
 | S4 | Character ambient probe; Skin model; MToon import | S1 | Medium |
 | S5 | Depth rim and outlines; gate 7 | S1 | Small–medium |

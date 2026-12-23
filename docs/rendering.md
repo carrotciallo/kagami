@@ -213,8 +213,9 @@ Each entry uses 1024 Hammersley samples.
   hemisphere sampling.
 - Anisotropic GGX looks up DFG compensation at the alpha `((α_t^1.75 + α_b^1.75) / 2)^(1/1.75)`,
   fitted to the white-conductor furnace at anisotropy 0.8. The geometric mean `(α_t α_b)^½` lost
-  23 % at roughness 0.1, and the RMS gained 2.3 %. Routing keeps the geometric mean. Without
-  vertex tangents the tangent frame falls back to an arbitrary basis.
+  23 % at roughness 0.1, and the RMS gained 2.3 %. Routing keeps the geometric mean. A glTF mesh
+  without tangents gets them from its texture coordinates at cook time, and an arbitrary basis if it
+  has none of those either.
 - Iridescence modulates only the opaque (metal and dielectric-reflection) Fresnel, not the
   dielectric transmission lobe.
 - Diffuse transmission is thin-walled: it changes no medium in `reference_pt`. Primary receivers
@@ -697,7 +698,7 @@ sky pixels already include it.
 
 ### 4.6 Key light of toon surfaces
 
-Stage S1 of [RFC 0003](rfc/0003-stylized-lighting.md). A material with toon parameters
+Stages S1 and S2 of [RFC 0003](rfc/0003-stylized-lighting.md). A material with toon parameters
 (`MaterialDesc::toon`) answers one light of the frame, the **toon key light**
 (`LightDesc::toonKey`; `Light.response: ToonKey` in a scene), with its shading model instead of its
 BSDF. The key light is directional or spot, and a frame has at most one. All other light on the
@@ -718,9 +719,11 @@ the Mean accumulation all add `emission` unchanged, so no composition knows abou
 **`toon_visibility`** traces one ray per toon pixel towards a random point of the key light. The
 model's ramp decides where a surface that turns away from the light darkens, so the surface's own
 body must not cut the ramp at the geometric terminator. Where the geometric normal faces away, the
-ray therefore starts behind the surface and passes up to four back faces of the same instance. A
-front face of the instance (an arm over the torso) blocks it, as does any other instance. Colored
-glass gives a gray shadow: the visibility is one channel.
+ray therefore starts behind the surface and passes up to eight back faces of the same instance. A
+front face of the instance (an arm over the torso) blocks it, as does any other instance. On a Face
+surface the ray also passes the front faces of the instance, with a probability equal to the SDF's
+weight: the SDF already holds the shadows of the nose and the brows. Colored glass gives a gray
+shadow: the visibility is one channel.
 
 **`toon_temporal`** averages the visibility over up to 32 frames.
 - The history is fetched bicubically where the instance covers the 4×4 footprint. Bilinear taps
@@ -734,31 +737,75 @@ glass gives a gray shadow: the visibility is one channel.
 
 **`toon_shade`** filters the visibility over 7×7 pixels of the same surface, with a range weight from
 the standard error of the average, and skips pixels without a shadow edge nearby. It then evaluates
-the **Generic** model (`shaders/common/toon.slang`), the target of the MToon 1.0 import:
+the material's shading model (`shaders/common/toon.slang`, a `switch` over `ToonRecord::model`).
+
+**Generic** is the target of the MToon 1.0 import:
 
     x        = N·L + shadingShift + shift texture
     ramp     = saturate((x − (toony − 1)) / (2 − 2 · toony)), averaged over the pixel's footprint
-    lit      = min(painted shadow, ramp, visibility)
+    lit      = min(painted shadow, ramp, lerp(1, visibility, shadowStrength))
     rim      = rimColor · saturate(1 − N·V + rimLift)^rimFresnelPower · lerp(1, lit, rimLightingMix)
     radiance = (lerp(shadeColor, baseColor, lit) + rim) / π · key irradiance at normal incidence
 
 The footprint is the change of `N·L` to the neighboring pixels, and the average is analytic, so a
 hard edge is one pixel wide at any distance. Metals have no diffuse color, here as in the BSDF.
 
+**Instance frame**: Face and Hair also read the axes of the character, which are those of its model
+in glTF's convention: the face looks along +Z, +Y is up and +X is the character's left. They come
+from `objectToWorld` (`toonFrame()`), so they follow the whole instance. A head that turns against
+its body needs the head bone's transform, which arrives with skinning in Phase 9a.
+
+**Face** replaces N·L by a painted shadow, a signed distance field (`ToonFace::sdf`):
+
+    L_h = L without its part along up, normalized
+    x   = lerp(N·L, 2 · sdf − 1 + L_h·forward, weight) + shadingShift + shift texture
+
+- A texel is lit while the light, seen from above, is within `acos(1 − 2 · sdf)` of the direction the
+  face looks in: 0 is lit only from the front, 1 from everywhere. On the
+  equator of a sphere under a horizontal light, `sdf = (1 + N·left) / 2` has the terminator of N·L.
+- R holds the SDF for a light on the character's left. For a light on the right it is read at
+  `1 − u`, so the face must be unwrapped symmetrically about u = 0.5.
+- G is the weight, usually 1 on the face and 0 on ears and neck. There the surface is Generic, and
+  its own shadows count again.
+- The weight fades out for a light within about 15° of the vertical, which has no horizontal
+  direction.
+- The edge is averaged over the change of the SDF across the pixel, as the ramp is for N·L.
+
+**Hair** adds two Kajiya-Kay highlights to Generic, scaled by `lit`:
+
+    H         = normalize(L + V_h), V_h = V without its part along up, normalized
+    S         = normalize(strand + N · (shift + shift texture))
+    highlight = color · (1 − (S·H)²)^(exponent / 2)
+
+- The strand is the bitangent, so hair is unwrapped with its strands along v. A positive shift moves
+  the highlight towards v = 0, the roots.
+- `V_h` ignores the height of the camera: the light sets the height of the highlights.
+- A highlight has the angular variance `1 / exponent`. The pixel's footprint, `change² / 12` of `S·H`,
+  is added to it and the peak lowered in proportion, so a highlight thinner than a pixel keeps its
+  energy and does not flicker. The change of `S` follows from that of the normal.
+
 **Limitations**
 - The shade color scales with the key light's *unshadowed* irradiance, as in MToon: a surface in
   full shadow still receives it. An interior needs its own key light, not the sun.
 - `lit` takes the smaller of ramp and visibility, not their product: a penumbra that falls on the
   ramp is sharper than its physical counterpart.
-- The specular response to the key light is dropped (Generic has none).
+- The specular response to the key light is dropped; Hair's highlights stand in for it on hair.
+- A painted shadow flips sides as the light passes the front of the face. Texels with an SDF near 0
+  jump there unless both sides agree.
+- A hard ramp turns the weave of a cloth normal map into speckles where the surface crosses the band.
+  The footprint covers the change between neighboring pixels only where it is the smaller one, so such
+  materials need a lower normal scale or a softer ramp.
 
-**Gates** (`renderer_toon_test.cpp`, RFC 0003 §3.7; measured on RADV, 192×128)
+**Gates** (`renderer_toon_test.cpp`, `renderer_toon_models_test.cpp`, RFC 0003 §3.7; measured on RADV, 192×128)
 
 | Gate | Requirement | Measured |
 | :--- | :--- | :--- |
 | 1 Model | A sphere against a CPU evaluation, four parameter sets, single- and double-sided: mean error < 0.002 of the reflectance, worst < 0.02 (< 0.08 for a step) | 0.0004, 0.0017 (0.019) |
+| 1 Face | A sphere with an analytic SDF, upright and turned, four lights on both sides, SDF weight 1 and 0.5: mean < 0.003, worst < 0.02 | 0.0017, 0.0056 |
+| 1 Hair | A sphere, upright and turned, two shifted highlights: mean < 0.003, worst < 0.03. A highlight thinner than a pixel (exponent 20000) keeps its energy within 5 % of a supersampled sum | 0.0005, 0.0067; 2.7 % |
 | 2 Visibility | Temporal against a 1024-frame Mean under a 2° disk, thin rod and slab. Still: rms < 0.03, p95 < 0.06. Camera at 0.4 px/frame: 0.04, 0.08. Occluders at 2 cm/frame: 0.08, 0.17 | 0.018, 0.038; 0.026, 0.060; 0.047, 0.118 |
 | 3 Terminator | TAAU 0.75, 64 frames: ≤ 2 toggles per pixel (45/55 % hysteresis), swing < 5 % of the band. Light turning 1° per frame: p95 against a still frame < 1 % | 0 toggles, 1.2 %; 0 |
+| 3 Face, Hair | As the first half of 3, for the edge of the painted shadow and a highlight of exponent 2000 | 0 toggles, 0.9 % and 2.9 % |
 | 4 Energy | Ramp = saturate(N·L), black shade color, against the physical sphere: worst < 1 % (key alone); rms < 1.5 % at 1024 frames (two lights); mean within 1 % (201 lights, ReSTIR reuse) | 0.5 %; 1.1 %; 0.07 % |
 | 5 Exposure | ±9 EV and a step within the history: worst < 0.5 % | Passes |
 
@@ -769,6 +816,9 @@ hard edge is one pixel wide at any distance. Metals have no diffuse color, here 
 | No toon surface in view | Not declared | Not declared | Not declared | — |
 | One figure | 0.17 ms | 0.08 ms | 0.05 ms | +0.21 ms |
 | Full screen | 0.22 ms | 0.49 ms | 0.30 ms | +0.52 ms |
+
+A full screen of Face adds 0.19 ms to `toon_visibility`: one more ray per pixel finds what the shadow
+ray may skip. The Hair model costs the same as Generic.
 
 ## 5. Indirect Lighting
 
