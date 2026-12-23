@@ -48,6 +48,24 @@ constexpr std::array<std::string_view, kDenoiserTextureCount> kTextureNames{
     "dn_slow_diffuse", "dn_slow_specular", "dn_slow_direct", "dn_fast",
     "dn_moments",      "dn_direct",        "dn_guide",       "dn_dynamic"};
 
+[[nodiscard]] rhi::TextureDesc denoiserHistoryDesc(platform::Extent extent, std::size_t index) {
+    rhi::Format format = rhi::Format::Rgba16Float;
+    if (index == kDnGuide) {
+        format = rhi::Format::R32Uint;
+    } else if (index == kDnDynamic) {
+        format = rhi::Format::R8Unorm;
+    }
+    return rhi::TextureDesc{.width = extent.width,
+                            .height = extent.height,
+                            .format = format,
+                            // Readback::Denoiser copies the fast history.
+                            .usage = index == kDnFast ? rhi::TextureUsage::Storage |
+                                                            rhi::TextureUsage::TransferSrc
+                                                      : rhi::TextureUsage::Storage,
+                            .category = rhi::MemoryCategory::TransientTargets,
+                            .debugName = kTextureNames.at(index)};
+}
+
 using Signals = std::array<rg::TextureId, 3>; ///< diffuse, specular, direct
 
 [[nodiscard]] gpu::DenoiseSignals signalSet(const rg::PassContext& c, const Signals& s) {
@@ -83,22 +101,7 @@ Result<void> Renderer::Impl::ensureDenoiser(platform::Extent extent) {
     }
     denoiserValid = false;
     auto next = allocateHistoryTextures<2 * kDenoiserTextureCount>(*device, [&](std::size_t i) {
-        const auto index = i % kDenoiserTextureCount;
-        rhi::Format format = rhi::Format::Rgba16Float;
-        if (index == kDnGuide) {
-            format = rhi::Format::R32Uint;
-        } else if (index == kDnDynamic) {
-            format = rhi::Format::R8Unorm;
-        }
-        return rhi::TextureDesc{.width = extent.width,
-                                .height = extent.height,
-                                .format = format,
-                                // Readback::Denoiser copies the fast history.
-                                .usage = index == kDnFast ? rhi::TextureUsage::Storage |
-                                                                rhi::TextureUsage::TransferSrc
-                                                          : rhi::TextureUsage::Storage,
-                                .category = rhi::MemoryCategory::TransientTargets,
-                                .debugName = kTextureNames.at(index)};
+        return denoiserHistoryDesc(extent, i % kDenoiserTextureCount);
     });
     if (!next) {
         return std::unexpected(next.error());
@@ -107,6 +110,45 @@ Result<void> Renderer::Impl::ensureDenoiser(platform::Extent extent) {
         denoiser.at(i / kDenoiserTextureCount).at(i % kDenoiserTextureCount) = next->at(i);
     }
     return {};
+}
+
+bool Renderer::Impl::requiredFitMemoryExceedsBudget(platform::Extent internal,
+                                                    platform::Extent native, bool usesTaau) const {
+    using F = rhi::Format;
+    using U = rhi::TextureUsage;
+    constexpr auto kCategory = rhi::MemoryCategory::TransientTargets;
+    const auto budget =
+        device->memoryStats().categories[static_cast<std::size_t>(kCategory)].budget;
+    const auto bytes = [this](const rhi::TextureDesc& desc) {
+        const auto requirements = device->memoryRequirements(desc);
+        return requirements ? requirements->size : std::uint64_t{0};
+    };
+
+    // Both DI reservoirs and both denoiser sets are required for every eligible Temporal frame.
+    // Omit every optional history/target and unrelated live allocation: this is only a lower bound.
+    std::uint64_t total =
+        2 * sizeof(gpu::DiHistory) * std::uint64_t{internal.width} * internal.height;
+    for (std::size_t i = 0; i < kDenoiserTextureCount; ++i) {
+        total += 2 * bytes(denoiserHistoryDesc(internal, i));
+    }
+    if (usesTaau) {
+        total += 2 * bytes(taauHistoryDesc(native));
+    }
+
+    // The transient guides, visibility, motion, three lighting inputs and three filter outputs
+    // all overlap in dn_temporal, so they cannot alias. FitMemory excludes internal readbacks.
+    const auto surface = [&](F format, U usage = U::Storage) {
+        return bytes({.width = internal.width,
+                      .height = internal.height,
+                      .format = format,
+                      .usage = usage,
+                      .category = kCategory});
+    };
+    constexpr U kRaster = U::ColorAttachment | U::Storage | U::TransferSrc;
+    const auto coLive = surface(F::Rgba32Float) + surface(F::Rgba16Float, U::Storage | U::Sampled) +
+                        (8 * surface(F::Rgba16Float)) + surface(F::R16Float) +
+                        surface(F::Rg32Uint, kRaster) + surface(F::Rg32Float, kRaster | U::Sampled);
+    return total + (rhi::kFramesInFlight * coLive) > budget;
 }
 
 void Renderer::Impl::importDenoiser() {

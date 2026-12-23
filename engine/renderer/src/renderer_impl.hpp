@@ -693,6 +693,9 @@ private:
     [[nodiscard]] Result<void> prepareFrameHistories(const FrameDesc& frame);
     void declareRayReconstruction(const CameraDesc& camera, bool reset);
     [[nodiscard]] Result<void> ensureTaauHistory();
+    /// Strict lower bound for a Temporal FitMemory probe, independent of alias placement.
+    [[nodiscard]] bool requiredFitMemoryExceedsBudget(platform::Extent internal,
+                                                      platform::Extent native, bool usesTaau) const;
     /// Select a FitMemory starting scale once per frame, not on each allocation retry.
     void beginFitScale(const FrameDesc& frame, const FrameTarget& target);
     /// The TAAU setting of this frame, or null for native resolution without it.

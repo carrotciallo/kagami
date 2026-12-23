@@ -189,6 +189,21 @@ TEST_CASE("#278: FitMemory renders natively or at the highest scale that fits" *
         f.render(fit, kLarge);
     }
     CHECK(f.internalExtent() == kFitted);
+
+    // Recover to the same scale found by a cold search even when the mandatory footprint
+    // alone rules out several large candidates.
+    f.render(fit, kSmall);
+    f.limit(LimitedFixture::kBudget - (1U << 20U));
+    constexpr platform::Extent kWide{.width = 1600, .height = 900};
+    constexpr platform::Extent kBeforeWide{.width = 1440, .height = 810};
+    f.render(fit, kWide);
+    const auto reference = f.internalExtent();
+    REQUIRE(reference.width < kWide.width);
+    f.render(fit, kBeforeWide);
+    for (int i = 0; i < 7; ++i) {
+        f.render(fit, kWide);
+    }
+    CHECK(f.internalExtent() == reference);
 }
 
 } // namespace kagami::test
