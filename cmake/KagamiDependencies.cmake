@@ -529,7 +529,8 @@ target_include_directories(kagami_steam_audio SYSTEM PUBLIC "${_kagami_phonon_di
 target_compile_definitions(kagami_steam_audio PUBLIC IPL_DISABLE_SOFA
     PRIVATE $<$<CXX_COMPILER_ID:MSVC>:_USE_MATH_DEFINES;NOMINMAX>)
 target_compile_features(kagami_steam_audio PRIVATE cxx_std_17)
-target_compile_options(kagami_steam_audio PRIVATE $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-w>)
+# Optimized in debug builds too: without it 64 voices do not keep up with a device.
+target_compile_options(kagami_steam_audio PRIVATE $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-w;-O2>)
 
 # --- Luau 0.748 (MIT), sandboxed gameplay scripting (Charter §19, Phase 6) ----------------------
 # Only Luau.VM and Luau.Compiler are linked; EXCLUDE_FROM_ALL keeps the CLI, analysis and code

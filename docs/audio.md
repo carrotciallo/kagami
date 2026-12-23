@@ -83,7 +83,8 @@ simulation / frame thread                        audio thread (real time)
 
 ## 5. Outputs (`engine/platform`, P1)
 
-- `AudioOutput` opens a device and calls a function for each block of interleaved float frames. A lost or
+- `AudioOutput` calls a function for each block of interleaved float frames: for the default
+  device or, while there is none, for the null output. A lost or
   changed default device reopens by itself; the mixer does not notice. A thread of the output does
   that, never the callback, and it ends the old callback before the new one starts.
 - **PipeWire** is loaded with `dlopen`, then **ALSA** the same way, so no target links either.

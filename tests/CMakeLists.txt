@@ -295,13 +295,18 @@ add_test(NAME animation.unit COMMAND kagami_animation_tests)
 
 # --- audio ---------------------------------------------------------------------------------------
 
-add_executable(kagami_audio_tests audio/mixer_test.cpp audio/realtime_probe.cpp)
+add_executable(kagami_audio_tests audio/mixer_test.cpp audio/output_test.cpp
+    audio/realtime_probe.cpp)
 target_link_libraries(kagami_audio_tests
     PRIVATE kagami::audio doctest::doctest_with_main ${CMAKE_DL_LIBS})
 target_compile_definitions(kagami_audio_tests
     PRIVATE KAGAMI_DEFAULT_HRTF="${PROJECT_SOURCE_DIR}/assets/audio/fabian.khrtf")
 kagami_configure_target(kagami_audio_tests)
 add_test(NAME audio.unit COMMAND kagami_audio_tests)
+# It measures time.
+set_tests_properties(audio.unit PROPERTIES RUN_SERIAL ON)
+add_test(NAME audio.soak COMMAND kagami_audio_tests "-tc=audio soak*" -ns)
+set_tests_properties(audio.soak PROPERTIES LABELS "live;soak" TIMEOUT 2100)
 
 # --- runtime -------------------------------------------------------------------------------------
 

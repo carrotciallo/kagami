@@ -99,7 +99,7 @@ L0  engine/core           [done]         Arenas, generational handles, job syste
 | **Build Tools** | CMake ≥ 3.30, Ninja | Out-of-source builds via [CMakePresets.json](./CMakePresets.json) |
 | **CPU** | x86-64 with AVX2, BMI, LZCNT, and F16C | Required by Jolt Physics |
 | **Vulkan Runtime** | Vulkan 1.4 driver + RT & mesh shader extensions | Hardware-RT GPU with ≥ 8 GB VRAM for GPU tests; loader & Khronos validation layers ≥ `1.4.357` |
-| **Linux Packages** | `pkg-config`, `libwayland-dev`, `wayland-protocols`, `libxkbcommon-dev`, `libdecor-0-dev`, `weston` | `weston` runs private headless Wayland tests; system `wayland-protocols` < 1.47 falls back to the pinned 1.47 release for color-management v2; CPU protocol tests also need `libwayland-server` |
+| **Linux Packages** | `pkg-config`, `libwayland-dev`, `wayland-protocols`, `libxkbcommon-dev`, `libdecor-0-dev`, `libpipewire-0.3-dev`, `libasound2-dev`, `weston` | `weston` runs private headless Wayland tests; system `wayland-protocols` < 1.47 falls back to the pinned 1.47 release for color-management v2; CPU protocol tests also need `libwayland-server` |
 
 <details>
 <summary><strong>Pinned third-party dependencies</strong> (fetched automatically by CMake with SHA-256 verification; no manual <code>slangc</code> install needed)</summary>
