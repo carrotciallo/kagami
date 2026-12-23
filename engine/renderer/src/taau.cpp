@@ -5,12 +5,14 @@
 #include "history_textures.hpp"
 
 #include <kagami/core/error.hpp>
+#include <kagami/core/log.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <utility>
 #include <variant>
 
 namespace kagami::renderer {
@@ -139,17 +141,70 @@ void Renderer::Impl::updateJitter(const FrameDesc& frame, Readback readbacks,
     }
 }
 
+void Renderer::Impl::beginFitScale(const FrameDesc& frame, const FrameTarget& target) {
+    if (!std::holds_alternative<FitMemory>(frame.upscaling) || !fitScales(frame, target)) {
+        return; // Such a frame (a capture between two window frames) keeps the scale found so far.
+    }
+    if (target.extent != fitExtent) {
+        if (fitSteps != kNativeFitSteps) {
+            const float lastScale =
+                static_cast<float>(fitSteps) / static_cast<float>(kNativeFitSteps);
+            // Preserve roughly the last fitting internal size, not the last scale: copying the
+            // scale can still overshoot on a growing window. Round to the nearest step so a series
+            // of small increases does not repeatedly round the scale down; the budget still
+            // decides.
+            const auto stepsFor = [lastScale](std::uint32_t prior, std::uint32_t next) {
+                const auto scaled = std::uint64_t{internalSize(prior, lastScale)} * kNativeFitSteps;
+                return (scaled + (next / 2U)) / next;
+            };
+            const auto steps = std::min(stepsFor(fitExtent.width, target.extent.width),
+                                        stepsFor(fitExtent.height, target.extent.height));
+            fitSteps = static_cast<std::uint32_t>(
+                std::clamp<std::uint64_t>(steps, kNativeFitSteps / 2, kNativeFitSteps));
+            // Let the drag advance before starting the quality search, highest scale first.
+            fitRecoveryFrames = fitSteps != kNativeFitSteps ? 4U : 0U;
+            fitProbeSteps = kNativeFitSteps;
+        }
+        fitExtent = target.extent;
+        fitFallbackSteps = 0;
+        return;
+    }
+    if (fitRecoveryFrames == 0) {
+        return;
+    }
+    --fitRecoveryFrames;
+    if (fitRecoveryFrames != 0) {
+        return;
+    }
+    const auto firstProbe = fitProbeSteps;
+    for (; fitProbeSteps > fitSteps; --fitProbeSteps) {
+        const bool usesTaau = fitProbeSteps != kNativeFitSteps;
+        const auto scale = static_cast<float>(fitProbeSteps) / static_cast<float>(kNativeFitSteps);
+        const auto internal =
+            usesTaau ? platform::Extent{.width = internalSize(target.extent.width, scale),
+                                        .height = internalSize(target.extent.height, scale)}
+                     : target.extent;
+        if (!requiredFitMemoryExceedsBudget(internal, target.extent, usesTaau)) {
+            break;
+        }
+    }
+    if (fitProbeSteps != firstProbe) {
+        logInfo("{}x{} FitMemory skipped {} over-budget quality probe(s)", target.extent.width,
+                target.extent.height, firstProbe - fitProbeSteps);
+    }
+    if (fitProbeSteps > fitSteps) {
+        fitFallbackSteps = fitSteps;
+        fitSteps = fitProbeSteps;
+    }
+}
+
 std::optional<Taau> Renderer::Impl::resolveUpscaling(const FrameDesc& frame,
-                                                     const FrameTarget& target) {
+                                                     const FrameTarget& target) const {
     if (const auto* taau = std::get_if<Taau>(&frame.upscaling)) {
         return *taau;
     }
     if (std::holds_alternative<NoUpscale>(frame.upscaling) || !fitScales(frame, target)) {
         return std::nullopt;
-    }
-    if (fitExtent != target.extent) {
-        fitExtent = target.extent;
-        fitSteps = kNativeFitSteps;
     }
     if (fitSteps == kNativeFitSteps) {
         return std::nullopt;
@@ -158,11 +213,26 @@ std::optional<Taau> Renderer::Impl::resolveUpscaling(const FrameDesc& frame,
 }
 
 bool Renderer::Impl::lowerFitScale(const FrameDesc& frame, const FrameTarget& target) {
-    if (!std::holds_alternative<FitMemory>(frame.upscaling) || !fitScales(frame, target) ||
-        fitSteps == kNativeFitSteps / 2) {
+    if (!std::holds_alternative<FitMemory>(frame.upscaling) || !fitScales(frame, target)) {
         return false;
     }
-    --fitSteps;
+    if (fitSteps == kNativeFitSteps / 2) {
+        // No scale fits, so the next frame has no prior fit to start from.
+        fitSteps = kNativeFitSteps;
+        fitExtent = {};
+        fitRecoveryFrames = 0;
+        return false;
+    }
+    if (fitFallbackSteps != 0) {
+        // Show the last working scale now rather than making every trial stall this one frame.
+        fitProbeSteps = fitSteps - 1;
+        fitSteps = std::exchange(fitFallbackSteps, 0U);
+        fitRecoveryFrames = fitProbeSteps > fitSteps ? 2U : 0U;
+    } else {
+        // The first scale to fit below a failed one is the highest: nothing is left to probe.
+        --fitSteps;
+        fitRecoveryFrames = 0;
+    }
     return true;
 }
 
@@ -171,14 +241,8 @@ Result<void> Renderer::Impl::ensureTaauHistory() {
         return {};
     }
     taauValid = false;
-    auto next = allocateHistoryTextures<2>(*device, [&](std::size_t) {
-        return rhi::TextureDesc{.width = nativeExtent.width,
-                                .height = nativeExtent.height,
-                                .format = rhi::Format::Rgba16Float,
-                                .usage = rhi::TextureUsage::Storage | rhi::TextureUsage::Sampled,
-                                .category = rhi::MemoryCategory::TransientTargets,
-                                .debugName = "taau_history"};
-    });
+    auto next = allocateHistoryTextures<2>(
+        *device, [&](std::size_t) { return taauHistoryDesc(nativeExtent); });
     if (!next) {
         return std::unexpected(next.error());
     }

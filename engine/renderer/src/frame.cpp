@@ -363,6 +363,7 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
         return ready;
     }
     const auto slotIndex = static_cast<std::uint32_t>(device->frameIndex() % rhi::kFramesInFlight);
+    beginFitScale(frame, target);
     if (auto r = beginUpscaling(frame, target); !r) {
         return r;
     }
@@ -391,6 +392,12 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
                          std::format("frame {}x{} (internal {}x{}): {}", target.extent.width,
                                      target.extent.height, allocExtent.width, allocExtent.height,
                                      drawn.error().message));
+    }
+    if (fitFallbackSteps != 0) {
+        // The first probe to succeed is the highest fitting scale.
+        logInfo("{}x{} recovered render quality at {}x{}", target.extent.width,
+                target.extent.height, allocExtent.width, allocExtent.height);
+        fitFallbackSteps = 0;
     }
     if (!overrun.empty()) {
         logInfo("{}x{} renders at {}x{} with TAAU: {}", target.extent.width, target.extent.height,

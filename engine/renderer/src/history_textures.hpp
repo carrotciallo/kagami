@@ -10,6 +10,15 @@
 
 namespace kagami::renderer {
 
+[[nodiscard]] inline rhi::TextureDesc taauHistoryDesc(platform::Extent extent) {
+    return {.width = extent.width,
+            .height = extent.height,
+            .format = rhi::Format::Rgba16Float,
+            .usage = rhi::TextureUsage::Storage | rhi::TextureUsage::Sampled,
+            .category = rhi::MemoryCategory::TransientTargets,
+            .debugName = "taau_history"};
+}
+
 /// Retires `textures` and resets their entries. Returns whether any of them was live.
 inline bool retireHistoryTextures(rhi::Device& device, std::span<HistoryTexture> textures) {
     bool live = false;
