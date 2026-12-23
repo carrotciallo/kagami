@@ -240,6 +240,7 @@ void Renderer::Impl::declareGiSparse() {
         readShading(pass);
         readFog(pass);
         pass.read(ids.giSamples, rg::Access::StorageRead, kCompute);
+        ids.radianceCache = pass.write(ids.radianceCache, rg::Access::StorageWrite, kCompute);
         addToSignals(pass);
     }
 }
@@ -270,8 +271,13 @@ void Renderer::Impl::declareRadianceCache() {
     ids.cacheStaging = import(cacheStaging, cacheWritten, "radiance_cache_staging");
     // A new cache, or a scene, camera or light commit: start from empty slots.
     const bool clearTable = clearCache || !cacheWritten;
-    // What the last gi_trace deposited goes with them, or when fog comes up, which it lacks.
-    const bool clearStaging = clearTable || (cacheStagedExposure > 0.0F && !giDeposits());
+    // Training segments take their fog in-scattering from the previous frame's volume, as
+    // fog_inject reads the cache. Without one the fog goes first: its rays follow whole paths where
+    // the cache is empty, while cells trained in dark fog would darken the next frames too.
+    const bool fogFirst = fog.active && (!fog.historyValid || !fog.sourceWritten[fog.parity]);
+    // What the last frame deposited goes with them, or when fog comes up: gi_trace's deposits lack
+    // it, and fog_inject adds its own at this frame's exposure.
+    const bool clearStaging = clearTable || fogFirst;
     if (clearStaging) {
         declareCacheClear(clearTable);
     }
@@ -293,10 +299,6 @@ void Renderer::Impl::declareRadianceCache() {
                                       ? autoExposure.previousExposure
                                       : cacheStagedExposure;
     importFog();
-    // Training segments take their fog in-scattering from the previous frame's volume, as
-    // fog_inject reads the cache. Without one the fog goes first: its rays follow whole paths where
-    // the cache is empty, while cells trained in dark fog would darken the next frames too.
-    const bool fogFirst = !fog.historyValid || !fog.sourceWritten[fog.parity];
     if (fogFirst) {
         declareFog();
     }

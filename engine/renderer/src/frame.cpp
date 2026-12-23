@@ -342,7 +342,7 @@ void Renderer::Impl::commitHistories(Accumulation accumulation) {
     if (!converge) {
         cacheWritten = true;
         clearCache = false;
-        cacheStagedExposure = giDeposits() ? autoExposure.previousExposure : 0.0F;
+        cacheStagedExposure = autoExposure.previousExposure;
     }
     diHistoryValid = !converge;
     diHistoryEmitters = emitterTable.key;

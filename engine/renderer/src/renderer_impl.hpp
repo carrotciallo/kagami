@@ -395,7 +395,7 @@ struct Renderer::Impl {
     std::uint32_t diSpatial = 0;  ///< DiReuseParams::spatial.
     /// Rotating receiver phase of the sparse GI rates (§5.2.1); it advances every frame.
     std::uint32_t giPhase = 0;
-    /// FrameConstants::exposure of what the last gi_trace left in cacheStaging; 0: nothing.
+    /// FrameConstants::exposure of what gi_trace or fog_inject left in cacheStaging; 0: nothing.
     float cacheStagedExposure = 0.0F;
     std::uint32_t coldCacheFrames = 0; ///< Frames of dense cache training left after a clear.
     std::uint32_t view = gpu::kViewLit;

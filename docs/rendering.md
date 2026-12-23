@@ -570,7 +570,8 @@ sky pixels already include it.
   camera and half uniformly (one-sample MIS: the camera source and the bands both keep weights
   of at most 2; the phase alone gave the bands weights up to 6.4 backwards at g = 0.6). That ray
   takes a free-flight distance in the medium. If it scatters before its hit, it reads the previous
-  frame's source there (multiple scattering through feedback). Otherwise it takes the hit's direct
+  frame's source there (multiple scattering through feedback; outside the volume see the fog cells
+  below). Otherwise it takes the hit's direct
   light plus its indirect light (`vertexIndirect`, §5.1, a full path where the cache does not know
   the cell), or the environment on a miss. A froxel with at most 16 updates in its history follows
   the ray through up to 7 scattering events instead, each with one NEE sample, because the source
@@ -650,7 +651,7 @@ sky pixels already include it.
   RX 7900 XT, `fog_integrate` moves from 0.036 to 0.060 ms.
 - **Lit by the fog**: GI hits and misses, and specular-trace segments, add the segment's
   in-scattering `(1 − T) · S`. `S` is the froxel source at a random free-flight distance on the
-  segment; points outside the frustum clamp to its edge. Mirrors take the median distance instead,
+  segment, or the fog cell of a point outside the frustum (next item). Mirrors take the median distance instead,
   as nothing filters their noise. Multiple-scattering feedback and cache training read the source
   the same way. The bands give it its direction, in the color of the camera source:
   - The NEE part takes its phase along the segment: an isotropic part plus one light along the
@@ -658,6 +659,38 @@ sky pixels already include it.
   - The rest (indirect and multiple scattering) is a Henyey–Greenstein lobe around its band-1
     vector `b` with the mean cosine `c = |b| / (3 l0)`. The phase function convolves it to a lobe
     of asymmetry `g · c`.
+- **Fog cells (2026-12-23)**: most of the air of a room is outside the camera's frustum, but GI
+  rays, training segments and fog rays scatter there too. They used to read the volume's edge, so a
+  room with its lamp in view settled too bright, and one with glowing walls too dark. These points
+  now read fog cells of the radiance cache (§5.1). A fog ray that scatters outside the volume does
+  not stop there: it takes an NEE sample and goes on, which estimates the light of that cell. A cell
+  is 0.2 m wide up to 8 m from the camera and holds the scattered light and its luminance band 1, for
+  the same lobe as above. A point without a cell still reads the edge. Closed 6 m room, Temporal768 mean luminance
+  over Converge512 (density per meter / albedo; with albedo 1 and glowing walls the reference
+  stays within 0.3 % of the same room without fog, as it must):
+
+  | | 0.05 / 1.0 | 0.3 / 1.0 | 0.3 / 0.95 | 0.3 / 0.5 | 0.3 / 0 |
+  |---|---:|---:|---:|---:|---:|
+  | lamp, edge | 1.057 | 1.228 | 1.242 | 1.105 | 1.003 |
+  | lamp, cells | 0.985 | 0.921 | 0.953 | 0.985 | 1.003 |
+  | glowing walls, edge | 0.983 | 0.898 | 0.913 | 0.964 | 0.999 |
+  | glowing walls, cells | 0.984 | 0.917 | 0.950 | 0.992 | 0.999 |
+
+  Dense fog of high albedo is still too dark for long (0.95 at frame 3000 for 0.3 / 1.0): light
+  scatters there dozens of times, each time through a history, and it starts at 0.55. On a cache miss
+  the continued path takes the fog's extinction in its shadow rays but no in-scattering.
+
+  Fog gallery, SDR RMSE of 16×16 block means (bias) at frame 768:
+
+  | edge | 0.4 m, no direction | 0.1 m, no direction | 0.4 m | 0.2 m | 0.1 m |
+  |---:|---:|---:|---:|---:|---:|
+  | 1.29 (+0.26) | 1.53 (+0.40) | 1.31 (+0.12) | 0.92 (+0.17) | 0.82 (−0.07) | 1.05 (+0.04) |
+
+  Large cells leak sunlit air through the walls, small ones are often empty, and without band 1 the
+  sun's forward scattering is lost. `fog_inject` costs 0.96 → 1.26 ms there and `gi_trace` 2.00 →
+  2.16 ms; frames without fog cost the same as before. Following the ray in every pass that reads the
+  fog, without cells, gave the same light but took `gi_trace` from 2.6 to 7.4 ms on A4, even
+  without fog.
 - **Fog-lit surfaces** (`cache_update`, §5.1): each training segment is attenuated by the fog and
   adds the previous frame's froxel source along it, so the cache, and through it the fog's own
   indirect rays and every secondary GI bounce, holds the light that sunlit fog throws onto
@@ -692,7 +725,7 @@ sky pixels already include it.
   With full paths on cache misses (2026-12-22) `fog_inject` went from 0.81 to 0.95 ms there.
 - **Gate**: every grid must score mean FLIP ≤ 0.03 against the same Converge reference (0.06 until
   2026-12-22). The M7 view is a sunlit pillar casting shafts towards the camera in height fog
-  (albedo 0.7). High, Medium and Ultra score 0.0226, 0.0241 and 0.0230; the same view without fog
+  (albedo 0.7). High, Medium and Ultra score 0.0208, 0.0212 and 0.0207; the same view without fog
   scores 0.025.
 
 ### 4.6 Key light of toon surfaces
@@ -846,7 +879,7 @@ only further bounces from the cache.
   whole continuation anyway, so it deposits the estimate for that cell. It runs after `cache_resolve`,
   so the next frame folds it in, and that frame's training deposits use the same, previous exposure
   (`CacheUpdateParams::stagingExposure`). Scenes with fog skip these deposits: GI paths past the first hit do not
-  carry the fog that training paths do.
+  carry the fog that training paths do. There `fog_inject` adds the fog cells' samples (§4.5).
 - **Replacement**: a deposit whose probe window is full takes the window's least recently used slot
   if nothing used it for 2 frames. On Stress-7b's `walk` the camera meets new cells faster than the
   64-frame eviction frees them; the windows stayed full, and hits in the new cells had to continue their paths.

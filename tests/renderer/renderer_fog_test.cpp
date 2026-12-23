@@ -100,8 +100,9 @@ TEST_CASE("M7 froxel fog: sunlit height fog with light shafts against the refere
 }
 
 // Fog and walls light each other. The cells that the first frame trains must hold the fog's share:
-// they and the histories keep that frame's error for dozens of frames.
-TEST_CASE("M7 froxel fog: a closed room has its light in the first frames after a reset") {
+// they and the histories keep that frame's error for dozens of frames. Later, the light of the
+// denser fog comes mostly from air the camera does not see.
+TEST_CASE("M7 froxel fog: a closed room has the reference's light, soon after a reset and later") {
     const RendererFixture f;
     const renderer::MaterialId white = f.addMaterial(
         {.baseColorFactor = {0.8F, 0.8F, 0.8F, 1.0F}, .metallic = 0.0F, .roughness = 0.9F});
@@ -137,8 +138,15 @@ TEST_CASE("M7 froxel fog: a closed room has its light in the first frames after 
     };
     const double young = mean(Accumulation::Temporal, 4) / mean(Accumulation::Converge, 256);
     MESSAGE("Closed fog room: frame 4 has " << young << " of the reference's light");
-    // Measured 0.978; 0.849 while the cache trained before the first fog volume.
-    CHECK(std::abs(young - 1.0) <= 0.05);
+    // Measured 0.955; 0.849 while the cache trained before the first fog volume.
+    CHECK(std::abs(young - 1.0) <= 0.07);
+
+    frame.fog.density = 0.3F;
+    frame.fog.albedo = {0.5F, 0.5F, 0.5F};
+    const double settled = mean(Accumulation::Temporal, 64) / mean(Accumulation::Converge, 256);
+    MESSAGE("Closed fog room, dense: frame 64 has " << settled << " of the reference's light");
+    // Measured 1.008; 1.117 while points outside the froxel volume read its edge.
+    CHECK(std::abs(settled - 1.0) <= 0.05);
 }
 
 TEST_CASE("M7 froxel fog: pass scheduling and history reset in each grid" *

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // World-space radiance cache (docs/rendering.md §5.1, Charter §10.1(a)): the indirect diffuse
 // reflected radiance of world-stable cells, keyed by level of detail and normal axis, in an
-// open-addressed table of kCacheSlots slots. Training paths (shaders/cache.slang) and GI paths
+// open-addressed table of kCacheSlots slots, and in fog the light scattered by the air outside the
+// froxel volume (cacheFogLookup). Training paths (shaders/cache.slang) and GI paths
 // that miss the table (common/path.slang) add to a staging buffer that cache_resolve folds into it; GI
 // and specular rays terminate in it.
 
@@ -17,6 +18,9 @@ static const uint kCacheProbeWindow = 8;
 static const uint kCacheMaxSamples = 32;
 static const uint kCacheLevels = 4; // A deposit reaches its cell and the three next coarser ones.
 static const uint kCacheYoungSamples = 16;
+// Fog cells (cacheFogLookup) have one level, this many above the surface cells': 0.2 m up to 8 m away.
+static const uint kCacheFogLevel = 3;
+static const uint kCacheFogAxis = 6; // In place of normalAxis; 7: the directions of the same cell.
 static const uint kCacheEvictFrames = 64;
 // A new cell whose probe window is full takes the window's slot unused for longest, if no frame
 // used it for this long.
@@ -56,20 +60,30 @@ uint cacheBaseLevel(float3 p)
     return uint(clamp(floor(log2(distance / kCacheLodDistance)), 0.0, float(kCacheMaxLevel)));
 }
 
-// The key of camera-relative point `p` with geometric normal `n` at explicit LOD `level`.
+// The key of camera-relative point `p` with normal axis `axis` at explicit LOD `level`.
 // Cells are addressed modulo 2^32 (docs/rendering.md §5.1): the CPU passes the camera's level-0
 // cell reduced to 32 bits, and the wrapping add and logical shift give the level-L cell modulo
 // 2^(32 - L) at any camera position, without a seam where the signed value would wrap.
-CacheKey cacheKeyAtLevel(FrameConstants* frame, float3 p, float3 n, uint level)
+CacheKey cacheKeyOnAxis(FrameConstants* frame, float3 p, uint axis, uint level)
 {
     uint3 camera = uint3(int3(frame.cacheCellX, frame.cacheCellY, frame.cacheCellZ));
     uint3 cell = (camera + uint3(int3(floor((p + frame.cacheRemainder) / kCacheCellSize)))) >> level;
-    uint tag = level | (normalAxis(n) << 4); // Levels reach kCacheMaxLevel + kCacheLevels - 1 < 16.
+    uint tag = level | (axis << 4); // Levels reach kCacheMaxLevel + kCacheLevels - 1 < 16.
     CacheKey k;
     k.fingerprint = max(pcgHash(cell.x ^ pcgHash(cell.y ^ pcgHash(cell.z ^ pcgHash(tag)))), 1u);
     // An independent second hash places the probe window.
     k.slot = pcgHash(cell.z + pcgHash(cell.x + pcgHash(cell.y + pcgHash(tag ^ 0x68E31DA4u))));
     return k;
+}
+
+CacheKey cacheKeyAtLevel(FrameConstants* frame, float3 p, float3 n, uint level)
+{
+    return cacheKeyOnAxis(frame, p, normalAxis(n), level);
+}
+
+CacheKey cacheFogKey(FrameConstants* frame, float3 p, uint part)
+{
+    return cacheKeyOnAxis(frame, p, kCacheFogAxis + part, cacheBaseLevel(p) + kCacheFogLevel);
 }
 
 uint cacheIndex(CacheKey k, uint probe)
@@ -127,6 +141,19 @@ bool cacheLookup(FrameConstants* frame, float3 p, float3 n, out float3 radiance)
         samples += count;
     }
     radiance = sum / float(max(samples, 1u));
+    return samples > 0;
+}
+
+// The light that the fog at `p` scatters into any one direction, averaged over directions
+// (docs/rendering.md §4.5), and its luminance bands (xyz: band 1, w: band 0), as the froxel volumes
+// hold them. fog_inject trains it at points outside those.
+bool cacheFogLookup(FrameConstants* frame, float3 p, out float3 radiance, out float4 bands)
+{
+    float3 directions;
+    uint samples = min(cacheLookupKey(frame, cacheFogKey(frame, p, 0), radiance),
+                       cacheLookupKey(frame, cacheFogKey(frame, p, 1), directions));
+    float l = luminance(radiance);
+    bands = float4(3.0 * (directions - l), l);
     return samples > 0;
 }
 
@@ -190,6 +217,25 @@ void cacheDepositKey(FrameConstants* frame, CacheStaging* staging, CacheKey k, u
     cacheDepositAt(staging, oldest, fixed);
 }
 
+uint3 cacheFixed(float3 exposed)
+{
+    return uint3(clamp(exposed, 0.0, kCacheMaxExposed) * kCacheFixedScale + 0.5);
+}
+
+// Adds one estimate of cacheFogLookup's radiance at `p`, exposed with `exposure`: `nee` arriving from
+// direction `neeFrom` and `rest` from `restFrom`. The directions add up as luminance * (1 + w),
+// which is never negative.
+void cacheFogDeposit(FrameConstants* frame, CacheStaging* staging, float exposure, float3 p, float3 nee,
+                     float3 neeFrom, float3 rest, float3 restFrom)
+{
+    float3 directions = luminance(nee) * (1.0 + neeFrom) + luminance(rest) * (1.0 + restFrom);
+    if (all(isfinite(nee + rest)))
+    {
+        cacheDepositKey(frame, staging, cacheFogKey(frame, p, 0), cacheFixed((nee + rest) * exposure));
+        cacheDepositKey(frame, staging, cacheFogKey(frame, p, 1), cacheFixed(directions * exposure));
+    }
+}
+
 // Adds one estimate of the indirect diffuse radiance at (p, n), exposed with `exposure`, to its cell
 // and the kCacheLevels - 1 next coarser ones. Before cache_resolve in the frame, `exposure` is
 // CacheUpdateParams::stagingExposure; after it, the frame's own.
@@ -199,7 +245,7 @@ void cacheDeposit(FrameConstants* frame, CacheStaging* staging, float exposure, 
     {
         return;
     }
-    uint3 fixed = uint3(clamp(radiance * exposure, 0.0, kCacheMaxExposed) * kCacheFixedScale + 0.5);
+    uint3 fixed = cacheFixed(radiance * exposure);
     uint base = cacheBaseLevel(p);
     for (uint i = 0; i < kCacheLevels; ++i)
     {
