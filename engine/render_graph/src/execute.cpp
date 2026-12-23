@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <format>
 #include <type_traits>
 #include <utility>
 
@@ -163,15 +164,30 @@ Result<void> RenderGraph::Impl::createBlocks() {
     if (plan.transients.empty()) {
         return {};
     }
+    const auto missing = static_cast<std::uint64_t>(
+        std::ranges::count_if(slots, [](const SlotCache& slot) { return !slot.block.isValid(); }));
+    if (missing == 0) {
+        return {};
+    }
+    constexpr auto kCategory = rhi::MemoryCategory::TransientTargets;
+    const auto memory = device->memoryStats().categories[static_cast<std::size_t>(kCategory)];
+    // The RHI charges each already-allocated block separately. Reject a batch that cannot fit
+    // before allocating any of it. Used bytes already include allocations awaiting retirement.
+    if (memory.used > memory.budget || plan.blockBytes > (memory.budget - memory.used) / missing) {
+        return makeError(ErrorCode::OutOfMemory,
+                         std::format("memory budget '{}' exceeded: {} + {} x {} > {} bytes",
+                                     rhi::toString(kCategory), memory.used, missing,
+                                     plan.blockBytes, memory.budget));
+    }
     for (SlotCache& slot : slots) {
         if (slot.block.isValid()) {
             continue;
         }
-        auto block = device->createMemoryBlock(
-            rhi::MemoryBlockDesc{.size = plan.blockBytes,
-                                 .memoryTypeBits = plan.memoryTypeBits,
-                                 .category = rhi::MemoryCategory::TransientTargets,
-                                 .debugName = "render_graph.transients"});
+        auto block =
+            device->createMemoryBlock(rhi::MemoryBlockDesc{.size = plan.blockBytes,
+                                                           .memoryTypeBits = plan.memoryTypeBits,
+                                                           .category = kCategory,
+                                                           .debugName = "render_graph.transients"});
         if (!block) {
             return std::unexpected(block.error());
         }

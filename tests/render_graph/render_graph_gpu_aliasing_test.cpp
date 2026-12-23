@@ -32,6 +32,41 @@ struct BusyLoopParams {
 
 } // namespace
 
+TEST_CASE("#299: an over-budget graph leaves both transient slots unallocated") {
+    constexpr auto kCategory = static_cast<std::size_t>(rhi::MemoryCategory::TransientTargets);
+    rhi::DeviceDesc desc;
+    desc.memoryBudgets[kCategory] = 6U << 20U;
+    auto device = test::createDevice(desc);
+    const auto before = device->memoryStats().categories[kCategory];
+    rg::RenderGraph graph(device.get());
+
+    const auto declareFill = [&](std::uint32_t count) {
+        const auto buffer = graph.createBuffer(test::storageBuffer(count, "fill"));
+        auto pass = graph.addPass("fill", QueueType::Graphics, [=](rg::PassContext& c) {
+            c.commands().fillBuffer(c.buffer(buffer), 0, std::uint64_t{count} * 4, 1);
+        });
+        static_cast<void>(pass.write(buffer, rg::Access::TransferDst));
+        pass.sideEffect();
+    };
+
+    test::unwrap(device->beginFrame(), "beginFrame");
+    declareFill(1U << 20U); // One 4 MiB block fits, both slots exceed the budget.
+    const auto failed = graph.execute();
+    REQUIRE_FALSE(failed.has_value());
+    CHECK((failed.error().code == kagami::ErrorCode::OutOfMemory));
+    CHECK(graph.plan().blockBytes <= before.budget - before.used);
+    CHECK(graph.plan().blockBytes > (before.budget - before.used) / rhi::kFramesInFlight);
+    const auto rejected = device->memoryStats().categories[kCategory];
+    CHECK(rejected.used == before.used);
+    CHECK(rejected.retiring == before.retiring);
+
+    graph.reset();
+    declareFill(512U << 10U);
+    test::unwrap(graph.execute(), "retry with smaller transients");
+    test::unwrap(device->waitIdle(), "waitIdle");
+    test::requireCleanValidation(*device);
+}
+
 TEST_CASE("aliased transients stay isolated with two frames in flight and reuse their slot") {
     auto device = test::createDevice();
     const auto spirv = test::loadSpirv("rhi/shaders/buffer_checksum");
