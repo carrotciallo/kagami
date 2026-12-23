@@ -27,6 +27,8 @@ static const uint kMaterialTransmission = 1u << 4;
 static const uint kMaterialSubsurface = 1u << 5;
 static const uint kMaterialToon = 1u << 6;
 static const uint kMaterialThroughHair = 1u << 7;
+static const uint kMaterialAcousticShift = 8u;
+static const uint kMaterialAcousticMask = 15u;
 static const uint kToonGeneric = 0u;
 static const uint kToonFace = 1u;
 static const uint kToonHair = 2u;
@@ -62,6 +64,19 @@ static const uint kLightMixCells = 1048576u;
 static const uint kLightDirectional = 0u;
 static const uint kLightSpot = 1u;
 static const uint kLightRect = 2u;
+static const uint kAcousticAuto = 0u;
+static const uint kAcousticPlaster = 1u;
+static const uint kAcousticBrick = 2u;
+static const uint kAcousticConcrete = 3u;
+static const uint kAcousticWood = 4u;
+static const uint kAcousticGlass = 5u;
+static const uint kAcousticMetal = 6u;
+static const uint kAcousticStone = 7u;
+static const uint kAcousticCeramic = 8u;
+static const uint kAcousticCarpet = 9u;
+static const uint kAcousticFabric = 10u;
+static const uint kAcousticGravel = 11u;
+static const uint kAcousticFoliage = 12u;
 
 struct MeshVertex
 {

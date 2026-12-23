@@ -1,0 +1,544 @@
+{
+  "schema_version": 18,
+  "resources": {
+    "Camera": {
+      "position": [
+        0.6,
+        1.6,
+        4.2
+      ],
+      "rotation": [
+        0,
+        0.03,
+        0,
+        0.99955
+      ],
+      "verticalFov": 1.0,
+      "ev100": 4.0
+    },
+    "Environment": {
+      "radiance": [
+        0,
+        0,
+        0
+      ]
+    }
+  },
+  "entities": [
+    {
+      "id": 1,
+      "components": {
+        "Name": {
+          "value": "hall floor"
+        },
+        "Transform": {
+          "position": [
+            0.0,
+            -0.1,
+            -7.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            12.4,
+            0.2,
+            14.4
+          ]
+        },
+        "Model": {
+          "asset": "09103ed8-a71e-5b36-95a9-3863aca149b9"
+        }
+      }
+    },
+    {
+      "id": 2,
+      "components": {
+        "Name": {
+          "value": "hall ceiling"
+        },
+        "Transform": {
+          "position": [
+            0.0,
+            5.1,
+            -7.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            12.4,
+            0.2,
+            14.4
+          ]
+        },
+        "Model": {
+          "asset": "09103ed8-a71e-5b36-95a9-3863aca149b9"
+        }
+      }
+    },
+    {
+      "id": 3,
+      "components": {
+        "Name": {
+          "value": "hall back"
+        },
+        "Transform": {
+          "position": [
+            0.0,
+            2.5,
+            -14.1
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            12.4,
+            5,
+            0.2
+          ]
+        },
+        "Model": {
+          "asset": "09103ed8-a71e-5b36-95a9-3863aca149b9"
+        }
+      }
+    },
+    {
+      "id": 4,
+      "components": {
+        "Name": {
+          "value": "hall left"
+        },
+        "Transform": {
+          "position": [
+            -6.1,
+            2.5,
+            -7.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            0.2,
+            5,
+            14
+          ]
+        },
+        "Model": {
+          "asset": "09103ed8-a71e-5b36-95a9-3863aca149b9"
+        }
+      }
+    },
+    {
+      "id": 5,
+      "components": {
+        "Name": {
+          "value": "hall right"
+        },
+        "Transform": {
+          "position": [
+            6.1,
+            2.5,
+            -7.0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            0.2,
+            5,
+            14
+          ]
+        },
+        "Model": {
+          "asset": "09103ed8-a71e-5b36-95a9-3863aca149b9"
+        }
+      }
+    },
+    {
+      "id": 6,
+      "components": {
+        "Name": {
+          "value": "wall left"
+        },
+        "Transform": {
+          "position": [
+            -3.6,
+            2.5,
+            0.1
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            5.2,
+            5,
+            0.2
+          ]
+        },
+        "Model": {
+          "asset": "09103ed8-a71e-5b36-95a9-3863aca149b9"
+        }
+      }
+    },
+    {
+      "id": 7,
+      "components": {
+        "Name": {
+          "value": "wall right"
+        },
+        "Transform": {
+          "position": [
+            3.6,
+            2.5,
+            0.1
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            5.2,
+            5,
+            0.2
+          ]
+        },
+        "Model": {
+          "asset": "09103ed8-a71e-5b36-95a9-3863aca149b9"
+        }
+      }
+    },
+    {
+      "id": 8,
+      "components": {
+        "Name": {
+          "value": "wall top"
+        },
+        "Transform": {
+          "position": [
+            0.0,
+            3.6,
+            0.1
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            2,
+            2.8,
+            0.2
+          ]
+        },
+        "Model": {
+          "asset": "09103ed8-a71e-5b36-95a9-3863aca149b9"
+        }
+      }
+    },
+    {
+      "id": 9,
+      "components": {
+        "Name": {
+          "value": "room floor"
+        },
+        "Transform": {
+          "position": [
+            0.0,
+            -0.1,
+            2.8
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            5.4,
+            0.2,
+            5.2
+          ]
+        },
+        "Model": {
+          "asset": "131e8caa-7d00-5874-9cb6-3bbd98a09efd"
+        }
+      }
+    },
+    {
+      "id": 10,
+      "components": {
+        "Name": {
+          "value": "room ceiling"
+        },
+        "Transform": {
+          "position": [
+            0.0,
+            2.9,
+            2.8
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            5.4,
+            0.2,
+            5.2
+          ]
+        },
+        "Model": {
+          "asset": "88b2894e-641d-5350-949d-23a976844263"
+        }
+      }
+    },
+    {
+      "id": 11,
+      "components": {
+        "Name": {
+          "value": "room back"
+        },
+        "Transform": {
+          "position": [
+            0.0,
+            1.4,
+            5.3
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            5.4,
+            2.8,
+            0.2
+          ]
+        },
+        "Model": {
+          "asset": "88b2894e-641d-5350-949d-23a976844263"
+        }
+      }
+    },
+    {
+      "id": 12,
+      "components": {
+        "Name": {
+          "value": "room left"
+        },
+        "Transform": {
+          "position": [
+            -2.6,
+            1.4,
+            2.7
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            0.2,
+            2.8,
+            5.0
+          ]
+        },
+        "Model": {
+          "asset": "88b2894e-641d-5350-949d-23a976844263"
+        }
+      }
+    },
+    {
+      "id": 13,
+      "components": {
+        "Name": {
+          "value": "room right"
+        },
+        "Transform": {
+          "position": [
+            2.6,
+            1.4,
+            2.7
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            0.2,
+            2.8,
+            5.0
+          ]
+        },
+        "Model": {
+          "asset": "88b2894e-641d-5350-949d-23a976844263"
+        }
+      }
+    },
+    {
+      "id": 14,
+      "components": {
+        "Name": {
+          "value": "door"
+        },
+        "Transform": {
+          "position": [
+            0,
+            1.1,
+            0.1
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.98,
+            2.18,
+            0.05
+          ]
+        },
+        "Model": {
+          "asset": "ca3bcfdd-f0ba-56cd-a4ae-ba55c3570a37"
+        },
+        "Spin": {
+          "axis": [
+            0,
+            1,
+            0
+          ],
+          "radiansPerSecond": 0.4
+        }
+      }
+    },
+    {
+      "id": 15,
+      "components": {
+        "Name": {
+          "value": "speaker"
+        },
+        "Transform": {
+          "position": [
+            -1.5,
+            0.5,
+            -7
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            0.5,
+            1.0,
+            0.4
+          ]
+        },
+        "Model": {
+          "asset": "e72dddeb-4db1-574c-97da-843ffa03d4b1"
+        },
+        "AudioSource": {
+          "sound": "54926244-c548-5454-941e-863e359129ba",
+          "gain": 1.0,
+          "minDistance": 2.0
+        }
+      }
+    },
+    {
+      "id": 16,
+      "components": {
+        "Name": {
+          "value": "hall lamp"
+        },
+        "Transform": {
+          "position": [
+            0,
+            4.2,
+            -7
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "Light": {
+          "kind": "Spot",
+          "intensity": 900.0,
+          "radius": 0.1
+        }
+      }
+    },
+    {
+      "id": 17,
+      "components": {
+        "Name": {
+          "value": "room lamp"
+        },
+        "Transform": {
+          "position": [
+            1.2,
+            2.4,
+            3.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "Light": {
+          "kind": "Spot",
+          "intensity": 120.0,
+          "color": [
+            1,
+            0.8,
+            0.55
+          ],
+          "radius": 0.08
+        }
+      }
+    }
+  ]
+}

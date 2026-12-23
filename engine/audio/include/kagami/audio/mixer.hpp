@@ -77,7 +77,8 @@ public:
     /// wrapped start. None once it ended.
     [[nodiscard]] std::optional<double> position(VoiceId voice);
     /// The impulse response of the reverb, cut to kMaxReverbFrames; empty ones silence it. False
-    /// while the audio thread has not taken the previous one: try again later.
+    /// while the audio thread has not taken the previous one: try again later. Takes about as long
+    /// as rendering a block; may run beside the other control functions, not beside itself.
     [[nodiscard]] bool setReverb(std::span<const float> left, std::span<const float> right);
 
     // Audio thread: no allocation, no lock.

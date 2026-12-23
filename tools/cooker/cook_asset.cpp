@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Per-source cooking: meta sidecars, glTF models, procedural meshes, textures and scenes.
 
+#include "cook_acoustic.hpp"
 #include "cook_audio.hpp"
 #include "cook_collision.hpp"
 #include "cook_ies.hpp"
@@ -473,6 +474,11 @@ cookModel(Output& out, const Guid& guid, std::vector<runtime::cooked::Material> 
         !applied) {
         return applied;
     }
+    if (auto applied = applyAcoustic(yyjson_obj_get(yyjson_doc_get_root(meta->get()), "acoustic"),
+                                     ingested->materialNames, ingested->materials);
+        !applied) {
+        return applied;
+    }
     return cookModel(out, source.guid, std::move(ingested->materials), std::move(ingested->parts),
                      std::move(ingested->toon), ingested->animation, ingested->headSkin);
 }
@@ -610,7 +616,7 @@ Result<Source> loadSource(const CookOptions& options, const std::filesystem::pat
     }
     Members m(yyjson_doc_get_root(doc->get()), metaPath.string(),
               {"guid", "role", "source", "toon", "subsurface", "collision", "animation", "head",
-               "sound"});
+               "sound", "acoustic"});
     const std::optional<Guid> guid = parseGuid(m.text("guid"));
     const std::string_view roleName = m.text("role");
     const std::string_view named = m.text("source");
@@ -636,7 +642,7 @@ Result<Source> loadSource(const CookOptions& options, const std::filesystem::pat
     if (!path) {
         return std::unexpected(path.error());
     }
-    for (const char* key : {"toon", "subsurface", "animation", "head"}) {
+    for (const char* key : {"toon", "subsurface", "animation", "head", "acoustic"}) {
         if (yyjson_obj_get(yyjson_doc_get_root(doc->get()), key) != nullptr &&
             kindOf(*path).value_or(SourceKind::Texture) != SourceKind::Gltf) {
             return makeError(

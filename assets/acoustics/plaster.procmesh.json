@@ -1,0 +1,14 @@
+{
+  "shape": "box",
+  "material": {
+    "baseColor": [
+      0.78,
+      0.74,
+      0.66,
+      1
+    ],
+    "metallic": 0.0,
+    "roughness": 0.9,
+    "acoustic": "plaster"
+  }
+}

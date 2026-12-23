@@ -25,7 +25,7 @@
 namespace kagami::runtime::cooked {
 
 /// Schema version for runtime records.
-inline constexpr std::uint32_t kSchemaVersion = 14U;
+inline constexpr std::uint32_t kSchemaVersion = 15U;
 
 /// 'KMNF'.
 inline constexpr std::uint32_t kManifestMagic = 1179536715U;
@@ -361,7 +361,7 @@ struct Material {
     Guid diffuseTransmissionTexture{}; ///< A: diffuse transmission.
     Guid diffuseTransmissionColorTexture{}; ///< RGB: diffuse transmission color.
     Vec3 subsurfaceRadius{Vec3{0.0F, 0.0F, 0.0F}}; ///< Burley mean free path in meters, linear Rec.709 order, from the model meta's "subsurface" object or a procmesh recipe's "subsurfaceRadius"; zero disables subsurface scattering (docs/rendering.md §14).
-    std::uint32_t padding2{};
+    std::uint32_t acoustic{}; ///< gpu::Acoustic, from the meta's "acoustic" (docs/audio.md §7).
 };
 
 static_assert(std::is_trivially_copyable_v<Material> && std::is_standard_layout_v<Material>);
@@ -414,7 +414,7 @@ static_assert(offsetof(Material, iridescenceThicknessTexture) == 384);
 static_assert(offsetof(Material, diffuseTransmissionTexture) == 400);
 static_assert(offsetof(Material, diffuseTransmissionColorTexture) == 416);
 static_assert(offsetof(Material, subsurfaceRadius) == 432);
-static_assert(offsetof(Material, padding2) == 444);
+static_assert(offsetof(Material, acoustic) == 444);
 
 inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const Material& value) {
     out.f32(value.baseColorFactor.x); out.f32(value.baseColorFactor.y); out.f32(value.baseColorFactor.z); out.f32(value.baseColorFactor.w);
@@ -463,6 +463,7 @@ inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const Mat
     out.u64(value.diffuseTransmissionTexture.high); out.u64(value.diffuseTransmissionTexture.low);
     out.u64(value.diffuseTransmissionColorTexture.high); out.u64(value.diffuseTransmissionColorTexture.low);
     out.f32(value.subsurfaceRadius.x); out.f32(value.subsurfaceRadius.y); out.f32(value.subsurfaceRadius.z);
+    out.u32(value.acoustic);
 }
 
 inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] Material& value) {
@@ -512,6 +513,7 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] Material& v
     value.diffuseTransmissionTexture.high = in.u64(); value.diffuseTransmissionTexture.low = in.u64();
     value.diffuseTransmissionColorTexture.high = in.u64(); value.diffuseTransmissionColorTexture.low = in.u64();
     value.subsurfaceRadius.x = in.f32(); value.subsurfaceRadius.y = in.f32(); value.subsurfaceRadius.z = in.f32();
+    value.acoustic = in.u32();
 }
 
 /// Toon parameters of one .kmodel material (RFC 0003 §3.1): imported from VRMC_materials_mtoon 1.0 or set by the model's meta. Colors are linear Rec.709; textures are manifest GUIDs (null = none).
@@ -933,7 +935,7 @@ inline constexpr std::array<reflect::FieldInfo, 49> kMaterialFields{{
     {.name = "diffuseTransmissionTexture", .kind = reflect::FieldKind::Guid, .offset = 400, .size = 16, .count = 0},
     {.name = "diffuseTransmissionColorTexture", .kind = reflect::FieldKind::Guid, .offset = 416, .size = 16, .count = 0},
     {.name = "subsurfaceRadius", .kind = reflect::FieldKind::Float3, .offset = 432, .size = 12, .count = 0},
-    {.name = "padding2", .kind = reflect::FieldKind::Padding, .offset = 444, .size = 4, .count = 0},
+    {.name = "acoustic", .kind = reflect::FieldKind::UInt32, .offset = 444, .size = 4, .count = 0},
 }};
 inline constexpr reflect::TypeInfo kMaterialInfo{.name = "Material", .size = 448, .alignment = 8, .fields = kMaterialFields};
 

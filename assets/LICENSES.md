@@ -32,6 +32,7 @@ Licenses as recorded in each model's `metadata.json` in KhronosGroup/glTF-Sample
 | Path | Source | License |
 | --- | --- | --- |
 | `audio/fabian.khrtf` | FABIAN head-related transfer function database, F. Brinkmann et al., Audio Communication Group, TU Berlin, [DOI 10.14279/depositonce-5718.4](https://doi.org/10.14279/depositonce-5718.4). Changed: reduced to 25 × 72 directions, diffuse-field equalized, resampled to 48 kHz (docs/audio.md §2) | CC-BY-4.0 |
+| `acoustics/plucks.wav` and the scene around it | Authored for Kagami: synthesized notes, an 8 s loop | CC0-1.0 |
 
 ## Fonts
 

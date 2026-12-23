@@ -104,7 +104,7 @@ add_test(NAME schemac.unit COMMAND kagami_schemac_tests)
 
 # --- asset cooker --------------------------------------------------------------------------------
 
-add_executable(kagami_cooker_tests tools/cooker_test.cpp tools/cook_ies_test.cpp tools/cook_toon_test.cpp
+add_executable(kagami_cooker_tests tools/cooker_test.cpp tools/cook_ies_test.cpp tools/cook_toon_test.cpp tools/cook_acoustic_test.cpp
     tools/cook_mesh_test.cpp
     tools/cook_subsurface_test.cpp tools/cook_collision_test.cpp tools/cook_animation_test.cpp
     tools/cook_audio_test.cpp)
@@ -296,7 +296,7 @@ add_test(NAME animation.unit COMMAND kagami_animation_tests)
 
 # --- audio ---------------------------------------------------------------------------------------
 
-add_executable(kagami_audio_tests audio/mixer_test.cpp audio/opus_test.cpp
+add_executable(kagami_audio_tests audio/mixer_test.cpp audio/reverb_test.cpp audio/cost_test.cpp audio/opus_test.cpp
     audio/output_test.cpp audio/realtime_probe.cpp)
 target_include_directories(kagami_audio_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
 target_link_libraries(kagami_audio_tests
@@ -305,13 +305,16 @@ target_compile_definitions(kagami_audio_tests
     PRIVATE KAGAMI_DEFAULT_HRTF="${PROJECT_SOURCE_DIR}/assets/audio/fabian.khrtf")
 kagami_configure_target(kagami_audio_tests)
 # A-underrun needs a mixer that is faster than real time on a busy machine too: not with sanitizers.
-set(_kagami_audio_args)
+set(_kagami_audio_args "-tce=audio perf*")
 if(KAGAMI_SANITIZER)
-    set(_kagami_audio_args "-tce=*A-underrun*")
+    set(_kagami_audio_args "-tce=audio perf*,*A-underrun*")
 endif()
 add_test(NAME audio.unit COMMAND kagami_audio_tests ${_kagami_audio_args})
 # It measures time.
 set_tests_properties(audio.unit PROPERTIES RUN_SERIAL ON)
+# A-cost: a budget of the development machine, by hand in a release build (docs/audio.md §9).
+add_test(NAME audio.perf COMMAND kagami_audio_tests "-tc=audio perf*")
+set_tests_properties(audio.perf PROPERTIES LABELS "live;perf" RUN_SERIAL ON)
 add_test(NAME audio.soak COMMAND kagami_audio_tests "-tc=audio soak*" -ns)
 set_tests_properties(audio.soak PROPERTIES LABELS "live;soak" TIMEOUT 2100)
 
@@ -511,6 +514,7 @@ if(NOT CMAKE_CROSSCOMPILING)
         renderer/renderer_color_test.cpp
         renderer/renderer_post_test.cpp
         renderer/renderer_exposure_test.cpp
+        renderer/renderer_acoustics_test.cpp
         renderer/renderer_reference_test.cpp
         renderer/renderer_sky_test.cpp
         renderer/renderer_ies_test.cpp
@@ -614,13 +618,16 @@ if(NOT CMAKE_CROSSCOMPILING)
 
     # Runtime suite: the Mirror-0 room through world, assets and frame builder.
     add_executable(kagami_runtime_gpu_tests
-        rhi/rhi_gpu_main.cpp runtime/runtime_gpu_test.cpp)
+        rhi/rhi_gpu_main.cpp runtime/runtime_gpu_test.cpp runtime/acoustics_gpu_test.cpp)
     # The hot-reload case cooks its own sources in-process.
     target_link_libraries(kagami_runtime_gpu_tests PRIVATE
         kagami::runtime kagami_cooker kagami_stb kagami_ldr_flip doctest::doctest)
     target_compile_definitions(kagami_runtime_gpu_tests PRIVATE
         KAGAMI_RHI_SPIRV_DIR="${CMAKE_CURRENT_BINARY_DIR}/spirv"
         KAGAMI_SHADER_DIR="${KAGAMI_SHADER_DIR}"
+        KAGAMI_DEFAULT_HRTF="${PROJECT_SOURCE_DIR}/assets/audio/fabian.khrtf"
+        KAGAMI_ACOUSTICS_SOURCE_DIR="${PROJECT_SOURCE_DIR}/assets/acoustics"
+        KAGAMI_ACOUSTICS_SCENE="1f9dcd9c-b0de-5b32-9f7d-f2b346c7f3de"
         ${_kagami_mirror0_definitions}
         ${_kagami_reference_cache_definitions}
         KAGAMI_REFERENCE_CACHE_INPUTS="${_kagami_reference_inputs}|$<TARGET_FILE:kagami::runtime>|${KAGAMI_MIRROR0_ASSET_DIR}")

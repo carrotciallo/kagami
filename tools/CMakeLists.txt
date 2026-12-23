@@ -39,6 +39,7 @@ add_library(kagami_cooker STATIC
     cooker/cook_asset.cpp
     cooker/cook_audio.cpp
     cooker/cook_collision.cpp
+    cooker/cook_acoustic.cpp
     cooker/cook_ies.cpp
     cooker/cook_mesh.cpp
     cooker/cook_procmesh.cpp
@@ -72,6 +73,13 @@ if(NOT CMAKE_CROSSCOMPILING)
         COMMAND kagami_cook --source "${PROJECT_SOURCE_DIR}/tests/renderer/gallery"
             --out "${PROJECT_BINARY_DIR}/assets/gallery" --search-path "${KAGAMI_SAMPLE_MODEL_DIR}"
         COMMENT "Cooking tests/renderer/gallery"
+        VERBATIM)
+    # A room and a hall with a turning door between them (docs/audio.md §7):
+    # kagami_mirror0 --assets <dir> --scene acoustics.
+    add_custom_target(kagami_acoustics_assets
+        COMMAND kagami_cook --source "${PROJECT_SOURCE_DIR}/assets/acoustics"
+            --out "${PROJECT_BINARY_DIR}/assets/acoustics"
+        COMMENT "Cooking assets/acoustics"
         VERBATIM)
 endif()
 

@@ -36,7 +36,7 @@ An experimental cross-platform 3D game engine (HD-2D planned for engine v2) writ
 | **8 — Text & UI** | Linear-light UI composition, MSDF text with CJK & RTL shaping, IME, retained UI, debug overlay ([docs/ui.md](./docs/ui.md)) | Done |
 | **8b — Tier 1 Physics Completion** | Cooked mesh, hull & compound colliders, physics materials, collision groups, contact events, joints, sweeps & queries for Luau and MCP ([docs/physics.md](./docs/physics.md)) | Done |
 | **9a — Animation & GPU Skinning** | glTF skins & clips, deterministic pose evaluation, GPU skinning with per-instance BLAS refits, `Animator` for Luau, MCP & replay ([docs/animation.md](./docs/animation.md)) | Done |
-| **9b — Audio & RT Acoustics** | Voice mixer with HRTF, convolution reverb and limiter ([docs/audio.md](./docs/audio.md)); device outputs, cooked sounds and ray-traced acoustics to follow | In progress |
+| **9b — Audio & RT Acoustics** | Voice mixer with HRTF, convolution reverb & limiter, PipeWire/ALSA/WASAPI outputs, PCM & Opus sounds, `AudioSource` for Luau, MCP & replay, ray-traced occlusion & reflections ([docs/audio.md](./docs/audio.md)) | Done |
 | **9c–10b — Gameplay, Export** | Gameplay foundations, Windows parity & standalone export | Planned |
 | **11 — Showcase Game** | "Prism Atelier" ([RFC 0004](./docs/rfc/0004-showcase-game.md)): diorama light-routing puzzle game with time-loop echoes, exportable as standalone Windows & Linux builds | Planned |
 | **Engine v2 — 2D, HD-2D & Box2D** | Sprites in RT lighting, pure-2D mode, Box2D physics | Deferred (after Phase 11) |
@@ -82,7 +82,7 @@ L2  engine/render_graph   [done]         Multi-queue pass graph, barrier derivat
 L1  engine/rhi            [done]         Narrow Vulkan 1.4 backend (BDA/bindless, BLAS/TLAS, HDR swapchain)
     engine/physics        [done]         Tier 1 CPU physics (Jolt 3D; Box2D v3 2D in engine v2)
     engine/animation      [done]         CPU pose evaluation (ozz-animation)
-    engine/audio          [in progress]  Voice mixer, Steam Audio DSP, Opus
+    engine/audio          [done]         Voice mixer, Steam Audio DSP, Opus
  ↓
 L0  engine/core           [done]         Arenas, generational handles, job system, math/color, PRNG/clock
     engine/platform       [done]         Win32, Wayland, input, gamepads, filesystem
@@ -182,6 +182,10 @@ build/release/apps/kagami_mirror0 --perf --frames 2060 --camera-path walk \
 build/release/apps/kagami_mirror0 --capture /tmp/kagami-gallery
 cmake --build build/dev --target kagami_gallery_assets
 build/dev/apps/kagami_mirror0 --assets build/dev/assets/gallery --scene gallery_metals --capture /tmp/kagami-gallery
+
+# Ray-traced acoustics: a turning door between a room and a hall with music (docs/audio.md §7)
+cmake --build build/dev --target kagami_acoustics_assets
+build/dev/apps/kagami_mirror0 --assets build/dev/assets/acoustics --scene acoustics
 ```
 
 ### GPU Validation, Wayland & Diagnostics
@@ -213,7 +217,7 @@ git ls-files '*.hpp' '*.cpp' '*.h' '*.c' | xargs clang-format --dry-run --Werror
 ├── shaders/     # Unified Slang (.slang) pass and kernel modules
 ├── apps/        # kagami_mirror0 viewer and kagami_render_demo offscreen diagnostics
 ├── tools/       # Schema generator (schemac), offline cooker, optional Python denoiser training scripts
-├── assets/      # Source-format Mirror-0 sample recipes & scene; bundled Noto fonts
+├── assets/      # Source-format sample scenes (Mirror-0, acoustics), default HRTF; bundled Noto fonts
 ├── tests/       # Unit, determinism, Slang ABI, layering, Wayland, and headless Vulkan validation suites (goldens in tests/data/)
 ├── cmake/       # Compiler flags, pinned FetchContent deps, Slang rules, layering/SPDX checks
 ├── docs/        # Roadmap, subsystem LLDs, RFCs, and diagnostics guides

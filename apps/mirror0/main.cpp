@@ -522,7 +522,7 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
         return std::unexpected(window.error());
     }
     v.window = std::move(*window);
-    auto sound = mirror0::openSound();
+    auto sound = mirror0::openSound(*v.jobs);
     if (!sound) {
         return std::unexpected(sound.error());
     }
@@ -590,7 +590,9 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
     }
     v.fly.apply(v.world.camera(), *frame, platform::monotonicNanoseconds());
     v.sound->player.update(v.world, v.assets, {frame->camera.position, frame->camera.rotation},
-                           sinceLastFrame);
+                           sinceLastFrame, &v.renderer->acoustics());
+    frame->deltaSeconds = static_cast<float>(static_cast<double>(sinceLastFrame) * 1e-9);
+    frame->acousticSources = v.sound->player.acousticSources();
     frame->upscaling = renderer::FitMemory{};
     frame->giRate = options.giRate;
     frame->subsurface = options.subsurface;

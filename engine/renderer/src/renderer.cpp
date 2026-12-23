@@ -87,6 +87,18 @@ namespace {
     return 0U;
 }
 
+/// Bits of MaterialRecord::flags.
+[[nodiscard]] std::uint32_t acousticBits(const MaterialDesc& m) {
+    gpu::Acoustic acoustic = m.acoustic;
+    if (acoustic == gpu::Acoustic::Auto) {
+        acoustic = m.alphaMode == AlphaMode::Mask ? gpu::Acoustic::Foliage : gpu::Acoustic::Plaster;
+        if (m.transmission > 0.0F || m.alphaMode == AlphaMode::Blend) {
+            acoustic = gpu::Acoustic::Glass;
+        }
+    }
+    return std::to_underlying(acoustic) << gpu::kMaterialAcousticShift;
+}
+
 } // namespace
 
 Result<Renderer::Impl::MaterialGpu> makeMaterial(const Renderer::Impl& impl,
@@ -207,7 +219,7 @@ Result<Renderer::Impl::MaterialGpu> makeMaterial(const Renderer::Impl& impl,
         (m.transmission > 0.0F ? gpu::kMaterialTransmission : 0U) |
         (subsurface ? gpu::kMaterialSubsurface : 0U) | (toonShaded ? gpu::kMaterialToon : 0U) |
         (toonShaded && m.toon->throughHair > 0.0F ? gpu::kMaterialThroughHair : 0U) |
-        (cutoff << 16U);
+        acousticBits(m) | (cutoff << 16U);
     return Renderer::Impl::MaterialGpu{
         .record = {.baseColorFactor = {m.baseColorFactor[0], m.baseColorFactor[1],
                                        m.baseColorFactor[2], m.baseColorFactor[3]},

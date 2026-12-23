@@ -48,6 +48,8 @@
     {"name": "kMaterialToon", "type": "uint32", "bit": 6,
      "doc": "toonMaterials[index] holds the stylized shading of an opaque or cutout material (docs/rfc/0003-stylized-lighting.md)."},
     {"name": "kMaterialThroughHair", "type": "uint32", "bit": 7, "doc": "ToonRecord::throughHair > 0: the instance carries kTlasMaskThroughHair."},
+    {"name": "kMaterialAcousticShift", "type": "uint32", "value": 8, "doc": "MaterialRecord::flags bits 8-11: Acoustic."},
+    {"name": "kMaterialAcousticMask", "type": "uint32", "value": 15},
     {"name": "kToonGeneric", "type": "uint32", "value": 0, "doc": "ToonRecord::model (docs/rendering.md §4.6)."},
     {"name": "kToonFace", "type": "uint32", "value": 1},
     {"name": "kToonHair", "type": "uint32", "value": 2},
@@ -88,6 +90,16 @@
        {"name": "Directional", "doc": "intensity in lx; direction is the direction light travels."},
        {"name": "Spot", "doc": "intensity in cd; cosOuter = -1 makes it a point light."},
        {"name": "Rect", "doc": "intensity in nits; one-sided, emitting along direction."}
+     ]},
+    {"name": "Acoustic", "slang_prefix": "kAcoustic",
+     "doc": "How a material absorbs, passes and scatters sound (docs/audio.md §7); the values are in shaders/common/acoustic_materials.slang. Cooked models store it: append only, at most 16.",
+     "values": [
+       {"name": "Auto", "doc": "Glass when transmissive or blended, Foliage when alpha-tested, else Plaster. MaterialRecord::flags holds the result."},
+       {"name": "Plaster"}, {"name": "Brick"}, {"name": "Concrete"}, {"name": "Wood"}, {"name": "Glass"},
+       {"name": "Metal"}, {"name": "Stone"}, {"name": "Ceramic"}, {"name": "Carpet"},
+       {"name": "Fabric", "doc": "Curtains and clothes."},
+       {"name": "Gravel", "doc": "Loose ground: soil, sand and grass too."},
+       {"name": "Foliage"}
      ]}
   ],
   "structs": [

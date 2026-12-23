@@ -36,6 +36,7 @@ kagami_add_slang_spirv(kagami_shaders
         taau.slang
         output.slang
         exposure.slang
+        acoustics.slang
         pick.slang
         bsdf_luts.slang
         reference_pt.slang

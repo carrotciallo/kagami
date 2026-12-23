@@ -128,35 +128,53 @@ simulation / frame thread                        audio thread (real time)
 
 ## 7. Ray-traced acoustics (P3)
 
-- **Who owns what**: `renderer` traces and returns plain data (structs in `shader_lib`). `runtime` picks
-  the sources, the 32 loudest of those that are spatial, and passes the results on. `audio` turns
-  energies into responses. Further sources play without occlusion and reverb.
-- **Acoustic material**: absorption, transmission (three bands each) and scattering, stored next to the
-  visual material. A material's meta names a preset such as `"acoustic": "brick"`. Without one,
-  transmissive materials act as glass, cutout ones as foliage and the rest as plaster.
-- **`acoustics` pass** (compute, `RayQuery` against the frame's TLAS), for up to 32 sources:
-  1. *Direct*: rays from the listener to points on a sphere around the source. A ray that hits surfaces
-     carries the product of their transmission, over at most 8 of them. The mean per band is the band gain
-     of the voice.
-     - A closed solid counts once, where the ray enters it; a double-sided surface at every hit.
+- **Who owns what**: `renderer` traces and returns plain data (`kagami/renderer/acoustics.hpp`).
+  `runtime` picks the sources, the 32 loudest of those that are spatial, and passes the results on.
+  `audio` turns energies into responses. Further sources play without occlusion and reverb.
+- **Acoustic material**: absorption, transmission (three bands each) and scattering. A material holds
+  only the number of a preset (`gpu::Acoustic`), in four bits of `MaterialRecord::flags`; the values are
+  in `shaders/common/acoustic_materials.slang`. The meta of a model names a preset for all its materials
+  or for single ones ([data_model.md §4](./data_model.md#4-cooker-toolscooker-and-manifest)). Without
+  one, transmissive materials act as glass, cutout ones as foliage and the rest as plaster.
+- **`acoustics` pass** (async compute, `RayQuery` against the frame's TLAS), for up to 32 sources. The
+  listener is the camera.
+  1. *Direct*: rays from the listener to 16 points, the centre of the source and a sphere of up to
+     0.25 m around it. A ray that hits surfaces carries the product of their transmission. The mean
+     energy per band is the square of the voice's band gain.
+     - A closed solid counts once, though the ray meets it where it enters and where it leaves: the
+       surfaces seen from the front and those seen from behind are multiplied up apart and the lower
+       product counts. This way a wall of single quads also counts, from either side. A double-sided
+       sheet belongs to both.
      - Light proxies and the meshes of the source's own entity let the ray pass.
      - Points that the source's centre cannot see are left out, so that the sphere does not reach through
-       a wall or door. A listener inside the sphere uses the centre only.
-  2. *Reflections*: paths from the listener with up to 8 bounces. Every hit connects to one random
-     source, weighted by the number of sources, with the distance clamped to at least 0.5 m. The
-     arriving energy goes to a histogram over time (10 ms bins, three bands) and to the total of
-     that source. Time counts from the arrival of the direct sound, which the mixer does not
-     delay either.
-- **Response and send**: the histogram gives only the shape. A response is noise, different per ear,
-  with the square root of the histogram as its envelope per band, scaled to unit energy. The send of a
-  source is the square root of its total. The room therefore counts once.
+       a wall or door. A listener inside the sphere uses the centre only. The points are the same every
+       frame, so that nothing flickers.
+  2. *Reflections*: 1024 paths from the listener. Every hit connects to one source, each in turn,
+     weighted by the number of sources, with the distance clamped to at least 0.5 m. What stands in
+     between attenuates as above. Time counts from the arrival of the direct sound, which the mixer
+     does not delay either.
+     - A hall returns sound for more than a hundred bounces. A path goes on over several frames,
+       8 bounces in each, and ends by chance in proportion to what is absorbed. Tracing 64 bounces at
+       once gave the same result and took seven times as long, for few rays run after each other.
+  3. Each ray and bounce writes a record of its own (energy per band, source, time). The CPU sums them
+     up: 139 KB per frame, without atomics on floats.
+- **Averages**: the energy over time (10 ms bins, 1.5 s, three bands) and the total of each source are
+  averaged over 0.3 s, and so is the number of paths that began; the energy per path is the quotient.
+  `resetHistory` clears all of it and drops the results still under way. Direct gains are used as they
+  are, since the mixer smooths them.
+- **Response and send**: the energy over time gives only the shape. A response is noise, different per
+  ear, with the square root of that energy as its envelope per band, scaled to unit energy. The send of
+  a source is the square root of its total. The room therefore counts once.
 - Results come back like those of the exposure pass: read when the frame slot comes round again, 2
-  frames later, without a stall. Direct gains are used as they are, since the mixer smooths them. The
-  histogram and the totals are averaged over time; `resetHistory` clears them and drops the results
-  still under way.
-- When the normalized histogram changed by more than 10 % (sum of absolute differences), a job makes a
-  new response. One job runs at a time.
+  frames later, without a stall. A new voice waits for its first result, at most 3 frames, instead of
+  starting in the open. After a reset, voices keep their last gains until the next result.
+- When the normalized energy over time changed by more than 10 % (sum of absolute differences), a job
+  makes a new response. One job runs at a time.
 - A frame without spatial sources records no pass.
+- **Sample**: `assets/acoustics`, a carpeted room and a concrete hall with a turning door between them.
+
+Not covered: sound does not bend around edges. A source behind a corner is as quiet as the wall lets it
+be, and only its reflections come around. The reverb has no direction.
 
 ## 8. Failure
 
@@ -175,7 +193,17 @@ simulation / frame thread                        audio thread (real time)
 | A-limit | 64 loud voices stay at or below −0.2 dBFS |
 | A-underrun | A run on the null output reports no underrun (§5); 30 minutes on a real device by hand (`-L soak`): none on PipeWire, 2026-12-24 |
 | A-replay | Snapshot → tick → rollback restores the state hash and the expected voices, also when the ticks after it differ; three replays agree in every hash |
-| A-door | A door that closes lowers the direct band gains within 3 frames, and opening it restores them |
-| A-reverb | A hall decays longer than a small room, and the open air has no reverb. `resetHistory` leaves nothing of the room before |
+| A-door | A door that closes lowers the direct band gains to those of wood within 3 frames, and opening it restores them. In the sample scene, what the mixer plays falls to less than 35 % (measured: 16 %) |
+| A-reverb | A closed room returns the energy of the statistical theory of room acoustics and decays as Norris and Eyring say, both within 25 % (measured: 15 % and 2 %). The open air returns nothing, and `resetHistory` leaves nothing of the room before |
 | A-race | One thread controls while another renders: clean under TSan |
-| A-cost | CPU time of 64 spatial voices with reverb per block, and GPU time of the pass, recorded per machine. Budgets on the development machine: 25 % of a block (1.3 ms) and 0.5 ms |
+| A-cost | CPU time of 64 spatial voices with reverb per block (`-R audio.perf`), and GPU time of the pass. Budgets on the development machine: 25 % of a block (1.3 ms) and 0.5 ms |
+
+Measured on the development machine (Core i7-13790F, 24 threads; RX 7900 XT, RADV), 2026-12-24:
+
+| | Time |
+| :--- | :--- |
+| Block with 64 spatial voices and a reverb of 1.5 s | 0.59 ms (11 %), largest of 1000: 0.84 ms |
+| New response | 0.24 ms to make, 0.24 ms to hand over, on a job |
+| `acoustics` pass in the sample scene | 0.11 ms; 0.72 ms before paths went on over frames |
+
+The pass has not been measured in a large scene, nor on other GPUs.
