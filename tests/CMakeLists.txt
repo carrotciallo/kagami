@@ -297,6 +297,7 @@ add_test(NAME animation.unit COMMAND kagami_animation_tests)
 
 add_executable(kagami_audio_tests audio/mixer_test.cpp audio/output_test.cpp
     audio/realtime_probe.cpp)
+target_include_directories(kagami_audio_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
 target_link_libraries(kagami_audio_tests
     PRIVATE kagami::audio doctest::doctest_with_main ${CMAKE_DL_LIBS})
 target_compile_definitions(kagami_audio_tests

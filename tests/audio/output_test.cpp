@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+#include "environment.hpp"
+
 #include <kagami/audio/mixer.hpp>
 #include <kagami/platform/audio_output.hpp>
 #include <kagami/platform/system.hpp>
@@ -9,7 +11,6 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
-#include <cstdlib>
 #include <memory>
 #include <string>
 #include <thread>
@@ -96,12 +97,11 @@ TEST_CASE("audio gate A-underrun: the mixer keeps up with the null output") {
 
 // Audible, though barely. KAGAMI_SOAK_SECONDS shortens it.
 TEST_CASE("audio soak: 64 voices on the real device" * doctest::skip()) {
-    // NOLINTNEXTLINE(concurrency-mt-unsafe): nothing changes the environment
-    const char* const seconds = std::getenv("KAGAMI_SOAK_SECONDS");
+    const std::string seconds = kagami::test::environmentValue("KAGAMI_SOAK_SECONDS");
     audio::Mixer mixer = makeMixer();
     const platform::AudioOutput output({}, [&](std::span<float> frames) { mixer.render(frames); });
     playScene(mixer, output, audio::kMaxVoices, 0.001F,
-              std::chrono::seconds(seconds != nullptr ? std::stoi(seconds) : 1800));
+              std::chrono::seconds(seconds.empty() ? 1800 : std::stoi(seconds)));
     CHECK((output.stats().backend != platform::AudioBackend::Null));
     CHECK(output.stats().underruns == 0);
 }
