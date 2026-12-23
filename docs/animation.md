@@ -1,0 +1,129 @@
+# Animation & Skinning LLD — Phase 9a
+
+Low-level design for Charter §16 and roadmap [Phase 9a](./roadmap.md#phase-9a--animation--gpu-skinning).
+State machines, blending, root motion, events and IK are Phase 9c.
+
+## 1. Scope and stages
+
+| Stage | Content | Verified by |
+| :--- | :--- | :--- |
+| A0 | `engine/animation` on ozz-animation; cooked skeletons, skins, clips and vertex influences | CPU tests |
+| A1 | Renderer: GPU skinning, per-instance BLAS refit and rebuild, motion vectors, culling bounds | GPU tests |
+| A2 | `Animator` component, poses in `FrameBuilder`, replay and rollback, MCP and Luau access | CPU and GPU tests |
+| A3 | Ghosting and pose-tracking gates, VLM gate, toon head frame, docs | Quality gates |
+
+## 2. Pose evaluation (`engine/animation`, L1)
+
+- **Library**: ozz-animation 0.17.0 (MIT), approved 2026-12-23. The runtime libraries are private to
+  `engine/animation`; the cooker alone links the offline builders.
+- **Determinism**: built with ozz's scalar reference maths (`OZZ_BUILD_SIMD_REF`) and without FP
+  contraction. The SSE path uses `rcpps` and `rsqrtps`, whose results differ between AMD and Intel
+  CPUs, so a pose would depend on the machine that replays it.
+- **A pose is not state.** It is a pure function of the clip, the time and the skeleton. Snapshots,
+  the state hash and replays hold only the `Animator` (§5), which makes poses part of them
+  (Charter §16) without storing any matrix. ozz caches the keys around the last sample and tells
+  clips apart by address only, so every evaluation starts with an empty cache. The seek is bounded
+  by key snapshots, which the cooker stores for every second of a clip.
+- **API**: `AnimationSet::load(bytes)` reads a `.kanim`; `AnimationSet::evaluate(clip, seconds,
+  loop, pose)` writes the model-space joint matrices, `rest(pose)` those of the file without a clip,
+  and `skinMatrices(skin, pose, out)` the palette of one skin. No ozz type leaves the module.
+
+## 3. Cooked data
+
+- **`.kanim`** (`AssetType::Animation`), one per glTF file with a skin or an animation: the ozz
+  skeleton, the skins (joint index and inverse bind matrix per skin joint) and the clips (name,
+  duration, ozz animation). Its layout belongs to `engine/animation`. ozz archives are read only after the manifest's content hash matched.
+- **Skeleton**: the nodes that a skin names or an animation moves, and all their ancestors, so
+  that static transforms above the root joint are kept. At most 1024 joints.
+- **Clips**: ozz interpolates linearly. The cooker adds keys where that would leave the glTF curve:
+  before a step, along cubic splines (60 per second) and within rotations wider than 10 degrees.
+  Then it drops the keys whose loss moves no point 1 m away from its joint by more than 0.1 mm. ozz
+  stores rotations with 15 bits per component, an error of about 4e-5 rad per joint.
+- **Rigid parts under a node that a clip moves** become skinned parts whose vertices have a single
+  influence. The vertices are baked at rest as before, and the inverse bind matrix undoes that.
+  Animated props and weapons in a hand then need no second path in the runtime.
+- **Skinned parts** keep their vertices in the bind space of the mesh. glTF ignores the transform
+  of a skinned mesh's node, and so does the cooker.
+- **`.kmesh`** gains `gpu::SkinInfluence` per vertex: four joint indices and four weights as unorm16,
+  renormalized to sum to 65535. `.kmodel` gains the `.kanim` GUID and `Part::skin`.
+- **No LODs**: a skinned mesh is cooked as level-0 clusters and BLAS LOD0 in a single page. The
+  cluster errors hold for the bind pose only. LODs for crowds need errors that survive the pose;
+  they wait for a scene that measures the need.
+- **Opt-out**: `"animation": false` in the meta of a model cooks every part rigid, for props whose
+  clips a scene does not want to pay for.
+- **Not supported**, and rejected with a message: animated morph targets, more than four influences
+  (`JOINTS_1`), and a rigid part whose moving node is scaled to zero at rest.
+
+## 4. Renderer (A1)
+
+`FrameDesc::poses` holds the current and previous palettes; an `InstanceDesc` names one by index.
+A mesh with influences requires a pose and any other mesh rejects one.
+
+### 4.1 Passes
+
+```text
+AsyncCompute:  skin ──► refit_blas ──► build_tlas
+                 │
+Graphics:        └──► VisBuffer ... (overlaps the refit)      lighting (waits for the TLAS)
+```
+
+- **`skin`** runs once per frame with one dispatch per skinned instance (Charter §16). It writes the
+  current vertices (`gpu::MeshVertex`, so that hit shading needs no new path), the previous
+  positions, and a separate tightly packed copy of the current positions for the BLAS.
+- **Why the copy**: buffers have one owning queue. With the copy, the refit reads a buffer that
+  never leaves async compute, and the graphics queue takes the vertices as soon as `skin` is done
+  instead of after the refit (Charter §12, async overlap).
+- **Previous positions come from the previous palette**, not from last frame's output. Skipped
+  frames, history resets and rollbacks then need no special case, and nothing persists between frames.
+- **Source data** (bind-pose vertices, influences, LOD0 indices) lives in a second buffer per
+  skinned mesh, owned by async compute.
+
+### 4.2 Records
+
+Every skinned instance gets a `MeshRecord` of its own, appended after the real meshes: a copy of the
+mesh's record with `vertices` replaced and the new `prevPositions` set. All shaders reach vertices
+through `meshes[instance.mesh]`, so rays, resolve, alpha tests and picks see the pose
+without a change. `prevPositions`, null for rigid meshes, changes three places:
+- the mesh shader and `resolve` take last frame's position from it for motion vectors;
+- ReSTIR DI takes the previous position of an emissive triangle from it;
+- the task shader replaces the meshlet's rest-pose sphere by the instance's sphere and skips the
+  normal cone.
+
+### 4.3 Bounds
+
+`addMesh` computes one box per joint around the vertices it influences. A skinned vertex is a convex
+combination of its joints' transforms of it, so the box around all transformed joint boxes contains
+the posed mesh. The CPU evaluates it per instance and frame; culling, TLAS residency and the
+translucent sort use the sphere around it.
+
+### 4.4 BLAS
+
+- One BLAS per skinned instance **and frame slot**, with `AllowUpdate`. A slot's structure is idle
+  when the slot comes round, so a refit never waits for the previous frame's rays. The cost is a
+  second structure per character.
+- The first use builds; later frames refit the structure from two frames earlier.
+- **Rebuild policy**: a refit keeps the tree of the pose it was built in, and traversal slows down
+  as the pose moves away. Each structure is rebuilt after 32 refits *(calibrate)*, staggered over
+  instances so that a crowd does not rebuild in one frame. `GpuStats` reports refits and rebuilds.
+- Skinned instances trace LOD0 and stay in the TLAS.
+
+## 5. Runtime (A2)
+
+- `Animator { clip, time, speed, loop }`: `clip` names a clip of the entity's model, empty is the
+  rest pose. The tick adds `speed / 60` to `time`, a double in seconds that is wrapped or clamped
+  at evaluation only, so a tick needs no asset.
+- Without an `Animator`, a model with a skeleton shows its rest pose.
+- `FrameBuilder` evaluates the pose at the interpolated time (Charter §6.2) and keeps the palettes of
+  the last rendered frame for motion vectors, as it does for placements.
+
+## 6. Gates
+
+| Gate | Check |
+| :--- | :--- |
+| G-pose | The digest of 256 poses equals a committed value on every compiler of the CI matrix, and a pose does not depend on what was evaluated before |
+| G-replay | Snapshot → tick → rollback restores the state hash and the palettes; the replay session animates |
+| G-once | The graph dump has one `skin` pass, and `GpuStats` counts one dispatch per skinned instance |
+| G-track | A posed part casts its shadow and shows its reflection where the pose is, not at the bind pose |
+| G-rebuild | Structures are rebuilt on schedule, and refit and rebuilt frames render the same image |
+| G-ghost | LDR-FLIP of a moving character under Temporal + TAAU against Converge of the same pose |
+| G-vlm | A multimodal model inspects motion, shadow and reflection captures |

@@ -47,7 +47,8 @@ struct TextureAxes {
 
 } // namespace
 
-void generateTangents(std::vector<gpu::MeshVertex>& vertices, std::vector<std::uint32_t>& indices) {
+std::vector<std::uint32_t> generateTangents(std::vector<gpu::MeshVertex>& vertices,
+                                            std::vector<std::uint32_t>& indices) {
     const std::size_t count = vertices.size();
     std::vector<Vec3> sums(count);
     std::vector<float> signs(count, 0.0F);          // 0: no triangle yet.
@@ -90,6 +91,7 @@ void generateTangents(std::vector<gpu::MeshVertex>& vertices, std::vector<std::u
             vertices[i].tangent = {t.x, t.y, t.z, signs[i]};
         }
     }
+    return {mirrored.begin() + static_cast<std::ptrdiff_t>(count), mirrored.end()};
 }
 
 } // namespace kagami::cooker

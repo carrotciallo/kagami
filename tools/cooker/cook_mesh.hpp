@@ -23,4 +23,10 @@ enum class MeshPages : std::uint8_t { Split, Single };
                                                    std::vector<std::uint32_t> indices,
                                                    MeshPages pages);
 
+/// A mesh that a skin deforms, with one influence per vertex: exact geometry in a single page, as
+/// the errors of simplified geometry hold for the bind pose only (docs/animation.md §3).
+[[nodiscard]] runtime::CookedMesh cookSkinnedMesh(std::vector<gpu::MeshVertex> vertices,
+                                                  std::vector<gpu::SkinInfluence> influences,
+                                                  std::vector<std::uint32_t> indices);
+
 } // namespace kagami::cooker

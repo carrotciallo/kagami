@@ -71,6 +71,12 @@ struct MeshVertex
     float2 uv;
 };
 
+struct SkinInfluence
+{
+    uint2 joints;
+    uint2 weights;
+};
+
 struct Meshlet
 {
     float3 center;

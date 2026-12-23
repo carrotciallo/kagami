@@ -34,6 +34,7 @@ add_custom_target(kagami_schema
 # --- Asset cooker (docs/data_model.md §4) --------------------------------------------------------
 
 add_library(kagami_cooker STATIC
+    cooker/animation_keys.cpp
     cooker/cooker.cpp
     cooker/cook_asset.cpp
     cooker/cook_collision.cpp
@@ -43,11 +44,12 @@ add_library(kagami_cooker STATIC
     cooker/cook_texture.cpp
     cooker/cook_toon.cpp
     cooker/mesh_tangents.cpp
+    cooker/ingest_animation.cpp
     cooker/ingest_gltf.cpp)
 target_include_directories(kagami_cooker PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/cooker")
 target_link_libraries(kagami_cooker
-    PUBLIC kagami::runtime kagami::platform kagami::core
-    PRIVATE kagami_cgltf kagami_stb kagami_clusterlod kagami_cmp_core)
+    PUBLIC kagami::runtime kagami::animation kagami::platform kagami::core
+    PRIVATE kagami_cgltf kagami_stb kagami_clusterlod kagami_cmp_core kagami_ozz_offline)
 kagami_configure_target(kagami_cooker)
 
 add_executable(kagami_cook cooker/main.cpp)

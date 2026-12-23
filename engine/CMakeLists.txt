@@ -43,7 +43,9 @@ endif()
 kagami_add_module(NAME physics LAYER 1 DEPS core)
 # Jolt stays private: the public API exposes only kagami ids and POD descriptors.
 target_link_libraries(kagami_physics PRIVATE Jolt)
-kagami_add_module(NAME animation LAYER 1 DEPS core)
+kagami_add_module(NAME animation LAYER 1 DEPS core shader_lib)
+# ozz stays private: the public API exposes only matrices and POD records.
+target_link_libraries(kagami_animation PRIVATE kagami_ozz)
 kagami_add_module(NAME audio LAYER 1 DEPS core platform)
 
 # Layer 2

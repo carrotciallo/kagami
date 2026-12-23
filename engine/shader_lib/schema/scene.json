@@ -97,6 +97,11 @@
       {"name": "tangent", "type": "float4", "doc": "xyz tangent, w bitangent sign (glTF)."},
       {"name": "uv", "type": "float2"}
     ]},
+    {"name": "SkinInfluence", "gpu": true, "stride": 16,
+     "doc": "The joints that move one vertex of a skinned mesh (docs/animation.md §3).", "fields": [
+      {"name": "joints", "type": "uint2", "doc": "Four uint16 indices into the palette of the part's skin, low half first; 0 where the weight is 0."},
+      {"name": "weights", "type": "uint2", "doc": "Four unorm16 weights in the same order; they sum to 65535."}
+    ]},
     {"name": "Meshlet", "gpu": true, "stride": 64,
      "doc": "Object-space bounds and cone (meshopt_computeMeshletBounds).", "fields": [
       {"name": "center", "type": "float3"},

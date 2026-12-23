@@ -25,7 +25,7 @@
 namespace kagami::runtime::cooked {
 
 /// Schema version for runtime records.
-inline constexpr std::uint32_t kSchemaVersion = 11U;
+inline constexpr std::uint32_t kSchemaVersion = 12U;
 
 /// 'KMNF'.
 inline constexpr std::uint32_t kManifestMagic = 1179536715U;
@@ -41,6 +41,8 @@ inline constexpr std::uint32_t kColliderMagic = 1280262987U;
 inline constexpr std::uint32_t kPhysicsMaterialMagic = 1296584779U;
 /// Deepest cluster LOD hierarchy a .kmesh holds; the cooker rejects deeper meshes.
 inline constexpr std::uint32_t kMaxClusterLevels = 24U;
+/// Part::skin of a rigid part.
+inline constexpr std::uint32_t kNoSkin = 4294967295U;
 /// Horizontal (phi) entries of a cooked IES profile, over [0, 2pi).
 inline constexpr std::uint32_t kLightProfileWidth = 64U;
 /// Vertical (theta) entries of a cooked IES profile, over [0, pi].
@@ -56,6 +58,7 @@ enum class AssetType : std::uint32_t {
     LightProfile = 4, ///< .kies
     Collider = 5, ///< .kcol
     PhysicsMaterial = 6, ///< .kphysmat
+    Animation = 7, ///< .kanim (animation::AnimationSet)
 };
 
 /// glTF alphaMode.
@@ -135,7 +138,7 @@ inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const Man
 
 inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] ManifestEntry& value) {
     value.guid.high = in.u64(); value.guid.low = in.u64();
-    { const std::uint32_t raw = in.u32(); if (raw >= 7U) { in.fail(); } else { value.type = static_cast<AssetType>(raw); } }
+    { const std::uint32_t raw = in.u32(); if (raw >= 8U) { in.fail(); } else { value.type = static_cast<AssetType>(raw); } }
     value.dependencyOffset = in.u32();
     value.dependencyCount = in.u32();
     for (auto& element : value.contentHash) {
@@ -146,7 +149,7 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] ManifestEnt
     { const std::span<const std::byte> bytes = in.bytes(64); if (bytes.size() == 64) { std::memcpy(value.name.data(), bytes.data(), 64); value.name[63] = '\0'; } }
 }
 
-/// Counts of the arrays that follow in a .kmesh, and its two pages (docs/geometry.md §3.3). Cluster and BLAS LOD records come first; then the coarse page (vertices, meshlet vertices and triangles, BLAS LOD indices below the coarse counts), then the fine page (the rest, and the LOD0 index list).
+/// Counts of the arrays that follow in a .kmesh, and its two pages (docs/geometry.md §3.3). Cluster and BLAS LOD records come first; then the coarse page (vertices, meshlet vertices and triangles, BLAS LOD indices below the coarse counts), then the fine page (the rest, and the LOD0 index list), then the influences of a skinned mesh.
 struct MeshHeader {
     Vec3 boundsMin{};
     Vec3 boundsMax{};
@@ -159,15 +162,17 @@ struct MeshHeader {
     std::uint32_t coarseMeshletVertexCount{};
     std::uint32_t meshletTriangleCount{}; ///< Packed u8x3 triangles, one uint32 each.
     std::uint32_t coarseMeshletTriangleCount{}; ///< A cluster is in the coarse page iff its triangleOffset is below this.
+    std::uint32_t influenceCount{}; ///< gpu::SkinInfluence records after the fine page: vertexCount for a skinned mesh, else 0.
     std::uint32_t blasLodCount{};
     std::uint32_t blasLodIndexCount{};
     std::uint32_t coarseBlasLodIndexCount{};
+    std::uint32_t padding{};
     std::array<std::uint64_t, 2> pageOffset{}; ///< File offset of the coarse and the fine page.
     std::array<std::uint64_t, 2> pageSize{}; ///< Bytes of the coarse and the fine page.
 };
 
 static_assert(std::is_trivially_copyable_v<MeshHeader> && std::is_standard_layout_v<MeshHeader>);
-static_assert(sizeof(MeshHeader) == 200 && alignof(MeshHeader) == 8);
+static_assert(sizeof(MeshHeader) == 208 && alignof(MeshHeader) == 8);
 static_assert(offsetof(MeshHeader, boundsMin) == 0);
 static_assert(offsetof(MeshHeader, boundsMax) == 12);
 static_assert(offsetof(MeshHeader, vertexCount) == 24);
@@ -179,11 +184,13 @@ static_assert(offsetof(MeshHeader, meshletVertexCount) == 140);
 static_assert(offsetof(MeshHeader, coarseMeshletVertexCount) == 144);
 static_assert(offsetof(MeshHeader, meshletTriangleCount) == 148);
 static_assert(offsetof(MeshHeader, coarseMeshletTriangleCount) == 152);
-static_assert(offsetof(MeshHeader, blasLodCount) == 156);
-static_assert(offsetof(MeshHeader, blasLodIndexCount) == 160);
-static_assert(offsetof(MeshHeader, coarseBlasLodIndexCount) == 164);
-static_assert(offsetof(MeshHeader, pageOffset) == 168);
-static_assert(offsetof(MeshHeader, pageSize) == 184);
+static_assert(offsetof(MeshHeader, influenceCount) == 156);
+static_assert(offsetof(MeshHeader, blasLodCount) == 160);
+static_assert(offsetof(MeshHeader, blasLodIndexCount) == 164);
+static_assert(offsetof(MeshHeader, coarseBlasLodIndexCount) == 168);
+static_assert(offsetof(MeshHeader, padding) == 172);
+static_assert(offsetof(MeshHeader, pageOffset) == 176);
+static_assert(offsetof(MeshHeader, pageSize) == 192);
 
 inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const MeshHeader& value) {
     out.f32(value.boundsMin.x); out.f32(value.boundsMin.y); out.f32(value.boundsMin.z);
@@ -199,6 +206,7 @@ inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const Mes
     out.u32(value.coarseMeshletVertexCount);
     out.u32(value.meshletTriangleCount);
     out.u32(value.coarseMeshletTriangleCount);
+    out.u32(value.influenceCount);
     out.u32(value.blasLodCount);
     out.u32(value.blasLodIndexCount);
     out.u32(value.coarseBlasLodIndexCount);
@@ -224,6 +232,7 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] MeshHeader&
     value.coarseMeshletVertexCount = in.u32();
     value.meshletTriangleCount = in.u32();
     value.coarseMeshletTriangleCount = in.u32();
+    value.influenceCount = in.u32();
     value.blasLodCount = in.u32();
     value.blasLodIndexCount = in.u32();
     value.coarseBlasLodIndexCount = in.u32();
@@ -653,23 +662,25 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] ToonMateria
 struct Part {
     Guid mesh{};
     std::uint32_t material{}; ///< Index into the model's materials.
-    std::uint32_t padding{};
+    std::uint32_t skin{4294967295U}; ///< Skin of the model's animation set that moves the mesh, or kNoSkin.
 };
 
 static_assert(std::is_trivially_copyable_v<Part> && std::is_standard_layout_v<Part>);
 static_assert(sizeof(Part) == 24 && alignof(Part) == 8);
 static_assert(offsetof(Part, mesh) == 0);
 static_assert(offsetof(Part, material) == 16);
-static_assert(offsetof(Part, padding) == 20);
+static_assert(offsetof(Part, skin) == 20);
 
 inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const Part& value) {
     out.u64(value.mesh.high); out.u64(value.mesh.low);
     out.u32(value.material);
+    out.u32(value.skin);
 }
 
 inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] Part& value) {
     value.mesh.high = in.u64(); value.mesh.low = in.u64();
     value.material = in.u32();
+    value.skin = in.u32();
 }
 
 /// Counts of the arrays that follow in a .kmodel.
@@ -679,15 +690,19 @@ struct ModelHeader {
     std::uint32_t materialCount{};
     std::uint32_t partCount{};
     std::uint32_t toonCount{}; ///< ToonMaterial records after the parts, sorted by material.
+    std::uint32_t padding{};
+    Guid animation{}; ///< The .kanim with the skins of the parts; null when every part is rigid.
 };
 
 static_assert(std::is_trivially_copyable_v<ModelHeader> && std::is_standard_layout_v<ModelHeader>);
-static_assert(sizeof(ModelHeader) == 36 && alignof(ModelHeader) == 4);
+static_assert(sizeof(ModelHeader) == 56 && alignof(ModelHeader) == 8);
 static_assert(offsetof(ModelHeader, boundsMin) == 0);
 static_assert(offsetof(ModelHeader, boundsMax) == 12);
 static_assert(offsetof(ModelHeader, materialCount) == 24);
 static_assert(offsetof(ModelHeader, partCount) == 28);
 static_assert(offsetof(ModelHeader, toonCount) == 32);
+static_assert(offsetof(ModelHeader, padding) == 36);
+static_assert(offsetof(ModelHeader, animation) == 40);
 
 inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const ModelHeader& value) {
     out.f32(value.boundsMin.x); out.f32(value.boundsMin.y); out.f32(value.boundsMin.z);
@@ -695,6 +710,7 @@ inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const Mod
     out.u32(value.materialCount);
     out.u32(value.partCount);
     out.u32(value.toonCount);
+    out.u64(value.animation.high); out.u64(value.animation.low);
 }
 
 inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] ModelHeader& value) {
@@ -703,6 +719,7 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] ModelHeader
     value.materialCount = in.u32();
     value.partCount = in.u32();
     value.toonCount = in.u32();
+    value.animation.high = in.u64(); value.animation.low = in.u64();
 }
 
 /// Header of a .kies; kLightProfileWidth x kLightProfileHeight R16F values of candela / peak follow, row-major by theta, at cell centers.
@@ -774,7 +791,7 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] PhysicsMate
 
 namespace reflection {
 
-inline constexpr std::array<reflect::EnumValue, 7> kAssetTypeValues{{
+inline constexpr std::array<reflect::EnumValue, 8> kAssetTypeValues{{
     {.name = "Mesh", .value = 0},
     {.name = "Texture", .value = 1},
     {.name = "Model", .value = 2},
@@ -782,6 +799,7 @@ inline constexpr std::array<reflect::EnumValue, 7> kAssetTypeValues{{
     {.name = "LightProfile", .value = 4},
     {.name = "Collider", .value = 5},
     {.name = "PhysicsMaterial", .value = 6},
+    {.name = "Animation", .value = 7},
 }};
 inline constexpr reflect::EnumInfo kAssetTypeEnum{.name = "AssetType", .values = kAssetTypeValues};
 
@@ -818,7 +836,7 @@ inline constexpr std::array<reflect::FieldInfo, 9> kManifestEntryFields{{
 }};
 inline constexpr reflect::TypeInfo kManifestEntryInfo{.name = "ManifestEntry", .size = 184, .alignment = 8, .fields = kManifestEntryFields};
 
-inline constexpr std::array<reflect::FieldInfo, 16> kMeshHeaderFields{{
+inline constexpr std::array<reflect::FieldInfo, 18> kMeshHeaderFields{{
     {.name = "boundsMin", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0},
     {.name = "boundsMax", .kind = reflect::FieldKind::Float3, .offset = 12, .size = 12, .count = 0},
     {.name = "vertexCount", .kind = reflect::FieldKind::UInt32, .offset = 24, .size = 4, .count = 0},
@@ -830,13 +848,15 @@ inline constexpr std::array<reflect::FieldInfo, 16> kMeshHeaderFields{{
     {.name = "coarseMeshletVertexCount", .kind = reflect::FieldKind::UInt32, .offset = 144, .size = 4, .count = 0},
     {.name = "meshletTriangleCount", .kind = reflect::FieldKind::UInt32, .offset = 148, .size = 4, .count = 0},
     {.name = "coarseMeshletTriangleCount", .kind = reflect::FieldKind::UInt32, .offset = 152, .size = 4, .count = 0},
-    {.name = "blasLodCount", .kind = reflect::FieldKind::UInt32, .offset = 156, .size = 4, .count = 0},
-    {.name = "blasLodIndexCount", .kind = reflect::FieldKind::UInt32, .offset = 160, .size = 4, .count = 0},
-    {.name = "coarseBlasLodIndexCount", .kind = reflect::FieldKind::UInt32, .offset = 164, .size = 4, .count = 0},
-    {.name = "pageOffset", .kind = reflect::FieldKind::UInt64, .offset = 168, .size = 16, .count = 2},
-    {.name = "pageSize", .kind = reflect::FieldKind::UInt64, .offset = 184, .size = 16, .count = 2},
+    {.name = "influenceCount", .kind = reflect::FieldKind::UInt32, .offset = 156, .size = 4, .count = 0},
+    {.name = "blasLodCount", .kind = reflect::FieldKind::UInt32, .offset = 160, .size = 4, .count = 0},
+    {.name = "blasLodIndexCount", .kind = reflect::FieldKind::UInt32, .offset = 164, .size = 4, .count = 0},
+    {.name = "coarseBlasLodIndexCount", .kind = reflect::FieldKind::UInt32, .offset = 168, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 172, .size = 4, .count = 0},
+    {.name = "pageOffset", .kind = reflect::FieldKind::UInt64, .offset = 176, .size = 16, .count = 2},
+    {.name = "pageSize", .kind = reflect::FieldKind::UInt64, .offset = 192, .size = 16, .count = 2},
 }};
-inline constexpr reflect::TypeInfo kMeshHeaderInfo{.name = "MeshHeader", .size = 200, .alignment = 8, .fields = kMeshHeaderFields};
+inline constexpr reflect::TypeInfo kMeshHeaderInfo{.name = "MeshHeader", .size = 208, .alignment = 8, .fields = kMeshHeaderFields};
 
 inline constexpr std::array<reflect::FieldInfo, 7> kClusterFields{{
     {.name = "center", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0},
@@ -950,18 +970,20 @@ inline constexpr reflect::TypeInfo kToonMaterialInfo{.name = "ToonMaterial", .si
 inline constexpr std::array<reflect::FieldInfo, 3> kPartFields{{
     {.name = "mesh", .kind = reflect::FieldKind::Guid, .offset = 0, .size = 16, .count = 0},
     {.name = "material", .kind = reflect::FieldKind::UInt32, .offset = 16, .size = 4, .count = 0},
-    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 20, .size = 4, .count = 0},
+    {.name = "skin", .kind = reflect::FieldKind::UInt32, .offset = 20, .size = 4, .count = 0},
 }};
 inline constexpr reflect::TypeInfo kPartInfo{.name = "Part", .size = 24, .alignment = 8, .fields = kPartFields};
 
-inline constexpr std::array<reflect::FieldInfo, 5> kModelHeaderFields{{
+inline constexpr std::array<reflect::FieldInfo, 7> kModelHeaderFields{{
     {.name = "boundsMin", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0},
     {.name = "boundsMax", .kind = reflect::FieldKind::Float3, .offset = 12, .size = 12, .count = 0},
     {.name = "materialCount", .kind = reflect::FieldKind::UInt32, .offset = 24, .size = 4, .count = 0},
     {.name = "partCount", .kind = reflect::FieldKind::UInt32, .offset = 28, .size = 4, .count = 0},
     {.name = "toonCount", .kind = reflect::FieldKind::UInt32, .offset = 32, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 36, .size = 4, .count = 0},
+    {.name = "animation", .kind = reflect::FieldKind::Guid, .offset = 40, .size = 16, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kModelHeaderInfo{.name = "ModelHeader", .size = 36, .alignment = 4, .fields = kModelHeaderFields};
+inline constexpr reflect::TypeInfo kModelHeaderInfo{.name = "ModelHeader", .size = 56, .alignment = 8, .fields = kModelHeaderFields};
 
 inline constexpr std::array<reflect::FieldInfo, 2> kLightProfileHeaderFields{{
     {.name = "peakCandela", .kind = reflect::FieldKind::Float, .offset = 0, .size = 4, .count = 0},

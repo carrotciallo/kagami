@@ -455,6 +455,7 @@ Result<Registry> AssetLibrary::loadScene(renderer::Renderer& renderer, const Gui
         case cooked::AssetType::Collider:
         case cooked::AssetType::PhysicsMaterial:
             break; // CollisionLibrary loads them when the World is created.
+        case cooked::AssetType::Animation:
         case cooked::AssetType::Mesh:
         case cooked::AssetType::Scene:
             loaded = makeError(ErrorCode::InvalidArgument,

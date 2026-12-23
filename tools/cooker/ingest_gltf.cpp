@@ -36,6 +36,10 @@ struct NodeTransform {
     std::array<float, 9> normal{}; ///< Cofactor matrix (row-major), sign-corrected.
     bool mirrored = false;
 
+    /// The identity: a skinned mesh stays in its own space, as glTF ignores its node's transform.
+    NodeTransform()
+        : m{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}, normal{1, 0, 0, 0, 1, 0, 0, 0, 1} {}
+
     explicit NodeTransform(const cgltf_node& node) {
         cgltf_node_transform_world(&node, m.data());
         const auto e = [this](std::size_t row, std::size_t col) { return m.at((col * 4) + row); };
@@ -105,6 +109,16 @@ void finishTriangles(IngestedPart& part, bool mirrored) {
     part.indices.resize(kept);
 }
 
+void addTangents(IngestedPart& part) {
+    const std::vector<std::uint32_t> split = generateTangents(part.vertices, part.indices);
+    if (part.influences.empty()) {
+        return;
+    }
+    for (const std::uint32_t source : split) {
+        part.influences.push_back(part.influences[source]);
+    }
+}
+
 [[nodiscard]] const cgltf_accessor* attribute(const cgltf_primitive& primitive,
                                               cgltf_attribute_type type) {
     for (const cgltf_attribute& a : std::span(primitive.attributes, primitive.attributes_count)) {
@@ -165,22 +179,34 @@ struct TextureSlot {
 
 class Ingest {
 public:
-    Ingest(const cgltf_data& data, const Guid& model, std::string_view skipNodes,
+    Ingest(const cgltf_data& data, const Guid& model, const IngestOptions& options,
            IngestedModel& out)
-        : data_(&data), model_(model), skipNodes_(skipNodes), out_(&out) {}
+        : data_(&data), model_(model), options_(&options), out_(&out) {}
 
     [[nodiscard]] Result<void> addNode(const cgltf_node& node) {
         if (node.mesh == nullptr) {
             return {};
         }
-        const NodeTransform transform(node);
+        const bool skinned = options_->animation && node.skin != nullptr;
+        const NodeTransform transform = skinned ? NodeTransform() : NodeTransform(node);
         for (const cgltf_primitive& primitive :
              std::span(node.mesh->primitives, node.mesh->primitives_count)) {
             if (primitive.type != cgltf_primitive_type_triangles) {
                 continue;
             }
-            if (auto part = primitivePart(primitive, transform); !part) {
+            const std::size_t parts = out_->parts.size();
+            if (auto part = primitivePart(primitive, transform, skinned ? node.skin : nullptr);
+                !part) {
                 return part;
+            }
+            if (out_->parts.size() == parts || !options_->animation) {
+                continue;
+            }
+            IngestedPart& part = out_->parts.back();
+            part.skin = skinned ? static_cast<std::uint32_t>(cgltf_skin_index(data_, node.skin))
+                                : rig_.rigidSkins[cgltf_node_index(data_, &node)];
+            if (!skinned && part.skin != runtime::cooked::kNoSkin) {
+                part.influences.assign(part.vertices.size(), rigidInfluence());
             }
         }
         return {};
@@ -198,9 +224,17 @@ public:
         if (!nodes) {
             return std::unexpected(nodes.error());
         }
+        if (options_->animation) {
+            auto rig = ingestRig(*data_);
+            if (!rig) {
+                return std::unexpected(rig.error());
+            }
+            rig_ = std::move(*rig);
+        }
+        const std::string_view skipNodes = options_->skipNodes;
         for (const cgltf_node* node : *nodes) {
             const std::string_view name = node->name != nullptr ? node->name : "";
-            if (!skipNodes_.empty() && name.starts_with(skipNodes_)) {
+            if (!skipNodes.empty() && name.starts_with(skipNodes)) {
                 continue;
             }
             if (auto added = addNode(*node); !added) {
@@ -210,12 +244,18 @@ public:
         if (out_->parts.empty()) {
             return makeError(ErrorCode::InvalidArgument, "glTF has no triangle meshes");
         }
+        if (std::ranges::any_of(out_->parts, [](const IngestedPart& part) {
+                return part.skin != runtime::cooked::kNoSkin;
+            })) {
+            out_->animation = std::move(rig_.source);
+        }
         return {};
     }
 
 private:
     [[nodiscard]] Result<void> primitivePart(const cgltf_primitive& primitive,
-                                             const NodeTransform& transform) {
+                                             const NodeTransform& transform,
+                                             const cgltf_skin* skin) {
         const cgltf_accessor* positions = attribute(primitive, cgltf_attribute_type_position);
         const cgltf_accessor* normals = attribute(primitive, cgltf_attribute_type_normal);
         if (positions == nullptr || normals == nullptr) {
@@ -230,6 +270,13 @@ private:
                              "glTF attribute count smaller than POSITION");
         }
         IngestedPart part;
+        if (skin != nullptr) {
+            auto influences = ingestInfluences(primitive, *skin);
+            if (!influences) {
+                return std::unexpected(influences.error());
+            }
+            part.influences = std::move(*influences);
+        }
         part.vertices.resize(positions->count);
         for (cgltf_size i = 0; i < positions->count; ++i) {
             std::array<float, 3> p{};
@@ -254,26 +301,15 @@ private:
                                 .tangent = {tangent.x, tangent.y, tangent.z, handedness},
                                 .uv = {uv[0], uv[1]}};
         }
-        const cgltf_size indexCount =
-            primitive.indices != nullptr ? primitive.indices->count : positions->count;
-        if (indexCount == 0 || indexCount % 3 != 0) {
-            return makeError(ErrorCode::InvalidArgument, "glTF primitive is not a triangle list");
-        }
-        part.indices.resize(indexCount);
-        for (cgltf_size i = 0; i < indexCount; ++i) {
-            const cgltf_size index =
-                primitive.indices != nullptr ? cgltf_accessor_read_index(primitive.indices, i) : i;
-            if (index >= positions->count) {
-                return makeError(ErrorCode::InvalidArgument, "glTF index out of range");
-            }
-            part.indices[i] = static_cast<std::uint32_t>(index);
+        if (auto read = readIndices(primitive, part); !read) {
+            return read;
         }
         finishTriangles(part, transform.mirrored);
         if (part.indices.empty()) {
             return {}; // Nothing visible; the primitive contributes no part.
         }
         if (tangents == nullptr && uvs != nullptr) {
-            generateTangents(part.vertices, part.indices);
+            addTangents(part);
         }
         auto material = materialFor(primitive.material);
         if (!material) {
@@ -283,6 +319,26 @@ private:
         part.name = std::format("part/{}", out_->parts.size());
         part.guid = deriveGuid(model_, part.name);
         out_->parts.push_back(std::move(part));
+        return {};
+    }
+
+    /// The triangle list of `primitive` into the vertices of `part`.
+    [[nodiscard]] static Result<void> readIndices(const cgltf_primitive& primitive,
+                                                  IngestedPart& part) {
+        const cgltf_size indexCount =
+            primitive.indices != nullptr ? primitive.indices->count : part.vertices.size();
+        if (indexCount == 0 || indexCount % 3 != 0) {
+            return makeError(ErrorCode::InvalidArgument, "glTF primitive is not a triangle list");
+        }
+        part.indices.resize(indexCount);
+        for (cgltf_size i = 0; i < indexCount; ++i) {
+            const cgltf_size index =
+                primitive.indices != nullptr ? cgltf_accessor_read_index(primitive.indices, i) : i;
+            if (index >= part.vertices.size()) {
+                return makeError(ErrorCode::InvalidArgument, "glTF index out of range");
+            }
+            part.indices[i] = static_cast<std::uint32_t>(index);
+        }
         return {};
     }
 
@@ -520,7 +576,8 @@ private:
 
     const cgltf_data* data_;
     Guid model_;
-    std::string_view skipNodes_;
+    const IngestOptions* options_;
+    Rig rig_;
     IngestedModel* out_;
     std::map<const cgltf_material*, std::uint32_t> materials_;
 };
@@ -560,7 +617,7 @@ Result<std::vector<const cgltf_node*>> sceneNodes(const cgltf_data& data) {
 }
 
 Result<IngestedModel> ingestGltf(std::span<const std::byte> file, const Guid& model,
-                                 std::string_view skipNodes) {
+                                 const IngestOptions& ingestOptions) {
     const cgltf_options options{};
     cgltf_data* raw = nullptr;
     if (cgltf_parse(&options, file.data(), file.size(), &raw) != cgltf_result_success) {
@@ -577,7 +634,7 @@ Result<IngestedModel> ingestGltf(std::span<const std::byte> file, const Guid& mo
         cgltf_validate(raw) != cgltf_result_success) {
         return makeError(ErrorCode::InvalidArgument, "glTF buffers invalid");
     }
-    if (auto ingested = Ingest(*raw, model, skipNodes, out).run(); !ingested) {
+    if (auto ingested = Ingest(*raw, model, ingestOptions, out).run(); !ingested) {
         return std::unexpected(ingested.error());
     }
     return out;

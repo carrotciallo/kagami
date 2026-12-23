@@ -147,6 +147,17 @@ static_assert(offsetof(MeshVertex, normal) == 12);
 static_assert(offsetof(MeshVertex, tangent) == 24);
 static_assert(offsetof(MeshVertex, uv) == 40);
 
+/// The joints that move one vertex of a skinned mesh (docs/animation.md §3).
+struct SkinInfluence {
+    UInt2 joints; ///< Four uint16 indices into the palette of the part's skin, low half first; 0 where the weight is 0.
+    UInt2 weights; ///< Four unorm16 weights in the same order; they sum to 65535.
+};
+
+static_assert(kIsGpuPod<SkinInfluence>);
+static_assert(sizeof(SkinInfluence) == 16 && alignof(SkinInfluence) == 4);
+static_assert(offsetof(SkinInfluence, joints) == 0);
+static_assert(offsetof(SkinInfluence, weights) == 8);
+
 /// Object-space bounds and cone (meshopt_computeMeshletBounds).
 struct Meshlet {
     Float3 center;
@@ -767,6 +778,12 @@ inline constexpr std::array<reflect::FieldInfo, 4> kMeshVertexFields{{
 }};
 inline constexpr reflect::TypeInfo kMeshVertexInfo{.name = "MeshVertex", .size = 48, .alignment = 4, .fields = kMeshVertexFields};
 
+inline constexpr std::array<reflect::FieldInfo, 2> kSkinInfluenceFields{{
+    {.name = "joints", .kind = reflect::FieldKind::UInt2, .offset = 0, .size = 8, .count = 0},
+    {.name = "weights", .kind = reflect::FieldKind::UInt2, .offset = 8, .size = 8, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kSkinInfluenceInfo{.name = "SkinInfluence", .size = 16, .alignment = 4, .fields = kSkinInfluenceFields};
+
 inline constexpr std::array<reflect::FieldInfo, 10> kMeshletFields{{
     {.name = "center", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0},
     {.name = "radius", .kind = reflect::FieldKind::Float, .offset = 12, .size = 4, .count = 0},
@@ -1076,8 +1093,9 @@ inline constexpr std::array<reflect::FieldInfo, 6> kPickResultFields{{
 inline constexpr reflect::TypeInfo kPickResultInfo{.name = "PickResult", .size = 32, .alignment = 4, .fields = kPickResultFields};
 
 /// Every struct of engine/shader_lib/schema/scene.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 20> kSceneTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 21> kSceneTypes{{
     &kMeshVertexInfo,
+    &kSkinInfluenceInfo,
     &kMeshletInfo,
     &kClusterLodInfo,
     &kLodLevelInfo,

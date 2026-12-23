@@ -36,7 +36,8 @@ struct CookedMesh {
     Vec3 boundsMin;
     Vec3 boundsMax;
     std::vector<gpu::MeshVertex> vertices;
-    std::vector<std::uint32_t> indices; ///< LOD0 triangle list (BLAS LOD0), fine page.
+    std::vector<gpu::SkinInfluence> influences; ///< One per vertex of a skinned mesh, else empty.
+    std::vector<std::uint32_t> indices;         ///< LOD0 triangle list (BLAS LOD0), fine page.
     /// Sorted by level; clusters[i] is drawn as meshlets.meshlets[i].
     std::vector<cooked::Cluster> clusters;
     MeshletSet meshlets;
@@ -76,6 +77,7 @@ struct CookedModel {
     std::vector<cooked::Part> parts; ///< Part::material indexes `materials`.
     /// Toon parameters (RFC 0003 §3.1), at most one per material, sorted by material.
     std::vector<cooked::ToonMaterial> toon;
+    Guid animation; ///< The .kanim of the parts' skins; null when every part is rigid.
 };
 
 /// Checks the documented ranges of one toon record (cooked::ToonMaterial); the cooker applies it

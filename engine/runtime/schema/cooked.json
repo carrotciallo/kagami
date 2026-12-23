@@ -2,7 +2,7 @@
   "module": "runtime",
   "name": "cooked",
   "namespace": "kagami::runtime::cooked",
-  "version": 11,
+  "version": 12,
   "doc": [
     "Fixed-size records of the cooked asset formats (docs/data_model.md §4). Files are",
     "little-endian: a FileHeader, then format-specific records written with the generated",
@@ -24,6 +24,7 @@
     {"name": "kColliderMagic", "type": "uint32", "value": 1280262987, "doc": "'KCOL'."},
     {"name": "kPhysicsMaterialMagic", "type": "uint32", "value": 1296584779, "doc": "'KPHM'."},
     {"name": "kMaxClusterLevels", "type": "uint32", "value": 24, "doc": "Deepest cluster LOD hierarchy a .kmesh holds; the cooker rejects deeper meshes."},
+    {"name": "kNoSkin", "type": "uint32", "value": 4294967295, "doc": "Part::skin of a rigid part."},
     {"name": "kLightProfileWidth", "type": "uint32", "value": 64, "doc": "Horizontal (phi) entries of a cooked IES profile, over [0, 2pi)."},
     {"name": "kLightProfileHeight", "type": "uint32", "value": 128, "doc": "Vertical (theta) entries of a cooked IES profile, over [0, pi]."}
   ],
@@ -36,7 +37,8 @@
        {"name": "Scene", "doc": ".kscene"},
        {"name": "LightProfile", "doc": ".kies"},
        {"name": "Collider", "doc": ".kcol"},
-       {"name": "PhysicsMaterial", "doc": ".kphysmat"}
+       {"name": "PhysicsMaterial", "doc": ".kphysmat"},
+       {"name": "Animation", "doc": ".kanim (animation::AnimationSet)"}
      ]},
     {"name": "AlphaMode", "doc": "glTF alphaMode.", "values": [
       {"name": "Opaque"}, {"name": "Mask", "doc": "Alpha-tested against alphaCutoff."},
@@ -65,7 +67,7 @@
       {"name": "name", "type": "string64", "doc": "Debug name: the source file stem, '<stem>/<sub-asset>' for sub-assets."}
     ]},
     {"name": "MeshHeader",
-     "doc": "Counts of the arrays that follow in a .kmesh, and its two pages (docs/geometry.md §3.3). Cluster and BLAS LOD records come first; then the coarse page (vertices, meshlet vertices and triangles, BLAS LOD indices below the coarse counts), then the fine page (the rest, and the LOD0 index list).",
+     "doc": "Counts of the arrays that follow in a .kmesh, and its two pages (docs/geometry.md §3.3). Cluster and BLAS LOD records come first; then the coarse page (vertices, meshlet vertices and triangles, BLAS LOD indices below the coarse counts), then the fine page (the rest, and the LOD0 index list), then the influences of a skinned mesh.",
      "fields": [
       {"name": "boundsMin", "type": "float3"},
       {"name": "boundsMax", "type": "float3"},
@@ -78,6 +80,7 @@
       {"name": "coarseMeshletVertexCount", "type": "uint32"},
       {"name": "meshletTriangleCount", "type": "uint32", "doc": "Packed u8x3 triangles, one uint32 each."},
       {"name": "coarseMeshletTriangleCount", "type": "uint32", "doc": "A cluster is in the coarse page iff its triangleOffset is below this."},
+      {"name": "influenceCount", "type": "uint32", "doc": "gpu::SkinInfluence records after the fine page: vertexCount for a skinned mesh, else 0."},
       {"name": "blasLodCount", "type": "uint32"},
       {"name": "blasLodIndexCount", "type": "uint32"},
       {"name": "coarseBlasLodIndexCount", "type": "uint32"},
@@ -188,7 +191,8 @@
     {"name": "Part", "doc": "One mesh of a .kmodel with its material.",
      "fields": [
       {"name": "mesh", "type": "guid"},
-      {"name": "material", "type": "uint32", "doc": "Index into the model's materials."}
+      {"name": "material", "type": "uint32", "doc": "Index into the model's materials."},
+      {"name": "skin", "type": "uint32", "default": 4294967295, "doc": "Skin of the model's animation set that moves the mesh, or kNoSkin."}
     ]},
     {"name": "ModelHeader", "doc": "Counts of the arrays that follow in a .kmodel.",
      "fields": [
@@ -196,7 +200,8 @@
       {"name": "boundsMax", "type": "float3"},
       {"name": "materialCount", "type": "uint32"},
       {"name": "partCount", "type": "uint32"},
-      {"name": "toonCount", "type": "uint32", "doc": "ToonMaterial records after the parts, sorted by material."}
+      {"name": "toonCount", "type": "uint32", "doc": "ToonMaterial records after the parts, sorted by material."},
+      {"name": "animation", "type": "guid", "doc": "The .kanim with the skins of the parts; null when every part is rigid."}
     ]},
     {"name": "LightProfileHeader", "doc": "Header of a .kies; kLightProfileWidth x kLightProfileHeight R16F values of candela / peak follow, row-major by theta, at cell centers.",
      "fields": [

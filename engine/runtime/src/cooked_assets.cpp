@@ -116,6 +116,16 @@ bool levelsValid(const CookedMesh& mesh) {
     return true;
 }
 
+bool influencesValid(const CookedMesh& mesh) {
+    const auto normalized = [](const gpu::SkinInfluence& v) {
+        return (v.weights.x & 0xffffU) + (v.weights.x >> 16U) + (v.weights.y & 0xffffU) +
+                   (v.weights.y >> 16U) ==
+               0xffffU;
+    };
+    return mesh.influences.empty() || (mesh.influences.size() == mesh.vertices.size() &&
+                                       std::ranges::all_of(mesh.influences, normalized));
+}
+
 bool rangesValid(const CookedMesh& mesh) {
     const auto vertexCount = static_cast<std::uint32_t>(mesh.vertices.size());
     const MeshletSet& set = mesh.meshlets;
@@ -126,7 +136,7 @@ bool rangesValid(const CookedMesh& mesh) {
                         !set.meshlets.empty() && mesh.clusters.size() == set.meshlets.size() &&
                         !mesh.indices.empty() && mesh.indices.size() % 3 == 0 &&
                         indicesBelow(mesh.indices, vertexCount);
-    if (!counts || !levelsValid(mesh)) {
+    if (!counts || !levelsValid(mesh) || !influencesValid(mesh)) {
         return false;
     }
     const std::span<const std::uint32_t> blas(mesh.blasLodIndices);
@@ -265,6 +275,7 @@ std::vector<std::byte> writeCookedMesh(const CookedMesh& mesh) {
         .coarseMeshletVertexCount = mesh.coarseMeshletVertexCount,
         .meshletTriangleCount = count(mesh.meshlets.triangles),
         .coarseMeshletTriangleCount = mesh.coarseMeshletTriangleCount,
+        .influenceCount = count(mesh.influences),
         .blasLodCount = count(mesh.blasLods),
         .blasLodIndexCount = count(mesh.blasLodIndices),
         .coarseBlasLodIndexCount = mesh.coarseBlasLodIndexCount,
@@ -291,6 +302,7 @@ std::vector<std::byte> writeCookedMesh(const CookedMesh& mesh) {
     BinaryWriter out = records();
     out.bytes(pages[0]);
     out.bytes(pages[1]);
+    writeArray(out, std::span<const gpu::SkinInfluence>(mesh.influences));
     return out.take();
 }
 
@@ -339,7 +351,7 @@ Result<CookedMesh> readCookedMesh(std::span<const std::byte> bytes) {
                   mesh.meshlets.triangles) &&
         readArray(in, h.indexCount, mesh.indices) &&
         readArray(in, fine(h.blasLodIndexCount, h.coarseBlasLodIndexCount), mesh.blasLodIndices) &&
-        at(h.pageOffset[1] + h.pageSize[1]);
+        at(h.pageOffset[1] + h.pageSize[1]) && readArray(in, h.influenceCount, mesh.influences);
     if (!read || in.remaining() != 0 || !rangesValid(mesh)) {
         return makeError(ErrorCode::InvalidArgument, "corrupt .kmesh");
     }
@@ -391,7 +403,8 @@ std::vector<std::byte> writeCookedModel(const CookedModel& model) {
                            .boundsMax = model.boundsMax,
                            .materialCount = static_cast<std::uint32_t>(model.materials.size()),
                            .partCount = static_cast<std::uint32_t>(model.parts.size()),
-                           .toonCount = static_cast<std::uint32_t>(model.toon.size())});
+                           .toonCount = static_cast<std::uint32_t>(model.toon.size()),
+                           .animation = model.animation});
     for (const cooked::Material& material : model.materials) {
         cooked::write(out, material);
     }
@@ -414,7 +427,9 @@ Result<CookedModel> readCookedModel(std::span<const std::byte> bytes) {
     }
     cooked::ModelHeader header;
     cooked::read(in, header);
-    CookedModel model{.boundsMin = header.boundsMin, .boundsMax = header.boundsMax};
+    CookedModel model{.boundsMin = header.boundsMin,
+                      .boundsMax = header.boundsMax,
+                      .animation = header.animation};
     const bool read =
         readRecords(in, header.materialCount, cooked::reflection::kMaterialInfo, model.materials) &&
         readRecords(in, header.partCount, cooked::reflection::kPartInfo, model.parts) &&
@@ -429,7 +444,8 @@ Result<CookedModel> readCookedModel(std::span<const std::byte> bytes) {
         std::ranges::all_of(model.parts,
                             [&](const cooked::Part& part) {
                                 return part.material < model.materials.size() &&
-                                       !part.mesh.isNull();
+                                       !part.mesh.isNull() &&
+                                       (part.skin == cooked::kNoSkin || !model.animation.isNull());
                             }) &&
         std::ranges::all_of(std::views::iota(std::size_t{0}, model.toon.size()), toonValid);
     if (!valid) {

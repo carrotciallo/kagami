@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "cook_mesh.hpp"
 
+#include <kagami/core/assert.hpp>
+
 #include <clusterlod.h>
 #include <meshoptimizer.h>
 
@@ -316,16 +318,9 @@ void appendBlasLods(CookedMesh& mesh, const BlasLods& blas, MeshPages pages) {
     }
 }
 
-} // namespace
-
-Result<CookedMesh> cookMesh(std::vector<gpu::MeshVertex> vertices,
-                            std::vector<std::uint32_t> indices, MeshPages pages) {
-    // Vertex cache order, then fetch order (remaps vertices in place).
-    meshopt_optimizeVertexCache(indices.data(), indices.data(), indices.size(), vertices.size());
-    const std::size_t unique = meshopt_optimizeVertexFetch(
-        vertices.data(), indices.data(), indices.size(), vertices.data(), vertices.size(), kStride);
-    vertices.resize(unique);
-
+/// A mesh with only its LOD0 triangle list and bounds.
+[[nodiscard]] CookedMesh boundedMesh(std::vector<gpu::MeshVertex> vertices,
+                                     std::vector<std::uint32_t> indices) {
     constexpr float kInf = std::numeric_limits<float>::infinity();
     CookedMesh mesh{.boundsMin = {kInf, kInf, kInf}, .boundsMax = {-kInf, -kInf, -kInf}};
     for (const gpu::MeshVertex& v : vertices) {
@@ -338,6 +333,20 @@ Result<CookedMesh> cookMesh(std::vector<gpu::MeshVertex> vertices,
     }
     mesh.vertices = std::move(vertices);
     mesh.indices = std::move(indices);
+    return mesh;
+}
+
+} // namespace
+
+Result<CookedMesh> cookMesh(std::vector<gpu::MeshVertex> vertices,
+                            std::vector<std::uint32_t> indices, MeshPages pages) {
+    // Vertex cache order, then fetch order (remaps vertices in place).
+    meshopt_optimizeVertexCache(indices.data(), indices.data(), indices.size(), vertices.size());
+    const std::size_t unique = meshopt_optimizeVertexFetch(
+        vertices.data(), indices.data(), indices.size(), vertices.data(), vertices.size(), kStride);
+    vertices.resize(unique);
+
+    CookedMesh mesh = boundedMesh(std::move(vertices), std::move(indices));
 
     std::vector<RawCluster> clusters = buildClusters(mesh.vertices, mesh.indices);
     if (auto checked = checkDag(clusters); !checked) {
@@ -358,6 +367,43 @@ Result<CookedMesh> cookMesh(std::vector<gpu::MeshVertex> vertices,
     reorderVertices(mesh, coarseVertices(mesh.vertices.size(), clusters, blas, pages, lc), lists);
     appendClusters(mesh, clusters, lc);
     appendBlasLods(mesh, blas, pages);
+    return mesh;
+}
+
+CookedMesh cookSkinnedMesh(std::vector<gpu::MeshVertex> vertices,
+                           std::vector<gpu::SkinInfluence> influences,
+                           std::vector<std::uint32_t> indices) {
+    KAGAMI_ASSERT(influences.size() == vertices.size(), "one influence per vertex");
+    meshopt_optimizeVertexCache(indices.data(), indices.data(), indices.size(), vertices.size());
+    std::vector<std::uint32_t> remap(vertices.size());
+    const std::size_t unique = meshopt_optimizeVertexFetchRemap(remap.data(), indices.data(),
+                                                                indices.size(), vertices.size());
+    meshopt_remapIndexBuffer(indices.data(), indices.data(), indices.size(), remap.data());
+    meshopt_remapVertexBuffer(vertices.data(), vertices.data(), vertices.size(), kStride,
+                              remap.data());
+    meshopt_remapVertexBuffer(influences.data(), influences.data(), influences.size(),
+                              sizeof(gpu::SkinInfluence), remap.data());
+    vertices.resize(unique);
+    influences.resize(unique);
+
+    CookedMesh mesh = boundedMesh(std::move(vertices), std::move(indices));
+    mesh.influences = std::move(influences);
+    mesh.meshlets = runtime::buildMeshlets(mesh.vertices, mesh.indices);
+    for (const gpu::Meshlet& m : mesh.meshlets.meshlets) {
+        const Vec3 center{m.center.x, m.center.y, m.center.z};
+        mesh.clusters.push_back(Cluster{.center = center,
+                                        .radius = m.radius,
+                                        .error = 0.0F,
+                                        .parentCenter = center,
+                                        .parentRadius = m.radius,
+                                        .parentError = FLT_MAX,
+                                        .level = 0});
+    }
+    mesh.levelBegin.fill(static_cast<std::uint32_t>(mesh.clusters.size()));
+    mesh.levelBegin.front() = 0;
+    mesh.coarseVertexCount = static_cast<std::uint32_t>(mesh.vertices.size());
+    mesh.coarseMeshletVertexCount = static_cast<std::uint32_t>(mesh.meshlets.vertices.size());
+    mesh.coarseMeshletTriangleCount = static_cast<std::uint32_t>(mesh.meshlets.triangles.size());
     return mesh;
 }
 

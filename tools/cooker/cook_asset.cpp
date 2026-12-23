@@ -10,6 +10,7 @@
 #include "ingest_gltf.hpp"
 #include "json_members.hpp"
 
+#include <kagami/animation/animation_set.hpp>
 #include <kagami/core/binary_io.hpp>
 #include <kagami/core/json.hpp>
 #include <kagami/core/log.hpp>
@@ -103,6 +104,8 @@ enum class SourceKind : std::uint8_t {
         return "kcol";
     case AssetType::PhysicsMaterial:
         return "kphysmat";
+    case AssetType::Animation:
+        return "kanim";
     }
     return "bin";
 }
@@ -238,42 +241,67 @@ struct Output {
     return {};
 }
 
-[[nodiscard]] Result<void> cookModel(Output& out, const Guid& guid,
-                                     std::vector<runtime::cooked::Material> materials,
-                                     std::vector<IngestedPart> parts,
-                                     std::vector<runtime::cooked::ToonMaterial> toon) {
-    constexpr float kInf = std::numeric_limits<float>::infinity();
-    runtime::CookedModel model{.boundsMin = Vec3{kInf, kInf, kInf},
-                               .boundsMax = Vec3{-kInf, -kInf, -kInf},
-                               .materials = std::move(materials),
-                               .parts = {},
-                               .toon = std::move(toon)};
-    std::vector<Guid> dependencies;
-    for (IngestedPart& part : parts) {
-        const runtime::cooked::Material& material = model.materials[part.material];
-        const bool emits = !material.emissiveTexture.isNull() || material.emissive.x > 0.0F ||
-                           material.emissive.y > 0.0F || material.emissive.z > 0.0F;
-        auto cooked = cookMesh(std::move(part.vertices), std::move(part.indices),
-                               emits ? MeshPages::Single : MeshPages::Split);
-        if (!cooked) {
-            return std::unexpected(Error{cooked.error().code,
-                                         std::format("{}: {}", part.name, cooked.error().message)});
-        }
-        const runtime::CookedMesh& mesh = *cooked;
-        model.boundsMin = {std::min(model.boundsMin.x, mesh.boundsMin.x),
-                           std::min(model.boundsMin.y, mesh.boundsMin.y),
-                           std::min(model.boundsMin.z, mesh.boundsMin.z)};
-        model.boundsMax = {std::max(model.boundsMax.x, mesh.boundsMax.x),
-                           std::max(model.boundsMax.y, mesh.boundsMax.y),
-                           std::max(model.boundsMax.z, mesh.boundsMax.z)};
-        if (auto added =
-                out.add(part.guid, part.name, AssetType::Mesh, runtime::writeCookedMesh(mesh));
-            !added) {
-            return added;
-        }
-        model.parts.push_back({.mesh = part.guid, .material = part.material});
-        dependencies.push_back(part.guid);
+void grow(runtime::CookedModel& model, const Vec3& low, const Vec3& high) {
+    model.boundsMin = {std::min(model.boundsMin.x, low.x), std::min(model.boundsMin.y, low.y),
+                       std::min(model.boundsMin.z, low.z)};
+    model.boundsMax = {std::max(model.boundsMax.x, high.x), std::max(model.boundsMax.y, high.y),
+                       std::max(model.boundsMax.z, high.z)};
+}
+
+/// `p` moved by the palette of its skin.
+[[nodiscard]] Vec3 posed(const gpu::Float3& p, const gpu::SkinInfluence& influence,
+                         std::span<const gpu::Float3x4> palette) {
+    Vec3 out{};
+    for (std::uint32_t k = 0; k < 4; ++k) {
+        const auto half = [k](const gpu::UInt2& pair) {
+            return ((k < 2 ? pair.x : pair.y) >> (16 * (k % 2))) & 0xffffU;
+        };
+        const auto& rows = palette[half(influence.joints)].rows;
+        const auto along = [&p](const gpu::Float4& row) {
+            return (row.x * p.x) + (row.y * p.y) + (row.z * p.z) + row.w;
+        };
+        out = out + (Vec3{along(rows[0]), along(rows[1]), along(rows[2])} *
+                     (static_cast<float>(half(influence.weights)) / 65535.0F));
     }
+    return out;
+}
+
+/// Adds the bounds of a cooked mesh; `palette` holds the skin of a skinned one at rest.
+void growByMesh(runtime::CookedModel& model, const runtime::CookedMesh& mesh,
+                std::span<const gpu::Float3x4> palette) {
+    if (mesh.influences.empty()) {
+        grow(model, mesh.boundsMin, mesh.boundsMax);
+        return;
+    }
+    for (std::size_t i = 0; i < mesh.vertices.size(); ++i) {
+        const Vec3 p = posed(mesh.vertices[i].position, mesh.influences[i], palette);
+        grow(model, p, p);
+    }
+}
+
+/// Stores the .kanim of a model and returns the palette of every skin at rest.
+[[nodiscard]] Result<std::vector<std::vector<gpu::Float3x4>>>
+addAnimation(Output& out, const Guid& guid, const animation::AnimationSource& source) {
+    const std::vector<std::byte> bytes = animation::writeAnimationSet(source);
+    const auto set = animation::AnimationSet::load(bytes);
+    if (!set) {
+        return std::unexpected(set.error());
+    }
+    animation::Pose rest;
+    set->rest(rest);
+    std::vector<std::vector<gpu::Float3x4>> palettes;
+    for (const animation::Skin& skin : set->skins()) {
+        const auto index = static_cast<std::uint32_t>(palettes.size());
+        set->skinMatrices(index, rest, palettes.emplace_back(skin.joints.size()));
+    }
+    if (auto added = out.add(guid, "animation", AssetType::Animation, bytes); !added) {
+        return std::unexpected(added.error());
+    }
+    return palettes;
+}
+
+/// Adds the textures of every slot to `dependencies`.
+void addTextureDependencies(const runtime::CookedModel& model, std::vector<Guid>& dependencies) {
     // Every texture slot: an embedded image's GUID depends on its model, index and role, not on
     // its bytes, so only the dependency hash notices an edit. Update with cooked::Material.
     static_assert(sizeof(runtime::cooked::Material) == 448);
@@ -301,6 +329,57 @@ struct Output {
             }
         }
     }
+}
+
+[[nodiscard]] Result<void> cookModel(Output& out, const Guid& guid,
+                                     std::vector<runtime::cooked::Material> materials,
+                                     std::vector<IngestedPart> parts,
+                                     std::vector<runtime::cooked::ToonMaterial> toon,
+                                     const animation::AnimationSource& animation) {
+    constexpr float kInf = std::numeric_limits<float>::infinity();
+    runtime::CookedModel model{.boundsMin = Vec3{kInf, kInf, kInf},
+                               .boundsMax = Vec3{-kInf, -kInf, -kInf},
+                               .materials = std::move(materials),
+                               .parts = {},
+                               .toon = std::move(toon),
+                               .animation = {}};
+    std::vector<Guid> dependencies;
+    std::vector<std::vector<gpu::Float3x4>> restPalettes;
+    if (!animation.skeleton.empty()) {
+        model.animation = deriveGuid(guid, "animation");
+        dependencies.push_back(model.animation);
+        auto palettes = addAnimation(out, model.animation, animation);
+        if (!palettes) {
+            return std::unexpected(palettes.error());
+        }
+        restPalettes = std::move(*palettes);
+    }
+    for (IngestedPart& part : parts) {
+        const runtime::cooked::Material& material = model.materials[part.material];
+        const bool emits = !material.emissiveTexture.isNull() || material.emissive.x > 0.0F ||
+                           material.emissive.y > 0.0F || material.emissive.z > 0.0F;
+        const bool skinned = part.skin != runtime::cooked::kNoSkin;
+        auto cooked = skinned ? cookSkinnedMesh(std::move(part.vertices),
+                                                std::move(part.influences), std::move(part.indices))
+                              : cookMesh(std::move(part.vertices), std::move(part.indices),
+                                         emits ? MeshPages::Single : MeshPages::Split);
+        if (!cooked) {
+            return std::unexpected(Error{cooked.error().code,
+                                         std::format("{}: {}", part.name, cooked.error().message)});
+        }
+        const runtime::CookedMesh& mesh = *cooked;
+        growByMesh(model, mesh,
+                   skinned ? std::span<const gpu::Float3x4>(restPalettes[part.skin])
+                           : std::span<const gpu::Float3x4>());
+        if (auto added =
+                out.add(part.guid, part.name, AssetType::Mesh, runtime::writeCookedMesh(mesh));
+            !added) {
+            return added;
+        }
+        model.parts.push_back({.mesh = part.guid, .material = part.material, .skin = part.skin});
+        dependencies.push_back(part.guid);
+    }
+    addTextureDependencies(model, dependencies);
     return out.add(guid, {}, AssetType::Model, runtime::writeCookedModel(model),
                    std::move(dependencies));
 }
@@ -340,8 +419,14 @@ struct Output {
     if (!collision) {
         return std::unexpected(collision.error());
     }
-    auto ingested = ingestGltf(source.bytes, source.guid,
-                               *collision ? std::string_view((*collision)->nodes) : "");
+    const yyjson_val* animation = yyjson_obj_get(yyjson_doc_get_root(meta->get()), "animation");
+    if (animation != nullptr && !yyjson_is_bool(animation)) {
+        return makeError(ErrorCode::InvalidArgument, "animation: expected true or false");
+    }
+    auto ingested =
+        ingestGltf(source.bytes, source.guid,
+                   {.skipNodes = *collision ? std::string_view((*collision)->nodes) : "",
+                    .animation = animation == nullptr || yyjson_get_bool(animation)});
     if (!ingested) {
         return std::unexpected(ingested.error());
     }
@@ -377,7 +462,7 @@ struct Output {
         return applied;
     }
     return cookModel(out, source.guid, std::move(ingested->materials), std::move(ingested->parts),
-                     std::move(ingested->toon));
+                     std::move(ingested->toon), ingested->animation);
 }
 
 [[nodiscard]] Result<void> cookProcMesh(Output& out, const Source& source) {
@@ -422,7 +507,7 @@ struct Output {
                      .material = 0,
                      .guid = deriveGuid(source.guid, "part/0"),
                      .name = "part/0"});
-    return cookModel(out, source.guid, {*material}, std::move(parts), {});
+    return cookModel(out, source.guid, {*material}, std::move(parts), {}, {});
 }
 
 [[nodiscard]] Result<void> cookScene(Output& out, const Source& source) {
@@ -480,7 +565,7 @@ Result<Source> loadSource(const CookOptions& options, const std::filesystem::pat
         return std::unexpected(doc.error());
     }
     Members m(yyjson_doc_get_root(doc->get()), metaPath.string(),
-              {"guid", "role", "source", "toon", "subsurface", "collision"});
+              {"guid", "role", "source", "toon", "subsurface", "collision", "animation"});
     const std::optional<Guid> guid = parseGuid(m.text("guid"));
     const std::string_view roleName = m.text("role");
     const std::string_view named = m.text("source");
@@ -506,7 +591,7 @@ Result<Source> loadSource(const CookOptions& options, const std::filesystem::pat
     if (!path) {
         return std::unexpected(path.error());
     }
-    for (const char* key : {"toon", "subsurface"}) {
+    for (const char* key : {"toon", "subsurface", "animation"}) {
         if (yyjson_obj_get(yyjson_doc_get_root(doc->get()), key) != nullptr &&
             kindOf(*path).value_or(SourceKind::Texture) != SourceKind::Gltf) {
             return makeError(
