@@ -216,6 +216,8 @@ template <typename T, typename Check, typename Make, typename Apply>
         into(command.animator.emplace(), runtime::reflection::kAnimatorInfo);
     } else if (name == "AudioSource") {
         into(command.audioSource.emplace(), runtime::reflection::kAudioSourceInfo);
+    } else if (name == "Persistent") {
+        into(command.persistent.emplace(), runtime::reflection::kPersistentInfo);
     } else if (name == "Joint") {
         return readJoint(registry, value, {}).transform([&](const runtime::Joint& joint) {
             command.joint = joint;

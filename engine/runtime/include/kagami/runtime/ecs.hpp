@@ -70,6 +70,8 @@ public:
     [[nodiscard]] std::uint32_t nextIndex() const noexcept {
         return freeList_.empty() ? static_cast<std::uint32_t>(slots_.size()) : freeList_.back();
     }
+    /// Makes create() take the free indices in ascending order.
+    void sortFree();
     /// What create() will return after `count` other calls, with no destroy() in between.
     [[nodiscard]] Entity upcoming(std::uint32_t count) const noexcept;
     /// Live entity at `index` (e.g. a GPU pick result), or an invalid handle.
@@ -152,12 +154,22 @@ public:
         return {first, chunkEntities(ref).size()};
     }
 
-    /// Calls `f(Entity, T&...)` for every entity having all `T`, in iteration order.
+    template <typename T>
+        requires std::is_const_v<T>
+    [[nodiscard]] std::span<T> column(ChunkRef ref) const noexcept {
+        const std::byte* const bytes = columnBytes(ref, kComponentId<std::remove_const_t<T>>);
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): as above
+        T* const first = reinterpret_cast<T*>(bytes);
+        return {first, chunkEntities(ref).size()};
+    }
+
+    /// Calls `f(Entity, T&...)` for every entity having all `T`, in iteration order. The `T` of a
+    /// const registry are const.
     template <typename... T, typename F>
-    void each(const F& f) {
-        forChunks(componentMask<T...>(), 0, UINT32_MAX, [&](ChunkRef ref) {
-            const std::span<const Entity> entities = chunkEntities(ref);
-            const std::tuple<std::span<T>...> columns{column<T>(ref)...};
+    void each(this auto& self, const F& f) {
+        self.forChunks(componentMask<T...>(), 0, UINT32_MAX, [&](ChunkRef ref) {
+            const std::span<const Entity> entities = self.chunkEntities(ref);
+            const std::tuple<std::span<T>...> columns{self.template column<T>(ref)...};
             for (std::size_t row = 0; row < entities.size(); ++row) {
                 std::apply([&](auto&... column) { f(entities[row], column[row]...); }, columns);
             }

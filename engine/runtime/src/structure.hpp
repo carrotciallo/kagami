@@ -9,6 +9,7 @@
 #include <kagami/runtime/world.hpp>
 
 #include <cstddef>
+#include <span>
 #include <vector>
 
 namespace kagami::runtime {
@@ -24,6 +25,9 @@ struct PrefabLoad {
     PrefabLoad& operator+=(const PrefabLoad& other) noexcept;
 };
 [[nodiscard]] PrefabLoad loadOf(const Registry& prefab);
+[[nodiscard]] PrefabLoad loadOf(const Registry& registry, std::span<const Entity> entities);
+/// Whether a world may hold the suns and decals of `load`.
+[[nodiscard]] Result<void> validateLights(const PrefabLoad& load);
 
 /// Entities of a world past which nothing spawns prefabs.
 inline constexpr std::size_t kMaxEntities = 65536;

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// Gate P-teleport (docs/gameplay.md §10), on a model that a script spawns.
+// Gate P-teleport (docs/gameplay.md §10), on a model that a script spawns, and the loading of a
+// level a few assets at a time.
 #include "cooker_fixtures.hpp"
 #include "renderer_fixtures.hpp"
 #include "scratch_dir.hpp"
@@ -93,6 +94,44 @@ end)",
     CHECK(teleported.second == 0);
     CHECK(world.scriptErrors().empty());
     CHECK(world.revision() == revision); // Nothing reset the history of the frame.
+    unwrap(f.device->waitIdle(), "waitIdle");
+}
+
+TEST_CASE("a level preloads the models of its prefabs one after another") {
+    const kagami::test::ScratchDir scratch("preload");
+    const std::filesystem::path source = scratch.path() / "source";
+    const std::filesystem::path out = scratch.path() / "out";
+    std::filesystem::create_directories(source);
+    const auto scene = [&](std::string_view name, std::string_view preload) {
+        const Guid model = deriveGuid(Guid{}, std::format("{}-model", name));
+        const Guid guid = deriveGuid(Guid{}, name);
+        writeText(source / std::format("{}.procmesh.json", name), R"({"shape": "box"})");
+        writeText(source / std::format("{}.procmesh.json.meta.json", name),
+                  std::format(R"({{"guid": "{}"}})", toString(model)));
+        writeText(source / std::format("{}.scene.json", name),
+                  std::format(R"({{"schema_version": {}, "entities": [{{"id": 1, "components": {{)"
+                              R"("Transform": {{}}, "Model": {{"asset": "{}"}}}}}}]}})",
+                              runtime::kSchemaVersion, toString(model)));
+        writeText(source / std::format("{}.scene.json.meta.json", name),
+                  std::format(R"({{"guid": "{}", "preload": ["{}"]}})", toString(guid),
+                              toString(deriveGuid(Guid{}, preload))));
+        return guid;
+    };
+    const Guid hall = scene("hall", "coin");
+    const Guid coin = scene("coin", "hall"); // A cycle ends.
+    REQUIRE(cook(source, out).failed == 0);
+
+    const RendererFixture f;
+    runtime::AssetLibrary assets = value(runtime::AssetLibrary::open(out), "open");
+    const auto step = [&](const Guid& level) {
+        const runtime::LoadProgress progress =
+            value(assets.preload(*f.renderer, level, 0.0), "preload");
+        return std::pair(progress.loaded, progress.total);
+    };
+    CHECK(step(hall) == std::pair(std::size_t{1}, std::size_t{2}));
+    CHECK(step(hall) == std::pair(std::size_t{2}, std::size_t{2}));
+    CHECK(step(coin) == std::pair(std::size_t{2}, std::size_t{2}));
+    CHECK_FALSE(assets.preload(*f.renderer, deriveGuid(Guid{}, "hall-model"), 0.0).has_value());
     unwrap(f.device->waitIdle(), "waitIdle");
 }
 

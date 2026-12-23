@@ -40,6 +40,19 @@ TEST_CASE("a prefab depends on the script its entity names, which must compile")
     REQUIRE(loaded.has_value());
     CHECK(**loaded == code);
 
+    // What its scripts spawn is in the meta.
+    const Guid sound = deriveGuid(Guid{}, "creak");
+    writeText(source / "door.scene.json.meta.json",
+              std::format(R"({{"guid":"{}","preload":["{}"]}})", toString(door), toString(sound)));
+    CHECK(cook(source, out).failed == 0);
+    const runtime::Manifest named = readManifestAt(out);
+    CHECK(std::ranges::contains(named.dependenciesOf(*named.find(door)), sound));
+    writeText(source / "door.scene.json.meta.json",
+              std::format(R"({{"guid":"{}","preload":["creak"]}})", toString(door)));
+    CHECK(cook(source, out).failed == 1);
+
+    writeText(source / "door.scene.json.meta.json",
+              std::format(R"({{"guid":"{}"}})", toString(door)));
     writeText(source / "door.luau", "function event(");
     CHECK(cook(source, out).failed == 1);
 }

@@ -1,0 +1,145 @@
+// SPDX-License-Identifier: Apache-2.0
+#include "level.hpp"
+
+#include "physics_sync.hpp"
+#include "structure.hpp"
+#include "validation.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <iterator>
+#include <map>
+#include <ranges>
+#include <utility>
+
+namespace kagami::runtime {
+namespace {
+
+/// The entities with a Persistent component by its key.
+[[nodiscard]] std::map<std::uint32_t, Entity> persistentEntities(const Registry& registry) {
+    std::map<std::uint32_t, Entity> out;
+    registry.each<const Persistent>([&out](Entity entity, const Persistent& persistent) {
+        out.emplace(persistent.key, entity);
+    });
+    return out;
+}
+
+/// A copy of the component, if the entity has it.
+template <typename T>
+[[nodiscard]] std::optional<T> copyOf(const Registry& registry, Entity entity) {
+    const T* component = registry.get<T>(entity);
+    return component != nullptr ? std::optional(*component) : std::nullopt;
+}
+
+[[nodiscard]] Result<void> validateSaved(const SavedState& state) {
+    for (const SavedEntity& entity : state.entities) {
+        if (entity.transform) {
+            if (auto valid = validated(*entity.transform); !valid) {
+                return std::unexpected(valid.error());
+            }
+        }
+        if (entity.state &&
+            !std::ranges::all_of(entity.state->values, [](double v) { return std::isfinite(v); })) {
+            return makeError(ErrorCode::InvalidArgument, "ScriptState values must be finite");
+        }
+    }
+    std::vector<std::uint32_t> keys = state.removed;
+    std::ranges::transform(state.entities, std::back_inserter(keys), &SavedEntity::key);
+    return validateKeys(std::move(keys));
+}
+
+} // namespace
+
+Result<void> validateLevel(const Registry& registry, const Registry& scene,
+                           const LoadLevel& command) {
+    std::vector<Entity> keep = command.keep;
+    std::ranges::sort(keep, {}, &Entity::packed);
+    keep.erase(std::ranges::unique(keep).begin(), keep.end());
+    if (!std::ranges::all_of(keep, [&](Entity entity) { return registry.alive(entity); })) {
+        return makeError(ErrorCode::NotFound, "an entity to keep does not exist");
+    }
+    PrefabLoad load = loadOf(scene);
+    load += loadOf(registry, keep);
+    std::vector<std::uint32_t> keys;
+    std::ranges::copy(std::views::keys(persistentEntities(scene)), std::back_inserter(keys));
+    for (const Entity entity : keep) {
+        if (const auto* persistent = registry.get<Persistent>(entity); persistent != nullptr) {
+            keys.push_back(persistent->key);
+        }
+    }
+    return validateLights(load)
+        .and_then([&] { return validatePhysicsSize(load.bodies, load.characters); })
+        .and_then([&] { return validateKeys(std::move(keys)); });
+}
+
+Entity loadLevel(Registry& registry, EntityPhysics& physics, std::vector<Message>& messages,
+                 const Registry& scene, const LoadLevel& command) {
+    const auto kept = [&command](Entity entity) {
+        return std::ranges::contains(command.keep, entity);
+    };
+    std::erase_if(messages, [&kept](const Message& message) { return !kept(message.to); });
+    // Removal invalidates the view.
+    for (const Entity entity : std::ranges::to<std::vector>(registry.entities())) {
+        if (!kept(entity)) {
+            removeEntity(registry, physics, messages, entity);
+        }
+    }
+    // Scripts run and characters move in index order: keep that of the scene.
+    registry.sortFree();
+    for (std::uint32_t id = 0; id < kResourceCount; ++id) {
+        std::memcpy(registry.resource(id), scene.resource(id), kResources[id].info->size);
+    }
+    registry.resource<Level>().scene = command.scene;
+    return spawnPrefab(registry, physics, scene, SpawnPrefab{.prefab = command.scene});
+}
+
+SavedState saveState(const Registry& registry, const Registry& scene) {
+    SavedState out{.level = registry.resource<Level>().scene};
+    const std::map<std::uint32_t, Entity> present = persistentEntities(registry);
+    for (const auto& [key, entity] : present) {
+        out.entities.push_back({.key = key,
+                                .transform = copyOf<Transform>(registry, entity),
+                                .state = copyOf<ScriptState>(registry, entity)});
+    }
+    for (const auto& [key, entity] : persistentEntities(scene)) {
+        if (!present.contains(key)) {
+            out.removed.push_back(key);
+        }
+    }
+    return out;
+}
+
+Result<void> restoreState(Registry& registry, EntityPhysics& physics,
+                          std::vector<Message>& messages, const SavedState& state) {
+    if (state.level.isNull() || state.level != registry.resource<Level>().scene) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "the saved game belongs to the level " + toString(state.level));
+    }
+    if (auto valid = validateSaved(state); !valid) {
+        return valid;
+    }
+    const std::map<std::uint32_t, Entity> present = persistentEntities(registry);
+    for (const SavedEntity& saved : state.entities) {
+        const auto found = present.find(saved.key);
+        if (found == present.end()) {
+            continue; // Not in this version of the level.
+        }
+        if (saved.transform && registry.get<Transform>(found->second) != nullptr) {
+            teleportEntity(registry, physics, found->second, *validated(*saved.transform));
+        }
+        if (auto* values = registry.get<ScriptState>(found->second);
+            saved.state && values != nullptr) {
+            *values = *saved.state;
+        }
+    }
+    for (const std::uint32_t key : state.removed) {
+        if (const auto found = present.find(key); found != present.end()) {
+            removeEntity(registry, physics, messages, found->second);
+        }
+    }
+    return {};
+}
+
+} // namespace kagami::runtime

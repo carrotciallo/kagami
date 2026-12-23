@@ -323,7 +323,7 @@ set_tests_properties(audio.soak PROPERTIES LABELS "live;soak" TIMEOUT 2100)
 add_executable(kagami_runtime_tests runtime/world_test.cpp runtime/assets_test.cpp runtime/ecs_test.cpp
     runtime/scene_io_test.cpp runtime/cooked_formats_test.cpp runtime/physics_world_test.cpp
     runtime/character_test.cpp runtime/collision_test.cpp runtime/framework_test.cpp
-    runtime/joint_test.cpp
+    runtime/joint_test.cpp runtime/level_test.cpp
     runtime/audio_player_test.cpp)
 target_compile_definitions(kagami_runtime_tests
     PRIVATE KAGAMI_DEFAULT_HRTF="${PROJECT_SOURCE_DIR}/assets/audio/fabian.khrtf")

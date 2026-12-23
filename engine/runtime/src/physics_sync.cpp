@@ -293,15 +293,19 @@ Result<void> validateCharacterInput(const CharacterInput& input) {
     return {};
 }
 
-Result<void> validateRoom(const EntityPhysics& physics, std::size_t bodies,
-                          std::size_t characters) {
-    if (physics.world.bodyCount() + bodies > kMaxBodies ||
-        physics.world.characterCount() + characters > kMaxCharacters) {
+Result<void> validatePhysicsSize(std::size_t bodies, std::size_t characters) {
+    if (bodies > kMaxBodies || characters > kMaxCharacters) {
         return makeError(ErrorCode::OutOfMemory,
                          std::format("the physics world holds at most {} bodies and {} characters",
                                      kMaxBodies, kMaxCharacters));
     }
     return {};
+}
+
+Result<void> validateRoom(const EntityPhysics& physics, std::size_t bodies,
+                          std::size_t characters) {
+    return validatePhysicsSize(physics.world.bodyCount() + bodies,
+                               physics.world.characterCount() + characters);
 }
 
 physics::BodyId bodyOf(const EntityPhysics& physics, Entity entity) {

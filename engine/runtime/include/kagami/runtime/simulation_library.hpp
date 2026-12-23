@@ -47,6 +47,10 @@ public:
     /// The scene `guid` as a prefab: it has an entity, its components are valid, and the assets
     /// that ticks need for them are resident.
     [[nodiscard]] Result<const Registry*> prefab(const Guid& guid);
+    /// Loads the scenes and scripts that the scene `guid` depends on: those of its entities and
+    /// those that its meta preloads. prefab() does so too.
+    [[nodiscard]] Result<void> preload(const Guid& guid);
+    [[nodiscard]] bool isScene(const Guid& guid) const;
     /// The GUIDs of the resident prefabs, ascending.
     [[nodiscard]] auto prefabs() const { return std::views::keys(prefabs_); }
     [[nodiscard]] std::size_t prefabCount() const noexcept { return prefabs_.size(); }
@@ -65,6 +69,12 @@ public:
     [[nodiscard]] Result<void> check(std::span<const AssetVersion> versions) const;
 
 private:
+    /// Makes the scenes and those they depend on resident, all or none.
+    [[nodiscard]] Result<void> loadPrefabs(std::vector<Guid> guids);
+    /// Loads the scripts that `scene` depends on and adds the scenes to `scenes`.
+    [[nodiscard]] Result<void> preload(const cooked::ManifestEntry& scene,
+                                       std::vector<Guid>& scenes);
+    [[nodiscard]] Result<Registry> readPrefab(const cooked::ManifestEntry& entry);
     /// Loads what ticks need for `entity` of a prefab.
     [[nodiscard]] Result<void> loadAssets(const Registry& prefab, Entity entity);
     [[nodiscard]] Result<const cooked::ManifestEntry*> find(const Guid& guid) const;

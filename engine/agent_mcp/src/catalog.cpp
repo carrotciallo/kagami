@@ -70,6 +70,12 @@ constexpr std::string_view kRotation =
          "origin. name and state replace the Name and ScriptState values of its first entity, "
          "whose id is returned. The camera and environment of the scene are ignored.",
          ""},
+        {"level_load", Capability::SceneEdit, Handler::LoadLevel,
+         "Replace the world by a cooked scene: every entity but keep goes, and the entities, "
+         "camera "
+         "and environment of the scene come. Returns the id of its first entity. The resource "
+         "Level names what is loaded.",
+         ""},
         {"entity_remove", Capability::SceneEdit, Handler::Remove, "Remove an entity.", ""},
         {"camera_look_at", Capability::SceneEdit, Handler::LookAt,
          "Point the camera at a world point (no roll), optionally moving it first.", ""},
@@ -143,7 +149,8 @@ constexpr std::string_view kRotation =
          "seconds later, a timer when id is self, and kagami.cancel(id, name) drops the pending "
          "ones; kagami.spawn(guid, {position, rotation, name, state}?) -> id of the first entity "
          "of a prefab, kagami.remove(id), kagami.teleport(id, {position, rotation}), "
-         "kagami.find(name) -> id|nil; these change the world when the handler returns; "
+         "kagami.find(name) -> id|nil, kagami.load_level(guid, {keep = {ids}}?), which the host "
+         "answers when the assets are loaded; these change the world when the handler returns; "
          "kagami.random() in [0,1); kagami.tick(); kagami.dt. No os/io/debug/print/math.random. "
          "A handler that errors or exceeds its instruction or memory budget is aborted and its "
          "writes for that tick are dropped (see script_errors).",
@@ -186,7 +193,7 @@ constexpr std::string_view kRotation =
         return object(
             R"("components")",
             std::format(
-                R"("name":{{"type":"string","maxLength":63}},"asset":{{"type":"string","description":"Asset name from scene_describe; adds its Model"}},"components":{{"type":"object","additionalProperties":false,"properties":{{"Transform":"@Transform","Light":"@Light","Spin":"@Spin","RigidBody":"@RigidBody","Character":"@Character","Script":"@Script","ScriptState":"@ScriptState","ParticleEmitter":"@ParticleEmitter","Decal":"@Decal","Joint":"@Joint","Animator":"@Animator","AudioSource":"@AudioSource"}}}},"joint_frame":{{"type":"object","required":["anchor"],"additionalProperties":false,"description":"World space, meters; axis defaults to +Y","properties":{{"anchor":{0},"axis":{0},"normal":{0}}}}})",
+                R"("name":{{"type":"string","maxLength":63}},"asset":{{"type":"string","description":"Asset name from scene_describe; adds its Model"}},"components":{{"type":"object","additionalProperties":false,"properties":{{"Transform":"@Transform","Light":"@Light","Spin":"@Spin","RigidBody":"@RigidBody","Character":"@Character","Script":"@Script","ScriptState":"@ScriptState","ParticleEmitter":"@ParticleEmitter","Decal":"@Decal","Joint":"@Joint","Animator":"@Animator","AudioSource":"@AudioSource","Persistent":"@Persistent"}}}},"joint_frame":{{"type":"object","required":["anchor"],"additionalProperties":false,"description":"World space, meters; axis defaults to +Y","properties":{{"anchor":{0},"axis":{0},"normal":{0}}}}})",
                 point));
     }
     if (name == "prefab_spawn") {
@@ -195,6 +202,11 @@ constexpr std::string_view kRotation =
             std::format(
                 R"("prefab":{{"type":"string","description":"GUID or unique name from scene_describe"}},"position":{},{},"name":{{"type":"string","maxLength":63}},"state":{{"type":"array","items":{{"type":"number"}},"maxItems":8}})",
                 point, kRotation));
+    }
+    if (name == "level_load") {
+        return object(
+            R"("scene")",
+            R"("scene":{"type":"string","description":"GUID or unique name from the prefabs of scene_describe"},"keep":{"type":"array","items":{"type":["integer","string"]},"maxItems":64,"description":"Entity ids or unique names that stay"})");
     }
     if (name == "script_send") {
         return object(

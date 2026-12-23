@@ -114,7 +114,7 @@ ScriptHost::ScriptHost() : state_(lua_newstate(&ScriptHost::allocate, this)) {
     wrap(state_, LUA_STRLIBNAME, "find", &ScriptHost::luaFind);
     wrap(state_, LUA_STRLIBNAME, "split", &ScriptHost::luaSplit);
 
-    constexpr std::array<std::pair<const char*, lua_CFunction>, 17> kFunctions{{
+    constexpr std::array<std::pair<const char*, lua_CFunction>, 18> kFunctions{{
         {"get", &ScriptHost::luaGet},
         {"set", &ScriptHost::luaSet},
         {"random", &ScriptHost::luaRandom},
@@ -132,6 +132,7 @@ ScriptHost::ScriptHost() : state_(lua_newstate(&ScriptHost::allocate, this)) {
         {"teleport", &ScriptHost::luaTeleport},
         {"send", &ScriptHost::luaSend},
         {"cancel", &ScriptHost::luaCancel},
+        {"load_level", &ScriptHost::luaLoadLevel},
     }};
     lua_createtable(state_, 0, static_cast<int>(kFunctions.size()) + 1);
     for (const auto& [name, function] : kFunctions) {

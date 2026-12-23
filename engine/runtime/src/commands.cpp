@@ -12,6 +12,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace kagami::runtime {
 namespace {
@@ -93,6 +94,14 @@ template <typename T, typename F>
             return std::unexpected(valid.error());
         }
     }
+    if (c.persistent) {
+        std::vector<std::uint32_t> keys{c.persistent->key};
+        registry.each<const Persistent>(
+            [&keys](Entity, const Persistent& other) { keys.push_back(other.key); });
+        if (auto valid = validateKeys(std::move(keys)); !valid) {
+            return valid;
+        }
+    }
     return validateOptional(c.audioSource, validateAudioSource)
         .and_then([&] { return validateOptional(c.particleEmitter, validateParticleEmitter); })
         .and_then([&] {
@@ -156,6 +165,9 @@ Result<CommandResult> runCommand(Registry& registry, EntityPhysics& physics, con
     }
     if (c.decal) {
         registry.set(entity, *c.decal);
+    }
+    if (c.persistent) {
+        registry.set(entity, *c.persistent);
     }
     if (c.rigidBody) {
         registry.set(entity, *c.rigidBody);

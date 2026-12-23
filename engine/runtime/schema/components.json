@@ -2,7 +2,7 @@
   "module": "runtime",
   "name": "components",
   "namespace": "kagami::runtime",
-  "version": 19,
+  "version": 20,
   "doc": [
     "ECS components and world resources (Charter §19). Units follow Charter §4: meters, radians,",
     "unit quaternions (x, y, z, w), photometric light intensities. Source scenes store these",
@@ -262,6 +262,10 @@
       {"name": "spatial", "type": "uint32", "default": 1, "doc": "1: heard from the entity's Transform; 0: at the listener's ears (music, interface)."},
       {"name": "playback", "type": "Playback", "default": "Loop"}
     ]},
+    {"name": "Persistent", "component": true, "doc": "Transform and ScriptState of the entity belong to a saved game (docs/gameplay.md §5).",
+     "fields": [
+      {"name": "key", "type": "uint32", "default": 0, "doc": "Names the entity in saved games; not 0 and unique in the world."}
+    ]},
     {"name": "Camera", "resource": true, "doc": "The viewer.",
      "fields": [
       {"name": "position", "type": "double3", "default": [0, 0, 0]},
@@ -286,6 +290,10 @@
       {"name": "heightFalloff", "type": "float", "default": 0, "doc": "k in 1/m: extinction is density * exp(-k * y); 0 is homogeneous."},
       {"name": "albedo", "type": "float3", "default": [1, 1, 1], "doc": "Single-scattering albedo (scattering / extinction), linear Rec.2020."},
       {"name": "g", "type": "float", "default": 0, "doc": "Henyey-Greenstein anisotropy in (-1, 1)."}
+    ]},
+    {"name": "Level", "resource": true, "doc": "The loaded level (docs/gameplay.md §5). Set by loading; the value in a scene file does not count.",
+     "fields": [
+      {"name": "scene", "type": "guid", "doc": "Manifest GUID of the scene, or null."}
     ]}
   ]
 }

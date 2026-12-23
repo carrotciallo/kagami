@@ -27,7 +27,7 @@ public:
 
     /// The asset is named by its file, `<guid>.bin`.
     void add(const Guid& guid, runtime::cooked::AssetType type, std::span<const std::byte> bytes,
-             const Guid& dependency = {}) {
+             std::span<const Guid> dependencies = {}) {
         const Hash128 hash = hash128(bytes);
         runtime::cooked::ManifestEntry entry{
             .guid = guid,
@@ -35,10 +35,9 @@ public:
             .dependencyOffset = static_cast<std::uint32_t>(manifest_.dependencies.size()),
             .contentHash = {hash.high, hash.low},
             .size = bytes.size()};
-        if (!dependency.isNull()) {
-            entry.dependencyCount = 1;
-            manifest_.dependencies.push_back(dependency);
-        }
+        entry.dependencyCount = static_cast<std::uint32_t>(dependencies.size());
+        manifest_.dependencies.insert(manifest_.dependencies.end(), dependencies.begin(),
+                                      dependencies.end());
         const std::string path = toString(guid) + ".bin";
         std::ranges::copy(path, entry.path.begin());
         std::ranges::copy(path, entry.name.begin());

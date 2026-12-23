@@ -59,6 +59,8 @@
 #include "debug_panel.hpp"
 #endif
 #include "fly_camera.hpp"
+#include "loading_screen.hpp"
+#include "options.hpp"
 #include "perf.hpp"
 #include "sequence.hpp"
 #include "sound.hpp"
@@ -76,11 +78,9 @@
 #include <kagami/runtime/frame_builder.hpp>
 
 #include <array>
-#include <charconv>
-#include <cmath>
 #include <cstdint>
-#include <cstdlib>
 #include <filesystem>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
@@ -93,330 +93,11 @@
 namespace {
 
 using namespace kagami; // NOLINT(google-build-using-namespace): application entry point.
+using mirror0::Options;
 
-struct Options {
-    bool offscreen = false;
-    bool mcp = false;
-    bool hdr = false;
-    bool perf = false;        ///< A4 measurement: implies --offscreen.
-    bool fixedScale = false;  ///< --perf: no dynamic resolution, to compare costs.
-    bool rr = false;          ///< Request native-resolution ray reconstruction.
-    bool animate = false;     ///< --capture: Temporal frames tick the simulation.
-    float pan = 0.0F;         ///< --capture: camera yaw rate over the Temporal frames, rad/s.
-    std::uint64_t frames = 0; ///< 0: unlimited (--capture: the Converge frame count).
-    double originKm = 0.0;
-    rhi::ValidationMode validation = rhi::ValidationMode::Off;
-    renderer::GiRate giRate = renderer::GiRate::Full;
-    renderer::FogGrid fogGrid = renderer::FogGrid::High;
-    bool subsurface = true;         ///< Ray-traced SSS (High and Ultra; docs/rendering.md §14).
-    bool ultraTransmission = false; ///< Rough-glass and dispersion paths (Ultra; §9.2).
-    float bloom = 0.0F;
-    float flare = 0.0F;
-    float glare = 0.0F;
-    float vignette = 0.0F;
-    renderer::DrtLook look = renderer::DrtLook::Aces;
-    renderer::DrtPreset drt = renderer::DrtPreset::Hdr1000Rec2020;
-    bool drtSet = false;
-    bool memory12Gb = false; ///< --memory 12gb: the 12 GB memory tier instead of the 8 GB baseline.
-    std::string assets = KAGAMI_MIRROR0_ASSET_DIR;
-    std::string shaders = KAGAMI_SHADER_DIR;
-    std::string scene = "mirror0";
-    std::string capture;  ///< Gallery output directory; empty: no capture.
-    std::string dumpSeed; ///< --capture: the denoiser dump's seed; empty: no dump.
-    std::string sequence;
-    std::string sequenceOutput;
-    bool benchmark = false;
-    std::string cameraPath; ///< --perf: the camera path replayed for G-budget; empty: A4.
-    /// Textures and mesh pages stream (docs/geometry.md §6) in windows and on camera paths. MCP
-    /// views, captures, sequences and A4 render from a fully resident scene.
-    [[nodiscard]] bool streaming() const noexcept {
-        return !cameraPath.empty() || (!offscreen && !mcp);
-    }
-};
-
-template <typename T>
-[[nodiscard]] std::optional<T> parseNumber(std::string_view text) {
-    T value{};
-    const char* last = std::to_address(text.end());
-    const auto [end, error] = std::from_chars(std::to_address(text.begin()), last, value);
-    return error == std::errc{} && end == last ? std::optional(value) : std::nullopt;
-}
-
-[[nodiscard]] std::optional<rhi::ValidationMode> parseValidation(std::string_view text) {
-    if (text == "off") {
-        return rhi::ValidationMode::Off;
-    }
-    if (text == "core") {
-        return rhi::ValidationMode::Core;
-    }
-    if (text == "sync") {
-        return rhi::ValidationMode::Synchronization;
-    }
-    if (text == "gpuav") {
-        return rhi::ValidationMode::GpuAssisted;
-    }
-    return std::nullopt;
-}
-
-[[nodiscard]] std::optional<renderer::GiRate> parseGiRate(std::string_view text) {
-    if (text == "full") {
-        return renderer::GiRate::Full;
-    }
-    if (text == "checkerboard") {
-        return renderer::GiRate::Checkerboard;
-    }
-    if (text == "quarter") {
-        return renderer::GiRate::Quarter;
-    }
-    return std::nullopt;
-}
-
-[[nodiscard]] std::optional<renderer::FogGrid> parseFogGrid(std::string_view text) {
-    if (text == "high") {
-        return renderer::FogGrid::High;
-    }
-    if (text == "medium") {
-        return renderer::FogGrid::Medium;
-    }
-    if (text == "ultra") {
-        return renderer::FogGrid::Ultra;
-    }
-    return std::nullopt;
-}
-
-[[nodiscard]] std::optional<renderer::QualityTier> parseQuality(std::string_view text) {
-    if (text == "low") {
-        return renderer::QualityTier::Low;
-    }
-    if (text == "medium") {
-        return renderer::QualityTier::Medium;
-    }
-    if (text == "high") {
-        return renderer::QualityTier::High;
-    }
-    if (text == "ultra") {
-        return renderer::QualityTier::Ultra;
-    }
-    return std::nullopt;
-}
-
-/// The boolean field a valueless option sets, or null.
-[[nodiscard]] bool* flagOption(Options& options, std::string_view arg) {
-    if (arg == "--fixed-scale") {
-        return &options.fixedScale;
-    }
-    if (arg == "--benchmark") {
-        return &options.benchmark;
-    }
-    if (arg == "--offscreen") {
-        return &options.offscreen;
-    }
-    if (arg == "--mcp") {
-        return &options.mcp;
-    }
-    if (arg == "--hdr") {
-        return &options.hdr;
-    }
-    if (arg == "--rr") {
-        return &options.rr;
-    }
-    if (arg == "--animate") {
-        return &options.animate;
-    }
-    return nullptr;
-}
-
-/// The string field a text-valued option sets, or null.
-[[nodiscard]] std::string* textOption(Options& options, std::string_view arg) {
-    if (arg == "--assets") {
-        return &options.assets;
-    }
-    if (arg == "--shaders") {
-        return &options.shaders;
-    }
-    if (arg == "--scene") {
-        return &options.scene;
-    }
-    if (arg == "--capture") {
-        return &options.capture;
-    }
-    if (arg == "--sequence") {
-        return &options.sequence;
-    }
-    if (arg == "--out") {
-        return &options.sequenceOutput;
-    }
-    if (arg == "--camera-path") {
-        return &options.cameraPath;
-    }
-    if (arg == "--dump-denoiser") {
-        return &options.dumpSeed;
-    }
-    return nullptr;
-}
-
-/// --memory: whether the value selects the 12 GB tier.
-[[nodiscard]] std::optional<bool> parseMemory(std::string_view text) {
-    if (text == "8gb" || text == "12gb") {
-        return text == "12gb";
-    }
-    return std::nullopt;
-}
-
-/// --pan limit: one turn per second.
-constexpr float kMaxPanRate = 6.2831853F;
-
-/// A post-processing intensity in [0, 1].
-[[nodiscard]] std::optional<float> parseIntensity(std::string_view text) {
-    const auto value = parseNumber<float>(text);
-    return value && *value >= 0.0F && *value <= 1.0F ? value : std::nullopt;
-}
-
-/// The post-processing intensity a numeric option sets, or null.
-[[nodiscard]] float* postOption(Options& options, std::string_view arg) {
-    if (arg == "--bloom") {
-        return &options.bloom;
-    }
-    if (arg == "--flare") {
-        return &options.flare;
-    }
-    if (arg == "--glare") {
-        return &options.glare;
-    }
-    if (arg == "--vignette") {
-        return &options.vignette;
-    }
-    return nullptr;
-}
-
-/// Parses a --look, --drt or --memory value into `options`: null if `arg` is none of them, else
-/// the value's validity.
-[[nodiscard]] std::optional<bool> choiceOption(Options& options, std::string_view arg,
-                                               std::string_view value) {
-    if (arg == "--memory") {
-        const auto tier12Gb = parseMemory(value);
-        options.memory12Gb = tier12Gb.value_or(false);
-        return tier12Gb.has_value();
-    }
-    using renderer::DrtLook;
-    using renderer::DrtPreset;
-    if (arg == "--look") {
-        constexpr std::array<std::pair<std::string_view, DrtLook>, 2> kLooks{
-            {{"aces", DrtLook::Aces}, {"agx", DrtLook::Agx}}};
-        for (const auto& [name, look] : kLooks) {
-            if (name == value) {
-                options.look = look;
-                return true;
-            }
-        }
-        return false;
-    }
-    if (arg == "--drt") {
-        constexpr std::array<std::pair<std::string_view, DrtPreset>, 6> kPresets{
-            {{"hdr500", DrtPreset::Hdr500},
-             {"hdr1000", DrtPreset::Hdr1000},
-             {"hdr2000", DrtPreset::Hdr2000},
-             {"hdr4000", DrtPreset::Hdr4000},
-             {"hdr1000-rec2020", DrtPreset::Hdr1000Rec2020},
-             {"matched", DrtPreset::Matched}}};
-        for (const auto& [name, preset] : kPresets) {
-            if (name == value) {
-                options.drt = preset;
-                options.drtSet = true;
-                return true;
-            }
-        }
-        return false;
-    }
-    return std::nullopt;
-}
-
-[[nodiscard]] Result<Options> validatePlayback(Options options) {
-    if (options.sequence.empty()) {
-        if (options.benchmark || !options.sequenceOutput.empty()) {
-            return makeError(ErrorCode::InvalidArgument,
-                             "--out and --benchmark require --sequence");
-        }
-    } else {
-        if (options.benchmark == !options.sequenceOutput.empty() || options.mcp || options.perf ||
-            !options.capture.empty() || options.frames != 0 || options.hdr || options.animate ||
-            options.pan != 0.0F || !options.cameraPath.empty() || !options.dumpSeed.empty() ||
-            options.drtSet) {
-            return makeError(ErrorCode::InvalidArgument,
-                             "--sequence requires exactly one of --out or --benchmark, and no "
-                             "other playback or capture option");
-        }
-        options.offscreen = true;
-    }
-    return options;
-}
-
-[[nodiscard]] Result<Options> parseOptions(std::span<const char* const> args) {
-    Options options;
-    for (std::size_t i = 1; i < args.size(); ++i) {
-        const std::string_view arg = args[i];
-        const std::string_view next = i + 1 < args.size() ? args[i + 1] : std::string_view{};
-        bool consumed = true;
-        bool valid = true;
-        if (bool* flag = flagOption(options, arg)) {
-            *flag = true;
-            consumed = false;
-        } else if (arg == "--perf") {
-            options.perf = true;
-            options.offscreen = true;
-            consumed = false;
-        } else if (arg == "--frames") {
-            const auto n = parseNumber<std::uint64_t>(next);
-            valid = n.has_value();
-            options.frames = n.value_or(0);
-        } else if (arg == "--origin-km") {
-            const auto km = parseNumber<double>(next);
-            valid = km.has_value();
-            options.originKm = km.value_or(0.0);
-        } else if (arg == "--validation") {
-            const auto mode = parseValidation(next);
-            valid = mode.has_value();
-            options.validation = mode.value_or(rhi::ValidationMode::Off);
-        } else if (arg == "--quality") {
-            // Later flags can override individual settings.
-            const auto tier = parseQuality(next);
-            valid = tier.has_value();
-            const auto selected = tier.value_or(renderer::QualityTier::High);
-            options.giRate = renderer::qualityGiRate(selected);
-            options.fogGrid = renderer::qualityFogGrid(selected);
-            options.subsurface = selected >= renderer::QualityTier::High;
-            options.ultraTransmission = selected == renderer::QualityTier::Ultra;
-        } else if (arg == "--gi-rate") {
-            const auto rate = parseGiRate(next);
-            valid = rate.has_value();
-            options.giRate = rate.value_or(renderer::GiRate::Full);
-        } else if (arg == "--fog-grid") {
-            const auto grid = parseFogGrid(next);
-            valid = grid.has_value();
-            options.fogGrid = grid.value_or(renderer::FogGrid::High);
-        } else if (arg == "--pan") {
-            const auto rate = parseNumber<float>(next);
-            valid = rate && std::abs(*rate) <= kMaxPanRate;
-            options.pan = rate.value_or(0.0F);
-        } else if (float* intensity = postOption(options, arg)) {
-            const auto value = parseIntensity(next);
-            valid = value.has_value();
-            *intensity = value.value_or(0.0F);
-        } else if (const auto choice = choiceOption(options, arg, next)) {
-            valid = *choice;
-        } else if (std::string* text = textOption(options, arg)) {
-            *text = next;
-        } else {
-            return makeError(ErrorCode::InvalidArgument, "unknown argument: " + std::string(arg));
-        }
-        if (!valid || (consumed && next.empty())) {
-            return makeError(ErrorCode::InvalidArgument, "bad value for " + std::string(arg));
-        }
-        i += consumed ? 1 : 0;
-    }
-    options.offscreen = options.offscreen || !options.capture.empty();
-    return validatePlayback(std::move(options));
-}
+/// Seconds of loading per frame behind the loading screen; without a window nobody waits.
+constexpr double kLoadPerFrame = 0.008;
+constexpr double kLoadAtOnce = std::numeric_limits<double>::infinity();
 
 struct Viewer {
     // Builds the device's pipelines asynchronously, so it outlives the device.
@@ -432,7 +113,9 @@ struct Viewer {
     runtime::FrameBuilder builder;
     rhi::SwapchainHandle swapchain;
     mirror0::FlyCamera fly;
-    std::unique_ptr<mirror0::Sound> sound; ///< Of the window.
+    mirror0::LevelLoader levels;
+    std::unique_ptr<mirror0::Sound> sound;           ///< Of the window.
+    std::unique_ptr<mirror0::LoadingScreen> loading; ///< Of the window.
 #if KAGAMI_DEBUG_OVERLAY
     std::unique_ptr<mirror0::DebugPanel> panel; ///< Of the window.
 #endif
@@ -536,6 +219,11 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
         return std::unexpected(swapchain.error());
     }
     v.swapchain = *swapchain;
+    auto loading = mirror0::LoadingScreen::create(*v.device, options.shaders);
+    if (!loading) {
+        return std::unexpected(loading.error());
+    }
+    v.loading = std::move(*loading);
 #if KAGAMI_DEBUG_OVERLAY
     auto panel = mirror0::DebugPanel::create(*v.device, options.shaders);
     if (!panel) {
@@ -614,13 +302,19 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
                                  .encoding = info.encoding,
                                  .displayTransform = renderer::drtPreset(
                                      preset, options.look, display.peakNits, display.primaries)};
+    // The panel must be recorded once built, so a loading screen builds none.
+    if (const std::optional<float> progress = v.levels.progress()) {
+        target.scene3d = false;
+        target.overlay = v.loading->build(*progress, info.extent);
+    } else {
 #if KAGAMI_DEBUG_OVERLAY
-    target.overlay = v.panel->build(v.renderer->stats(), v.device->timestampPeriod(),
-                                    {.width = info.extent.width,
-                                     .height = info.extent.height,
-                                     .scale = v.window->contentScale()},
-                                    platform::monotonicNanoseconds());
+        target.overlay = v.panel->build(v.renderer->stats(), v.device->timestampPeriod(),
+                                        {.width = info.extent.width,
+                                         .height = info.extent.height,
+                                         .scale = v.window->contentScale()},
+                                        platform::monotonicNanoseconds());
 #endif
+    }
     if (auto rendered = v.renderer->renderFrame(*frame, target); !rendered) {
         return std::unexpected(rendered.error());
     }
@@ -672,7 +366,7 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
     }
     std::optional<std::uint32_t> dumpSeed;
     if (!options.dumpSeed.empty()) {
-        dumpSeed = parseNumber<std::uint32_t>(options.dumpSeed);
+        dumpSeed = mirror0::parseNumber<std::uint32_t>(options.dumpSeed);
         if (!dumpSeed) {
             return makeError(ErrorCode::InvalidArgument, "bad value for --dump-denoiser");
         }
@@ -746,6 +440,15 @@ void replay(agent_mcp::Session& session, std::span<const runtime::Camera> path,
     return sequence;
 }
 
+void hotReload(Viewer& v) {
+    const auto reloaded = v.assets.reload(*v.renderer);
+    if (!reloaded) {
+        logWarn("hot reload: {}", reloaded.error().message);
+    } else if (*reloaded != 0) {
+        v.builder.invalidateHistory();
+    }
+}
+
 [[nodiscard]] Result<void> runLoop(Viewer& v, agent_mcp::Session& session,
                                    const agent_mcp::Policy& policy, const Options& options) {
     std::optional<agent_mcp::StdioTransport> transport;
@@ -772,18 +475,15 @@ void replay(agent_mcp::Session& session, std::span<const runtime::Camera> path,
         if (!open && options.frames == 0 && options.offscreen) {
             break;
         }
-        auto reloaded = v.assets.reload(*v.renderer);
-        if (!reloaded) {
-            logWarn("hot reload: {}", reloaded.error().message);
-        } else if (*reloaded != 0) {
-            v.builder.invalidateHistory();
-        }
+        hotReload(v);
         if (idleOffscreenMcp) {
+            v.levels.update(v.world, v.assets, *v.renderer, kLoadAtOnce); // After sim_step.
             continue;
         }
         const std::uint64_t now = platform::monotonicNanoseconds();
         const std::uint64_t sinceLastFrame = now - std::exchange(last, now);
         v.world.advance(sinceLastFrame);
+        v.levels.update(v.world, v.assets, *v.renderer, v.window ? kLoadPerFrame : kLoadAtOnce);
         replay(session, path, frame);
         const auto cont = renderStep(v, session, perf, options, sinceLastFrame);
         if (!cont) {
@@ -841,7 +541,7 @@ void replay(agent_mcp::Session& session, std::span<const runtime::Camera> path,
 // NOLINTNEXTLINE(bugprone-exception-escape): only std::bad_alloc can escape, which terminates.
 int main(int argc, char** argv) {
     const auto options =
-        parseOptions(std::span<const char* const>(argv, static_cast<std::size_t>(argc)));
+        mirror0::parseOptions(std::span<const char* const>(argv, static_cast<std::size_t>(argc)));
     if (!options) {
         kagami::logError("{}", options.error().message);
         return 2;

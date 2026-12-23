@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "commands.hpp"
+#include "level.hpp"
 #include "physics_sync.hpp"
 #include "script_host.hpp"
 #include "structure.hpp"
@@ -149,15 +150,7 @@ Result<World> World::create(Registry initial, JobSystem* jobs, SimulationLibrary
         if (transform == nullptr) {
             continue;
         }
-        // Scene input: physics needs a finite placement and an exactly normalized rotation.
-        if (initial.get<RigidBody>(entity) != nullptr ||
-            initial.get<Character>(entity) != nullptr) {
-            auto placement = validated(*transform);
-            if (!placement) {
-                return std::unexpected(placement.error());
-            }
-            *transform = *placement;
-        }
+        *transform = *validated(*transform); // Normalizes the rotation.
         initial.set(entity, PreviousTransform{.value = *transform});
     }
     auto physics = createPhysics(jobs, library);
@@ -166,6 +159,12 @@ Result<World> World::create(Registry initial, JobSystem* jobs, SimulationLibrary
     }
     if (auto built = rebuildPhysics(*physics, initial); !built) {
         return std::unexpected(built.error());
+    }
+    const Guid level = initial.resource<Level>().scene;
+    if (library != nullptr && !level.isNull()) {
+        if (auto loaded = library->preload(level); !loaded) {
+            return std::unexpected(loaded.error());
+        }
     }
     World world(std::move(initial), {}, std::move(*physics), jobs);
     if (auto loaded = world.host_->loadAssets(world.scripts_, library, world.registry_); !loaded) {
@@ -258,7 +257,24 @@ ScriptWorld World::scriptWorld() noexcept {
             .scripts = &scripts_,
             .messages = &messages_,
             .sounds = &soundEvents_,
+            .level = &levelRequest_,
             .tick = tickIndex_};
+}
+
+Result<CommandResult> World::spawn(const SpawnEntity& command) {
+    const std::optional<Guid> script =
+        command.script && physics_.library != nullptr ? scriptAsset(*command.script) : std::nullopt;
+    if (script) { // Before anything changes; then loadAssets() cannot fail.
+        if (auto loaded = physics_.library->script(*script); !loaded) {
+            return std::unexpected(loaded.error());
+        }
+    }
+    auto spawned = runCommand(registry_, physics_, command);
+    if (spawned && script) {
+        const bool loaded = host_->loadAssets(scripts_, physics_.library, registry_).has_value();
+        KAGAMI_ASSERT(loaded, "the script is resident");
+    }
+    return spawned;
 }
 
 Result<CommandResult> World::spawn(const SpawnPrefab& command) {
@@ -275,6 +291,40 @@ Result<CommandResult> World::spawn(const SpawnPrefab& command) {
         .transform([&] {
             return CommandResult{.entity = spawnPrefab(registry_, physics_, **prefab, command)};
         });
+}
+
+Result<CommandResult> World::load(const LoadLevel& command) {
+    if (physics_.library == nullptr) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "this world has no simulation library for levels");
+    }
+    const auto scene = physics_.library->prefab(command.scene);
+    if (!scene) {
+        return std::unexpected(scene.error());
+    }
+    return validateLevel(registry_, **scene, command)
+        .and_then([&] { return host_->loadAssets(scripts_, physics_.library, **scene); })
+        .transform([&] {
+            return CommandResult{.entity =
+                                     loadLevel(registry_, physics_, messages_, **scene, command)};
+        });
+}
+
+std::optional<LoadLevel> World::takeLevelRequest() {
+    std::optional<LoadLevel> request = std::exchange(levelRequest_, std::nullopt);
+    if (request) {
+        std::erase_if(request->keep, [this](Entity entity) { return !registry_.alive(entity); });
+    }
+    return request;
+}
+
+Result<SavedState> World::saveState() const {
+    const Guid level = registry_.resource<Level>().scene;
+    if (physics_.library == nullptr || level.isNull()) {
+        return makeError(ErrorCode::InvalidArgument, "no level is loaded");
+    }
+    return physics_.library->prefab(level).transform(
+        [this](const Registry* scene) { return runtime::saveState(registry_, *scene); });
 }
 
 Result<CommandResult> World::send(const SendMessage& command) {
@@ -314,16 +364,16 @@ Result<CommandResult> World::execute(const Command& command) {
                 }
                 removeEntity(registry_, physics_, messages_, c.entity);
                 return CommandResult{.entity = c.entity};
-            } else if constexpr (std::is_same_v<C, SpawnEntity>) {
-                return runCommand(registry_, physics_, c)
-                    .and_then([&](const CommandResult& spawned) {
-                        return host_->loadAssets(scripts_, physics_.library, registry_)
-                            .transform([&] { return spawned; });
-                    });
-            } else if constexpr (std::is_same_v<C, SpawnPrefab>) {
+            } else if constexpr (std::is_same_v<C, SpawnEntity> || std::is_same_v<C, SpawnPrefab>) {
                 return spawn(c);
             } else if constexpr (std::is_same_v<C, SendMessage>) {
                 return send(c);
+            } else if constexpr (std::is_same_v<C, LoadLevel>) {
+                return load(c);
+            } else if constexpr (std::is_same_v<C, RestoreState>) {
+                return restoreState(registry_, physics_, messages_, c.state).transform([] {
+                    return CommandResult{};
+                });
             } else if constexpr (std::is_same_v<C, SetUiValue>) {
                 return ScriptHost::writeUiValue(registry_, physics_, c).transform([&] {
                     return CommandResult{.entity = c.entity};
@@ -396,6 +446,7 @@ Result<void> World::rollback() {
         return std::visit([&](const auto& e) { return e.tick >= snapshot_->tick; }, event);
     });
     soundEvents_.emplace_back(SoundRewind{.tick = snapshot_->tick});
+    levelRequest_.reset();
     snapshot_.reset();
     ++revision_;
     pending_.clear();
@@ -409,6 +460,9 @@ std::uint32_t World::advance(std::uint64_t elapsedNanoseconds) {
     const std::uint32_t ticks = clock_.advance(elapsedNanoseconds);
     for (std::uint32_t i = 0; i < ticks; ++i) {
         tick();
+        if (levelRequest_) {
+            return i + 1;
+        }
     }
     return ticks;
 }

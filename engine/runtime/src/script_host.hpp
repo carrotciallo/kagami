@@ -62,6 +62,7 @@ struct ScriptWorld {
     std::vector<ScriptSource>* scripts = nullptr; ///< Sorted by name.
     std::vector<Message>* messages = nullptr;
     std::vector<SoundEvent>* sounds = nullptr;
+    std::optional<LoadLevel>* level = nullptr;
     std::uint64_t tick = 0;
 };
 
@@ -151,6 +152,7 @@ private:
     static int luaTeleport(lua_State* state);
     static int luaSend(lua_State* state);
     static int luaCancel(lua_State* state);
+    static int luaLoadLevel(lua_State* state);
     // Sandbox wrappers around library functions (the original is upvalue 1).
     static int luaToString(lua_State* state);
     static int luaFormat(lua_State* state);
@@ -203,6 +205,7 @@ private:
     std::vector<Entity> removals_;
     std::vector<std::variant<Message, Cancel>> messages_;
     std::size_t sends_ = 0; ///< In messages_.
+    std::optional<LoadLevel> level_;
     /// The contacts of the last step by the packed entities they concern, built once per tick.
     std::vector<std::pair<std::uint64_t, const physics::ContactEvent*>> contacts_;
 };

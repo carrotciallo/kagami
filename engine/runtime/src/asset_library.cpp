@@ -13,7 +13,9 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <format>
+#include <limits>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -477,11 +479,16 @@ std::uint32_t AssetLibrary::append(Asset asset) {
 }
 
 Result<Registry> AssetLibrary::loadScene(renderer::Renderer& renderer, const Guid& scene) {
-    if (auto loaded = loadDependencies(renderer, scene); !loaded) {
+    constexpr double kAll = std::numeric_limits<double>::infinity();
+    if (auto loaded = preload(renderer, scene, kAll); !loaded) {
         return std::unexpected(loaded.error());
     }
     return readArtifact(directory_, *manifest_.find(scene), cooked::AssetType::Scene)
-        .and_then([](const std::vector<std::byte>& bytes) { return readCookedScene(bytes); });
+        .and_then([](const std::vector<std::byte>& bytes) { return readCookedScene(bytes); })
+        .transform([&scene](Registry registry) {
+            registry.resource<Level>().scene = scene;
+            return registry;
+        });
 }
 
 Result<void> AssetLibrary::loadPrefabs(renderer::Renderer& renderer,
@@ -489,57 +496,104 @@ Result<void> AssetLibrary::loadPrefabs(renderer::Renderer& renderer,
     if (library.prefabCount() == prefabs_.size()) {
         return {};
     }
+    constexpr double kAll = std::numeric_limits<double>::infinity();
     for (const Guid& guid : library.prefabs()) {
         if (prefabs_.contains(guid)) {
             continue;
         }
-        if (auto loaded = loadDependencies(renderer, guid); !loaded) {
-            return loaded;
+        if (auto loaded = preload(renderer, guid, kAll); !loaded) {
+            return std::unexpected(loaded.error());
         }
         prefabs_.insert(guid);
     }
     return {};
 }
 
-Result<void> AssetLibrary::loadDependencies(renderer::Renderer& renderer, const Guid& scene) {
-    const cooked::ManifestEntry* entry = manifest_.find(scene);
-    if (entry == nullptr) {
-        return makeError(ErrorCode::NotFound, "scene not in the manifest: " + toString(scene));
+Result<LoadProgress> AssetLibrary::preload(renderer::Renderer& renderer, const Guid& scene,
+                                           double budgetSeconds) {
+    const auto entries = renderDependencies(scene);
+    if (!entries) {
+        return std::unexpected(entries.error());
     }
-    for (const Guid& guid : manifest_.dependenciesOf(*entry)) {
-        const cooked::ManifestEntry* dependency = manifest_.find(guid);
-        if (dependency == nullptr) {
-            return makeError(ErrorCode::NotFound,
-                             "scene dependency not in the manifest: " + toString(guid));
+    const auto start = std::chrono::steady_clock::now();
+    LoadProgress progress{.total = entries->size()};
+    bool any = false;
+    for (const cooked::ManifestEntry* entry : *entries) {
+        if (resident(*entry)) {
+            ++progress.loaded;
+            continue;
         }
-        Result<void> loaded;
-        switch (dependency->type) {
-        case cooked::AssetType::Model:
-            loaded = load(renderer, guid).transform([](std::uint32_t) {});
-            break;
-        case cooked::AssetType::LightProfile:
-            loaded = loadLightProfile(renderer, guid).transform([](const LightProfileAsset&) {});
-            break;
-        case cooked::AssetType::Texture:
-            loaded = loadImage(renderer, guid).transform([](renderer::ImageId) {});
-            break;
-        case cooked::AssetType::Collider:
-        case cooked::AssetType::PhysicsMaterial:
-        case cooked::AssetType::Script: // Loaded by SimulationLibrary, like the two above.
-        case cooked::AssetType::Sound:  // Loaded when something plays it.
-            break;
-        case cooked::AssetType::Animation:
-        case cooked::AssetType::Mesh:
-        case cooked::AssetType::Scene:
-            loaded = makeError(ErrorCode::InvalidArgument,
-                               "a scene depends on a mesh or scene: " + toString(guid));
-            break;
+        const std::chrono::duration<double> elapsed = std::chrono::steady_clock::now() - start;
+        if (any && elapsed.count() >= budgetSeconds) {
+            continue; // Counts the others that are resident.
         }
-        if (!loaded) {
+        if (auto loaded = loadDependency(renderer, *entry); !loaded) {
             return std::unexpected(loaded.error());
         }
+        any = true;
+        ++progress.loaded;
     }
-    return {};
+    return progress;
+}
+
+Result<std::vector<const cooked::ManifestEntry*>>
+AssetLibrary::renderDependencies(const Guid& scene) const {
+    std::vector<const cooked::ManifestEntry*> out;
+    std::set<Guid> seen{scene};
+    std::vector<Guid> scenes{scene};
+    while (!scenes.empty()) {
+        const cooked::ManifestEntry* entry = manifest_.find(scenes.back());
+        scenes.pop_back();
+        if (entry == nullptr) {
+            return makeError(ErrorCode::NotFound, "scene not in the manifest: " + toString(scene));
+        }
+        for (const Guid& guid : manifest_.dependenciesOf(*entry)) {
+            const cooked::ManifestEntry* dependency = manifest_.find(guid);
+            if (dependency == nullptr) {
+                return makeError(ErrorCode::NotFound,
+                                 "scene dependency not in the manifest: " + toString(guid));
+            }
+            if (!seen.insert(guid).second) {
+                continue;
+            }
+            switch (dependency->type) {
+            case cooked::AssetType::Model:
+            case cooked::AssetType::LightProfile:
+            case cooked::AssetType::Texture:
+                out.push_back(dependency);
+                break;
+            case cooked::AssetType::Scene:
+                scenes.push_back(guid);
+                break;
+            case cooked::AssetType::Collider:
+            case cooked::AssetType::PhysicsMaterial:
+            case cooked::AssetType::Script: // Loaded by SimulationLibrary, like the two above.
+            case cooked::AssetType::Sound:  // Loaded when something plays it.
+                break;
+            case cooked::AssetType::Animation:
+            case cooked::AssetType::Mesh:
+                return makeError(ErrorCode::InvalidArgument,
+                                 "a scene depends on a part of a model: " + toString(guid));
+            }
+        }
+    }
+    return out;
+}
+
+bool AssetLibrary::resident(const cooked::ManifestEntry& entry) const {
+    return byGuid_.contains(entry.guid) || profiles_.contains(entry.guid) ||
+           textures_.contains(entry.guid);
+}
+
+Result<void> AssetLibrary::loadDependency(renderer::Renderer& renderer,
+                                          const cooked::ManifestEntry& entry) {
+    if (entry.type == cooked::AssetType::Model) {
+        return load(renderer, entry.guid).transform([](std::uint32_t) {});
+    }
+    if (entry.type == cooked::AssetType::LightProfile) {
+        return loadLightProfile(renderer, entry.guid).transform([](const LightProfileAsset&) {});
+    }
+    return loadImage(renderer, entry.guid).transform([](renderer::ImageId) {});
 }
 
 Result<std::uint32_t> AssetLibrary::reload(renderer::Renderer& renderer) {

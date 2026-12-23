@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// Prefabs and messages over MCP (docs/gameplay.md §3, §4): scene_describe, prefab_spawn,
-// script_send.
+// Prefabs and messages over MCP (docs/gameplay.md §3–§5): scene_describe, prefab_spawn,
+// level_load, script_send.
 #include "collision_fixture.hpp"
 #include "room_fixture.hpp"
 #include "scratch_dir.hpp"
@@ -56,6 +56,36 @@ TEST_CASE("prefab_spawn creates a cooked prefab and script_send reaches its scri
     CHECK(value() == 3.0);
     CHECK(
         room.error("script_send", R"({"id":"counter","name":"go","delay":1e9})").contains("3600"));
+}
+
+TEST_CASE("level_load replaces the world but for what it keeps") {
+    const test::ScratchDir directory("level");
+    const auto library = test::CollisionAssets(directory.path()).open();
+    Room room({}, library.get());
+    auto assets = runtime::AssetLibrary::open(directory.path());
+    REQUIRE(assets.has_value());
+    room.assets = std::move(*assets);
+    room.ok("entity_spawn", R"({"name":"player","components":{"Persistent":{"key":7}}})");
+    room.ok("entity_spawn", R"({"name":"old","components":{}})");
+    const std::string guid = toString(test::kCrates);
+
+    CHECK(room.error("level_load", R"({"scene":"nothing"})").contains("scene_describe"));
+    CHECK(room.error("level_load", std::format(R"({{"scene":"{}","keep":["nobody"]}})", guid))
+              .contains("nobody"));
+    room.ok("txn_begin");
+    room.ok("level_load", std::format(R"({{"scene":"{}"}})", guid));
+    CHECK(room.world.registry().size() == 3);
+    room.ok("txn_rollback");
+    CHECK(room.world.registry().size() == 2);
+
+    const std::uint64_t first = Room::number(
+        room.ok("level_load", std::format(R"({{"scene":"{}","keep":["player"]}})", guid)), "id");
+    CHECK(room.world.registry().size() == 4);
+    CHECK(room.transform(first).position == Vec3d{});
+    CHECK(room.world.registry().resource<runtime::Level>().scene == test::kCrates);
+    const std::string scene = room.ok("scene_describe");
+    CHECK(scene.contains("player"));
+    CHECK_FALSE(scene.contains(R"("old")"));
 }
 
 } // namespace kagami::agent_mcp

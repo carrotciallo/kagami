@@ -54,13 +54,14 @@ public:
         output_.add(kSheet, AssetType::Collider,
                     runtime::writeCookedCollider({.materials = {Guid{}}, .stream = sheet}));
         output_.add(kIceSheet, AssetType::Collider,
-                    runtime::writeCookedCollider({.materials = {kIce}, .stream = sheet}), kIce);
+                    runtime::writeCookedCollider({.materials = {kIce}, .stream = sheet}),
+                    std::array{kIce});
         output_.add(kDangling, AssetType::Collider,
                     runtime::writeCookedCollider({.materials = {kNoPhysics}, .stream = hull}));
         output_.add(
             kDumbbell, AssetType::Collider,
             runtime::writeCookedCollider({.materials = {kRubber}, .stream = dumbbellStream()}),
-            kRubber);
+            std::array{kRubber});
         output_.add(kIce, AssetType::PhysicsMaterial, material(iceFriction, 0.0F, {"ice"}));
         output_.add(kRubber, AssetType::PhysicsMaterial, material(1.0F, 0.5F, {"rubber"}));
         output_.add(kCrates, AssetType::Scene, crates());

@@ -101,7 +101,9 @@ the cooked scene format and the canonical byte stream behind the ECS state hash.
   ([rendering.md §4.6](./rendering.md#46-key-light-of-toon-surfaces)). v17 adds the `Animator`
   component ([animation.md §5](./animation.md#5-runtime-a2)). v18 adds the `AudioSource` component
   ([audio.md §6](./audio.md#6-runtime-scripting-and-mcp-p2)). v19 adds `PreviousTransform.teleports`
-  ([gameplay.md §4](./gameplay.md#4-prefabs-removal-and-teleports-g0)).
+  ([gameplay.md §4](./gameplay.md#4-prefabs-removal-and-teleports-g0)). v20 adds the `Persistent`
+  component and the `Level` resource ([gameplay.md §5](./gameplay.md#5-levels-and-saved-state-g1)); the
+  cooker resets `Level`, which names the scene a world was loaded from.
 - **Cooked.** A `.kscene` file: magic `KSCN`, the schema version, then the registry's canonical
   stream (§2), so loading restores entity handles, generations and the free list exactly. A
   version mismatch is an error that asks for a re-cook. The runtime loads cooked scenes only.
@@ -110,7 +112,8 @@ the cooked scene format and the canonical byte stream behind the ECS state hash.
 
 - **Sources.** Every asset is a sidecar `<name>.meta.json` holding its `"guid"`, optionally a
   `"source"` file name and import settings (`"role"`: `color|data|hdr` for textures,
-  `"sound"`: `{"format": "pcm"|"opus"}` for `.wav`). Without
+  `"sound"`: `{"format": "pcm"|"opus"}` for `.wav`, `"preload"`: a list of GUIDs for `.scene.json`,
+  [gameplay.md §5](./gameplay.md#5-levels-and-saved-state-g1)). Without
   `"source"` the meta describes the file `<name>` beside it; with it, the file is looked up beside
   the meta and then on the `--search-path` directories (content too large to commit, such as
   the Mirror-0 sample models). Kinds by extension: `.glb` or `.vrm` (embedded buffers and images),
@@ -220,8 +223,8 @@ the cooked scene format and the canonical byte stream behind the ECS state hash.
   - `.kaudio`: a sound at 48 kHz as 16-bit PCM or Opus ([audio.md §6](./audio.md#6-runtime-scripting-and-mcp-p2)).
   - `.luau`: the source of a script, which the cooker checks by compiling it.
   - `.kscene`: see §3. Its manifest dependencies are the models, IES profiles, gobo textures, sounds,
-    colliders, physics materials and scripts its entities reference. A scene also serves as a prefab
-    ([gameplay.md §4](./gameplay.md#4-prefabs-removal-and-teleports-g0)).
+    colliders, physics materials and scripts its entities reference, and the `"preload"` list of its meta.
+    A scene also serves as a prefab ([gameplay.md §4](./gameplay.md#4-prefabs-removal-and-teleports-g0)).
 - **Manifest.** `<out>/manifest.bin` holds `ManifestEntry {guid, type, dependency range,
   contentHash, size, path, name}` sorted by GUID, then the dependency GUID list. Runtime lookup
   goes through the GUID (the name serves tools and logs). Phase 10b bundles are a filtered copy
@@ -304,7 +307,8 @@ step in id order with their `CharacterInput`; Jolt steps the bodies once at 1/60
 bodies and characters write their `Transform` back. `Spin` rotates only the `Transform`, so it
 is rejected on static and dynamic bodies and on characters, at spawn, scene load and
 `SetRigidBody`. Commands map onto physics as follows.
-`SpawnEntity` adds the body or character, `SpawnPrefab` those of a prefab. `RemoveEntity` removes it. `SetTransform` teleports it
+`SpawnEntity` adds the body or character, `SpawnPrefab` those of a prefab. `RemoveEntity` removes it. `LoadLevel` does both for a whole scene, and
+`RestoreState` teleports and removes ([gameplay.md §5](./gameplay.md#5-levels-and-saved-state-g1)). `SetTransform` teleports it
 with zero velocity. `SetRigidBody` recreates the body under the lowest free id, keeping position
 and velocities, and updates the joints that name it. `SetJoint` replaces a joint. `SetCharacter`
 replaces the capsule where it stands, keeping velocity and crouch. `SetCharacterInput` sets the
@@ -420,11 +424,13 @@ handlers:
 | `kagami.send(id, name, options?)`, `kagami.cancel(id, name)` | Queues a message with `value` and `delay`, a timer when `id` is the caller; drops the pending ones of that name |
 | `kagami.spawn(guid, options?)`, `kagami.remove(id)` | Creates a prefab with `position`, `rotation`, `name` and `state` and returns the id of its first entity; removes an entity ([gameplay.md §4](./gameplay.md#4-prefabs-removal-and-teleports-g0)) |
 | `kagami.teleport(id, placement)`, `kagami.find(name)` | Places any entity at rest and without interpolation; the entity of that name, or `nil` |
+| `kagami.load_level(guid, options?)` | Asks the application for another level; the entities in `keep` stay ([gameplay.md §5](./gameplay.md#5-levels-and-saved-state-g1)) |
 | `kagami.random()` | `[0, 1)` from a core `Pcg32` seeded by (tick, entity) |
 | `kagami.tick()`, `kagami.dt` | Tick index and the 1/60 s step |
 
 The events and the tick of an entity are one handler. Its effects are buffered and applied when it returns:
-writes, teleports, impulses, spawns, messages and cancels in the order of the calls, removals, sounds.
+writes, teleports, impulses, spawns, messages and cancels in the order of the calls, removals, the level
+request, sounds.
 Entities later in the order see them, and reads inside a handler see its own writes.
 
 **Sandbox.** Only the base, table, string, math, bit32, utf8, buffer and vector libraries are

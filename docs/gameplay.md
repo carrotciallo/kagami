@@ -108,31 +108,39 @@ MCP work.
 
 ## 5. Levels and saved state (G1)
 
-- A **level** is a cooked scene. The meta of any scene may list `"preload"`: GUIDs of prefabs, sounds and
-  other assets that its scripts name. They become dependencies of the scene. The list is in the meta so
-  that `scene_save` does not have to know it. A prefab among the dependencies loads its own; the cooker
-  rejects cycles.
+- A **level** is a cooked scene with at least one entity. The meta of any scene may list `"preload"`:
+  GUIDs of prefabs, sounds and other assets that its scripts name. They become dependencies of the
+  scene. The list is in the meta so that `scene_save` does not have to know it. A prefab among the
+  dependencies loads its own. Cycles are fine: two rooms may preload each other.
 - `LoadLevel {scene, keep}` is a command. It checks everything first and changes nothing when it fails:
   the scene loads, the kept entities are alive, and scene plus kept entities stay within the limits of the
-  world. It then removes every entity that is not in `keep` in index order (a joint goes with its
-  bodies), drops all pending messages but those to kept entities, creates the entities of the scene in
-  file order and takes its resources. The resource `Level {scene}` records what is loaded. `revision()`
-  increments, as for every scene edit.
-- `kagami.load_level(guid, {keep = {ids}})` does not change the world. It adds a request that the
-  application takes with `takeLevelRequest()`, like the sound events; the latest one counts, an error of
-  the handler drops it, and so does a rollback. The application then
+  world. It then removes every entity that is not in `keep` (a joint stays when it is kept, but holds
+  nothing without its bodies), drops all pending messages but those to kept entities, creates the
+  entities of the scene in file order and takes its resources. New entities get the lowest free
+  indices, in the order of the scene, since scripts run in index order. The resource `Level {scene}`
+  records what is loaded. `revision()` increments, as for every scene edit.
+- `kagami.load_level(guid, {keep = {ids}})`, with at most 64 ids, does not change the world. It adds a
+  request that the application takes with `takeLevelRequest()`, like the sound events. The latest one
+  counts, an error of the handler drops it, and so does a rollback. `advance()` runs no further tick
+  after one that asks. The application then
   1. pauses the ticks and shows its loading screen,
-  2. loads the scene's dependencies, a few per frame, and
+  2. calls `AssetLibrary::preload()` every frame, which loads models, textures and IES profiles for a time
+     budget and reports how many are left, and
   3. applies `LoadLevel` and resumes.
-  The journal holds the command at its tick, so a replay needs neither the request nor the loading time.
+  Kept entities that died in the meantime are not in the request. The journal holds the command at its
+  tick, so a replay needs neither the request nor the loading time.
 - `AssetLibrary` has no removal, so the models of past levels stay resident: a cost in memory, not in
   behavior. Removal belongs to Phase 10b, which has a game to measure.
 - **Saved state**, for the save files of Phase 10b: a component `Persistent {key}` marks an entity whose
-  `Transform` and `ScriptState` belong to a saved game. `saveState(world)` returns the level and the
-  entries sorted by key. The command `RestoreState` needs the same level: it teleports each entity to its
-  place, sets its `ScriptState`, and skips keys that this version of the level does not have. Keys are not
-  0 and unique per world; a scene or prefab that breaks this does not load. A save therefore survives
+  `Transform` and `ScriptState` belong to a saved game. `World::saveState()` returns the level, the
+  entries sorted by key, and the keys of the level whose entities are gone. The command
+  `RestoreState {state}` needs the same level: it teleports each entity to its place, sets its
+  `ScriptState`, removes what was gone, and skips keys that this version of the level does not have.
+  Pending messages are not saved: a script restarts its timers from its `ScriptState`. Keys are not 0
+  and unique per world, so a scene that is spawned as a prefab may have none. A save therefore survives
   new versions of the level, which a `Snapshot` does not.
+- The viewer implements all of it (`apps/mirror0/loading_screen.cpp`) with a progress bar on black.
+  Offscreen runs load everything at once.
 
 ## 6. Animation (G2)
 
