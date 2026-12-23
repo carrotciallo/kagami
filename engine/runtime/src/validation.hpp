@@ -38,6 +38,11 @@ inline constexpr std::size_t kMaxDecals = 64;
 /// `animator` with a valid clip name, time and speed. Its previousTime becomes its time when the
 /// clip or the time differ from `current` (null: a new component), else that of `current`.
 [[nodiscard]] Result<Animator> validated(const Animator& animator, const Animator* current);
+/// Linear, and metres.
+inline constexpr float kMaxSoundGain = 16.0F;
+inline constexpr float kMinSoundDistance = 0.01F;
+inline constexpr float kMaxSoundDistance = 1.0e4F;
+[[nodiscard]] Result<void> validateAudioSource(const AudioSource& source);
 /// The scene boundary validates resources this way: Fog has no command of its own.
 [[nodiscard]] Result<void> validateFog(const Fog& fog);
 

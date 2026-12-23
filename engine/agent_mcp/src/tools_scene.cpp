@@ -112,6 +112,28 @@ template <typename T, typename Make, typename Apply>
     return idResult(apply(runtime::Command{make(*entity, *merged)}));
 }
 
+/// setComponent() for an entity that may lack the T: then `args.value` is merged over the defaults.
+/// `check(entity, merged)` may refuse it.
+template <typename T, typename Check, typename Make, typename Apply>
+[[nodiscard]] ToolOutput setOrAddComponent(const runtime::Registry& registry, yyjson_val* args,
+                                           const reflect::TypeInfo& info, const Check& check,
+                                           const Make& make, const Apply& apply) {
+    const auto entity = readId(args, registry);
+    if (!entity) {
+        return toolError("id must name a live entity");
+    }
+    const T* current = registry.get<T>(*entity);
+    const auto merged =
+        readStruct(info, yyjson_obj_get(args, "value"), current != nullptr ? *current : T{});
+    if (!merged) {
+        return toolError(merged.error().message);
+    }
+    if (const Result<void> valid = check(*entity, *merged); !valid) {
+        return toolError(valid.error().message);
+    }
+    return idResult(apply(runtime::Command{make(*entity, *merged)}));
+}
+
 /// Fails when `model` is resident and has no clip of the animator's name.
 [[nodiscard]] Result<void> checkClip(const runtime::AssetLibrary& assets,
                                      const std::optional<Guid>& model,
@@ -127,6 +149,20 @@ template <typename T, typename Make, typename Apply>
         return makeError(
             ErrorCode::NotFound,
             std::format("asset {} has no clip \"{}\" (see scene_describe)", asset.name, clip));
+    }
+    return {};
+}
+
+/// Fails when the source names a sound that was not cooked.
+[[nodiscard]] Result<void> checkSound(const runtime::AssetLibrary& assets,
+                                      const runtime::AudioSource& source) {
+    if (source.sound.isNull()) {
+        return {};
+    }
+    const auto* entry = assets.manifest().find(source.sound);
+    if (entry == nullptr || entry->type != runtime::cooked::AssetType::Sound) {
+        return makeError(ErrorCode::NotFound,
+                         std::format("no sound {} (see scene_describe)", toString(source.sound)));
     }
     return {};
 }
@@ -162,6 +198,8 @@ template <typename T, typename Make, typename Apply>
         into(command.decal.emplace(), runtime::reflection::kDecalInfo);
     } else if (name == "Animator") {
         into(command.animator.emplace(), runtime::reflection::kAnimatorInfo);
+    } else if (name == "AudioSource") {
+        into(command.audioSource.emplace(), runtime::reflection::kAudioSourceInfo);
     } else if (name == "Joint") {
         return readJoint(registry, value, {}).transform([&](const runtime::Joint& joint) {
             command.joint = joint;
@@ -208,6 +246,18 @@ ToolOutput Session::describe() const {
         }
     }
     yyjson_mut_obj_add_val(d, root, "assets", assets);
+    yyjson_mut_val* sounds = yyjson_mut_arr(d);
+    const runtime::Manifest& manifest = targets_.assets->manifest();
+    for (const runtime::cooked::ManifestEntry& entry : manifest.entries) {
+        if (entry.type != runtime::cooked::AssetType::Sound) {
+            continue;
+        }
+        yyjson_mut_val* obj = yyjson_mut_arr_add_obj(d, sounds);
+        const std::string_view name = runtime::Manifest::nameOf(entry);
+        yyjson_mut_obj_add_strncpy(d, obj, "name", name.data(), name.size());
+        yyjson_mut_obj_add_strcpy(d, obj, "guid", toString(entry.guid).c_str());
+    }
+    yyjson_mut_obj_add_val(d, root, "sounds", sounds);
     yyjson_mut_val* entities = yyjson_mut_arr(d);
     for (const runtime::Entity entity : registry.entities()) {
         yyjson_mut_arr_append(entities, entityJson(d, *targets_.world, entity, *targets_.assets));
@@ -268,6 +318,11 @@ ToolOutput Session::spawn(const ToolCall& call) {
     }
     if (command.animator) {
         if (auto known = checkClip(*targets_.assets, command.model, *command.animator); !known) {
+            return toolError(known.error().message);
+        }
+    }
+    if (command.audioSource) {
+        if (auto known = checkSound(*targets_.assets, *command.audioSource); !known) {
             return toolError(known.error().message);
         }
     }
@@ -406,25 +461,28 @@ ToolOutput Session::setStruct(std::string_view structName, const ToolCall& call)
             applyCommand);
     }
     if (structName == "Animator") {
-        const auto entity = readId(call.args, registry);
-        if (!entity) {
-            return toolError("id must name a live entity");
-        }
-        // The one component that this tool adds when the entity lacks it.
-        const auto* current = registry.get<runtime::Animator>(*entity);
-        const auto animator =
-            readStruct(runtime::reflection::kAnimatorInfo, yyjson_obj_get(call.args, "value"),
-                       current != nullptr ? *current : runtime::Animator{});
-        if (!animator) {
-            return toolError(animator.error().message);
-        }
-        const auto* model = registry.get<runtime::Model>(*entity);
-        const auto known =
-            checkClip(*targets_.assets,
-                      model != nullptr ? std::optional(model->asset) : std::nullopt, *animator);
-        return known
-                   ? idResult(apply(runtime::SetAnimator{.entity = *entity, .animator = *animator}))
-                   : toolError(known.error().message);
+        return setOrAddComponent<runtime::Animator>(
+            registry, call.args, runtime::reflection::kAnimatorInfo,
+            [&](runtime::Entity e, const runtime::Animator& a) {
+                const auto* model = registry.get<runtime::Model>(e);
+                return checkClip(*targets_.assets,
+                                 model != nullptr ? std::optional(model->asset) : std::nullopt, a);
+            },
+            [](runtime::Entity e, const runtime::Animator& a) {
+                return runtime::SetAnimator{.entity = e, .animator = a};
+            },
+            applyCommand);
+    }
+    if (structName == "AudioSource") {
+        return setOrAddComponent<runtime::AudioSource>(
+            registry, call.args, runtime::reflection::kAudioSourceInfo,
+            [&](runtime::Entity, const runtime::AudioSource& s) {
+                return checkSound(*targets_.assets, s);
+            },
+            [](runtime::Entity e, const runtime::AudioSource& s) {
+                return runtime::SetAudioSource{.entity = e, .source = s};
+            },
+            applyCommand);
     }
     KAGAMI_ASSERT(structName == "Camera", "set tool without a command");
     auto camera = readStruct(runtime::reflection::kCameraInfo, yyjson_obj_get(call.args, "value"),

@@ -38,24 +38,6 @@ constexpr double kMaxLever = 1e4;
 /// A placement may sink this far into a body before kagami.overlap reports it, m.
 constexpr float kOverlapTolerance = 0.001F;
 
-/// Three finite numbers {x, y, z}.
-[[nodiscard]] Vec3d vectorArgument(lua_State* state, int index, const char* name) {
-    std::array<double, 3> v{};
-    if (!lua_istable(state, index) || lua_objlen(state, index) != 3) {
-        luaL_error(state, "%s must be {x, y, z}", name);
-    }
-    for (int i = 0; i < 3; ++i) {
-        lua_rawgeti(state, index, i + 1);
-        const double value = lua_isnumber(state, -1) != 0 ? lua_tonumber(state, -1) : NAN;
-        lua_pop(state, 1);
-        if (!(std::abs(value) <= 1e30)) { // Fits a float.
-            luaL_error(state, "%s must hold three finite numbers", name);
-        }
-        v.at(static_cast<std::size_t>(i)) = value;
-    }
-    return {v[0], v[1], v[2]};
-}
-
 [[nodiscard]] Vec3 toVec3(const Vec3d& v) {
     return {static_cast<float>(v.x), static_cast<float>(v.y), static_cast<float>(v.z)};
 }

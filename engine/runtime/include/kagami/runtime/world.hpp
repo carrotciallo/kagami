@@ -2,8 +2,8 @@
 #pragma once
 
 // The simulation world (docs/data_model.md §2): a Registry advanced by a 60 Hz fixed-step
-// Schedule (history, spin, animate) followed by a Tier 1 physics step (Charter §15), with render
-// interpolation, a per-tick state hash over registry and physics state, and frame-boundary
+// Schedule (history, spin, animate, sound) followed by a Tier 1 physics step (Charter §15), with
+// render interpolation, a per-tick state hash over registry and physics state, and frame-boundary
 // transactions with a tick-stamped journal (Charter §6.2, §21). Rollback restores structure
 // (bodies added, removed or reconfigured) from the registry snapshot and step state from the
 // physics snapshot.
@@ -30,6 +30,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -50,6 +51,7 @@ struct SpawnEntity {
     std::optional<Decal> decal; ///< At most kMaxDecals per world.
     std::optional<Joint> joint; ///< Between entities that exist already.
     std::optional<Animator> animator;
+    std::optional<AudioSource> audioSource;
     Transform transform;
 };
 struct RemoveEntity {
@@ -91,6 +93,11 @@ struct SetAnimator {
     Entity entity;
     Animator animator;
 };
+/// Replaces or adds an AudioSource.
+struct SetAudioSource {
+    Entity entity;
+    AudioSource source;
+};
 /// Loads, replaces (hot reload at the frame boundary) or, with an empty source, unloads a
 /// Luau script that Script components name. Fails when the source does not compile.
 struct SetScript {
@@ -116,7 +123,7 @@ struct CallUiScript {
 };
 using Command = std::variant<SpawnEntity, RemoveEntity, SetTransform, SetLight, SetCamera,
                              SetRigidBody, SetCharacterInput, SetActionState, SetScript, SetUiValue,
-                             CallUiScript, SetJoint, SetCharacter, SetAnimator>;
+                             CallUiScript, SetJoint, SetCharacter, SetAnimator, SetAudioSource>;
 
 struct JournalEntry {
     std::uint64_t tick = 0; ///< Applied before simulating this tick.
@@ -139,6 +146,22 @@ struct ScriptError {
     Entity entity;
     std::string message;
 };
+
+/// A sound that a script started with kagami.play_sound.
+struct SoundStart {
+    std::uint64_t tick = 0; ///< That started it.
+    Guid sound;
+    float gain = 1.0F;
+    float pitch = 1.0F;
+    float minDistance = 1.0F;
+    std::optional<Vec3d> position; ///< None: at the listener's ears.
+};
+/// The world went back to `tick`: what started then or later never happened.
+struct SoundRewind {
+    std::uint64_t tick = 0;
+};
+/// For the audio player; not part of the simulation state.
+using SoundEvent = std::variant<SoundStart, SoundRewind>;
 
 /// Everything a tick reads: the registry, the loaded scripts, the physics step state and the
 /// action input, at a
@@ -287,6 +310,13 @@ public:
     }
     static constexpr std::size_t kMaxScriptErrors = 64;
 
+    /// The sound events since the last call, oldest first: of kMaxSoundEvents at most, the latest.
+    /// The first of a new world is a SoundRewind to its tick.
+    [[nodiscard]] std::vector<SoundEvent> takeSoundEvents() {
+        return std::exchange(soundEvents_, {});
+    }
+    static constexpr std::size_t kMaxSoundEvents = 256;
+
     /// The action input ticks currently read (SetActionState).
     [[nodiscard]] const ActionState& actions() const noexcept { return actions_; }
 
@@ -327,6 +357,7 @@ private:
     std::vector<ScriptSource> scripts_;                   ///< Sorted by name.
     std::unique_ptr<ScriptHost, ScriptHostDeleter> host_; ///< Compiled scripts_.
     std::vector<ScriptError> scriptErrors_;
+    std::vector<SoundEvent> soundEvents_{SoundRewind{}};
     Schedule schedule_;
     JobSystem* jobs_;
     FixedStepClock clock_{kTicksPerSecond};

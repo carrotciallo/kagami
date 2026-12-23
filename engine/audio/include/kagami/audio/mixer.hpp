@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 
 namespace kagami::audio {
@@ -72,6 +73,9 @@ public:
     void stop(VoiceId voice);
     /// Whether the audio thread still plays it, a fading one included.
     [[nodiscard]] bool playing(VoiceId voice);
+    /// Where it reads its sound, in seconds. Not wrapped: it keeps growing over the loops, from the
+    /// wrapped start. None once it ended.
+    [[nodiscard]] std::optional<double> position(VoiceId voice);
     /// The impulse response of the reverb, cut to kMaxReverbFrames; empty ones silence it. False
     /// while the audio thread has not taken the previous one: try again later.
     [[nodiscard]] bool setReverb(std::span<const float> left, std::span<const float> right);

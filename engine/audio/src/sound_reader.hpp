@@ -30,6 +30,8 @@ public:
     [[nodiscard]] std::span<const float> peek(std::uint32_t count) noexcept;
     /// Moves the current frame by at most what the last peek() gave.
     void advance(std::uint32_t frames) noexcept;
+    /// The current frame. Not wrapped.
+    [[nodiscard]] std::uint64_t frame() const noexcept { return current_; }
     /// Whether the current frame is past the end.
     [[nodiscard]] bool ended() const noexcept { return !loop_ && current_ >= sound_->frames; }
 

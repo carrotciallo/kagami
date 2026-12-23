@@ -158,7 +158,7 @@ Result<void> ScriptHost::writeUiValue(Registry& registry, EntityPhysics& physics
 }
 
 Result<void> ScriptHost::invoke(Registry& registry, EntityPhysics& physics, std::uint64_t tick,
-                                const CallUiScript& command) {
+                                const CallUiScript& command, std::vector<SoundEvent>& sounds) {
     const auto* script = registry.get<Script>(command.entity);
     if (script == nullptr) {
         return makeError(ErrorCode::NotFound, "UI handler entity has no Script");
@@ -178,7 +178,7 @@ Result<void> ScriptHost::invoke(Registry& registry, EntityPhysics& physics, std:
     if (error) {
         return makeError(ErrorCode::InvalidArgument, std::move(*error));
     }
-    commitHandler(registry, physics);
+    commitHandler(registry, physics, sounds);
     return {};
 }
 

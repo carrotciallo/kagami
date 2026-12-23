@@ -26,7 +26,7 @@
 namespace kagami::runtime {
 
 /// Schema version for runtime records.
-inline constexpr std::uint32_t kSchemaVersion = 17U;
+inline constexpr std::uint32_t kSchemaVersion = 18U;
 
 /// Light::kind; lights emit along their local -Z, rect lights span local X/Y.
 // NOLINTNEXTLINE(performance-enum-size): schema enums are 4-byte fields
@@ -106,11 +106,11 @@ enum class JointMotor : std::uint32_t {
     Position = 2, ///< A spring pulls to motorTarget.
 };
 
-/// Animator::playback: the pose outside the clip's duration.
+/// What Animator and AudioSource play outside the duration of the clip or sound.
 // NOLINTNEXTLINE(performance-enum-size): schema enums are 4-byte fields
 enum class Playback : std::uint32_t {
-    Loop = 0, ///< The clip repeats.
-    Once = 1, ///< The first or last pose holds.
+    Loop = 0, ///< The clip or sound repeats.
+    Once = 1, ///< The first or last pose holds; a sound is silent.
 };
 
 /// Human- and agent-facing label; not unique.
@@ -698,6 +698,51 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] Animator& v
     { const std::uint32_t raw = in.u32(); if (raw >= 2U) { in.fail(); } else { value.playback = static_cast<Playback>(raw); } }
 }
 
+/// Plays a sound (docs/audio.md §6).
+struct AudioSource {
+    Guid sound{}; ///< Manifest GUID of a sound; null is silent.
+    double time{0.0}; ///< Seconds into the sound; while playing, every tick adds pitch / 60. Not wrapped: it keeps growing over the loops and past the end.
+    float gain{1.0F}; ///< Linear, in [0, 16].
+    float pitch{1.0F}; ///< Playback rate, in [0.25, 4].
+    float minDistance{1.0F}; ///< Meters, in [0.01, 10000]: the sound fades with distance beyond it. Spatial only.
+    std::uint32_t playing{1U}; ///< 0: silent, and its time stands still.
+    std::uint32_t spatial{1U}; ///< 1: heard from the entity's Transform; 0: at the listener's ears (music, interface).
+    Playback playback{Playback::Loop};
+};
+
+static_assert(std::is_trivially_copyable_v<AudioSource> && std::is_standard_layout_v<AudioSource>);
+static_assert(sizeof(AudioSource) == 48 && alignof(AudioSource) == 8);
+static_assert(offsetof(AudioSource, sound) == 0);
+static_assert(offsetof(AudioSource, time) == 16);
+static_assert(offsetof(AudioSource, gain) == 24);
+static_assert(offsetof(AudioSource, pitch) == 28);
+static_assert(offsetof(AudioSource, minDistance) == 32);
+static_assert(offsetof(AudioSource, playing) == 36);
+static_assert(offsetof(AudioSource, spatial) == 40);
+static_assert(offsetof(AudioSource, playback) == 44);
+
+inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const AudioSource& value) {
+    out.u64(value.sound.high); out.u64(value.sound.low);
+    out.f64(value.time);
+    out.f32(value.gain);
+    out.f32(value.pitch);
+    out.f32(value.minDistance);
+    out.u32(value.playing);
+    out.u32(value.spatial);
+    out.u32(static_cast<std::uint32_t>(value.playback));
+}
+
+inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] AudioSource& value) {
+    value.sound.high = in.u64(); value.sound.low = in.u64();
+    value.time = in.f64();
+    value.gain = in.f32();
+    value.pitch = in.f32();
+    value.minDistance = in.f32();
+    value.playing = in.u32();
+    value.spatial = in.u32();
+    { const std::uint32_t raw = in.u32(); if (raw >= 2U) { in.fail(); } else { value.playback = static_cast<Playback>(raw); } }
+}
+
 /// The viewer.
 struct Camera {
     Vec3d position{Vec3d{0.0, 0.0, 0.0}};
@@ -1040,6 +1085,18 @@ inline constexpr std::array<reflect::FieldInfo, 5> kAnimatorFields{{
 }};
 inline constexpr reflect::TypeInfo kAnimatorInfo{.name = "Animator", .size = 88, .alignment = 8, .fields = kAnimatorFields};
 
+inline constexpr std::array<reflect::FieldInfo, 8> kAudioSourceFields{{
+    {.name = "sound", .kind = reflect::FieldKind::Guid, .offset = 0, .size = 16, .count = 0},
+    {.name = "time", .kind = reflect::FieldKind::Double, .offset = 16, .size = 8, .count = 0},
+    {.name = "gain", .kind = reflect::FieldKind::Float, .offset = 24, .size = 4, .count = 0},
+    {.name = "pitch", .kind = reflect::FieldKind::Float, .offset = 28, .size = 4, .count = 0},
+    {.name = "minDistance", .kind = reflect::FieldKind::Float, .offset = 32, .size = 4, .count = 0},
+    {.name = "playing", .kind = reflect::FieldKind::UInt32, .offset = 36, .size = 4, .count = 0},
+    {.name = "spatial", .kind = reflect::FieldKind::UInt32, .offset = 40, .size = 4, .count = 0},
+    {.name = "playback", .kind = reflect::FieldKind::Enum, .offset = 44, .size = 4, .count = 0, .enumInfo = &kPlaybackEnum},
+}};
+inline constexpr reflect::TypeInfo kAudioSourceInfo{.name = "AudioSource", .size = 48, .alignment = 8, .fields = kAudioSourceFields};
+
 inline constexpr std::array<reflect::FieldInfo, 11> kCameraFields{{
     {.name = "position", .kind = reflect::FieldKind::Double3, .offset = 0, .size = 24, .count = 0},
     {.name = "rotation", .kind = reflect::FieldKind::Quat, .offset = 24, .size = 16, .count = 0},
@@ -1070,7 +1127,7 @@ inline constexpr std::array<reflect::FieldInfo, 4> kFogFields{{
 inline constexpr reflect::TypeInfo kFogInfo{.name = "Fog", .size = 24, .alignment = 4, .fields = kFogFields};
 
 /// Every struct of engine/runtime/schema/components.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 18> kComponentsTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 19> kComponentsTypes{{
     &kNameInfo,
     &kTransformInfo,
     &kPreviousTransformInfo,
@@ -1086,6 +1143,7 @@ inline constexpr std::array<const reflect::TypeInfo*, 18> kComponentsTypes{{
     &kDecalInfo,
     &kJointInfo,
     &kAnimatorInfo,
+    &kAudioSourceInfo,
     &kCameraInfo,
     &kEnvironmentInfo,
     &kFogInfo,
@@ -1093,7 +1151,7 @@ inline constexpr std::array<const reflect::TypeInfo*, 18> kComponentsTypes{{
 
 } // namespace reflection
 
-inline constexpr std::array<reflect::TypeOps, 15> kComponents{{
+inline constexpr std::array<reflect::TypeOps, 16> kComponents{{
     {.info = &reflection::kNameInfo,
      .construct = [](void* target) { new (target) Name{}; },
      .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const Name*>(value)); },
@@ -1154,6 +1212,10 @@ inline constexpr std::array<reflect::TypeOps, 15> kComponents{{
      .construct = [](void* target) { new (target) Animator{}; },
      .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const Animator*>(value)); },
      .read = [](BinaryReader& in, void* value) { read(in, *static_cast<Animator*>(value)); }},
+    {.info = &reflection::kAudioSourceInfo,
+     .construct = [](void* target) { new (target) AudioSource{}; },
+     .write = [](BinaryWriter& out, const void* value) { write(out, *static_cast<const AudioSource*>(value)); },
+     .read = [](BinaryReader& in, void* value) { read(in, *static_cast<AudioSource*>(value)); }},
 }};
 
 template <>
@@ -1186,6 +1248,8 @@ template <>
 inline constexpr std::uint32_t kComponentId<Joint> = 13;
 template <>
 inline constexpr std::uint32_t kComponentId<Animator> = 14;
+template <>
+inline constexpr std::uint32_t kComponentId<AudioSource> = 15;
 
 inline constexpr std::array<reflect::TypeOps, 3> kResources{{
     {.info = &reflection::kCameraInfo,

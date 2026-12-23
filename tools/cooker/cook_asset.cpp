@@ -545,6 +545,12 @@ cookModel(Output& out, const Guid& guid, std::vector<runtime::cooked::Material> 
                 dependencies.push_back(emitter.texture);
             }
         });
+    registry->each<runtime::AudioSource>(
+        [&dependencies](runtime::Entity, const runtime::AudioSource& audio) {
+            if (!audio.sound.isNull()) {
+                dependencies.push_back(audio.sound);
+            }
+        });
     registry->each<runtime::Decal>([&dependencies](runtime::Entity, const runtime::Decal& decal) {
         for (const Guid& guid : {decal.texture, decal.normalTexture}) {
             if (!guid.isNull()) {

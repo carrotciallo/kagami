@@ -61,6 +61,7 @@
 #include "fly_camera.hpp"
 #include "perf.hpp"
 #include "sequence.hpp"
+#include "sound.hpp"
 
 #include <kagami/agent_mcp/session.hpp>
 #include <kagami/agent_mcp/stdio.hpp>
@@ -431,6 +432,7 @@ struct Viewer {
     runtime::FrameBuilder builder;
     rhi::SwapchainHandle swapchain;
     mirror0::FlyCamera fly;
+    std::unique_ptr<mirror0::Sound> sound; ///< Of the window.
 #if KAGAMI_DEBUG_OVERLAY
     std::unique_ptr<mirror0::DebugPanel> panel; ///< Of the window.
 #endif
@@ -520,6 +522,11 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
         return std::unexpected(window.error());
     }
     v.window = std::move(*window);
+    auto sound = mirror0::openSound();
+    if (!sound) {
+        return std::unexpected(sound.error());
+    }
+    v.sound = std::move(*sound);
     auto swapchain = v.device->createSwapchain(rhi::SwapchainDesc{
         .window = v.window->nativeHandle(),
         .extent = v.window->framebufferExtent(),
@@ -549,7 +556,8 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
 }
 
 /// Renders and presents one window frame; false when the window asked to close.
-[[nodiscard]] Result<bool> windowFrame(Viewer& v, const Options& options) {
+[[nodiscard]] Result<bool> windowFrame(Viewer& v, const Options& options,
+                                       std::uint64_t sinceLastFrame) {
     std::vector<platform::WindowEvent> events;
     if (auto polled = v.window->pollEvents(events); !polled) {
         return std::unexpected(polled.error());
@@ -581,6 +589,8 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
         return std::unexpected(frame.error());
     }
     v.fly.apply(v.world.camera(), *frame, platform::monotonicNanoseconds());
+    v.sound->player.update(v.world, v.assets, {frame->camera.position, frame->camera.rotation},
+                           sinceLastFrame);
     frame->upscaling = renderer::FitMemory{};
     frame->giRate = options.giRate;
     frame->subsurface = options.subsurface;
@@ -632,9 +642,10 @@ Result<void> attachWindow(Viewer& v, const Options& options) {
 
 /// Renders one frame (windowed or offscreen); false when the window closed.
 [[nodiscard]] Result<bool> renderStep(Viewer& v, agent_mcp::Session& session,
-                                      mirror0::PerfRecorder& perf, const Options& options) {
+                                      mirror0::PerfRecorder& perf, const Options& options,
+                                      std::uint64_t sinceLastFrame) {
     if (v.window) {
-        return windowFrame(v, options);
+        return windowFrame(v, options, sinceLastFrame);
     }
     if (auto rendered = session.renderView(renderer::Readback::None, {0, 0},
                                            renderer::Accumulation::Temporal, false);
@@ -766,10 +777,10 @@ void replay(agent_mcp::Session& session, std::span<const runtime::Camera> path,
             continue;
         }
         const std::uint64_t now = platform::monotonicNanoseconds();
-        v.world.advance(now - last);
-        last = now;
+        const std::uint64_t sinceLastFrame = now - std::exchange(last, now);
+        v.world.advance(sinceLastFrame);
         replay(session, path, frame);
-        const auto cont = renderStep(v, session, perf, options);
+        const auto cont = renderStep(v, session, perf, options, sinceLastFrame);
         if (!cont) {
             return std::unexpected(cont.error());
         }
@@ -802,7 +813,8 @@ void replay(agent_mcp::Session& session, std::span<const runtime::Camera> path,
                                 .renderer = v.renderer.get(),
                                 .world = &v.world,
                                 .assets = &v.assets,
-                                .builder = &v.builder},
+                                .builder = &v.builder,
+                                .audio = v.sound ? &v.sound->player : nullptr},
                                policy);
     session.setRayReconstruction(options.rr);
     if (!options.capture.empty()) {

@@ -35,6 +35,7 @@ enum class Handler : std::uint8_t {
     Sweep,
     Overlap,
     Contacts,
+    AudioVoices,
     Capture,
     Pick,
     LoadScript,

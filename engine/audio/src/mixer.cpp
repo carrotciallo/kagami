@@ -10,6 +10,7 @@
 #include <xmmintrin.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <optional>
 #include <utility>
@@ -232,6 +233,8 @@ struct Mixer::Impl {
     Ring<Command, 4 * kMaxVoices> commands;
     Ring<std::uint32_t, kMaxVoices> ended;
     std::array<Latest<VoiceParams>, kMaxVoices> params;
+    /// Seconds. play() writes it while the audio thread leaves the slot alone.
+    std::array<std::atomic<double>, kMaxVoices> positions{};
     Convolver reverb;
 
     // Control side.
@@ -314,6 +317,9 @@ void Mixer::Impl::renderVoice(std::uint32_t slot, Channel& send, StereoBlock& mi
             }
         }
     }
+    positions.at(slot).store((static_cast<double>(voice.reader.frame()) + voice.fraction) /
+                                 kSampleRate,
+                             std::memory_order_relaxed);
     if (voice.phase == Voice::Phase::Tail &&
         (!voice.desc.spatial || voice.tailBlocks == kTailBlocks)) {
         voice.phase = Voice::Phase::Free;
@@ -362,6 +368,7 @@ Result<VoiceId> Mixer::play(std::shared_ptr<const Sound> sound, const PlayDesc& 
     }
     const VoiceId id{(++d.played << kSlotBits) | slot};
     d.params.at(slot).write(params);
+    d.positions.at(slot).store(desc.startSeconds, std::memory_order_relaxed);
     d.commands.push(
         {.kind = Command::Kind::Start, .slot = slot, .id = id, .sound = sound.get(), .desc = desc});
     d.slots.at(slot) = {.id = id, .sound = std::move(sound)};
@@ -388,6 +395,14 @@ void Mixer::stop(VoiceId voice) {
 
 bool Mixer::playing(VoiceId voice) {
     return impl_->find(voice) != nullptr;
+}
+
+std::optional<double> Mixer::position(VoiceId voice) {
+    if (impl_->find(voice) == nullptr) {
+        return std::nullopt;
+    }
+    return impl_->positions.at(std::to_underlying(voice) % kMaxVoices)
+        .load(std::memory_order_relaxed);
 }
 
 bool Mixer::setReverb(std::span<const float> left, std::span<const float> right) {

@@ -98,6 +98,12 @@ constexpr std::string_view kRotation =
          "sensor, position, normal from a to b, impulse (N s, on Enter) and surface names. Only "
          "sensors and bodies with reportContacts have them. At most 256; total counts all.",
          ""},
+        {"audio_voices", Capability::Perception, Handler::AudioVoices,
+         "The sounds heard in the last frame, loudest first: entity id and name (none for a sound "
+         "that a script started), sound, loudness (gain with distance attenuation), gain, pitch, "
+         "and for spatial ones the offset in the listener's frame (+X right, +Y up, -Z forward, "
+         "meters). At most 64.",
+         kNoArguments},
         {"view_capture", Capability::Perception, Handler::Capture,
          "Render the view. Returns an SDR PNG, a false-color luminance PNG (bands relative to "
          "the camera exposure) and scene luminance percentiles in nits. The default "
@@ -112,9 +118,8 @@ constexpr std::string_view kRotation =
          "Each simulation tick calls its global tick(self) with the entity id, in entity order, "
          "in a fresh sandbox: keep state in components (e.g. ScriptState.values). API: "
          "kagami.get(id, component) -> table|nil, kagami.set(id, component, fields) for "
-         "Transform (no dynamic/static body), Light, Spin, Animator, CharacterInput, ScriptState "
-         "and the "
-         "motor, motorTarget, motorLimit, frequency and damping of a Joint; "
+         "Transform (no dynamic/static body), Light, Spin, Animator, AudioSource, CharacterInput, "
+         "ScriptState and the motor, motorTarget, motorLimit, frequency and damping of a Joint; "
          "kagami.raycast(origin, direction, distance, filter?) and kagami.sweep(shape, origin, "
          "displacement, filter?) -> {id, position, normal, distance, surface}|nil; "
          "kagami.overlap(shape, position, filter?) -> up to 64 ids; shape is {shape='Box'|'Sphere'|"
@@ -122,6 +127,8 @@ constexpr std::string_view kRotation =
          "sensors, characters, ignore=id|{ids}}; kagami.contacts(id) -> list of {id, phase, "
          "sensor, position, normal, impulse, surface}; kagami.character(id) -> {ground, groundId, "
          "groundNormal, velocity, halfHeight, surface}|nil; kagami.impulse(id, impulse, point?); "
+         "kagami.play_sound(guid, {gain, pitch, position, minDistance}?), without a position at "
+         "the listener's ears; "
          "kagami.random() in [0,1); kagami.tick(); kagami.dt. No os/io/debug/print/math.random. "
          "A handler that errors or exceeds its instruction or memory budget is aborted and its "
          "writes for that tick are dropped (see script_errors).",
@@ -159,7 +166,7 @@ constexpr std::string_view kRotation =
         return object(
             R"("components")",
             std::format(
-                R"("name":{{"type":"string","maxLength":63}},"asset":{{"type":"string","description":"Asset name from scene_describe; adds its Model"}},"components":{{"type":"object","additionalProperties":false,"properties":{{"Transform":"@Transform","Light":"@Light","Spin":"@Spin","RigidBody":"@RigidBody","Character":"@Character","Script":"@Script","ScriptState":"@ScriptState","ParticleEmitter":"@ParticleEmitter","Decal":"@Decal","Joint":"@Joint","Animator":"@Animator"}}}},"joint_frame":{{"type":"object","required":["anchor"],"additionalProperties":false,"description":"World space, meters; axis defaults to +Y","properties":{{"anchor":{0},"axis":{0},"normal":{0}}}}})",
+                R"("name":{{"type":"string","maxLength":63}},"asset":{{"type":"string","description":"Asset name from scene_describe; adds its Model"}},"components":{{"type":"object","additionalProperties":false,"properties":{{"Transform":"@Transform","Light":"@Light","Spin":"@Spin","RigidBody":"@RigidBody","Character":"@Character","Script":"@Script","ScriptState":"@ScriptState","ParticleEmitter":"@ParticleEmitter","Decal":"@Decal","Joint":"@Joint","Animator":"@Animator","AudioSource":"@AudioSource"}}}},"joint_frame":{{"type":"object","required":["anchor"],"additionalProperties":false,"description":"World space, meters; axis defaults to +Y","properties":{{"anchor":{0},"axis":{0},"normal":{0}}}}})",
                 point));
     }
     if (name == "script_load") {
@@ -249,9 +256,9 @@ constexpr std::string_view kRotation =
 }
 
 /// Structs with a set tool: the World commands that replace them.
-constexpr std::array<std::string_view, 8> kSettable{"Transform", "Light",          "RigidBody",
-                                                    "Character", "CharacterInput", "Joint",
-                                                    "Animator",  "Camera"};
+constexpr std::array<std::string_view, 9> kSettable{"AudioSource", "Transform", "Light",
+                                                    "RigidBody",   "Character", "CharacterInput",
+                                                    "Joint",       "Animator",  "Camera"};
 
 [[nodiscard]] std::vector<Tool> build() {
     std::vector<Tool> out;

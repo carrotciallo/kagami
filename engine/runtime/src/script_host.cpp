@@ -138,7 +138,8 @@ std::uint32_t componentNamed(std::string_view name) noexcept {
 bool writable(std::uint32_t id) noexcept {
     return id == kComponentId<Transform> || id == kComponentId<Light> || id == kComponentId<Spin> ||
            id == kComponentId<CharacterInput> || id == kComponentId<ScriptState> ||
-           id == kComponentId<Joint> || id == kComponentId<Animator>;
+           id == kComponentId<Joint> || id == kComponentId<Animator> ||
+           id == kComponentId<AudioSource>;
 }
 
 Result<void> validateWrite(const Registry& registry, Entity entity, std::uint32_t id,
@@ -178,6 +179,10 @@ Result<void> validateWrite(const Registry& registry, Entity entity, std::uint32_
             return validated(animator, registry.get<Animator>(entity));
         });
     }
+    if (id == kComponentId<AudioSource>) {
+        return check<AudioSource>(bytes,
+                                  [](const AudioSource& s) { return validateAudioSource(s); });
+    }
     KAGAMI_ASSERT(id == kComponentId<ScriptState>, "validateWrite of a non-writable component");
     return check<ScriptState>(bytes, [](const ScriptState& s) -> Result<void> {
         if (!std::ranges::all_of(s.values, [](double v) { return std::isfinite(v); })) {
@@ -197,6 +202,23 @@ Entity entityArgument(lua_State* state, int index) {
         luaL_error(state, "entity ids are non-negative integers");
     }
     return entityFromPacked(static_cast<std::uint64_t>(id));
+}
+
+Vec3d vectorArgument(lua_State* state, int index, const char* name) {
+    std::array<double, 3> v{};
+    if (!lua_istable(state, index) || lua_objlen(state, index) != 3) {
+        luaL_error(state, "%s must be {x, y, z}", name);
+    }
+    for (int i = 0; i < 3; ++i) {
+        lua_rawgeti(state, index, i + 1);
+        const double value = lua_isnumber(state, -1) != 0 ? lua_tonumber(state, -1) : NAN;
+        lua_pop(state, 1);
+        if (!(std::abs(value) <= 1e30)) { // Fits a float.
+            luaL_error(state, "%s must hold three finite numbers", name);
+        }
+        v.at(static_cast<std::size_t>(i)) = value;
+    }
+    return {v[0], v[1], v[2]};
 }
 
 bool validScriptName(std::string_view name) noexcept {
@@ -244,7 +266,7 @@ ScriptHost::ScriptHost() : state_(lua_newstate(&ScriptHost::allocate, this)) {
     wrap(state_, LUA_STRLIBNAME, "find", &ScriptHost::luaFind);
     wrap(state_, LUA_STRLIBNAME, "split", &ScriptHost::luaSplit);
 
-    constexpr std::array<std::pair<const char*, lua_CFunction>, 10> kFunctions{{
+    constexpr std::array<std::pair<const char*, lua_CFunction>, 11> kFunctions{{
         {"get", &ScriptHost::luaGet},
         {"set", &ScriptHost::luaSet},
         {"random", &ScriptHost::luaRandom},
@@ -255,6 +277,7 @@ ScriptHost::ScriptHost() : state_(lua_newstate(&ScriptHost::allocate, this)) {
         {"contacts", &ScriptHost::luaContacts},
         {"character", &ScriptHost::luaCharacter},
         {"impulse", &ScriptHost::luaImpulse},
+        {"play_sound", &ScriptHost::luaPlaySound},
     }};
     lua_createtable(state_, 0, static_cast<int>(kFunctions.size()) + 1);
     for (const auto& [name, function] : kFunctions) {
@@ -319,7 +342,7 @@ void ScriptHost::set(std::string_view name, std::string bytecode) {
 }
 
 void ScriptHost::run(Registry& registry, EntityPhysics& physics, std::uint64_t tick,
-                     std::vector<ScriptError>& errors) {
+                     std::vector<ScriptError>& errors, std::vector<SoundEvent>& sounds) {
     registry_ = &registry;
     physics_ = &physics;
     tick_ = tick;
@@ -339,7 +362,7 @@ void ScriptHost::run(Registry& registry, EntityPhysics& physics, std::uint64_t t
             errors.push_back(ScriptError{.tick = tick, .entity = entity, .message = *error});
             continue;
         }
-        commitHandler(registry, physics);
+        commitHandler(registry, physics, sounds);
     }
     registry_ = nullptr;
     physics_ = nullptr;
@@ -349,12 +372,14 @@ void ScriptHost::beginHandler(Entity entity) {
     writes_.clear();
     writeBytes_.clear();
     impulses_.clear();
+    sounds_.clear();
     steps_ = 0;
     std::uint64_t seed = tick_ ^ (entity.packed() * 0x9E3779B97F4A7C15ULL);
     random_ = Pcg32(splitMix64(seed), entity.packed());
 }
 
-void ScriptHost::commitHandler(Registry& registry, EntityPhysics& physics) const {
+void ScriptHost::commitHandler(Registry& registry, EntityPhysics& physics,
+                               std::vector<SoundEvent>& sounds) const {
     for (const Write& write : writes_) {
         std::memcpy(registry.component(write.entity, write.component),
                     std::span(writeBytes_).subspan(write.offset).data(),
@@ -365,6 +390,12 @@ void ScriptHost::commitHandler(Registry& registry, EntityPhysics& physics) const
     }
     for (const Impulse& push : impulses_) {
         physics.world.addImpulse(bodyOf(physics, push.entity), push.impulse, push.point);
+    }
+    for (const SoundStart& sound : sounds_) {
+        if (sounds.size() == World::kMaxSoundEvents) {
+            sounds.erase(sounds.begin());
+        }
+        sounds.emplace_back(sound);
     }
 }
 
