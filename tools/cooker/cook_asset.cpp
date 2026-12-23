@@ -291,7 +291,7 @@ struct Output {
             }
         }
     }
-    static_assert(sizeof(runtime::cooked::ToonMaterial) == 224);
+    static_assert(sizeof(runtime::cooked::ToonMaterial) == 256);
     for (const runtime::cooked::ToonMaterial& t : model.toon) {
         for (const Guid& texture :
              {t.shadeMultiplyTexture, t.shadingShiftTexture, t.rimMultiplyTexture,

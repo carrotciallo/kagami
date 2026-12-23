@@ -7,7 +7,7 @@
 
 An experimental cross-platform 3D game engine (HD-2D planned for engine v2) written in **C++23** and **Slang**, built from the ground up around hardware ray tracing as the sole lighting truth, end-to-end GPU-driven execution on **Vulkan 1.4**, native wide-gamut HDR, and an agent-native **MCP** control plane.
 
-> **Early Development**: Kagami is built incrementally against strict automated gates ([docs/roadmap.md](./docs/roadmap.md)). Phases 0–8b are complete (through [Mirror-0](./docs/rfc/0001-mirror-0-review.md), physics & deterministic replay, MCP v1 & Luau scripting, full RT lighting / denoising / TAAU / HDR, [geometry scaling & streaming](./docs/geometry.md), [text & UI](./docs/ui.md), and [physics completion](./docs/physics.md)). In progress: stylized lighting ([RFC 0003](./docs/rfc/0003-stylized-lighting.md); the toon key light with its Generic, Face and Hair models and its specular response is done), then **Phase 9a** (animation & GPU skinning).
+> **Early Development**: Kagami is built incrementally against strict automated gates ([docs/roadmap.md](./docs/roadmap.md)). Phases 0–8b are complete (through [Mirror-0](./docs/rfc/0001-mirror-0-review.md), physics & deterministic replay, MCP v1 & Luau scripting, full RT lighting / denoising / TAAU / HDR, [geometry scaling & streaming](./docs/geometry.md), [text & UI](./docs/ui.md), and [physics completion](./docs/physics.md)). In progress: stylized lighting ([RFC 0003](./docs/rfc/0003-stylized-lighting.md); the toon key light with its Generic, Face and Hair models, its specular response, outlines and the depth rim is done), then **Phase 9a** (animation & GPU skinning).
 
 ### Current Capabilities
 

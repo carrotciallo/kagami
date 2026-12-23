@@ -639,13 +639,15 @@ struct ToonParams {
     std::uint32_t historyOut;
     std::uint32_t filtered; ///< Rg16Float: accumulated visibility and its standard error, negative off toon surfaces.
     std::uint32_t emission; ///< SignalSlots::emission: toon_shade adds the exposed toon radiance.
+    std::uint32_t diffuseAlbedo; ///< SignalSlots::diffuseAlbedo: toon_shade darkens it under an outline, like the next and the emission.
+    std::uint32_t specularAlbedo;
     std::uint32_t reset; ///< 1 when there is no usable history.
     std::uint32_t mean; ///< 1 in Mean frames: an unclamped, unfiltered 1/N mean of a static view.
     std::uint32_t padding;
 };
 
 static_assert(kIsGpuPod<ToonParams>);
-static_assert(sizeof(ToonParams) == 80 && alignof(ToonParams) == 8);
+static_assert(sizeof(ToonParams) == 88 && alignof(ToonParams) == 8);
 static_assert(offsetof(ToonParams, frame) == 0);
 static_assert(offsetof(ToonParams, gbuffer) == 8);
 static_assert(offsetof(ToonParams, surfaces) == 32);
@@ -656,9 +658,11 @@ static_assert(offsetof(ToonParams, historyIn) == 52);
 static_assert(offsetof(ToonParams, historyOut) == 56);
 static_assert(offsetof(ToonParams, filtered) == 60);
 static_assert(offsetof(ToonParams, emission) == 64);
-static_assert(offsetof(ToonParams, reset) == 68);
-static_assert(offsetof(ToonParams, mean) == 72);
-static_assert(offsetof(ToonParams, padding) == 76);
+static_assert(offsetof(ToonParams, diffuseAlbedo) == 68);
+static_assert(offsetof(ToonParams, specularAlbedo) == 72);
+static_assert(offsetof(ToonParams, reset) == 76);
+static_assert(offsetof(ToonParams, mean) == 80);
+static_assert(offsetof(ToonParams, padding) == 84);
 static_assert(sizeof(ToonParams) <= kPushConstantSize);
 
 struct DenoiseComposeParams {
@@ -1354,7 +1358,7 @@ inline constexpr std::array<reflect::FieldInfo, 10> kDenoiseAtrousParamsFields{{
 }};
 inline constexpr reflect::TypeInfo kDenoiseAtrousParamsInfo{.name = "DenoiseAtrousParams", .size = 80, .alignment = 8, .fields = kDenoiseAtrousParamsFields};
 
-inline constexpr std::array<reflect::FieldInfo, 13> kToonParamsFields{{
+inline constexpr std::array<reflect::FieldInfo, 15> kToonParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
     {.name = "gbuffer", .kind = reflect::FieldKind::Struct, .offset = 8, .size = 24, .count = 0, .type = &kGBufferSlotsInfo},
     {.name = "surfaces", .kind = reflect::FieldKind::Address, .offset = 32, .size = 8, .count = 0},
@@ -1365,11 +1369,13 @@ inline constexpr std::array<reflect::FieldInfo, 13> kToonParamsFields{{
     {.name = "historyOut", .kind = reflect::FieldKind::UInt32, .offset = 56, .size = 4, .count = 0},
     {.name = "filtered", .kind = reflect::FieldKind::UInt32, .offset = 60, .size = 4, .count = 0},
     {.name = "emission", .kind = reflect::FieldKind::UInt32, .offset = 64, .size = 4, .count = 0},
-    {.name = "reset", .kind = reflect::FieldKind::UInt32, .offset = 68, .size = 4, .count = 0},
-    {.name = "mean", .kind = reflect::FieldKind::UInt32, .offset = 72, .size = 4, .count = 0},
-    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 76, .size = 4, .count = 0},
+    {.name = "diffuseAlbedo", .kind = reflect::FieldKind::UInt32, .offset = 68, .size = 4, .count = 0},
+    {.name = "specularAlbedo", .kind = reflect::FieldKind::UInt32, .offset = 72, .size = 4, .count = 0},
+    {.name = "reset", .kind = reflect::FieldKind::UInt32, .offset = 76, .size = 4, .count = 0},
+    {.name = "mean", .kind = reflect::FieldKind::UInt32, .offset = 80, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 84, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kToonParamsInfo{.name = "ToonParams", .size = 80, .alignment = 8, .fields = kToonParamsFields};
+inline constexpr reflect::TypeInfo kToonParamsInfo{.name = "ToonParams", .size = 88, .alignment = 8, .fields = kToonParamsFields};
 
 inline constexpr std::array<reflect::FieldInfo, 5> kDenoiseComposeParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},

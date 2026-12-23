@@ -81,7 +81,9 @@ modifiedTime(const std::filesystem::path& path) {
             .rimLift = toon.rimLift,
             .shadowStrength = toon.shadowStrength,
             .specularStrength = toon.specularStrength,
-            .specularToony = toon.specularToony};
+            .specularToony = toon.specularToony,
+            .outline = {.width = toon.outlineWidth, .color = rgb(toon.outlineColor)},
+            .depthRim = {.width = toon.depthRimWidth, .color = rgb(toon.depthRimColor)}};
 }
 
 } // namespace

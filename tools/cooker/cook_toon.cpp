@@ -80,7 +80,11 @@ textureInfo(const yyjson_val* info, const std::string& path, float* scale = null
                "secondaryShift",
                "secondaryExponent",
                "specularStrength",
-               "specularToony"});
+               "specularToony",
+               "outlineWidth",
+               "outlineColor",
+               "depthRimWidth",
+               "depthRimColor"});
     const std::string_view model = m.text("model");
     t.shadeColor = m.vec3("shadeColor", t.shadeColor);
     t.shadingShift = m.number("shadingShift", t.shadingShift);
@@ -102,6 +106,10 @@ textureInfo(const yyjson_val* info, const std::string& path, float* scale = null
     t.secondaryExponent = m.number("secondaryExponent", t.secondaryExponent);
     t.specularStrength = m.number("specularStrength", t.specularStrength);
     t.specularToony = m.number("specularToony", t.specularToony);
+    t.outlineWidth = m.number("outlineWidth", t.outlineWidth);
+    t.outlineColor = m.vec3("outlineColor", t.outlineColor);
+    t.depthRimWidth = m.number("depthRimWidth", t.depthRimWidth);
+    t.depthRimColor = m.vec3("depthRimColor", t.depthRimColor);
     const std::array<std::pair<const char*, Guid*>, 6> textures{
         {{"shadeMultiplyTexture", &t.shadeMultiplyTexture},
          {"shadingShiftTexture", &t.shadingShiftTexture},

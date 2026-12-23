@@ -1256,6 +1256,15 @@
           "doc": "SignalSlots::emission: toon_shade adds the exposed toon radiance."
         },
         {
+          "name": "diffuseAlbedo",
+          "type": "uint32",
+          "doc": "SignalSlots::diffuseAlbedo: toon_shade darkens it under an outline, like the next and the emission."
+        },
+        {
+          "name": "specularAlbedo",
+          "type": "uint32"
+        },
+        {
           "name": "reset",
           "type": "uint32",
           "doc": "1 when there is no usable history."

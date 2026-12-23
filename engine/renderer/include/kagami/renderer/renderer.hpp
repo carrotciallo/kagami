@@ -179,6 +179,15 @@ struct ToonDesc {
     float specularStrength = 1.0F;
     float specularToony =
         0.0F; ///< Hardness of the highlight's edge, [0, 1]; 0 is the physical one.
+    /// A line inside an edge of the surface; `width` is in pixels of a 1080-line image, 0 is none.
+    struct Line {
+        float width = 0.0F;
+        std::array<float, 3> color{0.0F, 0.0F, 0.0F};
+    };
+    /// On the edges towards whatever lies behind; `color` multiplies the surface's own, width <= 4.
+    Line outline;
+    /// Light of the key light on edges towards it with nothing close behind them, width <= 16.
+    Line depthRim;
 };
 
 struct MaterialDesc {

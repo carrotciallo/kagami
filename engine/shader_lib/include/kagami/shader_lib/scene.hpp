@@ -402,10 +402,14 @@ struct ToonRecord {
     float secondaryExponent;
     float specularStrength; ///< Scale of the specular response to the key light, >= 0; not used by Hair.
     float specularToony; ///< Hardness of the edge of the specular highlight, [0, 1]; 0 is the physical one.
+    float outlineWidth; ///< Width of the lines on the edges towards what lies behind, in pixels of a 1080-line image, [0, 4]; 0 is none.
+    Float3 outlineColor; ///< Factor of the surface's own color on a line; 0 is black.
+    float depthRimWidth; ///< Width of the lit rim on edges on the side of the key light, in pixels of a 1080-line image, [0, 16]; 0 is none.
+    Float3 depthRimColor; ///< Color of that rim.
 };
 
 static_assert(kIsGpuPod<ToonRecord>);
-static_assert(sizeof(ToonRecord) == 132 && alignof(ToonRecord) == 4);
+static_assert(sizeof(ToonRecord) == 164 && alignof(ToonRecord) == 4);
 static_assert(offsetof(ToonRecord, model) == 0);
 static_assert(offsetof(ToonRecord, shadowStrength) == 4);
 static_assert(offsetof(ToonRecord, shadeColor) == 8);
@@ -431,6 +435,10 @@ static_assert(offsetof(ToonRecord, secondaryShift) == 116);
 static_assert(offsetof(ToonRecord, secondaryExponent) == 120);
 static_assert(offsetof(ToonRecord, specularStrength) == 124);
 static_assert(offsetof(ToonRecord, specularToony) == 128);
+static_assert(offsetof(ToonRecord, outlineWidth) == 132);
+static_assert(offsetof(ToonRecord, outlineColor) == 136);
+static_assert(offsetof(ToonRecord, depthRimWidth) == 148);
+static_assert(offsetof(ToonRecord, depthRimColor) == 152);
 
 struct LightRecord {
     Float3 position; ///< Camera-relative: spot position, rect center.
@@ -871,7 +879,7 @@ inline constexpr std::array<reflect::FieldInfo, 33> kMaterialExtensionFields{{
 }};
 inline constexpr reflect::TypeInfo kMaterialExtensionInfo{.name = "MaterialExtension", .size = 172, .alignment = 4, .fields = kMaterialExtensionFields};
 
-inline constexpr std::array<reflect::FieldInfo, 25> kToonRecordFields{{
+inline constexpr std::array<reflect::FieldInfo, 29> kToonRecordFields{{
     {.name = "model", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},
     {.name = "shadowStrength", .kind = reflect::FieldKind::Float, .offset = 4, .size = 4, .count = 0},
     {.name = "shadeColor", .kind = reflect::FieldKind::Float3, .offset = 8, .size = 12, .count = 0},
@@ -897,8 +905,12 @@ inline constexpr std::array<reflect::FieldInfo, 25> kToonRecordFields{{
     {.name = "secondaryExponent", .kind = reflect::FieldKind::Float, .offset = 120, .size = 4, .count = 0},
     {.name = "specularStrength", .kind = reflect::FieldKind::Float, .offset = 124, .size = 4, .count = 0},
     {.name = "specularToony", .kind = reflect::FieldKind::Float, .offset = 128, .size = 4, .count = 0},
+    {.name = "outlineWidth", .kind = reflect::FieldKind::Float, .offset = 132, .size = 4, .count = 0},
+    {.name = "outlineColor", .kind = reflect::FieldKind::Float3, .offset = 136, .size = 12, .count = 0},
+    {.name = "depthRimWidth", .kind = reflect::FieldKind::Float, .offset = 148, .size = 4, .count = 0},
+    {.name = "depthRimColor", .kind = reflect::FieldKind::Float3, .offset = 152, .size = 12, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kToonRecordInfo{.name = "ToonRecord", .size = 132, .alignment = 4, .fields = kToonRecordFields};
+inline constexpr reflect::TypeInfo kToonRecordInfo{.name = "ToonRecord", .size = 164, .alignment = 4, .fields = kToonRecordFields};
 
 inline constexpr std::array<reflect::FieldInfo, 14> kLightRecordFields{{
     {.name = "position", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0},
