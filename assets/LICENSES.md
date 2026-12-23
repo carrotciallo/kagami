@@ -27,6 +27,12 @@ the same way and never committed:
 
 Licenses as recorded in each model's `metadata.json` in KhronosGroup/glTF-Sample-Assets.
 
+## Audio
+
+| Path | Source | License |
+| --- | --- | --- |
+| `audio/fabian.khrtf` | FABIAN head-related transfer function database, F. Brinkmann et al., Audio Communication Group, TU Berlin, [DOI 10.14279/depositonce-5718.4](https://doi.org/10.14279/depositonce-5718.4). Changed: reduced to 25 × 72 directions, diffuse-field equalized, resampled to 48 kHz (docs/audio.md §2) | CC-BY-4.0 |
+
 ## Fonts
 
 Bundled fonts for text shaping and the MSDF glyph atlas (Charter §14.3, Phase 8). The Noto fonts

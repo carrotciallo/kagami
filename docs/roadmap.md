@@ -389,7 +389,7 @@ Moved out of Phase 7a at its close (owner decision 2026-12-16). [RFC 0003](rfc/0
 - Automated CI gate (headless null/capture backend): audio thread shows zero allocations/locks (instrumented test) and zero underruns in a short run; a separate **opt-in 30-minute soak test** (`-L soak`) verifies long-running stability on real audio output.
 - Acoustic occlusion responds to a door open/close within 3 frames (automated parameter check on headless GPU + capture backend).
 
-**Dependencies to approve**: Steam Audio (inspect its bundled third-party notices at the pinned tag), audio decoders (e.g., dr_wav, libopus).
+**Dependencies**: Steam Audio 4.8.1 with PFFFT (DSP sources only), dr_wav 0.14.6 and libopus 1.6.1, approved 2026-12-23 after a check of the bundled notices. Design: [audio.md](./audio.md).
 
 ---
 

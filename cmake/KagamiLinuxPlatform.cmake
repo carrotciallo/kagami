@@ -5,6 +5,7 @@
 # - libudev: linked; gamepad enumeration and hot-plug notifications.
 # - libdecor: headers only; the library is loaded at runtime with dlopen() and used only on
 #   compositors without server-side decorations.
+# - libpipewire, alsa-lib: headers only, loaded the same way (docs/audio.md §5).
 # - Wayland protocol glue is generated with wayland-scanner from the installed wayland-protocols
 #   into a separate C library, so the strict C++ warning set never applies to generated code.
 
@@ -16,6 +17,8 @@ if(KAGAMI_BUILD_TESTS)
 endif()
 pkg_check_modules(KAGAMI_XKBCOMMON REQUIRED IMPORTED_TARGET GLOBAL xkbcommon>=1.5)
 pkg_check_modules(KAGAMI_LIBDECOR REQUIRED libdecor-0>=0.2)
+pkg_check_modules(KAGAMI_PIPEWIRE REQUIRED libpipewire-0.3>=1.0)
+pkg_check_modules(KAGAMI_ALSA REQUIRED alsa>=1.2)
 pkg_check_modules(KAGAMI_LIBUDEV REQUIRED IMPORTED_TARGET GLOBAL libudev)
 pkg_check_modules(KAGAMI_WAYLAND_PROTOCOLS REQUIRED wayland-protocols>=1.32)
 pkg_get_variable(_kagami_wp_dir wayland-protocols pkgdatadir)
@@ -119,5 +122,6 @@ function(kagami_link_linux_platform target)
         PkgConfig::KAGAMI_XKBCOMMON
         PkgConfig::KAGAMI_LIBUDEV
         ${CMAKE_DL_LIBS})
-    target_include_directories(${target} SYSTEM PRIVATE ${KAGAMI_LIBDECOR_INCLUDE_DIRS})
+    target_include_directories(${target} SYSTEM PRIVATE ${KAGAMI_LIBDECOR_INCLUDE_DIRS}
+        ${KAGAMI_PIPEWIRE_INCLUDE_DIRS} ${KAGAMI_ALSA_INCLUDE_DIRS})
 endfunction()

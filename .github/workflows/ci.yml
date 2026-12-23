@@ -113,7 +113,7 @@ jobs:
         # The .deb files a job needs follow from the runner image, which already holds the rest.
         run: |
           list='ninja-build pkg-config libwayland-dev wayland-protocols libxkbcommon-dev
-            libdecor-0-dev libudev-dev weston ccache ${{ matrix.packages }}'
+            libdecor-0-dev libudev-dev libpipewire-0.3-dev libasound2-dev weston ccache ${{ matrix.packages }}'
           echo "list=$(echo $list)" >> "$GITHUB_OUTPUT"
           echo "key=apt-$ImageOS-$ImageVersion-$(echo $list | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
       - name: Restore toolchain packages

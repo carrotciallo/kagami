@@ -36,7 +36,8 @@ An experimental cross-platform 3D game engine (HD-2D planned for engine v2) writ
 | **8 — Text & UI** | Linear-light UI composition, MSDF text with CJK & RTL shaping, IME, retained UI, debug overlay ([docs/ui.md](./docs/ui.md)) | Done |
 | **8b — Tier 1 Physics Completion** | Cooked mesh, hull & compound colliders, physics materials, collision groups, contact events, joints, sweeps & queries for Luau and MCP ([docs/physics.md](./docs/physics.md)) | Done |
 | **9a — Animation & GPU Skinning** | glTF skins & clips, deterministic pose evaluation, GPU skinning with per-instance BLAS refits, `Animator` for Luau, MCP & replay ([docs/animation.md](./docs/animation.md)) | Done |
-| **9b–10b — Audio, Gameplay, Export** | Steam Audio, gameplay foundations, Windows parity & standalone export | Planned |
+| **9b — Audio & RT Acoustics** | Voice mixer with HRTF, convolution reverb and limiter ([docs/audio.md](./docs/audio.md)); device outputs, cooked sounds and ray-traced acoustics to follow | In progress |
+| **9c–10b — Gameplay, Export** | Gameplay foundations, Windows parity & standalone export | Planned |
 | **11 — Showcase Game** | "Prism Atelier" ([RFC 0004](./docs/rfc/0004-showcase-game.md)): diorama light-routing puzzle game with time-loop echoes, exportable as standalone Windows & Linux builds | Planned |
 | **Engine v2 — 2D, HD-2D & Box2D** | Sprites in RT lighting, pure-2D mode, Box2D physics | Deferred (after Phase 11) |
 
@@ -81,7 +82,7 @@ L2  engine/render_graph   [done]         Multi-queue pass graph, barrier derivat
 L1  engine/rhi            [done]         Narrow Vulkan 1.4 backend (BDA/bindless, BLAS/TLAS, HDR swapchain)
     engine/physics        [done]         Tier 1 CPU physics (Jolt 3D; Box2D v3 2D in engine v2)
     engine/animation      [done]         CPU pose evaluation (ozz-animation)
-    engine/audio          [planned]      Real-time audio thread, Steam Audio DSP
+    engine/audio          [in progress]  Voice mixer, Steam Audio DSP
  ↓
 L0  engine/core           [done]         Arenas, generational handles, job system, math/color, PRNG/clock
     engine/platform       [done]         Win32, Wayland, input, gamepads, filesystem
@@ -98,7 +99,7 @@ L0  engine/core           [done]         Arenas, generational handles, job syste
 | **Build Tools** | CMake ≥ 3.30, Ninja | Out-of-source builds via [CMakePresets.json](./CMakePresets.json) |
 | **CPU** | x86-64 with AVX2, BMI, LZCNT, and F16C | Required by Jolt Physics |
 | **Vulkan Runtime** | Vulkan 1.4 driver + RT & mesh shader extensions | Hardware-RT GPU with ≥ 8 GB VRAM for GPU tests; loader & Khronos validation layers ≥ `1.4.357` |
-| **Linux Packages** | `pkg-config`, `libwayland-dev`, `wayland-protocols`, `libxkbcommon-dev`, `libdecor-0-dev`, `weston` | `weston` runs private headless Wayland tests; system `wayland-protocols` < 1.47 falls back to the pinned 1.47 release for color-management v2; CPU protocol tests also need `libwayland-server` |
+| **Linux Packages** | `pkg-config`, `libwayland-dev`, `wayland-protocols`, `libxkbcommon-dev`, `libdecor-0-dev`, `libpipewire-0.3-dev`, `libasound2-dev`, `weston` | `weston` runs private headless Wayland tests; system `wayland-protocols` < 1.47 falls back to the pinned 1.47 release for color-management v2; CPU protocol tests also need `libwayland-server` |
 
 <details>
 <summary><strong>Pinned third-party dependencies</strong> (fetched automatically by CMake with SHA-256 verification; no manual <code>slangc</code> install needed)</summary>
@@ -106,6 +107,7 @@ L0  engine/core           [done]         Arenas, generational handles, job syste
 - **Graphics & Shaders**: Slang `v2026.22.1`, Vulkan-Headers & volk `vulkan-sdk-1.4.363.0`, VMA `v3.5.0`, wayland-protocols `1.47` (fallback)
 - **Geometry & Assets**: cgltf `v1.15`, meshoptimizer `v1.3` (including `clusterlod.h`), stb (pinned commit), yyjson `0.13.0`, xxHash `v0.8.4`, AMD CMP_Core `V4.6.0` (offline cooker only)
 - **Simulation, Input & Scripting**: Jolt Physics `v5.7.0`, ozz-animation `0.17.0`, Luau `0.748`, SDL_GameControllerDB (pinned commit)
+- **Audio**: Steam Audio `4.8.1` (DSP sources only), PFFFT (pinned commit)
 - **Text & UI**: HarfBuzz `15.2.0`, SheenBidi `v3.0.0`, libunibreak `8.0.1`, msdfgen `v1.13.1` (core), Dear ImGui `v1.93.1` (debug overlay, not in release builds)
 - **Testing & Profiling**: doctest `v2.5.3`, optional Tracy `v0.15.0` (`profile` preset)
 
@@ -235,6 +237,7 @@ git ls-files '*.hpp' '*.cpp' '*.h' '*.c' | xargs clang-format --dry-run --Werror
 - [docs/geometry.md](./docs/geometry.md) — Phase 7b LLD: Hi-Z culling, cluster LOD, TLAS residency, streaming, and memory budgets
 - [docs/physics.md](./docs/physics.md) — Phase 8b LLD: collision groups, cooked colliders, contact events, joints, queries
 - [docs/animation.md](./docs/animation.md) — Phase 9a LLD: pose evaluation, cooked skins & clips, GPU skinning, gates
+- [docs/audio.md](./docs/audio.md) — Phase 9b LLD: mixer, outputs, cooked sounds, ray-traced acoustics, gates
 - [docs/ui.md](./docs/ui.md) — Phase 8 LLD: linear-light UI composition, MSDF text & layout, IME, retained UI, debug overlay
 
 ### RFCs & Diagnostics
