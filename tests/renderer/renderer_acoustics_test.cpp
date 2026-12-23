@@ -160,7 +160,8 @@ TEST_CASE("acoustics: a closed room reverberates as the statistical theory says"
     const renderer::Acoustics& acoustics = f.renderer->acoustics();
     REQUIRE(acoustics.sources.size() == 2);
     REQUIRE(acoustics.reflections.has_value());
-    const auto reflections = acoustics.reflections.value_or({});
+    const auto reflections =
+        acoustics.reflections.value_or(std::array<renderer::BandValues, gpu::kAcousticBins>{});
 
     constexpr float kArea =
         2.0F * ((kRoom.x * kRoom.y) + (kRoom.y * kRoom.z) + (kRoom.z * kRoom.x));
