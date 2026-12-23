@@ -79,7 +79,9 @@ TEST_CASE("audio gate A-click: an Opus loop has no audible seam") {
         played(opus, {.loop = true, .spatial = false}, {}, std::size_t{5} * kFrames);
     const auto step = static_cast<float>(kAmplitude * 2.0 * std::numbers::pi * 440.0 / kSampleRate);
     MESSAGE("largest step ", largestStep(loop), ", of the tone ", step);
-    CHECK(largestStep(loop) <= step * 1.25F); // the codec rounds both ends on its own
+    // The codec rounds both ends on its own: 1.17 times with GCC and Clang, 1.28 with MSVC. A seam
+    // that is out of phase would be 30 times and more.
+    CHECK(largestStep(loop) <= step * 1.5F);
     CHECK(rms(std::span(loop).last(kFrames)) ==
           doctest::Approx(kAmplitude / std::sqrt(2.0)).epsilon(0.02));
 }
