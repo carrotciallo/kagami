@@ -3,8 +3,6 @@
 
 #include "animation_keys.hpp"
 
-#include <kagami/runtime/cooked.hpp>
-
 #include <cgltf.h>
 #include <ozz/animation/offline/animation_builder.h>
 #include <ozz/animation/offline/animation_optimizer.h>
@@ -335,6 +333,24 @@ buildClip(const cgltf_data& data, const cgltf_animation& source, const JointOrde
     return {};
 }
 
+/// Model space to the space of `node` at rest.
+[[nodiscard]] Result<gpu::Float3x4> inverseRestOf(const cgltf_node& node) {
+    std::array<float, 16> rest{};
+    cgltf_node_transform_world(&node, rest.data());
+    ozz::math::SimdInt4 invertible;
+    const ozz::math::Float4x4 inverse = ozz::math::Invert(fromColumns(rest), &invertible);
+    if (!ozz::math::AreAllTrue1(invertible)) {
+        return makeError(
+            ErrorCode::Unsupported,
+            std::format("node '{}' moves a mesh and is scaled to zero at rest", nameOf(node.name)));
+    }
+    std::array<float, 16> columns{};
+    for (std::size_t c = 0; c < 4; ++c) {
+        ozz::math::StorePtrU(inverse.cols[c], std::span(columns).subspan(4 * c, 4).data());
+    }
+    return rowsOf(columns);
+}
+
 /// Skins of a single joint for the nodes with a mesh of their own that a clip moves. Their
 /// vertices are cooked at rest, so the inverse bind matrix is the inverse of the rest transform.
 [[nodiscard]] Result<void> addRigidSkins(const cgltf_data& data, const JointOrder& order,
@@ -349,25 +365,48 @@ buildClip(const cgltf_data& data, const cgltf_animation& source, const JointOrde
             continue;
         }
         // A static mesh below a moving node is not a joint itself: `mover` carries it.
-        std::array<float, 16> rest{};
-        cgltf_node_transform_world(mover, rest.data());
-        ozz::math::SimdInt4 invertible;
-        const ozz::math::Float4x4 inverse = ozz::math::Invert(fromColumns(rest), &invertible);
-        if (!ozz::math::AreAllTrue1(invertible)) {
-            return makeError(ErrorCode::Unsupported,
-                             std::format("node '{}' moves a mesh and is scaled to zero at rest",
-                                         nameOf(mover->name)));
-        }
-        std::array<float, 16> columns{};
-        for (std::size_t c = 0; c < 4; ++c) {
-            ozz::math::StorePtrU(inverse.cols[c], std::span(columns).subspan(4 * c, 4).data());
+        const auto inverse = inverseRestOf(*mover);
+        if (!inverse) {
+            return std::unexpected(inverse.error());
         }
         const cgltf_size index = cgltf_node_index(&data, &node);
         rig.rigidSkins[index] = static_cast<std::uint32_t>(rig.source.skins.size());
         rig.source.skins.push_back(
             {.joints = {static_cast<std::uint16_t>(order.joints[cgltf_node_index(&data, mover)])},
-             .inverseBind = {rowsOf(columns)}});
+             .inverseBind = {*inverse}});
     }
+    return {};
+}
+
+/// The skin of the joint named `head`. Its bind pose is the one its glTF skin gives it, so its
+/// palette is the turn of the head against the mesh as modelled, whatever pose the file rests in.
+[[nodiscard]] Result<void> addHeadSkin(const cgltf_data& data, const JointOrder& order,
+                                       std::string_view head, Rig& rig) {
+    const auto named = [head](const cgltf_node* node) { return nameOf(node->name) == head; };
+    if (std::ranges::count_if(order.nodes, named) != 1) {
+        return makeError(ErrorCode::InvalidArgument,
+                         std::format("head: '{}' is not the name of exactly one joint", head));
+    }
+    const cgltf_node& node = **std::ranges::find_if(order.nodes, named);
+    const std::uint32_t joint = order.joints[cgltf_node_index(&data, &node)];
+    animation::Skin skin{.joints = {static_cast<std::uint16_t>(joint)}, .inverseBind = {}};
+    for (const animation::Skin& source : rig.source.skins) {
+        const auto found = std::ranges::find(source.joints, skin.joints.front());
+        if (found != source.joints.end()) {
+            skin.inverseBind.push_back(
+                source.inverseBind[static_cast<std::size_t>(found - source.joints.begin())]);
+            break;
+        }
+    }
+    if (skin.inverseBind.empty()) {
+        const auto inverse = inverseRestOf(node);
+        if (!inverse) {
+            return std::unexpected(inverse.error());
+        }
+        skin.inverseBind.push_back(*inverse);
+    }
+    rig.headSkin = static_cast<std::uint32_t>(rig.source.skins.size());
+    rig.source.skins.push_back(std::move(skin));
     return {};
 }
 
@@ -387,7 +426,7 @@ buildClip(const cgltf_data& data, const cgltf_animation& source, const JointOrde
 
 } // namespace
 
-Result<Rig> ingestRig(const cgltf_data& data) {
+Result<Rig> ingestRig(const cgltf_data& data, std::string_view head) {
     Rig rig;
     rig.rigidSkins.assign(data.nodes_count, runtime::cooked::kNoSkin);
     const auto animated = animatedNodes(data);
@@ -419,6 +458,11 @@ Result<Rig> ingestRig(const cgltf_data& data) {
     }
     if (auto added = addRigidSkins(data, *order, *animated, rig); !added) {
         return std::unexpected(added.error());
+    }
+    if (!head.empty()) {
+        if (auto added = addHeadSkin(data, *order, head, rig); !added) {
+            return std::unexpected(added.error());
+        }
     }
     if (auto added = addClips(data, *order, rest, **skeleton, rig.source); !added) {
         return std::unexpected(added.error());

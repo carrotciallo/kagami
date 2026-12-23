@@ -836,9 +836,9 @@ costs little where there are none.
   0.32 ms if every ray finds one.
 
 **Instance frame**: Face and Hair also read the axes of the character, which are those of its model
-in glTF's convention: the face looks along +Z, +Y is up and +X is the character's left. They come
-from `objectToWorld` (`toonFrame()`), so they follow the whole instance. A head that turns against
-its body needs the head bone's transform, which arrives with skinning in Phase 9a.
+in glTF's convention: the face looks along +Z, +Y is up and +X is the character's left. They follow
+the instance and, in a model whose meta names a `"head"` joint, the turn of that joint
+(`toonFrame()`, [animation.md §3](./animation.md#3-cooked-data)).
 
 **Face** replaces N·L by a painted shadow, a signed distance field (`ToonFace::sdf`):
 
@@ -2712,6 +2712,9 @@ The second batch covers views 2, 10, 11, 13 and the bloom, flare and tilt-shift 
   the glass spheres, at dusk) needs it, and its Converge reference has no particles, because
   Converge frames do not draw them. Particles behind glass vanish rather than refract, because
   refraction rays do not see particles.
+- `gallery_animation` is the view of Phase 9a: two foxes, one running and one walking, in front of a
+  mirror under the sun. It needs `--animate`. With that option Converge comes after the Temporal
+  frames, so both show the same pose.
 - View 12 is the default Mirror-0 scene (`kagami_mirror0 --capture <out>`).
 - View 14 (`gallery_sss_decals`) puts three procmesh subsurface objects (`"subsurfaceRadius"`)
   in front of a white wall under a low sun from behind and to the right: a wax pillar candle

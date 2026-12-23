@@ -331,18 +331,18 @@ void addTextureDependencies(const runtime::CookedModel& model, std::vector<Guid>
     }
 }
 
-[[nodiscard]] Result<void> cookModel(Output& out, const Guid& guid,
-                                     std::vector<runtime::cooked::Material> materials,
-                                     std::vector<IngestedPart> parts,
-                                     std::vector<runtime::cooked::ToonMaterial> toon,
-                                     const animation::AnimationSource& animation) {
+[[nodiscard]] Result<void>
+cookModel(Output& out, const Guid& guid, std::vector<runtime::cooked::Material> materials,
+          std::vector<IngestedPart> parts, std::vector<runtime::cooked::ToonMaterial> toon,
+          const animation::AnimationSource& animation, std::uint32_t headSkin) {
     constexpr float kInf = std::numeric_limits<float>::infinity();
     runtime::CookedModel model{.boundsMin = Vec3{kInf, kInf, kInf},
                                .boundsMax = Vec3{-kInf, -kInf, -kInf},
                                .materials = std::move(materials),
                                .parts = {},
                                .toon = std::move(toon),
-                               .animation = {}};
+                               .animation = {},
+                               .headSkin = headSkin};
     std::vector<Guid> dependencies;
     std::vector<std::vector<gpu::Float3x4>> restPalettes;
     if (!animation.skeleton.empty()) {
@@ -423,10 +423,15 @@ void addTextureDependencies(const runtime::CookedModel& model, std::vector<Guid>
     if (animation != nullptr && !yyjson_is_bool(animation)) {
         return makeError(ErrorCode::InvalidArgument, "animation: expected true or false");
     }
+    const yyjson_val* head = yyjson_obj_get(yyjson_doc_get_root(meta->get()), "head");
+    if (head != nullptr && (!yyjson_is_str(head) || yyjson_get_len(head) == 0)) {
+        return makeError(ErrorCode::InvalidArgument, "head: expected the name of a joint");
+    }
     auto ingested =
         ingestGltf(source.bytes, source.guid,
                    {.skipNodes = *collision ? std::string_view((*collision)->nodes) : "",
-                    .animation = animation == nullptr || yyjson_get_bool(animation)});
+                    .animation = animation == nullptr || yyjson_get_bool(animation),
+                    .head = head != nullptr ? yyjson_get_str(head) : ""});
     if (!ingested) {
         return std::unexpected(ingested.error());
     }
@@ -462,7 +467,7 @@ void addTextureDependencies(const runtime::CookedModel& model, std::vector<Guid>
         return applied;
     }
     return cookModel(out, source.guid, std::move(ingested->materials), std::move(ingested->parts),
-                     std::move(ingested->toon), ingested->animation);
+                     std::move(ingested->toon), ingested->animation, ingested->headSkin);
 }
 
 [[nodiscard]] Result<void> cookProcMesh(Output& out, const Source& source) {
@@ -507,7 +512,8 @@ void addTextureDependencies(const runtime::CookedModel& model, std::vector<Guid>
                      .material = 0,
                      .guid = deriveGuid(source.guid, "part/0"),
                      .name = "part/0"});
-    return cookModel(out, source.guid, {*material}, std::move(parts), {}, {});
+    return cookModel(out, source.guid, {*material}, std::move(parts), {}, {},
+                     runtime::cooked::kNoSkin);
 }
 
 [[nodiscard]] Result<void> cookScene(Output& out, const Source& source) {
@@ -565,7 +571,7 @@ Result<Source> loadSource(const CookOptions& options, const std::filesystem::pat
         return std::unexpected(doc.error());
     }
     Members m(yyjson_doc_get_root(doc->get()), metaPath.string(),
-              {"guid", "role", "source", "toon", "subsurface", "collision", "animation"});
+              {"guid", "role", "source", "toon", "subsurface", "collision", "animation", "head"});
     const std::optional<Guid> guid = parseGuid(m.text("guid"));
     const std::string_view roleName = m.text("role");
     const std::string_view named = m.text("source");
@@ -591,7 +597,7 @@ Result<Source> loadSource(const CookOptions& options, const std::filesystem::pat
     if (!path) {
         return std::unexpected(path.error());
     }
-    for (const char* key : {"toon", "subsurface", "animation"}) {
+    for (const char* key : {"toon", "subsurface", "animation", "head"}) {
         if (yyjson_obj_get(yyjson_doc_get_root(doc->get()), key) != nullptr &&
             kindOf(*path).value_or(SourceKind::Texture) != SourceKind::Gltf) {
             return makeError(

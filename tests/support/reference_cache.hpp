@@ -22,6 +22,7 @@
 #include <iterator>
 #include <optional>
 #include <source_location>
+#include <span>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -111,6 +112,14 @@ public:
         add(i.current);
         add(i.previous);
         add(i.lightProxy);
+        add(i.pose);
+    }
+    void add(const renderer::PoseDesc& p) {
+        for (const std::span<const gpu::Float3x4> palette : {p.current, p.previous}) {
+            add(std::string_view(toHex(hash128(std::as_bytes(palette)))));
+        }
+        add(p.headUp);
+        add(p.headForward);
     }
     void add(const renderer::LightDesc& l) {
         add(l.type);
@@ -253,6 +262,10 @@ inline renderer::FrameReadback cachedReference(const rhi::Device& device,
     key.add(frame.instances.size());
     for (const renderer::InstanceDesc& i : frame.instances) {
         key.add(i);
+    }
+    key.add(frame.poses.size());
+    for (const renderer::PoseDesc& p : frame.poses) {
+        key.add(p);
     }
     key.add(frame.lights.size());
     for (const renderer::LightDesc& l : frame.lights) {

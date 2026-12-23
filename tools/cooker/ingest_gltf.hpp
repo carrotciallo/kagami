@@ -58,6 +58,7 @@ struct IngestedModel {
     std::vector<IngestedImage> images;
     /// Empty unless a part is skinned.
     animation::AnimationSource animation;
+    std::uint32_t headSkin = runtime::cooked::kNoSkin; ///< Into `animation`.
 };
 
 /// The nodes reachable from the default scene, or from the only one, in file order.
@@ -66,6 +67,7 @@ struct IngestedModel {
 struct IngestOptions {
     std::string_view skipNodes; ///< Leaves out the nodes whose name starts with it.
     bool animation = true;      ///< Else skins and clips are ignored.
+    std::string_view head;      ///< Name of the joint that carries a character's head, if any.
 };
 
 [[nodiscard]] Result<IngestedModel> ingestGltf(std::span<const std::byte> file, const Guid& model,

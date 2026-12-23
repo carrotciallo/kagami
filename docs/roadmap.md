@@ -1,6 +1,6 @@
 # Kagami Engine — Delivery Roadmap
 
-Status: active · Last updated: 2026-12-22 · Revision 4 (Phase 4 Go approved; adds RT optics extensions & multimodal VLM self-verification gates)
+Status: active · Last updated: 2026-12-23 · Revision 4 (Phase 4 Go approved; adds RT optics extensions & multimodal VLM self-verification gates)
 
 This roadmap orders the work defined in [ARCHITECTURE_CHARTER.md](../ARCHITECTURE_CHARTER.md) into phases with measurable exit criteria. It is risk-driven: the earliest phases prove the assumptions the rest of the Charter depends on, and Phase 4 ([prototype.md](./prototype.md)) is an explicit go/no-go gate on the architecture itself.
 
@@ -356,7 +356,7 @@ UAX #14 line breaking.
 
 ## Stylized Lighting — RFC 0003 (after Phase 8, before 9a)
 
-Moved out of Phase 7a at its close (owner decision 2026-12-16). [RFC 0003](rfc/0003-stylized-lighting.md), accepted 2026-12-13, covers toon shading models driven by an analytic key light with ray-traced visibility, light groups, a ray-traced character ambient probe, depth rim and outlines. S0's DRT presets and looks shipped with M8 (#126); its CDL and 3D LUT remain. S1–S5 yield to RFC 0002 where they compete for the denoiser. The S1 data side is done (#110): toon parameters per `.kmodel` material (cooked schema v4), imported from `VRMC_materials_mtoon` 1.0 or set by a model meta's `"toon"` overrides. The S1 renderer side is done (2026-12-23): toon key light with a ray-traced, denoised visibility and the Generic model, gates 1–5 ([rendering.md §4.6](rendering.md#46-key-light-of-toon-surfaces)). S2 is done (2026-12-23): the Face model (shadow SDF) and the Hair model (two strand highlights) in the frame of the instance, cooked schema v8; the frame of a head that turns by itself waits for 9a's bones. The specular response to the key light (S2b) is done (2026-12-23): the material's own BSDF with an adjustable strength and edge, cooked schema v9. Before it, metals under a toon key light were black. S5 is done (2026-12-23): outlines and the depth rim, found in the depth inside `toon_shade`, gate 7, cooked schema v10. S7 is done (2026-12-23): brows and lashes show through the hair in front of them by a short ray, cooked schema v11. Next are Phase 9a's skinned characters; S3, S4 and S6 (light groups, ambient probe, caster exclusion) follow 9a.
+Moved out of Phase 7a at its close (owner decision 2026-12-16). [RFC 0003](rfc/0003-stylized-lighting.md), accepted 2026-12-13, covers toon shading models driven by an analytic key light with ray-traced visibility, light groups, a ray-traced character ambient probe, depth rim and outlines. S0's DRT presets and looks shipped with M8 (#126); its CDL and 3D LUT remain. S1–S5 yield to RFC 0002 where they compete for the denoiser. The S1 data side is done (#110): toon parameters per `.kmodel` material (cooked schema v4), imported from `VRMC_materials_mtoon` 1.0 or set by a model meta's `"toon"` overrides. The S1 renderer side is done (2026-12-23): toon key light with a ray-traced, denoised visibility and the Generic model, gates 1–5 ([rendering.md §4.6](rendering.md#46-key-light-of-toon-surfaces)). S2 is done (2026-12-23): the Face model (shadow SDF) and the Hair model (two strand highlights) in the frame of the instance, cooked schema v8; the frame of a head that turns by itself follows its joint since 9a. The specular response to the key light (S2b) is done (2026-12-23): the material's own BSDF with an adjustable strength and edge, cooked schema v9. Before it, metals under a toon key light were black. S5 is done (2026-12-23): outlines and the depth rim, found in the depth inside `toon_shade`, gate 7, cooked schema v10. S7 is done (2026-12-23): brows and lashes show through the hair in front of them by a short ray, cooked schema v11. S3, S4 and S6 (light groups, ambient probe, caster exclusion) come after 9a.
 
 ---
 
@@ -371,7 +371,14 @@ Moved out of Phase 7a at its close (owner decision 2026-12-16). [RFC 0003](rfc/0
 - Rollback/replay gates pass with animation poses.
 - **VLM self-verification gate**: multimodal model inspects skinned character captures (motion, shadows, reflections) for ghosting or pose-tracking artifacts.
 
-**Dependencies to approve**: ozz-animation.
+**Dependencies to approve**: ozz-animation (0.17.0, approved 2026-12-23).
+
+**Outcome (2026-12-23 — complete, measured on an NVIDIA L4 only)**: every gate of [animation.md §6](./animation.md#6-gates) passes there.
+- G-ghost: a limb that swings with its shadow and its mirror image has at most 0.014 more LDR-FLIP than the same limb held still, at render scales 1, 0.67 and 0.5. Without motion vectors it is 0.042 or more.
+- The frame of a toon head follows the joint named by the model meta's `"head"`.
+- VLM gate: a multimodal model compared 64 frames of `gallery_animation` in motion with Converge of the same pose. Bodies, shadows and mirror images track the pose. It found soft residue: a light fringe behind the running fox's tail in the mirror and thin grey fringes at the tips of moving shadows. Faint stripes in the mirror also appear without motion, so skinning does not cause them.
+
+**Unverified**: RADV (validation, image gates and the cost of skinning and refits in the A4 frame budget) and ANV; no skinned scene has been timed against a budget.
 
 ## Phase 9b — Audio & RT Acoustics
 

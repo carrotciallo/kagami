@@ -265,6 +265,10 @@ struct Placement {
 struct PoseDesc {
     std::span<const gpu::Float3x4> current;
     std::span<const gpu::Float3x4> previous; ///< For motion vectors.
+    /// Where the character's head points in object space, which the Face and Hair models shade in
+    /// (docs/rendering.md §4.6). Neither may be zero.
+    Vec3 headUp{0.0F, 1.0F, 0.0F};
+    Vec3 headForward{0.0F, 0.0F, 1.0F};
 };
 
 inline constexpr std::uint32_t kNoPose = 0xFFFFFFFF;

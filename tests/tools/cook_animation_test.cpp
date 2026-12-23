@@ -192,6 +192,31 @@ TEST_CASE("a model without an animated part, or with animation off, stays rigid"
     CHECK(plain->animation.skeleton.empty());
 }
 
+TEST_CASE("the head joint gets a skin of its own in the bind pose of the mesh") {
+    const Guid guid = deriveGuid(Guid{}, "rig-model");
+    const auto none = cooker::ingestGltf(rigGlb(), guid);
+    REQUIRE(none.has_value());
+    CHECK(none->headSkin == kNoSkin);
+    CHECK(none->animation.skins.size() == 2);
+
+    const auto model = cooker::ingestGltf(rigGlb(), guid, {.head = "tip"});
+    REQUIRE(model.has_value());
+    REQUIRE(model->headSkin == 2); // After those of the body and the prop.
+    const animation::Skin& head = model->animation.skins.at(2);
+    CHECK(head.joints == std::vector<std::uint16_t>{2});
+    REQUIRE(head.inverseBind.size() == 1);
+    // The body binds the tip at y 1; at rest it is scaled and higher up.
+    CHECK(head.inverseBind[0].rows[1].y == 1.0F);
+    CHECK(head.inverseBind[0].rows[1].w == -1.0F);
+
+    const auto unknown = cooker::ingestGltf(rigGlb(), guid, {.head = "nobody"});
+    REQUIRE_FALSE(unknown.has_value());
+    CHECK(unknown.error().message.contains("exactly one joint"));
+    const auto rigid = cooker::ingestGltf(rigGlb(), guid, {.animation = false, .head = "tip"});
+    REQUIRE_FALSE(rigid.has_value());
+    CHECK(rigid.error().message.contains("no animated part"));
+}
+
 TEST_CASE("unsupported and damaged rigs fail with their reason") {
     const Guid guid = deriveGuid(Guid{}, "rig-model");
     const auto fails = [&guid](const RigGlb& options, std::string_view reason) {

@@ -404,7 +404,8 @@ std::vector<std::byte> writeCookedModel(const CookedModel& model) {
                            .materialCount = static_cast<std::uint32_t>(model.materials.size()),
                            .partCount = static_cast<std::uint32_t>(model.parts.size()),
                            .toonCount = static_cast<std::uint32_t>(model.toon.size()),
-                           .animation = model.animation});
+                           .animation = model.animation,
+                           .headSkin = model.headSkin});
     for (const cooked::Material& material : model.materials) {
         cooked::write(out, material);
     }
@@ -429,7 +430,8 @@ Result<CookedModel> readCookedModel(std::span<const std::byte> bytes) {
     cooked::read(in, header);
     CookedModel model{.boundsMin = header.boundsMin,
                       .boundsMax = header.boundsMax,
-                      .animation = header.animation};
+                      .animation = header.animation,
+                      .headSkin = header.headSkin};
     const bool read =
         readRecords(in, header.materialCount, cooked::reflection::kMaterialInfo, model.materials) &&
         readRecords(in, header.partCount, cooked::reflection::kPartInfo, model.parts) &&
@@ -441,6 +443,7 @@ Result<CookedModel> readCookedModel(std::span<const std::byte> bytes) {
     };
     const bool valid =
         read && in.remaining() == 0 && !model.parts.empty() &&
+        (model.headSkin == cooked::kNoSkin || !model.animation.isNull()) &&
         std::ranges::all_of(model.parts,
                             [&](const cooked::Part& part) {
                                 return part.material < model.materials.size() &&

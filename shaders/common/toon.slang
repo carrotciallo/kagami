@@ -5,6 +5,7 @@
 
 import "kagami/shader_lib/scene.slang";
 import "common/color.slang";
+import "common/geometry.slang";
 import "common/lights.slang";
 import "common/sampling.slang";
 
@@ -68,7 +69,7 @@ float filteredRamp(float x, float lo, float hi, float footprint)
 static const float kMinHorizontal = 0.25;
 
 // Axes of a character, which the Face and Hair models shade in: glTF's, so a face looks along +Z of
-// its model with +X to its own left. A skinned instance will carry its head bone's (Phase 9a).
+// its model with +X to its own left. The head joint of a skinned instance turns them.
 struct ToonFrame
 {
     float3 left; // Unit, as the others.
@@ -76,12 +77,13 @@ struct ToonFrame
     float3 forward;
 };
 
-ToonFrame toonFrame(InstanceRecord instance)
+ToonFrame toonFrame(FrameConstants* frame, InstanceRecord instance)
 {
+    MeshRecord mesh = frame.meshes[instance.mesh];
     ToonFrame f;
-    f.left = normalize(instance.objectToWorld._m00_m10_m20);
-    f.up = normalize(instance.objectToWorld._m01_m11_m21);
-    f.forward = normalize(instance.objectToWorld._m02_m12_m22);
+    f.left = normalize(transformDirection(instance.objectToWorld, cross(mesh.headUp, mesh.headForward)));
+    f.up = normalize(transformDirection(instance.objectToWorld, mesh.headUp));
+    f.forward = normalize(transformDirection(instance.objectToWorld, mesh.headForward));
     return f;
 }
 

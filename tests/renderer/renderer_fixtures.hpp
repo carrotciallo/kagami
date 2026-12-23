@@ -116,13 +116,15 @@ struct RendererFixture {
     std::unique_ptr<rhi::Device> device;
     std::unique_ptr<renderer::Renderer> renderer;
 
-    [[nodiscard]] renderer::MeshId addMesh(const MeshBuffers& mesh) const {
+    [[nodiscard]] renderer::MeshId
+    addMesh(const MeshBuffers& mesh, std::span<const gpu::SkinInfluence> influences = {}) const {
         const runtime::MeshletSet meshlets = runtime::buildMeshlets(mesh.vertices, mesh.indices);
         return value(renderer->addMesh({.vertices = mesh.vertices,
                                         .indices = mesh.indices,
                                         .meshlets = meshlets.meshlets,
                                         .meshletVertices = meshlets.vertices,
-                                        .meshletTriangles = meshlets.triangles}),
+                                        .meshletTriangles = meshlets.triangles,
+                                        .influences = influences}),
                      "addMesh");
     }
     [[nodiscard]] renderer::MaterialId addMaterial(const renderer::MaterialDesc& material) const {

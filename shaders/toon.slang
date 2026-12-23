@@ -475,7 +475,7 @@ void toonShadeMain(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uin
     i.specular = keySpecular(frame, t, i, g.material, key.angularRadius);
 
     float3 irradiance = key.irradiance * fogTransmittance(frame, g.position, key.direction, key.distance);
-    ToonFrame axes = toonFrame(frame.instances[vis.x]);
+    ToonFrame axes = toonFrame(frame, frame.instances[vis.x]);
     // An outline is drawn over the rim and darkens all other light of the surface, and only that: the
     // fog and what blends over the surface come later.
     float line = outlineCoverage(frame, id.xy, outlineWidth);

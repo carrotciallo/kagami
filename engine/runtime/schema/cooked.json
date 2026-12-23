@@ -2,7 +2,7 @@
   "module": "runtime",
   "name": "cooked",
   "namespace": "kagami::runtime::cooked",
-  "version": 12,
+  "version": 13,
   "doc": [
     "Fixed-size records of the cooked asset formats (docs/data_model.md §4). Files are",
     "little-endian: a FileHeader, then format-specific records written with the generated",
@@ -201,7 +201,8 @@
       {"name": "materialCount", "type": "uint32"},
       {"name": "partCount", "type": "uint32"},
       {"name": "toonCount", "type": "uint32", "doc": "ToonMaterial records after the parts, sorted by material."},
-      {"name": "animation", "type": "guid", "doc": "The .kanim with the skins of the parts; null when every part is rigid."}
+      {"name": "animation", "type": "guid", "doc": "The .kanim with the skins of the parts; null when every part is rigid."},
+      {"name": "headSkin", "type": "uint32", "default": 4294967295, "doc": "Skin whose only joint is the character's head, for the frame of the Face and Hair models (docs/rendering.md §4.6), or kNoSkin."}
     ]},
     {"name": "LightProfileHeader", "doc": "Header of a .kies; kLightProfileWidth x kLightProfileHeight R16F values of candela / peak follow, row-major by theta, at cell centers.",
      "fields": [

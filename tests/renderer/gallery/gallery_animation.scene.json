@@ -1,0 +1,179 @@
+{
+  "schema_version": 17,
+  "resources": {
+    "Camera": {
+      "position": [
+        0,
+        0.85,
+        4.2
+      ],
+      "rotation": [
+        -0.04,
+        0,
+        0,
+        0.9992
+      ],
+      "verticalFov": 0.5,
+      "ev100": 13.5
+    },
+    "Environment": {
+      "mode": "Atmosphere"
+    }
+  },
+  "entities": [
+    {
+      "id": 1,
+      "components": {
+        "Name": {
+          "value": "floor"
+        },
+        "Transform": {
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "40910490-932a-58b0-b856-d341920c2e48"
+        }
+      }
+    },
+    {
+      "id": 2,
+      "components": {
+        "Name": {
+          "value": "mirror"
+        },
+        "Transform": {
+          "position": [
+            0,
+            0,
+            -1.6
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Model": {
+          "asset": "015e5e17-1a7c-558b-8d6e-e5fc171c4c9c"
+        }
+      }
+    },
+    {
+      "id": 3,
+      "components": {
+        "Name": {
+          "value": "running"
+        },
+        "Transform": {
+          "position": [
+            -0.85,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0.7071067811865475,
+            0,
+            0.7071067811865476
+          ],
+          "scale": [
+            0.01,
+            0.01,
+            0.01
+          ]
+        },
+        "Model": {
+          "asset": "b81f2d23-aa3c-5585-87fe-666aa17916f7"
+        },
+        "Animator": {
+          "clip": "Run"
+        }
+      }
+    },
+    {
+      "id": 4,
+      "components": {
+        "Name": {
+          "value": "walking"
+        },
+        "Transform": {
+          "position": [
+            1.05,
+            0,
+            0.1
+          ],
+          "rotation": [
+            0,
+            -0.49999999999999994,
+            0,
+            0.8660254037844387
+          ],
+          "scale": [
+            0.01,
+            0.01,
+            0.01
+          ]
+        },
+        "Model": {
+          "asset": "b81f2d23-aa3c-5585-87fe-666aa17916f7"
+        },
+        "Animator": {
+          "clip": "Walk",
+          "time": 0.3
+        }
+      }
+    },
+    {
+      "id": 5,
+      "components": {
+        "Name": {
+          "value": "sun"
+        },
+        "Transform": {
+          "position": [
+            0,
+            10,
+            0
+          ],
+          "rotation": [
+            -0.07782838788448604,
+            -0.9212198336973718,
+            -0.29045949785608,
+            0.2468401104907439
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Light": {
+          "kind": "Sun",
+          "intensity": 100000.0,
+          "angularRadius": 0.004654
+        }
+      }
+    }
+  ]
+}

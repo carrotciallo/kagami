@@ -123,6 +123,17 @@ Result<void> captureGallery(agent_mcp::Session& session, runtime::World& world,
     }
     session.setExtent(kCaptureExtent);
     const std::filesystem::path base = std::filesystem::path(dir) / scene;
+    const auto temporalFrames = [&](const DenoiserDump* dump) {
+        // The first Temporal frame resets the history, as a camera cut does.
+        return captureOne(session, world, base.string() + ".temporal64",
+                          renderer::Accumulation::Temporal, kGalleryTemporalFrames, motion, dump);
+    };
+    // Skinned models stop where the last Temporal frame shows them, so Converge comes after it. A
+    // denoiser dump needs its target first.
+    std::optional<Result<Captured>> temporal;
+    if (motion.animate && !denoiserSeed) {
+        temporal = temporalFrames(nullptr);
+    }
     auto converge = captureOne(session, world, base.string() + ".converge",
                                renderer::Accumulation::Converge, convergeFrames, {}, nullptr);
     if (!converge) {
@@ -144,19 +155,18 @@ Result<void> captureGallery(agent_mcp::Session& session, runtime::World& world,
         }
         dump.emplace(std::move(*created));
     }
-    // The first Temporal frame resets the history, as a camera cut does.
-    auto temporal =
-        captureOne(session, world, base.string() + ".temporal64", renderer::Accumulation::Temporal,
-                   kGalleryTemporalFrames, motion, dump ? &*dump : nullptr);
     if (!temporal) {
-        return std::unexpected(temporal.error());
+        temporal = temporalFrames(dump ? &*dump : nullptr);
+    }
+    if (!*temporal) {
+        return std::unexpected(temporal->error());
     }
     const std::string json =
         std::format(R"({{"scene": "{}", "width": {}, "height": {}, "ev100": {}, )"
                     R"("converge": {}, "temporal64": {}}})"
                     "\n",
                     scene, kCaptureExtent.width, kCaptureExtent.height, world.camera().ev100,
-                    converge->telemetry, temporal->telemetry);
+                    converge->telemetry, (*temporal)->telemetry);
     if (auto written =
             platform::writeFileAtomic(base.string() + ".json", std::as_bytes(std::span(json)));
         !written) {

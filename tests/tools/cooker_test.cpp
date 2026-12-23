@@ -199,6 +199,37 @@ TEST_CASE("glTF ingest drops zero-area triangles") {
     CHECK_FALSE(cooker::ingestGltf(triangleGlb(kDefaultMaterial, {}, flat), model).has_value());
 }
 
+TEST_CASE("glTF ingest gives a primitive without normals those of its triangles") {
+    // A quad of two triangles at a right angle that share the edge from vertex 0 to 1.
+    BinaryWriter bin;
+    for (const float v : {0.0F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F, 1.0F}) {
+        bin.f32(v);
+    }
+    for (const std::uint32_t index : {0U, 1U, 2U, 0U, 1U, 3U}) {
+        bin.u32(index);
+    }
+    const auto model = cooker::ingestGltf(
+        glbOf(R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],)"
+              R"("nodes":[{"mesh":0}],"meshes":[{"primitives":[{"attributes":{"POSITION":0},)"
+              R"("indices":1}]}],"buffers":[{"byteLength":72}],"bufferViews":[)"
+              R"({"buffer":0,"byteLength":48},{"buffer":0,"byteOffset":48,"byteLength":24}],)"
+              R"("accessors":[{"bufferView":0,"componentType":5126,"count":4,"type":"VEC3",)"
+              R"("min":[0,0,0],"max":[1,1,1]},)"
+              R"({"bufferView":1,"componentType":5125,"count":6,"type":"SCALAR"}]})",
+              bin.view()),
+        deriveGuid(Guid{}, "flat"));
+    REQUIRE(model.has_value());
+    const cooker::IngestedPart& part = model->parts.at(0);
+    REQUIRE(part.vertices.size() == 6);
+    CHECK(part.indices == std::vector<std::uint32_t>{0, 1, 2, 3, 4, 5});
+    for (std::size_t i = 0; i < 6; ++i) {
+        const gpu::Float3& n = part.vertices[i].normal;
+        CHECK(n.x == 0.0F);
+        CHECK(n.y == (i < 3 ? 0.0F : -1.0F));
+        CHECK(n.z == (i < 3 ? 1.0F : 0.0F));
+    }
+}
+
 TEST_CASE("glTF ingest reads alpha, volume and transmission material data") {
     const Guid model = deriveGuid(Guid{}, "glass");
     const std::vector<std::byte> glb = triangleGlb(

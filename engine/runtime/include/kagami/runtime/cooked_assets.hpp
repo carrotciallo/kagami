@@ -78,6 +78,7 @@ struct CookedModel {
     /// Toon parameters (RFC 0003 §3.1), at most one per material, sorted by material.
     std::vector<cooked::ToonMaterial> toon;
     Guid animation; ///< The .kanim of the parts' skins; null when every part is rigid.
+    std::uint32_t headSkin = cooked::kNoSkin; ///< Of `animation` (cooked::ModelHeader).
 };
 
 /// Checks the documented ranges of one toon record (cooked::ToonMaterial); the cooker applies it

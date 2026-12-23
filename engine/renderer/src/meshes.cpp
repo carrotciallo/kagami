@@ -462,7 +462,9 @@ Result<MeshId> Renderer::Impl::addMesh(const MeshData& data) {
                         .boundsCenter = {bounds.center.x, bounds.center.y, bounds.center.z},
                         .boundsRadius = bounds.radius,
                         .lodLevelCount = static_cast<std::uint32_t>(tables.levels.size()),
-                        .lodRadius = lodRadius(data.clusterLods, bounds.center)};
+                        .lodRadius = lodRadius(data.clusterLods, bounds.center),
+                        .headUp = {0.0F, 1.0F, 0.0F},
+                        .headForward = {0.0F, 0.0F, 1.0F}};
     // docs/geometry.md §3.2: LOD0 is exact; coarser LODs never report a smaller error, which the
     // TLAS residency's coarsest-passing search relies on.
     float error = 0.0F;

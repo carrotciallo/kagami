@@ -413,7 +413,8 @@ TEST_CASE("an animated model poses its skins at the interpolated time") {
     const Guid rig = deriveGuid(Guid{}, "animated-rig");
     std::filesystem::create_directories(source);
     unwrap(platform::writeFileAtomic(source / "rig.glb", rigGlb()), "write");
-    writeText(source / "rig.glb.meta.json", std::format(R"({{"guid": "{}"}})", toString(rig)));
+    writeText(source / "rig.glb.meta.json",
+              std::format(R"({{"guid": "{}", "head": "tip"}})", toString(rig)));
     REQUIRE(cook(source, out).failed == 0);
 
     const RendererFixture f;
@@ -473,17 +474,22 @@ TEST_CASE("an animated model poses its skins at the interpolated time") {
     };
 
     const renderer::FrameDesc first = frame();
-    REQUIRE(first.poses.size() == 4); // Two skins for each of the two entities.
+    REQUIRE(first.poses.size() == 6); // Body, prop and head for each of the two entities.
     REQUIRE(first.instances.size() == 6);
     CHECK(first.instances[0].pose == 0);
     CHECK(first.instances[1].pose == 1);
     CHECK(first.instances[2].pose == renderer::kNoPose); // The part no clip moves.
-    CHECK(first.instances[3].pose == 2);
+    CHECK(first.instances[3].pose == 3);
     CHECK(f.renderer->stats().skinning.dispatches == 4);
     CHECK(same(first.poses[0].current, palette(0.5)));
     CHECK(same(first.poses[0].previous, palette(0.5)));
-    CHECK(same(first.poses[2].current, palette({})));
+    CHECK(same(first.poses[3].current, palette({})));
     CHECK(moving() == 0);
+    // The head turned with the tip, by 45 degrees; that of the other entity did not.
+    const float half = std::numbers::sqrt2_v<float> / 2.0F;
+    CHECK(length(first.poses[0].headUp - Vec3{-half, half, 0.0F}) < 2e-3F);
+    CHECK(length(first.poses[0].headForward - Vec3{0.0F, 0.0F, 1.0F}) < 2e-3F);
+    CHECK(length(first.poses[3].headUp - Vec3{0.0F, 1.0F, 0.0F}) < 1e-4F);
 
     // Between two ticks, and with last frame's pose for motion.
     world.advance(kTickNs + (kTickNs / 2));
@@ -493,7 +499,7 @@ TEST_CASE("an animated model poses its skins at the interpolated time") {
     const renderer::FrameDesc second = frame();
     CHECK(same(second.poses[0].current, palette(shown)));
     CHECK(same(second.poses[0].previous, palette(0.5)));
-    CHECK(same(second.poses[2].previous, palette({})));
+    CHECK(same(second.poses[3].previous, palette({})));
     CHECK(moving() > 50);
 
     // A rollback restores the palettes, and a clip that the model lacks shows the rest pose.

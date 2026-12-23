@@ -2,9 +2,12 @@
 // Phase 9a A1: GPU skinning (docs/animation.md §4). A box moved by its joint must draw, trace and
 // move like the same box moved by its instance (G-track), a bent mesh like one bent on the CPU, and
 // the BLAS of each instance is refit every frame and rebuilt on a staggered schedule (G-once,
-// G-rebuild).
+// G-rebuild). A moving limb leaves no trail (G-ghost).
 
+#include "denoise_gate.hpp"
+#include "ldr_flip_rgba.hpp"
 #include "renderer_fixtures.hpp"
+#include "restir_gate.hpp"
 
 #include <doctest/doctest.h>
 
@@ -30,19 +33,6 @@ constexpr platform::Extent kExtent{.width = 96, .height = 96};
     const auto second = static_cast<std::uint32_t>(std::lround(w * 65535.0F));
     return {.joints = {.x = 1U << 16U, .y = 0},
             .weights = {.x = (65535U - second) | (second << 16U), .y = 0}};
-}
-
-[[nodiscard]] renderer::MeshId addSkinned(const RendererFixture& f, const MeshBuffers& mesh,
-                                          std::span<const gpu::SkinInfluence> influences) {
-    const runtime::MeshletSet meshlets = runtime::buildMeshlets(mesh.vertices, mesh.indices);
-    return value(f.renderer->addMesh({.vertices = mesh.vertices,
-                                      .indices = mesh.indices,
-                                      .meshlets = meshlets.meshlets,
-                                      .meshletVertices = meshlets.vertices,
-                                      .meshletTriangles = meshlets.triangles,
-                                      .name = "skinned",
-                                      .influences = influences}),
-                 "addMesh");
 }
 
 /// The matrix of `p`, after moving the bind pose by `offset`.
@@ -95,6 +85,24 @@ struct Stage {
     std::array<renderer::InstanceDesc, 3> instances;
     std::array<renderer::LightDesc, 1> lights;
 };
+
+struct Limb {
+    MeshBuffers mesh;
+    std::vector<gpu::SkinInfluence> influences;
+};
+
+/// An upright ellipsoid in front of the wall that joint 1 bends, the more the higher.
+[[nodiscard]] Limb makeLimb() {
+    Limb limb{.mesh = makeSphere(48, 96), .influences = {}};
+    limb.influences.reserve(limb.mesh.vertices.size());
+    for (gpu::MeshVertex& v : limb.mesh.vertices) {
+        limb.influences.push_back(between(0.5F + (0.5F * v.position.y)));
+        v.position = {0.3F * v.position.x, 0.8F * v.position.y, (0.3F * v.position.z) + 0.9F};
+        const Vec3 n = normalize(Vec3{v.normal.x / 0.3F, v.normal.y / 0.8F, v.normal.z / 0.3F});
+        v.normal = {n.x, n.y, n.z};
+    }
+    return limb;
+}
 
 /// Share of pixels whose radiance differs by more than `tolerance` of the brighter one.
 [[nodiscard]] double differing(const renderer::FrameReadback& a, const renderer::FrameReadback& b,
@@ -156,7 +164,7 @@ TEST_CASE("9a A1: a box posed by its joint renders like one placed by its instan
         v.position.x += kAway.x;
     }
     const std::vector<gpu::SkinInfluence> influences(box.vertices.size(), between(0.0F));
-    const renderer::MeshId skinned = addSkinned(f, box, influences);
+    const renderer::MeshId skinned = f.addMesh(box, influences);
 
     const renderer::Placement now = placeAt({0.1, 0.1, 0.8}, {0.7F, 0.9F, 0.5F}, aboutZ(0.4F));
     const renderer::Placement before = placeAt({0.0, 0.15, 0.7}, {0.7F, 0.9F, 0.5F}, aboutZ(0.3F));
@@ -215,21 +223,14 @@ TEST_CASE("9a A1: a box posed by its joint renders like one placed by its instan
 TEST_CASE("9a A1: blended joints bend a mesh and its normals like the CPU does") {
     const RendererFixture f;
     Stage stage(f);
-    MeshBuffers sphere = makeSphere(48, 96);
-    std::vector<gpu::SkinInfluence> influences;
-    for (gpu::MeshVertex& v : sphere.vertices) {
-        influences.push_back(between(0.5F + (0.5F * v.position.y)));
-        v.position = {0.3F * v.position.x, 0.8F * v.position.y, (0.3F * v.position.z) + 0.9F};
-        const Vec3 n = normalize(Vec3{v.normal.x / 0.3F, v.normal.y / 0.8F, v.normal.z / 0.3F});
-        v.normal = {n.x, n.y, n.z};
-    }
+    const auto [sphere, influences] = makeLimb();
     const std::array palette{matrix(placeAt({})),
                              matrix(placeAt({0.3, -0.1, 0.0}, {1.2F, 0.8F, 1.0F}, aboutZ(-0.9F)))};
     const std::array poses{renderer::PoseDesc{.current = palette, .previous = palette}};
     const renderer::MaterialId gray =
         f.addMaterial({.baseColorFactor = {0.5F, 0.5F, 0.5F, 1.0F}, .metallic = 0.0F});
     const renderer::MeshId expectedMesh = f.addMesh(bent(sphere, influences, palette[1]));
-    const renderer::MeshId skinned = addSkinned(f, sphere, influences);
+    const renderer::MeshId skinned = f.addMesh(sphere, influences);
 
     const renderer::FrameTarget target{.extent = kExtent,
                                        .readbacks = Readback::Radiance | Readback::Motion};
@@ -246,6 +247,86 @@ TEST_CASE("9a A1: blended joints bend a mesh and its normals like the CPU does")
     CHECK(std::ranges::all_of(actual.motion, [](float m) { return std::abs(m) < 1e-3F; }));
 }
 
+TEST_CASE("9a G-ghost: a swinging limb, its shadow and its reflection leave no trail") {
+    // One swing in 60 frames, up to 0.09 rad per frame, against Converge of the same poses.
+    const RendererFixture f;
+    Stage stage(f);
+    const auto [mesh, influences] = makeLimb();
+    // The right limb casts its shadow on the matte half, the left one shows in the mirror.
+    std::array<renderer::InstanceDesc, 4> instances{stage.instances[0], stage.instances[1]};
+    for (const std::size_t k : {std::size_t{2}, std::size_t{3}}) {
+        const renderer::Placement place = placeAt({k == 2 ? 1.6 : -1.5, 0.0, 0.0});
+        instances.at(k) = {.mesh = f.addMesh(mesh, influences),
+                           .material = f.addMaterial(
+                               {.baseColorFactor = {0.7F, 0.2F, 0.1F, 1.0F}, .metallic = 0.0F}),
+                           .current = place,
+                           .previous = place,
+                           .pose = 0};
+    }
+    const auto frameOf = [&](std::span<const renderer::PoseDesc> poses, Accumulation mode) {
+        renderer::FrameDesc frame = stage.frame({}, poses, mode);
+        frame.instances = instances;
+        frame.environment.radiance = {0.5F, 0.5F, 0.5F};
+        return frame;
+    };
+    const renderer::FrameTarget target{.extent = kGateExtent};
+    constexpr std::array<std::uint32_t, 4> kSamples{30, 37, 45, 52};
+    const auto paletteAt = [](std::uint32_t i) {
+        const float phase = static_cast<float>(i) * std::numbers::pi_v<float> / 30.0F;
+        return std::array{matrix(placeAt({})),
+                          matrix(placeAt({}, {1.0F, 1.0F, 1.0F}, aboutZ(0.9F * std::sin(phase))))};
+    };
+    std::vector<renderer::FrameReadback> references;
+    references.reserve(kSamples.size());
+    for (const std::uint32_t i : kSamples) {
+        const auto palette = paletteAt(i);
+        const std::array poses{renderer::PoseDesc{.current = palette, .previous = palette}};
+        references.push_back(renderConverge(*f.device, *f.renderer,
+                                            frameOf(poses, Accumulation::Converge), target, 1024));
+    }
+
+    // The worst FLIP of the samples; `held` stops at the first one, `blind` hides the motion.
+    enum class Motion : std::uint8_t { Swing, Held, Blind };
+    const auto worstFlip = [&](float scale, Motion motion) {
+        std::array<std::array<gpu::Float3x4, 2>, 2> palettes{};
+        std::array<renderer::PoseDesc, 1> poses{};
+        double worst = 0.0;
+        runTemporal(
+            *f.device, *f.renderer, target, kSamples.back() + 1,
+            [&](std::uint32_t i) {
+                const std::uint32_t now = motion == Motion::Held ? kSamples.front() : i;
+                const bool still = motion != Motion::Swing || i == 0;
+                palettes = {paletteAt(now), paletteAt(still ? now : now - 1)};
+                poses[0] = {.current = palettes[0], .previous = palettes[1]};
+                renderer::FrameDesc frame = frameOf(poses, Accumulation::Temporal);
+                frame.upscaling = renderer::Taau{.renderScale = scale};
+                return frame;
+            },
+            [&](std::uint32_t i) {
+                return std::ranges::contains(kSamples, i) ? Readback::Radiance | Readback::Display
+                                                          : Readback::None;
+            },
+            [&](std::uint32_t i, const renderer::FrameReadback& r) {
+                CHECK(nonFinite(r) == 0);
+                const auto k =
+                    static_cast<std::size_t>(std::ranges::find(kSamples, i) - kSamples.begin());
+                const auto& reference = references[motion == Motion::Held ? 0 : k];
+                worst = std::max(worst, meanFlip(displayBytes(reference), displayBytes(r),
+                                                 kGateExtent.width, kGateExtent.height));
+            });
+        return worst;
+    };
+    for (const float scale : {1.0F, 0.67F, 0.5F}) {
+        const double held = worstFlip(scale, Motion::Held);
+        const double swing = worstFlip(scale, Motion::Swing);
+        const double blind = worstFlip(scale, Motion::Blind);
+        MESSAGE("G-ghost scale ", scale, ": FLIP held ", held, ", swinging ", swing,
+                ", without motion vectors ", blind);
+        CHECK(swing <= held + 0.02);
+        CHECK(blind > swing); // The gate sees a wrong previous pose.
+    }
+}
+
 TEST_CASE("9a A1: motion vectors follow the blend of the joints") {
     const RendererFixture f;
     // Joint 1 moves the top edge of the quad sideways; the bottom edge stays.
@@ -259,7 +340,7 @@ TEST_CASE("9a A1: motion vectors follow the blend of the joints") {
     const std::array previous{matrix(placeAt({})), matrix(placeAt({0.2, 0.0, 0.0}))};
     const std::array poses{renderer::PoseDesc{.current = current, .previous = previous}};
     const std::array instances{renderer::InstanceDesc{
-        .mesh = addSkinned(f, quad, influences), .material = f.addMaterial({}), .pose = 0}};
+        .mesh = f.addMesh(quad, influences), .material = f.addMaterial({}), .pose = 0}};
     const renderer::CameraDesc camera = cameraAt({0.0, 0.0, 2.0});
     const auto r = f.render(
         {.camera = camera, .previousCamera = camera, .instances = instances, .poses = poses},
@@ -282,7 +363,7 @@ TEST_CASE("9a A1: BLAS are refit every frame and rebuilt one at a time") {
     Stage stage(f);
     const MeshBuffers box = makeBox();
     const std::vector<gpu::SkinInfluence> influences(box.vertices.size(), between(0.0F));
-    const renderer::MeshId mesh = addSkinned(f, box, influences);
+    const renderer::MeshId mesh = f.addMesh(box, influences);
     const renderer::MaterialId gray = f.addMaterial({.metallic = 0.0F});
 
     constexpr std::uint32_t kInstances = 3;
@@ -325,11 +406,15 @@ TEST_CASE("9a A1: BLAS are refit every frame and rebuilt one at a time") {
         }
     }
     CHECK(rebuilds == kInstances * rhi::kFramesInFlight);
+    // G-once: one pass of the executed graph skins all of them.
+    const std::vector<rg::PassTiming> passes = f.renderer->stats().passes;
+    CHECK(std::ranges::count(passes, "skin", &rg::PassTiming::name) == 1);
+    CHECK(std::ranges::count(passes, "refit_blas", &rg::PassTiming::name) == 1);
 
     // Structures refit to a pose trace like ones built from it.
     CHECK(render(1.0F, Readback::Radiance).refits == kInstances);
     const auto refit = value(f.renderer->readback(), "readback");
-    const renderer::MeshId fresh = addSkinned(f, box, influences);
+    const renderer::MeshId fresh = f.addMesh(box, influences);
     for (std::uint32_t k = 0; k < kInstances; ++k) {
         instances[k].mesh = fresh;
     }
@@ -354,11 +439,11 @@ TEST_CASE("9a A1: skinned instances and meshes come and go") {
         unwrap(f.device->beginFrame(), "beginFrame");
         return f.renderer->renderFrame(frame, {.extent = kExtent});
     };
-    const renderer::MeshId first = addSkinned(f, sphere, influences);
+    const renderer::MeshId first = f.addMesh(sphere, influences);
     // Uploaded by a frame that does not use it.
     unwrap(render(std::span(stage.instances).first(2)), "render without skins");
     CHECK(f.renderer->stats().skinning.dispatches == 0);
-    const renderer::MeshId second = addSkinned(f, sphere, influences);
+    const renderer::MeshId second = f.addMesh(sphere, influences);
     for (const std::size_t count : {3U, 1U, 5U, 0U, 2U}) {
         CAPTURE(count);
         std::vector<renderer::InstanceDesc> instances;
@@ -381,7 +466,7 @@ TEST_CASE("9a A1: skinned instances and meshes come and go") {
         renderer::InstanceDesc{.mesh = second, .material = gray, .entity = 1, .pose = 0}};
     unwrap(render(left), "render the other mesh");
     // Removed before its upload ran.
-    unwrap(f.renderer->removeMesh(addSkinned(f, sphere, influences)), "remove a queued mesh");
+    unwrap(f.renderer->removeMesh(f.addMesh(sphere, influences)), "remove a queued mesh");
     unwrap(render(left), "render after the removal");
 }
 
@@ -398,7 +483,7 @@ TEST_CASE("9a A1: skins copied by a staging flush draw like the others") {
     std::vector<renderer::MeshId> meshes;
     meshes.reserve(4);
     for (std::uint32_t i = 0; i < 4; ++i) {
-        meshes.push_back(addSkinned(f, sphere, influences));
+        meshes.push_back(f.addMesh(sphere, influences));
     }
     const renderer::MaterialId gray = f.addMaterial({});
     std::vector<float> first;
@@ -422,7 +507,7 @@ TEST_CASE("9a A1: poses and skinned meshes are validated") {
     const RendererFixture f;
     const MeshBuffers box = makeBox();
     const std::vector<gpu::SkinInfluence> influences(box.vertices.size(), between(0.5F));
-    const renderer::MeshId skinned = addSkinned(f, box, influences);
+    const renderer::MeshId skinned = f.addMesh(box, influences);
     const renderer::MeshId rigid = f.addMesh(box);
     const renderer::MaterialId gray = f.addMaterial({});
     const std::array palette{matrix(placeAt({})), matrix(placeAt({}))};
