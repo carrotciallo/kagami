@@ -66,6 +66,7 @@ struct DiReceiver
     float3 position;
     float3 geometric;
     float lodOffset; // GBufferPixel::lodOffset; 0 for previous-frame surfaces.
+    bool toon;       // GBufferPixel::toon
     float3 v;
     MaterialSample material;
     BsdfLobes lobes; // decompose(material, v), shared by every sample evaluated here.
@@ -78,6 +79,7 @@ DiReceiver receiverFromGBuffer(float* luts, GBufferPixel g)
     r.position = g.position;
     r.geometric = g.geometricNormal;
     r.lodOffset = g.lodOffset;
+    r.toon = g.toon;
     r.v = g.v;
     r.material = g.material;
     r.lobes = decompose(luts, r.material, r.v, false);
@@ -92,7 +94,8 @@ DiSurface packSurface(DiReceiver r)
     uint4 color = uint4(round(saturate(float4(r.material.baseColor, r.material.specular)) * 255.0));
     s.baseColor = color.x | (color.y << 8) | (color.z << 16) | (color.w << 24);
     s.material = uint(round(saturate(r.material.roughness) * 65535.0)) |
-                 (uint(round(saturate(r.material.metallic) * 255.0)) << 16) | (r.valid ? 1u << 24 : 0u);
+                 (uint(round(saturate(r.material.metallic) * 255.0)) << 16) | (r.valid ? 1u << 24 : 0u) |
+                 (r.toon ? 1u << 25 : 0u);
     return s;
 }
 
@@ -114,6 +117,7 @@ DiReceiver unpackSurface(float* luts, DiSurface s, float3 originDelta)
     r.material.emission = float3(0.0);
     r.geometric = r.material.normal;
     r.lodOffset = 0.0;
+    r.toon = (s.material & (1u << 25)) != 0;
     r.lobes = decompose(luts, r.material, r.v, false);
     return r;
 }
@@ -248,6 +252,12 @@ DiEval evaluateSample(FrameConstants* frame, DiSample s, DiReceiver r)
     e.direction = float3(0.0, 0.0, 1.0);
     e.distance = 0.0;
     if (s.light == kDiLightNone || !r.valid)
+    {
+        return e;
+    }
+    // The toon passes shade the key light on toon receivers (docs/rendering.md §4.6). Leaving it out
+    // of the target keeps reuse across the material's border unbiased.
+    if (r.toon && s.light == frame.toonKey)
     {
         return e;
     }

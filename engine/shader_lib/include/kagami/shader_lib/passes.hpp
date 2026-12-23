@@ -245,7 +245,7 @@ struct DiSurface {
     Float3 position; ///< Camera-relative position of the frame that wrote it.
     std::uint32_t normal; ///< Octahedral (2 x snorm16) shading normal.
     std::uint32_t baseColor; ///< RGB unorm8 base color, unorm8 specular.
-    std::uint32_t material; ///< Bits 0-15 roughness (unorm16), 16-23 metallic (unorm8), bit 24 valid.
+    std::uint32_t material; ///< Bits 0-15 roughness (unorm16), 16-23 metallic (unorm8), bit 24 valid, bit 25 toon-shaded.
 };
 
 static_assert(kIsGpuPod<DiSurface>);
@@ -626,6 +626,40 @@ static_assert(offsetof(DenoiseAtrousParams, smoothNoise) == 68);
 static_assert(offsetof(DenoiseAtrousParams, emission) == 72);
 static_assert(offsetof(DenoiseAtrousParams, padding) == 76);
 static_assert(sizeof(DenoiseAtrousParams) <= kPushConstantSize);
+
+/// Key light of toon surfaces (shaders/toon.slang, docs/rendering.md §4.6); one struct for its three passes.
+struct ToonParams {
+    DeviceAddress frame; ///< FrameConstants
+    GBufferSlots gbuffer;
+    DeviceAddress surfaces; ///< DiHistory[extent.x * extent.y], previous frame: the surfaces the history was written for (temporal).
+    std::uint32_t motion; ///< Rg32Float, pixels.
+    std::uint32_t guide; ///< R32Uint: the previous frame's instance ids (temporal, unless mean).
+    std::uint32_t sample; ///< R16Float: this frame's key-light visibility sample, negative off toon surfaces.
+    std::uint32_t historyIn; ///< Rg16Float: visibility, history length.
+    std::uint32_t historyOut;
+    std::uint32_t filtered; ///< Rg16Float: accumulated visibility and its standard error, negative off toon surfaces.
+    std::uint32_t emission; ///< SignalSlots::emission: toon_shade adds the exposed toon radiance.
+    std::uint32_t reset; ///< 1 when there is no usable history.
+    std::uint32_t mean; ///< 1 in Mean frames: an unclamped, unfiltered 1/N mean of a static view.
+    std::uint32_t padding;
+};
+
+static_assert(kIsGpuPod<ToonParams>);
+static_assert(sizeof(ToonParams) == 80 && alignof(ToonParams) == 8);
+static_assert(offsetof(ToonParams, frame) == 0);
+static_assert(offsetof(ToonParams, gbuffer) == 8);
+static_assert(offsetof(ToonParams, surfaces) == 32);
+static_assert(offsetof(ToonParams, motion) == 40);
+static_assert(offsetof(ToonParams, guide) == 44);
+static_assert(offsetof(ToonParams, sample) == 48);
+static_assert(offsetof(ToonParams, historyIn) == 52);
+static_assert(offsetof(ToonParams, historyOut) == 56);
+static_assert(offsetof(ToonParams, filtered) == 60);
+static_assert(offsetof(ToonParams, emission) == 64);
+static_assert(offsetof(ToonParams, reset) == 68);
+static_assert(offsetof(ToonParams, mean) == 72);
+static_assert(offsetof(ToonParams, padding) == 76);
+static_assert(sizeof(ToonParams) <= kPushConstantSize);
 
 struct DenoiseComposeParams {
     DeviceAddress frame; ///< FrameConstants
@@ -1318,6 +1352,23 @@ inline constexpr std::array<reflect::FieldInfo, 10> kDenoiseAtrousParamsFields{{
 }};
 inline constexpr reflect::TypeInfo kDenoiseAtrousParamsInfo{.name = "DenoiseAtrousParams", .size = 80, .alignment = 8, .fields = kDenoiseAtrousParamsFields};
 
+inline constexpr std::array<reflect::FieldInfo, 13> kToonParamsFields{{
+    {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
+    {.name = "gbuffer", .kind = reflect::FieldKind::Struct, .offset = 8, .size = 24, .count = 0, .type = &kGBufferSlotsInfo},
+    {.name = "surfaces", .kind = reflect::FieldKind::Address, .offset = 32, .size = 8, .count = 0},
+    {.name = "motion", .kind = reflect::FieldKind::UInt32, .offset = 40, .size = 4, .count = 0},
+    {.name = "guide", .kind = reflect::FieldKind::UInt32, .offset = 44, .size = 4, .count = 0},
+    {.name = "sample", .kind = reflect::FieldKind::UInt32, .offset = 48, .size = 4, .count = 0},
+    {.name = "historyIn", .kind = reflect::FieldKind::UInt32, .offset = 52, .size = 4, .count = 0},
+    {.name = "historyOut", .kind = reflect::FieldKind::UInt32, .offset = 56, .size = 4, .count = 0},
+    {.name = "filtered", .kind = reflect::FieldKind::UInt32, .offset = 60, .size = 4, .count = 0},
+    {.name = "emission", .kind = reflect::FieldKind::UInt32, .offset = 64, .size = 4, .count = 0},
+    {.name = "reset", .kind = reflect::FieldKind::UInt32, .offset = 68, .size = 4, .count = 0},
+    {.name = "mean", .kind = reflect::FieldKind::UInt32, .offset = 72, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 76, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kToonParamsInfo{.name = "ToonParams", .size = 80, .alignment = 8, .fields = kToonParamsFields};
+
 inline constexpr std::array<reflect::FieldInfo, 5> kDenoiseComposeParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
     {.name = "gbuffer", .kind = reflect::FieldKind::Struct, .offset = 8, .size = 24, .count = 0, .type = &kGBufferSlotsInfo},
@@ -1517,7 +1568,7 @@ inline constexpr std::array<reflect::FieldInfo, 4> kExposureParamsFields{{
 inline constexpr reflect::TypeInfo kExposureParamsInfo{.name = "ExposureParams", .size = 24, .alignment = 8, .fields = kExposureParamsFields};
 
 /// Every struct of engine/shader_lib/schema/passes.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 48> kPassesTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 49> kPassesTypes{{
     &kOcclusionParamsInfo,
     &kVisBufferParamsInfo,
     &kInstanceCullParamsInfo,
@@ -1549,6 +1600,7 @@ inline constexpr std::array<const reflect::TypeInfo*, 48> kPassesTypes{{
     &kDenoiseTemporalParamsInfo,
     &kDenoiseDynamicParamsInfo,
     &kDenoiseAtrousParamsInfo,
+    &kToonParamsInfo,
     &kDenoiseComposeParamsInfo,
     &kBloomParamsInfo,
     &kGlareParamsInfo,

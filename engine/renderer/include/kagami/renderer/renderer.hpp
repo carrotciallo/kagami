@@ -131,6 +131,24 @@ using ResidencyRequest = std::variant<MeshPage, ImageMip>;
 /// texel (emissiveFactor * emissiveStrength, Charter §4).
 enum class AlphaMode : std::uint8_t { Opaque, Mask, Blend };
 
+/// Stylized shading of the key light (LightDesc::toonKey), with the parameters of MToon 1.0
+/// (docs/rfc/0003-stylized-lighting.md §3.3). Colors are linear Rec.709.
+struct ToonDesc {
+    std::array<float, 3> shadeColor{0.0F, 0.0F, 0.0F}; ///< Color of the shaded side.
+    float shadingShift = 0.0F;                         ///< Moves the lit/shade boundary, [-1, 1].
+    float shadingToony = 0.9F;                         ///< Hardness of the boundary, [0, 1].
+    float shadingShiftTextureScale = 1.0F;
+    std::array<float, 3> rimColor{0.0F, 0.0F, 0.0F};
+    /// Share of the rim that follows the lit factor; the rest follows the key light alone.
+    float rimLightingMix = 1.0F;
+    float rimFresnelPower = 5.0F; ///< >= 0.
+    float rimLift = 0.0F;
+    ImageId shadeMultiply;     ///< RGB: shade color multiplier (sRGB).
+    ImageId shadingShiftImage; ///< R: shading shift, times shadingShiftTextureScale.
+    ImageId rimMultiply;       ///< RGB: rim multiplier (sRGB).
+    ImageId shadowMask;        ///< R: painted shadow, 0 forces the shade color.
+};
+
 struct MaterialDesc {
     std::array<float, 4> baseColorFactor{1.0F, 1.0F, 1.0F, 1.0F};
     std::array<float, 3> emissive{0.0F, 0.0F, 0.0F};
@@ -182,6 +200,10 @@ struct MaterialDesc {
     /// Burley mean free path per channel in meters (docs/rendering.md §14). Nonzero on an opaque,
     /// non-blended material replaces its diffuse lobe with subsurface scattering.
     std::array<float, 3> subsurfaceRadius{0.0F, 0.0F, 0.0F};
+    /// Shades the primary view's key light with a toon model (docs/rendering.md §4.6). Opaque and
+    /// cutout materials only, without subsurface scattering; rays and Converge frames see the
+    /// physical material, and so does the primary view without a toon key light.
+    std::optional<ToonDesc> toon;
 };
 
 /// Absolute placement (Charter §4, §6.3): double position, unit quaternion, scale.
@@ -254,6 +276,9 @@ struct LightDesc {
     /// mode its `intensity` is the top-of-atmosphere illuminance and the renderer attenuates it
     /// by the transmittance towards the camera.
     bool sun = false;
+    /// Directional or spot: lights MaterialDesc::toon surfaces through their toon model, and every
+    /// other surface as usual (at most one per frame).
+    bool toonKey = false;
 };
 
 enum class EnvironmentMode : std::uint8_t {

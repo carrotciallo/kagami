@@ -52,6 +52,7 @@ follow Charter §13.
 | 4 | `restir_di_initial`, `restir_di_temporal`, `restir_di_spatial`, `restir_di_shade` | internal | Direct diffuse and specular, demodulated |
 | 4 | `gi_trace`, with `gi_upsample` at a sparse rate (§5.2.1) | internal | Indirect diffuse, and rough indirect specular (§5.3) |
 | 4 | `spec_trace` | internal | Glossy and mirror indirect specular |
+| 4 | `toon_visibility`, `toon_temporal`, `toon_shade` (with a toon surface in view, §4.6) | internal | Key light of toon surfaces, added to `emission` |
 | 4 | `cache_update` | sparse | Accumulates training paths into the cache's staging buffer (§5.1) |
 | 4 | `cache_resolve` | table | EMA, eviction and probe-window maintenance (§5.1) |
 | 4 | `fog_inject`, `fog_integrate` (when `Fog` is active) | froxel | In-scattering and transmittance volume, after `cache_resolve` and before GI (§4.5) |
@@ -84,6 +85,7 @@ nominal scale (High: 0.75 of native). Dynamic resolution only lowers the scale f
 | Previous-frame guides | `position`, `normal_roughness`, `visibility` copies | For ReSTIR and denoiser reprojection |
 | DI reservoirs | 16 B/px ×2 | Light id (24 bits), sample uv (2×12 bits unorm), `W` f32, confidence `c` f32 |
 | Denoiser | Ping-pong: three slow histories (rgb, length) Rgba16F, fast history, moments and direct-light statistics Rgba16F, instance id R32Uint, dynamic-lighting age R8. Transient: two À-Trous scratch sets of three Rgba16F | — |
+| Toon key visibility (§4.6) | Rg16F history ping-pong (mean, length); transient R16F sample and Rg16F filtered value (mean, error) | Allocated by the first frame with a toon surface in view; 14 B/px internal |
 | TAAU | Native Rgba16F history ping-pong, R8 length | — |
 | Radiance cache | 48 MiB table + 32 MiB accumulation staging (§5.1) | — |
 
@@ -244,6 +246,7 @@ Each entry uses 1024 Hammersley samples.
 - `kMaterialDoubleSided`;
 - `kMaterialExtension`: the extension record holds non-default values;
 - `kMaterialTransmission`;
+- `kMaterialSubsurface` (§14) and `kMaterialToon` (§4.6);
 - bits 16–31: `alphaCutoff` as unorm16.
 
 `MaterialExtension` (64 B) is a **parallel array** with the same index as the materials, addressed
@@ -678,6 +681,81 @@ sky pixels already include it.
   2026-12-22). The M7 view is a sunlit pillar casting shafts towards the camera in height fog
   (albedo 0.7). High, Medium and Ultra score 0.0226, 0.0241 and 0.0230; the same view without fog
   scores 0.025.
+
+### 4.6 Key light of toon surfaces
+
+Stage S1 of [RFC 0003](rfc/0003-stylized-lighting.md). A material with toon parameters
+(`MaterialDesc::toon`) answers one light of the frame, the **toon key light**
+(`LightDesc::toonKey`; `Light.response: ToonKey` in a scene), with its shading model instead of its
+BSDF. The key light is directional or spot, and a frame has at most one. All other light on the
+surface (other lights, indirect light, reflections, emission) stays physical, and so does the key
+light on every other material. Without a key light the material is entirely physical.
+
+**Scope**: opaque and cutout surfaces in the primary view. Blended and transmissive materials
+ignore their toon parameters, and a toon material has no subsurface scattering. Mirrors,
+refraction, indirect rays and `reference_pt` see the physical material, so Converge is not a
+reference for toon pixels; Mean is.
+
+**Energy bookkeeping**: the DI target function is zero for the key light on a toon receiver
+(`evaluateSample`), and the receiver's flag is part of the reservoir history's surface, so spatial
+and temporal reuse across the border of a toon material stays unbiased. The model's radiance is
+added to `emission`, after lighting and before the denoiser. `dn_compose`, ray reconstruction and
+the Mean accumulation all add `emission` unchanged, so no composition knows about toon pixels.
+
+**`toon_visibility`** traces one ray per toon pixel towards a random point of the key light. The
+model's ramp decides where a surface that turns away from the light darkens, so the surface's own
+body must not cut the ramp at the geometric terminator. Where the geometric normal faces away, the
+ray therefore starts behind the surface and passes up to four back faces of the same instance. A
+front face of the instance (an arm over the torso) blocks it, as does any other instance. Colored
+glass gives a gray shadow: the visibility is one channel.
+
+**`toon_temporal`** averages the visibility over up to 32 frames.
+- The history is fetched bicubically where the instance covers the 4×4 footprint. Bilinear taps
+  widened a 5-pixel penumbra to 11 pixels under a camera that moves 0.4 pixels per frame.
+- The history's length is scaled by the bilinear weight of its valid taps. Otherwise a shadow
+  is dragged in from the border of the screen.
+- Change detection compares the 5×5 mean of this frame's samples with the 5×5 mean of the history.
+  Samples are nearly binary, so the difference has a binomial deviation. What exceeds 1.5
+  deviations moves the history and shortens it.
+- Mean frames keep a plain `1/N` average without any of this.
+
+**`toon_shade`** filters the visibility over 7×7 pixels of the same surface, with a range weight from
+the standard error of the average, and skips pixels without a shadow edge nearby. It then evaluates
+the **Generic** model (`shaders/common/toon.slang`), the target of the MToon 1.0 import:
+
+    x        = N·L + shadingShift + shift texture
+    ramp     = saturate((x − (toony − 1)) / (2 − 2 · toony)), averaged over the pixel's footprint
+    lit      = min(painted shadow, ramp, visibility)
+    rim      = rimColor · saturate(1 − N·V + rimLift)^rimFresnelPower · lerp(1, lit, rimLightingMix)
+    radiance = (lerp(shadeColor, baseColor, lit) + rim) / π · key irradiance at normal incidence
+
+The footprint is the change of `N·L` to the neighboring pixels, and the average is analytic, so a
+hard edge is one pixel wide at any distance. Metals have no diffuse color, here as in the BSDF.
+
+**Limitations**
+- The shade color scales with the key light's *unshadowed* irradiance, as in MToon: a surface in
+  full shadow still receives it. An interior needs its own key light, not the sun.
+- `lit` takes the smaller of ramp and visibility, not their product: a penumbra that falls on the
+  ramp is sharper than its physical counterpart.
+- The specular response to the key light is dropped (Generic has none).
+
+**Gates** (`renderer_toon_test.cpp`, RFC 0003 §3.7; measured on RADV, 192×128)
+
+| Gate | Requirement | Measured |
+| :--- | :--- | :--- |
+| 1 Model | A sphere against a CPU evaluation, four parameter sets, single- and double-sided: mean error < 0.002 of the reflectance, worst < 0.02 (< 0.08 for a step) | 0.0004, 0.0017 (0.019) |
+| 2 Visibility | Temporal against a 1024-frame Mean under a 2° disk, thin rod and slab. Still: rms < 0.03, p95 < 0.06. Camera at 0.4 px/frame: 0.04, 0.08. Occluders at 2 cm/frame: 0.08, 0.17 | 0.018, 0.038; 0.026, 0.060; 0.047, 0.118 |
+| 3 Terminator | TAAU 0.75, 64 frames: ≤ 2 toggles per pixel (45/55 % hysteresis), swing < 5 % of the band. Light turning 1° per frame: p95 against a still frame < 1 % | 0 toggles, 1.2 %; 0 |
+| 4 Energy | Ramp = saturate(N·L), black shade color, against the physical sphere: worst < 1 % (key alone); rms < 1.5 % at 1024 frames (two lights); mean within 1 % (201 lights, ReSTIR reuse) | 0.5 %; 1.1 %; 0.07 % |
+| 5 Exposure | ±9 EV and a step within the history: worst < 0.5 % | Passes |
+
+**Cost** at 1080p internal (RX 7900 XT, medians):
+
+| | `toon_visibility` | `toon_temporal` | `toon_shade` | Frame, net of the cheaper DI |
+| :--- | :--- | :--- | :--- | :--- |
+| No toon surface in view | Not declared | Not declared | Not declared | — |
+| One figure | 0.17 ms | 0.08 ms | 0.05 ms | +0.21 ms |
+| Full screen | 0.22 ms | 0.49 ms | 0.30 ms | +0.52 ms |
 
 ## 5. Indirect Lighting
 

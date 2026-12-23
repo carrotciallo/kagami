@@ -1,0 +1,183 @@
+// SPDX-License-Identifier: Apache-2.0
+// The key light of toon surfaces (docs/rendering.md §4.6): toon_visibility, toon_temporal and
+// toon_shade, declared only in frames where a toon instance may be on screen.
+
+#include "history_textures.hpp"
+
+#include <kagami/core/error.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <string_view>
+
+namespace kagami::renderer {
+namespace {
+
+constexpr auto kCompute = rg::ShaderStages::Compute;
+constexpr rg::ResourceState kComputeRead{.access = rg::Access::StorageRead, .stages = kCompute};
+
+/// Index in the uploaded lights of the toon key light, or gpu::kNoToonKey; an error for more than
+/// one or a rect light.
+Result<std::uint32_t> toonKeyIndex(std::span<const LightDesc> lights) {
+    const auto isKey = [](const LightDesc& l) { return l.toonKey; };
+    const auto key = std::ranges::find_if(lights, isKey);
+    if (key == lights.end()) {
+        return gpu::kNoToonKey;
+    }
+    if (key->type == LightType::Rect || std::ranges::count_if(lights, isKey) > 1) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "a frame has at most one toon key light, directional or spot");
+    }
+    // buildLights puts the directional lights first and keeps the order otherwise.
+    const auto directional = [](const LightDesc& l) { return l.type == LightType::Directional; };
+    const auto before = lights.first(static_cast<std::size_t>(key - lights.begin()));
+    const auto directionalBefore = std::ranges::count_if(before, directional);
+    if (directional(*key)) {
+        return static_cast<std::uint32_t>(directionalBefore);
+    }
+    return static_cast<std::uint32_t>(std::ranges::count_if(lights, directional) +
+                                      std::ssize(before) - directionalBefore);
+}
+
+} // namespace
+
+Result<std::uint32_t> Renderer::Impl::gatherToon(const FrameDesc& frame) {
+    scratchToonMaterials.clear();
+    const auto key = toonKeyIndex(frame.lights);
+    // Converge frames keep the physical material (RFC 0003 §3.2).
+    if (!key || *key == gpu::kNoToonKey || !frame.directLighting ||
+        frame.accumulation == Accumulation::Converge) {
+        return key ? gpu::kNoToonKey : key;
+    }
+    scratchToonMaterials.assign(materialCount, gpu::ToonRecord{});
+    materials.forEach(
+        [&](MaterialId id, const MaterialGpu& m) { scratchToonMaterials[id.index()] = m.toon; });
+    return key;
+}
+
+bool Renderer::Impl::toonInView(const gpu::FrameConstants& constants) const {
+    if (constants.toonKey == gpu::kNoToonKey) {
+        return false;
+    }
+    return std::ranges::any_of(scratchInstances, [&](const gpu::InstanceRecord& instance) {
+        if ((scratchMaterials[instance.material].flags & gpu::kMaterialToon) == 0U) {
+            return false;
+        }
+        const gpu::MeshRecord& mesh = scratchMeshes[instance.mesh];
+        const gpu::Float3 c = mesh.boundsCenter;
+        const auto& m = instance.objectToWorld.rows;
+        const Vec3 center{(m[0].x * c.x) + (m[0].y * c.y) + (m[0].z * c.z) + m[0].w,
+                          (m[1].x * c.x) + (m[1].y * c.y) + (m[1].z * c.z) + m[1].w,
+                          (m[2].x * c.x) + (m[2].y * c.y) + (m[2].z * c.z) + m[2].w};
+        const float scale =
+            std::sqrt(std::max({(m[0].x * m[0].x) + (m[1].x * m[1].x) + (m[2].x * m[2].x),
+                                (m[0].y * m[0].y) + (m[1].y * m[1].y) + (m[2].y * m[2].y),
+                                (m[0].z * m[0].z) + (m[1].z * m[1].z) + (m[2].z * m[2].z)}));
+        return std::ranges::all_of(constants.frustumPlanes, [&](const gpu::Float4& p) {
+            return (p.x * center.x) + (p.y * center.y) + (p.z * center.z) + p.w >=
+                   -mesh.boundsRadius * scale;
+        });
+    });
+}
+
+Result<void> Renderer::Impl::ensureToonHistory(platform::Extent extent) {
+    if (toonHistory[0].texture.isValid()) {
+        return {};
+    }
+    toonValid = false;
+    auto next = allocateHistoryTextures<2>(*device, [&](std::size_t) {
+        return rhi::TextureDesc{.width = extent.width,
+                                .height = extent.height,
+                                .format = rhi::Format::Rg16Float,
+                                .usage = rhi::TextureUsage::Storage,
+                                .category = rhi::MemoryCategory::TransientTargets,
+                                .debugName = "toon_history"};
+    });
+    if (!next) {
+        return std::unexpected(next.error());
+    }
+    toonHistory = *next;
+    return {};
+}
+
+void Renderer::Impl::declareToon(const FrameDesc& frame, bool reset) {
+    if (!toonPass) {
+        return;
+    }
+    const bool mean = frame.accumulation == Accumulation::Mean;
+    const bool restart = reset || !toonValid || frame.accumulation != lastAccumulation;
+    const auto importHistory = [&](const HistoryTexture& h, std::string_view name) {
+        return graph.importTexture(
+            h.texture,
+            rg::ImportDesc{.state = h.written ? kComputeRead : rg::ResourceState{}, .name = name});
+    };
+    FrameIds::Toon& t = ids.toon;
+    t.historyIn = importHistory(toonHistory.at(historyParity), "toon_history_in");
+    t.historyOut = importHistory(toonHistory.at(1 - historyParity), "toon_history_out");
+    t.sample = createTarget(rhi::Format::R16Float, rhi::TextureUsage::Storage, "toon_sample");
+    t.filtered = createTarget(rhi::Format::Rg16Float, rhi::TextureUsage::Storage, "toon_filtered");
+    {
+        auto pass =
+            graph.addPass("toon_visibility", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
+                c.commands().bindPipeline(pipelines.toonVisibility);
+                c.commands().pushConstants(
+                    gpu::ToonParams{.frame = frameAddress,
+                                    .gbuffer = gbufferSlots(c),
+                                    .sample = storageSlot(c, ids.toon.sample)});
+                c.commands().dispatch(groups[0], groups[1], 1);
+            });
+        readShading(pass);
+        t.sample = pass.write(t.sample, rg::Access::StorageWrite, kCompute);
+    }
+    {
+        auto pass = graph.addPass(
+            "toon_temporal", rhi::QueueType::Graphics, [this, mean, restart](rg::PassContext& c) {
+                c.commands().bindPipeline(pipelines.toonTemporal);
+                c.commands().pushConstants(
+                    gpu::ToonParams{.frame = frameAddress,
+                                    .gbuffer = gbufferSlots(c),
+                                    .surfaces = device->bufferAddress(c.buffer(ids.diHistoryIn)),
+                                    .motion = storageSlot(c, ids.motion),
+                                    .guide = mean ? 0 : storageSlot(c, ids.denoiserIn[kDnGuide]),
+                                    .sample = storageSlot(c, ids.toon.sample),
+                                    .historyIn = storageSlot(c, ids.toon.historyIn),
+                                    .historyOut = storageSlot(c, ids.toon.historyOut),
+                                    .filtered = storageSlot(c, ids.toon.filtered),
+                                    .reset = restart ? 1U : 0U,
+                                    .mean = mean ? 1U : 0U});
+                c.commands().dispatch(groups[0], groups[1], 1);
+            });
+        readGuides(pass);
+        for (const rg::TextureId id : {ids.visibility, ids.motion, t.sample, t.historyIn}) {
+            pass.read(id, rg::Access::StorageRead, kCompute);
+        }
+        if (!mean) {
+            pass.read(ids.denoiserIn[kDnGuide], rg::Access::StorageRead, kCompute);
+        }
+        pass.read(ids.diHistoryIn, rg::Access::StorageRead, kCompute);
+        t.historyOut = pass.write(t.historyOut, rg::Access::StorageWrite, kCompute);
+        t.filtered = pass.write(t.filtered, rg::Access::StorageWrite, kCompute);
+    }
+    {
+        auto pass =
+            graph.addPass("toon_shade", rhi::QueueType::Graphics, [this](rg::PassContext& c) {
+                c.commands().bindPipeline(pipelines.toonShade);
+                c.commands().pushConstants(
+                    gpu::ToonParams{.frame = frameAddress,
+                                    .gbuffer = gbufferSlots(c),
+                                    .filtered = storageSlot(c, ids.toon.filtered),
+                                    .emission = storageSlot(c, ids.signals[4])});
+                c.commands().dispatch(groups[0], groups[1], 1);
+            });
+        readShading(pass);
+        pass.read(t.filtered, rg::Access::StorageRead, kCompute);
+        ids.signals[4] = pass.write(ids.signals[4], rg::Access::StorageWrite, kCompute);
+    }
+    graph.exportTexture(t.historyIn, kComputeRead);
+    graph.exportTexture(t.historyOut, kComputeRead);
+}
+
+} // namespace kagami::renderer

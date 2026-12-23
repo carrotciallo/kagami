@@ -80,6 +80,9 @@ Result<void> validateLight(const Light& light) {
     if (!light.gobo.isNull() && !(light.outerCone < 0.5F * kPi)) {
         return makeError(ErrorCode::InvalidArgument, "a gobo needs an outerCone below pi/2");
     }
+    if (light.response == LightResponse::ToonKey && light.kind == LightKind::Rect) {
+        return makeError(ErrorCode::InvalidArgument, "a rect light cannot be the ToonKey");
+    }
     return validateColor(light.color);
 }
 

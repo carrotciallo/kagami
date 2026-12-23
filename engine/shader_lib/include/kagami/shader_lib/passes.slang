@@ -329,6 +329,23 @@ struct DenoiseAtrousParams
     uint padding;
 };
 
+struct ToonParams
+{
+    FrameConstants* frame;
+    GBufferSlots gbuffer;
+    DiHistory* surfaces;
+    uint motion;
+    uint guide;
+    uint sample;
+    uint historyIn;
+    uint historyOut;
+    uint filtered;
+    uint emission;
+    uint reset;
+    uint mean;
+    uint padding;
+};
+
 struct DenoiseComposeParams
 {
     FrameConstants* frame;

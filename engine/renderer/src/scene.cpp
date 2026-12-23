@@ -535,6 +535,18 @@ Result<void> Renderer::Impl::gatherDecals(const FrameDesc& frame, const Vec3d& o
     return {};
 }
 
+void Renderer::Impl::gatherMeshes() {
+    // Removed meshes leave index holes, which no instance names.
+    std::uint32_t meshSlots = 0;
+    for (const MeshId id : meshOrder) {
+        meshSlots = std::max(meshSlots, id.index() + 1);
+    }
+    scratchMeshes.assign(meshSlots, gpu::MeshRecord{});
+    for (const MeshId id : meshOrder) {
+        scratchMeshes[id.index()] = meshes.get(id)->record;
+    }
+}
+
 Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent extent,
                                         std::uint32_t slotIndex) {
     FrameSlot& slot = slots[slotIndex];
@@ -551,16 +563,8 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     }
     auto& instances = scratchInstances;
     const auto& tlasInstances = scratchTlasInstances;
-    auto& meshRecords = scratchMeshes;
-    // Removed meshes leave index holes, which no instance names.
-    std::uint32_t meshSlots = 0;
-    for (const MeshId id : meshOrder) {
-        meshSlots = std::max(meshSlots, id.index() + 1);
-    }
-    meshRecords.assign(meshSlots, gpu::MeshRecord{});
-    for (const MeshId id : meshOrder) {
-        meshRecords[id.index()] = meshes.get(id)->record;
-    }
+    const auto& meshRecords = scratchMeshes;
+    gatherMeshes();
     auto& materialRecords = scratchMaterials;
     auto& materialExtensions = scratchMaterialExtensions;
     materialRecords.assign(materialCount, gpu::MaterialRecord{});
@@ -569,6 +573,10 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
         materialRecords[id.index()] = m.record;
         materialExtensions[id.index()] = m.extension;
     });
+    const auto toonKey = gatherToon(frame);
+    if (!toonKey) {
+        return std::unexpected(toonKey.error());
+    }
     const bool atmosphereMode = frame.environment.mode == EnvironmentMode::Atmosphere;
     const double viewRadius = atmosphereViewRadius(frame.camera);
     auto& lights = scratchLights;
@@ -589,7 +597,8 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     }
 
     // Layout: FrameConstants | instances | meshes | materials | lights | tasks | sky |
-    // particles | decals. The emitter table has a buffer of its own (FrameSlot::emitters).
+    // particles | decals | toon materials. The emitter table has a buffer of its own
+    // (FrameSlot::emitters).
     SceneLayout layout;
     std::uint64_t offset = alignUp(sizeof(gpu::FrameConstants), kSectionAlignment);
     const auto section = [&](std::uint64_t bytes) {
@@ -607,6 +616,7 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     layout.sky = section(sizeof(gpu::SkyRecord));
     layout.particles = section(scratchParticles.size() * sizeof(gpu::ParticleRecord));
     const std::uint64_t decalsAt = section(scratchDecals.size() * sizeof(gpu::DecalRecord));
+    const std::uint64_t toonAt = section(scratchToonMaterials.size() * sizeof(gpu::ToonRecord));
     layout.size = offset;
 
     if (auto r = reserveBuffer(
@@ -717,6 +727,9 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     constants.fogG = medium.g;
     constants.cameraHeight = static_cast<float>(origin.y);
     constants.lightCount = static_cast<std::uint32_t>(lights.size());
+    constants.toonMaterials = base + toonAt;
+    constants.toonKey = *toonKey;
+    toonPass = toonInView(constants);
     constants.tlas = device->accelerationStructureIndex(slot.tlas);
     constants.tlasTransmissive = device->accelerationStructureIndex(slot.tlasTransmissive);
     constants.frameIndex = frame.frameIndex;
@@ -750,6 +763,7 @@ Result<void> Renderer::Impl::writeScene(const FrameDesc& frame, platform::Extent
     writeSection(bytes, layout.sky, std::span<const gpu::SkyRecord>(&*skyData, 1));
     writeSection(bytes, layout.particles, std::span<const gpu::ParticleRecord>(scratchParticles));
     writeSection(bytes, decalsAt, std::span<const gpu::DecalRecord>(scratchDecals));
+    writeSection(bytes, toonAt, std::span<const gpu::ToonRecord>(scratchToonMaterials));
     writeSection(device->mappedBytes(slot.instanceStaging), 0,
                  std::span<const rhi::AccelerationStructureInstance>(tlasInstances));
 

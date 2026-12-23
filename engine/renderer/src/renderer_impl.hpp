@@ -55,8 +55,15 @@ struct FrameIds {
     std::array<std::array<rg::TextureId, 3>, 2> dnScratch;
     rg::TextureId historyIn;
     rg::TextureId historyOut;
-    rg::BufferId diHistoryIn;   ///< gpu::DiHistory per pixel, previous frame.
-    rg::BufferId diHistoryOut;  ///< gpu::DiHistory per pixel, this frame.
+    rg::BufferId diHistoryIn;  ///< gpu::DiHistory per pixel, previous frame.
+    rg::BufferId diHistoryOut; ///< gpu::DiHistory per pixel, this frame.
+    /// Key light of toon surfaces (toon.cpp).
+    struct Toon {
+        rg::TextureId sample;
+        rg::TextureId historyIn;
+        rg::TextureId historyOut;
+        rg::TextureId filtered;
+    } toon;
     rg::BufferId diTiles;       ///< gpu::DiTileSample[kDiTileCount * kDiTileSize], this frame.
     rg::BufferId diReservoirs;  ///< gpu::DiReservoir per pixel: initial plus temporal.
     rg::BufferId giSamples;     ///< gpu::GiSample per cell (sparse GiRate only).
@@ -171,11 +178,13 @@ struct Renderer::Impl {
 
     HandlePool<MeshResource, MeshTag> meshes{4096};
     HandlePool<ImageResource, ImageTag> images{4096};
-    /// A material's record and its parallel extension (same index in the uploaded arrays).
+    /// A material's record and its parallel extension and toon record (same index in the uploaded
+    /// arrays).
     struct MaterialGpu {
         gpu::MaterialRecord record;
         gpu::MaterialExtension extension;
-        std::array<ImageId, 16> images; ///< Sampled images, so removeImage can refuse them.
+        gpu::ToonRecord toon;
+        std::array<ImageId, 20> images; ///< Sampled images, so removeImage can refuse them.
         MaterialDesc desc; ///< Rebuilds the record when a streamed image moves to a new slot.
     };
     HandlePool<MaterialGpu, MaterialTag> materials{4096};
@@ -232,6 +241,7 @@ struct Renderer::Impl {
     std::vector<gpu::MeshRecord> scratchMeshes;
     std::vector<gpu::MaterialRecord> scratchMaterials;
     std::vector<gpu::MaterialExtension> scratchMaterialExtensions;
+    std::vector<gpu::ToonRecord> scratchToonMaterials; ///< Empty without a toon key light.
     std::vector<gpu::LightRecord> scratchLights;
     std::vector<ResidencyState::FitItem> scratchFitItems;    ///< updateStreaming
     std::vector<ResidencyState::FitItem> scratchFitRequests; ///< updateStreaming
@@ -297,7 +307,12 @@ struct Renderer::Impl {
     HistoryBuffer translucentGain;
     std::uint32_t translucentGainCapacity = 0;
     bool translucentValid = false;
-    bool refracting = false;      ///< This frame has refracting instances (translucent_prepass).
+    bool refracting = false; ///< This frame has refracting instances (translucent_prepass).
+    /// Key-light visibility of toon surfaces (toon.cpp, Rg16Float), created by the first frame with
+    /// one; toonValid when the previous frame wrote toonHistory[historyParity].
+    std::array<HistoryTexture, 2> toonHistory{};
+    bool toonValid = false;
+    bool toonPass = false;        ///< This frame shades toon surfaces: toonInView().
     float taauMaxHistory = 16.0F; ///< max(16, phaseCount).
     gpu::Float2 jitter{};         ///< Internal pixels (gpu::FrameConstants::jitter).
     /// The previous frame's jitter and internal extent (commitHistories).
@@ -604,6 +619,17 @@ private:
     [[nodiscard]] Result<void> ensureDenoiser(platform::Extent extent);
     [[nodiscard]] Result<void> ensureTranslucentHistory(platform::Extent extent);
     void importDenoiser();
+    /// Fills scratchMeshes, indexed as the instances' mesh.
+    void gatherMeshes();
+    /// Fills scratchToonMaterials and returns the index in the uploaded lights of the frame's toon
+    /// key light. gpu::kNoToonKey, with an empty table, where toon materials stay physical.
+    [[nodiscard]] Result<std::uint32_t> gatherToon(const FrameDesc& frame);
+    /// Whether a toon-shaded instance may be on screen; after writeScene() filled the scratch
+    /// records and the camera planes.
+    [[nodiscard]] bool toonInView(const gpu::FrameConstants& constants) const;
+    [[nodiscard]] Result<void> ensureToonHistory(platform::Extent extent);
+    /// Temporal and Mean (toon.cpp): adds the key light of toon surfaces to the emission signal.
+    void declareToon(const FrameDesc& frame, bool reset);
     void declareDenoiser(bool reset);
     void declareAtrous();
     void readGuides(rg::PassBuilder& pass) const;

@@ -5,6 +5,7 @@ import "kagami/shader_lib/bindless.slang";
 import "kagami/shader_lib/scene.slang";
 import "common/geometry.slang";
 import "common/material.slang";
+import "common/toon.slang";
 import "kagami/shader_lib/passes.slang";
 
 static const float kGBufferPullback = 1e-4;
@@ -22,6 +23,7 @@ struct GBufferPixel
     // turns the view direction by up to lodOffset / distance, enough to put it below a shading
     // normal that resolve kept facing the camera, and the BSDF would then return zero (#253).
     float3 v;
+    bool toon; // The toon passes shade the key light here (docs/rendering.md §4.6).
     MaterialSample material;
 };
 
@@ -56,6 +58,8 @@ GBufferPixel loadGBuffer(FrameConstants* frame, GBufferSlots slots, uint2 pixel)
     g.material.normal = normal.xyz;
     setExtensionDefaults(g.material);
     g.material.emission = float3(0.0);
+    uint2 vis = gStorageTexturesUint[slots.visibility][pixel].xy;
+    g.toon = g.valid && toonShaded(frame, vis.x);
     if (!kExtendedMaterials || !g.valid)
     {
         return g;
@@ -63,7 +67,6 @@ GBufferPixel loadGBuffer(FrameConstants* frame, GBufferSlots slots, uint2 pixel)
     // The G-buffer carries only the core metallic-roughness inputs. A material with the M6 lobes is
     // evaluated again from the VisBuffer, as resolve did (docs/rendering.md §3.1); transmission stays
     // off, because the real-time passes shade transmissive surfaces as opaque.
-    uint2 vis = gStorageTexturesUint[slots.visibility][pixel].xy;
     if ((frame.materials[frame.instances[vis.x].material].flags & kMaterialExtension) != 0)
     {
         MaterialSample m = evaluateMaterial(frame, visBufferSurface(frame, vis, pixel), 0.0);

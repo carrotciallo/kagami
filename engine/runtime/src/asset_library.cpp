@@ -44,6 +44,18 @@ modifiedTime(const std::filesystem::path& path) {
     return renderer::AlphaMode::Opaque;
 }
 
+/// Without the textures. giEqualization waits for the ambient probe (RFC 0003 §3.5).
+[[nodiscard]] renderer::ToonDesc toonDesc(const cooked::ToonMaterial& toon) {
+    return {.shadeColor = {toon.shadeColor.x, toon.shadeColor.y, toon.shadeColor.z},
+            .shadingShift = toon.shadingShift,
+            .shadingToony = toon.shadingToony,
+            .shadingShiftTextureScale = toon.shadingShiftTextureScale,
+            .rimColor = {toon.rimColor.x, toon.rimColor.y, toon.rimColor.z},
+            .rimLightingMix = toon.rimLightingMix,
+            .rimFresnelPower = toon.rimFresnelPower,
+            .rimLift = toon.rimLift};
+}
+
 } // namespace
 
 Result<AssetLibrary> AssetLibrary::open(std::filesystem::path directory) {
@@ -161,9 +173,24 @@ const LightProfileAsset* AssetLibrary::findLightProfile(const Guid& guid) const 
 
 Result<std::vector<renderer::MaterialId>>
 AssetLibrary::uploadMaterials(renderer::Renderer& renderer,
-                              std::span<const cooked::Material> materials) {
+                              std::span<const cooked::Material> materials,
+                              std::span<const cooked::ToonMaterial> toon) {
     std::vector<renderer::MaterialId> uploaded;
     uploaded.reserve(materials.size());
+    const auto bindTextures =
+        [&](std::span<const std::pair<Guid, renderer::ImageId*>> slots) -> Result<void> {
+        for (const auto& [guid, slot] : slots) {
+            if (guid.isNull()) {
+                continue;
+            }
+            auto id = uploadImage(renderer, guid, true);
+            if (!id) {
+                return std::unexpected(id.error());
+            }
+            *slot = *id;
+        }
+        return {};
+    };
     for (const cooked::Material& material : materials) {
         renderer::MaterialDesc desc{
             .baseColorFactor = {material.baseColorFactor.x, material.baseColorFactor.y,
@@ -220,15 +247,21 @@ AssetLibrary::uploadMaterials(renderer::Renderer& renderer,
             std::pair{material.diffuseTransmissionTexture, &desc.diffuseTransmissionImage},
             std::pair{material.diffuseTransmissionColorTexture,
                       &desc.diffuseTransmissionColorImage}};
-        for (const auto& [guid, slot] : textureSlots) {
-            if (guid.isNull()) {
-                continue;
+        if (auto bound = bindTextures(textureSlots); !bound) {
+            return std::unexpected(bound.error());
+        }
+        const auto style =
+            std::ranges::find(toon, uploaded.size(), &cooked::ToonMaterial::material);
+        if (style != toon.end()) {
+            renderer::ToonDesc& t = desc.toon.emplace(toonDesc(*style));
+            if (auto bound = bindTextures(
+                    std::array{std::pair{style->shadeMultiplyTexture, &t.shadeMultiply},
+                               std::pair{style->shadingShiftTexture, &t.shadingShiftImage},
+                               std::pair{style->rimMultiplyTexture, &t.rimMultiply},
+                               std::pair{style->shadowMaskTexture, &t.shadowMask}});
+                !bound) {
+                return std::unexpected(bound.error());
             }
-            auto id = uploadImage(renderer, guid, true);
-            if (!id) {
-                return std::unexpected(id.error());
-            }
-            *slot = *id;
         }
         auto id = renderer.addMaterial(desc);
         if (!id) {
@@ -298,7 +331,7 @@ Result<Asset> AssetLibrary::upload(renderer::Renderer& renderer,
     if (!cooked) {
         return std::unexpected(cooked.error());
     }
-    auto materials = uploadMaterials(renderer, cooked->materials);
+    auto materials = uploadMaterials(renderer, cooked->materials, cooked->toon);
     if (!materials) {
         return std::unexpected(materials.error());
     }

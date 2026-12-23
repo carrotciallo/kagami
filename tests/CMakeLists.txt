@@ -485,6 +485,7 @@ if(NOT CMAKE_CROSSCOMPILING)
         renderer/renderer_cache_test.cpp
         renderer/renderer_decal_test.cpp
         renderer/renderer_subsurface_test.cpp
+        renderer/renderer_toon_test.cpp
         renderer/renderer_dispersion_test.cpp
         renderer/renderer_geometry_test.cpp
         renderer/renderer_lod_test.cpp
@@ -585,7 +586,8 @@ if(NOT CMAKE_CROSSCOMPILING)
         KAGAMI_REFERENCE_CACHE_INPUTS="${_kagami_reference_inputs}|$<TARGET_FILE:kagami::runtime>|${KAGAMI_MIRROR0_ASSET_DIR}")
     kagami_configure_target(kagami_runtime_gpu_tests)
     target_include_directories(kagami_runtime_gpu_tests PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/support" "${CMAKE_CURRENT_SOURCE_DIR}/renderer")
+        "${CMAKE_CURRENT_SOURCE_DIR}/support" "${CMAKE_CURRENT_SOURCE_DIR}/renderer"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools")
     add_dependencies(kagami_runtime_gpu_tests kagami_shaders)
     foreach(_pass IN LISTS _kagami_validation_passes)
         add_test(NAME runtime.gpu.smoke.${_pass}

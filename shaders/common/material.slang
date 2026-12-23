@@ -451,6 +451,14 @@ void writeTextureFeedback(FrameConstants* frame, uint* feedback, Surface s, uint
     feedbackTexture(feedback, m.normalTexture, s);
     feedbackTexture(feedback, m.metalRoughTexture, s);
     feedbackTexture(feedback, m.emissiveTexture, s);
+    if ((m.flags & kMaterialToon) != 0 && frame.toonKey != kNoToonKey)
+    {
+        ToonRecord t = frame.toonMaterials[s.material];
+        feedbackTexture(feedback, t.shadeMultiplyTexture, s);
+        feedbackTexture(feedback, t.shadingShiftTexture, s);
+        feedbackTexture(feedback, t.rimMultiplyTexture, s);
+        feedbackTexture(feedback, t.shadowMaskTexture, s);
+    }
     if ((m.flags & kMaterialExtension) == 0)
     {
         return;

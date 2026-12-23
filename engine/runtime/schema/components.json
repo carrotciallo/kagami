@@ -2,7 +2,7 @@
   "module": "runtime",
   "name": "components",
   "namespace": "kagami::runtime",
-  "version": 15,
+  "version": 16,
   "doc": [
     "ECS components and world resources (Charter §19). Units follow Charter §4: meters, radians,",
     "unit quaternions (x, y, z, w), photometric light intensities. Source scenes store these",
@@ -31,6 +31,11 @@
      "values": [
        {"name": "Visible", "doc": "The camera sees the emitting quad."},
        {"name": "Hidden", "doc": "The camera sees through it; reflections, indirect rays and direct lighting still do (Cycles' per-light camera ray visibility)."}
+     ]},
+    {"name": "LightResponse", "doc": "Light::response: how surfaces respond to the light.",
+     "values": [
+       {"name": "Physical", "doc": "Every material as its BSDF says."},
+       {"name": "ToonKey", "doc": "The key light of toon materials: their shading model replaces the BSDF for this light in the primary view (docs/rendering.md §4.6). Other materials see a physical light."}
      ]},
     {"name": "EnvironmentMode", "doc": "Environment::mode.",
      "values": [
@@ -107,7 +112,8 @@
       {"name": "angularRadius", "type": "float", "default": 0, "doc": "Directional and sun: angular radius of the limb-darkened disk in radians (the sun: 0.004654); 0 is a delta light."},
       {"name": "camera", "type": "CameraVisibility", "default": "Visible", "doc": "Rect: whether primary rays see its quad; other kinds ignore it."},
       {"name": "ies", "type": "guid", "doc": "Spot: manifest GUID of a cooked IES profile scaling intensity, which stays the peak candela; null is none."},
-      {"name": "gobo", "type": "guid", "doc": "Spot with outerCone below pi/2: manifest GUID of a texture projected across the outer cone; null is none."}
+      {"name": "gobo", "type": "guid", "doc": "Spot with outerCone below pi/2: manifest GUID of a texture projected across the outer cone; null is none."},
+      {"name": "response", "type": "LightResponse", "default": "Physical", "doc": "ToonKey needs a directional, sun or spot light. With several in a world, the first in entity order is the key and the others are physical."}
     ]},
     {"name": "Spin", "component": true, "doc": "Constant rotation driven by the simulation.",
      "fields": [

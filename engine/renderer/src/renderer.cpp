@@ -95,6 +95,19 @@ Result<Renderer::Impl::MaterialGpu> makeMaterial(const Renderer::Impl& impl,
         return makeError(ErrorCode::InvalidArgument,
                          "material subsurfaceRadius must be finite and non-negative");
     }
+    const ToonDesc toon = m.toon.value_or(ToonDesc{});
+    const bool finite = std::ranges::all_of(
+        std::array{toon.shadeColor[0], toon.shadeColor[1], toon.shadeColor[2], toon.shadingShift,
+                   toon.shadingToony, toon.shadingShiftTextureScale, toon.rimColor[0],
+                   toon.rimColor[1], toon.rimColor[2], toon.rimLightingMix, toon.rimFresnelPower,
+                   toon.rimLift},
+        [](float v) { return std::isfinite(v); });
+    if (!finite || toon.shadingToony < 0.0F || toon.shadingToony > 1.0F ||
+        toon.rimFresnelPower < 0.0F) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "toon parameters must be finite, shadingToony in [0, 1] and "
+                         "rimFresnelPower non-negative");
+    }
     const auto slot = [&impl](ImageId id) -> Result<std::uint32_t> {
         if (!id.isValid()) {
             return 0U;
@@ -120,7 +133,11 @@ Result<Renderer::Impl::MaterialGpu> makeMaterial(const Renderer::Impl& impl,
                             m.iridescenceImage,
                             m.iridescenceThicknessImage,
                             m.diffuseTransmissionImage,
-                            m.diffuseTransmissionColorImage};
+                            m.diffuseTransmissionColorImage,
+                            toon.shadeMultiply,
+                            toon.shadingShiftImage,
+                            toon.rimMultiply,
+                            toon.shadowMask};
     std::array<std::uint32_t, images.size()> slots{};
     for (std::size_t i = 0; i < images.size(); ++i) {
         auto bound = slot(images.at(i));
@@ -131,8 +148,8 @@ Result<Renderer::Impl::MaterialGpu> makeMaterial(const Renderer::Impl& impl,
     }
     const auto [baseColor, normal, metalRough, emissive, transmission, thickness, clearcoat,
                 clearcoatRoughness, clearcoatNormal, sheenColor, sheenRoughness, anisotropy,
-                iridescence, iridescenceThickness, diffuseTransmission, diffuseTransmissionColor] =
-        slots;
+                iridescence, iridescenceThickness, diffuseTransmission, diffuseTransmissionColor,
+                shadeMultiply, shadingShift, rimMultiply, shadowMask] = slots;
     const gpu::MaterialExtension extension{
         .specularColor = {m.specularColor[0], m.specularColor[1], m.specularColor[2]},
         .ior = m.ior,
@@ -171,8 +188,11 @@ Result<Renderer::Impl::MaterialGpu> makeMaterial(const Renderer::Impl& impl,
     const bool layered = m.clearcoat > 0.0F || m.sheenColor != std::array{0.0F, 0.0F, 0.0F} ||
                          m.anisotropyStrength > 0.0F || m.iridescence > 0.0F ||
                          m.diffuseTransmission > 0.0F;
-    const bool subsurface = m.subsurfaceRadius != std::array{0.0F, 0.0F, 0.0F} &&
-                            m.transmission <= 0.0F && m.alphaMode != AlphaMode::Blend;
+    const bool surface = m.transmission <= 0.0F && m.alphaMode != AlphaMode::Blend;
+    const bool toonShaded = m.toon.has_value() && surface;
+    // Subsurface scattering would spread the key light that the toon model shades.
+    const bool subsurface =
+        m.subsurfaceRadius != std::array{0.0F, 0.0F, 0.0F} && surface && !toonShaded;
     const bool hasExtension = m.specularColor != std::array{1.0F, 1.0F, 1.0F} || m.ior != 1.5F ||
                               m.transmission > 0.0F || m.dispersion > 0.0F || layered || subsurface;
     const auto cutoff =
@@ -181,7 +201,8 @@ Result<Renderer::Impl::MaterialGpu> makeMaterial(const Renderer::Impl& impl,
                                 (m.doubleSided ? gpu::kMaterialDoubleSided : 0U) |
                                 (hasExtension ? gpu::kMaterialExtension : 0U) |
                                 (m.transmission > 0.0F ? gpu::kMaterialTransmission : 0U) |
-                                (subsurface ? gpu::kMaterialSubsurface : 0U) | (cutoff << 16U);
+                                (subsurface ? gpu::kMaterialSubsurface : 0U) |
+                                (toonShaded ? gpu::kMaterialToon : 0U) | (cutoff << 16U);
     return Renderer::Impl::MaterialGpu{
         .record = {.baseColorFactor = {m.baseColorFactor[0], m.baseColorFactor[1],
                                        m.baseColorFactor[2], m.baseColorFactor[3]},
@@ -197,6 +218,18 @@ Result<Renderer::Impl::MaterialGpu> makeMaterial(const Renderer::Impl& impl,
                    .specular = m.specular,
                    .flags = flags},
         .extension = extension,
+        .toon = {.shadeColor = {toon.shadeColor[0], toon.shadeColor[1], toon.shadeColor[2]},
+                 .shadingShift = toon.shadingShift,
+                 .shadingToony = toon.shadingToony,
+                 .shadingShiftTextureScale = toon.shadingShiftTextureScale,
+                 .rimColor = {toon.rimColor[0], toon.rimColor[1], toon.rimColor[2]},
+                 .rimLightingMix = toon.rimLightingMix,
+                 .rimFresnelPower = toon.rimFresnelPower,
+                 .rimLift = toon.rimLift,
+                 .shadeMultiplyTexture = shadeMultiply,
+                 .shadingShiftTexture = shadingShift,
+                 .rimMultiplyTexture = rimMultiply,
+                 .shadowMaskTexture = shadowMask},
         .images = images,
         .desc = m};
 }

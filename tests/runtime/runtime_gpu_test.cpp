@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Mirror-0 room through the runtime: cooked assets, world simulation and the frame builder
 // driving the renderer offscreen under validation.
+#include "cooker_fixtures.hpp"
 #include "ies_text.hpp"
 #include "mirror0_assets.hpp"
 #include "renderer_fixtures.hpp"
@@ -304,6 +305,73 @@ TEST_CASE("a cooked scene's IES profile, gobo and particle texture reach the fra
     const std::vector<renderer::ParticleDesc> sparks = particlesAfter(1);
     CHECK(std::ranges::any_of(
         sparks, [&](const renderer::ParticleDesc& p) { return p.texture == sparkImage; }));
+    unwrap(fixture.device->waitIdle(), "waitIdle");
+}
+
+TEST_CASE("a cooked toon material answers the world's ToonKey light") {
+    const kagami::test::ScratchDir scratch("toon-assets-test");
+    const std::filesystem::path source = scratch.path() / "source";
+    const std::filesystem::path out = scratch.path() / "out";
+    const Guid model = deriveGuid(Guid{}, "toon-assets-model");
+    const Guid scene = deriveGuid(Guid{}, "toon-assets-scene");
+    std::filesystem::create_directories(source);
+    const auto write = [&source](const std::string& name, std::string_view text) {
+        unwrap(platform::writeFileAtomic(source / name, std::as_bytes(std::span(text))), "write");
+    };
+    unwrap(platform::writeFileAtomic(source / "leaf.glb",
+                                     triangleGlb(R"({"name":"Leaf","pbrMetallicRoughness":)"
+                                                 R"({"metallicFactor":0}})")),
+           "write");
+    write("leaf.glb.meta.json",
+          std::format(R"({{"guid": "{}", "toon": {{"Leaf": {{"shadeColor": [0, 0.5, 0]}}}}}})",
+                      toString(model)));
+    // The light shines along +Z onto the back of the triangle, whose front the camera sees.
+    write("scene.scene.json",
+          std::format(R"({{"schema_version": 16, )"
+                      R"("resources": {{"Camera": {{"position": [0.3, 1.6, 3]}}}}, "entities": [)"
+                      R"({{"id": 1, "components": {{"Transform": {{}}, )"
+                      R"("Model": {{"asset": "{}"}}}}}}, )"
+                      R"({{"id": 2, "components": {{"Transform": {{"rotation": [0, 1, 0, 0]}}, )"
+                      R"("Light": {{"intensity": 1000, "response": "ToonKey"}}}}}}]}})",
+                      toString(model)));
+    write("scene.scene.json.meta.json", std::format(R"({{"guid": "{}"}})", toString(scene)));
+    auto cooker = value(cooker::Cooker::open({.sourceRoot = source, .outDir = out}), "open");
+    CHECK(value(cooker.cookAll(), "cookAll").misses == 2);
+
+    RendererFixture fixture;
+    runtime::AssetLibrary assets = value(runtime::AssetLibrary::open(out), "open");
+    World world{value(World::create(value(assets.loadScene(*fixture.renderer, scene), "loadScene")),
+                      "World::create")};
+    runtime::FrameBuilder builder =
+        value(runtime::FrameBuilder::create(*fixture.renderer), "FrameBuilder");
+    const auto centerAfter = [&](std::size_t lights) {
+        unwrap(fixture.device->beginFrame(), "beginFrame");
+        renderer::FrameDesc desc = value(builder.build(world, assets, *fixture.renderer), "build");
+        CHECK(desc.lights.size() == lights);
+        CHECK(std::ranges::count_if(desc.lights, &renderer::LightDesc::toonKey) == 1);
+        desc.indirectLighting = false;
+        unwrap(fixture.renderer->renderFrame(
+                   desc, {.extent = kExtent, .readbacks = renderer::Readback::Radiance}),
+               "renderFrame");
+        const auto radiance = value(fixture.renderer->readback(), "readback").radiance;
+        const std::size_t center =
+            ((std::size_t{kExtent.height} / 2 * kExtent.width) + (kExtent.width / 2)) * 4;
+        return std::array{radiance[center], radiance[center + 1], radiance[center + 2]};
+    };
+    // Rec.709 green 0.5 in Rec.2020, times 1000 lx / pi.
+    const std::array expected{0.3293F, 0.9195F, 0.0880F};
+    const auto shaded = centerAfter(1);
+    for (std::size_t c = 0; c < 3; ++c) {
+        CHECK(shaded.at(c) == doctest::Approx(500.0F * expected.at(c) / kPi).epsilon(0.005));
+    }
+    // The first key light stays the key; the second one is physical, and here behind the surface.
+    unwrap(world.apply(runtime::SpawnEntity{
+               .name = "second",
+               .light =
+                   runtime::Light{.intensity = 500.0F, .response = runtime::LightResponse::ToonKey},
+               .transform = {.rotation = {0.0F, 1.0F, 0.0F, 0.0F}}}),
+           "apply");
+    CHECK(centerAfter(2)[1] == doctest::Approx(shaded[1]).epsilon(0.005));
     unwrap(fixture.device->waitIdle(), "waitIdle");
 }
 

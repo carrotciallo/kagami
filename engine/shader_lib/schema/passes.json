@@ -501,7 +501,7 @@
         {
           "name": "material",
           "type": "uint32",
-          "doc": "Bits 0-15 roughness (unorm16), 16-23 metallic (unorm8), bit 24 valid."
+          "doc": "Bits 0-15 roughness (unorm16), 16-23 metallic (unorm8), bit 24 valid, bit 25 toon-shaded."
         }
       ]
     },
@@ -1186,6 +1186,74 @@
           "name": "emission",
           "type": "uint32",
           "doc": "SignalSlots::emission (read, wide steps): kSignalMirrored marks."
+        }
+      ]
+    },
+    {
+      "name": "ToonParams",
+      "gpu": true,
+      "push_constant": true,
+      "doc": "Key light of toon surfaces (shaders/toon.slang, docs/rendering.md §4.6); one struct for its three passes.",
+      "fields": [
+        {
+          "name": "frame",
+          "type": "address",
+          "pointee": "FrameConstants",
+          "doc": "FrameConstants"
+        },
+        {
+          "name": "gbuffer",
+          "type": "GBufferSlots"
+        },
+        {
+          "name": "surfaces",
+          "type": "address",
+          "pointee": "DiHistory",
+          "doc": "DiHistory[extent.x * extent.y], previous frame: the surfaces the history was written for (temporal)."
+        },
+        {
+          "name": "motion",
+          "type": "uint32",
+          "doc": "Rg32Float, pixels."
+        },
+        {
+          "name": "guide",
+          "type": "uint32",
+          "doc": "R32Uint: the previous frame's instance ids (temporal, unless mean)."
+        },
+        {
+          "name": "sample",
+          "type": "uint32",
+          "doc": "R16Float: this frame's key-light visibility sample, negative off toon surfaces."
+        },
+        {
+          "name": "historyIn",
+          "type": "uint32",
+          "doc": "Rg16Float: visibility, history length."
+        },
+        {
+          "name": "historyOut",
+          "type": "uint32"
+        },
+        {
+          "name": "filtered",
+          "type": "uint32",
+          "doc": "Rg16Float: accumulated visibility and its standard error, negative off toon surfaces."
+        },
+        {
+          "name": "emission",
+          "type": "uint32",
+          "doc": "SignalSlots::emission: toon_shade adds the exposed toon radiance."
+        },
+        {
+          "name": "reset",
+          "type": "uint32",
+          "doc": "1 when there is no usable history."
+        },
+        {
+          "name": "mean",
+          "type": "uint32",
+          "doc": "1 in Mean frames: an unclamped, unfiltered 1/N mean of a static view."
         }
       ]
     },

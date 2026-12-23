@@ -307,6 +307,11 @@ Result<void> Renderer::Impl::prepareFrameHistories(const FrameDesc& frame) {
             return r;
         }
     }
+    if (toonPass) {
+        if (auto r = ensureToonHistory(allocExtent); !r) {
+            return r;
+        }
+    }
     if (!rrRequested) {
         rrActive = false;
         return {};

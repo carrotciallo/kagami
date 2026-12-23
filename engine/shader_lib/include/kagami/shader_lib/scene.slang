@@ -25,6 +25,8 @@ static const uint kMaterialDoubleSided = 1u << 2;
 static const uint kMaterialExtension = 1u << 3;
 static const uint kMaterialTransmission = 1u << 4;
 static const uint kMaterialSubsurface = 1u << 5;
+static const uint kMaterialToon = 1u << 6;
+static const uint kNoToonKey = 4294967295u;
 static const uint kTlasMaskOpaque = 1u << 0;
 static const uint kTlasMaskTransmissive = 1u << 1;
 static const uint kTlasMaskAlphaBlend = 1u << 2;
@@ -182,6 +184,22 @@ struct MaterialExtension
     float3 subsurfaceRadius;
 };
 
+struct ToonRecord
+{
+    float3 shadeColor;
+    float shadingShift;
+    float shadingToony;
+    float shadingShiftTextureScale;
+    float3 rimColor;
+    float rimLightingMix;
+    float rimFresnelPower;
+    float rimLift;
+    uint shadeMultiplyTexture;
+    uint shadingShiftTexture;
+    uint rimMultiplyTexture;
+    uint shadowMaskTexture;
+};
+
 struct LightRecord
 {
     float3 position;
@@ -278,6 +296,7 @@ struct FrameConstants
     MeshRecord* meshes;
     MaterialRecord* materials;
     MaterialExtension* materialExtensions;
+    ToonRecord* toonMaterials;
     float* bsdfLuts;
     LightRecord* lights;
     TaskItem* tasks;
@@ -291,6 +310,7 @@ struct FrameConstants
     float exposureRatio;
     uint2 extent;
     uint lightCount;
+    uint toonKey;
     uint decalCount;
     uint tlas;
     uint tlasTransmissive;
@@ -304,7 +324,6 @@ struct FrameConstants
     float skyProbability;
     float finiteProbability;
     float3 prevOriginDelta;
-    uint padding;
     CacheSlot* radianceCache;
     uint* lightMix;
     int cacheCellX;

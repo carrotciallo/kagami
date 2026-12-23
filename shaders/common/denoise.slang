@@ -75,6 +75,7 @@ struct DnTaps
     uint2 pixel[4];
     float weight[4];
     uint count;
+    float coverage; // Bilinear weight of the valid taps before renormalization.
 };
 
 DnTaps historyTaps(FrameConstants* frame, DiHistory* surfaces, uint guide, DnSurface current, float2 prevPixel)
@@ -103,6 +104,7 @@ DnTaps historyTaps(FrameConstants* frame, DiHistory* surfaces, uint guide, DnSur
         total += w;
         ++t.count;
     }
+    t.coverage = total;
     for (uint i = 0; i < 4; ++i)
     {
         t.weight[i] = total > 0.0 ? t.weight[i] / total : 0.0;
