@@ -9,7 +9,8 @@
 //   sources come out: towards the camera (albedo times the phase-weighted radiance, exposed),
 //   which the camera column integrates, and the luminance bands 0 and 1 of albedo times the NEE
 //   light and of albedo times the indirect light, which turn it towards other directions
-//   (common/fog.slang fogSourceToward: GI, specular and multiple-scattering lookups). Points
+//   (common/fog.slang fogSourceToward: GI, specular and multiple-scattering lookups). Outside the
+//   volume those lookups read the radiance cache's fog cells, which the indirect rays train. Points
 //   behind their pixel's surface in its slice, or inside solids, move in front of them. All
 //   blend into the history reprojected from the cell center, with weight 4 / (n + 3)
 //   over its first frames, then kFogHistoryAlpha; points outside the previous frustum or range
@@ -36,6 +37,7 @@ import "common/fog.slang";
 import "common/geometry.slang";
 import "common/lights.slang";
 import "common/path.slang";
+import "common/radiance_cache.slang";
 import "common/random.slang";
 import "common/sampling.slang";
 import "common/signals.slang";
@@ -142,17 +144,45 @@ float farthestSurface(uint2 column, uint2 grid)
     return farthest;
 }
 
+// A direction out of a scattering event on a ray along `direction`: half the samples follow the
+// phase function, half are uniform, which keeps the weights of both the light scattered on along
+// the ray and its average over directions within 2 (one-sample MIS).
+float3 sampleScatter(FrameConstants* frame, float3 direction, inout Random random, out float phase, out float pdf)
+{
+    float2 u = random.next2();
+    float3 l = random.next() < 0.5 ? sampleHg(frame.fogG, direction, u) : sampleHg(0.0, direction, u);
+    phase = hgPhase(frame.fogG, dot(direction, l));
+    pdf = 0.5 * phase + 0.5 / (4.0 * kPi);
+    return l;
+}
+
+// The first scattering event of a fog ray outside the froxel volume: what the radiance cache's fog
+// cell there takes from the path.
+struct FogCellSample
+{
+    bool valid;
+    float3 position;
+    float3 nee; // The NEE light, scattered evenly, and the direction it came from.
+    float3 neeFrom;
+    float3 restWeight; // Of the light that arrives along `restFrom`, scattered evenly.
+    float3 restFrom;
+    float3 radiance;   // The path's radiance and throughput right after the event.
+    float3 throughput;
+};
+
 // The light that reaches `p` along the ray `direction`, by free flight through the fog. A surface
 // returns its NEE and indirect radiance, a miss the sky NEE left out. A scattering event past the
-// first `events` ends in the previous frame's source there (outside the volume, its nearest
-// froxel), so multiple scattering builds up over frames. Earlier ones take an NEE sample and
-// scatter on, as a volume with little history does not hold that light yet.
+// first `events` ends in the previous frame's source there, so multiple scattering builds up over
+// frames. Earlier ones take an NEE sample and scatter on, as a volume with little history does not
+// hold that light yet. So does the first one outside the volume, which trains the radiance cache's
+// fog cell there; later ones end in their cell, or without one in the volume's nearest froxel.
 float3 indirectLight(FrameConstants* frame, float3 p, float3 direction, uint events, inout Random random)
 {
     float3 radiance = float3(0.0);
     float3 throughput = float3(1.0);
+    FogCellSample cell = {};
     [loop]
-    for (uint i = 0; i <= events; ++i)
+    for (uint i = 0; i <= events + 1; ++i)
     {
         PathVertex x;
         bool found = traceVertex(frame, p, direction, kFogTextureLod, kRayMaskAll, x);
@@ -162,32 +192,62 @@ float3 indirectLight(FrameConstants* frame, float3 p, float3 direction, uint eve
             float3 light = found ? vertexDirect(frame, x, random) +
                                        vertexIndirect(frame, x, kFogTextureLod, 0.0, random)
                                  : missRadiance(frame, direction);
-            return radiance + throughput * light;
+            radiance += throughput * light;
+            break;
         }
         p += direction * scatter;
-        if (i < events)
+        float3 uvw;
+        bool inside = previousFroxel(frame, p, uvw);
+        bool trains = !inside && !cell.valid;
+        if (i >= events && !trains)
         {
-            throughput *= frame.fogAlbedo;
-            if (directLightingOn(frame))
+            float3 source = float3(0.0);
+            if ((inside || !fogCellToward(frame, p, direction, source)) && gParams.historyValid != 0)
             {
-                uint kind;
-                LightSample ls = sampleEmitters(frame, p, float3(random.next(), random.next2()), kind);
-                float3 light = ls.valid ? ls.value * shadowTransmittance(frame, p, ls.direction, ls.distance)
-                                        : float3(0.0);
-                radiance += throughput * hgPhase(frame.fogG, dot(direction, ls.direction)) * light;
+                float4 camera;
+                float4 nee;
+                float4 indirect;
+                previousSource(uvw, camera, nee, indirect);
+                source = fogSourceToward(frame.fogG, camera.rgb, nee, indirect, direction) / frame.exposure;
             }
-            direction = sampleHg(frame.fogG, direction, random.next2());
+            radiance += throughput * source;
+            break;
+        }
+        float3 light = float3(0.0); // NEE, times the albedo.
+        float3 lightFrom = float3(0.0);
+        if (directLightingOn(frame))
+        {
+            uint kind;
+            LightSample ls = sampleEmitters(frame, p, float3(random.next(), random.next2()), kind);
+            if (ls.valid)
+            {
+                light = frame.fogAlbedo * ls.value * shadowTransmittance(frame, p, ls.direction, ls.distance);
+                lightFrom = ls.direction;
+            }
+        }
+        radiance += throughput * hgPhase(frame.fogG, dot(direction, lightFrom)) * light;
+        float phase;
+        float pdf;
+        direction = sampleScatter(frame, direction, random, phase, pdf);
+        throughput *= frame.fogAlbedo * (phase / pdf);
+        if (trains)
+        {
+            cell.valid = true;
+            cell.position = p;
+            cell.nee = light / (4.0 * kPi);
+            cell.neeFrom = lightFrom;
+            cell.restWeight = frame.fogAlbedo / (4.0 * kPi * pdf);
+            cell.restFrom = direction;
+            cell.radiance = radiance;
+            cell.throughput = throughput;
         }
     }
-    if (gParams.historyValid != 0)
+    if (cell.valid)
     {
-        float3 uvw;
-        previousFroxel(frame, p, uvw);
-        float4 camera;
-        float4 nee;
-        float4 indirect;
-        previousSource(uvw, camera, nee, indirect);
-        radiance += throughput * fogSourceToward(frame.fogG, camera.rgb, nee, indirect, direction) / frame.exposure;
+        // A channel without throughput gathered nothing either.
+        float3 rest = cell.restWeight * (radiance - cell.radiance) / max(cell.throughput, 1e-20);
+        cacheFogDeposit(frame, gParams.cacheStaging, frame.exposure, cell.position, cell.nee, cell.neeFrom, rest,
+                        cell.restFrom);
     }
     return radiance;
 }
@@ -294,12 +354,9 @@ void fogInjectMain(uint3 id : SV_DispatchThreadID)
     }
     if ((frame.flags & kFrameIndirectLighting) != 0)
     {
-        // Half the rays follow the phase towards the camera, half are uniform, which keeps the
-        // weights of both the camera source and the bands within 2 (one-sample MIS).
-        float2 ul = random.next2();
-        float3 l = random.next() < 0.5 ? sampleHg(frame.fogG, direction, ul) : sampleHg(0.0, direction, ul);
-        float phase = hgPhase(frame.fogG, dot(direction, l));
-        float pdf = 0.5 * phase + 0.5 / (4.0 * kPi);
+        float phase;
+        float pdf;
+        float3 l = sampleScatter(frame, direction, random, phase, pdf);
         uint events = frames <= kFogColdFrames ? kFogColdEvents : 0;
         events = gParams.historyValid != 0 ? events : kFogFirstEvents;
         float3 incident = indirectLight(frame, p, l, events, random);

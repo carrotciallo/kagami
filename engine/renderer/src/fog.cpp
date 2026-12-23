@@ -132,7 +132,8 @@ void Renderer::Impl::declareFog() {
                                .sourceDirection = 0,
                                .historyDirection = 0,
                                .sourceIndirect = 0,
-                               .historyIndirect = 0});
+                               .historyIndirect = 0,
+                               .cacheStaging = 0});
             c.commands().dispatch(fog.extent.width, fog.extent.height, 1);
         });
     tilesPass.read(ids.scene, rg::Access::StorageRead, kCompute);
@@ -154,7 +155,8 @@ void Renderer::Impl::declareFog() {
                 .sourceDirection = storageSlot(c, ids.fogSourceDirection),
                 .historyDirection = c.device().sampledIndex(c.texture(ids.fogHistoryDirection)),
                 .sourceIndirect = storageSlot(c, ids.fogSourceIndirect),
-                .historyIndirect = c.device().sampledIndex(c.texture(ids.fogHistoryIndirect))});
+                .historyIndirect = c.device().sampledIndex(c.texture(ids.fogHistoryIndirect)),
+                .cacheStaging = device->bufferAddress(c.buffer(ids.cacheStaging))});
             c.commands().dispatch(groupsX, groupsY, gpu::kFroxelDepth);
         });
     inject.read(ids.scene, rg::Access::StorageRead, kCompute);
@@ -163,7 +165,9 @@ void Renderer::Impl::declareFog() {
     inject.read(ids.depth, rg::Access::SampledRead, kCompute);
     inject.read(ids.tlas, rg::Access::AccelerationStructureRead, kCompute);
     inject.read(ids.tlasTransmissive, rg::Access::AccelerationStructureRead, kCompute);
-    inject.read(ids.radianceCache, rg::Access::StorageRead, kCompute);
+    // Trains the cache's fog cells.
+    ids.radianceCache = inject.write(ids.radianceCache, rg::Access::StorageWrite, kCompute);
+    ids.cacheStaging = inject.write(ids.cacheStaging, rg::Access::StorageWrite, kCompute);
     readSky(inject);
     if (fog.sourceWritten[fog.parity]) {
         inject.read(ids.fogHistory, rg::Access::SampledRead, kCompute);
@@ -189,7 +193,8 @@ void Renderer::Impl::declareFog() {
                                .sourceDirection = 0,
                                .historyDirection = 0,
                                .sourceIndirect = 0,
-                               .historyIndirect = 0});
+                               .historyIndirect = 0,
+                               .cacheStaging = 0});
             c.commands().dispatch(groupsX, groupsY, 1);
         });
     integrate.read(ids.scene, rg::Access::StorageRead, kCompute);

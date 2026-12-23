@@ -449,6 +449,7 @@ struct FogParams
     uint historyDirection;
     uint sourceIndirect;
     uint historyIndirect;
+    CacheStaging* cacheStaging;
 };
 
 struct SkyParams

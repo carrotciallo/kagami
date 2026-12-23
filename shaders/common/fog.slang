@@ -7,6 +7,7 @@
 import "kagami/shader_lib/scene.slang";
 import "kagami/shader_lib/bindless.slang";
 import "common/color.slang";
+import "common/radiance_cache.slang";
 import "common/sampling.slang";
 
 static const float kNoScatter = 3.0e38;
@@ -182,16 +183,42 @@ float3 fogSourceToward(float g, float3 camera, float4 nee, float4 indirect, floa
     return l > 0.0 ? camera * ((fogRestToward(g, indirect, u) + fogNeeToward(g, nee, u)) / l) : float3(0.0);
 }
 
-// The source of the froxel volumes `source`, `nee` and `indirect`
-// at the camera-relative point q towards ray direction `u`.
-float3 sampleFogSource(FrameConstants* frame, uint source, uint nee, uint indirect, float3 q, float3 u)
+// The light (nits) that leaves the radiance cache's fog cell at `q` back along a ray of direction
+// `u`, by the lobe of fogRestToward; false without a cell.
+bool fogCellToward(FrameConstants* frame, float3 q, float3 u, out float3 radiance)
 {
+    float4 bands;
+    if (!cacheFogLookup(frame, q, radiance, bands))
+    {
+        return false;
+    }
+    radiance *= bands.w > 0.0 ? fogRestToward(frame.fogG, bands, u) / bands.w : 0.0;
+    return true;
+}
+
+// Whether the froxel volume covers the camera-relative point q.
+bool insideFroxels(FrameConstants* frame, float3 q)
+{
+    float4 clip = mul(frame.viewProjection, float4(q, 1.0));
+    return clip.w > 0.0 && all(abs(clip.xy) <= clip.w) && length(q) <= kFroxelRange;
+}
+
+// The source (nits) at the camera-relative point q towards ray direction `u`: that of the froxel
+// volumes `source`, `nee` and `indirect`, pre-exposed with `exposure`, or outside them the radiance
+// cache's fog cell. A point without a cell takes the volume's edge.
+float3 sampleFogSource(FrameConstants* frame, uint source, uint nee, uint indirect, float exposure, float3 q, float3 u)
+{
+    float3 cell;
+    if (!insideFroxels(frame, q) && fogCellToward(frame, q, u, cell))
+    {
+        return cell;
+    }
     SamplerState s = gSamplers[NonUniformResourceIndex(frame.fogSampler)];
     float3 uvw = froxelUvw(frame, q);
     float3 camera = gSampledTextures3D[NonUniformResourceIndex(source)].SampleLevel(s, uvw, 0.0).rgb;
     float4 n = gSampledTextures3D[NonUniformResourceIndex(nee)].SampleLevel(s, uvw, 0.0);
     float4 i = gSampledTextures3D[NonUniformResourceIndex(indirect)].SampleLevel(s, uvw, 0.0);
-    return fogSourceToward(frame.fogG, camera, n, i, u);
+    return fogSourceToward(frame.fogG, camera, n, i, u) / exposure;
 }
 
 // Froxel volume coordinates of the camera-relative point q, clamped to the grid; a point behind
@@ -218,8 +245,8 @@ float3 fogAlongIn(FrameConstants* frame, uint source, uint nee, uint indirect, f
         return radiance * transmittance;
     }
     float flight = min(fogFreeFlight(frame, origin, direction, at * (1.0 - transmittance)), distance);
-    float3 inScattered = sampleFogSource(frame, source, nee, indirect, origin + direction * flight, direction);
-    return radiance * transmittance + inScattered * (1.0 - transmittance) / exposure;
+    float3 inScattered = sampleFogSource(frame, source, nee, indirect, exposure, origin + direction * flight, direction);
+    return radiance * transmittance + inScattered * (1.0 - transmittance);
 }
 
 // fogAlongIn with this frame's froxel volume when it is up.
