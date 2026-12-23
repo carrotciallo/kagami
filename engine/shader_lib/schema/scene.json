@@ -229,7 +229,11 @@
       {"name": "secondaryShift", "type": "float"},
       {"name": "secondaryExponent", "type": "float"},
       {"name": "specularStrength", "type": "float", "doc": "Scale of the specular response to the key light, >= 0; not used by Hair."},
-      {"name": "specularToony", "type": "float", "doc": "Hardness of the edge of the specular highlight, [0, 1]; 0 is the physical one."}
+      {"name": "specularToony", "type": "float", "doc": "Hardness of the edge of the specular highlight, [0, 1]; 0 is the physical one."},
+      {"name": "outlineWidth", "type": "float", "doc": "Width of the lines on the edges towards what lies behind, in pixels of a 1080-line image, [0, 4]; 0 is none."},
+      {"name": "outlineColor", "type": "float3", "doc": "Factor of the surface's own color on a line; 0 is black."},
+      {"name": "depthRimWidth", "type": "float", "doc": "Width of the lit rim on edges on the side of the key light, in pixels of a 1080-line image, [0, 16]; 0 is none."},
+      {"name": "depthRimColor", "type": "float3", "doc": "Color of that rim."}
     ]},
     {"name": "LightRecord", "gpu": true, "stride": 96, "fields": [
       {"name": "position", "type": "float3", "doc": "Camera-relative: spot position, rect center."},

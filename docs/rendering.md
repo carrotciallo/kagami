@@ -795,8 +795,30 @@ it; Hair has highlights of its own.
 - `specularToony` hardens the edge of the base lobe. With `d` the GGX distribution relative to its
   peak, the lobe is scaled by `ramp(d) / d`, a ramp from `toony / 2` to `1 − toony / 2`: the peak keeps
   its height and the slope becomes an edge at half of it.
-- The pass normalizes the G-buffer normal first. An f16 normal is up to 5e-4 too long or short, which
-  moves the peak of a polished lobe by tens of percent from pixel to pixel.
+
+**Outlines and the depth rim** (`shaders/common/toon_edges.slang`, `ToonDesc::outline` and `depthRim`)
+are lines on the edges of a surface, found in the distances around a pixel. Both lie on the nearer
+surface, inside its silhouette. There the G-buffer has the material that colors the line, its motion
+and its depth, so TAAU antialiases it, and motion blur, depth of field, fog and translucent surfaces
+in front treat it like the surface. A pass after TAAU would have to reconstruct all of that. Widths are
+in pixels of a 1080-line image.
+- *Outline*: the surface behind must be farther by more than 20 units per unit across the image, or
+  the limb of every smooth shape would be a line several pixels wide. A sample `k` pixels from the
+  nearest such surface covers `saturate(width + 1 − k)`, which gives the line its width, also below one
+  pixel. The line multiplies the albedos that remodulate the denoised light, the emission and the key
+  light by its color. Where more than half of the neighborhood lies behind, on thin strands, it fades.
+  Only distances count: a character has many instances and parts whose borders are no edges, and
+  creases get no line.
+- *Depth rim*: light of the key light, `depthRimColor / π · irradiance · min(painted shadow, shadow)`,
+  where a step of the width towards the light, on the screen, meets a surface 0.1 to 0.2 m farther. The
+  step is scaled by the sine of the angle between the light and the view. The four texels around its
+  end are blended. The outline is drawn over the rim.
+- `toon_shade` reads the distances once per 8×8 group, as far as the widest outline in it needs. On an
+  RX 7900 XT at 1080p, a ball that fills the height of the image costs 0.07 ms more with an outline of
+  1.5, 0.10 ms with a rim of 4 added, and 0.16 ms at the largest widths of 4 and 16.
+- TAAU narrows whatever is bright in front of black. At render scale 0.5 a rim of 4 output pixels loses
+  up to a quarter of its width there; outlines stay within 16 %, except that a line of half an
+  output pixel is up to a quarter thinner.
 
 **Instance frame**: Face and Hair also read the axes of the character, which are those of its model
 in glTF's convention: the face looks along +Z, +Y is up and +X is the character's left. They come

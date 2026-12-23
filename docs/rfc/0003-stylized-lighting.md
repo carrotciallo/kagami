@@ -1,6 +1,6 @@
 # RFC 0003 — Stylized Lighting on the Ray-Traced Path
 
-Status: Accepted, revised 2026-12-13 (D2 changed after the reference study, §7) · S1, S2 and S2b
+Status: Accepted, revised 2026-12-13 (D2 changed after the reference study, §7) · S1, S2, S2b and S5
 implemented 2026-12-23 ([rendering.md §4.6](../rendering.md#46-key-light-of-toon-surfaces))
 
 The owner asked whether a ray-traced engine can carry a strong art style, anime (cel-shaded)
@@ -207,6 +207,14 @@ by the VisBuffer instance id and material flag (no stencil needed):
   dilation radius grows with the width. Outlines stop at translucent fronts by depth. HD-2D sprite
   rules of Charter §14.2 still apply.
 
+*As built in S5 (2026-12-23):* there is no pass of its own. `toon_shade` finds both lines at the
+internal resolution, before the denoiser's compose, and puts them on the nearer surface, inside its
+silhouette. The surface's motion and depth are then the line's, so TAAU, motion blur, depth of field, fog
+and translucent fronts need no extra rule, and there is nothing to de-jitter. Outlines come from depth
+alone: instance ids and normals would draw a line around every part of a character. Creases, and
+a minimum width of one internal pixel, are left out. Widths are in pixels of a 1080-line image. The
+rim is an addition to the N·V rim, which stays for the MToon import.
+
 ### 3.7 Gates
 
 Physical scenes (no toon material, no group lights) keep every existing gate and golden unchanged;
@@ -241,7 +249,7 @@ D-a/D-b, T):
 | S2b (done) | Specular response to the key light; gates 1, 3 and 4 for it | S1 | Small |
 | S3 | Light groups and linking in both paths, fill and rim responses; gate 6 | D3 | Medium–large |
 | S4 | Character ambient probe; Skin model; MToon import | S1 | Medium |
-| S5 | Depth rim and outlines; gate 7 | S1 | Small–medium |
+| S5 (done) | Depth rim and outlines; gate 7 | S1 | Small–medium |
 | S6 | Caster exclusion design and implementation | S3 | Medium |
 | S7 | Brows and lashes through the hair (§3.3) | S2 | Small–medium |
 

@@ -95,17 +95,22 @@ struct ToonModelWriter {
 } // namespace
 
 Result<gpu::ToonRecord> toonRecord(const ToonDesc& toon) {
-    const auto unit = [](float v) { return v >= 0.0F && v <= 1.0F; }; // False for NaN.
+    const auto within = [](float v, float most) { return v >= 0.0F && v <= most; }; // Not NaN.
+    const auto unit = [&](float v) { return within(v, 1.0F); };
     if (!allFinite({toon.shadeColor[0], toon.shadeColor[1], toon.shadeColor[2], toon.shadingShift,
                     toon.shadingShiftTextureScale, toon.rimColor[0], toon.rimColor[1],
                     toon.rimColor[2], toon.rimLightingMix, toon.rimFresnelPower, toon.rimLift,
-                    toon.specularStrength}) ||
+                    toon.specularStrength, toon.outline.color[0], toon.outline.color[1],
+                    toon.outline.color[2], toon.depthRim.color[0], toon.depthRim.color[1],
+                    toon.depthRim.color[2]}) ||
         !unit(toon.shadingToony) || !unit(toon.shadowStrength) || !unit(toon.specularToony) ||
-        toon.rimFresnelPower < 0.0F || toon.specularStrength < 0.0F) {
+        toon.rimFresnelPower < 0.0F || toon.specularStrength < 0.0F ||
+        !within(toon.outline.width, 4.0F) || !within(toon.depthRim.width, 16.0F)) {
         return makeError(ErrorCode::InvalidArgument,
                          "toon parameters must be finite, shadingToony, shadowStrength and "
                          "specularToony in [0, 1], rimFresnelPower and specularStrength "
-                         "non-negative");
+                         "non-negative, the outline's width in [0, 4] and the depth rim's in "
+                         "[0, 16]");
     }
     gpu::ToonRecord record{.shadowStrength = toon.shadowStrength,
                            .shadeColor = float3(toon.shadeColor),
@@ -117,7 +122,11 @@ Result<gpu::ToonRecord> toonRecord(const ToonDesc& toon) {
                            .rimFresnelPower = toon.rimFresnelPower,
                            .rimLift = toon.rimLift,
                            .specularStrength = toon.specularStrength,
-                           .specularToony = toon.specularToony};
+                           .specularToony = toon.specularToony,
+                           .outlineWidth = toon.outline.width,
+                           .outlineColor = float3(toon.outline.color),
+                           .depthRimWidth = toon.depthRim.width,
+                           .depthRimColor = float3(toon.depthRim.color)};
     return std::visit(ToonModelWriter{record}, toon.model).transform([&] { return record; });
 }
 
@@ -246,12 +255,17 @@ void Renderer::Impl::declareToon(const FrameDesc& frame, bool reset) {
                     gpu::ToonParams{.frame = frameAddress,
                                     .gbuffer = gbufferSlots(c),
                                     .filtered = storageSlot(c, ids.toon.filtered),
-                                    .emission = storageSlot(c, ids.signals[4])});
+                                    .emission = storageSlot(c, ids.signals[4]),
+                                    .diffuseAlbedo = storageSlot(c, ids.signals[2]),
+                                    .specularAlbedo = storageSlot(c, ids.signals[3])});
                 c.commands().dispatch(groups[0], groups[1], 1);
             });
         readShading(pass);
         pass.read(t.filtered, rg::Access::StorageRead, kCompute);
-        ids.signals[4] = pass.write(ids.signals[4], rg::Access::StorageWrite, kCompute);
+        for (const std::size_t signal : {2U, 3U, 4U}) {
+            ids.signals.at(signal) =
+                pass.write(ids.signals.at(signal), rg::Access::StorageWrite, kCompute);
+        }
     }
     graph.exportTexture(t.historyIn, kComputeRead);
     graph.exportTexture(t.historyOut, kComputeRead);

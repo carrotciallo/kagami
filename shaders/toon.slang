@@ -22,6 +22,7 @@ import "common/random.slang";
 import "common/sampling.slang";
 import "common/signals.slang";
 import "common/toon.slang";
+import "common/toon_edges.slang";
 import "common/trace.slang";
 
 [[vk::push_constant]] ConstantBuffer<ToonParams> gToon;
@@ -412,20 +413,26 @@ float3 shadeToon(FrameConstants* frame, ToonRecord t, ToonInputs i, Surface s, T
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void toonShadeMain(uint3 id : SV_DispatchThreadID)
+void toonShadeMain(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint index : SV_GroupIndex)
 {
     ToonParams p = gToon;
     FrameConstants* frame = p.frame;
-    if (any(id.xy >= frame.extent) || gStorageTextures[p.filtered][id.xy].y < 0.0)
+    bool toon = all(id.xy < frame.extent) && gStorageTextures[p.filtered][id.xy].y >= 0.0;
+    uint2 vis = uint2(0);
+    Surface s = {};
+    float outlineWidth = 0.0;
+    if (toon)
+    {
+        vis = gStorageTexturesUint[p.gbuffer.visibility][id.xy].xy;
+        s = visBufferSurface(frame, vis, id.xy);
+        outlineWidth = linesToPixels(frame, frame.toonMaterials[s.material].outlineWidth);
+    }
+    loadOutlineWindow(frame, p.gbuffer.position, group.xy, index, outlineWidth);
+    if (!toon)
     {
         return;
     }
     GBufferPixel g = loadGBuffer(frame, p.gbuffer, id.xy);
-    // The length of the stored f16 normal is off by up to 5e-4, which a narrow GGX lobe turns into
-    // noise: its peak depends on 1 - (n.h)^2 at the scale of alpha^2.
-    g.material.normal = normalize(g.material.normal);
-    uint2 vis = gStorageTexturesUint[p.gbuffer.visibility][id.xy].xy;
-    Surface s = visBufferSurface(frame, vis, id.xy);
     ToonRecord t = frame.toonMaterials[s.material];
     uint sampler = frame.materials[s.material].sampler;
     ToonKey key = toonKeyAt(frame.lights[frame.toonKey], g.position);
@@ -462,7 +469,18 @@ void toonShadeMain(uint3 id : SV_DispatchThreadID)
 
     float3 irradiance = key.irradiance * fogTransmittance(frame, g.position, key.direction, key.distance);
     ToonFrame axes = toonFrame(frame.instances[vis.x]);
-    float3 radiance = shadeToon(frame, t, i, s, axes) * irradiance * frame.exposure;
+    // An outline is drawn over the rim and darkens all other light of the surface, and only that: the
+    // fog and what blends over the surface come later.
+    float line = outlineCoverage(frame, id.xy, outlineWidth);
+    float3 outline = lerp(float3(1.0), max(rec709ToRec2020(t.outlineColor), float3(0.0)), line);
+    float depthRim = depthRimCoverage(frame, p.gbuffer.position, id.xy, t.depthRimWidth, i.v, i.l) * (1.0 - line);
+    float3 reflected = shadeToon(frame, t, i, s, axes) +
+                       max(rec709ToRec2020(t.depthRimColor), float3(0.0)) *
+                           (depthRim * min(i.shadowMask, i.visibility) / kPi);
+    float3 radiance = reflected * irradiance * frame.exposure;
+    gStorageTextures[p.diffuseAlbedo][id.xy].rgb *= outline;
+    gStorageTextures[p.specularAlbedo][id.xy].rgb *= outline;
     float4 emission = gStorageTextures[p.emission][id.xy];
-    gStorageTextures[p.emission][id.xy] = float4(min(emission.rgb + radiance, float3(kMaxSignal)), emission.a);
+    gStorageTextures[p.emission][id.xy] =
+        float4(min((emission.rgb + radiance) * outline, float3(kMaxSignal)), emission.a);
 }

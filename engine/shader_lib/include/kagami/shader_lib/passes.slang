@@ -341,6 +341,8 @@ struct ToonParams
     uint historyOut;
     uint filtered;
     uint emission;
+    uint diffuseAlbedo;
+    uint specularAlbedo;
     uint reset;
     uint mean;
     uint padding;

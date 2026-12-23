@@ -25,7 +25,7 @@
 namespace kagami::runtime::cooked {
 
 /// Schema version for runtime records.
-inline constexpr std::uint32_t kSchemaVersion = 9U;
+inline constexpr std::uint32_t kSchemaVersion = 10U;
 
 /// 'KMNF'.
 inline constexpr std::uint32_t kManifestMagic = 1179536715U;
@@ -535,11 +535,15 @@ struct ToonMaterial {
     float secondaryExponent{40.0F}; ///< Hair: as primaryExponent.
     float specularStrength{1.0F}; ///< Scale of the specular response to the key light, >= 0; not used by Hair.
     float specularToony{0.0F}; ///< Hardness of the edge of the specular highlight, [0, 1]; 0 is the physical one.
+    float outlineWidth{0.0F}; ///< Width of the lines on the edges towards what lies behind, in pixels of a 1080-line image, [0, 4]; 0 is none.
+    Vec3 outlineColor{Vec3{0.0F, 0.0F, 0.0F}}; ///< Factor of the surface's own color on a line; 0 is black.
+    float depthRimWidth{0.0F}; ///< Width of the lit rim on edges on the side of the key light, in pixels of a 1080-line image, [0, 16]; 0 is none.
+    Vec3 depthRimColor{Vec3{1.0F, 1.0F, 1.0F}}; ///< Color of that rim.
     std::uint32_t padding2{};
 };
 
 static_assert(std::is_trivially_copyable_v<ToonMaterial> && std::is_standard_layout_v<ToonMaterial>);
-static_assert(sizeof(ToonMaterial) == 224 && alignof(ToonMaterial) == 8);
+static_assert(sizeof(ToonMaterial) == 256 && alignof(ToonMaterial) == 8);
 static_assert(offsetof(ToonMaterial, material) == 0);
 static_assert(offsetof(ToonMaterial, model) == 4);
 static_assert(offsetof(ToonMaterial, shadeColor) == 8);
@@ -569,7 +573,11 @@ static_assert(offsetof(ToonMaterial, secondaryShift) == 204);
 static_assert(offsetof(ToonMaterial, secondaryExponent) == 208);
 static_assert(offsetof(ToonMaterial, specularStrength) == 212);
 static_assert(offsetof(ToonMaterial, specularToony) == 216);
-static_assert(offsetof(ToonMaterial, padding2) == 220);
+static_assert(offsetof(ToonMaterial, outlineWidth) == 220);
+static_assert(offsetof(ToonMaterial, outlineColor) == 224);
+static_assert(offsetof(ToonMaterial, depthRimWidth) == 236);
+static_assert(offsetof(ToonMaterial, depthRimColor) == 240);
+static_assert(offsetof(ToonMaterial, padding2) == 252);
 
 inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const ToonMaterial& value) {
     out.u32(value.material);
@@ -599,6 +607,10 @@ inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const Too
     out.f32(value.secondaryExponent);
     out.f32(value.specularStrength);
     out.f32(value.specularToony);
+    out.f32(value.outlineWidth);
+    out.f32(value.outlineColor.x); out.f32(value.outlineColor.y); out.f32(value.outlineColor.z);
+    out.f32(value.depthRimWidth);
+    out.f32(value.depthRimColor.x); out.f32(value.depthRimColor.y); out.f32(value.depthRimColor.z);
 }
 
 inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] ToonMaterial& value) {
@@ -629,6 +641,10 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] ToonMateria
     value.secondaryExponent = in.f32();
     value.specularStrength = in.f32();
     value.specularToony = in.f32();
+    value.outlineWidth = in.f32();
+    value.outlineColor.x = in.f32(); value.outlineColor.y = in.f32(); value.outlineColor.z = in.f32();
+    value.depthRimWidth = in.f32();
+    value.depthRimColor.x = in.f32(); value.depthRimColor.y = in.f32(); value.depthRimColor.z = in.f32();
 }
 
 /// One mesh of a .kmodel with its material.
@@ -891,7 +907,7 @@ inline constexpr std::array<reflect::FieldInfo, 49> kMaterialFields{{
 }};
 inline constexpr reflect::TypeInfo kMaterialInfo{.name = "Material", .size = 448, .alignment = 8, .fields = kMaterialFields};
 
-inline constexpr std::array<reflect::FieldInfo, 30> kToonMaterialFields{{
+inline constexpr std::array<reflect::FieldInfo, 34> kToonMaterialFields{{
     {.name = "material", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},
     {.name = "model", .kind = reflect::FieldKind::Enum, .offset = 4, .size = 4, .count = 0, .enumInfo = &kToonModelEnum},
     {.name = "shadeColor", .kind = reflect::FieldKind::Float3, .offset = 8, .size = 12, .count = 0},
@@ -921,9 +937,13 @@ inline constexpr std::array<reflect::FieldInfo, 30> kToonMaterialFields{{
     {.name = "secondaryExponent", .kind = reflect::FieldKind::Float, .offset = 208, .size = 4, .count = 0},
     {.name = "specularStrength", .kind = reflect::FieldKind::Float, .offset = 212, .size = 4, .count = 0},
     {.name = "specularToony", .kind = reflect::FieldKind::Float, .offset = 216, .size = 4, .count = 0},
-    {.name = "padding2", .kind = reflect::FieldKind::Padding, .offset = 220, .size = 4, .count = 0},
+    {.name = "outlineWidth", .kind = reflect::FieldKind::Float, .offset = 220, .size = 4, .count = 0},
+    {.name = "outlineColor", .kind = reflect::FieldKind::Float3, .offset = 224, .size = 12, .count = 0},
+    {.name = "depthRimWidth", .kind = reflect::FieldKind::Float, .offset = 236, .size = 4, .count = 0},
+    {.name = "depthRimColor", .kind = reflect::FieldKind::Float3, .offset = 240, .size = 12, .count = 0},
+    {.name = "padding2", .kind = reflect::FieldKind::Padding, .offset = 252, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kToonMaterialInfo{.name = "ToonMaterial", .size = 224, .alignment = 8, .fields = kToonMaterialFields};
+inline constexpr reflect::TypeInfo kToonMaterialInfo{.name = "ToonMaterial", .size = 256, .alignment = 8, .fields = kToonMaterialFields};
 
 inline constexpr std::array<reflect::FieldInfo, 3> kPartFields{{
     {.name = "mesh", .kind = reflect::FieldKind::Guid, .offset = 0, .size = 16, .count = 0},

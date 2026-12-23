@@ -2,7 +2,7 @@
   "module": "runtime",
   "name": "cooked",
   "namespace": "kagami::runtime::cooked",
-  "version": 9,
+  "version": 10,
   "doc": [
     "Fixed-size records of the cooked asset formats (docs/data_model.md §4). Files are",
     "little-endian: a FileHeader, then format-specific records written with the generated",
@@ -178,7 +178,11 @@
       {"name": "secondaryShift", "type": "float", "default": -0.1, "doc": "Hair: as primaryShift."},
       {"name": "secondaryExponent", "type": "float", "default": 40, "doc": "Hair: as primaryExponent."},
       {"name": "specularStrength", "type": "float", "default": 1, "doc": "Scale of the specular response to the key light, >= 0; not used by Hair."},
-      {"name": "specularToony", "type": "float", "default": 0, "doc": "Hardness of the edge of the specular highlight, [0, 1]; 0 is the physical one."}
+      {"name": "specularToony", "type": "float", "default": 0, "doc": "Hardness of the edge of the specular highlight, [0, 1]; 0 is the physical one."},
+      {"name": "outlineWidth", "type": "float", "default": 0, "doc": "Width of the lines on the edges towards what lies behind, in pixels of a 1080-line image, [0, 4]; 0 is none."},
+      {"name": "outlineColor", "type": "float3", "default": [0, 0, 0], "doc": "Factor of the surface's own color on a line; 0 is black."},
+      {"name": "depthRimWidth", "type": "float", "default": 0, "doc": "Width of the lit rim on edges on the side of the key light, in pixels of a 1080-line image, [0, 16]; 0 is none."},
+      {"name": "depthRimColor", "type": "float3", "default": [1, 1, 1], "doc": "Color of that rim."}
     ]},
     {"name": "Part", "doc": "One mesh of a .kmodel with its material.",
      "fields": [

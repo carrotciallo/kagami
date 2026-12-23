@@ -173,6 +173,9 @@ TEST_CASE("toon materials reject a negative specular strength and a hardness abo
     CHECK(accepted({.specularStrength = 2.0F, .specularToony = 1.0F}));
     CHECK_FALSE(accepted({.specularStrength = -1.0F}));
     CHECK_FALSE(accepted({.specularToony = 1.5F}));
+    CHECK(accepted({.outline = {.width = 4.0F}, .depthRim = {.width = 16.0F}}));
+    CHECK_FALSE(accepted({.outline = {.width = 4.5F}}));
+    CHECK_FALSE(accepted({.depthRim = {.width = -1.0F}}));
 }
 
 } // namespace kagami::test
