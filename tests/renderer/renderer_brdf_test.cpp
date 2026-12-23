@@ -5,6 +5,7 @@
 
 #include "ldr_flip_rgba.hpp"
 #include "renderer_fixtures.hpp"
+#include "toon_fixtures.hpp"
 
 #include <doctest/doctest.h>
 
@@ -320,6 +321,26 @@ TEST_CASE("Normal map tilted away from a grazing camera shades with the facet (#
                         << realtime[tile]);
         CHECK(realtime[tile] >= 0.8 * reference[tile]);
         CHECK(realtime[tile] <= 1.25 * reference[tile]);
+    }
+}
+
+TEST_CASE("a narrow highlight of a delta light matches the reference in every pixel") {
+    const ToonScene s;
+    std::array lights{keyLight(normalize(Vec3{0.5F, 0.6F, 0.7F}))};
+    lights[0].toonKey = false;
+    for (const float roughness : {0.2F, 0.3F, 0.5F}) {
+        const std::array instances{
+            s.ball({.baseColorFactor = {0.8F, 0.8F, 0.8F, 1.0F}, .roughness = roughness})};
+        const auto reference = s.render(s.frame(instances, lights, Accumulation::Converge), 256);
+        double peak = 0.0;
+        for (std::size_t i = 0; i < std::size_t{reference.width} * reference.height; ++i) {
+            peak = std::max(peak, luminanceAt(reference, i));
+        }
+        const Difference d = compare(s.render(s.frame(instances, lights, Accumulation::Mean), 4),
+                                     reference, peak, insideBall);
+        CAPTURE(roughness);
+        MESSAGE("roughness ", roughness, ": rms ", d.rms, ", worst ", d.worst, " of the peak");
+        CHECK(d.worst < 0.08);
     }
 }
 

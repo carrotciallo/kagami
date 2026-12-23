@@ -55,7 +55,9 @@ GBufferPixel loadGBuffer(FrameConstants* frame, GBufferSlots slots, uint2 pixel)
     g.material.specular = albedo.w;
     g.material.metallic = geometric.w;
     g.material.roughness = normal.w;
-    g.material.normal = normal.xyz;
+    // The stored f16 normal is up to 5e-4 too long or short. A narrow GGX lobe turns that into noise:
+    // its peak depends on 1 - (n.h)^2 at the scale of alpha^2.
+    g.material.normal = g.valid ? normalize(normal.xyz) : float3(0.0);
     setExtensionDefaults(g.material);
     g.material.emission = float3(0.0);
     uint2 vis = gStorageTexturesUint[slots.visibility][pixel].xy;
