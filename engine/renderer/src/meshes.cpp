@@ -246,6 +246,42 @@ struct Bounds {
 /// The mesh buffer's contents that addMesh holds: a streamed mesh's fine parts are missing.
 using SectionData = std::array<std::span<const std::byte>, kMeshSections>;
 
+/// The records addMesh derives from the cluster LODs; `coarse` only with a fine page.
+struct LodTables {
+    std::vector<gpu::LodLevel> levels;
+    CoarseTables coarse;
+    std::vector<gpu::LodLevel> coarseLevels;
+};
+
+[[nodiscard]] LodTables lodTables(const MeshData& data, const Vec3& center) {
+    LodTables tables{.levels = lodLevels(data.levelBegin, data.clusterLods)};
+    if (data.finePage) {
+        tables.coarse = coarseTables(data, center);
+        tables.coarseLevels = lodLevels(data.levelBegin, tables.coarse.clusters);
+    }
+    return tables;
+}
+
+[[nodiscard]] SectionData sectionData(const MeshData& data, const LodTables& tables) {
+    using enum MeshSection;
+    SectionData contents{};
+    if (data.influences.empty()) { // else the skin pass writes the vertices that shaders read
+        contents.at(indexOf(Vertices)) = std::as_bytes(data.vertices);
+    }
+    contents.at(indexOf(Indices)) = std::as_bytes(data.indices);
+    contents.at(indexOf(Meshlets)) = std::as_bytes(data.meshlets);
+    contents.at(indexOf(MeshletVertices)) = std::as_bytes(data.meshletVertices);
+    contents.at(indexOf(MeshletTriangles)) = std::as_bytes(data.meshletTriangles);
+    contents.at(indexOf(ClusterLods)) = std::as_bytes(data.clusterLods);
+    contents.at(indexOf(LodLevels)) = std::as_bytes(std::span(tables.levels));
+    for (std::size_t j = 0; j < data.blasLods.size(); ++j) {
+        contents.at(indexOf(BlasLod1) + j) = std::as_bytes(data.blasLods[j].indices);
+    }
+    contents.at(indexOf(CoarseClusterLods)) = std::as_bytes(std::span(tables.coarse.clusters));
+    contents.at(indexOf(CoarseLodLevels)) = std::as_bytes(std::span(tables.coarseLevels));
+    return contents;
+}
+
 } // namespace
 
 MeshPlacement placeMesh(const MeshResource& mesh, bool fine) {
@@ -295,8 +331,13 @@ void bindMesh(const rhi::Device& device, MeshResource& mesh, const MeshPlacement
 
 namespace {
 
-/// BlasLevel::bytes of every BLAS LOD with its page resident, and the build scratch they need.
-[[nodiscard]] Result<void> sizeBlas(Renderer::Impl& r, MeshResource& mesh) {
+/// Sets BlasLevel::bytes of every BLAS LOD with its page resident and the build scratch they need,
+/// and creates the finest resident one, which always exists: the TLAS residency falls back to it.
+/// The instances of a skinned mesh have their own instead.
+[[nodiscard]] Result<void> initBlas(Renderer::Impl& r, MeshResource& mesh) {
+    if (mesh.skin) {
+        return {};
+    }
     using enum MeshSection;
     constexpr std::array kLists{Indices, BlasLod1, BlasLod2, BlasLod3};
     const auto total = [&mesh](MeshSection s) {
@@ -317,13 +358,34 @@ namespace {
         mesh.blas.at(j).buildBytes = sizes->storage;
         r.blasScratch.need = std::max(r.blasScratch.need, sizes->buildScratch);
     }
-    return {};
+    return r.createBlas(mesh, mesh.finestBlas());
+}
+
+/// Adds the bytes of the fine page to the sections of `mesh`, whose coarse ones are set.
+void addFinePage(MeshResource& mesh, const FinePage& fine, const CoarseTables& coarse) {
+    using enum MeshSection;
+    const auto add = [&mesh](MeshSection section, std::uint64_t bytes) {
+        mesh.sections.at(indexOf(section)).fine = bytes;
+        return bytes;
+    };
+    constexpr std::uint64_t kIndex = sizeof(std::uint32_t);
+    std::uint64_t page = add(Vertices, fine.vertices * std::uint64_t{sizeof(gpu::MeshVertex)});
+    page += add(MeshletVertices, fine.meshletVertices * kIndex);
+    page += add(MeshletTriangles, fine.meshletTriangles * kIndex);
+    page += add(Indices, fine.indices * kIndex);
+    page += add(BlasLod1, fine.blasLod1Indices * kIndex);
+    mesh.paging = MeshPaging{.pageBytes = page,
+                             .coarseBytes = placeMesh(mesh, false).size,
+                             .fullBytes = placeMesh(mesh, true).size,
+                             .maxFineParentError = coarse.maxFineParentError,
+                             .fineRadius = coarse.fineRadius,
+                             .coarseLevel0 = coarse.level0,
+                             .uploadPending = true};
 }
 
 } // namespace
 
 Result<MeshId> Renderer::Impl::addMesh(const MeshData& data) {
-    using enum MeshSection;
     if (auto valid = validate(data); !valid) {
         return std::unexpected(valid.error());
     }
@@ -344,50 +406,31 @@ Result<MeshId> Renderer::Impl::addMesh(const MeshData& data) {
     mesh.level0Meshlets = data.clusterLods.empty() ? mesh.meshletCount : data.levelBegin[1];
     mesh.blasLodCount = static_cast<std::uint32_t>(data.blasLods.size() + 1);
 
-    const std::vector<gpu::LodLevel> levels = lodLevels(data.levelBegin, data.clusterLods);
-    CoarseTables coarse;
-    std::vector<gpu::LodLevel> coarseLevels;
-    if (data.finePage) {
-        coarse = coarseTables(data, bounds.center);
-        coarseLevels = lodLevels(data.levelBegin, coarse.clusters);
-    }
-    SectionData contents{};
-    contents.at(indexOf(Vertices)) = std::as_bytes(data.vertices);
-    contents.at(indexOf(Indices)) = std::as_bytes(data.indices);
-    contents.at(indexOf(Meshlets)) = std::as_bytes(data.meshlets);
-    contents.at(indexOf(MeshletVertices)) = std::as_bytes(data.meshletVertices);
-    contents.at(indexOf(MeshletTriangles)) = std::as_bytes(data.meshletTriangles);
-    contents.at(indexOf(ClusterLods)) = std::as_bytes(data.clusterLods);
-    contents.at(indexOf(LodLevels)) = std::as_bytes(std::span(levels));
-    for (std::size_t j = 0; j < data.blasLods.size(); ++j) {
-        contents.at(indexOf(BlasLod1) + j) = std::as_bytes(data.blasLods[j].indices);
-    }
-    contents.at(indexOf(CoarseClusterLods)) = std::as_bytes(std::span(coarse.clusters));
-    contents.at(indexOf(CoarseLodLevels)) = std::as_bytes(std::span(coarseLevels));
+    const LodTables tables = lodTables(data, bounds.center);
+    const SectionData contents = sectionData(data, tables);
     for (std::size_t i = 0; i < kMeshSections; ++i) {
         mesh.sections.at(i).coarse = contents.at(i).size();
     }
     if (data.finePage) {
-        const FinePage& fine = *data.finePage;
-        const auto add = [&mesh](MeshSection section, std::uint64_t bytes) {
-            mesh.sections.at(indexOf(section)).fine = bytes;
-            return bytes;
-        };
-        constexpr std::uint64_t kIndex = sizeof(std::uint32_t);
-        std::uint64_t page = add(Vertices, fine.vertices * std::uint64_t{sizeof(gpu::MeshVertex)});
-        page += add(MeshletVertices, fine.meshletVertices * kIndex);
-        page += add(MeshletTriangles, fine.meshletTriangles * kIndex);
-        page += add(Indices, fine.indices * kIndex);
-        page += add(BlasLod1, fine.blasLod1Indices * kIndex);
-        mesh.paging = MeshPaging{.pageBytes = page,
-                                 .coarseBytes = placeMesh(mesh, false).size,
-                                 .fullBytes = placeMesh(mesh, true).size,
-                                 .maxFineParentError = coarse.maxFineParentError,
-                                 .fineRadius = coarse.fineRadius,
-                                 .coarseLevel0 = coarse.level0,
-                                 .uploadPending = true};
+        addFinePage(mesh, *data.finePage, tables.coarse);
     }
 
+    PendingBuffer skin;
+    if (!data.influences.empty()) {
+        auto added = addSkin(data, mesh);
+        if (!added) {
+            return std::unexpected(added.error());
+        }
+        skin = std::move(*added);
+    }
+    rhi::BufferHandle target;
+    rhi::BufferHandle staging;
+    const auto fail = [&](Error error) -> Result<MeshId> {
+        for (const rhi::BufferHandle b : {staging, target, skin.staging, skin.target}) {
+            device->destroyBuffer(b);
+        }
+        return std::unexpected(std::move(error));
+    };
     const MeshPlacement at = placeMesh(mesh, false);
     auto buffer = device->createBuffer(rhi::BufferDesc{
         .size = at.size,
@@ -398,15 +441,16 @@ Result<MeshId> Renderer::Impl::addMesh(const MeshData& data) {
         .category = rhi::MemoryCategory::Geometry,
         .debugName = mesh.name});
     if (!buffer) {
-        return std::unexpected(buffer.error());
+        return fail(buffer.error());
     }
-    mesh.buffer = *buffer;
-    auto staging = createStaging(at.size, "mesh_staging");
-    if (!staging) {
-        device->destroyBuffer(mesh.buffer);
-        return std::unexpected(staging.error());
+    target = *buffer;
+    mesh.buffer = target;
+    auto created = createStaging(at.size, "mesh_staging");
+    if (!created) {
+        return fail(created.error());
     }
-    const std::span<std::byte> mapped = device->mappedBytes(*staging);
+    staging = *created;
+    const std::span<std::byte> mapped = device->mappedBytes(staging);
     for (std::size_t i = 0; i < kMeshSections; ++i) {
         // Absent sections are empty (null data).
         std::ranges::copy(contents.at(i), mapped.subspan(at.offsets.at(i)).begin());
@@ -417,7 +461,7 @@ Result<MeshId> Renderer::Impl::addMesh(const MeshData& data) {
                         .triangleCount = mesh.triangleCount,
                         .boundsCenter = {bounds.center.x, bounds.center.y, bounds.center.z},
                         .boundsRadius = bounds.radius,
-                        .lodLevelCount = static_cast<std::uint32_t>(levels.size()),
+                        .lodLevelCount = static_cast<std::uint32_t>(tables.levels.size()),
                         .lodRadius = lodRadius(data.clusterLods, bounds.center)};
     // docs/geometry.md §3.2: LOD0 is exact; coarser LODs never report a smaller error, which the
     // TLAS residency's coarsest-passing search relies on.
@@ -428,34 +472,29 @@ Result<MeshId> Renderer::Impl::addMesh(const MeshData& data) {
         mesh.blas.at(j + 1).error = error;
     }
     bindMesh(*device, mesh, at, false);
-    if (auto sized = sizeBlas(*this, mesh); !sized) {
-        device->destroyBuffer(*staging);
-        device->destroyBuffer(mesh.buffer);
-        return std::unexpected(sized.error());
+    if (auto blas = initBlas(*this, mesh); !blas) {
+        return fail(blas.error());
     }
-    // The finest resident BLAS always exists: the TLAS residency falls back to it.
     const std::uint32_t lod = mesh.finestBlas();
-    if (auto blas = createBlas(mesh, lod); !blas) {
-        device->destroyBuffer(*staging);
-        device->destroyBuffer(mesh.buffer);
-        return std::unexpected(blas.error());
-    }
+    const bool skinned = mesh.skin.has_value();
     const rhi::AccelerationStructureHandle blas = mesh.blas.at(lod).handle;
-    const rhi::BufferHandle target = mesh.buffer;
     auto id = meshes.emplace(std::move(mesh));
     if (!id) {
         device->destroyAccelerationStructure(blas);
-        device->destroyBuffer(*staging);
-        device->destroyBuffer(target);
-        return std::unexpected(id.error());
+        return fail(id.error());
     }
     meshOrder.push_back(*id);
-    pendingBlas.push_back(BlasRef{.mesh = *id, .lod = lod});
     pendingBuffers.push_back(
-        PendingBuffer{.staging = *staging,
+        PendingBuffer{.staging = staging,
                       .target = target,
-                      .regions = {PendingBuffer::Region{.from = *staging, .size = at.size}},
+                      .regions = {PendingBuffer::Region{.from = staging, .size = at.size}},
                       .mesh = *id});
+    if (skinned) {
+        skin.mesh = *id;
+        pendingBuffers.push_back(std::move(skin));
+    } else {
+        pendingBlas.push_back(BlasRef{.mesh = *id, .lod = lod});
+    }
     return *id;
 }
 

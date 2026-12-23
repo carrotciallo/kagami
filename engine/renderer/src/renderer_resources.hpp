@@ -4,6 +4,7 @@
 // GPU resources and per-frame-slot buffers of kagami::renderer::Renderer::Impl
 // (renderer_impl.hpp), shared by its translation units.
 
+#include <kagami/render_graph/render_graph.hpp>
 #include <kagami/renderer/renderer.hpp>
 #include <kagami/rhi/device.hpp>
 #include <kagami/shader_lib/scene.hpp>
@@ -116,6 +117,60 @@ struct MeshPaging {
     bool uploadPending = false; ///< The mesh buffer is a target of Impl::pendingBuffers.
 };
 
+/// A BLAS of one skinned instance in one frame slot (skinning.cpp, docs/animation.md §4.4).
+struct PosedBlas {
+    rhi::AccelerationStructureHandle handle;
+    bool built = false;
+    std::uint32_t refits = 0; ///< Since the last build.
+};
+
+/// What a skinned mesh adds (skinning.cpp). Its MeshResource::buffer has no vertices: shaders read
+/// those that the skin pass writes.
+struct SkinResource {
+    /// Bind-pose vertices, influences and the LOD0 list; owned by the async compute queue.
+    rhi::BufferHandle buffer;
+    std::uint64_t influencesAt = 0; ///< Byte offsets in it.
+    std::uint64_t indicesAt = 0;
+    std::uint32_t vertexCount = 0;
+    bool uploadPending = true; ///< `buffer` is a target of Impl::pendingBuffers.
+    rg::BufferId graphId;      ///< This frame's, when it is used or uploaded.
+    /// Bind-pose box around the vertices that each joint moves; lo > hi for a joint without any.
+    struct JointBox {
+        Vec3 lo;
+        Vec3 hi;
+    };
+    std::vector<JointBox> joints;
+    /// Per frame slot, by the order of the mesh's instances in the frame. They share a topology, so
+    /// any of the structures can be refit to any instance.
+    std::array<std::vector<PosedBlas>, rhi::kFramesInFlight> blas;
+    std::uint32_t posed = 0; ///< Instances of this frame.
+};
+
+/// One skinned instance of the frame being declared.
+struct PosedInstance {
+    MeshId mesh;
+    std::uint32_t blas = 0; ///< SkinResource::blas entry in the frame's slot.
+    std::uint32_t pose = 0;
+    std::uint32_t record = 0;      ///< Its MeshRecord in Renderer::Impl::scratchMeshes.
+    std::uint32_t firstVertex = 0; ///< In the slot's PosedVertices.
+    gpu::DeviceAddress palette = 0;
+    gpu::DeviceAddress previousPalette = 0;
+    bool rebuild = false; ///< Else a refit.
+    rg::AccelerationStructureId graphId;
+};
+
+/// Per frame slot: what the skin pass reads and writes, for all skinned instances of a frame.
+struct PosedVertices {
+    rhi::BufferHandle palettes; ///< Host-written: the current, then the previous one of each pose.
+    std::uint64_t palettesCapacity = 0;
+    /// gpu::MeshVertex[vertexCount], then the previous positions.
+    rhi::BufferHandle vertices;
+    std::uint64_t verticesCapacity = 0;
+    /// The BLAS input: a copy of the positions that never leaves the async compute queue.
+    rhi::BufferHandle positions;
+    std::uint64_t positionsCapacity = 0;
+};
+
 /// A mesh: one device buffer holding vertices, indices, meshlet data and BLAS LOD index lists
 /// (MeshSection), plus a BLAS per LOD.
 struct MeshResource {
@@ -130,6 +185,7 @@ struct MeshResource {
     };
     std::array<SectionBytes, kMeshSections> sections{};
     std::optional<MeshPaging> paging; ///< Meshes added with MeshData::finePage.
+    std::optional<SkinResource> skin; ///< Meshes added with MeshData::influences: no own BLAS.
     std::uint32_t level0Meshlets = 0; ///< Of the whole mesh.
     std::uint32_t meshletCount = 0;
     std::uint32_t triangleCount = 0;
@@ -255,8 +311,18 @@ struct ImageResource {
     return columns * rows * rhi::bytesPerTexel(image.format);
 }
 
+/// SkinResource::buffer between frames.
+inline constexpr rg::ResourceState kSkinSource{.access = rg::Access::StorageRead,
+                                               .stages = rg::ShaderStages::Compute,
+                                               .queue = rhi::QueueType::AsyncCompute};
+
 /// A buffer waiting for the next frame's upload pass.
 struct PendingBuffer {
+    enum class Kind : std::uint8_t {
+        Mesh, ///< MeshResource::buffer: also a BLAS build input.
+        Skin, ///< SkinResource::buffer: goes to the async compute queue.
+        EmitterTable,
+    };
     struct Region {
         rhi::BufferHandle from; ///< `staging` or `source`.
         std::uint64_t offset = 0;
@@ -268,9 +334,9 @@ struct PendingBuffer {
     /// The mesh buffer `target` replaces (docs/geometry.md §6.2), destroyed after the copy.
     rhi::BufferHandle source;
     std::vector<Region> regions;
-    MeshId mesh; ///< Of a mesh buffer; invalid otherwise.
-    bool blasInput = true;
-    bool copied = false; ///< flushUploads() ran the copies; publish remains.
+    MeshId mesh; ///< Of a mesh or skin buffer; invalid otherwise.
+    Kind kind = Kind::Mesh;
+    bool copied = false; ///< flushUploads() ran the copies; publish remains. Not for skins.
 };
 
 struct PendingImage {
@@ -427,6 +493,7 @@ struct FrameSlot {
     bool cullStatsWritten = false;
     rhi::BufferHandle readback; ///< Radiance, display, motion, visibility, depth, pick.
     std::uint64_t readbackCapacity = 0;
+    PosedVertices posed;
 };
 
 /// A VisBuffer instance's visibility words (docs/geometry.md §4.2): `base` holds the instance

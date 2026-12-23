@@ -26,6 +26,7 @@ struct LightingPipelines {
 struct Pipelines {
     rhi::PipelineHandle visbuffer;
     rhi::PipelineHandle visbufferMasked; ///< Alpha-cutout instances (docs/rendering.md §8.2).
+    rhi::PipelineHandle skin;            ///< GPU skinning (docs/animation.md §4.1).
     rhi::PipelineHandle instanceCull;    ///< Task list and indirect counts (docs/geometry.md §4.1).
     rhi::PipelineHandle hizTiles;        ///< Hi-Z levels 0 to 5 (docs/geometry.md §4.2).
     rhi::PipelineHandle hizTop;          ///< Hi-Z levels 6 and up.
@@ -89,9 +90,10 @@ struct Pipelines {
     rhi::PipelineHandle motionBlur;
     rhi::PipelineHandle motionResolve;
 
-    [[nodiscard]] std::array<rhi::PipelineHandle, 75> all() const {
+    [[nodiscard]] std::array<rhi::PipelineHandle, 76> all() const {
         return {visbuffer,
                 visbufferMasked,
+                skin,
                 instanceCull,
                 hizTiles,
                 hizTop,

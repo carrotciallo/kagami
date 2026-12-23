@@ -96,6 +96,32 @@ static_assert(offsetof(VisBufferParams, padding1) == 28);
 static_assert(offsetof(VisBufferParams, occlusion) == 32);
 static_assert(sizeof(VisBufferParams) <= kPushConstantSize);
 
+/// skin (skin.slang): one dispatch per skinned instance (docs/animation.md §4.1).
+struct SkinParams {
+    DeviceAddress vertices; ///< MeshVertex[vertexCount] in the bind pose.
+    DeviceAddress influences; ///< SkinInfluence[vertexCount]
+    DeviceAddress palette; ///< This frame's skin matrices, three rows (float3x4) per joint.
+    DeviceAddress previousPalette; ///< The previous frame's.
+    DeviceAddress posed; ///< Out: MeshVertex[vertexCount], what MeshRecord::vertices of the instance addresses.
+    DeviceAddress previousPositions; ///< Out: MeshRecord::prevPositions.
+    DeviceAddress positions; ///< Out: a copy of the posed positions, the BLAS input.
+    std::uint32_t vertexCount;
+    std::uint32_t padding;
+};
+
+static_assert(kIsGpuPod<SkinParams>);
+static_assert(sizeof(SkinParams) == 64 && alignof(SkinParams) == 8);
+static_assert(offsetof(SkinParams, vertices) == 0);
+static_assert(offsetof(SkinParams, influences) == 8);
+static_assert(offsetof(SkinParams, palette) == 16);
+static_assert(offsetof(SkinParams, previousPalette) == 24);
+static_assert(offsetof(SkinParams, posed) == 32);
+static_assert(offsetof(SkinParams, previousPositions) == 40);
+static_assert(offsetof(SkinParams, positions) == 48);
+static_assert(offsetof(SkinParams, vertexCount) == 56);
+static_assert(offsetof(SkinParams, padding) == 60);
+static_assert(sizeof(SkinParams) <= kPushConstantSize);
+
 struct InstanceCullParams {
     DeviceAddress frame; ///< FrameConstants
     DeviceAddress items; ///< CullItem[itemCount]
@@ -1078,6 +1104,19 @@ inline constexpr std::array<reflect::FieldInfo, 7> kVisBufferParamsFields{{
 }};
 inline constexpr reflect::TypeInfo kVisBufferParamsInfo{.name = "VisBufferParams", .size = 64, .alignment = 8, .fields = kVisBufferParamsFields};
 
+inline constexpr std::array<reflect::FieldInfo, 9> kSkinParamsFields{{
+    {.name = "vertices", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
+    {.name = "influences", .kind = reflect::FieldKind::Address, .offset = 8, .size = 8, .count = 0},
+    {.name = "palette", .kind = reflect::FieldKind::Address, .offset = 16, .size = 8, .count = 0},
+    {.name = "previousPalette", .kind = reflect::FieldKind::Address, .offset = 24, .size = 8, .count = 0},
+    {.name = "posed", .kind = reflect::FieldKind::Address, .offset = 32, .size = 8, .count = 0},
+    {.name = "previousPositions", .kind = reflect::FieldKind::Address, .offset = 40, .size = 8, .count = 0},
+    {.name = "positions", .kind = reflect::FieldKind::Address, .offset = 48, .size = 8, .count = 0},
+    {.name = "vertexCount", .kind = reflect::FieldKind::UInt32, .offset = 56, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 60, .size = 4, .count = 0},
+}};
+inline constexpr reflect::TypeInfo kSkinParamsInfo{.name = "SkinParams", .size = 64, .alignment = 8, .fields = kSkinParamsFields};
+
 inline constexpr std::array<reflect::FieldInfo, 8> kInstanceCullParamsFields{{
     {.name = "frame", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
     {.name = "items", .kind = reflect::FieldKind::Address, .offset = 8, .size = 8, .count = 0},
@@ -1577,9 +1616,10 @@ inline constexpr std::array<reflect::FieldInfo, 4> kExposureParamsFields{{
 inline constexpr reflect::TypeInfo kExposureParamsInfo{.name = "ExposureParams", .size = 24, .alignment = 8, .fields = kExposureParamsFields};
 
 /// Every struct of engine/shader_lib/schema/passes.json, in declaration order.
-inline constexpr std::array<const reflect::TypeInfo*, 49> kPassesTypes{{
+inline constexpr std::array<const reflect::TypeInfo*, 50> kPassesTypes{{
     &kOcclusionParamsInfo,
     &kVisBufferParamsInfo,
+    &kSkinParamsInfo,
     &kInstanceCullParamsInfo,
     &kHizParamsInfo,
     &kGBufferSlotsInfo,

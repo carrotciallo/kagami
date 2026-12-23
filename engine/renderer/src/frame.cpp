@@ -72,8 +72,7 @@ rg::TextureId Renderer::Impl::createNativeTarget(rhi::Format format, rhi::Textur
                                                 .debugName = name});
 }
 
-void Renderer::Impl::declareTlas(std::span<const rg::AccelerationStructureId> blas,
-                                 const FrameSlot& slot) {
+void Renderer::Impl::declareTlas(const FrameSlot& slot) {
     // docs/prototype.md §5.4: instances go up on the logical transfer queue and the TLAS is
     // rebuilt on async compute; the graph derives ownership transfers and cross-queue waits.
     ids.scene = graph.importBuffer(slot.scene, rg::ImportDesc{.name = "scene"});
@@ -121,7 +120,7 @@ void Renderer::Impl::declareTlas(std::span<const rg::AccelerationStructureId> bl
                     sizeof(rhi::AccelerationStructureInstance),
                 transmissiveInstances, rhi::BuildMode::Build, c.buffer(transmissiveScratch), 0);
         });
-    for (const rg::AccelerationStructureId id : blas) {
+    for (const rg::AccelerationStructureId id : scratchBlas) {
         pass.read(id, rg::Access::AccelerationStructureBuildRead);
         graph.exportAccelerationStructure(
             id, rg::ResourceState{.access = rg::Access::AccelerationStructureBuildRead,
@@ -399,6 +398,7 @@ Result<void> Renderer::Impl::renderFrame(const FrameDesc& frame, const FrameTarg
     }
     releaseUploads(); // resident now; destroy waits for this frame's work
     commitBlas();
+    commitPoses(slotIndex);
     slots[slotIndex].cullStatsWritten = true;
     occlusion.cleared = occlusion.cleared || occlusion.active;
     commitHistories(frame.accumulation);
@@ -433,11 +433,13 @@ Result<void> Renderer::Impl::drawFrame(const FrameDesc& frame, const FrameTarget
 
     graph.reset();
     ids = {};
-    const auto blas = declareUploads();
-    if (!blas) {
-        return std::unexpected(blas.error());
+    if (auto r = declareUploads(); !r) {
+        return r;
     }
-    declareTlas(*blas, slot);
+    if (auto r = declareSkinning(slot, slotIndex); !r) {
+        return r;
+    }
+    declareTlas(slot);
     declareInstanceCull(slot);
     declareTextureFeedback();
     declareGeometry(has(target.readbacks, Readback::Depth));

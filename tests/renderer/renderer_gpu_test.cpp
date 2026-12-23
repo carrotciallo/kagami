@@ -197,6 +197,38 @@ TEST_CASE("failed readback growth preserves the last submitted pixels" *
     CHECK(recovered.display == initial.display);
 }
 
+TEST_CASE("meshes that outgrow the staging budget all arrive" * doctest::test_suite("gpu-smoke")) {
+    // A mesh takes about 1.5 MiB of staging, so adding them flushes earlier ones, with no texture
+    // or BLAS build in the flushed graph.
+    const auto show = [](std::uint64_t stagingBudget) {
+        auto budgets = rhi::kDefaultMemoryBudgets;
+        budgets.at(static_cast<std::size_t>(rhi::MemoryCategory::Staging)) = stagingBudget;
+        const RendererFixture f({.memoryBudgets = budgets});
+        const auto camera = cameraAt({0.0, 0.0, 3.5});
+        const MeshBuffers sphere = makeSphere(96, 192);
+        const renderer::MaterialId gray = f.addMaterial({});
+        std::vector<renderer::InstanceDesc> instances(9);
+        for (std::size_t i = 0; i < instances.size(); ++i) {
+            const std::size_t row = i / 3;
+            const auto at =
+                placeAt({static_cast<double>(i % 3) - 1.0, static_cast<double>(row) - 1.0, 0.0},
+                        {0.4F, 0.4F, 0.4F});
+            instances[i] = {.mesh = f.addMesh(sphere),
+                            .material = gray,
+                            .entity = static_cast<std::uint32_t>(i),
+                            .current = at,
+                            .previous = at};
+        }
+        return f.render({.camera = camera, .previousCamera = camera, .instances = instances},
+                        {.extent = kExtent, .readbacks = Readback::Depth});
+    };
+    const auto expected =
+        show(rhi::kDefaultMemoryBudgets.at(static_cast<std::size_t>(rhi::MemoryCategory::Staging)));
+    CHECK(std::ranges::count_if(expected.depth, [](float d) { return d > 0.0F; }) > 1000);
+    const bool same = show(4U << 20U).depth == expected.depth;
+    CHECK(same);
+}
+
 TEST_CASE("readbacks reserve only the requested planes on each frame slot" *
           doctest::test_suite("gpu-smoke")) {
     const RendererFixture f;

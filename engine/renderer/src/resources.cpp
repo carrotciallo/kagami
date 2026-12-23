@@ -46,6 +46,7 @@ Renderer::Impl::~Impl() {
     // Destruction retires each object once the GPU passed the work submitted so far.
     releaseUploads();
     device->destroyBuffer(blasScratch.buffer);
+    device->destroyBuffer(posing.scratch.buffer);
     device->destroyBuffer(emitterTable.meshTable);
     for (const auto& [request, staging] : streaming.orphans) {
         device->destroyBuffer(staging);
@@ -63,6 +64,9 @@ Renderer::Impl::~Impl() {
             }
         }
         device->destroyBuffer(mesh.buffer);
+        if (mesh.skin) {
+            destroySkin(*mesh.skin);
+        }
         if (mesh.paging) {
             device->destroyBuffer(mesh.paging->staged);
         }
@@ -82,6 +86,9 @@ Renderer::Impl::~Impl() {
         device->destroyBuffer(slot.readback);
         device->destroyBuffer(slot.instanceStaging);
         device->destroyBuffer(slot.instanceBuffer);
+        device->destroyBuffer(slot.posed.palettes);
+        device->destroyBuffer(slot.posed.vertices);
+        device->destroyBuffer(slot.posed.positions);
         device->destroyAccelerationStructure(slot.tlas);
         device->destroyAccelerationStructure(slot.tlasTransmissive);
     }
@@ -225,6 +232,7 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
         rhi::PipelineHandle* out;
     };
     const std::array entries{
+        ComputeEntry{"skin", "skinMain", &pipelines.skin},
         ComputeEntry{"resolve", "resolveMain", &pipelines.resolve},
         ComputeEntry{"di_presample", "diPresampleMain", &pipelines.diPresample},
         ComputeEntry{"di_candidates_base", "diCandidatesMain", &pipelines.base.diCandidates},

@@ -75,6 +75,18 @@ float3 rayBarycentrics(float3 origin, float3 direction, float3 p0, float3 p1, fl
     return float3(1.0 - u - v, u, v);
 }
 
+// Whether the vertices of `mesh` move by themselves: the record of a skinned instance.
+bool skinned(MeshRecord mesh)
+{
+    return mesh.prevPositions != nullptr;
+}
+
+// Object-space position of vertex `index` in the previous frame.
+float3 previousPosition(MeshRecord mesh, uint index)
+{
+    return skinned(mesh) ? mesh.prevPositions[index] : mesh.vertices[index].position;
+}
+
 struct Surface
 {
     float3 position;        // Camera-relative world space.

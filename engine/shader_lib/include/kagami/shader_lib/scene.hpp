@@ -221,13 +221,14 @@ static_assert(offsetof(LodLevel, minError) == 8);
 static_assert(offsetof(LodLevel, maxParentError) == 12);
 
 struct MeshRecord {
-    DeviceAddress vertices; ///< MeshVertex[]
+    DeviceAddress vertices; ///< MeshVertex[]; of a skinned instance's own record, posed by the skin pass.
+    DeviceAddress prevPositions; ///< Object-space position of every vertex in the previous frame's pose; null for a rigid mesh, whose vertices do not move (docs/animation.md §4.2).
     DeviceAddress meshlets; ///< Meshlet[]
     DeviceAddress meshletVertices; ///< uint[]: mesh vertex index per meshlet vertex.
     DeviceAddress meshletTriangles; ///< uint[]: i0 | i1 << 8 | i2 << 16 per triangle.
     std::uint32_t meshletCount;
     std::uint32_t triangleCount;
-    Float3 boundsCenter; ///< Object-space bounding sphere around every vertex (instance_cull).
+    Float3 boundsCenter; ///< Object-space bounding sphere around every vertex, of the current pose for a skinned instance (instance_cull).
     float boundsRadius;
     DeviceAddress clusterLods; ///< ClusterLod[meshletCount], meshlets sorted by level; null: every meshlet is level 0.
     std::uint32_t level0Meshlets; ///< Meshlets [0, level0Meshlets) hold the finest cut: level 0, or without the fine page the clamped coarse clusters (error < 0) among them.
@@ -240,23 +241,24 @@ struct MeshRecord {
 };
 
 static_assert(kIsGpuPod<MeshRecord>);
-static_assert(sizeof(MeshRecord) == 136 && alignof(MeshRecord) == 8);
+static_assert(sizeof(MeshRecord) == 144 && alignof(MeshRecord) == 8);
 static_assert(offsetof(MeshRecord, vertices) == 0);
-static_assert(offsetof(MeshRecord, meshlets) == 8);
-static_assert(offsetof(MeshRecord, meshletVertices) == 16);
-static_assert(offsetof(MeshRecord, meshletTriangles) == 24);
-static_assert(offsetof(MeshRecord, meshletCount) == 32);
-static_assert(offsetof(MeshRecord, triangleCount) == 36);
-static_assert(offsetof(MeshRecord, boundsCenter) == 40);
-static_assert(offsetof(MeshRecord, boundsRadius) == 52);
-static_assert(offsetof(MeshRecord, clusterLods) == 56);
-static_assert(offsetof(MeshRecord, level0Meshlets) == 64);
-static_assert(offsetof(MeshRecord, padding) == 68);
-static_assert(offsetof(MeshRecord, lodLevels) == 72);
-static_assert(offsetof(MeshRecord, lodLevelCount) == 80);
-static_assert(offsetof(MeshRecord, lodRadius) == 84);
-static_assert(offsetof(MeshRecord, blasIndices) == 88);
-static_assert(offsetof(MeshRecord, blasErrors) == 120);
+static_assert(offsetof(MeshRecord, prevPositions) == 8);
+static_assert(offsetof(MeshRecord, meshlets) == 16);
+static_assert(offsetof(MeshRecord, meshletVertices) == 24);
+static_assert(offsetof(MeshRecord, meshletTriangles) == 32);
+static_assert(offsetof(MeshRecord, meshletCount) == 40);
+static_assert(offsetof(MeshRecord, triangleCount) == 44);
+static_assert(offsetof(MeshRecord, boundsCenter) == 48);
+static_assert(offsetof(MeshRecord, boundsRadius) == 60);
+static_assert(offsetof(MeshRecord, clusterLods) == 64);
+static_assert(offsetof(MeshRecord, level0Meshlets) == 72);
+static_assert(offsetof(MeshRecord, padding) == 76);
+static_assert(offsetof(MeshRecord, lodLevels) == 80);
+static_assert(offsetof(MeshRecord, lodLevelCount) == 88);
+static_assert(offsetof(MeshRecord, lodRadius) == 92);
+static_assert(offsetof(MeshRecord, blasIndices) == 96);
+static_assert(offsetof(MeshRecord, blasErrors) == 128);
 
 struct InstanceRecord {
     Float3x4 objectToWorld; ///< To camera-relative world space.
@@ -816,25 +818,26 @@ inline constexpr std::array<reflect::FieldInfo, 4> kLodLevelFields{{
 }};
 inline constexpr reflect::TypeInfo kLodLevelInfo{.name = "LodLevel", .size = 16, .alignment = 4, .fields = kLodLevelFields};
 
-inline constexpr std::array<reflect::FieldInfo, 16> kMeshRecordFields{{
+inline constexpr std::array<reflect::FieldInfo, 17> kMeshRecordFields{{
     {.name = "vertices", .kind = reflect::FieldKind::Address, .offset = 0, .size = 8, .count = 0},
-    {.name = "meshlets", .kind = reflect::FieldKind::Address, .offset = 8, .size = 8, .count = 0},
-    {.name = "meshletVertices", .kind = reflect::FieldKind::Address, .offset = 16, .size = 8, .count = 0},
-    {.name = "meshletTriangles", .kind = reflect::FieldKind::Address, .offset = 24, .size = 8, .count = 0},
-    {.name = "meshletCount", .kind = reflect::FieldKind::UInt32, .offset = 32, .size = 4, .count = 0},
-    {.name = "triangleCount", .kind = reflect::FieldKind::UInt32, .offset = 36, .size = 4, .count = 0},
-    {.name = "boundsCenter", .kind = reflect::FieldKind::Float3, .offset = 40, .size = 12, .count = 0},
-    {.name = "boundsRadius", .kind = reflect::FieldKind::Float, .offset = 52, .size = 4, .count = 0},
-    {.name = "clusterLods", .kind = reflect::FieldKind::Address, .offset = 56, .size = 8, .count = 0},
-    {.name = "level0Meshlets", .kind = reflect::FieldKind::UInt32, .offset = 64, .size = 4, .count = 0},
-    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 68, .size = 4, .count = 0},
-    {.name = "lodLevels", .kind = reflect::FieldKind::Address, .offset = 72, .size = 8, .count = 0},
-    {.name = "lodLevelCount", .kind = reflect::FieldKind::UInt32, .offset = 80, .size = 4, .count = 0},
-    {.name = "lodRadius", .kind = reflect::FieldKind::Float, .offset = 84, .size = 4, .count = 0},
-    {.name = "blasIndices", .kind = reflect::FieldKind::Address, .offset = 88, .size = 32, .count = 4},
-    {.name = "blasErrors", .kind = reflect::FieldKind::Float, .offset = 120, .size = 16, .count = 4},
+    {.name = "prevPositions", .kind = reflect::FieldKind::Address, .offset = 8, .size = 8, .count = 0},
+    {.name = "meshlets", .kind = reflect::FieldKind::Address, .offset = 16, .size = 8, .count = 0},
+    {.name = "meshletVertices", .kind = reflect::FieldKind::Address, .offset = 24, .size = 8, .count = 0},
+    {.name = "meshletTriangles", .kind = reflect::FieldKind::Address, .offset = 32, .size = 8, .count = 0},
+    {.name = "meshletCount", .kind = reflect::FieldKind::UInt32, .offset = 40, .size = 4, .count = 0},
+    {.name = "triangleCount", .kind = reflect::FieldKind::UInt32, .offset = 44, .size = 4, .count = 0},
+    {.name = "boundsCenter", .kind = reflect::FieldKind::Float3, .offset = 48, .size = 12, .count = 0},
+    {.name = "boundsRadius", .kind = reflect::FieldKind::Float, .offset = 60, .size = 4, .count = 0},
+    {.name = "clusterLods", .kind = reflect::FieldKind::Address, .offset = 64, .size = 8, .count = 0},
+    {.name = "level0Meshlets", .kind = reflect::FieldKind::UInt32, .offset = 72, .size = 4, .count = 0},
+    {.name = "padding", .kind = reflect::FieldKind::Padding, .offset = 76, .size = 4, .count = 0},
+    {.name = "lodLevels", .kind = reflect::FieldKind::Address, .offset = 80, .size = 8, .count = 0},
+    {.name = "lodLevelCount", .kind = reflect::FieldKind::UInt32, .offset = 88, .size = 4, .count = 0},
+    {.name = "lodRadius", .kind = reflect::FieldKind::Float, .offset = 92, .size = 4, .count = 0},
+    {.name = "blasIndices", .kind = reflect::FieldKind::Address, .offset = 96, .size = 32, .count = 4},
+    {.name = "blasErrors", .kind = reflect::FieldKind::Float, .offset = 128, .size = 16, .count = 4},
 }};
-inline constexpr reflect::TypeInfo kMeshRecordInfo{.name = "MeshRecord", .size = 136, .alignment = 8, .fields = kMeshRecordFields};
+inline constexpr reflect::TypeInfo kMeshRecordInfo{.name = "MeshRecord", .size = 144, .alignment = 8, .fields = kMeshRecordFields};
 
 inline constexpr std::array<reflect::FieldInfo, 9> kInstanceRecordFields{{
     {.name = "objectToWorld", .kind = reflect::FieldKind::Float3x4, .offset = 0, .size = 48, .count = 0},

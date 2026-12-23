@@ -133,13 +133,14 @@
       {"name": "maxParentError", "type": "float", "doc": "Largest ClusterLod::parentError of the level."}
     ]},
     {"name": "MeshRecord", "gpu": true, "fields": [
-      {"name": "vertices", "type": "address", "pointee": "MeshVertex", "doc": "MeshVertex[]"},
+      {"name": "vertices", "type": "address", "pointee": "MeshVertex", "doc": "MeshVertex[]; of a skinned instance's own record, posed by the skin pass."},
+      {"name": "prevPositions", "type": "address", "pointee": "float3", "doc": "Object-space position of every vertex in the previous frame's pose; null for a rigid mesh, whose vertices do not move (docs/animation.md §4.2)."},
       {"name": "meshlets", "type": "address", "pointee": "Meshlet", "doc": "Meshlet[]"},
       {"name": "meshletVertices", "type": "address", "pointee": "uint", "doc": "uint[]: mesh vertex index per meshlet vertex."},
       {"name": "meshletTriangles", "type": "address", "pointee": "uint", "doc": "uint[]: i0 | i1 << 8 | i2 << 16 per triangle."},
       {"name": "meshletCount", "type": "uint32"},
       {"name": "triangleCount", "type": "uint32"},
-      {"name": "boundsCenter", "type": "float3", "doc": "Object-space bounding sphere around every vertex (instance_cull)."},
+      {"name": "boundsCenter", "type": "float3", "doc": "Object-space bounding sphere around every vertex, of the current pose for a skinned instance (instance_cull)."},
       {"name": "boundsRadius", "type": "float"},
       {"name": "clusterLods", "type": "address", "pointee": "ClusterLod", "doc": "ClusterLod[meshletCount], meshlets sorted by level; null: every meshlet is level 0."},
       {"name": "level0Meshlets", "type": "uint32", "doc": "Meshlets [0, level0Meshlets) hold the finest cut: level 0, or without the fine page the clamped coarse clusters (error < 0) among them."},
