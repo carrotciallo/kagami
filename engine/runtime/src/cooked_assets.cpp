@@ -361,18 +361,19 @@ Result<void> validateToon(const cooked::ToonMaterial& toon) {
                             finite(toon.primaryExponent) && toon.primaryExponent >= 1.0F &&
                             finite(toon.secondaryExponent) && toon.secondaryExponent >= 1.0F &&
                             finite(toon.highlightShiftTextureScale);
-    const bool valid = highlights && color(toon.shadeColor) && color(toon.rimColor) &&
-                       toon.shadingShift >= -1.0F && toon.shadingShift <= 1.0F &&
-                       unit(toon.shadingToony) && finite(toon.shadingShiftTextureScale) &&
-                       unit(toon.giEqualization) && unit(toon.rimLightingMix) &&
-                       finite(toon.rimFresnelPower) && toon.rimFresnelPower >= 0.0F &&
-                       finite(toon.rimLift) && unit(toon.shadowStrength);
+    const bool valid =
+        highlights && color(toon.shadeColor) && color(toon.rimColor) &&
+        toon.shadingShift >= -1.0F && toon.shadingShift <= 1.0F && unit(toon.shadingToony) &&
+        finite(toon.shadingShiftTextureScale) && unit(toon.giEqualization) &&
+        unit(toon.rimLightingMix) && finite(toon.rimFresnelPower) && toon.rimFresnelPower >= 0.0F &&
+        finite(toon.rimLift) && unit(toon.shadowStrength) && finite(toon.specularStrength) &&
+        toon.specularStrength >= 0.0F && unit(toon.specularToony);
     if (!valid) {
         return makeError(ErrorCode::InvalidArgument,
                          "toon colors must be finite and >= 0, shadingShift in [-1, 1], "
-                         "shadingToony, giEqualization, rimLightingMix and shadowStrength in "
-                         "[0, 1], rimFresnelPower >= 0, highlight exponents >= 1 and every "
-                         "factor finite");
+                         "shadingToony, giEqualization, rimLightingMix, shadowStrength and "
+                         "specularToony in [0, 1], rimFresnelPower and specularStrength >= 0, "
+                         "highlight exponents >= 1 and every factor finite");
     }
     return {};
 }

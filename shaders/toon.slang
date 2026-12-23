@@ -19,6 +19,7 @@ import "common/geometry.slang";
 import "common/lights.slang";
 import "common/material.slang";
 import "common/random.slang";
+import "common/sampling.slang";
 import "common/signals.slang";
 import "common/toon.slang";
 import "common/trace.slang";
@@ -343,6 +344,44 @@ FaceInputs faceInputs(FrameConstants* frame, ToonRecord t, uint sampler, Surface
     return face;
 }
 
+// Largest squared roughness that the pixel's footprint adds: a crease must not turn into a blur.
+static const float kMaxFootprintAlpha2 = 0.18;
+
+// The specular response of the material to the key light: the BSDF's, for every lobe that is not a
+// mirror (spec_trace shows the light in those). It is evaluated towards the light's center only, so
+// the lobes are widened by the disk that the light covers and by the change of the normal across the
+// pixel. Both are variances of the half vector, and alpha^2 is twice the variance per axis: a disk
+// of angular radius r has r^2 / 16, as the half vector turns by half the light's angle; a Gaussian
+// pixel has |change|^2 / (2 pi) (Tokuyoshi and Kaplanyan 2019).
+float3 keySpecular(FrameConstants* frame, ToonRecord t, ToonInputs i, MaterialSample m, float lightRadius)
+{
+    if (t.model == kToonHair || t.specularStrength == 0.0)
+    {
+        return float3(0.0);
+    }
+    BsdfLobes b = routeSpecular(decompose(frame.bsdfLuts, m, i.v, false), kMirrorRoughness, 2.0, true);
+    float turn = dot(i.normalDdx, i.normalDdx) + dot(i.normalDdy, i.normalDdy);
+    float widening = lightRadius * lightRadius / 8.0 + min(turn / kPi, kMaxFootprintAlpha2);
+    b.alpha = min(sqrt(b.alpha * b.alpha + widening), 1.0);
+    b.alphaT = min(sqrt(b.alphaT * b.alphaT + widening), 1.0);
+    b.alphaB = min(sqrt(b.alphaB * b.alphaB + widening), 1.0);
+    b.coatAlpha = min(sqrt(b.coatAlpha * b.coatAlpha + widening), 1.0);
+    if (t.specularToony > 0.0)
+    {
+        // A ramp over the distribution of the base lobe relative to its peak, which keeps the height
+        // of the peak and turns its slope into an edge at half that height.
+        float3 h = normalize(i.v + i.l);
+        float peak = 1.0 / (kPi * b.alphaT * b.alphaB);
+        float x = baseD(b, i.normal, h) / peak;
+        float2 change = float2(baseD(b, normalize(i.normal + i.normalDdx), h),
+                             baseD(b, normalize(i.normal + i.normalDdy), h)) / peak - x;
+        float edge = 0.5 * t.specularToony;
+        b.baseSpecularOn *= filteredRamp(x, edge, 1.0 - edge, length(change)) / max(x, 1e-6);
+    }
+    return evaluateLobes(b, m.normal, i.v, i.l).specular *
+           (t.specularStrength * min(i.shadowMask, i.visibility));
+}
+
 float3 shadeToon(FrameConstants* frame, ToonRecord t, ToonInputs i, Surface s, ToonFrame axes)
 {
     uint sampler = frame.materials[s.material].sampler;
@@ -382,6 +421,9 @@ void toonShadeMain(uint3 id : SV_DispatchThreadID)
         return;
     }
     GBufferPixel g = loadGBuffer(frame, p.gbuffer, id.xy);
+    // The length of the stored f16 normal is off by up to 5e-4, which a narrow GGX lobe turns into
+    // noise: its peak depends on 1 - (n.h)^2 at the scale of alpha^2.
+    g.material.normal = normalize(g.material.normal);
     uint2 vis = gStorageTexturesUint[p.gbuffer.visibility][id.xy].xy;
     Surface s = visBufferSurface(frame, vis, id.xy);
     ToonRecord t = frame.toonMaterials[s.material];
@@ -415,6 +457,8 @@ void toonShadeMain(uint3 id : SV_DispatchThreadID)
     i.visibility = lerp(1.0, filterVisibility(p, id.xy), t.shadowStrength);
     i.normalDdx = normalChange(p, id.xy, vis.x, int2(1, 0), i.normal);
     i.normalDdy = normalChange(p, id.xy, vis.x, int2(0, 1), i.normal);
+
+    i.specular = keySpecular(frame, t, i, g.material, key.angularRadius);
 
     float3 irradiance = key.irradiance * fogTransmittance(frame, g.position, key.direction, key.distance);
     ToonFrame axes = toonFrame(frame.instances[vis.x]);

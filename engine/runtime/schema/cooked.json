@@ -2,7 +2,7 @@
   "module": "runtime",
   "name": "cooked",
   "namespace": "kagami::runtime::cooked",
-  "version": 8,
+  "version": 9,
   "doc": [
     "Fixed-size records of the cooked asset formats (docs/data_model.md §4). Files are",
     "little-endian: a FileHeader, then format-specific records written with the generated",
@@ -176,7 +176,9 @@
       {"name": "primaryExponent", "type": "float", "default": 200, "doc": "Hair: sharpness of the first highlight, >= 1."},
       {"name": "secondaryColor", "type": "float3", "default": [0.1, 0.1, 0.1], "doc": "Hair: color of the second highlight."},
       {"name": "secondaryShift", "type": "float", "default": -0.1, "doc": "Hair: as primaryShift."},
-      {"name": "secondaryExponent", "type": "float", "default": 40, "doc": "Hair: as primaryExponent."}
+      {"name": "secondaryExponent", "type": "float", "default": 40, "doc": "Hair: as primaryExponent."},
+      {"name": "specularStrength", "type": "float", "default": 1, "doc": "Scale of the specular response to the key light, >= 0; not used by Hair."},
+      {"name": "specularToony", "type": "float", "default": 0, "doc": "Hardness of the edge of the specular highlight, [0, 1]; 0 is the physical one."}
     ]},
     {"name": "Part", "doc": "One mesh of a .kmodel with its material.",
      "fields": [

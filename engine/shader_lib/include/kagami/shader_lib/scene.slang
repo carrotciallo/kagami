@@ -212,6 +212,8 @@ struct ToonRecord
     float3 secondaryColor;
     float secondaryShift;
     float secondaryExponent;
+    float specularStrength;
+    float specularToony;
 };
 
 struct LightRecord

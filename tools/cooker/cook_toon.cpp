@@ -78,7 +78,9 @@ textureInfo(const yyjson_val* info, const std::string& path, float* scale = null
                "primaryExponent",
                "secondaryColor",
                "secondaryShift",
-               "secondaryExponent"});
+               "secondaryExponent",
+               "specularStrength",
+               "specularToony"});
     const std::string_view model = m.text("model");
     t.shadeColor = m.vec3("shadeColor", t.shadeColor);
     t.shadingShift = m.number("shadingShift", t.shadingShift);
@@ -98,6 +100,8 @@ textureInfo(const yyjson_val* info, const std::string& path, float* scale = null
     t.secondaryColor = m.vec3("secondaryColor", t.secondaryColor);
     t.secondaryShift = m.number("secondaryShift", t.secondaryShift);
     t.secondaryExponent = m.number("secondaryExponent", t.secondaryExponent);
+    t.specularStrength = m.number("specularStrength", t.specularStrength);
+    t.specularToony = m.number("specularToony", t.specularToony);
     const std::array<std::pair<const char*, Guid*>, 6> textures{
         {{"shadeMultiplyTexture", &t.shadeMultiplyTexture},
          {"shadingShiftTexture", &t.shadingShiftTexture},
@@ -190,6 +194,7 @@ Result<MToonImport> parseMToon(std::string_view json, std::uint32_t material) {
                         .rimFresnelPower =
                             m.number("parametricRimFresnelPowerFactor", defaults.rimFresnelPower),
                         .rimLift = m.number("parametricRimLiftFactor", defaults.rimLift),
+                        .specularStrength = 0.0F, // MToon has no specular term.
                     }};
     if (auto valid = m.result(); !valid) {
         return std::unexpected(valid.error());

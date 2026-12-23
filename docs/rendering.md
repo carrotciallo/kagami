@@ -731,7 +731,7 @@ sky pixels already include it.
 
 ### 4.6 Key light of toon surfaces
 
-Stages S1 and S2 of [RFC 0003](rfc/0003-stylized-lighting.md). A material with toon parameters
+Stages S1, S2 and S2b of [RFC 0003](rfc/0003-stylized-lighting.md). A material with toon parameters
 (`MaterialDesc::toon`) answers one light of the frame, the **toon key light**
 (`LightDesc::toonKey`; `Light.response: ToonKey` in a scene), with its shading model instead of its
 BSDF. The key light is directional or spot, and a frame has at most one. All other light on the
@@ -778,10 +778,25 @@ the material's shading model (`shaders/common/toon.slang`, a `switch` over `Toon
     ramp     = saturate((x − (toony − 1)) / (2 − 2 · toony)), averaged over the pixel's footprint
     lit      = min(painted shadow, ramp, lerp(1, visibility, shadowStrength))
     rim      = rimColor · saturate(1 − N·V + rimLift)^rimFresnelPower · lerp(1, lit, rimLightingMix)
-    radiance = (lerp(shadeColor, baseColor, lit) + rim) / π · key irradiance at normal incidence
+    specular = specularStrength · min(painted shadow, shadow) · BSDF specular · N·L
+    radiance = ((lerp(shadeColor, baseColor, lit) + rim) / π + specular) · key irradiance at normal
+               incidence, with shadow = lerp(1, visibility, shadowStrength)
 
 The footprint is the change of `N·L` to the neighboring pixels, and the average is analytic, so a
 hard edge is one pixel wide at any distance. Metals have no diffuse color, here as in the BSDF.
+
+**Specular**: the term is the specular part of the material's BSDF (§3.1) with all its lobes, so metals,
+satin, clearcoat and brushed surfaces respond as they do to any other light. Generic and Face have
+it; Hair has highlights of its own.
+- Mirror lobes are left out, as in ReSTIR DI (§4.3): `spec_trace` shows the light in them.
+- The light is a point in the evaluation. Its disk of angular radius `r` and the pixel's footprint
+  widen the lobes: `α² += r² / 8 + min((|dN/dx|² + |dN/dy|²) / π, 0.18)`. A lobe keeps its energy, so a
+  highlight thinner than a pixel gets dimmer instead of flickering.
+- `specularToony` hardens the edge of the base lobe. With `d` the GGX distribution relative to its
+  peak, the lobe is scaled by `ramp(d) / d`, a ramp from `toony / 2` to `1 − toony / 2`: the peak keeps
+  its height and the slope becomes an edge at half of it.
+- The pass normalizes the G-buffer normal first. An f16 normal is up to 5e-4 too long or short, which
+  moves the peak of a polished lobe by tens of percent from pixel to pixel.
 
 **Instance frame**: Face and Hair also read the axes of the character, which are those of its model
 in glTF's convention: the face looks along +Z, +Y is up and +X is the character's left. They come
@@ -822,24 +837,28 @@ its body needs the head bone's transform, which arrives with skinning in Phase 9
   full shadow still receives it. An interior needs its own key light, not the sun.
 - `lit` takes the smaller of ramp and visibility, not their product: a penumbra that falls on the
   ramp is sharper than its physical counterpart.
-- The specular response to the key light is dropped; Hair's highlights stand in for it on hair.
+- The diffuse term does not lose what the specular term reflects, as MToon's does not: a dielectric
+  with a bright base color reflects slightly more than it receives.
 - A painted shadow flips sides as the light passes the front of the face. Texels with an SDF near 0
   jump there unless both sides agree.
 - A hard ramp turns the weave of a cloth normal map into speckles where the surface crosses the band.
   The footprint covers the change between neighboring pixels only where it is the smaller one, so such
   materials need a lower normal scale or a softer ramp.
 
-**Gates** (`renderer_toon_test.cpp`, `renderer_toon_models_test.cpp`, RFC 0003 §3.7; measured on RADV, 192×128)
+**Gates** (`renderer_toon{,_models,_specular}_test.cpp`, RFC 0003 §3.7; measured on RADV, 192×128)
 
 | Gate | Requirement | Measured |
 | :--- | :--- | :--- |
 | 1 Model | A sphere against a CPU evaluation, four parameter sets, single- and double-sided: mean error < 0.002 of the reflectance, worst < 0.02 (< 0.08 for a step) | 0.0004, 0.0017 (0.019) |
 | 1 Face | A sphere with an analytic SDF, upright and turned, four lights on both sides, SDF weight 1 and 0.5: mean < 0.003, worst < 0.02 | 0.0017, 0.0056 |
 | 1 Hair | A sphere, upright and turned, two shifted highlights: mean < 0.003, worst < 0.03. A highlight thinner than a pixel (exponent 20000) keeps its energy within 5 % of a supersampled sum | 0.0005, 0.0067; 2.7 % |
+| 1 Hard highlight | A metal sphere at hardness 0.5 and 0.9: mean < 0.0005 of the peak, worst < 0.02 | 0.00002, 0.0033 |
 | 2 Visibility | Temporal against a 1024-frame Mean under a 2° disk, thin rod and slab. Still: rms < 0.03, p95 < 0.06. Camera at 0.4 px/frame: 0.04, 0.08. Occluders at 2 cm/frame: 0.08, 0.17 | 0.018, 0.038; 0.026, 0.060; 0.047, 0.118 |
 | 3 Terminator | TAAU 0.75, 64 frames: ≤ 2 toggles per pixel (45/55 % hysteresis), swing < 5 % of the band. Light turning 1° per frame: p95 against a still frame < 1 % | 0 toggles, 1.2 %; 0 |
 | 3 Face, Hair | As the first half of 3, for the edge of the painted shadow and a highlight of exponent 2000 | 0 toggles, 0.9 % and 2.9 % |
+| 3 Highlight | As the first half of 3, a metal of roughness 0.2 at hardness 0 and 0.9: swing < 10 % of the peak | ≤ 1 toggle, 1.9 % and 6.4 % |
 | 4 Energy | Ramp = saturate(N·L), black shade color, against the physical sphere: worst < 1 % (key alone); rms < 1.5 % at 1024 frames (two lights); mean within 1 % (201 lights, ReSTIR reuse) | 0.5 %; 1.1 %; 0.07 % |
+| 4 Specular | Five materials (metals, dielectric, clearcoat, anisotropic) against Converge, a delta light and a disk of 0.05 rad, in units of the peak: rms < 0.005, worst < 0.04. Partly shadowed, where only the reference antialiases the edge: rms < 0.02 | 0.0024, 0.038; 0.015 |
 | 5 Exposure | ±9 EV and a step within the history: worst < 0.5 % | Passes |
 
 **Cost** at 1080p internal (RX 7900 XT, medians):
@@ -851,7 +870,7 @@ its body needs the head bone's transform, which arrives with skinning in Phase 9
 | Full screen | 0.22 ms | 0.49 ms | 0.30 ms | +0.52 ms |
 
 A full screen of Face adds 0.19 ms to `toon_visibility`: one more ray per pixel finds what the shadow
-ray may skip. The Hair model costs the same as Generic.
+ray may skip. The Hair model costs the same as Generic. The specular term adds 0.02 ms to `toon_shade`.
 
 ## 5. Indirect Lighting
 

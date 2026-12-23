@@ -20,6 +20,7 @@ struct ToonKey
 {
     float3 direction;  // Unit, towards the light.
     float distance;
+    float angularRadius;
     float3 irradiance; // At normal incidence, unshadowed.
 };
 
@@ -30,6 +31,7 @@ ToonKey toonKeyAt(LightRecord light, float3 p)
     {
         k.direction = -light.direction;
         k.distance = 1e30;
+        k.angularRadius = light.radius;
         k.irradiance = light.color * light.intensity;
         return k;
     }
@@ -37,6 +39,7 @@ ToonKey toonKeyAt(LightRecord light, float3 p)
     float d2 = max(dot(toLight, toLight), 1e-12);
     k.distance = sqrt(d2);
     k.direction = toLight / k.distance;
+    k.angularRadius = min(light.radius / k.distance, 1.0);
     k.irradiance = light.color * spotEmission(light, -k.direction) * (light.intensity / d2);
     return k;
 }
@@ -103,6 +106,7 @@ struct ToonInputs
     float visibility;   // Denoised, [0, 1], with the shadow strength applied.
     float3 normalDdx;   // Change of the normal across the pixel.
     float3 normalDdy;
+    float3 specular;    // Specular term, with its shadows; Hair has highlights of its own instead.
 };
 
 // Share of the base color in the diffuse term: a ramp over `x`, N·L or what stands in for it, that
@@ -118,8 +122,8 @@ float normalFootprint(ToonInputs i)
     return length(float2(dot(i.normalDdx, i.l), dot(i.normalDdy, i.l)));
 }
 
-// The diffuse term and the parametric rim, which every model shares. Like the models below, the
-// result is radiance per unit of key irradiance.
+// The diffuse term and the parametric rim, which every model shares. Like the specular term and the
+// models below, the result is radiance per unit of key irradiance.
 float3 shadeLit(ToonRecord t, ToonInputs i, float lit)
 {
     float fresnel = pow(saturate(1.0 - dot(i.normal, i.v) + t.rimLift), max(t.rimFresnelPower, 1e-5));
@@ -130,7 +134,7 @@ float3 shadeLit(ToonRecord t, ToonInputs i, float lit)
 // The MToon 1.0 import target.
 float3 shadeGeneric(ToonRecord t, ToonInputs i)
 {
-    return shadeLit(t, i, litFactor(t, i, dot(i.normal, i.l), normalFootprint(i)));
+    return shadeLit(t, i, litFactor(t, i, dot(i.normal, i.l), normalFootprint(i))) + i.specular;
 }
 
 struct FaceInputs
@@ -147,7 +151,7 @@ float3 shadeFace(ToonRecord t, ToonInputs i, ToonFrame frame, FaceInputs face)
     float3 light = horizontalDirection(frame, i.l);
     float weight = face.weight * length(light);
     float x = lerp(dot(i.normal, i.l), 2.0 * face.sdf - 1.0 + dot(light, frame.forward), weight);
-    return shadeLit(t, i, litFactor(t, i, x, lerp(normalFootprint(i), 2.0 * face.footprint, weight)));
+    return shadeLit(t, i, litFactor(t, i, x, lerp(normalFootprint(i), 2.0 * face.footprint, weight))) + i.specular;
 }
 
 // A Kajiya-Kay highlight around the plane normal to the strand, `strand` tilted by `shift` towards
