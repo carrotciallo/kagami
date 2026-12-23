@@ -132,7 +132,10 @@ end
 function event(self, event)
     local s = kagami.get(self, "ScriptState")
     local slot = event.value + 1
-    if s.values[slot] ~= 0 then kagami.remove(s.values[slot]) end
+    if s.values[slot] ~= 0 then
+        kagami.remove(s.values[slot])
+        kagami.remove(kagami.find("partner"))
+    end
     s.values[slot] = kagami.spawn("{}", {{
         position = {{ kagami.random() * 10 - 5, 6, kagami.random() * 10 - 5 }}, name = "pair" }})
     kagami.set(self, "ScriptState", s)
