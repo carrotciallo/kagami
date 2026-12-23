@@ -48,7 +48,8 @@
 // reported peak and primaries). SDR output always uses the 100 cd/m^2 Rec.709 transform.
 //
 // --memory selects the GPU memory budgets: the 8 GB baseline (default) or the 12 GB tier, which
-// native 4K internal resolution needs.
+// native 4K internal resolution needs. --capture keeps the whole scene resident, so it raises the
+// budgets for scene data; the tier then limits only what a frame allocates.
 //
 // With --mcp, stdout carries only JSON-RPC; logs go to stderr. Without a frame limit the viewer
 // runs until the window closes or, offscreen, until stdin reaches end of file.
@@ -442,13 +443,13 @@ struct Viewer {
     if (!jobs) {
         return std::unexpected(jobs.error());
     }
-    auto device = rhi::Device::create(
-        rhi::DeviceDesc{.applicationName = "kagami_mirror0",
-                        .validation = options.validation,
-                        .presentation = !options.offscreen,
-                        .jobs = jobs->get(),
-                        .memoryBudgets = options.memory12Gb ? rhi::k12GbMemoryBudgets
-                                                            : rhi::kDefaultMemoryBudgets});
+    const auto& tier = options.memory12Gb ? rhi::k12GbMemoryBudgets : rhi::kDefaultMemoryBudgets;
+    auto device = rhi::Device::create(rhi::DeviceDesc{
+        .applicationName = "kagami_mirror0",
+        .validation = options.validation,
+        .presentation = !options.offscreen,
+        .jobs = jobs->get(),
+        .memoryBudgets = options.capture.empty() ? tier : mirror0::captureBudgets(tier)});
     if (!device) {
         return std::unexpected(device.error());
     }
