@@ -434,7 +434,8 @@ TEST_CASE("audio: one thread controls while another renders") {
     const std::vector<float> response(4800, 0.001F);
     std::vector<VoiceId> voices;
     std::uint32_t started = 0;
-    for (std::uint32_t step = 0; step < 3000; ++step) {
+    // At least until voices have been reused, however late the other thread starts.
+    for (std::uint32_t step = 0; step < 3000 || started <= 2 * kMaxVoices; ++step) {
         const VoiceParams params{.position = {static_cast<float>(step % 7) - 3.0F, 0.0F, 1.0F},
                                  .reverbSend = 0.1F};
         if (const auto voice =
@@ -453,5 +454,4 @@ TEST_CASE("audio: one thread controls while another renders") {
     }
     done = true;
     audio.join();
-    CHECK(started > kMaxVoices);
 }
