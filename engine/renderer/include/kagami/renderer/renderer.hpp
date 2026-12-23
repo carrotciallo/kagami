@@ -174,6 +174,11 @@ struct ToonDesc {
     ImageId rimMultiply;         ///< RGB: rim multiplier (sRGB).
     ImageId shadowMask;          ///< R: painted shadow, 0 forces the shade color.
     float shadowStrength = 1.0F; ///< Share of the key light that a cast shadow takes away, [0, 1].
+    /// Scale of the material's specular response to the key light, >= 0. ToonHair does not use it:
+    /// it has its own highlights.
+    float specularStrength = 1.0F;
+    float specularToony =
+        0.0F; ///< Hardness of the highlight's edge, [0, 1]; 0 is the physical one.
 };
 
 struct MaterialDesc {

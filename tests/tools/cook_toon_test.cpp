@@ -66,6 +66,7 @@ TEST_CASE("glTF ingest imports VRMC_materials_mtoon into the Generic toon model"
     CHECK(toon.rimLightingMix == doctest::Approx(0.25F));
     CHECK(toon.rimFresnelPower == doctest::Approx(3.0F));
     CHECK(toon.rimLift == doctest::Approx(0.1F));
+    CHECK(toon.specularStrength == 0.0F); // MToon has no specular term.
     // The shade multiplier is color data, the shading shift a linear channel of the same image.
     CHECK(toon.shadeMultiplyTexture == deriveGuid(model, "image/0/srgb"));
     CHECK(toon.shadingShiftTexture == deriveGuid(model, "image/0/linear"));
@@ -129,13 +130,17 @@ TEST_CASE("meta overrides set toon parameters per glTF material name") {
                                             "primaryExponent": 300, "secondaryShift": -0.2,
                                             "highlightShiftTexture": "{0}"}},
                                   "Skin": {{"model": "face", "faceTexture": "{0}",
-                                            "shadowStrength": 0.5}}}})",
+                                            "shadowStrength": 0.5, "specularStrength": 2,
+                                            "specularToony": 0.75}}}})",
                               toString(mask)),
                   toon)
                 .has_value());
     CHECK(toon[0].model == ToonModel::Face);
     CHECK(toon[0].faceTexture == mask);
     CHECK(toon[0].shadowStrength == doctest::Approx(0.5F));
+    CHECK(toon[0].specularStrength == doctest::Approx(2.0F));
+    CHECK(toon[0].specularToony == doctest::Approx(0.75F));
+    CHECK(toon[1].specularStrength == doctest::Approx(1.0F));
     CHECK(toon[1].model == ToonModel::Hair);
     CHECK(toon[1].primaryColor.y == doctest::Approx(0.9F));
     CHECK(toon[1].primaryExponent == doctest::Approx(300.0F));
@@ -147,6 +152,7 @@ TEST_CASE("meta overrides set toon parameters per glTF material name") {
           R"({"Skin": {"shadeColour": [1, 1, 1]}})", R"({"Skin": {"model": "face"}})",
           R"({"Skin": {"model": "eye"}})", R"({"Skin": {"shadowStrength": 1.5}})",
           R"({"Skin": {"model": "hair", "primaryExponent": 0}})",
+          R"({"Skin": {"specularStrength": -1}})", R"({"Skin": {"specularToony": 1.5}})",
           R"({"Skin": {"shadowMaskTexture": "not-a-guid"}})", R"(["Skin"])"}) {
         CAPTURE(bad);
         std::vector<ToonMaterial> scratch;

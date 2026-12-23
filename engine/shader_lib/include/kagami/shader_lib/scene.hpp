@@ -400,10 +400,12 @@ struct ToonRecord {
     Float3 secondaryColor;
     float secondaryShift;
     float secondaryExponent;
+    float specularStrength; ///< Scale of the specular response to the key light, >= 0; not used by Hair.
+    float specularToony; ///< Hardness of the edge of the specular highlight, [0, 1]; 0 is the physical one.
 };
 
 static_assert(kIsGpuPod<ToonRecord>);
-static_assert(sizeof(ToonRecord) == 124 && alignof(ToonRecord) == 4);
+static_assert(sizeof(ToonRecord) == 132 && alignof(ToonRecord) == 4);
 static_assert(offsetof(ToonRecord, model) == 0);
 static_assert(offsetof(ToonRecord, shadowStrength) == 4);
 static_assert(offsetof(ToonRecord, shadeColor) == 8);
@@ -427,6 +429,8 @@ static_assert(offsetof(ToonRecord, primaryExponent) == 100);
 static_assert(offsetof(ToonRecord, secondaryColor) == 104);
 static_assert(offsetof(ToonRecord, secondaryShift) == 116);
 static_assert(offsetof(ToonRecord, secondaryExponent) == 120);
+static_assert(offsetof(ToonRecord, specularStrength) == 124);
+static_assert(offsetof(ToonRecord, specularToony) == 128);
 
 struct LightRecord {
     Float3 position; ///< Camera-relative: spot position, rect center.
@@ -867,7 +871,7 @@ inline constexpr std::array<reflect::FieldInfo, 33> kMaterialExtensionFields{{
 }};
 inline constexpr reflect::TypeInfo kMaterialExtensionInfo{.name = "MaterialExtension", .size = 172, .alignment = 4, .fields = kMaterialExtensionFields};
 
-inline constexpr std::array<reflect::FieldInfo, 23> kToonRecordFields{{
+inline constexpr std::array<reflect::FieldInfo, 25> kToonRecordFields{{
     {.name = "model", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},
     {.name = "shadowStrength", .kind = reflect::FieldKind::Float, .offset = 4, .size = 4, .count = 0},
     {.name = "shadeColor", .kind = reflect::FieldKind::Float3, .offset = 8, .size = 12, .count = 0},
@@ -891,8 +895,10 @@ inline constexpr std::array<reflect::FieldInfo, 23> kToonRecordFields{{
     {.name = "secondaryColor", .kind = reflect::FieldKind::Float3, .offset = 104, .size = 12, .count = 0},
     {.name = "secondaryShift", .kind = reflect::FieldKind::Float, .offset = 116, .size = 4, .count = 0},
     {.name = "secondaryExponent", .kind = reflect::FieldKind::Float, .offset = 120, .size = 4, .count = 0},
+    {.name = "specularStrength", .kind = reflect::FieldKind::Float, .offset = 124, .size = 4, .count = 0},
+    {.name = "specularToony", .kind = reflect::FieldKind::Float, .offset = 128, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kToonRecordInfo{.name = "ToonRecord", .size = 124, .alignment = 4, .fields = kToonRecordFields};
+inline constexpr reflect::TypeInfo kToonRecordInfo{.name = "ToonRecord", .size = 132, .alignment = 4, .fields = kToonRecordFields};
 
 inline constexpr std::array<reflect::FieldInfo, 14> kLightRecordFields{{
     {.name = "position", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0},

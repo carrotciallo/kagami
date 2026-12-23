@@ -227,7 +227,9 @@
       {"name": "primaryExponent", "type": "float"},
       {"name": "secondaryColor", "type": "float3"},
       {"name": "secondaryShift", "type": "float"},
-      {"name": "secondaryExponent", "type": "float"}
+      {"name": "secondaryExponent", "type": "float"},
+      {"name": "specularStrength", "type": "float", "doc": "Scale of the specular response to the key light, >= 0; not used by Hair."},
+      {"name": "specularToony", "type": "float", "doc": "Hardness of the edge of the specular highlight, [0, 1]; 0 is the physical one."}
     ]},
     {"name": "LightRecord", "gpu": true, "stride": 96, "fields": [
       {"name": "position", "type": "float3", "doc": "Camera-relative: spot position, rect center."},

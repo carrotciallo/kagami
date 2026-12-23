@@ -131,13 +131,14 @@ the cooked scene format and the canonical byte stream behind the ECS state hash.
   rotation. Replay `walk` in array order and wrap to the first frame, replay each of the
   three `spin` arrays separately, and apply each `teleport` record as a camera cut.
 - **Toon materials** (RFC 0003 §3.1). A model's material may carry toon parameters
-  (`cooked::ToonMaterial`, schema v8): shade color, shading shift and toony factor, ambient
-  equalization, parametric rim, cast-shadow strength, and shade, shift, rim and painted-shadow
+  (`cooked::ToonMaterial`, schema v9): shade color, shading shift and toony factor, ambient
+  equalization, parametric rim, cast-shadow strength, strength and edge hardness of the specular
+  highlight, and shade, shift, rim and painted-shadow
   textures. `"model"` is `generic` (the default), `face` with a `"faceTexture"`, or `hair` with
   `"primaryColor"`, `"primaryShift"`, `"primaryExponent"`, the same for `"secondary…"`, and a
   `"highlightShiftTexture"`. The face and shift textures have the role `data`. The parameters come
   from a `VRMC_materials_mtoon` 1.0 extension on the glTF material (matcap, outline and UV
-  animation are not imported) and from the `"toon"` object of the model's meta, which maps a glTF
+  animation are not imported, and the specular strength is 0, as MToon has no specular term) and from the `"toon"` object of the model's meta, which maps a glTF
   material name to the members to set, for example
   `"toon": {"Body": {"shadeColor": [0.6, 0.4, 0.4], "shadowMaskTexture": "<texture GUID>"}}`.
   Members not given keep the imported value or the default; textures named in a meta

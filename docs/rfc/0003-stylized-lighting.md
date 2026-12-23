@@ -1,6 +1,6 @@
 # RFC 0003 — Stylized Lighting on the Ray-Traced Path
 
-Status: Accepted, revised 2026-12-13 (D2 changed after the reference study, §7) · S1 and S2
+Status: Accepted, revised 2026-12-13 (D2 changed after the reference study, §7) · S1, S2 and S2b
 implemented 2026-12-23 ([rendering.md §4.6](../rendering.md#46-key-light-of-toon-surfaces))
 
 The owner asked whether a ray-traced engine can carry a strong art style, anime (cel-shaded)
@@ -154,8 +154,18 @@ Implemented in order; each is a real user of the contract.
 3. **Hair**: Generic diffuse plus dual Kajiya-Kay lobes on a shifted tangent, footprint-widened.
 4. **Skin**: Generic with a 3D-LUT shadow color.
 
-Cloth specular (GGX with a ramp) and main-light saturation are parameters of Generic. Eyes, brows
-through hair and other stencil-ordered overlays need a forward pass and are out of scope here.
+Cloth specular (GGX with a ramp) and main-light saturation are parameters of Generic.
+
+*As built in S2b (2026-12-23):* the specular term is the material's own BSDF, evaluated towards the
+key light, for Generic and Face. The ramp is a hardness of the highlight's edge, 0 by default, not a
+texture. Main-light saturation is still open.
+
+**Brows and lashes through the hair** (S7, added 2026-12-23): anime characters show them faintly
+through the bangs. Raster engines do this with stencil-ordered overlays. The first draft excluded it
+for that reason, but a ray-traced frame needs no draw order: from a Hair pixel, a ray continues away
+from the camera and looks for a surface marked as see-through-hair on the same instance within a few
+centimeters. The design is open: how the found surface is shaded and blended, what its motion and
+stability under TAAU are, and what the rays cost where hair fills the screen.
 
 ### 3.4 Light groups and linking (**D3**)
 
@@ -228,10 +238,12 @@ D-a/D-b, T):
 | S0 | DRT presets and looks (CDL + 3D LUT before the DRT) | #80 | Small; already planned in §10.3 |
 | S1 (done) | Toon flag, parameter table, manifest override; toon key light, key-visibility signal and its denoise; toon resolve with the Generic model; Mean path; gates 1–5 | D1 | Medium–large |
 | S2 (done) | Instance frames; Face and Hair models; footprint filtering | S1 | Medium |
+| S2b (done) | Specular response to the key light; gates 1, 3 and 4 for it | S1 | Small |
 | S3 | Light groups and linking in both paths, fill and rim responses; gate 6 | D3 | Medium–large |
 | S4 | Character ambient probe; Skin model; MToon import | S1 | Medium |
 | S5 | Depth rim and outlines; gate 7 | S1 | Small–medium |
 | S6 | Caster exclusion design and implementation | S3 | Medium |
+| S7 | Brows and lashes through the hair (§3.3) | S2 | Small–medium |
 
 **Test content.** No committed character asset: the repository accepts only CC0 or CC-BY-4.0
 content, and no current anime character of that quality and license was found. Gates use
@@ -239,7 +251,7 @@ procedural scenes; the maintainer checks the look on a locally held character mo
 committed, fetched in CI or published in renders. A suitable CC0 or CC-BY-4.0 character can be
 added later through the same SHA-256 fetch as the Mirror-0 glTF samples.
 
-**Order** (2026-12-23): S1, S2, S5, then Phase 9a; S3, S4 and S6 follow 9a. S2 and S5 complete the
+**Order** (2026-12-23): S1, S2, S2b, S5, S7, then Phase 9a; S3, S4 and S6 follow 9a. S2 to S7 complete the
 look of a single character, while group lights and the ambient probe pay off with animated
 characters in lit scenes.
 

@@ -79,7 +79,9 @@ modifiedTime(const std::filesystem::path& path) {
             .rimLightingMix = toon.rimLightingMix,
             .rimFresnelPower = toon.rimFresnelPower,
             .rimLift = toon.rimLift,
-            .shadowStrength = toon.shadowStrength};
+            .shadowStrength = toon.shadowStrength,
+            .specularStrength = toon.specularStrength,
+            .specularToony = toon.specularToony};
 }
 
 } // namespace

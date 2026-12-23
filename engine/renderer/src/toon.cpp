@@ -98,11 +98,14 @@ Result<gpu::ToonRecord> toonRecord(const ToonDesc& toon) {
     const auto unit = [](float v) { return v >= 0.0F && v <= 1.0F; }; // False for NaN.
     if (!allFinite({toon.shadeColor[0], toon.shadeColor[1], toon.shadeColor[2], toon.shadingShift,
                     toon.shadingShiftTextureScale, toon.rimColor[0], toon.rimColor[1],
-                    toon.rimColor[2], toon.rimLightingMix, toon.rimFresnelPower, toon.rimLift}) ||
-        !unit(toon.shadingToony) || !unit(toon.shadowStrength) || toon.rimFresnelPower < 0.0F) {
+                    toon.rimColor[2], toon.rimLightingMix, toon.rimFresnelPower, toon.rimLift,
+                    toon.specularStrength}) ||
+        !unit(toon.shadingToony) || !unit(toon.shadowStrength) || !unit(toon.specularToony) ||
+        toon.rimFresnelPower < 0.0F || toon.specularStrength < 0.0F) {
         return makeError(ErrorCode::InvalidArgument,
-                         "toon parameters must be finite, shadingToony and shadowStrength in "
-                         "[0, 1] and rimFresnelPower non-negative");
+                         "toon parameters must be finite, shadingToony, shadowStrength and "
+                         "specularToony in [0, 1], rimFresnelPower and specularStrength "
+                         "non-negative");
     }
     gpu::ToonRecord record{.shadowStrength = toon.shadowStrength,
                            .shadeColor = float3(toon.shadeColor),
@@ -112,7 +115,9 @@ Result<gpu::ToonRecord> toonRecord(const ToonDesc& toon) {
                            .rimColor = float3(toon.rimColor),
                            .rimLightingMix = toon.rimLightingMix,
                            .rimFresnelPower = toon.rimFresnelPower,
-                           .rimLift = toon.rimLift};
+                           .rimLift = toon.rimLift,
+                           .specularStrength = toon.specularStrength,
+                           .specularToony = toon.specularToony};
     return std::visit(ToonModelWriter{record}, toon.model).transform([&] { return record; });
 }
 
