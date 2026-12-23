@@ -7,8 +7,12 @@
 
 #include <kagami/agent_mcp/session.hpp>
 #include <kagami/core/error.hpp>
+#include <kagami/rhi/device.hpp>
 #include <kagami/runtime/world.hpp>
 
+#include <algorithm>
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -20,6 +24,22 @@ inline constexpr platform::Extent kCaptureExtent{.width = 1920, .height = 1080};
 inline constexpr std::uint32_t kGalleryConvergeFrames = 4096;
 /// The Temporal capture is this many frames after the cut, the cut frame being the first.
 inline constexpr std::uint32_t kGalleryTemporalFrames = 64;
+
+/// The device budgets of a capture. The Converge reference samples every mip and traces LOD0
+/// everywhere, so nothing streams: Stress-7b then holds 3.2 GiB of textures and builds 1.8 GiB of
+/// acceleration structures, more than any runtime tier allows. What a frame allocates still has
+/// to fit `tier`.
+[[nodiscard]] constexpr std::array<std::uint64_t, rhi::kMemoryCategoryCount>
+captureBudgets(std::array<std::uint64_t, rhi::kMemoryCategoryCount> tier) {
+    const auto raise = [&tier](rhi::MemoryCategory category, std::uint64_t mib) {
+        std::uint64_t& budget = tier.at(static_cast<std::size_t>(category));
+        budget = std::max(budget, mib << 20U);
+    };
+    raise(rhi::MemoryCategory::Geometry, 2048);
+    raise(rhi::MemoryCategory::Textures, 4096);
+    raise(rhi::MemoryCategory::AccelerationStructures, 2048);
+    return tier;
+}
 
 /// What moves during the Temporal capture frames; the Converge frames always see a frozen world.
 struct CaptureMotion {

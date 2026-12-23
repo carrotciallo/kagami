@@ -2410,7 +2410,10 @@ cooked into `build/<preset>/assets/gallery`). `kagami_mirror0 --assets <dir> --s
 --capture <out>` writes both captures, their false-color images and luminance telemetry at
 1920 × 1080; the Temporal capture uses TAA at native scale. Scenes with transmissive materials
 need `--memory 12gb` until switching between Converge and Temporal stops holding both modes'
-transient targets at once. The first batch covers views 1, 3–9 and the DoF part of 16:
+transient targets at once. A capture never streams, so it raises the budgets for geometry, textures
+and acceleration structures above the tier's; Stress-7b needs that.
+
+The first batch covers views 1, 3–9 and the DoF part of 16:
 - The outdoor views share a 1 km floor, the Atmosphere sky and a 100 klx sun at EV100 13.5.
 - Clearcoat and sheen use procedural spheres, because ClearCoatCarPaint and SheenChair need
   `KHR_texture_transform`.
