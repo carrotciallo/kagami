@@ -1,11 +1,11 @@
 # RFC 0003 — Stylized Lighting on the Ray-Traced Path
 
-Status: Accepted, revised 2026-12-13 (D2 changed after the reference study, §7) · After Phase 7a
-M8 ([rendering.md](../rendering.md) §10–§11)
+Status: Accepted, revised 2026-12-13 (D2 changed after the reference study, §7) · S1 implemented
+2026-12-23 ([rendering.md §4.6](../rendering.md#46-key-light-of-toon-surfaces))
 
 The owner asked whether a ray-traced engine can carry a strong art style, anime (cel-shaded)
 looks in particular, and how Kagami would do it. This RFC answers that question and sets a staged
-plan. Nothing here changes code, schema or gates yet. A read-only review (GPT-6.3 Astra,
+plan. A read-only review (GPT-6.3 Astra,
 2026-12-13) checked the first draft against the code; a study of a production anime pipeline
 (§2) then replaced the first draft's central mechanism. Both are recorded in §7.
 
@@ -129,6 +129,13 @@ Rules:
 The model set is a Slang `switch` over the model id, compiled with the engine. Adding a model means
 adding a module that implements `shade` against the same inputs.
 
+*As built in S1 (2026-12-23):* the resolve runs before the denoiser, not after it. It adds only the
+key-light term, to the emission signal, so every composition path (baseline denoiser, ray
+reconstruction, Mean) carries it without a toon branch. All other light keeps the physical
+remodulation until S3 (group lights) and S4 (ambient probe) replace those terms. The model id and
+its `switch` arrive with the second model in S2. The key light is a per-light flag until S3 adds
+groups.
+
 ### 3.3 Reference shading models
 
 Implemented in order; each is a real user of the contract.
@@ -198,8 +205,9 @@ D-a/D-b, T):
 3. **Terminator stability**: a static toon sphere with the key light at the band shows ≤ N band
    toggles per pixel over M frames; under a moving light the edge tracks the analytic edge with
    bounded p95 residual and lag.
-4. **Energy bookkeeping**: with toon materials but a linear ramp and white shade color, a toon
-   sphere matches the physical sphere lit by the key light alone within a bound (no double count).
+4. **Energy bookkeeping**: with toon materials but the ramp `saturate(N·L)` (`shadingToony` 0.5,
+   `shadingShift` −0.5) and a black shade color, a toon sphere matches the physical sphere lit by
+   the key light alone within a bound (no double count), and still does with other lights added.
 5. **Exposure**: an exposure sweep does not move the band in scene space.
 6. **Light linking**: Converge and real-time DI agree (R-DI statistics, denoiser and TAAU off),
    including at group borders and after a link change.
@@ -211,7 +219,7 @@ D-a/D-b, T):
 | Stage | Content | Depends on | Size |
 | :--- | :--- | :--- | :--- |
 | S0 | DRT presets and looks (CDL + 3D LUT before the DRT) | #80 | Small; already planned in §10.3 |
-| S1 | Toon flag, parameter table, manifest override; toon key light, key-visibility signal and its denoise; toon resolve with the Generic model; Mean path; gates 1–5 | D1 | Medium–large |
+| S1 (done) | Toon flag, parameter table, manifest override; toon key light, key-visibility signal and its denoise; toon resolve with the Generic model; Mean path; gates 1–5 | D1 | Medium–large |
 | S2 | Instance frames; Face and Hair models; footprint filtering | S1 | Medium |
 | S3 | Light groups and linking in both paths, fill and rim responses; gate 6 | D3 | Medium–large |
 | S4 | Character ambient probe; Skin model; MToon import | S1 | Medium |
@@ -223,6 +231,10 @@ content, and no current anime character of that quality and license was found. G
 procedural scenes; the maintainer checks the look on a locally held character model that is never
 committed, fetched in CI or published in renders. A suitable CC0 or CC-BY-4.0 character can be
 added later through the same SHA-256 fetch as the Mirror-0 glTF samples.
+
+**Order** (2026-12-23): S1, S2, S5, then Phase 9a; S3, S4 and S6 follow 9a. S2 and S5 complete the
+look of a single character, while group lights and the ambient probe pay off with animated
+characters in lit scenes.
 
 ## 5. Cost
 

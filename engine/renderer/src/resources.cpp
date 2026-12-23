@@ -91,8 +91,8 @@ Renderer::Impl::~Impl() {
     for (auto& set : denoiser) {
         retireHistoryTextures(*device, set);
     }
-    for (auto* set :
-         {&taauHistory, &translucentHistory, &translucentInstances, &translucentAnchors}) {
+    for (auto* set : {&taauHistory, &toonHistory, &translucentHistory, &translucentInstances,
+                      &translucentAnchors}) {
         retireHistoryTextures(*device, *set);
     }
     device->destroyBuffer(translucentGain.buffer);
@@ -246,6 +246,9 @@ Result<void> Renderer::Impl::createPipelines(std::string_view shaderDirectory) {
         ComputeEntry{"spec_trace_base", "specTraceMain", &pipelines.base.specTrace},
         ComputeEntry{"spec_trace", "specTraceMain", &pipelines.extended.specTrace},
         ComputeEntry{"subsurface", "subsurfaceMain", &pipelines.subsurface},
+        ComputeEntry{"toon", "toonVisibilityMain", &pipelines.toonVisibility},
+        ComputeEntry{"toon", "toonTemporalMain", &pipelines.toonTemporal},
+        ComputeEntry{"toon", "toonShadeMain", &pipelines.toonShade},
         ComputeEntry{"denoise", "dnDynamicMain", &pipelines.dnDynamic},
         ComputeEntry{"denoise", "dnTemporalMain", &pipelines.dnTemporal},
         ComputeEntry{"denoise_filter", "dnAtrousMain", &pipelines.dnAtrous},
@@ -448,14 +451,15 @@ Result<void> Renderer::Impl::releaseExtentTargets() {
     for (auto& set : denoiser) {
         retireHistoryTextures(*device, set);
     }
-    for (auto* set :
-         {&taauHistory, &translucentHistory, &translucentInstances, &translucentAnchors}) {
+    for (auto* set : {&taauHistory, &toonHistory, &translucentHistory, &translucentInstances,
+                      &translucentAnchors}) {
         retireHistoryTextures(*device, *set);
     }
     diHistoryValid = false;
     denoiserValid = false;
     taauValid = false;
     translucentValid = false;
+    toonValid = false;
     targetExtents = {.internal = allocExtent, .native = nativeExtent};
     return device->waitIdle();
 }

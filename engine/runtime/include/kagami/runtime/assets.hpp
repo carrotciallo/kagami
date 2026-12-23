@@ -153,7 +153,8 @@ private:
                                        platform::AsyncReader::File file, std::uint64_t offset,
                                        std::span<std::byte> destination);
     [[nodiscard]] Result<std::vector<renderer::MaterialId>>
-    uploadMaterials(renderer::Renderer& renderer, std::span<const cooked::Material> materials);
+    uploadMaterials(renderer::Renderer& renderer, std::span<const cooked::Material> materials,
+                    std::span<const cooked::ToonMaterial> toon);
     [[nodiscard]] Result<renderer::MeshId> loadMesh(renderer::Renderer& renderer,
                                                     const cooked::ManifestEntry& entry);
     /// Registers the coarse page of `mesh`, read from `entry`'s file.

@@ -47,6 +47,9 @@ struct Pipelines {
     rhi::PipelineHandle giTraceGlass;
     rhi::PipelineHandle giTraceSparseGlass;
     rhi::PipelineHandle subsurface;
+    rhi::PipelineHandle toonVisibility; ///< Key light of toon surfaces (docs/rendering.md §4.6).
+    rhi::PipelineHandle toonTemporal;
+    rhi::PipelineHandle toonShade;
     rhi::PipelineHandle dnDynamic;
     rhi::PipelineHandle dnTemporal;
     rhi::PipelineHandle dnAtrous;
@@ -86,7 +89,7 @@ struct Pipelines {
     rhi::PipelineHandle motionBlur;
     rhi::PipelineHandle motionResolve;
 
-    [[nodiscard]] std::array<rhi::PipelineHandle, 72> all() const {
+    [[nodiscard]] std::array<rhi::PipelineHandle, 75> all() const {
         return {visbuffer,
                 visbufferMasked,
                 instanceCull,
@@ -102,6 +105,9 @@ struct Pipelines {
                 particles,
                 resolve,
                 subsurface,
+                toonVisibility,
+                toonTemporal,
+                toonShade,
                 diPresample,
                 base.diCandidates,
                 base.diReuse,

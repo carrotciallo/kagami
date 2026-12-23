@@ -325,6 +325,10 @@ void Renderer::Impl::commitHistories(Accumulation accumulation) {
         translucentGain.written = true;
     }
     translucentValid = refracting;
+    if (toonPass) {
+        toonHistory[out].written = true;
+    }
+    toonValid = toonPass;
     prevJitter = jitter;
     prevInternalExtent = frameExtent;
     bsdfLutsWritten = true;
@@ -447,6 +451,7 @@ Result<void> Renderer::Impl::drawFrame(const FrameDesc& frame, const FrameTarget
         importDenoiser();
     }
     declareLighting(converge); // declareIndirectLighting declares the fog passes.
+    declareToon(frame, temporal ? resetDenoiser : resetFilters);
     if (temporal) {
         declareDenoiser(resetDenoiser);
         declareRayReconstruction(frame.camera, resetFilters);

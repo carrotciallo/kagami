@@ -49,6 +49,9 @@ constexpr auto kPasses = std::to_array<std::string_view>({"upload",
                                                           "cache_resolve",
                                                           "spec_trace",
                                                           "subsurface",
+                                                          "toon_visibility",
+                                                          "toon_temporal",
+                                                          "toon_shade",
                                                           "fog_tiles",
                                                           "fog_inject",
                                                           "fog_integrate",
@@ -387,6 +390,27 @@ TEST_CASE("every renderer pass runs: lights, atmosphere, all accumulation modes 
     CHECK(converged.accumulated != converged.radiance);
     frame.accumulation = Accumulation::Temporal;
     frame.fog = {};
+
+    // The key light of toon surfaces (§4.6), with every toon texture: a ball, the first frame and
+    // one with history, then Mean.
+    const auto toon = f.addMaterial({.metallic = 0.0F,
+                                     .doubleSided = true,
+                                     .toon = renderer::ToonDesc{.shadeColor = {0.3F, 0.2F, 0.2F},
+                                                                .shadingShiftTextureScale = 0.1F,
+                                                                .rimColor = {0.2F, 0.2F, 0.2F},
+                                                                .shadeMultiply = checker,
+                                                                .shadingShiftImage = bumps,
+                                                                .rimMultiply = checker,
+                                                                .shadowMask = streamed}});
+    auto stylized = still;
+    stylized[2].material = toon;
+    frame.instances = stylized;
+    lights[0].toonKey = true;
+    (void)renderOne(Readback::None);
+    (void)renderOne(Readback::Radiance);
+    frame.accumulation = Accumulation::Mean;
+    (void)renderOne(Readback::Radiance);
+    frame.accumulation = Accumulation::Temporal;
 
     // Pass timings lag kFramesInFlight frames: flush them.
     for (std::uint32_t i = 0; i < rhi::kFramesInFlight + 1; ++i) {

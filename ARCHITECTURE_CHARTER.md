@@ -195,6 +195,7 @@ flowchart TD
 ### 10.1 Ray Tracing as the Sole Lighting Truth
 - Completely eliminate Cascaded Shadow Maps (CSM), offline baked lightmaps, reflection probes, and screen-space approximations (SSAO, SSR). Drive all direct lighting, global illumination, reflections, and specular occlusion through hardware ray tracing.
 - *Scope*: the ban targets **lighting and visibility approximations** that are offline-baked or raster-captured. It does **not** forbid (a) world-space radiance/irradiance caches that are populated and updated by ray tracing at runtime (e.g., hash-grid radiance caches, RT-updated probe volumes), nor (b) image-space post-processing that is not a lighting estimate (temporal accumulation, bloom, depth of field / tilt-shift, motion blur, exposure).
+- *Stylized shading* (RFC 0003): non-photorealistic shading of ray-traced lighting (toon ramps, rims, outlines) is allowed, provided it does not replace ray-traced visibility, does not enter the physical reference path, and keeps the unbiased verification exit of §10.4.
 
 ### 10.2 Lighting Techniques
 - **Direct**: ReSTIR DI over punctual, directional, emissive-mesh, and sky/environment lights, with **IES photometric profiles** and texture projection (gobos).

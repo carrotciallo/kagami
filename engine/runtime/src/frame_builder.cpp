@@ -228,6 +228,9 @@ Result<void> FrameBuilder::addLight(Entity entity, const Light& light,
         }
         gobo = *resident;
     }
+    // The renderer takes one key light (Light::response).
+    const bool toonKey = light.response == LightResponse::ToonKey &&
+                         std::ranges::none_of(lights_, &renderer::LightDesc::toonKey);
     lights_.push_back(renderer::LightDesc{.type = lightType(light.kind),
                                           .placement = current,
                                           .intensity = light.intensity,
@@ -240,7 +243,8 @@ Result<void> FrameBuilder::addLight(Entity entity, const Light& light,
                                           .profileSolidAngle = profile.solidAngle,
                                           .gobo = gobo,
                                           .angularRadius = light.angularRadius,
-                                          .sun = light.kind == LightKind::Sun});
+                                          .sun = light.kind == LightKind::Sun,
+                                          .toonKey = toonKey});
     // A hidden rect keeps its analytic light; only the camera-visible quad goes.
     if (light.kind != LightKind::Rect || light.camera == CameraVisibility::Hidden) {
         return {};

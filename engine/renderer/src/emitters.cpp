@@ -303,6 +303,7 @@ std::uint64_t lightKey(const LightDesc& l) {
     add(l.gobo);
     add(l.angularRadius);
     add(l.sun);
+    add(l.toonKey);
     return key;
 }
 

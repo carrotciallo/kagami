@@ -96,7 +96,9 @@ the cooked scene format and the canonical byte stream behind the ECS state hash.
   ([physics.md §3](./physics.md#3-cooked-collision)). v13 adds `RigidBody` `reportContacts`
   ([physics.md §4](./physics.md#4-contact-events)). v14 adds `Character` `reportContacts` and
   `CharacterInput` `facing` and `halfHeight` ([physics.md §5](./physics.md#5-characters)). v15 adds
-  the `Joint` component ([physics.md §6](./physics.md#6-joints)), whose `a` and `b` are scene ids.
+  the `Joint` component ([physics.md §6](./physics.md#6-joints)), whose `a` and `b` are scene ids. v16
+  adds `Light` `response`: `ToonKey` marks the key light of toon materials
+  ([rendering.md §4.6](./rendering.md#46-key-light-of-toon-surfaces)).
 - **Cooked.** A `.kscene` file: magic `KSCN`, the schema version, then the registry's canonical
   stream (§2), so loading restores entity handles, generations and the free list exactly. A
   version mismatch is an error that asks for a re-cook. The runtime loads cooked scenes only.
@@ -137,7 +139,9 @@ the cooked scene format and the canonical byte stream behind the ECS state hash.
   `"toon": {"Body": {"shadeColor": [0.6, 0.4, 0.4], "shadowMaskTexture": "<texture GUID>"}}`.
   Members not given keep the imported value or the Generic default; textures named in a meta
   are standalone texture assets. The name must match exactly one material that a primitive uses,
-  and out-of-range values fail the cook. `"toon"` in any other meta is an error.
+  and out-of-range values fail the cook. `"toon"` in any other meta is an error. A toon material
+  answers the scene's key light, the first `Light` with `"response": "ToonKey"`, and is physical
+  without one ([rendering.md §4.6](./rendering.md#46-key-light-of-toon-surfaces)).
 - **Subsurface materials** (docs/rendering.md §14). The `"subsurface"` object of a model's meta
   maps a glTF material name to its Burley mean free path in meters (`cooked::Material::
   subsurfaceRadius`, cooked schema v5), for example
