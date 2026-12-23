@@ -133,7 +133,7 @@ TEST_CASE("meta overrides set toon parameters per glTF material name") {
                                             "depthRimColor": [1, 0.8, 0.6]}},
                                   "Skin": {{"model": "face", "faceTexture": "{0}",
                                             "shadowStrength": 0.5, "specularStrength": 2,
-                                            "specularToony": 0.75}}}})",
+                                            "specularToony": 0.75, "throughHair": 0.4}}}})",
                               toString(mask)),
                   toon)
                 .has_value());
@@ -152,6 +152,8 @@ TEST_CASE("meta overrides set toon parameters per glTF material name") {
     CHECK(toon[1].outlineColor.y == doctest::Approx(0.2F));
     CHECK(toon[1].depthRimWidth == doctest::Approx(6.0F));
     CHECK(toon[1].depthRimColor.z == doctest::Approx(0.6F));
+    CHECK(toon[0].throughHair == doctest::Approx(0.4F));
+    CHECK(toon[1].throughHair == 0.0F);
     CHECK(toon[0].outlineWidth == 0.0F);
     CHECK(toon[0].depthRimWidth == 0.0F);
 
@@ -161,8 +163,9 @@ TEST_CASE("meta overrides set toon parameters per glTF material name") {
           R"({"Skin": {"model": "eye"}})", R"({"Skin": {"shadowStrength": 1.5}})",
           R"({"Skin": {"model": "hair", "primaryExponent": 0}})",
           R"({"Skin": {"specularStrength": -1}})", R"({"Skin": {"specularToony": 1.5}})",
-          R"({"Skin": {"outlineWidth": 5}})", R"({"Skin": {"depthRimWidth": -1}})",
-          R"({"Skin": {"shadowMaskTexture": "not-a-guid"}})", R"(["Skin"])"}) {
+          R"({"Skin": {"outlineWidth": 5}})", R"({"Skin": {"throughHair": 1.5}})",
+          R"({"Skin": {"depthRimWidth": -1}})", R"({"Skin": {"shadowMaskTexture": "not-a-guid"}})",
+          R"(["Skin"])"}) {
         CAPTURE(bad);
         std::vector<ToonMaterial> scratch;
         CHECK_FALSE(apply(bad, scratch).has_value());

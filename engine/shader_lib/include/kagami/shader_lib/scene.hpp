@@ -65,6 +65,8 @@ inline constexpr std::uint32_t kMaterialTransmission = 1U << 4U;
 inline constexpr std::uint32_t kMaterialSubsurface = 1U << 5U;
 /// toonMaterials[index] holds the stylized shading of an opaque or cutout material (docs/rfc/0003-stylized-lighting.md).
 inline constexpr std::uint32_t kMaterialToon = 1U << 6U;
+/// ToonRecord::throughHair > 0: the instance carries kTlasMaskThroughHair.
+inline constexpr std::uint32_t kMaterialThroughHair = 1U << 7U;
 /// ToonRecord::model (docs/rendering.md §4.6).
 inline constexpr std::uint32_t kToonGeneric = 0U;
 inline constexpr std::uint32_t kToonFace = 1U;
@@ -79,6 +81,8 @@ inline constexpr std::uint32_t kTlasMaskTransmissive = 1U << 1U;
 inline constexpr std::uint32_t kTlasMaskAlphaBlend = 1U << 2U;
 /// Instances whose material has kMaterialSubsurface, on top of kTlasMaskOpaque; subsurface probe rays use it alone.
 inline constexpr std::uint32_t kTlasMaskSubsurface = 1U << 3U;
+/// Instances whose material has kMaterialThroughHair, on top of kTlasMaskOpaque: toon hair in front of them shows them (docs/rendering.md §4.6).
+inline constexpr std::uint32_t kTlasMaskThroughHair = 1U << 4U;
 /// Instance mask of shadow rays: kTlasMaskOpaque | kTlasMaskTransmissive.
 inline constexpr std::uint32_t kRayMaskShadow = 3U;
 /// Instance mask of primary-equivalent and reflection rays.
@@ -406,10 +410,11 @@ struct ToonRecord {
     Float3 outlineColor; ///< Factor of the surface's own color on a line; 0 is black.
     float depthRimWidth; ///< Width of the lit rim on edges on the side of the key light, in pixels of a 1080-line image, [0, 16]; 0 is none.
     Float3 depthRimColor; ///< Color of that rim.
+    float throughHair; ///< How much the surface covers toon hair right in front of it, [0, 1]: brows and lashes.
 };
 
 static_assert(kIsGpuPod<ToonRecord>);
-static_assert(sizeof(ToonRecord) == 164 && alignof(ToonRecord) == 4);
+static_assert(sizeof(ToonRecord) == 168 && alignof(ToonRecord) == 4);
 static_assert(offsetof(ToonRecord, model) == 0);
 static_assert(offsetof(ToonRecord, shadowStrength) == 4);
 static_assert(offsetof(ToonRecord, shadeColor) == 8);
@@ -439,6 +444,7 @@ static_assert(offsetof(ToonRecord, outlineWidth) == 132);
 static_assert(offsetof(ToonRecord, outlineColor) == 136);
 static_assert(offsetof(ToonRecord, depthRimWidth) == 148);
 static_assert(offsetof(ToonRecord, depthRimColor) == 152);
+static_assert(offsetof(ToonRecord, throughHair) == 164);
 
 struct LightRecord {
     Float3 position; ///< Camera-relative: spot position, rect center.
@@ -879,7 +885,7 @@ inline constexpr std::array<reflect::FieldInfo, 33> kMaterialExtensionFields{{
 }};
 inline constexpr reflect::TypeInfo kMaterialExtensionInfo{.name = "MaterialExtension", .size = 172, .alignment = 4, .fields = kMaterialExtensionFields};
 
-inline constexpr std::array<reflect::FieldInfo, 29> kToonRecordFields{{
+inline constexpr std::array<reflect::FieldInfo, 30> kToonRecordFields{{
     {.name = "model", .kind = reflect::FieldKind::UInt32, .offset = 0, .size = 4, .count = 0},
     {.name = "shadowStrength", .kind = reflect::FieldKind::Float, .offset = 4, .size = 4, .count = 0},
     {.name = "shadeColor", .kind = reflect::FieldKind::Float3, .offset = 8, .size = 12, .count = 0},
@@ -909,8 +915,9 @@ inline constexpr std::array<reflect::FieldInfo, 29> kToonRecordFields{{
     {.name = "outlineColor", .kind = reflect::FieldKind::Float3, .offset = 136, .size = 12, .count = 0},
     {.name = "depthRimWidth", .kind = reflect::FieldKind::Float, .offset = 148, .size = 4, .count = 0},
     {.name = "depthRimColor", .kind = reflect::FieldKind::Float3, .offset = 152, .size = 12, .count = 0},
+    {.name = "throughHair", .kind = reflect::FieldKind::Float, .offset = 164, .size = 4, .count = 0},
 }};
-inline constexpr reflect::TypeInfo kToonRecordInfo{.name = "ToonRecord", .size = 164, .alignment = 4, .fields = kToonRecordFields};
+inline constexpr reflect::TypeInfo kToonRecordInfo{.name = "ToonRecord", .size = 168, .alignment = 4, .fields = kToonRecordFields};
 
 inline constexpr std::array<reflect::FieldInfo, 14> kLightRecordFields{{
     {.name = "position", .kind = reflect::FieldKind::Float3, .offset = 0, .size = 12, .count = 0},

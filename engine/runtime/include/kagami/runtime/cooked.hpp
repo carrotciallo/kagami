@@ -25,7 +25,7 @@
 namespace kagami::runtime::cooked {
 
 /// Schema version for runtime records.
-inline constexpr std::uint32_t kSchemaVersion = 10U;
+inline constexpr std::uint32_t kSchemaVersion = 11U;
 
 /// 'KMNF'.
 inline constexpr std::uint32_t kManifestMagic = 1179536715U;
@@ -539,7 +539,7 @@ struct ToonMaterial {
     Vec3 outlineColor{Vec3{0.0F, 0.0F, 0.0F}}; ///< Factor of the surface's own color on a line; 0 is black.
     float depthRimWidth{0.0F}; ///< Width of the lit rim on edges on the side of the key light, in pixels of a 1080-line image, [0, 16]; 0 is none.
     Vec3 depthRimColor{Vec3{1.0F, 1.0F, 1.0F}}; ///< Color of that rim.
-    std::uint32_t padding2{};
+    float throughHair{0.0F}; ///< How much the surface covers Hair right in front of it, [0, 1]: brows and lashes.
 };
 
 static_assert(std::is_trivially_copyable_v<ToonMaterial> && std::is_standard_layout_v<ToonMaterial>);
@@ -577,7 +577,7 @@ static_assert(offsetof(ToonMaterial, outlineWidth) == 220);
 static_assert(offsetof(ToonMaterial, outlineColor) == 224);
 static_assert(offsetof(ToonMaterial, depthRimWidth) == 236);
 static_assert(offsetof(ToonMaterial, depthRimColor) == 240);
-static_assert(offsetof(ToonMaterial, padding2) == 252);
+static_assert(offsetof(ToonMaterial, throughHair) == 252);
 
 inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const ToonMaterial& value) {
     out.u32(value.material);
@@ -611,6 +611,7 @@ inline void write([[maybe_unused]] BinaryWriter& out, [[maybe_unused]] const Too
     out.f32(value.outlineColor.x); out.f32(value.outlineColor.y); out.f32(value.outlineColor.z);
     out.f32(value.depthRimWidth);
     out.f32(value.depthRimColor.x); out.f32(value.depthRimColor.y); out.f32(value.depthRimColor.z);
+    out.f32(value.throughHair);
 }
 
 inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] ToonMaterial& value) {
@@ -645,6 +646,7 @@ inline void read([[maybe_unused]] BinaryReader& in, [[maybe_unused]] ToonMateria
     value.outlineColor.x = in.f32(); value.outlineColor.y = in.f32(); value.outlineColor.z = in.f32();
     value.depthRimWidth = in.f32();
     value.depthRimColor.x = in.f32(); value.depthRimColor.y = in.f32(); value.depthRimColor.z = in.f32();
+    value.throughHair = in.f32();
 }
 
 /// One mesh of a .kmodel with its material.
@@ -941,7 +943,7 @@ inline constexpr std::array<reflect::FieldInfo, 34> kToonMaterialFields{{
     {.name = "outlineColor", .kind = reflect::FieldKind::Float3, .offset = 224, .size = 12, .count = 0},
     {.name = "depthRimWidth", .kind = reflect::FieldKind::Float, .offset = 236, .size = 4, .count = 0},
     {.name = "depthRimColor", .kind = reflect::FieldKind::Float3, .offset = 240, .size = 12, .count = 0},
-    {.name = "padding2", .kind = reflect::FieldKind::Padding, .offset = 252, .size = 4, .count = 0},
+    {.name = "throughHair", .kind = reflect::FieldKind::Float, .offset = 252, .size = 4, .count = 0},
 }};
 inline constexpr reflect::TypeInfo kToonMaterialInfo{.name = "ToonMaterial", .size = 256, .alignment = 8, .fields = kToonMaterialFields};
 

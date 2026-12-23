@@ -197,6 +197,8 @@ InstanceRouting routeInstance(std::uint32_t materialFlags) {
         routing.tlasMask = gpu::kTlasMaskTransmissive;
     } else if ((materialFlags & gpu::kMaterialSubsurface) != 0U) {
         routing.tlasMask |= gpu::kTlasMaskSubsurface;
+    } else if ((materialFlags & gpu::kMaterialThroughHair) != 0U) {
+        routing.tlasMask |= gpu::kTlasMaskThroughHair;
     }
     if (masked) {
         routing.tlasFlags = rhi::kInstanceForceNoOpaque;

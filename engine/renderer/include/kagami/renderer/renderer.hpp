@@ -188,6 +188,8 @@ struct ToonDesc {
     Line outline;
     /// Light of the key light on edges towards it with nothing close behind them, width <= 16.
     Line depthRim;
+    /// How much the surface covers Hair right in front of it, [0, 1]: brows and lashes.
+    float throughHair = 0.0F;
 };
 
 struct MaterialDesc {

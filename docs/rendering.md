@@ -820,6 +820,21 @@ in pixels of a 1080-line image.
   up to a quarter of its width there; outlines stay within 16 %, except that a line of half an
   output pixel is up to a quarter thinner.
 
+**Brows and lashes through the hair** (`shaders/common/toon_through_hair.slang`,
+`ToonDesc::throughHair`): a rasterizer draws them a second time over the hair. Here `toon_shade` sends a
+ray on from each Hair pixel, away from the camera, over 0.1 m. It sees only the instances with a
+`throughHair` above 0, which have a TLAS mask bit of their own (`kTlasMaskThroughHair`), so it
+costs little where there are none.
+- What it finds is a pigment on the hair. By `throughHair` it replaces the hair's base color, its
+  shade color and the albedo of the denoised light, and dims the highlights. The hair's lighting,
+  motion and depth stay, so there is nothing to shade, denoise or reproject twice.
+- A second ray looks for a blocker in between: everything but Hair hides the brow. The last
+  millimeter does not count, as brows lie on the skin. Back faces do not show.
+- The last quarter of the reach fades out. Textures are read at mip 0, as in the other passes that
+  hit a surface near the camera; TAAU averages them.
+- On an RX 7900 XT, hair that fills a 1080p image costs 0.02 ms more with a brow behind it, and
+  0.32 ms if every ray finds one.
+
 **Instance frame**: Face and Hair also read the axes of the character, which are those of its model
 in glTF's convention: the face looks along +Z, +Y is up and +X is the character's left. They come
 from `objectToWorld` (`toonFrame()`), so they follow the whole instance. A head that turns against

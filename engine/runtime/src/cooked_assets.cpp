@@ -369,14 +369,15 @@ Result<void> validateToon(const cooked::ToonMaterial& toon) {
         finite(toon.rimLift) && unit(toon.shadowStrength) && finite(toon.specularStrength) &&
         toon.specularStrength >= 0.0F && unit(toon.specularToony) && color(toon.outlineColor) &&
         toon.outlineWidth >= 0.0F && toon.outlineWidth <= 4.0F && color(toon.depthRimColor) &&
-        toon.depthRimWidth >= 0.0F && toon.depthRimWidth <= 16.0F;
+        toon.depthRimWidth >= 0.0F && toon.depthRimWidth <= 16.0F && unit(toon.throughHair);
     if (!valid) {
-        return makeError(ErrorCode::InvalidArgument,
-                         "toon colors must be finite and >= 0, shadingShift in [-1, 1], "
-                         "shadingToony, giEqualization, rimLightingMix, shadowStrength and "
-                         "specularToony in [0, 1], rimFresnelPower and specularStrength >= 0, "
-                         "highlight exponents >= 1, outlineWidth in [0, 4], depthRimWidth in "
-                         "[0, 16] and every factor finite");
+        return makeError(
+            ErrorCode::InvalidArgument,
+            "toon colors must be finite and >= 0, shadingShift in [-1, 1], "
+            "shadingToony, giEqualization, rimLightingMix, shadowStrength, "
+            "specularToony and throughHair in [0, 1], rimFresnelPower and specularStrength >= 0, "
+            "highlight exponents >= 1, outlineWidth in [0, 4], depthRimWidth in "
+            "[0, 16] and every factor finite");
     }
     return {};
 }

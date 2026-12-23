@@ -26,6 +26,7 @@ static const uint kMaterialExtension = 1u << 3;
 static const uint kMaterialTransmission = 1u << 4;
 static const uint kMaterialSubsurface = 1u << 5;
 static const uint kMaterialToon = 1u << 6;
+static const uint kMaterialThroughHair = 1u << 7;
 static const uint kToonGeneric = 0u;
 static const uint kToonFace = 1u;
 static const uint kToonHair = 2u;
@@ -34,6 +35,7 @@ static const uint kTlasMaskOpaque = 1u << 0;
 static const uint kTlasMaskTransmissive = 1u << 1;
 static const uint kTlasMaskAlphaBlend = 1u << 2;
 static const uint kTlasMaskSubsurface = 1u << 3;
+static const uint kTlasMaskThroughHair = 1u << 4;
 static const uint kRayMaskShadow = 3u;
 static const uint kRayMaskAll = 255u;
 static const uint kBsdfLutSize = 32u;
@@ -218,6 +220,7 @@ struct ToonRecord
     float3 outlineColor;
     float depthRimWidth;
     float3 depthRimColor;
+    float throughHair;
 };
 
 struct LightRecord

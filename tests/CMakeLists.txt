@@ -488,6 +488,7 @@ if(NOT CMAKE_CROSSCOMPILING)
         renderer/renderer_toon_edges_test.cpp
         renderer/renderer_toon_models_test.cpp
         renderer/renderer_toon_specular_test.cpp
+        renderer/renderer_toon_through_hair_test.cpp
         renderer/renderer_toon_test.cpp
         renderer/renderer_dispersion_test.cpp
         renderer/renderer_geometry_test.cpp

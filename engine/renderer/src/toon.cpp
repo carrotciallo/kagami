@@ -104,13 +104,14 @@ Result<gpu::ToonRecord> toonRecord(const ToonDesc& toon) {
                     toon.outline.color[2], toon.depthRim.color[0], toon.depthRim.color[1],
                     toon.depthRim.color[2]}) ||
         !unit(toon.shadingToony) || !unit(toon.shadowStrength) || !unit(toon.specularToony) ||
-        toon.rimFresnelPower < 0.0F || toon.specularStrength < 0.0F ||
+        !unit(toon.throughHair) || toon.rimFresnelPower < 0.0F || toon.specularStrength < 0.0F ||
         !within(toon.outline.width, 4.0F) || !within(toon.depthRim.width, 16.0F)) {
-        return makeError(ErrorCode::InvalidArgument,
-                         "toon parameters must be finite, shadingToony, shadowStrength and "
-                         "specularToony in [0, 1], rimFresnelPower and specularStrength "
-                         "non-negative, the outline's width in [0, 4] and the depth rim's in "
-                         "[0, 16]");
+        return makeError(
+            ErrorCode::InvalidArgument,
+            "toon parameters must be finite, shadingToony, shadowStrength, "
+            "specularToony and throughHair in [0, 1], rimFresnelPower and specularStrength "
+            "non-negative, the outline's width in [0, 4] and the depth rim's in "
+            "[0, 16]");
     }
     gpu::ToonRecord record{.shadowStrength = toon.shadowStrength,
                            .shadeColor = float3(toon.shadeColor),
@@ -126,7 +127,8 @@ Result<gpu::ToonRecord> toonRecord(const ToonDesc& toon) {
                            .outlineWidth = toon.outline.width,
                            .outlineColor = float3(toon.outline.color),
                            .depthRimWidth = toon.depthRim.width,
-                           .depthRimColor = float3(toon.depthRim.color)};
+                           .depthRimColor = float3(toon.depthRim.color),
+                           .throughHair = toon.throughHair};
     return std::visit(ToonModelWriter{record}, toon.model).transform([&] { return record; });
 }
 

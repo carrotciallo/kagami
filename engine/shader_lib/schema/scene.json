@@ -47,6 +47,7 @@
     {"name": "kMaterialSubsurface", "type": "uint32", "bit": 5, "doc": "subsurfaceRadius > 0 on an opaque material: subsurface scattering (docs/rendering.md §14)."},
     {"name": "kMaterialToon", "type": "uint32", "bit": 6,
      "doc": "toonMaterials[index] holds the stylized shading of an opaque or cutout material (docs/rfc/0003-stylized-lighting.md)."},
+    {"name": "kMaterialThroughHair", "type": "uint32", "bit": 7, "doc": "ToonRecord::throughHair > 0: the instance carries kTlasMaskThroughHair."},
     {"name": "kToonGeneric", "type": "uint32", "value": 0, "doc": "ToonRecord::model (docs/rendering.md §4.6)."},
     {"name": "kToonFace", "type": "uint32", "value": 1},
     {"name": "kToonHair", "type": "uint32", "value": 2},
@@ -56,6 +57,7 @@
     {"name": "kTlasMaskTransmissive", "type": "uint32", "bit": 1, "doc": "Instances whose material has kMaterialTransmission."},
     {"name": "kTlasMaskAlphaBlend", "type": "uint32", "bit": 2, "doc": "Alpha-blended instances; they cast no shadows in Phase 7a."},
     {"name": "kTlasMaskSubsurface", "type": "uint32", "bit": 3, "doc": "Instances whose material has kMaterialSubsurface, on top of kTlasMaskOpaque; subsurface probe rays use it alone."},
+    {"name": "kTlasMaskThroughHair", "type": "uint32", "bit": 4, "doc": "Instances whose material has kMaterialThroughHair, on top of kTlasMaskOpaque: toon hair in front of them shows them (docs/rendering.md §4.6)."},
     {"name": "kRayMaskShadow", "type": "uint32", "value": 3, "doc": "Instance mask of shadow rays: kTlasMaskOpaque | kTlasMaskTransmissive."},
     {"name": "kRayMaskAll", "type": "uint32", "value": 255, "doc": "Instance mask of primary-equivalent and reflection rays."},
     {"name": "kBsdfLutSize", "type": "uint32", "value": 32, "doc": "BSDF LUT resolution along cos(theta_v) and perceptual roughness."},
@@ -233,7 +235,8 @@
       {"name": "outlineWidth", "type": "float", "doc": "Width of the lines on the edges towards what lies behind, in pixels of a 1080-line image, [0, 4]; 0 is none."},
       {"name": "outlineColor", "type": "float3", "doc": "Factor of the surface's own color on a line; 0 is black."},
       {"name": "depthRimWidth", "type": "float", "doc": "Width of the lit rim on edges on the side of the key light, in pixels of a 1080-line image, [0, 16]; 0 is none."},
-      {"name": "depthRimColor", "type": "float3", "doc": "Color of that rim."}
+      {"name": "depthRimColor", "type": "float3", "doc": "Color of that rim."},
+      {"name": "throughHair", "type": "float", "doc": "How much the surface covers toon hair right in front of it, [0, 1]: brows and lashes."}
     ]},
     {"name": "LightRecord", "gpu": true, "stride": 96, "fields": [
       {"name": "position", "type": "float3", "doc": "Camera-relative: spot position, rect center."},

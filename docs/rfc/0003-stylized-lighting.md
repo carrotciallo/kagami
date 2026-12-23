@@ -1,6 +1,6 @@
 # RFC 0003 — Stylized Lighting on the Ray-Traced Path
 
-Status: Accepted, revised 2026-12-13 (D2 changed after the reference study, §7) · S1, S2, S2b and S5
+Status: Accepted, revised 2026-12-13 (D2 changed after the reference study, §7) · S1, S2, S2b, S5 and S7
 implemented 2026-12-23 ([rendering.md §4.6](../rendering.md#46-key-light-of-toon-surfaces))
 
 The owner asked whether a ray-traced engine can carry a strong art style, anime (cel-shaded)
@@ -164,8 +164,12 @@ texture. Main-light saturation is still open.
 through the bangs. Raster engines do this with stencil-ordered overlays. The first draft excluded it
 for that reason, but a ray-traced frame needs no draw order: from a Hair pixel, a ray continues away
 from the camera and looks for a surface marked as see-through-hair on the same instance within a few
-centimeters. The design is open: how the found surface is shaded and blended, what its motion and
-stability under TAAU are, and what the rays cost where hair fills the screen.
+centimeters.
+
+*As built in S7 (2026-12-23):* the found surface becomes a pigment on the hair, so nothing is
+shaded or denoised twice, and the hair's motion and depth stay. The rays look for marked instances
+on a TLAS mask bit of their own, and a second one tests for blockers other than hair where the first
+hits. "The same instance" became a reach of 0.1 m, because a character has many instances.
 
 ### 3.4 Light groups and linking (**D3**)
 
@@ -251,7 +255,7 @@ D-a/D-b, T):
 | S4 | Character ambient probe; Skin model; MToon import | S1 | Medium |
 | S5 (done) | Depth rim and outlines; gate 7 | S1 | Small–medium |
 | S6 | Caster exclusion design and implementation | S3 | Medium |
-| S7 | Brows and lashes through the hair (§3.3) | S2 | Small–medium |
+| S7 (done) | Brows and lashes through the hair (§3.3) | S2 | Small–medium |
 
 **Test content.** No committed character asset: the repository accepts only CC0 or CC-BY-4.0
 content, and no current anime character of that quality and license was found. Gates use
