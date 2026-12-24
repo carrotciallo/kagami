@@ -188,14 +188,19 @@ constexpr std::uint64_t kMinBlasScratch = std::uint64_t{16} << 20U;
             "build_blas", rhi::QueueType::Graphics, [&r, begin, end](rg::PassContext& c) {
                 const rhi::BufferHandle scratch = c.buffer(r.ids.blasScratch);
                 const std::uint64_t alignment = r.device->accelerationStructureScratchAlignment();
+                auto& builds = r.scratchBlasBuilds;
+                builds.clear();
+                builds.reserve(end - begin);
                 std::uint64_t offset = 0;
                 for (std::size_t i = begin; i < end; ++i) {
                     const BlasLevel& level = blasLevel(r, r.pendingBlas[i]);
-                    c.commands().buildBlas(level.handle, std::span(&level.triangles, 1),
-                                           rhi::BuildMode::Build, scratch, offset);
+                    builds.push_back(rhi::BlasBuild{.blas = level.handle,
+                                                    .geometries = std::span(&level.triangles, 1),
+                                                    .scratchOffset = offset});
                     const auto sizes = r.device->accelerationStructureSizes(level.handle);
                     offset = alignUp(offset + sizes.buildScratch, alignment);
                 }
+                c.commands().buildBlas(builds, scratch);
             });
         for (const rg::BufferId b : buffers) {
             pass.read(b, rg::Access::AccelerationStructureBuildInput);
