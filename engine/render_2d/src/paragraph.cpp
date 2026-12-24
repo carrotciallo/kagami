@@ -417,7 +417,8 @@ TextLayoutLine cutLine(const CutParagraph& source, std::uint32_t begin, std::uin
     styles.push_back(
         TextStyleRun{.beginByte = cut, .endByte = size, .style = last.style, .fallback = chain});
 
-    const auto codepoints = detail::decodeUtf8(text).value_or({}); // A prefix of valid text.
+    // A prefix of valid text.
+    const auto codepoints = detail::decodeUtf8(text).value_or(std::vector<detail::Codepoint>{});
     const Breaks breaks = findBreaks(codepoints, text.size());
     Context ctx = *source.ctx;
     ctx.text = text;
