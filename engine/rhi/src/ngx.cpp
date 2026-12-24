@@ -72,8 +72,9 @@ void Device::Impl::releaseNgx() {
     if (ngx == nullptr) {
         return;
     }
-    NgxState::release(ngx->rayReconstruction);
-    NgxState::release(ngx->superResolution);
+    for (auto& feature : ngx->features) {
+        NgxState::release(feature);
+    }
     if (ngx->initialized) {
         NVSDK_NGX_VULKAN_Shutdown1(device);
     }

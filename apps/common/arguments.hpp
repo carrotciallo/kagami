@@ -65,6 +65,9 @@ template <typename T>
     if (text == "dlss") {
         return renderer::Upscaler::Dlss;
     }
+    if (text == "dlss-rr") {
+        return renderer::Upscaler::DlssRr;
+    }
     return std::nullopt;
 }
 

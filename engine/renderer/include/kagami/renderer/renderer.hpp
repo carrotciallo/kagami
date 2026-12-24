@@ -456,6 +456,9 @@ enum class Upscaler : std::uint8_t {
     Taau, ///< The engine's own (docs/rendering.md §7.2).
     Fsr3, ///< AMD FSR 3.1 (§7.4), on every GPU. No sharpening.
     Dlss, ///< NVIDIA DLSS (§7.5). Taau where Renderer::upscalerAvailable() says no.
+    /// DLSS Ray Reconstruction (§7.6): denoises as well, in place of the engine denoiser. Taau
+    /// where unavailable and for frames with Readback::Denoiser.
+    DlssRr,
 };
 /// Temporal upscaling (docs/rendering.md §7): jittered internal frames at `renderScale` per axis,
 /// in [0.5, 1], rounded to a multiple of 8 px, upscaled to the target extent. Temporal accumulation
@@ -498,8 +501,6 @@ struct FrameDesc {
     DebugView view = DebugView::Lit;
     std::uint32_t frameIndex = 0; ///< Seeds per-pixel sampling.
     Upscaling upscaling = NoUpscale{};
-    /// Request native-resolution RR before translucent composition, without TAAU.
-    bool rayReconstruction = false;
     GiRate giRate = GiRate::Full; ///< Temporal and Mean frames; Converge frames ignore it.
     /// Ray-traced subsurface scattering (docs/rendering.md §14) on Temporal and Mean frames; the
     /// Low and Medium tiers turn it off and keep the Lambert lobe. Converge frames always trace it.
@@ -798,8 +799,6 @@ public:
     [[nodiscard]] const Acoustics& acoustics();
     /// Whether this build, GPU and driver run `upscaler`; Taau and Fsr3 always run.
     [[nodiscard]] bool upscalerAvailable(Upscaler upscaler) const;
-    /// True when the latest frame used vendor reconstruction instead of the native result.
-    [[nodiscard]] bool rayReconstructionActive() const noexcept;
 
     struct Impl;
 

@@ -429,6 +429,15 @@ TEST_CASE("every renderer pass runs: lights, atmosphere, all accumulation modes 
         (void)renderOne(Readback::Radiance);
         frame.accumulation = Accumulation::Temporal;
     }
+    // The upscalers of vendors, on an extent they accept.
+    target.extent = {.width = 320, .height = 180};
+    for (const auto upscaler : {renderer::Upscaler::Dlss, renderer::Upscaler::DlssRr}) {
+        if (f.renderer->upscalerAvailable(upscaler)) {
+            frame.upscaling = renderer::Taau{.renderScale = 0.5F, .upscaler = upscaler};
+            (void)renderOne(Readback::None);
+            CHECK(renderOne(Readback::Radiance).radiance.size() == std::size_t{320} * 180 * 4);
+        }
+    }
 
     // Pass timings lag kFramesInFlight frames: flush them.
     for (std::uint32_t i = 0; i < rhi::kFramesInFlight + 1; ++i) {

@@ -422,6 +422,20 @@ struct HistoryTexture {
     bool written = false;
 };
 
+/// The NGX feature that runs `upscaler`, if one does.
+[[nodiscard]] constexpr std::optional<rhi::DlssFeature> dlssFeature(Upscaler upscaler) noexcept {
+    switch (upscaler) {
+    case Upscaler::Taau:
+    case Upscaler::Fsr3:
+        return std::nullopt;
+    case Upscaler::Dlss:
+        return rhi::DlssFeature::SuperResolution;
+    case Upscaler::DlssRr:
+        return rhi::DlssFeature::RayReconstruction;
+    }
+    return std::nullopt; // Unreachable: GCC warns without a return after an exhaustive switch.
+}
+
 /// Persistent FSR 3.1 textures (docs/rendering.md §7.4), one set per ping-pong parity.
 inline constexpr std::size_t kFsr3Luma = 0;         ///< R16Float, pre-exposed.
 inline constexpr std::size_t kFsr3Accumulation = 1; ///< R8Unorm.

@@ -188,6 +188,9 @@ namespace detail {
 struct CommandListState;
 } // namespace detail
 
+/// NVIDIA NGX features; each has its own model and history.
+enum class DlssFeature : std::uint8_t { SuperResolution, RayReconstruction };
+
 /// Records commands for one queue within the current frame. Obtained from
 /// Device::beginCommandList(); valid until it is submitted or the frame ends. Barriers follow
 /// Vulkan synchronization2 semantics and are, outside tests, emitted by the render graph only
@@ -242,19 +245,6 @@ public:
     /// Reads three uint32 group counts at `offset` (Indirect usage, Access::IndirectRead).
     void dispatchIndirect(BufferHandle args, std::uint64_t offset);
 
-    /// Native resolution only. Inputs: sampled, shader-read layout. Output: storage, general.
-    /// Packed world normal + roughness, positive view depth, current-to-previous pixel motion.
-    /// One history per device. Record outside rendering; rebind state after vendor commands.
-    struct RayReconstruction {
-        TextureHandle color, diffuseAlbedo, specularAlbedo, normalRoughness, depth, motion, output;
-        std::array<float, 16> worldToView{};
-        std::array<float, 16> viewToClip{};
-        float jitterX = 0, jitterY = 0, preExposure = 1;
-        bool reset = false;
-    };
-    /// False leaves output undefined: callers must run the hand-written path.
-    [[nodiscard]] bool tryRayReconstruction(const RayReconstruction& frame);
-
     /// What every vendor's temporal upscaler reads. Inputs: sampled, shader-read layout, valid in
     /// their first `extent` pixels. Output: storage and transfer destination, general layout.
     struct Upscale {
@@ -272,6 +262,18 @@ public:
     /// undefined, and prepareDlss() returns false until the extents change. Record outside
     /// rendering; rebind state after it.
     [[nodiscard]] bool tryDlss(const Upscale& frame);
+
+    /// The surfaces of a noisy `Upscale::color`. Textures like its inputs.
+    struct ReconstructionGuides {
+        TextureHandle diffuseAlbedo;
+        TextureHandle specularAlbedo;
+        TextureHandle normalRoughness; ///< World-space normal, linear roughness.
+        std::array<float, 16> worldToView{};
+        std::array<float, 16> viewToClip{};
+    };
+    /// Denoises and upscales; otherwise like tryDlss(), with DlssFeature::RayReconstruction.
+    [[nodiscard]] bool tryRayReconstruction(const Upscale& frame,
+                                            const ReconstructionGuides& guides);
 
     void drawMeshTasks(std::uint32_t x, std::uint32_t y, std::uint32_t z);
     /// Issues min(count, maxDraws) draws. Each record is three uint32 task-group counts, packed
@@ -364,19 +366,15 @@ public:
     /// Drains every queue and retires everything pending. Not for use inside the frame loop.
     Result<void> waitIdle();
 
-    /// Call between frames, after submitting all recorded lists, before changing the native
-    /// reconstruction extent. Waits for outstanding device work before retiring the history.
-    /// The next successful evaluation starts with a reset. No-op without an active backend.
-    [[nodiscard]] Result<void> resetRayReconstruction();
-
-    /// Whether this build, GPU and driver run DLSS super resolution. The first call starts NGX.
-    [[nodiscard]] bool dlssAvailable();
-    /// Before recording a frame with CommandList::tryDlss(): the largest input and the output
-    /// extent. Other extents than before drain the device and restart the history. False where
-    /// DLSS is not available or failed at these extents.
-    [[nodiscard]] Result<bool> prepareDlss(platform::Extent input, platform::Extent output);
-    /// Drains the device and frees what DLSS holds. No-op without it.
-    [[nodiscard]] Result<void> releaseDlss();
+    /// Whether this build, GPU and driver run `feature`. The first call starts NGX.
+    [[nodiscard]] bool dlssAvailable(DlssFeature feature);
+    /// Before recording a frame with `feature`: the largest input and the output extent. Other
+    /// extents than before drain the device and restart the history. False where the feature is
+    /// not available or failed at these extents.
+    [[nodiscard]] Result<bool> prepareDlss(DlssFeature feature, platform::Extent input,
+                                           platform::Extent output);
+    /// Drains the device and frees what `feature` holds. No-op without it.
+    [[nodiscard]] Result<void> releaseDlss(DlssFeature feature);
 
     // --- Resources ---
 

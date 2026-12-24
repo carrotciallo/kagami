@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-// Upscalers of GPU vendors (docs/rendering.md §7.5): the passes that prepare what they read and
-// take over what they write. The upscaler keeps its own history.
+// Upscalers of GPU vendors (docs/rendering.md §7.5–§7.6): the passes that prepare what they read
+// and take over what they write. The upscaler keeps its own history.
 
 #include "renderer_impl.hpp"
 
 #include <array>
+#include <bit>
 #include <cmath>
 
 namespace kagami::renderer {
@@ -14,7 +15,7 @@ constexpr auto kCompute = rg::ShaderStages::Compute;
 
 } // namespace
 
-void Renderer::Impl::declareVendorUpscale(bool valid) {
+void Renderer::Impl::declareVendorUpscale(const CameraDesc& camera, bool valid) {
     using U = rhi::TextureUsage;
     using rg::Access;
     const auto usage = U::Storage | U::Sampled;
@@ -48,7 +49,7 @@ void Renderer::Impl::declareVendorUpscale(bool valid) {
     {
         auto pass =
             graph.addPass("vendor_upscale", rhi::QueueType::Graphics,
-                          [this, color, depth, motion, result, valid](rg::PassContext& c) {
+                          [this, color, depth, motion, result, valid, &camera](rg::PassContext& c) {
                               const rhi::CommandList::Upscale frame{
                                   .color = c.texture(color),
                                   .depth = c.texture(depth),
@@ -59,10 +60,29 @@ void Renderer::Impl::declareVendorUpscale(bool valid) {
                                   .jitter = {jitter.x, jitter.y},
                                   .exposure = 1.0F / (1.2F * std::exp2(autoExposure.frameEv100)),
                                   .reset = !valid};
-                              vendorUpscaled = c.commands().tryDlss(frame);
+                              if (!reconstructs) {
+                                  vendorUpscaled = c.commands().tryDlss(frame);
+                                  return;
+                              }
+                              const float aspect = static_cast<float>(frameExtent.width) /
+                                                   static_cast<float>(frameExtent.height);
+                              vendorUpscaled = c.commands().tryRayReconstruction(
+                                  frame, {.diffuseAlbedo = c.texture(ids.signals[2]),
+                                          .specularAlbedo = c.texture(ids.signals[3]),
+                                          .normalRoughness = c.texture(ids.gbuffer[1]),
+                                          .worldToView = std::bit_cast<std::array<float, 16>>(
+                                              makeViewMatrix(camera.rotation, {})),
+                                          .viewToClip = std::bit_cast<std::array<float, 16>>(
+                                              makeInfiniteReverseZPerspective(
+                                                  camera.verticalFov, aspect, camera.nearPlane))});
                           });
         for (const auto input : {color, depth, motion, ids.reactive}) {
             pass.read(input, Access::SampledRead, kCompute);
+        }
+        if (reconstructs) {
+            for (const auto guide : {ids.signals[2], ids.signals[3], ids.gbuffer[1]}) {
+                pass.read(guide, Access::SampledRead, kCompute);
+            }
         }
         result = pass.write(result, Access::StorageWrite, kCompute);
     }

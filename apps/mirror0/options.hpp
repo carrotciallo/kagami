@@ -22,7 +22,6 @@ struct Options {
     bool hdr = false;
     bool perf = false;        ///< A4 measurement: implies --offscreen.
     bool fixedScale = false;  ///< --perf: no dynamic resolution, to compare costs.
-    bool rr = false;          ///< Request native-resolution ray reconstruction.
     bool animate = false;     ///< --capture: Temporal frames tick the simulation.
     float pan = 0.0F;         ///< --capture: camera yaw rate over the Temporal frames, rad/s.
     std::uint64_t frames = 0; ///< 0: unlimited (--capture: the Converge frame count).

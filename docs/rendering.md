@@ -18,7 +18,8 @@ disposition.
 **Out of scope**:
 - Phase 7b: Hi-Z culling, cluster LOD, TLAS residency and refit, streaming.
 - Phase 8: UI and the 2D compositor.
-- Phase 10a: vendor upscalers. FSR 3.1 (§7.4) and DLSS (§7.5) have landed since.
+- Phase 10a: vendor upscalers. FSR 3.1 (§7.4), DLSS (§7.5) and DLSS Ray Reconstruction (§7.6) have
+  landed since.
 - GPU particle simulation (§17 Q3).
 - Caustics (§9.5).
 
@@ -78,14 +79,14 @@ nominal scale (High: 0.75 of native). Dynamic resolution only lowers the scale f
 | `history_reset` | R8Uint | `HistoryResetMask`. Written only by `visbuffer`. Resets denoiser and TAAU history |
 | `reactive` | R8Unorm | `ReactiveMask`. Written only by `translucent` (MAX blend). Read only by the upscaler |
 | `position` | Rgba32F | Camera-relative. Kept (Charter §6.3); depth reconstruction is a 7b memory item |
-| `normal_roughness` | Rgba16F | Octahedral shading normal, roughness, and the octahedral geometric normal packed as 2× snorm8 in the last channel's bits via `asfloat16`. The roughness is the specular guide of the denoiser and of ray reconstruction. For a coated material it is the smoother of base and coat, kept at or above `kMirrorRoughness` unless the base is a mirror. The guide follows the coat's sharp reflection in the specular signal: with the base roughness, the À-Trous blurred those reflections into crosses and darkened the coated spheres of gallery_clearcoat by 12–19 %. Lighting evaluates coated (extended) materials again from the VisBuffer, so it keeps the base roughness. The stored normal is up to 5e-4 too long or short, and lighting normalizes it (`loadGBuffer`): the peak of a GGX lobe depends on `1 − (n·h)²` at the scale of `α²`, so at roughness 0.2 single pixels of a highlight were off by up to 57 % of its peak. |
+| `normal_roughness` | Rgba16F | World-space shading normal in RGB, roughness in A. The roughness is the specular guide of the denoiser and of ray reconstruction. For a coated material it is the smoother of base and coat, kept at or above `kMirrorRoughness` unless the base is a mirror. The guide follows the coat's sharp reflection in the specular signal: with the base roughness, the À-Trous blurred those reflections into crosses and darkened the coated spheres of gallery_clearcoat by 12–19 %. Lighting evaluates coated (extended) materials again from the VisBuffer, so it keeps the base roughness. The stored normal is up to 5e-4 too long or short, and lighting normalizes it (`loadGBuffer`): the peak of a GGX lobe depends on `1 − (n·h)²` at the scale of `α²`, so at roughness 0.2 single pixels of a highlight were off by up to 57 % of its peak. |
 | `surface_flags` | R16Uint | Mirror, emissive, sky, SSS and decal flags. Never packed into a float channel |
 | `emission` | Rgba16F | Added after remodulation |
 | `diff_albedo`, `spec_albedo` | Rgba16F each | The exact clamped 3-channel demodulation factors (§6.1). Reused verbatim by `remodulate` |
 | `diff_radiance`, `spec_radiance` | Rgba16F | Demodulated RGB. Alpha holds the hit distance, clamped to [1e-3, 1e4] m (§6.1) |
 | Previous-frame guides | `position`, `normal_roughness`, `visibility` copies | For ReSTIR and denoiser reprojection |
 | DI reservoirs | 16 B/px ×2 | Light id (24 bits), sample uv (2×12 bits unorm), `W` f32, confidence `c` f32 |
-| Denoiser | Ping-pong: three slow histories (rgb, length) Rgba16F, fast history, moments and direct-light statistics Rgba16F, instance id R32Uint, dynamic-lighting age R8. Transient: two À-Trous scratch sets of three Rgba16F | — |
+| Denoiser | Ping-pong: three slow histories (rgb, length) Rgba16F, fast history, moments and direct-light statistics Rgba16F, instance id R32Uint, dynamic-lighting age R8. Transient: two À-Trous scratch sets of three Rgba16F | With ray reconstruction (§7.6) only the instance id and the age |
 | Toon key visibility (§4.6) | Rg16F history ping-pong (mean, length); transient R16F sample and Rg16F filtered value (mean, error) | Allocated by the first frame with a toon surface in view; 14 B/px internal |
 | TAAU | Native Rgba16F history ping-pong, R8 length | — |
 | FSR 3.1 (§7.4) | Shares the native history of TAAU. Internal ping-pong: luma R16F, accumulation R8, luma history Rgba16F | Allocated by the first frame that uses it |
@@ -1252,7 +1253,7 @@ The engine-owned Slang denoiser runs on three signals:
 Direct light left the other two signals on 2026-12-22. Its one shadow ray per pixel is nearly free
 of noise, while indirect light swings by several times its mean. In a shared signal that noise hid
 moving shadow edges from antilag, and `dn_temporal` and À-Trous smeared them over about 100 px.
-Vendor denoisers still get two signals' worth of input: `rr_pack` remodulates all three.
+Ray reconstruction (§7.6) denoises the remodulated sum of all three.
 
 ### 6.1 Contract
 
@@ -1806,21 +1807,17 @@ static bound + 0.03.
 | 0.67 | ≤ 0.055 | 0.047, 0.066 | 0.035, 0.052 / 0.030, 0.050 |
 | 0.5 | ≤ 0.07 | 0.060, 0.085 | 0.050, 0.071 / 0.044, 0.070 |
 
-FSR 3.1 (§7.4) and DLSS (§7.5) have the same bounds. All three on an NVIDIA L4, 2026-12-25 (static,
-dolly p95):
+FSR 3.1 (§7.4) and DLSS (§7.5) have the same bounds. Ray reconstruction (§7.6) has 0.035 static and
+0.047 in the dolly at every scale. On an NVIDIA L4, 2026-12-25, DLSS 310.4.0 (static, dolly p95):
 
-| Scale | TAAU | FSR 3.1 | DLSS 310.4.0 |
-| ---: | ---: | ---: | ---: |
-| 1.0 | 0.024, 0.052 | 0.031, 0.043 | 0.022, 0.045 |
-| 0.75 | 0.031, 0.060 | 0.037, 0.055 | 0.028, 0.056 |
-| 0.67 | 0.033, 0.065 | 0.043, 0.062 | 0.031, 0.061 |
-| 0.5 | 0.049, 0.082 | 0.060, 0.076 | 0.045, 0.073 |
+| Scale | TAAU | FSR 3.1 | DLSS | DLSS Ray Reconstruction |
+| ---: | ---: | ---: | ---: | ---: |
+| 1.0 | 0.024, 0.052 | 0.031, 0.043 | 0.022, 0.045 | 0.020, 0.025 |
+| 0.75 | 0.031, 0.060 | 0.037, 0.055 | 0.028, 0.056 | 0.024, 0.030 |
+| 0.67 | 0.033, 0.065 | 0.043, 0.062 | 0.031, 0.061 | 0.027, 0.032 |
+| 0.5 | 0.049, 0.082 | 0.060, 0.076 | 0.045, 0.073 | 0.032, 0.042 |
 
 TAAU and FSR measure within 0.001 of this on the RX 7900 XT (RADV).
-
-Ray reconstruction at native resolution (`FrameDesc::rayReconstruction`) measures 0.020, 0.025 in the
-same gate, and its static bound is 0.03. Until 2026-12-25 it passed the jitter with the wrong sign
-(§7.5), which measured 0.036, 0.051.
 
 The bounds were calibrated in M5. The original 0.03 and 0.04 at scales 1.0 and 0.75 sit below the
 denoiser's own residual on this view (D-a: 0.051 without TAAU).
@@ -1878,7 +1875,7 @@ FSR costs more. On the A4 scene, 1080p → 1440p on an NVIDIA L4: 1.9 ms for the
 against 0.27 ms.
 
 A player picks it in `runtime::Settings::upscaler`, an agent with `render_settings`, and the
-samples take `--upscaler taau|fsr3|dlss`.
+samples take `--upscaler taau|fsr3|dlss|dlss-rr`.
 
 ### 7.5 DLSS (`Upscaler::Dlss`, `vendor_upscale.cpp`, `rhi/src/dlss.cpp`)
 
@@ -1924,6 +1921,38 @@ has no NVIDIA GPU and never runs DLSS.
 **Cost** on the A4 scene, 1080p → 1440p on an NVIDIA L4: 2.75 ms for the three passes, 2.0 ms of it
 DLSS itself, against 1.9 ms for FSR 3.1 and 0.82 ms for `taau`. The engine's targets are 60 MiB
 smaller than with TAAU, but the driver reports 142 MiB more in total: NGX allocates its own.
+
+### 7.6 DLSS Ray Reconstruction (`Upscaler::DlssRr`)
+
+One network denoises and upscales, in place of the engine denoiser (§6) and TAAU. Build, driver,
+license, fallback, tests and the three passes are those of §7.5; `CommandList::tryRayReconstruction()`
+takes the place of `tryDlss()`. Its model is a second library (`nvngx_dlssd`) with its own
+availability.
+
+**What still runs of §6**:
+- `dn_dynamic`, because ReSTIR DI reads the age.
+- `dn_guide`, only with a toon surface in view: the instance ids that `dn_temporal` writes otherwise.
+  `toon_temporal` reads those of the previous frame.
+- `dn_compose`, on the raw signals. Aerial perspective, fog and the translucent surfaces are thus in
+  the color that the network sees.
+
+The other histories and the À-Trous sets are not allocated. A switch to or from another upscaler
+frees one set before it creates the other, and restarts the denoiser.
+
+**Guides**: `diff_albedo`, `spec_albedo`, `normal_roughness`, and the matrices of the unjittered camera.
+
+**Fallback.** A frame with `Readback::Denoiser` uses TAAU, as does everything that falls back in
+§7.5. A frame whose evaluation fails shows its raw signals; the next one uses TAAU.
+
+NGX copies the network's weights again whenever the internal extent changes, which dynamic
+resolution does. Its own barriers do not order these copies after those of earlier frames, so
+`dlss.cpp` does.
+
+**Choice.** Gate T (§7.3) puts it closest to the reference at every scale, by the widest margin in
+motion. It also costs the most. On the A4 scene, 1080p → 1440p on an NVIDIA L4, the whole frame takes
+23.8 ms, against 20.1 ms with the engine denoiser and TAAU and 22.6 ms with the engine denoiser and
+DLSS. The network alone takes 8.6 ms. The engine's targets are 296 MiB smaller than with TAAU, and
+the driver reports 71 MiB more in total.
 
 ## 8. Geometry Features
 

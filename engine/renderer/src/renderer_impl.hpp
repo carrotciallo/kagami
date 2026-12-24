@@ -163,8 +163,6 @@ struct Renderer::Impl {
     LightingPipelines lighting; ///< Selected for all mesh instances by gatherInstances().
     /// Set once the first frame has waited for every pipeline build.
     bool pipelinesReady = false;
-    bool rrActive = false;
-    bool rrRequested = false;
     /// The previous frame's dn_dynamic age is bound and not known to be 0 everywhere.
     bool dynamicAgeValid = false;
     /// Temporal frames since the last moving instance or denoiser reset (dn_dynamic, denoise.cpp).
@@ -317,9 +315,9 @@ struct Renderer::Impl {
     } targetExtents;
     std::array<HistoryTexture, 2> history{}; ///< Rgba32Float ping-pong.
     std::uint32_t historyParity = 0;
-    /// Created by the first Temporal frame; denoiserValid when the previous frame wrote them.
+    /// Created by the first Temporal frame; denoiserValid when the previous frame wrote them. Only
+    /// the guide and the age where the upscaler denoises.
     std::array<std::array<HistoryTexture, kDenoiserTextureCount>, 2> denoiser{};
-    platform::Extent rrExtent{};
     /// Of the denoiser, up to kDenoiserWarmFrames.
     std::uint32_t framesSinceReset = kDenoiserWarmFrames;
     /// TAAU (taau.cpp): native ping-pong histories, created by the first upscaled frame;
@@ -328,6 +326,7 @@ struct Renderer::Impl {
     bool taauValid = false;
     bool denoiserValid = false; ///< The previous frame wrote the denoiser's histories.
     bool upscaled = false;      ///< This frame runs `upscaler`.
+    bool reconstructs = false;  ///< `upscaler` denoises this frame as well.
     Upscaler upscaler = Upscaler::Taau;
     Upscaler historyUpscaler = Upscaler::Taau; ///< The one that wrote the histories.
     bool fitSearching = false;                 ///< FitMemory: no frame has fit at fitExtent yet.
@@ -362,7 +361,7 @@ struct Renderer::Impl {
     std::array<HistoryTexture, 2> toonHistory{};
     bool toonValid = false;
     bool toonPass = false;        ///< This frame shades toon surfaces: toonInView().
-    bool vendorUpscaled = false;  ///< The frame being recorded: tryDlss() succeeded.
+    bool vendorUpscaled = false;  ///< The frame being recorded: the evaluation succeeded.
     float taauMaxHistory = 16.0F; ///< max(16, phaseCount).
     float jitterPhases = 8.0F;    ///< Length of the jitter sequence.
     gpu::Float2 jitter{};         ///< Internal pixels (gpu::FrameConstants::jitter).
@@ -726,10 +725,13 @@ private:
     /// Temporal and Mean (toon.cpp): adds the key light of toon surfaces to the emission signal.
     void declareToon(const FrameDesc& frame, bool reset);
     void declareDenoiser(bool reset);
+    void declareDynamicAge(bool reset);
+    void declareInstanceGuide();
+    void declareFilters(bool reset);
+    void declareCompose(const std::array<rg::TextureId, 3>& filtered);
     void declareAtrous();
     void readGuides(rg::PassBuilder& pass) const;
     [[nodiscard]] Result<void> prepareFrameHistories(const FrameDesc& frame);
-    void declareRayReconstruction(const CameraDesc& camera, bool reset);
     [[nodiscard]] Result<void> ensureUpscalerHistory();
     /// The highest FitMemory scale whose targets at `native`, judged by fitUse, take at most
     /// `tolerance` times the budget left for them. `nativeTaau`: native resolution runs TAAU too.
@@ -746,18 +748,20 @@ private:
     /// After an OutOfMemory frame: whether FitMemory has a lower scale to retry at, now selected.
     [[nodiscard]] bool lowerFitScale(const FrameDesc& frame, const FrameTarget& target);
     /// TAAU (taau.cpp): picks this frame's extents and jitter, before writeScene().
-    void updateJitter(const FrameDesc& frame, Readback readbacks, std::uint32_t phases);
+    void updateJitter(std::uint32_t phases);
+    /// Falls back to Upscaler::Taau where `upscaler` cannot run.
+    [[nodiscard]] Result<void> prepareUpscaler(Readback readbacks);
     [[nodiscard]] Result<void> beginUpscaling(const FrameDesc& frame,
                                               const FrameTarget& frameTarget);
     /// Dynamic resolution: this frame's scale from the lighting time of frame N−2.
     [[nodiscard]] float controlScale(const Taau& taau);
     /// Sets `ids.output`: `ids.radiance`, or in an upscaled frame its native upscale.
-    void declareUpscaler(bool reset);
+    void declareUpscaler(const CameraDesc& camera, bool reset);
     void declareTaau(bool valid);
     /// FSR 3.1 (fsr3.cpp): `ids.radiance` to `ids.output`, with TAAU's colour histories.
     void declareFsr3(bool valid);
     /// An upscaler of rhi::CommandList (vendor_upscale.cpp): `ids.radiance` to `ids.output`.
-    void declareVendorUpscale(bool valid);
+    void declareVendorUpscale(const CameraDesc& camera, bool valid);
     [[nodiscard]] Result<void> ensureFsr3History();
     void retireFsr3History();
     /// Thin-lens depth of field (post.cpp, §11) on `ids.output`; fNumber 0 declares nothing.

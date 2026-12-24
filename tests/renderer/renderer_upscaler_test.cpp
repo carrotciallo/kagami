@@ -35,13 +35,15 @@ namespace {
 TEST_CASE("upscalers keep the light of a scene at odd extents and across switches") {
     const RendererFixture f;
     using enum renderer::Upscaler;
-    const bool dlss = f.renderer->upscalerAvailable(Dlss);
-    if (environmentValue("KAGAMI_REQUIRE_DLSS") == "1") {
-        REQUIRE(dlss);
-    }
     std::vector<renderer::Upscaler> upscalers{Fsr3, Taau, Fsr3};
-    if (dlss) {
-        upscalers.insert(upscalers.end(), {Dlss, Taau, Dlss});
+    for (const auto upscaler : {Dlss, DlssRr}) {
+        const bool available = f.renderer->upscalerAvailable(upscaler);
+        if (environmentValue("KAGAMI_REQUIRE_DLSS") == "1") {
+            REQUIRE(available);
+        }
+        if (available) {
+            upscalers.insert(upscalers.end(), {upscaler, Taau, upscaler});
+        }
     }
     const std::array instances{renderer::InstanceDesc{.mesh = f.addMesh(makeQuad()),
                                                       .material = f.addMaterial({}),

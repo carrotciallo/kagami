@@ -308,7 +308,7 @@ void Renderer::Impl::commitHistories(Accumulation accumulation) {
     history[out].written = history[out].written || !temporal;
     if (temporal) {
         for (HistoryTexture& h : denoiser.at(out)) {
-            h.written = true;
+            h.written = h.texture.isValid();
         }
     }
     denoiserValid = temporal;
@@ -470,7 +470,6 @@ Result<void> Renderer::Impl::drawFrame(const FrameDesc& frame, const FrameTarget
     declareToon(frame, temporal ? resetDenoiser : resetFilters);
     if (temporal) {
         declareDenoiser(resetDenoiser);
-        declareRayReconstruction(frame.camera, resetFilters);
     } else {
         declareAccumulation(frame);
     }
@@ -478,7 +477,7 @@ Result<void> Renderer::Impl::drawFrame(const FrameDesc& frame, const FrameTarget
     if (auto r = declareTextureFeedbackReadback(slotIndex); !r) {
         return r;
     }
-    declareUpscaler(resetFilters);
+    declareUpscaler(frame.camera, resetFilters);
     declareDof(frame.camera);
     declareMotionBlur(frame.camera);
     declarePost(frame);
@@ -490,7 +489,6 @@ Result<void> Renderer::Impl::drawFrame(const FrameDesc& frame, const FrameTarget
     finishSky();
     finishFog();
     if (auto r = executeFrame(target, slotIndex, frame.camera.position); !r) {
-        rrActive = false;
         return r;
     }
     // A declared pass does not write anything when the frame fails before submission.

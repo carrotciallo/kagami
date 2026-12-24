@@ -585,30 +585,6 @@ TEST_CASE("D-b: lighting follows emitters that keep moving") {
     }
 }
 
-TEST_CASE("Ray reconstruction: native temporal frames opt in and resume native output") {
-    RendererFixture f;
-    const DetailScene scene = makeDetailScene(f);
-    const renderer::FrameTarget target{.extent = kGateExtent};
-
-    runTemporal(
-        *f.device, *f.renderer, target, 4,
-        [&](std::uint32_t i) {
-            renderer::FrameDesc frame = scene.frame(scene.camera, scene.camera);
-            frame.rayReconstruction = i != 2;
-            return frame;
-        },
-        [](std::uint32_t) { return renderer::Readback::Radiance | renderer::Readback::Display; },
-        [&](std::uint32_t i, const renderer::FrameReadback& r) {
-            CHECK(nonFinite(r) == 0);
-            const bool active = f.renderer->rayReconstructionActive();
-            if (i == 2 || f.device->adapter().vendorId != 0x10deU) {
-                CHECK_FALSE(active);
-            } else if (test::environmentValue("KAGAMI_REQUIRE_RR") == "1") {
-                CHECK(active);
-            }
-        });
-}
-
 TEST_CASE("T: the upscalers against the native reference, static and in a dolly") {
     // docs/rendering.md §7.3: the D-a view at each render scale, static at frame 32 and per
     // sampled frame of a 60-frame dolly, against native Converge references.
@@ -646,35 +622,29 @@ TEST_CASE("T: the upscalers against the native reference, static and in a dolly"
     using enum renderer::Upscaler;
     struct Case {
         std::string name;
-        renderer::Upscaling upscaling;
+        renderer::Taau upscaling;
         double bound;
     };
     std::vector<Case> cases;
-    for (const auto& [name, upscaler] :
-         {std::pair{"TAAU", Taau}, std::pair{"FSR 3.1", Fsr3}, std::pair{"DLSS", Dlss}}) {
+    for (const auto& [name, upscaler] : {std::pair{"TAAU", Taau}, std::pair{"FSR 3.1", Fsr3},
+                                         std::pair{"DLSS", Dlss}, std::pair{"DLSS-RR", DlssRr}}) {
         if (!f.renderer->upscalerAvailable(upscaler)) {
             continue;
         }
         for (const auto& [scale, bound] : {std::pair{1.0F, 0.045}, std::pair{0.75F, 0.05},
                                            std::pair{0.67F, 0.055}, std::pair{0.5F, 0.07}}) {
-            cases.push_back(
-                {name, renderer::Taau{.renderScale = scale, .upscaler = upscaler}, bound});
+            // Ray reconstruction measured 0.020, 0.024, 0.027 and 0.032, and 0.042 in the dolly.
+            cases.push_back({name, renderer::Taau{.renderScale = scale, .upscaler = upscaler},
+                             upscaler == DlssRr ? 0.035 : bound});
         }
     }
-    if (test::environmentValue("KAGAMI_REQUIRE_RR") == "1") {
-        cases.push_back(
-            {"ray reconstruction", renderer::NoUpscale{}, 0.03}); // Measured 0.020 and 0.025.
-    }
     for (const Case& c : cases) {
-        const bool rr = std::holds_alternative<renderer::NoUpscale>(c.upscaling);
-        const auto* taau = std::get_if<renderer::Taau>(&c.upscaling);
         double staticFlip = 0.0;
         runTemporal(
             *f.device, *f.renderer, target, kStatic + 1,
             [&](std::uint32_t) {
                 renderer::FrameDesc frame = scene.frame(scene.camera, scene.camera);
                 frame.upscaling = c.upscaling;
-                frame.rayReconstruction = rr;
                 return frame;
             },
             [&](std::uint32_t i) {
@@ -691,7 +661,6 @@ TEST_CASE("T: the upscalers against the native reference, static and in a dolly"
             [&](std::uint32_t i) {
                 renderer::FrameDesc frame = scene.frame(dollyAt(i), dollyAt(i == 0 ? 0 : i - 1));
                 frame.upscaling = c.upscaling;
-                frame.rayReconstruction = rr;
                 return frame;
             },
             [&](std::uint32_t i) {
@@ -703,11 +672,10 @@ TEST_CASE("T: the upscalers against the native reference, static and in a dolly"
                                                         kDollySamples.begin());
                 worstDolly = std::max(worstDolly, flipOf(dolly[k], r));
             });
-        MESSAGE("T " << c.name << " scale " << (taau != nullptr ? taau->renderScale : 1.0F)
-                     << ": static FLIP " << staticFlip << ", dolly p95 FLIP " << worstDolly);
-        CHECK(f.renderer->rayReconstructionActive() == rr);
+        MESSAGE("T " << c.name << " scale " << c.upscaling.renderScale << ": static FLIP "
+                     << staticFlip << ", dolly p95 FLIP " << worstDolly);
         CHECK(staticFlip <= c.bound);
-        CHECK(worstDolly <= c.bound + 0.03);
+        CHECK(worstDolly <= c.bound + (c.upscaling.upscaler == DlssRr ? 0.012 : 0.03));
     }
 }
 

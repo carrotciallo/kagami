@@ -52,9 +52,6 @@ namespace {
     if (arg == "--hdr") {
         return &options.hdr;
     }
-    if (arg == "--rr") {
-        return &options.rr;
-    }
     if (arg == "--animate") {
         return &options.animate;
     }

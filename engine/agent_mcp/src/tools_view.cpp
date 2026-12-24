@@ -9,6 +9,7 @@
 #include <array>
 #include <cmath>
 #include <format>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -81,9 +82,7 @@ Result<renderer::FrameReadback> Session::renderView(renderer::Readback readbacks
     const bool internalReadback = has(readbacks, renderer::Readback::Motion) ||
                                   has(readbacks, renderer::Readback::Visibility) ||
                                   has(readbacks, renderer::Readback::Depth);
-    if (accumulation == renderer::Accumulation::Temporal && !internalReadback) {
-        desc->rayReconstruction = rayReconstruction_;
-    } else {
+    if (accumulation != renderer::Accumulation::Temporal || internalReadback) {
         desc->upscaling = renderer::NoUpscale{};
     }
     desc->resetHistory = desc->resetHistory || forceReset;
@@ -120,7 +119,8 @@ ToolOutput Session::renderSettings(const ToolCall& call) {
          {"High", QualityTier::High},
          {"Ultra", QualityTier::Ultra}}};
     using renderer::Upscaler;
-    constexpr std::array<std::string_view, 3> kUpscalers{"TAAU", "FSR3", "DLSS"}; // As the enum.
+    constexpr std::array<std::string_view, 4> kUpscalers{"TAAU", "FSR3", "DLSS",
+                                                         "DLSS-RR"}; // As the enum.
     const auto subsurface = [](QualityTier tier) { return tier >= QualityTier::High; };
 
     const std::span tiers(kTiers);
@@ -134,8 +134,14 @@ ToolOutput Session::renderSettings(const ToolCall& call) {
     }
     const auto rate = json::number(call.args, "frame_rate");
     const auto upscalerName = json::string(call.args, "upscaler");
-    if (upscalerName == "DLSS" && !targets_.renderer->upscalerAvailable(Upscaler::Dlss)) {
-        return toolError("DLSS is not available on this GPU, driver or build");
+    std::optional<Upscaler> requested;
+    if (upscalerName) {
+        requested = static_cast<Upscaler>(std::ranges::find(kUpscalers, *upscalerName) -
+                                          kUpscalers.begin());
+        if (!targets_.renderer->upscalerAvailable(*requested)) {
+            return toolError(
+                std::format("{} is not available on this GPU, driver or build", *upscalerName));
+        }
     }
 
     if (tier != tiers.end()) {
@@ -154,10 +160,7 @@ ToolOutput Session::renderSettings(const ToolCall& call) {
     } else {
         upscaler = std::get<renderer::FitMemory>(upscaling_).upscaler;
     }
-    if (upscalerName) {
-        upscaler = static_cast<Upscaler>(std::ranges::find(kUpscalers, *upscalerName) -
-                                         kUpscalers.begin());
-    }
+    upscaler = requested.value_or(upscaler);
     if (scale || rate || upscalerName) {
         frameRate_ = static_cast<float>(rate.value_or(static_cast<double>(frameRate_)));
         shown = static_cast<float>(scale.value_or(static_cast<double>(shown)));
