@@ -24,6 +24,7 @@ struct RigGlb {
     std::string_view interpolation = "LINEAR";
     std::string_view clipName = "bend";
     bool morph = false;                       ///< The clip moves a morph target of the prop.
+    bool walk = false;                        ///< The clip moves the root 4 m along x instead.
     std::string_view attributes;              ///< Extra attributes of the skinned primitive.
     std::array<float, 4> weights{1, 0, 0, 0}; ///< Of the two lower vertices.
 };
@@ -81,7 +82,12 @@ struct RigGlb {
                                      4)
                             : floats({0, 0, 0, 1, 0, 0, kHalf, kHalf, 0, 0, 0, 1}, 4);
     const int holdTime = floats({0}, 1, R"(,"min":[0],"max":[0])");
-    const int hold = options.morph ? holdTime : floats({0, 0, 0, 1}, 4);
+    int hold = holdTime;
+    std::string_view path = "weights";
+    if (!options.morph) {
+        hold = options.walk ? floats({0, 0, 0, 2, 0, 0, 4, 0, 0}, 3) : floats({0, 0, 0, 1}, 4);
+        path = options.walk ? "translation" : "rotation";
+    }
 
     std::string json = R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0,3,5]}],)";
     json += R"("nodes":[{"name":"armature","children":[1],"scale":[0.5,0.5,0.5],)"
@@ -104,8 +110,8 @@ struct RigGlb {
         R"({{"input":{},"output":{}}}],)"
         R"("channels":[{{"sampler":0,"target":{{"node":2,"path":"rotation"}}}},)"
         R"({{"sampler":1,"target":{{"node":{},"path":"{}"}}}}]}}],)",
-        options.clipName, times, turns, options.interpolation, holdTime, hold,
-        options.morph ? 4 : 1, options.morph ? "weights" : "rotation");
+        options.clipName, times, turns, options.interpolation, options.walk ? times : holdTime,
+        hold, options.morph ? 4 : 1, path);
     json += std::format(R"("buffers":[{{"byteLength":{}}}],"bufferViews":[{}],"accessors":[{}]}})",
                         bin.size(), views, accessors);
     return glbOf(std::move(json), bin.view());

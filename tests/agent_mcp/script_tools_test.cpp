@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// Prefabs and messages over MCP (docs/gameplay.md §3–§5): scene_describe, prefab_spawn,
-// level_load, script_send.
+// Prefabs, messages, levels and animation graphs over MCP (docs/gameplay.md §3–§6):
+// scene_describe, prefab_spawn, level_load, script_send, animate.
 #include "collision_fixture.hpp"
 #include "room_fixture.hpp"
 #include "scratch_dir.hpp"
@@ -86,6 +86,48 @@ TEST_CASE("level_load replaces the world but for what it keeps") {
     const std::string scene = room.ok("scene_describe");
     CHECK(scene.contains("player"));
     CHECK_FALSE(scene.contains(R"("old")"));
+}
+
+TEST_CASE("animate drives an animation graph by name") {
+    const test::ScratchDir directory("animate");
+    const auto library = test::CollisionAssets(directory.path()).open();
+    Room room({}, library.get());
+    auto assets = runtime::AssetLibrary::open(directory.path());
+    REQUIRE(assets.has_value());
+    room.assets = std::move(*assets);
+    const std::string graph = toString(test::kLocomotion);
+    CHECK(room.ok("scene_describe").contains(std::format(R"("graphs":[{{"name":"{}.bin")", graph)));
+    const std::uint64_t id = Room::number(
+        room.ok("entity_spawn", std::format(R"({{"name":"hero","components":{{"AnimationGraph":)"
+                                            R"({{"graph":"{}","rootMotion":1}}}}}})",
+                                            graph)),
+        "id");
+    const auto component = [&] -> const runtime::AnimationGraph& {
+        return *room.world.registry().get<runtime::AnimationGraph>(runtime::entityFromPacked(id));
+    };
+
+    room.ok("animate", R"({"id":"hero","parameters":{"speed":2.5}})");
+    CHECK(component().parameters[0] == 2.5F);
+    CHECK(component().rootMotion == 1);
+    room.ok("animate", R"({"id":"hero","state":"Hit","root_motion":false})");
+    CHECK(component().rootMotion == 0);
+    CHECK(room.ok("entity_get", std::format(R"({{"id":{}}})", id))
+              .contains(R"("animation_state":"Hit")"));
+    // Without a model, a state lasts 1 s; the end of this one leads back.
+    room.ok("sim_step", R"({"ticks":70})");
+    CHECK(room.ok("entity_get", std::format(R"({{"id":{}}})", id))
+              .contains(R"("animation_state":"Move")"));
+
+    // An error changes nothing and says what exists.
+    CHECK(room.error("animate", R"({"id":"hero","parameters":{"speed":1,"sped":1}})")
+              .contains("speed, angry"));
+    CHECK(component().parameters[0] == 2.5F);
+    CHECK(room.error("animate", R"({"id":"hero","state":"Fly"})").contains("Move, Hit, Turn"));
+    CHECK(room.error("animate", R"({"id":"hero","graph":"none"})").contains("scene_describe"));
+
+    room.ok("entity_spawn", R"({"name":"extra","components":{}})");
+    CHECK(room.error("animate", R"({"id":"extra","state":"Hit"})").contains("no AnimationGraph"));
+    room.ok("animate", std::format(R"({{"id":"extra","graph":"{}","state":"Turn"}})", graph));
 }
 
 } // namespace kagami::agent_mcp

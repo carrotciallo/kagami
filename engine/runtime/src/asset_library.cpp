@@ -567,8 +567,10 @@ AssetLibrary::renderDependencies(const Guid& scene) const {
                 break;
             case cooked::AssetType::Collider:
             case cooked::AssetType::PhysicsMaterial:
-            case cooked::AssetType::Script: // Loaded by SimulationLibrary, like the two above.
-            case cooked::AssetType::Sound:  // Loaded when something plays it.
+            case cooked::AssetType::Script:
+            case cooked::AssetType::MotionGraph: // Loaded by SimulationLibrary, like the three
+                                                 // above.
+            case cooked::AssetType::Sound:       // Loaded when something plays it.
                 break;
             case cooked::AssetType::Animation:
             case cooked::AssetType::Mesh:

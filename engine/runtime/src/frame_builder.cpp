@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#include "animate.hpp"
 #include "particle_step.hpp"
 
 #include <kagami/core/assert.hpp>
@@ -234,23 +235,38 @@ void turnHead(std::span<renderer::PoseDesc> poses, const gpu::Float3x4& matrix) 
 
 } // namespace
 
+std::optional<std::string_view> FrameBuilder::evaluatePose(const World& world, Entity entity,
+                                                           const animation::AnimationSet& set) {
+    const double alpha = world.interpolationAlpha();
+    if (const auto* graph = world.registry().get<AnimationGraph>(entity);
+        graph != nullptr && graph->layers > 0) {
+        samples_.clear();
+        const auto unknown = graphSamples(*world.library()->findMotionGraph(graph->graph), *graph,
+                                          set, alpha, samples_);
+        set.blend(samples_, pose_);
+        return unknown;
+    }
+    const auto* animator = world.registry().get<Animator>(entity);
+    const std::string_view name = animator != nullptr ? animator->clip.data() : "";
+    const auto clip = set.findClip(name);
+    if (!clip) {
+        set.rest(pose_);
+        return name.empty() ? std::nullopt : std::optional(name);
+    }
+    set.evaluate(*clip, std::lerp(animator->previousTime, animator->time, alpha),
+                 animator->playback == Playback::Loop, pose_);
+    return std::nullopt;
+}
+
 std::uint32_t FrameBuilder::addPoses(const World& world, Entity entity, const Asset& asset) {
     const animation::AnimationSet& set = *asset.animation;
     Skeleton& skeleton = skeletons_[entity.packed()];
     skeleton.seen = true;
-    set.rest(pose_);
-    const auto* animator = world.registry().get<Animator>(entity);
-    if (animator != nullptr && animator->clip.front() != '\0') {
-        const std::string_view name(animator->clip.data());
-        if (const auto clip = set.findClip(name)) {
-            const double time =
-                std::lerp(animator->previousTime, animator->time, world.interpolationAlpha());
-            set.evaluate(*clip, time, animator->playback == Playback::Loop, pose_);
-        } else if (skeleton.unknownClip != name) {
-            // A script may name any clip, so this must not stop the frame.
-            logWarn("model {} has no clip \"{}\"", asset.name, name);
-            skeleton.unknownClip = name;
-        }
+    if (const auto unknown = evaluatePose(world, entity, set);
+        unknown && skeleton.unknownClip != *unknown) {
+        // A script may name any clip, so this must not stop the frame.
+        logWarn("model {} has no clip \"{}\"", asset.name, *unknown);
+        skeleton.unknownClip = *unknown;
     }
     std::size_t matrices = 0;
     for (const animation::Skin& skin : set.skins()) {

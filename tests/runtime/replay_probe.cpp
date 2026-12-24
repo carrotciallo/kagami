@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Replay gate (docs/roadmap.md, Phase 5b; P-replay of docs/physics.md §9): `record <file> <ticks>`
 // runs a scripted physics session (bodies, characters, structural edits, committed and rolled-back
-// transactions, and the course of replay_course.hpp) and writes it, together with a session of its
-// last tenth that starts from a snapshot (<file>.tail) and the collision assets (<file>.assets).
-// `replay <file>` replays both sessions on the job system, fails on the first hash that differs
-// from the recording and prints a digest of all hashes. ctest runs replay in three processes
-// and requires identical output (Charter §4: same binary, same machine).
+// transactions, an animation graph and the course of replay_course.hpp) and writes it, together
+// with a session of its last tenth that starts from a snapshot (<file>.tail) and the collision
+// assets (<file>.assets). `replay <file>` replays both sessions on the job system, fails on the
+// first hash that differs from the recording and prints a digest of all hashes. ctest runs replay
+// in three processes and requires identical output (Charter §4: same binary, same machine).
 #include "collision_fixture.hpp"
 #include "replay_course.hpp"
 
@@ -46,8 +46,13 @@ class Script {
 public:
     explicit Script(World& world) : world_(&world), course_(world) {}
 
-    /// Aborts unless the course did what it is there for.
-    void finish() const { course_.finish(); }
+    /// Aborts unless the session did what it is there for.
+    void finish() const {
+        course_.finish();
+        if (world_->registry().get<runtime::ScriptState>(dancer_)->values[0] == 0.0) {
+            die("the dancer made no step");
+        }
+    }
 
     void step(std::uint64_t tick) {
         if (tick == 0) {
@@ -158,6 +163,7 @@ end
         apply(*world_, runtime::SpawnEntity{.name = "spawner",
                                             .script = spawner,
                                             .scriptState = runtime::ScriptState{}});
+        buildDancer();
         for (int i = 0; i < 24; ++i) {
             debris_.push_back(apply(*world_, body(above())));
         }
@@ -170,6 +176,37 @@ end
                     .animator = runtime::Animator{.speed = 0.5F + (0.25F * static_cast<float>(i))},
                     .transform = {.position = {-10.0 + (6.0 * i), 0.0, 10.0}}}));
         }
+    }
+
+    /// A character that its clips move, by a graph whose parameters change at every step.
+    void buildDancer() {
+        apply(*world_, runtime::SetScript{.name = "dancer", .source = R"(
+function event(self, event)
+    if event.kind ~= "animation" then return end
+    local s = kagami.get(self, "ScriptState")
+    s.values[1] += 1
+    kagami.set(self, "ScriptState", s)
+    kagami.animate(self, { speed = kagami.random() * 4, angry = kagami.random() * 2.4 - 1.2 })
+end
+function tick(self)
+    if kagami.tick() % 90 == 0 then kagami.animate(self, { speed = 2, angry = 0 }) end
+    local p = kagami.get(self, "Transform").position
+    if math.abs(p[1]) > 12 or math.abs(p[3]) > 12 then
+        kagami.teleport(self, { position = { 0, 1, 0 } })
+    end
+end
+)"});
+        runtime::Script script;
+        std::ranges::copy(std::string_view("dancer"), script.name.begin());
+        dancer_ =
+            apply(*world_,
+                  runtime::SpawnEntity{.name = "dancer",
+                                       .model = kagami::test::kWalker,
+                                       .character = runtime::Character{},
+                                       .script = script,
+                                       .scriptState = runtime::ScriptState{},
+                                       .animationGraph = runtime::AnimationGraph{
+                                           .graph = kagami::test::kLocomotion, .rootMotion = 1}});
     }
 
     /// A random drop point over the ground (one draw per statement: a fixed sequence).
@@ -263,6 +300,7 @@ end
     kagami::test::ReplayCourse course_;
     kagami::Pcg32 rng_{0x5B5B5B5BULL, 7};
     std::deque<Entity> debris_;
+    Entity dancer_;
     std::vector<Entity> characters_;
 };
 

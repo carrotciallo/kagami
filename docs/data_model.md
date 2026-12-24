@@ -103,7 +103,8 @@ the cooked scene format and the canonical byte stream behind the ECS state hash.
   ([audio.md §6](./audio.md#6-runtime-scripting-and-mcp-p2)). v19 adds `PreviousTransform.teleports`
   ([gameplay.md §4](./gameplay.md#4-prefabs-removal-and-teleports-g0)). v20 adds the `Persistent`
   component and the `Level` resource ([gameplay.md §5](./gameplay.md#5-levels-and-saved-state-g1)); the
-  cooker resets `Level`, which names the scene a world was loaded from.
+  cooker resets `Level`, which names the scene a world was loaded from. v21 adds `Animator.rootMotion` and
+  the `AnimationGraph` component ([gameplay.md §6](./gameplay.md#6-animation-g2)).
 - **Cooked.** A `.kscene` file: magic `KSCN`, the schema version, then the registry's canonical
   stream (§2), so loading restores entity handles, generations and the free list exactly. A
   version mismatch is an error that asks for a re-cook. The runtime loads cooked scenes only.
@@ -180,7 +181,8 @@ the cooked scene format and the canonical byte stream behind the ECS state hash.
 - **Animation** ([animation.md §3](./animation.md#3-cooked-data)). The skins and clips of a glTF
   file become an animation sub-asset. `"animation": false` in the model's meta ignores them: every
   part is then rigid at its rest transform and keeps its LODs. `"head"` names the joint that
-  carries the head of a toon character. Either key in any other meta is an error.
+  carries the head of a toon character. `"clips"` gives clips their events and root motion
+  ([gameplay.md §6.1](./gameplay.md#61-clip-events-and-root-motion)). Any of these keys in another meta is an error.
 - **Identity.** Sub-assets get GUIDs derived as XXH3-128 of the parent GUID and the sub-asset
   path (`part/<i>`, `image/<i>/<srgb|linear|hdr>`, `collision`, `animation`), so they are stable across re-cooks. Each
   manifest entry also carries a debug name: the meta's file stem, `<stem>/<sub-path>` for
@@ -215,6 +217,7 @@ the cooked scene format and the canonical byte stream behind the ECS state hash.
     dependencies of the model) and the GUID of the `.kanim`. The bounds hold for the rest pose.
   - `.kanim`: the skeleton, skins and clips of a model (`animation::AnimationSet`,
     [animation.md §3](./animation.md#3-cooked-data)).
+  - `.kgraph`: an animation graph ([gameplay.md §6.2](./gameplay.md#62-animation-graphs)).
   - `.kies`: an IES profile (IESNA LM-63, type C, `TILT=NONE`) resampled to 64 x 128 R16F
     values of candela / peak, with the peak candela and the profile's solid-angle integral
     (docs/rendering.md §3.5).
@@ -223,7 +226,7 @@ the cooked scene format and the canonical byte stream behind the ECS state hash.
   - `.kaudio`: a sound at 48 kHz as 16-bit PCM or Opus ([audio.md §6](./audio.md#6-runtime-scripting-and-mcp-p2)).
   - `.luau`: the source of a script, which the cooker checks by compiling it.
   - `.kscene`: see §3. Its manifest dependencies are the models, IES profiles, gobo textures, sounds,
-    colliders, physics materials and scripts its entities reference, and the `"preload"` list of its meta.
+    colliders, physics materials, animation graphs and scripts its entities reference, and the `"preload"` list of its meta.
     A scene also serves as a prefab ([gameplay.md §4](./gameplay.md#4-prefabs-removal-and-teleports-g0)).
 - **Manifest.** `<out>/manifest.bin` holds `ManifestEntry {guid, type, dependency range,
   contentHash, size, path, name}` sorted by GUID, then the dependency GUID list. Runtime lookup
@@ -424,6 +427,7 @@ handlers:
 | `kagami.send(id, name, options?)`, `kagami.cancel(id, name)` | Queues a message with `value` and `delay`, a timer when `id` is the caller; drops the pending ones of that name |
 | `kagami.spawn(guid, options?)`, `kagami.remove(id)` | Creates a prefab with `position`, `rotation`, `name` and `state` and returns the id of its first entity; removes an entity ([gameplay.md §4](./gameplay.md#4-prefabs-removal-and-teleports-g0)) |
 | `kagami.teleport(id, placement)`, `kagami.find(name)` | Places any entity at rest and without interpolation; the entity of that name, or `nil` |
+| `kagami.animate(id, values)` | Writes parameters of an `AnimationGraph` by name; `state` enters a state at once ([gameplay.md §6.2](./gameplay.md#62-animation-graphs)) |
 | `kagami.load_level(guid, options?)` | Asks the application for another level; the entities in `keep` stay ([gameplay.md §5](./gameplay.md#5-levels-and-saved-state-g1)) |
 | `kagami.random()` | `[0, 1)` from a core `Pcg32` seeded by (tick, entity) |
 | `kagami.tick()`, `kagami.dt` | Tick index and the 1/60 s step |

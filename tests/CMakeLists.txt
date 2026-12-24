@@ -104,14 +104,15 @@ add_test(NAME schemac.unit COMMAND kagami_schemac_tests)
 
 # --- asset cooker --------------------------------------------------------------------------------
 
-add_executable(kagami_cooker_tests tools/cooker_test.cpp tools/cook_ies_test.cpp tools/cook_toon_test.cpp tools/cook_acoustic_test.cpp
+add_executable(kagami_cooker_tests tools/cooker_test.cpp tools/cook_motion_graph_test.cpp tools/cook_ies_test.cpp tools/cook_toon_test.cpp tools/cook_acoustic_test.cpp
     tools/cook_mesh_test.cpp
     tools/cook_subsurface_test.cpp tools/cook_collision_test.cpp tools/cook_animation_test.cpp
     tools/cook_audio_test.cpp tools/cook_script_test.cpp)
 target_include_directories(kagami_cooker_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
 # CMP_Core decodes blocks for the error bounds; stb writes the PNG fixture.
 target_link_libraries(kagami_cooker_tests
-    PRIVATE kagami_cooker kagami_cmp_core kagami_stb doctest::doctest_with_main)
+    PRIVATE kagami_cooker kagami_cmp_core kagami_stb kagami_ozz_offline
+            doctest::doctest_with_main)
 kagami_configure_target(kagami_cooker_tests)
 add_test(NAME cooker.unit COMMAND kagami_cooker_tests)
 
@@ -323,12 +324,12 @@ set_tests_properties(audio.soak PROPERTIES LABELS "live;soak" TIMEOUT 2100)
 add_executable(kagami_runtime_tests runtime/world_test.cpp runtime/assets_test.cpp runtime/ecs_test.cpp
     runtime/scene_io_test.cpp runtime/cooked_formats_test.cpp runtime/physics_world_test.cpp
     runtime/character_test.cpp runtime/collision_test.cpp runtime/framework_test.cpp
-    runtime/joint_test.cpp runtime/level_test.cpp
+    runtime/joint_test.cpp runtime/level_test.cpp runtime/motion_test.cpp
     runtime/audio_player_test.cpp)
 target_compile_definitions(kagami_runtime_tests
     PRIVATE KAGAMI_DEFAULT_HRTF="${PROJECT_SOURCE_DIR}/assets/audio/fabian.khrtf")
 target_include_directories(kagami_runtime_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
-target_link_libraries(kagami_runtime_tests PRIVATE kagami::runtime doctest::doctest_with_main)
+target_link_libraries(kagami_runtime_tests PRIVATE kagami::runtime kagami_ozz_offline doctest::doctest_with_main)
 kagami_configure_target(kagami_runtime_tests)
 add_test(NAME runtime.unit COMMAND kagami_runtime_tests)
 
@@ -349,7 +350,7 @@ kagami_configure_target(kagami_canonical_bench)
 # slower, and MSVC Debug builds, which record only 170 ticks a second on a hosted runner, run 6000
 # ticks, which still hold every kind of edit.
 add_executable(kagami_replay_probe runtime/replay_probe.cpp)
-target_link_libraries(kagami_replay_probe PRIVATE kagami::runtime)
+target_link_libraries(kagami_replay_probe PRIVATE kagami::runtime kagami_ozz_offline)
 kagami_configure_target(kagami_replay_probe)
 set(_kagami_session "${CMAKE_CURRENT_BINARY_DIR}/replay_session.krpl")
 set(_kagami_replay_ticks 36000)
@@ -375,7 +376,7 @@ add_executable(kagami_agent_mcp_tests agent_mcp/perception_test.cpp agent_mcp/st
 target_compile_definitions(kagami_agent_mcp_tests
     PRIVATE KAGAMI_DEFAULT_HRTF="${PROJECT_SOURCE_DIR}/assets/audio/fabian.khrtf")
 target_link_libraries(kagami_agent_mcp_tests PRIVATE
-    kagami::agent_mcp kagami_stb doctest::doctest_with_main)
+    kagami::agent_mcp kagami_ozz_offline kagami_stb doctest::doctest_with_main)
 target_include_directories(kagami_agent_mcp_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support"
                                                           "${CMAKE_CURRENT_SOURCE_DIR}/runtime")
 kagami_configure_target(kagami_agent_mcp_tests)
@@ -621,7 +622,7 @@ if(NOT CMAKE_CROSSCOMPILING)
     # Runtime suite: the Mirror-0 room through world, assets and frame builder.
     add_executable(kagami_runtime_gpu_tests
         rhi/rhi_gpu_main.cpp runtime/runtime_gpu_test.cpp runtime/acoustics_gpu_test.cpp
-        runtime/prefab_gpu_test.cpp)
+        runtime/prefab_gpu_test.cpp runtime/motion_gpu_test.cpp)
     # The hot-reload case cooks its own sources in-process.
     target_link_libraries(kagami_runtime_gpu_tests PRIVATE
         kagami::runtime kagami_cooker kagami_stb kagami_ldr_flip doctest::doctest)

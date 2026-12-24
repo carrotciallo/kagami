@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "structure.hpp"
 
+#include "animate.hpp"
 #include "physics_sync.hpp"
 #include "validation.hpp"
 
@@ -70,6 +71,9 @@ void placeEntity(Registry& registry, Entity entity, const SpawnPrefab& spawn) {
     }
     if (auto* animator = registry.get<Animator>(entity); animator != nullptr) {
         animator->previousTime = animator->time;
+    }
+    if (auto* graph = registry.get<AnimationGraph>(entity); graph != nullptr) {
+        settle(*graph);
     }
 }
 

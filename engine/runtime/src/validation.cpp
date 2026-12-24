@@ -284,6 +284,9 @@ Result<Animator> validated(const Animator& animator, const Animator* current) {
         return makeError(ErrorCode::InvalidArgument,
                          "animator needs a time within 1e9 s and a speed within +-100");
     }
+    if (animator.rootMotion > 1) {
+        return makeError(ErrorCode::InvalidArgument, "rootMotion is 0 or 1");
+    }
     Animator next = animator;
     const bool seek =
         current == nullptr || current->time != next.time || current->clip != next.clip;

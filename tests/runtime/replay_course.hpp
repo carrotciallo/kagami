@@ -264,7 +264,7 @@ end
                             .transform = {.position = kMuzzle}});
     }
 
-    /// Opens for whoever comes near.
+    /// Opens for whoever comes near, and every 20 s: in a short session nobody may come.
     void buildDoor() {
         door_ =
             apply(*world_, runtime::SpawnEntity{
@@ -275,7 +275,7 @@ end
 function tick(self)
     local door = kagami.get(self, "Joint").a
     local near = kagami.overlap({ halfExtents = { 3, 0.8, 3 } }, { 18.5, 1.1, -10 }, { ignore = door })
-    kagami.set(self, "Joint", { motorTarget = if #near > 0 then 0.9 else 0 })
+    kagami.set(self, "Joint", { motorTarget = if #near > 0 or kagami.tick() % 1200 < 240 then 0.9 else 0 })
 end
 )",
                           {.joint = runtime::Joint{.a = door_,

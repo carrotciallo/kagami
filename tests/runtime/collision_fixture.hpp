@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
-// A cook output that holds colliders and physics materials, written without the cooker. Aborts when
-// it cannot be written.
+// A cook output that holds colliders, physics materials and the assets of motion_fixture.hpp,
+// written without the cooker. Aborts when it cannot be written.
 
 #include "cook_output.hpp"
+#include "motion_fixture.hpp"
 
 #include <kagami/core/assert.hpp>
 #include <kagami/physics/collider.hpp>
@@ -65,6 +66,7 @@ public:
         output_.add(kIce, AssetType::PhysicsMaterial, material(iceFriction, 0.0F, {"ice"}));
         output_.add(kRubber, AssetType::PhysicsMaterial, material(1.0F, 0.5F, {"rubber"}));
         output_.add(kCrates, AssetType::Scene, crates());
+        addMotion(output_);
         output_.finish();
     }
 

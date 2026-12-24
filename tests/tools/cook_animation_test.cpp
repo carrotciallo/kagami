@@ -5,6 +5,7 @@
 #include "cooker_fixtures.hpp"
 #include "ingest_gltf.hpp"
 #include "rig_fixture.hpp"
+#include "root_motion.hpp"
 #include "scratch_dir.hpp"
 
 #include <kagami/animation/animation_set.hpp>
@@ -14,8 +15,12 @@
 #include <kagami/runtime/cooked_assets.hpp>
 
 #include <doctest/doctest.h>
+#include <ozz/animation/offline/raw_animation.h>
+#include <ozz/animation/offline/raw_animation_utils.h>
+#include <ozz/base/maths/transform.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
@@ -39,12 +44,15 @@ struct CookedRig {
     animation::AnimationSet set;
 };
 
-[[nodiscard]] CookedRig cookRig(const std::filesystem::path& root, const RigGlb& options) {
+/// `meta` holds members of the meta after the GUID.
+[[nodiscard]] CookedRig cookRig(const std::filesystem::path& root, const RigGlb& options,
+                                std::string_view meta = "") {
     const Guid guid = deriveGuid(Guid{}, "rig-model");
     const std::filesystem::path source = root / "source";
     std::filesystem::create_directories(source);
     REQUIRE(platform::writeFileAtomic(source / "rig.glb", rigGlb(options)).has_value());
-    writeText(source / "rig.glb.meta.json", std::format(R"({{"guid": "{}"}})", toString(guid)));
+    writeText(source / "rig.glb.meta.json",
+              std::format(R"({{"guid": "{}"{}}})", toString(guid), meta));
     REQUIRE(cook(source, root / "out").failed == 0);
     runtime::CookedModel model = cookedModel(root / "out", guid);
     REQUIRE_FALSE(model.animation.isNull());
@@ -234,4 +242,89 @@ TEST_CASE("unsupported and damaged rigs fail with their reason") {
     const auto unnamed = cooker::ingestGltf(rigGlb({.clipName = ""}), guid);
     REQUIRE(unnamed.has_value());
     CHECK(unnamed->animation.clips.at(0).name == "clip/0");
+}
+
+TEST_CASE("events and root motion come from the meta") {
+    const ScratchDir root("cooker-rig-walk");
+    const CookedRig rig = cookRig(root.path(), {.walk = true},
+                                  R"(, "clips": {"bend": {"rootMotion": "root", "events": [
+            {"time": 1.5, "name": "right"}, {"time": 0.5, "name": "left"}]}})");
+    std::vector<std::string_view> events;
+    rig.set.passedEvents(0, 0.0, 2.0, false, events);
+    CHECK(events == std::vector<std::string_view>{"left", "right"});
+    REQUIRE(rig.set.hasRootMotion(0));
+    // The armature above the root halves its 4 m.
+    CHECK(rig.set.rootMotion(0, 0.0, 2.0, false).x == doctest::Approx(2.0));
+    CHECK(rig.set.rootMotion(0, 0.0, 0.5, false).x == doctest::Approx(0.5));
+    animation::Pose pose;
+    for (const double t : {0.0, 0.7, 2.0}) {
+        rig.set.evaluate(0, t, false, pose);
+        CHECK(std::abs(pose.joints()[1].rows[0].w) < 1e-3F); // The root stays.
+    }
+
+    const auto fails = [](const RigGlb& glb, std::string_view meta) {
+        const ScratchDir directory("cooker-rig-bad");
+        const std::filesystem::path source = directory.path() / "source";
+        std::filesystem::create_directories(source);
+        REQUIRE(platform::writeFileAtomic(source / "rig.glb", rigGlb(glb)).has_value());
+        writeText(source / "rig.glb.meta.json",
+                  std::format(R"({{"guid": "{}", "clips": {}}})",
+                              toString(deriveGuid(Guid{}, "rig-model")), meta));
+        return cook(source, directory.path() / "out").failed == 1;
+    };
+    CHECK(fails({}, R"({"run": {}})"));
+    CHECK(fails({}, R"({"bend": {"event": []}})"));
+    CHECK(fails({}, R"({"bend": {"events": [{"time": 1}]}})"));
+    CHECK(fails({}, R"({"bend": {"events": [{"time": 2.5, "name": "late"}]}})"));
+    CHECK(fails({}, R"({"bend": {"rootMotion": "hips"}})"));
+    CHECK(fails({.walk = true}, R"({"bend": {"rootMotion": "tip"}})")); // The root moves above it.
+}
+
+TEST_CASE("a clip without its root motion is the same clip when the motion comes back") {
+    using ozz::animation::offline::RawAnimation;
+    // Above the root as exporters of Z-up tools leave it: lying down and in centimeters.
+    const Quat lying = quatFromAxisAngle({1.0F, 0.0F, 0.0F}, -std::numbers::pi_v<float> / 2.0F);
+    RawAnimation::JointTrack armature;
+    armature.translations.push_back({0.0F, {0.5F, 0.0F, 0.25F}});
+    armature.rotations.push_back({0.0F, {lying.x, lying.y, lying.z, lying.w}});
+    armature.scales.push_back({0.0F, {0.01F, 0.01F, 0.01F}});
+    RawAnimation::JointTrack hips;
+    constexpr float kDuration = 1.37F;
+    for (int i = 0; i <= 8; ++i) {
+        const float t = kDuration * static_cast<float>(i) / 8.0F;
+        const Quat turn = quatFromAxisAngle({0.0F, 0.0F, 1.0F}, 4.0F * t); // 5.5 rad, z is up.
+        const Quat q = turn * quatFromAxisAngle({1.0F, 0.0F, 0.0F}, 0.3F * std::sin(5.0F * t));
+        hips.translations.push_back({t, {100.0F * t, 20.0F * t * t, 90.0F + (5.0F * t)}});
+        hips.rotations.push_back({t, {q.x, q.y, q.z, q.w}});
+    }
+    hips.scales.push_back({0.0F, {1.0F, 1.0F, 1.0F}});
+    const auto model = [&](const RawAnimation::JointTrack& track, float t) {
+        ozz::math::Transform local{};
+        REQUIRE(ozz::animation::offline::SampleTrack(track, t, &local));
+        const Vec3 p =
+            rotate(lying, Vec3{local.translation.x, local.translation.y, local.translation.z}) *
+            0.01F;
+        return std::pair(
+            p + Vec3{0.5F, 0.0F, 0.25F},
+            lying * Quat{local.rotation.x, local.rotation.y, local.rotation.z, local.rotation.w});
+    };
+    RawAnimation::JointTrack still = hips;
+    const std::array tracks{&armature, &still};
+    const auto root = cooker::extractRootMotion(tracks, kDuration);
+    REQUIRE(root.has_value());
+    REQUIRE(root->size() == 84); // 82.2 steps of 1/60 s.
+    CHECK(root->back().yaw == doctest::Approx(4.0 * 1.37).epsilon(1e-3));
+    for (std::size_t i = 0; i < root->size(); i += 7) {
+        const float t = kDuration * static_cast<float>(i) / static_cast<float>(root->size() - 1);
+        const auto [p, q] = model(hips, t);
+        const auto [p0, q0] = model(still, t);
+        const animation::GroundMotion& motion = (*root)[i];
+        const Quat yaw = quatFromAxisAngle({0.0F, 1.0F, 0.0F}, static_cast<float>(motion.yaw));
+        checkNear(rotate(yaw, p0) +
+                      Vec3{static_cast<float>(motion.x), 0.0F, static_cast<float>(motion.z)},
+                  p);
+        const Vec3 axis{0.3F, 0.5F, 0.8F};
+        checkNear(rotate(yaw * q0, axis), rotate(q, axis));
+        checkNear({p0.x, 0.0F, p0.z}, {0.5F, 0.0F, 0.25F}); // Over the start.
+    }
 }

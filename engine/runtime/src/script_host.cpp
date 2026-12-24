@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "script_host.hpp"
 
+#include "animate.hpp"
 #include "physics_sync.hpp"
 #include "script_values.hpp"
 #include "structure.hpp"
@@ -280,6 +281,18 @@ void ScriptHost::run(const ScriptWorld& world, std::vector<ScriptError>& errors)
         contacts_.emplace_back(event.b, &event);
     }
     std::ranges::stable_sort(contacts_, {}, &decltype(contacts_)::value_type::first);
+    clipEvents_.clear();
+    std::vector<std::string_view> names;
+    for (const Entity entity : world.registry->entities()) {
+        if (world.registry->get<Script>(entity) != nullptr) {
+            names.clear();
+            passedEvents(*world.registry, world.physics->library, entity, names);
+            for (const std::string_view name : names) {
+                clipEvents_.emplace_back(entity.packed(), name);
+            }
+        }
+    }
+    std::ranges::stable_sort(clipEvents_, {}, &decltype(clipEvents_)::value_type::first);
 
     // Handlers may spawn and remove entities: those of this tick are the ones it began with.
     std::vector<Entity> scripted;
@@ -402,6 +415,19 @@ bool ScriptHost::callTick(lua_State* thread, Entity entity,
             pushContact(thread, *contact, id);
             lua_pushstring(thread, "contact");
             lua_setfield(thread, -2, "kind");
+            if (lua_pcall(thread, 2, 0, 0) != LUA_OK) {
+                return false;
+            }
+        }
+        for (const auto& [id, name] : std::ranges::equal_range(
+                 clipEvents_, entity.packed(), {}, &decltype(clipEvents_)::value_type::first)) {
+            lua_pushvalue(thread, event);
+            lua_pushnumber(thread, self);
+            lua_createtable(thread, 0, 2);
+            lua_pushstring(thread, "animation");
+            lua_setfield(thread, -2, "kind");
+            lua_pushlstring(thread, name.data(), name.size());
+            lua_setfield(thread, -2, "name");
             if (lua_pcall(thread, 2, 0, 0) != LUA_OK) {
                 return false;
             }

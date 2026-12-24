@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "physics_sync.hpp"
 
+#include "animate.hpp"
+
 #include <kagami/core/assert.hpp>
 
 #include <algorithm>
@@ -648,6 +650,24 @@ Result<void> restorePhysics(EntityPhysics& physics, const Registry& registry,
     return loadSurfaces(physics);
 }
 
+namespace {
+
+/// Replaces the way and the turn of `move` by the root motion of the tick.
+void steer(physics::CharacterMove& move, const animation::GroundMotion& root, const Quat& rotation,
+           float seconds) {
+    const Vec3 step =
+        rotate(rotation, Vec3{static_cast<float>(root.x), 0.0F, static_cast<float>(root.z)});
+    move.velocity.x = step.x / seconds;
+    move.velocity.z = step.z / seconds;
+    move.facing = {};
+    if (root.yaw != 0.0) {
+        const Quat turn = quatFromAxisAngle({0.0F, 1.0F, 0.0F}, static_cast<float>(root.yaw));
+        move.facing = rotate(rotation * turn, {0.0F, 0.0F, -1.0F});
+    }
+}
+
+} // namespace
+
 void stepPhysics(EntityPhysics& physics, Registry& registry, float seconds,
                  std::vector<physics::CharacterMove>& moves) {
     registry.each<const Transform, const RigidBody>(
@@ -657,15 +677,19 @@ void stepPhysics(EntityPhysics& physics, Registry& registry, float seconds,
             }
         });
     moves.clear();
-    registry.each<const Character, CharacterInput>(
-        [&](Entity entity, const Character&, CharacterInput& input) {
-            moves.push_back({.id = characterOf(physics, entity),
-                             .velocity = input.velocity,
-                             .jumpSpeed = input.jumpSpeed,
-                             .facing = input.facing,
-                             .halfHeight = input.halfHeight});
-            input.jumpSpeed = 0.0F;
-        });
+    registry.each<const Character>([&](Entity entity, const Character&) {
+        physics::CharacterMove& move =
+            moves.emplace_back(physics::CharacterMove{.id = characterOf(physics, entity)});
+        if (auto* input = registry.get<CharacterInput>(entity); input != nullptr) {
+            move.velocity = input->velocity;
+            move.jumpSpeed = std::exchange(input->jumpSpeed, 0.0F);
+            move.facing = input->facing;
+            move.halfHeight = input->halfHeight;
+        }
+        if (const auto root = rootMotionOf(registry, physics.library, entity)) {
+            steer(move, *root, registry.get<Transform>(entity)->rotation, seconds);
+        }
+    });
 
     physics.world.step(seconds, moves);
 

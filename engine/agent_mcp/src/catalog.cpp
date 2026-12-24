@@ -76,6 +76,11 @@ constexpr std::string_view kRotation =
          "and environment of the scene come. Returns the id of its first entity. The resource "
          "Level names what is loaded.",
          ""},
+        {"animate", Capability::SceneEdit, Handler::Animate,
+         "Drive the animation graph of an entity by name: give it a graph (it starts in the first "
+         "state), set parameters, or enter a state at once. The transitions of the graph follow at "
+         "the next ticks.",
+         ""},
         {"entity_remove", Capability::SceneEdit, Handler::Remove, "Remove an entity.", ""},
         {"camera_look_at", Capability::SceneEdit, Handler::LookAt,
          "Point the camera at a world point (no roll), optionally moving it first.", ""},
@@ -129,8 +134,10 @@ constexpr std::string_view kRotation =
          "Load, hot-reload or (empty source) unload a Luau script that Script components name. "
          "It defines tick(self), event(self, event) or both. Each simulation tick runs it per "
          "entity, in entity order, in a fresh sandbox: first event for each contact of the last "
-         "physics step ({kind='contact', and the fields of kagami.contacts}) and each message that "
-         "is due ({kind='message', name, value, from}), then tick. Keep state in components (e.g. "
+         "physics step ({kind='contact', and the fields of kagami.contacts}), each event of its "
+         "clip "
+         "({kind='animation', name}) and each message that is due ({kind='message', name, value, "
+         "from}), then tick. Keep state in components (e.g. "
          "ScriptState.values). A Script.name that is a GUID names a cooked script, which this "
          "tool can replace. API: "
          "kagami.get(id, component) -> table|nil, kagami.set(id, component, fields) for "
@@ -145,6 +152,7 @@ constexpr std::string_view kRotation =
          "groundNormal, velocity, halfHeight, surface}|nil; kagami.impulse(id, impulse, point?); "
          "kagami.play_sound(guid, {gain, pitch, position, minDistance}?), without a position at "
          "the listener's ears; "
+         "kagami.animate(id, {<parameter> = number, state = name}) drives its AnimationGraph; "
          "kagami.send(id, name, {value, delay}?) queues a message for the next tick or delay "
          "seconds later, a timer when id is self, and kagami.cancel(id, name) drops the pending "
          "ones; kagami.spawn(guid, {position, rotation, name, state}?) -> id of the first entity "
@@ -193,7 +201,7 @@ constexpr std::string_view kRotation =
         return object(
             R"("components")",
             std::format(
-                R"("name":{{"type":"string","maxLength":63}},"asset":{{"type":"string","description":"Asset name from scene_describe; adds its Model"}},"components":{{"type":"object","additionalProperties":false,"properties":{{"Transform":"@Transform","Light":"@Light","Spin":"@Spin","RigidBody":"@RigidBody","Character":"@Character","Script":"@Script","ScriptState":"@ScriptState","ParticleEmitter":"@ParticleEmitter","Decal":"@Decal","Joint":"@Joint","Animator":"@Animator","AudioSource":"@AudioSource","Persistent":"@Persistent"}}}},"joint_frame":{{"type":"object","required":["anchor"],"additionalProperties":false,"description":"World space, meters; axis defaults to +Y","properties":{{"anchor":{0},"axis":{0},"normal":{0}}}}})",
+                R"("name":{{"type":"string","maxLength":63}},"asset":{{"type":"string","description":"Asset name from scene_describe; adds its Model"}},"components":{{"type":"object","additionalProperties":false,"properties":{{"Transform":"@Transform","Light":"@Light","Spin":"@Spin","RigidBody":"@RigidBody","Character":"@Character","Script":"@Script","ScriptState":"@ScriptState","ParticleEmitter":"@ParticleEmitter","Decal":"@Decal","Joint":"@Joint","Animator":"@Animator","AnimationGraph":"@AnimationGraph","AudioSource":"@AudioSource","Persistent":"@Persistent"}}}},"joint_frame":{{"type":"object","required":["anchor"],"additionalProperties":false,"description":"World space, meters; axis defaults to +Y","properties":{{"anchor":{0},"axis":{0},"normal":{0}}}}})",
                 point));
     }
     if (name == "prefab_spawn") {
@@ -207,6 +215,11 @@ constexpr std::string_view kRotation =
         return object(
             R"("scene")",
             R"("scene":{"type":"string","description":"GUID or unique name from the prefabs of scene_describe"},"keep":{"type":"array","items":{"type":["integer","string"]},"maxItems":64,"description":"Entity ids or unique names that stay"})");
+    }
+    if (name == "animate") {
+        return object(
+            R"("id")",
+            R"("id":{"type":["integer","string"],"description":"Entity id or unique name"},"graph":{"type":"string","description":"GUID or unique name from the graphs of scene_describe"},"parameters":{"type":"object","additionalProperties":{"type":"number"}},"state":{"type":"string"},"root_motion":{"type":"boolean","description":"Whether the clips move the entity"})");
     }
     if (name == "script_send") {
         return object(

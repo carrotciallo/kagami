@@ -253,7 +253,7 @@ public:
             return std::unexpected(nodes.error());
         }
         if (options_->animation) {
-            auto rig = ingestRig(*data_, options_->head);
+            auto rig = ingestRig(*data_, options_->head, options_->clips);
             if (!rig) {
                 return std::unexpected(rig.error());
             }
@@ -279,6 +279,8 @@ public:
             out_->headSkin = rig_.headSkin;
         } else if (!options_->head.empty()) {
             return makeError(ErrorCode::InvalidArgument, "head: the model has no animated part");
+        } else if (!options_->clips.empty()) {
+            return makeError(ErrorCode::InvalidArgument, "clips: the model has no animated part");
         }
         return {};
     }
