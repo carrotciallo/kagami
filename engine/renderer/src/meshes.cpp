@@ -419,8 +419,8 @@ Result<void> Renderer::enableMeshEmission(MeshId id, std::span<const gpu::MeshVe
 std::uint64_t Renderer::emitterGeometryBytes(MeshId id) const {
     const MeshResource* mesh = impl_->meshes.get(id);
     return mesh == nullptr ? 0
-                           : mesh->positions.capacity() * sizeof(Vec3) +
-                                 mesh->indices.capacity() * sizeof(std::uint32_t);
+                           : (mesh->positions.capacity() * sizeof(Vec3)) +
+                                 (mesh->indices.capacity() * sizeof(std::uint32_t));
 }
 
 Result<MeshId> Renderer::Impl::addMesh(const MeshData& data) {
