@@ -3,8 +3,7 @@
 
 // System scheduling with declared read/write sets (Charter §19.1, docs/data_model.md §2).
 // A system runs in the earliest batch after every earlier system it conflicts with; systems of
-// one batch run in parallel on the core job system. Structural changes go to the system's
-// command buffer and are applied after the whole schedule, in registration order. The outcome
+// one batch run in parallel on the core job system. Systems make no structural changes. The outcome
 // therefore equals serial execution in registration order, independent of thread timing.
 
 #include <kagami/core/assert.hpp>
@@ -35,27 +34,14 @@ struct SystemAccess {
     }
 };
 
-/// Deferred structural changes of one system.
-class CommandBuffer {
-public:
-    void push(std::function<void(Registry&)> command) { commands_.push_back(std::move(command)); }
-    void apply(Registry& registry);
-
-private:
-    std::vector<std::function<void(Registry&)>> commands_;
-};
-
 /// What a running system may touch. Accessors assert the declared access in every build.
 class SystemContext {
 public:
-    SystemContext(Registry& registry, const SystemAccess& access, CommandBuffer& commands,
-                  JobSystem* jobs, float tickSeconds) noexcept
-        : registry_(&registry), access_(&access), commands_(&commands), jobs_(jobs),
-          tickSeconds_(tickSeconds) {}
+    SystemContext(Registry& registry, const SystemAccess& access, JobSystem* jobs,
+                  float tickSeconds) noexcept
+        : registry_(&registry), access_(&access), jobs_(jobs), tickSeconds_(tickSeconds) {}
 
     [[nodiscard]] float tickSeconds() const noexcept { return tickSeconds_; }
-    /// Commands may be pushed only from serial system code, never concurrently in eachParallel.
-    [[nodiscard]] CommandBuffer& commands() noexcept { return *commands_; }
 
     /// `f(Entity, T&...)` per entity; `const T` is a read, `T` a write.
     template <typename... T, typename F>
@@ -109,7 +95,6 @@ private:
 
     Registry* registry_;
     const SystemAccess* access_;
-    CommandBuffer* commands_;
     JobSystem* jobs_;
     float tickSeconds_;
 };
@@ -134,7 +119,6 @@ private:
     struct Task {
         Schedule* schedule;
         Registry* registry;
-        CommandBuffer* commands;
         JobSystem* jobs;
         std::uint32_t system;
         float tickSeconds;
@@ -144,7 +128,6 @@ private:
     std::vector<std::uint32_t> batchOf_;
     std::vector<std::vector<std::uint32_t>> batches_;
     // run() scratch, sized by add(): a tick allocates nothing here.
-    std::vector<CommandBuffer> commands_;
     std::vector<Task> tasks_;
     std::vector<Job> submitted_;
 };

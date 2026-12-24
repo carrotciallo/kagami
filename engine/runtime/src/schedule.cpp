@@ -5,13 +5,6 @@
 
 namespace kagami::runtime {
 
-void CommandBuffer::apply(Registry& registry) {
-    for (const auto& command : commands_) {
-        command(registry);
-    }
-    commands_.clear();
-}
-
 void Schedule::add(SystemDesc system) {
     std::uint32_t batch = 0;
     for (std::uint32_t i = 0; i < systems_.size(); ++i) {
@@ -26,7 +19,6 @@ void Schedule::add(SystemDesc system) {
         batches_.resize(batch + 1);
     }
     batches_[batch].push_back(index);
-    commands_.resize(systems_.size());
     tasks_.reserve(batches_[batch].size());
     submitted_.reserve(batches_[batch].size());
 }
@@ -37,7 +29,6 @@ void Schedule::run(Registry& registry, JobSystem* jobs, float tickSeconds) {
         for (const std::uint32_t system : batch) {
             tasks_.push_back(Task{.schedule = this,
                                   .registry = &registry,
-                                  .commands = &commands_[system],
                                   .jobs = jobs,
                                   .system = system,
                                   .tickSeconds = tickSeconds});
@@ -45,8 +36,7 @@ void Schedule::run(Registry& registry, JobSystem* jobs, float tickSeconds) {
         const auto runTask = [](void* data) {
             const Task& task = *static_cast<const Task*>(data);
             const SystemDesc& desc = task.schedule->systems_[task.system];
-            SystemContext context(*task.registry, desc.access, *task.commands, task.jobs,
-                                  task.tickSeconds);
+            SystemContext context(*task.registry, desc.access, task.jobs, task.tickSeconds);
             desc.run(context);
         };
         if (jobs == nullptr || tasks_.size() == 1) {
@@ -62,9 +52,6 @@ void Schedule::run(Registry& registry, JobSystem* jobs, float tickSeconds) {
         JobCounter counter;
         jobs->submit(submitted_, counter);
         jobs->wait(counter);
-    }
-    for (CommandBuffer& buffer : commands_) {
-        buffer.apply(registry);
     }
 }
 

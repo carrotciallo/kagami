@@ -58,8 +58,8 @@ the cooked scene format and the canonical byte stream behind the ECS state hash.
 - **Systems.** `Schedule::add({name, reads, writes, run})`. A system lands in the earliest batch
   after every earlier system it conflicts with (write/write or read/write overlap on components or
   resources). Systems in one batch run in parallel on `core::JobSystem`, and each may
-  `parallelFor` over chunks. Structural changes go to per-system command buffers, applied after
-  the schedule in system order. The result equals serial execution in registration order.
+  `parallelFor` over chunks. Systems make no structural changes; those are world commands,
+  applied between schedule runs. The result equals serial execution in registration order.
 - **Snapshot / rollback.** A snapshot is a deep copy of the storage (entity table, free list,
   archetypes, chunk bytes, resources). Rollback swaps it back, and the result is byte-identical.
 - **State hash.** XXH3-64 over the canonical stream: resources in schema order, then entities

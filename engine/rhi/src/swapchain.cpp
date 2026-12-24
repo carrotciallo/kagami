@@ -514,8 +514,7 @@ Result<std::optional<AcquiredImage>> Device::acquireNextImage(SwapchainHandle ha
         record->submitted = false;
         record->acquiredIndex = index;
         record->acquireSemaphore = semaphore;
-        return std::optional<AcquiredImage>{
-            AcquiredImage{.texture = record->images[index], .imageIndex = index}};
+        return std::optional<AcquiredImage>{AcquiredImage{.texture = record->images[index]}};
     }
     return std::optional<AcquiredImage>{};
 }

@@ -24,23 +24,14 @@ namespace kagami {
 namespace {
 
 // NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables): process-wide logger state
-std::atomic<LogLevel> gLogLevel{LogLevel::Info};
 std::atomic<std::uint64_t> gLoggedErrors{0};
 std::atomic<std::FILE*> gLogFile{nullptr}; ///< Stays open: any thread may log until the end.
 std::mutex gLogMutex;
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
-constexpr std::array<const char*, 5> kLevelNames{"trace", "debug", "info", "warn", "error"};
+constexpr std::array<const char*, 3> kLevelNames{"info", "warn", "error"};
 
 } // namespace
-
-void setLogLevel(LogLevel level) noexcept {
-    gLogLevel.store(level, std::memory_order_relaxed);
-}
-
-LogLevel logLevel() noexcept {
-    return gLogLevel.load(std::memory_order_relaxed);
-}
 
 std::uint64_t loggedErrors() noexcept {
     return gLoggedErrors.load(std::memory_order_relaxed);

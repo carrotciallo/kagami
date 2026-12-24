@@ -279,7 +279,7 @@ void CommandList::beginRendering(const RenderingDesc& desc) {
                                      : VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
         depth.loadOp = vk::toVk(desc.depth->load);
         depth.storeOp = readOnly ? VK_ATTACHMENT_STORE_OP_NONE : vk::toVk(desc.depth->store);
-        depth.clearValue.depthStencil.depth = desc.depth->clearDepth;
+        depth.clearValue.depthStencil.depth = 0.0F;
     }
     KAGAMI_ASSERT(width > 0 && height > 0, "rendering needs an attachment or an explicit size");
 

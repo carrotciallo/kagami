@@ -72,14 +72,11 @@ struct FormatInfo {
 constexpr std::array kFormats{
     FormatInfo{Format::Undefined, VK_FORMAT_UNDEFINED, 0, "undefined"},
     FormatInfo{Format::R8Unorm, VK_FORMAT_R8_UNORM, 1, "r8_unorm"},
-    FormatInfo{Format::Rg8Unorm, VK_FORMAT_R8G8_UNORM, 2, "rg8_unorm"},
     FormatInfo{Format::Rgba8Unorm, VK_FORMAT_R8G8B8A8_UNORM, 4, "rgba8_unorm"},
     FormatInfo{Format::Rgba8Srgb, VK_FORMAT_R8G8B8A8_SRGB, 4, "rgba8_srgb"},
     FormatInfo{Format::Bgra8Unorm, VK_FORMAT_B8G8R8A8_UNORM, 4, "bgra8_unorm"},
-    FormatInfo{Format::Bgra8Srgb, VK_FORMAT_B8G8R8A8_SRGB, 4, "bgra8_srgb"},
     FormatInfo{Format::A2b10g10r10Unorm, VK_FORMAT_A2B10G10R10_UNORM_PACK32, 4,
                "a2b10g10r10_unorm"},
-    FormatInfo{Format::B10g11r11Ufloat, VK_FORMAT_B10G11R11_UFLOAT_PACK32, 4, "b10g11r11_ufloat"},
     FormatInfo{Format::R16Float, VK_FORMAT_R16_SFLOAT, 2, "r16_float"},
     FormatInfo{Format::Rg16Float, VK_FORMAT_R16G16_SFLOAT, 4, "rg16_float"},
     FormatInfo{Format::Rgba16Float, VK_FORMAT_R16G16B16A16_SFLOAT, 8, "rgba16_float"},
@@ -182,7 +179,6 @@ VkAccessFlags2 toVk(Access access) noexcept {
     };
     static constexpr std::array kTable{
         Entry{Access::IndirectRead, VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT},
-        Entry{Access::IndexRead, VK_ACCESS_2_INDEX_READ_BIT},
         Entry{Access::ShaderSampledRead, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT},
         Entry{Access::ShaderStorageRead, VK_ACCESS_2_SHADER_STORAGE_READ_BIT},
         Entry{Access::ShaderStorageWrite, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT},
@@ -195,7 +191,6 @@ VkAccessFlags2 toVk(Access access) noexcept {
         Entry{Access::AccelerationStructureRead, VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR},
         Entry{Access::AccelerationStructureWrite, VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR},
         Entry{Access::HostRead, VK_ACCESS_2_HOST_READ_BIT},
-        Entry{Access::HostWrite, VK_ACCESS_2_HOST_WRITE_BIT},
         Entry{Access::MemoryRead, VK_ACCESS_2_MEMORY_READ_BIT},
         Entry{Access::MemoryWrite, VK_ACCESS_2_MEMORY_WRITE_BIT},
     };
@@ -291,34 +286,10 @@ VkSamplerAddressMode toVk(AddressMode mode) noexcept {
     switch (mode) {
     case AddressMode::Repeat:
         return VK_SAMPLER_ADDRESS_MODE_REPEAT;
-    case AddressMode::MirroredRepeat:
-        return VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT;
     case AddressMode::ClampToEdge:
         return VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     }
     return VK_SAMPLER_ADDRESS_MODE_REPEAT;
-}
-
-VkCompareOp toVk(CompareOp op) noexcept {
-    switch (op) {
-    case CompareOp::Never:
-        return VK_COMPARE_OP_NEVER;
-    case CompareOp::Less:
-        return VK_COMPARE_OP_LESS;
-    case CompareOp::Equal:
-        return VK_COMPARE_OP_EQUAL;
-    case CompareOp::LessOrEqual:
-        return VK_COMPARE_OP_LESS_OR_EQUAL;
-    case CompareOp::Greater:
-        return VK_COMPARE_OP_GREATER;
-    case CompareOp::NotEqual:
-        return VK_COMPARE_OP_NOT_EQUAL;
-    case CompareOp::GreaterOrEqual:
-        return VK_COMPARE_OP_GREATER_OR_EQUAL;
-    case CompareOp::Always:
-        return VK_COMPARE_OP_ALWAYS;
-    }
-    return VK_COMPARE_OP_ALWAYS;
 }
 
 VkCullModeFlags toVk(CullMode mode) noexcept {
@@ -347,10 +318,6 @@ VkAttachmentLoadOp toVk(LoadOp op) noexcept {
 
 VkAttachmentStoreOp toVk(StoreOp op) noexcept {
     return op == StoreOp::Store ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE;
-}
-
-VkIndexType toVk(IndexType type) noexcept {
-    return type == IndexType::Uint16 ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32;
 }
 
 VkBuildAccelerationStructureFlagsKHR toVk(AccelerationStructureFlags flags) noexcept {

@@ -4,8 +4,7 @@
 // Programmer-error checks (AGENTS.md §4.5). A failed assertion is a broken invariant, not a
 // recoverable error: it reports the expression and location, then aborts.
 //
-// KAGAMI_ASSERT is active in every build type. KAGAMI_DEBUG_ASSERT compiles away when NDEBUG
-// is defined and is reserved for checks on per-element hot paths.
+// KAGAMI_ASSERT is active in every build type.
 
 #include <source_location>
 
@@ -21,10 +20,4 @@ namespace kagami::detail {
     ((condition)                                                                                   \
          ? static_cast<void>(0)                                                                    \
          : ::kagami::detail::assertFailed(#condition, (message), std::source_location::current()))
-
-#ifdef NDEBUG
-#define KAGAMI_DEBUG_ASSERT(condition, message) static_cast<void>(0)
-#else
-#define KAGAMI_DEBUG_ASSERT(condition, message) KAGAMI_ASSERT(condition, message)
-#endif
 // NOLINTEND(cppcoreguidelines-macro-usage)

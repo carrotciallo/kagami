@@ -140,7 +140,6 @@ struct DeviceLostReport {
 struct CalibratedTimestamp {
     std::uint64_t deviceTicks = 0;
     std::uint64_t hostNanoseconds = 0; ///< CLOCK_MONOTONIC on Linux, QPC on Windows.
-    std::uint64_t maxDeviationNanoseconds = 0;
 };
 
 /// Fault description used by injectDeviceLost() in place of driver fault info.
@@ -183,7 +182,6 @@ struct SwapchainInfo {
 
 struct AcquiredImage {
     TextureHandle texture;
-    std::uint32_t imageIndex = 0;
 };
 
 namespace detail {

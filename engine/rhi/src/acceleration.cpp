@@ -65,8 +65,8 @@ Result<BlasGeometries> blasGeometries(const BlasDesc& desc) {
         }
         const BlasGeometryShape shape{
             .vertexFormat = vk::toVk(triangles.vertexFormat),
-            .indexType = triangles.indexBuffer.isValid() ? vk::toVk(triangles.indexType)
-                                                         : VK_INDEX_TYPE_NONE_KHR,
+            .indexType =
+                triangles.indexBuffer.isValid() ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_NONE_KHR,
             .maxVertex = triangles.vertexCount - 1,
             .maxTriangles = triangles.triangleCount,
         };

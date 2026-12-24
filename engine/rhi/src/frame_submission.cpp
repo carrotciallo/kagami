@@ -113,8 +113,7 @@ Result<CalibratedTimestamp> Device::calibrateTimestamps() const {
     host = (host / ticksPerSecond) * kNanosecondsPerSecond +
            (host % ticksPerSecond) * kNanosecondsPerSecond / ticksPerSecond;
 #endif
-    return CalibratedTimestamp{
-        .deviceTicks = values[0], .hostNanoseconds = host, .maxDeviationNanoseconds = deviation};
+    return CalibratedTimestamp{.deviceTicks = values[0], .hostNanoseconds = host};
 }
 
 std::span<const std::uint64_t> Device::resolvedTimestamps(QueueType queue) const {

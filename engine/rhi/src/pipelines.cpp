@@ -202,8 +202,7 @@ Result<VkPipeline> Device::Impl::buildMeshPipeline(const MeshPipelineDesc& pipel
         .sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
         .polygonMode = VK_POLYGON_MODE_FILL,
         .cullMode = vk::toVk(pipelineDesc.cullMode),
-        .frontFace = pipelineDesc.frontFaceCounterClockwise ? VK_FRONT_FACE_COUNTER_CLOCKWISE
-                                                            : VK_FRONT_FACE_CLOCKWISE,
+        .frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE,
         .lineWidth = 1.0F,
     };
     const VkPipelineMultisampleStateCreateInfo multisample{
@@ -214,7 +213,7 @@ Result<VkPipeline> Device::Impl::buildMeshPipeline(const MeshPipelineDesc& pipel
         .sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
         .depthTestEnable = pipelineDesc.depthTest ? VK_TRUE : VK_FALSE,
         .depthWriteEnable = pipelineDesc.depthWrite ? VK_TRUE : VK_FALSE,
-        .depthCompareOp = vk::toVk(pipelineDesc.depthCompare),
+        .depthCompareOp = VK_COMPARE_OP_GREATER_OR_EQUAL,
     };
     const VkPipelineColorBlendStateCreateInfo colorBlend{
         .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,

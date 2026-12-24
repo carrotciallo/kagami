@@ -193,13 +193,10 @@ inline constexpr std::uint64_t kWholeSize = ~std::uint64_t{0};
 enum class Format : std::uint8_t {
     Undefined,
     R8Unorm,
-    Rg8Unorm,
     Rgba8Unorm,
     Rgba8Srgb,
     Bgra8Unorm,
-    Bgra8Srgb,
     A2b10g10r10Unorm,
-    B10g11r11Ufloat,
     R16Float,
     Rg16Float,
     Rgba16Float,
@@ -251,7 +248,7 @@ struct TextureDesc {
 };
 
 enum class Filter : std::uint8_t { Nearest, Linear };
-enum class AddressMode : std::uint8_t { Repeat, MirroredRepeat, ClampToEdge };
+enum class AddressMode : std::uint8_t { Repeat, ClampToEdge };
 
 struct SamplerDesc {
     Filter magFilter = Filter::Linear;
@@ -300,7 +297,6 @@ struct EnableBitmask<PipelineStage> : std::true_type {};
 enum class Access : std::uint32_t {
     None = 0,
     IndirectRead = 1U << 0U,
-    IndexRead = 1U << 1U,
     ShaderSampledRead = 1U << 2U,
     ShaderStorageRead = 1U << 3U,
     ShaderStorageWrite = 1U << 4U,
@@ -313,7 +309,6 @@ enum class Access : std::uint32_t {
     AccelerationStructureRead = 1U << 11U,
     AccelerationStructureWrite = 1U << 12U,
     HostRead = 1U << 13U,
-    HostWrite = 1U << 14U,
     MemoryRead = 1U << 15U,
     MemoryWrite = 1U << 16U,
 };
@@ -383,7 +378,6 @@ struct DepthAttachment {
     TextureHandle texture;
     LoadOp load = LoadOp::Clear;
     StoreOp store = StoreOp::Store;
-    float clearDepth = 0.0F;
     /// Depth test without writes: the texture is in DepthReadOnly layout, `load` must not be
     /// Clear, and `store` is ignored (nothing is written back).
     bool readOnly = false;
@@ -424,16 +418,6 @@ enum class ColorBlend : std::uint8_t {
     PremultipliedOver, ///< dst = src + (1 - src.a) * dst, on every channel.
     Max,               ///< dst = max(src, dst), on every channel.
 };
-enum class CompareOp : std::uint8_t {
-    Never,
-    Less,
-    Equal,
-    LessOrEqual,
-    Greater,
-    NotEqual,
-    GreaterOrEqual,
-    Always,
-};
 
 inline constexpr std::size_t kMaxColorAttachments = 8;
 
@@ -451,10 +435,8 @@ struct MeshPipelineDesc {
     /// Cull mode is dynamic state: set it with CommandList::setCullMode() before each draw, and
     /// `cullMode` is ignored. One pipeline then serves single- and double-sided instances.
     bool dynamicCullMode = false;
-    bool frontFaceCounterClockwise = true;
-    bool depthTest = false;
+    bool depthTest = false; ///< Reverse-Z: greater or equal passes.
     bool depthWrite = false;
-    CompareOp depthCompare = CompareOp::GreaterOrEqual; ///< Reverse-Z.
     std::string_view debugName;
 };
 
@@ -462,17 +444,14 @@ enum class PipelineStatus : std::uint8_t { Pending, Ready, Failed };
 
 // --- Acceleration structures --------------------------------------------------------------------
 
-enum class IndexType : std::uint8_t { Uint16, Uint32 };
-
 struct BlasTriangles {
     BufferHandle vertexBuffer;
     std::uint64_t vertexOffset = 0;
     std::uint32_t vertexCount = 0;
     std::uint32_t vertexStride = 12;
     Format vertexFormat = Format::Rgb32Float;
-    BufferHandle indexBuffer;
+    BufferHandle indexBuffer; ///< 32-bit indices; none: the vertices in order.
     std::uint64_t indexOffset = 0;
-    IndexType indexType = IndexType::Uint32;
     std::uint32_t triangleCount = 0;
     bool opaque = true;
 };
@@ -530,7 +509,6 @@ static_assert(sizeof(AccelerationStructureInstance) == 64);
 static_assert(std::is_trivially_copyable_v<AccelerationStructureInstance>);
 
 /// Instance flag bits (bits 24–31 of sbtOffsetAndFlags).
-inline constexpr std::uint32_t kInstanceTriangleCullDisable = 0x1U;
 inline constexpr std::uint32_t kInstanceForceOpaque = 0x4U;
 /// Every triangle is a non-opaque candidate that the RayQuery loop commits or skips.
 inline constexpr std::uint32_t kInstanceForceNoOpaque = 0x8U;
