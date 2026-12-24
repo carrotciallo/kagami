@@ -103,6 +103,7 @@ struct Diorama {
     std::unique_ptr<app::Sound> sound;
     std::unique_ptr<platform::Gamepads> gamepads;
     std::optional<runtime::SavedState> saved;
+    std::string lastBindingError;
     bool chinese = false;
 };
 
@@ -272,10 +273,14 @@ void applyInput(Diorama& game, std::uint64_t tickEndNs) {
 }
 
 /// The UI over the frame, from the state of the world after its last tick.
-[[nodiscard]] Result<renderer::OverlayRecorder> buildUi(Diorama& game, platform::Extent extent,
-                                                        double scale) {
-    if (auto synced = game.ui->syncBindings(*game.world); !synced) {
-        return std::unexpected(synced.error());
+renderer::OverlayRecorder buildUi(Diorama& game, platform::Extent extent, double scale) {
+    if (const auto synced = game.ui->syncBindings(*game.world); !synced) {
+        if (synced.error().message != game.lastBindingError) {
+            game.lastBindingError = synced.error().message;
+            logWarn("ui: {}", game.lastBindingError);
+        }
+    } else {
+        game.lastBindingError.clear();
     }
     game.ui->layout({.width = extent.width, .height = extent.height, .scale = scale});
     game.quads->clear();
@@ -361,11 +366,7 @@ void applyInput(Diorama& game, std::uint64_t tickEndNs) {
                                   &game.renderer->acoustics());
         frame->acousticSources = game.sound->player.acousticSources();
     }
-    auto overlay = buildUi(game, target.extent, scale);
-    if (!overlay) {
-        return std::unexpected(overlay.error());
-    }
-    target.overlay = *overlay;
+    target.overlay = buildUi(game, target.extent, scale);
     return game.renderer->renderFrame(*frame, target);
 }
 
@@ -465,9 +466,7 @@ void applyInput(Diorama& game, std::uint64_t tickEndNs) {
             const bool shown = tick == last;
             if (shown) {
                 // Requests the glyphs that this frame is the first to show.
-                if (auto ui = buildUi(game, kCaptureExtent, 1.0); !ui) {
-                    return std::unexpected(ui.error());
-                }
+                buildUi(game, kCaptureExtent, 1.0);
                 game.glyphs->waitForGlyphs();
             }
             const renderer::FrameTarget target{.extent = kCaptureExtent,

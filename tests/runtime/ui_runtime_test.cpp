@@ -211,6 +211,36 @@ TEST_CASE("UI handler failure keeps the other dispatches and the sampled action 
     CHECK(pressed(world.actions(), mapper.map().slot(0)));
 }
 
+TEST_CASE("a failing HUD binding keeps updating later bindings and returns the first error") {
+    constexpr std::string_view kPartial = R"({
+  "defaultLocale":"en",
+  "locales":{"en":{}},
+  "root":{"kind":"box","id":"root","children":[
+    {"kind":"slider","id":"missing","height":20},
+    {"kind":"slider","id":"wrongType","height":20},
+    {"kind":"slider","id":"speed","height":20},
+    {"kind":"text","id":"label"}
+  ]},
+  "bindings":[
+    {"node":"missing","property":"value","source":"ecs","entity":"ghost","key":"Spin.radiansPerSecond"},
+    {"node":"wrongType","property":"value","source":"ecs","entity":"menu","key":"Name.value"},
+    {"node":"speed","property":"value","source":"ecs","entity":"menu","key":"Spin.radiansPerSecond"},
+    {"node":"label","property":"text","source":"ecs","entity":"menu","key":"Name.value"}
+  ]
+})";
+    const auto world = makeWorld();
+    const auto mapper = makeMapper();
+    const UiFonts fonts;
+    auto ui = UiRuntime::load(kPartial, fonts, mapper.map());
+    REQUIRE(ui.has_value());
+    const auto synced = ui->syncBindings(world);
+    REQUIRE_FALSE(synced.has_value());
+    CHECK(synced.error().message.contains("ghost"));
+    const auto get = [&](std::string_view id) { return ui->tree().describe(ui->tree().find(id)); };
+    CHECK(get("speed")->value == 0.25F);
+    CHECK(get("label")->text == "menu");
+}
+
 TEST_CASE("UI commands and replay hashes match across sizes and scales" *
           doctest::test_suite("ui-replay")) {
     const auto jobs = JobSystem::create({.workerCount = 2});
