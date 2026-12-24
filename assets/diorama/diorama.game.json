@@ -3,5 +3,5 @@
     "title": "Kagami Diorama",
     "program": "kagami-diorama",
     "version": "0.1.0",
-    "roots": ["garden", "study", "ui_fonts", "hud"]
+    "roots": ["garden", "study", "ui_fonts", "hud", "menu"]
 }

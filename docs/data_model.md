@@ -264,8 +264,7 @@ changed it re-reads the manifest and re-uploads every resident model whose conte
 dependency's, changed, and every standalone texture (gobos, particle textures) whose content
 hash changed. All uploads finish before any replacement is published, so a failed reload keeps
 the old manifest and bindings; the frame builder draws the new data from the next frame on, and
-a non-zero count invalidates temporal history. Scenes and IES profiles are not hot-reloaded. The renderer has no resource removal yet, so replaced GPU resources stay
-allocated until shutdown, a development-only cost. The engine never links the cooker.
+a non-zero count invalidates temporal history. Scenes and IES profiles are not hot-reloaded. The engine never links the cooker.
 
 The Mirror-0 runtime glTF path and the hard-coded room setup are removed. The room and plinth
 are procmesh recipes, the four sample models are metas with a `"source"` found on the search

@@ -2,8 +2,9 @@
 // The diorama as a player gets it (docs/shipping.md §6): its data lies next to the program, and
 // its log in the cache directory of the user.
 //
-//   kagami-diorama [--user-dir DIR] [--selftest [INPUT.json]]
+//   kagami-diorama [--windowed] [--user-dir DIR] [--selftest [INPUT.json]]
 #include "game.hpp"
+#include "play.hpp"
 #include "self_test.hpp"
 
 #include <kagami/core/log.hpp>
@@ -24,6 +25,7 @@ using namespace kagami; // NOLINT(google-build-using-namespace): application ent
 
 struct Options {
     std::string userDirectory;
+    bool windowed = false;
     bool selfTest = false;
     std::string input;
 };
@@ -34,6 +36,8 @@ struct Options {
         const std::string_view name = args[i];
         if (name == "--user-dir" && i + 1 < args.size()) {
             options.userDirectory = args[++i];
+        } else if (name == "--windowed") {
+            options.windowed = true;
         } else if (name == "--selftest") {
             options.selfTest = true;
             if (i + 1 < args.size() && !std::string_view(args[i + 1]).starts_with("--")) {
@@ -65,12 +69,16 @@ struct Options {
         return std::unexpected(program.error());
     }
     const std::filesystem::path data = *program / "data";
-    const diorama::Setup setup{.assets = data / "assets",
-                               .shaders = (data / "shaders").string(),
-                               .hrtf = data / "audio" / "fabian.khrtf",
-                               .user = openUser(options),
-                               .input = options.input,
-                               .window = !options.selfTest};
+    diorama::Setup setup{.assets = data / "assets",
+                         .shaders = (data / "shaders").string(),
+                         .hrtf = data / "audio" / "fabian.khrtf",
+                         .user = openUser(options),
+                         .input = options.input,
+                         .window = !options.selfTest,
+                         .windowed = options.windowed};
+    if (setup.window && setup.user) {
+        setup.settings = runtime::loadSettings(diorama::settingsFile(*setup.user));
+    }
     return diorama::open(setup).and_then([&](const std::unique_ptr<diorama::Game>& game) {
         return (options.selfTest ? diorama::selfTest(*game, setup) : diorama::play(*game))
             .transform([&] { diorama::savePipelines(*game); });
@@ -85,7 +93,7 @@ int main(int argc, char** argv) {
     const auto options =
         parseOptions(std::span<const char* const>(argv, static_cast<std::size_t>(argc)));
     if (!options) {
-        logError("usage: [--user-dir DIR] [--selftest [INPUT.json]]");
+        logError("usage: [--windowed] [--user-dir DIR] [--selftest [INPUT.json]]");
         return 2;
     }
     if (const auto result = run(*options); !result) {

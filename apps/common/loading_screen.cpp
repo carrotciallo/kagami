@@ -4,32 +4,57 @@
 #include <kagami/core/log.hpp>
 
 #include <algorithm>
+#include <set>
 #include <utility>
 
 namespace kagami::app {
 
-void LevelLoader::update(runtime::World& world, runtime::AssetLibrary& assets,
-                         renderer::Renderer& renderer, double budgetSeconds) {
+Result<void> LevelLoader::release(const Holders& holders, const runtime::LoadLevel& level) {
+    return holders.assets.reach(level.scene, holders.world.registry(), level.keep)
+        .transform([&holders](const std::set<Guid>& needed) {
+            holders.builder.releaseMaterials(holders.renderer);
+            holders.assets.unload(holders.renderer, needed);
+            if (holders.player != nullptr) {
+                holders.player->unload(needed);
+            }
+        });
+}
+
+Result<runtime::LoadProgress>
+LevelLoader::load(const Holders& holders, const runtime::LoadLevel& level, double budgetSeconds) {
+    return holders.assets.preload(holders.renderer, level.scene, budgetSeconds)
+        .and_then([&](const runtime::LoadProgress& progress) -> Result<runtime::LoadProgress> {
+            if (!progress.done()) {
+                return progress;
+            }
+            return holders.world.apply(level).transform(
+                [&progress](const runtime::CommandResult&) { return progress; });
+        });
+}
+
+bool LevelLoader::update(const Holders& holders, double budgetSeconds) {
+    const bool started = request_ && progress_;
     if (!request_) {
-        request_ = world.takeLevelRequest();
+        request_ = holders.world.takeLevelRequest();
     }
-    if (!request_ || world.transactionOpen()) {
-        return; // An open transaction could roll the new level back.
+    if (!request_ || holders.world.transactionOpen()) {
+        return false; // An open transaction could roll the new level back.
     }
-    world.setPaused(true);
-    const auto loaded = assets.preload(renderer, request_->scene, budgetSeconds);
+    holders.world.setPaused(true);
+    const auto loaded = (started ? Result<void>{} : release(holders, *request_)).and_then([&] {
+        return load(holders, *request_, budgetSeconds);
+    });
     if (loaded && !loaded->done()) {
         progress_ = static_cast<float>(loaded->loaded) / static_cast<float>(loaded->total);
-        return;
+        return false;
     }
     if (!loaded) {
         logError("level {}: {}", toString(request_->scene), loaded.error().message);
-    } else if (auto applied = world.apply(*request_); !applied) {
-        logError("level {}: {}", toString(request_->scene), applied.error().message);
     }
-    world.setPaused(false);
+    holders.world.setPaused(false);
     request_.reset();
     progress_.reset();
+    return loaded.has_value();
 }
 
 Result<std::unique_ptr<LoadingScreen>> LoadingScreen::create(rhi::Device& device,

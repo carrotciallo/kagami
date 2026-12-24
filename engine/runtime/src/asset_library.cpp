@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Cooked asset loading through the manifest, and frame-boundary hot reload.
+#include "asset_unloading.hpp"
 #include "texture_format.hpp"
 
 #include <kagami/core/binary_io.hpp>
@@ -208,11 +209,10 @@ const LightProfileAsset* AssetLibrary::findLightProfile(const Guid& guid) const 
     return it != profiles_.end() ? &it->second : nullptr;
 }
 
-Result<std::vector<renderer::MaterialId>>
-AssetLibrary::uploadMaterials(renderer::Renderer& renderer,
-                              std::span<const cooked::Material> materials,
-                              std::span<const cooked::ToonMaterial> toon) {
-    std::vector<renderer::MaterialId> uploaded;
+Result<void> AssetLibrary::uploadMaterials(renderer::Renderer& renderer,
+                                           std::span<const cooked::Material> materials,
+                                           std::span<const cooked::ToonMaterial> toon,
+                                           std::vector<renderer::MaterialId>& uploaded) {
     uploaded.reserve(materials.size());
     const auto bindTextures =
         [&](std::span<const std::pair<Guid, renderer::ImageId*>> slots) -> Result<void> {
@@ -312,7 +312,7 @@ AssetLibrary::uploadMaterials(renderer::Renderer& renderer,
         }
         uploaded.push_back(*id);
     }
-    return uploaded;
+    return {};
 }
 
 Result<renderer::MeshId> AssetLibrary::loadMesh(renderer::Renderer& renderer,
@@ -413,6 +413,18 @@ Result<MusicPiece> AssetLibrary::loadMusic(const Guid& guid) const {
 
 Result<Asset> AssetLibrary::upload(renderer::Renderer& renderer,
                                    const cooked::ManifestEntry& model) {
+    Asset asset{.guid = model.guid,
+                .name = std::string(Manifest::nameOf(model)),
+                .version = versionOf(model)};
+    if (auto uploaded = uploadModel(renderer, model, asset); !uploaded) {
+        removeMaterials(renderer, asset);
+        return std::unexpected(uploaded.error());
+    }
+    return asset;
+}
+
+Result<void> AssetLibrary::uploadModel(renderer::Renderer& renderer,
+                                       const cooked::ManifestEntry& model, Asset& asset) {
     auto bytes = readArtifact(directory_, model, cooked::AssetType::Model);
     if (!bytes) {
         return std::unexpected(bytes.error());
@@ -421,22 +433,19 @@ Result<Asset> AssetLibrary::upload(renderer::Renderer& renderer,
     if (!cooked) {
         return std::unexpected(cooked.error());
     }
-    auto materials = uploadMaterials(renderer, cooked->materials, cooked->toon);
-    if (!materials) {
-        return std::unexpected(materials.error());
+    if (auto materials =
+            uploadMaterials(renderer, cooked->materials, cooked->toon, asset.materials);
+        !materials) {
+        return materials;
     }
     auto animation = loadAnimation(cooked->animation);
     if (!animation) {
         return std::unexpected(animation.error());
     }
-    Asset asset{.guid = model.guid,
-                .name = std::string(Manifest::nameOf(model)),
-                .parts = {},
-                .animation = std::move(*animation),
-                .headSkin = skinOf(cooked->headSkin),
-                .boundsMin = cooked->boundsMin,
-                .boundsMax = cooked->boundsMax,
-                .version = versionOf(model)};
+    asset.animation = std::move(*animation);
+    asset.headSkin = skinOf(cooked->headSkin);
+    asset.boundsMin = cooked->boundsMin;
+    asset.boundsMax = cooked->boundsMax;
     const auto missing = [&asset](const std::optional<std::uint32_t>& skin) {
         return skin && (asset.animation == nullptr || *skin >= asset.animation->skins().size());
     };
@@ -446,7 +455,7 @@ Result<Asset> AssetLibrary::upload(renderer::Renderer& renderer,
     }
     asset.parts.reserve(cooked->parts.size());
     for (const cooked::Part& part : cooked->parts) {
-        auto uploaded = uploadPart(renderer, part, *materials, asset.name);
+        auto uploaded = uploadPart(renderer, part, asset.materials, asset.name);
         if (!uploaded) {
             return std::unexpected(uploaded.error());
         }
@@ -456,7 +465,7 @@ Result<Asset> AssetLibrary::upload(renderer::Renderer& renderer,
         }
         asset.parts.push_back(*uploaded);
     }
-    return asset;
+    return {};
 }
 
 Hash128 AssetLibrary::versionOf(const cooked::ManifestEntry& model) const {
@@ -504,24 +513,6 @@ Result<Registry> AssetLibrary::loadScene(renderer::Renderer& renderer, const Gui
             registry.resource<Level>().scene = scene;
             return registry;
         });
-}
-
-Result<void> AssetLibrary::loadPrefabs(renderer::Renderer& renderer,
-                                       const SimulationLibrary& library) {
-    if (library.prefabCount() == prefabs_.size()) {
-        return {};
-    }
-    constexpr double kAll = std::numeric_limits<double>::infinity();
-    for (const Guid& guid : library.prefabs()) {
-        if (prefabs_.contains(guid)) {
-            continue;
-        }
-        if (auto loaded = preload(renderer, guid, kAll); !loaded) {
-            return std::unexpected(loaded.error());
-        }
-        prefabs_.insert(guid);
-    }
-    return {};
 }
 
 Result<LoadProgress> AssetLibrary::preload(renderer::Renderer& renderer, const Guid& scene,
@@ -682,6 +673,7 @@ Result<std::uint32_t> AssetLibrary::reload(renderer::Renderer& renderer) {
     }
     for (auto& [index, replacement] : replacements) {
         logInfo("hot reload: {}", assets_[index].name);
+        removeMaterials(renderer, assets_[index]);
         assets_[index] = std::move(replacement);
     }
     manifestTime_ = *time;

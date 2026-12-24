@@ -26,12 +26,10 @@ constexpr std::uint64_t kTickNanoseconds = 1'000'000'000 / runtime::World::kTick
 constexpr std::size_t kSamplesPerTick = std::size_t{2} * 48'000 / runtime::World::kTicksPerSecond;
 
 [[nodiscard]] Result<void> renderTick(Game& game, renderer::Readback readbacks) {
-    return game.assets->loadPrefabs(*game.renderer, *game.library)
-        .and_then([&] { return game.device->beginFrame(); })
-        .and_then([&] {
-            return renderWorld(game, {.extent = kExtent, .readbacks = readbacks}, 1.0,
-                               kTickNanoseconds);
-        });
+    return game.device->beginFrame().and_then([&] {
+        return renderWorld(game, {.extent = kExtent, .readbacks = readbacks}, 1.0,
+                           kTickNanoseconds);
+    });
 }
 
 /// Of the last tick that was rendered with Readback::Display.
@@ -50,11 +48,11 @@ constexpr std::size_t kSamplesPerTick = std::size_t{2} * 48'000 / runtime::World
     const std::uint64_t ticks =
         game.track ? game.track->ticks() : std::uint64_t{runtime::World::kTicksPerSecond};
     std::vector<float> samples(kSamplesPerTick);
-    game.levels.update(*game.world, *game.assets, *game.renderer, kLoadAtOnce);
+    updateLevel(game, kLoadAtOnce);
     for (std::uint64_t tick = 1; tick <= ticks; ++tick) {
         applyInput(game, 0);
         game.world->tick();
-        game.levels.update(*game.world, *game.assets, *game.renderer, kLoadAtOnce);
+        updateLevel(game, kLoadAtOnce);
         const auto readbacks =
             tick == ticks ? renderer::Readback::Display : renderer::Readback::None;
         if (auto rendered = renderTick(game, readbacks); !rendered) {

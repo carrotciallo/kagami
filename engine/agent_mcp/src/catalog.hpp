@@ -39,6 +39,7 @@ enum class Handler : std::uint8_t {
     FindPath,
     Contacts,
     AudioVoices,
+    RenderSettings,
     Capture,
     Pick,
     LoadScript,

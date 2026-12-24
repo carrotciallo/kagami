@@ -108,6 +108,9 @@ public:
     /// Upscaling of the Temporal frames renderView() draws without internal-resolution readbacks
     /// (Motion, Visibility, Depth); every other frame renders at the view extent.
     void setUpscaling(const renderer::Upscaling& upscaling) noexcept { upscaling_ = upscaling; }
+    /// Gives a frame the sampling rates, transport paths and upscaling of the session, as
+    /// render_settings may have changed them.
+    void applyGraphics(renderer::FrameDesc& frame) const noexcept;
     void setRayReconstruction(bool enabled) noexcept { rayReconstruction_ = enabled; }
     [[nodiscard]] bool rayReconstructionActive() const noexcept {
         return targets_.renderer->rayReconstructionActive();
@@ -190,6 +193,7 @@ private:
     [[nodiscard]] ToolOutput describeUi() const;
     [[nodiscard]] ToolOutput activateUi(const ToolCall& call) const;
     // View (tools_view.cpp).
+    [[nodiscard]] ToolOutput renderSettings(const ToolCall& call);
     [[nodiscard]] ToolOutput capture(const ToolCall& call);
     [[nodiscard]] ToolOutput pick(const ToolCall& call);
     [[nodiscard]] Result<void> resize(const ToolCall& call);
@@ -201,6 +205,7 @@ private:
     Policy policy_;
     platform::Extent extent_{960, 540};
     renderer::Upscaling upscaling_ = renderer::NoUpscale{};
+    float frameRate_ = 60.0F; ///< What a dynamic render scale holds.
     renderer::GiRate giRate_ = renderer::GiRate::Full;
     float bloom_ = 0.0F;
     float flare_ = 0.0F;

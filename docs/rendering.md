@@ -2808,9 +2808,9 @@ not fail on these. They stay open as issues:
 - **Q4 — Thin-walled translucency**: sourced from `KHR_materials_diffuse_transmission`, which is
   still a release candidate. It is optional at ingest, so assets without it still load, and its
   parameters are isolated in `MaterialExtension`.
-- **Q5 — Render settings over MCP**: deferred to Phase 10b. In 7a, quality tier, render scale, DRT
-  preset and feature toggles go through `RendererDesc` and command-line options. Tests and gallery
-  captures use the same path.
+- **Q5 — Render settings over MCP**: since Phase 10b, `render_settings` reads and sets the quality tier,
+  the render scale and the frame rate of a session ([mcp.md §2](./mcp.md#2-tool-catalog)). The DRT preset
+  and the feature toggles stay in `RendererDesc` and command-line options, as do tests and gallery captures.
 - **Q6 — `color-management-v1.xml` in hosted CI**: Option A. Ubuntu 24.04 ships
   wayland-protocols 1.34; the protocol first appears in 1.41, and its v2 events require 1.47.
   CMake therefore fetches a pinned
