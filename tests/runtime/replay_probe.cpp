@@ -404,6 +404,7 @@ int record(const std::string& path, std::uint64_t ticks) {
     std::filesystem::create_directories(assetsOf(path));
     const auto library = kagami::test::CollisionAssets(assetsOf(path)).open();
     World world = must(World::create(runtime::Registry{}, nullptr, library.get()), "World::create");
+    world.setJournaling(true);
     runtime::Session session{.start = world.snapshot()};
     runtime::Session tail;
     session.hashes.reserve(ticks);

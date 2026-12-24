@@ -282,6 +282,7 @@ TEST_CASE("action maps reject invalid definitions") {
 TEST_CASE("the action state is world input: journaled, hashed, rolled back, replayed") {
     auto world = runtime::World::create(runtime::Registry{});
     REQUIRE(world.has_value());
+    world->setJournaling(true);
     const auto session = world->snapshot();
     const std::uint64_t revision = world->revision();
     const std::uint64_t before = world->stateHash();

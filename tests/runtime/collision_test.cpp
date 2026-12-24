@@ -25,6 +25,7 @@ using namespace kagami::test;
 World make(SimulationLibrary* collision) {
     auto world = World::create(Registry{}, nullptr, collision);
     REQUIRE(world.has_value());
+    world->setJournaling(true);
     return std::move(*world);
 }
 

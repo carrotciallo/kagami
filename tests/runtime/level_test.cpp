@@ -98,6 +98,7 @@ struct Levels {
     [[nodiscard]] World make() const {
         auto created = World::create(Registry{}, nullptr, library.get());
         REQUIRE(created.has_value());
+        created->setJournaling(true);
         return std::move(*created);
     }
 
@@ -116,13 +117,15 @@ struct Levels {
         return {};
     }
 
-    void apply(const Command& command) {
+    template <typename C>
+    void apply(const C& command) {
         const auto applied = world.apply(command);
         INFO((applied ? std::string{} : applied.error().message));
         REQUIRE(applied.has_value());
     }
 
-    [[nodiscard]] std::string errorOf(const Command& command) {
+    template <typename C>
+    [[nodiscard]] std::string errorOf(const C& command) {
         const std::uint64_t before = world.stateHash();
         const auto applied = world.apply(command);
         REQUIRE_FALSE(applied.has_value());

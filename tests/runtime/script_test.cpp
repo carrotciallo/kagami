@@ -30,6 +30,7 @@ namespace {
 World makeWorld() {
     auto world = World::create(Registry{});
     REQUIRE(world.has_value());
+    world->setJournaling(true);
     return std::move(*world);
 }
 
@@ -130,6 +131,7 @@ TEST_CASE("scripts keep running on every entity after removals and slot reuse") 
     REQUIRE(jobs.has_value());
     auto created = World::create(Registry{}, jobs->get());
     REQUIRE(created.has_value());
+    created->setJournaling(true);
     World world = std::move(*created);
     load(world, "counter", std::string(kCounter));
     const Entity a = spawnScripted(world, "counter");
@@ -655,6 +657,7 @@ TEST_CASE("rollback restores scripts and script-driven state; replay reproduces 
     REQUIRE(jobs.has_value());
     auto created = World::create(Registry{}, jobs->get());
     REQUIRE(created.has_value());
+    created->setJournaling(true);
     World world = std::move(*created);
     load(world, "counter", std::string(kCounter));
     spawnScripted(world, "counter");
