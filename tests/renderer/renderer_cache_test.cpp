@@ -4,6 +4,7 @@
 
 #include "denoise_gate.hpp"
 #include "renderer_fixtures.hpp"
+#include "scratch_dir.hpp"
 
 #include <doctest/doctest.h>
 
@@ -12,6 +13,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <fstream>
 #include <span>
 #include <vector>
 
@@ -143,6 +145,113 @@ TEST_CASE("R-GI: NEE learns to leave out a sun that does not reach the room") {
     CHECK(room.ratio >= 0.9);
     CHECK(room.ratio <= 1.1);
     CHECK(room.early <= 0.13);
+}
+
+TEST_CASE("Converge disk cache keys fixture sources and frame settings") {
+    const ScratchDir scratch("reference-cache");
+    const auto fixture = scratch.path() / "fixture.hpp";
+    std::ofstream(fixture) << "old fixture";
+    const renderer::FrameDesc original{};
+    const renderer::FrameTarget target{.extent = {16, 16}};
+    unsigned renders = 0;
+    const auto read = [&](const renderer::FrameDesc& frame, const renderer::FrameTarget& out) {
+        reference_cache::Key key;
+        reference_cache::addFrame(key, frame, out);
+        key.addInput(scratch.path(), true);
+        const auto path = scratch.path() / (key.hex() + ".bin");
+        return reference_cache::get(path,
+                                    [&] {
+                                        return renderer::FrameReadback{
+                                            .width = 16, .height = 16, .display = {++renders}};
+                                    })
+            .display.at(0);
+    };
+    const unsigned first = read(original, target);
+    CHECK(first == 1);
+    CHECK(read(original, target) == first);
+    const auto checkChange = [&](const auto& change) {
+        renderer::FrameDesc frame = original;
+        change(frame);
+        const unsigned before = renders;
+        const unsigned updated = read(frame, target);
+        CHECK(updated == before + 1);
+        CHECK(read(frame, target) == updated);
+    };
+    checkChange([](auto& f) { f.camera.exposure = renderer::ExposureMode::Auto; });
+    checkChange([](auto& f) {
+        f.camera.exposure = renderer::ExposureMode::Auto;
+        f.deltaSeconds = 0.1F;
+    });
+    checkChange([](auto& f) { f.camera.focalLength = 0.08F; });
+    checkChange([](auto& f) { f.camera.fNumber = 2.8F; });
+    checkChange([](auto& f) { f.camera.focusDistance = 2.0F; });
+    checkChange([](auto& f) { f.camera.shutterAngle = 1.0F; });
+    checkChange([](auto& f) { f.camera.bladeCount = 5; });
+    checkChange([](auto& f) { f.camera.tiltShift = {0.1F, 0.2F}; });
+    checkChange([](auto& f) { f.fog.density = 0.3F; });
+    checkChange([](auto& f) { f.fog.heightFalloff = 0.2F; });
+    checkChange([](auto& f) { f.fog.albedo = {0.5F, 0.5F, 0.5F}; });
+    checkChange([](auto& f) { f.fog.g = 0.1F; });
+    checkChange([](auto& f) { f.bloom = 0.1F; });
+    checkChange([](auto& f) { f.flare = 0.2F; });
+    checkChange([](auto& f) { f.vignette = 0.3F; });
+    checkChange([](auto& f) { f.glare = 0.4F; });
+    static constexpr std::array kDecals{renderer::DecalDesc{}};
+    checkChange([](auto& f) { f.decals = kDecals; });
+    const auto checkTarget = [&](const auto& change) {
+        auto out = target;
+        change(out);
+        const unsigned before = renders;
+        CHECK(read(original, out) == before + 1);
+    };
+    checkTarget([](auto& out) { out.testPattern = true; });
+    checkTarget([](auto& out) {
+        out.displayTransform = renderer::DisplayTransform{.look = renderer::DrtLook::Agx};
+    });
+    auto same = original;
+    same.frameIndex = 42;
+    same.resetHistory = true;
+    same.giRate = renderer::GiRate::Quarter;
+    CHECK(read(same, target) == first);
+    auto sameTarget = target;
+    sameTarget.displayTransform = renderer::DisplayTransform{};
+    CHECK(read(original, sameTarget) == first);
+    std::ofstream(fixture, std::ios::trunc) << "new fixture";
+    const unsigned beforeFixture = renders;
+    CHECK(read(original, target) == beforeFixture + 1);
+}
+
+TEST_CASE("Converge disk cache rerenders fog changes") {
+    const ScratchDir scratch("converge-fog");
+    const RendererFixture fixture;
+    const renderer::FrameTarget target{.extent = {16, 16}};
+    const auto id = fixture.addMaterial({.emissive = {20.0F, 0.0F, 0.0F}, .metallic = 0.0F});
+    const auto placement = placeAt({0.0, 0.0, -2.0}, {10.0F, 10.0F, 1.0F});
+    const std::array instances{renderer::InstanceDesc{.mesh = fixture.addMesh(makeQuad()),
+                                                      .material = id,
+                                                      .current = placement,
+                                                      .previous = placement}};
+    renderer::FrameDesc frame{.instances = instances};
+    unsigned renders = 0;
+    const auto read = [&] {
+        reference_cache::Key key;
+        reference_cache::addFrame(key, frame, target);
+        return reference_cache::get(scratch.path() / (key.hex() + ".bin"), [&] {
+            ++renders;
+            return renderGateFrames(*fixture.device, *fixture.renderer, frame, target, 1,
+                                    renderer::Accumulation::Converge, 0,
+                                    renderer::Accumulation::Converge);
+        });
+    };
+    const auto clear = read();
+    REQUIRE_FALSE(clear.radiance.empty());
+    CHECK(read().radiance == clear.radiance);
+    CHECK(renders == 1);
+    frame.fog.density = 0.3F;
+    const auto fog = read();
+    REQUIRE_FALSE(fog.radiance.empty());
+    CHECK(read().radiance == fog.radiance);
+    CHECK(renders == 2);
 }
 
 } // namespace kagami::test
