@@ -7,10 +7,12 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdio>
 #include <format>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <set>
 #include <string_view>
 
@@ -94,6 +96,58 @@ std::string number(double value, bool isFloat) {
     return isFloat ? text + "F" : text;
 }
 
+Result<double> readReal(const std::filesystem::path& file, yyjson_val const* value,
+                        std::string_view what) {
+    if (!yyjson_is_num(value)) {
+        return fail(file, std::format("{}: expected a number", what));
+    }
+    const double real = yyjson_get_num(value);
+    if (!std::isfinite(real)) {
+        return fail(file, std::format("{}: number must be finite", what));
+    }
+    return real;
+}
+
+Result<std::int32_t> readInt32(const std::filesystem::path& file, yyjson_val const* value,
+                               std::string_view what) {
+    if (yyjson_is_uint(value)) {
+        const std::uint64_t raw = yyjson_get_uint(value);
+        if (raw <= static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max())) {
+            return static_cast<std::int32_t>(raw);
+        }
+        return fail(file, std::format("{}: integer out of int32 range", what));
+    }
+    if (yyjson_is_sint(value)) {
+        const std::int64_t raw = yyjson_get_sint(value);
+        if (raw >= std::numeric_limits<std::int32_t>::min() &&
+            raw <= std::numeric_limits<std::int32_t>::max()) {
+            return static_cast<std::int32_t>(raw);
+        }
+        return fail(file, std::format("{}: integer out of int32 range", what));
+    }
+    return fail(file, std::format("{}: expected an int32", what));
+}
+
+Result<std::uint32_t> readUint32(const std::filesystem::path& file, yyjson_val const* value,
+                                 std::string_view what) {
+    if (!yyjson_is_uint(value)) {
+        return fail(file, std::format("{}: expected a non-negative uint32", what));
+    }
+    const std::uint64_t raw = yyjson_get_uint(value);
+    if (raw > std::numeric_limits<std::uint32_t>::max()) {
+        return fail(file, std::format("{}: integer out of uint32 range", what));
+    }
+    return static_cast<std::uint32_t>(raw);
+}
+
+Result<std::uint64_t> readUint64(const std::filesystem::path& file, yyjson_val const* value,
+                                 std::string_view what) {
+    if (!yyjson_is_uint(value)) {
+        return fail(file, std::format("{}: expected a non-negative uint64", what));
+    }
+    return yyjson_get_uint(value);
+}
+
 class Loader {
 public:
     explicit Loader(std::filesystem::path root) : root_(std::move(root)) {}
@@ -149,7 +203,13 @@ Result<void> Loader::parseHeader(Schema& schema, yyjson_val* object) {
     if (schema.module.empty() || schema.name.empty() || schema.cppNamespace.empty()) {
         return fail(file, "module, name and namespace are required");
     }
-    schema.version = static_cast<std::uint32_t>(yyjson_get_uint(yyjson_obj_get(object, "version")));
+    if (yyjson_val const* version = yyjson_obj_get(object, "version")) {
+        const auto parsed = readUint32(file, version, "version");
+        if (!parsed) {
+            return std::unexpected(parsed.error());
+        }
+        schema.version = *parsed;
+    }
     schema.doc = strings(yyjson_obj_get(object, "doc"));
     schema.imports = strings(yyjson_obj_get(object, "imports"));
     schema.cppIncludes = strings(yyjson_obj_get(object, "cpp_includes"));
@@ -173,16 +233,36 @@ Result<void> Loader::parseHeader(Schema& schema, yyjson_val* object) {
                           .type = std::string(str(item, "type")),
                           .doc = std::string(str(item, "doc"))};
         if (yyjson_val const* bit = yyjson_obj_get(item, "bit")) {
+            const auto parsed = readUint32(file, bit, "constant " + constant.name + " bit");
+            if (!parsed) {
+                return std::unexpected(parsed.error());
+            }
+            if (*parsed >= 32U) {
+                return fail(file, "constant " + constant.name + ": bit must be < 32");
+            }
             constant.isBit = true;
-            constant.value = std::to_string(yyjson_get_uint(bit));
+            constant.value = std::to_string(*parsed);
         } else {
             yyjson_val const* value = yyjson_obj_get(item, "value");
+            const std::string what = "constant " + constant.name;
             if (constant.type == "float") {
-                constant.value = number(yyjson_get_num(value), true);
+                const auto parsed = readReal(file, value, what);
+                if (!parsed) {
+                    return std::unexpected(parsed.error());
+                }
+                constant.value = number(*parsed, true);
             } else if (constant.type == "int32") {
-                constant.value = std::to_string(yyjson_get_sint(value));
+                const auto parsed = readInt32(file, value, what);
+                if (!parsed) {
+                    return std::unexpected(parsed.error());
+                }
+                constant.value = std::to_string(*parsed);
             } else if (constant.type == "uint32") {
-                constant.value = std::to_string(yyjson_get_uint(value));
+                const auto parsed = readUint32(file, value, what);
+                if (!parsed) {
+                    return std::unexpected(parsed.error());
+                }
+                constant.value = std::to_string(*parsed);
             } else {
                 return fail(file,
                             "constant " + constant.name + ": type must be uint32/int32/float");
@@ -214,25 +294,39 @@ Result<void> Loader::parseHeader(Schema& schema, yyjson_val* object) {
     return {};
 }
 
+Result<std::string> vectorDefault(const std::filesystem::path& file, std::string_view fieldName,
+                                  const yyjson_val* value, std::string_view type,
+                                  std::size_t components, bool isFloat) {
+    if (!yyjson_is_arr(value) || yyjson_arr_size(value) != components) {
+        return fail(file, std::format("{}: default needs {} numbers", fieldName, components));
+    }
+    std::string cpp = std::string(type) + "{";
+    for (std::size_t i = 0; i < components; ++i) {
+        const auto parsed =
+            readReal(file, yyjson_arr_get(value, i), std::format("{} default", fieldName));
+        if (!parsed) {
+            return std::unexpected(parsed.error());
+        }
+        cpp += (i == 0 ? "" : ", ") + number(*parsed, isFloat);
+    }
+    return cpp + "}";
+}
+
 Result<void> Loader::parseDefault(Field& field, yyjson_val* value, const Schema& schema) {
     const std::filesystem::path& file = schema.source;
-    const auto vector = [&](std::string_view type, std::size_t components,
-                            bool isFloat) -> Result<void> {
-        if (!yyjson_is_arr(value) || yyjson_arr_size(value) != components) {
-            return fail(file,
-                        field.name + ": default needs " + std::to_string(components) + " numbers");
+    const auto setVector = [&](std::string_view type, std::size_t components,
+                               bool isFloat) -> Result<void> {
+        auto cpp = vectorDefault(file, field.name, value, type, components, isFloat);
+        if (!cpp) {
+            return std::unexpected(cpp.error());
         }
-        std::string cpp = std::string(type) + "{";
-        for (std::size_t i = 0; i < components; ++i) {
-            cpp += (i == 0 ? "" : ", ") + number(yyjson_get_num(yyjson_arr_get(value, i)), isFloat);
-        }
-        field.defaultCpp = cpp + "}";
+        field.defaultCpp = std::move(*cpp);
         return {};
     };
     Result<void> result;
     switch (field.kind) {
     case FieldKind::Float:
-    case FieldKind::Double:
+    case FieldKind::Double: {
         // "pi" names the exact constant (a float literal of pi trips modernize-use-std-numbers).
         if (yyjson_equals_str(value, "pi")) {
             field.defaultCpp =
@@ -240,29 +334,51 @@ Result<void> Loader::parseDefault(Field& field, yyjson_val* value, const Schema&
             field.defaultJson = "3.141592653589793";
             return {};
         }
-        field.defaultCpp = number(yyjson_get_num(value), field.kind == FieldKind::Float);
+        const auto parsed = readReal(file, value, field.name + " default");
+        if (!parsed) {
+            return std::unexpected(parsed.error());
+        }
+        field.defaultCpp = number(*parsed, field.kind == FieldKind::Float);
         break;
-    case FieldKind::Int32:
-        field.defaultCpp = std::to_string(yyjson_get_sint(value));
+    }
+    case FieldKind::Int32: {
+        const auto parsed = readInt32(file, value, field.name + " default");
+        if (!parsed) {
+            return std::unexpected(parsed.error());
+        }
+        field.defaultCpp = std::to_string(*parsed);
         break;
-    case FieldKind::UInt32:
-    case FieldKind::UInt64:
-        field.defaultCpp = std::to_string(yyjson_get_uint(value)) + "U";
+    }
+    case FieldKind::UInt32: {
+        const auto parsed = readUint32(file, value, field.name + " default");
+        if (!parsed) {
+            return std::unexpected(parsed.error());
+        }
+        field.defaultCpp = std::to_string(*parsed) + "U";
         break;
+    }
+    case FieldKind::UInt64: {
+        const auto parsed = readUint64(file, value, field.name + " default");
+        if (!parsed) {
+            return std::unexpected(parsed.error());
+        }
+        field.defaultCpp = std::to_string(*parsed) + "U";
+        break;
+    }
     case FieldKind::Float2:
-        result = vector("Vec2", 2, true);
+        result = setVector("Vec2", 2, true);
         break;
     case FieldKind::Float3:
-        result = vector("Vec3", 3, true);
+        result = setVector("Vec3", 3, true);
         break;
     case FieldKind::Float4:
-        result = vector("Vec4", 4, true);
+        result = setVector("Vec4", 4, true);
         break;
     case FieldKind::Double3:
-        result = vector("Vec3d", 3, false);
+        result = setVector("Vec3d", 3, false);
         break;
     case FieldKind::Quat:
-        result = vector("Quat", 4, true);
+        result = setVector("Quat", 4, true);
         break;
     case FieldKind::Enum: {
         const std::string_view name(yyjson_get_str(value), yyjson_get_len(value));
@@ -310,8 +426,14 @@ Result<void> Loader::resolveStruct(Struct& target, yyjson_val* json, const Schem
     target.component = yyjson_get_bool(yyjson_obj_get(json, "component"));
     target.resource = yyjson_get_bool(yyjson_obj_get(json, "resource"));
     target.pushConstant = yyjson_get_bool(yyjson_obj_get(json, "push_constant"));
-    target.stride = static_cast<std::uint32_t>(yyjson_get_uint(yyjson_obj_get(json, "stride")));
     const std::string where = "struct " + target.name;
+    if (yyjson_val const* stride = yyjson_obj_get(json, "stride")) {
+        const auto parsed = readUint32(file, stride, where + " stride");
+        if (!parsed) {
+            return std::unexpected(parsed.error());
+        }
+        target.stride = *parsed;
+    }
 
     std::uint32_t offset = 0;
     std::uint32_t paddings = 0;
@@ -354,8 +476,12 @@ Result<void> Loader::resolveStruct(Struct& target, yyjson_val* json, const Schem
                 return fail(file, where + "." + field.name + ": count names no uint32 constant");
             }
             field.count = static_cast<std::uint32_t>(std::stoul(constant->value));
-        } else {
-            field.count = static_cast<std::uint32_t>(yyjson_get_uint(count));
+        } else if (count != nullptr) {
+            const auto parsed = readUint32(file, count, where + "." + field.name + " count");
+            if (!parsed) {
+                return std::unexpected(parsed.error());
+            }
+            field.count = *parsed;
         }
         std::uint32_t elementSize = 0;
         if (const Primitive* primitive = findPrimitive(field.type)) {

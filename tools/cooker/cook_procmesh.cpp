@@ -25,6 +25,10 @@ namespace {
     return mesh;
 }
 
+[[nodiscard]] bool finiteVec3(const Vec3& v) {
+    return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+}
+
 [[nodiscard]] bool unit(float v) {
     return v >= 0.0F && v <= 1.0F;
 }
@@ -64,6 +68,50 @@ namespace {
                      std::format("unknown procedural shape '{}'", shape));
 }
 
+[[nodiscard]] Result<runtime::MeshBuffers> roomMesh(const yyjson_val* recipe) {
+    Members m(recipe, "room",
+              {"shape", "material", "interior", "wallThickness", "windowSize", "windowSill"});
+    const runtime::RoomDesc defaults{};
+    const auto window = m.numbers<2>("windowSize", {defaults.windowSize.x, defaults.windowSize.y});
+    const runtime::RoomDesc desc{.interior = m.vec3("interior", defaults.interior),
+                                 .wallThickness = m.number("wallThickness", defaults.wallThickness),
+                                 .windowSize = {window[0], window[1]},
+                                 .windowSill = m.number("windowSill", defaults.windowSill)};
+    if (auto valid = m.result(); !valid) {
+        return std::unexpected(valid.error());
+    }
+    const bool ok = finiteVec3(desc.interior) && desc.interior.x > 0.0F && desc.interior.y > 0.0F &&
+                    desc.interior.z > 0.0F && std::isfinite(desc.wallThickness) &&
+                    desc.wallThickness > 0.0F && std::isfinite(desc.windowSize.x) &&
+                    std::isfinite(desc.windowSize.y) && std::isfinite(desc.windowSill) &&
+                    desc.windowSize.x > 0.0F && desc.windowSize.y > 0.0F &&
+                    desc.windowSill >= 0.0F && desc.windowSize.x <= desc.interior.x &&
+                    desc.windowSill + desc.windowSize.y <= desc.interior.y;
+    if (!ok) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "room requires finite positive interior, wallThickness and windowSize, "
+                         "non-negative windowSill, and window fitting inside the interior wall");
+    }
+    return runtime::makeRoom(desc);
+}
+
+[[nodiscard]] Result<runtime::MeshBuffers> boxMesh(const yyjson_val* recipe) {
+    Members m(recipe, "box", {"shape", "material", "min", "max"});
+    const Vec3 min = m.vec3("min", {-0.5F, -0.5F, -0.5F});
+    const Vec3 max = m.vec3("max", {0.5F, 0.5F, 0.5F});
+    if (auto valid = m.result(); !valid) {
+        return std::unexpected(valid.error());
+    }
+    if (!finiteVec3(min) || !finiteVec3(max) || min.x >= max.x || min.y >= max.y ||
+        min.z >= max.z) {
+        return makeError(ErrorCode::InvalidArgument,
+                         "box requires finite min and max with min < max on every axis");
+    }
+    runtime::MeshBuffers mesh;
+    runtime::appendBox(mesh, min, max);
+    return mesh;
+}
+
 } // namespace
 
 Result<runtime::MeshBuffers> procMesh(const yyjson_val* recipe) {
@@ -76,24 +124,10 @@ Result<runtime::MeshBuffers> procMesh(const yyjson_val* recipe) {
             ? std::string_view(yyjson_get_str(shapeValue), yyjson_get_len(shapeValue))
             : std::string_view{};
     if (shape == "room") {
-        Members m(recipe, std::string(shape),
-                  {"shape", "material", "interior", "wallThickness", "windowSize", "windowSill"});
-        const runtime::RoomDesc defaults{};
-        const auto window =
-            m.numbers<2>("windowSize", {defaults.windowSize.x, defaults.windowSize.y});
-        const runtime::RoomDesc desc{.interior = m.vec3("interior", defaults.interior),
-                                     .wallThickness =
-                                         m.number("wallThickness", defaults.wallThickness),
-                                     .windowSize = {window[0], window[1]},
-                                     .windowSill = m.number("windowSill", defaults.windowSill)};
-        return checked(m, runtime::makeRoom(desc));
+        return roomMesh(recipe);
     }
     if (shape == "box") {
-        Members m(recipe, std::string(shape), {"shape", "material", "min", "max"});
-        runtime::MeshBuffers mesh;
-        runtime::appendBox(mesh, m.vec3("min", {-0.5F, -0.5F, -0.5F}),
-                           m.vec3("max", {0.5F, 0.5F, 0.5F}));
-        return checked(m, std::move(mesh));
+        return boxMesh(recipe);
     }
     if (shape == "sphere") {
         Members m(recipe, std::string(shape), {"shape", "material", "radius", "rings", "segments"});
@@ -116,7 +150,13 @@ Result<runtime::MeshBuffers> procMesh(const yyjson_val* recipe) {
     if (shape == "plane") {
         Members m(recipe, std::string(shape), {"shape", "material", "size"});
         const float size = m.number("size", 1.0F);
-        return checked(m, runtime::makePlane(size));
+        if (auto valid = m.result(); !valid) {
+            return std::unexpected(valid.error());
+        }
+        if (!std::isfinite(size) || size <= 0.0F) {
+            return makeError(ErrorCode::InvalidArgument, "plane requires finite positive size");
+        }
+        return runtime::makePlane(size);
     }
     if (shape == "prism") {
         Members m(recipe, std::string(shape), {"shape", "material", "side", "length"});

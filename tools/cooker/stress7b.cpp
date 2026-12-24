@@ -2,6 +2,7 @@
 #include "stress7b.hpp"
 
 #include "cook_mesh.hpp"
+#include "output.hpp"
 #include "terrain_mesh.hpp"
 
 #include <kagami/core/json.hpp>
@@ -43,29 +44,6 @@ constexpr Scale kSmall{3, 40, 32, 1, 200, 4, 100000};
 std::span<const std::byte> bytesOf(std::string_view text) {
     return std::as_bytes(std::span(text));
 }
-
-struct Output {
-    const CookOptions* options = nullptr;
-    CookStats* stats = nullptr;
-    CookRecord record;
-
-    Result<void> add(Guid guid, AssetType type, std::string_view ext, std::string_view name,
-                     std::span<const std::byte> bytes, std::vector<Guid> dependencies = {}) {
-        const Hash128 hash = hash128(bytes);
-        const std::string path = std::format("data/{}.{}", toHex(hash), ext);
-        runtime::cooked::ManifestEntry entry{
-            .guid = guid, .type = type, .contentHash = {hash.high, hash.low}, .size = bytes.size()};
-        std::ranges::copy(path, entry.path.begin());
-        std::ranges::copy(name, entry.name.begin());
-        if (auto result = platform::writeFileAtomic(options->outDir / path, bytes); !result) {
-            return result;
-        }
-        ++stats->written;
-        record.entries.push_back(entry);
-        record.dependencies.push_back(std::move(dependencies));
-        return {};
-    }
-};
 
 std::string vec(Vec3 value) {
     return std::format("[{},{},{}]", value.x, value.y, value.z);
@@ -173,7 +151,7 @@ std::string scene(const Scale& scale, std::uint32_t seed, std::span<const Guid> 
 }
 
 Result<void> materialTextures(Output& out, runtime::cooked::Material& material, Guid model,
-                              std::uint32_t size, std::uint32_t seed, std::string_view name) {
+                              std::uint32_t size, std::uint32_t seed, std::string_view subPath) {
     struct PixelNoise {
         std::uint8_t base;
         std::uint8_t roughness;
@@ -238,8 +216,8 @@ Result<void> materialTextures(Output& out, runtime::cooked::Material& material, 
         material.*kSlots[map] = guid;
         const auto image = encodeRgba8(
             size, size, rgba, map == 0 ? TextureRole::Color : TextureRole::Data, out.options->jobs);
-        if (auto added = out.add(guid, AssetType::Texture, "ktx2",
-                                 std::format("{}/{}", name, kMaps[map]), runtime::writeKtx2(image));
+        if (auto added = out.add(guid, std::format("{}/{}", subPath, kMaps[map]),
+                                 AssetType::Texture, runtime::writeKtx2(image));
             !added) {
             return added;
         }
@@ -252,13 +230,13 @@ Result<void> cookVariants(Output& out, const Scale& scale, Guid sceneId, std::ui
                           const runtime::CookedMesh& mesh, std::span<Guid> models) {
     Pcg32 materialSeeds(seed, 3 + meshIndex);
     for (std::uint32_t variant = 0; variant < scale.variants; ++variant) {
-        const auto modelName = std::format("stress7b/model/{}/{}", meshIndex, variant);
-        const auto id = deriveGuid(sceneId, modelName);
+        const auto modelSubPath = std::format("model/{}/{}", meshIndex, variant);
+        const auto id = deriveGuid(sceneId, std::format("stress7b/{}", modelSubPath));
         models[(variant * kMeshCount) + meshIndex] = id;
         runtime::cooked::Material material{};
         material.doubleSided = shape == TerrainShape::Terrain ? 1U : 0U;
         if (auto added = materialTextures(out, material, id, scale.textureSize,
-                                          materialSeeds.nextU32(), modelName);
+                                          materialSeeds.nextU32(), modelSubPath);
             !added) {
             return added;
         }
@@ -268,18 +246,18 @@ Result<void> cookVariants(Output& out, const Scale& scale, Guid sceneId, std::ui
                                          .parts = {{.mesh = meshId, .material = 0}},
                                          .toon = {}};
         const std::vector deps{meshId, material.baseColor, material.normal, material.metalRough};
-        if (auto added = out.add(id, AssetType::Model, "kmodel", modelName,
-                                 runtime::writeCookedModel(model), deps);
+        if (auto added =
+                out.add(id, modelSubPath, AssetType::Model, runtime::writeCookedModel(model), deps);
             !added) {
             return added;
         }
         if (variant == 0 && meshIndex == kLampMesh) {
-            constexpr std::string_view kName = "stress7b/lamp";
-            const auto lampId = deriveGuid(sceneId, kName);
+            constexpr std::string_view kLampSubPath = "lamp";
+            const auto lampId = deriveGuid(sceneId, "stress7b/lamp");
             models.back() = lampId;
             auto lamp = model;
             lamp.materials[0].emissive = {1200, 560, 170};
-            if (auto added = out.add(lampId, AssetType::Model, "kmodel", kName,
+            if (auto added = out.add(lampId, kLampSubPath, AssetType::Model,
                                      runtime::writeCookedModel(lamp), deps);
                 !added) {
                 return added;
@@ -297,8 +275,8 @@ Result<std::uint64_t> cookModels(Output& out, const Scale& scale, Guid sceneId, 
                                  TerrainShape::Terrain};
     for (std::uint32_t i = 0; i < kMeshCount; ++i) {
         const auto shape = kShapes[i / 10];
-        const auto name = std::format("stress7b/mesh/{}", i);
-        const auto meshId = deriveGuid(sceneId, name);
+        const auto subPath = std::format("mesh/{}", i);
+        const auto meshId = deriveGuid(sceneId, std::format("stress7b/{}", subPath));
         // Lamps use the lower end of the dense mesh range to limit the emitter table.
         const auto grid = i == kLampMesh ? std::min(scale.grid, 274U) : scale.grid;
         auto input = makeTerrainMesh(shape, shape == TerrainShape::Rock ? scale.rockDepth : grid,
@@ -310,8 +288,7 @@ Result<std::uint64_t> cookModels(Output& out, const Scale& scale, Guid sceneId, 
             return std::unexpected(cooked.error());
         }
         const runtime::CookedMesh& mesh = *cooked;
-        if (auto added =
-                out.add(meshId, AssetType::Mesh, "kmesh", name, runtime::writeCookedMesh(mesh));
+        if (auto added = out.add(meshId, subPath, AssetType::Mesh, runtime::writeCookedMesh(mesh));
             !added) {
             return std::unexpected(added.error());
         }
@@ -349,7 +326,10 @@ Result<CookRecord> cookStress7b(const CookOptions& options, const Source& source
     const auto seed = static_cast<std::uint32_t>(yyjson_get_uint(seedValue));
     const auto& scale = profile == "full" ? kFull : kSmall;
 
-    Output out{&options, &stats, {.key = source.key, .entries = {}, .dependencies = {}}};
+    Output out{.options = &options,
+               .stats = &stats,
+               .record = {.key = source.key, .entries = {}, .dependencies = {}},
+               .name = "stress7b"};
     std::vector<Guid> models((scale.variants * kMeshCount) + 1);
     const auto triangles = cookModels(out, scale, source.guid, seed, models);
     if (!triangles) {
@@ -363,7 +343,7 @@ Result<CookRecord> cookStress7b(const CookOptions& options, const Source& source
     if (!registry) {
         return std::unexpected(registry.error());
     }
-    if (auto added = out.add(source.guid, AssetType::Scene, "kscene", "stress7b",
+    if (auto added = out.add(source.guid, {}, AssetType::Scene,
                              runtime::writeCookedScene(*registry), std::move(models));
         !added) {
         return std::unexpected(added.error());

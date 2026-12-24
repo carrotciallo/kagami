@@ -275,15 +275,15 @@ Result<CookStats> Cooker::cookAll() {
         !written) {
         return std::unexpected(written.error());
     }
+    const bool changed = stats.misses + stats.removed != 0;
+    if (auto cooked = cookNavigation(options_, *manifest, changed); !cooked) {
+        return std::unexpected(cooked.error());
+    }
     if (auto written = platform::writeFileAtomic(options_.outDir / "cookdb.bin", writeCookDb(next));
         !written) {
         return std::unexpected(written.error());
     }
     records_ = std::move(next);
-    const bool changed = stats.misses + stats.removed != 0;
-    if (auto cooked = cookNavigation(options_, *manifest, changed); !cooked) {
-        return std::unexpected(cooked.error());
-    }
     if (!options_.deferGarbageCollection) {
         collectGarbage(options_.outDir, *manifest);
     }

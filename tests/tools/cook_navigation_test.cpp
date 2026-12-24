@@ -67,6 +67,23 @@ TEST_CASE("the tiles of a cooked scene are those of its world, and change with i
     std::filesystem::remove(out / runtime::kNavTilesFile);
     CHECK(cook(source, out).misses == 0);
     CHECK(cookedTiles(out) == second);
+
+    // A failed navigation cook must not advance cookdb.bin; the next run retries and updates it.
+    writeText(source / "room.scene.json", room(4.0));
+    std::filesystem::remove(out / runtime::kNavTilesFile);
+    std::filesystem::create_directory(out / runtime::kNavTilesFile);
+    {
+        auto cooker = cooker::Cooker::open({.sourceRoot = source, .outDir = out});
+        REQUIRE(cooker.has_value());
+        CHECK_FALSE(cooker->cookAll().has_value());
+    }
+    std::filesystem::remove(out / runtime::kNavTilesFile);
+    REQUIRE(platform::writeFileAtomic(out / runtime::kNavTilesFile, runtime::writeNavTiles(second))
+                .has_value());
+    CHECK(cook(source, out).failed == 0);
+    const runtime::NavTiles third = cookedTiles(out);
+    CHECK(third == built());
+    CHECK(third != second);
 }
 
 } // namespace kagami::test
