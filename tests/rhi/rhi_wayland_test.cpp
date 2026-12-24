@@ -73,6 +73,7 @@ private:
 /// Acquires, clears and presents one frame. Returns false for a zero-extent (skipped) frame.
 bool presentFrame(rhi::Device& device, rg::RenderGraph& graph, platform::Window& window,
                   rhi::SwapchainHandle swapchain, platform::Extent extent, float shade) {
+    test::unwrap(device.waitForInput(), "waitForInput");
     std::vector<platform::WindowEvent> events;
     test::unwrap(window.pollEvents(events), "pollEvents");
     test::unwrap(device.beginFrame(), "beginFrame");

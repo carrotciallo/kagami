@@ -536,6 +536,9 @@ Result<void> Device::present(SwapchainHandle handle) {
         .pSwapchains = &record->swapchain,
         .pImageIndices = &record->acquiredIndex,
     };
+    if (d.antiLagFrame == d.frameIndex) {
+        d.updateAntiLag(VK_ANTI_LAG_STAGE_PRESENT_AMD, d.frameIndex);
+    }
     const VkResult result = vkQueuePresentKHR(d.queues[0].queue, &info);
     record->acquired = false;
     record->submitted = false;

@@ -320,6 +320,9 @@ Result<void> openWindow(Game& game, const Setup& setup) {
 Result<void> play(Game& game) {
     std::uint64_t last = platform::monotonicNanoseconds();
     while (true) {
+        if (auto waited = game.device->waitForInput(); !waited) {
+            return waited;
+        }
         const auto open = pollInput(game).and_then(
             [&](bool stay) { return stay ? answerMenu(game) : Result<bool>(false); });
         if (!open) {
