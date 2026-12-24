@@ -54,8 +54,8 @@ constexpr std::array kControls{
 
 constexpr std::array<std::string_view, 4> kQualityNames{"quality.low", "quality.medium",
                                                         "quality.high", "quality.ultra"};
-constexpr std::array<std::string_view, 4> kUpscalerNames{"upscaler.taau", "upscaler.fsr3",
-                                                         "upscaler.dlss", "upscaler.dlss_rr"};
+constexpr std::array<std::string_view, 5> kUpscalerNames{
+    "upscaler.taau", "upscaler.fsr3", "upscaler.dlss", "upscaler.dlss_rr", "upscaler.fsr4"};
 constexpr std::array kRenderScales{0.0F, 0.5F, 0.67F, 0.75F, 0.85F, 1.0F};
 constexpr std::array kFrameRates{30.0F, 60.0F, 90.0F, 120.0F, 144.0F, 165.0F, 240.0F};
 constexpr std::array<std::string_view, 3> kLocales{"", "en", "zh"};
@@ -210,8 +210,8 @@ Result<std::unique_ptr<Menu>> Menu::create(Desc desc, const runtime::UiFonts& fo
 
 Menu::Menu(Desc desc, runtime::UiRuntime ui, runtime::ActionMapper& mapper)
     : settings_(std::move(desc.settings)), slots_(std::move(desc.slots)),
-      systemLocale_(std::move(desc.systemLocale)), upscalers_(desc.upscalers), ui_(std::move(ui)),
-      mapper_(&mapper), defaults_(mapper.map()) {
+      systemLocale_(std::move(desc.systemLocale)), upscalers_(std::move(desc.upscalers)),
+      ui_(std::move(ui)), mapper_(&mapper), defaults_(mapper.map()) {
     mapper.setMap(withOverrides(defaults_, settings_.bindings));
     ui_.setLocale(locale());
     ui_.setApp({.read = [this](std::string_view key) { return read(key); },
@@ -469,8 +469,10 @@ void Menu::cycle(std::string_view setting) {
     } else if (setting == "render_scale") {
         settings_.renderScale = nextAbove(kRenderScales, settings_.renderScale);
     } else if (setting == "upscaler") {
-        const auto next = (static_cast<std::size_t>(settings_.upscaler) + 1) % upscalers_;
-        settings_.upscaler = static_cast<renderer::Upscaler>(next);
+        const auto now = std::ranges::find(upscalers_, settings_.upscaler);
+        settings_.upscaler = now == upscalers_.end() || now + 1 == upscalers_.end()
+                                 ? upscalers_.front()
+                                 : *(now + 1);
     } else if (setting == "frame_rate") {
         settings_.frameRate = nextAbove(kFrameRates, settings_.frameRate);
     } else if (setting == "locale") {

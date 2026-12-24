@@ -7,7 +7,7 @@
 //                  [--origin-km X]
 //                  [--validation off|core|sync|gpuav] [--quality low|medium|high|ultra]
 //                  [--gi-rate full|checkerboard|quarter] [--fog-grid ultra|high|medium]
-//                  [--upscaler taau|fsr3|dlss|dlss-rr]
+//                  [--upscaler taau|fsr3|dlss|dlss-rr|fsr4]
 //                  [--memory 8gb|12gb] [--assets DIR] [--shaders DIR] [--scene NAME]
 //                  [--bloom X] [--flare X] [--glare X] [--vignette X] [--look aces|agx]
 //                  [--drt hdr500|hdr1000|hdr2000|hdr4000|hdr1000-rec2020|matched]

@@ -7,8 +7,10 @@
 #include <kagami/platform/system.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <format>
+#include <iterator>
 #include <span>
 #include <type_traits>
 #include <utility>
@@ -96,14 +98,11 @@ template <typename T, typename Out>
                      },
                      .write = {},
                      .call = {}});
-    // The menu offers a prefix of the enum: ray reconstruction only along with DLSS.
-    std::size_t upscalers = 2;
-    for (const auto upscaler : {renderer::Upscaler::Dlss, renderer::Upscaler::DlssRr}) {
-        if (!game.renderer->upscalerAvailable(upscaler)) {
-            break;
-        }
-        ++upscalers;
-    }
+    using enum renderer::Upscaler;
+    std::vector<renderer::Upscaler> upscalers{Taau, Fsr3};
+    std::ranges::copy_if(
+        std::array{Dlss, DlssRr, Fsr4}, std::back_inserter(upscalers),
+        [&](renderer::Upscaler upscaler) { return game.renderer->upscalerAvailable(upscaler); });
     auto menu = document("menu").and_then([&](const std::string& json) {
         std::optional<runtime::SaveSlots> slots;
         if (setup.window && setup.user && setup.input.empty()) {
@@ -113,7 +112,7 @@ template <typename T, typename Out>
                              .settings = setup.settings,
                              .slots = std::move(slots),
                              .systemLocale = platform::userLocale(),
-                             .upscalers = upscalers},
+                             .upscalers = std::move(upscalers)},
                             *game.fonts, *game.mapper);
     });
     if (!menu) {

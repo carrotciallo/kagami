@@ -12,7 +12,9 @@
 //   acceleration.cpp      BLAS/TLAS objects and builds
 //   swapchain.cpp         surfaces and swapchains
 //   commands.cpp          CommandList recording
+//   vendor_upscalers.cpp  what the optional upscalers share
 //   ngx.cpp, dlss.cpp     NVIDIA NGX features (optional)
+//   fsr4.cpp              AMD FSR 4 (optional)
 //   diagnostics.cpp       validation layer config/callback, breadcrumbs, device-lost reports
 //   conversions.cpp       enum translation and VkResult names
 
@@ -107,6 +109,14 @@ struct TextureRecord {
     std::uint32_t storageSlot = 0;
     MemoryCategory category = MemoryCategory::Textures;
     std::uint64_t charged = 0;
+};
+
+/// The state of one optional upscaler (vendor_upscalers.cpp).
+struct VendorFeature {
+    platform::Extent input; ///< Empty until Device::prepareUpscaler().
+    platform::Extent output;
+    bool created = false; ///< Its library holds objects for it.
+    bool failed = false;  ///< At these extents.
 };
 
 struct MemoryBlockRecord {
@@ -421,6 +431,7 @@ struct Device::Impl {
     VkDebugUtilsMessengerEXT messenger = VK_NULL_HANDLE;
     bool debugUtils = false;
     bool ngxExtensions = false;
+    bool fsr4Features = false; ///< The device can enable what the library's shaders use.
     bool validationEnabled = false;
     std::unique_ptr<ValidationSink> validation;
     /// Async pipelines whose build job (and its SPIR-V copies) is still owned by the record.
@@ -434,6 +445,13 @@ struct Device::Impl {
     struct NgxState;
     std::shared_ptr<NgxState> ngx; ///< Shared only because the type is incomplete here.
     void releaseNgx();
+    struct Fsr4State;
+    std::shared_ptr<Fsr4State> fsr4;
+    std::array<VendorFeature, 3> vendorFeatures;
+    [[nodiscard]] VendorFeature& vendorFeature(VendorUpscaler upscaler) {
+        return vendorFeatures.at(static_cast<std::size_t>(upscaler));
+    }
+    void releaseUpscalers();
     VkPhysicalDeviceProperties2 properties{};
     VkPhysicalDeviceAccelerationStructurePropertiesKHR accelerationProperties{};
     /// A compacted-size query slot, creating the pool on first use (acceleration.cpp).

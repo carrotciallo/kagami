@@ -23,7 +23,7 @@ constexpr std::uint64_t kVersion = 1;
 constexpr std::size_t kMaxBytes = 1U << 20U;
 
 constexpr std::array<std::string_view, 4> kQualities{"low", "medium", "high", "ultra"};
-constexpr std::array<std::string_view, 4> kUpscalers{"taau", "fsr3", "dlss", "dlss-rr"};
+constexpr std::array<std::string_view, 5> kUpscalers{"taau", "fsr3", "dlss", "dlss-rr", "fsr4"};
 
 /// One object of the file. Every read keeps `out` unless the file has a good value.
 class Group {
@@ -261,7 +261,7 @@ Result<Settings> parseSettings(std::string_view text) {
     graphics.read("render_scale", scale, 0.0F, 1.0F);
     out.renderScale = scale == 0.0F ? 0.0F : std::max(scale, 0.5F);
     graphics.read("frame_rate", out.frameRate, 30.0F, 240.0F);
-    readName(graphics, "upscaler", kUpscalers, "taau, fsr3, dlss or dlss-rr", out.upscaler);
+    readName(graphics, "upscaler", kUpscalers, "taau, fsr3, dlss, dlss-rr or fsr4", out.upscaler);
 
     const Group audio(root, "audio");
     audio.read("master", out.volumes.master, 0.0F, 1.0F);

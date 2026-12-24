@@ -492,8 +492,9 @@ set(_kagami_validation_log_pattern "vulkan validation: ")
 
 # GPU suites need a Vulkan 1.4 device with the Charter capability profile; they exit 77 (skip)
 # without one unless KAGAMI_REQUIRE_GPU=1. Each runs once per validation pass (AGENTS.md §4.3).
-# Cross builds do not run them: Wine's Vulkan path is not a validation target.
-if(NOT CMAKE_CROSSCOMPILING)
+# Cross builds do not have them: Wine's Vulkan path is not a validation target. FSR 4 is the
+# exception, which exists as a Windows library only (docs/rendering.md §7.7).
+if(NOT CMAKE_CROSSCOMPILING OR KAGAMI_FSR_SDK_ROOT)
     add_executable(kagami_rhi_gpu_tests
         rhi/rhi_gpu_main.cpp
         rhi/rhi_rendering_gpu_test.cpp
@@ -686,7 +687,10 @@ if(NOT CMAKE_CROSSCOMPILING)
     target_include_directories(kagami_runtime_gpu_tests PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/support" "${CMAKE_CURRENT_SOURCE_DIR}/renderer"
         "${CMAKE_CURRENT_SOURCE_DIR}/tools" "${PROJECT_SOURCE_DIR}/apps/common" "${PROJECT_SOURCE_DIR}/engine/renderer/src")
-    add_dependencies(kagami_runtime_gpu_tests kagami_shaders kagami_diorama_assets)
+    add_dependencies(kagami_runtime_gpu_tests kagami_shaders)
+    if(TARGET kagami_diorama_assets)
+        add_dependencies(kagami_runtime_gpu_tests kagami_diorama_assets)
+    endif()
     foreach(_pass IN LISTS _kagami_validation_passes)
         add_test(NAME runtime.gpu.smoke.${_pass}
             COMMAND kagami_runtime_gpu_tests "--test-suite=gpu-smoke")

@@ -64,6 +64,8 @@ struct FeatureChain {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT};
     VkPhysicalDeviceCooperativeMatrixFeaturesKHR coopMatrix{
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR};
+    VkPhysicalDeviceComputeShaderDerivativesFeaturesKHR derivatives{
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COMPUTE_SHADER_DERIVATIVES_FEATURES_KHR};
 
     FeatureChain() = default;
     FeatureChain(const FeatureChain&) = delete;
@@ -73,7 +75,7 @@ struct FeatureChain {
     ~FeatureChain() = default;
 
     /// Links the chain in place; extension structs only when their extension is present.
-    void link(bool khrFault, bool extFault, bool coopMatrixExtension) {
+    void link(bool khrFault, bool extFault, bool coopMatrixExtension, bool derivativesExtension) {
         core.pNext = &v11;
         v11.pNext = &v12;
         v12.pNext = &v13;
@@ -93,6 +95,10 @@ struct FeatureChain {
         if (coopMatrixExtension) {
             *tail = &coopMatrix;
             tail = &coopMatrix.pNext;
+        }
+        if (derivativesExtension) {
+            *tail = &derivatives;
+            tail = &derivatives.pNext;
         }
         *tail = nullptr;
     }
@@ -218,6 +224,30 @@ void forEachRequiredFeature(Chain& f, const Fn& fn) {
     fn("taskShader", f.mesh.taskShader);
 }
 
+/// What the shaders of FSR 4 use beyond the profile. The library sees only the physical device and
+/// takes what that offers for enabled.
+template <typename Chain, typename Fn>
+void forEachFsr4Feature(Chain& f, const Fn& fn) {
+    fn(f.core.features.robustBufferAccess); // They store out of bounds.
+    fn(f.v12.shaderInt8);
+    fn(f.v13.shaderIntegerDotProduct);
+    fn(f.derivatives.computeDerivativeGroupLinear);
+}
+
+/// What the optional upscalers of vendors need (Impl::ngxExtensions, Impl::fsr4Features).
+void enableVendorUpscalers(bool ngx, bool fsr4, FeatureChain& enable,
+                           std::vector<const char*>& extensions) {
+    if (ngx) {
+        extensions.push_back("VK_NVX_binary_import");
+        extensions.push_back("VK_NVX_image_view_handle");
+        extensions.push_back(VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME);
+    }
+    if (fsr4) {
+        extensions.push_back(VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME);
+        forEachFsr4Feature(enable, [](VkBool32& flag) { flag = VK_TRUE; });
+    }
+}
+
 /// The Charter §1 capability profile, one entry per requirement.
 std::vector<detail::CapabilityCheck>
 profileChecks(const LimitsChain& limits, const FeatureChain& features,
@@ -319,7 +349,9 @@ Result<void> Device::Impl::selectAdapter() {
         const bool coopMatrixExtension =
             vk::hasExtension(extensions, VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME);
         FeatureChain features;
-        features.link(khrFault, extFault, coopMatrixExtension);
+        features.link(
+            khrFault, extFault, coopMatrixExtension,
+            vk::hasExtension(extensions, VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME));
         vkGetPhysicalDeviceFeatures2(candidate, &features.core);
 
         const std::vector<detail::CapabilityCheck> checks =
@@ -357,6 +389,12 @@ Result<void> Device::Impl::selectAdapter() {
                         vk::hasExtension(extensions, "VK_NVX_binary_import") &&
                         vk::hasExtension(extensions, "VK_NVX_image_view_handle") &&
                         vk::hasExtension(extensions, VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME);
+#endif
+#ifdef KAGAMI_HAS_FSR4
+        fsr4Features = true;
+        forEachFsr4Feature(features, [this](VkBool32 supported) {
+            fsr4Features = fsr4Features && supported != VK_FALSE;
+        });
 #endif
         optional.calibratedTimestamps =
             vk::hasExtension(extensions, VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME) &&
@@ -414,13 +452,6 @@ Result<void> Device::Impl::createDevice() {
 
     std::vector<const char*> extensions(kRequiredDeviceExtensions.begin(),
                                         kRequiredDeviceExtensions.end());
-#ifdef KAGAMI_HAS_NGX
-    if (ngxExtensions) {
-        extensions.push_back("VK_NVX_binary_import");
-        extensions.push_back("VK_NVX_image_view_handle");
-        extensions.push_back(VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME);
-    }
-#endif
     if (desc.presentation) {
         extensions.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
     }
@@ -444,7 +475,7 @@ Result<void> Device::Impl::createDevice() {
 
     // Enable exactly what the engine relies on, not everything the device offers.
     FeatureChain enable;
-    enable.link(khrDeviceFault, extDeviceFault, optional.cooperativeMatrix);
+    enable.link(khrDeviceFault, extDeviceFault, optional.cooperativeMatrix, fsr4Features);
     forEachRequiredFeature(enable, [](const char*, VkBool32& flag) { flag = VK_TRUE; });
     enable.faultKhr.deviceFault = khrDeviceFault ? VK_TRUE : VK_FALSE;
     enable.faultExt.deviceFault = extDeviceFault ? VK_TRUE : VK_FALSE;
@@ -452,6 +483,7 @@ Result<void> Device::Impl::createDevice() {
         extensions.push_back(VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME);
         enable.enableCooperativeMatrix();
     }
+    enableVendorUpscalers(ngxExtensions, fsr4Features, enable, extensions);
 
     const VkDeviceCreateInfo createInfo{
         .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,

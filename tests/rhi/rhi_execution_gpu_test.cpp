@@ -31,8 +31,9 @@ TEST_CASE("ray reconstruction reads back a constant HDR field on a required NGX 
     constexpr std::uint32_t kWidth = 1280;
     constexpr std::uint32_t kHeight = 720;
     constexpr kagami::platform::Extent kExtent{.width = kWidth, .height = kHeight};
-    REQUIRE(test::value(device->prepareDlss(rhi::DlssFeature::RayReconstruction, kExtent, kExtent),
-                        "prepareDlss"));
+    REQUIRE(test::value(
+        device->prepareUpscaler(rhi::VendorUpscaler::DlssRayReconstruction, kExtent, kExtent),
+        "prepareUpscaler"));
     constexpr std::size_t kPixels = static_cast<std::size_t>(kWidth) * kHeight;
     constexpr auto kBytes = kPixels * 4 * sizeof(float);
     const auto upload = test::value(device->createBuffer({.size = kBytes * 7,
@@ -123,7 +124,8 @@ TEST_CASE("ray reconstruction reads back a constant HDR field on a required NGX 
     }
     const double mean = total / (3.0 * kPixels);
     CHECK(std::abs(mean - 0.2) < 0.04);
-    test::unwrap(device->releaseDlss(rhi::DlssFeature::RayReconstruction), "releaseDlss");
+    test::unwrap(device->releaseUpscaler(rhi::VendorUpscaler::DlssRayReconstruction),
+                 "releaseUpscaler");
     for (const auto texture : textures) {
         device->destroyTexture(texture);
     }

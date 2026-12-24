@@ -449,7 +449,8 @@ Moved out of Phase 7a at its close (owner decision 2026-12-16). [RFC 0003](rfc/0
 - FSR super-resolution runs as passes of the render graph on Linux and Windows ([rendering.md](./rendering.md) §7.4). Checked on an NVIDIA L4 and on the RX 7900 XT (RADV). Physical Windows is not verified.
 - DLSS super-resolution is an optional build option on Linux, with TAAU as its fallback ([rendering.md](./rendering.md) §7.5). Checked on the same L4 with DLSS 310.4.0.
 - DLSS Ray Reconstruction denoises and upscales in one step, in place of the engine denoiser ([rendering.md](./rendering.md) §7.6). It is the closest to the reference of all paths and costs the most. Checked on the same L4.
-- Next: FSR 4 and XeSS. The rest needs a Windows machine or a display.
+- FSR 4 is an optional build option for Windows targets ([rendering.md](./rendering.md) §7.7). Checked with version 4.1.2 under Proton on the RX 7900 XT, not on Windows.
+- Next: XeSS. The rest needs a Windows machine or a display.
 
 **Dependencies**: the owner approved the FidelityFX SDK, NGX, Streamline and the XeSS SDK on 2026-12-24. The redistribution terms of each are checked before it is integrated.
 

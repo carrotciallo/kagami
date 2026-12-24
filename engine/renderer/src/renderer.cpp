@@ -404,8 +404,8 @@ Result<FrameReadback> Renderer::readback() {
 }
 
 bool Renderer::upscalerAvailable(Upscaler upscaler) const {
-    const auto feature = dlssFeature(upscaler);
-    return !feature || impl_->device->dlssAvailable(*feature);
+    const auto vendor = vendorOf(upscaler);
+    return !vendor || impl_->device->upscalerAvailable(*vendor);
 }
 
 GpuStats Renderer::stats() const {

@@ -459,6 +459,8 @@ enum class Upscaler : std::uint8_t {
     /// DLSS Ray Reconstruction (§7.6): denoises as well, in place of the engine denoiser. Taau
     /// where unavailable and for frames with Readback::Denoiser.
     DlssRr,
+    /// AMD FSR 4 (§7.7), a neural upscaler for Radeon GPUs. Taau where unavailable.
+    Fsr4,
 };
 /// Temporal upscaling (docs/rendering.md §7): jittered internal frames at `renderScale` per axis,
 /// in [0.5, 1], rounded to a multiple of 8 px, upscaled to the target extent. Temporal accumulation
