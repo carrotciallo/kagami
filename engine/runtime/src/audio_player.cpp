@@ -94,7 +94,6 @@ AudioPlayer::AudioPlayer(audio::Mixer mixer, JobSystem* jobs)
 }
 
 AudioPlayer::AudioPlayer(AudioPlayer&&) noexcept = default;
-AudioPlayer& AudioPlayer::operator=(AudioPlayer&&) noexcept = default;
 
 AudioPlayer::~AudioPlayer() {
     if (reverb_ != nullptr && reverb_->jobs != nullptr) {

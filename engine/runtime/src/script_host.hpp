@@ -113,16 +113,12 @@ private:
         Entity entity;
         std::uint32_t component = 0;
         std::size_t offset = 0; ///< Into writeBytes_.
+        bool teleport = false;  ///< Of a Transform: places the entity, at rest.
     };
     struct Impulse {
         Entity entity;
         Vec3 impulse;
         std::optional<Vec3d> point;
-    };
-
-    struct Teleport {
-        Entity entity;
-        Transform transform;
     };
     struct Spawn {
         SpawnPrefab command;
@@ -229,7 +225,6 @@ private:
     std::vector<SoundStart> sounds_;
     std::optional<AudioMix> mix_;
     std::optional<SetMusic> music_;
-    std::vector<Teleport> teleports_;
     std::vector<Spawn> spawns_;
     std::vector<Entity> removals_;
     std::vector<std::variant<Message, Cancel>> messages_;
