@@ -3,6 +3,7 @@
 #include "world_impl.hpp"
 
 #include <Jolt/Geometry/AABox.h>
+#include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/TransformedShape.h>
 
 #include <array>
@@ -16,12 +17,13 @@ Bounds World::bodyBounds(BodyId id) const {
 
 void World::appendTriangles(BodyId id, const Bounds& box, const Vec3d& origin,
                             Triangles& out) const {
-    const JPH::AABox reach(JPH::Vec3(toJolt(box.min)), JPH::Vec3(toJolt(box.max)));
+    const JPH::AABox reach(toJolt(box.min).ToVec3RoundDown(), toJolt(box.max).ToVec3RoundUp());
     JPH::AllHitCollisionCollector<JPH::TransformedShapeCollector> leaves;
     impl_->system.GetBodyInterfaceNoLock()
         .GetTransformedShape(impl_->bodyId(id))
         .CollectTransformedShapes(reach, leaves);
-    constexpr int kTriangles = 64;
+    // A face of a hull comes whole or not at all.
+    constexpr int kTriangles = JPH::ConvexHullShape::cMaxPointsInHull;
     static_assert(kTriangles >= JPH::Shape::cGetTrianglesMinTrianglesRequested);
     std::array<JPH::Float3, std::size_t{kTriangles} * 3> vertices{};
     for (const JPH::TransformedShape& leaf : leaves.mHits) {

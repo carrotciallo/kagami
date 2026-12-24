@@ -33,6 +33,34 @@ struct QueryDeleter {
     return {static_cast<float>(v.x), static_cast<float>(v.y), static_cast<float>(v.z)};
 }
 
+/// Whether the header fits the tile and its place. Detour believes what it says about sizes.
+[[nodiscard]] bool plausible(const Tile& tile) noexcept {
+    dtMeshHeader header{};
+    if (tile.data.size() < sizeof(header) || !std::in_range<int>(tile.data.size())) {
+        return false;
+    }
+    std::memcpy(&header, tile.data.data(), sizeof(header));
+    const std::array<std::pair<int, std::size_t>, 6> sections{{
+        {header.vertCount, 3 * sizeof(float)},
+        {header.polyCount, sizeof(dtPoly)},
+        {header.maxLinkCount, sizeof(dtLink)},
+        {header.detailMeshCount, sizeof(dtPolyDetail)},
+        {header.detailVertCount, 3 * sizeof(float)},
+        {header.detailTriCount, std::size_t{4}},
+    }};
+    std::size_t size = sizeof(header);
+    for (const auto& [count, each] : sections) {
+        if (count < 0) {
+            return false;
+        }
+        size += static_cast<std::size_t>(count) * each;
+    }
+    return size == tile.data.size() && header.polyCount > 0 && header.maxLinkCount > 0 &&
+           header.bvNodeCount == 0 && header.offMeshConCount == 0 &&
+           std::cmp_equal(header.x, tile.x) && std::cmp_equal(header.y, tile.z) &&
+           header.layer == 0;
+}
+
 } // namespace
 
 struct Navmesh::Impl {
@@ -53,8 +81,17 @@ struct Navmesh::Impl {
         dtPolyRef polygon = 0;
         Vec3 point;
     };
-    [[nodiscard]] Place nearest(const Vec3& point) const {
+    [[nodiscard]] Place nearest(const Vec3d& at) const {
         const float side = kReach + settings.agentRadius;
+        // Detour finds tiles by integers, which places far away would overflow.
+        const TileCounts counts = tileCounts(settings);
+        const double tile = static_cast<double>(settings.cellSize) * kTileCells;
+        if (!(at.x >= -side) || !(at.x <= (counts.x * tile) + side) || !(at.z >= -side) ||
+            !(at.z <= (counts.z * tile) + side) || !(at.y >= -settings.agentHeight) ||
+            !(at.y <= static_cast<double>(settings.size.y) + settings.agentHeight)) {
+            return {};
+        }
+        const Vec3 point = narrow(at);
         const Vec3 reach{side, settings.agentHeight, side};
         Place place;
         if (dtStatusFailed(query->findNearestPoly(&point.x, &reach.x, &filter, &place.polygon,
@@ -103,13 +140,8 @@ Result<Navmesh> Navmesh::create(const Settings& settings, std::span<const Tile> 
         auto* data = reinterpret_cast<unsigned char*>(&impl->data[next]);
         next += blocks(tile.data.size());
         std::memcpy(data, tile.data.data(), tile.data.size());
-        dtMeshHeader header{};
-        if (tile.data.size() >= sizeof(header)) {
-            std::memcpy(&header, data, sizeof(header));
-        }
-        if (!std::cmp_equal(header.x, tile.x) || !std::cmp_equal(header.y, tile.z) ||
-            dtStatusFailed(
-                impl->mesh->addTile(data, static_cast<int>(tile.data.size()), 0, 0, nullptr))) {
+        if (!plausible(tile) || dtStatusFailed(impl->mesh->addTile(
+                                    data, static_cast<int>(tile.data.size()), 0, 0, nullptr))) {
             return makeError(ErrorCode::InvalidArgument,
                              std::format("navigation tile ({}, {}) is damaged", tile.x, tile.z));
         }
@@ -119,8 +151,8 @@ Result<Navmesh> Navmesh::create(const Settings& settings, std::span<const Tile> 
 
 std::optional<Path> Navmesh::findPath(const Vec3d& from, const Vec3d& to) const {
     Impl& impl = *impl_;
-    const Impl::Place start = impl.nearest(narrow(from - impl.settings.min));
-    const Impl::Place goal = impl.nearest(narrow(to - impl.settings.min));
+    const Impl::Place start = impl.nearest(from - impl.settings.min);
+    const Impl::Place goal = impl.nearest(to - impl.settings.min);
     if (start.polygon == 0 || goal.polygon == 0) {
         return std::nullopt;
     }

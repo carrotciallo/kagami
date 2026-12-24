@@ -416,6 +416,9 @@ Result<CommandResult> runCommand(Registry& registry, EntityPhysics& /*physics*/,
                                  const SetNavAgent& c) {
     NavAgent agent = c.agent;
     agent.replan = 0;
+    if (const auto* present = registry.get<NavAgent>(c.entity); present != nullptr) {
+        agent.status = present->status; // One that walks still has to stop.
+    }
     return setComponent(registry, c.entity, agent, validateNavAgent(agent));
 }
 

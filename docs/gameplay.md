@@ -437,6 +437,11 @@ Both stay private to it. `runtime` feeds it, queries it and steers.
 - Tiles without ground are kept like others. When the built tiles pass 64 MiB, those that the world does not use now
   are dropped.
 
+**Costs** (release, one thread of a 2.2 GHz server CPU, 2026-12-24): a tile takes 2 to 3 ms to build, and a query in a
+room 3 µs. In a level of 300 × 300 m with 2000 bodies and 1024 tiles, a query across it takes 1.9 ms, and the first
+one after a door opened 13 ms, of which 10 ms copy and link the tiles. A larger level should be split, or
+the mesh be updated in place, before doors open in it often.
+
 **Cooked tiles.** After it cooked the assets, `kagami_cook` opens every scene with an active `Navigation`,
 and writes the tiles to `navmesh.bin` next to the manifest, by key. The world looks there before it builds a tile.
 The file only saves time: a world without it, or whose level changed, gives the same paths. A file whose hash
@@ -454,8 +459,8 @@ is wrong is ignored. Cooking again builds only tiles with new keys.
 
 - The step comes after the scripts and before the physics. It writes `velocity`, which a character with root motion
   replaces by that of its clip, and `facing`.
-- An agent asks for a new path about 4 times a second, when its goal moved by more than 0.5 m, at each corner, and
-  after a teleport. The interval differs between agents, so that those that started together ask in
+- An agent asks for a new path about 4 times a second, when its goal moved by more than 0.5 m, at each corner, at the
+  end of a path whose goal moved at all, and after a teleport. The interval differs between agents, so that those that started together ask in
   different ticks. All that it remembers is in the component.
 - Agents do not avoid each other or moving bodies: the characters collide. Areas with costs, links for jumps
   and agents of several sizes are left out until a game needs them.

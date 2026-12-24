@@ -136,10 +136,33 @@ TEST_CASE("P-nav: an agent waits at a closed door, and walks through it and up t
     course.go({8.0, 1.0, 4.0});
     course.run(8);
     CHECK(course.agent().status == NavStatus::Moving);
+    CHECK(course.speed() > 0.0);
     REQUIRE(course.world.apply(SetNavAgent{.entity = course.walker, .agent = {}}));
-    // The command resets the status, so the agent looks as if it had stopped already.
     course.run(1);
     CHECK(course.agent().status == NavStatus::Idle);
+    CHECK(course.speed() == 0.0);
+}
+
+TEST_CASE("An agent arrives where its goal is by then, as near as it shall") {
+    Course course = makeCourse();
+    NavAgent agent{.goal = {-6.0, 0.0, 0.0}, .active = 1, .speed = 4.0F, .stopDistance = 0.02F};
+    // Fewer steps than between two paths, each too short for a new one.
+    REQUIRE(course.world.apply(SetNavAgent{.entity = course.walker, .agent = agent}));
+    course.run(40);
+    Registry drifted = course.world.registry();
+    agent = course.agent();
+    REQUIRE(agent.status == NavStatus::Moving);
+    agent.goal = {-6.0, 0.0, -0.3};
+    agent.replan = 19;
+    drifted.set(course.walker, agent);
+    auto world = World::create(std::move(drifted));
+    REQUIRE(world.has_value());
+    course.world = std::move(*world);
+    while (course.agent().status == NavStatus::Moving) {
+        course.run(1);
+    }
+    CHECK(course.agent().status == NavStatus::Arrived);
+    CHECK(distance(course.place(), {-6.0, 0.0, -0.3}) <= 0.021);
 }
 
 TEST_CASE("An agent off the mesh, without one or without a way stays where it is") {

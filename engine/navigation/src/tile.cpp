@@ -24,6 +24,9 @@ namespace {
 /// Recast keeps heights of spans in 13 bits.
 constexpr float kMaxLayers = 8191.0F;
 constexpr float kMaxRadiusCells = 32.0F;
+/// Recast keeps the free height above a span in 8 bits, and compares the part that two neighbors
+/// share with the height of the agent.
+constexpr int kMaxAgentLayers = 255;
 /// Regions with fewer cells that touch no other tile are left out.
 constexpr int kMinRegionCells = 16;
 /// How far the outline may leave the cells, in cells.
@@ -179,6 +182,27 @@ private:
                                     static_cast<int>(areas_.size()), *solid_, voxels_.agentClimb);
     }
 
+    /// Whether the convex body fills the whole height of the field over the center of the column,
+    /// which has none of its surfaces.
+    [[nodiscard]] bool fills(std::span<const Vec3> vertices, int column) const {
+        const int cellX = column % voxels_.side;
+        const int cellZ = column / voxels_.side;
+        const float x = reach_.min.x + ((static_cast<float>(cellX) + 0.5F) * voxels_.size);
+        const float z = reach_.min.z + ((static_cast<float>(cellZ) + 0.5F) * voxels_.size);
+        for (std::size_t i = 0; i + 2 < vertices.size(); i += 3) {
+            const Vec3& a = vertices[i];
+            const Vec3 normal = cross(vertices[i + 1] - a, vertices[i + 2] - a);
+            if (normal.y == 0.0F) {
+                continue;
+            }
+            const float y = a.y - (((normal.x * (x - a.x)) + (normal.z * (z - a.z))) / normal.y);
+            if (normal.y > 0.0F ? y <= 0.0F : y >= reach_.max.y) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     /// Fills the body from its underside to its top: Recast knows surfaces only, and would let an
     /// agent walk on the ground inside a house-high block. Where the body leaves the field, there
     /// is no underside or top to find.
@@ -198,16 +222,18 @@ private:
             static_cast<unsigned int>(std::max(reach_.max.y / voxels_.height, 1.0F));
         for (int i = 0; i < voxels_.side * voxels_.side; ++i) {
             const rcSpan* top = highestOf(*tops, i);
+            const rcSpan* underside = columns(*undersides)[static_cast<std::size_t>(i)];
             if (columns(*footprint)[static_cast<std::size_t>(i)] == nullptr ||
-                (top == nullptr && !toTop)) {
+                (top == nullptr && !toTop) ||
+                (top == nullptr && underside == nullptr && !(fromBottom && fills(vertices, i)))) {
                 continue;
             }
             const unsigned int upper = top != nullptr ? top->smax : layers;
             unsigned int lower = 0;
-            if (!fromBottom) {
-                const rcSpan* underside = columns(*undersides)[static_cast<std::size_t>(i)];
-                const rcSpan* start = underside != nullptr ? underside : top;
-                lower = start != nullptr ? start->smin : 0;
+            if (underside != nullptr) {
+                lower = underside->smin;
+            } else if (top != nullptr && !fromBottom) {
+                lower = top->smin;
             }
             if (!rcAddSpan(context_, *solid_, i % voxels_.side, i / voxels_.side,
                            static_cast<unsigned short>(std::min(lower, upper - 1U)),
@@ -321,6 +347,13 @@ Result<void> validate(const Settings& settings) {
                                      "from 2 cells to the height of the bounds, maxClimb below it "
                                      "and 0 < maxSlope < pi/2",
                                      kMaxRadiusCells));
+    }
+    const Voxels voxels = voxelsOf(settings);
+    if (voxels.agentHeight + voxels.agentClimb > kMaxAgentLayers) {
+        return makeError(ErrorCode::InvalidArgument,
+                         std::format("navigation needs agentHeight and maxClimb of at most {} half "
+                                     "cells together: make cellSize larger",
+                                     kMaxAgentLayers));
     }
     return {};
 }

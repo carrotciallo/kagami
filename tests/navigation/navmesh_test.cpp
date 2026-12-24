@@ -148,6 +148,20 @@ TEST_CASE("Solids that leave the bounds are filled up to them") {
     CHECK_FALSE(mesh.findPath(at(1.0, 1.0), at(18.0, 18.0)));
 }
 
+TEST_CASE("A solid that leans out of the bounds leaves the ground under it free") {
+    Scene scene;
+    scene.floor();
+    // A bar from below the floor at x = 2 to above the bounds at x = 22, 1 m thick.
+    scene.box({12.0F, 6.0F, 12.0F}, {10.0F, 0.5F, 12.0F}, 12.0F);
+    for (Vec3& v : std::span(scene.vertices).subspan(36)) {
+        v.y = v.x < 12.0F ? v.y - 8.0F : v.y;
+    }
+    const Navmesh mesh = scene.mesh();
+    // Past where it is 2 m above the floor, and over the end that is above the bounds.
+    CHECK(walk(mesh, at(14.0, 1.0), at(20.0, 23.0)).reached);
+    CHECK(walk(mesh, at(20.0, 1.0), at(23.5, 23.0)).reached);
+}
+
 TEST_CASE("Steps and slopes are walkable up to the limits of the agent") {
     const auto climbs = [](float step, float lift) {
         Scene scene;
@@ -245,6 +259,7 @@ TEST_CASE("Settings and tiles from outside are checked") {
     CHECK(fails([](Settings& s) { s.agentRadius = 5.0F; }));
     CHECK(fails([](Settings& s) { s.agentHeight = 0.1F; }));
     CHECK(fails([](Settings& s) { s.maxClimb = 1.5F; }));
+    CHECK(fails([](Settings& s) { s.cellSize = 0.01F; })); // An agent of 300 half cells.
     CHECK(fails([](Settings& s) { s.maxSlope = 1.6F; }));
 
     Scene scene;
@@ -252,9 +267,24 @@ TEST_CASE("Settings and tiles from outside are checked") {
     auto tiles = scene.tiles();
     CHECK_FALSE(
         Navmesh::create(scene.settings, std::array{Tile{.x = 1, .z = 0, .data = tiles[0]}}));
-    tiles[0][0] ^= std::byte{1};
-    CHECK_FALSE(
-        Navmesh::create(scene.settings, std::array{Tile{.x = 0, .z = 0, .data = tiles[0]}}));
+    const auto rejected = [&scene](std::span<const std::byte> data) {
+        return !Navmesh::create(scene.settings, std::array{Tile{.x = 0, .z = 0, .data = data}});
+    };
+    CHECK_FALSE(rejected(tiles[0]));
+    CHECK(rejected(std::span(tiles[0]).first(40)));
+    CHECK(rejected(std::span(tiles[0]).first(tiles[0].size() - 4)));
+    // The magic number, and the counts of polygons to detail triangles.
+    for (const std::size_t field : {0U, 6U, 7U, 8U, 9U, 10U, 11U}) {
+        auto damaged = tiles[0];
+        damaged[(field * 4) + 2] ^= std::byte{1};
+        CHECK(rejected(damaged));
+    }
+
+    // Places that no integer cell of Detour can hold.
+    const Navmesh mesh = scene.mesh();
+    CHECK_FALSE(mesh.findPath(at(1.0, 1.0), at(1e12, 1.0)));
+    CHECK_FALSE(mesh.findPath(at(1.0, -1e300), at(1.0, 1.0)));
+    CHECK_FALSE(mesh.findPath(at(1.0, 1.0), at(1.0, 1.0, 1e300)));
     const auto empty = Navmesh::create(scene.settings, {});
     REQUIRE(empty);
     CHECK_FALSE(empty->findPath(at(1.0, 1.0), at(2.0, 2.0)));

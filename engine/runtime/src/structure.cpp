@@ -173,7 +173,9 @@ Result<void> validateSpawn(const Registry& registry, const EntityPhysics& physic
     for (const Entity entity : prefab.entities()) {
         const auto* transform = prefab.get<Transform>(entity);
         const auto* joint = prefab.get<Joint>(entity);
+        const auto* agent = prefab.get<NavAgent>(entity);
         if ((transform != nullptr && !inWorld(place(spawn, transform->position))) ||
+            (agent != nullptr && !inWorld(place(spawn, agent->goal))) ||
             (joint != nullptr && !joint->b.isValid() && !inWorld(place(spawn, joint->anchorB)))) {
             return makeError(ErrorCode::InvalidArgument,
                              "the prefab would reach outside of the world");

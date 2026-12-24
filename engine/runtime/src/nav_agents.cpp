@@ -15,8 +15,9 @@ constexpr std::uint32_t kReplanTicks = 15;
 constexpr std::uint32_t kSpread = 4;
 /// A goal that moved less waits for the next path, m.
 constexpr double kGoalDrift = 0.5;
-/// A corner this near is reached, m.
+/// A corner this near is reached, m; the last one when it is as near as the agent shall stop.
 constexpr double kCornerReach = 0.1;
+constexpr double kMinEndReach = 0.01;
 
 [[nodiscard]] double across(const Vec3d& a, const Vec3d& b) noexcept {
     const Vec3d way = b - a;
@@ -26,6 +27,13 @@ constexpr double kCornerReach = 0.1;
 [[nodiscard]] bool drifted(const Vec3d& a, const Vec3d& b) noexcept {
     const Vec3d way = b - a;
     return (way.x * way.x) + (way.y * way.y) + (way.z * way.z) > kGoalDrift * kGoalDrift;
+}
+
+[[nodiscard]] bool atCorner(const NavAgent& agent, const Vec3d& at) noexcept {
+    const double reach = agent.last == 0 ? kCornerReach
+                                         : std::clamp(static_cast<double>(agent.stopDistance),
+                                                      kMinEndReach, kCornerReach);
+    return across(at, agent.corner) <= reach;
 }
 
 /// Finds the way from `at` and picks the corner to walk to.
@@ -56,20 +64,24 @@ void plan(NavAgent& agent, const Vec3d& at, const std::optional<navigation::Path
         agent.replan = 0;
         return false;
     }
-    const bool atCorner = across(at, agent.corner) <= kCornerReach;
+    const bool there = atCorner(agent, at);
     const bool moved = drifted(agent.goal, agent.planned);
-    if (agent.status == NavStatus::Arrived && atCorner && !moved && agent.replan != 0) {
+    if (agent.status == NavStatus::Arrived && there && !moved && agent.replan != 0) {
         --agent.replan;
         return false; // The goal is off the mesh, and this is the nearest place.
     }
     const bool walking = agent.status == NavStatus::Moving || agent.status == NavStatus::Blocked;
-    if (!walking || moved || agent.replan == 0 || (atCorner && agent.last == 0)) {
+    // At the end of a path, a goal that moved only a little since has not been reached yet.
+    const bool onwards =
+        there &&
+        (agent.last == 0 || (agent.status == NavStatus::Moving && agent.goal != agent.planned));
+    if (!walking || moved || agent.replan == 0 || onwards) {
         plan(agent, at, navigator.findPath(registry, physics, at, agent.goal));
         agent.replan = kReplanTicks + (entity.index() % kSpread);
     } else {
         --agent.replan;
     }
-    if (agent.last == 0 || across(at, agent.corner) > kCornerReach) {
+    if (agent.last == 0 || !atCorner(agent, at)) {
         return true;
     }
     if (agent.status == NavStatus::Moving) {
