@@ -8,7 +8,7 @@
 
 #include <memory>
 
-namespace kagami::mirror0 {
+namespace kagami::app {
 
 /// The sounds of the world on the default device.
 struct Sound {
@@ -21,4 +21,4 @@ struct Sound {
 /// Reads the default HRTF. `jobs` outlives the result.
 [[nodiscard]] Result<std::unique_ptr<Sound>> openSound(JobSystem& jobs);
 
-} // namespace kagami::mirror0
+} // namespace kagami::app

@@ -1021,3 +1021,16 @@ target_link_libraries(kagami_mirror0_sequence_tests PRIVATE kagami::agent_mcp
 target_include_directories(kagami_mirror0_sequence_tests PRIVATE "${PROJECT_SOURCE_DIR}/apps/mirror0")
 kagami_configure_target(kagami_mirror0_sequence_tests)
 add_test(NAME apps.mirror0.sequence COMMAND kagami_mirror0_sequence_tests)
+
+# The gameplay sample from recorded input (docs/gameplay.md §10, P-diorama), without a renderer.
+if(TARGET kagami_diorama_assets)
+    add_executable(kagami_diorama_tests runtime/diorama_test.cpp ../apps/diorama/input_track.cpp)
+    target_link_libraries(kagami_diorama_tests PRIVATE kagami::runtime doctest::doctest_with_main)
+    target_include_directories(kagami_diorama_tests PRIVATE "${PROJECT_SOURCE_DIR}/apps/diorama")
+    target_compile_definitions(kagami_diorama_tests PRIVATE
+        KAGAMI_DIORAMA_ASSET_DIR="${PROJECT_BINARY_DIR}/assets/diorama"
+        KAGAMI_DIORAMA_SOURCE_DIR="${PROJECT_SOURCE_DIR}/assets/diorama")
+    kagami_configure_target(kagami_diorama_tests)
+    add_dependencies(kagami_diorama_tests kagami_diorama_assets)
+    add_test(NAME apps.diorama COMMAND kagami_diorama_tests)
+endif()

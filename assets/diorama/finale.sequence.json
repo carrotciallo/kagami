@@ -1,0 +1,19 @@
+{
+  "duration": 7,
+  "cameras": [{"time": 0, "camera": "bell view", "blend": 0}, {"time": 2.4, "camera": "room view", "blend": 1.6}],
+  "tracks": [
+    {
+      "entity": "bell view",
+      "lens": [{"time": 0, "verticalFov": 0.8, "ease": "smooth"}, {"time": 2.4, "verticalFov": 0.62}]
+    },
+    {"entity": "hero", "animation": [{"time": 2.6, "state": "Cheer", "fade": 0.3}]},
+    {
+      "entity": "director",
+      "message": [
+        {"time": 1.2, "name": "light", "value": 1},
+        {"time": 1.8, "name": "light", "value": 2},
+        {"time": 2.4, "name": "light", "value": 3}
+      ]
+    }
+  ]
+}

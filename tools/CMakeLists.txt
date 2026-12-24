@@ -91,6 +91,13 @@ if(NOT CMAKE_CROSSCOMPILING)
             --out "${PROJECT_BINARY_DIR}/assets/acoustics"
         COMMENT "Cooking assets/acoustics"
         VERBATIM)
+    # The levels of apps/diorama (docs/gameplay.md §11).
+    add_custom_target(kagami_diorama_assets
+        COMMAND kagami_cook --source "${PROJECT_SOURCE_DIR}/assets/diorama"
+            --out "${PROJECT_BINARY_DIR}/assets/diorama"
+            --search-path "${PROJECT_SOURCE_DIR}/assets/fonts"
+        COMMENT "Cooking assets/diorama"
+        VERBATIM)
 endif()
 
 target_sources(kagami_cooker PRIVATE cooker/terrain_mesh.cpp cooker/stress7b.cpp)

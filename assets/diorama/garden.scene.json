@@ -1,0 +1,299 @@
+{
+  "schema_version": 25,
+  "resources": {
+    "Camera": {
+      "position": [9, 13, 18],
+      "rotation": [-0.275289, 0.22037, 0.064987, 0.933504],
+      "verticalFov": 0.4,
+      "ev100": 13.2
+    },
+    "Environment": {"mode": "Atmosphere"},
+    "AudioMix": {"music": 0.7}
+  },
+  "entities": [
+    {
+      "id": 1,
+      "components": {
+        "Name": {"value": "hero"},
+        "Transform": {"position": [-1.5, 0.0, 4.2]},
+        "Model": {"asset": "a769e9cc-979d-5184-b0c0-5b1a27ad0674"},
+        "Character": {"radius": 0.26, "halfHeight": 0.5, "reportContacts": 1},
+        "CharacterInput": {},
+        "AnimationGraph": {"graph": "236db9ba-d0c2-55e2-a1b3-50bd2a101313", "rootMotion": 1},
+        "FootIk": {},
+        "Script": {"name": "04dcc19b-580a-5e24-84ef-9fc036e1051b"},
+        "ScriptState": {"values": [0, 0, 0, 0, 0, 0, 0, 0]},
+        "Persistent": {"key": 1}
+      }
+    },
+    {
+      "id": 2,
+      "components": {
+        "Name": {"value": "director"},
+        "Transform": {"position": [0.0, 0.0, 0.0]},
+        "Script": {"name": "647cd16b-e5ed-52e5-bce3-855c1297310a"},
+        "ScriptState": {"values": [0, 0, 0, 0, 0, 0, 0, 0]},
+        "Sequence": {"asset": "d74ea6af-48a6-5562-a86e-d31ed58ed33c", "playing": 0},
+        "Persistent": {"key": 2}
+      }
+    },
+    {
+      "id": 3,
+      "components": {
+        "Name": {"value": "camera"},
+        "Transform": {"position": [0.0, 14.0, 20.0]},
+        "VirtualCamera": {"priority": 1, "verticalFov": 0.4, "ev100": 13.2, "blendSeconds": 0.8},
+        "CameraRig": {
+          "target": 1,
+          "kind": "Diorama",
+          "lookOffset": [0, 0.7, 0],
+          "yaw": 0.45,
+          "pitch": 0.62,
+          "distance": 21,
+          "boundsMin": [-4, 0, -4],
+          "boundsMax": [4, 1, 2.5],
+          "positionHalfLife": 0.15,
+          "collidesWith": 0
+        },
+        "Script": {"name": "75bf6abc-17d8-56aa-94d0-a51bf2894809"},
+        "ScriptState": {"values": [0.45, 0, 0, 0, 0, 0, 0, 0]}
+      }
+    },
+    {
+      "id": 4,
+      "components": {
+        "Name": {"value": "chase"},
+        "Transform": {"position": [0.0, 2.0, 8.0]},
+        "VirtualCamera": {"priority": 2, "active": 0, "verticalFov": 0.95, "ev100": 13.2, "blendSeconds": 0.6},
+        "CameraRig": {
+          "target": 1,
+          "kind": "Follow",
+          "offset": [0, 2, 3.6],
+          "lookOffset": [0, 1.1, 0],
+          "positionHalfLife": 0.1,
+          "rotationHalfLife": 0.05
+        }
+      }
+    },
+    {
+      "id": 5,
+      "components": {
+        "Name": {"value": "door view"},
+        "Transform": {"position": [3.6, 3.4, -0.2], "rotation": [-0.100363, 0.284172, 0.029926, 0.953036]},
+        "VirtualCamera": {"active": 0, "verticalFov": 0.75, "ev100": 13.2}
+      }
+    },
+    {
+      "id": 6,
+      "components": {
+        "Name": {"value": "sun"},
+        "Transform": {"position": [0.0, 10.0, 0.0], "rotation": [-0.372361, 0.371505, 0.165835, 0.834164]},
+        "Light": {"kind": "Sun", "intensity": 100000, "angularRadius": 0.004654}
+      }
+    },
+    {
+      "id": 7,
+      "components": {
+        "Name": {"value": "ground"},
+        "Transform": {"position": [0.0, -0.5, 0.0], "scale": [16.0, 1.0, 12.0]},
+        "Model": {"asset": "d30478ff-8c94-548a-adcd-fb823f9dcce2"},
+        "RigidBody": {"motion": "Static", "halfExtents": [8.0, 0.5, 6.0]}
+      }
+    },
+    {
+      "id": 8,
+      "components": {
+        "Name": {"value": "terrace"},
+        "Transform": {"position": [0.0, 0.5, -4.25], "scale": [16.0, 1.0, 3.5]},
+        "Model": {"asset": "e3c8e5e2-6b79-5e4c-a9c8-47ab75ed9d60"},
+        "RigidBody": {"motion": "Static", "halfExtents": [8.0, 0.5, 1.75]}
+      }
+    },
+    {
+      "id": 9,
+      "components": {
+        "Name": {"value": "ramp"},
+        "Transform": {
+          "position": [-5.0, 0.0192, -0.8874],
+          "rotation": [0.138701, 0.0, 0.0, 0.990334],
+          "scale": [2.4, 1.0, 3.6401]
+        },
+        "Model": {"asset": "01b4c080-dc8b-52f6-a7a6-5baca7f67530"},
+        "RigidBody": {"motion": "Static", "halfExtents": [1.2, 0.5, 1.82]}
+      }
+    },
+    {
+      "id": 10,
+      "components": {
+        "Name": {"value": "step 1"},
+        "Transform": {"position": [5.0, 0.125, -1.825], "scale": [2.4, 0.25, 1.35]},
+        "Model": {"asset": "01b4c080-dc8b-52f6-a7a6-5baca7f67530"},
+        "RigidBody": {"motion": "Static", "halfExtents": [1.2, 0.125, 0.675]}
+      }
+    },
+    {
+      "id": 11,
+      "components": {
+        "Name": {"value": "step 2"},
+        "Transform": {"position": [5.0, 0.25, -2.05], "scale": [2.4, 0.5, 0.9]},
+        "Model": {"asset": "01b4c080-dc8b-52f6-a7a6-5baca7f67530"},
+        "RigidBody": {"motion": "Static", "halfExtents": [1.2, 0.25, 0.45]}
+      }
+    },
+    {
+      "id": 12,
+      "components": {
+        "Name": {"value": "step 3"},
+        "Transform": {"position": [5.0, 0.375, -2.275], "scale": [2.4, 0.75, 0.45]},
+        "Model": {"asset": "01b4c080-dc8b-52f6-a7a6-5baca7f67530"},
+        "RigidBody": {"motion": "Static", "halfExtents": [1.2, 0.375, 0.225]}
+      }
+    },
+    {
+      "id": 13,
+      "components": {
+        "Name": {"value": "wall left"},
+        "Transform": {"position": [-4.4, 2.6, -5.7], "scale": [7.2, 3.2, 0.4]},
+        "Model": {"asset": "d30478ff-8c94-548a-adcd-fb823f9dcce2"},
+        "RigidBody": {"motion": "Static", "halfExtents": [3.6, 1.6, 0.2]}
+      }
+    },
+    {
+      "id": 14,
+      "components": {
+        "Name": {"value": "wall right"},
+        "Transform": {"position": [4.4, 2.6, -5.7], "scale": [7.2, 3.2, 0.4]},
+        "Model": {"asset": "d30478ff-8c94-548a-adcd-fb823f9dcce2"},
+        "RigidBody": {"motion": "Static", "halfExtents": [3.6, 1.6, 0.2]}
+      }
+    },
+    {
+      "id": 15,
+      "components": {
+        "Name": {"value": "lintel"},
+        "Transform": {"position": [0.0, 3.8, -5.7], "scale": [1.6, 0.8, 0.4]},
+        "Model": {"asset": "01b4c080-dc8b-52f6-a7a6-5baca7f67530"},
+        "RigidBody": {"motion": "Static", "halfExtents": [0.8, 0.4, 0.2]}
+      }
+    },
+    {
+      "id": 16,
+      "components": {
+        "Name": {"value": "landing"},
+        "Transform": {"position": [0.0, 0.5, -7.05], "scale": [3.4, 1.0, 2.3]},
+        "Model": {"asset": "e3c8e5e2-6b79-5e4c-a9c8-47ab75ed9d60"},
+        "RigidBody": {"motion": "Static", "halfExtents": [1.7, 0.5, 1.15]}
+      }
+    },
+    {
+      "id": 17,
+      "components": {
+        "Name": {"value": "door"},
+        "Transform": {"position": [0.0, 2.2, -5.7], "scale": [1.58, 2.4, 0.24]},
+        "Model": {"asset": "9c0e703a-fe9c-57de-bdc1-a70ebb5582c2"},
+        "RigidBody": {"motion": "Kinematic", "halfExtents": [0.79, 1.2, 0.12]}
+      }
+    },
+    {
+      "id": 18,
+      "components": {
+        "Name": {"value": "pillar left"},
+        "Transform": {"position": [-1.15, 2.0, -5.2], "scale": [0.5, 2.0, 0.5]},
+        "Model": {"asset": "01b4c080-dc8b-52f6-a7a6-5baca7f67530"},
+        "RigidBody": {"motion": "Static", "halfExtents": [0.25, 1.0, 0.25]}
+      }
+    },
+    {
+      "id": 19,
+      "components": {
+        "Name": {"value": "pillar right"},
+        "Transform": {"position": [1.15, 2.0, -5.2], "scale": [0.5, 2.0, 0.5]},
+        "Model": {"asset": "01b4c080-dc8b-52f6-a7a6-5baca7f67530"},
+        "RigidBody": {"motion": "Static", "halfExtents": [0.25, 1.0, 0.25]}
+      }
+    },
+    {
+      "id": 20,
+      "components": {
+        "Name": {"value": "block"},
+        "Transform": {"position": [5.4, 0.3, 3.0], "scale": [1.8, 0.6, 1.8]},
+        "Model": {"asset": "01b4c080-dc8b-52f6-a7a6-5baca7f67530"},
+        "RigidBody": {"motion": "Static", "halfExtents": [0.9, 0.3, 0.9]}
+      }
+    },
+    {
+      "id": 21,
+      "components": {
+        "Name": {"value": "bench"},
+        "Transform": {"position": [-6.6, 0.22, 4.2], "scale": [0.7, 0.44, 2.2]},
+        "Model": {"asset": "e3c8e5e2-6b79-5e4c-a9c8-47ab75ed9d60"},
+        "RigidBody": {"motion": "Static", "halfExtents": [0.35, 0.22, 1.1]}
+      }
+    },
+    {
+      "id": 22,
+      "components": {
+        "Name": {"value": "crate 1"},
+        "Transform": {"position": [0.4, 0.3, 2.35], "scale": [0.6, 0.6, 0.6]},
+        "Model": {"asset": "98b312de-4dd7-5017-a148-89294f1862a6"},
+        "RigidBody": {"motion": "Dynamic", "halfExtents": [0.3, 0.3, 0.3], "density": 60},
+        "Persistent": {"key": 10}
+      }
+    },
+    {
+      "id": 23,
+      "components": {
+        "Name": {"value": "crate 2"},
+        "Transform": {"position": [1.25, 0.3, 1.85], "scale": [0.6, 0.6, 0.6]},
+        "Model": {"asset": "98b312de-4dd7-5017-a148-89294f1862a6"},
+        "RigidBody": {"motion": "Dynamic", "halfExtents": [0.3, 0.3, 0.3], "density": 60},
+        "Persistent": {"key": 11}
+      }
+    },
+    {
+      "id": 24,
+      "components": {
+        "Name": {"value": "spark 1"},
+        "Transform": {"position": [-2.6, 0.75, 2.6]},
+        "Model": {"asset": "5e36604f-5485-59cf-913e-45d2ef38da52"},
+        "RigidBody": {"motion": "Kinematic", "shape": "Sphere", "radius": 0.45, "role": "Sensor"},
+        "Script": {"name": "622b7671-57a1-5537-8760-ab8e3d6e4a7c"},
+        "ScriptState": {"values": [0.75, 0, 0, 0, 0, 0, 0, 0]},
+        "Persistent": {"key": 20}
+      }
+    },
+    {
+      "id": 25,
+      "components": {
+        "Name": {"value": "spark 2"},
+        "Transform": {"position": [5.4, 1.35, 3.0]},
+        "Model": {"asset": "5e36604f-5485-59cf-913e-45d2ef38da52"},
+        "RigidBody": {"motion": "Kinematic", "shape": "Sphere", "radius": 0.45, "role": "Sensor"},
+        "Script": {"name": "622b7671-57a1-5537-8760-ab8e3d6e4a7c"},
+        "ScriptState": {"values": [1.35, 1, 0, 0, 0, 0, 0, 0]},
+        "Persistent": {"key": 21}
+      }
+    },
+    {
+      "id": 26,
+      "components": {
+        "Name": {"value": "spark 3"},
+        "Transform": {"position": [-4.6, 1.75, -4.2]},
+        "Model": {"asset": "5e36604f-5485-59cf-913e-45d2ef38da52"},
+        "RigidBody": {"motion": "Kinematic", "shape": "Sphere", "radius": 0.45, "role": "Sensor"},
+        "Script": {"name": "622b7671-57a1-5537-8760-ab8e3d6e4a7c"},
+        "ScriptState": {"values": [1.75, 2, 0, 0, 0, 0, 0, 0]},
+        "Persistent": {"key": 22}
+      }
+    },
+    {
+      "id": 27,
+      "components": {
+        "Name": {"value": "exit"},
+        "Transform": {"position": [0.0, 2.0, -7.2]},
+        "RigidBody": {"motion": "Static", "halfExtents": [1.4, 1, 0.8], "role": "Sensor"},
+        "Script": {"name": "94faf31d-3c36-5b22-b615-cc725e79571c"}
+      }
+    }
+  ]
+}

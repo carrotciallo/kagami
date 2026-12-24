@@ -1,0 +1,25 @@
+{
+  "parameters": ["speed", "air"],
+  "states": [
+    {
+      "name": "Move",
+      "blend": {
+        "parameter": "speed",
+        "clips": [{"at": 0, "clip": "Idle"}, {"at": 1.4, "clip": "Walk"}, {"at": 3.6, "clip": "Run"}]
+      }
+    },
+    {
+      "name": "Air",
+      "blend": {
+        "parameter": "speed",
+        "clips": [{"at": 0, "clip": "AirStand"}, {"at": 1.4, "clip": "AirWalk"}, {"at": 3.6, "clip": "AirRun"}]
+      }
+    },
+    {"name": "Cheer", "clip": "Cheer"}
+  ],
+  "transitions": [
+    {"from": "Move", "to": "Air", "seconds": 0.12, "when": [{"parameter": "air", "above": 0.5}]},
+    {"from": "Air", "to": "Move", "seconds": 0.15, "when": [{"parameter": "air", "below": 0.5}]},
+    {"from": "Cheer", "to": "Move", "seconds": 0.3, "when": [{"parameter": "speed", "above": 0.1}]}
+  ]
+}

@@ -1,0 +1,5 @@
+{
+  "shape": "sphere",
+  "radius": 0.16,
+  "material": {"baseColor": [1, 0.8, 0.4, 1], "metallic": 0, "roughness": 0.4, "emissive": [30000, 17000, 4000]}
+}
