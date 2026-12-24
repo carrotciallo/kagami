@@ -62,6 +62,8 @@ Result<void> WaylandWindow::connect(const WindowDesc& desc) {
     appId_ = std::string(desc.appId);
     logicalWidth_ = std::max<std::uint32_t>(desc.width, 1);
     logicalHeight_ = std::max<std::uint32_t>(desc.height, 1);
+    windowedWidth_ = logicalWidth_;
+    windowedHeight_ = logicalHeight_;
 
     display_ = wl_display_connect(nullptr);
     if (display_ == nullptr) {
@@ -201,12 +203,17 @@ void WaylandWindow::onCloseRequested() {
     push(CloseRequestedEvent{});
 }
 
-void WaylandWindow::applyLogicalSize(std::uint32_t width, std::uint32_t height) {
-    const std::uint32_t newWidth = width > 0 ? width : logicalWidth_;
-    const std::uint32_t newHeight = height > 0 ? height : logicalHeight_;
+void WaylandWindow::applyLogicalSize(std::uint32_t width, std::uint32_t height, Sizing sizing) {
+    const std::uint32_t newWidth = width > 0 ? width : windowedWidth_;
+    const std::uint32_t newHeight = height > 0 ? height : windowedHeight_;
     const bool changed = newWidth != logicalWidth_ || newHeight != logicalHeight_ || !configured_;
     logicalWidth_ = newWidth;
     logicalHeight_ = newHeight;
+    sizing_ = sizing;
+    if (sizing_ == Sizing::Windowed) {
+        windowedWidth_ = logicalWidth_;
+        windowedHeight_ = logicalHeight_;
+    }
     if (viewport_ != nullptr) {
         wp_viewport_set_destination(viewport_, static_cast<std::int32_t>(logicalWidth_),
                                     static_cast<std::int32_t>(logicalHeight_));

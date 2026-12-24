@@ -2,6 +2,7 @@
 #include "backends.hpp"
 #include "scratch_dir.hpp"
 
+#include <kagami/platform/directories.hpp>
 #include <kagami/platform/file_watcher.hpp>
 #include <kagami/platform/input.hpp>
 #include <kagami/platform/system.hpp>
@@ -11,14 +12,18 @@
 
 #ifdef __linux__
 #include <unistd.h>
+
+#include <cstdlib>
 #endif
 
 #include <array>
 #include <chrono>
 #include <cstddef>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <thread>
+#include <vector>
 
 using kagami::platform::KeyCode;
 
@@ -92,6 +97,106 @@ TEST_CASE("atomic file write round-trips") {
     REQUIRE_FALSE(notAFile.has_value());
     CHECK((notAFile.error().code == kagami::ErrorCode::InvalidArgument));
 }
+
+TEST_CASE("a durable write replaces the file and leaves nothing behind") {
+    const kagami::test::ScratchDir scratch("durable-test");
+    const auto path = scratch.path() / "save.json";
+    for (const std::byte content : {std::byte{1}, std::byte{2}}) {
+        const std::array data{content};
+        REQUIRE(kagami::platform::writeFileAtomic(path, data, kagami::platform::Durability::Disk)
+                    .has_value());
+        const auto read = kagami::platform::readFile(path);
+        REQUIRE(read.has_value());
+        CHECK((*read == std::vector(data.begin(), data.end())));
+    }
+    CHECK(std::distance(std::filesystem::directory_iterator(scratch.path()),
+                        std::filesystem::directory_iterator()) == 1);
+    CHECK_FALSE(kagami::platform::writeFileAtomic(scratch.path() / "missing" / "a", {},
+                                                  kagami::platform::Durability::Disk)
+                    .has_value());
+}
+
+TEST_CASE("the directory of the program contains the program") {
+    const auto directory = kagami::platform::executableDirectory();
+    REQUIRE(directory.has_value());
+    CHECK(directory->is_absolute());
+#ifdef _WIN32
+    CHECK(std::filesystem::exists(*directory / "kagami_platform_tests.exe"));
+#else
+    CHECK(std::filesystem::exists(*directory / "kagami_platform_tests"));
+#endif
+}
+
+TEST_CASE("user directories below a root are created, and an id is a plain name") {
+    using kagami::platform::userDirectories;
+    const kagami::test::ScratchDir scratch("user-dirs-test");
+    const auto root = scratch.path() / "user";
+    const auto directories = userDirectories("dev.kagami.test", root);
+    REQUIRE(directories.has_value());
+    CHECK((directories->config == root / "config"));
+    CHECK(std::filesystem::is_directory(directories->config));
+    CHECK(std::filesystem::is_directory(directories->data));
+    CHECK(std::filesystem::is_directory(directories->cache));
+    for (const char* id : {"", "..", ".hidden", "a/b", "a\\b", "c:", "dots.", "sp ace"}) {
+        CAPTURE(id);
+        CHECK_FALSE(userDirectories(id, root).has_value());
+    }
+    // A file where a directory belongs.
+    REQUIRE(kagami::platform::writeFileAtomic(scratch.path() / "file", {}).has_value());
+    CHECK_FALSE(userDirectories("dev.kagami.test", scratch.path() / "file").has_value());
+}
+
+#ifdef __linux__
+namespace {
+
+// NOLINTBEGIN(concurrency-mt-unsafe): the test program has one thread
+/// Sets an environment variable for one scope.
+class ScopedEnv {
+public:
+    ScopedEnv(const char* name, const std::string& value) : name_(name) {
+        if (const char* old = std::getenv(name)) {
+            old_ = old;
+        }
+        ::setenv(name, value.c_str(), 1);
+    }
+    ScopedEnv(const ScopedEnv&) = delete;
+    ScopedEnv& operator=(const ScopedEnv&) = delete;
+    ScopedEnv(ScopedEnv&&) = delete;
+    ScopedEnv& operator=(ScopedEnv&&) = delete;
+    ~ScopedEnv() {
+        if (old_) {
+            ::setenv(name_, old_->c_str(), 1);
+        } else {
+            ::unsetenv(name_);
+        }
+    }
+
+private:
+    const char* name_;
+    std::optional<std::string> old_;
+};
+// NOLINTEND(concurrency-mt-unsafe)
+
+} // namespace
+
+TEST_CASE("user directories follow the XDG variables, and ignore relative ones") {
+    using kagami::platform::userDirectories;
+    const kagami::test::ScratchDir scratch("xdg-test");
+    const ScopedEnv home("HOME", (scratch.path() / "home").string());
+    const ScopedEnv config("XDG_CONFIG_HOME", (scratch.path() / "config").string());
+    const ScopedEnv data("XDG_DATA_HOME", "relative/data");
+    const ScopedEnv cache("XDG_CACHE_HOME", "");
+    const auto directories = userDirectories("dev.kagami.test");
+    REQUIRE(directories.has_value());
+    CHECK((directories->config == scratch.path() / "config/dev.kagami.test"));
+    CHECK((directories->data == scratch.path() / "home/.local/share/dev.kagami.test"));
+    CHECK((directories->cache == scratch.path() / "home/.cache/dev.kagami.test"));
+    CHECK(std::filesystem::is_directory(directories->data));
+
+    const ScopedEnv homeless("HOME", "");
+    CHECK_FALSE(userDirectories("dev.kagami.test").has_value());
+}
+#endif
 
 namespace {
 

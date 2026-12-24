@@ -189,6 +189,44 @@ TEST_CASE("Wayland window configures, maps and presents an shm frame") {
     CHECK(presentAndWait(*window, buffer.buffer()));
 }
 
+TEST_CASE("Wayland window goes fullscreen and returns to its windowed size") {
+    auto window = makeWindow();
+    const auto present = [&] {
+        const auto extent = window->framebufferExtent();
+        const ShmBuffer buffer(window->display(), extent.width, extent.height);
+        return presentAndWait(*window, buffer.buffer());
+    };
+    REQUIRE(present());
+    CHECK_FALSE(window->fullscreen());
+    const auto windowed = window->logicalExtent();
+    // The state and the size may come with two configures, so wait for both.
+    const auto reaches = [&](bool fullscreen) {
+        const auto reached = [&] {
+            return window->fullscreen() == fullscreen &&
+                   (window->logicalExtent() == windowed) != fullscreen;
+        };
+        window->setFullscreen(fullscreen);
+        const std::uint64_t deadline = kagami::platform::monotonicNanoseconds() + kTimeoutNs;
+        std::vector<WindowEvent> events;
+        while (!reached() && kagami::platform::monotonicNanoseconds() < deadline) {
+            REQUIRE(window->pollEvents(events).has_value());
+            wl_display_roundtrip(window->display());
+        }
+        return reached();
+    };
+
+    REQUIRE(reaches(true));
+    const auto full = window->logicalExtent();
+    MESSAGE("windowed ", windowed.width, "x", windowed.height, ", fullscreen ", full.width, "x",
+            full.height);
+    CHECK(full.width > windowed.width);
+    CHECK(full.height > windowed.height);
+    CHECK(present());
+
+    REQUIRE(reaches(false));
+    CHECK(present());
+}
+
 TEST_CASE("Wayland keyboard: keymap and timestamped physical keys") {
     auto window = makeWindow();
     if (!seatProvides(window->hasKeyboard(), "keyboard")) {

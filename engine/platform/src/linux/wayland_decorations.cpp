@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <span>
 #include <string_view>
 #include <type_traits>
 
@@ -32,7 +33,10 @@ struct LibdecorApi {
     decltype(&::libdecor_frame_set_app_id) frameSetAppId = nullptr;
     decltype(&::libdecor_frame_map) frameMap = nullptr;
     decltype(&::libdecor_frame_commit) frameCommit = nullptr;
+    decltype(&::libdecor_frame_set_fullscreen) frameSetFullscreen = nullptr;
+    decltype(&::libdecor_frame_unset_fullscreen) frameUnsetFullscreen = nullptr;
     decltype(&::libdecor_configuration_get_content_size) configurationGetContentSize = nullptr;
+    decltype(&::libdecor_configuration_get_window_state) configurationGetWindowState = nullptr;
     decltype(&::libdecor_state_new) stateNew = nullptr;
     decltype(&::libdecor_state_free) stateFree = nullptr;
 
@@ -67,7 +71,10 @@ struct LibdecorApi {
             resolve(frameSetAppId, "libdecor_frame_set_app_id") &&
             resolve(frameMap, "libdecor_frame_map") &&
             resolve(frameCommit, "libdecor_frame_commit") &&
+            resolve(frameSetFullscreen, "libdecor_frame_set_fullscreen") &&
+            resolve(frameUnsetFullscreen, "libdecor_frame_unset_fullscreen") &&
             resolve(configurationGetContentSize, "libdecor_configuration_get_content_size") &&
+            resolve(configurationGetWindowState, "libdecor_configuration_get_window_state") &&
             resolve(stateNew, "libdecor_state_new") && resolve(stateFree, "libdecor_state_free");
         if (!ok) {
             return makeError(ErrorCode::Unsupported, "libdecor-0.so.0 lacks required symbols");
@@ -84,22 +91,36 @@ int dispatchLibdecor(const LibdecorApi& api, libdecor* context, int timeoutMs) n
     return api.dispatch(context, timeoutMs);
 }
 
+WaylandWindow::Sizing WaylandWindow::sizingOf(bool fullscreen, bool maximized) noexcept {
+    if (fullscreen) {
+        return Sizing::Fullscreen;
+    }
+    return maximized ? Sizing::Maximized : Sizing::Windowed;
+}
+
 void WaylandWindow::createXdgToplevel() {
     static constexpr xdg_surface_listener kXdgSurfaceListener{
         .configure =
             [](void* data, xdg_surface* surface, std::uint32_t serial) {
                 WaylandWindow* window = self(data);
                 xdg_surface_ack_configure(surface, serial);
-                window->applyLogicalSize(window->pendingWidth_, window->pendingHeight_);
+                window->applyLogicalSize(window->pendingWidth_, window->pendingHeight_,
+                                         window->pendingSizing_);
                 window->configured_ = true;
                 ++window->configureCount_;
             },
     };
     static constexpr xdg_toplevel_listener kToplevelListener{
         .configure =
-            [](void* data, xdg_toplevel*, std::int32_t width, std::int32_t height, wl_array*) {
+            [](void* data, xdg_toplevel*, std::int32_t width, std::int32_t height,
+               wl_array* states) {
                 self(data)->pendingWidth_ = static_cast<std::uint32_t>(std::max(width, 0));
                 self(data)->pendingHeight_ = static_cast<std::uint32_t>(std::max(height, 0));
+                const std::span set(static_cast<const std::uint32_t*>(states->data),
+                                    states->size / sizeof(std::uint32_t));
+                self(data)->pendingSizing_ =
+                    sizingOf(std::ranges::contains(set, XDG_TOPLEVEL_STATE_FULLSCREEN),
+                             std::ranges::contains(set, XDG_TOPLEVEL_STATE_MAXIMIZED));
             },
         .close = [](void* data, xdg_toplevel*) { self(data)->onCloseRequested(); },
         .configure_bounds = [](void*, xdg_toplevel*, std::int32_t, std::int32_t) {},
@@ -130,15 +151,19 @@ void WaylandWindow::createXdgToplevel() {
 
 void WaylandWindow::onLibdecorConfigure(libdecor_frame* frame,
                                         libdecor_configuration* configuration) {
+    libdecor_window_state states = LIBDECOR_WINDOW_STATE_NONE;
+    libdecorApi_->configurationGetWindowState(configuration, &states);
+    const Sizing sizing = sizingOf((states & LIBDECOR_WINDOW_STATE_FULLSCREEN) != 0,
+                                   (states & LIBDECOR_WINDOW_STATE_MAXIMIZED) != 0);
     int width = 0;
     int height = 0;
     if (!libdecorApi_->configurationGetContentSize(configuration, frame, &width, &height) ||
         width <= 0 || height <= 0) {
-        width = static_cast<int>(logicalWidth_);
-        height = static_cast<int>(logicalHeight_);
+        width = static_cast<int>(windowedWidth_);
+        height = static_cast<int>(windowedHeight_);
     }
     // The viewport destination is double-buffered: set it before frameCommit's surface commit.
-    applyLogicalSize(static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height));
+    applyLogicalSize(static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height), sizing);
     libdecor_state* state = libdecorApi_->stateNew(width, height);
     libdecorApi_->frameCommit(frame, state, configuration);
     libdecorApi_->stateFree(state);
@@ -182,6 +207,21 @@ Result<void> WaylandWindow::createLibdecorFrame() {
     libdecorApi_->frameSetAppId(libdecorFrame_, appId_.c_str());
     libdecorApi_->frameMap(libdecorFrame_);
     return {};
+}
+
+void WaylandWindow::setFullscreen(bool fullscreen) {
+    // Without an output the compositor takes the one that the window is on.
+    if (libdecorFrame_ != nullptr) {
+        if (fullscreen) {
+            libdecorApi_->frameSetFullscreen(libdecorFrame_, nullptr);
+        } else {
+            libdecorApi_->frameUnsetFullscreen(libdecorFrame_);
+        }
+    } else if (fullscreen) {
+        xdg_toplevel_set_fullscreen(toplevel_, nullptr);
+    } else {
+        xdg_toplevel_unset_fullscreen(toplevel_);
+    }
 }
 
 void WaylandWindow::destroyDecorations() noexcept {

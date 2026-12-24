@@ -8,9 +8,19 @@
 #include <system_error>
 
 #ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <process.h>
+#include <windows.h>
 #else
+#include <fcntl.h>
 #include <unistd.h>
+
+#include <cerrno>
 #endif
 
 namespace kagami::platform {
@@ -33,6 +43,46 @@ std::filesystem::path temporaryPathFor(const std::filesystem::path& path) {
                  std::to_string(counter.fetch_add(1, std::memory_order_relaxed));
     return temporary;
 }
+
+#ifdef _WIN32
+bool flushToDisk(const std::filesystem::path& path) {
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                              FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    const bool flushed = FlushFileBuffers(file) != FALSE;
+    CloseHandle(file);
+    return flushed;
+}
+
+/// The rename itself is on the disk when the call returns.
+bool replaceOnDisk(const std::filesystem::path& from, const std::filesystem::path& to) {
+    return MoveFileExW(from.c_str(), to.c_str(),
+                       MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != FALSE;
+}
+#else
+/// Works for files and directories. A file system that cannot sync a directory says EINVAL, and
+/// has no better way to offer.
+bool flushToDisk(const std::filesystem::path& path) {
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): POSIX open
+    const int file = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (file < 0) {
+        return false;
+    }
+    const bool flushed = ::fsync(file) == 0 || errno == EINVAL;
+    ::close(file);
+    return flushed;
+}
+
+/// The name of a file is part of its directory, which has to reach the disk as well.
+bool replaceOnDisk(const std::filesystem::path& from, const std::filesystem::path& to) {
+    std::error_code error;
+    std::filesystem::rename(from, to, error);
+    const std::filesystem::path directory = to.parent_path();
+    return !error && flushToDisk(directory.empty() ? "." : directory);
+}
+#endif
 
 } // namespace
 
@@ -70,7 +120,8 @@ Result<std::vector<std::byte>> readFile(const std::filesystem::path& path) {
     return data;
 }
 
-Result<void> writeFileAtomic(const std::filesystem::path& path, std::span<const std::byte> data) {
+Result<void> writeFileAtomic(const std::filesystem::path& path, std::span<const std::byte> data,
+                             Durability durability) {
     const std::filesystem::path temporary = temporaryPathFor(path);
     std::error_code error;
     {
@@ -87,8 +138,17 @@ Result<void> writeFileAtomic(const std::filesystem::path& path, std::span<const 
             return makeError(ErrorCode::Io, "cannot write " + temporary.string());
         }
     }
-    std::filesystem::rename(temporary, path, error);
-    if (error) {
+    bool replaced = false;
+    switch (durability) {
+    case Durability::Process:
+        std::filesystem::rename(temporary, path, error);
+        replaced = !error;
+        break;
+    case Durability::Disk:
+        replaced = flushToDisk(temporary) && replaceOnDisk(temporary, path);
+        break;
+    }
+    if (!replaced) {
         std::filesystem::remove(temporary, error);
         return makeError(ErrorCode::Io, "cannot replace " + path.string());
     }
